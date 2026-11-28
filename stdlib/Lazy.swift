@@ -338,6 +338,8 @@ extension ReversedCollection: BidirectionalCollection {
 }
 
 extension ReversedCollection: RandomAccessCollection where Base: RandomAccessCollection {}
+extension ReversedCollection: LazySequenceProtocol where Base: LazySequenceProtocol {}
+extension ReversedCollection: LazyCollectionProtocol where Base: LazyCollectionProtocol {}
 
 extension ReversedCollection {
   @inlinable public __consuming func reversed() -> Base { return _base }
