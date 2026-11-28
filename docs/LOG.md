@@ -6456,3 +6456,14 @@ In a profile of Settings page switches, `rc_find` fell from 2.6% to 1.4% of samp
 `objc_AssociationPolicy` is an enum in Swift, as in Apple's header (`.OBJC_ASSOCIATION_RETAIN`).
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## NSRegularExpression differential test
+
+`tests/swiftlib/nsrebehaviour` (32 cases against ICU through swift-foundation) covers:
+- options, captures and named groups, lookaround, Unicode, empty matches
+- replacement templates, escaping, counting, enumeration with stop
+- String's `.regularExpression` searches
+
+Everything matched except full case folding. Case-insensitively, a literal whose folding is several characters now also matches that folding, so `straße` finds `STRASSE`, as ICU does. This covers ß, ẞ, ŉ and the ff/fi/fl/ffi/ffl/st ligatures.
+
+Target app (total `^MISSING`): 0 -> 0.
