@@ -6427,3 +6427,17 @@ Now:
 Eight Settings page switches went from about 6.4 s to 4.5–4.9 s of CPU. Every page, dark and light mode, and the command palette render as before.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## dump(_:)
+
+The standard library had no `dump`. The new stdlib/Dump.swift writes Swift's format:
+- `▿`, `▹` and `-` bullets, with names and indentation;
+- `#n` numbers for class instances and metatypes, so a repeated reference prints only its number;
+- `super:` lines;
+- element counts for collections, tuples, dictionaries and sets;
+- descriptions or the type (and an enum's case) as the summary;
+- the `maxDepth` and `maxItems` cut-offs with their "(n more children)" lines.
+
+`tests/swiftlib/dumpbehaviour` (34 cases against Swift 6.3) matched on the first run, so the Mirrors of collections, optionals, tuples, enums and class hierarchies match too.
+
+Target app (total `^MISSING`): 0 -> 0.
