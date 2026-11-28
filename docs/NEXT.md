@@ -44,7 +44,11 @@ windows no longer leaks.
    key-sequence timeout before the rest. It pastes correctly now that
    frames are faster; watch for it under load.
 
-Settled since the last update: switching to dark mode while the app
+Settled since the last update: text editing in the app's fields (they are
+its NSTextView field editor): word moves, Shift-selection, Option-Delete,
+Tab and Shift-Tab through the key-view loop, undo and redo with coalesced
+typing, triple-click and a context menu. SwiftUI TextField keeps its
+editing state across rebuilds. switching to dark mode while the app
 runs (enums now print their case, and the app's style caches are keyed by
 such descriptions); the lines left after resizing the main
 window were partial repaints with fractional dirty rects (now whole
