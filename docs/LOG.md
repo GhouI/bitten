@@ -6163,3 +6163,18 @@ Debugging aids:
 - Durations: `.time(pattern:)` ("1:02:05") and `.units(allowed:width:)`
   ("1 hr, 2 min, 5 secs").
 - Target app (total `^MISSING`): 0 -> 0 (checked with `mrun --check`).
+
+## Concurrency checked against Swift's own; AsyncSequence algorithms; TaskLocal
+
+- New test swiftlib `concbehaviour`: 18 results that don't depend on
+  scheduling (async let, task groups and their errors, actors, AsyncStream
+  and makeStream, AsyncThrowingStream, task-local values in child,
+  unstructured and detached tasks, cancellation, checked continuations),
+  against Swift 6.3 on Linux; all match (stable over repeated runs).
+- `_Concurrency` gains the standard async algorithms with their sequence
+  types: `map`, `filter`, `compactMap`, `flatMap`, `prefix(while:)`,
+  `drop(while:)` (each also throwing), `prefix(_:)`, `reduce(into:)`,
+  `min`/`max` (by a predicate or Comparable).
+- `@TaskLocal` (`TaskLocal`, `withValue` sync and async, `$name`) over the
+  runtime's existing task-local storage.
+- Target app (total `^MISSING`): 0 -> 0.
