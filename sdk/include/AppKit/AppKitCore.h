@@ -140,6 +140,10 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
 - (void)display;
 - (NSRect)contentRectForFrameRect:(NSRect)frameRect;
 - (NSRect)frameRectForContentRect:(NSRect)contentRect;
+- (void)selectNextKeyView:(nullable id)sender;
+- (void)selectPreviousKeyView:(nullable id)sender;
+- (void)selectKeyViewFollowingView:(NSView *)view;
+- (void)selectKeyViewPrecedingView:(NSView *)view;
 @end
 
 @protocol NSApplicationDelegate <NSObject>
@@ -2248,6 +2252,21 @@ typedef NSString *NSTextInputSourceIdentifier NS_SWIFT_NAME(NSTextInputSourceIde
 - (void)moveToEndOfLine:(nullable id)sender;
 - (void)moveToBeginningOfDocument:(nullable id)sender;
 - (void)moveToEndOfDocument:(nullable id)sender;
+- (void)insertBacktab:(nullable id)sender;
+- (void)moveWordLeft:(nullable id)sender;
+- (void)moveWordRight:(nullable id)sender;
+- (void)deleteWordBackward:(nullable id)sender;
+- (void)deleteWordForward:(nullable id)sender;
+- (void)moveLeftAndModifySelection:(nullable id)sender;
+- (void)moveRightAndModifySelection:(nullable id)sender;
+- (void)moveUpAndModifySelection:(nullable id)sender;
+- (void)moveDownAndModifySelection:(nullable id)sender;
+- (void)moveWordLeftAndModifySelection:(nullable id)sender;
+- (void)moveWordRightAndModifySelection:(nullable id)sender;
+- (void)moveToBeginningOfLineAndModifySelection:(nullable id)sender;
+- (void)moveToEndOfLineAndModifySelection:(nullable id)sender;
+- (void)moveToBeginningOfDocumentAndModifySelection:(nullable id)sender;
+- (void)moveToEndOfDocumentAndModifySelection:(nullable id)sender;
 @end
 
 typedef NS_ENUM(NSInteger, NSWritingToolsBehavior) {

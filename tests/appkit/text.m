@@ -32,6 +32,14 @@ static NSEvent *key(NSString *chars, NSEventModifierFlags mods) {
 - (NSUInteger)characterIndexForPoint:(NSPoint)p { return 0; }
 @end
 
+/* The text field being edited: the first responder, or the field editor's
+ * delegate when a field editor is editing it. */
+static id focused(NSWindow *w) {
+    id fr = w.firstResponder;
+    if ([fr isKindOfClass:[NSTextView class]] && ((NSTextView *)fr).isFieldEditor) return ((NSTextView *)fr).delegate;
+    return fr;
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -137,6 +145,66 @@ int main(void) {
                                         clickCount:2 pressure:1];
         [pv mouseDown:dbl];
         CHECK(pv.selectedRange.location == 0 && pv.selectedRange.length == 5);
+        // Words and extending the selection from the keyboard: option-arrows
+        // move by word, option-delete deletes one, shift extends from a
+        // fixed anchor (and back over it).
+        NSTextView *wv = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)];
+        wv.string = @"one two, three";
+        wv.selectedRange = NSMakeRange(14, 0);
+        [wv moveWordLeft:nil];
+        CHECK(wv.selectedRange.location == 9);
+        [wv moveWordLeft:nil];
+        CHECK(wv.selectedRange.location == 4);
+        [wv moveWordRight:nil];
+        CHECK(wv.selectedRange.location == 7);
+        [wv deleteWordBackward:nil];
+        CHECK([wv.string isEqualToString:@"one , three"] && wv.selectedRange.location == 4);
+        wv.string = @"hello world";
+        wv.selectedRange = NSMakeRange(5, 0);
+        [wv moveRightAndModifySelection:nil];
+        [wv moveRightAndModifySelection:nil];
+        CHECK(NSEqualRanges(wv.selectedRange, NSMakeRange(5, 2)));
+        [wv moveLeftAndModifySelection:nil];
+        [wv moveLeftAndModifySelection:nil];
+        [wv moveLeftAndModifySelection:nil];
+        CHECK(NSEqualRanges(wv.selectedRange, NSMakeRange(4, 1)));
+        [wv moveToEndOfLineAndModifySelection:nil];
+        CHECK(NSEqualRanges(wv.selectedRange, NSMakeRange(5, 6)));
+        [wv moveWordLeftAndModifySelection:nil];
+        CHECK(NSEqualRanges(wv.selectedRange, NSMakeRange(5, 1)));
+        wv.string = @"ab\ncd";
+        wv.selectedRange = NSMakeRange(1, 0);
+        [wv moveDownAndModifySelection:nil];
+        CHECK(NSEqualRanges(wv.selectedRange, NSMakeRange(1, 3)));
+        [wv deleteWordForward:nil];
+        CHECK([wv.string isEqualToString:@"ad"]);
+
+        // Tab in a field editor moves between the window's text fields, in
+        // reading order, and back with backtab; in a text view it is text.
+        NSWindow *kw = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+        NSTextField *top = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 150, 100, 20)];
+        NSTextField *bottomRight = [[NSTextField alloc] initWithFrame:NSMakeRect(150, 50, 100, 20)];
+        NSTextField *bottomLeft = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 50, 100, 20)];
+        NSTextField *label = [NSTextField labelWithString:@"label"];
+        label.frame = NSMakeRect(10, 100, 100, 20);
+        for (NSView *v in @[ bottomRight, top, label, bottomLeft ]) [kw.contentView addSubview:v];
+        [kw makeFirstResponder:top];
+        CHECK(focused(kw) == top);
+        [kw selectNextKeyView:nil];
+        CHECK(focused(kw) == bottomLeft);
+        [kw selectNextKeyView:nil];
+        CHECK(focused(kw) == bottomRight);
+        [kw selectNextKeyView:nil];
+        CHECK(focused(kw) == top);
+        [kw selectPreviousKeyView:nil];
+        CHECK(focused(kw) == bottomRight);
+        [kw selectPreviousKeyView:nil];
+        CHECK(focused(kw) == bottomLeft);
+        NSTextView *plain = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 100, 50)];
+        [plain insertTab:nil];
+        CHECK([plain.string isEqualToString:@"\t"]);
+
         puts("appkit text ok");
     }
     return 0;
