@@ -36,15 +36,17 @@ internal struct _FormatError: Error, CustomStringConvertible {
 extension Locale {
   internal var _language: String { return languageCode ?? "en" }
   public var decimalSeparator: String? {
+    if _language == "ar" && !["MA", "DZ", "TN", "LY"].contains(regionCode ?? "") { return "\u{066B}" }
     switch _language {
     case "de", "fr", "es", "it", "pt", "nl", "ru", "sv", "nb", "da", "fi", "pl", "cs", "tr", "id", "uk": return ","
     default: return "."
     }
   }
   public var groupingSeparator: String? {
+    if _language == "ar" && !["MA", "DZ", "TN", "LY"].contains(regionCode ?? "") { return "\u{066C}" }
     switch _language {
-    case "de", "es", "it", "pt", "nl", "da", "tr", "id": return "."
-    case "fr": return "\u{202F}"
+    case "de", "es", "it", "pt", "nl", "da", "tr", "id": return regionCode == "CH" ? "\u{2019}" : "."
+    case "fr": return regionCode == "CA" ? "\u{00A0}" : "\u{202F}"
     case "ru", "sv", "nb", "fi", "pl", "cs", "uk": return "\u{00A0}"
     default: return ","
     }
