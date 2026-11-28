@@ -15,6 +15,7 @@ long swl_foundation_combine(void);
 long swl_foundation_url(void);
 long swl_foundation_describe(void);
 long swl_foundation_nsdescribe(void);
+long swl_foundation_bridgeprobe(void);
 
 static int check(const char *what, long bad) {
     if (bad) printf("%s: failed checks %#lx\n", what, bad);
@@ -36,6 +37,7 @@ int main(void) {
     ok &= check("url", swl_foundation_url());
     ok &= check("describe", swl_foundation_describe());
     ok &= check("nsdescribe", swl_foundation_nsdescribe());
+    ok &= check("bridgeprobe", swl_foundation_bridgeprobe());
     CHECK(ok);
     puts("swift foundation ok");
     return 0;

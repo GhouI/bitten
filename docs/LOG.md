@@ -6212,3 +6212,30 @@ Debugging aids:
   unread properties, equal values not notifying as the macro now
   expands) against Swift 6.3 on Linux; all match.
 - Target app (total `^MISSING`): 0 -> 0.
+
+## Calendar, serialization and binary plists checked against Swift's own
+
+- New test swiftlib `calbehaviour`: 33 results of Calendar arithmetic
+  across daylight-saving changes, components between dates, ordinality,
+  matching and enumeration, time zones, DateComponents and DateInterval,
+  JSONSerialization, binary property lists and Data, against the Linux
+  toolchain's Foundation. What was missing or differed:
+  - A local time inside a spring-forward gap resolved an hour early
+    (2:30 as 1:30); it takes the offset before the change (3:30), and an
+    ambiguous fall-back time the earlier instant.
+  - DateComponents' description is Foundation's ("month: 2 day: 29
+    isLeapMonth: false ").
+  - `Calendar.ordinality(of:in:for:)`, `enumerateDates(startingAfter:...)`,
+    `TimeZone.nextDaylightSavingTimeTransition(after:)`.
+  - JSONSerialization's Swift API (`data(withJSONObject:options:)` and
+    `jsonObject(with:options:)` throwing, with option sets) and
+    PropertyListSerialization's (`propertyList(from:options:format:)`,
+    `data(fromPropertyList:format:options:)`).
+  - `NSNull()` made a new object; it is the one NSNull (JSONSerialization
+    compares by identity and rejected it).
+  - Binary property lists can be written ("bplist00": shared equal
+    values, as CoreFoundation writes them, UIDs for keyed archives);
+    PropertyListEncoder's default binary output was XML.
+- Tests: foundation archive (binary keyed archive, binary plist round
+  trip), swiftlib foundation (bridging, NSNull).
+- Target app (total `^MISSING`): 0 -> 0.

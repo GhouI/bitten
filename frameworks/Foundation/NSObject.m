@@ -42,6 +42,12 @@ SEL NSSelectorFromString(NSString *name) { return name ? sel_registerName(name.U
  * supplies their methods as categories. */
 @implementation NSNull (Foundation)
 + (NSNull *)null { return (__bridge NSNull *)kCFNull; }
+/* There is one NSNull: NSNull() and [[NSNull alloc] init] give it too (code
+ * compares against it by identity). */
++ (instancetype)allocWithZone:(NSZone *)zone { return (__bridge NSNull *)kCFNull; }
++ (instancetype)alloc { return (__bridge NSNull *)kCFNull; }
+- (instancetype)init { return (__bridge NSNull *)kCFNull; }
++ (instancetype)new { return (__bridge NSNull *)kCFNull; }
 - (id)copyWithZone:(NSZone *)zone { return self; }
 - (NSString *)description { return @"<null>"; }
 @end

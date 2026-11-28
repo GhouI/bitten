@@ -165,6 +165,28 @@ public struct TimeZone: Hashable, Sendable, CustomStringConvertible, CustomDebug
 
   public var identifier: String { return _box.identifier }
   public func secondsFromGMT(for date: Date = Date()) -> Int { return _box.type(at: date.timeIntervalSince1970).offset }
+  /// When the offset from GMT next changes after `date` (hours scanned,
+  /// then the second found by halving), or nil within the next two years.
+  public func nextDaylightSavingTimeTransition(after date: Date) -> Date? {
+    let start = date.timeIntervalSince1970
+    let base = secondsFromGMT(for: date)
+    var lo = start
+    var t = start
+    while t < start + 2 * 366 * 86400 {
+      t += 3600
+      if secondsFromGMT(for: Date(timeIntervalSince1970: t)) != base {
+        var a = lo, b = t
+        while b - a > 1 {
+          let mid = ((a + b) / 2).rounded(.down)
+          if secondsFromGMT(for: Date(timeIntervalSince1970: mid)) == base { a = mid } else { b = mid }
+        }
+        return Date(timeIntervalSince1970: b)
+      }
+      lo = t
+    }
+    return nil
+  }
+  public var nextDaylightSavingTimeTransition: Date? { return nextDaylightSavingTimeTransition(after: Date()) }
   public func abbreviation(for date: Date = Date()) -> String? { return _box.type(at: date.timeIntervalSince1970).abbreviation }
   public func isDaylightSavingTime(for date: Date = Date()) -> Bool { return _box.type(at: date.timeIntervalSince1970).dst }
   public func daylightSavingTimeOffset(for date: Date = Date()) -> TimeInterval {

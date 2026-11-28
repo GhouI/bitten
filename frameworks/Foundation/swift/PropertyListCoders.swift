@@ -14,7 +14,7 @@ open class PropertyListEncoder {
 
   open func encode<Value: Encodable>(_ value: Value) throws -> Data {
     let tree = try encodeToTopLevelContainer(value)
-    return try PropertyListSerialization.data(withPropertyList: tree, format: outputFormat, options: 0)
+    return try PropertyListSerialization.data(fromPropertyList: tree, format: outputFormat, options: 0)
   }
   internal func encodeToTopLevelContainer<Value: Encodable>(_ value: Value) throws -> Any {
     let e = _PlistEncoder(userInfo: userInfo)
@@ -200,7 +200,7 @@ open class PropertyListDecoder {
                                  format: inout PropertyListSerialization.PropertyListFormat) throws -> T {
     let tree: Any
     do {
-      tree = try PropertyListSerialization.propertyList(with: data, options: [], format: &format)
+      tree = try PropertyListSerialization.propertyList(from: data, options: [], format: &format)
     } catch {
       throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "The given data was not a valid property list.",
                                               underlyingError: error))

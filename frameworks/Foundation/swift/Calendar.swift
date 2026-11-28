@@ -91,11 +91,19 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
   }
   /// The date for local seconds since 1970 (zone offsets near transitions
   /// are taken at the result).
+  /// The instant a local time names: the earlier one when it occurs twice
+  /// (clocks going back), and one taken with the offset before the change
+  /// when it doesn't occur (clocks going forward: 2:30 becomes 3:30).
   private func date(local seconds: Double) -> Date {
-    var guess = Date(timeIntervalSince1970: seconds - Double(timeZone.secondsFromGMT(for: Date(timeIntervalSince1970: seconds))))
-    let off = timeZone.secondsFromGMT(for: guess)
-    guess = Date(timeIntervalSince1970: seconds - Double(off))
-    return guess
+    func off(_ t: Double) -> Double { return Double(timeZone.secondsFromGMT(for: Date(timeIntervalSince1970: t))) }
+    let before = off(seconds - 86400), after = off(seconds + 86400)
+    var valid: [Double] = []
+    for o in Set([before, after, off(seconds - off(seconds))]) {
+      let t = seconds - o
+      if off(t) == o { valid.append(t) }
+    }
+    if let first = valid.min() { return Date(timeIntervalSince1970: first) }
+    return Date(timeIntervalSince1970: seconds - before)
   }
 
   private struct Fields {
@@ -388,6 +396,46 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
     }
     return nil
   }
+  /// Each date after `start` matching `components`, until the block stops.
+  public func enumerateDates(startingAfter start: Date, matching components: DateComponents,
+                             matchingPolicy: MatchingPolicy, repeatedTimePolicy: RepeatedTimePolicy = .first,
+                             direction: SearchDirection = .forward,
+                             using block: (_ result: Date?, _ exactMatch: Bool, _ stop: inout Bool) -> Void) {
+    var from = start
+    var stop = false
+    while !stop, let next = nextDate(after: from, matching: components, matchingPolicy: matchingPolicy,
+                                     repeatedTimePolicy: repeatedTimePolicy, direction: direction) {
+      block(next, true, &stop)
+      from = next
+    }
+  }
+
+  /// Which `smaller` unit `date` falls in, counting from 1, within `larger`.
+  public func ordinality(of smaller: Component, in larger: Component, for date: Date) -> Int? {
+    let c = dateComponents([.year, .month, .day, .hour, .minute, .second, .weekday, .weekOfYear, .weekOfMonth], from: date)
+    let weekdayInWeek = ((c.weekday! - firstWeekday + 7) % 7) + 1
+    switch (smaller, larger) {
+    case (.day, .year): return ordinalityOfDayInYear(date)
+    case (.day, .month): return c.day
+    case (.day, .weekOfYear), (.day, .weekOfMonth), (.weekday, .weekOfYear), (.weekday, .weekOfMonth): return weekdayInWeek
+    case (.weekday, .month): return (c.day! - 1) / 7 + 1
+    case (.month, .year): return c.month
+    case (.weekOfYear, .year): return c.weekOfYear
+    case (.weekOfMonth, .month): return c.weekOfMonth
+    case (.hour, .day): return c.hour! + 1
+    case (.minute, .hour): return c.minute! + 1
+    case (.second, .minute): return c.second! + 1
+    case (.minute, .day): return c.hour! * 60 + c.minute! + 1
+    case (.hour, .year): return (ordinalityOfDayInYear(date) - 1) * 24 + c.hour! + 1
+    default: return nil
+    }
+  }
+  private func ordinalityOfDayInYear(_ date: Date) -> Int {
+    let y = component(.year, from: date)
+    guard let jan1 = self.date(from: DateComponents(year: y, month: 1, day: 1)) else { return 1 }
+    return (dateComponents([.day], from: startOfDay(for: jan1), to: startOfDay(for: date)).day ?? 0) + 1
+  }
+
   public func date(_ date: Date, matchesComponents components: DateComponents) -> Bool {
     let units: [Component] = [.year, .month, .day, .hour, .minute, .second, .weekday]
     let dc = dateComponents(Set(units), from: date)
@@ -532,16 +580,29 @@ public struct DateComponents: Hashable, Equatable, Sendable, Codable, CustomStri
     default: break
     }
   }
+  /// As Foundation writes it: each field set and a space ("month: 2 day:
+  /// 29 isLeapMonth: false "), isLeapMonth whenever there is a month.
   public var description: String {
-    var parts: [String] = []
-    if let v = year { parts.append("year: \(v)") }
-    if let v = month { parts.append("month: \(v)") }
-    if let v = day { parts.append("day: \(v)") }
-    if let v = hour { parts.append("hour: \(v)") }
-    if let v = minute { parts.append("minute: \(v)") }
-    if let v = second { parts.append("second: \(v)") }
-    if let v = weekday { parts.append("weekday: \(v)") }
-    return parts.joined(separator: " ")
+    var out = ""
+    func add(_ name: String, _ v: Int?) { if let v = v { out += "\(name): \(v) " } }
+    if let c = calendar { out += "calendar: \(c) " }
+    if let tz = timeZone { out += "timeZone: \(tz) " }
+    add("era", era)
+    add("year", year)
+    add("month", month)
+    add("day", day)
+    add("hour", hour)
+    add("minute", minute)
+    add("second", second)
+    add("nanosecond", nanosecond)
+    add("weekday", weekday)
+    add("weekdayOrdinal", weekdayOrdinal)
+    add("quarter", quarter)
+    add("weekOfMonth", weekOfMonth)
+    add("weekOfYear", weekOfYear)
+    add("yearForWeekOfYear", yearForWeekOfYear)
+    if month != nil { out += "isLeapMonth: \(isLeapMonth ?? false) " }
+    return out
   }
 }
 

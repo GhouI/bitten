@@ -393,3 +393,14 @@ struct _PathInner: Codable { var deep = _PathLeaf() }
   if !((n as Any) is CustomStringConvertible) || !((NSObject() as Any) is CustomDebugStringConvertible) { bad |= 0x10 }
   return bad
 }
+
+/// Collections bridge to Objective-C; NSNull() is the one NSNull, so
+/// JSONSerialization accepts it.
+@_silgen_name("swl_foundation_bridgeprobe") public func bridgeProbe() -> Int {
+  var bad = 0
+  let obj: [String: Any] = ["b": [1, 2.5, true, NSNull()], "a": "x"]
+  if !((obj as AnyObject) is NSDictionary) || !(([1, 2] as [Any]) as AnyObject is NSArray) { bad |= 1 }
+  if NSNull() !== NSNull() { bad |= 2 }
+  if !JSONSerialization.isValidJSONObject(obj) { bad |= 4 }
+  return bad
+}
