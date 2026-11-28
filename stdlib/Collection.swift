@@ -552,6 +552,23 @@ extension RangeReplaceableCollection where Self: BidirectionalCollection {
   }
 }
 
+// A collection that is its own slice (Data, ArraySlice, Substring) drops
+// its first elements by re-slicing, so the remaining indices are kept.
+extension RangeReplaceableCollection where SubSequence == Self {
+  @inlinable @discardableResult public mutating func removeFirst() -> Element {
+    _collectionPrecondition(!isEmpty)
+    let element = self[startIndex]
+    self = self[index(after: startIndex)..<endIndex]
+    return element
+  }
+  @inlinable public mutating func removeFirst(_ k: Int) {
+    if k == 0 { return }
+    _collectionPrecondition(k >= 0)
+    _collectionPrecondition(count >= k)
+    self = self[index(startIndex, offsetBy: k)..<endIndex]
+  }
+}
+
 extension RangeReplaceableCollection where Self: BidirectionalCollection, SubSequence == Self {
   @inlinable public mutating func _customRemoveLast() -> Element? {
     let element = last!

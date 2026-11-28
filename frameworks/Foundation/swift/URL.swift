@@ -79,8 +79,10 @@ public struct URL: Equatable, Hashable, Sendable {
   public var host: String? { return _url.host }
   public func host(percentEncoded: Bool = true) -> String? { return _url.host }
   public var port: Int? { return _url.port?.integerValue }
-  public var user: String? { return nil }
-  public var password: String? { return nil }
+  public var user: String? { return _url.user }
+  public func user(percentEncoded: Bool = true) -> String? { return _url.user }
+  public var password: String? { return _url.password.map { URL._percentDecode($0) } }
+  public func password(percentEncoded: Bool = true) -> String? { return percentEncoded ? _url.password : password }
   public var query: String? { return _url.query }
   public func query(percentEncoded: Bool = true) -> String? { return _url.query }
   public var fragment: String? { return _url.fragment }
@@ -123,7 +125,9 @@ public struct URL: Equatable, Hashable, Sendable {
     if isFileURL { return URL(fileURLWithPath: newPath, isDirectory: directory) }
     var s = absoluteString
     let oldPath = _url.path ?? ""
-    if let r = s.range(of: oldPath) {
+    if var r = s.range(of: oldPath) {
+      // NSURL's path drops a directory's trailing slash; replace it too
+      if r.upperBound < s.endIndex && s[r.upperBound] == "/" { r = r.lowerBound..<s.index(after: r.upperBound) }
       s = String(s[..<r.lowerBound]) + newPath + String(s[r.upperBound...])
     }
     return URL(string: s) ?? self
@@ -143,12 +147,21 @@ public struct URL: Equatable, Hashable, Sendable {
     switch directoryHint {
     case .isDirectory: return appendingPathComponent(s, isDirectory: true)
     case .notDirectory: return appendingPathComponent(s, isDirectory: false)
-    default: return appendingPathComponent(s)
+    case .checkFileSystem where isFileURL:
+      return appendingPathComponent(s, isDirectory: URL._isDirectoryOnDisk(self.path + "/" + s))
+    default: return appendingPathComponent(s, isDirectory: s.hasSuffix("/"))
     }
   }
   public func appending<S: StringProtocol>(component: S, directoryHint: DirectoryHint = .inferFromPath) -> URL {
     return appending(path: String(component).replacingOccurrences_("/", with: "%2F"), directoryHint: directoryHint)
   }
+  /// The URL with these items added to its query.
+  public func appending(queryItems: [URLQueryItem]) -> URL {
+    guard var c = URLComponents(url: self, resolvingAgainstBaseURL: true) else { return self }
+    c.queryItems = (c.queryItems ?? []) + queryItems
+    return c.url ?? self
+  }
+  public mutating func append(queryItems: [URLQueryItem]) { self = appending(queryItems: queryItems) }
   public func appendingPathExtension(_ pathExtension: String) -> URL {
     if pathExtension.isEmpty { return self }
     return _withPath(path + "." + pathExtension, directory: false)

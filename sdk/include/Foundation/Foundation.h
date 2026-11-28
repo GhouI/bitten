@@ -802,6 +802,8 @@ __attribute__((swift_bridge("Foundation.URL")))
 @property (nullable, readonly, copy) NSString *scheme;
 @property (nullable, readonly, copy) NSString *host;
 @property (nullable, readonly, copy) NSNumber *port;
+@property (nullable, readonly, copy) NSString *user;
+@property (nullable, readonly, copy) NSString *password;
 @property (nullable, readonly, copy) NSString *path;
 @property (nullable, readonly, copy) NSString *query;
 @property (nullable, readonly, copy) NSString *fragment;

@@ -8,7 +8,7 @@
  * substrings that nothing else keeps alive). */
 @interface BNURLParts : NSObject {
   @public
-    NSString *scheme, *host, *path, *query, *fragment;
+    NSString *scheme, *host, *path, *query, *fragment, *user, *password;
     NSInteger port;
 }
 @end
@@ -70,7 +70,7 @@ static BNURLParts *parse(NSString *url) {
     NSRange colon = [rest rangeOfString:@":"];
     NSRange slash = [rest rangeOfString:@"/"];
     if (colon.location != NSNotFound && colon.location > 0 && (slash.location == NSNotFound || colon.location < slash.location)) {
-        p->scheme = [rest substringToIndex:colon.location].lowercaseString;
+        p->scheme = [rest substringToIndex:colon.location]; /* as written, like Apple's */
         rest = [rest substringFromIndex:colon.location + 1];
     }
     if ([rest hasPrefix:@"//"]) {
@@ -79,12 +79,21 @@ static BNURLParts *parse(NSString *url) {
         NSString *authority = end.location == NSNotFound ? rest : [rest substringToIndex:end.location];
         rest = end.location == NSNotFound ? @"" : [rest substringFromIndex:end.location];
         NSRange at = [authority rangeOfString:@"@" options:NSBackwardsSearch];
-        if (at.location != NSNotFound) authority = [authority substringFromIndex:at.location + 1];
+        if (at.location != NSNotFound) {
+            NSString *info = [authority substringToIndex:at.location];
+            NSRange c = [info rangeOfString:@":"];
+            p->user = c.location == NSNotFound ? info : [info substringToIndex:c.location];
+            if (c.location != NSNotFound) p->password = [info substringFromIndex:c.location + 1];
+            authority = [authority substringFromIndex:at.location + 1];
+        }
         NSRange port = [authority rangeOfString:@":" options:NSBackwardsSearch];
         if (port.location != NSNotFound && ![authority hasSuffix:@"]"]) {
             p->port = [authority substringFromIndex:port.location + 1].integerValue;
             authority = [authority substringToIndex:port.location];
         }
+        /* an IPv6 literal's host is the address without its brackets */
+        if ([authority hasPrefix:@"["] && [authority hasSuffix:@"]"])
+            authority = [authority substringWithRange:NSMakeRange(1, authority.length - 2)];
         if (authority.length) p->host = authority;
     }
     p->path = percent_decode(rest);
@@ -341,7 +350,9 @@ static NSString *file_type(mode_t m) {
     while (path.length > 1 && [path hasSuffix:@"/"]) path = [path substringToIndex:path.length - 1];
     return path;
 }
-- (BOOL)isFileURL { return [self.scheme isEqualToString:@"file"]; }
+- (NSString *)user { NSString *u = parse(self.absoluteString)->user; return u ? percent_decode(u) : nil; }
+- (NSString *)password { return parse(self.absoluteString)->password; }
+- (BOOL)isFileURL { return [self.scheme caseInsensitiveCompare:@"file"] == NSOrderedSame; }
 - (BOOL)checkResourceIsReachableAndReturnError:(NSError **)error {
     if (self.isFileURL && access(self.path.fileSystemRepresentation, F_OK) == 0) return YES;
     if (error) {

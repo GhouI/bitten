@@ -336,7 +336,8 @@ extension StringProtocol {
     let hex: [UInt8] = Array("0123456789ABCDEF".utf8)
     var out: [UInt8] = []
     for s in unicodeScalars {
-      if allowedCharacters.contains(s) {
+      // only ASCII characters can stay as they are, as in Apple's
+      if s.isASCII && allowedCharacters.contains(s) {
         out.append(contentsOf: String(s).utf8)
       } else {
         for b in String(s).utf8 {
@@ -438,8 +439,56 @@ extension StringProtocol {
     return out
   }
   public var localizedCapitalized: String { return capitalized }
-  public var localizedLowercase: String { return lowercased() }
-  public var localizedUppercase: String { return uppercased() }
+  public var localizedLowercase: String { return lowercased(with: Locale.current) }
+  public var localizedUppercase: String { return uppercased(with: Locale.current) }
+
+  /// Case mapping with a locale's special rules: Turkish and Azerbaijani
+  /// dotted and dotless i; other locales map as the plain functions do.
+  public func uppercased(with locale: Locale?) -> String {
+    guard String._dottedILocale(locale) else { return uppercased() }
+    var out = ""
+    for ch in self {
+      if ch == "i" { out += "\u{130}" } else { out += String(ch).uppercased() }
+    }
+    return out
+  }
+  public func lowercased(with locale: Locale?) -> String {
+    guard String._dottedILocale(locale) else { return lowercased() }
+    var out = ""
+    for ch in self {
+      if ch == "I" { out += "\u{131}" } else if ch == "\u{130}" { out += "i" } else { out += String(ch).lowercased() }
+    }
+    return out
+  }
+  public func capitalized(with locale: Locale?) -> String {
+    guard String._dottedILocale(locale) else { return capitalized }
+    var out = ""
+    var atWordStart = true
+    let separators = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+    for c in self {
+      if let first = c.unicodeScalars.first, separators.contains(first) {
+        out.append(c)
+        atWordStart = true
+      } else {
+        out += atWordStart ? String(c).uppercased(with: locale) : String(c).lowercased(with: locale)
+        atWordStart = false
+      }
+    }
+    return out
+  }
+
+  /// The longest common prefix of self and other, compared by character
+  /// (case- and diacritic-insensitively when the options say so).
+  public func commonPrefix<T: StringProtocol>(with other: T, options: String.CompareOptions = []) -> String {
+    var out = ""
+    var a = self.makeIterator(), b = other.makeIterator()
+    while let x = a.next(), let y = b.next() {
+      let same = options.isEmpty ? x == y : String(x).compare(String(y), options: options) == .orderedSame
+      guard same else { break }
+      out.append(x)
+    }
+    return out
+  }
 }
 
 // MARK: - objects as C variadic arguments (%@)
@@ -455,4 +504,12 @@ extension String: CVarArg {
 }
 extension Substring: CVarArg {
   public var _cVarArgEncoding: [Int] { return String(self)._cVarArgEncoding }
+}
+
+extension String {
+  internal static func _dottedILocale(_ locale: Locale?) -> Bool {
+    guard let id = locale?.identifier else { return false }
+    let lang = id.split(whereSeparator: { $0 == "_" || $0 == "-" }).first.map(String.init) ?? id
+    return lang == "tr" || lang == "az"
+  }
 }

@@ -25,12 +25,19 @@ public struct URLComponents: Hashable, Equatable, Sendable, CustomStringConverti
 
   public init() {}
 
+  /// As on macOS 14 and later, characters a URL cannot hold are
+  /// percent-encoded rather than making the string invalid.
   public init?(string: __shared String) {
-    guard let parsed = URLComponents._parse(string) else { return nil }
-    self = parsed
+    self.init(string: string, encodingInvalidCharacters: true)
   }
   public init?(string: __shared String, encodingInvalidCharacters: Bool) {
-    self.init(string: string)
+    if let parsed = URLComponents._parse(string) {
+      self = parsed
+    } else if encodingInvalidCharacters, let parsed = URLComponents._parse(URL._percentEncodeInvalid(string)) {
+      self = parsed
+    } else {
+      return nil
+    }
   }
   public init?(url: __shared URL, resolvingAgainstBaseURL resolve: Bool) {
     self.init(string: url.absoluteString)
@@ -173,7 +180,7 @@ public struct URLComponents: Hashable, Equatable, Sendable, CustomStringConverti
 
   /// Characters a query item's name or value must encode (on top of the
   /// query's own rules): the item separators.
-  internal static let _queryItemAllowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+"))
+  internal static let _queryItemAllowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&="))
 
   public var queryItems: [URLQueryItem]? {
     get {
