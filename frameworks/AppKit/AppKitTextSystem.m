@@ -362,6 +362,20 @@ static NSTextInputContext *current_context;
 @implementation NSText
 @end
 
+/* One undoable replacement: what to put back (`old`) over `range`, and
+ * the selection to restore. */
+@interface _BNTextUndo : NSObject {
+  @public
+    NSRange range;
+    NSString *old;
+}
+@end
+@implementation _BNTextUndo
+@end
+@interface NSTextView (BittenUndoManager)
+- (id)_bn_undoManager;
+@end
+
 @implementation NSTextView {
     NSMutableAttributedString *_storage;
     NSTextContainer *_container;
@@ -375,6 +389,7 @@ static NSTextInputContext *current_context;
     BOOL _editable, _selectable, _rich, _drawsBackground, _allowsUndo, _hResizable, _vResizable, _fieldEditor,
         _usesFindBar, _importsGraphics, _continuousSpellChecking;
     __weak id<NSTextViewDelegate> _delegate;
+    _BNTextUndo *_typingUndo; /* the open "Typing" step, extended while typing continues */
 }
 - (instancetype)initWithFrame:(NSRect)frame textContainer:(NSTextContainer *)container {
     self = [super initWithFrame:frame];
@@ -497,6 +512,7 @@ static NSTextInputContext *current_context;
 - (void)setDelegate:(id<NSTextViewDelegate>)d { _delegate = d; }
 - (NSRange)selectedRange { return _selected; }
 - (void)setSelectedRange:(NSRange)r {
+    _typingUndo = nil; /* typing elsewhere is a new step */
     NSUInteger n = _storage.length;
     if (r.location > n) r.location = n;
     if (NSMaxRange(r) > n) r.length = n - r.location;
@@ -544,10 +560,42 @@ static NSTextInputContext *current_context;
 - (void)didChangeText { [self _bn_changed:YES]; }
 - (void)_bn_replace:(NSRange)r with:(NSString *)s {
     if (![self shouldChangeTextInRange:r replacementString:s]) return;
+    [self _bn_noteUndoFor:r with:s];
     [_storage replaceCharactersInRange:r
                   withAttributedString:[[NSAttributedString alloc] initWithString:s attributes:self._bn_attributes]];
     _selected = NSMakeRange(r.location + s.length, 0);
     [self didChangeText];
+}
+/* Undo, when the view allows it: each replacement registers its inverse
+ * with the undo manager. Characters typed one after another at the
+ * insertion point extend one step ("Undo Typing"), as in AppKit; moving
+ * the selection or starting a new line ends it. */
+- (void)_bn_noteUndoFor:(NSRange)r with:(NSString *)s {
+    if (!_allowsUndo) return;
+    NSUndoManager *um = [self _bn_undoManager];
+    if (!um || !um.isUndoRegistrationEnabled) return;
+    BOOL replaying = um.isUndoing || um.isRedoing;
+    BOOL typing = !replaying && r.length == 0 && s.length > 0 && [s rangeOfString:@"\n"].location == NSNotFound;
+    if (typing && _typingUndo && r.location == NSMaxRange(_typingUndo->range)) {
+        _typingUndo->range.length += s.length;
+        return;
+    }
+    _BNTextUndo *u = [_BNTextUndo new];
+    u->range = NSMakeRange(r.location, s.length);
+    u->old = [_storage.string substringWithRange:r];
+    _typingUndo = typing ? u : nil;
+    __weak NSTextView *weakSelf = self;
+    [um registerUndoWithTarget:self handler:^(id target) {
+        NSTextView *tv = weakSelf;
+        if (!tv) return;
+        tv->_typingUndo = nil;
+        NSRange at = u->range;
+        if (NSMaxRange(at) > tv->_storage.length) return;
+        [tv _bn_replace:at with:u->old];
+        /* the text put back is selected; with none, the insertion point is where it was */
+        tv.selectedRange = NSMakeRange(at.location, u->old.length);
+    }];
+    if (!replaying) [um setActionName:typing ? @"Typing" : @""];
 }
 - (void)insertText:(id)text {
     NSString *s = [text isKindOfClass:[NSAttributedString class]] ? [text string] : text;
