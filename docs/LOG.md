@@ -6357,3 +6357,15 @@ Also changed:
 - `NSAttributedString.Key` is a typed extensible enum as on Apple. AppKit's key constants have that type, and `NSLinkAttributeName` is added. At the ObjC level the keys are still NSString, so the ABI does not change.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Unicode differential test
+
+`tests/swiftlib/unibehaviour` (86 cases: grapheme breaking for emoji, flags, ZWJ sequences and Indic clusters; scalar and Character properties; canonical equivalence; case mapping; string views; transcoding) found:
+- `Unicode.Scalar.Properties.canonicalCombiningClass` and the `Unicode.CanonicalCombiningClass` type were missing.
+- `numericValue` was nil for fractions and large values (½, Ⅿ). The 378 such scalars from UnicodeData.txt are in the new stdlib/UnicodeNumeric.swift, parsed on first use.
+- `String(Substring.UTF8View)` and `String(Substring.UTF16View)` (failable) and `String(Substring.UnicodeScalarView)` were missing, and so were `UTF8.width` and `UTF16.width`.
+- Escapes pad their hex digits as Apple's do: `\u{07}`, `\u{00E9}`. The older printing test's hand-written `\u{1}` is now `\u{01}`.
+
+Grapheme breaking and the properties themselves all matched. Scalar names (`properties.name`) are left out: they would need about 1 MB of tables, and the target app does not use them.
+
+Target app (total `^MISSING`): 0 -> 0.

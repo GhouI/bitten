@@ -100,7 +100,8 @@ extension Unicode.Scalar.Properties {
   }
   public var numericValue: Double? {
     guard numericType != nil else { return nil }
-    return _integerValue.map(Double.init)
+    if let v = _integerValue { return Double(v) }
+    return _numericExtraTable[_value]
   }
 
   public var lowercaseMapping: String { return String(_scalar).lowercased() }
@@ -214,5 +215,43 @@ internal func _titlecaseSpecial(_ v: UInt32) -> String? {
   case 0x1FC7: return str(0x0397, 0x0342, 0x0345)
   case 0x1FF7: return str(0x03A9, 0x0342, 0x0345)
   default: return nil
+  }
+}
+
+extension Unicode {
+  /// A scalar's canonical combining class: the order of combining marks
+  /// under normalization (0 for most characters, 230 for marks above...).
+  @frozen
+  public struct CanonicalCombiningClass: Comparable, Hashable, RawRepresentable, Sendable {
+    public let rawValue: UInt8
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+    public static func < (lhs: Self, rhs: Self) -> Bool { return lhs.rawValue < rhs.rawValue }
+
+    public static let notReordered = Self(rawValue: 0)
+    public static let overlay = Self(rawValue: 1)
+    public static let nukta = Self(rawValue: 7)
+    public static let kanaVoicing = Self(rawValue: 8)
+    public static let virama = Self(rawValue: 9)
+    public static let attachedBelowLeft = Self(rawValue: 200)
+    public static let attachedBelow = Self(rawValue: 202)
+    public static let attachedAbove = Self(rawValue: 214)
+    public static let attachedAboveRight = Self(rawValue: 216)
+    public static let belowLeft = Self(rawValue: 218)
+    public static let below = Self(rawValue: 220)
+    public static let belowRight = Self(rawValue: 222)
+    public static let left = Self(rawValue: 224)
+    public static let right = Self(rawValue: 226)
+    public static let aboveLeft = Self(rawValue: 228)
+    public static let above = Self(rawValue: 230)
+    public static let aboveRight = Self(rawValue: 232)
+    public static let doubleBelow = Self(rawValue: 233)
+    public static let doubleAbove = Self(rawValue: 234)
+    public static let iotaSubscript = Self(rawValue: 240)
+  }
+}
+
+extension Unicode.Scalar.Properties {
+  public var canonicalCombiningClass: Unicode.CanonicalCombiningClass {
+    return Unicode.CanonicalCombiningClass(rawValue: _combiningClass(_scalar.value))
   }
 }

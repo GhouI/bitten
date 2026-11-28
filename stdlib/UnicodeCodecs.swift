@@ -110,3 +110,19 @@ extension FixedWidthInteger {
     self = value
   }
 }
+
+extension Unicode.UTF8 {
+  /// The number of UTF-8 code units a scalar takes.
+  @inlinable public static func width(_ x: Unicode.Scalar) -> Int {
+    switch x.value {
+    case 0..<0x80: return 1
+    case 0x80..<0x800: return 2
+    case 0x800..<0x1_0000: return 3
+    default: return 4
+    }
+  }
+}
+extension Unicode.UTF16 {
+  /// The number of UTF-16 code units a scalar takes.
+  @inlinable public static func width(_ x: Unicode.Scalar) -> Int { return x.value <= 0xFFFF ? 1 : 2 }
+}

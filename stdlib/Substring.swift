@@ -378,3 +378,33 @@ extension Substring.UnicodeScalarView: RangeReplaceableCollection {
 }
 
 extension Slice: @unchecked Sendable where Base: Sendable, Base.Index: Sendable {}
+
+extension String {
+  /// The text of a substring's code units, or nil when they do not start
+  /// and end on scalar boundaries.
+  public init?(_ codeUnits: Substring.UTF8View) {
+    let base = String(codeUnits._slice._base._guts)
+    guard let a = codeUnits._slice._startIndex.samePosition(in: base.unicodeScalars),
+          let b = codeUnits._slice._endIndex.samePosition(in: base.unicodeScalars) else { return nil }
+    var out = String()
+    out.unicodeScalars.append(contentsOf: base.unicodeScalars[a..<b])
+    self = out
+  }
+  public init?(_ codeUnits: Substring.UTF16View) {
+    let base = String(codeUnits._slice._base._guts)
+    guard let a = codeUnits._slice._startIndex.samePosition(in: base.unicodeScalars),
+          let b = codeUnits._slice._endIndex.samePosition(in: base.unicodeScalars) else { return nil }
+    var out = String()
+    out.unicodeScalars.append(contentsOf: base.unicodeScalars[a..<b])
+    self = out
+  }
+}
+
+extension String {
+  /// The text of a substring's scalars.
+  public init(_ unicodeScalars: Substring.UnicodeScalarView) {
+    var out = String()
+    out.unicodeScalars.append(contentsOf: unicodeScalars._slice)
+    self = out
+  }
+}

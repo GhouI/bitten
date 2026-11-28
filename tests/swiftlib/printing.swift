@@ -73,7 +73,7 @@ var failures = 0
   expect(String(describing: opaque(Named())), "named!", 2048, &bad)
   expect(String(describing: opaque(Debuggable())), "dbg", 4096, &bad)
   expect(String(reflecting: opaque("a\n\"b\"\t\\")), "\"a\\n\\\"b\\\"\\t\\\\\"", 8192, &bad)
-  expect(String(reflecting: opaque("é\u{1}")), "\"é\\u{1}\"", 16384, &bad)
+  expect(String(reflecting: opaque("é\u{1}")), "\"é\\u{01}\"", 16384, &bad)
   expect(String(describing: opaque(Character("x"))), "x", 32768, &bad)
   expect(String(reflecting: opaque(Character("x"))), "\"x\"", 1 << 16, &bad)
   expect(String(describing: opaque(AnyHashable(5))), "5", 1 << 17, &bad)
