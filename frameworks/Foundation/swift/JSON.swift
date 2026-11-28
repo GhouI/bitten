@@ -308,10 +308,10 @@ internal final class _JSONEncoderImpl: Encoder {
     return _JSONSingleEncoder(encoder: self)
   }
 
-  func boxDouble(_ d: Double) throws -> _JSONValue {
+  func boxDouble(_ d: Double, at key: (any CodingKey)? = nil, path: [any CodingKey]? = nil) throws -> _JSONValue {
     if d.isNaN || d.isInfinite {
       guard case let .convertToString(pos, neg, nan) = options.nonConformingFloatEncodingStrategy else {
-        throw EncodingError.invalidValue(d, EncodingError.Context(codingPath: codingPath,
+        throw EncodingError.invalidValue(d, EncodingError.Context(codingPath: path ?? key.map { codingPath + [$0] } ?? codingPath,
           debugDescription: "Unable to encode Double.\(d) directly in JSON."))
       }
       return .string(d.isNaN ? nan : d > 0 ? pos : neg)
@@ -322,8 +322,8 @@ internal final class _JSONEncoderImpl: Encoder {
   }
   /// A Float written with its own shortest digits (0.1, not the Double
   /// 0.10000000149011612 it widens to).
-  func boxFloat(_ f: Float) throws -> _JSONValue {
-    if f.isNaN || f.isInfinite { return try boxDouble(Double(f)) }
+  func boxFloat(_ f: Float, at key: (any CodingKey)? = nil, path: [any CodingKey]? = nil) throws -> _JSONValue {
+    if f.isNaN || f.isInfinite { return try boxDouble(Double(f), at: key, path: path) }
     var s = f.description
     if s.hasSuffix(".0") { s.removeLast(2) }
     return .number(s)
@@ -335,8 +335,8 @@ internal final class _JSONEncoderImpl: Encoder {
     if T.self == String.self { return .string(unsafeBitCast(value, to: String.self)) }
     if T.self == Int.self { return .number(String(unsafeBitCast(value, to: Int.self))) }
     if T.self == Bool.self { return .bool(unsafeBitCast(value, to: Bool.self)) }
-    if T.self == Double.self { return try boxDouble(unsafeBitCast(value, to: Double.self)) }
-    if T.self == Float.self { return try boxFloat(unsafeBitCast(value, to: Float.self)) }
+    if T.self == Double.self { return try boxDouble(unsafeBitCast(value, to: Double.self), at: key) }
+    if T.self == Float.self { return try boxFloat(unsafeBitCast(value, to: Float.self), at: key) }
     if T.self == Int64.self { return .number(String(unsafeBitCast(value, to: Int64.self))) }
     if T.self == Int32.self { return .number(String(unsafeBitCast(value, to: Int32.self))) }
     if T.self == UInt.self { return .number(String(unsafeBitCast(value, to: UInt.self))) }
@@ -364,6 +364,9 @@ internal final class _JSONEncoderImpl: Encoder {
       }
     } else if T.self == URL.self || T.self == NSURL.self, let url = value as? URL {
       return .string(url.absoluteString)
+    } else if T.self == Decimal.self, let d = value as? Decimal {
+      // a plain number with the decimal's own digits
+      return .number(d.description)
     }
     let sub = _JSONEncoderImpl(options: options, parent: self, key: key)
     try value.encode(to: sub)
@@ -393,8 +396,8 @@ internal struct _JSONKeyedEncoder<Key: CodingKey>: KeyedEncodingContainerProtoco
   mutating func encodeNil(forKey key: Key) throws { node.set(encoder.key(key), _JSONNode(.null)) }
   mutating func encode(_ value: Bool, forKey key: Key) throws { node.set(encoder.key(key), _JSONNode(.bool(value))) }
   mutating func encode(_ value: String, forKey key: Key) throws { node.set(encoder.key(key), _JSONNode(.string(value))) }
-  mutating func encode(_ value: Double, forKey key: Key) throws { node.set(encoder.key(key), _JSONNode(try encoder.boxDouble(value))) }
-  mutating func encode(_ value: Float, forKey key: Key) throws { node.set(encoder.key(key), _JSONNode(try encoder.boxFloat(value))) }
+  mutating func encode(_ value: Double, forKey key: Key) throws { node.set(encoder.key(key), _JSONNode(try encoder.boxDouble(value, path: codingPath + [key]))) }
+  mutating func encode(_ value: Float, forKey key: Key) throws { node.set(encoder.key(key), _JSONNode(try encoder.boxFloat(value, path: codingPath + [key]))) }
   mutating func encode(_ value: Int, forKey key: Key) throws { node.set(encoder.key(key), _JSONNode(.number(String(value)))) }
   mutating func encode(_ value: Int8, forKey key: Key) throws { node.set(encoder.key(key), _JSONNode(.number(String(value)))) }
   mutating func encode(_ value: Int16, forKey key: Key) throws { node.set(encoder.key(key), _JSONNode(.number(String(value)))) }
@@ -690,7 +693,13 @@ internal struct _JSONParser {
         items.append(try parseValue(depth: depth + 1))
         skipSpace()
         guard i < bytes.count else { throw Failure(message: "Unexpected end of file in array.") }
-        if bytes[i] == 44 { i += 1; continue }
+        if bytes[i] == 44 {
+          // one trailing comma is allowed, as in Apple's parser
+          i += 1
+          skipSpace()
+          if i < bytes.count && bytes[i] == 93 { i += 1; return .array(items) }
+          continue
+        }
         if bytes[i] == 93 { i += 1; return .array(items) }
         throw Failure(message: "Badly formed array around character \(i).")
       }
@@ -710,7 +719,12 @@ internal struct _JSONParser {
         members.append((key, try parseValue(depth: depth + 1)))
         skipSpace()
         guard i < bytes.count else { throw Failure(message: "Unexpected end of file in object.") }
-        if bytes[i] == 44 { i += 1; continue }
+        if bytes[i] == 44 {
+          i += 1
+          skipSpace()
+          if i < bytes.count && bytes[i] == 125 { i += 1; return .object(members) }
+          continue
+        }
         if bytes[i] == 125 { i += 1; return .object(members) }
         throw Failure(message: "Badly formed object around character \(i).")
       }
@@ -978,7 +992,8 @@ internal final class _JSONDecoderImpl: Decoder {
       case .iso8601:
         let s = try unboxString(v, path: path())
         guard let d = _iso8601Date(s) else {
-          throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: path(), debugDescription: "Expected date string to be ISO8601-formatted."))
+          // Apple reports the enclosing decoder's path here, not the key's.
+          throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: codingPath, debugDescription: "Expected date string to be ISO8601-formatted."))
         }
         return d as! T
       case .custom(let f):
@@ -996,6 +1011,8 @@ internal final class _JSONDecoderImpl: Decoder {
       case .custom(let f):
         return try f(child()) as! T
       }
+    } else if type == Decimal.self, case .number(let text) = v, let d = Decimal(string: text) {
+      return d as! T
     } else if type == URL.self {
       let s = try unboxString(v, path: path())
       guard let u = URL(string: s) else {

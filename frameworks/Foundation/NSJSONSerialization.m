@@ -224,7 +224,13 @@ static id parse_value(struct parser *ps, int depth) {
             if (!value) return nil;
             d[key] = value;
             skip_ws(ps);
-            if (ps->p < ps->end && *ps->p == ',') { ps->p++; continue; }
+            if (ps->p < ps->end && *ps->p == ',') {
+                /* one trailing comma is allowed, as in Apple's parser */
+                ps->p++;
+                skip_ws(ps);
+                if (ps->p < ps->end && *ps->p == '}') { ps->p++; break; }
+                continue;
+            }
             if (ps->p < ps->end && *ps->p == '}') { ps->p++; break; }
             ps->error = "expected ',' or '}'";
             return nil;
@@ -241,7 +247,12 @@ static id parse_value(struct parser *ps, int depth) {
             if (!value) return nil;
             [a addObject:value];
             skip_ws(ps);
-            if (ps->p < ps->end && *ps->p == ',') { ps->p++; continue; }
+            if (ps->p < ps->end && *ps->p == ',') {
+                ps->p++;
+                skip_ws(ps);
+                if (ps->p < ps->end && *ps->p == ']') { ps->p++; break; }
+                continue;
+            }
             if (ps->p < ps->end && *ps->p == ']') { ps->p++; break; }
             ps->error = "expected ',' or ']'";
             return nil;

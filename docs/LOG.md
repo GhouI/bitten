@@ -6263,3 +6263,13 @@ Debugging aids:
 - `AnyKeyPath.debugDescription` (`\Root.a.b?.c!`): stored offsets are mapped back to field names through field descriptors.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Codable differential test
+
+`tests/swiftlib/codbehaviour` (63 cases: JSON key, date, data and float strategies; nested, unkeyed and super containers; error paths; property list coders) found and fixed:
+- `URL(string:)` percent-encodes characters a URL cannot hold (`"file:///tmp/a b"`), as Foundation does for apps built with the macOS 14 SDK or later. It used to return nil.
+- JSONDecoder and JSONSerialization accept one trailing comma in arrays and objects.
+- JSONEncoder writes Decimal as a plain number, and JSONDecoder reads it from the number's own digits.
+- Error coding paths: a non-conforming Double names its key; the ISO 8601 date error reports the enclosing path, as Apple's coder does.
+
+Target app (total `^MISSING`): 0 -> 0.
