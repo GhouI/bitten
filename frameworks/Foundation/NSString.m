@@ -37,11 +37,124 @@ static void out_utf16(struct outbuf *o, const unichar *chars, size_t n) {
     CFRelease(s);
 }
 
+/* Arguments, read either in order from the va_list or, for formats with
+ * positions ("%2$@ %1$@"), all up front: a first pass learns each
+ * position's type so the va_list can be walked in order. */
+enum { ARG_INT, ARG_LONG, ARG_DOUBLE, ARG_LDOUBLE, ARG_PTR };
+union fmt_arg {
+    int i;
+    long l;
+    double d;
+    long double ld;
+    void *p;
+};
+struct fmt_args {
+    va_list ap;
+    union fmt_arg *vals; /* positional mode */
+    int count;
+};
+static union fmt_arg next_arg(struct fmt_args *a, int pos, int kind) {
+    union fmt_arg v;
+    memset(&v, 0, sizeof v);
+    if (a->vals) {
+        if (pos >= 1 && pos <= a->count) v = a->vals[pos - 1];
+        return v;
+    }
+    switch (kind) {
+    case ARG_INT: v.i = va_arg(a->ap, int); break;
+    case ARG_LONG: v.l = va_arg(a->ap, long); break;
+    case ARG_DOUBLE: v.d = va_arg(a->ap, double); break;
+    case ARG_LDOUBLE: v.ld = va_arg(a->ap, long double); break;
+    default: v.p = va_arg(a->ap, void *); break;
+    }
+    return v;
+}
+
+/* One conversion's parts. */
+struct fmt_spec {
+    int pos;              /* 1-based position, 0 when none */
+    char flags[8];
+    int width_star, prec_star;
+    char width[12], prec[12];
+    int has_prec;
+    int longs, is_size, is_longdouble, shorts;
+    char type;
+};
+static const char *parse_spec(const char *p, struct fmt_spec *sp) {
+    memset(sp, 0, sizeof *sp);
+    const char *q = p;
+    int num = 0;
+    while (*q >= '0' && *q <= '9') num = num * 10 + (*q++ - '0');
+    if (*q == '$' && q > p) { sp->pos = num; p = q + 1; }
+    size_t n = 0;
+    while (*p && strchr("-+ #0'", *p)) { if (n < sizeof sp->flags - 1 && *p != '\'') sp->flags[n++] = *p; p++; }
+    if (*p == '*') { sp->width_star = 1; p++; while (*p >= '0' && *p <= '9') p++; if (*p == '$') p++; }
+    else { n = 0; while (*p >= '0' && *p <= '9') { if (n < sizeof sp->width - 1) sp->width[n++] = *p; p++; } }
+    if (*p == '.') {
+        sp->has_prec = 1;
+        p++;
+        if (*p == '*') { sp->prec_star = 1; p++; while (*p >= '0' && *p <= '9') p++; if (*p == '$') p++; }
+        else { n = 0; while (*p >= '0' && *p <= '9') { if (n < sizeof sp->prec - 1) sp->prec[n++] = *p; p++; } }
+    }
+    for (;; p++) {
+        if (*p == 'l') sp->longs++;
+        else if (*p == 'q') sp->longs = 2;
+        else if (*p == 'z' || *p == 't' || *p == 'j') sp->is_size = 1;
+        else if (*p == 'L') sp->is_longdouble = 1;
+        else if (*p == 'h') sp->shorts++;
+        else break;
+    }
+    sp->type = *p;
+    return *p ? p + 1 : p;
+}
+static int spec_kind(const struct fmt_spec *sp) {
+    switch (sp->type) {
+    case 'd': case 'i': case 'u': case 'o': case 'x': case 'X':
+        return sp->longs >= 1 || sp->is_size ? ARG_LONG : ARG_INT;
+    case 'c': case 'C': return ARG_INT;
+    case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
+        return sp->is_longdouble ? ARG_LDOUBLE : ARG_DOUBLE;
+    default: return ARG_PTR;
+    }
+}
+
 char *BNFormatUTF8(NSString *format, va_list args) {
     struct outbuf o = {malloc(64), 0, 64};
     o.p[0] = 0;
     const char *f = format ? format.UTF8String : "";
     if (!f) f = "";
+    struct fmt_args a;
+    va_copy(a.ap, args);
+    a.vals = NULL;
+    a.count = 0;
+    /* positional formats: learn the types, then read every argument */
+    if (strchr(f, '$')) {
+        int kinds[64], maxpos = 0;
+        for (int i = 0; i < 64; i++) kinds[i] = ARG_INT;
+        for (const char *p = strchr(f, '%'); p; p = strchr(p, '%')) {
+            if (p[1] == '%') { p += 2; continue; }
+            struct fmt_spec sp;
+            p = parse_spec(p + 1, &sp);
+            if (sp.pos >= 1 && sp.pos <= 64 && sp.type && sp.type != '%') {
+                kinds[sp.pos - 1] = spec_kind(&sp);
+                if (sp.pos > maxpos) maxpos = sp.pos;
+            }
+        }
+        if (maxpos) {
+            a.vals = calloc((size_t)maxpos, sizeof *a.vals);
+            for (int i = 0; i < maxpos; i++) {
+                switch (kinds[i]) {
+                case ARG_INT: a.vals[i].i = va_arg(a.ap, int); break;
+                case ARG_LONG: a.vals[i].l = va_arg(a.ap, long); break;
+                case ARG_DOUBLE: a.vals[i].d = va_arg(a.ap, double); break;
+                case ARG_LDOUBLE: a.vals[i].ld = va_arg(a.ap, long double); break;
+                default: a.vals[i].p = va_arg(a.ap, void *); break;
+                }
+            }
+            a.count = maxpos;
+        }
+    }
+    int seq = 0; /* the next position for conversions without one */
     while (*f) {
         const char *pct = strchr(f, '%');
         if (!pct) {
@@ -49,84 +162,76 @@ char *BNFormatUTF8(NSString *format, va_list args) {
             break;
         }
         out_bytes(&o, f, (size_t)(pct - f));
-        /* parse one conversion: %[position$][flags][width][.precision][length]type */
+        struct fmt_spec sp;
+        const char *after = parse_spec(pct + 1, &sp);
+        char type = sp.type;
+        if (!type) break;
+        f = after;
+        if (type == '%') {
+            out_bytes(&o, "%", 1);
+            continue;
+        }
+        /* rebuild a printf spec without the position */
         char spec[64];
         size_t n = 0;
-        const char *p = pct + 1;
         spec[n++] = '%';
-        while (*p && strchr("-+ #0'", *p) && n < 40) spec[n++] = *p++;
-        int width = -1, precision = -1;
-        if (*p == '*') {
-            width = va_arg(args, int);
-            p++;
+        n += (size_t)snprintf(spec + n, sizeof spec - n, "%s", sp.flags);
+        if (sp.width_star) {
+            int w = next_arg(&a, ++seq, ARG_INT).i;
+            n += (size_t)snprintf(spec + n, sizeof spec - n, "%d", w);
         } else {
-            while (*p >= '0' && *p <= '9' && n < 40) spec[n++] = *p++;
+            n += (size_t)snprintf(spec + n, sizeof spec - n, "%s", sp.width);
         }
-        if (width >= 0) n += (size_t)snprintf(spec + n, sizeof spec - n, "%d", width);
-        if (*p == '.') {
-            spec[n++] = *p++;
-            if (*p == '*') {
-                precision = va_arg(args, int);
-                p++;
-                n += (size_t)snprintf(spec + n, sizeof spec - n, "%d", precision < 0 ? 0 : precision);
+        if (sp.has_prec) {
+            if (sp.prec_star) {
+                int pr = next_arg(&a, ++seq, ARG_INT).i;
+                n += (size_t)snprintf(spec + n, sizeof spec - n, ".%d", pr < 0 ? 0 : pr);
             } else {
-                while (*p >= '0' && *p <= '9' && n < 50) spec[n++] = *p++;
+                n += (size_t)snprintf(spec + n, sizeof spec - n, ".%s", sp.prec);
             }
         }
-        int longs = 0, is_size = 0, is_longdouble = 0, shorts = 0;
-        for (;; p++) {
-            if (*p == 'l') longs++;
-            else if (*p == 'q') longs = 2;
-            else if (*p == 'z' || *p == 't' || *p == 'j') is_size = 1;
-            else if (*p == 'L') is_longdouble = 1;
-            else if (*p == 'h') shorts++;
-            else break;
-        }
-        char type = *p;
-        if (!type) break;
-        f = p + 1;
+        int pos = sp.pos ? sp.pos : ++seq;
+        int kind = spec_kind(&sp);
         char tmp[512];
         switch (type) {
-        case '%':
-            out_bytes(&o, "%", 1);
-            break;
         case '@': {
-            id obj = va_arg(args, id);
+            id obj = (__bridge id)next_arg(&a, pos, ARG_PTR).p;
             NSString *d = BNDescribe(obj);
             const char *u = d.UTF8String;
             if (u) out_bytes(&o, u, strlen(u));
             break;
         }
         case 'd': case 'i': case 'u': case 'o': case 'x': case 'X': case 'c': {
-            spec[n] = 0;
             int len;
+            union fmt_arg v = next_arg(&a, pos, kind);
             if (type == 'c') {
                 snprintf(spec + n, sizeof spec - n, "c");
-                len = snprintf(tmp, sizeof tmp, spec, va_arg(args, int));
-            } else if (longs >= 1 || is_size) {
+                len = snprintf(tmp, sizeof tmp, spec, v.i);
+            } else if (kind == ARG_LONG) {
                 snprintf(spec + n, sizeof spec - n, "ll%c", type);
-                len = snprintf(tmp, sizeof tmp, spec, (long long)va_arg(args, long));
+                len = snprintf(tmp, sizeof tmp, spec, (long long)v.l);
             } else {
-                snprintf(spec + n, sizeof spec - n, "%s%c", shorts == 2 ? "hh" : shorts == 1 ? "h" : "", type);
-                len = snprintf(tmp, sizeof tmp, spec, va_arg(args, int));
+                snprintf(spec + n, sizeof spec - n, "%s%c", sp.shorts == 2 ? "hh" : sp.shorts == 1 ? "h" : "", type);
+                len = snprintf(tmp, sizeof tmp, spec, v.i);
             }
             if (len > 0) out_bytes(&o, tmp, (size_t)len < sizeof tmp ? (size_t)len : sizeof tmp - 1);
             break;
         }
         case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A': {
             int len;
-            if (is_longdouble) {
+            union fmt_arg v = next_arg(&a, pos, kind);
+            if (kind == ARG_LDOUBLE) {
                 snprintf(spec + n, sizeof spec - n, "L%c", type);
-                len = snprintf(tmp, sizeof tmp, spec, va_arg(args, long double));
+                len = snprintf(tmp, sizeof tmp, spec, v.ld);
             } else {
                 snprintf(spec + n, sizeof spec - n, "%c", type);
-                len = snprintf(tmp, sizeof tmp, spec, va_arg(args, double));
+                len = snprintf(tmp, sizeof tmp, spec, v.d);
             }
             if (len > 0) out_bytes(&o, tmp, (size_t)len < sizeof tmp ? (size_t)len : sizeof tmp - 1);
             break;
         }
         case 's': {
-            const char *s = va_arg(args, const char *);
+            const char *s = next_arg(&a, pos, ARG_PTR).p;
             if (!s) s = "(null)";
             snprintf(spec + n, sizeof spec - n, "s");
             int len = snprintf(NULL, 0, spec, s);
@@ -139,17 +244,17 @@ char *BNFormatUTF8(NSString *format, va_list args) {
             break;
         }
         case 'p': {
-            int len = snprintf(tmp, sizeof tmp, "%p", va_arg(args, void *));
+            int len = snprintf(tmp, sizeof tmp, "%p", next_arg(&a, pos, ARG_PTR).p);
             out_bytes(&o, tmp, (size_t)len);
             break;
         }
         case 'C': {
-            unichar c = (unichar)va_arg(args, int);
+            unichar c = (unichar)next_arg(&a, pos, ARG_INT).i;
             out_utf16(&o, &c, 1);
             break;
         }
         case 'S': {
-            const unichar *s = va_arg(args, const unichar *);
+            const unichar *s = next_arg(&a, pos, ARG_PTR).p;
             size_t len = 0;
             while (s && s[len]) len++;
             if (s) out_utf16(&o, s, len);
@@ -160,6 +265,8 @@ char *BNFormatUTF8(NSString *format, va_list args) {
             break;
         }
     }
+    va_end(a.ap);
+    free(a.vals);
     return o.p;
 }
 

@@ -6303,3 +6303,20 @@ Also fixed:
 - Function values print as `(Function)`.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Data and URL differential test
+
+`tests/swiftlib/databehaviour` (39 cases: Data, URL, URLComponents, percent encoding, UUID, `String(format:)`, Foundation String APIs) found and fixed:
+- `URL.user` and `URL.password` were stubs that returned nil. NSURL now parses the userinfo (`-user` and `-password`). It also keeps the scheme's case as written and strips the brackets from an IPv6 host.
+- Format strings handle positional arguments (`%2$@ %1$@`). A first pass learns each position's type, then the va_list is read in order. This covers NSString, NSLog and exceptions.
+- Collections that are their own slice (Data, ArraySlice, Substring) keep their indices through `removeFirst`, as in Apple's library.
+- `URL.appending(path:)` no longer leaves a directory's trailing slash behind; `URL.appending(queryItems:)` is added.
+- URLComponents:
+  - `URLComponents(string:)` percent-encodes invalid characters, as for the macOS 14 SDK;
+  - query items keep `+`.
+- `addingPercentEncoding` always encodes non-ASCII characters.
+- New string methods:
+  - `uppercased(with:)`, `lowercased(with:)` and `capitalized(with:)`, with Turkish and Azerbaijani i;
+  - `commonPrefix(with:options:)`.
+
+Target app (total `^MISSING`): 0 -> 0.

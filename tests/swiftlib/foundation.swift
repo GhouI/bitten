@@ -294,7 +294,7 @@ final class Watched: NSObject { var level = 7 }
   d.host = "localhost"
   d.path = "/x y"
   if d.string != "http://localhost/x%20y" { bad |= 64 }
-  if URLComponents(string: "not a url") != nil { bad |= 128 }
+  if URLComponents(string: "not a url", encodingInvalidCharacters: false) != nil || URLComponents(string: "not a url")?.percentEncodedPath != "not%20a%20url" { bad |= 128 }
   // resource values
   let dir = URL(fileURLWithPath: "/tmp")
   let file = URL(fileURLWithPath: "/tmp/bitten-swl-res")
