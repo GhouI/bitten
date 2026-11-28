@@ -6562,3 +6562,15 @@ Target app (total `^MISSING`): 0 -> 0.
 Display names (`localizedString(for…)`, time zone names) are left out: they would need CLDR name tables, and the target app uses none.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Combine: operators, subscriptions that end, per-object objectWillChange
+
+A hand-written behaviour test (`combinebehaviour`, 26 checks against what Apple's Combine does) drove this.
+
+- Map, Drop, ReceiveOn and MergeMany are built on one operator subscription. It is both the upstream's subscriber and the downstream's subscription, and it cancels the upstream when it finishes or is cancelled. The global `_keepAlive` array, which kept every subscription alive for the life of the program, is gone: a cancelled or released `AnyCancellable` now frees its chain.
+- New operators: filter, compactMap, removeDuplicates, scan, drop(while:), prefix/first/output(at:/in:), prefix(while:), first(where:), last, collect (all and by count), mapError, replaceError, setFailureType, handleEvents, catch, delay, debounce, flatMap, merge, combineLatest, zip, switchToLatest and share.
+- New publishers: Empty, Fail, Deferred, Future, and `Publishers.Sequence` with `Sequence.publisher`.
+- `objectWillChange` is kept as an associated object of its object instead of in a table keyed by address. It goes away with the object, and a new object at the same address gets a new publisher. The lock that guards it starts zeroed: a lock from uninitialized memory hung the target app's launch before its network monitor started, and its updater was left with automatic installs off.
+- stdlib: the CountableRange, CountableClosedRange and CountablePartialRangeFrom typealiases.
+
+Target app (total `^MISSING`): 0 -> 0.

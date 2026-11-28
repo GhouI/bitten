@@ -284,18 +284,93 @@ public struct Just<Output>: Publisher {
 
 public enum Publishers {}
 
+/// One subscription through an operator: the upstream publisher's
+/// subscriber and the downstream subscriber's subscription. Demand goes
+/// up, values and completion come down through the operator's closures;
+/// cancelling it cancels upstream, and once finished or cancelled it lets
+/// go of both ends (no subscription outlives its subscriber).
+final class _OperatorSubscription<Input, UpstreamFailure: Error, Downstream: Subscriber>: Subscriber, Subscription {
+  typealias Failure = UpstreamFailure
+  private(set) var downstream: Downstream?
+  private var upstream: Subscription?
+  /// What a value does: emits (returning the downstream's extra demand),
+  /// or not (returning the demand to ask upstream for in its place).
+  let onValue: (Input, _OperatorSubscription) -> Subscribers.Demand
+  let onCompletion: (Subscribers.Completion<UpstreamFailure>, _OperatorSubscription) -> Void
+  /// Called when the downstream cancels (inner subscriptions to cancel too).
+  var onCancel: (() -> Void)?
+  init(_ downstream: Downstream,
+       value: @escaping (Input, _OperatorSubscription) -> Subscribers.Demand,
+       completion: @escaping (Subscribers.Completion<UpstreamFailure>, _OperatorSubscription) -> Void) {
+    self.downstream = downstream
+    onValue = value
+    onCompletion = completion
+  }
+  var isActive: Bool { return downstream != nil }
+
+  // as the upstream's subscriber
+  func receive(subscription: Subscription) {
+    guard downstream != nil, upstream == nil else {
+      subscription.cancel()
+      return
+    }
+    upstream = subscription
+    downstream?.receive(subscription: self)
+  }
+  func receive(_ input: Input) -> Subscribers.Demand {
+    guard downstream != nil else { return .none }
+    return onValue(input, self)
+  }
+  func receive(completion: Subscribers.Completion<UpstreamFailure>) {
+    guard downstream != nil else { return }
+    upstream = nil
+    onCompletion(completion, self)
+  }
+
+  // as the downstream's subscription
+  func request(_ demand: Subscribers.Demand) { upstream?.request(demand) }
+  func cancel() {
+    let u = upstream
+    upstream = nil
+    downstream = nil
+    let c = onCancel
+    onCancel = nil
+    u?.cancel()
+    c?()
+  }
+
+  // for the operators
+  @discardableResult
+  func emit(_ value: Downstream.Input) -> Subscribers.Demand {
+    return downstream?.receive(value) ?? .none
+  }
+  /// Ends the downstream: upstream (if still going) is cancelled.
+  func finish(_ completion: Subscribers.Completion<Downstream.Failure>) {
+    guard let d = downstream else { return }
+    let u = upstream
+    upstream = nil
+    downstream = nil
+    let c = onCancel
+    onCancel = nil
+    u?.cancel()
+    c?()
+    d.receive(completion: completion)
+  }
+}
+
 extension Publishers {
   public struct Map<Upstream: Publisher, Output>: Publisher {
     public typealias Failure = Upstream.Failure
     public let upstream: Upstream
     public let transform: (Upstream.Output) -> Output
+    public init(upstream: Upstream, transform: @escaping (Upstream.Output) -> Output) {
+      self.upstream = upstream
+      self.transform = transform
+    }
     public func receive<S: Subscriber>(subscriber: S) where Output == S.Input, S.Failure == Upstream.Failure {
-      let subject = PassthroughSubject<Output, Failure>()
-      subject.receive(subscriber: subscriber)
       let t = transform
-      let c = upstream.sink(receiveCompletion: { subject.send(completion: $0) },
-                            receiveValue: { subject.send(t($0)) })
-      _keepAlive.append(c)
+      upstream.receive(subscriber: _OperatorSubscription<Upstream.Output, Failure, S>(
+        subscriber, value: { v, op in op.emit(t(v)) }, completion: { c, op in op.finish(c) }))
     }
   }
 
@@ -309,12 +384,17 @@ extension Publishers {
       self.count = count
     }
     public func receive<S: Subscriber>(subscriber: S) where Upstream.Failure == S.Failure, Upstream.Output == S.Input {
-      let subject = PassthroughSubject<Output, Failure>()
-      subject.receive(subscriber: subscriber)
       var remaining = count
-      let c = upstream.sink(receiveCompletion: { subject.send(completion: $0) },
-                            receiveValue: { v in if remaining > 0 { remaining -= 1 } else { subject.send(v) } })
-      _keepAlive.append(c)
+      upstream.receive(subscriber: _OperatorSubscription<Output, Failure, S>(
+        subscriber,
+        value: { v, op in
+          if remaining > 0 {
+            remaining -= 1
+            return .max(1)
+          }
+          return op.emit(v)
+        },
+        completion: { c, op in op.finish(c) }))
     }
   }
 
@@ -330,13 +410,15 @@ extension Publishers {
       self.options = options
     }
     public func receive<S: Subscriber>(subscriber: S) where Upstream.Failure == S.Failure, Upstream.Output == S.Input {
-      let subject = PassthroughSubject<Output, Failure>()
-      subject.receive(subscriber: subscriber)
       let sched = scheduler
       let opts = options
-      let c = upstream.sink(receiveCompletion: { done in sched.schedule(options: opts) { subject.send(completion: done) } },
-                            receiveValue: { v in sched.schedule(options: opts) { subject.send(v) } })
-      _keepAlive.append(c)
+      upstream.receive(subscriber: _OperatorSubscription<Output, Failure, S>(
+        subscriber,
+        value: { v, op in
+          sched.schedule(options: opts) { [weak op] in op?.emit(v) }
+          return .none
+        },
+        completion: { c, op in sched.schedule(options: opts) { op.finish(c) } }))
     }
   }
 
@@ -345,13 +427,9 @@ extension Publishers {
     public typealias Failure = Upstream.Failure
     public let publishers: [Upstream]
     public init(_ upstream: Upstream...) { publishers = upstream }
-    public init<S: Sequence>(_ upstream: S) where Upstream == S.Element { publishers = Array(upstream) }
+    public init<S: Swift.Sequence>(_ upstream: S) where Upstream == S.Element { publishers = Array(upstream) }
     public func receive<S: Subscriber>(subscriber: S) where Upstream.Failure == S.Failure, Upstream.Output == S.Input {
-      let subject = PassthroughSubject<Output, Failure>()
-      subject.receive(subscriber: subscriber)
-      for p in publishers {
-        _keepAlive.append(p.sink(receiveCompletion: { _ in }, receiveValue: { subject.send($0) }))
-      }
+      _Merger<Output, Failure, S>(subscriber, count: publishers.count).start(publishers)
     }
   }
 
@@ -402,11 +480,6 @@ where Downstream.Input == Upstream.Output, Downstream.Failure == Upstream.Failur
   func receive(_ input: Input) -> Subscribers.Demand { return downstream.receive(input) }
   func receive(completion: Subscribers.Completion<Failure>) { downstream.receive(completion: completion) }
 }
-
-/// Operator subscriptions are kept alive for the life of the process: our
-/// operators are built from subjects, and Combine's semantics (alive while
-/// the downstream subscription is) are approximated this way.
-nonisolated(unsafe) var _keepAlive: [AnyCancellable] = []
 
 extension Publisher {
   public func map<T>(_ transform: @escaping (Self.Output) -> T) -> Publishers.Map<Self, T> {
@@ -528,17 +601,32 @@ public protocol ObservableObject: AnyObject {
   var objectWillChange: Self.ObjectWillChangePublisher { get }
 }
 
-/// Each observable object's default publisher, created on first use. Kept
-/// in a side table keyed by the object's identity (Apple stores it in the
-/// object's @Published storage; programs cannot tell the difference).
-nonisolated(unsafe) private var objectPublishers: [ObjectIdentifier: ObservableObjectPublisher] = [:]
+/// Each observable object's default publisher, created on first use and
+/// kept as an associated object of the object (Apple keeps it in the
+/// object's @Published storage): it goes with the object, and a new object
+/// at the same address starts with a new one.
+@_silgen_name("objc_getAssociatedObject")
+private func _bn_getAssociatedObject(_ object: AnyObject, _ key: UnsafeRawPointer) -> Unmanaged<AnyObject>?
+@_silgen_name("objc_setAssociatedObject")
+private func _bn_setAssociatedObject(_ object: AnyObject, _ key: UnsafeRawPointer, _ value: AnyObject?, _ policy: UInt)
+nonisolated(unsafe) private let _objectWillChangeKey = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
+nonisolated(unsafe) private let _objectWillChangeLock: UnsafeMutablePointer<UInt32> = {
+  let l = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+  l.initialize(to: 0)
+  return l
+}()
+@_silgen_name("os_unfair_lock_lock") private func _bn_lock(_ l: UnsafeMutablePointer<UInt32>)
+@_silgen_name("os_unfair_lock_unlock") private func _bn_unlock(_ l: UnsafeMutablePointer<UInt32>)
 
 extension ObservableObject where Self.ObjectWillChangePublisher == ObservableObjectPublisher {
   public var objectWillChange: ObservableObjectPublisher {
-    let id = ObjectIdentifier(self)
-    if let p = objectPublishers[id] { return p }
+    _bn_lock(_objectWillChangeLock)
+    defer { _bn_unlock(_objectWillChangeLock) }
+    if let p = _bn_getAssociatedObject(self, _objectWillChangeKey)?.takeUnretainedValue() as? ObservableObjectPublisher {
+      return p
+    }
     let p = ObservableObjectPublisher()
-    objectPublishers[id] = p
+    _bn_setAssociatedObject(self, _objectWillChangeKey, p, 1 /* OBJC_ASSOCIATION_RETAIN_NONATOMIC */)
     return p
   }
 }
