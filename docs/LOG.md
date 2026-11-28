@@ -6381,3 +6381,23 @@ Target app (total `^MISSING`): 0 -> 0.
   - `init(bytesNoCopy:deallocator:)` and the typed `append` overloads.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Foundation runtime differential test
+
+`tests/swiftlib/frtbehaviour` (11 cases: NotificationCenter, OperationQueue and operations, Timer and RunLoop, locks, conditions and threads, ProcessInfo) found:
+- Bridged dictionary keys did not find their Swift keys. A `userInfo["k"]` lookup on a posted notification failed because the bridged key was an AnyHashable of an NSString, whose hash differs from the String's. Now:
+  - NSString and NSNumber have custom AnyHashable representations (String; Bool or number), as Apple's do.
+  - AnyHashable normalizes numbers as Apple's library does: `AnyHashable(UInt8(1)) == AnyHashable(1) == AnyHashable(1.0)`, with equal hashes, while `base` keeps the original type. Integer and floating-point boxes hash their canonical value directly.
+  - The older anyhashable test's "different numeric types differ" check is reversed to match the native result.
+- NSConditionLock was missing; it is added. `lockBeforeDate:` is added to NSLock and NSRecursiveLock.
+- `RunLoop.run(mode:before:)` and `run(until:)` were not imported under those names; the header now names them.
+- Casting an Objective-C block object to a block-convention function type is allowed, so NSArray<block> bridges to `[() -> Void]` (`BlockOperation.executionBlocks`).
+
+Page-switch CPU is unchanged: 6.4–6.5 s with the change against 6.4–6.8 s without it in an A/B.
+
+Left out because Linux is no reference here:
+- UserDefaults: swift-foundation hangs or returns wrong URLs.
+- `Notification ==` with userInfo: corelibs ignores userInfo, while Apple's Darwin overlay compares it, as bitten does.
+- `Thread.name` after the thread exits.
+
+Target app (total `^MISSING`): 0 -> 0.

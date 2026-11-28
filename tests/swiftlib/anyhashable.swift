@@ -28,8 +28,9 @@ struct Key: Hashable {
   if h.finalize() != g.finalize() { bad |= 4 }
   if i1._rawHashValue(seed: 5) != 42._rawHashValue(seed: 5) { bad |= 8 }
 
-  // Different types are different values.
-  if erase(true) == erase(1) || erase(UInt8(1)) == erase(Int16(1)) { bad |= 16 }
+  // Bool is its own type; numbers of different types that are equal are
+  // equal (as in Apple's library).
+  if erase(true) == erase(1) || erase(UInt8(1)) != erase(Int16(1)) || erase(1.0) != erase(1) || erase(1.5) == erase(1) { bad |= 16 }
 
   // base and casts back.
   if (i1.base as? Int) != 42 || (i1.base as? Bool) != nil { bad |= 32 }

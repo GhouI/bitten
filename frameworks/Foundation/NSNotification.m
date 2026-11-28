@@ -134,6 +134,16 @@
 @end
 
 /* ---- locks ---- */
+/* Taking a mutex before a date: try, then sleep a millisecond, until the
+ * date passes (Darwin has no pthread_mutex_timedlock). */
+static BOOL bn_lock_before(pthread_mutex_t *m, NSDate *limit) {
+    for (;;) {
+        if (pthread_mutex_trylock(m) == 0) return YES;
+        if (!limit || limit.timeIntervalSinceNow <= 0) return NO;
+        usleep(1000);
+    }
+}
+
 @implementation NSLock {
     pthread_mutex_t _mutex;
 }
@@ -145,6 +155,7 @@
 - (void)lock { pthread_mutex_lock(&_mutex); }
 - (void)unlock { pthread_mutex_unlock(&_mutex); }
 - (BOOL)tryLock { return pthread_mutex_trylock(&_mutex) == 0; }
+- (BOOL)lockBeforeDate:(NSDate *)limit { return bn_lock_before(&_mutex, limit); }
 @end
 
 @implementation NSRecursiveLock {
@@ -164,6 +175,7 @@
 - (void)lock { pthread_mutex_lock(&_mutex); }
 - (void)unlock { pthread_mutex_unlock(&_mutex); }
 - (BOOL)tryLock { return pthread_mutex_trylock(&_mutex) == 0; }
+- (BOOL)lockBeforeDate:(NSDate *)limit { return bn_lock_before(&_mutex, limit); }
 @end
 
 @implementation NSCondition {
@@ -191,6 +203,79 @@
 }
 - (void)signal { pthread_cond_signal(&_cond); }
 - (void)broadcast { pthread_cond_broadcast(&_cond); }
+@end
+
+/* A lock that can be taken only while its condition has a given value;
+ * unlocking sets the condition and wakes the waiters to check it. */
+@implementation NSConditionLock {
+    pthread_mutex_t _mutex;
+    pthread_cond_t _cond;
+    NSInteger _condition;
+    BOOL _held;
+    NSString *_name;
+}
+- (instancetype)init { return [self initWithCondition:0]; }
+- (instancetype)initWithCondition:(NSInteger)condition {
+    if ((self = [super init])) {
+        pthread_mutex_init(&_mutex, NULL);
+        pthread_cond_init(&_cond, NULL);
+        _condition = condition;
+    }
+    return self;
+}
+- (void)dealloc {
+    pthread_cond_destroy(&_cond);
+    pthread_mutex_destroy(&_mutex);
+}
+- (NSInteger)condition {
+    pthread_mutex_lock(&_mutex);
+    NSInteger c = _condition;
+    pthread_mutex_unlock(&_mutex);
+    return c;
+}
+- (NSString *)name { return _name; }
+- (void)setName:(NSString *)name { _name = [name copy]; }
+/* Wait (until the date, or for ever when nil) for the lock to be free and,
+ * when `any` is NO, the condition to equal `want`. */
+- (BOOL)_take:(NSInteger)want any:(BOOL)any before:(NSDate *)limit {
+    pthread_mutex_lock(&_mutex);
+    while (_held || (!any && _condition != want)) {
+        if (!limit) {
+            pthread_cond_wait(&_cond, &_mutex);
+            continue;
+        }
+        NSTimeInterval t = limit.timeIntervalSince1970;
+        struct timespec ts = {(time_t)t, (long)((t - (double)(time_t)t) * 1e9)};
+        if (pthread_cond_timedwait(&_cond, &_mutex, &ts) != 0 && (_held || (!any && _condition != want))) {
+            pthread_mutex_unlock(&_mutex);
+            return NO;
+        }
+    }
+    _held = YES;
+    pthread_mutex_unlock(&_mutex);
+    return YES;
+}
+- (void)lock { [self _take:0 any:YES before:nil]; }
+- (BOOL)tryLock { return [self _take:0 any:YES before:[NSDate distantPast]]; }
+- (BOOL)lockBeforeDate:(NSDate *)limit { return [self _take:0 any:YES before:limit]; }
+- (void)lockWhenCondition:(NSInteger)condition { [self _take:condition any:NO before:nil]; }
+- (BOOL)tryLockWhenCondition:(NSInteger)condition { return [self _take:condition any:NO before:[NSDate distantPast]]; }
+- (BOOL)lockWhenCondition:(NSInteger)condition beforeDate:(NSDate *)limit {
+    return [self _take:condition any:NO before:limit];
+}
+- (void)unlock {
+    pthread_mutex_lock(&_mutex);
+    _held = NO;
+    pthread_cond_broadcast(&_cond);
+    pthread_mutex_unlock(&_mutex);
+}
+- (void)unlockWithCondition:(NSInteger)condition {
+    pthread_mutex_lock(&_mutex);
+    _held = NO;
+    _condition = condition;
+    pthread_cond_broadcast(&_cond);
+    pthread_mutex_unlock(&_mutex);
+}
 @end
 
 /* ---- threads ----

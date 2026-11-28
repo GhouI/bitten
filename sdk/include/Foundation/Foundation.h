@@ -1151,8 +1151,8 @@ NS_SWIFT_NAME(RunLoop)
 - (nullable NSDate *)limitDateForMode:(NSRunLoopMode)mode;
 - (void)acceptInputForMode:(NSRunLoopMode)mode beforeDate:(NSDate *)limitDate;
 - (void)run;
-- (void)runUntilDate:(NSDate *)limitDate;
-- (BOOL)runMode:(NSRunLoopMode)mode beforeDate:(NSDate *)limitDate;
+- (void)runUntilDate:(NSDate *)limitDate NS_SWIFT_NAME(run(until:));
+- (BOOL)runMode:(NSRunLoopMode)mode beforeDate:(NSDate *)limitDate NS_SWIFT_NAME(run(mode:before:));
 - (void)performInModes:(NSArray<NSRunLoopMode> *)modes block:(void (^)(void))block;
 - (void)performBlock:(void (^)(void))block;
 - (void)performSelector:(SEL)aSelector target:(id)target argument:(nullable id)arg order:(NSUInteger)order
@@ -1729,10 +1729,12 @@ NS_SWIFT_NAME(Host)
 @end
 @interface NSLock : NSObject <NSLocking>
 - (BOOL)tryLock;
+- (BOOL)lockBeforeDate:(NSDate *)limit;
 @property (copy) NSString *name;
 @end
 @interface NSRecursiveLock : NSObject <NSLocking>
 - (BOOL)tryLock;
+- (BOOL)lockBeforeDate:(NSDate *)limit;
 @property (copy) NSString *name;
 @end
 @interface NSCondition : NSObject <NSLocking>
@@ -1741,6 +1743,17 @@ NS_SWIFT_NAME(Host)
 - (void)signal;
 - (void)broadcast;
 @property (copy) NSString *name;
+@end
+@interface NSConditionLock : NSObject <NSLocking>
+- (instancetype)initWithCondition:(NSInteger)condition;
+@property (readonly) NSInteger condition;
+- (void)lockWhenCondition:(NSInteger)condition;
+- (BOOL)tryLock;
+- (BOOL)tryLockWhenCondition:(NSInteger)condition;
+- (void)unlockWithCondition:(NSInteger)condition;
+- (BOOL)lockBeforeDate:(NSDate *)limit;
+- (BOOL)lockWhenCondition:(NSInteger)condition beforeDate:(NSDate *)limit;
+@property (nullable, copy) NSString *name;
 @end
 
 NS_SWIFT_NAME(Thread)
