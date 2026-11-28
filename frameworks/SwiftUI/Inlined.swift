@@ -425,6 +425,13 @@ extension AttributeScopes {
   public var swiftUI: SwiftUIAttributes.Type { return SwiftUIAttributes.self }
 }
 
+extension AttributeDynamicLookup {
+  /// `s.foregroundColor`, `s.font`: SwiftUI's attributes at the top level.
+  public subscript<T: AttributedStringKey>(dynamicMember keyPath: KeyPath<AttributeScopes.SwiftUIAttributes, T>) -> T {
+    return self[T.self]
+  }
+}
+
 extension Text {
   /// Attributed text, as its characters (runs' attributes are not drawn).
   @_disfavoredOverload

@@ -1248,7 +1248,7 @@ typedef NS_ENUM(NSInteger, NSItemProviderRepresentationVisibility) {
     NSItemProviderRepresentationVisibilityGroup = 2, NSItemProviderRepresentationVisibilityOwnProcess = 3
 };
 typedef NS_OPTIONS(NSInteger, NSItemProviderFileOptions) { NSItemProviderFileOptionOpenInPlace = 1 };
-typedef NSString *NSAttributedStringKey NS_SWIFT_NAME(NSAttributedString.Key);
+typedef NSString *NSAttributedStringKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSAttributedString.Key);
 typedef NS_OPTIONS(NSUInteger, NSAttributedStringEnumerationOptions) {
     NSAttributedStringEnumerationReverse = 1UL << 1,
     NSAttributedStringEnumerationLongestEffectiveRangeNotRequired = 1UL << 20
@@ -2337,6 +2337,7 @@ extern NSAttributedStringKey const NSPresentationIntentAttributeName;
 extern NSAttributedStringKey const NSInlinePresentationIntentAttributeName;
 extern NSAttributedStringKey const NSAlternateDescriptionAttributeName;
 extern NSAttributedStringKey const NSLanguageIdentifierAttributeName;
+extern NSAttributedStringKey const NSLinkAttributeName;
 #pragma clang assume_nonnull end
 
 #import <Foundation/NSAppleEvent.h>

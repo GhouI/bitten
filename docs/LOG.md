@@ -6338,3 +6338,22 @@ Target app (total `^MISSING`): 0 -> 0.
 All matched on the first run, so the test guards the runtime's metadata, witness tables and pack handling. It builds for macOS 15.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## AttributedString differential test
+
+`tests/swiftlib/attrbehaviour` (21 cases: custom attribute scopes, runs, mutation, merging and transforming attributes, character views, descriptions, NSAttributedString basics) needed most of AttributedString's public API.
+
+New in the API:
+- `AttributeDynamicLookup` is now the root of attribute key paths, as on Apple. The Foundation scope is declared here; SwiftUI extends it with its own (`s.foregroundColor`). Custom scopes work the same way.
+- `AttributeContainer().key(value)` builders.
+- `runs` (`Runs`, `Run`) and `runs[\.key]` / `runs[\.a, \.b]` slices, also on substrings.
+- `transformingAttributes`, `replaceAttributes`, and `mergeAttributes(_:mergePolicy:)`.
+- A settable `characters` view: kept characters keep their attributes, and new ones take the attributes of the character before.
+- A `unicodeScalars` view.
+- `index(_:offsetByCharacters:)` and `range(of:options:locale:)`, on substrings too.
+
+Also changed:
+- Descriptions use Apple's format: `text {\n\tkey = value\n}`.
+- `NSAttributedString.Key` is a typed extensible enum as on Apple. AppKit's key constants have that type, and `NSLinkAttributeName` is added. At the ObjC level the keys are still NSString, so the ABI does not change.
+
+Target app (total `^MISSING`): 0 -> 0.
