@@ -68,6 +68,7 @@ static id bplist_object(bplist *b, uint64_t ref, int depth) {
         memcpy(&d, &v, 8);
         return [NSDate dateWithTimeIntervalSinceReferenceDate:d];
     }
+
     case 0x4: {
         uint64_t n;
         if (!bplist_count(b, &p, &n) || p + n > b->bytes + b->length) return nil;
@@ -339,6 +340,183 @@ static BOOL xml_write(NSMutableString *out, id v, int indent) {
 
 /* ---- NSPropertyListSerialization ----------------------------------------------------------- */
 
+/* ---- writing binary plists ("bplist00") ----
+ * Objects are numbered as they are first met (the top object first, then a
+ * container's members in order), equal strings, numbers, dates and data
+ * shared as CoreFoundation shares them; then each object is written, then
+ * the offset table and the trailer. */
+
+typedef struct {
+    NSMutableArray *objects;          /* by number */
+    NSMutableDictionary *unique;      /* value key -> number */
+} bp_writer;
+
+static BOOL bp_is_bool(id v) {
+    if (v == (id)kCFBooleanTrue || v == (id)kCFBooleanFalse) return YES;
+    if (![v isKindOfClass:[NSNumber class]]) return NO;
+    const char *t = [v objCType];
+    return !strcmp(t, "c") || !strcmp(t, "B");
+}
+static BOOL bp_is_real(id v) {
+    const char *t = [v objCType];
+    return !strcmp(t, "d") || !strcmp(t, "f");
+}
+/* The key equal values share (nil: containers, which are never shared). */
+static BOOL bp_is_uid(id v) {
+    if (![v isKindOfClass:[NSDictionary class]] || [v count] != 1) return NO;
+    id n = [v objectForKey:@"CF$UID"];
+    return [n isKindOfClass:[NSNumber class]];
+}
+static id bp_key(id v) {
+    if (bp_is_uid(v)) return @[ @"u", [v objectForKey:@"CF$UID"] ];
+    if ([v isKindOfClass:[NSString class]]) return @[ @"s", v ];
+    if (bp_is_bool(v)) return @[ @"b", @([v boolValue]) ];
+    if ([v isKindOfClass:[NSNumber class]]) return @[ bp_is_real(v) ? @"r" : @"i", v ];
+    if ([v isKindOfClass:[NSDate class]]) return @[ @"d", @([v timeIntervalSinceReferenceDate]) ];
+    if ([v isKindOfClass:[NSData class]]) return @[ @"x", v ];
+    return nil;
+}
+static NSInteger bp_number(bp_writer *w, id v) {
+    id key = bp_key(v);
+    if (key) {
+        NSNumber *n = w->unique[key];
+        if (n) return n.integerValue;
+        w->unique[key] = @(w->objects.count);
+    }
+    [w->objects addObject:v];
+    return (NSInteger)w->objects.count - 1;
+}
+/* Numbers each container's members (refs[number] = its member numbers),
+ * members of nested containers after their parent's. */
+static BOOL bp_collect(bp_writer *w, id v, NSInteger number, NSMutableDictionary *refs, int depth) {
+    if (depth > 512) return NO;
+    if (bp_is_uid(v)) return YES;
+    if ([v isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *d = v;
+        NSArray *keys = d.allKeys;
+        NSMutableArray *kr = [NSMutableArray array], *vr = [NSMutableArray array];
+        for (id k in keys) {
+            if (![k isKindOfClass:[NSString class]]) return NO;
+            [kr addObject:@(bp_number(w, k))];
+        }
+        for (id k in keys) [vr addObject:@(bp_number(w, d[k]))];
+        refs[@(number)] = @[ kr, vr ];
+        for (NSUInteger i = 0; i < keys.count; i++)
+            if (!bp_collect(w, d[keys[i]], [vr[i] integerValue], refs, depth + 1)) return NO;
+        return YES;
+    }
+    if ([v isKindOfClass:[NSArray class]]) {
+        NSArray *a = v;
+        NSMutableArray *er = [NSMutableArray array];
+        for (id e in a) [er addObject:@(bp_number(w, e))];
+        refs[@(number)] = er;
+        for (NSUInteger i = 0; i < a.count; i++)
+            if (!bp_collect(w, a[i], [er[i] integerValue], refs, depth + 1)) return NO;
+        return YES;
+    }
+    return bp_key(v) != nil;
+}
+static void bp_be(NSMutableData *d, uint64_t v, int size) {
+    uint8_t b[8];
+    for (int i = 0; i < size; i++) b[i] = (uint8_t)(v >> (8 * (size - 1 - i)));
+    [d appendBytes:b length:(NSUInteger)size];
+}
+static void bp_int(NSMutableData *d, int64_t v) {
+    if (v >= 0 && v <= 0xFF) { uint8_t m = 0x10; [d appendBytes:&m length:1]; bp_be(d, (uint64_t)v, 1); }
+    else if (v >= 0 && v <= 0xFFFF) { uint8_t m = 0x11; [d appendBytes:&m length:1]; bp_be(d, (uint64_t)v, 2); }
+    else if (v >= 0 && v <= 0xFFFFFFFFLL) { uint8_t m = 0x12; [d appendBytes:&m length:1]; bp_be(d, (uint64_t)v, 4); }
+    else { uint8_t m = 0x13; [d appendBytes:&m length:1]; bp_be(d, (uint64_t)v, 8); }
+}
+static void bp_marker(NSMutableData *d, uint8_t kind, NSUInteger count) {
+    if (count < 15) {
+        uint8_t m = (uint8_t)(kind | count);
+        [d appendBytes:&m length:1];
+    } else {
+        uint8_t m = kind | 0x0F;
+        [d appendBytes:&m length:1];
+        bp_int(d, (int64_t)count);
+    }
+}
+static NSData *bplist_write(id plist) {
+    bp_writer w = {[NSMutableArray array], [NSMutableDictionary dictionary]};
+    bp_number(&w, plist);
+    NSMutableDictionary *containerRefs = [NSMutableDictionary dictionary];   /* object number -> member numbers */
+    if (!bp_collect(&w, plist, 0, containerRefs, 0)) return nil;
+    NSUInteger count = w.objects.count;
+    int refSize = count <= 0xFF ? 1 : count <= 0xFFFF ? 2 : 4;
+    NSMutableData *out = [NSMutableData dataWithBytes:"bplist00" length:8];
+    NSMutableArray *offsets = [NSMutableArray array];
+    for (NSUInteger i = 0; i < count; i++) {
+        [offsets addObject:@(out.length)];
+        id v = w.objects[i];
+        if (bp_is_uid(v)) {
+            uint64_t u = [[v objectForKey:@"CF$UID"] unsignedLongLongValue];
+            int n = u <= 0xFF ? 1 : u <= 0xFFFF ? 2 : u <= 0xFFFFFFFFULL ? 4 : 8;
+            uint8_t m = (uint8_t)(0x80 | (n - 1));
+            [out appendBytes:&m length:1];
+            bp_be(out, u, n);
+        } else if ([v isKindOfClass:[NSDictionary class]]) {
+            NSArray *r = containerRefs[@(i)];
+            NSArray *kr = r ? r[0] : @[], *vr = r ? r[1] : @[];
+            bp_marker(out, 0xD0, kr.count);
+            for (NSNumber *n in kr) bp_be(out, n.unsignedLongLongValue, refSize);
+            for (NSNumber *n in vr) bp_be(out, n.unsignedLongLongValue, refSize);
+        } else if ([v isKindOfClass:[NSArray class]]) {
+            NSArray *er = containerRefs[@(i)] ?: @[];
+            bp_marker(out, 0xA0, er.count);
+            for (NSNumber *n in er) bp_be(out, n.unsignedLongLongValue, refSize);
+        } else if ([v isKindOfClass:[NSString class]]) {
+            NSString *s = v;
+            BOOL ascii = [s canBeConvertedToEncoding:NSASCIIStringEncoding];
+            if (ascii) {
+                NSData *b = [s dataUsingEncoding:NSASCIIStringEncoding];
+                bp_marker(out, 0x50, b.length);
+                [out appendData:b];
+            } else {
+                NSUInteger n = s.length;
+                bp_marker(out, 0x60, n);
+                for (NSUInteger k = 0; k < n; k++) bp_be(out, [s characterAtIndex:k], 2);
+            }
+        } else if (bp_is_bool(v)) {
+            uint8_t m = [v boolValue] ? 0x09 : 0x08;
+            [out appendBytes:&m length:1];
+        } else if ([v isKindOfClass:[NSNumber class]]) {
+            if (bp_is_real(v)) {
+                double dv = [v doubleValue];
+                uint64_t bits;
+                memcpy(&bits, &dv, 8);
+                uint8_t m = 0x23;
+                [out appendBytes:&m length:1];
+                bp_be(out, bits, 8);
+            } else {
+                bp_int(out, [v longLongValue]);
+            }
+        } else if ([v isKindOfClass:[NSDate class]]) {
+            double dv = [v timeIntervalSinceReferenceDate];
+            uint64_t bits;
+            memcpy(&bits, &dv, 8);
+            uint8_t m = 0x33;
+            [out appendBytes:&m length:1];
+            bp_be(out, bits, 8);
+        } else if ([v isKindOfClass:[NSData class]]) {
+            bp_marker(out, 0x40, [v length]);
+            [out appendData:v];
+        }
+    }
+    uint64_t tableOffset = out.length;
+    uint64_t maxOffset = [offsets.lastObject unsignedLongLongValue];
+    int offSize = maxOffset <= 0xFF ? 1 : maxOffset <= 0xFFFF ? 2 : maxOffset <= 0xFFFFFFFFULL ? 4 : 8;
+    for (NSNumber *o in offsets) bp_be(out, o.unsignedLongLongValue, offSize);
+    uint8_t trailer[6] = {0};
+    [out appendBytes:trailer length:6];
+    uint8_t sizes[2] = {(uint8_t)offSize, (uint8_t)refSize};
+    [out appendBytes:sizes length:2];
+    bp_be(out, count, 8);
+    bp_be(out, 0, 8);
+    bp_be(out, tableOffset, 8);
+    return out;
+}
+
 @implementation NSPropertyListSerialization
 + (id)propertyListWithData:(NSData *)data options:(NSPropertyListReadOptions)opt
                     format:(NSPropertyListFormat *)format error:(NSError **)error {
@@ -367,6 +545,11 @@ static BOOL xml_write(NSMutableString *out, id v, int indent) {
 }
 + (NSData *)dataWithPropertyList:(id)plist format:(NSPropertyListFormat)format
                          options:(NSPropertyListWriteOptions)opt error:(NSError **)error {
+    if (format == NSPropertyListBinaryFormat_v1_0) {
+        NSData *d = bplist_write(plist);
+        if (!d && error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3851 userInfo:nil];
+        return d;
+    }
     NSMutableString *out = [NSMutableString stringWithString:
         @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
         @"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"

@@ -57,6 +57,25 @@ int main(void) {
         CHECK(a2.next == b2);  // the shared object decodes once
         CHECK(![NSKeyedUnarchiver unarchivedObjectOfClass:[NSString class] fromData:d error:NULL]);
 
+        /* a binary archive (UIDs as bplist UID objects) reads back too */
+        NSKeyedArchiver *ba = [[NSKeyedArchiver alloc] initRequiringSecureCoding:YES];
+        ba.outputFormat = NSPropertyListBinaryFormat_v1_0;
+        [ba encodeObject:pair forKey:NSKeyedArchiveRootObjectKey];
+        [ba finishEncoding];
+        NSData *bd = ba.encodedData;
+        CHECK(bd.length > 8 && !memcmp(bd.bytes, "bplist00", 8));
+        NSArray *pbin = [NSKeyedUnarchiver unarchivedObjectOfClasses:[NSSet setWithObjects:[NSArray class], [Point3 class], nil]
+                                                            fromData:bd error:NULL];
+        CHECK(pbin.count == 2 && [((Point3 *)pbin[0]).label isEqual:@"a"] && ((Point3 *)pbin[0]).next == pbin[1]);
+        /* property lists: binary round trip of every kind of value */
+        NSDictionary *pl = @{@"s" : @"str", @"u" : @"\u00e9t\u00e9", @"i" : @(-5), @"big" : @(1LL << 40), @"r" : @2.5,
+                             @"b" : @YES, @"d" : when, @"x" : [NSData dataWithBytes:"ab" length:2], @"a" : @[ @1, @[ @"nested" ] ],
+                             @"long" : [@"" stringByPaddingToLength:40 withString:@"k" startingAtIndex:0]};
+        NSData *bin = [NSPropertyListSerialization dataWithPropertyList:pl format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+        NSPropertyListFormat fmt = NSPropertyListXMLFormat_v1_0;
+        NSDictionary *plb = [NSPropertyListSerialization propertyListWithData:bin options:0 format:&fmt error:NULL];
+        CHECK(fmt == NSPropertyListBinaryFormat_v1_0 && [plb isEqual:pl]);
+
         NSInputStream *in = [NSInputStream inputStreamWithData:[@"hello stream" dataUsingEncoding:NSUTF8StringEncoding]];
         [in open];
         uint8_t buf[5];

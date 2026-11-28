@@ -834,16 +834,26 @@ __attribute__((swift_bridge("Foundation.URL")))
 - (void)stopAccessingSecurityScopedResource;
 @end
 
-typedef NSUInteger NSJSONReadingOptions;
-typedef NSUInteger NSJSONWritingOptions;
-enum { NSJSONReadingMutableContainers = 1, NSJSONReadingMutableLeaves = 2, NSJSONReadingFragmentsAllowed = 4 };
-enum { NSJSONWritingPrettyPrinted = 1, NSJSONWritingSortedKeys = 2, NSJSONWritingFragmentsAllowed = 4,
-       NSJSONWritingWithoutEscapingSlashes = 8 };
+typedef NS_OPTIONS(NSUInteger, NSJSONReadingOptions) {
+    NSJSONReadingMutableContainers NS_SWIFT_NAME(mutableContainers) = 1,
+    NSJSONReadingMutableLeaves NS_SWIFT_NAME(mutableLeaves) = 2,
+    NSJSONReadingFragmentsAllowed NS_SWIFT_NAME(fragmentsAllowed) = 4,
+    NSJSONReadingJSON5Allowed NS_SWIFT_NAME(json5Allowed) = 8,
+    NSJSONReadingTopLevelDictionaryAssumed NS_SWIFT_NAME(topLevelDictionaryAssumed) = 16
+} NS_SWIFT_NAME(JSONSerialization.ReadingOptions);
+typedef NS_OPTIONS(NSUInteger, NSJSONWritingOptions) {
+    NSJSONWritingPrettyPrinted NS_SWIFT_NAME(prettyPrinted) = 1,
+    NSJSONWritingSortedKeys NS_SWIFT_NAME(sortedKeys) = 2,
+    NSJSONWritingFragmentsAllowed NS_SWIFT_NAME(fragmentsAllowed) = 4,
+    NSJSONWritingWithoutEscapingSlashes NS_SWIFT_NAME(withoutEscapingSlashes) = 8
+} NS_SWIFT_NAME(JSONSerialization.WritingOptions);
 NS_SWIFT_NAME(JSONSerialization)
 @interface NSJSONSerialization : NSObject
 + (BOOL)isValidJSONObject:(id)object;
-+ (NSData *)dataWithJSONObject:(id)object options:(NSJSONWritingOptions)options error:(NSError **)error;
-+ (id)JSONObjectWithData:(NSData *)data options:(NSJSONReadingOptions)options error:(NSError **)error;
++ (nullable NSData *)dataWithJSONObject:(id)object options:(NSJSONWritingOptions)options error:(NSError **)error
+    NS_SWIFT_NAME(data(withJSONObject:options:));
++ (nullable id)JSONObjectWithData:(NSData *)data options:(NSJSONReadingOptions)options error:(NSError **)error
+    NS_SWIFT_NAME(jsonObject(with:options:));
 @end
 
 typedef NS_OPTIONS(NSUInteger, NSPropertyListMutabilityOptions) {
@@ -862,9 +872,11 @@ NS_SWIFT_NAME(PropertyListSerialization)
 @interface NSPropertyListSerialization : NSObject
 + (BOOL)propertyList:(id)plist isValidForFormat:(NSPropertyListFormat)format;
 + (nullable NSData *)dataWithPropertyList:(id)plist format:(NSPropertyListFormat)format
-                                  options:(NSPropertyListWriteOptions)opt error:(NSError **)error;
+                                  options:(NSPropertyListWriteOptions)opt error:(NSError **)error
+    NS_SWIFT_NAME(data(fromPropertyList:format:options:));
 + (nullable id)propertyListWithData:(NSData *)data options:(NSPropertyListReadOptions)opt
-                             format:(nullable NSPropertyListFormat *)format error:(NSError **)error;
+                             format:(nullable NSPropertyListFormat *)format error:(NSError **)error
+    NS_SWIFT_NAME(propertyList(from:options:format:));
 @end
 
 NS_SWIFT_NAME(Bundle)
