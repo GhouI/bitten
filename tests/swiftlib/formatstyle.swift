@@ -15,7 +15,10 @@ import RegexBuilder
   if 1234.5.formatted(FloatingPointFormatStyle<Double>(locale: us).grouping(.never)) != "1234.5" { bad |= 0x20 }
   if 0.256.formatted(FloatingPointFormatStyle<Double>.Percent(locale: us)) != "25.6%" { bad |= 0x40 }
   if 0.5.formatted(FloatingPointFormatStyle<Double>.Percent(locale: us).precision(.fractionLength(0))) != "50%" { bad |= 0x80 }
-  if 98765.4321.formatted(FloatingPointFormatStyle<Double>(locale: us).precision(.significantDigits(3))) != "98,765" { bad |= 0x100 }
+  // (significant digits round the integer part too, as ICU does)
+  if 98765.4321.formatted(FloatingPointFormatStyle<Double>(locale: us).precision(.significantDigits(3))) != "98,800"
+    || 0.012345.formatted(FloatingPointFormatStyle<Double>(locale: us).precision(.significantDigits(2))) != "0.012"
+    || 1.5.formatted(FloatingPointFormatStyle<Double>(locale: us).precision(.significantDigits(3...5))) != "1.50" { bad |= 0x100 }
   if (try? Double("1.234,5", format: FloatingPointFormatStyle<Double>(locale: de))) != 1234.5 { bad |= 0x200 }
   if (try? Double("x", format: FloatingPointFormatStyle<Double>(locale: us))) != nil { bad |= 0x400 }
   if (-42).formatted(IntegerFormatStyle<Int>(locale: us)) != "-42" { bad |= 0x800 }

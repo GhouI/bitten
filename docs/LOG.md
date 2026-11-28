@@ -6138,3 +6138,28 @@ Debugging aids:
   - JSONEncoder wrote a Float through its Double value
     (0.10000000149011612); it writes the Float's own digits (0.1).
 - Target app (total `^MISSING`): 0 -> 0.
+
+## FormatStyle: currencies, notations, signs, rounding, byte counts, date fields, durations
+
+- New test swiftlib `formats`: 39 results of FormatStyle against
+  swift-foundation on Linux with fixed locales and UTC; all now match.
+- Numbers: one formatter for the integer, floating-point and Decimal
+  styles, rounding on the shortest decimal digits by any rounding rule
+  (and increment), with sign strategies (`.always()`), notations
+  (`.compactName` "1.5K", `.scientific`), decimal-separator display,
+  integer-length limits and scale; significant digits round the integer
+  part too ("98,800", as ICU; the old formatstyle test expected "98,765").
+  Currency styles (`.currency(code:)` for Double, Int and Decimal) go
+  through NumberFormatter; `Decimal.FormatStyle` and parsing strategies
+  for integers and currencies; `ByteCountFormatStyle`.
+  The modifier methods stay concrete on each style: the target app binds
+  `FloatingPointFormatStyle.precision(_:)` and friends by symbol (a first
+  version that moved them into a protocol extension aborted it).
+- Dates: the time zone is honoured; field-by-field styles (`.year()`,
+  `.month(.wide)`, `.day()`, `.weekday()`, `.hour()`, `.minute()`, ...);
+  long and complete dates join their time with " at "; ISO 8601 field
+  selection (`.year().month().day()`); `Date(_:strategy:)` with
+  `.iso8601`.
+- Durations: `.time(pattern:)` ("1:02:05") and `.units(allowed:width:)`
+  ("1 hr, 2 min, 5 secs").
+- Target app (total `^MISSING`): 0 -> 0 (checked with `mrun --check`).

@@ -60,6 +60,7 @@ public enum NumberFormatStyleConfiguration {
     internal var minSignificant: Int? = nil
     internal var maxSignificant: Int? = nil
     internal var minInteger: Int? = nil
+    internal var maxInteger: Int? = nil
 
     public static func significantDigits<R: RangeExpression>(_ limits: R) -> Precision where R.Bound == Int {
       let r = limits.relative(to: 1..<18)
@@ -76,6 +77,13 @@ public enum NumberFormatStyleConfiguration {
       return Precision(minFraction: length, maxFraction: length)
     }
     public static func integerLength(_ length: Int) -> Precision { return Precision(minInteger: length) }
+    public static func integerLength<R: RangeExpression>(_ limits: R) -> Precision where R.Bound == Int {
+      let r = limits.relative(to: 0..<100)
+      return Precision(minInteger: r.lowerBound, maxInteger: r.upperBound - 1)
+    }
+    public static func integerAndFractionLength(integer: Int, fraction: Int) -> Precision {
+      return Precision(minFraction: fraction, maxFraction: fraction, minInteger: integer)
+    }
   }
 
   public struct Grouping: Codable, Hashable, Sendable {
@@ -84,42 +92,181 @@ public enum NumberFormatStyleConfiguration {
     public static var never: Grouping { return Grouping(on: false) }
   }
 
-  public enum SignDisplayStrategy: Int, Codable, Hashable, Sendable { case automatic, never, always }
+  public struct SignDisplayStrategy: Codable, Hashable, Sendable {
+    internal var positive = false, zero = false, negative = true
+    public static var automatic: SignDisplayStrategy { return SignDisplayStrategy() }
+    public static var never: SignDisplayStrategy { return SignDisplayStrategy(positive: false, zero: false, negative: false) }
+    public static func always(includingZero: Bool = true) -> SignDisplayStrategy {
+      return SignDisplayStrategy(positive: true, zero: includingZero, negative: true)
+    }
+  }
+
+  public struct DecimalSeparatorDisplayStrategy: Codable, Hashable, Sendable {
+    internal let always: Bool
+    public static var automatic: DecimalSeparatorDisplayStrategy { return .init(always: false) }
+    public static var always: DecimalSeparatorDisplayStrategy { return .init(always: true) }
+  }
+
+  public struct Notation: Codable, Hashable, Sendable {
+    internal let kind: Int   // 0 automatic, 1 scientific, 2 compact name
+    public static var automatic: Notation { return Notation(kind: 0) }
+    public static var scientific: Notation { return Notation(kind: 1) }
+    public static var compactName: Notation { return Notation(kind: 2) }
+  }
+
+  public typealias RoundingRule = FloatingPointRoundingRule
 }
 
-/// Digits of |value| with `fraction` digits after the point, rounded.
-internal func _digits(_ value: Double, fraction: Int) -> (integer: String, fraction: String) {
-  var buf = [CChar](repeating: 0, count: 400)
-  let fmt = "%.\(Swift.max(0, Swift.min(fraction, 17)))f"
-  _ = buf.withUnsafeMutableBufferPointer { p in
-    withVaList([Swift.abs(value)]) { vsnprintf(p.baseAddress!, 400, fmt, $0) }
-  }
-  let s = String(cString: buf)
-  if let dot = s.firstIndex(of: ".") {
-    return (String(s[..<dot]), String(s[s.index(after: dot)...]))
-  }
-  return (s, "")
+public typealias CurrencyFormatStyleConfiguration = NumberFormatStyleConfiguration
+public typealias NumberFormatStyleConfigurationSignDisplayStrategy = NumberFormatStyleConfiguration.SignDisplayStrategy
+
+/// Everything a number style says about the digits.
+public struct _NumberSettings: Codable, Hashable, Sendable {
+  public init() {}
+  var precision: NumberFormatStyleConfiguration.Precision? = nil
+  var grouping = true
+  var sign = NumberFormatStyleConfiguration.SignDisplayStrategy.automatic
+  var notation = NumberFormatStyleConfiguration.Notation.automatic
+  var decimalAlways = false
+  var roundingRule: Int? = nil       // a FloatingPointRoundingRule's code
+  var roundingIncrement: Double? = nil
+  var scale: Double = 1
 }
 
-/// A number as the style shows it: grouping, precision, separators.
-internal func _formatNumber(_ value: Double, precision: NumberFormatStyleConfiguration.Precision?,
-                            grouping: Bool, locale: Locale, defaultMaxFraction: Int, suffix: String = "") -> String {
+internal func _ruleCode(_ r: FloatingPointRoundingRule) -> Int {
+  switch r {
+  case .toNearestOrAwayFromZero: return 0
+  case .toNearestOrEven: return 1
+  case .up: return 2
+  case .down: return 3
+  case .towardZero: return 4
+  case .awayFromZero: return 5
+  @unknown default: return 1
+  }
+}
+internal func _rule(_ code: Int?) -> FloatingPointRoundingRule {
+  switch code {
+  case 0: return .toNearestOrAwayFromZero
+  case 2: return .up
+  case 3: return .down
+  case 4: return .towardZero
+  case 5: return .awayFromZero
+  default: return .toNearestOrEven
+  }
+}
+
+/// A value's shortest decimal digits: 0.d1d2... times 10^point.
+internal struct _DecimalDigits {
+  var digits: [UInt8]
+  var point: Int
+
+  init(_ value: Double) {
+    let v = Swift.abs(value)
+    if v == 0 { digits = [0]; point = 1; return }
+    var text = ""
+    for prec in 1...17 {
+      var buf = [CChar](repeating: 0, count: 64)
+      _ = buf.withUnsafeMutableBufferPointer { p in withVaList([prec - 1, v]) { vsnprintf(p.baseAddress!, 64, "%.*e", $0) } }
+      text = String(cString: buf)
+      if Double(text) == v { break }
+    }
+    let parts = text.split(separator: "e")
+    digits = parts[0].compactMap { c -> UInt8? in c.wholeNumberValue.map { UInt8($0) } }
+    point = (Int(parts[1]) ?? 0) + 1
+  }
+
+  /// Rounded to `fraction` digits after the point by `rule`.
+  mutating func round(fraction: Int, rule: FloatingPointRoundingRule, negative: Bool) {
+    let keep = point + fraction
+    if keep >= digits.count { return }
+    var up = false
+    if keep < 0 {
+      let any = digits.contains { $0 != 0 }
+      switch rule {
+      case .up: up = any && !negative
+      case .down: up = any && negative
+      case .awayFromZero: up = any
+      default: up = false
+      }
+      digits = up ? [1] : [0]
+      point = up ? -fraction + 1 : 1
+      return
+    }
+    let first = digits[keep]
+    let rest = digits[(keep + 1)...].contains { $0 != 0 }
+    let any = first != 0 || rest
+    let last = keep > 0 ? digits[keep - 1] : 0
+    switch rule {
+    case .up: up = any && !negative
+    case .down: up = any && negative
+    case .towardZero: up = false
+    case .awayFromZero: up = any
+    case .toNearestOrAwayFromZero: up = first >= 5
+    default: up = first > 5 || (first == 5 && (rest || last % 2 == 1))
+    }
+    digits.removeSubrange(keep...)
+    if up {
+      var i = keep - 1
+      while i >= 0 && digits[i] == 9 { digits[i] = 0; i -= 1 }
+      if i >= 0 { digits[i] += 1 } else { digits.insert(1, at: 0); point += 1 }
+    }
+    if digits.isEmpty { digits = [0]; point = 1 }
+  }
+}
+
+/// A number as the style shows it: precision, grouping, sign, notation,
+/// rounding and the locale's separators.
+internal func _formatNumber(_ input: Double, _ settings: _NumberSettings, locale: Locale, defaultMaxFraction: Int,
+                            suffix: String = "") -> String {
+  var value = input * settings.scale
   if value.isNaN { return "NaN" }
   if value.isInfinite { return value < 0 ? "-∞" : "∞" }
-  var minF = precision?.minFraction ?? 0
-  var maxF = precision?.maxFraction ?? defaultMaxFraction
-  if let maxS = precision?.maxSignificant {
-    // Significant digits: as many fraction digits as the magnitude leaves.
-    let mag = value == 0 ? 1 : Int(log10(Swift.abs(value)).rounded(.down)) + 1
-    maxF = Swift.max(0, maxS - mag)
-    minF = Swift.max(0, (precision?.minSignificant ?? 1) - mag)
+  let rule = _rule(settings.roundingRule)
+  var minF = settings.precision?.minFraction ?? 0
+  var maxF = settings.precision?.maxFraction ?? defaultMaxFraction
+  if let inc = settings.roundingIncrement, inc > 0 {
+    value = (value / inc).rounded(rule) * inc
+    let incDigits = _DecimalDigits(inc)
+    maxF = Swift.max(0, incDigits.digits.count - incDigits.point)
   }
-  var (int, frac) = _digits(value, fraction: maxF)
-  while frac.count > minF, frac.last == "0" { frac.removeLast() }
-  if let minI = precision?.minInteger, int.count < minI {
+  var suffix = suffix
+  var exponent: Int? = nil
+  if settings.notation.kind == 2 {
+    // compact names: 1.5K, 12K, 1.2M
+    let units = ["", "K", "M", "B", "T"]
+    var k = 0
+    var a = Swift.abs(value)
+    while a >= 999.5 && k < units.count - 1 { a /= 1000; value /= 1000; k += 1 }
+    if k > 0 {
+      if settings.precision == nil { maxF = a < 9.95 ? 1 : 0; minF = 0 }
+      suffix = units[k] + suffix
+    }
+  } else if settings.notation.kind == 1 && value != 0 {
+    var e = Int(log10(Swift.abs(value)).rounded(.down))
+    value /= pow(10, Double(e))
+    if Swift.abs(value) >= 10 { value /= 10; e += 1 }
+    exponent = e
+    if settings.precision == nil { maxF = 6 }
+  }
+  let negative = value < 0 || (value == 0 && value.sign == .minus)
+  var d = _DecimalDigits(value)
+  if let maxS = settings.precision?.maxSignificant {
+    d.round(fraction: maxS - d.point, rule: rule, negative: negative)
+    let minS = settings.precision?.minSignificant ?? 1
+    maxF = Swift.max(0, d.digits.count - d.point)
+    minF = Swift.max(0, minS - d.point)
+  } else {
+    d.round(fraction: maxF, rule: rule, negative: negative)
+  }
+  // integer digits
+  var int = ""
+  for i in 0..<Swift.max(d.point, 0) { int.append(i < d.digits.count ? Character(String(d.digits[i])) : "0") }
+  if int.isEmpty { int = "0" }
+  if let minI = settings.precision?.minInteger, int.count < minI {
     int = String(repeating: "0", count: minI - int.count) + int
   }
-  if grouping, int.count > 3 {
+  if let maxI = settings.precision?.maxInteger, int.count > maxI { int = String(int.suffix(maxI)) }
+  if settings.grouping && int.count > 3 && settings.notation.kind != 1 {
     let sep = locale.groupingSeparator ?? ","
     var out = ""
     for (i, c) in int.enumerated() {
@@ -128,9 +275,23 @@ internal func _formatNumber(_ value: Double, precision: NumberFormatStyleConfigu
     }
     int = out
   }
-  let negative = value < 0 && (int.contains { $0 != "0" && $0 != "," && $0 != "." } || frac.contains { $0 != "0" })
-  let body = frac.isEmpty ? int : int + (locale.decimalSeparator ?? ".") + frac
-  return (negative ? "-" : "") + body + suffix
+  // fraction digits
+  var frac = ""
+  if d.point < 0 { frac = String(repeating: "0", count: -d.point) }
+  if Swift.max(d.point, 0) < d.digits.count {
+    for i in Swift.max(d.point, 0)..<d.digits.count { frac.append(Character(String(d.digits[i]))) }
+  }
+  while frac.count > minF && frac.last == "0" { frac.removeLast() }
+  while frac.count < minF { frac.append("0") }
+  var body = int
+  if !frac.isEmpty || settings.decimalAlways { body += (locale.decimalSeparator ?? ".") + frac }
+  if let e = exponent { body += "E\(e)" }
+  let isZero = !d.digits.contains { $0 != 0 }
+  let sign: String
+  if isZero { sign = settings.sign.zero ? "+" : "" }
+  else if negative { sign = settings.sign.negative ? "-" : "" }
+  else { sign = settings.sign.positive ? "+" : "" }
+  return sign + body + suffix
 }
 
 /// A number written with the locale's separators, back to a Double.
@@ -146,87 +307,171 @@ internal func _parseNumber(_ s: String, locale: Locale, lenient: Bool) -> Double
   return percent ? v / 100 : v
 }
 
-public struct IntegerFormatStyle<Value: BinaryInteger>: FormatStyle, Sendable {
+/// The settings shared by the number styles, as modifiers.
+public protocol _BittenNumberStyle {
+  var _settings: _NumberSettings { get set }
+}
+extension _BittenNumberStyle {
+  internal func _with(_ change: (inout _NumberSettings) -> Void) -> Self { var s = self; change(&s._settings); return s }
+}
+
+public struct IntegerFormatStyle<Value: BinaryInteger>: FormatStyle, Sendable, _BittenNumberStyle {
   public var locale: Locale
-  internal var _precision: NumberFormatStyleConfiguration.Precision? = nil
-  internal var _grouping = true
+  public var _settings = _NumberSettings()
+
+  public func precision(_ p: NumberFormatStyleConfiguration.Precision) -> Self { return _with { $0.precision = p } }
+  public func grouping(_ g: NumberFormatStyleConfiguration.Grouping) -> Self { return _with { $0.grouping = g.on } }
+  public func sign(strategy: NumberFormatStyleConfiguration.SignDisplayStrategy) -> Self { return _with { $0.sign = strategy } }
+  public func notation(_ n: NumberFormatStyleConfiguration.Notation) -> Self { return _with { $0.notation = n } }
+  public func decimalSeparator(strategy: NumberFormatStyleConfiguration.DecimalSeparatorDisplayStrategy) -> Self {
+    return _with { $0.decimalAlways = strategy.always }
+  }
+  public func rounded(rule: FloatingPointRoundingRule = .toNearestOrEven, increment: Int? = nil) -> Self {
+    return _with { $0.roundingRule = _ruleCode(rule); $0.roundingIncrement = increment.map(Double.init) }
+  }
+  public func scale(_ multiplicand: Double) -> Self { return _with { $0.scale = multiplicand } }
 
   public init(locale: Locale = .autoupdatingCurrent) { self.locale = locale }
 
   public func format(_ value: Value) -> String {
-    return _formatNumber(Double(value), precision: _precision, grouping: _grouping, locale: locale, defaultMaxFraction: 0)
+    return _formatNumber(Double(value), _settings, locale: locale, defaultMaxFraction: 0)
   }
-  public func precision(_ p: NumberFormatStyleConfiguration.Precision) -> IntegerFormatStyle {
-    var s = self
-    s._precision = p
-    return s
-  }
-  public func grouping(_ g: NumberFormatStyleConfiguration.Grouping) -> IntegerFormatStyle {
-    var s = self
-    s._grouping = g.on
-    return s
-  }
-  public func locale(_ locale: Locale) -> IntegerFormatStyle {
-    var s = self
-    s.locale = locale
-    return s
-  }
+  public func locale(_ locale: Locale) -> IntegerFormatStyle { var s = self; s.locale = locale; return s }
 
-  public struct Percent: FormatStyle, Sendable {
+  public struct Percent: FormatStyle, Sendable, _BittenNumberStyle {
     public var locale: Locale
+    public var _settings = _NumberSettings()
+
+  public func precision(_ p: NumberFormatStyleConfiguration.Precision) -> Self { return _with { $0.precision = p } }
+  public func grouping(_ g: NumberFormatStyleConfiguration.Grouping) -> Self { return _with { $0.grouping = g.on } }
+  public func sign(strategy: NumberFormatStyleConfiguration.SignDisplayStrategy) -> Self { return _with { $0.sign = strategy } }
+  public func notation(_ n: NumberFormatStyleConfiguration.Notation) -> Self { return _with { $0.notation = n } }
+  public func decimalSeparator(strategy: NumberFormatStyleConfiguration.DecimalSeparatorDisplayStrategy) -> Self {
+    return _with { $0.decimalAlways = strategy.always }
+  }
+  public func rounded(rule: FloatingPointRoundingRule = .toNearestOrEven, increment: Int? = nil) -> Self {
+    return _with { $0.roundingRule = _ruleCode(rule); $0.roundingIncrement = increment.map(Double.init) }
+  }
+  public func scale(_ multiplicand: Double) -> Self { return _with { $0.scale = multiplicand } }
     public init(locale: Locale = .autoupdatingCurrent) { self.locale = locale }
     public func format(_ value: Value) -> String {
-      return _formatNumber(Double(value), precision: nil, grouping: true, locale: locale, defaultMaxFraction: 0, suffix: "%")
+      return _formatNumber(Double(value), _settings, locale: locale, defaultMaxFraction: 0, suffix: "%")
     }
-    public func locale(_ locale: Locale) -> Percent { return Percent(locale: locale) }
+    public func locale(_ locale: Locale) -> Percent { var s = self; s.locale = locale; return s }
+  }
+
+  public struct Currency: FormatStyle, Sendable, _BittenNumberStyle {
+    public var locale: Locale
+    public let currencyCode: String
+    public var _settings = _NumberSettings()
+
+  public func precision(_ p: NumberFormatStyleConfiguration.Precision) -> Self { return _with { $0.precision = p } }
+  public func grouping(_ g: NumberFormatStyleConfiguration.Grouping) -> Self { return _with { $0.grouping = g.on } }
+  public func sign(strategy: NumberFormatStyleConfiguration.SignDisplayStrategy) -> Self { return _with { $0.sign = strategy } }
+  public func notation(_ n: NumberFormatStyleConfiguration.Notation) -> Self { return _with { $0.notation = n } }
+  public func decimalSeparator(strategy: NumberFormatStyleConfiguration.DecimalSeparatorDisplayStrategy) -> Self {
+    return _with { $0.decimalAlways = strategy.always }
+  }
+  public func rounded(rule: FloatingPointRoundingRule = .toNearestOrEven, increment: Int? = nil) -> Self {
+    return _with { $0.roundingRule = _ruleCode(rule); $0.roundingIncrement = increment.map(Double.init) }
+  }
+  public func scale(_ multiplicand: Double) -> Self { return _with { $0.scale = multiplicand } }
+    public init(code: String, locale: Locale = .autoupdatingCurrent) { currencyCode = code; self.locale = locale }
+    public func format(_ value: Value) -> String { return _formatCurrency(Double(value), currencyCode, _settings, locale) }
+    public func locale(_ locale: Locale) -> Currency { var s = self; s.locale = locale; return s }
   }
 }
 
-public struct FloatingPointFormatStyle<Value: BinaryFloatingPoint>: FormatStyle, Sendable {
+public struct FloatingPointFormatStyle<Value: BinaryFloatingPoint>: FormatStyle, Sendable, _BittenNumberStyle {
   public var locale: Locale
-  internal var _precision: NumberFormatStyleConfiguration.Precision? = nil
-  internal var _grouping = true
+  public var _settings = _NumberSettings()
+
+  public func precision(_ p: NumberFormatStyleConfiguration.Precision) -> Self { return _with { $0.precision = p } }
+  public func grouping(_ g: NumberFormatStyleConfiguration.Grouping) -> Self { return _with { $0.grouping = g.on } }
+  public func sign(strategy: NumberFormatStyleConfiguration.SignDisplayStrategy) -> Self { return _with { $0.sign = strategy } }
+  public func notation(_ n: NumberFormatStyleConfiguration.Notation) -> Self { return _with { $0.notation = n } }
+  public func decimalSeparator(strategy: NumberFormatStyleConfiguration.DecimalSeparatorDisplayStrategy) -> Self {
+    return _with { $0.decimalAlways = strategy.always }
+  }
+  public func rounded(rule: FloatingPointRoundingRule = .toNearestOrEven, increment: Double? = nil) -> Self {
+    return _with { $0.roundingRule = _ruleCode(rule); $0.roundingIncrement = increment }
+  }
+  public func scale(_ multiplicand: Double) -> Self { return _with { $0.scale = multiplicand } }
 
   public init(locale: Locale = .autoupdatingCurrent) { self.locale = locale }
 
   public func format(_ value: Value) -> String {
-    return _formatNumber(Double(value), precision: _precision, grouping: _grouping, locale: locale, defaultMaxFraction: 3)
+    return _formatNumber(Double(value), _settings, locale: locale, defaultMaxFraction: 3)
   }
-  public func precision(_ p: NumberFormatStyleConfiguration.Precision) -> FloatingPointFormatStyle {
-    var s = self
-    s._precision = p
-    return s
-  }
-  public func grouping(_ g: NumberFormatStyleConfiguration.Grouping) -> FloatingPointFormatStyle {
-    var s = self
-    s._grouping = g.on
-    return s
-  }
-  public func locale(_ locale: Locale) -> FloatingPointFormatStyle {
-    var s = self
-    s.locale = locale
-    return s
-  }
+  public func locale(_ locale: Locale) -> FloatingPointFormatStyle { var s = self; s.locale = locale; return s }
 
-  public struct Percent: FormatStyle, Sendable {
+  public struct Percent: FormatStyle, Sendable, _BittenNumberStyle {
     public var locale: Locale
-    internal var _precision: NumberFormatStyleConfiguration.Precision? = nil
+    public var _settings = _NumberSettings()
+
+  public func precision(_ p: NumberFormatStyleConfiguration.Precision) -> Self { return _with { $0.precision = p } }
+  public func grouping(_ g: NumberFormatStyleConfiguration.Grouping) -> Self { return _with { $0.grouping = g.on } }
+  public func sign(strategy: NumberFormatStyleConfiguration.SignDisplayStrategy) -> Self { return _with { $0.sign = strategy } }
+  public func notation(_ n: NumberFormatStyleConfiguration.Notation) -> Self { return _with { $0.notation = n } }
+  public func decimalSeparator(strategy: NumberFormatStyleConfiguration.DecimalSeparatorDisplayStrategy) -> Self {
+    return _with { $0.decimalAlways = strategy.always }
+  }
+  public func rounded(rule: FloatingPointRoundingRule = .toNearestOrEven, increment: Double? = nil) -> Self {
+    return _with { $0.roundingRule = _ruleCode(rule); $0.roundingIncrement = increment }
+  }
+  public func scale(_ multiplicand: Double) -> Self { return _with { $0.scale = multiplicand } }
     public init(locale: Locale = .autoupdatingCurrent) { self.locale = locale }
     public func format(_ value: Value) -> String {
-      return _formatNumber(Double(value) * 100, precision: _precision, grouping: true, locale: locale,
-                           defaultMaxFraction: 3, suffix: "%")
+      return _formatNumber(Double(value) * 100, _settings, locale: locale, defaultMaxFraction: 3, suffix: "%")
     }
-    public func precision(_ p: NumberFormatStyleConfiguration.Precision) -> Percent {
-      var s = self
-      s._precision = p
-      return s
-    }
-    public func locale(_ locale: Locale) -> Percent {
-      var s = self
-      s.locale = locale
-      return s
-    }
+    public func locale(_ locale: Locale) -> Percent { var s = self; s.locale = locale; return s }
   }
+
+  public struct Currency: FormatStyle, Sendable, _BittenNumberStyle {
+    public var locale: Locale
+    public let currencyCode: String
+    public var _settings = _NumberSettings()
+
+  public func precision(_ p: NumberFormatStyleConfiguration.Precision) -> Self { return _with { $0.precision = p } }
+  public func grouping(_ g: NumberFormatStyleConfiguration.Grouping) -> Self { return _with { $0.grouping = g.on } }
+  public func sign(strategy: NumberFormatStyleConfiguration.SignDisplayStrategy) -> Self { return _with { $0.sign = strategy } }
+  public func notation(_ n: NumberFormatStyleConfiguration.Notation) -> Self { return _with { $0.notation = n } }
+  public func decimalSeparator(strategy: NumberFormatStyleConfiguration.DecimalSeparatorDisplayStrategy) -> Self {
+    return _with { $0.decimalAlways = strategy.always }
+  }
+  public func rounded(rule: FloatingPointRoundingRule = .toNearestOrEven, increment: Double? = nil) -> Self {
+    return _with { $0.roundingRule = _ruleCode(rule); $0.roundingIncrement = increment }
+  }
+  public func scale(_ multiplicand: Double) -> Self { return _with { $0.scale = multiplicand } }
+    public init(code: String, locale: Locale = .autoupdatingCurrent) { currencyCode = code; self.locale = locale }
+    public func format(_ value: Value) -> String { return _formatCurrency(Double(value), currencyCode, _settings, locale) }
+    public func locale(_ locale: Locale) -> Currency { var s = self; s.locale = locale; return s }
+  }
+}
+
+/// A currency amount in the locale's way (symbol, its place, the code's
+/// usual fraction digits), through NumberFormatter.
+internal func _formatCurrency(_ value: Double, _ code: String, _ settings: _NumberSettings, _ locale: Locale) -> String {
+  let f = NumberFormatter()
+  f.locale = locale
+  f.numberStyle = .currency
+  f.currencyCode = code
+  if let p = settings.precision {
+    if let mn = p.minFraction { f.minimumFractionDigits = mn }
+    if let mx = p.maxFraction { f.maximumFractionDigits = mx }
+  }
+  if !settings.grouping { f.usesGroupingSeparator = false }
+  return f.string(from: NSNumber(value: value * settings.scale)) ?? ""
+}
+internal func _parseCurrency(_ text: String, _ code: String, _ locale: Locale) -> Double? {
+  let f = NumberFormatter()
+  f.locale = locale
+  f.numberStyle = .currency
+  f.currencyCode = code
+  if let n = f.number(from: text) { return n.doubleValue }
+  f.isLenient = true
+  if let n = f.number(from: text) { return n.doubleValue }
+  return _parseNumber(text, locale: locale, lenient: true)
 }
 
 extension FloatingPointFormatStyle: ParseableFormatStyle {
@@ -238,6 +483,20 @@ extension FloatingPointFormatStyle: ParseableFormatStyle {
         throw _FormatError(description: "Cannot parse \(value) as a number")
       }
       return Value(v)
+    }
+  }
+  public var parseStrategy: Strategy { return Strategy(locale: locale, lenient: true) }
+}
+extension IntegerFormatStyle: ParseableFormatStyle {
+  public struct Strategy: ParseStrategy, Sendable {
+    public let locale: Locale
+    public let lenient: Bool
+    public func parse(_ value: String) throws -> Value {
+      guard let v = _parseNumber(value, locale: locale, lenient: lenient), v == v.rounded(.towardZero),
+            let i = Value(exactly: v) else {
+        throw _FormatError(description: "Cannot parse \(value) as an integer")
+      }
+      return i
     }
   }
   public var parseStrategy: Strategy { return Strategy(locale: locale, lenient: true) }
@@ -267,16 +526,25 @@ extension FormatStyle where Self == FloatingPointFormatStyle<Double> {
 extension FormatStyle where Self == FloatingPointFormatStyle<Double>.Percent {
   public static var percent: FloatingPointFormatStyle<Double>.Percent { return .init() }
 }
+extension FormatStyle where Self == FloatingPointFormatStyle<Double>.Currency {
+  public static func currency(code: String) -> FloatingPointFormatStyle<Double>.Currency { return .init(code: code) }
+}
 extension FormatStyle where Self == IntegerFormatStyle<Int> {
   public static var number: IntegerFormatStyle<Int> { return IntegerFormatStyle() }
 }
 extension FormatStyle where Self == IntegerFormatStyle<Int>.Percent {
   public static var percent: IntegerFormatStyle<Int>.Percent { return .init() }
 }
+extension FormatStyle where Self == IntegerFormatStyle<Int>.Currency {
+  public static func currency(code: String) -> IntegerFormatStyle<Int>.Currency { return .init(code: code) }
+}
 
 extension BinaryInteger {
   public func formatted() -> String { return IntegerFormatStyle<Self>().format(self) }
   public func formatted<S: FormatStyle>(_ style: S) -> S.FormatOutput where S.FormatInput == Self { return style.format(self) }
+  public init(_ value: String, format: IntegerFormatStyle<Self>, lenient: Bool = true) throws {
+    self = try IntegerFormatStyle<Self>.Strategy(locale: format.locale, lenient: lenient).parse(value)
+  }
 }
 extension BinaryFloatingPoint {
   public func formatted() -> String { return FloatingPointFormatStyle<Self>().format(self) }
@@ -286,6 +554,135 @@ extension BinaryFloatingPoint {
       throw _FormatError(description: "Cannot parse \(value) as a number")
     }
     self.init(v)
+  }
+}
+
+// ---- Decimal ----
+
+extension Decimal {
+  public struct FormatStyle: Foundation.FormatStyle, Sendable, _BittenNumberStyle {
+    public var locale: Locale
+    public var _settings = _NumberSettings()
+
+  public func precision(_ p: NumberFormatStyleConfiguration.Precision) -> Self { return _with { $0.precision = p } }
+  public func grouping(_ g: NumberFormatStyleConfiguration.Grouping) -> Self { return _with { $0.grouping = g.on } }
+  public func sign(strategy: NumberFormatStyleConfiguration.SignDisplayStrategy) -> Self { return _with { $0.sign = strategy } }
+  public func notation(_ n: NumberFormatStyleConfiguration.Notation) -> Self { return _with { $0.notation = n } }
+  public func decimalSeparator(strategy: NumberFormatStyleConfiguration.DecimalSeparatorDisplayStrategy) -> Self {
+    return _with { $0.decimalAlways = strategy.always }
+  }
+  public func rounded(rule: FloatingPointRoundingRule = .toNearestOrEven, increment: Double? = nil) -> Self {
+    return _with { $0.roundingRule = _ruleCode(rule); $0.roundingIncrement = increment }
+  }
+  public func scale(_ multiplicand: Double) -> Self { return _with { $0.scale = multiplicand } }
+    public init(locale: Locale = .autoupdatingCurrent) { self.locale = locale }
+    public func format(_ value: Decimal) -> String {
+      return _formatNumber(NSDecimalNumber(decimal: value).doubleValue, _settings, locale: locale, defaultMaxFraction: 3)
+    }
+    public func locale(_ locale: Locale) -> FormatStyle { var s = self; s.locale = locale; return s }
+
+    public struct Currency: Foundation.FormatStyle, Sendable, _BittenNumberStyle {
+      public var locale: Locale
+      public let currencyCode: String
+      public var _settings = _NumberSettings()
+
+  public func precision(_ p: NumberFormatStyleConfiguration.Precision) -> Self { return _with { $0.precision = p } }
+  public func grouping(_ g: NumberFormatStyleConfiguration.Grouping) -> Self { return _with { $0.grouping = g.on } }
+  public func sign(strategy: NumberFormatStyleConfiguration.SignDisplayStrategy) -> Self { return _with { $0.sign = strategy } }
+  public func notation(_ n: NumberFormatStyleConfiguration.Notation) -> Self { return _with { $0.notation = n } }
+  public func decimalSeparator(strategy: NumberFormatStyleConfiguration.DecimalSeparatorDisplayStrategy) -> Self {
+    return _with { $0.decimalAlways = strategy.always }
+  }
+  public func rounded(rule: FloatingPointRoundingRule = .toNearestOrEven, increment: Double? = nil) -> Self {
+    return _with { $0.roundingRule = _ruleCode(rule); $0.roundingIncrement = increment }
+  }
+  public func scale(_ multiplicand: Double) -> Self { return _with { $0.scale = multiplicand } }
+      public init(code: String, locale: Locale = .autoupdatingCurrent) { currencyCode = code; self.locale = locale }
+      public func format(_ value: Decimal) -> String {
+        return _formatCurrency(NSDecimalNumber(decimal: value).doubleValue, currencyCode, _settings, locale)
+      }
+      public func locale(_ locale: Locale) -> Currency { var s = self; s.locale = locale; return s }
+    }
+  }
+  public func formatted() -> String { return FormatStyle().format(self) }
+  public func formatted<S: Foundation.FormatStyle>(_ style: S) -> S.FormatOutput where S.FormatInput == Decimal {
+    return style.format(self)
+  }
+  public init(_ value: String, format: FormatStyle, lenient: Bool = true) throws {
+    guard let v = _parseNumber(value, locale: format.locale, lenient: lenient) else {
+      throw _FormatError(description: "Cannot parse \(value) as a number")
+    }
+    self = NSDecimalNumber(value: v).decimalValue
+  }
+  public init(_ value: String, format: FormatStyle.Currency, lenient: Bool = true) throws {
+    guard let v = _parseCurrency(value, format.currencyCode, format.locale) else {
+      throw _FormatError(description: "Cannot parse \(value) as an amount")
+    }
+    self = NSDecimalNumber(string: String(v)).decimalValue
+  }
+}
+extension FormatStyle where Self == Decimal.FormatStyle {
+  public static var number: Decimal.FormatStyle { return Decimal.FormatStyle() }
+}
+extension FormatStyle where Self == Decimal.FormatStyle.Currency {
+  public static func currency(code: String) -> Decimal.FormatStyle.Currency { return .init(code: code) }
+}
+
+// ---- byte counts ----
+
+public struct ByteCountFormatStyle: FormatStyle, Sendable {
+  public enum Style: Int, Codable, Hashable, Sendable { case file, memory, decimal, binary }
+  public var style: Style
+  public var allowedUnits: ByteCountFormatter.Units
+  public var spellsOutZero: Bool
+  public var includesActualByteCount: Bool
+  public var locale: Locale
+
+  public init(style: Style = .file, allowedUnits: ByteCountFormatter.Units = .useAll, spellsOutZero: Bool = true,
+              includesActualByteCount: Bool = false, locale: Locale = .autoupdatingCurrent) {
+    self.style = style
+    self.allowedUnits = allowedUnits
+    self.spellsOutZero = spellsOutZero
+    self.includesActualByteCount = includesActualByteCount
+    self.locale = locale
+  }
+  public func format(_ value: Int64) -> String {
+    let base: Double = style == .memory || style == .binary ? 1024 : 1000
+    if value == 0 && spellsOutZero { return "Zero kB" }
+    let names = ["bytes", "kB", "MB", "GB", "TB", "PB"]
+    var v = Double(value), k = 0
+    while Swift.abs(v) >= base && k < names.count - 1 { v /= base; k += 1 }
+    if k == 0 { return "\(value) \(Swift.abs(value) == 1 ? "byte" : "bytes")" }
+    var settings = _NumberSettings()
+    settings.precision = .fractionLength(0...(k == 1 ? 0 : k == 2 ? 1 : 2))
+    let text = _formatNumber(v, settings, locale: locale, defaultMaxFraction: 0)
+    let result = "\(text) \(names[k])"
+    return includesActualByteCount ? "\(result) (\(_formatNumber(Double(value), _NumberSettings(), locale: locale, defaultMaxFraction: 0)) bytes)" : result
+  }
+  public func locale(_ locale: Locale) -> ByteCountFormatStyle { var s = self; s.locale = locale; return s }
+  public func hash(into h: inout Hasher) { h.combine(style); h.combine(spellsOutZero); h.combine(includesActualByteCount) }
+  public static func == (a: Self, b: Self) -> Bool {
+    return a.style == b.style && a.spellsOutZero == b.spellsOutZero && a.includesActualByteCount == b.includesActualByteCount
+      && a.allowedUnits.rawValue == b.allowedUnits.rawValue && a.locale == b.locale
+  }
+  enum CodingKeys: String, CodingKey { case style, spellsOutZero, includesActualByteCount }
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(style: try c.decode(Style.self, forKey: .style), spellsOutZero: try c.decode(Bool.self, forKey: .spellsOutZero),
+              includesActualByteCount: try c.decode(Bool.self, forKey: .includesActualByteCount))
+  }
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(style, forKey: .style)
+    try c.encode(spellsOutZero, forKey: .spellsOutZero)
+    try c.encode(includesActualByteCount, forKey: .includesActualByteCount)
+  }
+}
+extension FormatStyle where Self == ByteCountFormatStyle {
+  public static func byteCount(style: ByteCountFormatStyle.Style, allowedUnits: ByteCountFormatter.Units = .useAll,
+                               spellsOutZero: Bool = true, includesActualByteCount: Bool = false) -> ByteCountFormatStyle {
+    return ByteCountFormatStyle(style: style, allowedUnits: allowedUnits, spellsOutZero: spellsOutZero,
+                                includesActualByteCount: includesActualByteCount)
   }
 }
 
@@ -404,25 +801,131 @@ extension Date {
       public static var complete: TimeStyle { return TimeStyle(rawValue: 3) }
     }
 
+    /// The fields a style built field by field shows, and how.
+    public struct Symbol: Sendable {
+      public struct Era: Codable, Hashable, Sendable { let w: Int; public static var abbreviated: Era { .init(w: 0) }; public static var wide: Era { .init(w: 1) }; public static var narrow: Era { .init(w: 2) } }
+      public struct Year: Codable, Hashable, Sendable { let w: Int; public static var defaultDigits: Year { .init(w: 0) }; public static var twoDigits: Year { .init(w: 1) }; public static func padded(_ n: Int) -> Year { .init(w: 100 + n) } }
+      public struct Month: Codable, Hashable, Sendable {
+        let w: Int
+        public static var defaultDigits: Month { .init(w: 0) }; public static var twoDigits: Month { .init(w: 1) }
+        public static var abbreviated: Month { .init(w: 2) }; public static var wide: Month { .init(w: 3) }; public static var narrow: Month { .init(w: 4) }
+      }
+      public struct Day: Codable, Hashable, Sendable { let w: Int; public static var defaultDigits: Day { .init(w: 0) }; public static var twoDigits: Day { .init(w: 1) }; public static var ordinalOfDayInMonth: Day { .init(w: 2) } }
+      public struct DayOfYear: Codable, Hashable, Sendable { let w: Int; public static var defaultDigits: DayOfYear { .init(w: 0) }; public static var twoDigits: DayOfYear { .init(w: 1) }; public static var threeDigits: DayOfYear { .init(w: 2) } }
+      public struct Weekday: Codable, Hashable, Sendable {
+        let w: Int
+        public static var abbreviated: Weekday { .init(w: 0) }; public static var wide: Weekday { .init(w: 1) }
+        public static var narrow: Weekday { .init(w: 2) }; public static var short: Weekday { .init(w: 3) }; public static var oneDigit: Weekday { .init(w: 4) }
+      }
+      public struct Hour: Codable, Hashable, Sendable {
+        let w: Int
+        public static var defaultDigits: Hour { .init(w: 0) }
+        public static func defaultDigits(amPM: AMPMStyle) -> Hour { .init(w: amPM.w == 0 ? 10 : 0) }
+        public static func twoDigits(amPM: AMPMStyle) -> Hour { .init(w: amPM.w == 0 ? 11 : 1) }
+        public struct AMPMStyle: Codable, Hashable, Sendable { let w: Int; public static var omitted: AMPMStyle { .init(w: 0) }; public static var narrow: AMPMStyle { .init(w: 1) }; public static var abbreviated: AMPMStyle { .init(w: 2) }; public static var wide: AMPMStyle { .init(w: 3) } }
+      }
+      public struct Minute: Codable, Hashable, Sendable { let w: Int; public static var defaultDigits: Minute { .init(w: 0) }; public static var twoDigits: Minute { .init(w: 1) } }
+      public struct Second: Codable, Hashable, Sendable { let w: Int; public static var defaultDigits: Second { .init(w: 0) }; public static var twoDigits: Second { .init(w: 1) } }
+      public struct TimeZone: Codable, Hashable, Sendable { let w: Int; public static var abbreviated: TimeZone { .init(w: 0) }; public static func specificName(_ x: Int = 0) -> TimeZone { .init(w: 1) } }
+    }
+
     public var date: DateStyle?
     public var time: TimeStyle?
     public var locale: Locale
+    public var timeZone: Foundation.TimeZone
+    public var calendar: Calendar
+    internal var _fields: [String: Int] = [:]
 
-    public init(date: DateStyle? = nil, time: TimeStyle? = nil, locale: Locale = .autoupdatingCurrent) {
+    public init(date: DateStyle? = nil, time: TimeStyle? = nil, locale: Locale = .autoupdatingCurrent,
+                calendar: Calendar = .autoupdatingCurrent, timeZone: Foundation.TimeZone = .autoupdatingCurrent) {
       self.date = date
       self.time = time
       self.locale = locale
+      self.calendar = calendar
+      self.timeZone = timeZone
     }
 
     public func format(_ value: Date) -> String {
+      let c = _DateParts(value, timeZone)
+      if !_fields.isEmpty { return _formatFields(c) }
       let d = date ?? (time == nil ? .numeric : .omitted)
       let t = time ?? (date == nil ? .shortened : .omitted)
-      return _formatDate(value, date: d, time: t)
+      return _formatDate(c, date: d, time: t)
     }
-    public func locale(_ locale: Locale) -> FormatStyle {
-      var s = self
-      s.locale = locale
-      return s
+    public func locale(_ locale: Locale) -> FormatStyle { var s = self; s.locale = locale; return s }
+
+    internal func adding(_ key: String, _ w: Int) -> FormatStyle { var s = self; s._fields[key] = w; return s }
+    public func era(_ f: Symbol.Era = .abbreviated) -> FormatStyle { return adding("G", f.w) }
+    public func year(_ f: Symbol.Year = .defaultDigits) -> FormatStyle { return adding("y", f.w) }
+    public func month(_ f: Symbol.Month = .abbreviated) -> FormatStyle { return adding("M", f.w) }
+    public func day(_ f: Symbol.Day = .defaultDigits) -> FormatStyle { return adding("d", f.w) }
+    public func dayOfYear(_ f: Symbol.DayOfYear = .defaultDigits) -> FormatStyle { return adding("D", f.w) }
+    public func weekday(_ f: Symbol.Weekday = .abbreviated) -> FormatStyle { return adding("E", f.w) }
+    public func hour(_ f: Symbol.Hour = .defaultDigits(amPM: .abbreviated)) -> FormatStyle { return adding("h", f.w) }
+    public func minute(_ f: Symbol.Minute = .twoDigits) -> FormatStyle { return adding("m", f.w) }
+    public func second(_ f: Symbol.Second = .twoDigits) -> FormatStyle { return adding("s", f.w) }
+    public func timeZone(_ f: Symbol.TimeZone = .specificName()) -> FormatStyle { return adding("z", f.w) }
+
+    /// en_US's patterns for the fields asked for (ICU's skeletons).
+    internal func _formatFields(_ c: _DateParts) -> String {
+      var datePart = ""
+      let month = _fields["M"], day = _fields["d"], year = _fields["y"], weekday = _fields["E"]
+      func monthText(_ w: Int) -> String {
+        switch w {
+        case 0: return "\(c.month)"
+        case 1: return c.month < 10 ? "0\(c.month)" : "\(c.month)"
+        case 2: return String(_monthNames[c.month - 1].prefix(3))
+        case 4: return String(_monthNames[c.month - 1].prefix(1))
+        default: return _monthNames[c.month - 1]
+        }
+      }
+      func dayText(_ w: Int) -> String { return w == 1 && c.day < 10 ? "0\(c.day)" : "\(c.day)" }
+      func yearText(_ w: Int) -> String {
+        if w == 1 { let y = c.year % 100; return y < 10 ? "0\(y)" : "\(y)" }
+        if w > 100 { let t = "\(c.year)"; return String(repeating: "0", count: Swift.max(0, w - 100 - t.count)) + t }
+        return "\(c.year)"
+      }
+      let numericMonth = month.map { $0 <= 1 } ?? false
+      switch (year, month, day) {
+      case let (y?, m?, d?):
+        datePart = numericMonth ? "\(monthText(m))/\(dayText(d))/\(yearText(y))" : "\(monthText(m)) \(dayText(d)), \(yearText(y))"
+      case let (nil, m?, d?): datePart = numericMonth ? "\(monthText(m))/\(dayText(d))" : "\(monthText(m)) \(dayText(d))"
+      case let (y?, m?, nil): datePart = numericMonth ? "\(monthText(m))/\(yearText(y))" : "\(monthText(m)) \(yearText(y))"
+      case let (y?, nil, nil): datePart = yearText(y)
+      case let (nil, m?, nil): datePart = monthText(m)
+      case let (nil, nil, d?): datePart = dayText(d)
+      case let (y?, nil, d?): datePart = "\(dayText(d)) \(yearText(y))"
+      default: break
+      }
+      if let w = weekday {
+        let name = _dayNames[c.weekday]
+        let text = w == 1 ? name : w == 2 ? String(name.prefix(1)) : w == 3 ? String(name.prefix(2)) : w == 4 ? "\(c.weekday + 1)" : String(name.prefix(3))
+        datePart = datePart.isEmpty ? text : "\(text), \(datePart)"
+      }
+      if let e = _fields["G"] { datePart += (datePart.isEmpty ? "" : " ") + (e == 1 ? "Anno Domini" : e == 2 ? "A" : "AD") }
+      if let dy = _fields["D"] {
+        let t = "\(c.dayOfYear)"
+        let pad = dy == 1 ? 2 : dy == 2 ? 3 : 1
+        datePart += (datePart.isEmpty ? "" : " ") + String(repeating: "0", count: Swift.max(0, pad - t.count)) + t
+      }
+      var timePart = ""
+      let hour = _fields["h"], minute = _fields["m"], second = _fields["s"]
+      if hour != nil || minute != nil || second != nil {
+        var pieces: [String] = []
+        let ampm = hour.map { $0 < 10 } ?? false
+        if let h = hour {
+          let v = ampm ? (c.hour % 12 == 0 ? 12 : c.hour % 12) : c.hour
+          pieces.append(h % 10 == 1 && v < 10 ? "0\(v)" : "\(v)")
+        }
+        if minute != nil { pieces.append(c.minute < 10 ? "0\(c.minute)" : "\(c.minute)") }
+        if second != nil { pieces.append(c.second < 10 ? "0\(c.second)" : "\(c.second)") }
+        timePart = pieces.joined(separator: ":")
+        if ampm { timePart += c.hour < 12 ? "\u{202F}AM" : "\u{202F}PM" }
+      }
+      if _fields["z"] != nil { timePart += (timePart.isEmpty ? "" : " ") + c.zoneName }
+      if datePart.isEmpty { return timePart }
+      if timePart.isEmpty { return datePart }
+      return datePart + ", " + timePart
     }
   }
 
@@ -433,41 +936,83 @@ extension Date {
   public func formatted<S: Foundation.FormatStyle>(_ style: S) -> S.FormatOutput where S.FormatInput == Date {
     return style.format(self)
   }
+  /// A date parsed by a strategy (`Date("...", strategy: .iso8601)`).
+  public init<T: ParseStrategy>(_ value: T.ParseInput, strategy: T) throws where T.ParseOutput == Date {
+    self = try strategy.parse(value)
+  }
+}
+
+extension Date.FormatStyle: Hashable {
+  public static func == (a: Date.FormatStyle, b: Date.FormatStyle) -> Bool {
+    return a.date == b.date && a.time == b.time && a.locale == b.locale && a.timeZone == b.timeZone && a._fields == b._fields
+  }
+  public func hash(into h: inout Hasher) { h.combine(date); h.combine(time); h.combine(_fields) }
+}
+extension Date.FormatStyle: Codable {
+  enum CodingKeys: String, CodingKey { case date, time }
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(date: try c.decodeIfPresent(DateStyle.self, forKey: .date), time: try c.decodeIfPresent(TimeStyle.self, forKey: .time))
+  }
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encodeIfPresent(date, forKey: .date)
+    try c.encodeIfPresent(time, forKey: .time)
+  }
+}
+
+extension FormatStyle where Self == Date.FormatStyle {
+  public static var dateTime: Date.FormatStyle { return Date.FormatStyle() }
 }
 
 private let _monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
                            "October", "November", "December"]
 private let _dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
-/// en_US's patterns, in the local time zone: "11/26/2026", "Nov 26, 2026",
-/// "November 26, 2026", "Thursday, November 26, 2026"; "3:05 PM",
-/// "3:05:09 PM", "3:05:09 PM GMT+1".
-internal func _formatDate(_ value: Date, date: Date.FormatStyle.DateStyle, time: Date.FormatStyle.TimeStyle) -> String {
-  var t = time_t(value.timeIntervalSince1970.rounded(.down))
-  var tmv = tm()
-  localtime_r(&t, &tmv)
-  let year = Int(tmv.tm_year) + 1900, month = Int(tmv.tm_mon), day = Int(tmv.tm_mday)
+/// A date's fields in a time zone.
+internal struct _DateParts {
+  var year = 0, month = 1, day = 1, hour = 0, minute = 0, second = 0, weekday = 0, dayOfYear = 1, offset = 0
+  var zoneName = "GMT"
+  init(_ value: Date, _ zone: TimeZone) {
+    offset = zone.secondsFromGMT(for: value)
+    var t = time_t((value.timeIntervalSince1970 + Double(offset)).rounded(.down))
+    var tmv = tm()
+    gmtime_r(&t, &tmv)
+    year = Int(tmv.tm_year) + 1900
+    month = Int(tmv.tm_mon) + 1
+    day = Int(tmv.tm_mday)
+    hour = Int(tmv.tm_hour)
+    minute = Int(tmv.tm_min)
+    second = Int(tmv.tm_sec)
+    weekday = Int(tmv.tm_wday)
+    dayOfYear = Int(tmv.tm_yday) + 1
+    let off = offset / 60
+    zoneName = off == 0 ? "GMT" : "GMT\(off < 0 ? "-" : "+")\(Swift.abs(off) / 60)\(Swift.abs(off) % 60 == 0 ? "" : ":\(Swift.abs(off) % 60)")"
+  }
+}
+
+/// en_US's patterns: "11/26/2026", "Nov 26, 2026", "November 26, 2026",
+/// "Thursday, November 26, 2026"; "3:05 PM", "3:05:09 PM", "3:05:09 PM
+/// GMT+1"; a long or complete date joins its time with " at ".
+internal func _formatDate(_ c: _DateParts, date: Date.FormatStyle.DateStyle, time: Date.FormatStyle.TimeStyle) -> String {
   var parts: [String] = []
   switch date.rawValue {
-  case 1: parts.append("\(month + 1)/\(day)/\(year)")
-  case 2: parts.append("\(_monthNames[month].prefix(3)) \(day), \(year)")
-  case 3: parts.append("\(_monthNames[month]) \(day), \(year)")
-  case 4: parts.append("\(_dayNames[Int(tmv.tm_wday)]), \(_monthNames[month]) \(day), \(year)")
+  case 1: parts.append("\(c.month)/\(c.day)/\(c.year)")
+  case 2: parts.append("\(_monthNames[c.month - 1].prefix(3)) \(c.day), \(c.year)")
+  case 3: parts.append("\(_monthNames[c.month - 1]) \(c.day), \(c.year)")
+  case 4: parts.append("\(_dayNames[c.weekday]), \(_monthNames[c.month - 1]) \(c.day), \(c.year)")
   default: break
   }
   if time.rawValue > 0 {
-    let h24 = Int(tmv.tm_hour), h = h24 % 12 == 0 ? 12 : h24 % 12
-    let mm = Int(tmv.tm_min) < 10 ? "0\(tmv.tm_min)" : "\(tmv.tm_min)"
-    let ss = Int(tmv.tm_sec) < 10 ? "0\(tmv.tm_sec)" : "\(tmv.tm_sec)"
+    let h = c.hour % 12 == 0 ? 12 : c.hour % 12
+    let mm = c.minute < 10 ? "0\(c.minute)" : "\(c.minute)"
+    let ss = c.second < 10 ? "0\(c.second)" : "\(c.second)"
     var s = time.rawValue == 1 ? "\(h):\(mm)" : "\(h):\(mm):\(ss)"
-    s += h24 < 12 ? "\u{202F}AM" : "\u{202F}PM"
-    if time.rawValue == 3 {
-      let off = Int(tmv.tm_gmtoff) / 60
-      s += off == 0 ? " GMT" : " GMT\(off < 0 ? "-" : "+")\(Swift.abs(off) / 60)\(Swift.abs(off) % 60 == 0 ? "" : ":\(Swift.abs(off) % 60)")"
-    }
+    s += c.hour < 12 ? "\u{202F}AM" : "\u{202F}PM"
+    if time.rawValue == 3 { s += " " + c.zoneName }
     parts.append(s)
   }
-  return parts.joined(separator: ", ")
+  return parts.joined(separator: date.rawValue >= 3 ? " at " : ", ")
 }
 
 // ---- ISO 8601 ----
@@ -500,8 +1045,63 @@ extension Date {
     }
 
     internal var _dateTimeSeparator: String { return dateTimeSeparator == .standard ? "T" : " " }
+    /// The parts asked for one by one (all of them when none was).
+    internal var _parts: Set<String> = []
+
+    internal func adding(_ p: String) -> ISO8601FormatStyle { var s = self; s._parts.insert(p); return s }
+    public func year() -> ISO8601FormatStyle { return adding("year") }
+    public func month() -> ISO8601FormatStyle { return adding("month") }
+    public func day() -> ISO8601FormatStyle { return adding("day") }
+    public func weekOfYear() -> ISO8601FormatStyle { return adding("week") }
+    public func time(includingFractionalSeconds: Bool) -> ISO8601FormatStyle {
+      var s = adding("time")
+      s.includingFractionalSeconds = includingFractionalSeconds
+      return s
+    }
+    public func timeZone(separator: TimeZoneSeparator) -> ISO8601FormatStyle {
+      var s = adding("zone")
+      s.timeZoneSeparator = separator
+      return s
+    }
+    public func dateSeparator(_ sep: DateSeparator) -> ISO8601FormatStyle { var s = self; s.dateSeparator = sep; return s }
+    public func dateTimeSeparator(_ sep: DateTimeSeparator) -> ISO8601FormatStyle { var s = self; s.dateTimeSeparator = sep; return s }
+    public func timeSeparator(_ sep: TimeSeparator) -> ISO8601FormatStyle { var s = self; s.timeSeparator = sep; return s }
+    public func timeZoneSeparator(_ sep: TimeZoneSeparator) -> ISO8601FormatStyle { var s = self; s.timeZoneSeparator = sep; return s }
 
     public func format(_ value: Date) -> String {
+      if !_parts.isEmpty { return _formatParts(value) }
+      return _formatAll(value)
+    }
+    internal func _formatParts(_ value: Date) -> String {
+      let offset = timeZone.secondsFromGMT(for: value)
+      let c = _DateParts(value, timeZone)
+      func two(_ v: Int) -> String { return v < 10 ? "0\(v)" : "\(v)" }
+      let ds = dateSeparator.rawValue, ts = timeSeparator.rawValue
+      var date: [String] = []
+      if _parts.contains("year") { date.append("\(c.year)") }
+      if _parts.contains("month") { date.append(two(c.month)) }
+      if _parts.contains("week") { date.append("W" + two((c.dayOfYear + 6) / 7)) }
+      if _parts.contains("day") { date.append(two(c.day)) }
+      var out = date.joined(separator: ds)
+      if _parts.contains("time") {
+        if !out.isEmpty { out += _dateTimeSeparator }
+        out += "\(two(c.hour))\(ts)\(two(c.minute))\(ts)\(two(c.second))"
+        if includingFractionalSeconds {
+          let t = value.timeIntervalSince1970
+          let ms = Int(((t - t.rounded(.down)) * 1000).rounded()) % 1000
+          out += "." + (ms < 10 ? "00\(ms)" : ms < 100 ? "0\(ms)" : "\(ms)")
+        }
+      }
+      if _parts.contains("zone") {
+        if offset == 0 { out += "Z" } else {
+          let a = Swift.abs(offset), h = a / 3600, m = (a % 3600) / 60
+          out += (offset < 0 ? "-" : "+") + two(h) + timeZoneSeparator.rawValue + two(m)
+        }
+      }
+      return out
+    }
+
+    internal func _formatAll(_ value: Date) -> String {
       let offset = timeZone.secondsFromGMT(for: value)
       let t = value.timeIntervalSince1970 + Double(offset)
       var secs = time_t(t.rounded(.down))
@@ -605,4 +1205,137 @@ extension Date.ISO8601FormatStyle: ParseStrategy {
 
 extension FormatStyle where Self == Date.ISO8601FormatStyle {
   public static var iso8601: Date.ISO8601FormatStyle { return Date.ISO8601FormatStyle() }
+}
+extension ParseStrategy where Self == Date.ISO8601FormatStyle {
+  public static var iso8601: Date.ISO8601FormatStyle { return Date.ISO8601FormatStyle() }
+}
+extension Date.ISO8601FormatStyle: ParseableFormatStyle {
+  public var parseStrategy: Date.ISO8601FormatStyle { return self }
+}
+
+// ---- durations ----
+
+extension Duration {
+  /// "1:02:05": hours, minutes and seconds on a clock face.
+  public struct TimeFormatStyle: FormatStyle, Sendable {
+    public struct Pattern: Codable, Hashable, Sendable {
+      internal let kind: Int
+      public static var hourMinute: Pattern { return Pattern(kind: 0) }
+      public static var hourMinuteSecond: Pattern { return Pattern(kind: 1) }
+      public static var minuteSecond: Pattern { return Pattern(kind: 2) }
+      public static func hourMinute(padHourToLength: Int, roundSeconds: FloatingPointRoundingRule = .toNearestOrEven) -> Pattern { return Pattern(kind: 0) }
+      public static func hourMinuteSecond(padHourToLength: Int, fractionalSecondsLength: Int = 0,
+                                          roundFractionalSeconds: FloatingPointRoundingRule = .toNearestOrEven) -> Pattern { return Pattern(kind: 1) }
+      public static func minuteSecond(padMinuteToLength: Int, fractionalSecondsLength: Int = 0,
+                                      roundFractionalSeconds: FloatingPointRoundingRule = .toNearestOrEven) -> Pattern { return Pattern(kind: 2) }
+    }
+    public var pattern: Pattern
+    public var locale: Locale
+    public init(pattern: Pattern, locale: Locale = .autoupdatingCurrent) {
+      self.pattern = pattern
+      self.locale = locale
+    }
+    public func format(_ value: Duration) -> String {
+      let total = Int(Double(value.components.seconds) + Double(value.components.attoseconds) / 1e18)
+      let neg = total < 0
+      let a = Swift.abs(total)
+      func two(_ v: Int) -> String { return v < 10 ? "0\(v)" : "\(v)" }
+      let body: String
+      switch pattern.kind {
+      case 0:
+        let minutes = Int((Double(a) / 60).rounded())
+        body = "\(minutes / 60):\(two(minutes % 60))"
+      case 1: body = "\(a / 3600):\(two(a / 60 % 60)):\(two(a % 60))"
+      default: body = "\(a / 60):\(two(a % 60))"
+      }
+      return (neg ? "-" : "") + body
+    }
+    public func locale(_ locale: Locale) -> TimeFormatStyle { var s = self; s.locale = locale; return s }
+  }
+
+  /// "1 hr, 2 min, 5 secs": the allowed units, largest first.
+  public struct UnitsFormatStyle: FormatStyle, Sendable {
+    public struct Unit: Codable, Hashable, Sendable {
+      internal let index: Int
+      public static var weeks: Unit { .init(index: 0) }
+      public static var days: Unit { .init(index: 1) }
+      public static var hours: Unit { .init(index: 2) }
+      public static var minutes: Unit { .init(index: 3) }
+      public static var seconds: Unit { .init(index: 4) }
+      public static var milliseconds: Unit { .init(index: 5) }
+      public static var microseconds: Unit { .init(index: 6) }
+      public static var nanoseconds: Unit { .init(index: 7) }
+    }
+    public struct UnitWidth: Codable, Hashable, Sendable {
+      internal let kind: Int
+      public static var wide: UnitWidth { .init(kind: 0) }
+      public static var abbreviated: UnitWidth { .init(kind: 1) }
+      public static var condensedAbbreviated: UnitWidth { .init(kind: 2) }
+      public static var narrow: UnitWidth { .init(kind: 3) }
+    }
+    public enum ZeroValueUnitsDisplayStrategy: Codable, Hashable, Sendable { case hide, show(length: Int) }
+    public var allowedUnits: Set<Unit>
+    public var unitWidth: UnitWidth
+    public var maximumUnitCount: Int?
+    public var zeroValueUnitsDisplay: ZeroValueUnitsDisplayStrategy
+    public var locale: Locale
+
+    public init(allowedUnits: Set<Unit>, width: UnitWidth, maximumUnitCount: Int? = nil,
+                zeroValueUnits: ZeroValueUnitsDisplayStrategy = .hide, locale: Locale = .autoupdatingCurrent) {
+      self.allowedUnits = allowedUnits
+      unitWidth = width
+      self.maximumUnitCount = maximumUnitCount
+      zeroValueUnitsDisplay = zeroValueUnits
+      self.locale = locale
+    }
+
+    private static let sizes: [Double] = [604_800, 86_400, 3600, 60, 1, 1e-3, 1e-6, 1e-9]
+    private static let wide = [("week", "weeks"), ("day", "days"), ("hour", "hours"), ("minute", "minutes"), ("second", "seconds"),
+                               ("millisecond", "milliseconds"), ("microsecond", "microseconds"), ("nanosecond", "nanoseconds")]
+    private static let short = [("wk", "wks"), ("day", "days"), ("hr", "hr"), ("min", "min"), ("sec", "secs"),
+                                ("ms", "ms"), ("μs", "μs"), ("ns", "ns")]
+    private static let narrow = ["w", "d", "h", "m", "s", "ms", "μs", "ns"]
+
+    public func format(_ value: Duration) -> String {
+      var rest = Swift.abs(Double(value.components.seconds) + Double(value.components.attoseconds) / 1e18)
+      let units = allowedUnits.map { $0.index }.sorted()
+      var parts: [String] = []
+      for (k, u) in units.enumerated() {
+        let size = UnitsFormatStyle.sizes[u]
+        let last = k == units.count - 1
+        var count = last ? (rest / size).rounded() : (rest / size + 1e-9).rounded(.down)
+        if last { count = (rest / size * 1e9).rounded() / 1e9 }
+        rest -= count * size
+        if count == 0 {
+          if case .show = zeroValueUnitsDisplay {} else { continue }
+        }
+        let n = count == count.rounded() ? "\(Int(count))" : "\(count)"
+        switch unitWidth.kind {
+        case 0: parts.append("\(n) \(count == 1 ? UnitsFormatStyle.wide[u].0 : UnitsFormatStyle.wide[u].1)")
+        case 1: parts.append("\(n) \(count == 1 ? UnitsFormatStyle.short[u].0 : UnitsFormatStyle.short[u].1)")
+        default: parts.append("\(n)\(UnitsFormatStyle.narrow[u])")
+        }
+        if let m = maximumUnitCount, parts.count >= m { break }
+      }
+      if parts.isEmpty, let u = units.last {
+        parts.append(unitWidth.kind == 0 ? "0 \(UnitsFormatStyle.wide[u].1)" : unitWidth.kind == 1 ? "0 \(UnitsFormatStyle.short[u].1)" : "0\(UnitsFormatStyle.narrow[u])")
+      }
+      return parts.joined(separator: unitWidth.kind >= 2 ? " " : ", ")
+    }
+    public func locale(_ locale: Locale) -> UnitsFormatStyle { var s = self; s.locale = locale; return s }
+  }
+
+  public func formatted() -> String { return TimeFormatStyle(pattern: .hourMinuteSecond).format(self) }
+  public func formatted<S: FormatStyle>(_ style: S) -> S.FormatOutput where S.FormatInput == Duration { return style.format(self) }
+}
+extension FormatStyle where Self == Duration.TimeFormatStyle {
+  public static func time(pattern: Duration.TimeFormatStyle.Pattern) -> Duration.TimeFormatStyle { return .init(pattern: pattern) }
+}
+extension FormatStyle where Self == Duration.UnitsFormatStyle {
+  public static func units(allowed units: Set<Duration.UnitsFormatStyle.Unit> = [.hours, .minutes, .seconds],
+                           width: Duration.UnitsFormatStyle.UnitWidth = .abbreviated, maximumUnitCount: Int? = nil,
+                           zeroValueUnits: Duration.UnitsFormatStyle.ZeroValueUnitsDisplayStrategy = .hide,
+                           valueLength: Int? = nil, fractionalPart: Int? = nil) -> Duration.UnitsFormatStyle {
+    return .init(allowedUnits: units, width: width, maximumUnitCount: maximumUnitCount, zeroValueUnits: zeroValueUnits)
+  }
 }
