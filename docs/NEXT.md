@@ -13,14 +13,13 @@ windows no longer leaks.
 1. **Speed.** Idle with the main window up: about 9% CPU, nearly all the
    terminal panes' cursor-blink frames rasterized in software
    (`cell_bg_fragment`, `raster_triangle`); paused display links no longer
-   wake the process. Eight Settings page switches cost about 6 s of CPU
+   wake the process. Eight Settings page switches cost about 4.7 s of CPU
    (22 s at the start of the speed work). What is left there is the app's
    own view bodies on each rebuild (a host still rebuilds its whole tree;
    incremental re-evaluation is the next large step), CoreGraphics
    rasterizing (`scan`, `cg_flatten`, `cg_blend_pixel`) and
    retain/release. The Shortcuts page is the heaviest (~700 ms a build,
-   built twice per visit: once for the navigation change, once when the
-   scene sets its root view). The first window frame comes about 1.2 s
+   once per visit: hosts inside a host waiting to rebuild defer to it). The first window frame comes about 1.2 s
    after launch.
    - `BITTEN_PERF_MAP=1` writes /tmp/perf-<pid>.map with the Mach-O
      images' symbols for naming `perf script` addresses. SwiftUI stacks

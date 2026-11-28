@@ -188,9 +188,26 @@ enum _GraphHost {
       for h in hosts { h.view?._bn_invalidate("all hosts") }
     }
   }
+  /// Observed changes made on the main thread that have not reached their
+  /// hosts yet. Each rebuild in a layout pass applies them first, so all of
+  /// a turn's changes are in before any tree is built.
+  static var pending: [(host: _WeakHost, builds: Int)] = []
+
+  /// Applies the pending observed changes now.
+  static func flushPending() {
+    guard !pending.isEmpty else { return }
+    let list = pending
+    pending.removeAll()
+    for p in list {
+      guard let v = p.host.view, v._root != nil, v._context.treeBuilds == p.builds else { continue }
+      v._bn_invalidate("observed change (before a rebuild)")
+    }
+  }
+
   /// One host's rebuild, once per main-queue turn, for a change made while
   /// its kept-tree build count was `builds`; none if a build has begun since.
   nonisolated static func invalidate(_ host: _WeakHost, since builds: Int) {
+    if Thread.isMainThread { MainActor.assumeIsolated { pending.append((host, builds)) } }
     Task { @MainActor in
       guard let v = host.view, !v._invalidateScheduled else { return }
       if v._context.treeBuilds != builds {
@@ -405,6 +422,16 @@ open class _HostingViewBase: NSView {
     // Hidden (a page kept for later, say): rebuilt when shown, not on
     // every change to what it watches.
     if isHiddenOrHasHiddenAncestor { return }
+    // An enclosing host that is to be rebuilt may give this one a new root
+    // view (a page in a split view): it goes first, and this host is built
+    // once after it, on the next pass.
+    _GraphHost.flushPending()
+    if let outer = _bn_outerHostAwaitingRebuild() {
+      if _debugRebuild { _dbg("bitten: rebuild deferred host \(UInt(bitPattern: ObjectIdentifier(self).hashValue)) for outer host \(UInt(bitPattern: ObjectIdentifier(outer).hashValue))") }
+      outer.needsLayout = true
+      DispatchQueue.main.async { [weak self] in self?.needsLayout = true }
+      return
+    }
     _rebuildRepaint = false
     let r = _layout()
     var area: CGRect? = nil
@@ -413,6 +440,19 @@ open class _HostingViewBase: NSView {
     } else {
       _bn_repaintWhole()
     }
+  }
+
+  /// The nearest enclosing hosting view whose tree is to be rebuilt in a
+  /// layout pass, if any.
+  func _bn_outerHostAwaitingRebuild() -> _HostingViewBase? {
+    var v = superview
+    while let s = v {
+      if let h = s as? _HostingViewBase, h._root == nil, h._rebuildRepaint, h.window != nil, !h.isHiddenOrHasHiddenAncestor {
+        return h
+      }
+      v = s.superview
+    }
+    return nil
   }
 
   /// The tree, built (and laid out in the bounds) on demand.
@@ -649,8 +689,17 @@ open class _HostingViewBase: NSView {
 /// An AppKit view that hosts a SwiftUI view tree.
 @MainActor @preconcurrency
 open class NSHostingView<Content: View>: _HostingViewBase {
+  /// A new root view rebuilds the tree, unless it is the same value as
+  /// before (apps often set the same content again when their own state
+  /// updates; SwiftUI then re-evaluates nothing).
   public var rootView: Content {
-    didSet { _bn_invalidate("rootView") }
+    didSet {
+      if _bn_identicalValues(oldValue, rootView) {
+        if _debugRebuild { _dbg("bitten: rootView unchanged host \(UInt(bitPattern: ObjectIdentifier(self).hashValue))") }
+        return
+      }
+      _bn_invalidate("rootView")
+    }
   }
   /// Which content sizes become the view's intrinsic size and constraints.
   public var sizingOptions: NSHostingSizingOptions = .standardBounds

@@ -156,12 +156,18 @@ extension Optional: View where Wrapped: View {
 }
 @usableFromInline internal class AnyViewStorageBase {
   var anyValue: Any { fatalError("abstract") }
+  /// Whether `other` holds a view of the same type with identical bytes.
+  func _bn_same(as other: AnyViewStorageBase) -> Bool { return false }
   func makeNode(_ inputs: _ViewInputs) -> _ViewNode { fatalError("abstract") }
   func makeNodes(_ inputs: _ViewInputs) -> [_ViewNode] { fatalError("abstract") }
 }
 final class AnyViewStorage<V: View>: AnyViewStorageBase {
   let view: V
   init(_ view: V) { self.view = view }
+  override func _bn_same(as other: AnyViewStorageBase) -> Bool {
+    guard let o = other as? AnyViewStorage<V> else { return false }
+    return _bn_identicalValues(view, o.view)
+  }
   override var anyValue: Any { return view }
   /// The view's type is part of its identity: a different type is a new view.
   override func makeNode(_ inputs: _ViewInputs) -> _ViewNode {
@@ -224,4 +230,20 @@ public protocol DynamicProperty {
 }
 extension DynamicProperty {
   public mutating func update() {}
+}
+
+/// Whether two values are the same value: identical bytes (the same stored
+/// values and the same object references), or, for AnyViews, views of one
+/// type with identical bytes. A false answer only costs a rebuild; a value
+/// whose referenced objects changed is invalidated through observation.
+internal func _bn_identicalValues<T>(_ a: T, _ b: T) -> Bool {
+  if let x = a as? AnyView, let y = b as? AnyView {
+    return x.storage === y.storage || x.storage._bn_same(as: y.storage)
+  }
+  var a = a, b = b
+  let size = MemoryLayout<T>.size
+  if size == 0 { return true }
+  return withUnsafeBytes(of: &a) { pa in
+    withUnsafeBytes(of: &b) { pb in memcmp(pa.baseAddress!, pb.baseAddress!, size) == 0 }
+  }
 }
