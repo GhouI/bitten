@@ -21,6 +21,8 @@ internal func _kpHash(_ kp: UnsafeRawPointer) -> Int
 internal func _kpTypes(_ kp: UnsafeRawPointer,
                        _ root: UnsafeMutablePointer<UnsafeRawPointer>,
                        _ value: UnsafeMutablePointer<UnsafeRawPointer>)
+@usableFromInline @_silgen_name("_swift_kp_description")
+internal func _kpDescription(_ kp: UnsafeRawPointer, _ buf: UnsafeMutablePointer<CChar>?, _ cap: Int) -> Int
 @usableFromInline @_silgen_name("_swift_kp_kvc_string")
 internal func _kpKVCString(_ kp: UnsafeRawPointer) -> UnsafePointer<CChar>?
 /// Reads the value at the end of the path into `out` (uninitialized).
@@ -78,6 +80,17 @@ public class AnyKeyPath: _AppendKeyPath {
 }
 
 extension AnyKeyPath: Hashable {}
+
+extension AnyKeyPath: CustomDebugStringConvertible {
+  /// The path as Swift source spells it: `\Root.property.other`.
+  public var debugDescription: String {
+    let n = _kpDescription(_kpRef(self), nil, 0)
+    let buf = UnsafeMutablePointer<CChar>.allocate(capacity: n + 1)
+    defer { buf.deallocate() }
+    _ = _kpDescription(_kpRef(self), buf, n + 1)
+    return String(cString: buf)
+  }
+}
 
 public class PartialKeyPath<Root>: AnyKeyPath {}
 

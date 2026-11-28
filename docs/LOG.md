@@ -6254,3 +6254,12 @@ Debugging aids:
   attribute keys and file types are the typed `FileAttributeKey` and
   `FileAttributeType`.
 - Target app (total `^MISSING`): 0 -> 0.
+
+## Reflection differential test
+
+`tests/swiftlib/reflbehaviour` (30 cases checked against the native toolchain: Mirror, key paths, type names, casts) found and fixed:
+- Mirror: `superclassMirror`, tuple labels `.0`, and leaf mirrors with no children for numbers, Bool, String, Character and scalars. Printing a tuple still leaves out the positional labels.
+- Dynamic casts between Array, Dictionary and Set of other element types (`any as? [Any]`, `as? [String: Any]`): casts.c hands these to stdlib helpers that cast element by element.
+- `AnyKeyPath.debugDescription` (`\Root.a.b?.c!`): stored offsets are mapped back to field names through field descriptors.
+
+Target app (total `^MISSING`): 0 -> 0.

@@ -27,6 +27,7 @@
  * {destroy(args, size), copy(src, dst, size), equals(a, b, size),
  * hash(args, size)}. */
 #define _GNU_SOURCE
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -501,6 +502,108 @@ DX_EXPORT("__swift_kp_types", d_swift_kp_types);
 
 static const char *d_swift_kp_kvc_string(const void *kp) { return body_of(kp)->kvc; }
 DX_EXPORT("__swift_kp_kvc_string", d_swift_kp_kvc_string);
+
+/* ---- debugDescription ("\Root.a.b?.c!") ----------------------------------------------------- */
+
+/* The name of the stored property at `offset` in `base` (a struct, a Swift
+ * class or one of its superclasses, or a tuple), into buf; 0 when not found. */
+static int stored_name(const sw_metadata *base, size_t offset, char *buf, size_t len) {
+    if (!base) return 0;
+    uintptr_t k = sw_kind(base);
+    if (k == SW_KIND_TUPLE) {
+        const sw_tuple_metadata *t = (const sw_tuple_metadata *)base;
+        for (size_t i = 0; i < t->num_elements; i++)
+            if (t->elements[i].offset == offset) {
+                const char *p = t->labels;
+                for (size_t j = 0; p && j < i; j++) { p = strchr(p, ' '); if (p) p++; }
+                size_t n = p ? strcspn(p, " ") : 0;
+                if (n && n < len) { memcpy(buf, p, n); buf[n] = 0; }
+                else snprintf(buf, len, "%zu", i);
+                return 1;
+            }
+        return 0;
+    }
+    for (const sw_metadata *m = base; m; ) {
+        const sw_type_context_descriptor *d = sw_type_descriptor(m);
+        const sw_field_descriptor *fd = d ? sw_rel(&d->fields) : NULL;
+        if (fd && k == SW_KIND_STRUCT) {
+            const uint32_t *offs = (const uint32_t *)((const void *const *)m +
+                                                      ((const sw_struct_descriptor *)d)->field_offset_vector_offset);
+            for (uint32_t i = 0; i < fd->num_fields; i++)
+                if (offs[i] == offset) {
+                    const sw_field_record *r =
+                        (const sw_field_record *)((const char *)fd->fields + (size_t)i * fd->field_record_size);
+                    snprintf(buf, len, "%s", (const char *)sw_rel(&r->field_name));
+                    return 1;
+                }
+        }
+        if (k == SW_KIND_STRUCT || !(k == SW_KIND_CLASS || k > 0x7FF) ||
+            !sw_class_is_swift((const sw_class_metadata *)m))
+            return 0;
+        const sw_class_metadata *c = (const sw_class_metadata *)m;
+        if (fd) {
+            const uintptr_t *offs = (const uintptr_t *)((const void *const *)c + sw_class_field_offsets_word(c->description));
+            for (uint32_t i = 0; i < fd->num_fields; i++)
+                if (offs[i] == offset) {
+                    const sw_field_record *r =
+                        (const sw_field_record *)((const char *)fd->fields + (size_t)i * fd->field_record_size);
+                    snprintf(buf, len, "%s", (const char *)sw_rel(&r->field_name));
+                    return 1;
+                }
+        }
+        m = (const sw_metadata *)c->superclass;
+    }
+    return 0;
+}
+
+/* The text Swift's KeyPath.debugDescription shows, malloc'd. */
+static char *kp_description(const void *kp) {
+    const struct kp_body *b = body_of(kp);
+    size_t cap = 256, len = 0;
+    char *out = malloc(cap);
+#define PUT(...) do { \
+        int n_ = snprintf(out + len, cap - len, __VA_ARGS__); \
+        if (n_ < 0) break; \
+        if ((size_t)n_ >= cap - len) { cap = (cap + (size_t)n_) * 2; out = realloc(out, cap); \
+            snprintf(out + len, cap - len, __VA_ARGS__); } \
+        len += (size_t)n_; \
+    } while (0)
+    PUT("\\%s", sw_type_name(b->root, 0));
+    const sw_metadata *base = b->root;
+    char name[256];
+    for (uint32_t i = 0; i < b->n; i++) {
+        const struct kp_comp *c = &b->c[i];
+        switch (c->kind) {
+        case KC_STRUCT: case KC_CLASS:
+            if (stored_name(base, c->offset, name, sizeof name)) PUT(".%s", name);
+            else PUT(".<offset %zu (%s)>", c->offset, c->type ? sw_type_name(c->type, 0) : "?");
+            break;
+        case KC_COMPUTED:
+            PUT(".<computed %p (%s)>", c->getter, c->type ? sw_type_name(c->type, 0) : "?");
+            break;
+        case KC_CHAIN: PUT("?"); break;
+        case KC_FORCE: PUT("!"); break;
+        case KC_WRAP: break;
+        }
+        base = c->type;
+    }
+#undef PUT
+    return out;
+}
+/* Copies the description (NUL-terminated, truncated to cap) into buf and
+ * returns its full length. */
+static size_t d_swift_kp_description(const void *kp, char *buf, size_t cap) {
+    char *d = kp_description(kp);
+    size_t n = strlen(d);
+    if (cap) {
+        size_t m = n < cap - 1 ? n : cap - 1;
+        memcpy(buf, d, m);
+        buf[m] = 0;
+    }
+    free(d);
+    return n;
+}
+DX_EXPORT("__swift_kp_description", d_swift_kp_description);
 
 static void copy_args(struct kp_comp *c, char **cursor) {
     if (!c->args) return;

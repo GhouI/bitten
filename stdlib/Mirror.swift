@@ -50,6 +50,8 @@ internal func _enumPayload<T>(_ value: T) -> (label: String?, value: Any)? {
 }
 @_silgen_name("_bitten_mirror_count")
 internal func _bitten_mirror_count(_ value: UnsafeRawPointer, _ type: Any.Type) -> Int
+@_silgen_name("_bitten_class_superclass")
+internal func _bitten_class_superclass(_ type: Any.Type) -> Any.Type?
 @_silgen_name("_bitten_mirror_child")
 internal func _bitten_mirror_child(_ value: UnsafeRawPointer, _ type: Any.Type, _ index: Int,
                                    _ name: UnsafeMutablePointer<UnsafePointer<CChar>?>,
@@ -291,7 +293,15 @@ public struct Mirror {
       }
       return Mirror(subjectType: subjectType, children: _openExistential(subjectType, do: payload), displayStyle: style)
     }
-    let kids = _openExistential(subjectType, do: children)
+    var kids = _openExistential(subjectType, do: children)
+    if style == .tuple {
+      // unlabeled elements are named by position (".0")
+      for i in kids.indices where kids[i].label == nil { kids[i].label = ".\(i)" }
+    }
+    if style == .class, let sup = _bitten_class_superclass(subjectType) {
+      let superMirror = { () -> Mirror? in Mirror._reflect(subject, as: sup) }
+      return Mirror(subjectType: subjectType, children: kids, displayStyle: style, superclassMirror: superMirror)
+    }
     return Mirror(subjectType: subjectType, children: kids, displayStyle: style)
   }
 
@@ -373,3 +383,22 @@ extension Optional: CustomReflectable {
     }
   }
 }
+
+// Leaf values: no children (as Swift's own mirrors of these types).
+extension Int: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension Int8: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension Int16: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension Int32: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension Int64: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension UInt: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension UInt8: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension UInt16: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension UInt32: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension UInt64: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension Float: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension Double: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension Bool: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension String: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension Substring: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension Character: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }
+extension Unicode.Scalar: CustomReflectable { public var customMirror: Mirror { return Mirror(self, children: []) } }

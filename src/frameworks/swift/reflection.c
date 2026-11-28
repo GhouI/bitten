@@ -115,6 +115,16 @@ static void d__bitten_enum_payload_free(void *buf, const sw_metadata *payload_ty
 }
 DX_FN(_bitten_enum_payload_free);
 
+/* A Swift class's Swift superclass (NULL at the root or an Objective-C
+ * one): what Mirror's superclassMirror reflects. */
+static const sw_metadata *d__bitten_class_superclass(const sw_metadata *type) {
+    if (!is_swift_class(type)) return NULL;
+    const struct sw_class_metadata *sup = ((const struct sw_class_metadata *)type)->superclass;
+    if (!sup || sup == &sw_SwiftObject_class || !is_swift_class((const sw_metadata *)sup)) return NULL;
+    return (const sw_metadata *)sup;
+}
+DX_FN(_bitten_class_superclass);
+
 static intptr_t d__bitten_mirror_count(const void *value, const sw_metadata *type) {
     switch (sw_kind(type)) {
     case SW_KIND_ENUM: {

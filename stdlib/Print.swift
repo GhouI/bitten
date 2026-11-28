@@ -140,7 +140,7 @@ internal func _adHocPrint_unlocked<T, TargetStream: TextOutputStream>(
     for child in mirror.children {
       if !first { target.write(", ") }
       first = false
-      if let label = child.label, mirror.displayStyle == .struct || !label.isEmpty {
+      if let label = child.label, mirror.displayStyle == .struct || !(label.isEmpty || label.first == ".") {
         target.write(label)
         target.write(": ")
       }
