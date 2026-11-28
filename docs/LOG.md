@@ -6401,3 +6401,16 @@ Left out because Linux is no reference here:
 - `Thread.name` after the thread exits.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Concurrency differential test 2
+
+`tests/swiftlib/conc2behaviour` adds 22 async cases. They cover:
+- Duration arithmetic and descriptions, and clocks
+- AsyncThrowingStream, buffering policies and `onTermination`
+- cancellation and its handlers, and `checkCancellation`
+- task groups: completion order, throwing, cancelled, discarding and empty
+- continuations, priorities and `async let`
+
+Only the async `Clock.measure` was missing; it is added, with `Clock.sleep(for:tolerance:)`. scratchpad gen.py now also writes async drivers (start the task, run the main queue, finish).
+
+Target app (total `^MISSING`): 0 -> 0.
