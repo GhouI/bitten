@@ -1858,8 +1858,9 @@ NS_SWIFT_NAME(ISO8601DateFormatter)
 NS_SWIFT_NAME(ListFormatter)
 @interface NSListFormatter : NSFormatter
 + (NSString *)localizedStringByJoiningStrings:(NSArray<NSString *> *)strings;
-- (nullable NSString *)stringFromItems:(NSArray *)items;
+- (nullable NSString *)stringFromItems:(NSArray *)items NS_SWIFT_NAME(string(from:));
 @property (nullable, copy) NSFormatter *itemFormatter;
+@property (null_resettable, copy) NSLocale *locale;
 @end
 
 /* ---- date, byte-count, components and relative formatters (NSDateFormatter.m) ---- */
