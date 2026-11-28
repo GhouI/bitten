@@ -6501,3 +6501,9 @@ Target app (total `^MISSING`): 0 -> 0.
 A triple click in a text view selects the paragraph with its line ending, as AppKit does (the whole field in a single-line field). tests/appkit/text checks it after the double-click word selection.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Text view context menu
+
+Right-clicking in a text field showed nothing. NSTextView now has AppKit's `+defaultMenu`: Cut, Copy and Paste, enabled when they apply, and a Transformations submenu (Make Upper Case, Make Lower Case, Capitalize). It also implements `uppercaseWord:`, `lowercaseWord:` and `capitalizeWord:`, which work on the selection or the word at the insertion point. A view's own menu still comes first, and the delegate's `textView:menu:forEvent:atIndex:` can change the default one. It shows in the app's Settings search field; tests/appkit/text checks the enabled states, the transformations, and that an own menu takes precedence.
+
+Target app (total `^MISSING`): 0 -> 0.

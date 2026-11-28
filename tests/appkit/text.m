@@ -238,6 +238,27 @@ int main(void) {
         [um undo];
         CHECK([uv.string isEqualToString:@"!"]); /* nothing registered: the last step was the deletion's undo */
 
+        // The context menu: AppKit's text menu, enabled for what can be
+        // done; the case transformations change the selection.
+        NSTextView *mv = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 50)];
+        mv.string = @"hello world";
+        mv.selectedRange = NSMakeRange(0, 0);
+        NSEvent *rc = [NSEvent mouseEventWithType:NSEventTypeRightMouseDown location:NSZeroPoint modifierFlags:0 timestamp:0
+                                     windowNumber:0 context:nil eventNumber:0 clickCount:1 pressure:1];
+        NSMenu *cm = [mv menuForEvent:rc];
+        CHECK(cm && [[cm itemAtIndex:0].title isEqualToString:@"Cut"] && ![cm itemAtIndex:0].isEnabled && ![cm itemAtIndex:1].isEnabled);
+        mv.selectedRange = NSMakeRange(6, 5);
+        cm = [mv menuForEvent:rc];
+        CHECK([cm itemAtIndex:0].isEnabled && [cm itemAtIndex:1].isEnabled);
+        ((void (*)(id, SEL, id))objc_msgSend)(mv, @selector(uppercaseWord:), nil);
+        CHECK([mv.string isEqualToString:@"hello WORLD"] && NSEqualRanges(mv.selectedRange, NSMakeRange(6, 5)));
+        mv.selectedRange = NSMakeRange(2, 0);
+        ((void (*)(id, SEL, id))objc_msgSend)(mv, @selector(capitalizeWord:), nil);
+        CHECK([mv.string isEqualToString:@"Hello WORLD"]);
+        NSMenu *own = [[NSMenu alloc] initWithTitle:@"own"];
+        mv.menu = own;
+        CHECK([mv menuForEvent:rc] == own);
+
         puts("appkit text ok");
     }
     return 0;
