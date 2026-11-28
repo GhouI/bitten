@@ -75,7 +75,10 @@ on macOS.
 - `BITTEN_EVENT_DEBUG` routes, `BITTEN_HIT_DEBUG` SwiftUI hits,
   `BITTEN_VIEW_TREE` / `BITTEN_SWIFTUI_TREE` trees, `BITTEN_DRAW_PROFILE`
   paint time, `BITTEN_METHODS=Class` a class's methods and ivars.
-- `BITTEN_ALLOC_STATS=N` live instances per class every N seconds (leaks),
+- `BITTEN_ALLOC_STATS=N` live instances per class every N seconds (leaks;
+  `BITTEN_ALLOC_TOP=N` lists more than the top 30 classes, and diffing two
+  reports taken with `kill -USR1` around a repeated action shows what it
+  leaves behind; signal the mrun process, not `setsid` or `timeout`),
   `BITTEN_MONITOR_DEBUG` event monitors, `BITTEN_WINDOW_DEBUG` window
   frames, creation and freeing, `BITTEN_SYMBOL_DEBUG` symbol images.
 - `BITTEN_CRASH_REPORT=stderr` gives a backtrace on a fatal error.
