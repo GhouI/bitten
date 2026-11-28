@@ -475,3 +475,8 @@ extension Slice: RangeReplaceableCollection where Base: RangeReplaceableCollecti
     _endIndex = _base.index(_startIndex, offsetBy: newCount)
   }
 }
+
+/// The older names of integer-like ranges.
+public typealias CountableRange<Bound: Strideable> = Range<Bound> where Bound.Stride: SignedInteger
+public typealias CountableClosedRange<Bound: Strideable> = ClosedRange<Bound> where Bound.Stride: SignedInteger
+public typealias CountablePartialRangeFrom<Bound: Strideable> = PartialRangeFrom<Bound> where Bound.Stride: SignedInteger
