@@ -26,6 +26,14 @@ internal indirect enum _RNode {
   case start, end, textStart, textEnd, textEndNewline
   case wordBoundary(negated: Bool)
   case caseInsensitive(_RNode, Bool)
+  case anyCharacter                          // \X, or . with (?s)
+  case lookahead(_RNode, negated: Bool)
+  case backreference(Int)
+  /// A RegexBuilder Reference's capture (the group inside it): matched as
+  /// the group, found again by its tag.
+  case tagged(_RNode, tag: Int)
+  /// A Reference used as a component: the text its capture matched.
+  case tagBackreference(Int)
 }
 
 internal enum _RQuant { case greedy, lazy, possessive }
@@ -35,6 +43,8 @@ internal struct _RSet {
   var chars: [Character] = []
   var ranges: [(Character, Character)] = []
   var classes: [_RClass] = []
+  /// [a-c&&b-d]: sets every match must also be in.
+  var intersect: [_RSet] = []
 
   func matches(_ c: Character, ignoreCase: Bool) -> Bool {
     func plain(_ c: Character) -> Bool {
@@ -48,6 +58,7 @@ internal struct _RSet {
       let lower = Character(c.lowercased()), upper = Character(c.uppercased())
       hit = plain(lower) || plain(upper)
     }
+    if hit { for other in intersect where !other.matches(c, ignoreCase: ignoreCase) { hit = false; break } }
     return hit != negated
   }
 }
@@ -56,6 +67,7 @@ internal enum _RClass {
   case digit, word, space, horizontalSpace, verticalSpace, newline
   case notDigit, notWord, notSpace, notHorizontalSpace, notVerticalSpace
   case any
+  case property(String, negated: Bool)        // \p{Lu}, \P{L}
 
   func matches(_ c: Character) -> Bool {
     switch self {
@@ -70,6 +82,56 @@ internal enum _RClass {
     case .notHorizontalSpace: return !_RClass.horizontalSpace.matches(c)
     case .notVerticalSpace: return !c.isNewline
     case .any: return true
+    case let .property(name, negated): return _RClass.hasProperty(c, name) != negated
+    }
+  }
+
+  /// A Unicode general category (short or long name) or binary property of
+  /// the character's first scalar.
+  static func hasProperty(_ c: Character, _ rawName: String) -> Bool {
+    guard let u = c.unicodeScalars.first else { return false }
+    let p = u.properties
+    let name = String(rawName.filter { $0 != "_" && $0 != " " && $0 != "-" }).lowercased()
+    let cat = p.generalCategory
+    switch name {
+    case "l", "letter": return [.uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter].contains(cat)
+    case "lu", "uppercaseletter": return cat == .uppercaseLetter
+    case "ll", "lowercaseletter": return cat == .lowercaseLetter
+    case "lt", "titlecaseletter": return cat == .titlecaseLetter
+    case "lm", "modifierletter": return cat == .modifierLetter
+    case "lo", "otherletter": return cat == .otherLetter
+    case "m", "mark", "combiningmark": return [.nonspacingMark, .spacingMark, .enclosingMark].contains(cat)
+    case "mn", "nonspacingmark": return cat == .nonspacingMark
+    case "n", "number": return [.decimalNumber, .letterNumber, .otherNumber].contains(cat)
+    case "nd", "decimalnumber", "digit": return cat == .decimalNumber
+    case "nl", "letternumber": return cat == .letterNumber
+    case "no", "othernumber": return cat == .otherNumber
+    case "p", "punctuation", "punct":
+      return [.connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation, .initialPunctuation,
+              .finalPunctuation, .otherPunctuation].contains(cat)
+    case "pd", "dashpunctuation": return cat == .dashPunctuation
+    case "ps", "openpunctuation": return cat == .openPunctuation
+    case "pe", "closepunctuation": return cat == .closePunctuation
+    case "po", "otherpunctuation": return cat == .otherPunctuation
+    case "s", "symbol": return [.mathSymbol, .currencySymbol, .modifierSymbol, .otherSymbol].contains(cat)
+    case "sm", "mathsymbol": return cat == .mathSymbol
+    case "sc", "currencysymbol": return cat == .currencySymbol
+    case "so", "othersymbol": return cat == .otherSymbol
+    case "z", "separator": return [.spaceSeparator, .lineSeparator, .paragraphSeparator].contains(cat)
+    case "zs", "spaceseparator": return cat == .spaceSeparator
+    case "c", "other": return [.control, .format, .surrogate, .privateUse, .unassigned].contains(cat)
+    case "cc", "control", "cntrl": return cat == .control
+    case "cf", "format": return cat == .format
+    case "alphabetic", "alpha": return p.isAlphabetic
+    case "whitespace", "space": return p.isWhitespace
+    case "uppercase", "upper": return p.isUppercase
+    case "lowercase", "lower": return p.isLowercase
+    case "emoji": return p.isEmoji
+    case "any": return true
+    case "ascii": return u.isASCII
+    case "xdigit", "hexdigit", "asciihexdigit": return c.isHexDigit
+    case "alnum": return p.isAlphabetic || cat == .decimalNumber
+    default: return false
     }
   }
 }
@@ -97,6 +159,9 @@ internal struct _RParser {
   var i = 0
   var captureCount = 0
   var names: [String: Int] = [:]
+  /// The scoped options: (?s) dot matches newlines, (?m) ^ and $ at line
+  /// breaks, (?x) whitespace and # comments ignored.
+  var dotAll = false, multiline = false, extended = false
 
   init(_ pattern: String) { chars = Array(pattern) }
 
@@ -120,20 +185,55 @@ internal struct _RParser {
     return branches.count == 1 ? branches[0] : .alternation(branches)
   }
 
+  /// Option letters after "(?" up to ")" or ":": (on, off, closer), or nil
+  /// when this isn't an option group.
+  func optionGroup() -> (on: String, off: String, closer: Character, length: Int)? {
+    var k = 2, on = "", off = "", minus = false
+    while let c = peek(k) {
+      if c == ")" || c == ":" { return (on.isEmpty && off.isEmpty && !minus) ? nil : (on, off, c, k + 1) }
+      if c == "-" { if minus { return nil }; minus = true }
+      else if "imsxwnU".contains(c) { if minus { off.append(c) } else { on.append(c) } }
+      else { return nil }
+      k += 1
+    }
+    return nil
+  }
+  mutating func applyOptions(_ on: String, _ off: String) {
+    if on.contains("s") { dotAll = true }
+    if off.contains("s") { dotAll = false }
+    if on.contains("m") { multiline = true }
+    if off.contains("m") { multiline = false }
+    if on.contains("x") { extended = true }
+    if off.contains("x") { extended = false }
+  }
+  mutating func skipExtended() {
+    while extended, let c = peek() {
+      if c == " " || c == "\t" || c == "\n" || c == "\r" { i += 1; continue }
+      if c == "#" { while let d = peek(), d != "\n" { _ = d; i += 1 }; continue }
+      break
+    }
+  }
+
   mutating func sequence() throws -> _RNode {
     var items: [_RNode] = []
+    skipExtended()
     while let c = peek(), c != "|", c != ")" {
-      // (?i) and (?-i) apply to the rest of the sequence.
-      if c == "(", peek(1) == "?", let flag = peek(2), flag == "i" || flag == "-", peek(flag == "-" ? 4 : 3) == ")" {
-        let on = flag == "i"
-        i += on ? 4 : 5
-        let rest = try sequence()
-        items.append(.caseInsensitive(rest, on))
+      // (?ismx-ismx) applies to the rest of the sequence.
+      if c == "(", peek(1) == "?", let opt = optionGroup(), opt.closer == ")" {
+        i += opt.length
+        let saved = (dotAll, multiline, extended)
+        applyOptions(opt.on, opt.off)
+        var rest = try sequence()
+        if opt.on.contains("i") { rest = .caseInsensitive(rest, true) } else if opt.off.contains("i") { rest = .caseInsensitive(rest, false) }
+        (dotAll, multiline, extended) = saved
+        items.append(rest)
         break
       }
       var atom = try self.atom()
+      skipExtended()
       atom = try quantifier(atom)
       items.append(atom)
+      skipExtended()
     }
     return items.count == 1 ? items[0] : .sequence(items)
   }
@@ -168,16 +268,41 @@ internal struct _RParser {
   mutating func atom() throws -> _RNode {
     let c = next()
     switch c {
-    case ".": return .any
-    case "^": return .start
-    case "$": return .end
+    case ".": return dotAll ? .anyCharacter : .any
+    case "^": return multiline ? .start : .textStart
+    case "$": return multiline ? .end : .textEndNewline
     case "[": return .set(try set())
     case "(":
+      if peek() == "?", let opt = optionGroup(), opt.closer == ":" {
+        // (?i:...) scoped options
+        i += opt.length - 1
+        let saved = (dotAll, multiline, extended)
+        applyOptions(opt.on, opt.off)
+        var inner = try alternation()
+        (dotAll, multiline, extended) = saved
+        guard eat(")") else { throw _RegexParseError(description: "missing ')'") }
+        if opt.on.contains("i") { inner = .caseInsensitive(inner, true) } else if opt.off.contains("i") { inner = .caseInsensitive(inner, false) }
+        return .group(inner, capture: nil)
+      }
       if eat("?") {
         if eat(":") {
           let inner = try alternation()
           guard eat(")") else { throw _RegexParseError(description: "missing ')'") }
           return .group(inner, capture: nil)
+        }
+        if eat("=") || peek() == "!" {
+          let negated = eat("!")
+          let inner = try alternation()
+          guard eat(")") else { throw _RegexParseError(description: "missing ')'") }
+          return .lookahead(inner, negated: negated)
+        }
+        if eat(">") {   // atomic group: no backtracking into it
+          let inner = try alternation()
+          guard eat(")") else { throw _RegexParseError(description: "missing ')'") }
+          return .quantified(inner, min: 1, max: 1, mode: .possessive)
+        }
+        if peek() == "<", peek(1) == "=" || peek(1) == "!" {
+          throw _RegexParseError(description: "lookbehind is not supported")
         }
         if peek() == "<" || peek() == "P" || peek() == "'" {
           if peek() == "P" { i += 1 }
@@ -233,6 +358,35 @@ internal struct _RParser {
     case "f": return lit("\u{0C}")
     case "e": return lit("\u{1B}")
     case "0": return lit("\0")
+    case "p", "P":
+      var name = ""
+      if eat("{") {
+        while let d = peek(), d != "}" { name.append(next()) }
+        _ = eat("}")
+      } else if !atEnd {
+        name = String(next())
+      }
+      if let eq = name.firstIndex(of: "=") { name = String(name[name.index(after: eq)...]) }
+      return cls(.property(name, negated: c == "P"))
+    case "X": return (.anyCharacter, nil, nil)
+    case "k" where !inSet:
+      let close: Character = eat("<") ? ">" : eat("{") ? "}" : eat("'") ? "'" : ">"
+      var name = ""
+      while let d = peek(), d != close { name.append(next()) }
+      _ = eat(close)
+      guard let index = names[name] ?? Int(name) else { throw _RegexParseError(description: "unknown group \(name)") }
+      return (.backreference(index), nil, nil)
+    case "1", "2", "3", "4", "5", "6", "7", "8", "9" where !inSet:
+      var digits = String(c)
+      while let d = peek(), d.isWholeNumber, Int(digits + String(d))! <= captureCount { digits.append(next()) }
+      return (.backreference(Int(digits)!), nil, nil)
+    case "Q":
+      var text: [_RNode] = []
+      while !atEnd {
+        if peek() == "\\", peek(1) == "E" { i += 2; break }
+        text.append(.char(next()))
+      }
+      return (text.count == 1 ? text[0] : .sequence(text), nil, nil)
     case "b": return inSet ? lit("\u{08}") : (.wordBoundary(negated: false), nil, nil)
     case "B": return (.wordBoundary(negated: true), nil, nil)
     case "A": return (.textStart, nil, nil)
@@ -260,6 +414,29 @@ internal struct _RParser {
     var first = true
     while let c = peek(), c != "]" || first {
       first = false
+      if c == "&", peek(1) == "&" {
+        // [a-c&&b-d]: the rest is a set the members must also be in
+        i += 2
+        var rest = _RSet()
+        if peek() == "[" {
+          i += 1
+          rest = try set()
+          while peek() != "]" && !atEnd { i += 1 }
+        } else {
+          let save = chars
+          var sub = _RParser(String(chars[i...]))
+          sub.names = names
+          var inner = ""
+          var depth = 0
+          while let d = peek(), d != "]" || depth > 0 { if d == "[" { depth += 1 }; if d == "]" { depth -= 1 }; inner.append(next()) }
+          _ = save
+          sub = _RParser("[" + inner + "]")
+          _ = sub.next()
+          rest = try sub.set()
+        }
+        s.intersect.append(rest)
+        continue
+      }
       var lo: Character
       if c == "\\" {
         i += 1
@@ -305,6 +482,7 @@ internal final class _RMatcher {
   let input: [Character]
   var caps: [Range<Int>?]
   var steps = 0
+  var tags: [Int: Int] = [:]
 
   init(_ input: [Character], captures: Int) {
     self.input = input
@@ -367,6 +545,32 @@ internal final class _RMatcher {
     case let .wordBoundary(negated):
       return ((isWord(i - 1) != isWord(i)) != negated) && k(i)
     case let .caseInsensitive(inner, on): return m(inner, i, on, k)
+    case .anyCharacter: return i < input.count && k(i + 1)
+    case let .lookahead(inner, negated):
+      let saved = caps
+      let found = m(inner, i, ic) { _ in true }
+      if negated {
+        caps = saved
+        return !found && k(i)
+      }
+      if !found { caps = saved; return false }
+      if k(i) { return true }
+      caps = saved
+      return false
+    case let .tagged(inner, _): return m(inner, i, ic, k)
+    case let .tagBackreference(tag):
+      guard let index = tags[tag] else { return false }
+      return m(.backreference(index), i, ic, k)
+    case let .backreference(index):
+      // A group that hasn't matched makes the reference fail.
+      guard index < caps.count, let r = caps[index] else { return false }
+      let n = r.count
+      guard i + n <= input.count else { return false }
+      for d in 0..<n {
+        let a = input[r.lowerBound + d], b = input[i + d]
+        if ic ? a.lowercased() != b.lowercased() : a != b { return false }
+      }
+      return k(i + n)
     }
   }
 
@@ -421,6 +625,23 @@ internal final class _RProgram: @unchecked Sendable {
   /// component with an Output of its own, such as a parsed number), by
   /// capture number.
   let captureTransforms: [Int: (Substring) -> Any?]
+  /// The capture number of each Reference's group, by its tag.
+  lazy var tagIndices: [Int: Int] = {
+    var out: [Int: Int] = [:]
+    func walk(_ n: _RNode) {
+      switch n {
+      case let .tagged(inner, tag):
+        if case let .group(_, capture?) = inner { out[tag] = capture }
+        walk(inner)
+      case let .sequence(items), let .alternation(items): items.forEach(walk)
+      case let .group(inner, _), let .quantified(inner, _, _, _), let .caseInsensitive(inner, _), let .lookahead(inner, _):
+        walk(inner)
+      default: break
+      }
+    }
+    walk(root)
+    return out
+  }()
   init(_ root: _RNode, captures: Int, transform: ((Substring) -> Any?)? = nil,
        captureTransforms: [Int: (Substring) -> Any?] = [:]) {
     self.root = root
@@ -496,8 +717,23 @@ public struct Regex<Output>: RegexComponent, @unchecked Sendable {
     public let output: Output
     internal let _input: Substring
     internal let _captures: [Range<String.Index>?]
+    internal var _tags: [Int: Int] = [:]
+    internal var _values: [Int: Any] = [:]
+
+    /// A RegexBuilder Reference's value (its capture's text or the value
+    /// its transform made).
+    public func _bittenReferenced(_ tag: Int) -> Any? {
+      guard let n = _tags[tag], n - 1 < _captures.count, let r = _captures[n - 1] else { return nil }
+      return _values[n] ?? _input[r]
+    }
 
     public subscript<T>(dynamicMember keyPath: KeyPath<Output, T>) -> T { return output[keyPath: keyPath] }
+    /// `match.0` whatever the Output (Swift's trick: a key path into a
+    /// tuple of the output).
+    @_disfavoredOverload
+    public subscript(dynamicMember keyPath: KeyPath<(Output, _doNotUse: ()), Output>) -> Output { return output }
+    /// The whole match's text.
+    public var _matchedText: Substring { return _input[range] }
   }
 
   public func wholeMatch(in s: Substring) throws -> Match? { return _search(s, whole: true, from: 0, anywhere: false) }
@@ -523,6 +759,7 @@ public struct Regex<Output>: RegexComponent, @unchecked Sendable {
     }
     indices.append(s.endIndex)
     let matcher = _RMatcher(chars, captures: _program.captures)
+    matcher.tags = _program.tagIndices
     var start = from
     while start <= chars.count {
       if let end = matcher.match(_program.root, at: start, whole: whole) {
@@ -542,7 +779,10 @@ public struct Regex<Output>: RegexComponent, @unchecked Sendable {
             if let v = t(s[r]) { values[n] = v } else { ok = false; break }
           }
           if ok {
-            return Match(range: range, output: Self._output(s, range, caps, values), _input: s, _captures: caps)
+            var m = Match(range: range, output: Self._output(s, range, caps, values), _input: s, _captures: caps)
+            m._tags = _program.tagIndices
+            m._values = values
+            return m
           }
         }
       }
@@ -716,6 +956,64 @@ public struct _RegexFactory {
     let p = r.regex._program
     return Regex(_program: _RProgram(.quantified(p.root, min: min, max: max, mode: .greedy), captures: p.captures, captureTransforms: p.captureTransforms))
   }
+  /// Repetition with a behaviour: 0 eager, 1 reluctant, 2 possessive.
+  public func repeating<W, R: RegexComponent>(_ r: R, min: Int, max: Int?, behavior: Int) -> Regex<W> {
+    let p = r.regex._program
+    let mode: _RQuant = behavior == 1 ? .lazy : behavior == 2 ? .possessive : .greedy
+    return Regex(_program: _RProgram(.quantified(p.root, min: min, max: max, mode: mode), captures: p.captures, captureTransforms: p.captureTransforms))
+  }
+  public func lookahead<W, R: RegexComponent>(_ r: R, negated: Bool) -> Regex<W> {
+    let p = r.regex._program
+    return Regex(_program: _RProgram(.lookahead(p.root, negated: negated), captures: p.captures, captureTransforms: p.captureTransforms))
+  }
+  /// An anchor: 0 start of subject, 1 end of subject, 2 end before a final
+  /// newline, 3 start of line, 4 end of line, 5 word boundary, 6 not one,
+  /// 7 text segment boundary (between any two characters).
+  public func anchor(_ kind: Int) -> Regex<Substring> {
+    let node: _RNode
+    switch kind {
+    case 0: node = .textStart
+    case 1: node = .textEnd
+    case 2: node = .textEndNewline
+    case 3: node = .start
+    case 4: node = .end
+    case 5: node = .wordBoundary(negated: false)
+    case 6: node = .wordBoundary(negated: true)
+    default: node = .empty
+    }
+    return Regex(_program: _RProgram(node, captures: 0))
+  }
+  /// A capture whose value is made from its text (nil fails the match).
+  public func capture<W, R: RegexComponent>(_ r: R, transform: @escaping (Substring) -> Any?) -> Regex<W> {
+    let p = r.regex._program
+    var transforms = p.transforms(movedBy: 1)
+    transforms[1] = transform
+    return Regex(_program: _RProgram(.group(_renumber(p.root, by: 1), capture: 1), captures: p.captures + 1,
+                                     captureTransforms: transforms))
+  }
+  /// The regex with its first group found again by `tag` (a Reference).
+  public func tagged<W, R: RegexComponent>(_ r: R, tag: Int) -> Regex<W> {
+    let p = r.regex._program
+    guard case .group = p.root else { return Regex(_program: p) }
+    return Regex(_program: _RProgram(.tagged(p.root, tag: tag), captures: p.captures, captureTransforms: p.captureTransforms))
+  }
+  /// The text a Reference's capture matched, matched again.
+  public func referenced(tag: Int) -> Regex<Substring> {
+    return Regex(_program: _RProgram(.tagBackreference(tag), captures: 0))
+  }
+  /// Any number of alternatives at once (ChoiceOf).
+  public func choice<W>(_ alternatives: [Regex<Substring>]) -> Regex<W> {
+    var nodes: [_RNode] = []
+    var total = 0
+    var transforms: [Int: (Substring) -> Any?] = [:]
+    for a in alternatives {
+      let p = a._program
+      nodes.append(_renumber(p.root, by: total))
+      transforms = _merged(transforms, p.transforms(movedBy: total))
+      total += p.captures
+    }
+    return Regex(_program: _RProgram(.alternation(nodes), captures: total, captureTransforms: transforms))
+  }
   public func orderedChoice<W, R0: RegexComponent, R1: RegexComponent>(_ a: R0, _ b: R1) -> Regex<W> {
     let pa = a.regex._program, pb = b.regex._program
     return Regex(_program: _RProgram(.alternation([pa.root, _renumber(pb.root, by: pa.captures)]),
@@ -733,6 +1031,9 @@ internal func _renumber(_ n: _RNode, by: Int) -> _RNode {
   case let .group(inner, capture): return .group(_renumber(inner, by: by), capture: capture.map { $0 + by })
   case let .quantified(inner, min, max, mode): return .quantified(_renumber(inner, by: by), min: min, max: max, mode: mode)
   case let .caseInsensitive(inner, on): return .caseInsensitive(_renumber(inner, by: by), on)
+  case let .lookahead(inner, negated): return .lookahead(_renumber(inner, by: by), negated: negated)
+  case let .backreference(index): return .backreference(index + by)
+  case let .tagged(inner, tag): return .tagged(_renumber(inner, by: by), tag: tag)
   default: return n
   }
 }
@@ -985,4 +1286,9 @@ internal func _rx_write(_ type: Any.Type, _ value: Any?, _ at: UnsafeMutableRawP
   func writer<E>(_: E.Type) -> _RxWriter.Type { return _RxWrite<E>.self }
   let w = _openExistential(type, do: writer)
   w.write(value, at, empty)
+}
+
+extension Regex.Match where Output == AnyRegexOutput {
+  /// The whole match (match.0).
+  public subscript(dynamicMember keyPath: KeyPath<(Substring, _doNotUse: ()), Substring>) -> Substring { return _matchedText }
 }

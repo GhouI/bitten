@@ -6178,3 +6178,24 @@ Debugging aids:
 - `@TaskLocal` (`TaskLocal`, `withValue` sync and async, `$name`) over the
   runtime's existing task-local storage.
 - Target app (total `^MISSING`): 0 -> 0.
+
+## Regex checked against Swift's own: options, lookahead, backreferences, RegexBuilder
+
+- New test swiftlib `regexbehaviour`: 55 results (39 patterns' matches
+  and captures, match/replace/split APIs, and RegexBuilder) against Swift
+  6.3's _StringProcessing on Linux; all match. What the engine lacked:
+  - `^` and `$` matched at every line break; now only at the input's
+    ends unless `(?m)`. Scoped options `(?ismx-ismx)` and `(?i:...)`,
+    `(?s)` (dot matches newlines) and `(?x)` (whitespace and comments).
+  - Lookahead `(?=...)` and `(?!...)`, atomic groups `(?>...)`;
+    lookbehind is rejected, as Swift 6.3 rejects it.
+  - Backreferences `\1` and `\k<name>`; `\Q...\E`; `\X`; `\p{...}` and
+    `\P{...}` (general categories and common binary properties); set
+    intersection `[a-c&&b-d]`.
+  - `match.0` on any Match (Swift's `(Output, _doNotUse: ())` key path).
+- RegexBuilder: builder blocks accumulate up to six captures; `ChoiceOf`,
+  `Lookahead`, `NegativeLookahead`, `Anchor`, repetition behaviours
+  (`.reluctant`, `.possessive`), `Repeat` forms, `Reference` with
+  `Capture(as:)` and `match[ref]` (and as a component), captures with
+  `transform:`, and `TryCapture`.
+- Target app (total `^MISSING`): 0 -> 0.
