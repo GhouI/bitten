@@ -108,6 +108,29 @@ extension Range {
   @inlinable public var isEmpty: Bool { return false }
 }
 
+extension ClosedRange {
+  @inlinable public func clamped(to limits: ClosedRange) -> ClosedRange {
+    let lower = limits.lowerBound > lowerBound ? limits.lowerBound
+      : limits.upperBound < lowerBound ? limits.upperBound : lowerBound
+    let upper = limits.upperBound < upperBound ? limits.upperBound
+      : limits.lowerBound > upperBound ? limits.lowerBound : upperBound
+    return ClosedRange(_uncheckedBounds: (lower: lower, upper: upper))
+  }
+  @inlinable public func overlaps(_ other: ClosedRange<Bound>) -> Bool {
+    return !(other.upperBound < lowerBound || upperBound < other.lowerBound)
+  }
+  @inlinable public func overlaps(_ other: Range<Bound>) -> Bool {
+    return other.overlaps(self)
+  }
+}
+
+extension Range {
+  @inlinable public func overlaps(_ other: ClosedRange<Bound>) -> Bool {
+    let isDisjoint = other.upperBound < lowerBound || upperBound <= other.lowerBound || isEmpty
+    return !isDisjoint
+  }
+}
+
 extension ClosedRange: RangeExpression {
   @inlinable public func relative<C: Collection>(to collection: C) -> Range<Bound> where C.Index == Bound {
     return Range(_uncheckedBounds: (lower: lowerBound, upper: collection.index(after: upperBound)))
@@ -177,6 +200,19 @@ extension PartialRangeFrom: RangeExpression {
     return self.lowerBound..<collection.endIndex
   }
   @inlinable public func contains(_ element: Bound) -> Bool { return lowerBound <= element }
+}
+
+extension PartialRangeFrom: Sequence where Bound: Strideable, Bound.Stride: SignedInteger {
+  public typealias Element = Bound
+  @frozen public struct Iterator: IteratorProtocol {
+    @usableFromInline internal var _current: Bound
+    @inlinable public init(_current: Bound) { self._current = _current }
+    @inlinable public mutating func next() -> Bound? {
+      defer { _current = _current.advanced(by: 1) }
+      return _current
+    }
+  }
+  @inlinable public __consuming func makeIterator() -> Iterator { return Iterator(_current: lowerBound) }
 }
 
 public enum UnboundedRange_ {
