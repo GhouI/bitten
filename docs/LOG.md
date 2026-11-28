@@ -6489,3 +6489,9 @@ Also:
 - In the app, typing "font size" in Settings search, then Option-Left and "X", gives "font Xsize". Shift-Left twice and "Y" give "fontYsize", and Option-Delete leaves "size".
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Undo in text views
+
+NSTextView's `undo:` and `redo:` reached the undo manager, but no edit ever registered anything, so Cmd-Z did nothing in the app's text fields. Now, when `allowsUndo` is set, every replacement registers its inverse. Characters typed one after another extend a single "Typing" step, and moving the selection or a new line ends it. Undoing and redoing select the text put back. NSResponder's `undoManager` is declared in the header. In the app, typing "theme" in Settings search, then Cmd-Z, empties the field, and Cmd-Shift-Z brings it back. tests/appkit/text checks the coalescing, undo and redo of typing and of a word deletion, and that nothing is registered when undo is off.
+
+Target app (total `^MISSING`): 0 -> 0.

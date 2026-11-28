@@ -2,6 +2,7 @@
 // contexts for NSTextInputClient views, NSTextView editing, and the
 // NSString line and composed-character helpers it relies on.
 #import <AppKit/AppKit.h>
+#import <objc/message.h>
 #include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
@@ -204,6 +205,33 @@ int main(void) {
         NSTextView *plain = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 100, 50)];
         [plain insertTab:nil];
         CHECK([plain.string isEqualToString:@"\t"]);
+
+        // Undo: typed characters undo as one step and redo; a deletion
+        // undoes with the text put back selected.
+        NSWindow *uw = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+        NSTextView *uv = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)];
+        uv.allowsUndo = YES;
+        [uw.contentView addSubview:uv];
+        [uw makeFirstResponder:uv];
+        NSUndoManager *um = uv.undoManager;
+        CHECK(um != nil);
+        for (NSString *ch in @[ @"a", @"b", @"c" ]) [uv keyDown:key(ch, 0)];
+        CHECK([uv.string isEqualToString:@"abc"]);
+        CHECK(um.canUndo);
+        ((void (*)(id, SEL, id))objc_msgSend)(uv, @selector(undo:), nil);
+        CHECK([uv.string isEqualToString:@""]);
+        ((void (*)(id, SEL, id))objc_msgSend)(uv, @selector(redo:), nil);
+        CHECK([uv.string isEqualToString:@"abc"]);
+        uv.selectedRange = NSMakeRange(3, 0);
+        [uv deleteWordBackward:nil];
+        CHECK([uv.string isEqualToString:@""]);
+        [um undo];
+        CHECK([uv.string isEqualToString:@"abc"] && NSEqualRanges(uv.selectedRange, NSMakeRange(0, 3)));
+        uv.allowsUndo = NO;
+        [uv insertText:@"!"];
+        [um undo];
+        CHECK([uv.string isEqualToString:@"!"]); /* nothing registered: the last step was the deletion's undo */
 
         puts("appkit text ok");
     }

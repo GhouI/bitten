@@ -638,6 +638,7 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @end
 @interface NSResponder (BittenEvents)
 - (void)rightMouseUp:(NSEvent *)event;
+@property (nullable, readonly, strong) NSUndoManager *undoManager;
 @end
 @interface NSWindow (BittenDisplay)
 - (void)_bn_scheduleDisplay;
