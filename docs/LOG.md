@@ -6414,3 +6414,16 @@ Target app (total `^MISSING`): 0 -> 0.
 Only the async `Clock.measure` was missing; it is added, with `Clock.sleep(for:tolerance:)`. scratchpad gen.py now also writes async drivers (start the task, run the main queue, finish).
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## One build per Settings page visit
+
+Visiting a Settings page built it twice. The page's hosting view rebuilt for the app's rootView change in the layout pass. Then the observed selection change arrived a turn later through `Task { yield }`, the scene host rebuilt, and its update set the page's rootView again, rebuilding the page a second time (Shortcuts: about 600 ms each).
+
+Now:
+- Observed changes made on the main thread are recorded as they happen (`_GraphHost.pending`). A host about to rebuild in a layout pass applies them first.
+- A host does not rebuild while an enclosing host is waiting to rebuild. It defers to the next pass, so the outer host re-roots it first and it builds once.
+- `NSHostingView.rootView` set to an identical value (identical bytes; for AnyView, the same boxed type with identical bytes) no longer rebuilds. The app's page values carry fresh closures and key paths, so this does not fire for them; it covers simpler hosts.
+
+Eight Settings page switches went from about 6.4 s to 4.5–4.9 s of CPU. Every page, dark and light mode, and the command palette render as before.
+
+Target app (total `^MISSING`): 0 -> 0.
