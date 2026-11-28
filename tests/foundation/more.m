@@ -149,6 +149,10 @@ int main(int argc, char **argv) {
         [round setObject:@2 forKey:@"c"];
         err = nil;
         CHECK([NSJSONSerialization JSONObjectWithData:[@"{\"a\": }" dataUsingEncoding:NSUTF8StringEncoding] options:0 error:&err] == nil && err != nil);
+        /* one trailing comma is accepted; two are not */
+        NSDictionary *tc = [NSJSONSerialization JSONObjectWithData:[@"{\"a\": [1, 2, ], }" dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+        CHECK([tc[@"a"] count] == 2);
+        CHECK([NSJSONSerialization JSONObjectWithData:[@"[1,,2]" dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL] == nil);
         CHECK([NSJSONSerialization isValidJSONObject:@[@1]] && ![NSJSONSerialization isValidJSONObject:@{@1: @2}]);
 
         // notifications

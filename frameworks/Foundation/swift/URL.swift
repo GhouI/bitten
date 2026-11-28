@@ -15,12 +15,20 @@ public struct URL: Equatable, Hashable, Sendable {
 
   // ---- creating ----------------------------------------------------------------
 
+  /// As on macOS 14 and later, characters a URL cannot hold (spaces,
+  /// non-ASCII) are percent-encoded rather than making the string invalid.
   public init?(string: __shared String) {
-    guard !string.isEmpty, let u = NSURL(string: string) else { return nil }
-    _url = u
+    self.init(string: string, encodingInvalidCharacters: true)
   }
   public init?(string: __shared String, encodingInvalidCharacters: Bool) {
-    self.init(string: encodingInvalidCharacters ? URL._percentEncodeInvalid(string) : string)
+    guard !string.isEmpty else { return nil }
+    if let u = NSURL(string: string) {
+      _url = u
+    } else if encodingInvalidCharacters, let u = NSURL(string: URL._percentEncodeInvalid(string)) {
+      _url = u
+    } else {
+      return nil
+    }
   }
   /// The reference resolved against the base as RFC 3986 says ("../x?y"
   /// against https://h.com/a/b/c is https://h.com/a/x?y).
