@@ -1110,6 +1110,64 @@ static void tv_set_flag(id tv, unsigned bit, BOOL on) {
         [self didChangeText];
     }
 }
+/* The context menu: the view's own menu if it has one, else AppKit's
+ * standard text menu (Cut, Copy, Paste, and the case transformations),
+ * which the delegate may change. */
++ (NSMenu *)defaultMenu {
+    NSMenu *m = [[NSMenu alloc] initWithTitle:@"Text"];
+    [m addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@""];
+    [m addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@""];
+    [m addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@""];
+    [m addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *transform = [m addItemWithTitle:@"Transformations" action:NULL keyEquivalent:@""];
+    NSMenu *sub = [[NSMenu alloc] initWithTitle:@"Transformations"];
+    [sub addItemWithTitle:@"Make Upper Case" action:@selector(uppercaseWord:) keyEquivalent:@""];
+    [sub addItemWithTitle:@"Make Lower Case" action:@selector(lowercaseWord:) keyEquivalent:@""];
+    [sub addItemWithTitle:@"Capitalize" action:@selector(capitalizeWord:) keyEquivalent:@""];
+    transform.submenu = sub;
+    return m;
+}
+- (NSMenu *)menuForEvent:(NSEvent *)event {
+    if (self.menu) return self.menu;
+    if (!_selectable) return nil;
+    NSMenu *m = [[self class] defaultMenu];
+    m.autoenablesItems = NO;
+    BOOL hasText = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString].length > 0;
+    for (NSMenuItem *item in m.itemArray) {
+        item.target = self;
+        if (item.action == @selector(cut:)) item.enabled = _editable && _selected.length > 0;
+        else if (item.action == @selector(copy:)) item.enabled = _selected.length > 0;
+        else if (item.action == @selector(paste:)) item.enabled = _editable && hasText;
+        for (NSMenuItem *subItem in item.submenu.itemArray) {
+            subItem.target = self;
+            subItem.enabled = _editable && _selected.length > 0;
+        }
+        if (item.submenu) item.submenu.autoenablesItems = NO;
+    }
+    id d = self.delegate;
+    if ([d respondsToSelector:@selector(textView:menu:forEvent:atIndex:)]) {
+        NSUInteger at = [self characterIndexForInsertionAtPoint:[self.window convertPointToScreen:event.locationInWindow]];
+        m = ((NSMenu * (*)(id, SEL, NSTextView *, NSMenu *, NSEvent *, NSUInteger))objc_msgSend)(
+            d, @selector(textView:menu:forEvent:atIndex:), self, m, event, at);
+    }
+    return m;
+}
+/* Case changes of the selection (the word at the insertion point when none). */
+- (void)_bn_transformSelection:(NSString * (^)(NSString *))change {
+    NSRange r = _selected;
+    if (!r.length) {
+        NSUInteger lo = [self _bn_wordLeftFrom:_selected.location], hi = [self _bn_wordRightFrom:lo];
+        r = NSMakeRange(lo, hi - lo);
+    }
+    if (!r.length || !_editable) return;
+    NSString *s = change([_storage.string substringWithRange:r]);
+    [self _bn_replace:r with:s];
+    self.selectedRange = NSMakeRange(r.location, s.length);
+}
+- (void)uppercaseWord:(id)sender { [self _bn_transformSelection:^(NSString *s) { return s.uppercaseString; }]; }
+- (void)lowercaseWord:(id)sender { [self _bn_transformSelection:^(NSString *s) { return s.lowercaseString; }]; }
+- (void)capitalizeWord:(id)sender { [self _bn_transformSelection:^(NSString *s) { return s.capitalizedString; }]; }
+
 - (id)_bn_undoManager {
     return [self respondsToSelector:@selector(undoManager)] ? ((id (*)(id, SEL))objc_msgSend)(self, @selector(undoManager)) : nil;
 }
