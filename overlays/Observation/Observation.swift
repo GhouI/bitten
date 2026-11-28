@@ -6,6 +6,18 @@
 
 public protocol Observable {}
 
+// The macros (expanded by the toolchain's ObservationMacros plugin): a class
+// marked @Observable gets a registrar and tracked accessors calling it.
+@attached(member, names: named(_$observationRegistrar), named(access), named(withMutation), named(shouldNotifyObservers))
+@attached(memberAttribute)
+@attached(extension, conformances: Observable)
+public macro Observable() = #externalMacro(module: "ObservationMacros", type: "ObservableMacro")
+@attached(accessor, names: named(init), named(get), named(set), named(_modify))
+@attached(peer, names: prefixed(`_`))
+public macro ObservationTracked() = #externalMacro(module: "ObservationMacros", type: "ObservationTrackedMacro")
+@attached(accessor)
+public macro ObservationIgnored() = #externalMacro(module: "ObservationMacros", type: "ObservationIgnoredMacro")
+
 /// One `withObservationTracking` call in progress (or waiting for its
 /// change): the properties it read and what to do when one changes.
 final class _Tracking {
