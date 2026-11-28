@@ -7,6 +7,7 @@
 #import <AppKit/AppKit.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <math.h>
 
 /* ---- views ---- */
 
@@ -81,8 +82,62 @@
 - (void)disableCursorRects {}
 - (void)enableCursorRects {}
 - (void)invalidateCursorRectsForView:(NSView *)view {}
-- (void)selectNextKeyView:(id)sender {}
-- (void)selectPreviousKeyView:(id)sender {}
+/* The key-view loop as AppKit makes it without full keyboard access: the
+ * text fields, text views and tables that take keyboard focus, in reading
+ * order (top to bottom, then left to right) through the window. */
+static void bn_collect_key_views(NSView *v, NSMutableArray<NSView *> *out) {
+    if (v.isHidden) return;
+    BOOL takes = NO;
+    if ([v isKindOfClass:[NSTextField class]]) takes = ((NSTextField *)v).isEditable && ((NSTextField *)v).isEnabled;
+    else if ([v isKindOfClass:[NSTextView class]]) takes = ((NSTextView *)v).isEditable && !((NSTextView *)v).isFieldEditor;
+    else {
+        static Class table;
+        if (!table) table = NSClassFromString(@"NSTableView");
+        if (table && [v isKindOfClass:table]) takes = YES;
+    }
+    if (takes && v.window) [out addObject:v];
+    for (NSView *sub in v.subviews) bn_collect_key_views(sub, out);
+}
+- (NSArray<NSView *> *)_bn_keyViewLoop {
+    NSMutableArray<NSView *> *views = [NSMutableArray array];
+    if (self.contentView) bn_collect_key_views(self.contentView, views);
+    [views sortUsingComparator:^NSComparisonResult(NSView *a, NSView *b) {
+        NSRect ra = [a convertRect:a.bounds toView:nil], rb = [b convertRect:b.bounds toView:nil];
+        CGFloat ta = NSMaxY(ra), tb = NSMaxY(rb); /* window coordinates: higher is nearer the top */
+        if (fabs(ta - tb) > 1) return ta > tb ? NSOrderedAscending : NSOrderedDescending;
+        if (NSMinX(ra) != NSMinX(rb)) return NSMinX(ra) < NSMinX(rb) ? NSOrderedAscending : NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+    return views;
+}
+/* The view that has focus: a text field being edited, not its field editor. */
+- (NSView *)_bn_focusedKeyView {
+    id fr = self.firstResponder;
+    if ([fr isKindOfClass:[NSTextView class]] && ((NSTextView *)fr).isFieldEditor &&
+        [((NSTextView *)fr).delegate isKindOfClass:[NSView class]])
+        return (NSView *)((NSTextView *)fr).delegate;
+    return [fr isKindOfClass:[NSView class]] ? fr : nil;
+}
+- (void)_bn_selectKeyView:(NSInteger)step {
+    NSArray<NSView *> *loop = [self _bn_keyViewLoop];
+    if (!loop.count) return;
+    NSUInteger at = [loop indexOfObjectIdenticalTo:[self _bn_focusedKeyView]];
+    NSUInteger next = at == NSNotFound ? (step > 0 ? 0 : loop.count - 1)
+                                       : (at + loop.count + (NSUInteger)(step > 0 ? 1 : loop.count - 1)) % loop.count;
+    [self makeFirstResponder:loop[next]];
+}
+- (void)selectNextKeyView:(id)sender { [self _bn_selectKeyView:1]; }
+- (void)selectPreviousKeyView:(id)sender { [self _bn_selectKeyView:-1]; }
+- (void)selectKeyViewFollowingView:(NSView *)view {
+    NSArray<NSView *> *loop = [self _bn_keyViewLoop];
+    NSUInteger at = [loop indexOfObjectIdenticalTo:view];
+    if (loop.count) [self makeFirstResponder:loop[at == NSNotFound ? 0 : (at + 1) % loop.count]];
+}
+- (void)selectKeyViewPrecedingView:(NSView *)view {
+    NSArray<NSView *> *loop = [self _bn_keyViewLoop];
+    NSUInteger at = [loop indexOfObjectIdenticalTo:view];
+    if (loop.count) [self makeFirstResponder:loop[at == NSNotFound ? loop.count - 1 : (at + loop.count - 1) % loop.count]];
+}
 /* Each window keeps its own undo manager unless its delegate supplies one. */
 - (NSUndoManager *)undoManager {
     id<NSWindowDelegate> d = self.delegate;

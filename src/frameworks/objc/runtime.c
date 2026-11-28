@@ -725,6 +725,26 @@ static void selector_dump(void) {
     for (unsigned i = 0; classes && i < nc; i++) {
         for (int meta = 0; meta < 2; meta++) {
             Class c = meta ? d_object_getClass((id)classes[i]) : classes[i];
+            if (!c) continue;
+            if (!class_realized(c)) {
+                /* Not realized (never used): its own methods from its
+                 * read-only data. Realizing it here would set up classes
+                 * the program never touched, in the middle of its run. */
+                pthread_mutex_lock(&dx_objc_lock);
+                const struct class_ro *ro = (const struct class_ro *)(c->bits & CLASS_DATA_MASK);
+                struct mlist *l = ro ? convert_methods(ro->base_methods) : NULL;
+                for (int k = 0; l && k < l->count; k++) fprintf(f, "%c%s\n", meta ? '+' : '-', d_sel_getName(l->m[k].name));
+                free(l);
+                /* and its categories, still waiting to be attached */
+                for (struct pending_category *pc = pending_categories; pc; pc = pc->next) {
+                    if (pc->cat->cls != classes[i]) continue;
+                    struct mlist *cl = convert_methods(meta ? pc->cat->class_methods : pc->cat->instance_methods);
+                    for (int k = 0; cl && k < cl->count; k++) fprintf(f, "%c%s\n", meta ? '+' : '-', d_sel_getName(cl->m[k].name));
+                    free(cl);
+                }
+                pthread_mutex_unlock(&dx_objc_lock);
+                continue;
+            }
             unsigned nm = 0;
             Method *ms = d_class_copyMethodList(c, &nm);
             for (unsigned k = 0; ms && k < nm; k++) fprintf(f, "%c%s\n", meta ? '+' : '-', d_sel_getName(ms[k]->name));

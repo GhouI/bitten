@@ -6473,3 +6473,19 @@ Target app (total `^MISSING`): 0 -> 0.
 ListFormatter's `stringFromItems:` now imports as `string(from:)`, as on Apple, and the class has the `locale` property. A probe against Apple outputs I'm confident of checked the other formatters the target app uses (ByteCountFormatter, DateComponentsFormatter, RelativeDateTimeFormatter and the list format style); they gave the expected text. Linux's Foundation has none of these classes, so they have no differential test. `tests/swiftlib/listformatter` covers the fixed API.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Text editing keys; a side-effect-free selector dump
+
+The selector audit (`BITTEN_SELECTOR_DUMP` with `BITTEN_ALLOC_STATS`) realized every class while the program ran. That set up classes the program never used, mid-run. Once it ended with the updater's `SUAutomaticallyUpdate` preference turned off, and once with a crash at exit. The dump now reads unrealized classes' own method lists, and their pending categories, from their read-only data without realizing them. The preference, restored at once, stays as it was.
+
+The audit then found NSTextView key-binding actions that the key interpretation sends but nothing implemented. Each of these did nothing in the app's text fields (the Settings search field is a text view):
+- Option-arrows (`moveWordLeft:`/`moveWordRight:`) and Option-Delete (`deleteWordBackward:`/`deleteWordForward:`);
+- every Shift-arrow selection (`move…AndModifySelection:`). These now extend from an anchor and can come back over it;
+- Shift-Tab (`insertBacktab:`).
+
+Also:
+- In a field editor, Tab and Shift-Tab move between controls. The window's key-view loop is implemented as AppKit makes it without full keyboard access: editable text fields, text views and tables in reading order. `selectNextKeyView:` and `selectPreviousKeyView:` were empty stubs.
+- tests/appkit/text checks the word moves, extending selection and the key-view loop.
+- In the app, typing "font size" in Settings search, then Option-Left and "X", gives "font Xsize". Shift-Left twice and "Y" give "fontYsize", and Option-Delete leaves "size".
+
+Target app (total `^MISSING`): 0 -> 0.

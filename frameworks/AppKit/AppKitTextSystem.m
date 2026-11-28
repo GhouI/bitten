@@ -578,7 +578,15 @@ static NSTextInputContext *current_context;
 }
 - (void)insertLineBreak:(id)s { [self insertText:@"\n"]; }
 - (void)insertNewlineIgnoringFieldEditor:(id)s { [self insertText:@"\n"]; }
-- (void)insertTab:(id)s { [self insertText:@"\t"]; }
+/* In a field editor Tab and Shift-Tab move between controls, as in
+ * AppKit; in a text view Tab is a character. */
+- (void)insertTab:(id)s {
+    if (_fieldEditor) [self.window selectNextKeyView:self];
+    else [self insertText:@"\t"];
+}
+- (void)insertBacktab:(id)s {
+    if (_fieldEditor) [self.window selectPreviousKeyView:self];
+}
 - (void)deleteBackward:(id)s {
     if (_selected.length) [self _bn_replace:_selected with:@""];
     else if (_selected.location > 0) {
@@ -628,6 +636,81 @@ static NSTextInputContext *current_context;
     NSRange n = [self _bn_lineAt:next];
     self.selectedRange = NSMakeRange(n.location + MIN(_selected.location - line.location, n.length), 0);
 }
+/* Words: runs of letters and digits. Leftward goes to the start of the
+ * word before the caret (past any spaces and punctuation), rightward to
+ * the end of the word after it. */
+- (NSUInteger)_bn_wordLeftFrom:(NSUInteger)i {
+    NSString *str = _storage.string;
+    NSCharacterSet *word = NSCharacterSet.alphanumericCharacterSet;
+    while (i > 0 && ![word characterIsMember:[str characterAtIndex:i - 1]]) i--;
+    while (i > 0 && [word characterIsMember:[str characterAtIndex:i - 1]]) i--;
+    return i;
+}
+- (NSUInteger)_bn_wordRightFrom:(NSUInteger)i {
+    NSString *str = _storage.string;
+    NSCharacterSet *word = NSCharacterSet.alphanumericCharacterSet;
+    NSUInteger n = str.length;
+    while (i < n && ![word characterIsMember:[str characterAtIndex:i]]) i++;
+    while (i < n && [word characterIsMember:[str characterAtIndex:i]]) i++;
+    return i;
+}
+- (void)moveWordLeft:(id)s {
+    self.selectedRange = NSMakeRange(_selected.length ? _selected.location : [self _bn_wordLeftFrom:_selected.location], 0);
+}
+- (void)moveWordRight:(id)s {
+    self.selectedRange = NSMakeRange(_selected.length ? NSMaxRange(_selected) : [self _bn_wordRightFrom:_selected.location], 0);
+}
+- (void)moveWordBackward:(id)s { [self moveWordLeft:s]; }
+- (void)moveWordForward:(id)s { [self moveWordRight:s]; }
+- (void)deleteWordBackward:(id)s {
+    if (_selected.length) return [self _bn_replace:_selected with:@""];
+    NSUInteger from = [self _bn_wordLeftFrom:_selected.location];
+    [self _bn_replace:NSMakeRange(from, _selected.location - from) with:@""];
+}
+- (void)deleteWordForward:(id)s {
+    if (_selected.length) return [self _bn_replace:_selected with:@""];
+    NSUInteger to = [self _bn_wordRightFrom:_selected.location];
+    [self _bn_replace:NSMakeRange(_selected.location, to - _selected.location) with:@""];
+}
+
+/* Extending the selection by a movement: one end (the anchor) stays, the
+ * other moves as the plain movement would move a caret there. */
+static const char k_tv_kbd_anchor;
+- (void)_bn_extend:(SEL)move forward:(BOOL)forward {
+    NSRange sel = _selected;
+    NSNumber *a = objc_getAssociatedObject(self, &k_tv_kbd_anchor);
+    NSUInteger anchor;
+    if (!sel.length) anchor = sel.location;
+    else if (a && (a.unsignedIntegerValue == sel.location || a.unsignedIntegerValue == NSMaxRange(sel))) anchor = a.unsignedIntegerValue;
+    else anchor = forward ? sel.location : NSMaxRange(sel);
+    NSUInteger head = anchor == sel.location ? NSMaxRange(sel) : sel.location;
+    _selected = NSMakeRange(head, 0);
+    ((void (*)(id, SEL, id))objc_msgSend)(self, move, nil);
+    NSUInteger moved = _selected.location;
+    objc_setAssociatedObject(self, &k_tv_kbd_anchor, @(anchor), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    self.selectedRange = NSMakeRange(MIN(anchor, moved), (NSUInteger)labs((long)anchor - (long)moved));
+}
+- (void)moveLeftAndModifySelection:(id)s { [self _bn_extend:@selector(moveLeft:) forward:NO]; }
+- (void)moveRightAndModifySelection:(id)s { [self _bn_extend:@selector(moveRight:) forward:YES]; }
+- (void)moveBackwardAndModifySelection:(id)s { [self _bn_extend:@selector(moveLeft:) forward:NO]; }
+- (void)moveForwardAndModifySelection:(id)s { [self _bn_extend:@selector(moveRight:) forward:YES]; }
+- (void)moveUpAndModifySelection:(id)s { [self _bn_extend:@selector(moveUp:) forward:NO]; }
+- (void)moveDownAndModifySelection:(id)s { [self _bn_extend:@selector(moveDown:) forward:YES]; }
+- (void)moveWordLeftAndModifySelection:(id)s { [self _bn_extend:@selector(moveWordLeft:) forward:NO]; }
+- (void)moveWordRightAndModifySelection:(id)s { [self _bn_extend:@selector(moveWordRight:) forward:YES]; }
+- (void)moveWordBackwardAndModifySelection:(id)s { [self _bn_extend:@selector(moveWordLeft:) forward:NO]; }
+- (void)moveWordForwardAndModifySelection:(id)s { [self _bn_extend:@selector(moveWordRight:) forward:YES]; }
+- (void)moveToBeginningOfLineAndModifySelection:(id)s { [self _bn_extend:@selector(moveToBeginningOfLine:) forward:NO]; }
+- (void)moveToEndOfLineAndModifySelection:(id)s { [self _bn_extend:@selector(moveToEndOfLine:) forward:YES]; }
+- (void)moveToBeginningOfParagraphAndModifySelection:(id)s { [self _bn_extend:@selector(moveToBeginningOfLine:) forward:NO]; }
+- (void)moveToEndOfParagraphAndModifySelection:(id)s { [self _bn_extend:@selector(moveToEndOfLine:) forward:YES]; }
+- (void)moveToBeginningOfDocumentAndModifySelection:(id)s { [self _bn_extend:@selector(moveToBeginningOfDocument:) forward:NO]; }
+- (void)moveToEndOfDocumentAndModifySelection:(id)s { [self _bn_extend:@selector(moveToEndOfDocument:) forward:YES]; }
+- (void)moveToLeftEndOfLineAndModifySelection:(id)s { [self _bn_extend:@selector(moveToBeginningOfLine:) forward:NO]; }
+- (void)moveToRightEndOfLineAndModifySelection:(id)s { [self _bn_extend:@selector(moveToEndOfLine:) forward:YES]; }
+- (void)moveToLeftEndOfLine:(id)s { [self moveToBeginningOfLine:s]; }
+- (void)moveToRightEndOfLine:(id)s { [self moveToEndOfLine:s]; }
+
 - (void)deleteToEndOfParagraph:(id)s {
     NSRange line = [self _bn_lineAt:_selected.location];
     NSUInteger end = NSMaxRange(line);
