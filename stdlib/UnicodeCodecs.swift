@@ -4,6 +4,9 @@
 public protocol _UnicodeEncoding {
   associatedtype CodeUnit: UnsignedInteger & FixedWidthInteger
 }
+/// The older name of Unicode.Scalar, still used by programs.
+public typealias UnicodeScalar = Unicode.Scalar
+
 extension Unicode {
   public typealias Encoding = _UnicodeEncoding
   @frozen public enum UTF8: _UnicodeEncoding { public typealias CodeUnit = UInt8 }

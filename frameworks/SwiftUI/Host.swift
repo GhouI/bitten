@@ -668,6 +668,7 @@ open class _HostingViewBase: NSView {
   }
   override open var acceptsFirstResponder: Bool { return true }
   override open func keyDown(with event: NSEvent) {
+    _KeyboardFocus.modifiers = event.modifierFlags
     if _layout().key(event.characters ?? "", keyCode: event.keyCode) {
       _bn_repaintWhole()
       return
@@ -675,6 +676,36 @@ open class _HostingViewBase: NSView {
     // Not the tree's: on along the responder chain (to the window, which
     // offers it as a key equivalent: Escape to a .cancelAction button).
     super.keyDown(with: event)
+  }
+
+  // The Edit menu's commands, for a text field being edited in the tree.
+  private func _focusedField() -> _TextFieldNode? {
+    guard let f = _KeyboardFocus.field else { return nil }
+    func find(_ n: _ViewNode) -> _TextFieldNode? {
+      if let t = n as? _TextFieldNode, t.state === f { return t }
+      for c in n.children { if let t = find(c) { return t } }
+      return nil
+    }
+    return find(_layout())
+  }
+  @objc open func copy(_ sender: Any?) {
+    if let f = _focusedField() { _TextFieldNode.copyToPasteboard(f.selectedText()) }
+  }
+  @objc open func cut(_ sender: Any?) {
+    guard let f = _focusedField() else { return }
+    _TextFieldNode.copyToPasteboard(f.selectedText())
+    f.replaceSelection(with: "")
+    _bn_repaintWhole()
+  }
+  @objc open func paste(_ sender: Any?) {
+    guard let f = _focusedField(), let s = _TextFieldNode.pasteboardString() else { return }
+    f.replaceSelection(with: s)
+    _bn_repaintWhole()
+  }
+  @objc open func selectAll(_ sender: Any?) {
+    guard let f = _focusedField() else { return }
+    f.selectAll()
+    _bn_repaintWhole()
   }
 
   /// The size the content wants when nothing is proposed.

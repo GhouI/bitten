@@ -1088,3 +1088,52 @@ struct _PickOptions: View {
     return bad
   }
 }
+
+/// A text field edits like one: a click focuses it, typing inserts at the
+/// insertion point, arrows (with option by word, with shift selecting)
+/// move it, delete removes the selection or a character, ⌘A and paste
+/// work, and all of it survives the rebuild each change causes.
+@_silgen_name("swl_swiftui_textfield") public func textField() -> Int {
+  return MainActor.assumeIsolated {
+    var bad = 0
+    var value = ""
+    let binding = Binding(get: { value }, set: { value = $0 })
+    let make = { TextField("Name", text: binding).frame(width: 200, height: 24) }
+    let host = NSHostingView(rootView: make())
+    _ = render(make(), 200, 24, host: host)
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      let e = NSEvent.mouseEvent(with: type, location: NSMakePoint(100, 12), modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+      if type == .leftMouseDown { host.mouseDown(with: e) } else { host.mouseUp(with: e) }
+    }
+    func key(_ c: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags = []) {
+      host.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: NSPoint(x: 0, y: 0), modifierFlags: mods, timestamp: 0,
+                                          windowNumber: 0, context: nil, characters: c, charactersIgnoringModifiers: c,
+                                          isARepeat: false, keyCode: code)!)
+    }
+    for ch in "hello" { key(String(ch), 0) }
+    if value != "hello" { print("typed", value); bad |= 1 }
+    host.rootView = make()   // a rebuild: the field keeps focus and its insertion point
+    _ = render(make(), 200, 24, host: host)
+    let left = String(UnicodeScalar(0xF702)!), right = String(UnicodeScalar(0xF703)!)
+    key(left, 123); key(left, 123)
+    key("X", 7)
+    if value != "helXlo" { print("insert", value); bad |= 2 }
+    key(" ", 49); for ch in "world" { key(String(ch), 0) }
+    key(left, 123, [.option, .shift])   // selects the word before the insertion point
+    key("\u{7F}", 51)                   // and it goes
+    if value != "helX lo" { print("word", value); bad |= 4 }
+    key(right, 124, .command)
+    key("\u{7F}", 51, .option)
+    if value != "helX " { print("delete word", value); bad |= 8 }
+    key("a", 0, .command)
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString("pasted\ntext", forType: .string)
+    key("v", 9, .command)
+    if value != "pasted text" { print("paste", value); bad |= 16 }
+    key("\u{1B}", 53)       // escape: no longer editing
+    key("z", 6)
+    if value != "pasted text" { bad |= 32 }
+    return bad
+  }
+}
