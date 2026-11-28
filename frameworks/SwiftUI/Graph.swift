@@ -86,8 +86,12 @@ internal final class _RenderContext {
   }
   /// Whether the view `key` names was in the last build.
   func isLive(_ key: String) -> Bool { return live[key] != nil }
-  /// Representables still here when the host goes are told (dismantle).
+  /// Representables still here when the host goes are told (dismantle),
+  /// and what the tree watched stops being watched: the registrations
+  /// would otherwise stay in the observed objects' lists for as long as
+  /// those live.
   deinit {
+    cancelObservation()
     for case let b as _PlatformViewBox in storage.values { b.dismantleNow() }
   }
   func store<T: AnyObject>(_ key: String, _ make: () -> T) -> T {
