@@ -167,6 +167,15 @@ extension Clock {
     try work()
     return start.duration(to: now)
   }
+  public func measure(_ work: () async throws -> Void) async rethrows -> Instant.Duration {
+    let start = now
+    try await work()
+    return start.duration(to: now)
+  }
+  /// Sleeps for a duration measured by this clock.
+  public func sleep(for duration: Instant.Duration, tolerance: Instant.Duration? = nil) async throws {
+    try await sleep(until: now.advanced(by: duration), tolerance: tolerance)
+  }
 }
 
 extension Task where Success == Never, Failure == Never {
