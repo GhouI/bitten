@@ -6544,3 +6544,21 @@ Target app (total `^MISSING`): 0 -> 0.
 All matched swift-foundation on the first run, so the test stands as a regression guard (a missing executable's error is checked only for failing, since its code differs between Linux and macOS).
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Locale and TimeZone differential test
+
+`tests/swiftlib/locbehaviour` (22 cases against ICU through swift-foundation) needed most of Locale's modern API. Changes:
+- Locale gets Apple's typed parts:
+  - the `LanguageCode`, `Region`, `Script`, `Currency` and `MeasurementSystem` structs. `LanguageCode` was a String typealias; the target app binds none of these;
+  - `language` (with each language's usual script);
+  - `region`, `currency`, `currencySymbol` and `measurementSystem`, and the quotation delimiters;
+  - `Locale.Components`, and identifiers from and to components.
+- `regionCode` no longer takes a script ("zh_Hans_CN" is CN, not Hans).
+- Separators: Arabic decimal and grouping separators, the no-break space that fr_CA groups with, and the ’ that de_CH groups with.
+- Calendar derives `firstWeekday` and `minimumDaysInFirstWeek` from its locale's region (CLDR week data), unless set. Its month and weekday names and day periods come from the locale's language: de, fr, es, it, pt, ja, zh and ar, and lower-case am/pm for British English and similar.
+- `TimeZone.daylightSavingTimeOffset` measured against the zone's first standard type, which is usually local mean time, so New York gave 3362 s instead of 3600. It now compares with standard time near the date.
+- `TimeZone.knownTimeZoneIdentifiers` reads the system's zone table.
+
+Display names (`localizedString(for…)`, time zone names) are left out: they would need CLDR name tables, and the target app uses none.
+
+Target app (total `^MISSING`): 0 -> 0.

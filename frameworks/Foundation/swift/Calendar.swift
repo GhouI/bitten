@@ -20,15 +20,61 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
   public let identifier: Identifier
   public var timeZone: TimeZone
   public var locale: Locale?
-  public var firstWeekday: Int
-  public var minimumDaysInFirstWeek: Int
+  internal var _firstWeekday: Int?
+  internal var _minimumDaysInFirstWeek: Int?
+  /// The locale's first day of the week (CLDR's week data for its region)
+  /// unless set; ISO 8601's is Monday.
+  public var firstWeekday: Int {
+    get { return _firstWeekday ?? (identifier == .iso8601 ? 2 : Calendar._firstWeekday(for: locale)) }
+    set { _firstWeekday = newValue }
+  }
+  public var minimumDaysInFirstWeek: Int {
+    get { return _minimumDaysInFirstWeek ?? (identifier == .iso8601 ? 4 : Calendar._minimumDays(for: locale)) }
+    set { _minimumDaysInFirstWeek = newValue }
+  }
 
   public init(identifier: Identifier) {
     self.identifier = identifier
     timeZone = TimeZone.current
     locale = Locale.current
-    firstWeekday = identifier == .iso8601 ? 2 : 1
-    minimumDaysInFirstWeek = identifier == .iso8601 ? 4 : 1
+  }
+
+  /// The region a locale's week data comes from (its own, or its
+  /// language's usual one).
+  internal static func _weekRegion(_ locale: Locale?) -> String {
+    let l = locale ?? Locale.current
+    if let r = l.regionCode { return r }
+    switch l.languageCode ?? "en" {
+    case "de": return "DE"
+    case "fr": return "FR"
+    case "es": return "ES"
+    case "it": return "IT"
+    case "ja": return "JP"
+    case "zh": return "CN"
+    case "pt": return "BR"
+    case "ar": return "EG"
+    case "ru": return "RU"
+    case "sv": return "SE"
+    default: return "US"
+    }
+  }
+  internal static func _firstWeekday(for locale: Locale?) -> Int {
+    let r = _weekRegion(locale)
+    let sunday: Set<String> = ["AG", "AS", "BD", "BR", "BS", "BT", "BW", "BZ", "CA", "CN", "CO", "DM", "DO", "ET", "GT", "GU",
+                               "HK", "HN", "ID", "IL", "IN", "JM", "JP", "KE", "KH", "KR", "LA", "MH", "MM", "MO", "MT", "MX",
+                               "MZ", "NI", "NP", "PA", "PE", "PH", "PK", "PR", "PT", "PY", "SA", "SG", "SV", "TH", "TT", "TW",
+                               "UM", "US", "VE", "VI", "WS", "YE", "ZA", "ZW"]
+    let saturday: Set<String> = ["AE", "AF", "BH", "DJ", "DZ", "EG", "IQ", "IR", "JO", "KW", "LY", "OM", "QA", "SD", "SY"]
+    if sunday.contains(r) { return 1 }
+    if saturday.contains(r) { return 7 }
+    if r == "MV" { return 6 }
+    return 2
+  }
+  internal static func _minimumDays(for locale: Locale?) -> Int {
+    let iso: Set<String> = ["AD", "AN", "AT", "AX", "BE", "BG", "CH", "CZ", "DE", "DK", "EE", "ES", "FI", "FJ", "FO", "FR", "GB",
+                            "GF", "GG", "GI", "GP", "GR", "HU", "IE", "IM", "IS", "IT", "JE", "LI", "LT", "LU", "MC", "MQ", "NL",
+                            "NO", "PL", "RE", "RU", "SE", "SJ", "SK", "SM", "VA"]
+    return iso.contains(_weekRegion(locale)) ? 4 : 1
   }
   public static var current: Calendar { return Calendar(identifier: .gregorian) }
   public static var autoupdatingCurrent: Calendar { return current }
@@ -37,19 +83,18 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
   public var debugDescription: String { return description }
 
   public var eraSymbols: [String] { return ["BC", "AD"] }
-  public var monthSymbols: [String] {
-    return ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
-            "November", "December"]
-  }
-  public var shortMonthSymbols: [String] { return monthSymbols.map { String($0.prefix(3)) } }
-  public var veryShortMonthSymbols: [String] { return monthSymbols.map { String($0.prefix(1)) } }
-  public var weekdaySymbols: [String] {
-    return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-  }
-  public var shortWeekdaySymbols: [String] { return weekdaySymbols.map { String($0.prefix(3)) } }
-  public var veryShortWeekdaySymbols: [String] { return weekdaySymbols.map { String($0.prefix(1)) } }
-  public var amSymbol: String { return "AM" }
-  public var pmSymbol: String { return "PM" }
+  /// The calendar's names in its locale's language (CLDR's format names).
+  internal var _symbols: _CalendarSymbols { return _CalendarSymbols.for(locale ?? Locale.current) }
+  public var monthSymbols: [String] { return _symbols.months }
+  public var shortMonthSymbols: [String] { return _symbols.shortMonths }
+  public var veryShortMonthSymbols: [String] { return _symbols.months.map { String($0.prefix(1)).uppercased() } }
+  public var weekdaySymbols: [String] { return _symbols.weekdays }
+  public var shortWeekdaySymbols: [String] { return _symbols.shortWeekdays }
+  public var veryShortWeekdaySymbols: [String] { return _symbols.weekdays.map { String($0.prefix(1)).uppercased() } }
+  public var standaloneMonthSymbols: [String] { return monthSymbols }
+  public var standaloneWeekdaySymbols: [String] { return weekdaySymbols }
+  public var amSymbol: String { return _symbols.am }
+  public var pmSymbol: String { return _symbols.pm }
 
   // MARK: civil dates
 
@@ -636,5 +681,82 @@ public struct DateInterval: Hashable, Comparable, Codable, Sendable {
   }
   public static func < (a: DateInterval, b: DateInterval) -> Bool {
     return a.start < b.start || (a.start == b.start && a.duration < b.duration)
+  }
+}
+
+/// Month and weekday names and day periods for a few languages (CLDR's
+/// format names); English otherwise.
+internal struct _CalendarSymbols {
+  let months: [String], shortMonths: [String], weekdays: [String], shortWeekdays: [String], am: String, pm: String
+  static let english = _CalendarSymbols(
+    months: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
+             "December"],
+    shortMonths: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+    weekdays: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+    shortWeekdays: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], am: "AM", pm: "PM")
+  static func `for`(_ locale: Locale) -> _CalendarSymbols {
+    switch locale.languageCode ?? "en" {
+    case "de":
+      return _CalendarSymbols(
+        months: ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November",
+                 "Dezember"],
+        shortMonths: ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."],
+        weekdays: ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"],
+        shortWeekdays: ["So.", "Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa."], am: "AM", pm: "PM")
+    case "fr":
+      return _CalendarSymbols(
+        months: ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
+                 "novembre", "décembre"],
+        shortMonths: ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."],
+        weekdays: ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"],
+        shortWeekdays: ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."], am: "AM", pm: "PM")
+    case "es":
+      return _CalendarSymbols(
+        months: ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+                 "noviembre", "diciembre"],
+        shortMonths: ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"],
+        weekdays: ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"],
+        shortWeekdays: ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"], am: "a.\u{00A0}m.", pm: "p.\u{00A0}m.")
+    case "it":
+      return _CalendarSymbols(
+        months: ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre",
+                 "novembre", "dicembre"],
+        shortMonths: ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"],
+        weekdays: ["domenica", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato"],
+        shortWeekdays: ["dom", "lun", "mar", "mer", "gio", "ven", "sab"], am: "AM", pm: "PM")
+    case "pt":
+      return _CalendarSymbols(
+        months: ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
+                 "novembro", "dezembro"],
+        shortMonths: ["jan.", "fev.", "mar.", "abr.", "mai.", "jun.", "jul.", "ago.", "set.", "out.", "nov.", "dez."],
+        weekdays: ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"],
+        shortWeekdays: ["dom.", "seg.", "ter.", "qua.", "qui.", "sex.", "sáb."], am: "AM", pm: "PM")
+    case "ja":
+      return _CalendarSymbols(
+        months: (1...12).map { "\($0)月" }, shortMonths: (1...12).map { "\($0)月" },
+        weekdays: ["日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"],
+        shortWeekdays: ["日", "月", "火", "水", "木", "金", "土"], am: "午前", pm: "午後")
+    case "zh":
+      return _CalendarSymbols(
+        months: ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"],
+        shortMonths: (1...12).map { "\($0)月" },
+        weekdays: ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"],
+        shortWeekdays: ["周日", "周一", "周二", "周三", "周四", "周五", "周六"], am: "上午", pm: "下午")
+    case "ar":
+      let months = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
+      return _CalendarSymbols(
+        months: months, shortMonths: months,
+        weekdays: ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"],
+        shortWeekdays: ["أحد", "إثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت"], am: "ص", pm: "م")
+    case "en":
+      // British, Australian and similar English write the day periods in lower case.
+      if let r = locale.regionCode, ["GB", "AU", "NZ", "IE", "IN", "ZA"].contains(r) {
+        return _CalendarSymbols(months: english.months, shortMonths: english.shortMonths, weekdays: english.weekdays,
+                                shortWeekdays: english.shortWeekdays, am: "am", pm: "pm")
+      }
+      return english
+    default:
+      return english
+    }
   }
 }

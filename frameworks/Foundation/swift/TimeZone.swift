@@ -162,6 +162,19 @@ public struct TimeZone: Hashable, Sendable, CustomStringConvertible, CustomDebug
   }
   public static var autoupdatingCurrent: TimeZone { return current }
   public static var gmt: TimeZone { return TimeZone(identifier: "GMT")! }
+  /// The named zones the system's time zone data describes (zone.tab), and GMT.
+  public static var knownTimeZoneIdentifiers: [String] {
+    var ids: Set<String> = ["GMT"]
+    for table in ["/usr/share/zoneinfo/zone.tab", "/usr/share/zoneinfo/zone1970.tab"] {
+      guard let text = try? String(contentsOfFile: table, encoding: .utf8) else { continue }
+      for line in text.split(separator: "\n") where !line.hasPrefix("#") {
+        let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+        if fields.count >= 3 { ids.insert(String(fields[2])) }
+      }
+      if ids.count > 1 { break }
+    }
+    return ids.sorted()
+  }
 
   public var identifier: String { return _box.identifier }
   public func secondsFromGMT(for date: Date = Date()) -> Int { return _box.type(at: date.timeIntervalSince1970).offset }
@@ -190,10 +203,18 @@ public struct TimeZone: Hashable, Sendable, CustomStringConvertible, CustomDebug
   public func abbreviation(for date: Date = Date()) -> String? { return _box.type(at: date.timeIntervalSince1970).abbreviation }
   public func isDaylightSavingTime(for date: Date = Date()) -> Bool { return _box.type(at: date.timeIntervalSince1970).dst }
   public func daylightSavingTimeOffset(for date: Date = Date()) -> TimeInterval {
-    let t = _box.type(at: date.timeIntervalSince1970)
+    let now = date.timeIntervalSince1970
+    let t = _box.type(at: now)
     guard t.dst else { return 0 }
-    let std = _box.types.first(where: { !$0.dst })?.offset ?? t.offset
-    return TimeInterval(t.offset - std)
+    // Standard time near the date: the zone file's first standard type is
+    // usually local mean time, centuries old.
+    for days in stride(from: 30.0, through: 400.0, by: 30.0) {
+      for sign in [-1.0, 1.0] {
+        let other = _box.type(at: now + sign * days * 86_400)
+        if !other.dst { return TimeInterval(t.offset - other.offset) }
+      }
+    }
+    return 3600
   }
 
   public var description: String { return identifier }
