@@ -146,6 +146,11 @@ int main(void) {
                                         clickCount:2 pressure:1];
         [pv mouseDown:dbl];
         CHECK(pv.selectedRange.location == 0 && pv.selectedRange.length == 5);
+        NSEvent *triple = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:[pv convertPoint:NSMakePoint(5, 2) toView:nil]
+                                        modifierFlags:0 timestamp:0 windowNumber:tw.windowNumber context:nil eventNumber:0
+                                           clickCount:3 pressure:1];
+        [pv mouseDown:triple]; /* the whole first paragraph, with its line ending */
+        CHECK(pv.selectedRange.location == 0 && pv.selectedRange.length == 12);
         // Words and extending the selection from the keyboard: option-arrows
         // move by word, option-delete deletes one, shift extends from a
         // fixed anchor (and back over it).
