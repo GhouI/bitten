@@ -6515,3 +6515,20 @@ A SwiftUI render context now cancels its Observation registrations when it goes.
 While hunting a small growth across Settings open/close cycles (`BITTEN_ALLOC_STATS` with `BITTEN_ALLOC_TOP`, then `BITTEN_FIND_REFS`), the contexts themselves turned out to be freed. What remains, about 50 small objects per visit, are the app's own `withObservationTracking` registrations on long-lived models, whose `onChange` keeps the window's models. Apple's Observation keeps those until a change too.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## SwiftUI TextField edits like a text field
+
+bitten's SwiftUI TextField kept its focus in a weak reference to its node. The rebuild that each keystroke causes made a new node, so typing stopped after one character unless the field used `@FocusState`. The field also only appended or deleted at the end.
+
+Now:
+- Each field's editing state (focus, insertion point, selection anchor, horizontal scroll) lives in the render context under the field's path and survives rebuilds.
+- Arrows move the insertion point: with Option by word, with Command to the ends, with Shift selecting.
+- Delete and forward delete remove the selection, a character or (with Option) a word.
+- A click places the insertion point.
+- Cmd-A, Cmd-C, Cmd-X and Cmd-V work, as do the Edit menu's `copy:`, `cut:`, `paste:` and `selectAll:` sent to the hosting view. A paste's line breaks become spaces.
+- Long text scrolls to keep the insertion point visible, and the selection is drawn.
+- Key events carry their modifiers to the tree (`_KeyboardFocus.modifiers`).
+
+`UnicodeScalar`, the stdlib typealias, was missing and is added. tests/swiftlib/swiftui `textfield` checks the editing, including through a rebuild mid-edit. The target app's own fields are AppKit text views, so the app is unchanged.
+
+Target app (total `^MISSING`): 0 -> 0.

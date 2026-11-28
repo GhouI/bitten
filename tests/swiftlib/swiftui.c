@@ -36,6 +36,7 @@ long swl_swiftui_unavailable(void);
 long swl_swiftui_shortcuts(void);
 long swl_swiftui_toggleclick(void);
 long swl_swiftui_rebuildwrites(void);
+long swl_swiftui_textfield(void);
 
 static int check(const char *what, long bad) {
     if (bad) printf("%s: failed checks %#lx\n", what, bad);
@@ -78,6 +79,7 @@ int main(void) {
     ok &= check("shortcuts", swl_swiftui_shortcuts());
     ok &= check("toggleclick", swl_swiftui_toggleclick());
     ok &= check("rebuildwrites", swl_swiftui_rebuildwrites());
+    ok &= check("textfield", swl_swiftui_textfield());
     CHECK(ok);
     puts("swift swiftui ok");
     return 0;

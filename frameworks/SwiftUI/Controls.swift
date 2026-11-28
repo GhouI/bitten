@@ -1445,8 +1445,9 @@ public struct TextField<Label: View>: View {
   nonisolated public static func _makeView(view: _GraphValue<TextField>, inputs: _ViewInputs) -> _ViewOutputs {
     let v = view.value
     let focus = inputs.environment._focus
+    let state = inputs.base.context.store(inputs.base.path + "#field") { _TextFieldState() }
     let node = _TextFieldNode(text: v.text, prompt: v.prompt, font: inputs.environment.font ?? .body,
-                              focus: focus, environment: inputs.environment)
+                              focus: focus, state: state, environment: inputs.environment)
     node.onSubmit = inputs.environment._onSubmit
     return _ViewOutputs(node)
   }
@@ -1481,55 +1482,223 @@ extension TextField where Label == Text {
 }
 
 /// Typing goes to the text field that has keyboard focus.
+/// A text field's editing state, kept by the render context under the
+/// field's path, so the insertion point and selection outlive the rebuild
+/// each keystroke causes. Offsets count characters.
+final class _TextFieldState {
+  var caret = 0
+  /// The other end of the selection, when there is one.
+  var anchor: Int?
+  /// How far the text is scrolled left to keep the insertion point shown.
+  var scroll: CGFloat = 0
+}
+
 internal final class _TextFieldNode: _ControlNode {
   let text: Binding<String>
   let prompt: String
   let font: Font
   let focus: _FocusTarget?
+  let state: _TextFieldState
   var onSubmit: (() -> Void)?
-  init(text: Binding<String>, prompt: String, font: Font, focus: _FocusTarget?, environment: EnvironmentValues) {
+  init(text: Binding<String>, prompt: String, font: Font, focus: _FocusTarget?, state: _TextFieldState,
+       environment: EnvironmentValues) {
     self.text = text
     self.prompt = prompt
     self.font = font
     self.focus = focus
+    self.state = state
     super.init(environment: environment)
-    onTap = { [unowned self] _ in _KeyboardFocus.current = self; self.focus?.set(true) }
+    onTap = { [unowned self] p in
+      let wasFocused = self.isFocused
+      _KeyboardFocus.current = self
+      _KeyboardFocus.field = self.state
+      self.focus?.set(true)
+      // A click puts the insertion point there (the end when focusing).
+      let i = wasFocused ? self.index(atX: p.x) : self.characters.count
+      self.state.caret = i
+      self.state.anchor = nil
+    }
   }
-  var isFocused: Bool { return _KeyboardFocus.current === self || focus?.isFocused == true }
+  var isFocused: Bool {
+    return _KeyboardFocus.field === state || _KeyboardFocus.current === self || focus?.isFocused == true
+  }
+  var characters: [Character] { return Array(text.wrappedValue) }
+  /// The selection as a range of character offsets (empty: the insertion point).
+  var selection: Range<Int> {
+    let n = characters.count
+    let c = min(state.caret, n)
+    guard let a = state.anchor.map({ min($0, n) }), a != c else { return c..<c }
+    return min(a, c)..<max(a, c)
+  }
+  func width(of chars: ArraySlice<Character>) -> CGFloat { return _TextRenderer.width(String(chars), font: font) }
+  /// The character offset nearest to `x` (in the node's coordinates).
+  func index(atX x: CGFloat) -> Int {
+    let chars = characters
+    let local = x - (frame._minX + 6) + state.scroll
+    var best = 0, bestD = CGFloat.infinity
+    for i in 0...chars.count {
+      let d = abs(width(of: chars[0..<i]) - local)
+      if d < bestD { bestD = d; best = i }
+    }
+    return best
+  }
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
     return CGSize(width: proposal.width ?? 160, height: _TextRenderer.metrics(font).lineHeight + 8)
   }
   override func draw(_ context: CGContext) {
     let box = CGPathCreateWithRoundedRect(frame, 4, 4, nil)
     _Paint(r: 1, g: 1, b: 1, a: 1).fill(box, in: context)
-    (isFocused ? Color.accentColor.resolve(in: environment).paint : _Paint(r: 0, g: 0, b: 0, a: 0.2))
+    let focused = isFocused
+    (focused ? Color.accentColor.resolve(in: environment).paint : _Paint(r: 0, g: 0, b: 0, a: 0.2))
       .stroke(box, in: context, width: 1)
-    let s = text.wrappedValue
+    let chars = characters
+    let s = String(chars)
+    let inner = frame._width - 12
+    let lineHeight = _TextRenderer.metrics(font).lineHeight
+    // Scrolled so the insertion point stays inside the field.
+    if focused {
+      let caretX = width(of: chars[0..<min(state.caret, chars.count)])
+      if caretX - state.scroll > inner { state.scroll = caretX - inner }
+      if caretX < state.scroll { state.scroll = caretX }
+    } else {
+      state.scroll = 0
+    }
+    let x0 = frame._minX + 6 - state.scroll
+    CGContextSaveGState(context)
+    CGContextClipToRect(context, CGRect(_x: frame._minX + 2, y: frame._minY, width: frame._width - 4, height: frame._height))
+    let sel = selection
+    if focused && !sel.isEmpty {
+      let lo = width(of: chars[0..<sel.lowerBound]), hi = width(of: chars[0..<sel.upperBound])
+      Color.accentColor.resolve(in: environment).paint.with(opacity: 0.3)
+        .fill(CGPathCreateWithRect(CGRect(_x: x0 + lo, y: frame._minY + 4, width: hi - lo, height: frame._height - 8), nil),
+              in: context)
+    }
     let paint = s.isEmpty ? _Paint(r: 0, g: 0, b: 0, a: 0.35) : ForegroundStyle()._paint(in: environment)
-    _TextRenderer.draw(s.isEmpty ? prompt : s, font: font, paint: paint, at: CGPoint(x: frame._minX + 6, y: frame._minY + 4),
-                       lineHeight: _TextRenderer.metrics(font).lineHeight, in: context)
-    if isFocused {
-      let x = frame._minX + 6 + _TextRenderer.width(s, font: font)
+    _TextRenderer.draw(s.isEmpty ? prompt : s, font: font, paint: paint,
+                       at: CGPoint(x: s.isEmpty ? frame._minX + 6 : x0, y: frame._minY + 4), lineHeight: lineHeight, in: context)
+    if focused && sel.isEmpty {
+      let x = x0 + width(of: chars[0..<min(state.caret, chars.count)])
       _Paint(r: 0, g: 0, b: 0, a: 0.8).fill(CGPathCreateWithRect(CGRect(_x: x, y: frame._minY + 4, width: 1,
                                                                            height: frame._height - 8), nil), in: context)
     }
+    CGContextRestoreGState(context)
+  }
+
+  // -- editing --
+
+  /// Replaces the selection with `s`, leaving the insertion point after it.
+  func replaceSelection(with s: String) {
+    var chars = characters
+    let sel = selection
+    let new = Array(s)
+    chars.replaceSubrange(sel, with: new)
+    text.wrappedValue = String(chars)
+    state.caret = sel.lowerBound + new.count
+    state.anchor = nil
+  }
+  func selectedText() -> String { return String(characters[selection]) }
+  func selectAll() {
+    state.anchor = 0
+    state.caret = characters.count
+  }
+  /// Words: runs of letters and digits.
+  func wordLeft(from i: Int) -> Int {
+    let c = characters
+    var i = i
+    while i > 0 && !(c[i - 1].isLetter || c[i - 1].isNumber) { i -= 1 }
+    while i > 0 && (c[i - 1].isLetter || c[i - 1].isNumber) { i -= 1 }
+    return i
+  }
+  func wordRight(from i: Int) -> Int {
+    let c = characters
+    var i = i
+    while i < c.count && !(c[i].isLetter || c[i].isNumber) { i += 1 }
+    while i < c.count && (c[i].isLetter || c[i].isNumber) { i += 1 }
+    return i
+  }
+  /// Moves the insertion point to `to`; with shift the selection grows from its anchor.
+  func move(to target: Int, extending: Bool) {
+    let n = characters.count
+    let t = max(0, min(target, n))
+    if extending {
+      if state.anchor == nil { state.anchor = min(state.caret, n) }
+    } else {
+      state.anchor = nil
+    }
+    state.caret = t
   }
   override func key(_ characters: String, keyCode: UInt16) -> Bool {
     guard isFocused else { return false }
+    let mods = _KeyboardFocus.modifiers
+    let shift = mods.contains(.shift), cmd = mods.contains(.command), opt = mods.contains(.option)
+    let n = self.characters.count
+    state.caret = min(state.caret, n)
+    let sel = selection
     switch keyCode {
-    case 51: if !text.wrappedValue.isEmpty { text.wrappedValue.removeLast() }
+    case 51: // delete
+      if !sel.isEmpty { replaceSelection(with: "") } else if state.caret > 0 {
+        let from = cmd ? 0 : opt ? wordLeft(from: state.caret) : state.caret - 1
+        state.anchor = from
+        replaceSelection(with: "")
+      }
+    case 117: // forward delete
+      if !sel.isEmpty { replaceSelection(with: "") } else if state.caret < n {
+        state.anchor = opt ? wordRight(from: state.caret) : state.caret + 1
+        replaceSelection(with: "")
+      }
+    case 123: // left
+      if !sel.isEmpty && !shift { move(to: sel.lowerBound, extending: false) } else {
+        move(to: cmd ? 0 : opt ? wordLeft(from: state.caret) : state.caret - 1, extending: shift)
+      }
+    case 124: // right
+      if !sel.isEmpty && !shift { move(to: sel.upperBound, extending: false) } else {
+        move(to: cmd ? n : opt ? wordRight(from: state.caret) : state.caret + 1, extending: shift)
+      }
+    case 126, 115: move(to: 0, extending: shift)   // up, home
+    case 125, 119: move(to: n, extending: shift)   // down, end
     case 36, 76: onSubmit?()
-    case 53: _KeyboardFocus.current = nil
+    case 53:
+      _KeyboardFocus.current = nil
+      _KeyboardFocus.field = nil
+    case 48: return false // tab: not the field's
     default:
+      if cmd {
+        switch characters.lowercased() {
+        case "a": selectAll()
+        case "c": _TextFieldNode.copyToPasteboard(selectedText())
+        case "x":
+          _TextFieldNode.copyToPasteboard(selectedText())
+          replaceSelection(with: "")
+        case "v": if let s = _TextFieldNode.pasteboardString() { replaceSelection(with: s) }
+        default: return false
+        }
+        return true
+      }
       let printable = characters.unicodeScalars.filter { $0.value >= 32 && $0.value != 127 && ($0.value < 0xF700 || $0.value > 0xF8FF) }
-      text.wrappedValue += String(String.UnicodeScalarView(printable))
+      if printable.isEmpty { return true }
+      replaceSelection(with: String(String.UnicodeScalarView(printable)))
     }
     return true
+  }
+  static func copyToPasteboard(_ s: String) {
+    guard !s.isEmpty else { return }
+    let pb = NSPasteboard.general
+    pb.clearContents()
+    pb.setString(s, forType: .string)
+  }
+  static func pasteboardString() -> String? {
+    // a single line: line breaks become spaces, as in a text field
+    return NSPasteboard.general.string(forType: .string)?
+      .replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ")
   }
 }
 
 enum _KeyboardFocus {
   nonisolated(unsafe) static weak var current: _ViewNode?
+  /// The focused text field's state (it survives the field's rebuilds).
+  nonisolated(unsafe) static weak var field: _TextFieldState?
+  /// The modifier keys of the key event being handled.
+  nonisolated(unsafe) static var modifiers: NSEvent.ModifierFlags = []
 }
 
 public struct RoundedBorderTextFieldStyle: TextFieldStyle { public init() {} }
