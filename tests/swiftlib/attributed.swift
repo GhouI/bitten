@@ -50,8 +50,8 @@ enum Tag: AttributedStringKey {
   rich += AttributedString("world")
   let ns = NSAttributedString(rich)
   if ns.string != "héllo world" || ns.length != 11 { bad |= 0x4000 }
-  if (ns.attribute("NSLanguage", at: 0, effectiveRange: nil) as? String) != "fr" { bad |= 0x8000 }
-  if ns.attribute("NSLanguage", at: 7, effectiveRange: nil) != nil { bad |= 0x10000 }
+  if (ns.attribute(NSAttributedString.Key("NSLanguage"), at: 0, effectiveRange: nil) as? String) != "fr" { bad |= 0x8000 }
+  if ns.attribute(NSAttributedString.Key("NSLanguage"), at: 7, effectiveRange: nil) != nil { bad |= 0x10000 }
   let back = AttributedString(ns)
   if back != rich || back._bnRuns.count != 2 { bad |= 0x20000 }
   let loc = AttributedString(localized: "Plain")

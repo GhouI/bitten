@@ -5,3 +5,4 @@ NSAttributedStringKey const NSPresentationIntentAttributeName = @"NSPresentation
 NSAttributedStringKey const NSInlinePresentationIntentAttributeName = @"NSInlinePresentationIntent";
 NSAttributedStringKey const NSAlternateDescriptionAttributeName = @"NSAlternateDescription";
 NSAttributedStringKey const NSLanguageIdentifierAttributeName = @"NSLanguage";
+NSAttributedStringKey const NSLinkAttributeName = @"NSLink";

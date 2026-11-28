@@ -58,6 +58,20 @@ extension AttributeScopes {
   public var foundation: FoundationAttributes.Type { return FoundationAttributes.self }
 }
 
+/// The root of attribute key paths: `s.link` is `\AttributeDynamicLookup.link`.
+/// Each scope adds a dynamic member subscript (Foundation's here, SwiftUI's
+/// in SwiftUI); only the key type a path ends at is used, so the subscripts
+/// are never called.
+@dynamicMemberLookup @frozen
+public enum AttributeDynamicLookup {
+  public subscript<T: AttributedStringKey>(_: T.Type) -> T {
+    get { fatalError("AttributeDynamicLookup is only used in key paths") }
+  }
+  public subscript<T: AttributedStringKey>(dynamicMember keyPath: KeyPath<AttributeScopes.FoundationAttributes, T>) -> T {
+    return self[T.self]
+  }
+}
+
 // ---- containers --------------------------------------------------------------
 
 /// Attributes by key name.
@@ -73,7 +87,7 @@ public struct AttributeContainer: Equatable, Hashable, CustomStringConvertible {
     get { return _storage[K.name]?.base as? K.Value }
     set { _storage[K.name] = newValue.map { AnyHashable($0) } }
   }
-  public subscript<K: AttributedStringKey>(dynamicMember keyPath: KeyPath<AttributeScopes.FoundationAttributes, K>) -> K.Value? {
+  public subscript<K: AttributedStringKey>(dynamicMember keyPath: KeyPath<AttributeDynamicLookup, K>) -> K.Value? {
     get { return self[K.self] }
     set { self[K.self] = newValue }
   }
@@ -82,16 +96,30 @@ public struct AttributeContainer: Equatable, Hashable, CustomStringConvertible {
     set { _storage = newValue._storage }
   }
 
-  public mutating func merge(_ other: AttributeContainer) {
-    for (k, v) in other._storage { _storage[k] = v }
+  /// `AttributeContainer().link(url).note("x")`: a container with one
+  /// more attribute.
+  public subscript<K: AttributedStringKey>(dynamicMember keyPath: KeyPath<AttributeDynamicLookup, K>) -> Builder<K> {
+    return Builder(container: self)
   }
-  public func merging(_ other: AttributeContainer) -> AttributeContainer {
+  public struct Builder<T: AttributedStringKey> {
+    internal var container: AttributeContainer
+    public func callAsFunction(_ value: T.Value) -> AttributeContainer {
+      var c = container
+      c[T.self] = value
+      return c
+    }
+  }
+
+  public mutating func merge(_ other: AttributeContainer, mergePolicy: AttributedString.AttributeMergePolicy = .keepNew) {
+    for (k, v) in other._storage where mergePolicy == .keepNew || _storage[k] == nil { _storage[k] = v }
+  }
+  public func merging(_ other: AttributeContainer, mergePolicy: AttributedString.AttributeMergePolicy = .keepNew) -> AttributeContainer {
     var c = self
-    c.merge(other)
+    c.merge(other, mergePolicy: mergePolicy)
     return c
   }
 
-  public var description: String { return _describe(_storage) }
+  public var description: String { return _describeContainer(_storage) }
 }
 
 /// The attributes of one scope, by member: `container.swiftUI.font`.
@@ -107,7 +135,11 @@ public struct ScopedAttributeContainer<S: AttributeScope> {
 }
 
 internal func _describe(_ a: _Attributes) -> String {
-  return a.keys.sorted().map { "\t\($0) = \(a[$0]!)" }.joined(separator: "\n")
+  return a.keys.sorted().map { "\t\($0) = \(a[$0]!.base)\n" }.joined()
+}
+/// "{\n\tkey = value\n}", as Apple prints containers and runs.
+internal func _describeContainer(_ a: _Attributes) -> String {
+  return "{\n" + _describe(a) + "}"
 }
 
 // ---- the string --------------------------------------------------------------
@@ -167,7 +199,12 @@ public struct AttributedString: AttributedStringProtocol, Equatable, Hashable, E
   public var endIndex: Index { return Index(_string.endIndex) }
   public var _bnBase: String { return _string }
 
-  public var characters: CharacterView { return CharacterView(_string, _string.startIndex, _string.endIndex) }
+  /// The characters; setting them keeps the attributes of the characters
+  /// that stay, and new characters take those of the one before them.
+  public var characters: CharacterView {
+    get { return CharacterView(_string, _string.startIndex, _string.endIndex) }
+    set { _replaceCharacters(with: String(newValue._s[newValue._lo..<newValue._hi])) }
+  }
 
   // -- whole-string attributes --
 
@@ -175,7 +212,7 @@ public struct AttributedString: AttributedStringProtocol, Equatable, Hashable, E
     get { return _uniform(K.name, 0, _string.count) }
     set { _set(K.name, newValue.map { AnyHashable($0) }, 0, _string.count) }
   }
-  public subscript<K: AttributedStringKey>(dynamicMember keyPath: KeyPath<AttributeScopes.FoundationAttributes, K>) -> K.Value? {
+  public subscript<K: AttributedStringKey>(dynamicMember keyPath: KeyPath<AttributeDynamicLookup, K>) -> K.Value? {
     get { return self[K.self] }
     set { self[K.self] = newValue }
   }
@@ -188,8 +225,25 @@ public struct AttributedString: AttributedStringProtocol, Equatable, Hashable, E
     let n = _string.count
     _runs = n > 0 ? [_Run(count: n, attributes: attributes._storage)] : []
   }
-  public mutating func mergeAttributes(_ attributes: AttributeContainer) {
-    for (k, v) in attributes._storage { _set(k, v, 0, _string.count) }
+  public mutating func mergeAttributes(_ attributes: AttributeContainer, mergePolicy: AttributeMergePolicy = .keepNew) {
+    _mergeAttributes(attributes._storage, mergePolicy, 0, _string.count)
+  }
+  public func mergingAttributes(_ attributes: AttributeContainer, mergePolicy: AttributeMergePolicy = .keepNew) -> AttributedString {
+    var c = self
+    c.mergeAttributes(attributes, mergePolicy: mergePolicy)
+    return c
+  }
+  public func settingAttributes(_ attributes: AttributeContainer) -> AttributedString {
+    var c = self
+    c.setAttributes(attributes)
+    return c
+  }
+  internal mutating func _mergeAttributes(_ attrs: _Attributes, _ policy: AttributeMergePolicy, _ lo: Int, _ hi: Int) {
+    guard lo < hi else { return }
+    for k in _splitRuns(lo, hi) {
+      for (key, v) in attrs where policy == .keepNew || _runs[k].attributes[key] == nil { _runs[k].attributes[key] = v }
+    }
+    _coalesce()
   }
 
   // -- ranges --
@@ -236,11 +290,6 @@ public struct AttributedString: AttributedStringProtocol, Equatable, Hashable, E
   }
   public static func += (a: inout AttributedString, b: AttributedString) { a._append(b) }
 
-  /// The range of the first occurrence of a string.
-  public func range<T: StringProtocol>(of s: T) -> Range<Index>? {
-    guard let r = _string.range(of: String(s)) else { return nil }
-    return Index(r.lowerBound)..<Index(r.upperBound)
-  }
 
   public var description: String { return _describeRuns(_string, _runs) }
 
@@ -364,14 +413,14 @@ public struct AttributedString: AttributedStringProtocol, Equatable, Hashable, E
 }
 
 internal func _describeRuns(_ s: String, _ runs: [AttributedString._Run]) -> String {
-  var out = ""
+  var parts: [String] = []
   var i = s.startIndex
   for run in runs {
     let j = s.index(i, offsetBy: run.count)
-    out += "\(s[i..<j]) {\n\(_describe(run.attributes))\n}\n"
+    parts.append("\(s[i..<j]) " + _describeContainer(run.attributes))
     i = j
   }
-  return out
+  return parts.joined(separator: "\n")
 }
 
 // ---- characters ----------------------------------------------------------------
@@ -459,7 +508,7 @@ public struct AttributedSubstring: AttributedStringProtocol, Hashable, @unchecke
     get { return _base._uniform(K.name, _lo, _hi) }
     set { _base._set(K.name, newValue.map { AnyHashable($0) }, _lo, _hi) }
   }
-  public subscript<K: AttributedStringKey>(dynamicMember keyPath: KeyPath<AttributeScopes.FoundationAttributes, K>) -> K.Value? {
+  public subscript<K: AttributedStringKey>(dynamicMember keyPath: KeyPath<AttributeDynamicLookup, K>) -> K.Value? {
     get { return self[K.self] }
     set { self[K.self] = newValue }
   }
@@ -518,8 +567,8 @@ extension NSAttributedString {
       let j = attrStr._string.index(i, offsetBy: run.count)
       let length = attrStr._string[i..<j].utf16.count
       if !run.attributes.isEmpty {
-        var attrs: [String: Any] = [:]
-        for (k, v) in run.attributes { attrs[k] = v.base }
+        var attrs: [NSAttributedString.Key: Any] = [:]
+        for (k, v) in run.attributes { attrs[NSAttributedString.Key(rawValue: k)] = v.base }
         m.setAttributes(attrs, range: NSRange(location: location, length: length))
       }
       location += length
@@ -546,7 +595,7 @@ extension AttributedString {
       let text = s.substring(with: NSRange(location: location, length: end - location))
       var dict: _Attributes = [:]
       for (k, v) in attrs {
-        if let h = v as? AnyHashable { dict[k] = h } else { dict[k] = AnyHashable(ObjectIdentifier(v as AnyObject)) }
+        if let h = v as? AnyHashable { dict[k.rawValue] = h } else { dict[k.rawValue] = AnyHashable(ObjectIdentifier(v as AnyObject)) }
       }
       runs.append(_Run(count: text.count, attributes: dict))
       offset += text.count
