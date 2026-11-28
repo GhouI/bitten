@@ -6239,3 +6239,18 @@ Debugging aids:
 - Tests: foundation archive (binary keyed archive, binary plist round
   trip), swiftlib foundation (bridging, NSNull).
 - Target app (total `^MISSING`): 0 -> 0.
+
+## Files and processes checked against Swift's own; FileManager's Swift API
+
+- New test swiftlib `filebehaviour`: 28 results of FileManager
+  (directories with and without intermediates, attributes, copy, move,
+  remove, enumeration, subpaths, symbolic links, permissions), URL
+  resource values, reading and writing strings and data, FileHandle and
+  Process, in /tmp/bitten-fm-diff, against the Linux toolchain's
+  Foundation; all match once FileManager's Swift API is Apple's:
+  `contentsOfDirectory(atPath:)`, `subpathsOfDirectory(atPath:)`,
+  `destinationOfSymbolicLink(atPath:)` and `attributesOfItem(atPath:)`
+  throw (their returns are nullable, as in Apple's headers), and the
+  attribute keys and file types are the typed `FileAttributeKey` and
+  `FileAttributeType`.
+- Target app (total `^MISSING`): 0 -> 0.
