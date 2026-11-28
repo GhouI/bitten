@@ -250,3 +250,44 @@ public func abs<T: Comparable & SignedNumeric>(_ x: T) -> T {
   if T.self == T.Magnitude.self { return unsafeBitCast(x.magnitude, to: T.self) }
   return x < (0 as T) ? -x : x
 }
+
+extension FixedWidthInteger {
+  /// The quotient and remainder of a double-width dividend (high, low) by
+  /// self, by shift-and-subtract long division on the magnitudes (no wider
+  /// integer type needed).
+  @inlinable
+  public func dividingFullWidth(_ dividend: (high: Self, low: Magnitude)) -> (quotient: Self, remainder: Self) {
+    _precondition(self != 0, "Division by zero")
+    let negN = Self.isSigned && dividend.high < 0
+    let negD = Self.isSigned && self < 0
+    var hi = Magnitude(truncatingIfNeeded: dividend.high)
+    var lo = dividend.low
+    if negN {
+      lo = ~lo &+ 1
+      hi = ~hi &+ (lo == 0 ? 1 : 0)
+    }
+    let d = self.magnitude
+    _precondition(hi < d, "Quotient is not representable")
+    let width = Magnitude.bitWidth
+    var q: Magnitude = 0
+    var r = hi
+    var i = width - 1
+    while i >= 0 {
+      let carry = r >> (width - 1)
+      r = (r << 1) | ((lo >> i) & 1)
+      q = q << 1
+      if carry != 0 || r >= d {
+        r = r &- d
+        q = q | 1
+      }
+      i -= 1
+    }
+    if Self.isSigned {
+      let limit = Magnitude(truncatingIfNeeded: Self.max) &+ (negN != negD ? 1 : 0)
+      _precondition(q <= limit, "Quotient is not representable")
+    }
+    let quotient = negN != negD ? Self(truncatingIfNeeded: 0 &- q) : Self(truncatingIfNeeded: q)
+    let remainder = negN ? Self(truncatingIfNeeded: 0 &- r) : Self(truncatingIfNeeded: r)
+    return (quotient, remainder)
+  }
+}

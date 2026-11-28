@@ -6273,3 +6273,19 @@ Target app (total `^MISSING`): 0 -> 0.
 - Error coding paths: a non-conforming Double names its key; the ISO 8601 date error reports the enclosing path, as Apple's coder does.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Numeric differential test
+
+`tests/swiftlib/numbehaviour` (69 cases: parsing and printing, integer and floating-point arithmetic, rounding, strides, ranges, SIMD) found and fixed:
+- `dividingFullWidth` was missing. It is now generic long division on magnitudes, so no 128-bit division helpers are needed.
+- `ClosedRange.clamped(to:)`, `ClosedRange.overlaps` (with closed and half-open ranges) and `Range.overlaps(ClosedRange)`.
+- `PartialRangeFrom` is a Sequence (`(1...).prefix(3)`, `zip(1..., xs)`).
+- New stdlib/SIMDExtras.swift:
+  - vector-scalar integer operators, comparisons with a scalar, and mask logic (`.&`, `.|`, `.^`, `.!`);
+  - `replacing(with:where:)`, `pointwiseMin`/`pointwiseMax`, `clamped`, `addingProduct`, and per-lane bit counts;
+  - SIMD4 low/high halves and even/odd halves.
+- `Double.random(in: a..<b)` could return b when rounding the product landed on it. It now draws again, as Apple's does.
+
+Float16 is left out because it is unavailable on Intel Macs.
+
+Target app (total `^MISSING`): 0 -> 0.

@@ -74,8 +74,14 @@ extension FixedWidthInteger {
 extension Double {
   public static func random<T: RandomNumberGenerator>(in range: Range<Double>, using generator: inout T) -> Double {
     _precondition(!range.isEmpty, "Can't get random value with an empty range")
-    let unit = Double(generator.next() >> 11) * (1.0 / 9007199254740992.0) // 53 random bits in [0, 1)
-    return range.lowerBound + unit * (range.upperBound - range.lowerBound)
+    _precondition((range.upperBound - range.lowerBound).isFinite, "There is no uniform distribution on an infinite range")
+    // 53 random bits in [0, 1); rounding the product can still land on the
+    // excluded upper bound, so draw again then (as Apple's does).
+    while true {
+      let unit = Double(generator.next() >> 11) * (1.0 / 9007199254740992.0)
+      let r = range.lowerBound + unit * (range.upperBound - range.lowerBound)
+      if r < range.upperBound { return r }
+    }
   }
   public static func random(in range: Range<Double>) -> Double {
     var g = SystemRandomNumberGenerator()
@@ -93,7 +99,10 @@ extension Double {
 
 extension Float {
   public static func random(in range: Range<Float>) -> Float {
-    return Float(Double.random(in: Double(range.lowerBound)..<Double(range.upperBound)))
+    while true {
+      let r = Float(Double.random(in: Double(range.lowerBound)..<Double(range.upperBound)))
+      if r < range.upperBound { return r }
+    }
   }
   public static func random(in range: ClosedRange<Float>) -> Float {
     return Float(Double.random(in: Double(range.lowerBound)...Double(range.upperBound)))
