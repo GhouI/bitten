@@ -6320,3 +6320,21 @@ Target app (total `^MISSING`): 0 -> 0.
   - `commonPrefix(with:options:)`.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Language-features differential test
+
+`tests/swiftlib/langbehaviour` adds 31 cases, checked against Swift 6.3 on Linux. They cover:
+- protocols with associated types, opaque and existential types
+- property wrappers and result builders
+- enums: raw values, CaseIterable, indirect
+- typed throws, Result and LocalizedError
+- parameter packs, in functions and in generic types
+- dynamic member lookup and dynamic calls
+- noncopyable types
+- class hierarchies with class methods
+- optionals and pattern matching
+- literals
+
+All matched on the first run, so the test guards the runtime's metadata, witness tables and pack handling. It builds for macOS 15.
+
+Target app (total `^MISSING`): 0 -> 0.

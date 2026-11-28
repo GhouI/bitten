@@ -32,7 +32,8 @@ static int destroyed;
 static volatile int got_signal;
 __thread int per_thread = 5;
 
-static void dtor(void *p) { destroyed += (int)(long)p; }
+/* destructors run on each exiting thread at once: add atomically */
+static void dtor(void *p) { __atomic_fetch_add(&destroyed, (int)(long)p, __ATOMIC_SEQ_CST); }
 
 static void *worker(void *arg) {
     long id = (long)arg;
