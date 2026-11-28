@@ -334,8 +334,12 @@ static NSTimeZone *default_zone;
 }
 @end
 
-@implementation NSListFormatter
+@implementation NSListFormatter {
+    NSLocale *_locale;
+}
 @synthesize itemFormatter = _itemFormatter;
+- (NSLocale *)locale { return _locale ?: [NSLocale currentLocale]; }
+- (void)setLocale:(NSLocale *)locale { _locale = [locale copy]; }
 + (NSString *)localizedStringByJoiningStrings:(NSArray<NSString *> *)strings {
     return [[self new] stringFromItems:strings];
 }

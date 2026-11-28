@@ -6467,3 +6467,9 @@ Target app (total `^MISSING`): 0 -> 0.
 Everything matched except full case folding. Case-insensitively, a literal whose folding is several characters now also matches that folding, so `straße` finds `STRASSE`, as ICU does. This covers ß, ẞ, ŉ and the ff/fi/fl/ffi/ffl/st ligatures.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## ListFormatter's Swift API
+
+ListFormatter's `stringFromItems:` now imports as `string(from:)`, as on Apple, and the class has the `locale` property. A probe against Apple outputs I'm confident of checked the other formatters the target app uses (ByteCountFormatter, DateComponentsFormatter, RelativeDateTimeFormatter and the list format style); they gave the expected text. Linux's Foundation has none of these classes, so they have no differential test. `tests/swiftlib/listformatter` covers the fixed API.
+
+Target app (total `^MISSING`): 0 -> 0.
