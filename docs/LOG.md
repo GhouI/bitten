@@ -6532,3 +6532,15 @@ Now:
 `UnicodeScalar`, the stdlib typealias, was missing and is added. tests/swiftlib/swiftui `textfield` checks the editing, including through a rebuild mid-edit. The target app's own fields are AppKit text views, so the app is unchanged.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Process differential test
+
+`tests/swiftlib/procbehaviour` adds 12 cases. They cover:
+- Process with arguments, environment, working directory, piped input and output
+- exit statuses and signals, and launch failures
+- termination handlers, `terminate()` and `Process.run`
+- Pipe and FileHandle basics
+
+All matched swift-foundation on the first run, so the test stands as a regression guard (a missing executable's error is checked only for failing, since its code differs between Linux and macOS).
+
+Target app (total `^MISSING`): 0 -> 0.
