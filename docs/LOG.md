@@ -6369,3 +6369,15 @@ Target app (total `^MISSING`): 0 -> 0.
 Grapheme breaking and the properties themselves all matched. Scalar names (`properties.name`) are left out: they would need about 1 MB of tables, and the target app does not use them.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Dispatch differential test
+
+`tests/swiftlib/dispbehaviour` (20 cases: serial and concurrent queues, barriers, groups, semaphores, work items, asyncAfter, time arithmetic, QoS, DispatchData, queue-specific values, target queues and suspension, timer and data sources) found these missing from the Dispatch overlay:
+- `DispatchWorkItem`, entirely. It is now pure Swift over a lock and a group: perform, wait (with timeouts), notify, cancel and the barrier flag. The queue and group entry points that take work items are added too.
+- `DispatchQueue.qos`. `dispatch_queue_get_qos_class` now returns the queue's own QoS, unspecified unless one was given, as Apple's does, instead of walking to the target.
+- The instance method `getSpecific(key:)`.
+- DispatchData:
+  - `subdata(in:)`, `copyBytes(to:from:)` and `regions`;
+  - `init(bytesNoCopy:deallocator:)` and the typed `append` overloads.
+
+Target app (total `^MISSING`): 0 -> 0.

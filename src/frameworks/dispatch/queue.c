@@ -498,10 +498,11 @@ static const char *d_dispatch_queue_get_label(struct dispatch_queue *queue) {
 }
 DX_FN(dispatch_queue_get_label);
 
+/* The QoS the queue was made with (QOS_CLASS_UNSPECIFIED when none was
+ * given, whatever its target), as Apple's does. */
 static unsigned d_dispatch_queue_get_qos_class(struct dispatch_queue *queue, int *relative) {
     if (!queue) queue = d_dispatch_get_current_queue();
     pthread_mutex_lock(&scheduler_lock);
-    while (!queue->qos && queue->target) queue = queue->target;
     unsigned qos = queue->qos;
     if (relative) *relative = queue->relative;
     pthread_mutex_unlock(&scheduler_lock);
