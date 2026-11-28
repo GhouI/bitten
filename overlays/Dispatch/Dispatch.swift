@@ -27,6 +27,7 @@ typealias _Object = UnsafeMutableRawPointer
 @_silgen_name("dispatch_apply") func _dispatch_apply(_ iterations: Int, _ queue: _Object?, _ block: @convention(block) (Int) -> Void)
 @_silgen_name("dispatch_queue_set_specific") func _dispatch_queue_set_specific(_ queue: _Object, _ key: UnsafeRawPointer, _ context: UnsafeMutableRawPointer?, _ destructor: (@convention(c) (UnsafeMutableRawPointer?) -> Void)?)
 @_silgen_name("dispatch_get_specific") func _dispatch_get_specific(_ key: UnsafeRawPointer) -> UnsafeMutableRawPointer?
+@_silgen_name("dispatch_queue_get_specific") func _dispatch_queue_get_specific(_ queue: _Object, _ key: UnsafeRawPointer) -> UnsafeMutableRawPointer?
 @_silgen_name("dispatch_assert_queue") func _dispatch_assert_queue(_ queue: _Object)
 @_silgen_name("dispatch_assert_queue_not") func _dispatch_assert_queue_not(_ queue: _Object)
 @_silgen_name("dispatch_activate") func _dispatch_activate(_ object: _Object)
@@ -50,6 +51,7 @@ typealias _Object = UnsafeMutableRawPointer
 @_silgen_name("dispatch_source_set_timer") func _dispatch_source_set_timer(_ source: _Object, _ start: UInt64, _ interval: UInt64, _ leeway: UInt64)
 @_silgen_name("dispatch_time") func _dispatch_time(_ when: UInt64, _ delta: Int64) -> UInt64
 @_silgen_name("dispatch_walltime") func _dispatch_walltime(_ when: UnsafePointer<timespec>?, _ delta: Int64) -> UInt64
+@_silgen_name("dispatch_queue_get_qos_class") func _dispatch_queue_get_qos_class(_ queue: _Object, _ relative: UnsafeMutablePointer<Int32>?) -> UInt32
 
 /// The address of a libdispatch data symbol (a source type, the
 /// concurrent-queue attribute), which has no C declaration Swift can see.
@@ -365,6 +367,41 @@ extension DispatchQueue {
     _dispatch_apply(iterations, nil, { work($0) })
   }
 
+  /// The QoS the queue was made with.
+  public var qos: DispatchQoS {
+    var relative: Int32 = 0
+    let raw = _dispatch_queue_get_qos_class(_object(self), &relative)
+    let cls = DispatchQoS.QoSClass(rawValue: qos_class_t(rawValue: raw)) ?? .unspecified
+    return DispatchQoS(qosClass: cls, relativePriority: Int(relative))
+  }
+
+  /// The value for a key set on this queue (not its targets).
+  public func getSpecific<T>(key: DispatchSpecificKey<T>) -> T? {
+    guard let p = _dispatch_queue_get_specific(_object(self), UnsafeRawPointer(_object(key))) else { return nil }
+    return Unmanaged<_DispatchSpecificValue<T>>.fromOpaque(p).takeUnretainedValue().value
+  }
+
+  // work items
+  public func async(execute workItem: DispatchWorkItem) {
+    if workItem._flags.contains(.barrier) {
+      _dispatch_barrier_async(_object(self), { workItem.perform() })
+    } else {
+      _dispatch_async(_object(self), { workItem.perform() })
+    }
+  }
+  public func async(group: DispatchGroup, execute workItem: DispatchWorkItem) {
+    _dispatch_group_async(_object(group), _object(self), { workItem.perform() })
+  }
+  public func asyncAfter(deadline: DispatchTime, execute workItem: DispatchWorkItem) {
+    _dispatch_after(deadline.rawValue, _object(self), { workItem.perform() })
+  }
+  public func asyncAfter(wallDeadline: DispatchWallTime, execute workItem: DispatchWorkItem) {
+    _dispatch_after(wallDeadline.rawValue, _object(self), { workItem.perform() })
+  }
+  public func sync(execute workItem: DispatchWorkItem) {
+    _syncBlock(barrier: workItem._flags.contains(.barrier)) { workItem.perform() }
+  }
+
   public class func getSpecific<T>(key: DispatchSpecificKey<T>) -> T? {
     guard let p = _dispatch_get_specific(UnsafeRawPointer(_object(key))) else { return nil }
     return Unmanaged<_DispatchSpecificValue<T>>.fromOpaque(p).takeUnretainedValue().value
@@ -382,12 +419,74 @@ extension DispatchQueue {
   public func resume() { _dispatch_resume(_object(self)) }
 }
 
+// ---- work items ------------------------------------------------------------------
+
+/// A block with cancellation, waiting and completion notification. Waiting
+/// ends when the item has been performed once (or skipped, cancelled, when
+/// a queue reached it); notifications run then.
+public class DispatchWorkItem {
+  let _block: () -> Void
+  let _flags: DispatchWorkItemFlags
+  let _lock = _WorkItemLock()
+  var _cancelled = false
+  var _done = false
+  let _group = DispatchGroup()
+
+  public init(qos: DispatchQoS = .unspecified, flags: DispatchWorkItemFlags = [],
+              block: @escaping @convention(block) () -> Void) {
+    _block = block
+    _flags = flags
+    _group.enter()
+  }
+
+  public func perform() {
+    let skip = _lock.withLock { _cancelled }
+    if !skip { _block() }
+    let first = _lock.withLock { () -> Bool in
+      if _done { return false }
+      _done = true
+      return true
+    }
+    if first { _group.leave() }
+  }
+
+  public func wait() { _group.wait() }
+  public func wait(timeout: DispatchTime) -> DispatchTimeoutResult { return _group.wait(timeout: timeout) }
+  public func wait(wallTimeout: DispatchWallTime) -> DispatchTimeoutResult { return _group.wait(wallTimeout: wallTimeout) }
+
+  public func notify(qos: DispatchQoS = .unspecified, flags: DispatchWorkItemFlags = [], queue: DispatchQueue,
+                     execute: @escaping @convention(block) () -> Void) {
+    _group.notify(queue: queue, execute: execute)
+  }
+  public func notify(queue: DispatchQueue, execute: DispatchWorkItem) {
+    _group.notify(queue: queue) { execute.perform() }
+  }
+
+  public func cancel() { _lock.withLock { _cancelled = true } }
+  public var isCancelled: Bool { return _lock.withLock { _cancelled } }
+}
+
+final class _WorkItemLock {
+  private var _m = pthread_mutex_t()
+  init() { pthread_mutex_init(&_m, nil) }
+  deinit { pthread_mutex_destroy(&_m) }
+  func withLock<T>(_ body: () -> T) -> T {
+    pthread_mutex_lock(&_m)
+    defer { pthread_mutex_unlock(&_m) }
+    return body()
+  }
+}
+
 // ---- groups and semaphores --------------------------------------------------
 
 extension DispatchGroup {
   public func notify(qos: DispatchQoS = .unspecified, flags: DispatchWorkItemFlags = [],
                      queue: DispatchQueue, execute work: @escaping @convention(block) () -> Void) {
     _dispatch_group_notify(_object(self), _object(queue), work)
+  }
+
+  public func notify(queue: DispatchQueue, work: DispatchWorkItem) {
+    _dispatch_group_notify(_object(self), _object(queue), { work.perform() })
   }
 
   public func wait() {
@@ -613,6 +712,40 @@ public struct DispatchData: RandomAccessCollection {
     let n = Swift.min(Swift.min(count, pointer.count), _bytes.count)
     if n == 0 { return }
     _bytes.withUnsafeBytes { pointer.baseAddress!.copyMemory(from: $0.baseAddress!, byteCount: n) }
+  }
+
+  /// The bytes in a range, copied into the buffer.
+  public func copyBytes(to pointer: UnsafeMutableRawBufferPointer, from range: Range<Int>) {
+    let n = Swift.min(range.count, pointer.count)
+    if n == 0 { return }
+    _bytes[range.lowerBound..<(range.lowerBound + n)].withUnsafeBytes {
+      pointer.baseAddress!.copyMemory(from: $0.baseAddress!, byteCount: n)
+    }
+  }
+  public func copyBytes(to pointer: UnsafeMutablePointer<UInt8>, from range: Range<Int>) {
+    copyBytes(to: UnsafeMutableRawBufferPointer(start: pointer, count: range.count), from: range)
+  }
+  public func subdata(in range: Range<Int>) -> DispatchData { return DispatchData(_bytes: Array(_bytes[range])) }
+  public func index(after i: Int) -> Int { return i + 1 }
+  public func index(before i: Int) -> Int { return i - 1 }
+  /// The contiguous regions: one here, as the bytes are held together.
+  public var regions: [DispatchData] { return _bytes.isEmpty ? [] : [self] }
+  public init(bytesNoCopy bytes: UnsafeRawBufferPointer, deallocator: Deallocator = .free) {
+    _bytes = Array(bytes)
+    switch deallocator {
+    case .free: free(UnsafeMutableRawPointer(mutating: bytes.baseAddress))
+    case .unmap: munmap(UnsafeMutableRawPointer(mutating: bytes.baseAddress), bytes.count)
+    case .custom(let queue, let block): (queue ?? DispatchQueue.global()).async(execute: block)
+    }
+  }
+  public enum Deallocator {
+    case free
+    case unmap
+    case custom(DispatchQueue?, @convention(block) () -> Void)
+  }
+  public mutating func append(_ bytes: UnsafeBufferPointer<UInt8>) { _bytes.append(contentsOf: bytes) }
+  public mutating func append<SourceType>(_ buffer: UnsafeBufferPointer<SourceType>) {
+    append(UnsafeRawBufferPointer(buffer))
   }
 
   public func withUnsafeBytes<Result, ContentType>(body: (UnsafePointer<ContentType>) throws -> Result) rethrows -> Result {
