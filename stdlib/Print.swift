@@ -123,6 +123,11 @@ internal func _adHocPrint_unlocked<T, TargetStream: TextOutputStream>(
     target.write(_typeName(named, qualified: isDebugPrint))
     return
   }
+  // Functions print as "(Function)".
+  if kind == 0x302 {
+    target.write("(Function)")
+    return
+  }
   // Classes (kind 0 is a Swift class's isa, > 0x7FF an ObjC class pointer)
   // show their qualified name.
   let isClass = kind == 0 || kind > 0x7FF || kind == 0x305

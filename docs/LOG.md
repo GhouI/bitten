@@ -6289,3 +6289,17 @@ Target app (total `^MISSING`): 0 -> 0.
 Float16 is left out because it is unavailable on Intel Macs.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Collections differential test
+
+`tests/swiftlib/collbehaviour` (34 cases: arrays, slices, dictionaries, sets, lazy sequences, strings as collections, nested descriptions) found that these were missing. The new stdlib/SequenceExtras.swift adds:
+- `prefix(while:)` and `drop(while:)`, both eager (Sequence and Collection) and lazy (`LazyPrefixWhileSequence`, `LazyDropWhileSequence`)
+- `starts(with:)`, `lexicographicallyPrecedes` and `count(where:)`
+- `sequence(first:next:)` and `sequence(state:next:)` (`UnfoldSequence`), and `AnySequence`
+- tuple `==`, `!=`, `<`, `<=`, `>` and `>=` for arities 0 and 2 through 6
+
+Also fixed:
+- ReversedCollection is lazy when its base is, so `xs.lazy.reversed().map` stays lazy.
+- Function values print as `(Function)`.
+
+Target app (total `^MISSING`): 0 -> 0.
