@@ -6507,3 +6507,11 @@ Target app (total `^MISSING`): 0 -> 0.
 Right-clicking in a text field showed nothing. NSTextView now has AppKit's `+defaultMenu`: Cut, Copy and Paste, enabled when they apply, and a Transformations submenu (Make Upper Case, Make Lower Case, Capitalize). It also implements `uppercaseWord:`, `lowercaseWord:` and `capitalizeWord:`, which work on the selection or the word at the insertion point. A view's own menu still comes first, and the delegate's `textView:menu:forEvent:atIndex:` can change the default one. It shows in the app's Settings search field; tests/appkit/text checks the enabled states, the transformations, and that an own menu takes precedence.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Observation stops with its render context
+
+A SwiftUI render context now cancels its Observation registrations when it goes. They used to stay in the observed objects' waiter lists until a watched property changed.
+
+While hunting a small growth across Settings open/close cycles (`BITTEN_ALLOC_STATS` with `BITTEN_ALLOC_TOP`, then `BITTEN_FIND_REFS`), the contexts themselves turned out to be freed. What remains, about 50 small objects per visit, are the app's own `withObservationTracking` registrations on long-lived models, whose `onChange` keeps the window's models. Apple's Observation keeps those until a change too.
+
+Target app (total `^MISSING`): 0 -> 0.
