@@ -6199,3 +6199,16 @@ Debugging aids:
   `Capture(as:)` and `match[ref]` (and as a component), captures with
   `transform:`, and `TryCapture`.
 - Target app (total `^MISSING`): 0 -> 0.
+
+## Observation's macros; @Observable checked against Swift's own
+
+- The Observation overlay declares `@Observable`, `@ObservationTracked`
+  and `@ObservationIgnored` (expanded by the toolchain's ObservationMacros
+  plugin), so Swift code built here can use the macro rather than writing
+  registrar calls by hand.
+- New test swiftlib `obsbehaviour`: 15 results with @Observable models
+  (tracked reads, one change per tracking, ignored and computed
+  properties, collection mutation, nested objects, nested tracking,
+  unread properties, equal values not notifying as the macro now
+  expands) against Swift 6.3 on Linux; all match.
+- Target app (total `^MISSING`): 0 -> 0.
