@@ -235,3 +235,27 @@ extension Bool: _ObjectiveCBridgeable {
 // Objects print through -description and -debugDescription, as on macOS
 // (`print(NSNumber(value: 1.5))` is "1.5", not the class's name).
 extension NSObject: CustomStringConvertible, CustomDebugStringConvertible {}
+
+// ---- AnyHashable: Foundation objects as their Swift values ----
+// A dictionary key bridged from Objective-C (an NSString, an NSNumber)
+// must find the Swift key it equals: AnyHashable(nsString) is
+// AnyHashable(String), AnyHashable(nsNumber) the Bool or number it holds.
+
+extension NSString: _HasCustomAnyHashableRepresentation {
+  public func _toCustomAnyHashable() -> AnyHashable? { return AnyHashable(self as String) }
+}
+
+extension NSNumber: _HasCustomAnyHashableRepresentation {
+  public func _toCustomAnyHashable() -> AnyHashable? {
+    if self === NSNumber(value: true) { return AnyHashable(true) }
+    if self === NSNumber(value: false) { return AnyHashable(false) }
+    switch String(cString: objCType) {
+    case "f", "d":
+      return AnyHashable(doubleValue)
+    case "Q":
+      return AnyHashable(unsignedLongLongValue)
+    default:
+      return AnyHashable(longLongValue)
+    }
+  }
+}

@@ -73,6 +73,8 @@ internal struct _ConcreteHashableBox<Base: Hashable>: _AnyHashableBox {
     _box = _ConcreteHashableBox(base)
   }
 
+  internal init(_box box: _AnyHashableBox) { _box = box }
+
   public var base: Any { return _box._base }
 }
 
@@ -87,9 +89,11 @@ extension AnyHashable: Equatable {
 }
 
 extension AnyHashable: Hashable {
-  public var hashValue: Int { return _box._canonicalBox._hashValue }
-  public func hash(into hasher: inout Hasher) { _box._canonicalBox._hash(into: &hasher) }
-  public func _rawHashValue(seed: Int) -> Int { return _box._canonicalBox._rawHashValue(_seed: seed) }
+  // Each box hashes as its canonical form does (numeric boxes hash the
+  // canonical number directly), so no canonical box is made here.
+  public var hashValue: Int { return _box._hashValue }
+  public func hash(into hasher: inout Hasher) { _box._hash(into: &hasher) }
+  public func _rawHashValue(seed: Int) -> Int { return _box._rawHashValue(_seed: seed) }
 }
 
 extension AnyHashable: _HasCustomAnyHashableRepresentation {
@@ -129,4 +133,89 @@ public func _anyHashableDownCastConditionalIndirect<T>(_ value: UnsafePointer<An
   guard let t = value.pointee.base as? T else { return false }
   target.initialize(to: t)
   return true
+}
+
+// ---- numbers: equal values of different types are equal AnyHashables ----
+// AnyHashable(Int8(1)) == AnyHashable(1) == AnyHashable(1.0), with equal
+// hashes, as in Apple's library; `base` keeps the original value and type.
+// Integers compare as Int64 (or UInt64 above Int64.max); floating-point
+// values that are whole numbers compare as integers, the rest as Double.
+
+internal struct _IntegerAnyHashableBox<Base: FixedWidthInteger>: _AnyHashableBox {
+  internal let _value: Base
+  internal init(_ value: Base) { _value = value }
+  internal var _canonicalBox: _AnyHashableBox {
+    if let v = Int64(exactly: _value) { return _ConcreteHashableBox(v) }
+    return _ConcreteHashableBox(UInt64(truncatingIfNeeded: _value))
+  }
+  internal func _isEqual(to box: _AnyHashableBox) -> Bool? { return _canonicalBox._isEqual(to: box) }
+  internal var _hashValue: Int {
+    if let v = Int64(exactly: _value) { return v.hashValue }
+    return UInt64(truncatingIfNeeded: _value).hashValue
+  }
+  internal func _hash(into hasher: inout Hasher) {
+    if let v = Int64(exactly: _value) { v.hash(into: &hasher) } else { UInt64(truncatingIfNeeded: _value).hash(into: &hasher) }
+  }
+  internal func _rawHashValue(_seed: Int) -> Int {
+    if let v = Int64(exactly: _value) { return v._rawHashValue(seed: _seed) }
+    return UInt64(truncatingIfNeeded: _value)._rawHashValue(seed: _seed)
+  }
+  internal var _base: Any { return _value }
+  internal func _unbox<T: Hashable>() -> T? { return (_value as Any) as? T }
+}
+
+internal struct _FloatingAnyHashableBox<Base: BinaryFloatingPoint & Hashable>: _AnyHashableBox {
+  internal let _value: Base
+  internal init(_ value: Base) { _value = value }
+  internal var _canonicalBox: _AnyHashableBox {
+    let d = Double(_value)
+    if d == d.rounded(.towardZero) {
+      if let v = Int64(exactly: d) { return _ConcreteHashableBox(v) }
+      if let v = UInt64(exactly: d) { return _ConcreteHashableBox(v) }
+    }
+    return _ConcreteHashableBox(d)
+  }
+  internal func _isEqual(to box: _AnyHashableBox) -> Bool? { return _canonicalBox._isEqual(to: box) }
+  internal var _hashValue: Int { return _canonicalBox._hashValue }
+  internal func _hash(into hasher: inout Hasher) { _canonicalBox._hash(into: &hasher) }
+  internal func _rawHashValue(_seed: Int) -> Int { return _canonicalBox._rawHashValue(_seed: _seed) }
+  internal var _base: Any { return _value }
+  internal func _unbox<T: Hashable>() -> T? { return (_value as Any) as? T }
+}
+
+extension Int: _HasCustomAnyHashableRepresentation {
+  public __consuming func _toCustomAnyHashable() -> AnyHashable? { return AnyHashable(_box: _IntegerAnyHashableBox(self)) }
+}
+extension Int8: _HasCustomAnyHashableRepresentation {
+  public __consuming func _toCustomAnyHashable() -> AnyHashable? { return AnyHashable(_box: _IntegerAnyHashableBox(self)) }
+}
+extension Int16: _HasCustomAnyHashableRepresentation {
+  public __consuming func _toCustomAnyHashable() -> AnyHashable? { return AnyHashable(_box: _IntegerAnyHashableBox(self)) }
+}
+extension Int32: _HasCustomAnyHashableRepresentation {
+  public __consuming func _toCustomAnyHashable() -> AnyHashable? { return AnyHashable(_box: _IntegerAnyHashableBox(self)) }
+}
+extension Int64: _HasCustomAnyHashableRepresentation {
+  public __consuming func _toCustomAnyHashable() -> AnyHashable? { return AnyHashable(_box: _IntegerAnyHashableBox(self)) }
+}
+extension UInt: _HasCustomAnyHashableRepresentation {
+  public __consuming func _toCustomAnyHashable() -> AnyHashable? { return AnyHashable(_box: _IntegerAnyHashableBox(self)) }
+}
+extension UInt8: _HasCustomAnyHashableRepresentation {
+  public __consuming func _toCustomAnyHashable() -> AnyHashable? { return AnyHashable(_box: _IntegerAnyHashableBox(self)) }
+}
+extension UInt16: _HasCustomAnyHashableRepresentation {
+  public __consuming func _toCustomAnyHashable() -> AnyHashable? { return AnyHashable(_box: _IntegerAnyHashableBox(self)) }
+}
+extension UInt32: _HasCustomAnyHashableRepresentation {
+  public __consuming func _toCustomAnyHashable() -> AnyHashable? { return AnyHashable(_box: _IntegerAnyHashableBox(self)) }
+}
+extension UInt64: _HasCustomAnyHashableRepresentation {
+  public __consuming func _toCustomAnyHashable() -> AnyHashable? { return AnyHashable(_box: _IntegerAnyHashableBox(self)) }
+}
+extension Double: _HasCustomAnyHashableRepresentation {
+  public __consuming func _toCustomAnyHashable() -> AnyHashable? { return AnyHashable(_box: _FloatingAnyHashableBox(self)) }
+}
+extension Float: _HasCustomAnyHashableRepresentation {
+  public __consuming func _toCustomAnyHashable() -> AnyHashable? { return AnyHashable(_box: _FloatingAnyHashableBox(self)) }
 }

@@ -524,6 +524,15 @@ static int cast(sw_opaque *dest, sw_opaque *src, const sw_metadata *type, const 
     case SW_KIND_STRUCT:
         if (sk == SW_KIND_STRUCT && cast_collection(dest, src, type, target)) return 1;
         break;
+    case SW_KIND_FUNCTION:
+        /* An Objective-C block (an object) is a value of any block-convention
+         * function type: NSArray<void (^)(void)> elements as Swift closures. */
+        if (is_class_like(type) && *(void **)src &&
+            ((((const sw_function_metadata *)target)->flags & SW_FN_CONVENTION_MASK) >> SW_FN_CONVENTION_SHIFT) == 1) {
+            *(void **)dest = sw_unknown_retain(*(void **)src);
+            return 1;
+        }
+        break;
     case SW_KIND_METATYPE:
         if (sk == SW_KIND_METATYPE) {
             const sw_metadata *r = d_swift_dynamicCastMetatype(*(const sw_metadata *const *)src,
