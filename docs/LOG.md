@@ -6441,3 +6441,18 @@ The standard library had no `dump`. The new stdlib/Dump.swift writes Swift's for
 `tests/swiftlib/dumpbehaviour` (34 cases against Swift 6.3) matched on the first run, so the Mirrors of collections, optionals, tuples, enums and class hierarchies match too.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Swift deallocation skips the side table
+
+Every Swift class instance's deallocation looked itself up in the Objective-C runtime's side table (a lock and a cache-missing probe) to clear weak references and associated objects. Almost no object has any. Changes:
+- A new refcount bit, `RC_OBJC_SIDE`, takes bit 34; the strong count keeps 29 bits.
+- The runtime sets the bit on a Swift-refcounted instance when it makes a side entry for it.
+- Deallocation consults the side table only when the bit is set.
+
+In a profile of Settings page switches, `rc_find` fell from 2.6% to 1.4% of samples; the dealloc part (1.45%) is gone.
+
+`tests/swiftlib/objcside` checks two things on pure Swift objects: an associated object is released, and an Objective-C `__weak` reference is cleared. With the mark disabled the test crashes.
+
+`objc_AssociationPolicy` is an enum in Swift, as in Apple's header (`.OBJC_ASSOCIATION_RETAIN`).
+
+Target app (total `^MISSING`): 0 -> 0.

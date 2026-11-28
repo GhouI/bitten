@@ -66,6 +66,8 @@ static struct rc_entry *rc_find(struct shard *s, id obj, int create) {
     s->live++;
     memset(e, 0, sizeof *e);
     e->obj = obj;
+    /* a Swift object marks itself, so its deallocation looks the entry up */
+    dx_swift_note_objc_side(obj);
     return e;
 }
 

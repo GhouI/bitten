@@ -38,7 +38,8 @@ static int quarantine = -1;
 #define RC_UNOWNED_MASK 0xFFFFFFFFull
 #define RC_DEINITING (1ull << 32)
 #define RC_HAS_WEAK (1ull << 33)
-#define RC_STRONG_SHIFT 34
+#define RC_OBJC_SIDE (1ull << 34)            /* the Objective-C runtime has an entry for it */
+#define RC_STRONG_SHIFT 35
 #define RC_STRONG_ONE (1ull << RC_STRONG_SHIFT)
 #define RC_STRONG_MAX (~0ull >> RC_STRONG_SHIFT)
 #define RC_INITIAL 1ull                     /* strong 1, unowned 1 */
@@ -513,12 +514,30 @@ DX_FN(swift_deallocUninitializedObject);
  * Objective-C class: __weak variables and associated objects may refer to
  * the instance and have to be cleared before the memory can be reused. */
 static void d_swift_deallocClassInstance(sw_heap_object *o, size_t size, size_t align_mask) {
-    if (!valid(o) || rc_immortal(rc_load(o))) return;
-    if (rc_load(o) & RC_HAS_WEAK) weak_object_deiniting(o);
-    dx_objc_object_destroyed(o);
+    if (!valid(o)) return;
+    uint64_t w = rc_load(o);
+    if (rc_immortal(w)) return;
+    if (w & RC_HAS_WEAK) weak_object_deiniting(o);
+    /* Only an object the Objective-C runtime noted (a __weak variable,
+     * associated objects, a side retain count) has anything to clear there:
+     * most objects skip the side-table lookup. */
+    if (w & RC_OBJC_SIDE) dx_objc_object_destroyed(o);
     sw_unowned_release_n(o, 1);
 }
 DX_FN(swift_deallocClassInstance);
+
+/* Called by the Objective-C runtime when it makes a side-table entry for an
+ * object: a Swift-refcounted instance remembers it in its refcount word, so
+ * its deallocation knows to clear the entry. */
+void dx_swift_note_objc_side(void *object) {
+    sw_heap_object *o = object;
+    if (!valid(o)) return;
+    const sw_class_metadata *c = (const sw_class_metadata *)o->metadata;
+    if (!c || (uintptr_t)c < 4096 || !sw_class_is_swift(c) || !(c->flags & SW_CLASS_USES_SWIFT_REFCOUNTING)) return;
+    uint64_t w = rc_load(o);
+    while (!rc_immortal(w) && !(w & RC_OBJC_SIDE) && !rc_cas(o, &w, w | RC_OBJC_SIDE)) {
+    }
+}
 
 /* A failable or throwing initializer gave up on a partially initialised
  * object: destroy the stored properties of the classes whose initializers
