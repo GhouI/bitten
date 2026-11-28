@@ -466,11 +466,44 @@ static int parse_set(Parser *ps) {
 
 static Node *parse_alt(Parser *ps);
 
+/* Characters whose case folding is several characters (CaseFolding.txt's
+ * full foldings): case-insensitively, "ß" also matches "ss" and "SS", as
+ * with ICU. */
+static const char *full_fold(uint32_t c) {
+    switch (c) {
+    case 0xdf: case 0x1e9e: return "ss";
+    case 0x149: return "\xca\xbcn"; /* ŉ -> ʼn */
+    case 0xfb00: return "ff";
+    case 0xfb01: return "fi";
+    case 0xfb02: return "fl";
+    case 0xfb03: return "ffi";
+    case 0xfb04: return "ffl";
+    case 0xfb05: case 0xfb06: return "st";
+    default: return NULL;
+    }
+}
+
 static Node *char_node(Parser *ps, uint32_t c) {
     Node *n = node_new(ps, N_CHAR);
     n->c = c;
     n->flag = (ps->flags & F_I) != 0;
-    return n;
+    const char *fold = n->flag ? full_fold(c) : NULL;
+    if (!fold) return n;
+    /* the character itself, or its folding */
+    Node *alt = node_new(ps, N_ALT), *seq = node_new(ps, N_CAT);
+    for (const unsigned char *f = (const unsigned char *)fold; *f;) {
+        uint32_t u = *f++;
+        if (u >= 0xc0) { /* a two-byte UTF-8 sequence */
+            u = ((u & 0x1f) << 6) | (*f++ & 0x3f);
+        }
+        Node *k = node_new(ps, N_CHAR);
+        k->c = u;
+        k->flag = 1;
+        node_add(seq, k);
+    }
+    node_add(alt, n);
+    node_add(alt, seq);
+    return alt;
 }
 static Node *class_node(Parser *ps, int kind, int neg) {
     int ci = class_new(ps->prog);
