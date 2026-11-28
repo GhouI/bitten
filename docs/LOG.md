@@ -6495,3 +6495,9 @@ Target app (total `^MISSING`): 0 -> 0.
 NSTextView's `undo:` and `redo:` reached the undo manager, but no edit ever registered anything, so Cmd-Z did nothing in the app's text fields. Now, when `allowsUndo` is set, every replacement registers its inverse. Characters typed one after another extend a single "Typing" step, and moving the selection or a new line ends it. Undoing and redoing select the text put back. NSResponder's `undoManager` is declared in the header. In the app, typing "theme" in Settings search, then Cmd-Z, empties the field, and Cmd-Shift-Z brings it back. tests/appkit/text checks the coalescing, undo and redo of typing and of a word deletion, and that nothing is registered when undo is off.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Triple-click
+
+A triple click in a text view selects the paragraph with its line ending, as AppKit does (the whole field in a single-line field). tests/appkit/text checks it after the double-click word selection.
+
+Target app (total `^MISSING`): 0 -> 0.

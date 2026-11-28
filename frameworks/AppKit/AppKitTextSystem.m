@@ -870,6 +870,12 @@ static const char k_tv_anchor;
     if (event.modifierFlags & NSEventModifierFlagShift) {
         anchor = i < _selected.location ? NSMaxRange(_selected) : _selected.location;
         self.selectedRange = NSMakeRange(MIN(anchor, i), (NSUInteger)labs((long)anchor - (long)i));
+    } else if (event.clickCount >= 3 && _storage.length) {
+        /* the paragraph (with its line ending) */
+        NSUInteger start, end;
+        [_storage.string getParagraphStart:&start end:&end contentsEnd:NULL forRange:NSMakeRange(MIN(i, _storage.length), 0)];
+        self.selectedRange = NSMakeRange(start, end - start);
+        anchor = start;
     } else if (event.clickCount == 2 && _storage.length) {
         /* the run of letters and digits around the click (or the one character) */
         NSString *str = _storage.string;
