@@ -74,3 +74,34 @@ public func _setDownCastConditional<BaseValue, DerivedValue>(_ source: Set<BaseV
   }
   return result
 }
+
+// Entry points for the runtime's dynamic casts (`value as? [Any]` when value
+// is an `Any` holding a [Double]): load the source collection, cast each
+// element, and initialize dest with the result. The metatype arguments
+// repeat the generic arguments (passed again after them, then the Hashable
+// witness tables).
+@_silgen_name("_bitten_castArray")
+public func _bitten_castArray<S, T>(_ src: UnsafeRawPointer, _ dest: UnsafeMutableRawPointer, _: S.Type, _: T.Type) -> Bool {
+  let a = src.load(as: [S].self)
+  guard let r: [T] = _arrayConditionalCast(a) else { return false }
+  dest.assumingMemoryBound(to: [T].self).initialize(to: r)
+  return true
+}
+
+@_silgen_name("_bitten_castDictionary")
+public func _bitten_castDictionary<BK: Hashable, BV, DK: Hashable, DV>(
+  _ src: UnsafeRawPointer, _ dest: UnsafeMutableRawPointer, _: BK.Type, _: BV.Type, _: DK.Type, _: DV.Type
+) -> Bool {
+  let d = src.load(as: [BK: BV].self)
+  guard let r: [DK: DV] = _dictionaryDownCastConditional(d) else { return false }
+  dest.assumingMemoryBound(to: [DK: DV].self).initialize(to: r)
+  return true
+}
+
+@_silgen_name("_bitten_castSet")
+public func _bitten_castSet<S: Hashable, T: Hashable>(_ src: UnsafeRawPointer, _ dest: UnsafeMutableRawPointer, _: S.Type, _: T.Type) -> Bool {
+  let s = src.load(as: Set<S>.self)
+  guard let r: Set<T> = _setDownCastConditional(s) else { return false }
+  dest.assumingMemoryBound(to: Set<T>.self).initialize(to: r)
+  return true
+}

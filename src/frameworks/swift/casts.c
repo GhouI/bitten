@@ -446,6 +446,33 @@ static int cast_to_tuple(sw_opaque *dest, sw_opaque *src, const sw_metadata *typ
     return 1;
 }
 
+/* ---- collections of other element types ([Double] as? [Any]) ----------------------------- */
+/* Array, Dictionary and Set metadata with different generic arguments: the
+ * stdlib casts element by element. Generic arguments follow the
+ * description; Dictionary and Set carry their Hashable witness tables. */
+static int cast_collection(sw_opaque *dest, sw_opaque *src, const sw_metadata *type, const sw_metadata *target) {
+    static const void *array, *dict, *set;
+    typedef const void *P;
+    static _Bool (*arr_fn)(P, void *, P, P, P, P);
+    static _Bool (*dict_fn)(P, void *, P, P, P, P, P, P, P, P, P, P);
+    static _Bool (*set_fn)(P, void *, P, P, P, P, P, P);
+    if (!array) {
+        array = dx_global_lookup("_$sSaMn");
+        dict = dx_global_lookup("_$sSDMn");
+        set = dx_global_lookup("_$sShMn");
+        arr_fn = dx_global_lookup("__bitten_castArray");
+        dict_fn = dx_global_lookup("__bitten_castDictionary");
+        set_fn = dx_global_lookup("__bitten_castSet");
+    }
+    const sw_type_context_descriptor *d = ((const sw_value_metadata *)type)->description;
+    if (d != ((const sw_value_metadata *)target)->description) return 0;
+    const void *const *sa = (const void *const *)type + 2, *const *ta = (const void *const *)target + 2;
+    if (d == array && arr_fn) return arr_fn(src, dest, sa[0], ta[0], sa[0], ta[0]);
+    if (d == dict && dict_fn) return dict_fn(src, dest, sa[0], sa[1], ta[0], ta[1], sa[0], sa[1], ta[0], ta[1], sa[2], ta[2]);
+    if (d == set && set_fn) return set_fn(src, dest, sa[0], ta[0], sa[0], ta[0], sa[1], ta[1]);
+    return 0;
+}
+
 /* ---- the general cast --------------------------------------------------------------------- */
 static int cast(sw_opaque *dest, sw_opaque *src, const sw_metadata *type, const sw_metadata *target) {
     if (type == target) {
@@ -493,6 +520,9 @@ static int cast(sw_opaque *dest, sw_opaque *src, const sw_metadata *type, const 
             *(void **)dest = sw_unknown_retain(*(void **)src);
             return 1;
         }
+        break;
+    case SW_KIND_STRUCT:
+        if (sk == SW_KIND_STRUCT && cast_collection(dest, src, type, target)) return 1;
         break;
     case SW_KIND_METATYPE:
         if (sk == SW_KIND_METATYPE) {
