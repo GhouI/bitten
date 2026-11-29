@@ -6880,3 +6880,16 @@ In a profile of Settings page switches:
 The earlier try at this was judged on the noisy page-switch benchmark and reverted; profile shares are the measure here. Tests pass, and a Settings walk with freed memory poisoned runs clean.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## NSNotificationCenter: observers kept by name
+
+Every post used to do three things over the center's whole observer list:
+- prune it, loading each weak observer and sender;
+- copy it;
+- compare every observation's name.
+
+Observations are now kept in one list per name, plus a list for those that observe any name. A post prunes and reads only the two lists that can match, and merges them by registration number so delivery keeps registration order. Adding prunes only the list it adds to. Removing searches the lists the name selects, or all of them for a nil name.
+
+In a profile of Settings page switches, `postNotification:` fell from 1.58% to 0.31% of samples, including delivery. Tests pass, and a walk with freed memory poisoned runs clean. That walk includes a switch to dark mode and back, which is carried by notifications, and it still propagates.
+
+Target app (total `^MISSING`): 0 -> 0.
