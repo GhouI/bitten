@@ -7524,3 +7524,14 @@ switches 1.7-2.1 s of CPU, a Shortcuts visit 0.7-0.85 s, Themes about
 timings run several times too high: measure from /proc CPU time or an
 unflagged profile.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Dynamic-property installation without per-build reflection
+
+Installing a view's `@State`, `@Environment` and similar wrappers looked up
+each such field through reflection on every build (cached only which
+field indices to visit): resolving a field's type demangles its mangled
+name, about 2% of a profile of visiting the target app's Shortcuts page.
+Each struct view type now keeps its installable fields' offsets, names and
+types after the first build. Pages are pixel-identical; nine Settings page
+switches cost 1.66 s of CPU (1.82 s before, three runs each).
+Target app (total `^MISSING`): 0 -> 0.

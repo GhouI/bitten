@@ -430,21 +430,39 @@ internal func _dbg(_ s: String) { fputs(s + "\n", stderr) }
 
 /// Installs every installable stored property of `value` (a struct).
 /// Per view type, the fields that are dynamic properties (most types have
-/// none): found once, by reflection, not on every build.
-nonisolated(unsafe) private var _installableFields: [ObjectIdentifier: [Int]] = [:]
+/// none), with their offsets, names and types: found once, by reflection,
+/// not on every build (resolving a field's type demangles its name).
+private struct _InstallableField {
+  let offset: Int
+  let name: String
+  let type: _GraphInstallable.Type
+}
+nonisolated(unsafe) private var _installableFields: [ObjectIdentifier: [_InstallableField]] = [:]
 
 internal func _installDynamicProperties<V>(_ value: inout V, inputs: _ViewInputs) {
   let typeID = ObjectIdentifier(V.self)
   // (structs only: an enum's fields are its current case's)
   let kind = unsafeBitCast(V.self as Any.Type, to: UnsafeRawPointer.self).load(as: Int.self)
   let cacheable = kind == 0x200 && !_debugGraph
-  let known = cacheable ? _installableFields[typeID] : nil
-  if let k = known, k.isEmpty { return }
+  if cacheable, let known = _installableFields[typeID] {
+    if known.isEmpty { return }
+    withUnsafeMutablePointer(to: &value) { p in
+      let raw = UnsafeMutableRawPointer(p)
+      for f in known {
+        let key = inputs.base.path + "#" + f.name
+        func install<T: _GraphInstallable>(_: T.Type) {
+          (raw + f.offset).assumingMemoryBound(to: T.self).pointee._install(key: key, inputs: inputs)
+        }
+        install(f.type)
+      }
+    }
+    return
+  }
   withUnsafeMutablePointer(to: &value) { p in
     let raw = UnsafeRawPointer(p)
     let n = _sw_fieldCount(raw, V.self)
     if _debugGraph { _dbg("bitten: install \(V.self): \(n) fields") }
-    var found: [Int] = []
+    var found: [_InstallableField] = []
     func visit(_ i: Int) {
       var name: UnsafePointer<CChar>? = nil
       var type: Any.Type? = nil
@@ -454,25 +472,22 @@ internal func _installDynamicProperties<V>(_ value: inout V, inputs: _ViewInputs
         _dbg("  field \(name.map { String(cString: $0) } ?? "?"): \(t) @\(addr - raw) size \(_openExistential(t, do: size)) installable=\(t is _GraphInstallable.Type)")
       }
       guard let installable = t as? _GraphInstallable.Type else { return }
-      found.append(i)
       // A field outside the value would be written over someone else's memory.
       func fits<T>(_: T.Type) -> Bool { addr >= raw && addr - raw + MemoryLayout<T>.size <= MemoryLayout<V>.size }
+      let fieldName = name.map { String(cString: $0) } ?? "\(i)"
       guard _openExistential(t, do: fits) else {
-        _dbg("bitten: install \(V.self): field \(name.map { String(cString: $0) } ?? "\(i)") at offset \(addr - raw) is outside the value (size \(MemoryLayout<V>.size)); skipped")
+        _dbg("bitten: install \(V.self): field \(fieldName) at offset \(addr - raw) is outside the value (size \(MemoryLayout<V>.size)); skipped")
         return
       }
-      let key = inputs.base.path + "#" + (name.map { String(cString: $0) } ?? "\(i)")
+      found.append(_InstallableField(offset: addr - raw, name: fieldName, type: installable))
+      let key = inputs.base.path + "#" + fieldName
       func install<T: _GraphInstallable>(_: T.Type) {
         UnsafeMutableRawPointer(mutating: addr).assumingMemoryBound(to: T.self).pointee._install(key: key, inputs: inputs)
       }
       install(installable)
     }
-    if let k = known {
-      for i in k where i < n { visit(i) }
-    } else {
-      for i in 0..<n { visit(i) }
-      if cacheable { _installableFields[typeID] = found }
-    }
+    for i in 0..<n { visit(i) }
+    if cacheable { _installableFields[typeID] = found }
   }
 }
 
