@@ -4,6 +4,7 @@
  * Classes are not rewritten to announce changes from their setters
  * automatically; Foundation classes whose values observers care about
  * (NSUserDefaults) announce their own. Key paths are observed as a whole. */
+#include <pthread.h>
 #import "FoundationInternal.h"
 
 NSKeyValueChangeKey const NSKeyValueChangeKindKey = @"kind";
@@ -108,18 +109,65 @@ static void kvc_set_boxed(id self, SEL sel, id value) {
     free(buf);
 }
 
-@implementation NSObject (BittenKeyValueCoding)
 
-/* The getter for `key`: key, isKey, getKey; then an ivar _key / key. */
-- (id)valueForKey:(NSString *)key {
-    if (!key) return nil;
+/* How a class reads a key, found once per class and key: the getter (key,
+ * isKey, getKey) and its return type, or else an object ivar (_key, key).
+ * valueForKey: is called while drawing; deriving selector names and
+ * searching for them on every call made strings each time. */
+@interface BNKVCGetter : NSObject {
+  @public
+    SEL sel;      /* NULL: no getter */
+    char ret;
+    Ivar ivar;    /* when there is no getter */
+}
+@end
+@implementation BNKVCGetter
+@end
+static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
+    static CFMutableDictionaryRef byClass;   /* Class -> {key -> getter} */
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    if (!byClass) byClass = CFDictionaryCreateMutable(NULL, 0, NULL, &kCFTypeDictionaryValueCallBacks);
+    NSMutableDictionary *keys = (__bridge NSMutableDictionary *)CFDictionaryGetValue(byClass, (__bridge void *)cls);
+    BNKVCGetter *g = keys[key];
+    pthread_mutex_unlock(&lock);
+    if (g) return g;
+    g = [BNKVCGetter new];
     NSString *cap = key.length ? [[[key substringToIndex:1] uppercaseString] stringByAppendingString:[key substringFromIndex:1]] : key;
     for (NSString *name in @[ key, [@"is" stringByAppendingString:cap], [@"get" stringByAppendingString:cap] ]) {
         SEL sel = NSSelectorFromString(name);
-        if (![self respondsToSelector:sel]) continue;
-        const char *types = method_getTypeEncoding(class_getInstanceMethod(object_getClass(self), sel));
-        char ret = types ? types[0] : '@';
-        switch (ret) {
+        if (!class_respondsToSelector(cls, sel)) continue;
+        const char *types = method_getTypeEncoding(class_getInstanceMethod(cls, sel));
+        g->sel = sel;
+        g->ret = types ? types[0] : '@';
+        break;
+    }
+    if (!g->sel)
+        for (NSString *name in @[ [@"_" stringByAppendingString:key], key ]) {
+            Ivar iv = class_getInstanceVariable(cls, name.UTF8String);
+            const char *t = iv ? ivar_getTypeEncoding(iv) : NULL;
+            if (t && t[0] == '@') {
+                g->ivar = iv;
+                break;
+            }
+        }
+    pthread_mutex_lock(&lock);
+    keys = (__bridge NSMutableDictionary *)CFDictionaryGetValue(byClass, (__bridge void *)cls);
+    if (!keys) {
+        keys = [NSMutableDictionary dictionary];
+        CFDictionarySetValue(byClass, (__bridge void *)cls, (__bridge void *)keys);
+    }
+    keys[[key copy]] = g;
+    pthread_mutex_unlock(&lock);
+    return g;
+}
+@implementation NSObject (BittenKeyValueCoding)
+- (id)valueForKey:(NSString *)key {
+    if (!key) return nil;
+    BNKVCGetter *g = kvc_getter(object_getClass(self), key);
+    if (g->sel) {
+        SEL sel = g->sel;
+        switch (g->ret) {
         case '@': case '#': return ((id(*)(id, SEL))objc_msgSend)(self, sel);
         case 'c': case 'B': return @(((BOOL(*)(id, SEL))objc_msgSend)(self, sel));
         case 'i': return @(((int(*)(id, SEL))objc_msgSend)(self, sel));
@@ -132,13 +180,7 @@ static void kvc_set_boxed(id self, SEL sel, id value) {
         default: return kvc_get_boxed(self, sel);
         }
     }
-    for (NSString *name in @[ [@"_" stringByAppendingString:key], key ]) {
-        Ivar iv = class_getInstanceVariable(object_getClass(self), name.UTF8String);
-        if (iv) {
-            const char *t = ivar_getTypeEncoding(iv);
-            if (t && t[0] == '@') return object_getIvar(self, iv);
-        }
-    }
+    if (g->ivar) return object_getIvar(self, g->ivar);
     return [self valueForUndefinedKey:key];
 }
 - (id)valueForUndefinedKey:(NSString *)key {

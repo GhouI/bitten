@@ -402,8 +402,8 @@ static void bn_layer_sublayers(BNBackingLayer *layer, CGContextRef c, BOOL flipp
     /* As in AppKit, a flipped view's backing layer has flipped geometry,
      * so text and contents in its sublayers come out upright. */
     if (layer.sublayers.count && [(id)layer respondsToSelector:@selector(setGeometryFlipped:)] &&
-        [[(id)layer valueForKey:@"geometryFlipped"] boolValue] != flipped)
-        [(id)layer setValue:@(flipped) forKey:@"geometryFlipped"];
+        ((CALayer *)layer).geometryFlipped != flipped)
+        ((CALayer *)layer).geometryFlipped = flipped;
     /* Sublayers that blend with what is under them (a compositingFilter such
      * as destinationOut cutting a hole in a dimming layer) blend within the
      * view's layers, as Core Animation composites a layer tree on its own,
