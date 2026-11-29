@@ -6929,3 +6929,11 @@ Target app (total `^MISSING`): 0 -> 0.
 A new test, tests/foundation/kvc.m, asks the same key of different classes and of a subclass, and covers getters named `isKey` and `getKey`, ivars, and undefined keys. A walk with freed memory poisoned runs clean, and Settings draws as before.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## NSString: searching a range without copying it
+
+`componentsSeparatedByString:` copied the rest of the string before each search, so splitting a long string into lines took time proportional to its length squared. Reading a Metal library's manifest split it this way on each load. It now reads the characters once and cuts the parts from them. `rangeOfString:options:range:` searches the range in place instead of searching a copy of it, and honours `NSAnchoredSearch`, which it ignored before. Short strings are searched from a buffer on the stack.
+
+A new test, tests/foundation/search.m, covers ranged, backwards, anchored and case-insensitive searches, and splits with empty parts, separators at the ends, overlapping separators and 20,000 lines.
+
+Target app (total `^MISSING`): 0 -> 0.

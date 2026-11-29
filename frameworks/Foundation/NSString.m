@@ -522,27 +522,52 @@ static void check_index(NSString *s, NSUInteger index, const char *what) {
 - (BOOL)hasPrefix:(NSString *)p { return p && CFStringHasPrefix(CFS(self), CFS(p)); }
 - (BOOL)hasSuffix:(NSString *)s { return s && CFStringHasSuffix(CFS(self), CFS(s)); }
 
-- (NSRange)rangeOfString:(NSString *)needle options:(NSStringCompareOptions)mask {
-    NSUInteger n = self.length, m = needle.length;
+/* Where pin[0..m) first (or, backwards, last) occurs in hay within
+ * [from, to); anchored, only at the start (or end) of that range. Case
+ * folding, if asked, is already done. */
+static NSRange find_chars(const unichar *hay, NSUInteger from, NSUInteger to, const unichar *pin, NSUInteger m,
+                          NSStringCompareOptions mask) {
     NSRange none = {NSNotFound, 0};
-    if (!needle || m == 0 || m > n) return none;
-    unichar *hay = malloc(n * sizeof(unichar)), *pin = malloc(m * sizeof(unichar));
-    [self getCharacters:hay range:NSMakeRange(0, n)];
+    if (m == 0 || to < from || to - from < m) return none;
+    size_t bytes = m * sizeof(unichar);
+    if (mask & NSBackwardsSearch) {
+        NSUInteger last = to - m;
+        for (NSUInteger i = last + 1; i-- > from;) {
+            if (hay[i] == pin[0] && !memcmp(hay + i, pin, bytes)) return NSMakeRange(i, m);
+            if (mask & NSAnchoredSearch) break;
+        }
+    } else {
+        for (NSUInteger i = from; i + m <= to; i++) {
+            if (hay[i] == pin[0] && !memcmp(hay + i, pin, bytes)) return NSMakeRange(i, m);
+            if (mask & NSAnchoredSearch) break;
+        }
+    }
+    return none;
+}
+static void fold_ascii(unichar *c, NSUInteger n) {
+    for (NSUInteger i = 0; i < n; i++) if (c[i] >= 'A' && c[i] <= 'Z') c[i] += 32;
+}
+- (NSRange)rangeOfString:(NSString *)needle options:(NSStringCompareOptions)mask {
+    return [self rangeOfString:needle options:mask range:NSMakeRange(0, self.length)];
+}
+- (NSRange)rangeOfString:(NSString *)needle options:(NSStringCompareOptions)mask range:(NSRange)range {
+    check_index(self, NSMaxRange(range), "rangeOfString:options:range:");
+    NSUInteger m = needle.length;
+    NSRange none = {NSNotFound, 0};
+    if (!needle || m == 0 || m > range.length) return none;
+    unichar hstack[256], pstack[64];
+    unichar *hay = range.length <= 256 ? hstack : malloc(range.length * sizeof(unichar));
+    unichar *pin = m <= 64 ? pstack : malloc(m * sizeof(unichar));
+    [self getCharacters:hay range:range];
     [needle getCharacters:pin range:NSMakeRange(0, m)];
     if (mask & NSCaseInsensitiveSearch) {
-        for (NSUInteger i = 0; i < n; i++) if (hay[i] >= 'A' && hay[i] <= 'Z') hay[i] += 32;
-        for (NSUInteger i = 0; i < m; i++) if (pin[i] >= 'A' && pin[i] <= 'Z') pin[i] += 32;
+        fold_ascii(hay, range.length);
+        fold_ascii(pin, m);
     }
-    NSRange found = none;
-    if (mask & NSBackwardsSearch) {
-        for (NSUInteger i = n - m + 1; i-- > 0;)
-            if (!memcmp(hay + i, pin, m * sizeof(unichar))) { found = NSMakeRange(i, m); break; }
-    } else {
-        for (NSUInteger i = 0; i + m <= n; i++)
-            if (!memcmp(hay + i, pin, m * sizeof(unichar))) { found = NSMakeRange(i, m); break; }
-    }
-    free(hay);
-    free(pin);
+    NSRange found = find_chars(hay, 0, range.length, pin, m, mask);
+    if (found.location != NSNotFound) found.location += range.location;
+    if (hay != hstack) free(hay);
+    if (pin != pstack) free(pin);
     return found;
 }
 - (NSRange)rangeOfString:(NSString *)needle { return [self rangeOfString:needle options:0]; }
@@ -705,12 +730,6 @@ static BOOL is_blank(unichar c) { return c == ' ' || c == '\t' || c == '\n' || c
     free(out);
     return r;
 }
-- (NSRange)rangeOfString:(NSString *)needle options:(NSStringCompareOptions)mask range:(NSRange)range {
-    check_index(self, NSMaxRange(range), "rangeOfString:options:range:");
-    NSRange r = [[self substringWithRange:range] rangeOfString:needle options:mask];
-    if (r.location != NSNotFound) r.location += range.location;
-    return r;
-}
 - (BOOL)containsString:(NSString *)s { return [self rangeOfString:s].location != NSNotFound; }
 
 - (NSString *)substringWithRange:(NSRange)range {
@@ -746,20 +765,22 @@ static BOOL is_blank(unichar c) { return c == ' ' || c == '\t' || c == '\n' || c
     return [self stringByAppendingString:tail];
 }
 - (NSArray *)componentsSeparatedByString:(NSString *)separator {
+    NSUInteger n = self.length, m = separator.length;
+    if (!m || m > n) return [NSArray arrayWithObject:[self copy]];
     NSMutableArray *parts = [NSMutableArray array];
-    NSUInteger start = 0, n = self.length, m = separator.length;
-    if (!m) return [NSArray arrayWithObject:[self copy]];
-    while (start <= n) {
-        NSRange rest = NSMakeRange(start, n - start);
-        NSString *tail = [self substringWithRange:rest];
-        NSRange hit = [tail rangeOfString:separator];
-        if (hit.location == NSNotFound) {
-            [parts addObject:tail];
-            break;
-        }
-        [parts addObject:[tail substringToIndex:hit.location]];
-        start += hit.location + m;
+    unichar *hay = malloc(n * sizeof(unichar)), *pin = malloc(m * sizeof(unichar));
+    [self getCharacters:hay range:NSMakeRange(0, n)];
+    [separator getCharacters:pin range:NSMakeRange(0, m)];
+    NSUInteger start = 0;
+    for (;;) {
+        NSRange hit = find_chars(hay, start, n, pin, m, 0);
+        NSUInteger end = hit.location == NSNotFound ? n : hit.location;
+        [parts addObject:end > start ? [[NSString alloc] initWithCharacters:hay + start length:end - start] : @""];
+        if (hit.location == NSNotFound) break;
+        start = end + m;
     }
+    free(hay);
+    free(pin);
     return [parts copy];
 }
 - (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement {
