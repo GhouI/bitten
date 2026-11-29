@@ -7323,3 +7323,18 @@ minus, xmark or arrow; `.on.rectangle` adds one behind), `.capsule`,
 (filled ones knock the glyph out), and `.dashed` outlines are dashed.
 - Test: tests/appkit/symbols.m (the containers draw beyond the glyph).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Images drawn upright in flipped views keep their context honest
+
+`-drawInRect:fromRect:operation:fraction:respectFlipped:hints:` flipped the
+transform to draw upright in a flipped view but left the current
+NSGraphicsContext saying "flipped", so system symbols, which draw by the
+context's flippedness, came out upside down: the Settings search field's
+magnifying glass had its handle at the top right and the Terminal page's
+text-size icon read "∀∀". The context now says y runs up while that draw
+runs. Drawing handlers likewise now see a context (and transform) in their
+image's own orientation, as on macOS. The app's deliberate mirror of the
+"Below" toolbar-layout icon (`scaleEffect(y: -1)`) is unchanged.
+- Test: tests/appkit/imageflip.m (a symbol and a handler image drawn with
+  respectFlipped in a flipped context).
+Target app (total `^MISSING`): 0 -> 0.

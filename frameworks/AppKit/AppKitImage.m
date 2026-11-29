@@ -624,9 +624,18 @@ static NSMutableSet<NSString *> *missing_images;
         CGContextTranslateCTM(c, rect.origin.x, rect.origin.y);
         if (_size.width > 0 && _size.height > 0)
             CGContextScaleCTM(c, rect.size.width / _size.width, rect.size.height / _size.height);
+        /* The handler draws in the image's own orientation (as on macOS,
+         * where it draws into the image's buffer) and its context says so. */
+        NSGraphicsContext *outer = [NSGraphicsContext currentContext];
+        if (outer.isFlipped != _handlerFlipped) {
+            CGContextTranslateCTM(c, 0, _size.height);
+            CGContextScaleCTM(c, 1, -1);
+        }
+        [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:_handlerFlipped]];
         CGContextSaveGState(c);
         _handler(NSMakeRect(0, 0, _size.width, _size.height));
         CGContextRestoreGState(c);
+        [NSGraphicsContext setCurrentContext:outer];
         CGContextEndTransparencyLayer(c);
         CGContextRestoreGState(c);
         return;
