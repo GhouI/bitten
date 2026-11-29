@@ -6846,6 +6846,8 @@ Target app (total `^MISSING`): 0 -> 0.
 
 The size and count are now kept in a small object per view and updated in place.
 
-The Shortcuts page's first placement fell from about 250 ms to 195 ms. `tools/settings-bench.py` gives 3.1 s for nine page switches, down from about 4.0 s. Screenshots are unchanged.
+The Shortcuts page's first placement fell from about 250 ms to 195 ms, and the formatting no longer shows in the profile. Screenshots are unchanged.
+
+The first benchmark after the change gave 3.1 s for nine page switches, down from about 4.0 s. Later interleaved runs of the old and new code spread from 3.1 to 6.3 s, because the benchmark also counts the app's own background work. So the benchmark cannot show this change, and the 3.1 s figure doesn't stand.
 
 Target app (total `^MISSING`): 0 -> 0.
