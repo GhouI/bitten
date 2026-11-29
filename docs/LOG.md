@@ -7463,3 +7463,13 @@ the set of keys it read, which is only needed until it is filed under each
 key. `_track` now drops the set once filed: the sets are gone from the
 live counts and growth over 15 cycles fell from about 9 MB to 1.7 MB.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Stroking without hypot
+
+The stroke outliner (segment normals, joins, dash lengths) and the arc
+helpers measured vectors with `hypot`, slow in glibc for overflow care that
+drawing coordinates never need; in a profile of switching to the target
+app's Terminal settings page, `hypot` was 3.5% of its Canvas drawing (#449
+did the same for curve flattening). Path code now uses `vlen`
+(`sqrt(x*x + y*y)`); the Terminal and Themes pages are pixel-identical.
+Target app (total `^MISSING`): 0 -> 0.
