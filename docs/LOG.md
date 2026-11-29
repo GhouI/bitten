@@ -6945,3 +6945,11 @@ Every layout pass called `updateConstraintsForSubtreeIfNeeded` on the whole tree
 `bn_layout_tree` fell from 1.81% to 1.01% of samples while switching Settings pages. tests/appkit/layout.m now covers `updateConstraints` running once per flag in a nested view, a flag cleared before the pass, and a freed flagged view. A walk with freed memory poisoned runs clean, and the main window draws the same.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Auto Layout: constraints found from the views that hold them
+
+Each window's views are laid out as they are drawn, and each pass searched the whole view tree (300 to 1,100 views here) for constraints. Only three views in the target app hold any. Views that hold constraints, and stack views, which make their own, are now kept in a set by address. A pass takes those inside its tree and orders them as the tree walk met them, by their subview index paths, so the solver sees constraints in the same order as before. A view leaves the set when it is freed.
+
+`collect` was 1.01% of samples while switching Settings pages and is now below 0.05%. Tests pass, a walk with freed memory poisoned runs clean, and the main window and Settings pages draw the same.
+
+Target app (total `^MISSING`): 0 -> 0.
