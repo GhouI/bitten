@@ -58,9 +58,10 @@ windows no longer leaks.
 4. **SwiftUI state of views that leave.** A host's state storage
    (`_RenderContext.storage`, keyed by place in the tree) is never pruned.
    So a view that leaves the tree and comes back gets its old `@State`,
-   where SwiftUI would start it afresh. Keys for places that never return
-   (rows with new identities) also accumulate, about a hundred strings per
-   walk through Settings. Pruning must keep what placement builds
+   where SwiftUI would start it afresh, and keys for places that never
+   return (rows with new identities) stay. (The strings that grow by about a
+   hundred per walk through Settings are the app's own: keymap bindings it
+   builds again.) Pruning must keep what placement builds
    (GeometryReader content) and what hidden but kept content holds (a
    TabView's other tabs). So it belongs at kept-tree builds, over the keys
    touched since the previous one.
