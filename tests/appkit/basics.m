@@ -661,6 +661,26 @@ int main(void) {
         [kw removeObserver:winWatch forKeyPath:@"effectiveAppearance"];
     }
 
+    /* setSubviews: reorders the views it keeps, removes the others and
+     * adds new ones, by identity (equal but distinct views are distinct) */
+    {
+        NSView *parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+        NSMutableArray *kids = [NSMutableArray array];
+        for (int i = 0; i < 6; i++) {
+            NSView *v = [[NSView alloc] initWithFrame:NSZeroRect];
+            [parent addSubview:v];
+            [kids addObject:v];
+        }
+        NSView *fresh = [[NSView alloc] initWithFrame:NSZeroRect];
+        parent.subviews = @[ kids[4], kids[0], fresh, kids[2] ];
+        CHECK(parent.subviews.count == 4 && parent.subviews[0] == kids[4] && parent.subviews[1] == kids[0] &&
+              parent.subviews[2] == fresh && parent.subviews[3] == kids[2]);
+        CHECK(fresh.superview == parent && [kids[4] superview] == parent);
+        CHECK([kids[1] superview] == nil && [kids[3] superview] == nil && [kids[5] superview] == nil);
+        parent.subviews = @[];
+        CHECK(parent.subviews.count == 0 && fresh.superview == nil && [kids[0] superview] == nil);
+    }
+
     puts("AppKit basics ok");
     return 0;
 }

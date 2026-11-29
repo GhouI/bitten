@@ -55,6 +55,12 @@ NSApplication *NSApp;
 - (void)_bn_forgetWindow:(NSWindow *)w;
 @end
 void bn_layout_view_freed(NSView *v);
+/* Counts changes to any view's subviews: a caller that checked an order
+ * can tell nothing has moved since (SwiftUI hosts ordering their AppKit
+ * views on every layout). */
+static unsigned long subviews_generation;
+unsigned long bn_subviews_generation(void) { return __atomic_load_n(&subviews_generation, __ATOMIC_RELAXED); }
+static void subviews_changed(void) { __atomic_add_fetch(&subviews_generation, 1, __ATOMIC_RELAXED); }
 @implementation NSView
 /* A window or superview going away leaves its views without one (they
  * don't own it, and may outlive it). */
@@ -331,6 +337,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
 - (void)addSubview:(NSView *)view {
     if (!view) return;
     [view removeFromSuperview];
+    subviews_changed();
     _subviews = [_subviews mutableCopy];
     [_subviews addObject:view];
     view->_superview = self;
@@ -344,6 +351,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     NSUInteger i = other ? [_subviews indexOfObjectIdenticalTo:other] : NSNotFound;
     if (i == NSNotFound) i = place == NSWindowBelow ? 0 : _subviews.count;
     else if (place == NSWindowAbove) i++;
+    subviews_changed();
     _subviews = [_subviews mutableCopy];
     [_subviews insertObject:view atIndex:i];
     view->_superview = self;
@@ -357,6 +365,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     [old removeFromSuperview];
     if (!replacement) return;
     [replacement removeFromSuperview];
+    subviews_changed();
     _subviews = [_subviews mutableCopy];
     [_subviews insertObject:replacement atIndex:MIN(i, _subviews.count)];
     replacement->_superview = self;
@@ -365,8 +374,15 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     self.needsDisplay = YES;
 }
 - (void)setSubviews:(NSArray<NSView *> *)views {
+    /* which of the current subviews stay: by identity, in one pass (a
+     * search of the new list for each was quadratic, and SwiftUI hosts
+     * reorder their AppKit views this way as they lay out) */
+    CFMutableSetRef keep = CFSetCreateMutable(NULL, (CFIndex)views.count, NULL);
+    for (NSView *v in views) CFSetAddValue(keep, (__bridge void *)v);
     for (NSView *v in [_subviews copy])
-        if (![views containsObject:v]) [v removeFromSuperview];
+        if (!CFSetContainsValue(keep, (__bridge void *)v)) [v removeFromSuperview];
+    CFRelease(keep);
+    subviews_changed();
     _subviews = [NSMutableArray array];
     for (NSView *v in views) {
         if (v->_superview && v->_superview != self) [v removeFromSuperview];
@@ -378,6 +394,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     self.needsDisplay = YES;
 }
 - (void)sortSubviewsUsingFunction:(NSComparisonResult (*)(id, id, void *))compare context:(void *)context {
+    subviews_changed();
     _subviews = [_subviews mutableCopy];
     [_subviews sortUsingComparator:^NSComparisonResult(id a, id b) { return compare(a, b, context); }];
     self.needsDisplay = YES;
@@ -393,6 +410,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     if (!s) return;
     NSMutableArray *rest = [s->_subviews mutableCopy];
     [rest removeObjectIdenticalTo:self];
+    subviews_changed();
     s->_subviews = rest;
     _superview = nil;
     [self _setWindow:nil];

@@ -583,6 +583,16 @@ open class _HostingViewBase: NSView {
     var order: [NSView] = []
     root.collectPlatformViews(&order)
     if order.count < 2 { return }
+    // Nothing to do when no view's subviews changed and the tree wants the
+    // order it wanted when this was last checked (reading `subviews` copies
+    // the whole array).
+    let generation = _bn_subviews_generation()
+    let ids = order.map { ObjectIdentifier($0) }
+    if generation == _orderedAtGeneration && ids == _orderedIDs { return }
+    defer {
+      _orderedAtGeneration = _bn_subviews_generation()
+      _orderedIDs = ids
+    }
     let current = subviews
     let inTree = Set(order.map { ObjectIdentifier($0) })
     let placed = current.filter { inTree.contains(ObjectIdentifier($0)) }
@@ -592,6 +602,9 @@ open class _HostingViewBase: NSView {
     var next = wanted.makeIterator()
     subviews = current.map { v in isPlaced.contains(ObjectIdentifier(v)) ? next.next()! : v }
   }
+
+  var _orderedAtGeneration: UInt = .max
+  var _orderedIDs: [ObjectIdentifier] = []
 
   override open var isFlipped: Bool { return true }
   @objc func _bn_drawsOwnSubviews() -> Bool { return true }
@@ -869,3 +882,5 @@ public struct NSHostingSizingOptions: OptionSet, Sendable {
   public static let preferredContentSize = NSHostingSizingOptions(rawValue: 1 << 3)
   public static let standardBounds: NSHostingSizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
 }
+
+@_silgen_name("bn_subviews_generation") internal func _bn_subviews_generation() -> UInt
