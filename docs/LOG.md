@@ -7272,3 +7272,17 @@ square of ⌘, an eye with iris and pupil, and three rules thin to thick.
 - Test: tests/appkit/symbols.m checks that eye and lineweight are not the
   stand-in and that command differs from keyboard.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Symbols: diagonal arrow pairs, grids, stacks, text size
+
+Rendering every symbol the target app asks for side by side showed four drawn
+wrong though "known": `arrow.up.left.and.arrow.down.right` (the pane zoom
+button) as a four-way tangle, `rectangle.grid.2x2` as a plain rectangle,
+`rectangle.stack` the same as `rectangle.on.rectangle`, and `textformat.size`
+as an I-beam. Diagonal pairs are now two arrows, out to the corners when the
+name starts "up" (expand) and in otherwise (contract); `rectangle.grid.CxR`
+is C x R small boxes; `rectangle.stack` a card with two edges behind it; and
+`textformat.size` a small and a large A.
+- Test: tests/appkit/symbols.m (expand leaves the middle clear; a grid is
+  not a rectangle).
+Target app (total `^MISSING`): 0 -> 0.

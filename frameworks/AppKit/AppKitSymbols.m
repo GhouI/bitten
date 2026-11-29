@@ -109,6 +109,42 @@ static void circular(struct pen *p, bool clockwise, CGFloat r) {
     ln(p, ex - h * cos(t + M_PI / 4), ey - h * sin(t + M_PI / 4));
 }
 
+/* arrow.up.left.and.arrow.down.right and its kin: two diagonal arrows,
+ * pointing out to the corners when the name starts "up" (expand) and in
+ * towards the middle otherwise (arrow.down.right.and.arrow.up.left,
+ * contract). Returns 0 unless both halves name a diagonal. */
+static int diagonal_pair(struct pen *p, const struct sym *s) {
+    int split = -1;
+    for (int i = 0; i < s->n; i++)
+        if (!strcmp(s->tok[i], "and")) split = i;
+    if (split < 2) return 0;
+    struct sym half[2];
+    memset(half, 0, sizeof half);
+    for (int i = 1; i < split && half[0].n < MAXTOK; i++) half[0].tok[half[0].n++] = s->tok[i];
+    for (int i = split + 1; i < s->n && half[1].n < MAXTOK; i++)
+        if (strcmp(s->tok[i], "arrow")) half[1].tok[half[1].n++] = s->tok[i];
+    CGFloat a[2];
+    for (int k = 0; k < 2; k++) {
+        int vertical = has(&half[k], "up") || has(&half[k], "down");
+        int sideways = has(&half[k], "left") || has(&half[k], "right");
+        if (!vertical || !sideways || !direction(&half[k], &a[k])) return 0;
+    }
+    bool out = has(&half[0], "up");
+    for (int k = 0; k < 2; k++) {
+        CGFloat dx = cos(a[k]), dy = sin(a[k]);
+        /* the arrow sits in the quadrant it points to (out) or the opposite one (in) */
+        CGFloat near = 0.1, far = 0.42, sx = out ? 1 : -1;
+        CGFloat x0 = 0.5 + sx * dx * (out ? near : far), y0 = 0.5 + sx * dy * (out ? near : far);
+        CGFloat x1 = 0.5 + sx * dx * (out ? far : near), y1 = 0.5 + sx * dy * (out ? far : near);
+        seg(p, x0, y0, x1, y1);
+        CGFloat h = 0.17;
+        mv(p, x1 - h * cos(a[k] - M_PI / 4), y1 - h * sin(a[k] - M_PI / 4));
+        ln(p, x1, y1);
+        ln(p, x1 - h * cos(a[k] + M_PI / 4), y1 - h * sin(a[k] + M_PI / 4));
+    }
+    return 1;
+}
+
 /* The base glyph, in the unit square. Returns 0 for an unknown base. */
 static int glyph(struct pen *p, const struct sym *s) {
     CGFloat a;
@@ -144,6 +180,8 @@ static int glyph(struct pen *p, const struct sym *s) {
             CGPathAddArc(p->stroke, &p->m, 0.5 + d * 0.1, 0.52, 0.17, -M_PI / 2, M_PI / 2, !back);
             ln(p, 0.5 - d * 0.1, 0.69);
             chevron(p, back ? M_PI : 0, 0.5 - d * 0.28, 0.35, 0.3);
+        } else if (has(s, "and") && diagonal_pair(p, s)) {
+            /* drawn by diagonal_pair */
         } else if (has(s, "and")) {
             /* arrow.up.and.down, arrow.left.and.right and the like: both ways. */
             if (has(s, "up") || has(s, "down")) {
@@ -250,6 +288,27 @@ static int glyph(struct pen *p, const struct sym *s) {
         box(p, 0.1, 0.2, 0.8, 0.6, 0.08);
         CGFloat x = has(s, "right") || has(s, "trailing") ? 0.65 : 0.35;
         seg(p, x, 0.2, x, 0.8);
+        return 1;
+    }
+    if (!strcmp(b, "rectangle") && has(s, "grid")) {
+        /* grid.CxR: C columns of R small rounded boxes */
+        int cols = 2, rows = 2;
+        for (int i = 0; i < s->n; i++) {
+            int cc, rr;
+            char tail;
+            if (sscanf(s->tok[i], "%dx%d%c", &cc, &rr, &tail) == 2 && cc >= 1 && rr >= 1 && cc <= 4 && rr <= 4)
+                cols = cc, rows = rr;
+        }
+        const CGFloat gap = 0.12, w = (0.8 - gap * (cols - 1)) / cols, h = (0.8 - gap * (rows - 1)) / rows;
+        for (int c = 0; c < cols; c++)
+            for (int r = 0; r < rows; r++) box(p, 0.1 + c * (w + gap), 0.1 + r * (h + gap), w, h, 0.06);
+        return 1;
+    }
+    if (!strcmp(b, "rectangle") && has(s, "stack")) {
+        /* a card with the edges of two more behind it */
+        box(p, 0.1, 0.36, 0.8, 0.5, 0.08);
+        seg(p, 0.2, 0.25, 0.8, 0.25);
+        seg(p, 0.3, 0.14, 0.7, 0.14);
         return 1;
     }
     if (!strcmp(b, "rectangle") || !strcmp(b, "macwindow") || !strcmp(b, "uiwindow") || !strcmp(b, "menubar")) {
@@ -409,6 +468,14 @@ static int glyph(struct pen *p, const struct sym *s) {
     if (!strcmp(b, "power")) {
         arc(p, 0.5, 0.52, 0.3, -M_PI / 2 + 0.6, 3 * M_PI / 2 - 0.6, false);
         seg(p, 0.5, 0.12, 0.5, 0.48);
+        return 1;
+    }
+    if (!strcmp(b, "textformat") && has(s, "size")) {
+        /* a small A beside a large one */
+        mv(p, 0.06, 0.82); ln(p, 0.2, 0.46); ln(p, 0.34, 0.82);
+        seg(p, 0.11, 0.69, 0.29, 0.69);
+        mv(p, 0.4, 0.82); ln(p, 0.66, 0.16); ln(p, 0.92, 0.82);
+        seg(p, 0.49, 0.6, 0.83, 0.6);
         return 1;
     }
     if (!strcmp(b, "character") || !strcmp(b, "textformat") || !strcmp(b, "text")) {

@@ -1,7 +1,8 @@
 // System symbol images are drawn from their names: each known name puts
 // ink in its square, filled variants knock their glyph out of the fill,
 // and unknown names still draw something (an outline, unlike eye or
-// lineweight); command is its looped square, not a keyboard. SYMBOLS_PPM=path writes the grid.
+// lineweight); command is its looped square, not a keyboard; the expand
+// arrows point to the corners and a grid is boxes, not one rectangle. SYMBOLS_PPM=path writes the grid.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,7 @@ static const char *names[] = {
     "clock", "globe", "lock", "circle.lefthalf.filled",
     "arrow.up.and.down", "chevron.left.forwardslash.chevron.right", "person", "no.such.symbol",
     "rectangle.split.2x1", "rectangle.split.1x2", "command", "keyboard", "eye", "lineweight",
+    "arrow.up.left.and.arrow.down.right", "rectangle.grid.2x2", "rectangle",
 };
 enum { N = sizeof names / sizeof *names, S = 32, COLS = 8 };
 
@@ -68,6 +70,19 @@ int main(void) {
         for (int y = 0; y < S; y++)
             for (int x = 0; x < S; x++) {
                 int a = ((34 / COLS) * S + y) * W + (34 % COLS) * S + x, b = ((35 / COLS) * S + y) * W + (35 % COLS) * S + x;
+                differ += (px[a * 4] < 0x80) != (px[b * 4] < 0x80);
+            }
+        CHECK(differ > 40);
+        /* the expand arrows point out to the corners, leaving the middle clear */
+        {
+            int i = 38, x = (i % COLS) * S + S / 2, y = (i / COLS) * S + S / 2;
+            CHECK(px[(y * W + x) * 4] > 0xC0);
+        }
+        /* a grid is not a plain rectangle */
+        differ = 0;
+        for (int y = 0; y < S; y++)
+            for (int x = 0; x < S; x++) {
+                int a = ((39 / COLS) * S + y) * W + (39 % COLS) * S + x, b = ((40 / COLS) * S + y) * W + (40 % COLS) * S + x;
                 differ += (px[a * 4] < 0x80) != (px[b * 4] < 0x80);
             }
         CHECK(differ > 40);
