@@ -696,7 +696,8 @@ internal func _menuItems<V: View>(_ content: V) -> [_MenuItemEntry] {
   var out: [_MenuItemEntry] = []
   func walk(_ n: _ViewNode) {
     if let b = n as? _ButtonNode {
-      out.append(_MenuItemEntry(title: b.title, action: b.action, shortcut: b.environment._keyboardShortcut, children: nil))
+      out.append(_MenuItemEntry(title: b.title, action: b.menuEntries == nil ? b.action : nil,
+                                shortcut: b.environment._keyboardShortcut, children: b.menuEntries))
       return
     }
     if n is _DividerNode {

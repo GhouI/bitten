@@ -592,6 +592,15 @@ open class _HostingViewBase: NSView {
   /// Hit testing in SwiftUI's z-order: an AppKit view of a representable
   /// gets the click only where nothing SwiftUI draws above it takes it
   /// (a representable used as a background stays behind the buttons).
+  /// A right click on SwiftUI content with a context menu shows it.
+  override open func menu(for event: NSEvent) -> NSMenu? {
+    let p = convert(event.locationInWindow, from: nil)
+    if let entries = _contextMenuEntries(_layout(), at: CGPoint(x: p.x, y: p.y)) {
+      let items = entries()
+      if !items.isEmpty { return _bn_contextMenu(items) }
+    }
+    return super.menu(for: event)
+  }
   override open func hitTest(_ point: NSPoint) -> NSView? {
     if isHidden { return nil }
     let p = convert(point, from: superview)

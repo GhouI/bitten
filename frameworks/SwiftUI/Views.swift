@@ -1631,6 +1631,8 @@ extension EnvironmentValues {
 
 internal final class _ButtonNode: _ViewNode {
   let action: () -> Void
+  /// A Menu's items: in a menu built from views, it is a submenu.
+  var menuEntries: [_MenuItemEntry]? = nil
   /// The label's text, for menus.
   var title: String {
     var out = ""

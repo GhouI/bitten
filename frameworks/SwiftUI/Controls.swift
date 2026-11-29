@@ -1411,6 +1411,7 @@ public struct Menu<Label: View, Content: View>: View {
       // A pop-up menu: the first item's action stands in for choosing one.
       items.first(where: { !$0.isSeparator })?.action?()
     }, style: inputs.environment._buttonStyle, environment: inputs.environment)
+    button.menuEntries = items
     return _ViewOutputs(button)
   }
   public init<S: StringProtocol>(_ title: S, @ViewBuilder content: () -> Content) where Label == Text {

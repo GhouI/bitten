@@ -6716,3 +6716,13 @@ Target app (total `^MISSING`): 0 -> 0.
 A non-colour style is now kept as a text modifier. It uses the existing class-backed case, so Text's frozen layout is unchanged. It is resolved against the text's environment when drawn.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## SwiftUI: context menus
+
+`.contextMenu(menuItems:)` did nothing, and the target app uses it nine times. It now wraps the view in a node that holds the menu's items. A right click on a hosting view finds the innermost such node under the pointer and pops up an NSMenu built from its buttons, dividers and nested menus. Shortcuts show as key equivalents. Each item holds the target that runs its action, so the menu leaves nothing behind once it closes.
+
+A `Menu` inside a menu built from views (a context menu, or the menu bar's commands) is now a submenu. Before, it stood in for its first item's action.
+
+In Settings ▸ Themes, a right click on a built-in theme now offers Duplicate Theme.
+
+Target app (total `^MISSING`): 0 -> 0.
