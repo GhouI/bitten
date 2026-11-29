@@ -1178,3 +1178,32 @@ struct HelpAndMenus: View {
     return bad
   }
 }
+
+// defaultScrollAnchor(.bottom): a scroll view starts at the end of its
+// content, and short content sits at the bottom.
+struct BottomAnchored: View {
+  let rows: Int
+  var body: some View {
+    ScrollView {
+      VStack(spacing: 0) {
+        ForEach(0..<rows, id: \.self) { i in
+          (i == rows - 1 ? Color(red: 1, green: 0, blue: 0) : Color(red: 0, green: 0, blue: 1)).frame(height: 10)
+        }
+      }
+    }.defaultScrollAnchor(.bottom)
+  }
+}
+@_silgen_name("swl_swiftui_scrollanchor") public func scrollAnchor() -> Int {
+  return MainActor.assumeIsolated {
+    var bad = 0
+    // 10 rows of 10 in 40 points: the last (red) row is the bottom one shown.
+    var px = render(BottomAnchored(rows: 10), 20, 40)
+    if px(10, 35) != red { bad |= 1 }
+    if px(10, 5) != blue { bad |= 2 }
+    // 2 rows in 40 points: they sit at the bottom, white above.
+    px = render(BottomAnchored(rows: 2), 20, 40)
+    if px(10, 35) != red { bad |= 4 }
+    if px(10, 5) != white { bad |= 8 }
+    return bad
+  }
+}
