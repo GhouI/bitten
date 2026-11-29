@@ -63,9 +63,11 @@ func dispatchCases() -> [String] {
   add("workitem \(ran) \(cancelled.isCancelled) \(item.isCancelled) \(notifiedItem)")
   // asyncAfter ordering
   let abox = Box(); let asem = DispatchSemaphore(value: 0)
-  q.asyncAfter(deadline: .now() + 0.06) { abox.add(2); asem.signal() }
-  q.asyncAfter(deadline: .now() + 0.02) { abox.add(1); asem.signal() }
-  q.asyncAfter(wallDeadline: .now() + 0.04) { abox.add(3); asem.signal() }
+  // (100 ms apart: each takes its own "now", and a loaded machine can
+  // stall between the calls)
+  q.asyncAfter(deadline: .now() + 0.3) { abox.add(2); asem.signal() }
+  q.asyncAfter(deadline: .now() + 0.1) { abox.add(1); asem.signal() }
+  q.asyncAfter(wallDeadline: .now() + 0.2) { abox.add(3); asem.signal() }
   for _ in 0..<3 { _ = asem.wait(timeout: .now() + 5) }
   add("asyncAfter \(abox.items)")
   // time arithmetic

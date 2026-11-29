@@ -6988,3 +6988,11 @@ A new differential test, tests/swiftlib/jdbehaviour.swift, compares 33 failing a
 - A Decimal from anything but a number is a type mismatch with no description.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## JSON parser: surrogates and leading zeros as swift-foundation has them
+
+A new differential test, tests/swiftlib/jpbehaviour.swift, runs 36 documents through JSONDecoder: escapes, surrogate pairs, numbers, whitespace, repeated keys and malformed input. It compares the results with swift-foundation, whose JSON coders macOS 14 and later use. The parser now rejects a `\u` escape that is a lone or unpaired surrogate, where it put in U+FFFD. It also rejects a number with a leading zero (`01`, `-01`) and, as swift-foundation does, `0e1`.
+
+tests/swiftlib/dispbehaviour.swift scheduled three `asyncAfter` blocks 20 ms apart, each from its own "now", and once ran them out of order on a loaded machine. They are now 100 ms apart.
+
+Target app (total `^MISSING`): 0 -> 0.
