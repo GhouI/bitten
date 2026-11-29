@@ -178,8 +178,15 @@ extern BOOL bn_dragging_route(NSWindow *w, NSEvent *e);
     if (!hit || hit == self._bn_frameView) hit = [self.contentView hitTest:p];
     return hit;
 }
+void bn_tooltip_hide(void);
+void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow);
 - (void)sendEvent:(NSEvent *)event {
     if (bn_dragging_route(self, event)) return;
+    /* A click, key or scroll puts a tool tip away; movement may show one. */
+    if (event.type == NSEventTypeMouseMoved)
+        bn_tooltip_moved(self, [self _bn_hitView:event.locationInWindow], event.locationInWindow);
+    else if (event.type != NSEventTypeFlagsChanged && event.type != NSEventTypeKeyUp)
+        bn_tooltip_hide();
     switch (event.type) {
     case NSEventTypeLeftMouseDown:
     case NSEventTypeRightMouseDown: {
