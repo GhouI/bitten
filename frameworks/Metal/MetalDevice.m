@@ -11,6 +11,7 @@
  * name, each covered pixel is shaded, and the colour is blended into the
  * attachment. Drawables come from CAMetalLayer and are handed back to it
  * when presented. */
+#include <pthread.h>
 #import <Metal/Metal.h>
 #include <math.h>
 #include <objc/message.h>
@@ -461,6 +462,9 @@ typedef struct {
     MTLScissorRect scissor;
     BOOL scissorSet;
     float blend[4];
+    BOOL cleared;      /* the pass cleared its target (to clear) */
+    float clear[4];
+    int draws;         /* made so far in the pass */
 } DrawState;
 
 static void shade_vertex(DrawState *s, uint32_t vid, uint32_t iid, VOut *out) {
@@ -650,9 +654,157 @@ static void raster_triangle(DrawState *s, const VOut *v0, const VOut *v1, const 
     }
 }
 
+/* ---- repeated first draws ----
+ * A terminal frame clears its target and then draws every cell's
+ * background with one full-screen triangle, a shader run for each pixel,
+ * though the cells rarely change between frames. A pass's first draw
+ * after a clear writes a pure function of what it is given: the pipeline,
+ * the draw, the viewport, the target and clear colour, and the bytes of
+ * the buffers its functions read (draws that read textures are left out).
+ * So the target's pixels after such a draw are kept with those inputs, and
+ * the same draw later copies them instead of shading every pixel again. */
+typedef struct {
+    uint8_t *key;
+    size_t key_len;
+    uint8_t *pixels;
+    size_t pixels_len;
+    unsigned long used;
+} Memo;
+#define MEMOS 6
+static Memo memos[MEMOS];
+static unsigned long memo_clock;
+static pthread_mutex_t memo_lock = PTHREAD_MUTEX_INITIALIZER;
+
+typedef struct { uint8_t *p; size_t n, cap; bool ok; } KeyBuf;
+static void key_add(KeyBuf *k, const void *p, size_t n) {
+    if (!k->ok) return;
+    if (k->n + n > k->cap) {
+        size_t cap = (k->cap ? k->cap * 2 : 1024);
+        while (cap < k->n + n) cap *= 2;
+        uint8_t *q = realloc(k->p, cap);
+        if (!q) { k->ok = false; return; }
+        k->p = q, k->cap = cap;
+    }
+    memcpy(k->p + k->n, p, n);
+    k->n += n;
+}
+static bool key_function(KeyBuf *k, BNMTLFunction *f, Bindings *b) {
+    if (!f) return true;
+    key_add(k, &f->_entry, sizeof f->_entry);
+    for (int i = 0; i < f->_nargs; i++) {
+        Arg *a = &f->_args[i];
+        if (a->kind == A_TEXTURE || a->kind == A_SAMPLER || a->kind == A_OTHER) return false;
+        key_add(k, &a->kind, sizeof a->kind);
+        key_add(k, &a->slot, sizeof a->slot);
+        if (a->kind != A_BUFFER) continue;
+        const void *p = NULL;
+        size_t n = 0;
+        if (a->index >= 0 && a->index < 31) {
+            if (b->bytes[a->index]) {
+                p = b->bytes[a->index].bytes, n = b->bytes[a->index].length;
+            } else if (b->buffers[a->index]) {
+                BNMTLBuffer *buf = b->buffers[a->index];
+                NSUInteger off = b->offsets[a->index];
+                if (off > buf->_length) return false;
+                p = (const uint8_t *)buf->_bytes + off, n = buf->_length - off;
+            }
+        }
+        uint64_t len = p ? n : UINT64_MAX;
+        key_add(k, &len, sizeof len);
+        if (p) key_add(k, p, n);
+    }
+    return true;
+}
+static int format_bytes(int format) {
+    switch (format) {
+    case F_R8: return 1;
+    case F_RG8: return 2;
+    case F_RGBA16F: return 8;
+    case F_RGBA32F: return 16;
+    default: return 4;
+    }
+}
+/* The inputs of a pass's first draw, or NULL when its result is not kept. */
+static uint8_t *memo_key(DrawState *s, MTLPrimitiveType type, NSUInteger start, NSUInteger count, NSUInteger instances,
+                         NSUInteger base, const uint32_t *indices, size_t *len) {
+    if (!s->cleared || s->draws != 0) return NULL;
+    BNMTLPipeline *p = s->p;
+    KeyBuf k = {NULL, 0, 0, true};
+    key_add(&k, &p->_blend, sizeof p->_blend);
+    MTLBlendFactor bf[4] = {p->_srcRGB, p->_dstRGB, p->_srcA, p->_dstA};
+    MTLBlendOperation bo[2] = {p->_opRGB, p->_opA};
+    key_add(&k, bf, sizeof bf);
+    key_add(&k, bo, sizeof bo);
+    key_add(&k, &p->_mask, sizeof p->_mask);
+    key_add(&k, p->_map, sizeof p->_map);
+    NSUInteger draw[5] = {type, start, count, instances, base};
+    key_add(&k, draw, sizeof draw);
+    if (indices) key_add(&k, indices, count * sizeof *indices);
+    key_add(&k, &s->vp, sizeof s->vp);
+    key_add(&k, &s->scissorSet, sizeof s->scissorSet);
+    if (s->scissorSet) key_add(&k, &s->scissor, sizeof s->scissor);
+    key_add(&k, s->blend, sizeof s->blend);
+    key_add(&k, s->clear, sizeof s->clear);
+    int32_t t[4] = {s->target->width, s->target->height, s->target->bytes_per_row, s->target->format};
+    key_add(&k, t, sizeof t);
+    if (!key_function(&k, p->_vertex, s->vb) || !key_function(&k, p->_fragment, s->fb) || !k.ok) {
+        free(k.p);
+        return NULL;
+    }
+    *len = k.n;
+    return k.p;
+}
+static size_t target_bytes(const struct bn_mtl_texture *t) { return (size_t)t->height * (size_t)t->bytes_per_row; }
+static bool memo_replay(DrawState *s, const uint8_t *key, size_t len) {
+    bool hit = false;
+    pthread_mutex_lock(&memo_lock);
+    for (int i = 0; i < MEMOS; i++) {
+        Memo *m = &memos[i];
+        if (m->key && m->key_len == len && m->pixels_len == target_bytes(s->target) && !memcmp(m->key, key, len)) {
+            memcpy(s->target->data, m->pixels, m->pixels_len);
+            m->used = ++memo_clock;
+            hit = true;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&memo_lock);
+    return hit;
+}
+static void memo_keep(DrawState *s, uint8_t *key, size_t len) {
+    size_t n = target_bytes(s->target);
+    uint8_t *pixels = n <= (16u << 20) ? malloc(n) : NULL;
+    if (!pixels) { free(key); return; }
+    memcpy(pixels, s->target->data, n);
+    pthread_mutex_lock(&memo_lock);
+    Memo *m = &memos[0];
+    for (int i = 1; i < MEMOS; i++)
+        if (!memos[i].key || (m->key && memos[i].used < m->used)) m = &memos[i];
+    free(m->key);
+    free(m->pixels);
+    *m = (Memo){key, len, pixels, n, ++memo_clock};
+    pthread_mutex_unlock(&memo_lock);
+}
+
+static void draw_shaded(DrawState *s, MTLPrimitiveType type, NSUInteger start, NSUInteger count, NSUInteger instances,
+                        NSUInteger base, const uint32_t *indices);
 static void draw(DrawState *s, MTLPrimitiveType type, NSUInteger start, NSUInteger count, NSUInteger instances,
                  NSUInteger base, const uint32_t *indices) {
     if (!s->p || !s->p->_vertex || !s->target || !s->target->data || !count) return;
+    size_t len = 0;
+    uint8_t *key = memo_key(s, type, start, count, instances, base, indices, &len);
+    s->draws++;
+    if (key && memo_replay(s, key, len)) {
+        TRACE("draw %s/%s: the same as before, copied\n", s->p->_vertex->_name.UTF8String ?: "?",
+              s->p->_fragment ? s->p->_fragment->_name.UTF8String ?: "?" : "-");
+        free(key);
+        return;
+    }
+    draw_shaded(s, type, start, count, instances, base, indices);
+    if (key) memo_keep(s, key, len);
+}
+
+static void draw_shaded(DrawState *s, MTLPrimitiveType type, NSUInteger start, NSUInteger count, NSUInteger instances,
+                        NSUInteger base, const uint32_t *indices) {
     TRACE("draw %s/%s type %lu, %lu vertices x %lu instances\n", s->p->_vertex->_name.UTF8String ?: "?",
           s->p->_fragment ? s->p->_fragment->_name.UTF8String ?: "?" : "-", (unsigned long)type, (unsigned long)count,
           (unsigned long)instances);
@@ -696,8 +848,16 @@ static void draw(DrawState *s, MTLPrimitiveType type, NSUInteger start, NSUInteg
             if (c.loadAction == MTLLoadActionClear) {
                 MTLClearColor cc = c.clearColor;
                 float col[4] = {(float)cc.red, (float)cc.green, (float)cc.blue, (float)cc.alpha};
-                for (int y = 0; y < _target->_t.height; y++)
-                    for (int x = 0; x < _target->_t.width; x++) store_pixel(&_target->_t, x, y, col);
+                /* one pixel converted, then copied across the first row and down */
+                struct bn_mtl_texture *t = &_target->_t;
+                if (t->width > 0 && t->height > 0) {
+                    store_pixel(t, 0, 0, col);
+                    size_t bpp = (size_t)format_bytes(t->format), row = (size_t)t->width * bpp;
+                    for (size_t x = 1; x < (size_t)t->width; x++) memcpy(t->data + x * bpp, t->data, bpp);
+                    for (int y = 1; y < t->height; y++) memcpy(t->data + (size_t)y * t->bytes_per_row, t->data, row);
+                }
+                _s.cleared = YES;
+                memcpy(_s.clear, col, sizeof col);
             }
             _s.vp = (MTLViewport){0, 0, _target->_t.width, _target->_t.height, 0, 1};
         }

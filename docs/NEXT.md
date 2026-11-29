@@ -10,10 +10,10 @@ windows no longer leaks.
 
 ## What stands in the way
 
-1. **Speed.** Idle with the main window up: about 9% CPU, nearly all the
-   terminal panes' cursor-blink frames rasterized in software
-   (`cell_bg_fragment`, `raster_triangle`); paused display links no longer
-   wake the process. Nine Settings page switches cost about 3–4 s of CPU, the
+1. **Speed.** Idle with the main window up: about 2% CPU. A pane's
+   cursor-blink frame copies its unchanged cell backgrounds (a pass's first
+   draw after a clear is kept with its inputs) and shades only the glyphs and
+   the cursor; paused display links no longer wake the process. Nine Settings page switches cost about 3–4 s of CPU, the
    idle terminals' share included (`tools/settings-bench.py` measures it,
    but runs vary widely with the app's own background work: compare
    interleaved runs or profile shares;
