@@ -6867,3 +6867,16 @@ An object's associations used to be separate entries in the hash chain of the ob
 In a profile of Settings page switches, `objc_getAssociatedObject`'s self time fell from 1.42% to 1.04% of samples. Tests pass, and a Settings walk with freed memory poisoned runs clean.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## NSView's subviews are copied on change, not on read
+
+`-[NSView subviews]` returned a copy of the subview array, and it is read for every view on every layout and drawing pass. Each copy retained every subview and released them again. The array is now replaced rather than changed in place once it has been handed out: adding, inserting, replacing, sorting or removing a subview works on a fresh copy, and reading returns the array itself.
+
+In a profile of Settings page switches:
+- `-[NSView subviews]` fell from 1.08% to 0.12% of samples, including what it calls;
+- `CFArrayCreate` fell from 0.97% to 0.14%;
+- the layout pass fell from 7.6% to 6.4%.
+
+The earlier try at this was judged on the noisy page-switch benchmark and reverted; profile shares are the measure here. Tests pass, and a Settings walk with freed memory poisoned runs clean.
+
+Target app (total `^MISSING`): 0 -> 0.

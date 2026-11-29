@@ -182,7 +182,10 @@ static void bn_autoresize_axis(CGFloat delta, BOOL flexLo, BOOL flexLen, BOOL fl
     _needsDisplay = YES;
     [self _bn_syncLayerGeometry];
 }
-- (NSArray *)subviews { return [_subviews copy]; }
+/* The subviews array is replaced, never changed in place, once handed out:
+ * a mutation works on a fresh copy, so reading needs no copy (it is read
+ * for every view on every layout and drawing pass). */
+- (NSArray *)subviews { return _subviews; }
 - (NSView *)superview { return _superview; }
 - (NSWindow *)window { return _window; }
 - (BOOL)needsDisplay { return _needsDisplay; }
@@ -326,6 +329,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
 - (void)addSubview:(NSView *)view {
     if (!view) return;
     [view removeFromSuperview];
+    _subviews = [_subviews mutableCopy];
     [_subviews addObject:view];
     view->_superview = self;
     view.nextResponder = self;
@@ -338,6 +342,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     NSUInteger i = other ? [_subviews indexOfObjectIdenticalTo:other] : NSNotFound;
     if (i == NSNotFound) i = place == NSWindowBelow ? 0 : _subviews.count;
     else if (place == NSWindowAbove) i++;
+    _subviews = [_subviews mutableCopy];
     [_subviews insertObject:view atIndex:i];
     view->_superview = self;
     view.nextResponder = self;
@@ -350,6 +355,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     [old removeFromSuperview];
     if (!replacement) return;
     [replacement removeFromSuperview];
+    _subviews = [_subviews mutableCopy];
     [_subviews insertObject:replacement atIndex:MIN(i, _subviews.count)];
     replacement->_superview = self;
     replacement.nextResponder = self;
@@ -359,7 +365,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
 - (void)setSubviews:(NSArray<NSView *> *)views {
     for (NSView *v in [_subviews copy])
         if (![views containsObject:v]) [v removeFromSuperview];
-    [_subviews removeAllObjects];
+    _subviews = [NSMutableArray array];
     for (NSView *v in views) {
         if (v->_superview && v->_superview != self) [v removeFromSuperview];
         [_subviews addObject:v];
@@ -370,6 +376,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     self.needsDisplay = YES;
 }
 - (void)sortSubviewsUsingFunction:(NSComparisonResult (*)(id, id, void *))compare context:(void *)context {
+    _subviews = [_subviews mutableCopy];
     [_subviews sortUsingComparator:^NSComparisonResult(id a, id b) { return compare(a, b, context); }];
     self.needsDisplay = YES;
 }
@@ -382,7 +389,9 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
 - (void)removeFromSuperview {
     NSView *s = _superview;
     if (!s) return;
-    [s->_subviews removeObject:self];
+    NSMutableArray *rest = [s->_subviews mutableCopy];
+    [rest removeObjectIdenticalTo:self];
+    s->_subviews = rest;
     _superview = nil;
     [self _setWindow:nil];
     s.needsDisplay = YES;
