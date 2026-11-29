@@ -497,6 +497,114 @@ static int glyph(struct pen *p, const struct sym *s) {
         ring(p, hi + r, hi + r, r);
         return 1;
     }
+    if (!strcmp(b, "sun")) {
+        /* a disc and its rays (eight for sun.max, short ones for sun.min) */
+        bool small = has(s, "min");
+        ring(p, 0.5, 0.5, small ? 0.13 : 0.16);
+        CGFloat r0 = small ? 0.24 : 0.27, r1 = small ? 0.3 : 0.42;
+        for (int k = 0; k < 8; k++) {
+            CGFloat t = k * M_PI / 4;
+            seg(p, 0.5 + r0 * cos(t), 0.5 + r0 * sin(t), 0.5 + r1 * cos(t), 0.5 + r1 * sin(t));
+        }
+        return 1;
+    }
+    if (!strcmp(b, "gauge")) {
+        /* a dial: most of a circle, tick dots and a needle */
+        arc(p, 0.5, 0.56, 0.38, M_PI * 0.8, M_PI * 2.2, false);
+        for (int k = 0; k < 5; k++) {
+            CGFloat t = M_PI * (0.9 + 0.3 * k);
+            dot(p, 0.5 + 0.27 * cos(t), 0.56 + 0.27 * sin(t), 0.025);
+        }
+        CGFloat t = M_PI * 1.25; /* a third of the way round */
+        for (int i = 0; i < s->n; i++)
+            if (strstr(s->tok[i], "percent")) t = M_PI * (0.8 + 1.4 * atoi(s->tok[i]) / 100.0);
+        seg(p, 0.5, 0.56, 0.5 + 0.24 * cos(t), 0.56 + 0.24 * sin(t));
+        dot(p, 0.5, 0.56, 0.05);
+        return 1;
+    }
+    if (!strcmp(b, "hand") && has(s, "raised")) {
+        /* an open palm: four fingers, a thumb and the heel of the hand */
+        for (int k = 0; k < 4; k++) {
+            CGFloat x = 0.3 + 0.12 * k, top = k == 0 || k == 3 ? 0.22 : 0.12;
+            mv(p, x, 0.55);
+            ln(p, x, top);
+        }
+        mv(p, 0.3, 0.55);
+        CGPathAddQuadCurveToPoint(p->stroke, &p->m, 0.3, 0.9, 0.55, 0.9);
+        CGPathAddQuadCurveToPoint(p->stroke, &p->m, 0.72, 0.9, 0.84, 0.66);
+        ln(p, 0.92, 0.48);
+        mv(p, 0.66, 0.55);
+        ln(p, 0.66, 0.4);
+        return 1;
+    }
+    if (!strcmp(b, "shippingbox") || !strcmp(b, "cube")) {
+        /* a box seen from above a corner */
+        CGMutablePathRef t = has(s, "fill") ? p->fill : p->stroke;
+        CGPathMoveToPoint(t, &p->m, 0.5, 0.1);
+        CGPathAddLineToPoint(t, &p->m, 0.88, 0.28);
+        CGPathAddLineToPoint(t, &p->m, 0.88, 0.72);
+        CGPathAddLineToPoint(t, &p->m, 0.5, 0.9);
+        CGPathAddLineToPoint(t, &p->m, 0.12, 0.72);
+        CGPathAddLineToPoint(t, &p->m, 0.12, 0.28);
+        CGPathCloseSubpath(t);
+        if (!has(s, "fill")) {
+            mv(p, 0.12, 0.28);
+            ln(p, 0.5, 0.46);
+            ln(p, 0.88, 0.28);
+            seg(p, 0.5, 0.46, 0.5, 0.9);
+        }
+        return 1;
+    }
+    if (!strcmp(b, "waveform")) {
+        /* a trace with a spike (waveform.path.ecg) or bars of differing height */
+        if (has(s, "ecg") || has(s, "path")) {
+            mv(p, 0.06, 0.55);
+            ln(p, 0.3, 0.55);
+            ln(p, 0.38, 0.4);
+            ln(p, 0.48, 0.82);
+            ln(p, 0.58, 0.18);
+            ln(p, 0.66, 0.55);
+            ln(p, 0.94, 0.55);
+        } else {
+            const CGFloat h[7] = {0.16, 0.34, 0.24, 0.5, 0.3, 0.4, 0.16};
+            for (int k = 0; k < 7; k++) seg(p, 0.14 + 0.12 * k, 0.5 - h[k] / 2 * 1.4, 0.14 + 0.12 * k, 0.5 + h[k] / 2 * 1.4);
+        }
+        return 1;
+    }
+    if (!strcmp(b, "point") && has(s, "connected")) {
+        /* three points joined in a triangle (dotted: in dashes) */
+        const CGFloat pt[3][2] = {{0.22, 0.25}, {0.8, 0.4}, {0.32, 0.8}};
+        bool dotted = has(s, "dotted");
+        for (int k = 0; k < 3; k++) {
+            const CGFloat *a = pt[k], *c = pt[(k + 1) % 3];
+            int pieces = dotted ? 4 : 1;
+            for (int d = 0; d < pieces; d++) {
+                CGFloat t0 = 0.2 + 0.6 * d / pieces, t1 = 0.2 + 0.6 * (d + (dotted ? 0.5 : 1)) / pieces;
+                seg(p, a[0] + (c[0] - a[0]) * t0, a[1] + (c[1] - a[1]) * t0, a[0] + (c[0] - a[0]) * t1, a[1] + (c[1] - a[1]) * t1);
+            }
+        }
+        for (int k = 0; k < 3; k++) ring(p, pt[k][0], pt[k][1], 0.08);
+        return 1;
+    }
+    if (!strcmp(b, "desktopcomputer") || !strcmp(b, "display") || !strcmp(b, "laptopcomputer")) {
+        bool laptop = !strcmp(b, "laptopcomputer"), both = has(s, "macbook");
+        if (laptop) {
+            box(p, 0.2, 0.25, 0.6, 0.4, 0.04);
+            seg(p, 0.08, 0.72, 0.92, 0.72);
+        } else {
+            CGFloat w = both ? 0.62 : 0.8;
+            box(p, 0.1, 0.16, w, 0.48, 0.05);
+            seg(p, 0.1 + w / 2, 0.64, 0.1 + w / 2, 0.76);
+            seg(p, 0.1 + w / 2 - 0.12, 0.78, 0.1 + w / 2 + 0.12, 0.78);
+            if (both) {
+                /* the laptop in front, at the lower right */
+                CGPathAddRect(p->fill, &p->m, CGRectMake(0.52, 0.5, 0.36, 0.28));
+                box(p, 0.55, 0.53, 0.3, 0.22, 0.02);
+                seg(p, 0.46, 0.84, 0.94, 0.84);
+            }
+        }
+        return 1;
+    }
     if (!strcmp(b, "speaker")) {
         /* a box and its cone, then wave.N sound arcs */
         bool fill = has(s, "fill");

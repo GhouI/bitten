@@ -20,6 +20,8 @@ static const char *names[] = {
     "arrow.up.and.down", "chevron.left.forwardslash.chevron.right", "person", "no.such.symbol",
     "rectangle.split.2x1", "rectangle.split.1x2", "command", "keyboard", "eye", "lineweight",
     "arrow.up.left.and.arrow.down.right", "rectangle.grid.2x2", "rectangle", "speaker.slash",
+    "shippingbox.fill", "sun.max", "gauge.with.dots.needle.33percent", "hand.raised.fill", "waveform.path.ecg",
+    "point.3.connected.trianglepath.dotted", "desktopcomputer.and.macbook",
 };
 enum { N = sizeof names / sizeof *names, S = 32, COLS = 8 };
 
@@ -60,8 +62,8 @@ int main(void) {
         CHECK(!dark[0] && dark[1]);
         /* the stand-in for an unknown name is an outline, empty in the
          * middle; the eye's pupil and the middle rule are not */
-        int centre[4] = {31, 36, 37, 41}; /* and speaker.slash's stroke */
-        for (int k = 0; k < 4; k++) {
+        int centre[5] = {31, 36, 37, 41, 42}; /* and speaker.slash's stroke, the filled box */
+        for (int k = 0; k < 5; k++) {
             int i = centre[k], x = (i % COLS) * S + S / 2, y = (i / COLS) * S + S / 2;
             CHECK((px[(y * W + x) * 4] < 0x80) == (k > 0));
         }
