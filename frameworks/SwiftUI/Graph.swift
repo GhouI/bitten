@@ -387,9 +387,9 @@ extension View {
     if let want = _debugViewOf, "\(Self.self)".contains(want) {
       _dbg("bitten: view \(Self.self) dark \(inputs.environment.colorScheme == .dark): \(String(describing: value))")
     }
-    let body = _withObservation(inputs) { value.body }
+    let body = _Box(_withObservation(inputs) { value.body })
     if let want = _debugBodyOf, "\(Self.self)".hasPrefix(want) { _dbg("bitten: body of \(Self.self) is \(Body.self)") }
-    let out = Body._makeView(view: _GraphValue({ body }), inputs: inputs.child(0))
+    let out = Body._makeView(view: _GraphValue({ body.value }), inputs: inputs.child(0))
     if _debugTree { _debugLabel(out.node, Self.self) }
     return out
   }
@@ -412,8 +412,8 @@ extension View {
 internal func _bodyViewList<V: View>(_ view: _GraphValue<V>, _ inputs: _ViewListInputs) -> _ViewListOutputs {
   var value = view.value
   _installDynamicProperties(&value, inputs: inputs.base)
-  let body = _withObservation(inputs.base) { value.body }
-  let out = V.Body._makeViewList(view: _GraphValue({ body }), inputs: _ViewListInputs(inputs.base.child(0)))
+  let body = _Box(_withObservation(inputs.base) { value.body })
+  let out = V.Body._makeViewList(view: _GraphValue({ body.value }), inputs: _ViewListInputs(inputs.base.child(0)))
   if _debugTree { for n in out.nodes { _debugLabel(n, V.self) } }
   return out
 }

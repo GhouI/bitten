@@ -267,18 +267,21 @@ extension ModifiedContent: View where Content: View, Modifier: ViewModifier {
       let w = withUnsafeBytes(of: &c) { r in (0..<min(2, r.count / 8)).map { String(r.load(fromByteOffset: $0 * 8, as: UInt.self), radix: 16) } }
       _dbg("bitten: modified geometry \(w) modifier \(Modifier.self)")
     }
-    return Modifier._makeView(modifier: _GraphValue({ v.modifier }), inputs: inputs.named("m")) { _, i in
-      Content._makeView(view: _GraphValue({ v.content }), inputs: i.named("c"))
+    // One boxed copy the closures share: capturing `v` itself would copy
+    // the whole subtree into each closure, at every level of a deep chain.
+    let box = _Box(v)
+    return Modifier._makeView(modifier: _GraphValue({ box.value.modifier }), inputs: inputs.named("m")) { _, i in
+      Content._makeView(view: _GraphValue({ box.value.content }), inputs: i.named("c"))
     }
   }
   /// The modifier decides: environment and trait modifiers pass the
   /// content's elements through (a ForEach with `.disabled` in a picker or
   /// stack is still one element per view), others wrap them.
   public static func _makeViewList(view: _GraphValue<ModifiedContent>, inputs: _ViewListInputs) -> _ViewListOutputs {
-    let v = view.value
-    return Modifier._makeViewList(modifier: _GraphValue({ v.modifier }),
+    let box = _Box(view.value)
+    return Modifier._makeViewList(modifier: _GraphValue({ box.value.modifier }),
                                   inputs: _ViewListInputs(inputs.base.named("m"))) { _, i in
-      Content._makeViewList(view: _GraphValue({ v.content }), inputs: _ViewListInputs(i.base.named("c")))
+      Content._makeViewList(view: _GraphValue({ box.value.content }), inputs: _ViewListInputs(i.base.named("c")))
     }
   }
 }
@@ -288,9 +291,9 @@ extension ModifiedContent: ViewModifier where Content: ViewModifier, Modifier: V
   public func body(content: _ViewModifier_Content<ModifiedContent>) -> Never { fatalError("no body") }
   public static func _makeView(modifier: _GraphValue<ModifiedContent>, inputs: _ViewInputs,
                                body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-    let m = modifier.value
-    return Modifier._makeView(modifier: _GraphValue({ m.modifier }), inputs: inputs) { _, i in
-      Content._makeView(modifier: _GraphValue({ m.content }), inputs: i, body: body)
+    let box = _Box(modifier.value)
+    return Modifier._makeView(modifier: _GraphValue({ box.value.modifier }), inputs: inputs) { _, i in
+      Content._makeView(modifier: _GraphValue({ box.value.content }), inputs: i, body: body)
     }
   }
 }
