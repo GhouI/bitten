@@ -21,14 +21,93 @@ public struct URL: Equatable, Hashable, Sendable {
     self.init(string: string, encodingInvalidCharacters: true)
   }
   public init?(string: __shared String, encodingInvalidCharacters: Bool) {
-    guard !string.isEmpty else { return nil }
-    if let u = NSURL(string: string) {
+    guard !string.isEmpty, let checked = URL._checked(string, encoding: encodingInvalidCharacters) else { return nil }
+    if let u = NSURL(string: checked) {
       _url = u
-    } else if encodingInvalidCharacters, let u = NSURL(string: URL._percentEncodeInvalid(string)) {
+    } else if encodingInvalidCharacters, let u = NSURL(string: URL._percentEncodeInvalid(checked)) {
       _url = u
     } else {
       return nil
     }
+  }
+
+  /// The string as RFC 3986 allows each part of it, as swift-foundation
+  /// (and so macOS 14 and later) parses it: a host may hold only its own
+  /// characters (or be an IP literal in brackets); in the path, query and
+  /// fragment, other characters (and a "%" that starts no escape) are
+  /// percent-encoded as UTF-8, or make the string invalid when not encoding.
+  static func _checked(_ s: String, encoding: Bool) -> String? {
+    let b = Array(s.utf8)
+    func isAlpha(_ c: UInt8) -> Bool { return (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) }
+    func isDigit(_ c: UInt8) -> Bool { return c >= 0x30 && c <= 0x39 }
+    func isHex(_ c: UInt8) -> Bool { return isDigit(c) || (c >= 0x41 && c <= 0x46) || (c >= 0x61 && c <= 0x66) }
+    func unreserved(_ c: UInt8) -> Bool { return isAlpha(c) || isDigit(c) || c == 0x2D || c == 0x2E || c == 0x5F || c == 0x7E }
+    func subDelim(_ c: UInt8) -> Bool { return "!$&'()*+,;=".utf8.contains(c) }
+    var i = 0
+    var out: [UInt8] = []
+    // scheme
+    if let first = b.first, isAlpha(first) {
+      var j = 1
+      while j < b.count, isAlpha(b[j]) || isDigit(b[j]) || b[j] == 0x2B || b[j] == 0x2D || b[j] == 0x2E { j += 1 }
+      if j < b.count, b[j] == 0x3A { out.append(contentsOf: b[0...j]); i = j + 1 }
+    }
+    // authority: userinfo@host:port, the host checked
+    if i + 1 < b.count, b[i] == 0x2F, b[i + 1] == 0x2F {
+      out.append(contentsOf: [0x2F, 0x2F])
+      i += 2
+      var end = i
+      while end < b.count, b[end] != 0x2F, b[end] != 0x3F, b[end] != 0x23 { end += 1 }
+      let authority = b[i..<end]
+      var hostStart = authority.startIndex
+      if let at = authority.lastIndex(of: 0x40) { hostStart = at + 1 }
+      var hostEnd = authority.endIndex
+      if hostStart < hostEnd, b[hostStart] == 0x5B {
+        guard let close = authority[hostStart...].firstIndex(of: 0x5D) else { return nil }
+        // (an address, with a zone after an escaped "%": [fe80::1%25en0])
+        for c in b[(hostStart + 1)..<close] where !(unreserved(c) || subDelim(c) || c == 0x3A || c == 0x25) { return nil }
+        hostEnd = close + 1
+      } else {
+        if let colon = authority[hostStart...].firstIndex(of: 0x3A) { hostEnd = colon }
+        var k = hostStart
+        while k < hostEnd {
+          let c = b[k]
+          if c == 0x25 {
+            guard k + 2 < hostEnd, isHex(b[k + 1]), isHex(b[k + 2]) else { return nil }
+            k += 3
+            continue
+          }
+          if !(unreserved(c) || subDelim(c)) { return nil }
+          k += 1
+        }
+      }
+      out.append(contentsOf: authority)
+      i = end
+    }
+    // path, query and fragment
+    var part = 0   // 0 path, 1 query, 2 fragment
+    while i < b.count {
+      let c = b[i]
+      if c == 0x3F && part == 0 { part = 1; out.append(c); i += 1; continue }
+      if c == 0x23 && part < 2 { part = 2; out.append(c); i += 1; continue }
+      if c == 0x25 {
+        if i + 2 < b.count, isHex(b[i + 1]), isHex(b[i + 2]) {
+          out.append(contentsOf: b[i...(i + 2)])
+          i += 3
+          continue
+        }
+      } else if unreserved(c) || subDelim(c) || c == 0x3A || c == 0x40 || c == 0x2F || (part > 0 && c == 0x3F) {
+        out.append(c)
+        i += 1
+        continue
+      }
+      guard encoding else { return nil }
+      let hex = Array("0123456789ABCDEF".utf8)
+      out.append(0x25)
+      out.append(hex[Int(c >> 4)])
+      out.append(hex[Int(c & 15)])
+      i += 1
+    }
+    return String(decoding: out, as: UTF8.self)
   }
   /// The reference resolved against the base as RFC 3986 says ("../x?y"
   /// against https://h.com/a/b/c is https://h.com/a/x?y).
