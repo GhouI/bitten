@@ -31,13 +31,19 @@
     __weak id object;
     BOOL has_object;
     void (^block)(NSNotification *);
+    unsigned long long seq;       /* registration order, across the lists */
 }
 @end
 @implementation BNObservation
 @end
 
+/* Observations are kept by name (and those for any name apart), so that a
+ * post looks only at the registrations it can reach. They are delivered in
+ * the order they were made, the two lists merged by registration number. */
 @implementation NSNotificationCenter {
-    NSMutableArray<BNObservation *> *_observations;
+    NSMutableDictionary<NSString *, NSMutableArray<BNObservation *> *> *_byName;
+    NSMutableArray<BNObservation *> *_anyName;
+    unsigned long long _nextSeq;
     NSRecursiveLock *_lock;
 }
 + (NSNotificationCenter *)defaultCenter {
@@ -49,21 +55,36 @@
 }
 - (instancetype)init {
     if ((self = [super init])) {
-        _observations = [NSMutableArray array];
+        _byName = [NSMutableDictionary dictionary];
+        _anyName = [NSMutableArray array];
         _lock = [NSRecursiveLock new];
     }
     return self;
 }
 /* Registrations that can no longer be delivered: a selector observer that
  * has gone (as on macOS, it needn't remove itself), or one for a sender
- * that has gone. Called with the lock held. */
-- (void)_bn_prune {
-    for (NSUInteger i = _observations.count; i-- > 0;) {
-        BNObservation *o = _observations[i];
+ * that has gone. Called with the lock held, on the lists a call touches. */
+static void prune(NSMutableArray<BNObservation *> *list) {
+    for (NSUInteger i = list.count; i-- > 0;) {
+        BNObservation *o = list[i];
         BOOL observerGone = !o->block && !o->observer;
         BOOL senderGone = o->has_object && !o->object;
-        if (observerGone || senderGone) [_observations removeObjectAtIndex:i];
+        if (observerGone || senderGone) [list removeObjectAtIndex:i];
     }
+}
+- (NSMutableArray<BNObservation *> *)_bn_listFor:(NSString *)name {
+    if (!name) return _anyName;
+    NSMutableArray *list = _byName[name];
+    if (!list) _byName[name] = list = [NSMutableArray array];
+    return list;
+}
+- (void)_bn_add:(BNObservation *)o {
+    [_lock lock];
+    o->seq = ++_nextSeq;
+    NSMutableArray *list = [self _bn_listFor:o->name];
+    prune(list);
+    [list addObject:o];
+    [_lock unlock];
 }
 - (void)addObserver:(id)observer selector:(SEL)selector name:(NSNotificationName)name object:(id)object {
     if (!observer || !selector) return;
@@ -74,10 +95,7 @@
     o->name = [name copy];
     o->object = object;
     o->has_object = object != nil;
-    [_lock lock];
-    [self _bn_prune];
-    [_observations addObject:o];
-    [_lock unlock];
+    [self _bn_add:o];
 }
 - (id)addObserverForName:(NSNotificationName)name object:(id)object queue:(id)queue usingBlock:(void (^)(NSNotification *))block {
     BNObservation *o = [BNObservation new];
@@ -86,22 +104,27 @@
     o->object = object;
     o->has_object = object != nil;
     o->block = [block copy];
-    [_lock lock];
-    [_observations addObject:o];
-    [_lock unlock];
+    [self _bn_add:o];
     return o;
 }
 - (void)removeObserver:(id)observer { [self removeObserver:observer name:nil object:nil]; }
 - (void)removeObserver:(id)observer name:(NSNotificationName)name object:(id)object {
     void *identity = (__bridge void *)observer;
     [_lock lock];
-    for (NSUInteger i = _observations.count; i-- > 0;) {
-        BNObservation *o = _observations[i];
-        if (o->observer_identity != identity && o != observer) continue;
-        if (name && ![o->name isEqualToString:name]) continue;
-        if (object && o->object != object) continue;
-        [_observations removeObjectAtIndex:i];
+    NSMutableArray *lists = [NSMutableArray arrayWithObject:_anyName];
+    if (name) {
+        if (_byName[name]) [lists addObject:_byName[name]];
+    } else {
+        [lists addObjectsFromArray:_byName.allValues];
     }
+    for (NSMutableArray<BNObservation *> *list in lists)
+        for (NSUInteger i = list.count; i-- > 0;) {
+            BNObservation *o = list[i];
+            if (o->observer_identity != identity && o != observer) continue;
+            if (name && ![o->name isEqualToString:name]) continue;
+            if (object && o->object != object) continue;
+            [list removeObjectAtIndex:i];
+        }
     [_lock unlock];
 }
 - (void)postNotification:(NSNotification *)note {
@@ -110,12 +133,20 @@
     if (debug)
         fprintf(stderr, "bitten: notification %s object %s\n", note.name.UTF8String ?: "",
                 note.object ? object_getClassName(note.object) : "nil");
+    NSString *name = note.name;
     [_lock lock];
-    [self _bn_prune];
-    NSArray<BNObservation *> *snapshot = [_observations copy];
+    NSMutableArray<BNObservation *> *named = name ? _byName[name] : nil;
+    if (named) prune(named);
+    prune(_anyName);
+    /* the two lists merged in registration order */
+    NSUInteger n1 = named.count, n2 = _anyName.count, i = 0, j = 0;
+    NSMutableArray<BNObservation *> *snapshot = [NSMutableArray arrayWithCapacity:n1 + n2];
+    while (i < n1 || j < n2) {
+        if (j >= n2 || (i < n1 && named[i]->seq < _anyName[j]->seq)) [snapshot addObject:named[i++]];
+        else [snapshot addObject:_anyName[j++]];
+    }
     [_lock unlock];
     for (BNObservation *o in snapshot) {
-        if (o->name && ![o->name isEqualToString:note.name]) continue;
         if (o->has_object && o->object != note.object) continue;
         if (o->block) {
             o->block(note);
