@@ -994,6 +994,11 @@ typedef NS_ENUM(NSInteger, NSImageSymbolScale) {
 - (NSImage *)imageWithLocale:(nullable id)locale;
 @end
 
+@interface NSBundle (NSBundleImageExtension)
+- (nullable NSImage *)imageForResource:(NSImageName)name;
+- (nullable NSString *)pathForImageResource:(NSImageName)name;
+@end
+
 
 APPKIT_EXTERN NSPasteboardType const NSPasteboardTypeString, NSPasteboardTypePNG, NSPasteboardTypeTIFF,
     NSPasteboardTypeFileURL, NSPasteboardTypeURL, NSPasteboardTypeRTF, NSPasteboardTypeRTFD, NSPasteboardTypeHTML,

@@ -5,6 +5,8 @@
  * windows), these give the answer of a window that is on the active
  * Space, not being resized, under a plain mouse. */
 #import <AppKit/AppKit.h>
+
+NSImage *bn_asset_catalog_image(NSBundle *bundle, NSString *name);
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <math.h>
@@ -286,7 +288,10 @@ static const char kPresentingKey, kSheetWindowKey;
 - (NSImage *)imageForResource:(NSImageName)name {
     NSString *path = [self pathForImageResource:name];
     if (path) return [[NSImage alloc] initWithContentsOfFile:path];
-    return [NSImage imageNamed:name];
+    /* then this bundle's asset catalog (framework and package bundles have
+     * their own); only the main bundle's lookups go through imageNamed: */
+    NSImage *image = bn_asset_catalog_image(self, name);
+    return image ?: (self == [NSBundle mainBundle] ? [NSImage imageNamed:name] : nil);
 }
 - (NSString *)pathForImageResource:(NSImageName)name {
     if (name.pathExtension.length) return [self pathForResource:name ofType:nil];
