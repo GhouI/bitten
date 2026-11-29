@@ -15,6 +15,18 @@ enum Failure: Error { case broken(String) }
 final class Box { var n = 1 }
 struct Outer { struct Inner { var v: Int8 }; var inner: Inner }
 struct Holder { var mode: Mode; var shape: Shape; var point: Point? }
+private struct Priv<K> {}
+struct GOuter<T> { fileprivate struct P<U> {} }
+// Private generic types: their own arguments are part of the name (the
+// anonymous context around a private declaration repeats its generic
+// signature). Unqualified only: the qualified form names the context by
+// address.
+let privateCases: [(String, String)] = [
+  (String(describing: Priv<Int>.self), "Priv<Int>"),
+  (String(describing: Wrapper<Priv<Int>>.self), "Wrapper<Priv<Int>>"),
+  (String(describing: GOuter<Int>.P<String>.self), "P<String>"),
+  (String(describing: [Priv<String>].self), "Array<Priv<String>>"),
+]
 
 func describeCases() -> [(String, String)] {
   var out: [(String, String)] = []
@@ -116,6 +128,7 @@ let expected: [(String, String)] = [
   let got = describeCases()
   var bad = 0
   if got.count != expected.count { print("describe: \(got.count) cases, \(expected.count) expected"); return 1 }
+  for (g, e) in privateCases where g != e { print("describe private: \(g.debugDescription), want \(e.debugDescription)"); bad += 1 }
   for (i, (g, e)) in zip(got, expected).enumerated() {
     if g.0 != e.0 { print("describe case \(i): describing \(g.0.debugDescription), want \(e.0.debugDescription)"); bad += 1 }
     if g.1 != e.1 { print("describe case \(i): reflecting \(g.1.debugDescription), want \(e.1.debugDescription)"); bad += 1 }

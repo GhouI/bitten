@@ -7415,3 +7415,19 @@ The text is sharp and `draw_image` is down to 2.3%.
 - Test: tests/appkit/layers.m (contents a third off and a third short land
   pixel for pixel).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Private generic types keep their arguments in their names
+
+Swift emits the anonymous context around a private declaration with that
+declaration's own generic signature. Counting it as an enclosing generic
+context made a private generic type's parameters look inherited, so its
+arguments went unprinted: `Priv<Int>` and `Priv<String>` were both "Priv".
+`String(describing:)` of such types was wrong, and generic classes
+specialized on them got the same Objective-C class name: the target app
+logged 49 "class ... is defined more than once; using the first" (27 for
+one cache class, others for the property-list coders' key containers), and
+lookups by name could find the wrong specialization. Anonymous contexts are
+now skipped when counting inherited parameters; the app logs none.
+- Test: tests/swiftlib/describe.swift (private generic names, as the Linux
+  toolchain prints them).
+Target app (total `^MISSING`): 0 -> 0.

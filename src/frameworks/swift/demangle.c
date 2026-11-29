@@ -2198,9 +2198,14 @@ static void print_proto_ref(struct sbuf *b, proto_ref p, int qualified) {
         print_desc_name(b, (const sw_context_descriptor *)p, qualified);
     }
 }
-/* Generic parameters of a context that are its own (not its parents'). */
+/* Generic parameters of a context that are its parents' (the rest are its
+ * own). The anonymous context around a private declaration carries that
+ * declaration's own generic signature, so it is skipped: counted, it would
+ * make a private generic type's parameters look inherited (and its
+ * arguments go unprinted: Priv<A> and Priv<B> both named "Priv"). */
 static unsigned inherited_params(const sw_context_descriptor *c) {
     for (const sw_context_descriptor *p = ctx_parent(c); p; p = ctx_parent(p)) {
+        if (sw_ctx_kind(p->flags) == SW_CTX_ANONYMOUS) continue;
         const sw_generic_context_header *h = sw_generic_header(p);
         if (h) return h->num_params;
     }
