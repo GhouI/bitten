@@ -6641,3 +6641,11 @@ Target app (total `^MISSING`): 0 -> 0.
 In a profile of page switches, the function's share of tree building fell from 5.1% to 2.6%. What remains is the hit path.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## SwiftUI: a deep modifier chain no longer copies its subtree at every level
+
+`ModifiedContent` used to copy its whole value (the content subtree included) several times at each level. It read the value once, and its modifier closure, its body closure and the content closure each captured their own copy. A view under twenty modifiers was copied about eighty times.
+
+Now the value is boxed once, and the closures share the box. A view's body is boxed the same way before it is built. Value-witness copies and destroys were about 19% of tree building on the Shortcuts page and now barely show in the profile. That page's builds went from 600–700 ms to 450–620 ms.
+
+Target app (total `^MISSING`): 0 -> 0.
