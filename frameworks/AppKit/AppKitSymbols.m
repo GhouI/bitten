@@ -667,6 +667,16 @@ static void stroke_and_fill(CGContextRef c, struct pen *p, CGFloat width) {
     CGContextFillPath(c);
 }
 
+/* Glyphs that sit inside a .rectangle container rather than being one. */
+static int content_base(const struct sym *s) {
+    static const char *const bases[] = {"plus", "minus", "xmark", "checkmark", "exclamationmark", "questionmark",
+                                        "play", "pause", "stop", "person", "info", "number", "arrow", "dollarsign",
+                                        "text", "character", "a"};
+    for (size_t i = 0; i < sizeof bases / sizeof *bases; i++)
+        if (base_is(s, bases[i])) return 1;
+    return 0;
+}
+
 /* Draws the symbol `name` into (x, y, w, h) of `c` in the given colour;
  * `flipped` says whether the context's y runs down. Exported for SwiftUI. */
 __attribute__((visibility("default"))) void bn_draw_symbol(CGContextRef c, const char *name, double x, double y,
@@ -697,6 +707,36 @@ __attribute__((visibility("default"))) void bn_draw_symbol(CGContextRef c, const
     } else if (squared || (base_is(&s, "square") && !own_square) || base_is(&s, "app")) {
         CGPathAddRoundedRect(filled ? container.fill : container.stroke, &unit, CGRectMake(0.1, 0.1, 0.8, 0.8), 0.18,
                              0.18);
+    } else if (has(&s, "capsule") && !base_is(&s, "capsule")) {
+        CGPathAddRoundedRect(filled ? container.fill : container.stroke, &unit, CGRectMake(0.04, 0.24, 0.92, 0.52), 0.26,
+                             0.26);
+    } else if (has(&s, "rectangle") && content_base(&s)) {
+        /* plus.rectangle, minus.rectangle, xmark.rectangle... (and
+         * .on.rectangle: a second one behind) */
+        CGMutablePathRef t = filled ? container.fill : container.stroke;
+        bool two = has(&s, "on");
+        CGPathAddRoundedRect(t, &unit, CGRectMake(0.06, two ? 0.28 : 0.2, two ? 0.8 : 0.88, two ? 0.6 : 0.6), 0.12, 0.12);
+        if (two) {
+            CGPathMoveToPoint(container.stroke, &unit, 0.2, 0.16);
+            CGPathAddLineToPoint(container.stroke, &unit, 0.94, 0.16);
+            CGPathAddLineToPoint(container.stroke, &unit, 0.94, 0.7);
+        }
+    } else if (has(&s, "octagon") && !base_is(&s, "octagon")) {
+        CGMutablePathRef t = filled ? container.fill : container.stroke;
+        for (int k = 0; k < 8; k++) {
+            CGFloat a = M_PI / 8 + k * M_PI / 4, x = 0.5 + 0.43 * cos(a), y = 0.5 + 0.43 * sin(a);
+            if (k) CGPathAddLineToPoint(t, &unit, x, y);
+            else CGPathMoveToPoint(t, &unit, x, y);
+        }
+        CGPathCloseSubpath(t);
+    } else if (has(&s, "shield") && !base_is(&s, "shield")) {
+        CGMutablePathRef t = filled ? container.fill : container.stroke;
+        CGPathMoveToPoint(t, &unit, 0.5, 0.06);
+        CGPathAddCurveToPoint(t, &unit, 0.66, 0.16, 0.8, 0.18, 0.88, 0.18);
+        CGPathAddCurveToPoint(t, &unit, 0.88, 0.62, 0.74, 0.84, 0.5, 0.95);
+        CGPathAddCurveToPoint(t, &unit, 0.26, 0.84, 0.12, 0.62, 0.12, 0.18);
+        CGPathAddCurveToPoint(t, &unit, 0.2, 0.18, 0.34, 0.16, 0.5, 0.06);
+        CGPathCloseSubpath(t);
     }
     bool boxed = !CGPathIsEmpty(container.stroke) || !CGPathIsEmpty(container.fill);
 
@@ -736,7 +776,13 @@ __attribute__((visibility("default"))) void bn_draw_symbol(CGContextRef c, const
         stroke_and_fill(c, &glyphpen, lw * 0.9);
         CGContextEndTransparencyLayer(c);
     } else {
+        if (has(&s, "dashed")) {
+            /* square.dashed and the like: the outline in dashes */
+            CGFloat dash[2] = {side * 0.12, side * 0.1};
+            CGContextSetLineDash(c, 0, dash, 2);
+        }
         stroke_and_fill(c, &container, lw);
+        CGContextSetLineDash(c, 0, NULL, 0);
         stroke_and_fill(c, &glyphpen, boxed ? lw * 0.9 : lw);
     }
     CGPathRelease(container.stroke);

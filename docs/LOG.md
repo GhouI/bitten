@@ -7310,3 +7310,16 @@ The app's `custom.*` symbols come from its own catalog and already decode.
 - Test: tests/appkit/symbols.m (the names draw; shippingbox.fill is not the
   stand-in).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Symbols: rectangle, capsule, shield and octagon containers; dashes
+
+Rendering the symbols named in the target app's binary that the renderer
+counts as known showed container modifiers dropped: `minus.rectangle` and
+`plus.rectangle.on.rectangle` as a bare minus or plus, `plus.capsule`,
+`exclamationmark.shield` and `xmark.octagon.fill` without their shapes, and
+`square.dashed` solid. `.rectangle` (after a content glyph such as plus,
+minus, xmark or arrow; `.on.rectangle` adds one behind), `.capsule`,
+`.shield` and `.octagon` are now containers like `.circle` and `.square`
+(filled ones knock the glyph out), and `.dashed` outlines are dashed.
+- Test: tests/appkit/symbols.m (the containers draw beyond the glyph).
+Target app (total `^MISSING`): 0 -> 0.
