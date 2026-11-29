@@ -271,7 +271,11 @@ static const char kPresentingKey, kSheetWindowKey;
         CGContextSaveGState(c);
         CGContextTranslateCTM(c, 0, NSMinY(dst) + NSMaxY(dst));
         CGContextScaleCTM(c, 1, -1);
+        /* y now runs up: say so, or what draws by the context's flippedness
+         * (symbols, drawing handlers) turns upside down */
+        [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:NO]];
         [self drawInRect:dst fromRect:src operation:op fraction:alpha];
+        [NSGraphicsContext setCurrentContext:g];
         CGContextRestoreGState(c);
         return;
     }
