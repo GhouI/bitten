@@ -55,6 +55,15 @@ windows no longer leaks.
    That is consistent with the escape byte reaching readline more than its
    key-sequence timeout before the rest. It pastes correctly now that
    frames are faster; watch for it under load.
+4. **SwiftUI state of views that leave.** A host's state storage
+   (`_RenderContext.storage`, keyed by place in the tree) is never pruned.
+   So a view that leaves the tree and comes back gets its old `@State`,
+   where SwiftUI would start it afresh. Keys for places that never return
+   (rows with new identities) also accumulate, about a hundred strings per
+   walk through Settings. Pruning must keep what placement builds
+   (GeometryReader content) and what hidden but kept content holds (a
+   TabView's other tabs). So it belongs at kept-tree builds, over the keys
+   touched since the previous one.
 
 Settled since the last update: text editing in the app's fields (they are
 its NSTextView field editor): word moves, Shift-selection, Option-Delete,
