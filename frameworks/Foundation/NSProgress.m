@@ -66,6 +66,11 @@
         [p _changed];
     }
 }
+/* (these setters tell observers themselves) */
++ (BOOL)automaticallyNotifiesObserversForKey:(NSString *)key {
+    if ([key isEqualToString:@"totalUnitCount"] || [key isEqualToString:@"completedUnitCount"]) return NO;
+    return [super automaticallyNotifiesObserversForKey:key];
+}
 - (int64_t)totalUnitCount { return _total; }
 - (void)setTotalUnitCount:(int64_t)n {
     [self willChangeValueForKey:@"totalUnitCount"];

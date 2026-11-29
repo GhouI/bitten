@@ -143,10 +143,9 @@ int main(void) {
                    options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld | NSKeyValueObservingOptionInitial
                    context:NULL];
         CHECK(watcher.seen.count == 1 && [watcher.seen[0][@"change"][NSKeyValueChangeNewKey] intValue] == 5);
-        [model willChangeValueForKey:@"level"];
-        model.level = 9;
-        [model didChangeValueForKey:@"level"];
+        model.level = 9;   // the setter announces it (automatic notification)
         CHECK(watcher.seen.count == 2);
+        CHECK([model class] == [Model class] && [model isKindOfClass:[Model class]]);
         NSDictionary *change = watcher.seen[1][@"change"];
         CHECK([change[NSKeyValueChangeOldKey] intValue] == 5 && [change[NSKeyValueChangeNewKey] intValue] == 9);
         [model setValue:@11 forKey:@"level"]; // KVC setters announce the change
@@ -161,6 +160,19 @@ int main(void) {
         CHECK(dw.seen.count == 1 && [dw.seen[0][@"change"][NSKeyValueChangeNewKey] isEqual:@"dark"]);
         [defaults removeObjectForKey:@"theme"];
         [defaults removeObserver:dw forKeyPath:@"theme"];
+        // Operations added from several threads while others finish: each
+        // is counted before another thread can start (and finish) it.
+        NSOperationQueue *busy = [NSOperationQueue new];
+        busy.maxConcurrentOperationCount = 4;
+        __block int64_t busyRan = 0;
+        dispatch_group_t adders = dispatch_group_create();
+        for (int t = 0; t < 4; t++)
+            dispatch_group_async(adders, dispatch_get_global_queue(0, 0), ^{
+                for (int i = 0; i < 400; i++) [busy addOperationWithBlock:^{ __atomic_add_fetch(&busyRan, 1, __ATOMIC_RELAXED); }];
+            });
+        dispatch_group_wait(adders, DISPATCH_TIME_FOREVER);
+        [busy waitUntilAllOperationsAreFinished];
+        CHECK(__atomic_load_n(&busyRan, __ATOMIC_RELAXED) == 1600 && busy.operationCount == 0);
         printf("ok\n");
     }
     return 0;
