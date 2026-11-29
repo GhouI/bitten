@@ -689,8 +689,20 @@ extension View {
   public func scrollTargetLayout(isEnabled: Bool = true) -> some View { return self }
   public func scrollPosition(_ position: Binding<ScrollPosition>, anchor: UnitPoint? = nil) -> some View { return self }
   public func scrollPosition<ID: Hashable>(id: Binding<ID?>, anchor: UnitPoint? = nil) -> some View { return self }
-  public func defaultScrollAnchor(_ anchor: UnitPoint?) -> some View { return self }
-  public func defaultScrollAnchor(_ anchor: UnitPoint?, for role: ScrollAnchorRole) -> some View { return self }
+  /// Where scroll views inside start (and stay, as their content grows,
+  /// and align content smaller than they are): `.bottom` for a log.
+  public func defaultScrollAnchor(_ anchor: UnitPoint?) -> some View {
+    return transformEnvironment(\._scrollAnchors) { $0 = _ScrollAnchors(initial: anchor, sizeChanges: anchor, alignment: anchor) }
+  }
+  public func defaultScrollAnchor(_ anchor: UnitPoint?, for role: ScrollAnchorRole) -> some View {
+    return transformEnvironment(\._scrollAnchors) { a in
+      switch role.id {
+      case 0: a.initial = anchor
+      case 1: a.sizeChanges = anchor
+      default: a.alignment = anchor
+      }
+    }
+  }
   public func contentMargins(_ edges: Edge.Set = .all, _ length: CGFloat?, for placement: ContentMarginPlacement = .automatic) -> some View {
     return padding(edges, length)
   }
@@ -1236,4 +1248,17 @@ internal func _helpText(_ node: _ViewNode, at point: CGPoint) -> String? {
     if let t = _helpText(c, at: point) { return t }
   }
   return (node as? _HelpNode)?.text
+}
+
+
+/// The anchors a scroll view takes from `defaultScrollAnchor`.
+internal struct _ScrollAnchors: Equatable {
+  var initial: UnitPoint? = nil, sizeChanges: UnitPoint? = nil, alignment: UnitPoint? = nil
+}
+struct _ScrollAnchorsKey: EnvironmentKey { static let defaultValue = _ScrollAnchors() }
+extension EnvironmentValues {
+  internal var _scrollAnchors: _ScrollAnchors {
+    get { return self[_ScrollAnchorsKey.self] }
+    set { self[_ScrollAnchorsKey.self] = newValue }
+  }
 }

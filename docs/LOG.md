@@ -6745,3 +6745,14 @@ A new SwiftUI check (`helpmenus`) covers:
 - the context menu a right click gets, with a divider and a nested Menu as a submenu.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## SwiftUI: defaultScrollAnchor
+
+`defaultScrollAnchor` did nothing; the target app uses it three times. A scroll view now takes the anchors from its environment, per role, or from the plain call for all three roles:
+- the initial offset (`.bottom` starts at the end of the content);
+- size changes: a view resting at its anchor stays there as the content grows, so a log scrolled to the bottom follows new lines;
+- the alignment of content shorter than the view, along the vertical axis.
+
+A new SwiftUI check (`scrollanchor`) covers a long list and a short one anchored at the bottom.
+
+Target app (total `^MISSING`): 0 -> 0.

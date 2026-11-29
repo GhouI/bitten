@@ -216,6 +216,8 @@ public struct ScrollView<Content: View>: View {
 /// Scroll offsets survive rebuilds, by position.
 final class _ScrollState {
   var offset = CGPoint(x: 0, y: 0)
+  /// The content and frame sizes at the last placement (nil before the first).
+  var placed: (content: CGSize, frame: CGSize)? = nil
 }
 
 /// Content laid out at its ideal size along the scrolling axes, clipped to
@@ -241,9 +243,31 @@ internal final class _ScrollNode: _ViewNode {
     frame = rect
     let s = children[0].sizeThatFits(contentProposal(rect.size))
     contentSize = CGSize(width: max(s.width, axes.contains(.horizontal) ? 0 : rect._width), height: s.height)
+    let anchors = environment._scrollAnchors
+    let room = CGSize(width: max(0, contentSize.width - rect._width), height: max(0, contentSize.height - rect._height))
+    func anchored(_ a: UnitPoint) -> CGPoint { return CGPoint(x: room.width * a.x, y: room.height * a.y) }
+    if let last = state.placed {
+      // Content that grows (or a frame that changes) keeps a view that was
+      // at its anchor there: a log scrolled to the bottom follows new lines.
+      if let a = anchors.sizeChanges, last.content != contentSize || last.frame != rect.size {
+        let lastRoom = CGSize(width: max(0, last.content.width - last.frame.width),
+                              height: max(0, last.content.height - last.frame.height))
+        let was = CGPoint(x: lastRoom.width * a.x, y: lastRoom.height * a.y)
+        let now = anchored(a)
+        if abs(state.offset.x - was.x) < 1 { state.offset.x = now.x }
+        if abs(state.offset.y - was.y) < 1 { state.offset.y = now.y }
+      }
+    } else if let a = anchors.initial {
+      state.offset = anchored(a)
+    }
+    state.placed = (contentSize, rect.size)
     clamp()
-    children[0].place(in: CGRect(origin: CGPoint(x: rect._minX - state.offset.x, y: rect._minY - state.offset.y),
-                                 size: CGSize(width: max(contentSize.width, rect._width), height: contentSize.height)))
+    // Content shorter than the view sits where the alignment anchor says.
+    var origin = CGPoint(x: rect._minX - state.offset.x, y: rect._minY - state.offset.y)
+    if let a = anchors.alignment {
+      if axes.contains(.vertical) && contentSize.height < rect._height { origin.y += (rect._height - contentSize.height) * a.y }
+    }
+    children[0].place(in: CGRect(origin: origin, size: CGSize(width: max(contentSize.width, rect._width), height: contentSize.height)))
   }
   func clamp() {
     state.offset.x = max(0, min(state.offset.x, contentSize.width - frame._width))
