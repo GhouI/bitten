@@ -7015,3 +7015,9 @@ A new differential test, tests/swiftlib/plbehaviour.swift, runs 30 cases through
 One difference is left. For an integer too large for its type in an XML document, swift-foundation names the line ("Invalid <integer> value on line 1"); here the binary wording is used.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## IndexSet and CharacterSet checked; IndexSet codes as Apple's overlay does
+
+A new differential test, tests/swiftlib/isbehaviour.swift, covers 44 cases against swift-corelibs-foundation. For IndexSet: insertion and removal, ranges, neighbours, set algebra, shifting, filtering and Codable. For CharacterSet: membership in the standard sets for letters, digits, spaces, punctuation, marks, emoji and URL parts; custom and inverted sets; trimming, splitting and percent encoding. All of them matched except IndexSet's Codable form. It was a flat array of location, length pairs. It is now `{"indexes": [{"location": …, "length": …}]}`, as Apple's overlay writes and reads it, so IndexSets saved on a Mac decode here and the other way round. (Entry for #422.)
+
+Target app (total `^MISSING`): 0 -> 0.
