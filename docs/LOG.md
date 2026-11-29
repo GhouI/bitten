@@ -7196,3 +7196,15 @@ Target app (total `^MISSING`): 0 -> 0.
 With key-value observing in place (#431), the queue observes an asynchronous operation's `isFinished` instead of polling it every 10 ms. It still checks every quarter second, for an operation that changes without telling observers. An operation now finishes in its queue only once, however it was seen to finish. tests/foundation/operations.m runs one asynchronous operation that tells observers, done within 0.2 s, and one that does not, found by the check.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## String: line ranges, replacing ranges, transforms; apostrophes in capitalized
+
+A new differential test, tests/swiftlib/sxbehaviour.swift, has 26 cases against swift-foundation. It covers capitalization (plain and localized), lines and line ranges, replacing a range, transforms, common prefixes, comparison options, standard and localized search, regular-expression replacement, folding and padding.
+- **Added:**
+  - `lineRange(for:)` and `paragraphRange(for:)` (every Unicode line terminator; paragraphs end only at paragraph separators).
+  - `replacingCharacters(in:with:)`.
+  - `StringTransform` with Foundation's names.
+  - `applyingTransform(_:reverse:)` for stripping combining marks and diacritics, full width to half width in both directions, and Cyrillic to Latin by ICU's scheme ("Привет" to "Privet"). Other transforms give nil, as Foundation does when a transform fails.
+- **Fixed:** `capitalized` started a new word after an apostrophe ("O'Neil"). An apostrophe is inside a word ("O'neil"), while a hyphen still starts one ("X-Ray").
+
+Target app (total `^MISSING`): 0 -> 0.

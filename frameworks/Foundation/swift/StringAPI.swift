@@ -504,7 +504,8 @@ extension StringProtocol {
     var atWordStart = true
     let separators = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
     for c in self {
-      if let first = c.unicodeScalars.first, separators.contains(first) {
+      // (an apostrophe is inside a word: "o'neil" -> "O'neil")
+      if let first = c.unicodeScalars.first, separators.contains(first), first != "'", first != "\u{2019}" {
         out.append(c)
         atWordStart = true
       } else {
@@ -594,4 +595,128 @@ extension String {
     let lang = id.split(whereSeparator: { $0 == "_" || $0 == "-" }).first.map(String.init) ?? id
     return lang == "tr" || lang == "az"
   }
+}
+
+// MARK: - lines, replacing ranges and transforms
+
+extension StringProtocol where Index == String.Index {
+  /// The range of whole lines (each with its terminator) the range touches.
+  public func lineRange<R: RangeExpression>(for range: R) -> Range<Index> where R.Bound == Index {
+    return _bitten_lineRange(range.relative(to: self), paragraphs: false)
+  }
+  /// As lineRange(for:), with only paragraph separators ending a line.
+  public func paragraphRange<R: RangeExpression>(for range: R) -> Range<Index> where R.Bound == Index {
+    return _bitten_lineRange(range.relative(to: self), paragraphs: true)
+  }
+  internal func _bitten_lineRange(_ r: Range<Index>, paragraphs: Bool) -> Range<Index> {
+    func ends(_ c: Character) -> Bool {
+      switch c {
+      case "\n", "\r", "\r\n", "\u{85}", "\u{2029}": return true
+      case "\u{2028}": return !paragraphs
+      default: return false
+      }
+    }
+    var start = r.lowerBound
+    while start > startIndex {
+      let before = index(before: start)
+      if ends(self[before]) { break }
+      start = before
+    }
+    var end = r.upperBound
+    // a range ending just after a terminator ends that line
+    if end > r.lowerBound, ends(self[index(before: end)]) { return start..<end }
+    while end < endIndex {
+      let c = self[end]
+      end = index(after: end)
+      if ends(c) { break }
+    }
+    return start..<end
+  }
+  public func replacingCharacters<T: StringProtocol, R: RangeExpression>(in range: R, with replacement: T) -> String
+    where R.Bound == Index {
+    var s = String(self)
+    s.replaceSubrange(range.relative(to: self), with: String(replacement))
+    return s
+  }
+}
+
+/// A transform applyingTransform(_:reverse:) knows by name (ICU's).
+public struct StringTransform: Equatable, Hashable, RawRepresentable, Sendable {
+  public let rawValue: String
+  public init(_ rawValue: String) { self.rawValue = rawValue }
+  public init(rawValue: String) { self.rawValue = rawValue }
+  public static let toLatin = StringTransform("Any-Latin")
+  public static let latinToKatakana = StringTransform("Latin-Katakana")
+  public static let latinToHiragana = StringTransform("Latin-Hiragana")
+  public static let hiraganaToKatakana = StringTransform("Hiragana-Katakana")
+  public static let mandarinToLatin = StringTransform("Mandarin-Latin")
+  public static let latinToHangul = StringTransform("Latin-Hangul")
+  public static let latinToArabic = StringTransform("Latin-Arabic")
+  public static let latinToHebrew = StringTransform("Latin-Hebrew")
+  public static let latinToThai = StringTransform("Latin-Thai")
+  public static let latinToCyrillic = StringTransform("Latin-Cyrillic")
+  public static let latinToGreek = StringTransform("Latin-Greek")
+  public static let toXMLHex = StringTransform("Any-Hex/XML")
+  public static let toUnicodeName = StringTransform("Any-Name")
+  public static let fullwidthToHalfwidth = StringTransform("Fullwidth-Halfwidth")
+  public static let stripCombiningMarks = StringTransform("NFD; [:Mn:] Remove; NFC")
+  public static let stripDiacritics = StringTransform("NFD; [:Nonspacing Mark:] Remove; NFC")
+}
+
+extension StringProtocol {
+  /// The string transformed; nil for a transform this Foundation does not
+  /// have (as Foundation answers when a transform fails). Marks stripped,
+  /// full and half width both ways, Cyrillic to Latin (ICU's scheme).
+  public func applyingTransform(_ transform: StringTransform, reverse: Bool) -> String? {
+    let s = String(self)
+    switch transform {
+    case .stripCombiningMarks, .stripDiacritics:
+      guard !reverse else { return nil }
+      var scalars = String.UnicodeScalarView()
+      for u in s.decomposedStringWithCanonicalMapping.unicodeScalars where u.properties.generalCategory != .nonspacingMark {
+        scalars.append(u)
+      }
+      return String(scalars).precomposedStringWithCanonicalMapping
+    case .fullwidthToHalfwidth:
+      var scalars = String.UnicodeScalarView()
+      for u in s.unicodeScalars {
+        let v = u.value
+        if !reverse {
+          if v >= 0xFF01 && v <= 0xFF5E { scalars.append(Unicode.Scalar(v - 0xFEE0)!) }
+          else if v == 0x3000 { scalars.append(" ") }
+          else { scalars.append(u) }
+        } else {
+          if v >= 0x21 && v <= 0x7E { scalars.append(Unicode.Scalar(v + 0xFEE0)!) }
+          else if v == 0x20 { scalars.append("\u{3000}") }
+          else { scalars.append(u) }
+        }
+      }
+      return String(scalars)
+    case .toLatin where !reverse:
+      return _bitten_cyrillicToLatin(s)
+    default:
+      return nil
+    }
+  }
+}
+
+/// ICU's Cyrillic-Latin (ISO 9) letters; other characters are left as they are.
+internal func _bitten_cyrillicToLatin(_ s: String) -> String {
+  let lower: [Character: String] = [
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "ë", "ж": "ž", "з": "z", "и": "i", "й": "j",
+    "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f",
+    "х": "h", "ц": "c", "ч": "č", "ш": "š", "щ": "ŝ", "ъ": "ʺ", "ы": "y", "ь": "ʹ", "э": "è", "ю": "û", "я": "â",
+    "і": "ì", "ї": "ï", "є": "ê", "ґ": "g̀", "ў": "ŭ",
+  ]
+  var out = ""
+  for c in s {
+    if let l = lower[c] { out += l; continue }
+    let low = Character(String(c).lowercased())
+    if low != c, let l = lower[low] {
+      out += l.prefix(1).uppercased() + l.dropFirst()
+      continue
+    }
+    out.append(c)
+  }
+  return out
 }
