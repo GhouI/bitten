@@ -33,7 +33,9 @@ public struct URLComponents: Hashable, Equatable, Sendable, CustomStringConverti
   public init?(string: __shared String, encodingInvalidCharacters: Bool) {
     if let parsed = URLComponents._parse(string) {
       self = parsed
-    } else if encodingInvalidCharacters, let parsed = URLComponents._parse(URL._percentEncodeInvalid(string)) {
+    } else if encodingInvalidCharacters, let parsed = URLComponents._parse(URL._percentEncodeInvalid(string)),
+              !(parsed._host?.contains("%") ?? false) || URLComponents._parse(string, strict: false)?._host == parsed._host {
+      // (a host is not encoded: "exa mple.com" is no URL at all)
       self = parsed
     } else {
       return nil
@@ -44,13 +46,23 @@ public struct URLComponents: Hashable, Equatable, Sendable, CustomStringConverti
   }
 
   /// Splits a URL string; nil when it is not a valid URL reference.
-  internal static func _parse(_ s: String) -> URLComponents? {
+  internal static func _parse(_ s: String, strict: Bool = true) -> URLComponents? {
     var c = URLComponents()
     var rest = Substring(s)
-    // Reject characters that may not appear unencoded.
-    for b in s.utf8 where b <= 0x20 || b == 0x7F || b == 0x22 || b == 0x3C || b == 0x3E || b == 0x5C || b == 0x5E
-      || b == 0x60 || b == 0x7B || b == 0x7C || b == 0x7D {
-      return nil
+    // Reject characters that may not appear unencoded (non-ASCII, and a
+    // "%" that does not start an escape, included).
+    if strict {
+      let bytes = Array(s.utf8)
+      func hex(_ i: Int) -> Bool {
+        guard i < bytes.count else { return false }
+        let b = bytes[i]
+        return (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66)
+      }
+      for (i, b) in bytes.enumerated() {
+        if b <= 0x20 || b >= 0x7F || b == 0x22 || b == 0x3C || b == 0x3E || b == 0x5C || b == 0x5E
+          || b == 0x60 || b == 0x7B || b == 0x7C || b == 0x7D { return nil }
+        if b == 0x25 && !(hex(i + 1) && hex(i + 2)) { return nil }
+      }
     }
     if let hash = rest.firstIndex(of: "#") {
       c._fragment = String(rest[rest.index(after: hash)...])
@@ -126,8 +138,15 @@ public struct URLComponents: Hashable, Equatable, Sendable, CustomStringConverti
   }
   public var host: String? {
     get { return _host?.removingPercentEncoding }
-    set { _host = newValue?.addingPercentEncoding(withAllowedCharacters: .urlHostAllowed) }
+    set {
+      // An IP literal keeps its brackets and colons; elsewhere a colon
+      // would read as a port, and is encoded (which makes the URL invalid).
+      guard let h = newValue else { _host = nil; return }
+      if h.hasPrefix("[") && h.hasSuffix("]") { _host = h; return }
+      _host = h.addingPercentEncoding(withAllowedCharacters: URLComponents._hostAllowed) ?? h
+    }
   }
+  internal static let _hostAllowed = CharacterSet.urlHostAllowed.subtracting(CharacterSet(charactersIn: ":[]"))
   public var port: Int? {
     get { return _port }
     set { _port = newValue }
@@ -229,17 +248,27 @@ public struct URLComponents: Hashable, Equatable, Sendable, CustomStringConverti
         if let p = _password { out += ":" + p }
         out += "@"
       }
+      // A registered name may not hold escapes (an IP literal's zone may).
+      if let h = _host, h.contains("%"), !h.hasPrefix("[") { return nil }
       out += _host ?? ""
       if let p = _port { out += ":\(p)" }
       // A path after an authority must start with "/".
       if !_path.isEmpty && !_path.hasPrefix("/") { return nil }
+    } else if _path.hasPrefix("//") {
+      // without one, a path starting "//" would read as an authority
+      return nil
     }
     out += _path
     if let q = _query { out += "?" + q }
     if let f = _fragment { out += "#" + f }
     return out
   }
-  public var url: URL? { return string.flatMap { URL(string: $0) } }
+  public var url: URL? {
+    guard let s = string else { return nil }
+    // No parts at all is the empty URL reference, which URL(string:) refuses.
+    if s.isEmpty, let empty = CFURLCreateWithString(nil, "" as CFString, nil) { return URL(_nsurl: empty as NSURL) }
+    return URL(string: s)
+  }
   public func url(relativeTo base: URL?) -> URL? {
     guard let s = string else { return nil }
     return URL(string: s, relativeTo: base)
