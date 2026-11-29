@@ -13,7 +13,7 @@ windows no longer leaks.
 1. **Speed.** Idle with the main window up: about 2% CPU. A pane's
    cursor-blink frame copies its unchanged cell backgrounds (a pass's first
    draw after a clear is kept with its inputs) and shades only the glyphs and
-   the cursor; paused display links no longer wake the process. Nine Settings page switches cost about 3–4 s of CPU, the
+   the cursor; paused display links no longer wake the process. Nine Settings page switches cost about 2.3–2.7 s of CPU, the
    idle terminals' share included (`tools/settings-bench.py` measures it,
    but runs vary widely with the app's own background work: compare
    interleaved runs or profile shares;
@@ -73,9 +73,14 @@ windows no longer leaks.
    key-sequence timeout before the rest. It pastes correctly now that
    frames are faster; watch for it under load.
 
-Settled most recently: a SwiftUI view that leaves the tree loses its
-`@State` (and other plain state), so one that comes back starts afresh;
-Auto Layout passes no longer walk every view; SwiftUI's secondary and tertiary text draws grey
+Settled most recently: drawing got cheaper. Clips clear and scan only where
+they can cover, repeated path fills reuse their coverage, and a terminal
+pane's unchanged background pass is copied, so idle is about 2% CPU. JSON
+and property-list coders, IndexSet and CharacterSet are differential-tested
+against swift-foundation (encoding, errors, strategies, parsing). Before that:
+a SwiftUI view that leaves the tree loses its `@State` (and other plain
+state), so one that comes back starts afresh; Auto Layout passes no longer
+walk every view; SwiftUI's secondary and tertiary text draws grey
 (Text.foregroundStyle kept only colours); `.contextMenu` shows its menu
 on a right click and a `Menu` pops up instead of running its first item;
 tool tips (AppKit's and `.help`); `defaultScrollAnchor`; selectable text

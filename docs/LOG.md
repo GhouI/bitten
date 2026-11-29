@@ -7051,3 +7051,9 @@ Idle with the main window up took about 10% of a core. Nearly all of it was each
 Idle CPU fell from about 10% to 2%. The panes are identical to the pixel except for the cursor cell, which blinks. tests/metal/render.m gains a texture-free shader, tests/metal/shaders/tint_fragment.ll, and checks that a kept draw is reused yet still follows a tint changed in place, another clear colour and another target. It fails if buffer contents are left out of what is compared.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Measured: Settings page switches
+
+`tools/settings-bench.py` (three runs, nine page switches each) now gives 2.31, 2.27 and 2.73 s of CPU, about 2.4 s on average. Before the clip, fill-cache and Metal work it gave about 3–4 s. docs/NEXT.md is updated with this, with idle at about 2%, and with what was settled.
+
+Target app (total `^MISSING`): 0 -> 0.
