@@ -7375,3 +7375,15 @@ NSImage picks its representation for the display, falling back to the
 highest: bash now takes 7 ms, pi 14 ms, and first frames come in 0.73-0.83 s
 (were 0.85-1.0 s). Tab and agent icons look the same.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Transparency layers composite a row at a time
+
+Ending a transparency layer read and blended every pixel of its box through
+`cg_read_pixel` and `cg_blend_pixel` (floats, a bounds and clip check each):
+in a profile of opening the target app's command palette, `cg_read_pixel`
+alone was 9.9%. For the usual case (source over onto an 8-bit colour target)
+`cg_composite_row8` now composites a row directly: bounds and clip box
+clamped once, clear pixels skipped on their alpha byte, the same
+`blend_normal8` sums per pixel (output unchanged). `cg_read_pixel` is down
+to 0.05%.
+Target app (total `^MISSING`): 0 -> 0.

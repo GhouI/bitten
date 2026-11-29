@@ -221,6 +221,7 @@ void cg_write_pixel(struct cg_surface *s, size_t x, size_t row, const CGFloat in
 /* Fills a device-space path, reusing the coverage of an identical fill. */
 void cg_fill_path(const struct cg_target *t, const struct cg_path *p, bool even_odd, const struct cg_paint *paint);
 void cg_blend_pixel(const struct cg_target *t, size_t x, size_t row, const CGFloat premul[4], CGFloat coverage);
+bool cg_composite_row8(const struct cg_target *t, const struct cg_surface *layer, size_t row, size_t x0, size_t x1);
 
 /* ---- images and data providers (image.c) ------------------------------ */
 

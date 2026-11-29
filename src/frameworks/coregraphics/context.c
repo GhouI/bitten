@@ -1022,12 +1022,14 @@ static void d_CGContextEndTransparencyLayer(CGContextRef c) {
      * source in/out, destination in/atop) composite every pixel */
     bool clears = l->blend == CG_BLEND_COPY || l->blend == CG_BLEND_CLEAR || l->blend == 18 || l->blend == 19 ||
                   l->blend == 22 || l->blend == 24;
-    for (size_t row = y0; row < y1; row++)
+    for (size_t row = y0; row < y1; row++) {
+        if (!clears && cg_composite_row8(&t, &l->surface, row, x0, x1)) continue;
         for (size_t x = x0; x < x1; x++) {
             CGFloat px[4];
             cg_read_pixel(&l->surface, x, row, px);
             if (px[3] > 0 || clears) cg_blend_pixel(&t, x, row, px, 1);
         }
+    }
     free(l->alloc);
     free(l);
 }

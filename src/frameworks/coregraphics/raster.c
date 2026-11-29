@@ -71,6 +71,42 @@ static inline void blend_normal8(const struct cg_format *f, uint8_t *p, const CG
     if (f->a >= 0) p[f->a] = to8(sa + p[f->a] * inv);
 }
 
+/* Composites columns [x0, x1) of row `row` of a premultiplied RGBA8
+ * layer surface onto the target, source over: the sums cg_blend_pixel
+ * does, without its per-pixel reads and checks. False when the target is
+ * not the 8-bit colour, normal-blend case (the caller blends per pixel). */
+bool cg_composite_row8(const struct cg_target *t, const struct cg_surface *layer, size_t row, size_t x0, size_t x1) {
+    const struct cg_format *f = &t->surface->format;
+    if (t->blend != CG_BLEND_NORMAL || f->bytes != 4 || f->gray || f->alpha_only) return false;
+    const struct cg_surface *d = t->surface;
+    if (d->bounded) {
+        if (row < d->by0 || row >= d->by1) return true;
+        if (x0 < d->bx0) x0 = d->bx0;
+        if (x1 > d->bx1) x1 = d->bx1;
+    }
+    const struct cg_mask *m = t->clip;
+    if (m) {
+        if (row < m->y0 || row >= m->y1) return true;
+        if (x0 < m->x0) x0 = m->x0;
+        if (x1 > m->x1) x1 = m->x1;
+    }
+    const uint8_t *src = layer->data + row * layer->row_bytes;
+    uint8_t *dst = d->data + row * d->row_bytes;
+    const uint8_t *cov = m ? m->data + row * m->width : NULL;
+    for (size_t x = x0; x < x1; x++) {
+        const uint8_t *p = src + x * 4;
+        if (!p[3]) continue;
+        CGFloat k = t->alpha;
+        if (cov) {
+            if (!cov[x]) continue;
+            k *= cov[x] / 255.0;
+        }
+        const CGFloat px[4] = {p[0] / 255.0, p[1] / 255.0, p[2] / 255.0, p[3] / 255.0};
+        blend_normal8(f, dst + x * 4, px, k);
+    }
+    return true;
+}
+
 void cg_blend_pixel(const struct cg_target *t, size_t x, size_t row, const CGFloat src[4], CGFloat coverage) {
     if (t->surface->bounded && !cg_surface_holds(t->surface, x, row)) return;
     if (t->clip) {
