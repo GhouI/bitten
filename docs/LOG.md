@@ -7441,3 +7441,13 @@ premultiplied BGRA pixels to the image's RGBA went byte by byte and was
 of each 32-bit word (a loop the compiler vectorizes): `convert_in` is 3.4%
 of idle and idle samples fell 11% (816 -> 727 over 20 s). Pixels unchanged.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Sheets take key but not main
+
+`canBecomeMainWindow` was `canBecomeKeyWindow`, so a sheet (the target app's
+Add Remote Host sheet over Settings) became main as well as key, and its
+parent, neither key nor main, showed grey title-bar buttons (#458). On macOS
+a sheet never becomes main: its parent stays main and active. Sheets now
+answer NO.
+- Test: tests/appkit/basics.m (a sheet is key, its parent main and lit).
+Target app (total `^MISSING`): 0 -> 0.

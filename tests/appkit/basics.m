@@ -438,6 +438,14 @@ int main(void) {
         CHECK(b.isKeyWindow && !a.isKeyWindow && !a.isMainWindow);
         CHECK((flags(a) & 512) && !(flags(b) & 512));
         [b orderOut:nil];
+        /* a sheet takes key; its parent stays main, its buttons lit */
+        [a makeKeyAndOrderFront:nil];
+        NSWindow *sheet = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 30, 30) styleMask:NSWindowStyleMaskTitled
+                                                        backing:NSBackingStoreBuffered defer:NO];
+        [a beginSheet:sheet completionHandler:nil];
+        CHECK(sheet.isKeyWindow && !sheet.isMainWindow && a.isMainWindow);
+        CHECK(!(flags(a) & 512) && !(flags(sheet) & 512));
+        [a endSheet:sheet];
         [a close];
         [b close];
     }
