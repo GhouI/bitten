@@ -7184,3 +7184,9 @@ A new differential test, tests/swiftlib/isobehaviour.swift, has 49 cases against
 - **Week dates** (`year().weekOfYear().day()`) are ISO 8601 week dates: the week-numbering year, the week, and the weekday from Monday as 1. Before, they printed the calendar year and the day of the month, and did not parse.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Metal frames reach the layer with fewer copies
+
+Each frame a terminal pane presents was copied into a buffer, copied again into a `CFData`, and converted pixel by pixel into the image's RGBA. The conversion read the format's channel positions for every pixel. Now 8-bit rows without padding become the `CFData` directly. `convert_in` reads the channel positions once and copies rows that are already premultiplied RGBA whole; for those its arithmetic changed nothing. Idle with the main window up fell from about 2.8% to 1.4% of a core, and the panes are identical to the pixel.
+
+Target app (total `^MISSING`): 0 -> 0.
