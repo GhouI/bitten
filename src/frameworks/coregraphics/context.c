@@ -546,11 +546,8 @@ static CGFloat ctm_scale(CGContextRef c) {
 
 /* Fill a device-space path. */
 static void fill_path(CGContextRef c, const struct cg_path *p, bool eo, const struct cg_paint *paint) {
-    struct cg_polys polys = {0};
-    cg_flatten(p, 0.2, &polys);
     struct cg_target t = target(c);
-    cg_fill_polys(&t, &polys, eo, paint);
-    cg_polys_free(&polys);
+    cg_fill_path(&t, p, eo, paint);
 }
 
 /* The stroke of a device-space path, computed in user space. */

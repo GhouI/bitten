@@ -7033,3 +7033,11 @@ Every clip, and views clip to their bounds as they draw, made a mask the size of
 Clipping fell from 9.9% to 1.0% of samples. The main window and five Settings pages are identical to the pixel before and after. tests/c/cg.c now checks that a rectangle clip matches, to the bit, the same rectangle traced as a general path (scan converted), at fractional edges and inside an outer clip. That check fails if the rectangle path's edge coverage is changed.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## CoreGraphics: the coverage of repeated fills is kept
+
+Views fill the same shapes and text at the same places frame after frame, and each fill flattened its path and scan-converted it again. Now the coverage the scan converter computes for a device-space path is kept: its rows of per-pixel coverage, keyed by the path itself, the fill rule, antialiasing and the surface size. Filling the same path again composites those rows without flattening or scanning. A pixel's coverage does not depend on the window scanned, because integer offsets subtract exactly. So rows are kept only for a path lying wholly inside the window (clip) it was filled through, and are composited inside each later fill's window. Paths that cross their clip are filled as before. The cache holds up to 24 MB and drops its oldest entries first.
+
+Scan conversion fell from 12.3% to 4.3% of samples while switching Settings pages. Text drawing (`CTLineDraw`) fell from 7.7% to 6.2%; the rest of it is building glyph outlines and compositing. The main window and six Settings views are identical to the pixel. tests/c/cg.c checks that a kept fill, the first time and replayed, draws byte for byte what the same shapes draw when scan-converted (filled with a far subpath clipped away, so not kept), for both fill rules. Skipping one kept row fails it.
+
+Target app (total `^MISSING`): 0 -> 0.
