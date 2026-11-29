@@ -7229,3 +7229,12 @@ do often (`__getpid` was 0.74% of a Settings page-switch profile). Each thread
 now answers once and keeps the result; a fork handler resets it for the child,
 whose only thread is its main thread. The profile no longer shows the calls.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Curve flattening without hypot
+
+Choosing how many segments a quadratic or cubic gets summed control-polygon
+leg lengths with `hypot`, whose overflow care is slow in glibc (0.67% of a
+Settings page-switch profile, mostly glyph outlines). Flattening now uses
+`sqrt(dx*dx + dy*dy)`; segment counts and pixels are unchanged (Themes page
+identical), and `hypot` is down to 0.15% (stroking).
+Target app (total `^MISSING`): 0 -> 0.
