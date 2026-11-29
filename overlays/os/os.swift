@@ -23,10 +23,10 @@ extension OSLog {
   public static let `default`: OSLog = _bitten_os_log_default()
   public static let disabled: OSLog = _bitten_os_log_disabled()
   public var signpostsEnabled: Bool { return os_signpost_enabled(self) }
-  public convenience init(subsystem: String, category: String) {
-    // OSLog handles come from os_log_create; this initializer exists for
-    // source compatibility and is not reached by compiled programs.
-    fatalError("OSLog(subsystem:category:) is not supported; use Logger")
+  public func isEnabled(type: os_log_type_t) -> Bool { return os_log_type_enabled(self, type) }
+  /// A handle from os_log_create (imported as a factory initializer).
+  @nonobjc public convenience init(subsystem: String, category: String) {
+    self.init(__subsystem: subsystem, category: category)
   }
 }
 
@@ -107,6 +107,19 @@ public func os_log(_ type: os_log_type_t, dso: UnsafeRawPointer = #dsohandle, lo
   var header: (UInt8, UInt8) = (0, 0)
   withUnsafeMutableBytes(of: &header) { h in
     _os_log_impl(UnsafeMutableRawPointer(mutating: dso), log, type, fmt,
+                 h.baseAddress!.assumingMemoryBound(to: UInt8.self), 2)
+  }
+}
+
+/// The classic varargs interface with the message first (as Apple's overlay
+/// has both); like the other, the format alone is logged.
+public func os_log(_ message: StaticString, dso: UnsafeRawPointer? = #dsohandle, log: OSLog = OSLog.default,
+                   type: os_log_type_t = .default, _ args: CVarArg...) {
+  guard os_log_type_enabled(log, type) else { return }
+  let fmt = UnsafeRawPointer(message.utf8Start).assumingMemoryBound(to: CChar.self)
+  var header: (UInt8, UInt8) = (0, 0)
+  withUnsafeMutableBytes(of: &header) { h in
+    _os_log_impl(UnsafeMutableRawPointer(mutating: dso ?? UnsafeRawPointer(bitPattern: 1)!), log, type, fmt,
                  h.baseAddress!.assumingMemoryBound(to: UInt8.self), 2)
   }
 }
