@@ -6696,3 +6696,9 @@ Left out of the test:
 - `contains("")`, because which overload a test picks differs. The target app calls Foundation's.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## SwiftUI: sliders are freed
+
+A slider's node kept its drag and tap closures, and those closures held the node strongly. So every slider node lived forever, together with what its closures held. Visits to Settings pages with sliders left two nodes and their focus requests behind each time. The closures now hold the node unowned, as the tap gesture already did. A heap report taken after three more Settings visits shows no growth in nodes or hosts.
+
+Target app (total `^MISSING`): 0 -> 0.
