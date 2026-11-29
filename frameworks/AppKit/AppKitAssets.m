@@ -342,7 +342,10 @@ static CGImageRef image_from_rgba(NSData *rgba, uint32_t w, size_t h) {
         if (data + 16 <= end && !memcmp(data, "MLEC", 4)) {
             uint32_t comp = le32(data + 8), len = le32(data + 12);
             const uint8_t *payload = data + 16;
-            if (payload + len > end) len = (uint32_t)(end - payload);
+            /* Banded bitmaps (large ones) count their KCBC bands in that
+             * field instead and run to the end of the rendition. */
+            if (payload + len > end || (end - payload >= 4 && !memcmp(payload, "KCBC", 4)))
+                len = (uint32_t)(end - payload);
             NSMutableData *rgba = [NSMutableData data];
             uint32_t width = w;
             size_t rows = 0;

@@ -7250,3 +7250,15 @@ Both now read the given bundle's catalog (the main bundle still goes through
 `imageNamed:`), and the AppKit header declares `NSBundleImageExtension`.
 - Test: tests/appkit/catalog.m (a hand-made Assets.car in a non-main bundle).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Banded asset-catalog bitmaps
+
+Large deepmap2 renditions are split into KCBC bands, and their MLEC header
+holds the band count where an unbanded one holds the payload length. The
+reader took the count (2) as a length, cut the payload to two bytes and
+decoded nothing, so 11 of the target app's 165 tab and agent glyphs
+(pi, bat, clang, php, k9s and others) were missing: Settings > Integrations
+showed a placeholder for the pi logo. A payload starting with KCBC now runs
+to the end of the rendition; all 165 glyphs decode.
+- Test: tests/appkit/catalog.m gains a two-band rendition.
+Target app (total `^MISSING`): 0 -> 0.
