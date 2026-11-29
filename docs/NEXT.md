@@ -13,7 +13,7 @@ windows no longer leaks.
 1. **Speed.** Idle with the main window up: about 9% CPU, nearly all the
    terminal panes' cursor-blink frames rasterized in software
    (`cell_bg_fragment`, `raster_triangle`); paused display links no longer
-   wake the process. Nine Settings page switches cost about 4 s of CPU, the
+   wake the process. Nine Settings page switches cost about 3.1 s of CPU, the
    idle terminals' share included (`tools/settings-bench.py` measures it;
    22 s for eight at the start of the speed work). What is left there is the app's
    own view bodies on each rebuild (a host still rebuilds its whole tree;

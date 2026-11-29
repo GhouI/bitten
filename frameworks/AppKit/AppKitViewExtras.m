@@ -69,6 +69,15 @@ static const char k_alpha, k_tooltip, k_identifier, k_shadow, k_focus, k_tamic, 
     k_clips, k_compositing, k_contentFilters, k_backgroundFilters, k_needsLayout, k_tracking, k_dragTypes, k_tag,
     k_menu, k_additionalInsets;
 
+@interface BNLayoutSignature : NSObject {
+  @public
+    CGFloat width, height;
+    NSUInteger count;
+}
+@end
+@implementation BNLayoutSignature
+@end
+
 @implementation NSView (BittenExtras)
 - (CGFloat)alphaValue {
     NSNumber *n = get(self, &k_alpha);
@@ -154,10 +163,21 @@ extern void bn_layout_tree(NSView *root);
 static const char k_laidOut;
 - (void)_bn_layoutSubtree {
     NSSize size = self.bounds.size;
-    NSString *sig = [NSString stringWithFormat:@"%g,%g,%lu", size.width, size.height, (unsigned long)self.subviews.count];
-    if (self.needsLayout || ![objc_getAssociatedObject(self, &k_laidOut) isEqual:sig]) {
+    NSArray *subviews = self.subviews;
+    NSUInteger count = subviews.count;
+    /* The size and subview count it last laid out with, kept in place (this
+     * runs for every view on every layout pass: no string or object made). */
+    BNLayoutSignature *sig = objc_getAssociatedObject(self, &k_laidOut);
+    BOOL changed = !sig || sig->width != size.width || sig->height != size.height || sig->count != count;
+    if (self.needsLayout || changed) {
         self.needsLayout = NO;
-        objc_setAssociatedObject(self, &k_laidOut, sig, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!sig) {
+            sig = [BNLayoutSignature new];
+            objc_setAssociatedObject(self, &k_laidOut, sig, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        sig->width = size.width;
+        sig->height = size.height;
+        sig->count = count;
         [self layout];
     }
     for (NSView *v in self.subviews) [v _bn_layoutSubtree];
