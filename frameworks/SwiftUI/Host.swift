@@ -497,7 +497,15 @@ open class _HostingViewBase: NSView {
   var _placing = false
 
   func _layout() -> _ViewNode {
-    let built = _root == nil && !_placing
+    var built = _root == nil && !_placing
+    // A change made to this tree since it was built (a click setting
+    // state) is shown in the frame about to be drawn, not one frame later.
+    // (Through the usual invalidation, so the window repaints it too: this
+    // may run outside drawing, for hit testing or a tool tip.)
+    if !built && !_placing && _GraphHost.takePending(self) {
+      _bn_invalidate("pending change")
+      built = _root == nil
+    }
     var r = _layoutOnce()
     guard built else { return r }
     // State a new tree's placement changed (sizes it measured and stored)

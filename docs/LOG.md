@@ -7115,3 +7115,11 @@ Target app (total `^MISSING`): 0 -> 0.
 Each frame sent to the browser display converts the window's premultiplied pixels to straight-alpha RGBA. The loop read the format's channel positions for every pixel and went through the unpremultiply test for every channel, though nearly all window pixels are opaque. Opaque, fully transparent and already straight pixels are now copied directly, which is what the old arithmetic produced for them, and the channel positions are read once. `to_rgba` fell from 1.6% to 0.5% of samples while switching Settings pages, and browser screenshots are identical.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## SwiftUI: a pending change is shown in the next frame
+
+The `-Onone` build (`make SWIFT_FLAGS=-Onone BUILD=build-onone check`) failed one check: after a click toggled `@State`, the frame drawn next still showed the old state. A state change records a pending rebuild that ran on a later main-queue turn. Laying out a host applied pending changes only right after a fresh build. The optimised build passed only because the test's identical `rootView` happened to force a rebuild. Now laying out applies a change made since the tree was built, before the frame is drawn, as SwiftUI does. It goes through the usual invalidation so the window repaints the host's area, because layout also runs outside drawing (hit testing, tool tips). A first version that rebuilt without that left the Settings sidebar showing the previous page as selected.
+
+Both builds' tests pass. Settings pages, search and the main window are identical to the pixel to before.
+
+Target app (total `^MISSING`): 0 -> 0.
