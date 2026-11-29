@@ -245,6 +245,9 @@ private func _track<T>(_ apply: () -> T, _ onChange: @autoclosure () -> @Sendabl
   locked {
     t.onChange = change
     for key in observed { _wait(t, key) }
+    // Filed under each key (and in `joined`): the set is not needed again,
+    // and registrations can wait a long time (until a change) holding it.
+    t.observed = []
   }
   return (result, t)
 }
