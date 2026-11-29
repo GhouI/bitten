@@ -2,6 +2,7 @@
 // with old and new values, .initial and .prior, invalidate(), the token
 // going away, several observers, and nested key paths (macOS semantics).
 import Foundation
+import Combine
 
 final class KVOChild: NSObject {
   @objc dynamic var value = 1
@@ -60,5 +61,20 @@ final class KVOModel: NSObject {
   other.value = 10
   if seen != ["child 2", "child 9", "child 10"] { print("kvo nested: \(seen)"); bad |= 64 }
   n.invalidate()
+
+  // Combine: publisher(for:) sends the value now and each new one until
+  // cancelled; with .prior also the old value before each change
+  var got: [Int] = []
+  let sink = m.publisher(for: \.count).sink { got.append($0) }
+  m.count = 20
+  m.count = 21
+  sink.cancel()
+  m.count = 22
+  if got != [8, 20, 21] { print("kvo publisher: \(got)"); bad |= 128 }
+  got = []
+  let prior = m.publisher(for: \.count, options: [.prior, .new]).sink { got.append($0) }
+  m.count = 30
+  prior.cancel()
+  if got != [22, 30] { print("kvo publisher prior: \(got)"); bad |= 256 }
   return bad
 }

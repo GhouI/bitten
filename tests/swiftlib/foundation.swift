@@ -238,7 +238,7 @@ struct Item: Identifiable { let id: Int }
   return bad
 }
 
-final class Watched: NSObject { var level = 7 }
+final class Watched: NSObject { @objc dynamic var level = 7 }
 
 @_silgen_name("swl_foundation_combine") public func combine() -> Int {
   var bad = 0
@@ -268,8 +268,10 @@ final class Watched: NSObject { var level = 7 }
   let w = Watched()
   var levels: [Int] = []
   let c3 = w.publisher(for: \.level).sink { levels.append($0) }
-  if levels != [7] { bad |= 16 }
+  w.level = 8
   c3.cancel()
+  w.level = 9
+  if levels != [7, 8] { bad |= 16 }
   // Notification bridging
   let n = Notification(name: name, object: w, userInfo: ["k": 1])
   let ns = n as NSNotification

@@ -7147,3 +7147,9 @@ Target app (total `^MISSING`): 0 -> 0.
 (Looked into while checking the Terminal page's font style picker: its menu, built by the target app through CoreText, shows "Regular" alone. CoreText returns all four faces, so the app most likely leaves out the bold and italic variants itself.)
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Combine: key-value observing publishers follow changes
+
+`publisher(for:options:)` sent the current value with `.initial` and nothing after, because key-value observing had not been implemented. Now that it has (#431), the publisher observes the key path for as long as it is subscribed. As Combine does, it sends the object's value at each callback: the value now, each new value, and with `.prior` the old value before each change. tests/swiftlib/kvo.swift covers a sink across changes and after cancelling, and with `.prior`. tests/swiftlib/foundation.swift had published a key path to a property that is not `@objc`. That traps on macOS too, because there is no key-path string to observe, so its property is now `@objc dynamic` and the test checks that a change arrives. The target app, which binds the publisher, runs and draws as before.
+
+Target app (total `^MISSING`): 0 -> 0.
