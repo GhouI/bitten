@@ -6961,3 +6961,9 @@ A host keeps state by place in the tree and never dropped any. So a view that le
 A new SwiftUI test, statereturn, fails without this: a view that comes back now starts at 0. Views that stay, including one inside a GeometryReader, keep their values across rebuilds. Settings pages, search and the main window draw the same, and a walk with freed memory poisoned runs clean.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Checked: launch JSON and Settings open/close
+
+Launch spends much of its first second in JSON. That is the target app's own work, thousands of small encodes and decodes of an any-JSON value type, each decoded by trying one type after another. A benchmark of that pattern decodes as fast here as swift-foundation does natively on Linux (about 100 µs a payload) and encodes about 1.5 times slower, at most some 60 ms of launch. Opening and closing Settings seven times leaves no SwiftUI hosts, render contexts or nodes behind. Live Observation registrations grow only with the app's own `withObservationTracking` calls, which wait for a change as they do on macOS. (Also fixes a list break in docs/NEXT.md.)
+
+Target app (total `^MISSING`): 0 -> 0.

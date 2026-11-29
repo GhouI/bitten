@@ -72,6 +72,7 @@ windows no longer leaks.
    That is consistent with the escape byte reaching readline more than its
    key-sequence timeout before the rest. It pastes correctly now that
    frames are faster; watch for it under load.
+
 Settled most recently: a SwiftUI view that leaves the tree loses its
 `@State` (and other plain state), so one that comes back starts afresh;
 Auto Layout passes no longer walk every view; SwiftUI's secondary and tertiary text draws grey
