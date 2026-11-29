@@ -7220,3 +7220,12 @@ Target app (total `^MISSING`): 0 -> 0.
 docs/NEXT.md now lists the URL, ISO 8601, String, os, NSFontManager and Combine work, and the note about generated tests naming their locale.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Main-thread checks cached per thread
+
+Dispatch (`on_main_thread`) and Swift concurrency (`sw_on_main_thread`) asked
+the kernel for the process and thread ids on every check, which SwiftUI paths
+do often (`__getpid` was 0.74% of a Settings page-switch profile). Each thread
+now answers once and keeps the result; a fork handler resets it for the child,
+whose only thread is its main thread. The profile no longer shows the calls.
+Target app (total `^MISSING`): 0 -> 0.

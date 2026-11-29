@@ -216,8 +216,19 @@ int dispatch_start_thread(void *(*fn)(void *), void *context) {
     return error;
 }
 
+/* Whether this is the main thread, asked very often (main-queue and
+ * main-actor checks): two system calls answered once per thread. After a
+ * fork, the one thread left is the child's main thread. */
+static __thread int main_thread_cached = -1;
+static void main_thread_forked(void) { main_thread_cached = 1; }
+static void main_thread_watch_forks(void) { pthread_atfork(NULL, NULL, main_thread_forked); }
 static bool on_main_thread(void) {
-    return getpid() == gettid();
+    if (main_thread_cached < 0) {
+        static pthread_once_t once = PTHREAD_ONCE_INIT;
+        pthread_once(&once, main_thread_watch_forks);
+        main_thread_cached = getpid() == gettid();
+    }
+    return main_thread_cached;
 }
 
 __attribute__((constructor(102))) static void init_queue_classes(void) {
