@@ -6797,3 +6797,15 @@ What changed:
 - NSError gives macOS's messages for common Cocoa file and coder errors and for URL loading errors. File messages quote the file's name when the error carries its path, as in “The file doesn’t exist.” and “The Internet connection appears to be offline.”. The generic message is used only for other errors.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## UUID and JSON date differential test
+
+A new test (`uuidbehaviour`, 19 cases from swift-foundation) covers the target app's most-used Foundation values:
+- UUID parsing (case, braces, bad lengths and digits);
+- UUID printing, ordering and coding;
+- the JSON date strategies, round-tripped;
+- ISO 8601 inputs with fractions and offsets.
+
+Everything already matched, so no code changes.
+
+Target app (total `^MISSING`): 0 -> 0.
