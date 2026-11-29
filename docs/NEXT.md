@@ -10,7 +10,7 @@ windows no longer leaks.
 
 ## What stands in the way
 
-1. **Speed.** Idle with the main window up: about 2% CPU. A pane's
+1. **Speed.** Idle with the main window up: about 1.5% CPU. A pane's
    cursor-blink frame copies its unchanged cell backgrounds (a pass's first
    draw after a clear is kept with its inputs) and shades only the glyphs and
    the cursor; paused display links no longer wake the process. Nine Settings page switches cost about 2.3–2.7 s of CPU, the

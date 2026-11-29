@@ -944,29 +944,35 @@ static double *geometry_field(void *base, const char *type, NSString *field) {
                    format:(int)format {
     if (!pixels || !w || !h) return;
     size_t outbpr = w * 4;
-    uint8_t *copy = malloc(outbpr * h);
+    CFDataRef data = NULL;
     BOOL bgra = format == 2 || format == 7;
-    for (NSUInteger y = 0; y < h; y++) {
-        const uint8_t *src = (const uint8_t *)pixels + y * bpr;
-        uint8_t *dst = copy + y * outbpr;
-        if (format == 5) {                      /* RGBA16F */
-            for (NSUInteger x = 0; x < w; x++)
-                for (int c = 0; c < 4; c++) {
-                    uint16_t hv = ((const uint16_t *)src)[4 * x + c];
-                    uint32_t e = (hv >> 10) & 0x1f, m = hv & 0x3ff, bits = e == 0 ? 0 : (e + 112) << 23 | m << 13;
-                    float f;
-                    memcpy(&f, &bits, 4);
-                    if (hv & 0x8000) f = 0;
-                    dst[4 * x + (c < 3 ? 2 - c : 3)] = (uint8_t)(f >= 1 ? 255 : f * 255 + 0.5f);
-                }
-        } else if (format == 1 || format == 6 || format == 2 || format == 7) {
-            memcpy(dst, src, outbpr);
+    if ((format == 1 || format == 6 || format == 2 || format == 7) && bpr == outbpr) {
+        /* 8-bit rows with no padding: the data is made from them directly */
+        data = CFDataCreate(NULL, pixels, (CFIndex)(outbpr * h));
+    } else {
+        uint8_t *copy = malloc(outbpr * h);
+        for (NSUInteger y = 0; y < h; y++) {
+            const uint8_t *src = (const uint8_t *)pixels + y * bpr;
+            uint8_t *dst = copy + y * outbpr;
+            if (format == 5) {                      /* RGBA16F */
+                for (NSUInteger x = 0; x < w; x++)
+                    for (int c = 0; c < 4; c++) {
+                        uint16_t hv = ((const uint16_t *)src)[4 * x + c];
+                        uint32_t e = (hv >> 10) & 0x1f, m = hv & 0x3ff, bits = e == 0 ? 0 : (e + 112) << 23 | m << 13;
+                        float f;
+                        memcpy(&f, &bits, 4);
+                        if (hv & 0x8000) f = 0;
+                        dst[4 * x + (c < 3 ? 2 - c : 3)] = (uint8_t)(f >= 1 ? 255 : f * 255 + 0.5f);
+                    }
+            } else if (format == 1 || format == 6 || format == 2 || format == 7) {
+                memcpy(dst, src, outbpr);
+            }
         }
+        if (format == 5) bgra = YES;
+        data = CFDataCreate(NULL, copy, (CFIndex)(outbpr * h));
+        free(copy);
     }
-    if (format == 5) bgra = YES;
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CFDataRef data = CFDataCreate(NULL, copy, (CFIndex)(outbpr * h));
-    free(copy);
     CGDataProviderRef dp = CGDataProviderCreateWithCFData(data);
     CGBitmapInfo info = bgra ? (kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little)
                              : (CGBitmapInfo)kCGImageAlphaPremultipliedLast;

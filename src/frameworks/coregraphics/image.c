@@ -140,12 +140,18 @@ static void convert_in(struct cg_image *img, const uint8_t *src, size_t row_byte
     if (f->bytes == 4 && !f->gray && !f->alpha_only) {
         /* 8-bit colour: reorder the bytes (premultiplying straight alpha,
          * rounded as the general path rounds) without going through floats. */
+        const int ir = f->r, ig = f->g, ib = f->b, ia = f->a;
+        const bool straight = f->straight;
         for (size_t y = 0; y < img->height; y++) {
             const uint8_t *p = src + y * row_bytes;
             uint8_t *d = img->rgba + y * img->width * 4;
+            if (!straight && ir == 0 && ig == 1 && ib == 2 && ia == 3) {   /* already RGBA */
+                memcpy(d, p, img->width * 4);
+                continue;
+            }
             for (size_t x = 0; x < img->width; x++, p += 4, d += 4) {
-                unsigned a = f->a >= 0 ? p[f->a] : 255, r = p[f->r], g = p[f->g], b = p[f->b];
-                if (f->straight && a != 255) {
+                unsigned a = ia >= 0 ? p[ia] : 255, r = p[ir], g = p[ig], b = p[ib];
+                if (straight && a != 255) {
                     r = (2 * r * a + 255) / 510;
                     g = (2 * g * a + 255) / 510;
                     b = (2 * b * a + 255) / 510;
