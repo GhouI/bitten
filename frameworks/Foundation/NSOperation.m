@@ -5,8 +5,8 @@
  * (the main queue for +mainQueue, else the underlying queue or a global
  * one). An operation counts as finished when -isFinished says so: plain
  * operations finish when -start returns; asynchronous subclasses override
- * -isFinished, and since key-value observing is not implemented here the
- * queue polls it. */
+ * -isFinished and tell observers when it changes, so the queue observes
+ * it (and checks now and then for one that never says). */
 #import "FoundationInternal.h"
 #include <pthread.h>
 
@@ -180,6 +180,44 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
 }
 @end
 
+@interface NSOperationQueue ()
+- (void)_bn_finished:(NSOperation *)op;
+@end
+
+/* Watches one asynchronous operation for -isFinished: observed, and checked
+ * every quarter second for one that never tells. */
+@interface BNOperationWatch : NSObject {
+  @public
+    __weak NSOperationQueue *queue;
+    NSOperation *op;
+    BOOL observing, done;
+}
+- (void)check;
+@end
+@implementation BNOperationWatch
+- (void)finishIfDone {
+    NSOperationQueue *q = queue;
+    NSOperation *o;
+    @synchronized(self) {
+        if (done || ![op isFinished]) return;
+        done = YES;
+        o = op;
+    }
+    if (observing) [o removeObserver:self forKeyPath:@"isFinished" context:NULL];
+    [o _bn_observeFinished];
+    [q _bn_finished:o];
+}
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    /* (outside the change: the operation may still be setting itself up) */
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{ [self finishIfDone]; });
+}
+- (void)check {
+    [self finishIfDone];
+    @synchronized(self) { if (done) return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_global_queue(0, 0), ^{ [self check]; });
+}
+@end
+
 @implementation NSOperationQueue {
     pthread_mutex_t _mutex;
     NSMutableArray<NSOperation *> *_ops;     /* not yet finished, in order */
@@ -235,6 +273,11 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
 
 - (void)_bn_finished:(NSOperation *)op {
     pthread_mutex_lock(&_mutex);
+    /* once: an observed change and a check may both see it finish */
+    if ([_ops indexOfObjectIdenticalTo:op] == NSNotFound) {
+        pthread_mutex_unlock(&_mutex);
+        return;
+    }
     [_ops removeObject:op];
     [_started removeObject:[NSValue valueWithPointer:(__bridge void *)op]];
     _running--;
@@ -257,9 +300,13 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
         [self _bn_finished:op];
         return;
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), dispatch_get_global_queue(0, 0), ^{
-        [self _bn_waitForFinish:op];
-    });
+    /* an asynchronous operation: told when it finishes */
+    BNOperationWatch *w = [BNOperationWatch new];
+    w->queue = self;
+    w->op = op;
+    [op addObserver:w forKeyPath:@"isFinished" options:0 context:NULL];
+    w->observing = YES;
+    [w check];
 }
 
 - (void)_bn_schedule {

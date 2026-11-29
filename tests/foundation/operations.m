@@ -17,6 +17,32 @@
     [_seen addObject:@{@"key" : keyPath, @"change" : change}];
 }
 @end
+/* An asynchronous operation finishing a little later on another queue,
+ * telling observers (or, quiet, not telling them). */
+@interface LaterOp : NSOperation {
+    BOOL _executing, _finished;
+}
+@property BOOL quiet;
+@property (nonatomic) int ran;
+@end
+@implementation LaterOp
+- (BOOL)isAsynchronous { return YES; }
+- (BOOL)isExecuting { return _executing; }
+- (BOOL)isFinished { return _finished; }
+- (void)start {
+    if (!self.quiet) [self willChangeValueForKey:@"isExecuting"];
+    _executing = YES;
+    if (!self.quiet) [self didChangeValueForKey:@"isExecuting"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_global_queue(0, 0), ^{
+        self.ran++;
+        if (!self.quiet) { [self willChangeValueForKey:@"isFinished"]; [self willChangeValueForKey:@"isExecuting"]; }
+        self->_executing = NO;
+        self->_finished = YES;
+        if (!self.quiet) { [self didChangeValueForKey:@"isExecuting"]; [self didChangeValueForKey:@"isFinished"]; }
+    });
+}
+@end
+
 @interface Model : NSObject
 @property (nonatomic) int level;
 @property (nonatomic) NSRect area;
@@ -173,6 +199,19 @@ int main(void) {
         dispatch_group_wait(adders, DISPATCH_TIME_FOREVER);
         [busy waitUntilAllOperationsAreFinished];
         CHECK(__atomic_load_n(&busyRan, __ATOMIC_RELAXED) == 1600 && busy.operationCount == 0);
+        // Asynchronous operations: one that tells observers it finished is
+        // done at once, one that does not is still found finished
+        NSOperationQueue *aq = [NSOperationQueue new];
+        LaterOp *told = [LaterOp new], *quiet = [LaterOp new];
+        quiet.quiet = YES;
+        NSDate *t0 = [NSDate date];
+        [aq addOperation:told];
+        [aq waitUntilAllOperationsAreFinished];
+        NSTimeInterval toldTime = -[t0 timeIntervalSinceNow];
+        [aq addOperation:quiet];
+        [aq waitUntilAllOperationsAreFinished];
+        CHECK(told.ran == 1 && quiet.ran == 1 && aq.operationCount == 0 && told.isFinished && quiet.isFinished);
+        CHECK(toldTime < 0.2);
         printf("ok\n");
     }
     return 0;
