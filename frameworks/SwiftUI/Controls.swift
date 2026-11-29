@@ -1092,13 +1092,14 @@ public struct Slider<Label: View, ValueLabel: View>: View {
   nonisolated public static func _makeView(view: _GraphValue<Slider>, inputs: _ViewInputs) -> _ViewOutputs {
     let v = view.value
     let node = _SliderNode(fraction: v.fraction, environment: inputs.environment)
-    node.onDrag = { start, p, ended in
+    // (unowned: the node keeps these closures, which must not keep it)
+    node.onDrag = { [unowned node] start, p, ended in
       let f = Double(max(0, min(1, (p.x - node.frame._minX) / max(1, node.frame._width))))
       if !ended { v.editing(true) }
       v.set(f)
       if ended { v.editing(false) }
     }
-    node.onTap = { p in v.set(Double(max(0, min(1, (p.x - node.frame._minX) / max(1, node.frame._width))))) }
+    node.onTap = { [unowned node] p in v.set(Double(max(0, min(1, (p.x - node.frame._minX) / max(1, node.frame._width))))) }
     return _ViewOutputs(node)
   }
 }
