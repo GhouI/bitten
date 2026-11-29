@@ -57,10 +57,15 @@ windows no longer leaks.
      builds share the machine; compare profile shares for small changes.
    Wait 8 s or more before judging that an animated change didn't happen.
 2. **The Terminal settings typography row.** With the window at the
-   app's 740-point default, the first column gets about 40 points: the
-   three fixed-size columns and 12-point gaps take the rest. Real
-   macOS fonts may give it a little more. The window can now be widened
-   to 900, and the column grows with it (up to 180).
+   app's 740-point default, the row is 507 points wide. The size, weight
+   and line height columns take what their content needs: 130, 117 and
+   127 points. Three 1-point separators and 12-point gaps take 75 more.
+   That leaves the font style column, flexible from 0 to 180, with 58
+   points. Its picker's label then gets about 25, and "Regular" shows as
+   "…". The size column is a 19-point icon, a 41-point field and two
+   24-point stepper buttons. If macOS's fonts or button widths are
+   narrower, the style column grows by the difference. The window can be
+   widened to 900, and the column grows with it up to 180.
 3. **Paste timing.** A paste once arrived in bash as literal `[200~…~`.
    That is consistent with the escape byte reaching readline more than its
    key-sequence timeout before the rest. It pastes correctly now that
