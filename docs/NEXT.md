@@ -66,7 +66,18 @@ windows no longer leaks.
    TabView's other tabs). So it belongs at kept-tree builds, over the keys
    touched since the previous one.
 
-Settled since the last update: text editing in the app's fields (they are
+Settled most recently: SwiftUI's secondary and tertiary text draws grey
+(Text.foregroundStyle kept only colours); `.contextMenu` shows its menu
+on a right click and a `Menu` pops up instead of running its first item;
+tool tips (AppKit's and `.help`); `defaultScrollAnchor`; selectable text
+(`textSelection`); a slider no longer keeps itself alive. Foundation's
+FormatStyle, String(format:), URLComponents, URL paths, string search and
+comparison, error descriptions and UUID/JSON dates have differential tests
+against swift-foundation. A launch hang (an uninitialized lock in Combine,
+which left automatic updates switched off in the app's preferences) is
+fixed.
+
+Settled before that: text editing in the app's fields (they are
 its NSTextView field editor): word moves, Shift-selection, Option-Delete,
 Tab and Shift-Tab through the key-view loop, undo and redo with coalesced
 typing, triple-click and a context menu. SwiftUI TextField keeps its
