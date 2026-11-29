@@ -7057,3 +7057,11 @@ Target app (total `^MISSING`): 0 -> 0.
 `tools/settings-bench.py` (three runs, nine page switches each) now gives 2.31, 2.27 and 2.73 s of CPU, about 2.4 s on average. Before the clip, fill-cache and Metal work it gave about 3–4 s. docs/NEXT.md is updated with this, with idle at about 2%, and with what was settled.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## SwiftUI: tag(_:) also tags the Optional
+
+Since macOS 14, `.tag(x)` is `tag(x, includeOptional: true)`. It writes the tag for both `V` and `V?`, so a Picker or List with an optional selection matches options tagged with plain values. Ours wrote only `V`. The target app inlines Apple's version, which writes both traits (the picker debug dump shows `TagValueTraitKey<Optional<…>>` beside each tag), so it was not affected; programs that call ours were. tests/swiftlib/swiftui.swift (viewlists) now checks that a picker with an `Int?` selection shows the option tagged `2`. It fails without the change.
+
+(While looking: the Terminal page's font style picker does not open on a click, and resting on it shows its help text, "Regular". It is greyed like the Weight field next to it, so it is likely disabled for this font, as on macOS. Its "…" label is the width question in docs/NEXT.md.)
+
+Target app (total `^MISSING`): 0 -> 0.
