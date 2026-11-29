@@ -148,6 +148,14 @@ static uint8_t *lz_decode(const uint8_t *src, size_t n, size_t cap, size_t *out)
     return dst;
 }
 
+/* Room for n more pixels at the end of `rgba`, written in place (one
+ * resize per block, not a call per pixel). */
+static uint8_t *more_pixels(NSMutableData *rgba, size_t n) {
+    size_t base = rgba.length;
+    [rgba increaseLengthBy:n * 4];
+    return (uint8_t *)rgba.mutableBytes + base;
+}
+
 /* Decodes one dmp2 blob (starting at "dmp2") into straight RGBA rows
  * appended to `rgba` (width w); returns the number of rows, 0 on failure. */
 static size_t dmp2_decode(const uint8_t *p, size_t n, NSMutableData *rgba, uint32_t *width) {
@@ -180,11 +188,10 @@ static size_t dmp2_decode(const uint8_t *p, size_t n, NSMutableData *rgba, uint3
         }
         size_t rows = raw.length / ((size_t)w * bpp);
         const uint8_t *s = raw.bytes;
-        for (size_t i = 0; i < rows * w; i++, s += bpp) {
-            uint8_t px[4];
+        uint8_t *px = more_pixels(rgba, rows * w);
+        for (size_t i = 0; i < rows * w; i++, s += bpp, px += 4) {
             if (chans == 3) { px[0] = s[0]; px[1] = s[1]; px[2] = s[2]; px[3] = alpha ? s[3] : 255; }
             else { px[0] = px[1] = px[2] = s[0]; px[3] = alpha ? s[1] : 255; }
-            [rgba appendBytes:px length:4];
         }
         return rows;
     }
@@ -202,14 +209,14 @@ static size_t dmp2_decode(const uint8_t *p, size_t n, NSMutableData *rgba, uint3
         uint8_t *d = lz_decode(p + off, enc, (planes + 1) * (size_t)w * h + 64, &m);
         if (!d) return 0;
         const uint8_t *idx = d + planes * (size_t)w * h;
-        for (size_t i = 0; i < (size_t)w * h && idx + i < d + m; i++) {
+        size_t avail = idx < d + m ? MIN((size_t)w * h, (size_t)(d + m - idx)) : 0;
+        uint8_t *px = more_pixels(rgba, avail);
+        for (size_t i = 0; i < avail; i++, px += 4) {
             uint8_t e[4] = {0, 0, 0, 255};
             memcpy(e, pal + (size_t)idx[i] * bpp, bpp);
             for (size_t c = 0; c < planes; c++) e[comps + c] = d[c * (size_t)w * h + i];
-            uint8_t px[4];
             if (chans == 3) { px[0] = e[0]; px[1] = e[1]; px[2] = e[2]; px[3] = alpha ? e[3] : 255; }
             else { px[0] = px[1] = px[2] = e[0]; px[3] = alpha ? e[1] : 255; }
-            [rgba appendBytes:px length:4];
         }
         free(d);
         return h;
@@ -229,6 +236,7 @@ static size_t dmp2_decode(const uint8_t *p, size_t n, NSMutableData *rgba, uint3
         const uint8_t *ap = d, *pred = d + (alpha ? (size_t)w * rows : 0), *hi = pred + rows,
                       *lo = hi + (size_t)res * w * rows;
         memset(prev, 0, 3 * (size_t)w * sizeof *prev);
+        uint8_t *out = more_pixels(rgba, rows * w);
         for (size_t r = 0; r < rows; r++) {
             memset(cur, 0, 3 * (size_t)w * sizeof *cur);
             for (size_t x = 0; x < w; x++)
@@ -272,9 +280,11 @@ static size_t dmp2_decode(const uint8_t *p, size_t n, NSMutableData *rgba, uint3
                     B = t - Co;
                     if (format == 20) { R /= 2; G /= 2; B /= 2; } /* extended range: roughly half scale */
                 } else R = G = B = cur[3 * x];
-                uint8_t px[4] = {(uint8_t)MAX(0, MIN(255, R)), (uint8_t)MAX(0, MIN(255, G)),
-                                 (uint8_t)MAX(0, MIN(255, B)), alpha ? ap[r * w + x] : 255};
-                [rgba appendBytes:px length:4];
+                out[0] = (uint8_t)MAX(0, MIN(255, R));
+                out[1] = (uint8_t)MAX(0, MIN(255, G));
+                out[2] = (uint8_t)MAX(0, MIN(255, B));
+                out[3] = alpha ? ap[r * w + x] : 255;
+                out += 4;
             }
             int16_t *t = prev;
             prev = cur;
@@ -358,12 +368,13 @@ static CGImageRef image_from_rgba(NSData *rgba, uint32_t w, size_t h) {
                 const uint8_t *src = comp ? px : payload;
                 if (src && m >= (size_t)w * h * 4) {
                     rows = h;
-                    for (size_t k = 0; k < (size_t)w * h; k++) {
+                    uint8_t *q = more_pixels(rgba, (size_t)w * h);
+                    for (size_t k = 0; k < (size_t)w * h; k++, q += 4) {
                         unsigned a = src[4 * k + 3];
-                        uint8_t q[4] = {a ? (uint8_t)MIN(255u, src[4 * k + 2] * 255u / a) : 0,
-                                        a ? (uint8_t)MIN(255u, src[4 * k + 1] * 255u / a) : 0,
-                                        a ? (uint8_t)MIN(255u, src[4 * k] * 255u / a) : 0, (uint8_t)a};
-                        [rgba appendBytes:q length:4];
+                        q[0] = a ? (uint8_t)MIN(255u, src[4 * k + 2] * 255u / a) : 0;
+                        q[1] = a ? (uint8_t)MIN(255u, src[4 * k + 1] * 255u / a) : 0;
+                        q[2] = a ? (uint8_t)MIN(255u, src[4 * k] * 255u / a) : 0;
+                        q[3] = (uint8_t)a;
                     }
                 }
                 free(px);
@@ -443,7 +454,10 @@ static CGImageRef image_from_rgba(NSData *rgba, uint32_t w, size_t h) {
         values[na++] = le16(f + 8 + 4 * i);
     }
     /* The best rendition: the facet's attributes, light appearance, sRGB,
-     * not a vector, the highest scale. */
+     * not a vector, at the screen's scale (as NSImage picks its
+     * representation for the display), else the highest. */
+    int screen = (int)([NSScreen mainScreen].backingScaleFactor + 0.5);
+    if (screen < 1) screen = 1;
     NSInteger best = -1;
     int bestScore = -1;
     for (NSUInteger i = 0; i < _renditionKeys.count; i++) {
@@ -456,7 +470,8 @@ static CGImageRef image_from_rgba(NSData *rgba, uint32_t w, size_t h) {
         if (v.length < 184) continue;
         uint16_t layout = le16((const uint8_t *)v.bytes + 36);
         if (!(layout == 12 || layout == 1003 || layout == 10 || layout == 11 || layout == 6)) continue;
-        int score = [self _key:k attribute:12] * 4;              /* scale */
+        int scale = [self _key:k attribute:12];
+        int score = scale == screen ? 40 : scale * 4;            /* scale */
         if ([self _key:k attribute:7] == 0) score += 100;        /* appearance: any/light */
         if ([self _key:k attribute:24] == 0) score += 50;        /* sRGB gamut */
         if (score > bestScore) {

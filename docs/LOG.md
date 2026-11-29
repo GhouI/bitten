@@ -7362,3 +7362,16 @@ them waiting meanwhile); `dispatch_block_create` blocks do the same.
 - Test: tests/c/dispatch.c `test_group_notify_before_wake` (300 rounds;
   failed every run under load before).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Asset-catalog bitmaps: decoded in place, at the screen's scale
+
+The target app's tab and agent glyphs are large catalog bitmaps (bash 784 px,
+pi 1400 px at @2x) drawn at 16 points, decoded on the main thread as they
+first draw. The deepmap2 and stored-BGRA decoders appended each pixel with
+its own `-appendBytes:` (about 90 ns a pixel: bash 65 ms, pi 182 ms); they
+now grow the buffer once per block and write in place (same bytes, 3-4x
+faster). The reader also prefers the rendition at the screen's scale, as
+NSImage picks its representation for the display, falling back to the
+highest: bash now takes 7 ms, pi 14 ms, and first frames come in 0.73-0.83 s
+(were 0.85-1.0 s). Tab and agent icons look the same.
+Target app (total `^MISSING`): 0 -> 0.
