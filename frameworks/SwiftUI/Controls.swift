@@ -1407,10 +1407,19 @@ public struct Menu<Label: View, Content: View>: View {
   nonisolated public static func _makeView(view: _GraphValue<Menu>, inputs: _ViewInputs) -> _ViewOutputs {
     let v = view.value
     let items = _menuItems(v.content)
-    let button = _ButtonNode(label: _makeNode(v.label, inputs: inputs.named("label")), action: {
-      // A pop-up menu: the first item's action stands in for choosing one.
-      items.first(where: { !$0.isSeparator })?.action?()
+    let anchor = _WeakNode()
+    // Weakly: the button is in the host's own tree.
+    let host = inputs.base.context.hostView
+    let button = _ButtonNode(label: _makeNode(v.label, inputs: inputs.named("label")), action: { [weak host] in
+      // A click pops the menu up below the button, as on macOS; choosing
+      // an item runs its action.
+      guard let host = host, let node = anchor.node, !items.isEmpty else { return }
+      MainActor.assumeIsolated {
+        let menu = _bn_contextMenu(items)
+        _ = menu.popUp(positioning: nil, at: NSPoint(x: node.frame._minX, y: node.frame._maxY + 2), in: host)
+      }
     }, style: inputs.environment._buttonStyle, environment: inputs.environment)
+    anchor.node = button
     button.menuEntries = items
     return _ViewOutputs(button)
   }

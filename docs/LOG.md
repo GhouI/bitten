@@ -6726,3 +6726,9 @@ A `Menu` inside a menu built from views (a context menu, or the menu bar's comma
 In Settings ▸ Themes, a right click on a built-in theme now offers Duplicate Theme.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## SwiftUI: a Menu pops up its items
+
+A click on a SwiftUI `Menu` ran its first item's action instead of showing the menu. The target app has ten Menus, so a click could silently do something. A click now pops the items up below the button as an NSMenu, the way a Picker pops up its options. An item's action runs only when that item is chosen.
+
+Target app (total `^MISSING`): 0 -> 0.
