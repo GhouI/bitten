@@ -211,6 +211,7 @@ struct dispatch_group {
     pthread_mutex_t lock;
     pthread_cond_t cond;
     uint64_t count, generation;
+    unsigned waking; /* leaves queueing their notify blocks before waiters return */
     struct dispatch_notices notices;
 };
 
@@ -242,13 +243,22 @@ static void d_dispatch_group_leave(struct dispatch_group *group) {
     struct dispatch_notice *ready = NULL;
     pthread_mutex_lock(&group->lock);
     if (!group->count) dx_fatal("dispatch: unbalanced group leave");
-    if (--group->count == 0) {
+    bool emptied = --group->count == 0;
+    if (emptied) {
+        /* As libdispatch: notify blocks are queued before waiters return,
+         * so what a waiter submits next to a notified queue comes after. */
         ++group->generation;
         ready = take_notices(&group->notices);
-        pthread_cond_broadcast(&group->cond);
+        group->waking++;
     }
     pthread_mutex_unlock(&group->lock);
-    deliver_notices(ready, true);
+    if (emptied) {
+        deliver_notices(ready, true);
+        pthread_mutex_lock(&group->lock);
+        group->waking--;
+        pthread_cond_broadcast(&group->cond);
+        pthread_mutex_unlock(&group->lock);
+    }
     dispatch_object_release(group);
 }
 DX_FN(dispatch_group_leave);
@@ -256,7 +266,7 @@ DX_FN(dispatch_group_leave);
 static long d_dispatch_group_wait(struct dispatch_group *group, uint64_t when) {
     pthread_mutex_lock(&group->lock);
     uint64_t generation = group->generation;
-    while (group->count && generation == group->generation &&
+    while (((group->count && generation == group->generation) || group->waking) &&
            dispatch_cond_wait(&group->cond, &group->lock, when) != ETIMEDOUT) {}
     bool timeout = group->count && generation == group->generation;
     pthread_mutex_unlock(&group->lock);
@@ -425,15 +435,22 @@ static void block_invoke(void *arg, ...) {
     pthread_mutex_unlock(&state->lock);
     if (!canceled) dispatch_invoke_block(state->block);
 
-    struct dispatch_notice *ready = NULL;
+    /* As libdispatch: the notify blocks are queued before waiters wake, so
+     * a waiter's next submission to a notified queue comes after them. */
     pthread_mutex_lock(&state->lock);
-    if (!state->done) {
-        state->done = true;
-        ready = take_notices(&state->notices);
-        pthread_cond_broadcast(&state->cond);
+    if (state->done) {
+        pthread_mutex_unlock(&state->lock);
+        return;
     }
+    struct dispatch_notice *ready = take_notices(&state->notices);
     pthread_mutex_unlock(&state->lock);
     deliver_notices(ready, true);
+    pthread_mutex_lock(&state->lock);
+    state->done = true;
+    struct dispatch_notice *late = take_notices(&state->notices); /* added meanwhile */
+    pthread_cond_broadcast(&state->cond);
+    pthread_mutex_unlock(&state->lock);
+    deliver_notices(late, true);
 }
 
 static void *d_dispatch_block_create(unsigned long flags, const void *block) {

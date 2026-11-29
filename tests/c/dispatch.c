@@ -258,6 +258,25 @@ static void test_once(void) {
     dispatch_release(semas[1]);
 }
 
+/* A group's notify blocks are queued before its waiters return, so a
+ * waiter's next block on the notified serial queue runs after them. */
+static void test_group_notify_before_wake(void) {
+    queue_t serial = dispatch_queue_create("notify-order", NULL);
+    queue_t worker = dispatch_get_global_queue(0, 0);
+    for (int i = 0; i < 300; i++) {
+        group_t group = dispatch_group_create();
+        __block int notified = 0, seen = -1;
+        dispatch_group_enter(group);
+        dispatch_group_notify(group, serial, ^{ notified = 1; });
+        dispatch_async(worker, ^{ dispatch_group_leave(group); });
+        CHECK(dispatch_group_wait(group, limit()) == 0);
+        dispatch_sync(serial, ^{ seen = notified; });
+        CHECK(seen == 1);
+        dispatch_release(group);
+    }
+    dispatch_release(serial);
+}
+
 static void test_group_semaphore_after(void) {
     queue_t queue = dispatch_get_global_queue(0, 0);
     group_t group = dispatch_group_create();
@@ -376,6 +395,7 @@ int main(void) {
     test_target_and_suspend();
     test_once();
     test_group_semaphore_after();
+    test_group_notify_before_wake();
     test_apply_and_blocks();
     test_data();
     puts("dispatch ok");

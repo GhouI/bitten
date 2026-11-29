@@ -7349,3 +7349,16 @@ status changes. The page draws such a window's buttons grey, coloured again
 under the pointer, as macOS does. `-_bn_styleFlags` computes the flags.
 - Test: tests/appkit/basics.m (a window losing key and main is inactive).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Dispatch: notify blocks queued before waiters wake
+
+`dispatch_group_leave` (and so Swift's `DispatchWorkItem.wait`, built on a
+group) woke waiters before queueing the group's notify blocks; under load a
+waiter's next `q.sync {}` could run before the notify block it expected on
+`q` (tests/swiftlib/dispbehaviour failed 8 of 30 runs beside a CPU hog).
+As in libdispatch, the leave that empties the group now queues the notify
+blocks first and only then lets waiters return (a `waking` count keeps
+them waiting meanwhile); `dispatch_block_create` blocks do the same.
+- Test: tests/c/dispatch.c `test_group_notify_before_wake` (300 rounds;
+  failed every run under load before).
+Target app (total `^MISSING`): 0 -> 0.
