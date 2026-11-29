@@ -73,7 +73,7 @@ windows no longer leaks.
    key-sequence timeout before the rest. It pastes correctly now that
    frames are faster; watch for it under load.
 
-Settled most recently: drawing got cheaper. Clips clear and scan only where
+Settled most recently: key-value observing notifies from setters (Swift `@objc dynamic` too) and follows key paths; an NSOperationQueue race that crashed launch-time update checks is fixed; a pending SwiftUI change shows in the next frame (the `-Onone` build passes again); text lines and outlines are laid out once. Before that, drawing got cheaper. Clips clear and scan only where
 they can cover, repeated path fills reuse their coverage, and a terminal
 pane's unchanged background pass is copied, so idle is about 2% CPU. JSON
 and property-list coders, IndexSet and CharacterSet are differential-tested

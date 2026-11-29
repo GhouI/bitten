@@ -7133,3 +7133,9 @@ SwiftUI text created a new `CTLine` for every draw, with an attributed string, s
 Text drawing (`_TextNode.draw`) fell from 8.8% to 7.2% of samples while switching Settings pages, and line creation from 0.7% to 0.3%. The rest is compositing. Tests pass, and Settings pages are identical to the pixel.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## docs: NEXT.md brought up to date
+
+docs/NEXT.md now lists the latest settled work: automatic key-value observing, the NSOperationQueue race, pending SwiftUI changes and the text caches.
+
+Target app (total `^MISSING`): 0 -> 0.
