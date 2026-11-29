@@ -100,7 +100,9 @@ internal func _iso8601String(_ date: Date) -> String {
     + "\(pad(p.tm_hour, 2)):\(pad(p.tm_min, 2)):\(pad(p.tm_sec, 2))Z"
 }
 
-/// Parses "YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM|±HHMM)".
+/// Parses "YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM|±HHMM)" as JSONDecoder's
+/// .iso8601 strategy does in swift-foundation (and so macOS): an upper-case
+/// T and Z, a zone required, fields out of range carried over.
 internal func _iso8601Date(_ s: String) -> Date? {
   let b = Array(s.utf8)
   var i = 0
@@ -121,11 +123,11 @@ internal func _iso8601Date(_ s: String) -> Date? {
     return true
   }
   guard let year = num(4), expect(45), let month = num(2), expect(45), let day = num(2) else { return nil }
-  guard i < b.count, b[i] == 84 || b[i] == 116 || b[i] == 32 else { return nil }
+  guard i < b.count, b[i] == 84 else { return nil }
   i += 1
   guard let hour = num(2), expect(58), let minute = num(2), expect(58), let second = num(2) else { return nil }
   var fraction = 0.0
-  if i < b.count && (b[i] == 46 || b[i] == 44) {
+  if i < b.count && b[i] == 46 {
     i += 1
     var scale = 0.1
     while i < b.count && b[i] >= 48 && b[i] <= 57 {
@@ -135,8 +137,9 @@ internal func _iso8601Date(_ s: String) -> Date? {
     }
   }
   var offset = 0
-  if i < b.count {
-    if b[i] == 90 || b[i] == 122 {
+  guard i < b.count else { return nil }
+  do {
+    if b[i] == 90 {
       i += 1
     } else if b[i] == 43 || b[i] == 45 {
       let sign = b[i] == 45 ? -1 : 1

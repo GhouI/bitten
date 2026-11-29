@@ -100,6 +100,49 @@ public enum DecodingError: Error {
     return .dataCorrupted(Context(codingPath: container.codingPath, debugDescription: debugDescription))
   }
 }
+
+// How Swift 6.2 (macOS 26) describes the coding errors: what went wrong,
+// then the path ("a[2].b"), the debug description and the underlying
+// error, each when there is one.
+internal func _codingErrorPath(_ path: [any CodingKey]) -> String {
+  var out = ""
+  for k in path {
+    if let i = k.intValue { out += "[\\(i)]" } else { out += (out.isEmpty ? "" : ".") + k.stringValue }
+  }
+  return out
+}
+internal func _codingErrorDescription(_ head: String, _ path: [any CodingKey], _ debug: String, _ underlying: (any Error)?) -> String {
+  var out = head
+  if !path.isEmpty { out += ". Path: " + _codingErrorPath(path) }
+  if !debug.isEmpty { out += ". Debug description: " + debug }
+  if let u = underlying { out += ". Underlying error: \\(u)" }
+  return out
+}
+extension EncodingError: CustomDebugStringConvertible {
+  public var debugDescription: String {
+    switch self {
+    case .invalidValue(let value, let c):
+      return _codingErrorDescription("EncodingError.invalidValue: \\(String(reflecting: value)) (\\(type(of: value)))",
+                                     c.codingPath, c.debugDescription, c.underlyingError)
+    }
+  }
+}
+extension DecodingError: CustomDebugStringConvertible {
+  public var debugDescription: String {
+    switch self {
+    case .typeMismatch(let t, let c):
+      return _codingErrorDescription("DecodingError.typeMismatch: expected value of type \\(t)", c.codingPath, c.debugDescription, c.underlyingError)
+    case .valueNotFound(let t, let c):
+      return _codingErrorDescription("DecodingError.valueNotFound: Expected value of type \\(t) but found null instead",
+                                     c.codingPath, c.debugDescription, c.underlyingError)
+    case .keyNotFound(let k, let c):
+      return _codingErrorDescription("DecodingError.keyNotFound: Key '\\(k.stringValue)' not found in keyed decoding container",
+                                     c.codingPath, c.debugDescription, c.underlyingError)
+    case .dataCorrupted(let c):
+      return _codingErrorDescription("DecodingError.dataCorrupted: Data was corrupted", c.codingPath, c.debugDescription, c.underlyingError)
+    }
+  }
+}
 ''')
 
 # ---- keyed encoding --------------------------------------------------------------
