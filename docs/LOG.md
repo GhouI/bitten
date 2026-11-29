@@ -7286,3 +7286,13 @@ is C x R small boxes; `rectangle.stack` a card with two edges behind it; and
 - Test: tests/appkit/symbols.m (expand leaves the middle clear; a grid is
   not a rectangle).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Symbols: speaker and struck-through names
+
+The target app's tab menu asks for `speaker.slash` (Mute Tab), which drew the
+unknown-name outline. `speaker` is now a box and cone, filled for `.fill`,
+with `wave.N` sound arcs, and any known glyph whose name has a `slash` token
+(`speaker.slash`, `eye.slash`, `bell.slash`) is struck through top left to
+bottom right.
+- Test: tests/appkit/symbols.m (speaker.slash is not the stand-in).
+Target app (total `^MISSING`): 0 -> 0.

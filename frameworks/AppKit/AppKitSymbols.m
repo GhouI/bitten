@@ -497,6 +497,23 @@ static int glyph(struct pen *p, const struct sym *s) {
         ring(p, hi + r, hi + r, r);
         return 1;
     }
+    if (!strcmp(b, "speaker")) {
+        /* a box and its cone, then wave.N sound arcs */
+        bool fill = has(s, "fill");
+        CGMutablePathRef body = fill ? p->fill : p->stroke;
+        CGPathMoveToPoint(body, &p->m, 0.1, 0.38);
+        CGPathAddLineToPoint(body, &p->m, 0.26, 0.38);
+        CGPathAddLineToPoint(body, &p->m, 0.48, 0.18);
+        CGPathAddLineToPoint(body, &p->m, 0.48, 0.82);
+        CGPathAddLineToPoint(body, &p->m, 0.26, 0.62);
+        CGPathAddLineToPoint(body, &p->m, 0.1, 0.62);
+        CGPathCloseSubpath(body);
+        int waves = 0;
+        for (int i = 0; i + 1 < s->n; i++)
+            if (!strcmp(s->tok[i], "wave")) waves = atoi(s->tok[i + 1]);
+        for (int k = 0; k < waves && k < 3; k++) arc(p, 0.44, 0.5, 0.16 + 0.13 * k, -0.75, 0.75, false);
+        return 1;
+    }
     if (!strcmp(b, "eye")) {
         mv(p, 0.06, 0.5);
         CGPathAddQuadCurveToPoint(p->stroke, &p->m, 0.5, 0.1, 0.94, 0.5);
@@ -581,6 +598,8 @@ __attribute__((visibility("default"))) void bn_draw_symbol(CGContextRef c, const
         inner = CGAffineTransformConcat(CGAffineTransformMake(0.56, 0, 0, 0.56, 0.22, 0.22), unit);
     struct pen glyphpen = {CGPathCreateMutable(), CGPathCreateMutable(), inner};
     int known = glyph(&glyphpen, &s);
+    /* .slash: struck through, top left to bottom right */
+    if (known == 1 && has(&s, "slash")) seg(&glyphpen, 0.12, 0.12, 0.88, 0.88);
     if (getenv("BITTEN_SYMBOL_DEBUG")) {
         /* each name once: whether it is drawn as itself or as a stand-in */
         static NSMutableSet *seen;
