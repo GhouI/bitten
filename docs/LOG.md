@@ -7004,3 +7004,14 @@ A new differential test, tests/swiftlib/jsbehaviour.swift, runs 43 cases through
 - `DecodingError` and `EncodingError` describe themselves as Swift 6.2 does on macOS 26. For example: "DecodingError.typeMismatch: expected value of type Int. Path: a[2].b c. Debug description: …", with the underlying error last. Before, they printed as plain enum cases.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Property list coders as swift-foundation has them
+
+A new differential test, tests/swiftlib/plbehaviour.swift, runs 30 cases through PropertyListEncoder and PropertyListDecoder: XML output, binary and XML round trips, top-level values and decoding errors. It compares them with swift-foundation, which macOS 14 and later use.
+- **XML output** is now written by the encoder itself, as swift-foundation writes it. Data goes on base64 lines inside `<data>`, 68 characters wide at the first level and narrower with depth. Reals take their shortest form (`0.1`, `1e+20`, `3`). Empty containers are `<dict/>` and `<array/>`.
+- **Top-level fragments.** A lone number, string, boolean or date at the top level throws ("Top-level Int encoded as number property list fragment."). Data is still let through.
+- **Decoding** no longer reads numbers from strings or Bools from integers. Mismatches say what was found ("found an integer", "a real number", "a data value"). A key not found is described as JSONDecoder describes it. A number that does not fit is an error ("Parsed property list number <2.5> does not fit in Int.") instead of being truncated. A too-large Float is an error in a binary document and infinity in an XML one.
+
+One difference is left. For an integer too large for its type in an XML document, swift-foundation names the line ("Invalid <integer> value on line 1"); here the binary wording is used.
+
+Target app (total `^MISSING`): 0 -> 0.
