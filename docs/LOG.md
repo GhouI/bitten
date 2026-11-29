@@ -7387,3 +7387,16 @@ clamped once, clear pixels skipped on their alpha byte, the same
 `blend_normal8` sums per pixel (output unchanged). `cg_read_pixel` is down
 to 0.05%.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Images on whole pixels skip resampling
+
+`CGContextDrawImage` filled the destination rect with a sampled image paint:
+every device pixel mapped back into the image and sampled (bilinear when
+smoothing). An image drawn at its own size, unrotated and on whole device
+pixels, needs none of that: each pixel centre lands on a texel centre. Such
+draws (y-up or flipped CTM) now composite image rows straight onto the
+target with `cg_composite_row8` (group alpha, clip and bounds as before).
+- Test: tests/c/cgimage.c (aligned draws match the sampled fill to within
+  one level, in both CTM orientations, with alpha, a clip and off-bitmap
+  placement; a planted row-order bug fails it).
+Target app (total `^MISSING`): 0 -> 0.
