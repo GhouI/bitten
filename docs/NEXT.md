@@ -24,8 +24,10 @@ windows no longer leaks.
    after launch.
    - A page's first build is followed by a second one: after the first
      placement the app stores what it measured in `@State` (on the
-     Shortcuts page about 200 `Int` values, a `CGSize`, a `CGFloat`), and
-     each change rebuilds the whole host. SwiftUI would re-evaluate only
+     Shortcuts page about 200 `Int` values from its appear actions, a
+     `CGSize` and a `CGFloat` from geometry changes). Those actions now run
+     right after the placement and the host rebuilds before it draws, so
+     no stale frame is drawn, but the whole host still rebuilds. SwiftUI would re-evaluate only
      the bodies that read them. Reusing the nodes of views whose value,
      environment and dependencies are unchanged would halve a visit's cost.
    - `BITTEN_PERF_MAP=1` writes /tmp/perf-<pid>.map with the Mach-O

@@ -204,6 +204,41 @@ enum _GraphHost {
     }
   }
 
+  /// Actions a placement started (geometry and preference changes): run
+  /// once the placement is over, by the host that laid out (before it
+  /// draws), or on the next main-queue turn if no host does.
+  static var placementActions: [() -> Void] = []
+  nonisolated static func afterPlacement(_ action: @escaping () -> Void) {
+    guard Thread.isMainThread else {
+      DispatchQueue.main.async { action() }
+      return
+    }
+    MainActor.assumeIsolated {
+      placementActions.append(action)
+      if placementActions.count == 1 { DispatchQueue.main.async { runPlacementActions() } }
+    }
+  }
+  static func runPlacementActions() {
+    while !placementActions.isEmpty {
+      let list = placementActions
+      placementActions.removeAll()
+      for a in list { a() }
+    }
+  }
+
+  /// Takes the pending changes made to `view`'s current tree; whether
+  /// there were any.
+  static func takePending(_ view: _HostingViewBase) -> Bool {
+    let builds = view._context.treeBuilds
+    var found = false
+    pending.removeAll { p in
+      guard p.host.view === view else { return false }
+      if p.builds == builds { found = true }
+      return true
+    }
+    return found
+  }
+
   /// One host's rebuild, once per main-queue turn, for a change made while
   /// its kept-tree build count was `builds`; none if a build has begun since.
   nonisolated static func invalidate(_ host: _WeakHost, since builds: Int) {
@@ -462,6 +497,23 @@ open class _HostingViewBase: NSView {
   var _placing = false
 
   func _layout() -> _ViewNode {
+    let built = _root == nil && !_placing
+    var r = _layoutOnce()
+    guard built else { return r }
+    // State a new tree's placement changed (sizes it measured and stored)
+    // is applied now, before it is drawn, as SwiftUI updates until its
+    // graph settles before a frame: not one stale frame first.
+    for _ in 0..<3 {
+      _GraphHost.runPlacementActions()
+      guard _GraphHost.takePending(self) else { break }
+      if _debugRebuild { _dbg("bitten: rebuild again before drawing host \(UInt(bitPattern: ObjectIdentifier(self).hashValue))") }
+      _root = nil
+      r = _layoutOnce()
+    }
+    return r
+  }
+
+  func _layoutOnce() -> _ViewNode {
     _measureGeneration &+= 1
     if let r = _root, _placing || (_placedIn.width == bounds.size.width && _placedIn.height == bounds.size.height) {
       return r

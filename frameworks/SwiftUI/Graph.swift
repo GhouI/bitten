@@ -74,15 +74,15 @@ internal final class _RenderContext {
     live[key] = .some(disappear)
   }
   /// Runs the appear actions of new views and the disappear actions of
-  /// views that are gone, after the build.
+  /// views that are gone, after the build is placed (before it is drawn).
   func endBuild() {
     for (k, d) in live where !seen.contains(k) {
       live[k] = nil
-      if let d = d { DispatchQueue.main.async { d() } }
+      if let d = d { _GraphHost.afterPlacement(d) }
     }
     let appear = pendingAppear
     pendingAppear = []
-    for a in appear { DispatchQueue.main.async { a() } }
+    for a in appear { _GraphHost.afterPlacement(a) }
   }
   /// Whether the view `key` names was in the last build.
   func isLive(_ key: String) -> Bool { return live[key] != nil }

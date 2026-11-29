@@ -2018,7 +2018,7 @@ public struct _GeometryActionModifier<Value: Equatable>: ViewModifier {
       let v = m.value(GeometryProxy(frameInHost: n.frame))
       if last.value != v {
         last.value = v
-        DispatchQueue.main.async { m.action(v) }
+        _GraphHost.afterPlacement { m.action(v) }
       }
     }
     return _ViewOutputs(node)
