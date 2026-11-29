@@ -7021,3 +7021,15 @@ Target app (total `^MISSING`): 0 -> 0.
 A new differential test, tests/swiftlib/isbehaviour.swift, covers 44 cases against swift-corelibs-foundation. For IndexSet: insertion and removal, ranges, neighbours, set algebra, shifting, filtering and Codable. For CharacterSet: membership in the standard sets for letters, digits, spaces, punctuation, marks, emoji and URL parts; custom and inverted sets; trimming, splitting and percent encoding. All of them matched except IndexSet's Codable form. It was a flat array of location, length pairs. It is now `{"indexes": [{"location": …, "length": …}]}`, as Apple's overlay writes and reads it, so IndexSets saved on a Mac decode here and the other way round. (Entry for #422.)
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## CoreGraphics clips: cleared and scanned only where they can cover
+
+Every clip, and views clip to their bounds as they draw, made a mask the size of the window and cleared all of it. Then it scan-converted the clip path and, at each pixel it wrote, widened the mask's box. While switching Settings pages, clipping took 9.9% of samples, half of it in `memset` and page faults. Now:
+- **Clearing.** A clip's mask is cleared only where the path can land: its bounds, padded for antialiasing, inside the current clip's box. Nothing reads a mask outside its box. `cg_blend_pixel` now checks the box too, and the other readers already kept to it.
+- **Rectangles,** which are what views clip to, skip the scan converter. Every sample row of a rectangle crosses the same two edges, so a row's coverage depends only on how many of its samples fall inside. It is summed exactly as the scan converter sums it, and rows that come out the same are copied.
+- **Box updates.** The scan converter's rows update the mask's box once per row, not once per pixel.
+- **Buffer reuse.** Up to four freed mask buffers are kept for reuse, so a clip no longer maps and faults in fresh megabytes.
+
+Clipping fell from 9.9% to 1.0% of samples. The main window and five Settings pages are identical to the pixel before and after. tests/c/cg.c now checks that a rectangle clip matches, to the bit, the same rectangle traced as a general path (scan converted), at fractional edges and inside an outer clip. That check fails if the rectangle path's edge coverage is changed.
+
+Target app (total `^MISSING`): 0 -> 0.

@@ -56,6 +56,7 @@ void CGPathAddArc(void *, const CGAffineTransform *, CGFloat, CGFloat, CGFloat, 
 CGRect CGPathGetPathBoundingBox(CGRef);
 int CGPathContainsPoint(CGRef, const CGAffineTransform *, CGPoint, int);
 void CFRelease(CGRef);
+void CGContextClip(CGContextRef);
 
 enum { PREMUL_LAST = 1, PREMUL_FIRST = 2, ORDER32_LITTLE = 0x2000 };
 
@@ -251,6 +252,38 @@ int main(void) {
     CHECK(near((int)(bb.size.width * 100), 1000, 2) && near((int)(bb.size.height * 100), 2000, 2));
     CHECK(CGPathContainsPoint(path, NULL, P(5, 10), 0) && !CGPathContainsPoint(path, NULL, P(0.5, 0.5), 0));
     CFRelease(path);
+    /* A rectangle clip (made directly) is the same, to the bit, as the same
+     * rectangle traced with an extra point on one side (scan converted),
+     * at fractional edges and inside an earlier clip. */
+    {
+        const CGRect rects[] = {R(10.25, 7.6, 30.3, 20.45), R(3, 4, 50, 40), R(20.5, 20.5, 0.4, 9.9), R(-5.5, 30.75, 200, 3.2),
+                                R(12.1, 0, 0.8, 0.8)};
+        for (int i = 0; i < 5; i++) {
+            CGContextRef a = rgba(64, 64), b = rgba(64, 64);
+            CGContextRef both[2] = {a, b};
+            for (int k = 0; k < 2; k++) {
+                CGContextRef x = both[k];
+                CGContextClipToRect(x, R(5.5, 2.25, 50.5, 40.8));   /* an outer clip */
+                CGRect r = rects[i];
+                if (k == 0) {
+                    CGContextClipToRect(x, r);
+                } else {
+                    CGContextMoveToPoint(x, r.origin.x, r.origin.y);
+                    CGContextAddLineToPoint(x, r.origin.x + r.size.width / 3, r.origin.y);   /* the extra point */
+                    CGContextAddLineToPoint(x, r.origin.x + r.size.width, r.origin.y);
+                    CGContextAddLineToPoint(x, r.origin.x + r.size.width, r.origin.y + r.size.height);
+                    CGContextAddLineToPoint(x, r.origin.x, r.origin.y + r.size.height);
+                    CGContextClip(x);
+                }
+                CGContextSetRGBFillColor(x, 0.2, 0.6, 1, 1);
+                CGContextFillRect(x, R(0, 0, 64, 64));
+            }
+            size_t bytes = 64 * CGBitmapContextGetBytesPerRow(a);
+            CHECK(memcmp(CGBitmapContextGetData(a), CGBitmapContextGetData(b), bytes) == 0);
+            CGContextRelease(a);
+            CGContextRelease(b);
+        }
+    }
     puts("coregraphics ok");
     return 0;
 }

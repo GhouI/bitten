@@ -184,6 +184,9 @@ struct cg_mask {
 };
 
 struct cg_mask *cg_mask_new(size_t w, size_t h, uint8_t fill);
+struct cg_mask *cg_mask_new_unset(size_t w, size_t h);
+void cg_mask_polys_region(struct cg_mask *m, const struct cg_polys *polys, bool even_odd, bool antialias,
+                          size_t x0, size_t y0, size_t x1, size_t y1);
 struct cg_mask *cg_mask_retain(struct cg_mask *m);
 void cg_mask_release(struct cg_mask *m);
 
