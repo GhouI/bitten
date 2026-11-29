@@ -37,8 +37,17 @@ static const char kConstraints, kGuides, kSafeGuide, kMarginsGuide;
 /* Views whose constraints need updating, by address (a set rather than a
  * flag on each view, so a pass with none flagged need not visit the tree). */
 static CFMutableSetRef flagged;
+/* Views that hold constraints or make their own (stack views), by
+ * address. Each pass runs as views are drawn; with none of these there is
+ * nothing to solve, and the tree is not searched for constraints. */
+static CFMutableSetRef sources;
+static void note_source(NSView *v) {
+    if (!sources) sources = CFSetCreateMutable(NULL, 0, NULL);
+    CFSetAddValue(sources, (__bridge void *)v);
+}
 void bn_layout_view_freed(NSView *v) {
     if (flagged) CFSetRemoveValue(flagged, (__bridge void *)v);
+    if (sources) CFSetRemoveValue(sources, (__bridge void *)v);
 }
 
 /* ---- anchors ---- */
@@ -290,6 +299,7 @@ static void schedule(NSView *v) {
     if (!a) {
         a = [NSMutableArray array];
         objc_setAssociatedObject(self, &kConstraints, a, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        note_source(self);
     }
     return a;
 }
@@ -598,12 +608,49 @@ static void intrinsic(BNLayoutPass *P, NSView *v) {
     add(P, &h, BN_GE, NSLayoutPriorityRequired);
 }
 
-static void collect(NSView *v, NSMutableArray *out) {
-    NSArray *mine = objc_getAssociatedObject(v, &kConstraints);
-    if (mine.count) [out addObjectsFromArray:mine];
-    NSArray *g = [v _bn_generatedConstraints];
-    if (g) [out addObjectsFromArray:g];
-    for (NSView *s in v.subviews) collect(s, out);
+/* The position of v under root as subview indices from the top, or nil if
+ * v is not in root's tree. Sorting these orders views as a depth-first walk
+ * from root would meet them (a view before its subviews). */
+static NSArray<NSNumber *> *tree_path(NSView *v, NSView *root) {
+    NSMutableArray *path = [NSMutableArray array];
+    for (; v != root; v = v.superview) {
+        NSView *up = v.superview;
+        if (!up) return nil;
+        [path insertObject:@([up.subviews indexOfObjectIdenticalTo:v]) atIndex:0];
+    }
+    return path;
+}
+
+/* The constraints of root's tree, in depth-first order: those of the views
+ * that hold or make constraints, found from the few such views rather than
+ * by visiting every view. */
+static void collect(NSView *root, NSMutableArray *out) {
+    CFIndex n = sources ? CFSetGetCount(sources) : 0;
+    if (!n) return;
+    const void **views = malloc(n * sizeof *views);
+    CFSetGetValues(sources, views);
+    NSMutableArray *found = [NSMutableArray array];
+    for (CFIndex i = 0; i < n; i++) {
+        NSView *v = (__bridge NSView *)views[i];
+        NSArray *path = tree_path(v, root);
+        if (path) [found addObject:@[ path, v ]];
+    }
+    free(views);
+    [found sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) {
+        NSArray *p = a[0], *q = b[0];
+        for (NSUInteger i = 0; i < p.count && i < q.count; i++) {
+            NSComparisonResult r = [p[i] compare:q[i]];
+            if (r != NSOrderedSame) return r;
+        }
+        return p.count < q.count ? NSOrderedAscending : p.count > q.count ? NSOrderedDescending : NSOrderedSame;
+    }];
+    for (NSArray *pair in found) {
+        NSView *v = pair[1];
+        NSArray *mine = objc_getAssociatedObject(v, &kConstraints);
+        if (mine.count) [out addObjectsFromArray:mine];
+        NSArray *g = [v _bn_generatedConstraints];
+        if (g) [out addObjectsFromArray:g];
+    }
 }
 
 static BOOL in_tree(NSView *v, NSView *root) {
@@ -768,10 +815,14 @@ void bn_layout_tree(NSView *root) {
         _detachesHiddenViews = YES;
         _hug[0] = _hug[1] = NSLayoutPriorityDefaultLow;
         _clip[0] = _clip[1] = NSLayoutPriorityRequired;
+        note_source(self);
     }
     return self;
 }
-- (void)_bn_changed { schedule(self); }
+- (void)_bn_changed {
+    note_source(self);
+    schedule(self);
+}
 - (NSUserInterfaceLayoutOrientation)orientation { return _orientation; }
 - (NSLayoutAttribute)alignment { return _alignment; }
 - (CGFloat)spacing { return _spacing; }
