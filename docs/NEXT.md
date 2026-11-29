@@ -23,7 +23,7 @@ windows no longer leaks.
    rasterizing (`scan`, `cg_flatten`, `cg_blend_pixel`) and
    retain/release. The Shortcuts page is the heaviest (~700 ms a build,
    two builds a visit, see below; hosts inside a host waiting to rebuild
-   defer to it). The first window frame comes about 1.2 s
+   defer to it). The first window frame comes about 0.9 s
    after launch.
    - A page's first build is followed by a second one: after the first
      placement the app stores what it measured in `@State` (on the

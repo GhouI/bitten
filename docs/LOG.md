@@ -6967,3 +6967,11 @@ Target app (total `^MISSING`): 0 -> 0.
 Launch spends much of its first second in JSON. That is the target app's own work, thousands of small encodes and decodes of an any-JSON value type, each decoded by trying one type after another. A benchmark of that pattern decodes as fast here as swift-foundation does natively on Linux (about 100 µs a payload) and encodes about 1.5 times slower, at most some 60 ms of launch. Opening and closing Settings seven times leaves no SwiftUI hosts, render contexts or nodes behind. Live Observation registrations grow only with the app's own `withObservationTracking` calls, which wait for a change as they do on macOS. (Also fixes a list break in docs/NEXT.md.)
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## JSONEncoder: written from the encoder's tree
+
+The encoder built a tree of nodes, copied each finished subtree into plain values at every level, and then wrote those. Its writer also made small arrays for each literal and number, and a hex table for each string. It now writes from the nodes as they stand. Strings that need no escaping are copied whole, and nothing is allocated per value. A benchmark of the target app's pattern (small payloads with an any-JSON value) encodes in 97 ms instead of 185 ms, faster than swift-foundation natively (about 125 ms). The first window frame comes at about 0.9 s instead of 1.2 s.
+
+A new differential test, tests/swiftlib/jwbehaviour.swift, covers escapes, pretty-printed and sorted output, nested and super encoders, values that encode nothing, and numbers, with expected output from swift-foundation. Two differences it found are fixed. A top-level value that encodes nothing throws, as on macOS, instead of writing `{}`. Empty arrays and objects pretty-print with a blank line inside (`[\n\n  ]`).
+
+Target app (total `^MISSING`): 0 -> 0.

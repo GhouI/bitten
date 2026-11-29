@@ -206,7 +206,12 @@ open class JSONEncoder {
   open func encode<T: Encodable>(_ value: T) throws -> Data {
     let encoder = _JSONEncoderImpl(options: self, codingPath: [])
     let tree = try encoder.box(value)
+    if case .unset = tree.kind {
+      throw EncodingError.invalidValue(value, EncodingError.Context(codingPath: [],
+        debugDescription: "Top-level \(T.self) did not encode any values."))
+    }
     var out: [UInt8] = []
+    out.reserveCapacity(256)
     _writeJSON(tree, into: &out, options: outputFormatting, indent: 0)
     if _jsonDebug { _jsonLog("encode \(T.self) to \(out.count) bytes") }
     return Data(out)
@@ -214,20 +219,14 @@ open class JSONEncoder {
 }
 
 /// Mutable tree nodes while encoding (containers write into them later).
+/// The text is written from these directly; a node nothing was encoded
+/// into is written as an empty object, as Apple's encoder does.
 internal final class _JSONNode {
   enum Kind { case value(_JSONValue), array([_JSONNode]), object([(String, _JSONNode)]), unset }
   var kind: Kind = .unset
   init() {}
   init(_ v: _JSONValue) { kind = .value(v) }
-
-  var resolved: _JSONValue {
-    switch kind {
-    case .value(let v): return v
-    case .array(let a): return .array(a.map { $0.resolved })
-    case .object(let o): return .object(o.map { ($0.0, $0.1.resolved) })
-    case .unset: return .object([])
-    }
-  }
+  init(kind: Kind) { self.kind = kind }
   /// Where each key is, once an object has many (a dictionary encoded
   /// with its keys): a repeated key replaces its value, and looking for it
   /// shouldn't be a walk through all the others.
@@ -330,51 +329,52 @@ internal final class _JSONEncoderImpl: Encoder {
   }
 
   /// Encodes any value into a tree, applying the date and data strategies.
-  func box<T: Encodable>(_ value: T, at key: (any CodingKey)? = nil) throws -> _JSONValue {
+  func box<T: Encodable>(_ value: T, at key: (any CodingKey)? = nil) throws -> _JSONNode {
+    return _JSONNode(kind: try boxValue(value, at: key))
+  }
+  /// The tree of a value (its encoder's node, or a new leaf).
+  func boxValue<T: Encodable>(_ value: T, at key: (any CodingKey)? = nil) throws -> _JSONNode.Kind {
     // Plain values (most of them) by their type: no casts, no encoder.
-    if T.self == String.self { return .string(unsafeBitCast(value, to: String.self)) }
-    if T.self == Int.self { return .number(String(unsafeBitCast(value, to: Int.self))) }
-    if T.self == Bool.self { return .bool(unsafeBitCast(value, to: Bool.self)) }
-    if T.self == Double.self { return try boxDouble(unsafeBitCast(value, to: Double.self), at: key) }
-    if T.self == Float.self { return try boxFloat(unsafeBitCast(value, to: Float.self), at: key) }
-    if T.self == Int64.self { return .number(String(unsafeBitCast(value, to: Int64.self))) }
-    if T.self == Int32.self { return .number(String(unsafeBitCast(value, to: Int32.self))) }
-    if T.self == UInt.self { return .number(String(unsafeBitCast(value, to: UInt.self))) }
-    if T.self == UInt64.self { return .number(String(unsafeBitCast(value, to: UInt64.self))) }
+    if T.self == String.self { return .value(.string(unsafeBitCast(value, to: String.self))) }
+    if T.self == Int.self { return .value(.number(String(unsafeBitCast(value, to: Int.self)))) }
+    if T.self == Bool.self { return .value(.bool(unsafeBitCast(value, to: Bool.self))) }
+    if T.self == Double.self { return .value(try boxDouble(unsafeBitCast(value, to: Double.self), at: key)) }
+    if T.self == Float.self { return .value(try boxFloat(unsafeBitCast(value, to: Float.self), at: key)) }
+    if T.self == Int64.self { return .value(.number(String(unsafeBitCast(value, to: Int64.self)))) }
+    if T.self == Int32.self { return .value(.number(String(unsafeBitCast(value, to: Int32.self)))) }
+    if T.self == UInt.self { return .value(.number(String(unsafeBitCast(value, to: UInt.self)))) }
+    if T.self == UInt64.self { return .value(.number(String(unsafeBitCast(value, to: UInt64.self)))) }
     func path() -> [any CodingKey] { return key.map { codingPath + [$0] } ?? codingPath }
     if T.self == Date.self || T.self == NSDate.self, let date = value as? Date {
       switch options.dateEncodingStrategy {
       case .deferredToDate: break
-      case .secondsSince1970: return try boxDouble(date.timeIntervalSince1970)
-      case .millisecondsSince1970: return try boxDouble(date.timeIntervalSince1970 * 1000)
-      case .iso8601: return .string(_iso8601String(date))
+      case .secondsSince1970: return .value(try boxDouble(date.timeIntervalSince1970))
+      case .millisecondsSince1970: return .value(try boxDouble(date.timeIntervalSince1970 * 1000))
+      case .iso8601: return .value(.string(_iso8601String(date)))
       case .custom(let f):
         let sub = _JSONEncoderImpl(options: options, codingPath: path())
         try f(date, sub)
-        return sub.node.resolved
+        return sub.node.kind
       }
     } else if T.self == Data.self || T.self == NSData.self, let data = value as? Data {
       switch options.dataEncodingStrategy {
       case .deferredToData: break
-      case .base64: return .string(data.base64EncodedString())
+      case .base64: return .value(.string(data.base64EncodedString()))
       case .custom(let f):
         let sub = _JSONEncoderImpl(options: options, codingPath: path())
         try f(data, sub)
-        return sub.node.resolved
+        return sub.node.kind
       }
     } else if T.self == URL.self || T.self == NSURL.self, let url = value as? URL {
-      return .string(url.absoluteString)
+      return .value(.string(url.absoluteString))
     } else if T.self == Decimal.self, let d = value as? Decimal {
       // a plain number with the decimal's own digits
-      return .number(d.description)
+      return .value(.number(d.description))
     }
     let sub = _JSONEncoderImpl(options: options, parent: self, key: key)
     try value.encode(to: sub)
-    if case .unset = sub.node.kind {
-      // Apple encodes a value that encoded nothing as an empty object.
-      return .object([])
-    }
-    return sub.node.resolved
+    // (one that encoded nothing stays unset: written as an empty object)
+    return sub.node.kind
   }
 
   func key(_ k: any CodingKey) -> String {
@@ -410,13 +410,13 @@ internal struct _JSONKeyedEncoder<Key: CodingKey>: KeyedEncodingContainerProtoco
   mutating func encode(_ value: UInt64, forKey key: Key) throws { node.set(encoder.key(key), _JSONNode(.number(String(value)))) }
   mutating func encode<T: Encodable>(_ value: T, forKey key: Key) throws {
     guard let p = explicitPath else {
-      node.set(encoder.key(key), _JSONNode(try encoder.box(value, at: key)))
+      node.set(encoder.key(key), try encoder.box(value, at: key))
       return
     }
     let saved = encoder.codingPath
     encoder.codingPath = p
     defer { encoder.codingPath = saved }
-    node.set(encoder.key(key), _JSONNode(try encoder.box(value, at: key)))
+    node.set(encoder.key(key), try encoder.box(value, at: key))
   }
   mutating func nestedContainer<NestedKey: CodingKey>(keyedBy keyType: NestedKey.Type, forKey key: Key) -> KeyedEncodingContainer<NestedKey> {
     let child = _JSONNode()
@@ -460,13 +460,13 @@ internal struct _JSONUnkeyedEncoder: UnkeyedEncodingContainer {
   mutating func encode(_ value: UInt64) throws { node.append(_JSONNode(.number(String(value)))) }
   mutating func encode<T: Encodable>(_ value: T) throws {
     guard let p = explicitPath else {
-      node.append(_JSONNode(try encoder.box(value, at: _JSONKey(index: count))))
+      node.append(try encoder.box(value, at: _JSONKey(index: count)))
       return
     }
     let saved = encoder.codingPath
     encoder.codingPath = p
     defer { encoder.codingPath = saved }
-    node.append(_JSONNode(try encoder.box(value, at: _JSONKey(index: count))))
+    node.append(try encoder.box(value, at: _JSONKey(index: count)))
   }
   mutating func nestedContainer<NestedKey: CodingKey>(keyedBy keyType: NestedKey.Type) -> KeyedEncodingContainer<NestedKey> {
     let child = _JSONNode()
@@ -496,6 +496,7 @@ internal struct _JSONSingleEncoder: SingleValueEncodingContainer {
   var codingPath: [any CodingKey] { return encoder.codingPath }
 
   func put(_ v: _JSONValue) { encoder.node.kind = .value(v) }
+  func put(_ k: _JSONNode.Kind) { encoder.node.kind = k }
   mutating func encodeNil() throws { put(.null) }
   mutating func encode(_ value: Bool) throws { put(.bool(value)) }
   mutating func encode(_ value: String) throws { put(.string(value)) }
@@ -511,7 +512,7 @@ internal struct _JSONSingleEncoder: SingleValueEncodingContainer {
   mutating func encode(_ value: UInt16) throws { put(.number(String(value))) }
   mutating func encode(_ value: UInt32) throws { put(.number(String(value))) }
   mutating func encode(_ value: UInt64) throws { put(.number(String(value))) }
-  mutating func encode<T: Encodable>(_ value: T) throws { put(try encoder.box(value)) }
+  mutating func encode<T: Encodable>(_ value: T) throws { put(try encoder.boxValue(value)) }
 }
 
 /// An encoder whose result lands in a given node (for superEncoder).
@@ -543,6 +544,7 @@ internal struct _JSONNodeSingleEncoder: SingleValueEncodingContainer {
   let target: _JSONNode
   var codingPath: [any CodingKey]
   func put(_ v: _JSONValue) { target.kind = .value(v) }
+  func put(_ k: _JSONNode.Kind) { target.kind = k }
   mutating func encodeNil() throws { put(.null) }
   mutating func encode(_ value: Bool) throws { put(.bool(value)) }
   mutating func encode(_ value: String) throws { put(.string(value)) }
@@ -558,7 +560,7 @@ internal struct _JSONNodeSingleEncoder: SingleValueEncodingContainer {
   mutating func encode(_ value: UInt16) throws { put(.number(String(value))) }
   mutating func encode(_ value: UInt32) throws { put(.number(String(value))) }
   mutating func encode(_ value: UInt64) throws { put(.number(String(value))) }
-  mutating func encode<T: Encodable>(_ value: T) throws { put(try encoder.box(value)) }
+  mutating func encode<T: Encodable>(_ value: T) throws { put(try encoder.boxValue(value)) }
 }
 
 /// superEncoder(forKey:) of a keyed container: writes into that key.
@@ -574,63 +576,124 @@ internal func _JSONReferencingEncoder(parent: _JSONEncoderImpl, node: _JSONNode,
 
 internal func _writeJSONString(_ s: String, into out: inout [UInt8], escapeSlashes: Bool) {
   out.append(34)
-  let hex: [UInt8] = Array("0123456789abcdef".utf8)
-  for b in s.utf8 {
-    switch b {
-    case 34: out.append(92); out.append(34)
-    case 92: out.append(92); out.append(92)
-    case 47: if escapeSlashes { out.append(92) }; out.append(47)
-    case 10: out.append(92); out.append(110)
-    case 13: out.append(92); out.append(114)
-    case 9: out.append(92); out.append(116)
-    case 8: out.append(92); out.append(98)
-    case 12: out.append(92); out.append(102)
-    case 0..<32:
-      out.append(contentsOf: [92, 117, 48, 48])
-      out.append(hex[Int(b >> 4)])
-      out.append(hex[Int(b & 15)])
-    default: out.append(b)
+  var s = s
+  s.withUTF8 { bytes in
+    // Most strings need no escapes: copied whole.
+    var plain = true
+    for b in bytes where b < 32 || b == 34 || b == 92 || (b == 47 && escapeSlashes) {
+      plain = false
+      break
+    }
+    if plain {
+      out.append(contentsOf: bytes)
+      return
+    }
+    for b in bytes {
+      switch b {
+      case 34: out.append(92); out.append(34)
+      case 92: out.append(92); out.append(92)
+      case 47: if escapeSlashes { out.append(92) }; out.append(47)
+      case 10: out.append(92); out.append(110)
+      case 13: out.append(92); out.append(114)
+      case 9: out.append(92); out.append(116)
+      case 8: out.append(92); out.append(98)
+      case 12: out.append(92); out.append(102)
+      case 0..<32:
+        out.append(92); out.append(117); out.append(48); out.append(48)
+        out.append(b >> 4 < 10 ? 48 + b >> 4 : 87 + b >> 4)
+        let low = b & 15
+        out.append(low < 10 ? 48 + low : 87 + low)
+      default: out.append(b)
+      }
     }
   }
   out.append(34)
 }
 
+@inline(__always) private func _writeJSONLiteral(_ s: StaticString, into out: inout [UInt8]) {
+  out.append(contentsOf: UnsafeBufferPointer(start: s.utf8Start, count: s.utf8CodeUnitCount))
+}
+private func _writeJSONNewline(_ level: Int, into out: inout [UInt8]) {
+  out.append(10)
+  for _ in 0..<(level * 2) { out.append(32) }
+}
+/// An empty array or object: "[]", or pretty-printed with a blank line
+/// inside ("[\n\n  ]"), as swift-foundation writes it.
+private func _writeJSONEmpty(_ open: UInt8, _ close: UInt8, pretty: Bool, indent: Int, into out: inout [UInt8]) {
+  out.append(open)
+  if pretty {
+    out.append(10)
+    _writeJSONNewline(indent, into: &out)
+  }
+  out.append(close)
+}
+
 internal func _writeJSON(_ v: _JSONValue, into out: inout [UInt8], options: JSONEncoder.OutputFormatting, indent: Int) {
   let pretty = options.contains(.prettyPrinted)
   let escapeSlashes = !options.contains(.withoutEscapingSlashes)
-  func newline(_ level: Int) {
-    out.append(10)
-    for _ in 0..<(level * 2) { out.append(32) }
-  }
   switch v {
-  case .null: out.append(contentsOf: Array("null".utf8))
-  case .bool(let b): out.append(contentsOf: Array((b ? "true" : "false").utf8))
-  case .number(let n): out.append(contentsOf: Array(n.utf8))
+  case .null: _writeJSONLiteral("null", into: &out)
+  case .bool(let b): if b { _writeJSONLiteral("true", into: &out) } else { _writeJSONLiteral("false", into: &out) }
+  case .number(var n): n.withUTF8 { out.append(contentsOf: $0) }
   case .string(let s): _writeJSONString(s, into: &out, escapeSlashes: escapeSlashes)
   case .array(let items):
+    if items.isEmpty { _writeJSONEmpty(91, 93, pretty: pretty, indent: indent, into: &out); return }
     out.append(91)
-    if items.isEmpty { out.append(93); return }
     for (i, item) in items.enumerated() {
       if i > 0 { out.append(44) }
-      if pretty { newline(indent + 1) }
+      if pretty { _writeJSONNewline(indent + 1, into: &out) }
       _writeJSON(item, into: &out, options: options, indent: indent + 1)
     }
-    if pretty { newline(indent) }
+    if pretty { _writeJSONNewline(indent, into: &out) }
     out.append(93)
-  case .object(var members):
-    out.append(123)
-    if members.isEmpty { out.append(125); return }
-    if options.contains(.sortedKeys) { members.sort { $0.0 < $1.0 } }
-    for (i, (k, item)) in members.enumerated() {
-      if i > 0 { out.append(44) }
-      if pretty { newline(indent + 1) }
-      _writeJSONString(k, into: &out, escapeSlashes: escapeSlashes)
-      if pretty { out.append(contentsOf: [32, 58, 32]) } else { out.append(58) }
+  case .object(let members):
+    _writeJSONMembers(members, into: &out, options: options, indent: indent) { item, out in
       _writeJSON(item, into: &out, options: options, indent: indent + 1)
     }
-    if pretty { newline(indent) }
-    out.append(125)
   }
+}
+
+/// An encoder's tree, written as it stands.
+internal func _writeJSON(_ node: _JSONNode, into out: inout [UInt8], options: JSONEncoder.OutputFormatting, indent: Int) {
+  switch node.kind {
+  case .value(let v): _writeJSON(v, into: &out, options: options, indent: indent)
+  case .unset: _writeJSONEmpty(123, 125, pretty: options.contains(.prettyPrinted), indent: indent, into: &out)
+  case .array(let items):
+    let pretty = options.contains(.prettyPrinted)
+    if items.isEmpty { _writeJSONEmpty(91, 93, pretty: pretty, indent: indent, into: &out); return }
+    out.append(91)
+    for (i, item) in items.enumerated() {
+      if i > 0 { out.append(44) }
+      if pretty { _writeJSONNewline(indent + 1, into: &out) }
+      _writeJSON(item, into: &out, options: options, indent: indent + 1)
+    }
+    if pretty { _writeJSONNewline(indent, into: &out) }
+    out.append(93)
+  case .object(let members):
+    _writeJSONMembers(members, into: &out, options: options, indent: indent) { item, out in
+      _writeJSON(item, into: &out, options: options, indent: indent + 1)
+    }
+  }
+}
+
+private func _writeJSONMembers<Item>(_ members: [(String, Item)], into out: inout [UInt8],
+                                     options: JSONEncoder.OutputFormatting, indent: Int,
+                                     _ write: (Item, inout [UInt8]) -> Void) {
+  let pretty = options.contains(.prettyPrinted)
+  if members.isEmpty { _writeJSONEmpty(123, 125, pretty: pretty, indent: indent, into: &out); return }
+  out.append(123)
+  let escapeSlashes = !options.contains(.withoutEscapingSlashes)
+  var members = members
+  if options.contains(.sortedKeys) { members.sort { $0.0 < $1.0 } }
+  for (i, (k, item)) in members.enumerated() {
+    if i > 0 { out.append(44) }
+    if pretty { _writeJSONNewline(indent + 1, into: &out) }
+    _writeJSONString(k, into: &out, escapeSlashes: escapeSlashes)
+    if pretty { out.append(32); out.append(58); out.append(32) } else { out.append(58) }
+    write(item, &out)
+  }
+  if pretty { _writeJSONNewline(indent, into: &out) }
+  out.append(125)
 }
 
 // MARK: - parsing
