@@ -7515,3 +7515,12 @@ pages are pixel-identical; a Shortcuts visit costs about 10-20% less CPU
 - Test: tests/swiftlib/swiftui.swift `scrollcull` (200 rows in a 30-point
   view draw only a few, the visible ones in place).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Docs: current speed figures in NEXT.md
+
+docs/NEXT.md's speed section now gives today's numbers (nine Settings page
+switches 1.7-2.1 s of CPU, a Shortcuts visit 0.7-0.85 s, Themes about
+0.2 s, first frame 0.8-0.95 s) and warns that `BITTEN_REBUILD_DEBUG`'s own
+timings run several times too high: measure from /proc CPU time or an
+unflagged profile.
+Target app (total `^MISSING`): 0 -> 0.
