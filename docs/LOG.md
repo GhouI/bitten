@@ -6851,3 +6851,11 @@ The Shortcuts page's first placement fell from about 250 ms to 195 ms, and the f
 The first benchmark after the change gave 3.1 s for nine page switches, down from about 4.0 s. Later interleaved runs of the old and new code spread from 3.1 to 6.3 s, because the benchmark also counts the app's own background work. So the benchmark cannot show this change, and the 3.1 s figure doesn't stand.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## objc_getAssociatedObject: only the atomic policies retain and autorelease
+
+`objc_getAssociatedObject` retained and autoreleased the value whenever the association retains it. Apple's runtime does that only for the atomic policies, `OBJC_ASSOCIATION_RETAIN` and `_COPY`, whose getter bits (0x100, 0x200) say so. The nonatomic ones hand the value out as stored, kept alive by the association.
+
+AppKit here keeps many view properties as nonatomic associations and reads them on every layout and drawing pass. Each read cost a retain, an autorelease-pool entry and a later release. In a profile of Settings page switches, `objc_release`'s self time fell from 0.78% to 0.59% of samples. Tests pass, and a Settings walk with freed memory poisoned (`BITTEN_HEAP_QUARANTINE=3`) runs clean.
+
+Target app (total `^MISSING`): 0 -> 0.

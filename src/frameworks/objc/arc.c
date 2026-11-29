@@ -358,6 +358,10 @@ static void d_objc_setAssociatedObject(id object, const void *key, id value, uin
 }
 DX_FN(objc_setAssociatedObject);
 
+/* As Apple's runtime: only the atomic policies (OBJC_ASSOCIATION_RETAIN,
+ * _COPY: getter bits 0x100 retain, 0x200 autorelease) hand the value out
+ * retained and autoreleased; the nonatomic ones return it as stored (the
+ * association keeps it alive), with no autorelease pool entry per read. */
 static id d_objc_getAssociatedObject(id object, const void *key) {
     id value = NULL;
     uintptr_t policy = 0;
@@ -366,11 +370,11 @@ static id d_objc_getAssociatedObject(id object, const void *key) {
         if (a->object == object && a->key == key) {
             value = a->value;
             policy = a->policy;
-            if (policy & 0xff) d_objc_retain(value);
+            if (policy & 0x100) d_objc_retain(value);
             break;
         }
     pthread_mutex_unlock(&assoc_lock);
-    if (value && (policy & 0xff)) d_objc_autorelease(value);
+    if (value && (policy & 0x100) && (policy & 0x200)) d_objc_autorelease(value);
     return value;
 }
 DX_FN(objc_getAssociatedObject);
