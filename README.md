@@ -40,7 +40,7 @@ the [`progress`](https://github.com/GhouI/bitten/tree/progress) branch).
 | CoreGraphics, CoreText, ImageIO | Runs for drawing, paths, gradients, text layout with real font files, PNG and JPEG |
 | Windows on screen | A browser page served by `mrun` (default http://localhost:7681), or X11 windows; both accept mouse and keyboard input |
 | Metal | A software device compiles supported Metal library shaders for x86-64 and rasterises draws on the CPU. It renders the target app's terminal frames |
-| Asset catalogs | AppKit reads named bitmap images from `Assets.car`, including packed atlases. Vector renditions are not drawn |
+| Asset catalogs | AppKit and SwiftUI read named bitmap images from `Assets.car` (the main bundle's and package resource bundles'), including packed atlases and banded deepmap2 bitmaps. Vector renditions are not drawn |
 | launchd | Emulated: `launchctl` bootstrap/bootout/kickstart/print/list work against a job table |
 | Objective-C or C++ exceptions | Not yet: no unwinder for Mach-O unwind tables |
 | arm64-only binaries | No: x86-64 slices only (universal binaries are fine) |
@@ -54,7 +54,7 @@ The project's yardstick is a real terminal app shipped as a `.dmg` (called
 | Program in the bundle | What it is | Status |
 | --- | --- | --- |
 | `Contents/Helpers/Server.app/Contents/MacOS/app-server` | The app's server and CLI (Go, cgo, SQLite) | **Runs unmodified.** Server, sessions, terminals, shells, `send`, `capture`, the control API |
-| `Contents/MacOS/App` | The window: SwiftUI + AppKit + Metal | Opens onboarding, workspace and settings windows, starts its server through bitten's `launchctl` and connects to it. There are no missing required imports (80 unbound weak imports). A fresh home directory still exposes startup failures |
+| `Contents/MacOS/App` | The window: SwiftUI + AppKit + Metal | **Runs end to end.** The workspace with live terminal panes (Metal), tabs, splits, the command palette, menus and every Settings page; starts its server through bitten's `launchctl` and connects to it. No missing required imports (80 unbound weak imports) |
 
 The app's terminal *engine* can also be used on its own, without the
 window. Replace `appcli` with the bundled CLI's name:
@@ -70,11 +70,10 @@ command-line program), both served by the unmodified macOS binary.
 
 ### What is next
 
-The software Metal device renders the shell prompt, typed text and output.
-The terminal pane stays white because AppKit draws the view's sublayers
-but skips its backing layer's own `contents`. The runtime Docker image
-also lacks the shader compiler needed to produce those frames. See
-[docs/NEXT.md](docs/NEXT.md) for these gaps and the first-launch failures.
+The app runs; what remains is mostly speed. A SwiftUI host still rebuilds
+its whole tree when its state changes (a Settings page switch costs
+roughly 0.1-0.3 s of CPU), so incremental re-evaluation is the next large
+step. See [docs/NEXT.md](docs/NEXT.md).
 
 ## Using it
 

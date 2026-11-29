@@ -7487,3 +7487,14 @@ bound empty spans): a 2,000-point star filled 5 times went from ~540 ms to
 checksums; the target app's main window and Terminal, Themes and Interface
 settings pages are pixel-identical.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Docs: the target app's window runs
+
+docs/TARGET-APP.md, the README's target-app table and "What is next", and
+the mac-terminal example's comments still said the app's window could not
+run or left its terminal panes white, and that the runtime image lacked the
+shader compiler. They now describe what runs (live terminal panes, tabs,
+splits, palette, menus, every Settings page) and point to docs/NEXT.md for
+what remains (mostly speed); the asset-catalog row mentions package
+resource bundles and banded bitmaps.
+Target app (total `^MISSING`): 0 -> 0.
