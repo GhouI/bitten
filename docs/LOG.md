@@ -7159,3 +7159,9 @@ Target app (total `^MISSING`): 0 -> 0.
 `OSLog(subsystem:category:)` trapped ("not supported; use Logger"). That was on the assumption that compiled programs never reach it, but `os_log(..., log: OSLog(subsystem:category:))` is a common pattern. As in Apple's overlay, it now delegates to `os_log_create`, imported into Swift as the factory initializer `OSLog(__subsystem:category:)` through a small C entry point. The overlay also gains Apple's message-first `os_log(_:dso:log:type:_:)` and `OSLog.isEnabled(type:)`. As in the other `os_log`, the format alone is logged. A new test, tests/swiftlib/oslog.swift, makes handles, logs through them and through `Logger`s, and checks type gating.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## URL(string:): characters checked per part, as swift-foundation does
+
+`URL(string:)` took whatever our NSURL accepted, which was nearly anything, so its percent-encoding of invalid characters (macOS 14 and later) never ran. `encodingInvalidCharacters: false` refused nothing. A new differential test, tests/swiftlib/uibehaviour.swift, runs 19 strings both ways against swift-foundation. The Swift initializer now checks each part as RFC 3986 allows. A host may hold only its own characters, or an IP literal in brackets (with a zone such as `%25en0`); a space in a host makes the URL nil either way. In the path, query and fragment, other characters are percent-encoded as UTF-8, or make the string invalid when not encoding. That covers brackets, `<` `>`, non-ASCII and a `%` that starts no escape (now `%25`). All the URL tests pass, and the target app connects to its server and draws as before.
+
+Target app (total `^MISSING`): 0 -> 0.
