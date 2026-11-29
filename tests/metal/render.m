@@ -163,6 +163,58 @@ int main(int argc, char **argv) {
     pixel(big, 512, 320, p);                      /* white at half alpha over blue */
     CHECK(near(p[0], 255) && near(p[1], 128) && near(p[2], 128));
 
+    /* A pass's first draw after a clear, with no textures, is kept and
+     * copied when the same draw comes again; what it reads still counts:
+     * a tint changed in place, another clear colour, another target. */
+    {
+        id<MTLFunction> tf = [lib newFunctionWithName:@"tint_fragment"];
+        CHECK(tf);
+        MTLRenderPipelineDescriptor *tp = [MTLRenderPipelineDescriptor new];
+        tp.vertexFunction = vf;
+        tp.fragmentFunction = tf;
+        tp.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+        tp.colorAttachments[0].blendingEnabled = YES;
+        tp.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+        tp.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+        id<MTLRenderPipelineState> tinted = [dev newRenderPipelineStateWithDescriptor:tp error:&err];
+        CHECK(tinted && !err);
+        id<MTLBuffer> tint = [dev newBufferWithLength:16 options:MTLResourceStorageModeShared];
+        Vertex half[3] = {{-1, 1, 0, 0, 1, 1, 1, 1}, {1, 1, 0, 0, 1, 1, 1, 1}, {-1, -1, 0, 0, 1, 1, 1, 1}};
+        id<MTLTexture> other = [dev newTextureWithDescriptor:td];
+        struct { float tint[4]; double clear; id<MTLTexture> t; int want[4]; } steps[] = {
+            {{1, 0, 0, 1}, 0, target, {0, 0, 255, 255}},     /* BGRA: red */
+            {{1, 0, 0, 1}, 0, target, {0, 0, 255, 255}},     /* the same: copied */
+            {{0, 1, 0, 1}, 0, target, {0, 255, 0, 255}},     /* the tint changed in place */
+            {{0, 1, 0, 0.5f}, 0, target, {0, 128, 0, 128}},  /* half over black (alpha: one, zero) */
+            {{0, 1, 0, 0.5f}, 1, target, {128, 255, 128, 128}}, /* half over white */
+            {{0, 1, 0, 0.5f}, 1, other, {128, 255, 128, 128}},
+        };
+        for (int i = 0; i < 6; i++) {
+            memcpy(tint.contents, steps[i].tint, 16);
+            MTLRenderPassDescriptor *p2 = [MTLRenderPassDescriptor renderPassDescriptor];
+            p2.colorAttachments[0].texture = steps[i].t;
+            p2.colorAttachments[0].loadAction = MTLLoadActionClear;
+            p2.colorAttachments[0].clearColor = MTLClearColorMake(steps[i].clear, steps[i].clear, steps[i].clear, 1);
+            id<MTLCommandBuffer> b = [q commandBuffer];
+            enc = [b renderCommandEncoderWithDescriptor:p2];
+            [enc setRenderPipelineState:tinted];
+            [enc setVertexBytes:half length:sizeof half atIndex:0];
+            [enc setFragmentBuffer:tint offset:0 atIndex:0];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            [enc endEncoding];
+            [b commit];
+            [b waitUntilCompleted];
+            pixel(steps[i].t, 1, 1, p);            /* inside the triangle (top left) */
+            if (!(near(p[0], steps[i].want[0]) && near(p[1], steps[i].want[1]) && near(p[2], steps[i].want[2]) &&
+                  near(p[3], steps[i].want[3])))
+                printf("tint step %d: %d %d %d %d\n", i, p[0], p[1], p[2], p[3]);
+            CHECK(near(p[0], steps[i].want[0]) && near(p[1], steps[i].want[1]) && near(p[2], steps[i].want[2]) &&
+                  near(p[3], steps[i].want[3]));
+            pixel(steps[i].t, 14, 14, p);          /* outside it: the clear colour */
+            CHECK(near(p[0], (int)(steps[i].clear * 255)) && near(p[3], 255));
+        }
+    }
+
     printf("render ok\n");
     return 0;
 }

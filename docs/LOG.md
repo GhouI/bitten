@@ -7041,3 +7041,13 @@ Views fill the same shapes and text at the same places frame after frame, and ea
 Scan conversion fell from 12.3% to 4.3% of samples while switching Settings pages. Text drawing (`CTLineDraw`) fell from 7.7% to 6.2%; the rest of it is building glyph outlines and compositing. The main window and six Settings views are identical to the pixel. tests/c/cg.c checks that a kept fill, the first time and replayed, draws byte for byte what the same shapes draw when scan-converted (filled with a far subpath clipped away, so not kept), for both fill rules. Skipping one kept row fails it.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Software Metal: a pass's unchanged first draw is copied; clears fill by copying
+
+Idle with the main window up took about 10% of a core. Nearly all of it was each terminal pane's cursor-blink frame shaded in software. The renderer clears the pane and draws every cell's background with one full-screen triangle, a shader call per pixel (`cell_bg_fragment`, `raster_triangle`, `store_pixel`), though the cells rarely change. Two changes:
+- **Kept first draws.** A pass's first draw after a clear writes a pure function of what it is given: the pipeline (its compiled functions, blending, write mask and input map), the draw, viewport, scissor, blend colour, the target and its clear colour, and the bytes of every buffer its functions read. Draws that read textures or samplers are left out. The target's pixels after such a draw are now kept with those inputs, compared in full rather than hashed, for up to six passes. The same draw later copies them instead of shading every pixel. Glyphs and the cursor are still drawn on top as before.
+- **Clears** convert the colour once and copy it across the target, instead of converting it per pixel.
+
+Idle CPU fell from about 10% to 2%. The panes are identical to the pixel except for the cursor cell, which blinks. tests/metal/render.m gains a texture-free shader, tests/metal/shaders/tint_fragment.ll, and checks that a kept draw is reused yet still follows a tint changed in place, another clear colour and another target. It fails if buffer contents are left out of what is compared.
+
+Target app (total `^MISSING`): 0 -> 0.
