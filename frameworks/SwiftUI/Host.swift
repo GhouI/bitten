@@ -519,7 +519,11 @@ open class _HostingViewBase: NSView {
       return r
     }
     let r: _ViewNode
-    if _root == nil { _context.treeBuilds += 1 }
+    let building = _root == nil
+    if building {
+      _context.treeBuilds += 1
+      _context.beginTouching()
+    }
     if let have = _root {
       r = have
     } else if _debugRebuild {
@@ -564,6 +568,7 @@ open class _HostingViewBase: NSView {
                                                        }
                                                      })
     ctx.endPlacement()
+    if building { ctx.pruneUntouched() }
     if let t = token { ctx.placementTrackings.append(t) }
     _placedIn = bounds.size
     if _debugTree { _dbg("bitten: swiftui tree in \(bounds.size) host \(UInt(bitPattern: ObjectIdentifier(self).hashValue)) hidden \(isHiddenOrHasHiddenAncestor) window \(window != nil)"); r._dumpTree() }

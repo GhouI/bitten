@@ -613,6 +613,51 @@ struct Counting: View {
   }
 }
 
+/// A view that leaves the tree loses its @State; one that comes back starts
+/// afresh, as in SwiftUI. Views that stay keep theirs across rebuilds,
+/// including those built while placing (a GeometryReader's content).
+struct Returning: View {
+  let show: Bool
+  let tag: Int
+  let builds: StoreCount
+  let expose: (String, Binding<Int>) -> Void
+  var body: some View {
+    VStack {
+      Text("\(tag)")
+      if show { Counting(builds: builds, expose: { expose("maybe", $0) }) }
+      Counting(builds: builds, expose: { expose("always", $0) })
+      GeometryReader { _ in Counting(builds: builds, expose: { expose("geo", $0) }) }.frame(height: 20)
+    }
+  }
+}
+@_silgen_name("swl_swiftui_statereturn") public func stateReturn() -> Int {
+  return MainActor.assumeIsolated {
+    var bad = 0
+    let builds = StoreCount()
+    var b: [String: Binding<Int>] = [:]
+    let expose: (String, Binding<Int>) -> Void = { b[$0] = $1 }
+    let host = NSHostingView(rootView: Returning(show: true, tag: 0, builds: builds, expose: expose))
+    @MainActor func show(_ on: Bool, _ tag: Int) {
+      let v = Returning(show: on, tag: tag, builds: builds, expose: expose)
+      host.rootView = v
+      _ = render(v, 80, 120, host: host)
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.03))
+      _ = render(v, 80, 120, host: host)
+    }
+    show(true, 0)
+    for k in ["maybe", "always", "geo"] { b[k]?.wrappedValue = 7 }
+    show(true, 1)
+    for k in ["maybe", "always", "geo"] where b[k]?.wrappedValue != 7 { bad |= 1 }  // kept across a rebuild
+    show(false, 2)
+    if b["always"]?.wrappedValue != 7 || b["geo"]?.wrappedValue != 7 { bad |= 2 }
+    b["maybe"] = nil
+    show(true, 3)
+    if b["maybe"]?.wrappedValue != 0 { bad |= 4 }   // came back afresh
+    if b["always"]?.wrappedValue != 7 || b["geo"]?.wrappedValue != 7 { bad |= 8 }
+    return bad
+  }
+}
+
 /// A sheet is a window of its own over the presenting window, as large as
 /// its content, and goes when it is no longer presented.
 @_silgen_name("swl_swiftui_sheetwindow") public func sheetWindow() -> Int {

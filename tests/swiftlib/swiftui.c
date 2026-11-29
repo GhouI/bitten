@@ -18,6 +18,7 @@ long swl_swiftui_togglemarks(void);
 long swl_swiftui_flexrows(void);
 long swl_swiftui_minframe(void);
 long swl_swiftui_statescope(void);
+long swl_swiftui_statereturn(void);
 long swl_swiftui_sheetwindow(void);
 long swl_swiftui_gridrowfields(void);
 long swl_swiftui_gridspan(void);
@@ -64,6 +65,7 @@ int main(void) {
     ok &= check("flexrows", swl_swiftui_flexrows());
     ok &= check("minframe", swl_swiftui_minframe());
     ok &= check("statescope", swl_swiftui_statescope());
+    ok &= check("statereturn", swl_swiftui_statereturn());
     ok &= check("sheetwindow", swl_swiftui_sheetwindow());
     ok &= check("gridrowfields", swl_swiftui_gridrowfields());
     ok &= check("gridspan", swl_swiftui_gridspan());

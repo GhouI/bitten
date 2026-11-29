@@ -11,7 +11,7 @@ open class AnyLocation<Value>: AnyLocationBase {
   open func get() -> Value { fatalError("abstract") }
   open func set(_ value: Value, transaction: Transaction) { fatalError("abstract") }
 }
-final class StoredLocation<Value>: AnyLocation<Value> {
+final class StoredLocation<Value>: AnyLocation<Value>, _PrunableState {
   var value: Value
   /// The host whose graph keeps this state (none outside a graph).
   weak var owner: _RenderContext?
@@ -110,7 +110,7 @@ extension ObservedObject: _GraphInstallable {
 }
 /// Rebuilds the host when an observed object announces a change. One
 /// subscription per property and object.
-final class _ObservedObjectWatch {
+final class _ObservedObjectWatch: _PrunableState {
   var object: ObjectIdentifier?
   var cancellable: AnyCancellable?
   static func watch<O: ObservableObject>(_ o: O, key: String, inputs: _ViewInputs) {
@@ -142,7 +142,7 @@ extension LazyState: _GraphInstallable {
     _box = box
   }
 }
-final class _ObjectBox<T: AnyObject> {
+final class _ObjectBox<T: AnyObject>: _PrunableState {
   let object: T
   init(_ o: T) { object = o }
 }
@@ -301,7 +301,7 @@ public struct LazyState<Value>: DynamicProperty {
 }
 
 @usableFromInline
-internal final class _LazyStateBox<Value> {
+internal final class _LazyStateBox<Value>: _PrunableState {
   var value: Value {
     didSet {
       if !_bn_sameValue(oldValue, value) {

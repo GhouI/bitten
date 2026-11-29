@@ -214,7 +214,7 @@ public struct ScrollView<Content: View>: View {
 }
 
 /// Scroll offsets survive rebuilds, by position.
-final class _ScrollState {
+final class _ScrollState: _PrunableState {
   var offset = CGPoint(x: 0, y: 0)
   /// The content and frame sizes at the last placement (nil before the first).
   var placed: (content: CGSize, frame: CGSize)? = nil
@@ -1520,7 +1520,7 @@ extension TextField where Label == Text {
 /// A text field's editing state, kept by the render context under the
 /// field's path, so the insertion point and selection outlive the rebuild
 /// each keystroke causes. Offsets count characters.
-final class _TextFieldState {
+final class _TextFieldState: _PrunableState {
   var caret = 0
   /// The other end of the selection, when there is one.
   var anchor: Int?
@@ -1830,7 +1830,7 @@ extension FocusState {
   }
 }
 @usableFromInline
-final class _FocusBox<Value>: AnyLocation<Value> {
+final class _FocusBox<Value>: AnyLocation<Value>, _PrunableState {
   var value: Value {
     didSet {
       if !_bn_sameValue(oldValue, value) {

@@ -87,7 +87,7 @@ extension View {
   }
 }
 
-final class _Box<T> {
+final class _Box<T>: _PrunableState {
   var value: T
   init(_ v: T) { value = v }
 }
