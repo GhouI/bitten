@@ -6937,3 +6937,11 @@ Target app (total `^MISSING`): 0 -> 0.
 A new test, tests/foundation/search.m, covers ranged, backwards, anchored and case-insensitive searches, and splits with empty parts, separators at the ends, overlapping separators and 20,000 lines.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Auto Layout: skip the update-constraints walk when nothing asks for it
+
+Every layout pass called `updateConstraintsForSubtreeIfNeeded` on the whole tree. Each view's flag was an associated object, so each view cost a lookup, even though almost no view is ever flagged. Flagged views are now kept in one set by address, and a pass with none flagged returns at once. A view leaves the set when it is freed, so a later view at the same address does not inherit the flag. Collecting constraints for the solver no longer copies each view's constraint list.
+
+`bn_layout_tree` fell from 1.81% to 1.01% of samples while switching Settings pages. tests/appkit/layout.m now covers `updateConstraints` running once per flag in a nested view, a flag cleared before the pass, and a freed flagged view. A walk with freed memory poisoned runs clean, and the main window draws the same.
+
+Target app (total `^MISSING`): 0 -> 0.

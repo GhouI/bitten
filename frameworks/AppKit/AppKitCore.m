@@ -54,6 +54,7 @@ NSApplication *NSApp;
 @interface NSView (BittenForgetWindow)
 - (void)_bn_forgetWindow:(NSWindow *)w;
 @end
+void bn_layout_view_freed(NSView *v);
 @implementation NSView
 /* A window or superview going away leaves its views without one (they
  * don't own it, and may outlive it). */
@@ -67,6 +68,7 @@ NSApplication *NSApp;
     [self viewDidMoveToWindow];
 }
 - (void)dealloc {
+    bn_layout_view_freed(self);
     for (NSView *s in _subviews)
         if (s->_superview == self) s->_superview = nil;
 }
