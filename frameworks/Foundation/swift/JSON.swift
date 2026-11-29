@@ -15,19 +15,22 @@ internal enum _JSONValue {
     case .null: return "null"
     case .bool: return "bool"
     case .number: return "number"
-    case .string: return "string"
-    case .array: return "array"
-    case .object: return "dictionary"
+    case .string: return "a string"
+    case .array: return "an array"
+    case .object: return "a dictionary"
     }
   }
 }
 
 /// A coding key made from a string or an index.
 internal struct _JSONKey: CodingKey {
-  var stringValue: String
+  /// An index's name ("Index 3") is made only when asked for: every array
+  /// element read gets a key, and few are ever named.
+  private let name: String?
   var intValue: Int?
-  init(stringValue: String) { self.stringValue = stringValue; intValue = nil }
-  init(intValue: Int) { stringValue = "Index \(intValue)"; self.intValue = intValue }
+  var stringValue: String { return name ?? "Index \(intValue ?? 0)" }
+  init(stringValue: String) { name = stringValue; intValue = nil }
+  init(intValue: Int) { name = nil; self.intValue = intValue }
   init(index: Int) { self.init(intValue: index) }
   static let `super` = _JSONKey(stringValue: "super")
 }
@@ -943,6 +946,37 @@ open class JSONDecoder {
 
 internal struct _JSONParserError: Error { let message: String }
 
+/// The descriptions of type mismatches, made once per type and kind of
+/// value found. Programs decode values of unknown shape by trying one
+/// type after another, so most attempts fail; writing the type's name into
+/// a new message each time was most of their cost.
+internal enum _JSONMismatchText {
+  struct Key: Hashable {
+    let type: ObjectIdentifier
+    let kind: String
+  }
+  nonisolated(unsafe) static var texts: [Key: String] = [:]
+  nonisolated(unsafe) static let lock: UnsafeMutablePointer<UInt32> = {
+    let l = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+    l.initialize(to: 0)
+    return l
+  }()
+  static func text(_ type: Any.Type, _ kind: String, _ make: () -> String) -> String {
+    let key = Key(type: ObjectIdentifier(type), kind: kind)
+    _bitten_json_lock(lock)
+    let have = texts[key]
+    _bitten_json_unlock(lock)
+    if let t = have { return t }
+    let t = make()
+    _bitten_json_lock(lock)
+    texts[key] = t
+    _bitten_json_unlock(lock)
+    return t
+  }
+}
+@_silgen_name("os_unfair_lock_lock") internal func _bitten_json_lock(_ l: UnsafeMutablePointer<UInt32>)
+@_silgen_name("os_unfair_lock_unlock") internal func _bitten_json_unlock(_ l: UnsafeMutablePointer<UInt32>)
+
 internal final class _JSONDecoderImpl: Decoder {
   let options: JSONDecoder
   let value: _JSONValue
@@ -983,17 +1017,29 @@ internal final class _JSONDecoderImpl: Decoder {
     self.given = []
   }
 
+  func mismatchAny(_ type: Any.Type, _ v: _JSONValue, path: [any CodingKey]) -> DecodingError {
+    if type == Float.self { return mismatch(Float.self, v, path: path) }
+    return mismatch(Double.self, v, path: path)
+  }
   func mismatch<T>(_ type: T.Type, _ v: _JSONValue, path: [any CodingKey]) -> DecodingError {
-    if case .null = v {
+    // (a Bool reports null as a mismatch, as swift-foundation does)
+    if case .null = v, type != Bool.self {
       return DecodingError.valueNotFound(type, DecodingError.Context(codingPath: path,
-        debugDescription: "Cannot get value of type \(type) -- found null value instead"))
+        debugDescription: _JSONMismatchText.text(type, "") { "Cannot get value of type \(type) -- found null value instead" }))
     }
+    let kind = v.debugKind
     return DecodingError.typeMismatch(type, DecodingError.Context(codingPath: path,
-      debugDescription: "Expected to decode \(type) but found \(v.debugKind) instead."))
+      debugDescription: _JSONMismatchText.text(type, kind) { "Expected to decode \(type) but found \(kind) instead." }))
   }
 
   func container<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> {
-    guard case .object(let members) = value else { throw mismatch([String: Any].self, value, path: codingPath) }
+    guard case .object(let members) = value else {
+      if case .null = value {
+        throw DecodingError.valueNotFound([String: Any].self, DecodingError.Context(codingPath: codingPath,
+          debugDescription: "Cannot get keyed decoding container -- found null value instead"))
+      }
+      throw mismatch([String: Any].self, value, path: codingPath)
+    }
     var list = members
     switch options.keyDecodingStrategy {
     case .useDefaultKeys: break
@@ -1003,7 +1049,13 @@ internal final class _JSONDecoderImpl: Decoder {
     return KeyedDecodingContainer(_JSONKeyedDecoder<Key>(decoder: self, members: _JSONMembers(list)))
   }
   func unkeyedContainer() throws -> any UnkeyedDecodingContainer {
-    guard case .array(let items) = value else { throw mismatch([Any].self, value, path: codingPath) }
+    guard case .array(let items) = value else {
+      if case .null = value {
+        throw DecodingError.valueNotFound([Any].self, DecodingError.Context(codingPath: codingPath,
+          debugDescription: "Cannot get unkeyed decoding container -- found null value instead"))
+      }
+      throw mismatch([Any].self, value, path: codingPath)
+    }
     return _JSONUnkeyedDecoder(decoder: self, items: items)
   }
   func singleValueContainer() throws -> any SingleValueDecodingContainer {
@@ -1019,10 +1071,25 @@ internal final class _JSONDecoderImpl: Decoder {
     guard case .string(let s) = v else { throw mismatch(String.self, v, path: path()) }
     return s
   }
-  func unboxDouble(_ v: _JSONValue, path: @autoclosure () -> [any CodingKey]) throws -> Double {
+  /// A number that no value of the type can hold: swift-foundation (and
+  /// so macOS) reports the whole document as not valid JSON.
+  var unrepresentable: DecodingError {
+    return DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "The given data was not valid JSON."))
+  }
+  func unboxFloat(_ v: _JSONValue, path: @autoclosure () -> [any CodingKey]) throws -> Float {
+    if case .number = v {
+      let d = try unboxDouble(v, path: path())
+      let f = Float(d)
+      if f.isInfinite { throw unrepresentable }
+      return f
+    }
+    if case .string = v { return Float(try unboxDouble(v, path: path(), as: Float.self)) }
+    throw mismatch(Float.self, v, path: path())
+  }
+  func unboxDouble(_ v: _JSONValue, path: @autoclosure () -> [any CodingKey], as type: Any.Type = Double.self) throws -> Double {
     switch v {
     case .number(let n):
-      guard let d = Double(n) else { throw mismatch(Double.self, v, path: path()) }
+      guard let d = Double(n), d.isFinite else { throw unrepresentable }
       return d
     case .string(let s):
       if case let .convertFromString(pos, neg, nan) = options.nonConformingFloatDecodingStrategy {
@@ -1030,9 +1097,9 @@ internal final class _JSONDecoderImpl: Decoder {
         if s == neg { return -.infinity }
         if s == nan { return .nan }
       }
-      throw mismatch(Double.self, v, path: path())
+      throw mismatchAny(type, v, path: path())
     default:
-      throw mismatch(Double.self, v, path: path())
+      throw mismatchAny(type, v, path: path())
     }
   }
   func unboxInteger<T: FixedWidthInteger>(_ v: _JSONValue, as type: T.Type, path: @autoclosure () -> [any CodingKey]) throws -> T {
@@ -1040,8 +1107,7 @@ internal final class _JSONDecoderImpl: Decoder {
     if let exact = T(n) { return exact }
     // "1.0" or "1e3": accept when the value is an exact integer in range.
     if let d = Double(n), d.rounded() == d, let x = T(exactly: d) { return x }
-    throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: path(),
-      debugDescription: "Parsed JSON number <\(n)> does not fit in \(type)."))
+    throw unrepresentable
   }
 
   func unbox<T: Decodable>(_ v: _JSONValue, as type: T.Type, key: (any CodingKey)? = nil) throws -> T {
@@ -1074,7 +1140,11 @@ internal final class _JSONDecoderImpl: Decoder {
       case .custom(let f):
         return try f(child()) as! T
       }
-    } else if type == Decimal.self, case .number(let text) = v, let d = Decimal(string: text) {
+    } else if type == Decimal.self {
+      // (swift-foundation reports anything but a number with no description)
+      guard case .number(let text) = v, let d = Decimal(string: text) else {
+        throw DecodingError.typeMismatch(Decimal.self, DecodingError.Context(codingPath: path(), debugDescription: ""))
+      }
       return d as! T
     } else if type == URL.self {
       let s = try unboxString(v, path: path())
@@ -1144,7 +1214,7 @@ internal struct _JSONKeyedDecoder<Key: CodingKey>: KeyedDecodingContainerProtoco
   func decode(_ type: Bool.Type, forKey key: Key) throws -> Bool { return try decoder.unboxBool(try value(key), path: path(key)) }
   func decode(_ type: String.Type, forKey key: Key) throws -> String { return try decoder.unboxString(try value(key), path: path(key)) }
   func decode(_ type: Double.Type, forKey key: Key) throws -> Double { return try decoder.unboxDouble(try value(key), path: path(key)) }
-  func decode(_ type: Float.Type, forKey key: Key) throws -> Float { return Float(try decoder.unboxDouble(try value(key), path: path(key))) }
+  func decode(_ type: Float.Type, forKey key: Key) throws -> Float { return try decoder.unboxFloat(try value(key), path: path(key)) }
   func decode(_ type: Int.Type, forKey key: Key) throws -> Int { return try decoder.unboxInteger(try value(key), as: type, path: path(key)) }
   func decode(_ type: Int8.Type, forKey key: Key) throws -> Int8 { return try decoder.unboxInteger(try value(key), as: type, path: path(key)) }
   func decode(_ type: Int16.Type, forKey key: Key) throws -> Int16 { return try decoder.unboxInteger(try value(key), as: type, path: path(key)) }
@@ -1206,7 +1276,7 @@ internal struct _JSONUnkeyedDecoder: UnkeyedDecodingContainer {
   mutating func decode(_ type: Bool.Type) throws -> Bool { let (v, k) = try next(type); return try decoder.unboxBool(v, path: path(k)) }
   mutating func decode(_ type: String.Type) throws -> String { let (v, k) = try next(type); return try decoder.unboxString(v, path: path(k)) }
   mutating func decode(_ type: Double.Type) throws -> Double { let (v, k) = try next(type); return try decoder.unboxDouble(v, path: path(k)) }
-  mutating func decode(_ type: Float.Type) throws -> Float { let (v, k) = try next(type); return Float(try decoder.unboxDouble(v, path: path(k))) }
+  mutating func decode(_ type: Float.Type) throws -> Float { let (v, k) = try next(type); return try decoder.unboxFloat(v, path: path(k)) }
   mutating func decode(_ type: Int.Type) throws -> Int { let (v, k) = try next(type); return try decoder.unboxInteger(v, as: type, path: path(k)) }
   mutating func decode(_ type: Int8.Type) throws -> Int8 { let (v, k) = try next(type); return try decoder.unboxInteger(v, as: type, path: path(k)) }
   mutating func decode(_ type: Int16.Type) throws -> Int16 { let (v, k) = try next(type); return try decoder.unboxInteger(v, as: type, path: path(k)) }
@@ -1244,7 +1314,7 @@ internal struct _JSONSingleDecoder: SingleValueDecodingContainer {
   func decode(_ type: Bool.Type) throws -> Bool { return try decoder.unboxBool(value, path: codingPath) }
   func decode(_ type: String.Type) throws -> String { return try decoder.unboxString(value, path: codingPath) }
   func decode(_ type: Double.Type) throws -> Double { return try decoder.unboxDouble(value, path: codingPath) }
-  func decode(_ type: Float.Type) throws -> Float { return Float(try decoder.unboxDouble(value, path: codingPath)) }
+  func decode(_ type: Float.Type) throws -> Float { return try decoder.unboxFloat(value, path: codingPath) }
   func decode(_ type: Int.Type) throws -> Int { return try decoder.unboxInteger(value, as: type, path: codingPath) }
   func decode(_ type: Int8.Type) throws -> Int8 { return try decoder.unboxInteger(value, as: type, path: codingPath) }
   func decode(_ type: Int16.Type) throws -> Int16 { return try decoder.unboxInteger(value, as: type, path: codingPath) }

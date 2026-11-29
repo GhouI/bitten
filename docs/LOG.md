@@ -6975,3 +6975,16 @@ The encoder built a tree of nodes, copied each finished subtree into plain value
 A new differential test, tests/swiftlib/jwbehaviour.swift, covers escapes, pretty-printed and sorted output, nested and super encoders, values that encode nothing, and numbers, with expected output from swift-foundation. Two differences it found are fixed. A top-level value that encodes nothing throws, as on macOS, instead of writing `{}`. Empty arrays and objects pretty-print with a blank line inside (`[\n\n  ]`).
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## JSONDecoder: errors as swift-foundation reports them
+
+The target app decodes any-JSON values by trying one type after another, so most attempts fail and build an error. Each failure wrote the type's name into a new description, and each array element's key built its "Index N" name. Descriptions are now made once per type and kind of value found, and index keys name themselves only when asked.
+
+A new differential test, tests/swiftlib/jdbehaviour.swift, compares 33 failing and succeeding decodes with swift-foundation, which macOS 14 and later use for JSON. The differences it found are fixed:
+- The kind found takes an article ("found a string", "an array", "a dictionary"; "number", "bool" and "null" do not).
+- A Bool reports null as a type mismatch.
+- Containers asked of null report "Cannot get keyed (unkeyed) decoding container -- found null value instead".
+- A number no value of the type can hold (300 as UInt8, 1.5 as Int, 1e400, 1e39 as Float) is "The given data was not valid JSON." with no path. Before, 1e400 decoded as infinity.
+- A Decimal from anything but a number is a type mismatch with no description.
+
+Target app (total `^MISSING`): 0 -> 0.
