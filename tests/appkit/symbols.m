@@ -22,6 +22,7 @@ static const char *names[] = {
     "arrow.up.left.and.arrow.down.right", "rectangle.grid.2x2", "rectangle", "speaker.slash",
     "shippingbox.fill", "sun.max", "gauge.with.dots.needle.33percent", "hand.raised.fill", "waveform.path.ecg",
     "point.3.connected.trianglepath.dotted", "desktopcomputer.and.macbook",
+    "minus", "minus.rectangle", "plus.capsule", "exclamationmark.shield", "xmark.octagon.fill", "square.dashed",
 };
 enum { N = sizeof names / sizeof *names, S = 32, COLS = 8 };
 
@@ -88,6 +89,19 @@ int main(void) {
                 differ += (px[a * 4] < 0x80) != (px[b * 4] < 0x80);
             }
         CHECK(differ > 40);
+        /* containers named after the glyph: minus.rectangle is a minus in a
+         * box, so the box's edge has ink where the bare minus has none; the
+         * capsule, shield and octagon likewise draw beyond their glyph */
+        for (int k = 0; k < 4; k++) {
+            int i = 50 + k, x = (i % COLS) * S + S / 2, edge = 0;
+            for (int y = (i / COLS) * S + 4; y < (i / COLS) * S + S / 2 - 4; y++) edge |= px[(y * W + x) * 4] < 0x80;
+            CHECK(edge);
+        }
+        {
+            int i = 49, x = (i % COLS) * S + S / 2, edge = 0;
+            for (int y = (i / COLS) * S + 4; y < (i / COLS) * S + S / 2 - 4; y++) edge |= px[(y * W + x) * 4] < 0x80;
+            CHECK(!edge);
+        }
         if (getenv("SYMBOLS_PPM")) {
             FILE *f = fopen(getenv("SYMBOLS_PPM"), "wb");
             fprintf(f, "P6 %d %d 255\n", W, H);
