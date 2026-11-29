@@ -1137,3 +1137,44 @@ struct _PickOptions: View {
     return bad
   }
 }
+// .help gives the hosting view a tool tip where the view is, and
+// .contextMenu a menu of its buttons (a Menu inside is a submenu).
+struct HelpAndMenus: View {
+  var body: some View {
+    VStack(spacing: 0) {
+      Color.red.frame(width: 40, height: 20).help("Red tip")
+      Color.blue.frame(width: 40, height: 20)
+        .contextMenu {
+          Button("First") {}
+          Divider()
+          Menu("More") { Button("Inner") {} }
+        }
+    }
+  }
+}
+@_silgen_name("swl_swiftui_helpmenus") public func helpMenus() -> Int {
+  return MainActor.assumeIsolated {
+    var bad = 0
+    let host = NSHostingView(rootView: HelpAndMenus())
+    _ = render(HelpAndMenus(), 40, 40, host: host)
+    let sel = NSSelectorFromString("_bn_toolTipAtPoint:")
+    if !host.responds(to: sel) { return 1 }
+    typealias TipFn = @convention(c) (AnyObject, Selector, NSPoint) -> NSString?
+    let tip = unsafeBitCast(host.method(for: sel), to: TipFn.self)
+    if tip(host, sel, NSMakePoint(10, 10)) as String? != "Red tip" { bad |= 2 }
+    if tip(host, sel, NSMakePoint(10, 30)) != nil { bad |= 4 }
+    // (A right click's location is in window coordinates, which run up:
+    // without a window the view's flipped space is turned over.)
+    func menu(_ y: CGFloat) -> NSMenu? {
+      let e = NSEvent.mouseEvent(with: .rightMouseDown, location: NSMakePoint(10, y), modifierFlags: [], timestamp: 0,
+                                 windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+      guard let m = host.menu(for: e), m.numberOfItems > 0 else { return nil }
+      return m
+    }
+    let menus = [menu(10), menu(30)].compactMap { $0 }
+    guard menus.count == 1, let m = menus.first else { return bad | 8 }
+    if m.items.map({ $0.isSeparatorItem ? "-" : $0.title }) != ["First", "-", "More"] { bad |= 16 }
+    if m.items.last?.submenu?.items.first?.title != "Inner" { bad |= 32 }
+    return bad
+  }
+}

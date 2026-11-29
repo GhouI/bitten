@@ -6732,3 +6732,16 @@ Target app (total `^MISSING`): 0 -> 0.
 A click on a SwiftUI `Menu` ran its first item's action instead of showing the menu. The target app has ten Menus, so a click could silently do something. A click now pops the items up below the button as an NSMenu, the way a Picker pops up its options. An item's action runs only when that item is chosen.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Tool tips; SwiftUI `.help`
+
+Tool tips never showed. Now:
+- AppKit: when the pointer rests for 0.8 s on a view that has a tool tip, the tip appears in a small window just below the pointer. AppKit takes the tip from the innermost view that has one. A SwiftUI host reports the tip of its content under the pointer. Moving onto a different tip, clicking, typing or scrolling puts it away.
+- SwiftUI: `.help(_:)` (used ten times by the target app) gives a view its tool tip.
+- `BITTEN_EVENT_DEBUG` logs each tip that is about to show.
+
+A new SwiftUI check (`helpmenus`) covers:
+- a host's tool tip at a point;
+- the context menu a right click gets, with a divider and a nested Menu as a submenu.
+
+Target app (total `^MISSING`): 0 -> 0.

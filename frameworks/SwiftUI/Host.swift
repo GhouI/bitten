@@ -592,6 +592,10 @@ open class _HostingViewBase: NSView {
   /// Hit testing in SwiftUI's z-order: an AppKit view of a representable
   /// gets the click only where nothing SwiftUI draws above it takes it
   /// (a representable used as a background stays behind the buttons).
+  /// The tool tip (`.help`) of the content at `point`, for AppKit's tool tips.
+  @objc(_bn_toolTipAtPoint:) func _bn_toolTip(at point: NSPoint) -> NSString? {
+    return _helpText(_layout(), at: CGPoint(x: point.x, y: point.y)) as NSString?
+  }
   /// A right click on SwiftUI content with a context menu shows it.
   override open func menu(for event: NSEvent) -> NSMenu? {
     let p = convert(event.locationInWindow, from: nil)

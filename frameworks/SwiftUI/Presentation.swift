@@ -534,9 +534,10 @@ extension View {
   public func modifierKeyAlternate<V: View>(_ modifiers: EventModifiers, @ViewBuilder _ alternate: () -> V) -> some View {
     return self
   }
-  public func help(_ textKey: LocalizedStringKey) -> some View { return self }
-  public func help<S: StringProtocol>(_ text: S) -> some View { return self }
-  public func help(_ text: Text) -> some View { return self }
+  /// The text shows as a tool tip when the pointer rests on the view.
+  public func help(_ textKey: LocalizedStringKey) -> some View { return modifier(_HelpModifier(text: Text(textKey)._string)) }
+  public func help<S: StringProtocol>(_ text: S) -> some View { return modifier(_HelpModifier(text: String(text))) }
+  public func help(_ text: Text) -> some View { return modifier(_HelpModifier(text: text._string)) }
 }
 
 // MARK: - hover and pointer
@@ -1204,4 +1205,35 @@ internal func _bn_contextMenu(_ entries: [_MenuItemEntry]) -> NSMenu {
     menu.addItem(item)
   }
   return menu
+}
+
+
+// MARK: - help (tool tips)
+
+public struct _HelpModifier: ViewModifier {
+  let text: String
+  public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                               body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+    return _ViewOutputs(_HelpNode(content: body(_Graph(), inputs).node, environment: inputs.environment,
+                                  text: modifier.value.text))
+  }
+  public func body(content: Content) -> Never { fatalError("no body") }
+  public typealias Body = Never
+}
+
+internal final class _HelpNode: _ViewNode {
+  let text: String
+  init(content: _ViewNode, environment: EnvironmentValues, text: String) {
+    self.text = text
+    super.init(environment: environment, children: [content])
+  }
+}
+
+/// The tool tip of the innermost view at `point` that has one.
+internal func _helpText(_ node: _ViewNode, at point: CGPoint) -> String? {
+  guard node.frame._contains(point) else { return nil }
+  for c in node.children.reversed() {
+    if let t = _helpText(c, at: point) { return t }
+  }
+  return (node as? _HelpNode)?.text
 }
