@@ -105,13 +105,50 @@ internal final class _RenderContext {
 public struct _GraphInputs {
   internal var environment: EnvironmentValues
   internal var context: _RenderContext
+  /// The place in the structure, as a short name ("~1k3"): each step from
+  /// a place is numbered once, so names stay a few characters however deep
+  /// the tree, cheap to make, hash and compare. (They only name state; they
+  /// are never taken apart.)
   internal var path: String
+  internal var pathID: Int
   internal init(environment: EnvironmentValues, context: _RenderContext, path: String) {
     self.environment = environment
     self.context = context
-    self.path = path
+    self.pathID = _PathTable.id(parent: -1, step: path, index: 0)
+    self.path = _PathTable.name(pathID)
+  }
+  internal func step(_ name: String, _ index: Int) -> _GraphInputs {
+    var c = self
+    c.pathID = _PathTable.id(parent: pathID, step: name, index: index)
+    c.path = _PathTable.name(c.pathID)
+    return c
   }
 }
+
+/// Numbers the steps from one place to another (a child index or a name).
+internal enum _PathTable {
+  struct Step: Hashable {
+    let parent: Int, index: Int, name: String
+  }
+  nonisolated(unsafe) static var ids: [Step: Int] = [:]
+  nonisolated(unsafe) static let lock: UnsafeMutablePointer<UInt32> = {
+    let l = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+    l.initialize(to: 0)
+    return l
+  }()
+  static func id(parent: Int, step name: String, index: Int) -> Int {
+    let key = Step(parent: parent, index: index, name: name)
+    _bn_swiftui_lock(lock)
+    defer { _bn_swiftui_unlock(lock) }
+    if let id = ids[key] { return id }
+    let id = ids.count + 1
+    ids[key] = id
+    return id
+  }
+  static func name(_ id: Int) -> String { return "~" + String(id, radix: 36) }
+}
+@_silgen_name("os_unfair_lock_lock") internal func _bn_swiftui_lock(_ l: UnsafeMutablePointer<UInt32>)
+@_silgen_name("os_unfair_lock_unlock") internal func _bn_swiftui_unlock(_ l: UnsafeMutablePointer<UInt32>)
 
 public struct _ViewInputs {
   internal var base: _GraphInputs
@@ -123,12 +160,12 @@ public struct _ViewInputs {
   /// Inputs for a child at `index`: its own place in the structure.
   internal func child(_ index: Int) -> _ViewInputs {
     var c = self
-    c.base.path += "/\(index)"
+    c.base = base.step("", index)
     return c
   }
   internal func named(_ name: String) -> _ViewInputs {
     var c = self
-    c.base.path += "/" + name
+    c.base = base.step(name, -1)
     return c
   }
 }
