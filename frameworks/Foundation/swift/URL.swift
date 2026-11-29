@@ -159,16 +159,26 @@ public struct URL: Equatable, Hashable, Sendable {
   public var relativeString: String { return absoluteString }
   public var scheme: String? { return _url.scheme }
   public var host: String? { return _url.host }
-  public func host(percentEncoded: Bool = true) -> String? { return _url.host }
+  public func host(percentEncoded: Bool = true) -> String? {
+    guard let h = URLComponents(url: self, resolvingAgainstBaseURL: true)?.percentEncodedHost ?? _url.host else { return nil }
+    return percentEncoded ? h : URL._percentDecode(h)
+  }
   public var port: Int? { return _url.port?.integerValue }
   public var user: String? { return _url.user }
-  public func user(percentEncoded: Bool = true) -> String? { return _url.user }
+  public func user(percentEncoded: Bool = true) -> String? {
+    guard percentEncoded else { return _url.user.map { URL._percentDecode($0) } }
+    return URLComponents(url: self, resolvingAgainstBaseURL: true)?.percentEncodedUser ?? _url.user
+  }
   public var password: String? { return _url.password.map { URL._percentDecode($0) } }
   public func password(percentEncoded: Bool = true) -> String? { return percentEncoded ? _url.password : password }
   public var query: String? { return _url.query }
-  public func query(percentEncoded: Bool = true) -> String? { return _url.query }
+  public func query(percentEncoded: Bool = true) -> String? {
+    return percentEncoded ? _url.query : _url.query.map { URL._percentDecode($0) }
+  }
   public var fragment: String? { return _url.fragment }
-  public func fragment(percentEncoded: Bool = true) -> String? { return _url.fragment }
+  public func fragment(percentEncoded: Bool = true) -> String? {
+    return percentEncoded ? _url.fragment : _url.fragment.map { URL._percentDecode($0) }
+  }
   public var isFileURL: Bool { return _url.isFileURL }
   public var hasDirectoryPath: Bool { return absoluteString.hasSuffix("/") }
 
@@ -185,11 +195,14 @@ public struct URL: Equatable, Hashable, Sendable {
     return percentEncoded ? encoded : URL._percentDecode(encoded)
   }
   public var relativePath: String { return path }
+  /// The last component, decoded (an escaped "/" in it stays part of it).
   public var lastPathComponent: String {
-    let p = path
+    var p = path(percentEncoded: true)
+    if p.isEmpty { return "" }
     if p == "/" { return "/" }
-    if let slash = p.lastIndex(of: "/") { return String(p[p.index(after: slash)...]) }
-    return p
+    while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
+    if let slash = p.lastIndex(of: "/") { p = String(p[p.index(after: slash)...]) }
+    return URL._percentDecode(p)
   }
   public var pathExtension: String {
     let last = lastPathComponent
@@ -236,8 +249,37 @@ public struct URL: Equatable, Hashable, Sendable {
     default: return appendingPathComponent(s, isDirectory: s.hasSuffix("/"))
     }
   }
+  /// One component, as it is: a "/" in it is escaped (%2F), not a separator.
   public func appending<S: StringProtocol>(component: S, directoryHint: DirectoryHint = .inferFromPath) -> URL {
-    return appending(path: String(component).replacingOccurrences_("/", with: "%2F"), directoryHint: directoryHint)
+    let comp = String(component)
+    guard var c = URLComponents(url: self, resolvingAgainstBaseURL: true) else { return self }
+    var allowed = CharacterSet.urlPathAllowed
+    allowed.remove(charactersIn: "/;")
+    let encoded = comp.addingPercentEncoding(withAllowedCharacters: allowed) ?? comp
+    var p = c.percentEncodedPath
+    if !p.hasSuffix("/") { p += "/" }
+    if p == "/" && c.host == nil && !isFileURL && c.scheme == nil { p = "" }
+    let directory: Bool
+    switch directoryHint {
+    case .isDirectory: directory = true
+    case .checkFileSystem where isFileURL: directory = URL._isDirectoryOnDisk(self.path + "/" + comp)
+    default: directory = false
+    }
+    c.percentEncodedPath = p + encoded + (directory ? "/" : "")
+    return c.url ?? self
+  }
+  /// Each component appended in turn (a "/" inside one is part of it).
+  public func appending<S: StringProtocol>(components: S..., directoryHint: DirectoryHint = .inferFromPath) -> URL {
+    var u = self
+    for (i, c) in components.enumerated() {
+      u = u.appending(component: c, directoryHint: i == components.count - 1 ? directoryHint : .isDirectory)
+    }
+    return u
+  }
+  public mutating func append<S: StringProtocol>(components: S..., directoryHint: DirectoryHint = .inferFromPath) {
+    for (i, c) in components.enumerated() {
+      self = appending(component: c, directoryHint: i == components.count - 1 ? directoryHint : .isDirectory)
+    }
   }
   /// The URL with these items added to its query.
   public func appending(queryItems: [URLQueryItem]) -> URL {
