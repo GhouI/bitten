@@ -800,6 +800,12 @@ internal struct _JSONParser {
       var digits = 0
       while i < bytes.count, bytes[i] >= 48 && bytes[i] <= 57 { i += 1; digits += 1 }
       if digits == 0 { throw Failure(message: "Invalid number around character \(start).") }
+      // A leading zero stands alone: no digits after it, and (as
+      // swift-foundation, and so macOS, has it) no exponent either.
+      let lead = bytes[start] == 45 ? start + 1 : start
+      if bytes[lead] == 48 && (digits > 1 || (i < bytes.count && (bytes[i] == 101 || bytes[i] == 69))) {
+        throw Failure(message: "Invalid number around character \(start).")
+      }
       if i < bytes.count && bytes[i] == 46 {
         i += 1
         var frac = 0
@@ -869,17 +875,17 @@ internal struct _JSONParser {
       case 116: out.append(9)
       case 117:
         var v = try hex4()
+        // A high surrogate must be followed by a \u low surrogate; any
+        // other surrogate makes the document invalid.
+        let bad = Failure(message: "Invalid surrogate around character \(i - 6).")
         if v >= 0xD800 && v < 0xDC00 {
-          // A high surrogate must be followed by \u low surrogate.
-          if i + 6 <= bytes.count && bytes[i] == 92 && bytes[i + 1] == 117 {
-            i += 2
-            let lo = try hex4()
-            if lo >= 0xDC00 && lo < 0xE000 { v = 0x10000 + ((v - 0xD800) << 10) + (lo - 0xDC00) } else { v = 0xFFFD }
-          } else {
-            v = 0xFFFD
-          }
+          guard i + 6 <= bytes.count && bytes[i] == 92 && bytes[i + 1] == 117 else { throw bad }
+          i += 2
+          let lo = try hex4()
+          guard lo >= 0xDC00 && lo < 0xE000 else { throw bad }
+          v = 0x10000 + ((v - 0xD800) << 10) + (lo - 0xDC00)
         } else if v >= 0xDC00 && v < 0xE000 {
-          v = 0xFFFD
+          throw bad
         }
         out.append(contentsOf: String(Unicode.Scalar(v) ?? "\u{FFFD}").utf8)
       default:
