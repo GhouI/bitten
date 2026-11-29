@@ -6809,3 +6809,16 @@ A new test (`uuidbehaviour`, 19 cases from swift-foundation) covers the target a
 Everything already matched, so no code changes.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Observation: placements re-register; registrations in alloc reports
+
+A host's placement of its tree registers what it reads. That includes bodies built while placing, such as geometry readers. Until now each placement added registrations and only a rebuild cancelled them, so a tree laid out again without a rebuild piled them up, as on a window resize. A placement now cancels the previous placement's registrations before making its own.
+
+`BITTEN_ALLOC_STATS` reports now include an Observation line:
+- how many properties are watched;
+- how many registrations are waiting, and how many of those are cancelled but not yet dropped;
+- the most watched properties.
+
+In the target app, waiting registrations grow by about 170 per walk through Settings and the command palette. They sit on the app's own objects (windows, sessions, servers), whose properties don't change during the walk. SwiftUI's own registrations are cancelled on rebuild, so the growth is the app's own withObservationTracking calls waiting for a change, which is how Apple's Observation behaves too.
+
+Target app (total `^MISSING`): 0 -> 0.

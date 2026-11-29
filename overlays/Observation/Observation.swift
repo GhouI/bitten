@@ -125,6 +125,25 @@ private func _unwait(_ w: _Waiters, _ key: _Key) {
   }
 }
 
+/// For BITTEN_ALLOC_STATS reports: how many properties are watched, the
+/// registrations waiting on them (and how many of those are cancelled but
+/// not yet dropped), and the most watched.
+@_silgen_name("bitten_obs_stats") public func _bitten_obs_stats() {
+  locked {
+    var entries = 0, dead = 0
+    var most: [(Int, String)] = []
+    for (k, w) in waiting {
+      entries += w.list.count
+      dead += w.dead
+      most.append((w.list.count - w.dead, "\(k.keyPath)"))
+    }
+    most.sort { $0.0 > $1.0 }
+    var line = "bitten: observation: \(waiting.count) properties watched, \(entries - dead) registrations waiting (\(dead) cancelled, not yet dropped); most: "
+    line += most.prefix(5).map { "\($0.1) \($0.0)" }.joined(separator: ", ") + "\n"
+    line.withUTF8 { _ = _bitten_write(2, $0.baseAddress, $0.count) }
+  }
+}
+
 public struct ObservationRegistrar: Sendable {
   let box = _RegistrarBox()
   public init() {}
