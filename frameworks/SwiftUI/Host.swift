@@ -759,7 +759,12 @@ open class _HostingViewBase: NSView {
     return find(_layout())
   }
   @objc open func copy(_ sender: Any?) {
-    if let f = _focusedField() { _TextFieldNode.copyToPasteboard(f.selectedText()) }
+    if let f = _focusedField() {
+      _TextFieldNode.copyToPasteboard(f.selectedText())
+    } else if let t = _TextSelection.text {
+      // selectable text (textSelection(.enabled))
+      _TextFieldNode.copyToPasteboard(t)
+    }
   }
   @objc open func cut(_ sender: Any?) {
     guard let f = _focusedField() else { return }

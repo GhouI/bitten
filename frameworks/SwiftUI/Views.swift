@@ -1140,9 +1140,45 @@ internal final class _TextNode: _ViewNode {
     }
     return make(lo)
   }
+  /// The character offset nearest `p` (the line under it, then the gap
+  /// between characters nearest it).
+  func index(at p: CGPoint) -> Int {
+    let ls = lines(in: frame._width + 0.5)
+    guard !ls.isEmpty else { return 0 }
+    let row = Swift.max(0, Swift.min(ls.count - 1, Int((p.y - frame._minY) / Swift.max(1, lineHeight))))
+    let line = ls[row]
+    let base = string.distance(from: string.startIndex, to: line.startIndex)
+    let x = p.x - frame._minX
+    var i = line.startIndex, k = 0
+    while i < line.endIndex {
+      let next = line.index(after: i)
+      let left = width(of: line[line.startIndex..<i]), right = width(of: line[line.startIndex..<next])
+      if x < (left + right) / 2 { break }
+      i = next
+      k += 1
+    }
+    return base + k
+  }
+  /// The selection's highlight on the lines it covers.
+  private func drawSelection(_ r: Range<Int>, lines ls: [Substring], in context: CGContext) {
+    var y = frame._minY
+    for line in ls {
+      let lo = string.distance(from: string.startIndex, to: line.startIndex)
+      let hi = lo + line.count
+      let a = Swift.max(lo, r.lowerBound), b = Swift.min(hi, r.upperBound)
+      if a < b || (r.lowerBound < lo && r.upperBound > hi) {
+        let start = line.index(line.startIndex, offsetBy: a - lo), end = line.index(line.startIndex, offsetBy: b - lo)
+        let x0 = width(of: line[line.startIndex..<start]), x1 = width(of: line[line.startIndex..<end])
+        CGContextSetRGBFillColor(context, 0.70, 0.84, 1.0, 1)
+        CGContextFillRect(context, CGRect(_x: frame._minX + x0, y: y, width: Swift.max(x1 - x0, 1), height: lineHeight))
+      }
+      y += lineHeight
+    }
+  }
   override func draw(_ context: CGContext) {
     var y = frame._minY
     let ls = lines(in: frame._width + 0.5)
+    if _TextSelection.node === self, let r = _TextSelection.range { drawSelection(r, lines: ls, in: context) }
     let alignment = ls.count > 1 ? environment.multilineTextAlignment : .leading
     // Lines dropped by the line limit: the last one shown ends in an ellipsis.
     let dropped = environment.lineLimit != nil && ls.count < lines(in: frame._width + 0.5, limited: false).count

@@ -39,6 +39,7 @@ long swl_swiftui_rebuildwrites(void);
 long swl_swiftui_textfield(void);
 long swl_swiftui_helpmenus(void);
 long swl_swiftui_scrollanchor(void);
+long swl_swiftui_textselect(void);
 
 static int check(const char *what, long bad) {
     if (bad) printf("%s: failed checks %#lx\n", what, bad);
@@ -84,6 +85,7 @@ int main(void) {
     ok &= check("textfield", swl_swiftui_textfield());
     ok &= check("helpmenus", swl_swiftui_helpmenus());
     ok &= check("scrollanchor", swl_swiftui_scrollanchor());
+    ok &= check("textselect", swl_swiftui_textselect());
     CHECK(ok);
     puts("swift swiftui ok");
     return 0;

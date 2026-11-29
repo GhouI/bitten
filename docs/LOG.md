@@ -6828,3 +6828,14 @@ Target app (total `^MISSING`): 0 -> 0.
 The Observation line in `BITTEN_ALLOC_STATS` reports now says how many waiting registrations are SwiftUI's own. Over two walks through Settings and the command palette, waiting registrations grew by about 770. Only about 110 of those are SwiftUI's. The rest come from the target app's own `withObservationTracking` calls (31 call sites).
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## SwiftUI: selectable text
+
+`textSelection(.enabled)` did nothing; the target app uses it 52 times. It now wraps its content in a control:
+- a drag selects the characters of the text under it, from where the drag began to the nearest gap at the pointer, and the selection is highlighted;
+- Copy (on the hosting view) copies the selection when no text field is being edited;
+- a click clears the selection.
+
+Buttons and other controls inside still take their clicks first. A new SwiftUI check (`textselect`) drags across a text, copies it, and clicks the selection away.
+
+Target app (total `^MISSING`): 0 -> 0.
