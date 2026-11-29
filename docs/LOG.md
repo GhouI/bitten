@@ -7073,3 +7073,17 @@ SwiftUI hosts put their AppKit views (text fields, anchors, trackers) in SwiftUI
 Ordering fell from 2.5% to 0.4% of samples, and `setSubviews:` from 2.0% to 0.02%. tests/appkit/basics.m now checks that `setSubviews:` reorders, removes and adds views by identity. The main window and Settings pages, including search and the Shortcuts filter, draw as before.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Swift runtime: lock-free repeat lookups for witnesses, boxes and metadata state
+
+Four runtime entry points took a mutex on every call just to read tables that only grow:
+- `swift_getAssociatedConformanceWitness`: a resolved slot is kept for good.
+- `swift_getWitnessTable`: a table is made once per conformance and type.
+- `swift_checkMetadataState`: complete metadata stays complete.
+- `swift_allocBox`'s box metadata, made once per type. Every boxed existential, such as a `CodingKey` passed as `any CodingKey`, went through it.
+
+Each now keeps a small per-thread cache of recent results in front of the lock, as `swift_getGenericMetadata` already did. Only a miss takes the lock.
+
+At launch, which is mostly JSON coding, mutex locking fell from 2.2% to 0.9% of samples. In the JSON benchmark it no longer shows. Tests pass, a walk with freed memory poisoned runs clean, and the pages draw the same.
+
+Target app (total `^MISSING`): 0 -> 0.
