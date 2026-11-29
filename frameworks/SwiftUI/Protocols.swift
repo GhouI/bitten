@@ -67,7 +67,7 @@ public struct _PreferenceActionModifier<Key: PreferenceKey>: ViewModifier where 
       for case let x as Key.Value in values { Key.reduce(value: &v) { x } }
       if last.value != v {
         last.value = v
-        DispatchQueue.main.async { action(v) }
+        _GraphHost.afterPlacement { action(v) }
       }
     }
     return _ViewOutputs(node)

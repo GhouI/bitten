@@ -6623,3 +6623,13 @@ Target app (total `^MISSING`): 0 -> 0.
 With these, a Settings page's second build has a cause: after the first placement, the app stores what it measured in `@State`. On the Shortcuts page that is about 200 `Int` values, a `CGSize` and a `CGFloat`. Each write rebuilds the whole host. NEXT.md records this as the case for reusing unchanged subtrees.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## SwiftUI: a new tree settles before it is drawn
+
+The actions a build or placement starts used to run on a later main-queue turn. These are appear and disappear actions, `onChange`, geometry changes and preference changes. They now run as soon as the host has placed its new tree. If they changed the tree's state, the host rebuilds before drawing (at most three times). SwiftUI does the same: it updates until the graph settles before a frame.
+
+On a Settings page the app's appear actions and geometry handlers store what they measured. Before, the first tree was drawn once or twice, then rebuilt and drawn again. Now it is rebuilt first and drawn once. Actions started when no host is laying out still run on the next turn.
+
+Nine Settings page switches took about 5.4 s of CPU on main and 4.1 s with this change. Each is the mean of several runs, and the runs vary by about 15%.
+
+Target app (total `^MISSING`): 0 -> 0.

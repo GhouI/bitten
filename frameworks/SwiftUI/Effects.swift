@@ -583,9 +583,9 @@ internal func _valueChanged<V: Equatable>(_ value: V, key: String, inputs: _View
   let old = box.value
   box.value = value
   if let o = old {
-    if o != value { DispatchQueue.main.async { action(o, value) } }
+    if o != value { _GraphHost.afterPlacement { action(o, value) } }
   } else if initial {
-    DispatchQueue.main.async { action(value, value) }
+    _GraphHost.afterPlacement { action(value, value) }
   }
 }
 
