@@ -33,6 +33,7 @@
   .win.nomin .dot.min, .win.nozoom .dot.max { background: #d0d0d0; }
   /* an inactive window's buttons are grey until the pointer is over them */
   .win.inactive .dot { background: #d6d6d6; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.12); }
+  .win.inactive.dark .dot { background: #4d4d4d; box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.08); }
   .win.inactive .dots:hover .dot.close { background: #ff5f57; }
   .win.inactive .dots:hover .dot.min { background: #febc2e; }
   .win.inactive .dots:hover .dot.max { background: #28c840; }
@@ -177,6 +178,7 @@ function frame(buf) {
     miniaturized(id, w, !!(flags & 128));
     w.el.classList.toggle("material", !!(flags & 256));
     w.el.classList.toggle("inactive", !!(flags & 512));
+    w.el.classList.toggle("dark", !!(flags & 1024));
   }
   // Ordered front by the program: up within its level, without focus.
   if (front !== w.front) { w.front = front; w.seq = ++z; }

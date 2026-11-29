@@ -933,6 +933,10 @@ static const char kStyleKey;
     if ((flags & 2) && [self _bn_hasBehindWindowMaterial]) flags |= 256;
     /* neither key nor main: the title bar's buttons show grey */
     if (titled && !self.isKeyWindow && !self.isMainWindow) flags |= 512;
+    /* a dark appearance: the page draws its buttons' inactive grey darker */
+    NSAppearanceName look = [self.effectiveAppearance
+        bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+    if ([look isEqualToString:NSAppearanceNameDarkAqua]) flags |= 1024;
     return flags;
 }
 - (void)_bn_sendStyle {

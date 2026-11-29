@@ -7543,3 +7543,13 @@ name of its place ("~1k3"), formatting the id in base 36 each time (about
 0.6% of building the target app's Shortcuts page). Names are kept by id
 (ids only grow) and formatted once.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Inactive title-bar buttons in dark mode
+
+#458's grey inactive buttons were the light-mode grey in every window: in
+the target app's dark mode the main window, behind Settings, showed
+near-white dots on its dark title bar. Display flag 1024 now marks windows
+whose effective appearance is dark, and the page draws their inactive
+buttons dark grey, as macOS does.
+- Test: tests/appkit/basics.m (a dark window says so).
+Target app (total `^MISSING`): 0 -> 0.

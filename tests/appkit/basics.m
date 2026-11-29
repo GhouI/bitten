@@ -446,6 +446,10 @@ int main(void) {
         CHECK(sheet.isKeyWindow && !sheet.isMainWindow && a.isMainWindow);
         CHECK(!(flags(a) & 512) && !(flags(sheet) & 512));
         [a endSheet:sheet];
+        /* a dark appearance says so (the page darkens inactive buttons) */
+        CHECK(!(flags(a) & 1024));
+        a.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        CHECK(flags(a) & 1024);
         [a close];
         [b close];
     }
