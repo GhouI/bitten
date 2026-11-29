@@ -56,6 +56,11 @@ public struct _GraphValue<Value>: Equatable {
   public static func == (a: _GraphValue<Value>, b: _GraphValue<Value>) -> Bool { return a._id == b._id }
 }
 
+/// Storage that is only state: dropped when its view leaves the tree.
+/// (Storage that tears down what it made, such as AppKit views, timers and
+/// sheets, goes through its view's disappearance instead.)
+internal protocol _PrunableState: AnyObject {}
+
 internal final class _ValueBox<T> {
   let value: T
   init(_ v: T) { value = v }
@@ -128,6 +133,21 @@ internal final class _RenderContext {
     pendingAppear = []
     for a in appear { _GraphHost.afterPlacement(a) }
   }
+  /// The storage keys a kept tree's build and placement used, while they
+  /// run. State of views no longer in the tree is dropped after the
+  /// placement, so a view that comes back starts afresh, as in SwiftUI.
+  /// Placement is included because it builds content too (geometry
+  /// readers). Sizing builds are never placed and do not prune.
+  private var touched: Set<String>? = nil
+  func beginTouching() { touched = Set(minimumCapacity: storage.count) }
+  func pruneUntouched() {
+    guard let t = touched else { return }
+    touched = nil
+    var gone: [String] = []
+    for (k, v) in storage where v is _PrunableState && !t.contains(k) { gone.append(k) }
+    for k in gone { storage[k] = nil }
+    if _debugRebuild && !gone.isEmpty { _dbg("bitten: dropped the state of \(gone.count) places no longer in the tree") }
+  }
   /// Whether the view `key` names was in the last build.
   func isLive(_ key: String) -> Bool { return live[key] != nil }
   /// Representables still here when the host goes are told (dismantle),
@@ -139,6 +159,7 @@ internal final class _RenderContext {
     for case let b as _PlatformViewBox in storage.values { b.dismantleNow() }
   }
   func store<T: AnyObject>(_ key: String, _ make: () -> T) -> T {
+    touched?.insert(key)
     if let s = storage[key] as? T { return s }
     let s = make()
     storage[key] = s

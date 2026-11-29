@@ -6953,3 +6953,11 @@ Each window's views are laid out as they are drawn, and each pass searched the w
 `collect` was 1.01% of samples while switching Settings pages and is now below 0.05%. Tests pass, a walk with freed memory poisoned runs clean, and the main window and Settings pages draw the same.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## SwiftUI: state of views that leave the tree is dropped
+
+A host keeps state by place in the tree and never dropped any. So a view that left (an `if` turned false) and came back got its old `@State`, where SwiftUI starts it afresh, and places that never came back kept their state. A host now records which places a kept tree's build and its placement use, and after the placement drops plain state stored under any other place. Placement counts because it builds content too (a GeometryReader's). Sizing builds are never placed and prune nothing. Plain state means `@State`, `@StateObject`, focus, text field, scroll and remembered values. AppKit views, timers, sheets and tasks still go when their view disappears.
+
+A new SwiftUI test, statereturn, fails without this: a view that comes back now starts at 0. Views that stay, including one inside a GeometryReader, keep their values across rebuilds. Settings pages, search and the main window draw the same, and a walk with freed memory poisoned runs clean.
+
+Target app (total `^MISSING`): 0 -> 0.
