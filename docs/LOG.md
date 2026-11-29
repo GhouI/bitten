@@ -6893,3 +6893,21 @@ Observations are now kept in one list per name, plus a list for those that obser
 In a profile of Settings page switches, `postNotification:` fell from 1.58% to 0.31% of samples, including delivery. Tests pass, and a walk with freed memory poisoned runs clean. That walk includes a switch to dark mode and back, which is carried by notifications, and it still propagates.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## NSHashTable and NSMapTable: hashed, and raw pointers handled
+
+Both tables used to keep their entries in arrays and search them one by one, pruning dead weak entries over the whole table on every lookup. They also treated opaque keys (`NSPointerFunctionsOpaqueMemory`, `OpaquePersonality`, `IntegerPersonality`) as objects: a raw pointer used as a key was retained and sent `-isEqual:`. An attempt to index notification observers by address through an NSMapTable ran into this and got slower, so it was backed out.
+
+Entries now sit in buckets by hash:
+- the pointer's own value for identity and opaque keys;
+- `-hash` for object keys.
+
+Dead weak entries are dropped from a bucket when it is looked at, and from the whole table when it is counted or enumerated. Raw pointers are never retained, copied or messaged: the methods take their keys unretained, and stored keys are compared as pointers before any `-isEqual:`. Only object kinds are copied in (`NSPointerFunctionsCopyIn`).
+
+A new test, `tests/foundation/tables.m`, covers:
+- strong, weak and copied keys and values;
+- identity and raw-pointer keys;
+- weak entries going with their objects;
+- 5,000 entries with removals, enumeration and copying.
+
+Target app (total `^MISSING`): 0 -> 0.
