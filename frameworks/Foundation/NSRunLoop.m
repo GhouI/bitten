@@ -82,11 +82,17 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, NULL); }
     _currentMode = mode;
     struct pollfd fd = {.fd = _dispatch_get_main_queue_port_4CF(), .events = POLLIN};
     int ms = wait > 86400 ? 86400000 : (int)(wait * 1000);
-    _bn_runloop_notify(kCFRunLoopBeforeTimers | kCFRunLoopBeforeSources);
-    _bn_runloop_notify(kCFRunLoopBeforeWaiting);
+    /* Each pass drains what it autoreleased, as AppKit's loop does: the
+     * observers before waiting, and the main queue's work after. */
+    @autoreleasepool {
+        _bn_runloop_notify(kCFRunLoopBeforeTimers | kCFRunLoopBeforeSources);
+        _bn_runloop_notify(kCFRunLoopBeforeWaiting);
+    }
     poll(&fd, 1, ms);
-    _bn_runloop_notify(kCFRunLoopAfterWaiting);
-    _dispatch_main_queue_callback_4CF(NULL);
+    @autoreleasepool {
+        _bn_runloop_notify(kCFRunLoopAfterWaiting);
+        _dispatch_main_queue_callback_4CF(NULL);
+    }
     _currentMode = saved;
     return YES;
 }

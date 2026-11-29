@@ -189,6 +189,9 @@ __attribute__((swift_bridge("Swift.String")))
 - (instancetype)initWithString:(NSString *)string;
 - (instancetype)initWithFormat:(NSString *)format, ... NS_FORMAT_FUNCTION(1, 2);
 - (instancetype)initWithFormat:(NSString *)format arguments:(va_list)args NS_FORMAT_FUNCTION(1, 0);
+- (instancetype)initWithFormat:(NSString *)format locale:(nullable id)locale, ... NS_FORMAT_FUNCTION(1, 3);
+- (instancetype)initWithFormat:(NSString *)format locale:(nullable id)locale arguments:(va_list)args NS_FORMAT_FUNCTION(1, 0);
++ (instancetype)localizedStringWithFormat:(NSString *)format, ... NS_FORMAT_FUNCTION(1, 2);
 + (instancetype)stringWithCharacters:(const unichar *)characters length:(NSUInteger)length;
 - (instancetype)initWithCharacters:(const unichar *)characters length:(NSUInteger)length;
 @property (readonly) NSUInteger length;

@@ -52,6 +52,17 @@ extension String {
   public init(format: __shared String, arguments: __shared [CVarArg]) {
     self = withVaList(arguments) { NSString(format: format, arguments: $0) as String }
   }
+  /// Floating-point numbers take the locale's decimal separator.
+  public init(format: __shared String, locale: __shared Locale?, _ args: CVarArg...) {
+    self = String(format: format, locale: locale, arguments: args)
+  }
+  public init(format: __shared String, locale: __shared Locale?, arguments: __shared [CVarArg]) {
+    let ns: NSLocale? = locale.map { NSLocale(localeIdentifier: $0.identifier) }
+    self = withVaList(arguments) { NSString(format: format, locale: ns, arguments: $0) as String }
+  }
+  public static func localizedStringWithFormat(_ format: String, _ arguments: CVarArg...) -> String {
+    return String(format: format, locale: Locale.current, arguments: arguments)
+  }
 
   public init(utf16CodeUnits: UnsafePointer<unichar>, count: Int) {
     self = String(decoding: UnsafeBufferPointer(start: utf16CodeUnits, count: count), as: UTF16.self)

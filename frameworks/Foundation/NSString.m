@@ -118,7 +118,52 @@ static int spec_kind(const struct fmt_spec *sp) {
     }
 }
 
-char *BNFormatUTF8(NSString *format, va_list args) {
+/* How a locale writes numbers in a format: its decimal and grouping
+ * separators (UTF-8). */
+struct fmt_locale {
+    char decimal[8], group[8];
+};
+static char *format_utf8(NSString *format, va_list args, const struct fmt_locale *loc);
+char *BNFormatUTF8(NSString *format, va_list args) { return format_utf8(format, args, NULL); }
+
+/* A locale's separators (an NSLocale; nil formats as C does). */
+static const struct fmt_locale *locale_separators(id locale, struct fmt_locale *out) {
+    if (![locale respondsToSelector:@selector(languageCode)]) return NULL;
+    NSString *lang = [locale languageCode], *region = [locale respondsToSelector:@selector(countryCode)] ? [locale countryCode] : nil;
+    const char *dec = ".", *group = ",";
+    static const char *dot_group[] = {"de", "es", "it", "pt", "nl", "da", "tr", "id", NULL};
+    static const char *space_group[] = {"ru", "sv", "nb", "fi", "pl", "cs", "uk", NULL};
+    for (int i = 0; dot_group[i]; i++)
+        if ([lang isEqualToString:@(dot_group[i])]) { dec = ","; group = [region isEqualToString:@"CH"] ? "\xE2\x80\x99" : "."; }
+    for (int i = 0; space_group[i]; i++)
+        if ([lang isEqualToString:@(space_group[i])]) { dec = ","; group = "\xC2\xA0"; }
+    if ([lang isEqualToString:@"fr"]) { dec = ","; group = [region isEqualToString:@"CA"] ? "\xC2\xA0" : "\xE2\x80\xAF"; }
+    snprintf(out->decimal, sizeof out->decimal, "%s", dec);
+    snprintf(out->group, sizeof out->group, "%s", group);
+    return out;
+}
+
+/* A formatted number (C locale: "-1234.5") written with the locale's
+ * separators, the integer digits grouped by threes. */
+static void out_localized(struct outbuf *o, const char *num, int len, const struct fmt_locale *loc, BOOL group) {
+    int i = 0;
+    while (i < len && !isdigit((unsigned char)num[i])) i++; /* padding, sign */
+    out_bytes(o, num, (size_t)i);
+    int start = i;
+    while (i < len && isdigit((unsigned char)num[i])) i++;
+    int digits = i - start;
+    for (int k = 0; k < digits; k++) {
+        if (group && k > 0 && (digits - k) % 3 == 0) out_bytes(o, loc->group, strlen(loc->group));
+        out_bytes(o, num + start + k, 1);
+    }
+    if (i < len && num[i] == '.') {
+        out_bytes(o, loc->decimal, strlen(loc->decimal));
+        i++;
+    }
+    out_bytes(o, num + i, (size_t)(len - i));
+}
+
+static char *format_utf8(NSString *format, va_list args, const struct fmt_locale *loc) {
     struct outbuf o = {malloc(64), 0, 64};
     o.p[0] = 0;
     const char *f = format ? format.UTF8String : "";
@@ -214,7 +259,9 @@ char *BNFormatUTF8(NSString *format, va_list args) {
                 snprintf(spec + n, sizeof spec - n, "%s%c", sp.shorts == 2 ? "hh" : sp.shorts == 1 ? "h" : "", type);
                 len = snprintf(tmp, sizeof tmp, spec, v.i);
             }
-            if (len > 0) out_bytes(&o, tmp, (size_t)len < sizeof tmp ? (size_t)len : sizeof tmp - 1);
+            if (len > (int)sizeof tmp - 1) len = (int)sizeof tmp - 1;
+            if (len > 0 && loc && (type == 'd' || type == 'i' || type == 'u')) out_localized(&o, tmp, len, loc, YES);
+            else if (len > 0) out_bytes(&o, tmp, (size_t)len);
             break;
         }
         case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A': {
@@ -227,7 +274,11 @@ char *BNFormatUTF8(NSString *format, va_list args) {
                 snprintf(spec + n, sizeof spec - n, "%c", type);
                 len = snprintf(tmp, sizeof tmp, spec, v.d);
             }
-            if (len > 0) out_bytes(&o, tmp, (size_t)len < sizeof tmp ? (size_t)len : sizeof tmp - 1);
+            if (len > (int)sizeof tmp - 1) len = (int)sizeof tmp - 1;
+            /* with a locale: its separators; fixed notation is grouped */
+            if (len > 0 && loc && isdigit((unsigned char)tmp[len - 1]))
+                out_localized(&o, tmp, len, loc, type == 'f' || type == 'F');
+            else if (len > 0) out_bytes(&o, tmp, (size_t)len);
             break;
         }
         case 's': {
@@ -244,7 +295,8 @@ char *BNFormatUTF8(NSString *format, va_list args) {
             break;
         }
         case 'p': {
-            int len = snprintf(tmp, sizeof tmp, "%p", next_arg(&a, pos, ARG_PTR).p);
+            /* as on macOS: null is 0x0, not glibc's "(nil)" */
+            int len = snprintf(tmp, sizeof tmp, "0x%lx", (unsigned long)(uintptr_t)next_arg(&a, pos, ARG_PTR).p);
             out_bytes(&o, tmp, (size_t)len);
             break;
         }
@@ -270,8 +322,12 @@ char *BNFormatUTF8(NSString *format, va_list args) {
     return o.p;
 }
 
+static NSString *format_string_locale(NSString *format, va_list args, BOOL mutable, const struct fmt_locale *loc);
 static NSString *format_string(NSString *format, va_list args, BOOL mutable) {
-    char *utf8 = BNFormatUTF8(format, args);
+    return format_string_locale(format, args, mutable, NULL);
+}
+static NSString *format_string_locale(NSString *format, va_list args, BOOL mutable, const struct fmt_locale *loc) {
+    char *utf8 = format_utf8(format, args, loc);
     CFStringRef s = CFStringCreateWithCString(NULL, utf8, kCFStringEncodingUTF8);
     /* A %s given something not UTF-8 (or not a C string at all): keep the
      * text, the bad bytes as U+FFFD, rather than nothing. */
@@ -389,6 +445,28 @@ static void check_index(NSString *s, NSUInteger index, const char *what) {
 - (instancetype)initWithFormat:(NSString *)format arguments:(va_list)args {
     return format_string(format, args, wants_mutable(self));
 }
+/* With a locale, numbers take its separators: decimal integers and
+ * fixed-notation floats are grouped ("1,234"), as macOS does. */
+- (instancetype)initWithFormat:(NSString *)format locale:(id)locale arguments:(va_list)args {
+    struct fmt_locale sep;
+    return format_string_locale(format, args, wants_mutable(self), locale_separators(locale, &sep));
+}
+- (instancetype)initWithFormat:(NSString *)format locale:(id)locale, ... {
+    struct fmt_locale sep;
+    va_list ap;
+    va_start(ap, locale);
+    NSString *s = format_string_locale(format, ap, wants_mutable(self), locale_separators(locale, &sep));
+    va_end(ap);
+    return s;
+}
++ (instancetype)localizedStringWithFormat:(NSString *)format, ... {
+    struct fmt_locale sep;
+    va_list ap;
+    va_start(ap, format);
+    NSString *s = format_string_locale(format, ap, [self isSubclassOfClass:[NSMutableString class]], locale_separators([NSLocale currentLocale], &sep));
+    va_end(ap);
+    return s;
+}
 - (instancetype)initWithFormat:(NSString *)format, ... {
     va_list ap;
     va_start(ap, format);
@@ -415,7 +493,7 @@ static void check_index(NSString *s, NSUInteger index, const char *what) {
     if (!data) return NULL;
     CFMutableDataRef m = CFDataCreateMutableCopy(NULL, 0, (__bridge CFDataRef)data);
     CFDataAppendBytes(m, (const uint8_t *)"\0\0", 2);
-    NSData *keep = (__bridge_transfer NSData *)m;
+    __autoreleasing NSData *keep = (__bridge_transfer NSData *)m; /* lives until the pool drains */
     return (const char *)CFDataGetBytePtr((__bridge CFDataRef)keep);
 }
 - (NSUInteger)lengthOfBytesUsingEncoding:(NSStringEncoding)e {
