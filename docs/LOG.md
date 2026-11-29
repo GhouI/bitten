@@ -7431,3 +7431,13 @@ now skipped when counting inherited parameters; the app logs none.
 - Test: tests/swiftlib/describe.swift (private generic names, as the Linux
   toolchain prints them).
 Target app (total `^MISSING`): 0 -> 0.
+
+## BGRA images convert a word at a time
+
+At idle the target app's cursor blink re-renders a terminal pane through
+Metal and presents it as a new CGImage; converting the drawable's
+premultiplied BGRA pixels to the image's RGBA went byte by byte and was
+10% of an idle profile. Premultiplied BGRA now swaps the red and blue bytes
+of each 32-bit word (a loop the compiler vectorizes): `convert_in` is 3.4%
+of idle and idle samples fell 11% (816 -> 727 over 20 s). Pixels unchanged.
+Target app (total `^MISSING`): 0 -> 0.

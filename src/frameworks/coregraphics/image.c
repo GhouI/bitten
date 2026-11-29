@@ -149,6 +149,15 @@ static void convert_in(struct cg_image *img, const uint8_t *src, size_t row_byte
                 memcpy(d, p, img->width * 4);
                 continue;
             }
+            if (!straight && ir == 2 && ig == 1 && ib == 0 && ia == 3) {   /* BGRA: swap R and B */
+                for (size_t x = 0; x < img->width; x++) {
+                    uint32_t w;
+                    memcpy(&w, p + x * 4, 4);
+                    w = (w & 0xFF00FF00u) | ((w >> 16) & 0xFFu) | ((w & 0xFFu) << 16);
+                    memcpy(d + x * 4, &w, 4);
+                }
+                continue;
+            }
             for (size_t x = 0; x < img->width; x++, p += 4, d += 4) {
                 unsigned a = ia >= 0 ? p[ia] : 255, r = p[ir], g = p[ig], b = p[ib];
                 if (straight && a != 255) {
