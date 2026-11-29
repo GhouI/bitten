@@ -1207,3 +1207,33 @@ struct BottomAnchored: View {
     return bad
   }
 }
+
+// textSelection(.enabled): a drag across text selects it, Copy copies it,
+// a click clears it.
+@_silgen_name("swl_swiftui_textselect") public func textSelect() -> Int {
+  return MainActor.assumeIsolated {
+    var bad = 0
+    let view = Text("Hello world").font(.system(size: 12)).textSelection(.enabled).frame(width: 200, height: 20, alignment: .topLeading)
+    let host = NSHostingView(rootView: view)
+    _ = render(view, 200, 20, host: host)
+    func ev(_ t: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+      return NSEvent.mouseEvent(with: t, location: NSMakePoint(x, 10), modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+    host.mouseDown(with: ev(.leftMouseDown, 1))
+    host.mouseDragged(with: ev(.leftMouseDragged, 20))
+    host.mouseDragged(with: ev(.leftMouseDragged, 400))
+    host.mouseUp(with: ev(.leftMouseUp, 400))
+    NSPasteboard.general.clearContents()
+    host.perform(NSSelectorFromString("copy:"), with: nil)
+    let copied = NSPasteboard.general.string(forType: .string)
+    if copied != "Hello world" { print("textselect copied \(copied.debugDescription)"); bad |= 1 }
+    // a click clears it
+    host.mouseDown(with: ev(.leftMouseDown, 30))
+    host.mouseUp(with: ev(.leftMouseUp, 30))
+    NSPasteboard.general.clearContents()
+    host.perform(NSSelectorFromString("copy:"), with: nil)
+    if NSPasteboard.general.string(forType: .string) != nil { bad |= 2 }
+    return bad
+  }
+}

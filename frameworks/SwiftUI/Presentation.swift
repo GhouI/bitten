@@ -779,7 +779,11 @@ extension View {
   public func listStyle<S: ListStyle>(_ style: S) -> some View { return self }
   public func listRowSeparator(_ visibility: Visibility, edges: VerticalEdge.Set = .all) -> some View { return self }
   public func symbolVariant(_ variant: SymbolVariants) -> some View { return self }
-  public func textSelection<S: TextSelectability>(_ selectability: S) -> some View { return self }
+  /// With `.enabled`, a drag across the view's text selects it, and Copy
+  /// copies it (a click clears the selection).
+  public func textSelection<S: TextSelectability>(_ selectability: S) -> some View {
+    return modifier(_TextSelectionModifier(enabled: S.self == EnabledTextSelectability.self))
+  }
   public func monospacedDigit() -> some View { return self }
   public func toolbarBackgroundVisibility(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View { return self }
   public func toolbar(removing defaultItemKind: ToolbarDefaultItemKind?) -> some View { return self }
@@ -1261,4 +1265,57 @@ extension EnvironmentValues {
     get { return self[_ScrollAnchorsKey.self] }
     set { self[_ScrollAnchorsKey.self] = newValue }
   }
+}
+
+
+// MARK: - text selection
+
+public struct _TextSelectionModifier: ViewModifier {
+  let enabled: Bool
+  public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                               body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+    let content = body(_Graph(), inputs).node
+    guard modifier.value.enabled else { return _ViewOutputs(content) }
+    let node = _ControlNode(environment: inputs.environment, children: [content])
+    weak var host = inputs.base.context.hostView
+    func textNode(at p: CGPoint, in n: _ViewNode) -> _TextNode? {
+      guard n.frame._contains(p) else { return nil }
+      if let t = n as? _TextNode { return t }
+      for c in n.children.reversed() { if let t = textNode(at: p, in: c) { return t } }
+      return nil
+    }
+    node.onDrag = { [unowned node] start, p, ended in
+      guard let t = textNode(at: start, in: node) else { return }
+      _TextSelection.node = t
+      _TextSelection.anchor = t.index(at: start)
+      _TextSelection.focus = t.index(at: p)
+      host?.needsDisplay = true
+    }
+    node.onTap = { _ in
+      if _TextSelection.node != nil {
+        _TextSelection.clear()
+        host?.needsDisplay = true
+      }
+    }
+    return _ViewOutputs(node)
+  }
+  public func body(content: Content) -> Never { fatalError("no body") }
+  public typealias Body = Never
+}
+
+/// The selected text, if any: one text view's characters between where a
+/// drag began and where it is.
+internal enum _TextSelection {
+  nonisolated(unsafe) static weak var node: _TextNode?
+  nonisolated(unsafe) static var anchor = 0, focus = 0
+  static var range: Range<Int>? {
+    guard node != nil, anchor != focus else { return nil }
+    return min(anchor, focus)..<max(anchor, focus)
+  }
+  static var text: String? {
+    guard let n = node, let r = range else { return nil }
+    let chars = Array(n.string)
+    return String(chars[max(0, r.lowerBound)..<min(chars.count, r.upperBound)])
+  }
+  static func clear() { node = nil; anchor = 0; focus = 0 }
 }
