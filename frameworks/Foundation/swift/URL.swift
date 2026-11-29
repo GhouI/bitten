@@ -279,10 +279,17 @@ public struct URL: Equatable, Hashable, Sendable {
   }
   static func _percentEncodeInvalid(_ s: String) -> String {
     var out = ""
-    for b in s.utf8 {
+    let bytes = Array(s.utf8)
+    func hex(_ i: Int) -> Bool {
+      guard i < bytes.count else { return false }
+      let b = bytes[i]
+      return (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66)
+    }
+    for (i, b) in bytes.enumerated() {
+      // (a "%" that starts no escape is a percent sign, and is encoded too)
       if b < 0x21 || b > 0x7E || b == UInt8(ascii: "\"") || b == UInt8(ascii: "<") || b == UInt8(ascii: ">")
         || b == UInt8(ascii: "\\") || b == UInt8(ascii: "^") || b == UInt8(ascii: "`") || b == UInt8(ascii: "{")
-        || b == UInt8(ascii: "|") || b == UInt8(ascii: "}") {
+        || b == UInt8(ascii: "|") || b == UInt8(ascii: "}") || (b == UInt8(ascii: "%") && !(hex(i + 1) && hex(i + 2))) {
         let hex = String(b, radix: 16, uppercase: true)
         out += "%" + (hex.count == 1 ? "0" + hex : hex)
       } else {

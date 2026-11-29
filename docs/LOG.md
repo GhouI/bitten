@@ -6649,3 +6649,22 @@ Target app (total `^MISSING`): 0 -> 0.
 Now the value is boxed once, and the closures share the box. A view's body is boxed the same way before it is built. Value-witness copies and destroys were about 19% of tree building on the Shortcuts page and now barely show in the profile. That page's builds went from 600–700 ms to 450–620 ms.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## URLComponents differential test
+
+A new test (`urlcbehaviour`, 39 cases from swift-foundation, which macOS 15 and later use) covers parsing, building from parts, percent-encoded setters, and resolved URLs.
+
+Parsing:
+- Non-ASCII characters are percent-encoded in the encoded parts: "/é" becomes "/%C3%A9".
+- A "%" that starts no escape is encoded too: "/%zz" becomes "/%25zz". `URL(string:)` does the same.
+- A host is never encoded to make a string valid: "https://exa mple.com" is not a URL.
+
+Setting parts:
+- `host` keeps a bracketed IP literal as given.
+- A colon anywhere else in `host` is encoded, and the components then make no `string` (a registered name may not hold escapes).
+- A path starting "//" with no authority makes no `string`.
+- Components with no parts give the empty URL reference.
+
+Left out: a relative URL's own components. Here URL keeps no base URL, and the target app does not use one.
+
+Target app (total `^MISSING`): 0 -> 0.
