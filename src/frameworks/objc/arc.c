@@ -305,15 +305,30 @@ void dx_objc_move_weak(void **dst, void **src) { d_objc_moveWeak((id *)dst, (id 
 
 /* ---- associated objects --------------------------------------------------- */
 
-struct assoc {
-    struct assoc *next;
-    id object;
+/* One record per object, in a hash chain by object; its associations are
+ * a small array of key, value and policy (views have a dozen or so, read
+ * on every layout and drawing pass: an array, not a list, to search). */
+struct assoc_kv {
     const void *key;
     id value;
     uintptr_t policy;
 };
+struct assoc {
+    struct assoc *next;
+    id object;
+    unsigned n, cap;
+    struct assoc_kv *kv;
+};
 static struct assoc *assoc_table[WEAK_BUCKETS];
 static pthread_mutex_t assoc_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static struct assoc *assoc_find(id object, struct assoc ***where) {
+    struct assoc **pp = &assoc_table[weak_bucket(object)];
+    for (; *pp; pp = &(*pp)->next)
+        if ((*pp)->object == object) break;
+    if (where) *where = pp;
+    return *pp;
+}
 
 static void d_objc_setAssociatedObject(id object, const void *key, id value, uintptr_t policy) {
     if (!object) return;
@@ -325,33 +340,43 @@ static void d_objc_setAssociatedObject(id object, const void *key, id value, uin
     }
     id old = NULL;
     uintptr_t old_policy = 0;
+    int created = 0;
     pthread_mutex_lock(&assoc_lock);
-    struct assoc **pp = &assoc_table[weak_bucket(object)];
-    for (; *pp; pp = &(*pp)->next)
-        if ((*pp)->object == object && (*pp)->key == key) break;
-    if (*pp) {
-        old = (*pp)->value;
-        old_policy = (*pp)->policy;
+    struct assoc **pp;
+    struct assoc *a = assoc_find(object, &pp);
+    unsigned i = 0;
+    if (a)
+        for (; i < a->n; i++)
+            if (a->kv[i].key == key) break;
+    if (a && i < a->n) {
+        old = a->kv[i].value;
+        old_policy = a->kv[i].policy;
         if (value) {
-            (*pp)->value = keep;
-            (*pp)->policy = policy;
+            a->kv[i].value = keep;
+            a->kv[i].policy = policy;
         } else {
-            struct assoc *a = *pp;
-            *pp = a->next;
-            free(a);
+            a->kv[i] = a->kv[--a->n];
         }
     } else if (value) {
-        struct assoc *a = malloc(sizeof *a);
-        a->object = object;
-        a->key = key;
-        a->value = keep;
-        a->policy = policy;
-        a->next = assoc_table[weak_bucket(object)];
-        assoc_table[weak_bucket(object)] = a;
-        struct shard *s = shard_for(object);
-        shard_lock(s);
-        rc_find(s, object, 1)->has_assoc = 1;
-        shard_unlock(s);
+        if (!a) {
+            a = calloc(1, sizeof *a);
+            a->object = object;
+            a->next = assoc_table[weak_bucket(object)];
+            assoc_table[weak_bucket(object)] = a;
+            created = 1;
+        }
+        if (a->n == a->cap) {
+            a->cap = a->cap ? a->cap * 2 : 4;
+            a->kv = realloc(a->kv, a->cap * sizeof *a->kv);
+        }
+        a->kv[a->n++] = (struct assoc_kv){key, keep, policy};
+    }
+    if (created) {
+        /* (under the association lock, as before: dealloc checks the mark) */
+        struct shard *sh = shard_for(object);
+        shard_lock(sh);
+        rc_find(sh, object, 1)->has_assoc = 1;
+        shard_unlock(sh);
     }
     pthread_mutex_unlock(&assoc_lock);
     if (old && (old_policy & 0xff)) d_objc_release(old);
@@ -366,13 +391,15 @@ static id d_objc_getAssociatedObject(id object, const void *key) {
     id value = NULL;
     uintptr_t policy = 0;
     pthread_mutex_lock(&assoc_lock);
-    for (struct assoc *a = assoc_table[weak_bucket(object)]; a; a = a->next)
-        if (a->object == object && a->key == key) {
-            value = a->value;
-            policy = a->policy;
-            if (policy & 0x100) d_objc_retain(value);
-            break;
-        }
+    struct assoc *a = assoc_find(object, NULL);
+    if (a)
+        for (unsigned i = 0; i < a->n; i++)
+            if (a->kv[i].key == key) {
+                value = a->kv[i].value;
+                policy = a->kv[i].policy;
+                if (policy & 0x100) d_objc_retain(value);
+                break;
+            }
     pthread_mutex_unlock(&assoc_lock);
     if (value && (policy & 0x100) && (policy & 0x200)) d_objc_autorelease(value);
     return value;
@@ -380,23 +407,16 @@ static id d_objc_getAssociatedObject(id object, const void *key) {
 DX_FN(objc_getAssociatedObject);
 
 static void d_objc_removeAssociatedObjects(id object) {
-    struct assoc *dead = NULL;
     pthread_mutex_lock(&assoc_lock);
-    for (struct assoc **pp = &assoc_table[weak_bucket(object)]; *pp;) {
-        struct assoc *a = *pp;
-        if (a->object == object) {
-            *pp = a->next;
-            a->next = dead;
-            dead = a;
-        } else pp = &a->next;
-    }
+    struct assoc **pp;
+    struct assoc *a = assoc_find(object, &pp);
+    if (a) *pp = a->next;
     pthread_mutex_unlock(&assoc_lock);
-    while (dead) {
-        struct assoc *a = dead;
-        dead = a->next;
-        if (a->policy & 0xff) d_objc_release(a->value);
-        free(a);
-    }
+    if (!a) return;
+    for (unsigned i = 0; i < a->n; i++)
+        if (a->kv[i].policy & 0xff) d_objc_release(a->kv[i].value);
+    free(a->kv);
+    free(a);
 }
 DX_FN(objc_removeAssociatedObjects);
 
