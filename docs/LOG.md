@@ -7190,3 +7190,9 @@ Target app (total `^MISSING`): 0 -> 0.
 Each frame a terminal pane presents was copied into a buffer, copied again into a `CFData`, and converted pixel by pixel into the image's RGBA. The conversion read the format's channel positions for every pixel. Now 8-bit rows without padding become the `CFData` directly. `convert_in` reads the channel positions once and copies rows that are already premultiplied RGBA whole; for those its arithmetic changed nothing. Idle with the main window up fell from about 2.8% to 1.4% of a core, and the panes are identical to the pixel.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## NSOperationQueue observes asynchronous operations
+
+With key-value observing in place (#431), the queue observes an asynchronous operation's `isFinished` instead of polling it every 10 ms. It still checks every quarter second, for an operation that changes without telling observers. An operation now finishes in its queue only once, however it was seen to finish. tests/foundation/operations.m runs one asynchronous operation that tells observers, done within 0.2 s, and one that does not, found by the check.
+
+Target app (total `^MISSING`): 0 -> 0.
