@@ -7451,3 +7451,15 @@ a sheet never becomes main: its parent stays main and active. Sheets now
 answer NO.
 - Test: tests/appkit/basics.m (a sheet is key, its parent main and lit).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Observation registrations drop their key sets
+
+Opening and closing the target app's Settings 20 times grew its memory
+about 0.6 MB a cycle. Live-object counts showed SwiftUI's own observation
+registrations steady (386) but the app's `withObservationTracking`
+registrations growing about 100 a cycle (on window, session, font and
+settings models: they wait for a change, as they would on macOS). Each kept
+the set of keys it read, which is only needed until it is filed under each
+key. `_track` now drops the set once filed: the sets are gone from the
+live counts and growth over 15 cycles fell from about 9 MB to 1.7 MB.
+Target app (total `^MISSING`): 0 -> 0.
