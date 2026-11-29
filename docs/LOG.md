@@ -7065,3 +7065,11 @@ Since macOS 14, `.tag(x)` is `tag(x, includeOptional: true)`. It writes the tag 
 (While looking: the Terminal page's font style picker does not open on a click, and resting on it shows its help text, "Regular". It is greyed like the Weight field next to it, so it is likely disabled for this font, as on macOS. Its "…" label is the width question in docs/NEXT.md.)
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## AppKit: setSubviews: in one pass; SwiftUI hosts skip unneeded reordering
+
+SwiftUI hosts put their AppKit views (text fields, anchors, trackers) in SwiftUI's drawing order with `setSubviews:` when a page is first placed. `setSubviews:` asked the new list whether it contained each current subview, so it was quadratic. The Shortcuts page has hundreds of anchor views, so it cost 2% of samples while switching Settings pages. It now checks membership by identity in a set. Hosts also skip the check, which reads (and so copies) the whole subviews array, when no view's subviews have changed since the last check and the tree wants the same order. AppKit counts every change to subviews, and the count is exported as `bn_subviews_generation`.
+
+Ordering fell from 2.5% to 0.4% of samples, and `setSubviews:` from 2.0% to 0.02%. tests/appkit/basics.m now checks that `setSubviews:` reorders, removes and adds views by identity. The main window and Settings pages, including search and the Shortcuts filter, draw as before.
+
+Target app (total `^MISSING`): 0 -> 0.
