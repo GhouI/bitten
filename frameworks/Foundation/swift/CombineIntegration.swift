@@ -1,9 +1,9 @@
 // Foundation's Combine integration: NotificationCenter and timer
 // publishers, key-value-observing publishers, and RunLoop as a Scheduler.
 //
-// Key-value observing itself is not implemented, so a KVO publisher sends
-// the current value (with .initial) and then only what -willChange/-didChange
-// style notifications would have produced: nothing.
+// A key-value-observing publisher observes the key path for as long as it
+// is subscribed: the value now (.initial), each new value, and with .prior
+// the old one before each change.
 
 import Combine
 
@@ -114,7 +114,10 @@ extension NSObject {
     public func receive<S: Subscriber>(subscriber: S) where S.Input == Value, S.Failure == Never {
       let sub = _FoundationSubscription<Value, Never>(subscriber)
       subscriber.receive(subscription: sub)
-      if options.contains(.initial) { sub.send(object[keyPath: keyPath]) }
+      let keyPath = self.keyPath
+      // (the value as it is at each callback: before a change for .prior)
+      let observation = object.observe(keyPath, options: options) { o, _ in sub.send(o[keyPath: keyPath]) }
+      sub.onCancel = { observation.invalidate() }
     }
   }
 }
