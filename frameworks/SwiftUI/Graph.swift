@@ -86,9 +86,26 @@ internal final class _RenderContext {
   /// What the current tree is watching (Observation); a new build or the
   /// host going away stops it.
   var trackings: [AnyObject] = []
+  /// What the last placement watched (its reads, and bodies built while
+  /// placing: geometry readers). A tree placed again watches anew, so the
+  /// previous placement's registrations go then; kept, they would pile up
+  /// in the observed objects' lists with every layout.
+  var placementTrackings: [AnyObject] = []
+  var placing = false
+  func beginPlacement() {
+    for t in placementTrackings { _bitten_cancelObservationTracking(t) }
+    placementTrackings = []
+    placing = true
+  }
+  func endPlacement() { placing = false }
+  func addTracking(_ t: AnyObject) {
+    if placing { placementTrackings.append(t) } else { trackings.append(t) }
+  }
   func cancelObservation() {
     for t in trackings { _bitten_cancelObservationTracking(t) }
     trackings = []
+    for t in placementTrackings { _bitten_cancelObservationTracking(t) }
+    placementTrackings = []
   }
   func beginBuild() {
     seen = Set(minimumCapacity: live.count)
@@ -507,6 +524,6 @@ internal func _withObservation<T>(_ inputs: _ViewInputs, _ body: () -> T) -> T {
     if _debugGraph || _debugTree || _debugRebuild { _dbg("bitten: observed change in a body") }
     context.invalidate()
   })
-  if let t = token { context.trackings.append(t) }
+  if let t = token { context.addTracking(t) }
   return result
 }

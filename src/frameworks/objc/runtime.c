@@ -775,6 +775,11 @@ static void *alloc_reporter(void *arg) {
         qsort(copy, n, sizeof *copy, by_live);
         long total = 0;
         for (size_t i = 0; i < n; i++) total += copy[i].live;
+        /* Observation's registrations, when the program uses it */
+        {
+            void (*obs)(void) = (void (*)(void))dx_global_lookup("_bitten_obs_stats");
+            if (obs) obs();
+        }
         struct mallinfo2 mi = mallinfo2();
         fprintf(stderr, "bitten: alloc stats: %ld live objects in %zu classes; malloc %zu KB in use, %zu KB held, %zu KB mmapped\n",
                 total, n, mi.uordblks / 1024, (mi.arena + mi.hblkhd) / 1024, mi.hblkhd / 1024);

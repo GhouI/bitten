@@ -555,6 +555,7 @@ open class _HostingViewBase: NSView {
         _dbg("bitten: place \(type(of: self)) host \(UInt(bitPattern: ObjectIdentifier(self).hashValue)) \(ms) ms")
       }
     }
+    ctx.beginPlacement()
     let (_, token) = _bitten_withObservationTracking({ r.place(in: CGRect(origin: origin, size: size)) },
                                                      onChange: { [weak ctx] in
                                                        if let ctx = ctx, generation == ctx.generation {
@@ -562,7 +563,8 @@ open class _HostingViewBase: NSView {
                                                          ctx.invalidate()
                                                        }
                                                      })
-    if let t = token { ctx.trackings.append(t) }
+    ctx.endPlacement()
+    if let t = token { ctx.placementTrackings.append(t) }
     _placedIn = bounds.size
     if _debugTree { _dbg("bitten: swiftui tree in \(bounds.size) host \(UInt(bitPattern: ObjectIdentifier(self).hashValue)) hidden \(isHiddenOrHasHiddenAncestor) window \(window != nil)"); r._dumpTree() }
     _orderPlatformViews(r)
