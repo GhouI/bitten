@@ -4,6 +4,11 @@
 
 #include "cg.h"
 
+/* The length of (x, y): sqrt rather than hypot (slow in glibc for its
+ * overflow care, which drawing coordinates never need). */
+static inline CGFloat vlen(CGFloat x, CGFloat y) { return sqrt(x * x + y * y); }
+
+
 /* ---- the path object ----------------------------------------------------- */
 
 static void path_destroy(void *o) { free(((struct cg_path *)o)->el); }
@@ -147,14 +152,14 @@ void cg_path_arc_to(struct cg_path *p, CGPoint p1, CGPoint p2, CGFloat r, const 
     /* Work in untransformed coordinates: invert the current point. */
     CGPoint p0 = t ? cg_apply(cg_invert(*t), p->current) : p->current;
     CGFloat d0x = p0.x - p1.x, d0y = p0.y - p1.y, d2x = p2.x - p1.x, d2y = p2.y - p1.y;
-    CGFloat l0 = hypot(d0x, d0y), l2 = hypot(d2x, d2y);
+    CGFloat l0 = vlen(d0x, d0y), l2 = vlen(d2x, d2y);
     if (l0 == 0 || l2 == 0 || r == 0) { cg_path_line(p, T(t, p1)); return; }
     d0x /= l0; d0y /= l0; d2x /= l2; d2y /= l2;
     CGFloat cosang = d0x * d2x + d0y * d2y;
     if (fabs(cosang) > 1 - 1e-9) { cg_path_line(p, T(t, p1)); return; }
     CGFloat ang = acos(cosang), dist = r / tan(ang / 2);
     CGPoint t0 = {p1.x + d0x * dist, p1.y + d0y * dist}, t2 = {p1.x + d2x * dist, p1.y + d2y * dist};
-    CGFloat bx = d0x + d2x, by = d0y + d2y, bl = hypot(bx, by);
+    CGFloat bx = d0x + d2x, by = d0y + d2y, bl = vlen(bx, by);
     CGFloat cd = r / sin(ang / 2);
     CGPoint c = {p1.x + bx / bl * cd, p1.y + by / bl * cd};
     CGFloat a0 = atan2(t0.y - c.y, t0.x - c.x), a1 = atan2(t2.y - c.y, t2.x - c.x);
@@ -363,7 +368,7 @@ static void stroke_poly(const CGPoint *pt, int n, bool closed, const struct cg_s
     int segs = closed ? n : n - 1;
     for (int i = 0; i < segs; i++) {
         CGPoint a = pt[i], b = pt[(i + 1) % n];
-        CGFloat dx = b.x - a.x, dy = b.y - a.y, len = hypot(dx, dy);
+        CGFloat dx = b.x - a.x, dy = b.y - a.y, len = vlen(dx, dy);
         if (len == 0) continue;
         CGFloat nx = -dy / len * hw, ny = dx / len * hw;
         CGFloat ex = 0, ey = 0, sx = 0, sy = 0;          /* square caps extend the ends */
@@ -379,7 +384,7 @@ static void stroke_poly(const CGPoint *pt, int n, bool closed, const struct cg_s
     for (int i = closed ? 0 : 1; i < (closed ? n : n - 1); i++) {
         CGPoint v = pt[i], a = pt[(i - 1 + n) % n], b = pt[(i + 1) % n];
         CGFloat d1x = v.x - a.x, d1y = v.y - a.y, d2x = b.x - v.x, d2y = b.y - v.y;
-        CGFloat l1 = hypot(d1x, d1y), l2 = hypot(d2x, d2y);
+        CGFloat l1 = vlen(d1x, d1y), l2 = vlen(d2x, d2y);
         if (l1 == 0 || l2 == 0) continue;
         d1x /= l1; d1y /= l1; d2x /= l2; d2y /= l2;
         CGFloat cross = d1x * d2y - d1y * d2x;
@@ -391,7 +396,7 @@ static void stroke_poly(const CGPoint *pt, int n, bool closed, const struct cg_s
         if (st->join == JOIN_MITER) {
             CGFloat cos_half = sqrt((1 + d1x * d2x + d1y * d2y) / 2);
             if (cos_half > 1e-9 && 1 / cos_half <= st->miter_limit) {
-                CGFloat mx = (o1.x + o2.x) / 2 - v.x, my = (o1.y + o2.y) / 2 - v.y, ml = hypot(mx, my);
+                CGFloat mx = (o1.x + o2.x) / 2 - v.x, my = (o1.y + o2.y) / 2 - v.y, ml = vlen(mx, my);
                 if (ml > 0) {
                     CGFloat k = hw / cos_half / ml;
                     CGPoint m = {v.x + mx * k, v.y + my * k};
@@ -428,7 +433,7 @@ static void dash(const struct cg_polys *in, const struct cg_stroke_style *st, st
         if (on && n) { cur = cg_polys_new_poly(out); if (cur) cg_poly_add(cur, p->pt[0]); }
         for (int s = 0; s < segs; s++) {
             CGPoint a = p->pt[s], b = p->pt[(s + 1) % n];
-            CGFloat len = hypot(b.x - a.x, b.y - a.y), pos = 0;
+            CGFloat len = vlen(b.x - a.x, b.y - a.y), pos = 0;
             while (len - pos > left) {
                 pos += left;
                 CGPoint m = {a.x + (b.x - a.x) * pos / len, a.y + (b.y - a.y) * pos / len};
