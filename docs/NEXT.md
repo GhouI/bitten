@@ -13,18 +13,22 @@ windows no longer leaks.
 1. **Speed.** Idle with the main window up: about 1.5% CPU. A pane's
    cursor-blink frame copies its unchanged cell backgrounds (a pass's first
    draw after a clear is kept with its inputs) and shades only the glyphs and
-   the cursor; paused display links no longer wake the process. Nine Settings page switches cost about 2.3–2.7 s of CPU, the
+   the cursor; paused display links no longer wake the process. Nine Settings page switches cost about 1.7–2.1 s of CPU, the
    idle terminals' share included (`tools/settings-bench.py` measures it,
    but runs vary widely with the app's own background work: compare
    interleaved runs or profile shares;
    22 s for eight at the start of the speed work). What is left there is the app's
    own view bodies on each rebuild (a host still rebuilds its whole tree;
    incremental re-evaluation is the next large step), CoreGraphics
-   rasterizing (`scan`, `cg_flatten`, `cg_blend_pixel`) and
-   retain/release. The Shortcuts page is the heaviest (~700 ms a build,
-   two builds a visit, see below; hosts inside a host waiting to rebuild
-   defer to it). The first window frame comes about 0.9 s
-   after launch.
+   rasterizing and retain/release. The Shortcuts page is the heaviest
+   (about 0.7–0.85 s of CPU a visit, two builds on the first; scroll views
+   now draw only the rows they show). Themes is about 0.2 s, the
+   Terminal page about 0.3 s on a first visit. The first window frame
+   comes 0.8–0.95 s after launch.
+   - Measure costs from the process's CPU time (utime+stime in
+     /proc/PID/stat around the action) or an unflagged perf profile:
+     `BITTEN_REBUILD_DEBUG`'s own times run several times too high (its
+     output formats long SwiftUI type names inside the timed sections).
    - A page's first build is followed by a second one: after the first
      placement the app stores what it measured in `@State` (on the
      Shortcuts page about 200 `Int` values from its appear actions, a
