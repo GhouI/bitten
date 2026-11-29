@@ -57,6 +57,8 @@ CGRect CGPathGetPathBoundingBox(CGRef);
 int CGPathContainsPoint(CGRef, const CGAffineTransform *, CGPoint, int);
 void CFRelease(CGRef);
 void CGContextClip(CGContextRef);
+void CGContextAddEllipseInRect(CGContextRef, CGRect), CGContextFillPath(CGContextRef), CGContextEOFillPath(CGContextRef);
+void CGContextAddCurveToPoint(CGContextRef, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat);
 
 enum { PREMUL_LAST = 1, PREMUL_FIRST = 2, ORDER32_LITTLE = 0x2000 };
 
@@ -283,6 +285,31 @@ int main(void) {
             CGContextRelease(a);
             CGContextRelease(b);
         }
+    }
+    /* A fill whose coverage is kept and reused (the path lies inside the
+     * clip) draws exactly what the same shapes scan-converted draw (here
+     * filled together with a far subpath, clipped away, so not kept), the
+     * first time and when drawn again from what was kept. */
+    for (int round = 0; round < 3; round++) {
+        CGContextRef a = rgba(80, 60), b = rgba(80, 60);
+        for (int k = 0; k < 2; k++) {
+            CGContextRef x = k ? b : a;
+            if (k) CGContextClipToRect(x, R(0, 0, 45, 60));
+            CGContextSetRGBFillColor(x, 0.1, 0.3 + 0.2 * round, 0.9, 0.8);
+            CGContextAddEllipseInRect(x, R(10.3, 12.7, 20.4, 15.1));
+            CGContextMoveToPoint(x, 4.2, 40.6);
+            CGContextAddCurveToPoint(x, 15.5, 58.1, 30.25, 30.3, 40.7, 52.9);
+            CGContextAddLineToPoint(x, 20.1, 44.4);
+            if (k) {   /* the far subpath, outside the clip */
+                CGContextMoveToPoint(x, 60, 10);
+                CGContextAddLineToPoint(x, 75, 12);
+                CGContextAddLineToPoint(x, 70, 30);
+            }
+            if (round == 2) CGContextEOFillPath(x); else CGContextFillPath(x);
+        }
+        CHECK(memcmp(CGBitmapContextGetData(a), CGBitmapContextGetData(b), 60 * CGBitmapContextGetBytesPerRow(a)) == 0);
+        CGContextRelease(a);
+        CGContextRelease(b);
     }
     puts("coregraphics ok");
     return 0;

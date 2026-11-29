@@ -371,6 +371,188 @@ void cg_fill_polys(const struct cg_target *t, const struct cg_polys *polys, bool
     }
 }
 
+/* ---- the fill cache --------------------------------------------------------------
+ * Views draw the same shapes and text at the same places frame after frame.
+ * The coverage scan() computes for a device-space path (its rows of
+ * per-pixel coverage) is kept, keyed by the path itself, the fill rule,
+ * antialiasing and the surface size; filling it again composites those
+ * rows without flattening or scanning. A pixel's coverage does not depend
+ * on the window scanned (integer offsets subtract exactly), so the rows
+ * are only kept for a path that lies wholly inside the window it was
+ * filled through, and are composited within the window of each later fill. */
+struct fill_entry {
+    struct fill_entry *next;          /* in its hash chain */
+    uint64_t hash;
+    int count;                        /* path elements */
+    struct cg_el *el;
+    bool eo, aa;
+    size_t width, height;             /* of the surface */
+    long r0, r1, c0, c1;              /* rows and columns covered */
+    unsigned char *has;               /* per row: scan() produced it */
+    float *cov;                       /* (r1 - r0) rows of (c1 - c0 + 1) */
+    size_t bytes;
+};
+#define FILL_BUCKETS 4096
+#define FILL_BYTES_MAX (24u << 20)
+static struct fill_entry *fill_table[FILL_BUCKETS];
+static struct fill_entry *fill_order[1 << 14];   /* insertion order, for eviction */
+static size_t fill_head, fill_tail, fill_bytes;
+static pthread_mutex_t fill_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static uint64_t mix(uint64_t h, uint64_t v) { h ^= v; h *= 0x100000001b3ULL; return h ^ (h >> 29); }
+static uint64_t path_hash(const struct cg_path *p, bool eo, bool aa, size_t w, size_t h) {
+    uint64_t x = 0xcbf29ce484222325ULL;
+    x = mix(x, (uint64_t)p->count << 2 | (uint64_t)eo << 1 | aa);
+    x = mix(x, (uint64_t)w << 32 | h);
+    for (int i = 0; i < p->count; i++) {
+        const struct cg_el *e = &p->el[i];
+        x = mix(x, (uint64_t)e->type);
+        for (int k = 0; k < 3; k++) {
+            uint64_t a, b;
+            memcpy(&a, &e->p[k].x, 8);
+            memcpy(&b, &e->p[k].y, 8);
+            x = mix(mix(x, a), b);
+        }
+    }
+    return x;
+}
+static bool same_path(const struct fill_entry *f, const struct cg_path *p) {
+    if (f->count != p->count) return false;
+    for (int i = 0; i < p->count; i++) {
+        const struct cg_el *a = &f->el[i], *b = &p->el[i];
+        if (a->type != b->type) return false;
+        for (int k = 0; k < 3; k++)
+            if (memcmp(&a->p[k], &b->p[k], sizeof a->p[k])) return false;
+    }
+    return true;
+}
+static void fill_entry_free(struct fill_entry *f) {
+    free(f->el);
+    free(f->has);
+    free(f->cov);
+    free(f);
+}
+/* Drops the oldest entries until the new one fits (under fill_lock). */
+static void fill_evict(size_t need) {
+    size_t cap = sizeof fill_order / sizeof *fill_order;
+    while ((fill_bytes + need > FILL_BYTES_MAX || fill_tail - fill_head >= cap) && fill_head < fill_tail) {
+        struct fill_entry *f = fill_order[fill_head++ % cap];
+        struct fill_entry **pp = &fill_table[f->hash % FILL_BUCKETS];
+        while (*pp && *pp != f) pp = &(*pp)->next;
+        if (*pp) *pp = f->next;
+        fill_bytes -= f->bytes;
+        fill_entry_free(f);
+    }
+}
+
+struct record_ctx { struct fill_entry *f; };
+static void record_row(void *arg, size_t row, size_t x0, size_t x1, const float *cov) {
+    struct fill_entry *f = ((struct record_ctx *)arg)->f;
+    (void)x1;
+    size_t span = (size_t)(f->c1 - f->c0) + 1;
+    /* scan() ran over the whole surface: its columns are the entry's */
+    if ((long)x0 != f->c0) return;
+    memcpy(f->cov + (size_t)((long)row - f->r0) * span, cov, span * sizeof *cov);
+    f->has[(long)row - f->r0] = 1;
+}
+
+/* Composites an entry's rows within rows [lr0, lr1) and columns [lc0, lc1). */
+static void fill_replay(const struct fill_entry *f, struct fill_ctx *c, size_t lr0, size_t lr1, size_t lc0, size_t lc1) {
+    long r0 = f->r0 > (long)lr0 ? f->r0 : (long)lr0, r1 = f->r1 < (long)lr1 ? f->r1 : (long)lr1;
+    size_t span = (size_t)(f->c1 - f->c0) + 1;
+    for (long row = r0; row < r1; row++) {
+        if (!f->has[row - f->r0]) continue;
+        fill_row(c, (size_t)row, (size_t)f->c0, (size_t)f->c1, f->cov + (size_t)(row - f->r0) * span);
+    }
+    (void)lc0, (void)lc1;
+}
+
+void cg_fill_path(const struct cg_target *t, const struct cg_path *p, bool even_odd, const struct cg_paint *paint) {
+    if (!t->surface || !t->surface->data || !p || !p->count) return;
+    size_t w = t->surface->width, h = t->surface->height;
+    size_t lr0 = 0, lr1 = h, lc0 = 0, lc1 = w;
+    if (t->clip) {
+        if (t->clip->x0 >= t->clip->x1 || t->clip->y0 >= t->clip->y1) return;
+        lr0 = t->clip->y0, lr1 = t->clip->y1, lc0 = t->clip->x0, lc1 = t->clip->x1;
+    }
+    struct fill_ctx c = {t, paint};
+    uint64_t hash = path_hash(p, even_odd, t->antialias, w, h);
+    pthread_mutex_lock(&fill_lock);
+    for (struct fill_entry *f = fill_table[hash % FILL_BUCKETS]; f; f = f->next) {
+        if (f->hash != hash || f->eo != even_odd || f->aa != t->antialias || f->width != w || f->height != h) continue;
+        if (!same_path(f, p)) continue;
+        /* only when it lies inside this fill's window, as when it was made */
+        if (f->r0 >= (long)lr0 && f->r1 <= (long)lr1 && f->c0 + 1 >= (long)lc0 && f->c1 - 1 <= (long)lc1) {
+            fill_replay(f, &c, lr0, lr1, lc0, lc1);
+            pthread_mutex_unlock(&fill_lock);
+            return;
+        }
+        break;
+    }
+    pthread_mutex_unlock(&fill_lock);
+
+    struct cg_polys polys = {0};
+    cg_flatten(p, 0.2, &polys);
+    /* the rows and columns scan() would visit over the whole surface */
+    CGFloat minx = INFINITY, maxx = -INFINITY, miny = INFINITY, maxy = -INFINITY;
+    bool edges = false;
+    for (int i = 0; i < polys.count; i++)
+        for (int k = 0; k < polys.poly[i].count; k++) {
+            CGPoint a = polys.poly[i].pt[k], b = polys.poly[i].pt[(k + 1) % polys.poly[i].count];
+            CGFloat ay = (CGFloat)h - a.y, by = (CGFloat)h - b.y;
+            if (!isfinite(a.x) || !isfinite(ay) || !isfinite(b.x) || !isfinite(by)) continue;
+            if (a.x < minx) minx = a.x;
+            if (a.x > maxx) maxx = a.x;
+            if (ay == by) continue;
+            edges = true;
+            CGFloat lo = ay < by ? ay : by, hi = ay < by ? by : ay;
+            if (lo < miny) miny = lo;
+            if (hi > maxy) maxy = hi;
+        }
+    long r0 = edges ? (long)floor(miny) : 0, r1 = edges ? (long)ceil(maxy) : 0;
+    if (r0 < 0) r0 = 0;
+    if (r1 > (long)h) r1 = (long)h;
+    long c0 = edges ? (long)floor(minx) - 1 : 0, c1 = edges ? (long)ceil(maxx) + 1 : 0;
+    if (c0 < 0) c0 = 0;
+    if (c1 > (long)w) c1 = (long)w;
+    bool inside = edges && r0 < r1 && c0 < c1 && r0 >= (long)lr0 && r1 <= (long)lr1 && c0 + 1 >= (long)lc0 && c1 - 1 <= (long)lc1;
+    size_t span = inside ? (size_t)(c1 - c0) + 1 : 0;
+    size_t bytes = inside ? (size_t)(r1 - r0) * (span * sizeof(float) + 1) + (size_t)p->count * sizeof(struct cg_el) : 0;
+    if (!inside || bytes > FILL_BYTES_MAX / 8) {
+        /* not kept: filled as before, within the window */
+        scan(&polys, w, h, even_odd, t->antialias, lr0, lr1, lc0, lc1, fill_row, &c);
+        cg_polys_free(&polys);
+        return;
+    }
+    struct fill_entry *f = calloc(1, sizeof *f);
+    if (f) {
+        f->hash = hash, f->count = p->count, f->eo = even_odd, f->aa = t->antialias, f->width = w, f->height = h;
+        f->r0 = r0, f->r1 = r1, f->c0 = c0, f->c1 = c1, f->bytes = bytes;
+        f->el = malloc((size_t)p->count * sizeof *f->el);
+        f->has = calloc((size_t)(r1 - r0), 1);
+        f->cov = malloc((size_t)(r1 - r0) * span * sizeof *f->cov);
+    }
+    if (!f || !f->el || !f->has || !f->cov) {
+        if (f) fill_entry_free(f);
+        scan(&polys, w, h, even_odd, t->antialias, lr0, lr1, lc0, lc1, fill_row, &c);
+        cg_polys_free(&polys);
+        return;
+    }
+    memcpy(f->el, p->el, (size_t)p->count * sizeof *f->el);
+    struct record_ctx rc = {f};
+    scan(&polys, w, h, even_odd, t->antialias, 0, h, 0, w, record_row, &rc);
+    cg_polys_free(&polys);
+    fill_replay(f, &c, lr0, lr1, lc0, lc1);
+    pthread_mutex_lock(&fill_lock);
+    fill_evict(bytes);
+    size_t cap = sizeof fill_order / sizeof *fill_order;
+    f->next = fill_table[hash % FILL_BUCKETS];
+    fill_table[hash % FILL_BUCKETS] = f;
+    fill_order[fill_tail++ % cap] = f;
+    fill_bytes += bytes;
+    pthread_mutex_unlock(&fill_lock);
+}
+
 struct mask_ctx { struct cg_mask *m; };
 
 static void mask_row(void *arg, size_t row, size_t x0, size_t x1, const float *cov) {
