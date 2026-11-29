@@ -6911,3 +6911,13 @@ A new test, `tests/foundation/tables.m`, covers:
 - 5,000 entries with removals, enumeration and copying.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## NSNotificationCenter: observers indexed by address
+
+`removeObserver:` with no name had to search every name's list. Views remove themselves as observers when they go, so it ran often. Each observer's registrations are now also kept under the observer's address, in a CF dictionary with raw-pointer keys, because the observer may already be gone. Removing an observer looks only at its own registrations and takes each from its name's list.
+
+Pruning a dead registration also drops it from that index. Every 256th registration prunes all lists, so registrations under names nothing posts again don't linger.
+
+`removeObserver:name:object:` fell from 0.93% to 0.36% of samples. Tests pass, and a walk with freed memory poisoned runs clean, including a dark-mode switch and Settings closed and reopened.
+
+Target app (total `^MISSING`): 0 -> 0.
