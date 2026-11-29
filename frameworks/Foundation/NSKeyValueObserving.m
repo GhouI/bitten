@@ -5,6 +5,9 @@
  * automatically; Foundation classes whose values observers care about
  * (NSUserDefaults) announce their own. Key paths are observed as a whole. */
 #include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #import "FoundationInternal.h"
 
 NSKeyValueChangeKey const NSKeyValueChangeKindKey = @"kind";
@@ -35,6 +38,7 @@ NSKeyValueChangeKey const NSKeyValueChangeNotificationIsPriorKey = @"notificatio
 @end
 
 static const char kInfoKey;
+static BOOL kvo_setter_notifies(id self, SEL sel);
 
 static BNObservationInfo *info_of(id object, BOOL create) {
     BNObservationInfo *info = objc_getAssociatedObject(object, &kInfoKey);
@@ -204,7 +208,9 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
         const char *arg = types ? strchr(types, ':') : NULL;
         while (arg && *arg && (*arg == ':' || (*arg >= '0' && *arg <= '9'))) arg++;
         char t = arg && *arg ? *arg : '@';
-        [self willChangeValueForKey:key];
+        /* (a notifying setter of ours tells observers itself) */
+        BOOL notify = !kvo_setter_notifies(self, sel);
+        if (notify) [self willChangeValueForKey:key];
         switch (t) {
         case 'c': case 'B': ((void (*)(id, SEL, BOOL))objc_msgSend)(self, sel, [value boolValue]); break;
         case 'i': ((void (*)(id, SEL, int))objc_msgSend)(self, sel, [value intValue]); break;
@@ -215,7 +221,7 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
         case '@': case '#': ((void (*)(id, SEL, id))objc_msgSend)(self, sel, value); break;
         default: kvc_set_boxed(self, sel, value); break;
         }
-        [self didChangeValueForKey:key];
+        if (notify) [self didChangeValueForKey:key];
         return;
     }
     [self setValue:value forUndefinedKey:key];
@@ -232,10 +238,204 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
 }
 @end
 
+
+/* ---- automatic notification ----
+ * As in Foundation, the first observer of a key with a setter turns the
+ * object into an instance of a subclass made for its class
+ * (NSKVONotifying_<Class>) whose setter for that key sends
+ * willChangeValueForKey: and didChangeValueForKey: around the original
+ * one; -class still answers the original class. Swift @objc dynamic
+ * properties have Objective-C setters, so they notify the same way. */
+static pthread_mutex_t kvo_lock = PTHREAD_MUTEX_INITIALIZER;
+static CFMutableDictionaryRef kvo_subclass_of;   /* original class -> notifying subclass */
+static CFMutableDictionaryRef kvo_original_of;   /* notifying subclass -> original class */
+static CFMutableDictionaryRef kvo_key_of;        /* setter selector -> key (retained) */
+
+static Class kvo_original(Class c) {
+    pthread_mutex_lock(&kvo_lock);
+    Class o = kvo_original_of ? (__bridge Class)CFDictionaryGetValue(kvo_original_of, (__bridge void *)c) : Nil;
+    pthread_mutex_unlock(&kvo_lock);
+    return o ?: c;
+}
+static NSString *kvo_key(SEL sel) {
+    pthread_mutex_lock(&kvo_lock);
+    NSString *k = (__bridge NSString *)CFDictionaryGetValue(kvo_key_of, sel);
+    pthread_mutex_unlock(&kvo_lock);
+    return k;
+}
+static IMP kvo_original_setter(id self, SEL sel) {
+    return method_getImplementation(class_getInstanceMethod(kvo_original(object_getClass(self)), sel));
+}
+#define KVO_SETTER(name, T)                                                    \
+    static void name(id self, SEL _cmd, T v) {                                 \
+        NSString *key = kvo_key(_cmd);                                         \
+        [self willChangeValueForKey:key];                                      \
+        ((void (*)(id, SEL, T))kvo_original_setter(self, _cmd))(self, _cmd, v); \
+        [self didChangeValueForKey:key];                                       \
+    }
+typedef struct { double a, b; } KVOPair;          /* CGPoint, CGSize, NSRange as doubles */
+typedef struct { double a, b, c, d; } KVOQuad;    /* CGRect */
+KVO_SETTER(kvo_set_word, uintptr_t)
+KVO_SETTER(kvo_set_float, float)
+KVO_SETTER(kvo_set_double, double)
+KVO_SETTER(kvo_set_pair, KVOPair)
+KVO_SETTER(kvo_set_quad, KVOQuad)
+static Class kvo_class_method(id self, SEL _cmd) { return kvo_original(object_getClass(self)); }
+
+static IMP kvo_setter_for_type(const char *t) {
+    if (!t) return NULL;
+    while (*t == 'r' || *t == 'n' || *t == 'N' || *t == 'o' || *t == 'O' || *t == 'R' || *t == 'V') t++;   /* qualifiers */
+    switch (*t) {
+    case 'c': case 'C': case 's': case 'S': case 'i': case 'I': case 'l': case 'L': case 'q': case 'Q': case 'B':
+    case '@': case '#': case ':': case '*': case '^':
+        return (IMP)kvo_set_word;
+    case 'f': return (IMP)kvo_set_float;
+    case 'd': return (IMP)kvo_set_double;
+    case '{':
+        if (!strncmp(t, "{CGPoint=dd}", 12) || !strncmp(t, "{CGSize=dd}", 11)) return (IMP)kvo_set_pair;
+        if (!strncmp(t, "{CGRect={CGPoint=dd}{CGSize=dd}}", 32)) return (IMP)kvo_set_quad;
+        return NULL;
+    default: return NULL;
+    }
+}
+static SEL setter_for_key(NSString *key) {
+    if (!key.length) return NULL;
+    NSString *cap = [[[key substringToIndex:1] uppercaseString] stringByAppendingString:[key substringFromIndex:1]];
+    return NSSelectorFromString([NSString stringWithFormat:@"set%@:", cap]);
+}
+/* Whether `self`'s setter `sel` already notifies (it is one of ours). */
+static BOOL kvo_setter_notifies(id self, SEL sel) {
+    Class c = object_getClass(self);
+    if (kvo_original(c) == c) return NO;
+    IMP imp = method_getImplementation(class_getInstanceMethod(c, sel));
+    return imp == (IMP)kvo_set_word || imp == (IMP)kvo_set_float || imp == (IMP)kvo_set_double ||
+           imp == (IMP)kvo_set_pair || imp == (IMP)kvo_set_quad;
+}
+static void kvo_install(id object, NSString *key) {
+    Class current = object_getClass(object), original = kvo_original(current);
+    if (![original automaticallyNotifiesObserversForKey:key]) return;
+    SEL sel = setter_for_key(key);
+    Method m = sel ? class_getInstanceMethod(current, sel) : NULL;
+    if (!m) return;
+    char *arg = method_copyArgumentType(m, 2);
+    IMP setter = kvo_setter_for_type(arg);
+    free(arg);
+    if (!setter) return;
+    pthread_mutex_lock(&kvo_lock);
+    if (!kvo_subclass_of) {
+        kvo_subclass_of = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+        kvo_original_of = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+        kvo_key_of = CFDictionaryCreateMutable(NULL, 0, NULL, &kCFTypeDictionaryValueCallBacks);
+    }
+    Class sub = (__bridge Class)CFDictionaryGetValue(kvo_subclass_of, (__bridge void *)original);
+    if (!sub) {
+        char name[512];
+        snprintf(name, sizeof name, "NSKVONotifying_%s", class_getName(original));
+        sub = objc_allocateClassPair(original, name, 0);
+        if (sub) {
+            class_addMethod(sub, @selector(class), (IMP)kvo_class_method, "#16@0:8");
+            objc_registerClassPair(sub);
+            CFDictionarySetValue(kvo_subclass_of, (__bridge void *)original, (__bridge void *)sub);
+            CFDictionarySetValue(kvo_original_of, (__bridge void *)sub, (__bridge void *)original);
+        }
+    }
+    if (sub) {
+        Method own = class_getInstanceMethod(sub, sel);
+        if (!own || method_getImplementation(own) != setter) class_addMethod(sub, sel, setter, method_getTypeEncoding(m));
+        if (!CFDictionaryContainsKey(kvo_key_of, sel)) CFDictionarySetValue(kvo_key_of, sel, (__bridge void *)[key copy]);
+    }
+    pthread_mutex_unlock(&kvo_lock);
+    if (sub && current == original) object_setClass(object, sub);
+}
+
+/* ---- key paths ----
+ * An observer of "a.b.c" hears of changes to a, and through whatever a is
+ * now, of b.c: a link observes "a" on the object and "b.c" on its value,
+ * moving to the new value when a changes, and tells the observer of each
+ * change as one of the whole path. */
+@interface BNKVOPathLink : NSObject {
+  @public
+    __unsafe_unretained id object;    /* the observed object (it removes the link before it goes) */
+    __weak id observer;
+    NSString *path, *first, *rest;
+    NSKeyValueObservingOptions options;
+    void *context;
+    id child;                          /* what `first` is now, observed for `rest` */
+    id pendingOld;
+}
+@end
+@implementation BNKVOPathLink
+- (void)attach {
+    child = [object valueForKey:first];
+    if (child) [child addObserver:self forKeyPath:rest options:options & ~NSKeyValueObservingOptionInitial context:NULL];
+}
+- (void)detach {
+    if (child) [child removeObserver:self forKeyPath:rest context:NULL];
+    child = nil;
+}
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)o change:(NSDictionary *)change context:(void *)ctx {
+    id target = observer;
+    if (!target) return;
+    if (o == child) {   /* a change further down the path */
+        [target observeValueForKeyPath:path ofObject:object change:change context:context];
+        return;
+    }
+    /* `first` itself changed: before, note the old value; after, move to the new one */
+    BOOL prior = [change[NSKeyValueChangeNotificationIsPriorKey] boolValue];
+    NSMutableDictionary *out = [NSMutableDictionary dictionaryWithObject:@(NSKeyValueChangeSetting) forKey:NSKeyValueChangeKindKey];
+    if (prior) {
+        pendingOld = [object valueForKeyPath:path] ?: [NSNull null];
+        if (options & NSKeyValueObservingOptionPrior) {
+            out[NSKeyValueChangeNotificationIsPriorKey] = @YES;
+            if (options & NSKeyValueObservingOptionOld) out[NSKeyValueChangeOldKey] = pendingOld;
+            [target observeValueForKeyPath:path ofObject:object change:out context:context];
+        }
+        return;
+    }
+    [self detach];
+    [self attach];
+    if (options & NSKeyValueObservingOptionOld) out[NSKeyValueChangeOldKey] = pendingOld ?: [NSNull null];
+    if (options & NSKeyValueObservingOptionNew) out[NSKeyValueChangeNewKey] = [object valueForKeyPath:path] ?: [NSNull null];
+    pendingOld = nil;
+    [target observeValueForKeyPath:path ofObject:object change:out context:context];
+}
+@end
+static const char kLinksKey;
+
 @implementation NSObject (BittenKeyValueObserving)
 
 - (void)addObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath options:(NSKeyValueObservingOptions)options
             context:(void *)context {
+    static int debug = -1;
+    if (debug < 0) debug = getenv("BITTEN_KVO_DEBUG") != NULL;
+    if (debug) fprintf(stderr, "bitten: kvo %s observes %s.%s (options %lu)\n", object_getClassName(observer),
+                       object_getClassName(self), keyPath.UTF8String, (unsigned long)options);
+    NSRange dot = [keyPath rangeOfString:@"."];
+    if (dot.location != NSNotFound) {
+        BNKVOPathLink *l = [BNKVOPathLink new];
+        l->object = self;
+        l->observer = observer;
+        l->path = [keyPath copy];
+        l->first = [keyPath substringToIndex:dot.location];
+        l->rest = [keyPath substringFromIndex:dot.location + 1];
+        l->options = options;
+        l->context = context;
+        NSMutableArray *links = objc_getAssociatedObject(self, &kLinksKey);
+        if (!links) {
+            links = [NSMutableArray array];
+            objc_setAssociatedObject(self, &kLinksKey, links, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        @synchronized(links) { [links addObject:l]; }
+        [self addObserver:l forKeyPath:l->first options:NSKeyValueObservingOptionPrior context:NULL];
+        [l attach];
+        if (options & NSKeyValueObservingOptionInitial) {
+            NSMutableDictionary *change = [NSMutableDictionary dictionaryWithObject:@(NSKeyValueChangeSetting) forKey:NSKeyValueChangeKindKey];
+            if (options & NSKeyValueObservingOptionNew) change[NSKeyValueChangeNewKey] = [self valueForKeyPath:keyPath] ?: [NSNull null];
+            [observer observeValueForKeyPath:keyPath ofObject:self change:change context:context];
+        }
+        return;
+    }
+    kvo_install(self, keyPath);
     BNObserverEntry *e = [BNObserverEntry new];
     e->observer = observer;
     e->keyPath = [keyPath copy];
@@ -250,6 +450,23 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
     }
 }
 - (void)removeObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath context:(void *)context {
+    if ([keyPath rangeOfString:@"."].location != NSNotFound) {
+        NSMutableArray *links = objc_getAssociatedObject(self, &kLinksKey);
+        BNKVOPathLink *found = nil;
+        @synchronized(links) {
+            for (BNKVOPathLink *l in links)
+                if ((!l->observer || l->observer == observer) && [l->path isEqualToString:keyPath] && (!context || l->context == context)) {
+                    found = l;
+                    break;
+                }
+            if (found) [links removeObjectIdenticalTo:found];
+        }
+        if (found) {
+            [found detach];
+            [self removeObserver:found forKeyPath:found->first context:NULL];
+        }
+        return;
+    }
     BNObservationInfo *info = info_of(self, NO);
     if (!info) return;
     @synchronized(info) {

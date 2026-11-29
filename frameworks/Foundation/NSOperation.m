@@ -300,9 +300,12 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
         BNRaise("NSInvalidArgumentException",
                 "-[NSOperationQueue addOperation:]: operation is finished, is executing or is already in a queue");
     }
+    /* The group counts the operation before another thread's scheduling
+     * can see it: an operation started and finished at once by that thread
+     * must not leave the group before it was entered. */
+    dispatch_group_enter(_all);
     [_ops addObject:op];
     pthread_mutex_unlock(&_mutex);
-    dispatch_group_enter(_all);
     [self _bn_schedule];
 }
 - (void)addOperations:(NSArray<NSOperation *> *)ops waitUntilFinished:(BOOL)wait {

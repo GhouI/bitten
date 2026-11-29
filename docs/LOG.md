@@ -7087,3 +7087,19 @@ Each now keeps a small per-thread cache of recent results in front of the lock, 
 At launch, which is mostly JSON coding, mutex locking fell from 2.2% to 0.9% of samples. In the JSON benchmark it no longer shows. Tests pass, a walk with freed memory poisoned runs clean, and the pages draw the same.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Key-value observing notifies automatically; an operation queue race fixed
+
+**Automatic notification.** Setters never told observers: only explicit `willChangeValueForKey:`/`didChangeValueForKey:` and `setValue:forKey:` did, so `observe(\.count)` on a Swift `@objc dynamic` property never fired. Now, as in Foundation, the first observer of a key that has a setter turns the object into an instance of a subclass made for its class (`NSKVONotifying_<Class>`). That subclass's setter for the key notifies around the original, and `-class` still answers the original class. Setters taking words, pointers and objects, `float`, `double`, `CGPoint`/`CGSize` and `CGRect` are covered. Classes that notify by hand opt out through `+automaticallyNotifiesObserversForKey:` (NSProgress's unit counts), and `setValue:forKey:` no longer adds a second notification when the setter is one of ours.
+
+**Swift classes.** Swift code reaches the vtable, sizes and destroyer through an object's isa, so `objc_allocateClassPair` now makes a subclass of a Swift class as a copy of its whole Swift metadata, as objc4 does.
+
+**Key paths** (`child.value`) are observed through each step and follow the child when it is replaced.
+
+tests/swiftlib/kvo.swift covers Swift's `observe` with old and new values, `.initial`, `.prior`, two observers, `invalidate()`, the token going away and a nested path.
+
+**Operation queue race.** With the change, launching the target app crashed in 2 of 3 runs with "dispatch: unbalanced group leave" while Sparkle checked for updates. Notification timing had exposed a race in NSOperationQueue: `addOperation:` made the operation visible to other threads' scheduling before entering the queue's dispatch group. An operation started and finished at once by another thread then left the group before it had been entered. The group is now entered first, and five launches in a row run clean. tests/foundation/operations.m adds operations from four threads while others finish, though it does not reproduce the narrow window by itself.
+
+(The prefs file's `SULastCheckTime` is restored after each test run, so the app checks for updates at every launch, and the check now shows its "An update…" banner in the main window.)
+
+Target app (total `^MISSING`): 0 -> 0.

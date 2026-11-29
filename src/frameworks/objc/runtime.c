@@ -627,7 +627,22 @@ struct dyn_ivar {
 Class make_class(Class storage, Class meta_storage, Class super, const char *name, size_t extra) {
     pthread_mutex_lock(&dx_objc_lock);
     if (super && !class_realized(super)) realize_class(super);
-    Class cls = storage ? storage : calloc(1, sizeof *cls + extra);
+    /* A subclass of a Swift class made at run time (key-value observing's)
+     * is a copy of the Swift class's whole metadata, as objc4 makes it:
+     * Swift code reaches the vtable, sizes and destroyer through an
+     * object's isa, which will be this class. */
+    uintptr_t swift_bits = 0;
+    Class cls;
+    if (!storage && super && (super->bits & 3)) {
+        uint32_t class_size = *(const uint32_t *)((const char *)super + 56);
+        uint32_t address_point = *(const uint32_t *)((const char *)super + 60);
+        char *mem = calloc(1, class_size + extra);
+        memcpy(mem, (const char *)super - address_point, class_size);
+        cls = (Class)(mem + address_point);
+        swift_bits = super->bits & 3;
+    } else {
+        cls = storage ? storage : calloc(1, sizeof *cls + extra);
+    }
     Class meta = meta_storage ? meta_storage : calloc(1, sizeof *meta + extra);
     struct class_ro *ro = calloc(1, sizeof *ro), *mro = calloc(1, sizeof *mro);
     char *nm = strdup(name);
@@ -647,7 +662,7 @@ Class make_class(Class storage, Class meta_storage, Class super, const char *nam
     rw->flags |= RW_DYNAMIC;
     mrw->flags |= RW_DYNAMIC;
     mrw->nonmeta = cls;
-    cls->bits = (uintptr_t)rw;
+    cls->bits = (uintptr_t)rw | swift_bits;
     meta->bits = (uintptr_t)mrw;
     rw->next_realized = realized_list;
     mrw->next_realized = cls;
