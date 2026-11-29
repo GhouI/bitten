@@ -358,6 +358,32 @@ struct Forwarding: PrimitiveButtonStyle {
   }
 }
 
+/// A scroll view draws the rows it shows (with a margin), not all of a long
+/// list's: 200 rows of 10 points in a 30-point view draw only a few, and
+/// the visible ones draw where they should.
+final class _DrawCount { var n = 0 }
+@_silgen_name("swl_swiftui_scrollcull") public func scrollCull() -> Int {
+  return MainActor.assumeIsolated {
+    var bad = 0
+    let count = _DrawCount()
+    let view = ScrollView {
+      VStack(spacing: 0) {
+        ForEach(0..<200, id: \.self) { i in
+          Canvas { ctx, size in
+            count.n += 1
+            ctx.fill(Path(CGRect(origin: CGPoint(x: 0, y: 0), size: size)),
+                     with: .color(i % 2 == 0 ? Color(.sRGB, red: 1, green: 0, blue: 0) : Color(.sRGB, red: 0, green: 0, blue: 1)))
+          }.frame(height: 10)
+        }
+      }
+    }.frame(width: 20, height: 30)
+    let px = render(view, 20, 30)
+    if px(5, 5) != red || px(5, 15) != blue || px(5, 25) != red { bad |= 1 }
+    if count.n == 0 || count.n > 20 { bad |= 2 }
+    return bad
+  }
+}
+
 /// `.aspectRatio(_:contentMode: .fit)` offered only a width (as a stack
 /// offers its children) takes that width and the height the ratio gives.
 @_silgen_name("swl_swiftui_aspect") public func aspect() -> Int {

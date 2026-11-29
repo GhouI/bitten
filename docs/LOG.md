@@ -7498,3 +7498,20 @@ splits, palette, menus, every Settings page) and point to docs/NEXT.md for
 what remains (mostly speed); the asset-catalog row mentions package
 resource bundles and banded bitmaps.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Scroll views draw the rows they show
+
+A scroll view clipped its content but drew all of it: every row of the
+target app's Shortcuts page (hundreds) was drawn on each frame, though a
+dozen show. While a scroll view draws, the part it shows (its frame,
+within any enclosing one) is kept, and containers with several children
+skip those wholly outside it (with a 50-point margin for shadows and the
+like). Culling stops where frames are not in those coordinates: under a
+transform (`_TransformNode`), in a nested hosting view, in a
+`GraphicsContext` and in `ImageRenderer`. The Shortcuts page, scrolled
+top, middle and far, and the Terminal (scrolled), Themes and Interface
+pages are pixel-identical; a Shortcuts visit costs about 10-20% less CPU
+(~850 -> ~700 ms) and a Themes visit ~245 -> ~200 ms.
+- Test: tests/swiftlib/swiftui.swift `scrollcull` (200 rows in a 30-point
+  view draw only a few, the visible ones in place).
+Target app (total `^MISSING`): 0 -> 0.

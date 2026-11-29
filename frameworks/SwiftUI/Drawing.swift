@@ -264,7 +264,7 @@ public struct GraphicsContext {
       let p = c._paint(in: s.environment)
       CGContextSetShadowWithColor(cg, o, r, CGColorCreateSRGB(p.r, p.g, p.b, p.a))
     }
-    body(cg)
+    _bn_withoutCulling { body(cg) }
     CGContextRestoreGState(cg)
   }
   private func _gradient(_ g: Gradient) -> CGGradient? {
@@ -579,7 +579,7 @@ public final class ImageRenderer<Content: View>: ObservableObject {
     CGContextTranslateCTM(cg, 0, CGFloat(h))
     CGContextScaleCTM(cg, scale, -scale)
     node.place(in: CGRect(origin: CGPoint(x: 0, y: 0), size: size))
-    node.draw(cg)
+    _bn_withoutCulling { node.draw(cg) }
     return CGBitmapContextCreateImage(cg)
   }
   public var nsImage: NSImage? {

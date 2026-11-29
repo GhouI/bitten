@@ -312,6 +312,14 @@ internal class _ViewNode {
     for c in children { c.place(in: rect) }
   }
   func draw(_ context: CGContext) {
+    // Inside a scroll view, children wholly outside what it shows (with a
+    // margin for shadows and the like) are not drawn: a long list draws
+    // its visible rows, not all of them.
+    if children.count > 1, let visible = _bn_drawVisible {
+      let near = visible.insetBy(dx: -_bn_cullMargin, dy: -_bn_cullMargin)
+      for c in children where c.frame.intersects(near) { c.draw(context) }
+      return
+    }
     for c in children { c.draw(context) }
   }
   /// The AppKit views (representables) in this subtree, back to front.
@@ -405,6 +413,18 @@ nonisolated(unsafe) let _debugRepOf: String? = getenv("BITTEN_REP_DEBUG").map { 
 nonisolated(unsafe) let _debugViewOf: String? = getenv("BITTEN_VIEW_DEBUG").map { String(cString: $0) }
 /// BITTEN_SWIFTUI_BODY=Name prints the body type of views whose type starts with Name.
 nonisolated(unsafe) let _debugBodyOf: String? = getenv("BITTEN_SWIFTUI_BODY").map { String(cString: $0) }
+/// While drawing inside scroll views: the part of the drawing coordinates
+/// they show (nil elsewhere, and under transforms or in other contexts,
+/// where frames are not in those coordinates). Drawing is on the main thread.
+nonisolated(unsafe) internal var _bn_drawVisible: CGRect? = nil
+internal let _bn_cullMargin: CGFloat = 50
+/// Runs `body` with culling off (a new coordinate space or context).
+@inline(__always) internal func _bn_withoutCulling(_ body: () -> Void) {
+  let saved = _bn_drawVisible
+  _bn_drawVisible = nil
+  body()
+  _bn_drawVisible = saved
+}
 /// Debug output, unbuffered (it often comes just before a crash).
 internal func _dbg(_ s: String) { fputs(s + "\n", stderr) }
 

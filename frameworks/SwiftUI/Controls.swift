@@ -276,7 +276,10 @@ internal final class _ScrollNode: _ViewNode {
   override func draw(_ context: CGContext) {
     CGContextSaveGState(context)
     CGContextClipToRect(context, frame)
+    let saved = _bn_drawVisible
+    _bn_drawVisible = saved.map { $0.intersection(frame) } ?? frame
     children[0].draw(context)
+    _bn_drawVisible = saved
     CGContextRestoreGState(context)
   }
   override func hit(_ point: CGPoint) -> _ViewNode? {
