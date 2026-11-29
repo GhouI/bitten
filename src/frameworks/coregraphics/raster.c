@@ -52,6 +52,25 @@ void cg_write_pixel(struct cg_surface *s, size_t x, size_t row, const CGFloat in
     }
 }
 
+/* Source over an 8-bit colour pixel, the common case, without the round
+ * trip through cg_read_pixel/cg_write_pixel: the same sums. k is the
+ * coverage times the target's alpha. */
+static inline void blend_normal8(const struct cg_format *f, uint8_t *p, const CGFloat src[4], CGFloat k) {
+    CGFloat sa = src[3] * k;
+    if (sa >= 1) {
+        p[f->r] = to8(src[0] * k);
+        p[f->g] = to8(src[1] * k);
+        p[f->b] = to8(src[2] * k);
+        if (f->a >= 0) p[f->a] = 255;
+        return;
+    }
+    CGFloat inv = (1 - sa) * (1.0 / 255);
+    p[f->r] = to8(src[0] * k + p[f->r] * inv);
+    p[f->g] = to8(src[1] * k + p[f->g] * inv);
+    p[f->b] = to8(src[2] * k + p[f->b] * inv);
+    if (f->a >= 0) p[f->a] = to8(sa + p[f->a] * inv);
+}
+
 void cg_blend_pixel(const struct cg_target *t, size_t x, size_t row, const CGFloat src[4], CGFloat coverage) {
     if (t->surface->bounded && !cg_surface_holds(t->surface, x, row)) return;
     if (t->clip) {
@@ -63,22 +82,7 @@ void cg_blend_pixel(const struct cg_target *t, size_t x, size_t row, const CGFlo
     CGFloat d[4], s[4], k = coverage * t->alpha;
     const struct cg_format *f = &t->surface->format;
     if (t->blend == CG_BLEND_NORMAL && f->bytes == 4 && !f->gray && !f->alpha_only) {
-        /* Source over an 8-bit colour pixel, the common case, without the
-         * round trip through cg_read_pixel/cg_write_pixel: the same sums. */
-        uint8_t *p = t->surface->data + row * t->surface->row_bytes + x * 4;
-        CGFloat sa = src[3] * k;
-        if (sa >= 1) {
-            p[f->r] = to8(src[0] * k);
-            p[f->g] = to8(src[1] * k);
-            p[f->b] = to8(src[2] * k);
-            if (f->a >= 0) p[f->a] = 255;
-            return;
-        }
-        CGFloat inv = (1 - sa) * (1.0 / 255);
-        p[f->r] = to8(src[0] * k + p[f->r] * inv);
-        p[f->g] = to8(src[1] * k + p[f->g] * inv);
-        p[f->b] = to8(src[2] * k + p[f->b] * inv);
-        if (f->a >= 0) p[f->a] = to8(sa + p[f->a] * inv);
+        blend_normal8(f, t->surface->data + row * t->surface->row_bytes + x * 4, src, k);
         return;
     }
     cg_read_pixel(t->surface, x, row, d);
@@ -338,12 +342,31 @@ static void fill_row(void *arg, size_t row, size_t x0, size_t x1, const float *c
     }
     uint8_t *line = t->surface->data + row * t->surface->row_bytes;
     const uint8_t *clip = t->clip ? t->clip->data + row * t->clip->width : NULL;
+    /* A plain colour drawn source-over into 8-bit colour: blended here, as
+     * cg_blend_pixel would (bounded layers were limited to their pixels
+     * above, and the clip's box is checked as it does). */
+    bool direct = !c->paint->shade && t->blend == CG_BLEND_NORMAL && f->bytes == 4 && !f->gray && !f->alpha_only;
+    size_t clip_x0 = 0, clip_x1 = (size_t)-1;
+    if (direct && t->clip) {
+        if (row < t->clip->y0 || row >= t->clip->y1) return;
+        clip_x0 = t->clip->x0, clip_x1 = t->clip->x1;
+    }
     for (size_t x = x0; x < x1; x++) {
         float k = cov[x - x0];
         if (k <= 0) continue;
         if (k > 1) k = 1;
         if (solid && k >= 1 && (!clip || clip[x] == 255)) {
             memcpy(line + x * 4, px, 4);
+            continue;
+        }
+        if (direct) {
+            CGFloat coverage = k;
+            if (clip) {
+                if (x < clip_x0 || x >= clip_x1) continue;
+                coverage *= clip[x] / 255.0;
+            }
+            if (coverage <= 0) continue;
+            blend_normal8(f, line + x * 4, premul, coverage * t->alpha);
             continue;
         }
         if (c->paint->shade) {
