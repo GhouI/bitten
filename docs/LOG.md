@@ -6822,3 +6822,9 @@ A host's placement of its tree registers what it reads. That includes bodies bui
 In the target app, waiting registrations grow by about 170 per walk through Settings and the command palette. They sit on the app's own objects (windows, sessions, servers), whose properties don't change during the walk. SwiftUI's own registrations are cancelled on rebuild, so the growth is the app's own withObservationTracking calls waiting for a change, which is how Apple's Observation behaves too.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Observation report: SwiftUI's share
+
+The Observation line in `BITTEN_ALLOC_STATS` reports now says how many waiting registrations are SwiftUI's own. Over two walks through Settings and the command palette, waiting registrations grew by about 770. Only about 110 of those are SwiftUI's. The rest come from the target app's own `withObservationTracking` calls (31 call sites).
+
+Target app (total `^MISSING`): 0 -> 0.
