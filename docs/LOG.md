@@ -6598,3 +6598,15 @@ A new test (`fsbehaviour`, 252 cases) runs the number, percent, date, ISO 8601, 
 - `formats` now fixes the locale for its duration case. Linux's current locale wrote "secs".
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## String(format:) differential test; locale formats; a pool per run-loop pass
+
+A new test (`sfbehaviour`, 28 cases from swift-foundation) covers integer, float and string conversions, flags, widths, star and positional arguments, and locale separators.
+
+- New APIs: `String(format:locale:_:)`, `String(format:locale:arguments:)` and `localizedStringWithFormat`, with `-[NSString initWithFormat:locale:…]` and `+localizedStringWithFormat:` under them.
+- With a locale, decimal integers and fixed-notation floats are written with the locale's separators and grouped: "1.234,50" in German, "1,234 items" in US English.
+- `%p` of null prints "0x0", as on macOS, not glibc's "(nil)".
+- `-cStringUsingEncoding:` (and `UTF8String`) returns converted bytes that are autoreleased. Before, they were freed when the method returned.
+- The main run loop drains an autorelease pool around its observers and around its main-queue work, as AppKit's loop does. Until now, objects autoreleased there waited for the thread to exit.
+
+Target app (total `^MISSING`): 0 -> 0.
