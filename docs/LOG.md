@@ -7208,3 +7208,9 @@ A new differential test, tests/swiftlib/sxbehaviour.swift, has 26 cases against 
 - **Fixed:** `capitalized` started a new word after an apostrophe ("O'Neil"). An apostrophe is inside a word ("O'neil"), while a hyphen still starts one ("X-Ray").
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Checked: byte counts, durations, lists, percentages, currencies
+
+A new differential test, tests/swiftlib/fmbehaviour.swift, has 22 cases against swift-foundation in `en_US`. It covers byte counts (file, memory and binary styles), durations in units and patterns at every width, lists, percentages, currencies and measurement conversions. All of them matched; no code changed. swift-foundation's default locale on Linux is `en_001`, which writes "2 secs" and "2 hrs" where `en_US` writes "2 sec" and "2 hr", so the test names its locale. Measurement and person-name format styles are not in swift-foundation on Linux, so they have no reference here.
+
+Target app (total `^MISSING`): 0 -> 0.
