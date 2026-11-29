@@ -512,12 +512,18 @@ static void to_rgba(const struct cg_surface *s, size_t x0, size_t y0, size_t w, 
         const uint8_t *row = s->data + r * s->row_bytes;
         uint8_t *d = dst + (r * dst_width + x0) * 4;
         if (fast) {
+            const int ir = f->r, ig = f->g, ib = f->b, ia = f->a;
+            const bool straight = f->straight;
             for (size_t c = x0; c < x0 + w; c++, d += 4) {
                 const uint8_t *p = row + c * 4;
-                unsigned a = p[f->a], rgb[3] = {p[f->r], p[f->g], p[f->b]};
+                unsigned a = p[ia];
+                if (a == 255 || straight || !a) {   /* (most pixels: opaque) nothing to unpremultiply */
+                    d[0] = p[ir], d[1] = p[ig], d[2] = p[ib], d[3] = (uint8_t)a;
+                    continue;
+                }
+                unsigned rgb[3] = {p[ir], p[ig], p[ib]};
                 for (int k = 0; k < 3; k++) {
-                    unsigned v = rgb[k];
-                    if (!f->straight && a && a < 255) v = (v * 510 + a) / (2 * a);
+                    unsigned v = (rgb[k] * 510 + a) / (2 * a);
                     d[k] = (uint8_t)(v > 255 ? 255 : v);
                 }
                 d[3] = (uint8_t)a;

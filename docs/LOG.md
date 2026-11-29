@@ -7109,3 +7109,9 @@ Target app (total `^MISSING`): 0 -> 0.
 Each partly covered pixel of a fill (antialiased edges, text) went through `cg_blend_pixel`, which checked the surface, clip and format again for every pixel. For a plain colour drawn source-over into 8-bit colour, `fill_row` now checks those once per row and blends each pixel itself. It uses the same arithmetic, moved into an inline helper shared with `cg_blend_pixel`, so results are identical to the bit. Fill compositing (`fill_row` and `cg_blend_pixel`) fell from 6.0% to 3.6% of samples while switching Settings pages. Tests pass, and the main window and Settings pages are identical to the pixel; the update banner is masked out of the comparison.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Display: opaque pixels pass straight through
+
+Each frame sent to the browser display converts the window's premultiplied pixels to straight-alpha RGBA. The loop read the format's channel positions for every pixel and went through the unpremultiply test for every channel, though nearly all window pixels are opaque. Opaque, fully transparent and already straight pixels are now copied directly, which is what the old arithmetic produced for them, and the channel positions are read once. `to_rgba` fell from 1.6% to 0.5% of samples while switching Settings pages, and browser screenshots are identical.
+
+Target app (total `^MISSING`): 0 -> 0.
