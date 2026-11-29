@@ -6668,3 +6668,9 @@ Setting parts:
 Left out: a relative URL's own components. Here URL keeps no base URL, and the target app does not use one.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## tools/settings-bench.py
+
+A benchmark for the Settings speed work. It runs the target app, clicks through every Settings page, and prints the CPU time the process used, over several runs. Before, this measurement was a script kept outside the repository. NEXT.md now quotes its figure: about 4 s for nine page switches, including what the idle terminals use.
+
+Target app (total `^MISSING`): 0 -> 0.
