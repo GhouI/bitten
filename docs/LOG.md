@@ -7535,3 +7535,11 @@ Each struct view type now keeps its installable fields' offsets, names and
 types after the first build. Pages are pixel-identical; nine Settings page
 switches cost 1.66 s of CPU (1.82 s before, three runs each).
 Target app (total `^MISSING`): 0 -> 0.
+
+## SwiftUI place names made once
+
+Every step into a view's structure asked `_PathTable.name` for the short
+name of its place ("~1k3"), formatting the id in base 36 each time (about
+0.6% of building the target app's Shortcuts page). Names are kept by id
+(ids only grow) and formatted once.
+Target app (total `^MISSING`): 0 -> 0.

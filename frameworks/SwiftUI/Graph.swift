@@ -208,9 +208,16 @@ internal enum _PathTable {
     if let id = ids[key] { return id }
     let id = ids.count + 1
     ids[key] = id
+    names.append("~" + String(id, radix: 36))
     return id
   }
-  static func name(_ id: Int) -> String { return "~" + String(id, radix: 36) }
+  /// Each id's name, made once (ids only grow): index id - 1.
+  nonisolated(unsafe) static var names: [String] = []
+  static func name(_ id: Int) -> String {
+    _bn_swiftui_lock(lock)
+    defer { _bn_swiftui_unlock(lock) }
+    return id >= 1 && id <= names.count ? names[id - 1] : "~" + String(id, radix: 36)
+  }
 }
 @_silgen_name("os_unfair_lock_lock") internal func _bn_swiftui_lock(_ l: UnsafeMutablePointer<UInt32>)
 @_silgen_name("os_unfair_lock_unlock") internal func _bn_swiftui_unlock(_ l: UnsafeMutablePointer<UInt32>)
