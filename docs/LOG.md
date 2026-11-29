@@ -6859,3 +6859,11 @@ Target app (total `^MISSING`): 0 -> 0.
 AppKit here keeps many view properties as nonatomic associations and reads them on every layout and drawing pass. Each read cost a retain, an autorelease-pool entry and a later release. In a profile of Settings page switches, `objc_release`'s self time fell from 0.78% to 0.59% of samples. Tests pass, and a Settings walk with freed memory poisoned (`BITTEN_HEAP_QUARANTINE=3`) runs clean.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Associated objects: one record per object
+
+An object's associations used to be separate entries in the hash chain of the object's bucket. A read compared entries one by one, and a view has a dozen or so. Each object now has one record in the chain, holding a small array of key, value and policy. Setting a value replaces or appends an entry, removing one swaps in the last, and `objc_removeAssociatedObjects` unlinks the object's record and releases what it holds. The has-associations mark on the object is still set under the association lock, as before.
+
+In a profile of Settings page switches, `objc_getAssociatedObject`'s self time fell from 1.42% to 1.04% of samples. Tests pass, and a Settings walk with freed memory poisoned runs clean.
+
+Target app (total `^MISSING`): 0 -> 0.
