@@ -7214,3 +7214,9 @@ Target app (total `^MISSING`): 0 -> 0.
 A new differential test, tests/swiftlib/fmbehaviour.swift, has 22 cases against swift-foundation in `en_US`. It covers byte counts (file, memory and binary styles), durations in units and patterns at every width, lists, percentages, currencies and measurement conversions. All of them matched; no code changed. swift-foundation's default locale on Linux is `en_001`, which writes "2 secs" and "2 hrs" where `en_US` writes "2 sec" and "2 hr", so the test names its locale. Measurement and person-name format styles are not in swift-foundation on Linux, so they have no reference here.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## docs: NEXT.md settled items
+
+docs/NEXT.md now lists the URL, ISO 8601, String, os, NSFontManager and Combine work, and the note about generated tests naming their locale.
+
+Target app (total `^MISSING`): 0 -> 0.
