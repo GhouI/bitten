@@ -422,6 +422,26 @@ int main(void) {
     [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.6]];
     CHECK(!w.inLiveResize && rz.started == 1 && rz.ended == 1);
 
+    /* A titled window that is neither key nor main shows grey title-bar
+     * buttons (flag 512); becoming key (and main) lights them again. */
+    {
+        unsigned (^flags)(NSWindow *) = ^unsigned(NSWindow *x) {
+            return ((unsigned (*)(id, SEL))objc_msgSend)(x, sel_registerName("_bn_styleFlags"));
+        };
+        NSWindow *a = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 50, 50) styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered defer:NO];
+        NSWindow *b = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 50, 50) styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered defer:NO];
+        [a makeKeyAndOrderFront:nil];
+        CHECK(a.isKeyWindow && !(flags(a) & 512));
+        [b makeKeyAndOrderFront:nil];
+        CHECK(b.isKeyWindow && !a.isKeyWindow && !a.isMainWindow);
+        CHECK((flags(a) & 512) && !(flags(b) & 512));
+        [b orderOut:nil];
+        [a close];
+        [b close];
+    }
+
     /* A window showing a behind-window material says so (the display
      * blurs behind it); hidden or within-window ones don't count. */
     {

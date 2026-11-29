@@ -917,7 +917,8 @@ static const char kStyleKey;
     }
     [views addObject:v];
 }
-- (void)_bn_sendStyle {
+/* The window's look as the display takes it (see bitten_display_set_style). */
+- (uint32_t)_bn_styleFlags {
     uint32_t flags = 0;
     if (!(self.styleMask & NSWindowStyleMaskTitled)) flags |= 1;
     else if (self.styleMask & NSWindowStyleMaskFullSizeContentView) flags |= 4;
@@ -930,6 +931,12 @@ static const char kStyleKey;
     if (titled && (self.styleMask & NSWindowStyleMaskMiniaturizable)) flags |= 32;
     if (self.isMiniaturized) flags |= 128;
     if ((flags & 2) && [self _bn_hasBehindWindowMaterial]) flags |= 256;
+    /* neither key nor main: the title bar's buttons show grey */
+    if (titled && !self.isKeyWindow && !self.isMainWindow) flags |= 512;
+    return flags;
+}
+- (void)_bn_sendStyle {
+    uint32_t flags = [self _bn_styleFlags];
     int32_t level = (int32_t)self.level;
     uint64_t packed = (uint64_t)flags << 32 | (uint32_t)level;
     NSNumber *sent = objc_getAssociatedObject(self, &kStyleKey);

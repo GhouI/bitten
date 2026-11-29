@@ -7338,3 +7338,14 @@ image's own orientation, as on macOS. The app's deliberate mirror of the
 - Test: tests/appkit/imageflip.m (a symbol and a handler image drawn with
   respectFlipped in a flipped context).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Inactive windows show grey title-bar buttons
+
+With Settings open the target app's main window kept red, yellow and green
+buttons, though it was neither key nor main (the app already dims its own
+content then). The display's window flags gain 512, inactive: set when a
+titled window is neither key nor main and sent again whenever key or main
+status changes. The page draws such a window's buttons grey, coloured again
+under the pointer, as macOS does. `-_bn_styleFlags` computes the flags.
+- Test: tests/appkit/basics.m (a window losing key and main is inactive).
+Target app (total `^MISSING`): 0 -> 0.
