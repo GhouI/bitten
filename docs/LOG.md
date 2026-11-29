@@ -7103,3 +7103,9 @@ tests/swiftlib/kvo.swift covers Swift's `observe` with old and new values, `.ini
 (The prefs file's `SULastCheckTime` is restored after each test run, so the app checks for updates at every launch, and the check now shows its "An update…" banner in the main window.)
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## CoreGraphics: plain colour fills blend in the row loop
+
+Each partly covered pixel of a fill (antialiased edges, text) went through `cg_blend_pixel`, which checked the surface, clip and format again for every pixel. For a plain colour drawn source-over into 8-bit colour, `fill_row` now checks those once per row and blends each pixel itself. It uses the same arithmetic, moved into an inline helper shared with `cg_blend_pixel`, so results are identical to the bit. Fill compositing (`fill_row` and `cg_blend_pixel`) fell from 6.0% to 3.6% of samples while switching Settings pages. Tests pass, and the main window and Settings pages are identical to the pixel; the update banner is masked out of the comparison.
+
+Target app (total `^MISSING`): 0 -> 0.
