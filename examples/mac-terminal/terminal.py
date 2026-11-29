@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """A live view of a Mac app terminal session.
 
-The Mac app's own window is a SwiftUI/AppKit/Metal app, which bitten cannot run yet.
-Its engine is the `appcli` server and CLI, a Mach-O program that bitten does run.
-This script shows a Mac app terminal by driving that real CLI: the screen comes
+The Mac app's own window (SwiftUI/AppKit/Metal) runs under bitten too, in the
+browser display; this viewer needs only the app's engine, the `appcli` server and
+CLI, a Mach-O program. It shows a Mac app terminal by driving that real CLI: the screen comes
 from `appcli capture`, keystrokes go in through `appcli send`. Nothing here
 reimplements the Mac app; it only gives its terminal somewhere to appear.
 

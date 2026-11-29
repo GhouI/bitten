@@ -4,8 +4,8 @@
 #   then open http://localhost:7680
 #
 # The app's server and CLI are the unmodified macOS binaries from your disk
-# image. The page is bitten's own viewer: the app's SwiftUI window does not run
-# yet (see docs/TARGET-APP.md).
+# image. The page is bitten's own viewer, driving only the app's CLI (the app's
+# own window runs too, in bitten's browser display: see docs/TARGET-APP.md).
 services:
   terminal:
     build: ../..
