@@ -734,12 +734,21 @@ static void intersect_clip(CGContextRef c, struct cg_mask *m) {
     g->clip = m;
 }
 
+/* The new clip's mask is cleared only where the path can cover inside the
+ * current clip: clearing the whole canvas for each clip (views clip to
+ * their bounds as they draw) was a large share of drawing. */
 static void clip_to_path(CGContextRef c, const struct cg_path *p, bool eo) {
-    struct cg_mask *m = cg_mask_new(c->target->width, c->target->height, 0);
+    struct cg_mask *m = cg_mask_new_unset(c->target->width, c->target->height);
     if (!m) return;
     struct cg_polys polys = {0};
     cg_flatten(p, 0.2, &polys);
-    cg_mask_polys_within(m, &polys, eo, c->gs->antialias && c->gs->allows_antialias, c->gs->clip);
+    const struct cg_mask *o = c->gs->clip;
+    if (o) {
+        if (o->x0 < o->x1 && o->y0 < o->y1)
+            cg_mask_polys_region(m, &polys, eo, c->gs->antialias && c->gs->allows_antialias, o->x0, o->y0, o->x1, o->y1);
+    } else {
+        cg_mask_polys_region(m, &polys, eo, c->gs->antialias && c->gs->allows_antialias, 0, 0, m->width, m->height);
+    }
     cg_polys_free(&polys);
     intersect_clip(c, m);
 }
