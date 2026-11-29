@@ -7473,3 +7473,17 @@ app's Terminal settings page, `hypot` was 3.5% of its Canvas drawing (#449
 did the same for curve flattening). Path code now uses `vlen`
 (`sqrt(x*x + y*y)`); the Terminal and Themes pages are pixel-identical.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Scanline fill: an active edge list kept in x order
+
+The rasterizer tested every edge of a shape on every subsample row and
+sorted each row's crossings with qsort. Edges are now sorted by their top
+once; each subsample row visits only the edges it crosses (added as the
+scanline reaches them, dropped once passed), kept in the order of their
+last crossings so the next row's crossings come nearly sorted and an
+insertion sort is about linear. Output is the same (equal-x crossings
+bound empty spans): a 2,000-point star filled 5 times went from ~540 ms to
+113 ms and 3,000 small rounded rects from ~104 ms to ~80 ms with identical
+checksums; the target app's main window and Terminal, Themes and Interface
+settings pages are pixel-identical.
+Target app (total `^MISSING`): 0 -> 0.

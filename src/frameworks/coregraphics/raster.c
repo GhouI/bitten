@@ -244,11 +244,27 @@ void cg_mask_release(struct cg_mask *m) {
 /* ---- scan conversion ------------------------------------------------------------- */
 
 struct edge { CGFloat x0, y0, x1, y1; int dir; };
-struct crossing { CGFloat x; int dir; };
+struct crossing { CGFloat x; int dir; size_t edge; };
 
-static int by_x(const void *a, const void *b) {
-    CGFloat d = ((const struct crossing *)a)->x - ((const struct crossing *)b)->x;
+static int by_y0(const void *a, const void *b) {
+    CGFloat d = ((const struct edge *)a)->y0 - ((const struct edge *)b)->y0;
     return d < 0 ? -1 : d > 0;
+}
+/* Crossings in x order, by insertion: the active edges are kept in the
+ * order of their last crossings, so a scanline's crossings come nearly
+ * sorted (edges move little from one to the next) and this is about
+ * linear. (Ties may come out in either order: crossings at the same x
+ * bound an empty span, so coverage is the same.) */
+static void sort_crossings(struct crossing *xs, size_t n) {
+    for (size_t i = 1; i < n; i++) {
+        struct crossing c = xs[i];
+        size_t j = i;
+        while (j > 0 && xs[j - 1].x > c.x) {
+            xs[j] = xs[j - 1];
+            j--;
+        }
+        xs[j] = c;
+    }
 }
 
 typedef void (*row_fn)(void *ctx, size_t row, size_t x0, size_t x1, const float *coverage);
@@ -296,22 +312,31 @@ static void scan(const struct cg_polys *polys, size_t width, size_t height, bool
     size_t span = (size_t)(c1 - c0);
     float *cov = calloc(span + 1, sizeof *cov);
     struct crossing *xs = malloc(ne * sizeof *xs);
+    /* Edges by their top, and the ones the scanline crosses (sample y only
+     * grows): each sample visits the active edges, not all of them. */
+    qsort(edges, ne, sizeof *edges, by_y0);
+    size_t *active = malloc(ne * sizeof *active), na = 0, next = 0;
     int samples = aa ? SUBSAMPLES : 1;
     float weight = 1.0f / samples;
-    for (long row = r0; cov && xs && row < r1; row++) {
+    for (long row = r0; cov && xs && active && row < r1; row++) {
         bool any = false;
         for (int s = 0; s < samples; s++) {
             CGFloat sy = row + (s + 0.5) / samples;
-            size_t n = 0;
-            for (size_t i = 0; i < ne; i++) {
-                const struct edge *e = &edges[i];
-                if (sy < e->y0 || sy >= e->y1) continue;
+            while (next < ne && edges[next].y0 <= sy) active[na++] = next++;
+            size_t n = 0, keep = 0;
+            for (size_t k = 0; k < na; k++) {
+                const struct edge *e = &edges[active[k]];
+                if (sy >= e->y1) continue;            /* passed: dropped */
+                active[keep++] = active[k];
                 xs[n].x = e->x0 + (sy - e->y0) * (e->x1 - e->x0) / (e->y1 - e->y0);
                 xs[n].dir = e->dir;
+                xs[n].edge = active[k];
                 n++;
             }
+            na = keep;
+            sort_crossings(xs, n);
+            for (size_t k = 0; k < n; k++) active[k] = xs[k].edge;   /* next time, in x order */
             if (n < 2) continue;
-            qsort(xs, n, sizeof *xs, by_x);
             int wind = 0;
             for (size_t i = 0; i + 1 < n; i++) {
                 wind += xs[i].dir;
@@ -337,6 +362,7 @@ static void scan(const struct cg_polys *polys, size_t width, size_t height, bool
         if (any) fn(ctx, (size_t)row, (size_t)c0, (size_t)c1, cov);
         memset(cov, 0, (span + 1) * sizeof *cov);
     }
+    free(active);
     free(xs);
     free(cov);
     free(edges);
