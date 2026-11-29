@@ -27,6 +27,8 @@ extern struct os_log_s _os_log_disabled;
 os_log_t _bitten_os_log_default(void);
 os_log_t _bitten_os_log_disabled(void);
 os_log_t os_log_create(const char *subsystem, const char *category);
+os_log_t _bitten_os_log_init(const char *subsystem, const char *category)
+    __attribute__((swift_name("OSLog.init(__subsystem:category:)")));
 bool os_log_type_enabled(os_log_t oslog, os_log_type_t type);
 void _os_log_impl(void *dso, os_log_t log, os_log_type_t type, const char *format, uint8_t *buf, uint32_t size);
 void _os_log_error_impl(void *dso, os_log_t log, os_log_type_t type, const char *format, uint8_t *buf, uint32_t size);

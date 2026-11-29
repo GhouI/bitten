@@ -7153,3 +7153,9 @@ Target app (total `^MISSING`): 0 -> 0.
 `publisher(for:options:)` sent the current value with `.initial` and nothing after, because key-value observing had not been implemented. Now that it has (#431), the publisher observes the key path for as long as it is subscribed. As Combine does, it sends the object's value at each callback: the value now, each new value, and with `.prior` the old value before each change. tests/swiftlib/kvo.swift covers a sink across changes and after cancelling, and with `.prior`. tests/swiftlib/foundation.swift had published a key path to a property that is not `@objc`. That traps on macOS too, because there is no key-path string to observe, so its property is now `@objc dynamic` and the test checks that a change arrives. The target app, which binds the publisher, runs and draws as before.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## os: OSLog(subsystem:category:) and the message-first os_log
+
+`OSLog(subsystem:category:)` trapped ("not supported; use Logger"). That was on the assumption that compiled programs never reach it, but `os_log(..., log: OSLog(subsystem:category:))` is a common pattern. As in Apple's overlay, it now delegates to `os_log_create`, imported into Swift as the factory initializer `OSLog(__subsystem:category:)` through a small C entry point. The overlay also gains Apple's message-first `os_log(_:dso:log:type:_:)` and `OSLog.isEnabled(type:)`. As in the other `os_log`, the format alone is logged. A new test, tests/swiftlib/oslog.swift, makes handles, logs through them and through `Logger`s, and checks type gating.
+
+Target app (total `^MISSING`): 0 -> 0.

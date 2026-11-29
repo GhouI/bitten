@@ -53,6 +53,12 @@ static struct os_log_s *d_os_log_create(const char *subsystem, const char *categ
     return l;
 }
 DX_FN(os_log_create);
+/* os_log_create as Swift's OSLog(__subsystem:category:), which the overlay's
+ * OSLog(subsystem:category:) delegates to. */
+static struct os_log_s *d__bitten_os_log_init(const char *subsystem, const char *category) {
+    return d_os_log_create(subsystem, category);
+}
+DX_FN(_bitten_os_log_init);
 static struct os_log_s *d__bitten_os_log_default(void) { log_class(); return &d_os_log_default; }
 DX_FN(_bitten_os_log_default);
 static struct os_log_s *d__bitten_os_log_disabled(void) { log_class(); return &d_os_log_disabled; }
