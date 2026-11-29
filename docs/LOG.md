@@ -6766,3 +6766,11 @@ Each step from a place (a child index or a name) is now numbered once in a table
 Tree building fell from 21.9% to 19.6% of samples. Mallocs under it fell from 9.4% to 5.9%. Screenshots are unchanged.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## SwiftUI: a modifier chain lends its parts instead of copying them
+
+After #381, each level of a `ModifiedContent` chain still copied its whole value once, content subtree included. Its parts were read out of a boxed copy. A graph value can now lend its value to a function without copying it. A modifier's content and modifier are reached through the whole value by nested borrows. The value is owned once, in a box, where a view is built from a value or a body. Only views that need their own value (to install state, or to call `body`) copy it, and then only their own part.
+
+Value-witness copies of view values no longer show in the profile of Settings page switches, and tree building fell from 19.6% to 18.9% of samples. Screenshots are unchanged.
+
+Target app (total `^MISSING`): 0 -> 0.

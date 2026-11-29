@@ -19,10 +19,32 @@ public struct _Graph {
 /// A value in the graph: how to read the current view value.
 public struct _GraphValue<Value>: Equatable {
   internal let _read: () -> Value
+  /// Lends the value to a function without copying it: a container's parts
+  /// are reached through the whole, so a deep chain of modifiers is not
+  /// copied again at every level.
+  internal let _borrow: ((Value) -> Void) -> Void
   internal let _id: Int
 
   internal init(_ read: @escaping () -> Value, id: Int = 0) {
     _read = read
+    _borrow = { f in f(read()) }
+    _id = id
+  }
+  /// A value owned by the graph (kept in a box the readers share).
+  internal init(owning value: Value, id: Int = 0) {
+    let box = _ValueBox(value)
+    _read = { box.value }
+    _borrow = { f in f(box.value) }
+    _id = id
+  }
+  /// A part of another graph value, reached through it.
+  internal init(borrowing borrow: @escaping ((Value) -> Void) -> Void, id: Int = 0) {
+    _borrow = borrow
+    _read = {
+      var out: Value? = nil
+      borrow { out = $0 }
+      return out!
+    }
     _id = id
   }
   internal var value: Value { return _read() }
@@ -32,6 +54,11 @@ public struct _GraphValue<Value>: Equatable {
     return _GraphValue<Member>({ read()[keyPath: keyPath] }, id: _id)
   }
   public static func == (a: _GraphValue<Value>, b: _GraphValue<Value>) -> Bool { return a._id == b._id }
+}
+
+internal final class _ValueBox<T> {
+  let value: T
+  init(_ v: T) { value = v }
 }
 
 /// Where state for a view lives, shared by every rebuild of one host.
@@ -395,7 +422,7 @@ internal func _installDynamicProperties<V>(_ value: inout V, inputs: _ViewInputs
 
 /// Builds the node for a view value, through its type's _makeView.
 internal func _makeNode<V: View>(_ view: V, inputs: _ViewInputs) -> _ViewNode {
-  let node = V._makeView(view: _GraphValue({ view }), inputs: inputs).node
+  let node = V._makeView(view: _GraphValue(owning: view), inputs: inputs).node
   if _debugTree { _debugLabel(node, V.self) }
   return node
 }
@@ -410,7 +437,7 @@ internal func _debugLabel(_ node: _ViewNode, _ type: Any.Type) {
 
 /// Builds the list of nodes a view contributes to a stack.
 internal func _makeNodes<V: View>(_ view: V, inputs: _ViewInputs) -> [_ViewNode] {
-  return V._makeViewList(view: _GraphValue({ view }), inputs: _ViewListInputs(inputs)).nodes
+  return V._makeViewList(view: _GraphValue(owning: view), inputs: _ViewListInputs(inputs)).nodes
 }
 
 extension View {
@@ -424,9 +451,9 @@ extension View {
     if let want = _debugViewOf, "\(Self.self)".contains(want) {
       _dbg("bitten: view \(Self.self) dark \(inputs.environment.colorScheme == .dark): \(String(describing: value))")
     }
-    let body = _Box(_withObservation(inputs) { value.body })
+    let body = _GraphValue(owning: _withObservation(inputs) { value.body })
     if let want = _debugBodyOf, "\(Self.self)".hasPrefix(want) { _dbg("bitten: body of \(Self.self) is \(Body.self)") }
-    let out = Body._makeView(view: _GraphValue({ body.value }), inputs: inputs.child(0))
+    let out = Body._makeView(view: body, inputs: inputs.child(0))
     if _debugTree { _debugLabel(out.node, Self.self) }
     return out
   }
@@ -449,8 +476,8 @@ extension View {
 internal func _bodyViewList<V: View>(_ view: _GraphValue<V>, _ inputs: _ViewListInputs) -> _ViewListOutputs {
   var value = view.value
   _installDynamicProperties(&value, inputs: inputs.base)
-  let body = _Box(_withObservation(inputs.base) { value.body })
-  let out = V.Body._makeViewList(view: _GraphValue({ body.value }), inputs: _ViewListInputs(inputs.base.child(0)))
+  let body = _GraphValue(owning: _withObservation(inputs.base) { value.body })
+  let out = V.Body._makeViewList(view: body, inputs: _ViewListInputs(inputs.base.child(0)))
   if _debugTree { for n in out.nodes { _debugLabel(n, V.self) } }
   return out
 }
