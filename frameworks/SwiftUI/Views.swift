@@ -799,6 +799,12 @@ final class _LocalizedTextStorage: AnyTextStorage, @unchecked Sendable {
 }
 @usableFromInline
 internal class AnyTextModifier: @unchecked Sendable {}
+/// A foreground style that is not a plain colour (`.secondary`, a gradient
+/// as its colour...): resolved where the text is, against its environment.
+internal final class _TextStyleModifier: AnyTextModifier, @unchecked Sendable {
+  let style: AnyShapeStyle
+  init(_ style: AnyShapeStyle) { self.style = style }
+}
 
 @frozen
 public struct Text: Equatable, Sendable {
@@ -885,7 +891,7 @@ public struct Text: Equatable, Sendable {
   public func foregroundColor(_ color: Color?) -> Text { return adding(.color(color)) }
   public func foregroundStyle<S: ShapeStyle>(_ style: S) -> Text {
     if let c = style as? Color { return adding(.color(c)) }
-    return self
+    return adding(.anyTextModifier(_TextStyleModifier(AnyShapeStyle(style))))
   }
   public func font(_ font: Font?) -> Text { return adding(.font(font)) }
   public func fontWeight(_ weight: Font.Weight?) -> Text { return adding(.weight(weight)) }
@@ -930,6 +936,7 @@ public struct Text: Equatable, Sendable {
       case .weight(let w?): font = font.weight(w)
       case .italic: font = font.italic()
       case .color(let c?): paint = c.resolve(in: environment).paint
+      case .anyTextModifier(let m as _TextStyleModifier): paint = m.style._paint(in: environment)
       default: break
       }
     }

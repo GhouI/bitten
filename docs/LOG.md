@@ -6708,3 +6708,11 @@ Target app (total `^MISSING`): 0 -> 0.
 A leak check across Settings walks found that a host's state storage is never pruned. The resulting strings grow by about a hundred per walk. Hosts, nodes and contexts stay level now that the slider leak is fixed. NEXT.md records the semantic side as well (a view that comes back keeps its old state), and where pruning would have to happen to stay safe.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## SwiftUI: Text takes any foreground style
+
+`Text.foregroundStyle(_:)` (the modifier that returns Text) only took a `Color`. Any other style was dropped, so `.secondary` and `.tertiary` text drew in the primary colour. The target app styles a lot of text this way: setting descriptions, "— Active" in Themes, the sheet header's subtitle, and the rotating example address in the Add Remote Host sheet. All of it showed as black.
+
+A non-colour style is now kept as a text modifier. It uses the existing class-backed case, so Text's frozen layout is unchanged. It is resolved against the text's environment when drawn.
+
+Target app (total `^MISSING`): 0 -> 0.
