@@ -681,6 +681,25 @@ int main(void) {
         CHECK(parent.subviews.count == 0 && fresh.superview == nil && [kids[0] superview] == nil);
     }
 
+    /* A family's members: each face with its style, weight and traits
+     * (Menlo, as on a Mac: Regular, Bold, Italic and Bold Italic) */
+    {
+        NSArray *members = [[NSFontManager sharedFontManager] availableMembersOfFontFamily:@"Menlo"];
+        CHECK(members.count == 4);
+        BOOL regular = NO, bold = NO, italic = NO, boldItalic = NO;
+        for (NSArray *m in members) {
+            NSUInteger traits = [m[3] unsignedIntegerValue];
+            BOOL b = (traits & NSBoldFontMask) != 0, i = (traits & NSItalicFontMask) != 0;
+            CHECK([m[2] integerValue] == (b ? 9 : 5) && [m[0] hasPrefix:@"Menlo"]);
+            if (!b && !i) regular = [m[1] isEqualToString:@"Regular"];
+            if (b && !i) bold = [m[1] isEqualToString:@"Bold"];
+            if (!b && i) italic = [m[1] isEqualToString:@"Italic"];
+            if (b && i) boldItalic = [m[1] isEqualToString:@"Bold Italic"];
+        }
+        CHECK(regular && bold && italic && boldItalic);
+        CHECK([[NSFontManager sharedFontManager] availableMembersOfFontFamily:@""] == nil);
+    }
+
     puts("AppKit basics ok");
     return 0;
 }

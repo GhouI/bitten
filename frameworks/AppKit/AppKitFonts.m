@@ -217,9 +217,28 @@ static NSFont *font(NSString *name, CGFloat size) {
     if (all) CFRelease(all);
     return names;
 }
+/* Each face of the family, as AppKit lists it: PostScript name, style
+ * name, weight (5 regular, 9 bold) and traits (bold, italic). */
 - (NSArray<NSArray *> *)availableMembersOfFontFamily:(NSString *)family {
-    NSFont *f = [self fontWithFamily:family traits:0 weight:5 size:13];
-    return f ? @[ @[ f.fontName, @"Regular", @5, @0 ] ] : @[];
+    if (!family.length) return nil;
+    CTFontDescriptorRef want = CTFontDescriptorCreateWithAttributes(
+        (__bridge CFDictionaryRef)@{(__bridge NSString *)kCTFontFamilyNameAttribute : family});
+    NSArray *descs = (__bridge_transfer NSArray *)CTFontDescriptorCreateMatchingFontDescriptors(want, NULL);
+    CFRelease(want);
+    NSMutableArray *out = [NSMutableArray array];
+    for (id d in descs) {
+        CTFontDescriptorRef fd = (__bridge CTFontDescriptorRef)d;
+        NSString *name = (__bridge_transfer NSString *)CTFontDescriptorCopyAttribute(fd, kCTFontNameAttribute);
+        NSString *style = (__bridge_transfer NSString *)CTFontDescriptorCopyAttribute(fd, kCTFontStyleNameAttribute);
+        NSDictionary *traits = (__bridge_transfer NSDictionary *)CTFontDescriptorCopyAttribute(fd, kCTFontTraitsAttribute);
+        uint32_t sym = [traits[(__bridge NSString *)kCTFontSymbolicTrait] unsignedIntValue];
+        NSFontTraitMask mask = 0;
+        if (sym & kCTFontTraitBold) mask |= NSBoldFontMask;
+        if (sym & kCTFontTraitItalic) mask |= NSItalicFontMask;
+        if (!name) continue;
+        [out addObject:@[ name, style ?: @"Regular", @((mask & NSBoldFontMask) ? 9 : 5), @(mask) ]];
+    }
+    return out.count ? out : nil;
 }
 - (NSFontTraitMask)traitsOfFont:(NSFont *)f {
     CTFontSymbolicTraits t = CTFontGetSymbolicTraits(CT(f));
