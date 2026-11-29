@@ -247,6 +247,14 @@ void cg_polys_transform(struct cg_polys *s, CGAffineTransform t) {
         for (int k = 0; k < s->poly[i].count; k++) s->poly[i].pt[k] = cg_apply(t, s->poly[i].pt[k]);
 }
 
+/* Control-polygon leg length for choosing how many segments a curve gets:
+ * an estimate on drawing coordinates, so the overflow care in hypot() (slow
+ * in glibc) buys nothing. */
+static inline CGFloat span(CGPoint a, CGPoint b) {
+    CGFloat dx = b.x - a.x, dy = b.y - a.y;
+    return sqrt(dx * dx + dy * dy);
+}
+
 static int segments(CGFloat length, CGFloat tolerance) {
     int n = (int)ceil(sqrt(length / (tolerance * 8)));
     return n < 1 ? 1 : n > 200 ? 200 : n;
@@ -272,7 +280,7 @@ void cg_flatten(const struct cg_path *p, CGFloat tolerance, struct cg_polys *out
             last = e->p[0];
             break;
         case CG_QUAD: {
-            CGFloat len = hypot(e->p[0].x - last.x, e->p[0].y - last.y) + hypot(e->p[1].x - e->p[0].x, e->p[1].y - e->p[0].y);
+            CGFloat len = span(last, e->p[0]) + span(e->p[0], e->p[1]);
             int n = segments(len, tolerance);
             for (int k = 1; k <= n; k++) {
                 CGFloat t = (CGFloat)k / n, u = 1 - t;
@@ -283,8 +291,7 @@ void cg_flatten(const struct cg_path *p, CGFloat tolerance, struct cg_polys *out
             break;
         }
         case CG_CURVE: {
-            CGFloat len = hypot(e->p[0].x - last.x, e->p[0].y - last.y) + hypot(e->p[1].x - e->p[0].x, e->p[1].y - e->p[0].y) +
-                          hypot(e->p[2].x - e->p[1].x, e->p[2].y - e->p[1].y);
+            CGFloat len = span(last, e->p[0]) + span(e->p[0], e->p[1]) + span(e->p[1], e->p[2]);
             int n = segments(len, tolerance);
             for (int k = 1; k <= n; k++) {
                 CGFloat t = (CGFloat)k / n, u = 1 - t;
