@@ -7,6 +7,7 @@
  *                  drained one job at a time on the global queues
  *   custom         {object, SerialExecutor witness table}: the object's
  *                  enqueue, reached through a Swift helper in _Concurrency */
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,7 +63,19 @@ static void d_swift_bitten_concurrencyFailure(intptr_t code) {
 }
 DX_FN(swift_bitten_concurrencyFailure);
 
-int sw_on_main_thread(void) { return syscall(SYS_gettid) == getpid(); }
+/* (asked for every main-actor check: answered once per thread; after a
+ * fork the one thread left is the child's main thread) */
+static __thread int main_thread_cached = -1;
+static void main_thread_forked(void) { main_thread_cached = 1; }
+static void main_thread_watch_forks(void) { pthread_atfork(NULL, NULL, main_thread_forked); }
+int sw_on_main_thread(void) {
+    if (main_thread_cached < 0) {
+        static pthread_once_t once = PTHREAD_ONCE_INIT;
+        pthread_once(&once, main_thread_watch_forks);
+        main_thread_cached = syscall(SYS_gettid) == getpid();
+    }
+    return main_thread_cached;
+}
 
 uint8_t sw_job_priority(const sw_job *job) { return (uint8_t)(job->flags >> 8); }
 
