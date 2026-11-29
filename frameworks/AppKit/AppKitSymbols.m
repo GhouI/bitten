@@ -417,7 +417,36 @@ static int glyph(struct pen *p, const struct sym *s) {
         seg(p, 0.38, 0.8, 0.62, 0.8);
         return 1;
     }
-    if (!strcmp(b, "keyboard") || !strcmp(b, "command")) {
+    if (!strcmp(b, "command")) {
+        /* the place-of-interest sign: a square with a loop at each corner */
+        const CGFloat lo = 0.38, hi = 0.62, r = 0.11;
+        seg(p, lo, lo - r, lo, hi + r);
+        seg(p, hi, lo - r, hi, hi + r);
+        seg(p, lo - r, lo, hi + r, lo);
+        seg(p, lo - r, hi, hi + r, hi);
+        ring(p, lo - r, lo - r, r);
+        ring(p, hi + r, lo - r, r);
+        ring(p, lo - r, hi + r, r);
+        ring(p, hi + r, hi + r, r);
+        return 1;
+    }
+    if (!strcmp(b, "eye")) {
+        mv(p, 0.06, 0.5);
+        CGPathAddQuadCurveToPoint(p->stroke, &p->m, 0.5, 0.1, 0.94, 0.5);
+        CGPathAddQuadCurveToPoint(p->stroke, &p->m, 0.5, 0.9, 0.06, 0.5);
+        CGPathCloseSubpath(p->stroke);
+        ring(p, 0.5, 0.5, 0.15);
+        dot(p, 0.5, 0.5, 0.06);
+        return 1;
+    }
+    if (!strcmp(b, "lineweight")) {
+        /* three rules, thin to thick */
+        CGPathAddRect(p->fill, &p->m, CGRectMake(0.14, 0.22, 0.72, 0.05));
+        CGPathAddRect(p->fill, &p->m, CGRectMake(0.14, 0.44, 0.72, 0.09));
+        CGPathAddRect(p->fill, &p->m, CGRectMake(0.14, 0.68, 0.72, 0.14));
+        return 1;
+    }
+    if (!strcmp(b, "keyboard")) {
         box(p, 0.1, 0.28, 0.8, 0.44, 0.06);
         for (int i = 0; i < 4; i++) dot(p, 0.25 + 0.17 * i, 0.42, 0.035);
         seg(p, 0.3, 0.58, 0.7, 0.58);

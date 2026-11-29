@@ -1,6 +1,7 @@
 // System symbol images are drawn from their names: each known name puts
 // ink in its square, filled variants knock their glyph out of the fill,
-// and unknown names still draw something. SYMBOLS_PPM=path writes the grid.
+// and unknown names still draw something (an outline, unlike eye or
+// lineweight); command is its looped square, not a keyboard. SYMBOLS_PPM=path writes the grid.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,7 +17,7 @@ static const char *names[] = {
     "questionmark.circle", "info.circle", "line.3.horizontal", "bolt.horizontal.circle",
     "clock", "globe", "lock", "circle.lefthalf.filled",
     "arrow.up.and.down", "chevron.left.forwardslash.chevron.right", "person", "no.such.symbol",
-    "rectangle.split.2x1", "rectangle.split.1x2",
+    "rectangle.split.2x1", "rectangle.split.1x2", "command", "keyboard", "eye", "lineweight",
 };
 enum { N = sizeof names / sizeof *names, S = 32, COLS = 8 };
 
@@ -55,6 +56,21 @@ int main(void) {
             for (int y = y0; y < y0 + 4; y++) dark[k] |= px[(y * W + x) * 4] < 0x80;
         }
         CHECK(!dark[0] && dark[1]);
+        /* the stand-in for an unknown name is an outline, empty in the
+         * middle; the eye's pupil and the middle rule are not */
+        int centre[3] = {31, 36, 37};
+        for (int k = 0; k < 3; k++) {
+            int i = centre[k], x = (i % COLS) * S + S / 2, y = (i / COLS) * S + S / 2;
+            CHECK((px[(y * W + x) * 4] < 0x80) == (k > 0));
+        }
+        /* command is the looped square, not the keyboard */
+        int differ = 0;
+        for (int y = 0; y < S; y++)
+            for (int x = 0; x < S; x++) {
+                int a = ((34 / COLS) * S + y) * W + (34 % COLS) * S + x, b = ((35 / COLS) * S + y) * W + (35 % COLS) * S + x;
+                differ += (px[a * 4] < 0x80) != (px[b * 4] < 0x80);
+            }
+        CHECK(differ > 40);
         if (getenv("SYMBOLS_PPM")) {
             FILE *f = fopen(getenv("SYMBOLS_PPM"), "wb");
             fprintf(f, "P6 %d %d 255\n", W, H);

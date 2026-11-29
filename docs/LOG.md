@@ -7262,3 +7262,13 @@ showed a placeholder for the pi logo. A payload starting with KCBC now runs
 to the end of the rendition; all 165 glyphs decode.
 - Test: tests/appkit/catalog.m gains a two-band rendition.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Symbols: command, eye, lineweight
+
+A symbol-debug walk of the target app found `eye` (main-window toolbar) and
+`lineweight` (Settings) drawn as the unknown-name outline, and `command`
+(toolbar) drawn as a keyboard. They now have their own glyphs: the looped
+square of ⌘, an eye with iris and pupil, and three rules thin to thick.
+- Test: tests/appkit/symbols.m checks that eye and lineweight are not the
+  stand-in and that command differs from keyboard.
+Target app (total `^MISSING`): 0 -> 0.
