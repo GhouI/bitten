@@ -86,28 +86,79 @@ internal func _stripDiacritics(_ s: String) -> String {
   return _bitten_normalize(out, form: 0)
 }
 
-/// Compares two strings with NSString's options: case and diacritic
-/// insensitivity and numeric runs.
-internal func _foundationCompare(_ lhs: String, _ rhs: String, _ options: String.CompareOptions) -> ComparisonResult {
-  let caseless = options.contains(.caseInsensitive), accentless = options.contains(.diacriticInsensitive)
-  func prepare(_ s: String) -> [Character] {
-    var t = accentless ? _stripDiacritics(s) : s
-    if caseless { t = t.lowercased() }
-    return Array(t)
+/// The scalars a string compares and searches by under NSString's options:
+/// canonically decomposed (unless .literal), compatibility-decomposed for
+/// .widthInsensitive, accents dropped for .diacriticInsensitive, and fully
+/// case-folded for .caseInsensitive ("Straße" is "strasse", "ﬁ" is "fi").
+internal func _foldedScalars(_ s: Substring, _ options: String.CompareOptions) -> [UInt32] {
+  let caseless = options.contains(.caseInsensitive)
+  // ASCII needs no normalization: only case.
+  if s.utf8.allSatisfy({ $0 < 0x80 }) {
+    return s.utf8.map { b in caseless && b >= 0x41 && b <= 0x5A ? UInt32(b) + 32 : UInt32(b) }
   }
-  let a = prepare(lhs)
-  let b = prepare(rhs)
+  var t = String(s)
+  if options.contains(.widthInsensitive) {
+    t = _bitten_normalize(t, form: 3)
+  } else if !options.contains(.literal) {
+    t = _bitten_normalize(t, form: 1)
+  }
+  var out: [UInt32] = []
+  out.reserveCapacity(t.unicodeScalars.count)
+  let accentless = options.contains(.diacriticInsensitive)
+  for u in t.unicodeScalars {
+    if accentless && u.properties.generalCategory == .nonspacingMark { continue }
+    if caseless {
+      switch u.value {
+      case 0xDF, 0x1E9E: out += [0x73, 0x73]                  // ß ẞ
+      case 0xFB00: out += [0x66, 0x66]                        // ﬀ
+      case 0xFB01: out += [0x66, 0x69]                        // ﬁ
+      case 0xFB02: out += [0x66, 0x6C]                        // ﬂ
+      case 0xFB03: out += [0x66, 0x66, 0x69]                  // ﬃ
+      case 0xFB04: out += [0x66, 0x66, 0x6C]                  // ﬄ
+      case 0xFB05, 0xFB06: out += [0x73, 0x74]                // ﬅ ﬆ
+      case 0x3C2: out.append(0x3C3)                           // ς
+      default:
+        for l in u.properties.lowercaseMapping.unicodeScalars { out.append(l.value) }
+      }
+    } else {
+      out.append(u.value)
+    }
+  }
+  return out
+}
+
+/// Where a scalar falls in a localized (collation) order, roughly as ICU's
+/// root collation has it: spaces, then punctuation, symbols, digits, and
+/// letters last.
+internal func _collationClass(_ v: UInt32) -> Int {
+  guard let u = Unicode.Scalar(v) else { return 4 }
+  switch u.properties.generalCategory {
+  case .spaceSeparator, .lineSeparator, .paragraphSeparator, .control: return 0
+  case .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation, .initialPunctuation,
+       .finalPunctuation, .otherPunctuation: return 1
+  case .mathSymbol, .currencySymbol, .modifierSymbol, .otherSymbol: return 2
+  case .decimalNumber, .letterNumber, .otherNumber: return 3
+  default: return 4
+  }
+}
+
+/// Compares two strings with NSString's options (case, diacritics, width,
+/// numeric runs). Localized comparisons order scalars as a collation does.
+internal func _foundationCompare(_ lhs: String, _ rhs: String, _ options: String.CompareOptions,
+                                 localized: Bool = false) -> ComparisonResult {
+  let a = _foldedScalars(lhs[...], options), b = _foldedScalars(rhs[...], options)
   let numeric = options.contains(.numeric)
+  func digit(_ v: UInt32) -> Bool { return v >= 0x30 && v <= 0x39 }
   var i = 0, j = 0
   while i < a.count && j < b.count {
-    if numeric && _isDigit(a[i]) && _isDigit(b[j]) {
+    if numeric && digit(a[i]) && digit(b[j]) {
       var ei = i, ej = j
-      while ei < a.count && _isDigit(a[ei]) { ei += 1 }
-      while ej < b.count && _isDigit(b[ej]) { ej += 1 }
+      while ei < a.count && digit(a[ei]) { ei += 1 }
+      while ej < b.count && digit(b[ej]) { ej += 1 }
       // Compare digit runs as numbers: strip leading zeros, then by length.
       var si = i, sj = j
-      while si < ei - 1 && a[si] == "0" { si += 1 }
-      while sj < ej - 1 && b[sj] == "0" { sj += 1 }
+      while si < ei - 1 && a[si] == 0x30 { si += 1 }
+      while sj < ej - 1 && b[sj] == 0x30 { sj += 1 }
       if ei - si != ej - sj { return ei - si < ej - sj ? .orderedAscending : .orderedDescending }
       var k = 0
       while si + k < ei {
@@ -118,10 +169,13 @@ internal func _foundationCompare(_ lhs: String, _ rhs: String, _ options: String
       j = ej
       continue
     }
-    if a[i] != b[j] {
-      let x = String(a[i]).unicodeScalars.first!.value, y = String(b[j]).unicodeScalars.first!.value
-      if x != y { return x < y ? .orderedAscending : .orderedDescending }
-      return String(a[i]) < String(b[j]) ? .orderedAscending : .orderedDescending
+    let x = a[i], y = b[j]
+    if x != y {
+      if localized {
+        let cx = _collationClass(x), cy = _collationClass(y)
+        if cx != cy { return cx < cy ? .orderedAscending : .orderedDescending }
+      }
+      return x < y ? .orderedAscending : .orderedDescending
     }
     i += 1
     j += 1
@@ -133,32 +187,42 @@ internal func _foundationCompare(_ lhs: String, _ rhs: String, _ options: String
 // MARK: - searching
 
 extension StringProtocol {
-  /// Finds `target` in `searchRange` (Character offsets), honoring the
-  /// case-insensitive, backwards and anchored options.
+  /// Finds `target` in `hay[lo..<hi]` (Character offsets) under the
+  /// options (case, diacritics, width, backwards, anchored). Both are
+  /// compared as folded scalars; a match starts and ends on characters.
   internal func _foundationFind(_ target: [Character], in hay: [Character], _ options: String.CompareOptions,
                                 from lo: Int, to hi: Int) -> Swift.Range<Int>? {
-    if target.isEmpty { return nil }
-    let fold = options.contains(.caseInsensitive)
-    func eq(_ x: Character, _ y: Character) -> Bool { return fold ? x.lowercased() == y.lowercased() : x == y }
-    func matches(at p: Int) -> Bool {
-      if p < lo || p + target.count > hi { return false }
-      for k in 0..<target.count where !eq(hay[p + k], target[k]) { return false }
-      return true
+    if target.isEmpty || lo >= hi { return nil }
+    let needle = _foldedScalars(String(target)[...], options)
+    if needle.isEmpty { return nil }
+    // The folded scalars of hay[lo..<hi], and where each character's start.
+    var units: [UInt32] = []
+    var starts: [Int] = []   // unit offset of each character in lo..<hi, then the end
+    for k in lo..<hi {
+      starts.append(units.count)
+      units += _foldedScalars(String(hay[k])[...], options)
     }
-    if hi - lo < target.count { return nil }
+    starts.append(units.count)
+    var charAt: [Int: Int] = [:]   // unit offset of a character's start -> its index
+    for (n, u) in starts.enumerated() where charAt[u] == nil { charAt[u] = n }
+    func match(_ p: Int) -> Swift.Range<Int>? {
+      guard p + needle.count <= units.count, let first = charAt[p], let last = charAt[p + needle.count] else { return nil }
+      for k in 0..<needle.count where units[p + k] != needle[k] { return nil }
+      return (lo + first)..<(lo + last)
+    }
     if options.contains(.backwards) {
-      if options.contains(.anchored) { return matches(at: hi - target.count) ? (hi - target.count)..<hi : nil }
-      var p = hi - target.count
-      while p >= lo {
-        if matches(at: p) { return p..<(p + target.count) }
+      if options.contains(.anchored) { return match(units.count - needle.count) }
+      var p = units.count - needle.count
+      while p >= 0 {
+        if let r = match(p) { return r }
         p -= 1
       }
       return nil
     }
-    if options.contains(.anchored) { return matches(at: lo) ? lo..<(lo + target.count) : nil }
-    var p = lo
-    while p + target.count <= hi {
-      if matches(at: p) { return p..<(p + target.count) }
+    if options.contains(.anchored) { return match(0) }
+    var p = 0
+    while p + needle.count <= units.count {
+      if let r = match(p) { return r }
       p += 1
     }
     return nil
@@ -222,19 +286,21 @@ extension StringProtocol {
     return _foundationCompare(String(self), String(aString), .caseInsensitive)
   }
   public func localizedCompare<T: StringProtocol>(_ aString: T) -> ComparisonResult {
-    return _foundationCompare(String(self), String(aString), [])
+    return _foundationCompare(String(self), String(aString), [], localized: true)
   }
+  /// (A collation's case-insensitive level ignores width as well as case.)
   public func localizedCaseInsensitiveCompare<T: StringProtocol>(_ aString: T) -> ComparisonResult {
-    return _foundationCompare(String(self), String(aString), .caseInsensitive)
+    return _foundationCompare(String(self), String(aString), [.caseInsensitive, .widthInsensitive], localized: true)
   }
   /// As the Finder sorts: digits as numbers, case and accents ignored, and
   /// then, between strings that differ only so, lower case first and
   /// unaccented first (the collation's later levels).
   public func localizedStandardCompare<T: StringProtocol>(_ string: T) -> ComparisonResult {
     let a = String(self), b = String(string)
-    let primary = _foundationCompare(a, b, [.caseInsensitive, .diacriticInsensitive, .numeric])
+    let primary = _foundationCompare(a, b, [.caseInsensitive, .diacriticInsensitive, .widthInsensitive, .numeric],
+                                     localized: true)
     if primary != .orderedSame { return primary }
-    let accents = _foundationCompare(a, b, [.caseInsensitive, .numeric])
+    let accents = _foundationCompare(a, b, [.caseInsensitive, .widthInsensitive, .numeric], localized: true)
     if accents != .orderedSame { return accents }
     // lower case before upper case, character by character
     for (x, y) in zip(a, b) where x != y {
@@ -246,7 +312,12 @@ extension StringProtocol {
   public func folding(options: String.CompareOptions = [], locale: Locale?) -> String {
     var s = String(self)
     if options.contains(.diacriticInsensitive) { s = _stripDiacritics(s) }
-    if options.contains(.caseInsensitive) { s = s.lowercased() }
+    if options.contains(.caseInsensitive) {
+      // full case folding ("Straße" is "strasse"), recomposed
+      var t = String.UnicodeScalarView()
+      for v in _foldedScalars(s[...], [.caseInsensitive, .literal]) { if let u = Unicode.Scalar(v) { t.append(u) } }
+      s = _bitten_normalize(String(t), form: 0)
+    }
     if options.contains(.widthInsensitive) { s = _bitten_normalize(s, form: 2) }
     return s
   }

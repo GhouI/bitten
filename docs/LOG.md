@@ -6674,3 +6674,25 @@ Target app (total `^MISSING`): 0 -> 0.
 A benchmark for the Settings speed work. It runs the target app, clicks through every Settings page, and prints the CPU time the process used, over several runs. Before, this measurement was a script kept outside the repository. NEXT.md now quotes its figure: about 4 s for nine page switches, including what the idle terminals use.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## String search and comparison differential test
+
+A new test (`strbehaviour`, 85 cases from swift-foundation) covers the target app's most-used String APIs: trimming, the contains variants, comparisons and sorting, `range(of:options:range:)`, `replacingOccurrences` and `folding`.
+
+How strings are now compared and searched:
+- Comparisons and searches work on folded scalars:
+  - canonically decomposed, unless `.literal`;
+  - compatibility-decomposed for `.widthInsensitive`;
+  - without accents for `.diacriticInsensitive`;
+  - fully case-folded for `.caseInsensitive` ("Straße" matches "strasse", "ﬁ" matches "fi").
+- Because they compare decomposed text, "Ábc" now sorts just after "abc", where it used to sort after every ASCII letter.
+- A diacritic-insensitive search finds accented text, including searches that run backwards and `replacingOccurrences`. A match still starts and ends on whole characters.
+- Localized comparisons order text roughly as a collation does: spaces, then punctuation, symbols, digits and letters. So "_x" sorts before "9".
+- `localizedCaseInsensitiveCompare` also ignores width, as a collation's secondary level does.
+- `folding(.caseInsensitive)` folds fully.
+
+Left out of the test:
+- U+200B, which is whitespace only on Linux.
+- `contains("")`, because which overload a test picks differs. The target app calls Foundation's.
+
+Target app (total `^MISSING`): 0 -> 0.
