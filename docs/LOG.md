@@ -7175,3 +7175,12 @@ A new differential test, tests/swiftlib/umbehaviour.swift, covers 21 cases of UR
 - `lastPathComponent` splits the encoded path before decoding, so an escaped "/" stays inside the component.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Date.ISO8601FormatStyle: parsing by the style, and week dates
+
+A new differential test, tests/swiftlib/isobehaviour.swift, has 49 cases against swift-foundation: the target app's own style (separators, fractional seconds, UTC), time zones, date-only, time-only and week-date styles, round trips, and parsing. Fixed:
+- **Parsing** now reads the style's fields in order with its separators exactly. Before, it guessed separators: it took a space for `T`, and dates with no separators at all for the default style. Fractional seconds and the colon in an offset stay optional, as swift-foundation has them.
+- **Missing fields.** Fields a style leaves out are 1970-01-01 and midnight, so a time-only style reads back its own output.
+- **Week dates** (`year().weekOfYear().day()`) are ISO 8601 week dates: the week-numbering year, the week, and the weekday from Monday as 1. Before, they printed the calendar year and the day of the month, and did not parse.
+
+Target app (total `^MISSING`): 0 -> 0.

@@ -1191,10 +1191,12 @@ extension Date {
       func two(_ v: Int) -> String { return v < 10 ? "0\(v)" : "\(v)" }
       let ds = dateSeparator.rawValue, ts = timeSeparator.rawValue
       var date: [String] = []
-      if _parts.contains("year") { date.append("\(c.year)") }
+      let week = _parts.contains("week")
+      let iso = Date.ISO8601FormatStyle._isoWeek(value.timeIntervalSince1970 + Double(offset))
+      if _parts.contains("year") { date.append(week ? "\(iso.year)" : "\(c.year)") }
       if _parts.contains("month") { date.append(two(c.month)) }
-      if _parts.contains("week") { date.append("W" + two((c.dayOfYear + 6) / 7)) }
-      if _parts.contains("day") { date.append(two(c.day)) }
+      if week { date.append("W" + two(iso.week)) }
+      if _parts.contains("day") { date.append(week ? two(iso.weekday) : two(c.day)) }
       var out = date.joined(separator: ds)
       if _parts.contains("time") {
         if !out.isEmpty { out += _dateTimeSeparator }
@@ -1238,79 +1240,124 @@ extension Date {
       return s
     }
 
-    /// Dates in this shape (separators optional where they may be omitted;
-    /// Z or an offset; fractional seconds when present).
+    /// ISO 8601 week date of a local time (seconds since 1970 with the
+    /// zone's offset added): week-numbering year, week and weekday
+    /// (Monday 1).
+    internal static func _isoWeek(_ local: Double) -> (year: Int, week: Int, weekday: Int) {
+      let days = Int((local / 86400).rounded(.down))
+      let weekday = ((days % 7 + 7) % 7 + 3) % 7 + 1   // 1970-01-01 was a Thursday
+      // the Thursday of this week decides the year
+      let thursday = days - weekday + 4
+      var secs = time_t(thursday * 86400)
+      var t = tm()
+      gmtime_r(&secs, &t)
+      let year = Int(t.tm_year) + 1900
+      let week = Int(t.tm_yday) / 7 + 1
+      return (year, week, weekday)
+    }
+    /// Days since 1970 of the Monday of week 1 of an ISO week-numbering year.
+    internal static func _isoWeekOneMonday(_ year: Int) -> Int {
+      var t = tm()
+      t.tm_year = Int32(year - 1900)
+      t.tm_mon = 0
+      t.tm_mday = 4
+      let jan4 = Int(timegm(&t) / 86400)
+      let weekday = ((jan4 % 7 + 7) % 7 + 3) % 7 + 1
+      return jan4 - (weekday - 1)
+    }
+
+    /// Dates in this style's shape, as swift-foundation reads them: its
+    /// fields in order with its separators exactly; fractional seconds and
+    /// the colon in an offset optional; fields it leaves out are 1970-01-01
+    /// and midnight.
     public func parse(_ value: String) throws -> Date {
+      let fail = _FormatError(description: "Cannot parse \(value) as an ISO 8601 date")
       let chars = Array(value)
       var i = 0
       func number(_ n: Int) -> Int? {
         guard i + n <= chars.count else { return nil }
         var v = 0
         for c in chars[i..<(i + n)] {
-          guard let d = c.wholeNumberValue else { return nil }
+          guard c.isASCII, let d = c.wholeNumberValue else { return nil }
           v = v * 10 + d
         }
         i += n
         return v
       }
-      func skip(_ set: String) { if i < chars.count, set.contains(chars[i]) { i += 1 } }
-      guard let y = number(4) else { throw _FormatError(description: "Cannot parse \(value) as an ISO 8601 date") }
-      skip("-")
-      guard let mo = number(2) else { throw _FormatError(description: "Cannot parse \(value)") }
-      skip("-")
-      guard let d = number(2) else { throw _FormatError(description: "Cannot parse \(value)") }
+      func expect(_ sep: String) -> Bool {
+        for c in sep {
+          guard i < chars.count, chars[i] == c else { return false }
+          i += 1
+        }
+        return true
+      }
+      let all = _parts.isEmpty
+      let wantYear = all || _parts.contains("year"), wantMonth = all || _parts.contains("month")
+      let wantWeek = !all && _parts.contains("week"), wantDay = all || _parts.contains("day")
+      let wantTime = all || _parts.contains("time"), wantZone = all || _parts.contains("zone")
+      var y = 1970, mo = 1, d = 1, week = 1
+      var first = true
+      func dateField(_ n: Int, _ prefix: String = "") throws -> Int {
+        if !first { guard expect(dateSeparator.rawValue) else { throw fail } }
+        first = false
+        guard expect(prefix), let v = number(n) else { throw fail }
+        return v
+      }
+      if wantYear { y = try dateField(4) }
+      if wantMonth { mo = try dateField(2) }
+      if wantWeek { week = try dateField(2, "W") }
+      if wantDay { d = try dateField(2) }
       var h = 0, mi = 0, se = 0
       var frac = 0.0
-      var offset = 0
-      if i < chars.count, chars[i] == "T" || chars[i] == " " || chars[i] == "t" {
-        i += 1
-        guard let hh = number(2) else { throw _FormatError(description: "Cannot parse \(value)") }
-        skip(":")
-        guard let mm = number(2) else { throw _FormatError(description: "Cannot parse \(value)") }
-        h = hh
-        mi = mm
-        skip(":")
-        if let ss = number(2) { se = ss }
-        if i < chars.count, chars[i] == "." || chars[i] == "," {
+      if wantTime {
+        if !first { guard expect(_dateTimeSeparator) else { throw fail } }
+        guard let hh = number(2), expect(timeSeparator.rawValue), let mm = number(2), expect(timeSeparator.rawValue),
+              let ss = number(2) else { throw fail }
+        h = hh; mi = mm; se = ss
+        if i < chars.count, chars[i] == "." {
           i += 1
           var digits = "0."
-          while i < chars.count, let dgt = chars[i].wholeNumberValue {
+          while i < chars.count, chars[i].isASCII, let dgt = chars[i].wholeNumberValue {
             digits += String(dgt)
             i += 1
           }
+          guard digits.count > 2 else { throw fail }
           frac = Double(digits) ?? 0
         }
-        if i < chars.count {
-          if chars[i] == "Z" || chars[i] == "z" {
-            i += 1
-          } else if chars[i] == "+" || chars[i] == "-" {
-            let neg = chars[i] == "-"
-            i += 1
-            guard let oh = number(2) else { throw _FormatError(description: "Cannot parse \(value)") }
-            skip(":")
-            let om = number(2) ?? 0
-            offset = (oh * 3600 + om * 60) * (neg ? -1 : 1)
-          }
+      }
+      var offset: Int? = nil
+      if wantZone && i < chars.count {
+        if chars[i] == "Z" {
+          i += 1
+          offset = 0
+        } else if chars[i] == "+" || chars[i] == "-" {
+          let neg = chars[i] == "-"
+          i += 1
+          guard let oh = number(2) else { throw fail }
+          if i < chars.count, chars[i] == ":" { i += 1 }
+          guard let om = number(2) else { throw fail }
+          offset = (oh * 3600 + om * 60) * (neg ? -1 : 1)
         } else {
-          offset = timeZone.secondsFromGMT()
+          throw fail
         }
-      } else if _parts.isEmpty || _parts.contains("time") {
-        // the whole style, or one with a time, needs the time
-        throw _FormatError(description: "Cannot parse \(value) as an ISO 8601 date")
       }
-      guard i == chars.count, (1...12).contains(mo), (1...31).contains(d), h < 25, mi < 60, se < 61 else {
-        throw _FormatError(description: "Cannot parse \(value) as an ISO 8601 date")
+      guard i == chars.count, h < 25, mi < 60, se < 61 else { throw fail }
+      var days: Int
+      if wantWeek {
+        guard (1...53).contains(week), (1...7).contains(d) else { throw fail }
+        days = Date.ISO8601FormatStyle._isoWeekOneMonday(y) + (week - 1) * 7 + (d - 1)
+      } else {
+        guard (1...12).contains(mo), (1...31).contains(d) else { throw fail }
+        var tmv = tm()
+        tmv.tm_year = Int32(y - 1900)
+        tmv.tm_mon = Int32(mo - 1)
+        tmv.tm_mday = Int32(d)
+        days = Int(timegm(&tmv) / 86400)
       }
-      var tmv = tm()
-      tmv.tm_year = Int32(y - 1900)
-      tmv.tm_mon = Int32(mo - 1)
-      tmv.tm_mday = Int32(d)
-      tmv.tm_hour = Int32(h)
-      tmv.tm_min = Int32(mi)
-      tmv.tm_sec = Int32(se)
-      let utc = timegm(&tmv)
+      let local = Double(days * 86400 + h * 3600 + mi * 60 + se)
+      let zone = offset ?? timeZone.secondsFromGMT(for: Date(timeIntervalSince1970: local))
       // Dates count from 2001: the fraction is added there, as Apple's does.
-      return Date(timeIntervalSinceReferenceDate: Double(utc - offset) - Date.timeIntervalBetween1970AndReferenceDate + frac)
+      return Date(timeIntervalSinceReferenceDate: local - Double(zone) - Date.timeIntervalBetween1970AndReferenceDate + frac)
     }
   }
 }
