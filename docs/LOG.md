@@ -6756,3 +6756,13 @@ Target app (total `^MISSING`): 0 -> 0.
 A new SwiftUI check (`scrollanchor`) covers a long list and a short one anchored at the bottom.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## SwiftUI: short names for places in the tree
+
+State is keyed by a view's place in the tree. That place used to be a path string that grew one step per level ("/0/m/c/3/content/…"). Every node copied its parent's string into a new allocation, and every state lookup hashed and compared the long string. In a profile of Settings page switches, `__StringStorage` creation was the largest source of mallocs while building trees, and `_StringGuts.append` took 7% of it.
+
+Each step from a place (a child index or a name) is now numbered once in a table, and a place is named by its number ("~1k3"). Names stay a few characters at any depth, short enough to need no allocation. They only name state and are never taken apart, so nothing else changes.
+
+Tree building fell from 21.9% to 19.6% of samples. Mallocs under it fell from 9.4% to 5.9%. Screenshots are unchanged.
+
+Target app (total `^MISSING`): 0 -> 0.
