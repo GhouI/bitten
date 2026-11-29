@@ -7139,3 +7139,11 @@ Target app (total `^MISSING`): 0 -> 0.
 docs/NEXT.md now lists the latest settled work: automatic key-value observing, the NSOperationQueue race, pending SwiftUI changes and the text caches.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## NSFontManager lists a family's members
+
+`availableMembersOfFontFamily:` always answered a single "Regular" member. It now lists each face of the family from CoreText's matching descriptors: PostScript name, style name, weight (5 regular, 9 bold) and traits. For an Apple family served by a stand-in, as with any font, these are the Apple names, so Menlo gives Regular, Bold, Italic and Bold Italic as on a Mac. tests/appkit/basics.m checks Menlo's four members and an empty family name.
+
+(Looked into while checking the Terminal page's font style picker: its menu, built by the target app through CoreText, shows "Regular" alone. CoreText returns all four faces, so the app most likely leaves out the bold and italic variants itself.)
+
+Target app (total `^MISSING`): 0 -> 0.
