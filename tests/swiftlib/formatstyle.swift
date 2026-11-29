@@ -8,8 +8,10 @@ import RegexBuilder
   var bad = 0
   let us = Locale(identifier: "en_US"), de = Locale(identifier: "de_DE")
   if 1234567.formatted(.number.locale(us)) != "1,234,567" { bad |= 1 }
-  if 12345.6789.formatted(.number.locale(us)) != "12,345.679" { bad |= 2 }
-  if 12345.6789.formatted(.number.locale(de)) != "12.345,679" { bad |= 4 }
+  // (up to six fraction digits by default, as ICU gives: pi is "3.141593")
+  if Double.pi.formatted(.number.locale(us)) != "3.141593" { bad |= 2 }
+  if 12345.6789.formatted(.number.locale(us)) != "12,345.6789" { bad |= 2 }
+  if 12345.6789.formatted(.number.locale(de)) != "12.345,6789" { bad |= 4 }
   if 3.14159.formatted(FloatingPointFormatStyle<Double>(locale: us).precision(.fractionLength(2))) != "3.14" { bad |= 8 }
   if 2.0.formatted(FloatingPointFormatStyle<Double>(locale: us).precision(.fractionLength(1...3))) != "2.0" { bad |= 0x10 }
   if 1234.5.formatted(FloatingPointFormatStyle<Double>(locale: us).grouping(.never)) != "1234.5" { bad |= 0x20 }

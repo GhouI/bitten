@@ -53,6 +53,18 @@ extension Locale {
   }
 }
 
+extension Locale {
+  /// "%" as the locale writes it after a number: some languages put a
+  /// no-break space before it.
+  internal var _percentSuffix: String {
+    switch _language {
+    case "fr": return "\u{202F}%"
+    case "de", "es", "sv", "nb", "da", "fi", "cs", "ru", "uk", "pl": return "\u{00A0}%"
+    default: return "%"
+    }
+  }
+}
+
 // ---- numbers ----
 
 public enum NumberFormatStyleConfiguration {
@@ -219,7 +231,7 @@ internal struct _DecimalDigits {
 /// A number as the style shows it: precision, grouping, sign, notation,
 /// rounding and the locale's separators.
 internal func _formatNumber(_ input: Double, _ settings: _NumberSettings, locale: Locale, defaultMaxFraction: Int,
-                            suffix: String = "") -> String {
+                            suffix: String = "", exact: String? = nil) -> String {
   var value = input * settings.scale
   if value.isNaN { return "NaN" }
   if value.isInfinite { return value < 0 ? "-∞" : "∞" }
@@ -252,6 +264,12 @@ internal func _formatNumber(_ input: Double, _ settings: _NumberSettings, locale
   }
   let negative = value < 0 || (value == 0 && value.sign == .minus)
   var d = _DecimalDigits(value)
+  if let e = exact, settings.scale == 1, settings.notation.kind == 0, settings.roundingIncrement == nil {
+    // An integer's own digits: a Double has only 53 bits of them.
+    let ds = e.compactMap { c -> UInt8? in c.wholeNumberValue.map { UInt8($0) } }
+    let trimmed = Array(ds.drop { $0 == 0 })
+    if !trimmed.isEmpty { d.digits = trimmed; d.point = trimmed.count }
+  }
   if let maxS = settings.precision?.maxSignificant {
     d.round(fraction: maxS - d.point, rule: rule, negative: negative)
     let minS = settings.precision?.minSignificant ?? 1
@@ -336,7 +354,7 @@ public struct IntegerFormatStyle<Value: BinaryInteger>: FormatStyle, Sendable, _
   public init(locale: Locale = .autoupdatingCurrent) { self.locale = locale }
 
   public func format(_ value: Value) -> String {
-    return _formatNumber(Double(value), _settings, locale: locale, defaultMaxFraction: 0)
+    return _formatNumber(Double(value), _settings, locale: locale, defaultMaxFraction: 0, exact: String(value))
   }
   public func locale(_ locale: Locale) -> IntegerFormatStyle { var s = self; s.locale = locale; return s }
 
@@ -357,7 +375,8 @@ public struct IntegerFormatStyle<Value: BinaryInteger>: FormatStyle, Sendable, _
   public func scale(_ multiplicand: Double) -> Self { return _with { $0.scale = multiplicand } }
     public init(locale: Locale = .autoupdatingCurrent) { self.locale = locale }
     public func format(_ value: Value) -> String {
-      return _formatNumber(Double(value), _settings, locale: locale, defaultMaxFraction: 0, suffix: "%")
+      return _formatNumber(Double(value), _settings, locale: locale, defaultMaxFraction: 0, suffix: locale._percentSuffix,
+                           exact: String(value))
     }
     public func locale(_ locale: Locale) -> Percent { var s = self; s.locale = locale; return s }
   }
@@ -403,7 +422,7 @@ public struct FloatingPointFormatStyle<Value: BinaryFloatingPoint>: FormatStyle,
   public init(locale: Locale = .autoupdatingCurrent) { self.locale = locale }
 
   public func format(_ value: Value) -> String {
-    return _formatNumber(Double(value), _settings, locale: locale, defaultMaxFraction: 3)
+    return _formatNumber(Double(value), _settings, locale: locale, defaultMaxFraction: 6)
   }
   public func locale(_ locale: Locale) -> FloatingPointFormatStyle { var s = self; s.locale = locale; return s }
 
@@ -424,7 +443,7 @@ public struct FloatingPointFormatStyle<Value: BinaryFloatingPoint>: FormatStyle,
   public func scale(_ multiplicand: Double) -> Self { return _with { $0.scale = multiplicand } }
     public init(locale: Locale = .autoupdatingCurrent) { self.locale = locale }
     public func format(_ value: Value) -> String {
-      return _formatNumber(Double(value) * 100, _settings, locale: locale, defaultMaxFraction: 3, suffix: "%")
+      return _formatNumber(Double(value) * 100, _settings, locale: locale, defaultMaxFraction: 6, suffix: locale._percentSuffix)
     }
     public func locale(_ locale: Locale) -> Percent { var s = self; s.locale = locale; return s }
   }
@@ -634,13 +653,29 @@ extension FormatStyle where Self == Decimal.FormatStyle.Currency {
 
 public struct ByteCountFormatStyle: FormatStyle, Sendable {
   public enum Style: Int, Codable, Hashable, Sendable { case file, memory, decimal, binary }
+  /// The units a count may be shown in (the same bits as ByteCountFormatter's).
+  public struct Units: OptionSet, Codable, Hashable, Sendable {
+    public var rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+    public static var bytes: Units { return Units(rawValue: 1 << 0) }
+    public static var kb: Units { return Units(rawValue: 1 << 1) }
+    public static var mb: Units { return Units(rawValue: 1 << 2) }
+    public static var gb: Units { return Units(rawValue: 1 << 3) }
+    public static var tb: Units { return Units(rawValue: 1 << 4) }
+    public static var pb: Units { return Units(rawValue: 1 << 5) }
+    public static var eb: Units { return Units(rawValue: 1 << 6) }
+    public static var zb: Units { return Units(rawValue: 1 << 7) }
+    public static var ybOrHigher: Units { return Units(rawValue: 0x0FF << 8) }
+    public static var all: Units { return Units(rawValue: 0x0FFFF) }
+    public static var `default`: Units { return all }
+  }
   public var style: Style
-  public var allowedUnits: ByteCountFormatter.Units
+  public var allowedUnits: Units
   public var spellsOutZero: Bool
   public var includesActualByteCount: Bool
   public var locale: Locale
 
-  public init(style: Style = .file, allowedUnits: ByteCountFormatter.Units = .useAll, spellsOutZero: Bool = true,
+  public init(style: Style = .file, allowedUnits: Units = .all, spellsOutZero: Bool = true,
               includesActualByteCount: Bool = false, locale: Locale = .autoupdatingCurrent) {
     self.style = style
     self.allowedUnits = allowedUnits
@@ -652,9 +687,16 @@ public struct ByteCountFormatStyle: FormatStyle, Sendable {
     let base: Double = style == .memory || style == .binary ? 1024 : 1000
     if value == 0 && spellsOutZero { return "Zero kB" }
     let names = ["bytes", "kB", "MB", "GB", "TB", "PB"]
-    var v = Double(value), k = 0
-    while Swift.abs(v) >= base && k < names.count - 1 { v /= base; k += 1 }
-    if k == 0 { return "\(value) \(Swift.abs(value) == 1 ? "byte" : "bytes")" }
+    // A unit is used from one of the unit below it short of a whole one
+    // (999 bytes is "1 kB" in decimal units; 1,023 bytes is "1 kB" in binary).
+    var k = 0
+    let a = Swift.abs(Double(value))
+    while k < names.count - 1 && a >= pow(base, Double(k + 1)) - pow(base, Double(k)) { k += 1 }
+    let v = Double(value) / pow(base, Double(k))
+    if k == 0 {
+      let n = _formatNumber(Double(value), _NumberSettings(), locale: locale, defaultMaxFraction: 0, exact: String(value))
+      return "\(n) \(Swift.abs(value) == 1 ? "byte" : "bytes")"
+    }
     var settings = _NumberSettings()
     settings.precision = .fractionLength(0...(k == 1 ? 0 : k == 2 ? 1 : 2))
     let text = _formatNumber(v, settings, locale: locale, defaultMaxFraction: 0)
@@ -681,7 +723,7 @@ public struct ByteCountFormatStyle: FormatStyle, Sendable {
   }
 }
 extension FormatStyle where Self == ByteCountFormatStyle {
-  public static func byteCount(style: ByteCountFormatStyle.Style, allowedUnits: ByteCountFormatter.Units = .useAll,
+  public static func byteCount(style: ByteCountFormatStyle.Style, allowedUnits: ByteCountFormatStyle.Units = .all,
                                spellsOutZero: Bool = true, includesActualByteCount: Bool = false) -> ByteCountFormatStyle {
     return ByteCountFormatStyle(style: style, allowedUnits: allowedUnits, spellsOutZero: spellsOutZero,
                                 includesActualByteCount: includesActualByteCount)
@@ -715,6 +757,16 @@ public struct ListFormatStyle<Style: FormatStyle, Base: Sequence>: FormatStyle
 
   public func format(_ value: Base) -> String {
     let items = value.map { memberStyle.format($0) }
+    let words: [String: (and: String, or: String)] = [
+      "de": ("und", "oder"), "fr": ("et", "ou"), "es": ("y", "o"), "it": ("e", "o"), "pt": ("e", "ou"),
+      "nl": ("en", "of"), "sv": ("och", "eller"), "da": ("og", "eller"), "nb": ("og", "eller"),
+    ]
+    if let w = words[locale.languageCode ?? "en"] {
+      // these languages put no comma before the last item
+      let word = listType == .and ? w.and : w.or
+      if items.count < 2 { return items.first ?? "" }
+      return items.dropLast().joined(separator: ", ") + " \(word) " + items.last!
+    }
     let word = listType == .and ? (width == .standard ? "and" : width == .short ? "&" : "") : "or"
     switch items.count {
     case 0: return ""
@@ -852,7 +904,7 @@ extension Date {
       if !_fields.isEmpty { return _formatFields(c) }
       let d = date ?? (time == nil ? .numeric : .omitted)
       let t = time ?? (date == nil ? .shortened : .omitted)
-      return _formatDate(c, date: d, time: t)
+      return _formatDate(c, date: d, time: t, locale: locale)
     }
     public func locale(_ locale: Locale) -> FormatStyle { var s = self; s.locale = locale; return s }
 
@@ -914,9 +966,11 @@ extension Date {
       let hour = _fields["h"], minute = _fields["m"], second = _fields["s"]
       if hour != nil || minute != nil || second != nil {
         var pieces: [String] = []
-        let ampm = hour.map { $0 < 10 } ?? false
+        // The marker can be left out of a 12-hour clock; the clock stays the locale's.
+        let twelve = !_uses24HourClock(locale)
+        let ampm = twelve && (hour.map { $0 < 10 } ?? false)
         if let h = hour {
-          let v = ampm ? (c.hour % 12 == 0 ? 12 : c.hour % 12) : c.hour
+          let v = twelve ? (c.hour % 12 == 0 ? 12 : c.hour % 12) : c.hour
           pieces.append(h % 10 == 1 && v < 10 ? "0\(v)" : "\(v)")
         }
         if minute != nil { pieces.append(c.minute < 10 ? "0\(c.minute)" : "\(c.minute)") }
@@ -927,6 +981,8 @@ extension Date {
       if _fields["z"] != nil { timePart += (timePart.isEmpty ? "" : " ") + c.zoneName }
       if datePart.isEmpty { return timePart }
       if timePart.isEmpty { return datePart }
+      // a weekday alone goes before the time with a space ("Thu 10:13:20")
+      if year == nil && month == nil && day == nil && weekday != nil { return datePart + " " + timePart }
       return datePart + ", " + timePart
     }
   }
@@ -993,28 +1049,83 @@ internal struct _DateParts {
   }
 }
 
-/// en_US's patterns: "11/26/2026", "Nov 26, 2026", "November 26, 2026",
-/// "Thursday, November 26, 2026"; "3:05 PM", "3:05:09 PM", "3:05:09 PM
-/// GMT+1"; a long or complete date joins its time with " at ".
-internal func _formatDate(_ c: _DateParts, date: Date.FormatStyle.DateStyle, time: Date.FormatStyle.TimeStyle) -> String {
+/// Whether the locale's clock runs to 24 hours (its "j" hour).
+internal func _uses24HourClock(_ locale: Locale) -> Bool {
+  switch (locale.languageCode ?? "en", locale.regionCode ?? "") {
+  case ("en", "GB"), ("en", "IE"), ("de", _), ("fr", _), ("es", _), ("it", _), ("pt", _), ("ru", _), ("ja", _): return true
+  default: return false
+  }
+}
+
+/// The locale's patterns (CLDR, as ICU's skeletons give them). en_US:
+/// "11/26/2026", "Nov 26, 2026", "November 26, 2026", "Thursday, November
+/// 26, 2026"; "3:05 PM", "3:05:09 PM", "3:05:09 PM GMT+1"; a date other
+/// than a numeric one joins its time with " at ". British English, German
+/// and French put the day first and use a 24-hour clock.
+internal func _formatDate(_ c: _DateParts, date: Date.FormatStyle.DateStyle, time: Date.FormatStyle.TimeStyle,
+                          locale: Locale = Locale(identifier: "en_US")) -> String {
+  let sym = _CalendarSymbols.for(locale)
+  let lang = locale.languageCode ?? "en", region = locale.regionCode ?? ""
+  func two(_ v: Int) -> String { return v < 10 ? "0\(v)" : "\(v)" }
+  let month = sym.months[c.month - 1], short = sym.shortMonths[c.month - 1], weekday = sym.weekdays[c.weekday]
+  var datePart = "", joiner = ", ", twentyFour = true
+  switch (lang, region) {
+  case ("de", _):
+    switch date.rawValue {
+    case 1: datePart = "\(c.day).\(c.month).\(c.year)"
+    case 2: datePart = "\(c.day). \(short) \(c.year)"
+    case 3: datePart = "\(c.day). \(month) \(c.year)"
+    case 4: datePart = "\(weekday), \(c.day). \(month) \(c.year)"
+    default: break
+    }
+    if date.rawValue >= 3 { joiner = " um " }
+  case ("fr", _):
+    switch date.rawValue {
+    case 1: datePart = "\(two(c.day))/\(two(c.month))/\(c.year)"
+    case 2: datePart = "\(c.day) \(short) \(c.year)"
+    case 3: datePart = "\(c.day) \(month) \(c.year)"
+    case 4: datePart = "\(weekday) \(c.day) \(month) \(c.year)"
+    default: break
+    }
+    if date.rawValue >= 3 { joiner = " à " }
+  case ("en", "GB"), ("en", "IE"), ("en", "AU"), ("en", "NZ"):
+    switch date.rawValue {
+    case 1: datePart = "\(two(c.day))/\(two(c.month))/\(c.year)"
+    case 2: datePart = "\(c.day) \(short) \(c.year)"
+    case 3: datePart = "\(c.day) \(month) \(c.year)"
+    case 4: datePart = "\(weekday) \(c.day) \(month) \(c.year)"
+    default: break
+    }
+    if date.rawValue >= 2 { joiner = " at " }
+  default:
+    twentyFour = false
+    switch date.rawValue {
+    case 1: datePart = "\(c.month)/\(c.day)/\(c.year)"
+    case 2: datePart = "\(short) \(c.day), \(c.year)"
+    case 3: datePart = "\(month) \(c.day), \(c.year)"
+    case 4: datePart = "\(weekday), \(month) \(c.day), \(c.year)"
+    default: break
+    }
+    if date.rawValue >= 2 { joiner = " at " }
+  }
   var parts: [String] = []
-  switch date.rawValue {
-  case 1: parts.append("\(c.month)/\(c.day)/\(c.year)")
-  case 2: parts.append("\(_monthNames[c.month - 1].prefix(3)) \(c.day), \(c.year)")
-  case 3: parts.append("\(_monthNames[c.month - 1]) \(c.day), \(c.year)")
-  case 4: parts.append("\(_dayNames[c.weekday]), \(_monthNames[c.month - 1]) \(c.day), \(c.year)")
-  default: break
-  }
+  if !datePart.isEmpty { parts.append(datePart) }
   if time.rawValue > 0 {
-    let h = c.hour % 12 == 0 ? 12 : c.hour % 12
-    let mm = c.minute < 10 ? "0\(c.minute)" : "\(c.minute)"
-    let ss = c.second < 10 ? "0\(c.second)" : "\(c.second)"
-    var s = time.rawValue == 1 ? "\(h):\(mm)" : "\(h):\(mm):\(ss)"
-    s += c.hour < 12 ? "\u{202F}AM" : "\u{202F}PM"
-    if time.rawValue == 3 { s += " " + c.zoneName }
-    parts.append(s)
+    let mm = two(c.minute), ss = two(c.second)
+    var t: String
+    if twentyFour {
+      // the hour as the locale's skeleton gives it: "H" in German, "HH" elsewhere
+      let h = lang == "de" ? "\(c.hour)" : two(c.hour)
+      t = time.rawValue == 1 ? "\(h):\(mm)" : "\(h):\(mm):\(ss)"
+    } else {
+      let h = c.hour % 12 == 0 ? 12 : c.hour % 12
+      t = time.rawValue == 1 ? "\(h):\(mm)" : "\(h):\(mm):\(ss)"
+      t += "\u{202F}" + (c.hour < 12 ? sym.am : sym.pm)
+    }
+    if time.rawValue == 3 { t += " " + c.zoneName }
+    parts.append(t)
   }
-  return parts.joined(separator: date.rawValue >= 3 ? " at " : ", ")
+  return parts.joined(separator: joiner)
 }
 
 // ---- ISO 8601 ----
@@ -1162,12 +1273,12 @@ extension Date {
         if let ss = number(2) { se = ss }
         if i < chars.count, chars[i] == "." || chars[i] == "," {
           i += 1
-          var scale = 0.1
+          var digits = "0."
           while i < chars.count, let dgt = chars[i].wholeNumberValue {
-            frac += Double(dgt) * scale
-            scale /= 10
+            digits += String(dgt)
             i += 1
           }
+          frac = Double(digits) ?? 0
         }
         if i < chars.count {
           if chars[i] == "Z" || chars[i] == "z" {
@@ -1183,6 +1294,9 @@ extension Date {
         } else {
           offset = timeZone.secondsFromGMT()
         }
+      } else if _parts.isEmpty || _parts.contains("time") {
+        // the whole style, or one with a time, needs the time
+        throw _FormatError(description: "Cannot parse \(value) as an ISO 8601 date")
       }
       guard i == chars.count, (1...12).contains(mo), (1...31).contains(d), h < 25, mi < 60, se < 61 else {
         throw _FormatError(description: "Cannot parse \(value) as an ISO 8601 date")
@@ -1195,7 +1309,8 @@ extension Date {
       tmv.tm_min = Int32(mi)
       tmv.tm_sec = Int32(se)
       let utc = timegm(&tmv)
-      return Date(timeIntervalSince1970: Double(utc) - Double(offset) + frac)
+      // Dates count from 2001: the fraction is added there, as Apple's does.
+      return Date(timeIntervalSinceReferenceDate: Double(utc - offset) - Date.timeIntervalBetween1970AndReferenceDate + frac)
     }
   }
 }
@@ -1238,7 +1353,7 @@ extension Duration {
       self.locale = locale
     }
     public func format(_ value: Duration) -> String {
-      let total = Int(Double(value.components.seconds) + Double(value.components.attoseconds) / 1e18)
+      let total = Int((Double(value.components.seconds) + Double(value.components.attoseconds) / 1e18).rounded(.toNearestOrEven))
       let neg = total < 0
       let a = Swift.abs(total)
       func two(_ v: Int) -> String { return v < 10 ? "0\(v)" : "\(v)" }
@@ -1255,7 +1370,7 @@ extension Duration {
     public func locale(_ locale: Locale) -> TimeFormatStyle { var s = self; s.locale = locale; return s }
   }
 
-  /// "1 hr, 2 min, 5 secs": the allowed units, largest first.
+  /// "1 hr, 2 min, 5 sec": the allowed units, largest first.
   public struct UnitsFormatStyle: FormatStyle, Sendable {
     public struct Unit: Codable, Hashable, Sendable {
       internal let index: Int
@@ -1294,7 +1409,7 @@ extension Duration {
     private static let sizes: [Double] = [604_800, 86_400, 3600, 60, 1, 1e-3, 1e-6, 1e-9]
     private static let wide = [("week", "weeks"), ("day", "days"), ("hour", "hours"), ("minute", "minutes"), ("second", "seconds"),
                                ("millisecond", "milliseconds"), ("microsecond", "microseconds"), ("nanosecond", "nanoseconds")]
-    private static let short = [("wk", "wks"), ("day", "days"), ("hr", "hr"), ("min", "min"), ("sec", "secs"),
+    private static let short = [("wk", "wks"), ("day", "days"), ("hr", "hr"), ("min", "min"), ("sec", "sec"),
                                 ("ms", "ms"), ("μs", "μs"), ("ns", "ns")]
     private static let narrow = ["w", "d", "h", "m", "s", "ms", "μs", "ns"]
 
@@ -1305,8 +1420,8 @@ extension Duration {
       for (k, u) in units.enumerated() {
         let size = UnitsFormatStyle.sizes[u]
         let last = k == units.count - 1
-        var count = last ? (rest / size).rounded() : (rest / size + 1e-9).rounded(.down)
-        if last { count = (rest / size * 1e9).rounded() / 1e9 }
+        // the last unit takes what is left, rounded half to even
+        let count = last ? (rest / size).rounded(.toNearestOrEven) : (rest / size + 1e-9).rounded(.down)
         rest -= count * size
         if count == 0 {
           if case .show = zeroValueUnitsDisplay {} else { continue }
