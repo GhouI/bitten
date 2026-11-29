@@ -6996,3 +6996,11 @@ A new differential test, tests/swiftlib/jpbehaviour.swift, runs 36 documents thr
 tests/swiftlib/dispbehaviour.swift scheduled three `asyncAfter` blocks 20 ms apart, each from its own "now", and once ran them out of order on a loaded machine. They are now 100 ms apart.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## JSON strategies, ISO 8601 dates and coding error descriptions
+
+A new differential test, tests/swiftlib/jsbehaviour.swift, runs 43 cases through the JSON coders' strategies: dates, data, key conversion and custom keys, non-conforming floats and URLs. It compares them with swift-foundation and Swift 6.2. Two differences are fixed:
+- The `.iso8601` date strategy now takes only what swift-foundation takes: an upper-case `T`, a zone (`Z` or ±hh[:]mm), and `.` before a fraction. It used to also accept a space or `t`, a missing zone, `z` and `,`. Out-of-range fields still carry over (February 30 is March 2).
+- `DecodingError` and `EncodingError` describe themselves as Swift 6.2 does on macOS 26. For example: "DecodingError.typeMismatch: expected value of type Int. Path: a[2].b c. Debug description: …", with the underlying error last. Before, they printed as plain enum cases.
+
+Target app (total `^MISSING`): 0 -> 0.
