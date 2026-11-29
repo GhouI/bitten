@@ -6633,3 +6633,11 @@ On a Settings page the app's appear actions and geometry handlers store what the
 Nine Settings page switches took about 5.4 s of CPU on main and 4.1 s with this change. Each is the mean of several runs, and the runs vary by about 15%.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Generic metadata: a larger per-thread cache
+
+`swift_getGenericMetadata` keeps the entries each thread used recently, so that a lookup does not take the metadata lock. A SwiftUI build of a Settings page uses a few thousand distinct generic types. With 256 slots most lookups missed, then took the lock and probed the shared table. There are now 4096 slots.
+
+In a profile of page switches, the function's share of tree building fell from 5.1% to 2.6%. What remains is the hit path.
+
+Target app (total `^MISSING`): 0 -> 0.

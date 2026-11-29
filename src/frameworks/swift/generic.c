@@ -86,8 +86,10 @@ static sw_response d_swift_getGenericMetadata(sw_request req, const void *const 
 
     /* Entries are never removed: each thread keeps the ones it has used
      * recently, and only a miss takes the lock. */
-    static __thread struct gm_entry *recent[256];
-    struct gm_entry *e = recent[h & 255];
+    /* (4096: a SwiftUI build uses a few thousand distinct generic types,
+     * and with fewer slots most lookups missed and took the lock.) */
+    static __thread struct gm_entry *recent[4096];
+    struct gm_entry *e = recent[h & 4095];
     if (e && e->desc == desc && e->hash == h && e->nkeys == n && !memcmp(e->keys, args, n * sizeof(void *))) {
         uintptr_t st = e->md->state;
         if (st > (req & SW_REQUEST_STATE_MASK)) st = sw_md_complete(e->md, req);
@@ -108,7 +110,7 @@ static sw_response d_swift_getGenericMetadata(sw_request req, const void *const 
         insert(e);
     }
     sw_md_unlock();
-    recent[h & 255] = e;
+    recent[h & 4095] = e;
     uintptr_t st = e->md->state;
     if (st > (req & SW_REQUEST_STATE_MASK)) st = sw_md_complete(e->md, req);
     return (sw_response){e->md->metadata, st};
