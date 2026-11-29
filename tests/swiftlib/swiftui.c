@@ -11,6 +11,7 @@ long swl_swiftui_pressrebuild(void);
 long swl_swiftui_hits(void);
 long swl_swiftui_scrollstack(void);
 long swl_swiftui_aspect(void);
+long swl_swiftui_scrollcull(void);
 long swl_swiftui_inset(void);
 long swl_swiftui_labels(void);
 long swl_swiftui_hover(void);
@@ -58,6 +59,7 @@ int main(void) {
     ok &= check("hits", swl_swiftui_hits());
     ok &= check("scrollstack", swl_swiftui_scrollstack());
     ok &= check("aspect", swl_swiftui_aspect());
+    ok &= check("scrollcull", swl_swiftui_scrollcull());
     ok &= check("inset", swl_swiftui_inset());
     ok &= check("labels", swl_swiftui_labels());
     ok &= check("hover", swl_swiftui_hover());

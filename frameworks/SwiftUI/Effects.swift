@@ -47,7 +47,7 @@ internal final class _TransformNode: _ViewNode {
     CGContextTranslateCTM(context, frame._minX, frame._minY)
     CGContextConcatCTM(context, t)
     CGContextTranslateCTM(context, -frame._minX, -frame._minY)
-    children[0].draw(context)
+    _bn_withoutCulling { children[0].draw(context) }
     CGContextRestoreGState(context)
   }
   override func hit(_ point: CGPoint) -> _ViewNode? {
