@@ -6839,3 +6839,13 @@ Target app (total `^MISSING`): 0 -> 0.
 Buttons and other controls inside still take their clicks first. A new SwiftUI check (`textselect`) drags across a text, copies it, and clicks the selection away.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## AppKit: a layout pass makes no strings
+
+`_bn_layoutSubtree` runs for every view on every layout pass. It decides whether a view must lay out again by comparing the view's size and subview count with the last ones. The last ones were kept as a string made with `stringWithFormat:`, one per view per pass. In a profile of Settings page switches, that formatting was 13% of placing the SwiftUI tree's AppKit views.
+
+The size and count are now kept in a small object per view and updated in place.
+
+The Shortcuts page's first placement fell from about 250 ms to 195 ms. `tools/settings-bench.py` gives 3.1 s for nine page switches, down from about 4.0 s. Screenshots are unchanged.
+
+Target app (total `^MISSING`): 0 -> 0.
