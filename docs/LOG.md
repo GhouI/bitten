@@ -7123,3 +7123,13 @@ The `-Onone` build (`make SWIFT_FLAGS=-Onone BUILD=build-onone check`) failed on
 Both builds' tests pass. Settings pages, search and the main window are identical to the pixel to before.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Text: lines laid out once, outlines built once
+
+SwiftUI text created a new `CTLine` for every draw, with an attributed string, shaping and layout each time, and its colour among the attributes. Drawing it built every glyph's outline again. Two caches now:
+- SwiftUI keeps drawn lines by font and text (up to 4096) with `kCTForegroundColorFromContextAttributeName`, and sets the colour on the context. A run then draws with the same `CGColor` through the same call as before.
+- A CoreText run keeps the outline path it last drew, for that range and text matrix.
+
+Text drawing (`_TextNode.draw`) fell from 8.8% to 7.2% of samples while switching Settings pages, and line creation from 0.7% to 0.3%. The rest is compositing. Tests pass, and Settings pages are identical to the pixel.
+
+Target app (total `^MISSING`): 0 -> 0.
