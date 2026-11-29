@@ -251,19 +251,27 @@ extension IndexSet: ExpressibleByArrayLiteral {
 }
 
 extension IndexSet: Codable {
+  // As Apple's overlay codes it: {"indexes": [{"location": 3, "length": 2}, ...]}
+  // (keys with integer values, so other coders can use either).
+  private enum CodingKeys: Int, CodingKey { case indexes }
+  private enum RangeCodingKeys: Int, CodingKey { case location, length }
   public init(from decoder: Decoder) throws {
-    var c = try decoder.unkeyedContainer()
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    var ranges = try c.nestedUnkeyedContainer(forKey: .indexes)
     self.init()
-    while !c.isAtEnd {
-      let lo = try c.decode(Int.self), n = try c.decode(Int.self)
+    while !ranges.isAtEnd {
+      let r = try ranges.nestedContainer(keyedBy: RangeCodingKeys.self)
+      let lo = try r.decode(Int.self, forKey: .location), n = try r.decode(Int.self, forKey: .length)
       insert(integersIn: lo..<lo + n)
     }
   }
   public func encode(to encoder: Encoder) throws {
-    var c = encoder.unkeyedContainer()
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    var ranges = c.nestedUnkeyedContainer(forKey: .indexes)
     for r in _ranges {
-      try c.encode(r.lowerBound)
-      try c.encode(r.count)
+      var range = ranges.nestedContainer(keyedBy: RangeCodingKeys.self)
+      try range.encode(r.lowerBound, forKey: .location)
+      try range.encode(r.count, forKey: .length)
     }
   }
 }
