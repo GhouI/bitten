@@ -677,11 +677,21 @@ public struct Published<Value> {
   ) -> Value {
     get { return object[keyPath: storageKeyPath].box.value }
     set {
+      if _debugPublished {
+        var line = "bitten: published: \(wrappedKeyPath) set\n"
+        line.withUTF8 { _ = _bn_write(2, $0.baseAddress, $0.count) }
+      }
       if let observable = object as? any ObservableObject { _sendWillChange(observable) }
       object[keyPath: storageKeyPath].box.value = newValue
     }
   }
 }
+
+/// BITTEN_OBSERVATION_DEBUG also logs each @Published write (they fire
+/// objectWillChange, which hosts observe like Observation's changes).
+@_silgen_name("getenv") private func _bn_getenv(_ name: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+@_silgen_name("write") private func _bn_write(_ fd: Int32, _ p: UnsafePointer<UInt8>?, _ n: Int) -> Int
+private let _debugPublished = _bn_getenv("BITTEN_OBSERVATION_DEBUG") != nil
 
 private func _sendWillChange<T: ObservableObject>(_ object: T) {
   if let p = object.objectWillChange as? ObservableObjectPublisher { p.send() }

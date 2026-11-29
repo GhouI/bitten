@@ -6610,3 +6610,16 @@ A new test (`sfbehaviour`, 28 cases from swift-foundation) covers integer, float
 - The main run loop drains an autorelease pool around its observers and around its main-queue work, as AppKit's loop does. Until now, objects autoreleased there waited for the thread to exit.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Rebuild debugging: what changed
+
+`BITTEN_REBUILD_DEBUG` now names what invalidated a host:
+- a `@State` or focus value that changed, by its type;
+- an `ObservableObject`'s objectWillChange, by the object's type;
+- an observed read in a body or in a placement.
+
+`BITTEN_OBSERVATION_DEBUG` also logs `@Published` writes.
+
+With these, a Settings page's second build has a cause: after the first placement, the app stores what it measured in `@State`. On the Shortcuts page that is about 200 `Int` values, a `CGSize` and a `CGFloat`. Each write rebuilds the whole host. NEXT.md records this as the case for reusing unchanged subtrees.
+
+Target app (total `^MISSING`): 0 -> 0.
