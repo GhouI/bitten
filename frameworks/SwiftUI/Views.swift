@@ -1236,9 +1236,25 @@ internal enum _TextRenderer {
     fonts[key] = f
     return f
   }
-  static func line(_ s: String, font: Font, color: CGColor?) -> CTLine {
+  /// Lines laid out for drawing, by font and text, taking their colour from
+  /// the context: views draw the same text frame after frame, and laying
+  /// it out again each time was most of drawing it.
+  nonisolated(unsafe) static var drawnLines: [WidthKey: CTLine] = [:]
+  static func drawnLine(_ s: String, font: Font) -> CTLine {
+    let key = WidthKey(font: key(font), text: s)
+    if let l = drawnLines[key] { return l }
+    let l = line(s, font: font, color: nil, colorFromContext: true)
+    if drawnLines.count > 4096 { drawnLines.removeAll() }
+    drawnLines[key] = l
+    return l
+  }
+  static func line(_ s: String, font: Font, color: CGColor?, colorFromContext: Bool = false) -> CTLine {
     var keys: [UnsafeRawPointer?] = [UnsafeRawPointer(Unmanaged.passUnretained(kCTFontAttributeName).toOpaque())]
     var values: [UnsafeRawPointer?] = [UnsafeRawPointer(Unmanaged.passUnretained(ctFont(font)).toOpaque())]
+    if colorFromContext {
+      keys.append(UnsafeRawPointer(Unmanaged.passUnretained(kCTForegroundColorFromContextAttributeName).toOpaque()))
+      values.append(UnsafeRawPointer(Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()))
+    }
     if let c = color {
       keys.append(UnsafeRawPointer(Unmanaged.passUnretained(kCTForegroundColorAttributeName).toOpaque()))
       values.append(UnsafeRawPointer(Unmanaged.passUnretained(c).toOpaque()))
@@ -1278,9 +1294,10 @@ internal enum _TextRenderer {
   static func draw(_ s: String, font: Font, paint: _Paint, at p: CGPoint, lineHeight: CGFloat, in context: CGContext) {
     guard !s.isEmpty, paint.a > 0 else { return }
     let color = CGColorCreateSRGB(paint.r, paint.g, paint.b, paint.a)
-    let l = line(s, font: font, color: color)
+    let l = drawnLine(s, font: font)
     let m = metrics(font)
     CGContextSaveGState(context)
+    CGContextSetFillColorWithColor(context, color)
     CGContextSetTextMatrix(context, CGAffineTransformMake(1, 0, 0, -1, 0, 0))
     CGContextSetTextPosition(context, p.x, p.y + m.ascent + m.leading / 2)
     CTLineDraw(l, context)

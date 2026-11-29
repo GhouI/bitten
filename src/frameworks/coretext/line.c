@@ -5,6 +5,7 @@
  * kerning tables, no bidirectional reordering. Drawing fills the glyph
  * outlines through CoreGraphics at the context's text position, through its
  * text matrix. */
+#include <pthread.h>
 #include <string.h>
 
 #include "ct.h"
@@ -22,7 +23,13 @@ struct ct_run {
     CGSize *advances;
     CFIndex *indices;               /* string index of each glyph */
     CGFloat width;
+    /* The outlines last drawn, for the range and text matrix they were
+     * built for: a line drawn again needs them again. */
+    struct cg_path *drawn;
+    CFRange drawn_range;
+    CGAffineTransform drawn_tm;
 };
+static pthread_mutex_t drawn_lock = PTHREAD_MUTEX_INITIALIZER;
 
 struct ct_line {
     struct cf_object base;
@@ -40,6 +47,7 @@ static void run_destroy(void *o) {
     free(r->positions);
     free(r->advances);
     free(r->indices);
+    if (r->drawn) cg_release(r->drawn);
 }
 static const struct cf_ops run_ops = {run_destroy, NULL, NULL, NULL};
 
@@ -353,14 +361,30 @@ DX_FN(CTRunGetTypographicBounds);
 static void draw_run(const struct ct_run *r, CFRange range, void *ctx, CGAffineTransform tm) {
     if (!r->count) return;
     range = span(r, range);
-    struct cg_path *p = cg_path_new();
-    if (!p) return;
-    CGFloat s = ct_scale(r->font);
-    for (CFIndex k = range.location; k < range.location + range.length; k++) {
-        CGAffineTransform g = cg_concat((CGAffineTransform){s, 0, 0, s, 0, 0}, r->font->matrix);
-        g = cg_concat(g, (CGAffineTransform){1, 0, 0, 1, r->positions[k].x, r->positions[k].y});
-        g = cg_concat(g, tm);
-        ttf_outline(r->font->face, r->glyphs[k], &g, p);
+    struct cg_path *p = NULL;
+    struct ct_run *rw = (struct ct_run *)r;
+    pthread_mutex_lock(&drawn_lock);
+    if (rw->drawn && rw->drawn_range.location == range.location && rw->drawn_range.length == range.length &&
+        !memcmp(&rw->drawn_tm, &tm, sizeof tm))
+        p = cg_retain(rw->drawn);
+    pthread_mutex_unlock(&drawn_lock);
+    if (!p) {
+        p = cg_path_new();
+        if (!p) return;
+        CGFloat s = ct_scale(r->font);
+        for (CFIndex k = range.location; k < range.location + range.length; k++) {
+            CGAffineTransform g = cg_concat((CGAffineTransform){s, 0, 0, s, 0, 0}, r->font->matrix);
+            g = cg_concat(g, (CGAffineTransform){1, 0, 0, 1, r->positions[k].x, r->positions[k].y});
+            g = cg_concat(g, tm);
+            ttf_outline(r->font->face, r->glyphs[k], &g, p);
+        }
+        pthread_mutex_lock(&drawn_lock);
+        struct cg_path *old = rw->drawn;
+        rw->drawn = cg_retain(p);
+        rw->drawn_range = range;
+        rw->drawn_tm = tm;
+        pthread_mutex_unlock(&drawn_lock);
+        if (old) cg_release(old);
     }
     CALL(void, CGContextSaveGState, (void *))(ctx);
     if (!r->context_color) {
