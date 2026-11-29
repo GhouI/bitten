@@ -1003,6 +1003,14 @@ struct _PickOptions: View {
     var mreds = 0
     for x in 0..<80 { for y in 0..<30 where mp(x, y) == red { mreds += 1 } }
     if mreds != 0 { bad |= 16 }
+    // An optional selection chooses among options tagged with plain values
+    // (tag(_:) also tags the Optional, as on macOS 14 and later).
+    let optional = Picker(selection: .constant(Int?.some(2)), content: { _PickOptions() }, label: { EmptyView() })
+      .frame(width: 80, height: 30)
+    let op = render(optional, 80, 30)
+    var oreds = 0, oblues = 0
+    for x in 0..<80 { for y in 0..<30 { if op(x, y) == red { oreds += 1 }; if op(x, y) == blue { oblues += 1 } } }
+    if oreds != 0 || oblues == 0 { bad |= 64 }
     // Options in sections are options too: the chosen one shows alone.
     let sectioned = Picker(selection: .constant(2), content: {
       Section { Color(.sRGB, red: 1, green: 0, blue: 0).frame(width: 10, height: 10).tag(1) } header: { EmptyView() }

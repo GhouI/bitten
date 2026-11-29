@@ -779,9 +779,12 @@ extension View {
   }
   public func layoutPriority(_ value: Double) -> some View { return _trait(LayoutPriorityTraitKey.self, value) }
   public func zIndex(_ value: Double) -> some View { return _trait(ZIndexTraitKey.self, value) }
-  public func tag<V: Hashable>(_ tag: V) -> some View { return _trait(TagValueTraitKey<V>.self, .tagged(tag)) }
+  /// The tag, also as the Optional it may be selected through (macOS 14
+  /// and later: a Picker or List with an optional selection matches it).
+  public func tag<V: Hashable>(_ tag: V) -> some View { return self.tag(tag, includeOptional: true) }
   public func tag<V: Hashable>(_ tag: V, includeOptional: Bool) -> some View {
     return _trait(TagValueTraitKey<V>.self, .tagged(tag))
+      ._trait(TagValueTraitKey<V?>.self, includeOptional ? .tagged(tag) : .untagged)
   }
   public func listRowInsets(_ insets: EdgeInsets?) -> some View { return _trait(ListRowInsetsTraitKey.self, insets) }
   public func listRowBackground<V: View>(_ view: V?) -> some View {
