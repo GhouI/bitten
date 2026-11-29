@@ -510,6 +510,19 @@ void bitten_cg_restore_to_depth(CGContextRef c, size_t depth);
     CGImageRef img = (__bridge CGImageRef)contents;
     CGFloat k = _contentsScale > 0 ? _contentsScale : 1;
     CGRect r = gravity_rect(_contentsGravity, b, CGSizeMake(CGImageGetWidth(img) / k, CGImageGetHeight(img) / k));
+    /* Backing-aligned, as Core Animation puts contents on the display's
+     * pixels: unscaled contents within a pixel of their own size land on
+     * whole device pixels at their own size, not resampled a fraction off
+     * (a layer at x = 366.333 would blur its text, and cost a resample). */
+    CGAffineTransform m = CGContextGetCTM(ctx);
+    if (m.b == 0 && m.c == 0 && fabs(m.a) == 1 && fabs(m.d) == 1) {
+        CGRect dev = CGRectApplyAffineTransform(r, m);
+        CGFloat iw = (CGFloat)CGImageGetWidth(img), ih = (CGFloat)CGImageGetHeight(img);
+        if (fabs(dev.size.width - iw) < 1 && fabs(dev.size.height - ih) < 1) {
+            CGRect snapped = CGRectMake(round(dev.origin.x), round(dev.origin.y), iw, ih);
+            r = CGRectApplyAffineTransform(snapped, CGAffineTransformInvert(m));
+        }
+    }
     CGContextSaveGState(ctx);
     if (flipped) {
         CGContextTranslateCTM(ctx, 0, CGRectGetMinY(r) + CGRectGetMaxY(r));

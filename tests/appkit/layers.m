@@ -66,6 +66,35 @@ int main(void) {
         unsigned edge = pixel(c, 61, 25);     // the border, at half opacity too
         CHECK((edge >> 16) > 0x70 && (edge >> 16) < 0x90 && ((edge >> 8) & 0xFF) < 0x90);
         [w close];
+
+        /* Contents a third of a point off whole pixels, and a third short of
+         * their own size, are drawn on whole device pixels at their own
+         * size (backing-aligned): each device pixel is one image pixel. */
+        {
+            uint8_t argb[4 * 4] = {0};
+            const unsigned colors[4] = {0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00};
+            for (int i = 0; i < 4; i++) { /* BGRA in memory */
+                argb[i * 4 + 0] = colors[i] & 0xFF;
+                argb[i * 4 + 1] = (colors[i] >> 8) & 0xFF;
+                argb[i * 4 + 2] = colors[i] >> 16;
+                argb[i * 4 + 3] = 0xFF;
+            }
+            CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+            uint32_t info = kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little;
+            CGContextRef src = CGBitmapContextCreate(argb, 4, 1, 8, 16, rgb, info);
+            CGImageRef strip = CGBitmapContextCreateImage(src);
+            CGContextRef dst = CGBitmapContextCreate(NULL, 8, 3, 8, 32, rgb, info);
+            id layer = [NSClassFromString(@"CALayer") new];
+            [layer setValue:(__bridge id)strip forKey:@"contents"];
+            ((void (*)(id, SEL, CGRect))objc_msgSend)(layer, sel_registerName("setFrame:"), CGRectMake(0, 0, 3.667, 1));
+            CGContextTranslateCTM(dst, 2.333, 1);
+            ((void (*)(id, SEL, CGContextRef))objc_msgSend)(layer, sel_registerName("renderInContext:"), dst);
+            for (int i = 0; i < 4; i++) CHECK(pixel(dst, 2 + i, 1) == colors[i]);
+            CGContextRelease(dst);
+            CGImageRelease(strip);
+            CGContextRelease(src);
+            CGColorSpaceRelease(rgb);
+        }
         printf("ok\n");
     }
     return 0;

@@ -7400,3 +7400,18 @@ target with `cg_composite_row8` (group alpha, clip and bounds as before).
   one level, in both CTM orientations, with alpha, a clip and off-bitmap
   placement; a planted row-order bug fails it).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Layer contents backing-aligned
+
+The target app's three terminal panes sit at x = 8, 366.333 and 724.667
+(thirds of the window), each showing a 351-pixel contents image in a
+350.333-point layer. Drawing it scaled and a third of a pixel off resampled
+every pane on every frame: the text came out smeared (the left pane's "Nov"
+read "\ov") and image sampling was 22% of a profile of opening the command
+palette. Core Animation puts contents on the display's pixels; now
+unscaled contents within a pixel of their own size are drawn at their own
+size on whole device pixels, which also takes the new aligned-image path.
+The text is sharp and `draw_image` is down to 2.3%.
+- Test: tests/appkit/layers.m (contents a third off and a third short land
+  pixel for pixel).
+Target app (total `^MISSING`): 0 -> 0.
