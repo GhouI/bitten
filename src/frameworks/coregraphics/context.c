@@ -854,8 +854,39 @@ static void shade_image(const struct cg_paint *paint, CGFloat x, CGFloat y, CGFl
     }
 }
 
+/* An image drawn at its own size, unrotated and on whole device pixels:
+ * each device pixel's centre lands on a texel's centre, so sampling (even
+ * smoothed) gives that texel and coverage is whole. Rows of the image are
+ * composited straight onto the target. False when that does not hold. */
+static bool draw_image_aligned(CGContextRef c, CGRect r, const struct cg_image *img) {
+    CGAffineTransform m = c->gs->ctm;
+    if (img->is_mask || !img->rgba || m.b != 0 || m.c != 0 || m.a != 1 || (m.d != 1 && m.d != -1)) return false;
+    if (r.size.width != (CGFloat)img->width || r.size.height != (CGFloat)img->height) return false;
+    CGFloat left = r.origin.x + m.tx;                                              /* device */
+    CGFloat bottom = m.d > 0 ? r.origin.y + m.ty : m.ty - r.origin.y - r.size.height;
+    if (left != floor(left) || bottom != floor(bottom)) return false;
+    struct cg_target t = target(c);
+    long w = (long)img->width, h = (long)img->height, H = (long)t.surface->height, W = (long)t.surface->width;
+    long dx = (long)left, top = H - ((long)bottom + h);                            /* the rect's first row */
+    long x0 = dx < 0 ? 0 : dx, x1 = dx + w > W ? W : dx + w;
+    struct cg_surface probe = {0};
+    if (!cg_composite_row8(&t, &probe, 0, 0, 0)) return false;                    /* not the 8-bit normal case */
+    if (x0 >= x1) return true;
+    for (long i = 0; i < h; i++) {
+        long row = top + i;
+        if (row < 0 || row >= H) continue;
+        long ir = m.d > 0 ? i : h - 1 - i;
+        /* a view whose every row is image row ir, column x at x - dx */
+        struct cg_surface view = {0};
+        view.data = img->rgba + (size_t)ir * (size_t)w * 4 - dx * 4;
+        cg_composite_row8(&t, &view, (size_t)row, (size_t)x0, (size_t)x1);
+    }
+    return true;
+}
+
 static void draw_image(CGContextRef c, CGRect r, const struct cg_image *img, bool tile) {
     if (!c || !img || r.size.width == 0 || r.size.height == 0) return;
+    if (!tile && draw_image_aligned(c, r, img)) return;
     struct image_paint ip = {img, cg_invert(c->gs->ctm), r, c->gs->interpolation != 1 && img->interpolate, tile, {0}};
     memcpy(ip.fill, c->gs->fill, sizeof ip.fill);
     struct cg_paint paint = {{0, 0, 0, 0}, shade_image, &ip, true};
