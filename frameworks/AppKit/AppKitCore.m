@@ -683,12 +683,14 @@ static const char kMainKey;
     for (NSWindow *w in [all_windows copy])
         if (w != self) [w _bn_resignMain];
     objc_setAssociatedObject(self, &kMainKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _bn_sendStyle]; /* its title-bar buttons light up */
     [self becomeMainWindow];
     [self _bn_tell:NSWindowDidBecomeMainNotification delegate:@selector(windowDidBecomeMain:)];
 }
 - (void)_bn_resignMain {
     if (!self.isMainWindow) return;
     objc_setAssociatedObject(self, &kMainKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _bn_sendStyle];
     [self resignMainWindow];
     [self _bn_tell:NSWindowDidResignMainNotification delegate:@selector(windowDidResignMain:)];
 }
@@ -702,6 +704,7 @@ static const char kMainKey;
 - (void)_bn_resignKey {
     if (!_key) return;
     _key = NO;
+    [self _bn_sendStyle];
     [self resignKeyWindow];
     NSNotification *n = [NSNotification notificationWithName:NSWindowDidResignKeyNotification object:self userInfo:nil];
     if ([_delegate respondsToSelector:@selector(windowDidResignKey:)]) [_delegate windowDidResignKey:n];
@@ -712,6 +715,7 @@ static const char kMainKey;
     for (NSWindow *w in [all_windows copy])
         if (w != self) [w _bn_resignKey];
     _key = YES;
+    [self _bn_sendStyle];
     [self becomeKeyWindow];
     NSNotification *n = [NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:self userInfo:nil];
     if ([_delegate respondsToSelector:@selector(windowDidBecomeKey:)]) [_delegate windowDidBecomeKey:n];
