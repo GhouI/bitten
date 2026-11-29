@@ -32,7 +32,7 @@ func formatCases() -> [String] {
   add(String(describing: try? Date("2024-03-05T06:07:08Z", strategy: .iso8601).timeIntervalSince1970))
   // durations
   add(Duration.seconds(3725).formatted(.time(pattern: .hourMinuteSecond))); add(Duration.seconds(65).formatted(.time(pattern: .minuteSecond)))
-  add(Duration.seconds(3725).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated)))
+  add(Duration.seconds(3725).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated).locale(Locale(identifier: "en_US"))))
   add(Duration.milliseconds(1500).formatted(.units(allowed: [.seconds, .milliseconds], width: .wide)))
   add(String(describing: Duration.seconds(1.5))); add(String(describing: Duration.milliseconds(250) * 3))
   add("\(Duration.seconds(90).components.seconds) \(Duration.seconds(1) / Duration.milliseconds(250))")
@@ -75,7 +75,7 @@ let expectedFormats: [String] = [
   "Optional(1709618828.0)",
   "1:02:05",
   "1:05",
-  "1 hr, 2 min, 5 secs",
+  "1 hr, 2 min, 5 sec",
   "1 second, 500 milliseconds",
   "1.5 seconds",
   "0.75 seconds",

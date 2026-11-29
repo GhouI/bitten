@@ -6574,3 +6574,27 @@ A hand-written behaviour test (`combinebehaviour`, 26 checks against what Apple'
 - stdlib: the CountableRange, CountableClosedRange and CountablePartialRangeFrom typealiases.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## FormatStyle differential test
+
+A new test (`fsbehaviour`, 252 cases) runs the number, percent, date, ISO 8601, list, byte-count, duration and currency styles the target app uses, with expected values from swift-foundation.
+
+- Floating-point numbers show up to six fraction digits by default, as ICU does: pi is "3.141593" and 1234.5678 keeps all its digits. Before, they stopped at three.
+- Integers format from their own digits. `Int.max` lost its last digits through a Double.
+- In de, es, sv, fr and similar languages the percent sign follows a no-break space ("50 %").
+- `Date.FormatStyle` date and time styles follow the locale:
+  - en_US joins an abbreviated date to its time with " at ".
+  - en_GB, de and fr put the day first and use a 24-hour clock. German writes "1. Jan. 1970, 0:00".
+  - An hour without its AM/PM marker stays on the 12-hour clock.
+  - A weekday alone goes before the time with a space.
+- ISO 8601 parsing:
+  - The full style needs a time.
+  - Fractional seconds are added as Apple adds them, counting from 2001.
+- Lists are joined with the locale's word, such as "und" or "et", with no comma before the last item.
+- `ByteCountFormatStyle` has its own `Units` option set, as Apple's has.
+  - A unit is used from just short of a whole one: 999 bytes is "1 kB" and 1,023 binary bytes is "1 kB".
+  - Byte counts are grouped ("1,000 bytes").
+- `Duration` styles abbreviate seconds as "sec" and round the last unit half to even.
+- `formats` now fixes the locale for its duration case. Linux's current locale wrote "secs".
+
+Target app (total `^MISSING`): 0 -> 0.
