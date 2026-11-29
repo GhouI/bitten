@@ -28,7 +28,17 @@ windows no longer leaks.
      Shortcuts page about 200 `Int` values from its appear actions, a
      `CGSize` and a `CGFloat` from geometry changes). Those actions now run
      right after the placement and the host rebuilds before it draws, so
-     no stale frame is drawn, but the whole host still rebuilds. SwiftUI would re-evaluate only
+     no stale frame is drawn, but the whole host still rebuilds.
+     Rebuilding only changed subtrees would not save much here: the
+     changed state is in nearly every row, so every row and the grid
+     around them would be rebuilt anyway. It would pay off for changes
+     confined to a small part of a page (a toggle, a hover). It needs a
+     view's dependencies tracked per place in the tree, not per host:
+     - state writes would mark the place they belong to;
+     - Observation registrations would be kept and cancelled per place;
+     - appear and disappear keys would be recorded per subtree;
+     - environments would keep their identity when nothing in them
+       changed. SwiftUI would re-evaluate only
      the bodies that read them. Reusing the nodes of views whose value,
      environment and dependencies are unchanged would halve a visit's cost.
    - `BITTEN_PERF_MAP=1` writes /tmp/perf-<pid>.map with the Mach-O
