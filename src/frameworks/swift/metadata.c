@@ -236,12 +236,21 @@ uintptr_t sw_md_complete(struct sw_md_entry *e, uintptr_t want) {
 
 /* MetadataResponse swift_checkMetadataState(MetadataRequest, const Metadata *) */
 static sw_response d_swift_checkMetadataState(sw_request req, const sw_metadata *m) {
+    /* Complete metadata stays complete: each thread remembers what it found
+     * complete recently, and only the others take the lock. */
+    static __thread const sw_metadata *complete[512];
+    size_t h = ((uintptr_t)m >> 4) & 511;
+    if (complete[h] == m) return (sw_response){m, SW_STATE_COMPLETE};
     sw_md_lock();
     struct sw_md_entry *e = by_md_find(m);
     sw_md_unlock();
-    if (!e) return (sw_response){m, SW_STATE_COMPLETE};
+    if (!e) {
+        complete[h] = m;
+        return (sw_response){m, SW_STATE_COMPLETE};
+    }
     uintptr_t st = e->state;
     if (!satisfies(st, req & SW_REQUEST_STATE_MASK)) st = sw_md_complete(e, req);
+    if (st == SW_STATE_COMPLETE) complete[h] = m;
     return (sw_response){m, st};
 }
 DX_FN(swift_checkMetadataState);

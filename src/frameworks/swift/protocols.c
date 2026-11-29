@@ -157,10 +157,18 @@ static const sw_witness_table *d_swift_getWitnessTable(const sw_conformance_desc
     const void *const *pattern = sw_rel(&c->witness_table_pattern);
     if (!(c->flags & (SW_CONF_HAS_GENERIC_WITNESS_TABLE | SW_CONF_HAS_RESILIENT_WITNESSES)))
         return (const sw_witness_table *)pattern;
+    /* Tables are made once per conformance and type and never dropped: each
+     * thread keeps those it used recently, and only a miss takes the lock. */
+    static __thread struct { const void *c, *type; const sw_witness_table *wt; } recent[512];
+    size_t h = (((uintptr_t)c >> 4) ^ ((uintptr_t)type >> 3) * 0x9E3779B1u) & 511;
+    if (recent[h].c == c && recent[h].type == type && recent[h].wt) return recent[h].wt;
     pthread_mutex_lock(&lock);
     const sw_witness_table *wt = sw_map_get(&tables, (uintptr_t)c, (uintptr_t)type, NULL);
     pthread_mutex_unlock(&lock);
-    if (wt) return wt;
+    if (wt) {
+        recent[h].c = c, recent[h].type = type, recent[h].wt = wt;
+        return wt;
+    }
 
     struct conf_tail t;
     conf_tail(c, &t);
@@ -434,10 +442,18 @@ static const sw_witness_table *d_swift_getAssociatedConformanceWitness(
     size_t slot = assoc - req_base;
     uintptr_t v = (uintptr_t)((const void *const *)wt)[slot];
     if (!(v & 1)) return (const sw_witness_table *)v;
+    /* Resolved conformances are never dropped: each thread keeps those it
+     * used recently, and only a miss takes the lock. */
+    static __thread struct { const void *wt; size_t slot; const sw_witness_table *r; } recent[512];
+    size_t h = (((uintptr_t)wt >> 4) * 31 + slot) & 511;
+    if (recent[h].wt == wt && recent[h].slot == slot && recent[h].r) return recent[h].r;
     pthread_mutex_lock(&lock);
     const sw_witness_table *r = sw_map_get(&resolved, (uintptr_t)wt, slot, NULL);
     pthread_mutex_unlock(&lock);
-    if (r) return r;
+    if (r) {
+        recent[h].wt = wt, recent[h].slot = slot, recent[h].r = r;
+        return r;
+    }
     const unsigned char *name = (const unsigned char *)(v & ~(uintptr_t)1);
     if (name[0] == 0xFF) name++;
     /* The compiler emits a symbolic reference to an accessor that computes
@@ -456,6 +472,7 @@ static const sw_witness_table *d_swift_getAssociatedConformanceWitness(
     pthread_mutex_lock(&lock);
     sw_map_put(&resolved, (uintptr_t)wt, slot, (void *)r);
     pthread_mutex_unlock(&lock);
+    recent[h].wt = wt, recent[h].slot = slot, recent[h].r = r;
     return r;
 }
 DX_FN(swift_getAssociatedConformanceWitness);

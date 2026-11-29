@@ -956,6 +956,12 @@ static box_metadata *box_table[BOX_BUCKETS];
 static pthread_mutex_t box_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static const sw_metadata *box_metadata_for(const sw_metadata *type) {
+    /* Box metadata is made once per type and never dropped: each thread
+     * keeps what it used recently (existentials are boxed constantly), and
+     * only a miss takes the lock. */
+    static __thread box_metadata *recent[256];
+    size_t r = ((uintptr_t)type >> 4) & 255;
+    if (recent[r] && recent[r]->boxed == type) return (const sw_metadata *)&recent[r]->kind;
     size_t h = ((uintptr_t)type >> 4) % BOX_BUCKETS;
     pthread_mutex_lock(&box_lock);
     box_metadata *b = box_table[h];
@@ -972,6 +978,7 @@ static const sw_metadata *box_metadata_for(const sw_metadata *type) {
         box_table[h] = b;
     }
     pthread_mutex_unlock(&box_lock);
+    recent[r] = b;
     return (const sw_metadata *)&b->kind;
 }
 
