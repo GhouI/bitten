@@ -7296,3 +7296,17 @@ with `wave.N` sound arcs, and any known glyph whose name has a `slash` token
 bottom right.
 - Test: tests/appkit/symbols.m (speaker.slash is not the stand-in).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Symbols: sun, gauge, hand, box, waveform, connected points, computers
+
+Feeding every symbol-like name in the target app's binary through the
+renderer with BITTEN_SYMBOL_DEBUG left seven system symbols drawn as the
+stand-in: `sun.max`, `gauge.with.dots.needle.33percent`, `hand.raised.fill`,
+`shippingbox.fill`, `waveform.path.ecg`,
+`point.3.connected.trianglepath.dotted` and `desktopcomputer.and.macbook`.
+Each family now has a glyph (sun.min, cube, plain waveform bars, display and
+laptopcomputer come with them; the gauge needle follows an `NNpercent` token).
+The app's `custom.*` symbols come from its own catalog and already decode.
+- Test: tests/appkit/symbols.m (the names draw; shippingbox.fill is not the
+  stand-in).
+Target app (total `^MISSING`): 0 -> 0.
