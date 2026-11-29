@@ -6921,3 +6921,11 @@ Pruning a dead registration also drops it from that index. Every 256th registrat
 `removeObserver:name:object:` fell from 0.93% to 0.36% of samples. Tests pass, and a walk with freed memory poisoned runs clean, including a dark-mode switch and Settings closed and reopened.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## Key-value coding: getters found once per class
+
+`valueForKey:` built the names `isKey` and `getKey` and searched the class for them on every call. Drawing a layer-backed view read the layer's `geometryFlipped` this way, so each frame made strings. Drawing now calls the layer's property directly. `valueForKey:` remembers, per class and key, which getter or object ivar answers the key, with the getter's return type.
+
+A new test, tests/foundation/kvc.m, asks the same key of different classes and of a subclass, and covers getters named `isKey` and `getKey`, ivars, and undefined keys. A walk with freed memory poisoned runs clean, and Settings draws as before.
+
+Target app (total `^MISSING`): 0 -> 0.
