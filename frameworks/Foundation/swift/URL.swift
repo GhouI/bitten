@@ -60,7 +60,10 @@ public struct URL: Equatable, Hashable, Sendable {
     if !path.hasPrefix("/"), let b = base { full = b.path + "/" + path }
     switch directoryHint {
     case .isDirectory: self.init(fileURLWithPath: full, isDirectory: true)
-    case .notDirectory: self.init(fileURLWithPath: full, isDirectory: false)
+    case .notDirectory:
+      // (a trailing slash is dropped: the hint says it is no directory)
+      while full.count > 1 && full.hasSuffix("/") { full.removeLast() }
+      self.init(fileURLWithPath: full, isDirectory: false)
     case .checkFileSystem: self.init(fileURLWithPath: full, isDirectory: URL._isDirectoryOnDisk(full))
     case .inferFromPath: self.init(fileURLWithPath: full, isDirectory: full.hasSuffix("/"))
     }
@@ -96,8 +99,11 @@ public struct URL: Equatable, Hashable, Sendable {
     if p.count > 1 && p.hasSuffix("/") { return String(p.dropLast()) }
     return p
   }
+  /// The path as the URL has it: percent-encoded unless asked otherwise,
+  /// and keeping a directory's trailing slash.
   public func path(percentEncoded: Bool = true) -> String {
-    return percentEncoded ? (_url.path ?? "") : path
+    let encoded = URLComponents(url: self, resolvingAgainstBaseURL: true)?.percentEncodedPath ?? (_url.path ?? "")
+    return percentEncoded ? encoded : URL._percentDecode(encoded)
   }
   public var relativePath: String { return path }
   public var lastPathComponent: String {
@@ -121,16 +127,15 @@ public struct URL: Equatable, Hashable, Sendable {
 
   // ---- deriving -----------------------------------------------------------------------
 
+  /// The URL with another (decoded) path, a directory's with a trailing slash.
   private func _withPath(_ newPath: String, directory: Bool) -> URL {
     if isFileURL { return URL(fileURLWithPath: newPath, isDirectory: directory) }
-    var s = absoluteString
-    let oldPath = _url.path ?? ""
-    if var r = s.range(of: oldPath) {
-      // NSURL's path drops a directory's trailing slash; replace it too
-      if r.upperBound < s.endIndex && s[r.upperBound] == "/" { r = r.lowerBound..<s.index(after: r.upperBound) }
-      s = String(s[..<r.lowerBound]) + newPath + String(s[r.upperBound...])
-    }
-    return URL(string: s) ?? self
+    guard var c = URLComponents(url: self, resolvingAgainstBaseURL: true) else { return self }
+    var p = newPath
+    if directory && !p.hasSuffix("/") { p += "/" }
+    if !p.isEmpty && !p.hasPrefix("/") && c.host != nil { p = "/" + p }
+    c.path = p
+    return c.url ?? self
   }
   public func appendingPathComponent(_ component: String) -> URL {
     return appendingPathComponent(component, isDirectory: component.hasSuffix("/"))
@@ -164,10 +169,13 @@ public struct URL: Equatable, Hashable, Sendable {
   public mutating func append(queryItems: [URLQueryItem]) { self = appending(queryItems: queryItems) }
   public func appendingPathExtension(_ pathExtension: String) -> URL {
     if pathExtension.isEmpty { return self }
-    return _withPath(path + "." + pathExtension, directory: false)
+    let p = path
+    if p.isEmpty { return self }   // nothing to add it to
+    return _withPath(p + "." + pathExtension, directory: hasDirectoryPath && p != "/")
   }
   public func deletingLastPathComponent() -> URL {
     let p = path
+    if p.isEmpty && !isFileURL && host != nil { return self }
     guard let slash = p.lastIndex(of: "/") else { return _withPath("./", directory: true) }
     let parent = slash == p.startIndex ? "/" : String(p[..<slash]) + "/"
     return _withPath(parent, directory: true)
@@ -175,7 +183,7 @@ public struct URL: Equatable, Hashable, Sendable {
   public func deletingPathExtension() -> URL {
     let ext = pathExtension
     if ext.isEmpty { return self }
-    return _withPath(String(path.dropLast(ext.count + 1)), directory: false)
+    return _withPath(String(path.dropLast(ext.count + 1)), directory: hasDirectoryPath)
   }
   public mutating func appendPathComponent(_ component: String) { self = appendingPathComponent(component) }
   public mutating func appendPathComponent(_ component: String, isDirectory: Bool) {
@@ -188,20 +196,27 @@ public struct URL: Equatable, Hashable, Sendable {
   public mutating func deleteLastPathComponent() { self = deletingLastPathComponent() }
   public mutating func deletePathExtension() { self = deletingPathExtension() }
 
-  /// Removes "." and ".." components.
-  public var standardized: URL {
-    var out: [String] = []
-    for c in path.split(separator: "/") {
-      if c == "." { continue }
-      if c == ".." {
-        if !out.isEmpty { out.removeLast() }
+  /// Removes "." and ".." components (a path that ends with one names a
+  /// directory); empty components ("//") stay.
+  public var standardized: URL { return _standardized(collapsingSlashes: false) }
+  /// A file URL's path made standard, "//" collapsed too.
+  public var standardizedFileURL: URL { return isFileURL ? _standardized(collapsingSlashes: true) : self }
+  private func _standardized(collapsingSlashes: Bool) -> URL {
+    var out: [Substring] = []
+    var directory = hasDirectoryPath
+    let parts = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
+    for (i, c) in parts.enumerated() {
+      let last = i == parts.count - 1
+      if c == "." || c == ".." {
+        if c == ".." && !out.isEmpty { out.removeLast() }
+        if last { directory = true }
         continue
       }
-      out.append(String(c))
+      if c.isEmpty && (collapsingSlashes || last) { continue }
+      out.append(c)
     }
-    return _withPath("/" + out.joined(separator: "/"), directory: hasDirectoryPath)
+    return _withPath("/" + out.joined(separator: "/"), directory: directory)
   }
-  public var standardizedFileURL: URL { return isFileURL ? standardized : self }
   public func resolvingSymlinksInPath() -> URL {
     guard isFileURL else { return self }
     return path.withCString { p -> URL in

@@ -6774,3 +6774,26 @@ After #381, each level of a `ModifiedContent` chain still copied its whole value
 Value-witness copies of view values no longer show in the profile of Settings page switches, and tree building fell from 19.6% to 18.9% of samples. Screenshots are unchanged.
 
 Target app (total `^MISSING`): 0 -> 0.
+
+## URL paths and error descriptions
+
+The new `urlpbehaviour` test has 99 cases from swift-foundation. They cover file and web URLs:
+- appending, with directory hints, spaces and leading slashes;
+- path extensions;
+- deleting components;
+- standardizing;
+- path components;
+- equality.
+
+What changed:
+- `path(percentEncoded:)` was decoded and lost a directory's trailing slash. It now returns the URL's own encoded path.
+- A web URL's path is now replaced through URLComponents. Appending to "https://example.com", which has an empty path, used to put the path before the scheme.
+- Adding or removing an extension keeps a directory a directory. "/" with an extension is "/.bak", and a host-only URL is left as it is.
+- `standardized` removes "." and ".." components but keeps "//". `standardizedFileURL` also collapses "//". A path that ends in "." or ".." names a directory.
+- `URL(filePath:directoryHint: .notDirectory)` drops a trailing slash.
+
+`Error.localizedDescription` is now checked by a hand-written test (`errdesc`), because Linux writes these messages differently from macOS:
+- An enum error's code is its case number, counting cases with payloads first, as the compiler numbers them. Before, every case was 1.
+- NSError gives macOS's messages for common Cocoa file and coder errors and for URL loading errors. File messages quote the file's name when the error carries its path, as in “The file doesn’t exist.” and “The Internet connection appears to be offline.”. The generic message is used only for other errors.
+
+Target app (total `^MISSING`): 0 -> 0.
