@@ -14,6 +14,7 @@ open class PropertyListEncoder {
 
   open func encode<Value: Encodable>(_ value: Value) throws -> Data {
     let tree = try encodeToTopLevelContainer(value)
+    if outputFormat == .xml { return Data(_plistXML(tree)) }
     return try PropertyListSerialization.data(fromPropertyList: tree, format: outputFormat, options: 0)
   }
   internal func encodeToTopLevelContainer<Value: Encodable>(_ value: Value) throws -> Any {
@@ -21,8 +22,120 @@ open class PropertyListEncoder {
     guard let tree = try e.box(value, path: []) else {
       throw EncodingError.invalidValue(value, .init(codingPath: [], debugDescription: "Top-level value encoded no value"))
     }
+    // A lone number, string, boolean or date is not a property list
+    // document (data is let through, as swift-foundation does).
+    let fragment: String?
+    switch _plistKind(tree) {
+    case .integer, .real: fragment = "number"
+    case .string: fragment = "string"
+    case .boolean: fragment = "boolean"
+    case .date: fragment = "date"
+    default: fragment = nil
+    }
+    if let kind = fragment {
+      throw EncodingError.invalidValue(value, .init(codingPath: [], debugDescription: "Unable to encode the given top-level value as a property list.",
+        underlyingError: EncodingError.invalidValue(value, .init(codingPath: [],
+          debugDescription: "Top-level \(Value.self) encoded as \(kind) property list fragment."))))
+    }
     return tree
   }
+}
+
+/// What a property-list object is.
+internal enum _PlistKind { case string, integer, real, boolean, date, data, dictionary, array, other }
+private let _plistTrue = NSNumber(value: true), _plistFalse = NSNumber(value: false)
+internal func _plistKind(_ v: Any) -> _PlistKind {
+  switch v {
+  case is String: return .string
+  case let n as NSNumber:
+    if n === _plistTrue || n === _plistFalse { return .boolean }
+    let t = n.objCType.pointee
+    return t == 102 || t == 100 ? .real : .integer   // 'f', 'd'
+  case is Date: return .date
+  case is Data: return .data
+  case is [AnyHashable: Any]: return .dictionary
+  case is [Any]: return .array
+  default: return .other
+  }
+}
+
+/// A property list as XML, written as swift-foundation (and so macOS's
+/// PropertyListEncoder) writes it: tabs, keys in order, empty containers
+/// as <dict/> and <array/>, reals in their shortest form, dates to the
+/// second, and data in base64 lines that narrow with depth.
+internal func _plistXML(_ root: Any) -> [UInt8] {
+  var out: [UInt8] = []
+  func put(_ s: String) { out.append(contentsOf: s.utf8) }
+  func tabs(_ n: Int) { for _ in 0..<n { out.append(9) } }
+  func escaped(_ s: String) {
+    for b in s.utf8 {
+      switch b {
+      case 38: put("&amp;")
+      case 60: put("&lt;")
+      case 62: put("&gt;")
+      default: out.append(b)
+      }
+    }
+  }
+  func real(_ d: Double) -> String {
+    if d.isNaN { return "nan" }
+    if d.isInfinite { return d > 0 ? "+infinity" : "-infinity" }
+    var s = d.description
+    if s.hasSuffix(".0") { s.removeLast(2) }
+    return s
+  }
+  func write(_ v: Any, _ level: Int) {
+    tabs(level)
+    switch _plistKind(v) {
+    case .string:
+      put("<string>"); escaped(v as! String); put("</string>\n")
+    case .boolean:
+      put((v as! NSNumber).boolValue ? "<true/>\n" : "<false/>\n")
+    case .integer:
+      put("<integer>\((v as! NSNumber).longLongValue)</integer>\n")
+    case .real:
+      let n = v as! NSNumber
+      put("<real>\(real(n.doubleValue))</real>\n")
+    case .date:
+      put("<date>\(_iso8601String(v as! Date))</date>\n")
+    case .data:
+      put("<data>\n")
+      let text = Array((v as! Data).base64EncodedString().utf8)
+      let indent = Swift.min(level, 8), width = 76 - 8 * indent
+      var i = 0
+      while i < text.count {
+        tabs(indent)
+        out.append(contentsOf: text[i..<Swift.min(i + width, text.count)])
+        out.append(10)
+        i += width
+      }
+      tabs(level); put("</data>\n")
+    case .dictionary:
+      let d = v as! [AnyHashable: Any]
+      if d.isEmpty { put("<dict/>\n"); return }
+      put("<dict>\n")
+      let keys = d.keys.map { "\($0)" }.sorted()
+      for k in keys {
+        tabs(level + 1); put("<key>"); escaped(k); put("</key>\n")
+        write(d[k]!, level + 1)
+      }
+      tabs(level); put("</dict>\n")
+    case .array:
+      let a = v as! [Any]
+      if a.isEmpty { put("<array/>\n"); return }
+      put("<array>\n")
+      for item in a { write(item, level + 1) }
+      tabs(level); put("</array>\n")
+    case .other:
+      put("<string>"); escaped("\(v)"); put("</string>\n")
+    }
+  }
+  put("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+  put("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
+  put("<plist version=\"1.0\">\n")
+  write(root, 0)
+  put("</plist>\n")
+  return out
 }
 
 /// Where encoded values accumulate: a reference so nested containers can
@@ -205,7 +318,9 @@ open class PropertyListDecoder {
       throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "The given data was not a valid property list.",
                                               underlyingError: error))
     }
-    return try _PlistDecoder(value: tree, path: [], userInfo: userInfo).unbox(type)
+    let d = _PlistDecoder(value: tree, path: [], userInfo: userInfo)
+    d.fromXML = format == .xml
+    return try d.unbox(type)
   }
 }
 
@@ -213,37 +328,84 @@ private final class _PlistDecoder: Decoder {
   let value: Any
   var codingPath: [CodingKey]
   let userInfo: [CodingUserInfoKey: Any]
+  /// Read from XML (swift-foundation words some number errors differently
+  /// for XML and binary documents).
+  var fromXML = false
   init(value: Any, path: [CodingKey], userInfo: [CodingUserInfoKey: Any]) {
     self.value = value
     codingPath = path
     self.userInfo = userInfo
   }
+  func child(_ value: Any, _ path: [CodingKey]) -> _PlistDecoder {
+    let d = _PlistDecoder(value: value, path: path, userInfo: userInfo)
+    d.fromXML = fromXML
+    return d
+  }
   func mismatch<T>(_ t: T.Type) -> DecodingError {
-    return .typeMismatch(t, .init(codingPath: codingPath, debugDescription: "Expected \(t), found \(type(of: value))"))
+    let found: String
+    switch _plistKind(value) {
+    case .string: found = "a string"
+    case .integer: found = "an integer"
+    case .real: found = "a real number"
+    case .boolean: found = "a boolean"
+    case .date: found = "a date"
+    case .data: found = "a data value"
+    case .dictionary: found = "a dictionary"
+    case .array: found = "an array"
+    case .other: found = "\(type(of: value))"
+    }
+    return .typeMismatch(t, .init(codingPath: codingPath, debugDescription: "Expected to decode \(t) but found \(found) instead."))
+  }
+  /// A number that does not fit the type asked for.
+  func doesNotFit<T>(_ n: NSNumber, _ t: T.Type) -> DecodingError {
+    let text = _plistKind(n) == .real ? "\(n.doubleValue)" : "\(n.longLongValue)"
+    let parsed = _plistKind(n) == .integer || fromXML
+    return .dataCorrupted(.init(codingPath: codingPath,
+      debugDescription: "\(parsed ? "Parsed property list" : "Property list") number <\(text)> does not fit in \(t)."))
+  }
+  func integer<I: FixedWidthInteger>(_ t: I.Type) throws -> I {
+    guard let n = value as? NSNumber else { throw mismatch(t) }
+    switch _plistKind(n) {
+    case .integer:
+      guard let x = I(exactly: n.longLongValue) else { throw doesNotFit(n, t) }
+      return x
+    case .real:
+      let d = n.doubleValue
+      guard d.rounded() == d, let x = I(exactly: d) else { throw doesNotFit(n, t) }
+      return x
+    default:
+      throw mismatch(t)
+    }
   }
   func unbox<T: Decodable>(_ type: T.Type) throws -> T {
     func number() throws -> NSNumber {
-      if let n = value as? NSNumber { return n }
-      if let s = value as? String, let d = Double(s) { return NSNumber(value: d) }
-      throw mismatch(type)
+      guard let n = value as? NSNumber, _plistKind(n) == .integer || _plistKind(n) == .real else { throw mismatch(type) }
+      return n
     }
     switch type {
     case is String.Type:
       guard let s = value as? String else { throw mismatch(type) }
       return s as! T
-    case is Bool.Type: return try number().boolValue as! T
-    case is Int.Type: return try number().integerValue as! T
-    case is Int8.Type: return Int8(truncatingIfNeeded: try number().integerValue) as! T
-    case is Int16.Type: return Int16(truncatingIfNeeded: try number().integerValue) as! T
-    case is Int32.Type: return Int32(truncatingIfNeeded: try number().integerValue) as! T
-    case is Int64.Type: return Int64(try number().integerValue) as! T
-    case is UInt.Type: return UInt(bitPattern: try number().integerValue) as! T
-    case is UInt8.Type: return UInt8(truncatingIfNeeded: try number().integerValue) as! T
-    case is UInt16.Type: return UInt16(truncatingIfNeeded: try number().integerValue) as! T
-    case is UInt32.Type: return UInt32(truncatingIfNeeded: try number().integerValue) as! T
-    case is UInt64.Type: return UInt64(bitPattern: Int64(try number().integerValue)) as! T
+    case is Bool.Type:
+      guard let n = value as? NSNumber, _plistKind(n) == .boolean else { throw mismatch(type) }
+      return n.boolValue as! T
+    case is Int.Type: return try integer(Int.self) as! T
+    case is Int8.Type: return try integer(Int8.self) as! T
+    case is Int16.Type: return try integer(Int16.self) as! T
+    case is Int32.Type: return try integer(Int32.self) as! T
+    case is Int64.Type: return try integer(Int64.self) as! T
+    case is UInt.Type: return try integer(UInt.self) as! T
+    case is UInt8.Type: return try integer(UInt8.self) as! T
+    case is UInt16.Type: return try integer(UInt16.self) as! T
+    case is UInt32.Type: return try integer(UInt32.self) as! T
+    case is UInt64.Type: return try integer(UInt64.self) as! T
     case is Double.Type: return try number().doubleValue as! T
-    case is Float.Type: return try number().floatValue as! T
+    case is Float.Type:
+      let n = try number()
+      let f = Float(n.doubleValue)
+      // (binary documents report a value too large; XML ones read it as infinity)
+      if f.isInfinite && n.doubleValue.isFinite && !fromXML { throw doesNotFit(n, Float.self) }
+      return f as! T
     case is Date.Type:
       guard let d = value as? Date else { throw mismatch(type) }
       return d as! T
@@ -276,9 +438,10 @@ private struct _PlistKeyedDecoder<Key: CodingKey>: KeyedDecodingContainerProtoco
   func contains(_ key: Key) -> Bool { return dict[key.stringValue] != nil }
   func child(_ key: Key) throws -> _PlistDecoder {
     guard let v = dict[key.stringValue] else {
-      throw DecodingError.keyNotFound(key, .init(codingPath: codingPath, debugDescription: "No value for \(key.stringValue)"))
+      throw DecodingError.keyNotFound(key, .init(codingPath: codingPath,
+        debugDescription: "No value associated with key \(key) (\"\(key.stringValue)\")."))
     }
-    return _PlistDecoder(value: v, path: codingPath + [key], userInfo: decoder.userInfo)
+    return decoder.child(v, codingPath + [key])
   }
   func decodeNil(forKey key: Key) throws -> Bool { return dict[key.stringValue] == nil }
   func decode<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T { return try child(key).unbox(type) }
@@ -306,8 +469,7 @@ private struct _PlistUnkeyedDecoder: UnkeyedDecodingContainer {
     guard !isAtEnd else {
       throw DecodingError.valueNotFound(Any.self, .init(codingPath: codingPath, debugDescription: "Unkeyed container is at end."))
     }
-    let d = _PlistDecoder(value: array[currentIndex], path: codingPath + [_PlistIndexKey(currentIndex)],
-                          userInfo: decoder.userInfo)
+    let d = decoder.child(array[currentIndex], codingPath + [_PlistIndexKey(currentIndex)])
     currentIndex += 1
     return d
   }
