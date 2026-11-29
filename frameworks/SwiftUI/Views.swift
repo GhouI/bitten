@@ -1380,8 +1380,13 @@ public struct Image: Equatable, Sendable {
   internal init(provider: AnyImageProviderBox) { self.provider = provider }
 
   public init(_ name: String, bundle: Bundle? = nil) {
-    // Asset images come from the bundle's catalog through NSImage.
-    if let image = MainActor.assumeIsolated({ NSImage(named: NSImage.Name(name)) }) {
+    // Asset images come from the bundle's catalog through NSImage (a
+    // package's resource bundle has its own catalog).
+    let found = MainActor.assumeIsolated { () -> NSImage? in
+      if let bundle, bundle != Bundle.main { return bundle.image(forResource: NSImage.Name(name)) }
+      return NSImage(named: NSImage.Name(name))
+    }
+    if let image = found {
       provider = _NSImageBox(image)
     } else {
       provider = _NamedImageBox(name, system: false)

@@ -7238,3 +7238,15 @@ Settings page-switch profile, mostly glyph outlines). Flattening now uses
 `sqrt(dx*dx + dy*dy)`; segment counts and pixels are unchanged (Themes page
 identical), and `hypot` is down to 0.15% (stroking).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Images from a bundle's own asset catalog
+
+`-[NSBundle imageForResource:]` fell back to `+[NSImage imageNamed:]`, which
+looks only in the main bundle, and SwiftUI's `Image(_:bundle:)` ignored its
+bundle. The target app keeps its tab, pane-header and coding-agent icons in a
+package resource bundle's `Assets.car`, so tab icons drew as bare dark tiles,
+pane headers had no icon and Settings > Integrations had no agent logos.
+Both now read the given bundle's catalog (the main bundle still goes through
+`imageNamed:`), and the AppKit header declares `NSBundleImageExtension`.
+- Test: tests/appkit/catalog.m (a hand-made Assets.car in a non-main bundle).
+Target app (total `^MISSING`): 0 -> 0.
