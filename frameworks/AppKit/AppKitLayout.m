@@ -33,7 +33,13 @@
 - (NSArray<NSLayoutConstraint *> *)_bn_generatedConstraints;
 @end
 
-static const char kConstraints, kGuides, kSafeGuide, kMarginsGuide, kNeedsUpdate;
+static const char kConstraints, kGuides, kSafeGuide, kMarginsGuide;
+/* Views whose constraints need updating, by address (a set rather than a
+ * flag on each view, so a pass with none flagged need not visit the tree). */
+static CFMutableSetRef flagged;
+void bn_layout_view_freed(NSView *v) {
+    if (flagged) CFSetRemoveValue(flagged, (__bridge void *)v);
+}
 
 /* ---- anchors ---- */
 
@@ -352,13 +358,19 @@ static void schedule(NSView *v) {
     return s.height != NSViewNoIntrinsicMetric ? floor(s.height * 0.25) : 0;
 }
 
-- (BOOL)needsUpdateConstraints { return [objc_getAssociatedObject(self, &kNeedsUpdate) boolValue]; }
+- (BOOL)needsUpdateConstraints { return flagged && CFSetContainsValue(flagged, (__bridge void *)self); }
 - (void)setNeedsUpdateConstraints:(BOOL)b {
-    objc_setAssociatedObject(self, &kNeedsUpdate, @(b), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (b) schedule(self);
+    if (b) {
+        if (!flagged) flagged = CFSetCreateMutable(NULL, 0, NULL);
+        CFSetAddValue(flagged, (__bridge void *)self);
+        schedule(self);
+    } else if (flagged)
+        CFSetRemoveValue(flagged, (__bridge void *)self);
 }
 - (void)updateConstraints {}
 - (void)updateConstraintsForSubtreeIfNeeded {
+    /* Each layout pass asks the whole tree; usually no view is flagged. */
+    if (!flagged || !CFSetGetCount(flagged)) return;
     for (NSView *v in self.subviews) [v updateConstraintsForSubtreeIfNeeded];
     if (self.needsUpdateConstraints) {
         self.needsUpdateConstraints = NO;
@@ -587,7 +599,8 @@ static void intrinsic(BNLayoutPass *P, NSView *v) {
 }
 
 static void collect(NSView *v, NSMutableArray *out) {
-    [out addObjectsFromArray:v.constraints];
+    NSArray *mine = objc_getAssociatedObject(v, &kConstraints);
+    if (mine.count) [out addObjectsFromArray:mine];
     NSArray *g = [v _bn_generatedConstraints];
     if (g) [out addObjectsFromArray:g];
     for (NSView *s in v.subviews) collect(s, out);

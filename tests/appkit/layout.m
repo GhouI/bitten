@@ -16,6 +16,24 @@
 - (BOOL)isFlipped { return YES; }
 @end
 
+/* Makes its width constraint in updateConstraints, when flagged. */
+@interface Updating : NSView
+@property NSLayoutConstraint *width;
+@property CGFloat want;
+@property int updates;
+@end
+@implementation Updating
+- (void)updateConstraints {
+    self.updates++;
+    if (!self.width) {
+        self.width = [self.widthAnchor constraintEqualToConstant:self.want];
+        self.width.active = YES;
+    }
+    self.width.constant = self.want;
+    [super updateConstraints];
+}
+@end
+
 /* Places its child itself, in layout. */
 @interface Manual : NSView
 @property NSView *child;
@@ -250,6 +268,40 @@ int main(void) {
     manual.frame = NSMakeRect(0, 0, 200, 60);
     [w display];
     RECT(manual.child, 5, 5, 190, 50);
+
+    // updateConstraints runs for flagged views only, once per flag, nested too
+    NSView *outer = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)];
+    NSView *mid = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)];
+    Updating *u = [[Updating alloc] initWithFrame:NSZeroRect];
+    u.translatesAutoresizingMaskIntoConstraints = NO;
+    [outer addSubview:mid];
+    [mid addSubview:u];
+    [u.leadingAnchor constraintEqualToAnchor:mid.leadingAnchor].active = YES;
+    [u.topAnchor constraintEqualToAnchor:mid.topAnchor].active = YES;
+    [u.heightAnchor constraintEqualToConstant:20].active = YES;
+    u.want = 40;
+    CHECK(!u.needsUpdateConstraints);
+    u.needsUpdateConstraints = YES;
+    CHECK(u.needsUpdateConstraints);
+    [outer layoutSubtreeIfNeeded];
+    CHECK(u.updates == 1 && !u.needsUpdateConstraints);
+    CHECK(fabs(u.frame.size.width - 40) < 0.6);
+    [outer layoutSubtreeIfNeeded];
+    CHECK(u.updates == 1);
+    u.want = 70;
+    u.needsUpdateConstraints = YES;
+    u.needsUpdateConstraints = NO;  // cleared before a pass: not updated
+    [outer layoutSubtreeIfNeeded];
+    CHECK(u.updates == 1);
+    u.needsUpdateConstraints = YES;
+    [outer layoutSubtreeIfNeeded];
+    CHECK(u.updates == 2 && fabs(u.frame.size.width - 70) < 0.6);
+    @autoreleasepool {  // a flagged view that goes leaves nothing behind
+        NSView *gone = [NSView new];
+        gone.needsUpdateConstraints = YES;
+    }
+    NSView *fresh = [NSView new];
+    CHECK(!fresh.needsUpdateConstraints);
 
     printf("layout ok\n");
     return 0;
