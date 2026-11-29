@@ -71,10 +71,52 @@ NSString *const NSLocalizedFailureErrorKey = @"NSLocalizedFailure";
     NSDictionary *info = (__bridge_transfer NSDictionary *)CFErrorCopyUserInfo((__bridge CFErrorRef)self);
     return info ?: @{};
 }
+/* The system's message for the common Cocoa (file, coder) and URL loading
+ * errors, as macOS words them; a file's name, when the error carries its
+ * path or URL, is quoted in the file messages. */
+static NSString *system_error_message(NSError *e) {
+    NSString *domain = e.domain;
+    NSInteger code = e.code;
+    if ([domain isEqualToString:NSCocoaErrorDomain]) {
+        NSString *path = e.userInfo[NSFilePathErrorKey];
+        if (!path) path = [e.userInfo[NSURLErrorKey] path];
+        NSString *file = path.length ? [NSString stringWithFormat:@"The file “%@”", path.lastPathComponent] : @"The file";
+        switch (code) {
+        case 4: return [file stringByAppendingString:@" doesn’t exist."];
+        case 256: return [file stringByAppendingString:@" couldn’t be opened."];
+        case 257: return [file stringByAppendingString:@" couldn’t be opened because you don’t have permission to view it."];
+        case 260: return [file stringByAppendingString:@" couldn’t be opened because there is no such file."];
+        case 512: return [file stringByAppendingString:@" couldn’t be saved."];
+        case 513: return path.length ? [NSString stringWithFormat:@"You don’t have permission to save the file “%@”.", path.lastPathComponent]
+                                     : @"You don’t have permission to save the file.";
+        case 516: return [file stringByAppendingString:@" couldn’t be saved because a file with the same name already exists."];
+        case 640: return [file stringByAppendingString:@" couldn’t be saved because there isn’t enough space."];
+        case 3840: case 4864: return @"The data couldn’t be read because it isn’t in the correct format.";
+        case 4865: return @"The data couldn’t be read because it is missing.";
+        }
+    } else if ([domain isEqualToString:NSURLErrorDomain]) {
+        switch (code) {
+        case -1: return @"An unknown error occurred.";
+        case -999: return @"cancelled";
+        case -1000: return @"unsupported URL";
+        case -1001: return @"The request timed out.";
+        case -1002: return @"unsupported URL";
+        case -1003: return @"A server with the specified hostname could not be found.";
+        case -1004: return @"Could not connect to the server.";
+        case -1005: return @"The network connection was lost.";
+        case -1009: return @"The Internet connection appears to be offline.";
+        case -1011: return @"The server returned an invalid response.";
+        case -1200: return @"An SSL error has occurred and a secure connection to the server cannot be made.";
+        }
+    }
+    return nil;
+}
 - (NSString *)localizedDescription {
     NSString *d = self.userInfo[NSLocalizedDescriptionKey];
     if (d) return d;
     if ([self.domain isEqualToString:NSPOSIXErrorDomain]) return [NSString stringWithUTF8String:strerror((int)self.code)];
+    NSString *system = system_error_message(self);
+    if (system) return system;
     return [NSString stringWithFormat:@"The operation couldn’t be completed. (%@ error %ld.)", self.domain, (long)self.code];
 }
 - (NSString *)localizedFailureReason { return self.userInfo[NSLocalizedFailureReasonErrorKey]; }

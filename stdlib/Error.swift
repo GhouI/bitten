@@ -16,9 +16,19 @@ public protocol Error: Sendable {
 
 extension Error {
   public var _domain: String { return String(reflecting: type(of: self)) }
-  public var _code: Int { return 1 }
+  /// An enum's case number (cases with payloads first, as the compiler
+  /// numbers them); 1 for other types, as on macOS.
+  public var _code: Int { return _getDefaultErrorCode(self) }
   public var _userInfo: AnyObject? { return nil }
   public func _getEmbeddedNSError() -> AnyObject? { return nil }
+}
+
+public func _getDefaultErrorCode<T: Error>(_ error: T) -> Int {
+  let kind = unsafeBitCast(T.self as Any.Type, to: UnsafeRawPointer.self).load(as: Int.self)
+  if kind == 0x201 || kind == 0x202 {   // an enum (or Optional)
+    return Int(UInt32(Builtin.getEnumTag(error)))
+  }
+  return 1
 }
 
 /// The NSError an error wraps, if it is one (Foundation's errors are).
