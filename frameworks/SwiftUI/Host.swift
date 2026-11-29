@@ -505,7 +505,10 @@ open class _HostingViewBase: NSView {
     }
     let (_, token) = _bitten_withObservationTracking({ r.place(in: CGRect(origin: origin, size: size)) },
                                                      onChange: { [weak ctx] in
-                                                       if let ctx = ctx, generation == ctx.generation { ctx.invalidate() }
+                                                       if let ctx = ctx, generation == ctx.generation {
+                                                         if _debugRebuild { _dbg("bitten: observed change in a placement") }
+                                                         ctx.invalidate()
+                                                       }
                                                      })
     if let t = token { ctx.trackings.append(t) }
     _placedIn = bounds.size

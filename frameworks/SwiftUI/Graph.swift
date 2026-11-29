@@ -440,7 +440,7 @@ internal func _withObservation<T>(_ inputs: _ViewInputs, _ body: () -> T) -> T {
   let generation = context.generation
   let (result, token) = _bitten_withObservationTracking(body, onChange: { [weak context] in
     guard let context = context, generation == context.generation else { return }
-    if _debugGraph || _debugTree { _dbg("bitten: observed change: rebuilding") }
+    if _debugGraph || _debugTree || _debugRebuild { _dbg("bitten: observed change in a body") }
     context.invalidate()
   })
   if let t = token { context.trackings.append(t) }

@@ -1797,7 +1797,12 @@ extension FocusState {
 @usableFromInline
 final class _FocusBox<Value>: AnyLocation<Value> {
   var value: Value {
-    didSet { if !_bn_sameValue(oldValue, value) { _bn_invalidate(owner) } }
+    didSet {
+      if !_bn_sameValue(oldValue, value) {
+        if _debugRebuild { _dbg("bitten: focus \(Value.self) changed") }
+        _bn_invalidate(owner)
+      }
+    }
   }
   weak var owner: _RenderContext?
   init(_ v: Value) {

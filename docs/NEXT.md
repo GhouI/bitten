@@ -19,16 +19,25 @@ windows no longer leaks.
    incremental re-evaluation is the next large step), CoreGraphics
    rasterizing (`scan`, `cg_flatten`, `cg_blend_pixel`) and
    retain/release. The Shortcuts page is the heaviest (~700 ms a build,
-   once per visit: hosts inside a host waiting to rebuild defer to it). The first window frame comes about 1.2 s
+   two builds a visit, see below; hosts inside a host waiting to rebuild
+   defer to it). The first window frame comes about 1.2 s
    after launch.
+   - A page's first build is followed by a second one: after the first
+     placement the app stores what it measured in `@State` (on the
+     Shortcuts page about 200 `Int` values, a `CGSize`, a `CGFloat`), and
+     each change rebuilds the whole host. SwiftUI would re-evaluate only
+     the bodies that read them. Reusing the nodes of views whose value,
+     environment and dependencies are unchanged would halve a visit's cost.
    - `BITTEN_PERF_MAP=1` writes /tmp/perf-<pid>.map with the Mach-O
      images' symbols for naming `perf script` addresses. SwiftUI stacks
      are deep: raise `/proc/sys/kernel/perf_event_max_stack` (127) and
      record with `--call-graph fp,1024`. Frames in the app's own code
      break the chain, so inclusive shares above them are understated.
    - `BITTEN_REBUILD_DEBUG` logs each host's builds, placements and draws
-     with their times, and why each was invalidated;
-     `BITTEN_OBSERVATION_DEBUG` the property writes that fire;
+     with their times, why each was invalidated, and what changed: a
+     `@State` or focus value (by type), an `ObservableObject`'s
+     objectWillChange, or an observed read in a body or a placement;
+     `BITTEN_OBSERVATION_DEBUG` the @Observable and @Published writes that fire;
      `BITTEN_DISPLAYLINK_DEBUG` ticks sent and skipped per display link;
      `BITTEN_DISPLAY_DEBUG` who asked for each full redraw.
    - Wall-clock CPU of a scripted run varies by 10% or more when other

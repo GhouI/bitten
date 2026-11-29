@@ -21,7 +21,10 @@ final class StoredLocation<Value>: AnyLocation<Value> {
     let same = _bn_sameValue(self.value, value)
     self.value = value
     // As SwiftUI: storing the value already there changes nothing on screen.
-    if !same { _bn_invalidate(owner) }
+    if !same {
+      if _debugRebuild { _dbg("bitten: state \(Value.self) changed") }
+      _bn_invalidate(owner)
+    }
   }
 }
 
@@ -117,7 +120,10 @@ final class _ObservedObjectWatch {
     w.object = ObjectIdentifier(o)
     // Weakly: the object usually outlives the view, and holding the host's
     // context from its publisher would keep the whole tree alive.
-    w.cancellable = o.objectWillChange.sink { [weak context] _ in context?.invalidate() }
+    w.cancellable = o.objectWillChange.sink { [weak context] _ in
+      if _debugRebuild { _dbg("bitten: \(O.self) will change") }
+      context?.invalidate()
+    }
   }
 }
 extension StateObject: _GraphInstallable {
@@ -297,7 +303,12 @@ public struct LazyState<Value>: DynamicProperty {
 @usableFromInline
 internal final class _LazyStateBox<Value> {
   var value: Value {
-    didSet { if !_bn_sameValue(oldValue, value) { _bn_invalidate(owner) } }
+    didSet {
+      if !_bn_sameValue(oldValue, value) {
+        if _debugRebuild { _dbg("bitten: state \(Value.self) changed") }
+        _bn_invalidate(owner)
+      }
+    }
   }
   /// The host whose graph keeps this state.
   weak var owner: _RenderContext?
