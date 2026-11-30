@@ -8186,3 +8186,31 @@ with the day name checked against the date.
   tests/swiftlib/httpdate.swift (RFC examples; the Linux toolchain has
   no HTTPFormatStyle).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Display names
+
+`Locale.localizedString(for...)` is new:
+- names of languages, regions, scripts, variants, calendars, collations
+  and currencies;
+- whole identifiers, "English (United States, Computer)" or Japanese
+  "英語（アメリカ合衆国、和暦）", including keywords.
+
+`NSLocale` gains the same as `localizedStringFor…` and
+`displayNameForKey:value:` with the `NSLocale.Key` constants;
+`localizedStringForLocaleIdentifier:` had returned its argument.
+
+The names come from tools/gen-display-names.py (DisplayNames.swift) for
+the 40 locales the date tables cover. A locale without a table uses its
+language's, else English. A second locale of a language keeps only what
+differs from the first.
+
+Whole names follow ICU:
+- A language and script pair may have its own name ("Chinese,
+  Simplified"). Some of those take the region inside their bracket:
+  German "Chinesisch (vereinfacht, Taiwan)".
+- When a part has no name in the language, the whole name is English.
+
+`exemplarCharacterSet` is still missing; the Linux toolchain has no data
+for it.
+- Test: tests/swiftlib/dnbehaviour.swift (differential, 203 cases).
+Target app (total `^MISSING`): 0 -> 0.

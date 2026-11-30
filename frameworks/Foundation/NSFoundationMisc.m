@@ -12,6 +12,16 @@
 
 /* ---- NSLocale ---- */
 
+NSString *const NSLocaleIdentifier = @"kCFLocaleIdentifierKey";
+NSString *const NSLocaleLanguageCode = @"kCFLocaleLanguageCodeKey";
+NSString *const NSLocaleCountryCode = @"kCFLocaleCountryCodeKey";
+NSString *const NSLocaleScriptCode = @"kCFLocaleScriptCodeKey";
+NSString *const NSLocaleVariantCode = @"kCFLocaleVariantCodeKey";
+NSString *const NSLocaleCalendar = @"kCFLocaleCalendarKey";
+NSString *const NSLocaleCollationIdentifier = @"collation";
+NSString *const NSLocaleCollatorIdentifier = @"kCFLocaleCollatorIdentifierKey";
+NSString *const NSLocaleCurrencyCode = @"currency";
+
 @implementation NSLocale (Foundation)
 static const char k_locale_ident;
 + (instancetype)localeWithLocaleIdentifier:(NSString *)ident { return [[self alloc] initWithLocaleIdentifier:ident]; }
@@ -47,7 +57,37 @@ static NSString *env_locale(void) {
     NSRange u = [i rangeOfString:@"_"];
     return u.location == NSNotFound ? nil : [i substringFromIndex:NSMaxRange(u)];
 }
-- (NSString *)localizedStringForLocaleIdentifier:(NSString *)ident { return ident; }
+/* names in this locale's language, from Foundation's tables (Swift) */
+char *_bn_locale_display_name(const char *display, char kind, const char *code);
+static NSString *display_name(NSLocale *l, char kind, NSString *code) {
+    if (!code.length) return nil;
+    char *c = _bn_locale_display_name(l.localeIdentifier.UTF8String ?: "", kind, code.UTF8String);
+    if (!c) return nil;
+    NSString *s = [NSString stringWithUTF8String:c];
+    free(c);
+    return s;
+}
+- (NSString *)localizedStringForLocaleIdentifier:(NSString *)ident { return display_name(self, 'I', ident); }
+- (NSString *)localizedStringForLanguageCode:(NSString *)code { return display_name(self, 'L', code); }
+- (NSString *)localizedStringForCountryCode:(NSString *)code { return display_name(self, 'R', code); }
+- (NSString *)localizedStringForScriptCode:(NSString *)code { return display_name(self, 'S', code); }
+- (NSString *)localizedStringForVariantCode:(NSString *)code { return display_name(self, 'V', code); }
+- (NSString *)localizedStringForCalendarIdentifier:(NSString *)ident { return display_name(self, 'C', ident); }
+- (NSString *)localizedStringForCollationIdentifier:(NSString *)ident { return display_name(self, 'O', ident); }
+- (NSString *)localizedStringForCollatorIdentifier:(NSString *)ident { return display_name(self, 'I', ident); }
+- (NSString *)localizedStringForCurrencyCode:(NSString *)code { return display_name(self, '$', code); }
+- (NSString *)displayNameForKey:(NSString *)key value:(id)value {
+    if (![value isKindOfClass:[NSString class]]) return nil;
+    if ([key isEqual:NSLocaleIdentifier] || [key isEqual:NSLocaleCollatorIdentifier]) return display_name(self, 'I', value);
+    if ([key isEqual:NSLocaleLanguageCode]) return display_name(self, 'L', value);
+    if ([key isEqual:NSLocaleCountryCode]) return display_name(self, 'R', value);
+    if ([key isEqual:NSLocaleScriptCode]) return display_name(self, 'S', value);
+    if ([key isEqual:NSLocaleVariantCode]) return display_name(self, 'V', value);
+    if ([key isEqual:NSLocaleCalendar]) return display_name(self, 'C', value);
+    if ([key isEqual:NSLocaleCollationIdentifier]) return display_name(self, 'O', value);
+    if ([key isEqual:NSLocaleCurrencyCode]) return display_name(self, '$', value);
+    return nil;
+}
 - (id)objectForKey:(id)key { return nil; }
 - (id)copyWithZone:(NSZone *)zone { return self; }
 - (BOOL)isEqual:(id)o { return [o isKindOfClass:[NSLocale class]] && [[o localeIdentifier] isEqual:self.localeIdentifier]; }

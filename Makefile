@@ -690,6 +690,7 @@ SWLIB_LIBS_calsym := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_calseq := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_dffields := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_httpdate := $(FOUNDATION) $(FOUNDATION_COMBINE)
+SWLIB_LIBS_dnbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_MACOS_swiftui := 14.0
 SWLIB_LIBS_charts := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call swift_fw_lib,Charts)
 SWLIB_MACOS_charts := 14.0

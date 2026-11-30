@@ -812,6 +812,8 @@ NSString *NSUserName(void);
 NSString *NSFullUserName(void);
 NSString *_Nullable NSHomeDirectoryForUser(NSString *_Nullable userName);
 
+/* keys for displayNameForKey:value: (NSLocale.Key in Swift) */
+typedef NSString *NSLocaleKey NS_TYPED_ENUM NS_SWIFT_NAME(NSLocale.Key);
 /* Toll-free bridged to CFLocale; here a locale is its identifier. */
 __attribute__((swift_bridge("Foundation.Locale")))
 @interface NSLocale : NSObject <NSCopying>
@@ -826,7 +828,25 @@ __attribute__((swift_bridge("Foundation.Locale")))
 @property (nullable, readonly, copy) NSString *languageCode;
 @property (nullable, readonly, copy) NSString *countryCode;
 - (nullable NSString *)localizedStringForLocaleIdentifier:(NSString *)localeIdentifier;
+- (nullable NSString *)localizedStringForLanguageCode:(NSString *)languageCode;
+- (nullable NSString *)localizedStringForCountryCode:(NSString *)countryCode;
+- (nullable NSString *)localizedStringForScriptCode:(NSString *)scriptCode;
+- (nullable NSString *)localizedStringForVariantCode:(NSString *)variantCode;
+- (nullable NSString *)localizedStringForCalendarIdentifier:(NSString *)calendarIdentifier;
+- (nullable NSString *)localizedStringForCollationIdentifier:(NSString *)collationIdentifier;
+- (nullable NSString *)localizedStringForCollatorIdentifier:(NSString *)collatorIdentifier;
+- (nullable NSString *)localizedStringForCurrencyCode:(NSString *)currencyCode;
+- (nullable NSString *)displayNameForKey:(NSLocaleKey)key value:(id)value;
 @end
+extern NSLocaleKey const NSLocaleIdentifier;
+extern NSLocaleKey const NSLocaleLanguageCode;
+extern NSLocaleKey const NSLocaleCountryCode;
+extern NSLocaleKey const NSLocaleScriptCode;
+extern NSLocaleKey const NSLocaleVariantCode;
+extern NSLocaleKey const NSLocaleCalendar;
+extern NSLocaleKey const NSLocaleCollationIdentifier;
+extern NSLocaleKey const NSLocaleCollatorIdentifier;
+extern NSLocaleKey const NSLocaleCurrencyCode;
 
 __attribute__((swift_bridge("Foundation.URL")))
 @interface NSURL : NSObject <NSCopying>
