@@ -135,9 +135,88 @@ func asyncbytesCompare(_ got: [String]) -> Int {
   return bad
 }
 
+#if !os(Linux)
+func streamingCases() async -> Int {
+  let server = Process(), portPipe = Pipe(), inputPipe = Pipe()
+  server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+  server.arguments = ["tests/foundation/urlserver.py"]
+  server.standardInput = inputPipe
+  server.standardOutput = portPipe
+  do { try server.run() }
+  catch { print("asyncbytes: cannot launch HTTP fixture: \(error)"); return 1 }
+  defer { try? inputPipe.fileHandleForWriting.close(); server.waitUntilExit() }
+  var port = [UInt8]()
+  while let b = portPipe.fileHandleForReading.readData(ofLength: 1).first, b != 10 { port.append(b) }
+  guard let root = URL(string: "http://127.0.0.1:" + String(decoding: port, as: UTF8.self)), !port.isEmpty else {
+    print("asyncbytes: HTTP fixture did not start")
+    return 1
+  }
+  let session = URLSession(configuration: .ephemeral)
+  defer { session.invalidateAndCancel() }
+  func url(_ path: String) -> URL { root.appendingPathComponent(path) }
+  do {
+    // The server will never send the second line until the consumer has seen
+    // the first. This detects full-body buffering AND scalar read-ahead.
+    let (body, response) = try await session.bytes(from: url("stream"))
+    guard (response as? HTTPURLResponse)?.statusCode == 200,
+          body.task.state == .running,
+          body.task.response != nil else {
+      print("asyncbytes: did not return the live task and its response")
+      return 1
+    }
+    var lines = body.lines.makeAsyncIterator()
+    guard try await lines.next() == "a" else { return 1 }
+    let (release, _) = try await session.data(from: url("stream-release"))
+    guard String(decoding: release, as: UTF8.self) == "released",
+          try await lines.next() == "b", try await lines.next() == nil else { return 1 }
+
+    let (cancelBody, _) = try await session.bytes(from: url("stream-cancel"))
+    var bytes = cancelBody.makeAsyncIterator()
+    guard try await bytes.next() == 120 else { return 1 }
+    cancelBody.task.cancel()
+    do { _ = try await bytes.next(); print("asyncbytes: missing cancellation"); return 1 }
+    catch let error as URLError { guard error.code == .cancelled else { return 1 } }
+    let (status, _) = try await session.data(from: url("stream-cancel-status"))
+    guard String(decoding: status, as: UTF8.self) == "cancelled" else {
+      print("asyncbytes: cancelling the returned task left the transport open")
+      return 1
+    }
+
+    let (truncated, _) = try await session.bytes(from: url("stream-truncated"))
+    var partial = truncated.makeAsyncIterator()
+    guard try await partial.next() == 120 else { return 1 }
+    do { _ = try await partial.next(); print("asyncbytes: missing transfer error"); return 1 }
+    catch let error as URLError { guard error.code == .networkConnectionLost else { return 1 } }
+
+    // A body that exceeds many transport chunks is lossless even with the
+    // receiver's bounded buffer. data(from:) still returns the entire body.
+    let (large, _) = try await session.bytes(from: url("big"))
+    var count = 0
+    for try await value in large {
+      guard value == UInt8(truncatingIfNeeded: count) else { return 1 }
+      count += 1
+    }
+    let (data, _) = try await session.data(from: url("hello"))
+    guard count == 1_048_576, String(decoding: data, as: UTF8.self) == "hello world" else { return 1 }
+  } catch {
+    print("asyncbytes: streaming error \(error)")
+    return 1
+  }
+  print("asyncbytes: gated lines, original task cancellation, large body and data control")
+  return 0
+}
+#endif
+
 @_silgen_name("swl_asyncbytes_finish") func asyncbytesFinish(_ bad: Int)
 
 @_silgen_name("swl_asyncbytes_start")
 public func asyncbytesStart() {
-  Task { asyncbytesFinish(asyncbytesCompare(await asyncbytesCases())) }
+  Task {
+    let local = asyncbytesCompare(await asyncbytesCases())
+    #if os(Linux)
+    asyncbytesFinish(local)
+    #else
+    asyncbytesFinish(local + (await streamingCases()))
+    #endif
+  }
 }

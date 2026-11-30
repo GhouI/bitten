@@ -5,6 +5,9 @@ import base64, gzip, hashlib, http.server, socketserver, struct, sys, threading
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    stream_gate = threading.Event()
+    stream_closed = threading.Event()
+    stream_cancelled = False
     protocol_version = "HTTP/1.1"
 
     def log_message(self, *a):
@@ -48,6 +51,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send(200, bytes(range(256)) * 4096, [("Content-Type", "application/octet-stream")])
         elif p == "/missing":
             self.send(404, b"nope")
+        elif p == "/stream":
+            self.send_response(200)
+            self.send_header("Content-Length", "4")
+            self.end_headers()
+            self.wfile.write(b"a\n")
+            self.wfile.flush()
+            if self.stream_gate.wait(4):
+                self.wfile.write(b"b\n")
+            else:
+                self.close_connection = True
+        elif p == "/stream-release":
+            self.stream_gate.set()
+            self.send(200, b"released")
+        elif p == "/stream-truncated":
+            self.send_response(200)
+            self.send_header("Content-Length", "4")
+            self.end_headers()
+            self.wfile.write(b"x")
+            self.wfile.flush()
+            self.close_connection = True
+        elif p == "/stream-cancel":
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"x")
+            self.wfile.flush()
+            self.connection.settimeout(5)
+            try:
+                type(self).stream_cancelled = self.connection.recv(1) == b""
+            except (TimeoutError, ConnectionResetError) as e:
+                type(self).stream_cancelled = isinstance(e, ConnectionResetError)
+            finally:
+                self.stream_closed.set()
+                self.close_connection = True
+        elif p == "/stream-cancel-status":
+            self.stream_closed.wait(6)
+            self.send(200, b"cancelled" if self.stream_cancelled else b"not cancelled")
         elif p == "/slow":
             threading.Event().wait(5)
             self.send(200, b"late")

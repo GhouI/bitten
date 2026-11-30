@@ -2,7 +2,7 @@
 // characters and lines (split at "\n", "\r", "\r\n", U+0085, U+2028 and
 // U+2029, with no empty line after a final line break). URL.resourceBytes
 // and URL.lines, FileHandle.bytes and URLSession.bytes(from:) give such
-// sequences (the whole resource read first, then handed out).
+// sequences. URLSession consumes bytes during the original transfer.
 
 import _Concurrency
 
@@ -16,13 +16,14 @@ public struct AsyncUnicodeScalarSequence<Base: AsyncSequence>: AsyncSequence whe
     var ended = false
     /// Decodes as String(decoding:as: UTF8.self) does.
     public mutating func next() async throws -> Unicode.Scalar? {
-      while !ended && buffer.count < 4 {
+      while true {
+        if !buffer.isEmpty, let (scalar, used) = _decodeUTF8(buffer, ended: ended) {
+          buffer.removeFirst(used)
+          return scalar
+        }
+        if ended { return nil }
         if let b = try await bytes.next() { buffer.append(b) } else { ended = true }
       }
-      if buffer.isEmpty { return nil }
-      let (scalar, used) = _decodeUTF8(buffer)
-      buffer.removeFirst(used)
-      return scalar
     }
   }
   public func makeAsyncIterator() -> AsyncIterator { return AsyncIterator(bytes: base.makeAsyncIterator()) }
@@ -32,7 +33,7 @@ public struct AsyncUnicodeScalarSequence<Base: AsyncSequence>: AsyncSequence whe
 /// ill-formed start becomes one U+FFFD covering its longest prefix that
 /// could begin a well-formed sequence (at least one byte), the Unicode
 /// Standard's practice for replacement (Table 3-7's byte ranges).
-func _decodeUTF8(_ b: [UInt8]) -> (Unicode.Scalar, Int) {
+func _decodeUTF8(_ b: [UInt8], ended: Bool) -> (Unicode.Scalar, Int)? {
   let lead = b[0]
   if lead < 0x80 { return (Unicode.Scalar(lead), 1) }
   let count: Int
@@ -49,7 +50,7 @@ func _decodeUTF8(_ b: [UInt8]) -> (Unicode.Scalar, Int) {
   }
   var value = UInt32(lead) & (count == 2 ? 0x1F : count == 3 ? 0x0F : 0x07)
   for i in 1..<count {
-    guard i < b.count else { return ("\u{FFFD}", i) }
+    guard i < b.count else { return ended ? ("\u{FFFD}", i) : nil }
     let c = b[i]
     if i == 1 ? !(low...high).contains(c) : c & 0xC0 != 0x80 { return ("\u{FFFD}", i) }
     value = value << 6 | UInt32(c & 0x3F)
@@ -161,27 +162,155 @@ extension FileHandle {
   }
 }
 
-extension URLSession {
-  /// A response's body as bytes; the task is the one that loaded it.
-  public struct AsyncBytes: AsyncSequence {
-    public typealias Element = UInt8
-    public let task: URLSessionDataTask
-    let data: Data
-    public struct AsyncIterator: AsyncIteratorProtocol {
-      let data: Data
-      var at = 0
-      public mutating func next() async throws -> UInt8? {
-        guard at < data.count else { return nil }
-        defer { at += 1 }
-        return data[data.startIndex + at]
+// Single-consumer bridge. The transport worker may wait for the previous
+// chunk to drain, but a delegate queue or Swift executor never does.
+fileprivate final class _URLByteState: @unchecked Sendable {
+  private let condition = NSCondition()
+  private var response: Result<URLResponse, Error>?
+  private var responseWaiter: CheckedContinuation<URLResponse, Error>?
+  private var terminal: Result<Void, Error>?
+  private var chunk: Data?
+  private var reader: CheckedContinuation<Data?, Error>?
+
+  func receive(_ response: URLResponse) {
+    condition.lock()
+    guard self.response == nil else { condition.unlock(); return }
+    self.response = .success(response)
+    let waiter = responseWaiter
+    responseWaiter = nil
+    condition.unlock()
+    waiter?.resume(returning: response)
+  }
+
+  func awaitResponse() async throws -> URLResponse {
+    try await withCheckedThrowingContinuation { c in
+      condition.lock()
+      if let response {
+        condition.unlock()
+        c.resume(with: response)
+      } else {
+        responseWaiter = c
+        condition.unlock()
       }
     }
-    public func makeAsyncIterator() -> AsyncIterator { return AsyncIterator(data: data) }
   }
+
+  func push(_ data: Data) {
+    condition.lock()
+    while chunk != nil && terminal == nil { condition.wait() }
+    guard terminal == nil else { condition.unlock(); return }
+    let waiter = reader
+    reader = nil
+    if waiter == nil { chunk = data }
+    condition.unlock()
+    waiter?.resume(returning: data)
+  }
+
+  func take() async throws -> Data? {
+    try await withCheckedThrowingContinuation { c in
+      condition.lock()
+      if let chunk {
+        self.chunk = nil
+        condition.signal()
+        condition.unlock()
+        c.resume(returning: chunk)
+      } else if let terminal {
+        condition.unlock()
+        c.resume(with: terminal.map { _ in nil })
+      } else if reader != nil {
+        condition.unlock()
+        c.resume(throwing: URLError(.cannotDecodeContentData))
+      } else {
+        reader = c
+        condition.unlock()
+      }
+    }
+  }
+
+  func finish(_ result: Result<Void, Error>, fallbackResponse: URLResponse? = nil, discard: Bool = false) {
+    condition.lock()
+    guard terminal == nil else { condition.unlock(); return }
+    terminal = result
+    if discard { chunk = nil }
+    let header: Result<URLResponse, Error>
+    switch result {
+    case .success:
+      if let fallbackResponse { header = .success(fallbackResponse) }
+      else { header = .failure(URLError(.badServerResponse)) }
+    case .failure(let error): header = .failure(error)
+    }
+    if response == nil { response = header }
+    let waitingHeader = responseWaiter
+    let waitingReader = reader
+    responseWaiter = nil
+    reader = nil
+    condition.broadcast()
+    condition.unlock()
+    waitingHeader?.resume(with: header)
+    waitingReader?.resume(with: result.map { _ in nil })
+  }
+}
+
+// Keeps the real task alive while any sequence or iterator still needs it.
+fileprivate final class _URLByteTransfer: @unchecked Sendable {
+  let task: URLSessionDataTask
+  let state = _URLByteState()
+  init(_ task: URLSessionDataTask) { self.task = task }
+  deinit { task.cancel() }
+}
+
+extension URLSession {
+  /// A response's body as bytes; the task is the one that loads it.
+  public struct AsyncBytes: AsyncSequence {
+    public typealias Element = UInt8
+    public var task: URLSessionDataTask { transfer.task }
+    fileprivate let transfer: _URLByteTransfer
+
+    public struct AsyncIterator: AsyncIteratorProtocol {
+      fileprivate let transfer: _URLByteTransfer
+      fileprivate var chunk: Data?
+      fileprivate var at = 0
+
+      public mutating func next() async throws -> UInt8? {
+        if Task.isCancelled {
+          transfer.task.cancel()
+          throw URLError(.cancelled)
+        }
+        if chunk == nil || at == chunk!.count {
+          let transfer = self.transfer
+          chunk = try await withTaskCancellationHandler {
+            try await transfer.state.take()
+          } onCancel: {
+            transfer.task.cancel()
+          }
+          at = 0
+        }
+        guard let chunk else { return nil }
+        defer { at += 1 }
+        return chunk[chunk.startIndex + at]
+      }
+    }
+    public func makeAsyncIterator() -> AsyncIterator { return AsyncIterator(transfer: transfer) }
+  }
+
   public func bytes(for request: URLRequest, delegate: (any URLSessionTaskDelegate)? = nil) async throws
     -> (URLSession.AsyncBytes, URLResponse) {
-    let (data, response) = try await self.data(for: request, delegate: delegate)
-    return (AsyncBytes(task: dataTask(with: request), data: data), response)
+    let task = dataTask(with: request)
+    let transfer = _URLByteTransfer(task)
+    let state = transfer.state
+    task.delegate = delegate
+    task._bn_streamResponse({ state.receive($0) }, data: { state.push($0) },
+                            finish: { response, error in
+                              if let error { state.finish(.failure(error)) }
+                              else { state.finish(.success(()), fallbackResponse: response) }
+                            }, cancel: { state.finish(.failure(URLError(.cancelled)), discard: true) })
+    let response = try await withTaskCancellationHandler {
+      task.resume()
+      return try await state.awaitResponse()
+    } onCancel: {
+      transfer.task.cancel()
+    }
+    return (AsyncBytes(transfer: transfer), response)
   }
   public func bytes(from url: URL, delegate: (any URLSessionTaskDelegate)? = nil) async throws -> (URLSession.AsyncBytes, URLResponse) {
     return try await bytes(for: URLRequest(url: url), delegate: delegate)

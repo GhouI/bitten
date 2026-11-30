@@ -919,6 +919,10 @@ typedef void (^BNDownloadCompletion)(NSURL *, NSURLResponse *, NSError *);
     NSURL *_uploadFile;
     NSData *_uploadData;
     BNDataCompletion _dataCompletion;
+    void (^_streamResponse)(NSURLResponse *);
+    void (^_streamData)(NSData *);
+    void (^_streamFinish)(NSURLResponse *, NSError *);
+    void (^_streamCancel)(void);
     BNDownloadCompletion _downloadCompletion;
     NSMutableData *_collected;
     NSURLSessionTaskMetrics *_metrics;
@@ -998,16 +1002,19 @@ static NSUInteger nextTaskID = 1;
 }
 - (void)cancel {
     BOOL notStarted;
+    void (^streamCancel)(void);
     @synchronized(self) {
         if (_state == NSURLSessionTaskStateCompleted || _state == NSURLSessionTaskStateCanceling) return;
         _cancelled = 1;
         notStarted = !_started;
         _state = NSURLSessionTaskStateCanceling;
+        streamCancel = _streamCancel;
         if (notStarted) {
             _started = YES;
             _sessionWhileRunning = _session;
         }
     }
+    if (streamCancel) streamCancel();
     [_progress cancel];
     if (notStarted)
         dispatch_async(dispatch_get_global_queue(0, 0), ^{
@@ -1028,10 +1035,18 @@ static NSUInteger nextTaskID = 1;
 - (void)_bn_finishWithData:(NSData *)data location:(NSURL *)location error:(NSError *)error {
     NSURLSession *s = _sessionWhileRunning;
     NSURLResponse *resp = self.response;
+    void (^streamFinish)(NSURLResponse *, NSError *);
     @synchronized(self) {
+        if (_streamFinish && _cancelled) error = url_error(NSURLErrorCancelled, _currentRequest.URL, nil);
+        streamFinish = _streamFinish;
+        _streamFinish = nil;
+        _streamCancel = nil;
+        _streamResponse = nil;
+        _streamData = nil;
         _error = error;
         if (_state != NSURLSessionTaskStateCompleted) _state = NSURLSessionTaskStateCompleted;
     }
+    if (streamFinish) streamFinish(resp, error);
     if (!error) {
         _progress.totalUnitCount = MAX(_received, 1);
         _progress.completedUnitCount = MAX(_received, 1);
@@ -1136,6 +1151,10 @@ static int on_response(void *ctx, long status, const char *headers, size_t len) 
     task->_expectedReceive = resp.expectedContentLength;
     task->_progress.totalUnitCount = resp.expectedContentLength;
     x->deliveredResponse = YES;
+    if (task->_streamResponse) {
+        task->_streamResponse(resp);
+        return task->_cancelled ? 1 : 0;
+    }
     /* A data task's delegate decides whether to go on. */
     if (!x->collect && !x->toFile && [task isKindOfClass:[NSURLSessionDataTask class]]) {
         id d = [task _bn_delegateFor:@selector(URLSession:dataTask:didReceiveResponse:completionHandler:)];
@@ -1180,6 +1199,9 @@ static int on_data(void *ctx, const void *bytes, size_t n) {
                     totalBytesExpectedToWrite:expected];
             }];
         }
+    } else if (task->_streamData) {
+        if (n) task->_streamData([NSData dataWithBytes:bytes length:n]);
+        return task->_cancelled ? 1 : 0;
     } else if (x->collect) {
         [task->_collected appendBytes:bytes length:n];
     } else {
@@ -1232,6 +1254,15 @@ static NSString *default_user_agent(void) {
 @end
 
 @implementation NSURLSessionDataTask
+- (void)_bn_streamResponse:(void (^)(NSURLResponse *))response
+                      data:(void (^)(NSData *))data
+                    finish:(void (^)(NSURLResponse *, NSError *))finish
+                    cancel:(void (^)(void))cancel {
+    _streamResponse = [response copy];
+    _streamData = [data copy];
+    _streamFinish = [finish copy];
+    _streamCancel = [cancel copy];
+}
 /* The transfer, hop by hop. */
 - (void)_bn_run {
     NSURLSession *s = _sessionWhileRunning;
