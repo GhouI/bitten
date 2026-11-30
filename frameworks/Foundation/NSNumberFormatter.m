@@ -45,10 +45,10 @@ static void locale_parts(NSString *ident, char lang[8], char region[8]) {
     lang[0] = region[0] = 0;
     const char *s = ident.UTF8String ?: "";
     size_t i = 0;
-    while (s[i] && s[i] != '_' && s[i] != '-' && i < 7) { lang[i] = s[i]; i++; }
+    while (s[i] && s[i] != '_' && s[i] != '-' && s[i] != '@' && i < 7) { lang[i] = s[i]; i++; }
     lang[i] = 0;
-    const char *r = strpbrk(s, "_-");
-    if (r) {
+    const char *r = strpbrk(s, "_-@");
+    if (r && *r != '@') {
         r++;
         /* skip a script ("zh_Hans_CN") */
         const char *next = strpbrk(r, "_-");

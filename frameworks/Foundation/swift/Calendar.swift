@@ -59,6 +59,8 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
     }
   }
   internal static func _firstWeekday(for locale: Locale?) -> Int {
+    let days = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+    if let fw = locale?._keywords["fw"], let i = days.firstIndex(of: fw) { return i + 1 }
     let r = _weekRegion(locale)
     let sunday: Set<String> = ["AG", "AS", "BD", "BR", "BS", "BT", "BW", "BZ", "CA", "CN", "CO", "DM", "DO", "ET", "GT", "GU",
                                "HK", "HN", "ID", "IL", "IN", "JM", "JP", "KE", "KH", "KR", "LA", "MH", "MM", "MO", "MT", "MX",
@@ -893,6 +895,15 @@ internal struct _CalendarSymbols {
       return english
     default:
       return english
+    }
+  }
+}
+extension Calendar.Identifier: CustomDebugStringConvertible {
+  /// The calendar's CLDR (BCP 47) name: "gregorian", "roc", "ethioaa".
+  public var debugDescription: String {
+    switch self {
+    case .ethiopicAmeteAlem: return "ethioaa"
+    default: return _cldrName
     }
   }
 }
