@@ -249,6 +249,10 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
   public func dateComponents(_ components: Set<Component>, from start: Date, to end: Date) -> DateComponents {
     var dc = DateComponents()
     var cursor = start
+    // the seconds left, to the microsecond: a Date's Double is off by a few
+    // ten-millionths near today, which would make a minute 59.9999999 seconds
+    // and count it as none (ICU likewise counts whole milliseconds)
+    func remaining() -> Double { return (end.timeIntervalSince(cursor) * 1e6).rounded() / 1e6 }
     let ordered: [Component] = [.era, .year, .month, .weekOfYear, .weekOfMonth, .day, .hour, .minute, .second, .nanosecond]
     for c in ordered where components.contains(c) {
       switch c {
@@ -263,23 +267,23 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
         if c == .year { dc.year = n } else { dc.month = n }
         cursor = date(byAdding: c, value: n, to: cursor) ?? cursor
       case .weekOfYear, .weekOfMonth:
-        let n = Int((end.timeIntervalSince(cursor) / 604800).rounded(.towardZero))
+        let n = Int((remaining() / 604800).rounded(.towardZero))
         if c == .weekOfYear { dc.weekOfYear = n } else { dc.weekOfMonth = n }
         cursor = cursor.addingTimeInterval(Double(n) * 604800)
       case .day:
-        let n = Int((end.timeIntervalSince(cursor) / 86400).rounded(.towardZero))
+        let n = Int((remaining() / 86400).rounded(.towardZero))
         dc.day = n
         cursor = date(byAdding: .day, value: n, to: cursor) ?? cursor
       case .hour:
-        let n = Int((end.timeIntervalSince(cursor) / 3600).rounded(.towardZero))
+        let n = Int((remaining() / 3600).rounded(.towardZero))
         dc.hour = n
         cursor = cursor.addingTimeInterval(Double(n) * 3600)
       case .minute:
-        let n = Int((end.timeIntervalSince(cursor) / 60).rounded(.towardZero))
+        let n = Int((remaining() / 60).rounded(.towardZero))
         dc.minute = n
         cursor = cursor.addingTimeInterval(Double(n) * 60)
       case .second:
-        let n = Int(end.timeIntervalSince(cursor).rounded(.towardZero))
+        let n = Int(remaining().rounded(.towardZero))
         dc.second = n
         cursor = cursor.addingTimeInterval(Double(n))
       case .nanosecond:
