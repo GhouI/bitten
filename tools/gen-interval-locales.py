@@ -19,6 +19,9 @@ hour, minute, second), one of:
 - "I" + first + U+001E + second : ICU's interval pattern, its first part
   written with the first date and the rest with the second ("MMM d – " and
   "d, y": "Feb 17 – 28, 2031").
+A second table does the same for DateIntervalFormatter's date and time
+style pairs (ICU there works from the letters of the styles' patterns),
+each led by the pattern a range of one date is written in.
 ICU has no API for these patterns, so they are read back from formatted
 ranges: two dates whose fields all print differently, the text split into
 the skeleton pattern's fields and literals, and the pattern cut at the
@@ -35,7 +38,7 @@ LOCALES = ["en_US", "en_GB", "en_AU", "en_CA", "en_IN", "de_DE", "de_AT", "de_CH
 # skeletons Date.IntervalFormatStyle builds from its styles and common fields
 SKELETONS = ["yMd", "yMMMd", "yMMMMd", "yMMMMEEEEd", "jmm", "jmmss", "yMdjmm", "yMdjmmss", "yMMMdjmm", "yMMMdjmmss",
              "yMMMMdjmm", "yMMMMdjmmss", "yMMMMEEEEdjmm", "yMMMMEEEEdjmmss", "MMMd", "MMMMd", "yMMM", "yMMMM", "MMMEd",
-             "yMMMEd", "Ed", "d", "y", "MMM", "jmmMMMd", "Ejmm"]
+             "yMMMEd", "Ed", "d", "y", "MMM", "jmmMMMd", "Ejmm", "MMMM", "yMMMMEd", "MMMMEEEEd"]
 
 SWIFT = r'''
 import Foundation
@@ -106,18 +109,18 @@ for id in CommandLine.arguments.dropFirst() {
   let l = Locale(identifier: id)
   let f = DateFormatter(); f.locale = l; f.timeZone = gmt; f.calendar = cal
   func render(_ p: String, _ d: Date) -> String { f.dateFormat = p; return f.string(from: d) }
-  var entries: [String] = []
-  for sk in SKELETONS_LIST {
-    let p = DateFormatter.dateFormat(fromTemplate: sk, options: 0, locale: l) ?? ""
+  // the entries for one skeleton or style: p the single date's pattern,
+  // sk the skeleton widened ranges extend, text the formatted range
+  func entriesFor(_ p: String, _ sk: String, _ format: (Date, Date) -> String) -> [String] {
+    var entries: [String] = []
     let fieldTokens = tokens(p).filter { $0.0 != "\0" }
-    // field forms the interval may use: the pattern's own, and the other widths of each
     // field forms the interval may use: the pattern's own first, then every
     // width of every field (a range across years in "MMM d" shows the year)
     var forms: [String] = fieldTokens.map { String(repeating: $0.0, count: $0.1) }
     for alt in ["h", "hh", "H", "HH", "a", "B", "d", "dd", "M", "MM", "MMM", "MMMM", "LLL", "LLLL", "y", "yy", "E", "EEEE", "ccc", "cccc", "m", "mm", "s", "ss"]
       where !forms.contains(alt) { forms.append(alt) }
     for (_, d1, d2) in diffs {
-      let text = (d1..<d2).formatted(style(sk, l))
+      let text = format(d1, d2)
       if text == render(p, d1) { entries.append(""); continue }
       var done = false
       // both dates joined
@@ -136,19 +139,7 @@ for id in CommandLine.arguments.dropFirst() {
       }
       if done { continue }
       // split the text into fields (longest rendering first) and literals
-      var cands: [(String, String)] = []
-      for form in forms { for d in [d1, d2] { let r = render(form, d); if !r.isEmpty { cands.append((r, form)) } } }
-      cands.sort { $0.0.count > $1.0.count }
-      var pattern: [(String, String)] = []   // (form or "", literal)
-      var rest = Substring(text)
-      while !rest.isEmpty {
-        if let c = cands.first(where: { rest.hasPrefix($0.0) }), c.0.first!.isNumber || c.0.first!.isLetter {
-          pattern.append((c.1, "")); rest = rest.dropFirst(c.0.count)
-        } else {
-          if let last = pattern.last, last.0.isEmpty { pattern[pattern.count - 1].1.append(rest.first!) } else { pattern.append(("", String(rest.first!))) }
-          rest = rest.dropFirst()
-        }
-      }
+      let pattern = readBack(text, [d1, d2], forms)
       // cut at the first field whose class repeats
       var seen = Set<Character>(), cut = pattern.count
       for (i, t) in pattern.enumerated() where !t.0.isEmpty {
@@ -165,8 +156,76 @@ for id in CommandLine.arguments.dropFirst() {
         entries.append("F – ")
       }
     }
+    return entries
   }
-  all.append(["id": id, "entries": entries])
+  // a text split into fields (as forms, longest rendering first) and literals
+  func readBack(_ text: String, _ dates: [Date], _ forms: [String]) -> [(String, String)] {
+    var cands: [(String, String)] = []
+    for form in forms { for d in dates { let r = render(form, d); if !r.isEmpty { cands.append((r, form)) } } }
+    cands.sort { $0.0.count > $1.0.count }
+    var pattern: [(String, String)] = []   // (form or "", literal)
+    var rest = Substring(text)
+    while !rest.isEmpty {
+      if let c = cands.first(where: { rest.hasPrefix($0.0) }), c.0.first!.isNumber || c.0.first!.isLetter {
+        pattern.append((c.1, "")); rest = rest.dropFirst(c.0.count)
+      } else {
+        if let last = pattern.last, last.0.isEmpty { pattern[pattern.count - 1].1.append(rest.first!) } else { pattern.append(("", String(rest.first!))) }
+        rest = rest.dropFirst()
+      }
+    }
+    return pattern
+  }
+  // a pattern both texts are, field by field: at each step the longest
+  // form that prints each date as its text goes on, else a literal both share
+  func readBoth(_ t1: String, _ d1: Date, _ t2: String, _ d2: Date, _ forms: [String]) -> String {
+    var r1 = Substring(t1), r2 = Substring(t2), out = "", literal = ""
+    while !r1.isEmpty && !r2.isEmpty {
+      var best: (String, Int)? = nil
+      for form in forms {
+        let a = render(form, d1), b = render(form, d2)
+        guard !a.isEmpty, !b.isEmpty, a.first!.isLetter || a.first!.isNumber, r1.hasPrefix(a), r2.hasPrefix(b) else { continue }
+        if best == nil || a.count + b.count > best!.1 { best = (form, a.count + b.count) }
+      }
+      if let (form, _) = best {
+        out += quote(literal); literal = ""
+        out += form
+        r1 = r1.dropFirst(render(form, d1).count); r2 = r2.dropFirst(render(form, d2).count)
+      } else if r1.first == r2.first {
+        literal.append(r1.first!); r1 = r1.dropFirst(); r2 = r2.dropFirst()
+      } else { return "" }
+    }
+    return r1.isEmpty && r2.isEmpty ? out + quote(literal) : ""
+  }
+  var entries: [String] = []
+  for sk in SKELETONS_LIST {
+    let p = DateFormatter.dateFormat(fromTemplate: sk, options: 0, locale: l) ?? ""
+    entries += entriesFor(p, sk, { (d1, d2) in (d1..<d2).formatted(style(sk, l)) })
+  }
+  // DateIntervalFormatter's styles: each pair's single-date pattern (read
+  // back from a range of one date), then its entries
+  var styleEntries: [String] = []
+  for ds in 0...4 { for ts in 0...4 where ds + ts > 0 {
+    let fmt = DateIntervalFormatter()
+    fmt.locale = l; fmt.timeZone = gmt; fmt.calendar = cal
+    fmt.dateStyle = DateIntervalFormatter.Style(rawValue: UInt(ds))!
+    fmt.timeStyle = DateIntervalFormatter.Style(rawValue: UInt(ts))!
+    // read from two dates at once, so padding and the clock show (15:46
+    // and 7:06, the 17th and the 7th)
+    let d1 = diffs[0].1, d0 = at(2031, 2, 7, 7, 6, 8)
+    let one = fmt.string(from: d1, to: d1), zero = fmt.string(from: d0, to: d0)
+    let forms = ["EEEE", "MMMM", "MMM", "MM", "M", "dd", "d", "y", "yy", "HH", "H", "hh", "h", "mm", "m", "ss", "s", "a",
+                 "zzzz", "z", "E", "B", "cccc", "ccc", "LLLL", "LLL"]
+    var p = readBoth(one, d1, zero, d0, forms)
+    if render(p, d1) != one || render(p, d0) != zero {
+      FileHandle.standardError.write("unread style: \(id) \(ds)\(ts) \(one)\n".data(using: .utf8)!)
+      p = ""
+    }
+    let letters = String(p.filter { $0.isASCII && $0.isLetter && $0 != "a" })
+    let timeSk = ts == 0 ? "" : (ts == 1 ? "jmm" : "jmmss")
+    styleEntries.append(p)
+    styleEntries += entriesFor(p, timeSk.isEmpty ? letters : timeSk, { (a, b) in fmt.string(from: a, to: b) })
+  } }
+  all.append(["id": id, "entries": entries, "styles": styleEntries])
 }
 print(String(data: try! JSONSerialization.data(withJSONObject: all, options: [.sortedKeys]), encoding: .utf8)!)
 '''
@@ -208,6 +267,13 @@ def main():
              "internal let _intervalLocales: [(id: String, entries: String)] = ["]
     for r in rows:
         lines.append("  (%s, %s)," % (swift_string(r["id"]), swift_string("\x1f".join(r["entries"]))))
+    lines.append("]")
+    lines.append("")
+    lines.append("// DateIntervalFormatter's date and time styles (date 0-4, time 0-4, not both")
+    lines.append("// 0): the single date's pattern, then the seven entries as above.")
+    lines.append("internal let _intervalStyleLocales: [(id: String, entries: String)] = [")
+    for r in rows:
+        lines.append("  (%s, %s)," % (swift_string(r["id"]), swift_string("\x1f".join(r["styles"]))))
     lines.append("]")
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frameworks", "Foundation", "swift",
                        "IntervalLocales.swift")

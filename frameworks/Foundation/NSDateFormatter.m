@@ -217,7 +217,7 @@ static void each_token(NSString *format, TokenBlock block) {
     NSString *d = dates[_dateStyle <= 4 ? _dateStyle : 0], *t = times[_timeStyle <= 4 ? _timeStyle : 0];
     if (!d.length) return t;
     if (!t.length) return d;
-    return [NSString stringWithFormat:_dateStyle >= NSDateFormatterLongStyle ? @"%@ 'at' %@" : @"%@, %@", d, t];
+    return [NSString stringWithFormat:_dateStyle >= NSDateFormatterMediumStyle ? @"%@ 'at' %@" : @"%@, %@", d, t];
 }
 - (NSString *)dateFormat { return _format ?: [self _styleFormat]; }
 - (void)setDateFormat:(NSString *)format { _format = [format copy]; }

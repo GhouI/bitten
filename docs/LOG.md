@@ -8253,3 +8253,31 @@ toolchain's do (300 as `int8Value` is 44). An unsigned value above
 has no 128-bit type.
 - Test: tests/swiftlib/fmmisc.swift (differential, 23 cases).
 Target app (total `^MISSING`): 0 -> 0.
+
+## DateIntervalFormatter
+
+`DateIntervalFormatter` was missing. It is now a `Formatter` with date and
+time styles or a template, and `string(from:to:)` / `string(from:)`.
+
+The toolchain's formatter (ICU) builds styled ranges from the letters of
+each style's pattern. So tools/gen-interval-locales.py now also reads, for
+every locale and style pair, two things from the toolchain's
+`DateIntervalFormatter`:
+- the pattern one date is written in;
+- how each kind of range is written (once, joined, widened, or ICU's
+  interval pattern).
+
+The readback uses two dates at once so padding and the clock show. A
+template goes through `Date.IntervalFormatStyle`, which now:
+- writes the first date alone when the dates differ only in fields it
+  does not show;
+- joins two dates with the locale's own separator (thin spaces in
+  English, "～" in Japanese).
+
+The tables gain the MMMM, yMMMMEd and MMMMEEEEd skeletons. English
+`DateFormatter` now joins a medium date and a time with "at" too, as CLDR
+does ("Mar 5, 2026 at 2:07 PM"); tests/foundation/formatters.m expects
+that now.
+- Test: tests/swiftlib/difmt.swift (differential, 64 cases: four
+  locales, styles and templates).
+Target app (total `^MISSING`): 0 -> 0.
