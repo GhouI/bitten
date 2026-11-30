@@ -262,24 +262,37 @@ static void each_token(NSString *format, TokenBlock block) {
 - (NSArray<NSString *> *)shortMonthSymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortMonths, 12) : array_of(kShortMonths, 12); }
 - (NSArray<NSString *> *)standaloneMonthSymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->standaloneMonths, 12) : array_of(kMonths, 12); }
 - (NSArray<NSString *> *)shortStandaloneMonthSymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortStandaloneMonths, 12) : array_of(kShortMonths, 12); }
-- (NSArray<NSString *> *)veryShortMonthSymbols {
-    NSMutableArray *a = [NSMutableArray array];
-    for (NSString *m in self.standaloneMonthSymbols) [a addObject:[m substringToIndex:[m rangeOfComposedCharacterSequenceAtIndex:0].length]];
-    return a;
-}
+/* Narrow names, eras and quarters: the locale's row, else English. */
+static NSString *const kNarrowMonths[12] = {@"J", @"F", @"M", @"A", @"M", @"J", @"J", @"A", @"S", @"O", @"N", @"D"};
+static NSString *const kNarrowWeekdays[7] = {@"S", @"M", @"T", @"W", @"T", @"F", @"S"};
+static NSString *const kEras[6] = {@"BC", @"AD", @"Before Christ", @"Anno Domini", @"B", @"A"};
+static NSString *const kQuarters[24] = {@"Q1", @"Q2", @"Q3", @"Q4", @"1st quarter", @"2nd quarter", @"3rd quarter", @"4th quarter",
+                                        @"1", @"2", @"3", @"4", @"Q1", @"Q2", @"Q3", @"Q4", @"1st quarter", @"2nd quarter",
+                                        @"3rd quarter", @"4th quarter", @"1", @"2", @"3", @"4"};
+- (NSArray<NSString *> *)veryShortMonthSymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->narrowMonths, 12) : array_of(kNarrowMonths, 12); }
+- (NSArray<NSString *> *)veryShortStandaloneMonthSymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->narrowAloneMonths, 12) : array_of(kNarrowMonths, 12); }
 - (NSArray<NSString *> *)weekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->weekdays, 7) : array_of(kWeekdays, 7); }
 - (NSArray<NSString *> *)shortWeekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortWeekdays, 7) : array_of(kShortWeekdays, 7); }
 - (NSArray<NSString *> *)standaloneWeekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->standaloneWeekdays, 7) : array_of(kWeekdays, 7); }
 - (NSArray<NSString *> *)shortStandaloneWeekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortStandaloneWeekdays, 7) : array_of(kShortWeekdays, 7); }
-- (NSArray<NSString *> *)veryShortWeekdaySymbols {
-    NSMutableArray *a = [NSMutableArray array];
-    for (NSString *w in self.standaloneWeekdaySymbols) [a addObject:[w substringToIndex:[w rangeOfComposedCharacterSequenceAtIndex:0].length]];
-    return a;
+- (NSArray<NSString *> *)veryShortWeekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->narrowWeekdays, 7) : array_of(kNarrowWeekdays, 7); }
+- (NSArray<NSString *> *)veryShortStandaloneWeekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->narrowAloneWeekdays, 7) : array_of(kNarrowWeekdays, 7); }
+/* before and after the epoch, in the given width (0 short, 1 long, 2 narrow) */
+- (NSArray<NSString *> *)_eras:(int)width {
+    const DateLocaleRow *r = date_locale_row(self.locale);
+    return r ? c_names(r->eras + 2 * width, 2) : array_of(kEras + 2 * width, 2);
 }
-- (NSArray<NSString *> *)eraSymbols { return @[ @"BC", @"AD" ]; }
-- (NSArray<NSString *> *)longEraSymbols { return @[ @"Before Christ", @"Anno Domini" ]; }
-- (NSArray<NSString *> *)quarterSymbols { return @[ @"1st quarter", @"2nd quarter", @"3rd quarter", @"4th quarter" ]; }
-- (NSArray<NSString *> *)shortQuarterSymbols { return @[ @"Q1", @"Q2", @"Q3", @"Q4" ]; }
+- (NSArray<NSString *> *)eraSymbols { return [self _eras:0]; }
+- (NSArray<NSString *> *)longEraSymbols { return [self _eras:1]; }
+/* quarters: format then standalone, each short, wide, narrow */
+- (NSArray<NSString *> *)_quarters:(int)set {
+    const DateLocaleRow *r = date_locale_row(self.locale);
+    return r ? c_names(r->quarters + 4 * set, 4) : array_of(kQuarters + 4 * set, 4);
+}
+- (NSArray<NSString *> *)shortQuarterSymbols { return [self _quarters:0]; }
+- (NSArray<NSString *> *)quarterSymbols { return [self _quarters:1]; }
+- (NSArray<NSString *> *)shortStandaloneQuarterSymbols { return [self _quarters:3]; }
+- (NSArray<NSString *> *)standaloneQuarterSymbols { return [self _quarters:4]; }
 
 + (NSString *)localizedStringFromDate:(NSDate *)date dateStyle:(NSDateFormatterStyle)ds timeStyle:(NSDateFormatterStyle)ts {
     NSDateFormatter *f = [self new];

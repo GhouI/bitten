@@ -2026,6 +2026,10 @@ NS_SWIFT_NAME(DateFormatter)
 @property (null_resettable, copy) NSArray<NSString *> *longEraSymbols;
 @property (null_resettable, copy) NSArray<NSString *> *quarterSymbols;
 @property (null_resettable, copy) NSArray<NSString *> *shortQuarterSymbols;
+@property (null_resettable, copy) NSArray<NSString *> *standaloneQuarterSymbols;
+@property (null_resettable, copy) NSArray<NSString *> *shortStandaloneQuarterSymbols;
+@property (null_resettable, copy) NSArray<NSString *> *veryShortStandaloneMonthSymbols;
+@property (null_resettable, copy) NSArray<NSString *> *veryShortStandaloneWeekdaySymbols;
 - (NSString *)stringFromDate:(NSDate *)date;
 - (nullable NSDate *)dateFromString:(NSString *)string;
 - (BOOL)getObjectValue:(out id _Nullable *_Nullable)obj forString:(NSString *)string range:(inout nullable NSRange *)rangep error:(NSError **)error;

@@ -28,8 +28,13 @@ import Foundation
 let ids = CommandLine.arguments.dropFirst()
 var all: [[String: Any]] = []
 for id in ids {
+  // Gregorian names and patterns, as bitten's formatter computes
+  // Gregorian dates (Saudi Arabia's default is the Islamic calendar,
+  // Thailand's the Buddhist one)
+  let gregorian = Locale(identifier: id == "root" ? id : id + "@calendar=gregorian")
   let f = DateFormatter()
-  f.locale = Locale(identifier: id)
+  f.locale = gregorian
+  f.calendar = Calendar(identifier: .gregorian)
   var styles: [String] = []
   for d in 0...4 {
     for t in 0...4 {
@@ -41,10 +46,11 @@ for id in ids {
   var skeletons: [String] = []
   for y in ["", "y"] { for m in ["", "M", "MM", "MMM", "MMMM"] { for d in ["", "d"] { for e in ["", "E", "EEEE"] { for t in ["", "jmm", "jmmss"] {
     let sk = y + m + d + e + t
-    skeletons.append(sk.isEmpty ? "" : (DateFormatter.dateFormat(fromTemplate: sk, options: 0, locale: Locale(identifier: id)) ?? ""))
+    skeletons.append(sk.isEmpty ? "" : (DateFormatter.dateFormat(fromTemplate: sk, options: 0, locale: gregorian) ?? ""))
   } } } } }
   // names only patterns show: eras, quarters, narrow and six-letter forms
-  let g = DateFormatter(); g.locale = Locale(identifier: id); g.timeZone = TimeZone(identifier: "UTC")!
+  let g = DateFormatter(); g.locale = gregorian; g.calendar = Calendar(identifier: .gregorian)
+  g.timeZone = TimeZone(identifier: "UTC")!
   func shown(_ pattern: String, _ d: Date) -> String { g.dateFormat = pattern; return g.string(from: d) }
   let bc = Date(timeIntervalSince1970: -65_000_000_000), ad = Date(timeIntervalSince1970: 0)
   var eras: [String] = []

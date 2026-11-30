@@ -84,19 +84,34 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
   public var description: String { return "\(identifier) (\(timeZone.identifier))" }
   public var debugDescription: String { return description }
 
-  public var eraSymbols: [String] { return ["BC", "AD"] }
-  /// The calendar's names in its locale's language (CLDR's format names).
+  /// The calendar's names in its locale's language (CLDR's), as a date
+  /// formatter for the locale has them.
+  internal var _symbolFormatter: DateFormatter {
+    let f = DateFormatter()
+    f.locale = locale ?? Locale.current
+    return f
+  }
   internal var _symbols: _CalendarSymbols { return _CalendarSymbols.for(locale ?? Locale.current) }
-  public var monthSymbols: [String] { return _symbols.months }
-  public var shortMonthSymbols: [String] { return _symbols.shortMonths }
-  public var veryShortMonthSymbols: [String] { return _symbols.months.map { String($0.prefix(1)).uppercased() } }
-  public var weekdaySymbols: [String] { return _symbols.weekdays }
-  public var shortWeekdaySymbols: [String] { return _symbols.shortWeekdays }
-  public var veryShortWeekdaySymbols: [String] { return _symbols.weekdays.map { String($0.prefix(1)).uppercased() } }
-  public var standaloneMonthSymbols: [String] { return monthSymbols }
-  public var standaloneWeekdaySymbols: [String] { return weekdaySymbols }
-  public var amSymbol: String { return _symbols.am }
-  public var pmSymbol: String { return _symbols.pm }
+  public var eraSymbols: [String] { return _symbolFormatter.eraSymbols }
+  public var longEraSymbols: [String] { return _symbolFormatter.longEraSymbols }
+  public var monthSymbols: [String] { return _symbolFormatter.monthSymbols }
+  public var shortMonthSymbols: [String] { return _symbolFormatter.shortMonthSymbols }
+  public var veryShortMonthSymbols: [String] { return _symbolFormatter.veryShortMonthSymbols }
+  public var standaloneMonthSymbols: [String] { return _symbolFormatter.standaloneMonthSymbols }
+  public var shortStandaloneMonthSymbols: [String] { return _symbolFormatter.shortStandaloneMonthSymbols }
+  public var veryShortStandaloneMonthSymbols: [String] { return _symbolFormatter.veryShortStandaloneMonthSymbols }
+  public var weekdaySymbols: [String] { return _symbolFormatter.weekdaySymbols }
+  public var shortWeekdaySymbols: [String] { return _symbolFormatter.shortWeekdaySymbols }
+  public var veryShortWeekdaySymbols: [String] { return _symbolFormatter.veryShortWeekdaySymbols }
+  public var standaloneWeekdaySymbols: [String] { return _symbolFormatter.standaloneWeekdaySymbols }
+  public var shortStandaloneWeekdaySymbols: [String] { return _symbolFormatter.shortStandaloneWeekdaySymbols }
+  public var veryShortStandaloneWeekdaySymbols: [String] { return _symbolFormatter.veryShortStandaloneWeekdaySymbols }
+  public var quarterSymbols: [String] { return _symbolFormatter.quarterSymbols }
+  public var shortQuarterSymbols: [String] { return _symbolFormatter.shortQuarterSymbols }
+  public var standaloneQuarterSymbols: [String] { return _symbolFormatter.standaloneQuarterSymbols }
+  public var shortStandaloneQuarterSymbols: [String] { return _symbolFormatter.shortStandaloneQuarterSymbols }
+  public var amSymbol: String { return _symbolFormatter.amSymbol }
+  public var pmSymbol: String { return _symbolFormatter.pmSymbol }
 
   // MARK: civil dates
 
@@ -334,6 +349,7 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
     return self.date(byAdding: dc, to: date, wrappingComponents: wrappingComponents)
   }
   public func date(byAdding components: DateComponents, to date: Date, wrappingComponents: Bool = false) -> Date? {
+    if wrappingComponents { return _wrappingAdd(components, to: date) }
     var f = fields(date)
     if components.era == nil, components.year == nil, components.month == nil, components.day == nil,
        components.weekOfYear == nil, components.weekOfMonth == nil, components.weekday == nil {
@@ -370,9 +386,137 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
   public func isDateInTomorrow(_ date: Date) -> Bool {
     return self.date(byAdding: .day, value: -1, to: date).map { isDateInToday($0) } ?? false
   }
+  /// Adding with each unit cycling within the next larger one and no carry
+  /// (Jan 31 + 1 day: Jan 1; 23:00 + 2 hours: 01:00 the same day).
+  internal func _wrappingAdd(_ c: DateComponents, to date: Date) -> Date? {
+    var dc = dateComponents([.year, .month, .day, .hour, .minute, .second, .nanosecond, .weekday], from: date)
+    func wrap(_ v: Int, _ add: Int, _ low: Int, _ count: Int) -> Int { return ((v - low + add) % count + count) % count + low }
+    if let y = c.year { dc.year! += y }
+    if let m = c.month { dc.month = wrap(dc.month!, m, 1, 12) }
+    let days = Calendar.daysIn(year: dc.year!, month: dc.month!)
+    dc.day = min(dc.day!, days)
+    if let d = c.day { dc.day = wrap(dc.day!, d, 1, days) }
+    if let w = c.weekday {
+      // within the week (from the calendar's first weekday), in days
+      let index = (dc.weekday! - firstWeekday + 7) % 7
+      dc.day! += wrap(index, w, 0, 7) - index
+    }
+    if let h = c.hour { dc.hour = wrap(dc.hour!, h, 0, 24) }
+    if let m = c.minute { dc.minute = wrap(dc.minute!, m, 0, 60) }
+    if let sec = c.second { dc.second = wrap(dc.second!, sec, 0, 60) }
+    if let n = c.nanosecond { dc.nanosecond = wrap(dc.nanosecond!, n, 0, 1_000_000_000) }
+    dc.weekday = nil
+    guard var result = self.date(from: dc) else { return nil }
+    // weeks roll as ICU rolls them: the same weekday in the week so many
+    // weeks on, counted round the month's (or year's) weeks, kept within
+    // the month (or year)
+    if let w = c.weekOfMonth, w != 0 {
+      let weeks = range(of: .weekOfMonth, in: .month, for: result)?.count ?? 5
+      let current = component(.weekOfMonth, from: result)
+      let target = wrap(current, w, 1, weeks)
+      result = _clamped(result.addingTimeInterval(Double(7 * (target - current)) * 86400), within: .month, of: result)
+    }
+    if let w = c.weekOfYear, w != 0 {
+      // counted round the weeks of the date's week-based year, once (as
+      // ICU does: a roll past a whole year more lands outside it)
+      let year = component(.yearForWeekOfYear, from: result)
+      var last = self.date(from: DateComponents(year: year, month: 12, day: 31, hour: 12)) ?? result
+      if component(.yearForWeekOfYear, from: last) != year { last = last.addingTimeInterval(-7 * 86400) }
+      let weeks = component(.weekOfYear, from: last)
+      var target = component(.weekOfYear, from: result) + w
+      if target < 1 { target += weeks } else if target > weeks { target -= weeks }
+      result = result.addingTimeInterval(Double(7 * (target - component(.weekOfYear, from: result))) * 86400)
+    }
+    return result
+  }
+
+  /// A date moved into the month (or year) of another, keeping its time:
+  /// to the first or last day when it fell before or after.
+  internal func _clamped(_ d: Date, within unit: Component, of reference: Date) -> Date {
+    guard let span = dateInterval(of: unit, for: reference) else { return d }
+    if d < span.start {
+      return d.addingTimeInterval((span.start.timeIntervalSince(startOfDay(for: d)) / 86400).rounded(.up) * 86400)
+    }
+    if d >= span.end {
+      return d.addingTimeInterval(-((startOfDay(for: d).timeIntervalSince(span.end) / 86400).rounded(.down) + 1) * 86400)
+    }
+    return d
+  }
+
+  /// The weekend's days (weekday numbers, Sunday 1) in the calendar's
+  /// region, as CLDR has them: Saturday and Sunday, but Friday and
+  /// Saturday in much of the Middle East, only Sunday in India and Uganda.
+  internal var _weekendDays: Set<Int> {
+    switch Calendar._weekRegion(locale) {
+    case "IN", "UG": return [1]
+    case "AF": return [5, 6]
+    case "IR": return [6]
+    case "BD", "BH", "EG", "IL", "IQ", "JO", "KW", "LY", "OM", "QA", "SA", "SD", "SY", "YE": return [6, 7]
+    default: return [1, 7]
+    }
+  }
   public func isDateInWeekend(_ date: Date) -> Bool {
-    let w = component(.weekday, from: date)
-    return w == 1 || w == 7
+    return _weekendDays.contains(component(.weekday, from: date))
+  }
+  /// The whole weekend a date falls in, midnight to midnight.
+  public func dateIntervalOfWeekend(containing date: Date) -> DateInterval? {
+    guard isDateInWeekend(date) else { return nil }
+    var first = startOfDay(for: date)
+    while let prev = self.date(byAdding: .day, value: -1, to: first), isDateInWeekend(prev) { first = prev }
+    var end = startOfDay(for: date)
+    while let next = self.date(byAdding: .day, value: 1, to: end), isDateInWeekend(end) { end = next }
+    return DateInterval(start: first, end: end)
+  }
+  public func dateIntervalOfWeekend(containing date: Date, start: inout Date, interval: inout TimeInterval) -> Bool {
+    guard let w = dateIntervalOfWeekend(containing: date) else { return false }
+    start = w.start
+    interval = w.duration
+    return true
+  }
+  /// The next weekend after a date (one it falls in does not count), or
+  /// the one before it.
+  public func nextWeekend(startingAfter date: Date, direction: SearchDirection = .forward) -> DateInterval? {
+    // forward: the first weekend starting after the date's day; backward:
+    // the last one starting before it (the weekend in progress, when the
+    // date is not its first day)
+    let today = startOfDay(for: date)
+    let step = direction == .forward ? 1 : -1
+    var day = today
+    for _ in 0..<15 {
+      guard let next = self.date(byAdding: .day, value: step, to: day) else { return nil }
+      day = next
+      guard isDateInWeekend(day), let w = dateIntervalOfWeekend(containing: day) else { continue }
+      if direction == .forward ? w.start > today : w.start < today { return w }
+    }
+    return nil
+  }
+  public func nextWeekend(startingAfter date: Date, start: inout Date, interval: inout TimeInterval,
+                          direction: SearchDirection = .forward) -> Bool {
+    guard let w = nextWeekend(startingAfter: date, direction: direction) else { return false }
+    start = w.start
+    interval = w.duration
+    return true
+  }
+
+  /// The dates after `start` matching the components (as nextDate finds
+  /// them one after another), within the range if one is given.
+  public func dates(byMatching components: DateComponents, startingAt start: Date, in range: Range<Date>? = nil,
+                    matchingPolicy: MatchingPolicy = .nextTime, repeatedTimePolicy: RepeatedTimePolicy = .first,
+                    direction: SearchDirection = .forward) -> some Sendable & Sequence<Date> {
+    return _DatesByMatching(calendar: self, components: components, start: start, range: range, matchingPolicy: matchingPolicy,
+                            repeatedTimePolicy: repeatedTimePolicy, direction: direction)
+  }
+  /// start + value, start + 2 × value, ... (each from the start), within the
+  /// range if one is given.
+  public func dates(byAdding component: Component, value: Int = 1, startingAt start: Date, in range: Range<Date>? = nil,
+                    wrappingComponents: Bool = false) -> some Sendable & Sequence<Date> {
+    var step = DateComponents()
+    step.setValue(value, for: component)
+    return _DatesByAdding(calendar: self, step: step, start: start, range: range, wrapping: wrappingComponents)
+  }
+  public func dates(byAdding components: DateComponents, startingAt start: Date, in range: Range<Date>? = nil,
+                    wrappingComponents: Bool = false) -> some Sendable & Sequence<Date> {
+    return _DatesByAdding(calendar: self, step: components, start: start, range: range, wrapping: wrappingComponents)
   }
   public func isDate(_ a: Date, equalTo b: Date, toGranularity component: Component) -> Bool {
     return compare(a, to: b, toGranularity: component) == .orderedSame
@@ -906,4 +1050,46 @@ extension Calendar.Identifier: CustomDebugStringConvertible {
     default: return _cldrName
     }
   }
+}
+
+internal struct _DatesByMatching: Sequence, Sendable {
+  let calendar: Calendar, components: DateComponents, start: Date, range: Range<Date>?
+  let matchingPolicy: Calendar.MatchingPolicy, repeatedTimePolicy: Calendar.RepeatedTimePolicy
+  let direction: Calendar.SearchDirection
+  struct Iterator: IteratorProtocol {
+    let s: _DatesByMatching
+    var current: Date
+    var done = false
+    mutating func next() -> Date? {
+      guard !done, let d = s.calendar.nextDate(after: current, matching: s.components, matchingPolicy: s.matchingPolicy,
+                                               repeatedTimePolicy: s.repeatedTimePolicy, direction: s.direction),
+            d != current else { done = true; return nil }
+      if let r = s.range, !r.contains(d) { done = true; return nil }
+      current = d
+      return d
+    }
+  }
+  func makeIterator() -> Iterator { return Iterator(s: self, current: start) }
+}
+
+internal struct _DatesByAdding: Sequence, Sendable {
+  let calendar: Calendar, step: DateComponents, start: Date, range: Range<Date>?, wrapping: Bool
+  struct Iterator: IteratorProtocol {
+    let s: _DatesByAdding
+    var n = 0
+    var done = false
+    mutating func next() -> Date? {
+      guard !done else { return nil }
+      n += 1
+      var c = DateComponents()
+      for unit: Calendar.Component in [.era, .year, .quarter, .month, .weekOfYear, .weekOfMonth, .day, .weekday, .hour, .minute,
+                                       .second, .nanosecond, .yearForWeekOfYear, .weekdayOrdinal, .dayOfYear] {
+        if let v = s.step.value(for: unit), v != Int.max { c.setValue(v * n, for: unit) }
+      }
+      guard let d = s.calendar.date(byAdding: c, to: s.start, wrappingComponents: s.wrapping) else { done = true; return nil }
+      if let r = s.range, !r.contains(d) { done = true; return nil }
+      return d
+    }
+  }
+  func makeIterator() -> Iterator { return Iterator(s: self) }
 }
