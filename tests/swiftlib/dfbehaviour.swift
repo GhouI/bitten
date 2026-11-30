@@ -1,8 +1,8 @@
-// DateFormatter (patterns, styles and names in seven locales, parsing,
-// relative formatting) and NumberFormatter (styles, currencies, prefixes,
-// parsing), expected from the Linux toolchain's Foundation; cases where it
-// differs from macOS (rounding modes, lenient parsing) or that need data
-// bitten lacks (long time-zone names) are left out.
+// DateFormatter (patterns, styles and names in seven locales, English time
+// zone names, parsing, relative formatting) and NumberFormatter (styles,
+// currencies, prefixes, parsing), expected from the Linux toolchain's
+// Foundation; cases where it differs from macOS (rounding modes, lenient
+// parsing, UTC's names) are left out.
 import Foundation
 
 func dfbehaviourCases() -> [String] {
@@ -36,6 +36,23 @@ func dfbehaviourCases() -> [String] {
     f.dateFormat = "EEEE d MMMM LLLL y"
     out.append("names \(loc): \(f.string(from: dates[1]))")
   }
+  for zone in ["Asia/Tokyo", "America/New_York", "Europe/Berlin", "Europe/London", "Australia/Sydney", "Asia/Kolkata", "America/Los_Angeles"] {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US")
+    f.timeZone = TimeZone(identifier: zone)!
+    var row: [String] = []
+    for pat in ["z", "zzzz", "v", "vvvv"] {
+      f.dateFormat = pat
+      row.append(f.string(from: dates[1]) + "/" + f.string(from: Date(timeIntervalSince1970: 1_690_000_000)))
+    }
+    out.append("zone " + zone + ": " + row.joined(separator: " | "))
+  }
+  let full = DateFormatter()
+  full.locale = Locale(identifier: "en_US")
+  full.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+  full.dateStyle = .full
+  full.timeStyle = .full
+  out.append("full en_US: " + full.string(from: dates[1]))
   let p = DateFormatter()
   p.locale = Locale(identifier: "en_US_POSIX")
   p.timeZone = utc
@@ -153,6 +170,14 @@ let expected_dfbehaviour: [String] = [
   "names ja_JP: 火曜日 14 11月 11月 2023",
   "symbols ru_RU: января,февраля,марта,апреля,мая,июня,июля,августа,сентября,октября,ноября,декабря / янв.,февр.,март,апр.,май,июнь,июль,авг.,сент.,окт.,нояб.,дек. / воскресенье,понедельник,вторник,среда,четверг,пятница,суббота / AM PM",
   "names ru_RU: вторник 14 ноября ноябрь 2023",
+  "zone Asia/Tokyo: GMT+9/GMT+9 | Japan Standard Time/Japan Standard Time | Japan Time/Japan Time | Japan Standard Time/Japan Standard Time",
+  "zone America/New_York: EST/EDT | Eastern Standard Time/Eastern Daylight Time | ET/ET | Eastern Time/Eastern Time",
+  "zone Europe/Berlin: GMT+1/GMT+2 | Central European Standard Time/Central European Summer Time | Germany Time/Germany Time | Central European Time/Central European Time",
+  "zone Europe/London: GMT/GMT+1 | Greenwich Mean Time/British Summer Time | United Kingdom Time/United Kingdom Time | United Kingdom Time/United Kingdom Time",
+  "zone Australia/Sydney: GMT+11/GMT+10 | Australian Eastern Daylight Time/Australian Eastern Standard Time | Sydney Time/Sydney Time | Eastern Australia Time/Eastern Australia Time",
+  "zone Asia/Kolkata: GMT+5:30/GMT+5:30 | India Standard Time/India Standard Time | India Time/India Time | India Standard Time/India Standard Time",
+  "zone America/Los_Angeles: PST/PDT | Pacific Standard Time/Pacific Daylight Time | PT/PT | Pacific Time/Pacific Time",
+  "full en_US: Wednesday, November 15, 2023 at 7:13:20 AM Japan Standard Time",
   "parse 2023-11-14T22:13:20+0000: 1700000000.0",
   "parse 2023-11-14T22:13:20Z: 1700000000.0",
   "parse 2023-11-14T22:13:20+05:30: 1699980200.0",

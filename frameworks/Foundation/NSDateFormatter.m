@@ -41,6 +41,19 @@ static const DateLocaleRow *date_locale_row(NSLocale *locale) {
     }
     return NULL;
 }
+/* English names of time zones (generated; sorted by identifier) */
+#include "NSTimeZoneNames.h"
+static int tz_row_cmp(const void *key, const void *row) { return strcmp(key, ((const TimeZoneNameRow *)row)->id); }
+static const TimeZoneNameRow *tz_name_row(NSTimeZone *tz) {
+    const char *name = tz.name.UTF8String;
+    if (!name) return NULL;
+    return bsearch(name, time_zone_name_rows, sizeof time_zone_name_rows / sizeof *time_zone_name_rows,
+                   sizeof *time_zone_name_rows, tz_row_cmp);
+}
+static BOOL english_locale(NSLocale *locale) {
+    NSString *ident = locale.localeIdentifier ?: @"";
+    return [ident isEqualToString:@"en"] || [ident hasPrefix:@"en_"] || [ident hasPrefix:@"en-"] || !ident.length;
+}
 static NSArray *c_names(const char *const *items, int n) {
     NSMutableArray *a = [NSMutableArray arrayWithCapacity:(NSUInteger)n];
     for (int i = 0; i < n; i++) [a addObject:@(items[i])];
@@ -322,6 +335,10 @@ static void each_token(NSString *format, TokenBlock block) {
     NSArray *weekdays = self.weekdaySymbols, *shortWeekdays = self.shortWeekdaySymbols;
     NSArray *aloneWeekdays = self.standaloneWeekdaySymbols, *shortAloneWeekdays = self.shortStandaloneWeekdaySymbols;
     BOOL english = !date_locale_row(self.locale);
+    /* English zone names (EST, Japan Standard Time, Eastern Time), as CLDR
+     * prints them; other languages keep abbreviations and offsets */
+    const TimeZoneNameRow *zoneNames = english_locale(self.locale) ? tz_name_row(tz) : NULL;
+    BOOL daylight = zoneNames && [tz isDaylightSavingTimeForDate:date];
     each_token(self.dateFormat, ^(unichar l, int n, NSString *lit) {
         if (!l) {
             [out appendString:lit];
@@ -401,7 +418,11 @@ static void each_token(NSString *format, TokenBlock block) {
         }
         case 'A': [out appendString:pad(((f.hour * 60 + f.minute) * 60 + f.second) * 1000 + (long)(f.frac * 1000), n)]; break;
         case 'z':
-            if (n <= 3) {
+            if (zoneNames) {
+                const char *name = n <= 3 ? (daylight && *zoneNames->shortDaylight ? zoneNames->shortDaylight : zoneNames->shortStandard)
+                                          : (daylight && *zoneNames->longDaylight ? zoneNames->longDaylight : zoneNames->longStandard);
+                [out appendString:@(name)];
+            } else if (n <= 3) {
                 NSString *abbr = [tz abbreviationForDate:date];
                 [out appendString:abbr.length ? abbr : [@"GMT" stringByAppendingString:gmt_offset(f.offset, YES, NO, NO, NO)]];
             } else {
@@ -430,7 +451,8 @@ static void each_token(NSString *format, TokenBlock block) {
             break;
         }
         case 'V': case 'v':
-            [out appendString:n == 1 && l == 'V' ? @"unk" : tz.name];
+            if (l == 'v' && zoneNames) [out appendString:@(n == 4 ? zoneNames->longGeneric : zoneNames->shortGeneric)];
+            else [out appendString:n == 1 && l == 'V' ? @"unk" : tz.name];
             break;
         default: break; /* unknown pattern letters produce nothing */
         }
