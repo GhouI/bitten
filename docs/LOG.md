@@ -7729,3 +7729,23 @@ clamps the day after each (29 February 2024 plus a year, two months and
 three days is 1 May 2025, not 2 May).
 - Test: tests/swiftlib/calarith.swift.
 Target app (total `^MISSING`): 0 -> 0.
+
+## ByteCountFormatStyle as swift-foundation formats
+
+A differential test (326 cases) showed `ByteCountFormatStyle` ignoring
+`allowedUnits` ("2 kB" where only bytes were allowed), moving to the next
+unit too early (999,500,000 bytes is "999.5 MB", not "1 GB"), formatting
+one byte with an actual count as "1 byte" alone, and English text in
+every locale. It now follows swift-foundation's algorithm (the code macOS
+runs): each unit's largest count allowing for its rounding, the first
+allowed unit as Apple counts it (so a single unit is always used, and an
+array literal of units, which starts from the empty set, means all), no,
+one or two fraction digits from kB, MB and GB, zero spelled out with kB
+or bytes in the languages that spell it, and the actual count after it.
+`tools/gen-byte-count-locales.py` generates `ByteCountLocales.swift` (39
+locales: unit patterns, byte words for sample counts, zero texts and
+parentheses, full-width in Japanese and Chinese), and a CLDR integer
+plural rule picks the byte word ("1 байт", "2 байта", "5 байт"). `Units`
+holds a `UInt`, as Apple's does.
+- Test: tests/swiftlib/bcbehaviour.swift.
+Target app (total `^MISSING`): 0 -> 0.
