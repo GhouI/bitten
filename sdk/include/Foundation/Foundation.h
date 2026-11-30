@@ -276,6 +276,8 @@ __attribute__((swift_bridge("Swift.String")))
 - (void)insertString:(NSString *)string atIndex:(NSUInteger)index;
 - (void)deleteCharactersInRange:(NSRange)range;
 - (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)string;
+- (NSUInteger)replaceOccurrencesOfString:(NSString *)target withString:(NSString *)replacement
+                                 options:(NSStringCompareOptions)options range:(NSRange)searchRange;
 @end
 
 @interface NSValue : NSObject <NSCopying>

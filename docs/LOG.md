@@ -7749,3 +7749,30 @@ plural rule picks the byte word ("1 байт", "2 байта", "5 байт"). `U
 holds a `UInt`, as Apple's does.
 - Test: tests/swiftlib/bcbehaviour.swift.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Number symbols per locale, generated; NSMutableString replaceOccurrences
+
+NSNumberFormatter and the Swift number styles each had a hand-written
+table of separators for about twenty languages. A differential test of 39
+locales (285 cases) found missing and wrong entries: Spanish, Italian,
+Portuguese (Portugal), Polish and Hungarian leave "1000" ungrouped
+(minimum grouping digits 2); Portugal groups with a no-break space;
+Romanian, Greek, Vietnamese and Hungarian had English separators;
+Swedish, Norwegian and Finnish write U+2212 for minus; Turkish puts % first
+("%12"); Dutch and Swiss French write "€ -1,50"; most locales name foreign
+currencies their own way ("US$" in Brazil, "USD" in Poland).
+`tools/gen-number-locales.py` now generates both tables
+(`NSNumberLocales.h`, `swift/NumberLocales.swift`): separators, minimum
+grouping, minus sign, percent pattern, CLDR's positive and negative
+currency patterns, and each locale's symbol for 31 currencies. Formatting
+adds ICU's currency spacing (a no-break space where a symbol's letter meets
+the digits: "USD 1.50", but "USD-1.50" and a bare "USD" prefix). Arabic
+keeps its own separators.
+
+`-[NSMutableString replaceOccurrencesOfString:withString:options:range:]`
+(Swift's `replaceOccurrences(of:with:options:range:)`) did not exist; it
+now replaces forward or backward, case-insensitively, anchored (each match
+where the last ended) or by regular expression with a template.
+- Test: tests/swiftlib/nlbehaviour.swift; bcbehaviour gains the cases
+  that waited on these separators.
+Target app (total `^MISSING`): 0 -> 0.

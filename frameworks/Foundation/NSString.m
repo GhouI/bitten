@@ -896,5 +896,46 @@ static NSString *strip_trailing_slashes(NSString *s) {
     check_index(self, NSMaxRange(range), "deleteCharactersInRange:");
     CFStringDelete((__bridge CFMutableStringRef)self, CFRangeMake((CFIndex)range.location, (CFIndex)range.length));
 }
+/* Replaces each match of target in range and returns how many: forward
+ * from the range's start, or from its end with NSBackwardsSearch (they
+ * differ for overlapping matches: "aaa" with "aa" gives "Xa" or "aX"),
+ * anchored ones each where the last ended ("abab" anchored: "XX"); a
+ * regular expression with NSRegularExpressionSearch, its replacement a
+ * template ("$1"). */
+- (NSUInteger)replaceOccurrencesOfString:(NSString *)target withString:(NSString *)replacement
+                                 options:(NSStringCompareOptions)options range:(NSRange)range {
+    if (!target || !replacement)
+        BNRaise("NSInvalidArgumentException", "-[NSMutableString replaceOccurrencesOfString:withString:options:range:]: nil argument");
+    check_index(self, NSMaxRange(range), "replaceOccurrencesOfString:withString:options:range:");
+    if (options & NSRegularExpressionSearch) {
+        NSRegularExpressionOptions ro = (options & NSCaseInsensitiveSearch) ? NSRegularExpressionCaseInsensitive : 0;
+        NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:target options:ro error:NULL];
+        if (!re) return 0;
+        NSMatchingOptions mo = (options & NSAnchoredSearch) ? NSMatchingAnchored : 0;
+        return [re replaceMatchesInString:self options:mo range:range withTemplate:replacement];
+    }
+    if (!target.length) return 0;
+    NSStringCompareOptions find = options & ~(NSStringCompareOptions)NSBackwardsSearch;
+    NSUInteger count = 0, start = range.location, end = NSMaxRange(range);
+    if (options & NSBackwardsSearch) {
+        while (end > start) {
+            NSRange r = [self rangeOfString:target options:find | NSBackwardsSearch range:NSMakeRange(start, end - start)];
+            if (r.location == NSNotFound) break;
+            [self replaceCharactersInRange:r withString:replacement];
+            count++;
+            end = r.location;
+        }
+        return count;
+    }
+    while (start < end) {
+        NSRange r = [self rangeOfString:target options:find range:NSMakeRange(start, end - start)];
+        if (r.location == NSNotFound) break;
+        [self replaceCharactersInRange:r withString:replacement];
+        count++;
+        start = r.location + replacement.length;
+        end = end - r.length + replacement.length;
+    }
+    return count;
+}
 - (id)copyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFStringCreateCopy(NULL, CFS(self)); }
 @end
