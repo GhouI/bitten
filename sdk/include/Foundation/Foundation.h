@@ -324,15 +324,17 @@ __attribute__((swift_bridge("Swift.String")))
 - (NSNumber *)initWithUnsignedInteger:(NSUInteger)value NS_SWIFT_NAME(init(value:));
 - (NSNumber *)initWithLong:(long)value __attribute__((availability(swift, unavailable)));
 - (NSNumber *)initWithUnsignedLong:(unsigned long)value __attribute__((availability(swift, unavailable)));
-@property (readonly) char charValue;
-@property (readonly) int intValue;
-@property (readonly) unsigned int unsignedIntValue;
-@property (readonly) short shortValue;
-@property (readonly) unsigned short unsignedShortValue;
-@property (readonly) long longValue;
-@property (readonly) unsigned long unsignedLongValue;
-@property (readonly) long long longLongValue;
-@property (readonly) unsigned long long unsignedLongLongValue;
+/* Swift names as Apple's SDK gives them: sized integers, and intValue an Int */
+@property (readonly) char charValue NS_SWIFT_NAME(int8Value);
+@property (readonly) unsigned char unsignedCharValue NS_SWIFT_NAME(uint8Value);
+@property (readonly) int intValue NS_SWIFT_NAME(int32Value);
+@property (readonly) unsigned int unsignedIntValue NS_SWIFT_NAME(uint32Value);
+@property (readonly) short shortValue NS_SWIFT_NAME(int16Value);
+@property (readonly) unsigned short unsignedShortValue NS_SWIFT_NAME(uint16Value);
+@property (readonly) long longValue NS_SWIFT_NAME(intValue);
+@property (readonly) unsigned long unsignedLongValue NS_SWIFT_NAME(uintValue);
+@property (readonly) long long longLongValue NS_SWIFT_NAME(int64Value);
+@property (readonly) unsigned long long unsignedLongLongValue NS_SWIFT_NAME(uint64Value);
 @property (readonly) float floatValue;
 @property (readonly) double doubleValue;
 @property (readonly) BOOL boolValue;
@@ -678,7 +680,7 @@ extern NSExceptionName const NSGenericException, NSRangeException, NSInvalidArgu
 
 typedef struct {
     NSInteger majorVersion, minorVersion, patchVersion;
-} NSOperatingSystemVersion;
+} NSOperatingSystemVersion NS_SWIFT_NAME(OperatingSystemVersion);
 typedef NS_ENUM(NSInteger, NSProcessInfoThermalState) {
     NSProcessInfoThermalStateNominal, NSProcessInfoThermalStateFair, NSProcessInfoThermalStateSerious,
     NSProcessInfoThermalStateCritical
@@ -706,6 +708,7 @@ NS_SWIFT_NAME(ProcessInfo)
 @property (readonly, copy) NSString *hostName;
 @property (readonly, copy) NSString *operatingSystemVersionString;
 @property (readonly) NSOperatingSystemVersion operatingSystemVersion;
+- (BOOL)isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion)version NS_SWIFT_NAME(isOperatingSystemAtLeast(_:));
 @property (readonly) NSUInteger processorCount;
 @property (readonly) NSUInteger activeProcessorCount;
 @property (readonly) unsigned long long physicalMemory;
@@ -731,6 +734,9 @@ NS_SWIFT_NAME(ProcessInfo)
 typedef NSString *NSFileAttributeKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(FileAttributeKey);
 extern NSFileAttributeKey const NSFileSize, NSFileType, NSFileModificationDate, NSFileCreationDate,
     NSFilePosixPermissions, NSFileOwnerAccountID, NSFileGroupOwnerAccountID;
+/* attributesOfFileSystemForPath: */
+extern NSFileAttributeKey const NSFileSystemSize, NSFileSystemFreeSize, NSFileSystemNodes, NSFileSystemFreeNodes,
+    NSFileSystemNumber, NSFileSystemFileNumber;
 typedef NSString *NSFileAttributeType NS_TYPED_ENUM NS_SWIFT_NAME(FileAttributeType);
 extern NSFileAttributeType const NSFileTypeRegular, NSFileTypeDirectory, NSFileTypeSymbolicLink,
     NSFileTypeUnknown, NSFileTypeSocket, NSFileTypeCharacterSpecial, NSFileTypeBlockSpecial;
@@ -805,6 +811,14 @@ NS_SWIFT_NAME(FileManager)
 - (nullable NSString *)destinationOfSymbolicLinkAtPath:(NSString *)path error:(NSError **)error;
 - (nullable NSDictionary<NSFileAttributeKey, id> *)attributesOfItemAtPath:(NSString *)path error:(NSError **)error;
 @property (readonly, copy) NSURL *temporaryDirectory;
+- (nullable NSArray<NSString *> *)subpathsAtPath:(NSString *)path;
+- (BOOL)linkItemAtPath:(NSString *)srcPath toPath:(NSString *)dstPath error:(NSError **)error;
+- (BOOL)linkItemAtURL:(NSURL *)srcURL toURL:(NSURL *)dstURL error:(NSError **)error;
+- (BOOL)createSymbolicLinkAtURL:(NSURL *)url withDestinationURL:(NSURL *)destURL error:(NSError **)error;
+- (BOOL)trashItemAtURL:(NSURL *)url resultingItemURL:(NSURL *_Nullable *_Nullable)outResultingURL error:(NSError **)error;
+- (BOOL)isDeletableFileAtPath:(NSString *)path;
+- (nullable NSArray<NSString *> *)componentsToDisplayForPath:(NSString *)path;
+- (nullable NSDictionary<NSFileAttributeKey, id> *)attributesOfFileSystemForPath:(NSString *)path error:(NSError **)error;
 @end
 NSString *NSTemporaryDirectory(void);
 NSString *NSHomeDirectory(void);
@@ -986,7 +1000,8 @@ NS_SWIFT_NAME(Bundle)
 - (NSArray<NSString *> *)pathsForResourcesOfType:(nullable NSString *)ext inDirectory:(nullable NSString *)subpath;
 - (nullable NSURL *)URLForResource:(nullable NSString *)name withExtension:(nullable NSString *)ext;
 - (nullable NSURL *)URLForResource:(nullable NSString *)name withExtension:(nullable NSString *)ext subdirectory:(nullable NSString *)subpath;
-- (nullable NSArray<NSURL *> *)URLsForResourcesWithExtension:(nullable NSString *)ext subdirectory:(nullable NSString *)subpath;
+- (nullable NSArray<NSURL *> *)URLsForResourcesWithExtension:(nullable NSString *)ext subdirectory:(nullable NSString *)subpath
+    NS_SWIFT_NAME(urls(forResourcesWithExtension:subdirectory:));
 - (NSString *)localizedStringForKey:(NSString *)key value:(nullable NSString *)value table:(nullable NSString *)tableName;
 @end
 #define NSLocalizedString(key, comment) [NSBundle.mainBundle localizedStringForKey:(key) value:@"" table:nil]
@@ -1017,7 +1032,7 @@ NS_SWIFT_NAME(UserDefaults)
 - (void)setDouble:(double)value forKey:(NSString *)defaultName NS_SWIFT_NAME(set(_:forKey:));
 - (void)setBool:(BOOL)value forKey:(NSString *)defaultName NS_SWIFT_NAME(set(_:forKey:));
 - (void)setURL:(nullable NSURL *)url forKey:(NSString *)defaultName NS_SWIFT_NAME(set(_:forKey:));
-- (void)registerDefaults:(NSDictionary<NSString *, id> *)registrationDictionary;
+- (void)registerDefaults:(NSDictionary<NSString *, id> *)registrationDictionary NS_SWIFT_NAME(register(defaults:));
 - (void)addSuiteNamed:(NSString *)suiteName;
 - (void)removeSuiteNamed:(NSString *)suiteName;
 - (NSDictionary<NSString *, id> *)dictionaryRepresentation;
@@ -1032,8 +1047,40 @@ NS_SWIFT_NAME(UserDefaults)
 - (BOOL)objectIsForcedForKey:(NSString *)key;
 - (BOOL)objectIsForcedForKey:(NSString *)key inDomain:(NSString *)domain;
 @end
+/* iCloud's key-value store, kept here on this machine only (there is no
+ * iCloud): values persist in the user's defaults. */
+@interface NSUbiquitousKeyValueStore : NSObject
+@property (class, readonly, strong) NSUbiquitousKeyValueStore *defaultStore;
+- (nullable id)objectForKey:(NSString *)aKey;
+- (void)setObject:(nullable id)anObject forKey:(NSString *)aKey;
+- (void)removeObjectForKey:(NSString *)aKey;
+- (nullable NSString *)stringForKey:(NSString *)aKey;
+- (nullable NSArray *)arrayForKey:(NSString *)aKey;
+- (nullable NSDictionary<NSString *, id> *)dictionaryForKey:(NSString *)aKey;
+- (nullable NSData *)dataForKey:(NSString *)aKey;
+- (long long)longLongForKey:(NSString *)aKey;
+- (double)doubleForKey:(NSString *)aKey;
+- (BOOL)boolForKey:(NSString *)aKey;
+- (void)setString:(nullable NSString *)aString forKey:(NSString *)aKey;
+- (void)setData:(nullable NSData *)aData forKey:(NSString *)aKey;
+- (void)setArray:(nullable NSArray *)anArray forKey:(NSString *)aKey;
+- (void)setDictionary:(nullable NSDictionary<NSString *, id> *)aDictionary forKey:(NSString *)aKey;
+- (void)setLongLong:(long long)value forKey:(NSString *)aKey;
+- (void)setDouble:(double)value forKey:(NSString *)aKey;
+- (void)setBool:(BOOL)value forKey:(NSString *)aKey;
+@property (readonly, copy) NSDictionary<NSString *, id> *dictionaryRepresentation;
+- (BOOL)synchronize;
+@end
+extern NSString *const NSUbiquitousKeyValueStoreChangeReasonKey;
+extern NSString *const NSUbiquitousKeyValueStoreChangedKeysKey;
+enum {
+    NSUbiquitousKeyValueStoreServerChange, NSUbiquitousKeyValueStoreInitialSyncChange,
+    NSUbiquitousKeyValueStoreQuotaViolationChange, NSUbiquitousKeyValueStoreAccountChange
+};
 
 typedef NSString *NSNotificationName NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSNotification.Name);
+extern NSNotificationName const NSUbiquitousKeyValueStoreDidChangeExternallyNotification
+    NS_SWIFT_NAME(NSUbiquitousKeyValueStore.didChangeExternallyNotification);
 extern NSNotificationName const NSProcessInfoThermalStateDidChangeNotification NS_SWIFT_NAME(ProcessInfo.thermalStateDidChangeNotification);
 extern NSNotificationName const NSProcessInfoPowerStateDidChangeNotification NS_SWIFT_NAME(NSNotification.Name.NSProcessInfoPowerStateDidChange);
 __attribute__((swift_bridge("Foundation.Notification")))

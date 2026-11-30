@@ -253,9 +253,9 @@ extension NSNumber: _HasCustomAnyHashableRepresentation {
     case "f", "d":
       return AnyHashable(doubleValue)
     case "Q":
-      return AnyHashable(unsignedLongLongValue)
+      return AnyHashable(uint64Value)
     default:
-      return AnyHashable(longLongValue)
+      return AnyHashable(int64Value)
     }
   }
 }
