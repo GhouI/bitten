@@ -1538,6 +1538,11 @@ internal final class _TextFieldNode: _ControlNode {
   let focus: _FocusTarget?
   let state: _TextFieldState
   var onSubmit: (() -> Void)?
+  /// A secure field shows a bullet for each character and copies nothing.
+  var secure = false
+  /// A text editor: several lines (Return starts a new one), as tall as
+  /// it is offered.
+  var multiline = false
   init(text: Binding<String>, prompt: String, font: Font, focus: _FocusTarget?, state: _TextFieldState,
        environment: EnvironmentValues) {
     self.text = text
@@ -1552,7 +1557,7 @@ internal final class _TextFieldNode: _ControlNode {
       _KeyboardFocus.field = self.state
       self.focus?.set(true)
       // A click puts the insertion point there (the end when focusing).
-      let i = wasFocused ? self.index(atX: p.x) : self.characters.count
+      let i = !wasFocused ? self.characters.count : self.multiline ? self.index(atPoint: p) : self.index(atX: p.x)
       self.state.caret = i
       self.state.anchor = nil
     }
@@ -1561,6 +1566,8 @@ internal final class _TextFieldNode: _ControlNode {
     return _KeyboardFocus.field === state || _KeyboardFocus.current === self || focus?.isFocused == true
   }
   var characters: [Character] { return Array(text.wrappedValue) }
+  /// What the field shows: the characters, or a bullet for each.
+  var shown: [Character] { return secure ? Array(repeating: "\u{2022}", count: text.wrappedValue.count) : characters }
   /// The selection as a range of character offsets (empty: the insertion point).
   var selection: Range<Int> {
     let n = characters.count
@@ -1571,7 +1578,7 @@ internal final class _TextFieldNode: _ControlNode {
   func width(of chars: ArraySlice<Character>) -> CGFloat { return _TextRenderer.width(String(chars), font: font) }
   /// The character offset nearest to `x` (in the node's coordinates).
   func index(atX x: CGFloat) -> Int {
-    let chars = characters
+    let chars = shown
     let local = x - (frame._minX + 6) + state.scroll
     var best = 0, bestD = CGFloat.infinity
     for i in 0...chars.count {
@@ -1581,15 +1588,85 @@ internal final class _TextFieldNode: _ControlNode {
     return best
   }
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
+    if multiline { return CGSize(width: proposal.width ?? 200, height: proposal.height ?? 100) }
     return CGSize(width: proposal.width ?? 160, height: _TextRenderer.metrics(font).lineHeight + 8)
   }
-  override func draw(_ context: CGContext) {
+  /// The text's lines as ranges of character offsets.
+  var lineRanges: [Range<Int>] {
+    var out: [Range<Int>] = [], start = 0
+    for (i, c) in characters.enumerated() where c == "\n" { out.append(start..<i); start = i + 1 }
+    out.append(start..<characters.count)
+    return out
+  }
+  /// The line holding a character offset, and the offset within it.
+  func lineAndColumn(_ index: Int) -> (Int, Int) {
+    let lines = lineRanges
+    for (l, r) in lines.enumerated() where index <= r.upperBound { return (l, index - r.lowerBound) }
+    return (lines.count - 1, lines[lines.count - 1].count)
+  }
+  /// The offset nearest a point (several lines).
+  func index(atPoint p: CGPoint) -> Int {
+    let lines = lineRanges, chars = characters
+    let lineHeight = _TextRenderer.metrics(font).lineHeight
+    let l = Swift.max(0, Swift.min(lines.count - 1, Int((p.y - frame._minY - 4) / lineHeight)))
+    let r = lines[l]
+    let local = p.x - (frame._minX + 6)
+    var best = r.lowerBound, bestD = CGFloat.infinity
+    for i in r.lowerBound...r.upperBound {
+      let d = abs(width(of: chars[r.lowerBound..<i]) - local)
+      if d < bestD { bestD = d; best = i }
+    }
+    return best
+  }
+  /// The offset a line up or down from the insertion point, near its column.
+  func verticalMove(_ delta: Int) -> Int {
+    let lines = lineRanges, chars = characters
+    let (l, c) = lineAndColumn(Swift.min(state.caret, chars.count))
+    let target = l + delta
+    if target < 0 { return 0 }
+    if target >= lines.count { return chars.count }
+    let x = width(of: chars[lines[l].lowerBound..<(lines[l].lowerBound + c)])
+    let r = lines[target]
+    var best = r.lowerBound, bestD = CGFloat.infinity
+    for i in r.lowerBound...r.upperBound {
+      let d = abs(width(of: chars[r.lowerBound..<i]) - x)
+      if d < bestD { bestD = d; best = i }
+    }
+    return best
+  }
+  func drawMultiline(_ context: CGContext) {
     let box = CGPathCreateWithRoundedRect(frame, 4, 4, nil)
     _Paint(r: 1, g: 1, b: 1, a: 1).fill(box, in: context)
     let focused = isFocused
     (focused ? Color.accentColor.resolve(in: environment).paint : _Paint(r: 0, g: 0, b: 0, a: 0.2))
       .stroke(box, in: context, width: 1)
     let chars = characters
+    let lineHeight = _TextRenderer.metrics(font).lineHeight
+    CGContextSaveGState(context)
+    CGContextClipToRect(context, CGRect(_x: frame._minX + 2, y: frame._minY + 2, width: frame._width - 4, height: frame._height - 4))
+    let paint = ForegroundStyle()._paint(in: environment)
+    for (l, r) in lineRanges.enumerated() {
+      _TextRenderer.draw(String(chars[r]), font: font, paint: paint,
+                         at: CGPoint(x: frame._minX + 6, y: frame._minY + 4 + CGFloat(l) * lineHeight), lineHeight: lineHeight,
+                         in: context)
+    }
+    if focused {
+      let (l, c) = lineAndColumn(Swift.min(state.caret, chars.count))
+      let start = lineRanges[l].lowerBound
+      let x = frame._minX + 6 + width(of: chars[start..<(start + c)])
+      _Paint(r: 0, g: 0, b: 0, a: 0.8).fill(CGPathCreateWithRect(CGRect(_x: x, y: frame._minY + 4 + CGFloat(l) * lineHeight, width: 1,
+                                                                           height: lineHeight), nil), in: context)
+    }
+    CGContextRestoreGState(context)
+  }
+  override func draw(_ context: CGContext) {
+    if multiline { return drawMultiline(context) }
+    let box = CGPathCreateWithRoundedRect(frame, 4, 4, nil)
+    _Paint(r: 1, g: 1, b: 1, a: 1).fill(box, in: context)
+    let focused = isFocused
+    (focused ? Color.accentColor.resolve(in: environment).paint : _Paint(r: 0, g: 0, b: 0, a: 0.2))
+      .stroke(box, in: context, width: 1)
+    let chars = shown
     let s = String(chars)
     let inner = frame._width - 12
     let lineHeight = _TextRenderer.metrics(font).lineHeight
@@ -1634,7 +1711,7 @@ internal final class _TextFieldNode: _ControlNode {
     state.caret = sel.lowerBound + new.count
     state.anchor = nil
   }
-  func selectedText() -> String { return String(characters[selection]) }
+  func selectedText() -> String { return secure ? "" : String(characters[selection]) }
   func selectAll() {
     state.anchor = 0
     state.caret = characters.count
@@ -1692,9 +1769,11 @@ internal final class _TextFieldNode: _ControlNode {
       if !sel.isEmpty && !shift { move(to: sel.upperBound, extending: false) } else {
         move(to: cmd ? n : opt ? wordRight(from: state.caret) : state.caret + 1, extending: shift)
       }
+    case 126 where multiline && !cmd: move(to: verticalMove(-1), extending: shift)   // up a line
+    case 125 where multiline && !cmd: move(to: verticalMove(1), extending: shift)    // down a line
     case 126, 115: move(to: 0, extending: shift)   // up, home
     case 125, 119: move(to: n, extending: shift)   // down, end
-    case 36, 76: onSubmit?()
+    case 36, 76: if multiline { replaceSelection(with: "\n") } else { onSubmit?() }
     case 53:
       _KeyboardFocus.current = nil
       _KeyboardFocus.field = nil
@@ -1707,7 +1786,9 @@ internal final class _TextFieldNode: _ControlNode {
         case "x":
           _TextFieldNode.copyToPasteboard(selectedText())
           replaceSelection(with: "")
-        case "v": if let s = _TextFieldNode.pasteboardString() { replaceSelection(with: s) }
+        case "v":
+          if multiline, let s = NSPasteboard.general.string(forType: .string) { replaceSelection(with: s) }
+          else if let s = _TextFieldNode.pasteboardString() { replaceSelection(with: s) }
         default: return false
         }
         return true

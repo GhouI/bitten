@@ -381,6 +381,11 @@ public struct Table<Value, Rows: TableRowContent, Columns: TableColumnContent>: 
     self.columns = columns()
     self.selection = selection
   }
+  internal init(_rows rows: Rows, columns: Columns, selection: Binding<Value.ID?>?) {
+    self.rows = rows
+    self.columns = columns
+    self.selection = selection
+  }
   public var body: some View {
     let cols = columns._columns()
     let values = rows._rows()

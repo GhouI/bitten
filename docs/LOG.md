@@ -7995,3 +7995,28 @@ ignored) and no longer reports a cancel after the completion.
 - Test: tests/swiftlib/combinemore.swift (each operator against Combine's
   documented results).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Navigation, SecureField, TextEditor and the other missing SwiftUI views
+
+A compile probe of everyday SwiftUI found these missing: NavigationStack,
+NavigationView, NavigationLink, `navigationDestination` (for a type,
+`isPresented:`, `item:`) and NavigationPath; SecureField; TextEditor;
+Link; DisclosureGroup; Gauge; ShareLink; AsyncImage; ViewThatFits;
+DatePicker; ColorPicker; TableRow with `Table(of:columns:rows:)`;
+`.searchable`; ForEach's `onDelete`/`onMove`; and `.redacted`. They now
+exist. A navigation stack keeps its root built but hidden while values
+are pushed, so the root's `navigationDestination` registrations stay
+current, and shows the top value's destination under a back button (a
+destination view looks its builder up when built, after the root).
+SecureField and TextEditor are the text field's node in a secure mode
+(bullets drawn and measured, nothing copied) and a multi-line mode (lines
+split on newlines, Return inserting one, clicks and Up/Down mapped by
+line). ViewThatFits is a Layout that places the first child whose ideal
+size fits the offer. DatePicker is a field with arrows stepping a day (or
+a minute), ColorPicker a swatch, ShareLink a button that copies the item
+(there is no share sheet), AsyncImage a URLSession load with its phases.
+- Test: tests/swiftlib/swiftuimore.swift (the stack's root and pushed and
+  presented destinations, a disclosure group open and shut, ViewThatFits
+  by width, a text editor's lines, a secure field's bullets, and the rest
+  drawn).
+Target app (total `^MISSING`): 0 -> 0.
