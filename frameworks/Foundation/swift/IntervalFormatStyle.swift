@@ -89,9 +89,29 @@ extension Date {
       else if ca.second != cb.second { diff = 6 }
       else { diff = nil }
       guard let d = diff else { return render(single, a) }
+      // a difference only in fields not shown: the first date alone
+      if d > _smallestShown { return render(single, a) }
       guard zone.isEmpty, let entry = _IntervalText.for(locale).entry(skeleton: skeleton, diff: d) else {
-        return render(single, a) + " \u{2013} " + render(single, b)
+        return render(single, a) + _IntervalText.fallbackSeparator(locale) + render(single, b)
       }
+      return Date.IntervalFormatStyle._render(entry, single, a, b, render)
+    }
+
+    /// The smallest field shown (0 year ... 6 second), as differences count.
+    internal var _smallestShown: Int {
+      let f = _fields.isEmpty ? ["y": 0, "M": 0, "d": 0, "h": 0, "m": 1] : _fields
+      if f["s"] != nil { return 6 }
+      if f["m"] != nil { return 5 }
+      if f["h"] != nil { return 4 }
+      if f["d"] != nil || f["E"] != nil { return 2 }
+      if f["M"] != nil { return 1 }
+      return 0
+    }
+
+    /// A range written by a table entry: "" the first date alone, "F" both
+    /// joined, "P" both in a widened pattern, "I" ICU's interval pattern.
+    internal static func _render(_ entry: Substring, _ single: String, _ a: Date, _ b: Date,
+                                 _ render: (String, Date) -> String) -> String {
       switch entry.first {
       case nil: return render(single, a)
       case "F": return render(single, a) + entry.dropFirst() + render(single, b)
@@ -154,6 +174,29 @@ internal final class _IntervalText: @unchecked Sendable {
     let t = _IntervalText(row.entries)
     cache[row.id] = t
     return t
+  }
+
+  /// The locale's row of a table (its identifier's, its language's, else
+  /// the first).
+  static func row(_ table: [(id: String, entries: String)], _ locale: Locale) -> (id: String, entries: String) {
+    let lang = locale.languageCode ?? "en", id = lang + "_" + (locale.regionCode ?? "")
+    return table.first(where: { $0.id == id }) ?? table.first(where: { $0.id.hasPrefix(lang + "_") }) ?? table[0]
+  }
+  /// What joins two whole dates in the locale (" – " with thin spaces in
+  /// English, "～" in Japanese): its tables' first such join.
+  static func fallbackSeparator(_ locale: Locale) -> String {
+    let t = _IntervalText.for(locale)
+    if let f = t.entries.first(where: { $0.first == "F" }) { return String(f.dropFirst()) }
+    return " \u{2013} "
+  }
+  /// DateIntervalFormatter's style pair (date 0-4, time 0-4): the single
+  /// date's pattern and the entry for a difference.
+  static func style(_ locale: Locale, date: Int, time: Int) -> (single: String, entries: [Substring])? {
+    guard date + time > 0, date <= 4, time <= 4 else { return nil }
+    let all = row(_intervalStyleLocales, locale).entries.split(separator: "\u{1F}", omittingEmptySubsequences: false)
+    let at = (date * 5 + time - 1) * 8
+    guard at + 8 <= all.count, !all[at].isEmpty else { return nil }
+    return (String(all[at]), Array(all[(at + 1)..<(at + 8)]))
   }
 
   /// The entry for a skeleton and largest difference (0 year ... 6 second).

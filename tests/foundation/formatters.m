@@ -37,7 +37,7 @@ int main(void) {
     st.dateStyle = NSDateFormatterMediumStyle;
     EQ([st stringFromDate:when], @"Mar 5, 2026");
     st.timeStyle = NSDateFormatterShortStyle;
-    EQ([st stringFromDate:when], @"Mar 5, 2026, 2:07 PM");
+    EQ([st stringFromDate:when], @"Mar 5, 2026 at 2:07 PM");   /* CLDR joins a medium date and time with "at" */
     st.dateStyle = NSDateFormatterFullStyle;
     st.timeStyle = NSDateFormatterNoStyle;
     EQ([st stringFromDate:when], @"Thursday, March 5, 2026");
