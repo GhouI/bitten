@@ -24,6 +24,7 @@ static const char *names[] = {
     "point.3.connected.trianglepath.dotted", "desktopcomputer.and.macbook",
     "minus", "minus.rectangle", "plus.capsule", "exclamationmark.shield", "xmark.octagon.fill", "square.dashed",
     "arrow.trianglehead.2.clockwise", "arrow.clockwise", "arrowshape.up.fill", "arrow.up",
+    "person.badge.clock", "person", "key",
 };
 enum { N = sizeof names / sizeof *names, S = 32, COLS = 8 };
 
@@ -114,6 +115,19 @@ int main(void) {
                     differ += (px[a * 4] < 0x80) != (px[b * 4] < 0x80);
                 }
             CHECK(differ > 40);
+        }
+        /* a badge cuts into its base and adds its mark; key has its own glyph */
+        differ = 0;
+        for (int y = 0; y < S; y++)
+            for (int x = 0; x < S; x++) {
+                int a = ((59 / COLS) * S + y) * W + (59 % COLS) * S + x, b = ((60 / COLS) * S + y) * W + (60 % COLS) * S + x;
+                differ += (px[a * 4] < 0x80) != (px[b * 4] < 0x80);
+            }
+        if (differ <= 15) printf("badge differs by %d pixels\n", differ);
+        CHECK(differ > 15);
+        {
+            int i = 61, x = (i % COLS) * S + S / 2, y = (i / COLS) * S + S / 2;
+            CHECK(px[(y * W + x) * 4] < 0x80);
         }
         if (getenv("SYMBOLS_PPM")) {
             FILE *f = fopen(getenv("SYMBOLS_PPM"), "wb");

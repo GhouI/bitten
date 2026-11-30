@@ -7564,3 +7564,16 @@ two-arrow test now comes before the clockwise one), and
 - Test: tests/appkit/symbols.m (the two-arrow circle and the block arrow
   differ from the single circle and the line arrow).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Symbols: badges
+
+Names with a badge (`person.badge.clock`, `person.badge.key`,
+`folder.badge.questionmark`, `macwindow.badge.plus`,
+`rectangle.stack.badge.plus`: the target app uses these) drew only their
+base, the badge dropped. `bn_draw_symbol` now draws the base, cuts a gap
+for the mark at its bottom right (in a transparency layer, so the cut
+never shows through the view under the symbol) and draws the mark there.
+`key` gets its own glyph (bow, shaft, two teeth).
+- Test: tests/appkit/symbols.m (a badged symbol differs from its base;
+  key is not the stand-in).
+Target app (total `^MISSING`): 0 -> 0.
