@@ -1,7 +1,8 @@
 /* NSDateFormatter, NSByteCountFormatter, NSDateComponentsFormatter and
  * NSRelativeDateTimeFormatter, in the en_US way (the Gregorian calendar,
- * English names), as documented for these classes and for Unicode TR35
- * date patterns. Time zones are NSTimeZone's (NSFormatters.m). */
+ * English names; NSDateFormatter also has other locales' names and style
+ * formats, NSDateFormatterLocales.h), as documented for these classes and
+ * for Unicode TR35 date patterns. Time zones are NSTimeZone's (NSFormatters.m). */
 #import "FoundationInternal.h"
 #include <math.h>
 #include <stdlib.h>
@@ -17,6 +18,34 @@ static NSString *const kShortWeekdays[] = {@"Sun", @"Mon", @"Tue", @"Wed", @"Thu
 static NSString *const kShorterWeekdays[] = {@"Su", @"Mo", @"Tu", @"We", @"Th", @"Fr", @"Sa"};
 
 static NSArray *array_of(NSString *const *items, int n) { return [NSArray arrayWithObjects:items count:(NSUInteger)n]; }
+
+/* Other locales' names and style formats (CLDR's, generated): looked up by
+ * identifier, then by language; English without a row of its own keeps the
+ * built-in en_US names above. */
+#include "NSDateFormatterLocales.h"
+static const DateLocaleRow *date_locale_row(NSLocale *locale) {
+    NSString *ident = locale.localeIdentifier ?: @"";
+    NSRange at = [ident rangeOfString:@"@"];
+    if (at.location != NSNotFound) ident = [ident substringToIndex:at.location];
+    ident = [ident stringByReplacingOccurrencesOfString:@"-" withString:@"_"];
+    const char *want = ident.UTF8String;
+    size_t n = sizeof date_locale_rows / sizeof *date_locale_rows;
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(date_locale_rows[i].id, want)) return &date_locale_rows[i];
+    NSString *lang = [[ident componentsSeparatedByString:@"_"] firstObject];
+    if (!lang.length || [lang isEqualToString:@"en"]) return NULL;
+    for (size_t i = 0; i < n; i++) {
+        const char *id = date_locale_rows[i].id;
+        size_t l = strlen(lang.UTF8String);
+        if (!strncmp(id, lang.UTF8String, l) && id[l] == '_') return &date_locale_rows[i];
+    }
+    return NULL;
+}
+static NSArray *c_names(const char *const *items, int n) {
+    NSMutableArray *a = [NSMutableArray arrayWithCapacity:(NSUInteger)n];
+    for (int i = 0; i < n; i++) [a addObject:@(items[i])];
+    return a;
+}
 
 /* broken-down local time for a date in a zone */
 typedef struct {
@@ -142,6 +171,8 @@ static void each_token(NSString *format, TokenBlock block) {
 }
 
 - (NSString *)_styleFormat {
+    const DateLocaleRow *row = date_locale_row(self.locale);
+    if (row && _dateStyle <= 4 && _timeStyle <= 4) return @(row->styles[_dateStyle * 5 + _timeStyle]);
     static NSString *const dates[] = {@"", @"M/d/yy", @"MMM d, y", @"MMMM d, y", @"EEEE, MMMM d, y"};
     static NSString *const times[] = {@"", @"h:mm a", @"h:mm:ss a", @"h:mm:ss a z", @"h:mm:ss a zzzz"};
     NSString *d = dates[_dateStyle <= 4 ? _dateStyle : 0], *t = times[_timeStyle <= 4 ? _timeStyle : 0];
@@ -169,9 +200,18 @@ static void each_token(NSString *format, TokenBlock block) {
 - (void)setDefaultDate:(NSDate *)d { _defaultDate = d; }
 - (NSDate *)twoDigitStartDate { return _twoDigitStartDate ?: [NSDate dateWithTimeIntervalSinceNow:-80 * 365.2425 * 86400]; }
 - (void)setTwoDigitStartDate:(NSDate *)d { _twoDigitStartDate = d; }
-- (NSString *)AMSymbol { return _am; }
+- (NSString *)AMSymbol { return [self _amSymbol]; }
+/* the locale's AM and PM unless set */
+- (NSString *)_amSymbol {
+    const DateLocaleRow *row = date_locale_row(self.locale);
+    return row && [_am isEqualToString:@"AM"] ? @(row->am) : _am;
+}
+- (NSString *)_pmSymbol {
+    const DateLocaleRow *row = date_locale_row(self.locale);
+    return row && [_pm isEqualToString:@"PM"] ? @(row->pm) : _pm;
+}
 - (void)setAMSymbol:(NSString *)s { _am = [s copy] ?: @"AM"; }
-- (NSString *)PMSymbol { return _pm; }
+- (NSString *)PMSymbol { return [self _pmSymbol]; }
 - (void)setPMSymbol:(NSString *)s { _pm = [s copy] ?: @"PM"; }
 - (NSFormattingContext)formattingContext { return _context; }
 - (void)setFormattingContext:(NSFormattingContext)c { _context = c; }
@@ -179,22 +219,22 @@ static void each_token(NSString *format, TokenBlock block) {
 - (void)setFormatterBehavior:(NSDateFormatterBehavior)b { _behavior = b; }
 - (BOOL)generatesCalendarDates { return NO; }
 - (void)setGeneratesCalendarDates:(BOOL)v {}
-- (NSArray<NSString *> *)monthSymbols { return array_of(kMonths, 12); }
-- (NSArray<NSString *> *)shortMonthSymbols { return array_of(kShortMonths, 12); }
-- (NSArray<NSString *> *)standaloneMonthSymbols { return array_of(kMonths, 12); }
-- (NSArray<NSString *> *)shortStandaloneMonthSymbols { return array_of(kShortMonths, 12); }
+- (NSArray<NSString *> *)monthSymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->months, 12) : array_of(kMonths, 12); }
+- (NSArray<NSString *> *)shortMonthSymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortMonths, 12) : array_of(kShortMonths, 12); }
+- (NSArray<NSString *> *)standaloneMonthSymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->standaloneMonths, 12) : array_of(kMonths, 12); }
+- (NSArray<NSString *> *)shortStandaloneMonthSymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortStandaloneMonths, 12) : array_of(kShortMonths, 12); }
 - (NSArray<NSString *> *)veryShortMonthSymbols {
     NSMutableArray *a = [NSMutableArray array];
-    for (int i = 0; i < 12; i++) [a addObject:[kMonths[i] substringToIndex:1]];
+    for (NSString *m in self.standaloneMonthSymbols) [a addObject:[m substringToIndex:[m rangeOfComposedCharacterSequenceAtIndex:0].length]];
     return a;
 }
-- (NSArray<NSString *> *)weekdaySymbols { return array_of(kWeekdays, 7); }
-- (NSArray<NSString *> *)shortWeekdaySymbols { return array_of(kShortWeekdays, 7); }
-- (NSArray<NSString *> *)standaloneWeekdaySymbols { return array_of(kWeekdays, 7); }
-- (NSArray<NSString *> *)shortStandaloneWeekdaySymbols { return array_of(kShortWeekdays, 7); }
+- (NSArray<NSString *> *)weekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->weekdays, 7) : array_of(kWeekdays, 7); }
+- (NSArray<NSString *> *)shortWeekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortWeekdays, 7) : array_of(kShortWeekdays, 7); }
+- (NSArray<NSString *> *)standaloneWeekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->standaloneWeekdays, 7) : array_of(kWeekdays, 7); }
+- (NSArray<NSString *> *)shortStandaloneWeekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortStandaloneWeekdays, 7) : array_of(kShortWeekdays, 7); }
 - (NSArray<NSString *> *)veryShortWeekdaySymbols {
     NSMutableArray *a = [NSMutableArray array];
-    for (int i = 0; i < 7; i++) [a addObject:[kWeekdays[i] substringToIndex:1]];
+    for (NSString *w in self.standaloneWeekdaySymbols) [a addObject:[w substringToIndex:[w rangeOfComposedCharacterSequenceAtIndex:0].length]];
     return a;
 }
 - (NSArray<NSString *> *)eraSymbols { return @[ @"BC", @"AD" ]; }
@@ -276,7 +316,12 @@ static void each_token(NSString *format, TokenBlock block) {
     NSTimeZone *tz = self.timeZone;
     Fields f = fields_for(date, tz);
     NSMutableString *out = [NSMutableString string];
-    NSString *am = _am, *pm = _pm;
+    NSString *am = [self _amSymbol], *pm = [self _pmSymbol];
+    NSArray *months = self.monthSymbols, *shortMonths = self.shortMonthSymbols;
+    NSArray *aloneMonths = self.standaloneMonthSymbols, *shortAloneMonths = self.shortStandaloneMonthSymbols;
+    NSArray *weekdays = self.weekdaySymbols, *shortWeekdays = self.shortWeekdaySymbols;
+    NSArray *aloneWeekdays = self.standaloneWeekdaySymbols, *shortAloneWeekdays = self.shortStandaloneWeekdaySymbols;
+    BOOL english = !date_locale_row(self.locale);
     each_token(self.dateFormat, ^(unichar l, int n, NSString *lit) {
         if (!l) {
             [out appendString:lit];
@@ -299,9 +344,12 @@ static void each_token(NSString *format, TokenBlock block) {
         }
         case 'M': case 'L':
             if (n <= 2) [out appendString:pad(f.month, n)];
-            else if (n == 3) [out appendString:kShortMonths[f.month - 1]];
-            else if (n == 4) [out appendString:kMonths[f.month - 1]];
-            else [out appendString:[kMonths[f.month - 1] substringToIndex:1]];
+            else if (n == 3) [out appendString:(l == 'L' ? shortAloneMonths : shortMonths)[f.month - 1]];
+            else if (n == 4) [out appendString:(l == 'L' ? aloneMonths : months)[f.month - 1]];
+            else {
+                NSString *m = aloneMonths[f.month - 1];
+                [out appendString:[m substringToIndex:[m rangeOfComposedCharacterSequenceAtIndex:0].length]];
+            }
             break;
         case 'd': [out appendString:pad(f.day, n)]; break;
         case 'D': [out appendString:pad(f.yday + 1, n)]; break;
@@ -329,10 +377,14 @@ static void each_token(NSString *format, TokenBlock block) {
             if (n <= 2) { [out appendString:pad(f.weekday + 1, n)]; break; }
             /* fall through: names */
         case 'E':
-            if (n <= 3) [out appendString:kShortWeekdays[f.weekday]];
-            else if (n == 4) [out appendString:kWeekdays[f.weekday]];
-            else if (n == 5) [out appendString:[kWeekdays[f.weekday] substringToIndex:1]];
-            else [out appendString:kShorterWeekdays[f.weekday]];
+            {
+                BOOL alone = l == 'c';
+                NSString *wide = (alone ? aloneWeekdays : weekdays)[f.weekday];
+                if (n <= 3) [out appendString:(alone ? shortAloneWeekdays : shortWeekdays)[f.weekday]];
+                else if (n == 4) [out appendString:wide];
+                else if (n == 5) [out appendString:[wide substringToIndex:[wide rangeOfComposedCharacterSequenceAtIndex:0].length]];
+                else [out appendString:english ? kShorterWeekdays[f.weekday] : shortWeekdays[f.weekday]];
+            }
             break;
         case 'a': case 'b': case 'B': [out appendString:f.hour < 12 ? am : pm]; break;
         case 'h': [out appendString:pad(hour12, n)]; break;
@@ -505,7 +557,11 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
     __block NSInteger offset = NSIntegerMin;
     __block NSTimeZone *zone = nil;
     BOOL lenient = _lenient;
-    NSString *am = _am, *pmSym = _pm;
+    NSString *am = [self _amSymbol], *pmSym = [self _pmSymbol];
+    NSArray *monthWords = [[[self.monthSymbols arrayByAddingObjectsFromArray:self.standaloneMonthSymbols]
+        arrayByAddingObjectsFromArray:self.shortMonthSymbols] arrayByAddingObjectsFromArray:self.shortStandaloneMonthSymbols];
+    NSArray *weekdayWords = [[[self.weekdaySymbols arrayByAddingObjectsFromArray:self.standaloneWeekdaySymbols]
+        arrayByAddingObjectsFromArray:self.shortWeekdaySymbols] arrayByAddingObjectsFromArray:self.shortStandaloneWeekdaySymbols];
     /* numeric fields followed directly by another numeric field take only their width */
     NSMutableArray *tokens = [NSMutableArray array];
     each_token(self.dateFormat, ^(unichar l, int n, NSString *lit) {
@@ -554,7 +610,8 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
         case 'M': case 'L':
             if (n >= 3) {
                 NSUInteger save = pos;
-                if (match_word(string, &pos, array_of(kMonths, 12), &idx) || match_word(string, &pos, array_of(kShortMonths, 12), &idx))
+                if (match_word(string, &pos, monthWords, &idx)) month = idx % 12 + 1;
+                else if (match_word(string, &pos, array_of(kMonths, 12), &idx) || match_word(string, &pos, array_of(kShortMonths, 12), &idx))
                     month = idx + 1;
                 else { pos = save; ok = NO; }
                 if (ok && n == 3 && pos < string.length && [string characterAtIndex:pos] == '.') pos++;
@@ -571,8 +628,8 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
             break;
         case 'E': case 'e': case 'c':
             if ((l != 'E' && n <= 2)) { if (!read_number(string, &pos, 1, &v, NO)) ok = NO; break; }
-            if (!match_word(string, &pos, array_of(kWeekdays, 7), &idx) && !match_word(string, &pos, array_of(kShortWeekdays, 7), &idx) &&
-                !match_word(string, &pos, array_of(kShorterWeekdays, 7), &idx))
+            if (!match_word(string, &pos, weekdayWords, &idx) && !match_word(string, &pos, array_of(kWeekdays, 7), &idx) &&
+                !match_word(string, &pos, array_of(kShortWeekdays, 7), &idx) && !match_word(string, &pos, array_of(kShorterWeekdays, 7), &idx))
                 ok = NO;
             break;
         case 'a': {
