@@ -7906,3 +7906,25 @@ keeps its sign in NumberFormatter and the format styles ("-0.00",
 "-$0.00"), as ICU writes it.
 - Test: tests/swiftlib/dcbehaviour.swift.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Date.AnchoredRelativeFormatStyle, allowed fields, language directions
+
+`Date.AnchoredRelativeFormatStyle` did not exist; like swift-foundation's,
+`format(d)` describes its anchor as seen from `d` ("in 2 hours" when the
+anchor is two hours after `d`), through the relative style. That style
+gained `allowedFields` (and `init(allowedFields:...)`), with
+`Date.ComponentsFormatStyle.Field` (year to second): the text uses only
+the allowed units, rounding to the smallest allowed one at least as large
+as the largest that differs ("3,600 sec." with seconds only, "46 days"
+with days only), as Foundation does. `Locale.Language.characterDirection`
+and `lineLayoutDirection`, `Locale.LanguageDirection` and the older
+`Locale.characterDirection(forLanguage:)` and
+`lineDirection(forLanguage:)` are new; the direction follows ICU, which
+reads it from the locale's CLDR data: right to left for Arabic, Hebrew,
+Persian, Urdu, Dhivehi, Yiddish, Syriac and the like, and for the script
+variants CLDR has data for (Punjabi in Arabic script), while another
+variant keeps its language's (Azerbaijani in Arabic script is left to
+right).
+- Test: tests/swiftlib/anbehaviour.swift (dates around a fixed anchor, so
+  the same at any time).
+Target app (total `^MISSING`): 0 -> 0.

@@ -131,12 +131,42 @@ extension Locale {
       self.script = script
       self.region = region
     }
+    /// As ICU finds it in the locale's CLDR data: right to left for the
+    /// languages written that way (Arabic, Hebrew, Persian, Urdu, Dhivehi,
+    /// Yiddish, Syriac...) and for the script variants CLDR has data for
+    /// (Punjabi in Arabic script); another script variant takes its
+    /// language's direction (Azerbaijani in Arabic script is left to right,
+    /// as CLDR has no data for it); the root locale is left to right.
+    public var characterDirection: Locale.LanguageDirection {
+      let lang = languageCode?.identifier ?? ""
+      if let s = script?.identifier, let known = Locale._scriptDirections[lang + "_" + s] {
+        return known ? .rightToLeft : .leftToRight
+      }
+      return Locale._rightToLeftLanguages.contains(lang) ? .rightToLeft : .leftToRight
+    }
+    /// Lines go top to bottom.
+    public var lineLayoutDirection: Locale.LanguageDirection { return .topToBottom }
     public var minimalIdentifier: String { return languageCode?.identifier ?? "" }
     public var maximalIdentifier: String {
       return [languageCode?.identifier, script?.identifier, region?.identifier].compactMap { $0 }.joined(separator: "-")
     }
   }
   public var language: Language { return Language(identifier: identifier) }
+
+  public enum LanguageDirection: UInt, Sendable {
+    case unknown = 0, leftToRight = 1, rightToLeft = 2, topToBottom = 3, bottomToTop = 4
+  }
+  internal static let _rightToLeftLanguages: Set<String> = ["ar", "he", "iw", "fa", "ur", "dv", "ps", "sd", "ug", "ckb", "yi", "ji",
+                                                            "syr", "ks", "mzn", "lrc", "nqo", "arc", "sdh", "bgn", "rhg"]
+  /// script variants with CLDR data of their own: right to left or not
+  internal static let _scriptDirections: [String: Bool] = ["pa_Arab": true, "uz_Arab": true, "ff_Adlm": true, "sd_Deva": false,
+                                                           "ks_Deva": false, "ms_Arab": true, "az_Arab": false]
+  public static func characterDirection(forLanguage isoLangCode: String) -> LanguageDirection {
+    return Language(identifier: isoLangCode).characterDirection
+  }
+  public static func lineDirection(forLanguage isoLangCode: String) -> LanguageDirection {
+    return Language(identifier: isoLangCode).lineLayoutDirection
+  }
   public var region: Region? { return _parts.region.map { Region($0) } }
 
   public var currency: Currency? {

@@ -36,11 +36,15 @@ extension Date {
       public static var named: Self { .init(option: 1) }
     }
 
+    public typealias Field = Date.ComponentsFormatStyle.Field
+
     public var presentation: Presentation
     public var unitsStyle: UnitsStyle
     public var capitalizationContext: FormatStyleCapitalizationContext
     public var locale: Locale
     public var calendar: Calendar
+    /// The units the text may use (all by default).
+    public var allowedFields: Set<Field> = Set(Field.all)
 
     public init(presentation: Presentation = .numeric, unitsStyle: UnitsStyle = .wide, locale: Locale = .autoupdatingCurrent,
                 calendar: Calendar = .autoupdatingCurrent,
@@ -51,6 +55,13 @@ extension Date {
       self.locale = locale
       self.calendar = calendar
     }
+    public init(allowedFields: Set<Field>, presentation: Presentation = .numeric, unitsStyle: UnitsStyle = .wide,
+                locale: Locale = .autoupdatingCurrent, calendar: Calendar = .autoupdatingCurrent,
+                capitalizationContext: FormatStyleCapitalizationContext = .unknown) {
+      self.init(presentation: presentation, unitsStyle: unitsStyle, locale: locale, calendar: calendar,
+                capitalizationContext: capitalizationContext)
+      self.allowedFields = allowedFields
+    }
 
     public func format(_ destDate: Date) -> String { return _format(destDate, refDate: Date()) }
     public func locale(_ locale: Locale) -> Self { var s = self; s.locale = locale; return s }
@@ -58,7 +69,13 @@ extension Date {
     // year, month, week, day, hour, minute, second: largest first
     internal static let _units: [Calendar.Component] = [.year, .month, .weekOfMonth, .day, .hour, .minute, .second]
 
+    /// the allowed units, largest first
+    private var allowedUnits: [Calendar.Component] {
+      return Self._units.filter { u in allowedFields.contains { $0.component == u } }
+    }
+
     internal func _format(_ destDate: Date, refDate: Date) -> String {
+      guard !allowedUnits.isEmpty else { return "" }
       let (unit, value) = _largestNonZeroComponent(destDate, reference: refDate)
       var text = _RelativeText.for(locale).text(unit: Self._units.firstIndex(of: unit) ?? 6, value: value,
                                                  width: unitsStyle, named: presentation == .named, locale: locale)
@@ -79,31 +96,35 @@ extension Date {
       // whole seconds: the reference moved to a whole number of seconds from the date
       let delta = reference.timeIntervalSince(destDate)
       let refDate = destDate.addingTimeInterval(delta.rounded(.toNearestOrAwayFromZero))
-      let allowed = Set(Self._units)
-      let largest = Self.firstNonZero(calendar.dateComponents(allowed, from: refDate, to: destDate)) ?? (.second, 0)
+      let units = allowedUnits, allowed = Set(units)
+      let largest = Self.firstNonZero(calendar.dateComponents(allowed, from: refDate, to: destDate)) ?? (units.last!, 0)
       if largest.0 == .hour || largest.0 == .minute || largest.0 == .second {
-        return rounded(refDate, destDate, largest.0) ?? largest
+        return rounded(refDate, destDate, largest.0, allowed) ?? largest
       }
-      return aligned(largest.0, destDate, refDate) ?? largest
+      return aligned(largest.0, destDate, refDate, allowed) ?? largest
     }
 
     /// The count from the start (or, for a past date, the end) of the
     /// reference's own unit: days between calendar days, and so on.
-    private func aligned(_ unit: Calendar.Component, _ destDate: Date, _ refDate: Date) -> (Calendar.Component, Int)? {
+    private func aligned(_ unit: Calendar.Component, _ destDate: Date, _ refDate: Date,
+                         _ allowed: Set<Calendar.Component>) -> (Calendar.Component, Int)? {
       guard let interval = calendar.dateInterval(of: unit, for: refDate) else { return nil }
       let from = refDate < destDate ? interval.start : interval.start.addingTimeInterval(interval.duration - 1)
-      return Self.firstNonZero(calendar.dateComponents(Set(Self._units), from: from, to: destDate))
+      return Self.firstNonZero(calendar.dateComponents(allowed, from: from, to: destDate))
     }
 
     /// Hours, minutes or seconds rounded by the next smaller unit ("1 hour
     /// 40 minutes" is 2 hours), taking the next larger unit if that reaches it.
-    private func rounded(_ refDate: Date, _ destDate: Date, _ unit: Calendar.Component) -> (Calendar.Component, Int)? {
+    private func rounded(_ refDate: Date, _ destDate: Date, _ unit: Calendar.Component,
+                         _ allowed: Set<Calendar.Component>) -> (Calendar.Component, Int)? {
       let at = Self._units.firstIndex(of: unit)!
       var dc = calendar.dateComponents(Set(Self._units[at...]).union([.nanosecond]), from: refDate, to: destDate)
       if let s = dc.second, let ns = dc.nanosecond, Swift.abs(ns) >= 500_000_000 { dc.second = s + ns.signum() }
-      guard let (largest, _) = Self.firstNonZero(dc) else { return nil }
+      // the smallest allowed unit no smaller than the largest that differs
+      let differing = Self.firstNonZero(dc).map { Self._units.firstIndex(of: $0.0)! } ?? Self._units.count - 1
+      guard let li = (0...differing).reversed().first(where: { allowed.contains(Self._units[$0]) }) else { return nil }
+      let largest = Self._units[li]
       var value = dc.value(for: largest) ?? 0
-      let li = Self._units.firstIndex(of: largest)!
       if li + 1 < Self._units.count {
         let smaller = Self._units[li + 1]
         let v = dc.value(for: smaller) ?? 0
@@ -112,12 +133,70 @@ extension Date {
         }
       }
       guard let shifted = calendar.date(byAdding: largest, value: -value, to: destDate) else { return nil }
-      if let again = Self.firstNonZero(calendar.dateComponents(Set(Self._units), from: shifted, to: destDate)),
+      if let again = Self.firstNonZero(calendar.dateComponents(allowed, from: shifted, to: destDate)),
          again.0 != largest {
         return again
       }
       return (largest, value)
     }
+  }
+}
+
+extension Date {
+  /// Date components as text ("2 hours, 3 minutes"); its fields are what a
+  /// relative style may use.
+  public struct ComponentsFormatStyle: Codable, Hashable, Sendable {
+    public struct Field: Codable, Hashable, Sendable {
+      internal let option: Int
+      public static var year: Self { .init(option: 0) }
+      public static var month: Self { .init(option: 1) }
+      public static var week: Self { .init(option: 2) }
+      public static var day: Self { .init(option: 3) }
+      public static var hour: Self { .init(option: 4) }
+      public static var minute: Self { .init(option: 5) }
+      public static var second: Self { .init(option: 6) }
+      internal static var all: [Self] { (0...6).map { .init(option: $0) } }
+      internal var component: Calendar.Component {
+        return [Calendar.Component.year, .month, .weekOfMonth, .day, .hour, .minute, .second][option]
+      }
+    }
+  }
+
+  /// A date relative to a fixed anchor: format(d) describes the anchor as
+  /// seen from d ("in 2 hours" when the anchor is two hours after d).
+  public struct AnchoredRelativeFormatStyle: Foundation.FormatStyle, Codable, Hashable, Sendable {
+    public typealias Presentation = Date.RelativeFormatStyle.Presentation
+    public typealias UnitsStyle = Date.RelativeFormatStyle.UnitsStyle
+    public typealias Field = Date.RelativeFormatStyle.Field
+
+    internal var innerStyle: Date.RelativeFormatStyle
+    public var anchor: Date
+    public var presentation: Presentation { get { innerStyle.presentation } set { innerStyle.presentation = newValue } }
+    public var unitsStyle: UnitsStyle { get { innerStyle.unitsStyle } set { innerStyle.unitsStyle = newValue } }
+    public var capitalizationContext: FormatStyleCapitalizationContext {
+      get { innerStyle.capitalizationContext }
+      set { innerStyle.capitalizationContext = newValue }
+    }
+    public var locale: Locale { get { innerStyle.locale } set { innerStyle.locale = newValue } }
+    public var calendar: Calendar { get { innerStyle.calendar } set { innerStyle.calendar = newValue } }
+    public var allowedFields: Set<Field> { get { innerStyle.allowedFields } set { innerStyle.allowedFields = newValue } }
+
+    public init(anchor: Date, presentation: Presentation = .numeric, unitsStyle: UnitsStyle = .wide,
+                locale: Locale = .autoupdatingCurrent, calendar: Calendar = .autoupdatingCurrent,
+                capitalizationContext: FormatStyleCapitalizationContext = .unknown) {
+      self.anchor = anchor
+      self.innerStyle = .init(presentation: presentation, unitsStyle: unitsStyle, locale: locale, calendar: calendar,
+                              capitalizationContext: capitalizationContext)
+    }
+    public init(anchor: Date, allowedFields: Set<Field>, presentation: Presentation = .numeric, unitsStyle: UnitsStyle = .wide,
+                locale: Locale = .autoupdatingCurrent, calendar: Calendar = .autoupdatingCurrent,
+                capitalizationContext: FormatStyleCapitalizationContext = .unknown) {
+      self.anchor = anchor
+      self.innerStyle = .init(allowedFields: allowedFields, presentation: presentation, unitsStyle: unitsStyle, locale: locale,
+                              calendar: calendar, capitalizationContext: capitalizationContext)
+    }
+    public func format(_ input: Date) -> String { return innerStyle._format(anchor, refDate: input) }
+    public func locale(_ locale: Locale) -> Self { var s = self; s.innerStyle.locale = locale; return s }
   }
 }
 
