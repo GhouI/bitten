@@ -8281,3 +8281,23 @@ that now.
 - Test: tests/swiftlib/difmt.swift (differential, 64 cases: four
   locales, styles and templates).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Person names
+
+New: `PersonNameComponents`, `PersonNameComponentsFormatter` and
+`PersonNameComponents.FormatStyle` (`.name(style:)`). Encoding follows
+the toolchain: the six parts, without the phonetic name. The Linux
+toolchain's formatter cannot be made, so the styles follow Apple's
+documentation:
+- short is the nickname or given name;
+- medium (and the default) is the given and family names;
+- long is every part, prefix to suffix;
+- abbreviated is the initials.
+
+Names in Han, kana or Hangul go family name first, without spaces.
+`personNameComponents(from:)` reads given, middle and family names, with
+the usual prefixes and suffixes. A name in those scripts is read family
+name first.
+- Test: tests/swiftlib/pncomp.swift (the toolchain's encoding; documented
+  styles by hand).
+Target app (total `^MISSING`): 0 -> 0.
