@@ -7595,3 +7595,16 @@ It is now three layers seen from above: the front one whole, the two
 behind showing their tops.
 - Test: tests/appkit/symbols.m (it is not a plain square).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Symbols: clipboard, branch, text insert and alignment
+
+More symbols named in the target app, previously stand-ins of a sort:
+`doc.on.clipboard` (now a clipboard with its clip and lines, not stacked
+pages), `arrow.triangle.branch` (a stem with a branch curving off, both
+with arrows), `text.insert` (lines and a caret),
+`arrow.up.and.down.text.horizontal` (the arrow beside lines) and
+`text.alignleft` / `aligncenter` / `alignright` / `justify` (lines of
+alternating length, aligned; all were an I-beam).
+- Test: tests/appkit/symbols.m (clipboard is not stacked pages; left and
+  right alignment differ).
+Target app (total `^MISSING`): 0 -> 0.

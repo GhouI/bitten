@@ -197,6 +197,12 @@ static int glyph(struct pen *p, const struct sym *s) {
             chevron(p, back ? M_PI : 0, 0.5 - d * 0.28, 0.35, 0.3);
         } else if (has(s, "and") && diagonal_pair(p, s)) {
             /* drawn by diagonal_pair */
+        } else if (has(s, "and") && has(s, "text") && (has(s, "up") || has(s, "down"))) {
+            /* arrow.up.and.down.text.horizontal: the arrow beside lines */
+            seg(p, 0.22, 0.14, 0.22, 0.86);
+            chevron(p, -M_PI / 2, 0.22, 0.2, 0.3);
+            chevron(p, M_PI / 2, 0.22, 0.8, 0.3);
+            for (int i = 0; i < 3; i++) seg(p, 0.46, 0.3 + 0.2 * i, 0.9, 0.3 + 0.2 * i);
         } else if (has(s, "and")) {
             /* arrow.up.and.down, arrow.left.and.right and the like: both ways. */
             if (has(s, "up") || has(s, "down")) {
@@ -208,10 +214,13 @@ static int glyph(struct pen *p, const struct sym *s) {
                 chevron(p, M_PI, 0.18, 0.5, 0.32);
             }
         } else if (has(s, "branch")) {
-            seg(p, 0.35, 0.85, 0.35, 0.15);
-            arc(p, 0.65, 0.3, 0.12, 0, M_PI * 2, false);
-            mv(p, 0.65, 0.42);
-            CGPathAddQuadCurveToPoint(p->stroke, &p->m, 0.65, 0.6, 0.35, 0.65);
+            /* a stem with an arrow up, and a branch curving off to the
+             * upper right with its own arrow */
+            seg(p, 0.34, 0.9, 0.34, 0.14);
+            chevron(p, -M_PI / 2, 0.34, 0.2, 0.32);
+            mv(p, 0.34, 0.66);
+            CGPathAddQuadCurveToPoint(p->stroke, &p->m, 0.34, 0.42, 0.74, 0.3);
+            chevron(p, -0.3, 0.72, 0.31, 0.3);
         } else {
             if (!direction(s, &a)) a = 0;
             arrow(p, a, 0.7);
@@ -269,6 +278,13 @@ static int glyph(struct pen *p, const struct sym *s) {
         ln(p, 0.32, 0.85);
         ln(p, 0.68, 0.85);
         ln(p, 0.73, 0.25);
+        return 1;
+    }
+    if ((!strcmp(b, "doc") || !strcmp(b, "document")) && has(s, "clipboard")) {
+        /* doc.on.clipboard: a clipboard, its clip, the page's lines */
+        box(p, 0.2, 0.16, 0.6, 0.74, 0.07);
+        box(p, 0.36, 0.08, 0.28, 0.14, 0.04);
+        for (int i = 0; i < 3; i++) seg(p, 0.32, 0.4 + 0.14 * i, 0.68, 0.4 + 0.14 * i);
         return 1;
     }
     if (!strcmp(b, "doc") || !strcmp(b, "document")) {
@@ -522,6 +538,25 @@ static int glyph(struct pen *p, const struct sym *s) {
         seg(p, 0.11, 0.69, 0.29, 0.69);
         mv(p, 0.4, 0.82); ln(p, 0.66, 0.16); ln(p, 0.92, 0.82);
         seg(p, 0.49, 0.6, 0.83, 0.6);
+        return 1;
+    }
+    if (!strcmp(b, "text") && (has(s, "alignleft") || has(s, "aligncenter") || has(s, "alignright") || has(s, "justify"))) {
+        /* lines of alternating length, aligned as named */
+        for (int i = 0; i < 4; i++) {
+            CGFloat len = has(s, "justify") || i % 2 == 0 ? 0.76 : 0.5, y = 0.22 + 0.19 * i;
+            CGFloat x0 = has(s, "alignright") ? 0.88 - len : has(s, "aligncenter") ? 0.5 - len / 2 : 0.12;
+            seg(p, x0, y, x0 + len, y);
+        }
+        return 1;
+    }
+    if (!strcmp(b, "text") && has(s, "insert")) {
+        /* lines of text and a caret after them */
+        seg(p, 0.1, 0.32, 0.62, 0.32);
+        seg(p, 0.1, 0.5, 0.62, 0.5);
+        seg(p, 0.1, 0.68, 0.4, 0.68);
+        seg(p, 0.78, 0.2, 0.78, 0.8);
+        seg(p, 0.7, 0.2, 0.86, 0.2);
+        seg(p, 0.7, 0.8, 0.86, 0.8);
         return 1;
     }
     if (!strcmp(b, "character") || !strcmp(b, "textformat") || !strcmp(b, "text")) {
