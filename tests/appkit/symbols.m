@@ -23,6 +23,7 @@ static const char *names[] = {
     "shippingbox.fill", "sun.max", "gauge.with.dots.needle.33percent", "hand.raised.fill", "waveform.path.ecg",
     "point.3.connected.trianglepath.dotted", "desktopcomputer.and.macbook",
     "minus", "minus.rectangle", "plus.capsule", "exclamationmark.shield", "xmark.octagon.fill", "square.dashed",
+    "arrow.trianglehead.2.clockwise", "arrow.clockwise", "arrowshape.up.fill", "arrow.up",
 };
 enum { N = sizeof names / sizeof *names, S = 32, COLS = 8 };
 
@@ -101,6 +102,18 @@ int main(void) {
             int i = 49, x = (i % COLS) * S + S / 2, edge = 0;
             for (int y = (i / COLS) * S + 4; y < (i / COLS) * S + S / 2 - 4; y++) edge |= px[(y * W + x) * 4] < 0x80;
             CHECK(!edge);
+        }
+        /* two arrows round a circle are not the single circular arrow; a
+         * block arrow is not the line arrow */
+        for (int k = 0; k < 2; k++) {
+            int i = 55 + 2 * k, j = i + 1;
+            differ = 0;
+            for (int y = 0; y < S; y++)
+                for (int x = 0; x < S; x++) {
+                    int a = ((i / COLS) * S + y) * W + (i % COLS) * S + x, b = ((j / COLS) * S + y) * W + (j % COLS) * S + x;
+                    differ += (px[a * 4] < 0x80) != (px[b * 4] < 0x80);
+                }
+            CHECK(differ > 40);
         }
         if (getenv("SYMBOLS_PPM")) {
             FILE *f = fopen(getenv("SYMBOLS_PPM"), "wb");

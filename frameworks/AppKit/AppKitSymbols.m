@@ -163,14 +163,29 @@ static int glyph(struct pen *p, const struct sym *s) {
         }
         return 1;
     }
+    if (!strcmp(b, "arrowshape") && s->n == 2 + has(s, "fill") && direction(s, &a)) {
+        /* a block arrow: a shaft and a broad head, outlined or filled */
+        const CGFloat pts[7][2] = {{0.12, 0.4}, {0.52, 0.4}, {0.52, 0.2}, {0.9, 0.5}, {0.52, 0.8}, {0.52, 0.6}, {0.12, 0.6}};
+        CGMutablePathRef t = has(s, "fill") ? p->fill : p->stroke;
+        for (int k = 0; k < 7; k++) {
+            CGFloat x = pts[k][0] - 0.5, y = pts[k][1] - 0.5;
+            CGFloat rx = 0.5 + x * cos(a) - y * sin(a), ry = 0.5 + x * sin(a) + y * cos(a);
+            if (k) CGPathAddLineToPoint(t, &p->m, rx, ry);
+            else CGPathMoveToPoint(t, &p->m, rx, ry);
+        }
+        CGPathCloseSubpath(t);
+        return 1;
+    }
     if (!strcmp(b, "arrow") || !strcmp(b, "arrowshape")) {
-        if (has(s, "clockwise") || has(s, "counterclockwise")) {
-            circular(p, has(s, "clockwise"), 0.3);
-        } else if (has(s, "2") || has(s, "circlepath")) {
+        if (has(s, "2") || has(s, "circlepath")) {
+            /* two arrows round a circle (arrow.triangle.2.circlepath,
+             * arrow.trianglehead.2.clockwise) */
             arc(p, 0.5, 0.5, 0.3, M_PI + 0.3, 2 * M_PI - 0.3, false);
             arc(p, 0.5, 0.5, 0.3, 0.3, M_PI - 0.3, false);
             chevron(p, M_PI / 2 + 0.2, 0.5 + 0.3 * cos(-0.3), 0.5 + 0.3 * sin(-0.3), 0.3);
             chevron(p, -M_PI / 2 + 0.2, 0.5 + 0.3 * cos(M_PI - 0.3), 0.5 + 0.3 * sin(M_PI - 0.3), 0.3);
+        } else if (has(s, "clockwise") || has(s, "counterclockwise")) {
+            circular(p, has(s, "clockwise"), 0.3);
         } else if (has(s, "uturn")) {
             /* Out along the top, round the far side, back along the bottom. */
             bool back = has(s, "backward") || has(s, "left");
@@ -390,12 +405,14 @@ static int glyph(struct pen *p, const struct sym *s) {
         return 1;
     }
     if (!strcmp(b, "bolt")) {
-        mv(p, 0.58, 0.1);
-        ln(p, 0.28, 0.55);
-        ln(p, 0.5, 0.55);
-        ln(p, 0.42, 0.9);
-        ln(p, 0.72, 0.45);
-        ln(p, 0.5, 0.45);
+        /* bolt.horizontal lies on its side */
+        const CGFloat pts[6][2] = {{0.58, 0.1}, {0.28, 0.55}, {0.5, 0.55}, {0.42, 0.9}, {0.72, 0.45}, {0.5, 0.45}};
+        bool side = has(s, "horizontal");
+        for (int k = 0; k < 6; k++) {
+            CGFloat x = side ? pts[k][1] : pts[k][0], y = side ? 1 - pts[k][0] : pts[k][1];
+            if (k) ln(p, x, y);
+            else mv(p, x, y);
+        }
         CGPathCloseSubpath(p->stroke);
         return 1;
     }
