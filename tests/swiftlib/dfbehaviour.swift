@@ -1,7 +1,8 @@
-// DateFormatter (patterns, en_US styles, parsing, relative formatting) and
-// NumberFormatter (styles, currencies, prefixes, parsing), expected from the
-// Linux toolchain's Foundation; cases where it differs from macOS (rounding
-// modes, lenient parsing) or that need other locales' data are left out.
+// DateFormatter (patterns, styles and names in seven locales, parsing,
+// relative formatting) and NumberFormatter (styles, currencies, prefixes,
+// parsing), expected from the Linux toolchain's Foundation; cases where it
+// differs from macOS (rounding modes, lenient parsing) or that need data
+// bitten lacks (long time-zone names) are left out.
 import Foundation
 
 func dfbehaviourCases() -> [String] {
@@ -17,8 +18,8 @@ func dfbehaviourCases() -> [String] {
     f.dateFormat = p
     out.append("pattern \(p): " + dates.map { f.string(from: $0) }.joined(separator: " | "))
   }
-  for loc in ["en_US"] {
-    for (ds, ts) in [(DateFormatter.Style.short, DateFormatter.Style.short), (.medium, .none), (.long, .short), (.none, .medium)] {
+  for loc in ["en_US", "de_DE", "fr_FR", "ja_JP", "es_ES", "en_GB", "zh_CN"] {
+    for (ds, ts) in [(DateFormatter.Style.short, DateFormatter.Style.short), (.medium, .none), (.long, .short), (.none, .medium), (.full, .none)] {
       let f = DateFormatter()
       f.locale = Locale(identifier: loc)
       f.timeZone = tokyo
@@ -26,6 +27,14 @@ func dfbehaviourCases() -> [String] {
       f.timeStyle = ts
       out.append("style \(loc) \(ds.rawValue)/\(ts.rawValue): \(f.string(from: dates[1]))")
     }
+  }
+  for loc in ["de_DE", "fr_FR", "ja_JP", "ru_RU"] {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: loc)
+    out.append("symbols \(loc): \(f.monthSymbols.joined(separator: ",")) / \(f.shortStandaloneMonthSymbols.joined(separator: ",")) / \(f.weekdaySymbols.joined(separator: ",")) / " + f.amSymbol + " " + f.pmSymbol)
+    f.timeZone = TimeZone(identifier: "UTC")!
+    f.dateFormat = "EEEE d MMMM LLLL y"
+    out.append("names \(loc): \(f.string(from: dates[1]))")
   }
   let p = DateFormatter()
   p.locale = Locale(identifier: "en_US_POSIX")
@@ -105,6 +114,45 @@ let expected_dfbehaviour: [String] = [
   "style en_US 2/0: Nov 15, 2023",
   "style en_US 3/1: November 15, 2023 at 7:13 AM",
   "style en_US 0/2: 7:13:20 AM",
+  "style en_US 4/0: Wednesday, November 15, 2023",
+  "style de_DE 1/1: 15.11.23, 07:13",
+  "style de_DE 2/0: 15.11.2023",
+  "style de_DE 3/1: 15. November 2023 um 07:13",
+  "style de_DE 0/2: 07:13:20",
+  "style de_DE 4/0: Mittwoch, 15. November 2023",
+  "style fr_FR 1/1: 15/11/2023 07:13",
+  "style fr_FR 2/0: 15 nov. 2023",
+  "style fr_FR 3/1: 15 novembre 2023 à 07:13",
+  "style fr_FR 0/2: 07:13:20",
+  "style fr_FR 4/0: mercredi 15 novembre 2023",
+  "style ja_JP 1/1: 2023/11/15 7:13",
+  "style ja_JP 2/0: 2023/11/15",
+  "style ja_JP 3/1: 2023年11月15日 7:13",
+  "style ja_JP 0/2: 7:13:20",
+  "style ja_JP 4/0: 2023年11月15日 水曜日",
+  "style es_ES 1/1: 15/11/23, 7:13",
+  "style es_ES 2/0: 15 nov 2023",
+  "style es_ES 3/1: 15 de noviembre de 2023, 7:13",
+  "style es_ES 0/2: 7:13:20",
+  "style es_ES 4/0: miércoles, 15 de noviembre de 2023",
+  "style en_GB 1/1: 15/11/2023, 07:13",
+  "style en_GB 2/0: 15 Nov 2023",
+  "style en_GB 3/1: 15 November 2023 at 07:13",
+  "style en_GB 0/2: 07:13:20",
+  "style en_GB 4/0: Wednesday, 15 November 2023",
+  "style zh_CN 1/1: 2023/11/15 07:13",
+  "style zh_CN 2/0: 2023年11月15日",
+  "style zh_CN 3/1: 2023年11月15日 07:13",
+  "style zh_CN 0/2: 07:13:20",
+  "style zh_CN 4/0: 2023年11月15日 星期三",
+  "symbols de_DE: Januar,Februar,März,April,Mai,Juni,Juli,August,September,Oktober,November,Dezember / Jan,Feb,Mär,Apr,Mai,Jun,Jul,Aug,Sep,Okt,Nov,Dez / Sonntag,Montag,Dienstag,Mittwoch,Donnerstag,Freitag,Samstag / AM PM",
+  "names de_DE: Dienstag 14 November November 2023",
+  "symbols fr_FR: janvier,février,mars,avril,mai,juin,juillet,août,septembre,octobre,novembre,décembre / janv.,févr.,mars,avr.,mai,juin,juil.,août,sept.,oct.,nov.,déc. / dimanche,lundi,mardi,mercredi,jeudi,vendredi,samedi / AM PM",
+  "names fr_FR: mardi 14 novembre novembre 2023",
+  "symbols ja_JP: 1月,2月,3月,4月,5月,6月,7月,8月,9月,10月,11月,12月 / 1月,2月,3月,4月,5月,6月,7月,8月,9月,10月,11月,12月 / 日曜日,月曜日,火曜日,水曜日,木曜日,金曜日,土曜日 / 午前 午後",
+  "names ja_JP: 火曜日 14 11月 11月 2023",
+  "symbols ru_RU: января,февраля,марта,апреля,мая,июня,июля,августа,сентября,октября,ноября,декабря / янв.,февр.,март,апр.,май,июнь,июль,авг.,сент.,окт.,нояб.,дек. / воскресенье,понедельник,вторник,среда,четверг,пятница,суббота / AM PM",
+  "names ru_RU: вторник 14 ноября ноябрь 2023",
   "parse 2023-11-14T22:13:20+0000: 1700000000.0",
   "parse 2023-11-14T22:13:20Z: 1700000000.0",
   "parse 2023-11-14T22:13:20+05:30: 1699980200.0",

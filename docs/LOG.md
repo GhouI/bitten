@@ -7653,3 +7653,19 @@ data bitten lacks: rounding modes, lenient parsing, date styles and
 spell-out in other languages, long time-zone names, templates.
 - Test: tests/swiftlib/dfbehaviour.swift.
 Target app (total `^MISSING`): 0 -> 0.
+
+## NSDateFormatter in other languages
+
+Date and time styles and month and weekday names were English whatever the
+locale ("11/15/23, 7:13 AM" for de_DE). `tools/gen-date-locales.py`
+generates `frameworks/Foundation/NSDateFormatterLocales.h` from the Linux
+toolchain's Foundation (ICU's CLDR data): for 39 locales, month and weekday
+names (format and standalone, wide and abbreviated), AM/PM and the format
+of every dateStyle/timeStyle pair. NSDateFormatter looks its locale up (by
+identifier, then language; English without a row keeps the built-in en_US
+data) for styles, names in formatting and parsing (`M`/`E` format names,
+`L`/`c` standalone ones), the symbol getters and AM/PM unless set.
+"15.11.23, 07:13", "15 nov. 2023", "2023年11月15日 7:13".
+- Test: tests/swiftlib/dfbehaviour.swift (styles in seven locales, symbols
+  and names in four).
+Target app (total `^MISSING`): 0 -> 0.
