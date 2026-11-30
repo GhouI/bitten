@@ -7800,3 +7800,25 @@ and Hebrew "ו-" drops its hyphen before a Hebrew word.
 - Test: tests/swiftlib/lcbehaviour.swift; tests/foundation/formatters.m
   (NSListFormatter).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Date.RelativeFormatStyle
+
+`Date.RelativeFormatStyle` ("2 minutes ago", "in 3 days", "yesterday",
+`.formatted(.relative(presentation:))`) did not exist, nor
+`FormatStyleCapitalizationContext`. It now follows swift-foundation's
+algorithm (the code macOS runs): the calendar difference from now in
+years, months, weeks, days, hours, minutes and seconds; hours, minutes and
+seconds rounded by the next smaller unit (90 seconds back is "2 minutes
+ago"); larger units counted from the start or end of the current one. The
+text is CLDR's for 39 locales: `tools/gen-relative-locales.py` generates
+`RelativeLocales.swift` (numeric patterns per width, unit, direction and
+plural category, and named forms such as "last week", "vorgestern" and
+Hebrew's wordy counts), one string per locale split on first use.
+
+Calendar's differences in days, hours, minutes and seconds now count the
+seconds between two dates to the microsecond: a Date's Double is off by a
+few ten-millionths near today, so a minute back from a moment later could
+count as 0 minutes and 59 seconds.
+- Test: tests/swiftlib/rfbehaviour.swift (482 cases, ten locales; whole
+  units from now, so they read the same at any time).
+Target app (total `^MISSING`): 0 -> 0.
