@@ -515,6 +515,11 @@ NS_SWIFT_NAME(URLSessionTask)
 
 NS_SWIFT_NAME(URLSessionDataTask)
 @interface NSURLSessionDataTask : NSURLSessionTask
+// Internal Swift overlay hooks, configured before the task is resumed.
+- (void)_bn_streamResponse:(void (^)(NSURLResponse *response))response
+                      data:(void (^)(NSData *chunk))data
+                    finish:(void (^)(NSURLResponse * _Nullable response, NSError * _Nullable error))finish
+                    cancel:(void (^)(void))cancel;
 @end
 NS_SWIFT_NAME(URLSessionUploadTask)
 @interface NSURLSessionUploadTask : NSURLSessionDataTask
