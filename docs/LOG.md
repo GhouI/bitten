@@ -7669,3 +7669,20 @@ data) for styles, names in formatting and parsing (`M`/`E` format names,
 - Test: tests/swiftlib/dfbehaviour.swift (styles in seven locales, symbols
   and names in four).
 Target app (total `^MISSING`): 0 -> 0.
+
+## English time zone names in date patterns
+
+`z` printed POSIX abbreviations (JST, CET, BST), `zzzz` an offset
+("GMT+09:00") and `v`/`vvvv` the zone's identifier, where CLDR's English
+gives "GMT+9", "Japan Standard Time", "Japan Time" and "Japan Standard
+Time" (and EST, Eastern Standard Time, ET, Eastern Time for New York).
+`tools/gen-tz-names.py` generates `NSTimeZoneNames.h` (435 zones) from the
+Linux toolchain's Foundation: short and long standard and daylight names
+and short and long generic ones (standard and daylight told apart by each
+zone's own DST flag). English locales use them for `z`, `zzzz`, `v` and
+`vvvv`, so a full time style ends in "Japan Standard Time"; other
+languages keep abbreviations and offsets. Zones that crash the Linux
+formatter (old aliases) are skipped, and UTC keeps CLDR's own names
+("UTC", "Coordinated Universal Time") where Linux prints GMT's.
+- Test: tests/swiftlib/dfbehaviour.swift (seven zones, two dates).
+Target app (total `^MISSING`): 0 -> 0.
