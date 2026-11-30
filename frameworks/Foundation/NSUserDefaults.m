@@ -247,3 +247,56 @@ static NSUserDefaults *standard;
     return YES;
 }
 @end
+
+/* ---- NSUbiquitousKeyValueStore: iCloud's key-value store, on this
+ * machine only (no iCloud here). Its values persist in the user's defaults
+ * under one key, as a dictionary; nothing changes externally. */
+
+NSNotificationName const NSUbiquitousKeyValueStoreDidChangeExternallyNotification =
+    @"NSUbiquitousKeyValueStoreDidChangeExternallyNotification";
+NSString *const NSUbiquitousKeyValueStoreChangeReasonKey = @"NSUbiquitousKeyValueStoreChangeReasonKey";
+NSString *const NSUbiquitousKeyValueStoreChangedKeysKey = @"NSUbiquitousKeyValueStoreChangedKeysKey";
+static NSString *const kUbiquitousDefaultsKey = @"BittenUbiquitousKeyValueStore";
+
+@implementation NSUbiquitousKeyValueStore {
+    NSMutableDictionary *_values;
+}
++ (NSUbiquitousKeyValueStore *)defaultStore {
+    static NSUbiquitousKeyValueStore *store;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ store = [self new]; });
+    return store;
+}
+- (instancetype)init {
+    self = [super init];
+    NSDictionary *saved = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kUbiquitousDefaultsKey];
+    _values = saved ? [saved mutableCopy] : [NSMutableDictionary dictionary];
+    return self;
+}
+- (void)save { [[NSUserDefaults standardUserDefaults] setObject:[_values copy] forKey:kUbiquitousDefaultsKey]; }
+- (id)objectForKey:(NSString *)key { @synchronized(self) { return _values[key]; } }
+- (void)setObject:(id)obj forKey:(NSString *)key {
+    @synchronized(self) {
+        if (obj) _values[key] = obj; else [_values removeObjectForKey:key];
+        [self save];
+    }
+}
+- (void)removeObjectForKey:(NSString *)key { [self setObject:nil forKey:key]; }
+static id typed(id v, Class c) { return [v isKindOfClass:c] ? v : nil; }
+- (NSString *)stringForKey:(NSString *)key { return typed([self objectForKey:key], [NSString class]); }
+- (NSArray *)arrayForKey:(NSString *)key { return typed([self objectForKey:key], [NSArray class]); }
+- (NSDictionary *)dictionaryForKey:(NSString *)key { return typed([self objectForKey:key], [NSDictionary class]); }
+- (NSData *)dataForKey:(NSString *)key { return typed([self objectForKey:key], [NSData class]); }
+- (long long)longLongForKey:(NSString *)key { return [typed([self objectForKey:key], [NSNumber class]) longLongValue]; }
+- (double)doubleForKey:(NSString *)key { return [typed([self objectForKey:key], [NSNumber class]) doubleValue]; }
+- (BOOL)boolForKey:(NSString *)key { return [typed([self objectForKey:key], [NSNumber class]) boolValue]; }
+- (void)setString:(NSString *)v forKey:(NSString *)key { [self setObject:v forKey:key]; }
+- (void)setData:(NSData *)v forKey:(NSString *)key { [self setObject:v forKey:key]; }
+- (void)setArray:(NSArray *)v forKey:(NSString *)key { [self setObject:v forKey:key]; }
+- (void)setDictionary:(NSDictionary *)v forKey:(NSString *)key { [self setObject:v forKey:key]; }
+- (void)setLongLong:(long long)v forKey:(NSString *)key { [self setObject:@(v) forKey:key]; }
+- (void)setDouble:(double)v forKey:(NSString *)key { [self setObject:@(v) forKey:key]; }
+- (void)setBool:(BOOL)v forKey:(NSString *)key { [self setObject:@(v) forKey:key]; }
+- (NSDictionary *)dictionaryRepresentation { @synchronized(self) { return [_values copy]; } }
+- (BOOL)synchronize { return YES; }
+@end

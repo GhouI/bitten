@@ -1,5 +1,6 @@
 #import "FoundationInternal.h"
 #include <dirent.h>
+#include <sys/mount.h>
 #include <pwd.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -12,6 +13,12 @@ NSFileAttributeKey const NSFileCreationDate = @"NSFileCreationDate";
 NSFileAttributeKey const NSFilePosixPermissions = @"NSFilePosixPermissions";
 NSFileAttributeKey const NSFileOwnerAccountID = @"NSFileOwnerAccountID";
 NSFileAttributeKey const NSFileGroupOwnerAccountID = @"NSFileGroupOwnerAccountID";
+NSFileAttributeKey const NSFileSystemSize = @"NSFileSystemSize";
+NSFileAttributeKey const NSFileSystemFreeSize = @"NSFileSystemFreeSize";
+NSFileAttributeKey const NSFileSystemNodes = @"NSFileSystemNodes";
+NSFileAttributeKey const NSFileSystemFreeNodes = @"NSFileSystemFreeNodes";
+NSFileAttributeKey const NSFileSystemNumber = @"NSFileSystemNumber";
+NSFileAttributeKey const NSFileSystemFileNumber = @"NSFileSystemFileNumber";
 NSString *const NSFileTypeRegular = @"NSFileTypeRegular";
 NSString *const NSFileTypeDirectory = @"NSFileTypeDirectory";
 NSString *const NSFileTypeSymbolicLink = @"NSFileTypeSymbolicLink";
@@ -309,6 +316,65 @@ static const char *FS(NSString *path) { return path.fileSystemRepresentation; }
     BNSetPOSIXError(error, path, NO);
     return NO;
 }
+- (BOOL)createSymbolicLinkAtURL:(NSURL *)url withDestinationURL:(NSURL *)destURL error:(NSError **)error {
+    /* a file URL links to its path; another URL to its text */
+    NSString *target = destURL.isFileURL ? destURL.path : destURL.absoluteString;
+    return [self createSymbolicLinkAtPath:url.path withDestinationPath:target error:error];
+}
+- (BOOL)linkItemAtPath:(NSString *)srcPath toPath:(NSString *)dstPath error:(NSError **)error {
+    if (srcPath && dstPath && link(FS(srcPath), FS(dstPath)) == 0) return YES;
+    BNSetPOSIXError(error, dstPath, NO);
+    return NO;
+}
+- (BOOL)linkItemAtURL:(NSURL *)srcURL toURL:(NSURL *)dstURL error:(NSError **)error {
+    return [self linkItemAtPath:srcURL.path toPath:dstURL.path error:error];
+}
+/* Into ~/.Trash, under a name not taken there ("a 2.txt" after "a.txt"). */
+- (BOOL)trashItemAtURL:(NSURL *)url resultingItemURL:(NSURL **)outResultingURL error:(NSError **)error {
+    NSString *trash = [NSHomeDirectory() stringByAppendingPathComponent:@".Trash"];
+    if (![self createDirectoryAtPath:trash withIntermediateDirectories:YES attributes:nil error:error]) return NO;
+    NSString *name = url.path.lastPathComponent, *ext = name.pathExtension, *stem = name.stringByDeletingPathExtension;
+    NSString *dest = [trash stringByAppendingPathComponent:name];
+    for (int n = 2; [self fileExistsAtPath:dest] || [self destinationOfSymbolicLinkAtPath:dest error:NULL]; n++) {
+        NSString *candidate = [NSString stringWithFormat:@"%@ %d", stem, n];
+        dest = [trash stringByAppendingPathComponent:ext.length ? [candidate stringByAppendingPathExtension:ext] : candidate];
+    }
+    if (![self moveItemAtPath:url.path toPath:dest error:error]) return NO;
+    if (outResultingURL) *outResultingURL = [NSURL fileURLWithPath:dest];
+    return YES;
+}
+/* Deletable: the directory holding it can be written (and, when sticky,
+ * an item there is the user's own); whether the item exists is not asked. */
+- (BOOL)isDeletableFileAtPath:(NSString *)path {
+    if (!path.length) return NO;
+    NSString *parent = path.stringByDeletingLastPathComponent;
+    if (!parent.length) parent = @".";
+    struct stat st, pst;
+    if (stat(FS(parent), &pst) != 0 || access(FS(parent), W_OK | X_OK) != 0) return NO;
+    if ((pst.st_mode & S_ISVTX) && lstat(FS(path), &st) == 0 && st.st_uid != getuid() && pst.st_uid != getuid() && getuid() != 0)
+        return NO;
+    return YES;
+}
+/* the path's parts from the root ("/", "tmp") */
+- (NSArray<NSString *> *)componentsToDisplayForPath:(NSString *)path {
+    if (!path.length) return nil;
+    NSMutableArray *parts = [NSMutableArray array];
+    for (NSString *c in path.stringByStandardizingPath.pathComponents) [parts addObject:[self displayNameAtPath:c]];
+    return parts;
+}
+- (NSDictionary<NSFileAttributeKey, id> *)attributesOfFileSystemForPath:(NSString *)path error:(NSError **)error {
+    struct statfs fs;
+    struct stat st;
+    if (!path || statfs(FS(path), &fs) != 0 || stat(FS(path), &st) != 0) {
+        BNSetPOSIXError(error, path, YES);
+        return nil;
+    }
+    return @{NSFileSystemSize: @((unsigned long long)fs.f_blocks * fs.f_bsize),
+             NSFileSystemFreeSize: @((unsigned long long)fs.f_bavail * fs.f_bsize),
+             NSFileSystemNodes: @((unsigned long long)fs.f_files), NSFileSystemFreeNodes: @((unsigned long long)fs.f_ffree),
+             NSFileSystemNumber: @((unsigned long long)st.st_dev)};
+}
+- (NSArray<NSString *> *)subpathsAtPath:(NSString *)path { return [self subpathsOfDirectoryAtPath:path error:NULL]; }
 - (NSString *)destinationOfSymbolicLinkAtPath:(NSString *)path error:(NSError **)error {
     char target[4096];
     ssize_t n = path ? readlink(FS(path), target, sizeof target - 1) : -1;
@@ -329,7 +395,8 @@ static const char *FS(NSString *path) { return path.fileSystemRepresentation; }
                    : NSFileTypeUnknown;
     NSTimeInterval m = (NSTimeInterval)st.st_mtimespec.tv_sec + (NSTimeInterval)st.st_mtimespec.tv_nsec / 1e9;
     NSTimeInterval b = (NSTimeInterval)st.st_birthtimespec.tv_sec + (NSTimeInterval)st.st_birthtimespec.tv_nsec / 1e9;
-    return @{NSFileSize: @((unsigned long long)st.st_size), NSFileType: type,
+    return @{NSFileSystemNumber: @((unsigned long long)st.st_dev), NSFileSystemFileNumber: @((unsigned long long)st.st_ino),
+             NSFileSize: @((unsigned long long)st.st_size), NSFileType: type,
              NSFileModificationDate: [NSDate dateWithTimeIntervalSince1970:m],
              NSFileCreationDate: [NSDate dateWithTimeIntervalSince1970:b],
              NSFilePosixPermissions: @((unsigned)(st.st_mode & 07777)),

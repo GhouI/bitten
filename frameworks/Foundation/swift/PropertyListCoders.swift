@@ -92,7 +92,7 @@ internal func _plistXML(_ root: Any) -> [UInt8] {
     case .boolean:
       put((v as! NSNumber).boolValue ? "<true/>\n" : "<false/>\n")
     case .integer:
-      put("<integer>\((v as! NSNumber).longLongValue)</integer>\n")
+      put("<integer>\((v as! NSNumber).int64Value)</integer>\n")
     case .real:
       let n = v as! NSNumber
       put("<real>\(real(n.doubleValue))</real>\n")
@@ -358,7 +358,7 @@ private final class _PlistDecoder: Decoder {
   }
   /// A number that does not fit the type asked for.
   func doesNotFit<T>(_ n: NSNumber, _ t: T.Type) -> DecodingError {
-    let text = _plistKind(n) == .real ? "\(n.doubleValue)" : "\(n.longLongValue)"
+    let text = _plistKind(n) == .real ? "\(n.doubleValue)" : "\(n.int64Value)"
     let parsed = _plistKind(n) == .integer || fromXML
     return .dataCorrupted(.init(codingPath: codingPath,
       debugDescription: "\(parsed ? "Parsed property list" : "Property list") number <\(text)> does not fit in \(t)."))
@@ -367,7 +367,7 @@ private final class _PlistDecoder: Decoder {
     guard let n = value as? NSNumber else { throw mismatch(t) }
     switch _plistKind(n) {
     case .integer:
-      guard let x = I(exactly: n.longLongValue) else { throw doesNotFit(n, t) }
+      guard let x = I(exactly: n.int64Value) else { throw doesNotFit(n, t) }
       return x
     case .real:
       let d = n.doubleValue

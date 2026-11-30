@@ -8214,3 +8214,42 @@ Whole names follow ICU:
 for it.
 - Test: tests/swiftlib/dnbehaviour.swift (differential, 203 cases).
 Target app (total `^MISSING`): 0 -> 0.
+
+## File manager, bookmarks, NSNumber names, iCloud key-value store
+
+New `FileManager` API:
+- `subpaths(atPath:)`;
+- hard links (`linkItem`), symbolic links between URLs;
+- `trashItem` (into ~/.Trash, under an unused name);
+- `isDeletableFile` (the parent directory is checked, as the toolchain
+  does);
+- `componentsToDisplay(forPath:)`;
+- `attributesOfFileSystem(forPath:)`.
+
+Items' attributes now include their file system and file numbers.
+
+URL bookmarks (`bookmarkData`, `init(resolvingBookmarkData:...)`) hold the
+file's path and identity. Resolving reports the bookmark stale when
+another file now has that path.
+
+Smaller additions:
+- `String.lengthOfBytes(using:)` / `maximumLengthOfBytes(using:)` and
+  `appendingFormat`;
+- the `NSLocalizedString` function;
+- `ProcessInfo.isOperatingSystemAtLeast`, and `OperatingSystemVersion` as
+  Swift names it;
+- `UserDefaults.register(defaults:)`;
+- `Bundle.urls(forResourcesWithExtension:subdirectory:)`;
+- the day, clock and time zone change notification names.
+
+`NSUbiquitousKeyValueStore` keeps its values on this machine, in the
+user's defaults. There is no iCloud here.
+
+`NSNumber`'s values now take Apple's Swift names: `int8Value`…`uint64Value`,
+and `intValue`/`uintValue` as `Int`/`UInt`. Before, Swift saw the C names,
+and `intValue` was an `Int32`. The narrow values now truncate as the
+toolchain's do (300 as `int8Value` is 44). An unsigned value above
+`Int64.max` is still kept as a signed 64-bit number: CoreFoundation here
+has no 128-bit type.
+- Test: tests/swiftlib/fmmisc.swift (differential, 23 cases).
+Target app (total `^MISSING`): 0 -> 0.

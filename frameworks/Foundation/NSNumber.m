@@ -52,8 +52,8 @@ MAKE(Integer, NSInteger, kCFNumberNSIntegerType)
 - (NSNumber *)initWithUnsignedLong:(unsigned long)value { return [NSNumber numberWithUnsignedLong:value]; }
 + (NSNumber *)numberWithBool:(BOOL)v { return (__bridge NSNumber *)(v ? kCFBooleanTrue : kCFBooleanFalse); }
 
-GET(charValue, char, kCFNumberCharType)
-GET(intValue, int, kCFNumberIntType)
+- (char)charValue { return (char)self.longLongValue; }
+- (int)intValue { return (int)self.longLongValue; }
 GET(longValue, long, kCFNumberLongType)
 GET(longLongValue, long long, kCFNumberLongLongType)
 GET(floatValue, float, kCFNumberFloatType)
@@ -61,6 +61,7 @@ GET(doubleValue, double, kCFNumberDoubleType)
 GET(integerValue, NSInteger, kCFNumberNSIntegerType)
 - (unsigned int)unsignedIntValue { return (unsigned int)self.longLongValue; }
 - (short)shortValue { return (short)self.longLongValue; }
+- (unsigned char)unsignedCharValue { return (unsigned char)self.longLongValue; }
 - (unsigned short)unsignedShortValue { return (unsigned short)self.longLongValue; }
 - (unsigned long)unsignedLongValue { return (unsigned long)self.longLongValue; }
 - (unsigned long long)unsignedLongLongValue { return (unsigned long long)self.longLongValue; }
