@@ -8134,3 +8134,34 @@ the old table had about 40. `Calendar.Identifier` prints its CLDR name
 - Test: tests/swiftlib/lkbehaviour.swift (differential, 158 cases);
   tests/swiftlib/foundation.swift now expects identifiers kept as given.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Calendar names, weekends and date sequences
+
+`Calendar`'s symbols now come from the date-formatter tables for 40
+locales, where before it had a short hand-written list:
+- era names (short and long);
+- month and weekday names, formatted and standalone, from wide to very
+  short;
+- quarters, formatted and standalone;
+- AM/PM.
+
+`NSDateFormatter` read eras and quarters as fixed English, and built
+very-short names from first letters. It now reads them from its locale
+table, and gains the four standalone very-short and quarter properties.
+The table for Saudi Arabia and Thailand held names from their default
+Islamic and Buddhist calendars. bitten computes Gregorian dates, so
+tools/gen-date-locales.py now generates every row with the Gregorian
+calendar.
+
+Weekends follow CLDR's regions: Friday and Saturday in much of the Middle
+East, Sunday only in India and Uganda. New weekend API:
+`dateIntervalOfWeekend(containing:)` and `nextWeekend(startingAfter:direction:)`,
+with their inout forms. Also new are `dates(byMatching:...)` and
+`dates(byAdding:...)` as sequences.
+
+`date(byAdding:wrappingComponents: true)` now wraps: each unit cycles
+within the next larger one without carrying. Weeks of the month and year
+roll as ICU rolls them.
+- Test: tests/swiftlib/calsym.swift (798 cases), tests/swiftlib/calseq.swift
+  (140 cases), both differential.
+Target app (total `^MISSING`): 0 -> 0.
