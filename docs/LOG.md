@@ -7943,3 +7943,18 @@ puts it after "z". (`#Predicate` needs a compiler plugin, and
 open.)
 - Test: tests/swiftlib/cmpbehaviour.swift.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Every unit Foundation has
+
+Measurement had fourteen dimensions, some partly: no acceleration,
+concentration, dispersion, electric charge, current, potential difference
+or resistance, fuel efficiency or illuminance, and among the rest no
+imperial volumes, bushels, cubic yards and miles, ares, femtowatts,
+nanohertz, or information sizes past terabytes. The unit classes are now
+generated from the Linux toolchain's Foundation: all 199 units of its 22
+dimensions with their symbols and coefficients, fuel efficiency through
+a reciprocal converter (miles per gallon against litres per 100 km), plus
+`UnitFrequency.framesPerSecond` (macOS 13) and
+`UnitConcentrationMass.millimolesPerLiter(withGramsPerMole:)`.
+- Test: tests/swiftlib/unbehaviour.swift (106 conversions).
+Target app (total `^MISSING`): 0 -> 0.
