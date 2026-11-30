@@ -104,14 +104,29 @@ extension DispatchQueue: Scheduler {
     let state = _RepeatState()
     func arm(_ at: SchedulerTimeType) {
       asyncAfter(deadline: at.dispatchTime, qos: options?.qos ?? .unspecified, flags: options?.flags ?? []) {
-        if state.cancelled { return }
+        if state.isCancelled { return }
         action()
-        arm(at.advanced(by: interval))
+        if !state.isCancelled { arm(at.advanced(by: interval)) }
       }
     }
     arm(date)
-    return AnyCancellable { state.cancelled = true }
+    return AnyCancellable { state.cancel() }
   }
 }
 
-private final class _RepeatState: @unchecked Sendable { var cancelled = false }
+// Combine is built below Foundation, so this lock uses Dispatch.
+final class _CombineMutex: @unchecked Sendable {
+  private let semaphore = DispatchSemaphore(value: 1)
+  func withLock<T>(_ work: () -> T) -> T {
+    semaphore.wait()
+    defer { semaphore.signal() }
+    return work()
+  }
+}
+
+private final class _RepeatState: @unchecked Sendable {
+  private let mutex = _CombineMutex()
+  private var cancelled = false
+  var isCancelled: Bool { mutex.withLock { cancelled } }
+  func cancel() { mutex.withLock { cancelled = true } }
+}
