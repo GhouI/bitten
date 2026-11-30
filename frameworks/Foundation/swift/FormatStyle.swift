@@ -1105,6 +1105,21 @@ extension Date {
     public func minute(_ f: Symbol.Minute = .twoDigits) -> FormatStyle { return adding("m", f.w) }
     public func second(_ f: Symbol.Second = .twoDigits) -> FormatStyle { return adding("s", f.w) }
     public func timeZone(_ f: Symbol.TimeZone = .specificName(.short)) -> FormatStyle { return adding("z", f.w) }
+    /// (Symbol widths: Q oneDigit 1 ... narrow 5; week 0, 1 or 2 for the
+    /// week of the month; a fraction is its pattern, "SSS" or "AAA")
+    public func quarter(_ f: Symbol.Quarter = .abbreviated) -> FormatStyle {
+      var s = self; s._fields["Q"] = f.w < 0 ? nil : f.w - 1; return s
+    }
+    public func week(_ f: Symbol.Week = .defaultDigits) -> FormatStyle {
+      var s = self; s._fields["w"] = nil; s._fields["W"] = nil
+      if f.w >= 0 { s._fields[f.w == 2 ? "W" : "w"] = f.w }
+      return s
+    }
+    public func secondFraction(_ f: Symbol.SecondFraction) -> FormatStyle {
+      var s = self; s._fields["S"] = nil; s._fields["A"] = nil
+      if let c = f.pattern.first { s._fields[String(c)] = f.pattern.count }
+      return s
+    }
 
     /// The skeleton of the fields asked for or of the styles ("yMMMd",
     /// "jmmss"), nil where the locale tables have none (eras, narrow or
@@ -1152,6 +1167,17 @@ extension Date {
       return _fields.isEmpty && t.rawValue == 3 ? text + " " + _DateParts(value, timeZone).zoneName : text
     }
 
+    /// The second's fraction to so many digits, truncated, at millisecond
+    /// precision (as ICU keeps it).
+    internal func _fractionDigits(_ date: Date, _ digits: Int) -> String {
+      // whole milliseconds of the date, as ICU counts them
+      let ms = Int((date.timeIntervalSince1970 * 1000).rounded(.down)) % 1000
+      let msOfSecond = ms < 0 ? ms + 1000 : ms
+      var text = String(repeating: "0", count: Swift.max(0, 3 - "\(msOfSecond)".count)) + "\(msOfSecond)"
+      if digits <= 3 { text = String(text.prefix(digits)) } else { text += String(repeating: "0", count: digits - 3) }
+      return text
+    }
+
     /// en_US's patterns for the fields asked for (ICU's skeletons).
     internal func _formatFields(_ c: _DateParts) -> String {
       var datePart = ""
@@ -1189,10 +1215,29 @@ extension Date {
         datePart = datePart.isEmpty ? text : "\(text), \(datePart)"
       }
       if let e = _fields["G"] { datePart += (datePart.isEmpty ? "" : " ") + (e == 1 ? "Anno Domini" : e == 2 ? "A" : "AD") }
+      // fields the pattern has no place for go after it, as ICU's pattern
+      // generator appends them ("Nov 14, 2023 (quarter: Q4)")
+      var cal = calendar
+      cal.timeZone = timeZone
+      func padded(_ v: Int, _ n: Int) -> String { let t = "\(v)"; return String(repeating: "0", count: Swift.max(0, n - t.count)) + t }
+      if let q = _fields["Q"] {
+        let n = (c.month - 1) / 3 + 1
+        let text = q == 0 || q == 4 ? "\(n)" : q == 1 ? padded(n, 2) : q == 3 ? ["1st", "2nd", "3rd", "4th"][n - 1] + " quarter" : "Q\(n)"
+        if datePart.isEmpty { datePart = text }
+        else if month == nil && day == nil && weekday == nil && year != nil && _fields["G"] == nil { datePart = text + " " + datePart }
+        else { datePart += " (quarter: \(text))" }
+      }
+      if let w = _fields["w"] {
+        let text = padded(cal.component(.weekOfYear, from: c.date), w == 1 ? 2 : 1)
+        datePart += datePart.isEmpty ? text : " (week: \(text))"
+      }
+      if _fields["W"] != nil {
+        let text = "\(cal.component(.weekOfMonth, from: c.date))"
+        datePart += datePart.isEmpty ? text : " \u{251C}week of month: \(text)\u{2524}"
+      }
       if let dy = _fields["D"] {
-        let t = "\(c.dayOfYear)"
-        let pad = dy == 1 ? 2 : dy == 2 ? 3 : 1
-        datePart += (datePart.isEmpty ? "" : " ") + String(repeating: "0", count: Swift.max(0, pad - t.count)) + t
+        let text = padded(c.dayOfYear, dy == 1 ? 2 : dy == 2 ? 3 : 1)
+        datePart += datePart.isEmpty ? text : " \u{251C}day of year: \(text)\u{2524}"
       }
       var timePart = ""
       let hour = _fields["h"], minute = _fields["m"], second = _fields["s"]
@@ -1206,9 +1251,18 @@ extension Date {
           pieces.append(h % 10 == 1 && v < 10 ? "0\(v)" : "\(v)")
         }
         if minute != nil { pieces.append(c.minute < 10 ? "0\(c.minute)" : "\(c.minute)") }
-        if second != nil { pieces.append(c.second < 10 ? "0\(c.second)" : "\(c.second)") }
+        if second != nil {
+          var text = minute == nil && hour == nil ? "\(c.second)" : (c.second < 10 ? "0\(c.second)" : "\(c.second)")
+          if let digits = _fields["S"] { text += "." + _fractionDigits(c.date, digits) }
+          pieces.append(text)
+        }
         timePart = pieces.joined(separator: ":")
         if ampm { timePart += c.hour < 12 ? "\u{202F}AM" : "\u{202F}PM" }
+      }
+      if let digits = _fields["A"] {
+        // milliseconds since the day began, at least so many digits
+        let ms = Int((c.date.timeIntervalSince1970 * 1000).rounded(.down) - (cal.startOfDay(for: c.date).timeIntervalSince1970 * 1000).rounded(.down))
+        timePart += (timePart.isEmpty ? "" : " ") + padded(ms, digits)
       }
       if _fields["z"] != nil { timePart += (timePart.isEmpty ? "" : " ") + c.zoneName }
       if datePart.isEmpty { return timePart }
@@ -1264,7 +1318,9 @@ private let _dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
 internal struct _DateParts {
   var year = 0, month = 1, day = 1, hour = 0, minute = 0, second = 0, weekday = 0, dayOfYear = 1, offset = 0
   var zoneName = "GMT"
+  var date = Date(timeIntervalSinceReferenceDate: 0)
   init(_ value: Date, _ zone: TimeZone) {
+    date = value
     offset = zone.secondsFromGMT(for: value)
     var t = time_t((value.timeIntervalSince1970 + Double(offset)).rounded(.down))
     var tmv = tm()
