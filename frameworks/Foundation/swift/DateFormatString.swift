@@ -275,6 +275,13 @@ extension Date {
       let f = _patternFormatter(format, locale: locale, timeZone: timeZone, calendar: calendar)
       f.isLenient = isLenient
       f.twoDigitStartDate = twoDigitStartDate
+      // fields the text leaves out are ICU's cleared ones: 1 January, 00:00,
+      // of the epoch's year in the zone (1969 west of GMT); DateFormatter's
+      // own default is 2000-01-01
+      var gregorian = Calendar(identifier: .gregorian)
+      gregorian.timeZone = timeZone
+      let year = gregorian.component(.year, from: Date(timeIntervalSince1970: 0))
+      f.defaultDate = gregorian.date(from: DateComponents(year: year, month: 1, day: 1))
       guard let d = f.date(from: value) else {
         throw CocoaError(.formatting, userInfo: ["NSDebugDescription": "Cannot parse \(value). String should adhere to the specified format, such as \(f.string(from: Date()))"])
       }
@@ -312,4 +319,47 @@ internal func _patternFormatter(_ pattern: String, locale: Locale?, timeZone: Ti
   f.calendar = calendar
   f.dateFormat = pattern
   return f
+}
+
+// MARK: parsing with a Date.FormatStyle
+
+extension Date.FormatStyle {
+  /// The pattern the style's text is read with: the locale's pattern for
+  /// the skeleton of its styles or fields (as swift-foundation asks ICU for
+  /// one), with the zone after a complete time.
+  internal var _parsePattern: String {
+    let d = date ?? (time == nil ? .numeric : .omitted)
+    let t = time ?? (date == nil ? .shortened : .omitted)
+    if let (ds, ts) = _skeletons(date: d, time: t), !(ds + ts).isEmpty,
+       let p = DateFormatter.dateFormat(fromTemplate: ds + ts, options: 0, locale: locale), !p.isEmpty {
+      return _fields.isEmpty && t == .complete ? p + " z" : p
+    }
+    // fields without a generated pattern: their letters in skeleton order
+    var parts: [String] = []
+    if let w = _fields["G"] { parts.append(_SymbolPattern.era(w)) }
+    if let w = _fields["y"] { parts.append(_SymbolPattern.year(w)) }
+    if let w = _fields["M"] { parts.append(_SymbolPattern.month(w)) }
+    if let w = _fields["d"] { parts.append(_SymbolPattern.day(w)) }
+    if let w = _fields["D"] { parts.append(_SymbolPattern.dayOfYear(w)) }
+    if let w = _fields["E"] { parts.append(_SymbolPattern.weekday(w == 0 ? 0 : w == 1 ? 1 : w == 2 ? 2 : w == 3 ? 3 : 4)) }
+    var time: [String] = []
+    if let w = _fields["h"] { time.append(w % 10 == 1 ? "hh" : "h") }
+    if let w = _fields["m"] { time.append(w == 1 ? "mm" : "m") }
+    if let w = _fields["s"] { time.append(w == 1 ? "ss" : "s") }
+    var pattern = parts.joined(separator: " ")
+    if !time.isEmpty { pattern += (pattern.isEmpty ? "" : " ") + time.joined(separator: ":") + (_fields["h"].map { $0 < 10 } ?? false ? " a" : "") }
+    if let w = _fields["z"] { pattern += " " + _SymbolPattern.timeZone(Swift.max(0, w)) }
+    return pattern
+  }
+}
+
+extension Date.FormatStyle: ParseableFormatStyle {
+  public var parseStrategy: Date.ParseStrategy {
+    return Date.ParseStrategy(_pattern: _parsePattern, locale: locale, timeZone: timeZone, calendar: calendar, isLenient: true,
+                              twoDigitStartDate: Date(timeIntervalSince1970: 0))
+  }
+}
+
+extension Date.FormatStyle: Foundation.ParseStrategy {
+  public func parse(_ value: String) throws -> Date { return try parseStrategy.parse(value) }
 }
