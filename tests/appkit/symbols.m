@@ -26,6 +26,7 @@ static const char *names[] = {
     "arrow.trianglehead.2.clockwise", "arrow.clockwise", "arrowshape.up.fill", "arrow.up",
     "person.badge.clock", "person", "key",
     "record.circle.fill", "exclamationmark.terminal", "exclamationmark",
+    "square.stack.3d.up", "square",
 };
 enum { N = sizeof names / sizeof *names, S = 32, COLS = 8 };
 
@@ -140,6 +141,14 @@ int main(void) {
         for (int y = 0; y < S; y++)
             for (int x = 0; x < S; x++) {
                 int a = ((63 / COLS) * S + y) * W + (63 % COLS) * S + x, b = ((64 / COLS) * S + y) * W + (64 % COLS) * S + x;
+                differ += (px[a * 4] < 0x80) != (px[b * 4] < 0x80);
+            }
+        CHECK(differ > 40);
+        /* stacked 3D layers are not a plain square */
+        differ = 0;
+        for (int y = 0; y < S; y++)
+            for (int x = 0; x < S; x++) {
+                int a = ((65 / COLS) * S + y) * W + (65 % COLS) * S + x, b = ((66 / COLS) * S + y) * W + (66 % COLS) * S + x;
                 differ += (px[a * 4] < 0x80) != (px[b * 4] < 0x80);
             }
         CHECK(differ > 40);
