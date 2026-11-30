@@ -7553,3 +7553,14 @@ whose effective appearance is dark, and the page draws their inactive
 buttons dark grey, as macOS does.
 - Test: tests/appkit/basics.m (a dark window says so).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Symbols: block arrows, two-arrow circles, a horizontal bolt
+
+Three symbols named in the target app drew wrong: `arrowshape.*` as line
+arrows (now a block arrow, outlined or `.fill`ed, turned to its direction),
+`arrow.trianglehead.2.clockwise` as a single circular arrow (the
+two-arrow test now comes before the clockwise one), and
+`bolt.horizontal.circle` with an upright bolt (now on its side).
+- Test: tests/appkit/symbols.m (the two-arrow circle and the block arrow
+  differ from the single circle and the line arrow).
+Target app (total `^MISSING`): 0 -> 0.
