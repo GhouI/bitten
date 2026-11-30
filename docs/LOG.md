@@ -8165,3 +8165,24 @@ roll as ICU rolls them.
 - Test: tests/swiftlib/calsym.swift (798 cases), tests/swiftlib/calseq.swift
   (140 cases), both differential.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Quarter, week and fraction fields; HTTP dates
+
+`Date.FormatStyle` gains:
+- `quarter(_:)`;
+- `week(_:)` (week of the year, or of the month);
+- `secondFraction(_:)` (digits of the second, truncated; or milliseconds
+  into the day).
+
+Fields that ICU's pattern generator has no place for go after the
+pattern, as it writes them. Examples: "Nov 14, 2023 (quarter: Q4)",
+"2023 (week: 47)", "November 2023 ├week of month: 3┤". The day of the year
+now follows the same rule. Weeks are counted by the style's calendar.
+
+`Date.HTTPFormatStyle` (`.http`) is new: it formats RFC 9110's
+IMF-fixdate. It parses that form, RFC 850 and asctime dates exactly,
+with the day name checked against the date.
+- Test: tests/swiftlib/dffields.swift (differential, 25 cases);
+  tests/swiftlib/httpdate.swift (RFC examples; the Linux toolchain has
+  no HTTPFormatStyle).
+Target app (total `^MISSING`): 0 -> 0.
