@@ -694,6 +694,7 @@ SWLIB_LIBS_dnbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_fmmisc := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_difmt := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_pncomp := $(FOUNDATION) $(FOUNDATION_COMBINE)
+SWLIB_LIBS_exemplar := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_MACOS_swiftui := 14.0
 SWLIB_LIBS_charts := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call swift_fw_lib,Charts)
 SWLIB_MACOS_charts := 14.0

@@ -159,3 +159,31 @@ public func _bnLocaleDisplayName(_ display: UnsafePointer<CChar>, _ kind: CChar,
   }
   return name.map { strdup($0) }
 }
+
+extension Locale {
+  /// The characters the locale's language is written with (CLDR's standard
+  /// exemplars and their case mappings; ExemplarSets.swift), nil for a
+  /// language without data.
+  public var exemplarCharacterSet: CharacterSet? {
+    let p = _subtags
+    let keys = [[p.language, p.script, p.region].compactMap { $0 }.joined(separator: "_"),
+                p.script.map { "\(p.language)_\($0)" }, p.region.map { "\(p.language)_\($0)" }, p.language].compactMap { $0 }
+    guard let key = keys.first(where: { Locale._exemplarSets[$0] != nil }), let ranges = Locale._exemplarSets[key] else { return nil }
+    if let cached = _ExemplarCache.shared.get(key) { return cached }
+    var set = CharacterSet()
+    for item in ranges.split(separator: " ") {
+      let ends = item.split(separator: "-").compactMap { UInt32($0, radix: 16) }.compactMap(Unicode.Scalar.init)
+      if ends.count == 2 { set.insert(charactersIn: ends[0]...ends[1]) } else if let s = ends.first { set.insert(s) }
+    }
+    _ExemplarCache.shared.set(key, set)
+    return set
+  }
+}
+
+private final class _ExemplarCache: @unchecked Sendable {
+  static let shared = _ExemplarCache()
+  private var sets: [String: CharacterSet] = [:]
+  private let lock = NSLock()
+  func get(_ key: String) -> CharacterSet? { lock.lock(); defer { lock.unlock() }; return sets[key] }
+  func set(_ key: String, _ value: CharacterSet) { lock.lock(); sets[key] = value; lock.unlock() }
+}

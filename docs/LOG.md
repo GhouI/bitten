@@ -8301,3 +8301,19 @@ name first.
 - Test: tests/swiftlib/pncomp.swift (the toolchain's encoding; documented
   styles by hand).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Exemplar characters
+
+`Locale.exemplarCharacterSet` is new. It gives the characters a language is
+written with: CLDR's standard exemplars with their case mappings, as
+CoreFoundation asks ICU for them.
+
+The Swift toolchain on Linux has no such API, but the ICU library it
+carries (lib_FoundationICU.so) exports ICU's C API with a `swift_`
+prefix. tools/gen-exemplar-sets.py builds a small C program against it
+to read the sets. It writes one set per language of the available
+locales, plus a locale's own where it differs, such as Serbian in Latin
+script. That gives 358 sets as code point ranges (ExemplarSets.swift).
+- Test: tests/swiftlib/exemplar.swift (letters each language has and
+  lacks).
+Target app (total `^MISSING`): 0 -> 0.
