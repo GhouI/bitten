@@ -7928,3 +7928,18 @@ right).
 - Test: tests/swiftlib/anbehaviour.swift (dates around a fixed anchor, so
   the same at any time).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Comparators: String.StandardComparator, String.Comparator, ComparableComparator
+
+`String.StandardComparator` (`.lexical`, `.localized`,
+`.localizedStandard`), `String.Comparator` and `ComparableComparator`
+did not exist, nor `KeyPathComparator(_:comparator:order:)`, which sorts a
+key path's values with another comparator (its order set aside for the key
+path's own); all now do. Differential cases cover ASCII strings only:
+without options, macOS compares decomposed characters (CFString), so "ä"
+sorts before "b", which bitten keeps, where swift-foundation on Linux
+puts it after "z". (`#Predicate` needs a compiler plugin, and
+`AttributedString(markdown:)` has no reference on Linux; both remain
+open.)
+- Test: tests/swiftlib/cmpbehaviour.swift.
+Target app (total `^MISSING`): 0 -> 0.
