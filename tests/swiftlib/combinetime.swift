@@ -97,12 +97,12 @@ import Foundation
     })
   producer.sync { t4.send(1) }
   let started = firstStarted.wait(timeout: .now() + .seconds(2)) == .success
-  producer.sync { t4.send(2); t4.send(completion: .finished) }
+  producer.sync { for value in 2...1_000 { t4.send(value) }; t4.send(completion: .finished) }
   let early = finished.wait(timeout: .now() + .milliseconds(150)) == .success
   allowFirstToReturn.signal()
   let completed = early || finished.wait(timeout: .now() + .seconds(2)) == .success
   concurrent.sync(flags: .barrier) {}
-  check("\(started) \(early) \(completed) \(take())", "true false true start 1 end 1 start 2 end 2 done", 8)
+  check("\(started) \(early) \(completed) \(take())", "true false true start 1 end 1 start 1000 end 1000 done", 8)
 
   // Repeating work can cancel itself without holding the cancellation lock
   // across user code.

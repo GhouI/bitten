@@ -4,7 +4,7 @@ final class _ThrottleSubscription<Downstream: Subscriber, Context: Scheduler>: S
   typealias Input = Downstream.Input
   typealias Failure = Downstream.Failure
   private enum Event {
-    case value(Input)
+    case values(first: Input, trailing: Input?)
     case window
     case completion(Subscribers.Completion<Failure>)
   }
@@ -58,20 +58,33 @@ final class _ThrottleSubscription<Downstream: Subscriber, Context: Scheduler>: S
   }
 
   func receive(_ input: Input) -> Subscribers.Demand {
-    enqueue(.value(input))
+    enqueue(.values(first: input, trailing: nil))
     return .none
   }
 
   func receive(completion: Subscribers.Completion<Failure>) { enqueue(.completion(completion)) }
 
   private func enqueue(_ event: Event) {
-    let kick = mutex.withLock { () -> Bool in
-      guard downstream != nil else { return false }
+    let (kick, replaced) = mutex.withLock { () -> (Bool, Event?) in
+      guard downstream != nil else { return (false, nil) }
+      // Between timer or completion events only the first and the selected
+      // trailing value can affect delivery. A blocked scheduler need not
+      // retain every value from a fast producer.
+      if case .values(let value, _) = event,
+         case .values(let first, let trailing)? = events.last {
+        if latest || trailing == nil {
+          let old = events.removeLast()
+          events.append(.values(first: first, trailing: value))
+          return (false, old)
+        }
+        return (false, nil)
+      }
       events.append(event)
-      if draining { return false }
+      if draining { return (false, nil) }
       draining = true
-      return true
+      return (true, nil)
     }
+    withExtendedLifetime(replaced) {}
     // Schedule outside the mutex: a scheduler may execute inline.
     if kick { scheduler.schedule(options: nil) { self.drain() } }
   }
@@ -87,6 +100,16 @@ final class _ThrottleSubscription<Downstream: Subscriber, Context: Scheduler>: S
     }
   }
 
+  private func accept(_ value: Input) {
+    if !windowOpen {
+      windowOpen = true
+      arm()
+      emit(value)
+    } else if latest || held == nil {
+      held = value
+    }
+  }
+
   private func drain() {
     while true {
       let batch = mutex.withLock { () -> [Event] in
@@ -99,14 +122,9 @@ final class _ThrottleSubscription<Downstream: Subscriber, Context: Scheduler>: S
       for event in batch {
         guard mutex.withLock({ downstream != nil }) else { held = nil; break }
         switch event {
-        case .value(let value):
-          if !windowOpen {
-            windowOpen = true
-            arm()
-            emit(value)
-          } else if latest || held == nil {
-            held = value
-          }
+        case .values(let first, let trailing):
+          accept(first)
+          if let trailing { accept(trailing) }
         case .window:
           if let value = held {
             held = nil

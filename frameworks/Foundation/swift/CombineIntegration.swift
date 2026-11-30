@@ -252,3 +252,10 @@ extension Timer {
     }
   }
 }
+
+// MARK: - Foundation's coders for Combine's encode and decode
+
+extension JSONEncoder: TopLevelEncoder {}
+extension JSONDecoder: TopLevelDecoder {}
+extension PropertyListEncoder: TopLevelEncoder {}
+extension PropertyListDecoder: TopLevelDecoder {}
