@@ -7686,3 +7686,26 @@ formatter (old aliases) are skipped, and UTC keeps CLDR's own names
 ("UTC", "Coordinated Universal Time") where Linux prints GMT's.
 - Test: tests/swiftlib/dfbehaviour.swift (seven zones, two dates).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Date.FormatStyle in other locales
+
+`Date.FormatStyle` had hand-written patterns for en_US, British English,
+German and French only: Japanese, Italian, Spanish, Portuguese, Chinese and
+Russian dates came out in English order and names (50 of 70 differential
+cases off). A native check showed that ICU's pattern for the style's
+skeleton (numeric `yMd` plus `jmm`, `yMMMd`, `yMMMMd`, `yMMMMdEEEE`,
+`jmmss`) through `DateFormatter` gives exactly what the native style gives,
+and that the pattern already carries the locale's date-time join ("um",
+"à", "alle ore", "at"). `tools/gen-date-locales.py` now also writes each
+locale's pattern for 180 skeletons (year, month in four widths, day,
+weekday short or wide, and hour-minute(-second)), and
+`+[NSDateFormatter dateFormatFromTemplate:options:locale:]` returns them
+for those templates in locales with a row. `Date.FormatStyle` builds the
+skeleton from its styles or its fields and formats with it for any
+non-English locale and en_GB/AU/CA/IN, keeping the built-in en_US code
+otherwise (eras, narrow or padded fields and zones also stay there). A
+style's time takes a one-digit hour ("4:07", where the skeleton gives
+"04:07"); a field-built `.hour()` keeps the locale's padding, as native.
+en_US field formats join a named month to a time with " at ".
+- Test: tests/swiftlib/dsbehaviour.swift (15 locales, 2 dates, 450 cases).
+Target app (total `^MISSING`): 0 -> 0.

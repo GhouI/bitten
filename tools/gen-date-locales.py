@@ -7,7 +7,9 @@ toolchain's Foundation (ICU's CLDR data) on this machine.
 
 For each locale: month and weekday names (format and standalone, wide and
 abbreviated), the AM and PM symbols, and the date format of every
-dateStyle/timeStyle pair (none, short, medium, long, full). English (en_US)
+dateStyle/timeStyle pair (none, short, medium, long, full) and the pattern
+for each skeleton Date.FormatStyle builds (year, month, day, weekday and
+hour-minute(-second) fields; dateFormatFromTemplate). English (en_US)
 stays built into NSDateFormatter.m; these rows are looked up by identifier,
 then by language.
 """
@@ -33,7 +35,12 @@ for id in ids {
       styles.append(f.dateFormat ?? "")
     }
   }
-  all.append(["id": id, "months": f.monthSymbols, "shortMonths": f.shortMonthSymbols,
+  var skeletons: [String] = []
+  for y in ["", "y"] { for m in ["", "M", "MM", "MMM", "MMMM"] { for d in ["", "d"] { for e in ["", "E", "EEEE"] { for t in ["", "jmm", "jmmss"] {
+    let sk = y + m + d + e + t
+    skeletons.append(sk.isEmpty ? "" : (DateFormatter.dateFormat(fromTemplate: sk, options: 0, locale: Locale(identifier: id)) ?? ""))
+  } } } } }
+  all.append(["skeletons": skeletons, "id": id, "months": f.monthSymbols, "shortMonths": f.shortMonthSymbols,
               "standaloneMonths": f.standaloneMonthSymbols, "shortStandaloneMonths": f.shortStandaloneMonthSymbols,
               "weekdays": f.weekdaySymbols, "shortWeekdays": f.shortWeekdaySymbols,
               "standaloneWeekdays": f.standaloneWeekdaySymbols, "shortStandaloneWeekdays": f.shortStandaloneWeekdaySymbols,
@@ -73,6 +80,9 @@ def main():
              "    const char *weekdays[7], *shortWeekdays[7], *standaloneWeekdays[7], *shortStandaloneWeekdays[7];",
              "    const char *am, *pm;",
              "    const char *styles[25]; /* [dateStyle * 5 + timeStyle] */",
+             "    /* patterns for skeletons y? M{0,4} d? E{0,1,4} (jmm|jmmss)?, at",
+             "     * (((year * 5 + month) * 2 + day) * 3 + weekday) * 3 + time */",
+             "    const char *skeletons[180];",
              "} DateLocaleRow;",
              "",
              "static const DateLocaleRow date_locale_rows[] = {"]
@@ -84,7 +94,8 @@ def main():
                   "weekdays", "shortWeekdays", "standaloneWeekdays", "shortStandaloneWeekdays"]:
             lines.append("     %s," % arr(r[k]))
         lines.append("     %s, %s," % (c_string(r["am"]), c_string(r["pm"])))
-        lines.append("     %s}," % arr(r["styles"]))
+        lines.append("     %s," % arr(r["styles"]))
+        lines.append("     %s}," % arr(r["skeletons"]))
     lines.append("};")
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frameworks", "Foundation", "NSDateFormatterLocales.h")
     open(out, "w").write("\n".join(lines) + "\n")
