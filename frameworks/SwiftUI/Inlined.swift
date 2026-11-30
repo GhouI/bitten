@@ -437,13 +437,6 @@ extension AttributeDynamicLookup {
   }
 }
 
-extension Text {
-  /// Attributed text, as its characters (runs' attributes are not drawn).
-  @_disfavoredOverload
-  public init(_ attributedContent: AttributedString) {
-    self.init(verbatim: String(attributedContent.characters))
-  }
-}
 
 // MARK: - smaller pieces
 

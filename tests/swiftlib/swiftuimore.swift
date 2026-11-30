@@ -93,6 +93,25 @@ struct Item: Identifiable { let id: Int; let name: String }
     for y in 0..<30 { for x in 0..<100 where secure(x, y) != plain(x, y) { differs = true } }
     if !differs { print("secure: same as plain"); bad |= 64 }
 
+    // rich text: Markdown in a string key draws as the styled text would,
+    // concatenation keeps each part's style, an interpolated value stays as
+    // it is, and an AttributedString draws its runs
+    @MainActor func same<A: View, B: View>(_ a: A, _ b: B) -> Bool {
+      let x = draw(a.frame(width: 160, height: 24, alignment: .leading), 160, 24)
+      let y = draw(b.frame(width: 160, height: 24, alignment: .leading), 160, 24)
+      for j in 0..<24 { for i in 0..<160 where x(i, j) != y(i, j) { return false } }
+      return true
+    }
+    if !same(Text("**Bold**"), Text(verbatim: "Bold").bold()) { print("markdown bold"); bad |= 128 }
+    if !same(Text("plain **bold** _it_"), Text(verbatim: "plain ") + Text(verbatim: "bold").bold() + Text(verbatim: " ") + Text(verbatim: "it").italic()) {
+      print("markdown runs"); bad |= 256
+    }
+    if same(Text("**Bold**"), Text(verbatim: "Bold")) { print("bold not drawn"); bad |= 512 }
+    if same(Text("~~gone~~"), Text(verbatim: "gone")) { print("strikethrough not drawn"); bad |= 1024 }
+    let name = "__init__"
+    if !same(Text("\(name)"), Text(verbatim: "__init__")) { print("interpolated value styled"); bad |= 2048 }
+    if !same(Text(try! AttributedString(markdown: "**Bold**")), Text("**Bold**")) { print("attributed"); bad |= 4096 }
+
     // the rest build and draw
     let items = [Item(id: 1, name: "a"), Item(id: 2, name: "b")]
     let rest = VStack {
