@@ -220,7 +220,7 @@ internal struct _DecimalDigits {
 /// A number as the style shows it: precision, grouping, sign, notation,
 /// rounding and the locale's separators.
 internal func _formatNumber(_ input: Double, _ settings: _NumberSettings, locale: Locale, defaultMaxFraction: Int,
-                            prefix: String = "", suffix: String = "", exact: String? = nil) -> String {
+                            prefix: String = "", suffix: String = "", exact: String? = nil, exactShift: Int = 0) -> String {
   var value = input * settings.scale
   if value.isNaN { return "NaN" }
   if value.isInfinite { return value < 0 ? "-∞" : "∞" }
@@ -276,11 +276,17 @@ internal func _formatNumber(_ input: Double, _ settings: _NumberSettings, locale
   }
   let negative = value < 0 || (value == 0 && value.sign == .minus)
   var d = _DecimalDigits(value)
-  if let e = exact, settings.scale == 1, settings.notation.kind == 0, settings.roundingIncrement == nil {
-    // An integer's own digits: a Double has only 53 bits of them.
-    let ds = e.compactMap { c -> UInt8? in c.wholeNumberValue.map { UInt8($0) } }
-    let trimmed = Array(ds.drop { $0 == 0 })
-    if !trimmed.isEmpty { d.digits = trimmed; d.point = trimmed.count }
+  if let e = exact, settings.notation.kind == 0, settings.roundingIncrement == nil,
+     let shift = settings.scale == 1 ? 0 : settings.scale == 100 ? 2 : nil {
+    // The number's own digits ("123.45", an integer's or a Decimal's): a
+    // Double has only 53 bits of them. A scale of 100 moves the point.
+    let parts = e.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+    let whole = parts[0].compactMap { c -> UInt8? in c.wholeNumberValue.map { UInt8($0) } }
+    let frac = parts.count > 1 ? parts[1].compactMap { c -> UInt8? in c.wholeNumberValue.map { UInt8($0) } } : []
+    var all = whole + frac, point = whole.count + shift + exactShift
+    while let first = all.first, first == 0 { all.removeFirst(); point -= 1 }
+    while let last = all.last, last == 0 { all.removeLast() }
+    if !all.isEmpty { d.digits = all; d.point = point }
   }
   if let maxS = settings.precision?.maxSignificant {
     d.round(fraction: maxS - d.point, rule: rule, negative: negative)
@@ -325,7 +331,8 @@ internal func _formatNumber(_ input: Double, _ settings: _NumberSettings, locale
   }
   let isZero = !d.digits.contains { $0 != 0 }
   let sign: String
-  if isZero { sign = settings.sign.zero ? "+" : "" }
+  // a negative value rounded to zero keeps its sign, as ICU writes it ("-0.00")
+  if isZero { sign = settings.sign.zero ? "+" : negative && settings.sign.negative ? locale._numberSymbols.minus : "" }
   else if negative { sign = settings.sign.negative ? locale._numberSymbols.minus : "" }
   else { sign = settings.sign.positive ? "+" : "" }
   return sign + prefix + body + suffix
@@ -490,7 +497,8 @@ public struct FloatingPointFormatStyle<Value: BinaryFloatingPoint>: FormatStyle,
 
 /// A currency amount in the locale's way (symbol, its place, the code's
 /// usual fraction digits), through NumberFormatter.
-internal func _formatCurrency(_ value: Double, _ code: String, _ settings: _NumberSettings, _ locale: Locale) -> String {
+internal func _formatCurrency(_ value: Double, _ code: String, _ settings: _NumberSettings, _ locale: Locale,
+                              exact: Decimal? = nil) -> String {
   let f = NumberFormatter()
   f.locale = locale
   f.numberStyle = .currency
@@ -500,6 +508,7 @@ internal func _formatCurrency(_ value: Double, _ code: String, _ settings: _Numb
     if let mx = p.maxFraction { f.maximumFractionDigits = mx }
   }
   if !settings.grouping { f.usesGroupingSeparator = false }
+  if let d = exact, settings.scale == 1 { return f.string(from: NSDecimalNumber(decimal: d)) ?? "" }
   return f.string(from: NSNumber(value: value * settings.scale)) ?? ""
 }
 internal func _parseCurrency(_ text: String, _ code: String, _ locale: Locale) -> Double? {
@@ -616,9 +625,36 @@ extension Decimal {
   public func scale(_ multiplicand: Double) -> Self { return _with { $0.scale = multiplicand } }
     public init(locale: Locale = .autoupdatingCurrent) { self.locale = locale }
     public func format(_ value: Decimal) -> String {
-      return _formatNumber(NSDecimalNumber(decimal: value).doubleValue, _settings, locale: locale, defaultMaxFraction: 3)
+      // from the Decimal's own digits, which a Double would round
+      return _formatNumber(NSDecimalNumber(decimal: value).doubleValue, _settings, locale: locale, defaultMaxFraction: 6,
+                           exact: value.description)
     }
     public func locale(_ locale: Locale) -> FormatStyle { var s = self; s.locale = locale; return s }
+
+    public struct Percent: Foundation.FormatStyle, Sendable, _BittenNumberStyle {
+      public var locale: Locale
+      public var _settings = _NumberSettings()
+
+  public func precision(_ p: NumberFormatStyleConfiguration.Precision) -> Self { return _with { $0.precision = p } }
+  public func grouping(_ g: NumberFormatStyleConfiguration.Grouping) -> Self { return _with { $0.grouping = g.on } }
+  public func sign(strategy: NumberFormatStyleConfiguration.SignDisplayStrategy) -> Self { return _with { $0.sign = strategy } }
+  public func notation(_ n: NumberFormatStyleConfiguration.Notation) -> Self { return _with { $0.notation = n } }
+  public func decimalSeparator(strategy: NumberFormatStyleConfiguration.DecimalSeparatorDisplayStrategy) -> Self {
+    return _with { $0.decimalAlways = strategy.always }
+  }
+  public func rounded(rule: FloatingPointRoundingRule = .toNearestOrEven, increment: Double? = nil) -> Self {
+    return _with { $0.roundingRule = _ruleCode(rule); $0.roundingIncrement = increment }
+  }
+  public func scale(_ multiplicand: Double) -> Self { return _with { $0.scale = multiplicand } }
+      public init(locale: Locale = .autoupdatingCurrent) { self.locale = locale }
+      /// 0.12 is "12%": the value times 100, from its own digits.
+      public func format(_ value: Decimal) -> String {
+        return _formatNumber(NSDecimalNumber(decimal: value).doubleValue * 100, _settings, locale: locale, defaultMaxFraction: 6,
+                             prefix: locale._percentAffixes.0, suffix: locale._percentAffixes.1, exact: value.description,
+                             exactShift: 2)
+      }
+      public func locale(_ locale: Locale) -> Percent { var s = self; s.locale = locale; return s }
+    }
 
     public struct Currency: Foundation.FormatStyle, Sendable, _BittenNumberStyle {
       public var locale: Locale
@@ -638,7 +674,7 @@ extension Decimal {
   public func scale(_ multiplicand: Double) -> Self { return _with { $0.scale = multiplicand } }
       public init(code: String, locale: Locale = .autoupdatingCurrent) { currencyCode = code; self.locale = locale }
       public func format(_ value: Decimal) -> String {
-        return _formatCurrency(NSDecimalNumber(decimal: value).doubleValue, currencyCode, _settings, locale)
+        return _formatCurrency(NSDecimalNumber(decimal: value).doubleValue, currencyCode, _settings, locale, exact: value)
       }
       public func locale(_ locale: Locale) -> Currency { var s = self; s.locale = locale; return s }
     }
@@ -653,6 +689,13 @@ extension Decimal {
     }
     self = NSDecimalNumber(value: v).decimalValue
   }
+  public init(_ value: String, format: FormatStyle.Percent, lenient: Bool = true) throws {
+    guard let v = _parseNumber(value, locale: format.locale, lenient: lenient) else {
+      throw _FormatError(description: "Cannot parse \(value) as a percentage")
+    }
+    // "12%" is 0.12, "12" alone too
+    self = Decimal(string: String(value.contains("%") ? v : v / 100)) ?? NSDecimalNumber(value: v).decimalValue
+  }
   public init(_ value: String, format: FormatStyle.Currency, lenient: Bool = true) throws {
     guard let v = _parseCurrency(value, format.currencyCode, format.locale) else {
       throw _FormatError(description: "Cannot parse \(value) as an amount")
@@ -662,6 +705,9 @@ extension Decimal {
 }
 extension FormatStyle where Self == Decimal.FormatStyle {
   public static var number: Decimal.FormatStyle { return Decimal.FormatStyle() }
+}
+extension FormatStyle where Self == Decimal.FormatStyle.Percent {
+  public static var percent: Decimal.FormatStyle.Percent { return Decimal.FormatStyle.Percent() }
 }
 extension FormatStyle where Self == Decimal.FormatStyle.Currency {
   public static func currency(code: String) -> Decimal.FormatStyle.Currency { return .init(code: code) }

@@ -1,7 +1,7 @@
 // Decimal (the C struct NSDecimal): sign, a 128-bit mantissa in 16-bit
 // words and a base-10 exponent in -128...127. Arithmetic works on the
-// mantissa as a little-endian array of words, keeping at most 38 decimal
-// digits and rounding the rest away.
+// mantissa as a little-endian array of words, keeping what fits 128 bits (38 or 39 decimal
+// digits) and rounding the rest away.
 
 public typealias Decimal = NSDecimal
 
@@ -255,7 +255,7 @@ extension Decimal {
     var dropped = false
     while i < b.count && b[i] >= 48 && b[i] <= 57 {
       sawDigit = true
-      if !dropped && m.digitCount < 38 { _ = m.mulAdd(10, UInt32(b[i] - 48)) } else { dropped = true; exponent += 1 }
+      if !dropped, case var probe = m, !probe.mulAdd(10, UInt32(b[i] - 48)) { m = probe } else { dropped = true; exponent += 1 }
       i += 1
     }
     let separator: UInt8 = locale.map { $0.identifier.hasPrefix("de") || $0.identifier.hasPrefix("fr") ? 44 : 46 } ?? 46
@@ -263,7 +263,7 @@ extension Decimal {
       i += 1
       while i < b.count && b[i] >= 48 && b[i] <= 57 {
         sawDigit = true
-        if !dropped && m.digitCount < 38 { _ = m.mulAdd(10, UInt32(b[i] - 48)); exponent -= 1 } else { dropped = true }
+        if !dropped, case var probe = m, !probe.mulAdd(10, UInt32(b[i] - 48)) { m = probe; exponent -= 1 } else { dropped = true }
         i += 1
       }
     }
@@ -389,7 +389,12 @@ extension Decimal {
       _ = num.mulAdd(10)
       e -= 1
     }
-    let q = _decimalDivide(num, b.m)
+    var q = _decimalDivide(num, b.m)
+    // a quotient keeps 38 significant digits, cut off (2/3 is 0.666...66)
+    while q.digitCount > 38 {
+      _ = q.divSmall(10)
+      e += 1
+    }
     return Decimal(_parts: _DecimalParts(negative: a.negative != b.negative, m: q, exponent: e))
   }
   public static func += (lhs: inout Decimal, rhs: Decimal) { lhs = lhs + rhs }
@@ -547,3 +552,78 @@ public func _NSDecimalRound(_ result: UnsafeMutablePointer<Decimal>, _ number: U
 }
 
 public func NSDecimalString(_ dcm: UnsafePointer<Decimal>, _ locale: Any?) -> String { return dcm.pointee.description }
+
+// MARK: - NSDecimal arithmetic for C and NSDecimalNumber
+// (NSCalculationError: 0 none, 1 loss of precision, 2 underflow, 3 overflow,
+// 4 divide by zero; NSDecimal's arithmetic rounds to 38 digits itself)
+
+private func _calculated(_ r: UnsafeMutablePointer<Decimal>, _ v: Decimal, _ inputs: Decimal...) -> UInt {
+  r.pointee = v
+  return v.isNaN && !inputs.contains(where: { $0.isNaN }) ? 3 : 0
+}
+@_cdecl("NSDecimalAdd")
+public func _NSDecimalAdd(_ r: UnsafeMutablePointer<Decimal>, _ a: UnsafePointer<Decimal>, _ b: UnsafePointer<Decimal>,
+                          _ mode: UInt) -> UInt {
+  return _calculated(r, a.pointee + b.pointee, a.pointee, b.pointee)
+}
+@_cdecl("NSDecimalSubtract")
+public func _NSDecimalSubtract(_ r: UnsafeMutablePointer<Decimal>, _ a: UnsafePointer<Decimal>, _ b: UnsafePointer<Decimal>,
+                               _ mode: UInt) -> UInt {
+  return _calculated(r, a.pointee - b.pointee, a.pointee, b.pointee)
+}
+@_cdecl("NSDecimalMultiply")
+public func _NSDecimalMultiply(_ r: UnsafeMutablePointer<Decimal>, _ a: UnsafePointer<Decimal>, _ b: UnsafePointer<Decimal>,
+                               _ mode: UInt) -> UInt {
+  return _calculated(r, a.pointee * b.pointee, a.pointee, b.pointee)
+}
+@_cdecl("NSDecimalDivide")
+public func _NSDecimalDivide(_ r: UnsafeMutablePointer<Decimal>, _ a: UnsafePointer<Decimal>, _ b: UnsafePointer<Decimal>,
+                             _ mode: UInt) -> UInt {
+  if b.pointee.isZero { r.pointee = .nan; return 4 }
+  return _calculated(r, a.pointee / b.pointee, a.pointee, b.pointee)
+}
+@_cdecl("NSDecimalPower")
+public func _NSDecimalPower(_ r: UnsafeMutablePointer<Decimal>, _ n: UnsafePointer<Decimal>, _ power: UInt, _ mode: UInt) -> UInt {
+  var v: Decimal = 1
+  for _ in 0..<power { v = v * n.pointee; if v.isNaN { break } }
+  return _calculated(r, v, n.pointee)
+}
+@_cdecl("NSDecimalMultiplyByPowerOf10")
+public func _NSDecimalMultiplyByPowerOf10(_ r: UnsafeMutablePointer<Decimal>, _ n: UnsafePointer<Decimal>, _ power: Int16,
+                                          _ mode: UInt) -> UInt {
+  var v = n.pointee
+  if !v.isNaN && !v.isZero {
+    let e = Int(v._exponent) + Int(power)
+    if e > 127 { r.pointee = .nan; return 3 }
+    if e < -128 { r.pointee = 0; return 2 }
+    v._exponent = Int32(e)
+  }
+  r.pointee = v
+  return 0
+}
+@_cdecl("NSDecimalCompare")
+public func _NSDecimalCompare(_ a: UnsafePointer<Decimal>, _ b: UnsafePointer<Decimal>) -> Int {
+  return a.pointee < b.pointee ? -1 : a.pointee == b.pointee ? 0 : 1
+}
+@_cdecl("NSDecimalCopy")
+public func _NSDecimalCopy(_ dest: UnsafeMutablePointer<Decimal>, _ src: UnsafePointer<Decimal>) { dest.pointee = src.pointee }
+@_cdecl("NSDecimalCompact")
+public func _NSDecimalCompact(_ n: UnsafeMutablePointer<Decimal>) { n.pointee = n.pointee + 0 }
+@_cdecl("NSDecimalIsNotANumber")
+public func _NSDecimalIsNotANumber(_ n: UnsafePointer<Decimal>) -> Bool { return n.pointee.isNaN }
+/// The decimal's plain digits ("-1234.5678", "NaN") into a buffer; its length.
+@_cdecl("_bn_decimal_description")
+public func _bn_decimal_description(_ n: UnsafePointer<Decimal>, _ buf: UnsafeMutablePointer<CChar>, _ size: Int) -> Int {
+  let s = Array(n.pointee.description.utf8CString)
+  let count = Swift.min(s.count, size)
+  for i in 0..<count { buf[i] = s[i] }
+  if count > 0 { buf[count - 1] = 0 }
+  return count - 1
+}
+/// A decimal read from text ("12.5", "1e20"); false if it is not one.
+@_cdecl("_bn_decimal_from_string")
+public func _bn_decimal_from_string(_ out: UnsafeMutablePointer<Decimal>, _ text: UnsafePointer<CChar>) -> Bool {
+  guard let d = Decimal(string: String(cString: text)) else { out.pointee = .nan; return false }
+  out.pointee = d
+  return true
+}

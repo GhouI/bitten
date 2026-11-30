@@ -107,11 +107,21 @@ typedef NS_CLOSED_ENUM(NSUInteger, NSCalculationError) {
     NSCalculationDivideByZero
 };
 void NSDecimalRound(NSDecimal *result, const NSDecimal *number, NSInteger scale, NSRoundingMode roundingMode);
+NSCalculationError NSDecimalAdd(NSDecimal *result, const NSDecimal *leftOperand, const NSDecimal *rightOperand, NSRoundingMode roundingMode);
+NSCalculationError NSDecimalSubtract(NSDecimal *result, const NSDecimal *leftOperand, const NSDecimal *rightOperand, NSRoundingMode roundingMode);
+NSCalculationError NSDecimalMultiply(NSDecimal *result, const NSDecimal *leftOperand, const NSDecimal *rightOperand, NSRoundingMode roundingMode);
+NSCalculationError NSDecimalDivide(NSDecimal *result, const NSDecimal *leftOperand, const NSDecimal *rightOperand, NSRoundingMode roundingMode);
+NSCalculationError NSDecimalPower(NSDecimal *result, const NSDecimal *number, NSUInteger power, NSRoundingMode roundingMode);
+NSCalculationError NSDecimalMultiplyByPowerOf10(NSDecimal *result, const NSDecimal *number, short power, NSRoundingMode roundingMode);
+void NSDecimalCopy(NSDecimal *destination, const NSDecimal *source);
+void NSDecimalCompact(NSDecimal *number);
+BOOL NSDecimalIsNotANumber(const NSDecimal *dcm);
 typedef NS_CLOSED_ENUM(NSInteger, NSComparisonResult) {
     NSOrderedAscending = -1, NSOrderedSame = 0, NSOrderedDescending = 1
 } NS_SWIFT_NAME(ComparisonResult);
 typedef NSComparisonResult (^NSComparator)(id a, id b);
 typedef NS_OPTIONS(NSUInteger, NSSortOptions) { NSSortConcurrent = 1UL << 0, NSSortStable = 1UL << 4 };
+NSComparisonResult NSDecimalCompare(const NSDecimal *leftOperand, const NSDecimal *rightOperand);
 typedef NSUInteger NSStringEncoding;
 enum {
     NSASCIIStringEncoding = 1,
