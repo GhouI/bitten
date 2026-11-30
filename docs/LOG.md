@@ -7616,3 +7616,18 @@ their identity when nothing in them changed. A measurement of the
 environment writes in two Shortcuts-page visits (which types, how many,
 which compare) is now recorded there, with what interning would need.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Duration format styles, differential-tested
+
+A new differential test (65 cases against swift-foundation, en_US) found
+`Duration`'s format styles off in five ways: `.condensedAbbreviated` used
+narrow labels ("2d 23h" for "2 days 23 hr"); the last unit shown was not
+rounded with carries ("60m" for "1h"; "11d 13h" for "11 days 14 hr" when
+`maximumUnitCount` cuts the rest); `.show` zero units left out leading
+zeros; and the clock patterns ignored `padHourToLength`/`padMinuteToLength`
+and `fractionalSecondsLength` ("1:01" for "01:01.25") and printed long
+leading fields without grouping ("1440:00" for "1,440:00"). The units
+shown are now chosen first, the total rounded to the smallest of them and
+split again; the patterns keep their padding and fraction length.
+- Test: tests/swiftlib/relbehaviour.swift (made with the Linux toolchain).
+Target app (total `^MISSING`): 0 -> 0.
