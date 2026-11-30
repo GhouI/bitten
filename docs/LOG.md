@@ -7958,3 +7958,19 @@ a reciprocal converter (miles per gallon against litres per 100 km), plus
 `UnitConcentrationMass.millimolesPerLiter(withGramsPerMole:)`.
 - Test: tests/swiftlib/unbehaviour.swift (106 conversions).
 Target app (total `^MISSING`): 0 -> 0.
+
+## DispatchQueue as a Combine scheduler; throttle
+
+`DispatchQueue` was not a Combine `Scheduler`, so `.receive(on:
+DispatchQueue.main)`, `.delay(for:scheduler: someQueue)` and the like did
+not compile; only RunLoop and ImmediateScheduler were. Combine now
+declares the conformance, as Apple's does: `DispatchQueue.SchedulerTimeType`
+over a DispatchTime, its `Stride` in nanoseconds (`.milliseconds(1500)`
+equals `.seconds(1.5)`, and literals are seconds), `SchedulerOptions`
+(QoS, flags, group), and a repeating schedule that stops when cancelled.
+`throttle(for:scheduler:latest:)` did not exist either: it passes the
+first value at once, then at the end of each interval in which more came
+the latest (or the first) of them, and a value still held when upstream
+finishes goes out before the completion.
+- Test: tests/swiftlib/combinetime.swift.
+Target app (total `^MISSING`): 0 -> 0.
