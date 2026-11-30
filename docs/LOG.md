@@ -7608,3 +7608,11 @@ alternating length, aligned; all were an I-beam).
 - Test: tests/appkit/symbols.m (clipboard is not stacked pages; left and
   right alignment differ).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Docs: what keeping environment identity would take
+
+The incremental-update plan in docs/NEXT.md needs environments that keep
+their identity when nothing in them changed. A measurement of the
+environment writes in two Shortcuts-page visits (which types, how many,
+which compare) is now recorded there, with what interning would need.
+Target app (total `^MISSING`): 0 -> 0.
