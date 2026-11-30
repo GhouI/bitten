@@ -404,6 +404,14 @@ static int glyph(struct pen *p, const struct sym *s) {
         box(p, 0.25, 0.25, 0.5, 0.5, 0.05);
         return 1;
     }
+    if (!strcmp(b, "key")) {
+        /* a bow, a shaft and two teeth */
+        ring(p, 0.3, 0.5, 0.15);
+        seg(p, 0.45, 0.5, 0.88, 0.5);
+        seg(p, 0.72, 0.5, 0.72, 0.64);
+        seg(p, 0.84, 0.5, 0.84, 0.6);
+        return 1;
+    }
     if (!strcmp(b, "bolt")) {
         /* bolt.horizontal lies on its side */
         const CGFloat pts[6][2] = {{0.58, 0.1}, {0.28, 0.55}, {0.5, 0.55}, {0.42, 0.9}, {0.72, 0.45}, {0.5, 0.45}};
@@ -696,9 +704,8 @@ static int content_base(const struct sym *s) {
 
 /* Draws the symbol `name` into (x, y, w, h) of `c` in the given colour;
  * `flipped` says whether the context's y runs down. Exported for SwiftUI. */
-__attribute__((visibility("default"))) void bn_draw_symbol(CGContextRef c, const char *name, double x, double y,
-                                                         double w, double h, double r, double g, double b, double a,
-                                                         int flipped) {
+static void draw_symbol_plain(CGContextRef c, const char *name, double x, double y, double w, double h, double r,
+                              double g, double b, double a, int flipped) {
     if (!c || !name || w <= 0 || h <= 0) return;
     struct sym s;
     parse(&s, name);
@@ -808,3 +815,38 @@ __attribute__((visibility("default"))) void bn_draw_symbol(CGContextRef c, const
     CGPathRelease(glyphpen.fill);
     CGContextRestoreGState(c);
 }
+
+/* "base.badge.mark" (person.badge.clock, folder.badge.questionmark,
+ * macwindow.badge.plus): the base symbol with a small mark at its bottom
+ * right, cut out of it with a gap, as SF Symbols draws badges. The cut is
+ * made in a transparency layer, so it never shows what is behind the
+ * symbol through the view under it. */
+__attribute__((visibility("default"))) void bn_draw_symbol(CGContextRef c, const char *name, double x, double y,
+                                                         double w, double h, double r, double g, double b, double a,
+                                                         int flipped) {
+    const char *badge = name ? strstr(name, ".badge.") : NULL;
+    if (!c || !badge || w <= 0 || h <= 0 || badge == name) {
+        draw_symbol_plain(c, name, x, y, w, h, r, g, b, a, flipped);
+        return;
+    }
+    char base[96];
+    size_t n = (size_t)(badge - name);
+    if (n >= sizeof base) n = sizeof base - 1;
+    memcpy(base, name, n);
+    base[n] = 0;
+    const char *mark = badge + strlen(".badge.");
+    CGFloat side = fmin(w, h), ox = x + (w - side) / 2, oy = y + (h - side) / 2;
+    /* the mark's centre and size, in the unit square (y down) */
+    const CGFloat cx = 0.76, cy = 0.76, cut = 0.3, ms = 0.42;
+    CGFloat dx = ox + cx * side, dy = flipped ? oy + cy * side : oy + side - cy * side;
+    CGRect square = CGRectMake(ox - 1, oy - 1, side + 2, side + 2);
+    CGContextSaveGState(c);
+    CGContextBeginTransparencyLayerWithRect(c, square, NULL);
+    draw_symbol_plain(c, base, x, y, w, h, r, g, b, a, flipped);
+    CGContextSetBlendMode(c, kCGBlendModeClear);
+    CGContextFillEllipseInRect(c, CGRectMake(dx - cut * side, dy - cut * side, 2 * cut * side, 2 * cut * side));
+    CGContextEndTransparencyLayer(c);
+    CGContextRestoreGState(c);
+    draw_symbol_plain(c, mark, dx - ms * side / 2, dy - ms * side / 2, ms * side, ms * side, r, g, b, a, flipped);
+}
+
