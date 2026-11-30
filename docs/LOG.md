@@ -7864,3 +7864,24 @@ fields, 1 January 00:00 of the epoch's year in the zone (1969 in New
 York), where NSDateFormatter alone keeps 2000-01-01.
 - Test: tests/swiftlib/dpbehaviour.swift (104 cases, ten locales).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Date.IntervalFormatStyle
+
+`Date.IntervalFormatStyle` (`(a..<b).formatted(.interval)`, "Feb 17 –
+28, 2031", "3:46 – 8:59 PM") did not exist. As in swift-foundation, which
+asks ICU's interval formatter, the style's date and time styles or fields
+make a skeleton, and the largest field in which the two dates differ
+(year, month, day, AM/PM, hour, minute, second) picks how the range is
+written: the first date alone, both dates joined, both in a skeleton
+widened by the differing fields ("17.02. 15:46 – 28.02. 20:59"), or
+ICU's interval pattern, whose first part takes the first date and the rest
+the second. ICU has no API for those patterns, so
+`tools/gen-interval-locales.py` reads them back from formatted ranges for
+26 skeletons in 39 locales: dates whose fields all print differently, the
+text split into the skeleton pattern's fields and literals, cut at the
+first field that repeats (as ICU cuts it), and checked by formatting the
+range again. `Range<Date>.formatted()` and `formatted(date:time:)` come
+with it.
+- Test: tests/swiftlib/ivbehaviour.swift (80 cases, ten locales, on
+  other dates than those the patterns were read from).
+Target app (total `^MISSING`): 0 -> 0.
