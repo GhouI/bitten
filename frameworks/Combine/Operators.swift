@@ -539,41 +539,8 @@ extension Publishers {
       self.latest = latest
     }
     public func receive<S: Subscriber>(subscriber: S) where Failure == S.Failure, Output == S.Input {
-      let sched = scheduler, every = interval, keepLatest = latest
-      var held: Output? = nil
-      var open = false
-      var done = false
-      func window(_ op: _OperatorSubscription<Output, Failure, S>) {
-        sched.schedule(after: sched.now.advanced(by: every), tolerance: sched.minimumTolerance, options: nil) { [weak op] in
-          guard let op, !done else { return }
-          if let v = held {
-            held = nil
-            op.emit(v)
-            window(op)
-          } else {
-            open = false
-          }
-        }
-      }
-      upstream.receive(subscriber: _OperatorSubscription<Output, Failure, S>(
-        subscriber,
-        value: { v, op in
-          if !open {
-            open = true
-            sched.schedule(options: nil) { [weak op] in op?.emit(v) }
-            window(op)
-          } else if keepLatest || held == nil {
-            held = v
-          }
-          return .none
-        },
-        completion: { c, op in
-          sched.schedule(options: nil) {
-            done = true
-            if let v = held { held = nil; op.emit(v) }
-            op.finish(c)
-          }
-        }))
+      upstream.receive(subscriber: _ThrottleSubscription(
+        subscriber, scheduler: scheduler, interval: interval, latest: latest))
     }
   }
 
