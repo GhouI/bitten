@@ -52,6 +52,8 @@ extension AttributeScopes {
     }
     public let link: LinkAttribute
     public let inlinePresentationIntent: InlinePresentationIntentAttribute
+    public let presentationIntent: PresentationIntentAttribute
+    public let imageURL: ImageURLAttribute
     public let languageIdentifier: LanguageIdentifierAttribute
     public let alternateDescription: AlternateDescriptionAttribute
   }

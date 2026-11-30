@@ -791,14 +791,63 @@ final class _LocalizedTextStorage: AnyTextStorage, @unchecked Sendable {
     self.table = table
     self.bundle = bundle
   }
-  override func resolve() -> String {
+  /// The localized text before Markdown is read.
+  var source: String {
     let b = bundle ?? Bundle.main
     let fmt = b.localizedString(forKey: key.key, value: key.key, table: table)
     return key.format(fmt)
   }
+  /// Its inline Markdown, as SwiftUI reads a string key's ("**bold**",
+  /// "`code`", links): only a key without interpolated values, so a value
+  /// shown in it (a file name like "__init__.py") stays as it is.
+  var markdown: AttributedString? {
+    guard key.arguments.isEmpty, _TextMarkdown.mayHaveMarkup(key.key) else { return nil }
+    return _TextMarkdown.parse(source)
+  }
+  override func resolve() -> String {
+    if let m = markdown { return String(m.characters) }
+    return source
+  }
+}
+/// Text drawn from an AttributedString.
+final class _AttributedTextStorage: AnyTextStorage, @unchecked Sendable {
+  let content: AttributedString
+  init(_ content: AttributedString) { self.content = content }
+  override func resolve() -> String { return String(content.characters) }
+  override func isEqual(to other: AnyTextStorage) -> Bool {
+    return (other as? _AttributedTextStorage).map { $0.content == content } ?? false
+  }
+}
+/// Inline Markdown in string keys, parsed once per string.
+enum _TextMarkdown {
+  nonisolated(unsafe) static var cache: [String: AttributedString] = [:]
+  static func mayHaveMarkup(_ s: String) -> Bool {
+    return s.contains { $0 == "*" || $0 == "_" || $0 == "`" || $0 == "~" || $0 == "[" || $0 == "\\" || $0 == "<" }
+  }
+  static func parse(_ s: String) -> AttributedString? {
+    if let m = cache[s] { return m }
+    let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    guard let m = try? AttributedString(markdown: s, options: options) else { return nil }
+    if cache.count > 4096 { cache.removeAll() }
+    cache[s] = m
+    return m
+  }
+}
+/// One styled stretch of a text's characters.
+internal struct _TextRun {
+  var count: Int
+  var font: Font
+  var paint: _Paint?
+  var strikethrough = false
+  var underline = false
 }
 @usableFromInline
 internal class AnyTextModifier: @unchecked Sendable {}
+/// Strikethrough or underline.
+internal final class _TextDecorationModifier: AnyTextModifier, @unchecked Sendable {
+  let underline: Bool
+  init(underline: Bool) { self.underline = underline }
+}
 /// A foreground style that is not a plain colour (`.secondary`, a gradient
 /// as its colour...): resolved where the text is, against its environment.
 internal final class _TextStyleModifier: AnyTextModifier, @unchecked Sendable {
@@ -859,6 +908,10 @@ public struct Text: Equatable, Sendable {
     storage = .anyTextStorage(_LocalizedTextStorage(key, table: tableName, bundle: bundle))
   }
   public init(_ date: Date, style: DateStyle) { storage = .verbatim(style.format(date)) }
+  /// The attributed string's text, its runs styled (bold, italic, code,
+  /// strikethrough, links in the accent colour).
+  @_disfavoredOverload
+  public init(_ attributedContent: AttributedString) { storage = .anyTextStorage(_AttributedTextStorage(attributedContent)) }
 
   public struct DateStyle: Sendable {
     let format: @Sendable (Date) -> String
@@ -904,8 +957,12 @@ public struct Text: Equatable, Sendable {
   public func kerning(_ kerning: CGFloat) -> Text { return adding(.kerning(kerning)) }
   public func tracking(_ tracking: CGFloat) -> Text { return adding(.tracking(tracking)) }
   public func baselineOffset(_ offset: CGFloat) -> Text { return adding(.baseline(offset)) }
-  public func underline(_ isActive: Bool = true, color: Color? = nil) -> Text { return self }
-  public func strikethrough(_ isActive: Bool = true, color: Color? = nil) -> Text { return self }
+  public func underline(_ isActive: Bool = true, color: Color? = nil) -> Text {
+    return isActive ? adding(.anyTextModifier(_TextDecorationModifier(underline: true))) : self
+  }
+  public func strikethrough(_ isActive: Bool = true, color: Color? = nil) -> Text {
+    return isActive ? adding(.anyTextModifier(_TextDecorationModifier(underline: false))) : self
+  }
   public func textCase(_ c: Case?) -> Text {
     switch c {
     case .uppercase?: return Text(verbatim: _string.uppercased())._with(modifiers)
@@ -925,6 +982,61 @@ public struct Text: Equatable, Sendable {
     return Text(storage: .anyTextStorage(_ConcatenatedTextStorage(a, b)))
   }
   private init(storage: Storage) { self.storage = storage }
+
+  /// The text's styled runs when it has more than one style (concatenated
+  /// texts, Markdown, an AttributedString, a decoration); nil otherwise.
+  internal func _styledRuns(in environment: EnvironmentValues) -> (string: String, runs: [_TextRun])? {
+    var parts: [(String, _TextRun)] = []
+    // whether any part is styled by Markdown, an AttributedString or a decoration
+    var rich = false
+    func collect(_ t: Text, _ base: _TextRun) {
+      var style = base
+      for m in t.modifiers {
+        switch m {
+        case .font(let f?): style.font = f
+        case .weight(let w?): style.font = style.font.weight(w)
+        case .italic: style.font = style.font.italic()
+        case .color(let c?): style.paint = c.resolve(in: environment).paint
+        case .anyTextModifier(let m as _TextStyleModifier): style.paint = m.style._paint(in: environment)
+        case .anyTextModifier(let d as _TextDecorationModifier):
+          if d.underline { style.underline = true } else { style.strikethrough = true }
+        default: break
+        }
+      }
+      switch t.storage {
+      case .verbatim(let s): parts.append((s, style))
+      case .anyTextStorage(let c as _ConcatenatedTextStorage):
+        collect(c.first, style)
+        collect(c.second, style)
+      case .anyTextStorage(let l as _LocalizedTextStorage):
+        if let m = l.markdown { attributed(m, style) } else { parts.append((l.source, style)) }
+      case .anyTextStorage(let a as _AttributedTextStorage): attributed(a.content, style)
+      case .anyTextStorage(let other): parts.append((other.resolve(), style))
+      }
+    }
+    func attributed(_ a: AttributedString, _ style: _TextRun) {
+      rich = true
+      for run in a.runs {
+        var r = style
+        if let i = run.inlinePresentationIntent {
+          if i.contains(.stronglyEmphasized) { r.font = r.font.weight(.bold) }
+          if i.contains(.emphasized) { r.font = r.font.italic() }
+          if i.contains(.code) { r.font = r.font.monospaced() }
+          if i.contains(.strikethrough) { r.strikethrough = true }
+        }
+        if run.link != nil { r.paint = Color.accentColor.resolve(in: environment).paint }
+        if let f = run[AttributeScopes.SwiftUIAttributes.FontAttribute.self] { r.font = f }
+        if let c = run[AttributeScopes.SwiftUIAttributes.ForegroundColorAttribute.self] { r.paint = c.resolve(in: environment).paint }
+        parts.append((String(a[run.range].characters), r))
+      }
+    }
+    collect(self, _TextRun(count: 0, font: environment.font ?? .body, paint: nil))
+    let styled = parts.filter { !$0.0.isEmpty }
+    let decorated = styled.contains { $0.1.strikethrough || $0.1.underline }
+    // one style throughout: the plain path
+    if styled.count <= 1 && !rich && !decorated { return nil }
+    return (styled.map { $0.0 }.joined(), styled.map { var r = $0.1; r.count = $0.0.count; return r })
+  }
 
   /// The font and colour this text draws with in `environment`.
   internal func _attributes(in environment: EnvironmentValues) -> (Font, _Paint?) {
@@ -951,7 +1063,10 @@ extension Text: View {
     let t = view.value
     let (font, paint) = t._attributes(in: inputs.environment)
     let p = paint ?? ForegroundStyle()._paint(in: inputs.environment)
-    return _ViewOutputs(_TextNode(string: t._string, font: font, paint: p, environment: inputs.environment))
+    let styled = t._styledRuns(in: inputs.environment)
+    let node = _TextNode(string: styled?.string ?? t._string, font: font, paint: p, environment: inputs.environment)
+    node.runs = styled?.runs
+    return _ViewOutputs(node)
   }
 }
 
@@ -1059,6 +1174,9 @@ internal final class _TextNode: _ViewNode {
   let string: String
   let font: Font
   let paint: _Paint
+  /// Styled runs over the string (concatenated Text, Markdown, an
+  /// AttributedString); nil for text in one style.
+  var runs: [_TextRun]?
   init(string: String, font: Font, paint: _Paint, environment: EnvironmentValues) {
     self.string = string
     self.font = font
@@ -1066,7 +1184,28 @@ internal final class _TextNode: _ViewNode {
     super.init(environment: environment)
   }
   var lineHeight: CGFloat { return _TextRenderer.metrics(font).lineHeight }
-  func width(of s: Substring) -> CGFloat { return _TextRenderer.width(String(s), font: font) }
+  func width(of s: Substring) -> CGFloat {
+    guard let runs else { return _TextRenderer.width(String(s), font: font) }
+    var total: CGFloat = 0
+    for (part, run) in pieces(of: s, runs) { total += _TextRenderer.width(String(part), font: run.font) }
+    return total
+  }
+  /// A slice of the string cut where its runs change.
+  func pieces(of s: Substring, _ runs: [_TextRun]) -> [(Substring, _TextRun)] {
+    var out: [(Substring, _TextRun)] = []
+    let start = string.distance(from: string.startIndex, to: s.startIndex), end = start + s.count
+    var at = 0
+    for run in runs {
+      let lo = Swift.max(at, start), hi = Swift.min(at + run.count, end)
+      if lo < hi {
+        let a = s.index(s.startIndex, offsetBy: lo - start), b = s.index(s.startIndex, offsetBy: hi - start)
+        out.append((s[a..<b], run))
+      }
+      at += run.count
+      if at >= end { break }
+    }
+    return out
+  }
   /// Greedy word wrapping into `width`.
   /// The last wrapping asked for (measuring and drawing ask for the same
   /// one several times in a pass).
@@ -1190,8 +1329,25 @@ internal final class _TextNode: _ViewNode {
         let slack = Swift.max(0, frame._width - width(of: line))
         x += alignment == .center ? (slack / 2).rounded(.down) : slack
       }
-      _TextRenderer.draw(String(line), font: font, paint: paint, at: CGPoint(x: x, y: y),
-                         lineHeight: lineHeight, in: context)
+      if let runs, line == raw {
+        // run by run, each in its own font, colour and lines
+        let ascent = _TextRenderer.metrics(font).ascent
+        for (part, run) in pieces(of: raw, runs) {
+          let w = _TextRenderer.width(String(part), font: run.font)
+          let p = run.paint ?? paint
+          _TextRenderer.draw(String(part), font: run.font, paint: p, at: CGPoint(x: x, y: y), lineHeight: lineHeight, in: context)
+          if run.strikethrough {
+            p.fill(CGPathCreateWithRect(CGRect(_x: x, y: y + (ascent * 0.62).rounded(), width: w, height: 1), nil), in: context)
+          }
+          if run.underline {
+            p.fill(CGPathCreateWithRect(CGRect(_x: x, y: y + ascent + 1, width: w, height: 1), nil), in: context)
+          }
+          x += w
+        }
+      } else {
+        _TextRenderer.draw(String(line), font: font, paint: paint, at: CGPoint(x: x, y: y),
+                           lineHeight: lineHeight, in: context)
+      }
       y += lineHeight
     }
   }

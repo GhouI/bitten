@@ -8020,3 +8020,33 @@ a minute), ColorPicker a swatch, ShareLink a button that copies the item
   by width, a text editor's lines, a secure field's bullets, and the rest
   drawn).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Markdown: AttributedString(markdown:) and styled Text
+
+`AttributedString(markdown:)` (from a String, Data or URL, with
+`MarkdownParsingOptions`) did not exist, nor `PresentationIntent` and the
+image URL attribute. Inline syntax (strong, emphasis, code, strikethrough,
+links and autolinks resolved against a base URL, images, escapes,
+intraword underscores left alone) becomes InlinePresentationIntent, link
+and image URL attributes; `.inlineOnly` collapses whitespace,
+`.inlineOnlyPreservingWhitespace` keeps it, and `.full` reads blocks
+(paragraphs, ATX headers, ordered and unordered lists, quotes, fenced code,
+thematic breaks) into presentation intents with identities, soft and hard
+line breaks as intents, and the blocks' text run together, as Foundation
+does. There is no Markdown parser on Linux to compare with; the test
+follows Foundation's documented results.
+
+SwiftUI's Text drew every text in one style: concatenated texts lost
+their parts' styles, a string key's Markdown showed its asterisks,
+`.strikethrough()` and `.underline()` did nothing, and
+`Text(AttributedString)` drew plain characters. A text node now has styled
+runs (font, colour, strikethrough, underline), measured and drawn run by
+run; concatenation keeps each part's modifiers, a string key's inline
+Markdown is read (as SwiftUI does; not in a key with interpolated values,
+so a value such as "__init__.py" stays as it is), and an AttributedString's
+intents, links and SwiftUI font and colour attributes are drawn. Text in
+one style keeps the plain path.
+- Test: tests/swiftlib/markdown.swift; tests/swiftlib/swiftuimore.swift
+  (Markdown and concatenation draw as the styled text, strikethrough,
+  interpolated values, AttributedString).
+Target app (total `^MISSING`): 0 -> 0.
