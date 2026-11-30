@@ -334,6 +334,53 @@ static NSTimeZone *default_zone;
 }
 @end
 
+/* Each locale's list joins (CLDR's, generated): by identifier, then
+ * language, then en_US. */
+#include "NSListLocales.h"
+static const ListLocaleRow *list_locale_row(NSLocale *locale) {
+    NSString *ident = [locale.localeIdentifier stringByReplacingOccurrencesOfString:@"-" withString:@"_"] ?: @"";
+    NSString *lang = [[ident componentsSeparatedByString:@"_"] firstObject] ?: @"";
+    NSRange at = [ident rangeOfString:@"@"];
+    NSString *want = at.location == NSNotFound ? ident : [ident substringToIndex:at.location];
+    size_t n = sizeof list_locale_rows / sizeof *list_locale_rows;
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(list_locale_rows[i].id, want.UTF8String)) return &list_locale_rows[i];
+    NSString *prefix = [lang stringByAppendingString:@"_"];
+    for (size_t i = 0; i < n; i++)
+        if (lang.length && !strncmp(list_locale_rows[i].id, prefix.UTF8String, prefix.length)) return &list_locale_rows[i];
+    return &list_locale_rows[0];
+}
+
+/* An item isolated (U+2068 ... U+2069) when it holds a letter written the
+ * other way from the locale's language; the join before the last item
+ * changed by it (Spanish "y"/"e", "o"/"u"; Hebrew "ו-"/"ו"), as ICU does
+ * (the Swift list style's _listItem and _listJoin). */
+static BOOL rtl_char(unichar c) { return (c >= 0x0590 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFF); }
+static NSString *list_item(NSString *item, NSString *lang) {
+    BOOL rtlLocale = [@[ @"he", @"iw", @"ar", @"fa", @"ur", @"yi", @"ps", @"sd", @"ug", @"dv", @"ckb" ] containsObject:lang];
+    NSCharacterSet *letters = [NSCharacterSet letterCharacterSet];
+    for (NSUInteger i = 0; i < item.length; i++) {
+        unichar c = [item characterAtIndex:i];
+        BOOL r = rtl_char(c), l = !r && ([letters characterIsMember:c] || (c >= 0xE000 && c <= 0xF8FF));
+        if (rtlLocale ? l : r) return [NSString stringWithFormat:@"\u2068%@\u2069", item];
+    }
+    return item;
+}
+static NSString *list_join(const char *join, NSString *item, NSString *lang) {
+    NSString *j = @(join), *low = item.lowercaseString;
+    if ([lang isEqualToString:@"es"] && [j isEqualToString:@" y "]) {
+        BOOL e = [low hasPrefix:@"i"] ||
+                 ([low hasPrefix:@"hi"] && (low.length == 2 || ([low characterAtIndex:2] != 'a' && [low characterAtIndex:2] != 'e')));
+        return e ? @" e " : j;
+    }
+    if ([lang isEqualToString:@"es"] && [j isEqualToString:@" o "])
+        return [low hasPrefix:@"o"] || [low hasPrefix:@"ho"] || [low hasPrefix:@"8"] || [low isEqualToString:@"11"] ? @" u " : j;
+    if ([lang isEqualToString:@"he"] && [j hasSuffix:@"\u05D5-"] && item.length && [item characterAtIndex:0] >= 0x05D0 &&
+        [item characterAtIndex:0] <= 0x05EA)
+        return [j substringToIndex:j.length - 1];
+    return j;
+}
+
 @implementation NSListFormatter {
     NSLocale *_locale;
 }
@@ -349,13 +396,20 @@ static NSTimeZone *default_zone;
         NSString *s = _itemFormatter ? [_itemFormatter stringForObjectValue:item] : nil;
         [parts addObject:s ?: [item description]];
     }
+    const ListLocaleRow *row = list_locale_row(self.locale);
+    NSString *lang = [[[self.locale.localeIdentifier stringByReplacingOccurrencesOfString:@"-" withString:@"_"]
+        componentsSeparatedByString:@"_"] firstObject] ?: @"";
+    NSArray<NSString *> *raw = [parts copy];
+    for (NSUInteger i = 0; i < parts.count; i++) parts[i] = list_item(parts[i], lang);
     switch (parts.count) {
     case 0: return @"";
     case 1: return parts[0];
-    case 2: return [NSString stringWithFormat:@"%@ and %@", parts[0], parts[1]];
+    case 2: return [NSString stringWithFormat:@"%@%@%@", parts[0], list_join(row->two, raw[1], lang), parts[1]];
     default: {
-        NSArray *head = [parts subarrayWithRange:NSMakeRange(0, parts.count - 1)];
-        return [NSString stringWithFormat:@"%@, and %@", [head componentsJoinedByString:@", "], parts.lastObject];
+        NSMutableString *out = [NSMutableString stringWithFormat:@"%@%s%@", parts[0], row->start, parts[1]];
+        for (NSUInteger i = 2; i < parts.count; i++)
+            [out appendFormat:@"%@%@", i == parts.count - 1 ? list_join(row->end, raw[i], lang) : @(row->middle), parts[i]];
+        return out;
     }
     }
 }

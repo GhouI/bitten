@@ -152,6 +152,31 @@ int main(void) {
     EQ([r localizedStringFromTimeInterval:0], @"now");
     EQ([r localizedStringFromTimeInterval:-8 * 86400], @"last week");
 
+    /* NSListFormatter in other locales: CLDR's joins (as the native list
+     * style gives them), Spanish and Hebrew joins changed by the last item,
+     * and items of the other writing direction isolated */
+    {
+        NSListFormatter *lf = [NSListFormatter new];
+        NSArray *abcd = @[ @"A", @"B", @"C", @"D" ];
+        lf.locale = [NSLocale localeWithLocaleIdentifier:@"en_US"];
+        EQ([lf stringFromItems:abcd], @"A, B, C, and D");
+        EQ([lf stringFromItems:(@[ @"pan", @"\u05E9\u05DC\u05D5\u05DD" ])], @"pan and \u2068\u05E9\u05DC\u05D5\u05DD\u2069");
+        lf.locale = [NSLocale localeWithLocaleIdentifier:@"en_GB"];
+        EQ([lf stringFromItems:abcd], @"A, B, C and D");
+        lf.locale = [NSLocale localeWithLocaleIdentifier:@"ja_JP"];
+        EQ([lf stringFromItems:abcd], @"A\u3001B\u3001C\u3001D");
+        lf.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+        EQ([lf stringFromItems:abcd], @"A\u3001B\u3001C\u548CD");
+        lf.locale = [NSLocale localeWithLocaleIdentifier:@"ru_RU"];
+        EQ([lf stringFromItems:(@[ @"A", @"B" ])], @"A \u0438 B");
+        lf.locale = [NSLocale localeWithLocaleIdentifier:@"es_ES"];
+        EQ([lf stringFromItems:(@[ @"pan", @"iglesia" ])], @"pan e iglesia");
+        EQ([lf stringFromItems:(@[ @"pan", @"hielo" ])], @"pan y hielo");
+        lf.locale = [NSLocale localeWithLocaleIdentifier:@"he_IL"];
+        EQ([lf stringFromItems:(@[ @"1", @"A" ])], @"1 \u05D5-\u2068A\u2069");
+        EQ([lf stringFromItems:(@[ @"A", @"\u05E9\u05DC\u05D5\u05DD" ])], @"\u2068A\u2069 \u05D5\u05E9\u05DC\u05D5\u05DD");
+    }
+
     puts("formatters ok");
     return 0;
 }

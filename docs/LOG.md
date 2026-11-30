@@ -7776,3 +7776,27 @@ where the last ended) or by regular expression with a template.
 - Test: tests/swiftlib/nlbehaviour.swift; bcbehaviour gains the cases
   that waited on these separators.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Lists, compact numbers and exponents in other locales
+
+A differential test (426 cases, 15 locales) found list formats in English
+outside nine languages, and those nine missing their own commas (Japanese
+"、", Chinese "和"); compact numbers always "K", "M", "B" (Japanese and
+Chinese count in 万 and 億/亿, Korean in 천 and 만, Russian "тыс.", German
+leaves thousands whole); and scientific notation always "E" (Swedish and
+Norwegian write "×10^−4"). `tools/gen-list-compact-locales.py` generates
+`swift/ListCompactLocales.swift` (39 locales: the and/or joins in three
+widths, between two items and at the start, middle and end of a longer
+list; each magnitude's compact name to 10^18, for a shown 1 and for other
+numbers, and the power of ten it counts in; the exponent symbol) and
+`NSListLocales.h` for NSListFormatter, which had only English. Compact
+numbers round as ICU does (two significant digits, whole numbers from
+10: 12.5 is "12", 999.6 is "1K") and pick the name by the rounded
+magnitude, grouping from 10,000. Lists follow ICU's item rules: an item
+written in the other direction from the locale's language is isolated
+(U+2068 ... U+2069: Latin in Hebrew, Hebrew in English), Spanish "y" and
+"o" become "e" and "u" before an i or o sound ("pan e hijo", "x u 8"),
+and Hebrew "ו-" drops its hyphen before a Hebrew word.
+- Test: tests/swiftlib/lcbehaviour.swift; tests/foundation/formatters.m
+  (NSListFormatter).
+Target app (total `^MISSING`): 0 -> 0.
