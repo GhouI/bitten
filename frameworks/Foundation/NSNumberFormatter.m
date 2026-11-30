@@ -137,6 +137,28 @@ static Digits shortest_digits(double v) {
     return d;
 }
 
+/* The digits of a decimal string ("-12345678901234567890.123"), up to 39;
+ * the double's when the string is not plain digits. */
+static Digits exact_digits(NSString *text, double v) {
+    Digits d = {{0}, 0, 0};
+    const char *s = text.UTF8String;
+    if (*s == '-') s++;
+    int point = -1, lead = 1;
+    for (const char *p = s; *p; p++) {
+        if (*p == '.') { if (point >= 0) return shortest_digits(v); point = d.n; continue; }
+        if (*p < '0' || *p > '9') return shortest_digits(v);
+        if (lead && *p == '0') { if (point >= 0) d.point--; continue; }
+        lead = 0;
+        if (d.n < 39) d.digits[d.n++] = *p;
+        else if (point < 0) d.point++;
+    }
+    if (!d.n) return shortest_digits(0);
+    /* digits before the point: those read before it (or all, without one) */
+    d.point += point >= 0 ? point : d.n;
+    while (d.n > 1 && d.digits[d.n - 1] == '0' && d.n > d.point) d.n--;
+    return d;
+}
+
 /* Rounds to `frac` digits after the point (negative: before it). */
 static void round_digits(Digits *d, int frac, NSNumberFormatterRoundingMode mode, BOOL negative) {
     int keep = d->point + frac;   /* digits kept */
@@ -242,6 +264,7 @@ static NSString *spell_integer(unsigned long long n) {
     BOOL _minIntSet, _maxIntSet, _minFracSet, _maxFracSet, _groupingSet;
     NSNumberFormatterRoundingMode _rounding;
     NSNumber *_multiplier, *_minimum, *_maximum;
+    NSString *_exactDigits; /* the number being formatted, as written, when exact */
     NSString *_decimalSep, *_groupingSep, *_currencySymbol, *_currencyCode, *_intlCurrencySymbol, *_percentSymbol;
     NSString *_minusSign, *_plusSign, *_zeroSymbol, *_nilSymbol, *_nanSymbol, *_positiveInfinity, *_negativeInfinity;
     NSString *_positivePrefix, *_positiveSuffix, *_negativePrefix, *_negativeSuffix, *_positiveFormat, *_negativeFormat;
@@ -511,7 +534,7 @@ static NSString *spell_integer(unsigned long long n) {
 
 /* The digits of |v| laid out: integer part (grouped), separator, fraction. */
 - (NSString *)_body:(double)v negative:(BOOL)neg {
-    Digits d = shortest_digits(v);
+    Digits d = _exactDigits ? exact_digits(_exactDigits, v) : shortest_digits(v);
     NSInteger minFrac = (NSInteger)self.minimumFractionDigits, maxFrac = MAX((NSInteger)self.maximumFractionDigits, minFrac);
     if (_usesSignificant) {
         int sigFrac = (int)_maxSig - d.point;
@@ -598,6 +621,8 @@ static NSString *spell_integer(unsigned long long n) {
 - (NSString *)stringFromNumber:(NSNumber *)number {
     if (!number) return _nilSymbol;
     double v = number.doubleValue;
+    /* a decimal number's own digits, which a double would round */
+    _exactDigits = [number isKindOfClass:[NSDecimalNumber class]] && !self.multiplier ? number.description : nil;
     if (isnan(v)) return self.notANumberSymbol;
     NSNumber *mult = self.multiplier;
     if (mult) v *= mult.doubleValue;
@@ -614,9 +639,8 @@ static NSString *spell_integer(unsigned long long n) {
     }
     if (_style == NSNumberFormatterSpellOutStyle) return neg ? [@"minus " stringByAppendingString:body] : body;
     if (_style == NSNumberFormatterOrdinalStyle) return neg ? [self.minusSign stringByAppendingString:body] : body;
-    /* a value that rounds to zero shows no sign */
-    if (neg && [body rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"123456789"]].location == NSNotFound)
-        neg = NO;
+    /* (a negative value that rounds to zero keeps its sign, as ICU writes
+     * it: "-0", "-$0.00") */
     if (_style == NSNumberFormatterCurrencyPluralStyle) {
         NSString *code = self.currencyCode, *name = code;
         for (size_t i = 0; i < sizeof currency_names / sizeof *currency_names; i++)

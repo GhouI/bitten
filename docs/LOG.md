@@ -7885,3 +7885,24 @@ with it.
 - Test: tests/swiftlib/ivbehaviour.swift (80 cases, ten locales, on
   other dates than those the patterns were read from).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Decimal formatting, NSDecimalNumber and the NSDecimal functions
+
+`Decimal.FormatStyle` formatted through a Double, so a long Decimal lost
+its digits ("12,345,678,901,234,570,000"), showed three fraction digits
+where Foundation shows six, and had no `.percent`. It now formats from
+the Decimal's own digits (as integers already did), and
+`Decimal.FormatStyle.Percent` exists. `NSDecimalNumber` was a double in
+disguise: it is now an NSDecimal, with its arithmetic from Swift's
+Decimal through the C functions Foundation exports and bitten lacked
+(`NSDecimalAdd`, `Subtract`, `Multiply`, `Divide`, `Power`,
+`MultiplyByPowerOf10`, `Compare`, `Copy`, `Compact`, `IsNotANumber`);
+NSNumberFormatter reads an NSDecimalNumber's digits too, so a Decimal
+currency amount keeps them. Like Foundation, Decimal division keeps 38
+significant digits, cut off (2/3 is 0.666...66), while parsing keeps
+whatever fits 128 bits (39 threes), and `doubleValue` multiplies the
+mantissa by the power of ten. A negative number that rounds to zero
+keeps its sign in NumberFormatter and the format styles ("-0.00",
+"-$0.00"), as ICU writes it.
+- Test: tests/swiftlib/dcbehaviour.swift.
+Target app (total `^MISSING`): 0 -> 0.
