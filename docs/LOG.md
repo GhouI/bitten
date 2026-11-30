@@ -7974,3 +7974,24 @@ the latest (or the first) of them, and a value still held when upstream
 finishes goes out before the completion.
 - Test: tests/swiftlib/combinetime.swift.
 Target app (total `^MISSING`): 0 -> 0.
+
+## The rest of Combine's operators
+
+Combine lacked most of its operators beyond the common ones: every
+throwing variant (`tryMap`, `tryFilter`, `tryCompactMap`, `tryDrop`,
+`tryPrefix`, `tryFirst`, `tryLast`, `tryRemoveDuplicates`, `tryScan`,
+`tryReduce`, `tryMin`/`tryMax`, `tryContains`, `tryAllSatisfy`,
+`tryCatch`), the reductions (`reduce`, `count`, `min`, `max`, `contains`,
+`allSatisfy`, `last(where:)`), `append`/`prepend`, `replaceEmpty`,
+`retry`, `timeout`, `subscribe(on:)`, `measureInterval`, `buffer`,
+`multicast`, `makeConnectable`, `subscribe(_:)` to a subject, `print`,
+`breakpoint`, `assertNoFailure`, `encode`/`decode` with
+`TopLevelEncoder`/`TopLevelDecoder` (Foundation's JSON and property-list
+coders conform), `Record`, three- and four-way `combineLatest` and `zip`,
+`values` (an async sequence asking for one value at a time), and
+`Subscribers.Demand`'s arithmetic with plain counts. They now exist under
+Combine's type names. `handleEvents` also passes `receiveRequest` (it was
+ignored) and no longer reports a cancel after the completion.
+- Test: tests/swiftlib/combinemore.swift (each operator against Combine's
+  documented results).
+Target app (total `^MISSING`): 0 -> 0.

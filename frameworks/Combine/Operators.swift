@@ -321,7 +321,7 @@ extension Publishers {
     }
     public func receive<S: Subscriber>(subscriber: S) where Failure == S.Failure, Output == S.Input {
       var chunk: [Upstream.Output] = []
-      let n = max(count, 1)
+      let n = Swift.max(count, 1)
       upstream.receive(subscriber: _OperatorSubscription<Upstream.Output, Failure, S>(
         subscriber,
         value: { v, op in
@@ -411,6 +411,8 @@ extension Publishers {
     }
     public func receive<S: Subscriber>(subscriber: S) where Failure == S.Failure, Output == S.Input {
       let out = receiveOutput, done = receiveCompletion
+      // a cancel after the completion is not one
+      var completed = false
       let op = _OperatorSubscription<Output, Failure, S>(
         subscriber,
         value: { v, op in
@@ -418,10 +420,12 @@ extension Publishers {
           return op.emit(v)
         },
         completion: { c, op in
+          completed = true
           done?(c)
           op.finish(c)
         })
-      op.onCancel = receiveCancel
+      if let cancelled = receiveCancel { op.onCancel = { if !completed { cancelled() } } }
+      op.onRequest = receiveRequest
       receiveSubscription.map { hook in
         upstream.receive(subscriber: _HookedSubscriber(op, onSubscription: hook))
       } ?? upstream.receive(subscriber: op)
@@ -842,7 +846,7 @@ extension Publisher {
     return Publishers.DropWhile(upstream: self, predicate: predicate)
   }
   public func prefix(_ maxLength: Int) -> Publishers.Output<Self> {
-    return Publishers.Output(upstream: self, range: 0..<max(maxLength, 0))
+    return Publishers.Output(upstream: self, range: 0..<Swift.max(maxLength, 0))
   }
   public func output(at index: Int) -> Publishers.Output<Self> {
     return Publishers.Output(upstream: self, range: index..<(index + 1))

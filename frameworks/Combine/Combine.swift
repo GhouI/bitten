@@ -90,6 +90,26 @@ extension Subscribers {
     }
     public static func -= (lhs: inout Demand, rhs: Demand) { lhs = lhs - rhs }
     public static func < (lhs: Demand, rhs: Demand) -> Bool { return lhs.rawValue < rhs.rawValue }
+    // with plain counts (unlimited stays unlimited)
+    public static func + (lhs: Demand, rhs: Int) -> Demand { return rhs < 0 ? lhs - .max(-rhs) : lhs + .max(rhs) }
+    public static func - (lhs: Demand, rhs: Int) -> Demand { return rhs < 0 ? lhs + .max(-rhs) : lhs - .max(rhs) }
+    public static func * (lhs: Demand, rhs: Int) -> Demand {
+      if lhs == .unlimited { return .unlimited }
+      let (v, o) = Int(lhs.rawValue).multipliedReportingOverflow(by: Swift.max(rhs, 0))
+      return o ? .unlimited : .max(v)
+    }
+    public static func += (lhs: inout Demand, rhs: Int) { lhs = lhs + rhs }
+    public static func -= (lhs: inout Demand, rhs: Int) { lhs = lhs - rhs }
+    public static func *= (lhs: inout Demand, rhs: Int) { lhs = lhs * rhs }
+    public static func == (lhs: Demand, rhs: Int) -> Bool { return lhs != .unlimited && Int(lhs.rawValue) == rhs }
+    public static func != (lhs: Demand, rhs: Int) -> Bool { return !(lhs == rhs) }
+    public static func < (lhs: Demand, rhs: Int) -> Bool { return lhs != .unlimited && Int(lhs.rawValue) < rhs }
+    public static func > (lhs: Demand, rhs: Int) -> Bool { return lhs == .unlimited || Int(lhs.rawValue) > rhs }
+    public static func <= (lhs: Demand, rhs: Int) -> Bool { return !(lhs > rhs) }
+    public static func >= (lhs: Demand, rhs: Int) -> Bool { return !(lhs < rhs) }
+    public static func == (lhs: Int, rhs: Demand) -> Bool { return rhs == lhs }
+    public static func < (lhs: Int, rhs: Demand) -> Bool { return rhs > lhs }
+    public static func > (lhs: Int, rhs: Demand) -> Bool { return rhs < lhs }
   }
 
   /// The subscriber behind `sink`.
@@ -299,6 +319,8 @@ final class _OperatorSubscription<Input, UpstreamFailure: Error, Downstream: Sub
   let onCompletion: (Subscribers.Completion<UpstreamFailure>, _OperatorSubscription) -> Void
   /// Called when the downstream cancels (inner subscriptions to cancel too).
   var onCancel: (() -> Void)?
+  /// Called with each demand the downstream asks for.
+  var onRequest: ((Subscribers.Demand) -> Void)?
   init(_ downstream: Downstream,
        value: @escaping (Input, _OperatorSubscription) -> Subscribers.Demand,
        completion: @escaping (Subscribers.Completion<UpstreamFailure>, _OperatorSubscription) -> Void) {
@@ -328,7 +350,10 @@ final class _OperatorSubscription<Input, UpstreamFailure: Error, Downstream: Sub
   }
 
   // as the downstream's subscription
-  func request(_ demand: Subscribers.Demand) { upstream?.request(demand) }
+  func request(_ demand: Subscribers.Demand) {
+    onRequest?(demand)
+    upstream?.request(demand)
+  }
   func cancel() {
     let u = upstream
     upstream = nil
