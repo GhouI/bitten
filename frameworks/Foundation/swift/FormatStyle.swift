@@ -232,17 +232,40 @@ internal func _formatNumber(_ input: Double, _ settings: _NumberSettings, locale
     let incDigits = _DecimalDigits(inc)
     maxF = Swift.max(0, incDigits.digits.count - incDigits.point)
   }
-  var suffix = suffix
+  var suffix = suffix, prefix = prefix
   var exponent: Int? = nil
+  var settings = settings
+  var compactGrouping = false
   if settings.notation.kind == 2 {
-    // compact names: 1.5K, 12K, 1.2M
-    let units = ["", "K", "M", "B", "T"]
-    var k = 0
-    var a = Swift.abs(value)
-    while a >= 999.5 && k < units.count - 1 { a /= 1000; value /= 1000; k += 1 }
-    if k > 0 {
-      if settings.precision == nil { maxF = a < 9.95 ? 1 : 0; minF = 0 }
-      suffix = units[k] + suffix
+    // compact names in the locale's way (CLDR): "1.5K", "12 тыс.", "1.2万".
+    // ICU's rounding (two significant digits, whole numbers from 10 up)
+    // comes first, and the name goes by the rounded magnitude ("999.6" is
+    // "1K"); numbers are grouped from 10,000 ("25,000T", "1234").
+    let row = _ListCompactLocale.for(locale)
+    func power(_ a: Double) -> Int {
+      guard a >= 1000 else { return 0 }
+      return row.divisors[Swift.min(18, Int(log10(a).rounded(.down))) - 3]
+    }
+    func places(_ scaled: Double) -> Int { return settings.precision == nil ? (scaled < 9.95 ? 1 : 0) : maxF }
+    let magnitude = Swift.abs(value)
+    func shown(_ div: Int) -> Double {
+      let scaled = magnitude / pow(10, Double(div))
+      let f = pow(10, Double(places(scaled)))
+      return (scaled * f).rounded(rule) / f
+    }
+    var div = power(magnitude)
+    let reached = power(shown(div) * pow(10, Double(div)))
+    if reached != div { div = reached }
+    let scaled = magnitude / pow(10, Double(div))
+    value = value < 0 ? -scaled : scaled
+    if settings.precision == nil { maxF = places(scaled); minF = 0 }
+    compactGrouping = true
+    let full = shown(div) * pow(10, Double(div))
+    if full >= 1000 {
+      let m = Swift.min(18, Int(log10(full).rounded(.down))) - 3
+      let parts = (shown(div) == 1 ? row.one : row.other)[m].components(separatedBy: "{0}")
+      prefix += parts[0]
+      suffix = (parts.count > 1 ? parts[1] : "") + suffix
     }
   } else if settings.notation.kind == 1 && value != 0 {
     var e = Int(log10(Swift.abs(value)).rounded(.down))
@@ -277,7 +300,7 @@ internal func _formatNumber(_ input: Double, _ settings: _NumberSettings, locale
   if let maxI = settings.precision?.maxInteger, int.count > maxI { int = String(int.suffix(maxI)) }
   // a locale with minimum grouping digits 2 leaves "1000" whole
   if settings.grouping && int.count > 3 && settings.notation.kind != 1 &&
-     (locale._numberSymbols.minGrouping < 2 || int.count > 4) {
+     ((locale._numberSymbols.minGrouping < 2 && !compactGrouping) || int.count > 4) {
     let sep = locale.groupingSeparator ?? ","
     var out = ""
     for (i, c) in int.enumerated() {
@@ -296,7 +319,10 @@ internal func _formatNumber(_ input: Double, _ settings: _NumberSettings, locale
   while frac.count < minF { frac.append("0") }
   var body = int
   if !frac.isEmpty || settings.decimalAlways { body += (locale.decimalSeparator ?? ".") + frac }
-  if let e = exponent { body += "E\(e)" }
+  if let e = exponent {
+    let row = _ListCompactLocale.for(locale)
+    body += row.exponent + (e < 0 ? locale._numberSymbols.minus + "\(-e)" : "\(e)")
+  }
   let isZero = !d.digits.contains { $0 != 0 }
   let sign: String
   if isZero { sign = settings.sign.zero ? "+" : "" }
@@ -778,6 +804,51 @@ internal func _pluralSample(_ n: UInt64, _ lang: String, region: String = "") ->
   }
 }
 
+/// A list item, isolated (U+2068 ... U+2069) when it holds a letter written
+/// the other way from the locale's language (ICU's rule: Latin in Hebrew,
+/// Hebrew in English).
+internal func _listItem(_ item: String, _ lang: String) -> String {
+  let rtlLocale = ["he", "iw", "ar", "fa", "ur", "yi", "ps", "sd", "ug", "dv", "ckb"].contains(lang)
+  func rtl(_ v: UInt32) -> Bool {
+    return (0x0590...0x08FF).contains(v) || (0xFB1D...0xFDFF).contains(v) || (0xFE70...0xFEFF).contains(v)
+  }
+  for u in item.unicodeScalars {
+    let strongRTL = rtl(u.value)
+    let strongLTR = !strongRTL && (u.properties.isAlphabetic || (0xE000...0xF8FF).contains(u.value))
+    if rtlLocale ? strongLTR : strongRTL { return "\u{2068}" + item + "\u{2069}" }
+  }
+  return item
+}
+
+/// The join before a list's last item, changed by that item as ICU does:
+/// Spanish "y" is "e" before an i sound ("e iglesia", "e hijo", but "y
+/// hielo"), "o" is "u" before an o sound or 8 or 11 ("u ola", "u 8");
+/// Hebrew "ו-" loses its hyphen before a Hebrew word.
+internal func _listJoin(_ join: String, before item: String, _ lang: String) -> String {
+  let low = item.lowercased()
+  switch (lang, join) {
+  case ("es", " y "):
+    let s = Array(low)
+    let e = s.first == "i" || (s.count >= 2 && s[0] == "h" && s[1] == "i" && (s.count == 2 || (s[2] != "a" && s[2] != "e")))
+    return e ? " e " : join
+  case ("es", " o "):
+    return low.hasPrefix("o") || low.hasPrefix("ho") || low.hasPrefix("8") || low == "11" ? " u " : join
+  case ("he", _) where join.hasSuffix("\u{5D5}-"):
+    if let first = item.unicodeScalars.first, (0x05D0...0x05EA).contains(first.value) { return String(join.dropLast()) }
+    return join
+  default: return join
+  }
+}
+
+extension _ListCompactLocale {
+  /// The locale's row: by identifier, then by language; en_US otherwise.
+  static func `for`(_ locale: Locale) -> _ListCompactLocale {
+    let lang = locale.languageCode ?? "en", id = lang + "_" + (locale.regionCode ?? "")
+    if let row = _listCompactLocales.first(where: { $0.id == id }) { return row }
+    return _listCompactLocales.first(where: { $0.id.hasPrefix(lang + "_") }) ?? _listCompactLocales[0]
+  }
+}
+
 extension FormatStyle where Self == ByteCountFormatStyle {
   public static func byteCount(style: ByteCountFormatStyle.Style, allowedUnits: ByteCountFormatStyle.Units = .all,
                                spellsOutZero: Bool = true, includesActualByteCount: Bool = false) -> ByteCountFormatStyle {
@@ -812,25 +883,23 @@ public struct ListFormatStyle<Style: FormatStyle, Base: Sequence>: FormatStyle
   }
 
   public func format(_ value: Base) -> String {
-    let items = value.map { memberStyle.format($0) }
-    let words: [String: (and: String, or: String)] = [
-      "de": ("und", "oder"), "fr": ("et", "ou"), "es": ("y", "o"), "it": ("e", "o"), "pt": ("e", "ou"),
-      "nl": ("en", "of"), "sv": ("och", "eller"), "da": ("og", "eller"), "nb": ("og", "eller"),
-    ]
-    if let w = words[locale.languageCode ?? "en"] {
-      // these languages put no comma before the last item
-      let word = listType == .and ? w.and : w.or
-      if items.count < 2 { return items.first ?? "" }
-      return items.dropLast().joined(separator: ", ") + " \(word) " + items.last!
-    }
-    let word = listType == .and ? (width == .standard ? "and" : width == .short ? "&" : "") : "or"
+    // the locale's joins (CLDR): between two items, and between the first
+    // two, middle and last two of a longer list
+    let row = _ListCompactLocale.for(locale)
+    let lang = locale.languageCode ?? "en"
+    let raw = value.map { memberStyle.format($0) }
+    let items = raw.map { _listItem($0, lang) }
+    let at = (listType.rawValue * 3 + width.rawValue) * 4
     switch items.count {
     case 0: return ""
     case 1: return items[0]
-    case 2: return word.isEmpty ? "\(items[0]), \(items[1])" : "\(items[0]) \(word) \(items[1])"
+    case 2: return items[0] + _listJoin(row.lists[at], before: raw[1], lang) + items[1]
     default:
-      let head = items.dropLast().joined(separator: ", ")
-      return word.isEmpty ? "\(head), \(items.last!)" : "\(head), \(word) \(items.last!)"
+      var out = items[0] + row.lists[at + 1] + items[1]
+      for i in 2..<items.count {
+        out += (i == items.count - 1 ? _listJoin(row.lists[at + 3], before: raw[i], lang) : row.lists[at + 2]) + items[i]
+      }
+      return out
     }
   }
   public func locale(_ locale: Locale) -> ListFormatStyle {
