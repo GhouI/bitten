@@ -7822,3 +7822,27 @@ count as 0 minutes and 59 seconds.
 - Test: tests/swiftlib/rfbehaviour.swift (482 cases, ten locales; whole
   units from now, so they read the same at any time).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Date.FormatString, Date.VerbatimFormatStyle and Date.ParseStrategy
+
+`Date.VerbatimFormatStyle`, `Date.FormatString` (`"\(year:
+.defaultDigits)-\(month: .twoDigits)"`), `Date.ParseStrategy` and
+`.fixed(format:timeZone:)` did not exist. They now build a date pattern
+from typed symbols, as swift-foundation does, and format and parse it
+through DateFormatter. The symbols gained the types and options the
+interpolations take (year of week, quarters, standalone months, weekdays
+and quarters, weeks, day periods, verbatim hours on a named clock, second
+fractions, `.omitted`), and `Symbol.TimeZone` its real options
+(`specificName(.short)`, `genericName`, `iso8601`, `localizedGMT`,
+`identifier`, locations) in place of an invented `specificName(Int)`.
+
+Without a locale, a verbatim format uses CLDR's root locale, as on
+macOS: "M11", "Tue", "CE", "Q4". `tools/gen-date-locales.py` writes a
+`root` row and gives every row the names only patterns show: eras ("n.
+Chr."), quarters ("4. Quartal"), and narrow and six-letter months and
+weekdays. NSDateFormatter also gets `Y` (the year of the week: 31
+December 1969 is in 1970's first week), reads English month and weekday
+names only in English locales, and when not lenient refuses a date that
+does not exist ("2024-02-30").
+- Test: tests/swiftlib/vbbehaviour.swift.
+Target app (total `^MISSING`): 0 -> 0.

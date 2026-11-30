@@ -357,7 +357,8 @@ static NSString *skeleton_pattern(const DateLocaleRow *row, NSDictionary<NSStrin
     NSArray *aloneMonths = self.standaloneMonthSymbols, *shortAloneMonths = self.shortStandaloneMonthSymbols;
     NSArray *weekdays = self.weekdaySymbols, *shortWeekdays = self.shortWeekdaySymbols;
     NSArray *aloneWeekdays = self.standaloneWeekdaySymbols, *shortAloneWeekdays = self.shortStandaloneWeekdaySymbols;
-    BOOL english = !date_locale_row(self.locale);
+    const DateLocaleRow *row = date_locale_row(self.locale);
+    BOOL english = !row;
     /* English zone names (EST, Japan Standard Time, Eastern Time), as CLDR
      * prints them; other languages keep abbreviations and offsets */
     const TimeZoneNameRow *zoneNames = english_locale(self.locale) ? tz_name_row(tz) : NULL;
@@ -369,14 +370,25 @@ static NSString *skeleton_pattern(const DateLocaleRow *row, NSDictionary<NSStrin
         }
         int hour12 = f.hour % 12 == 0 ? 12 : f.hour % 12;
         switch (l) {
-        case 'G': [out appendString:n == 4 ? (f.year > 0 ? @"Anno Domini" : @"Before Christ") : n == 5 ? (f.year > 0 ? @"A" : @"B") : (f.year > 0 ? @"AD" : @"BC")]; break;
-        case 'y': case 'Y': case 'u': case 'U':
-            [out appendString:n == 2 ? pad(f.year % 100, 2) : pad(f.year, n)];
+        case 'G':
+            if (row) { [out appendString:@(row->eras[(n == 4 ? 2 : n == 5 ? 4 : 0) + (f.year > 0)])]; break; }
+            [out appendString:n == 4 ? (f.year > 0 ? @"Anno Domini" : @"Before Christ") : n == 5 ? (f.year > 0 ? @"A" : @"B") : (f.year > 0 ? @"AD" : @"BC")];
             break;
+        case 'y': case 'Y': case 'u': case 'U': {
+            /* Y: the year of the week ("w"): Wednesday 31 December 1969 is in week 1 of 1970 */
+            long year = f.year;
+            if (l == 'Y' && f.month == 12) {
+                int len = (f.year % 4 == 0 && (f.year % 100 != 0 || f.year % 400 == 0)) ? 366 : 365;
+                if (f.yday + (6 - f.weekday) >= len) year++;
+            }
+            [out appendString:n == 2 ? pad(year % 100, 2) : pad(year, n)];
+            break;
+        }
         case 'Q': case 'q': {
             int q = (f.month - 1) / 3 + 1;
             static NSString *const names[] = {@"1st quarter", @"2nd quarter", @"3rd quarter", @"4th quarter"};
             if (n <= 2) [out appendString:pad(q, n)];
+            else if (row) [out appendString:@(row->quarters[((l == 'q' ? 3 : 0) + (n == 3 ? 0 : n == 4 ? 1 : 2)) * 4 + q - 1])];
             else if (n == 3) [out appendFormat:@"Q%d", q];
             else if (n == 4) [out appendString:names[q - 1]];
             else [out appendFormat:@"%d", q];
@@ -386,6 +398,7 @@ static NSString *skeleton_pattern(const DateLocaleRow *row, NSDictionary<NSStrin
             if (n <= 2) [out appendString:pad(f.month, n)];
             else if (n == 3) [out appendString:(l == 'L' ? shortAloneMonths : shortMonths)[f.month - 1]];
             else if (n == 4) [out appendString:(l == 'L' ? aloneMonths : months)[f.month - 1]];
+            else if (row) [out appendString:@((l == 'L' ? row->narrowAloneMonths : row->narrowMonths)[f.month - 1])];
             else {
                 NSString *m = aloneMonths[f.month - 1];
                 [out appendString:[m substringToIndex:[m rangeOfComposedCharacterSequenceAtIndex:0].length]];
@@ -422,8 +435,10 @@ static NSString *skeleton_pattern(const DateLocaleRow *row, NSDictionary<NSStrin
                 NSString *wide = (alone ? aloneWeekdays : weekdays)[f.weekday];
                 if (n <= 3) [out appendString:(alone ? shortAloneWeekdays : shortWeekdays)[f.weekday]];
                 else if (n == 4) [out appendString:wide];
+                else if (n == 5 && row) [out appendString:@((alone ? row->narrowAloneWeekdays : row->narrowWeekdays)[f.weekday])];
                 else if (n == 5) [out appendString:[wide substringToIndex:[wide rangeOfComposedCharacterSequenceAtIndex:0].length]];
-                else [out appendString:english ? kShorterWeekdays[f.weekday] : shortWeekdays[f.weekday]];
+                else if (row) [out appendString:@((alone ? row->shorterAloneWeekdays : row->shorterWeekdays)[f.weekday])];
+                else [out appendString:kShorterWeekdays[f.weekday]];
             }
             break;
         case 'a': case 'b': case 'B': [out appendString:f.hour < 12 ? am : pm]; break;
@@ -602,6 +617,8 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
     __block NSInteger offset = NSIntegerMin;
     __block NSTimeZone *zone = nil;
     BOOL lenient = _lenient;
+    /* English names are also read in English locales only */
+    BOOL englishWords = !date_locale_row(self.locale);
     NSString *am = [self _amSymbol], *pmSym = [self _pmSymbol];
     NSArray *monthWords = [[[self.monthSymbols arrayByAddingObjectsFromArray:self.standaloneMonthSymbols]
         arrayByAddingObjectsFromArray:self.shortMonthSymbols] arrayByAddingObjectsFromArray:self.shortStandaloneMonthSymbols];
@@ -656,7 +673,8 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
             if (n >= 3) {
                 NSUInteger save = pos;
                 if (match_word(string, &pos, monthWords, &idx)) month = idx % 12 + 1;
-                else if (match_word(string, &pos, array_of(kMonths, 12), &idx) || match_word(string, &pos, array_of(kShortMonths, 12), &idx))
+                else if (englishWords && (match_word(string, &pos, array_of(kMonths, 12), &idx) ||
+                                          match_word(string, &pos, array_of(kShortMonths, 12), &idx)))
                     month = idx + 1;
                 else { pos = save; ok = NO; }
                 if (ok && n == 3 && pos < string.length && [string characterAtIndex:pos] == '.') pos++;
@@ -673,8 +691,10 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
             break;
         case 'E': case 'e': case 'c':
             if ((l != 'E' && n <= 2)) { if (!read_number(string, &pos, 1, &v, NO)) ok = NO; break; }
-            if (!match_word(string, &pos, weekdayWords, &idx) && !match_word(string, &pos, array_of(kWeekdays, 7), &idx) &&
-                !match_word(string, &pos, array_of(kShortWeekdays, 7), &idx) && !match_word(string, &pos, array_of(kShorterWeekdays, 7), &idx))
+            if (!match_word(string, &pos, weekdayWords, &idx) &&
+                !(englishWords && (match_word(string, &pos, array_of(kWeekdays, 7), &idx) ||
+                                   match_word(string, &pos, array_of(kShortWeekdays, 7), &idx) ||
+                                   match_word(string, &pos, array_of(kShorterWeekdays, 7), &idx))))
                 ok = NO;
             break;
         case 'a': {
@@ -731,6 +751,12 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
         long century = startYear - startYear % 100;
         year += century;
         if (year < startYear) year += 100;
+    }
+    /* strictly, a date that does not exist (30 February) is not read */
+    if (!lenient && yday < 0) {
+        static const int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+        BOOL leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        if (day > days[month - 1] + (month == 2 && leap)) return nil;
     }
     struct tm tmv = {0};
     tmv.tm_year = (int)year - 1900;

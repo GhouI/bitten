@@ -11,14 +11,17 @@ dateStyle/timeStyle pair (none, short, medium, long, full) and the pattern
 for each skeleton Date.FormatStyle builds (year, month, day, weekday and
 hour-minute(-second) fields; dateFormatFromTemplate). English (en_US)
 stays built into NSDateFormatter.m; these rows are looked up by identifier,
-then by language.
+then by language. "root" is CLDR's root locale ("M11", "CE", "Q4"), which
+fixed (verbatim) formats without a locale use. Each row also has the
+names only patterns show: eras, quarters, and narrow and six-letter
+months and weekdays.
 """
 import json, os, subprocess, sys, tempfile
 
 LOCALES = ["en_GB", "en_AU", "en_CA", "en_IN", "de_DE", "de_AT", "de_CH", "fr_FR", "fr_CA", "fr_CH", "es_ES", "es_MX",
            "it_IT", "pt_BR", "pt_PT", "nl_NL", "ja_JP", "zh_CN", "zh_TW", "zh_HK", "ko_KR", "ru_RU", "uk_UA", "sv_SE",
            "nb_NO", "da_DK", "fi_FI", "pl_PL", "cs_CZ", "tr_TR", "el_GR", "he_IL", "ar_SA", "hi_IN", "th_TH", "vi_VN",
-           "id_ID", "hu_HU", "ro_RO"]
+           "id_ID", "hu_HU", "ro_RO", "root"]
 
 SWIFT = r'''
 import Foundation
@@ -40,7 +43,26 @@ for id in ids {
     let sk = y + m + d + e + t
     skeletons.append(sk.isEmpty ? "" : (DateFormatter.dateFormat(fromTemplate: sk, options: 0, locale: Locale(identifier: id)) ?? ""))
   } } } } }
-  all.append(["skeletons": skeletons, "id": id, "months": f.monthSymbols, "shortMonths": f.shortMonthSymbols,
+  // names only patterns show: eras, quarters, narrow and six-letter forms
+  let g = DateFormatter(); g.locale = Locale(identifier: id); g.timeZone = TimeZone(identifier: "UTC")!
+  func shown(_ pattern: String, _ d: Date) -> String { g.dateFormat = pattern; return g.string(from: d) }
+  let bc = Date(timeIntervalSince1970: -65_000_000_000), ad = Date(timeIntervalSince1970: 0)
+  var eras: [String] = []
+  for p in ["G", "GGGG", "GGGGG"] { eras += [shown(p, bc), shown(p, ad)] }
+  var quarters: [String] = []
+  for p in ["QQQ", "QQQQ", "QQQQQ", "qqq", "qqqq", "qqqqq"] {
+    for m in [1, 4, 7, 10] { quarters.append(shown(p, Date(timeIntervalSince1970: Double((m - 1) * 31 * 86400 + 86400)))) }
+  }
+  // 2023-01-01 is a Sunday: day k of January is weekday k (Sunday first)
+  func monthDate(_ m: Int) -> Date { return Date(timeIntervalSince1970: 1_672_574_400 + Double((m - 1) * 31 * 86400)) }
+  func weekdayDate(_ k: Int) -> Date { return Date(timeIntervalSince1970: 1_672_574_400 + Double(k * 86400)) }
+  let narrowMonths = (1...12).map { shown("MMMMM", monthDate($0)) }, narrowAloneMonths = (1...12).map { shown("LLLLL", monthDate($0)) }
+  let narrowWeekdays = (0..<7).map { shown("EEEEE", weekdayDate($0)) }, narrowAloneWeekdays = (0..<7).map { shown("ccccc", weekdayDate($0)) }
+  let shorterWeekdays = (0..<7).map { shown("EEEEEE", weekdayDate($0)) }, shorterAloneWeekdays = (0..<7).map { shown("cccccc", weekdayDate($0)) }
+  all.append(["eras": eras, "quarters": quarters, "narrowMonths": narrowMonths, "narrowAloneMonths": narrowAloneMonths,
+              "narrowWeekdays": narrowWeekdays, "narrowAloneWeekdays": narrowAloneWeekdays,
+              "shorterWeekdays": shorterWeekdays, "shorterAloneWeekdays": shorterAloneWeekdays,
+              "skeletons": skeletons, "id": id, "months": f.monthSymbols, "shortMonths": f.shortMonthSymbols,
               "standaloneMonths": f.standaloneMonthSymbols, "shortStandaloneMonths": f.shortStandaloneMonthSymbols,
               "weekdays": f.weekdaySymbols, "shortWeekdays": f.shortWeekdaySymbols,
               "standaloneWeekdays": f.standaloneWeekdaySymbols, "shortStandaloneWeekdays": f.shortStandaloneWeekdaySymbols,
@@ -83,6 +105,10 @@ def main():
              "    /* patterns for skeletons y? M{0,4} d? E{0,1,4} (jmm|jmmss)?, at",
              "     * (((year * 5 + month) * 2 + day) * 3 + weekday) * 3 + time */",
              "    const char *skeletons[180];",
+             "    const char *eras[6]; /* G, GGGG, GGGGG: before, then after the epoch */",
+             "    const char *quarters[24]; /* QQQ, QQQQ, QQQQQ, qqq, qqqq, qqqqq: four each */",
+             "    const char *narrowMonths[12], *narrowAloneMonths[12];",
+             "    const char *narrowWeekdays[7], *narrowAloneWeekdays[7], *shorterWeekdays[7], *shorterAloneWeekdays[7];",
              "} DateLocaleRow;",
              "",
              "static const DateLocaleRow date_locale_rows[] = {"]
@@ -95,7 +121,11 @@ def main():
             lines.append("     %s," % arr(r[k]))
         lines.append("     %s, %s," % (c_string(r["am"]), c_string(r["pm"])))
         lines.append("     %s," % arr(r["styles"]))
-        lines.append("     %s}," % arr(r["skeletons"]))
+        lines.append("     %s," % arr(r["skeletons"]))
+        for k in ["eras", "quarters", "narrowMonths", "narrowAloneMonths", "narrowWeekdays", "narrowAloneWeekdays",
+                  "shorterWeekdays"]:
+            lines.append("     %s," % arr(r[k]))
+        lines.append("     %s}," % arr(r["shorterAloneWeekdays"]))
     lines.append("};")
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frameworks", "Foundation", "NSDateFormatterLocales.h")
     open(out, "w").write("\n".join(lines) + "\n")
