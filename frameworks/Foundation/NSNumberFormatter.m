@@ -35,7 +35,7 @@ static const LocaleRow locale_rows[] = {
     {"da", NULL, ",", ".", 1, 1, "\xC2\xA0"},
     {"tr", NULL, ",", ".", 0, 0, "\xC2\xA0"},
     {"id", NULL, ",", ".", 0, 0, "\xC2\xA0"},
-    {"fr", NULL, ",", "\xE2\x80\xAF", 1, 1, "\xE2\x80\xAF"},
+    {"fr", NULL, ",", "\xE2\x80\xAF", 1, 1, "\xC2\xA0"},  /* grouping U+202F, "12 %" with U+00A0 */
     {"ru", NULL, ",", "\xC2\xA0", 1, 1, "\xC2\xA0"},
     {"pl", NULL, ",", "\xC2\xA0", 1, 0, "\xC2\xA0"},
     {"sv", NULL, ",", "\xC2\xA0", 1, 1, "\xC2\xA0"},
@@ -337,7 +337,7 @@ static NSString *spell_integer(unsigned long long n) {
     case NSNumberFormatterCurrencyStyle: case NSNumberFormatterCurrencyISOCodeStyle:
     case NSNumberFormatterCurrencyPluralStyle: case NSNumberFormatterCurrencyAccountingStyle:
         return (NSUInteger)self._currency->digits;
-    case NSNumberFormatterScientificStyle: return 6;
+    case NSNumberFormatterScientificStyle: return 15; /* "#E0": the significant digits there are */
     default: return 0;
     }
 }
@@ -530,12 +530,12 @@ static NSString *spell_integer(unsigned long long n) {
 }
 - (NSString *)_scientific:(double)v negative:(BOOL)neg {
     if (v == 0) return @"0E0";
-    int exp10 = (int)floor(log10(v));
-    double m = v / pow(10, exp10);
-    if (m >= 10) { m /= 10; exp10++; }
-    Digits d = shortest_digits(m);
-    NSInteger maxFrac = _maxFracSet ? _maxFrac : 6;
-    round_digits(&d, (int)maxFrac, _rounding, neg);
+    /* the value's own shortest digits, the point moved after the first
+     * (dividing by a power of ten first turns 0.0049 into 4.8999...) */
+    Digits d = shortest_digits(v);
+    int exp10 = d.point - 1;
+    d.point = 1;
+    if (_maxFracSet) round_digits(&d, (int)_maxFrac, _rounding, neg);
     if (d.point > 1) {   /* rounded up to 10 */
         exp10++;
         d.point = 1;
@@ -554,6 +554,8 @@ static NSString *spell_integer(unsigned long long n) {
     if (v != ip) {
         Digits d = shortest_digits(v);
         [s appendString:@" point"];
+        /* the fraction's leading zeros are spoken too (0.0049: point zero zero four nine) */
+        for (int i = d.point; i < 0; i++) [s appendString:@" zero"];
         for (int i = MAX(d.point, 0); i < d.n; i++) [s appendFormat:@" %s", ones_words[d.digits[i] - '0']];
     }
     return s;
@@ -598,7 +600,8 @@ static NSString *spell_integer(unsigned long long n) {
     if (_style == NSNumberFormatterCurrencyPluralStyle) {
         NSString *code = self.currencyCode, *name = code;
         for (size_t i = 0; i < sizeof currency_names / sizeof *currency_names; i++)
-            if ([code isEqualToString:@(currency_names[i][0])]) name = @(currency_names[i][a == 1 ? 1 : 2]);
+            /* singular only for a bare 1: "1.00 US dollars", as CLDR's plural rules count shown decimals */
+            if ([code isEqualToString:@(currency_names[i][0])]) name = @(currency_names[i][[body isEqualToString:@"1"] ? 1 : 2]);
         return [NSString stringWithFormat:@"%@%@ %@", neg ? self.minusSign : @"", body, name];
     }
     NSArray *aff = [self _affixesNegative:neg];

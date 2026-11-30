@@ -312,7 +312,12 @@ static void each_token(NSString *format, TokenBlock block) {
             time_t t0 = timegm(&jan);
             struct tm j1;
             gmtime_r(&t0, &j1);
-            [out appendString:pad((f.yday + j1.tm_wday) / 7 + 1, n)];
+            /* A week (Sunday to Saturday) that reaches into January is
+             * the next year's week 1: Wednesday 31 December 1969 is in
+             * week 1 of 1970. */
+            int y = f.year, len = (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 366 : 365;
+            int week = f.yday + (6 - f.weekday) >= len ? 1 : (f.yday + j1.tm_wday) / 7 + 1;
+            [out appendString:pad(week, n)];
             break;
         }
         case 'W': {

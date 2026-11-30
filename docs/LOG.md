@@ -7631,3 +7631,25 @@ shown are now chosen first, the total rounded to the smallest of them and
 split again; the patterns keep their padding and fraction length.
 - Test: tests/swiftlib/relbehaviour.swift (made with the Linux toolchain).
 Target app (total `^MISSING`): 0 -> 0.
+
+## DateFormatter and NumberFormatter, differential-tested
+
+A new differential test (55 cases, expected from the Linux toolchain's
+Foundation) found:
+- `DateFormatter.Style` imported its cases as `.shortStyle` and the like in
+  Swift built against bitten's headers (now `swift_name`d: `.short`...).
+- Week of year (`w`) gave 53 for a last week of December that runs into
+  January (it is the next year's week 1).
+- Scientific style padded to six digits from a rescaled value
+  ("-4.900000E-3"); it now prints the value's own shortest digits
+  ("-4.9E-3", "1.2345678E3").
+- Spell-out dropped a fraction's leading zeros ("zero point one two three"
+  for 0.000123).
+- Plural currency names were singular for 1 shown as "1.00" (CLDR counts the
+  shown decimals: "1.00 US dollars").
+- French put U+202F, not U+00A0, before "%" and "€".
+Left out of the test, as the Linux reference differs from macOS or needs
+data bitten lacks: rounding modes, lenient parsing, date styles and
+spell-out in other languages, long time-zone names, templates.
+- Test: tests/swiftlib/dfbehaviour.swift.
+Target app (total `^MISSING`): 0 -> 0.
