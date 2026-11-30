@@ -685,6 +685,7 @@ SWLIB_LIBS_swiftui := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(cal
 SWLIB_LIBS_swiftuimore := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call overlay_lib,Observation)
 SWLIB_LIBS_locobs := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Observation)
 SWLIB_LIBS_asyncbytes := $(FOUNDATION) $(FOUNDATION_COMBINE)
+SWLIB_LIBS_lkbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_MACOS_swiftui := 14.0
 SWLIB_LIBS_charts := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call swift_fw_lib,Charts)
 SWLIB_MACOS_charts := 14.0

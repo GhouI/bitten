@@ -339,7 +339,7 @@ static NSTimeZone *default_zone;
 #include "NSListLocales.h"
 static const ListLocaleRow *list_locale_row(NSLocale *locale) {
     NSString *ident = [locale.localeIdentifier stringByReplacingOccurrencesOfString:@"-" withString:@"_"] ?: @"";
-    NSString *lang = [[ident componentsSeparatedByString:@"_"] firstObject] ?: @"";
+    NSString *lang = [[[ident componentsSeparatedByString:@"@"].firstObject componentsSeparatedByString:@"_"] firstObject] ?: @"";
     NSRange at = [ident rangeOfString:@"@"];
     NSString *want = at.location == NSNotFound ? ident : [ident substringToIndex:at.location];
     size_t n = sizeof list_locale_rows / sizeof *list_locale_rows;
@@ -397,8 +397,8 @@ static NSString *list_join(const char *join, NSString *item, NSString *lang) {
         [parts addObject:s ?: [item description]];
     }
     const ListLocaleRow *row = list_locale_row(self.locale);
-    NSString *lang = [[[self.locale.localeIdentifier stringByReplacingOccurrencesOfString:@"-" withString:@"_"]
-        componentsSeparatedByString:@"_"] firstObject] ?: @"";
+    NSString *lang = [[[[self.locale.localeIdentifier stringByReplacingOccurrencesOfString:@"-" withString:@"_"]
+        componentsSeparatedByString:@"@"].firstObject componentsSeparatedByString:@"_"] firstObject] ?: @"";
     NSArray<NSString *> *raw = [parts copy];
     for (NSUInteger i = 0; i < parts.count; i++) parts[i] = list_item(parts[i], lang);
     switch (parts.count) {

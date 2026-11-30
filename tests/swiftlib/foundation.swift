@@ -72,7 +72,9 @@ struct _TwiceKey: CodingKey {
 
 @_silgen_name("swl_foundation_misc") public func misc() -> Int {
   var bad = 0
-  if Locale(identifier: "en-US.UTF-8").identifier != "en_US" { bad |= 1 }
+  // kept as given, as the toolchain keeps it; the parts are read from it
+  let posix = Locale(identifier: "en-US.UTF-8")
+  if posix.identifier != "en-US.UTF-8" || posix.languageCode != "en" || posix.regionCode != "US" { bad |= 1 }
   if Locale(identifier: "fr_CA").languageCode != "fr" || Locale(identifier: "fr_CA").regionCode != "CA" { bad |= 2 }
   let counter = Mutex(0)
   for _ in 0..<10 { counter.withLock { $0 += 1 } }

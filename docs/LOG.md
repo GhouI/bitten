@@ -8105,3 +8105,32 @@ and bitten now does the same.
   tests/swiftlib/asyncbytes.swift (against the stdlib's UTF-8 decoding,
   since Linux has no async byte sequences).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Locale keywords, regions and codes
+
+`Locale` now keeps its identifier as given ("en-US",
+"de_DE@collation=phonebook;currency=CHF"), as the toolchain does, and reads
+the parts from it. Keywords (`@calendar=`, `collation`, `currency`,
+`numbers`, `hours`, `fw`, `rg`, `measure`, `sd`, or a BCP 47 `-u-`
+extension) set `calendar`, `collation`, `currency`, `numberingSystem`,
+`hourCycle`, `firstDayOfWeek`, `region` (and with it currency,
+measurement and date formats) and `measurementSystem`. New API:
+- `variant` and the `Collation`, `Variant` and `Subdivision` types.
+- `Locale.Components` with every field, and `Locale(components:)`.
+- `identifier(_:)` / `identifier(_:from:)` for ICU, BCP 47 and CLDR forms.
+- `canonicalIdentifier` and `canonicalLanguageIdentifier`.
+- Windows locale codes in both directions.
+- Region containment: `continent`, `containingRegion`, `subRegions`,
+  `subcontinent` and `category`, plus `isoRegions(ofCategory:)`.
+- Full ISO language, region and currency lists, alpha-3 language codes
+  and the `isISO…` checks.
+- The named regions, languages and scripts (`Locale.Region.japan`).
+- `TimeZone.abbreviationDictionary` and `timeZoneDataVersion`.
+
+The data comes from the toolchain through tools/gen-locale-data.py
+(LocaleData.swift). It also gives the currency of every country, where
+the old table had about 40. `Calendar.Identifier` prints its CLDR name
+("roc", "ethioaa"), as the toolchain does.
+- Test: tests/swiftlib/lkbehaviour.swift (differential, 158 cases);
+  tests/swiftlib/foundation.swift now expects identifiers kept as given.
+Target app (total `^MISSING`): 0 -> 0.

@@ -26,8 +26,15 @@ static NSArray *array_of(NSString *const *items, int n) { return [NSArray arrayW
 static const DateLocaleRow *date_locale_row(NSLocale *locale) {
     NSString *ident = locale.localeIdentifier ?: @"";
     NSRange at = [ident rangeOfString:@"@"];
-    if (at.location != NSNotFound) ident = [ident substringToIndex:at.location];
+    NSString *region = nil;   /* an "rg" keyword's region ("rg=gbzzzz") */
+    if (at.location != NSNotFound) {
+        NSRange rg = [ident rangeOfString:@"rg=" options:0 range:NSMakeRange(at.location, ident.length - at.location)];
+        if (rg.location != NSNotFound && NSMaxRange(rg) + 2 <= ident.length)
+            region = [[ident substringWithRange:NSMakeRange(NSMaxRange(rg), 2)] uppercaseString];
+        ident = [ident substringToIndex:at.location];
+    }
     ident = [ident stringByReplacingOccurrencesOfString:@"-" withString:@"_"];
+    if (region) ident = [NSString stringWithFormat:@"%@_%@", [ident componentsSeparatedByString:@"_"].firstObject, region];
     const char *want = ident.UTF8String;
     size_t n = sizeof date_locale_rows / sizeof *date_locale_rows;
     for (size_t i = 0; i < n; i++)
@@ -70,7 +77,8 @@ const char *_bn_tz_english_name(const char *zone, long style) {
 }
 static BOOL english_locale(NSLocale *locale) {
     NSString *ident = locale.localeIdentifier ?: @"";
-    return [ident isEqualToString:@"en"] || [ident hasPrefix:@"en_"] || [ident hasPrefix:@"en-"] || !ident.length;
+    return [ident isEqualToString:@"en"] || [ident hasPrefix:@"en_"] || [ident hasPrefix:@"en-"] || [ident hasPrefix:@"en@"] ||
+           !ident.length;
 }
 static NSArray *c_names(const char *const *items, int n) {
     NSMutableArray *a = [NSMutableArray arrayWithCapacity:(NSUInteger)n];

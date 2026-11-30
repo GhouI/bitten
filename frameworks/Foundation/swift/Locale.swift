@@ -7,14 +7,28 @@ internal func _bitten_getenv(_ name: UnsafePointer<CChar>) -> UnsafeMutablePoint
 public struct Locale: Hashable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
   public let identifier: String
 
-  public init(identifier: String) { self.identifier = Locale._canonical(identifier) }
+  /// The identifier is kept as given ("en-US", "de_DE@collation=phonebook");
+  /// its parts are read from it as needed.
+  public init(identifier: String) { self.identifier = identifier }
 
-  internal static func _canonical(_ id: String) -> String {
-    // "en-US.UTF-8" -> "en_US"
-    var s = id
-    if let dot = s.firstIndex(of: ".") { s = String(s[..<dot]) }
-    if let at = s.firstIndex(of: "@") { s = String(s[..<at]) }
-    return s.replacingOccurrences(of: "-", with: "_")
+  /// A BCP 47 "u" extension's keys and types as ICU keywords.
+  internal static func _unicodeExtension(_ tags: [String]) -> [(String, String)] {
+    let keys = ["ca": "calendar", "co": "collation", "cu": "currency", "nu": "numbers", "hc": "hours", "fw": "fw",
+                "rg": "rg", "sd": "sd", "ms": "measure", "tz": "timezone"]
+    let types = ["gregory": "gregorian", "ethioaa": "ethiopic-amete-alem", "dict": "dictionary",
+                 "phonebk": "phonebook", "trad": "traditional"]
+    var out: [(String, String)] = []
+    var i = 0
+    while i < tags.count {
+      let k = tags[i].lowercased()
+      var values: [String] = []
+      i += 1
+      while i < tags.count && tags[i].count > 2 { values.append(tags[i].lowercased()); i += 1 }
+      guard let key = keys[k] else { continue }
+      let v = values.joined(separator: "-")
+      out.append((key, key == "measure" && v == "imperial" ? "uksystem" : types[v] ?? v))
+    }
+    return out
   }
 
   internal static var _environmentIdentifier: String {
@@ -27,28 +41,88 @@ public struct Locale: Hashable, Sendable, CustomStringConvertible, CustomDebugSt
     return "en_US"
   }
 
-  public static var current: Locale { return Locale(identifier: _environmentIdentifier) }
+  /// From the environment, as a POSIX locale name: "en_US.UTF-8" is en_US.
+  public static var current: Locale {
+    var s = _environmentIdentifier
+    if let at = s.firstIndex(of: "@") { s = String(s[..<at]) }
+    if let dot = s.firstIndex(of: ".") { s = String(s[..<dot]) }
+    return Locale(identifier: s.replacingOccurrences(of: "-", with: "_"))
+  }
   public static var autoupdatingCurrent: Locale { return current }
   public static var preferredLanguages: [String] {
-    return [current.identifier.replacingOccurrences(of: "_", with: "-")]
+    return [current._baseIdentifier.replacingOccurrences(of: "_", with: "-")]
   }
+  public static var preferredLocales: [Locale] { return [current] }
 
-  /// The identifier's parts: language, script (four letters) and region.
-  internal var _parts: (language: String, script: String?, region: String?) {
-    let parts = identifier.split(separator: "_").map(String.init)
-    guard let lang = parts.first else { return ("", nil, nil) }
+  /// The identifier without its keywords, character set or BCP 47
+  /// extensions, its parts joined by "_".
+  internal var _baseIdentifier: String {
+    var s: String = identifier
+    if let at = s.firstIndex(of: "@") { s = String(s[..<at]) }
+    if let dot = s.firstIndex(of: ".") { s = String(s[..<dot]) }
+    var tags = s.split(separator: "-", omittingEmptySubsequences: false).flatMap { $0.split(separator: "_", omittingEmptySubsequences: false) }
+      .map(String.init)
+    if s.contains("-"), let ext = tags.indices.dropFirst().first(where: { tags[$0].count == 1 }) { tags.removeSubrange(ext...) }
+    return tags.joined(separator: "_")
+  }
+  /// The identifier's keywords ("calendar" -> "japanese"), from "@" or from
+  /// a BCP 47 "-u-" extension.
+  internal var _keywords: [String: String] {
+    var d: [String: String] = [:]
+    for (k, v) in _keywordList where d[k] == nil { d[k] = v }
+    return d
+  }
+  internal var _keywordList: [(String, String)] {
+    let id: String = identifier
+    var out: [(String, String)] = []
+    if let at = id.firstIndex(of: "@") {
+      for pair in id[id.index(after: at)...].split(separator: ";") {
+        let kv = pair.split(separator: "=", maxSplits: 1)
+        guard kv.count == 2 else { continue }
+        out.append((kv[0].trimmingCharacters(in: .whitespaces).lowercased(), kv[1].trimmingCharacters(in: .whitespaces)))
+      }
+    } else if id.contains("-") {
+      let tags = id.split(separator: "-").map(String.init)
+      if let u = tags.indices.dropFirst().first(where: { tags[$0].lowercased() == "u" }) {
+        out = Locale._unicodeExtension(Array(tags[(u + 1)...]))
+      }
+    }
+    return out
+  }
+  /// The identifier's parts: language (lowercase), script (four letters),
+  /// region (two letters, uppercase, or three digits) and variant (what
+  /// follows: "POSIX").
+  internal var _subtags: (language: String, script: String?, region: String?, variant: String?) {
+    let parts = _baseIdentifier.split(separator: "_", omittingEmptySubsequences: false).map(String.init)
+    guard let first = parts.first else { return ("", nil, nil, nil) }
+    let lang = first.lowercased()
     var i = 1, script: String? = nil, region: String? = nil
-    if i < parts.count && parts[i].count == 4 { script = parts[i]; i += 1 }
-    if i < parts.count && (parts[i].count == 2 || parts[i].count == 3) && parts[i] != "POSIX" { region = parts[i] }
-    return (lang, script, region)
+    if i < parts.count && parts[i].count == 4 && parts[i].allSatisfy(\.isLetter) {
+      script = parts[i].prefix(1).uppercased() + parts[i].dropFirst().lowercased(); i += 1
+    }
+    if i < parts.count && ((parts[i].count == 2 && parts[i].allSatisfy(\.isLetter)) || (parts[i].count == 3 && parts[i].allSatisfy(\.isNumber))) {
+      region = parts[i].uppercased(); i += 1
+    } else if i < parts.count && parts[i].isEmpty {
+      i += 1   // "en__POSIX": no region
+    }
+    let variant = i < parts.count ? parts[i...].joined(separator: "_").uppercased() : nil
+    return (lang, script, region, variant?.isEmpty == true ? nil : variant)
+  }
+  internal var _parts: (language: String, script: String?, region: String?) {
+    let p = _subtags
+    return (p.language, p.script, p.region)
   }
   public var languageCode: String? {
     let l = _parts.language
     return l.isEmpty ? nil : l
   }
-  public var regionCode: String? { return _parts.region }
+  public var regionCode: String? { return region?.identifier }
   public var scriptCode: String? { return language.script?.identifier }
+  public var variantCode: String? { return _subtags.variant }
   public var currencyCode: String? { return currency?.identifier }
+  public var collationIdentifier: String? { return collation.identifier }
+  public var collatorIdentifier: String? { return identifier }
+  public var calendarIdentifier: Calendar.Identifier { return calendar.identifier }
 
   public var description: String { return identifier }
   public var debugDescription: String { return identifier }
@@ -70,38 +144,25 @@ extension Locale: Codable {
 extension Locale {
   public struct LanguageCode: Hashable, Codable, Sendable, ExpressibleByStringLiteral, CustomDebugStringConvertible {
     public let identifier: String
-    public init(_ identifier: String) { self.identifier = identifier.lowercased() }
+    public init(_ identifier: String) { self.identifier = identifier }
     public init(stringLiteral value: String) { self.init(value) }
     public var debugDescription: String { return identifier }
-    public static let english = LanguageCode("en")
-    public static let german = LanguageCode("de")
-    public static let french = LanguageCode("fr")
-    public static let japanese = LanguageCode("ja")
-    public static let chinese = LanguageCode("zh")
-    public static let spanish = LanguageCode("es")
   }
   public struct Region: Hashable, Codable, Sendable, ExpressibleByStringLiteral, CustomDebugStringConvertible {
     public let identifier: String
-    public init(_ identifier: String) { self.identifier = identifier.uppercased() }
+    public init(_ identifier: String) { self.identifier = identifier }
     public init(stringLiteral value: String) { self.init(value) }
     public var debugDescription: String { return identifier }
-    public static let unitedStates = Region("US")
-    public static let unitedKingdom = Region("GB")
-    public static let germany = Region("DE")
-    public static let japan = Region("JP")
   }
   public struct Script: Hashable, Codable, Sendable, ExpressibleByStringLiteral, CustomDebugStringConvertible {
     public let identifier: String
-    public init(_ identifier: String) {
-      self.identifier = identifier.prefix(1).uppercased() + identifier.dropFirst().lowercased()
-    }
+    public init(_ identifier: String) { self.identifier = identifier }
     public init(stringLiteral value: String) { self.init(value) }
     public var debugDescription: String { return identifier }
-    public static let latin = Script("Latn")
   }
   public struct Currency: Hashable, Codable, Sendable, ExpressibleByStringLiteral, CustomDebugStringConvertible {
     public let identifier: String
-    public init(_ identifier: String) { self.identifier = identifier.uppercased() }
+    public init(_ identifier: String) { self.identifier = identifier }
     public init(stringLiteral value: String) { self.init(value) }
     public var debugDescription: String { return identifier }
   }
@@ -167,10 +228,16 @@ extension Locale {
   public static func lineDirection(forLanguage isoLangCode: String) -> LanguageDirection {
     return Language(identifier: isoLangCode).lineLayoutDirection
   }
-  public var region: Region? { return _parts.region.map { Region($0) } }
+  /// The region the locale's preferences follow: an "rg" keyword's
+  /// ("gbzzzz", Britain), else the identifier's.
+  public var region: Region? {
+    if let rg = _keywords["rg"], rg.count >= 2 { return Region(rg.prefix(2).uppercased()) }
+    return _parts.region.map { Region($0) }
+  }
 
   public var currency: Currency? {
-    guard let r = _parts.region, let code = Locale._currencyByRegion[r] else { return nil }
+    if let c = _keywords["currency"] { return Currency(c.uppercased()) }
+    guard let r = region?.identifier, let code = Locale._currencyByRegion[r] else { return nil }
     return Currency(code)
   }
   public var currencySymbol: String? {
@@ -179,10 +246,12 @@ extension Locale {
     return Locale._currencySymbols[code] ?? code
   }
   public var measurementSystem: MeasurementSystem {
-    switch _parts.region {
+    if let m = _keywords["measure"] ?? _keywords["ms"] { return MeasurementSystem(m == "imperial" ? "uksystem" : m) }
+    let r = region?.identifier
+    switch r {
     case "US", "LR", "MM": return .us
     case "GB": return .uk
-    default: return _parts.region == nil && _parts.language == "en" ? .us : .metric
+    default: return r == nil && _parts.language == "en" ? .us : .metric
     }
   }
   public var usesMetricSystem: Bool { return measurementSystem == .metric }
@@ -197,47 +266,99 @@ extension Locale {
   public var alternateQuotationBeginDelimiter: String? { return Locale._quotes(_quoteLanguage).2 }
   public var alternateQuotationEndDelimiter: String? { return Locale._quotes(_quoteLanguage).3 }
 
-  /// The identifier's parts, as Locale.Components.
-  public struct Components: Hashable, Sendable {
+  /// The identifier's parts and keywords, as Locale.Components.
+  public struct Components: Hashable, Codable, Sendable {
     public var languageComponents: Language.Components
+    public var calendar: Calendar.Identifier?
+    public var collation: Collation?
+    public var currency: Currency?
+    public var numberingSystem: NumberingSystem?
+    public var firstDayOfWeek: Weekday?
+    public var hourCycle: HourCycle?
+    public var measurementSystem: MeasurementSystem?
     public var region: Region?
+    public var subdivision: Subdivision?
+    public var timeZone: TimeZone?
+    public var variant: Variant?
     public init(identifier: String) {
-      let p = Locale(identifier: identifier)._parts
+      let l = Locale(identifier: identifier)
+      let p = l._subtags
+      let k = l._keywords
       languageComponents = Language.Components(
-        languageCode: p.language.isEmpty ? nil : LanguageCode(p.language), script: p.script.map { Script($0) }, region: nil)
-      region = p.region.map { Region($0) }
+        languageCode: p.language.isEmpty ? nil : LanguageCode(p.language), script: p.script.map { Script($0) },
+        region: p.region.map { Region($0) })
+      calendar = k["calendar"].flatMap(Calendar._identifier(cldr:))
+      collation = k["collation"].map { Collation($0) }
+      currency = k["currency"].map { Currency($0) }
+      numberingSystem = k["numbers"].map { NumberingSystem($0) }
+      firstDayOfWeek = k["fw"].flatMap(Weekday.init(rawValue:))
+      hourCycle = k["hours"].flatMap(HourCycle.init(keyword:))
+      measurementSystem = (k["measure"] ?? k["ms"]).map { MeasurementSystem($0 == "imperial" ? "uksystem" : $0) }
+      region = k["rg"].flatMap { $0.count >= 2 ? Region($0.prefix(2).uppercased()) : nil }
+      subdivision = k["sd"].map { Subdivision($0) }
+      timeZone = nil
+      variant = p.variant.map { Variant($0) }
     }
     public init(locale: Locale) { self.init(identifier: locale.identifier) }
     public init(languageCode: LanguageCode? = nil, script: Script? = nil, languageRegion: Region? = nil) {
       languageComponents = Language.Components(languageCode: languageCode, script: script, region: languageRegion)
-      region = languageRegion
+    }
+    /// The identifier these parts make ("en_US@calendar=japanese").
+    internal var _identifier: String {
+      var id = [languageComponents.languageCode?.identifier ?? "", languageComponents.script?.identifier,
+                languageComponents.region?.identifier].compactMap { $0 }.joined(separator: "_")
+      if let v = variant { id += (languageComponents.region == nil ? "__" : "_") + v.identifier }
+      var k: [String] = []
+      if let c = calendar { k.append("calendar=" + c._cldrName) }
+      if let c = collation { k.append("collation=" + c.identifier) }
+      if let c = currency { k.append("currency=" + c.identifier.lowercased()) }
+      if let n = numberingSystem { k.append("numbers=" + n.identifier) }
+      if let f = firstDayOfWeek { k.append("fw=" + f.rawValue) }
+      if let h = hourCycle { k.append("hours=" + h._keyword) }
+      if let m = measurementSystem { k.append("measure=" + m.identifier) }
+      if let r = region { k.append("rg=" + r.identifier.lowercased() + "zzzz") }
+      if let s = subdivision { k.append("sd=" + s.identifier) }
+      return k.isEmpty ? id : id + "@" + k.joined(separator: ";")
     }
   }
-  public init(components: Components) {
-    let parts = [components.languageComponents.languageCode?.identifier, components.languageComponents.script?.identifier,
-                 (components.region ?? components.languageComponents.region)?.identifier].compactMap { $0 }
-    self.init(identifier: parts.joined(separator: "_"))
-  }
+  public init(components: Components) { self.init(identifier: components._identifier) }
 
   public static func identifier(fromComponents dict: [String: String]) -> String {
-    let parts = [dict["kCFLocaleLanguageCodeKey"], dict["kCFLocaleScriptCodeKey"], dict["kCFLocaleCountryCodeKey"]]
-    return parts.compactMap { $0 }.joined(separator: "_")
+    var id = [dict["kCFLocaleLanguageCodeKey"], dict["kCFLocaleScriptCodeKey"], dict["kCFLocaleCountryCodeKey"]]
+      .compactMap { $0 }.joined(separator: "_")
+    if let v = dict["kCFLocaleVariantCodeKey"] { id += (dict["kCFLocaleCountryCodeKey"] == nil ? "__" : "_") + v }
+    let known: Set<String> = ["kCFLocaleLanguageCodeKey", "kCFLocaleScriptCodeKey", "kCFLocaleCountryCodeKey",
+                              "kCFLocaleVariantCodeKey"]
+    let keywords = dict.filter { !known.contains($0.key) }.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+    return keywords.isEmpty ? id : id + "@" + keywords.joined(separator: ";")
   }
   public static func components(fromIdentifier id: String) -> [String: String] {
-    let p = Locale(identifier: id)._parts
-    var d: [String: String] = [:]
+    let l = Locale(identifier: id)
+    let p = l._subtags
+    var d: [String: String] = l._keywords
     if !p.language.isEmpty { d["kCFLocaleLanguageCodeKey"] = p.language }
     if let s = p.script { d["kCFLocaleScriptCodeKey"] = s }
     if let r = p.region { d["kCFLocaleCountryCodeKey"] = r }
+    if let v = p.variant { d["kCFLocaleVariantCodeKey"] = v }
     return d
   }
-  public static var availableIdentifiers: [String] {
-    return ["en_US", "en_GB", "en_CA", "en_AU", "de_DE", "de_CH", "fr_FR", "fr_CA", "es_ES", "es_MX", "it_IT", "ja_JP",
-            "zh_Hans_CN", "zh_Hant_TW", "ko_KR", "pt_BR", "pt_PT", "ru_RU", "sv_SE", "nl_NL", "pl_PL", "tr_TR", "ar_EG"]
+  public static var availableIdentifiers: [String] { return _list(_availableIdentifiers) }
+  public static var isoLanguageCodes: [String] { return _list(_isoLanguages) }
+  public static var isoRegionCodes: [String] { return _list(_isoRegions) }
+  public static var isoCurrencyCodes: [String] { return _list(_isoCurrencies) }
+  public static var commonISOCurrencyCodes: [String] { return _list(_commonCurrencies) }
+
+  internal static func _list(_ s: String) -> [String] { return s.split(separator: " ").map(String.init) }
+  internal static func _pairs(_ s: String) -> [(String, String)] {
+    return s.split(separator: " ").compactMap { (p: Substring) -> (String, String)? in
+      let kv = p.split(separator: "=", maxSplits: 1)
+      return kv.count == 2 ? (String(kv[0]), String(kv[1])) : nil
+    }
   }
-  public static var isoLanguageCodes: [String] {
-    return ["ar", "cs", "da", "de", "el", "en", "es", "fi", "fr", "he", "hi", "id", "it", "ja", "ko", "nb", "nl", "pl", "pt",
-            "ru", "sv", "th", "tr", "uk", "vi", "zh"]
+  internal static func _map(_ s: String) -> [String: String] {
+    var d: [String: String] = [:]
+    for (k, v) in _pairs(s) where d[k] == nil { d[k] = v }
+    return d
   }
 
   // -- data --
@@ -257,13 +378,7 @@ extension Locale {
     default: return "Latn"
     }
   }
-  internal static let _currencyByRegion: [String: String] = [
-    "US": "USD", "GB": "GBP", "JP": "JPY", "CN": "CNY", "KR": "KRW", "IN": "INR", "CA": "CAD", "AU": "AUD", "CH": "CHF",
-    "RU": "RUB", "BR": "BRL", "MX": "MXN", "SE": "SEK", "NO": "NOK", "DK": "DKK", "PL": "PLN", "TR": "TRY", "CZ": "CZK",
-    "EG": "EGP", "TW": "TWD", "HK": "HKD", "SG": "SGD", "NZ": "NZD", "ZA": "ZAR", "IL": "ILS", "UA": "UAH",
-    "DE": "EUR", "FR": "EUR", "ES": "EUR", "IT": "EUR", "NL": "EUR", "PT": "EUR", "AT": "EUR", "BE": "EUR", "FI": "EUR",
-    "IE": "EUR", "GR": "EUR", "LU": "EUR",
-  ]
+  internal static let _currencyByRegion: [String: String] = _map(_regionCurrencies)
   internal static let _currencySymbols: [String: String] = [
     "USD": "$", "GBP": "£", "JPY": "¥", "CNY": "¥", "KRW": "₩", "INR": "₹", "CAD": "$", "AUD": "$", "CHF": "CHF",
     "RUB": "₽", "BRL": "R$", "MXN": "$", "SEK": "kr", "NOK": "kr", "DKK": "kr.", "PLN": "zł", "TRY": "₺", "CZK": "Kč",
@@ -286,7 +401,7 @@ extension Locale {
 }
 
 extension Locale.Language {
-  public struct Components: Hashable, Sendable {
+  public struct Components: Hashable, Codable, Sendable {
     public var languageCode: Locale.LanguageCode?
     public var script: Locale.Script?
     public var region: Locale.Region?
@@ -315,8 +430,9 @@ extension Locale {
   /// prefer it (CLDR's time data as ICU gives it), else twenty-four; with
   /// no region, as the language's main region does.
   public var hourCycle: HourCycle {
+    if let h = _keywords["hours"].flatMap(HourCycle.init(keyword:)) { return h }
     let p = _parts
-    if let r = p.region { return Locale._twelveHourRegions.contains(r) ? .oneToTwelve : .zeroToTwentyThree }
+    if let r = region?.identifier { return Locale._twelveHourRegions.contains(r) ? .oneToTwelve : .zeroToTwentyThree }
     let key = p.script.map { "\(p.language)_\($0)" } ?? p.language
     return Locale._twelveHourLanguages.contains(key) ? .oneToTwelve : .zeroToTwentyThree
   }
@@ -348,9 +464,10 @@ extension Locale {
     return all[(Calendar._firstWeekday(for: self) - 1 + 7) % 7]
   }
 
-  public struct NumberingSystem: Codable, Hashable, Sendable, CustomDebugStringConvertible {
+  public struct NumberingSystem: Codable, Hashable, Sendable, CustomDebugStringConvertible, ExpressibleByStringLiteral {
     public let identifier: String
-    public init(_ identifier: String) { self.identifier = identifier.lowercased() }
+    public init(_ identifier: String) { self.identifier = identifier }
+    public init(stringLiteral value: String) { self.init(value) }
     public static var latn: NumberingSystem { return NumberingSystem("latn") }
     public var debugDescription: String { return identifier }
   }
@@ -359,7 +476,7 @@ extension Locale {
   public var numberingSystem: NumberingSystem { return NumberingSystem(_numbering.0) }
   /// The numbering systems the locale offers: its default, its own
   /// digits (Devanagari for Hindi) and Western ones.
-  public var availableNumberingSystems: [NumberingSystem] { return _numbering.1.map(NumberingSystem.init) }
+  public var availableNumberingSystems: [NumberingSystem] { return _numbering.1.map { NumberingSystem($0) } }
 }
 
 // MARK: - time zone names
@@ -436,7 +553,7 @@ extension Locale {
     "zh": ("latn", "hanidec hans hansfin latn"), "zh_Hant": ("latn", "hanidec hant hantfin latn"),
   ]
   internal var _numbering: (String, [String]) {
-    let parts = identifier.split(separator: "_").map(String.init)
+    let parts = _baseIdentifier.split(separator: "_").map(String.init)
     let lang = parts.first ?? ""
     var i = 1, script: String? = nil, region: String? = nil
     if i < parts.count && parts[i].count == 4 { script = parts[i]; i += 1 }
@@ -458,6 +575,323 @@ extension Locale {
     for k in keys {
       if let e = Locale._numberingSystems[k] { found = (e.0, e.1.split(separator: " ").map(String.init)); break }
     }
+    if let n = _keywords["numbers"] {
+      found.0 = n
+      if !found.1.contains(n) { found.1.insert(n, at: 0) }
+    }
     return found
   }
 }
+
+// ---- keywords, collation, variants, regions, codes ----
+
+extension Locale {
+  public struct Collation: Hashable, Codable, Sendable, ExpressibleByStringLiteral, CustomDebugStringConvertible {
+    public var identifier: String
+    public init(_ identifier: String) { self.identifier = identifier }
+    public init(stringLiteral value: String) { self.init(value) }
+    public var debugDescription: String { return identifier }
+    public static let searchRules = Collation("search")
+    public static let standard = Collation("standard")
+    /// The collations CLDR has (beyond each language's standard order).
+    public static var availableCollations: [Collation] {
+      return ["big5han", "compat", "dict", "emoji", "eor", "gb2312", "phonebk", "phonetic", "pinyin", "reformed", "search",
+              "searchjl", "standard", "stroke", "trad", "unihan", "zhuyin"].map { Collation($0) }
+    }
+    public static func availableCollations(for language: Language) -> [Collation] {
+      var out: [Collation] = [.standard, .searchRules]
+      switch language.languageCode?.identifier {
+      case "de": out.append("phonebook")
+      case "es": out.append("traditional")
+      case "zh": out += ["pinyin", "stroke", "zhuyin", "big5han", "gb2312", "unihan"].map { Collation($0) }
+      case "ja": out.append("unihan")
+      case "ko": out += ["searchjl", "unihan"].map { Collation($0) }
+      default: break
+      }
+      return out
+    }
+  }
+  public struct Variant: Hashable, Codable, Sendable, ExpressibleByStringLiteral, CustomDebugStringConvertible {
+    public var identifier: String
+    public init(_ identifier: String) { self.identifier = identifier }
+    public init(stringLiteral value: String) { self.init(value) }
+    public var debugDescription: String { return identifier }
+    public static let posix = Variant("posix")
+  }
+  public struct Subdivision: Hashable, Codable, Sendable, ExpressibleByStringLiteral, CustomDebugStringConvertible {
+    public var identifier: String
+    public init(_ identifier: String) { self.identifier = identifier }
+    public init(stringLiteral value: String) { self.init(value) }
+    public var debugDescription: String { return identifier }
+    /// The region as a whole ("uszzzz").
+    public static func subdivision(for region: Region) -> Subdivision { return Subdivision(region.identifier.lowercased() + "zzzz") }
+  }
+
+  /// A "calendar" keyword's calendar (japanese, buddhist...), else the
+  /// Gregorian one; its locale is this one.
+  public var calendar: Calendar {
+    var c = Calendar(identifier: _keywords["calendar"].flatMap(Calendar._identifier(cldr:)) ?? .gregorian)
+    c.locale = self
+    return c
+  }
+  public var collation: Collation { return Collation(_keywords["collation"] ?? "standard") }
+  public var variant: Variant? { return _subtags.variant.map { Variant($0) } }
+  public var subdivision: Subdivision? { return _keywords["sd"].map { Subdivision($0) } }
+  public var timeZone: TimeZone? {
+    guard let tz = _keywords["timezone"] else { return nil }
+    return TimeZone(identifier: tz)
+  }
+
+  public enum IdentifierType: Sendable {
+    /// "th_TH@calendar=gregorian;numbers=thai"
+    case icu
+    /// "th-TH-u-ca-gregory-nu-thai"
+    case bcp47
+    /// "th_TH_u_ca_gregory_nu_thai"
+    case cldr
+  }
+  public func identifier(_ type: IdentifierType) -> String {
+    return Locale.identifier(type, from: identifier)
+  }
+  public static func identifier(_ type: IdentifierType, from string: String) -> String {
+    let l = Locale(identifier: string)
+    let p = l._subtags
+    if type == .icu {
+      var id = [p.language, p.script, p.region].compactMap { $0 }.joined(separator: "_")
+      if let v = p.variant { id += (p.region == nil ? "__" : "_") + v }
+      let keys = l._keywords.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+      return keys.isEmpty ? id : id + "@" + keys.joined(separator: ";")
+    }
+    var tags = [p.language.isEmpty ? "und" : p.language.lowercased()]
+    if let s = p.script { tags.append(s) }
+    if let r = p.region { tags.append(r.uppercased()) }
+    let bcp = ["calendar": "ca", "collation": "co", "currency": "cu", "numbers": "nu", "hours": "hc", "fw": "fw", "rg": "rg",
+               "sd": "sd", "measure": "ms", "timezone": "tz"]
+    let types = ["gregorian": "gregory", "ethiopic-amete-alem": "ethioaa", "dictionary": "dict",
+                 "phonebook": "phonebk", "traditional": "trad"]
+    let keys = l._keywords.compactMap { k, v -> (String, String)? in
+      guard let key = bcp[k] else { return nil }
+      let value = types[v] ?? (key == "ms" && v == "uksystem" ? "imperial" : v.lowercased())
+      return (key, value)
+    }.sorted { $0.0 < $1.0 }
+    let variantIsKeyword = p.variant == "POSIX"
+    if let v = p.variant, !variantIsKeyword { tags.append(v.lowercased()) }
+    if !keys.isEmpty || variantIsKeyword {
+      tags.append("u")
+      for (k, v) in keys { tags.append(k); tags += v.split(separator: "-").map(String.init) }
+      if variantIsKeyword { tags += ["va", "posix"] }
+    }
+    return tags.joined(separator: type == .bcp47 ? "-" : "_")
+  }
+
+  /// "EN_us" -> "en_US": letters cased by part, old language codes
+  /// replaced ("iw" -> "he").
+  public static func canonicalIdentifier(from string: String) -> String {
+    let l = Locale(identifier: string)
+    let p = l._subtags
+    var lang = p.language.lowercased()
+    lang = _replacedLanguages[lang] ?? lang
+    var id = [lang, p.script.map { Script($0).identifier }, p.region?.uppercased()].compactMap { $0 }.joined(separator: "_")
+    if let v = p.variant { id += (p.region == nil ? "__" : "_") + v.uppercased() }
+    let keys = l._keywordList.map { "\($0.0)=\($0.1)" }
+    return keys.isEmpty ? id : id + "@" + keys.joined(separator: ";")
+  }
+  /// "en_us" -> "en-US", a BCP 47 language tag.
+  public static func canonicalLanguageIdentifier(from string: String) -> String {
+    let c = Locale(identifier: canonicalIdentifier(from: string))
+    let p = c._subtags
+    return [p.language, p.script, p.region].compactMap { $0 }.joined(separator: "-")
+  }
+  internal static let _replacedLanguages = ["iw": "he", "in": "id", "ji": "yi", "jw": "jv", "mo": "ro", "tl": "fil", "no": "nb"]
+
+  /// The Windows locale code (LCID): an exact code's locale, else its
+  /// language's (the code's low ten bits).
+  public static func identifier(fromWindowsLocaleCode code: Int) -> String? {
+    guard code >= 0 && code < 0x10000 else { return nil }
+    let table = _windowsLocaleTable
+    return table[code] ?? table[code & 0x3FF]
+  }
+  public static func windowsLocaleCode(fromIdentifier identifier: String) -> Int? {
+    return _windowsCodeTable[Locale.identifier(.icu, from: identifier)].flatMap { Int($0) }
+  }
+  internal static let _windowsLocaleTable: [Int: String] = {
+    var d: [Int: String] = [:]
+    for (k, v) in _pairs(_windowsLocales) { if let n = Int(k) { d[n] = v } }
+    return d
+  }()
+  internal static let _windowsCodeTable: [String: String] = _map(_windowsCodes)
+}
+
+extension Locale.HourCycle {
+  /// From an "hours" keyword: h11, h12, h23 or h24.
+  internal init?(keyword: String) {
+    switch keyword.lowercased() {
+    case "h11": self = .zeroToEleven
+    case "h12": self = .oneToTwelve
+    case "h23": self = .zeroToTwentyThree
+    case "h24": self = .oneToTwentyFour
+    default: return nil
+    }
+  }
+  internal var _keyword: String {
+    switch self {
+    case .zeroToEleven: return "h11"
+    case .oneToTwelve: return "h12"
+    case .zeroToTwentyThree: return "h23"
+    case .oneToTwentyFour: return "h24"
+    }
+  }
+}
+
+extension Calendar {
+  internal static let _cldrNames: [(String, Calendar.Identifier)] = [
+    ("gregorian", .gregorian), ("buddhist", .buddhist), ("chinese", .chinese), ("coptic", .coptic),
+    ("ethiopic", .ethiopicAmeteMihret), ("ethiopic-amete-alem", .ethiopicAmeteAlem), ("hebrew", .hebrew),
+    ("iso8601", .iso8601), ("indian", .indian), ("islamic", .islamic), ("islamic-civil", .islamicCivil),
+    ("japanese", .japanese), ("persian", .persian), ("roc", .republicOfChina), ("islamic-tbla", .islamicTabular),
+    ("islamic-umalqura", .islamicUmmAlQura),
+  ]
+  internal static func _identifier(cldr name: String) -> Calendar.Identifier? {
+    let aliases = ["gregory": "gregorian", "ethioaa": "ethiopic-amete-alem", "islamicc": "islamic-civil"]
+    let n = name.lowercased()
+    return _cldrNames.first { $0.0 == (aliases[n] ?? n) }?.1
+  }
+}
+extension Calendar.Identifier {
+  internal var _cldrName: String { return Calendar._cldrNames.first { $0.1 == self }?.0 ?? "gregorian" }
+}
+
+extension Locale.LanguageCode {
+  public enum IdentifierType: Sendable { case alpha2, alpha3 }
+  /// The code as two letters ("en") or three ("eng").
+  public func identifier(_ type: IdentifierType) -> String? {
+    let code = identifier.lowercased()
+    let alpha3 = Locale._alpha3Table
+    let two = code.count == 2 ? (Locale._isoLanguageSet.contains(code) ? code : nil)
+                              : alpha3.first { $0.value == code }?.key ?? (Locale._isoLanguageSet.contains(code) ? code : nil)
+    guard let two else { return nil }
+    switch type {
+    case .alpha2: return two
+    case .alpha3: return alpha3[two] ?? (two.count == 3 ? two : nil)
+    }
+  }
+  /// An ISO 639 code, two letters or three.
+  public var isISOLanguage: Bool { return identifier(.alpha2) != nil }
+  public static var isoLanguageCodes: [Locale.LanguageCode] { return Locale.isoLanguageCodes.map { Locale.LanguageCode($0) } }
+  public static let unidentified = Locale.LanguageCode("und")
+  public static let uncoded = Locale.LanguageCode("zxx")
+  public static let multiple = Locale.LanguageCode("mul")
+  public static let unavailable = Locale.LanguageCode("mis")
+}
+extension Locale {
+  internal static let _alpha3Table: [String: String] = _map(_alpha3)
+  internal static let _isoLanguageSet = Set(_list(_isoLanguages))
+}
+
+extension Locale.Script {
+  /// Four letters, as ISO 15924 codes are.
+  public var isISOScript: Bool { return identifier.count == 4 && identifier.allSatisfy(\.isLetter) }
+  public static let unknown = Locale.Script("Zzzz")
+}
+
+extension Locale.Currency {
+  public var isISOCurrency: Bool { return Locale._isoCurrencySet.contains(identifier) }
+  public static let unknown = Locale.Currency("xxx")
+  public static var isoCurrencies: [Locale.Currency] { return Locale.isoCurrencyCodes.map { Locale.Currency($0) } }
+}
+extension Locale {
+  internal static let _isoCurrencySet = Set(_list(_isoCurrencies))
+}
+
+extension Locale.NumberingSystem {
+  public static var availableNumberingSystems: [Locale.NumberingSystem] {
+    var seen = Set<String>()
+    var out: [Locale.NumberingSystem] = []
+    for (_, v) in Locale._numberingSystems {
+      for n in v.1.split(separator: " ") where seen.insert(String(n)).inserted { out.append(Locale.NumberingSystem(String(n))) }
+    }
+    return out.sorted { $0.identifier < $1.identifier }
+  }
+}
+
+extension Locale.Region {
+  public static let unknown = Locale.Region("ZZ")
+  public var isISORegion: Bool { return identifier == "ZZ" || Locale._isoRegionSet.contains(identifier) }
+  /// The regions this one is made of: continents of the world, countries
+  /// of a subcontinent.
+  public var subRegions: [Locale.Region] {
+    return Locale._subRegionTable[identifier].map { $0.split(separator: ",").map { Locale.Region(String($0)) } } ?? []
+  }
+  public var containingRegion: Locale.Region? { return Locale._containingTable[identifier].map { Locale.Region($0) } }
+  public var continent: Locale.Region? { return Locale._continentTable[identifier].map { Locale.Region($0) } }
+  /// The subcontinent (the containing region below a continent).
+  public var subcontinent: Locale.Region? {
+    var r = self
+    while let up = r.containingRegion {
+      if up.category == .subcontinent { return up }
+      r = up
+    }
+    return nil
+  }
+  public static var isoRegions: [Locale.Region] { return Locale._list(Locale._isoRegions).map { Locale.Region($0) } }
+
+  public struct Category: Codable, Sendable, Hashable, CustomDebugStringConvertible {
+    let name: String
+    public var debugDescription: String { return name }
+    public static let world = Category(name: "world")
+    public static let continent = Category(name: "continent")
+    public static let subcontinent = Category(name: "subcontinent")
+    public static let territory = Category(name: "territory")
+    public static let grouping = Category(name: "grouping")
+  }
+  /// world (001); a continent (in the world); a subcontinent (in a
+  /// continent); a territory (a country, two letters); else a grouping
+  /// (the European Union, Latin America).
+  public var category: Category? {
+    guard Locale._isoRegionSet.contains(identifier) else { return nil }
+    if identifier == "001" { return .world }
+    if identifier.first?.isLetter == true && identifier.count == 2 && !Locale._groupingCodes.contains(identifier) {
+      return .territory
+    }
+    if containingRegion?.identifier == "001" { return .continent }
+    if let up = containingRegion, up.containingRegion?.identifier == "001" { return .subcontinent }
+    return .grouping
+  }
+  public static func isoRegions(ofCategory category: Category) -> [Locale.Region] {
+    return isoRegions.filter { $0.category == category }
+  }
+  public func subRegions(ofCategory category: Category) -> [Locale.Region] {
+    var out: [Locale.Region] = []
+    var queue = subRegions
+    var seen = Set<String>()
+    while !queue.isEmpty {
+      let r = queue.removeFirst()
+      guard seen.insert(r.identifier).inserted else { continue }
+      if r.category == category { out.append(r) }
+      queue += r.subRegions
+    }
+    return out
+  }
+}
+extension Locale {
+  internal static let _isoRegionSet = Set(_list(_isoRegions))
+  internal static let _subRegionTable: [String: String] = _map(_subRegions)
+  internal static let _containingTable: [String: String] = _map(_containingRegions)
+  internal static let _continentTable: [String: String] = _map(_continents)
+  /// two-letter codes for groupings, not countries
+  internal static let _groupingCodes: Set<String> = ["EU", "EZ", "UN", "QO"]
+}
+
+extension TimeZone {
+  /// Common abbreviations and the zones they stand for ("EST" ->
+  /// "America/New_York").
+  public static var abbreviationDictionary: [String: String] {
+    get { return _abbreviations.value }
+    set { _abbreviations.value = newValue }
+  }
+  public static var timeZoneDataVersion: String { return Locale._timeZoneDataVersion }
+}
+private final class _AbbreviationBox: @unchecked Sendable {
+  var value: [String: String] = Locale._map(Locale._zoneAbbreviations)
+}
+private let _abbreviations = _AbbreviationBox()
