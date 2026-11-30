@@ -7577,3 +7577,13 @@ never shows through the view under the symbol) and draws the mark there.
 - Test: tests/appkit/symbols.m (a badged symbol differs from its base;
   key is not the stand-in).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Symbols: record, inset rectangles, terminal containers
+
+Three more of the target app's symbols: `record.circle(.fill)` (a dot,
+knocked out of a filled circle), `rectangle.inset.filled` (an outline with
+a filled rectangle inset in it) and `exclamationmark.terminal` (the mark
+in a terminal window, `.terminal` now a container like `.rectangle`).
+- Test: tests/appkit/symbols.m (the record dot's knock-out; the terminal
+  container drawn).
+Target app (total `^MISSING`): 0 -> 0.

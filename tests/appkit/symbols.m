@@ -25,6 +25,7 @@ static const char *names[] = {
     "minus", "minus.rectangle", "plus.capsule", "exclamationmark.shield", "xmark.octagon.fill", "square.dashed",
     "arrow.trianglehead.2.clockwise", "arrow.clockwise", "arrowshape.up.fill", "arrow.up",
     "person.badge.clock", "person", "key",
+    "record.circle.fill", "exclamationmark.terminal", "exclamationmark",
 };
 enum { N = sizeof names / sizeof *names, S = 32, COLS = 8 };
 
@@ -129,6 +130,19 @@ int main(void) {
             int i = 61, x = (i % COLS) * S + S / 2, y = (i / COLS) * S + S / 2;
             CHECK(px[(y * W + x) * 4] < 0x80);
         }
+        /* record.circle.fill: a dot knocked out of a filled circle (dark
+         * between them); the terminal-window container is drawn */
+        {
+            int i = 62, x = (i % COLS) * S + S / 2, y = (i / COLS) * S + S / 2;
+            CHECK(px[(y * W + x) * 4] > 0xC0 && px[(y * W + x + 6) * 4] < 0x80);
+        }
+        differ = 0;
+        for (int y = 0; y < S; y++)
+            for (int x = 0; x < S; x++) {
+                int a = ((63 / COLS) * S + y) * W + (63 % COLS) * S + x, b = ((64 / COLS) * S + y) * W + (64 % COLS) * S + x;
+                differ += (px[a * 4] < 0x80) != (px[b * 4] < 0x80);
+            }
+        CHECK(differ > 40);
         if (getenv("SYMBOLS_PPM")) {
             FILE *f = fopen(getenv("SYMBOLS_PPM"), "wb");
             fprintf(f, "P6 %d %d 255\n", W, H);

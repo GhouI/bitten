@@ -342,6 +342,8 @@ static int glyph(struct pen *p, const struct sym *s) {
         }
         if (!strcmp(b, "macwindow") || !strcmp(b, "menubar")) seg(p, 0.1, 0.36, 0.9, 0.36);
         if (has(s, "stack") || has(s, "on")) box(p, 0.18, 0.12, 0.8, 0.56, 0.08);
+        /* rectangle.inset.filled: a filled rectangle inset in the outline */
+        if (has(s, "inset")) CGPathAddRoundedRect(p->fill, &p->m, CGRectMake(0.2, 0.32, 0.6, 0.36), 0.04, 0.04);
         return 1;
     }
     if (!strcmp(b, "square") && (has(s, "and") && has(s, "arrow"))) {
@@ -402,6 +404,10 @@ static int glyph(struct pen *p, const struct sym *s) {
     }
     if (!strcmp(b, "stop")) {
         box(p, 0.25, 0.25, 0.5, 0.5, 0.05);
+        return 1;
+    }
+    if (!strcmp(b, "record")) {
+        dot(p, 0.5, 0.5, 0.17);
         return 1;
     }
     if (!strcmp(b, "key")) {
@@ -734,7 +740,7 @@ static void draw_symbol_plain(CGContextRef c, const char *name, double x, double
     } else if (has(&s, "capsule") && !base_is(&s, "capsule")) {
         CGPathAddRoundedRect(filled ? container.fill : container.stroke, &unit, CGRectMake(0.04, 0.24, 0.92, 0.52), 0.26,
                              0.26);
-    } else if (has(&s, "rectangle") && content_base(&s)) {
+    } else if ((has(&s, "rectangle") || has(&s, "terminal")) && content_base(&s)) {
         /* plus.rectangle, minus.rectangle, xmark.rectangle... (and
          * .on.rectangle: a second one behind) */
         CGMutablePathRef t = filled ? container.fill : container.stroke;
