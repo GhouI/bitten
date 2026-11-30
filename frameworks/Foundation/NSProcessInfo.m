@@ -81,6 +81,23 @@ int sysctlbyname(const char *, void *, size_t *, void *, size_t);
 - (void)enableSuddenTermination {}
 - (BOOL)automaticTerminationSupportEnabled { return NO; }
 - (void)setAutomaticTerminationSupportEnabled:(BOOL)enabled {}
+/* Power and heat (none to report here), and activities (nothing to hold
+ * off: the token is only returned and ended). */
+- (BOOL)isLowPowerModeEnabled { return NO; }
+- (NSProcessInfoThermalState)thermalState { return NSProcessInfoThermalStateNominal; }
+- (id<NSObject>)beginActivityWithOptions:(NSActivityOptions)options reason:(NSString *)reason {
+    if (!reason.length) [NSException raise:NSInvalidArgumentException format:@"-beginActivityWithOptions:reason: needs a reason"];
+    return [NSObject new];
+}
+- (void)endActivity:(id<NSObject>)activity {}
+- (void)performActivityWithOptions:(NSActivityOptions)options reason:(NSString *)reason usingBlock:(void (^)(void))block {
+    id token = [self beginActivityWithOptions:options reason:reason];
+    block();
+    [self endActivity:token];
+}
+- (void)performExpiringActivityWithReason:(NSString *)reason usingBlock:(void (^)(BOOL expired))block {
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{ block(NO); });
+}
 @end
 
 NSString *NSUserName(void) {
@@ -154,3 +171,6 @@ NSString *NSTemporaryDirectory(void) {
 - (id)copyWithZone:(NSZone *)zone { return self; }
 - (NSString *)description { return self.UUIDString; }
 @end
+
+NSNotificationName const NSProcessInfoThermalStateDidChangeNotification = @"NSProcessInfoThermalStateDidChangeNotification";
+NSNotificationName const NSProcessInfoPowerStateDidChangeNotification = @"NSProcessInfoPowerStateDidChangeNotification";

@@ -297,3 +297,167 @@ extension Locale.Language {
     }
   }
 }
+
+// MARK: - hour cycle, first weekday, numbering system
+
+extension Locale {
+  public enum HourCycle: Codable, Hashable, Sendable {
+    /// 0–11, with AM/PM
+    case zeroToEleven
+    /// 1–12, with AM/PM
+    case oneToTwelve
+    /// 0–23
+    case zeroToTwentyThree
+    /// 1–24
+    case oneToTwentyFour
+  }
+  /// The clock the locale tells time on: twelve hours in the regions that
+  /// prefer it (CLDR's time data as ICU gives it), else twenty-four; with
+  /// no region, as the language's main region does.
+  public var hourCycle: HourCycle {
+    let p = _parts
+    if let r = p.region { return Locale._twelveHourRegions.contains(r) ? .oneToTwelve : .zeroToTwentyThree }
+    let key = p.script.map { "\(p.language)_\($0)" } ?? p.language
+    return Locale._twelveHourLanguages.contains(key) ? .oneToTwelve : .zeroToTwentyThree
+  }
+  internal static let _twelveHourRegions: Set<String> = [
+    "419", "AE", "AG", "AL", "AR", "AS", "AU", "BB", "BD", "BH", "BM", "BN", "BO", "BS", "BT", "CA", "CL", "CO", "CR",
+    "CU", "CY", "DJ", "DM", "DO", "DZ", "EC", "EG", "EH", "ER", "ET", "FJ", "FM", "GD", "GH", "GM", "GR", "GT", "GU",
+    "GY", "HK", "HN", "IN", "IQ", "JM", "JO", "KH", "KI", "KN", "KP", "KR", "KW", "KY", "LB", "LC", "LR", "LS", "LY",
+    "MH", "MO", "MP", "MR", "MW", "MX", "MY", "NA", "NI", "NZ", "OM", "PA", "PE", "PG", "PH", "PK", "PR", "PS", "PW",
+    "PY", "QA", "SA", "SB", "SD", "SG", "SL", "SO", "SS", "SV", "SY", "SZ", "TC", "TD", "TN", "TO", "TT", "TW", "UM",
+    "US", "UY", "VC", "VE", "VG", "VI", "VU", "WS", "YE", "ZM",
+  ]
+  internal static let _twelveHourLanguages: Set<String> = [
+    "ak", "am", "apw", "ar", "arn", "as", "bem", "bgc", "bho", "bn", "brx", "byn", "ccp", "ceb", "cho", "chr", "cic",
+    "ckb", "csw", "doi", "dz", "ee", "el", "en", "fil", "gaa", "gez", "gn", "gu", "haw", "hi", "hi_Latn", "iu", "kab",
+    "km", "kn", "ko", "kok", "kok_Deva", "kok_Latn", "kpe", "ks", "ks_Arab", "ks_Deva", "kxv", "kxv_Deva", "kxv_Latn",
+    "kxv_Orya", "kxv_Telu", "lkt", "lut", "mai", "mi", "mic", "mid", "ml", "mni", "mni_Beng", "mni_Mtei", "moh", "mr",
+    "ms", "ms_Arab", "mus", "naq", "nnp", "nus", "nv", "ny", "om", "or", "osa", "pa", "pa_Arab", "pa_Guru", "pqm",
+    "qu", "raj", "sa", "sat", "sat_Deva", "sat_Olck", "sd", "sd_Arab", "sd_Deva", "sm", "so", "sq", "syr", "ta", "te",
+    "ti", "tig", "to", "trv", "ur", "ur_Arab", "vai", "vai_Latn", "vai_Vaii", "wal", "xnr", "yue", "yue_Hant",
+    "zh_Hant",
+  ]
+
+  public enum Weekday: String, Codable, Hashable, Sendable {
+    case sunday = "sun", monday = "mon", tuesday = "tue", wednesday = "wed", thursday = "thu", friday = "fri", saturday = "sat"
+  }
+  /// The day a week starts on in the locale's region.
+  public var firstDayOfWeek: Weekday {
+    let all: [Weekday] = [.sunday, .monday, .tuesday, .wednesday, .thursday, .friday, .saturday]
+    return all[(Calendar._firstWeekday(for: self) - 1 + 7) % 7]
+  }
+
+  public struct NumberingSystem: Codable, Hashable, Sendable, CustomDebugStringConvertible {
+    public let identifier: String
+    public init(_ identifier: String) { self.identifier = identifier.lowercased() }
+    public static var latn: NumberingSystem { return NumberingSystem("latn") }
+    public var debugDescription: String { return identifier }
+  }
+  /// The digits the locale writes numbers with: Western ones, or the
+  /// locale's own (Arabic-Indic in Egypt, Persian in Iran).
+  public var numberingSystem: NumberingSystem { return NumberingSystem(_numbering.0) }
+  /// The numbering systems the locale offers: its default, its own
+  /// digits (Devanagari for Hindi) and Western ones.
+  public var availableNumberingSystems: [NumberingSystem] { return _numbering.1.map(NumberingSystem.init) }
+}
+
+// MARK: - time zone names
+
+extension NSTimeZone {
+  public enum NameStyle: Int, Sendable {
+    case standard, shortStandard, daylightSaving, shortDaylightSaving, generic, shortGeneric
+  }
+}
+
+extension TimeZone {
+  /// The zone's name in a locale, as date patterns write it: long or short,
+  /// for standard or daylight time, or the generic name.
+  public func localizedName(for style: NSTimeZone.NameStyle, locale: Locale?) -> String? {
+    let lang = (locale ?? Locale(identifier: "en_US")).identifier
+    if lang == "en" || lang.hasPrefix("en_") || lang.hasPrefix("en-") || lang.isEmpty,
+       let name = _bnTzEnglishName(identifier, style.rawValue) {
+      return String(cString: name)
+    }
+    let f = DateFormatter()
+    f.locale = locale ?? Locale(identifier: "en_US")
+    f.timeZone = self
+    switch style {
+    case .standard: f.dateFormat = "zzzz"
+    case .shortStandard: f.dateFormat = "z"
+    case .daylightSaving: f.dateFormat = "zzzz"
+    case .shortDaylightSaving: f.dateFormat = "z"
+    case .generic: f.dateFormat = "vvvv"
+    case .shortGeneric: f.dateFormat = "v"
+    }
+    // a moment in standard (or daylight) time this year
+    let wantDaylight = style == .daylightSaving || style == .shortDaylightSaving
+    let now = Date()
+    var probe = now
+    for month in 0..<12 {
+      let d = now.addingTimeInterval(Double(month) * 30 * 86400)
+      if isDaylightSavingTime(for: d) == wantDaylight { probe = d; break }
+    }
+    return f.string(from: probe)
+  }
+}
+
+@_silgen_name("_bn_tz_english_name") func _bnTzEnglishName(_ zone: UnsafePointer<CChar>, _ style: Int) -> UnsafePointer<CChar>?
+
+extension Locale {
+  /// Default and available numbering systems where they are not just
+  /// Western digits, by language (with script and/or region where those
+  /// change them), from CLDR as ICU gives it: "ar" writes Western digits
+  /// but "ar_EG" Arabic-Indic ones; "hi" offers Devanagari digits.
+  internal static let _numberingSystems: [String: (String, String)] = [
+    "am": ("latn", "ethi latn"), "ar": ("latn", "arab latn"), "ar_BH": ("arab", "arab latn"), "ar_DJ": ("arab", "arab latn"),
+    "ar_EG": ("arab", "arab latn"), "ar_ER": ("arab", "arab latn"), "ar_IL": ("arab", "arab latn"), "ar_IQ": ("arab", "arab latn"),
+    "ar_JO": ("arab", "arab latn"), "ar_KM": ("arab", "arab latn"), "ar_KW": ("arab", "arab latn"), "ar_LB": ("arab", "arab latn"),
+    "ar_MR": ("arab", "arab latn"), "ar_OM": ("arab", "arab latn"), "ar_PS": ("arab", "arab latn"), "ar_QA": ("arab", "arab latn"),
+    "ar_SA": ("arab", "arab latn"), "ar_SD": ("arab", "arab latn"), "ar_SO": ("arab", "arab latn"), "ar_SS": ("arab", "arab latn"),
+    "ar_SY": ("arab", "arab latn"), "ar_TD": ("arab", "arab latn"), "ar_YE": ("arab", "arab latn"), "as": ("beng", "beng latn"),
+    "bgc": ("deva", "deva latn"), "bho": ("deva", "deva latn"), "bn": ("latn", "beng latn"), "bo": ("latn", "tibt latn"),
+    "brx": ("latn", "deva latn"), "byn": ("latn", "ethi latn"), "ccp": ("cakm", "cakm latn"), "ckb": ("arab", "arab latn"),
+    "doi": ("latn", "deva latn"), "dv": ("latn", "arab latn"), "dz": ("tibt", "tibt latn"), "el": ("latn", "grek latn"),
+    "fa": ("arabext", "arabext latn"), "ff_Adlm": ("adlm", "adlm latn"), "gu": ("latn", "gujr latn"), "he": ("latn", "hebr latn"),
+    "hi": ("latn", "deva latn"), "hi_Latn": ("latn", "latn"), "hy": ("latn", "armn latn"), "ja": ("latn", "jpan jpanfin latn"),
+    "jv": ("latn", "java latn"), "ka": ("latn", "geor latn"), "km": ("latn", "khmr latn"), "kn": ("latn", "knda latn"),
+    "kok": ("latn", "deva latn"), "kok_Latn": ("latn", "latn"), "ks": ("arabext", "arabext latn"), "ks_Deva": ("latn", "latn"),
+    "kxv_Deva": ("latn", "deva latn"), "kxv_Orya": ("latn", "orya latn"), "kxv_Telu": ("latn", "telu latn"), "lo": ("latn", "laoo latn"),
+    "lrc": ("arabext", "arabext latn"), "mai": ("latn", "deva latn"), "ml": ("latn", "mlym latn"), "mni": ("beng", "beng latn"),
+    "mni_Mtei": ("mtei", "mtei latn"), "mr": ("latn", "deva latn"), "ms_Arab": ("latn", "arab latn"), "my": ("mymr", "mymr latn"),
+    "mzn": ("arabext", "arabext latn"), "ne": ("deva", "deva latn"), "nqo": ("nkoo", "nkoo latn"), "om": ("latn", "ethi latn"),
+    "or": ("latn", "orya latn"), "pa": ("latn", "guru latn"), "pa_Arab": ("arabext", "arabext latn"), "ps": ("arabext", "arabext latn"),
+    "raj": ("deva", "deva latn"), "sa": ("deva", "deva latn"), "sat": ("olck", "olck latn"), "sat_Deva": ("deva", "deva latn"),
+    "sd": ("arab", "arab latn"), "sd_Deva": ("latn", "latn"), "ta": ("latn", "taml tamldec latn"), "te": ("latn", "telu latn"),
+    "th": ("latn", "thai latn"), "ti": ("latn", "ethi latn"), "tig": ("latn", "ethi latn"), "ug": ("latn", "arabext latn"),
+    "ur": ("latn", "arabext latn"), "uz_Arab": ("arabext", "arabext latn"), "vai": ("latn", "vaii latn"), "wal": ("latn", "ethi latn"),
+    "xnr": ("latn", "deva latn"), "yi": ("latn", "hebr latn"), "yue": ("latn", "hanidec hant hantfin latn"), "yue_Hans": ("latn", "hanidec hans hansfin latn"),
+    "zh": ("latn", "hanidec hans hansfin latn"), "zh_Hant": ("latn", "hanidec hant hantfin latn"),
+  ]
+  internal var _numbering: (String, [String]) {
+    let parts = identifier.split(separator: "_").map(String.init)
+    let lang = parts.first ?? ""
+    var i = 1, script: String? = nil, region: String? = nil
+    if i < parts.count && parts[i].count == 4 { script = parts[i]; i += 1 }
+    if i < parts.count && (parts[i].count == 2 || parts[i].count == 3) { region = parts[i] }
+    if script == nil {
+      switch (lang, region ?? "") {
+      case ("zh", "TW"), ("zh", "HK"), ("zh", "MO"): script = "Hant"
+      case ("yue", "CN"): script = "Hans"
+      case ("pa", "PK"), ("uz", "AF"): script = "Arab"
+      default: break
+      }
+    }
+    var keys: [String] = []
+    if let s = script, let r = region { keys.append("\(lang)_\(s)_\(r)") }
+    if let r = region { keys.append("\(lang)_\(r)") }
+    if let s = script { keys.append("\(lang)_\(s)") }
+    keys.append(lang)
+    var found = ("latn", ["latn"])
+    for k in keys {
+      if let e = Locale._numberingSystems[k] { found = (e.0, e.1.split(separator: " ").map(String.init)); break }
+    }
+    return found
+  }
+}

@@ -366,6 +366,7 @@ OVERLAY_DEPS_os := ObjectiveC
 OVERLAY_DEPS_Dispatch := ObjectiveC Darwin _errno _signal
 OVERLAY_DEPS_Synchronization := os ObjectiveC
 OVERLAY_DEPS_RegexBuilder := _StringProcessing
+OVERLAY_DEPS_Observation := _Concurrency
 # An overlay can name a later deployment target: CoreGraphics' API uses
 # CGFloat, which moved into the CoreFoundation overlay in macOS 14 and is
 # hidden ($ld$hide) from older targets.
@@ -682,6 +683,8 @@ SWLIB_MACOS_appintents := 14.0
 SWLIB_LIBS_smallswift := $(FOUNDATION) $(call swift_fw_lib,CryptoKit) $(call swift_fw_lib,Accessibility) $(call swift_fw_lib,Symbols)
 SWLIB_LIBS_swiftui := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call overlay_lib,Observation)
 SWLIB_LIBS_swiftuimore := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call overlay_lib,Observation)
+SWLIB_LIBS_locobs := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Observation)
+SWLIB_LIBS_asyncbytes := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_MACOS_swiftui := 14.0
 SWLIB_LIBS_charts := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call swift_fw_lib,Charts)
 SWLIB_MACOS_charts := 14.0

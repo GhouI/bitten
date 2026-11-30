@@ -420,7 +420,7 @@ extension Unicode.Scalar {
     case 0x5C: return "\\\\"
     case 0x20..<0x7F: return String(Character(self))
     default:
-      if !forceASCII && value > 0x9F { return String(Character(self)) }
+      if !forceASCII && value >= 0x80 { return String(Character(self)) }
       // two hex digits below 0x80, at least four above, as Apple's
       var hex = _uint64ToString(UInt64(value), radix: 16, uppercase: true)
       let width = value < 0x80 ? 2 : 4
