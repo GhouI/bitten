@@ -44,7 +44,18 @@ windows no longer leaks.
      - Observation registrations would be kept and cancelled per place;
      - appear and disappear keys would be recorded per subtree;
      - environments would keep their identity when nothing in them
-       changed. SwiftUI would re-evaluate only
+       changed. `EnvironmentValues` is two dictionaries copied on write,
+       so a rebuild makes new storage even when every value is the same;
+       interning a child environment by (parent, key, value) would keep
+       it, but only for values that can be compared. Measured over two
+       Shortcuts visits (14,000 writes): the most frequent are bitten's own
+       `_CustomButtonStyle` (3,175) and `AnyShapeStyle` (2,318) wrappers
+       and `_FocusTarget` (807), none `Equatable`; the app's models
+       (`Settings`, `ShortcutStore`...) are classes; the rest (`Bool`,
+       `Optional<Int>`, `Font`, `_ButtonAppearance`...) are `Equatable`.
+       So interning needs identity for class references, equality for
+       bitten's style wrappers (the wrapped style's type and bytes) and an
+       id for focus targets. SwiftUI would re-evaluate only
      the bodies that read them. Reusing the nodes of views whose value,
      environment and dependencies are unchanged would halve a visit's cost.
    - `BITTEN_PERF_MAP=1` writes /tmp/perf-<pid>.map with the Mach-O
