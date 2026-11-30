@@ -7709,3 +7709,23 @@ style's time takes a one-digit hour ("4:07", where the skeleton gives
 en_US field formats join a named month to a time with " at ".
 - Test: tests/swiftlib/dsbehaviour.swift (15 locales, 2 dates, 450 cases).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Calendar matching, week numbers and adding, differential-tested
+
+A new differential test (500 cases in four zones, against the Linux
+toolchain) found four Calendar faults. `nextDate(after:matching:)` stepped
+minute by minute from the start (up to half a million steps) and kept the
+start's seconds, so "next 9 am" came out 9:00:20; it now walks days,
+gives units below the smallest one asked for their least value and those
+above it free, and follows the matching policy for a day a month lacks
+(the 31st of November: the 1st of December under `.nextTime`, the start's
+smaller units kept under the preserving policies, none under `.strict`),
+for a time the clocks skip and for a repeated time (`.last`), forward and
+backward. Week of year now follows `minimumDaysInFirstWeek` and the
+year's edges (31 December 2024 is week 1 of 2025 in en_US; 1 January
+2021 is week 53 of 2020 in ISO and German), and week of month is 0 for a
+first partial week shorter than that minimum. Adding years and months
+clamps the day after each (29 February 2024 plus a year, two months and
+three days is 1 May 2025, not 2 May).
+- Test: tests/swiftlib/calarith.swift.
+Target app (total `^MISSING`): 0 -> 0.

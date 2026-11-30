@@ -196,8 +196,8 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
       case .weekdayOrdinal: dc.weekdayOrdinal = (f.day - 1) / 7 + 1
       case .quarter: dc.quarter = (f.month - 1) / 3 + 1
       case .weekOfMonth: dc.weekOfMonth = weekOf(day: f.day, weekday: f.weekday)
-      case .weekOfYear: dc.weekOfYear = weekOf(day: f.dayOfYear, weekday: f.weekday)
-      case .yearForWeekOfYear: dc.yearForWeekOfYear = f.year
+      case .weekOfYear: dc.weekOfYear = yearWeek(f).week
+      case .yearForWeekOfYear: dc.yearForWeekOfYear = yearWeek(f).year
       case .dayOfYear: dc.dayOfYear = f.dayOfYear
       case .calendar: dc.calendar = self
       case .timeZone: dc.timeZone = timeZone
@@ -207,11 +207,34 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
     }
     return dc
   }
-  /// The week (1-based) of a day `n` days into a period, given its weekday.
+  /// The week of the year a day falls in and the year that week belongs to,
+  /// as ICU counts them: week 1 is the first week (starting on
+  /// `firstWeekday`) with at least `minimumDaysInFirstWeek` days of the year;
+  /// days before it are in the previous year's last week, and days in the
+  /// week holding the next year's week 1 are in that week.
+  private func yearWeek(_ f: Fields) -> (week: Int, year: Int) {
+    let minDays = Swift.max(1, Swift.min(7, minimumDaysInFirstWeek))
+    let dayIndex = Calendar.days(year: f.year, month: f.month, day: f.day)
+    // the day index on which week 1 of a year starts
+    func week1Start(_ y: Int) -> Int {
+      let jan1 = Calendar.days(year: y, month: 1, day: 1)
+      let jan1Weekday = ((jan1 % 7) + 7 + 4) % 7 + 1
+      let lead = (jan1Weekday - firstWeekday + 7) % 7
+      return 7 - lead >= minDays ? jan1 - lead : jan1 - lead + 7
+    }
+    let next = week1Start(f.year + 1)
+    if dayIndex >= next { return ((dayIndex - next) / 7 + 1, f.year + 1) }
+    let this = week1Start(f.year)
+    if dayIndex >= this { return ((dayIndex - this) / 7 + 1, f.year) }
+    return ((dayIndex - week1Start(f.year - 1)) / 7 + 1, f.year - 1)
+  }
+  /// The week of a day `n` days into a month, given its weekday: a first
+  /// partial week shorter than `minimumDaysInFirstWeek` is week 0.
   private func weekOf(day n: Int, weekday: Int) -> Int {
     let firstWeekdayOfPeriod = ((weekday - 1 - (n - 1)) % 7 + 7) % 7 + 1
     let offset = (firstWeekdayOfPeriod - firstWeekday + 7) % 7
-    return (n - 1 + offset) / 7 + 1
+    let minDays = Swift.max(1, Swift.min(7, minimumDaysInFirstWeek))
+    return (n - 1 + offset) / 7 + (7 - offset >= minDays ? 1 : 0)
   }
   public func dateComponents(in timeZone: TimeZone, from date: Date) -> DateComponents {
     var c = self
@@ -313,7 +336,13 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
         Double(components.second ?? 0) + Double(components.nanosecond ?? 0) / 1e9
       return date.addingTimeInterval(secs)
     }
-    var months = f.month - 1 + (components.month ?? 0) + 12 * (components.year ?? 0)
+    // the larger unit first, each step keeping the day within its month
+    // (Feb 29 + 1 year + 2 months: Feb 28, then Apr 28)
+    if let y = components.year, y != 0 {
+      f.year += y
+      f.day = min(f.day, Calendar.daysIn(year: f.year, month: f.month))
+    }
+    var months = f.month - 1 + (components.month ?? 0)
     f.year += months >= 0 ? months / 12 : (months - 11) / 12
     months = (months % 12 + 12) % 12
     f.month = months + 1
@@ -430,14 +459,117 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
     return DateInterval(start: s, end: e)
   }
 
-  /// The next date after `start` whose components match `components`.
+  /// The next date after `start` (before it, searching backward) whose
+  /// components match `components`. Units smaller than the smallest one
+  /// given take their least value (matching hour 9 is 9:00:00), larger ones
+  /// not given are free. A day the month lacks (the 31st of November) and a
+  /// time the clocks skip follow the matching policy: the next time that
+  /// exists (the 1st of December 00:00), it with the smaller units kept,
+  /// the previous one, or no match (strict).
   public func nextDate(after start: Date, matching components: DateComponents, matchingPolicy: MatchingPolicy,
                        repeatedTimePolicy: RepeatedTimePolicy = .first, direction: SearchDirection = .forward) -> Date? {
-    let step: Double = direction == .forward ? 60 : -60
-    var t = start.addingTimeInterval(step)
-    for _ in 0..<(366 * 24 * 60) {
-      if self.date(t, matchesComponents: components) { return t }
-      t = t.addingTimeInterval(step)
+    let c = components
+    let ranks: [(Int?, Int)] = [(c.era, 0), (c.year, 0), (c.yearForWeekOfYear, 0), (c.quarter, 1), (c.month, 1),
+                               (c.weekOfYear, 1), (c.day, 2), (c.weekday, 2), (c.weekdayOrdinal, 2), (c.weekOfMonth, 2),
+                               (c.dayOfYear, 2), (c.hour, 3), (c.minute, 4), (c.second, 5), (c.nanosecond, 6)]
+    let smallest = ranks.filter { $0.0 != nil }.map { $0.1 }.max() ?? -1
+    if smallest < 0 { return nil }
+    func values(_ given: Int?, _ rank: Int, _ all: ClosedRange<Int>) -> [Int] {
+      if let v = given { return all.contains(v) ? [v] : [] }
+      return rank < smallest ? Array(all) : [all.lowerBound]
+    }
+    let hours = values(c.hour, 3, 0...23), minutes = values(c.minute, 4, 0...59), seconds = values(c.second, 5, 0...59)
+    let nanos = Double(c.nanosecond ?? 0) / 1e9
+    // the day's own fields: free above the smallest unit given, else 1
+    let dayGiven = c.day != nil || c.weekday != nil || c.weekdayOrdinal != nil || c.weekOfMonth != nil || c.dayOfYear != nil
+    let firstDayOnly = !dayGiven && smallest < 2
+    let firstMonthOnly = c.month == nil && c.quarter == nil && c.weekOfYear == nil && smallest < 1
+    let forward = direction == .forward
+    let from = fields(start)
+    var dayIndex = Calendar.days(year: from.year, month: from.month, day: from.day)
+    let startTime = start.timeIntervalSince1970
+    func dayMatches(_ f: Fields) -> Bool {
+      if let y = c.year, y != f.year { return false }
+      if let m = c.month, m != f.month { return false }
+      if let q = c.quarter, q != (f.month - 1) / 3 + 1 { return false }
+      if let d = c.day, d != f.day { return false }
+      if let w = c.weekday, w != f.weekday { return false }
+      if let o = c.weekdayOrdinal, o != (f.day - 1) / 7 + 1 { return false }
+      if let w = c.weekOfMonth, w != weekOf(day: f.day, weekday: f.weekday) { return false }
+      if let d = c.dayOfYear, d != f.dayOfYear { return false }
+      if c.weekOfYear != nil || c.yearForWeekOfYear != nil {
+        let yw = yearWeek(f)
+        if let w = c.weekOfYear, w != yw.week { return false }
+        if let y = c.yearForWeekOfYear, y != yw.year { return false }
+      }
+      if firstDayOnly && f.day != 1 { return false }
+      if firstMonthOnly && f.month != 1 { return false }
+      return true
+    }
+    func dayFields(_ index: Int) -> Fields {
+      let civil = Calendar.civil(index)
+      var f = Fields()
+      f.year = civil.year; f.month = civil.month; f.day = civil.day
+      f.weekday = ((index % 7) + 7 + 4) % 7 + 1
+      f.dayOfYear = index - Calendar.days(year: civil.year, month: 1, day: 1) + 1
+      return f
+    }
+    // the instants of a day's matching times, in search order; a skipped
+    // time per the policy
+    func times(_ index: Int) -> [Double] {
+      var out: [Double] = []
+      for h in hours { for m in minutes { for sec in seconds {
+        let localSeconds = Double(index) * 86400 + Double(h * 3600 + m * 60 + sec) + nanos
+        let t = date(local: localSeconds)
+        let got = fields(t)
+        if got.hour == h && got.minute == m && got.second == sec {
+          // a repeated time: the later of the two when asked
+          if repeatedTimePolicy == .last {
+            let later = t.addingTimeInterval(3600), lf = fields(later)
+            if lf.hour == h && lf.minute == m && lf.day == got.day { out.append(later.timeIntervalSince1970); continue }
+          }
+          out.append(t.timeIntervalSince1970)
+        } else {
+          // skipped by a clock change
+          switch matchingPolicy {
+          case .strict: continue
+          case .nextTimePreservingSmallerComponents: out.append(t.timeIntervalSince1970)
+          case .nextTime:
+            let gapEnd = timeZone.nextDaylightSavingTimeTransition(after: t.addingTimeInterval(-7200))
+            out.append((gapEnd ?? t).timeIntervalSince1970)
+          case .previousTimePreservingSmallerComponents: out.append(t.timeIntervalSince1970 - 3600)
+          }
+        }
+      } } }
+      out.sort()
+      return forward ? out : out.reversed()
+    }
+    // a missing day's time with the smaller units kept: those given, the
+    // rest the start's ("the 31st at 9" from 15:33:20 gives 9:33:20)
+    func keptTime(_ index: Int) -> [Double] {
+      let h = c.hour ?? from.hour, m = c.minute ?? from.minute, sec = c.second ?? from.second
+      return [date(local: Double(index) * 86400 + Double(h * 3600 + m * 60 + sec) + nanos).timeIntervalSince1970]
+    }
+    for _ in 0..<(366 * 12) {
+      let f = dayFields(dayIndex)
+      var candidates: [Double] = []
+      if dayMatches(f) {
+        candidates = times(dayIndex)
+      } else if let wanted = c.day, matchingPolicy != .strict, c.weekday == nil, c.weekdayOrdinal == nil,
+                wanted > 28, wanted <= 31 {
+        // a day the month lacks: the day after its last (next time) or its last day
+        let last = Calendar.daysIn(year: f.year, month: f.month)
+        if wanted > last, c.year.map({ $0 == f.year }) ?? true, c.month.map({ $0 == f.month }) ?? true {
+          if matchingPolicy == .previousTimePreservingSmallerComponents, f.day == last {
+            candidates = keptTime(dayIndex)
+          } else if matchingPolicy != .previousTimePreservingSmallerComponents, f.day == last {
+            candidates = matchingPolicy == .nextTime ? [date(local: Double(dayIndex + 1) * 86400).timeIntervalSince1970]
+                                                     : keptTime(dayIndex + 1)
+          }
+        }
+      }
+      for t in candidates where forward ? t > startTime : t < startTime { return Date(timeIntervalSince1970: t) }
+      dayIndex += forward ? 1 : -1
     }
     return nil
   }
