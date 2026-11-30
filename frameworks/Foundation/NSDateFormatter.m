@@ -50,6 +50,24 @@ static const TimeZoneNameRow *tz_name_row(NSTimeZone *tz) {
     return bsearch(name, time_zone_name_rows, sizeof time_zone_name_rows / sizeof *time_zone_name_rows,
                    sizeof *time_zone_name_rows, tz_row_cmp);
 }
+/* For TimeZone.localizedName in English: the zone's name in a style (0-5:
+ * standard, short standard, daylight, short daylight, generic, short
+ * generic, as NSTimeZoneNameStyle numbers them), or NULL for a zone the
+ * table lacks. */
+const char *_bn_tz_english_name(const char *zone, long style) {
+    const TimeZoneNameRow *r = bsearch(zone, time_zone_name_rows, sizeof time_zone_name_rows / sizeof *time_zone_name_rows,
+                                       sizeof *time_zone_name_rows, tz_row_cmp);
+    if (!r) return NULL;
+    switch (style) {
+    case 0: return r->longStandard;
+    case 1: return r->shortStandard;
+    case 2: return *r->longDaylight ? r->longDaylight : *r->longDaylightName ? r->longDaylightName : r->longStandard;
+    case 3: return *r->shortDaylight ? r->shortDaylight : *r->shortDaylightName ? r->shortDaylightName : r->shortStandard;
+    case 4: return r->longGeneric;
+    case 5: return r->shortGeneric;
+    }
+    return NULL;
+}
 static BOOL english_locale(NSLocale *locale) {
     NSString *ident = locale.localeIdentifier ?: @"";
     return [ident isEqualToString:@"en"] || [ident hasPrefix:@"en_"] || [ident hasPrefix:@"en-"] || !ident.length;

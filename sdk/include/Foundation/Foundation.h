@@ -679,6 +679,23 @@ extern NSExceptionName const NSGenericException, NSRangeException, NSInvalidArgu
 typedef struct {
     NSInteger majorVersion, minorVersion, patchVersion;
 } NSOperatingSystemVersion;
+typedef NS_ENUM(NSInteger, NSProcessInfoThermalState) {
+    NSProcessInfoThermalStateNominal, NSProcessInfoThermalStateFair, NSProcessInfoThermalStateSerious,
+    NSProcessInfoThermalStateCritical
+} NS_SWIFT_NAME(ProcessInfo.ThermalState);
+typedef NS_OPTIONS(uint64_t, NSActivityOptions) {
+    NSActivityIdleDisplaySleepDisabled = (1ULL << 40),
+    NSActivityIdleSystemSleepDisabled = (1ULL << 20),
+    NSActivitySuddenTerminationDisabled = (1ULL << 14),
+    NSActivityAutomaticTerminationDisabled = (1ULL << 15),
+    NSActivityAnimationTrackingEnabled = (1ULL << 45),
+    NSActivityTrackingEnabled = (1ULL << 46),
+    NSActivityUserInitiated = (0x00FFFFFFULL | NSActivityIdleSystemSleepDisabled),
+    NSActivityUserInitiatedAllowingIdleSystemSleep = (NSActivityUserInitiated & ~NSActivityIdleSystemSleepDisabled),
+    NSActivityBackground = 0x000000FFULL,
+    NSActivityLatencyCritical = 0xFF00000000ULL,
+    NSActivityUserInteractive = (NSActivityUserInitiated | NSActivityLatencyCritical),
+} NS_SWIFT_NAME(ProcessInfo.ActivityOptions);
 NS_SWIFT_NAME(ProcessInfo)
 @interface NSProcessInfo : NSObject
 @property (class, readonly, strong) NSProcessInfo *processInfo;
@@ -703,6 +720,12 @@ NS_SWIFT_NAME(ProcessInfo)
 - (void)enableAutomaticTermination:(NSString *)reason;
 - (void)disableSuddenTermination;
 - (void)enableSuddenTermination;
+@property (readonly, getter=isLowPowerModeEnabled) BOOL lowPowerModeEnabled;
+@property (readonly) NSProcessInfoThermalState thermalState;
+- (id<NSObject>)beginActivityWithOptions:(NSActivityOptions)options reason:(NSString *)reason;
+- (void)endActivity:(id<NSObject>)activity;
+- (void)performActivityWithOptions:(NSActivityOptions)options reason:(NSString *)reason usingBlock:(void (^)(void))block;
+- (void)performExpiringActivityWithReason:(NSString *)reason usingBlock:(void (^)(BOOL expired))block;
 @end
 
 typedef NSString *NSFileAttributeKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(FileAttributeKey);
@@ -740,11 +763,12 @@ typedef NS_OPTIONS(NSUInteger, NSFileManagerItemReplacementOptions) {
 - (void)skipDescendants;
 - (void)skipDescendents;
 @end
+typedef NSString *NSURLResourceKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(URLResourceKey);
 NS_SWIFT_NAME(FileManager)
 @interface NSFileManager : NSObject
 - (nullable NSDirectoryEnumerator<NSString *> *)enumeratorAtPath:(NSString *)path;
 - (nullable NSDirectoryEnumerator<NSURL *> *)enumeratorAtURL:(NSURL *)url
-                                  includingPropertiesForKeys:(nullable NSArray<NSString *> *)keys
+                                  includingPropertiesForKeys:(nullable NSArray<NSURLResourceKey> *)keys
                                                      options:(NSDirectoryEnumerationOptions)mask
                                                 errorHandler:(nullable BOOL (^)(NSURL *url, NSError *error))handler;
 - (NSArray<NSURL *> *)URLsForDirectory:(NSSearchPathDirectory)directory inDomains:(NSSearchPathDomainMask)domainMask;
@@ -756,7 +780,7 @@ NS_SWIFT_NAME(FileManager)
 - (BOOL)removeItemAtURL:(NSURL *)URL error:(NSError **)error;
 - (BOOL)copyItemAtURL:(NSURL *)srcURL toURL:(NSURL *)dstURL error:(NSError **)error;
 - (BOOL)moveItemAtURL:(NSURL *)srcURL toURL:(NSURL *)dstURL error:(NSError **)error;
-- (nullable NSArray<NSURL *> *)contentsOfDirectoryAtURL:(NSURL *)url includingPropertiesForKeys:(nullable NSArray *)keys
+- (nullable NSArray<NSURL *> *)contentsOfDirectoryAtURL:(NSURL *)url includingPropertiesForKeys:(nullable NSArray<NSURLResourceKey> *)keys
                                                 options:(NSDirectoryEnumerationOptions)mask error:(NSError **)error;
 @property (class, readonly, strong) NSFileManager *defaultManager;
 @property (readonly, copy) NSString *currentDirectoryPath;
@@ -990,6 +1014,8 @@ NS_SWIFT_NAME(UserDefaults)
 @end
 
 typedef NSString *NSNotificationName NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSNotification.Name);
+extern NSNotificationName const NSProcessInfoThermalStateDidChangeNotification NS_SWIFT_NAME(ProcessInfo.thermalStateDidChangeNotification);
+extern NSNotificationName const NSProcessInfoPowerStateDidChangeNotification NS_SWIFT_NAME(NSNotification.Name.NSProcessInfoPowerStateDidChange);
 __attribute__((swift_bridge("Foundation.Notification")))
 @interface NSNotification : NSObject <NSCopying>
 + (instancetype)notificationWithName:(NSNotificationName)name object:(nullable id)object;

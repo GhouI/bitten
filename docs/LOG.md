@@ -8076,3 +8076,32 @@ variables by key instead.
 - Test: tests/swiftlib/predbehaviour.swift (differential, 31 predicates);
   tests/swiftlib/predall.swift (all/any, which Linux lacks).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Async bytes, Observations, locale clock and digits
+
+Async sequences of bytes now read as text: `AsyncUnicodeScalarSequence`,
+`AsyncCharacterSequence` and `AsyncLineSequence` (`.unicodeScalars`,
+`.characters`, `.lines` on any `AsyncSequence` of `UInt8`), with
+`URL.resourceBytes` / `URL.lines`, `FileHandle.bytes` and
+`URLSession.bytes(from:)` / `bytes(for:)`. Lines break at "\n", "\r",
+"\r\n", U+0085, U+2028 and U+2029; ill-formed UTF-8 becomes U+FFFD as
+`String(decoding:)` makes it. The Observation overlay gains
+`Observations` (with `untilFinished` and typed throws): the closure's value
+first, then a new value after each change to what it read, with changes
+made in between coalesced into one value. `Locale` gains `hourCycle` (from CLDR's
+preferred clock per region), `firstDayOfWeek`, `numberingSystem` and
+`availableNumberingSystems` (a CLDR table: Persian and Egyptian Arabic
+digits, the native digits Hindi or Thai offer). It also gains
+`TimeZone.localizedName(for:locale:)`, which gives names in English from
+the zone-name table; for zones without daylight time, the table now also
+holds the daylight-style names ("Japan Daylight Time", "GMT+05:30").
+`ProcessInfo` gains `isLowPowerModeEnabled`, `thermalState` and the
+activity calls. Resource-key arrays are typed as `URLResourceKey`. The
+standard library's debug descriptions printed U+0080 to U+009F as
+`\u{…}` escapes; the toolchain prints every non-ASCII scalar as itself,
+and bitten now does the same.
+- Test: tests/swiftlib/locobs.swift (differential: hour cycles, first
+  weekdays, numbering systems, English zone names, Observations);
+  tests/swiftlib/asyncbytes.swift (against the stdlib's UTF-8 decoding,
+  since Linux has no async byte sequences).
+Target app (total `^MISSING`): 0 -> 0.

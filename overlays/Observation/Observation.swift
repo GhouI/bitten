@@ -4,6 +4,8 @@
 // `withObservationTracking` collects the reads made while it runs and calls
 // `onChange` once, on the first write to any of them.
 
+import _Concurrency
+
 public protocol Observable {}
 
 // The macros (expanded by the toolchain's ObservationMacros plugin): a class
@@ -228,10 +230,22 @@ public func _bitten_cancelObservationTracking(_ token: AnyObject) {
 }
 
 private func _track<T>(_ apply: () -> T, _ onChange: @autoclosure () -> @Sendable () -> Void) -> (T, AnyObject?) {
+  let t = _trackBegin()
+  let result = apply()
+  return (result, _trackEnd(t, onChange()))
+}
+
+/// Tracking in two halves, for reads made by a call that has to be awaited
+/// (on the thread the two halves run on, which the call does not leave).
+private func _trackBegin() -> _Tracking {
   let t = _Tracking()
   let thread = _bitten_thread()
   locked { trackingStacks[thread, default: []].append(t) }
-  let result = apply()
+  return t
+}
+
+private func _trackEnd(_ t: _Tracking, _ onChange: @autoclosure () -> @Sendable () -> Void) -> AnyObject? {
+  let thread = _bitten_thread()
   let observed: Set<_Key> = locked {
     trackingStacks[thread]?.removeLast()
     if trackingStacks[thread]?.isEmpty == true { trackingStacks[thread] = nil }
@@ -240,7 +254,7 @@ private func _track<T>(_ apply: () -> T, _ onChange: @autoclosure () -> @Sendabl
     trackingStacks[thread]?.last?.observed.formUnion(t.observed)
     return t.observed
   }
-  if observed.isEmpty { return (result, nil) }
+  if observed.isEmpty { return nil }
   let change = onChange()
   locked {
     t.onChange = change
@@ -249,5 +263,122 @@ private func _track<T>(_ apply: () -> T, _ onChange: @autoclosure () -> @Sendabl
     // and registrations can wait a long time (until a change) holding it.
     t.observed = []
   }
-  return (result, t)
+  return t
+}
+
+// Observations: an async sequence of a closure's values. The first is the
+// closure's value when first asked for; each later one comes after a
+// change to a property the previous call read (changes made before the
+// value is asked for are coalesced into one). It ends when the closure
+// returns .finish (untilFinished), throws, reads nothing observable, or
+// the waiting task is cancelled.
+public struct Observations<Element: Sendable, Failure: Error>: AsyncSequence, Sendable {
+  public enum Iteration: Sendable {
+    case next(Element)
+    case finish
+  }
+  enum Source: Sendable {
+    case value(@isolated(any) @Sendable () throws(Failure) -> Element)
+    case iteration(@isolated(any) @Sendable () throws(Failure) -> Iteration)
+  }
+  let source: Source
+  public init(@_inheritActorContext _ emit: @escaping @isolated(any) @Sendable () throws(Failure) -> Element) {
+    source = .value(emit)
+  }
+  init(source: Source) { self.source = source }
+  public static func untilFinished(@_inheritActorContext _ emit: @escaping @isolated(any) @Sendable () throws(Failure) -> Iteration)
+    -> Observations<Element, Failure> {
+    return Observations(source: .iteration(emit))
+  }
+
+  public struct Iterator: AsyncIteratorProtocol {
+    let source: Source
+    var signal: _ObservationsSignal? = nil
+    var started = false
+    var finished = false
+    @_implements(AsyncIteratorProtocol, Failure) public typealias __AsyncIteratorProtocol_Failure = Failure
+
+    public mutating func next() async throws(Failure) -> Element? {
+      return try await next(isolation: nil)
+    }
+
+    public mutating func next(isolation iterationIsolation: isolated (any Actor)? = #isolation) async throws(Failure) -> Element? {
+      if finished { return nil }
+      if started {
+        guard let signal, await signal.wait() else { finished = true; return nil }
+      }
+      started = true
+      let fresh = _ObservationsSignal()
+      let isolation: (any Actor)?
+      switch source {
+      case .value(let f): isolation = f.isolation
+      case .iteration(let f): isolation = f.isolation
+      }
+      let (outcome, token) = await _observationsEmit(isolation, source, fresh)
+      signal = token == nil ? nil : fresh
+      switch outcome {
+      case .success(.next(let value)): return value
+      case .success(.finish): finished = true; return nil
+      case .failure(let error): finished = true; throw error
+      }
+    }
+  }
+  public func makeAsyncIterator() -> Iterator { return Iterator(source: source) }
+  public typealias AsyncIterator = Iterator
+  @_implements(AsyncSequence, Failure) public typealias __AsyncSequence_Failure = Failure
+}
+
+/// Runs the closure on its own isolation, tracking what it reads.
+private func _observationsEmit<Element, Failure>(_ isolation: isolated (any Actor)?,
+                                                 _ source: Observations<Element, Failure>.Source,
+                                                 _ signal: _ObservationsSignal) async
+  -> (Result<Observations<Element, Failure>.Iteration, Failure>, AnyObject?) {
+  let t = _trackBegin()
+  var outcome: Result<Observations<Element, Failure>.Iteration, Failure>
+  do throws(Failure) {
+    switch source {
+    case .value(let f): outcome = .success(.next(try await f()))
+    case .iteration(let f): outcome = .success(try await f())
+    }
+  } catch {
+    outcome = .failure(error)
+  }
+  let token = _trackEnd(t, { signal.fire() })
+  return (outcome, token)
+}
+
+/// A change, or a wait for one; true once a change came, false when the
+/// waiting task was cancelled.
+public final class _ObservationsSignal: @unchecked Sendable {
+  var fired = false
+  var cancelled = false
+  var waiter: CheckedContinuation<Bool, Never>? = nil
+  func fire() {
+    let w: CheckedContinuation<Bool, Never>? = locked {
+      fired = true
+      defer { waiter = nil }
+      return waiter
+    }
+    w?.resume(returning: true)
+  }
+  func wait() async -> Bool {
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+        let now: Bool? = locked {
+          if fired { return true }
+          if cancelled { return false }
+          waiter = c
+          return nil
+        }
+        if let now { c.resume(returning: now) }
+      }
+    } onCancel: {
+      let w: CheckedContinuation<Bool, Never>? = locked {
+        cancelled = true
+        defer { waiter = nil }
+        return waiter
+      }
+      w?.resume(returning: false)
+    }
+  }
 }
