@@ -261,12 +261,35 @@ static void each_token(NSString *format, TokenBlock block) {
     f.timeStyle = ts;
     return [f stringFromDate:date];
 }
-/* A template's fields, in the en_US order and punctuation. */
+/* The generated pattern of a locale with a row for a template made of the
+ * skeleton fields Date.FormatStyle uses (y, M to MMMM, d, E or EEEE, and an
+ * hour-minute(-second) time); nil for any other template. */
+static NSString *skeleton_pattern(const DateLocaleRow *row, NSDictionary<NSString *, NSNumber *> *have) {
+    static NSString *const known = @"yMLdEjhmsa";
+    for (NSString *k in have)
+        if ([known rangeOfString:k].location == NSNotFound) return nil;
+    int y = have[@"y"].intValue, M = have[@"M"].intValue ?: have[@"L"].intValue, d = have[@"d"].intValue,
+        E = have[@"E"].intValue, h = have[@"j"].intValue ?: have[@"h"].intValue, m = have[@"m"].intValue,
+        s = have[@"s"].intValue;
+    if (y > 1 || M > 4 || d > 1 || h > 1 || (have[@"j"] && have[@"h"])) return nil;
+    int weekday = E == 0 ? 0 : E <= 3 ? 1 : E == 4 ? 2 : -1;
+    int time = !h && !m && !s ? 0 : h && m == 2 && !s ? 1 : h && m == 2 && s == 2 ? 2 : -1;
+    if (weekday < 0 || time < 0 || (have[@"a"] && !time)) return nil;
+    const char *p = row->skeletons[(((y * 5 + M) * 2 + d) * 3 + weekday) * 3 + time];
+    return *p ? @(p) : nil;
+}
+/* A template's fields: the locale's own pattern where generated, else in
+ * the en_US order and punctuation. */
 + (NSString *)dateFormatFromTemplate:(NSString *)tmpl options:(NSUInteger)opts locale:(NSLocale *)locale {
     __block NSMutableDictionary<NSString *, NSNumber *> *have = [NSMutableDictionary dictionary];
+    __block BOOL quoted = NO;
     each_token(tmpl, ^(unichar l, int count, NSString *lit) {
         if (l) have[[NSString stringWithFormat:@"%C", l]] = @(count);
+        else quoted = YES;
     });
+    const DateLocaleRow *row = quoted ? NULL : date_locale_row(locale);
+    NSString *localized = row ? skeleton_pattern(row, have) : nil;
+    if (localized) return localized;
     int M = have[@"M"].intValue ?: have[@"L"].intValue, d = have[@"d"].intValue, y = have[@"y"].intValue,
         E = have[@"E"].intValue;
     int h = have[@"h"].intValue, H = have[@"H"].intValue ?: have[@"k"].intValue, j = have[@"j"].intValue,

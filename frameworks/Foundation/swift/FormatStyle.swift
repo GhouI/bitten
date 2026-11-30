@@ -900,10 +900,11 @@ extension Date {
     }
 
     public func format(_ value: Date) -> String {
-      let c = _DateParts(value, timeZone)
-      if !_fields.isEmpty { return _formatFields(c) }
       let d = date ?? (time == nil ? .numeric : .omitted)
       let t = time ?? (date == nil ? .shortened : .omitted)
+      if _localizedPatterns(locale), let text = _formatLocalized(value, date: d, time: t) { return text }
+      let c = _DateParts(value, timeZone)
+      if !_fields.isEmpty { return _formatFields(c) }
       return _formatDate(c, date: d, time: t, locale: locale)
     }
     public func locale(_ locale: Locale) -> FormatStyle { var s = self; s.locale = locale; return s }
@@ -919,6 +920,52 @@ extension Date {
     public func minute(_ f: Symbol.Minute = .twoDigits) -> FormatStyle { return adding("m", f.w) }
     public func second(_ f: Symbol.Second = .twoDigits) -> FormatStyle { return adding("s", f.w) }
     public func timeZone(_ f: Symbol.TimeZone = .specificName()) -> FormatStyle { return adding("z", f.w) }
+
+    /// The skeleton of the fields asked for or of the styles ("yMMMd",
+    /// "jmmss"), nil where the locale tables have none (eras, narrow or
+    /// padded fields, zones).
+    internal func _skeletons(date d: DateStyle, time t: TimeStyle) -> (date: String, time: String)? {
+      if _fields.isEmpty {
+        let date = ["", "yMd", "yMMMd", "yMMMMd", "yMMMMdEEEE"][d.rawValue]
+        return (date, ["", "jmm", "jmmss", "jmmss"][t.rawValue])
+      }
+      var date = "", time = ""
+      for (k, w) in _fields {
+        switch (k, w) {
+        case ("y", 0), ("d", 0): break
+        case ("M", 0...3), ("E", 0), ("E", 1), ("h", 0), ("h", 10), ("m", _), ("s", _): break
+        default: return nil
+        }
+      }
+      if _fields["y"] != nil { date += "y" }
+      if let m = _fields["M"] { date += String(repeating: "M", count: m + 1) }
+      if _fields["d"] != nil { date += "d" }
+      if let e = _fields["E"] { date += e == 1 ? "EEEE" : "E" }
+      switch (_fields["h"] != nil, _fields["m"] != nil, _fields["s"] != nil) {
+      case (false, false, false): break
+      case (true, true, false): time = "jmm"
+      case (true, true, true): time = "jmmss"
+      default: return nil
+      }
+      return (date, time)
+    }
+
+    /// Formats with the locale's own pattern for the skeleton (generated
+    /// from CLDR, which also joins a date and a time the locale's way:
+    /// "14. November 2023 um 22:13") through DateFormatter.
+    internal func _formatLocalized(_ value: Date, date d: DateStyle, time t: TimeStyle) -> String? {
+      guard let (dateSkeleton, timeSkeleton) = _skeletons(date: d, time: t), !(dateSkeleton + timeSkeleton).isEmpty,
+            let pattern = DateFormatter.dateFormat(fromTemplate: dateSkeleton + timeSkeleton, options: 0, locale: locale),
+            !pattern.isEmpty else { return nil }
+      let f = DateFormatter()
+      f.locale = locale
+      f.timeZone = timeZone
+      // a style's time takes the hour in its fewest digits ("4:07", where the
+      // locale's skeleton pads it: "04:07"); a field-by-field hour keeps it
+      f.dateFormat = _fields.isEmpty ? _oneDigitHour(pattern) : pattern
+      let text = f.string(from: value)
+      return _fields.isEmpty && t.rawValue == 3 ? text + " " + _DateParts(value, timeZone).zoneName : text
+    }
 
     /// en_US's patterns for the fields asked for (ICU's skeletons).
     internal func _formatFields(_ c: _DateParts) -> String {
@@ -983,7 +1030,8 @@ extension Date {
       if timePart.isEmpty { return datePart }
       // a weekday alone goes before the time with a space ("Thu 10:13:20")
       if year == nil && month == nil && day == nil && weekday != nil { return datePart + " " + timePart }
-      return datePart + ", " + timePart
+      // a named month joins its time with " at " ("Nov 14 at 10:13 PM")
+      return datePart + (month != nil && !numericMonth ? " at " : ", ") + timePart
     }
   }
 
@@ -1047,6 +1095,28 @@ internal struct _DateParts {
     let off = offset / 60
     zoneName = off == 0 ? "GMT" : "GMT\(off < 0 ? "-" : "+")\(Swift.abs(off) / 60)\(Swift.abs(off) % 60 == 0 ? "" : ":\(Swift.abs(off) % 60)")"
   }
+}
+
+/// Whether Date.FormatStyle takes the locale's generated patterns rather than
+/// the built-in en_US ones: any locale but English, and the English ones
+/// with their own data.
+internal func _localizedPatterns(_ locale: Locale) -> Bool {
+  let lang = locale.languageCode ?? "en"
+  if lang != "en" { return true }
+  return ["GB", "AU", "CA", "IN"].contains(locale.regionCode ?? "")
+}
+
+/// A date pattern with its two-digit hours ("HH", "hh") made one-digit,
+/// quoted literals left alone.
+internal func _oneDigitHour(_ p: String) -> String {
+  var out = "", quoted = false, prev: Character? = nil
+  for ch in p {
+    if ch == "'" { quoted.toggle() }
+    if !quoted && (ch == "H" || ch == "h") && prev == ch { continue }
+    out.append(ch)
+    prev = ch == "'" ? nil : ch
+  }
+  return out
 }
 
 /// Whether the locale's clock runs to 24 hours (its "j" hour).
