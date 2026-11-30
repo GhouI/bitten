@@ -346,6 +346,21 @@ static int glyph(struct pen *p, const struct sym *s) {
         if (has(s, "inset")) CGPathAddRoundedRect(p->fill, &p->m, CGRectMake(0.2, 0.32, 0.6, 0.36), 0.04, 0.04);
         return 1;
     }
+    if (!strcmp(b, "square") && has(s, "stack") && has(s, "3d")) {
+        /* square.stack.3d.up: three layers seen from above, stacked */
+        /* the front layer whole, the two behind it showing their tops */
+        for (int k = 0; k < 3; k++) {
+            CGFloat cy = 0.66 - 0.15 * k;
+            mv(p, 0.12, cy);
+            ln(p, 0.5, cy - 0.17);
+            ln(p, 0.88, cy);
+            if (k == 0) {
+                ln(p, 0.5, cy + 0.17);
+                CGPathCloseSubpath(p->stroke);
+            }
+        }
+        return 1;
+    }
     if (!strcmp(b, "square") && (has(s, "and") && has(s, "arrow"))) {
         /* square.and.arrow.up (share) and .down (save) */
         mv(p, 0.35, 0.4);
@@ -722,7 +737,7 @@ static void draw_symbol_plain(CGContextRef c, const char *name, double x, double
     int circled = !base_is(&s, "circle") && has(&s, "circle");
     int squared = !base_is(&s, "square") && !base_is(&s, "rectangle") && has(&s, "square");
     /* square.and.arrow.* and square.and.pencil draw their own square */
-    bool own_square = base_is(&s, "square") && (has(&s, "arrow") || has(&s, "pencil"));
+    bool own_square = base_is(&s, "square") && (has(&s, "arrow") || has(&s, "pencil") || (has(&s, "stack") && has(&s, "3d")));
     if (base_is(&s, "arrow") && has(&s, "and") && has(&s, "square")) squared = 0;
 
     CGContextSaveGState(c);

@@ -7587,3 +7587,11 @@ in a terminal window, `.terminal` now a container like `.rectangle`).
 - Test: tests/appkit/symbols.m (the record dot's knock-out; the terminal
   container drawn).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Symbols: stacked 3D squares
+
+`square.stack.3d.up` (named in the target app) drew a plain rounded square.
+It is now three layers seen from above: the front one whole, the two
+behind showing their tops.
+- Test: tests/appkit/symbols.m (it is not a plain square).
+Target app (total `^MISSING`): 0 -> 0.
