@@ -264,7 +264,7 @@ static void each_token(NSString *format, TokenBlock block) {
 /* The generated pattern of a locale with a row for a template made of the
  * skeleton fields Date.FormatStyle uses (y, M to MMMM, d, E or EEEE, and an
  * hour-minute(-second) time); nil for any other template. */
-static NSString *skeleton_pattern(const DateLocaleRow *row, NSDictionary<NSString *, NSNumber *> *have) {
+static NSString *skeleton_pattern(const char *const *skeletons, NSDictionary<NSString *, NSNumber *> *have) {
     static NSString *const known = @"yMLdEjhmsa";
     for (NSString *k in have)
         if ([known rangeOfString:k].location == NSNotFound) return nil;
@@ -275,7 +275,7 @@ static NSString *skeleton_pattern(const DateLocaleRow *row, NSDictionary<NSStrin
     int weekday = E == 0 ? 0 : E <= 3 ? 1 : E == 4 ? 2 : -1;
     int time = !h && !m && !s ? 0 : h && m == 2 && !s ? 1 : h && m == 2 && s == 2 ? 2 : -1;
     if (weekday < 0 || time < 0 || (have[@"a"] && !time)) return nil;
-    const char *p = row->skeletons[(((y * 5 + M) * 2 + d) * 3 + weekday) * 3 + time];
+    const char *p = skeletons[(((y * 5 + M) * 2 + d) * 3 + weekday) * 3 + time];
     return *p ? @(p) : nil;
 }
 /* A template's fields: the locale's own pattern where generated, else in
@@ -288,7 +288,8 @@ static NSString *skeleton_pattern(const DateLocaleRow *row, NSDictionary<NSStrin
         else quoted = YES;
     });
     const DateLocaleRow *row = quoted ? NULL : date_locale_row(locale);
-    NSString *localized = row ? skeleton_pattern(row, have) : nil;
+    NSString *localized = row ? skeleton_pattern(row->skeletons, have)
+                              : !quoted && english_locale(locale) ? skeleton_pattern(en_us_skeletons, have) : nil;
     if (localized) return localized;
     int M = have[@"M"].intValue ?: have[@"L"].intValue, d = have[@"d"].intValue, y = have[@"y"].intValue,
         E = have[@"E"].intValue;
@@ -519,6 +520,8 @@ static BOOL match_word(NSString *s, NSUInteger *pos, NSArray<NSString *> *words,
     *index = best;
     return YES;
 }
+/* separators a lenient parse takes for one another ("3-5-2024" for "M/d/y") */
+static BOOL is_punct(unichar c) { return c == '/' || c == '-' || c == '.' || c == ',' || c == ':' || c == ' ' || c == 0xa0 || c == 0x202f; }
 static BOOL read_number(NSString *s, NSUInteger *pos, int maxDigits, long *out, BOOL allowSign) {
     NSUInteger p = *pos, n = s.length;
     BOOL neg = NO;
@@ -617,6 +620,11 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
     __block NSInteger offset = NSIntegerMin;
     __block NSTimeZone *zone = nil;
     BOOL lenient = _lenient;
+    /* fields the text leaves out come from the default date (else 2000-01-01) */
+    if (_defaultDate) {
+        Fields dd = fields_for(_defaultDate, self.timeZone);
+        year = dd.year; month = dd.month; day = dd.day; hour = dd.hour; minute = dd.minute; second = dd.second;
+    }
     /* English names are also read in English locales only */
     BOOL englishWords = !date_locale_row(self.locale);
     NSString *am = [self _amSymbol], *pmSym = [self _pmSymbol];
@@ -648,6 +656,7 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
                     continue;
                 }
                 if (pos < string.length && [string characterAtIndex:pos] == c) pos++;
+                else if (lenient && pos < string.length && is_punct(c) && is_punct([string characterAtIndex:pos])) pos++;
                 else if (!lenient) ok = NO;
             }
             continue;
@@ -664,11 +673,14 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
         long v;
         NSInteger idx;
         switch (l) {
-        case 'y': case 'Y': case 'u':
+        case 'y': case 'Y': case 'u': {
+            NSUInteger start = pos;
             if (!read_number(string, &pos, width, &v, l == 'u')) { ok = NO; break; }
             year = v;
-            twoDigitYear = n == 2 && v < 100;
+            /* "yy", or leniently any year written in two digits ("3/5/24") */
+            twoDigitYear = (n == 2 && v < 100) || (lenient && l == 'y' && n == 1 && pos - start == 2);
             break;
+        }
         case 'M': case 'L':
             if (n >= 3) {
                 NSUInteger save = pos;
@@ -678,7 +690,8 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
                     month = idx + 1;
                 else { pos = save; ok = NO; }
                 if (ok && n == 3 && pos < string.length && [string characterAtIndex:pos] == '.') pos++;
-            } else if (read_number(string, &pos, width < 2 ? width : 2, &v, NO) && v >= 1 && v <= 12) month = v;
+            } else if (read_number(string, &pos, width < 2 ? width : 2, &v, NO) && (lenient ? v >= 1 : v >= 1 && v <= 12))
+                month = v;   /* leniently, month 13 is January of the next year */
             else ok = NO;
             break;
         case 'd':

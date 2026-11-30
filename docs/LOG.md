@@ -7846,3 +7846,21 @@ names only in English locales, and when not lenient refuses a date that
 does not exist ("2024-02-30").
 - Test: tests/swiftlib/vbbehaviour.swift.
 Target app (total `^MISSING`): 0 -> 0.
+
+## Parsing with Date.FormatStyle
+
+`Date.FormatStyle` had no `parseStrategy` and could not be used as a
+strategy (`try Date("Mar 5, 2024", strategy: style)`). It now reads text
+with the locale's pattern for its skeleton, as swift-foundation asks ICU
+for one; English skeletons now come from a generated en_US table too
+(`en_us_skeletons`, with "'at'" between a named date and its time), which
+also backs `dateFormatFromTemplate` in English locales. Lenient parsing
+learned three more of ICU's allowances: a year written in two digits under
+"y" ("3/5/24" is 2024), a month past 12 rolling into the next year, and
+any date separator for another ("3-5-2024" for "M/d/y").
+`NSDateFormatter.defaultDate` now fills the fields the text leaves out
+(it was stored but unused); Swift's strategies set it to ICU's cleared
+fields, 1 January 00:00 of the epoch's year in the zone (1969 in New
+York), where NSDateFormatter alone keeps 2000-01-01.
+- Test: tests/swiftlib/dpbehaviour.swift (104 cases, ten locales).
+Target app (total `^MISSING`): 0 -> 0.
