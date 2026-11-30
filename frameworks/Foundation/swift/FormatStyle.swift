@@ -1005,7 +1005,21 @@ extension Date {
       }
       public struct Minute: Codable, Hashable, Sendable { let w: Int; public static var defaultDigits: Minute { .init(w: 0) }; public static var twoDigits: Minute { .init(w: 1) } }
       public struct Second: Codable, Hashable, Sendable { let w: Int; public static var defaultDigits: Second { .init(w: 0) }; public static var twoDigits: Second { .init(w: 1) } }
-      public struct TimeZone: Codable, Hashable, Sendable { let w: Int; public static var abbreviated: TimeZone { .init(w: 0) }; public static func specificName(_ x: Int = 0) -> TimeZone { .init(w: 1) } }
+      /// (w: 0 "z", 1 "zzzz", 2 "v", 3 "vvvv", 4 "Z", 5 "ZZZZZ", 6 "O", 7 "OOOO",
+      /// 8 "V", 9 "VV", 10 "VVV", 11 "VVVV"; -1 omitted)
+      public struct TimeZone: Codable, Hashable, Sendable {
+        let w: Int
+        public enum Width: Sendable { case short, long }
+        public static var abbreviated: TimeZone { .init(w: 0) }
+        public static func specificName(_ width: Width) -> TimeZone { .init(w: width == .short ? 0 : 1) }
+        public static func genericName(_ width: Width) -> TimeZone { .init(w: width == .short ? 2 : 3) }
+        public static func iso8601(_ width: Width) -> TimeZone { .init(w: width == .short ? 4 : 5) }
+        public static func localizedGMT(_ width: Width) -> TimeZone { .init(w: width == .short ? 6 : 7) }
+        public static func identifier(_ width: Width) -> TimeZone { .init(w: width == .short ? 8 : 9) }
+        public static var exemplarLocation: TimeZone { .init(w: 10) }
+        public static var genericLocation: TimeZone { .init(w: 11) }
+        public static var omitted: TimeZone { .init(w: -1) }
+      }
     }
 
     public var date: DateStyle?
@@ -1044,7 +1058,7 @@ extension Date {
     public func hour(_ f: Symbol.Hour = .defaultDigits(amPM: .abbreviated)) -> FormatStyle { return adding("h", f.w) }
     public func minute(_ f: Symbol.Minute = .twoDigits) -> FormatStyle { return adding("m", f.w) }
     public func second(_ f: Symbol.Second = .twoDigits) -> FormatStyle { return adding("s", f.w) }
-    public func timeZone(_ f: Symbol.TimeZone = .specificName()) -> FormatStyle { return adding("z", f.w) }
+    public func timeZone(_ f: Symbol.TimeZone = .specificName(.short)) -> FormatStyle { return adding("z", f.w) }
 
     /// The skeleton of the fields asked for or of the styles ("yMMMd",
     /// "jmmss"), nil where the locale tables have none (eras, narrow or
@@ -1108,7 +1122,7 @@ extension Date {
       func dayText(_ w: Int) -> String { return w == 1 && c.day < 10 ? "0\(c.day)" : "\(c.day)" }
       func yearText(_ w: Int) -> String {
         if w == 1 { let y = c.year % 100; return y < 10 ? "0\(y)" : "\(y)" }
-        if w > 100 { let t = "\(c.year)"; return String(repeating: "0", count: Swift.max(0, w - 100 - t.count)) + t }
+        if w > 100 && w < 200 { let t = "\(c.year)"; return String(repeating: "0", count: Swift.max(0, w - 100 - t.count)) + t }
         return "\(c.year)"
       }
       let numericMonth = month.map { $0 <= 1 } ?? false
@@ -1168,7 +1182,7 @@ extension Date {
     return style.format(self)
   }
   /// A date parsed by a strategy (`Date("...", strategy: .iso8601)`).
-  public init<T: ParseStrategy>(_ value: T.ParseInput, strategy: T) throws where T.ParseOutput == Date {
+  public init<T: Foundation.ParseStrategy>(_ value: T.ParseInput, strategy: T) throws where T.ParseOutput == Date {
     self = try strategy.parse(value)
   }
 }
