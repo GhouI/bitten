@@ -8050,3 +8050,29 @@ one style keeps the plain path.
   (Markdown and concatenation draw as the styled text, strikethrough,
   interpolated values, AttributedString).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Predicate and #Predicate
+
+`Predicate`, the `#Predicate` macro and `PredicateExpressions` did not
+exist. Foundation now declares the macro (expanded by the toolchain's
+FoundationMacros plugin) and implements what its expansions call:
+`Predicate<each Input>` with `evaluate`, `PredicateBindings`, variables,
+key paths and values, and the expressions with their `build_` functions,
+following Foundation's public signatures: comparison, equality,
+conjunction, disjunction, negation, arithmetic, unary minus, integer and
+floating-point division and remainder, conditionals, nil-coalescing,
+optional flatMap (`if let`), forced unwraps, nil literals, ranges and
+range containment, sequence containment (element, closure,
+subsequence), allSatisfy, filter, starts(with:), min and max, index and
+range subscripts, dictionary subscripts, casts and type checks,
+string comparisons, nested predicate evaluation, `.true`/`.false`,
+`init(all:)`/`init(any:)` and `Sequence.filter(_:)`. Archiving an
+expression (Codable) throws; it is not supported yet. The Linux plugin
+names the type `FoundationEssentials.Predicate`, so a public enum of that
+name aliases it; programs built on macOS name `Foundation.Predicate`.
+Two pack forms crash this compiler (a pack tuple in a variadic struct, or
+captured by a closure), so `init(all:)` rebinds the joined predicates'
+variables by key instead.
+- Test: tests/swiftlib/predbehaviour.swift (differential, 31 predicates);
+  tests/swiftlib/predall.swift (all/any, which Linux lacks).
+Target app (total `^MISSING`): 0 -> 0.
