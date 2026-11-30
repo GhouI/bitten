@@ -1872,8 +1872,9 @@ typedef NS_ENUM(NSInteger, NSFormattingContext) {
     NSFormattingContextListItem = 3, NSFormattingContextBeginningOfSentence = 4, NSFormattingContextMiddleOfSentence = 5,
 } NS_SWIFT_NAME(Formatter.Context);
 typedef NS_ENUM(NSUInteger, NSDateFormatterStyle) {
-    NSDateFormatterNoStyle = 0, NSDateFormatterShortStyle = 1, NSDateFormatterMediumStyle = 2,
-    NSDateFormatterLongStyle = 3, NSDateFormatterFullStyle = 4,
+    NSDateFormatterNoStyle NS_SWIFT_NAME(none) = 0, NSDateFormatterShortStyle NS_SWIFT_NAME(short) = 1,
+    NSDateFormatterMediumStyle NS_SWIFT_NAME(medium) = 2, NSDateFormatterLongStyle NS_SWIFT_NAME(long) = 3,
+    NSDateFormatterFullStyle NS_SWIFT_NAME(full) = 4,
 } NS_SWIFT_NAME(DateFormatter.Style);
 typedef NS_ENUM(NSUInteger, NSDateFormatterBehavior) {
     NSDateFormatterBehaviorDefault = 0, NSDateFormatterBehavior10_0 = 1000, NSDateFormatterBehavior10_4 = 1040,
