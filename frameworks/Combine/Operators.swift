@@ -522,6 +522,61 @@ extension Publishers {
     }
   }
 
+  /// At most one value per interval: the first value at once, then, at
+  /// the end of each interval in which more came, the latest (or the first
+  /// of them); a value still held when upstream finishes goes out first.
+  public struct Throttle<Upstream: Publisher, Context: Scheduler>: Publisher {
+    public typealias Output = Upstream.Output
+    public typealias Failure = Upstream.Failure
+    public let upstream: Upstream
+    public let interval: Context.SchedulerTimeType.Stride
+    public let scheduler: Context
+    public let latest: Bool
+    public init(upstream: Upstream, interval: Context.SchedulerTimeType.Stride, scheduler: Context, latest: Bool) {
+      self.upstream = upstream
+      self.interval = interval
+      self.scheduler = scheduler
+      self.latest = latest
+    }
+    public func receive<S: Subscriber>(subscriber: S) where Failure == S.Failure, Output == S.Input {
+      let sched = scheduler, every = interval, keepLatest = latest
+      var held: Output? = nil
+      var open = false
+      var done = false
+      func window(_ op: _OperatorSubscription<Output, Failure, S>) {
+        sched.schedule(after: sched.now.advanced(by: every), tolerance: sched.minimumTolerance, options: nil) { [weak op] in
+          guard let op, !done else { return }
+          if let v = held {
+            held = nil
+            op.emit(v)
+            window(op)
+          } else {
+            open = false
+          }
+        }
+      }
+      upstream.receive(subscriber: _OperatorSubscription<Output, Failure, S>(
+        subscriber,
+        value: { v, op in
+          if !open {
+            open = true
+            sched.schedule(options: nil) { [weak op] in op?.emit(v) }
+            window(op)
+          } else if keepLatest || held == nil {
+            held = v
+          }
+          return .none
+        },
+        completion: { c, op in
+          sched.schedule(options: nil) {
+            done = true
+            if let v = held { held = nil; op.emit(v) }
+            op.finish(c)
+          }
+        }))
+    }
+  }
+
   /// Each upstream value becomes a publisher whose values are merged.
   public struct FlatMap<NewPublisher: Publisher, Upstream: Publisher>: Publisher
   where NewPublisher.Failure == Upstream.Failure {
@@ -851,6 +906,10 @@ extension Publisher {
   public func debounce<S: Scheduler>(for dueTime: S.SchedulerTimeType.Stride, scheduler: S,
                                      options: S.SchedulerOptions? = nil) -> Publishers.Debounce<Self, S> {
     return Publishers.Debounce(upstream: self, dueTime: dueTime, scheduler: scheduler, options: options)
+  }
+  public func throttle<S: Scheduler>(for interval: S.SchedulerTimeType.Stride, scheduler: S,
+                                     latest: Bool) -> Publishers.Throttle<Self, S> {
+    return Publishers.Throttle(upstream: self, interval: interval, scheduler: scheduler, latest: latest)
   }
   public func share() -> Publishers.Share<Self> { return Publishers.Share(upstream: self) }
   public func ignoreOutput() -> Publishers.Filter<Self> { return filter { _ in false } }
