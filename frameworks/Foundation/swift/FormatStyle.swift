@@ -35,33 +35,22 @@ internal struct _FormatError: Error, CustomStringConvertible {
 
 extension Locale {
   internal var _language: String { return languageCode ?? "en" }
-  public var decimalSeparator: String? {
-    if _language == "ar" && !["MA", "DZ", "TN", "LY"].contains(regionCode ?? "") { return "\u{066B}" }
-    switch _language {
-    case "de", "fr", "es", "it", "pt", "nl", "ru", "sv", "nb", "da", "fi", "pl", "cs", "tr", "id", "uk": return ","
-    default: return "."
-    }
+  /// The locale's number symbols (generated from CLDR): by identifier,
+  /// then language, then en_US.
+  internal var _numberSymbols: _NumberLocale {
+    let lang = _language, id = lang + "_" + (regionCode ?? "")
+    if let row = _numberLocales.first(where: { $0.id == id }) { return row }
+    return _numberLocales.first(where: { $0.id.hasPrefix(lang + "_") }) ?? _numberLocales[0]
   }
-  public var groupingSeparator: String? {
-    if _language == "ar" && !["MA", "DZ", "TN", "LY"].contains(regionCode ?? "") { return "\u{066C}" }
-    switch _language {
-    case "de", "es", "it", "pt", "nl", "da", "tr", "id": return regionCode == "CH" ? "\u{2019}" : "."
-    case "fr": return regionCode == "CA" ? "\u{00A0}" : "\u{202F}"
-    case "ru", "sv", "nb", "fi", "pl", "cs", "uk": return "\u{00A0}"
-    default: return ","
-    }
-  }
-}
-
-extension Locale {
-  /// "%" as the locale writes it after a number: some languages put a
-  /// no-break space before it.
-  internal var _percentSuffix: String {
-    switch _language {
-    case "fr": return "\u{202F}%"
-    case "de", "es", "sv", "nb", "da", "fi", "cs", "ru", "uk", "pl": return "\u{00A0}%"
-    default: return "%"
-    }
+  /// (Arabic, written with its own digits, is not in the table: its
+  /// separators are the Arabic ones outside the Maghreb.)
+  private var _arabicSeparators: Bool { return _language == "ar" && !["MA", "DZ", "TN", "LY"].contains(regionCode ?? "") }
+  public var decimalSeparator: String? { return _arabicSeparators ? "\u{066B}" : _numberSymbols.decimal }
+  public var groupingSeparator: String? { return _arabicSeparators ? "\u{066C}" : _numberSymbols.group }
+  /// The text before and after a percentage's digits ("", "\u{A0}%"; "%", "").
+  internal var _percentAffixes: (String, String) {
+    let parts = _numberSymbols.percent.split(separator: "#", omittingEmptySubsequences: false).map(String.init)
+    return (parts[0], parts.count > 1 ? parts[1] : "")
   }
 }
 
@@ -231,7 +220,7 @@ internal struct _DecimalDigits {
 /// A number as the style shows it: precision, grouping, sign, notation,
 /// rounding and the locale's separators.
 internal func _formatNumber(_ input: Double, _ settings: _NumberSettings, locale: Locale, defaultMaxFraction: Int,
-                            suffix: String = "", exact: String? = nil) -> String {
+                            prefix: String = "", suffix: String = "", exact: String? = nil) -> String {
   var value = input * settings.scale
   if value.isNaN { return "NaN" }
   if value.isInfinite { return value < 0 ? "-∞" : "∞" }
@@ -286,7 +275,9 @@ internal func _formatNumber(_ input: Double, _ settings: _NumberSettings, locale
     int = String(repeating: "0", count: minI - int.count) + int
   }
   if let maxI = settings.precision?.maxInteger, int.count > maxI { int = String(int.suffix(maxI)) }
-  if settings.grouping && int.count > 3 && settings.notation.kind != 1 {
+  // a locale with minimum grouping digits 2 leaves "1000" whole
+  if settings.grouping && int.count > 3 && settings.notation.kind != 1 &&
+     (locale._numberSymbols.minGrouping < 2 || int.count > 4) {
     let sep = locale.groupingSeparator ?? ","
     var out = ""
     for (i, c) in int.enumerated() {
@@ -309,9 +300,9 @@ internal func _formatNumber(_ input: Double, _ settings: _NumberSettings, locale
   let isZero = !d.digits.contains { $0 != 0 }
   let sign: String
   if isZero { sign = settings.sign.zero ? "+" : "" }
-  else if negative { sign = settings.sign.negative ? "-" : "" }
+  else if negative { sign = settings.sign.negative ? locale._numberSymbols.minus : "" }
   else { sign = settings.sign.positive ? "+" : "" }
-  return sign + body + suffix
+  return sign + prefix + body + suffix
 }
 
 /// A number written with the locale's separators, back to a Double.
@@ -375,8 +366,8 @@ public struct IntegerFormatStyle<Value: BinaryInteger>: FormatStyle, Sendable, _
   public func scale(_ multiplicand: Double) -> Self { return _with { $0.scale = multiplicand } }
     public init(locale: Locale = .autoupdatingCurrent) { self.locale = locale }
     public func format(_ value: Value) -> String {
-      return _formatNumber(Double(value), _settings, locale: locale, defaultMaxFraction: 0, suffix: locale._percentSuffix,
-                           exact: String(value))
+      return _formatNumber(Double(value), _settings, locale: locale, defaultMaxFraction: 0, prefix: locale._percentAffixes.0,
+                           suffix: locale._percentAffixes.1, exact: String(value))
     }
     public func locale(_ locale: Locale) -> Percent { var s = self; s.locale = locale; return s }
   }
@@ -443,7 +434,8 @@ public struct FloatingPointFormatStyle<Value: BinaryFloatingPoint>: FormatStyle,
   public func scale(_ multiplicand: Double) -> Self { return _with { $0.scale = multiplicand } }
     public init(locale: Locale = .autoupdatingCurrent) { self.locale = locale }
     public func format(_ value: Value) -> String {
-      return _formatNumber(Double(value) * 100, _settings, locale: locale, defaultMaxFraction: 6, suffix: locale._percentSuffix)
+      return _formatNumber(Double(value) * 100, _settings, locale: locale, defaultMaxFraction: 6, prefix: locale._percentAffixes.0,
+                           suffix: locale._percentAffixes.1)
     }
     public func locale(_ locale: Locale) -> Percent { var s = self; s.locale = locale; return s }
   }

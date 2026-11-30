@@ -13,36 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct {
-    const char *lang, *region;     /* NULL region: any */
-    const char *decimal, *group;   /* separators */
-    int currencyAfter;             /* "1,00 €" rather than "€1.00" */
-    int percentSpace;              /* "12 %" */
-    const char *space;             /* the space before a trailing sign */
-} LocaleRow;
-
-static const LocaleRow locale_rows[] = {
-    {"de", "CH", ".", "\xE2\x80\x99", 0, 0, "\xC2\xA0"},
-    {"en", NULL, ".", ",", 0, 0, "\xC2\xA0"},
-    {"ja", NULL, ".", ",", 0, 0, "\xC2\xA0"},
-    {"zh", NULL, ".", ",", 0, 0, "\xC2\xA0"},
-    {"ko", NULL, ".", ",", 0, 0, "\xC2\xA0"},
-    {"de", NULL, ",", ".", 1, 1, "\xC2\xA0"},
-    {"es", NULL, ",", ".", 1, 1, "\xC2\xA0"},
-    {"it", NULL, ",", ".", 1, 0, "\xC2\xA0"},
-    {"nl", NULL, ",", ".", 0, 0, "\xC2\xA0"},
-    {"pt", NULL, ",", ".", 1, 0, "\xC2\xA0"},
-    {"da", NULL, ",", ".", 1, 1, "\xC2\xA0"},
-    {"tr", NULL, ",", ".", 0, 0, "\xC2\xA0"},
-    {"id", NULL, ",", ".", 0, 0, "\xC2\xA0"},
-    {"fr", NULL, ",", "\xE2\x80\xAF", 1, 1, "\xC2\xA0"},  /* grouping U+202F, "12 %" with U+00A0 */
-    {"ru", NULL, ",", "\xC2\xA0", 1, 1, "\xC2\xA0"},
-    {"pl", NULL, ",", "\xC2\xA0", 1, 0, "\xC2\xA0"},
-    {"sv", NULL, ",", "\xC2\xA0", 1, 1, "\xC2\xA0"},
-    {"fi", NULL, ",", "\xC2\xA0", 1, 1, "\xC2\xA0"},
-    {"nb", NULL, ",", "\xC2\xA0", 1, 1, "\xC2\xA0"},
-    {"cs", NULL, ",", "\xC2\xA0", 1, 1, "\xC2\xA0"},
-};
+/* Each locale's separators, minus sign and percent and currency patterns
+ * (generated from CLDR by tools/gen-number-locales.py). */
+#include "NSNumberLocales.h"
 
 typedef struct {
     const char *region, *code, *symbol;
@@ -85,11 +58,43 @@ static void locale_parts(NSString *ident, char lang[8], char region[8]) {
         region[k] = 0;
     }
 }
-static const LocaleRow *locale_row(const char *lang, const char *region) {
-    for (size_t i = 0; i < sizeof locale_rows / sizeof *locale_rows; i++)
-        if (!strcmp(locale_rows[i].lang, lang) && (!locale_rows[i].region || !strcmp(locale_rows[i].region, region)))
-            return &locale_rows[i];
-    return &locale_rows[1];   /* English */
+/* The row for a locale: by language and region, then by language; en_US. */
+static const NumberLocaleRow *number_locale_row(const char *lang, const char *region) {
+    size_t n = sizeof number_locale_rows / sizeof *number_locale_rows;
+    char id[20];
+    snprintf(id, sizeof id, "%s_%s", lang, region);
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(number_locale_rows[i].id, id)) return &number_locale_rows[i];
+    size_t l = strlen(lang);
+    for (size_t i = 0; i < n; i++)
+        if (l && !strncmp(number_locale_rows[i].id, lang, l) && number_locale_rows[i].id[l] == '_') return &number_locale_rows[i];
+    return &number_locale_rows[0];
+}
+/* A pattern's text before and after its digits, with the symbol, minus
+ * sign and percent sign put in. A symbol whose letter would touch the
+ * digits gets a no-break space in the formatted text ("USD 1.50", "1,50
+ * USD"; ICU's currency spacing), not in the prefix and suffix the
+ * formatter reports, and not before a minus sign ("USD-1.50"). */
+static BOOL is_letter(unichar c) { return [[NSCharacterSet letterCharacterSet] characterIsMember:c]; }
+static NSArray<NSString *> *pattern_affixes(const char *pattern, NSString *symbol, NSString *minus, NSString *percent,
+                                           BOOL spacing) {
+    NSString *pat = @(pattern);
+    NSRange hash = [pat rangeOfString:@"#"];
+    NSString *parts[2] = {[pat substringToIndex:hash.location], [pat substringFromIndex:NSMaxRange(hash)]};
+    NSString *sym = symbol ?: @"";
+    for (int i = 0; i < 2; i++) {
+        NSMutableString *m = [parts[i] mutableCopy];
+        BOOL touches = i == 0 ? [m hasSuffix:@"\u00A4"] : [m hasPrefix:@"\u00A4"];
+        if (spacing && touches && sym.length && is_letter([sym characterAtIndex:i == 0 ? sym.length - 1 : 0])) {
+            if (i == 0) [m appendString:@"\u00A0"];
+            else [m insertString:@"\u00A0" atIndex:0];
+        }
+        [m replaceOccurrencesOfString:@"-" withString:minus options:0 range:NSMakeRange(0, m.length)];
+        [m replaceOccurrencesOfString:@"%" withString:percent options:0 range:NSMakeRange(0, m.length)];
+        [m replaceOccurrencesOfString:@"\u00A4" withString:sym options:0 range:NSMakeRange(0, m.length)];
+        parts[i] = m;
+    }
+    return @[ parts[0], parts[1] ];
 }
 static const CurrencyRow *currency_for_region(const char *region) {
     for (size_t i = 0; i < sizeof currency_rows / sizeof *currency_rows; i++)
@@ -289,10 +294,10 @@ static NSString *spell_integer(unsigned long long n) {
 
 /* ---- the locale's defaults ---- */
 
-- (const LocaleRow *)_row {
+- (const NumberLocaleRow *)_row {
     char lang[8], region[8];
     locale_parts(_locale.localeIdentifier, lang, region);
-    return locale_row(lang, region);
+    return number_locale_row(lang, region);
 }
 - (const CurrencyRow *)_currency {
     if (_currencyCode) {
@@ -400,6 +405,19 @@ static NSString *spell_integer(unsigned long long n) {
 - (void)setCurrencyCode:(NSString *)c { _currencyCode = [c copy]; }
 - (NSString *)currencySymbol {
     if (_currencySymbol) return _currencySymbol;
+    /* the locale's own symbol for the currency ("US$" in Brazil) */
+    NSString *code = self.currencyCode;
+    if (code.length == 3) {
+        char key[5];
+        snprintf(key, sizeof key, "%s=", code.UTF8String);
+        for (const char *line = self._row->symbols; line && *line;) {
+            const char *end = strchr(line, '\n');
+            size_t len = end ? (size_t)(end - line) : strlen(line);
+            if (len > 4 && !strncmp(line, key, 4))
+                return [[NSString alloc] initWithBytes:line + 4 length:len - 4 encoding:NSUTF8StringEncoding];
+            line = end ? end + 1 : line + len;
+        }
+    }
     const CurrencyRow *c = self._currency;
     /* a dollar outside its country says whose */
     char lang[8], region[8];
@@ -414,7 +432,7 @@ static NSString *spell_integer(unsigned long long n) {
 - (NSString *)percentSymbol { return _percentSymbol ?: @"%"; }
 - (void)setPercentSymbol:(NSString *)s { _percentSymbol = [s copy]; }
 - (NSString *)perMillSymbol { return @"‰"; }
-- (NSString *)minusSign { return _minusSign ?: @"-"; }
+- (NSString *)minusSign { return _minusSign ?: @(self._row->minus); }
 - (void)setMinusSign:(NSString *)s { _minusSign = [s copy]; }
 - (NSString *)plusSign { return _plusSign ?: @"+"; }
 - (void)setPlusSign:(NSString *)s { _plusSign = [s copy]; }
@@ -436,37 +454,37 @@ static NSString *spell_integer(unsigned long long n) {
 - (void)setNegativeFormat:(NSString *)s { _negativeFormat = [s copy]; }
 
 /* The text around the digits for a sign: [prefix, suffix]. */
-- (NSArray<NSString *> *)_affixesNegative:(BOOL)neg {
-    const LocaleRow *row = self._row;
-    NSString *sp = @(row->space);
+- (NSArray<NSString *> *)_affixesNegative:(BOOL)neg { return [self _affixesNegative:neg spaced:NO]; }
+- (NSArray<NSString *> *)_affixesNegative:(BOOL)neg spaced:(BOOL)spaced {
+    const NumberLocaleRow *row = self._row;
     NSString *minus = self.minusSign;
     NSString *pre = @"", *suf = @"";
     switch (_style) {
-    case NSNumberFormatterPercentStyle:
-        suf = row->percentSpace ? [sp stringByAppendingString:self.percentSymbol] : self.percentSymbol;
-        if (neg) pre = minus;
+    case NSNumberFormatterPercentStyle: {
+        NSArray *a = pattern_affixes(row->percent, nil, minus, self.percentSymbol, NO);
+        pre = neg ? [minus stringByAppendingString:a[0]] : a[0];
+        suf = a[1];
         break;
+    }
     case NSNumberFormatterCurrencyStyle: case NSNumberFormatterCurrencyAccountingStyle: {
         NSString *sym = self.currencySymbol;
-        if (row->currencyAfter) {
-            suf = [sp stringByAppendingString:sym];
-            if (neg) pre = minus;
-        } else {
-            pre = sym;
-            if (neg) pre = _style == NSNumberFormatterCurrencyAccountingStyle ? [@"(" stringByAppendingString:sym]
-                                                                               : [minus stringByAppendingString:sym];
-        }
+        NSArray *a = pattern_affixes(neg && _style == NSNumberFormatterCurrencyStyle ? row->currencyNegative : row->currency,
+                                     sym, minus, self.percentSymbol, spaced);
+        pre = a[0];
+        suf = a[1];
         if (neg && _style == NSNumberFormatterCurrencyAccountingStyle) {
-            if (row->currencyAfter) pre = @"(";
+            pre = [@"(" stringByAppendingString:pre];
             suf = [suf stringByAppendingString:@")"];
         }
         break;
     }
-    case NSNumberFormatterCurrencyISOCodeStyle:
-        if (row->currencyAfter) suf = [sp stringByAppendingString:self.currencyCode];
-        else pre = [self.currencyCode stringByAppendingString:sp];
-        if (neg) pre = [minus stringByAppendingString:pre];
+    case NSNumberFormatterCurrencyISOCodeStyle: {
+        NSArray *a = pattern_affixes(neg ? row->currencyNegative : row->currency, self.currencyCode, minus,
+                                     self.percentSymbol, spaced);
+        pre = a[0];
+        suf = a[1];
         break;
+    }
     default:
         if (neg) pre = minus;
         break;
@@ -511,7 +529,9 @@ static NSString *spell_integer(unsigned long long n) {
     while (intPart.length < self.minimumIntegerDigits) [intPart insertString:@"0" atIndex:0];
     if (intPart.length > self.maximumIntegerDigits)
         [intPart deleteCharactersInRange:NSMakeRange(0, intPart.length - self.maximumIntegerDigits)];
-    if (self.usesGroupingSeparator && _groupingSize > 0) {
+    /* a locale with minimum grouping digits 2 leaves "1000" whole */
+    if (self.usesGroupingSeparator && _groupingSize > 0 &&
+        (self._row->minGrouping < 2 || (NSInteger)intPart.length >= _groupingSize + 2)) {
         NSString *g = self.groupingSeparator;
         for (NSInteger i = (NSInteger)intPart.length - _groupingSize; i > 0; i -= _groupingSize)
             [intPart insertString:g atIndex:(NSUInteger)i];
@@ -604,7 +624,7 @@ static NSString *spell_integer(unsigned long long n) {
             if ([code isEqualToString:@(currency_names[i][0])]) name = @(currency_names[i][[body isEqualToString:@"1"] ? 1 : 2]);
         return [NSString stringWithFormat:@"%@%@ %@", neg ? self.minusSign : @"", body, name];
     }
-    NSArray *aff = [self _affixesNegative:neg];
+    NSArray *aff = [self _affixesNegative:neg spaced:YES];
     NSString *out = [NSString stringWithFormat:@"%@%@%@", aff[0], body, aff[1]];
     if (_formatWidth > 0 && (NSInteger)out.length < _formatWidth) {
         NSMutableString *pad = [NSMutableString string];
@@ -641,7 +661,7 @@ static NSString *spell_integer(unsigned long long n) {
     }
     BOOL neg = NO, matched = NO;
     for (int sign = 1; sign >= 0 && !matched; sign--) {
-        NSArray *aff = [self _affixesNegative:sign == 1];
+        NSArray *aff = [self _affixesNegative:sign == 1 spaced:YES];
         NSString *pre = aff[0], *suf = aff[1];
         if ((pre.length || suf.length) && [s hasPrefix:pre] && [s hasSuffix:suf] && s.length >= pre.length + suf.length) {
             [s setString:[s substringWithRange:NSMakeRange(pre.length, s.length - pre.length - suf.length)]];

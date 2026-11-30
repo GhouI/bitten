@@ -34,12 +34,12 @@ func bcbehaviourCases() -> [String] {
     out.append("half-even \(c): \(c.formatted(.byteCount(style: .file)))")
   }
   for loc in ["de_DE", "fr_FR", "ru_RU", "pl_PL", "cs_CZ", "pt_BR", "pt_PT", "ja_JP", "uk_UA", "he_IL", "ro_RO", "zh_CN"] {
-    for c: Int64 in [0, 1, 2, 5, 21, 22, 25, 111, 512] {
+    for c: Int64 in [0, 1, 2, 5, 21, 22, 25, 111, 512, 1012] {
       let st = ByteCountFormatStyle(style: .file, allowedUnits: .bytes, spellsOutZero: false, includesActualByteCount: false, locale: Locale(identifier: loc))
       out.append("\(loc) bytes \(c): \(st.format(c))")
     }
     let actual = ByteCountFormatStyle(style: .memory, allowedUnits: .all, spellsOutZero: true, includesActualByteCount: true, locale: Locale(identifier: loc))
-    out.append("\(loc) actual: \(actual.format(999)) | \(actual.format(0))")
+    out.append("\(loc) actual: \(actual.format(999)) | \(actual.format(1_234_567)) | \(actual.format(0))")
     let zeroBytes = ByteCountFormatStyle(style: .file, allowedUnits: .mb, spellsOutZero: true, includesActualByteCount: false, locale: Locale(identifier: loc))
     out.append("\(loc) zero bytes: \(zeroBytes.format(0))")
   }
@@ -250,7 +250,8 @@ let expected_bcbehaviour: [String] = [
   "de_DE bytes 25: 25 Byte",
   "de_DE bytes 111: 111 Byte",
   "de_DE bytes 512: 512 Byte",
-  "de_DE actual: 999 Byte (999 Byte) | 0 kB",
+  "de_DE bytes 1012: 1.012 Byte",
+  "de_DE actual: 999 Byte (999 Byte) | 1,2 MB (1.234.567 Byte) | 0 kB",
   "de_DE zero bytes: 0 Byte",
   "fr_FR bytes 0: 0 octet",
   "fr_FR bytes 1: 1 octet",
@@ -261,7 +262,8 @@ let expected_bcbehaviour: [String] = [
   "fr_FR bytes 25: 25 octets",
   "fr_FR bytes 111: 111 octets",
   "fr_FR bytes 512: 512 octets",
-  "fr_FR actual: 999 octets (999 octets) | Zéro ko",
+  "fr_FR bytes 1012: 1 012 octets",
+  "fr_FR actual: 999 octets (999 octets) | 1,2 Mo (1 234 567 octets) | Zéro ko",
   "fr_FR zero bytes: Zéro octet",
   "ru_RU bytes 0: 0 байт",
   "ru_RU bytes 1: 1 байт",
@@ -272,7 +274,8 @@ let expected_bcbehaviour: [String] = [
   "ru_RU bytes 25: 25 байт",
   "ru_RU bytes 111: 111 байт",
   "ru_RU bytes 512: 512 байт",
-  "ru_RU actual: 999 байт (999 байт) | 0 кБ",
+  "ru_RU bytes 1012: 1 012 байт",
+  "ru_RU actual: 999 байт (999 байт) | 1,2 МБ (1 234 567 байт) | 0 кБ",
   "ru_RU zero bytes: 0 байт",
   "pl_PL bytes 0: 0 bajtów",
   "pl_PL bytes 1: 1 bajt",
@@ -283,7 +286,8 @@ let expected_bcbehaviour: [String] = [
   "pl_PL bytes 25: 25 bajtów",
   "pl_PL bytes 111: 111 bajtów",
   "pl_PL bytes 512: 512 bajtów",
-  "pl_PL actual: 999 bajtów (999 bajtów) | 0 kB",
+  "pl_PL bytes 1012: 1012 bajtów",
+  "pl_PL actual: 999 bajtów (999 bajtów) | 1,2 MB (1 234 567 bajtów) | 0 kB",
   "pl_PL zero bytes: 0 bajtów",
   "cs_CZ bytes 0: 0 bajtů",
   "cs_CZ bytes 1: 1 bajt",
@@ -294,7 +298,8 @@ let expected_bcbehaviour: [String] = [
   "cs_CZ bytes 25: 25 bajtů",
   "cs_CZ bytes 111: 111 bajtů",
   "cs_CZ bytes 512: 512 bajtů",
-  "cs_CZ actual: 999 bajtů (999 bajtů) | 0 kB",
+  "cs_CZ bytes 1012: 1 012 bajtů",
+  "cs_CZ actual: 999 bajtů (999 bajtů) | 1,2 MB (1 234 567 bajtů) | 0 kB",
   "cs_CZ zero bytes: 0 bajtů",
   "pt_BR bytes 0: 0 byte",
   "pt_BR bytes 1: 1 byte",
@@ -305,7 +310,8 @@ let expected_bcbehaviour: [String] = [
   "pt_BR bytes 25: 25 bytes",
   "pt_BR bytes 111: 111 bytes",
   "pt_BR bytes 512: 512 bytes",
-  "pt_BR actual: 999 bytes (999 bytes) | Zero kB",
+  "pt_BR bytes 1012: 1.012 bytes",
+  "pt_BR actual: 999 bytes (999 bytes) | 1,2 MB (1.234.567 bytes) | Zero kB",
   "pt_BR zero bytes: Zero byte",
   "pt_PT bytes 0: 0 bytes",
   "pt_PT bytes 1: 1 byte",
@@ -316,7 +322,8 @@ let expected_bcbehaviour: [String] = [
   "pt_PT bytes 25: 25 bytes",
   "pt_PT bytes 111: 111 bytes",
   "pt_PT bytes 512: 512 bytes",
-  "pt_PT actual: 999 bytes (999 bytes) | Zero kB",
+  "pt_PT bytes 1012: 1012 bytes",
+  "pt_PT actual: 999 bytes (999 bytes) | 1,2 MB (1 234 567 bytes) | Zero kB",
   "pt_PT zero bytes: Zero bytes",
   "ja_JP bytes 0: 0バイト",
   "ja_JP bytes 1: 1バイト",
@@ -327,7 +334,8 @@ let expected_bcbehaviour: [String] = [
   "ja_JP bytes 25: 25バイト",
   "ja_JP bytes 111: 111バイト",
   "ja_JP bytes 512: 512バイト",
-  "ja_JP actual: 999バイト（999バイト） | 0 kB",
+  "ja_JP bytes 1012: 1,012バイト",
+  "ja_JP actual: 999バイト（999バイト） | 1.2 MB（1,234,567バイト） | 0 kB",
   "ja_JP zero bytes: 0バイト",
   "uk_UA bytes 0: 0 байтів",
   "uk_UA bytes 1: 1 байт",
@@ -338,7 +346,8 @@ let expected_bcbehaviour: [String] = [
   "uk_UA bytes 25: 25 байтів",
   "uk_UA bytes 111: 111 байтів",
   "uk_UA bytes 512: 512 байтів",
-  "uk_UA actual: 999 байтів (999 байтів) | 0 кБ",
+  "uk_UA bytes 1012: 1 012 байтів",
+  "uk_UA actual: 999 байтів (999 байтів) | 1,2 МБ (1 234 567 байтів) | 0 кБ",
   "uk_UA zero bytes: 0 байтів",
   "he_IL bytes 0: 0 בייט",
   "he_IL bytes 1: 1 בייט",
@@ -349,7 +358,8 @@ let expected_bcbehaviour: [String] = [
   "he_IL bytes 25: 25 בייט",
   "he_IL bytes 111: 111 בייט",
   "he_IL bytes 512: 512 בייט",
-  "he_IL actual: 999 בייט (999 בייט) | 0 kB",
+  "he_IL bytes 1012: 1,012 בייט",
+  "he_IL actual: 999 בייט (999 בייט) | 1.2 MB (1,234,567 בייט) | 0 kB",
   "he_IL zero bytes: 0 בייט",
   "ro_RO bytes 0: 0 byți",
   "ro_RO bytes 1: 1 byte",
@@ -360,7 +370,8 @@ let expected_bcbehaviour: [String] = [
   "ro_RO bytes 25: 25 de byți",
   "ro_RO bytes 111: 111 byți",
   "ro_RO bytes 512: 512 byți",
-  "ro_RO actual: 999 de byți (999 de byți) | Zero kB",
+  "ro_RO bytes 1012: 1.012 byți",
+  "ro_RO actual: 999 de byți (999 de byți) | 1,2 MB (1.234.567 de byți) | Zero kB",
   "ro_RO zero bytes: Zero byți",
   "zh_CN bytes 0: 0字节",
   "zh_CN bytes 1: 1字节",
@@ -371,7 +382,8 @@ let expected_bcbehaviour: [String] = [
   "zh_CN bytes 25: 25字节",
   "zh_CN bytes 111: 111字节",
   "zh_CN bytes 512: 512字节",
-  "zh_CN actual: 999字节（999字节） | 0 kB",
+  "zh_CN bytes 1012: 1,012字节",
+  "zh_CN actual: 999字节（999字节） | 1.2 MB（1,234,567字节） | 0 kB",
   "zh_CN zero bytes: 0字节",
 ]
 
