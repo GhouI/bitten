@@ -27,6 +27,7 @@ static const char *names[] = {
     "person.badge.clock", "person", "key",
     "record.circle.fill", "exclamationmark.terminal", "exclamationmark",
     "square.stack.3d.up", "square",
+    "doc.on.clipboard", "doc.on.doc", "text.alignleft", "text.alignright",
 };
 enum { N = sizeof names / sizeof *names, S = 32, COLS = 8 };
 
@@ -152,6 +153,17 @@ int main(void) {
                 differ += (px[a * 4] < 0x80) != (px[b * 4] < 0x80);
             }
         CHECK(differ > 40);
+        /* a clipboard is not stacked pages; left- and right-aligned text differ */
+        for (int k = 0; k < 2; k++) {
+            int i = 67 + 2 * k, j = i + 1;
+            differ = 0;
+            for (int y = 0; y < S; y++)
+                for (int x = 0; x < S; x++) {
+                    int a = ((i / COLS) * S + y) * W + (i % COLS) * S + x, b = ((j / COLS) * S + y) * W + (j % COLS) * S + x;
+                    differ += (px[a * 4] < 0x80) != (px[b * 4] < 0x80);
+                }
+            CHECK(differ > 40);
+        }
         if (getenv("SYMBOLS_PPM")) {
             FILE *f = fopen(getenv("SYMBOLS_PPM"), "wb");
             fprintf(f, "P6 %d %d 255\n", W, H);
