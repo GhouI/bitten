@@ -21,7 +21,8 @@ NSRunLoopMode const NSEventTrackingRunLoopMode = @"NSEventTrackingRunLoopMode";
 
 static pthread_key_t loop_key;
 static pthread_once_t loop_once = PTHREAD_ONCE_INIT;
-static void make_loop_key(void) { pthread_key_create(&loop_key, NULL); }
+static void loop_key_destroy(void *p) { if (p) CFRelease(p); }
+static void make_loop_key(void) { pthread_key_create(&loop_key, loop_key_destroy); }
 
 @interface NSTimer ()
 - (void)_bn_scheduleOn:(dispatch_queue_t)queue;
@@ -56,6 +57,9 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, NULL); }
 }
 
 - (dispatch_queue_t)_bn_queue { return _queue; }
+- (void)dealloc {
+    if (_queue && !_isMain) dispatch_release(_queue);
+}
 - (NSRunLoopMode)currentMode { return _currentMode; }
 
 - (void)addTimer:(NSTimer *)timer forMode:(NSRunLoopMode)mode { [timer _bn_scheduleOn:_queue]; }
@@ -186,11 +190,28 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, NULL); }
 }
 
 - (void)fire {
-    if (!_valid) return;
-    if (_block) _block(self);
-    else if (_target) ((void (*)(id, SEL, id))objc_msgSend)(_target, _selector, self);
-    if (_repeats) _fireDate = [NSDate dateWithTimeIntervalSinceNow:_interval];
-    else [self invalidate];
+    void (^block)(NSTimer *) = nil;
+    id target = nil;
+    SEL selector = NULL;
+    BOOL repeats = NO;
+    NSTimeInterval interval = 0;
+    @synchronized(self) {
+        if (!_valid) return;
+        block = _block;
+        target = _target;
+        selector = _selector;
+        repeats = _repeats;
+        interval = _interval;
+    }
+    if (block) block(self);
+    else if (target) ((void (*)(id, SEL, id))objc_msgSend)(target, selector, self);
+    if (repeats) {
+        @synchronized(self) {
+            if (_valid) _fireDate = [NSDate dateWithTimeIntervalSinceNow:interval];
+        }
+    } else {
+        [self invalidate];
+    }
 }
 - (void)invalidate {
     dispatch_source_t source;
@@ -198,6 +219,7 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, NULL); }
         _valid = NO;
         source = _source;
         _source = NULL;
+        _block = nil;
         _target = nil;
         _userInfo = nil;
     }
@@ -208,18 +230,28 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, NULL); }
         dispatch_release(source);
     }
 }
-- (BOOL)isValid { return _valid; }
-- (NSDate *)fireDate { return _fireDate; }
+- (BOOL)isValid {
+    @synchronized(self) { return _valid; }
+}
+- (NSDate *)fireDate {
+    @synchronized(self) { return _fireDate; }
+}
 - (void)setFireDate:(NSDate *)date {
-    _fireDate = date;
     @synchronized(self) {
+        _fireDate = date;
         if (_source) [self _bn_arm];
     }
 }
 - (NSTimeInterval)timeInterval { return _repeats ? _interval : 0; }
-- (NSTimeInterval)tolerance { return _tolerance; }
-- (void)setTolerance:(NSTimeInterval)t { _tolerance = t; }
-- (id)userInfo { return _userInfo; }
+- (NSTimeInterval)tolerance {
+    @synchronized(self) { return _tolerance; }
+}
+- (void)setTolerance:(NSTimeInterval)t {
+    @synchronized(self) { _tolerance = t; }
+}
+- (id)userInfo {
+    @synchronized(self) { return _userInfo; }
+}
 @end
 
 /* ---- delayed performs -------------------------------------------------------

@@ -9,22 +9,46 @@
 /// The downstream's one subscription over several upstream subscriptions
 /// (merge, combineLatest, zip, flatMap): cancelling it cancels them all.
 final class _MultiSubscription: Subscription {
-  var subscriptions: [Subscription] = []
-  var onCancel: (() -> Void)?
-  var cancelled = false
+  private let lock = _CombineLock()
+  private var subscriptions: [Subscription] = []
+  var onCancel: (() -> Void)? {
+    get { return lock.withLock { _onCancel } }
+    set { lock.withLock { _onCancel = newValue } }
+  }
+  private var _onCancel: (() -> Void)?
+  var cancelled: Bool { return lock.withLock { _cancelled } }
+  private var _cancelled = false
   /// What the operator keeps between values (its state object): owned by
   /// the subscription the downstream holds, let go once over.
-  var owner: AnyObject?
-  func request(_ demand: Subscribers.Demand) { for s in subscriptions { s.request(demand) } }
+  var owner: AnyObject? {
+    get { return lock.withLock { _owner } }
+    set { lock.withLock { _owner = newValue } }
+  }
+  private var _owner: AnyObject?
+  func add(_ s: Subscription) {
+    let ok: Bool = lock.withLock {
+      if _cancelled { return false }
+      subscriptions.append(s)
+      return true
+    }
+    if !ok { s.cancel() }
+  }
+  func request(_ demand: Subscribers.Demand) {
+    let all = lock.withLock { subscriptions }
+    for s in all { s.request(demand) }
+  }
   func cancel() {
-    guard !cancelled else { return }
-    cancelled = true
-    let all = subscriptions
-    subscriptions = []
+    let (all, c): ([Subscription], (() -> Void)?) = lock.withLock {
+      guard !_cancelled else { return ([], nil) }
+      _cancelled = true
+      let prev = subscriptions
+      subscriptions = []
+      let prevC = _onCancel
+      _onCancel = nil
+      _owner = nil
+      return (prev, prevC)
+    }
     for s in all { s.cancel() }
-    let c = onCancel
-    onCancel = nil
-    owner = nil
     c?()
   }
 }
@@ -55,6 +79,7 @@ final class _Branch<Input, Failure: Error>: Subscriber {
 /// have finished, failed as soon as one fails.
 final class _Merger<Output, Failure: Error, Downstream: Subscriber>
 where Downstream.Input == Output, Downstream.Failure == Failure {
+  private let lock = _CombineLock()
   var downstream: Downstream?
   let multi = _MultiSubscription()
   var remaining: Int
@@ -62,30 +87,59 @@ where Downstream.Input == Output, Downstream.Failure == Failure {
     self.downstream = downstream
     remaining = count
     multi.owner = self
-    multi.onCancel = { [weak self] in self?.downstream = nil }
+    multi.onCancel = { [weak self] in
+      guard let self else { return }
+      self.lock.withLock { self.downstream = nil }
+    }
   }
   func start<P: Publisher>(_ publishers: [P]) where P.Output == Output, P.Failure == Failure {
-    downstream?.receive(subscription: multi)
+    let d = lock.withLock { downstream }
+    d?.receive(subscription: multi)
     if publishers.isEmpty { finish(.finished) }
     for p in publishers { add(p) }
   }
   func add<P: Publisher>(_ p: P) where P.Output == Output, P.Failure == Failure {
     p.receive(subscriber: _Branch<Output, Failure>(
       subscription: { [weak self] s in
-        guard let self, !self.multi.cancelled else { return s.cancel() }
-        self.multi.subscriptions.append(s)
+        guard let self else { return s.cancel() }
+        self.multi.add(s)
       },
-      value: { [weak self] v in _ = self?.downstream?.receive(v) },
+      value: { [weak self] v in
+        guard let self else { return }
+        let d = self.lock.withLock { self.downstream }
+        _ = d?.receive(v)
+      },
       completion: { [weak self] c in
         guard let self else { return }
         if case .failure = c { return self.finish(c) }
-        self.remaining -= 1
-        if self.remaining == 0 { self.finish(.finished) }
+        let done: Bool = self.lock.withLock {
+          self.remaining -= 1
+          return self.remaining == 0
+        }
+        if done { self.finish(.finished) }
       }))
   }
+  func incrementRemaining() -> Bool {
+    return lock.withLock {
+      guard downstream != nil else { return false }
+      remaining += 1
+      return true
+    }
+  }
+  func decrementRemaining() {
+    let done: Bool = lock.withLock {
+      remaining -= 1
+      return remaining == 0
+    }
+    if done { finish(.finished) }
+  }
   func finish(_ c: Subscribers.Completion<Failure>) {
-    guard let d = downstream else { return }
-    downstream = nil
+    let d: Downstream? = lock.withLock {
+      guard let prev = downstream else { return nil }
+      downstream = nil
+      return prev
+    }
+    guard let d else { return }
     multi.cancel()
     d.receive(completion: c)
   }
@@ -207,6 +261,12 @@ extension Publishers {
     }
     public func receive<S: Subscriber>(subscriber: S) where Failure == S.Failure, Output == S.Input {
       let r = range
+      if r.isEmpty {
+        let sub = _MultiSubscription()
+        subscriber.receive(subscription: sub)
+        if !sub.cancelled { subscriber.receive(completion: .finished) }
+        return
+      }
       var index = 0
       let op = _OperatorSubscription<Output, Failure, S>(
         subscriber,
@@ -219,7 +279,6 @@ extension Publishers {
         },
         completion: { c, op in op.finish(c) })
       upstream.receive(subscriber: op)
-      if r.isEmpty { op.finish(Subscribers.Completion<Failure>.finished) }
     }
   }
 
@@ -450,11 +509,15 @@ extension Publishers {
           switch c {
           case .finished: op.finish(.finished)
           case .failure(let e):
-            // the replacement publisher takes over the rest of the downstream
-            guard let d = op.downstream else { return }
+            // the replacement publisher feeds through the same downstream subscription
+            guard op.isActive else { return }
             let replacement = h(e)
-            replacement.receive(subscriber: _OperatorSubscription<Output, Failure, S>(
-              d, value: { v, inner in inner.emit(v) }, completion: { c, inner in inner.finish(c) }))
+            replacement.receive(subscriber: _Branch<Output, Failure>(
+              subscription: { [weak op] s in
+                guard let op, op.replaceUpstream(s) else { return }
+              },
+              value: { [weak op] v in _ = op?.emit(v) },
+              completion: { [weak op] innerC in op?.finish(innerC) }))
           }
         }))
     }
@@ -507,20 +570,24 @@ extension Publishers {
     }
     public func receive<S: Subscriber>(subscriber: S) where Failure == S.Failure, Output == S.Input {
       let sched = scheduler, due = dueTime, opts = options
+      let genLock = _CombineLock()
       var generation = 0
       upstream.receive(subscriber: _OperatorSubscription<Output, Failure, S>(
         subscriber,
         value: { v, op in
-          generation += 1
-          let mine = generation
+          let mine: Int = genLock.withLock {
+            generation += 1
+            return generation
+          }
           sched.schedule(after: sched.now.advanced(by: due), tolerance: sched.minimumTolerance, options: opts) {
             [weak op] in
-            if mine == generation { op?.emit(v) }
+            let current = genLock.withLock { generation }
+            if mine == current { op?.emit(v) }
           }
           return .none
         },
         completion: { c, op in
-          generation += 1
+          genLock.withLock { generation += 1 }
           sched.schedule(options: opts) { op.finish(c) }
         }))
     }
@@ -567,19 +634,17 @@ extension Publishers {
       merger.downstream?.receive(subscription: merger.multi)
       upstream.receive(subscriber: _Branch<Upstream.Output, Failure>(
         subscription: { [weak merger] s in
-          guard let merger, !merger.multi.cancelled else { return s.cancel() }
-          merger.multi.subscriptions.append(s)
+          guard let merger else { return s.cancel() }
+          merger.multi.add(s)
         },
         value: { [weak merger] v in
-          guard let merger, merger.downstream != nil else { return }
-          merger.remaining += 1
+          guard let merger, merger.incrementRemaining() else { return }
           merger.add(t(v))
         },
         completion: { [weak merger] c in
           guard let merger else { return }
           if case .failure = c { return merger.finish(c) }
-          merger.remaining -= 1
-          if merger.remaining == 0 { merger.finish(.finished) }
+          merger.decrementRemaining()
         }))
     }
   }
@@ -643,12 +708,18 @@ extension Publishers {
     public func receive<S: Subscriber>(subscriber: S) where Failure == S.Failure, Output == S.Input {
       let state = _PairState<A.Output, B.Output, Failure, S>(subscriber)
       a.receive(subscriber: state.branch(left: true, value: { s, v in
-        s.lastA = v
-        if let other = s.lastB { s.emit((v, other)) }
+        let pair: (A.Output, B.Output)? = s.lock.withLock {
+          s.lastA = v
+          return s.lastB.map { (v, $0) }
+        }
+        if let pair { s.emit(pair) }
       }))
       b.receive(subscriber: state.branch(left: false, value: { s, v in
-        s.lastB = v
-        if let other = s.lastA { s.emit((other, v)) }
+        let pair: (A.Output, B.Output)? = s.lock.withLock {
+          s.lastB = v
+          return s.lastA.map { ($0, v) }
+        }
+        if let pair { s.emit(pair) }
       }))
     }
   }
@@ -667,11 +738,11 @@ extension Publishers {
       let state = _PairState<A.Output, B.Output, Failure, S>(subscriber)
       state.zipping = true
       a.receive(subscriber: state.branch(left: true, value: { s, v in
-        s.queueA.append(v)
+        s.lock.withLock { s.queueA.append(v) }
         s.drainZip()
       }))
       b.receive(subscriber: state.branch(left: false, value: { s, v in
-        s.queueB.append(v)
+        s.lock.withLock { s.queueB.append(v) }
         s.drainZip()
       }))
     }
@@ -680,6 +751,7 @@ extension Publishers {
 
 final class _PairState<A, B, Failure: Error, Downstream: Subscriber>
 where Downstream.Input == (A, B), Downstream.Failure == Failure {
+  let lock = _CombineLock()
   var downstream: Downstream?
   let multi = _MultiSubscription()
   var lastA: A?, lastB: B?
@@ -689,35 +761,63 @@ where Downstream.Input == (A, B), Downstream.Failure == Failure {
   init(_ downstream: Downstream) {
     self.downstream = downstream
     multi.owner = self
-    multi.onCancel = { [weak self] in self?.downstream = nil }
+    multi.onCancel = { [weak self] in
+      guard let self else { return }
+      self.lock.withLock { self.downstream = nil }
+    }
     downstream.receive(subscription: multi)
   }
-  func emit(_ pair: (A, B)) { _ = downstream?.receive(pair) }
+  func emit(_ pair: (A, B)) {
+    let d = lock.withLock { downstream }
+    _ = d?.receive(pair)
+  }
   func drainZip() {
-    while !queueA.isEmpty && !queueB.isEmpty { emit((queueA.removeFirst(), queueB.removeFirst())) }
-    if (finishedA && queueA.isEmpty) || (finishedB && queueB.isEmpty) { finish(.finished) }
+    while true {
+      let step: ((A, B)?, Bool) = lock.withLock {
+        if !queueA.isEmpty && !queueB.isEmpty {
+          return ((queueA.removeFirst(), queueB.removeFirst()), false)
+        }
+        let done = (finishedA && queueA.isEmpty) || (finishedB && queueB.isEmpty)
+        return (nil, done)
+      }
+      if let pair = step.0 {
+        emit(pair)
+      } else {
+        if step.1 { finish(.finished) }
+        return
+      }
+    }
   }
   func finish(_ c: Subscribers.Completion<Failure>) {
-    guard let d = downstream else { return }
-    downstream = nil
+    let d: Downstream? = lock.withLock {
+      guard let prev = downstream else { return nil }
+      downstream = nil
+      return prev
+    }
+    guard let d else { return }
     multi.cancel()
     d.receive(completion: c)
   }
   func branch<T>(left: Bool, value: @escaping (_PairState, T) -> Void) -> _Branch<T, Failure> {
     return _Branch<T, Failure>(
       subscription: { [weak self] s in
-        guard let self, !self.multi.cancelled else { return s.cancel() }
-        self.multi.subscriptions.append(s)
+        guard let self else { return s.cancel() }
+        self.multi.add(s)
       },
       value: { [weak self] v in
-        guard let self, self.downstream != nil else { return }
+        guard let self else { return }
+        let active = self.lock.withLock { self.downstream != nil }
+        guard active else { return }
         value(self, v)
       },
       completion: { [weak self] c in
         guard let self else { return }
         if case .failure = c { return self.finish(c) }
-        if left { self.finishedA = true } else { self.finishedB = true }
-        if self.zipping { self.drainZip() } else if self.finishedA && self.finishedB { self.finish(.finished) }
+        let (isZip, bothDone): (Bool, Bool) = self.lock.withLock {
+          if left { self.finishedA = true } else { self.finishedB = true }
+          return (self.zipping, self.finishedA && self.finishedB)
+        }
+        if isZip { self.drainZip() } else if bothDone { self.finish(.finished) }
       })
   }
 }
@@ -769,25 +869,44 @@ extension Publishers {
     public typealias Output = Upstream.Output
     public typealias Failure = Upstream.Failure
     public final let upstream: Upstream
+    private let lock = _CombineLock()
     private let subject = PassthroughSubject<Output, Failure>()
     private var connection: AnyCancellable?
     private var subscribers = 0
     public init(upstream: Upstream) { self.upstream = upstream }
     public func receive<S: Subscriber>(subscriber: S) where Failure == S.Failure, Output == S.Input {
-      subscribers += 1
-      subject.handleEvents(receiveCompletion: { [weak self] _ in self?.connection = nil },
+      let needConnect: Bool = lock.withLock {
+        subscribers += 1
+        return connection == nil
+      }
+      subject.handleEvents(receiveCompletion: { [weak self] _ in
+                             guard let self else { return }
+                             self.lock.withLock { self.connection = nil }
+                           },
                            receiveCancel: { [weak self] in
                              guard let self else { return }
-                             self.subscribers -= 1
-                             if self.subscribers == 0 {
-                               self.connection?.cancel()
-                               self.connection = nil
+                             let toCancel: AnyCancellable? = self.lock.withLock {
+                               guard self.subscribers > 0 else { return nil }
+                               self.subscribers -= 1
+                               if self.subscribers == 0 {
+                                 let c = self.connection
+                                 self.connection = nil
+                                 return c
+                               }
+                               return nil
                              }
+                             toCancel?.cancel()
                            })
         .receive(subscriber: subscriber)
-      if connection == nil {
+      if needConnect {
         let subject = self.subject
-        connection = upstream.sink(receiveCompletion: { subject.send(completion: $0) }, receiveValue: { subject.send($0) })
+        let conn = upstream.sink(receiveCompletion: { subject.send(completion: $0) }, receiveValue: { subject.send($0) })
+        let cancelNow: Bool = lock.withLock {
+          if subscribers == 0 || connection != nil { return true }
+          connection = conn
+          return false
+        }
+        if cancelNow { conn.cancel() }
       }
     }
     public static func == (lhs: Share, rhs: Share) -> Bool { return lhs === rhs }
@@ -941,32 +1060,51 @@ public struct Deferred<DeferredPublisher: Publisher>: Publisher {
 /// Runs its closure at once; its one result goes to every subscriber.
 public final class Future<Output, Failure: Error>: Publisher {
   public typealias Promise = (Result<Output, Failure>) -> Void
+  private let lock = _CombineLock()
   private var result: Result<Output, Failure>?
-  private let subject = PassthroughSubject<Output, Failure>()
+  private var waiters: [(Output) -> Void] = []
+  private var completers: [(Subscribers.Completion<Failure>) -> Void] = []
   public init(_ attemptToFulfill: @escaping (@escaping Promise) -> Void) {
-    attemptToFulfill { [weak self] r in
-      guard let self, self.result == nil else { return }
-      self.result = r
+    // Hold self strongly in the promise until fulfilled so an async Future
+    // doesn't deallocate before its promise runs (matching Apple Combine).
+    var holder: Future<Output, Failure>? = self
+    attemptToFulfill { r in
+      guard let me = holder else { return }
+      holder = nil
+      let (ws, cs): ([(Output) -> Void], [(Subscribers.Completion<Failure>) -> Void]) = me.lock.withLock {
+        guard me.result == nil else { return ([], []) }
+        me.result = r
+        let prevW = me.waiters
+        let prevC = me.completers
+        me.waiters = []
+        me.completers = []
+        return (prevW, prevC)
+      }
       switch r {
       case .success(let v):
-        self.subject.send(v)
-        self.subject.send(completion: .finished)
+        for w in ws { w(v) }
+        for c in cs { c(.finished) }
       case .failure(let e):
-        self.subject.send(completion: .failure(e))
+        for c in cs { c(.failure(e)) }
       }
     }
   }
   public func receive<S: Subscriber>(subscriber: S) where Output == S.Input, Failure == S.Failure {
-    switch result {
-    case .some(.success(let v)):
-      subscriber.receive(subscription: _MultiSubscription())
+    let sub = _MultiSubscription()
+    let ready: Result<Output, Failure>? = lock.withLock {
+      if let r = result { return r }
+      waiters.append { v in if !sub.cancelled { _ = subscriber.receive(v) } }
+      completers.append { c in if !sub.cancelled { subscriber.receive(completion: c) } }
+      return nil
+    }
+    subscriber.receive(subscription: sub)
+    guard !sub.cancelled, let ready else { return }
+    switch ready {
+    case .success(let v):
       _ = subscriber.receive(v)
-      subscriber.receive(completion: .finished)
-    case .some(.failure(let e)):
-      subscriber.receive(subscription: _MultiSubscription())
+      if !sub.cancelled { subscriber.receive(completion: .finished) }
+    case .failure(let e):
       subscriber.receive(completion: .failure(e))
-    case .none:
-      subject.receive(subscriber: subscriber)
     }
   }
 }

@@ -565,7 +565,7 @@ class UDIFReader:
     def compressed(self, chunk, inner, take):
         codec = CHUNK_TYPES.get(chunk.kind)
         require(codec is not None, f"unsupported UDIF chunk type 0x{chunk.kind:08x}")
-        if chunk.size > self.CACHE_BYTES:
+        if chunk.size > self.CACHE_BYTES or chunk.packed > self.CACHE_BYTES:
             return self.spool(chunk, codec).read(inner, take)
         if chunk in self.cache:
             self.cache.move_to_end(chunk)
@@ -856,6 +856,7 @@ class Entry:
     link_id: int
     data_fork: Fork = None
     resource_fork: Fork = None
+    catalog_flags: int = 0
 
     @property
     def hardlink(self):
@@ -913,7 +914,7 @@ class HFSVolume:
             data_fork = None if directory else Fork.parse(record, 88)
             resource_fork = None if directory else Fork.parse(record, 168)
             entry = Entry(cnid, parent, name, directory, mode, mtime, flags,
-                          record[48:56], link_id, data_fork, resource_fork)
+                          record[48:56], link_id, data_fork, resource_fork, catalog_flags)
             require(cnid not in self.catalog and name not in self.children[parent],
                     "duplicate HFS+ catalog entry")
             self.catalog[cnid] = entry
@@ -984,7 +985,7 @@ class HFSVolume:
             inode = self.inodes.get(f"iNode{entry.link_id}")
             require(inode and not inode.hardlink, f"missing HFS+ hard link inode {entry.link_id}")
             return inode
-        require(entry.directory or entry.finder != b"fdrpMACS",
+        require(entry.directory or not (entry.finder == b"fdrpMACS" and (entry.catalog_flags & 0x0020)),
                 "HFS+ directory hard links are not supported")
         return entry
 
@@ -1073,7 +1074,7 @@ def resource_blocks(resource, kind, size):
                 "invalid decmpfs resource block count")
         for index in range(count):
             offset, length = unpack("<II", resource.read(base + 4 + index * 8, 8))
-            require(offset >= minimum and 0 < length <= block_size + 1
+            require(offset >= minimum and 0 < length <= 2 * block_size
                     and offset + length <= payload_size, "invalid decmpfs resource block range")
             yield decode_decmpfs(3, resource.read(base + offset, length),
                                  min(block_size, size - index * block_size))
@@ -1148,7 +1149,7 @@ def extract(volume, outdir, no_metadata):
                             file.flush()
                             os.fchmod(file.fileno(), inode.permissions)
                             restore_time(file.fileno(), inode)
-                    except (ImageError, OSError, ValueError, EOFError, zlib.error, lzma.LZMAError):
+                    except BaseException:
                         os.unlink(name, dir_fd=dest)
                         raise
                 if entry.hardlink:
@@ -1162,9 +1163,9 @@ def extract(volume, outdir, no_metadata):
         os.close(root)
 
 
-def find_apps(volume):
+def find_apps(volume, no_metadata=False):
     apps = []
-    for path, entry in volume.entries():
+    for path, entry in volume.entries(no_metadata):
         if not entry.directory or not path[-1].lower().endswith(".app"):
             continue
         contents = volume.child(entry, "Contents")
@@ -1202,7 +1203,7 @@ def main():
         action.add_argument("image", metavar="IMAGE")
         if command == "extract":
             action.add_argument("outdir", metavar="OUTDIR")
-        if command in ("extract", "list"):
+        if command in ("extract", "list", "find-apps"):
             action.add_argument("--no-metadata", action="store_true",
                                 help="skip Finder and macOS housekeeping files")
     args = parser.parse_args()
@@ -1249,7 +1250,7 @@ def main():
             elif args.command == "extract":
                 extract(volume, args.outdir, args.no_metadata)
             else:
-                find_apps(volume)
+                find_apps(volume, args.no_metadata)
         return 0
     except BrokenPipeError:
         return 1

@@ -708,6 +708,30 @@ static unsigned rearranged;
  * solved from their old frames is solved again. */
 void bn_layout_note_rearranged(void) { rearranged++; }
 
+static BOOL anchor_in_tree(NSLayoutAnchor *a, NSView *root) {
+    if (!a) return YES;
+    if (a->_from || a->_to) return anchor_in_tree(a->_from, root) && anchor_in_tree(a->_to, root);
+    NSView *v = item_view(a->_item);
+    return v && in_tree(v, root);
+}
+
+static void register_anchor_items(BNLayoutPass *P, NSLayoutAnchor *a) {
+    if (!a) return;
+    if (a->_from || a->_to) {
+        register_anchor_items(P, a->_from);
+        register_anchor_items(P, a->_to);
+        return;
+    }
+    id item = a->_item;
+    if (!item) return;
+    if ([item isKindOfClass:[NSLayoutGuide class]]) {
+        add_with_ancestors(P, ((NSLayoutGuide *)item).owningView);
+        [P _bn_addItem:item];
+    } else {
+        add_with_ancestors(P, item);
+    }
+}
+
 static void solve(NSView *root) {
     @autoreleasepool {
         NSMutableArray *all = [NSMutableArray array];
@@ -721,18 +745,12 @@ static void solve(NSView *root) {
             P->_root = root;
             NSMutableArray *usable = [NSMutableArray array];
             for (NSLayoutConstraint *c in all) {
-                NSView *a = item_view(c.firstItem), *b = c.secondItem ? item_view(c.secondItem) : nil;
-                if (!a || !in_tree(a, root) || (c.secondItem && (!b || !in_tree(b, root)))) continue;
+                if (!c.firstAnchor || !anchor_in_tree(c.firstAnchor, root) ||
+                    (c.secondAnchor && !anchor_in_tree(c.secondAnchor, root)))
+                    continue;
                 [usable addObject:c];
-                for (id item in @[c.firstItem ?: [NSNull null], c.secondItem ?: [NSNull null]]) {
-                    if (item == [NSNull null]) continue;
-                    if ([item isKindOfClass:[NSLayoutGuide class]]) {
-                        add_with_ancestors(P, ((NSLayoutGuide *)item).owningView);
-                        [P _bn_addItem:item];
-                    } else {
-                        add_with_ancestors(P, item);
-                    }
-                }
+                register_anchor_items(P, c.firstAnchor);
+                register_anchor_items(P, c.secondAnchor);
             }
             /* Structure: the root's size, frames kept by masks, intrinsic sizes, guides. */
             NSArray *items = [[P->_items keyEnumerator] allObjects];

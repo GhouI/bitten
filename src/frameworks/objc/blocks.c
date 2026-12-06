@@ -58,12 +58,19 @@ static void release_nothing(void *o) { (void)o; }
 void *(*dx_block_retain_object)(void *) = retain_nothing;
 void (*dx_block_release_object)(void *) = release_nothing;
 
+void dx_objc_object_destroyed(void *object);
+
 void *dx_block_copy(const void *arg) {
     struct dx_block *b = (struct dx_block *)arg;
     if (!b) return NULL;
     if (b->flags & BLOCK_NEEDS_FREE) {
-        __atomic_add_fetch(&b->flags, 2, __ATOMIC_RELAXED);
-        return b;
+        int old = __atomic_load_n(&b->flags, __ATOMIC_RELAXED);
+        for (;;) {
+            if ((old & BLOCK_REFCOUNT_MASK) == BLOCK_REFCOUNT_MASK) return b;
+            int next = old + 2;
+            if (__atomic_compare_exchange_n(&b->flags, &old, next, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+                return b;
+        }
     }
     if (b->flags & BLOCK_IS_GLOBAL) return b;
     struct descriptor *d = b->descriptor;
@@ -81,15 +88,27 @@ DX_EXPORT("__Block_copy", dx_block_copy);
 void dx_block_release(const void *arg) {
     struct dx_block *b = (struct dx_block *)arg;
     if (!b || (b->flags & BLOCK_IS_GLOBAL) || !(b->flags & BLOCK_NEEDS_FREE)) return;
-    int now = __atomic_sub_fetch(&b->flags, 2, __ATOMIC_ACQ_REL);
-    if ((now & BLOCK_REFCOUNT_MASK) != 0) return;
+    int old = __atomic_load_n(&b->flags, __ATOMIC_ACQUIRE);
+    for (;;) {
+        int rc = old & BLOCK_REFCOUNT_MASK;
+        if (rc == BLOCK_REFCOUNT_MASK) return; /* saturated */
+        if (rc == 0) return;
+        int next = old - 2;
+        if ((next & BLOCK_REFCOUNT_MASK) == 0) next |= BLOCK_DEALLOCATING;
+        if (__atomic_compare_exchange_n(&b->flags, &old, next, 1, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            if ((next & BLOCK_REFCOUNT_MASK) != 0) return;
+            break;
+        }
+    }
     if (b->flags & BLOCK_HAS_COPY_DISPOSE) ((struct descriptor *)b->descriptor)->dispose(b);
+    dx_objc_object_destroyed(b);
     free(b);
 }
 DX_EXPORT("__Block_release", dx_block_release);
 
 static struct byref *byref_copy(struct byref *src) {
-    if ((src->forwarding->flags & BLOCK_REFCOUNT_MASK) == 0) {
+    struct byref *fwd = __atomic_load_n(&src->forwarding, __ATOMIC_ACQUIRE);
+    if ((fwd->flags & BLOCK_REFCOUNT_MASK) == 0) {
         /* still on the stack: move it to the heap, shared by both sides */
         struct byref *copy = malloc(src->size);
         if (!copy) return src;
@@ -97,22 +116,33 @@ static struct byref *byref_copy(struct byref *src) {
         copy->flags = src->flags | BLOCK_NEEDS_FREE | 4; /* caller + stack */
         copy->forwarding = copy;
         copy->size = src->size;
-        src->forwarding = copy;
         if (src->flags & BLOCK_HAS_COPY_DISPOSE) {
             copy->keep = src->keep;
             copy->destroy = src->destroy;
-            /* a layout word may follow; keep() copies the variable itself */
             size_t fixed = sizeof(struct byref);
             if (src->size > fixed) memmove((char *)copy + fixed, (char *)src + fixed, src->size - fixed);
-            src->keep(copy, src);
         } else {
             size_t fixed = offsetof(struct byref, keep);
             memmove((char *)copy + fixed, (char *)src + fixed, src->size - fixed);
         }
-    } else if (src->forwarding->flags & BLOCK_NEEDS_FREE) {
-        __atomic_add_fetch(&src->forwarding->flags, 2, __ATOMIC_RELAXED);
+        struct byref *expected = src;
+        if (__atomic_compare_exchange_n(&src->forwarding, &expected, copy, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            if (src->flags & BLOCK_HAS_COPY_DISPOSE) src->keep(copy, src);
+            return copy;
+        }
+        /* Another thread won the race to heap-copy src. */
+        free(copy);
+        fwd = expected;
     }
-    return src->forwarding;
+    if (fwd->flags & BLOCK_NEEDS_FREE) {
+        int old = __atomic_load_n(&fwd->flags, __ATOMIC_RELAXED);
+        for (;;) {
+            if ((old & BLOCK_REFCOUNT_MASK) == BLOCK_REFCOUNT_MASK) break;
+            if (__atomic_compare_exchange_n(&fwd->flags, &old, old + 2, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+                break;
+        }
+    }
+    return fwd;
 }
 
 static void byref_release(struct byref *b) {

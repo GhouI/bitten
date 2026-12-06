@@ -74,7 +74,7 @@ static union fmt_arg next_arg(struct fmt_args *a, int pos, int kind) {
 struct fmt_spec {
     int pos;              /* 1-based position, 0 when none */
     char flags[8];
-    int width_star, prec_star;
+    int width_star, width_pos, prec_star, prec_pos;
     char width[12], prec[12];
     int has_prec;
     int longs, is_size, is_longdouble, shorts;
@@ -88,13 +88,25 @@ static const char *parse_spec(const char *p, struct fmt_spec *sp) {
     if (*q == '$' && q > p) { sp->pos = num; p = q + 1; }
     size_t n = 0;
     while (*p && strchr("-+ #0'", *p)) { if (n < sizeof sp->flags - 1 && *p != '\'') sp->flags[n++] = *p; p++; }
-    if (*p == '*') { sp->width_star = 1; p++; while (*p >= '0' && *p <= '9') p++; if (*p == '$') p++; }
-    else { n = 0; while (*p >= '0' && *p <= '9') { if (n < sizeof sp->width - 1) sp->width[n++] = *p; p++; } }
+    if (*p == '*') {
+        sp->width_star = 1;
+        p++;
+        const char *ws = p;
+        int wn = 0;
+        while (*ws >= '0' && *ws <= '9') wn = wn * 10 + (*ws++ - '0');
+        if (*ws == '$' && ws > p) { sp->width_pos = wn; p = ws + 1; }
+    } else { n = 0; while (*p >= '0' && *p <= '9') { if (n < sizeof sp->width - 1) sp->width[n++] = *p; p++; } }
     if (*p == '.') {
         sp->has_prec = 1;
         p++;
-        if (*p == '*') { sp->prec_star = 1; p++; while (*p >= '0' && *p <= '9') p++; if (*p == '$') p++; }
-        else { n = 0; while (*p >= '0' && *p <= '9') { if (n < sizeof sp->prec - 1) sp->prec[n++] = *p; p++; } }
+        if (*p == '*') {
+            sp->prec_star = 1;
+            p++;
+            const char *ps = p;
+            int pn = 0;
+            while (*ps >= '0' && *ps <= '9') pn = pn * 10 + (*ps++ - '0');
+            if (*ps == '$' && ps > p) { sp->prec_pos = pn; p = ps + 1; }
+        } else { n = 0; while (*p >= '0' && *p <= '9') { if (n < sizeof sp->prec - 1) sp->prec[n++] = *p; p++; } }
     }
     for (;; p++) {
         if (*p == 'l') sp->longs++;
@@ -180,6 +192,14 @@ static char *format_utf8(NSString *format, va_list args, const struct fmt_locale
             if (p[1] == '%') { p += 2; continue; }
             struct fmt_spec sp;
             p = parse_spec(p + 1, &sp);
+            if (sp.width_pos >= 1 && sp.width_pos <= 64) {
+                kinds[sp.width_pos - 1] = ARG_INT;
+                if (sp.width_pos > maxpos) maxpos = sp.width_pos;
+            }
+            if (sp.prec_pos >= 1 && sp.prec_pos <= 64) {
+                kinds[sp.prec_pos - 1] = ARG_INT;
+                if (sp.prec_pos > maxpos) maxpos = sp.prec_pos;
+            }
             if (sp.pos >= 1 && sp.pos <= 64 && sp.type && sp.type != '%') {
                 kinds[sp.pos - 1] = spec_kind(&sp);
                 if (sp.pos > maxpos) maxpos = sp.pos;
@@ -222,14 +242,14 @@ static char *format_utf8(NSString *format, va_list args, const struct fmt_locale
         spec[n++] = '%';
         n += (size_t)snprintf(spec + n, sizeof spec - n, "%s", sp.flags);
         if (sp.width_star) {
-            int w = next_arg(&a, ++seq, ARG_INT).i;
+            int w = next_arg(&a, sp.width_pos ? sp.width_pos : ++seq, ARG_INT).i;
             n += (size_t)snprintf(spec + n, sizeof spec - n, "%d", w);
         } else {
             n += (size_t)snprintf(spec + n, sizeof spec - n, "%s", sp.width);
         }
         if (sp.has_prec) {
             if (sp.prec_star) {
-                int pr = next_arg(&a, ++seq, ARG_INT).i;
+                int pr = next_arg(&a, sp.prec_pos ? sp.prec_pos : ++seq, ARG_INT).i;
                 n += (size_t)snprintf(spec + n, sizeof spec - n, ".%d", pr < 0 ? 0 : pr);
             } else {
                 n += (size_t)snprintf(spec + n, sizeof spec - n, ".%s", sp.prec);
@@ -267,18 +287,29 @@ static char *format_utf8(NSString *format, va_list args, const struct fmt_locale
         case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A': {
             int len;
             union fmt_arg v = next_arg(&a, pos, kind);
+            char *buf = tmp;
             if (kind == ARG_LDOUBLE) {
                 snprintf(spec + n, sizeof spec - n, "L%c", type);
                 len = snprintf(tmp, sizeof tmp, spec, v.ld);
+                if (len >= (int)sizeof tmp) {
+                    buf = malloc((size_t)len + 1);
+                    if (buf) snprintf(buf, (size_t)len + 1, spec, v.ld);
+                    else { buf = tmp; len = (int)sizeof tmp - 1; }
+                }
             } else {
                 snprintf(spec + n, sizeof spec - n, "%c", type);
                 len = snprintf(tmp, sizeof tmp, spec, v.d);
+                if (len >= (int)sizeof tmp) {
+                    buf = malloc((size_t)len + 1);
+                    if (buf) snprintf(buf, (size_t)len + 1, spec, v.d);
+                    else { buf = tmp; len = (int)sizeof tmp - 1; }
+                }
             }
-            if (len > (int)sizeof tmp - 1) len = (int)sizeof tmp - 1;
             /* with a locale: its separators; fixed notation is grouped */
-            if (len > 0 && loc && isdigit((unsigned char)tmp[len - 1]))
-                out_localized(&o, tmp, len, loc, type == 'f' || type == 'F');
-            else if (len > 0) out_bytes(&o, tmp, (size_t)len);
+            if (len > 0 && loc && isdigit((unsigned char)buf[len - 1]))
+                out_localized(&o, buf, len, loc, type == 'f' || type == 'F');
+            else if (len > 0) out_bytes(&o, buf, (size_t)len);
+            if (buf != tmp) free(buf);
             break;
         }
         case 's': {
@@ -402,6 +433,12 @@ static id adopt(id self, CFStringRef s) {
 static void check_index(NSString *s, NSUInteger index, const char *what) {
     if (index > s.length) BNRaise("NSRangeException", "-[NSString %s]: index %lu out of bounds; string length %lu", what, index, s.length);
 }
+static void check_range(NSString *s, NSRange range, const char *what) {
+    NSUInteger len = s.length;
+    if (range.location > len || range.length > len - range.location)
+        BNRaise("NSRangeException", "-[NSString %s]: range {%lu, %lu} out of bounds; string length %lu", what,
+                (unsigned long)range.location, (unsigned long)range.length, (unsigned long)len);
+}
 
 @implementation NSString (Foundation)
 
@@ -481,7 +518,7 @@ static void check_index(NSString *s, NSUInteger index, const char *what) {
     return CFStringGetCharacterAtIndex(CFS(self), (CFIndex)index);
 }
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range {
-    check_index(self, NSMaxRange(range), "getCharacters:range:");
+    check_range(self, range, "getCharacters:range:");
     CFStringGetCharacters(CFS(self), CFRangeMake((CFIndex)range.location, (CFIndex)range.length), buffer);
 }
 - (const char *)UTF8String { return [self cStringUsingEncoding:NSUTF8StringEncoding]; }
@@ -551,7 +588,7 @@ static void fold_ascii(unichar *c, NSUInteger n) {
     return [self rangeOfString:needle options:mask range:NSMakeRange(0, self.length)];
 }
 - (NSRange)rangeOfString:(NSString *)needle options:(NSStringCompareOptions)mask range:(NSRange)range {
-    check_index(self, NSMaxRange(range), "rangeOfString:options:range:");
+    check_range(self, range, "rangeOfString:options:range:");
     NSUInteger m = needle.length;
     NSRange none = {NSNotFound, 0};
     if (!needle || m == 0 || m > range.length) return none;
@@ -635,7 +672,7 @@ static BOOL is_sentence_end(unichar c) { return c == '.' || c == '!' || c == '?'
 static BOOL is_blank(unichar c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029 || c == 0xa0; }
 - (void)enumerateSubstringsInRange:(NSRange)range options:(NSStringEnumerationOptions)opts
                         usingBlock:(void (^)(NSString *, NSRange, NSRange, BOOL *))block {
-    check_index(self, NSMaxRange(range), "enumerateSubstringsInRange:options:usingBlock:");
+    check_range(self, range, "enumerateSubstringsInRange:options:usingBlock:");
     NSUInteger kind = opts & 0xff, end = NSMaxRange(range), i = range.location, count = 0, cap = 16;
     NSRange (*pieces)[2] = malloc(cap * sizeof *pieces);
     while (i < end) {
@@ -726,14 +763,14 @@ static BOOL is_blank(unichar c) { return c == ' ' || c == '\t' || c == '\n' || c
         i += 2;
     }
     out[o] = 0;
-    NSString *r = [NSString stringWithUTF8String:out];
+    NSString *r = [[NSString alloc] initWithBytes:out length:o encoding:NSUTF8StringEncoding];
     free(out);
     return r;
 }
 - (BOOL)containsString:(NSString *)s { return [self rangeOfString:s].location != NSNotFound; }
 
 - (NSString *)substringWithRange:(NSRange)range {
-    check_index(self, NSMaxRange(range), "substringWithRange:");
+    check_range(self, range, "substringWithRange:");
     if (range.length == 0) return @"";
     unichar *chars = malloc(range.length * sizeof(unichar));
     [self getCharacters:chars range:range];
@@ -860,9 +897,11 @@ static NSString *strip_trailing_slashes(NSString *s) {
     if (!self.length) return [component copy];
     if (!component.length) return [self copy];
     NSString *base = strip_trailing_slashes(self);
-    while (component.length > 1 && [component hasPrefix:@"/"]) component = [component substringFromIndex:1];
+    while (component.length > 0 && [component hasPrefix:@"/"]) component = [component substringFromIndex:1];
+    component = strip_trailing_slashes(component);
+    if (!component.length) return [base copy];
     if ([base isEqualToString:@"/"]) return [base stringByAppendingString:component];
-    return [NSString stringWithFormat:@"%@/%@", base, strip_trailing_slashes(component)];
+    return [NSString stringWithFormat:@"%@/%@", base, component];
 }
 - (NSString *)stringByAppendingPathExtension:(NSString *)extension {
     return [NSString stringWithFormat:@"%@.%@", strip_trailing_slashes(self), extension];
@@ -886,14 +925,14 @@ static NSString *strip_trailing_slashes(NSString *s) {
 }
 - (void)setString:(NSString *)s { CFStringSetString((__bridge CFMutableStringRef)self, CFS(s)); }
 - (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)s {
-    check_index(self, NSMaxRange(range), "replaceCharactersInRange:withString:");
+    check_range(self, range, "replaceCharactersInRange:withString:");
     CFStringReplace((__bridge CFMutableStringRef)self, CFRangeMake((CFIndex)range.location, (CFIndex)range.length), CFS(s));
 }
 - (void)insertString:(NSString *)s atIndex:(NSUInteger)index {
     [self replaceCharactersInRange:NSMakeRange(index, 0) withString:s];
 }
 - (void)deleteCharactersInRange:(NSRange)range {
-    check_index(self, NSMaxRange(range), "deleteCharactersInRange:");
+    check_range(self, range, "deleteCharactersInRange:");
     CFStringDelete((__bridge CFMutableStringRef)self, CFRangeMake((CFIndex)range.location, (CFIndex)range.length));
 }
 /* Replaces each match of target in range and returns how many: forward
@@ -906,7 +945,7 @@ static NSString *strip_trailing_slashes(NSString *s) {
                                  options:(NSStringCompareOptions)options range:(NSRange)range {
     if (!target || !replacement)
         BNRaise("NSInvalidArgumentException", "-[NSMutableString replaceOccurrencesOfString:withString:options:range:]: nil argument");
-    check_index(self, NSMaxRange(range), "replaceOccurrencesOfString:withString:options:range:");
+    check_range(self, range, "replaceOccurrencesOfString:withString:options:range:");
     if (options & NSRegularExpressionSearch) {
         NSRegularExpressionOptions ro = (options & NSCaseInsensitiveSearch) ? NSRegularExpressionCaseInsensitive : 0;
         NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:target options:ro error:NULL];

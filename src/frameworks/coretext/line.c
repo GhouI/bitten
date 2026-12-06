@@ -130,7 +130,19 @@ static struct ct_line *layout(Ref attributed) {
         if (!font) break;
         Ref color = ct_color_from_value(attr(attrs, d_kCTForegroundColorAttributeName));
         if (!color) color = ct_color_from_value(attr(attrs, ct_ns_color_attribute));
-        bool from_context = attr(attrs, d_kCTForegroundColorFromContextAttributeName) != NULL;
+        Ref fc = attr(attrs, d_kCTForegroundColorFromContextAttributeName);
+        bool from_context = false;
+        if (fc) {
+            if (cf_is_cf(fc) && ((const struct cf_object *)fc)->type == CF_BOOLEAN)
+                from_context = CALL(Boolean, CFBooleanGetValue, (Ref))(fc) != 0;
+            else if (cf_is_cf(fc) && ((const struct cf_object *)fc)->type == CF_NUMBER) {
+                int v = 0;
+                CALL(Boolean, CFNumberGetValue, (Ref, CFIndex, void *))(fc, 3 /* kCFNumberIntType */, &v);
+                from_context = v != 0;
+            } else {
+                from_context = true;
+            }
+        }
         double kern = 0;
         Ref k = attr(attrs, d_kCTKernAttributeName);
         if (k && cf_is_cf(k)) CALL(Boolean, CFNumberGetValue, (Ref, CFIndex, void *))(k, 13, &kern);
@@ -358,9 +370,177 @@ DX_FN(CTRunGetTypographicBounds);
 
 /* ---- drawing ------------------------------------------------------------------------- */
 
+/* ---- glyph coverage cache ------------------------------------------------------------ */
+
+#define GLYPH_CACHE_SIZE 2048
+
+struct glyph_entry {
+    const struct ttf *face;
+    uint16_t glyph;
+    int32_t qsx, qsy;          /* font scale * 64 in device pixels per em */
+    uint8_t subx, suby;        /* 0..3 subpixel offset */
+    int16_t ox, oy;            /* device-space origin offset (y up) relative to floor(pos) */
+    uint16_t w, h;             /* mask dimensions */
+    uint8_t *cov;              /* w * h 8-bit coverage (rows top-down), or NULL for empty glyph */
+    bool valid;
+};
+
+static struct glyph_entry glyph_cache[GLYPH_CACHE_SIZE];
+static pthread_mutex_t glyph_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static size_t glyph_hash(const struct ttf *face, uint16_t glyph, int32_t qsx, int32_t qsy, uint8_t subx, uint8_t suby) {
+    uint64_t h = (uintptr_t)face;
+    h ^= (uint64_t)glyph * 0x9e3779b97f4a7c15ULL;
+    h ^= ((uint64_t)(uint32_t)qsx << 32) | (uint32_t)qsy;
+    h ^= ((uint64_t)subx << 2) | suby;
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    return (size_t)(h & (GLYPH_CACHE_SIZE - 1));
+}
+
+bool ct_draw_glyphs_cached(const struct ct_font *f, const uint16_t *glyphs, const CGPoint *positions, size_t n,
+                           void *ctx, CGAffineTransform tm, const CGFloat *override_rgba) {
+    struct cg_target tgt;
+    CGAffineTransform ctm;
+    CGFloat fill_rgba[4];
+    if (!cg_context_text_target(ctx, &tgt, &ctm, fill_rgba)) return false;
+    if (!tgt.antialias) return false;
+    CGAffineTransform total = cg_concat(tm, ctm);
+    CGAffineTransform fm = cg_concat(f->matrix, total);
+    if (fabs(fm.b) > 1e-6 || fabs(fm.c) > 1e-6 || fabs(f->matrix.tx) > 1e-6 || fabs(f->matrix.ty) > 1e-6) return false;
+    CGFloat sx = f->size * fm.a, sy = f->size * fm.d;
+    if (fabs(sx) < 1 || fabs(sy) < 1 || fabs(sx) > 128 || fabs(sy) > 128) return false;
+
+    const CGFloat *rgba = override_rgba ? override_rgba : fill_rgba;
+    int32_t qsx = (int32_t)llround(sx * 16.0);
+    int32_t qsy = (int32_t)llround(sy * 16.0);
+    CGFloat u_sx = (qsx / 16.0) / f->face->units_per_em;
+    CGFloat u_sy = (qsy / 16.0) / f->face->units_per_em;
+    int surf_h = (int)tgt.surface->height;
+
+    for (size_t i = 0; i < n; i++) {
+        CGPoint pos = positions ? positions[i] : (CGPoint){0, 0};
+        CGPoint dp = cg_apply(total, pos);
+        int ix = (int)floor(dp.x), iy = (int)floor(dp.y);
+        int subx = (int)((dp.x - ix) * 4.0);
+        int suby = (int)((dp.y - iy) * 4.0);
+        if (subx < 0) subx = 0;
+        if (subx > 3) subx = 3;
+        if (suby < 0) suby = 0;
+        if (suby > 3) suby = 3;
+
+        size_t slot = glyph_hash(f->face, glyphs[i], qsx, qsy, (uint8_t)subx, (uint8_t)suby);
+        uint8_t local_cov[64 * 64];
+        uint8_t *cov_copy = NULL;
+        int ox = 0, oy = 0, gw = 0, gh = 0;
+        bool hit = false;
+
+        pthread_mutex_lock(&glyph_cache_lock);
+        struct glyph_entry *e = &glyph_cache[slot];
+        if (e->valid && e->face == f->face && e->glyph == glyphs[i] && e->qsx == qsx && e->qsy == qsy &&
+            e->subx == (uint8_t)subx && e->suby == (uint8_t)suby) {
+            hit = true;
+            ox = e->ox; oy = e->oy; gw = e->w; gh = e->h;
+            if (e->cov && gw > 0 && gh > 0) {
+                size_t sz = (size_t)gw * (size_t)gh;
+                cov_copy = sz <= sizeof local_cov ? local_cov : malloc(sz);
+                if (cov_copy) memcpy(cov_copy, e->cov, sz);
+            }
+        }
+        pthread_mutex_unlock(&glyph_cache_lock);
+
+        if (!hit) {
+            struct cg_path *p = cg_path_new();
+            if (!p) return false;
+            CGAffineTransform g = {u_sx, 0, 0, u_sy, subx * 0.25, suby * 0.25};
+            ttf_outline(f->face, glyphs[i], &g, p);
+            if (p->count > 0) {
+                CGRect b = cg_path_bounds(p, true);
+                int bx0 = (int)floor(b.origin.x) - 1;
+                int by0 = (int)floor(b.origin.y) - 1;
+                int bx1 = (int)ceil(b.origin.x + b.size.width) + 1;
+                int by1 = (int)ceil(b.origin.y + b.size.height) + 1;
+                gw = bx1 - bx0;
+                gh = by1 - by0;
+                ox = bx0;
+                oy = by0;
+                if (gw > 0 && gh > 0 && gw <= 256 && gh <= 256) {
+                    struct cg_polys polys = {0};
+                    cg_flatten(p, 0.2, &polys);
+                    CGAffineTransform shift = {1, 0, 0, 1, -bx0, -by0};
+                    cg_polys_transform(&polys, shift);
+                    struct cg_mask *m = cg_mask_new((size_t)gw, (size_t)gh, 0);
+                    if (m) {
+                        cg_mask_polys_region(m, &polys, false, true, 0, 0, (size_t)gw, (size_t)gh);
+                        size_t sz = (size_t)gw * (size_t)gh;
+                        uint8_t *stored = malloc(sz);
+                        if (stored) {
+                            memcpy(stored, m->data, sz);
+                            cov_copy = sz <= sizeof local_cov ? local_cov : malloc(sz);
+                            if (cov_copy) memcpy(cov_copy, stored, sz);
+                            pthread_mutex_lock(&glyph_cache_lock);
+                            free(e->cov);
+                            e->face = f->face; e->glyph = glyphs[i];
+                            e->qsx = qsx; e->qsy = qsy;
+                            e->subx = (uint8_t)subx; e->suby = (uint8_t)suby;
+                            e->ox = (int16_t)ox; e->oy = (int16_t)oy;
+                            e->w = (uint16_t)gw; e->h = (uint16_t)gh;
+                            e->cov = stored;
+                            e->valid = true;
+                            pthread_mutex_unlock(&glyph_cache_lock);
+                        }
+                        cg_mask_release(m);
+                    }
+                    cg_polys_free(&polys);
+                } else if (gw > 0 && gh > 0) {
+                    struct cg_polys polys = {0};
+                    cg_flatten(p, 0.2, &polys);
+                    CGAffineTransform shift = {1, 0, 0, 1, ix, iy};
+                    cg_polys_transform(&polys, shift);
+                    struct cg_paint paint = {{rgba[0], rgba[1], rgba[2], rgba[3]}, NULL, NULL, false};
+                    cg_fill_polys(&tgt, &polys, false, &paint);
+                    cg_polys_free(&polys);
+                }
+            } else {
+                pthread_mutex_lock(&glyph_cache_lock);
+                free(e->cov);
+                e->face = f->face; e->glyph = glyphs[i];
+                e->qsx = qsx; e->qsy = qsy;
+                e->subx = (uint8_t)subx; e->suby = (uint8_t)suby;
+                e->ox = e->oy = 0; e->w = e->h = 0;
+                e->cov = NULL;
+                e->valid = true;
+                pthread_mutex_unlock(&glyph_cache_lock);
+            }
+            cg_release(p);
+        }
+
+        if (cov_copy && gw > 0 && gh > 0) {
+            int dst_x = ix + ox;
+            int dst_row = surf_h - (iy + oy + gh);
+            cg_blit_coverage8(&tgt, cov_copy, (size_t)gw, (size_t)gh, dst_x, dst_row, rgba);
+            if (cov_copy != local_cov) free(cov_copy);
+        }
+    }
+    return true;
+}
+
 static void draw_run(const struct ct_run *r, CFRange range, void *ctx, CGAffineTransform tm) {
     if (!r->count) return;
     range = span(r, range);
+    if (!range.length) return;
+    CGFloat override_rgba[4];
+    const CGFloat *override_ptr = NULL;
+    if (!r->context_color) {
+        if (r->color) cg_color_rgba(r->color, override_rgba);
+        else { override_rgba[0] = 0; override_rgba[1] = 0; override_rgba[2] = 0; override_rgba[3] = 1; }
+        override_ptr = override_rgba;
+    }
+    if (ct_draw_glyphs_cached(r->font, r->glyphs + range.location, r->positions + range.location,
+                              (size_t)range.length, ctx, tm, override_ptr))
+        return;
+
     struct cg_path *p = NULL;
     struct ct_run *rw = (struct ct_run *)r;
     pthread_mutex_lock(&drawn_lock);
@@ -391,8 +571,7 @@ static void draw_run(const struct ct_run *r, CFRange range, void *ctx, CGAffineT
         if (r->color) CALL(void, CGContextSetFillColorWithColor, (void *, Ref))(ctx, r->color);
         else CALL(void, CGContextSetRGBFillColor, (void *, CGFloat, CGFloat, CGFloat, CGFloat))(ctx, 0, 0, 0, 1);
     }
-    CALL(void, CGContextAddPath, (void *, Ref))(ctx, p);
-    CALL(void, CGContextFillPath, (void *))(ctx);
+    cg_context_fill_path(ctx, p);
     CALL(void, CGContextRestoreGState, (void *))(ctx);
     cg_release(p);
 }

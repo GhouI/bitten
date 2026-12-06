@@ -122,6 +122,7 @@ extension String {
   @inlinable
   public func withCString<Result>(_ body: (UnsafePointer<Int8>) throws -> Result) rethrows -> Result {
     if !_guts.isSmall && _guts.isFastUTF8 {
+      defer { _fixLifetime(self) }
       return try body(UnsafePointer(_guts._object.largeFastUTF8Start._rawValue))
     }
     return try _withCStringSlow(body)
@@ -166,6 +167,7 @@ public func _convertConstStringToUTF8PointerArgument<ToPointer: _Pointer>(_ str:
 extension String {
   public init(unsafeUninitializedCapacity capacity: Int,
               initializingUTF8With initializer: (_ buffer: UnsafeMutableBufferPointer<UInt8>) throws -> Int) rethrows {
+    _precondition(capacity >= 0, "Negative capacity not allowed")
     let s = __StringStorage.create(capacity: capacity, count: 0, isASCII: true)
     let n = try initializer(UnsafeMutableBufferPointer(start: s.start, count: capacity))
     _precondition(n >= 0 && n <= capacity, "Initialized count must be in 0...capacity")
@@ -367,6 +369,20 @@ extension String {
           i += 1
         }
         if !changed { return self }
+        if n <= 15 {
+          var raw: (UInt64, UInt64) = (0, 0)
+          return withUnsafeMutablePointer(to: &raw) { rp in
+            let dst = UnsafeMutableRawPointer(rp).assumingMemoryBound(to: UInt8.self)
+            var k = 0
+            while k < n {
+              let b = src[k]
+              if upper { dst[k] = (b >= 0x61 && b <= 0x7A) ? b - 0x20 : b }
+              else { dst[k] = (b >= 0x41 && b <= 0x5A) ? b + 0x20 : b }
+              k &+= 1
+            }
+            return String(_StringGuts(_small: UnsafePointer(dst), count: n, isASCII: true))
+          }
+        }
         let s = __StringStorage.create(capacity: n, count: n, isASCII: true)
         i = 0
         while i < n {
@@ -375,7 +391,7 @@ extension String {
           else { s.start[i] = (b >= 0x41 && b <= 0x5A) ? b + 0x20 : b }
           i += 1
         }
-        return String(_StringGuts(_copying: UnsafePointer(s.start), count: n, isASCII: true))
+        return String(_StringGuts(_storage: s))
       }
     }
     var result = String._createEmpty(withInitialCapacity: _guts.count)

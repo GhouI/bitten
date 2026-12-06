@@ -12,6 +12,6 @@ printf -- '--- !tapi-tbd\ntbd-version: 4\ntargets: [ x86_64-macos ]\n'
 # tagged); it is listed only so that libraries using it link.
 printf -- "install-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ x86_64-macos ]\n    symbols: [ dyld_stub_binder, '__tlv_bootstrap', '_swift_async_extendedFramePointerFlags'"
 if [ -n "$exports" ]; then
-    printf '%s\n' "$exports" | sort -u | while read -r s; do printf ", '%s'" "$s"; done
+    printf '%s\n' "$exports" | LC_ALL=C sort -u | while IFS= read -r s; do printf ", '%s'" "$s"; done
 fi
 printf ' ]\n...\n'

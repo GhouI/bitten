@@ -23,10 +23,12 @@ dx_chkstk_darwin:
     sub $0x1000, %rax
     jmp 1b
 2:  sub %rax, %rcx
+    cmp %rdx, %rcx              /* never raise %rsp above our saved registers */
+    jae 3f
     mov %rcx, %rsp
     orq $0, (%rsp)
     mov %rdx, %rsp
-    pop %rdx
+3:  pop %rdx
     pop %rax
     pop %rcx
     ret

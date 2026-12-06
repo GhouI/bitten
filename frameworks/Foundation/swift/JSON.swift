@@ -715,14 +715,17 @@ internal func _jsonLog(_ s: String) {
 }
 
 internal struct _JSONParser {
-  let bytes: [UInt8]
+  let bytes: UnsafeRawBufferPointer
   var i = 0
-  init(_ bytes: [UInt8]) { self.bytes = bytes }
+  init(_ bytes: UnsafeRawBufferPointer) { self.bytes = bytes }
 
   struct Failure: Error { let message: String }
 
   mutating func skipSpace() {
-    while i < bytes.count, bytes[i] == 32 || bytes[i] == 9 || bytes[i] == 10 || bytes[i] == 13 { i += 1 }
+    while i < bytes.count {
+      let c = bytes[i]
+      if c == 32 || c == 9 || c == 10 || c == 13 { i += 1 } else { break }
+    }
   }
 
   mutating func parseDocument() throws -> _JSONValue {
@@ -735,12 +738,19 @@ internal struct _JSONParser {
     return v
   }
 
-  mutating func literal(_ word: String, _ v: _JSONValue) throws -> _JSONValue {
-    let w = Array(word.utf8)
-    guard i + w.count <= bytes.count, Array(bytes[i..<(i + w.count)]) == w else {
+  mutating func match4(_ a: UInt8, _ b: UInt8, _ c: UInt8, _ d: UInt8, _ v: _JSONValue) throws -> _JSONValue {
+    guard i + 4 <= bytes.count && bytes[i] == a && bytes[i + 1] == b && bytes[i + 2] == c && bytes[i + 3] == d else {
       throw Failure(message: "Invalid value around character \(i).")
     }
-    i += w.count
+    i += 4
+    return v
+  }
+
+  mutating func match5(_ a: UInt8, _ b: UInt8, _ c: UInt8, _ d: UInt8, _ e: UInt8, _ v: _JSONValue) throws -> _JSONValue {
+    guard i + 5 <= bytes.count && bytes[i] == a && bytes[i + 1] == b && bytes[i + 2] == c && bytes[i + 3] == d && bytes[i + 4] == e else {
+      throw Failure(message: "Invalid value around character \(i).")
+    }
+    i += 5
     return v
   }
 
@@ -748,9 +758,9 @@ internal struct _JSONParser {
     guard depth < 512 else { throw Failure(message: "Too many nested arrays or dictionaries.") }
     guard i < bytes.count else { throw Failure(message: "Unexpected end of file.") }
     switch bytes[i] {
-    case 110: return try literal("null", .null)
-    case 116: return try literal("true", .bool(true))
-    case 102: return try literal("false", .bool(false))
+    case 110: return try match4(110, 117, 108, 108, .null)
+    case 116: return try match4(116, 114, 117, 101, .bool(true))
+    case 102: return try match5(102, 97, 108, 115, 101, .bool(false))
     case 34: return .string(try parseString())
     case 91:
       i += 1
@@ -939,10 +949,12 @@ open class JSONDecoder {
 
   open func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
     if _jsonDebug { _jsonLog("decode \(T.self) from \(data.count) bytes") }
-    var parser = _JSONParser(Array(data))
     let tree: _JSONValue
     do {
-      tree = try parser.parseDocument()
+      tree = try data.withUnsafeBytes { raw in
+        var parser = _JSONParser(raw)
+        return try parser.parseDocument()
+      }
     } catch let f as _JSONParser.Failure {
       throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: [],
         debugDescription: "The given data was not valid JSON.",
@@ -965,7 +977,7 @@ internal enum _JSONMismatchText {
     let kind: String
   }
   nonisolated(unsafe) static var texts: [Key: String] = [:]
-  nonisolated(unsafe) static let lock: UnsafeMutablePointer<UInt32> = {
+  static let lock: UnsafeMutablePointer<UInt32> = {
     let l = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
     l.initialize(to: 0)
     return l
@@ -1114,8 +1126,11 @@ internal final class _JSONDecoderImpl: Decoder {
   func unboxInteger<T: FixedWidthInteger>(_ v: _JSONValue, as type: T.Type, path: @autoclosure () -> [any CodingKey]) throws -> T {
     guard case .number(let n) = v else { throw mismatch(type, v, path: path()) }
     if let exact = T(n) { return exact }
-    // "1.0" or "1e3": accept when the value is an exact integer in range.
-    if let d = Double(n), d.rounded() == d, let x = T(exactly: d) { return x }
+    // "1.0" or "1e3": accept when the value is an exact integer representable without precision loss.
+    if n.utf8.contains(where: { $0 == 46 || $0 == 101 || $0 == 69 }),
+       let d = Double(n), d.isFinite, d.rounded() == d, abs(d) < 9007199254740992.0, let x = T(exactly: d) {
+      return x
+    }
     throw unrepresentable
   }
 
@@ -1156,6 +1171,7 @@ internal final class _JSONDecoderImpl: Decoder {
       }
       return d as! T
     } else if type == URL.self {
+      if case .object = v { return try URL(from: child()) as! T }
       let s = try unboxString(v, path: path())
       guard let u = URL(string: s) else {
         throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: path(), debugDescription: "Invalid URL string."))

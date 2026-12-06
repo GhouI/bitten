@@ -443,34 +443,57 @@ static void d_CFStringSetString(struct cf_string *s, const struct cf_string *rep
 }
 DX_FN(CFStringSetString);
 
-struct constant_string {
-    struct cf_string *string;
-    struct constant_string *next;
-};
-static struct constant_string *constant_strings;
+static struct cf_string **const_tab;
+static size_t const_cap, const_count;
 static pthread_mutex_t constant_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static size_t cstr_hash(const char *s, size_t len) {
+    size_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < len; i++) { h ^= (unsigned char)s[i]; h *= 1099511628211ULL; }
+    return h;
+}
 
 struct cf_string *d___CFStringMakeConstantString(const char *bytes) {
     if (!bytes) return NULL;
+    size_t len = strlen(bytes);
+    size_t h = cstr_hash(bytes, len);
     pthread_mutex_lock(&constant_lock);
-    struct constant_string *entry = constant_strings;
-    while (entry && strcmp(entry->string->bytes, bytes)) entry = entry->next;
-    if (!entry) {
-        entry = malloc(sizeof *entry);
-        if (entry) {
-            entry->string = string_new(NULL, bytes, strlen(bytes));
-            if (entry->string) {
-                atomic_store_explicit(&entry->string->base.refs, LONG_MAX, memory_order_relaxed);
-                entry->next = constant_strings;
-                constant_strings = entry;
-            } else {
-                free(entry);
-                entry = NULL;
+    if (const_count * 2 >= const_cap) {
+        size_t ncap = const_cap ? const_cap * 2 : 256;
+        struct cf_string **nt = calloc(ncap, sizeof *nt);
+        if (nt) {
+            for (size_t i = 0; i < const_cap; i++) {
+                if (!const_tab[i]) continue;
+                size_t j = cstr_hash(const_tab[i]->bytes, const_tab[i]->size) & (ncap - 1);
+                while (nt[j]) j = (j + 1) & (ncap - 1);
+                nt[j] = const_tab[i];
+            }
+            free(const_tab);
+            const_tab = nt;
+            const_cap = ncap;
+        }
+    }
+    struct cf_string *res = NULL;
+    if (const_cap) {
+        size_t i = h & (const_cap - 1);
+        while (const_tab[i]) {
+            if (const_tab[i]->size == len && memcmp(const_tab[i]->bytes, bytes, len) == 0) {
+                res = const_tab[i];
+                break;
+            }
+            i = (i + 1) & (const_cap - 1);
+        }
+        if (!res) {
+            res = string_new(NULL, bytes, len);
+            if (res) {
+                atomic_store_explicit(&res->base.refs, LONG_MAX, memory_order_relaxed);
+                const_tab[i] = res;
+                const_count++;
             }
         }
     }
     pthread_mutex_unlock(&constant_lock);
-    return entry ? entry->string : NULL;
+    return res;
 }
 DX_FN(__CFStringMakeConstantString);
 

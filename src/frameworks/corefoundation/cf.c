@@ -31,11 +31,8 @@ void d_CFRelease(const void *object) {
         return;
     }
     if (atomic_load_explicit(&o->refs, memory_order_relaxed) == LONG_MAX) return;
-    /* About to die with weak references to it: clear them first, so that
-     * a weak load cannot revive it. */
-    if (dx_objc_weak_custom_rr && atomic_load_explicit(&o->refs, memory_order_acquire) == 1)
-        dx_objc_weak_referent_dying(o);
     if (atomic_fetch_sub_explicit(&o->refs, 1, memory_order_acq_rel) == 1) {
+        if (dx_objc_weak_custom_rr) dx_objc_weak_referent_dying(o);
         if (o->ops && o->ops->destroy) o->ops->destroy(o);
         free(o);
     }

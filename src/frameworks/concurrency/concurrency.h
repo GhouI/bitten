@@ -168,6 +168,7 @@ struct sw_task {
     void *wait_resume;            /* the waiter's own continuation function */
     void *wait_error;             /* error handed to a throwing continuation */
     int wait_throwing;
+    _Atomic uint32_t cancel_pins; /* async_let: in-flight parent cancel pins storage */
     void *wait_scratch;           /* runtime continuations' own state */
 };
 

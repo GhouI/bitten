@@ -130,9 +130,19 @@ public struct _LoadedBytes: AsyncSequence {
     let load: @Sendable () async throws -> Data
     var data: Data? = nil
     var at = 0
+    var finished = false
     public mutating func next() async throws -> UInt8? {
-      if data == nil { data = try await load() }
-      guard let d = data, at < d.count else { return nil }
+      if finished { return nil }
+      if Task.isCancelled { finished = true; throw CancellationError() }
+      if data == nil {
+        do {
+          data = try await load()
+        } catch {
+          finished = true
+          throw error
+        }
+      }
+      guard let d = data, at < d.count else { finished = true; return nil }
       defer { at += 1 }
       return d[d.startIndex + at]
     }

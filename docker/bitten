@@ -56,15 +56,16 @@ stamp="$root/.bitten-extracted"
 key="$(stat -c '%s-%Y' "$dmg") $dmg"
 if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$key" ]; then
     echo "bitten: unpacking $(basename "$dmg") ..." >&2
+    find "$root" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
     dmgx extract --no-metadata "$dmg" "$root" >/dev/null || die "could not unpack $dmg"
     echo "$key" > "$stamp"
 fi
 
 # ---- pick the app -----------------------------------------------------------
-apps=$(dmgx find-apps "$dmg")
+apps=$(dmgx find-apps --no-metadata "$dmg")
 [ -n "$apps" ] || die "no .app bundle found in $(basename "$dmg")"
 if [ -n "${BITTEN_APP:-}" ]; then
-    line=$(printf '%s\n' "$apps" | grep -F "$BITTEN_APP" | head -n 1) || true
+    line=$(printf '%s\n' "$apps" | grep -F -- "$BITTEN_APP" | head -n 1) || true
     [ -n "$line" ] || die "no app matching BITTEN_APP=$BITTEN_APP"
 else
     line=$(printf '%s\n' "$apps" | head -n 1)
@@ -149,7 +150,8 @@ shell)
     mkdir -p "$bin"
     programs | while IFS= read -r f; do
         w="$bin/$(basename "$f")"
-        printf '#!/bin/sh\nexec mrun "%s" "$@"\n' "$f" > "$w"
+        q=$(printf '%s' "$f" | sed "s/'/'\\\\''/g")
+        printf "#!/bin/sh\nexec mrun '%s' \"\$@\"\n" "$q" > "$w"
         chmod +x "$w"
     done
     export PATH="$bin:$PATH" BITTEN_APP_DIR="$app"

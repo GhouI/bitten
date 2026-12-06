@@ -4,6 +4,7 @@
  * linear and extended ones) are RGB or gray spaces that keep their name;
  * colors are not converted between them, which is right for sRGB and close
  * for the rest. */
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -34,20 +35,22 @@ static struct cg_colorspace *space_new(enum cg_model model, const void *name) {
 }
 
 static struct cg_colorspace *shared_rgb, *shared_gray;
+static pthread_once_t shared_spaces_once = PTHREAD_ONCE_INIT;
+
+static void init_shared_spaces(void) {
+    shared_rgb = space_new(CG_RGB, NULL);
+    atomic_store(&shared_rgb->base.refs, LONG_MAX);
+    shared_gray = space_new(CG_GRAY, NULL);
+    atomic_store(&shared_gray->base.refs, LONG_MAX);
+}
 
 struct cg_colorspace *cg_space_rgb(void) {
-    if (!shared_rgb) {
-        shared_rgb = space_new(CG_RGB, NULL);
-        atomic_store(&shared_rgb->base.refs, LONG_MAX);
-    }
+    pthread_once(&shared_spaces_once, init_shared_spaces);
     return shared_rgb;
 }
 
 struct cg_colorspace *cg_space_gray(void) {
-    if (!shared_gray) {
-        shared_gray = space_new(CG_GRAY, NULL);
-        atomic_store(&shared_gray->base.refs, LONG_MAX);
-    }
+    pthread_once(&shared_spaces_once, init_shared_spaces);
     return shared_gray;
 }
 
@@ -221,21 +224,24 @@ static struct cg_color *d_CGColorCreateCopyByMatchingToColorSpace(struct cg_colo
 }
 DX_FN(CGColorCreateCopyByMatchingToColorSpace);
 
+static struct cg_color *const_white, *const_black, *const_clear;
+static pthread_once_t const_colors_once = PTHREAD_ONCE_INIT;
+
+static void init_const_colors(void) {
+    const_white = d_CGColorCreateGenericGray(1, 1);
+    atomic_store(&const_white->base.refs, LONG_MAX);
+    const_black = d_CGColorCreateGenericGray(0, 1);
+    atomic_store(&const_black->base.refs, LONG_MAX);
+    const_clear = d_CGColorCreateGenericGray(0, 0);
+    atomic_store(&const_clear->base.refs, LONG_MAX);
+}
+
 static const struct cg_color *d_CGColorGetConstantColor(const void *name) {
-    static struct cg_color *white, *black, *clear;
     if (!name) return NULL;
-    if (d_CFEqual(name, d_kCGColorWhite)) {
-        if (!white) { white = d_CGColorCreateGenericGray(1, 1); atomic_store(&white->base.refs, LONG_MAX); }
-        return white;
-    }
-    if (d_CFEqual(name, d_kCGColorBlack)) {
-        if (!black) { black = d_CGColorCreateGenericGray(0, 1); atomic_store(&black->base.refs, LONG_MAX); }
-        return black;
-    }
-    if (d_CFEqual(name, d_kCGColorClear)) {
-        if (!clear) { clear = d_CGColorCreateGenericGray(0, 0); atomic_store(&clear->base.refs, LONG_MAX); }
-        return clear;
-    }
+    pthread_once(&const_colors_once, init_const_colors);
+    if (d_CFEqual(name, d_kCGColorWhite)) return const_white;
+    if (d_CFEqual(name, d_kCGColorBlack)) return const_black;
+    if (d_CFEqual(name, d_kCGColorClear)) return const_clear;
     return NULL;
 }
 DX_FN(CGColorGetConstantColor);
@@ -276,6 +282,7 @@ static struct cg_gradient *gradient_new(int count) {
     g->count = count;
     g->rgba = calloc((size_t)count, sizeof *g->rgba);
     g->locations = calloc((size_t)count, sizeof *g->locations);
+    if (!g->rgba || !g->locations) { cg_release(g); return NULL; }
     return g;
 }
 

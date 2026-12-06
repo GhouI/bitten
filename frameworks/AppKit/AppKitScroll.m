@@ -208,6 +208,10 @@
     [super setFrame:frame];
     [self tile];
 }
+- (void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    [self tile];
+}
 - (void)reflectScrolledClipView:(NSClipView *)clip {
     NSRect doc = clip.documentRect, vis = clip.bounds;
     CGFloat dh = doc.size.height - vis.size.height, dw = doc.size.width - vis.size.width;
@@ -243,19 +247,24 @@
 }
 - (void)drawRect:(NSRect)dirty {
     if (_borderType == NSNoBorder) return;
-    [NSColor.separatorColor setStroke];
+    [NSColor.separatorColor setFill];
     NSFrameRect(self.bounds);
 }
 @end
 
 @implementation NSView (BittenScrolling)
+static NSClipView *enclosing_clip(NSView *v) {
+    for (NSView *s = v.superview; s; s = s.superview)
+        if ([s isKindOfClass:[NSClipView class]]) return (NSClipView *)s;
+    return nil;
+}
 - (void)scrollPoint:(NSPoint)p {
-    NSClipView *clip = (NSClipView *)self.superview;
-    if ([clip isKindOfClass:[NSClipView class]]) [clip scrollToPoint:[self convertPoint:p toView:clip]];
+    NSClipView *clip = enclosing_clip(self);
+    if (clip) [clip scrollToPoint:[self convertPoint:p toView:clip]];
 }
 - (BOOL)scrollRectToVisible:(NSRect)rect {
-    NSClipView *clip = (NSClipView *)self.superview;
-    if (![clip isKindOfClass:[NSClipView class]]) return NO;
+    NSClipView *clip = enclosing_clip(self);
+    if (!clip) return NO;
     NSRect r = [self convertRect:rect toView:clip], b = clip.bounds;
     NSPoint o = b.origin;
     if (NSMinX(r) < NSMinX(b)) o.x = NSMinX(r);

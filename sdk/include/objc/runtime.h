@@ -20,8 +20,13 @@ struct objc_method_description {
 };
 
 /* An enum in Swift (.OBJC_ASSOCIATION_RETAIN), as in Apple's header. */
+#if defined(__OBJC__) || defined(__cplusplus)
 typedef enum __attribute__((enum_extensibility(open))) objc_AssociationPolicy : unsigned long objc_AssociationPolicy;
 enum objc_AssociationPolicy : unsigned long {
+#else
+typedef unsigned long objc_AssociationPolicy;
+enum {
+#endif
     OBJC_ASSOCIATION_ASSIGN = 0,
     OBJC_ASSOCIATION_RETAIN_NONATOMIC = 1,
     OBJC_ASSOCIATION_COPY_NONATOMIC = 3,

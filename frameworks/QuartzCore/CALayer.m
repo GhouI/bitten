@@ -610,13 +610,15 @@ static int blend_for_filter(id f) {
     if (_borderWidth > 0 && _borderColor) {
         CGFloat inset = _borderWidth / 2;
         CGRect r = CGRectInset(_bounds, inset, inset);
-        CGFloat rad = fmax(0, fmin(_cornerRadius - inset, fmin(r.size.width, r.size.height) / 2));
-        CGPathRef p = rad > 0 ? CGPathCreateWithRoundedRect(r, rad, rad, NULL) : CGPathCreateWithRect(r, NULL);
-        CGContextSetStrokeColorWithColor(ctx, _borderColor);
-        CGContextSetLineWidth(ctx, _borderWidth);
-        CGContextAddPath(ctx, p);
-        CGContextStrokePath(ctx);
-        CGPathRelease(p);
+        if (!CGRectIsNull(r) && !CGRectIsEmpty(r)) {
+            CGFloat rad = fmax(0, fmin(_cornerRadius - inset, fmin(r.size.width, r.size.height) / 2));
+            CGPathRef p = rad > 0 ? CGPathCreateWithRoundedRect(r, rad, rad, NULL) : CGPathCreateWithRect(r, NULL);
+            CGContextSetStrokeColorWithColor(ctx, _borderColor);
+            CGContextSetLineWidth(ctx, _borderWidth);
+            CGContextAddPath(ctx, p);
+            CGContextStrokePath(ctx);
+            CGPathRelease(p);
+        }
     }
     if (group) CGContextEndTransparencyLayer(ctx);
     CGContextRestoreGState(ctx);
@@ -824,12 +826,18 @@ static double *geometry_field(void *base, const char *type, NSString *field) {
 - (void)drawInContext:(CGContextRef)ctx {
     [super drawInContext:ctx];
     if (_colors.count == 0) return;
-    CGFloat locs[64];
-    size_t n = MIN(_colors.count, (NSUInteger)64);
+    size_t n = _colors.count;
     BOOL haveLocs = _locations.count >= n;
-    for (size_t i = 0; i < n && haveLocs; i++) locs[i] = _locations[i].doubleValue;
+    CGFloat stack_locs[64];
+    CGFloat *locs = NULL;
+    if (haveLocs) {
+        locs = n <= 64 ? stack_locs : malloc(n * sizeof *locs);
+        if (!locs) haveLocs = NO;
+        else for (size_t i = 0; i < n; i++) locs[i] = _locations[i].doubleValue;
+    }
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGGradientRef g = CGGradientCreateWithColors(space, (__bridge CFArrayRef)_colors, haveLocs ? locs : NULL);
+    if (locs && locs != stack_locs) free(locs);
     CGColorSpaceRelease(space);
     if (!g) return;
     CGRect b = self.bounds;
@@ -963,25 +971,59 @@ static double *geometry_field(void *base, const char *type, NSString *field) {
         /* 8-bit rows with no padding: the data is made from them directly */
         data = CFDataCreate(NULL, pixels, (CFIndex)(outbpr * h));
     } else {
-        uint8_t *copy = malloc(outbpr * h);
+        uint8_t *copy = calloc(h, outbpr);
+        if (!copy) return;
         for (NSUInteger y = 0; y < h; y++) {
             const uint8_t *src = (const uint8_t *)pixels + y * bpr;
             uint8_t *dst = copy + y * outbpr;
             if (format == 5) {                      /* RGBA16F */
-                for (NSUInteger x = 0; x < w; x++)
+                for (NSUInteger x = 0; x < w; x++) {
+                    uint16_t hpx[4];
+                    memcpy(hpx, src + x * 8, 8);
                     for (int c = 0; c < 4; c++) {
-                        uint16_t hv = ((const uint16_t *)src)[4 * x + c];
-                        uint32_t e = (hv >> 10) & 0x1f, m = hv & 0x3ff, bits = e == 0 ? 0 : (e + 112) << 23 | m << 13;
-                        float f;
-                        memcpy(&f, &bits, 4);
-                        if (hv & 0x8000) f = 0;
-                        dst[4 * x + (c < 3 ? 2 - c : 3)] = (uint8_t)(f >= 1 ? 255 : f * 255 + 0.5f);
+                        uint16_t hv = hpx[c];
+                        uint32_t e = (hv >> 10) & 0x1f, m = hv & 0x3ff, bits = 0;
+                        float f = 0;
+                        if (!(hv & 0x8000)) {
+                            if (e == 0) {
+                                if (m) {
+                                    uint32_t exp = 127 - 14;
+                                    while (!(m & 0x400)) { m <<= 1; exp--; }
+                                    bits = (exp << 23) | ((m & 0x3ff) << 13);
+                                    memcpy(&f, &bits, 4);
+                                }
+                            } else if (e == 31) {
+                                f = m ? 0.0f : 1.0f;
+                            } else {
+                                bits = ((e + 112) << 23) | (m << 13);
+                                memcpy(&f, &bits, 4);
+                            }
+                        }
+                        dst[4 * x + (c < 3 ? 2 - c : 3)] = (uint8_t)(!(f > 0) ? 0 : f >= 1 ? 255 : (f * 255.0f + 0.5f));
                     }
+                }
+            } else if (format == 3) {               /* RGBA32F */
+                for (NSUInteger x = 0; x < w; x++) {
+                    float fpx[4];
+                    memcpy(fpx, src + x * 16, 16);
+                    for (int c = 0; c < 4; c++) {
+                        float f = fpx[c];
+                        dst[4 * x + (c < 3 ? 2 - c : 3)] = (uint8_t)(!(f > 0) ? 0 : f >= 1 ? 255 : (f * 255.0f + 0.5f));
+                    }
+                }
+            } else if (format == 0) {               /* R8 */
+                for (NSUInteger x = 0; x < w; x++) {
+                    dst[4 * x] = src[x]; dst[4 * x + 1] = 0; dst[4 * x + 2] = 0; dst[4 * x + 3] = 255;
+                }
+            } else if (format == 4) {               /* RG8 */
+                for (NSUInteger x = 0; x < w; x++) {
+                    dst[4 * x] = src[2 * x]; dst[4 * x + 1] = src[2 * x + 1]; dst[4 * x + 2] = 0; dst[4 * x + 3] = 255;
+                }
             } else if (format == 1 || format == 6 || format == 2 || format == 7) {
                 memcpy(dst, src, outbpr);
             }
         }
-        if (format == 5) bgra = YES;
+        if (format == 5 || format == 3) bgra = YES;
         data = CFDataCreate(NULL, copy, (CFIndex)(outbpr * h));
         free(copy);
     }

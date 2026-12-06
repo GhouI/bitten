@@ -185,25 +185,30 @@ DX_FN(renameatx_np);
 
 /* mkdir -p. Returns 0, or an errno (Darwin's) rather than setting it;
  * EEXIST when the whole path already exists as a directory. */
-static int d_mkpath_np(const char *path, unsigned short mode) {
+static int mkpath_common(int dfd, const char *path, unsigned short mode) {
     if (!path || !*path) return 2;                        /* ENOENT */
     char buf[4096];
-    const char *mapped = dx_path(path, buf, sizeof buf);
+    const char *mapped = (dfd == AT_FDCWD || path[0] == '/') ? dx_path(path, buf, sizeof buf) : path;
     char p[4096];
-    snprintf(p, sizeof p, "%s", mapped);
+    size_t len = (size_t)snprintf(p, sizeof p, "%s", mapped);
+    if (len >= sizeof p) return 63;                       /* ENAMETOOLONG */
+    while (len > 1 && p[len - 1] == '/') p[--len] = 0;
     struct stat st;
-    if (!stat(p, &st)) return S_ISDIR(st.st_mode) ? 17 : 20;   /* EEXIST, ENOTDIR */
+    if (!fstatat(dfd, p, &st, 0)) return S_ISDIR(st.st_mode) ? 17 : 20;   /* EEXIST, ENOTDIR */
     for (char *s = p + 1; *s; s++) {
         if (*s != '/') continue;
         *s = 0;
-        if (mkdir(p, 0777) < 0 && errno != EEXIST) return dx_errno_to_darwin(errno);
+        if (mkdirat(dfd, p, 0777) < 0 && errno != EEXIST) return dx_errno_to_darwin(errno);
         *s = '/';
     }
-    if (mkdir(p, mode) < 0 && errno != EEXIST) return dx_errno_to_darwin(errno);
+    if (mkdirat(dfd, p, mode) < 0 && errno != EEXIST) return dx_errno_to_darwin(errno);
     return 0;
 }
+static int d_mkpath_np(const char *path, unsigned short mode) { return mkpath_common(AT_FDCWD, path, mode); }
 DX_FN(mkpath_np);
-static int d_mkpathat_np(int dfd, const char *path, unsigned short mode) { return d_mkpath_np(path, mode); }
+static int d_mkpathat_np(int dfd, const char *path, unsigned short mode) {
+    return mkpath_common(dfd == -2 ? AT_FDCWD : dfd, path, mode);
+}
 DX_FN(mkpathat_np);
 
 /* ---- memory, errors, threads ---------------------------------------------------- */
@@ -268,7 +273,15 @@ static int d___fpclassifyd(double x) {
     }
 }
 DX_FN(__fpclassifyd);
-static int d___fpclassifyf(float x) { return d___fpclassifyd((double)x); }
+static int d___fpclassifyf(float x) {
+    switch (fpclassify(x)) {
+    case FP_NAN: return 1;
+    case FP_INFINITE: return 2;
+    case FP_ZERO: return 3;
+    case FP_SUBNORMAL: return 5;
+    default: return 4;
+    }
+}
 DX_FN(__fpclassifyf);
 static double d___exp10(double x) { return exp10(x); }
 DX_FN(__exp10);

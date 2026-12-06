@@ -2,6 +2,7 @@
  * the attribute keys. A CTFont is a TrueType face (ttf.c) at a size; its
  * name is the one it was asked for, so programs that ask for the system
  * font get its name back. */
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -152,15 +153,17 @@ struct ct_font *ct_font_new(struct ttf *face, CGFloat size, const CGAffineTransf
     return f;
 }
 
+static struct ct_font *default_font_val;
+static pthread_once_t default_font_once = PTHREAD_ONCE_INIT;
+static void init_default_font(void) {
+    struct ttf *face = ct_face_for_name("Helvetica");
+    if (!face) return;
+    default_font_val = ct_font_new(face, 12, NULL, konst("Helvetica"));
+    if (default_font_val) atomic_store(&default_font_val->base.refs, LONG_MAX);
+}
 struct ct_font *ct_default_font(void) {
-    static struct ct_font *font;
-    if (!font) {
-        struct ttf *face = ct_face_for_name("Helvetica");
-        if (!face) return NULL;
-        font = ct_font_new(face, 12, NULL, konst("Helvetica"));
-        atomic_store(&font->base.refs, LONG_MAX);
-    }
-    return font;
+    pthread_once(&default_font_once, init_default_font);
+    return default_font_val;
 }
 
 CGFloat ct_scale(const struct ct_font *f) { return f->size / f->face->units_per_em; }
@@ -228,7 +231,10 @@ static struct ct_font *d_CTFontCreateForString(const struct ct_font *f, Ref stri
         if (c >= 0xd800 && c < 0xdc00 && i + 1 < len) {
             uint16_t lo;
             CALL(void, CFStringGetCharacters, (Ref, CFRange, uint16_t *))(string, (CFRange){i + 1, 1}, &lo);
-            cp = 0x10000 + ((uint32_t)(c - 0xd800) << 10) + (lo - 0xdc00);
+            if (lo >= 0xdc00 && lo < 0xe000) {
+                cp = 0x10000 + ((uint32_t)(c - 0xd800) << 10) + (lo - 0xdc00);
+                i++;
+            }
         }
         struct ttf *face = ct_face_covering(f->face, cp);
         if (face != f->face) return ct_font_new(face, f->size, &f->matrix, NULL);
@@ -337,8 +343,9 @@ DX_FN(CTFontCreatePathForGlyph);
  * and fill color. */
 static void d_CTFontDrawGlyphs(const struct ct_font *f, const uint16_t *glyphs, const CGPoint *positions, size_t n,
                                void *ctx) {
-    if (!f || !ctx || !glyphs) return;
+    if (!f || !ctx || !glyphs || !n) return;
     CGAffineTransform tm = CALL(CGAffineTransform, CGContextGetTextMatrix, (void *))(ctx);
+    if (ct_draw_glyphs_cached(f, glyphs, positions, n, ctx, tm, NULL)) return;
     struct cg_path *p = cg_path_new();
     if (!p) return;
     CGFloat s = ct_scale(f);
@@ -349,8 +356,7 @@ static void d_CTFontDrawGlyphs(const struct ct_font *f, const uint16_t *glyphs, 
         g = cg_concat(g, tm);
         ttf_outline(f->face, glyphs[i], &g, p);
     }
-    CALL(void, CGContextAddPath, (void *, Ref))(ctx, p);
-    CALL(void, CGContextFillPath, (void *))(ctx);
+    cg_context_fill_path(ctx, p);
     cg_release(p);
 }
 DX_FN(CTFontDrawGlyphs);

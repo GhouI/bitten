@@ -1,4 +1,5 @@
 #import "FoundationInternal.h"
+#include <math.h>
 #include <pthread.h>
 
 @implementation NSNotification
@@ -31,6 +32,7 @@
     __weak id object;
     BOOL has_object;
     void (^block)(NSNotification *);
+    NSOperationQueue *queue;
     unsigned long long seq;       /* registration order, across the lists */
 }
 @end
@@ -64,6 +66,9 @@
         _lock = [NSRecursiveLock new];
     }
     return self;
+}
+- (void)dealloc {
+    if (_byObserver) CFRelease(_byObserver);
 }
 /* Registrations that can no longer be delivered: a selector observer that
  * has gone (as on macOS, it needn't remove itself), or one for a sender
@@ -127,6 +132,7 @@ static void prune(NSMutableArray<BNObservation *> *list, CFMutableDictionaryRef 
     o->name = [name copy];
     o->object = object;
     o->has_object = object != nil;
+    o->queue = queue;
     o->block = [block copy];
     [self _bn_add:o];
     return o;
@@ -171,7 +177,13 @@ static void prune(NSMutableArray<BNObservation *> *list, CFMutableDictionaryRef 
     for (BNObservation *o in snapshot) {
         if (o->has_object && o->object != note.object) continue;
         if (o->block) {
-            o->block(note);
+            if (o->queue && o->queue != [NSOperationQueue currentQueue]) {
+                void (^b)(NSNotification *) = o->block;
+                NSBlockOperation *op = [NSBlockOperation blockOperationWithBlock:^{ b(note); }];
+                [o->queue addOperations:@[ op ] waitUntilFinished:YES];
+            } else {
+                o->block(note);
+            }
         } else {
             id target = o->observer;
             if (target) ((void (*)(id, SEL, id))objc_msgSend)(target, o->selector, note);
@@ -249,9 +261,19 @@ static BOOL bn_lock_before(pthread_mutex_t *m, NSDate *limit) {
 - (void)lock { pthread_mutex_lock(&_mutex); }
 - (void)unlock { pthread_mutex_unlock(&_mutex); }
 - (void)wait { pthread_cond_wait(&_cond, &_mutex); }
+static struct timespec bn_timespec_from_date(NSDate *limit) {
+    NSTimeInterval t = limit ? limit.timeIntervalSince1970 : 0;
+    if (!(t > 0)) return (struct timespec){0, 0};
+    if (t > 4e12) return (struct timespec){(time_t)4000000000000LL, 0};
+    double secs = floor(t);
+    long nsec = (long)((t - secs) * 1e9);
+    if (nsec < 0) nsec = 0;
+    if (nsec >= 1000000000L) nsec = 999999999L;
+    return (struct timespec){(time_t)secs, nsec};
+}
+
 - (BOOL)waitUntilDate:(NSDate *)limit {
-    NSTimeInterval t = limit.timeIntervalSince1970;
-    struct timespec ts = {(time_t)t, (long)((t - (double)(time_t)t) * 1e9)};
+    struct timespec ts = bn_timespec_from_date(limit);
     return pthread_cond_timedwait(&_cond, &_mutex, &ts) == 0;
 }
 - (void)signal { pthread_cond_signal(&_cond); }
@@ -297,8 +319,7 @@ static BOOL bn_lock_before(pthread_mutex_t *m, NSDate *limit) {
             pthread_cond_wait(&_cond, &_mutex);
             continue;
         }
-        NSTimeInterval t = limit.timeIntervalSince1970;
-        struct timespec ts = {(time_t)t, (long)((t - (double)(time_t)t) * 1e9)};
+        struct timespec ts = bn_timespec_from_date(limit);
         if (pthread_cond_timedwait(&_cond, &_mutex, &ts) != 0 && (_held || (!any && _condition != want))) {
             pthread_mutex_unlock(&_mutex);
             return NO;

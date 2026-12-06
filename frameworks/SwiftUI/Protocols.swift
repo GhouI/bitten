@@ -128,13 +128,13 @@ public struct ViewSpacing: Sendable {
 public struct LayoutSubview: Equatable {
   internal let node: _ViewNode
   internal init(node: _ViewNode) { self.node = node }
-  public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { return node.sizeThatFits(proposal) }
+  public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { return node.measure(proposal) }
   public func dimensions(in proposal: ProposedViewSize) -> ViewDimensions {
-    let s = node.sizeThatFits(proposal)
+    let s = node.measure(proposal)
     return ViewDimensions(width: s.width, height: s.height)
   }
   public func place(at position: CGPoint, anchor: UnitPoint = .topLeading, proposal: ProposedViewSize) {
-    let s = node.sizeThatFits(proposal)
+    let s = node.measure(proposal)
     let origin = CGPoint(x: position.x - s.width * anchor.x, y: position.y - s.height * anchor.y)
     node.place(in: CGRect(origin: origin, size: s))
   }

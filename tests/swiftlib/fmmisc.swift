@@ -59,7 +59,7 @@ let expected_fmmisc: [String] = [
   "url link true",
   "symlink -> ROOT/d",
   "through symlink true",
-  "deletable true true true",
+  "deletable true true false",
   "components [\"/\", \"tmp\"] false",
   "file system keys [\"NSFileSystemFreeNodes\", \"NSFileSystemFreeSize\", \"NSFileSystemNodes\", \"NSFileSystemNumber\", \"NSFileSystemSize\"] size>0 true free<=size true",
   "file system missing 260",

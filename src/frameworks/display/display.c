@@ -126,15 +126,20 @@ static void base64(const uint8_t *in, size_t n, char *out) {
     out[o] = 0;
 }
 
-/* A WebSocket message (unmasked, as servers send). */
-static bool ws_send(int fd, int opcode, const void *data, size_t n) {
+/* A WebSocket message (unmasked, as servers send), optional second buffer to avoid copying pixels. */
+static bool ws_send_parts(int fd, int opcode, const void *p1, size_t n1, const void *p2, size_t n2) {
+    size_t n = n1 + n2;
     uint8_t h[10];
     size_t hl = 2;
     h[0] = (uint8_t)(0x80 | opcode);
     if (n < 126) h[1] = (uint8_t)n;
     else if (n < 65536) { h[1] = 126; h[2] = (uint8_t)(n >> 8); h[3] = (uint8_t)n; hl = 4; }
     else { h[1] = 127; for (int i = 0; i < 8; i++) h[2 + i] = (uint8_t)(n >> (56 - 8 * i)); hl = 10; }
-    return send_all(fd, h, hl) && send_all(fd, data, n);
+    return send_all(fd, h, hl) && (!n1 || send_all(fd, p1, n1)) && (!n2 || send_all(fd, p2, n2));
+}
+
+static bool ws_send(int fd, int opcode, const void *data, size_t n) {
+    return ws_send_parts(fd, opcode, data, n, NULL, 0);
 }
 
 static void put32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i)); }
@@ -145,25 +150,23 @@ static bool send_window(int fd, const struct window *w) {
         put32(m + 1, w->id);
         return ws_send(fd, 2, m, sizeof m);
     }
-    size_t tl = strlen(w->title), n = 1 + 4 * 8 + 2 + tl + (size_t)w->width * w->height * 4;
-    uint8_t *m = malloc(n);
-    if (!m) return false;
-    m[0] = 1;
-    put32(m + 1, w->id);
-    put32(m + 5, (uint32_t)w->x);
-    put32(m + 9, (uint32_t)w->y);
-    put32(m + 13, w->width);
-    put32(m + 17, w->height);
-    put32(m + 21, w->flags);
-    put32(m + 25, (uint32_t)w->level);
-    put32(m + 29, w->front);
-    m[33] = (uint8_t)tl;
-    m[34] = (uint8_t)(tl >> 8);
-    memcpy(m + 35, w->title, tl);
-    memcpy(m + 35 + tl, w->rgba, (size_t)w->width * w->height * 4);
-    bool ok = ws_send(fd, 2, m, n);
-    free(m);
-    return ok;
+    size_t tl = strlen(w->title);
+    if (tl > sizeof w->title - 1) tl = sizeof w->title - 1;
+    uint8_t hdr[35 + sizeof w->title];
+    hdr[0] = 1;
+    put32(hdr + 1, w->id);
+    put32(hdr + 5, (uint32_t)w->x);
+    put32(hdr + 9, (uint32_t)w->y);
+    put32(hdr + 13, w->width);
+    put32(hdr + 17, w->height);
+    put32(hdr + 21, w->flags);
+    put32(hdr + 25, (uint32_t)w->level);
+    put32(hdr + 29, w->front);
+    hdr[33] = (uint8_t)tl;
+    hdr[34] = (uint8_t)(tl >> 8);
+    memcpy(hdr + 35, w->title, tl);
+    size_t pix = (size_t)w->width * w->height * 4;
+    return ws_send_parts(fd, 2, hdr, 35 + tl, w->rgba, pix);
 }
 
 /* The rect of `w` changed since version `since`, when only parts of it
@@ -308,7 +311,7 @@ static bool ws_read(int fd, char **out, size_t *len, int *opcode) {
     return true;
 }
 
-struct client { int fd; bool dead; };
+struct client { int fd; bool dead; pthread_mutex_t write_lock; };
 
 static int by_front(const void *a, const void *b) {
     const struct window *x = *(const struct window *const *)a, *y = *(const struct window *const *)b;
@@ -341,7 +344,9 @@ static void *client_writer(void *arg) {
                     size_t n;
                     uint8_t *m = part_message(w, r, &n);
                     pthread_mutex_unlock(&display_lock);
+                    pthread_mutex_lock(&c->write_lock);
                     bool ok = m && ws_send(c->fd, 2, m, n);
+                    pthread_mutex_unlock(&c->write_lock);
                     free(m);
                     pthread_mutex_lock(&display_lock);
                     if (!ok) c->dead = true;
@@ -350,10 +355,12 @@ static void *client_writer(void *arg) {
                 }
                 /* Copy under the lock, send without it. */
                 struct window copy = *w;
-                copy.rgba = w->closed ? NULL : malloc((size_t)w->width * w->height * 4 + 1);
-                if (copy.rgba) memcpy(copy.rgba, w->rgba, (size_t)w->width * w->height * 4);
+                copy.rgba = copy.closed ? NULL : malloc((size_t)copy.width * copy.height * 4 + 1);
+                if (copy.rgba) memcpy(copy.rgba, w->rgba, (size_t)copy.width * copy.height * 4);
                 pthread_mutex_unlock(&display_lock);
-                bool ok = (w->closed || copy.rgba) && send_window(c->fd, &copy);
+                pthread_mutex_lock(&c->write_lock);
+                bool ok = (copy.closed || copy.rgba) && send_window(c->fd, &copy);
+                pthread_mutex_unlock(&c->write_lock);
                 free(copy.rgba);
                 pthread_mutex_lock(&display_lock);
                 if (!ok) c->dead = true;
@@ -381,7 +388,7 @@ static void serve_websocket(int fd, const char *key) {
                      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                      "Sec-WebSocket-Accept: %s\r\n\r\n", accept);
     if (!send_all(fd, reply, (size_t)n)) return;
-    struct client c = {fd, false};
+    struct client c = {fd, false, PTHREAD_MUTEX_INITIALIZER};
     pthread_t writer;
     if (pthread_create(&writer, NULL, client_writer, &c)) return;
     for (;;) {
@@ -390,7 +397,11 @@ static void serve_websocket(int fd, const char *key) {
         int op;
         if (!ws_read(fd, &m, &len, &op)) break;
         if (op == 1) handle_input(m);
-        else if (op == 9) ws_send(fd, 10, m, len);          /* ping -> pong */
+        else if (op == 9) {                                 /* ping -> pong */
+            pthread_mutex_lock(&c.write_lock);
+            ws_send(fd, 10, m, len);
+            pthread_mutex_unlock(&c.write_lock);
+        }
         bool close = op == 8;
         free(m);
         if (close) break;
@@ -401,6 +412,7 @@ static void serve_websocket(int fd, const char *key) {
     pthread_mutex_unlock(&display_lock);
     shutdown(fd, SHUT_RDWR);
     pthread_join(writer, NULL);
+    pthread_mutex_destroy(&c.write_lock);
 }
 
 static void *connection(void *arg) {
@@ -505,12 +517,13 @@ DX_EXPORT("_bitten_display_port", bitten_display_port);
 /* The rect (x0, y0, w, h) of a bitmap as straight-alpha RGBA bytes, into
  * dst (rows of dst_width pixels). 8-bit colour with premultiplied alpha
  * (what windows draw into) is converted with integers. */
-static void to_rgba(const struct cg_surface *s, size_t x0, size_t y0, size_t w, size_t h, uint8_t *dst, size_t dst_width) {
+static void to_rgba(const struct cg_surface *s, size_t x0, size_t y0, size_t w, size_t h,
+                    uint8_t *dst, size_t dst_width, size_t dst_x0, size_t dst_y0) {
     const struct cg_format *f = &s->format;
     bool fast = f->bytes == 4 && !f->gray && !f->alpha_only && f->a >= 0;
     for (size_t r = y0; r < y0 + h; r++) {
         const uint8_t *row = s->data + r * s->row_bytes;
-        uint8_t *d = dst + (r * dst_width + x0) * 4;
+        uint8_t *d = dst + ((r - dst_y0) * dst_width + (x0 - dst_x0)) * 4;
         if (fast) {
             const int ir = f->r, ig = f->g, ib = f->b, ia = f->a;
             const bool straight = f->straight;
@@ -551,8 +564,8 @@ int bitten_display_present(uint32_t id, const void *pixels, size_t width, size_t
     bitten_display_start();
     uint8_t *rgba = malloc(width * height * 4 + 1);
     if (!rgba) return -1;
-    struct cg_surface s = {(uint8_t *)pixels, width, height, row_bytes, f};
-    to_rgba(&s, 0, 0, width, height, rgba, width);
+    struct cg_surface s = {.data = (uint8_t *)pixels, .width = width, .height = height, .row_bytes = row_bytes, .format = f};
+    to_rgba(&s, 0, 0, width, height, rgba, width, 0, 0);
     pthread_mutex_lock(&display_lock);
     struct window *w = find_or_add(id);
     if (!w) { pthread_mutex_unlock(&display_lock); free(rgba); return -1; }
@@ -592,14 +605,25 @@ int bitten_display_present_rect(uint32_t id, const void *pixels, size_t width, s
     pthread_mutex_unlock(&display_lock);
     if (whole) return bitten_display_present(id, pixels, width, height, row_bytes, bitmap_info, x, y, title);
     bitten_display_start();
+    /* Convert the damaged rect outside display_lock so viewers aren't stalled. */
+    uint8_t *patch = (rw && rh) ? malloc(rw * rh * 4) : NULL;
+    if (rw && rh && !patch) return -1;
+    if (patch) {
+        struct cg_surface s = {.data = (uint8_t *)pixels, .width = width, .height = height, .row_bytes = row_bytes, .format = f};
+        to_rgba(&s, rx, ry, rw, rh, patch, rw, rx, ry);
+    }
     pthread_mutex_lock(&display_lock);
     w = find(id);
-    if (!w || !w->rgba || w->width != width || w->height != height) {
+    if (!w || !w->rgba || w->closed || w->width != width || w->height != height) {
         pthread_mutex_unlock(&display_lock);
+        free(patch);
         return bitten_display_present(id, pixels, width, height, row_bytes, bitmap_info, x, y, title);
     }
-    struct cg_surface s = {(uint8_t *)pixels, width, height, row_bytes, f};
-    to_rgba(&s, rx, ry, rw, rh, w->rgba, width);
+    if (patch) {
+        for (size_t r = 0; r < rh; r++)
+            memcpy(w->rgba + ((ry + r) * width + rx) * 4, patch + r * rw * 4, rw * 4);
+    }
+    free(patch);
     w->x = (int32_t)x;
     w->y = (int32_t)y;
     snprintf(w->title, sizeof w->title, "%s", title ? title : "");
@@ -642,7 +666,12 @@ int bitten_display_set_style(uint32_t id, uint32_t flags, int32_t level) {
         w->flags = flags;
         w->level = level;
         w->version = ++display_version;
-        w->full_version = w->version;
+        if (!w->rgba || w->ndamage == (int)(sizeof w->damage / sizeof *w->damage)) {
+            w->full_version = w->version;
+            w->ndamage = 0;
+        } else {
+            w->damage[w->ndamage++] = (typeof(w->damage[0])){w->version, 0, 0, 0, 0};
+        }
         display_changed();
     }
     pthread_mutex_unlock(&display_lock);
@@ -659,6 +688,7 @@ void bitten_display_order_front(uint32_t id) {
         w->front = ++fronts;
         w->version = ++display_version;
         w->full_version = w->version;
+        w->ndamage = 0;
         display_changed();
     }
     pthread_mutex_unlock(&display_lock);
@@ -689,12 +719,11 @@ int bitten_display_next_event(struct bitten_display_event *out) {
         *out = queue[q_head];
         q_head = (q_head + 1) % QUEUE;
         q_count--;
-    }
-    pthread_mutex_unlock(&display_lock);
-    if (!got && event_fd >= 0) {
+    } else if (event_fd >= 0) {
         uint64_t drain;
         (void)!read(event_fd, &drain, sizeof drain);
     }
+    pthread_mutex_unlock(&display_lock);
     return got;
 }
 DX_EXPORT("_bitten_display_next_event", bitten_display_next_event);

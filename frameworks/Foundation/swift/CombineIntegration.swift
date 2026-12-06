@@ -13,11 +13,20 @@ internal final class _FoundationSubscription<Input, Failure: Error>: Subscriptio
   private var deliver: ((Input) -> Subscribers.Demand)?
   private var complete: ((Subscribers.Completion<Failure>) -> Void)?
   private var demand: Subscribers.Demand = .none
+  private var cancelled = false
   internal var onCancel: (() -> Void)?
 
   init<S: Subscriber>(_ s: S) where S.Input == Input, S.Failure == Failure {
     deliver = { s.receive($0) }
     complete = { s.receive(completion: $0) }
+  }
+
+  func setOnCancel(_ handler: @escaping () -> Void) {
+    lock.lock()
+    let alreadyCancelled = cancelled
+    if !alreadyCancelled { onCancel = handler }
+    lock.unlock()
+    if alreadyCancelled { handler() }
   }
 
   func request(_ d: Subscribers.Demand) {
@@ -27,6 +36,7 @@ internal final class _FoundationSubscription<Input, Failure: Error>: Subscriptio
   }
   func cancel() {
     lock.lock()
+    cancelled = true
     let c = onCancel
     onCancel = nil
     deliver = nil
@@ -117,7 +127,7 @@ extension NSObject {
       let keyPath = self.keyPath
       // (the value as it is at each callback: before a change for .prior)
       let observation = object.observe(keyPath, options: options) { o, _ in sub.send(o[keyPath: keyPath]) }
-      sub.onCancel = { observation.invalidate() }
+      sub.setOnCancel { observation.invalidate() }
     }
   }
 }

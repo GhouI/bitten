@@ -38,9 +38,11 @@ NSKeyValueChangeKey const NSKeyValueChangeNotificationIsPriorKey = @"notificatio
 @end
 
 static const char kInfoKey;
+static pthread_mutex_t kvo_lock = PTHREAD_MUTEX_INITIALIZER;
 static BOOL kvo_setter_notifies(id self, SEL sel);
 
 static BNObservationInfo *info_of(id object, BOOL create) {
+    pthread_mutex_lock(&kvo_lock);
     BNObservationInfo *info = objc_getAssociatedObject(object, &kInfoKey);
     if (!info && create) {
         info = [BNObservationInfo new];
@@ -48,6 +50,7 @@ static BNObservationInfo *info_of(id object, BOOL create) {
         info->pendingOld = [NSMutableDictionary dictionary];
         objc_setAssociatedObject(object, &kInfoKey, info, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    pthread_mutex_unlock(&kvo_lock);
     return info;
 }
 
@@ -246,7 +249,6 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
  * willChangeValueForKey: and didChangeValueForKey: around the original
  * one; -class still answers the original class. Swift @objc dynamic
  * properties have Objective-C setters, so they notify the same way. */
-static pthread_mutex_t kvo_lock = PTHREAD_MUTEX_INITIALIZER;
 static CFMutableDictionaryRef kvo_subclass_of;   /* original class -> notifying subclass */
 static CFMutableDictionaryRef kvo_original_of;   /* notifying subclass -> original class */
 static CFMutableDictionaryRef kvo_key_of;        /* setter selector -> key (retained) */
@@ -343,9 +345,9 @@ static void kvo_install(id object, NSString *key) {
         Method own = class_getInstanceMethod(sub, sel);
         if (!own || method_getImplementation(own) != setter) class_addMethod(sub, sel, setter, method_getTypeEncoding(m));
         if (!CFDictionaryContainsKey(kvo_key_of, sel)) CFDictionarySetValue(kvo_key_of, sel, (__bridge void *)[key copy]);
+        if (object_getClass(object) == original) object_setClass(object, sub);
     }
     pthread_mutex_unlock(&kvo_lock);
-    if (sub && current == original) object_setClass(object, sub);
 }
 
 /* ---- key paths ----
@@ -360,18 +362,23 @@ static void kvo_install(id object, NSString *key) {
     NSString *path, *first, *rest;
     NSKeyValueObservingOptions options;
     void *context;
-    id child;                          /* what `first` is now, observed for `rest` */
+    __weak id child;                   /* what `first` is now, observed for `rest` */
     id pendingOld;
 }
 @end
 @implementation BNKVOPathLink
 - (void)attach {
-    child = [object valueForKey:first];
-    if (child) [child addObserver:self forKeyPath:rest options:options & ~NSKeyValueObservingOptionInitial context:NULL];
+    id c = [object valueForKey:first];
+    child = c;
+    if (c) [c addObserver:self forKeyPath:rest options:options & ~NSKeyValueObservingOptionInitial context:NULL];
 }
 - (void)detach {
-    if (child) [child removeObserver:self forKeyPath:rest context:NULL];
+    id c = child;
     child = nil;
+    if (c) [c removeObserver:self forKeyPath:rest context:NULL];
+}
+- (void)dealloc {
+    [self detach];
 }
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)o change:(NSDictionary *)change context:(void *)ctx {
     id target = observer;
@@ -420,11 +427,13 @@ static const char kLinksKey;
         l->rest = [keyPath substringFromIndex:dot.location + 1];
         l->options = options;
         l->context = context;
+        pthread_mutex_lock(&kvo_lock);
         NSMutableArray *links = objc_getAssociatedObject(self, &kLinksKey);
         if (!links) {
             links = [NSMutableArray array];
             objc_setAssociatedObject(self, &kLinksKey, links, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
+        pthread_mutex_unlock(&kvo_lock);
         @synchronized(links) { [links addObject:l]; }
         [self addObserver:l forKeyPath:l->first options:NSKeyValueObservingOptionPrior context:NULL];
         [l attach];
@@ -451,7 +460,9 @@ static const char kLinksKey;
 }
 - (void)removeObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath context:(void *)context {
     if ([keyPath rangeOfString:@"."].location != NSNotFound) {
+        pthread_mutex_lock(&kvo_lock);
         NSMutableArray *links = objc_getAssociatedObject(self, &kLinksKey);
+        pthread_mutex_unlock(&kvo_lock);
         BNKVOPathLink *found = nil;
         @synchronized(links) {
             for (BNKVOPathLink *l in links)
@@ -494,7 +505,11 @@ static const char kLinksKey;
     id old = wantsOld ? ([self valueForKeyPath:key] ?: [NSNull null]) : nil;
     BNObservationInfo *info = info_of(self, YES);
     @synchronized(info) {
-        if (old) info->pendingOld[key] = old;
+        if (old) {
+            NSMutableArray *stack = info->pendingOld[key];
+            if (!stack) info->pendingOld[key] = stack = [NSMutableArray array];
+            [stack addObject:old];
+        }
     }
     for (BNObserverEntry *e in entries) {
         if (!(e->options & NSKeyValueObservingOptionPrior)) continue;
@@ -508,10 +523,14 @@ static const char kLinksKey;
     NSArray *entries = entries_for(self, key);
     if (!entries.count) return;
     BNObservationInfo *info = info_of(self, YES);
-    id old;
+    id old = nil;
     @synchronized(info) {
-        old = info->pendingOld[key];
-        [info->pendingOld removeObjectForKey:key];
+        NSMutableArray *stack = info->pendingOld[key];
+        if (stack.count) {
+            old = stack.lastObject;
+            [stack removeLastObject];
+            if (!stack.count) [info->pendingOld removeObjectForKey:key];
+        }
     }
     BOOL wantsNew = NO;
     for (BNObserverEntry *e in entries) wantsNew |= (e->options & NSKeyValueObservingOptionNew) != 0;

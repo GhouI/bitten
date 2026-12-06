@@ -300,11 +300,9 @@ static void scheduler_wake(void) {
         pthread_cond_signal(&worker_cond);
     } else if (worker_count < worker_limit) {
         ++worker_count;
-        ++idle_workers;
         int error = dispatch_start_thread(worker_main, NULL);
         if (error) {
             --worker_count;
-            --idle_workers;
             if (!worker_count) dx_fatal("dispatch: cannot start a worker (Darwin errno %d)", error);
         }
     }
@@ -349,12 +347,15 @@ static void run_task(struct dispatch_queue **slot) {
         /* looked up once (every task asks) */
         static void *(*push_fn)(void);
         static void (*pop_fn)(void *);
-        if (!push_fn) {
-            pop_fn = dx_registry_lookup("_objc_autoreleasePoolPop");
-            push_fn = dx_registry_lookup("_objc_autoreleasePoolPush");
+        void *(*p)(void) = __atomic_load_n(&push_fn, __ATOMIC_ACQUIRE);
+        if (!p) {
+            void (*q)(void *) = dx_registry_lookup("_objc_autoreleasePoolPop");
+            p = dx_registry_lookup("_objc_autoreleasePoolPush");
+            __atomic_store_n(&pop_fn, q, __ATOMIC_RELAXED);
+            __atomic_store_n(&push_fn, p, __ATOMIC_RELEASE);
         }
-        pool_push = push_fn;
-        pool_pop = pop_fn;
+        pool_push = p;
+        pool_pop = __atomic_load_n(&pop_fn, __ATOMIC_RELAXED);
     }
     void *pool = pool_push && pool_pop ? pool_push() : NULL;
     task->fn(task->context);
@@ -379,19 +380,18 @@ static void *worker_main(void *arg) {
         uint64_t expiry = dispatch_now(CLOCK_MONOTONIC) + 2 * DISPATCH_NSEC;
         struct dispatch_queue **slot;
         while (!(slot = select_queue(false))) {
-            if (dispatch_cond_wait(&worker_cond, &scheduler_lock, expiry) == ETIMEDOUT &&
-                !(slot = select_queue(false))) {
-                --idle_workers;
+            ++idle_workers;
+            int werr = dispatch_cond_wait(&worker_cond, &scheduler_lock, expiry);
+            --idle_workers;
+            if (werr == ETIMEDOUT && !(slot = select_queue(false))) {
                 --worker_count;
                 pthread_mutex_unlock(&scheduler_lock);
                 return NULL;
             }
             if (slot) break;
         }
-        --idle_workers;
         run_task(slot);
         pthread_mutex_lock(&scheduler_lock);
-        ++idle_workers;
     }
 }
 

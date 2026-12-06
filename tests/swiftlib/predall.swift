@@ -2,6 +2,9 @@
 // checked here by hand): every and some of the subpredicates, true and
 // false for none; and .true and .false.
 import Foundation
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#endif
 
 struct Person { var name: String; var age: Int; var nick: String? }
 

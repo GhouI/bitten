@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -73,7 +74,19 @@ static int d_madvise(void *addr, size_t len, int advice) {
     return DX_RET(madvise(addr, len, h));
 }
 DX_FN(madvise);
-DX_EXPORT("_posix_madvise", d_madvise);
+static int d_posix_madvise(void *addr, size_t len, int advice) {
+    int h;
+    switch (advice) {
+    case 0: h = MADV_NORMAL; break;
+    case 1: h = MADV_RANDOM; break;
+    case 2: h = MADV_SEQUENTIAL; break;
+    case 3: h = MADV_WILLNEED; break;
+    case 4: h = MADV_DONTNEED; break;
+    default: return 0;
+    }
+    return madvise(addr, len, h) < 0 ? dx_errno_to_darwin(errno) : 0;
+}
+DX_FN(posix_madvise);
 static int d_mincore(const void *addr, size_t len, char *vec) {
     return DX_RET(mincore((void *)addr, len, (unsigned char *)vec));
 }
@@ -393,9 +406,10 @@ static int out_int(void *oldp, size_t *oldlenp, int64_t v, size_t natural) {
     return out_bytes(oldp, oldlenp, &w, 4);
 }
 
-static const char *cpu_brand(void) {
-    static char brand[128];
-    if (brand[0]) return brand;
+static char cpu_brand_buf[128];
+static pthread_once_t cpu_brand_once = PTHREAD_ONCE_INIT;
+
+static void cpu_brand_init(void) {
     FILE *f = fopen("/proc/cpuinfo", "re");
     char line[512];
     while (f && fgets(line, sizeof line, f)) {
@@ -404,14 +418,18 @@ static const char *cpu_brand(void) {
             if (c) {
                 c += 2;
                 c[strcspn(c, "\n")] = 0;
-                strncpy(brand, c, sizeof brand - 1);
+                strncpy(cpu_brand_buf, c, sizeof cpu_brand_buf - 1);
             }
             break;
         }
     }
     if (f) fclose(f);
-    if (!brand[0]) strcpy(brand, "x86_64 processor");
-    return brand;
+    if (!cpu_brand_buf[0]) strcpy(cpu_brand_buf, "x86_64 processor");
+}
+
+static const char *cpu_brand(void) {
+    pthread_once(&cpu_brand_once, cpu_brand_init);
+    return cpu_brand_buf;
 }
 
 int dx_sysctl_proc(const int *mib, unsigned miblen, void *oldp, size_t *oldlenp) __attribute__((weak));
@@ -520,13 +538,16 @@ static const struct {
 #define SYNTH_MIB 0x5cf
 static char *synth_names[256];
 static int synth_count;
+static pthread_mutex_t synth_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static int name_to_mib(const char *name, int *mib, size_t *len) {
-    if (*len < 2) return -1;
+    if (mib && *len < 2) return -1;
     for (size_t i = 0; i < sizeof mib_names / sizeof mib_names[0]; i++)
         if (!strcmp(mib_names[i].name, name)) {
-            mib[0] = mib_names[i].a;
-            mib[1] = mib_names[i].b;
+            if (mib) {
+                mib[0] = mib_names[i].a;
+                mib[1] = mib_names[i].b;
+            }
             *len = 2;
             return 0;
         }
@@ -535,16 +556,23 @@ static int name_to_mib(const char *name, int *mib, size_t *len) {
     int saved = dx_thread_self()->d_errno;
     if (sysctl_by_name(name, NULL, &probe) < 0) return -1;
     dx_thread_self()->d_errno = saved;
+    pthread_mutex_lock(&synth_lock);
     int idx = -1;
     for (int i = 0; i < synth_count; i++)
         if (!strcmp(synth_names[i], name)) idx = i;
     if (idx < 0) {
-        if (synth_count >= 256) return -1;
+        if (synth_count >= 256) {
+            pthread_mutex_unlock(&synth_lock);
+            return -1;
+        }
         idx = synth_count;
         synth_names[synth_count++] = strdup(name);
     }
-    mib[0] = SYNTH_MIB;
-    mib[1] = idx;
+    pthread_mutex_unlock(&synth_lock);
+    if (mib) {
+        mib[0] = SYNTH_MIB;
+        mib[1] = idx;
+    }
     *len = 2;
     return 0;
 }
@@ -556,16 +584,20 @@ static int d_sysctl(const int *mib, unsigned miblen, void *oldp, size_t *oldlenp
         size_t n = newlen < sizeof nm - 1 ? newlen : sizeof nm - 1;
         memcpy(nm, newp, n);
         nm[n] = 0;
-        size_t cnt = oldlenp ? *oldlenp / sizeof(int) : 0;
+        size_t cnt = (oldp && oldlenp) ? *oldlenp / sizeof(int) : 2;
         if (name_to_mib(nm, oldp, &cnt) < 0) {
             dx_set_errno(2);
             return -1;
         }
-        *oldlenp = cnt * sizeof(int);
+        if (oldlenp) *oldlenp = cnt * sizeof(int);
         return 0;
     }
-    if (miblen >= 2 && mib[0] == SYNTH_MIB && mib[1] >= 0 && mib[1] < synth_count)
-        return sysctl_by_name(synth_names[mib[1]], oldp, oldlenp);
+    if (miblen >= 2 && mib[0] == SYNTH_MIB && mib[1] >= 0) {
+        pthread_mutex_lock(&synth_lock);
+        const char *sn = mib[1] < synth_count ? synth_names[mib[1]] : NULL;
+        pthread_mutex_unlock(&synth_lock);
+        if (sn) return sysctl_by_name(sn, oldp, oldlenp);
+    }
     if (miblen >= 2 && mib[0] == 1 && (mib[1] == 14 || mib[1] == 38 || mib[1] == 49)) {
         /* KERN_PROC, KERN_PROCARGS, KERN_PROCARGS2 */
         if (dx_sysctl_proc) return dx_sysctl_proc(mib, miblen, oldp, oldlenp);

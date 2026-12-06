@@ -35,7 +35,7 @@ static uint64_t fnv64(const uint8_t *p, size_t n) {
 }
 
 static void mkdirs(const char *path) {
-    char tmp[PATH_MAX];
+    char tmp[PATH_MAX + 64];
     snprintf(tmp, sizeof tmp, "%s", path);
     for (char *p = tmp + 1; *p; p++)
         if (*p == '/') {
@@ -44,6 +44,16 @@ static void mkdirs(const char *path) {
             *p = '/';
         }
     mkdir(tmp, 0755);
+}
+
+static void remove_tmp_dir(const char *dir) {
+    char p[PATH_MAX + 128];
+    static const char *const files[] = {"library.metallib", "shaders.so", "manifest.txt", NULL};
+    for (int i = 0; files[i]; i++) {
+        snprintf(p, sizeof p, "%s/%s", dir, files[i]);
+        unlink(p);
+    }
+    rmdir(dir);
 }
 
 static int exists(const char *p) { return access(p, F_OK) == 0; }
@@ -89,10 +99,11 @@ static int run_compiler(const char *tool, const char *lib, const char *dir) {
 static char *read_text(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
     long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
+    if (n < 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return NULL; }
     char *s = malloc((size_t)n + 1);
+    if (!s) { fclose(f); return NULL; }
     size_t got = fread(s, 1, (size_t)n, f);
     s[got] = 0;
     fclose(f);
@@ -102,9 +113,10 @@ static char *read_text(const char *path) {
 /* A compiled library for the metallib's bytes, or NULL (and a reason). */
 struct bn_metal_lib *bitten_metal_open(const void *data, size_t len, char *why, size_t whylen) {
     const char *home = getenv("HOME");
-    char dir[PATH_MAX], so[PATH_MAX + 32], man[PATH_MAX + 32], lib[PATH_MAX + 32], tmp[PATH_MAX + 32];
-    snprintf(dir, sizeof dir, "%s/Library/Caches/bitten/metal/%016llx-%zx", home && *home ? home : "/tmp",
-             (unsigned long long)fnv64(data, len), len);
+    char cache_root[PATH_MAX], dir[PATH_MAX + 64], so[PATH_MAX + 96], man[PATH_MAX + 96],
+        lib[PATH_MAX + 128], tmp[PATH_MAX + 96];
+    snprintf(cache_root, sizeof cache_root, "%s/Library/Caches/bitten/metal", home && *home ? home : "/tmp");
+    snprintf(dir, sizeof dir, "%s/%016llx-%zx", cache_root, (unsigned long long)fnv64(data, len), len);
     snprintf(so, sizeof so, "%s/shaders.so", dir);
     snprintf(man, sizeof man, "%s/manifest.txt", dir);
     if (!exists(so) || !exists(man)) {
@@ -116,24 +128,33 @@ struct bn_metal_lib *bitten_metal_open(const void *data, size_t len, char *why, 
                      "(set BITTEN_METAL_COMPILER)");
             return NULL;
         }
-        /* build in a scratch directory, then move it into place */
-        snprintf(tmp, sizeof tmp, "%s.tmp%d", dir, (int)getpid());
-        mkdirs(tmp);
+        /* build in a unique scratch directory, then move it into place */
+        mkdirs(cache_root);
+        snprintf(tmp, sizeof tmp, "%s.tmp.XXXXXX", dir);
+        if (!mkdtemp(tmp)) {
+            snprintf(why, whylen, "cannot create scratch directory %s", tmp);
+            return NULL;
+        }
         snprintf(lib, sizeof lib, "%s/library.metallib", tmp);
         FILE *f = fopen(lib, "wb");
         if (!f || fwrite(data, 1, len, f) != len) {
             if (f) fclose(f);
+            remove_tmp_dir(tmp);
             snprintf(why, whylen, "cannot write %s", lib);
             return NULL;
         }
         fclose(f);
         if (run_compiler(tool, lib, tmp)) {
+            remove_tmp_dir(tmp);
             snprintf(why, whylen, "compiling the Metal library failed (python3 %s, %s)", tool, find_clang());
             return NULL;
         }
-        if (rename(tmp, dir) != 0 && !exists(so)) {
-            snprintf(why, whylen, "cannot move %s into place", tmp);
-            return NULL;
+        if (rename(tmp, dir) != 0) {
+            remove_tmp_dir(tmp);
+            if (!exists(so)) {
+                snprintf(why, whylen, "cannot move %s into place", tmp);
+                return NULL;
+            }
         }
     }
     void *dl = dlopen(so, RTLD_NOW | RTLD_LOCAL);
@@ -142,11 +163,24 @@ struct bn_metal_lib *bitten_metal_open(const void *data, size_t len, char *why, 
         return NULL;
     }
     struct bn_metal_lib *l = calloc(1, sizeof *l);
+    if (!l) {
+        dlclose(dl);
+        snprintf(why, whylen, "out of memory");
+        return NULL;
+    }
     l->dl = dl;
     l->manifest = read_text(man);
     return l;
 }
 DX_EXPORT("_bitten_metal_open", bitten_metal_open);
+
+void bitten_metal_close(struct bn_metal_lib *l) {
+    if (!l) return;
+    if (l->dl) dlclose(l->dl);
+    free(l->manifest);
+    free(l);
+}
+DX_EXPORT("_bitten_metal_close", bitten_metal_close);
 
 const char *bitten_metal_manifest(struct bn_metal_lib *l) { return l && l->manifest ? l->manifest : ""; }
 DX_EXPORT("_bitten_metal_manifest", bitten_metal_manifest);

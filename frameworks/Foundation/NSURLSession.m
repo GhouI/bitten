@@ -186,13 +186,15 @@ static NSString *header_key_in(NSDictionary *h, NSString *name) {
 
 static NSString *mime_for_extension(NSString *ext) {
     static NSDictionary *m;
-    if (!m)
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
         m = @{@"html" : @"text/html", @"htm" : @"text/html", @"txt" : @"text/plain", @"css" : @"text/css",
               @"js" : @"text/javascript", @"json" : @"application/json", @"xml" : @"application/xml",
               @"png" : @"image/png", @"jpg" : @"image/jpeg", @"jpeg" : @"image/jpeg", @"gif" : @"image/gif",
               @"svg" : @"image/svg+xml", @"pdf" : @"application/pdf", @"zip" : @"application/zip",
               @"md" : @"text/markdown", @"csv" : @"text/csv", @"mp4" : @"video/mp4", @"mp3" : @"audio/mpeg",
               @"wasm" : @"application/wasm", @"plist" : @"application/x-plist", @"webp" : @"image/webp"};
+    });
     return m[ext.lowercaseString] ?: @"application/octet-stream";
 }
 
@@ -268,7 +270,8 @@ static NSString *mime_for_extension(NSString *ext) {
 }
 + (NSString *)localizedStringForStatusCode:(NSInteger)code {
     static NSDictionary *t;
-    if (!t)
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
         t = @{@100 : @"continue", @101 : @"switching protocols", @200 : @"no error", @201 : @"created", @202 : @"accepted",
               @203 : @"non-authoritative information", @204 : @"no content", @205 : @"reset content",
               @206 : @"partial content", @300 : @"multiple choices", @301 : @"moved permanently", @302 : @"found",
@@ -282,6 +285,7 @@ static NSString *mime_for_extension(NSString *ext) {
               @429 : @"too many requests", @500 : @"internal server error", @501 : @"unimplemented",
               @502 : @"bad gateway", @503 : @"service unavailable", @504 : @"gateway timed out",
               @505 : @"unsupported version"};
+    });
     NSString *s = t[@(code)];
     if (s) return s;
     if (code >= 100 && code < 200) return @"informational";
@@ -436,6 +440,18 @@ static NSDate *http_date(NSString *s) {
     for (NSHTTPCookie *c in cookies) [parts addObject:[NSString stringWithFormat:@"%@=%@", c.name, c.value]];
     return @{@"Cookie" : [parts componentsJoinedByString:@"; "]};
 }
+static BOOL ends_with_expires_weekday(NSString *s) {
+    NSString *low = s.lowercaseString;
+    static const char *days[] = {
+        "expires=mon", "expires=tue", "expires=wed", "expires=thu", "expires=fri", "expires=sat", "expires=sun",
+        "expires=monday", "expires=tuesday", "expires=wednesday", "expires=thursday",
+        "expires=friday", "expires=saturday", "expires=sunday"
+    };
+    for (size_t i = 0; i < sizeof days / sizeof *days; i++) {
+        if ([low hasSuffix:@(days[i])]) return YES;
+    }
+    return NO;
+}
 /* Set-Cookie lines; several may be folded into one header with commas. */
 + (NSArray<NSHTTPCookie *> *)cookiesWithResponseHeaderFields:(NSDictionary *)headers forURL:(NSURL *)url {
     NSString *all = header_in(headers, @"Set-Cookie");
@@ -448,7 +464,7 @@ static NSDate *http_date(NSString *s) {
             NSString *t = [piece stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
             NSRange eq = [t rangeOfString:@"="], semi = [t rangeOfString:@";"];
             BOOL starts = cur.length && eq.location != NSNotFound && (semi.location == NSNotFound || eq.location < semi.location) &&
-                          ![cur.lowercaseString hasSuffix:@"expires=mon"] && [t rangeOfString:@" "].location > eq.location;
+                          !ends_with_expires_weekday(cur) && [t rangeOfString:@" "].location > eq.location;
             if (starts) {
                 [lines addObject:[cur copy]];
                 [cur setString:t];
@@ -494,7 +510,9 @@ static NSDate *http_date(NSString *s) {
     if (!host) return NO;
     BOOL domainOK = [d hasPrefix:@"."] ? ([host hasSuffix:d] || [host isEqual:[d substringFromIndex:1]]) : [host isEqual:d];
     NSString *path = u.path.length ? u.path : @"/";
-    BOOL pathOK = [path hasPrefix:self.path];
+    NSString *cp = self.path.length ? self.path : @"/";
+    BOOL pathOK = [path isEqualToString:cp] ||
+                  ([path hasPrefix:cp] && ([cp hasSuffix:@"/"] || (path.length > cp.length && [path characterAtIndex:cp.length] == '/')));
     BOOL secureOK = !self.isSecure || [u.scheme.lowercaseString isEqual:@"https"] || [u.scheme.lowercaseString isEqual:@"wss"];
     BOOL alive = !_expires || _expires.timeIntervalSinceNow > 0;
     return domainOK && pathOK && secureOK && alive;
@@ -1170,6 +1188,7 @@ static int on_response(void *ctx, long status, const char *headers, size_t len) 
                     }];
             }];
             dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+            dispatch_release(sem);
             if (disposition == NSURLSessionResponseCancel) {
                 x->cancelled = YES;
                 return 1;
@@ -1434,6 +1453,7 @@ static NSString *default_user_agent(void) {
                     }];
             }];
             dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+            dispatch_release(sem);
             chosen = answer;
         }
         if (!chosen) {
@@ -1524,6 +1544,10 @@ typedef void (^BNWSReceive)(NSURLSessionWebSocketMessage *, NSError *);
         _opened = dispatch_semaphore_create(0);
     }
     return self;
+}
+- (void)dealloc {
+    if (_writer) dispatch_release(_writer);
+    if (_opened) dispatch_release(_opened);
 }
 - (NSInteger)maximumMessageSize { return _maxSize; }
 - (void)setMaximumMessageSize:(NSInteger)n { _maxSize = n; }
@@ -1700,9 +1724,9 @@ typedef void (^BNWSReceive)(NSURLSessionWebSocketMessage *, NSError *);
 - (void)_bn_write:(int)opcode data:(NSData *)data completion:(void (^)(NSError *))completion {
     NSURLSession *s = _sessionWhileRunning ?: _session;
     dispatch_async(_writer, ^{
-        BOOL open;
-        @synchronized(self) { open = self->_open; }
-        if (!open && !self->_failure) {
+        BOOL needWait;
+        @synchronized(self) { needWait = !self->_open && !self->_failure; }
+        if (needWait) {
             dispatch_semaphore_wait(self->_opened, DISPATCH_TIME_FOREVER);
             dispatch_semaphore_signal(self->_opened);
         }
@@ -1762,6 +1786,8 @@ typedef void (^BNWSReceive)(NSURLSessionWebSocketMessage *, NSError *);
         @synchronized(self) { _state = NSURLSessionTaskStateCanceling; }
         return;
     }
+    [self _bn_fail:url_error(NSURLErrorCancelled, _currentRequest.URL, nil)];
+    dispatch_semaphore_signal(_opened);
     [super cancel];
 }
 @end

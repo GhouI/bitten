@@ -11,6 +11,7 @@
 #include <malloc.h>
 #include <math.h>
 #include <setjmp.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -515,13 +516,17 @@ DX_EXPORT("_fdopen$DARWIN_EXTSN", d_fdopen);
 
 static FILE *d_fopen(const char *path, const char *mode) {
     char buf[PATH_MAX];
-    return DX_RET(fopen(dx_path(path, buf, sizeof buf), mode));
+    FILE *f = fopen(dx_path(path, buf, sizeof buf), mode);
+    if (!f) dx_set_errno(dx_errno_to_darwin(errno));
+    return f;
 }
 DX_FN(fopen);
 DX_EXPORT("_fopen$DARWIN_EXTSN", d_fopen);
 static FILE *d_freopen(const char *path, const char *mode, FILE *f) {
     char buf[PATH_MAX];
-    return DX_RET(freopen(dx_path(path, buf, sizeof buf), mode, f));
+    FILE *r = freopen(dx_path(path, buf, sizeof buf), mode, f);
+    if (!r) dx_set_errno(dx_errno_to_darwin(errno));
+    return r;
 }
 DX_FN(freopen);
 static void d_perror(const char *s) {
@@ -547,9 +552,134 @@ static int d_getentropy(void *buf, size_t n) { return DX_RET(getentropy(buf, n))
 DX_FN(getentropy);
 static int d_issetugid(void) { return 0; }
 DX_FN(issetugid);
-DX_PASS(setjmp); DX_PASS(longjmp); DX_PASS(_setjmp); DX_PASS(_longjmp);
-DX_EXPORT("_sigsetjmp", __sigsetjmp);
-DX_PASS(siglongjmp);
+/* Darwin's jmp_buf is 148 bytes (int[37]) and sigjmp_buf is 152 bytes
+ * (int[38]), whereas glibc's struct __jmp_buf_tag is 200 bytes. Passing
+ * glibc setjmp/sigsetjmp directly overflows Darwin callers by up to 52
+ * bytes and bypasses SIGSYS signal-mask translation. Our x86-64 save area
+ * uses 80 bytes: rbx, rbp, r12..r15, rsp, rip, mxcsr, fcw, 32-bit Darwin
+ * sigmask, and mask_was_saved. */
+extern void dx_sigset_to_host(uint32_t d, void *host);
+extern uint32_t dx_sigset_from_host(const void *host);
+
+__attribute__((used)) static void dx_save_darwin_sigmask(uint32_t *out) {
+    sigset_t h;
+    sigemptyset(&h);
+    pthread_sigmask(SIG_SETMASK, NULL, &h);
+    *out = dx_sigset_from_host(&h);
+}
+
+__attribute__((used)) static void dx_restore_darwin_sigmask(uint32_t dmask) {
+    sigset_t h;
+    dx_sigset_to_host(dmask, &h);
+    pthread_sigmask(SIG_SETMASK, &h, NULL);
+}
+
+extern int d__setjmp(void *env);
+extern void d__longjmp(void *env, int val);
+extern int d_sigsetjmp(void *env, int savemask);
+extern void d_siglongjmp(void *env, int val);
+extern int d_setjmp(void *env);
+extern void d_longjmp(void *env, int val);
+
+__asm__(
+    ".text\n"
+    ".globl d__setjmp\n"
+    ".type d__setjmp, @function\n"
+    "d__setjmp:\n"
+    "  movq %rbx, 0(%rdi)\n"
+    "  movq %rbp, 8(%rdi)\n"
+    "  movq %r12, 16(%rdi)\n"
+    "  movq %r13, 24(%rdi)\n"
+    "  movq %r14, 32(%rdi)\n"
+    "  movq %r15, 40(%rdi)\n"
+    "  leaq 8(%rsp), %rax\n"
+    "  movq %rax, 48(%rdi)\n"
+    "  movq (%rsp), %rax\n"
+    "  movq %rax, 56(%rdi)\n"
+    "  stmxcsr 64(%rdi)\n"
+    "  fnstcw 68(%rdi)\n"
+    "  movl $0, 76(%rdi)\n"
+    "  xorl %eax, %eax\n"
+    "  ret\n"
+    ".size d__setjmp, .-d__setjmp\n"
+    "\n"
+    ".globl d_setjmp\n"
+    ".type d_setjmp, @function\n"
+    "d_setjmp:\n"
+    "  movl $1, %esi\n"
+    "  jmp d_sigsetjmp\n"
+    ".size d_setjmp, .-d_setjmp\n"
+    "\n"
+    ".globl d_sigsetjmp\n"
+    ".type d_sigsetjmp, @function\n"
+    "d_sigsetjmp:\n"
+    "  movq %rbx, 0(%rdi)\n"
+    "  movq %rbp, 8(%rdi)\n"
+    "  movq %r12, 16(%rdi)\n"
+    "  movq %r13, 24(%rdi)\n"
+    "  movq %r14, 32(%rdi)\n"
+    "  movq %r15, 40(%rdi)\n"
+    "  leaq 8(%rsp), %rax\n"
+    "  movq %rax, 48(%rdi)\n"
+    "  movq (%rsp), %rax\n"
+    "  movq %rax, 56(%rdi)\n"
+    "  stmxcsr 64(%rdi)\n"
+    "  fnstcw 68(%rdi)\n"
+    "  movl $0, 76(%rdi)\n"
+    "  testl %esi, %esi\n"
+    "  jz 1f\n"
+    "  movl $1, 76(%rdi)\n"
+    "  leaq 72(%rdi), %rdi\n"
+    "  subq $8, %rsp\n"
+    "  call dx_save_darwin_sigmask\n"
+    "  addq $8, %rsp\n"
+    "1:\n"
+    "  xorl %eax, %eax\n"
+    "  ret\n"
+    ".size d_sigsetjmp, .-d_sigsetjmp\n"
+    "\n"
+    ".globl d__longjmp\n"
+    ".type d__longjmp, @function\n"
+    "d__longjmp:\n"
+    "  movl %esi, %eax\n"
+    "  testl %eax, %eax\n"
+    "  jnz 1f\n"
+    "  movl $1, %eax\n"
+    "1:\n"
+    "  ldmxcsr 64(%rdi)\n"
+    "  fldcw 68(%rdi)\n"
+    "  movq 0(%rdi), %rbx\n"
+    "  movq 8(%rdi), %rbp\n"
+    "  movq 16(%rdi), %r12\n"
+    "  movq 24(%rdi), %r13\n"
+    "  movq 32(%rdi), %r14\n"
+    "  movq 40(%rdi), %r15\n"
+    "  movq 48(%rdi), %rsp\n"
+    "  jmp *56(%rdi)\n"
+    ".size d__longjmp, .-d__longjmp\n"
+    "\n"
+    ".globl d_longjmp\n"
+    ".type d_longjmp, @function\n"
+    "d_longjmp:\n"
+    ".globl d_siglongjmp\n"
+    ".type d_siglongjmp, @function\n"
+    "d_siglongjmp:\n"
+    "  cmpl $0, 76(%rdi)\n"
+    "  je d__longjmp\n"
+    "  movq %rdi, %rbx\n"
+    "  movl %esi, %r12d\n"
+    "  subq $8, %rsp\n"
+    "  movl 72(%rbx), %edi\n"
+    "  call dx_restore_darwin_sigmask\n"
+    "  addq $8, %rsp\n"
+    "  movq %rbx, %rdi\n"
+    "  movl %r12d, %esi\n"
+    "  jmp d__longjmp\n"
+    ".size d_siglongjmp, .-d_siglongjmp\n"
+);
+
+DX_FN(setjmp); DX_FN(longjmp); DX_FN(_setjmp); DX_FN(_longjmp);
+DX_FN(sigsetjmp); DX_FN(siglongjmp);
 DX_PASS(basename); DX_PASS(dirname);
 DX_PASS(getopt); DX_PASS(getopt_long);
 DX_EXPORT("_optarg", &optarg);

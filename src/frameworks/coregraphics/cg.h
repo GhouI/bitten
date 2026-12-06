@@ -222,6 +222,10 @@ void cg_write_pixel(struct cg_surface *s, size_t x, size_t row, const CGFloat in
 void cg_fill_path(const struct cg_target *t, const struct cg_path *p, bool even_odd, const struct cg_paint *paint);
 void cg_blend_pixel(const struct cg_target *t, size_t x, size_t row, const CGFloat premul[4], CGFloat coverage);
 bool cg_composite_row8(const struct cg_target *t, const struct cg_surface *layer, size_t row, size_t x0, size_t x1);
+void cg_blit_coverage8(const struct cg_target *t, const uint8_t *cov, size_t cw, size_t ch, int dst_x, int dst_row,
+                       const CGFloat rgba[4]);
+void cg_context_fill_path(void *ctx, const struct cg_path *user_path);
+bool cg_context_text_target(void *ctx, struct cg_target *out_t, CGAffineTransform *out_ctm, CGFloat out_fill[4]);
 
 /* ---- images and data providers (image.c) ------------------------------ */
 

@@ -166,7 +166,7 @@ static CGContextRef bitmap_context(void *data, size_t w, size_t h, size_t bpc, s
         if (!data) { cg_release(c); return NULL; }
         c->owns_data = true;
     }
-    c->bitmap = (struct cg_surface){data, w, h, bpr, f};
+    c->bitmap = (struct cg_surface){.data = data, .width = w, .height = h, .row_bytes = bpr, .format = f};
     c->space = cg_retain(space);
     c->bitmap_info = info;
     c->bits_per_component = bpc;
@@ -582,6 +582,26 @@ static struct cg_paint fill_paint(CGContextRef c) {
     return (struct cg_paint){{c->gs->fill[0], c->gs->fill[1], c->gs->fill[2], c->gs->fill[3]}, NULL, NULL, false};
 }
 
+void cg_context_fill_path(void *ctx, const struct cg_path *user_path) {
+    CGContextRef c = ctx;
+    if (!c || !user_path) return;
+    struct cg_path *dev = cg_path_new();
+    if (!dev) return;
+    cg_path_append(dev, user_path, &c->gs->ctm);
+    struct cg_paint paint = fill_paint(c);
+    fill_path(c, dev, false, &paint);
+    cg_release(dev);
+}
+
+bool cg_context_text_target(void *ctx, struct cg_target *out_t, CGAffineTransform *out_ctm, CGFloat out_fill[4]) {
+    CGContextRef c = ctx;
+    if (!c || !c->target || !c->target->data) return false;
+    *out_t = target(c);
+    *out_ctm = c->gs->ctm;
+    for (int i = 0; i < 4; i++) out_fill[i] = c->gs->fill[i];
+    return true;
+}
+
 static void d_CGContextDrawPath(CGContextRef c, int mode) {
     if (!c) return;
     struct cg_paint paint = fill_paint(c);
@@ -781,21 +801,46 @@ static void d_CGContextClipToRects(CGContextRef c, const CGRect *r, size_t n) {
 }
 DX_FN(CGContextClipToRects);
 
-/* The image's luminance (or a mask's coverage) over rect becomes the clip. */
+/* The image's alpha (or luminance when opaque / mask coverage) over rect becomes the clip. */
 static void d_CGContextClipToMask(CGContextRef c, CGRect r, const struct cg_image *img) {
     if (!c || !img) return;
     size_t w = c->target->width, h = c->target->height;
     struct cg_mask *m = cg_mask_new(w, h, 0);
     if (!m) return;
+    if (r.size.width == 0 || r.size.height == 0 || !isfinite(r.size.width) || !isfinite(r.size.height)) {
+        intersect_clip(c, m);
+        return;
+    }
+    CGRect dev = rect_apply(r, c->gs->ctm);
+    size_t rx0 = 0, rx1 = w, ry0 = 0, ry1 = h;
+    if (isfinite(dev.origin.x) && isfinite(dev.size.width)) {
+        long lx0 = (long)floor(dev.origin.x), lx1 = (long)ceil(dev.origin.x + dev.size.width);
+        if (lx0 > (long)rx0) rx0 = lx0 > (long)w ? w : (size_t)lx0;
+        if (lx1 < (long)rx1) rx1 = lx1 < 0 ? 0 : (size_t)lx1;
+    }
+    if (isfinite(dev.origin.y) && isfinite(dev.size.height)) {
+        long ly0 = (long)h - (long)ceil(dev.origin.y + dev.size.height);
+        long ly1 = (long)h - (long)floor(dev.origin.y);
+        if (ly0 > (long)ry0) ry0 = ly0 > (long)h ? h : (size_t)ly0;
+        if (ly1 < (long)ry1) ry1 = ly1 < 0 ? 0 : (size_t)ly1;
+    }
+    if (c->gs->clip) {
+        if (c->gs->clip->x0 > rx0) rx0 = c->gs->clip->x0;
+        if (c->gs->clip->x1 < rx1) rx1 = c->gs->clip->x1;
+        if (c->gs->clip->y0 > ry0) ry0 = c->gs->clip->y0;
+        if (c->gs->clip->y1 < ry1) ry1 = c->gs->clip->y1;
+    }
+    uint32_t ai = img->bitmap_info & 0x1fu;
+    bool use_alpha = img->is_mask || ai == 1 || ai == 2 || ai == 3 || ai == 4 || ai == 7;
     CGAffineTransform inv = cg_invert(c->gs->ctm);
-    for (size_t row = 0; row < h; row++)
-        for (size_t x = 0; x < w; x++) {
+    for (size_t row = ry0; row < ry1; row++)
+        for (size_t x = rx0; x < rx1; x++) {
             CGPoint u = cg_apply(inv, (CGPoint){x + 0.5, h - (row + 0.5)});
             CGFloat fx = (u.x - r.origin.x) / r.size.width, fy = (u.y - r.origin.y) / r.size.height;
             if (fx < 0 || fx >= 1 || fy < 0 || fy >= 1) continue;
             CGFloat s[4];
             cg_image_sample(img, fx * img->width, (1 - fy) * img->height, true, false, s);
-            CGFloat v = img->is_mask ? s[3] : 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2];
+            CGFloat v = use_alpha ? s[3] : 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2];
             uint8_t b = (uint8_t)(fmin(fmax(v, 0), 1) * 255 + 0.5);
             m->data[row * w + x] = b;
             if (!b) continue;
@@ -854,33 +899,113 @@ static void shade_image(const struct cg_paint *paint, CGFloat x, CGFloat y, CGFl
     }
 }
 
-/* An image drawn at its own size, unrotated and on whole device pixels:
- * each device pixel's centre lands on a texel's centre, so sampling (even
- * smoothed) gives that texel and coverage is whole. Rows of the image are
- * composited straight onto the target. False when that does not hold. */
+/* An image drawn axis-aligned onto whole device pixels (1:1 or scaled, e.g.
+ * 2x Retina): composite directly without building a path, 4x supersampling,
+ * or taking the global fill cache lock. */
 static bool draw_image_aligned(CGContextRef c, CGRect r, const struct cg_image *img) {
     CGAffineTransform m = c->gs->ctm;
-    if (img->is_mask || !img->rgba || m.b != 0 || m.c != 0 || m.a != 1 || (m.d != 1 && m.d != -1)) return false;
-    if (r.size.width != (CGFloat)img->width || r.size.height != (CGFloat)img->height) return false;
-    CGFloat left = r.origin.x + m.tx;                                              /* device */
-    CGFloat bottom = m.d > 0 ? r.origin.y + m.ty : m.ty - r.origin.y - r.size.height;
-    if (left != floor(left) || bottom != floor(bottom)) return false;
+    if (img->is_mask || !img->rgba || m.b != 0 || m.c != 0 || m.a == 0 || m.d == 0) return false;
+    CGFloat dx0 = r.origin.x * m.a + m.tx, dx1 = (r.origin.x + r.size.width) * m.a + m.tx;
+    CGFloat dy0 = r.origin.y * m.d + m.ty, dy1 = (r.origin.y + r.size.height) * m.d + m.ty;
+    if (dx0 > dx1) { CGFloat t = dx0; dx0 = dx1; dx1 = t; }
+    if (dy0 > dy1) { CGFloat t = dy0; dy0 = dy1; dy1 = t; }
+    if (fabs(dx0 - round(dx0)) > 1e-6 || fabs(dx1 - round(dx1)) > 1e-6 ||
+        fabs(dy0 - round(dy0)) > 1e-6 || fabs(dy1 - round(dy1)) > 1e-6)
+        return false;
     struct cg_target t = target(c);
-    long w = (long)img->width, h = (long)img->height, H = (long)t.surface->height, W = (long)t.surface->width;
-    long dx = (long)left, top = H - ((long)bottom + h);                            /* the rect's first row */
-    long x0 = dx < 0 ? 0 : dx, x1 = dx + w > W ? W : dx + w;
     struct cg_surface probe = {0};
-    if (!cg_composite_row8(&t, &probe, 0, 0, 0)) return false;                    /* not the 8-bit normal case */
-    if (x0 >= x1) return true;
-    for (long i = 0; i < h; i++) {
-        long row = top + i;
-        if (row < 0 || row >= H) continue;
-        long ir = m.d > 0 ? i : h - 1 - i;
-        /* a view whose every row is image row ir, column x at x - dx */
+    if (!cg_composite_row8(&t, &probe, 0, 0, 0)) return false;
+    long W = (long)t.surface->width, H = (long)t.surface->height;
+    long left = (long)llround(dx0), right = (long)llround(dx1);
+    long bottom = (long)llround(dy0), top_y = (long)llround(dy1);
+    long dst_w = right - left, dst_h = top_y - bottom;
+    if (dst_w <= 0 || dst_h <= 0) return true;
+    long top = H - top_y;
+    long x0 = left < 0 ? 0 : left, x1 = right > W ? W : right;
+    long r0 = top < 0 ? 0 : top, r1 = top + dst_h > H ? H : top + dst_h;
+    if (t.surface->bounded) {
+        if ((long)t.surface->bx0 > x0) x0 = (long)t.surface->bx0;
+        if ((long)t.surface->bx1 < x1) x1 = (long)t.surface->bx1;
+        if ((long)t.surface->by0 > r0) r0 = (long)t.surface->by0;
+        if ((long)t.surface->by1 < r1) r1 = (long)t.surface->by1;
+    }
+    if (t.clip) {
+        if ((long)t.clip->x0 > x0) x0 = (long)t.clip->x0;
+        if ((long)t.clip->x1 < x1) x1 = (long)t.clip->x1;
+        if ((long)t.clip->y0 > r0) r0 = (long)t.clip->y0;
+        if ((long)t.clip->y1 < r1) r1 = (long)t.clip->y1;
+    }
+    if (x0 >= x1 || r0 >= r1) return true;
+    long iw = (long)img->width, ih = (long)img->height;
+    if (iw <= 0 || ih <= 0) return true;
+    bool flip_x = (m.a < 0) ^ (r.size.width < 0);
+    bool flip_y = (m.d < 0) ^ (r.size.height < 0);
+    /* Exact 1:1 unflipped-X fast path: zero-copy row composite. */
+    if (!flip_x && dst_w == iw && dst_h == ih) {
+        for (long row = r0; row < r1; row++) {
+            long i = row - top;
+            long ir = flip_y ? ih - 1 - i : i;
+            struct cg_surface view = {0};
+            view.data = img->rgba + (size_t)ir * (size_t)iw * 4 - left * 4;
+            cg_composite_row8(&t, &view, (size_t)row, (size_t)x0, (size_t)x1);
+        }
+        return true;
+    }
+    /* Scaled axis-aligned fast path (nearest or integer bilinear). */
+    bool smooth = c->gs->interpolation != 1 && img->interpolate;
+    size_t span = (size_t)(x1 - x0);
+    uint8_t row_stack[4096 * 4];
+    uint8_t *row_buf = span <= 4096 ? row_stack : malloc(span * 4);
+    if (!row_buf) return false;
+    double sx_step = (double)iw / (double)dst_w;
+    double sy_step = (double)ih / (double)dst_h;
+    for (long row = r0; row < r1; row++) {
+        double fy = ((double)(row - top) + 0.5) * sy_step;
+        if (flip_y) fy = (double)ih - fy;
+        if (!smooth) {
+            long iy = (long)floor(fy);
+            if (iy < 0) iy = 0; else if (iy >= ih) iy = ih - 1;
+            const uint8_t *srow = img->rgba + (size_t)iy * (size_t)iw * 4;
+            for (long x = x0; x < x1; x++) {
+                double fx = ((double)(x - left) + 0.5) * sx_step;
+                if (flip_x) fx = (double)iw - fx;
+                long ix = (long)floor(fx);
+                if (ix < 0) ix = 0; else if (ix >= iw) ix = iw - 1;
+                memcpy(row_buf + (size_t)(x - x0) * 4, srow + (size_t)ix * 4, 4);
+            }
+        } else {
+            double uy = fy - 0.5;
+            long y0i = (long)floor(uy), y1i = y0i + 1;
+            unsigned wy = (unsigned)((uy - (double)y0i) * 256.0 + 0.5);
+            if (wy > 256) wy = 256;
+            unsigned wy0 = 256 - wy;
+            if (y0i < 0) y0i = 0; else if (y0i >= ih) y0i = ih - 1;
+            if (y1i < 0) y1i = 0; else if (y1i >= ih) y1i = ih - 1;
+            const uint8_t *sr0 = img->rgba + (size_t)y0i * (size_t)iw * 4;
+            const uint8_t *sr1 = img->rgba + (size_t)y1i * (size_t)iw * 4;
+            for (long x = x0; x < x1; x++) {
+                double fx = ((double)(x - left) + 0.5) * sx_step;
+                if (flip_x) fx = (double)iw - fx;
+                double ux = fx - 0.5;
+                long x0i = (long)floor(ux), x1i = x0i + 1;
+                unsigned wx = (unsigned)((ux - (double)x0i) * 256.0 + 0.5);
+                if (wx > 256) wx = 256;
+                unsigned wx0 = 256 - wx;
+                if (x0i < 0) x0i = 0; else if (x0i >= iw) x0i = iw - 1;
+                if (x1i < 0) x1i = 0; else if (x1i >= iw) x1i = iw - 1;
+                const uint8_t *p00 = sr0 + (size_t)x0i * 4, *p10 = sr0 + (size_t)x1i * 4;
+                const uint8_t *p01 = sr1 + (size_t)x0i * 4, *p11 = sr1 + (size_t)x1i * 4;
+                uint8_t *d = row_buf + (size_t)(x - x0) * 4;
+                unsigned w00 = wx0 * wy0, w10 = wx * wy0, w01 = wx0 * wy, w11 = wx * wy;
+                for (int k = 0; k < 4; k++)
+                    d[k] = (uint8_t)((p00[k] * w00 + p10[k] * w10 + p01[k] * w01 + p11[k] * w11 + 32768u) >> 16);
+            }
+        }
         struct cg_surface view = {0};
-        view.data = img->rgba + (size_t)ir * (size_t)w * 4 - dx * 4;
+        view.data = row_buf - x0 * 4;
         cg_composite_row8(&t, &view, (size_t)row, (size_t)x0, (size_t)x1);
     }
+    if (row_buf != row_stack) free(row_buf);
     return true;
 }
 
@@ -934,6 +1059,7 @@ static void shade_gradient(const struct cg_paint *paint, CGFloat x, CGFloat y, C
         if (fabs(a) < 1e-12) {
             if (fabs(b) < 1e-12) { out[3] = 0; out[0] = out[1] = out[2] = 0; return; }
             t = cc / (2 * b);
+            if (gp->r0 + t * dr < 0) { out[0] = out[1] = out[2] = out[3] = 0; return; }
         } else {
             CGFloat disc = b * b - a * cc;
             if (disc < 0) { out[0] = out[1] = out[2] = out[3] = 0; return; }
@@ -951,12 +1077,37 @@ static void shade_gradient(const struct cg_paint *paint, CGFloat x, CGFloat y, C
 }
 
 static void draw_gradient(CGContextRef c, struct gradient_paint *gp) {
+    struct cg_target t = target(c);
+    if (!t.surface || !t.surface->data) return;
+    size_t w = t.surface->width, h = t.surface->height;
+    size_t lr0 = 0, lr1 = h, lc0 = 0, lc1 = w;
+    if (t.surface->bounded) {
+        if (t.surface->by0 > lr0) lr0 = t.surface->by0;
+        if (t.surface->by1 < lr1) lr1 = t.surface->by1;
+        if (t.surface->bx0 > lc0) lc0 = t.surface->bx0;
+        if (t.surface->bx1 < lc1) lc1 = t.surface->bx1;
+    }
+    if (t.clip) {
+        if (t.clip->y0 > lr0) lr0 = t.clip->y0;
+        if (t.clip->y1 < lr1) lr1 = t.clip->y1;
+        if (t.clip->x0 > lc0) lc0 = t.clip->x0;
+        if (t.clip->x1 < lc1) lc1 = t.clip->x1;
+    }
+    if (lc0 >= lc1 || lr0 >= lr1) return;
     struct cg_paint paint = {{0, 0, 0, 0}, shade_gradient, gp, false};
-    struct cg_path *p = cg_path_new();
-    if (!p) return;
-    cg_path_rect(p, (CGRect){{0, 0}, {(CGFloat)c->target->width, (CGFloat)c->target->height}}, NULL);
-    fill_path(c, p, false, &paint);
-    cg_release(p);
+    /* Shade directly over the active clip/bounds without allocating a full-surface
+     * polygon or polluting the global fill cache under fill_lock. */
+    for (size_t row = lr0; row < lr1; row++) {
+        CGFloat y = (CGFloat)h - ((CGFloat)row + 0.5);
+        for (size_t x = lc0; x < lc1; x++) {
+            if (t.clip && t.clip->data[row * w + x] == 0) continue;
+            CGFloat col[4], premul[4];
+            shade_gradient(&paint, (CGFloat)x + 0.5, y, col);
+            for (int k = 0; k < 3; k++) premul[k] = col[k] * col[3];
+            premul[3] = col[3];
+            cg_blend_pixel(&t, x, row, premul, 1.0);
+        }
+    }
 }
 
 static void d_CGContextDrawLinearGradient(CGContextRef c, const struct cg_gradient *g, CGPoint p0, CGPoint p1, uint32_t options) {

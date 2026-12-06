@@ -41,6 +41,29 @@ internal final class _TransformNode: _ViewNode {
     self.transform = transform
     super.init(environment: environment, children: [content])
   }
+  /// A point in the host's space, in the content's (untransformed) space;
+  /// nil when the transform is singular (a zero scale: nothing is shown,
+  /// so nothing is hit).
+  func untransformed(_ point: CGPoint) -> CGPoint? {
+    let m = transform(frame.size)
+    let det = m.a * m.d - m.b * m.c
+    guard det != 0, det.isFinite else { return nil }
+    let t = CGAffineTransformInvert(m)
+    let local = CGPoint(x: point.x - frame._minX, y: point.y - frame._minY)
+    return CGPoint(x: t.a * local.x + t.c * local.y + t.tx + frame._minX, y: t.b * local.x + t.d * local.y + t.ty + frame._minY)
+  }
+  override func hitsContent(_ point: CGPoint) -> Bool {
+    guard let p = untransformed(point) else { return false }
+    return children[0].hitsContent(p)
+  }
+  override func scroll(at point: CGPoint, dx: CGFloat, dy: CGFloat) -> Bool {
+    guard let p = untransformed(point) else { return false }
+    return children[0].scroll(at: p, dx: dx, dy: dy)
+  }
+  override func collectHover(_ point: CGPoint, path: String, into: inout [(String, _HoverNode, CGPoint)]) {
+    guard let p = untransformed(point) else { return }
+    children[0].collectHover(p, path: path + "/0", into: &into)
+  }
   override func draw(_ context: CGContext) {
     let t = transform(frame.size)
     CGContextSaveGState(context)
@@ -51,9 +74,7 @@ internal final class _TransformNode: _ViewNode {
     CGContextRestoreGState(context)
   }
   override func hit(_ point: CGPoint) -> _ViewNode? {
-    let t = CGAffineTransformInvert(transform(frame.size))
-    let local = CGPoint(x: point.x - frame._minX, y: point.y - frame._minY)
-    let p = CGPoint(x: t.a * local.x + t.c * local.y + t.tx + frame._minX, y: t.b * local.x + t.d * local.y + t.ty + frame._minY)
+    guard let p = untransformed(point) else { return nil }
     return children[0].hit(p)
   }
 }
@@ -122,9 +143,22 @@ extension CGSize {
 /// Draws its content with a change to the graphics state.
 internal final class _DrawEffectNode: _ViewNode {
   let apply: (CGContext, CGRect) -> Bool
+  /// False for content that is not shown (hidden, fully transparent):
+  /// clicks, scroll, and the pointer go through it, as in SwiftUI.
+  var hitTestable = true
+  /// Extra pixels around its content's drawn bounds (e.g. shadow/blur).
+  var margin: CGFloat = 0
   init(content: _ViewNode, environment: EnvironmentValues, apply: @escaping (CGContext, CGRect) -> Bool) {
     self.apply = apply
     super.init(environment: environment, children: [content])
+  }
+  override func hit(_ point: CGPoint) -> _ViewNode? { return hitTestable ? super.hit(point) : nil }
+  override func hitsContent(_ point: CGPoint) -> Bool { return hitTestable && super.hitsContent(point) }
+  override func scroll(at point: CGPoint, dx: CGFloat, dy: CGFloat) -> Bool {
+    return hitTestable && super.scroll(at: point, dx: dx, dy: dy)
+  }
+  override func collectHover(_ point: CGPoint, path: String, into: inout [(String, _HoverNode, CGPoint)]) {
+    if hitTestable { super.collectHover(point, path: path, into: &into) }
   }
   override func draw(_ context: CGContext) {
     CGContextSaveGState(context)
@@ -136,14 +170,23 @@ internal final class _DrawEffectNode: _ViewNode {
 internal protocol _DrawingModifier: ViewModifier where Body == Never {
   /// Changes `context` for the content; false skips drawing it.
   func apply(_ context: CGContext, _ frame: CGRect, _ environment: EnvironmentValues) -> Bool
+  /// Whether the content is shown at all (hit testing skips it if not).
+  var _shows: Bool { get }
+  /// Extra pixels this effect can draw outside its content's bounds.
+  var _drawnMargin: CGFloat { get }
 }
 extension _DrawingModifier {
+  var _shows: Bool { return true }
+  var _drawnMargin: CGFloat { return 0 }
   public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
                                body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
     let m = modifier.value
     let env = inputs.environment
     let content = body(_Graph(), inputs).node
-    return _ViewOutputs(_DrawEffectNode(content: content, environment: env) { m.apply($0, $1, env) })
+    let node = _DrawEffectNode(content: content, environment: env) { m.apply($0, $1, env) }
+    node.hitTestable = m._shows
+    node.margin = m._drawnMargin
+    return _ViewOutputs(node)
   }
   public func body(content: Content) -> Never { fatalError("no body") }
 }
@@ -163,6 +206,7 @@ public struct _OpacityEffect: _DrawingModifier, Animatable, Equatable {
     CGContextSetAlpha(context, _CGContextGetAlpha(context) * CGFloat(max(0, min(1, opacity))))
     return opacity > 0
   }
+  var _shows: Bool { return opacity > 0 }
 }
 
 @frozen
@@ -180,6 +224,9 @@ public struct _ShadowEffect: _DrawingModifier, Equatable {
                                 color.resolve(in: environment).cgColor)
     return true
   }
+  var _drawnMargin: CGFloat {
+    return max(0, radius * 2) + max(Swift.abs(offset.width), Swift.abs(offset.height))
+  }
   public static func == (a: _ShadowEffect, b: _ShadowEffect) -> Bool {
     return a.color == b.color && a.radius == b.radius && a.offset.width == b.offset.width && a.offset.height == b.offset.height
   }
@@ -194,6 +241,7 @@ public struct _BlurEffect: _DrawingModifier, Equatable {
     isOpaque = opaque
   }
   func apply(_ context: CGContext, _ frame: CGRect, _ environment: EnvironmentValues) -> Bool { return true }
+  var _drawnMargin: CGFloat { return max(0, radius * 2) }
 }
 
 @frozen
@@ -311,6 +359,7 @@ public struct _GeometryGroupEffect: _DrawingModifier, Equatable {
 public struct _HiddenModifier: _DrawingModifier, Equatable {
   @inlinable public init() {}
   func apply(_ context: CGContext, _ frame: CGRect, _ environment: EnvironmentValues) -> Bool { return false }
+  var _shows: Bool { return false }
 }
 
 public enum BlendMode: Sendable, Equatable, Hashable {
@@ -348,10 +397,10 @@ internal final class _ProposalNode: _ViewNode {
     self.change = change
     super.init(environment: environment, children: [content])
   }
-  override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { return children[0].sizeThatFits(change(proposal)) }
+  override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { return children[0].measure(change(proposal)) }
   override func place(in rect: CGRect) {
     frame = rect
-    let s = children[0].sizeThatFits(change(ProposedViewSize(rect.size)))
+    let s = children[0].measure(change(ProposedViewSize(rect.size)))
     children[0].place(in: CGRect(origin: Alignment.center.origin(of: s, in: rect), size: s))
   }
 }
@@ -383,7 +432,7 @@ internal final class _AspectNode: _ViewNode {
     super.init(environment: environment, children: [content])
   }
   func target(_ proposal: ProposedViewSize) -> CGSize {
-    let ideal = children[0].sizeThatFits(.unspecified)
+    let ideal = children[0].measure(.unspecified)
     let r = ratio ?? (ideal.height > 0 ? ideal.width / ideal.height : 1)
     // One dimension proposed: the other follows from the ratio.
     if r > 0, let w = proposal.width, proposal.height == nil, w.isFinite { return CGSize(width: w, height: w / r) }
@@ -395,11 +444,11 @@ internal final class _AspectNode: _ViewNode {
     return byWidth.height <= p.height ? byWidth : byHeight
   }
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
-    return children[0].sizeThatFits(ProposedViewSize(target(proposal)))
+    return children[0].measure(ProposedViewSize(target(proposal)))
   }
   override func place(in rect: CGRect) {
     frame = rect
-    let s = children[0].sizeThatFits(ProposedViewSize(target(ProposedViewSize(rect.size))))
+    let s = children[0].measure(ProposedViewSize(target(ProposedViewSize(rect.size))))
     children[0].place(in: CGRect(origin: Alignment.center.origin(of: s, in: rect), size: s))
   }
 }
@@ -423,7 +472,7 @@ internal final class _PositionNode: _ViewNode {
   }
   override func place(in rect: CGRect) {
     frame = rect
-    let s = children[0].sizeThatFits(.unspecified)
+    let s = children[0].measure(.unspecified)
     children[0].place(in: CGRect(origin: CGPoint(x: rect._minX + position.x - s.width / 2,
                                                  y: rect._minY + position.y - s.height / 2), size: s))
   }
@@ -462,6 +511,8 @@ public struct _AllowsHitTestingModifier: _NodeModifier {
 internal final class _NoHitNode: _ViewNode {
   override func hit(_ point: CGPoint) -> _ViewNode? { return nil }
   override func hitsContent(_ point: CGPoint) -> Bool { return false }
+  override func scroll(at point: CGPoint, dx: CGFloat, dy: CGFloat) -> Bool { return false }
+  override func collectHover(_ point: CGPoint, path: String, into: inout [(String, _HoverNode, CGPoint)]) {}
 }
 /// contentShape: the whole frame counts as content for gestures.
 internal final class _ContentShapeNode: _ViewNode {
@@ -519,15 +570,23 @@ public struct _TaskModifier: ViewModifier {
     let key = inputs.base.path + "#task-life"
     inputs.base.context.lifecycle(key, appear: {
       box.task = Task(priority: m.priority) { await m.action() }
-    }, disappear: { box.task?.cancel() })
+    }, disappear: { box.reset() })
     return body(_Graph(), inputs)
   }
   public func body(content: Content) -> Never { fatalError("no body") }
   public typealias Body = Never
 }
-final class _TaskBox {
+/// A view's task: cancelled and forgotten when the view goes, so one that
+/// comes back runs its task again.
+final class _TaskBox: _PrunableState {
   var task: Task<Void, Never>?
   var value: Any?
+  func reset() {
+    task?.cancel()
+    task = nil
+    value = nil
+  }
+  deinit { task?.cancel() }
 }
 
 @frozen
@@ -549,7 +608,7 @@ public struct _TaskValueModifier<Value: Equatable>: ViewModifier {
       box.value = m.value
       box.task = Task(priority: m.priority) { await m.action() }
     }
-    inputs.base.context.lifecycle(inputs.base.path + "#taskv-life", appear: nil, disappear: { box.task?.cancel() })
+    inputs.base.context.lifecycle(inputs.base.path + "#taskv-life", appear: nil, disappear: { box.reset() })
     return body(_Graph(), inputs)
   }
   public func body(content: Content) -> Never { fatalError("no body") }
@@ -739,6 +798,16 @@ public struct _TraitWritingModifier<Trait: _ViewTraitKey>: ViewModifier {
     return _ViewOutputs(_TraitNode(key: ObjectIdentifier(Trait.self), value: modifier.value.value, content: content,
                                    environment: inputs.environment))
   }
+  /// Each element of the content gets the trait (a tag on a ForEach tags
+  /// every row), as in SwiftUI.
+  public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs,
+                                   body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
+    let value = modifier.value.value
+    let nodes = body(_Graph(), inputs).nodes.map { n -> _ViewNode in
+      _TraitNode(key: ObjectIdentifier(Trait.self), value: value, content: n, environment: inputs.base.environment)
+    }
+    return _ViewListOutputs(nodes)
+  }
   public func body(content: Content) -> Never { fatalError("no body") }
   public typealias Body = Never
 }
@@ -808,6 +877,13 @@ public struct IDView<Content: View, ID: Hashable>: View {
   public static func _makeView(view: _GraphValue<IDView>, inputs: _ViewInputs) -> _ViewOutputs {
     let v = view.value
     return Content._makeView(view: _GraphValue({ v.content }), inputs: inputs.named("id:\(v.id.hashValue)"))
+  }
+  /// In a container the content's elements stay elements, under the new
+  /// identity.
+  public static func _makeViewList(view: _GraphValue<IDView>, inputs: _ViewListInputs) -> _ViewListOutputs {
+    let v = view.value
+    return Content._makeViewList(view: _GraphValue({ v.content }),
+                                 inputs: _ViewListInputs(inputs.base.named("id:\(v.id.hashValue)")))
   }
 }
 extension View {

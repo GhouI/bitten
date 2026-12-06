@@ -434,24 +434,29 @@ extension String.Index {
   /// This index in another view of the same string, when it is a valid
   /// position there.
   public func samePosition(in utf8: String.UTF8View) -> String.UTF8View.Index? {
-    return transcodedOffset == 0 ? String.Index(_byteAt: _encodedOffset) : nil
+    if transcodedOffset != 0 || _encodedOffset < 0 || _encodedOffset > utf8._guts.count { return nil }
+    return String.Index(_byteAt: _encodedOffset)
   }
 
   public func samePosition(in unicodeScalars: String.UnicodeScalarView) -> String.UnicodeScalarIndex? {
     let g = unicodeScalars._guts
-    if transcodedOffset != 0 || _encodedOffset > g.count || g.scalarAlign(_encodedOffset) != _encodedOffset { return nil }
+    if transcodedOffset != 0 || _encodedOffset < 0 || _encodedOffset > g.count || g.scalarAlign(_encodedOffset) != _encodedOffset { return nil }
     return String.Index(_scalarAt: _encodedOffset)
   }
 
   public func samePosition(in utf16: String.UTF16View) -> String.UTF16View.Index? {
     let g = utf16._guts
-    if _encodedOffset > g.count || g.scalarAlign(_encodedOffset) != _encodedOffset { return nil }
-    return transcodedOffset == 0 ? String.Index(_scalarAt: _encodedOffset) : self
+    if _encodedOffset < 0 || _encodedOffset > g.count || g.scalarAlign(_encodedOffset) != _encodedOffset { return nil }
+    if transcodedOffset != 0 {
+      if _encodedOffset >= g.count || g.fastUTF8ScalarLength(startingAt: _encodedOffset) != 4 { return nil }
+      return self
+    }
+    return String.Index(_scalarAt: _encodedOffset)
   }
 
   public func samePosition(in characters: String) -> String.Index? {
     let g = characters._guts
-    if transcodedOffset != 0 || !g.isCharacterBoundary(_encodedOffset) { return nil }
+    if transcodedOffset != 0 || _encodedOffset < 0 || _encodedOffset > g.count || !g.isCharacterBoundary(_encodedOffset) { return nil }
     return String.Index(_characterAt: _encodedOffset, stride: 0)
   }
 }

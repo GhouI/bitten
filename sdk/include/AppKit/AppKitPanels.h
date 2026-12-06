@@ -41,7 +41,10 @@
 @property (nullable, copy) NSArray<NSString *> *allowedFileTypes;
 @property BOOL allowsOtherFileTypes;
 @property (nullable, strong) NSView *accessoryView;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wincompatible-property-type"
 @property (nullable, weak) id<NSOpenSavePanelDelegate> delegate;
+#pragma clang diagnostic pop
 @property (getter=isExpanded, readonly) BOOL expanded;
 @property BOOL canCreateDirectories;
 @property BOOL canSelectHiddenExtension;

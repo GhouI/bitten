@@ -6,6 +6,7 @@
  * consumed by next(). An async let is 80 words in the parent's frame
  * (NumWords_AsyncLet): our bookkeeping, then the child task itself when it
  * fits. */
+#include <sched.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -28,6 +29,7 @@ struct sw_group {
     sw_task *owner;
     void *record;          /* cancellation record on the owner */
     void *first_error;     /* discarding groups: the first child error */
+    void *body_error;      /* waitAll: error thrown by the group's body */
 };
 _Static_assert(sizeof(struct sw_group) <= 32 * sizeof(void *), "task group storage");
 enum { SW_GROUP_DISCARD_RESULTS = 1 << 8 };
@@ -114,22 +116,25 @@ static void cancel_children(struct sw_group *g) {
     sw_group_cancel(g);
     sw_task *owner = g->owner;
     if (!owner) return;
-    /* children of the owner that belong to this group */
-    pthread_mutex_lock(&owner->lock);
-    sw_task *list[64];
-    size_t n = 0;
-    for (sw_task *c = owner->first_child; c; c = c->next_sibling) {
-        if (c->group != g) continue;
-        if (n == 64) break;
-        sw_retain((sw_heap_object *)c);
-        list[n++] = c;
+    for (;;) {
+        /* children of the owner that belong to this group */
+        pthread_mutex_lock(&owner->lock);
+        sw_task *list[64];
+        size_t n = 0;
+        for (sw_task *c = owner->first_child; c; c = c->next_sibling) {
+            if (c->group != g) continue;
+            if (atomic_load(&c->status) & (SW_TS_CANCELLED | SW_TS_COMPLETE)) continue;
+            if (n == 64) break;
+            sw_retain((sw_heap_object *)c);
+            list[n++] = c;
+        }
+        pthread_mutex_unlock(&owner->lock);
+        for (size_t i = 0; i < n; i++) {
+            sw_task_cancel(list[i]);
+            sw_release((sw_heap_object *)list[i]);
+        }
+        if (n < 64) break;
     }
-    pthread_mutex_unlock(&owner->lock);
-    for (size_t i = 0; i < n; i++) {
-        sw_task_cancel(list[i]);
-        sw_release((sw_heap_object *)list[i]);
-    }
-    if (n == 64) cancel_children(g); /* more than fit at once: cancelled ones are skipped quickly */
 }
 
 static void d_swift_taskGroup_cancelAll(struct sw_group *g) { cancel_children(g); }
@@ -185,8 +190,14 @@ void sw_group_child_completed(struct sw_group *g, sw_task *child) {
         if (g->waiter && g->pending == 0) {
             w = g->waiter;
             g->waiter = NULL;
-            error = g->first_error;
-            g->first_error = NULL;
+            if (g->body_error) {
+                error = g->body_error;
+                g->body_error = NULL;
+                if (g->first_error) { sw_unknown_release(g->first_error); g->first_error = NULL; }
+            } else {
+                error = g->first_error;
+                g->first_error = NULL;
+            }
         }
         pthread_mutex_unlock(&g->lock);
         consumed(g, child);
@@ -214,13 +225,16 @@ void sw_group_child_completed(struct sw_group *g, sw_task *child) {
         g->ready_head = r->wait_next;
         if (!g->ready_head) g->ready_tail = NULL;
         g->pending--;
+        void *error = NULL;
         if (g->pending == 0) {
             w = g->waiter;
             g->waiter = NULL;
+            error = g->body_error;
+            g->body_error = NULL;
         }
         pthread_mutex_unlock(&g->lock);
         consumed(g, r);
-        if (w) sw_task_resume_waiter(w, NULL);
+        if (w) sw_task_resume_waiter(w, error);
         return;
     }
     pthread_mutex_unlock(&g->lock);
@@ -265,26 +279,38 @@ SW_ASYNC void swift_taskGroup_waitAll(void *result, sw_actx *caller SW_ACTX, str
                                       sw_actx *call_ctx) {
     sw_task *self = sw_cur_task;
     pthread_mutex_lock(&g->lock);
-    while (g->ready_head) {
-        sw_task *r = g->ready_head;
-        g->ready_head = r->wait_next;
-        if (!g->ready_head) g->ready_tail = NULL;
-        g->pending--;
-        consumed(g, r);
-    }
+    sw_task *drained = g->ready_head;
+    g->ready_head = g->ready_tail = NULL;
+    for (sw_task *r = drained; r; r = r->wait_next) g->pending--;
     if (g->pending == 0) {
         void *error = body_error ? body_error : g->first_error;
-        if (!body_error) g->first_error = NULL;
+        if (body_error && g->first_error) {
+            sw_unknown_release(g->first_error);
+            g->first_error = NULL;
+        } else if (!body_error) {
+            g->first_error = NULL;
+        }
         pthread_mutex_unlock(&g->lock);
+        while (drained) {
+            sw_task *r = drained;
+            drained = r->wait_next;
+            consumed(g, r);
+        }
         return resume(caller, error);
     }
     self->wait_dest = NULL;
     self->wait_resume = (void *)resume;
     self->wait_throwing = 1;
     self->resume_context = caller;
+    g->body_error = body_error;
     g->waiter = self;
     g->waiter_all = 1;
     pthread_mutex_unlock(&g->lock);
+    while (drained) {
+        sw_task *r = drained;
+        drained = r->wait_next;
+        consumed(g, r);
+    }
 }
 DX_EXPORT("_swift_taskGroup_waitAll", swift_taskGroup_waitAll);
 
@@ -370,6 +396,9 @@ static void async_let_destroy(struct async_let *alet, void *buffer) {
     if (alet->has_value && !(st & SW_TS_ERROR) && t->result_type)
         vwt_of(t->result_type)->destroy(buffer, t->result_type);
     if (t->parent) sw_task_remove_child(t->parent, t);
+    /* Wait for any parent sw_task_cancel that saw t before removal to finish
+     * before destroying t's mutex and stack/heap storage. */
+    while (atomic_load(&t->cancel_pins) != 0) sched_yield();
     /* run the task's destroyer by hand: it is not reference counted */
     void (*destroy)(void *) = ((const sw_heap_metadata_header *)t->job.metadata - 1)->destroy;
     destroy(t);

@@ -145,11 +145,14 @@ NSAccessibilitySelectedTextChangedNotification NSAccessibilityAnnouncementReques
 # String constants whose value is their own name (Apple's convention for
 # keys and identifiers); some documented values differ and are listed in
 # STRING_VALUES.
+ATTRIBUTED_STRING_KEYS = """
+NSParagraphStyleAttributeName NSForegroundColorAttributeName NSFontAttributeName
+NSUnderlineStyleAttributeName NSBaselineOffsetAttributeName NSBackgroundColorAttributeName
+""".split()
+
 STRINGS = """
 NSWorkspaceApplicationKey NSValueTransformerNameBindingOption NSValueBinding NSTitleBinding
 NSMaxValueBinding NSHiddenBinding
-NSParagraphStyleAttributeName NSForegroundColorAttributeName NSFontAttributeName
-NSUnderlineStyleAttributeName NSBaselineOffsetAttributeName NSBackgroundColorAttributeName
 NSToolbarSidebarTrackingSeparatorItemIdentifier NSToolbarFlexibleSpaceItemIdentifier
 NSToolbarSpaceItemIdentifier NSToolbarToggleSidebarItemIdentifier NSToolbarShowColorsItemIdentifier
 NSToolbarShowFontsItemIdentifier NSToolbarPrintItemIdentifier NSToolbarCloudSharingItemIdentifier
@@ -215,6 +218,8 @@ def header():
     out.append("")
     for n in NOTIFICATIONS:
         out.append(f"APPKIT_EXTERN NSNotificationName const {n};")
+    for n in ATTRIBUTED_STRING_KEYS:
+        out.append(f"APPKIT_EXTERN NSAttributedStringKey const {n};")
     for n in STRINGS:
         out.append(f"APPKIT_EXTERN NSString *const {n};")
     for n in FLOATS:
@@ -230,7 +235,7 @@ def source():
         if c not in HANDWRITTEN:
             out.append(f"@implementation {c}\n@end")
     out.append("")
-    for n in NOTIFICATIONS + STRINGS:
+    for n in NOTIFICATIONS + ATTRIBUTED_STRING_KEYS + STRINGS:
         v = STRING_VALUES.get(n, n)
         out.append(f'NSString *const {n} = @"{v}";')
     for n, v in FLOATS.items():

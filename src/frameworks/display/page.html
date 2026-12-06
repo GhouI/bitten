@@ -138,7 +138,9 @@ function makeWindow(id) {
     w.buttons |= 1 << e.button; const p = at(e); send({t: "down", w: id, x: p.x, y: p.y, b: e.button, m: mods(e)}); e.preventDefault(); };
   canvas.onpointerup = (e) => { w.buttons &= ~(1 << e.button); const p = at(e);
     send({t: "up", w: id, x: p.x, y: p.y, b: e.button, m: mods(e)}); };
-  canvas.onpointermove = (e) => { const p = at(e);
+  canvas.onpointercancel = () => { w.buttons = 0; };
+  canvas.onlostpointercapture = () => { w.buttons = 0; };
+  canvas.onpointermove = (e) => { if (e.buttons === 0) w.buttons = 0; const p = at(e);
     send({t: w.buttons ? "drag" : "move", w: id, x: p.x, y: p.y, b: Math.log2(w.buttons || 1) | 0, m: mods(e)}); };
   canvas.oncontextmenu = (e) => e.preventDefault();
   canvas.onwheel = (e) => { const p = at(e); const k = e.deltaMode === 1 ? 16 : 1;

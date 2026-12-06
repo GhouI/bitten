@@ -101,6 +101,25 @@ static pthread_mutex_t shadow_lock = PTHREAD_MUTEX_INITIALIZER;
 const void *cf_resolve(const void *object) {
     if (!cf_is_constant(object)) return object;
     pthread_mutex_lock(&shadow_lock);
+    if (shadow_cap) {
+        size_t i = ((uintptr_t)object >> 4) & (shadow_cap - 1);
+        while (shadows[i].constant && shadows[i].constant != object) i = (i + 1) & (shadow_cap - 1);
+        if (shadows[i].constant == object) {
+            struct cf_string *s = shadows[i].string;
+            pthread_mutex_unlock(&shadow_lock);
+            return s;
+        }
+    }
+    pthread_mutex_unlock(&shadow_lock);
+
+    /* Construct outside shadow_lock: make_literal on NSConstantDictionary or
+     * NSConstantArray recursively calls cf_resolve on nested constant keys/values. */
+    struct cf_string *built = cf_is_constant_string(object) ? cf_string_from_constant(object)
+                                                            : (struct cf_string *)make_literal(object);
+    if (built && cf_is_cf(built))
+        atomic_store_explicit(&((struct cf_object *)built)->refs, LONG_MAX, memory_order_relaxed);
+
+    pthread_mutex_lock(&shadow_lock);
     if (shadow_count * 2 >= shadow_cap) {
         size_t ncap = shadow_cap ? shadow_cap * 2 : 256;
         struct shadow *nt = calloc(ncap, sizeof *nt);
@@ -116,14 +135,22 @@ const void *cf_resolve(const void *object) {
     }
     size_t i = ((uintptr_t)object >> 4) & (shadow_cap - 1);
     while (shadows[i].constant && shadows[i].constant != object) i = (i + 1) & (shadow_cap - 1);
+    struct cf_string *s;
     if (!shadows[i].constant) {
         shadows[i].constant = object;
-        shadows[i].string = cf_is_constant_string(object) ? cf_string_from_constant(object)
-                                                          : (struct cf_string *)make_literal(object);
+        shadows[i].string = built;
         shadow_count++;
+        s = built;
+        built = NULL;
+    } else {
+        s = shadows[i].string;
     }
-    struct cf_string *s = shadows[i].string;
     pthread_mutex_unlock(&shadow_lock);
+    if (built && cf_is_cf(built)) {
+        /* Another thread won the race; restore refcount to 1 and release duplicate. */
+        atomic_store_explicit(&((struct cf_object *)built)->refs, 1, memory_order_relaxed);
+        d_CFRelease(built);
+    }
     return s;
 }
 

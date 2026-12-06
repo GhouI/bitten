@@ -90,7 +90,10 @@ static void scan(void) {
 
 int ct_face_count(void) {
     pthread_once(&scanned, scan);
-    return nfaces;
+    pthread_mutex_lock(&lock);
+    int n = nfaces;
+    pthread_mutex_unlock(&lock);
+    return n;
 }
 
 struct ttf *ct_face_at(int i) {
@@ -218,11 +221,14 @@ struct ttf *ct_face_covering(const struct ttf *of, uint32_t c) {
     pthread_once(&scanned, scan);
     static const char *const fallbacks[] = {"DejaVu Sans", "Noto Sans", "FreeSans", "FreeSerif",
                                             "Noto Sans Symbols", "Noto Sans Symbols2", "Droid Sans Fallback", NULL};
-    for (int i = 0; fallbacks[i]; i++) {
+    pthread_mutex_lock(&lock);
+    struct ttf *found = NULL;
+    for (int i = 0; fallbacks[i] && !found; i++) {
         struct ttf *f = best_in_family(fallbacks[i], of->weight, of->italic);
-        if (f && ttf_glyph(f, c)) return f;
+        if (f && ttf_glyph(f, c)) found = f;
     }
-    for (int i = 0; i < nfaces; i++)
-        if (ttf_glyph(faces[i], c)) return faces[i];
-    return (struct ttf *)of;
+    for (int i = 0; i < nfaces && !found; i++)
+        if (ttf_glyph(faces[i], c)) found = faces[i];
+    pthread_mutex_unlock(&lock);
+    return found ? found : (struct ttf *)of;
 }

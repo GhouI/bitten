@@ -41,6 +41,7 @@ static bool valid_depth(int type, int depth) {
 }
 
 static uint8_t *inflate_all(const uint8_t *in, size_t n, size_t expect) {
+    if (n > 0xffffffffu || expect > 0xffffffffu) return NULL;
     uint8_t *out = malloc(expect ? expect : 1);
     if (!out) return NULL;
     dz_stream s;

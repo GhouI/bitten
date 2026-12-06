@@ -16,6 +16,7 @@ CGImageRef CGImageSourceCreateImageAtIndex(CGImageSourceRef src, size_t index, C
 
 int bn_blend_mode_for_operation(NSCompositingOperation op);
 NSImage *bn_asset_catalog_image(NSBundle *bundle, NSString *name);
+BOOL bn_asset_catalog_has(NSBundle *bundle, NSString *name);
 void bn_draw_symbol(CGContextRef c, const char *name, double x, double y, double w, double h, double r,
                     double g, double b, double a, int flipped);
 
@@ -384,6 +385,9 @@ static NSMutableDictionary<NSString *, NSImage *> *named_images;
     }
     return self;
 }
+- (void)dealloc {
+    if (_focus) CGContextRelease(_focus);
+}
 - (id)copyWithZone:(NSZone *)zone {
     NSImage *c = [[NSImage alloc] initWithSize:_size];
     c->_template = _template;
@@ -450,47 +454,10 @@ static NSImage *bn_icns_image(NSImage *img, NSData *data) {
 - (instancetype)initByReferencingFile:(NSString *)file { return [self initWithContentsOfFile:file]; }
 - (instancetype)initByReferencingURL:(NSURL *)url { return [self initWithContentsOfURL:url]; }
 
-/* Whether a bundle's Assets.car names an asset: the catalog stores each
- * asset's name as plain text in its facet keys. */
+/* Whether a bundle's Assets.car names an asset: O(1) lookup in the parsed
+ * catalog's FACETKEYS table. */
 static BOOL asset_catalog_has(NSBundle *bundle, NSString *name) {
-    static NSMutableDictionary<NSString *, NSData *> *catalogs;
-    NSString *path = [bundle pathForResource:@"Assets" ofType:@"car"];
-    if (!path || !name.length) return NO;
-    NSData *car;
-    @synchronized([NSImage class]) {
-        if (!catalogs) catalogs = [NSMutableDictionary dictionary];
-        car = catalogs[path];
-        if (!car) {
-            car = [NSData dataWithContentsOfFile:path] ?: [NSData data];
-            catalogs[path] = car;
-        }
-    }
-    /* Each name is looked for once per catalog (a catalog is megabytes). */
-    static NSMutableDictionary<NSString *, NSNumber *> *answers;
-    NSString *key = [path stringByAppendingFormat:@"\n%@", name];
-    @synchronized([NSImage class]) {
-        if (!answers) answers = [NSMutableDictionary dictionary];
-        NSNumber *known = answers[key];
-        if (known) return known.boolValue;
-    }
-    BOOL found = NO;
-    NSData *needle = [name dataUsingEncoding:NSUTF8StringEncoding];
-    if (needle.length && car.length >= needle.length) {
-        const unsigned char *h = car.bytes, *n = needle.bytes;
-        size_t hl = car.length, nl = needle.length;
-        for (const unsigned char *at = memmem(h, hl, n, nl); at; at = memmem(at + 1, hl - (size_t)(at + 1 - h), n, nl)) {
-            size_t i = (size_t)(at - h);
-            /* A whole name: not part of a longer identifier. */
-            unsigned char after = i + nl < hl ? h[i + nl] : 0;
-            unsigned char before = i ? h[i - 1] : 0;
-            if (after > ' ' && after != '"' && after < 0x80 && (isalnum(after) || after == '.' || after == '_' || after == '-')) continue;
-            if (before && (isalnum(before) || before == '.' || before == '_' || before == '-')) continue;
-            found = YES;
-            break;
-        }
-    }
-    @synchronized([NSImage class]) { answers[key] = @(found); }
-    return found;
+    return bn_asset_catalog_has(bundle, name);
 }
 /* Names looked up and not found: asked again, they cost nothing (until
  * an image takes the name). */
@@ -571,7 +538,8 @@ static NSMutableSet<NSString *> *missing_images;
 - (NSImage *)imageWithSymbolConfiguration:(NSImageSymbolConfiguration *)configuration {
     NSImage *c = [self copy];
     c->_symbolConfiguration = configuration;
-    if (configuration->_pointSize > 0) c->_size = NSMakeSize(configuration->_pointSize, configuration->_pointSize);
+    if (configuration && configuration->_pointSize > 0)
+        c->_size = NSMakeSize(configuration->_pointSize, configuration->_pointSize);
     return c;
 }
 
@@ -606,11 +574,22 @@ static NSMutableSet<NSString *> *missing_images;
 - (NSData *)TIFFRepresentation { return nil; }
 
 - (void)drawInRect:(NSRect)rect {
-    CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+    NSGraphicsContext *gc = [NSGraphicsContext currentContext];
+    CGContextRef c = gc.CGContext;
     if (!c) return;
     if (_reps.count) {
         CGImageRef img = [_reps[0] CGImageForProposedRect:NULL context:nil hints:nil];
-        if (img) CGContextDrawImage(c, rect, img);
+        if (img) {
+            if (gc.isFlipped) {
+                CGContextSaveGState(c);
+                CGContextTranslateCTM(c, 0, NSMinY(rect) + NSMaxY(rect));
+                CGContextScaleCTM(c, 1, -1);
+                CGContextDrawImage(c, rect, img);
+                CGContextRestoreGState(c);
+            } else {
+                CGContextDrawImage(c, rect, img);
+            }
+        }
         return;
     }
     if (_handler) {
@@ -671,11 +650,33 @@ static NSMutableSet<NSString *> *missing_images;
     CGContextRestoreGState(c);
 }
 - (void)drawInRect:(NSRect)dst fromRect:(NSRect)src operation:(NSCompositingOperation)op fraction:(CGFloat)alpha {
-    CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+    NSGraphicsContext *gc = [NSGraphicsContext currentContext];
+    CGContextRef c = gc.CGContext;
     if (c) {
         CGContextSaveGState(c);
         CGContextSetAlpha(c, alpha);
         CGContextSetBlendMode(c, (CGBlendMode)bn_blend_mode_for_operation(op));
+    }
+    if (c && !NSIsEmptyRect(src) && _size.width > 0 && _size.height > 0 &&
+        !(src.origin.x == 0 && src.origin.y == 0 && src.size.width == _size.width && src.size.height == _size.height)) {
+        CGImageRef full = [self CGImageForProposedRect:NULL context:gc hints:nil];
+        if (full) {
+            CGFloat pw = (CGFloat)CGImageGetWidth(full), ph = (CGFloat)CGImageGetHeight(full);
+            CGFloat sx = pw / _size.width, sy = ph / _size.height;
+            CGRect crop = CGRectMake(src.origin.x * sx, ph - (src.origin.y + src.size.height) * sy,
+                                     src.size.width * sx, src.size.height * sy);
+            CGImageRef sub = CGImageCreateWithImageInRect(full, crop);
+            if (sub) {
+                if (gc.isFlipped) {
+                    CGContextTranslateCTM(c, 0, NSMinY(dst) + NSMaxY(dst));
+                    CGContextScaleCTM(c, 1, -1);
+                }
+                CGContextDrawImage(c, dst, sub);
+                CGImageRelease(sub);
+                CGContextRestoreGState(c);
+                return;
+            }
+        }
     }
     [self drawInRect:dst];
     if (c) CGContextRestoreGState(c);
@@ -687,12 +688,13 @@ static NSMutableSet<NSString *> *missing_images;
 /* lockFocus: drawing goes into a bitmap that becomes the image. */
 - (void)lockFocus {
     size_t w = (size_t)MAX(1, _size.width), h = (size_t)MAX(1, _size.height);
+    if (_focus) CGContextRelease(_focus);
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     _focus = CGBitmapContextCreate(NULL, w, h, 8, 0, space, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
     CGColorSpaceRelease(space);
     _savedContext = [NSGraphicsContext currentContext];
-    if (_reps.count) [self drawInRect:NSMakeRect(0, 0, w, h)];
     [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:_focus flipped:NO]];
+    if (_reps.count) [self drawInRect:NSMakeRect(0, 0, w, h)];
 }
 - (void)unlockFocus {
     [NSGraphicsContext setCurrentContext:_savedContext];

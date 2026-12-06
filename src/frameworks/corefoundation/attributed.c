@@ -208,11 +208,18 @@ static void d_CFAttributedStringReplaceString(struct cf_attributed *a, CFRange r
     for (CFIndex i = 0; i < rl; i++) attrs[r.location + i] = d_CFRetain(fill ? fill : empty);
     for (CFIndex i = r.location + r.length; i < a->length; i++) attrs[i - r.length + rl] = d_CFRetain(a->attrs[i]);
     if (empty) d_CFRelease(empty);
+    Ref s = CALL(Ref, CFStringCreateWithBytes, (Ref, const uint8_t *, CFIndex, uint32_t, Boolean))(
+        NULL, (const uint8_t *)chars, n * 2, UTF16LE, 0);
+    if (!s) {
+        for (CFIndex i = 0; i < n; i++) d_CFRelease(attrs[i]);
+        free(attrs);
+        free(chars);
+        free(old);
+        return;
+    }
     for (CFIndex i = 0; i < a->length; i++) d_CFRelease(a->attrs[i]);
     free(a->attrs);
     a->attrs = attrs;
-    Ref s = CALL(Ref, CFStringCreateWithBytes, (Ref, const uint8_t *, CFIndex, uint32_t, Boolean))(
-        NULL, (const uint8_t *)chars, n * 2, UTF16LE, 0);
     d_CFRelease(a->string);
     a->string = s;
     a->length = n;

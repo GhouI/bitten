@@ -18,7 +18,7 @@ static int16_t s16(const uint8_t *p) { return (int16_t)u16(p); }
 static uint32_t u32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 #define TAG(a, b, c, d) ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (uint32_t)(d))
 
-static bool in(const struct ttf *f, uint32_t off, uint32_t len) { return off <= f->size && len <= f->size - off; }
+static bool in(const struct ttf *f, uint64_t off, uint64_t len) { return off <= f->size && len <= f->size - off; }
 
 const uint8_t *ttf_table(const struct ttf *f, uint32_t tag, uint32_t *length) {
     const uint8_t *d = f->data + f->offset;
@@ -209,7 +209,7 @@ uint16_t ttf_glyph(const struct ttf *f, uint32_t c) {
     if (f->cmap_format == 12) {
         if (!in(f, f->cmap_sub, 16)) return 0;
         uint32_t n = u32(t + 12), lo = 0, hi = n;
-        if (!in(f, f->cmap_sub + 16, n * 12)) return 0;
+        if (!in(f, (uint64_t)f->cmap_sub + 16, (uint64_t)n * 12)) return 0;
         while (lo < hi) {
             uint32_t mid = (lo + hi) / 2;
             const uint8_t *g = t + 16 + 12 * mid;
@@ -232,15 +232,15 @@ static bool glyph_range(const struct ttf *f, uint16_t g, uint32_t *off, uint32_t
     if (g >= f->num_glyphs) return false;
     uint32_t a, b;
     if (f->loca_long) {
-        if (!in(f, f->loca + 4u * g, 8)) return false;
-        a = u32(f->data + f->loca + 4 * g);
-        b = u32(f->data + f->loca + 4 * g + 4);
+        if (!in(f, (uint64_t)f->loca + 4ULL * g, 8)) return false;
+        a = u32(f->data + f->loca + 4u * g);
+        b = u32(f->data + f->loca + 4u * g + 4);
     } else {
-        if (!in(f, f->loca + 2u * g, 4)) return false;
-        a = 2u * u16(f->data + f->loca + 2 * g);
-        b = 2u * u16(f->data + f->loca + 2 * g + 2);
+        if (!in(f, (uint64_t)f->loca + 2ULL * g, 4)) return false;
+        a = 2u * u16(f->data + f->loca + 2u * g);
+        b = 2u * u16(f->data + f->loca + 2u * g + 2);
     }
-    if (b <= a || !in(f, f->glyf + a, b - a) || b - a < 10) return false;
+    if (b <= a || !in(f, (uint64_t)f->glyf + a, b - a) || b - a < 10) return false;
     *off = f->glyf + a;
     *len = b - a;
     return true;
@@ -268,8 +268,12 @@ static void simple_outline(const struct ttf *f, uint32_t off, uint32_t len, int 
     uint16_t ilen = u16(ends + 2 * contours);
     const uint8_t *q = ends + 2 * contours + 2 + ilen;
     if (q > end || npoints <= 0 || npoints > 65535) return;
-    uint8_t *flags = malloc((size_t)npoints);
-    CGFloat *xs = malloc((size_t)npoints * sizeof *xs), *ys = malloc((size_t)npoints * sizeof *ys);
+    uint8_t sflags[256];
+    CGFloat sxs[256], sys[256];
+    bool heap = npoints > 256;
+    uint8_t *flags = heap ? malloc((size_t)npoints) : sflags;
+    CGFloat *xs = heap ? malloc((size_t)npoints * sizeof *xs) : sxs;
+    CGFloat *ys = heap ? malloc((size_t)npoints * sizeof *ys) : sys;
     if (!flags || !xs || !ys) goto done;
     for (int i = 0; i < npoints;) {             /* flags, with repeats */
         if (q >= end) goto done;
@@ -303,12 +307,20 @@ static void simple_outline(const struct ttf *f, uint32_t off, uint32_t len, int 
         int s = -1;
         for (int k = 0; k < n; k++) if (flags[first + k] & 1) { s = k; break; }
         CGFloat sx, sy;
-        if (s >= 0) { sx = xs[first + s]; sy = ys[first + s]; }
-        else { s = 0; sx = (xs[first] + xs[last]) / 2; sy = (ys[first] + ys[last]) / 2; }
-        cg_path_move(path, tp(t, sx, sy));
         bool have_ctrl = false;
         CGFloat cx = 0, cy = 0;
-        for (int k = 1; k <= n; k++) {
+        int kend = n;
+        if (s >= 0) {
+            sx = xs[first + s]; sy = ys[first + s];
+        } else {
+            s = 0;
+            sx = (xs[first] + xs[last]) / 2; sy = (ys[first] + ys[last]) / 2;
+            have_ctrl = true;
+            cx = xs[first]; cy = ys[first];
+            kend = n - 1;
+        }
+        cg_path_move(path, tp(t, sx, sy));
+        for (int k = 1; k <= kend; k++) {
             int i = first + (s + k) % n;
             CGFloat x = xs[i], y = ys[i];
             if (flags[i] & 1) {
@@ -329,9 +341,11 @@ static void simple_outline(const struct ttf *f, uint32_t off, uint32_t len, int 
         first = last + 1;
     }
 done:
-    free(flags);
-    free(xs);
-    free(ys);
+    if (heap) {
+        free(flags);
+        free(xs);
+        free(ys);
+    }
 }
 
 static void outline(const struct ttf *f, uint16_t g, const CGAffineTransform *t, struct cg_path *path, int depth) {

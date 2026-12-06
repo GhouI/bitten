@@ -285,6 +285,7 @@ static void d_swift_bitten_enqueueTaskOnMain(sw_task *t) { enqueue_main(&t->job)
 DX_FN(swift_bitten_enqueueTaskOnMain);
 
 static void d_swift_task_enqueueGlobalWithDelay(uint64_t delay, sw_job *job) {
+    if (delay > (uint64_t)INT64_MAX) return; /* effectively forever */
     need_dispatch();
     dq.after_f(dq.time(0, (int64_t)delay), dq.get_global_queue(dispatch_qos(sw_job_priority(job)), 0),
                job, run_on_generic);
@@ -298,8 +299,9 @@ static void d_swift_task_enqueueGlobalWithDeadline(long long sec, long long nsec
                                                    long long tnsec, int clock, sw_job *job) {
     struct timespec now;
     clock_gettime(clock_of(clock), &now);
-    long long delta = (sec - now.tv_sec) * 1000000000LL + (nsec - now.tv_nsec);
-    d_swift_task_enqueueGlobalWithDelay(delta > 0 ? (uint64_t)delta : 0, job);
+    __int128 delta = (__int128)(sec - now.tv_sec) * 1000000000LL + (__int128)(nsec - now.tv_nsec);
+    uint64_t delay = delta <= 0 ? 0 : (delta > (__int128)INT64_MAX ? UINT64_MAX : (uint64_t)delta);
+    d_swift_task_enqueueGlobalWithDelay(delay, job);
 }
 DX_FN(swift_task_enqueueGlobalWithDeadline);
 
@@ -460,6 +462,7 @@ DX_FN(swift_task_getCurrentThreadPriority);
 
 /* Calls fn(ctx) on a global queue after `ns` nanoseconds (Task.sleep). */
 static void d_bitten_after_f(uint64_t ns, void *ctx, void (*fn)(void *)) {
+    if (ns > (uint64_t)INT64_MAX) return;
     need_dispatch();
     dq.after_f(dq.time(0, (int64_t)ns), dq.get_global_queue(0, 0), ctx, fn);
 }

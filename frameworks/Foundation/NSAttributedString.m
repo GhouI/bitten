@@ -114,7 +114,7 @@ static void check(id s, NSRange r, const char *what) {
     return [m copy];
 }
 - (void)enumerateAttributesInRange:(NSRange)range options:(NSAttributedStringEnumerationOptions)opts
-                        usingBlock:(void (^)(NSDictionary *, NSRange, BOOL *))block {
+                        usingBlock:(void (NS_NOESCAPE ^)(NSDictionary *, NSRange, BOOL *))block {
     check(self, range, "enumerateAttributesInRange:options:usingBlock:");
     NSMutableArray *runs = [NSMutableArray array];
     NSUInteger i = range.location;
@@ -136,7 +136,7 @@ static void check(id s, NSRange r, const char *what) {
 }
 - (void)enumerateAttribute:(NSAttributedStringKey)name inRange:(NSRange)range
                    options:(NSAttributedStringEnumerationOptions)opts
-                usingBlock:(void (^)(id, NSRange, BOOL *))block {
+                usingBlock:(void (NS_NOESCAPE ^)(id, NSRange, BOOL *))block {
     check(self, range, "enumerateAttribute:inRange:options:usingBlock:");
     NSMutableArray *runs = [NSMutableArray array];
     NSUInteger i = range.location;

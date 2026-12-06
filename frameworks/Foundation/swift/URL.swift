@@ -467,7 +467,8 @@ extension URL: Codable {
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     let relative = try c.decode(String.self, forKey: .relative)
-    guard let u = URL(string: relative) else {
+    let base = try c.decodeIfPresent(URL.self, forKey: .base)
+    guard let u = URL(string: relative, relativeTo: base) else {
       throw DecodingError.dataCorruptedError(forKey: .relative, in: c, debugDescription: "Invalid URL string.")
     }
     self = u

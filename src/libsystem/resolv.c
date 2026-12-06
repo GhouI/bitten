@@ -18,6 +18,8 @@ struct resolver {
     struct __res_state host;
     const void *owner;
     struct resolver *next;
+    pthread_mutex_t lock;
+    int refs;
 };
 
 enum { RESOLVER_BUCKETS = 16 };
@@ -65,11 +67,18 @@ static int resolver_valid(const struct resolver *entry, const void *state) {
     return cookie.magic == resolver_magic(state) && cookie.host == &entry->host;
 }
 
-static void resolver_free(struct resolver **entry) {
+static void resolver_release(struct resolver *r) {
+    if (!r) return;
+    if (__atomic_sub_fetch(&r->refs, 1, __ATOMIC_ACQ_REL) != 0) return;
+    res_nclose(&r->host);
+    pthread_mutex_destroy(&r->lock);
+    free(r);
+}
+
+static void resolver_unlink(struct resolver **entry) {
     struct resolver *old = *entry;
     *entry = old->next;
-    res_nclose(&old->host);
-    free(old);
+    resolver_release(old);
 }
 
 static int d_res_9_ninit(void *state) {
@@ -77,7 +86,7 @@ static int d_res_9_ninit(void *state) {
     size_t bucket = resolver_bucket(state);
     pthread_mutex_lock(&resolver_locks[bucket]);
     struct resolver **old = resolver_find(bucket, state);
-    if (*old) resolver_free(old);
+    if (*old) resolver_unlink(old);
 
     struct resolver_cookie cookie = {0};
     struct resolver *entry = calloc(1, sizeof *entry);
@@ -91,6 +100,8 @@ static int d_res_9_ninit(void *state) {
             res_nclose(&entry->host);
             free(entry);
         } else {
+            pthread_mutex_init(&entry->lock, NULL);
+            entry->refs = 1;
             entry->owner = state;
             entry->next = resolvers[bucket];
             resolvers[bucket] = entry;
@@ -109,7 +120,7 @@ static void d_res_9_nclose(void *state) {
     pthread_mutex_lock(&resolver_locks[bucket]);
     struct resolver **entry = resolver_find(bucket, state);
     if (resolver_valid(*entry, state)) {
-        resolver_free(entry);
+        resolver_unlink(entry);
         memset(state, 0, sizeof(struct resolver_cookie));
     }
     pthread_mutex_unlock(&resolver_locks[bucket]);
@@ -127,12 +138,17 @@ static int resolver_query(void *state, const char *name, int cls, int type,
         pthread_mutex_unlock(&resolver_locks[bucket]);
         return resolver_result(-1, EINVAL, NETDB_INTERNAL);
     }
+    __atomic_add_fetch(&entry->refs, 1, __ATOMIC_RELAXED);
+    pthread_mutex_unlock(&resolver_locks[bucket]);
+
+    pthread_mutex_lock(&entry->lock);
     res_state host = &entry->host;
     errno = 0;
     int result = search ? res_nsearch(host, name, cls, type, answer, length)
                         : res_nquery(host, name, cls, type, answer, length);
     int error = errno, dns_error = host->res_h_errno;
-    pthread_mutex_unlock(&resolver_locks[bucket]);
+    pthread_mutex_unlock(&entry->lock);
+    resolver_release(entry);
     return resolver_result(result, error, dns_error);
 }
 

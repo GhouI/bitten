@@ -360,7 +360,7 @@ extension ContiguousArray: Equatable where Element: Equatable {
   @inlinable public static func == (lhs: ContiguousArray<Element>, rhs: ContiguousArray<Element>) -> Bool {
     let n = lhs.count
     if n != rhs.count { return false }
-    if n == 0 || lhs._buffer.identity == rhs._buffer.identity { return true }
+    if n == 0 { return true }
     var i = 0
     while i < n {
       if lhs[i] != rhs[i] { return false }

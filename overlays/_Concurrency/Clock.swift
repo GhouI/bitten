@@ -94,7 +94,12 @@ internal func _sleepCancellable(nanoseconds: UInt64) async throws {
 internal func _nanoseconds(_ d: Duration) -> UInt64 {
   if d <= .zero { return 0 }
   let c = d.components
-  return UInt64(c.seconds) &* 1_000_000_000 &+ UInt64(c.attoseconds / 1_000_000_000)
+  let sec = UInt64(c.seconds)
+  let (sNs, mulOverflow) = sec.multipliedReportingOverflow(by: 1_000_000_000)
+  if mulOverflow { return UInt64.max }
+  let frac = UInt64(c.attoseconds / 1_000_000_000)
+  let (total, addOverflow) = sNs.addingReportingOverflow(frac)
+  return addOverflow ? UInt64.max : total
 }
 
 public struct ContinuousClock: Clock, Sendable {

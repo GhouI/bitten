@@ -238,9 +238,20 @@
 /* ---- function constants: kept by index and by name as bytes ---- */
 
 static size_t data_type_size(MTLDataType t) {
-    switch (t) {
-    case MTLDataTypeBool: return 1;
-    case MTLDataTypeFloat2: return 8;
+    switch ((NSUInteger)t) {
+    case 53: case 45: case 49: return 1;                      /* Bool, Char, UChar */
+    case 54: case 46: case 50: case 16: case 37: case 41: return 2; /* Bool2, Char2, UChar2, Half, Short, UShort */
+    case 55: case 47: case 51: return 3;                      /* Bool3, Char3, UChar3 */
+    case 56: case 48: case 52: case 17: case 38: case 42: case 3: case 29: case 33: return 4;
+    case 18: case 39: case 43: return 6;                      /* Half3, Short3, UShort3 */
+    case 4: case 19: case 30: case 34: case 40: case 44: return 8; /* Float2, Half4, Int2, UInt2, Short4, UShort4 */
+    case 5: case 31: case 35: return 12;                      /* Float3, Int3, UInt3 */
+    case 6: case 32: case 36: case 7: return 16;              /* Float4, Int4, UInt4, Float2x2 */
+    case 8: case 10: return 24;                               /* Float2x3, Float3x2 */
+    case 9: case 13: return 32;                               /* Float2x4, Float4x2 */
+    case 11: return 36;                                       /* Float3x3 */
+    case 12: case 14: return 48;                              /* Float3x4, Float4x3 */
+    case 15: return 64;                                       /* Float4x4 */
     default: return 4;
     }
 }

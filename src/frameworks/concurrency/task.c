@@ -232,24 +232,26 @@ void sw_task_resume_waiter(sw_task *w, void *error) {
 }
 
 static void task_finish(sw_task *t, void *error) {
-    task_lock(t);
-    t->error = error;
-    sw_task *waiters = t->waiters;
-    t->waiters = NULL;
-    atomic_fetch_or(&t->status, SW_TS_COMPLETE | (error ? SW_TS_ERROR : 0));
-    task_unlock(t);
     if (t->release_closure && t->closure_context) sw_release(t->closure_context);
     t->closure_context = NULL;
-    /* An async let's task may be destroyed by its parent as soon as the
-     * parent is woken: read what we need first. */
+    task_lock(t);
+    t->error = error;
+    if (error) atomic_fetch_or(&t->status, SW_TS_ERROR);
+    sw_task *waiters = t->waiters;
+    t->waiters = NULL;
     struct sw_group *group = t->group;
     int async_let = t->async_let;
+    /* Deliver results to waiting tasks before publishing SW_TS_COMPLETE:
+     * an async let's parent may destroy t immediately once SW_TS_COMPLETE is set. */
+    for (sw_task *w = waiters; w; w = w->wait_next)
+        w->wait_error = sw_task_deliver(t, w->wait_dest);
+    atomic_fetch_or(&t->status, SW_TS_COMPLETE);
+    task_unlock(t);
     if (group) sw_group_child_completed(group, t);
     while (waiters) {
         sw_task *w = waiters;
         waiters = w->wait_next;
-        void *e = sw_task_deliver(t, w->wait_dest);
-        sw_task_resume_waiter(w, e);
+        sw_task_resume_waiter(w, w->wait_error);
     }
     if (!async_let) sw_release((sw_heap_object *)t);
 }
@@ -480,13 +482,58 @@ DX_FN(swift_task_escalate);
 void sw_task_cancel(sw_task *t) {
     uint32_t old = atomic_fetch_or(&t->status, SW_TS_CANCELLED);
     if (old & (SW_TS_CANCELLED | SW_TS_COMPLETE)) return;
+    struct {
+        struct sw_group *group;
+        void *fn;
+        void *ctx;
+    } recs_stack[32], *recs = recs_stack;
+    size_t nrecs = 0, cap_recs = 32;
+    sw_task *kids_stack[32], **kids = kids_stack;
+    size_t nkids = 0, cap_kids = 32;
+
     task_lock(t);
     for (struct sw_cancel_record *r = t->records; r; r = r->next) {
-        if (r->group) sw_group_cancel(r->group);
-        else ((sw_handler_fn)r->fn)(r->ctx);
+        if (nrecs == cap_recs) {
+            size_t nc = cap_recs * 2;
+            void *p = recs == recs_stack ? malloc(nc * sizeof *recs) : realloc(recs, nc * sizeof *recs);
+            if (!p) break;
+            if (recs == recs_stack) memcpy(p, recs_stack, nrecs * sizeof *recs);
+            recs = p;
+            cap_recs = nc;
+        }
+        recs[nrecs].group = r->group;
+        recs[nrecs].fn = r->fn;
+        recs[nrecs].ctx = r->ctx;
+        nrecs++;
     }
-    for (sw_task *c = t->first_child; c; c = c->next_sibling) sw_task_cancel(c);
+    for (sw_task *c = t->first_child; c; c = c->next_sibling) {
+        if (atomic_load(&c->status) & (SW_TS_CANCELLED | SW_TS_COMPLETE)) continue;
+        if (nkids == cap_kids) {
+            size_t nc = cap_kids * 2;
+            void *p = kids == kids_stack ? malloc(nc * sizeof *kids) : realloc(kids, nc * sizeof *kids);
+            if (!p) break;
+            if (kids == kids_stack) memcpy(p, kids_stack, nkids * sizeof *kids);
+            kids = p;
+            cap_kids = nc;
+        }
+        if (c->async_let) atomic_fetch_add(&c->cancel_pins, 1);
+        else sw_retain((sw_heap_object *)c);
+        kids[nkids++] = c;
+    }
     task_unlock(t);
+
+    for (size_t i = 0; i < nrecs; i++) {
+        if (recs[i].group) sw_group_cancel(recs[i].group);
+        else ((sw_handler_fn)recs[i].fn)(recs[i].ctx);
+    }
+    for (size_t i = 0; i < nkids; i++) {
+        int al = kids[i]->async_let;
+        sw_task_cancel(kids[i]);
+        if (al) atomic_fetch_sub(&kids[i]->cancel_pins, 1);
+        else sw_release((sw_heap_object *)kids[i]);
+    }
+    if (recs != recs_stack) free(recs);
+    if (kids != kids_stack) free(kids);
 }
 
 static void d_swift_task_cancel(sw_task *t) { sw_task_cancel(t); }

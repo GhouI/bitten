@@ -163,6 +163,7 @@
 - (instancetype)initWithPerceptualDuration:(CFTimeInterval)d bounce:(CGFloat)bounce {
     if ((self = [self init])) {
         if (d <= 0) d = 0.5;
+        if (bounce < -0.9999) bounce = -0.9999;
         _mass = 1;
         _stiffness = pow(2 * M_PI / d, 2);
         _damping = bounce >= 0 ? (1 - bounce) * 4 * M_PI / d : 4 * M_PI / (d * (1 + bounce));
@@ -236,7 +237,12 @@ static pthread_key_t stack_key;
 static pthread_once_t stack_once = PTHREAD_ONCE_INIT;
 static NSRecursiveLock *big_lock;
 
-static void stack_free(void *p) { CFRelease(p); }
+static void stack_free(void *p) {
+    NSMutableArray<BNTransaction *> *s = (__bridge_transfer NSMutableArray<BNTransaction *> *)p;
+    for (BNTransaction *t in [s reverseObjectEnumerator]) {
+        if (t->completion) dispatch_async(dispatch_get_main_queue(), t->completion);
+    }
+}
 static void stack_init(void) {
     pthread_key_create(&stack_key, stack_free);
     big_lock = [NSRecursiveLock new];
@@ -252,13 +258,14 @@ static NSMutableArray<BNTransaction *> *stack(void) {
     return (__bridge NSMutableArray *)p;
 }
 
-/* The innermost transaction, begun implicitly if none is open; an implicit
- * one is committed on the next main-queue turn, as Apple's are. */
+/* The innermost transaction, begun implicitly if none is open; on the main
+ * thread an implicit one is committed on the next main-queue turn. */
 static BNTransaction *current(void) {
     NSMutableArray *s = stack();
     if (!s.count) {
         [CATransaction begin];
-        dispatch_async(dispatch_get_main_queue(), ^{ [CATransaction flush]; });
+        if ([NSThread isMainThread])
+            dispatch_async(dispatch_get_main_queue(), ^{ [CATransaction flush]; });
     }
     return s.lastObject;
 }

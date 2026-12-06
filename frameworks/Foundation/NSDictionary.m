@@ -58,12 +58,12 @@ static id freeze(id self, CFMutableDictionaryRef table) {
 - (id)objectForKeyedSubscript:(id)key { return [self objectForKey:key]; }
 - (id)__swift_objectForKeyedSubscript:(id)key { return [self objectForKey:key]; }
 /* The keys in the order of their values, as the values compare. */
-- (NSArray *)keysSortedByValueUsingComparator:(NSComparator)cmp {
+- (NSArray *)keysSortedByValueUsingComparator:(NS_NOESCAPE NSComparator)cmp {
     return [self.allKeys sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
         return cmp([self objectForKey:a], [self objectForKey:b]);
     }];
 }
-- (NSArray *)keysSortedByValueWithOptions:(NSSortOptions)opts usingComparator:(NSComparator)cmp {
+- (NSArray *)keysSortedByValueWithOptions:(NSSortOptions)opts usingComparator:(NS_NOESCAPE NSComparator)cmp {
     return [self.allKeys sortedArrayWithOptions:opts usingComparator:^NSComparisonResult(id a, id b) {
         return cmp([self objectForKey:a], [self objectForKey:b]);
     }];

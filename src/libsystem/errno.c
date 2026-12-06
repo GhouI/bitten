@@ -72,10 +72,16 @@ DX_FN(__error);
 static char *d_strerror(int e) { return strerror(dx_errno_from_darwin(e)); }
 DX_FN(strerror);
 static int d_strerror_r(int e, char *buf, size_t len) {
-    const char *s = strerror(dx_errno_from_darwin(e));
-    if (!len) return 34;
-    strncpy(buf, s, len - 1);
-    buf[len - 1] = 0;
+    char tmp[256];
+    const char *s = strerror_r(dx_errno_from_darwin(e), tmp, sizeof tmp);
+    if (!len) return 34; /* ERANGE */
+    size_t slen = strlen(s);
+    if (slen >= len) {
+        memcpy(buf, s, len - 1);
+        buf[len - 1] = 0;
+        return 34; /* ERANGE */
+    }
+    memcpy(buf, s, slen + 1);
     return 0;
 }
 DX_FN(strerror_r);

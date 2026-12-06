@@ -153,6 +153,7 @@ static void collect_areas(NSView *v, NSPoint p, NSMutableArray *inside) {
     }
     if (current == responder) return YES;
     if (current && ![current resignFirstResponder]) return NO;
+    objc_setAssociatedObject(self, &kFirstResponderKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (responder && responder != self && ![responder becomeFirstResponder]) return NO;
     objc_setAssociatedObject(self, &kFirstResponderKey, responder == self ? nil : responder,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -210,7 +211,7 @@ void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow);
             fprintf(stderr, "; %lu gesture recognizers\n", (unsigned long)target.gestureRecognizers.count);
         }
         objc_setAssociatedObject(self, &kTrackingKey, target, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        if (!self.isKeyWindow) [self makeKeyAndOrderFront:nil];
+        if (!self.isKeyWindow && self.canBecomeKeyWindow) [self makeKeyAndOrderFront:nil];
         for (NSView *v = target; v; v = v.superview)
             if (v.acceptsFirstResponder) {
                 [self makeFirstResponder:v];
@@ -223,8 +224,9 @@ void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow);
     case NSEventTypeLeftMouseDragged:
     case NSEventTypeRightMouseDragged: {
         [self _bn_trackMouse:event];
-        NSView *target = objc_getAssociatedObject(self, &kTrackingKey);
-        [target ?: self.contentView mouseDragged:event];
+        NSView *target = objc_getAssociatedObject(self, &kTrackingKey) ?: self.contentView;
+        if (event.type == NSEventTypeRightMouseDragged) [target rightMouseDragged:event];
+        else [target mouseDragged:event];
         break;
     }
     case NSEventTypeLeftMouseUp:
@@ -284,6 +286,7 @@ void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow);
 
 @implementation NSResponder (BittenEvents)
 - (void)rightMouseUp:(NSEvent *)event { [self.nextResponder rightMouseUp:event]; }
+- (void)rightMouseDragged:(NSEvent *)event { [self.nextResponder rightMouseDragged:event]; }
 @end
 
 /* ---- the application: events in from the display ---- */

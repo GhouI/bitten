@@ -11,6 +11,8 @@ import CoreText
 internal class AnyColorBox: @unchecked Sendable {
   func resolve(in environment: EnvironmentValues) -> Color.Resolved { return Color.Resolved(red: 0, green: 0, blue: 0) }
   func isEqual(to other: AnyColorBox) -> Bool { return self === other }
+  /// Hashes what isEqual compares (equal colours hash alike).
+  func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
   var description: String { return "Color" }
 }
 
@@ -26,6 +28,7 @@ final class _RGBColorBox: AnyColorBox, @unchecked Sendable {
     guard let o = other as? _RGBColorBox else { return false }
     return o.color == color
   }
+  override func hash(into hasher: inout Hasher) { hasher.combine(color) }
   override var description: String { return name ?? "#\(color)" }
 }
 
@@ -43,6 +46,7 @@ final class _DynamicColorBox: AnyColorBox, @unchecked Sendable {
     return environment.colorScheme == .dark ? dark : light
   }
   override func isEqual(to other: AnyColorBox) -> Bool { return (other as? _DynamicColorBox)?.name == name }
+  override func hash(into hasher: inout Hasher) { hasher.combine(name) }
   override var description: String { return name }
 }
 
@@ -61,6 +65,10 @@ final class _OpacityColorBox: AnyColorBox, @unchecked Sendable {
     guard let o = other as? _OpacityColorBox else { return false }
     return o.base == base && o.opacity == opacity
   }
+  override func hash(into hasher: inout Hasher) {
+    hasher.combine(base)
+    hasher.combine(opacity)
+  }
   override var description: String { return "\(opacity * 100)% \(base)" }
 }
 
@@ -70,7 +78,13 @@ final class _NSColorBox: AnyColorBox, @unchecked Sendable {
   override func resolve(in environment: EnvironmentValues) -> Color.Resolved {
     return Color.Resolved(cgColor: color.cgColor)
   }
-  override func isEqual(to other: AnyColorBox) -> Bool { return (other as? _NSColorBox)?.color == color }
+  /// The same colour object, or one equal to it (NSColor's isEqual:).
+  override func isEqual(to other: AnyColorBox) -> Bool {
+    guard let o = other as? _NSColorBox else { return false }
+    return o.color === color || o.color.isEqual(color)
+  }
+  override func hash(into hasher: inout Hasher) { hasher.combine(color.hash) }
+  override var description: String { return "\(color)" }
 }
 
 @frozen
@@ -179,7 +193,7 @@ public struct Color: Hashable, CustomStringConvertible, Sendable {
   public var cgColor: CGColor? { return provider.resolve(in: EnvironmentValues()).cgColor }
 
   public static func == (a: Color, b: Color) -> Bool { return a.provider === b.provider || a.provider.isEqual(to: b.provider) }
-  public func hash(into hasher: inout Hasher) { hasher.combine(description) }
+  public func hash(into hasher: inout Hasher) { provider.hash(into: &hasher) }
   public var description: String { return provider.description }
 
   static func named(_ n: String, _ r: Float, _ g: Float, _ b: Float, _ a: Float = 1) -> Color {
@@ -227,6 +241,16 @@ final class _MixColorBox: AnyColorBox, @unchecked Sendable {
                           blue: x.linearBlue + (y.linearBlue - x.linearBlue) * f,
                           opacity: x.opacity + (y.opacity - x.opacity) * f)
   }
+  override func isEqual(to other: AnyColorBox) -> Bool {
+    guard let o = other as? _MixColorBox else { return false }
+    return o.a == a && o.b == b && o.t == t
+  }
+  override func hash(into hasher: inout Hasher) {
+    hasher.combine(a)
+    hasher.combine(b)
+    hasher.combine(t)
+  }
+  override var description: String { return "\(a) mixed with \(b) by \(t)" }
 }
 
 extension Color: ShapeStyle {
@@ -364,16 +388,23 @@ internal protocol _EnvironmentModifier: ViewModifier where Body == Never {
   func _modify(_ environment: inout EnvironmentValues)
 }
 extension _EnvironmentModifier {
+  /// The content's environment: the one made last time at this place when
+  /// it holds the same values (the views under it then find it unchanged).
+  static func _environment(_ m: Self, _ inputs: _ViewInputs) -> EnvironmentValues {
+    var env = inputs.environment
+    m._modify(&env)
+    return inputs.base.context.intern(env, at: inputs.base.pathID)
+  }
   public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
                                body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
     var i = inputs
-    modifier.value._modify(&i.environment)
+    i.environment = _environment(modifier.value, inputs)
     return body(_Graph(), i)
   }
   public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs,
                                    body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
     var i = inputs
-    modifier.value._modify(&i.base.environment)
+    i.base.environment = _environment(modifier.value, inputs.base)
     return body(_Graph(), i)
   }
   public func body(content: Content) -> Never { fatalError("no body") }
@@ -510,11 +541,11 @@ internal final class _LayeredNode: _ViewNode {
     self.behind = behind
     super.init(environment: environment, children: [primary, layer])
   }
-  override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { return children[0].sizeThatFits(proposal) }
+  override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { return children[0].measure(proposal) }
   override func place(in rect: CGRect) {
     frame = rect
     children[0].place(in: rect)
-    let s = children[1].sizeThatFits(ProposedViewSize(rect.size))
+    let s = children[1].measure(ProposedViewSize(rect.size))
     children[1].place(in: CGRect(origin: alignment.origin(of: s, in: rect), size: s))
   }
   override func draw(_ context: CGContext) {
@@ -783,6 +814,10 @@ final class _ConcatenatedTextStorage: AnyTextStorage, @unchecked Sendable {
     second = b
   }
   override func resolve() -> String { return first._string + second._string }
+  override func isEqual(to other: AnyTextStorage) -> Bool {
+    guard let o = other as? _ConcatenatedTextStorage else { return false }
+    return o === self || (o.first == first && o.second == second)
+  }
 }
 final class _LocalizedTextStorage: AnyTextStorage, @unchecked Sendable {
   let key: LocalizedStringKey, table: String?, bundle: Bundle?
@@ -807,6 +842,10 @@ final class _LocalizedTextStorage: AnyTextStorage, @unchecked Sendable {
   override func resolve() -> String {
     if let m = markdown { return String(m.characters) }
     return source
+  }
+  override func isEqual(to other: AnyTextStorage) -> Bool {
+    guard let o = other as? _LocalizedTextStorage else { return false }
+    return o === self || (o.key == key && o.table == table && o.bundle === bundle)
   }
 }
 /// Text drawn from an AttributedString.
@@ -986,6 +1025,12 @@ public struct Text: Equatable, Sendable {
   /// The text's styled runs when it has more than one style (concatenated
   /// texts, Markdown, an AttributedString, a decoration); nil otherwise.
   internal func _styledRuns(in environment: EnvironmentValues) -> (string: String, runs: [_TextRun])? {
+    let r = _resolvedText(in: environment)
+    return r.runs.map { (r.string, $0) }
+  }
+  /// The text's string (localized and its Markdown read once) and, when
+  /// it has more than one style, its runs.
+  internal func _resolvedText(in environment: EnvironmentValues) -> (string: String, runs: [_TextRun]?) {
     var parts: [(String, _TextRun)] = []
     // whether any part is styled by Markdown, an AttributedString or a decoration
     var rich = false
@@ -1033,9 +1078,10 @@ public struct Text: Equatable, Sendable {
     collect(self, _TextRun(count: 0, font: environment.font ?? .body, paint: nil))
     let styled = parts.filter { !$0.0.isEmpty }
     let decorated = styled.contains { $0.1.strikethrough || $0.1.underline }
+    let string = styled.count == 1 ? styled[0].0 : styled.map { $0.0 }.joined()
     // one style throughout: the plain path
-    if styled.count <= 1 && !rich && !decorated { return nil }
-    return (styled.map { $0.0 }.joined(), styled.map { var r = $0.1; r.count = $0.0.count; return r })
+    if styled.count <= 1 && !rich && !decorated { return (string, nil) }
+    return (string, styled.map { var r = $0.1; r.count = $0.0.count; return r })
   }
 
   /// The font and colour this text draws with in `environment`.
@@ -1063,9 +1109,11 @@ extension Text: View {
     let t = view.value
     let (font, paint) = t._attributes(in: inputs.environment)
     let p = paint ?? ForegroundStyle()._paint(in: inputs.environment)
-    let styled = t._styledRuns(in: inputs.environment)
-    let node = _TextNode(string: styled?.string ?? t._string, font: font, paint: p, environment: inputs.environment)
-    node.runs = styled?.runs
+    // (The string comes with the runs: a localized key is looked up and
+    // its Markdown read once.)
+    let resolved = t._resolvedText(in: inputs.environment)
+    let node = _TextNode(string: resolved.string, font: font, paint: p, environment: inputs.environment)
+    node.runs = resolved.runs
     return _ViewOutputs(node)
   }
 }
@@ -1141,23 +1189,37 @@ public struct LocalizedStringKey: Equatable, ExpressibleByStringInterpolation, S
   }
 
   /// Fills a (possibly localised) format with the interpolated values.
+  /// (A translation may reorder the values with positional specifiers,
+  /// "%2$@ %1$lld": each takes the value it names.)
   internal func format(_ fmt: String) -> String {
     guard hasFormatting else { return fmt }
     var out = ""
-    var args = arguments.makeIterator()
+    var next = 0
     var it = fmt.makeIterator()
     while let c = it.next() {
       if c != "%" {
         out.append(c)
         continue
       }
-      // Skip to the conversion character.
+      // Skip flags, width, precision, and length modifiers (h, l, j, t, z, q, L)
+      // to reach the conversion character.
       var spec = ""
       while let d = it.next() {
         spec.append(d)
-        if d.isLetter || d == "@" || d == "%" { break }
+        if d == "@" || d == "%" { break }
+        if d.isLetter && d != "h" && d != "l" && d != "j" && d != "t" && d != "z" && d != "q" && d != "L" { break }
       }
-      if spec == "%" { out.append("%") } else { out += args.next() ?? "" }
+      if spec == "%" {
+        out.append("%")
+        continue
+      }
+      var index = next
+      if let dollar = spec.firstIndex(of: "$"), let n = Int(spec[spec.startIndex..<dollar]), n >= 1 {
+        index = n - 1
+      } else {
+        next += 1
+      }
+      if index < arguments.count { out += arguments[index] }
     }
     return out
   }
@@ -1472,7 +1534,7 @@ internal class AnyImageProviderBox: @unchecked Sendable {
   func copy() -> AnyImageProviderBox { return self }
 }
 
-nonisolated(unsafe) let _symbolDebug = getenv("BITTEN_SYMBOL_DEBUG") != nil
+let _symbolDebug = getenv("BITTEN_SYMBOL_DEBUG") != nil
 
 @_silgen_name("bn_draw_symbol")
 internal func _bn_draw_symbol(_ c: CGContext, _ name: UnsafePointer<CChar>, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat,
@@ -1827,9 +1889,75 @@ internal enum _ButtonAppearance { case bordered, borderless, plain, link }
 struct _ButtonStyleKey: EnvironmentKey { static let defaultValue = _ButtonAppearance.bordered }
 /// A program's own ButtonStyle or PrimitiveButtonStyle: makes the
 /// button's node from its label, role and action.
-internal struct _CustomButtonStyle {
+internal struct _CustomButtonStyle: Equatable {
   let primitive: Bool
-  let make: (@escaping (_ViewInputs) -> _ViewNode, ButtonRole?, @escaping () -> Void, _ViewInputs) -> _ViewNode
+  let box: _AnyButtonStyleBox
+  func make(_ label: @escaping (_ViewInputs) -> _ViewNode, _ role: ButtonRole?, _ action: @escaping () -> Void,
+            _ inputs: _ViewInputs) -> _ViewNode {
+    return box.make(label, role, action, inputs)
+  }
+  /// The same style: of one type, equal or with identical bytes (a style
+  /// set again by a rebuild leaves the environment unchanged).
+  static func == (a: _CustomButtonStyle, b: _CustomButtonStyle) -> Bool {
+    return a.primitive == b.primitive && (a.box === b.box || a.box.isEqual(to: b.box))
+  }
+}
+internal class _AnyButtonStyleBox {
+  func make(_ label: @escaping (_ViewInputs) -> _ViewNode, _ role: ButtonRole?, _ action: @escaping () -> Void,
+            _ inputs: _ViewInputs) -> _ViewNode { fatalError("abstract") }
+  func isEqual(to other: _AnyButtonStyleBox) -> Bool { return false }
+}
+/// A program's ButtonStyle: it draws the button around its label; taps
+/// stay the button's.
+internal final class _ButtonStyleBox<S: ButtonStyle>: _AnyButtonStyleBox {
+  let style: S
+  init(_ style: S) { self.style = style }
+  override func make(_ label: @escaping (_ViewInputs) -> _ViewNode, _ role: ButtonRole?, _ action: @escaping () -> Void,
+                     _ inputs: _ViewInputs) -> _ViewNode {
+    let configuration = ButtonStyleConfiguration(role: role, label: .init(make: label), isPressed: false)
+    // The style's own @Environment and @State properties, as for views.
+    var installed = style
+    _installDynamicProperties(&installed, inputs: inputs)
+    let body = MainActor.assumeIsolated { installed.makeBody(configuration: configuration) }
+    return _makeNode(body, inputs: inputs)
+  }
+  override func isEqual(to other: _AnyButtonStyleBox) -> Bool {
+    if other === self { return true }
+    guard let o = other as? _ButtonStyleBox<S> else { return false }
+    if let e = style as? any Equatable { return e._bn_isEqual(to: o.style) }
+    return _bn_identicalValues(style, o.style)
+  }
+}
+/// A program's PrimitiveButtonStyle: its body is the button.
+internal final class _PrimitiveButtonStyleBox<S: PrimitiveButtonStyle>: _AnyButtonStyleBox {
+  let style: S
+  init(_ style: S) { self.style = style }
+  override func make(_ label: @escaping (_ViewInputs) -> _ViewNode, _ role: ButtonRole?, _ action: @escaping () -> Void,
+                     _ inputs: _ViewInputs) -> _ViewNode {
+    let configuration = PrimitiveButtonStyleConfiguration(role: role, label: .init(make: label), action: action)
+    var installed = style
+    _installDynamicProperties(&installed, inputs: inputs)
+    let body = MainActor.assumeIsolated { installed.makeBody(configuration: configuration) }
+    return _makeNode(body, inputs: inputs)
+  }
+  override func isEqual(to other: _AnyButtonStyleBox) -> Bool {
+    if other === self { return true }
+    guard let o = other as? _PrimitiveButtonStyleBox<S> else { return false }
+    if let e = style as? any Equatable { return e._bn_isEqual(to: o.style) }
+    return _bn_identicalValues(style, o.style)
+  }
+}
+/// `.buttonStyle(...)`: the appearance and the program's style, if any, set
+/// together (as a value, so a rebuild setting the same style again leaves
+/// the environment as it was).
+internal struct _ButtonStyleModifier: _EnvironmentModifier {
+  let appearance: _ButtonAppearance?
+  let custom: _CustomButtonStyle?
+  typealias Body = Never
+  func _modify(_ environment: inout EnvironmentValues) {
+    if let a = appearance { environment._buttonStyle = a }
+    environment._customButtonStyle = custom
+  }
 }
 struct _CustomButtonStyleKey: EnvironmentKey { static let defaultValue: _CustomButtonStyle? = nil }
 extension EnvironmentValues {
@@ -1872,7 +2000,7 @@ internal final class _ButtonNode: _ViewNode {
     // label, which takes the height offered as it takes the width.
     let height = style == .bordered ? nil : proposal.height.map { max(0, $0 - i.top - i.bottom) }
     let inner = ProposedViewSize(width: proposal.width.map { max(0, $0 - i.leading - i.trailing) }, height: height)
-    let s = children[0].sizeThatFits(inner)
+    let s = children[0].measure(inner)
     return CGSize(width: s.width + i.leading + i.trailing, height: max(s.height + i.top + i.bottom, style == .bordered ? 22 : 0))
   }
   override func place(in rect: CGRect) {
@@ -1880,7 +2008,7 @@ internal final class _ButtonNode: _ViewNode {
     let i = insets
     let inner = CGRect(_x: rect._minX + i.leading, y: rect._minY + i.top, width: max(0, rect._width - i.leading - i.trailing),
                        height: max(0, rect._height - i.top - i.bottom))
-    let s = children[0].sizeThatFits(ProposedViewSize(inner.size))
+    let s = children[0].measure(ProposedViewSize(inner.size))
     children[0].place(in: CGRect(origin: Alignment.center.origin(of: s, in: inner), size: s))
   }
   override func draw(_ context: CGContext) {
@@ -1998,31 +2126,13 @@ extension View {
     case is BorderedButtonStyle, is BorderedProminentButtonStyle, is DefaultButtonStyle: a = .bordered
     default:
       // A program's own primitive style: its body is the button.
-      let custom = _CustomButtonStyle(primitive: true) { label, role, action, inputs in
-        let configuration = PrimitiveButtonStyleConfiguration(role: role, label: .init(make: label), action: action)
-        // The style's own @Environment and @State properties, as for views.
-        var installed = style
-        _installDynamicProperties(&installed, inputs: inputs)
-        let body = MainActor.assumeIsolated { installed.makeBody(configuration: configuration) }
-        return _makeNode(body, inputs: inputs)
-      }
-      return transformEnvironment(\.self) { $0._customButtonStyle = custom }
+      let custom = _CustomButtonStyle(primitive: true, box: _PrimitiveButtonStyleBox(style))
+      return modifier(_ButtonStyleModifier(appearance: nil, custom: custom))
     }
-    return transformEnvironment(\.self) {
-      $0._buttonStyle = a
-      $0._customButtonStyle = nil
-    }
+    return modifier(_ButtonStyleModifier(appearance: a, custom: nil))
   }
   public func buttonStyle<S: ButtonStyle>(_ style: S) -> some View {
-    // The style draws the button around its label; taps stay the button's.
-    let custom = _CustomButtonStyle(primitive: false) { label, role, _, inputs in
-      let configuration = ButtonStyleConfiguration(role: role, label: .init(make: label), isPressed: false)
-      var installed = style
-      _installDynamicProperties(&installed, inputs: inputs)
-      let body = MainActor.assumeIsolated { installed.makeBody(configuration: configuration) }
-      return _makeNode(body, inputs: inputs)
-    }
-    return transformEnvironment(\.self) { $0._customButtonStyle = custom }
+    return modifier(_ButtonStyleModifier(appearance: nil, custom: _CustomButtonStyle(primitive: false, box: _ButtonStyleBox(style))))
   }
 }
 

@@ -1,5 +1,6 @@
 /* Processes: ids, fork/exec, posix_spawn, wait, limits, users. */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -62,11 +63,21 @@ static int d_getgrouplist(const char *name, int basegid, int *groups, int *ngrou
     return getgrouplist(name, basegid, (gid_t *)groups, ngroups);
 }
 DX_FN(getgrouplist);
-static int d_getpriority(int which, unsigned who) { return DX_RET(getpriority(which, who)); }
+static int d_getpriority(int which, unsigned who) {
+    errno = 0;
+    int r = getpriority(which, who);
+    if (r == -1 && errno != 0) dx_set_errno(dx_errno_to_darwin(errno));
+    return r;
+}
 DX_FN(getpriority);
 static int d_setpriority(int which, unsigned who, int prio) { return DX_RET(setpriority(which, who, prio)); }
 DX_FN(setpriority);
-static int d_nice(int n) { return DX_RET(nice(n)); }
+static int d_nice(int n) {
+    errno = 0;
+    int r = nice(n);
+    if (r == -1 && errno != 0) dx_set_errno(dx_errno_to_darwin(errno));
+    return r;
+}
 DX_FN(nice);
 static char *d_getlogin(void) {
     struct passwd *pw = getpwuid(getuid());
@@ -318,7 +329,7 @@ static int exec_login(char *const argv[], char *const envp[]) {
     env[k++] = sh;
     if (!keep_env) env[k++] = (char *)"PATH=/usr/bin:/bin:/usr/sbin:/sbin";
     env[k] = NULL;
-    if (!not_session && chdir(pw->pw_dir) != 0) (void)chdir("/");
+    if (!not_session && chdir(pw->pw_dir) != 0) { if (chdir("/") != 0) {} }
     /* argv: the program's arguments, argv[0] marked as a login session */
     int rest = n - i;
     char **nargv = alloca((rest + 2) * sizeof(char *));
@@ -382,7 +393,8 @@ static int search_path(const char *file, char *out) {
         int len = (int)(colon - path);
         if (len == 0) snprintf(out, PATH_MAX, "./%s", file);
         else snprintf(out, PATH_MAX, "%.*s/%s", len, path, file);
-        if (access(out, X_OK) == 0) return 0;
+        struct stat st;
+        if (access(out, X_OK) == 0 && stat(out, &st) == 0 && !S_ISDIR(st.st_mode)) return 0;
         if (!strcmp(file, "launchctl") && (!strcmp(out, "/bin/launchctl") || !strcmp(out, "/usr/bin/launchctl")))
             return 0;
         path = *colon ? colon + 1 : colon;
@@ -612,10 +624,25 @@ static int spawn_child(const char *path, struct file_actions *fa, struct spawn_a
     if (flags & D_POSIX_SPAWN_CLOEXEC_DEFAULT) {
         /* only descriptors named by file actions survive (plus the error pipe,
          * which is already close-on-exec) */
-        for (int fd = 0; fd < 1024; fd++) {
-            if (keep[fd]) continue;
-            int f = fcntl(fd, F_GETFD);
-            if (f >= 0) fcntl(fd, F_SETFD, f | FD_CLOEXEC);
+        DIR *dir = opendir("/proc/self/fd");
+        if (dir) {
+            int dfd = dirfd(dir);
+            struct dirent *de;
+            while ((de = readdir(dir))) {
+                if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+                int fd = atoi(de->d_name);
+                if (fd == dfd) continue;
+                if (fd >= 0 && fd < 1024 && keep[fd]) continue;
+                int f = fcntl(fd, F_GETFD);
+                if (f >= 0) fcntl(fd, F_SETFD, f | FD_CLOEXEC);
+            }
+            closedir(dir);
+        } else {
+            for (int fd = 0; fd < 1024; fd++) {
+                if (keep[fd]) continue;
+                int f = fcntl(fd, F_GETFD);
+                if (f >= 0) fcntl(fd, F_SETFD, f | FD_CLOEXEC);
+            }
         }
     }
     char found[PATH_MAX];
@@ -644,8 +671,21 @@ static int do_spawn(int *pid_out, const char *path, struct file_actions **fap,
     }
     if (pid == 0) {
         close(pfd[0]);
+        /* Move the error pipe above any descriptor referenced by file actions
+         * so dup2/open/close actions cannot clobber it. */
+        int max_fd = pfd[1];
+        for (int i = 0; fa && i < fa->n; i++) {
+            if (fa->a[i].fd > max_fd) max_fd = fa->a[i].fd;
+            if (fa->a[i].newfd > max_fd) max_fd = fa->a[i].newfd;
+        }
+        int err_fd = pfd[1];
+        int moved = fcntl(err_fd, F_DUPFD_CLOEXEC, max_fd + 1);
+        if (moved >= 0) {
+            close(err_fd);
+            err_fd = moved;
+        }
         int e = spawn_child(path, fa, at, argv, envp, use_path);
-        ssize_t w = write(pfd[1], &e, sizeof e);
+        ssize_t w = write(err_fd, &e, sizeof e);
         (void)w;
         _exit(127);
     }

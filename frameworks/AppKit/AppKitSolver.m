@@ -109,7 +109,13 @@ static void row_solve_for(Row *r, int sym) {
     double c = -1.0 / row_coef(r, sym);
     row_remove(r, sym);
     r->constant *= c;
-    for (int i = 0; i < r->n; i++) r->coef[i] *= c;
+    for (int i = 0; i < r->n; i++) {
+        r->coef[i] *= c;
+        if (near_zero(r->coef[i])) {
+            row_remove_at(r, i);
+            i--;
+        }
+    }
 }
 static void row_solve_for_pair(Row *r, int lhs, int rhs) {
     row_insert_sym(r, lhs, -1.0);
@@ -173,7 +179,7 @@ static void substitute(bn_solver *s, int sym, const Row *row) {
 /* The entering symbol: one with a negative cost in the objective. */
 static int entering_symbol(bn_solver *s, const Row *objective) {
     for (int i = 0; i < objective->n; i++)
-        if (s->type[objective->sym[i]] != SYM_DUMMY && objective->coef[i] < 0) return objective->sym[i];
+        if (s->type[objective->sym[i]] != SYM_DUMMY && objective->coef[i] < -EPS) return objective->sym[i];
     return 0;
 }
 
@@ -185,7 +191,7 @@ static int leaving_symbol(bn_solver *s, int entering) {
         Row *r = s->rows[i];
         if (!r || s->type[i] == SYM_EXTERNAL) continue;
         double c = row_coef(r, entering);
-        if (c < 0) {
+        if (c < -EPS) {
             double ratio = -r->constant / c;
             if (ratio < best) { best = ratio; found = i; }
         }
@@ -224,6 +230,18 @@ static int add_with_artificial(bn_solver *s, Row *row) {
     row_free(s->artificial);
     free(s->artificial);
     s->artificial = NULL;
+    if (!ok) {
+        if (s->rows[art]) {
+            row_free(s->rows[art]);
+            free(s->rows[art]);
+            s->rows[art] = NULL;
+        }
+        for (int i = 0; i < s->nsyms; i++) if (s->rows[i]) row_remove(s->rows[i], art);
+        row_remove(&s->objective, art);
+        row_free(row);
+        free(row);
+        return 0;
+    }
     if (s->rows[art]) {
         Row *r = s->rows[art];
         s->rows[art] = NULL;

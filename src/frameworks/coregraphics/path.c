@@ -13,9 +13,26 @@ static inline CGFloat vlen(CGFloat x, CGFloat y) { return sqrt(x * x + y * y); }
 
 static void path_destroy(void *o) { free(((struct cg_path *)o)->el); }
 
+static int el_npoints(int type) {
+    switch (type) {
+    case CG_MOVE: case CG_LINE: return 1;
+    case CG_QUAD: return 2;
+    case CG_CURVE: return 3;
+    default: return 0;
+    }
+}
+
 static Boolean path_equal(const void *a, const void *b) {
     const struct cg_path *x = a, *y = b;
-    return x->count == y->count && !memcmp(x->el, y->el, (size_t)x->count * sizeof *x->el);
+    if (x->count != y->count) return false;
+    for (int i = 0; i < x->count; i++) {
+        if (x->el[i].type != y->el[i].type) return false;
+        int np = el_npoints(x->el[i].type);
+        for (int k = 0; k < np; k++)
+            if (x->el[i].p[k].x != y->el[i].p[k].x || x->el[i].p[k].y != y->el[i].p[k].y)
+                return false;
+    }
+    return true;
 }
 static const struct cf_ops path_ops = {path_destroy, path_equal, NULL, NULL};
 
@@ -121,6 +138,7 @@ void cg_path_rounded_rect(struct cg_path *p, CGRect r, CGFloat rw, CGFloat rh, c
  * y-up space, clockwise == true means decreasing angles. */
 void cg_path_arc(struct cg_path *p, CGFloat x, CGFloat y, CGFloat r, CGFloat a0, CGFloat a1, bool clockwise,
                  const CGAffineTransform *t) {
+    if (!isfinite(x) || !isfinite(y) || !isfinite(r) || !isfinite(a0) || !isfinite(a1)) return;
     CGFloat sweep = a1 - a0;
     if (clockwise) {
         while (sweep > 0) sweep -= 2 * M_PI;
@@ -422,13 +440,19 @@ static void dash(const struct cg_polys *in, const struct cg_stroke_style *st, st
     for (int i = 0; i < in->count; i++) {
         const struct cg_poly *p = &in->poly[i];
         int n = p->count, segs = p->closed ? n : n - 1;
-        /* Where the phase puts us in the pattern. */
-        CGFloat phase = fmod(st->dash_phase, total);
-        if (phase < 0) phase += total;
+        /* Where the phase puts us in the pattern. Odd-length dash arrays
+         * alternate dash/gap across two repetitions, so the cycle is 2*total. */
+        CGFloat period = (st->dash_count & 1) ? 2 * total : total;
+        CGFloat phase = fmod(st->dash_phase, period);
+        if (phase < 0) phase += period;
         int di = 0;
-        while (phase >= fabs(st->dashes[di])) { phase -= fabs(st->dashes[di]); di = (di + 1) % st->dash_count; }
+        bool on = true;
+        while (phase >= fabs(st->dashes[di])) {
+            phase -= fabs(st->dashes[di]);
+            di = (di + 1) % st->dash_count;
+            on = !on;
+        }
         CGFloat left = fabs(st->dashes[di]) - phase;
-        bool on = (di % 2) == 0;
         struct cg_poly *cur = NULL;
         if (on && n) { cur = cg_polys_new_poly(out); if (cur) cg_poly_add(cur, p->pt[0]); }
         for (int s = 0; s < segs; s++) {

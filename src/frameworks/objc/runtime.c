@@ -248,12 +248,36 @@ static void rw_add_properties(struct class_rw *rw, struct property_list *pl) {
     rw->properties[rw->nproperties++] = pl;
 }
 
+static void propagate_cxx_flags(Class cls, uint32_t add) {
+    if (!add) return;
+    __atomic_fetch_or(&RW(cls)->flags, add, __ATOMIC_RELEASE);
+    for (Class c = realized_list; c; c = RW(c)->next_realized) {
+        if (RW(c)->flags & add) continue;
+        for (Class s = c->superclass; s; s = s->superclass) {
+            if (s == cls) {
+                __atomic_fetch_or(&RW(c)->flags, add, __ATOMIC_RELEASE);
+                break;
+            }
+        }
+    }
+}
+
+static uint32_t mlist_cxx_flags(struct mlist *l) {
+    uint32_t f = 0;
+    for (int i = 0; l && i < l->count; i++) {
+        if (l->m[i].name == SEL_cxx_construct) f |= RW_HAS_CXX_CTOR;
+        else if (l->m[i].name == SEL_cxx_destruct) f |= RW_HAS_CXX_DTOR;
+    }
+    return f;
+}
+
 /* lock held; cls is realized */
 static void attach_category(Class cls, struct category *cat) {
     struct mlist *im = convert_methods(cat->instance_methods);
     if (im) {
         im->next = RW(cls)->methods;
         RW(cls)->methods = im;
+        propagate_cxx_flags(cls, mlist_cxx_flags(im));
     }
     struct mlist *cm = convert_methods(cat->class_methods);
     if (cm) {
@@ -270,22 +294,25 @@ static void attach_category(Class cls, struct category *cat) {
 static struct class_rw *rw_new(const struct class_ro *ro) {
     struct class_rw *rw = aligned_alloc(16, (sizeof *rw + 15) & ~(size_t)15);
     memset(rw, 0, sizeof *rw);
-    rw->flags = RW_REALIZED | ((ro->flags & RO_META) ? RW_META : 0);
+    rw->flags = (ro->flags & RO_META) ? RW_META : 0;
     rw->instance_size = ro->instance_size;
     rw->ro = ro;
     return rw;
 }
 
+static Class realizing_stack[128];
+static int realizing_depth;
+
 /* lock held */
 void realize_class(Class cls) {
     if (!cls || class_realized(cls)) return;
+    for (int i = 0; i < realizing_depth; i++)
+        if (realizing_stack[i] == cls) return;
+    if (realizing_depth < 128) realizing_stack[realizing_depth++] = cls;
     const struct class_ro *ro = (const struct class_ro *)(cls->bits & CLASS_DATA_MASK);
     if (!ro) dx_fatal("objc: class at %p has no metadata", (void *)cls);
     struct class_rw *rw = rw_new(ro);
-    cls->bits = (cls->bits & ~CLASS_DATA_MASK) | (uintptr_t)rw;
     if (!cls->cache) cls->cache = EMPTY_CACHE;
-    rw->next_realized = realized_list;
-    realized_list = cls;
 
     if (cls->superclass) realize_class(cls->superclass);
     if (cls->isa && cls->isa != cls) realize_class(cls->isa);
@@ -326,8 +353,17 @@ void realize_class(Class cls) {
     }
 
     rw->methods = convert_methods(ro->base_methods);
+    rw->flags |= mlist_cxx_flags(rw->methods);
+    if (cls->superclass && class_realized(cls->superclass))
+        rw->flags |= RW(cls->superclass)->flags & (RW_HAS_CXX_CTOR | RW_HAS_CXX_DTOR);
     rw_add_protocols(rw, ro->base_protocols);
     rw_add_properties(rw, ro->base_properties);
+
+    /* Publish rw pointer before attaching categories (which look up RW(cls)),
+     * keeping RW_REALIZED clear until categories are also attached. */
+    __atomic_store_n(&cls->bits, (cls->bits & ~CLASS_DATA_MASK) | (uintptr_t)rw, __ATOMIC_RELEASE);
+    rw->next_realized = realized_list;
+    realized_list = cls;
 
     if (!(ro->flags & RO_META)) {
         for (struct pending_category **pp = &pending_categories; *pp;) {
@@ -339,6 +375,8 @@ void realize_class(Class cls) {
             } else pp = &pc->next;
         }
     }
+    __atomic_fetch_or(&rw->flags, RW_REALIZED, __ATOMIC_RELEASE);
+    if (realizing_depth > 0 && realizing_stack[realizing_depth - 1] == cls) realizing_depth--;
 }
 
 const char *class_name(Class cls) {
@@ -362,35 +400,38 @@ Class objc_class_of(id obj) {
 
 /* ---- +initialize --------------------------------------------------------- */
 
+static pthread_mutex_t init_lock = PTHREAD_MUTEX_INITIALIZER;
+
 void ensure_initialized(Class cls) {
     if (!cls) return;
     if (RW(cls)->flags & RW_PLACEHOLDER) return; /* nothing to initialize; real messages report */
     if (__atomic_load_n(&RW(cls)->flags, __ATOMIC_ACQUIRE) & RW_INITIALIZED) return;
     if (cls->superclass) ensure_initialized(cls->superclass);
-    pthread_mutex_lock(&dx_objc_lock);
+    pthread_mutex_lock(&init_lock);
     struct class_rw *rw = RW(cls);
     for (;;) {
-        if (rw->flags & RW_INITIALIZED) {
-            pthread_mutex_unlock(&dx_objc_lock);
+        if (__atomic_load_n(&rw->flags, __ATOMIC_ACQUIRE) & RW_INITIALIZED) {
+            pthread_mutex_unlock(&init_lock);
             return;
         }
         if (!(rw->flags & RW_INITIALIZING)) break;
         if (pthread_equal(rw->init_thread, pthread_self())) {
-            pthread_mutex_unlock(&dx_objc_lock);
+            pthread_mutex_unlock(&init_lock);
             return; /* message sent from inside +initialize */
         }
-        pthread_cond_wait(&init_cond, &dx_objc_lock);
+        pthread_cond_wait(&init_cond, &init_lock);
     }
-    rw->flags |= RW_INITIALIZING;
+    __atomic_fetch_or(&rw->flags, RW_INITIALIZING, __ATOMIC_RELAXED);
     rw->init_thread = pthread_self();
-    pthread_mutex_unlock(&dx_objc_lock);
+    pthread_mutex_unlock(&init_lock);
 
     MSG(void, id, SEL)((id)cls, SEL_initialize);
 
-    pthread_mutex_lock(&dx_objc_lock);
-    __atomic_store_n(&rw->flags, (rw->flags | RW_INITIALIZED) & ~RW_INITIALIZING, __ATOMIC_RELEASE);
+    pthread_mutex_lock(&init_lock);
+    __atomic_fetch_and(&rw->flags, ~RW_INITIALIZING, __ATOMIC_RELAXED);
+    __atomic_fetch_or(&rw->flags, RW_INITIALIZED, __ATOMIC_RELEASE);
     pthread_cond_broadcast(&init_cond);
-    pthread_mutex_unlock(&dx_objc_lock);
+    pthread_mutex_unlock(&init_lock);
 }
 
 /* ---- slow-path lookup (called from msgsend.S) ---------------------------- */
@@ -659,11 +700,13 @@ Class make_class(Class storage, Class meta_storage, Class super, const char *nam
     meta->superclass = super ? super->isa : cls;
     cls->cache = meta->cache = EMPTY_CACHE;
     struct class_rw *rw = rw_new(ro), *mrw = rw_new(mro);
-    rw->flags |= RW_DYNAMIC;
-    mrw->flags |= RW_DYNAMIC;
+    rw->flags |= RW_REALIZED | RW_DYNAMIC;
+    if (super && class_realized(super))
+        rw->flags |= RW(super)->flags & (RW_HAS_CXX_CTOR | RW_HAS_CXX_DTOR);
+    mrw->flags |= RW_REALIZED | RW_DYNAMIC;
     mrw->nonmeta = cls;
-    cls->bits = (uintptr_t)rw | swift_bits;
-    meta->bits = (uintptr_t)mrw;
+    __atomic_store_n(&cls->bits, (uintptr_t)rw | swift_bits, __ATOMIC_RELEASE);
+    __atomic_store_n(&meta->bits, (uintptr_t)mrw, __ATOMIC_RELEASE);
     rw->next_realized = realized_list;
     mrw->next_realized = cls;
     realized_list = meta;
@@ -704,6 +747,7 @@ void add_method(Class cls, const char *sel, IMP imp, const char *types) {
     if (!class_realized(cls)) realize_class(cls);
     l->next = RW(cls)->methods;
     RW(cls)->methods = l;
+    propagate_cxx_flags(cls, mlist_cxx_flags(l));
     pthread_mutex_unlock(&dx_objc_lock);
 }
 
@@ -883,14 +927,16 @@ id class_create_instance(Class cls, size_t extra) {
     dx_alloc_note(cls, 1);
     dx_live_note(obj, 1);
     /* C++ instance variables: constructors run from the root class down */
-    Class chain[64];
-    int n = 0;
-    for (Class c = cls; c && n < 64; c = c->superclass) chain[n++] = c;
-    for (int i = n - 1; i >= 0; i--) {
-        pthread_mutex_lock(&dx_objc_lock);
-        struct method *m = find_in_class(chain[i], SEL_cxx_construct);
-        pthread_mutex_unlock(&dx_objc_lock);
-        if (m && m->imp) ((id (*)(id, SEL))m->imp)(obj, SEL_cxx_construct);
+    if (__atomic_load_n(&RW(cls)->flags, __ATOMIC_ACQUIRE) & RW_HAS_CXX_CTOR) {
+        Class chain[64];
+        int n = 0;
+        for (Class c = cls; c && n < 64; c = c->superclass) chain[n++] = c;
+        for (int i = n - 1; i >= 0; i--) {
+            pthread_mutex_lock(&dx_objc_lock);
+            struct method *m = find_in_class(chain[i], SEL_cxx_construct);
+            pthread_mutex_unlock(&dx_objc_lock);
+            if (m && m->imp) ((id (*)(id, SEL))m->imp)(obj, SEL_cxx_construct);
+        }
     }
     return obj;
 }
@@ -1276,32 +1322,41 @@ DX_FN(class_addIvar);
 
 /* ---- properties and protocols ---- */
 static struct property *d_class_getProperty(Class cls, const char *name) {
-    for (Class c = cls; c && name; c = c->superclass) {
-        REALIZED(c);
-        for (int k = 0; k < RW(c)->nproperties; k++) {
+    if (!cls || !name) return NULL;
+    pthread_mutex_lock(&dx_objc_lock);
+    struct property *found = NULL;
+    for (Class c = cls; c && !found; c = c->superclass) {
+        if (!class_realized(c)) realize_class(c);
+        for (int k = 0; k < RW(c)->nproperties && !found; k++) {
             struct property_list *l = RW(c)->properties[k];
             for (uint32_t i = 0; i < l->count; i++) {
                 struct property *p = (struct property *)((char *)&l->first + i * l->entsize);
-                if (!strcmp(p->name, name)) return p;
+                if (!strcmp(p->name, name)) { found = p; break; }
             }
         }
     }
-    return NULL;
+    pthread_mutex_unlock(&dx_objc_lock);
+    return found;
 }
 DX_FN(class_getProperty);
 static struct property **d_class_copyPropertyList(Class cls, unsigned *count) {
     if (count) *count = 0;
     if (!cls) return NULL;
-    REALIZED(cls);
+    pthread_mutex_lock(&dx_objc_lock);
+    if (!class_realized(cls)) realize_class(cls);
     unsigned n = 0;
     for (int k = 0; k < RW(cls)->nproperties; k++) n += RW(cls)->properties[k]->count;
-    if (!n) return NULL;
+    if (!n) {
+        pthread_mutex_unlock(&dx_objc_lock);
+        return NULL;
+    }
     struct property **out = malloc((n + 1) * sizeof *out);
     unsigned j = 0;
     for (int k = 0; k < RW(cls)->nproperties; k++) {
         struct property_list *l = RW(cls)->properties[k];
         for (uint32_t i = 0; i < l->count; i++) out[j++] = (struct property *)((char *)&l->first + i * l->entsize);
     }
+    pthread_mutex_unlock(&dx_objc_lock);
     out[j] = NULL;
     if (count) *count = n;
     return out;
@@ -1349,18 +1404,24 @@ static int implements_all(Class cls, void *raw) {
 }
 static char d_class_conformsToProtocol(Class cls, struct protocol *p) {
     if (!cls || !p) return 0;
-    REALIZED(cls);
+    pthread_mutex_lock(&dx_objc_lock);
+    if (!class_realized(cls)) realize_class(cls);
     for (int i = 0; i < RW(cls)->nprotocols; i++)
-        if (protocol_conforms(RW(cls)->protocols[i], p)) return 1;
+        if (protocol_conforms(RW(cls)->protocols[i], p)) {
+            pthread_mutex_unlock(&dx_objc_lock);
+            return 1;
+        }
     /* Classes bitten makes at run time (NSString's toll-free-bridged
      * __NSCFString and the like) carry no protocol lists. For a class that
      * declares none, conforming means implementing the protocol's required
      * methods, so `NSString as NSCopying` holds. */
+    char ok = 0;
     if (RW(cls)->nprotocols == 0 && (p->instance_methods || p->class_methods) && cls->isa) {
-        REALIZED(cls->isa);
-        return implements_all(cls, p->instance_methods) && implements_all(cls->isa, p->class_methods);
+        if (!class_realized(cls->isa)) realize_class(cls->isa);
+        ok = implements_all(cls, p->instance_methods) && implements_all(cls->isa, p->class_methods);
     }
-    return 0;
+    pthread_mutex_unlock(&dx_objc_lock);
+    return ok;
 }
 DX_FN(class_conformsToProtocol);
 static char d_class_addProtocol(Class cls, struct protocol *p) {
@@ -1376,11 +1437,16 @@ DX_FN(class_addProtocol);
 static struct protocol **d_class_copyProtocolList(Class cls, unsigned *count) {
     if (count) *count = 0;
     if (!cls) return NULL;
-    REALIZED(cls);
+    pthread_mutex_lock(&dx_objc_lock);
+    if (!class_realized(cls)) realize_class(cls);
     int n = RW(cls)->nprotocols;
-    if (!n) return NULL;
+    if (!n) {
+        pthread_mutex_unlock(&dx_objc_lock);
+        return NULL;
+    }
     struct protocol **out = malloc((n + 1) * sizeof *out);
     memcpy(out, RW(cls)->protocols, n * sizeof *out);
+    pthread_mutex_unlock(&dx_objc_lock);
     out[n] = NULL;
     if (count) *count = (unsigned)n;
     return out;

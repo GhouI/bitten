@@ -129,6 +129,19 @@ extension _StringGuts {
   internal func characterDistance(_ from: Int, _ to: Int, start: Int, end: Int) -> Int {
     if from == to { return 0 }
     let (a, b) = from < to ? (from, to) : (to, from)
+    if isASCII {
+      var n = b - a
+      withFastUTF8 { buf in
+        let p = buf.baseAddress._unsafelyUnwrappedUnchecked
+        var i = a
+        let limit = b - 1
+        while i < limit {
+          if p[i] == 0x0D && p[i &+ 1] == 0x0A { n &-= 1; i &+= 2 }
+          else { i &+= 1 }
+        }
+      }
+      return from < to ? n : -n
+    }
     var n = 0
     withFastUTF8 { buf in
       let p = buf.baseAddress._unsafelyUnwrappedUnchecked

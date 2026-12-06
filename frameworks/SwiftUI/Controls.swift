@@ -184,12 +184,12 @@ extension List {
 internal final class _FillWidthNode: _ViewNode {
   init(content: _ViewNode, environment: EnvironmentValues) { super.init(environment: environment, children: [content]) }
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
-    let s = children[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+    let s = children[0].measure(ProposedViewSize(width: proposal.width, height: nil))
     return CGSize(width: proposal.width ?? s.width, height: s.height)
   }
   override func place(in rect: CGRect) {
     frame = rect
-    let s = children[0].sizeThatFits(ProposedViewSize(width: rect._width, height: nil))
+    let s = children[0].measure(ProposedViewSize(width: rect._width, height: nil))
     children[0].place(in: CGRect(origin: rect.origin, size: CGSize(width: rect._width, height: s.height)))
   }
 }
@@ -236,12 +236,12 @@ internal final class _ScrollNode: _ViewNode {
                             height: axes.contains(.vertical) ? nil : size.height)
   }
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
-    let s = children[0].sizeThatFits(contentProposal(proposal.replacingUnspecifiedDimensions()))
+    let s = children[0].measure(contentProposal(proposal.replacingUnspecifiedDimensions()))
     return CGSize(width: proposal.width ?? s.width, height: proposal.height ?? s.height)
   }
   override func place(in rect: CGRect) {
     frame = rect
-    let s = children[0].sizeThatFits(contentProposal(rect.size))
+    let s = children[0].measure(contentProposal(rect.size))
     contentSize = CGSize(width: max(s.width, axes.contains(.horizontal) ? 0 : rect._width), height: s.height)
     let anchors = environment._scrollAnchors
     let room = CGSize(width: max(0, contentSize.width - rect._width), height: max(0, contentSize.height - rect._height))
@@ -285,6 +285,13 @@ internal final class _ScrollNode: _ViewNode {
   override func hit(_ point: CGPoint) -> _ViewNode? {
     guard frame._contains(point) else { return nil }
     return children[0].hit(point)
+  }
+  /// Hover inside the scrolled content: only where the view shows it (the
+  /// content's frames already carry the scroll offset; what is scrolled
+  /// out of view is clipped, so the pointer is not over it).
+  override func collectHover(_ point: CGPoint, path: String, into: inout [(String, _HoverNode, CGPoint)]) {
+    guard frame._contains(point) else { return }
+    super.collectHover(point, path: path, into: &into)
   }
   override func scroll(at point: CGPoint, dx: CGFloat, dy: CGFloat) -> Bool {
     guard frame._contains(point) else { return false }
@@ -412,7 +419,7 @@ internal final class _GridNode: _ViewNode {
     while i < children.count {
       var h: CGFloat = 0
       for c in children[i..<min(i + n, children.count)] {
-        h = max(h, c.sizeThatFits(ProposedViewSize(width: cw, height: nil)).height)
+        h = max(h, c.measure(ProposedViewSize(width: cw, height: nil)).height)
       }
       rows.append(h)
       i += n
@@ -422,7 +429,7 @@ internal final class _GridNode: _ViewNode {
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
     let l = layout(proposal.width)
     let h = l.rows.reduce(0, +) + spacing * CGFloat(max(0, l.rows.count - 1))
-    let w = proposal.width ?? CGFloat(l.cols) * (children.first?.sizeThatFits(.unspecified).width ?? 0)
+    let w = proposal.width ?? CGFloat(l.cols) * (children.first?.measure(.unspecified).width ?? 0)
     return CGSize(width: w, height: h)
   }
   override func place(in rect: CGRect) {
@@ -436,7 +443,7 @@ internal final class _GridNode: _ViewNode {
         guard i < children.count else { break }
         let x = rect._minX + CGFloat(c) * (cw + spacing)
         let cell = CGRect(_x: x, y: y, width: cw, height: h)
-        let s = children[i].sizeThatFits(ProposedViewSize(cell.size))
+        let s = children[i].measure(ProposedViewSize(cell.size))
         children[i].place(in: CGRect(origin: Alignment.center.origin(of: s, in: cell), size: s))
       }
       y += h + spacing
@@ -602,41 +609,62 @@ internal final class _TableGridNode: _ViewNode {
     }
     return w
   }
-  func span(_ w: [CGFloat], _ c: Cell, _ n: Int) -> CGFloat {
-    if c.span == 0 { return w.reduce(0, +) + hSpacing * CGFloat(max(0, n - 1)) }
+  /// Where each column starts from the grid's leading edge (prefix sums
+  /// of the widths and gaps; one more entry: where the last one ends).
+  func starts(_ w: [CGFloat]) -> [CGFloat] {
+    var out = [CGFloat](repeating: 0, count: w.count + 1)
+    for i in 0..<w.count { out[i + 1] = out[i] + w[i] + hSpacing }
+    return out
+  }
+  /// The width of a cell's columns, with the gaps between them.
+  func span(_ x: [CGFloat], _ c: Cell, _ n: Int) -> CGFloat {
+    if c.span == 0 { return n == 0 ? 0 : x[n] - hSpacing }
     let last = min(n, c.column + c.span) - 1
     guard last >= c.column else { return 0 }
-    return w[c.column...last].reduce(0, +) + hSpacing * CGFloat(last - c.column)
+    return x[last + 1] - x[c.column] - hSpacing
   }
-  func heights(_ rows: [Row], _ w: [CGFloat], _ n: Int) -> [CGFloat] {
+  func heights(_ rows: [Row], _ x: [CGFloat], _ n: Int) -> [CGFloat] {
     return rows.map { row in
       row.cells.filter { !$0.unsized.contains(.vertical) }
-        .map { $0.node.measure(ProposedViewSize(width: span(w, $0, n), height: nil)).height }.max() ?? 0
+        .map { $0.node.measure(ProposedViewSize(width: span(x, $0, n), height: nil)).height }.max() ?? 0
     }
   }
-  override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
+  /// The grid's layout, worked out once per layout pass (sizing and
+  /// placing use the same; neither depends on the proposal).
+  struct Layout {
+    let rows: [Row], n: Int, widths: [CGFloat], starts: [CGFloat], heights: [CGFloat], width: CGFloat
+  }
+  private var _layout: Layout?
+  private var _layoutGeneration = -1
+  func gridLayout() -> Layout {
+    if let l = _layout, _layoutGeneration == _measureGeneration, !_bn_noMeasureCache { return l }
     let (rows, n) = layoutRows()
-    var w = widths(rows, n)
+    let w = widths(rows, n)
+    let x = starts(w)
     // Full-width rows not sized horizontally only take what there is.
     var width = w.reduce(0, +) + hSpacing * CGFloat(max(0, n - 1))
     for row in rows where row.full && !row.cells[0].unsized.contains(.horizontal) {
       width = max(width, row.cells[0].node.measure(.unspecified).width)
     }
-    if n == 0 { w = [] }
-    let h = heights(rows, w, n)
-    return CGSize(width: width, height: h.reduce(0, +) + vSpacing * CGFloat(max(0, h.count - 1)))
+    let l = Layout(rows: rows, n: n, widths: w, starts: x, heights: heights(rows, x, n), width: width)
+    _layout = l
+    _layoutGeneration = _measureGeneration
+    return l
+  }
+  override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
+    let l = gridLayout()
+    let h = l.heights
+    return CGSize(width: l.width, height: h.reduce(0, +) + vSpacing * CGFloat(max(0, h.count - 1)))
   }
   override func place(in rect: CGRect) {
     frame = rect
-    let (rows, n) = layoutRows()
-    let w = widths(rows, n)
-    let h = heights(rows, w, n)
+    let l = gridLayout()
+    let rows = l.rows, n = l.n, h = l.heights, x0 = l.starts
     var y = rect._minY
     for (ri, row) in rows.enumerated() {
       for c in row.cells {
-        var x = rect._minX
-        for i in 0..<min(c.column, n) { x += w[i] + hSpacing }
-        let cell = CGRect(_x: x, y: y, width: c.span == 0 ? rect._width : span(w, c, n), height: h[ri])
+        let x = rect._minX + x0[min(c.column, n)]
+        let cell = CGRect(_x: x, y: y, width: c.span == 0 ? rect._width : span(x0, c, n), height: h[ri])
         let s = c.node.measure(ProposedViewSize(cell.size))
         let a = Alignment(horizontal: c.columnAlignment ?? alignment.horizontal,
                           vertical: row.alignment ?? alignment.vertical)
@@ -1478,6 +1506,9 @@ public struct TextField<Label: View>: View {
   let label: Label
   let prompt: String
   let editing: (Bool) -> Void
+  /// The old initializers' `onCommit`: Return in the field, before
+  /// `onSubmit`'s action.
+  let commit: (() -> Void)?
   public typealias Body = Never
   public var body: Never { return fatalError("TextField has no body") }
   nonisolated public static func _makeView(view: _GraphValue<TextField>, inputs: _ViewInputs) -> _ViewOutputs {
@@ -1486,7 +1517,15 @@ public struct TextField<Label: View>: View {
     let state = inputs.base.context.store(inputs.base.path + "#field") { _TextFieldState() }
     let node = _TextFieldNode(text: v.text, prompt: v.prompt, font: inputs.environment.font ?? .body,
                               focus: focus, state: state, environment: inputs.environment)
-    node.onSubmit = inputs.environment._onSubmit
+    let submit = inputs.environment._onSubmit
+    if let commit = MainActor.assumeIsolated({ _UncheckedSendable(v.commit) }).value {
+      node.onSubmit = {
+        commit()
+        submit?()
+      }
+    } else {
+      node.onSubmit = submit
+    }
     return _ViewOutputs(node)
   }
 }
@@ -1496,6 +1535,7 @@ extension TextField where Label == Text {
     label = Text(titleKey)
     prompt = Text(titleKey)._string
     editing = { _ in }
+    commit = nil
   }
   @_disfavoredOverload
   public init<S: StringProtocol>(_ title: S, text: Binding<String>) {
@@ -1503,6 +1543,7 @@ extension TextField where Label == Text {
     label = Text(title)
     prompt = String(title)
     editing = { _ in }
+    commit = nil
   }
   public init(_ titleKey: LocalizedStringKey, text: Binding<String>, onEditingChanged: @escaping (Bool) -> Void,
               onCommit: @escaping () -> Void = {}) {
@@ -1510,13 +1551,22 @@ extension TextField where Label == Text {
     label = Text(titleKey)
     prompt = Text(titleKey)._string
     editing = onEditingChanged
+    commit = onCommit
   }
   public init(_ titleKey: LocalizedStringKey, text: Binding<String>, prompt: Text?) {
     self.text = text
     label = Text(titleKey)
     self.prompt = prompt?._string ?? Text(titleKey)._string
     editing = { _ in }
+    commit = nil
   }
+}
+
+/// A value handed out of a main-actor section (views are built on the
+/// main thread).
+internal struct _UncheckedSendable<T>: @unchecked Sendable {
+  let value: T
+  init(_ v: T) { value = v }
 }
 
 /// Typing goes to the text field that has keyboard focus.
@@ -1775,8 +1825,10 @@ internal final class _TextFieldNode: _ControlNode {
     case 125, 119: move(to: n, extending: shift)   // down, end
     case 36, 76: if multiline { replaceSelection(with: "\n") } else { onSubmit?() }
     case 53:
+      // Escape: the field gives up focus (its focus state too).
       _KeyboardFocus.current = nil
       _KeyboardFocus.field = nil
+      focus?.set(false)
     case 48: return false // tab: not the field's
     default:
       if cmd {
@@ -1856,15 +1908,45 @@ extension EnvironmentValues {
 
 // MARK: - focus
 
-/// The field `.focused(...)` ties to a focus state.
-final class _FocusTarget {
-  let isFocusedGet: () -> Bool
-  let set: (Bool) -> Void
-  init(isFocused: @escaping () -> Bool, set: @escaping (Bool) -> Void) {
-    isFocusedGet = isFocused
-    self.set = set
+/// The field `.focused(...)` ties to a focus state: the state's storage
+/// and, for a value focus state, the value meaning this field. Targets
+/// made by rebuilds for the same storage and value are equal, so the
+/// environment of the views under them is unchanged.
+class _FocusTarget: Equatable {
+  var isFocused: Bool { return false }
+  func isFocusedGet() -> Bool { return isFocused }
+  func set(_ focused: Bool) {}
+  func isSame(as other: _FocusTarget) -> Bool { return false }
+  static func == (a: _FocusTarget, b: _FocusTarget) -> Bool { return a === b || a.isSame(as: b) }
+}
+/// `.focused($isFocused)`.
+final class _BoolFocusTarget: _FocusTarget {
+  let box: _FocusBox<Bool>
+  init(_ box: _FocusBox<Bool>) { self.box = box }
+  override var isFocused: Bool { return box.value }
+  override func set(_ focused: Bool) { box.value = focused }
+  override func isSame(as other: _FocusTarget) -> Bool { return (other as? _BoolFocusTarget)?.box === box }
+}
+/// `.focused($field, equals: value)`.
+final class _ValueFocusTarget<V: Hashable>: _FocusTarget {
+  let box: _FocusBox<V>
+  let value: V
+  init(_ box: _FocusBox<V>, _ value: V) {
+    self.box = box
+    self.value = value
   }
-  var isFocused: Bool { return isFocusedGet() }
+  override var isFocused: Bool { return box.value == value }
+  override func set(_ focused: Bool) {
+    if focused {
+      box.value = value
+    } else if box.value == value {
+      box.value = box.resetValue
+    }
+  }
+  override func isSame(as other: _FocusTarget) -> Bool {
+    guard let o = other as? _ValueFocusTarget<V> else { return false }
+    return o.box === box && o.value == value
+  }
 }
 
 @frozen @propertyWrapper
@@ -1889,7 +1971,7 @@ public struct FocusState<Value: Hashable>: DynamicProperty {
     /// The focus state's storage (or the stand-in a binding was made with).
     internal var _box: _FocusBox<Value> {
       if let box = binding.location as? _FocusBox<Value> { return box }
-      return _FocusBox(binding.wrappedValue)
+      return _FocusBox(binding.wrappedValue, reset: binding.wrappedValue)
     }
   }
   public var wrappedValue: Value {
@@ -1897,7 +1979,7 @@ public struct FocusState<Value: Hashable>: DynamicProperty {
     nonmutating set { _box?.value = newValue }
   }
   public var projectedValue: Binding {
-    let box = _box ?? _FocusBox(_value)
+    let box = _box ?? _FocusBox(_value, reset: _reset)
     return Binding(binding: SwiftUI.Binding(location: box, transaction: Transaction()))
   }
 }
@@ -1919,13 +2001,17 @@ final class _FocusBox<Value>: AnyLocation<Value>, _PrunableState {
     didSet {
       if !_bn_sameValue(oldValue, value) {
         if _debugRebuild { _dbg("bitten: focus \(Value.self) changed") }
-        _bn_invalidate(owner)
+        _bn_invalidate(owner, placeID: placeID)
       }
     }
   }
+  let resetValue: Value
   weak var owner: _RenderContext?
-  init(_ v: Value) {
+  /// The place whose view keeps the focus state.
+  var placeID = -1
+  init(_ v: Value, reset: Value) {
     value = v
+    resetValue = reset
     super.init()
   }
   override func get() -> Value { return value }
@@ -1934,19 +2020,20 @@ final class _FocusBox<Value>: AnyLocation<Value>, _PrunableState {
 extension FocusState: _GraphInstallable {
   mutating func _install(key: String, inputs: _ViewInputs) {
     let initial = _value
-    let box = inputs.base.context.store(key) { _FocusBox(initial) }
-    box.owner = inputs.base.context
+    let reset = _reset
+    let context = inputs.base.context
+    let box = context.store(key) { _FocusBox(initial, reset: reset) }
+    box.owner = context
+    box.placeID = context.installPlaceID
     _box = box
   }
 }
 extension View {
   public func focused(_ condition: FocusState<Bool>.Binding) -> some View {
-    let box = condition._box
-    return environment(\._focus, _FocusTarget(isFocused: { box.value }, set: { box.value = $0 }))
+    return environment(\._focus, _BoolFocusTarget(condition._box))
   }
   public func focused<V: Hashable>(_ binding: FocusState<V>.Binding, equals value: V) -> some View {
-    let box = binding._box
-    return environment(\._focus, _FocusTarget(isFocused: { box.value == value }, set: { if $0 { box.value = value } }))
+    return environment(\._focus, _ValueFocusTarget(binding._box, value))
   }
   public func focusable(_ isFocusable: Bool = true) -> some View { return self }
   public func focusEffectDisabled(_ disabled: Bool = true) -> some View { return self }
@@ -2097,25 +2184,32 @@ public struct GeometryReader<Content: View>: View {
 }
 
 /// Takes all it is offered and builds its content once its frame is
-/// known (content placed at the top leading corner).
+/// known (content placed at the top leading corner). Holds the render
+/// context weakly so cached nodes in `_GraphPlace` do not retain-cycle it.
 internal final class _GeometryNode: _ViewNode {
-  let inputs: _ViewInputs
+  weak var context: _RenderContext?
+  let path: String
+  let pathID: Int
   let make: (GeometryProxy, _ViewInputs) -> _ViewNode
   init(inputs: _ViewInputs, environment: EnvironmentValues, make: @escaping (GeometryProxy, _ViewInputs) -> _ViewNode) {
-    self.inputs = inputs
+    self.context = inputs.base.context
+    self.path = inputs.base.path
+    self.pathID = inputs.base.pathID
     self.make = make
     super.init(environment: environment)
   }
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { return proposal.replacingUnspecifiedDimensions() }
   override func place(in rect: CGRect) {
     frame = rect
+    guard let ctx = context else { return }
+    let inputs = _ViewInputs(_GraphInputs(environment: environment, context: ctx, path: path, pathID: pathID))
     // The old content stays alive until the new one is placed: placing can
     // run program code that still holds parts of it.
     let previous = children
     let child = make(GeometryProxy(frameInHost: rect), inputs)
     children = [child]
     defer { withExtendedLifetime(previous) {} }
-    let s = child.sizeThatFits(ProposedViewSize(rect.size))
+    let s = child.measure(ProposedViewSize(rect.size))
     child.place(in: CGRect(origin: rect.origin, size: s))
   }
 }
@@ -2145,6 +2239,33 @@ public struct _GeometryActionModifier<Value: Equatable>: ViewModifier {
   public func body(content: Content) -> Never { fatalError("no body") }
   public typealias Body = Never
 }
+/// The value a geometry change action saw last, kept at the view's place:
+/// the two-value action is given it with the new one.
+final class _GeometryChangeBox<Value>: _PrunableState {
+  var value: Value?
+}
+/// `onGeometryChange(for:of:action:)` with the old and new values.
+internal struct _GeometryChangeModifier<Value: Equatable>: ViewModifier {
+  var value: (GeometryProxy) -> Value
+  var action: (Value, Value) -> Void
+  typealias Body = Never
+  func body(content: Content) -> Never { fatalError("no body") }
+  static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                        body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+    let m = modifier.value
+    let last = inputs.base.context.store(inputs.base.path + "#geo2") { _GeometryChangeBox<Value>() }
+    let node = _CallbackNode(content: body(_Graph(), inputs).node, environment: inputs.environment)
+    node.afterLayout = { n in
+      let v = m.value(GeometryProxy(frameInHost: n.frame))
+      let old = last.value
+      if old != v {
+        last.value = v
+        _GraphHost.afterPlacement { m.action(old ?? v, v) }
+      }
+    }
+    return _ViewOutputs(node)
+  }
+}
 extension View {
   public func onGeometryChange<T: Equatable>(for type: T.Type, of transform: @escaping (GeometryProxy) -> T,
                                              action: @escaping (T) -> Void) -> some View {
@@ -2152,11 +2273,7 @@ extension View {
   }
   public func onGeometryChange<T: Equatable>(for type: T.Type, of transform: @escaping (GeometryProxy) -> T,
                                              action: @escaping (T, T) -> Void) -> some View {
-    var old: T?
-    return modifier(_GeometryActionModifier(value: transform, action: { new in
-      action(old ?? new, new)
-      old = new
-    }))
+    return modifier(_GeometryChangeModifier(value: transform, action: action))
   }
 }
 
@@ -2221,9 +2338,12 @@ extension TimelineView: View where Content: View {
     // The timer runs while the timeline is in the tree and not paused.
     let context = inputs.base.context, key = inputs.base.path + "#timeline"
     let timer = context.store(key) { _TimelineTimer() }
-    timer.run(interval: v.schedule._interval, invalidate: context.invalidate)
-    context.lifecycle(key, appear: nil, disappear: { [weak context] in
-      timer.run(interval: nil, invalidate: {})
+    // A tick re-evaluates the view whose body holds the timeline (its
+    // content is built there), not the whole host.
+    let placeID = context.currentPlace?.id ?? -1
+    timer.run(interval: v.schedule._interval, invalidate: { [weak context] in context?.invalidate(placeID: placeID) })
+    context.lifecycle(key, appear: nil, disappear: { [weak context, weak timer] in
+      timer?.stop()
       context?.storage[key] = nil
     })
     return _ViewOutputs(_makeNode(v.content(Context(date: Date())), inputs: inputs.named("timeline")))
@@ -2243,6 +2363,11 @@ final class _TimelineTimer {
     s.setEventHandler { invalidate() }
     s.resume()
     source = s
+  }
+  func stop() {
+    source?.cancel()
+    source = nil
+    interval = nil
   }
   deinit { source?.cancel() }
 }
@@ -2299,6 +2424,69 @@ final class _AppStorageLocation<Value> {
     write(store, key, v)
     _GraphHost.invalidate()
   }
+}
+/// A view's AppStorage, watched: a write to the user default made
+/// elsewhere (by the program, another view, another process's domain
+/// reload) re-evaluates the view when the value it reads changed.
+extension AppStorage: _GraphInstallable {
+  mutating func _install(key: String, inputs: _ViewInputs) {
+    let context = inputs.base.context
+    let w = context.store(key + "#defaults") { _AppStorageWatch() }
+    w.watch(_location, context: context, placeID: context.installPlaceID)
+  }
+}
+final class _AppStorageWatch: _PrunableState {
+  var token: NSObjectProtocol?
+  var location: AnyObject?
+  var placeID = -1
+  /// Whether the value differs from the one last seen (and remembers it).
+  /// Guarded by `_bn_stateLock` because `NSUserDefaultsDidChangeNotification`
+  /// fires on whichever thread wrote to `UserDefaults`.
+  var changed: (() -> Bool)?
+  func watch<V>(_ l: _AppStorageLocation<V>, context: _RenderContext, placeID: Int) {
+    _bn_swiftui_lock(_bn_stateLock)
+    self.placeID = placeID
+    if let have = location as? _AppStorageLocation<V>, have.key == l.key, have.store === l.store {
+      _bn_swiftui_unlock(_bn_stateLock)
+      return
+    }
+    let oldToken = token
+    token = nil
+    location = l
+    var last = l.get()
+    changed = {
+      let now = l.get()
+      if _bn_sameValue(now, last) { return false }
+      last = now
+      return true
+    }
+    _bn_swiftui_unlock(_bn_stateLock)
+    if let t = oldToken { NotificationCenter.default.removeObserver(t) }
+    let name = NSNotification.Name("NSUserDefaultsDidChangeNotification")
+    let me = _WeakAppStorageWatch(self), ctx = _WeakContext(context)
+    let newToken = NotificationCenter.default.addObserver(forName: name, object: l.store, queue: nil) { _ in
+      guard let w = me.watch else { return }
+      _bn_swiftui_lock(_bn_stateLock)
+      let didChange = w.changed?() == true
+      let pid = w.placeID
+      _bn_swiftui_unlock(_bn_stateLock)
+      if didChange { ctx.context?.invalidate(placeID: pid) }
+    }
+    _bn_swiftui_lock(_bn_stateLock)
+    token = newToken
+    _bn_swiftui_unlock(_bn_stateLock)
+  }
+  deinit {
+    _bn_swiftui_lock(_bn_stateLock)
+    let t = token
+    token = nil
+    _bn_swiftui_unlock(_bn_stateLock)
+    if let t { NotificationCenter.default.removeObserver(t) }
+  }
+}
+final class _WeakAppStorageWatch: @unchecked Sendable {
+  weak var watch: _AppStorageWatch?
+  init(_ w: _AppStorageWatch) { watch = w }
 }
 extension AppStorage {
   public init(wrappedValue: Value, _ key: String, store: UserDefaults? = nil) where Value == Bool {
@@ -2398,19 +2586,50 @@ public struct SubscriptionView<PublisherType: Publisher, Content: View>: View wh
   public var body: Never { return fatalError("SubscriptionView has no body") }
   nonisolated public static func _makeView(view: _GraphValue<SubscriptionView>, inputs: _ViewInputs) -> _ViewOutputs {
     let v = view.value
-    let box = inputs.base.context.store(inputs.base.path + "#sub") { _SubscriptionBox() }
+    let context = inputs.base.context
+    let key = inputs.base.path + "#sub"
+    let box = context.store(key) { _SubscriptionBox() }
     box.action = { v.action($0 as! PublisherType.Output) }
-    if box.cancellable == nil {
+    // Replace the subscription only when the publisher demonstrably changed
+    // (Equatable publishers by ==, class publishers by identity). Non-Equatable
+    // struct publishers (e.g. Combine operators with closures) keep their
+    // subscription across rebuilds so rebuilding does not reset operator state
+    // or re-emit initial @Published values in a loop.
+    let same: Bool
+    if let prev = box.publisher as? PublisherType {
+      if let eq = v.publisher as? any Equatable {
+        same = eq._bn_isEqual(to: prev)
+      } else if PublisherType.self is AnyClass {
+        same = (prev as AnyObject) === (v.publisher as AnyObject)
+      } else {
+        same = true
+      }
+    } else {
+      same = false
+    }
+    if box.cancellable == nil || !same {
+      box.cancel()
+      box.publisher = v.publisher
       // Weakly: the publisher keeps its subscription, which must not keep
       // the box (and through it the view's action) after the view is gone.
       box.cancellable = v.publisher.sink { [weak box] value in box?.action?(value) }
     }
+    context.lifecycle(key + "-life", appear: nil, disappear: { [weak box] in box?.cancel() })
     return Content._makeView(view: _GraphValue({ v.content }), inputs: inputs.named("content"))
   }
 }
-final class _SubscriptionBox {
+/// An onReceive subscription, kept while its view stays: cancelled when
+/// the view goes (its state is dropped then too) or its host does.
+final class _SubscriptionBox: _PrunableState {
   var cancellable: AnyCancellable?
   var action: ((Any) -> Void)?
+  var publisher: Any?
+  func cancel() {
+    cancellable?.cancel()
+    cancellable = nil
+    publisher = nil
+  }
+  deinit { cancellable?.cancel() }
 }
 extension View {
   @inlinable public func onReceive<P: Publisher>(_ publisher: P, perform action: @escaping (P.Output) -> Void) -> some View

@@ -28,12 +28,25 @@ final class _Tracking {
   /// Fired or cancelled: no longer waits on any property (lists drop it
   /// lazily).
   var done = false
-  var fromSwiftUI = false
+  /// Made by SwiftUI (for the statistics). Set before the tracking is
+  /// registered, never after, so readers under the lock see it settled.
+  let fromSwiftUI: Bool
+  /// Fires after the write rather than before it (Observations: the value
+  /// read after waking is the new one).
+  let firesOnDidSet: Bool
+  /// What it read, the tracking around it reads too (withObservationTracking
+  /// nests that way); SwiftUI's per-view tracking keeps each view's reads
+  /// its own.
+  let propagatesToParent: Bool
   /// The lists it joined (a registrar that goes drops its lists, and a
   /// new one at the same address makes new ones: only these are its).
   /// (Weakly: a list holds its trackings.)
   var joined: [_Joined] = []
-  init() {}
+  init(fromSwiftUI: Bool = false, firesOnDidSet: Bool = false, propagatesToParent: Bool = true) {
+    self.fromSwiftUI = fromSwiftUI
+    self.firesOnDidSet = firesOnDidSet
+    self.propagatesToParent = propagatesToParent
+  }
 }
 struct _Joined {
   let key: _Key
@@ -63,7 +76,7 @@ struct _Key: Hashable {
 /// any of them (models mutated by background tasks while views track them
 /// on the main thread), so the tables below are only touched under this
 /// lock, and callbacks run outside it.
-nonisolated(unsafe) private let lock: UnsafeMutablePointer<UInt32> = {
+private let lock: UnsafeMutablePointer<UInt32> = {
   let l = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
   l.initialize(to: 0)
   return l
@@ -95,10 +108,18 @@ nonisolated(unsafe) private var waitedOn: [ObjectIdentifier: Set<AnyKeyPath>] = 
 final class _RegistrarBox: @unchecked Sendable {
   deinit {
     let me = ObjectIdentifier(self)
-    locked {
-      guard let paths = waitedOn.removeValue(forKey: me) else { return }
-      for p in paths { waiting[_Key(object: me, keyPath: p)] = nil }
+    let dropped: [_Waiters] = locked {
+      guard let paths = waitedOn.removeValue(forKey: me) else { return [] }
+      var out: [_Waiters] = []
+      out.reserveCapacity(paths.count)
+      for p in paths {
+        if let w = waiting.removeValue(forKey: _Key(object: me, keyPath: p)) { out.append(w) }
+      }
+      return out
     }
+    // Released outside the lock: a dropped onChange closure may drop another
+    // @Observable or signal whose deinit takes `lock`.
+    withExtendedLifetime(dropped) {}
   }
 }
 
@@ -115,16 +136,20 @@ private func _wait(_ t: _Tracking, _ key: _Key) {
   t.joined.append(_Joined(key: key, waiters: w))
 }
 /// A tracking (already marked done) leaves the list `w` it joined for `key`.
-private func _unwait(_ w: _Waiters, _ key: _Key) {
+/// Anything removed is collected in `dropped` so it is released after `lock`
+/// is unlocked (re-entering `lock` from a deinit would deadlock).
+private func _unwait(_ w: _Waiters, _ key: _Key, dropped: inout [Any]) {
   w.dead += 1
   guard waiting[key] === w else { return }   // dropped with its registrar
   if w.live <= 0 {
-    waiting[key] = nil
+    if let old = waiting.removeValue(forKey: key) { dropped.append(old) }
     waitedOn[key.object]?.remove(key.keyPath)
     if waitedOn[key.object]?.isEmpty == true { waitedOn[key.object] = nil }
   } else if w.dead * 2 > w.list.count {
-    w.list.removeAll { $0.done }
+    let old = w.list
+    w.list = old.filter { !$0.done }
     w.dead = 0
+    dropped.append(old)
   }
 }
 
@@ -132,20 +157,23 @@ private func _unwait(_ w: _Waiters, _ key: _Key) {
 /// registrations waiting on them (and how many of those are cancelled but
 /// not yet dropped), and the most watched.
 @_silgen_name("bitten_obs_stats") public func _bitten_obs_stats() {
-  locked {
+  let snapshot: (watched: Int, entries: Int, dead: Int, ui: Int, byPath: [(Int, AnyKeyPath)]) = locked {
     var entries = 0, dead = 0, ui = 0
-    for (_, w) in waiting { ui += w.list.filter { !$0.done && $0.fromSwiftUI }.count }
-    var most: [(Int, String)] = []
+    var byPath: [(Int, AnyKeyPath)] = []
+    byPath.reserveCapacity(waiting.count)
     for (k, w) in waiting {
       entries += w.list.count
       dead += w.dead
-      most.append((w.list.count - w.dead, "\(k.keyPath)"))
+      for t in w.list where !t.done && t.fromSwiftUI { ui += 1 }
+      byPath.append((w.list.count - w.dead, k.keyPath))
     }
-    most.sort { $0.0 > $1.0 }
-    var line = "bitten: observation: \(waiting.count) properties watched, \(entries - dead) registrations waiting (\(dead) cancelled, not yet dropped; \(ui) live from SwiftUI); most: "
-    line += most.prefix(5).map { "\($0.1) \($0.0)" }.joined(separator: ", ") + "\n"
-    line.withUTF8 { _ = _bitten_write(2, $0.baseAddress, $0.count) }
+    return (waiting.count, entries, dead, ui, byPath)
   }
+  var most = snapshot.byPath
+  most.sort { $0.0 > $1.0 }
+  var line = "bitten: observation: \(snapshot.watched) properties watched, \(snapshot.entries - snapshot.dead) registrations waiting (\(snapshot.dead) cancelled, not yet dropped; \(snapshot.ui) live from SwiftUI); most: "
+  line += most.prefix(5).map { "\($0.1) \($0.0)" }.joined(separator: ", ") + "\n"
+  line.withUTF8 { _ = _bitten_write(2, $0.baseAddress, $0.count) }
 }
 
 public struct ObservationRegistrar: Sendable {
@@ -162,30 +190,12 @@ public struct ObservationRegistrar: Sendable {
   }
 
   public func willSet<Subject: Observable, Member>(_ subject: Subject, keyPath: KeyPath<Subject, Member>) {
-    let key = _Key(object: ObjectIdentifier(box), keyPath: keyPath)
-    let changes: [() -> Void] = locked {
-      guard let w = waiting.removeValue(forKey: key) else { return [] }
-      waitedOn[key.object]?.remove(key.keyPath)
-      if waitedOn[key.object]?.isEmpty == true { waitedOn[key.object] = nil }
-      var out: [() -> Void] = []
-      for t in w.list where !t.done {
-        // Fire once, and stop listening to the other properties it read.
-        t.done = true
-        for j in t.joined { if let o = j.waiters, o !== w { _unwait(o, j.key) } }
-        t.joined = []
-        if let change = t.onChange { out.append(change) }
-        t.onChange = nil
-      }
-      return out
-    }
-    if !changes.isEmpty && _debugObservation {
-      var line = "bitten: observation: \(keyPath) changed\n"
-      line.withUTF8 { _ = _bitten_write(2, $0.baseAddress, $0.count) }
-    }
-    for change in changes { change() }
+    _fire(_Key(object: ObjectIdentifier(box), keyPath: keyPath), didSet: false)
   }
 
-  public func didSet<Subject: Observable, Member>(_ subject: Subject, keyPath: KeyPath<Subject, Member>) {}
+  public func didSet<Subject: Observable, Member>(_ subject: Subject, keyPath: KeyPath<Subject, Member>) {
+    _fire(_Key(object: ObjectIdentifier(box), keyPath: keyPath), didSet: true)
+  }
 
   public func withMutation<Subject: Observable, Member, T>(of subject: Subject, keyPath: KeyPath<Subject, Member>,
                                                            _ mutation: () throws -> T) rethrows -> T {
@@ -193,6 +203,49 @@ public struct ObservationRegistrar: Sendable {
     defer { didSet(subject, keyPath: keyPath) }
     return try mutation()
   }
+}
+
+/// A write to the property `key` names, before it is made (`didSet`
+/// false) or after: the trackings waiting on it for that moment fire, once
+/// each, and stop listening to the other properties they read.
+private func _fire(_ key: _Key, didSet: Bool) {
+  let (changes, dropped): ([() -> Void], [Any]) = locked {
+    guard let w = waiting[key] else { return ([], []) }
+    var out: [() -> Void] = []
+    var drop: [Any] = []
+    // Trackings waiting for the other moment of the same write stay.
+    var others = false
+    for t in w.list where !t.done {
+      if t.firesOnDidSet != didSet {
+        others = true
+        continue
+      }
+      t.done = true
+      for j in t.joined { if let o = j.waiters, o !== w { _unwait(o, j.key, dropped: &drop) } }
+      drop.append(t.joined)
+      t.joined = []
+      if let change = t.onChange { out.append(change) }
+      t.onChange = nil
+    }
+    if others {
+      if !out.isEmpty {
+        drop.append(w.list)
+        w.list = w.list.filter { !$0.done }
+        w.dead = 0
+      }
+    } else {
+      if let old = waiting.removeValue(forKey: key) { drop.append(old) }
+      waitedOn[key.object]?.remove(key.keyPath)
+      if waitedOn[key.object]?.isEmpty == true { waitedOn[key.object] = nil }
+    }
+    return (out, drop)
+  }
+  withExtendedLifetime(dropped) {}
+  if !changes.isEmpty && _debugObservation {
+    var line = "bitten: observation: \(key.keyPath) changed\n"
+    line.withUTF8 { _ = _bitten_write(2, $0.baseAddress, $0.count) }
+  }
+  for change in changes { change() }
 }
 
 extension ObservationRegistrar: Codable {
@@ -214,31 +267,44 @@ public func withObservationTracking<T>(_ apply: () -> T, onChange: @autoclosure 
 /// no longer needs to hear of the properties it read).
 public func _bitten_withObservationTracking<T>(_ apply: () -> T,
                                                onChange: @escaping @Sendable () -> Void) -> (T, AnyObject?) {
-  let r = _track(apply, onChange)
-  (r.1 as? _Tracking)?.fromSwiftUI = true
-  return r
+  return _track(apply, onChange, fromSwiftUI: true)
+}
+/// The same, choosing whether the reads also count for the tracking around
+/// this one. SwiftUI evaluates each view's body in a tracking of its own and
+/// keeps its reads there, so a change re-evaluates only the views that read
+/// it, not every view around them.
+public func _bitten_withObservationTracking<T>(_ apply: () -> T, propagateToParent: Bool,
+                                               onChange: @escaping @Sendable () -> Void) -> (T, AnyObject?) {
+  return _track(apply, onChange, fromSwiftUI: true, propagateToParent: propagateToParent)
 }
 public func _bitten_cancelObservationTracking(_ token: AnyObject) {
   guard let t = token as? _Tracking else { return }
-  locked {
-    if t.done { return }
+  let dropped: [Any] = locked {
+    if t.done { return [] }
     t.done = true
-    for j in t.joined { if let o = j.waiters { _unwait(o, j.key) } }
+    var drop: [Any] = []
+    for j in t.joined { if let o = j.waiters { _unwait(o, j.key, dropped: &drop) } }
+    drop.append(t.joined)
     t.joined = []
-    t.onChange = nil
+    if let c = t.onChange {
+      drop.append(c)
+      t.onChange = nil
+    }
+    return drop
   }
+  withExtendedLifetime(dropped) {}
 }
 
-private func _track<T>(_ apply: () -> T, _ onChange: @autoclosure () -> @Sendable () -> Void) -> (T, AnyObject?) {
-  let t = _trackBegin()
+private func _track<T>(_ apply: () -> T, _ onChange: @autoclosure () -> @Sendable () -> Void,
+                      fromSwiftUI: Bool = false, propagateToParent: Bool = true) -> (T, AnyObject?) {
+  let t = _trackBegin(_Tracking(fromSwiftUI: fromSwiftUI, propagatesToParent: propagateToParent))
   let result = apply()
   return (result, _trackEnd(t, onChange()))
 }
 
 /// Tracking in two halves, for reads made by a call that has to be awaited
 /// (on the thread the two halves run on, which the call does not leave).
-private func _trackBegin() -> _Tracking {
-  let t = _Tracking()
+private func _trackBegin(_ t: _Tracking) -> _Tracking {
   let thread = _bitten_thread()
   locked { trackingStacks[thread, default: []].append(t) }
   return t
@@ -251,7 +317,7 @@ private func _trackEnd(_ t: _Tracking, _ onChange: @autoclosure () -> @Sendable 
     if trackingStacks[thread]?.isEmpty == true { trackingStacks[thread] = nil }
     // What the inner tracking read, the enclosing one read too (as Swift's
     // Observation merges a nested access list into the one around it).
-    trackingStacks[thread]?.last?.observed.formUnion(t.observed)
+    if t.propagatesToParent { trackingStacks[thread]?.last?.observed.formUnion(t.observed) }
     return t.observed
   }
   if observed.isEmpty { return nil }
@@ -304,8 +370,18 @@ public struct Observations<Element: Sendable, Failure: Error>: AsyncSequence, Se
 
     public mutating func next(isolation iterationIsolation: isolated (any Actor)? = #isolation) async throws(Failure) -> Element? {
       if finished { return nil }
+      if Task.isCancelled {
+        finish()
+        return nil
+      }
       if started {
-        guard let signal, await signal.wait() else { finished = true; return nil }
+        guard let signal else { finished = true; return nil }
+        let changed = await signal.wait()
+        // Fired (it waits on nothing more) or cancelled: either way its
+        // registrations are let go now, not when the iterator goes.
+        signal.cancelTracking()
+        self.signal = nil
+        if !changed || Task.isCancelled { finished = true; return nil }
       }
       started = true
       let fresh = _ObservationsSignal()
@@ -315,12 +391,24 @@ public struct Observations<Element: Sendable, Failure: Error>: AsyncSequence, Se
       case .iteration(let f): isolation = f.isolation
       }
       let (outcome, token) = await _observationsEmit(isolation, source, fresh)
+      if let token { fresh.hold(token) }
       signal = token == nil ? nil : fresh
       switch outcome {
-      case .success(.next(let value)): return value
-      case .success(.finish): finished = true; return nil
-      case .failure(let error): finished = true; throw error
+      case .success(.next(let value)):
+        return value
+      case .success(.finish):
+        finish()
+        return nil
+      case .failure(let error):
+        finish()
+        throw error
       }
+    }
+    /// No more values: what the last call read is no longer watched.
+    private mutating func finish() {
+      finished = true
+      signal?.cancelTracking()
+      signal = nil
     }
   }
   public func makeAsyncIterator() -> Iterator { return Iterator(source: source) }
@@ -333,7 +421,7 @@ private func _observationsEmit<Element, Failure>(_ isolation: isolated (any Acto
                                                  _ source: Observations<Element, Failure>.Source,
                                                  _ signal: _ObservationsSignal) async
   -> (Result<Observations<Element, Failure>.Iteration, Failure>, AnyObject?) {
-  let t = _trackBegin()
+  let t = _trackBegin(_Tracking(firesOnDidSet: true))
   var outcome: Result<Observations<Element, Failure>.Iteration, Failure>
   do throws(Failure) {
     switch source {
@@ -343,8 +431,31 @@ private func _observationsEmit<Element, Failure>(_ isolation: isolated (any Acto
   } catch {
     outcome = .failure(error)
   }
-  let token = _trackEnd(t, { signal.fire() })
+  // Weakly: an iterator that goes lets its signal go, which cancels the
+  // registrations (they would otherwise wait for a change for as long as
+  // the observed objects live). Skip registering when ending.
+  let token: AnyObject?
+  if case .success(.next) = outcome {
+    token = _trackEnd(t, { [weak signal] in signal?.fire() })
+  } else {
+    _trackDiscard(t)
+    token = nil
+  }
   return (outcome, token)
+}
+
+/// Pops a tracking frame without registering its reads (used when the
+/// tracked call is finishing and will never wait for a change).
+private func _trackDiscard(_ t: _Tracking) {
+  let thread = _bitten_thread()
+  let observed: Set<_Key> = locked {
+    trackingStacks[thread]?.removeLast()
+    if trackingStacks[thread]?.isEmpty == true { trackingStacks[thread] = nil }
+    if t.propagatesToParent { trackingStacks[thread]?.last?.observed.formUnion(t.observed) }
+    defer { t.observed = [] }
+    return t.observed
+  }
+  withExtendedLifetime(observed) {}
 }
 
 /// A change, or a wait for one; true once a change came, false when the
@@ -353,6 +464,20 @@ public final class _ObservationsSignal: @unchecked Sendable {
   var fired = false
   var cancelled = false
   var waiter: CheckedContinuation<Bool, Never>? = nil
+  /// The registration that fires this signal, until it is let go.
+  var token: AnyObject? = nil
+  func hold(_ t: AnyObject) { locked { token = t } }
+  /// Stops waiting for a change (the registration is cancelled).
+  func cancelTracking() {
+    let t: AnyObject? = locked {
+      defer { token = nil }
+      return token
+    }
+    if let t { _bitten_cancelObservationTracking(t) }
+  }
+  deinit {
+    if let t = token { _bitten_cancelObservationTracking(t) }
+  }
   func fire() {
     let w: CheckedContinuation<Bool, Never>? = locked {
       fired = true
@@ -365,8 +490,8 @@ public final class _ObservationsSignal: @unchecked Sendable {
     return await withTaskCancellationHandler {
       await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
         let now: Bool? = locked {
-          if fired { return true }
           if cancelled { return false }
+          if fired { return true }
           waiter = c
           return nil
         }

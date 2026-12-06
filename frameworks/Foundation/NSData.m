@@ -46,10 +46,18 @@ void *BNReadFile(const char *path, size_t *length) {
     struct stat st;
     if (fstat(fd, &st) == 0 && st.st_size > 0) cap = (size_t)st.st_size + 1;
     char *buf = malloc(cap);
+    if (!buf) { close(fd); errno = ENOMEM; return NULL; }
     for (;;) {
-        if (len == cap) buf = realloc(buf, cap *= 2);
+        if (len == cap) {
+            size_t next = cap * 2;
+            char *nb = realloc(buf, next);
+            if (!nb) { free(buf); close(fd); errno = ENOMEM; return NULL; }
+            buf = nb;
+            cap = next;
+        }
         ssize_t n = read(fd, buf + len, cap - len);
         if (n < 0) {
+            if (errno == EINTR) continue;
             int e = errno;
             free(buf);
             close(fd);
@@ -65,21 +73,23 @@ void *BNReadFile(const char *path, size_t *length) {
 }
 
 BOOL BNWriteFile(const char *path, const void *bytes, size_t length, BOOL atomically) {
-    char tmp[1100];
+    char tmp[1120];
     const char *target = path;
     if (atomically) {
-        snprintf(tmp, sizeof tmp, "%s.bitten-tmp-%d", path, getpid());
+        snprintf(tmp, sizeof tmp, "%s.bitten-tmp-%d-%u", path, getpid(), arc4random());
         target = tmp;
     }
-    int fd = open(target, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    int flags = O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | (atomically ? O_EXCL : 0);
+    int fd = open(target, flags, 0644);
     if (fd < 0) return NO;
     size_t done = 0;
     while (done < length) {
         ssize_t n = write(fd, (const char *)bytes + done, length - done);
         if (n < 0) {
+            if (errno == EINTR) continue;
             int e = errno;
             close(fd);
-            unlink(target);
+            if (atomically) unlink(target);
             errno = e;
             return NO;
         }
@@ -176,6 +186,7 @@ static void *map_file(const char *path, size_t *length) {
     if (!in) return nil;
     size_t n = strlen(in);
     uint8_t *out = malloc(n / 4 * 3 + 4);
+    if (!out) return nil;
     size_t len = 0;
     uint32_t acc = 0;
     int bits = 0, pad = 0;
@@ -210,12 +221,16 @@ static void *map_file(const char *path, size_t *length) {
     memcpy(buffer, self.bytes, length < n ? length : n);
 }
 - (void)getBytes:(void *)buffer range:(NSRange)range {
-    if (NSMaxRange(range) > self.length) BNRaise("NSRangeException", "-[NSData getBytes:range:]: range {%lu, %lu} exceeds data length %lu", range.location, range.length, self.length);
-    memcpy(buffer, (const char *)self.bytes + range.location, range.length);
+    NSUInteger len = self.length;
+    if (range.location > len || range.length > len - range.location)
+        BNRaise("NSRangeException", "-[NSData getBytes:range:]: range {%lu, %lu} exceeds data length %lu", range.location, range.length, len);
+    if (range.length) memcpy(buffer, (const char *)self.bytes + range.location, range.length);
 }
 - (NSData *)subdataWithRange:(NSRange)range {
-    if (NSMaxRange(range) > self.length) BNRaise("NSRangeException", "-[NSData subdataWithRange:]: range {%lu, %lu} exceeds data length %lu", range.location, range.length, self.length);
-    return [NSData dataWithBytes:(const char *)self.bytes + range.location length:range.length];
+    NSUInteger len = self.length;
+    if (range.location > len || range.length > len - range.location)
+        BNRaise("NSRangeException", "-[NSData subdataWithRange:]: range {%lu, %lu} exceeds data length %lu", range.location, range.length, len);
+    return range.length ? [NSData dataWithBytes:(const char *)self.bytes + range.location length:range.length] : [NSData data];
 }
 - (NSRange)rangeOfData:(NSData *)needle options:(NSDataSearchOptions)options range:(NSRange)range {
     NSUInteger length = self.length, n = needle.length;
@@ -234,7 +249,8 @@ static void *map_file(const char *path, size_t *length) {
     return NSMakeRange(NSNotFound, 0);
 }
 - (BOOL)isEqualToData:(NSData *)other {
-    return other && other.length == self.length && !memcmp(self.bytes, other.bytes, self.length);
+    NSUInteger len = self.length;
+    return other && other.length == len && (len == 0 || !memcmp(self.bytes, other.bytes, len));
 }
 - (BOOL)isEqual:(id)other { return other == self || ([other isKindOfClass:[NSData class]] && [self isEqualToData:other]); }
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)atomically {
@@ -260,6 +276,7 @@ static void *map_file(const char *path, size_t *length) {
     const uint8_t *in = self.bytes;
     NSUInteger n = self.length;
     char *out = malloc((n + 2) / 3 * 4 + 1);
+    if (!out) return nil;
     size_t o = 0;
     for (NSUInteger i = 0; i < n; i += 3) {
         uint32_t v = (uint32_t)in[i] << 16 | (i + 1 < n ? (uint32_t)in[i + 1] << 8 : 0) | (i + 2 < n ? in[i + 2] : 0);
@@ -300,13 +317,16 @@ static void *map_file(const char *path, size_t *length) {
 - (void)appendData:(NSData *)other { [self appendBytes:other.bytes length:other.length]; }
 - (void)increaseLengthBy:(NSUInteger)extra { CFDataIncreaseLength(CFMDT(self), (CFIndex)extra); }
 - (void)replaceBytesInRange:(NSRange)range withBytes:(const void *)bytes {
-    if (range.location > self.length) BNRaise("NSRangeException", "-[NSMutableData replaceBytesInRange:withBytes:]: location %lu exceeds data length %lu", range.location, self.length);
-    if (NSMaxRange(range) > self.length) self.length = NSMaxRange(range);
-    memmove((char *)self.mutableBytes + range.location, bytes, range.length);
+    NSUInteger len = self.length;
+    if (range.location > len) BNRaise("NSRangeException", "-[NSMutableData replaceBytesInRange:withBytes:]: location %lu exceeds data length %lu", range.location, len);
+    if (range.length > NSUIntegerMax - range.location) BNRaise("NSRangeException", "-[NSMutableData replaceBytesInRange:withBytes:]: range overflow");
+    if (range.location + range.length > len) self.length = range.location + range.length;
+    if (range.length) memmove((char *)self.mutableBytes + range.location, bytes, range.length);
 }
 - (void)resetBytesInRange:(NSRange)range {
-    if (NSMaxRange(range) > self.length) self.length = NSMaxRange(range);
-    memset((char *)self.mutableBytes + range.location, 0, range.length);
+    if (range.length > NSUIntegerMax - range.location) BNRaise("NSRangeException", "-[NSMutableData resetBytesInRange:]: range overflow");
+    if (range.location + range.length > self.length) self.length = range.location + range.length;
+    if (range.length) memset((char *)self.mutableBytes + range.location, 0, range.length);
 }
 - (void)setData:(NSData *)data {
     self.length = 0;

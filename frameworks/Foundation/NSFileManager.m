@@ -347,6 +347,7 @@ static const char *FS(NSString *path) { return path.fileSystemRepresentation; }
  * an item there is the user's own); whether the item exists is not asked. */
 - (BOOL)isDeletableFileAtPath:(NSString *)path {
     if (!path.length) return NO;
+    if ([path.stringByStandardizingPath isEqualToString:@"/"]) return NO;
     NSString *parent = path.stringByDeletingLastPathComponent;
     if (!parent.length) parent = @".";
     struct stat st, pst;

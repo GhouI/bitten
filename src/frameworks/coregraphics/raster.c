@@ -107,6 +107,66 @@ bool cg_composite_row8(const struct cg_target *t, const struct cg_surface *layer
     return true;
 }
 
+void cg_blit_coverage8(const struct cg_target *t, const uint8_t *cov, size_t cw, size_t ch, int dst_x, int dst_row,
+                       const CGFloat rgba[4]) {
+    if (!t->surface || !t->surface->data || !cov || !cw || !ch) return;
+    const struct cg_surface *sf = t->surface;
+    int x0 = 0, y0 = 0, x1 = (int)sf->width, y1 = (int)sf->height;
+    if (sf->bounded) {
+        if ((int)sf->bx0 > x0) x0 = (int)sf->bx0;
+        if ((int)sf->bx1 < x1) x1 = (int)sf->bx1;
+        if ((int)sf->by0 > y0) y0 = (int)sf->by0;
+        if ((int)sf->by1 < y1) y1 = (int)sf->by1;
+    }
+    if (t->clip) {
+        if ((int)t->clip->x0 > x0) x0 = (int)t->clip->x0;
+        if ((int)t->clip->x1 < x1) x1 = (int)t->clip->x1;
+        if ((int)t->clip->y0 > y0) y0 = (int)t->clip->y0;
+        if ((int)t->clip->y1 < y1) y1 = (int)t->clip->y1;
+    }
+    int rx0 = dst_x > x0 ? dst_x : x0;
+    int ry0 = dst_row > y0 ? dst_row : y0;
+    int rx1 = dst_x + (int)cw < x1 ? dst_x + (int)cw : x1;
+    int ry1 = dst_row + (int)ch < y1 ? dst_row + (int)ch : y1;
+    if (rx0 >= rx1 || ry0 >= ry1) return;
+
+    CGFloat a = rgba[3];
+    CGFloat premul[4] = {rgba[0] * a, rgba[1] * a, rgba[2] * a, a};
+    const struct cg_format *f = &sf->format;
+    bool direct = t->blend == CG_BLEND_NORMAL && f->bytes == 4 && !f->gray && !f->alpha_only;
+    bool solid = direct && premul[3] >= 1 && t->alpha >= 1;
+    uint8_t px[4] = {0};
+    if (solid) {
+        px[f->r] = to8(premul[0]);
+        px[f->g] = to8(premul[1]);
+        px[f->b] = to8(premul[2]);
+        if (f->a >= 0) px[f->a] = 255;
+    }
+    for (int row = ry0; row < ry1; row++) {
+        const uint8_t *crow = cov + (size_t)(row - dst_row) * cw + (size_t)(rx0 - dst_x);
+        uint8_t *drow = sf->data + (size_t)row * sf->row_bytes;
+        const uint8_t *clip = t->clip ? t->clip->data + (size_t)row * t->clip->width : NULL;
+        for (int x = rx0; x < rx1; x++) {
+            uint8_t cv = crow[x - rx0];
+            if (!cv) continue;
+            if (solid && cv == 255 && (!clip || clip[x] == 255)) {
+                memcpy(drow + (size_t)x * 4, px, 4);
+                continue;
+            }
+            if (direct) {
+                CGFloat k = (cv / 255.0) * t->alpha;
+                if (clip) {
+                    if (!clip[x]) continue;
+                    k *= clip[x] / 255.0;
+                }
+                blend_normal8(f, drow + (size_t)x * 4, premul, k);
+                continue;
+            }
+            cg_blend_pixel(t, (size_t)x, (size_t)row, premul, cv / 255.0);
+        }
+    }
+}
+
 void cg_blend_pixel(const struct cg_target *t, size_t x, size_t row, const CGFloat src[4], CGFloat coverage) {
     if (t->surface->bounded && !cg_surface_holds(t->surface, x, row)) return;
     if (t->clip) {
@@ -403,16 +463,23 @@ static void fill_row(void *arg, size_t row, size_t x0, size_t x1, const float *c
         x1 = hi;
     }
     uint8_t *line = t->surface->data + row * t->surface->row_bytes;
-    const uint8_t *clip = t->clip ? t->clip->data + row * t->clip->width : NULL;
-    /* A plain colour drawn source-over into 8-bit colour: blended here, as
-     * cg_blend_pixel would (bounded layers were limited to their pixels
-     * above, and the clip's box is checked as it does). */
-    bool direct = !c->paint->shade && t->blend == CG_BLEND_NORMAL && f->bytes == 4 && !f->gray && !f->alpha_only;
-    size_t clip_x0 = 0, clip_x1 = (size_t)-1;
-    if (direct && t->clip) {
+    const uint8_t *clip = NULL;
+    if (t->clip) {
         if (row < t->clip->y0 || row >= t->clip->y1) return;
-        clip_x0 = t->clip->x0, clip_x1 = t->clip->x1;
+        if (x0 < t->clip->x0) {
+            if (x1 <= t->clip->x0) return;
+            cov += t->clip->x0 - x0;
+            x0 = t->clip->x0;
+        }
+        if (x1 > t->clip->x1) {
+            if (x0 >= t->clip->x1) return;
+            x1 = t->clip->x1;
+        }
+        clip = t->clip->data + row * t->clip->width;
     }
+    /* A plain colour drawn source-over into 8-bit colour: blended here, as
+     * cg_blend_pixel would (bounded layers and clip boxes were limited above). */
+    bool direct = !c->paint->shade && t->blend == CG_BLEND_NORMAL && f->bytes == 4 && !f->gray && !f->alpha_only;
     for (size_t x = x0; x < x1; x++) {
         float k = cov[x - x0];
         if (k <= 0) continue;
@@ -423,10 +490,7 @@ static void fill_row(void *arg, size_t row, size_t x0, size_t x1, const float *c
         }
         if (direct) {
             CGFloat coverage = k;
-            if (clip) {
-                if (x < clip_x0 || x >= clip_x1) continue;
-                coverage *= clip[x] / 255.0;
-            }
+            if (clip) coverage *= clip[x] / 255.0;
             if (coverage <= 0) continue;
             blend_normal8(f, line + x * 4, premul, coverage * t->alpha);
             continue;
@@ -448,12 +512,21 @@ void cg_fill_polys(const struct cg_target *t, const struct cg_polys *polys, bool
     if (!t->surface || !t->surface->data) return;
     struct fill_ctx c = {t, paint};
     size_t w = t->surface->width, h = t->surface->height;
-    if (t->clip) {
-        if (t->clip->x0 >= t->clip->x1 || t->clip->y0 >= t->clip->y1) return;
-        scan(polys, w, h, even_odd, t->antialias, t->clip->y0, t->clip->y1, t->clip->x0, t->clip->x1, fill_row, &c);
-    } else {
-        scan(polys, w, h, even_odd, t->antialias, 0, h, 0, w, fill_row, &c);
+    size_t lr0 = 0, lr1 = h, lc0 = 0, lc1 = w;
+    if (t->surface->bounded) {
+        if (t->surface->by0 > lr0) lr0 = t->surface->by0;
+        if (t->surface->by1 < lr1) lr1 = t->surface->by1;
+        if (t->surface->bx0 > lc0) lc0 = t->surface->bx0;
+        if (t->surface->bx1 < lc1) lc1 = t->surface->bx1;
     }
+    if (t->clip) {
+        if (t->clip->y0 > lr0) lr0 = t->clip->y0;
+        if (t->clip->y1 < lr1) lr1 = t->clip->y1;
+        if (t->clip->x0 > lc0) lc0 = t->clip->x0;
+        if (t->clip->x1 < lc1) lc1 = t->clip->x1;
+    }
+    if (lc0 >= lc1 || lr0 >= lr1) return;
+    scan(polys, w, h, even_odd, t->antialias, lr0, lr1, lc0, lc1, fill_row, &c);
 }
 
 /* ---- the fill cache --------------------------------------------------------------
@@ -467,6 +540,7 @@ void cg_fill_polys(const struct cg_target *t, const struct cg_polys *polys, bool
  * filled through, and are composited within the window of each later fill. */
 struct fill_entry {
     struct fill_entry *next;          /* in its hash chain */
+    int refs;
     uint64_t hash;
     int count;                        /* path elements */
     struct cg_el *el;
@@ -511,7 +585,9 @@ static bool same_path(const struct fill_entry *f, const struct cg_path *p) {
     }
     return true;
 }
-static void fill_entry_free(struct fill_entry *f) {
+static void fill_entry_release(struct fill_entry *f) {
+    if (!f) return;
+    if (__atomic_sub_fetch(&f->refs, 1, __ATOMIC_ACQ_REL) != 0) return;
     free(f->el);
     free(f->has);
     free(f->cov);
@@ -526,7 +602,7 @@ static void fill_evict(size_t need) {
         while (*pp && *pp != f) pp = &(*pp)->next;
         if (*pp) *pp = f->next;
         fill_bytes -= f->bytes;
-        fill_entry_free(f);
+        fill_entry_release(f);
     }
 }
 
@@ -544,37 +620,50 @@ static void record_row(void *arg, size_t row, size_t x0, size_t x1, const float 
 /* Composites an entry's rows within rows [lr0, lr1) and columns [lc0, lc1). */
 static void fill_replay(const struct fill_entry *f, struct fill_ctx *c, size_t lr0, size_t lr1, size_t lc0, size_t lc1) {
     long r0 = f->r0 > (long)lr0 ? f->r0 : (long)lr0, r1 = f->r1 < (long)lr1 ? f->r1 : (long)lr1;
+    long x0 = f->c0 > (long)lc0 ? f->c0 : (long)lc0, x1 = f->c1 < (long)lc1 ? f->c1 : (long)lc1;
+    if (r0 >= r1 || x0 >= x1) return;
     size_t span = (size_t)(f->c1 - f->c0) + 1;
+    size_t xoff = (size_t)(x0 - f->c0);
     for (long row = r0; row < r1; row++) {
         if (!f->has[row - f->r0]) continue;
-        fill_row(c, (size_t)row, (size_t)f->c0, (size_t)f->c1, f->cov + (size_t)(row - f->r0) * span);
+        fill_row(c, (size_t)row, (size_t)x0, (size_t)x1, f->cov + (size_t)(row - f->r0) * span + xoff);
     }
-    (void)lc0, (void)lc1;
 }
 
 void cg_fill_path(const struct cg_target *t, const struct cg_path *p, bool even_odd, const struct cg_paint *paint) {
     if (!t->surface || !t->surface->data || !p || !p->count) return;
     size_t w = t->surface->width, h = t->surface->height;
     size_t lr0 = 0, lr1 = h, lc0 = 0, lc1 = w;
-    if (t->clip) {
-        if (t->clip->x0 >= t->clip->x1 || t->clip->y0 >= t->clip->y1) return;
-        lr0 = t->clip->y0, lr1 = t->clip->y1, lc0 = t->clip->x0, lc1 = t->clip->x1;
+    if (t->surface->bounded) {
+        if (t->surface->by0 > lr0) lr0 = t->surface->by0;
+        if (t->surface->by1 < lr1) lr1 = t->surface->by1;
+        if (t->surface->bx0 > lc0) lc0 = t->surface->bx0;
+        if (t->surface->bx1 < lc1) lc1 = t->surface->bx1;
     }
+    if (t->clip) {
+        if (t->clip->y0 > lr0) lr0 = t->clip->y0;
+        if (t->clip->y1 < lr1) lr1 = t->clip->y1;
+        if (t->clip->x0 > lc0) lc0 = t->clip->x0;
+        if (t->clip->x1 < lc1) lc1 = t->clip->x1;
+    }
+    if (lc0 >= lc1 || lr0 >= lr1) return;
     struct fill_ctx c = {t, paint};
     uint64_t hash = path_hash(p, even_odd, t->antialias, w, h);
+    struct fill_entry *hit = NULL;
     pthread_mutex_lock(&fill_lock);
     for (struct fill_entry *f = fill_table[hash % FILL_BUCKETS]; f; f = f->next) {
         if (f->hash != hash || f->eo != even_odd || f->aa != t->antialias || f->width != w || f->height != h) continue;
         if (!same_path(f, p)) continue;
-        /* only when it lies inside this fill's window, as when it was made */
-        if (f->r0 >= (long)lr0 && f->r1 <= (long)lr1 && f->c0 + 1 >= (long)lc0 && f->c1 - 1 <= (long)lc1) {
-            fill_replay(f, &c, lr0, lr1, lc0, lc1);
-            pthread_mutex_unlock(&fill_lock);
-            return;
-        }
+        __atomic_add_fetch(&f->refs, 1, __ATOMIC_RELAXED);
+        hit = f;
         break;
     }
     pthread_mutex_unlock(&fill_lock);
+    if (hit) {
+        fill_replay(hit, &c, lr0, lr1, lc0, lc1);
+        fill_entry_release(hit);
+        return;
+    }
 
     struct cg_polys polys = {0};
     cg_flatten(p, 0.2, &polys);
@@ -600,7 +689,7 @@ void cg_fill_path(const struct cg_target *t, const struct cg_path *p, bool even_
     long c0 = edges ? (long)floor(minx) - 1 : 0, c1 = edges ? (long)ceil(maxx) + 1 : 0;
     if (c0 < 0) c0 = 0;
     if (c1 > (long)w) c1 = (long)w;
-    bool inside = edges && r0 < r1 && c0 < c1 && r0 >= (long)lr0 && r1 <= (long)lr1 && c0 + 1 >= (long)lc0 && c1 - 1 <= (long)lc1;
+    bool inside = edges && r0 < r1 && c0 < c1 && r0 >= (long)lr0 && r1 <= (long)lr1 && c0 >= (long)lc0 && c1 <= (long)lc1;
     size_t span = inside ? (size_t)(c1 - c0) + 1 : 0;
     size_t bytes = inside ? (size_t)(r1 - r0) * (span * sizeof(float) + 1) + (size_t)p->count * sizeof(struct cg_el) : 0;
     if (!inside || bytes > FILL_BYTES_MAX / 8) {
@@ -611,6 +700,7 @@ void cg_fill_path(const struct cg_target *t, const struct cg_path *p, bool even_
     }
     struct fill_entry *f = calloc(1, sizeof *f);
     if (f) {
+        f->refs = 1;
         f->hash = hash, f->count = p->count, f->eo = even_odd, f->aa = t->antialias, f->width = w, f->height = h;
         f->r0 = r0, f->r1 = r1, f->c0 = c0, f->c1 = c1, f->bytes = bytes;
         f->el = malloc((size_t)p->count * sizeof *f->el);
@@ -618,7 +708,7 @@ void cg_fill_path(const struct cg_target *t, const struct cg_path *p, bool even_
         f->cov = malloc((size_t)(r1 - r0) * span * sizeof *f->cov);
     }
     if (!f || !f->el || !f->has || !f->cov) {
-        if (f) fill_entry_free(f);
+        if (f) fill_entry_release(f);
         scan(&polys, w, h, even_odd, t->antialias, lr0, lr1, lc0, lc1, fill_row, &c);
         cg_polys_free(&polys);
         return;

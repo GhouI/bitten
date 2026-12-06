@@ -216,7 +216,7 @@ uintptr_t sw_md_complete(struct sw_md_entry *e, uintptr_t want) {
         sw_response dep = e->complete(e->metadata, e->context, e->pattern);
         e->busy = 0;
         if (!dep.value) {
-            e->state = SW_STATE_COMPLETE;
+            __atomic_store_n(&e->state, SW_STATE_COMPLETE, __ATOMIC_RELEASE);
             if (e->published) __atomic_store_n(e->published, e->metadata, __ATOMIC_RELEASE);
             break;
         }
@@ -229,7 +229,7 @@ uintptr_t sw_md_complete(struct sw_md_entry *e, uintptr_t want) {
             sw_md_complete(d, dep.state);
         }
     }
-    uintptr_t st = e->state;
+    uintptr_t st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
     sw_md_unlock();
     return st;
 }
@@ -248,7 +248,7 @@ static sw_response d_swift_checkMetadataState(sw_request req, const sw_metadata 
         complete[h] = m;
         return (sw_response){m, SW_STATE_COMPLETE};
     }
-    uintptr_t st = e->state;
+    uintptr_t st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
     if (!satisfies(st, req & SW_REQUEST_STATE_MASK)) st = sw_md_complete(e, req);
     if (st == SW_STATE_COMPLETE) complete[h] = m;
     return (sw_response){m, st};
@@ -351,7 +351,7 @@ static sw_response d_swift_getSingletonMetadata(sw_request req,
     /* Non-blocking requests are completed too: under the global lock nobody
      * else can be working on it, and a request from inside its own
      * completion just reports the current state. */
-    uintptr_t st = e->state;
+    uintptr_t st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
     if (!satisfies(st, req & SW_REQUEST_STATE_MASK)) st = sw_md_complete(e, req);
     return (sw_response){e->metadata, st};
 }
@@ -454,7 +454,7 @@ static sw_response d_swift_getForeignTypeMetadata(sw_request req, sw_metadata *c
         foreigns = f;
     }
     sw_md_unlock();
-    uintptr_t st = f->md->state;
+    uintptr_t st = __atomic_load_n(&f->md->state, __ATOMIC_ACQUIRE);
     if (!satisfies(st, req & SW_REQUEST_STATE_MASK)) st = sw_md_complete(f->md, req);
     return (sw_response){f->md->metadata, st};
 }
