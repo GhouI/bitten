@@ -669,6 +669,20 @@ public struct StringTransform: Equatable, Hashable, RawRepresentable, Sendable {
 }
 
 extension StringProtocol {
+  public func cString(using encoding: String.Encoding) -> [CChar]? {
+    guard let data = self.data(using: encoding) else { return nil }
+    var out = data.map { CChar(bitPattern: $0) }
+    switch encoding {
+    case .utf16, .utf16BigEndian, .utf16LittleEndian:
+      out.append(0); out.append(0)
+    case .utf32, .utf32BigEndian, .utf32LittleEndian:
+      out.append(0); out.append(0); out.append(0); out.append(0)
+    default:
+      out.append(0)
+    }
+    return out
+  }
+
   /// The string transformed; nil for a transform this Foundation does not
   /// have (as Foundation answers when a transform fails). Marks stripped,
   /// full and half width both ways, Cyrillic to Latin (ICU's scheme).

@@ -129,6 +129,11 @@ static struct cf_dict *d_IOServiceMatching(const char *name) { return matching("
 DX_FN(IOServiceMatching);
 static struct cf_dict *d_IOServiceNameMatching(const char *name) { return matching("IONameMatch", name); }
 DX_FN(IOServiceNameMatching);
+static struct cf_dict *d_IOBSDNameMatching(uint32_t port, uint32_t options, const char *bsdName) {
+    (void)port; (void)options;
+    return matching("IOBSDName", bsdName);
+}
+DX_FN(IOBSDNameMatching);
 
 static int match(const struct cf_dict *m, io_object_t *out) {
     char cls[128] = "", name[128] = "";

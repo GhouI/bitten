@@ -92,10 +92,11 @@ static NSSize fit(NSSize s, NSSize in) {
     NSBezelStyle _bezelStyle;
     NSButtonType _type;
     NSControlStateValue _state;
-    BOOL _bordered, _transparent, _allowsMixed, _borderOnHover, _pressed, _springLoaded;
+    BOOL _bordered, _transparent, _allowsMixed, _borderOnHover, _pressed, _springLoaded, _hasExplicitTitle;
     NSColor *_tint, *_bezelColor;
     NSEventModifierFlags _keyMask;
     NSImageScaling _imageScaling;
+    NSImageAlignment _imageAlignment;
     NSImageSymbolConfiguration *_symbolConfiguration;
 }
 + (instancetype)buttonWithTitle:(NSString *)title target:(id)target action:(SEL)action {
@@ -146,6 +147,7 @@ static NSSize fit(NSSize s, NSSize in) {
 - (void)setTitle:(NSString *)t {
     _title = [t copy] ?: @"";
     _attributedTitle = nil;
+    _hasExplicitTitle = YES;
     self.needsDisplay = YES;
 }
 - (NSAttributedString *)attributedTitle {
@@ -153,6 +155,7 @@ static NSSize fit(NSSize s, NSSize in) {
 }
 - (void)setAttributedTitle:(NSAttributedString *)a {
     _attributedTitle = [a copy];
+    _hasExplicitTitle = YES;
     self.needsDisplay = YES;
 }
 - (NSString *)alternateTitle { return _alternateTitle ?: @""; }
@@ -161,15 +164,17 @@ static NSSize fit(NSSize s, NSSize in) {
 - (NSImage *)image { return _image; }
 - (void)setImage:(NSImage *)i {
     _image = i;
-    if (i && _imagePosition == NSNoImage) _imagePosition = _title.length ? NSImageLeft : NSImageOnly;
+    if (i && _imagePosition == NSNoImage) _imagePosition = (_hasExplicitTitle && _title.length) ? NSImageLeft : NSImageOnly;
     self.needsDisplay = YES;
 }
 - (NSImage *)alternateImage { return _alternateImage; }
 - (void)setAlternateImage:(NSImage *)i { _alternateImage = i; }
 - (NSCellImagePosition)imagePosition { return _imagePosition; }
-- (void)setImagePosition:(NSCellImagePosition)p { _imagePosition = p; }
+- (void)setImagePosition:(NSCellImagePosition)p { _imagePosition = p; self.needsDisplay = YES; }
 - (NSImageScaling)imageScaling { return _imageScaling; }
-- (void)setImageScaling:(NSImageScaling)s { _imageScaling = s; }
+- (void)setImageScaling:(NSImageScaling)s { _imageScaling = s; self.needsDisplay = YES; }
+- (NSImageAlignment)imageAlignment { return _imageAlignment; }
+- (void)setImageAlignment:(NSImageAlignment)a { _imageAlignment = a; self.needsDisplay = YES; }
 - (BOOL)imageHugsTitle { return YES; }
 - (void)setImageHugsTitle:(BOOL)b {}
 - (NSBezelStyle)bezelStyle { return _bezelStyle; }
@@ -283,6 +288,13 @@ static NSSize fit(NSSize s, NSSize in) {
     }
     NSImage *img = on && _alternateImage ? _alternateImage : _image;
     NSSize is = img && _imagePosition != NSNoImage ? img.size : NSZeroSize;
+    if (is.width > 0 && is.height > 0 && content.size.width > 0 && content.size.height > 0) {
+        if (_imageScaling == NSImageScaleAxesIndependently) is = content.size;
+        else if (_imageScaling == NSImageScaleProportionallyUpOrDown) is = fit(is, content.size);
+        else if (_imageScaling == NSImageScaleProportionallyDown &&
+                 (is.width > content.size.width || is.height > content.size.height))
+            is = fit(is, content.size);
+    }
     NSString *title = on && _alternateTitle.length ? _alternateTitle : self.title;
     NSDictionary *attrs = @{NSFontAttributeName : self.font, NSForegroundColorAttributeName : fg};
     NSSize ts = _imagePosition == NSImageOnly || !title.length ? NSZeroSize : [title sizeWithAttributes:attrs];

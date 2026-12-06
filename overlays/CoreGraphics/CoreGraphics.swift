@@ -233,6 +233,35 @@ extension CGPath {
 // ---- contexts ----
 
 extension CGContext {
+  public func move(to point: CGPoint) { CGContextMoveToPoint(self, point.x, point.y) }
+  public func addLine(to point: CGPoint) { CGContextAddLineToPoint(self, point.x, point.y) }
+  public func addLines(between points: [CGPoint]) {
+    points.withUnsafeBufferPointer { CGContextAddLines(self, $0.baseAddress, $0.count) }
+  }
+  public func addCurve(to end: CGPoint, control1: CGPoint, control2: CGPoint) {
+    CGContextAddCurveToPoint(self, control1.x, control1.y, control2.x, control2.y, end.x, end.y)
+  }
+  public func addQuadCurve(to end: CGPoint, control: CGPoint) {
+    CGContextAddQuadCurveToPoint(self, control.x, control.y, end.x, end.y)
+  }
+  public func addArc(center: CGPoint, radius: CGFloat, startAngle: CGFloat, endAngle: CGFloat, clockwise: Bool) {
+    CGContextAddArc(self, center.x, center.y, radius, startAngle, endAngle, clockwise ? 1 : 0)
+  }
+  public func addArc(tangent1End: CGPoint, tangent2End: CGPoint, radius: CGFloat) {
+    CGContextAddArcToPoint(self, tangent1End.x, tangent1End.y, tangent2End.x, tangent2End.y, radius)
+  }
+  public func addRects(_ rects: [CGRect]) {
+    rects.withUnsafeBufferPointer { CGContextAddRects(self, $0.baseAddress, $0.count) }
+  }
+  public func strokeLineSegments(between points: [CGPoint]) {
+    points.withUnsafeBufferPointer { CGContextStrokeLineSegments(self, $0.baseAddress, $0.count) }
+  }
+  public func fill(_ rects: [CGRect]) {
+    rects.withUnsafeBufferPointer { CGContextFillRects(self, $0.baseAddress, $0.count) }
+  }
+  public func clip(to rects: [CGRect]) {
+    rects.withUnsafeBufferPointer { if let p = $0.baseAddress, $0.count > 0 { CGContextClipToRects(self, p, $0.count) } }
+  }
   public func fillPath(using rule: CGPathFillRule = .winding) {
     if rule == .evenOdd { CGContextEOFillPath(self) } else { CGContextFillPath(self) }
   }

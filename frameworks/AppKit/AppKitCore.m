@@ -495,8 +495,14 @@ static BOOL super_flipped(NSView *v) { return v->_superview ? v->_superview.isFl
     NSString *_stringValue;
     NSFont *_font;
     BOOL _disabled;
+    NSEventMask _actionMask;
 }
 @synthesize target = _target, action = _action;
+- (NSInteger)sendActionOn:(NSEventMask)mask {
+    NSInteger prev = (NSInteger)_actionMask;
+    _actionMask = mask;
+    return prev;
+}
 - (BOOL)isEnabled { return !_disabled; }
 - (void)setEnabled:(BOOL)enabled { _disabled = !enabled; }
 - (NSString *)stringValue { return _stringValue ?: @""; }

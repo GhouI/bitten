@@ -133,15 +133,31 @@ static NSArray<NSMenuItem *> *bn_shown_items(NSMenu *menu) {
 static NSDictionary *text_attrs(NSFont *font, NSColor *color) {
     return @{NSFontAttributeName : font, NSForegroundColorAttributeName : color};
 }
+static void bn_dump_view_tree(NSView *v, int depth) {
+    NSRect f = v.frame;
+    if ([v isKindOfClass:[NSButton class]]) {
+        NSButton *b = (NSButton *)v;
+        fprintf(stderr, "%*s%s frame=(%.1f,%.1f %.1fx%.1f) title='%s' img=%p pos=%ld bordered=%d enabled=%d\n",
+                depth * 2, "", class_getName([v class]), f.origin.x, f.origin.y, f.size.width, f.size.height,
+                b.title.UTF8String ?: "", (__bridge void *)b.image, (long)b.imagePosition,
+                b.isBordered, b.isEnabled);
+    } else {
+        fprintf(stderr, "%*s%s frame=(%.1f,%.1f %.1fx%.1f)\n",
+                depth * 2, "", class_getName([v class]), f.origin.x, f.origin.y, f.size.width, f.size.height);
+    }
+    for (NSView *sub in v.subviews) bn_dump_view_tree(sub, depth + 1);
+}
 /* The menu's size for its items. */
 + (NSSize)sizeForMenu:(NSMenu *)menu {
     /* BITTEN_MENU_DEBUG: the items of each menu shown */
     if (getenv("BITTEN_MENU_DEBUG"))
-        for (NSMenuItem *i in menu.itemArray)
-            fprintf(stderr, "bitten: menu item '%s'%s%s%s key %s (U+%04X) mask 0x%lx\n", i.title.UTF8String ?: "",
+        for (NSMenuItem *i in menu.itemArray) {
+            fprintf(stderr, "bitten: menu item '%s'%s%s%s key %s (U+%04X) mask 0x%lx view=%p\n", i.title.UTF8String ?: "",
                     i.isSeparatorItem ? " separator" : "", i.isHidden ? " hidden" : "", i.isEnabled ? "" : " disabled",
                     key_label(i).UTF8String, i.keyEquivalent.length ? [i.keyEquivalent characterAtIndex:0] : 0,
-                    (unsigned long)i.keyEquivalentModifierMask);
+                    (unsigned long)i.keyEquivalentModifierMask, (__bridge void *)i.view);
+            if (i.view) bn_dump_view_tree(i.view, 2);
+        }
     NSFont *font = menu.font ?: [NSFont menuFontOfSize:0];
     CGFloat w = menu.minimumWidth, h = 2 * kInset;
     for (NSMenuItem *i in bn_shown_items(menu)) {
@@ -180,7 +196,7 @@ static NSDictionary *text_attrs(NSFont *font, NSColor *color) {
     NSArray *items = self.visibleItems;
     if (row < 0 || row >= (NSInteger)items.count) return NO;
     NSMenuItem *i = items[(NSUInteger)row];
-    return !i.isSeparatorItem && i.isEnabled;
+    return !i.isSeparatorItem && !i.view && i.isEnabled;
 }
 - (void)drawRect:(NSRect)dirty {
     NSRect b = self.bounds;

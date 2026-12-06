@@ -147,4 +147,13 @@ SYS(shadowColor, 0x000000, 1, 0x000000, 1)
 SYS(highlightColor, 0xFFFFFF, 1, 0xB4B4B4, 1)
 SYS(windowFrameTextColor, 0x000000, 0.85, 0xFFFFFF, 0.85)
 SYS(scrubberTexturedBackgroundColor, 0xFFFFFF, 1, 0x1E1E1E, 1)
++ (NSArray<NSColor *> *)alternatingContentBackgroundColors {
+    return @[
+        pair(@"alternatingContentBackgroundColor0", 0xFFFFFF, 1, 0x1E1E1E, 1),
+        pair(@"alternatingContentBackgroundColor1", 0xF5F5F5, 1, 0x262626, 1),
+    ];
+}
++ (NSArray<NSColor *> *)controlAlternatingRowBackgroundColors {
+    return [self alternatingContentBackgroundColors];
+}
 @end

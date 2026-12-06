@@ -46,6 +46,13 @@ NSImage *bn_asset_catalog_image(NSBundle *bundle, NSString *name);
 - (NSPoint)convertPointFromLayer:(NSPoint)p { return p; }
 - (void)quickLookWithEvent:(NSEvent *)event {}
 - (void)prepareForReuse {}
+- (NSUserInterfaceLayoutDirection)userInterfaceLayoutDirection {
+    NSNumber *n = objc_getAssociatedObject(self, @selector(userInterfaceLayoutDirection));
+    return n ? (NSUserInterfaceLayoutDirection)n.integerValue : NSUserInterfaceLayoutDirectionLeftToRight;
+}
+- (void)setUserInterfaceLayoutDirection:(NSUserInterfaceLayoutDirection)d {
+    objc_setAssociatedObject(self, @selector(userInterfaceLayoutDirection), @(d), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 @end
 
 @implementation NSControl (BittenCompat)

@@ -622,6 +622,10 @@ static BOOL standard_identifier(NSString *i) {
     [super setImage:image];
     [_bn_item.statusBar _bn_layout];
 }
+- (void)addSubview:(NSView *)view {
+    [super addSubview:view];
+    [_bn_item.statusBar _bn_layout];
+}
 - (void)drawRect:(NSRect)dirtyRect {
     BOOL hasSub = self.subviews.count > 0;
     BOOL hasImg = self.image && self.image.size.width > 1 && self.image.size.height > 1 && self.image.representations.count > 0;

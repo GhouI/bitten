@@ -146,6 +146,38 @@ static const char kSliderKey;
 - (int)intValue { return (int)self.integerValue; }
 - (void)setIntValue:(int)v { self.doubleValue = (double)v; }
 - (NSSize)intrinsicContentSize { return self._bn_sl->vertical ? NSMakeSize(21, -1) : NSMakeSize(-1, 21); }
+- (void)_bn_updateFromEvent:(NSEvent *)event send:(BOOL)send {
+    if (!self.isEnabled) return;
+    BNSliderState *s = self._bn_sl;
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    NSRect b = self.bounds;
+    double frac = 0;
+    if (s->vertical) {
+        CGFloat len = fmax(1.0, b.size.height - 12.0);
+        frac = (p.y - 6.0) / len;
+    } else {
+        CGFloat len = fmax(1.0, b.size.width - 12.0);
+        frac = (p.x - 6.0) / len;
+    }
+    if (frac < 0) frac = 0;
+    if (frac > 1) frac = 1;
+    double v = s->minValue + frac * (s->maxValue - s->minValue);
+    if (s->allowsTickMarkValuesOnly && s->numberOfTickMarks > 1) {
+        double step = (s->maxValue - s->minValue) / (double)(s->numberOfTickMarks - 1);
+        v = s->minValue + round((v - s->minValue) / step) * step;
+    }
+    self.doubleValue = v;
+    if (send && self.action) [self sendAction:self.action to:self.target];
+}
+- (void)mouseDown:(NSEvent *)event {
+    [self _bn_updateFromEvent:event send:self.isContinuous];
+}
+- (void)mouseDragged:(NSEvent *)event {
+    [self _bn_updateFromEvent:event send:self.isContinuous];
+}
+- (void)mouseUp:(NSEvent *)event {
+    [self _bn_updateFromEvent:event send:YES];
+}
 - (void)drawRect:(NSRect)dirty {
     NSRect b = self.bounds;
     BNSliderState *s = self._bn_sl;
