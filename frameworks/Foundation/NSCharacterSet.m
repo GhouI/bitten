@@ -43,6 +43,14 @@ static BOOL t_wsnl(unichar c) { return is_space(c) || is_newline(c); }
 static BOOL t_digit(unichar c) { return c >= '0' && c <= '9'; }
 static BOOL t_alnum(unichar c) { return is_letter(c) || (c >= '0' && c <= '9'); }
 static BOOL t_control(unichar c) { return c < 0x20 || (c >= 0x7f && c <= 0x9f); }
+static BOOL t_symbol(unichar c) {
+    return c == '$' || c == '+' || c == '<' || c == '=' || c == '>' || c == '^' || c == '`' || c == '|' || c == '~' ||
+           (c >= 0xa2 && c <= 0xa6) || c == 0xa8 || c == 0xa9 || c == 0xac || c == 0xae || (c >= 0xaf && c <= 0xb4) ||
+           c == 0xb8 || c == 0xd7 || c == 0xf7 || (c >= 0x20a0 && c <= 0x20cf) || (c >= 0x2100 && c <= 0x27bf);
+}
+static BOOL t_nonbase(unichar c) { return (c >= 0x0300 && c <= 0x036f) || (c >= 0x1ab0 && c <= 0x1aff) || (c >= 0x20d0 && c <= 0x20ff); }
+static BOOL t_illegal(unichar c) { return (c >= 0xd800 && c <= 0xdfff) || c == 0xfffe || c == 0xffff; }
+static BOOL t_none(unichar c) { (void)c; return NO; }
 static BOOL url_unreserved(unichar c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c && c < 0x80 && strchr("-._~!$&'()*+,;=", c));
 }
@@ -70,6 +78,11 @@ SHARED(alphanumericCharacterSet, t_alnum)
 SHARED(uppercaseLetterCharacterSet, is_upper)
 SHARED(lowercaseLetterCharacterSet, is_lower)
 SHARED(punctuationCharacterSet, is_punct)
+SHARED(symbolCharacterSet, t_symbol)
+SHARED(nonBaseCharacterSet, t_nonbase)
+SHARED(illegalCharacterSet, t_illegal)
+SHARED(capitalizedLetterCharacterSet, t_none)
+SHARED(decomposableCharacterSet, t_none)
 SHARED(controlCharacterSet, t_control)
 SHARED(URLUserAllowedCharacterSet, t_url_user)
 SHARED(URLPasswordAllowedCharacterSet, t_url_user)

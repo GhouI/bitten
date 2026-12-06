@@ -209,3 +209,357 @@ static const char kStoryboardBundleKey;
     return [NSViewController new];
 }
 @end
+
+/* ---- NSDocument & NSDocumentController --------------------------------------------------- */
+
+@interface NSDocument : NSObject
+@property (copy) NSURL *fileURL;
+@property (copy) NSString *fileType;
+@property (copy) NSDate *fileModificationDate;
+@property (copy) NSString *displayName;
+@property (strong) NSUndoManager *undoManager;
+@property (readonly) BOOL isDocumentEdited;
+@property (readonly, copy) NSArray<NSWindowController *> *windowControllers;
+@property (readonly) NSWindow *windowForSheet;
+@end
+
+@implementation NSDocument {
+    NSURL *_fileURL;
+    NSString *_fileType;
+    NSDate *_fileModificationDate;
+    NSString *_displayName;
+    NSUndoManager *_undoManager;
+    NSMutableArray<NSWindowController *> *_windowControllers;
+    NSInteger _changeCount;
+    BOOL _hasUndoManager;
+}
++ (BOOL)autosavesInPlace { return NO; }
++ (BOOL)preservesVersions { return NO; }
++ (BOOL)isNativeType:(NSString *)type { return YES; }
++ (NSArray<NSString *> *)readableTypes { return @[]; }
++ (NSArray<NSString *> *)writableTypes { return @[]; }
+- (instancetype)init {
+    self = [super init];
+    _windowControllers = [NSMutableArray array];
+    _hasUndoManager = YES;
+    return self;
+}
+- (instancetype)initWithType:(NSString *)typeName error:(NSError **)outError {
+    self = [self init];
+    _fileType = [typeName copy];
+    return self;
+}
+- (instancetype)initWithContentsOfURL:(NSURL *)url ofType:(NSString *)typeName error:(NSError **)outError {
+    self = [self init];
+    _fileURL = [url copy];
+    _fileType = [typeName copy];
+    if (![self readFromURL:url ofType:typeName error:outError]) return nil;
+    return self;
+}
+- (NSURL *)fileURL { return _fileURL; }
+- (void)setFileURL:(NSURL *)u { _fileURL = [u copy]; }
+- (NSString *)fileType { return _fileType; }
+- (void)setFileType:(NSString *)t { _fileType = [t copy]; }
+- (NSDate *)fileModificationDate { return _fileModificationDate; }
+- (void)setFileModificationDate:(NSDate *)d { _fileModificationDate = [d copy]; }
+- (NSString *)displayName {
+    if (_displayName.length) return _displayName;
+    if (_fileURL.lastPathComponent.length) return _fileURL.lastPathComponent;
+    return @"Untitled";
+}
+- (void)setDisplayName:(NSString *)n { _displayName = [n copy]; }
+- (BOOL)hasUndoManager { return _hasUndoManager; }
+- (void)setHasUndoManager:(BOOL)b { _hasUndoManager = b; }
+- (NSUndoManager *)undoManager {
+    if (!_undoManager && _hasUndoManager) _undoManager = [NSUndoManager new];
+    return _undoManager;
+}
+- (void)setUndoManager:(NSUndoManager *)u { _undoManager = u; }
+- (BOOL)isDocumentEdited { return _changeCount != 0; }
+- (void)updateChangeCount:(NSUInteger)change {
+    if (change == 0) _changeCount++;
+    else if (change == 1) _changeCount--;
+    else if (change == 2) _changeCount = 0;
+}
+- (NSArray<NSWindowController *> *)windowControllers { return [_windowControllers copy]; }
+- (void)addWindowController:(NSWindowController *)wc {
+    if (!wc) return;
+    if (![_windowControllers containsObject:wc]) [_windowControllers addObject:wc];
+    if ([wc respondsToSelector:@selector(setDocument:)])
+        ((void (*)(id, SEL, id))objc_msgSend)(wc, @selector(setDocument:), self);
+}
+- (void)removeWindowController:(NSWindowController *)wc {
+    if (!wc) return;
+    [_windowControllers removeObject:wc];
+}
+- (NSString *)windowNibName { return nil; }
+- (void)makeWindowControllers {}
+- (void)showWindows {
+    for (NSWindowController *wc in _windowControllers) [wc showWindow:self];
+}
+- (NSWindow *)windowForSheet { return _windowControllers.firstObject.window; }
+- (void)close {
+    for (NSWindowController *wc in [_windowControllers copy]) [wc close];
+}
+- (BOOL)readFromURL:(NSURL *)url ofType:(NSString *)typeName error:(NSError **)outError {
+    NSData *data = [NSData dataWithContentsOfURL:url options:0 error:outError];
+    if (!data) return NO;
+    return [self readFromData:data ofType:typeName error:outError];
+}
+- (BOOL)readFromData:(NSData *)data ofType:(NSString *)typeName error:(NSError **)outError { return YES; }
+- (NSData *)dataOfType:(NSString *)typeName error:(NSError **)outError { return [NSData data]; }
+- (BOOL)writeToURL:(NSURL *)url ofType:(NSString *)typeName error:(NSError **)outError {
+    NSData *d = [self dataOfType:typeName error:outError];
+    return d ? [d writeToURL:url atomically:YES] : NO;
+}
+- (void)windowControllerDidLoadNib:(NSWindowController *)wc {}
+- (void)windowControllerWillLoadNib:(NSWindowController *)wc {}
+@end
+
+@interface NSDocumentController : NSObject
++ (NSDocumentController *)sharedDocumentController;
+@property (readonly, copy) NSArray<NSDocument *> *documents;
+@property (readonly) NSDocument *currentDocument;
+@property (readonly, copy) NSString *defaultType;
+@property (readonly, copy) NSArray<NSURL *> *recentDocumentURLs;
+@end
+
+static NSDocumentController *bn_shared_doc_controller;
+
+@implementation NSDocumentController {
+    NSMutableArray<NSDocument *> *_documents;
+    NSMutableArray<NSURL *> *_recentURLs;
+    NSTimeInterval _autosavingDelay;
+}
++ (NSDocumentController *)sharedDocumentController {
+    if (!bn_shared_doc_controller) bn_shared_doc_controller = [[self alloc] init];
+    return bn_shared_doc_controller;
+}
+- (instancetype)init {
+    self = [super init];
+    _documents = [NSMutableArray array];
+    _recentURLs = [NSMutableArray array];
+    if (!bn_shared_doc_controller) bn_shared_doc_controller = self;
+    return self;
+}
+- (NSArray<NSDocument *> *)documents { return [_documents copy]; }
+- (NSDocument *)currentDocument { return _documents.firstObject; }
+- (void)addDocument:(NSDocument *)document {
+    if (document && ![_documents containsObject:document]) [_documents addObject:document];
+}
+- (void)removeDocument:(NSDocument *)document {
+    if (document) [_documents removeObject:document];
+}
+- (NSArray<NSURL *> *)recentDocumentURLs { return [_recentURLs copy]; }
+- (NSUInteger)maximumRecentDocumentCount { return 10; }
+- (void)noteNewRecentDocument:(NSDocument *)document {
+    if (document.fileURL) [self noteNewRecentDocumentURL:document.fileURL];
+}
+- (void)noteNewRecentDocumentURL:(NSURL *)url {
+    if (!url) return;
+    [_recentURLs removeObject:url];
+    [_recentURLs insertObject:url atIndex:0];
+}
+- (void)clearRecentDocuments:(id)sender { [_recentURLs removeAllObjects]; }
+- (NSTimeInterval)autosavingDelay { return _autosavingDelay; }
+- (void)setAutosavingDelay:(NSTimeInterval)d { _autosavingDelay = d; }
+- (NSString *)defaultType {
+    NSArray *types = [NSBundle mainBundle].infoDictionary[@"CFBundleDocumentTypes"];
+    if ([types isKindOfClass:[NSArray class]] && types.count) {
+        NSDictionary *first = types.firstObject;
+        if ([first isKindOfClass:[NSDictionary class]]) {
+            NSString *n = first[@"CFBundleTypeName"];
+            if (n.length) return n;
+        }
+    }
+    return @"public.plain-text";
+}
+- (Class)documentClassForType:(NSString *)typeName {
+    NSArray *types = [NSBundle mainBundle].infoDictionary[@"CFBundleDocumentTypes"];
+    if ([types isKindOfClass:[NSArray class]]) {
+        for (NSDictionary *d in types) {
+            if (![d isKindOfClass:[NSDictionary class]]) continue;
+            NSString *clsName = d[@"NSDocumentClass"];
+            if (!clsName.length) continue;
+            if (!typeName.length || [d[@"CFBundleTypeName"] isEqualToString:typeName]) {
+                Class c = NSClassFromString(clsName);
+                if (c) return c;
+            }
+        }
+    }
+    return [NSDocument class];
+}
+- (NSDocument *)makeUntitledDocumentOfType:(NSString *)typeName error:(NSError **)outError {
+    Class cls = [self documentClassForType:typeName] ?: [NSDocument class];
+    return [[cls alloc] initWithType:typeName error:outError];
+}
+- (NSDocument *)openUntitledDocumentAndDisplay:(BOOL)displayDocument error:(NSError **)outError {
+    NSDocument *doc = [self makeUntitledDocumentOfType:self.defaultType error:outError];
+    if (!doc) return nil;
+    [self addDocument:doc];
+    [doc makeWindowControllers];
+    if (displayDocument) [doc showWindows];
+    return doc;
+}
+- (void)newDocument:(id)sender { [self openUntitledDocumentAndDisplay:YES error:NULL]; }
+- (NSDocument *)documentForURL:(NSURL *)url {
+    for (NSDocument *d in _documents)
+        if ([d.fileURL isEqual:url]) return d;
+    return nil;
+}
+- (NSDocument *)documentForWindow:(NSWindow *)window {
+    for (NSDocument *d in _documents)
+        for (NSWindowController *wc in d.windowControllers)
+            if (wc.window == window) return d;
+    return nil;
+}
+- (void)openDocumentWithContentsOfURL:(NSURL *)url display:(BOOL)displayDocument
+                    completionHandler:(void (^)(NSDocument *, BOOL, NSError *))completionHandler {
+    NSDocument *existing = [self documentForURL:url];
+    if (existing) {
+        if (displayDocument) [existing showWindows];
+        if (completionHandler) completionHandler(existing, YES, nil);
+        return;
+    }
+    NSError *err = nil;
+    Class cls = [self documentClassForType:self.defaultType] ?: [NSDocument class];
+    NSDocument *doc = [[cls alloc] initWithContentsOfURL:url ofType:self.defaultType error:&err];
+    if (doc) {
+        [self addDocument:doc];
+        [doc makeWindowControllers];
+        if (displayDocument) [doc showWindows];
+    }
+    if (completionHandler) completionHandler(doc, NO, err);
+}
+@end
+
+/* ---- NSUserDefaultsController ------------------------------------------------------------ */
+
+@interface _BNUserDefaultsValuesProxy : NSObject {
+  @public
+    NSUserDefaults *_defaults;
+    NSDictionary *_initialValues;
+}
+@end
+@implementation _BNUserDefaultsValuesProxy
+- (id)valueForKey:(NSString *)key {
+    if (!key) return nil;
+    id v = [_defaults objectForKey:key];
+    return v ?: _initialValues[key];
+}
+- (void)setValue:(id)value forKey:(NSString *)key {
+    if (!key) return;
+    if (value) [_defaults setObject:value forKey:key];
+    else [_defaults removeObjectForKey:key];
+}
+- (id)valueForUndefinedKey:(NSString *)key { return [self valueForKey:key]; }
+- (void)setValue:(id)value forUndefinedKey:(NSString *)key { [self setValue:value forKey:key]; }
+- (void)addObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath options:(NSKeyValueObservingOptions)options
+            context:(void *)context {}
+- (void)removeObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath {}
+- (void)removeObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath context:(void *)context {}
+@end
+
+static NSUserDefaultsController *bn_shared_defaults_controller;
+static const char kUDDefaultsKey, kUDInitialKey, kUDValuesKey, kUDAppliesKey;
+
+@implementation NSUserDefaultsController (BittenDefaultsController)
++ (NSUserDefaultsController *)sharedUserDefaultsController {
+    if (!bn_shared_defaults_controller) {
+        bn_shared_defaults_controller = [[NSUserDefaultsController alloc] initWithDefaults:[NSUserDefaults standardUserDefaults]
+                                                                               initialValues:nil];
+    }
+    return bn_shared_defaults_controller;
+}
+- (instancetype)initWithDefaults:(NSUserDefaults *)defaults initialValues:(NSDictionary *)initialValues {
+    self = [super init];
+    if (self) {
+        NSUserDefaults *d = defaults ?: [NSUserDefaults standardUserDefaults];
+        objc_setAssociatedObject(self, &kUDDefaultsKey, d, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (initialValues) {
+            objc_setAssociatedObject(self, &kUDInitialKey, [initialValues copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [d registerDefaults:initialValues];
+        }
+        objc_setAssociatedObject(self, &kUDAppliesKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return self;
+}
+- (NSUserDefaults *)defaults {
+    NSUserDefaults *d = objc_getAssociatedObject(self, &kUDDefaultsKey);
+    return d ?: [NSUserDefaults standardUserDefaults];
+}
+- (NSDictionary *)initialValues { return objc_getAssociatedObject(self, &kUDInitialKey); }
+- (void)setInitialValues:(NSDictionary *)initialValues {
+    objc_setAssociatedObject(self, &kUDInitialKey, [initialValues copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (initialValues) [self.defaults registerDefaults:initialValues];
+}
+- (BOOL)appliesImmediately {
+    NSNumber *n = objc_getAssociatedObject(self, &kUDAppliesKey);
+    return n ? n.boolValue : YES;
+}
+- (void)setAppliesImmediately:(BOOL)flag {
+    objc_setAssociatedObject(self, &kUDAppliesKey, @(flag), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)values {
+    _BNUserDefaultsValuesProxy *p = objc_getAssociatedObject(self, &kUDValuesKey);
+    if (!p) {
+        p = [_BNUserDefaultsValuesProxy new];
+        p->_defaults = self.defaults;
+        p->_initialValues = self.initialValues;
+        objc_setAssociatedObject(self, &kUDValuesKey, p, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return p;
+}
+- (BOOL)hasUnappliedChanges { return NO; }
+- (void)revert:(id)sender {}
+- (void)save:(id)sender {}
+- (void)revertToInitialValues:(id)sender {}
+@end
+
+/* ---- NSObject (NSKeyValueBindingCreation) ------------------------------------------------ */
+
+static const char kBindingsKey;
+
+@implementation NSObject (BittenKeyValueBinding)
+- (void)bind:(NSString *)binding toObject:(id)observable withKeyPath:(NSString *)keyPath options:(NSDictionary *)options {
+    if (!binding.length || !observable) return;
+    NSMutableDictionary *bindings = objc_getAssociatedObject(self, &kBindingsKey);
+    if (!bindings) {
+        bindings = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(self, &kBindingsKey, bindings, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    bindings[binding] = @{
+        @"NSObservedObject" : observable,
+        @"NSObservedKeyPath" : keyPath ?: @"",
+        @"NSOptions" : options ?: @{},
+    };
+    id val = keyPath.length ? [observable valueForKeyPath:keyPath] : nil;
+    id vt = options[@"NSValueTransformer"];
+    if (!vt) {
+        NSString *vtName = options[@"NSValueTransformerName"];
+        if ([vtName isKindOfClass:[NSString class]] && vtName.length) {
+            Class vtCls = NSClassFromString(@"NSValueTransformer");
+            if (vtCls)
+                vt = ((id (*)(id, SEL, id))objc_msgSend)(vtCls, @selector(valueTransformerForName:), vtName);
+        }
+    }
+    if (vt && [vt respondsToSelector:@selector(transformedValue:)])
+        val = ((id (*)(id, SEL, id))objc_msgSend)(vt, @selector(transformedValue:), val);
+    NSString *setterName = [NSString stringWithFormat:@"set%@%@:",
+                            [[binding substringToIndex:1] uppercaseString],
+                            [binding substringFromIndex:1]];
+    SEL setter = NSSelectorFromString(setterName);
+    if ([self respondsToSelector:setter]) {
+        ((void (*)(id, SEL, id))objc_msgSend)(self, setter, val);
+    }
+}
+- (void)unbind:(NSString *)binding {
+    NSMutableDictionary *bindings = objc_getAssociatedObject(self, &kBindingsKey);
+    if (bindings && binding) [bindings removeObjectForKey:binding];
+}
+- (NSDictionary *)infoForBinding:(NSString *)binding {
+    NSMutableDictionary *bindings = objc_getAssociatedObject(self, &kBindingsKey);
+    return binding ? bindings[binding] : nil;
+}
+- (NSArray<NSString *> *)exposedBindings { return @[]; }
+@end

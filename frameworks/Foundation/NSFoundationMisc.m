@@ -482,7 +482,16 @@ static NSMutableDictionary<NSString *, NSValueTransformer *> *vt_registry;
     else [vt_registry removeObjectForKey:name];
 }
 + (NSValueTransformer *)valueTransformerForName:(NSString *)name {
-    return name ? vt_registry[name] : nil;
+    if (!name) return nil;
+    NSValueTransformer *vt = vt_registry[name];
+    if (!vt) {
+        Class cls = NSClassFromString(name);
+        if (cls && [cls isSubclassOfClass:[NSValueTransformer class]]) {
+            vt = [[cls alloc] init];
+            if (vt) [self setValueTransformer:vt forName:name];
+        }
+    }
+    return vt;
 }
 + (NSArray<NSString *> *)valueTransformerNames {
     return vt_registry ? vt_registry.allKeys : @[];

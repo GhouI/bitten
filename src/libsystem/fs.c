@@ -546,6 +546,17 @@ static int d_utimes(const char *path, const struct d_timeval *tv) {
     return DX_RET(utimes(P(path), tv ? h : NULL));
 }
 DX_FN(utimes);
+struct d_utimbuf { int64_t actime; int64_t modtime; };
+static int d_utime(const char *path, const struct d_utimbuf *tb) {
+    PBUF;
+    struct timeval h[2];
+    if (tb) {
+        h[0].tv_sec = tb->actime;  h[0].tv_usec = 0;
+        h[1].tv_sec = tb->modtime; h[1].tv_usec = 0;
+    }
+    return DX_RET(utimes(P(path), tb ? h : NULL));
+}
+DX_FN(utime);
 static int d_lutimes(const char *path, const struct d_timeval *tv) {
     PBUF;
     struct timeval h[2];

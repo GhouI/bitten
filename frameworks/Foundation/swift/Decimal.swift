@@ -588,6 +588,18 @@ public func _NSDecimalPower(_ r: UnsafeMutablePointer<Decimal>, _ n: UnsafePoint
   for _ in 0..<power { v = v * n.pointee; if v.isNaN { break } }
   return _calculated(r, v, n.pointee)
 }
+public func pow(_ x: Decimal, _ y: Int) -> Decimal {
+  if x.isNaN { return .nan }
+  if y == 0 { return 1 }
+  var result = Decimal()
+  var base = x
+  let exp = y < 0 ? UInt(-y) : UInt(y)
+  _ = _NSDecimalPower(&result, &base, exp, 0)
+  if y < 0 {
+    return Decimal(1) / result
+  }
+  return result
+}
 @_cdecl("NSDecimalMultiplyByPowerOf10")
 public func _NSDecimalMultiplyByPowerOf10(_ r: UnsafeMutablePointer<Decimal>, _ n: UnsafePointer<Decimal>, _ power: Int16,
                                           _ mode: UInt) -> UInt {

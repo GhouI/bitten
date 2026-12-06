@@ -650,21 +650,28 @@ static BOOL standard_identifier(NSString *i) {
           withAttributes:attrs];
     }
 }
-- (void)mouseDown:(NSEvent *)event {
+- (BOOL)_bn_shouldFireForType:(NSEventType)type {
+    NSEventMask mask = 0;
+    if ([self respondsToSelector:@selector(_bn_actionMask)])
+        mask = ((NSEventMask (*)(id, SEL))objc_msgSend)(self, @selector(_bn_actionMask));
+    if (!mask) return type == NSEventTypeLeftMouseDown || type == NSEventTypeRightMouseDown;
+    return (mask & (1ULL << type)) != 0;
+}
+- (void)_bn_handleStatusEvent:(NSEvent *)event {
     NSStatusItem *item = _bn_item;
     if (item && item.menu) {
-        [item.menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, 0) inView:self];
+        if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown)
+            [item.menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, 0) inView:self];
         return;
     }
-    if (self.action) {
+    if (self.action && [self _bn_shouldFireForType:event.type]) {
         [NSApp sendAction:self.action to:self.target from:self];
-        return;
     }
-    [super mouseDown:event];
 }
-- (void)rightMouseDown:(NSEvent *)event {
-    [self mouseDown:event];
-}
+- (void)mouseDown:(NSEvent *)event { [self _bn_handleStatusEvent:event]; }
+- (void)mouseUp:(NSEvent *)event { [self _bn_handleStatusEvent:event]; }
+- (void)rightMouseDown:(NSEvent *)event { [self _bn_handleStatusEvent:event]; }
+- (void)rightMouseUp:(NSEvent *)event { [self _bn_handleStatusEvent:event]; }
 @end
 
 @implementation NSStatusItem {
@@ -673,6 +680,7 @@ static BOOL standard_identifier(NSString *i) {
     NSStatusBarButton *_button;
     NSMenu *_menu;
     BOOL _visible;
+    BOOL _highlightMode;
     NSStatusItemBehavior _behavior;
     NSString *_autosaveName;
 }
@@ -700,6 +708,27 @@ static BOOL standard_identifier(NSString *i) {
 - (void)setMenu:(NSMenu *)m { _menu = m; }
 - (BOOL)isVisible { return _visible; }
 - (void)setVisible:(BOOL)v { _visible = v; [_statusBar _bn_layout]; }
+- (BOOL)highlightMode { return _highlightMode; }
+- (void)setHighlightMode:(BOOL)h { _highlightMode = h; }
+- (NSImage *)image { return _button.image; }
+- (void)setImage:(NSImage *)img { _button.image = img; }
+- (NSImage *)alternateImage { return _button.alternateImage; }
+- (void)setAlternateImage:(NSImage *)img { _button.alternateImage = img; }
+- (NSString *)title { return _button.title; }
+- (void)setTitle:(NSString *)t { _button.title = t; }
+- (NSAttributedString *)attributedTitle { return _button.attributedTitle; }
+- (void)setAttributedTitle:(NSAttributedString *)t { _button.attributedTitle = t; }
+- (NSString *)toolTip { return _button.toolTip; }
+- (void)setToolTip:(NSString *)t { _button.toolTip = t; }
+- (id)target { return _button.target; }
+- (void)setTarget:(id)t { _button.target = t; }
+- (SEL)action { return _button.action; }
+- (void)setAction:(SEL)a { _button.action = a; }
+- (BOOL)isEnabled { return _button.isEnabled; }
+- (void)setEnabled:(BOOL)e { _button.enabled = e; }
+- (NSInteger)sendActionOn:(NSEventMask)mask {
+    return ((NSInteger (*)(id, SEL, NSEventMask))objc_msgSend)(_button, @selector(sendActionOn:), mask);
+}
 - (NSStatusItemBehavior)behavior { return _behavior; }
 - (void)setBehavior:(NSStatusItemBehavior)b { _behavior = b; }
 - (NSStatusItemAutosaveName)autosaveName { return _autosaveName; }

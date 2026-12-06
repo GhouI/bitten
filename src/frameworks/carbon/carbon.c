@@ -420,6 +420,34 @@ static int32_t d_AXUIElementSetMessagingTimeout(CFTypeRef element, float timeout
 }
 DX_FN(AXUIElementSetMessagingTimeout);
 
+static int32_t d_AXUIElementGetPid(CFTypeRef element, int32_t *pid) {
+    (void)element;
+    if (pid) *pid = 0;
+    return -25204; /* kAXErrorFailure */
+}
+DX_FN(AXUIElementGetPid);
+
+static int32_t d_AXUIElementGetAttributeValueCount(CFTypeRef element, CFTypeRef attr, long *count) {
+    (void)element; (void)attr;
+    if (count) *count = 0;
+    return -25205; /* kAXErrorAttributeUnsupported */
+}
+DX_FN(AXUIElementGetAttributeValueCount);
+
+static int32_t d_AXUIElementCopyAttributeValues(CFTypeRef element, CFTypeRef attr, long idx, long max, CFTypeRef *values) {
+    (void)element; (void)attr; (void)idx; (void)max;
+    if (values) *values = NULL;
+    return -25205;
+}
+DX_FN(AXUIElementCopyAttributeValues);
+
+static int32_t d_AXUIElementCopyElementAtPosition(CFTypeRef app, float x, float y, CFTypeRef *element) {
+    (void)app; (void)x; (void)y;
+    if (element) *element = NULL;
+    return -25204;
+}
+DX_FN(AXUIElementCopyElementAtPosition);
+
 static uint8_t d_AXValueGetValue(CFTypeRef value, uint32_t type, void *out) {
     (void)value; (void)type; (void)out;
     return 0;

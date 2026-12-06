@@ -503,6 +503,7 @@ static BOOL super_flipped(NSView *v) { return v->_superview ? v->_superview.isFl
     _actionMask = mask;
     return prev;
 }
+- (NSEventMask)_bn_actionMask { return _actionMask; }
 - (BOOL)isEnabled { return !_disabled; }
 - (void)setEnabled:(BOOL)enabled { _disabled = !enabled; }
 - (NSString *)stringValue { return _stringValue ?: @""; }
@@ -881,6 +882,11 @@ static const char kMainKey;
     if ([sb respondsToSelector:@selector(_bn_layout)])
         ((void (*)(id, SEL))objc_msgSend)(sb, @selector(_bn_layout));
     [self activate];
+    BOOL shouldUntitled = YES;
+    if ([_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)])
+        shouldUntitled = ((BOOL (*)(id, SEL, id))objc_msgSend)(_delegate, @selector(applicationShouldOpenUntitledFile:), self);
+    if (shouldUntitled && [_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)])
+        ((BOOL (*)(id, SEL, id))objc_msgSend)(_delegate, @selector(applicationOpenUntitledFile:), self);
 }
 /* The main thread runs the main run loop from here on, which drains the
  * main dispatch queue: window server events, timers and Swift's MainActor

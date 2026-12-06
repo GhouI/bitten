@@ -111,6 +111,8 @@ BOOL_PROP(hasShadow, setHasShadow, "hasShadow", YES)
     if ((old <= 0) != (v <= 0) && self.isVisible) [self _bn_scheduleDisplay];
 }
 BOOL_PROP(isMovable, setMovable, "movable", YES)
+- (NSColorSpace *)colorSpace { return get(self, @"colorSpace") ?: [NSColorSpace sRGBColorSpace]; }
+- (void)setColorSpace:(NSColorSpace *)cs { set(self, @"colorSpace", cs); }
 - (void)setIsVisible:(BOOL)flag {
     if (flag) [self orderFront:nil];
     else [self orderOut:nil];

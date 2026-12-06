@@ -188,6 +188,17 @@ static id freeze(id self, CFMutableDictionaryRef table) {
     state->mutationsPtr = &state->extra[0];
     return take;
 }
+- (id)valueForKey:(NSString *)key {
+    if (!key) return nil;
+    if ([key hasPrefix:@"@"]) {
+        NSString *rest = [key substringFromIndex:1];
+        if ([rest isEqualToString:@"count"]) return @(self.count);
+        if ([rest isEqualToString:@"allKeys"]) return self.allKeys;
+        if ([rest isEqualToString:@"allValues"]) return self.allValues;
+        return [super valueForKey:rest];
+    }
+    return [self objectForKey:key];
+}
 - (id)copyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFDictionaryCreateCopy(NULL, CFD(self)); }
 - (id)mutableCopyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFDictionaryCreateMutableCopy(NULL, 0, CFD(self)); }
 - (NSString *)description {
@@ -213,6 +224,11 @@ static id freeze(id self, CFMutableDictionaryRef table) {
     if (key) CFDictionaryRemoveValue(CFMD(self), (__bridge const void *)key);
 }
 - (void)removeAllObjects { CFDictionaryRemoveAllValues(CFMD(self)); }
+- (void)setValue:(id)value forKey:(NSString *)key {
+    if (!key) return;
+    if (value) [self setObject:value forKey:key];
+    else [self removeObjectForKey:key];
+}
 - (void)addEntriesFromDictionary:(NSDictionary *)other {
     for (id key in other) [self setObject:[other objectForKey:key] forKey:key];
 }

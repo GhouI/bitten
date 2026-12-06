@@ -7,6 +7,7 @@
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -160,9 +161,25 @@ static id nib_instantiate(struct nib_ctx *ctx, uint32_t idx) {
     if (ctx->objs[idx].cls_idx >= ctx->classes.count) return nil;
     NSString *clsName = ctx->classes[ctx->objs[idx].cls_idx];
 
-    if ([clsName isEqualToString:@"NSMenu"]) {
+    NSString *effectiveCls = clsName;
+    Class swapClass = nil;
+    if ([clsName isEqualToString:@"NSClassSwapper"]) {
+        NSString *custom = nib_obj_prop_string(ctx, idx, @"NSClassName");
+        NSString *orig = nib_obj_prop_string(ctx, idx, @"NSOriginalClassName");
+        swapClass = custom.length ? NSClassFromString(custom) : nil;
+        if ([orig isEqualToString:@"NSMenu"] || [orig isEqualToString:@"NSMenuItem"]) {
+            effectiveCls = orig;
+        } else if (swapClass) {
+            id obj = [[swapClass alloc] init];
+            if (obj) ctx->instances[@(idx)] = obj;
+            return obj;
+        }
+    }
+
+    if ([effectiveCls isEqualToString:@"NSMenu"]) {
         NSString *title = nib_obj_prop_string(ctx, idx, @"NSTitle") ?: @"";
-        NSMenu *menu = [[NSMenu alloc] initWithTitle:title];
+        Class menuCls = (swapClass && [swapClass isSubclassOfClass:[NSMenu class]]) ? swapClass : [NSMenu class];
+        NSMenu *menu = [[menuCls alloc] initWithTitle:title];
         ctx->instances[@(idx)] = menu;
         uint32_t items_ref = 0;
         if (nib_obj_ref(ctx, idx, @"NSMenuItems", &items_ref) && items_ref < ctx->obj_cnt) {
@@ -180,10 +197,11 @@ static id nib_instantiate(struct nib_ctx *ctx, uint32_t idx) {
         return menu;
     }
 
-    if ([clsName isEqualToString:@"NSMenuItem"]) {
+    if ([effectiveCls isEqualToString:@"NSMenuItem"]) {
         BOOL isSep = NO;
         nib_obj_bool(ctx, idx, @"NSIsSeparator", &isSep);
-        NSMenuItem *item = isSep ? [NSMenuItem separatorItem] : [[NSMenuItem alloc] init];
+        Class itemCls = (swapClass && [swapClass isSubclassOfClass:[NSMenuItem class]]) ? swapClass : [NSMenuItem class];
+        NSMenuItem *item = isSep ? [NSMenuItem separatorItem] : [[itemCls alloc] init];
         ctx->instances[@(idx)] = item;
         if (!isSep) {
             NSString *title = nib_obj_prop_string(ctx, idx, @"NSTitle");
@@ -328,7 +346,32 @@ static void nib_load_archive(NSData *data, NSApplication *app) {
             }
         }
 
-        /* 2. Wire mainMenu and all delegate IBOutlets (NSMenu, NSMenuItem, etc.). */
+        /* 1b. Instantiate any other top-level custom controller objects (e.g. KYAAppController). */
+        NSMutableArray *extraControllers = [NSMutableArray array];
+        for (uint32_t i = 0; i < obj_cnt; i++) {
+            if (i == delegate_idx || objs[i].cls_idx >= classes.count) continue;
+            NSString *cname = classes[objs[i].cls_idx];
+            if (![cname isEqualToString:@"NSCustomObject"] && ![cname isEqualToString:@"NSClassSwapper"]) continue;
+            NSString *origCls = nib_obj_prop_string(&ctx, i, @"NSOriginalClassName");
+            if (origCls.length && ![origCls isEqualToString:@"NSObject"]) continue;
+            NSString *clsName = nib_obj_prop_string(&ctx, i, @"NSClassName");
+            if (!clsName.length || [clsName isEqualToString:@"NSApplication"] ||
+                [clsName isEqualToString:@"NSObject"] || [clsName isEqualToString:@"NSFontManager"] ||
+                [clsName isEqualToString:@"NSFirstResponder"]) continue;
+            Class c = NSClassFromString(clsName);
+            if (!c || [c isSubclassOfClass:[NSApplication class]] || [c isSubclassOfClass:[NSMenu class]] ||
+                [c isSubclassOfClass:[NSMenuItem class]] || [c isSubclassOfClass:[NSView class]] ||
+                [c isSubclassOfClass:[NSWindow class]]) continue;
+            id obj = nib_instantiate(&ctx, i);
+            if (obj) {
+                bn_retain_root(obj);
+                [extraControllers addObject:obj];
+                if (getenv("BITTEN_NIB_DEBUG"))
+                    fprintf(stderr, "bitten: nib instantiated controller %s (%p)\n", clsName.UTF8String, (__bridge void *)obj);
+            }
+        }
+
+        /* 2. Wire mainMenu and all delegate/controller IBOutlets (NSMenu, NSMenuItem, etc.). */
         for (uint32_t i = 0; i < obj_cnt; i++) {
             if (objs[i].cls_idx >= classes.count) continue;
             NSString *cname = classes[objs[i].cls_idx];
@@ -337,11 +380,12 @@ static void nib_load_archive(NSData *data, NSApplication *app) {
                 uint32_t src_ref = 0, dst_ref = 0;
                 if (!lbl.length || !nib_obj_ref(&ctx, i, @"NSSource", &src_ref) ||
                     !nib_obj_ref(&ctx, i, @"NSDestination", &dst_ref)) continue;
-                if (src_ref == delegate_idx && delegate) {
+                id srcObj = (src_ref == delegate_idx) ? delegate : ctx.instances[@(src_ref)];
+                if (srcObj && srcObj != app) {
                     id dst = nib_instantiate(&ctx, dst_ref);
                     if (dst) {
                         bn_retain_root(dst);
-                        bn_set_outlet(delegate, lbl, dst);
+                        bn_set_outlet(srcObj, lbl, dst);
                     }
                 } else if ([lbl isEqualToString:@"mainMenu"] && !app.mainMenu) {
                     id dst = nib_instantiate(&ctx, dst_ref);
@@ -364,8 +408,14 @@ static void nib_load_archive(NSData *data, NSApplication *app) {
         if (delegate) {
             bn_retain_root(delegate);
             app.delegate = delegate;
+            if (getenv("BITTEN_NIB_DEBUG"))
+                fprintf(stderr, "bitten: nib set delegate %s (%p)\n", object_getClassName(delegate), (__bridge void *)delegate);
             if ([delegate respondsToSelector:@selector(awakeFromNib)])
                 ((void (*)(id, SEL))objc_msgSend)(delegate, @selector(awakeFromNib));
+        }
+        for (id ctrl in extraControllers) {
+            if (ctrl != delegate && [ctrl respondsToSelector:@selector(awakeFromNib)])
+                ((void (*)(id, SEL))objc_msgSend)(ctrl, @selector(awakeFromNib));
         }
     }
 
@@ -424,6 +474,8 @@ static void nib_load_bplist(NSData *data, NSApplication *app) {
 }
 
 void _bn_load_main_nib_or_storyboard(NSApplication *app) {
+    if (getenv("BITTEN_NIB_DEBUG"))
+        fprintf(stderr, "bitten: _bn_load_main_nib_or_storyboard app=%p del=%p\n", (__bridge void *)app, (__bridge void *)app.delegate);
     if (!app || app.delegate) return;
     NSBundle *bundle = [NSBundle mainBundle];
     NSDictionary *info = bundle.infoDictionary;
@@ -456,6 +508,10 @@ void _bn_load_main_nib_or_storyboard(NSApplication *app) {
             }
         }
     }
+    if (getenv("BITTEN_NIB_DEBUG"))
+        fprintf(stderr, "bitten: nibPath=%s (sb=%s nib=%s)\n", nibPath.UTF8String ?: "(nil)",
+                [sb isKindOfClass:[NSString class]] ? sb.UTF8String : "(nil)",
+                [info[@"NSMainNibFile"] isKindOfClass:[NSString class]] ? [info[@"NSMainNibFile"] UTF8String] : "(nil)");
     if (!nibPath) return;
 
     NSData *data = [NSData dataWithContentsOfFile:nibPath];

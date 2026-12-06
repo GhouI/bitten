@@ -67,6 +67,24 @@ static void str_init_empty(struct cxx_string *s) {
     memset(s, 0, sizeof *s);
 }
 
+static void str_grow(struct cxx_string *s, size_t need_cap);
+
+static void d_str_init_ptr_len(struct cxx_string *s, const char *p, size_t n) {
+    str_init_empty(s);
+    if (n > 22) str_grow(s, n);
+    if (n && p) memcpy(str_data(s), p, n);
+    str_set_size(s, n);
+}
+DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6__initEPKcm", d_str_init_ptr_len);
+
+static void d_str_init_fill(struct cxx_string *s, size_t n, char c) {
+    str_init_empty(s);
+    if (n > 22) str_grow(s, n);
+    if (n) memset(str_data(s), (unsigned char)c, n);
+    str_set_size(s, n);
+}
+DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6__initEmc", d_str_init_fill);
+
 static void str_grow(struct cxx_string *s, size_t need_cap) {
     size_t cur_cap = str_cap(s);
     if (need_cap <= cur_cap) return;

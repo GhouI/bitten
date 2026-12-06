@@ -36,6 +36,9 @@ static const char k_delegate, k_min_width, k_font, k_selection_mode, k_view, k_r
         if ([[items[i] title] isEqualToString:title]) return (NSInteger)i;
     return -1;
 }
+- (void)setSubmenu:(NSMenu *)submenu forItem:(NSMenuItem *)item {
+    if (item) item.submenu = submenu;
+}
 /* Lets the delegate fill the menu, as AppKit does before showing it. */
 - (void)_bn_prepareForDisplay {
     id<NSMenuDelegate> d = self.delegate;

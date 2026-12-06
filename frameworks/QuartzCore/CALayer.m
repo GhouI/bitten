@@ -148,6 +148,9 @@ CATextLayerAlignmentMode const kCAAlignmentNatural = @"natural", kCAAlignmentLef
     kCAAlignmentRight = @"right", kCAAlignmentCenter = @"center", kCAAlignmentJustified = @"justified";
 CATextLayerTruncationMode const kCATruncationNone = @"none", kCATruncationStart = @"start",
     kCATruncationEnd = @"end", kCATruncationMiddle = @"middle";
+NSString *const kCAContentsFormatRGBA8Uint = @"RGBA8";
+NSString *const kCAContentsFormatRGBA16Float = @"RGBAh";
+NSString *const kCAContentsFormatGray8Uint = @"L8";
 
 /* ---- CALayer -------------------------------------------------------------------------------- */
 

@@ -176,7 +176,11 @@ NSShadowAttributeName
 """.split()
 
 STRINGS = """
-NSWorkspaceApplicationKey NSValueTransformerNameBindingOption NSValueBinding NSTitleBinding
+NSWorkspaceApplicationKey NSValueTransformerBindingOption NSValueTransformerNameBindingOption
+NSContinuouslyUpdatesValueBindingOption NSNullPlaceholderBindingOption
+NSAllowsEditingMultipleValuesSelectionBindingOption NSConditionallySetsEnabledBindingOption
+NSRaisesForNotApplicableKeysBindingOption NSValidatesImmediatelyBindingOption
+NSValueBinding NSTitleBinding
 NSMaxValueBinding NSHiddenBinding
 NSToolbarSidebarTrackingSeparatorItemIdentifier NSToolbarFlexibleSpaceItemIdentifier
 NSToolbarSpaceItemIdentifier NSToolbarToggleSidebarItemIdentifier NSToolbarShowColorsItemIdentifier
@@ -212,6 +216,14 @@ STRING_VALUES = {
     "NSTitleBinding": "title",
     "NSHiddenBinding": "hidden",
     "NSMaxValueBinding": "maxValue",
+    "NSValueTransformerBindingOption": "NSValueTransformer",
+    "NSValueTransformerNameBindingOption": "NSValueTransformerName",
+    "NSContinuouslyUpdatesValueBindingOption": "NSContinuouslyUpdatesValue",
+    "NSNullPlaceholderBindingOption": "NSNullPlaceholder",
+    "NSAllowsEditingMultipleValuesSelectionBindingOption": "NSAllowsEditingMultipleValuesSelection",
+    "NSConditionallySetsEnabledBindingOption": "NSConditionallySetsEnabled",
+    "NSRaisesForNotApplicableKeysBindingOption": "NSRaisesForNotApplicableKeys",
+    "NSValidatesImmediatelyBindingOption": "NSValidatesImmediately",
     "NSImageNameApplicationIcon": "NSApplicationIcon",
     "NSImageNameInfo": "NSInfo",
     "NSImageNameTouchBarIconViewTemplate": "NSTouchBarIconViewTemplate",

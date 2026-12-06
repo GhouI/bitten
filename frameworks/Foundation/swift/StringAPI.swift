@@ -51,6 +51,20 @@ extension String {
     self = s as String
   }
 
+  public static var availableStringEncodings: [Encoding] {
+    return [
+      .utf8, .utf16, .utf16BigEndian, .utf16LittleEndian,
+      .utf32, .utf32BigEndian, .utf32LittleEndian,
+      .ascii, .isoLatin1, .isoLatin2, .macOSRoman,
+      .windowsCP1250, .windowsCP1251, .windowsCP1252, .windowsCP1253, .windowsCP1254,
+      .shiftJIS, .japaneseEUC, .iso2022JP, .nextstep, .nonLossyASCII, .symbol,
+    ]
+  }
+
+  public static func localizedName(of encoding: Encoding) -> String {
+    return encoding.description
+  }
+
   public init(format: __shared String, _ arguments: CVarArg...) {
     self = String(format: format, arguments: arguments)
   }
