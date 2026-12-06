@@ -584,9 +584,12 @@ static const char kSearchFieldKey;
 
 @interface BNTableColumnState : NSObject {
   @public
-    NSString *identifier, *title;
+    NSString *identifier, *title, *headerToolTip;
     CGFloat width, minWidth, maxWidth;
     NSUInteger resizingMask;
+    BOOL hidden, editable;
+    NSCell *headerCell, *dataCell;
+    id sortDescriptorPrototype;
 }
 @end
 @implementation BNTableColumnState
@@ -594,6 +597,7 @@ static const char kSearchFieldKey;
     if ((self = [super init])) {
         identifier = @""; title = @"";
         width = 100; minWidth = 10; maxWidth = 10000;
+        editable = YES;
     }
     return self;
 }
@@ -610,7 +614,10 @@ static const char kTableColKey;
 - (NSString *)identifier { return self._bn_tc->identifier; }
 - (void)setIdentifier:(NSString *)i { self._bn_tc->identifier = [i copy] ?: @""; }
 - (NSString *)title { return self._bn_tc->title; }
-- (void)setTitle:(NSString *)t { self._bn_tc->title = [t copy] ?: @""; }
+- (void)setTitle:(NSString *)t {
+    self._bn_tc->title = [t copy] ?: @"";
+    if (self._bn_tc->headerCell) self._bn_tc->headerCell.stringValue = self._bn_tc->title;
+}
 - (CGFloat)width { return self._bn_tc->width; }
 - (void)setWidth:(CGFloat)w { self._bn_tc->width = w; }
 - (CGFloat)minWidth { return self._bn_tc->minWidth; }
@@ -619,6 +626,29 @@ static const char kTableColKey;
 - (void)setMaxWidth:(CGFloat)w { self._bn_tc->maxWidth = w; }
 - (NSUInteger)resizingMask { return self._bn_tc->resizingMask; }
 - (void)setResizingMask:(NSUInteger)m { self._bn_tc->resizingMask = m; }
+- (BOOL)isHidden { return self._bn_tc->hidden; }
+- (void)setHidden:(BOOL)h { self._bn_tc->hidden = h; }
+- (BOOL)isEditable { return self._bn_tc->editable; }
+- (void)setEditable:(BOOL)e { self._bn_tc->editable = e; }
+- (NSString *)headerToolTip { return self._bn_tc->headerToolTip; }
+- (void)setHeaderToolTip:(NSString *)t { self._bn_tc->headerToolTip = [t copy]; }
+- (id)sortDescriptorPrototype { return self._bn_tc->sortDescriptorPrototype; }
+- (void)setSortDescriptorPrototype:(id)s { self._bn_tc->sortDescriptorPrototype = s; }
+- (NSCell *)headerCell {
+    BNTableColumnState *s = self._bn_tc;
+    if (!s->headerCell) {
+        s->headerCell = [[NSTextFieldCell alloc] initTextCell:s->title ?: @""];
+    }
+    return s->headerCell;
+}
+- (void)setHeaderCell:(NSCell *)c { self._bn_tc->headerCell = c; }
+- (NSCell *)dataCell {
+    BNTableColumnState *s = self._bn_tc;
+    if (!s->dataCell) s->dataCell = [[NSTextFieldCell alloc] initTextCell:@""];
+    return s->dataCell;
+}
+- (void)setDataCell:(NSCell *)c { self._bn_tc->dataCell = c; }
+- (void)sizeToFit {}
 @end
 
 @interface BNTableCellViewState : NSObject {
@@ -817,6 +847,9 @@ static const char kTabItemKey;
     NSInteger selectedIndex;
     __weak id delegate;
     NSInteger tabViewType, tabPosition, tabViewBorderType;
+    BOOL drawsBackground, allowsTruncatedLabels;
+    NSFont *font;
+    NSUInteger controlSize;
 }
 @end
 @implementation BNTabViewState
@@ -824,6 +857,7 @@ static const char kTabItemKey;
     if ((self = [super init])) {
         items = [NSMutableArray array];
         selectedIndex = -1;
+        drawsBackground = YES;
     }
     return self;
 }
@@ -883,6 +917,37 @@ static const char kTabViewKey;
 - (void)setTabPosition:(NSInteger)p { self._bn_tabv->tabPosition = p; }
 - (NSInteger)tabViewBorderType { return self._bn_tabv->tabViewBorderType; }
 - (void)setTabViewBorderType:(NSInteger)t { self._bn_tabv->tabViewBorderType = t; }
+- (BOOL)drawsBackground { return self._bn_tabv->drawsBackground; }
+- (void)setDrawsBackground:(BOOL)b { self._bn_tabv->drawsBackground = b; self.needsDisplay = YES; }
+- (BOOL)allowsTruncatedLabels { return self._bn_tabv->allowsTruncatedLabels; }
+- (void)setAllowsTruncatedLabels:(BOOL)b { self._bn_tabv->allowsTruncatedLabels = b; }
+- (NSFont *)font { return self._bn_tabv->font ?: [NSFont systemFontOfSize:13]; }
+- (void)setFont:(NSFont *)f { self._bn_tabv->font = f; }
+- (NSUInteger)controlSize { return self._bn_tabv->controlSize; }
+- (void)setControlSize:(NSUInteger)s { self._bn_tabv->controlSize = s; }
+- (NSRect)contentRect { return self.bounds; }
+- (NSSize)minimumSize { return NSMakeSize(100, 60); }
+- (NSTabViewItem *)tabViewItemAtIndex:(NSInteger)index {
+    BNTabViewState *s = self._bn_tabv;
+    return (index >= 0 && index < (NSInteger)s->items.count) ? s->items[(NSUInteger)index] : nil;
+}
+- (NSInteger)indexOfTabViewItem:(NSTabViewItem *)item {
+    NSUInteger idx = item ? [self._bn_tabv->items indexOfObjectIdenticalTo:item] : NSNotFound;
+    return idx == NSNotFound ? NSNotFound : (NSInteger)idx;
+}
+- (NSInteger)indexOfTabViewItemWithIdentifier:(id)identifier {
+    BNTabViewState *s = self._bn_tabv;
+    for (NSUInteger i = 0; i < s->items.count; i++)
+        if ([s->items[i].identifier isEqual:identifier]) return (NSInteger)i;
+    return NSNotFound;
+}
+- (void)insertTabViewItem:(NSTabViewItem *)item atIndex:(NSInteger)index {
+    if (!item) return;
+    BNTabViewState *s = self._bn_tabv;
+    NSUInteger idx = index < 0 ? 0 : ((NSUInteger)index > s->items.count ? s->items.count : (NSUInteger)index);
+    [s->items insertObject:item atIndex:idx];
+    if (s->selectedIndex < 0) [self selectTabViewItemAtIndex:0];
+}
 @end
 
 static const char kTabVCKey;

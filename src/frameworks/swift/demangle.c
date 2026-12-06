@@ -1597,7 +1597,12 @@ static const sw_metadata *rfail(struct resolver *R, const struct node *n, const 
 
 static int is_class_metadata(const sw_metadata *m) {
     uintptr_t k = sw_kind(m);
-    return k == SW_KIND_CLASS || k == SW_KIND_OBJC_CLASS_WRAPPER || k == SW_KIND_FOREIGN_CLASS;
+    if (k == SW_KIND_CLASS || k == SW_KIND_OBJC_CLASS_WRAPPER || k == SW_KIND_FOREIGN_CLASS) return 1;
+    if (k == SW_KIND_EXISTENTIAL) {
+        const sw_existential_metadata *e = (const sw_existential_metadata *)m;
+        return !(e->flags & 0x80000000u);
+    }
+    return 0;
 }
 /* The class object (Swift metadata or Objective-C class) behind class-like metadata. */
 const void *sw_class_of_metadata(const sw_metadata *m) {

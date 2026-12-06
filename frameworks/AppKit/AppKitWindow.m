@@ -111,6 +111,10 @@ BOOL_PROP(hasShadow, setHasShadow, "hasShadow", YES)
     if ((old <= 0) != (v <= 0) && self.isVisible) [self _bn_scheduleDisplay];
 }
 BOOL_PROP(isMovable, setMovable, "movable", YES)
+- (void)setIsVisible:(BOOL)flag {
+    if (flag) [self orderFront:nil];
+    else [self orderOut:nil];
+}
 BOOL_PROP(isMovableByWindowBackground, setMovableByWindowBackground, "movableByWindowBackground", NO)
 BOOL_PROP(isReleasedWhenClosed, setReleasedWhenClosed, "releasedWhenClosed", YES)
 BOOL_PROP(hidesOnDeactivate, setHidesOnDeactivate, "hidesOnDeactivate", NO)

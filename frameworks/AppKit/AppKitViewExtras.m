@@ -265,4 +265,29 @@ static const char k_laidOut;
     CGFloat x0 = round(NSMinX(b)), y0 = round(NSMinY(b)), x1 = round(NSMaxX(b)), y1 = round(NSMaxY(b));
     return [self convertRectFromBacking:NSMakeRect(x0, y0, x1 - x0, y1 - y0)];
 }
+- (NSData *)dataWithPDFInsideRect:(NSRect)rect {
+    (void)rect;
+    return [NSData data];
+}
+- (NSData *)dataWithEPSInsideRect:(NSRect)rect {
+    (void)rect;
+    return [NSData data];
+}
+- (NSBitmapImageRep *)bitmapImageRepForCachingDisplayInRect:(NSRect)rect {
+    NSInteger w = rect.size.width > 1 ? (NSInteger)ceil(rect.size.width) : 1;
+    NSInteger h = rect.size.height > 1 ? (NSInteger)ceil(rect.size.height) : 1;
+    return [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
+                                                bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+                                               colorSpaceName:@"NSCalibratedRGBColorSpace"
+                                                  bytesPerRow:w * 4 bitsPerPixel:32];
+}
+- (void)cacheDisplayInRect:(NSRect)rect toBitmapImageRep:(NSBitmapImageRep *)rep {
+    if (!rep) return;
+    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    if (!ctx) return;
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:ctx];
+    [self drawRect:rect];
+    [NSGraphicsContext restoreGraphicsState];
+}
 @end
