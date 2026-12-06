@@ -1042,6 +1042,407 @@ class HFSVolume:
             yield fork.read(offset, min(COPY_SIZE, fork.size - offset))
 
 
+class APFSExtentReader:
+    def __init__(self, reader, block_size, size, extents):
+        self.reader = reader
+        self.block_size = block_size
+        self.size = size
+        self.extents = sorted(extents, key=lambda e: e[0])
+
+    def read(self, offset, length):
+        require(0 <= offset <= self.size and 0 <= length <= self.size - offset,
+                "read outside APFS stream")
+        if length == 0:
+            return b""
+        result = bytearray()
+        pos = offset
+        end = offset + length
+        idx = 0
+        # Binary-search first extent whose end > pos
+        lo, hi = 0, len(self.extents)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if self.extents[mid][0] + self.extents[mid][1] <= pos:
+                lo = mid + 1
+            else:
+                hi = mid
+        idx = lo
+        while pos < end:
+            if idx >= len(self.extents):
+                result.extend(b"\0" * (end - pos))
+                break
+            ext_log, ext_len, phys_blk = self.extents[idx]
+            if ext_log > pos:
+                gap = min(ext_log - pos, end - pos)
+                result.extend(b"\0" * gap)
+                pos += gap
+                continue
+            inner = pos - ext_log
+            take = min(ext_len - inner, end - pos)
+            if phys_blk == 0:
+                result.extend(b"\0" * take)
+            else:
+                result.extend(self.reader.read(phys_blk * self.block_size + inner, take))
+            pos += take
+            if pos >= ext_log + ext_len:
+                idx += 1
+        return bytes(result)
+
+
+@dataclass(frozen=True)
+class APFSEntry:
+    cnid: int
+    private_id: int
+    name: str
+    mode: int
+    mtime: float
+    size: int
+    nlink: int
+    bsd_flags: int
+
+    @property
+    def directory(self):
+        return stat.S_ISDIR(self.mode)
+
+    @property
+    def symlink(self):
+        return stat.S_ISLNK(self.mode)
+
+    @property
+    def hardlink(self):
+        return not self.directory and self.nlink > 1
+
+    @property
+    def permissions(self):
+        perm = stat.S_IMODE(self.mode)
+        if not perm:
+            return 0o755 if self.directory else 0o644
+        return perm
+
+
+class APFSVolume:
+    """Read-only APFS container & first volume reader (Apple APFS reference)."""
+
+    BTNODE_ROOT = 0x0001
+    BTNODE_LEAF = 0x0002
+    BTNODE_FIXED_KV_SIZE = 0x0004
+
+    def __init__(self, reader):
+        self.reader = reader
+        blk0 = reader.read(0, 4096)
+        magic, block_size, block_count = unpack("<4sIQ", blk0, 32)
+        require(magic == b"NXSB", "invalid APFS container superblock")
+        require(4096 <= block_size <= 65536 and (block_size & (block_size - 1)) == 0,
+                "invalid APFS block size")
+        self.block_size = block_size
+        self.block_count = block_count
+        if block_size > 4096:
+            blk0 = reader.read(0, block_size)
+
+        # Find newest valid container superblock in checkpoint descriptor area.
+        best = blk0
+        best_xid = unpack("<Q", blk0, 16)[0]
+        xp_desc_blocks, _, xp_desc_base = unpack("<IIQ", blk0, 104)
+        if not (xp_desc_blocks & 0x80000000):
+            desc_count = xp_desc_blocks & 0x7fffffff
+            for i in range(min(desc_count, 4096)):
+                cand_blk = xp_desc_base + i
+                if cand_blk >= block_count:
+                    break
+                b = self._read_block(cand_blk)
+                otype = unpack("<I", b, 24)[0] & 0xffff
+                if otype == 1 and b[32:36] == b"NXSB" and self._verify_cksum(b):
+                    xid = unpack("<Q", b, 16)[0]
+                    if xid >= best_xid:
+                        best = b
+                        best_xid = xid
+
+        nx_omap_oid = unpack("<Q", best, 160)[0]
+        fs_oids = [oid for oid in unpack("<100Q", best, 184) if oid != 0]
+        require(fs_oids, "APFS container has no volumes")
+
+        nx_omap = self._read_block(nx_omap_oid)
+        nx_omap_tree = unpack("<Q", nx_omap, 48)[0]
+        vol_paddr = self._omap_lookup(nx_omap_tree, fs_oids[0], best_xid)
+        require(vol_paddr is not None, "missing APFS volume superblock")
+
+        vol = self._read_block(vol_paddr)
+        require(vol[32:36] == b"APSB", "invalid APFS volume superblock")
+        vol_xid = unpack("<Q", vol, 16)[0]
+        vol_omap_oid = unpack("<Q", vol, 128)[0]
+        root_tree_oid = unpack("<Q", vol, 136)[0]
+        vol_name = vol[704:960].split(b"\0", 1)[0].decode("utf-8", "replace") or "APFS"
+
+        vol_omap = self._read_block(vol_omap_oid)
+        self.vol_omap_tree = unpack("<Q", vol_omap, 48)[0]
+        self.vol_xid = vol_xid
+
+        self.inodes = {}
+        self.children = defaultdict(dict)
+        self.extents = defaultdict(list)
+        self.xattrs = defaultdict(dict)
+
+        self._walk_fs_tree(root_tree_oid)
+        root_ino = self.inodes.get(2)
+        self.root = APFSEntry(2, 2, vol_name, root_ino.mode if root_ino else (stat.S_IFDIR | 0o755),
+                              root_ino.mtime if root_ino else None, 0, 1, 0)
+
+    def _read_block(self, blk):
+        require(0 <= blk < self.block_count, f"APFS block {blk} out of range")
+        return self.reader.read(blk * self.block_size, self.block_size)
+
+    @staticmethod
+    def _verify_cksum(block):
+        stored = unpack("<Q", block, 0)[0]
+        words = struct.unpack_from(f"<{(len(block) - 8) // 4}I", block, 8)
+        sum1 = 0
+        sum2 = 0
+        for w in words:
+            sum1 = (sum1 + w) % 0xffffffff
+            sum2 = (sum2 + sum1) % 0xffffffff
+        check1 = 0xffffffff - ((sum1 + sum2) % 0xffffffff)
+        check2 = 0xffffffff - ((sum1 + check1) % 0xffffffff)
+        return ((check2 << 32) | check1) == stored
+
+    def _btree_entries(self, block, key_size=0, val_size=0):
+        flags, level, nkeys = unpack("<HHI", block, 32)
+        toc_off, toc_len = unpack("<HH", block, 40)
+        is_root = bool(flags & self.BTNODE_ROOT)
+        is_leaf = bool(flags & self.BTNODE_LEAF)
+        is_fixed = bool(flags & self.BTNODE_FIXED_KV_SIZE)
+        if is_root and is_fixed:
+            _, _, fk, fv = unpack("<IIII", block, self.block_size - 40)
+            key_size = fk
+            val_size = fv
+        toc_base = 56 + toc_off
+        key_base = toc_base + toc_len
+        val_end = self.block_size - (40 if is_root else 0)
+        items = []
+        if is_fixed:
+            vsz = val_size if is_leaf else 8
+            for i in range(nkeys):
+                ko, vo = unpack("<HH", block, toc_base + i * 4)
+                k = block[key_base + ko:key_base + ko + key_size]
+                v = block[val_end - vo:val_end - vo + vsz]
+                items.append((k, v))
+        else:
+            for i in range(nkeys):
+                ko, kl, vo, vl = unpack("<HHHH", block, toc_base + i * 8)
+                k = block[key_base + ko:key_base + ko + kl]
+                v = block[val_end - vo:val_end - vo + vl]
+                items.append((k, v))
+        return is_leaf, key_size, val_size, items
+
+    def _omap_lookup(self, root_paddr, oid, max_xid):
+        blk = self._read_block(root_paddr)
+        key_size = val_size = 0
+        while True:
+            is_leaf, key_size, val_size, items = self._btree_entries(blk, key_size, val_size)
+            if not items:
+                return None
+            target = (oid, max_xid)
+            chosen = None
+            for k, v in items:
+                ko, kx = unpack("<QQ", k)
+                if (ko, kx) <= target:
+                    chosen = (ko, kx, v)
+                else:
+                    break
+            if chosen is None:
+                return None
+            ko, kx, v = chosen
+            if is_leaf:
+                if ko != oid:
+                    return None
+                ov_flags, _, ov_paddr = unpack("<IIQ", v)
+                if ov_flags & 0x00000001:  # OMAP_VAL_DELETED
+                    return None
+                return ov_paddr
+            child_paddr = unpack("<Q", v)[0]
+            blk = self._read_block(child_paddr)
+
+    def _walk_fs_tree(self, root_oid):
+        root_paddr = self._omap_lookup(self.vol_omap_tree, root_oid, self.vol_xid)
+        require(root_paddr is not None, "missing APFS catalog root")
+        stack = [(root_paddr, 0, 0)]
+        visited = set()
+        while stack:
+            paddr, ks, vs = stack.pop()
+            require(paddr not in visited, "cycle in APFS catalog B-tree")
+            visited.add(paddr)
+            blk = self._read_block(paddr)
+            is_leaf, ks, vs, items = self._btree_entries(blk, ks, vs)
+            if not is_leaf:
+                for _, v in reversed(items):
+                    child_oid = unpack("<Q", v)[0]
+                    cpaddr = self._omap_lookup(self.vol_omap_tree, child_oid, self.vol_xid)
+                    if cpaddr is not None:
+                        stack.append((cpaddr, ks, vs))
+                continue
+            for k, v in items:
+                if len(k) < 8:
+                    continue
+                hdr = unpack("<Q", k, 0)[0]
+                oid = hdr & 0x0fffffffffffffff
+                jtype = hdr >> 60
+                if jtype == 3:  # APFS_TYPE_INODE
+                    self._parse_inode(oid, v)
+                elif jtype == 4:  # APFS_TYPE_XATTR
+                    self._parse_xattr(oid, k, v)
+                elif jtype == 8:  # APFS_TYPE_FILE_EXTENT
+                    if len(k) >= 16 and len(v) >= 24:
+                        logical_addr = unpack("<Q", k, 8)[0]
+                        len_flags, phys_blk, _ = unpack("<QQQ", v, 0)
+                        ext_len = len_flags & 0x00ffffffffffffff
+                        if ext_len > 0:
+                            self.extents[oid].append((logical_addr, ext_len, phys_blk))
+                elif jtype == 9:  # APFS_TYPE_DIR_REC
+                    self._parse_drec(oid, k, v)
+
+    def _parse_inode(self, oid, v):
+        if len(v) < 92:
+            return
+        (_, private_id, _, mod_time, _, _, _, nlink, _, _, bsd_flags,
+         _, _, mode, _, uncomp_size) = unpack("<QQQQQQQIIIIIIHHQ", v, 0)
+        size = uncomp_size
+        name = ""
+        if len(v) >= 96:
+            num_exts, _ = unpack("<HH", v, 92)
+            pos = 96 + num_exts * 4
+            for i in range(num_exts):
+                if 96 + (i + 1) * 4 > len(v):
+                    break
+                xtype, _, xsize = unpack("<BBH", v, 96 + i * 4)
+                xdata = v[pos:pos + xsize]
+                if xtype == 8 and len(xdata) >= 8:  # INO_EXT_TYPE_DSTREAM
+                    size = unpack("<Q", xdata, 0)[0]
+                elif xtype == 4:  # INO_EXT_TYPE_NAME
+                    name = xdata.split(b"\0", 1)[0].decode("utf-8", "replace")
+                pos += (xsize + 7) & ~7
+        mtime = mod_time / 1e9 if mod_time else None
+        self.inodes[oid] = APFSEntry(oid, private_id, name, mode, mtime, size, nlink, bsd_flags)
+
+    def _parse_xattr(self, oid, k, v):
+        if len(k) < 10 or len(v) < 4:
+            return
+        nlen = unpack("<H", k, 8)[0]
+        name = k[10:10 + nlen].rstrip(b"\0").decode("utf-8", "replace")
+        if name not in ("com.apple.decmpfs", "com.apple.ResourceFork", "com.apple.fs.symlink"):
+            return
+        flags, xlen = unpack("<HH", v, 0)
+        if flags & 2:  # XATTR_DATA_EMBEDDED
+            self.xattrs[oid][name] = ("inline", v[4:4 + xlen])
+        elif (flags & 1) and len(v) >= 20:  # XATTR_DATA_STREAM
+            x_oid, x_size = unpack("<QQ", v, 4)
+            self.xattrs[oid][name] = ("stream", (x_oid, x_size))
+
+    def _parse_drec(self, parent_oid, k, v):
+        if len(k) < 12 or len(v) < 18:
+            return
+        nlen_hash = unpack("<I", k, 8)[0]
+        nlen = nlen_hash & 0x3ff
+        name = k[12:12 + nlen].rstrip(b"\0").decode("utf-8", "replace")
+        file_id = unpack("<Q", v, 0)[0]
+        if name:
+            self.children[parent_oid][name] = file_id
+
+    def resolve(self, entry):
+        return entry
+
+    def _child_entry(self, name, oid):
+        ino = self.inodes.get(oid)
+        require(ino is not None, f"missing APFS inode {oid} for {name!r}")
+        return APFSEntry(ino.cnid, ino.private_id, name, ino.mode, ino.mtime,
+                         ino.size, ino.nlink, ino.bsd_flags)
+
+    def entries(self, no_metadata=False):
+        stack = [((), iter(sorted(self.children.get(2, {}).items())), set())]
+        while stack:
+            parent, siblings, names = stack[-1]
+            item = next(siblings, None)
+            if item is None:
+                stack.pop()
+                continue
+            name, oid = item
+            entry = self._child_entry(name, oid)
+            if no_metadata and (name.lower() in CLUTTER or name.startswith("._")):
+                continue
+            component = name.replace("/", ":")
+            require(component and component not in (".", "..") and "\0" not in component,
+                    f"unsafe APFS path component {name!r}")
+            require(component not in names, f"colliding APFS path component {name!r}")
+            names.add(component)
+            path = parent + (component,)
+            yield path, entry
+            if entry.directory:
+                stack.append((path, iter(sorted(self.children.get(entry.cnid, {}).items())), set()))
+
+    def child(self, directory, name):
+        children = self.children.get(directory.cnid, {})
+        oid = children.get(name)
+        if oid is None:
+            for key, val in children.items():
+                if key.casefold() == name.casefold():
+                    oid = val
+                    name = key
+                    break
+        return self._child_entry(name, oid) if oid is not None else None
+
+    def _read_xattr_bytes(self, oid, name):
+        spec = self.xattrs.get(oid, {}).get(name)
+        if spec is None:
+            return None
+        kind, payload = spec
+        if kind == "inline":
+            return payload
+        x_oid, x_size = payload
+        return APFSExtentReader(self.reader, self.block_size, x_size,
+                                self.extents.get(x_oid, [])).read(0, x_size)
+
+    def _xattr_reader(self, oid, name):
+        spec = self.xattrs.get(oid, {}).get(name)
+        require(spec is not None, f"missing APFS xattr {name!r}")
+        kind, payload = spec
+        if kind == "inline":
+            class _Inline:
+                def __init__(self, d):
+                    self.d = d
+                    self.size = len(d)
+                def read(self, o, n):
+                    return checked_slice(self.d, o, n)
+            return _Inline(payload)
+        x_oid, x_size = payload
+        return APFSExtentReader(self.reader, self.block_size, x_size,
+                                self.extents.get(x_oid, []))
+
+    def contents(self, entry, limit=None):
+        if entry.symlink:
+            target = self._read_xattr_bytes(entry.cnid, "com.apple.fs.symlink")
+            if target is not None:
+                target = target.rstrip(b"\0")
+                require(limit is None or len(target) <= limit, "APFS symlink target is too large")
+                yield target
+                return
+        attr = self._read_xattr_bytes(entry.cnid, "com.apple.decmpfs")
+        if attr is not None:
+            require(attr[:4] == b"fpmc", "invalid decmpfs magic")
+            kind, size = unpack("<IQ", attr, 4)
+            require(limit is None or size <= limit, "APFS file is too large")
+            if kind in (3, 7, 11):
+                yield decode_decmpfs(kind, attr[16:], size)
+            elif kind in (4, 8, 12):
+                resource = self._xattr_reader(entry.cnid, "com.apple.ResourceFork")
+                yield from resource_blocks(resource, kind, size)
+            else:
+                raise ImageError(f"unsupported APFS decmpfs type {kind}")
+            return
+        require(limit is None or entry.size <= limit, "APFS file is too large")
+        stream = APFSExtentReader(self.reader, self.block_size, entry.size,
+                                  self.extents.get(entry.private_id, []))
+        for offset in range(0, stream.size, COPY_SIZE):
+            yield stream.read(offset, min(COPY_SIZE, stream.size - offset))
+
+
 def decode_decmpfs(kind, data, size):
     require(data or size == 0, "missing decmpfs block data")
     if not data:
@@ -1230,17 +1631,13 @@ def main():
                     suffix = f", {kind}" if kind else ""
                     print(f"Partition {partition.number}: {partition.kind}{name}, "
                           f"offset {partition.offset}, {partition.size} bytes{suffix}")
-                if kind in ("HFS+", "HFSX") and selected is None:
+                if kind in ("HFS+", "HFSX", "APFS") and selected is None:
                     selected = kind, reader
-                elif kind == "APFS":
-                    apfs = True
 
             if selected is None:
-                if apfs:
-                    raise ImageError("APFS images are not supported yet")
-                raise ImageError("no HFS+ or HFSX filesystem found")
+                raise ImageError("no HFS+, HFSX, or APFS filesystem found")
             kind, reader = selected
-            volume = HFSVolume(reader)
+            volume = APFSVolume(reader) if kind == "APFS" else HFSVolume(reader)
             if args.command == "info":
                 print(f"Filesystem: {kind}")
                 print(f"Volume name: {volume.root.name!r}")

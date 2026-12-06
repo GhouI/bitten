@@ -39,10 +39,7 @@ static inline CGFloat NSMidX(NSRect r) { return r.origin.x + r.size.width / 2; }
 static inline CGFloat NSMidY(NSRect r) { return r.origin.y + r.size.height / 2; }
 static inline CGFloat NSWidth(NSRect r) { return r.size.width; }
 static inline CGFloat NSHeight(NSRect r) { return r.size.height; }
-static inline BOOL NSPointInRect(NSPoint p, NSRect r) {
-    return p.x >= r.origin.x && p.y >= r.origin.y && p.x < r.origin.x + r.size.width &&
-           p.y < r.origin.y + r.size.height;
-}
+BOOL NSPointInRect(NSPoint p, NSRect r);
 static inline BOOL NSEqualRects(NSRect a, NSRect b) {
     return a.origin.x == b.origin.x && a.origin.y == b.origin.y && a.size.width == b.size.width &&
            a.size.height == b.size.height;
@@ -2128,6 +2125,26 @@ NS_SWIFT_NAME(ByteCountFormatter)
 @property (getter=isAdaptive) BOOL adaptive;
 @property BOOL zeroPadsFractionDigits;
 @property NSFormattingContext formattingContext;
+@end
+
+typedef NS_ENUM(NSInteger, NSFormattingUnitStyle) {
+    NSFormattingUnitStyleShort = 1,
+    NSFormattingUnitStyleMedium = 2,
+    NSFormattingUnitStyleLong = 3,
+} NS_SWIFT_NAME(Formatter.UnitStyle);
+typedef NS_OPTIONS(NSUInteger, NSMeasurementFormatterUnitOptions) {
+    NSMeasurementFormatterUnitOptionsProvidedUnit = (1UL << 0),
+    NSMeasurementFormatterUnitOptionsNaturalScale = (1UL << 1),
+    NSMeasurementFormatterUnitOptionsTemperatureWithoutUnit = (1UL << 2),
+} NS_SWIFT_NAME(MeasurementFormatter.UnitOptions);
+NS_SWIFT_NAME(MeasurementFormatter)
+@interface NSMeasurementFormatter : NSFormatter
+@property NSMeasurementFormatterUnitOptions unitOptions;
+@property NSFormattingUnitStyle unitStyle;
+@property (null_resettable, copy) NSLocale *locale;
+@property (null_resettable, copy) NSNumberFormatter *numberFormatter;
+- (NSString *)stringFromMeasurement:(id)measurement;
+- (NSString *)stringFromUnit:(id)unit;
 @end
 
 typedef NS_ENUM(NSInteger, NSDateComponentsFormatterUnitsStyle) {

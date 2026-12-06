@@ -40,6 +40,19 @@ extension CGFloat: Hashable {
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "CoreGraphics", macOS 14.0)
+extension CGFloat: Codable {
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    self.init(try container.decode(Double.self))
+  }
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(self.native)
+  }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "CoreGraphics", macOS 14.0)
 extension CGFloat: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
   @_transparent public init(floatLiteral value: Double) { native = value }
   @_transparent public init(integerLiteral value: Int) { native = Double(value) }

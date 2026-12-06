@@ -250,3 +250,11 @@ extension CGContext {
     set { CGContextSetTextPosition(self, newValue.x, newValue.y) }
   }
 }
+
+// ---- colours ----
+
+extension CGColor {
+  public static var black: CGColor { return CGColorCreateGenericRGB(0, 0, 0, 1) }
+  public static var white: CGColor { return CGColorCreateGenericRGB(1, 1, 1, 1) }
+  public static var clear: CGColor { return CGColorCreateGenericRGB(0, 0, 0, 0) }
+}

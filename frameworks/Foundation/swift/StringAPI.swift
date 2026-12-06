@@ -46,6 +46,11 @@ extension String {
     }
   }
 
+  public init?(cString: UnsafePointer<CChar>, encoding enc: Encoding) {
+    guard let s = NSString(cString: cString, encoding: enc.rawValue) else { return nil }
+    self = s as String
+  }
+
   public init(format: __shared String, _ arguments: CVarArg...) {
     self = String(format: format, arguments: arguments)
   }

@@ -204,6 +204,38 @@ static Boolean d_CFPreferencesAppSynchronize(const struct cf_string *app) {
 }
 DX_FN(CFPreferencesAppSynchronize);
 
+static void d_CFPreferencesSetValue(const struct cf_string *key, const void *value, const struct cf_string *app,
+                                    const struct cf_string *user, const struct cf_string *host) {
+    (void)user; (void)host;
+    d_CFPreferencesSetAppValue(key, value, app);
+}
+DX_FN(CFPreferencesSetValue);
+
+static Boolean d_CFPreferencesSynchronize(const struct cf_string *app, const struct cf_string *user,
+                                          const struct cf_string *host) {
+    (void)user; (void)host;
+    return d_CFPreferencesAppSynchronize(app);
+}
+DX_FN(CFPreferencesSynchronize);
+
+static const void *d_CFBundleGetBundleWithIdentifier(const struct cf_string *bundleID) {
+    if (!bundleID || !have_msg()) return NULL;
+    id bcls = cls("NSBundle");
+    if (!bcls) return NULL;
+    return MSGF(id, id, dx_sel, id)(bcls, dx_sel_register("bundleWithIdentifier:"), (id)bundleID);
+}
+DX_FN(CFBundleGetBundleWithIdentifier);
+
+static void *d_CFBundleGetFunctionPointerForName(const void *bundle, const struct cf_string *name) {
+    (void)bundle;
+    if (!name) return NULL;
+    char buf[256] = {0};
+    if (!d_CFStringGetCString(CF_STR(name), buf + 1, sizeof buf - 1, CF_UTF8)) return NULL;
+    buf[0] = '_';
+    return dx_registry_lookup(buf);
+}
+DX_FN(CFBundleGetFunctionPointerForName);
+
 /* ---- character sets ---- */
 
 typedef struct { unsigned long location, length; } NSRange;

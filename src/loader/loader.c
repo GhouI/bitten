@@ -918,6 +918,23 @@ static int resolve_dylib_path(struct dx_image *from, const char *name, char *out
     } else if (expand(name, "@executable_path", edir, cand)) {
         ok = try_macho(cand, out);
     } else if (!strncmp(name, "@rpath", 6)) {
+        /* macOS 10.14.4+ dyld redirects bundled @rpath/libswift*.dylib ABI-compat
+         * shims (excluding libswiftCompatibility*.dylib) to the OS Swift runtime
+         * and frameworks rather than loading stale copies embedded in apps. */
+        if (!strncmp(name, "@rpath/libswift", 15) && strncmp(name, "@rpath/libswiftCompatibility", 28)) {
+            const char *base = name + 7;
+            if (!strcmp(base, "libswiftFoundation.dylib")) {
+                ok = try_macho("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", out);
+            } else if (!strcmp(base, "libswiftAppKit.dylib")) {
+                ok = try_macho("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit", out);
+            } else {
+                snprintf(cand, sizeof cand, "/usr/lib/swift/%s", base);
+                ok = try_macho(cand, out);
+            }
+            free(ldir);
+            free(edir);
+            return ok;
+        }
         struct dx_image *srcs[2] = {from, main_image};
         for (int k = 0; k < 2 && !ok; k++) {
             struct dx_image *src = srcs[k];
@@ -1159,8 +1176,8 @@ static struct dx_image *map_image(const char *path, int is_main) {
     return img;
 }
 
-static void bind_image(struct dx_image *img) {
-    if (img->bound) return;
+static void bind_image_relocs(struct dx_image *img) {
+    if (img->bound >= 1) return;
     img->bound = 1;
     if (img->chained_size) {
         do_chained(img);
@@ -1172,8 +1189,18 @@ static void bind_image(struct dx_image *img) {
     }
     each_section(img, tlv_scan_cb, NULL);
     each_section(img, tlv_desc_cb, NULL);
+}
+
+static void finalize_image_runtime(struct dx_image *img) {
+    if (img->bound >= 2) return;
+    img->bound = 2;
     if (dx_objc_image_fixups) dx_objc_image_fixups(img);
     if (dx_swift_image_added) dx_swift_image_added(img);
+}
+
+static void protect_image(struct dx_image *img) {
+    if (img->bound >= 3) return;
+    img->bound = 3;
     for (int i = 0; i < img->nsegs; i++) {
         struct seg *s = &img->segs[i];
         if (!strcmp(s->name, "__PAGEZERO") || !s->vmsize) continue;
@@ -1189,7 +1216,12 @@ struct dx_image *dx_load_image(const char *path, int flags) {
     int is_main = flags & 1;
     struct dx_image *img = map_image(path, is_main);
     if (!img) return NULL;
-    for (int i = 0; i < nimages; i++) bind_image(images[i]);
+    /* Rebase and bind every newly mapped image before running ObjC/Swift
+     * fixups so cross-image references (e.g. AppKit categories on Foundation
+     * classes when AppKit appears before Foundation) see relocated pointers. */
+    for (int i = 0; i < nimages; i++) bind_image_relocs(images[i]);
+    for (int i = 0; i < nimages; i++) finalize_image_runtime(images[i]);
+    for (int i = 0; i < nimages; i++) protect_image(images[i]);
     /* +load methods run before any C/C++ initialiser of the new images */
     if (dx_objc_images_ready) dx_objc_images_ready();
     return img;

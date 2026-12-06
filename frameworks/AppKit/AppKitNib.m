@@ -1,0 +1,484 @@
+/* Minimal compiled NIB / Storyboard bootstrapper for NSApplicationMain
+ * plus NSBundle (NSNibLoading).
+ * Supports both NIBArchive (compiled .storyboardc/MainMenu.nib and modern
+ * single-file .nib) and NSKeyedArchiver bplist00 (keyedobjects.nib):
+ * instantiates the app's delegate, hydrates NSMenu/NSMenuItem objects, wires
+ * delegate and menu IBOutlets, sets NSApp.mainMenu, and calls -awakeFromNib. */
+#import <AppKit/AppKit.h>
+#import <objc/message.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+static NSMutableArray *bn_nib_retained_roots;
+
+static void bn_retain_root(id obj) {
+    if (!obj) return;
+    if (!bn_nib_retained_roots) bn_nib_retained_roots = [NSMutableArray array];
+    [bn_nib_retained_roots addObject:obj];
+}
+
+static void bn_set_outlet(id target, NSString *label, id value) {
+    if (!target || !label.length || !value) return;
+    /* Try standard setter set<Label>: first, then KVC setValue:forKey:. */
+    NSString *cap = [[[label substringToIndex:1] uppercaseString] stringByAppendingString:[label substringFromIndex:1]];
+    SEL setter = NSSelectorFromString([NSString stringWithFormat:@"set%@:", cap]);
+    if ([target respondsToSelector:setter]) {
+        ((void (*)(id, SEL, id))objc_msgSend)(target, setter, value);
+        return;
+    }
+    Ivar iv = class_getInstanceVariable([target class], label.UTF8String);
+    if (!iv) {
+        NSString *under = [@"_" stringByAppendingString:label];
+        iv = class_getInstanceVariable([target class], under.UTF8String);
+    }
+    if (iv) {
+        object_setIvar(target, iv, value);
+        return;
+    }
+}
+
+/* ---- NIBArchive parser ---- */
+
+static BOOL nib_read_varint(const uint8_t *buf, size_t len, size_t *pos, uint64_t *out) {
+    uint64_t v = 0;
+    unsigned shift = 0;
+    while (*pos < len && shift < 64) {
+        uint8_t b = buf[(*pos)++];
+        v |= (uint64_t)(b & 0x7fu) << shift;
+        if (b & 0x80u) { *out = v; return YES; }
+        shift += 7;
+    }
+    return NO;
+}
+
+static uint32_t nib_u32(const uint8_t *p) {
+    uint32_t v;
+    memcpy(&v, p, 4);
+    return v;
+}
+
+struct nib_obj {
+    uint32_t cls_idx;
+    uint32_t val_idx;
+    uint32_t val_cnt;
+};
+
+struct nib_val {
+    uint32_t key_idx;
+    uint8_t type;
+    uint64_t intval;
+    uint32_t ref_idx;
+    const uint8_t *bytes;
+    size_t blen;
+};
+
+struct nib_ctx {
+    struct nib_obj *objs;
+    uint32_t obj_cnt;
+    struct nib_val *vals;
+    uint32_t val_cnt;
+    NSArray<NSString *> *classes;
+    NSArray<NSString *> *keys;
+    NSMutableDictionary<NSNumber *, id> *instances;
+};
+
+static NSString *nib_obj_string(struct nib_ctx *ctx, uint32_t idx) {
+    if (idx >= ctx->obj_cnt) return nil;
+    uint32_t start = ctx->objs[idx].val_idx, end = start + ctx->objs[idx].val_cnt;
+    if (end > ctx->val_cnt) return nil;
+    for (uint32_t i = start; i < end; i++) {
+        if (ctx->vals[i].key_idx < ctx->keys.count &&
+            [ctx->keys[ctx->vals[i].key_idx] isEqualToString:@"NS.bytes"] &&
+            ctx->vals[i].type == 8 && ctx->vals[i].bytes) {
+            return [[NSString alloc] initWithBytes:ctx->vals[i].bytes length:ctx->vals[i].blen encoding:NSUTF8StringEncoding];
+        }
+    }
+    return nil;
+}
+
+static BOOL nib_obj_ref(struct nib_ctx *ctx, uint32_t idx, NSString *key, uint32_t *ref_out) {
+    if (idx >= ctx->obj_cnt) return NO;
+    uint32_t start = ctx->objs[idx].val_idx, end = start + ctx->objs[idx].val_cnt;
+    if (end > ctx->val_cnt) return NO;
+    for (uint32_t i = start; i < end; i++) {
+        if (ctx->vals[i].key_idx < ctx->keys.count &&
+            [ctx->keys[ctx->vals[i].key_idx] isEqualToString:key] &&
+            ctx->vals[i].type == 10) {
+            *ref_out = ctx->vals[i].ref_idx;
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static BOOL nib_obj_bool(struct nib_ctx *ctx, uint32_t idx, NSString *key, BOOL *out) {
+    if (idx >= ctx->obj_cnt) return NO;
+    uint32_t start = ctx->objs[idx].val_idx, end = start + ctx->objs[idx].val_cnt;
+    if (end > ctx->val_cnt) return NO;
+    for (uint32_t i = start; i < end; i++) {
+        if (ctx->vals[i].key_idx < ctx->keys.count &&
+            [ctx->keys[ctx->vals[i].key_idx] isEqualToString:key]) {
+            if (ctx->vals[i].type == 4) { *out = NO; return YES; }
+            if (ctx->vals[i].type == 5) { *out = YES; return YES; }
+            if (ctx->vals[i].type <= 3) { *out = ctx->vals[i].intval != 0; return YES; }
+        }
+    }
+    return NO;
+}
+
+static BOOL nib_obj_int(struct nib_ctx *ctx, uint32_t idx, NSString *key, int64_t *out) {
+    if (idx >= ctx->obj_cnt) return NO;
+    uint32_t start = ctx->objs[idx].val_idx, end = start + ctx->objs[idx].val_cnt;
+    if (end > ctx->val_cnt) return NO;
+    for (uint32_t i = start; i < end; i++) {
+        if (ctx->vals[i].key_idx < ctx->keys.count &&
+            [ctx->keys[ctx->vals[i].key_idx] isEqualToString:key] &&
+            ctx->vals[i].type <= 3) {
+            *out = (int64_t)ctx->vals[i].intval;
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static NSString *nib_obj_prop_string(struct nib_ctx *ctx, uint32_t idx, NSString *key) {
+    uint32_t ref = 0;
+    if (!nib_obj_ref(ctx, idx, key, &ref)) return nil;
+    NSString *s = nib_obj_string(ctx, ref);
+    if (s) return s;
+    /* NSLocalizableString stores NSDev / NSKey. */
+    uint32_t dev = 0;
+    if (nib_obj_ref(ctx, ref, @"NSDev", &dev)) return nib_obj_string(ctx, dev);
+    return nil;
+}
+
+static id nib_instantiate(struct nib_ctx *ctx, uint32_t idx) {
+    if (idx >= ctx->obj_cnt) return nil;
+    id existing = ctx->instances[@(idx)];
+    if (existing) return existing;
+    if (ctx->objs[idx].cls_idx >= ctx->classes.count) return nil;
+    NSString *clsName = ctx->classes[ctx->objs[idx].cls_idx];
+
+    if ([clsName isEqualToString:@"NSMenu"]) {
+        NSString *title = nib_obj_prop_string(ctx, idx, @"NSTitle") ?: @"";
+        NSMenu *menu = [[NSMenu alloc] initWithTitle:title];
+        ctx->instances[@(idx)] = menu;
+        uint32_t items_ref = 0;
+        if (nib_obj_ref(ctx, idx, @"NSMenuItems", &items_ref) && items_ref < ctx->obj_cnt) {
+            uint32_t s = ctx->objs[items_ref].val_idx, e = s + ctx->objs[items_ref].val_cnt;
+            if (e <= ctx->val_cnt) {
+                for (uint32_t j = s; j < e; j++) {
+                    if (ctx->vals[j].type == 10 && ctx->vals[j].key_idx < ctx->keys.count &&
+                        [ctx->keys[ctx->vals[j].key_idx] isEqualToString:@"UINibEncoderEmptyKey"]) {
+                        id item = nib_instantiate(ctx, ctx->vals[j].ref_idx);
+                        if ([item isKindOfClass:[NSMenuItem class]]) [menu addItem:item];
+                    }
+                }
+            }
+        }
+        return menu;
+    }
+
+    if ([clsName isEqualToString:@"NSMenuItem"]) {
+        BOOL isSep = NO;
+        nib_obj_bool(ctx, idx, @"NSIsSeparator", &isSep);
+        NSMenuItem *item = isSep ? [NSMenuItem separatorItem] : [[NSMenuItem alloc] init];
+        ctx->instances[@(idx)] = item;
+        if (!isSep) {
+            NSString *title = nib_obj_prop_string(ctx, idx, @"NSTitle");
+            if (title) item.title = title;
+            NSString *ke = nib_obj_prop_string(ctx, idx, @"NSKeyEquiv");
+            if (ke) item.keyEquivalent = ke;
+            int64_t mod = 0, tag = 0;
+            if (nib_obj_int(ctx, idx, @"NSKeyEquivModMask", &mod)) item.keyEquivalentModifierMask = (NSEventModifierFlags)mod;
+            if (nib_obj_int(ctx, idx, @"NSTag", &tag)) item.tag = (NSInteger)tag;
+            BOOL hidden = NO, disabled = NO;
+            if (nib_obj_bool(ctx, idx, @"NSIsHidden", &hidden) || nib_obj_bool(ctx, idx, @"NSHidden", &hidden))
+                item.hidden = hidden;
+            if (nib_obj_bool(ctx, idx, @"NSIsDisabled", &disabled)) item.enabled = !disabled;
+            uint32_t sub_ref = 0;
+            if (nib_obj_ref(ctx, idx, @"NSSubmenu", &sub_ref)) {
+                id sub = nib_instantiate(ctx, sub_ref);
+                if ([sub isKindOfClass:[NSMenu class]]) item.submenu = sub;
+            }
+        }
+        return item;
+    }
+
+    if ([clsName isEqualToString:@"NSCustomObject"]) {
+        NSString *custom = nib_obj_prop_string(ctx, idx, @"NSClassName");
+        if ([custom isEqualToString:@"NSApplication"]) return [NSApplication sharedApplication];
+        if ([custom isEqualToString:@"NSFontManager"]) return [NSFontManager sharedFontManager];
+        Class c = custom.length ? NSClassFromString(custom) : nil;
+        if (c) {
+            id obj = [[c alloc] init];
+            if (obj) ctx->instances[@(idx)] = obj;
+            return obj;
+        }
+    }
+    return nil;
+}
+
+static void nib_load_archive(NSData *data, NSApplication *app) {
+    const uint8_t *buf = data.bytes;
+    size_t len = data.length;
+    if (len < 50 || memcmp(buf, "NIBArchive", 10) != 0) return;
+
+    uint32_t obj_cnt = nib_u32(buf + 18), obj_off = nib_u32(buf + 22);
+    uint32_t key_cnt = nib_u32(buf + 26), key_off = nib_u32(buf + 30);
+    uint32_t val_cnt = nib_u32(buf + 34), val_off = nib_u32(buf + 38);
+    uint32_t cls_cnt = nib_u32(buf + 42), cls_off = nib_u32(buf + 46);
+    if (obj_cnt > 100000 || key_cnt > 100000 || val_cnt > 500000 || cls_cnt > 50000) return;
+
+    NSMutableArray<NSString *> *classes = [NSMutableArray arrayWithCapacity:cls_cnt];
+    size_t pos = cls_off;
+    for (uint32_t i = 0; i < cls_cnt; i++) {
+        uint64_t nlen = 0, ec = 0;
+        if (!nib_read_varint(buf, len, &pos, &nlen) || !nib_read_varint(buf, len, &pos, &ec)) return;
+        if (ec > 1024 || pos + ec * 4 + nlen > len) return;
+        pos += (size_t)ec * 4;
+        size_t slen = nlen > 0 && buf[pos + nlen - 1] == 0 ? (size_t)nlen - 1 : (size_t)nlen;
+        NSString *s = [[NSString alloc] initWithBytes:buf + pos length:slen encoding:NSUTF8StringEncoding] ?: @"";
+        [classes addObject:s];
+        pos += (size_t)nlen;
+    }
+
+    NSMutableArray<NSString *> *keys = [NSMutableArray arrayWithCapacity:key_cnt];
+    pos = key_off;
+    for (uint32_t i = 0; i < key_cnt; i++) {
+        uint64_t klen = 0;
+        if (!nib_read_varint(buf, len, &pos, &klen) || pos + klen > len) return;
+        NSString *s = [[NSString alloc] initWithBytes:buf + pos length:(size_t)klen encoding:NSUTF8StringEncoding] ?: @"";
+        [keys addObject:s];
+        pos += (size_t)klen;
+    }
+
+    struct nib_obj *objs = calloc(obj_cnt ?: 1, sizeof *objs);
+    struct nib_val *vals = calloc(val_cnt ?: 1, sizeof *vals);
+    if (!objs || !vals) { free(objs); free(vals); return; }
+
+    pos = obj_off;
+    BOOL ok = YES;
+    for (uint32_t i = 0; i < obj_cnt; i++) {
+        uint64_t ci = 0, vi = 0, vc = 0;
+        if (!nib_read_varint(buf, len, &pos, &ci) ||
+            !nib_read_varint(buf, len, &pos, &vi) ||
+            !nib_read_varint(buf, len, &pos, &vc)) { ok = NO; break; }
+        objs[i] = (struct nib_obj){ (uint32_t)ci, (uint32_t)vi, (uint32_t)vc };
+    }
+
+    pos = val_off;
+    for (uint32_t i = 0; ok && i < val_cnt; i++) {
+        uint64_t ki = 0;
+        if (!nib_read_varint(buf, len, &pos, &ki) || pos >= len) { ok = NO; break; }
+        uint8_t vt = buf[pos++];
+        vals[i].key_idx = (uint32_t)ki;
+        vals[i].type = vt;
+        switch (vt) {
+        case 0: if (pos + 1 > len) ok = NO; else { vals[i].intval = buf[pos]; pos += 1; } break;
+        case 1: if (pos + 2 > len) ok = NO; else { uint16_t v; memcpy(&v, buf + pos, 2); vals[i].intval = v; pos += 2; } break;
+        case 2: if (pos + 4 > len) ok = NO; else { vals[i].intval = nib_u32(buf + pos); pos += 4; } break;
+        case 3: if (pos + 8 > len) ok = NO; else { uint64_t v; memcpy(&v, buf + pos, 8); vals[i].intval = v; pos += 8; } break;
+        case 4: case 5: case 9: break;
+        case 6: if (pos + 4 > len) ok = NO; else pos += 4; break;
+        case 7: if (pos + 8 > len) ok = NO; else pos += 8; break;
+        case 8: {
+            uint64_t blen = 0;
+            if (!nib_read_varint(buf, len, &pos, &blen) || pos + blen > len) { ok = NO; break; }
+            vals[i].bytes = buf + pos;
+            vals[i].blen = (size_t)blen;
+            pos += (size_t)blen;
+            break;
+        }
+        case 10:
+            if (pos + 4 > len) { ok = NO; break; }
+            vals[i].ref_idx = nib_u32(buf + pos);
+            pos += 4;
+            break;
+        default: ok = NO; break;
+        }
+    }
+
+    if (ok) {
+        struct nib_ctx ctx = { objs, obj_cnt, vals, val_cnt, classes, keys, [NSMutableDictionary dictionary] };
+        uint32_t delegate_idx = UINT32_MAX;
+        id delegate = nil;
+
+        /* 1. Find NSApplication -> delegate outlet and instantiate delegate. */
+        for (uint32_t i = 0; i < obj_cnt; i++) {
+            if (objs[i].cls_idx >= classes.count) continue;
+            if (![classes[objs[i].cls_idx] isEqualToString:@"NSNibOutletConnector"]) continue;
+            NSString *lbl = nib_obj_prop_string(&ctx, i, @"NSLabel");
+            if (![lbl isEqualToString:@"delegate"]) continue;
+            uint32_t src_ref = 0, dst_ref = 0;
+            if (!nib_obj_ref(&ctx, i, @"NSSource", &src_ref) ||
+                !nib_obj_ref(&ctx, i, @"NSDestination", &dst_ref)) continue;
+            NSString *src_cls = nib_obj_prop_string(&ctx, src_ref, @"NSClassName");
+            if (!src_cls.length) continue;
+            if (![src_cls isEqualToString:@"NSApplication"]) {
+                Class c = NSClassFromString(src_cls);
+                if (!c || ![c isSubclassOfClass:[NSApplication class]]) continue;
+            }
+            delegate = nib_instantiate(&ctx, dst_ref);
+            if (delegate) {
+                delegate_idx = dst_ref;
+                ctx.instances[@(src_ref)] = app;
+                break;
+            }
+        }
+
+        /* 2. Wire mainMenu and all delegate IBOutlets (NSMenu, NSMenuItem, etc.). */
+        for (uint32_t i = 0; i < obj_cnt; i++) {
+            if (objs[i].cls_idx >= classes.count) continue;
+            NSString *cname = classes[objs[i].cls_idx];
+            if ([cname isEqualToString:@"NSNibOutletConnector"]) {
+                NSString *lbl = nib_obj_prop_string(&ctx, i, @"NSLabel");
+                uint32_t src_ref = 0, dst_ref = 0;
+                if (!lbl.length || !nib_obj_ref(&ctx, i, @"NSSource", &src_ref) ||
+                    !nib_obj_ref(&ctx, i, @"NSDestination", &dst_ref)) continue;
+                if (src_ref == delegate_idx && delegate) {
+                    id dst = nib_instantiate(&ctx, dst_ref);
+                    if (dst) {
+                        bn_retain_root(dst);
+                        bn_set_outlet(delegate, lbl, dst);
+                    }
+                } else if ([lbl isEqualToString:@"mainMenu"] && !app.mainMenu) {
+                    id dst = nib_instantiate(&ctx, dst_ref);
+                    if ([dst isKindOfClass:[NSMenu class]]) app.mainMenu = dst;
+                }
+            } else if ([cname isEqualToString:@"NSNibControlConnector"]) {
+                NSString *lbl = nib_obj_prop_string(&ctx, i, @"NSLabel");
+                uint32_t src_ref = 0, dst_ref = 0;
+                if (!lbl.length || !nib_obj_ref(&ctx, i, @"NSSource", &src_ref) ||
+                    !nib_obj_ref(&ctx, i, @"NSDestination", &dst_ref)) continue;
+                id src = ctx.instances[@(src_ref)];
+                id dst = ctx.instances[@(dst_ref)];
+                if ([src isKindOfClass:[NSMenuItem class]]) {
+                    ((NSMenuItem *)src).action = NSSelectorFromString(lbl);
+                    if (dst) ((NSMenuItem *)src).target = dst;
+                }
+            }
+        }
+
+        if (delegate) {
+            bn_retain_root(delegate);
+            app.delegate = delegate;
+            if ([delegate respondsToSelector:@selector(awakeFromNib)])
+                ((void (*)(id, SEL))objc_msgSend)(delegate, @selector(awakeFromNib));
+        }
+    }
+
+    free(objs);
+    free(vals);
+}
+
+/* ---- NSKeyedArchiver (bplist00) parser ---- */
+
+static id plist_deref(NSArray *objs, id v) {
+    if ([v isKindOfClass:[NSDictionary class]]) {
+        NSNumber *uid = ((NSDictionary *)v)[@"CF$UID"];
+        if ([uid isKindOfClass:[NSNumber class]]) {
+            NSUInteger idx = uid.unsignedIntegerValue;
+            if (idx < objs.count) return objs[idx];
+        }
+    }
+    return v;
+}
+
+static void nib_load_bplist(NSData *data, NSApplication *app) {
+    id plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+    if (![plist isKindOfClass:[NSDictionary class]]) return;
+    NSArray *objs = plist[@"$objects"];
+    if (![objs isKindOfClass:[NSArray class]]) return;
+    for (id item in objs) {
+        if (![item isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *d = item;
+        id cls = plist_deref(objs, d[@"$class"]);
+        if (![cls isKindOfClass:[NSDictionary class]]) continue;
+        if (![cls[@"$classname"] isEqualToString:@"NSNibOutletConnector"]) continue;
+        id lbl = plist_deref(objs, d[@"NSLabel"]);
+        if (![lbl isKindOfClass:[NSString class]] || ![lbl isEqualToString:@"delegate"]) continue;
+        id src = plist_deref(objs, d[@"NSSource"]);
+        id dst = plist_deref(objs, d[@"NSDestination"]);
+        if (![src isKindOfClass:[NSDictionary class]] || ![dst isKindOfClass:[NSDictionary class]]) continue;
+        id srcCls = plist_deref(objs, ((NSDictionary *)src)[@"NSClassName"]);
+        if (![srcCls isKindOfClass:[NSString class]]) continue;
+        if (![srcCls isEqualToString:@"NSApplication"]) {
+            Class c = NSClassFromString(srcCls);
+            if (!c || ![c isSubclassOfClass:[NSApplication class]]) continue;
+        }
+        id dstCls = plist_deref(objs, ((NSDictionary *)dst)[@"NSClassName"]);
+        if ([dstCls isKindOfClass:[NSString class]] && ((NSString *)dstCls).length) {
+            Class delClass = NSClassFromString(dstCls);
+            id delegate = delClass ? [[delClass alloc] init] : nil;
+            if (delegate) {
+                bn_retain_root(delegate);
+                app.delegate = delegate;
+                if ([delegate respondsToSelector:@selector(awakeFromNib)])
+                    ((void (*)(id, SEL))objc_msgSend)(delegate, @selector(awakeFromNib));
+            }
+            return;
+        }
+    }
+}
+
+void _bn_load_main_nib_or_storyboard(NSApplication *app) {
+    if (!app || app.delegate) return;
+    NSBundle *bundle = [NSBundle mainBundle];
+    NSDictionary *info = bundle.infoDictionary;
+    NSString *nibPath = nil;
+
+    NSString *sb = info[@"NSMainStoryboardFile"];
+    if ([sb isKindOfClass:[NSString class]] && sb.length) {
+        NSString *sbDir = [bundle pathForResource:sb ofType:@"storyboardc"];
+        if (sbDir) {
+            NSString *cand = [sbDir stringByAppendingPathComponent:@"MainMenu.nib"];
+            if ([[NSFileManager defaultManager] fileExistsAtPath:cand]) nibPath = cand;
+        }
+    }
+    if (!nibPath) {
+        NSString *nib = info[@"NSMainNibFile"];
+        if ([nib isKindOfClass:[NSString class]] && nib.length) {
+            NSString *p = [bundle pathForResource:nib ofType:@"nib"];
+            if (p) {
+                BOOL isDir = NO;
+                if ([[NSFileManager defaultManager] fileExistsAtPath:p isDirectory:&isDir]) {
+                    if (isDir) {
+                        NSString *k1 = [p stringByAppendingPathComponent:@"keyedobjects.nib"];
+                        NSString *k2 = [p stringByAppendingPathComponent:@"keyedobjects-101300.nib"];
+                        if ([[NSFileManager defaultManager] fileExistsAtPath:k1]) nibPath = k1;
+                        else if ([[NSFileManager defaultManager] fileExistsAtPath:k2]) nibPath = k2;
+                    } else {
+                        nibPath = p;
+                    }
+                }
+            }
+        }
+    }
+    if (!nibPath) return;
+
+    NSData *data = [NSData dataWithContentsOfFile:nibPath];
+    if (!data) return;
+    if (data.length >= 10 && memcmp(data.bytes, "NIBArchive", 10) == 0)
+        nib_load_archive(data, app);
+    else if (data.length >= 8 && memcmp(data.bytes, "bplist00", 8) == 0)
+        nib_load_bplist(data, app);
+}
+
+/* ---- NSBundle (NSNibLoading) ---- */
+
+@implementation NSBundle (BittenNibLoading)
++ (BOOL)loadNibNamed:(NSString *)nibName owner:(id)owner {
+    return [[NSBundle mainBundle] loadNibNamed:nibName owner:owner topLevelObjects:NULL];
+}
+- (BOOL)loadNibNamed:(NSString *)nibName owner:(id)owner topLevelObjects:(NSArray **)topLevelObjects {
+    if (topLevelObjects) *topLevelObjects = @[];
+    if (!nibName.length) return NO;
+    NSString *p = [self pathForResource:nibName ofType:@"nib"];
+    if (!p) return NO;
+    if ([owner respondsToSelector:@selector(awakeFromNib)])
+        ((void (*)(id, SEL))objc_msgSend)(owner, @selector(awakeFromNib));
+    return YES;
+}
+@end

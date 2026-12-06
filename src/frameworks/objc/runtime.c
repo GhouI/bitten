@@ -10,6 +10,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #include "objc_internal.h"
 
@@ -1425,9 +1426,16 @@ static char d_class_conformsToProtocol(Class cls, struct protocol *p) {
 }
 DX_FN(class_conformsToProtocol);
 static char d_class_addProtocol(Class cls, struct protocol *p) {
-    if (!cls || !p || d_class_conformsToProtocol(cls, p)) return 0;
+    if (!cls || !p) return 0;
     pthread_mutex_lock(&dx_objc_lock);
+    if (!class_realized(cls)) realize_class(cls);
     struct class_rw *rw = RW(cls);
+    for (int i = 0; i < rw->nprotocols; i++) {
+        if (rw->protocols[i] == p || (rw->protocols[i]->name && p->name && !strcmp(rw->protocols[i]->name, p->name))) {
+            pthread_mutex_unlock(&dx_objc_lock);
+            return 0;
+        }
+    }
     rw->protocols = realloc(rw->protocols, (rw->nprotocols + 1) * sizeof *rw->protocols);
     rw->protocols[rw->nprotocols++] = p;
     pthread_mutex_unlock(&dx_objc_lock);
@@ -1571,3 +1579,105 @@ DX_EXPORT("_OBJC_METACLASS_$_Protocol", &protocol_meta);
 
 /* used by arc.c */
 void dx_objc_register_class(Class cls) { register_class(cls); }
+
+/* ---- block-backed IMP trampolines & introspection extras ---------------- */
+extern void *dx_block_copy(const void *b);
+extern void dx_block_release(const void *b);
+
+struct block_imp_slot {
+    uint8_t code[32];
+    void *block;
+};
+static struct block_imp_slot *block_imp_pool;
+static size_t block_imp_used, block_imp_cap;
+static pthread_mutex_t block_imp_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static IMP d_imp_implementationWithBlock(id block) {
+    if (!block) return NULL;
+    void *copied = dx_block_copy(block);
+    if (!copied) return NULL;
+    void *invoke = *((void **)((uint8_t *)copied + 16));
+    pthread_mutex_lock(&block_imp_lock);
+    if (block_imp_used == block_imp_cap) {
+        size_t page = 4096;
+        struct block_imp_slot *p = mmap(NULL, page, PROT_READ | PROT_WRITE | PROT_EXEC,
+                                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) {
+            pthread_mutex_unlock(&block_imp_lock);
+            dx_block_release(copied);
+            return NULL;
+        }
+        block_imp_pool = p;
+        block_imp_used = 0;
+        block_imp_cap = page / sizeof *p;
+    }
+    struct block_imp_slot *slot = &block_imp_pool[block_imp_used++];
+    slot->block = copied;
+    /* mov rsi, rdi; movabs rdi, copied; movabs r11, invoke; jmp r11 */
+    uint8_t *c = slot->code;
+    c[0] = 0x48; c[1] = 0x89; c[2] = 0xfe;
+    c[3] = 0x48; c[4] = 0xbf; memcpy(c + 5, &copied, 8);
+    c[13] = 0x49; c[14] = 0xbb; memcpy(c + 15, &invoke, 8);
+    c[23] = 0x41; c[24] = 0xff; c[25] = 0xe3;
+    pthread_mutex_unlock(&block_imp_lock);
+    return (IMP)slot->code;
+}
+DX_FN(imp_implementationWithBlock);
+
+static const char *d_class_getIvarLayout(Class cls) {
+    (void)cls;
+    return NULL;
+}
+DX_FN(class_getIvarLayout);
+
+static const char **d_objc_copyClassNamesForImage(const char *image, unsigned *out_count) {
+    if (out_count) *out_count = 0;
+    if (!image) return NULL;
+    uint32_t n = dx_image_count();
+    const struct dx_image *target = NULL;
+    for (uint32_t i = 0; i < n; i++) {
+        const char *name = dx_image_name(i);
+        if (name && !strcmp(name, image)) {
+            target = dx_image_for_address(dx_image_header(i), NULL, NULL);
+            break;
+        }
+    }
+    if (!target) return NULL;
+    size_t bytes = 0;
+    Class *classes = dx_image_section(target, "__objc_classlist", &bytes);
+    size_t count = classes ? bytes / sizeof(Class) : 0;
+    const char **out = malloc((count + 1) * sizeof *out);
+    if (!out) return NULL;
+    size_t k = 0;
+    for (size_t i = 0; i < count; i++) {
+        const char *cname = d_class_getName(classes[i]);
+        if (cname) out[k++] = cname;
+    }
+    out[k] = NULL;
+    if (out_count) *out_count = (unsigned)k;
+    return out;
+}
+DX_FN(objc_copyClassNamesForImage);
+
+static const char *d_class_getImageName(Class cls) {
+    if (!cls) return NULL;
+    const char *img = NULL;
+    if (dx_image_for_address(cls, &img, NULL)) return img;
+    const struct class_ro *ro = class_realized(cls)
+        ? RW(cls)->ro
+        : (const struct class_ro *)(cls->bits & CLASS_DATA_MASK);
+    if (ro) {
+        if (dx_image_for_address(ro, &img, NULL)) return img;
+        if (ro->name && dx_image_for_address(ro->name, &img, NULL)) return img;
+        if (ro->base_methods && dx_image_for_address(ro->base_methods, &img, NULL)) return img;
+        if (ro->ivars && dx_image_for_address(ro->ivars, &img, NULL)) return img;
+    }
+    return NULL;
+}
+DX_FN(class_getImageName);
+
+static Class d_objc_initializeClassPair(Class super, const char *name, Class cls, Class meta) {
+    (void)super; (void)name; (void)meta;
+    return cls;
+}
+DX_FN(objc_initializeClassPair);

@@ -60,6 +60,12 @@ extension __CocoaSet {
   }
 
   @usableFromInline
+  internal func isEqual(to other: __CocoaSet) -> Bool {
+    if object === other.object { return true }
+    _cocoaSetUnsupported()
+  }
+
+  @usableFromInline
   internal func index(for element: AnyObject) -> Index? {
     _cocoaSetUnsupported()
   }

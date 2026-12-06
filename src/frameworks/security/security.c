@@ -6,11 +6,21 @@
 #define SECURITY_CONSTANTS(X) \
     X(kSecClass, "class") \
     X(kSecClassIdentity, "idnt") \
+    X(kSecClassGenericPassword, "genp") \
+    X(kSecAttrAccount, "acct") \
+    X(kSecAttrService, "svce") \
+    X(kSecAttrLabel, "labl") \
+    X(kSecAttrAccessGroup, "agrp") \
+    X(kSecAttrApplicationTag, "atag") \
+    X(kSecValueData, "v_Data") \
     X(kSecImportExportPassphrase, "passphrase") \
     X(kSecMatchItemList, "m_ItemList") \
     X(kSecMatchLimit, "m_Limit") \
     X(kSecMatchLimitAll, "m_LimitAll") \
+    X(kSecMatchLimitOne, "m_LimitOne") \
     X(kSecReturnRef, "r_Ref") \
+    X(kSecReturnData, "r_Data") \
+    X(kSecReturnAttributes, "r_Attributes") \
     X(kSecKeyAlgorithmECDSASignatureDigestX962SHA256, "algid:sign:ECDSA:digest-X962:SHA256") \
     X(kSecKeyAlgorithmECDSASignatureDigestX962SHA384, "algid:sign:ECDSA:digest-X962:SHA384") \
     X(kSecKeyAlgorithmECDSASignatureDigestX962SHA512, "algid:sign:ECDSA:digest-X962:SHA512") \
@@ -222,6 +232,20 @@ DX_FN(SecItemCopyMatching);
 
 static int32_t d_SecItemDelete(const struct cf_dict *query) { return SEC_ITEM_NOT_FOUND; }
 DX_FN(SecItemDelete);
+
+static int32_t d_SecItemAdd(const struct cf_dict *attrs, const void **result) {
+    (void)attrs;
+    if (result) *result = NULL;
+    return 0;
+}
+DX_FN(SecItemAdd);
+
+static int32_t d_SecRequirementCopyString(const void *req, uint32_t flags, const struct cf_string **text) {
+    (void)req; (void)flags;
+    if (text) *text = d___CFStringMakeConstantString("");
+    return 0;
+}
+DX_FN(SecRequirementCopyString);
 
 static int32_t d_SecPKCS12Import(const struct cf_data *data, const struct cf_dict *options,
                                  struct cf_array **out) {

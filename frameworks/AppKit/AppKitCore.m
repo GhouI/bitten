@@ -290,6 +290,8 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
 }
 - (BOOL)canDrawSubviewsIntoLayer { return NO; }
 - (void)setCanDrawSubviewsIntoLayer:(BOOL)flag {}
+- (BOOL)canDrawConcurrently { return NO; }
+- (void)setCanDrawConcurrently:(BOOL)flag {}
 - (NSAutoresizingMaskOptions)autoresizingMask { return _autoresizingMask; }
 - (void)setAutoresizingMask:(NSAutoresizingMaskOptions)m { _autoresizingMask = m; }
 - (BOOL)isFlipped { return NO; }
@@ -892,8 +894,18 @@ static const char kMainKey;
 }
 @end
 
+const double NSAppKitVersionNumber = 2487.0;
+
+extern void _bn_load_main_nib_or_storyboard(NSApplication *app);
+
 int NSApplicationMain(int argc, const char *argv[]) {
-    [[NSApplication sharedApplication] run];
+    NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
+    NSString *clsName = info[@"NSPrincipalClass"];
+    Class appClass = clsName.length ? NSClassFromString(clsName) : nil;
+    if (!appClass || ![appClass respondsToSelector:@selector(sharedApplication)]) appClass = [NSApplication class];
+    NSApplication *app = [appClass sharedApplication];
+    _bn_load_main_nib_or_storyboard(app);
+    [app run];
     return 0;
 }
 
@@ -1051,9 +1063,17 @@ static const struct { unsigned short code; char plain, shifted; } bn_us_keys[] =
 + (NSColor *)whiteColor { return [self colorWithWhite:1 alpha:1]; }
 + (NSColor *)clearColor { return [self colorWithWhite:0 alpha:0]; }
 + (NSColor *)grayColor { return [self colorWithWhite:0.5 alpha:1]; }
++ (NSColor *)lightGrayColor { return [self colorWithWhite:2.0 / 3.0 alpha:1]; }
++ (NSColor *)darkGrayColor { return [self colorWithWhite:1.0 / 3.0 alpha:1]; }
 + (NSColor *)redColor { return [self colorWithSRGBRed:1 green:0 blue:0 alpha:1]; }
 + (NSColor *)greenColor { return [self colorWithSRGBRed:0 green:1 blue:0 alpha:1]; }
 + (NSColor *)blueColor { return [self colorWithSRGBRed:0 green:0 blue:1 alpha:1]; }
++ (NSColor *)cyanColor { return [self colorWithSRGBRed:0 green:1 blue:1 alpha:1]; }
++ (NSColor *)magentaColor { return [self colorWithSRGBRed:1 green:0 blue:1 alpha:1]; }
++ (NSColor *)yellowColor { return [self colorWithSRGBRed:1 green:1 blue:0 alpha:1]; }
++ (NSColor *)orangeColor { return [self colorWithSRGBRed:1 green:0.5 blue:0 alpha:1]; }
++ (NSColor *)purpleColor { return [self colorWithSRGBRed:0.5 green:0 blue:0.5 alpha:1]; }
++ (NSColor *)brownColor { return [self colorWithSRGBRed:0.6 green:0.4 blue:0.2 alpha:1]; }
 + (NSColor *)controlAccentColor { return [self colorWithSRGBRed:0 green:0.48 blue:1 alpha:1]; }
 + (NSColor *)selectedContentBackgroundColor { return [self controlAccentColor]; }
 @end
@@ -1094,6 +1114,18 @@ static const struct { unsigned short code; char plain, shifted; } bn_us_keys[] =
     return f;
 }
 - (CGFloat)backingScaleFactor { return 1; }
+- (NSString *)localizedName { return @"Bitten Display"; }
+- (NSDictionary *)deviceDescription {
+    return @{
+        @"NSScreenNumber": @1,
+        @"NSDeviceSize": [NSValue valueWithSize:self.frame.size],
+        @"NSDeviceResolution": [NSValue valueWithSize:NSMakeSize(72, 72)],
+        @"NSDeviceBitsPerSample": @8,
+        @"NSDeviceColorSpaceName": @"NSCalibratedRGBColorSpace",
+        @"NSDeviceIsScreen": @"YES",
+    };
+}
++ (NSScreen *)deepestScreen { return [self mainScreen]; }
 @end
 
 /* ---- NSGraphicsContext ------------------------------------------------------------------------ */

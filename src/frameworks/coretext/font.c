@@ -49,6 +49,8 @@ KEY(kCTFontFeaturesAttribute);
 KEY(kCTFontVariationAttribute);
 KEY(kCTFontOpticalSizeAttribute);
 KEY(kCTFontFixedAdvanceAttribute);
+KEY(kCTFontEnabledAttribute);
+KEY(kCTFontCollectionRemoveDuplicatesOption);
 KEY(kCTFontSymbolicTrait);
 KEY(kCTFontWeightTrait);
 KEY(kCTFontWidthTrait);
@@ -103,6 +105,8 @@ __attribute__((constructor)) static void ct_keys(void) {
     SET(kCTFontVariationAttribute, "NSCTFontVariationAttribute");
     SET(kCTFontOpticalSizeAttribute, "NSCTFontOpticalSizeAttribute");
     SET(kCTFontFixedAdvanceAttribute, "NSFontFixedAdvanceAttribute");
+    SET(kCTFontEnabledAttribute, "NSCTFontEnabledAttribute");
+    SET(kCTFontCollectionRemoveDuplicatesOption, "CTFontCollectionRemoveDuplicates");
     SET(kCTFontSymbolicTrait, "NSCTFontSymbolicTrait");
     SET(kCTFontWeightTrait, "NSCTFontWeightTrait");
     SET(kCTFontWidthTrait, "NSCTFontProportionTrait");

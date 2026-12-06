@@ -84,7 +84,7 @@ static NSDictionary *read_table(NSString *path) {
 }
 
 @implementation NSBundle {
-    NSString *_path, *_contents, *_executablePath;
+    NSString *_path, *_contents, *_resources, *_executablePath;
     NSDictionary *_info;
     NSMutableDictionary *_tables;
     BOOL _main;
@@ -112,7 +112,40 @@ static NSDictionary *read_table(NSString *path) {
 
 + (NSBundle *)bundleWithPath:(NSString *)path { return [[self alloc] initWithPath:path]; }
 + (NSBundle *)bundleWithURL:(NSURL *)url { return url.isFileURL ? [self bundleWithPath:url.path] : nil; }
-+ (NSBundle *)bundleForClass:(Class)cls { return [self mainBundle]; }
++ (NSBundle *)bundleForClass:(Class)cls {
+    NSBundle *main = [self mainBundle];
+    if (!cls) return main;
+    const char *img = class_getImageName(cls);
+    if (!img || !img[0]) return main;
+    NSString *exe = [NSString stringWithUTF8String:img];
+    NSString *dir = exe.stringByDeletingLastPathComponent;
+    while (dir.length > 1) {
+        NSString *ext = dir.pathExtension.lowercaseString;
+        if ([ext isEqualToString:@"framework"] || [ext isEqualToString:@"app"] ||
+            [ext isEqualToString:@"bundle"] || [ext isEqualToString:@"xctest"] ||
+            [ext isEqualToString:@"appex"] || [ext isEqualToString:@"xpc"] ||
+            [ext isEqualToString:@"plugin"]) {
+            NSBundle *b = [self bundleWithPath:dir];
+            if (b) {
+                if (!b->_executablePath) b->_executablePath = [exe copy];
+                return b;
+            }
+        }
+        if ([dir.lastPathComponent isEqualToString:@"MacOS"] &&
+            [dir.stringByDeletingLastPathComponent.lastPathComponent isEqualToString:@"Contents"]) {
+            NSString *app = dir.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+            NSBundle *b = [self bundleWithPath:app];
+            if (b) {
+                if (!b->_executablePath) b->_executablePath = [exe copy];
+                return b;
+            }
+        }
+        NSString *parent = dir.stringByDeletingLastPathComponent;
+        if ([parent isEqualToString:dir]) break;
+        dir = parent;
+    }
+    return main;
+}
 + (NSBundle *)bundleWithIdentifier:(NSString *)identifier {
     if ([[self mainBundle].bundleIdentifier isEqualToString:identifier]) return [self mainBundle];
     @synchronized([NSBundle class]) {
@@ -121,8 +154,20 @@ static NSDictionary *read_table(NSString *path) {
     }
     return nil;
 }
-+ (NSArray<NSBundle *> *)allBundles { return @[ [self mainBundle] ]; }
-+ (NSArray<NSBundle *> *)allFrameworks { return @[]; }
++ (NSArray<NSBundle *> *)allBundles {
+    [self mainBundle];
+    @synchronized([NSBundle class]) {
+        return bundles_by_path.allValues ?: @[ [self mainBundle] ];
+    }
+}
++ (NSArray<NSBundle *> *)allFrameworks {
+    @synchronized([NSBundle class]) {
+        NSMutableArray *out = [NSMutableArray array];
+        for (NSBundle *b in bundles_by_path.allValues)
+            if ([b.bundlePath.pathExtension.lowercaseString isEqualToString:@"framework"]) [out addObject:b];
+        return out;
+    }
+}
 
 - (instancetype)initWithPath:(NSString *)path {
     if (!path || !is_dir(path)) return nil;
@@ -134,7 +179,17 @@ static NSDictionary *read_table(NSString *path) {
         if (!(self = [super init])) return nil;
         _path = [path copy];
         NSString *contents = [path stringByAppendingPathComponent:@"Contents"];
-        _contents = is_dir(contents) ? contents : _path;
+        NSString *topRes = [path stringByAppendingPathComponent:@"Resources"];
+        if (is_dir(contents)) {
+            _contents = contents;
+            _resources = [contents stringByAppendingPathComponent:@"Resources"];
+        } else if (is_dir(topRes)) {
+            _contents = _path;
+            _resources = topRes;
+        } else {
+            _contents = _path;
+            _resources = _path;
+        }
         _tables = [NSMutableDictionary dictionary];
         bundles_by_path[path] = self;
     }
@@ -145,8 +200,7 @@ static NSDictionary *read_table(NSString *path) {
 - (NSString *)bundlePath { return _path; }
 - (NSURL *)bundleURL { return [NSURL fileURLWithPath:_path isDirectory:YES]; }
 - (NSString *)resourcePath {
-    if (_contents == _path) return _path;
-    return [_contents stringByAppendingPathComponent:@"Resources"];
+    return _resources ?: _path;
 }
 - (NSURL *)resourceURL { return [NSURL fileURLWithPath:self.resourcePath isDirectory:YES]; }
 - (NSString *)executablePath {
@@ -174,6 +228,8 @@ static NSDictionary *read_table(NSString *path) {
     @synchronized(self) {
         if (!_info) {
             NSData *data = [NSData dataWithContentsOfFile:[_contents stringByAppendingPathComponent:@"Info.plist"]];
+            if (!data && _resources && _resources != _contents)
+                data = [NSData dataWithContentsOfFile:[_resources stringByAppendingPathComponent:@"Info.plist"]];
             id plist = data ? [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL] : nil;
             _info = [plist isKindOfClass:[NSDictionary class]] ? plist : @{};
         }

@@ -4,21 +4,24 @@
 // every dimension Foundation has. Plain Swift classes here (there is no
 // NSUnit to bridge to).
 
-open class UnitConverter: @unchecked Sendable {
-  public init() {}
-  open func baseUnitValue(fromValue value: Double) -> Double { return value }
-  open func value(fromBaseUnitValue baseUnitValue: Double) -> Double { return baseUnitValue }
+@objc(NSUnitConverter)
+open class UnitConverter: NSObject, @unchecked Sendable {
+  public override init() { super.init() }
+  @objc open func baseUnitValue(fromValue value: Double) -> Double { return value }
+  @objc open func value(fromBaseUnitValue baseUnitValue: Double) -> Double { return baseUnitValue }
 }
 
+@objc(NSUnitConverterLinear)
 public final class UnitConverterLinear: UnitConverter, @unchecked Sendable {
-  public let coefficient: Double
-  public let constant: Double
-  public init(coefficient: Double, constant: Double = 0) {
+  @objc public let coefficient: Double
+  @objc public let constant: Double
+  @objc public init(coefficient: Double, constant: Double = 0) {
     self.coefficient = coefficient
     self.constant = constant
+    super.init()
   }
-  public override func baseUnitValue(fromValue value: Double) -> Double { return value * coefficient + constant }
-  public override func value(fromBaseUnitValue baseUnitValue: Double) -> Double {
+  @objc public override func baseUnitValue(fromValue value: Double) -> Double { return value * coefficient + constant }
+  @objc public override func value(fromBaseUnitValue baseUnitValue: Double) -> Double {
     return (baseUnitValue - constant) / coefficient
   }
 }
@@ -27,22 +30,33 @@ public final class UnitConverterLinear: UnitConverter, @unchecked Sendable {
 /// against litres per 100 km).
 internal final class _UnitConverterReciprocal: UnitConverter, @unchecked Sendable {
   let reciprocal: Double
-  init(reciprocal: Double) { self.reciprocal = reciprocal }
+  init(reciprocal: Double) {
+    self.reciprocal = reciprocal
+    super.init()
+  }
   override func baseUnitValue(fromValue value: Double) -> Double { return reciprocal / value }
   override func value(fromBaseUnitValue baseUnitValue: Double) -> Double { return reciprocal / baseUnitValue }
 }
 
-open class Unit: Hashable, @unchecked Sendable {
-  public let symbol: String
-  public required init(symbol: String) { self.symbol = symbol }
-  public static func == (a: Unit, b: Unit) -> Bool { return type(of: a) == type(of: b) && a.isEqual(b) }
-  open func isEqual(_ other: Unit) -> Bool { return symbol == other.symbol }
-  open func hash(into hasher: inout Hasher) { hasher.combine(symbol) }
+@objc(NSUnit)
+open class Unit: NSObject, @unchecked Sendable {
+  @objc public let symbol: String
+  @objc public required init(symbol: String) {
+    self.symbol = symbol
+    super.init()
+  }
+  public override func isEqual(_ object: Any?) -> Bool {
+    guard let other = object as? Unit, type(of: self) == type(of: other) else { return false }
+    return _unitEqual(other)
+  }
+  open func _unitEqual(_ other: Unit) -> Bool { return symbol == other.symbol }
+  public override var hash: Int { return symbol.hashValue }
 }
 
+@objc(NSDimension)
 open class Dimension: Unit, @unchecked Sendable {
-  public let converter: UnitConverter
-  public required init(symbol: String, converter: UnitConverter) {
+  @objc public let converter: UnitConverter
+  @objc public required init(symbol: String, converter: UnitConverter) {
     self.converter = converter
     super.init(symbol: symbol)
   }
@@ -51,8 +65,8 @@ open class Dimension: Unit, @unchecked Sendable {
     super.init(symbol: symbol)
   }
   /// The unit everything in this dimension converts through.
-  open class func baseUnit() -> Self { fatalError("\(self) has no base unit") }
-  open override func isEqual(_ other: Unit) -> Bool {
+  @objc open class func baseUnit() -> Self { fatalError("\(self) has no base unit") }
+  open override func _unitEqual(_ other: Unit) -> Bool {
     guard let d = other as? Dimension, symbol == d.symbol else { return false }
     if let a = converter as? UnitConverterLinear, let b = d.converter as? UnitConverterLinear {
       return a.coefficient == b.coefficient && a.constant == b.constant
@@ -69,12 +83,14 @@ private func linear<U: Dimension>(_ symbol: String, _ coefficient: Double, _ con
 // The units of each dimension, with Foundation's symbols and coefficients
 // (read from the Linux toolchain's Foundation).
 
+@objc(NSUnitAcceleration) @objcMembers
 public final class UnitAcceleration: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return metersPerSecondSquared as! Self }
   public static let metersPerSecondSquared: UnitAcceleration = linear("m/s\u{B2}", 1.0)
   public static let gravity: UnitAcceleration = linear("g", 9.81)
 }
 
+@objc(NSUnitAngle) @objcMembers
 public final class UnitAngle: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return degrees as! Self }
   public static let degrees: UnitAngle = linear("\u{B0}", 1.0)
@@ -85,6 +101,7 @@ public final class UnitAngle: Dimension, @unchecked Sendable {
   public static let revolutions: UnitAngle = linear("rev", 360.0)
 }
 
+@objc(NSUnitArea) @objcMembers
 public final class UnitArea: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return squareMeters as! Self }
   public static let squareMegameters: UnitArea = linear("Mm\u{B2}", 1000000000000.0)
@@ -103,6 +120,7 @@ public final class UnitArea: Dimension, @unchecked Sendable {
   public static let hectares: UnitArea = linear("ha", 10000.0)
 }
 
+@objc(NSUnitConcentrationMass) @objcMembers
 public final class UnitConcentrationMass: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return gramsPerLiter as! Self }
   public static let gramsPerLiter: UnitConcentrationMass = linear("g/L", 1.0)
@@ -112,11 +130,13 @@ public final class UnitConcentrationMass: Dimension, @unchecked Sendable {
   }
 }
 
+@objc(NSUnitDispersion) @objcMembers
 public final class UnitDispersion: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return partsPerMillion as! Self }
   public static let partsPerMillion: UnitDispersion = linear("ppm", 1.0)
 }
 
+@objc(NSUnitDuration) @objcMembers
 public final class UnitDuration: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return seconds as! Self }
   public static let hours: UnitDuration = linear("h", 3600.0)
@@ -128,6 +148,7 @@ public final class UnitDuration: Dimension, @unchecked Sendable {
   public static let picoseconds: UnitDuration = linear("ps", 1e-12)
 }
 
+@objc(NSUnitElectricCharge) @objcMembers
 public final class UnitElectricCharge: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return coulombs as! Self }
   public static let coulombs: UnitElectricCharge = linear("C", 1.0)
@@ -138,6 +159,7 @@ public final class UnitElectricCharge: Dimension, @unchecked Sendable {
   public static let microampereHours: UnitElectricCharge = linear("\u{B5}Ah", 0.0036)
 }
 
+@objc(NSUnitElectricCurrent) @objcMembers
 public final class UnitElectricCurrent: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return amperes as! Self }
   public static let megaamperes: UnitElectricCurrent = linear("MA", 1000000.0)
@@ -147,6 +169,7 @@ public final class UnitElectricCurrent: Dimension, @unchecked Sendable {
   public static let microamperes: UnitElectricCurrent = linear("\u{B5}A", 1e-06)
 }
 
+@objc(NSUnitElectricPotentialDifference) @objcMembers
 public final class UnitElectricPotentialDifference: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return volts as! Self }
   public static let megavolts: UnitElectricPotentialDifference = linear("MV", 1000000.0)
@@ -156,6 +179,7 @@ public final class UnitElectricPotentialDifference: Dimension, @unchecked Sendab
   public static let microvolts: UnitElectricPotentialDifference = linear("\u{B5}V", 1e-06)
 }
 
+@objc(NSUnitElectricResistance) @objcMembers
 public final class UnitElectricResistance: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return ohms as! Self }
   public static let megaohms: UnitElectricResistance = linear("M\u{3A9}", 1000000.0)
@@ -165,6 +189,7 @@ public final class UnitElectricResistance: Dimension, @unchecked Sendable {
   public static let microohms: UnitElectricResistance = linear("\u{B5}\u{3A9}", 1e-06)
 }
 
+@objc(NSUnitEnergy) @objcMembers
 public final class UnitEnergy: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return joules as! Self }
   public static let kilojoules: UnitEnergy = linear("kJ", 1000.0)
@@ -174,6 +199,7 @@ public final class UnitEnergy: Dimension, @unchecked Sendable {
   public static let kilowattHours: UnitEnergy = linear("kWh", 3600000.0)
 }
 
+@objc(NSUnitFrequency) @objcMembers
 public final class UnitFrequency: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return hertz as! Self }
   public static let terahertz: UnitFrequency = linear("THz", 1000000000000.0)
@@ -187,6 +213,7 @@ public final class UnitFrequency: Dimension, @unchecked Sendable {
   public static let framesPerSecond: UnitFrequency = linear("FPS", 1.0)
 }
 
+@objc(NSUnitFuelEfficiency) @objcMembers
 public final class UnitFuelEfficiency: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return litersPer100Kilometers as! Self }
   public static let litersPer100Kilometers: UnitFuelEfficiency = UnitFuelEfficiency(symbol: "L/100km", converter: _UnitConverterReciprocal(reciprocal: 1.0))
@@ -194,11 +221,13 @@ public final class UnitFuelEfficiency: Dimension, @unchecked Sendable {
   public static let milesPerGallon: UnitFuelEfficiency = UnitFuelEfficiency(symbol: "mpg", converter: _UnitConverterReciprocal(reciprocal: 235.215))
 }
 
+@objc(NSUnitIlluminance) @objcMembers
 public final class UnitIlluminance: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return lux as! Self }
   public static let lux: UnitIlluminance = linear("lx", 1.0)
 }
 
+@objc(NSUnitInformationStorage) @objcMembers
 public final class UnitInformationStorage: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return bits as! Self }
   public static let bytes: UnitInformationStorage = linear("B", 8.0)
@@ -238,6 +267,7 @@ public final class UnitInformationStorage: Dimension, @unchecked Sendable {
   public static let kibibits: UnitInformationStorage = linear("Kib", 1024.0)
 }
 
+@objc(NSUnitLength) @objcMembers
 public final class UnitLength: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return meters as! Self }
   public static let megameters: UnitLength = linear("Mm", 1000000.0)
@@ -264,6 +294,7 @@ public final class UnitLength: Dimension, @unchecked Sendable {
   public static let parsecs: UnitLength = linear("pc", 3.086e+16)
 }
 
+@objc(NSUnitMass) @objcMembers
 public final class UnitMass: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return kilograms as! Self }
   public static let kilograms: UnitMass = linear("kg", 1.0)
@@ -284,6 +315,7 @@ public final class UnitMass: Dimension, @unchecked Sendable {
   public static let slugs: UnitMass = linear("slug", 14.5939)
 }
 
+@objc(NSUnitPower) @objcMembers
 public final class UnitPower: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return watts as! Self }
   public static let terawatts: UnitPower = linear("TW", 1000000000000.0)
@@ -299,6 +331,7 @@ public final class UnitPower: Dimension, @unchecked Sendable {
   public static let horsepower: UnitPower = linear("hp", 745.7)
 }
 
+@objc(NSUnitPressure) @objcMembers
 public final class UnitPressure: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return newtonsPerMetersSquared as! Self }
   public static let newtonsPerMetersSquared: UnitPressure = linear("N/m\u{B2}", 1.0)
@@ -313,6 +346,7 @@ public final class UnitPressure: Dimension, @unchecked Sendable {
   public static let poundsForcePerSquareInch: UnitPressure = linear("psi", 6894.76)
 }
 
+@objc(NSUnitSpeed) @objcMembers
 public final class UnitSpeed: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return metersPerSecond as! Self }
   public static let metersPerSecond: UnitSpeed = linear("m/s", 1.0)
@@ -321,6 +355,7 @@ public final class UnitSpeed: Dimension, @unchecked Sendable {
   public static let knots: UnitSpeed = linear("kn", 0.514444)
 }
 
+@objc(NSUnitTemperature) @objcMembers
 public final class UnitTemperature: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return kelvin as! Self }
   public static let kelvin: UnitTemperature = linear("K", 1.0)
@@ -328,6 +363,7 @@ public final class UnitTemperature: Dimension, @unchecked Sendable {
   public static let fahrenheit: UnitTemperature = linear("\u{B0}F", 0.55555555555556, 255.37222222222428)
 }
 
+@objc(NSUnitVolume) @objcMembers
 public final class UnitVolume: Dimension, @unchecked Sendable {
   public override class func baseUnit() -> Self { return liters as! Self }
   public static let megaliters: UnitVolume = linear("ML", 1000000.0)
@@ -380,6 +416,10 @@ extension Measurement where UnitType: Dimension {
     return Measurement(value: otherUnit.converter.value(fromBaseUnitValue: base), unit: otherUnit)
   }
   public mutating func convert(to otherUnit: UnitType) { self = converted(to: otherUnit) }
+  @_silgen_name("$s10Foundation11MeasurementVAASo11NSDimensionCRbzrlE7convert2toyx_tF")
+  public mutating func _objc_convert(to otherUnit: UnitType) {
+    self = converted(to: otherUnit)
+  }
   internal var _baseValue: Double { return unit.converter.baseUnitValue(fromValue: value) }
 
   public static func + (a: Measurement, b: Measurement) -> Measurement {
@@ -453,5 +493,21 @@ extension Measurement: Codable {
       try lc.encode(l.coefficient, forKey: .coefficient)
       try lc.encode(l.constant, forKey: .constant)
     }
+  }
+}
+
+extension MeasurementFormatter {
+  public func string<UnitType: Unit>(from measurement: Measurement<UnitType>) -> String {
+    let num = numberFormatter.string(from: NSNumber(value: measurement.value)) ?? "\(measurement.value)"
+    var sym = measurement.unit.symbol
+    if unitOptions.contains(.temperatureWithoutUnit) && (sym == "\u{B0}C" || sym == "\u{B0}F") {
+      sym = "\u{B0}"
+    }
+    return sym.isEmpty ? num : "\(num)\(sym)"
+  }
+
+  @_silgen_name("$sSo22NSMeasurementFormatterC10FoundationE6string4fromSSAC11MeasurementVyxG_tSo6NSUnitCRbzlF")
+  public func _objc_string<UnitType: Unit>(from measurement: Measurement<UnitType>) -> String {
+    return string(from: measurement)
   }
 }

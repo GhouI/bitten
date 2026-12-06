@@ -86,6 +86,7 @@ CF_CONSTANT(kLSQuarantineTypeCalendarEventAttachment);
 CF_CONSTANT(kLSQuarantineTypeOtherAttachment);
 CF_CONSTANT(kLSQuarantineOriginURLKey);
 CF_CONSTANT(kLSQuarantineDataURLKey);
+CF_CONSTANT(kAXTrustedCheckOptionPrompt);
 
 /* Values as Apple's frameworks define them. */
 __attribute__((constructor)) static void carbon_constants(void) {
@@ -127,6 +128,7 @@ __attribute__((constructor)) static void carbon_constants(void) {
     SET(kLSQuarantineTypeOtherAttachment, "LSQuarantineTypeOtherAttachment");
     SET(kLSQuarantineOriginURLKey, "LSQuarantineOriginURL");
     SET(kLSQuarantineDataURLKey, "LSQuarantineDataURL");
+    SET(kAXTrustedCheckOptionPrompt, "AXTrustedCheckOptionPrompt");
 #undef SET
 }
 
@@ -358,3 +360,74 @@ DX_FN(GetEventKind);
  * nothing. */
 static OSStatus d_LSRegisterURL(CFTypeRef url, unsigned char update) { return noErr; }
 DX_FN(LSRegisterURL);
+
+/* ---- Accessibility (HIServices / ApplicationServices) -------------------- */
+
+static uint8_t d_AXIsProcessTrusted(void) { return 1; }
+DX_FN(AXIsProcessTrusted);
+
+static uint8_t d_AXIsProcessTrustedWithOptions(CFTypeRef options) {
+    (void)options;
+    return 1;
+}
+DX_FN(AXIsProcessTrustedWithOptions);
+
+static CFTypeRef d_AXUIElementCreateSystemWide(void) { return NULL; }
+DX_FN(AXUIElementCreateSystemWide);
+
+static CFTypeRef d_AXUIElementCreateApplication(int32_t pid) {
+    (void)pid;
+    return NULL;
+}
+DX_FN(AXUIElementCreateApplication);
+
+static int32_t d_AXUIElementCopyAttributeValue(CFTypeRef element, CFTypeRef attr, CFTypeRef *value) {
+    (void)element; (void)attr;
+    if (value) *value = NULL;
+    return -25200; /* kAXErrorFailure */
+}
+DX_FN(AXUIElementCopyAttributeValue);
+
+static int32_t d_AXUIElementSetAttributeValue(CFTypeRef element, CFTypeRef attr, CFTypeRef value) {
+    (void)element; (void)attr; (void)value;
+    return -25200;
+}
+DX_FN(AXUIElementSetAttributeValue);
+
+static int32_t d_AXUIElementCopyAttributeNames(CFTypeRef element, CFTypeRef *names) {
+    (void)element;
+    if (names) *names = NULL;
+    return -25200;
+}
+DX_FN(AXUIElementCopyAttributeNames);
+
+static int32_t d_AXUIElementIsAttributeSettable(CFTypeRef element, CFTypeRef attr, uint8_t *settable) {
+    (void)element; (void)attr;
+    if (settable) *settable = 0;
+    return -25200;
+}
+DX_FN(AXUIElementIsAttributeSettable);
+
+static int32_t d_AXUIElementPerformAction(CFTypeRef element, CFTypeRef action) {
+    (void)element; (void)action;
+    return -25200;
+}
+DX_FN(AXUIElementPerformAction);
+
+static int32_t d_AXUIElementSetMessagingTimeout(CFTypeRef element, float timeout) {
+    (void)element; (void)timeout;
+    return 0;
+}
+DX_FN(AXUIElementSetMessagingTimeout);
+
+static uint8_t d_AXValueGetValue(CFTypeRef value, uint32_t type, void *out) {
+    (void)value; (void)type; (void)out;
+    return 0;
+}
+DX_FN(AXValueGetValue);
+
+static CFTypeRef d_AXValueCreate(uint32_t type, const void *value) {
+    (void)type; (void)value;
+    return NULL;
+}
+DX_FN(AXValueCreate);

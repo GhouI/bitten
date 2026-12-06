@@ -439,6 +439,13 @@ public class DispatchWorkItem {
     _group.enter()
   }
 
+  @_disfavoredOverload
+  public init(flags: DispatchWorkItemFlags, block: @escaping @convention(block) () -> Void) {
+    _block = block
+    _flags = flags
+    _group.enter()
+  }
+
   public func perform() {
     let skip = _lock.withLock { _cancelled }
     if !skip { _block() }
@@ -547,6 +554,16 @@ extension DispatchSource {
     public static let all: FileSystemEvent = [.delete, .write, .extend, .attrib, .link, .rename, .revoke]
   }
 
+  public struct MemoryPressureEvent: OptionSet, Sendable {
+    public let rawValue: UInt
+    public init(rawValue: UInt) { self.rawValue = rawValue }
+
+    public static let normal = MemoryPressureEvent(rawValue: 0x1)
+    public static let warning = MemoryPressureEvent(rawValue: 0x2)
+    public static let critical = MemoryPressureEvent(rawValue: 0x4)
+    public static let all: MemoryPressureEvent = [.normal, .warning, .critical]
+  }
+
   static func _make(_ type: String, handle: UInt, mask: UInt, queue: DispatchQueue?) -> AnyObject {
     guard let s = _dispatch_source_create(_dispatchSymbol(type), handle, mask, queue.map(_object)) else {
       fatalError("Dispatch: dispatch_source_create failed")
@@ -589,6 +606,13 @@ extension DispatchSource {
   public class func makeUserDataOrSource(queue: DispatchQueue? = nil) -> DispatchSourceUserDataOr {
     return unsafeBitCast(_make("_dispatch_source_type_data_or", handle: 0, mask: 0, queue: queue),
                          to: DispatchSourceUserDataOr.self)
+  }
+
+  public class func makeMemoryPressureSource(eventMask: MemoryPressureEvent,
+                                             queue: DispatchQueue? = nil) -> DispatchSourceMemoryPressure {
+    return unsafeBitCast(_make("_dispatch_source_type_memorypressure", handle: 0,
+                               mask: eventMask.rawValue, queue: queue),
+                         to: DispatchSourceMemoryPressure.self)
   }
 }
 
@@ -653,6 +677,15 @@ extension DispatchSourceUserDataAdd {
 
 extension DispatchSourceUserDataOr {
   public func or(data: UInt) { _dispatch_source_merge_data(_source, data) }
+}
+
+extension DispatchSourceMemoryPressure {
+  public var data: DispatchSource.MemoryPressureEvent {
+    return DispatchSource.MemoryPressureEvent(rawValue: _dispatch_source_get_data(_source))
+  }
+  public var mask: DispatchSource.MemoryPressureEvent {
+    return DispatchSource.MemoryPressureEvent(rawValue: _dispatch_source_get_mask(_source))
+  }
 }
 
 // ---- preconditions -----------------------------------------------------------

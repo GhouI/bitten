@@ -86,3 +86,14 @@ public func _bitten_bridgeFromObjectiveCConditional<T>(_ object: AnyObject, _ ta
   target.initialize(to: value)
   return true
 }
+
+extension Optional {
+  public func _bridgeToObjectiveC() -> AnyObject {
+    switch self {
+    case .some(let value):
+      return _bridgeAnythingToObjectiveC(value)
+    case .none:
+      return __SwiftValue(self as Any)
+    }
+  }
+}

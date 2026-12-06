@@ -275,6 +275,7 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM NS_SWIFT_NAME(NSApplicatio
 - (void)setActivationPolicyAndActivate:(NSApplicationActivationPolicy)policy;
 @end
 APPKIT_EXTERN NSApplication *NSApp;
+APPKIT_EXTERN const double NSAppKitVersionNumber;
 APPKIT_EXTERN int NSApplicationMain(int argc, const char *_Nonnull *_Nonnull argv);
 
 @interface NSEvent : NSObject
@@ -316,7 +317,8 @@ APPKIT_EXTERN int NSApplicationMain(int argc, const char *_Nonnull *_Nonnull arg
 + (NSColor *)colorWithWhite:(CGFloat)w alpha:(CGFloat)a;
 + (NSColor *)colorWithCalibratedRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a;
 @property (class, strong, readonly) NSColor *blackColor, *whiteColor, *clearColor, *redColor,
-    *greenColor, *blueColor, *grayColor, *labelColor, *secondaryLabelColor, *textColor,
+    *greenColor, *blueColor, *grayColor, *lightGrayColor, *darkGrayColor, *cyanColor,
+    *magentaColor, *yellowColor, *orangeColor, *purpleColor, *brownColor, *labelColor, *secondaryLabelColor, *textColor,
     *textBackgroundColor, *windowBackgroundColor, *controlBackgroundColor, *controlAccentColor,
     *separatorColor, *selectedContentBackgroundColor;
 @property (readonly) CGFloat redComponent, greenComponent, blueComponent, alphaComponent;

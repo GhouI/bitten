@@ -58,6 +58,7 @@ void object_setIvar(id obj, Ivar ivar, id value);
 void *object_getIndexedIvars(id obj);
 
 const char *class_getName(Class cls);
+const char *class_getImageName(Class cls);
 Class class_getSuperclass(Class cls);
 BOOL class_isMetaClass(Class cls);
 int class_getVersion(Class cls);

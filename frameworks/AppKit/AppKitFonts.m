@@ -141,6 +141,17 @@ static NSFont *font(NSString *name, CGFloat size) {
 }
 - (NSUInteger)hash { return self.fontName.hash ^ (NSUInteger)self.pointSize; }
 - (NSString *)description { return [NSString stringWithFormat:@"\"%@ %gpt.\"", self.fontName, self.pointSize]; }
++ (BOOL)supportsSecureCoding { return YES; }
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeObject:self.fontName forKey:@"NSName"];
+    [coder encodeDouble:self.pointSize forKey:@"NSSize"];
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    NSString *name = [coder decodeObjectForKey:@"NSName"];
+    CGFloat size = [coder decodeDoubleForKey:@"NSSize"];
+    if (size <= 0) size = 13.0;
+    return (name.length ? [NSFont fontWithName:name size:size] : nil) ?: [NSFont systemFontOfSize:size];
+}
 @end
 
 @implementation NSFontDescriptor
@@ -180,6 +191,14 @@ static NSFont *font(NSString *name, CGFloat size) {
 }
 - (NSFontDescriptor *)fontDescriptorWithDesign:(NSFontDescriptorSystemDesign)design { return self; }
 - (id)copyWithZone:(NSZone *)zone { return self; }
++ (BOOL)supportsSecureCoding { return YES; }
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeObject:self.fontAttributes ?: @{} forKey:@"NSAttributes"];
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    NSDictionary *attrs = [coder decodeObjectForKey:@"NSAttributes"];
+    return [NSFontDescriptor fontDescriptorWithFontAttributes:[attrs isKindOfClass:[NSDictionary class]] ? attrs : @{}];
+}
 @end
 
 @implementation NSFontManager {

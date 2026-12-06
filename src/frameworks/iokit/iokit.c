@@ -367,3 +367,127 @@ static kern_return_t d_IOPMCopyAssertionsByProcess(struct cf_dict **out) {
 DX_FN(IOPMCopyAssertionsByProcess);
 static kern_return_t d_IOPMCopyAssertionsStatus(struct cf_dict **out) { return d_IOPMCopyAssertionsByProcess(out); }
 DX_FN(IOPMCopyAssertionsStatus);
+
+static kern_return_t d_IOServiceOpen(io_object_t service, uint32_t owning_task, uint32_t type, io_object_t *connect) {
+    (void)service; (void)owning_task; (void)type;
+    if (connect) *connect = 0;
+    return IO_NOT_FOUND;
+}
+DX_FN(IOServiceOpen);
+
+static kern_return_t d_IOServiceClose(io_object_t connect) {
+    (void)connect;
+    return KERN_SUCCESS;
+}
+DX_FN(IOServiceClose);
+
+static kern_return_t d_IORegistryEntryGetRegistryEntryID(io_object_t entry, uint64_t *entry_id) {
+    if (entry_id) *entry_id = (uint64_t)entry;
+    return entry ? KERN_SUCCESS : KERN_INVALID_ARGUMENT;
+}
+DX_FN(IORegistryEntryGetRegistryEntryID);
+
+static kern_return_t d_IORegistryEntryCreateCFProperties(io_object_t entry, struct cf_dict **props,
+                                                         const void *allocator, uint32_t options) {
+    (void)entry; (void)allocator; (void)options;
+    if (!props) return KERN_INVALID_ARGUMENT;
+    *props = mutable_dict();
+    return KERN_SUCCESS;
+}
+DX_FN(IORegistryEntryCreateCFProperties);
+
+static kern_return_t d_IOConnectCallStructMethod(io_object_t conn, uint32_t selector,
+                                                 const void *in_buf, size_t in_sz,
+                                                 void *out_buf, size_t *out_sz) {
+    (void)conn; (void)selector; (void)in_buf; (void)in_sz; (void)out_buf;
+    if (out_sz) *out_sz = 0;
+    return IO_NOT_FOUND;
+}
+DX_FN(IOConnectCallStructMethod);
+
+static kern_return_t d_IOConnectCallScalarMethod(io_object_t conn, uint32_t selector,
+                                                 const uint64_t *in_v, uint32_t in_cnt,
+                                                 uint64_t *out_v, uint32_t *out_cnt) {
+    (void)conn; (void)selector; (void)in_v; (void)in_cnt; (void)out_v;
+    if (out_cnt) *out_cnt = 0;
+    return IO_NOT_FOUND;
+}
+DX_FN(IOConnectCallScalarMethod);
+
+static kern_return_t d_IOConnectCallMethod(io_object_t conn, uint32_t selector,
+                                           const uint64_t *in_v, uint32_t in_cnt,
+                                           const void *in_s, size_t in_ssz,
+                                           uint64_t *out_v, uint32_t *out_cnt,
+                                           void *out_s, size_t *out_ssz) {
+    (void)conn; (void)selector; (void)in_v; (void)in_cnt; (void)in_s; (void)in_ssz;
+    (void)out_v; (void)out_s;
+    if (out_cnt) *out_cnt = 0;
+    if (out_ssz) *out_ssz = 0;
+    return IO_NOT_FOUND;
+}
+DX_FN(IOConnectCallMethod);
+
+static struct cf_dict *d_IOPSCopyExternalPowerAdapterDetails(void) { return NULL; }
+DX_FN(IOPSCopyExternalPowerAdapterDetails);
+static void *d_IOPSNotificationCreateRunLoopSource(void *cb, void *ctx) {
+    (void)cb; (void)ctx;
+    return NULL;
+}
+DX_FN(IOPSNotificationCreateRunLoopSource);
+
+static void *d_IOHIDEventSystemClientCreate(const void *alloc) { (void)alloc; return NULL; }
+DX_FN(IOHIDEventSystemClientCreate);
+static void d_IOHIDEventSystemClientSetMatching(void *client, const void *match) { (void)client; (void)match; }
+DX_FN(IOHIDEventSystemClientSetMatching);
+static const void *d_IOHIDEventSystemClientCopyServices(void *client) { (void)client; return NULL; }
+DX_FN(IOHIDEventSystemClientCopyServices);
+static void *d_IOHIDServiceClientCopyEvent(void *svc, int64_t type, int32_t opts, int64_t ts) {
+    (void)svc; (void)type; (void)opts; (void)ts; return NULL;
+}
+DX_FN(IOHIDServiceClientCopyEvent);
+static const void *d_IOHIDServiceClientCopyProperty(void *svc, const void *key) {
+    (void)svc; (void)key; return NULL;
+}
+DX_FN(IOHIDServiceClientCopyProperty);
+static double d_IOHIDEventGetFloatValue(void *ev, uint32_t field) {
+    (void)ev; (void)field; return 0.0;
+}
+DX_FN(IOHIDEventGetFloatValue);
+
+/* Swift IOKit overlay getter for kIOReturnNotFound */
+static int32_t d_swift_kIOReturnNotFound(void) { return IO_NOT_FOUND; }
+DX_EXPORT("_$s5IOKit17kIOReturnNotFounds5Int32Vvg", d_swift_kIOReturnNotFound);
+
+/* IOReport (Apple Silicon / power-telemetry private library) */
+static const void *d_IOReportCopyChannelsInGroup(const void *g, const void *sg, uint64_t a, uint64_t b, uint64_t c) {
+    (void)g; (void)sg; (void)a; (void)b; (void)c; return NULL;
+}
+DX_FN(IOReportCopyChannelsInGroup);
+static void d_IOReportMergeChannels(void *a, void *b, void *c) { (void)a; (void)b; (void)c; }
+DX_FN(IOReportMergeChannels);
+static void *d_IOReportCreateSubscription(void *a, void *b, void **c, uint64_t d, void *e) {
+    (void)a; (void)b; (void)d; (void)e;
+    if (c) *c = NULL;
+    return NULL;
+}
+DX_FN(IOReportCreateSubscription);
+static const void *d_IOReportCreateSamples(void *sub, void *ch, void *u) { (void)sub; (void)ch; (void)u; return NULL; }
+DX_FN(IOReportCreateSamples);
+static const void *d_IOReportCreateSamplesDelta(const void *a, const void *b, void *u) { (void)a; (void)b; (void)u; return NULL; }
+DX_FN(IOReportCreateSamplesDelta);
+static void d_IOReportIterate(const void *samples, void *block) { (void)samples; (void)block; }
+DX_FN(IOReportIterate);
+static const void *d_IOReportChannelGetChannelName(const void *ch) { (void)ch; return NULL; }
+DX_FN(IOReportChannelGetChannelName);
+static const void *d_IOReportChannelGetGroup(const void *ch) { (void)ch; return NULL; }
+DX_FN(IOReportChannelGetGroup);
+static const void *d_IOReportChannelGetSubGroup(const void *ch) { (void)ch; return NULL; }
+DX_FN(IOReportChannelGetSubGroup);
+static int64_t d_IOReportSimpleGetIntegerValue(const void *ch, int32_t idx) { (void)ch; (void)idx; return 0; }
+DX_FN(IOReportSimpleGetIntegerValue);
+static int32_t d_IOReportStateGetCount(const void *ch) { (void)ch; return 0; }
+DX_FN(IOReportStateGetCount);
+static const void *d_IOReportStateGetNameForIndex(const void *ch, int32_t idx) { (void)ch; (void)idx; return NULL; }
+DX_FN(IOReportStateGetNameForIndex);
+static int64_t d_IOReportStateGetResidency(const void *ch, int32_t idx) { (void)ch; (void)idx; return 0; }
+DX_FN(IOReportStateGetResidency);

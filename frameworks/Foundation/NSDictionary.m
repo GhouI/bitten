@@ -29,6 +29,32 @@ static id freeze(id self, CFMutableDictionaryRef table) {
 + (instancetype)dictionaryWithObjects:(const id[])objects forKeys:(const id[])keys count:(NSUInteger)count {
     return [[self alloc] initWithObjects:objects forKeys:keys count:count];
 }
++ (instancetype)dictionaryWithObjectsAndKeys:(id)firstObject, ... {
+    NSMutableArray *objs = [NSMutableArray array], *keys = [NSMutableArray array];
+    va_list ap;
+    va_start(ap, firstObject);
+    for (id obj = firstObject; obj; obj = va_arg(ap, id)) {
+        id key = va_arg(ap, id);
+        if (!key) break;
+        [objs addObject:obj];
+        [keys addObject:key];
+    }
+    va_end(ap);
+    return [[self alloc] initWithObjects:objs forKeys:keys];
+}
+- (instancetype)initWithObjectsAndKeys:(id)firstObject, ... {
+    NSMutableArray *objs = [NSMutableArray array], *keys = [NSMutableArray array];
+    va_list ap;
+    va_start(ap, firstObject);
+    for (id obj = firstObject; obj; obj = va_arg(ap, id)) {
+        id key = va_arg(ap, id);
+        if (!key) break;
+        [objs addObject:obj];
+        [keys addObject:key];
+    }
+    va_end(ap);
+    return [self initWithObjects:objs forKeys:keys];
+}
 + (instancetype)dictionaryWithDictionary:(NSDictionary *)other { return [[self alloc] initWithDictionary:other]; }
 - (instancetype)init { return freeze(self, new_table()); }
 - (instancetype)initWithObjects:(const id[])objects forKeys:(const id[])keys count:(NSUInteger)count {
@@ -51,6 +77,41 @@ static id freeze(id self, CFMutableDictionaryRef table) {
     if (!other) return [self init];
     if (wants_mutable(self)) return (__bridge_transfer id)CFDictionaryCreateMutableCopy(NULL, 0, CFD(other));
     return (__bridge_transfer id)CFDictionaryCreateCopy(NULL, CFD(other));
+}
++ (instancetype)dictionaryWithContentsOfFile:(NSString *)path { return [[self alloc] initWithContentsOfFile:path]; }
++ (instancetype)dictionaryWithContentsOfURL:(NSURL *)url { return [[self alloc] initWithContentsOfURL:url]; }
++ (instancetype)dictionaryWithContentsOfURL:(NSURL *)url error:(NSError **)error {
+    return [[self alloc] initWithContentsOfURL:url error:error];
+}
+- (instancetype)initWithContentsOfFile:(NSString *)path {
+    if (!path) return nil;
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data) return nil;
+    id plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+    if (![plist isKindOfClass:[NSDictionary class]]) return nil;
+    return [self initWithDictionary:(NSDictionary *)plist];
+}
+- (instancetype)initWithContentsOfURL:(NSURL *)url {
+    return [self initWithContentsOfURL:url error:NULL];
+}
+- (instancetype)initWithContentsOfURL:(NSURL *)url error:(NSError **)error {
+    if (!url) return nil;
+    NSData *data = [NSData dataWithContentsOfURL:url options:0 error:error];
+    if (!data) return nil;
+    id plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:error];
+    if (![plist isKindOfClass:[NSDictionary class]]) return nil;
+    return [self initWithDictionary:(NSDictionary *)plist];
+}
+- (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile {
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:self format:NSPropertyListXMLFormat_v1_0 options:0 error:NULL];
+    return data ? [data writeToFile:path atomically:useAuxiliaryFile] : NO;
+}
+- (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically {
+    return url.isFileURL ? [self writeToFile:url.path atomically:atomically] : NO;
+}
+- (BOOL)writeToURL:(NSURL *)url error:(NSError **)error {
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:self format:NSPropertyListXMLFormat_v1_0 options:0 error:error];
+    return data && url.isFileURL ? [data writeToURL:url options:NSDataWritingAtomic error:error] : NO;
 }
 
 - (NSUInteger)count { return (NSUInteger)CFDictionaryGetCount(CFD(self)); }

@@ -1,0 +1,953 @@
+/* Standard AppKit controls: NSStepper, NSSlider, NSSwitch, NSPopUpButton,
+ * NSBox, NSGridView, NSSearchField, NSTableView/NSOutlineView/NSTableColumn/
+ * NSTableCellView, and NSTabView/NSTabViewItem/NSTabViewController.
+ * Implemented as categories over the generated classes in AppKitClasses.m
+ * using associated state boxes so existing subclasses and callers work
+ * seamlessly without altering ivar layouts. */
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+#include <math.h>
+
+static id assoc_box(id owner, const void *key, Class boxClass) {
+    id box = objc_getAssociatedObject(owner, key);
+    if (!box) {
+        box = [boxClass new];
+        objc_setAssociatedObject(owner, key, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return box;
+}
+
+/* ---- NSStepper --------------------------------------------------------------------------- */
+
+@interface BNStepperState : NSObject {
+  @public
+    double minValue, maxValue, increment, value;
+    BOOL valueWraps, autorepeat;
+}
+@end
+@implementation BNStepperState
+- (instancetype)init {
+    if ((self = [super init])) {
+        minValue = 0; maxValue = 100; increment = 1; value = 0;
+        valueWraps = YES; autorepeat = YES;
+    }
+    return self;
+}
+@end
+static const char kStepperKey;
+
+@implementation NSStepper (BittenStepper)
+- (BNStepperState *)_bn_st { return assoc_box(self, &kStepperKey, [BNStepperState class]); }
+- (double)minValue { return self._bn_st->minValue; }
+- (void)setMinValue:(double)v { self._bn_st->minValue = v; }
+- (double)maxValue { return self._bn_st->maxValue; }
+- (void)setMaxValue:(double)v { self._bn_st->maxValue = v; }
+- (double)increment { return self._bn_st->increment; }
+- (void)setIncrement:(double)v { self._bn_st->increment = v; }
+- (BOOL)valueWraps { return self._bn_st->valueWraps; }
+- (void)setValueWraps:(BOOL)v { self._bn_st->valueWraps = v; }
+- (BOOL)autorepeat { return self._bn_st->autorepeat; }
+- (void)setAutorepeat:(BOOL)v { self._bn_st->autorepeat = v; }
+- (double)doubleValue { return self._bn_st->value; }
+- (void)setDoubleValue:(double)v {
+    BNStepperState *s = self._bn_st;
+    if (v < s->minValue) v = s->minValue;
+    if (v > s->maxValue) v = s->maxValue;
+    s->value = v;
+    self.needsDisplay = YES;
+}
+- (float)floatValue { return (float)self.doubleValue; }
+- (void)setFloatValue:(float)v { self.doubleValue = v; }
+- (NSInteger)integerValue { return (NSInteger)llround(self.doubleValue); }
+- (void)setIntegerValue:(NSInteger)v { self.doubleValue = (double)v; }
+- (int)intValue { return (int)self.integerValue; }
+- (void)setIntValue:(int)v { self.doubleValue = (double)v; }
+- (NSString *)stringValue { return [NSString stringWithFormat:@"%g", self.doubleValue]; }
+- (void)setStringValue:(NSString *)s { self.doubleValue = s.doubleValue; }
+- (NSSize)intrinsicContentSize { return NSMakeSize(19, 27); }
+- (void)drawRect:(NSRect)dirty {
+    NSRect b = self.bounds;
+    [[NSColor controlColor] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5) xRadius:4 yRadius:4] fill];
+    [[NSColor separatorColor] setStroke];
+    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5) xRadius:4 yRadius:4] stroke];
+}
+@end
+
+/* ---- NSSlider ---------------------------------------------------------------------------- */
+
+@interface BNSliderState : NSObject {
+  @public
+    double minValue, maxValue, altIncrementValue, value;
+    NSInteger numberOfTickMarks, tickMarkPosition, sliderType;
+    BOOL allowsTickMarkValuesOnly, vertical, continuous;
+    NSColor *trackFillColor;
+}
+@end
+@implementation BNSliderState
+- (instancetype)init {
+    if ((self = [super init])) {
+        minValue = 0; maxValue = 100; value = 0; continuous = YES;
+    }
+    return self;
+}
+@end
+static const char kSliderKey;
+
+@implementation NSSlider (BittenSlider)
+- (BNSliderState *)_bn_sl { return assoc_box(self, &kSliderKey, [BNSliderState class]); }
++ (instancetype)sliderWithValue:(double)value minValue:(double)minValue maxValue:(double)maxValue
+                         target:(id)target action:(SEL)action {
+    NSSlider *s = [[self alloc] initWithFrame:NSMakeRect(0, 0, 120, 21)];
+    s.minValue = minValue;
+    s.maxValue = maxValue;
+    s.doubleValue = value;
+    s.target = target;
+    s.action = action;
+    return s;
+}
++ (instancetype)sliderWithTarget:(id)target action:(SEL)action {
+    return [self sliderWithValue:0 minValue:0 maxValue:1 target:target action:action];
+}
+- (double)minValue { return self._bn_sl->minValue; }
+- (void)setMinValue:(double)v { self._bn_sl->minValue = v; }
+- (double)maxValue { return self._bn_sl->maxValue; }
+- (void)setMaxValue:(double)v { self._bn_sl->maxValue = v; }
+- (double)altIncrementValue { return self._bn_sl->altIncrementValue; }
+- (void)setAltIncrementValue:(double)v { self._bn_sl->altIncrementValue = v; }
+- (NSInteger)numberOfTickMarks { return self._bn_sl->numberOfTickMarks; }
+- (void)setNumberOfTickMarks:(NSInteger)n { self._bn_sl->numberOfTickMarks = n; }
+- (NSInteger)tickMarkPosition { return self._bn_sl->tickMarkPosition; }
+- (void)setTickMarkPosition:(NSInteger)p { self._bn_sl->tickMarkPosition = p; }
+- (BOOL)allowsTickMarkValuesOnly { return self._bn_sl->allowsTickMarkValuesOnly; }
+- (void)setAllowsTickMarkValuesOnly:(BOOL)b { self._bn_sl->allowsTickMarkValuesOnly = b; }
+- (NSInteger)sliderType { return self._bn_sl->sliderType; }
+- (void)setSliderType:(NSInteger)t { self._bn_sl->sliderType = t; }
+- (BOOL)isVertical { return self._bn_sl->vertical; }
+- (void)setVertical:(BOOL)v { self._bn_sl->vertical = v; }
+- (BOOL)isContinuous { return self._bn_sl->continuous; }
+- (void)setContinuous:(BOOL)c { self._bn_sl->continuous = c; }
+- (NSColor *)trackFillColor { return self._bn_sl->trackFillColor; }
+- (void)setTrackFillColor:(NSColor *)c { self._bn_sl->trackFillColor = c; self.needsDisplay = YES; }
+- (double)doubleValue { return self._bn_sl->value; }
+- (void)setDoubleValue:(double)v {
+    BNSliderState *s = self._bn_sl;
+    if (s->maxValue > s->minValue) {
+        if (v < s->minValue) v = s->minValue;
+        if (v > s->maxValue) v = s->maxValue;
+    }
+    s->value = v;
+    self.needsDisplay = YES;
+}
+- (float)floatValue { return (float)self.doubleValue; }
+- (void)setFloatValue:(float)v { self.doubleValue = v; }
+- (NSInteger)integerValue { return (NSInteger)llround(self.doubleValue); }
+- (void)setIntegerValue:(NSInteger)v { self.doubleValue = (double)v; }
+- (int)intValue { return (int)self.integerValue; }
+- (void)setIntValue:(int)v { self.doubleValue = (double)v; }
+- (NSSize)intrinsicContentSize { return self._bn_sl->vertical ? NSMakeSize(21, -1) : NSMakeSize(-1, 21); }
+- (void)drawRect:(NSRect)dirty {
+    NSRect b = self.bounds;
+    BNSliderState *s = self._bn_sl;
+    double frac = (s->maxValue > s->minValue) ? (s->value - s->minValue) / (s->maxValue - s->minValue) : 0;
+    if (frac < 0) frac = 0; if (frac > 1) frac = 1;
+    NSRect track = NSMakeRect(6, NSMidY(b) - 2, fmax(0, b.size.width - 12), 4);
+    [[NSColor separatorColor] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:track xRadius:2 yRadius:2] fill];
+    NSRect filled = NSMakeRect(track.origin.x, track.origin.y, track.size.width * frac, track.size.height);
+    [(s->trackFillColor ?: [NSColor controlAccentColor]) setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:filled xRadius:2 yRadius:2] fill];
+    CGFloat kx = track.origin.x + track.size.width * frac;
+    NSRect knob = NSMakeRect(kx - 7, NSMidY(b) - 7, 14, 14);
+    [[NSColor whiteColor] setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:knob] fill];
+    [[NSColor separatorColor] setStroke];
+    [[NSBezierPath bezierPathWithOvalInRect:knob] stroke];
+}
+@end
+
+/* ---- NSSwitch ---------------------------------------------------------------------------- */
+
+@interface BNSwitchState : NSObject {
+  @public
+    NSControlStateValue state;
+}
+@end
+@implementation BNSwitchState
+@end
+static const char kSwitchKey;
+
+@implementation NSSwitch (BittenSwitch)
+- (BNSwitchState *)_bn_sw { return assoc_box(self, &kSwitchKey, [BNSwitchState class]); }
+- (NSControlStateValue)state { return self._bn_sw->state; }
+- (void)setState:(NSControlStateValue)s {
+    self._bn_sw->state = s;
+    self.needsDisplay = YES;
+}
+- (NSSize)intrinsicContentSize { return NSMakeSize(38, 22); }
+- (void)mouseDown:(NSEvent *)event {
+    if (!self.isEnabled) return;
+    self.state = (self.state == NSControlStateValueOn) ? NSControlStateValueOff : NSControlStateValueOn;
+    [self sendAction:self.action to:self.target];
+}
+- (void)drawRect:(NSRect)dirty {
+    NSRect b = self.bounds;
+    BOOL on = self.state == NSControlStateValueOn;
+    NSRect pill = NSMakeRect(0, (b.size.height - 20) / 2, 36, 20);
+    [(on ? [NSColor controlAccentColor] : [NSColor separatorColor]) setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:10 yRadius:10] fill];
+    NSRect knob = NSMakeRect(on ? pill.origin.x + 18 : pill.origin.x + 2, pill.origin.y + 2, 16, 16);
+    [[NSColor whiteColor] setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:knob] fill];
+}
+@end
+
+/* ---- NSPopUpButton ----------------------------------------------------------------------- */
+
+@interface BNPopUpState : NSObject {
+  @public
+    NSMenu *menu;
+    NSInteger selectedIndex;
+    BOOL pullsDown, autoenablesItems;
+}
+@end
+@implementation BNPopUpState
+- (instancetype)init {
+    if ((self = [super init])) {
+        menu = [[NSMenu alloc] initWithTitle:@""];
+        selectedIndex = -1;
+        autoenablesItems = YES;
+    }
+    return self;
+}
+@end
+static const char kPopUpKey;
+
+@implementation NSPopUpButton (BittenPopUpButton)
+- (BNPopUpState *)_bn_pu { return assoc_box(self, &kPopUpKey, [BNPopUpState class]); }
+- (instancetype)initWithFrame:(NSRect)frame pullsDown:(BOOL)flag {
+    self = [super initWithFrame:frame];
+    if (self) self._bn_pu->pullsDown = flag;
+    return self;
+}
+- (BOOL)pullsDown { return self._bn_pu->pullsDown; }
+- (void)setPullsDown:(BOOL)b { self._bn_pu->pullsDown = b; }
+- (BOOL)autoenablesItems { return self._bn_pu->autoenablesItems; }
+- (void)setAutoenablesItems:(BOOL)b { self._bn_pu->autoenablesItems = b; }
+- (NSMenu *)menu { return self._bn_pu->menu; }
+- (void)setMenu:(NSMenu *)m {
+    self._bn_pu->menu = m ?: [[NSMenu alloc] initWithTitle:@""];
+    if (self._bn_pu->selectedIndex >= (NSInteger)self._bn_pu->menu.numberOfItems)
+        self._bn_pu->selectedIndex = self._bn_pu->menu.numberOfItems > 0 ? 0 : -1;
+    self.needsDisplay = YES;
+}
+- (NSArray<NSMenuItem *> *)itemArray { return self._bn_pu->menu.itemArray; }
+- (NSInteger)numberOfItems { return self._bn_pu->menu.numberOfItems; }
+- (NSArray<NSString *> *)itemTitles {
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    for (NSMenuItem *it in self.itemArray) [out addObject:it.title ?: @""];
+    return out;
+}
+- (void)addItemWithTitle:(NSString *)title {
+    [self insertItemWithTitle:title atIndex:self.numberOfItems];
+}
+- (void)addItemsWithTitles:(NSArray<NSString *> *)titles {
+    for (NSString *t in titles) [self addItemWithTitle:t];
+}
+- (void)insertItemWithTitle:(NSString *)title atIndex:(NSInteger)index {
+    NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:title ?: @"" action:NULL keyEquivalent:@""];
+    [self._bn_pu->menu insertItem:it atIndex:index];
+    if (self._bn_pu->selectedIndex < 0) self._bn_pu->selectedIndex = 0;
+    self.needsDisplay = YES;
+}
+- (void)removeAllItems {
+    [self._bn_pu->menu removeAllItems];
+    self._bn_pu->selectedIndex = -1;
+    self.needsDisplay = YES;
+}
+- (void)removeItemAtIndex:(NSInteger)index {
+    if (index < 0 || index >= self.numberOfItems) return;
+    [self._bn_pu->menu removeItemAtIndex:index];
+    if (self._bn_pu->selectedIndex >= self.numberOfItems)
+        self._bn_pu->selectedIndex = self.numberOfItems - 1;
+    self.needsDisplay = YES;
+}
+- (void)removeItemWithTitle:(NSString *)title {
+    NSInteger idx = [self indexOfItemWithTitle:title];
+    if (idx >= 0) [self removeItemAtIndex:idx];
+}
+- (NSInteger)indexOfSelectedItem { return self._bn_pu->selectedIndex; }
+- (NSMenuItem *)itemAtIndex:(NSInteger)index {
+    return (index >= 0 && index < self.numberOfItems) ? self.itemArray[(NSUInteger)index] : nil;
+}
+- (NSMenuItem *)selectedItem { return [self itemAtIndex:self._bn_pu->selectedIndex]; }
+- (NSString *)titleOfSelectedItem { return self.selectedItem.title; }
+- (NSInteger)indexOfItemWithTitle:(NSString *)title {
+    NSArray<NSMenuItem *> *items = self.itemArray;
+    for (NSUInteger i = 0; i < items.count; i++)
+        if ([items[i].title isEqualToString:title]) return (NSInteger)i;
+    return -1;
+}
+- (NSInteger)indexOfItemWithTag:(NSInteger)tag {
+    NSArray<NSMenuItem *> *items = self.itemArray;
+    for (NSUInteger i = 0; i < items.count; i++)
+        if (items[i].tag == tag) return (NSInteger)i;
+    return -1;
+}
+- (NSInteger)indexOfItemWithRepresentedObject:(id)obj {
+    NSArray<NSMenuItem *> *items = self.itemArray;
+    for (NSUInteger i = 0; i < items.count; i++)
+        if (items[i].representedObject == obj || [items[i].representedObject isEqual:obj]) return (NSInteger)i;
+    return -1;
+}
+- (NSMenuItem *)itemWithTitle:(NSString *)title { return [self itemAtIndex:[self indexOfItemWithTitle:title]]; }
+- (void)selectItemAtIndex:(NSInteger)index {
+    self._bn_pu->selectedIndex = (index >= 0 && index < self.numberOfItems) ? index : -1;
+    self.needsDisplay = YES;
+}
+- (void)selectItem:(NSMenuItem *)item {
+    NSUInteger idx = item ? [self.itemArray indexOfObjectIdenticalTo:item] : NSNotFound;
+    [self selectItemAtIndex:idx == NSNotFound ? -1 : (NSInteger)idx];
+}
+- (void)selectItemWithTitle:(NSString *)title { [self selectItemAtIndex:[self indexOfItemWithTitle:title]]; }
+- (BOOL)selectItemWithTag:(NSInteger)tag {
+    NSInteger idx = [self indexOfItemWithTag:tag];
+    if (idx < 0) return NO;
+    [self selectItemAtIndex:idx];
+    return YES;
+}
+- (NSString *)title { return self.titleOfSelectedItem ?: [super title]; }
+@end
+
+/* ---- NSBox ------------------------------------------------------------------------------- */
+
+@interface BNBoxState : NSObject {
+  @public
+    NSString *title;
+    NSInteger titlePosition, boxType, borderType;
+    NSColor *borderColor, *fillColor;
+    CGFloat borderWidth, cornerRadius;
+    NSSize contentViewMargins;
+    BOOL transparent;
+    NSView *contentView;
+}
+@end
+@implementation BNBoxState
+- (instancetype)init {
+    if ((self = [super init])) {
+        title = @"Box";
+        borderWidth = 1;
+        contentViewMargins = NSMakeSize(5, 5);
+    }
+    return self;
+}
+@end
+static const char kBoxKey;
+
+@implementation NSBox (BittenBox)
+- (BNBoxState *)_bn_bx { return assoc_box(self, &kBoxKey, [BNBoxState class]); }
+- (NSString *)title { return self._bn_bx->title; }
+- (void)setTitle:(NSString *)t { self._bn_bx->title = [t copy]; self.needsDisplay = YES; }
+- (NSInteger)titlePosition { return self._bn_bx->titlePosition; }
+- (void)setTitlePosition:(NSInteger)p { self._bn_bx->titlePosition = p; self.needsDisplay = YES; }
+- (NSInteger)boxType { return self._bn_bx->boxType; }
+- (void)setBoxType:(NSInteger)t { self._bn_bx->boxType = t; self.needsDisplay = YES; }
+- (NSInteger)borderType { return self._bn_bx->borderType; }
+- (void)setBorderType:(NSInteger)t { self._bn_bx->borderType = t; self.needsDisplay = YES; }
+- (NSColor *)borderColor { return self._bn_bx->borderColor ?: [NSColor separatorColor]; }
+- (void)setBorderColor:(NSColor *)c { self._bn_bx->borderColor = c; self.needsDisplay = YES; }
+- (NSColor *)fillColor { return self._bn_bx->fillColor ?: [NSColor clearColor]; }
+- (void)setFillColor:(NSColor *)c { self._bn_bx->fillColor = c; self.needsDisplay = YES; }
+- (CGFloat)borderWidth { return self._bn_bx->borderWidth; }
+- (void)setBorderWidth:(CGFloat)w { self._bn_bx->borderWidth = w; self.needsDisplay = YES; }
+- (CGFloat)cornerRadius { return self._bn_bx->cornerRadius; }
+- (void)setCornerRadius:(CGFloat)r { self._bn_bx->cornerRadius = r; self.needsDisplay = YES; }
+- (NSSize)contentViewMargins { return self._bn_bx->contentViewMargins; }
+- (void)setContentViewMargins:(NSSize)m { self._bn_bx->contentViewMargins = m; }
+- (BOOL)isTransparent { return self._bn_bx->transparent; }
+- (void)setTransparent:(BOOL)t { self._bn_bx->transparent = t; self.needsDisplay = YES; }
+- (NSView *)contentView {
+    BNBoxState *s = self._bn_bx;
+    if (!s->contentView) {
+        s->contentView = [[NSView alloc] initWithFrame:self.bounds];
+        [self addSubview:s->contentView];
+    }
+    return s->contentView;
+}
+- (void)setContentView:(NSView *)v {
+    BNBoxState *s = self._bn_bx;
+    [s->contentView removeFromSuperview];
+    s->contentView = v;
+    if (v) {
+        v.frame = self.bounds;
+        [self addSubview:v];
+    }
+}
+- (void)sizeToFit {}
+- (void)drawRect:(NSRect)dirty {
+    BNBoxState *s = self._bn_bx;
+    if (s->transparent) return;
+    NSRect b = self.bounds;
+    if (s->boxType == 2 /* NSBoxSeparator */) {
+        [[NSColor separatorColor] setFill];
+        NSRectFill(b);
+        return;
+    }
+    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5)
+                                                      xRadius:s->cornerRadius yRadius:s->cornerRadius];
+    if (s->fillColor) { [s->fillColor setFill]; [p fill]; }
+    if (s->borderWidth > 0 && s->borderColor) { [s->borderColor setStroke]; [p stroke]; }
+}
+@end
+
+/* ---- NSGridView -------------------------------------------------------------------------- */
+
+@interface NSGridCell : NSObject
+@property (strong) NSView *contentView;
+@property NSInteger xPlacement;
+@property NSInteger yPlacement;
+@property NSInteger rowAlignment;
+@property (strong) NSArray *customPlacementConstraints;
+@end
+@implementation NSGridCell
++ (NSView *)emptyContentView {
+    static NSView *empty;
+    if (!empty) empty = [[NSView alloc] initWithFrame:NSZeroRect];
+    return empty;
+}
+@end
+
+@interface NSGridRow : NSObject
+@property (weak) NSGridView *gridView;
+@property (strong) NSMutableArray<NSGridCell *> *cells;
+@property NSInteger yPlacement;
+@property NSInteger rowAlignment;
+@property CGFloat height;
+@property CGFloat topPadding;
+@property CGFloat bottomPadding;
+@property (getter=isHidden) BOOL hidden;
+- (NSGridCell *)cellAtIndex:(NSInteger)index;
+- (void)mergeCellsInRange:(NSRange)range;
+@end
+@implementation NSGridRow
+- (instancetype)init {
+    if ((self = [super init])) _cells = [NSMutableArray array];
+    return self;
+}
+- (NSInteger)numberOfCells { return (NSInteger)_cells.count; }
+- (NSGridCell *)cellAtIndex:(NSInteger)index {
+    return (index >= 0 && index < (NSInteger)_cells.count) ? _cells[(NSUInteger)index] : nil;
+}
+- (void)mergeCellsInRange:(NSRange)range {}
+@end
+
+@interface NSGridColumn : NSObject
+@property (weak) NSGridView *gridView;
+@property NSInteger xPlacement;
+@property CGFloat width;
+@property CGFloat leadingPadding;
+@property CGFloat trailingPadding;
+@property (getter=isHidden) BOOL hidden;
+@end
+@implementation NSGridColumn
+@end
+
+@interface BNGridState : NSObject {
+  @public
+    NSMutableArray<NSGridRow *> *rows;
+    NSMutableArray<NSGridColumn *> *columns;
+    CGFloat rowSpacing, columnSpacing;
+    NSInteger xPlacement, yPlacement, rowAlignment;
+}
+@end
+@implementation BNGridState
+- (instancetype)init {
+    if ((self = [super init])) {
+        rows = [NSMutableArray array];
+        columns = [NSMutableArray array];
+        rowSpacing = 6; columnSpacing = 6;
+    }
+    return self;
+}
+@end
+static const char kGridKey;
+
+@implementation NSGridView (BittenGridView)
+- (BNGridState *)_bn_gr { return assoc_box(self, &kGridKey, [BNGridState class]); }
++ (instancetype)gridViewWithNumberOfColumns:(NSInteger)cols rows:(NSInteger)rows {
+    NSGridView *g = [[self alloc] initWithFrame:NSZeroRect];
+    for (NSInteger r = 0; r < rows; r++) {
+        NSMutableArray *views = [NSMutableArray array];
+        for (NSInteger c = 0; c < cols; c++) [views addObject:[NSGridCell emptyContentView]];
+        [g addRowWithViews:views];
+    }
+    return g;
+}
++ (instancetype)gridViewWithViews:(NSArray<NSArray<NSView *> *> *)rows {
+    NSGridView *g = [[self alloc] initWithFrame:NSZeroRect];
+    for (NSArray<NSView *> *r in rows) [g addRowWithViews:r];
+    return g;
+}
+- (NSInteger)numberOfRows { return (NSInteger)self._bn_gr->rows.count; }
+- (NSInteger)numberOfColumns { return (NSInteger)self._bn_gr->columns.count; }
+- (CGFloat)rowSpacing { return self._bn_gr->rowSpacing; }
+- (void)setRowSpacing:(CGFloat)s { self._bn_gr->rowSpacing = s; }
+- (CGFloat)columnSpacing { return self._bn_gr->columnSpacing; }
+- (void)setColumnSpacing:(CGFloat)s { self._bn_gr->columnSpacing = s; }
+- (NSInteger)xPlacement { return self._bn_gr->xPlacement; }
+- (void)setXPlacement:(NSInteger)p { self._bn_gr->xPlacement = p; }
+- (NSInteger)yPlacement { return self._bn_gr->yPlacement; }
+- (void)setYPlacement:(NSInteger)p { self._bn_gr->yPlacement = p; }
+- (NSInteger)rowAlignment { return self._bn_gr->rowAlignment; }
+- (void)setRowAlignment:(NSInteger)a { self._bn_gr->rowAlignment = a; }
+- (NSGridRow *)addRowWithViews:(NSArray<NSView *> *)views {
+    return [self insertRowAtIndex:self.numberOfRows withViews:views];
+}
+- (NSGridRow *)insertRowAtIndex:(NSInteger)index withViews:(NSArray<NSView *> *)views {
+    BNGridState *s = self._bn_gr;
+    NSGridRow *row = [NSGridRow new];
+    row.gridView = self;
+    while ((NSInteger)s->columns.count < (NSInteger)views.count) {
+        NSGridColumn *col = [NSGridColumn new];
+        col.gridView = self;
+        [s->columns addObject:col];
+    }
+    for (NSView *v in views) {
+        NSGridCell *cell = [NSGridCell new];
+        if (v && v != [NSGridCell emptyContentView]) {
+            cell.contentView = v;
+            if (v.superview != self) [self addSubview:v];
+        }
+        [row.cells addObject:cell];
+    }
+    if (index < 0) index = 0;
+    if (index > (NSInteger)s->rows.count) index = (NSInteger)s->rows.count;
+    [s->rows insertObject:row atIndex:(NSUInteger)index];
+    return row;
+}
+- (void)removeRowAtIndex:(NSInteger)index {
+    BNGridState *s = self._bn_gr;
+    if (index < 0 || index >= (NSInteger)s->rows.count) return;
+    for (NSGridCell *c in s->rows[(NSUInteger)index].cells) [c.contentView removeFromSuperview];
+    [s->rows removeObjectAtIndex:(NSUInteger)index];
+}
+- (NSGridRow *)rowAtIndex:(NSInteger)index {
+    BNGridState *s = self._bn_gr;
+    return (index >= 0 && index < (NSInteger)s->rows.count) ? s->rows[(NSUInteger)index] : nil;
+}
+- (NSGridColumn *)columnAtIndex:(NSInteger)index {
+    BNGridState *s = self._bn_gr;
+    return (index >= 0 && index < (NSInteger)s->columns.count) ? s->columns[(NSUInteger)index] : nil;
+}
+- (NSGridCell *)cellAtColumnIndex:(NSInteger)col rowIndex:(NSInteger)row {
+    return [[self rowAtIndex:row] cellAtIndex:col];
+}
+- (void)mergeCellsInHorizontalRange:(NSRange)hr verticalRange:(NSRange)vr {}
+@end
+
+/* ---- NSSearchField ----------------------------------------------------------------------- */
+
+@interface BNSearchFieldState : NSObject {
+  @public
+    BOOL sendsWholeSearchString, sendsSearchStringImmediately;
+    NSString *recentsAutosaveName;
+    NSArray<NSString *> *recentSearches;
+    NSInteger maximumRecents;
+}
+@end
+@implementation BNSearchFieldState
+- (instancetype)init {
+    if ((self = [super init])) {
+        recentSearches = @[];
+        maximumRecents = 10;
+    }
+    return self;
+}
+@end
+static const char kSearchFieldKey;
+
+@implementation NSSearchField (BittenSearchField)
+- (BNSearchFieldState *)_bn_sf { return assoc_box(self, &kSearchFieldKey, [BNSearchFieldState class]); }
+- (BOOL)sendsWholeSearchString { return self._bn_sf->sendsWholeSearchString; }
+- (void)setSendsWholeSearchString:(BOOL)b { self._bn_sf->sendsWholeSearchString = b; }
+- (BOOL)sendsSearchStringImmediately { return self._bn_sf->sendsSearchStringImmediately; }
+- (void)setSendsSearchStringImmediately:(BOOL)b { self._bn_sf->sendsSearchStringImmediately = b; }
+- (NSString *)recentsAutosaveName { return self._bn_sf->recentsAutosaveName; }
+- (void)setRecentsAutosaveName:(NSString *)n { self._bn_sf->recentsAutosaveName = [n copy]; }
+- (NSArray<NSString *> *)recentSearches { return self._bn_sf->recentSearches; }
+- (void)setRecentSearches:(NSArray<NSString *> *)a { self._bn_sf->recentSearches = [a copy] ?: @[]; }
+- (NSInteger)maximumRecents { return self._bn_sf->maximumRecents; }
+- (void)setMaximumRecents:(NSInteger)m { self._bn_sf->maximumRecents = m; }
+@end
+
+/* ---- NSTableView, NSTableColumn, NSTableCellView ----------------------------------------- */
+
+@interface BNTableColumnState : NSObject {
+  @public
+    NSString *identifier, *title;
+    CGFloat width, minWidth, maxWidth;
+    NSUInteger resizingMask;
+}
+@end
+@implementation BNTableColumnState
+- (instancetype)init {
+    if ((self = [super init])) {
+        identifier = @""; title = @"";
+        width = 100; minWidth = 10; maxWidth = 10000;
+    }
+    return self;
+}
+@end
+static const char kTableColKey;
+
+@implementation NSTableColumn (BittenTableColumn)
+- (BNTableColumnState *)_bn_tc { return assoc_box(self, &kTableColKey, [BNTableColumnState class]); }
+- (instancetype)initWithIdentifier:(NSString *)identifier {
+    self = [super init];
+    if (self) self._bn_tc->identifier = [identifier copy] ?: @"";
+    return self;
+}
+- (NSString *)identifier { return self._bn_tc->identifier; }
+- (void)setIdentifier:(NSString *)i { self._bn_tc->identifier = [i copy] ?: @""; }
+- (NSString *)title { return self._bn_tc->title; }
+- (void)setTitle:(NSString *)t { self._bn_tc->title = [t copy] ?: @""; }
+- (CGFloat)width { return self._bn_tc->width; }
+- (void)setWidth:(CGFloat)w { self._bn_tc->width = w; }
+- (CGFloat)minWidth { return self._bn_tc->minWidth; }
+- (void)setMinWidth:(CGFloat)w { self._bn_tc->minWidth = w; }
+- (CGFloat)maxWidth { return self._bn_tc->maxWidth; }
+- (void)setMaxWidth:(CGFloat)w { self._bn_tc->maxWidth = w; }
+- (NSUInteger)resizingMask { return self._bn_tc->resizingMask; }
+- (void)setResizingMask:(NSUInteger)m { self._bn_tc->resizingMask = m; }
+@end
+
+@interface BNTableCellViewState : NSObject {
+  @public
+    NSTextField *textField;
+    NSImageView *imageView;
+    id objectValue;
+}
+@end
+@implementation BNTableCellViewState
+@end
+static const char kTableCellViewKey;
+
+@implementation NSTableCellView (BittenTableCellView)
+- (BNTableCellViewState *)_bn_tcv { return assoc_box(self, &kTableCellViewKey, [BNTableCellViewState class]); }
+- (NSTextField *)textField { return self._bn_tcv->textField; }
+- (void)setTextField:(NSTextField *)tf { self._bn_tcv->textField = tf; }
+- (NSImageView *)imageView { return self._bn_tcv->imageView; }
+- (void)setImageView:(NSImageView *)iv { self._bn_tcv->imageView = iv; }
+- (id)objectValue { return self._bn_tcv->objectValue; }
+- (void)setObjectValue:(id)v { self._bn_tcv->objectValue = v; }
+@end
+
+@interface BNTableState : NSObject {
+  @public
+    __weak id dataSource, delegate;
+    NSMutableArray<NSTableColumn *> *columns;
+    NSInteger selectedRow;
+    CGFloat rowHeight;
+    NSSize intercellSpacing;
+    NSView *headerView, *cornerView;
+    NSColor *backgroundColor, *gridColor;
+    BOOL alternating, multiSel, emptySel, colReorder, colResize, colSel, typeSelect, floatsGroupRows, autoRowHeights;
+    NSInteger selectionHighlightStyle, columnAutoresizingStyle, style, rowSizeStyle, clickedRow, clickedColumn;
+    NSUInteger gridStyleMask;
+    SEL doubleAction;
+}
+@end
+@implementation BNTableState
+- (instancetype)init {
+    if ((self = [super init])) {
+        columns = [NSMutableArray array];
+        selectedRow = -1;
+        clickedRow = -1;
+        clickedColumn = -1;
+        rowHeight = 20;
+        intercellSpacing = NSMakeSize(3, 2);
+        emptySel = YES;
+        backgroundColor = [NSColor clearColor];
+        gridColor = [NSColor separatorColor];
+    }
+    return self;
+}
+@end
+static const char kTableKey;
+
+@implementation NSTableView (BittenTableView)
+- (BNTableState *)_bn_tv { return assoc_box(self, &kTableKey, [BNTableState class]); }
+- (id)dataSource { return self._bn_tv->dataSource; }
+- (void)setDataSource:(id)ds { self._bn_tv->dataSource = ds; }
+- (id)delegate { return self._bn_tv->delegate; }
+- (void)setDelegate:(id)d { self._bn_tv->delegate = d; }
+- (NSArray<NSTableColumn *> *)tableColumns { return [self._bn_tv->columns copy]; }
+- (void)addTableColumn:(NSTableColumn *)col { if (col) [self._bn_tv->columns addObject:col]; }
+- (void)removeTableColumn:(NSTableColumn *)col { [self._bn_tv->columns removeObject:col]; }
+- (NSInteger)numberOfColumns { return (NSInteger)self._bn_tv->columns.count; }
+- (NSInteger)numberOfRows {
+    id ds = self._bn_tv->dataSource;
+    if (ds && [ds respondsToSelector:@selector(numberOfRowsInTableView:)]) {
+        return ((NSInteger (*)(id, SEL, id))objc_msgSend)(ds, @selector(numberOfRowsInTableView:), self);
+    }
+    return 0;
+}
+- (NSInteger)selectedRow { return self._bn_tv->selectedRow; }
+- (void)selectRowIndexes:(id)indexes byExtendingSelection:(BOOL)extend {
+    (void)extend;
+    if (indexes && [indexes respondsToSelector:@selector(firstIndex)]) {
+        NSUInteger idx = ((NSUInteger (*)(id, SEL))objc_msgSend)(indexes, @selector(firstIndex));
+        self._bn_tv->selectedRow = (idx == NSNotFound) ? -1 : (NSInteger)idx;
+    }
+}
+- (void)deselectAll:(id)sender { (void)sender; self._bn_tv->selectedRow = -1; }
+- (void)reloadData { self.needsDisplay = YES; }
+- (CGFloat)rowHeight { return self._bn_tv->rowHeight; }
+- (void)setRowHeight:(CGFloat)h { self._bn_tv->rowHeight = h; }
+- (NSSize)intercellSpacing { return self._bn_tv->intercellSpacing; }
+- (void)setIntercellSpacing:(NSSize)s { self._bn_tv->intercellSpacing = s; }
+- (NSView *)headerView { return self._bn_tv->headerView; }
+- (void)setHeaderView:(NSView *)v { self._bn_tv->headerView = v; }
+- (BOOL)usesAlternatingRowBackgroundColors { return self._bn_tv->alternating; }
+- (void)setUsesAlternatingRowBackgroundColors:(BOOL)b { self._bn_tv->alternating = b; }
+- (BOOL)allowsMultipleSelection { return self._bn_tv->multiSel; }
+- (void)setAllowsMultipleSelection:(BOOL)b { self._bn_tv->multiSel = b; }
+- (BOOL)allowsEmptySelection { return self._bn_tv->emptySel; }
+- (void)setAllowsEmptySelection:(BOOL)b { self._bn_tv->emptySel = b; }
+- (BOOL)allowsColumnReordering { return self._bn_tv->colReorder; }
+- (void)setAllowsColumnReordering:(BOOL)b { self._bn_tv->colReorder = b; }
+- (BOOL)allowsColumnResizing { return self._bn_tv->colResize; }
+- (void)setAllowsColumnResizing:(BOOL)b { self._bn_tv->colResize = b; }
+- (BOOL)allowsColumnSelection { return self._bn_tv->colSel; }
+- (void)setAllowsColumnSelection:(BOOL)b { self._bn_tv->colSel = b; }
+- (NSInteger)selectionHighlightStyle { return self._bn_tv->selectionHighlightStyle; }
+- (void)setSelectionHighlightStyle:(NSInteger)s { self._bn_tv->selectionHighlightStyle = s; }
+- (NSInteger)columnAutoresizingStyle { return self._bn_tv->columnAutoresizingStyle; }
+- (void)setColumnAutoresizingStyle:(NSInteger)s { self._bn_tv->columnAutoresizingStyle = s; }
+- (NSUInteger)gridStyleMask { return self._bn_tv->gridStyleMask; }
+- (void)setGridStyleMask:(NSUInteger)m { self._bn_tv->gridStyleMask = m; }
+- (SEL)doubleAction { return self._bn_tv->doubleAction; }
+- (void)setDoubleAction:(SEL)a { self._bn_tv->doubleAction = a; }
+- (NSView *)makeViewWithIdentifier:(NSString *)identifier owner:(id)owner {
+    (void)identifier; (void)owner;
+    return nil;
+}
+- (NSColor *)backgroundColor { return self._bn_tv->backgroundColor ?: [NSColor clearColor]; }
+- (void)setBackgroundColor:(NSColor *)c { self._bn_tv->backgroundColor = c; self.needsDisplay = YES; }
+- (NSColor *)gridColor { return self._bn_tv->gridColor ?: [NSColor separatorColor]; }
+- (void)setGridColor:(NSColor *)c { self._bn_tv->gridColor = c; }
+- (NSView *)cornerView { return self._bn_tv->cornerView; }
+- (void)setCornerView:(NSView *)v { self._bn_tv->cornerView = v; }
+- (NSInteger)style { return self._bn_tv->style; }
+- (void)setStyle:(NSInteger)s { self._bn_tv->style = s; }
+- (NSInteger)rowSizeStyle { return self._bn_tv->rowSizeStyle; }
+- (void)setRowSizeStyle:(NSInteger)s { self._bn_tv->rowSizeStyle = s; }
+- (BOOL)allowsTypeSelect { return self._bn_tv->typeSelect; }
+- (void)setAllowsTypeSelect:(BOOL)b { self._bn_tv->typeSelect = b; }
+- (BOOL)floatsGroupRows { return self._bn_tv->floatsGroupRows; }
+- (void)setFloatsGroupRows:(BOOL)b { self._bn_tv->floatsGroupRows = b; }
+- (BOOL)usesAutomaticRowHeights { return self._bn_tv->autoRowHeights; }
+- (void)setUsesAutomaticRowHeights:(BOOL)b { self._bn_tv->autoRowHeights = b; }
+- (NSInteger)clickedRow { return self._bn_tv->clickedRow; }
+- (NSInteger)clickedColumn { return self._bn_tv->clickedColumn; }
+- (id)selectedRowIndexes {
+    Class cls = NSClassFromString(@"NSIndexSet");
+    if (!cls) return nil;
+    NSInteger r = self._bn_tv->selectedRow;
+    if (r >= 0) return ((id (*)(id, SEL, NSUInteger))objc_msgSend)(cls, @selector(indexSetWithIndex:), (NSUInteger)r);
+    return ((id (*)(id, SEL))objc_msgSend)(cls, @selector(indexSet));
+}
+- (void)deselectRow:(NSInteger)row { if (self._bn_tv->selectedRow == row) self._bn_tv->selectedRow = -1; }
+- (void)scrollRowToVisible:(NSInteger)row { (void)row; }
+- (void)sizeLastColumnToFit {}
+- (void)beginUpdates {}
+- (void)endUpdates {}
+- (void)insertRowsAtIndexes:(id)indexes withAnimation:(NSUInteger)anim { (void)indexes; (void)anim; self.needsDisplay = YES; }
+- (void)removeRowsAtIndexes:(id)indexes withAnimation:(NSUInteger)anim { (void)indexes; (void)anim; self.needsDisplay = YES; }
+- (void)reloadDataForRowIndexes:(id)rows columnIndexes:(id)cols { (void)rows; (void)cols; self.needsDisplay = YES; }
+- (void)noteHeightOfRowsWithIndexesChanged:(id)rows { (void)rows; }
+- (NSView *)viewAtColumn:(NSInteger)col row:(NSInteger)row makeIfNecessary:(BOOL)make { (void)col; (void)row; (void)make; return nil; }
+- (NSView *)rowViewAtRow:(NSInteger)row makeIfNecessary:(BOOL)make { (void)row; (void)make; return nil; }
+- (void)registerNib:(id)nib forIdentifier:(NSString *)identifier { (void)nib; (void)identifier; }
+@end
+
+/* ---- NSTabView, NSTabViewItem, NSTabViewController --------------------------------------- */
+
+@interface BNTabItemState : NSObject {
+  @public
+    id identifier;
+    NSString *label;
+    NSView *view;
+    NSViewController *viewController;
+    NSImage *image;
+}
+@end
+@implementation BNTabItemState
+@end
+static const char kTabItemKey;
+
+@implementation NSTabViewItem (BittenTabViewItem)
+- (BNTabItemState *)_bn_ti { return assoc_box(self, &kTabItemKey, [BNTabItemState class]); }
+- (instancetype)initWithIdentifier:(id)identifier {
+    self = [super init];
+    if (self) self._bn_ti->identifier = identifier;
+    return self;
+}
++ (instancetype)tabViewItemWithViewController:(NSViewController *)vc {
+    NSTabViewItem *item = [[self alloc] initWithIdentifier:vc.title ?: @""];
+    item.viewController = vc;
+    item.label = vc.title ?: @"";
+    return item;
+}
+- (id)identifier { return self._bn_ti->identifier; }
+- (void)setIdentifier:(id)i { self._bn_ti->identifier = i; }
+- (NSString *)label { return self._bn_ti->label ?: @""; }
+- (void)setLabel:(NSString *)l { self._bn_ti->label = [l copy]; }
+- (NSView *)view { return self._bn_ti->view ?: self._bn_ti->viewController.view; }
+- (void)setView:(NSView *)v { self._bn_ti->view = v; }
+- (NSViewController *)viewController { return self._bn_ti->viewController; }
+- (void)setViewController:(NSViewController *)vc { self._bn_ti->viewController = vc; }
+- (NSImage *)image { return self._bn_ti->image; }
+- (void)setImage:(NSImage *)img { self._bn_ti->image = img; }
+@end
+
+@interface BNTabViewState : NSObject {
+  @public
+    NSMutableArray<NSTabViewItem *> *items;
+    NSInteger selectedIndex;
+    __weak id delegate;
+    NSInteger tabViewType, tabPosition, tabViewBorderType;
+}
+@end
+@implementation BNTabViewState
+- (instancetype)init {
+    if ((self = [super init])) {
+        items = [NSMutableArray array];
+        selectedIndex = -1;
+    }
+    return self;
+}
+@end
+static const char kTabViewKey;
+
+@implementation NSTabView (BittenTabView)
+- (BNTabViewState *)_bn_tabv { return assoc_box(self, &kTabViewKey, [BNTabViewState class]); }
+- (NSArray<NSTabViewItem *> *)tabViewItems { return [self._bn_tabv->items copy]; }
+- (NSInteger)numberOfTabViewItems { return (NSInteger)self._bn_tabv->items.count; }
+- (NSTabViewItem *)selectedTabViewItem {
+    BNTabViewState *s = self._bn_tabv;
+    return (s->selectedIndex >= 0 && s->selectedIndex < (NSInteger)s->items.count)
+        ? s->items[(NSUInteger)s->selectedIndex] : nil;
+}
+- (void)addTabViewItem:(NSTabViewItem *)item {
+    if (!item) return;
+    BNTabViewState *s = self._bn_tabv;
+    [s->items addObject:item];
+    if (s->selectedIndex < 0) [self selectTabViewItemAtIndex:0];
+}
+- (void)removeTabViewItem:(NSTabViewItem *)item {
+    BNTabViewState *s = self._bn_tabv;
+    [s->items removeObject:item];
+    if (s->selectedIndex >= (NSInteger)s->items.count) s->selectedIndex = (NSInteger)s->items.count - 1;
+}
+- (void)selectTabViewItemAtIndex:(NSInteger)index {
+    BNTabViewState *s = self._bn_tabv;
+    if (index < 0 || index >= (NSInteger)s->items.count) return;
+    [self.selectedTabViewItem.view removeFromSuperview];
+    s->selectedIndex = index;
+    NSView *v = self.selectedTabViewItem.view;
+    if (v) {
+        v.frame = self.bounds;
+        [self addSubview:v];
+    }
+    self.needsDisplay = YES;
+}
+- (void)selectTabViewItem:(NSTabViewItem *)item {
+    NSUInteger idx = item ? [self._bn_tabv->items indexOfObjectIdenticalTo:item] : NSNotFound;
+    if (idx != NSNotFound) [self selectTabViewItemAtIndex:(NSInteger)idx];
+}
+- (void)selectTabViewItemWithIdentifier:(id)identifier {
+    BNTabViewState *s = self._bn_tabv;
+    for (NSUInteger i = 0; i < s->items.count; i++) {
+        if ([s->items[i].identifier isEqual:identifier]) {
+            [self selectTabViewItemAtIndex:(NSInteger)i];
+            return;
+        }
+    }
+}
+- (id)delegate { return self._bn_tabv->delegate; }
+- (void)setDelegate:(id)d { self._bn_tabv->delegate = d; }
+- (NSInteger)tabViewType { return self._bn_tabv->tabViewType; }
+- (void)setTabViewType:(NSInteger)t { self._bn_tabv->tabViewType = t; }
+- (NSInteger)tabPosition { return self._bn_tabv->tabPosition; }
+- (void)setTabPosition:(NSInteger)p { self._bn_tabv->tabPosition = p; }
+- (NSInteger)tabViewBorderType { return self._bn_tabv->tabViewBorderType; }
+- (void)setTabViewBorderType:(NSInteger)t { self._bn_tabv->tabViewBorderType = t; }
+@end
+
+static const char kTabVCKey;
+@implementation NSTabViewController (BittenTabViewController)
+- (NSTabView *)tabView {
+    NSTabView *tv = objc_getAssociatedObject(self, &kTabVCKey);
+    if (!tv) {
+        tv = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+        objc_setAssociatedObject(self, &kTabVCKey, tv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return tv;
+}
+- (void)setTabView:(NSTabView *)tv {
+    objc_setAssociatedObject(self, &kTabVCKey, tv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSArray<NSTabViewItem *> *)tabViewItems { return self.tabView.tabViewItems; }
+- (void)addTabViewItem:(NSTabViewItem *)item { [self.tabView addTabViewItem:item]; }
+- (void)removeTabViewItem:(NSTabViewItem *)item { [self.tabView removeTabViewItem:item]; }
+- (NSInteger)selectedTabViewItemIndex { return self.tabView._bn_tabv->selectedIndex; }
+- (void)setSelectedTabViewItemIndex:(NSInteger)i { [self.tabView selectTabViewItemAtIndex:i]; }
+@end
+
+/* ---- NSColorPanel ---- */
+
+@interface NSColorPanel : NSPanel
+@property (class, readonly, strong) NSColorPanel *sharedColorPanel;
+@property (class, readonly) BOOL sharedColorPanelExists;
+@property (copy) NSColor *color;
+@property BOOL showsAlpha;
+@property (getter=isContinuous) BOOL continuous;
+@property NSInteger mode;
+- (void)setTarget:(id)target;
+- (void)setAction:(SEL)action;
+@end
+
+@implementation NSColorPanel {
+    NSColor *_color;
+    BOOL _showsAlpha, _continuous;
+    NSInteger _mode;
+    __weak id _target;
+    SEL _action;
+}
+static NSColorPanel *shared_color_panel;
++ (NSColorPanel *)sharedColorPanel {
+    if (!shared_color_panel) {
+        shared_color_panel = [[self alloc] initWithContentRect:NSMakeRect(100, 100, 260, 320)
+                                                     styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                       backing:NSBackingStoreBuffered defer:YES];
+        shared_color_panel.title = @"Colors";
+        shared_color_panel->_color = [NSColor whiteColor];
+    }
+    return shared_color_panel;
+}
++ (BOOL)sharedColorPanelExists { return shared_color_panel != nil; }
+- (NSColor *)color { return _color ?: [NSColor whiteColor]; }
+- (void)setColor:(NSColor *)c {
+    _color = c ?: [NSColor whiteColor];
+    if (_target && _action) ((void (*)(id, SEL, id))objc_msgSend)(_target, _action, self);
+}
+- (BOOL)showsAlpha { return _showsAlpha; }
+- (void)setShowsAlpha:(BOOL)s { _showsAlpha = s; }
+- (BOOL)isContinuous { return _continuous; }
+- (void)setContinuous:(BOOL)c { _continuous = c; }
+- (NSInteger)mode { return _mode; }
+- (void)setMode:(NSInteger)m { _mode = m; }
+- (void)setTarget:(id)t { _target = t; }
+- (void)setAction:(SEL)a { _action = a; }
+@end

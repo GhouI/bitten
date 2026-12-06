@@ -43,6 +43,9 @@ NSRect NSIntersectionRect(NSRect a, NSRect b) {
     return NSMakeRect(x0, y0, x1 - x0, y1 - y0);
 }
 BOOL NSIntersectsRect(NSRect a, NSRect b) { return !NSIsEmptyRect(NSIntersectionRect(a, b)); }
+BOOL NSPointInRect(NSPoint p, NSRect r) {
+    return p.x >= NSMinX(r) && p.x < NSMaxX(r) && p.y >= NSMinY(r) && p.y < NSMaxY(r);
+}
 BOOL NSContainsRect(NSRect a, NSRect b) {
     return !NSIsEmptyRect(b) && NSMinX(b) >= NSMinX(a) && NSMinY(b) >= NSMinY(a) && NSMaxX(b) <= NSMaxX(a) &&
            NSMaxY(b) <= NSMaxY(a);

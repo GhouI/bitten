@@ -458,6 +458,9 @@ static struct cf_string *d_CFURLCopyFileSystemPath(const struct cf_url *url, CFI
 }
 DX_FN(CFURLCopyFileSystemPath);
 
+const double d_kCFCoreFoundationVersionNumber = 2400.0;
+DX_EXPORT("_kCFCoreFoundationVersionNumber", &d_kCFCoreFoundationVersionNumber);
+
 static Boolean d_CFURLGetFileSystemRepresentation(const struct cf_url *url, Boolean resolve,
                                                   uint8_t *buffer, CFIndex capacity) {
     if (!buffer || capacity <= 0) return 0;
@@ -471,3 +474,139 @@ static Boolean d_CFURLGetFileSystemRepresentation(const struct cf_url *url, Bool
     return fits;
 }
 DX_FN(CFURLGetFileSystemRepresentation);
+
+typedef struct {
+    uint8_t byte0, byte1, byte2, byte3, byte4, byte5, byte6, byte7;
+    uint8_t byte8, byte9, byte10, byte11, byte12, byte13, byte14, byte15;
+} CFUUIDBytes;
+
+static CFUUIDBytes d_CFUUIDGetUUIDBytes(const struct cf_uuid *u) {
+    CFUUIDBytes out;
+    memset(&out, 0, sizeof out);
+    if (u) memcpy(&out, u->bytes, 16);
+    return out;
+}
+DX_FN(CFUUIDGetUUIDBytes);
+
+static struct cf_uuid *d_CFUUIDGetConstantUUIDWithBytes(const void *allocator,
+    uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3, uint8_t b4, uint8_t b5, uint8_t b6, uint8_t b7,
+    uint8_t b8, uint8_t b9, uint8_t b10, uint8_t b11, uint8_t b12, uint8_t b13, uint8_t b14, uint8_t b15) {
+    struct cf_uuid *u = cf_alloc(allocator, sizeof *u, CF_UUID, &uuid_ops);
+    if (!u) return NULL;
+    uint8_t tmp[16] = {b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15};
+    memcpy(u->bytes, tmp, 16);
+    return u;
+}
+DX_FN(CFUUIDGetConstantUUIDWithBytes);
+
+static void d_CFMachPortInvalidate(void *port) { (void)port; }
+DX_FN(CFMachPortInvalidate);
+static void *d_CFMachPortCreateRunLoopSource(const void *allocator, void *port, CFIndex order) {
+    (void)allocator; (void)port; (void)order;
+    return NULL;
+}
+DX_FN(CFMachPortCreateRunLoopSource);
+
+static const uint32_t cf_available_encodings[] = {0x08000100u /* UTF-8 */, 0x0600u /* ASCII */, 0x0501u /* Latin1 */, 0xffffffffu};
+static const uint32_t *d_CFStringGetListOfAvailableEncodings(void) { return cf_available_encodings; }
+DX_FN(CFStringGetListOfAvailableEncodings);
+
+static struct cf_url *d_CFURLCreateFromFileSystemRepresentation(const void *allocator, const uint8_t *buf,
+                                                                CFIndex bufLen, Boolean isDirectory) {
+    if (!buf || bufLen < 0) return NULL;
+    char *p = malloc((size_t)bufLen + 1);
+    if (!p) return NULL;
+    memcpy(p, buf, (size_t)bufLen);
+    p[bufLen] = 0;
+    struct cf_string *s = d_CFStringCreateWithCString(allocator, p, CF_UTF8);
+    free(p);
+    if (!s) return NULL;
+    struct cf_url *u = d_CFURLCreateWithFileSystemPath(allocator, s, 0, isDirectory);
+    d_CFRelease(s);
+    return u;
+}
+DX_FN(CFURLCreateFromFileSystemRepresentation);
+
+static struct cf_url *d_CFURLCopyAbsoluteURL(const struct cf_url *url) {
+    return url ? (struct cf_url *)d_CFRetain(url) : NULL;
+}
+DX_FN(CFURLCopyAbsoluteURL);
+
+static struct cf_string *d_CFURLCopyLastPathComponent(const struct cf_url *url) {
+    char *path = url_path(url, 0);
+    if (!path) return NULL;
+    size_t len = strlen(path);
+    while (len > 1 && path[len - 1] == '/') path[--len] = 0;
+    const char *slash = strrchr(path, '/');
+    const char *last = (slash && slash[1]) ? slash + 1 : path;
+    struct cf_string *s = d_CFStringCreateWithCString(NULL, last, CF_UTF8);
+    free(path);
+    return s;
+}
+DX_FN(CFURLCopyLastPathComponent);
+
+static struct cf_url *d_CFURLCreateCopyAppendingPathComponent(const void *allocator, const struct cf_url *url,
+                                                              const struct cf_string *component, Boolean isDirectory) {
+    char *base = url_path(url, 0);
+    if (!base) return NULL;
+    component = CF_STR(component);
+    char comp[1024] = {0};
+    if (component) d_CFStringGetCString(component, comp, sizeof comp, CF_UTF8);
+    size_t bl = strlen(base);
+    while (bl > 1 && base[bl - 1] == '/') base[--bl] = 0;
+    size_t need = bl + 1 + strlen(comp) + 2;
+    char *joined = malloc(need);
+    if (!joined) { free(base); return NULL; }
+    snprintf(joined, need, "%s%s%s", base, (bl == 1 && base[0] == '/') ? "" : "/", comp);
+    free(base);
+    struct cf_string *s = d_CFStringCreateWithCString(allocator, joined, CF_UTF8);
+    free(joined);
+    if (!s) return NULL;
+    struct cf_url *u = d_CFURLCreateWithFileSystemPath(allocator, s, 0, isDirectory);
+    d_CFRelease(s);
+    return u;
+}
+DX_FN(CFURLCreateCopyAppendingPathComponent);
+
+static struct cf_url *d_CFURLCreateCopyDeletingLastPathComponent(const void *allocator, const struct cf_url *url) {
+    char *base = url_path(url, 0);
+    if (!base) return NULL;
+    size_t bl = strlen(base);
+    while (bl > 1 && base[bl - 1] == '/') base[--bl] = 0;
+    char *slash = strrchr(base, '/');
+    if (slash) {
+        if (slash == base) slash[1] = 0;
+        else *slash = 0;
+    }
+    struct cf_string *s = d_CFStringCreateWithCString(allocator, base, CF_UTF8);
+    free(base);
+    if (!s) return NULL;
+    struct cf_url *u = d_CFURLCreateWithFileSystemPath(allocator, s, 0, 1);
+    d_CFRelease(s);
+    return u;
+}
+DX_FN(CFURLCreateCopyDeletingLastPathComponent);
+
+static Boolean d_CFURLResourceIsReachable(const struct cf_url *url, const void **error) {
+    if (error) *error = NULL;
+    char *path = url_path(url, 0);
+    if (!path) return 0;
+    Boolean ok = access(path, F_OK) == 0;
+    free(path);
+    return ok;
+}
+DX_FN(CFURLResourceIsReachable);
+
+static struct cf_url *d_CFURLCreateFilePathURL(const void *allocator, const struct cf_url *url, const void **error) {
+    (void)allocator;
+    if (error) *error = NULL;
+    return url ? (struct cf_url *)d_CFRetain(url) : NULL;
+}
+DX_FN(CFURLCreateFilePathURL);
+
+static struct cf_url *d_CFURLCreateFileReferenceURL(const void *allocator, const struct cf_url *url, const void **error) {
+    (void)allocator;
+    if (error) *error = NULL;
+    return url ? (struct cf_url *)d_CFRetain(url) : NULL;
+}
+DX_FN(CFURLCreateFileReferenceURL);

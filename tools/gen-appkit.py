@@ -18,12 +18,25 @@ CLASSES = [
     ("NSView", "NSResponder"),
     ("NSControl", "NSView"),
     ("NSButton", "NSControl"),
+    ("NSPopUpButton", "NSButton"),
     ("NSTextField", "NSControl"),
     ("NSSecureTextField", "NSTextField"),
+    ("NSSearchField", "NSTextField"),
     ("NSImageView", "NSControl"),
     ("NSColorWell", "NSControl"),
     ("NSSegmentedControl", "NSControl"),
+    ("NSSlider", "NSControl"),
+    ("NSStepper", "NSControl"),
+    ("NSSwitch", "NSControl"),
     ("NSScroller", "NSControl"),
+    ("NSTableView", "NSControl"),
+    ("NSOutlineView", "NSTableView"),
+    ("NSTableCellView", "NSView"),
+    ("NSTableColumn", "NSObject"),
+    ("NSTabView", "NSView"),
+    ("NSTabViewItem", "NSObject"),
+    ("NSBox", "NSView"),
+    ("NSGridView", "NSView"),
     ("NSText", "NSView"),
     ("NSTextView", "NSText"),
     ("NSClipView", "NSView"),
@@ -37,13 +50,22 @@ CLASSES = [
     ("NSWindowController", "NSResponder"),
     ("NSViewController", "NSResponder"),
     ("NSSplitViewController", "NSViewController"),
+    ("NSTabViewController", "NSViewController"),
     ("NSTitlebarAccessoryViewController", "NSViewController"),
+    ("NSStoryboard", "NSObject"),
+    ("NSController", "NSObject"),
+    ("NSObjectController", "NSController"),
+    ("NSUserDefaultsController", "NSController"),
     ("NSApplication", "NSResponder"),
     ("NSPopover", "NSResponder"),
     ("NSCell", "NSObject"),
     ("NSActionCell", "NSCell"),
     ("NSButtonCell", "NSActionCell"),
     ("NSTextFieldCell", "NSActionCell"),
+    ("NSSearchFieldCell", "NSTextFieldCell"),
+    ("NSSliderCell", "NSActionCell"),
+    ("NSSegmentedCell", "NSActionCell"),
+    ("NSTextTab", "NSObject"),
     ("NSMenu", "NSObject"),
     ("NSMenuItem", "NSObject"),
     ("NSColor", "NSObject"),
@@ -127,6 +149,8 @@ NSWindowWillCloseNotification NSWindowWillEnterFullScreenNotification
 NSWindowWillExitFullScreenNotification NSWindowWillStartLiveResizeNotification
 NSViewFrameDidChangeNotification NSViewBoundsDidChangeNotification
 NSWorkspaceSessionDidBecomeActiveNotification NSWorkspaceScreensDidWakeNotification
+NSWorkspaceScreensDidSleepNotification NSWorkspaceWillSleepNotification
+NSWorkspaceDidMountNotification NSWorkspaceWillUnmountNotification
 NSWorkspaceDidWakeNotification NSWorkspaceDidUnhideApplicationNotification
 NSWorkspaceDidTerminateApplicationNotification NSWorkspaceDidLaunchApplicationNotification
 NSWorkspaceDidHideApplicationNotification NSWorkspaceDidActivateApplicationNotification
@@ -148,6 +172,7 @@ NSAccessibilitySelectedTextChangedNotification NSAccessibilityAnnouncementReques
 ATTRIBUTED_STRING_KEYS = """
 NSParagraphStyleAttributeName NSForegroundColorAttributeName NSFontAttributeName
 NSUnderlineStyleAttributeName NSBaselineOffsetAttributeName NSBackgroundColorAttributeName
+NSShadowAttributeName
 """.split()
 
 STRINGS = """
@@ -157,8 +182,8 @@ NSToolbarSidebarTrackingSeparatorItemIdentifier NSToolbarFlexibleSpaceItemIdenti
 NSToolbarSpaceItemIdentifier NSToolbarToggleSidebarItemIdentifier NSToolbarShowColorsItemIdentifier
 NSToolbarShowFontsItemIdentifier NSToolbarPrintItemIdentifier NSToolbarCloudSharingItemIdentifier
 NSToolbarInspectorTrackingSeparatorItemIdentifier NSToolbarToggleInspectorItemIdentifier
-NSPasteboardURLReadingFileURLsOnlyKey
-NSImageHintInterpolation NSImageHintCTM NSImageNameApplicationIcon
+NSPasteboardURLReadingFileURLsOnlyKey NSFilenamesPboardType NSStringPboardType
+NSImageHintInterpolation NSImageHintCTM NSImageNameApplicationIcon NSImageNameInfo NSImageNameTouchBarIconViewTemplate
 NSFontTextStyleTitle3 NSFontTextStyleTitle2 NSFontTextStyleSubheadline NSFontTextStyleFootnote
 NSFontTextStyleCaption1 NSFontTextStyleBody NSFontTextStyleHeadline NSFontTextStyleTitle1
 NSFontTextStyleLargeTitle NSFontTextStyleCallout NSFontTextStyleCaption2
@@ -168,7 +193,15 @@ NSAppearanceNameDarkAqua NSAppearanceNameAqua
 NSAccessibilityTextAreaRole NSAccessibilityStaticTextRole NSAccessibilitySplitterRole
 NSAccessibilitySplitGroupRole NSAccessibilityRowRole NSAccessibilityRadioButtonRole
 NSAccessibilityListRole NSAccessibilityImageRole NSAccessibilityHandleRole NSAccessibilityGroupRole
-NSAccessibilityButtonRole NSAccessibilityAnnouncementKey
+NSAccessibilityButtonRole NSAccessibilityAnnouncementKey NSAccessibilityPriorityKey
+NSAccessibilityApplicationRole NSAccessibilitySheetRole NSAccessibilityTabGroupRole
+NSAccessibilityStandardWindowSubrole NSAccessibilitySystemDialogSubrole
+NSAccessibilityCloseButtonSubrole NSAccessibilityFullScreenButtonSubrole
+NSAccessibilityRoleAttribute NSAccessibilitySubroleAttribute NSAccessibilityParentAttribute
+NSAccessibilityChildrenAttribute NSAccessibilityPositionAttribute NSAccessibilitySizeAttribute
+NSAccessibilityOrientationAttribute NSAccessibilityMinimizedAttribute NSAccessibilityMainAttribute
+NSAccessibilityHiddenAttribute NSAccessibilityFocusedWindowAttribute
+NSAccessibilityCloseButtonAttribute NSAccessibilityFullScreenButtonAttribute
 """.split()
 
 # Documented values that are not simply the constant's name.
@@ -180,12 +213,17 @@ STRING_VALUES = {
     "NSHiddenBinding": "hidden",
     "NSMaxValueBinding": "maxValue",
     "NSImageNameApplicationIcon": "NSApplicationIcon",
+    "NSImageNameInfo": "NSInfo",
+    "NSImageNameTouchBarIconViewTemplate": "NSTouchBarIconViewTemplate",
+    "NSFilenamesPboardType": "NSFilenamesPboardType",
+    "NSStringPboardType": "NSStringPboardType",
     "NSFontAttributeName": "NSFont",
     "NSForegroundColorAttributeName": "NSColor",
     "NSBackgroundColorAttributeName": "NSBackgroundColor",
     "NSParagraphStyleAttributeName": "NSParagraphStyle",
     "NSUnderlineStyleAttributeName": "NSUnderline",
     "NSBaselineOffsetAttributeName": "NSBaselineOffset",
+    "NSShadowAttributeName": "NSShadow",
     "NSAccessibilityButtonRole": "AXButton",
     "NSAccessibilityGroupRole": "AXGroup",
     "NSAccessibilityImageRole": "AXImage",
@@ -197,6 +235,26 @@ STRING_VALUES = {
     "NSAccessibilityStaticTextRole": "AXStaticText",
     "NSAccessibilityTextAreaRole": "AXTextArea",
     "NSAccessibilityHandleRole": "AXHandle",
+    "NSAccessibilityApplicationRole": "AXApplication",
+    "NSAccessibilitySheetRole": "AXSheet",
+    "NSAccessibilityTabGroupRole": "AXTabGroup",
+    "NSAccessibilityStandardWindowSubrole": "AXStandardWindow",
+    "NSAccessibilitySystemDialogSubrole": "AXSystemDialog",
+    "NSAccessibilityCloseButtonSubrole": "AXCloseButton",
+    "NSAccessibilityFullScreenButtonSubrole": "AXFullScreenButton",
+    "NSAccessibilityRoleAttribute": "AXRole",
+    "NSAccessibilitySubroleAttribute": "AXSubrole",
+    "NSAccessibilityParentAttribute": "AXParent",
+    "NSAccessibilityChildrenAttribute": "AXChildren",
+    "NSAccessibilityPositionAttribute": "AXPosition",
+    "NSAccessibilitySizeAttribute": "AXSize",
+    "NSAccessibilityOrientationAttribute": "AXOrientation",
+    "NSAccessibilityMinimizedAttribute": "AXMinimized",
+    "NSAccessibilityMainAttribute": "AXMain",
+    "NSAccessibilityHiddenAttribute": "AXHidden",
+    "NSAccessibilityFocusedWindowAttribute": "AXFocusedWindow",
+    "NSAccessibilityCloseButtonAttribute": "AXCloseButton",
+    "NSAccessibilityFullScreenButtonAttribute": "AXFullScreenButton",
 }
 
 # CGFloat constants (NSFontWeight values are the documented weights).
@@ -211,7 +269,7 @@ FLOATS = {
 def header():
     out = ["/* Generated by tools/gen-appkit.py: the AppKit classes that have no",
            " * hand-written interface yet, and the exported constants. */",
-           "#import <AppKit/AppKitBase.h>", "", "#pragma clang assume_nonnull begin"]
+           "#import <AppKit/AppKitCells.h>", "", "#pragma clang assume_nonnull begin"]
     for c, s in CLASSES:
         if c not in HANDWRITTEN:
             out.append(f"@interface {c} : {s}\n@end")

@@ -456,3 +456,348 @@ typedef NSCalculationError (*decimal_op)(NSDecimal *, const NSDecimal *, const N
 - (NSUInteger)hash { return (NSUInteger)self.doubleValue; }
 - (id)copyWithZone:(NSZone *)zone { return self; }
 @end
+
+/* ---- NSValueTransformer, NSIndexSet, NSBackgroundActivityScheduler, legacy helpers ---- */
+
+NSString *const NSFileExtensionHidden = @"NSFileExtensionHidden";
+NSString *const NSFileBusy = @"NSFileBusy";
+NSString *const NSProgressKindFile = @"NSProgressKindFile";
+
+@interface NSValueTransformer : NSObject
++ (void)setValueTransformer:(NSValueTransformer *)transformer forName:(NSString *)name;
++ (NSValueTransformer *)valueTransformerForName:(NSString *)name;
++ (NSArray<NSString *> *)valueTransformerNames;
++ (Class)transformedValueClass;
++ (BOOL)allowsReverseTransformation;
+- (id)transformedValue:(id)value;
+- (id)reverseTransformedValue:(id)value;
+@end
+
+@implementation NSValueTransformer
+static NSMutableDictionary<NSString *, NSValueTransformer *> *vt_registry;
++ (void)setValueTransformer:(NSValueTransformer *)transformer forName:(NSString *)name {
+    if (!name) return;
+    if (!vt_registry) vt_registry = [NSMutableDictionary dictionary];
+    if (transformer) vt_registry[name] = transformer;
+    else [vt_registry removeObjectForKey:name];
+}
++ (NSValueTransformer *)valueTransformerForName:(NSString *)name {
+    return name ? vt_registry[name] : nil;
+}
++ (NSArray<NSString *> *)valueTransformerNames {
+    return vt_registry ? vt_registry.allKeys : @[];
+}
++ (Class)transformedValueClass { return [NSObject class]; }
++ (BOOL)allowsReverseTransformation { return NO; }
+- (id)transformedValue:(id)value { return value; }
+- (id)reverseTransformedValue:(id)value { return value; }
+@end
+
+@interface NSIndexSet : NSObject <NSCopying> {
+  @protected
+    NSMutableArray<NSNumber *> *_items;
+}
++ (instancetype)indexSet;
++ (instancetype)indexSetWithIndex:(NSUInteger)value;
++ (instancetype)indexSetWithIndexesInRange:(NSRange)range;
+- (instancetype)initWithIndex:(NSUInteger)value;
+- (instancetype)initWithIndexesInRange:(NSRange)range;
+- (instancetype)initWithIndexSet:(NSIndexSet *)indexSet;
+@property (readonly) NSUInteger count;
+@property (readonly) NSUInteger firstIndex;
+@property (readonly) NSUInteger lastIndex;
+- (BOOL)containsIndex:(NSUInteger)value;
+- (NSUInteger)indexGreaterThanIndex:(NSUInteger)value;
+- (void)enumerateIndexesUsingBlock:(void (^)(NSUInteger idx, BOOL *stop))block;
+@end
+
+@implementation NSIndexSet
++ (instancetype)indexSet { return [[self alloc] init]; }
++ (instancetype)indexSetWithIndex:(NSUInteger)value { return [[self alloc] initWithIndex:value]; }
++ (instancetype)indexSetWithIndexesInRange:(NSRange)range { return [[self alloc] initWithIndexesInRange:range]; }
+- (instancetype)init {
+    self = [super init];
+    if (self) _items = [NSMutableArray array];
+    return self;
+}
+- (instancetype)initWithIndex:(NSUInteger)value {
+    self = [self init];
+    if (self) [_items addObject:@(value)];
+    return self;
+}
+- (instancetype)initWithIndexesInRange:(NSRange)range {
+    self = [self init];
+    if (self) {
+        for (NSUInteger i = 0; i < range.length; i++) [_items addObject:@(range.location + i)];
+    }
+    return self;
+}
+- (instancetype)initWithIndexSet:(NSIndexSet *)indexSet {
+    self = [self init];
+    if (self && indexSet) [_items addObjectsFromArray:indexSet->_items];
+    return self;
+}
+- (NSUInteger)count { return _items.count; }
+- (NSUInteger)firstIndex { return _items.count ? _items.firstObject.unsignedIntegerValue : NSNotFound; }
+- (NSUInteger)lastIndex { return _items.count ? _items.lastObject.unsignedIntegerValue : NSNotFound; }
+- (BOOL)containsIndex:(NSUInteger)value { return [_items containsObject:@(value)]; }
+- (NSUInteger)indexGreaterThanIndex:(NSUInteger)value {
+    for (NSNumber *n in _items) {
+        NSUInteger v = n.unsignedIntegerValue;
+        if (v > value) return v;
+    }
+    return NSNotFound;
+}
+- (void)enumerateIndexesUsingBlock:(void (^)(NSUInteger idx, BOOL *stop))block {
+    if (!block) return;
+    BOOL stop = NO;
+    for (NSNumber *n in [_items copy]) {
+        block(n.unsignedIntegerValue, &stop);
+        if (stop) break;
+    }
+}
+- (id)copyWithZone:(NSZone *)zone { return [[NSIndexSet alloc] initWithIndexSet:self]; }
+- (BOOL)isEqual:(id)other {
+    if (other == self) return YES;
+    if (![other isKindOfClass:[NSIndexSet class]]) return NO;
+    return [_items isEqualToArray:((NSIndexSet *)other)->_items];
+}
+@end
+
+@interface NSMutableIndexSet : NSIndexSet
+- (void)addIndex:(NSUInteger)value;
+- (void)removeIndex:(NSUInteger)value;
+- (void)addIndexesInRange:(NSRange)range;
+- (void)removeAllIndexes;
+@end
+
+@implementation NSMutableIndexSet
+- (void)addIndex:(NSUInteger)value {
+    NSNumber *n = @(value);
+    if ([_items containsObject:n]) return;
+    NSUInteger i = 0;
+    while (i < _items.count && _items[i].unsignedIntegerValue < value) i++;
+    [_items insertObject:n atIndex:i];
+}
+- (void)removeIndex:(NSUInteger)value { [_items removeObject:@(value)]; }
+- (void)addIndexesInRange:(NSRange)range {
+    for (NSUInteger i = 0; i < range.length; i++) [self addIndex:range.location + i];
+}
+- (void)removeAllIndexes { [_items removeAllObjects]; }
+@end
+
+@interface NSBackgroundActivityScheduler : NSObject {
+    NSString *_identifier;
+    NSQualityOfService _qos;
+    BOOL _repeats;
+    NSTimeInterval _interval;
+    NSTimeInterval _tolerance;
+}
+- (instancetype)initWithIdentifier:(NSString *)identifier;
+@property (readonly, copy) NSString *identifier;
+@property NSQualityOfService qualityOfService;
+@property BOOL repeats;
+@property NSTimeInterval interval;
+@property NSTimeInterval tolerance;
+@property (readonly) BOOL shouldDefer;
+- (void)scheduleWithBlock:(void (^)(void (^completionHandler)(NSInteger result)))block;
+- (void)invalidate;
+@end
+
+@implementation NSBackgroundActivityScheduler
+- (instancetype)initWithIdentifier:(NSString *)identifier {
+    self = [super init];
+    if (self) _identifier = [identifier copy];
+    return self;
+}
+- (NSString *)identifier { return _identifier; }
+- (NSQualityOfService)qualityOfService { return _qos; }
+- (void)setQualityOfService:(NSQualityOfService)q { _qos = q; }
+- (BOOL)repeats { return _repeats; }
+- (void)setRepeats:(BOOL)r { _repeats = r; }
+- (NSTimeInterval)interval { return _interval; }
+- (void)setInterval:(NSTimeInterval)i { _interval = i; }
+- (NSTimeInterval)tolerance { return _tolerance; }
+- (void)setTolerance:(NSTimeInterval)t { _tolerance = t; }
+- (BOOL)shouldDefer { return NO; }
+- (void)scheduleWithBlock:(void (^)(void (^completionHandler)(NSInteger result)))block {}
+- (void)invalidate {}
+@end
+
+@interface NSUserNotification : NSObject
+@property (copy) NSString *title;
+@property (copy) NSString *subtitle;
+@property (copy) NSString *informativeText;
+@property (copy) NSString *identifier;
+@property (copy) NSDictionary *userInfo;
+@property (copy) NSString *soundName;
+@end
+@implementation NSUserNotification
+@end
+
+@interface NSUserNotificationCenter : NSObject
++ (NSUserNotificationCenter *)defaultUserNotificationCenter;
+@property (assign) id delegate;
+@property (readonly, copy) NSArray<NSUserNotification *> *deliveredNotifications;
+- (void)deliverNotification:(NSUserNotification *)notification;
+- (void)removeDeliveredNotification:(NSUserNotification *)notification;
+- (void)removeAllDeliveredNotifications;
+@end
+@implementation NSUserNotificationCenter
++ (NSUserNotificationCenter *)defaultUserNotificationCenter {
+    static NSUserNotificationCenter *shared;
+    if (!shared) shared = [self new];
+    return shared;
+}
+- (NSArray<NSUserNotification *> *)deliveredNotifications { return @[]; }
+- (void)deliverNotification:(NSUserNotification *)notification {}
+- (void)removeDeliveredNotification:(NSUserNotification *)notification {}
+- (void)removeAllDeliveredNotifications {}
+@end
+
+@interface NSURLConnection : NSObject
++ (NSData *)sendSynchronousRequest:(NSURLRequest *)request returningResponse:(NSURLResponse **)response error:(NSError **)error;
+- (instancetype)initWithRequest:(NSURLRequest *)request delegate:(id)delegate;
+- (instancetype)initWithRequest:(NSURLRequest *)request delegate:(id)delegate startImmediately:(BOOL)startImmediately;
+- (void)start;
+- (void)cancel;
+@end
+@implementation NSURLConnection
++ (NSData *)sendSynchronousRequest:(NSURLRequest *)request returningResponse:(NSURLResponse **)response error:(NSError **)error {
+    __block NSData *outData = nil;
+    __block NSURLResponse *outResp = nil;
+    __block NSError *outErr = nil;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    [[[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        outData = d;
+        outResp = r;
+        outErr = e;
+        dispatch_semaphore_signal(sem);
+    }] resume];
+    dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+    if (response) *response = outResp;
+    if (error) *error = outErr;
+    return outData;
+}
+- (instancetype)initWithRequest:(NSURLRequest *)request delegate:(id)delegate {
+    return [self initWithRequest:request delegate:delegate startImmediately:YES];
+}
+- (instancetype)initWithRequest:(NSURLRequest *)request delegate:(id)delegate startImmediately:(BOOL)startImmediately {
+    return [super init];
+}
+- (void)start {}
+- (void)cancel {}
+@end
+
+@interface NSMeasurement : NSObject <NSCopying>
+@property (readonly) double doubleValue;
+@property (readonly, copy) id unit;
+- (instancetype)initWithDoubleValue:(double)doubleValue unit:(id)unit;
+@end
+@implementation NSMeasurement
+- (instancetype)initWithDoubleValue:(double)doubleValue unit:(id)unit {
+    if ((self = [super init])) { _doubleValue = doubleValue; _unit = unit; }
+    return self;
+}
+- (id)copyWithZone:(NSZone *)zone { return self; }
+@end
+
+@implementation NSMeasurementFormatter {
+    NSMeasurementFormatterUnitOptions _unitOptions;
+    NSFormattingUnitStyle _unitStyle;
+    NSLocale *_locale;
+    NSNumberFormatter *_numberFormatter;
+}
+- (instancetype)init {
+    if ((self = [super init])) {
+        _unitStyle = NSFormattingUnitStyleMedium;
+        _locale = [NSLocale currentLocale];
+        _numberFormatter = [NSNumberFormatter new];
+        _numberFormatter.numberStyle = NSNumberFormatterDecimalStyle;
+    }
+    return self;
+}
+- (NSMeasurementFormatterUnitOptions)unitOptions { return _unitOptions; }
+- (void)setUnitOptions:(NSMeasurementFormatterUnitOptions)o { _unitOptions = o; }
+- (NSFormattingUnitStyle)unitStyle { return _unitStyle; }
+- (void)setUnitStyle:(NSFormattingUnitStyle)s { _unitStyle = s; }
+- (NSLocale *)locale { return _locale ?: [NSLocale currentLocale]; }
+- (void)setLocale:(NSLocale *)l { _locale = l ? [l copy] : [NSLocale currentLocale]; }
+- (NSNumberFormatter *)numberFormatter { return _numberFormatter ?: [NSNumberFormatter new]; }
+- (void)setNumberFormatter:(NSNumberFormatter *)nf { _numberFormatter = nf ?: [NSNumberFormatter new]; }
+- (NSString *)stringFromUnit:(id)unit {
+    if ([unit respondsToSelector:@selector(symbol)]) {
+        NSString *sym = [unit performSelector:@selector(symbol)];
+        if ([sym isKindOfClass:[NSString class]]) return sym;
+    }
+    return @"";
+}
+- (NSString *)stringFromMeasurement:(id)measurement {
+    double val = [measurement respondsToSelector:@selector(doubleValue)]
+        ? ((double (*)(id, SEL))objc_msgSend)(measurement, @selector(doubleValue)) : 0.0;
+    id unit = [measurement respondsToSelector:@selector(unit)] ? [measurement performSelector:@selector(unit)] : nil;
+    NSString *num = [self.numberFormatter stringFromNumber:@(val)] ?: [NSString stringWithFormat:@"%g", val];
+    NSString *sym = [self stringFromUnit:unit];
+    if (_unitOptions & NSMeasurementFormatterUnitOptionsTemperatureWithoutUnit) {
+        if ([sym isEqualToString:@"°C"] || [sym isEqualToString:@"°F"]) sym = @"°";
+    }
+    return sym.length ? [NSString stringWithFormat:@"%@%@", num, sym] : num;
+}
+- (NSString *)stringForObjectValue:(id)obj {
+    return [self stringFromMeasurement:obj];
+}
+@end
+
+@interface NSCalendar : NSObject <NSCopying>
+@property (class, readonly, copy) NSCalendar *currentCalendar;
+@property (class, readonly, strong) NSCalendar *autoupdatingCurrentCalendar;
+@property (readonly, copy) NSString *calendarIdentifier;
+@property (copy) NSLocale *locale;
+@property (copy) NSTimeZone *timeZone;
+@property NSUInteger firstWeekday;
+@property NSUInteger minimumDaysInFirstWeek;
++ (NSCalendar *)calendarWithIdentifier:(NSString *)ident;
+- (instancetype)initWithCalendarIdentifier:(NSString *)ident;
+@end
+@implementation NSCalendar {
+    NSString *_identifier;
+    NSLocale *_locale;
+    NSTimeZone *_timeZone;
+    NSUInteger _firstWeekday, _minimumDaysInFirstWeek;
+}
++ (NSCalendar *)currentCalendar {
+    static NSCalendar *c;
+    if (!c) c = [[self alloc] initWithCalendarIdentifier:@"gregorian"];
+    return c;
+}
++ (NSCalendar *)autoupdatingCurrentCalendar { return [self currentCalendar]; }
++ (NSCalendar *)calendarWithIdentifier:(NSString *)ident { return [[self alloc] initWithCalendarIdentifier:ident]; }
+- (instancetype)initWithCalendarIdentifier:(NSString *)ident {
+    if ((self = [super init])) {
+        _identifier = [ident copy] ?: @"gregorian";
+        _locale = [NSLocale currentLocale];
+        _timeZone = [NSTimeZone defaultTimeZone];
+        _firstWeekday = 1;
+        _minimumDaysInFirstWeek = 1;
+    }
+    return self;
+}
+- (instancetype)init { return [self initWithCalendarIdentifier:@"gregorian"]; }
+- (NSString *)calendarIdentifier { return _identifier; }
+- (NSLocale *)locale { return _locale; }
+- (void)setLocale:(NSLocale *)l { _locale = [l copy]; }
+- (NSTimeZone *)timeZone { return _timeZone; }
+- (void)setTimeZone:(NSTimeZone *)tz { _timeZone = [tz copy]; }
+- (NSUInteger)firstWeekday { return _firstWeekday; }
+- (void)setFirstWeekday:(NSUInteger)d { _firstWeekday = d; }
+- (NSUInteger)minimumDaysInFirstWeek { return _minimumDaysInFirstWeek; }
+- (void)setMinimumDaysInFirstWeek:(NSUInteger)d { _minimumDaysInFirstWeek = d; }
+- (id)copyWithZone:(NSZone *)zone {
+    NSCalendar *c = [[NSCalendar alloc] initWithCalendarIdentifier:_identifier];
+    c->_locale = [_locale copy];
+    c->_timeZone = [_timeZone copy];
+    c->_firstWeekday = _firstWeekday;
+    c->_minimumDaysInFirstWeek = _minimumDaysInFirstWeek;
+    return c;
+}
+@end

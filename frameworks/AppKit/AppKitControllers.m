@@ -169,3 +169,43 @@ void bn_tree_visibility(NSView *root, BOOL visible) {
 - (void)showWindow:(id)sender { [self.window makeKeyAndOrderFront:sender]; }
 - (void)close { [_window close]; }
 @end
+
+static const char kStoryboardInfoKey;
+static const char kStoryboardBundleKey;
+
+@implementation NSStoryboard (BittenStoryboard)
++ (NSStoryboard *)storyboardWithName:(NSString *)name bundle:(NSBundle *)bundle {
+    NSBundle *b = bundle ?: [NSBundle mainBundle];
+    NSStoryboard *sb = [NSStoryboard new];
+    objc_setAssociatedObject(sb, &kStoryboardBundleKey, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSString *path = [b pathForResource:name ofType:@"storyboardc"];
+    if (path) {
+        NSString *plistPath = [path stringByAppendingPathComponent:@"Info.plist"];
+        NSData *data = [NSData dataWithContentsOfFile:plistPath];
+        if (data) {
+            id plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+            if ([plist isKindOfClass:[NSDictionary class]]) {
+                objc_setAssociatedObject(sb, &kStoryboardInfoKey, plist, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        }
+    }
+    return sb;
+}
+- (id)instantiateInitialController {
+    NSDictionary *info = objc_getAssociatedObject(self, &kStoryboardInfoKey);
+    NSString *ident = info[@"NSStoryboardDesignatedEntryPointIdentifier"];
+    return ident ? [self instantiateControllerWithIdentifier:ident] : nil;
+}
+- (id)instantiateControllerWithIdentifier:(NSString *)identifier {
+    if (!identifier) return nil;
+    /* Try instantiating a class matching the identifier (or module.identifier). */
+    Class cls = NSClassFromString(identifier);
+    if (!cls) {
+        NSBundle *b = objc_getAssociatedObject(self, &kStoryboardBundleKey) ?: [NSBundle mainBundle];
+        NSString *exec = b.infoDictionary[@"CFBundleExecutable"];
+        if (exec.length) cls = NSClassFromString([NSString stringWithFormat:@"%@.%@", exec, identifier]);
+    }
+    if (cls) return [cls new];
+    return [NSViewController new];
+}
+@end

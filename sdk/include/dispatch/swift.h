@@ -32,12 +32,13 @@ __attribute__((swift_name("DispatchSourceSignal"))) @protocol OS_dispatch_source
 __attribute__((swift_name("DispatchSourceProcess"))) @protocol OS_dispatch_source_proc <OS_dispatch_source> @end
 __attribute__((swift_name("DispatchSourceUserDataAdd"))) @protocol OS_dispatch_source_data_add <OS_dispatch_source> @end
 __attribute__((swift_name("DispatchSourceUserDataOr"))) @protocol OS_dispatch_source_data_or <OS_dispatch_source> @end
+__attribute__((swift_name("DispatchSourceMemoryPressure"))) @protocol OS_dispatch_source_memorypressure <OS_dispatch_source> @end
 
 __attribute__((swift_name("DispatchSource")))
 @interface OS_dispatch_source : OS_dispatch_object <OS_dispatch_source, OS_dispatch_source_timer,
     OS_dispatch_source_read, OS_dispatch_source_write, OS_dispatch_source_vnode,
     OS_dispatch_source_signal, OS_dispatch_source_proc, OS_dispatch_source_data_add,
-    OS_dispatch_source_data_or>
+    OS_dispatch_source_data_or, OS_dispatch_source_memorypressure>
 @end
 
 /* Initializers Swift code calls, as in Apple's headers. Each names the C

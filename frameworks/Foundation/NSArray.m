@@ -86,6 +86,41 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
     if (wants_mutable(self)) return (__bridge_transfer id)CFArrayCreateMutableCopy(NULL, 0, CFA(array ?: @[]));
     return (__bridge_transfer id)CFArrayCreateCopy(NULL, CFA(array ?: @[]));
 }
++ (instancetype)arrayWithContentsOfFile:(NSString *)path { return [[self alloc] initWithContentsOfFile:path]; }
++ (instancetype)arrayWithContentsOfURL:(NSURL *)url { return [[self alloc] initWithContentsOfURL:url]; }
++ (instancetype)arrayWithContentsOfURL:(NSURL *)url error:(NSError **)error {
+    return [[self alloc] initWithContentsOfURL:url error:error];
+}
+- (instancetype)initWithContentsOfFile:(NSString *)path {
+    if (!path) return nil;
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data) return nil;
+    id plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+    if (![plist isKindOfClass:[NSArray class]]) return nil;
+    return [self initWithArray:(NSArray *)plist];
+}
+- (instancetype)initWithContentsOfURL:(NSURL *)url {
+    return [self initWithContentsOfURL:url error:NULL];
+}
+- (instancetype)initWithContentsOfURL:(NSURL *)url error:(NSError **)error {
+    if (!url) return nil;
+    NSData *data = [NSData dataWithContentsOfURL:url options:0 error:error];
+    if (!data) return nil;
+    id plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:error];
+    if (![plist isKindOfClass:[NSArray class]]) return nil;
+    return [self initWithArray:(NSArray *)plist];
+}
+- (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile {
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:self format:NSPropertyListXMLFormat_v1_0 options:0 error:NULL];
+    return data ? [data writeToFile:path atomically:useAuxiliaryFile] : NO;
+}
+- (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically {
+    return url.isFileURL ? [self writeToFile:url.path atomically:atomically] : NO;
+}
+- (BOOL)writeToURL:(NSURL *)url error:(NSError **)error {
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:self format:NSPropertyListXMLFormat_v1_0 options:0 error:error];
+    return data && url.isFileURL ? [data writeToURL:url options:NSDataWritingAtomic error:error] : NO;
+}
 
 - (NSUInteger)count { return (NSUInteger)CFArrayGetCount(CFA(self)); }
 - (id)objectAtIndex:(NSUInteger)index {

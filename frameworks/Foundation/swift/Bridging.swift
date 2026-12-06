@@ -7,6 +7,7 @@
 @_exported import Foundation
 @_exported import Darwin
 @_exported import Dispatch
+import CoreGraphics
 
 /// An Objective-C object converted to `T`: by bridging when T is
 /// bridgeable, by a cast otherwise.
@@ -27,6 +28,9 @@ internal func _openBridge<B: _ObjectiveCBridgeable>(_ type: B.Type, _ object: An
 // ---- String ------------------------------------------------------------------------
 
 extension String: _ObjectiveCBridgeable {
+  public init(_ nsString: NSString) {
+    self = String._unconditionallyBridgeFromObjectiveC(nsString)
+  }
   public typealias _ObjectiveCType = NSString
   public func _bridgeToObjectiveC() -> NSString {
     var copy = self
@@ -248,6 +252,145 @@ extension Bool: _ObjectiveCBridgeable {
     return true
   }
   public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> Bool { return source?.boolValue ?? false }
+}
+
+extension UInt: _ObjectiveCBridgeable {
+  public typealias _ObjectiveCType = NSNumber
+  public func _bridgeToObjectiveC() -> NSNumber { return NSNumber(value: self) }
+  public static func _forceBridgeFromObjectiveC(_ source: NSNumber, result: inout UInt?) { result = source.uintValue }
+  @discardableResult
+  public static func _conditionallyBridgeFromObjectiveC(_ source: NSNumber, result: inout UInt?) -> Bool {
+    result = source.uintValue
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> UInt { return source?.uintValue ?? 0 }
+}
+
+extension Int8: _ObjectiveCBridgeable {
+  public typealias _ObjectiveCType = NSNumber
+  public func _bridgeToObjectiveC() -> NSNumber { return NSNumber(value: self) }
+  public static func _forceBridgeFromObjectiveC(_ source: NSNumber, result: inout Int8?) { result = source.int8Value }
+  @discardableResult
+  public static func _conditionallyBridgeFromObjectiveC(_ source: NSNumber, result: inout Int8?) -> Bool {
+    result = source.int8Value
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> Int8 { return source?.int8Value ?? 0 }
+}
+
+extension UInt8: _ObjectiveCBridgeable {
+  public typealias _ObjectiveCType = NSNumber
+  public func _bridgeToObjectiveC() -> NSNumber { return NSNumber(value: self) }
+  public static func _forceBridgeFromObjectiveC(_ source: NSNumber, result: inout UInt8?) { result = source.uint8Value }
+  @discardableResult
+  public static func _conditionallyBridgeFromObjectiveC(_ source: NSNumber, result: inout UInt8?) -> Bool {
+    result = source.uint8Value
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> UInt8 { return source?.uint8Value ?? 0 }
+}
+
+extension Int16: _ObjectiveCBridgeable {
+  public typealias _ObjectiveCType = NSNumber
+  public func _bridgeToObjectiveC() -> NSNumber { return NSNumber(value: self) }
+  public static func _forceBridgeFromObjectiveC(_ source: NSNumber, result: inout Int16?) { result = source.int16Value }
+  @discardableResult
+  public static func _conditionallyBridgeFromObjectiveC(_ source: NSNumber, result: inout Int16?) -> Bool {
+    result = source.int16Value
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> Int16 { return source?.int16Value ?? 0 }
+}
+
+extension UInt16: _ObjectiveCBridgeable {
+  public typealias _ObjectiveCType = NSNumber
+  public func _bridgeToObjectiveC() -> NSNumber { return NSNumber(value: self) }
+  public static func _forceBridgeFromObjectiveC(_ source: NSNumber, result: inout UInt16?) { result = source.uint16Value }
+  @discardableResult
+  public static func _conditionallyBridgeFromObjectiveC(_ source: NSNumber, result: inout UInt16?) -> Bool {
+    result = source.uint16Value
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> UInt16 { return source?.uint16Value ?? 0 }
+}
+
+extension Int32: _ObjectiveCBridgeable {
+  public typealias _ObjectiveCType = NSNumber
+  public func _bridgeToObjectiveC() -> NSNumber { return NSNumber(value: self) }
+  public static func _forceBridgeFromObjectiveC(_ source: NSNumber, result: inout Int32?) { result = source.int32Value }
+  @discardableResult
+  public static func _conditionallyBridgeFromObjectiveC(_ source: NSNumber, result: inout Int32?) -> Bool {
+    result = source.int32Value
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> Int32 { return source?.int32Value ?? 0 }
+}
+
+extension UInt32: _ObjectiveCBridgeable {
+  public typealias _ObjectiveCType = NSNumber
+  public func _bridgeToObjectiveC() -> NSNumber { return NSNumber(value: self) }
+  public static func _forceBridgeFromObjectiveC(_ source: NSNumber, result: inout UInt32?) { result = source.uint32Value }
+  @discardableResult
+  public static func _conditionallyBridgeFromObjectiveC(_ source: NSNumber, result: inout UInt32?) -> Bool {
+    result = source.uint32Value
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> UInt32 { return source?.uint32Value ?? 0 }
+}
+
+extension Int64: _ObjectiveCBridgeable {
+  public typealias _ObjectiveCType = NSNumber
+  public func _bridgeToObjectiveC() -> NSNumber { return NSNumber(value: self) }
+  public static func _forceBridgeFromObjectiveC(_ source: NSNumber, result: inout Int64?) { result = source.int64Value }
+  @discardableResult
+  public static func _conditionallyBridgeFromObjectiveC(_ source: NSNumber, result: inout Int64?) -> Bool {
+    result = source.int64Value
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> Int64 { return source?.int64Value ?? 0 }
+}
+
+extension UInt64: _ObjectiveCBridgeable {
+  public typealias _ObjectiveCType = NSNumber
+  public func _bridgeToObjectiveC() -> NSNumber { return NSNumber(value: self) }
+  public static func _forceBridgeFromObjectiveC(_ source: NSNumber, result: inout UInt64?) { result = source.uint64Value }
+  @discardableResult
+  public static func _conditionallyBridgeFromObjectiveC(_ source: NSNumber, result: inout UInt64?) -> Bool {
+    result = source.uint64Value
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> UInt64 { return source?.uint64Value ?? 0 }
+}
+
+extension Int {
+  public init(truncating number: __shared NSNumber) { self = number.intValue }
+}
+extension UInt {
+  public init(truncating number: __shared NSNumber) { self = number.uintValue }
+}
+extension Int32 {
+  public init(truncating number: __shared NSNumber) { self = number.int32Value }
+}
+extension UInt32 {
+  public init(truncating number: __shared NSNumber) { self = number.uint32Value }
+}
+extension Int64 {
+  public init(truncating number: __shared NSNumber) { self = number.int64Value }
+}
+extension UInt64 {
+  public init(truncating number: __shared NSNumber) { self = number.uint64Value }
+}
+extension Double {
+  public init(truncating number: __shared NSNumber) { self = number.doubleValue }
+}
+extension Float {
+  public init(truncating number: __shared NSNumber) { self = number.floatValue }
+}
+extension Bool {
+  public init(truncating number: __shared NSNumber) { self = number.boolValue }
+}
+extension CGFloat {
+  public init(truncating number: __shared NSNumber) { self = CGFloat(number.doubleValue) }
 }
 
 // Objects print through -description and -debugDescription, as on macOS

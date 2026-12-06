@@ -111,6 +111,136 @@ DX_FN(host_page_size);
 static const char *d_mach_error_string(int e) { (void)e; return "(mach error)"; }
 DX_FN(mach_error_string);
 
+static int read_cpu_ticks(uint32_t *out, int max_cpus, uint32_t total[4]) {
+    memset(total, 0, 4 * sizeof(uint32_t));
+    FILE *f = fopen("/proc/stat", "r");
+    if (!f) return 0;
+    char line[512];
+    int ncpu = 0;
+    while (fgets(line, sizeof line, f)) {
+        if (strncmp(line, "cpu", 3)) break;
+        unsigned long long u = 0, n = 0, s = 0, id = 0, io = 0, irq = 0, sirq = 0, st = 0;
+        const char *p = line + 3;
+        int is_total = (*p == ' ');
+        while (*p && *p != ' ') p++;
+        sscanf(p, "%llu %llu %llu %llu %llu %llu %llu %llu", &u, &n, &s, &id, &io, &irq, &sirq, &st);
+        uint32_t ticks[4] = {(uint32_t)u, (uint32_t)(s + irq + sirq), (uint32_t)(id + io), (uint32_t)n};
+        if (is_total) {
+            memcpy(total, ticks, sizeof ticks);
+        } else if (out && ncpu < max_cpus) {
+            memcpy(out + ncpu * 4, ticks, sizeof ticks);
+            ncpu++;
+        } else if (!out) {
+            ncpu++;
+        }
+    }
+    fclose(f);
+    return ncpu;
+}
+
+static uint64_t meminfo_kb(const char *key) {
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return 0;
+    char line[256];
+    size_t klen = strlen(key);
+    uint64_t val = 0;
+    while (fgets(line, sizeof line, f)) {
+        if (!strncmp(line, key, klen) && line[klen] == ':') {
+            sscanf(line + klen + 1, "%llu", (unsigned long long *)&val);
+            break;
+        }
+    }
+    fclose(f);
+    return val;
+}
+
+static int d_host_info(uint32_t host, int flavor, int32_t *info, uint32_t *count) {
+    (void)host;
+    if (!info || !count) return 4; /* KERN_INVALID_ARGUMENT */
+    if (flavor == 1 /* HOST_BASIC_INFO */) {
+        int ncpu = (int)sysconf(_SC_NPROCESSORS_ONLN);
+        if (ncpu < 1) ncpu = 1;
+        uint64_t mem = meminfo_kb("MemTotal") * 1024ULL;
+        if (!mem) mem = 4ULL << 30;
+        struct {
+            int32_t max_cpus, avail_cpus;
+            uint32_t memory_size;
+            int32_t cpu_type, cpu_subtype, cpu_threadtype;
+            int32_t physical_cpu, physical_cpu_max, logical_cpu, logical_cpu_max;
+            uint64_t max_mem;
+        } basic = {
+            .max_cpus = ncpu, .avail_cpus = ncpu,
+            .memory_size = mem > UINT32_MAX ? UINT32_MAX : (uint32_t)mem,
+            .cpu_type = 0x01000007 /* CPU_TYPE_X86_64 */, .cpu_subtype = 3, .cpu_threadtype = 1,
+            .physical_cpu = ncpu, .physical_cpu_max = ncpu,
+            .logical_cpu = ncpu, .logical_cpu_max = ncpu,
+            .max_mem = mem,
+        };
+        uint32_t words = (uint32_t)(sizeof basic / sizeof(int32_t));
+        uint32_t n = *count < words ? *count : words;
+        memcpy(info, &basic, n * sizeof(int32_t));
+        *count = n;
+        return 0;
+    }
+    if (flavor == 3 /* HOST_CPU_LOAD_INFO */) {
+        uint32_t total[4];
+        read_cpu_ticks(NULL, 0, total);
+        uint32_t n = *count < 4 ? *count : 4;
+        memcpy(info, total, n * sizeof(uint32_t));
+        *count = n;
+        return 0;
+    }
+    if (flavor == 2 /* HOST_VM_INFO */ || flavor == 4 /* HOST_VM_INFO64 */) {
+        uint64_t total_kb = meminfo_kb("MemTotal");
+        uint64_t free_kb = meminfo_kb("MemFree");
+        uint64_t avail_kb = meminfo_kb("MemAvailable");
+        uint64_t active_kb = meminfo_kb("Active");
+        uint64_t inactive_kb = meminfo_kb("Inactive");
+        uint64_t slab_kb = meminfo_kb("Slab");
+        memset(info, 0, (*count) * sizeof(int32_t));
+        uint32_t pg_free = (uint32_t)(free_kb / 4);
+        uint32_t pg_active = (uint32_t)(active_kb / 4);
+        uint32_t pg_inactive = (uint32_t)(inactive_kb / 4);
+        uint32_t pg_wire = (uint32_t)(slab_kb / 4);
+        if (!pg_active && total_kb > avail_kb) pg_active = (uint32_t)((total_kb - avail_kb) / 4);
+        if (*count >= 4) {
+            ((uint32_t *)info)[0] = pg_free;
+            ((uint32_t *)info)[1] = pg_active;
+            ((uint32_t *)info)[2] = pg_inactive;
+            ((uint32_t *)info)[3] = pg_wire;
+        }
+        return 0;
+    }
+    memset(info, 0, (*count) * sizeof(int32_t));
+    return 0;
+}
+DX_FN(host_info);
+DX_EXPORT("_host_statistics", d_host_info);
+DX_EXPORT("_host_statistics64", d_host_info);
+
+static int d_host_processor_info(uint32_t host, int flavor, uint32_t *out_ncpu,
+                                 int32_t **out_info, uint32_t *out_count) {
+    (void)host;
+    if (!out_ncpu || !out_info || !out_count) return 4;
+    int ncpu = (int)sysconf(_SC_NPROCESSORS_ONLN);
+    if (ncpu < 1) ncpu = 1;
+    uint32_t per = (flavor == 2 /* PROCESSOR_CPU_LOAD_INFO */) ? 4 : 5;
+    size_t bytes = (size_t)ncpu * per * sizeof(int32_t);
+    size_t map_sz = (bytes + 4095) & ~(size_t)4095;
+    int32_t *buf = mmap(NULL, map_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (buf == MAP_FAILED) return 2;
+    if (flavor == 2) {
+        uint32_t total[4];
+        int got = read_cpu_ticks((uint32_t *)buf, ncpu, total);
+        if (got > 0) ncpu = got;
+    }
+    *out_ncpu = (uint32_t)ncpu;
+    *out_info = buf;
+    *out_count = (uint32_t)ncpu * per;
+    return 0;
+}
+DX_FN(host_processor_info);
+
 static uint64_t d_mach_absolute_time(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);

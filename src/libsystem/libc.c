@@ -781,7 +781,14 @@ DX_FN(nl_langinfo_l);
 DX_PASS(mbstowcs); DX_PASS(wcstombs); DX_PASS(mbrtowc); DX_PASS(wcrtomb); DX_PASS(mbtowc);
 DX_PASS(wctomb); DX_PASS(mblen); DX_PASS(wcslen); DX_PASS(wcwidth); DX_PASS(mbsinit);
 DX_PASS(mbsrtowcs); DX_PASS(wcscmp); DX_PASS(wmemcpy); DX_PASS(wmemset); DX_PASS(wmemchr);
-DX_PASS(wmemcmp); DX_PASS(wmemmove); DX_PASS(btowc); DX_PASS(wctob);
+DX_PASS(wmemcmp); DX_PASS(wmemmove); DX_PASS(btowc); DX_PASS(wctob); DX_PASS(wcsstr);
+DX_PASS(pause); DX_PASS(mkstemps);
+
+static long d_times(void *buf) {
+    if (buf) memset(buf, 0, 32);
+    return 0;
+}
+DX_FN(times);
 
 /* src/loader/chkstk.S */
 extern void dx_chkstk_darwin(void);

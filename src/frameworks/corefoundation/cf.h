@@ -140,6 +140,7 @@ enum {
 struct cf_string *d_CFStringCreateWithCString(const void *, const char *, CFStringEncoding);
 struct cf_string *d_CFStringCreateCopy(const void *, const struct cf_string *);
 const char *d_CFStringGetCStringPtr(const struct cf_string *, CFStringEncoding);
+Boolean d_CFStringGetCString(const struct cf_string *, char *, CFIndex, CFStringEncoding);
 struct cf_string *d___CFStringMakeConstantString(const char *);
 
 struct cf_data *d_CFDataCreate(const void *, const uint8_t *, CFIndex);

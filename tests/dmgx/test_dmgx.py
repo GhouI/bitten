@@ -349,7 +349,7 @@ class FilesystemTest(unittest.TestCase):
         self.image.write_bytes(image)
         result = self.run_tool("list", check=False)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("APFS images are not supported yet", result.stderr)
+        self.assertIn("invalid APFS block size", result.stderr)
 
     def test_partition_schemes(self):
         volume = hfs_volume()

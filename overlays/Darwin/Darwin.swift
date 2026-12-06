@@ -33,6 +33,7 @@ public var S_IXOTH: mode_t { return mode_t(0o000001) }
 public var S_ISUID: mode_t { return mode_t(0o004000) }
 public var S_ISGID: mode_t { return mode_t(0o002000) }
 public var S_ISVTX: mode_t { return mode_t(0o001000) }
+public var noErr: Int32 { return 0 }
 
 // ---- variadic calls ---------------------------------------------------------
 // Swift cannot call C variadic functions; these go through the fixed-argument

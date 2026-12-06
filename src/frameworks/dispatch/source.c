@@ -17,12 +17,13 @@
 
 #include "internal.h"
 
-enum source_kind { SRC_TIMER, SRC_READ, SRC_WRITE, SRC_SIGNAL, SRC_PROC, SRC_ADD, SRC_OR, SRC_VNODE };
+enum source_kind { SRC_TIMER, SRC_READ, SRC_WRITE, SRC_SIGNAL, SRC_PROC, SRC_ADD, SRC_OR, SRC_VNODE, SRC_MEMPRESSURE };
 
 struct source_type { enum source_kind kind; };
 static const struct source_type timer_type = { SRC_TIMER }, read_type = { SRC_READ },
     write_type = { SRC_WRITE }, signal_type = { SRC_SIGNAL }, proc_type = { SRC_PROC },
-    add_type = { SRC_ADD }, or_type = { SRC_OR }, vnode_type = { SRC_VNODE };
+    add_type = { SRC_ADD }, or_type = { SRC_OR }, vnode_type = { SRC_VNODE },
+    mempressure_type = { SRC_MEMPRESSURE };
 
 #define EXPORT_TYPE(name, type) \
     DX_EXPORT("_dispatch_source_type_" #name, &type); \
@@ -36,6 +37,7 @@ EXPORT_TYPE(proc, proc_type);
 EXPORT_TYPE(data_add, add_type);
 EXPORT_TYPE(data_or, or_type);
 EXPORT_TYPE(vnode, vnode_type);
+EXPORT_TYPE(memorypressure, mempressure_type);
 
 enum {
     PROC_EXIT = 0x80000000u,
@@ -206,7 +208,7 @@ static void merge_data(struct dispatch_source *source, unsigned long data) {
     case SRC_ADD: case SRC_TIMER: case SRC_SIGNAL:
         source->data += data;
         break;
-    case SRC_OR: case SRC_PROC: case SRC_VNODE:
+    case SRC_OR: case SRC_PROC: case SRC_VNODE: case SRC_MEMPRESSURE:
         source->data |= data;
         break;
     case SRC_READ: case SRC_WRITE:
@@ -497,6 +499,8 @@ static struct dispatch_source *d_dispatch_source_create(const struct source_type
     switch (source->kind) {
     case SRC_TIMER: case SRC_ADD: case SRC_OR:
         if (handle || (source->kind != SRC_TIMER && mask)) goto invalid;
+        break;
+    case SRC_MEMPRESSURE:
         break;
     case SRC_READ: case SRC_WRITE:
         if (mask || handle > INT_MAX) goto invalid;

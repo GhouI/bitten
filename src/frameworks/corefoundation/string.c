@@ -218,7 +218,7 @@ static Boolean encode(const struct cf_string *s, CFStringEncoding encoding, Bool
     return ok;
 }
 
-static Boolean d_CFStringGetCString(const struct cf_string *s, char *buffer, CFIndex capacity,
+Boolean d_CFStringGetCString(const struct cf_string *s, char *buffer, CFIndex capacity,
                                     CFStringEncoding encoding) {
     s = CF_STR(s);
     size_t terminator = encoding == CF_UTF16 || encoding == CF_UTF16BE || encoding == CF_UTF16LE ? 2 : 1;
