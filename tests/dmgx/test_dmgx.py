@@ -351,6 +351,146 @@ class FilesystemTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("invalid APFS block size", result.stderr)
 
+    def test_apfs_extract(self):
+        bs = 4096
+        nblks = 16
+        img = bytearray(nblks * bs)
+
+        def fletcher64(blk):
+            words = struct.unpack_from(f"<{(len(blk) - 8) // 4}I", blk, 8)
+            s1 = s2 = 0
+            for w in words:
+                s1 = (s1 + w) % 0xffffffff
+                s2 = (s2 + s1) % 0xffffffff
+            c1 = 0xffffffff - ((s1 + s2) % 0xffffffff)
+            c2 = 0xffffffff - ((s1 + c1) % 0xffffffff)
+            return (c2 << 32) | c1
+
+        def finalize(blk_idx, oid, xid, otype, subtype=0):
+            off = blk_idx * bs
+            struct.pack_into("<QQII", img, off + 8, oid, xid, otype, subtype)
+            struct.pack_into("<Q", img, off, fletcher64(img[off:off + bs]))
+
+        def make_btree_leaf(blk_idx, oid, xid, entries, fixed=False):
+            off = blk_idx * bs
+            flags = 0x0003 | (0x0004 if fixed else 0)
+            toc_len = len(entries) * (4 if fixed else 8)
+            key_area = bytearray()
+            val_area = bytearray()
+            toc = bytearray()
+            val_cursor = 0
+            for k, v in entries:
+                koff = len(key_area)
+                key_area.extend(k)
+                val_cursor += len(v)
+                voff = val_cursor
+                val_area = bytearray(v) + val_area
+                if fixed:
+                    toc.extend(struct.pack("<HH", koff, voff))
+                else:
+                    toc.extend(struct.pack("<HHHH", koff, len(k), voff, len(v)))
+            struct.pack_into("<HHIHHHH", img, off + 32, flags, 0, len(entries), 0, toc_len, 0, 0)
+            img[off + 56:off + 56 + len(toc)] = toc
+            kbase = off + 56 + toc_len
+            img[kbase:kbase + len(key_area)] = key_area
+            vbase = off + bs - 40
+            img[vbase - len(val_area):vbase] = val_area
+            # btree_info_t (40 bytes at end of root node): flags, node_size, key_size, val_size
+            if fixed and entries:
+                struct.pack_into("<IIII", img, vbase, 0, bs, len(entries[0][0]), len(entries[0][1]))
+            finalize(blk_idx, oid, xid, 2, 0xb)
+
+        # Block 0: NXSB container superblock
+        img[32:36] = b"NXSB"
+        struct.pack_into("<IQ", img, 36, bs, nblks)
+        struct.pack_into("<IIQ", img, 104, 0, 0, 0)  # no checkpoint descriptor scan
+        struct.pack_into("<Q", img, 160, 1)          # nx_omap_oid = block 1
+        struct.pack_into("<Q", img, 184, 100)        # fs_oid[0] = 100
+        finalize(0, 1, 1, 1)
+
+        # Block 1: container OMAP header -> tree at block 2
+        struct.pack_into("<Q", img, 1 * bs + 48, 2)
+        finalize(1, 1, 1, 0xb)
+        # Block 2: container OMAP leaf mapping oid 100 -> paddr 3 (APSB)
+        make_btree_leaf(2, 2, 1, [(struct.pack("<QQ", 100, 1), struct.pack("<IIQ", 0, bs, 3))], fixed=True)
+
+        # Block 3: APSB volume superblock
+        off3 = 3 * bs
+        img[off3 + 32:off3 + 36] = b"APSB"
+        struct.pack_into("<Q", img, off3 + 128, 4)   # vol_omap_oid = block 4
+        struct.pack_into("<Q", img, off3 + 136, 200) # root_tree_oid = 200 (virtual)
+        img[off3 + 704:off3 + 713] = b"APFSynth\0"
+        finalize(3, 100, 1, 0xd)
+
+        # Block 4: volume OMAP header -> tree at block 5
+        struct.pack_into("<Q", img, 4 * bs + 48, 5)
+        finalize(4, 4, 1, 0xb)
+        # Block 5: volume OMAP leaf mapping virtual oid 200 -> paddr 6 (catalog root)
+        make_btree_leaf(5, 5, 1, [(struct.pack("<QQ", 200, 1), struct.pack("<IIQ", 0, bs, 6))], fixed=True)
+
+        # Block 7: file data for hello.txt
+        payload = b"Hello APFS from bitten!"
+        img[7 * bs:7 * bs + len(payload)] = payload
+
+        def apfs_inode(oid, mode, size=0, name=""):
+            k = struct.pack("<Q", (3 << 60) | oid)
+            v = bytearray(struct.pack("<QQQQQQQIIIIIIHHQ", 2, oid, 0, 1700000000 * 10**9, 0, 0, 0, 1, 0, 0, 0, 0, 0, mode, 0, size))
+            exts = []
+            if name:
+                exts.append((4, name.encode() + b"\0"))
+            if size:
+                exts.append((8, struct.pack("<QQQQQ", size, bs, 0, 0, 0)))
+            v.extend(struct.pack("<HH", len(exts), 0))
+            for xt, xd in exts:
+                v.extend(struct.pack("<BBH", xt, 0, len(xd)))
+            for _, xd in exts:
+                v.extend(xd + bytes((-len(xd)) & 7))
+            return k, bytes(v)
+
+        def apfs_drec(parent, name, child):
+            nb = name.encode() + b"\0"
+            k = struct.pack("<QI", (9 << 60) | parent, len(nb)) + nb
+            v = struct.pack("<QQH", child, 0, 0)
+            return k, v
+
+        def apfs_extent(oid, size, pblk):
+            k = struct.pack("<QQ", (8 << 60) | oid, 0)
+            v = struct.pack("<QQQ", size, pblk, 0)
+            return k, v
+
+        def apfs_symlink_xattr(oid, target):
+            nb = b"com.apple.fs.symlink\0"
+            k = struct.pack("<QH", (4 << 60) | oid, len(nb)) + nb
+            tb = target.encode() + b"\0"
+            v = struct.pack("<HH", 2, len(tb)) + tb
+            return k, v
+
+        # Block 6: catalog leaf with root(2), dir(10), file(11), symlink(12)
+        cat_entries = [
+            apfs_inode(2, stat.S_IFDIR | 0o755),
+            apfs_inode(10, stat.S_IFDIR | 0o755, name="sub"),
+            apfs_inode(11, stat.S_IFREG | 0o644, size=len(payload), name="hello.txt"),
+            apfs_inode(12, stat.S_IFLNK | 0o777, name="link"),
+            apfs_drec(2, "sub", 10),
+            apfs_drec(10, "hello.txt", 11),
+            apfs_drec(2, "link", 12),
+            apfs_extent(11, bs, 7),
+            apfs_symlink_xattr(12, "sub/hello.txt"),
+        ]
+        make_btree_leaf(6, 200, 1, cat_entries, fixed=False)
+
+        self.image.write_bytes(img)
+        info = self.run_tool("info").stdout
+        self.assertIn("Filesystem: APFS", info)
+        self.assertIn("APFSynth", info)
+        listed = self.run_tool("list").stdout.splitlines()
+        self.assertIn("sub/hello.txt", listed)
+        self.assertIn("link", listed)
+        out = self.root / "apfs-out"
+        self.run_tool("extract", out)
+        self.assertEqual((out / "sub" / "hello.txt").read_bytes(), payload)
+        self.assertEqual(os.readlink(out / "link"), "sub/hello.txt")
+
     def test_partition_schemes(self):
         volume = hfs_volume()
         apm = bytearray(8 * SECTOR) + volume

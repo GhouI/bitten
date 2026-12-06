@@ -190,8 +190,8 @@ extension Never: Scene {}
 
 @resultBuilder
 public struct SceneBuilder {
-  @_alwaysEmitIntoClient public static func buildExpression<Content: Scene>(_ content: Content) -> Content { content }
-  @_alwaysEmitIntoClient public static func buildBlock<Content: Scene>(_ content: Content) -> Content { content }
+  @inlinable public static func buildExpression<Content: Scene>(_ content: Content) -> Content { content }
+  @inlinable public static func buildBlock<Content: Scene>(_ content: Content) -> Content { content }
   @_alwaysEmitIntoClient
   public static func buildBlock<each Content: Scene>(_ content: repeat each Content) -> some Scene {
     return _TupleScene((repeat each content))

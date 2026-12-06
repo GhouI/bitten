@@ -448,6 +448,49 @@ static int32_t d_AXUIElementCopyElementAtPosition(CFTypeRef app, float x, float 
 }
 DX_FN(AXUIElementCopyElementAtPosition);
 
+static int32_t d_AXUIElementCopyMultipleAttributeValues(CFTypeRef element, CFTypeRef attrs, uint32_t opts, CFTypeRef *values) {
+    (void)element; (void)attrs; (void)opts;
+    if (values) *values = NULL;
+    return -25205;
+}
+DX_FN(AXUIElementCopyMultipleAttributeValues);
+
+static unsigned long d_AXUIElementGetTypeID(void) { return 901; }
+DX_FN(AXUIElementGetTypeID);
+static unsigned long d_AXValueGetTypeID(void) { return 902; }
+DX_FN(AXValueGetTypeID);
+static uint32_t d_AXValueGetType(CFTypeRef value) { (void)value; return 0; }
+DX_FN(AXValueGetType);
+static int32_t d_AXObserverCreate(int32_t pid, void *cb, CFTypeRef *out) {
+    (void)pid; (void)cb;
+    if (out) *out = NULL;
+    return -25204;
+}
+DX_FN(AXObserverCreate);
+static int32_t d_AXObserverAddNotification(CFTypeRef obs, CFTypeRef el, CFTypeRef notif, void *refcon) {
+    (void)obs; (void)el; (void)notif; (void)refcon;
+    return 0;
+}
+DX_FN(AXObserverAddNotification);
+static int32_t d_AXObserverRemoveNotification(CFTypeRef obs, CFTypeRef el, CFTypeRef notif) {
+    (void)obs; (void)el; (void)notif;
+    return 0;
+}
+DX_FN(AXObserverRemoveNotification);
+static CFTypeRef d_AXObserverGetRunLoopSource(CFTypeRef obs) { (void)obs; return NULL; }
+DX_FN(AXObserverGetRunLoopSource);
+
+static int32_t d_AddEventTypesToHandler(void *handler, uint32_t n, const void *list) {
+    (void)handler; (void)n; (void)list;
+    return 0;
+}
+DX_FN(AddEventTypesToHandler);
+static int32_t d_RemoveEventTypesFromHandler(void *handler, uint32_t n, const void *list) {
+    (void)handler; (void)n; (void)list;
+    return 0;
+}
+DX_FN(RemoveEventTypesFromHandler);
+
 static uint8_t d_AXValueGetValue(CFTypeRef value, uint32_t type, void *out) {
     (void)value; (void)type; (void)out;
     return 0;

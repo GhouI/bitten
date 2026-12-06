@@ -2,6 +2,7 @@
 // segmented controls, text fields, scroll views, toolbars built from their
 // delegate, alerts, popovers, the status bar, colours and attributed text.
 #import <AppKit/AppKit.h>
+#import <objc/message.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -118,6 +119,53 @@ int main(void) {
         CHECK(well.isActive);
         [well deactivate];
         CHECK(!well.isActive);
+
+        /* Icon-only NSButton created via initWithFrame: + setImage: uses NSImageOnly
+         * instead of drawing default "Button" text; explicit title keeps NSImageLeft. */
+        NSImage *sym = [NSImage imageWithSystemSymbolName:@"gearshape" accessibilityDescription:nil];
+        NSButton *iconBtn = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 18, 18)];
+        iconBtn.image = sym;
+        CHECK(iconBtn.imagePosition == NSImageOnly);
+        NSButton *titledBtn = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 80, 24)];
+        titledBtn.title = @"Settings";
+        titledBtn.image = sym;
+        CHECK(titledBtn.imagePosition == NSImageLeft);
+
+        /* NSSlider updates doubleValue and fires action on mouse events. */
+        NSWindow *sw = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 220, 60)
+                                                   styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        NSSlider *slider = [[NSSlider alloc] initWithFrame:NSMakeRect(10, 10, 200, 21)];
+        ((void (*)(id, SEL, double))objc_msgSend)(slider, @selector(setMinValue:), 0.0);
+        ((void (*)(id, SEL, double))objc_msgSend)(slider, @selector(setMaxValue:), 100.0);
+        slider.doubleValue = 75;
+        slider.target = t;
+        slider.action = @selector(click:);
+        [sw.contentView addSubview:slider];
+        int prevClicks = t.clicks;
+        NSEvent *upEv = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:NSMakePoint(60, 20)
+                                      modifierFlags:0 timestamp:0 windowNumber:sw.windowNumber
+                                            context:nil eventNumber:0 clickCount:1 pressure:1];
+        [slider mouseUp:upEv];
+        CHECK(slider.doubleValue > 10 && slider.doubleValue < 40 && t.clicks == prevClicks + 1);
+
+        /* NSView layout direction, NSColor alternating rows, NSMenu extras. */
+        NSUserInterfaceLayoutDirection dir = ((NSUserInterfaceLayoutDirection (*)(id, SEL))objc_msgSend)(sv, @selector(userInterfaceLayoutDirection));
+        CHECK(dir == NSUserInterfaceLayoutDirectionLeftToRight);
+        NSArray<NSColor *> *altColors = ((NSArray *(*)(id, SEL))objc_msgSend)([NSColor class], @selector(alternatingContentBackgroundColors));
+        CHECK(altColors.count == 2);
+        NSMenu *pm = [[NSMenu alloc] initWithTitle:@"P"];
+        NSMenuItem *pi = [[NSMenuItem alloc] initWithTitle:@"Sub" action:NULL keyEquivalent:@""];
+        NSMenu *sm = [[NSMenu alloc] initWithTitle:@"S"];
+        [pm addItem:pi];
+        ((void (*)(id, SEL, id, id))objc_msgSend)(pm, @selector(setSubmenu:forItem:), sm, pi);
+        CHECK(pi.submenu == sm);
+
+        /* NSDictionary KVC & NSUserDefaultsController. */
+        NSDictionary *kd = @{ @"alpha" : @123 };
+        CHECK([[kd valueForKey:@"alpha"] isEqual:@123]);
+        CHECK([kd valueForKey:@"missing"] == nil);
+        id udc = ((id (*)(id, SEL))objc_msgSend)([NSUserDefaultsController class], @selector(sharedUserDefaultsController));
+        CHECK(udc != nil);
 
         puts("appkit controls ok");
     }

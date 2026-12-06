@@ -33,6 +33,23 @@ void CFDictionarySetValue(void *, const void *, const void *);
 void CFDictionaryRemoveAllValues(void *);
 long CFDictionaryGetCount(const void *);
 void CFRelease(Ref);
+Ref CFAutorelease(Ref);
+void *IOBSDNameMatching(unsigned int, unsigned int, const char *);
+void _os_activity_initiate_f(void *, const char *, unsigned int, void *, void (*)(void *));
+struct d_utimbuf { int64_t actime; int64_t modtime; };
+int utime(const char *, const struct d_utimbuf *);
+int open(const char *, int, ...);
+int unlink(const char *);
+int sqlite3_open_v2(const char *, void **, int, const char *);
+int sqlite3_close(void *);
+int sqlite3_exec(void *, const char *, int (*)(void *, int, char **, char **), void *, char **);
+int sqlite3_prepare_v2(void *, const char *, int, void **, const char **);
+int sqlite3_step(void *);
+int sqlite3_column_int(void *, int);
+const unsigned char *sqlite3_column_text(void *, int);
+int sqlite3_finalize(void *);
+
+static void act_cb(void *ctx) { *(int *)ctx = 77; }
 
 static void *reentrant_dict;
 static int reentrant_releases;
@@ -101,6 +118,36 @@ int main(void) {
     void *d = reentrant_dict;
     reentrant_dict = 0;
     CFRelease(d);
+
+    /* 4. SQLite3 bridge works end-to-end on an in-memory database. */
+    void *db = 0;
+    CHECK(sqlite3_open_v2(":memory:", &db, 6 /* READWRITE|CREATE */, 0) == 0 && db != 0);
+    CHECK(sqlite3_exec(db, "CREATE TABLE kv(k INT, v TEXT); INSERT INTO kv VALUES(7, 'bitten');", 0, 0, 0) == 0);
+    void *stmt = 0;
+    CHECK(sqlite3_prepare_v2(db, "SELECT k, v FROM kv;", -1, &stmt, 0) == 0 && stmt != 0);
+    CHECK(sqlite3_step(stmt) == 100 /* SQLITE_ROW */);
+    CHECK(sqlite3_column_int(stmt, 0) == 7);
+    const unsigned char *txt = sqlite3_column_text(stmt, 1);
+    CHECK(txt != 0 && txt[0] == 'b' && txt[5] == 'n' && txt[6] == 0);
+    CHECK(sqlite3_finalize(stmt) == 0);
+    CHECK(sqlite3_close(db) == 0);
+
+    /* 5. utime, IOBSDNameMatching, and _os_activity_initiate_f. */
+    const char *tmp = "/tmp/bitten_reg_utime.tmp";
+    int ufd = open(tmp, 0x0602 /* O_RDWR|O_CREAT|O_TRUNC */, 0644);
+    CHECK(ufd >= 0);
+    close(ufd);
+    struct d_utimbuf tb = { 1700000000LL, 1700000100LL };
+    CHECK(utime(tmp, &tb) == 0);
+    unlink(tmp);
+
+    void *m = IOBSDNameMatching(0, 0, "disk0s1");
+    CHECK(m != 0);
+    CFRelease(m);
+
+    int act_ran = 0;
+    _os_activity_initiate_f(0, "test", 0, &act_ran, act_cb);
+    CHECK(act_ran == 77);
 
     puts("c regressions ok");
     return 0;

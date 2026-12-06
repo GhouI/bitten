@@ -225,6 +225,29 @@ private func testFoundation() -> Int {
     bad |= 32
   }
 
+  // 6. StringProtocol.cString(using:), String.availableStringEncodings & ==, Decimal pow, URL(for:in:).
+  if let cs = "hi".cString(using: .utf8) {
+    if cs != [104, 105, 0] { bad |= 64 }
+  } else {
+    bad |= 64
+  }
+  if !String.availableStringEncodings.contains(.utf8) { bad |= 128 }
+  if Foundation.pow(Decimal(2), 10) != Decimal(1024) { bad |= 256 }
+  if (try? URL(for: .cachesDirectory, in: .userDomainMask, create: false)) == nil { bad |= 512 }
+
+  // 7. Measurement<UnitTemperature> + MeasurementFormatter, NSNumber integer bridging, NSArray fast enumeration.
+  let tempC = Measurement(value: 100.0, unit: UnitTemperature.celsius)
+  let tempF = tempC.converted(to: .fahrenheit)
+  if abs(tempF.value - 212.0) > 0.01 { bad |= 1024 }
+  let mf = MeasurementFormatter()
+  if mf.string(from: tempC).isEmpty { bad |= 2048 }
+  let numAny: Any = NSNumber(value: 42 as UInt32)
+  if (numAny as? UInt32) != 42 { bad |= 4096 }
+  let nsArr: NSArray = ["one", "two", "three"]
+  var seen = 0
+  for _ in nsArr { seen += 1 }
+  if seen != 3 { bad |= 8192 }
+
   return bad
 }
 
