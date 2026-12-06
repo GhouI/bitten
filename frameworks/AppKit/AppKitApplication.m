@@ -131,6 +131,8 @@ OBJ_PROP(NSMenu *, helpMenu, setHelpMenu, "helpMenu")
 - (NSApplicationPresentationOptions)currentSystemPresentationOptions { return self.presentationOptions; }
 - (NSApplicationOcclusionState)occlusionState { return NSApplicationOcclusionStateVisible; }
 - (NSUserInterfaceLayoutDirection)userInterfaceLayoutDirection { return NSUserInterfaceLayoutDirectionLeftToRight; }
+- (void)disableRelaunchOnLogin {}
+- (void)enableRelaunchOnLogin {}
 - (BOOL)isAutomaticCustomizeTouchBarMenuItemEnabled { return NO; }
 - (void)setAutomaticCustomizeTouchBarMenuItemEnabled:(BOOL)e {}
 - (void)replyToApplicationShouldTerminate:(BOOL)shouldTerminate {

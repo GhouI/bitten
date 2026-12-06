@@ -67,6 +67,163 @@ extension Settings: _PrimitiveScene {
   func _makeWindows(_ host: _AppHost) { host.registerWindow(id: "settings", title: "Settings", content: content) }
 }
 
+// MARK: - MenuBarExtra
+
+public protocol MenuBarExtraStyle {}
+public struct AutomaticMenuBarExtraStyle: MenuBarExtraStyle { public init() {} }
+public struct MenuMenuBarExtraStyle: MenuBarExtraStyle { public init() {} }
+public struct WindowMenuBarExtraStyle: MenuBarExtraStyle { public init() {} }
+
+extension MenuBarExtraStyle where Self == AutomaticMenuBarExtraStyle {
+  public static var automatic: AutomaticMenuBarExtraStyle { return AutomaticMenuBarExtraStyle() }
+}
+extension MenuBarExtraStyle where Self == MenuMenuBarExtraStyle {
+  public static var menu: MenuMenuBarExtraStyle { return MenuMenuBarExtraStyle() }
+}
+extension MenuBarExtraStyle where Self == WindowMenuBarExtraStyle {
+  public static var window: WindowMenuBarExtraStyle { return WindowMenuBarExtraStyle() }
+}
+
+public struct MenuBarExtra<Label: View, Content: View>: Scene {
+  let title: String
+  let systemImage: String?
+  let isInserted: Binding<Bool>?
+  let content: () -> Content
+  let label: () -> Label
+
+  public init(isInserted: Binding<Bool>, @ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
+    self.title = ""
+    self.systemImage = nil
+    self.isInserted = isInserted
+    let made = content()
+    self.content = { made }
+    let madeLabel = label()
+    self.label = { madeLabel }
+  }
+  public init(@ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
+    self.title = ""
+    self.systemImage = nil
+    self.isInserted = nil
+    let made = content()
+    self.content = { made }
+    let madeLabel = label()
+    self.label = { madeLabel }
+  }
+  public typealias Body = Never
+  public var body: Never { fatalError("MenuBarExtra has no body") }
+}
+
+extension MenuBarExtra where Label == Text {
+  public init(_ titleKey: LocalizedStringKey, isInserted: Binding<Bool>, @ViewBuilder content: () -> Content) {
+    self.title = titleKey.key
+    self.systemImage = nil
+    self.isInserted = isInserted
+    let made = content()
+    self.content = { made }
+    self.label = { Text(titleKey) }
+  }
+  public init(_ titleKey: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+    self.title = titleKey.key
+    self.systemImage = nil
+    self.isInserted = nil
+    let made = content()
+    self.content = { made }
+    self.label = { Text(titleKey) }
+  }
+  public init<S: StringProtocol>(_ title: S, isInserted: Binding<Bool>, @ViewBuilder content: () -> Content) {
+    let s = String(title)
+    self.title = s
+    self.systemImage = nil
+    self.isInserted = isInserted
+    let made = content()
+    self.content = { made }
+    self.label = { Text(s) }
+  }
+  public init<S: StringProtocol>(_ title: S, @ViewBuilder content: () -> Content) {
+    let s = String(title)
+    self.title = s
+    self.systemImage = nil
+    self.isInserted = nil
+    let made = content()
+    self.content = { made }
+    self.label = { Text(s) }
+  }
+}
+
+extension MenuBarExtra where Label == SwiftUI.Label<Text, Image> {
+  public init(_ titleKey: LocalizedStringKey, systemImage: String, isInserted: Binding<Bool>, @ViewBuilder content: () -> Content) {
+    self.title = titleKey.key
+    self.systemImage = systemImage
+    self.isInserted = isInserted
+    let made = content()
+    self.content = { made }
+    self.label = { SwiftUI.Label(titleKey, systemImage: systemImage) }
+  }
+  public init(_ titleKey: LocalizedStringKey, systemImage: String, @ViewBuilder content: () -> Content) {
+    self.title = titleKey.key
+    self.systemImage = systemImage
+    self.isInserted = nil
+    let made = content()
+    self.content = { made }
+    self.label = { SwiftUI.Label(titleKey, systemImage: systemImage) }
+  }
+  public init<S: StringProtocol>(_ title: S, systemImage: String, isInserted: Binding<Bool>, @ViewBuilder content: () -> Content) {
+    let s = String(title)
+    self.title = s
+    self.systemImage = systemImage
+    self.isInserted = isInserted
+    let made = content()
+    self.content = { made }
+    self.label = { SwiftUI.Label(s, systemImage: systemImage) }
+  }
+  public init<S: StringProtocol>(_ title: S, systemImage: String, @ViewBuilder content: () -> Content) {
+    let s = String(title)
+    self.title = s
+    self.systemImage = systemImage
+    self.isInserted = nil
+    let made = content()
+    self.content = { made }
+    self.label = { SwiftUI.Label(s, systemImage: systemImage) }
+  }
+}
+
+extension Scene {
+  public func menuBarExtraStyle<S: MenuBarExtraStyle>(_ style: S) -> some Scene { return self }
+}
+
+private final class _MenuBarExtraController: NSObject {
+  let item: NSStatusItem
+  let open: () -> Void
+  init(title: String, systemImage: String?, open: @escaping () -> Void) {
+    self.item = NSStatusBar.system.statusItem(withLength: -1.0)
+    self.open = open
+    super.init()
+    if let btn = item.button {
+      if let sym = systemImage {
+        btn.image = NSImage(systemSymbolName: sym, accessibilityDescription: title)
+      }
+      if !title.isEmpty && systemImage == nil {
+        btn.title = title
+      }
+      btn.target = self
+      btn.action = #selector(toggle(_:))
+    }
+  }
+  @objc func toggle(_ sender: Any?) { open() }
+}
+private var _menuBarExtraControllers: [_MenuBarExtraController] = []
+
+extension MenuBarExtra: _PrimitiveScene {
+  func _makeWindows(_ host: _AppHost) {
+    let winTitle = title.isEmpty ? host.appName : title
+    let contentBuilder = content
+    let ctrl = _MenuBarExtraController(title: winTitle, systemImage: systemImage) {
+      host.openWindow(title: winTitle, id: nil, content: contentBuilder)
+    }
+    _menuBarExtraControllers.append(ctrl)
+  }
+}
+
 extension _TupleScene: _PrimitiveScene {
   func _makeWindows(_ host: _AppHost) {
     _forEachTupleElement(value) { element in

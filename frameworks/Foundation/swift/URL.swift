@@ -122,6 +122,11 @@ public struct URL: Equatable, Hashable, Sendable {
   public init(fileURLWithPath path: __shared String) {
     _url = NSURL(fileURLWithPath: URL._absolutePath(path))
   }
+  public init(for directory: NSSearchPathDirectory, in domain: NSSearchPathDomainMask,
+              appropriateFor url: URL? = nil, create shouldCreate: Bool = false) throws {
+    let ns = try FileManager.default.url(for: directory, in: domain, appropriateFor: url, create: shouldCreate)
+    self = ns
+  }
   public init(fileURLWithPath path: __shared String, isDirectory: Bool) {
     var p = URL._absolutePath(path)
     if isDirectory && !p.hasSuffix("/") { p += "/" }

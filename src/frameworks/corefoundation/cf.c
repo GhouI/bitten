@@ -39,6 +39,12 @@ void d_CFRelease(const void *object) {
 }
 DX_FN(CFRelease);
 
+extern void *dx_objc_autorelease(void *);
+static const void *d_CFAutorelease(const void *object) {
+    return object ? dx_objc_autorelease((void *)object) : NULL;
+}
+DX_FN(CFAutorelease);
+
 CFTypeID d_CFGetTypeID(const void *object) {
     const struct cf_object *o = cf_resolve(object);
     if (!o) return 0;

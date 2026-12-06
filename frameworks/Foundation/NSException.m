@@ -6,6 +6,17 @@ NSExceptionName const NSInvalidArgumentException = @"NSInvalidArgumentException"
 NSExceptionName const NSInternalInconsistencyException = @"NSInternalInconsistencyException";
 NSExceptionName const NSMallocException = @"NSMallocException";
 
+typedef void NSUncaughtExceptionHandler(NSException *exception);
+static NSUncaughtExceptionHandler *bn_uncaught_handler;
+
+void NSSetUncaughtExceptionHandler(NSUncaughtExceptionHandler *handler) {
+    bn_uncaught_handler = handler;
+}
+
+NSUncaughtExceptionHandler *NSGetUncaughtExceptionHandler(void) {
+    return bn_uncaught_handler;
+}
+
 /* Exceptions cannot unwind yet (no unwinder for Mach-O unwind tables), so
  * raising one ends the process with the message macOS would print. */
 @implementation NSException

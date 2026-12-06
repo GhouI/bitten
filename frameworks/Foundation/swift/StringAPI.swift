@@ -9,6 +9,8 @@ extension String {
   public struct Encoding: RawRepresentable, Hashable, Sendable, CustomStringConvertible {
     public var rawValue: UInt
     public init(rawValue: UInt) { self.rawValue = rawValue }
+    public static func == (lhs: Encoding, rhs: Encoding) -> Bool { return lhs.rawValue == rhs.rawValue }
+    public func hash(into hasher: inout Hasher) { hasher.combine(rawValue) }
 
     public static var ascii: Encoding { return Encoding(rawValue: 1) }
     public static var nextstep: Encoding { return Encoding(rawValue: 2) }

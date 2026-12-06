@@ -1226,6 +1226,7 @@ static const struct { unsigned short code; char plain, shifted; } bn_us_keys[] =
     return i == NSNotFound ? -1 : (NSInteger)i;
 }
 - (NSArray<NSMenuItem *> *)items { return [_items copy]; }
+- (void)setItemArray:(NSArray<NSMenuItem *> *)items { [self setItems:items]; }
 - (void)setItems:(NSArray<NSMenuItem *> *)items {
     for (NSMenuItem *i in _items) [self _bn_release:i];
     _items = [items mutableCopy] ?: [NSMutableArray array];

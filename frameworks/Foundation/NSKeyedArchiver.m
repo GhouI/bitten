@@ -241,6 +241,44 @@ static Class archive_class(id o) {
     NSError *_error;
     NSDecodingFailurePolicy _policy;
     __weak id<NSKeyedUnarchiverDelegate> _delegate;
+    NSMutableDictionary<NSString *, Class> *_classMap;
+}
+static NSMutableDictionary<NSString *, Class> *bn_unarchiver_global_classes;
++ (void)setClass:(Class)cls forClassName:(NSString *)codedName {
+    if (!codedName) return;
+    if (!bn_unarchiver_global_classes) bn_unarchiver_global_classes = [NSMutableDictionary dictionary];
+    if (cls) bn_unarchiver_global_classes[codedName] = cls;
+    else [bn_unarchiver_global_classes removeObjectForKey:codedName];
+}
++ (Class)classForClassName:(NSString *)codedName {
+    return codedName ? bn_unarchiver_global_classes[codedName] : nil;
+}
+- (void)setClass:(Class)cls forClassName:(NSString *)codedName {
+    if (!codedName) return;
+    if (!_classMap) _classMap = [NSMutableDictionary dictionary];
+    if (cls) _classMap[codedName] = cls;
+    else [_classMap removeObjectForKey:codedName];
+}
+- (Class)classForClassName:(NSString *)codedName {
+    return codedName ? _classMap[codedName] : nil;
+}
+- (id)decodeTopLevelObjectForKey:(NSString *)key error:(NSError **)error {
+    id obj = [self decodeObjectForKey:key];
+    if (error) *error = _error;
+    return obj;
+}
+- (id)decodeTopLevelObjectOfClass:(Class)cls forKey:(NSString *)key error:(NSError **)error {
+    id obj = [self decodeObjectOfClass:cls forKey:key];
+    if (error) *error = _error;
+    return obj;
+}
+- (id)decodeTopLevelObjectOfClasses:(NSSet<Class> *)classes forKey:(NSString *)key error:(NSError **)error {
+    id obj = [self decodeObjectOfClasses:classes forKey:key];
+    if (error) *error = _error;
+    return obj;
+}
+- (id)decodeTopLevelObjectAndReturnError:(NSError **)error {
+    return [self decodeTopLevelObjectForKey:NSKeyedArchiveRootObjectKey error:error];
 }
 + (id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error {
     return [self unarchivedObjectOfClasses:cls ? [NSSet setWithObject:cls] : nil fromData:data error:error];
@@ -299,7 +337,7 @@ static Class archive_class(id o) {
     NSDictionary *cls = _objects[cu];
     NSString *name = cls[@"$classname"];
     id<NSKeyedUnarchiverDelegate> d = _delegate;
-    Class c = NSClassFromString(name);
+    Class c = (name ? _classMap[name] : nil) ?: (name ? bn_unarchiver_global_classes[name] : nil) ?: NSClassFromString(name);
     if (!c && [d respondsToSelector:@selector(unarchiver:cannotDecodeObjectOfClassName:originalClasses:)])
         c = [d unarchiver:self cannotDecodeObjectOfClassName:name originalClasses:cls[@"$classes"]];
     id result = nil;

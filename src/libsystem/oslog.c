@@ -197,3 +197,53 @@ DX_FN(os_signpost_id_generate);
 static void d__os_signpost_emit_with_name_impl(void *dso, struct os_log_s *log, uint8_t type, uint64_t id,
                                               const char *name, const char *fmt, uint8_t *buf, uint32_t size) {}
 DX_EXPORT("__os_signpost_emit_with_name_impl", d__os_signpost_emit_with_name_impl);
+
+/* ---- os_activity / os_trace ---- */
+struct dx_block_literal {
+    void *isa;
+    int flags;
+    int reserved;
+    void (*invoke)(void *);
+};
+
+static void d__os_activity_initiate(void *dso, const char *desc, uint32_t flags, void *block) {
+    (void)dso; (void)desc; (void)flags;
+    if (block) {
+        struct dx_block_literal *b = block;
+        if (b->invoke) b->invoke(b);
+    }
+}
+DX_EXPORT("__os_activity_initiate", d__os_activity_initiate);
+
+static void d__os_activity_initiate_f(void *dso, const char *desc, uint32_t flags, void *ctx, void (*fn)(void *)) {
+    (void)dso; (void)desc; (void)flags;
+    if (fn) fn(ctx);
+}
+DX_EXPORT("__os_activity_initiate_f", d__os_activity_initiate_f);
+
+static void *d__os_activity_create(void *dso, const char *desc, void *parent, uint32_t flags) {
+    (void)dso; (void)desc; (void)parent; (void)flags;
+    return NULL;
+}
+DX_EXPORT("__os_activity_create", d__os_activity_create);
+
+static void d_os_activity_scope_enter(void *act, void *state) { (void)act; (void)state; }
+DX_FN(os_activity_scope_enter);
+static void d_os_activity_scope_leave(void *state) { (void)state; }
+DX_FN(os_activity_scope_leave);
+
+static void d__os_trace_with_buffer(void *dso, const char *msg, uint8_t type, const void *buf, size_t sz, void *cb) {
+    (void)dso; (void)msg; (void)type; (void)buf; (void)sz; (void)cb;
+}
+DX_EXPORT("__os_trace_with_buffer", d__os_trace_with_buffer);
+
+static bool d_os_trace_debug_enabled(void) { return false; }
+DX_FN(os_trace_debug_enabled);
+static bool d_os_trace_info_enabled(void) { return false; }
+DX_FN(os_trace_info_enabled);
+static bool d_os_trace_error_enabled(void) { return false; }
+DX_FN(os_trace_error_enabled);
+static bool d_os_trace_fault_enabled(void) { return false; }
+DX_FN(os_trace_fault_enabled);
+static void d__os_trace_set_mode(uint64_t mode) { (void)mode; }
+DX_EXPORT("__os_trace_set_mode", d__os_trace_set_mode);

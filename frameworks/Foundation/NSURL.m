@@ -362,6 +362,16 @@ static NSString *file_type(mode_t m) {
     }
     return NO;
 }
+- (BOOL)setResourceValue:(id)value forKey:(NSURLResourceKey)key error:(NSError **)error {
+    (void)value; (void)key;
+    if (error) *error = nil;
+    return YES;
+}
+- (BOOL)setResourceValues:(NSDictionary<NSURLResourceKey, id> *)keyedValues error:(NSError **)error {
+    (void)keyedValues;
+    if (error) *error = nil;
+    return YES;
+}
 /* Bookmarks: the file's absolute URL; resolving it needs the file to exist. */
 static NSString *const kBookmarkPrefix = @"bitten-bookmark:";
 - (NSData *)bookmarkDataWithOptions:(NSUInteger)options includingResourceValuesForKeys:(NSArray *)keys
