@@ -152,7 +152,11 @@ extension _StringGuts {
     if i <= start { return start }
     if i >= end { return end }
     let s = scalarAlign(i)
-    if isASCII || s == start { return s }
+    if s == start { return s }
+    if isASCII {
+      if utf8Byte(at: s) == 0x0A && utf8Byte(at: s - 1) == 0x0D { return s - 1 }
+      return s
+    }
     let prev = previousCharacterBoundary(s, start: start, end: end)
     let next = nextCharacterBoundary(prev, end: end)
     return next <= s ? next : prev

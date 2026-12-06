@@ -331,7 +331,14 @@ public struct Mirror {
   internal static func _ancestor<Subject>(_ subject: Subject, _ rep: AncestorRepresentation) -> () -> Mirror? {
     switch rep {
     case .customized(let make): return { make() }
-    case .suppressed, .generated: return { nil }
+    case .suppressed: return { nil }
+    case .generated:
+      let dynamicType = type(of: subject as Any)
+      if _bitten_mirror_display_style(dynamicType) == 0x63,
+         let sup = _bitten_class_superclass(dynamicType) {
+        return { Mirror._reflect(subject, as: sup) }
+      }
+      return { nil }
     }
   }
 

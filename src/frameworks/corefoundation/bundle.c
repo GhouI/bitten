@@ -117,7 +117,7 @@ static const void *d_CFBundleCopyExecutableArchitecturesForURL(const void *url) 
         const char *name = strrchr(path, '/');
         name = name ? name + 1 : path;
         char base[256];
-        snprintf(base, sizeof base, "%s", name);
+        snprintf(base, sizeof base, "%.255s", name);
         char *dot = strrchr(base, '.');
         if (dot) *dot = 0;
         snprintf(exe, sizeof exe, "%s/Contents/MacOS/%s", path, base);

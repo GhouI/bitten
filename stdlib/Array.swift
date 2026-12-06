@@ -242,11 +242,12 @@ extension Array {
     _precondition(subrange.lowerBound >= 0, "Array replace: subrange start is negative")
     _precondition(subrange.upperBound <= count, "Array replace: subrange extends past the end")
     if !_buffer._isNativeTypeChecked { _buffer = _buffer._consumeAndCreateNew() }
+    let isUnique = _buffer.isUniquelyReferenced()
     let native = _native
     let oldCount = native.count
     let insertCount = newElements.count
     let newCount = oldCount - (subrange.upperBound - subrange.lowerBound) + insertCount
-    if _buffer.isUniquelyReferenced() && native.capacity >= newCount {
+    if isUnique && native.capacity >= newCount {
       native._replaceInPlace(subrange, with: insertCount, elementsOf: newElements)
     } else {
       self = Array(_native: _ContiguousArrayBuffer._replacingCopy(
@@ -409,7 +410,7 @@ extension Array: Equatable where Element: Equatable {
   @inlinable public static func == (lhs: Array<Element>, rhs: Array<Element>) -> Bool {
     let n = lhs.count
     if n != rhs.count { return false }
-    if n == 0 || lhs._buffer.identity == rhs._buffer.identity { return true }
+    if n == 0 { return true }
     var i = 0
     while i < n {
       if lhs[i] != rhs[i] { return false }

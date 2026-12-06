@@ -13,6 +13,25 @@ internal enum _StreamTermination {
   case cancelled
 }
 
+fileprivate final class _StreamCancelOnce: @unchecked Sendable {
+  private let lock: UnsafeMutablePointer<UInt32>
+  private var fired = false
+  private let body: @Sendable () -> Void
+  init(_ body: @escaping @Sendable () -> Void) {
+    self.lock = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+    self.lock.initialize(to: 0)
+    self.body = body
+  }
+  deinit { lock.deallocate() }
+  func fire() {
+    _bitten_lock(lock)
+    let shouldRun = !fired
+    fired = true
+    _bitten_unlock(lock)
+    if shouldRun { body() }
+  }
+}
+
 /// Element/failure storage common to both streams. `Failure` is Never for
 /// AsyncStream.
 internal final class _StreamStorage<Element, Failure: Error>: @unchecked Sendable {
@@ -32,8 +51,23 @@ internal final class _StreamStorage<Element, Failure: Error>: @unchecked Sendabl
   private var readers: [UnsafeContinuation<Element?, Error>] = []
   private var finished = false
   private var failure: Failure? = nil
+  private var terminatedReason: _StreamTermination? = nil
+  private var terminatedError: Failure? = nil
   private let policy: Policy
-  var onTermination: ((_StreamTermination) -> Void)?
+  private var _onTermination: ((_StreamTermination, Failure?) -> Void)?
+
+  func setOnTermination(_ handler: ((_StreamTermination, Failure?) -> Void)?) {
+    _bitten_lock(lock)
+    if let reason = terminatedReason {
+      let err = terminatedError
+      _onTermination = nil
+      _bitten_unlock(lock)
+      handler?(reason, err)
+      return
+    }
+    _onTermination = handler
+    _bitten_unlock(lock)
+  }
 
   init(policy: Policy) {
     self.policy = policy
@@ -72,7 +106,7 @@ internal final class _StreamStorage<Element, Failure: Error>: @unchecked Sendabl
         result = .dropped(value)
       }
     case .newest(let limit):
-      if limit == 0 {
+      if limit <= 0 {
         result = .dropped(value)
       } else if buffer.count < limit {
         buffer.append(value)
@@ -101,11 +135,13 @@ internal final class _StreamStorage<Element, Failure: Error>: @unchecked Sendabl
       return
     }
     finished = true
+    terminatedReason = reason
+    terminatedError = error
     if failure == nil { failure = error }
     let waiting = readers
     readers.removeAll()
-    let handler = onTermination
-    onTermination = nil
+    let handler = _onTermination
+    _onTermination = nil
     let bufferEmpty = buffer.isEmpty
     let f = failure
     if bufferEmpty { failure = nil }
@@ -113,7 +149,7 @@ internal final class _StreamStorage<Element, Failure: Error>: @unchecked Sendabl
     for r in waiting {
       if let e = f, bufferEmpty { r.resume(throwing: e) } else { r.resume(returning: nil) }
     }
-    handler?(reason)
+    handler?(reason, error)
   }
 
   /// The next element, nil when finished; throws the failure once.
@@ -195,8 +231,8 @@ public struct AsyncStream<Element> {
     public var onTermination: (@Sendable (Termination) -> Void)? {
       get { return nil }
       nonmutating set {
-        guard let handler = newValue else { _storage.onTermination = nil; return }
-        _storage.onTermination = { reason in handler(reason == .cancelled ? .cancelled : .finished) }
+        guard let handler = newValue else { _storage.setOnTermination(nil); return }
+        _storage.setOnTermination { reason, _ in handler(reason == .cancelled ? .cancelled : .finished) }
       }
     }
   }
@@ -219,7 +255,22 @@ public struct AsyncStream<Element> {
   public init(unfolding produce: @escaping @Sendable () async -> Element?,
               onCancel: (@Sendable () -> Void)? = nil) {
     self._storage = nil
-    self._produce = produce
+    if let onCancel {
+      let cancelOnce = _StreamCancelOnce(onCancel)
+      self._produce = {
+        if Task.isCancelled {
+          cancelOnce.fire()
+          return nil
+        }
+        return await withTaskCancellationHandler {
+          await produce()
+        } onCancel: {
+          cancelOnce.fire()
+        }
+      }
+    } else {
+      self._produce = produce
+    }
   }
 
   public static func makeStream(of elementType: Element.Type = Element.self,
@@ -309,8 +360,10 @@ public struct AsyncThrowingStream<Element, Failure: Error> {
     public var onTermination: (@Sendable (Termination) -> Void)? {
       get { return nil }
       nonmutating set {
-        guard let handler = newValue else { _storage.onTermination = nil; return }
-        _storage.onTermination = { reason in handler(reason == .cancelled ? .cancelled : .finished(nil)) }
+        guard let handler = newValue else { _storage.setOnTermination(nil); return }
+        _storage.setOnTermination { reason, error in
+          handler(reason == .cancelled ? .cancelled : .finished(error))
+        }
       }
     }
   }

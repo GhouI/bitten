@@ -15,7 +15,7 @@ static pthread_once_t key_once = PTHREAD_ONCE_INIT;
 static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
 
 @interface NSOperation ()
-- (void)_bn_addWaitingQueue:(NSOperationQueue *)queue;
+- (BOOL)_bn_addWaitingQueue:(NSOperationQueue *)queue;
 - (void)_bn_observeFinished;
 @end
 
@@ -86,12 +86,12 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
     dispatch_group_leave(_done);
     for (NSOperationQueue *q in waiting) [q _bn_schedule];
 }
-- (void)_bn_addWaitingQueue:(NSOperationQueue *)queue {
+- (BOOL)_bn_addWaitingQueue:(NSOperationQueue *)queue {
     pthread_mutex_lock(&_mutex);
     BOOL done = _completed;
     if (!done && ![_waitingQueues containsObject:queue]) [_waitingQueues addObject:queue];
     pthread_mutex_unlock(&_mutex);
-    if (done) [queue _bn_schedule];
+    return done;
 }
 
 - (void)cancel {
@@ -99,9 +99,24 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
     _cancelled = YES;
     pthread_mutex_unlock(&_mutex);
 }
-- (BOOL)isCancelled { return _cancelled; }
-- (BOOL)isExecuting { return _executing; }
-- (BOOL)isFinished { return _finished; }
+- (BOOL)isCancelled {
+    pthread_mutex_lock(&_mutex);
+    BOOL v = _cancelled;
+    pthread_mutex_unlock(&_mutex);
+    return v;
+}
+- (BOOL)isExecuting {
+    pthread_mutex_lock(&_mutex);
+    BOOL v = _executing;
+    pthread_mutex_unlock(&_mutex);
+    return v;
+}
+- (BOOL)isFinished {
+    pthread_mutex_lock(&_mutex);
+    BOOL v = _finished;
+    pthread_mutex_unlock(&_mutex);
+    return v;
+}
 - (BOOL)isConcurrent { return [self isAsynchronous]; }
 - (BOOL)isAsynchronous { return NO; }
 - (BOOL)isReady {
@@ -229,6 +244,7 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
     dispatch_queue_t _underlying;
     dispatch_group_t _all;
     NSQualityOfService _qos;
+    __weak NSOperation *_lastBarrier;
 }
 
 + (NSOperationQueue *)mainQueue {
@@ -268,7 +284,10 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
 }
 
 - (dispatch_queue_t)_bn_target {
-    return _underlying ? _underlying : dispatch_get_global_queue(0, 0);
+    pthread_mutex_lock(&_mutex);
+    dispatch_queue_t q = _underlying;
+    pthread_mutex_unlock(&_mutex);
+    return q ? q : dispatch_get_global_queue(0, 0);
 }
 
 - (void)_bn_finished:(NSOperation *)op {
@@ -319,9 +338,8 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
                 if ([_started containsObject:[NSValue valueWithPointer:(__bridge void *)op]]) continue;
                 BOOL ready = YES;
                 for (NSOperation *d in [op dependencies]) {
-                    if (![d isFinished]) {
+                    if (![d isFinished] && ![d _bn_addWaitingQueue:self]) {
                         ready = NO;
-                        [d _bn_addWaitingQueue:self];
                     }
                 }
                 if (!ready) continue;
@@ -347,6 +365,8 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
         BNRaise("NSInvalidArgumentException",
                 "-[NSOperationQueue addOperation:]: operation is finished, is executing or is already in a queue");
     }
+    NSOperation *barrier = _lastBarrier;
+    if (barrier && barrier != op && ![barrier isFinished]) [op addDependency:barrier];
     /* The group counts the operation before another thread's scheduling
      * can see it: an operation started and finished at once by that thread
      * must not leave the group before it was entered. */
@@ -365,8 +385,13 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
 }
 - (void)addBarrierBlock:(void (^)(void))barrier {
     NSBlockOperation *op = [NSBlockOperation blockOperationWithBlock:barrier];
-    for (NSOperation *other in [self operations]) [op addDependency:other];
-    [self addOperation:op];
+    pthread_mutex_lock(&_mutex);
+    for (NSOperation *other in _ops) [op addDependency:other];
+    _lastBarrier = op;
+    dispatch_group_enter(_all);
+    [_ops addObject:op];
+    pthread_mutex_unlock(&_mutex);
+    [self _bn_schedule];
 }
 
 - (NSArray<__kindof NSOperation *> *)operations {
@@ -384,23 +409,44 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
     dispatch_group_wait(_all, DISPATCH_TIME_FOREVER);
 }
 
-- (NSInteger)maxConcurrentOperationCount { return _maxConcurrent; }
+- (NSInteger)maxConcurrentOperationCount {
+    pthread_mutex_lock(&_mutex);
+    NSInteger n = _maxConcurrent;
+    pthread_mutex_unlock(&_mutex);
+    return n;
+}
 - (void)setMaxConcurrentOperationCount:(NSInteger)n {
+    pthread_mutex_lock(&_mutex);
     _maxConcurrent = n;
+    pthread_mutex_unlock(&_mutex);
     [self _bn_schedule];
 }
-- (BOOL)isSuspended { return _suspended; }
+- (BOOL)isSuspended {
+    pthread_mutex_lock(&_mutex);
+    BOOL s = _suspended;
+    pthread_mutex_unlock(&_mutex);
+    return s;
+}
 - (void)setSuspended:(BOOL)suspended {
+    pthread_mutex_lock(&_mutex);
     _suspended = suspended;
+    pthread_mutex_unlock(&_mutex);
     if (!suspended) [self _bn_schedule];
 }
 - (NSString *)name { return _name; }
 - (void)setName:(NSString *)name { _name = [name copy]; }
 - (NSQualityOfService)qualityOfService { return _qos; }
 - (void)setQualityOfService:(NSQualityOfService)q { _qos = q; }
-- (dispatch_queue_t)underlyingQueue { return _underlying; }
+- (dispatch_queue_t)underlyingQueue {
+    pthread_mutex_lock(&_mutex);
+    dispatch_queue_t q = _underlying;
+    pthread_mutex_unlock(&_mutex);
+    return q;
+}
 - (void)setUnderlyingQueue:(dispatch_queue_t)q {
     if (_isMain) BNRaise("NSInvalidArgumentException", "the main queue's underlying queue cannot be changed");
+    pthread_mutex_lock(&_mutex);
     _underlying = q;
+    pthread_mutex_unlock(&_mutex);
 }
 @end

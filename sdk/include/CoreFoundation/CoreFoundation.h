@@ -216,10 +216,15 @@ void CFAttributedStringEndEditing(CFMutableAttributedStringRef);
 
 /* ---- run loops (in Foundation, over the main dispatch queue) ---- */
 #ifndef CF_ENUM
+#if defined(__OBJC__) || defined(__cplusplus)
 #define CF_ENUM(_type, _name) enum __attribute__((enum_extensibility(open))) _name : _type _name; \
     enum __attribute__((enum_extensibility(open))) _name : _type
 #define CF_OPTIONS(_type, _name) enum __attribute__((flag_enum, enum_extensibility(open))) _name : _type _name; \
     enum __attribute__((flag_enum, enum_extensibility(open))) _name : _type
+#else
+#define CF_ENUM(_type, _name) _type _name; enum
+#define CF_OPTIONS(_type, _name) _type _name; enum
+#endif
 #endif
 typedef struct CF_BRIDGED(id) __CFRunLoop *CFRunLoopRef;
 typedef struct CF_BRIDGED(id) __CFRunLoopObserver *CFRunLoopObserverRef;

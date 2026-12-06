@@ -87,6 +87,9 @@ Ref ct_cfstring(const char *utf8);
 struct ct_font *ct_font_from_value(Ref value);
 /* A CGColor for a color attribute: a CGColor or an NSColor (-CGColor). */
 Ref ct_color_from_value(Ref value);
+/* Fast axis-aligned glyph coverage cache; returns false if caller should fall back to path fill. */
+bool ct_draw_glyphs_cached(const struct ct_font *f, const uint16_t *glyphs, const CGPoint *positions, size_t n,
+                           void *ctx, CGAffineTransform tm, const CGFloat *override_rgba);
 
 /* Attribute names, shared with Foundation and AppKit. */
 extern const void *d_kCTFontAttributeName, *d_kCTForegroundColorAttributeName,

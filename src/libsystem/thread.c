@@ -25,6 +25,7 @@ static pthread_key_t cleanup_key;
 static pthread_once_t cleanup_once = PTHREAD_ONCE_INIT;
 static void (*destructors[DX_TSD_SLOTS])(void *);
 static unsigned char key_used[DX_TSD_SLOTS];
+static uint32_t key_gen[DX_TSD_SLOTS];
 static pthread_mutex_t key_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct dx_thread *main_thread;
 int dx_rawsys_enable_thread(void);
@@ -47,8 +48,11 @@ void dx_thread_run_destructors(struct dx_thread *t) {
         int again = 0;
         for (int k = DX_TSD_FIRST_DYNAMIC; k < DX_TSD_SLOTS; k++) {
             void *v = t->tsd[k];
-            void (*d)(void *) = destructors[k];
-            if (v && d) {
+            if (!v) continue;
+            pthread_mutex_lock(&key_lock);
+            void (*d)(void *) = (key_used[k] && t->tsd_gen[k] == key_gen[k]) ? destructors[k] : NULL;
+            pthread_mutex_unlock(&key_lock);
+            if (d) {
                 t->tsd[k] = NULL;
                 d(v);
                 again = 1;
@@ -61,10 +65,11 @@ void dx_thread_run_destructors(struct dx_thread *t) {
 static void thread_cleanup(void *arg) {
     struct dx_thread *t = arg;
     dx_thread_run_destructors(t);
-    if (t->detached && t != main_thread) {
-        self_block = NULL;
-        free(t);
-    }
+    if (t == main_thread) return;
+    self_block = NULL;
+    syscall(SYS_arch_prctl, ARCH_SET_GS, 0UL);
+    int prev = __atomic_fetch_or(&t->detached, 2, __ATOMIC_ACQ_REL);
+    if (prev & 1) free(t);
 }
 
 static void cleanup_init(void) { pthread_key_create(&cleanup_key, thread_cleanup); }
@@ -111,6 +116,7 @@ unsigned long dx_tsd_key_alloc(void (*destructor)(void *)) {
     for (int k = DX_TSD_FIRST_DYNAMIC; k < DX_TSD_SLOTS; k++) {
         if (!key_used[k]) {
             key_used[k] = 1;
+            key_gen[k]++;
             destructors[k] = destructor;
             pthread_mutex_unlock(&key_lock);
             return k;
@@ -132,6 +138,7 @@ static int d_pthread_key_delete(unsigned long key) {
     if (key < DX_TSD_FIRST_DYNAMIC || key >= DX_TSD_SLOTS) return 22;
     pthread_mutex_lock(&key_lock);
     key_used[key] = 0;
+    key_gen[key]++;
     destructors[key] = NULL;
     pthread_mutex_unlock(&key_lock);
     return 0;
@@ -140,14 +147,24 @@ DX_FN(pthread_key_delete);
 
 static int d_pthread_setspecific(unsigned long key, const void *value) {
     if (key >= DX_TSD_SLOTS) return 22;
-    dx_thread_self()->tsd[key] = (void *)value;
+    struct dx_thread *t = dx_thread_self();
+    if (key >= DX_TSD_FIRST_DYNAMIC) {
+        uint32_t g = __atomic_load_n(&key_gen[key], __ATOMIC_ACQUIRE);
+        t->tsd_gen[key] = g;
+    }
+    t->tsd[key] = (void *)value;
     return 0;
 }
 DX_FN(pthread_setspecific);
 
 static void *d_pthread_getspecific(unsigned long key) {
     if (key >= DX_TSD_SLOTS) return NULL;
-    return dx_thread_self()->tsd[key];
+    struct dx_thread *t = dx_thread_self();
+    if (key >= DX_TSD_FIRST_DYNAMIC) {
+        uint32_t g = __atomic_load_n(&key_gen[key], __ATOMIC_ACQUIRE);
+        if (t->tsd_gen[key] != g) return NULL;
+    }
+    return t->tsd[key];
 }
 DX_FN(pthread_getspecific);
 
@@ -249,8 +266,12 @@ DX_FN(pthread_join);
 
 static int d_pthread_detach(struct dx_thread *t) {
     if (!t) return 3;
-    t->detached = 1;
-    return dx_errno_to_darwin(pthread_detach((pthread_t)t->host));
+    pthread_t host = (pthread_t)t->host;
+    int prev = __atomic_fetch_or(&t->detached, 1, __ATOMIC_ACQ_REL);
+    if (prev & 1) return 22; /* EINVAL */
+    int r = pthread_detach(host);
+    if (prev & 2) free(t);
+    return dx_errno_to_darwin(r);
 }
 DX_FN(pthread_detach);
 
@@ -457,8 +478,11 @@ static int d_pthread_cond_timedwait_relative_np(struct d_cond *c, struct d_mutex
     COND(c);
     MUTEX(m);
     if (!rel) return dx_errno_to_darwin(pthread_cond_wait(c->host, &m->host));
+    if (rel->tv_sec < 0 || rel->tv_nsec < 0 || rel->tv_nsec >= 1000000000L) return 22; /* EINVAL */
     struct timespec abs;
     clock_gettime(CLOCK_REALTIME, &abs);
+    if (rel->tv_sec > INT64_MAX - abs.tv_sec - 1)
+        return dx_errno_to_darwin(pthread_cond_wait(c->host, &m->host));
     abs.tv_sec += rel->tv_sec;
     abs.tv_nsec += rel->tv_nsec;
     if (abs.tv_nsec >= 1000000000L) {
@@ -598,7 +622,7 @@ static void d_os_unfair_lock_lock(uint32_t *l) {
     for (;;) {
         uint32_t c = __atomic_exchange_n(l, 2, __ATOMIC_ACQUIRE);
         if (c == 0) return;
-        syscall(SYS_futex, l, FUTEX_WAIT, 2, NULL, NULL, 0);
+        syscall(SYS_futex, l, FUTEX_WAIT_PRIVATE, 2, NULL, NULL, 0);
     }
 }
 DX_FN(os_unfair_lock_lock);
@@ -609,7 +633,7 @@ static int d_os_unfair_lock_trylock(uint32_t *l) {
 DX_FN(os_unfair_lock_trylock);
 static void d_os_unfair_lock_unlock(uint32_t *l) {
     if (__atomic_exchange_n(l, 0, __ATOMIC_RELEASE) == 2)
-        syscall(SYS_futex, l, FUTEX_WAKE, 1, NULL, NULL, 0);
+        syscall(SYS_futex, l, FUTEX_WAKE_PRIVATE, 1, NULL, NULL, 0);
 }
 DX_FN(os_unfair_lock_unlock);
 /* Ownership isn't recorded (the word holds 0/1/2), so the assertions only

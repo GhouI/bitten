@@ -160,6 +160,11 @@ module AppKit [system] {
   export *
 }
 
+module UserNotifications [system] {
+  header "UserNotifications/UserNotifications.h"
+  export *
+}
+
 // Dispatch's object types for the Swift overlay (overlays/Dispatch); the
 // C interface in dispatch/dispatch.h is not part of this module.
 module Dispatch [system] {

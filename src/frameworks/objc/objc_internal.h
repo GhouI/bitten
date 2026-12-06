@@ -124,6 +124,8 @@ struct mlist {
 #define RW_DYNAMIC 0x8      /* created with objc_allocateClassPair */
 #define RW_REGISTERED 0x10
 #define RW_PLACEHOLDER 0x20 /* stands in for a class bitten does not implement */
+#define RW_HAS_CXX_CTOR 0x40
+#define RW_HAS_CXX_DTOR 0x80
 struct class_rw {
     uint32_t flags; /* first, so it overlays class_ro.flags; bit 31 tells them apart */
     uint32_t instance_size;
@@ -141,9 +143,12 @@ struct class_rw {
     pthread_t init_thread;
 };
 
-static inline struct class_rw *RW(Class c) { return (struct class_rw *)(c->bits & CLASS_DATA_MASK); }
+static inline struct class_rw *RW(Class c) {
+    return (struct class_rw *)(__atomic_load_n(&c->bits, __ATOMIC_ACQUIRE) & CLASS_DATA_MASK);
+}
 static inline int class_realized(Class c) {
-    return c->bits && (RW(c)->flags & RW_REALIZED);
+    uintptr_t b = __atomic_load_n(&c->bits, __ATOMIC_ACQUIRE);
+    return b && (__atomic_load_n(&((struct class_rw *)(b & CLASS_DATA_MASK))->flags, __ATOMIC_ACQUIRE) & RW_REALIZED);
 }
 static inline int class_is_meta(Class c) { return (RW(c)->flags & RW_META) != 0; }
 

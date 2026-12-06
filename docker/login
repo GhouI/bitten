@@ -33,14 +33,21 @@ fi
 
 if [ "$preserve" = 0 ]; then
     term=${TERM:-xterm-256color}
-    for v in $(env | sed 's/=.*//'); do unset "$v" 2>/dev/null || true; done
-    export TERM="$term" PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+    if [ "$nologin" = 1 ]; then
+        exec env -i TERM="$term" PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+            HOME="$home" SHELL="$shell" USER="$user" LOGNAME="$user" \
+            "$0" -p -l "$user" "$@"
+    else
+        exec env -i TERM="$term" PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+            HOME="$home" SHELL="$shell" USER="$user" LOGNAME="$user" \
+            "$0" -p "$user" "$@"
+    fi
 fi
 export HOME="$home" SHELL="$shell" USER="$user" LOGNAME="$user"
 
+[ "$nologin" = 1 ] || cd "$home" 2>/dev/null || true
 if [ $# -eq 0 ]; then
     set -- "$shell"
-    [ "$nologin" = 1 ] || cd "$home" 2>/dev/null || true
 fi
 prog=$1
 shift

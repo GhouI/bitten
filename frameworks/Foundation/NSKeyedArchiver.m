@@ -49,11 +49,23 @@
 }
 - (id)decodeArrayOfObjectsOfClass:(Class)cls forKey:(NSString *)key {
     id o = [self decodeObjectForKey:key];
-    return [o isKindOfClass:[NSArray class]] ? o : nil;
+    if (![o isKindOfClass:[NSArray class]]) return nil;
+    if (cls) {
+        for (id el in (NSArray *)o)
+            if (![el isKindOfClass:cls]) return nil;
+    }
+    return o;
 }
 - (id)decodeDictionaryWithKeysOfClass:(Class)k objectsOfClass:(Class)v forKey:(NSString *)key {
     id o = [self decodeObjectForKey:key];
-    return [o isKindOfClass:[NSDictionary class]] ? o : nil;
+    if (![o isKindOfClass:[NSDictionary class]]) return nil;
+    if (k || v) {
+        for (id keyObj in (NSDictionary *)o) {
+            if (k && ![keyObj isKindOfClass:k]) return nil;
+            if (v && ![[(NSDictionary *)o objectForKey:keyObj] isKindOfClass:v]) return nil;
+        }
+    }
+    return o;
 }
 - (BOOL)decodeBoolForKey:(NSString *)key { return [[self decodeObjectForKey:key] boolValue]; }
 - (int)decodeIntForKey:(NSString *)key { return [[self decodeObjectForKey:key] intValue]; }
@@ -76,10 +88,6 @@ static NSDictionary *uid(NSUInteger n) { return @{@"CF$UID" : @(n)}; }
 static BOOL is_uid(id o, NSUInteger *n) {
     if ([o isKindOfClass:[NSDictionary class]] && [o count] == 1 && [o[@"CF$UID"] isKindOfClass:[NSNumber class]]) {
         if (n) *n = [o[@"CF$UID"] unsignedIntegerValue];
-        return YES;
-    }
-    if ([o isKindOfClass:[NSNumber class]]) {
-        if (n) *n = [o unsignedIntegerValue];
         return YES;
     }
     return NO;
@@ -319,11 +327,18 @@ static Class archive_class(id o) {
     } else if ([name isEqualToString:@"NSDate"]) {
         result = [NSDate dateWithTimeIntervalSinceReferenceDate:[raw[@"NS.time"] doubleValue]];
     } else if ([name isEqualToString:@"NSURL"]) {
-        NSUInteger r;
+        NSUInteger r, b;
         NSString *s = is_uid(raw[@"NS.relative"], &r) ? [self _bn_object:r] : nil;
-        result = s ? [NSURL URLWithString:s] : nil;
-    } else if ([name isEqualToString:@"NSString"] || [name isEqualToString:@"NSMutableString"]) {
+        NSURL *base = (is_uid(raw[@"NS.base"], &b) && b != 0) ? [self _bn_object:b] : nil;
+        result = s ? (base ? [NSURL URLWithString:s relativeToURL:base] : [NSURL URLWithString:s]) : nil;
+    } else if ([name isEqualToString:@"NSString"]) {
         result = raw[@"NS.string"];
+    } else if ([name isEqualToString:@"NSMutableString"]) {
+        result = [raw[@"NS.string"] mutableCopy];
+    } else if ([name isEqualToString:@"NSData"]) {
+        result = raw[@"NS.data"];
+    } else if ([name isEqualToString:@"NSMutableData"]) {
+        result = [raw[@"NS.data"] mutableCopy];
     } else if (c && [c instancesRespondToSelector:@selector(initWithCoder:)]) {
         _decoded[@(index)] = [NSNull null];  /* cycles decode as nil */
         result = [[c alloc] initWithCoder:self];

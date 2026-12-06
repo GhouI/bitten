@@ -171,8 +171,11 @@ static size_t on_header(char *b, size_t size, size_t n, void *ud) {
         return deliver(x) ? 0 : len;
     }
     if (x->hlen + len + 1 > x->hcap) {
-        x->hcap = (x->hlen + len + 1) * 2;
-        x->hdr = realloc(x->hdr, x->hcap);
+        size_t ncap = (x->hlen + len + 1) * 2;
+        char *nh = realloc(x->hdr, ncap);
+        if (!nh) return 0;
+        x->hdr = nh;
+        x->hcap = ncap;
     }
     memcpy(x->hdr + x->hlen, b, len);
     x->hlen += len;
@@ -360,6 +363,7 @@ struct bn_ws {
     CURL *c;
     int fd;
     pthread_mutex_t lock;          /* around libcurl calls: sends and receives come from different threads */
+    pthread_mutex_t send_lock;     /* serialises whole frames so concurrent sends/PONGs never interleave */
     unsigned char *buf;            /* bytes received, not yet parsed */
     size_t len, cap;
     unsigned char *msg;            /* a fragmented message being put together */
@@ -389,6 +393,7 @@ static double now_s(void) {
 
 static int raw_send(bn_ws *ws, const void *p, size_t n) {
     const char *b = p;
+    pthread_mutex_lock(&ws->send_lock);
     while (n) {
         size_t sent = 0;
         pthread_mutex_lock(&ws->lock);
@@ -399,10 +404,14 @@ static int raw_send(bn_ws *ws, const void *p, size_t n) {
             poll(&pf, 1, 1000);
             continue;
         }
-        if (rc) return -1005;
+        if (rc) {
+            pthread_mutex_unlock(&ws->send_lock);
+            return -1005;
+        }
         b += sent;
         n -= sent;
     }
+    pthread_mutex_unlock(&ws->send_lock);
     return 0;
 }
 
@@ -411,8 +420,11 @@ static int raw_send(bn_ws *ws, const void *p, size_t n) {
 static long raw_fill(bn_ws *ws, double deadline) {
     for (;;) {
         if (ws->cap - ws->len < 16384) {
-            ws->cap = ws->cap * 2 + 32768;
-            ws->buf = realloc(ws->buf, ws->cap);
+            size_t ncap = ws->cap * 2 + 32768;
+            unsigned char *nb = realloc(ws->buf, ncap);
+            if (!nb) return -1005;
+            ws->buf = nb;
+            ws->cap = ncap;
         }
         size_t got = 0;
         pthread_mutex_lock(&ws->lock);
@@ -436,7 +448,7 @@ static long raw_fill(bn_ws *ws, double deadline) {
 }
 
 int bitten_ws_send(bn_ws *ws, int opcode, const void *data, size_t len) {
-    if (!ws || ws->closed) return -1005;
+    if (!ws || __atomic_load_n(&ws->closed, __ATOMIC_ACQUIRE)) return -1005;
     unsigned char head[14];
     size_t h = 0;
     head[h++] = 0x80 | (opcode & 15);
@@ -455,11 +467,12 @@ int bitten_ws_send(bn_ws *ws, int opcode, const void *data, size_t len) {
     memcpy(head + h, mask, 4);
     h += 4;
     unsigned char *frame = malloc(h + len);
+    if (!frame) return -1005;
     memcpy(frame, head, h);
     for (size_t i = 0; i < len; i++) frame[h + i] = ((const unsigned char *)data)[i] ^ mask[i & 3];
     int r = raw_send(ws, frame, h + len);
     free(frame);
-    if (opcode == BN_WS_CLOSE) ws->closed = 1;
+    if (opcode == BN_WS_CLOSE) __atomic_store_n(&ws->closed, 1, __ATOMIC_RELEASE);
     return r;
 }
 DX_EXPORT("_bitten_ws_send", bitten_ws_send);
@@ -487,15 +500,17 @@ static int take_frame(bn_ws *ws, int *fin, int *op, unsigned char **payload, siz
         memcpy(mask, b + h, 4);
         h += 4;
     }
-    if (ws->len < h + n) return 0;
+    if (n > (uint64_t)(256u << 20)) return -1; /* reject oversized frame */
+    if (n > ws->len - h) return 0;
     *fin = b[0] & 0x80;
     *op = b[0] & 15;
-    *payload = malloc(n + 1);
+    *payload = malloc((size_t)n + 1);
+    if (!*payload) return -1;
     for (uint64_t i = 0; i < n; i++) (*payload)[i] = b[h + i] ^ (masked ? mask[i & 3] : 0);
     (*payload)[n] = 0;
-    *plen = n;
-    memmove(ws->buf, ws->buf + h + n, ws->len - h - n);
-    ws->len -= h + n;
+    *plen = (size_t)n;
+    memmove(ws->buf, ws->buf + h + n, ws->len - h - (size_t)n);
+    ws->len -= h + (size_t)n;
     return 1;
 }
 
@@ -507,7 +522,9 @@ int bitten_ws_receive(bn_ws *ws, double timeout, void **data, size_t *len, int *
         int fin, op;
         unsigned char *p;
         size_t n;
-        while (take_frame(ws, &fin, &op, &p, &n)) {
+        int tf;
+        while ((tf = take_frame(ws, &fin, &op, &p, &n)) != 0) {
+            if (tf < 0) return -1005;
             switch (op) {
             case BN_WS_PING:
                 bitten_ws_send(ws, BN_WS_PONG, p, n);
@@ -519,11 +536,11 @@ int bitten_ws_receive(bn_ws *ws, double timeout, void **data, size_t *len, int *
                 return BN_WS_PONG;
             case BN_WS_CLOSE:
                 *code = n >= 2 ? p[0] << 8 | p[1] : 1005;
-                if (!ws->closed) {
+                if (!__atomic_load_n(&ws->closed, __ATOMIC_ACQUIRE)) {
                     unsigned char echo[2] = {(unsigned char)(*code >> 8), (unsigned char)(*code & 255)};
                     bitten_ws_send(ws, BN_WS_CLOSE, echo, n >= 2 ? 2 : 0);
                 }
-                ws->closed = 1;
+                __atomic_store_n(&ws->closed, 1, __ATOMIC_RELEASE);
                 if (n > 2) {
                     memmove(p, p + 2, n - 2);
                     *len = n - 2;
@@ -534,9 +551,11 @@ int bitten_ws_receive(bn_ws *ws, double timeout, void **data, size_t *len, int *
                 return BN_WS_CLOSE;
             case 0: /* continuation */
             case BN_WS_TEXT:
-            case BN_WS_BINARY:
+            case BN_WS_BINARY: {
                 if (op) ws->mop = op;
-                ws->msg = realloc(ws->msg, ws->mlen + n + 1);
+                unsigned char *nm = realloc(ws->msg, ws->mlen + n + 1);
+                if (!nm) { free(p); return -1005; }
+                ws->msg = nm;
                 memcpy(ws->msg + ws->mlen, p, n);
                 ws->mlen += n;
                 ws->msg[ws->mlen] = 0;
@@ -549,6 +568,7 @@ int bitten_ws_receive(bn_ws *ws, double timeout, void **data, size_t *len, int *
                     return ws->mop;
                 }
                 continue;
+            }
             default:
                 free(p);
                 continue;
@@ -565,6 +585,7 @@ void bitten_ws_free(bn_ws *ws) {
     if (!ws) return;
     if (ws->c) C.cleanup(ws->c);
     pthread_mutex_destroy(&ws->lock);
+    pthread_mutex_destroy(&ws->send_lock);
     free(ws->buf);
     free(ws->msg);
     free(ws);
@@ -612,16 +633,28 @@ bn_ws *bitten_ws_open(const bn_http_request *req, const char *protocols, bn_http
     }
     const char *auth = strstr(url, "://");
     auth = auth ? auth + 3 : url;
-    const char *path = strchr(auth, '/');
-    char *host = strndup(auth, path ? (size_t)(path - auth) : strlen(auth));
+    const char *sep = strpbrk(auth, "/?#");
+    char *host = strndup(auth, sep ? (size_t)(sep - auth) : strlen(auth));
     char *at = strrchr(host, '@');
     if (at) memmove(host, at + 1, strlen(at));
-    if (!path) path = "/";
-    char *frag = strchr(path, '#');
-    char *target = strndup(path, frag ? (size_t)(frag - path) : strlen(path));
+    char *target;
+    if (!sep || *sep == '#') {
+        target = strdup("/");
+    } else if (*sep == '?') {
+        const char *frag = strchr(sep, '#');
+        size_t qlen = frag ? (size_t)(frag - sep) : strlen(sep);
+        target = malloc(qlen + 2);
+        target[0] = '/';
+        memcpy(target + 1, sep, qlen);
+        target[qlen + 1] = 0;
+    } else {
+        const char *frag = strchr(sep, '#');
+        target = strndup(sep, frag ? (size_t)(frag - sep) : strlen(sep));
+    }
 
     bn_ws *ws = calloc(1, sizeof *ws);
     pthread_mutex_init(&ws->lock, NULL);
+    pthread_mutex_init(&ws->send_lock, NULL);
     ws->c = C.init();
     char errbuf[256] = "";
     bn_http_request conn = *req;

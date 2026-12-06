@@ -96,7 +96,7 @@ static uint64_t format_float(char *buf, size_t len, enum fkind k, long double v,
         return emit(buf, len, out, n);
     }
     char d[32];
-    int e;
+    int e = 0;
     int nd = shortest_digits(k, v, d, &e);
     long double limit = k == F32 ? 0x1p24L : k == F64 ? 0x1p53L : 0x1p64L;
     if (e < -3 || v > limit) {

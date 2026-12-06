@@ -584,32 +584,51 @@ DX_FN(futimens);
 
 /* ---- directories -------------------------------------------------------- */
 
-static DIR *d_opendir(const char *path) {
+struct d_dir {
+    DIR *host;
+    struct d_dirent entry;
+};
+
+static struct d_dir *wrap_dir(DIR *d) {
+    if (!d) {
+        dx_set_errno(dx_errno_to_darwin(errno));
+        return NULL;
+    }
+    struct d_dir *w = malloc(sizeof *w);
+    if (!w) {
+        closedir(d);
+        dx_set_errno(12); /* ENOMEM */
+        return NULL;
+    }
+    w->host = d;
+    return w;
+}
+
+static struct d_dir *d_opendir(const char *path) {
     PBUF;
-    DIR *d = opendir(P(path));
-    if (!d) dx_set_errno(dx_errno_to_darwin(errno));
-    return d;
+    return wrap_dir(opendir(P(path)));
 }
 DX_EXPORT("_opendir", d_opendir);
 DX_EXPORT("_opendir$INODE64", d_opendir);
-static DIR *d_fdopendir(int fd) {
-    DIR *d = fdopendir(fd);
-    if (!d) dx_set_errno(dx_errno_to_darwin(errno));
-    return d;
-}
+static struct d_dir *d_fdopendir(int fd) { return wrap_dir(fdopendir(fd)); }
 DX_EXPORT("_fdopendir", d_fdopendir);
 DX_EXPORT("_fdopendir$INODE64", d_fdopendir);
-static int d_closedir(DIR *d) { return DX_RET(closedir(d)); }
+static int d_closedir(struct d_dir *d) {
+    if (!d) { dx_set_errno(9); return -1; }
+    DIR *h = d->host;
+    free(d);
+    return DX_RET(closedir(h));
+}
 DX_FN(closedir);
-static int d_dirfd(DIR *d) { return dirfd(d); }
+static int d_dirfd(struct d_dir *d) { return d ? dirfd(d->host) : -1; }
 DX_FN(dirfd);
-static void d_rewinddir(DIR *d) { rewinddir(d); }
+static void d_rewinddir(struct d_dir *d) { if (d) rewinddir(d->host); }
 DX_EXPORT("_rewinddir", d_rewinddir);
 DX_EXPORT("_rewinddir$INODE64", d_rewinddir);
-static long d_telldir(DIR *d) { return telldir(d); }
+static long d_telldir(struct d_dir *d) { return d ? telldir(d->host) : -1; }
 DX_EXPORT("_telldir", d_telldir);
 DX_EXPORT("_telldir$INODE64", d_telldir);
-static void d_seekdir(DIR *d, long pos) { seekdir(d, pos); }
+static void d_seekdir(struct d_dir *d, long pos) { if (d) seekdir(d->host, pos); }
 DX_EXPORT("_seekdir", d_seekdir);
 DX_EXPORT("_seekdir$INODE64", d_seekdir);
 
@@ -625,9 +644,10 @@ static void dirent_from_host(const struct dirent *h, struct d_dirent *d) {
     d->d_reclen = (uint16_t)((offsetof(struct d_dirent, d_name) + len + 1 + 7) & ~7);
 }
 
-static int d_readdir_r(DIR *dir, struct d_dirent *entry, struct d_dirent **result) {
+static int d_readdir_r(struct d_dir *dir, struct d_dirent *entry, struct d_dirent **result) {
+    if (!dir) { *result = NULL; return 9; }
     errno = 0;
-    struct dirent *h = readdir(dir);
+    struct dirent *h = readdir(dir->host);
     if (!h) {
         *result = NULL;
         return errno ? dx_errno_to_darwin(errno) : 0;
@@ -639,16 +659,16 @@ static int d_readdir_r(DIR *dir, struct d_dirent *entry, struct d_dirent **resul
 DX_EXPORT("_readdir_r", d_readdir_r);
 DX_EXPORT("_readdir_r$INODE64", d_readdir_r);
 
-static struct d_dirent *d_readdir(DIR *dir) {
-    static __thread struct d_dirent entry;
+static struct d_dirent *d_readdir(struct d_dir *dir) {
+    if (!dir) { dx_set_errno(9); return NULL; }
     errno = 0;
-    struct dirent *h = readdir(dir);
+    struct dirent *h = readdir(dir->host);
     if (!h) {
         if (errno) dx_set_errno(dx_errno_to_darwin(errno));
         return NULL;
     }
-    dirent_from_host(h, &entry);
-    return &entry;
+    dirent_from_host(h, &dir->entry);
+    return &dir->entry;
 }
 DX_EXPORT("_readdir", d_readdir);
 DX_EXPORT("_readdir$INODE64", d_readdir);
@@ -716,27 +736,71 @@ DX_FN(shm_open);
 static int d_shm_unlink(const char *name) { return DX_RET(shm_unlink(name)); }
 DX_FN(shm_unlink);
 
+struct d_sf_hdtr {
+    struct iovec *headers;
+    int hdr_cnt;
+    struct iovec *trailers;
+    int trl_cnt;
+};
+
+static int write_iovs(int s, const struct iovec *iov, int cnt, off_t *sent) {
+    for (int i = 0; i < cnt; i++) {
+        const uint8_t *p = iov[i].iov_base;
+        size_t rem = iov[i].iov_len;
+        while (rem > 0) {
+            ssize_t n = write(s, p, rem);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                dx_set_errno(dx_errno_to_darwin(errno));
+                return -1;
+            }
+            if (n == 0) return 0;
+            p += n;
+            rem -= (size_t)n;
+            *sent += n;
+        }
+    }
+    return 0;
+}
+
 /* Darwin: sendfile(fd, socket, offset, &len, hdtr, flags); len is in/out. */
-static int d_sendfile(int fd, int s, off_t offset, off_t *len, void *hdtr, int flags) {
-    (void)hdtr; (void)flags;
+static int d_sendfile(int fd, int s, off_t offset, off_t *len, struct d_sf_hdtr *hdtr, int flags) {
+    (void)flags;
     off_t want = len ? *len : 0;
     off_t sent = 0;
     int rc = 0;
+    if (hdtr && hdtr->headers && hdtr->hdr_cnt > 0) {
+        if (write_iovs(s, hdtr->headers, hdtr->hdr_cnt, &sent) < 0) {
+            if (len) *len = sent;
+            return -1;
+        }
+    }
     if (!want) {
         struct stat st;
-        if (fstat(fd, &st) < 0) return DX_RET(-1);
+        if (fstat(fd, &st) < 0) {
+            if (len) *len = sent;
+            return DX_RET(-1);
+        }
         want = st.st_size > offset ? st.st_size - offset : 0;
+    } else if (sent > 0) {
+        want = want > sent ? want - sent : 0;
     }
-    while (sent < want) {
-        off_t off = offset + sent;
-        ssize_t n = sendfile(s, fd, &off, want - sent);
+    off_t fsent = 0;
+    while (fsent < want) {
+        off_t off = offset + fsent;
+        ssize_t n = sendfile(s, fd, &off, want - fsent);
         if (n < 0) {
+            if (errno == EINTR) continue;
             dx_set_errno(dx_errno_to_darwin(errno));
             rc = -1;
             break;
         }
         if (n == 0) break;
-        sent += n;
+        fsent += n;
+    }
+    sent += fsent;
+    if (rc == 0 && hdtr && hdtr->trailers && hdtr->trl_cnt > 0) {
+        if (write_iovs(s, hdtr->trailers, hdtr->trl_cnt, &sent) < 0) rc = -1;
     }
     if (len) *len = sent;
     return rc;

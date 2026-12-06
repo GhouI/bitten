@@ -82,7 +82,8 @@ static void create(struct xwin *x, const struct window *w) {
     a.override_redirect = popup(w->level);
     a.event_mask = ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | KeyPressMask |
                    KeyReleaseMask | StructureNotifyMask;
-    x->xw = pXCreateWindow(dpy, root, w->x, w->y, w->width, w->height, 0, argb ? 32 : DefaultDepth(dpy, DefaultScreen(dpy)),
+    unsigned int w_px = w->width ? w->width : 1, h_px = w->height ? w->height : 1;
+    x->xw = pXCreateWindow(dpy, root, w->x, w->y, w_px, h_px, 0, argb ? 32 : DefaultDepth(dpy, DefaultScreen(dpy)),
                            InputOutput, argb ? visual32 : visual24,
                            CWColormap | CWBorderPixel | CWBackPixel | CWOverrideRedirect | CWEventMask, &a);
     x->gc = pXCreateGC(dpy, x->xw, 0, NULL);
@@ -149,6 +150,13 @@ static void put(struct xwin *x) {
 /* Bring the X windows up to date with the display's windows. */
 static void sync_windows(void) {
     static uint64_t seen;
+    struct snap {
+        struct window w;
+        bool has_rgba;
+    };
+    struct snap *snaps = NULL;
+    size_t nsnaps = 0;
+
     pthread_mutex_lock(&display_lock);
     if (display_version == seen) {
         pthread_mutex_unlock(&display_lock);
@@ -156,18 +164,48 @@ static void sync_windows(void) {
     }
     uint64_t since = seen;
     seen = display_version;
-    for (struct window *w = display_windows; w; w = w->next) {
-        if (w->version <= since) continue;
-        struct xwin *x = xwins;
-        while (x && x->id != w->id) x = x->next;
+    size_t nw = 0;
+    for (struct window *w = display_windows; w; w = w->next)
+        if (w->version > since) nw++;
+    if (nw) {
+        snaps = calloc(nw, sizeof *snaps);
+        if (snaps) {
+            for (struct window *w = display_windows; w; w = w->next) {
+                if (w->version <= since) continue;
+                struct snap *s = &snaps[nsnaps++];
+                s->w = *w;
+                s->w.rgba = NULL;
+                if (!w->closed && w->rgba && w->width && w->height) {
+                    size_t bytes = (size_t)w->width * w->height * 4;
+                    s->w.rgba = malloc(bytes);
+                    if (s->w.rgba) {
+                        memcpy(s->w.rgba, w->rgba, bytes);
+                        s->has_rgba = true;
+                    }
+                }
+            }
+        }
+    }
+    pthread_mutex_unlock(&display_lock);
+
+    for (size_t i = 0; i < nsnaps; i++) {
+        struct window *w = &snaps[i].w;
+        struct xwin **pp = &xwins;
+        while (*pp && (*pp)->id != w->id) pp = &(*pp)->next;
+        struct xwin *x = *pp;
         if (w->closed) {
-            if (x) destroy(x);
+            if (x) {
+                *pp = x->next;
+                destroy(x);
+                free(x);
+            }
+            free(w->rgba);
             continue;
         }
-        if (!w->rgba) continue;                          /* a style before the first frame */
+        if (!snaps[i].has_rgba) { free(w->rgba); continue; }
         if (!x) {
             x = calloc(1, sizeof *x);
-            if (!x) continue;
+            if (!x) { free(w->rgba); continue; }
             x->id = w->id;
             x->next = xwins;
             xwins = x;
@@ -176,8 +214,9 @@ static void sync_windows(void) {
                       (x->flags & 1) != (w->flags & 1)))
             destroy(x);
         bool fresh = !x->xw;
+        unsigned int w_px = w->width ? w->width : 1, h_px = w->height ? w->height : 1;
         if (fresh) create(x, w);
-        else if (x->width != w->width || x->height != w->height) pXResizeWindow(dpy, x->xw, w->width, w->height);
+        else if (x->width != w->width || x->height != w->height) pXResizeWindow(dpy, x->xw, w_px, h_px);
         if (strcmp(x->title, w->title)) {
             snprintf(x->title, sizeof x->title, "%s", w->title);
             pXStoreName(dpy, x->xw, x->title);
@@ -192,8 +231,9 @@ static void sync_windows(void) {
         x->width = w->width;
         x->height = w->height;
         put(x);
+        free(w->rgba);
     }
-    pthread_mutex_unlock(&display_lock);
+    free(snaps);
     pXFlush(dpy);
 }
 
@@ -269,7 +309,6 @@ static void handle(XEvent *ev) {
     struct xwin *x = by_window(ev->xany.window);
     if (!x) return;
     struct bitten_display_event e = {.window = x->id};
-    static unsigned held;                                /* mouse buttons down: bit 0 left, 1 middle, 2 right */
     switch (ev->type) {
     case Expose:
         if (ev->xexpose.count == 0) put(x);
@@ -289,17 +328,19 @@ static void handle(XEvent *ev) {
         }
         if (b < 1 || b > 3) return;
         e.button = b - 1;
-        if (ev->type == ButtonPress) { held |= 1u << e.button; e.type = EV_MOUSE_DOWN; }
-        else { held &= ~(1u << e.button); e.type = EV_MOUSE_UP; }
+        e.type = ev->type == ButtonPress ? EV_MOUSE_DOWN : EV_MOUSE_UP;
         break;
     }
-    case MotionNotify:
-        e.type = held ? EV_MOUSE_DRAGGED : EV_MOUSE_MOVED;
+    case MotionNotify: {
+        unsigned st = ev->xmotion.state;
+        unsigned btn_mask = (st & Button1Mask ? 1u : 0) | (st & Button2Mask ? 2u : 0) | (st & Button3Mask ? 4u : 0);
+        e.type = btn_mask ? EV_MOUSE_DRAGGED : EV_MOUSE_MOVED;
         e.x = ev->xmotion.x;
         e.y = ev->xmotion.y;
-        e.button = held & 1 ? 0 : held & 4 ? 2 : held & 2 ? 1 : 0;
-        e.modifiers = mac_modifiers(ev->xmotion.state);
+        e.button = btn_mask & 1 ? 0 : btn_mask & 4 ? 2 : btn_mask & 2 ? 1 : 0;
+        e.modifiers = mac_modifiers(st);
         break;
+    }
     case KeyPress:
     case KeyRelease: {
         unsigned evdev = ev->xkey.keycode - 8;

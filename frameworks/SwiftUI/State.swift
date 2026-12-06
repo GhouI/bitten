@@ -12,26 +12,62 @@ open class AnyLocation<Value>: AnyLocationBase {
   open func set(_ value: Value, transaction: Transaction) { fatalError("abstract") }
 }
 final class StoredLocation<Value>: AnyLocation<Value>, _PrunableState {
-  var value: Value
-  /// The host whose graph keeps this state (none outside a graph).
+  /// The value, read and written under a lock: tasks set state from any
+  /// thread while the main thread builds views reading it.
+  private var _value: Value
+  var value: Value {
+    get {
+      _bn_swiftui_lock(_bn_stateLock)
+      defer { _bn_swiftui_unlock(_bn_stateLock) }
+      return _value
+    }
+    set {
+      _bn_swiftui_lock(_bn_stateLock)
+      let old = _value
+      _value = newValue
+      _bn_swiftui_unlock(_bn_stateLock)
+      _ = old   // released outside the lock
+    }
+  }
+  /// The host whose graph keeps this state (none outside a graph), and the
+  /// place whose view owns it (re-evaluated when it changes).
   weak var owner: _RenderContext?
-  init(_ value: Value) { self.value = value }
+  var placeID = -1
+  init(_ value: Value) { _value = value }
+  func attach(owner: _RenderContext, placeID: Int) {
+    _bn_swiftui_lock(_bn_stateLock)
+    self.owner = owner
+    self.placeID = placeID
+    _bn_swiftui_unlock(_bn_stateLock)
+  }
   override func get() -> Value { return value }
   override func set(_ value: Value, transaction: Transaction) {
-    let same = _bn_sameValue(self.value, value)
-    self.value = value
+    _bn_swiftui_lock(_bn_stateLock)
+    let old = _value
+    _value = value
+    let o = owner
+    let pid = placeID
+    _bn_swiftui_unlock(_bn_stateLock)
     // As SwiftUI: storing the value already there changes nothing on screen.
-    if !same {
+    if !_bn_sameValue(old, value) {
       if _debugRebuild { _dbg("bitten: state \(Value.self) changed") }
-      _bn_invalidate(owner)
+      _bn_invalidate(o, placeID: pid)
     }
   }
 }
+/// Guards stored state's values (held for a copy, never while calling out).
+internal let _bn_stateLock: UnsafeMutablePointer<UInt32> = {
+  let l = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+  l.initialize(to: 0)
+  return l
+}()
 
-/// A change to state kept in `owner`'s graph: that host rebuilds (it hands
-/// new values on to any it hosts in turn); without one, every host does.
-internal func _bn_invalidate(_ owner: _RenderContext?) {
-  if let o = owner { o.invalidate() } else { _GraphHost.invalidate() }
+/// A change to state kept in `owner`'s graph: the place `placeID` names is
+/// re-evaluated (or, with none, every place) and that host rebuilds (it
+/// hands new values on to any it hosts in turn); without an owner, every
+/// host does.
+internal func _bn_invalidate(_ owner: _RenderContext?, placeID: Int = -1) {
+  if let o = owner { o.invalidate(placeID: placeID) } else { _GraphHost.invalidate() }
 }
 
 /// Whether `a` and `b` are the same value, as far as can be told: equal
@@ -41,10 +77,18 @@ internal func _bn_sameValue<T>(_ a: T, _ b: T) -> Bool {
   return ea._bn_isEqual(to: b)
 }
 extension Equatable {
-  fileprivate func _bn_isEqual(to other: Any) -> Bool {
+  internal func _bn_isEqual(to other: Any) -> Bool {
     guard let o = other as? Self else { return false }
     return self == o
   }
+}
+/// A value that never changes (`Binding.constant`): writes go nowhere, so
+/// copies of the binding can't change each other's value.
+final class ConstantLocation<Value>: AnyLocation<Value> {
+  let value: Value
+  init(_ value: Value) { self.value = value }
+  override func get() -> Value { return value }
+  override func set(_ value: Value, transaction: Transaction) {}
 }
 final class FunctionalLocation<Value>: AnyLocation<Value> {
   let getter: () -> Value
@@ -98,8 +142,9 @@ public struct State<Value>: DynamicProperty {
 extension State: _GraphInstallable {
   mutating func _install(key: String, inputs: _ViewInputs) {
     let initial = _value
-    let box = inputs.base.context.store(key) { StoredLocation(initial) }
-    box.owner = inputs.base.context
+    let context = inputs.base.context
+    let box = context.store(key) { StoredLocation(initial) }
+    box.attach(owner: context, placeID: context.installPlaceID)
     _location = box
   }
 }
@@ -113,23 +158,36 @@ extension ObservedObject: _GraphInstallable {
 final class _ObservedObjectWatch: _PrunableState {
   var object: ObjectIdentifier?
   var cancellable: AnyCancellable?
+  /// The place whose view watches (re-evaluated on a change).
+  var placeID = -1
   static func watch<O: ObservableObject>(_ o: O, key: String, inputs: _ViewInputs) {
     let context = inputs.base.context
     let w = context.store(key + "#watch") { _ObservedObjectWatch() }
+    w.placeID = context.installPlaceID
     if w.object == ObjectIdentifier(o) { return }
     w.object = ObjectIdentifier(o)
     // Weakly: the object usually outlives the view, and holding the host's
     // context from its publisher would keep the whole tree alive.
-    w.cancellable = o.objectWillChange.sink { [weak context] _ in
+    w.cancellable = o.objectWillChange.sink { [weak context, weak w] _ in
       if _debugRebuild { _dbg("bitten: \(O.self) will change") }
-      context?.invalidate()
+      context?.invalidate(placeID: w?.placeID ?? -1)
     }
   }
+  deinit { cancellable?.cancel() }
 }
 extension StateObject: _GraphInstallable {
+  /// The object made the first time the view is in the graph, kept at its
+  /// place for as long as the view stays (the thunk a rebuilt view brings
+  /// is not run again); a view that already holds its object (updated, or
+  /// a value installed before) keeps the graph's, and is watched the same.
   mutating func _install(key: String, inputs: _ViewInputs) {
-    guard case .initially(let make) = storage else { return }
-    let box = inputs.base.context.store(key) { _ObjectBox(make()) }
+    let box: _ObjectBox<ObjectType>
+    switch storage {
+    case .initially(let make):
+      box = inputs.base.context.store(key) { _ObjectBox(make()) }
+    case .object(let held):
+      box = inputs.base.context.store(key) { _ObjectBox(held.wrappedValue) }
+    }
     storage = .object(ObservedObject(wrappedValue: box.object))
     _ObservedObjectWatch.watch(box.object, key: key, inputs: inputs)
   }
@@ -137,8 +195,9 @@ extension StateObject: _GraphInstallable {
 extension LazyState: _GraphInstallable {
   mutating func _install(key: String, inputs: _ViewInputs) {
     let me = self
-    let box = inputs.base.context.store(key) { _LazyStateBox(me._resolved()) }
-    box.owner = inputs.base.context
+    let context = inputs.base.context
+    let box = context.store(key) { _LazyStateBox(me._resolved()) }
+    box.attach(owner: context, placeID: context.installPlaceID)
     _box = box
   }
 }
@@ -170,7 +229,7 @@ public struct Binding<Value> {
   }
   public init(projectedValue: Binding<Value>) { self = projectedValue }
   public static func constant(_ value: Value) -> Binding<Value> {
-    return Binding(location: StoredLocation(value), transaction: Transaction())
+    return Binding(location: ConstantLocation(value), transaction: Transaction())
   }
 
   public var wrappedValue: Value {
@@ -242,10 +301,10 @@ public struct StateObject<ObjectType: ObservableObject>: DynamicProperty {
   }
 }
 
-/// Before a StateObject is attached to the graph, asking for its object
-/// creates it once per thunk (keyed by the closure context's identity).
+/// Before a StateObject is attached to the graph, accessing its wrappedValue
+/// creates a fresh instance (as in SwiftUI, which warns that unattached
+/// access constructs a new object each time).
 enum _StateObjectCache {
-  nonisolated(unsafe) static var objects: [ObjectIdentifier: AnyObject] = [:]
   static func object<T: AnyObject>(for make: () -> T) -> T {
     let made = make()
     return made
@@ -302,17 +361,36 @@ public struct LazyState<Value>: DynamicProperty {
 
 @usableFromInline
 internal final class _LazyStateBox<Value>: _PrunableState {
+  private var _value: Value
   var value: Value {
-    didSet {
-      if !_bn_sameValue(oldValue, value) {
+    get {
+      _bn_swiftui_lock(_bn_stateLock)
+      defer { _bn_swiftui_unlock(_bn_stateLock) }
+      return _value
+    }
+    set {
+      _bn_swiftui_lock(_bn_stateLock)
+      let old = _value
+      _value = newValue
+      let o = owner
+      let pid = placeID
+      _bn_swiftui_unlock(_bn_stateLock)
+      if !_bn_sameValue(old, newValue) {
         if _debugRebuild { _dbg("bitten: state \(Value.self) changed") }
-        _bn_invalidate(owner)
+        _bn_invalidate(o, placeID: pid)
       }
     }
   }
-  /// The host whose graph keeps this state.
+  /// The host whose graph keeps this state, and the place whose view owns it.
   weak var owner: _RenderContext?
-  init(_ v: Value) { value = v }
+  var placeID = -1
+  init(_ v: Value) { _value = v }
+  func attach(owner: _RenderContext, placeID: Int) {
+    _bn_swiftui_lock(_bn_stateLock)
+    self.owner = owner
+    self.placeID = placeID
+    _bn_swiftui_unlock(_bn_stateLock)
+  }
 }
 /// Shows the value kept (for debugging output such as BITTEN_VIEW_DEBUG).
 extension _LazyStateBox: CustomStringConvertible {

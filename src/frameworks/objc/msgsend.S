@@ -140,29 +140,63 @@ ENTRY dx_objc_msgSend_stret
 ENTRY dx_objc_msgSendSuper
 	movq 8(%rdi), %r11
 	movq (%rdi), %rdi
+	testq %rdi, %rdi
+	je 9f
+	testq %r11, %r11
+	je 9f
 	CACHE_LOOKUP %rsi
 	SLOW_PATH %rdi, 0x00, %rsi, 0
+9:	xorl %eax, %eax
+	xorl %edx, %edx
+	pxor %xmm0, %xmm0
+	pxor %xmm1, %xmm1
+	ret
 
 /* id objc_msgSendSuper2(struct { id receiver; Class current_class; } *, SEL, ...) */
 ENTRY dx_objc_msgSendSuper2
 	movq 8(%rdi), %r11
-	movq 8(%r11), %r11       /* current_class->superclass */
 	movq (%rdi), %rdi
+	testq %rdi, %rdi
+	je 9f
+	testq %r11, %r11
+	je 9f
+	movq 8(%r11), %r11       /* current_class->superclass */
+	testq %r11, %r11
+	je 9f
 	CACHE_LOOKUP %rsi
 	SLOW_PATH %rdi, 0x00, %rsi, 0
+9:	xorl %eax, %eax
+	xorl %edx, %edx
+	pxor %xmm0, %xmm0
+	pxor %xmm1, %xmm1
+	ret
 
 ENTRY dx_objc_msgSendSuper_stret
 	movq 8(%rsi), %r11
 	movq (%rsi), %rsi
+	testq %rsi, %rsi
+	je 9f
+	testq %r11, %r11
+	je 9f
 	CACHE_LOOKUP %rdx
 	SLOW_PATH %rsi, 0x08, %rdx, 1
+9:	movq %rdi, %rax
+	ret
 
 ENTRY dx_objc_msgSendSuper2_stret
 	movq 8(%rsi), %r11
-	movq 8(%r11), %r11
 	movq (%rsi), %rsi
+	testq %rsi, %rsi
+	je 9f
+	testq %r11, %r11
+	je 9f
+	movq 8(%r11), %r11
+	testq %r11, %r11
+	je 9f
 	CACHE_LOOKUP %rdx
 	SLOW_PATH %rsi, 0x08, %rdx, 1
+9:	movq %rdi, %rax
+	ret
 
 /* id method_invoke(id self, Method m, ...) */
 ENTRY dx_method_invoke

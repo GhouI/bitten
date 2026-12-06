@@ -91,7 +91,7 @@ static sw_response d_swift_getGenericMetadata(sw_request req, const void *const 
     static __thread struct gm_entry *recent[4096];
     struct gm_entry *e = recent[h & 4095];
     if (e && e->desc == desc && e->hash == h && e->nkeys == n && !memcmp(e->keys, args, n * sizeof(void *))) {
-        uintptr_t st = e->md->state;
+        uintptr_t st = __atomic_load_n(&e->md->state, __ATOMIC_ACQUIRE);
         if (st > (req & SW_REQUEST_STATE_MASK)) st = sw_md_complete(e->md, req);
         return (sw_response){e->md->metadata, st};
     }
@@ -111,7 +111,7 @@ static sw_response d_swift_getGenericMetadata(sw_request req, const void *const 
     }
     sw_md_unlock();
     recent[h & 4095] = e;
-    uintptr_t st = e->md->state;
+    uintptr_t st = __atomic_load_n(&e->md->state, __ATOMIC_ACQUIRE);
     if (st > (req & SW_REQUEST_STATE_MASK)) st = sw_md_complete(e->md, req);
     return (sw_response){e->md->metadata, st};
 }

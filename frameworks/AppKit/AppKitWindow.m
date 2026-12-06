@@ -14,6 +14,20 @@ void bn_debug_callers(void); /* AppKitCore.m */
 static BOOL allows_tabbing = YES;
 static const char props_key;
 
+@interface BNWeakBox : NSObject {
+@public
+    __weak id value;
+}
+@end
+@implementation BNWeakBox
++ (instancetype)boxWith:(id)obj {
+    if (!obj) return nil;
+    BNWeakBox *b = [BNWeakBox new];
+    b->value = obj;
+    return b;
+}
+@end
+
 /* Per-window values, keyed by property name. */
 static NSMutableDictionary *props(NSWindow *w) {
     NSMutableDictionary *d = objc_getAssociatedObject(w, &props_key);
@@ -130,11 +144,11 @@ SIZE_PROP(resizeIncrements, setResizeIncrements, "resizeIncrements", NSMakeSize(
     NSRect c = [self contentRectForFrameRect:self.frame];
     return NSMakeRect(0, 0, c.size.width, c.size.height);
 }
-- (NSView *)initialFirstResponder { return [get(self, @"initialFirstResponder") pointerValue]; }
-- (void)setInitialFirstResponder:(NSView *)v { set(self, @"initialFirstResponder", [NSValue valueWithPointer:(__bridge void *)v]); }
-- (NSWindowController *)windowController { return [get(self, @"windowController") pointerValue]; }
+- (NSView *)initialFirstResponder { BNWeakBox *b = get(self, @"initialFirstResponder"); return b ? b->value : nil; }
+- (void)setInitialFirstResponder:(NSView *)v { set(self, @"initialFirstResponder", [BNWeakBox boxWith:v]); }
+- (NSWindowController *)windowController { BNWeakBox *b = get(self, @"windowController"); return b ? b->value : nil; }
 - (void)setWindowController:(NSWindowController *)c {
-    set(self, @"windowController", [NSValue valueWithPointer:(__bridge void *)c]);
+    set(self, @"windowController", [BNWeakBox boxWith:c]);
 }
 
 /* ---- frame autosave ---- */
@@ -297,7 +311,7 @@ SIZE_PROP(resizeIncrements, setResizeIncrements, "resizeIncrements", NSMakeSize(
     NSMutableArray *sheets = get(self, @"sheets") ?: [NSMutableArray array];
     [sheets addObject:sheet];
     set(self, @"sheets", sheets);
-    set(sheet, @"sheetParent", [NSValue valueWithPointer:(__bridge void *)self]);
+    set(sheet, @"sheetParent", [BNWeakBox boxWith:self]);
     if (handler) set(sheet, @"sheetHandler", [handler copy]);
     NSRect f = self.frame, s = sheet.frame;
     [sheet setFrameOrigin:NSMakePoint(f.origin.x + (f.size.width - s.size.width) / 2, NSMaxY(f) - s.size.height - 28)];
@@ -318,12 +332,12 @@ SIZE_PROP(resizeIncrements, setResizeIncrements, "resizeIncrements", NSMakeSize(
 - (void)endSheet:(NSWindow *)sheet { [self endSheet:sheet returnCode:NSModalResponseStop]; }
 - (NSWindow *)attachedSheet { return [get(self, @"sheets") lastObject]; }
 - (NSArray<NSWindow *> *)sheets { return [get(self, @"sheets") copy] ?: @[]; }
-- (NSWindow *)sheetParent { return [get(self, @"sheetParent") pointerValue]; }
+- (NSWindow *)sheetParent { BNWeakBox *b = get(self, @"sheetParent"); return b ? b->value : nil; }
 - (BOOL)isSheet { return self.sheetParent != nil; }
 
 /* ---- child windows ---- */
-- (NSWindow *)parentWindow { return [get(self, @"parentWindow") pointerValue]; }
-- (void)setParentWindow:(NSWindow *)w { set(self, @"parentWindow", w ? [NSValue valueWithPointer:(__bridge void *)w] : nil); }
+- (NSWindow *)parentWindow { BNWeakBox *b = get(self, @"parentWindow"); return b ? b->value : nil; }
+- (void)setParentWindow:(NSWindow *)w { set(self, @"parentWindow", [BNWeakBox boxWith:w]); }
 - (NSArray<NSWindow *> *)childWindows { return [get(self, @"childWindows") copy] ?: @[]; }
 - (void)addChildWindow:(NSWindow *)child ordered:(NSWindowOrderingMode)place {
     NSMutableArray *children = get(self, @"childWindows") ?: [NSMutableArray array];

@@ -164,6 +164,7 @@ final internal class __StringStorage {
   /// Storage for at least `capacity` bytes, with `count` of them to be
   /// written by the caller.
   internal static func create(capacity: Int, count: Int, isASCII: Bool) -> __StringStorage {
+    _precondition(capacity >= 0, "String capacity must not be negative")
     // Room for the header, the bytes and the NUL, rounded to 16 bytes.
     let total = (32 + capacity + 1 + 15) & ~15
     let real = total - 33
@@ -281,6 +282,7 @@ extension _StringGuts {
       }
     }
     if _slowPath(_object.isForeign) { _foreignUTF8Unavailable() }
+    defer { _fixLifetime(self) }
     return try body(UnsafeBufferPointer(start: _object.largeFastUTF8Start, count: _object.largeCount))
   }
 
@@ -300,6 +302,7 @@ extension _StringGuts {
       return UInt8(truncatingIfNeeded: w &>> UInt64(truncatingIfNeeded: (i & 7) &* 8))
     }
     if _slowPath(_object.isForeign) { _foreignUTF8Unavailable() }
+    defer { _fixLifetime(self) }
     return _object.largeFastUTF8Start[i]
   }
 
@@ -385,20 +388,36 @@ extension _StringGuts {
     let old = count
     let total = old - range.count + bytes.count
     let ascii = isASCII && (self.isASCII || _isAllASCII(range: 0..<range.lowerBound) && _isAllASCII(range: range.upperBound..<old))
+    if total <= 15 {
+      var raw: (UInt64, UInt64) = (0, 0)
+      withUnsafeMutablePointer(to: &raw) { rp in
+        let dst = UnsafeMutableRawPointer(rp).assumingMemoryBound(to: UInt8.self)
+        withFastUTF8 { src in
+          let b = src.baseAddress._unsafelyUnwrappedUnchecked
+          if range.lowerBound > 0 { dst.update(from: b, count: range.lowerBound) }
+          if bytes.count > 0 {
+            (dst + range.lowerBound).update(from: bytes.baseAddress._unsafelyUnwrappedUnchecked, count: bytes.count)
+          }
+          let tail = old - range.upperBound
+          if tail > 0 { (dst + range.lowerBound + bytes.count).update(from: b + range.upperBound, count: tail) }
+        }
+        self = _StringGuts(_small: UnsafePointer(dst), count: total, isASCII: ascii)
+      }
+      return
+    }
     let s = __StringStorage.create(capacity: total, count: total, isASCII: ascii)
     withFastUTF8 { src in
       let b = src.baseAddress._unsafelyUnwrappedUnchecked
-      s.start.update(from: b, count: range.lowerBound)
+      if range.lowerBound > 0 { s.start.update(from: b, count: range.lowerBound) }
       if bytes.count > 0 {
         (s.start + range.lowerBound).update(from: bytes.baseAddress._unsafelyUnwrappedUnchecked, count: bytes.count)
       }
-      (s.start + range.lowerBound + bytes.count).update(from: b + range.upperBound, count: old - range.upperBound)
+      let tail = old - range.upperBound
+      if tail > 0 {
+        (s.start + range.lowerBound + bytes.count).update(from: b + range.upperBound, count: tail)
+      }
     }
-    if total <= 15 {
-      self = _StringGuts(_small: UnsafePointer(s.start), count: total, isASCII: ascii)
-    } else {
-      self = _StringGuts(_storage: s)
-    }
+    self = _StringGuts(_storage: s)
   }
 
   internal func _isAllASCII(range: Range<Int>) -> Bool {

@@ -107,7 +107,7 @@ static void add_section(const struct sw_section *s, void *ctx) {
         const sw_conformance_descriptor *c = sw_rel(&refs[i]);
         if (c) index_conformance(c);
     }
-    generation++; /* negative answers may have changed */
+    __atomic_fetch_add(&generation, 1, __ATOMIC_RELEASE); /* negative answers may have changed */
     pthread_mutex_unlock(&lock);
 }
 
@@ -336,18 +336,47 @@ const sw_witness_table *sw_conforms_to(const sw_metadata *type, const sw_protoco
         if (!error_self) error_self = dx_global_lookup("_$ss5ErrorWS");
         if (proto == error_proto && error_self) return error_self;
     }
+    /* Per-thread fast cache: positive conformances never become invalid;
+     * negative ones stay valid while `generation` has not advanced. */
+    static __thread struct {
+        const sw_metadata *type;
+        const sw_protocol_descriptor *proto;
+        const sw_witness_table *wt;
+        uintptr_t gen;
+    } recent[2048];
+    size_t rh = (((uintptr_t)type >> 4) * 11400714819323198485ULL ^ ((uintptr_t)proto >> 4)) & 2047;
+    if (recent[rh].type == type && recent[rh].proto == proto) {
+        if (recent[rh].wt) return recent[rh].wt;
+        if (recent[rh].gen == __atomic_load_n(&generation, __ATOMIC_ACQUIRE)) return NULL;
+    }
     pthread_once(&once, init_index);
     pthread_mutex_lock(&lock);
     int found;
     void *v = sw_map_get(&cache, (uintptr_t)type, (uintptr_t)proto, &found);
-    uintptr_t gen = generation;
+    uintptr_t gen = __atomic_load_n(&generation, __ATOMIC_ACQUIRE);
     pthread_mutex_unlock(&lock);
-    if (found && !((uintptr_t)v & 1)) return v;
-    if (found && (uintptr_t)v >> 1 == gen) return NULL;
+    if (found && !((uintptr_t)v & 1)) {
+        recent[rh].type = type;
+        recent[rh].proto = proto;
+        recent[rh].wt = v;
+        recent[rh].gen = gen;
+        return v;
+    }
+    if (found && (uintptr_t)v >> 1 == gen) {
+        recent[rh].type = type;
+        recent[rh].proto = proto;
+        recent[rh].wt = NULL;
+        recent[rh].gen = gen;
+        return NULL;
+    }
     const sw_witness_table *wt = find(type, proto);
     pthread_mutex_lock(&lock);
     sw_map_put(&cache, (uintptr_t)type, (uintptr_t)proto, wt ? (void *)wt : (void *)(gen << 1 | 1));
     pthread_mutex_unlock(&lock);
+    recent[rh].type = type;
+    recent[rh].proto = proto;
+    recent[rh].wt = wt;
+    recent[rh].gen = gen;
     if (!wt && dx_verbose >= 2) {
         char pname[256];
         sw_context_name((const sw_context_descriptor *)proto, pname, sizeof pname);

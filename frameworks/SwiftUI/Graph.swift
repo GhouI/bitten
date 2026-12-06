@@ -66,10 +66,83 @@ internal final class _ValueBox<T> {
   init(_ v: T) { value = v }
 }
 
+/// One place in a host's view structure where a view with a body (a
+/// program's own view) is evaluated: what its last evaluation read and
+/// made, so that a rebuild of the host re-evaluates only the places whose
+/// inputs or dependencies changed and reuses the nodes of the others.
+internal final class _GraphPlace {
+  /// The place's path id (see _PathTable).
+  let id: Int
+  /// The place whose evaluation built this one, and those this one built.
+  weak var parent: _GraphPlace?
+  var children: [_GraphPlace] = []
+  /// Observation registrations of the body's evaluation, and of building
+  /// its content (builder closures that containers and styles run). A
+  /// place whose body is kept but whose content is rebuilt renews only the
+  /// second; `againTrackings` are those of extra evaluations in one pass.
+  var bodyTrackings: [AnyObject] = []
+  var buildTrackings: [AnyObject] = []
+  var againTrackings: [AnyObject] = []
+  /// Storage keys its dynamic properties use, and those the rest of its
+  /// evaluation used (outside the places under it); and its appear and
+  /// disappear keys. A reused subtree reports them again, so its state is
+  /// kept and its views stay appeared.
+  var installKeys: Set<String> = []
+  var stateKeys: Set<String> = []
+  var appearKeys: Set<String> = []
+  /// Something this place's evaluation depends on changed (its state, an
+  /// observed property it read, its timeline), or something under it did.
+  var dirtySelf = false
+  var dirtyDescendant = false
+  /// The last evaluation: the view's type and value (installed), its
+  /// body, the environment it was given and the nodes it made (one, or a
+  /// list for a container).
+  var viewType: ObjectIdentifier?
+  var cachedValue: Any?
+  var cachedBody: Any?
+  var cachedEnv: EnvironmentValues?
+  var cachedNodes: [_ViewNode]?
+  var cachedList = false
+  /// Environments made by environment modifiers in its content, by path:
+  /// an unchanged one is handed on as the same storage. `prevEnvCache` holds
+  /// the prior build's entries while rebuilding so unreferenced paths are
+  /// dropped when the build finishes.
+  var envCache: [Int: EnvironmentValues] = [:]
+  var prevEnvCache: [Int: EnvironmentValues] = [:]
+  /// The build that last visited it (places a build leaves are dropped),
+  /// the pass (build or placement) that last handed out its nodes, and
+  /// the pass that linked it to its parent.
+  var visitBuild = -1
+  var handedOutPass = -1
+  var linkedPass = -1
+  /// Dropped from its host's graph.
+  var removed = false
+  init(id: Int) { self.id = id }
+
+  /// Stops watching what it read.
+  func cancelTrackings() {
+    for t in bodyTrackings { _bitten_cancelObservationTracking(t) }
+    for t in buildTrackings { _bitten_cancelObservationTracking(t) }
+    for t in againTrackings { _bitten_cancelObservationTracking(t) }
+    bodyTrackings = []
+    buildTrackings = []
+    againTrackings = []
+  }
+  func forget() {
+    cachedValue = nil
+    cachedBody = nil
+    cachedEnv = nil
+    cachedNodes = nil
+    envCache = [:]
+    prevEnvCache = [:]
+  }
+}
+
 /// Where state for a view lives, shared by every rebuild of one host.
 internal final class _RenderContext {
   var storage: [String: AnyObject] = [:]
-  var invalidate: () -> Void = {}
+  /// Asks the host for a rebuild (set by the host).
+  var scheduleRebuild: () -> Void = {}
   /// The view AppKit subviews (representables) are added to.
   weak var hostView: NSView?
   /// AppKit subviews placed in the last layout.
@@ -80,16 +153,16 @@ internal final class _RenderContext {
   private var seen: Set<String> = []
   private var live: [String: (() -> Void)?] = [:]
   private var pendingAppear: [() -> Void] = []
-  /// Counts builds. Observation registered by an earlier build watches a
-  /// tree that is gone: a write that fires it while a newer tree is built
-  /// (a view's initialiser storing what it was given) is not a change the
-  /// new tree missed.
+  /// Counts builds. Observation registered outside any place by an earlier
+  /// build watches a tree that is gone: a write that fires it while a
+  /// newer tree is built (a view's initialiser storing what it was given)
+  /// is not a change the new tree missed.
   var generation = 0
   /// Counts the builds of trees the host keeps (sizing builds aside): a
   /// change seen before one began is shown by it.
   var treeBuilds = 0
-  /// What the current tree is watching (Observation); a new build or the
-  /// host going away stops it.
+  /// What the current tree is watching outside any place (Observation);
+  /// a new build or the host going away stops it.
   var trackings: [AnyObject] = []
   /// What the last placement watched (its reads, and bodies built while
   /// placing: geometry readers). A tree placed again watches anew, so the
@@ -97,10 +170,133 @@ internal final class _RenderContext {
   /// in the observed objects' lists with every layout.
   var placementTrackings: [AnyObject] = []
   var placing = false
+
+  // MARK: places
+
+  /// The places of the graph by path id, and those being evaluated (the
+  /// innermost last).
+  var places: [Int: _GraphPlace] = [:]
+  var placeStack: [_GraphPlace] = []
+  var currentPlace: _GraphPlace? { return placeStack.last }
+  /// The place whose dynamic properties are being installed.
+  var installTarget: _GraphPlace?
+  /// The place state installed now belongs to (a change to it re-evaluates
+  /// that place); -1 for none.
+  var installPlaceID: Int { return (installTarget ?? placeStack.last)?.id ?? -1 }
+  /// Counts builds and placements: a place visited twice in one pass hands
+  /// its nodes out once.
+  var buildStamp = 0
+  var pass = 0
+  var building = false
+  /// The next build re-evaluates every place (a change whose readers are
+  /// not known; the first build), and whether the one in progress (with
+  /// its first placement) does.
+  var needsFullRebuild = true
+  var fullBuild = true
+  /// Places reused and evaluated by the build in progress (debugging).
+  var reusedPlaces = 0, evaluatedPlaces = 0
+
+  /// The place at `id`, visited by the pass in progress; `again` when it
+  /// was already visited in this pass.
+  func visitPlace(_ id: Int) -> (place: _GraphPlace, again: Bool) {
+    let p: _GraphPlace
+    if let have = places[id] {
+      p = have
+    } else {
+      p = _GraphPlace(id: id)
+      places[id] = p
+    }
+    let again = p.handedOutPass == pass
+    if !again {
+      for t in p.againTrackings { _bitten_cancelObservationTracking(t) }
+      p.againTrackings = []
+    }
+    p.handedOutPass = pass
+    p.visitBuild = buildStamp
+    if p.linkedPass != pass {
+      p.linkedPass = pass
+      if let parent = placeStack.last, parent !== p {
+        p.parent = parent
+        parent.children.append(p)
+      }
+    }
+    return (p, again)
+  }
+
+  /// A reused subtree: its places stay (visited), its state stays and its
+  /// views stay appeared.
+  func replay(_ p: _GraphPlace) {
+    p.visitBuild = buildStamp
+    p.handedOutPass = pass
+    p.linkedPass = pass
+    if touched != nil {
+      touched!.formUnion(p.installKeys)
+      touched!.formUnion(p.stateKeys)
+    }
+    seen.formUnion(p.appearKeys)
+    for c in p.children where c.parent === p && !c.removed { replay(c) }
+  }
+
+  /// A change that place `id` depends on: it is re-evaluated (and the
+  /// places around it look inside) at the next build, which is asked for.
+  /// -1, or a place that is gone, re-evaluates everything.
+  func invalidate(placeID id: Int) {
+    guard Thread.isMainThread else {
+      DispatchQueue.main.async { [weak self] in self?.invalidate(placeID: id) }
+      return
+    }
+    if id < 0 {
+      invalidate()
+      return
+    }
+    guard let p = places[id], !p.removed else { return }
+    if _debugRebuild { _dbg("bitten: place \(id) changed") }
+    mark(p)
+    // A place this build has yet to reach shows the change already.
+    if building && p.visitBuild != buildStamp { return }
+    scheduleRebuild()
+  }
+  /// A change to something read where the reader is not known: the next
+  /// build re-evaluates every place.
+  func invalidate() {
+    guard Thread.isMainThread else {
+      DispatchQueue.main.async { [weak self] in self?.invalidate() }
+      return
+    }
+    needsFullRebuild = true
+    scheduleRebuild()
+  }
+  private func mark(_ p: _GraphPlace) {
+    p.dirtySelf = true
+    var a = p.parent
+    while let q = a, !q.dirtyDescendant {
+      q.dirtyDescendant = true
+      a = q.parent
+    }
+  }
+  /// After a build and its placement: places the build did not reach are
+  /// gone (what they watched is let go).
+  func sweepPlaces() {
+    var gone: [Int] = []
+    for (id, p) in places where p.visitBuild != buildStamp { gone.append(id) }
+    for id in gone {
+      guard let p = places.removeValue(forKey: id) else { continue }
+      p.removed = true
+      p.cancelTrackings()
+      p.forget()
+      p.children = []
+    }
+    fullBuild = false
+    if _debugRebuild {
+      _dbg("bitten: build \(buildStamp): \(evaluatedPlaces) places evaluated, \(reusedPlaces) reused, \(gone.count) dropped, \(places.count) kept")
+    }
+  }
+
   func beginPlacement() {
     for t in placementTrackings { _bitten_cancelObservationTracking(t) }
     placementTrackings = []
     placing = true
+    pass += 1
   }
   func endPlacement() { placing = false }
   func addTracking(_ t: AnyObject) {
@@ -115,20 +311,40 @@ internal final class _RenderContext {
   func beginBuild() {
     seen = Set(minimumCapacity: live.count)
     generation += 1
+    buildStamp += 1
+    pass += 1
+    building = true
+    fullBuild = needsFullRebuild || !_bn_incremental
+    needsFullRebuild = false
+    reusedPlaces = 0
+    evaluatedPlaces = 0
+    // Registrations outside any place belong to the tree being replaced;
+    // the places keep theirs (a reused place still depends on them).
     cancelObservation()
   }
   func lifecycle(_ key: String, appear: (() -> Void)?, disappear: (() -> Void)?) {
     seen.insert(key)
+    placeStack.last?.appearKeys.insert(key)
     if live[key] == nil, let a = appear { pendingAppear.append(a) }
     live[key] = .some(disappear)
   }
+  func endBuild() { building = false }
   /// Runs the appear actions of new views and the disappear actions of
   /// views that are gone, after the build is placed (before it is drawn).
-  func endBuild() {
+  /// (After the placement, not the build: content built while placing, a
+  /// geometry reader's, is in the tree too, and does not disappear and
+  /// appear again with every rebuild.)
+  func finishBuild() {
     for (k, d) in live where !seen.contains(k) {
       live[k] = nil
       if let d = d { _GraphHost.afterPlacement(d) }
     }
+    flushPendingAppear()
+  }
+  /// Runs any pending appear actions (also used when a resize placement
+  /// builds new views inside a GeometryReader without a full rebuild).
+  func flushPendingAppear() {
+    guard !pendingAppear.isEmpty else { return }
     let appear = pendingAppear
     pendingAppear = []
     for a in appear { _GraphHost.afterPlacement(a) }
@@ -150,20 +366,52 @@ internal final class _RenderContext {
   }
   /// Whether the view `key` names was in the last build.
   func isLive(_ key: String) -> Bool { return live[key] != nil }
-  /// Representables still here when the host goes are told (dismantle),
-  /// and what the tree watched stops being watched: the registrations
-  /// would otherwise stay in the observed objects' lists for as long as
-  /// those live.
-  deinit {
+  /// Releases every observation registration, cached subtree, timer,
+  /// subscription, and representable kept by this host (called both when
+  /// the hosting view goes and as a safety net in deinit).
+  func teardown() {
     cancelObservation()
-    for case let b as _PlatformViewBox in storage.values { b.dismantleNow() }
+    let allPlaces = places
+    places = [:]
+    for p in allPlaces.values {
+      p.removed = true
+      p.cancelTrackings()
+      p.forget()
+      p.children = []
+    }
+    let allStorage = storage
+    storage = [:]
+    live = [:]
+    pendingAppear = []
+    for v in allStorage.values {
+      if let b = v as? _PlatformViewBox { b.dismantleNow() }
+      if let t = v as? _TimelineTimer { t.stop() }
+      if let s = v as? _SubscriptionBox { s.cancel() }
+    }
+  }
+  deinit {
+    teardown()
   }
   func store<T: AnyObject>(_ key: String, _ make: () -> T) -> T {
     touched?.insert(key)
+    if let t = installTarget { t.installKeys.insert(key) } else { placeStack.last?.stateKeys.insert(key) }
     if let s = storage[key] as? T { return s }
     let s = make()
     storage[key] = s
     return s
+  }
+
+  /// An environment an environment modifier at `id` made: the one it made
+  /// last time when it holds the same values, so the views under it are
+  /// given the same storage (and are told unchanged cheaply).
+  func intern(_ env: EnvironmentValues, at id: Int) -> EnvironmentValues {
+    guard _bn_incremental, let p = placeStack.last else { return env }
+    if let last = p.prevEnvCache[id] ?? p.envCache[id], _bn_envSame(env, last) {
+      p.envCache[id] = last
+      return last
+    }
+    p.envCache[id] = env
+    return env
   }
 }
 
@@ -182,6 +430,12 @@ public struct _GraphInputs {
     self.pathID = _PathTable.id(parent: -1, step: path, index: 0)
     self.path = _PathTable.name(pathID)
   }
+  internal init(environment: EnvironmentValues, context: _RenderContext, path: String, pathID: Int) {
+    self.environment = environment
+    self.context = context
+    self.path = path
+    self.pathID = pathID
+  }
   internal func step(_ name: String, _ index: Int) -> _GraphInputs {
     var c = self
     c.pathID = _PathTable.id(parent: pathID, step: name, index: index)
@@ -196,7 +450,7 @@ internal enum _PathTable {
     let parent: Int, index: Int, name: String
   }
   nonisolated(unsafe) static var ids: [Step: Int] = [:]
-  nonisolated(unsafe) static let lock: UnsafeMutablePointer<UInt32> = {
+  static let lock: UnsafeMutablePointer<UInt32> = {
     let l = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
     l.initialize(to: 0)
     return l
@@ -311,7 +565,7 @@ internal class _ViewNode {
   /// The size this node wants for a proposal (nil dimensions: ideal size).
   func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
     // By default a node is as big as its single child, or takes what it is given.
-    if children.count == 1 { return children[0].sizeThatFits(proposal) }
+    if children.count == 1 { return children[0].measure(proposal) }
     return CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
   }
   func place(in rect: CGRect) {
@@ -321,10 +575,13 @@ internal class _ViewNode {
   func draw(_ context: CGContext) {
     // Inside a scroll view, children wholly outside what it shows (with a
     // margin for shadows and the like) are not drawn: a long list draws
-    // its visible rows, not all of them.
+    // its visible rows, not all of them. Transformed or zero-sized children
+    // (which may draw outside their layout frame) are never culled here.
     if children.count > 1, let visible = _bn_drawVisible {
       let near = visible.insetBy(dx: -_bn_cullMargin, dy: -_bn_cullMargin)
-      for c in children where c.frame.intersects(near) { c.draw(context) }
+      for c in children where c is _TransformNode || c.frame.size.width <= 0 || c.frame.size.height <= 0 || c.frame.intersects(near) {
+        c.draw(context)
+      }
       return
     }
     for c in children { c.draw(context) }
@@ -343,8 +600,9 @@ internal class _ViewNode {
   }
   var handlesTaps: Bool { return false }
   /// The hover regions (onHover, onContinuousHover) at `point`, each with
-  /// its path in the tree, which stays the same when the tree is rebuilt.
-  func collectHover(_ point: CGPoint, path: String, into: inout [(String, _HoverNode)]) {
+  /// its path in the tree (which stays the same when rebuilt) and the point
+  /// in that node's coordinate space (after any enclosing transforms).
+  func collectHover(_ point: CGPoint, path: String, into: inout [(String, _HoverNode, CGPoint)]) {
     for (i, c) in children.enumerated() { c.collectHover(point, path: path + "/\(i)", into: &into) }
   }
   /// Whether something this subtree draws (or a content shape) is at
@@ -407,19 +665,19 @@ internal func _sw_field(_ value: UnsafeRawPointer, _ type: Any.Type, _ index: In
 /// Bumped at the start of every layout pass: measurements from an earlier
 /// pass are stale.
 nonisolated(unsafe) var _measureGeneration = 0
-nonisolated(unsafe) let _bn_noMeasureCache = getenv("BITTEN_NO_MEASURE_CACHE") != nil
-nonisolated(unsafe) let _debugGraph = getenv("BITTEN_SWIFTUI_DEBUG") != nil
-nonisolated(unsafe) let _debugTree = getenv("BITTEN_SWIFTUI_TREE") != nil
+let _bn_noMeasureCache = getenv("BITTEN_NO_MEASURE_CACHE") != nil
+let _debugGraph = getenv("BITTEN_SWIFTUI_DEBUG") != nil
+let _debugTree = getenv("BITTEN_SWIFTUI_TREE") != nil
 /// BITTEN_REBUILD_DEBUG: each tree a host builds, with how long it took.
-nonisolated(unsafe) let _debugRebuild = getenv("BITTEN_REBUILD_DEBUG") != nil
+let _debugRebuild = getenv("BITTEN_REBUILD_DEBUG") != nil
 /// BITTEN_REP_DEBUG=Name prints representables whose type contains Name
 /// (their values and the colour scheme) each time they are updated.
-nonisolated(unsafe) let _debugRepOf: String? = getenv("BITTEN_REP_DEBUG").map { String(cString: $0) }
+let _debugRepOf: String? = getenv("BITTEN_REP_DEBUG").map { String(cString: $0) }
 /// BITTEN_VIEW_DEBUG=Name prints views whose type contains Name (their
 /// values and the colour scheme) each time their body is made.
-nonisolated(unsafe) let _debugViewOf: String? = getenv("BITTEN_VIEW_DEBUG").map { String(cString: $0) }
+let _debugViewOf: String? = getenv("BITTEN_VIEW_DEBUG").map { String(cString: $0) }
 /// BITTEN_SWIFTUI_BODY=Name prints the body type of views whose type starts with Name.
-nonisolated(unsafe) let _debugBodyOf: String? = getenv("BITTEN_SWIFTUI_BODY").map { String(cString: $0) }
+let _debugBodyOf: String? = getenv("BITTEN_SWIFTUI_BODY").map { String(cString: $0) }
 /// While drawing inside scroll views: the part of the drawing coordinates
 /// they show (nil elsewhere, and under transforms or in other contexts,
 /// where frames are not in those coordinates). Drawing is on the main thread.
@@ -521,21 +779,17 @@ internal func _makeNodes<V: View>(_ view: V, inputs: _ViewInputs) -> [_ViewNode]
 }
 
 extension View {
-  /// The default: install the view's dynamic properties, then build its body.
+  /// The default: install the view's dynamic properties, then build its
+  /// body (at its place in the graph: kept when nothing it depends on
+  /// changed).
   public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
-    var value = view.value
-    _installDynamicProperties(&value, inputs: inputs)
     if Body.self == Never.self {
+      var value = view.value
+      _installDynamicProperties(&value, inputs: inputs)
       return _ViewOutputs(_EmptyNode(environment: inputs.environment))
     }
-    if let want = _debugViewOf, "\(Self.self)".contains(want) {
-      _dbg("bitten: view \(Self.self) dark \(inputs.environment.colorScheme == .dark): \(String(describing: value))")
-    }
-    let body = _GraphValue(owning: _withObservation(inputs) { value.body })
-    if let want = _debugBodyOf, "\(Self.self)".hasPrefix(want) { _dbg("bitten: body of \(Self.self) is \(Body.self)") }
-    let out = Body._makeView(view: body, inputs: inputs.child(0))
-    if _debugTree { _debugLabel(out.node, Self.self) }
-    return out
+    let nodes = _evaluatePlace(view, inputs, list: false)
+    return _ViewOutputs(nodes[0])
   }
 
   /// A view's elements in a container are its body's: a view whose body
@@ -554,33 +808,145 @@ extension View {
 /// The view list of a view's body (dynamic properties installed, reads
 /// watched), at the same place in the graph its _makeView builds it.
 internal func _bodyViewList<V: View>(_ view: _GraphValue<V>, _ inputs: _ViewListInputs) -> _ViewListOutputs {
-  var value = view.value
-  _installDynamicProperties(&value, inputs: inputs.base)
-  let body = _GraphValue(owning: _withObservation(inputs.base) { value.body })
-  let out = V.Body._makeViewList(view: body, inputs: _ViewListInputs(inputs.base.child(0)))
-  if _debugTree { for n in out.nodes { _debugLabel(n, V.self) } }
-  return out
+  return _ViewListOutputs(_evaluatePlace(view, inputs.base, list: true))
 }
 
 extension View where Self: Animatable {
   public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
-    var value = view.value
-    _installDynamicProperties(&value, inputs: inputs)
-    let body = _withObservation(inputs) { value.body }
-    if let want = _debugBodyOf, "\(Self.self)".hasPrefix(want) { _dbg("bitten: body of \(Self.self) is \(Body.self)") }
-    let out = Body._makeView(view: _GraphValue({ body }), inputs: inputs.child(0))
-    if _debugTree { _debugLabel(out.node, Self.self) }
-    return out
+    if Body.self == Never.self {
+      var value = view.value
+      _installDynamicProperties(&value, inputs: inputs)
+      return _ViewOutputs(_EmptyNode(environment: inputs.environment))
+    }
+    return _ViewOutputs(_evaluatePlace(view, inputs, list: false)[0])
   }
   public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
+    if Body.self == Never.self { return _ViewListOutputs([_makeView(view: view, inputs: inputs.base).node]) }
     return _bodyViewList(view, inputs)
   }
 }
 
-/// Evaluates a body while watching the @Observable properties it reads:
-/// when one changes, the host rebuilds.
+/// BITTEN_NO_INCREMENTAL: every build re-evaluates every view (as before
+/// places kept their evaluations).
+let _bn_incremental = getenv("BITTEN_NO_INCREMENTAL") == nil
+
+/// Evaluates a view with a body at its place: the place's last nodes when
+/// its value, environment and dependencies are unchanged (and nothing under
+/// it changed); else its body (the last one, when only something under it
+/// changed or its environment did, in ways its body does not read) built
+/// anew. Its body's and its content's reads are watched for the place
+/// alone: a change re-evaluates this place, not the views around it.
+internal func _evaluatePlace<V: View>(_ view: _GraphValue<V>, _ inputs: _ViewInputs, list: Bool) -> [_ViewNode] {
+  var inputs = inputs
+  let context = inputs.base.context
+  let (place, again) = context.visitPlace(inputs.base.pathID)
+  let typeID = ObjectIdentifier(V.self)
+  let sameType = !again && _bn_incremental && place.viewType == typeID
+  // Canonicalise the environment before installing dynamic properties so
+  // @Environment reads of equal boxed values (Color, Font, AnyShapeStyle...)
+  // receive the same box pointer as the cached view value.
+  var sameEnv = false
+  if sameType, let env = place.cachedEnv, _bn_envSame(inputs.environment, env) {
+    inputs.environment = env
+    sameEnv = true
+  }
+  var value = view.value
+  // Dynamic properties first: their installed values (state's storage,
+  // the environment values read) are part of what is compared.
+  if !again { place.installKeys.removeAll(keepingCapacity: true) }
+  let savedTarget = context.installTarget
+  context.installTarget = place
+  _installDynamicProperties(&value, inputs: inputs)
+  context.installTarget = savedTarget
+  if let want = _debugViewOf, "\(V.self)".contains(want) {
+    _dbg("bitten: view \(V.self) dark \(inputs.environment.colorScheme == .dark): \(String(describing: value))")
+  }
+
+  context.placeStack.append(place)
+  defer { context.placeStack.removeLast() }
+
+  if again {
+    // A second evaluation in one pass (a view built twice by its
+    // container): built afresh, its nodes not kept; its registrations go
+    // at the place's next visit.
+    let body = _withPlaceTracking(context, place, into: \.againTrackings) { value.body }
+    return _withPlaceTracking(context, place, into: \.againTrackings) { _buildBody(V.self, body, inputs, list: list) }
+  }
+
+  let sameValue = sameType && !context.fullBuild && !place.dirtySelf &&
+    place.cachedValue.map { _bn_identicalValues(value, $0 as! V) } == true
+  // Unchanged throughout: the nodes it made last time.
+  if sameValue, sameEnv, !place.dirtyDescendant, place.cachedList == list, let nodes = place.cachedNodes {
+    context.reusedPlaces += 1
+    context.replay(place)
+    return nodes
+  }
+  context.evaluatedPlaces += 1
+  place.dirtySelf = false
+  place.dirtyDescendant = false
+  place.stateKeys.removeAll(keepingCapacity: true)
+  place.appearKeys.removeAll(keepingCapacity: true)
+  for c in place.children where c.parent === place { c.parent = nil }
+  place.children.removeAll(keepingCapacity: true)
+  for t in place.buildTrackings { _bitten_cancelObservationTracking(t) }
+  place.buildTrackings = []
+
+  let body: V.Body
+  if sameValue, let kept = place.cachedBody as? V.Body {
+    // Only its content (or its environment) changed: the body it gave.
+    body = kept
+  } else {
+    for t in place.bodyTrackings { _bitten_cancelObservationTracking(t) }
+    place.bodyTrackings = []
+    body = _withPlaceTracking(context, place, into: \.bodyTrackings) { value.body }
+  }
+  if let want = _debugBodyOf, "\(V.self)".hasPrefix(want) { _dbg("bitten: body of \(V.self) is \(V.Body.self)") }
+  place.prevEnvCache = place.envCache
+  place.envCache = [:]
+  let nodes = _withPlaceTracking(context, place, into: \.buildTrackings) { _buildBody(V.self, body, inputs, list: list) }
+  place.prevEnvCache = [:]
+  place.viewType = typeID
+  place.cachedValue = value
+  place.cachedBody = body
+  place.cachedEnv = inputs.environment
+  place.cachedNodes = nodes
+  place.cachedList = list
+  return nodes
+}
+
+private func _buildBody<V: View>(_: V.Type, _ body: V.Body, _ inputs: _ViewInputs, list: Bool) -> [_ViewNode] {
+  if list {
+    let out = V.Body._makeViewList(view: _GraphValue(owning: body), inputs: _ViewListInputs(inputs.child(0))).nodes
+    if _debugTree { for n in out { _debugLabel(n, V.self) } }
+    return out
+  }
+  let node = V.Body._makeView(view: _GraphValue(owning: body), inputs: inputs.child(0)).node
+  if _debugTree { _debugLabel(node, V.self) }
+  return [node]
+}
+
+/// Runs `body` watching the @Observable properties it reads for `place`
+/// alone (views evaluated inside keep their own reads): when one changes,
+/// the place is re-evaluated.
+private func _withPlaceTracking<T>(_ context: _RenderContext, _ place: _GraphPlace,
+                                   into list: ReferenceWritableKeyPath<_GraphPlace, [AnyObject]>, _ body: () -> T) -> T {
+  let id = place.id
+  let (result, token) = _bitten_withObservationTracking(body, propagateToParent: false, onChange: { [weak context] in
+    guard let context = context else { return }
+    if _debugGraph || _debugTree || _debugRebuild { _dbg("bitten: observed change in a body") }
+    context.invalidate(placeID: id)
+  })
+  if let t = token { place[keyPath: list].append(t) }
+  return result
+}
+
+/// Evaluates a body outside a view's own place (a modifier's body, a
+/// style's) while watching what it reads: inside a place, the place's own
+/// tracking around it already does (a change re-evaluates that place);
+/// outside any, a change rebuilds the host.
 internal func _withObservation<T>(_ inputs: _ViewInputs, _ body: () -> T) -> T {
   let context = inputs.base.context
+  if context.currentPlace != nil { return body() }
   let generation = context.generation
   let (result, token) = _bitten_withObservationTracking(body, onChange: { [weak context] in
     guard let context = context, generation == context.generation else { return }

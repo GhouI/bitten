@@ -24,6 +24,7 @@
 
 struct bn_metal_lib;
 extern struct bn_metal_lib *bitten_metal_open(const void *data, size_t len, char *why, size_t whylen);
+extern void bitten_metal_close(struct bn_metal_lib *l);
 extern const char *bitten_metal_manifest(struct bn_metal_lib *l);
 extern void *bitten_metal_entry(struct bn_metal_lib *l, const char *name);
 
@@ -60,8 +61,27 @@ static size_t format_bpp(int code) {
     }
 }
 
-static float srgb_to_linear(float c) { return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f); }
-static float linear_to_srgb(float c) { return c <= 0.0031308f ? c * 12.92f : 1.055f * powf(c, 1.0f / 2.4f) - 0.055f; }
+static float srgb_to_linear_lut[256];
+static uint8_t linear_to_srgb_lut[4096];
+static pthread_once_t srgb_lut_once = PTHREAD_ONCE_INIT;
+
+static void init_srgb_luts(void) {
+    for (int i = 0; i < 256; i++) {
+        float c = i / 255.0f;
+        srgb_to_linear_lut[i] = c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+    }
+    for (int i = 0; i < 4096; i++) {
+        float c = i / 4095.0f;
+        float s = c <= 0.0031308f ? c * 12.92f : 1.055f * powf(c, 1.0f / 2.4f) - 0.055f;
+        int v = (int)(s * 255.0f + 0.5f);
+        linear_to_srgb_lut[i] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+    }
+}
+static inline uint8_t linear_to_srgb8(float c) {
+    if (!(c > 0.0f)) return 0;
+    if (c >= 1.0f) return 255;
+    return linear_to_srgb_lut[(int)(c * 4095.0f + 0.5f)];
+}
 static uint16_t float_to_half(float f) {
     uint32_t x;
     memcpy(&x, &f, 4);
@@ -69,14 +89,30 @@ static uint16_t float_to_half(float f) {
     if (e == 0xff) return (uint16_t)(s | 0x7c00 | (m ? 0x200 : 0));
     int ne = (int)e - 127 + 15;
     if (ne >= 31) return (uint16_t)(s | 0x7c00);
-    if (ne <= 0) return (uint16_t)s;
+    if (ne <= 0) {
+        if (ne < -10) return (uint16_t)s;
+        m |= 0x800000;
+        int shift = 14 - ne;
+        return (uint16_t)(s | (m >> shift));
+    }
     return (uint16_t)(s | (uint32_t)ne << 10 | m >> 13);
 }
 static float half_to_float(uint16_t h) {
     uint32_t s = (uint32_t)(h & 0x8000) << 16, e = (h >> 10) & 0x1f, m = h & 0x3ff, f;
-    if (e == 0) f = s;
-    else if (e == 31) f = s | 0x7f800000 | m << 13;
-    else f = s | (e + 127 - 15) << 23 | m << 13;
+    if (e == 0) {
+        if (m == 0) {
+            f = s;
+        } else {
+            uint32_t exp = 127 - 14;
+            while (!(m & 0x400)) { m <<= 1; exp--; }
+            m &= 0x3ff;
+            f = s | (exp << 23) | (m << 13);
+        }
+    } else if (e == 31) {
+        f = s | 0x7f800000 | (m << 13);
+    } else {
+        f = s | ((e + 127 - 15) << 23) | (m << 13);
+    }
     float r;
     memcpy(&r, &f, 4);
     return r;
@@ -92,32 +128,57 @@ static void load_pixel(const struct bn_mtl_texture *t, int x, int y, float *o) {
     switch (t->format) {
     case F_R8: o[0] = p[x] / 255.0f; o[1] = o[2] = 0; o[3] = 1; break;
     case F_RG8: o[0] = p[2 * x] / 255.0f; o[1] = p[2 * x + 1] / 255.0f; o[2] = 0; o[3] = 1; break;
-    case F_RGBA8: case F_RGBA8_SRGB:
+    case F_RGBA8:
         for (int i = 0; i < 4; i++) o[i] = p[4 * x + i] / 255.0f;
         break;
-    case F_BGRA8: case F_BGRA8_SRGB:
+    case F_RGBA8_SRGB:
+        pthread_once(&srgb_lut_once, init_srgb_luts);
+        for (int i = 0; i < 3; i++) o[i] = srgb_to_linear_lut[p[4 * x + i]];
+        o[3] = p[4 * x + 3] / 255.0f;
+        break;
+    case F_BGRA8:
         o[2] = p[4 * x] / 255.0f; o[1] = p[4 * x + 1] / 255.0f; o[0] = p[4 * x + 2] / 255.0f; o[3] = p[4 * x + 3] / 255.0f;
         break;
-    case F_RGBA16F: for (int i = 0; i < 4; i++) o[i] = half_to_float(((const uint16_t *)p)[4 * x + i]); break;
-    case F_RGBA32F: memcpy(o, p + 16 * x, 16); break;
+    case F_BGRA8_SRGB:
+        pthread_once(&srgb_lut_once, init_srgb_luts);
+        o[2] = srgb_to_linear_lut[p[4 * x]]; o[1] = srgb_to_linear_lut[p[4 * x + 1]];
+        o[0] = srgb_to_linear_lut[p[4 * x + 2]]; o[3] = p[4 * x + 3] / 255.0f;
+        break;
+    case F_RGBA16F: {
+        uint16_t h[4];
+        memcpy(h, p + (size_t)x * 8, 8);
+        for (int i = 0; i < 4; i++) o[i] = half_to_float(h[i]);
+        break;
     }
-    if (t->format == F_RGBA8_SRGB || t->format == F_BGRA8_SRGB)
-        for (int i = 0; i < 3; i++) o[i] = srgb_to_linear(o[i]);
+    case F_RGBA32F: memcpy(o, p + (size_t)x * 16, 16); break;
+    }
 }
 static void store_pixel(struct bn_mtl_texture *t, int x, int y, const float *in) {
     uint8_t *p = t->data + (size_t)y * (size_t)t->bytes_per_row;
-    float c[4] = {in[0], in[1], in[2], in[3]};
-    if (t->format == F_RGBA8_SRGB || t->format == F_BGRA8_SRGB)
-        for (int i = 0; i < 3; i++) c[i] = linear_to_srgb(c[i] < 0 ? 0 : c[i] > 1 ? 1 : c[i]);
     switch (t->format) {
-    case F_R8: p[x] = unorm8(c[0]); break;
-    case F_RG8: p[2 * x] = unorm8(c[0]); p[2 * x + 1] = unorm8(c[1]); break;
-    case F_RGBA8: case F_RGBA8_SRGB: for (int i = 0; i < 4; i++) p[4 * x + i] = unorm8(c[i]); break;
-    case F_BGRA8: case F_BGRA8_SRGB:
-        p[4 * x] = unorm8(c[2]); p[4 * x + 1] = unorm8(c[1]); p[4 * x + 2] = unorm8(c[0]); p[4 * x + 3] = unorm8(c[3]);
+    case F_R8: p[x] = unorm8(in[0]); break;
+    case F_RG8: p[2 * x] = unorm8(in[0]); p[2 * x + 1] = unorm8(in[1]); break;
+    case F_RGBA8: for (int i = 0; i < 4; i++) p[4 * x + i] = unorm8(in[i]); break;
+    case F_RGBA8_SRGB:
+        pthread_once(&srgb_lut_once, init_srgb_luts);
+        for (int i = 0; i < 3; i++) p[4 * x + i] = linear_to_srgb8(in[i]);
+        p[4 * x + 3] = unorm8(in[3]);
         break;
-    case F_RGBA16F: for (int i = 0; i < 4; i++) ((uint16_t *)p)[4 * x + i] = float_to_half(c[i]); break;
-    case F_RGBA32F: memcpy(p + 16 * x, c, 16); break;
+    case F_BGRA8:
+        p[4 * x] = unorm8(in[2]); p[4 * x + 1] = unorm8(in[1]); p[4 * x + 2] = unorm8(in[0]); p[4 * x + 3] = unorm8(in[3]);
+        break;
+    case F_BGRA8_SRGB:
+        pthread_once(&srgb_lut_once, init_srgb_luts);
+        p[4 * x] = linear_to_srgb8(in[2]); p[4 * x + 1] = linear_to_srgb8(in[1]);
+        p[4 * x + 2] = linear_to_srgb8(in[0]); p[4 * x + 3] = unorm8(in[3]);
+        break;
+    case F_RGBA16F: {
+        uint16_t h[4];
+        for (int i = 0; i < 4; i++) h[i] = float_to_half(in[i]);
+        memcpy(p + (size_t)x * 8, h, 8);
+        break;
+    }
+    case F_RGBA32F: memcpy(p + (size_t)x * 16, in, 16); break;
     }
 }
 
@@ -231,20 +292,24 @@ static BNMTLDevice *shared_device;
     if (slice == 0) [self replaceRegion:r mipmapLevel:level withBytes:bytes bytesPerRow:bpr];
 }
 - (void)getBytes:(void *)bytes bytesPerRow:(NSUInteger)bpr fromRegion:(MTLRegion)r mipmapLevel:(NSUInteger)level {
+    if (!bytes || level != 0 || r.origin.x >= (NSUInteger)_t.width) return;
     size_t bpp = format_bpp(_t.format);
+    NSUInteger w = MIN(r.size.width, (NSUInteger)_t.width - r.origin.x);
     for (NSUInteger row = 0; row < r.size.height && r.origin.y + row < (NSUInteger)_t.height; row++)
         memcpy((uint8_t *)bytes + row * bpr, _t.data + (r.origin.y + row) * (NSUInteger)_t.bytes_per_row + r.origin.x * bpp,
-               r.size.width * bpp);
+               w * bpp);
 }
 - (void)getBytes:(void *)bytes bytesPerRow:(NSUInteger)bpr bytesPerImage:(NSUInteger)bpi fromRegion:(MTLRegion)r
      mipmapLevel:(NSUInteger)level slice:(NSUInteger)slice {
     [self getBytes:bytes bytesPerRow:bpr fromRegion:r mipmapLevel:level];
 }
 - (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)format {
+    int code = format_code(format);
+    if (format_bpp(code) != format_bpp(_t.format)) return nil;
     BNMTLTexture *v = [BNMTLTexture new];
     v->_device = _device;
     v->_t = _t;
-    v->_t.format = format_code(format);
+    v->_t.format = code;
     v->_pixelFormat = format;
     v->_type = _type;
     v->_usage = _usage;
@@ -337,6 +402,9 @@ typedef struct {
 }
 @end
 @implementation BNMTLLibrary
+- (void)dealloc {
+    if (_lib) bitten_metal_close(_lib);
+}
 - (NSString *)label { return _label; }
 - (void)setLabel:(NSString *)l { _label = [l copy]; }
 - (id<MTLDevice>)device { return _device; }
@@ -378,9 +446,11 @@ typedef struct {
             cur->_entry = (bn_shader_fn)bitten_metal_entry(_lib, w[1].UTF8String);
             if (cur->_entry) _functions[w[1]] = cur;
         } else if ([w[0] isEqual:@"arg"] && cur && w.count >= 3 && cur->_nargs < 24) {
+            int slot = w[1].intValue;
+            if (slot < 0 || slot >= 24) continue;
             Arg *a = &cur->_args[cur->_nargs++];
             memset(a, 0, sizeof *a);
-            a->slot = w[1].intValue;
+            a->slot = slot;
             NSString *k = w[2];
             if ([k isEqual:@"vertex_id"]) a->kind = A_VERTEX_ID;
             else if ([k isEqual:@"instance_id"]) a->kind = A_INSTANCE_ID;
@@ -424,7 +494,7 @@ static NSError *mtl_error(NSString *msg) {
     MTLColorWriteMask _mask;
     NSString *_label;
     __weak id<MTLDevice> _device;
-    int _map[16];     /* fragment argument -> vertex output slot */
+    int _map[24];     /* fragment argument -> vertex output slot */
 }
 @end
 @implementation BNMTLPipeline
@@ -473,6 +543,7 @@ static void shade_vertex(DrawState *s, uint32_t vid, uint32_t iid, VOut *out) {
     memset(args, 0, sizeof args);
     for (int i = 0; i < f->_nargs; i++) {
         Arg *a = &f->_args[i];
+        if (a->slot < 0 || a->slot >= 24) continue;
         uint8_t *slot = args + 16 * a->slot;
         switch (a->kind) {
         case A_VERTEX_ID: memcpy(slot, &vid, 4); break;
@@ -524,10 +595,26 @@ static float blend_factor(MTLBlendFactor f, const float *src, const float *dst, 
 
 static void write_fragment(DrawState *s, int x, int y, const float *src) {
     __unsafe_unretained BNMTLPipeline *p = s->p; /* per pixel: no retain and release */
+    if (!p->_blend && p->_mask == MTLColorWriteMaskAll) {
+        store_pixel(s->target, x, y, src);
+        return;
+    }
     float out[4] = {src[0], src[1], src[2], src[3]};
     if (p->_blend) {
         float dst[4];
         load_pixel(s->target, x, y, dst);
+        if (p->_opRGB == MTLBlendOperationAdd && p->_opA == MTLBlendOperationAdd &&
+            p->_dstRGB == MTLBlendFactorOneMinusSourceAlpha && p->_dstA == MTLBlendFactorOneMinusSourceAlpha) {
+            float inv = 1.0f - src[3];
+            if (p->_srcRGB == MTLBlendFactorSourceAlpha && p->_srcA == MTLBlendFactorOne) {
+                for (int c = 0; c < 3; c++) out[c] = src[c] * src[3] + dst[c] * inv;
+                out[3] = src[3] + dst[3] * inv;
+                goto mask;
+            } else if (p->_srcRGB == MTLBlendFactorOne && p->_srcA == MTLBlendFactorOne) {
+                for (int c = 0; c < 4; c++) out[c] = src[c] + dst[c] * inv;
+                goto mask;
+            }
+        }
         for (int c = 0; c < 4; c++) {
             MTLBlendFactor sf = c < 3 ? p->_srcRGB : p->_srcA, df = c < 3 ? p->_dstRGB : p->_dstA;
             MTLBlendOperation op = c < 3 ? p->_opRGB : p->_opA;
@@ -541,6 +628,7 @@ static void write_fragment(DrawState *s, int x, int y, const float *src) {
             }
         }
     }
+mask:
     if (p->_mask != MTLColorWriteMaskAll) {
         float dst[4];
         load_pixel(s->target, x, y, dst);
@@ -557,7 +645,13 @@ static float edge(float ax, float ay, float bx, float by, float px, float py) {
     return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
 }
 
-static void raster_triangle(DrawState *s, const VOut *v0, const VOut *v1, const VOut *v2) {
+static inline bool is_top_left(float ax, float ay, float bx, float by, float sign) {
+    float dy = (by - ay) * sign;
+    float dx = (bx - ax) * sign;
+    return dy < 0.0f || (dy == 0.0f && dx > 0.0f);
+}
+
+static void raster_triangle(DrawState *s, const VOut *v0, const VOut *v1, const VOut *v2, const VOut *prov) {
     BNMTLPipeline *p = s->p;
     BNMTLFunction *vf = p->_vertex, *ff = p->_fragment;
     if (!ff) return;
@@ -568,12 +662,14 @@ static void raster_triangle(DrawState *s, const VOut *v0, const VOut *v1, const 
     float sx[3], sy[3], sz[3], iw[3];
     for (int i = 0; i < 3; i++) {
         const float *c = v[i]->v[pos];
-        float w = c[3] != 0 ? c[3] : 1e-6f;
-        float nx = c[0] / w, ny = c[1] / w;
-        sx[i] = (float)(s->vp.originX + (nx + 1) * 0.5 * s->vp.width);
-        sy[i] = (float)(s->vp.originY + (1 - ny) * 0.5 * s->vp.height);
-        sz[i] = c[2] / w;
-        iw[i] = 1.0f / w;
+        float w = c[3];
+        if (!(w > 1e-6f)) return; /* behind or on eye plane */
+        float invw = 1.0f / w;
+        float nx = c[0] * invw, ny = c[1] * invw;
+        sx[i] = (float)(s->vp.originX + (nx + 1.0f) * 0.5 * s->vp.width);
+        sy[i] = (float)(s->vp.originY + (1.0f - ny) * 0.5 * s->vp.height);
+        sz[i] = c[2] * invw;
+        iw[i] = invw;
     }
     float area = edge(sx[0], sy[0], sx[1], sy[1], sx[2], sy[2]);
     if (fabsf(area) < 1e-12f) return;
@@ -597,6 +693,7 @@ static void raster_triangle(DrawState *s, const VOut *v0, const VOut *v1, const 
     /* the bindings and constants once */
     for (int i = 0; i < ff->_nargs; i++) {
         Arg *a = &ff->_args[i];
+        if (a->slot < 0 || a->slot >= 24) continue;
         uint8_t *slot = args + 16 * a->slot;
         const void *ptr = NULL;
         if (a->kind == A_BUFFER) ptr = binding_buffer(s->fb, a->index);
@@ -611,84 +708,112 @@ static void raster_triangle(DrawState *s, const VOut *v0, const VOut *v1, const 
         }
         memcpy(slot, &ptr, sizeof ptr);
     }
+    /* Set flat inputs once per triangle using the provoking vertex. */
+    for (int i = 0; i < ff->_nargs; i++) {
+        Arg *a = &ff->_args[i];
+        if (a->slot < 0 || a->slot >= 24 || a->kind != A_INPUT) continue;
+        int o = p->_map[i];
+        if (o < 0 || o >= vf->_nouts) memset(args + 16 * a->slot, 0, 16);
+        else if (vf->_outs[o].flat) memcpy(args + 16 * a->slot, prov->v[o], 16);
+    }
+
     float inv = 1.0f / area;
-    for (int y = miny; y < maxy; y++) {
+    float sign = area > 0.0f ? 1.0f : -1.0f;
+    bool tl0 = is_top_left(sx[1], sy[1], sx[2], sy[2], sign);
+    bool tl1 = is_top_left(sx[2], sy[2], sx[0], sy[0], sign);
+    bool tl2 = is_top_left(sx[0], sy[0], sx[1], sy[1], sign);
+    float dw0_dx = -(sy[2] - sy[1]) * inv, dw0_dy = (sx[2] - sx[1]) * inv;
+    float dw1_dx = -(sy[0] - sy[2]) * inv, dw1_dy = (sx[0] - sx[2]) * inv;
+    float dw2_dx = -(sy[1] - sy[0]) * inv, dw2_dy = (sx[1] - sx[0]) * inv;
+    float px0 = (float)minx + 0.5f, py0 = (float)miny + 0.5f;
+    float row_w0 = edge(sx[1], sy[1], sx[2], sy[2], px0, py0) * inv;
+    float row_w1 = edge(sx[2], sy[2], sx[0], sy[0], px0, py0) * inv;
+    float row_w2 = edge(sx[0], sy[0], sx[1], sy[1], px0, py0) * inv;
+
+    for (int y = miny; y < maxy; y++, row_w0 += dw0_dy, row_w1 += dw1_dy, row_w2 += dw2_dy) {
         float py = (float)y + 0.5f;
-        for (int x = minx; x < maxx; x++) {
+        float w0 = row_w0, w1 = row_w1, w2 = row_w2;
+        for (int x = minx; x < maxx; x++, w0 += dw0_dx, w1 += dw1_dx, w2 += dw2_dx) {
+            if ((tl0 ? w0 < 0.0f : w0 <= 0.0f) || (tl1 ? w1 < 0.0f : w1 <= 0.0f) || (tl2 ? w2 < 0.0f : w2 <= 0.0f))
+                continue;
             float px = (float)x + 0.5f;
-            float w0 = edge(sx[1], sy[1], sx[2], sy[2], px, py) * inv;
-            float w1 = edge(sx[2], sy[2], sx[0], sy[0], px, py) * inv;
-            float w2 = edge(sx[0], sy[0], sx[1], sy[1], px, py) * inv;
-            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
             /* perspective-correct weights */
             float q0 = w0 * iw[0], q1 = w1 * iw[1], q2 = w2 * iw[2], qs = q0 + q1 + q2;
             if (qs == 0) continue;
-            q0 /= qs; q1 /= qs; q2 /= qs;
+            float inv_qs = 1.0f / qs;
+            q0 *= inv_qs; q1 *= inv_qs; q2 *= inv_qs;
             for (int i = 0; i < ff->_nargs; i++) {
                 Arg *a = &ff->_args[i];
+                if (a->slot < 0 || a->slot >= 24) continue;
                 float *slot = (float *)(args + 16 * a->slot);
                 if (a->kind == A_POSITION) {
                     slot[0] = px;
                     slot[1] = py;
                     slot[2] = w0 * sz[0] + w1 * sz[1] + w2 * sz[2];
-                    slot[3] = w0 * iw[0] + w1 * iw[1] + w2 * iw[2];
+                    slot[3] = qs;
                 } else if (a->kind == A_INPUT) {
                     int o = p->_map[i];
-                    if (o < 0) {
-                        memset(slot, 0, 16);
-                        continue;
-                    }
-                    if (vf->_outs[o].flat) {
-                        memcpy(slot, v0->v[o], 16);
-                    } else {
+                    if (o >= 0 && o < vf->_nouts && !vf->_outs[o].flat) {
                         for (int c = 0; c < 4; c++) slot[c] = q0 * v0->v[o][c] + q1 * v1->v[o][c] + q2 * v2->v[o][c];
                     }
                 }
             }
-            float color[4] __attribute__((aligned(16))) = {0, 0, 0, 0};
             float outbuf[16 * 4] __attribute__((aligned(16)));
             ff->_entry(args, outbuf);
-            memcpy(color, outbuf, 16);
-            write_fragment(s, x, y, color);
+            write_fragment(s, x, y, outbuf);
         }
     }
 }
 
 /* ---- repeated first draws ----
- * A terminal frame clears its target and then draws every cell's
- * background with one full-screen triangle, a shader run for each pixel,
- * though the cells rarely change between frames. A pass's first draw
- * after a clear writes a pure function of what it is given: the pipeline,
- * the draw, the viewport, the target and clear colour, and the bytes of
- * the buffers its functions read (draws that read textures are left out).
- * So the target's pixels after such a draw are kept with those inputs, and
- * the same draw later copies them instead of shading every pixel again. */
+ * A pass's first draw after a clear writes a pure function of what it is
+ * given (when no textures are read); hash those inputs incrementally with a
+ * 128-bit digest to avoid copying large vertex/uniform buffers per draw. */
 typedef struct {
-    uint8_t *key;
-    size_t key_len;
+    uint64_t h1, h2;
+    size_t key_bytes;
+} MemoDigest;
+
+typedef struct {
+    MemoDigest digest;
     uint8_t *pixels;
     size_t pixels_len;
     unsigned long used;
+    bool valid;
 } Memo;
 #define MEMOS 6
+#define MEMO_MAX_KEY_BYTES (16u << 20)
 static Memo memos[MEMOS];
 static unsigned long memo_clock;
 static pthread_mutex_t memo_lock = PTHREAD_MUTEX_INITIALIZER;
 
-typedef struct { uint8_t *p; size_t n, cap; bool ok; } KeyBuf;
-static void key_add(KeyBuf *k, const void *p, size_t n) {
+typedef struct { uint64_t h1, h2; size_t n; bool ok; } KeyHash;
+static inline void key_add(KeyHash *k, const void *p, size_t n) {
     if (!k->ok) return;
-    if (k->n + n > k->cap) {
-        size_t cap = (k->cap ? k->cap * 2 : 1024);
-        while (cap < k->n + n) cap *= 2;
-        uint8_t *q = realloc(k->p, cap);
-        if (!q) { k->ok = false; return; }
-        k->p = q, k->cap = cap;
+    if (n > MEMO_MAX_KEY_BYTES - k->n) { k->ok = false; return; }
+    const uint8_t *b = (const uint8_t *)p;
+    uint64_t h1 = k->h1, h2 = k->h2;
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        uint64_t w;
+        memcpy(&w, b + i, 8);
+        h1 ^= w;
+        h1 *= 1099511628211ULL;
+        h2 ^= w * 0x9e3779b97f4a7c15ULL;
+        h2 = (h2 << 27) | (h2 >> 37);
+        h2 *= 0xbf58476d1ce4e5b9ULL;
     }
-    memcpy(k->p + k->n, p, n);
+    for (; i < n; i++) {
+        h1 ^= b[i];
+        h1 *= 1099511628211ULL;
+        h2 ^= (uint64_t)b[i] * 0x94d049bb133111ebULL;
+        h2 = (h2 << 13) | (h2 >> 51);
+    }
+    k->h1 = h1;
+    k->h2 = h2;
     k->n += n;
 }
-static bool key_function(KeyBuf *k, BNMTLFunction *f, Bindings *b) {
+static bool key_function(KeyHash *k, BNMTLFunction *f, Bindings *b) {
     if (!f) return true;
     key_add(k, &f->_entry, sizeof f->_entry);
     for (int i = 0; i < f->_nargs; i++) {
@@ -713,7 +838,7 @@ static bool key_function(KeyBuf *k, BNMTLFunction *f, Bindings *b) {
         key_add(k, &len, sizeof len);
         if (p) key_add(k, p, n);
     }
-    return true;
+    return k->ok;
 }
 static int format_bytes(int format) {
     switch (format) {
@@ -724,12 +849,11 @@ static int format_bytes(int format) {
     default: return 4;
     }
 }
-/* The inputs of a pass's first draw, or NULL when its result is not kept. */
-static uint8_t *memo_key(DrawState *s, MTLPrimitiveType type, NSUInteger start, NSUInteger count, NSUInteger instances,
-                         NSUInteger base, const uint32_t *indices, size_t *len) {
-    if (!s->cleared || s->draws != 0) return NULL;
+static bool memo_digest(DrawState *s, MTLPrimitiveType type, NSUInteger start, NSUInteger count, NSUInteger instances,
+                        NSUInteger base, const uint32_t *indices, MemoDigest *out) {
+    if (!s->cleared || s->draws != 0) return false;
     BNMTLPipeline *p = s->p;
-    KeyBuf k = {NULL, 0, 0, true};
+    KeyHash k = {1469598103934665603ULL, 0x243f6a8885a308d3ULL, 0, true};
     key_add(&k, &p->_blend, sizeof p->_blend);
     MTLBlendFactor bf[4] = {p->_srcRGB, p->_dstRGB, p->_srcA, p->_dstA};
     MTLBlendOperation bo[2] = {p->_opRGB, p->_opA};
@@ -747,20 +871,18 @@ static uint8_t *memo_key(DrawState *s, MTLPrimitiveType type, NSUInteger start, 
     key_add(&k, s->clear, sizeof s->clear);
     int32_t t[4] = {s->target->width, s->target->height, s->target->bytes_per_row, s->target->format};
     key_add(&k, t, sizeof t);
-    if (!key_function(&k, p->_vertex, s->vb) || !key_function(&k, p->_fragment, s->fb) || !k.ok) {
-        free(k.p);
-        return NULL;
-    }
-    *len = k.n;
-    return k.p;
+    if (!key_function(&k, p->_vertex, s->vb) || !key_function(&k, p->_fragment, s->fb) || !k.ok) return false;
+    *out = (MemoDigest){k.h1, k.h2, k.n};
+    return true;
 }
 static size_t target_bytes(const struct bn_mtl_texture *t) { return (size_t)t->height * (size_t)t->bytes_per_row; }
-static bool memo_replay(DrawState *s, const uint8_t *key, size_t len) {
+static bool memo_replay(DrawState *s, const MemoDigest *d) {
     bool hit = false;
     pthread_mutex_lock(&memo_lock);
     for (int i = 0; i < MEMOS; i++) {
         Memo *m = &memos[i];
-        if (m->key && m->key_len == len && m->pixels_len == target_bytes(s->target) && !memcmp(m->key, key, len)) {
+        if (m->valid && m->digest.h1 == d->h1 && m->digest.h2 == d->h2 && m->digest.key_bytes == d->key_bytes &&
+            m->pixels_len == target_bytes(s->target)) {
             memcpy(s->target->data, m->pixels, m->pixels_len);
             m->used = ++memo_clock;
             hit = true;
@@ -770,18 +892,17 @@ static bool memo_replay(DrawState *s, const uint8_t *key, size_t len) {
     pthread_mutex_unlock(&memo_lock);
     return hit;
 }
-static void memo_keep(DrawState *s, uint8_t *key, size_t len) {
+static void memo_keep(DrawState *s, const MemoDigest *d) {
     size_t n = target_bytes(s->target);
     uint8_t *pixels = n <= (16u << 20) ? malloc(n) : NULL;
-    if (!pixels) { free(key); return; }
+    if (!pixels) return;
     memcpy(pixels, s->target->data, n);
     pthread_mutex_lock(&memo_lock);
     Memo *m = &memos[0];
     for (int i = 1; i < MEMOS; i++)
-        if (!memos[i].key || (m->key && memos[i].used < m->used)) m = &memos[i];
-    free(m->key);
+        if (!memos[i].valid || (m->valid && memos[i].used < m->used)) m = &memos[i];
     free(m->pixels);
-    *m = (Memo){key, len, pixels, n, ++memo_clock};
+    *m = (Memo){*d, pixels, n, ++memo_clock, true};
     pthread_mutex_unlock(&memo_lock);
 }
 
@@ -790,17 +911,16 @@ static void draw_shaded(DrawState *s, MTLPrimitiveType type, NSUInteger start, N
 static void draw(DrawState *s, MTLPrimitiveType type, NSUInteger start, NSUInteger count, NSUInteger instances,
                  NSUInteger base, const uint32_t *indices) {
     if (!s->p || !s->p->_vertex || !s->target || !s->target->data || !count) return;
-    size_t len = 0;
-    uint8_t *key = memo_key(s, type, start, count, instances, base, indices, &len);
+    MemoDigest d;
+    bool memoable = memo_digest(s, type, start, count, instances, base, indices, &d);
     s->draws++;
-    if (key && memo_replay(s, key, len)) {
+    if (memoable && memo_replay(s, &d)) {
         TRACE("draw %s/%s: the same as before, copied\n", s->p->_vertex->_name.UTF8String ?: "?",
               s->p->_fragment ? s->p->_fragment->_name.UTF8String ?: "?" : "-");
-        free(key);
         return;
     }
     draw_shaded(s, type, start, count, instances, base, indices);
-    if (key) memo_keep(s, key, len);
+    if (memoable) memo_keep(s, &d);
 }
 
 static void draw_shaded(DrawState *s, MTLPrimitiveType type, NSUInteger start, NSUInteger count, NSUInteger instances,
@@ -809,15 +929,17 @@ static void draw_shaded(DrawState *s, MTLPrimitiveType type, NSUInteger start, N
           s->p->_fragment ? s->p->_fragment->_name.UTF8String ?: "?" : "-", (unsigned long)type, (unsigned long)count,
           (unsigned long)instances);
     VOut *verts = malloc(sizeof(VOut) * count);
+    if (!verts) return;
     for (NSUInteger inst = 0; inst < instances; inst++) {
         for (NSUInteger i = 0; i < count; i++)
             shade_vertex(s, indices ? indices[i] : (uint32_t)(start + i), (uint32_t)(base + inst), &verts[i]);
         if (type == MTLPrimitiveTypeTriangle) {
-            for (NSUInteger i = 0; i + 2 < count; i += 3) raster_triangle(s, &verts[i], &verts[i + 1], &verts[i + 2]);
+            for (NSUInteger i = 0; i + 2 < count; i += 3)
+                raster_triangle(s, &verts[i], &verts[i + 1], &verts[i + 2], &verts[i]);
         } else if (type == MTLPrimitiveTypeTriangleStrip) {
             for (NSUInteger i = 0; i + 2 < count; i++) {
-                if (i & 1) raster_triangle(s, &verts[i + 1], &verts[i], &verts[i + 2]);
-                else raster_triangle(s, &verts[i], &verts[i + 1], &verts[i + 2]);
+                if (i & 1) raster_triangle(s, &verts[i + 1], &verts[i], &verts[i + 2], &verts[i]);
+                else raster_triangle(s, &verts[i], &verts[i + 1], &verts[i + 2], &verts[i]);
             }
         }
     }
@@ -974,10 +1096,13 @@ static void set_bytes(Bindings *b, const void *p, NSUInteger n, NSUInteger i) {
        destinationSlice:(NSUInteger)ds destinationLevel:(NSUInteger)dl destinationOrigin:(MTLOrigin)dorg {
     BNMTLTexture *s = (BNMTLTexture *)src, *d = (BNMTLTexture *)dst;
     size_t bpp = format_bpp(s->_t.format);
+    if (bpp != format_bpp(d->_t.format)) return;
+    if (so.x >= (NSUInteger)s->_t.width || dorg.x >= (NSUInteger)d->_t.width) return;
+    NSUInteger w = MIN(size.width, MIN((NSUInteger)s->_t.width - so.x, (NSUInteger)d->_t.width - dorg.x));
     for (NSUInteger y = 0; y < size.height; y++) {
         if (so.y + y >= (NSUInteger)s->_t.height || dorg.y + y >= (NSUInteger)d->_t.height) break;
         memcpy(d->_t.data + (dorg.y + y) * (NSUInteger)d->_t.bytes_per_row + dorg.x * bpp,
-               s->_t.data + (so.y + y) * (NSUInteger)s->_t.bytes_per_row + so.x * bpp, size.width * bpp);
+               s->_t.data + (so.y + y) * (NSUInteger)s->_t.bytes_per_row + so.x * bpp, w * bpp);
     }
 }
 - (void)copyFromBuffer:(id<MTLBuffer>)src sourceOffset:(NSUInteger)so sourceBytesPerRow:(NSUInteger)bpr
@@ -1322,8 +1447,8 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
     p->_opA = c.alphaBlendOperation;
     p->_mask = c.writeMask;
     /* fragment inputs to vertex outputs, by name */
-    for (int i = 0; i < 16; i++) p->_map[i] = -1;
-    for (int i = 0; p->_fragment && i < p->_fragment->_nargs && i < 16; i++) {
+    for (int i = 0; i < 24; i++) p->_map[i] = -1;
+    for (int i = 0; p->_fragment && i < p->_fragment->_nargs && i < 24; i++) {
         Arg *a = &p->_fragment->_args[i];
         if (a->kind != A_INPUT) continue;
         for (int o = 0; o < vf->_nouts; o++)

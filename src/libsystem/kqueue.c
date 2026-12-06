@@ -99,6 +99,7 @@ struct aux { /* user, timer, proc and vnode knotes */
 };
 struct kq {
     int epfd, userfd, inofd;
+    int refs;
     pthread_mutex_t lock;
     struct fdent *fds;
     int nfds;
@@ -111,12 +112,34 @@ struct kq {
 #define MAX_FDS 1048576
 static struct kq **kqs; /* indexed by the kqueue's descriptor */
 static int kqs_cap;
+static int kqs_active;
 static pthread_mutex_t kqs_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void aux_free(struct kq *k, struct aux *a);
+
+static void kq_release(struct kq *k) {
+    if (!k) return;
+    if (__atomic_sub_fetch(&k->refs, 1, __ATOMIC_ACQ_REL) != 0) return;
+    while (k->aux) {
+        struct aux *a = k->aux;
+        k->aux = a->next;
+        aux_free(k, a);
+    }
+    if (k->userfd >= 0) close(k->userfd);
+    if (k->inofd >= 0) close(k->inofd);
+    free(k->fds);
+    free(k->pending);
+    pthread_mutex_destroy(&k->lock);
+    free(k);
+}
 
 static struct kq *kq_get(int fd) {
     struct kq *k = NULL;
     pthread_mutex_lock(&kqs_lock);
-    if (fd >= 0 && fd < kqs_cap) k = kqs[fd];
+    if (fd >= 0 && fd < kqs_cap && kqs[fd]) {
+        k = kqs[fd];
+        __atomic_add_fetch(&k->refs, 1, __ATOMIC_RELAXED);
+    }
     pthread_mutex_unlock(&kqs_lock);
     return k;
 }
@@ -127,6 +150,7 @@ static int d_kqueue(void) {
     struct kq *k = calloc(1, sizeof *k);
     k->epfd = ep;
     k->userfd = k->inofd = -1;
+    k->refs = 1;
     pthread_mutex_init(&k->lock, NULL);
     pthread_mutex_lock(&kqs_lock);
     if (ep >= kqs_cap) {
@@ -137,6 +161,7 @@ static int d_kqueue(void) {
         kqs_cap = ncap;
     }
     kqs[ep] = k;
+    __atomic_add_fetch(&kqs_active, 1, __ATOMIC_RELAXED);
     pthread_mutex_unlock(&kqs_lock);
     return ep;
 }
@@ -151,20 +176,28 @@ static void aux_free(struct kq *k, struct aux *a) {
     free(a);
 }
 
+extern void dx_net_fd_closed(int fd);
+
 /* close() hook: drop a closed kqueue, and forget closed descriptors. */
 void dx_fd_closed(int fd) {
     if (fd < 0) return;
+    dx_net_fd_closed(fd);
+    if (__atomic_load_n(&kqs_active, __ATOMIC_RELAXED) == 0) return;
     pthread_mutex_lock(&kqs_lock);
     struct kq *dead = NULL;
     if (fd < kqs_cap && kqs[fd]) {
         dead = kqs[fd];
         kqs[fd] = NULL;
+        __atomic_sub_fetch(&kqs_active, 1, __ATOMIC_RELAXED);
     }
     for (int i = 0; i < kqs_cap; i++) {
         struct kq *k = kqs[i];
         if (!k) continue;
         pthread_mutex_lock(&k->lock);
-        if (fd < k->nfds) memset(&k->fds[fd], 0, sizeof k->fds[fd]);
+        if (fd < k->nfds) {
+            if (k->fds[fd].in_epoll) epoll_ctl(k->epfd, EPOLL_CTL_DEL, fd, NULL);
+            memset(&k->fds[fd], 0, sizeof k->fds[fd]);
+        }
         for (struct aux **pp = &k->aux; *pp;) {
             struct aux *a = *pp;
             if (a->kind == EVFILT_VNODE && a->ident == (uintptr_t)fd) {
@@ -175,19 +208,7 @@ void dx_fd_closed(int fd) {
         pthread_mutex_unlock(&k->lock);
     }
     pthread_mutex_unlock(&kqs_lock);
-    if (dead) {
-        while (dead->aux) {
-            struct aux *a = dead->aux;
-            dead->aux = a->next;
-            aux_free(dead, a);
-        }
-        if (dead->userfd >= 0) close(dead->userfd);
-        if (dead->inofd >= 0) close(dead->inofd);
-        free(dead->fds);
-        free(dead->pending);
-        pthread_mutex_destroy(&dead->lock);
-        free(dead);
-    }
+    if (dead) kq_release(dead);
 }
 
 static struct fdent *fd_entry(struct kq *k, int fd) {
@@ -268,7 +289,10 @@ static struct aux *aux_new(struct kq *k, const struct d_kevent *c) {
 static int timer_arm(struct aux *a, const struct d_kevent *c) {
     int64_t v = c->data;
     struct timespec ts;
-    if (c->fflags & NOTE_SECONDS) { ts.tv_sec = v; ts.tv_nsec = 0; }
+    if (v <= 0) {
+        ts.tv_sec = 0;
+        ts.tv_nsec = 1;
+    } else if (c->fflags & NOTE_SECONDS) { ts.tv_sec = v; ts.tv_nsec = 0; }
     else if (c->fflags & NOTE_USECONDS) { ts.tv_sec = v / 1000000; ts.tv_nsec = (v % 1000000) * 1000; }
     else if (c->fflags & NOTE_NSECONDS) { ts.tv_sec = v / 1000000000; ts.tv_nsec = v % 1000000000; }
     else { ts.tv_sec = v / 1000; ts.tv_nsec = (v % 1000) * 1000000; }
@@ -370,7 +394,10 @@ static int apply(struct kq *k, const struct d_kevent *c) {
         } else if (c->flags & EV_ADD) {
             a->flags = c->flags & (EV_ONESHOT | EV_CLEAR | EV_DISPATCH);
             a->udata = c->udata;
+            a->disabled = 0;
         }
+        if (c->flags & EV_ENABLE) a->disabled = 0;
+        if (c->flags & EV_DISABLE) a->disabled = 1;
         if (c->flags & EV_ADD) return timer_arm(a, c);
         return 0;
     }
@@ -515,6 +542,7 @@ static void translate(struct kq *k, const struct epoll_event *ee) {
         if (!a) return;
         uint64_t n = 0;
         if (read(a->fd, &n, sizeof n) != sizeof n || !n) return;
+        if (a->disabled) return;
         out.ident = a->ident;
         out.filter = EVFILT_TIMER;
         out.flags = EV_ADD | a->flags;
@@ -522,6 +550,7 @@ static void translate(struct kq *k, const struct epoll_event *ee) {
         out.udata = a->udata;
         push(k, &out);
         if (a->flags & EV_ONESHOT) aux_remove(k, a);
+        else if (a->flags & EV_DISPATCH) a->disabled = 1;
         break;
     }
     case TAG_PROC: {
@@ -617,6 +646,7 @@ static int d_kevent(int kqfd, const struct d_kevent *changes, int nchanges, stru
                 nout++;
             } else if (err) {
                 pthread_mutex_unlock(&k->lock);
+                kq_release(k);
                 dx_set_errno(dx_errno_to_darwin(err));
                 return -1;
             }
@@ -624,11 +654,15 @@ static int d_kevent(int kqfd, const struct d_kevent *changes, int nchanges, stru
     }
     if (nout || nevents <= 0) {
         pthread_mutex_unlock(&k->lock);
+        kq_release(k);
         return nout;
     }
     nout = take_pending(k, events, nevents);
     pthread_mutex_unlock(&k->lock);
-    if (nout) return nout;
+    if (nout) {
+        kq_release(k);
+        return nout;
+    }
 
     struct timespec deadline;
     if (timeout) {
@@ -658,18 +692,36 @@ static int d_kevent(int kqfd, const struct d_kevent *changes, int nchanges, stru
         }
         int n = (int)syscall(SYS_epoll_pwait2, k->epfd, evs, max, lp, NULL, 0);
         if (n < 0 && errno == ENOSYS) {
-            int ms = lp ? (int)(lp->tv_sec * 1000 + (lp->tv_nsec + 999999) / 1000000) : -1;
+            int ms = -1;
+            if (lp) {
+                int64_t m = (int64_t)lp->tv_sec * 1000 + (lp->tv_nsec + 999999) / 1000000;
+                ms = m > INT32_MAX ? INT32_MAX : (m < 0 ? 0 : (int)m);
+            }
             n = epoll_wait(k->epfd, evs, max, ms);
         }
-        if (n < 0) return DX_RET(-1);
+        if (n < 0) {
+            int e = errno;
+            kq_release(k);
+            dx_set_errno(dx_errno_to_darwin(e));
+            return -1;
+        }
         pthread_mutex_lock(&k->lock);
         for (int i = 0; i < n; i++) translate(k, &evs[i]);
         nout = take_pending(k, events, nevents);
         pthread_mutex_unlock(&k->lock);
-        if (nout) return nout;
-        if (n == 0) return 0; /* timed out */
+        if (nout) {
+            kq_release(k);
+            return nout;
+        }
+        if (n == 0) {
+            kq_release(k);
+            return 0; /* timed out */
+        }
         /* events were consumed without producing output (stale); wait again */
-        if (timeout && left.tv_sec == 0 && left.tv_nsec == 0) return 0;
+        if (timeout && left.tv_sec == 0 && left.tv_nsec == 0) {
+            kq_release(k);
+            return 0;
+        }
     }
 }
 DX_FN(kevent);
@@ -687,8 +739,16 @@ struct d_kevent64 {
 static int d_kevent64(int kqfd, const struct d_kevent64 *changes, int nchanges, struct d_kevent64 *events,
                       int nevents, unsigned flags, const struct timespec *timeout) {
     (void)flags;
-    struct d_kevent *ch = nchanges > 0 ? alloca(nchanges * sizeof *ch) : NULL;
-    struct d_kevent *ev = nevents > 0 ? alloca(nevents * sizeof *ev) : NULL;
+    struct d_kevent ch_stack[64], ev_stack[64];
+    struct d_kevent *ch = NULL, *ev = NULL;
+    if (nchanges > 0) ch = nchanges <= 64 ? ch_stack : malloc((size_t)nchanges * sizeof *ch);
+    if (nevents > 0) ev = nevents <= 64 ? ev_stack : malloc((size_t)nevents * sizeof *ev);
+    if ((nchanges > 0 && !ch) || (nevents > 0 && !ev)) {
+        if (ch != ch_stack) free(ch);
+        if (ev != ev_stack) free(ev);
+        dx_set_errno(12); /* ENOMEM */
+        return -1;
+    }
     for (int i = 0; i < nchanges; i++)
         ch[i] = (struct d_kevent){changes[i].ident, changes[i].filter, changes[i].flags,
                                   changes[i].fflags, changes[i].data, (void *)changes[i].udata};
@@ -696,6 +756,8 @@ static int d_kevent64(int kqfd, const struct d_kevent64 *changes, int nchanges, 
     for (int i = 0; i < n; i++)
         events[i] = (struct d_kevent64){ev[i].ident, ev[i].filter, ev[i].flags, ev[i].fflags,
                                         ev[i].data, (uint64_t)ev[i].udata, {0, 0}};
+    if (ch != ch_stack) free(ch);
+    if (ev != ev_stack) free(ev);
     return n;
 }
 DX_FN(kevent64);

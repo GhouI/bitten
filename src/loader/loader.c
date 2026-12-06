@@ -650,7 +650,8 @@ static void do_chained(struct dx_image *img) {
         if (h->imports_format == DYLD_CHAINED_IMPORT) {
             uint32_t v;
             memcpy(&v, imports + 4 * i, 4);
-            ord = (int8_t)(v & 0xff);
+            uint8_t u = v & 0xff;
+            ord = u >= 0xf0 ? (int8_t)u : (int64_t)u;
             weak = (v >> 8) & 1;
             name_off = v >> 9;
         } else if (h->imports_format == DYLD_CHAINED_IMPORT_ADDEND) {
@@ -658,7 +659,8 @@ static void do_chained(struct dx_image *img) {
             int32_t a;
             memcpy(&v, imports + 8 * i, 4);
             memcpy(&a, imports + 8 * i + 4, 4);
-            ord = (int8_t)(v & 0xff);
+            uint8_t u = v & 0xff;
+            ord = u >= 0xf0 ? (int8_t)u : (int64_t)u;
             weak = (v >> 8) & 1;
             name_off = v >> 9;
             addend = a;
@@ -688,27 +690,35 @@ static void do_chained(struct dx_image *img) {
         for (uint32_t pg = 0; pg < ss->page_count; pg++) {
             uint16_t st = ss->page_start[pg];
             if (st == DYLD_CHAINED_PTR_START_NONE) continue;
-            uint64_t *loc = (uint64_t *)((uintptr_t)img->mh + ss->segment_offset +
-                                         (uint64_t)pg * ss->page_size + st);
-            for (;;) {
-                uint64_t raw = *loc;
-                uint64_t next = (raw >> 51) & 0xfff;
-                if (raw >> 63) {
-                    uint32_t ord = raw & 0xffffff;
-                    uint8_t addend = (raw >> 24) & 0xff;
-                    if (ord >= h->imports_count)
-                        dx_fatal("%s: chained bind ordinal out of range", img->path);
-                    *loc = targets[ord] ? (uint64_t)targets[ord] + addends[ord] + addend : 0;
-                } else {
-                    uint64_t target = raw & 0xfffffffffULL;
-                    uint64_t high8 = (raw >> 36) & 0xff;
-                    if (ss->pointer_format == DYLD_CHAINED_PTR_64)
-                        *loc = (target + img->slide) | (high8 << 56);
-                    else
-                        *loc = ((uintptr_t)img->mh + target) | (high8 << 56);
+            int multi = (st & 0x8000) != 0;
+            uint32_t chain_idx = multi ? (uint32_t)(st & 0x7fff) : 0;
+            for (uint32_t ci = 0;; ci++) {
+                uint16_t entry = multi ? ss->page_start[chain_idx + ci] : st;
+                uint16_t off = entry & 0x7fff;
+                int done = multi ? ((entry & 0x8000) != 0) : 1;
+                uint64_t *loc = (uint64_t *)((uintptr_t)img->mh + ss->segment_offset +
+                                             (uint64_t)pg * ss->page_size + off);
+                for (;;) {
+                    uint64_t raw = *loc;
+                    uint64_t next = (raw >> 51) & 0xfff;
+                    if (raw >> 63) {
+                        uint32_t ord = raw & 0xffffff;
+                        uint8_t addend = (raw >> 24) & 0xff;
+                        if (ord >= h->imports_count)
+                            dx_fatal("%s: chained bind ordinal out of range", img->path);
+                        *loc = targets[ord] ? (uint64_t)targets[ord] + addends[ord] + addend : 0;
+                    } else {
+                        uint64_t target = raw & 0xfffffffffULL;
+                        uint64_t high8 = (raw >> 36) & 0xff;
+                        if (ss->pointer_format == DYLD_CHAINED_PTR_64)
+                            *loc = (target + img->slide) | (high8 << 56);
+                        else
+                            *loc = ((uintptr_t)img->mh + target) | (high8 << 56);
+                    }
+                    if (!next) break;
+                    loc = (uint64_t *)((uint8_t *)loc + next * 4);
                 }
-                if (!next) break;
-                loc = (uint64_t *)((uint8_t *)loc + next * 4);
+                if (done) break;
             }
         }
     }

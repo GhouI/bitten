@@ -120,13 +120,20 @@ static int comp_is_writable(const struct kp_comp *c) {
 static void classify(struct kp_body *b) {
     b->kind = KK_WRITABLE;
     b->refend = -1;
+    int chained = 0;
     for (uint32_t i = 0; i < b->n; i++) {
         const struct kp_comp *c = &b->c[i];
-        if (comp_is_reference(c)) {
+        if (c->kind == KC_CHAIN || c->kind == KC_WRAP) {
+            chained = 1;
+            b->kind = KK_READONLY;
+        } else if (chained) {
+            b->kind = KK_READONLY;
+        } else if (comp_is_reference(c)) {
             b->kind = KK_REFERENCE;
             b->refend = (int32_t)i;
-        } else if (!comp_is_writable(c))
+        } else if (!comp_is_writable(c)) {
             b->kind = KK_READONLY;
+        }
     }
     if (b->kind == KK_READONLY) b->refend = -1;
 }

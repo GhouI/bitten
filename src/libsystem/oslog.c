@@ -127,17 +127,27 @@ static void format_message(char *out, size_t cap, const char *fmt, const uint8_t
             uint64_t v = 0;
             memcpy(&v, data, sz < 8 ? sz : 8);
             if (type == 2) {
-                const char *s;
-                memcpy(&s, data, sizeof s);
-                snprintf(text, sizeof text, "%s", s ? s : "(null)");
+                if (sz == sizeof(const char *)) {
+                    const char *s;
+                    memcpy(&s, data, sizeof s);
+                    snprintf(text, sizeof text, "%s", s ? s : "(null)");
+                }
             } else if (type == 4) {
-                void *o;
-                memcpy(&o, data, sizeof o);
-                snprintf(text, sizeof text, "%s", describe(o));
+                if (sz == sizeof(void *)) {
+                    void *o;
+                    memcpy(&o, data, sizeof o);
+                    snprintf(text, sizeof text, "%s", describe(o));
+                }
             } else if (conv == 'f' || conv == 'g' || conv == 'e') {
-                double d;
-                memcpy(&d, data, sizeof d);
-                snprintf(text, sizeof text, "%g", d);
+                if (sz == sizeof(double)) {
+                    double d;
+                    memcpy(&d, data, sizeof d);
+                    snprintf(text, sizeof text, "%g", d);
+                } else if (sz == sizeof(float)) {
+                    float fl;
+                    memcpy(&fl, data, sizeof fl);
+                    snprintf(text, sizeof text, "%g", (double)fl);
+                }
             } else if (conv == 'u' || conv == 'x' || conv == 'X' || conv == 'p') {
                 if (sz == 4) v &= 0xffffffffu;
                 snprintf(text, sizeof text, conv == 'u' ? "%llu" : "0x%llx", (unsigned long long)v);

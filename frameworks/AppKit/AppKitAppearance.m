@@ -19,7 +19,10 @@ NSAppearanceName const NSAppearanceNameLightContent = @"NSAppearanceNameLightCon
 
 static pthread_key_t drawing_key;
 static pthread_once_t drawing_once = PTHREAD_ONCE_INIT;
-static void make_drawing_key(void) { pthread_key_create(&drawing_key, NULL); }
+static void release_drawing_appearance(void *p) {
+    if (p) (void)(__bridge_transfer NSAppearance *)p;
+}
+static void make_drawing_key(void) { pthread_key_create(&drawing_key, release_drawing_appearance); }
 
 @implementation NSAppearance {
     NSAppearanceName _name;

@@ -35,10 +35,17 @@ def functions(path):
     if b[:4] != b'MTLB':
         raise SystemExit('not a metallib')
     out = []
-    for m in re.finditer(b'\xde\xc0\x17\x0b', b):  # bitcode wrapper magic
-        o = m.start()
+    pos = 0
+    while True:
+        o = b.find(b'\xde\xc0\x17\x0b', pos)
+        if o < 0 or o + 20 > len(b):
+            break
         _, _, off, size, _ = struct.unpack('<IIIII', b[o:o + 20])
-        out.append(b[o:o + off + size])
+        if off >= 20 and size > 0 and o + off + size <= len(b):
+            out.append(b[o:o + off + size])
+            pos = o + off + size
+        else:
+            pos = o + 4
     return out
 
 
@@ -101,6 +108,7 @@ def define_intrinsic(decl):
     if not m:
         return None
     rt, name, params = m.group(1).strip(), m.group(2), split_args(m.group(3))
+    rt = re.sub(r'^(noundef |nonnull |signext |zeroext |noalias )+', '', rt).strip()
     ptypes = [arg_type(p) for p in params]
     args = ', '.join('%s %%a%d' % (t, i) for i, t in enumerate(ptypes))
     head = 'define internal %s @%s(%s) alwaysinline {\n' % (rt, name, args)
@@ -131,7 +139,7 @@ def define_intrinsic(decl):
                 % (rt, sfx, rt, splat(rt, '0.0'), rt, sfx, rt, splat(rt, '1.0'), rt))
     elif op == 'dot':
         t = ptypes[0]
-        n, _ = vec(t)
+        n, e = vec(t)
         body = '  %%p = fmul %s %%a0, %%a1\n' % t
         acc = None
         for i in range(n):
@@ -139,9 +147,9 @@ def define_intrinsic(decl):
             if acc is None:
                 acc = '%%e%d' % i
             else:
-                body += '  %%s%d = fadd float %s, %%e%d\n' % (i, acc, i)
+                body += '  %%s%d = fadd %s %s, %%e%d\n' % (i, e, acc, i)
                 acc = '%%s%d' % i
-        body += '  ret float %s\n' % acc
+        body += '  ret %s %s\n' % (e, acc)
     elif op in ('all', 'any'):
         f = 'and' if op == 'all' else 'or'
         body = '  %%r = call i1 @llvm.vector.reduce.%s.%s(%s %%a0)\n  ret i1 %%r\n' % (f, llvm_suffix(ptypes[0]), ptypes[0])
@@ -157,32 +165,52 @@ def define_intrinsic(decl):
         elif to_k in ('u', 's') and from_k == 'f':
             ins = 'fptoui' if to_k == 'u' else 'fptosi'
         elif to_k == 'f' and from_k == 'f':
-            ins = 'fpext' if se == 'half' else 'fptrunc' if de == 'half' else 'bitcast'
+            fbits = {'half': 16, 'float': 32, 'double': 64}
+            sb, db = fbits.get(se, 32), fbits.get(de, 32)
+            ins = 'fpext' if db > sb else 'fptrunc' if db < sb else 'bitcast'
         else:
             sb, db = int(se[1:]), int(de[1:])
             ins = 'trunc' if db < sb else ('sext' if from_k == 's' else 'zext') if db > sb else 'bitcast'
-        if ins in ('uitofp', 'fptoui') and False:
-            pass
         body = '  %%r = %s %s %%a0 to %s\n  ret %s %%r\n' % (ins, src, rt, rt)
     elif op == 'get_height_texture_2d' or op == 'get_width_texture_2d':
         which = 'height' if 'height' in op else 'width'
         body = '  %%r = call i32 @bn_tex_%s(ptr addrspace(1) %%a0)\n  ret i32 %%r\n' % which
     elif op == 'read_texture_2d':
-        # (texture, coord <2 x i32>, lod, ...) -> { <4 x float>, i8 }
+        # (texture, coord <2 x i32>, lod, ...) -> { <4 x T>, i8 }
+        vtype = ret_types(rt)[0]
+        _, ve = vec(vtype)
+        conv = ''
+        val = '%v'
+        if vtype == '<4 x half>':
+            conv = '  %vc = fptrunc <4 x float> %v to <4 x half>\n'
+            val = '%vc'
+        elif ve.startswith('i'):
+            conv = '  %%vc = fptosi <4 x float> %%v to %s\n' % vtype
+            val = '%vc'
         body = ('  %%x = extractelement <2 x i32> %%a1, i32 0\n  %%y = extractelement <2 x i32> %%a1, i32 1\n'
                 '  %%buf = alloca <4 x float>, align 16\n'
                 '  call void @bn_tex_read(ptr addrspace(1) %%a0, i32 %%x, i32 %%y, ptr %%buf)\n'
-                '  %%v = load <4 x float>, ptr %%buf, align 16\n'
-                '  %%r0 = insertvalue %s poison, <4 x float> %%v, 0\n  %%r = insertvalue %s %%r0, i8 0, 1\n  ret %s %%r\n'
-                % (rt, rt, rt))
+                '  %%v = load <4 x float>, ptr %%buf, align 16\n%s'
+                '  %%r0 = insertvalue %s poison, %s %s, 0\n  %%r = insertvalue %s %%r0, i8 0, 1\n  ret %s %%r\n'
+                % (conv, rt, vtype, val, rt, rt))
     elif op == 'sample_texture_2d':
-        # (texture, sampler, coord <2 x float>, ...) -> { <4 x float>, i8 }
+        # (texture, sampler, coord <2 x float>, ...) -> { <4 x T>, i8 }
+        vtype = ret_types(rt)[0]
+        _, ve = vec(vtype)
+        conv = ''
+        val = '%v'
+        if vtype == '<4 x half>':
+            conv = '  %vc = fptrunc <4 x float> %v to <4 x half>\n'
+            val = '%vc'
+        elif ve.startswith('i'):
+            conv = '  %%vc = fptosi <4 x float> %%v to %s\n' % vtype
+            val = '%vc'
         body = ('  %%u = extractelement <2 x float> %%a2, i32 0\n  %%v0 = extractelement <2 x float> %%a2, i32 1\n'
                 '  %%buf = alloca <4 x float>, align 16\n'
                 '  call void @bn_tex_sample(ptr addrspace(1) %%a0, ptr addrspace(2) %%a1, float %%u, float %%v0, ptr %%buf)\n'
-                '  %%v = load <4 x float>, ptr %%buf, align 16\n'
-                '  %%r0 = insertvalue %s poison, <4 x float> %%v, 0\n  %%r = insertvalue %s %%r0, i8 0, 1\n  ret %s %%r\n'
-                % (rt, rt, rt))
+                '  %%v = load <4 x float>, ptr %%buf, align 16\n%s'
+                '  %%r0 = insertvalue %s poison, %s %s, 0\n  %%r = insertvalue %s %%r0, i8 0, 1\n  ret %s %%r\n'
+                % (conv, rt, vtype, val, rt, rt))
     if body is None:
         sys.stderr.write('metal-compile: no definition for %s\n' % name)
         return None
@@ -215,12 +243,18 @@ def describe(ll, name):
     """(kind, args, outputs) for the module's entry point."""
     md = parse_metadata(ll)
     kind = None
+    ref = None
     for k in ('vertex', 'fragment', 'kernel'):
         m = re.search(r'^!air\.%s = !\{(.*)\}' % k, ll, re.M)
         if m:
-            kind = k
-            ref = entries(m.group(1))[0].lstrip('!')
-            break
+            for candidate in entries(m.group(1)):
+                cid = candidate.lstrip('!')
+                if cid in md and re.search(r'\bptr @%s\b' % re.escape(name), md[cid]):
+                    kind = k
+                    ref = cid
+                    break
+            if kind:
+                break
     if not kind:
         return None
     top = entries(md[ref])
@@ -245,7 +279,7 @@ def describe(ll, name):
             else:
                 outs.append('other %s' % tag)
     args = []
-    for e in entries(md[ins_ref]):
+    for e in entries(md[ins_ref]) if ins_ref in md else []:
         fields = entries(md[e.lstrip('!')])
         idx = fields[0].split()[-1]
         tag = fields[1].strip('!"')

@@ -89,7 +89,7 @@ static id bplist_object(bplist *b, uint64_t ref, int depth) {
         return s;
     }
     case 0x8:
-        return [NSNumber numberWithUnsignedLongLong:be_uint(p + 1, (marker & 0x0F) + 1)];
+        return @{@"CF$UID" : [NSNumber numberWithUnsignedLongLong:be_uint(p + 1, (marker & 0x0F) + 1)]};
     case 0xA:
     case 0xC: {
         uint64_t n;

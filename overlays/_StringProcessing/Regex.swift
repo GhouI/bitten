@@ -376,7 +376,7 @@ internal struct _RParser {
       _ = eat(close)
       guard let index = names[name] ?? Int(name) else { throw _RegexParseError(description: "unknown group \(name)") }
       return (.backreference(index), nil, nil)
-    case "1", "2", "3", "4", "5", "6", "7", "8", "9" where !inSet:
+    case "1"..."9" where !inSet:
       var digits = String(c)
       while let d = peek(), d.isWholeNumber, Int(digits + String(d))! <= captureCount { digits.append(next()) }
       return (.backreference(Int(digits)!), nil, nil)

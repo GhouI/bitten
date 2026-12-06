@@ -114,6 +114,7 @@ static const struct {
 static void *bsd_fn[NBSD];
 
 typedef long (*sys6)(long, long, long, long, long, long);
+typedef long (*sys7)(long, long, long, long, long, long, long);
 
 static void set_result(greg_t *g, long value, int failed, int derrno) {
     if (failed) {
@@ -171,20 +172,29 @@ void dx_rawsys_dispatch(void *ucontext) {
         }
         }
         for (size_t i = 0; i < NBSD; i++) {
-            if (bsd_calls[i].nr != (short)n) continue;
+            if ((unsigned)bsd_calls[i].nr != n) continue;
             void *fn = __atomic_load_n(&bsd_fn[i], __ATOMIC_RELAXED);
             if (!fn) {
                 fn = dx_registry_lookup(bsd_calls[i].name);
                 if (!fn) break;
                 __atomic_store_n(&bsd_fn[i], fn, __ATOMIC_RELAXED);
             }
+            int saved_d_errno = t->d_errno;
             t->d_errno = 0;
-            long r = ((sys6)fn)(a1, a2, a3, a4, a5, a6);
+            long r;
+            if (n == 369) {
+                long a7 = *(const long *)(uintptr_t)(g[REG_RSP] + 8);
+                r = ((sys7)fn)(a1, a2, a3, a4, a5, a6, a7);
+            } else {
+                r = ((sys6)fn)(a1, a2, a3, a4, a5, a6);
+            }
+            int err = t->d_errno;
+            t->d_errno = saved_d_errno;
             int failed = bsd_calls[i].kind == 'i' ? (int)r == -1 : r == -1;
             if (bsd_calls[i].kind == 'i') r = (int)r;
             /* a legitimate -1 result without an error (rare) stays a value */
-            if (failed && t->d_errno == 0) failed = 0;
-            set_result(g, r, failed, t->d_errno);
+            if (failed && err == 0) failed = 0;
+            set_result(g, r, failed, err);
             return;
         }
     }

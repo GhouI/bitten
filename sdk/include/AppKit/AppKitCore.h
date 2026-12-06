@@ -17,6 +17,8 @@
 - (void)mouseExited:(NSEvent *)event NS_SWIFT_NAME(mouseExited(with:));
 - (void)cursorUpdate:(NSEvent *)event NS_SWIFT_NAME(cursorUpdate(with:));
 - (void)rightMouseDown:(NSEvent *)event NS_SWIFT_NAME(rightMouseDown(with:));
+- (void)rightMouseUp:(NSEvent *)event NS_SWIFT_NAME(rightMouseUp(with:));
+- (void)rightMouseDragged:(NSEvent *)event NS_SWIFT_NAME(rightMouseDragged(with:));
 - (void)scrollWheel:(NSEvent *)event NS_SWIFT_NAME(scrollWheel(with:));
 - (void)keyDown:(NSEvent *)event NS_SWIFT_NAME(keyDown(with:));
 - (void)keyUp:(NSEvent *)event NS_SWIFT_NAME(keyUp(with:));
@@ -273,7 +275,7 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM NS_SWIFT_NAME(NSApplicatio
 - (void)setActivationPolicyAndActivate:(NSApplicationActivationPolicy)policy;
 @end
 APPKIT_EXTERN NSApplication *NSApp;
-APPKIT_EXTERN int NSApplicationMain(int argc, const char *argv[]);
+APPKIT_EXTERN int NSApplicationMain(int argc, const char *_Nonnull *_Nonnull argv);
 
 @interface NSEvent : NSObject
 @property (readonly) NSEventType type;

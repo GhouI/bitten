@@ -19,7 +19,7 @@ OBJS := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst src/%.S,$(BUILD)
 # other macOS framework. They are built when that toolchain is present.
 MACHO_CC  ?= clang
 # Debian and Ubuntu keep ld64.lld in a versioned LLVM directory.
-MACHO_LD  ?= $(or $(shell command -v ld64.lld 2>/dev/null),$(lastword $(sort $(wildcard /usr/lib/llvm-*/bin/ld64.lld))),ld64.lld)
+MACHO_LD  ?= $(or $(shell command -v ld64.lld 2>/dev/null),$(shell ls /usr/lib/llvm-*/bin/ld64.lld 2>/dev/null | sort -V | tail -n 1),ld64.lld)
 HAVE_MACHO := $(and $(shell command -v $(MACHO_CC) 2>/dev/null),$(shell command -v $(MACHO_LD) 2>/dev/null))
 FW_ROOT    := $(BUILD)/root
 FOUNDATION := $(FW_ROOT)/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
@@ -30,7 +30,7 @@ all: $(BUILD)/mrun $(FRAMEWORKS)
 $(BUILD)/mrun: $(OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
 
-$(BUILD)/obj/%.o: src/%.c $(wildcard src/include/*.h)
+$(BUILD)/obj/%.o: src/%.c $(wildcard src/include/*.h src/frameworks/*/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -fPIE -c -o $@ $<
 
@@ -50,7 +50,7 @@ $(BUILD)/obj/%.o: src/%.S
 # C tests are compiled to real Mach-O with clang + ld64.lld against a stub
 # libSystem generated from the symbols bitten implements. No Apple SDK.
 TEST_C    := $(filter-out $(EXCLUDE),$(wildcard tests/c/*.c))
-TEST_BINS := $(patsubst tests/c/%.c,$(BUILD)/tests/c/%,$(TEST_C))
+TEST_BINS := $(if $(HAVE_MACHO),$(patsubst tests/c/%.c,$(BUILD)/tests/c/%,$(TEST_C)))
 $(BUILD)/sdk/libSystem.tbd: $(BUILD)/mrun tools/gen-tbd.sh
 	@mkdir -p $(dir $@)
 	tools/gen-tbd.sh $(BUILD)/mrun > $@.tmp && mv $@.tmp $@
@@ -93,10 +93,10 @@ all: $(if $(HAVE_MACHO),$(APPKIT))
 APPKIT_SRCS := $(wildcard frameworks/AppKit/*.m)
 APPKIT_OBJS := $(patsubst frameworks/AppKit/%.m,$(BUILD)/fw/AppKit/%.o,$(APPKIT_SRCS)) $(BUILD)/fw/AppKit/AppKitClasses.o
 sdk/include/AppKit/AppKitClasses.h: tools/gen-appkit.py
-	python3 tools/gen-appkit.py header > $@
+	python3 tools/gen-appkit.py header > $@.tmp && mv $@.tmp $@
 $(BUILD)/fw/AppKit/AppKitClasses.m: tools/gen-appkit.py
 	@mkdir -p $(dir $@)
-	python3 tools/gen-appkit.py source > $@
+	python3 tools/gen-appkit.py source > $@.tmp && mv $@.tmp $@
 $(BUILD)/fw/AppKit/AppKitClasses.o: $(BUILD)/fw/AppKit/AppKitClasses.m sdk/include/AppKit/AppKitClasses.h $(wildcard sdk/include/AppKit/*.h)
 	$(MACHO_CC) $(FW_CFLAGS) -c -o $@ $<
 $(BUILD)/fw/AppKit/%.o: frameworks/AppKit/%.m sdk/include/AppKit/AppKitClasses.h $(wildcard frameworks/AppKit/*.h sdk/include/*/*.h sdk/include/*.h)
@@ -213,7 +213,7 @@ $(BUILD)/tests/appkit/%: tests/appkit/%.m $(APPKIT) $(wildcard sdk/include/*/*.h
 
 # Tests that use Foundation, compiled against the SDK headers in sdk/include.
 TEST_FND     := $(wildcard tests/foundation/*.m)
-TEST_FNDBINS := $(patsubst tests/foundation/%.m,$(BUILD)/tests/foundation/%,$(TEST_FND))
+TEST_FNDBINS := $(if $(HAVE_MACHO),$(patsubst tests/foundation/%.m,$(BUILD)/tests/foundation/%,$(TEST_FND)))
 $(BUILD)/tests/foundation/%: tests/foundation/%.m $(FOUNDATION) $(wildcard sdk/include/*/*.h)
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) $(FW_CFLAGS) -O1 -c -o $@.o $<
@@ -222,7 +222,7 @@ $(BUILD)/tests/foundation/%: tests/foundation/%.m $(FOUNDATION) $(wildcard sdk/i
 
 # Objective-C tests (ARC, blocks), against tests/include/objc.h.
 TEST_OBJC     := $(wildcard tests/objc/*.m)
-TEST_OBJCBINS := $(patsubst tests/objc/%.m,$(BUILD)/tests/objc/%,$(TEST_OBJC))
+TEST_OBJCBINS := $(if $(HAVE_MACHO),$(patsubst tests/objc/%.m,$(BUILD)/tests/objc/%,$(TEST_OBJC)))
 $(BUILD)/tests/objc/%: tests/objc/%.m $(BUILD)/sdk/libSystem.tbd tests/include/objc.h tests/include/darwin.h
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) -target x86_64-apple-macos11 -x objective-c -fobjc-arc -fblocks -O1 -ffreestanding \
@@ -260,7 +260,7 @@ swift_module = $(or $(shell sed -n '1s|^// module: *||p' $(1)),$(subst -,_,$(2))
 # that the test imports, which is how compiled code meets types whose layout
 # it cannot know.
 TEST_SWIFT     := $(filter-out tests/swift/prelude.swift tests/swift/%.lib.swift,$(wildcard tests/swift/*.swift))
-TEST_SWIFTBINS := $(if $(SWIFTC),$(patsubst tests/swift/%.swift,$(BUILD)/tests/swift/%,$(TEST_SWIFT)))
+TEST_SWIFTBINS := $(if $(and $(SWIFTC),$(HAVE_MACHO)),$(patsubst tests/swift/%.swift,$(BUILD)/tests/swift/%,$(TEST_SWIFT)))
 swift_lib = $(wildcard tests/swift/$(1).lib.swift)
 $(BUILD)/tests/swift/%: tests/swift/%.swift tests/swift/%.c tests/swift/prelude.swift $(wildcard tests/swift/*.flags tests/swift/*.lib.swift) $(BUILD)/sdk/libSystem.tbd tests/include/darwin.h
 	@mkdir -p $(dir $@)
@@ -288,20 +288,20 @@ STDLIB_SRCS  := $(wildcard stdlib/*.swift) $(BUILD)/stdlib/Integers.swift $(BUIL
                 $(BUILD)/stdlib/Codable.swift $(BUILD)/stdlib/SIMD.swift
 $(BUILD)/stdlib/SIMD.swift: tools/gen-simd.py
 	@mkdir -p $(dir $@)
-	python3 tools/gen-simd.py > $@
+	python3 tools/gen-simd.py > $@.tmp && mv $@.tmp $@
 $(BUILD)/stdlib/Codable.swift: tools/gen-codable.py
 	@mkdir -p $(dir $@)
-	python3 tools/gen-codable.py > $@
+	python3 tools/gen-codable.py > $@.tmp && mv $@.tmp $@
 SWIFT_TARGET := -target x86_64-apple-macos11 -runtime-compatibility-version none
 FRAMEWORKS   += $(if $(and $(SWIFTC),$(HAVE_MACHO)),$(LIBSWIFTCORE))
 all: $(if $(and $(SWIFTC),$(HAVE_MACHO)),$(LIBSWIFTCORE))
 
 $(BUILD)/stdlib/Integers.swift: tools/gen-integers.py
 	@mkdir -p $(dir $@)
-	python3 tools/gen-integers.py > $@
+	python3 tools/gen-integers.py > $@.tmp && mv $@.tmp $@
 $(BUILD)/stdlib/Floats.swift: tools/gen-floats.py
 	@mkdir -p $(dir $@)
-	python3 tools/gen-floats.py > $@
+	python3 tools/gen-floats.py > $@.tmp && mv $@.tmp $@
 $(BUILD)/stdlib/Swift.o: $(STDLIB_SRCS)
 	@mkdir -p $(dir $@) $(SWIFT_MODDIR)
 	$(SWIFTC) -parse-stdlib -module-name Swift -module-link-name swiftCore $(SWIFT_TARGET) \
@@ -349,6 +349,7 @@ SWIFT_SDKFLAGS = -sdk $(SDKROOT) -resource-dir $(SWIFTRES) -I $(SWIFT_MODDIR) \
                  -Xfrontend -disable-implicit-string-processing-module-import
 
 $(SDKROOT)/.stamp: $(shell find sdk/include -type f)
+	rm -rf $(SDKROOT)/usr/include
 	@mkdir -p $(SDKROOT)/usr/include
 	cp -r sdk/include/. $(SDKROOT)/usr/include/
 	@touch $@
@@ -377,7 +378,7 @@ overlay_lib = $(FW_ROOT)/usr/lib/swift/libswift$(1).dylib
 overlay_deps = $(foreach d,$(OVERLAY_DEPS_$(1)),$(call overlay_lib,$(d)))
 
 .SECONDEXPANSION:
-$(FW_ROOT)/usr/lib/swift/libswift%.dylib: $$(wildcard overlays/%/*.swift) $$(call overlay_deps,$$*) $(LIBSWIFTCORE) $(SDKROOT)/.stamp $(SWIFTRES)/.stamp
+$(FW_ROOT)/usr/lib/swift/libswift%.dylib: $$(wildcard overlays/%/*.swift overlays/%/swiftc.flags) $$(call overlay_deps,$$*) $(LIBSWIFTCORE) $(SDKROOT)/.stamp $(SWIFTRES)/.stamp
 	@mkdir -p $(dir $@) $(BUILD)/overlays
 	$(SWIFTC) -module-name $* -module-link-name swift$* $(call overlay_target,$*) $(SWIFT_SDKFLAGS) \
 	    $(shell cat overlays/$*/swiftc.flags 2>/dev/null) -enable-library-evolution -wmo -parse-as-library -O \
@@ -422,6 +423,11 @@ $(BUILD)/fw/Foundation/FoundationSwift.o: $(FOUNDATION_SWIFT_SRCS) $(OVERLAY_LIB
 	    -enable-library-evolution -wmo -parse-as-library -O \
 	    -emit-module -emit-module-path $(SWIFT_MODDIR)/Foundation.swiftmodule \
 	    -c -o $@ $(FOUNDATION_SWIFT_SRCS)
+	@echo '@_exported import Foundation' > $(BUILD)/fw/Foundation/FoundationEssentials.swift
+	$(SWIFTC) -module-name FoundationEssentials -target x86_64-apple-macos$(FOUNDATION_MACOS) -runtime-compatibility-version none $(SWIFT_SDKFLAGS) \
+	    -enable-library-evolution -wmo -parse-as-library -O \
+	    -emit-module -emit-module-path $(SWIFT_MODDIR)/FoundationEssentials.swiftmodule \
+	    -c -o $(BUILD)/fw/Foundation/FoundationEssentials.o $(BUILD)/fw/Foundation/FoundationEssentials.swift
 	@touch $@
 
 # frameworks/AppKit/swift/*.swift is compiled as module AppKit (over the
@@ -683,6 +689,7 @@ SWLIB_MACOS_appintents := 14.0
 SWLIB_LIBS_smallswift := $(FOUNDATION) $(call swift_fw_lib,CryptoKit) $(call swift_fw_lib,Accessibility) $(call swift_fw_lib,Symbols)
 SWLIB_LIBS_swiftui := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call overlay_lib,Observation)
 SWLIB_LIBS_swiftuimore := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call overlay_lib,Observation)
+SWLIB_LIBS_swiftuireg := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call overlay_lib,Observation)
 SWLIB_LIBS_locobs := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Observation)
 SWLIB_LIBS_asyncbytes := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_lkbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
@@ -695,7 +702,11 @@ SWLIB_LIBS_fmmisc := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_difmt := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_pncomp := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_exemplar := $(FOUNDATION) $(FOUNDATION_COMBINE)
+SWLIB_LIBS_regressions := $(FOUNDATION) $(FOUNDATION_COMBINE)
+SWLIB_MACOS_regressions := 14.0
 SWLIB_MACOS_swiftui := 14.0
+SWLIB_MACOS_swiftuimore := 14.0
+SWLIB_MACOS_swiftuireg := 14.0
 SWLIB_LIBS_charts := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call swift_fw_lib,Charts)
 SWLIB_MACOS_charts := 14.0
 $(BUILD)/tests/swiftlib/%: tests/swiftlib/%.swift tests/swiftlib/%.c $(LIBSWIFTCORE) $(OVERLAY_LIBS) tests/include/darwin.h $$(SWLIB_LIBS_$$*)

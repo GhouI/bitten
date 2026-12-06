@@ -44,7 +44,25 @@ extension String: _ObjectiveCBridgeable {
     return true
   }
   public static func _unconditionallyBridgeFromObjectiveC(_ source: NSString?) -> String {
-    guard let s = source, let p = s.utf8String else { return "" }
+    guard let s = source else { return "" }
+    let utf16Len = s.length
+    if utf16Len == 0 { return "" }
+    if let p = s.utf8String {
+      let bytes = UnsafeRawPointer(p).assumingMemoryBound(to: UInt8.self)
+      var n = 0
+      var allASCII = true
+      while bytes[n] != 0 {
+        if bytes[n] >= 0x80 { allASCII = false; break }
+        n &+= 1
+      }
+      if allASCII && n == utf16Len {
+        return String(decoding: UnsafeBufferPointer(start: bytes, count: n), as: UTF8.self)
+      }
+    }
+    if let data = s.data(usingEncoding: UInt(NSUTF8StringEncoding)) {
+      return data.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
+    }
+    guard let p = s.utf8String else { return "" }
     return String(cString: p)
   }
 }

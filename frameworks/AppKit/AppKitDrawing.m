@@ -20,6 +20,7 @@ static CGRect bn_visible;
 /* ---- the display's handoff API (exported by bitten's runtime) ---- */
 size_t bitten_cg_gstate_depth(CGContextRef c);
 void bitten_cg_restore_to_depth(CGContextRef c, size_t depth);
+const uint8_t *bitten_cg_provider_bytes(CGDataProviderRef p, size_t *length);
 int bitten_display_present(uint32_t window, const void *pixels, size_t width, size_t height, size_t row_bytes,
                            uint32_t bitmap_info, double x, double y, const char *title);
 @interface NSAppearance (BittenDrawing)
@@ -37,7 +38,10 @@ int bn_blend_mode_for_operation(NSCompositingOperation op);
 
 static pthread_key_t current_key;
 static pthread_once_t current_once = PTHREAD_ONCE_INIT;
-static void make_current_key(void) { pthread_key_create(&current_key, NULL); }
+static void release_current_context(void *p) {
+    if (p) (void)(__bridge_transfer NSGraphicsContext *)p;
+}
+static void make_current_key(void) { pthread_key_create(&current_key, release_current_context); }
 
 @implementation NSGraphicsContext {
     CGContextRef _cg;
@@ -233,6 +237,7 @@ void NSEraseRect(NSRect r) {
     p->_lineWidth = _lineWidth;
     p->_cap = _cap;
     p->_join = _join;
+    p->_winding = _winding;
     return p;
 }
 + (NSBezierPath *)bezierPathWithRect:(NSRect)r {
@@ -464,15 +469,15 @@ static void profile_add(id view, double ms) {
  * directly, so this does nothing then. */
 - (void)drawLayer:(CALayer *)layer inContext:(CGContextRef)ctx {
     if (!ctx || ctx == bn_visible_ctx) return;
-    CGContextRef visibleBefore = bn_visible_ctx;
-    CGRect visibleRectBefore = bn_visible;
-    bn_visible_ctx = NULL;
-    CGContextSaveGState(ctx);
-    CGContextTranslateCTM(ctx, -self.frame.origin.x, -self.frame.origin.y);
-    [self _bn_drawIn:ctx parentFlipped:NO];
-    CGContextRestoreGState(ctx);
-    bn_visible_ctx = visibleBefore;
-    bn_visible = visibleRectBefore;
+    if ([self wantsUpdateLayer]) return;
+    NSGraphicsContext *previous = [NSGraphicsContext currentContext];
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:ctx flipped:self.isFlipped]];
+    NSAppearance *drawingBefore = [NSAppearance _bn_swapDrawingAppearance:self.effectiveAppearance];
+    size_t depth = bitten_cg_gstate_depth(ctx);
+    [self drawRect:self.bounds];
+    bitten_cg_restore_to_depth(ctx, depth);
+    [NSGraphicsContext setCurrentContext:previous];
+    [NSAppearance _bn_swapDrawingAppearance:drawingBefore];
 }
 - (void)_bn_drawIn:(CGContextRef)c parentFlipped:(BOOL)parentFlipped {
     if (self.isHidden) return;
@@ -527,7 +532,7 @@ static void profile_add(id view, double ms) {
     BOOL group = alpha < 1;
     if (group) {
         CGContextSetAlpha(c, alpha);
-        CGContextBeginTransparencyLayer(c, NULL);
+        CGContextBeginTransparencyLayerWithRect(c, b, NULL);
     }
     if (layer) {
         bn_layer_background(layer, c, b);
@@ -644,17 +649,18 @@ static const char kShownContentsKey;
     if (!self.window || !contents || CFGetTypeID((__bridge CFTypeRef)contents) != CGImageGetTypeID()) return NO;
     id previous = objc_getAssociatedObject(self, &kShownContentsKey);
     objc_setAssociatedObject(self, &kShownContentsKey, contents, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (!previous || previous == contents) return previous == contents && (*changed = NSZeroRect, YES);
+    if (!previous || previous == contents) return NO;
     CGImageRef a = (__bridge CGImageRef)previous, b = (__bridge CGImageRef)contents;
     size_t w = CGImageGetWidth(b), h = CGImageGetHeight(b), bpr = CGImageGetBytesPerRow(b);
     if (CGImageGetWidth(a) != w || CGImageGetHeight(a) != h || CGImageGetBytesPerRow(a) != bpr ||
         CGImageGetBitsPerPixel(a) != 32 || CGImageGetBitsPerPixel(b) != 32 || !w || !h)
         return NO;
-    CFDataRef da = CGDataProviderCopyData(CGImageGetDataProvider(a)), db = CGDataProviderCopyData(CGImageGetDataProvider(b));
-    BOOL ok = da && db && (size_t)CFDataGetLength(da) >= bpr * h && (size_t)CFDataGetLength(db) >= bpr * h;
+    size_t la = 0, lb = 0;
+    const uint8_t *pa = bitten_cg_provider_bytes(CGImageGetDataProvider(a), &la);
+    const uint8_t *pb = bitten_cg_provider_bytes(CGImageGetDataProvider(b), &lb);
+    BOOL ok = pa && pb && la >= bpr * h && lb >= bpr * h;
     long x0 = (long)w, x1 = -1, y0 = (long)h, y1 = -1;
     if (ok) {
-        const uint8_t *pa = CFDataGetBytePtr(da), *pb = CFDataGetBytePtr(db);
         for (size_t y = 0; y < h; y++) {
             const uint32_t *ra = (const uint32_t *)(pa + y * bpr), *rb = (const uint32_t *)(pb + y * bpr);
             if (!memcmp(ra, rb, w * 4)) continue;
@@ -667,8 +673,6 @@ static const char kShownContentsKey;
                 }
         }
     }
-    if (da) CFRelease(da);
-    if (db) CFRelease(db);
     if (!ok) return NO;
     if (y1 < 0) {
         *changed = NSZeroRect;
@@ -965,7 +969,7 @@ static const char kStyleKey;
         [self _bn_displayPending];
     });
 }
-- (void)displayIfNeeded { [self display]; }
+- (void)displayIfNeeded { [self _bn_displayPending]; }
 /* The window's backing bitmap (for tests and screenshots). */
 - (CGContextRef)_bn_backingContext {
     NSValue *v = objc_getAssociatedObject(self, &kBackingKey);

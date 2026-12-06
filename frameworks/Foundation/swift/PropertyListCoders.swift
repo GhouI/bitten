@@ -413,8 +413,12 @@ private final class _PlistDecoder: Decoder {
       guard let d = value as? Data else { throw mismatch(type) }
       return d as! T
     case is URL.Type:
-      guard let s = value as? String, let u = URL(string: s) else { throw mismatch(type) }
-      return u as! T
+      if let s = value as? String {
+        guard let u = URL(string: s) else { throw mismatch(type) }
+        return u as! T
+      }
+      if value is [String: Any] { return try URL(from: self) as! T }
+      throw mismatch(type)
     default:
       return try T(from: self)
     }

@@ -48,6 +48,65 @@ public struct Environment<Value>: DynamicProperty {
   }
 }
 
+// MARK: - environment identity
+
+/// Whether two environments are the same storage (copies of one value
+/// that neither changed since): the cheap test.
+internal func _bn_envIdentical(_ a: EnvironmentValues, _ b: EnvironmentValues) -> Bool {
+  return _bn_identicalValues(a._values, b._values) && _bn_identicalValues(a._named, b._named)
+}
+
+/// Whether two environments hold the same values: the same storage, or
+/// equal entries (equal when Equatable or comparable as bitten's own
+/// wrappers are, the same object for classes, identical bytes otherwise).
+/// A false answer only costs re-evaluating views; a true one lets the
+/// views under it keep what they made.
+internal func _bn_envSame(_ a: EnvironmentValues, _ b: EnvironmentValues) -> Bool {
+  if _bn_envIdentical(a, b) { return true }
+  guard a._values.count == b._values.count, a._named.count == b._named.count else { return false }
+  if !_bn_identicalValues(a._values, b._values) {
+    for (k, v) in a._values {
+      guard let w = b._values[k], _bn_anyEqual(v, w) else { return false }
+    }
+  }
+  if !_bn_identicalValues(a._named, b._named) {
+    for (k, v) in a._named {
+      guard let w = b._named[k], _bn_anyEqual(v, w) else { return false }
+    }
+  }
+  return true
+}
+
+/// Values in the environment that compare themselves (style wrappers that
+/// are not Equatable to programs).
+internal protocol _BNEnvComparable {
+  func _bn_envEqual(_ other: Any) -> Bool
+}
+extension Optional: _BNEnvComparable where Wrapped: _BNEnvComparable {
+  func _bn_envEqual(_ other: Any) -> Bool {
+    guard let o = other as? Wrapped? else { return false }
+    switch (self, o) {
+    case (nil, nil): return true
+    case (let x?, let y?): return x._bn_envEqual(y)
+    default: return false
+    }
+  }
+}
+
+/// Whether two values of the environment are the same value.
+internal func _bn_anyEqual(_ a: Any, _ b: Any) -> Bool {
+  if let x = a as? _BNEnvComparable { return x._bn_envEqual(b) }
+  if let x = a as? any Equatable { return x._bn_isEqual(to: b) }
+  let t = type(of: a)
+  guard t == type(of: b) else { return false }
+  if t is AnyClass { return (a as AnyObject) === (b as AnyObject) }
+  func same<T>(_ x: T) -> Bool {
+    guard let y = b as? T else { return false }
+    return _bn_identicalValues(x, y)
+  }
+  return _openExistential(a, do: same)
+}
+
 extension Environment: _GraphInstallable {
   mutating func _install(key: String, inputs: _ViewInputs) {
     if case .keyPath(let kp) = content { content = .value(inputs.environment[keyPath: kp]) }

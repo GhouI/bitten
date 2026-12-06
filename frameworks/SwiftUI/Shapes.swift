@@ -453,11 +453,20 @@ extension ShapeStyle where Self == HierarchicalShapeStyle {
 @usableFromInline
 internal class AnyShapeStyleBox: @unchecked Sendable {
   func apply(to shape: inout _ShapeStyle_Shape) {}
+  func isEqual(to other: AnyShapeStyleBox) -> Bool { return self === other }
 }
 final class _ShapeStyleBox<S: ShapeStyle>: AnyShapeStyleBox, @unchecked Sendable {
   let style: S
   init(_ s: S) { style = s }
   override func apply(to shape: inout _ShapeStyle_Shape) { style._apply(to: &shape) }
+  /// The same style: equal (Equatable styles: colours, hierarchical
+  /// styles...) or identical bytes, of the same type.
+  override func isEqual(to other: AnyShapeStyleBox) -> Bool {
+    if other === self { return true }
+    guard let o = other as? _ShapeStyleBox<S> else { return false }
+    if let e = style as? any Equatable { return e._bn_isEqual(to: o.style) }
+    return _bn_identicalValues(style, o.style)
+  }
 }
 
 @frozen
@@ -467,6 +476,17 @@ public struct AnyShapeStyle: ShapeStyle {
     if let any = style as? AnyShapeStyle { storage = any.storage } else { storage = _ShapeStyleBox(style) }
   }
   public func _apply(to shape: inout _ShapeStyle_Shape) { storage.apply(to: &shape) }
+}
+/// Two AnyShapeStyles wrapping the same style are the same environment
+/// value (the foreground style a rebuilt `.foregroundStyle` sets again).
+extension AnyShapeStyle: _BNEnvComparable {
+  internal func _isEqual(_ other: AnyShapeStyle) -> Bool {
+    return storage === other.storage || storage.isEqual(to: other.storage)
+  }
+  func _bn_envEqual(_ other: Any) -> Bool {
+    guard let o = other as? AnyShapeStyle else { return false }
+    return _isEqual(o)
+  }
 }
 
 // MARK: - shapes

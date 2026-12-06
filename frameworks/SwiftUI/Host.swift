@@ -185,7 +185,11 @@ enum _GraphHost {
       if _debugTree { _dbg("bitten: invalidate: running") }
       scheduled = false
       hosts.removeAll { $0.view == nil }
-      for h in hosts { h.view?._bn_invalidate("all hosts") }
+      // Who read what changed is not known: every view is evaluated again.
+      for h in hosts {
+        h.view?._context.needsFullRebuild = true
+        h.view?._bn_invalidate("all hosts")
+      }
     }
   }
   /// Observed changes made on the main thread that have not reached their
@@ -257,6 +261,11 @@ enum _GraphHost {
     }
   }
 }
+/// A context held weakly by a sendable closure.
+final class _WeakContext: @unchecked Sendable {
+  weak var context: _RenderContext?
+  init(_ c: _RenderContext) { context = c }
+}
 final class _WeakHost {
   weak var view: _HostingViewBase?
   init(_ v: _HostingViewBase) { view = v }
@@ -298,10 +307,10 @@ func _bn_drawnArea(_ node: _ViewNode, _ area: inout CGRect?) -> Bool {
   }
   if let e = node as? _DrawEffectNode {
     // An effect (opacity, clip, shadow, blur) draws its content, spread
-    // at most by a shadow or blur.
+    // by its own expansion margin (shadow radius/offset or blur radius).
     var inner: CGRect? = nil
     for c in e.children where !_bn_drawnArea(c, &inner) { return false }
-    if let a = inner { _bn_addArea(&area, a, margin: 32) }
+    if let a = inner { _bn_addArea(&area, a, margin: e.margin) }
     return true
   }
   let drawsOwnFrame = node.children.isEmpty || node is _ScrollNode || node is _ButtonNode || node is _TextFieldNode ||
@@ -357,6 +366,10 @@ open class _HostingViewBase: NSView {
   var _invalidateScheduled = false
   /// Set while the host asks for its own repaint.
   var _bn_ownRepaint = false
+  /// Repaints the host's content now that something it draws changed
+  /// without a rebuild (a text selection): a plain needsDisplay is let go
+  /// while the tree is placed at this size.
+  func _bn_requestRepaint() { _bn_repaintWhole() }
   /// Repaints all of the host (its tree changed in ways it can't bound).
   func _bn_repaintWhole() {
     _bn_ownRepaint = true
@@ -383,14 +396,18 @@ open class _HostingViewBase: NSView {
     let me = _WeakHost(self)
     // The build count when the change came: a tree built after it already
     // shows it, and isn't thrown away for it.
-    let ctx = _context
-    _context.invalidate = { [unowned ctx] in _GraphHost.invalidate(me, since: ctx.treeBuilds) }
+    // (Weakly: timers and subscriptions holding this can outlive the
+    // context for a moment as it goes.)
+    _context.scheduleRebuild = { [weak ctx = _context] in
+      guard let ctx = ctx else { return }
+      _GraphHost.invalidate(me, since: ctx.treeBuilds)
+    }
     _context.hostView = self
     _GraphHost.hosts.removeAll { $0.view == nil }
     _GraphHost.hosts.append(_WeakHost(self))
   }
-  /// What the tree watched goes with the view.
-  deinit { _context.cancelObservation() }
+  /// What the tree watched and kept goes with the view.
+  deinit { _context.teardown() }
 
   /// A button's `keyboardShortcut` (⌘-keys, Return for `.defaultAction`,
   /// Escape for `.cancelAction`) performs it, as SwiftUI does.
@@ -497,7 +514,7 @@ open class _HostingViewBase: NSView {
   var _placing = false
 
   func _layout() -> _ViewNode {
-    var built = _root == nil && !_placing
+    var built = (_root == nil || _rootUnplaced) && !_placing
     // A change made to this tree since it was built (a click setting
     // state) is shown in the frame about to be drawn, not one frame later.
     // (Through the usual invalidation, so the window repaints it too: this
@@ -521,20 +538,19 @@ open class _HostingViewBase: NSView {
     return r
   }
 
-  func _layoutOnce() -> _ViewNode {
-    _measureGeneration &+= 1
-    if let r = _root, _placing || (_placedIn.width == bounds.size.width && _placedIn.height == bounds.size.height) {
-      return r
-    }
+  /// The tree was built but not placed yet (built to be measured): its
+  /// first placement finishes the build (state and places it left go).
+  var _rootUnplaced = false
+
+  /// The tree, built if there is none (not placed). The graph's places
+  /// keep what did not change, so a rebuild re-evaluates only the views
+  /// whose inputs or dependencies did.
+  func _ensureRoot() -> _ViewNode {
+    if let r = _root { return r }
+    _context.treeBuilds += 1
+    _context.beginTouching()
     let r: _ViewNode
-    let building = _root == nil
-    if building {
-      _context.treeBuilds += 1
-      _context.beginTouching()
-    }
-    if let have = _root {
-      r = have
-    } else if _debugRebuild {
+    if _debugRebuild {
       let t0 = DispatchTime.now().uptimeNanoseconds
       r = _makeRoot()
       let ms = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
@@ -543,6 +559,18 @@ open class _HostingViewBase: NSView {
       r = _makeRoot()
     }
     _root = r
+    _rootUnplaced = true
+    return r
+  }
+
+  func _layoutOnce() -> _ViewNode {
+    if let r = _root, _placing || (!_rootUnplaced && _placedIn.width == bounds.size.width && _placedIn.height == bounds.size.height) {
+      return r
+    }
+    _measureGeneration &+= 1
+    let r = _ensureRoot()
+    let building = _rootUnplaced
+    _rootUnplaced = false
     _placing = true
     defer {
       _placing = false
@@ -553,7 +581,7 @@ open class _HostingViewBase: NSView {
       }
     }
     // The root takes the size it wants of the bounds, centred in them.
-    let want = r.sizeThatFits(ProposedViewSize(bounds.size))
+    let want = r.measure(ProposedViewSize(bounds.size))
     let size = CGSize(width: min(want.width, bounds.size.width), height: min(want.height, bounds.size.height))
     let origin = CGPoint(x: ((bounds.size.width - size.width) / 2).rounded(.down),
                          y: ((bounds.size.height - size.height) / 2).rounded(.down))
@@ -568,16 +596,38 @@ open class _HostingViewBase: NSView {
       }
     }
     ctx.beginPlacement()
+    let weakContext = _WeakContext(ctx)
     let (_, token) = _bitten_withObservationTracking({ r.place(in: CGRect(origin: origin, size: size)) },
-                                                     onChange: { [weak ctx] in
-                                                       if let ctx = ctx, generation == ctx.generation {
+                                                     onChange: {
+                                                       if let ctx = weakContext.context, generation == ctx.generation {
                                                          if _debugRebuild { _dbg("bitten: observed change in a placement") }
                                                          ctx.invalidate()
                                                        }
                                                      })
     ctx.endPlacement()
-    if building { ctx.pruneUntouched() }
     if let t = token { ctx.placementTrackings.append(t) }
+    if building {
+      // The build is complete once placed: state, and places, of views
+      // it no longer has go.
+      ctx.finishBuild()
+      ctx.pruneUntouched()
+      ctx.sweepPlaces()
+      // A rebuild made outside a layout pass (to draw or hit-test) repaints
+      // where the new tree draws, as the layout pass would have.
+      if _rebuildRepaint {
+        _rebuildRepaint = false
+        var area: CGRect? = nil
+        if let w = window, _bn_drawnArea(r, &area) {
+          if let a = area { w._bn_invalidateRect(convert(a, to: nil)) }
+        } else {
+          _bn_repaintWhole()
+        }
+      }
+    } else {
+      // A resize placement (e.g. GeometryReader swapping content) may have
+      // registered new appear actions without a full rebuild.
+      ctx.flushPendingAppear()
+    }
     _placedIn = bounds.size
     if _debugTree { _dbg("bitten: swiftui tree in \(bounds.size) host \(UInt(bitPattern: ObjectIdentifier(self).hashValue)) hidden \(isHiddenOrHasHiddenAncestor) window \(window != nil)"); r._dumpTree() }
     _orderPlatformViews(r)
@@ -686,7 +736,7 @@ open class _HostingViewBase: NSView {
                                                           .inVisibleRect], owner: self, userInfo: nil))
   }
   func _hover(at point: CGPoint?) {
-    var now: [(String, _HoverNode)] = []
+    var now: [(String, _HoverNode, CGPoint)] = []
     if let p = point { _layout().collectHover(p, path: "", into: &now) }
     let paths = Set(now.map { $0.0 })
     // Regions left are known by path only: find them in the current tree.
@@ -696,7 +746,7 @@ open class _HostingViewBase: NSView {
       _collectAllHover(_layout(), path: "", into: &byPath)
       for path in left { byPath[path]?.hover(nil, entering: false) }
     }
-    for (path, node) in now { node.hover(point, entering: !_hovered.contains(path)) }
+    for (path, node, localPoint) in now { node.hover(localPoint, entering: !_hovered.contains(path)) }
     _hovered = paths
   }
   private func _collectAllHover(_ node: _ViewNode, path: String, into: inout [String: _HoverNode]) {
@@ -815,9 +865,11 @@ open class _HostingViewBase: NSView {
   /// The size the content wants when nothing is proposed.
   public var fittingContentSize: NSSize { return _contentSize(.unspecified) }
   /// The content's size for `proposal` (its ideal size for none).
+  /// (The host's own tree, built once if it has none: a sizing build of
+  /// its own would run the views' side effects again on the live state.)
   func _contentSize(_ proposal: ProposedViewSize) -> CGSize {
     _measureGeneration &+= 1
-    return _makeRoot().sizeThatFits(proposal)
+    return _ensureRoot().measure(proposal)
   }
 }
 
@@ -844,11 +896,15 @@ open class NSHostingView<Content: View>: _HostingViewBase {
     super.init(frame: NSMakeRect(0, 0, 100, 100))
   }
   override func _makeRoot() -> _ViewNode {
-    _environment.colorScheme = _appearanceScheme
+    // (Written only when it changes: a write gives the environment new
+    // storage, and every view would find its environment changed.)
+    let scheme = _appearanceScheme
+    if _environment.colorScheme != scheme { _environment.colorScheme = scheme }
     let inputs = _ViewInputs(_GraphInputs(environment: _environment, context: _context, path: ""))
     _context.beginBuild()
-    // Observable reads made while building but outside any view's body
-    // (builder closures run by containers, styles) rebuild the tree too.
+    // Observable reads made while building but outside every view's place
+    // (builder closures run by the root's containers) rebuild the tree too;
+    // views' own reads are their places' (and re-evaluate those alone).
     let root = _withObservation(inputs) { _makeNode(rootView, inputs: inputs) }
     _context.endBuild()
     return root
@@ -879,7 +935,7 @@ open class NSHostingController<Content: View>: NSViewController {
   /// The size the content wants within `size`.
   public func sizeThatFits(in size: CGSize) -> CGSize {
     let host = (viewIfLoaded as? NSHostingView<Content>) ?? NSHostingView(rootView: rootView)
-    return host._makeRoot().sizeThatFits(ProposedViewSize(width: size.width, height: size.height))
+    return host._contentSize(ProposedViewSize(width: size.width, height: size.height))
   }
 }
 

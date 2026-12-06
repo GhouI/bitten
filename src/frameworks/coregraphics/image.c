@@ -108,6 +108,12 @@ static CFDataRef d_CGDataProviderCopyData(const struct cg_provider *p) {
     return p ? d_CFDataCreate(NULL, p->bytes, (CFIndex)p->length) : NULL;
 }
 DX_FN(CGDataProviderCopyData);
+const uint8_t *bitten_cg_provider_bytes(const struct cg_provider *p, size_t *length) {
+    if (!p) { if (length) *length = 0; return NULL; }
+    if (length) *length = p->length;
+    return p->bytes;
+}
+DX_EXPORT("_bitten_cg_provider_bytes", bitten_cg_provider_bytes);
 static struct cg_provider *d_CGDataProviderRetain(struct cg_provider *p) { return cg_retain(p); }
 DX_FN(CGDataProviderRetain);
 static void d_CGDataProviderRelease(struct cg_provider *p) { cg_release(p); }
@@ -125,11 +131,16 @@ static void image_destroy(void *o) {
 static const struct cf_ops image_ops = {image_destroy, NULL, NULL, NULL};
 
 static struct cg_image *image_alloc(size_t w, size_t h) {
+    size_t pixels = 1, bytes = 4;
+    if (w && h) {
+        if (__builtin_mul_overflow(w, h, &pixels) || __builtin_mul_overflow(pixels, (size_t)4, &bytes))
+            return NULL;
+    }
     struct cg_image *img = cf_alloc(NULL, sizeof *img, CF_CG_IMAGE, &image_ops);
     if (!img) return NULL;
     img->width = w;
     img->height = h;
-    img->rgba = calloc((w && h) ? w * h : 1, 4);
+    img->rgba = calloc(pixels, 4);
     if (!img->rgba) { cg_release(img); return NULL; }
     img->interpolate = true;
     return img;
@@ -170,7 +181,7 @@ static void convert_in(struct cg_image *img, const uint8_t *src, size_t row_byte
         }
         return;
     }
-    struct cg_surface s = {(uint8_t *)src, img->width, img->height, row_bytes, *f};
+    struct cg_surface s = {.data = (uint8_t *)src, .width = img->width, .height = img->height, .row_bytes = row_bytes, .format = *f};
     for (size_t y = 0; y < img->height; y++)
         for (size_t x = 0; x < img->width; x++) {
             CGFloat px[4];
@@ -218,7 +229,14 @@ static struct cg_image *d_CGImageCreate(size_t w, size_t h, size_t bpc, size_t b
                                         const CGFloat *decode, bool interpolate, int intent) {
     struct cg_format f;
     if (!provider || !cg_format_for(space, bpc, bpp, info, &f)) return NULL;
-    if (h && provider->length < bpr * (h - 1) + w * (bpp / 8)) return NULL;
+    if (h) {
+        size_t rows_bytes, last_row, need;
+        if (__builtin_mul_overflow(bpr, h - 1, &rows_bytes) ||
+            __builtin_mul_overflow(w, bpp / 8, &last_row) ||
+            __builtin_add_overflow(rows_bytes, last_row, &need) ||
+            provider->length < need)
+            return NULL;
+    }
     struct cg_image *img = image_alloc(w, h);
     if (!img) return NULL;
     convert_in(img, provider->bytes, bpr, &f);
@@ -237,7 +255,14 @@ DX_FN(CGImageCreate);
  * supported). Kept as alpha = 1 - sample. */
 static struct cg_image *d_CGImageMaskCreate(size_t w, size_t h, size_t bpc, size_t bpp, size_t bpr,
                                             struct cg_provider *provider, const CGFloat *decode, bool interpolate) {
-    if (!provider || bpc != 8 || bpp != 8 || (h && provider->length < bpr * (h - 1) + w)) return NULL;
+    if (!provider || bpc != 8 || bpp != 8) return NULL;
+    if (h) {
+        size_t rows_bytes, need;
+        if (__builtin_mul_overflow(bpr, h - 1, &rows_bytes) ||
+            __builtin_add_overflow(rows_bytes, w, &need) ||
+            provider->length < need)
+            return NULL;
+    }
     struct cg_image *img = image_alloc(w, h);
     if (!img) return NULL;
     for (size_t y = 0; y < h; y++)

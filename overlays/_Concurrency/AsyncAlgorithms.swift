@@ -94,11 +94,14 @@ extension AsyncThrowingFilterSequence: AsyncSequence {
   public struct Iterator: AsyncIteratorProtocol {
     @usableFromInline var baseIterator: Base.AsyncIterator
     @usableFromInline let isIncluded: (Base.Element) async throws -> Bool
+    @usableFromInline var finished = false
     @usableFromInline init(_ b: Base.AsyncIterator, _ p: @escaping (Base.Element) async throws -> Bool) { baseIterator = b; isIncluded = p }
     @inlinable public mutating func next() async throws -> Base.Element? {
+      guard !finished else { return nil }
       while let e = try await baseIterator.next() {
-        if try await isIncluded(e) { return e }
+        do { if try await isIncluded(e) { return e } } catch { finished = true; throw error }
       }
+      finished = true
       return nil
     }
   }
@@ -146,11 +149,14 @@ extension AsyncThrowingCompactMapSequence: AsyncSequence {
   public struct Iterator: AsyncIteratorProtocol {
     @usableFromInline var baseIterator: Base.AsyncIterator
     @usableFromInline let transform: (Base.Element) async throws -> ElementOfResult?
+    @usableFromInline var finished = false
     @usableFromInline init(_ b: Base.AsyncIterator, _ t: @escaping (Base.Element) async throws -> ElementOfResult?) { baseIterator = b; transform = t }
     @inlinable public mutating func next() async throws -> ElementOfResult? {
+      guard !finished else { return nil }
       while let e = try await baseIterator.next() {
-        if let r = try await transform(e) { return r }
+        do { if let r = try await transform(e) { return r } } catch { finished = true; throw error }
       }
+      finished = true
       return nil
     }
   }
@@ -204,15 +210,21 @@ extension AsyncThrowingFlatMapSequence: AsyncSequence {
     @usableFromInline var baseIterator: Base.AsyncIterator
     @usableFromInline let transform: (Base.Element) async throws -> SegmentOfResult
     @usableFromInline var current: SegmentOfResult.AsyncIterator?
+    @usableFromInline var finished = false
     @usableFromInline init(_ b: Base.AsyncIterator, _ t: @escaping (Base.Element) async throws -> SegmentOfResult) { baseIterator = b; transform = t }
     @inlinable public mutating func next() async throws -> SegmentOfResult.Element? {
+      guard !finished else { return nil }
       while true {
         if var it = current {
-          if let e = try await it.next() { current = it; return e }
+          do {
+            if let e = try await it.next() { current = it; return e }
+          } catch { finished = true; current = nil; throw error }
           current = nil
         }
-        guard let b = try await baseIterator.next() else { return nil }
-        current = try await transform(b).makeAsyncIterator()
+        let b: Base.Element?
+        do { b = try await baseIterator.next() } catch { finished = true; throw error }
+        guard let b else { finished = true; return nil }
+        do { current = try await transform(b).makeAsyncIterator() } catch { finished = true; throw error }
       }
     }
   }
@@ -288,8 +300,10 @@ extension AsyncThrowingPrefixWhileSequence: AsyncSequence {
     @usableFromInline var done = false
     @usableFromInline init(_ b: Base.AsyncIterator, _ p: @escaping (Base.Element) async throws -> Bool) { baseIterator = b; predicate = p }
     @inlinable public mutating func next() async throws -> Base.Element? {
-      guard !done, let e = try await baseIterator.next() else { return nil }
-      if try await predicate(e) { return e }
+      guard !done, let e = try await baseIterator.next() else { done = true; return nil }
+      do {
+        if try await predicate(e) { return e }
+      } catch { done = true; throw error }
       done = true
       return nil
     }
@@ -342,13 +356,20 @@ extension AsyncThrowingDropWhileSequence: AsyncSequence {
     @usableFromInline var baseIterator: Base.AsyncIterator
     @usableFromInline let predicate: (Base.Element) async throws -> Bool
     @usableFromInline var dropping = true
+    @usableFromInline var finished = false
     @usableFromInline init(_ b: Base.AsyncIterator, _ p: @escaping (Base.Element) async throws -> Bool) { baseIterator = b; predicate = p }
     @inlinable public mutating func next() async throws -> Base.Element? {
+      guard !finished else { return nil }
       while let e = try await baseIterator.next() {
-        if dropping, try await predicate(e) { continue }
+        if dropping {
+          let drop: Bool
+          do { drop = try await predicate(e) } catch { finished = true; throw error }
+          if drop { continue }
+        }
         dropping = false
         return e
       }
+      finished = true
       return nil
     }
   }

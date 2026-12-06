@@ -217,9 +217,14 @@ internal struct _FileImporterModifier: ViewModifier {
   static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
                         body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
     let m = modifier.value
-    if m.isPresented.wrappedValue {
-      DispatchQueue.main.async {
+    // Once per presentation: rebuilds before the panel's answer comes (the
+    // binding is still true) don't present it again.
+    let box = inputs.base.context.store(inputs.base.path + "#importer") { _ImporterBox() }
+    if m.isPresented.wrappedValue && !box.presenting {
+      box.presenting = true
+      DispatchQueue.main.async { [weak box] in
         m.isPresented.wrappedValue = false
+        box?.presenting = false
         let picked = (ProcessInfo.processInfo.environment["BITTEN_PICK"] ?? "").split(separator: "\n")
           .map { URL(fileURLWithPath: String($0)) }
         if !picked.isEmpty { m.completion(m.multiple ? picked : [picked[0]]) }
@@ -227,6 +232,10 @@ internal struct _FileImporterModifier: ViewModifier {
     }
     return body(_Graph(), inputs)
   }
+}
+/// Whether a file importer's panel is up.
+final class _ImporterBox: _PrunableState {
+  var presenting = false
 }
 
 internal struct _InspectorView<Content: View, Inspector: View>: View {
@@ -334,6 +343,10 @@ public struct TapGesture: Gesture {
   }
 }
 
+/// Gestures whose values are drags: a drag gesture, with actions added
+/// (`.onChanged { }.onEnded { }` keeps both).
+internal protocol _DragGestureChain {}
+
 public struct DragGesture: Gesture {
   public struct Value: Equatable, Sendable {
     public var time: Date
@@ -365,9 +378,13 @@ public struct _ChangedGesture<Content: Gesture>: Gesture where Content.Value: Eq
   public typealias Body = Never
   public func _handlers() -> _GestureHandlers {
     var h = content._handlers()
-    if Content.self == DragGesture.self {
+    if Content.self is _DragGestureChain.Type {
       let a = action
-      h.changed = { start, p in a(DragGesture.Value(time: Date(), location: p, startLocation: start) as! Content.Value) }
+      let prior = h.changed
+      h.changed = { start, p in
+        prior?(start, p)
+        a(DragGesture.Value(time: Date(), location: p, startLocation: start) as! Content.Value)
+      }
     }
     return h
   }
@@ -380,8 +397,12 @@ public struct _EndedGesture<Content: Gesture>: Gesture {
   public func _handlers() -> _GestureHandlers {
     var h = content._handlers()
     let a = action
-    if Content.self == DragGesture.self {
-      h.ended = { start, p in a(DragGesture.Value(time: Date(), location: p, startLocation: start) as! Content.Value) }
+    if Content.self is _DragGestureChain.Type {
+      let prior = h.ended
+      h.ended = { start, p in
+        prior?(start, p)
+        a(DragGesture.Value(time: Date(), location: p, startLocation: start) as! Content.Value)
+      }
     } else if Content.Value.self == Void.self {
       let prior = h.tap
       h.tap = { p in
@@ -392,6 +413,10 @@ public struct _EndedGesture<Content: Gesture>: Gesture {
     return h
   }
 }
+extension DragGesture: _DragGestureChain {}
+extension _ChangedGesture: _DragGestureChain where Content: _DragGestureChain {}
+extension _EndedGesture: _DragGestureChain where Content: _DragGestureChain {}
+
 public struct _MapGesture<Content: Gesture, Value>: Gesture {
   let content: Content
   let transform: (Content.Value) -> Value
@@ -575,8 +600,8 @@ public enum FrameResizeDirection: Int8, Sendable {
 internal final class _HoverNode: _ViewNode {
   var entered: ((Bool) -> Void)?
   var moved: ((HoverPhase) -> Void)?
-  override func collectHover(_ point: CGPoint, path: String, into: inout [(String, _HoverNode)]) {
-    if frame._contains(point) { into.append((path, self)) }
+  override func collectHover(_ point: CGPoint, path: String, into: inout [(String, _HoverNode, CGPoint)]) {
+    if frame._contains(point) { into.append((path, self, point)) }
     super.collectHover(point, path: path, into: &into)
   }
   /// The pointer is over the region (at `point`, host coordinates) or, nil, left it.
@@ -1144,6 +1169,16 @@ internal final class _SheetBox {
     window = nil
     if let parent = w.sheetParent { parent.endSheet(w) } else { w.orderOut(nil) }
   }
+  /// A sheet still up when its state goes (its host went) is closed.
+  deinit {
+    guard let w = window else { return }
+    let dismiss = {
+      MainActor.assumeIsolated {
+        if let parent = w.sheetParent { parent.endSheet(w) } else { w.orderOut(nil) }
+      }
+    }
+    if Thread.isMainThread { dismiss() } else { DispatchQueue.main.async(execute: dismiss) }
+  }
 }
 
 
@@ -1277,7 +1312,7 @@ public struct _TextSelectionModifier: ViewModifier {
     let content = body(_Graph(), inputs).node
     guard modifier.value.enabled else { return _ViewOutputs(content) }
     let node = _ControlNode(environment: inputs.environment, children: [content])
-    weak var host = inputs.base.context.hostView
+    let host = _WeakView(inputs.base.context.hostView)
     func textNode(at p: CGPoint, in n: _ViewNode) -> _TextNode? {
       guard n.frame._contains(p) else { return nil }
       if let t = n as? _TextNode { return t }
@@ -1289,18 +1324,29 @@ public struct _TextSelectionModifier: ViewModifier {
       _TextSelection.node = t
       _TextSelection.anchor = t.index(at: start)
       _TextSelection.focus = t.index(at: p)
-      host?.needsDisplay = true
+      host.requestRepaint()
     }
     node.onTap = { _ in
       if _TextSelection.node != nil {
         _TextSelection.clear()
-        host?.needsDisplay = true
+        host.requestRepaint()
       }
     }
     return _ViewOutputs(node)
   }
   public func body(content: Content) -> Never { fatalError("no body") }
   public typealias Body = Never
+}
+
+/// A hosting view held weakly, to repaint when what it draws changed.
+internal final class _WeakView {
+  weak var view: NSView?
+  init(_ v: NSView?) { view = v }
+  func requestRepaint() {
+    MainActor.assumeIsolated {
+      if let h = view as? _HostingViewBase { h._bn_requestRepaint() } else { view?.needsDisplay = true }
+    }
+  }
 }
 
 /// The selected text, if any: one text view's characters between where a

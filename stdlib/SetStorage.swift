@@ -101,6 +101,7 @@ extension _SetStorage {
 
   @usableFromInline @_effects(releasenone)
   internal static func allocate(capacity: Int) -> _SetStorage {
+    _precondition(capacity >= 0, "Set capacity must not be negative")
     return allocate(scale: _HashTable.scale(forCapacity: capacity), age: nil, seed: nil)
   }
 

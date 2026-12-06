@@ -180,23 +180,25 @@ static int ask_custom_weak(id obj, SEL sel) {
     return MSG(char, id, SEL)(obj, sel) != 0;
 }
 
-static int is_deallocating(id obj) {
-    int allowed = ask_custom_weak(obj, SEL_allowsWeakReference);
-    if (allowed >= 0) return !allowed;
-    struct shard *s = shard_for(obj);
-    shard_lock(s);
-    struct rc_entry *e = rc_find(s, obj, 0);
-    int d = e && e->deallocating;
-    shard_unlock(s);
-    return d;
-}
-
 extern int dx_objc_weak_custom_rr;
 static id store_weak(id *location, id obj) {
+    /* Query custom weak permission outside weak_lock so custom
+     * -allowsWeakReference / +initialize cannot deadlock on weak_lock. */
+    if (obj) {
+        int allowed = ask_custom_weak(obj, SEL_allowsWeakReference);
+        if (allowed == 0) obj = NULL;
+    }
     pthread_mutex_lock(&weak_lock);
     id old = *location;
     if (old) weak_unregister(old, location);
-    if (obj && is_deallocating(obj)) obj = NULL;
+    if (obj) {
+        struct shard *s = shard_for(obj);
+        shard_lock(s);
+        struct rc_entry *e = rc_find(s, obj, 0);
+        int dying = e && e->deallocating;
+        shard_unlock(s);
+        if (dying) obj = NULL;
+    }
     *location = obj;
     if (obj) {
         struct weak_ref *w = malloc(sizeof *w);
@@ -390,6 +392,7 @@ DX_FN(objc_setAssociatedObject);
 static id d_objc_getAssociatedObject(id object, const void *key) {
     id value = NULL;
     uintptr_t policy = 0;
+    int retained = 0;
     pthread_mutex_lock(&assoc_lock);
     struct assoc *a = assoc_find(object, NULL);
     if (a)
@@ -397,10 +400,14 @@ static id d_objc_getAssociatedObject(id object, const void *key) {
             if (a->kv[i].key == key) {
                 value = a->kv[i].value;
                 policy = a->kv[i].policy;
-                if (policy & 0x100) d_objc_retain(value);
+                if (value && (policy & 0x100) && !custom_rr(objc_class_of(value))) {
+                    root_retain(value);
+                    retained = 1;
+                }
                 break;
             }
     pthread_mutex_unlock(&assoc_lock);
+    if (value && (policy & 0x100) && !retained) d_objc_retain(value);
     if (value && (policy & 0x100) && (policy & 0x200)) d_objc_autorelease(value);
     return value;
 }
@@ -425,14 +432,17 @@ DX_FN(objc_removeAssociatedObjects);
 static void *d_objc_destructInstance(id obj) {
     if (!obj) return NULL;
     /* ARC-generated ivar releases and C++ destructors, most-derived first */
-    for (Class c = objc_class_of(obj); c; c = c->superclass) {
-        pthread_mutex_lock(&dx_objc_lock);
-        IMP imp = NULL;
-        for (struct mlist *l = RW(c)->methods; l && !imp; l = l->next)
-            for (int i = 0; i < l->count; i++)
-                if (l->m[i].name == SEL_cxx_destruct) imp = l->m[i].imp;
-        pthread_mutex_unlock(&dx_objc_lock);
-        if (imp) ((void (*)(id, SEL))imp)(obj, SEL_cxx_destruct);
+    Class cls = objc_class_of(obj);
+    if (cls && class_realized(cls) && (__atomic_load_n(&RW(cls)->flags, __ATOMIC_ACQUIRE) & RW_HAS_CXX_DTOR)) {
+        for (Class c = cls; c; c = c->superclass) {
+            pthread_mutex_lock(&dx_objc_lock);
+            IMP imp = NULL;
+            for (struct mlist *l = RW(c)->methods; l && !imp; l = l->next)
+                for (int i = 0; i < l->count; i++)
+                    if (l->m[i].name == SEL_cxx_destruct) imp = l->m[i].imp;
+            pthread_mutex_unlock(&dx_objc_lock);
+            if (imp) ((void (*)(id, SEL))imp)(obj, SEL_cxx_destruct);
+        }
     }
     dx_objc_object_destroyed(obj);
     return obj;
@@ -639,7 +649,7 @@ id root_autorelease(id obj) {
  *   mov %rax,%rdi ; call <stub or *got> */
 static id d_objc_retainAutoreleasedReturnValue(id obj);
 static id d_objc_unsafeClaimAutoreleasedReturnValue(id obj);
-static __thread int returned_plus_one;
+static __thread id returned_plus_one_obj;
 
 static int caller_accepts_uncached(const uint8_t *ra);
 /* The answer for a call site never changes (code doesn't), and the
@@ -667,11 +677,15 @@ static int caller_accepts_uncached(const uint8_t *ra) {
         const uint8_t *stub = p + 5 + rel;
         if (!dx_image_for_address(stub, NULL, NULL) || stub[0] != 0xff || stub[1] != 0x25) return 0;
         memcpy(&rel, stub + 2, 4);
-        target = *(void **)(stub + 6 + rel);
+        const uint8_t *got = stub + 6 + rel;
+        if (!dx_image_for_address(got, NULL, NULL)) return 0;
+        memcpy(&target, got, sizeof target);
     } else if (p[0] == 0xff && (p[1] == 0x15 || p[1] == 0x25)) { /* call/jmp *slot(%rip) */
         int32_t rel;
         memcpy(&rel, p + 2, 4);
-        target = *(void **)(p + 6 + rel);
+        const uint8_t *got = p + 6 + rel;
+        if (!dx_image_for_address(got, NULL, NULL)) return 0;
+        memcpy(&target, got, sizeof target);
     }
     return target == (void *)d_objc_retainAutoreleasedReturnValue ||
            target == (void *)d_objc_unsafeClaimAutoreleasedReturnValue;
@@ -679,7 +693,7 @@ static int caller_accepts_uncached(const uint8_t *ra) {
 
 __attribute__((noinline)) static id d_objc_autoreleaseReturnValue(id obj) {
     if (obj && caller_accepts(__builtin_return_address(0))) {
-        returned_plus_one = 1;
+        returned_plus_one_obj = obj;
         return obj;
     }
     return d_objc_autorelease(obj);
@@ -687,25 +701,29 @@ __attribute__((noinline)) static id d_objc_autoreleaseReturnValue(id obj) {
 DX_FN(objc_autoreleaseReturnValue);
 __attribute__((noinline)) static id d_objc_retainAutoreleaseReturnValue(id obj) {
     if (obj && caller_accepts(__builtin_return_address(0))) {
-        returned_plus_one = 1;
-        return d_objc_retain(obj);
+        id r = d_objc_retain(obj);
+        returned_plus_one_obj = r;
+        return r;
     }
     return d_objc_autorelease(d_objc_retain(obj));
 }
 DX_FN(objc_retainAutoreleaseReturnValue);
 static id d_objc_retainAutoreleasedReturnValue(id obj) {
-    if (returned_plus_one) {
-        returned_plus_one = 0;
+    if (obj && returned_plus_one_obj == obj) {
+        returned_plus_one_obj = NULL;
         return obj;
     }
+    returned_plus_one_obj = NULL;
     return d_objc_retain(obj);
 }
 DX_FN(objc_retainAutoreleasedReturnValue);
 static id d_objc_unsafeClaimAutoreleasedReturnValue(id obj) {
-    if (returned_plus_one) {
-        returned_plus_one = 0;
+    if (obj && returned_plus_one_obj == obj) {
+        returned_plus_one_obj = NULL;
         d_objc_release(obj);
+        return obj;
     }
+    returned_plus_one_obj = NULL;
     return obj;
 }
 DX_FN(objc_unsafeClaimAutoreleasedReturnValue);
@@ -799,9 +817,23 @@ static void d_objc_setProperty_nonatomic_copy(id self, SEL _cmd, id value, ptrdi
 DX_FN(objc_setProperty_nonatomic_copy);
 static void d_objc_copyStruct(void *dest, const void *src, ptrdiff_t size, char atomic, char strong) {
     (void)strong;
-    if (atomic) pthread_mutex_lock(prop_lock((void *)src));
+    if (atomic) {
+        pthread_mutex_t *l1 = prop_lock((void *)src), *l2 = prop_lock(dest);
+        if (l1 == l2) {
+            pthread_mutex_lock(l1);
+            memmove(dest, src, (size_t)size);
+            pthread_mutex_unlock(l1);
+        } else {
+            if (l1 > l2) { pthread_mutex_t *tmp = l1; l1 = l2; l2 = tmp; }
+            pthread_mutex_lock(l1);
+            pthread_mutex_lock(l2);
+            memmove(dest, src, (size_t)size);
+            pthread_mutex_unlock(l2);
+            pthread_mutex_unlock(l1);
+        }
+        return;
+    }
     memmove(dest, src, (size_t)size);
-    if (atomic) pthread_mutex_unlock(prop_lock((void *)src));
 }
 DX_FN(objc_copyStruct);
 

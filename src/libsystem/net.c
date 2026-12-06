@@ -230,10 +230,30 @@ static int sockopt_to_host(int level, int name, int *hlevel, int *hname) {
     return -1;
 }
 
+static uint64_t nosigpipe_bits[1024]; /* up to 65536 fds */
+
+static void nosigpipe_set(int fd, int on) {
+    if (fd < 0 || fd >= 65536) return;
+    uint64_t mask = 1ULL << (fd & 63);
+    if (on) __atomic_fetch_or(&nosigpipe_bits[fd >> 6], mask, __ATOMIC_RELAXED);
+    else __atomic_fetch_and(&nosigpipe_bits[fd >> 6], ~mask, __ATOMIC_RELAXED);
+}
+
+void dx_net_fd_closed(int fd) { nosigpipe_set(fd, 0); }
+
+static int nosigpipe_flag(int fd) {
+    if (fd < 0 || fd >= 65536) return 0;
+    return (__atomic_load_n(&nosigpipe_bits[fd >> 6], __ATOMIC_RELAXED) & (1ULL << (fd & 63))) ? MSG_NOSIGNAL : 0;
+}
+
 static int d_setsockopt(int fd, int level, int name, const void *val, uint32_t len) {
     int hl, hn;
     int r = sockopt_to_host(level, name, &hl, &hn);
-    if (r == 1) return 0; /* SO_NOSIGPIPE: sends use MSG_NOSIGNAL-free writes; SIGPIPE is the caller's */
+    if (r == 1) {
+        int on = (val && len >= sizeof(int)) ? *(const int *)val != 0 : 1;
+        nosigpipe_set(fd, on);
+        return 0;
+    }
     if (r < 0) {
         dx_log(1, "setsockopt: unsupported Darwin option level=0x%x name=0x%x", level, name);
         dx_set_errno(42); /* ENOPROTOOPT */
@@ -302,7 +322,7 @@ static int d_getsockopt(int fd, int level, int name, void *val, uint32_t *len) {
     if (level == 0 && is_unix_socket(fd)) return local_getsockopt(fd, name, val, len);
     int r = sockopt_to_host(level, name, &hl, &hn);
     if (r == 1) {
-        if (val && len && *len >= 4) { *(int *)val = 0; *len = 4; }
+        if (val && len && *len >= 4) { *(int *)val = nosigpipe_flag(fd) ? 1 : 0; *len = 4; }
         return 0;
     }
     if (r < 0) {
@@ -342,14 +362,18 @@ static int d_socket(int domain, int type, int proto) {
         dx_set_errno(47); /* EAFNOSUPPORT */
         return -1;
     }
-    return DX_RET(socket(hd, type, proto));
+    int fd = socket(hd, type, proto);
+    if (fd >= 0) nosigpipe_set(fd, 0);
+    return DX_RET(fd);
 }
 DX_FN(socket);
 
 static int d_socketpair(int domain, int type, int proto, int sv[2]) {
     int hd = af_to_host(domain);
     if (hd < 0) { dx_set_errno(47); return -1; }
-    return DX_RET(socketpair(hd, type, proto, sv));
+    int r = socketpair(hd, type, proto, sv);
+    if (r == 0) { nosigpipe_set(sv[0], 0); nosigpipe_set(sv[1], 0); }
+    return DX_RET(r);
 }
 DX_FN(socketpair);
 
@@ -377,7 +401,10 @@ static int d_accept(int fd, void *addr, uint32_t *len) {
     struct sockaddr_storage ss;
     socklen_t hl = sizeof ss;
     int r = accept(fd, (struct sockaddr *)&ss, &hl);
-    if (r >= 0 && addr && len) dx_sockaddr_from_host((struct sockaddr *)&ss, hl, addr, len);
+    if (r >= 0) {
+        nosigpipe_set(r, 0);
+        if (addr && len) dx_sockaddr_from_host((struct sockaddr *)&ss, hl, addr, len);
+    }
     return DX_RET(r);
 }
 DX_FN(accept);
@@ -432,12 +459,13 @@ static ssize_t d_sendto(int fd, const void *buf, size_t n, int flags, const void
         hl = dx_sockaddr_to_host(addr, alen, (struct sockaddr *)&ss);
         if (hl < 0) return DX_RET(-1);
     }
-    return DX_RET(sendto(fd, buf, n, msg_flags_to_host(flags), hl ? (struct sockaddr *)&ss : NULL, hl));
+    return DX_RET(sendto(fd, buf, n, msg_flags_to_host(flags) | nosigpipe_flag(fd),
+                         hl ? (struct sockaddr *)&ss : NULL, hl));
 }
 DX_FN(sendto);
 DX_EXPORT("_sendto$NOCANCEL", d_sendto);
 static ssize_t d_send(int fd, const void *buf, size_t n, int flags) {
-    return DX_RET(send(fd, buf, n, msg_flags_to_host(flags)));
+    return DX_RET(send(fd, buf, n, msg_flags_to_host(flags) | nosigpipe_flag(fd)));
 }
 DX_FN(send);
 
@@ -480,6 +508,39 @@ struct d_cmsghdr {
 static int cmsg_level_to_host(int l) { return l == D_SOL_SOCKET ? SOL_SOCKET : l; }
 static int cmsg_level_from_host(int l) { return l == SOL_SOCKET ? D_SOL_SOCKET : l; }
 
+static int cmsg_type_to_host(int dlevel, int dtype) {
+    if (dlevel == IPPROTO_IP) {
+        switch (dtype) {
+        case 26: return IP_PKTINFO;
+        case 24: return IP_TTL;
+        case 3: return IP_TOS;
+        }
+    } else if (dlevel == IPPROTO_IPV6) {
+        switch (dtype) {
+        case 46: return IPV6_PKTINFO;
+        case 36: return IPV6_TCLASS;
+        case 47: return IPV6_HOPLIMIT;
+        }
+    }
+    return dtype;
+}
+static int cmsg_type_from_host(int hlevel, int htype) {
+    if (hlevel == IPPROTO_IP) {
+        switch (htype) {
+        case IP_PKTINFO: return 26;
+        case IP_TTL: return 24;
+        case IP_TOS: return 3;
+        }
+    } else if (hlevel == IPPROTO_IPV6) {
+        switch (htype) {
+        case IPV6_PKTINFO: return 46;
+        case IPV6_TCLASS: return 36;
+        case IPV6_HOPLIMIT: return 47;
+        }
+    }
+    return htype;
+}
+
 /* Darwin control buffer -> host control buffer. Returns host length. */
 static size_t control_to_host(const void *dctl, uint32_t dlen, void *hctl, size_t hcap) {
     const uint8_t *p = dctl, *end = p + dlen;
@@ -493,7 +554,7 @@ static size_t control_to_host(const void *dctl, uint32_t dlen, void *hctl, size_
         size_t dl = dc->cmsg_len - D_CMSG_ALIGN(sizeof *dc);
         if (total + CMSG_SPACE(dl) > hcap) break;
         hc->cmsg_level = cmsg_level_to_host(dc->cmsg_level);
-        hc->cmsg_type = dc->cmsg_type; /* SCM_RIGHTS is 1 on both */
+        hc->cmsg_type = cmsg_type_to_host(dc->cmsg_level, dc->cmsg_type);
         hc->cmsg_len = CMSG_LEN(dl);
         memcpy(CMSG_DATA(hc), p + D_CMSG_ALIGN(sizeof *dc), dl);
         total += CMSG_SPACE(dl);
@@ -517,7 +578,7 @@ static uint32_t control_from_host(struct msghdr *mh, void *dctl, uint32_t dcap, 
         struct d_cmsghdr *dc = (void *)(p + used);
         dc->cmsg_len = need;
         dc->cmsg_level = cmsg_level_from_host(hc->cmsg_level);
-        dc->cmsg_type = hc->cmsg_type;
+        dc->cmsg_type = cmsg_type_from_host(hc->cmsg_level, hc->cmsg_type);
         memcpy(p + used + D_CMSG_ALIGN(sizeof *dc), CMSG_DATA(hc), dl);
         used += D_CMSG_ALIGN(need);
     }
@@ -536,14 +597,19 @@ static ssize_t d_sendmsg(int fd, const struct d_msghdr *dm, int flags) {
     }
     hm.msg_iov = dm->msg_iov;
     hm.msg_iovlen = dm->msg_iovlen;
-    char *hctl = NULL;
+    char hctl_stack[512], *hctl = NULL;
     if (dm->msg_control && dm->msg_controllen) {
         size_t cap = (size_t)dm->msg_controllen * 2 + 64;
-        hctl = alloca(cap);
+        hctl = cap <= sizeof hctl_stack ? hctl_stack : malloc(cap);
+        if (!hctl) { dx_set_errno(12); return -1; }
         hm.msg_control = hctl;
         hm.msg_controllen = control_to_host(dm->msg_control, dm->msg_controllen, hctl, cap);
     }
-    return DX_RET(sendmsg(fd, &hm, msg_flags_to_host(flags)));
+    ssize_t r = sendmsg(fd, &hm, msg_flags_to_host(flags) | nosigpipe_flag(fd));
+    int e = r < 0 ? errno : 0;
+    if (hctl && hctl != hctl_stack) free(hctl);
+    if (r < 0) { dx_set_errno(dx_errno_to_darwin(e)); return -1; }
+    return r;
 }
 DX_FN(sendmsg);
 DX_EXPORT("_sendmsg$NOCANCEL", d_sendmsg);
@@ -558,14 +624,22 @@ static ssize_t d_recvmsg(int fd, struct d_msghdr *dm, int flags) {
     }
     hm.msg_iov = dm->msg_iov;
     hm.msg_iovlen = dm->msg_iovlen;
+    char hctl_stack[512], *hctl = NULL;
     size_t cap = 0;
     if (dm->msg_control && dm->msg_controllen) {
         cap = (size_t)dm->msg_controllen * 2 + 64;
-        hm.msg_control = alloca(cap);
+        hctl = cap <= sizeof hctl_stack ? hctl_stack : malloc(cap);
+        if (!hctl) { dx_set_errno(12); return -1; }
+        hm.msg_control = hctl;
         hm.msg_controllen = cap;
     }
     ssize_t r = recvmsg(fd, &hm, msg_flags_to_host(flags));
-    if (r < 0) return DX_RET(r);
+    if (r < 0) {
+        int e = errno;
+        if (hctl && hctl != hctl_stack) free(hctl);
+        dx_set_errno(dx_errno_to_darwin(e));
+        return -1;
+    }
     int trunc = 0;
     if (dm->msg_name) {
         if (hm.msg_namelen == 0) dm->msg_namelen = 0;
@@ -575,6 +649,7 @@ static ssize_t d_recvmsg(int fd, struct d_msghdr *dm, int flags) {
         dm->msg_controllen = control_from_host(&hm, dm->msg_control, dm->msg_controllen, &trunc);
     else
         dm->msg_controllen = 0;
+    if (hctl && hctl != hctl_stack) free(hctl);
     dm->msg_flags = msg_flags_from_host(hm.msg_flags) | (trunc ? 0x20 : 0);
     return r;
 }
@@ -586,22 +661,32 @@ DX_EXPORT("_recvmsg$NOCANCEL", d_recvmsg);
 static int d_poll(struct pollfd *fds, unsigned n, int timeout) {
     /* POLLIN/PRI/OUT/ERR/HUP/NVAL share values; Darwin's POLLRDNORM 0x40,
      * POLLWRNORM = POLLOUT, POLLRDBAND 0x80, POLLWRBAND 0x100 */
+    struct pollfd stack[64];
+    struct pollfd *hfds = n <= 64 ? stack : malloc((size_t)n * sizeof *hfds);
+    if (n && !hfds) { dx_set_errno(12); return -1; }
     for (unsigned i = 0; i < n; i++) {
         short e = fds[i].events, h = e & 0x3f;
         if (e & 0x40) h |= POLLRDNORM;
         if (e & 0x80) h |= POLLRDBAND;
         if (e & 0x100) h |= POLLWRBAND;
-        fds[i].events = h;
+        hfds[i].fd = fds[i].fd;
+        hfds[i].events = h;
+        hfds[i].revents = 0;
     }
-    int r = poll(fds, n, timeout);
-    for (unsigned i = 0; i < n; i++) {
-        short h = fds[i].revents, d = h & 0x3f;
-        if (h & POLLRDNORM) d |= 0x40;
-        if (h & POLLRDBAND) d |= 0x80;
-        if (h & POLLWRBAND) d |= 0x100;
-        fds[i].revents = d;
+    int r = poll(hfds, n, timeout);
+    int err = r < 0 ? errno : 0;
+    if (r >= 0) {
+        for (unsigned i = 0; i < n; i++) {
+            short h = hfds[i].revents, d = h & 0x3f;
+            if (h & POLLRDNORM) d |= 0x40;
+            if (h & POLLRDBAND) d |= 0x80;
+            if (h & POLLWRBAND) d |= 0x100;
+            fds[i].revents = d;
+        }
     }
-    return DX_RET(r);
+    if (hfds != stack) free(hfds);
+    if (r < 0) { dx_set_errno(dx_errno_to_darwin(err)); return -1; }
+    return r;
 }
 DX_FN(poll);
 DX_EXPORT("_poll$NOCANCEL", d_poll);
@@ -736,7 +821,9 @@ static int d_getnameinfo(const void *sa, uint32_t salen, char *host, uint32_t ho
     if (flags & 4) hf |= NI_NAMEREQD;
     if (flags & 8) hf |= NI_NUMERICSERV;
     if (flags & 0x10) hf |= NI_DGRAM;
-    return eai_from_host(getnameinfo((struct sockaddr *)&ss, hl, host, hostlen, serv, servlen, hf));
+    int r = getnameinfo((struct sockaddr *)&ss, hl, host, hostlen, serv, servlen, hf);
+    if (r == EAI_SYSTEM) dx_set_errno(dx_errno_to_darwin(errno));
+    return eai_from_host(r);
 }
 DX_FN(getnameinfo);
 

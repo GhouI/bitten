@@ -97,6 +97,7 @@ static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
     for (uint32_t i = 0; i < nvars && v + 5 <= _b + _len; i++) {
         uint32_t block = be32(v);
         uint8_t nl = v[4];
+        if (v + 5 + nl > _b + _len) break;
         NSString *name = [[NSString alloc] initWithBytes:v + 5 length:nl encoding:NSASCIIStringEncoding];
         if ([name isEqualToString:@"FACETKEYS"]) facets = block;
         else if ([name isEqualToString:@"RENDITIONS"]) renditions = block;
@@ -206,15 +207,17 @@ static size_t dmp2_decode(const uint8_t *p, size_t n, NSMutableData *rgba, uint3
         off += 4;
         if (off + enc > n) return 0;
         size_t m, planes = bpp > (int)comps ? bpp - comps : 0;
-        uint8_t *d = lz_decode(p + off, enc, (planes + 1) * (size_t)w * h + 64, &m);
+        if (comps > (uint32_t)bpp || comps + planes > 4) return 0;
+        size_t pix = (size_t)w * h;
+        uint8_t *d = lz_decode(p + off, enc, (planes + 1) * pix + 64, &m);
         if (!d) return 0;
-        const uint8_t *idx = d + planes * (size_t)w * h;
-        size_t avail = idx < d + m ? MIN((size_t)w * h, (size_t)(d + m - idx)) : 0;
-        uint8_t *px = more_pixels(rgba, avail);
-        for (size_t i = 0; i < avail; i++, px += 4) {
+        if ((planes + 1) * pix > m) { free(d); return 0; }
+        const uint8_t *idx = d + planes * pix;
+        uint8_t *px = more_pixels(rgba, pix);
+        for (size_t i = 0; i < pix; i++, px += 4) {
             uint8_t e[4] = {0, 0, 0, 255};
-            memcpy(e, pal + (size_t)idx[i] * bpp, bpp);
-            for (size_t c = 0; c < planes; c++) e[comps + c] = d[c * (size_t)w * h + i];
+            if (idx[i] < count) memcpy(e, pal + (size_t)idx[i] * bpp, bpp);
+            for (size_t c = 0; c < planes; c++) e[comps + c] = d[c * pix + i];
             if (chans == 3) { px[0] = e[0]; px[1] = e[1]; px[2] = e[2]; px[3] = alpha ? e[3] : 255; }
             else { px[0] = px[1] = px[2] = e[0]; px[3] = alpha ? e[1] : 255; }
         }
@@ -411,9 +414,12 @@ static CGImageRef image_from_rgba(NSData *rgba, uint32_t w, size_t h) {
     CGFloat scale = scale100 ? scale100 / 100.0 : 1;
     CGImageRef img = NULL, owned = NULL;
     if (layout == 1003) {
-        const uint8_t *t = c + 184, *end = t + tlvlen;
-        while (t + 8 <= end && t + 8 <= c + v.length) {
+        const uint8_t *t = c + 184;
+        size_t avail = v.length - 184;
+        const uint8_t *end = t + (tlvlen < avail ? tlvlen : avail);
+        while (t + 8 <= end) {
             uint32_t type = le32(t), len = le32(t + 4);
+            if ((size_t)len > (size_t)(end - (t + 8))) break;
             if (type == 1010 && len >= 34 && !memcmp(t + 8, "KLNI", 4)) {
                 const uint8_t *r = t + 8;
                 uint32_t x = le32(r + 8), y = le32(r + 12), fw = le32(r + 16), fh = le32(r + 20);
@@ -483,21 +489,33 @@ static CGImageRef image_from_rgba(NSData *rgba, uint32_t w, size_t h) {
 }
 @end
 
-/* The image named `name` in the bundle's compiled asset catalog. */
-NSImage *bn_asset_catalog_image(NSBundle *bundle, NSString *name) {
+static BNAssetCatalog *catalog_for_bundle(NSBundle *bundle) {
     static NSMutableDictionary *catalogs;
     NSString *path = [bundle pathForResource:@"Assets" ofType:@"car"];
-    if (!path || !name.length) return nil;
-    BNAssetCatalog *cat;
+    if (!path) return nil;
+    if (!catalogs) catalogs = [NSMutableDictionary dictionary];
+    id cat = catalogs[path];
+    if (!cat) {
+        cat = [[BNAssetCatalog alloc] initWithPath:path] ?: (id)[NSNull null];
+        catalogs[path] = cat;
+    }
+    return cat == [NSNull null] ? nil : cat;
+}
+
+/* The image named `name` in the bundle's compiled asset catalog. */
+NSImage *bn_asset_catalog_image(NSBundle *bundle, NSString *name) {
+    if (!name.length) return nil;
     @synchronized([BNAssetCatalog class]) {
-        if (!catalogs) catalogs = [NSMutableDictionary dictionary];
-        cat = catalogs[path];
-        if (!cat) {
-            cat = [[BNAssetCatalog alloc] initWithPath:path] ?: (id)[NSNull null];
-            catalogs[path] = cat;
-        }
-        if ((id)cat == [NSNull null]) return nil;
-        return [cat imageNamed:name];
+        BNAssetCatalog *cat = catalog_for_bundle(bundle);
+        return cat ? [cat imageNamed:name] : nil;
+    }
+}
+
+BOOL bn_asset_catalog_has(NSBundle *bundle, NSString *name) {
+    if (!name.length) return NO;
+    @synchronized([BNAssetCatalog class]) {
+        BNAssetCatalog *cat = catalog_for_bundle(bundle);
+        return cat && cat->_facets[name] != nil;
     }
 }
 

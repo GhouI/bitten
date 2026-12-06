@@ -459,10 +459,16 @@ DX_FN(CFDictionaryRemoveValue);
 
 static void d_CFDictionaryRemoveAllValues(struct cf_dict *d) {
     if (!d || !d->mutable) return;
-    while (d->count) dict_drop(d, d->entries[--d->count]);
+    CFIndex n = d->count;
+    struct cf_entry *old = d->entries;
+    d->entries = NULL;
+    d->count = 0;
+    d->capacity = 0;
     free(d->slots);
     d->slots = NULL;
     d->nslots = d->nused = 0;
+    for (CFIndex i = 0; i < n; i++) dict_drop(d, old[i]);
+    free(old);
 }
 DX_FN(CFDictionaryRemoveAllValues);
 

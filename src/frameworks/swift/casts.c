@@ -23,6 +23,7 @@
  * honoured by destroying the source, which consumes it the same way. */
 #define _GNU_SOURCE
 #include <stdio.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -303,6 +304,7 @@ static int cast_to_existential(sw_opaque *dest, sw_opaque *src, const sw_metadat
         const void *obj = *(void **)src;
         if (!obj) return 0;
         type = class_metadata(class_of(obj));
+        if (!type) return 0;
         if (x.super && !sw_is_subclass(type, x.super)) return 0;
     }
     if (!conformances(&x, type, wts)) return 0;
@@ -450,26 +452,30 @@ static int cast_to_tuple(sw_opaque *dest, sw_opaque *src, const sw_metadata *typ
 /* Array, Dictionary and Set metadata with different generic arguments: the
  * stdlib casts element by element. Generic arguments follow the
  * description; Dictionary and Set carry their Hashable witness tables. */
+static const void *cc_array, *cc_dict, *cc_set;
+typedef const void *cc_ptr;
+static _Bool (*cc_arr_fn)(cc_ptr, void *, cc_ptr, cc_ptr, cc_ptr, cc_ptr);
+static _Bool (*cc_dict_fn)(cc_ptr, void *, cc_ptr, cc_ptr, cc_ptr, cc_ptr, cc_ptr, cc_ptr, cc_ptr, cc_ptr, cc_ptr, cc_ptr);
+static _Bool (*cc_set_fn)(cc_ptr, void *, cc_ptr, cc_ptr, cc_ptr, cc_ptr, cc_ptr, cc_ptr);
+static pthread_once_t cc_once = PTHREAD_ONCE_INIT;
+
+static void cc_init(void) {
+    cc_array = dx_global_lookup("_$sSaMn");
+    cc_dict = dx_global_lookup("_$sSDMn");
+    cc_set = dx_global_lookup("_$sShMn");
+    cc_arr_fn = dx_global_lookup("__bitten_castArray");
+    cc_dict_fn = dx_global_lookup("__bitten_castDictionary");
+    cc_set_fn = dx_global_lookup("__bitten_castSet");
+}
+
 static int cast_collection(sw_opaque *dest, sw_opaque *src, const sw_metadata *type, const sw_metadata *target) {
-    static const void *array, *dict, *set;
-    typedef const void *P;
-    static _Bool (*arr_fn)(P, void *, P, P, P, P);
-    static _Bool (*dict_fn)(P, void *, P, P, P, P, P, P, P, P, P, P);
-    static _Bool (*set_fn)(P, void *, P, P, P, P, P, P);
-    if (!array) {
-        array = dx_global_lookup("_$sSaMn");
-        dict = dx_global_lookup("_$sSDMn");
-        set = dx_global_lookup("_$sShMn");
-        arr_fn = dx_global_lookup("__bitten_castArray");
-        dict_fn = dx_global_lookup("__bitten_castDictionary");
-        set_fn = dx_global_lookup("__bitten_castSet");
-    }
+    pthread_once(&cc_once, cc_init);
     const sw_type_context_descriptor *d = ((const sw_value_metadata *)type)->description;
     if (d != ((const sw_value_metadata *)target)->description) return 0;
     const void *const *sa = (const void *const *)type + 2, *const *ta = (const void *const *)target + 2;
-    if (d == array && arr_fn) return arr_fn(src, dest, sa[0], ta[0], sa[0], ta[0]);
-    if (d == dict && dict_fn) return dict_fn(src, dest, sa[0], sa[1], ta[0], ta[1], sa[0], sa[1], ta[0], ta[1], sa[2], ta[2]);
-    if (d == set && set_fn) return set_fn(src, dest, sa[0], ta[0], sa[0], ta[0], sa[1], ta[1]);
+    if (d == cc_array && cc_arr_fn) return cc_arr_fn(src, dest, sa[0], ta[0], sa[0], ta[0]);
+    if (d == cc_dict && cc_dict_fn) return cc_dict_fn(src, dest, sa[0], sa[1], ta[0], ta[1], sa[0], sa[1], ta[0], ta[1], sa[2], ta[2]);
+    if (d == cc_set && cc_set_fn) return cc_set_fn(src, dest, sa[0], ta[0], sa[0], ta[0], sa[1], ta[1]);
     return 0;
 }
 

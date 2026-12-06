@@ -3,6 +3,9 @@
 // errors, two inputs) evaluated over values; expected from the native
 // toolchain.
 import Foundation
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#endif
 
 struct PItem: Sendable { var name: String; var age: Int; var tags: [String]; var nick: String?; var score: Double; var meta: [String: Int]; var any: any Sendable }
 

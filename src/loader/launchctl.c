@@ -98,6 +98,7 @@ static struct pv *parse_value(const char **pp) {
         p += 8;
         v->type = PV_STRING;
         v->s = text_until(&p, "</string>");
+        if (!v->s) v->s = strdup("");
     } else if (!strncmp(p, "<string/>", 9)) {
         p += 9;
         v->type = PV_STRING;
@@ -107,6 +108,7 @@ static struct pv *parse_value(const char **pp) {
         p += real ? 6 : 9;
         v->type = PV_INT;
         v->s = text_until(&p, real ? "</real>" : "</integer>");
+        if (!v->s) v->s = strdup("0");
     } else if (!strncmp(p, "<true/>", 7) || !strncmp(p, "<false/>", 8)) {
         v->type = PV_BOOL;
         v->b = p[1] == 't';
@@ -391,14 +393,16 @@ static int bootstrap_plist(const char *plist) {
     memset(&j, 0, sizeof j);
     /* launchd keeps the job's definition; the file may go away */
     snprintf(j.plist, sizeof j.plist, "%s/%s.plist", table_dir, label);
-    FILE *in = fopen(real, "rb"), *out = fopen(j.plist, "wb");
-    if (in && out) {
-        char buf[8192];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, out);
+    if (strcmp(real, j.plist) != 0) {
+        FILE *in = fopen(real, "rb"), *out = fopen(j.plist, "wb");
+        if (in && out) {
+            char buf[8192];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, out);
+        }
+        if (in) fclose(in);
+        if (out) fclose(out);
     }
-    if (in) fclose(in);
-    if (out) fclose(out);
     if (dict_true(d, "RunAtLoad") || dict_true(d, "KeepAlive")) j.pid = start_job(d);
     if (j.pid < 0) j.pid = 0;
     job_write(label, &j);
@@ -425,8 +429,9 @@ static int print_job(const char *target) {
     printf("\tstate = %s\n\n", running ? "running" : "not running");
     struct pv *args = dict_get(d, "ProgramArguments");
     const char *program = dict_str(d, "Program");
-    if (program || (args && args->n)) printf("\tprogram = %s\n", program ? program : args->items[0]->s);
-    if (args && args->n) {
+    if (program || (args && args->type == PV_ARRAY && args->n && args->items[0]->type == PV_STRING))
+        printf("\tprogram = %s\n", program ? program : args->items[0]->s);
+    if (args && args->type == PV_ARRAY && args->n) {
         printf("\targuments = {\n");
         for (int i = 0; i < args->n; i++) printf("\t\t%s\n", args->items[i]->type == PV_STRING ? args->items[i]->s : "");
         printf("\t}\n\n");

@@ -107,70 +107,148 @@ static int readable(const void *p, size_t n) {
         if (mincore((void *)a, (size_t)pg, &v) != 0) return 0;
     return 1;
 }
-static void crash_line(int fd, int n, uintptr_t pc) {
-    char buf[512];
-    const char *img = NULL, *sym = NULL;
-    uintptr_t base = 0, at = 0;
-    int len;
-    if (dx_image_for_address((const void *)pc, &img, &base)) {
-        sym = dx_symbol_for_address((const void *)pc, &at);
-        const char *slash = img ? strrchr(img, '/') : NULL;
-        len = snprintf(buf, sizeof buf, "  #%-2d 0x%016lx %s + 0x%lx", n, (unsigned long)pc, slash ? slash + 1 : img,
-                       (unsigned long)(pc - base));
-        if (sym && pc - at < 0x100000)
-            len += snprintf(buf + len, sizeof buf - (size_t)len, "  (%s + %lu)", sym, (unsigned long)(pc - at));
-    } else {
-        Dl_info di;
-        if (dladdr((void *)pc, &di) && di.dli_fname) {
-            const char *slash = strrchr(di.dli_fname, '/');
-            len = snprintf(buf, sizeof buf, "  #%-2d 0x%016lx %s", n, (unsigned long)pc, slash ? slash + 1 : di.dli_fname);
-            if (di.dli_sname)
-                len += snprintf(buf + len, sizeof buf - (size_t)len, "  (%s + %lu)", di.dli_sname,
-                                (unsigned long)(pc - (uintptr_t)di.dli_saddr));
-        } else {
-            len = snprintf(buf, sizeof buf, "  #%-2d 0x%016lx ?", n, (unsigned long)pc);
-        }
+static char crash_report_mode[32];
+static char crash_home_dir[512];
+static int crash_disabled;
+
+static const char *sig_name_safe(int hsig) {
+    switch (hsig) {
+    case SIGSEGV: return "SIGSEGV";
+    case SIGBUS:  return "SIGBUS";
+    case SIGILL:  return "SIGILL";
+    case SIGFPE:  return "SIGFPE";
+    case SIGTRAP: return "SIGTRAP";
+    case SIGABRT: return "SIGABRT";
+    default:      return "signal";
     }
-    if (len > (int)sizeof buf - 2) len = (int)sizeof buf - 2;
+}
+
+static size_t append_str(char *dst, size_t pos, size_t cap, const char *s) {
+    if (!s) s = "(null)";
+    while (*s && pos + 1 < cap) dst[pos++] = *s++;
+    return pos;
+}
+static size_t append_u64(char *dst, size_t pos, size_t cap, uint64_t v, int base, int width) {
+    static const char hex[] = "0123456789abcdef";
+    char tmp[32];
+    int n = 0;
+    do { tmp[n++] = hex[v % (unsigned)base]; v /= (unsigned)base; } while (v);
+    while (n < width && n < (int)sizeof tmp) tmp[n++] = '0';
+    while (n > 0 && pos + 1 < cap) dst[pos++] = tmp[--n];
+    return pos;
+}
+static size_t append_i64(char *dst, size_t pos, size_t cap, int64_t v) {
+    if (v < 0) {
+        if (pos + 1 < cap) dst[pos++] = '-';
+        return append_u64(dst, pos, cap, (uint64_t)(-(v + 1)) + 1ULL, 10, 1);
+    }
+    return append_u64(dst, pos, cap, (uint64_t)v, 10, 1);
+}
+
+static void crash_line(int fd, int n, uintptr_t pc) {
+    char buf[320];
+    size_t len = 0;
+    const char *img = NULL;
+    uintptr_t base = 0, at = 0;
+    len = append_str(buf, len, sizeof buf, "  #");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)n, 10, 1);
+    if (n < 10) len = append_str(buf, len, sizeof buf, " ");
+    len = append_str(buf, len, sizeof buf, " 0x");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)pc, 16, 16);
+    if (dx_image_for_address((const void *)pc, &img, &base)) {
+        const char *slash = img ? strrchr(img, '/') : NULL;
+        const char *sym = dx_symbol_for_address((const void *)pc, &at);
+        len = append_str(buf, len, sizeof buf, " ");
+        len = append_str(buf, len, sizeof buf, slash ? slash + 1 : (img ? img : "?"));
+        len = append_str(buf, len, sizeof buf, " + 0x");
+        len = append_u64(buf, len, sizeof buf, (uint64_t)(pc - base), 16, 1);
+        if (sym && pc - at < 0x100000) {
+            len = append_str(buf, len, sizeof buf, "  (");
+            len = append_str(buf, len, sizeof buf, sym);
+            len = append_str(buf, len, sizeof buf, " + ");
+            len = append_u64(buf, len, sizeof buf, (uint64_t)(pc - at), 10, 1);
+            len = append_str(buf, len, sizeof buf, ")");
+        }
+    } else {
+        len = append_str(buf, len, sizeof buf, " host");
+    }
+    if (len > sizeof buf - 2) len = sizeof buf - 2;
     buf[len++] = '\n';
-    ssize_t w = write(fd, buf, (size_t)len);
+    ssize_t w = write(fd, buf, len);
     (void)w;
 }
 static void crash_report(int hsig, siginfo_t *hi, void *hctx) {
     static volatile int reporting;
-    if (reporting++) return; /* a fault while reporting: just die */
-    const char *env = getenv("BITTEN_CRASH_REPORT");
-    if (env && *env == '0') return;
+    if (__atomic_fetch_add(&reporting, 1, __ATOMIC_ACQ_REL) != 0) return; /* a fault while reporting: just die */
+    if (crash_disabled) return;
     greg_t *g = ((ucontext_t *)hctx)->uc_mcontext.gregs;
     char buf[640];
     int fd = 2;
-    if (!env || strcmp(env, "stderr") != 0) {
-        /* as on a Mac: a file in ~/Library/Logs/DiagnosticReports, and
-         * nothing on stderr */
-        const char *home = getenv("HOME"), *prog = dx_image_count() ? dx_image_name(0) : "mrun";
+    if (strcmp(crash_report_mode, "stderr") != 0) {
+        const char *prog = dx_image_count() ? dx_image_name(0) : "mrun";
         const char *slash = prog ? strrchr(prog, '/') : NULL;
         char dir[512], path[700];
-        snprintf(dir, sizeof dir, "%s/Library/Logs/DiagnosticReports", home && *home ? home : "/tmp");
+        size_t dl = 0;
+        dl = append_str(dir, dl, sizeof dir, crash_home_dir[0] ? crash_home_dir : "/tmp");
+        dl = append_str(dir, dl, sizeof dir, "/Library/Logs/DiagnosticReports");
+        dir[dl] = 0;
         for (char *c = dir + 1; *c; c++)
             if (*c == '/') { *c = 0; mkdir(dir, 0755); *c = '/'; }
         mkdir(dir, 0755);
-        snprintf(path, sizeof path, "%s/%s-%d.crash", dir, slash ? slash + 1 : prog, (int)getpid());
+        size_t pl = 0;
+        pl = append_str(path, pl, sizeof path, dir);
+        pl = append_str(path, pl, sizeof path, "/");
+        pl = append_str(path, pl, sizeof path, slash ? slash + 1 : prog);
+        pl = append_str(path, pl, sizeof path, "-");
+        pl = append_i64(path, pl, sizeof path, (int64_t)getpid());
+        pl = append_str(path, pl, sizeof path, ".crash");
+        path[pl] = 0;
         fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
         if (fd < 0) return;
     }
-    int len = snprintf(buf, sizeof buf,
-                       "bitten: crashed: signal %d (%s), code %d, address %p, thread %ld\n"
-                       "  rip %016llx rsp %016llx rbp %016llx\n"
-                       "  rax %016llx rbx %016llx rcx %016llx rdx %016llx\n"
-                       "  rdi %016llx rsi %016llx r8  %016llx r9  %016llx\n"
-                       "  r12 %016llx r13 %016llx r14 %016llx r15 %016llx\n",
-                       hsig, strsignal(hsig), hi->si_code, hi->si_addr, (long)gettid(),
-                       (unsigned long long)g[REG_RIP], (unsigned long long)g[REG_RSP], (unsigned long long)g[REG_RBP],
-                       (unsigned long long)g[REG_RAX], (unsigned long long)g[REG_RBX], (unsigned long long)g[REG_RCX],
-                       (unsigned long long)g[REG_RDX], (unsigned long long)g[REG_RDI], (unsigned long long)g[REG_RSI],
-                       (unsigned long long)g[REG_R8], (unsigned long long)g[REG_R9], (unsigned long long)g[REG_R12],
-                       (unsigned long long)g[REG_R13], (unsigned long long)g[REG_R14], (unsigned long long)g[REG_R15]);
-    ssize_t w = write(fd, buf, (size_t)len);
+    size_t len = 0;
+    len = append_str(buf, len, sizeof buf, "bitten: crashed: signal ");
+    len = append_i64(buf, len, sizeof buf, hsig);
+    len = append_str(buf, len, sizeof buf, " (");
+    len = append_str(buf, len, sizeof buf, sig_name_safe(hsig));
+    len = append_str(buf, len, sizeof buf, "), code ");
+    len = append_i64(buf, len, sizeof buf, hi->si_code);
+    len = append_str(buf, len, sizeof buf, ", address 0x");
+    len = append_u64(buf, len, sizeof buf, (uintptr_t)hi->si_addr, 16, 1);
+    len = append_str(buf, len, sizeof buf, ", thread ");
+    len = append_i64(buf, len, sizeof buf, (int64_t)gettid());
+    len = append_str(buf, len, sizeof buf, "\n  rip ");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)g[REG_RIP], 16, 16);
+    len = append_str(buf, len, sizeof buf, " rsp ");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)g[REG_RSP], 16, 16);
+    len = append_str(buf, len, sizeof buf, " rbp ");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)g[REG_RBP], 16, 16);
+    len = append_str(buf, len, sizeof buf, "\n  rax ");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)g[REG_RAX], 16, 16);
+    len = append_str(buf, len, sizeof buf, " rbx ");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)g[REG_RBX], 16, 16);
+    len = append_str(buf, len, sizeof buf, " rcx ");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)g[REG_RCX], 16, 16);
+    len = append_str(buf, len, sizeof buf, " rdx ");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)g[REG_RDX], 16, 16);
+    len = append_str(buf, len, sizeof buf, "\n  rdi ");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)g[REG_RDI], 16, 16);
+    len = append_str(buf, len, sizeof buf, " rsi ");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)g[REG_RSI], 16, 16);
+    len = append_str(buf, len, sizeof buf, " r8  ");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)g[REG_R8], 16, 16);
+    len = append_str(buf, len, sizeof buf, " r9  ");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)g[REG_R9], 16, 16);
+    len = append_str(buf, len, sizeof buf, "\n  r12 ");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)g[REG_R12], 16, 16);
+    len = append_str(buf, len, sizeof buf, " r13 ");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)g[REG_R13], 16, 16);
+    len = append_str(buf, len, sizeof buf, " r14 ");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)g[REG_R14], 16, 16);
+    len = append_str(buf, len, sizeof buf, " r15 ");
+    len = append_u64(buf, len, sizeof buf, (uint64_t)g[REG_R15], 16, 16);
+    len = append_str(buf, len, sizeof buf, "\n");
+    ssize_t w = write(fd, buf, len);
     (void)w;
     crash_line(fd, 0, (uintptr_t)g[REG_RIP]);
     /* a fault on a call through a bad pointer leaves the return address on top */
@@ -191,6 +269,13 @@ static void crash_report(int hsig, siginfo_t *hi, void *hctx) {
  * reporter for faults (on an alternate stack, so stack overflows report). */
 static void host_handler(int hsig, siginfo_t *hi, void *hctx);
 void dx_signal_init(void) {
+    const char *env = getenv("BITTEN_CRASH_REPORT");
+    if (env) {
+        if (*env == '0') crash_disabled = 1;
+        else snprintf(crash_report_mode, sizeof crash_report_mode, "%s", env);
+    }
+    const char *home = getenv("HOME");
+    if (home && *home) snprintf(crash_home_dir, sizeof crash_home_dir, "%s", home);
     struct sigaction ha;
     memset(&ha, 0, sizeof ha);
     ha.sa_sigaction = host_handler;
@@ -216,6 +301,25 @@ uint32_t dx_sigset_from_host(const void *host) {
 }
 
 static struct d_sigaction actions[65];
+static unsigned action_seq[65];
+
+static struct d_sigaction action_read(int hsig) {
+    struct d_sigaction a;
+    for (;;) {
+        unsigned s1 = __atomic_load_n(&action_seq[hsig], __ATOMIC_ACQUIRE);
+        if (s1 & 1u) continue;
+        a = actions[hsig];
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        unsigned s2 = __atomic_load_n(&action_seq[hsig], __ATOMIC_RELAXED);
+        if (s1 == s2) return a;
+    }
+}
+
+static void action_write(int hsig, struct d_sigaction a) {
+    __atomic_fetch_add(&action_seq[hsig], 1u, __ATOMIC_ACQUIRE);
+    actions[hsig] = a;
+    __atomic_fetch_add(&action_seq[hsig], 1u, __ATOMIC_RELEASE);
+}
 
 static int code_from_host(int hsig, int code) {
     if (code <= 0) return 0x10001; /* SI_USER */
@@ -237,7 +341,7 @@ static void host_handler(int hsig, siginfo_t *hi, void *hctx) {
         errno = saved_errno;
         return;
     }
-    struct d_sigaction act = actions[hsig];
+    struct d_sigaction act = action_read(hsig);
     if ((uintptr_t)act.handler == 0 && is_fault(hsig)) {
         /* an unhandled fault: report it, then let the default action run
          * when the instruction faults again */
@@ -279,8 +383,12 @@ static void host_handler(int hsig, siginfo_t *hi, void *hctx) {
     } else if (hsig == SIGCHLD) {
         di.pid = hi->si_pid;
         di.uid = hi->si_uid;
-        di.status = hi->si_status;
         di.code = hi->si_code;
+        if (hi->si_code == CLD_KILLED || hi->si_code == CLD_DUMPED ||
+            hi->si_code == CLD_STOPPED || hi->si_code == CLD_TRAPPED)
+            di.status = dx_sig_from_host(hi->si_status);
+        else
+            di.status = hi->si_status;
     } else {
         di.pid = hi->si_pid;
         di.uid = hi->si_uid;
@@ -333,7 +441,7 @@ static int d_sigaction(int dsig, const struct d_sigaction *nact, struct d_sigact
         dx_set_errno(22);
         return -1;
     }
-    struct d_sigaction old = actions[hsig];
+    struct d_sigaction old = action_read(hsig);
     if (nact) {
         struct sigaction ha;
         memset(&ha, 0, sizeof ha);
@@ -358,9 +466,9 @@ static int d_sigaction(int dsig, const struct d_sigaction *nact, struct d_sigact
         if (nact->flags & D_SA_NODEFER) ha.sa_flags |= SA_NODEFER;
         if (nact->flags & D_SA_NOCLDWAIT) ha.sa_flags |= SA_NOCLDWAIT;
         /* Publish the Darwin action first: the signal may arrive at once. */
-        actions[hsig] = *nact;
+        action_write(hsig, *nact);
         if (sigaction(hsig, &ha, NULL) < 0) {
-            actions[hsig] = old;
+            action_write(hsig, old);
             return DX_RET(-1);
         }
     }

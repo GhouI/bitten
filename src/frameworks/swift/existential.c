@@ -68,10 +68,11 @@ static sw_opaque *opaque_init_take(sw_opaque *d, sw_opaque *s, const sw_metadata
 }
 static sw_opaque *opaque_assign_copy(sw_opaque *d, sw_opaque *s, const sw_metadata *m) {
     if (d == s) return d;
-    char tmp[ex_size(m)];
+    size_t sz = ex_size(m);
+    _Alignas(16) unsigned char tmp[sz];
     opaque_init_copy((sw_opaque *)tmp, s, m);
     opaque_destroy(d, m);
-    return memcpy(d, tmp, sizeof tmp);
+    return memcpy(d, tmp, sz);
 }
 static sw_opaque *opaque_assign_take(sw_opaque *d, sw_opaque *s, const sw_metadata *m) {
     if (d == s) return d;

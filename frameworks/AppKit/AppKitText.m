@@ -6,6 +6,8 @@
 #import <CoreText/CoreText.h>
 #import <objc/runtime.h>
 #include <math.h>
+#include <stdlib.h>
+#include <string.h>
 
 /* ---- string drawing ---- */
 
@@ -35,7 +37,8 @@ static NSFont *first_font(NSAttributedString *s) {
 }
 
 /* Splits at newlines, then wraps each paragraph at word boundaries into
- * `width` (no wrapping when width <= 0). */
+ * `width` (no wrapping when width <= 0) in O(N) using a single CTLine per
+ * paragraph. */
 static NSArray<NSAttributedString *> *lines_of(NSAttributedString *s, CGFloat width) {
     NSMutableArray *out = [NSMutableArray array];
     NSString *str = s.string;
@@ -44,27 +47,51 @@ static NSArray<NSAttributedString *> *lines_of(NSAttributedString *s, CGFloat wi
         NSRange nl = [str rangeOfString:@"\n" options:0 range:NSMakeRange(start, n - start)];
         NSUInteger end = nl.location == NSNotFound ? n : nl.location;
         NSAttributedString *para = [s attributedSubstringFromRange:NSMakeRange(start, end - start)];
-        if (width <= 0 || para.length == 0) {
+        NSUInteger plen = para.length;
+        if (width <= 0 || plen == 0) {
             [out addObject:para];
         } else {
-            NSUInteger ls = 0;
-            while (ls < para.length) {
-                NSUInteger best = para.length, lastSpace = NSNotFound;
-                for (NSUInteger i = ls; i < para.length; i++) {
-                    if ([para.string characterAtIndex:i] == ' ') lastSpace = i;
-                    CFAttributedStringRef ct = ct_string([para attributedSubstringFromRange:NSMakeRange(ls, i + 1 - ls)]);
-                    CTLineRef line = CTLineCreateWithAttributedString(ct);
-                    double w = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
-                    CFRelease(line);
-                    CFRelease(ct);
-                    if (w > width && i > ls) {
-                        best = lastSpace != NSNotFound && lastSpace > ls ? lastSpace + 1 : i;
-                        break;
+            CFAttributedStringRef ct = ct_string(para);
+            CTLineRef full = CTLineCreateWithAttributedString(ct);
+            double stack_adv[256];
+            double *adv = plen <= 256 ? stack_adv : calloc(plen, sizeof *adv);
+            if (plen <= 256) memset(stack_adv, 0, plen * sizeof *adv);
+            if (adv && full) {
+                CFArrayRef runs = CTLineGetGlyphRuns(full);
+                CFIndex nruns = runs ? CFArrayGetCount(runs) : 0;
+                for (CFIndex ri = 0; ri < nruns; ri++) {
+                    CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, ri);
+                    CFIndex cnt = CTRunGetGlyphCount(run);
+                    const CGSize *radv = CTRunGetAdvancesPtr(run);
+                    const CFIndex *ridx = CTRunGetStringIndicesPtr(run);
+                    if (!radv || !ridx) continue;
+                    for (CFIndex k = 0; k < cnt; k++) {
+                        CFIndex idx = ridx[k];
+                        if (idx >= 0 && (NSUInteger)idx < plen) adv[idx] += radv[k].width;
                     }
                 }
-                [out addObject:[para attributedSubstringFromRange:NSMakeRange(ls, best - ls)]];
-                ls = best;
+                NSString *pstr = para.string;
+                NSUInteger ls = 0;
+                while (ls < plen) {
+                    NSUInteger best = plen, lastSpace = NSNotFound;
+                    double w = 0;
+                    for (NSUInteger i = ls; i < plen; i++) {
+                        if ([pstr characterAtIndex:i] == ' ') lastSpace = i;
+                        w += adv[i];
+                        if (w > width && i > ls) {
+                            best = lastSpace != NSNotFound && lastSpace > ls ? lastSpace + 1 : i;
+                            break;
+                        }
+                    }
+                    [out addObject:[para attributedSubstringFromRange:NSMakeRange(ls, best - ls)]];
+                    ls = best;
+                }
+            } else {
+                [out addObject:para];
             }
+            if (adv != stack_adv) free(adv);
+            if (full) CFRelease(full);
+            if (ct) CFRelease(ct);
         }
         if (nl.location == NSNotFound) break;
         start = end + 1;
@@ -98,8 +125,8 @@ static NSSize text_size(NSAttributedString *s, CGFloat width, NSInteger maxLines
     return NSMakeSize(w, h);
 }
 /* Draws lines from the top of `rect`, in the current context's
- * orientation. */
-static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BOOL wrap) {
+ * orientation, shaping each output line once. */
+static void draw_text_aligned(NSAttributedString *s, NSRect rect, NSInteger maxLines, BOOL wrap, NSTextAlignment al) {
     NSGraphicsContext *g = [NSGraphicsContext currentContext];
     CGContextRef c = g.CGContext;
     if (!c) return;
@@ -110,19 +137,31 @@ static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BO
     CGContextSaveGState(c);
     CGContextClipToRect(c, rect);
     for (NSAttributedString *l in lines) {
-        CGFloat ascent;
-        NSSize z = line_size(l, &ascent);
         CFAttributedStringRef ct = ct_string(l);
         CTLineRef line = CTLineCreateWithAttributedString(ct);
-        CGFloat baseline = flipped ? y + ascent : y - ascent;
+        CGFloat a = 0, d = 0, lead = 0;
+        double lw = CTLineGetTypographicBounds(line, &a, &d, &lead);
+        if (a == 0 && d == 0) {
+            NSFont *f = first_font(l);
+            a = f.ascender;
+            d = -f.descender;
+        }
+        CGFloat h = ceil(a + d + lead);
+        CGFloat x = NSMinX(rect);
+        if (al == NSTextAlignmentCenter) x += MAX(0, (rect.size.width - ceil(lw)) / 2);
+        else if (al == NSTextAlignmentRight) x += MAX(0, rect.size.width - ceil(lw));
+        CGFloat baseline = flipped ? y + a : y - a;
         CGContextSetTextMatrix(c, flipped ? CGAffineTransformMake(1, 0, 0, -1, 0, 0) : CGAffineTransformIdentity);
-        CGContextSetTextPosition(c, NSMinX(rect), baseline);
+        CGContextSetTextPosition(c, x, baseline);
         CTLineDraw(line, c);
         CFRelease(line);
         CFRelease(ct);
-        y += flipped ? z.height : -z.height;
+        y += flipped ? h : -h;
     }
     CGContextRestoreGState(c);
+}
+static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BOOL wrap) {
+    draw_text_aligned(s, rect, maxLines, wrap, NSTextAlignmentLeft);
 }
 
 @implementation NSAttributedString (NSStringDrawing)
@@ -366,7 +405,7 @@ static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BO
         NSRectFill(b);
     }
     if (_bezeled || _bordered) {
-        [NSColor.separatorColor setStroke];
+        [NSColor.separatorColor setFill];
         NSFrameRect(b);
     }
     NSEdgeInsets e = self._bn_insets;
@@ -380,10 +419,6 @@ static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BO
                                                              NSForegroundColorAttributeName : NSColor.placeholderTextColor}];
     }
     if (!a.length) return;
-    NSSize s = text_size(a, self._bn_wraps ? r.size.width : 0, _maxLines);
-    NSTextAlignment al = self.alignment;
-    if (al == NSTextAlignmentCenter) r.origin.x += MAX(0, (r.size.width - s.width) / 2);
-    else if (al == NSTextAlignmentRight) r.origin.x += MAX(0, r.size.width - s.width);
-    draw_text(a, r, _maxLines, self._bn_wraps);
+    draw_text_aligned(a, r, _maxLines, self._bn_wraps, self.alignment);
 }
 @end

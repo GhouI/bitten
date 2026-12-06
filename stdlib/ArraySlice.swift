@@ -285,7 +285,7 @@ extension ArraySlice: Equatable where Element: Equatable {
   @inlinable public static func == (lhs: ArraySlice<Element>, rhs: ArraySlice<Element>) -> Bool {
     let n = lhs.count
     if n != rhs.count { return false }
-    if n == 0 || lhs._buffer.identity == rhs._buffer.identity { return true }
+    if n == 0 { return true }
     var i = lhs.startIndex
     var j = rhs.startIndex
     while i < lhs.endIndex {

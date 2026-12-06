@@ -495,13 +495,14 @@ public struct Data: Equatable, Hashable, RandomAccessCollection, MutableCollecti
         storage = copy
       }
       storage._grow(to: newCount)
-      let base = storage._bytes!
-      let a = subrange.lowerBound - start
-      let tailStart = subrange.upperBound - start
-      let tail = (end - start) - tailStart
-      if tail > 0 { memmove(base + a + cnt, base + tailStart, tail) }
-      if cnt > 0 {
-        if let b = bytes { memmove(base + a, b, cnt) } else { memset(base + a, 0, cnt) }
+      if let base = storage._bytes {
+        let a = subrange.lowerBound - start
+        let tailStart = subrange.upperBound - start
+        let tail = (end - start) - tailStart
+        if tail > 0 { memmove(base + a + cnt, base + tailStart, tail) }
+        if cnt > 0 {
+          if let b = bytes { memmove(base + a, b, cnt) } else { memset(base + a, 0, cnt) }
+        }
       }
       storage._length = newCount
       self = _Representation._sliced(storage, start..<(start + newCount))
@@ -570,9 +571,22 @@ public struct Data: Equatable, Hashable, RandomAccessCollection, MutableCollecti
     _representation = _Representation(UnsafeRawBufferPointer(UnsafeBufferPointer(buffer)))
   }
   public init(repeating repeatedValue: UInt8, count: Int) {
-    _representation = _Representation(count: count)
-    if repeatedValue != 0 {
-      for i in 0..<count { self[i] = repeatedValue }
+    precondition(count >= 0, "count must not be negative")
+    if count == 0 {
+      _representation = .empty
+    } else if repeatedValue == 0 {
+      _representation = _Representation(count: count)
+    } else if count <= InlineData.capacity {
+      var inline = InlineData(count: count)
+      Swift.withUnsafeMutableBytes(of: &inline.bytes) { dst in
+        _ = memset(dst.baseAddress!, Int32(repeatedValue), count)
+      }
+      _representation = .inline(inline)
+    } else {
+      let storage = __DataStorage(capacity: count)
+      if let base = storage._bytes { memset(base, Int32(repeatedValue), count) }
+      storage._length = count
+      _representation = _Representation._sliced(storage, 0..<count)
     }
   }
   public init(capacity: Int) {
@@ -721,6 +735,7 @@ public struct Data: Equatable, Hashable, RandomAccessCollection, MutableCollecti
 
   public func subdata(in range: Range<Int>) -> Data {
     precondition(range.lowerBound >= startIndex && range.upperBound <= endIndex, "range out of bounds")
+    if range.isEmpty { return Data() }
     return withUnsafeBytes { buf in
       Data(bytes: buf.baseAddress! + (range.lowerBound - startIndex), count: range.count)
     }
@@ -728,6 +743,7 @@ public struct Data: Equatable, Hashable, RandomAccessCollection, MutableCollecti
 
   public func range(of dataToFind: Data, options: Data.SearchOptions = [], in range: Range<Int>? = nil) -> Range<Int>? {
     let r = range ?? (startIndex..<endIndex)
+    if dataToFind.isEmpty { return nil }
     if options.contains(.anchored) {
       if options.contains(.backwards) {
         let lo = r.upperBound - dataToFind.count
@@ -942,9 +958,10 @@ public struct Data: Equatable, Hashable, RandomAccessCollection, MutableCollecti
     guard url.isFileURL else { throw _dataPOSIXError(ENOTSUP, url: url, reading: false) }
     let path = url.path
     let atomic = options.contains(.atomic)
+    let noOverwrite = options.contains(.withoutOverwriting)
     let target = atomic ? path + ".tmp-\(getpid())-\(arc4random())" : path
     var flags = O_WRONLY | O_CREAT | O_TRUNC
-    if options.contains(.withoutOverwriting) { flags |= O_EXCL }
+    if atomic || noOverwrite { flags |= O_EXCL }
     let fd = target.withCString { open($0, flags, 0o666) }
     if fd < 0 { throw _dataPOSIXError(_posixErrno, url: url, reading: false) }
     var failure: Int32 = 0
@@ -961,11 +978,21 @@ public struct Data: Equatable, Hashable, RandomAccessCollection, MutableCollecti
       }
     }
     close(fd)
-    if failure != 0 { throw _dataPOSIXError(failure, url: url, reading: false) }
-    if atomic && target.withCString({ t in path.withCString { rename(t, $0) } }) != 0 {
-      let e = _posixErrno
-      _ = target.withCString { unlink($0) }
-      throw _dataPOSIXError(e, url: url, reading: false)
+    if failure != 0 {
+      if atomic { _ = target.withCString { unlink($0) } }
+      throw _dataPOSIXError(failure, url: url, reading: false)
+    }
+    if atomic {
+      if noOverwrite {
+        let linked = target.withCString { t in path.withCString { link(t, $0) } }
+        let e = _posixErrno
+        _ = target.withCString { unlink($0) }
+        if linked != 0 { throw _dataPOSIXError(e, url: url, reading: false) }
+      } else if target.withCString({ t in path.withCString { rename(t, $0) } }) != 0 {
+        let e = _posixErrno
+        _ = target.withCString { unlink($0) }
+        throw _dataPOSIXError(e, url: url, reading: false)
+      }
     }
   }
 }

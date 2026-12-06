@@ -448,9 +448,23 @@ static BOOL super_flipped(NSView *v) { return v->_superview ? v->_superview.isFl
     return p;
 }
 - (NSPoint)_fromWindow:(NSPoint)p {
-    NSMutableArray<NSView *> *chain = [NSMutableArray array];
-    for (NSView *v = self; v; v = v->_superview) [chain insertObject:v atIndex:0];
-    for (NSView *v in chain) p = [v _fromSuperview:p];
+    __unsafe_unretained NSView *stack[64];
+    size_t n = 0, cap = 64;
+    __unsafe_unretained NSView **chain = stack;
+    for (NSView *v = self; v; v = v->_superview) {
+        if (n == cap) {
+            size_t nc = cap * 2;
+            __unsafe_unretained NSView **tmp = (__unsafe_unretained NSView **)(
+                chain == stack ? malloc(nc * sizeof *tmp) : realloc(chain, nc * sizeof *tmp));
+            if (!tmp) break;
+            if (chain == stack) memcpy(tmp, stack, n * sizeof *tmp);
+            chain = tmp;
+            cap = nc;
+        }
+        chain[n++] = v;
+    }
+    while (n > 0) p = [chain[--n] _fromSuperview:p];
+    if (chain != stack) free(chain);
     return p;
 }
 - (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)view {
@@ -759,6 +773,7 @@ static const char kMainKey;
     if (_visible) bn_tree_visibility(_frameView, NO);
     _visible = NO;
     [self _bn_closeDisplay];
+    [self _bn_resignMain];
     [self _bn_passKeyOn];
     [all_windows removeObject:self];
     /* What the window held is freed over the next turns; then the memory

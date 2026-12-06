@@ -364,22 +364,72 @@ static sw_heap_object *d_swift_retain(sw_heap_object *o) {
     return sw_retain(o);
 }
 DX_FN(swift_retain);
-DX_EXPORT("_swift_nonatomic_retain", d_swift_retain);
+static sw_heap_object *d_swift_nonatomic_retain(sw_heap_object *o) {
+    if (valid(o) && quarantine <= 0) {
+        uint64_t w = o->refcounts;
+        if (!rc_immortal(w) && rc_strong_extra(w) != RC_STRONG_MAX) {
+            o->refcounts = w + RC_STRONG_ONE;
+            return o;
+        }
+    }
+    return sw_retain(o);
+}
+DX_FN(swift_nonatomic_retain);
 static void d_swift_release(sw_heap_object *o) {
     if (valid(o) && quarantine <= 0) {
         uint64_t w = rc_load(o);
-        if (!rc_immortal(w) && rc_strong_extra(w) >= 1 && rc_cas(o, &w, w - RC_STRONG_ONE)) return;
+        if (!rc_immortal(w)) {
+            if (rc_strong_extra(w) >= 1) {
+                if (rc_cas(o, &w, w - RC_STRONG_ONE)) return;
+            } else if (!(w & RC_DEINITING)) {
+                uint64_t nw = (w & ~(RC_STRONG_MAX << RC_STRONG_SHIFT)) | RC_DEINITING;
+                if (rc_cas(o, &w, nw)) {
+                    deinit_object(o, nw);
+                    return;
+                }
+            }
+        }
     }
     sw_release_n(o, 1);
 }
 DX_FN(swift_release);
-DX_EXPORT("_swift_nonatomic_release", d_swift_release);
+static void d_swift_nonatomic_release(sw_heap_object *o) {
+    if (valid(o) && quarantine <= 0) {
+        uint64_t w = o->refcounts;
+        if (!rc_immortal(w) && rc_strong_extra(w) >= 1) {
+            o->refcounts = w - RC_STRONG_ONE;
+            return;
+        }
+    }
+    sw_release_n(o, 1);
+}
+DX_FN(swift_nonatomic_release);
 static sw_heap_object *d_swift_retain_n(sw_heap_object *o, uint32_t n) { return sw_retain_n(o, n); }
 DX_FN(swift_retain_n);
-DX_EXPORT("_swift_nonatomic_retain_n", d_swift_retain_n);
+static sw_heap_object *d_swift_nonatomic_retain_n(sw_heap_object *o, uint32_t n) {
+    if (valid(o) && quarantine <= 0 && n > 0) {
+        uint64_t w = o->refcounts;
+        if (!rc_immortal(w) && rc_strong_extra(w) <= RC_STRONG_MAX - n) {
+            o->refcounts = w + ((uint64_t)n << RC_STRONG_SHIFT);
+            return o;
+        }
+    }
+    return sw_retain_n(o, n);
+}
+DX_FN(swift_nonatomic_retain_n);
 static void d_swift_release_n(sw_heap_object *o, uint32_t n) { sw_release_n(o, n); }
 DX_FN(swift_release_n);
-DX_EXPORT("_swift_nonatomic_release_n", d_swift_release_n);
+static void d_swift_nonatomic_release_n(sw_heap_object *o, uint32_t n) {
+    if (valid(o) && quarantine <= 0 && n > 0) {
+        uint64_t w = o->refcounts;
+        if (!rc_immortal(w) && rc_strong_extra(w) >= n) {
+            o->refcounts = w - ((uint64_t)n << RC_STRONG_SHIFT);
+            return;
+        }
+    }
+    sw_release_n(o, n);
+}
+DX_FN(swift_nonatomic_release_n);
 
 /* Returns 1 (and retains) unless the object's deinit has started. */
 int sw_try_retain(sw_heap_object *o) {
@@ -573,7 +623,7 @@ DX_FN(swift_deallocPartialClassInstance);
 /* ---- uniqueness -------------------------------------------------------------------- */
 
 static int unique(const sw_heap_object *o) {
-    uint64_t w = rc_load(o);
+    uint64_t w = __atomic_load_n(&o->refcounts, __ATOMIC_ACQUIRE);
     return !rc_immortal(w) && rc_strong_extra(w) == 0;
 }
 static _Bool d_swift_isUniquelyReferenced_native(const sw_heap_object *o) { return valid(o) && unique(o); }

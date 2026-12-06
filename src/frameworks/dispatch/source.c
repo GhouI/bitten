@@ -619,7 +619,10 @@ static void d_dispatch_source_set_timer(struct dispatch_source *source, uint64_t
     struct itimerspec setting = {0};
     clockid_t clock = dispatch_deadline(start, &setting.it_value);
     if (start == DISPATCH_FOREVER) setting.it_value = (struct timespec){0};
-    else if (start == 0) setting.it_value.tv_nsec = 1;
+    else if (start == 0) {
+        if (interval != DISPATCH_FOREVER) setting.it_value = dispatch_timespec(dispatch_now(clock));
+        else setting.it_value.tv_nsec = 1;
+    }
     if (interval != DISPATCH_FOREVER) setting.it_interval = dispatch_timespec(interval);
 
     pthread_mutex_lock(&source_lock);

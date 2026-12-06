@@ -19,20 +19,34 @@ public struct AlignmentKey: Hashable, Comparable {
 }
 
 /// Alignment IDs get indices as they are first used; built-ins come first.
+/// (Looked up by a table, under a lock: alignments are made on any thread,
+/// views being values programs build anywhere.)
 internal enum _AlignmentRegistry {
-  nonisolated(unsafe) static var ids: [ObjectIdentifier] = []
+  nonisolated(unsafe) static var indices: [ObjectIdentifier: Int] = [:]
   nonisolated(unsafe) static var types: [any AlignmentID.Type] = []
+  static let lock: UnsafeMutablePointer<UInt32> = {
+    let l = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+    l.initialize(to: 0)
+    return l
+  }()
   static func key(_ id: any AlignmentID.Type, vertical: Bool) -> AlignmentKey {
     let oid = ObjectIdentifier(id)
+    _bn_swiftui_lock(lock)
     let i: Int
-    if let found = ids.firstIndex(of: oid) {
+    if let found = indices[oid] {
       i = found
     } else {
-      ids.append(oid)
+      i = types.count
       types.append(id)
-      i = ids.count - 1
+      indices[oid] = i
     }
+    _bn_swiftui_unlock(lock)
     return AlignmentKey(bits: UInt(i) << 1 | (vertical ? 1 : 0))
+  }
+  static func type(_ key: AlignmentKey) -> any AlignmentID.Type {
+    _bn_swiftui_lock(lock)
+    defer { _bn_swiftui_unlock(lock) }
+    return types[Int(key.index)]
   }
 }
 
@@ -57,7 +71,7 @@ public struct HorizontalAlignment: Equatable {
   public static func == (a: HorizontalAlignment, b: HorizontalAlignment) -> Bool { return a.key == b.key }
   /// Where this alignment falls in a box of `size` (0 = leading).
   internal func offset(in size: CGSize) -> CGFloat {
-    let t = _AlignmentRegistry.types[Int(key.index)]
+    let t = _AlignmentRegistry.type(key)
     return t.defaultValue(in: ViewDimensions(width: size.width, height: size.height))
   }
 }
@@ -73,7 +87,7 @@ public struct VerticalAlignment: Equatable {
   public static var lastTextBaseline: VerticalAlignment { return VerticalAlignment(_LastBaselineID.self) }
   public static func == (a: VerticalAlignment, b: VerticalAlignment) -> Bool { return a.key == b.key }
   internal func offset(in size: CGSize) -> CGFloat {
-    let t = _AlignmentRegistry.types[Int(key.index)]
+    let t = _AlignmentRegistry.type(key)
     return t.defaultValue(in: ViewDimensions(width: size.width, height: size.height))
   }
 }
@@ -625,13 +639,18 @@ internal final class _StackNode: _ViewNode {
       if children[i].isSpacer { flexible.append(i); continue }
       remaining -= main(ideal[i])
     }
-    // Children that would grow if offered more space are flexible too.
+    // Children that would grow if offered more space are flexible too:
+    // one probe with (practically) unlimited room tells both whether a
+    // child grows and where it stops (a frame's maxWidth).
+    let probe = axis == .vertical ? ProposedViewSize(width: crossProposal, height: 1e6)
+                                  : ProposedViewSize(width: 1e6, height: crossProposal)
+    var most = Array(repeating: CGFloat.infinity, count: n)
     for i in 0..<n where !children[i].isSpacer {
-      let bigger = axis == .vertical ? ProposedViewSize(width: crossProposal, height: main(ideal[i]) + 10000)
-                                     : ProposedViewSize(width: main(ideal[i]) + 10000, height: crossProposal)
-      if main(children[i].measure(bigger)) > main(ideal[i]) + 1 {
+      let grown = main(children[i].measure(probe))
+      if grown > main(ideal[i]) + 1 {
         flexible.append(i)
         remaining += main(ideal[i])
+        most[i] = grown < 1e5 ? grown : .infinity
       }
     }
     if !flexible.isEmpty {
@@ -641,14 +660,6 @@ internal final class _StackNode: _ViewNode {
       // Children that stop growing at some size (a frame's maxWidth) come
       // before those that would take anything, as SwiftUI orders the less
       // flexible first; otherwise the largest first, spacers last.
-      let most: [CGFloat] = flexible.reduce(into: Array(repeating: CGFloat.infinity, count: n)) { m, i in
-        if !children[i].isSpacer {
-          let p = axis == .vertical ? ProposedViewSize(width: crossProposal, height: 1e6)
-                                    : ProposedViewSize(width: 1e6, height: crossProposal)
-          let grown = main(children[i].measure(p))
-          m[i] = grown < 1e5 ? grown : .infinity
-        }
-      }
       let order = flexible.sorted { a, b in
         if children[a].isSpacer != children[b].isSpacer { return children[b].isSpacer }
         if most[a] != most[b] { return most[a] < most[b] }
@@ -719,14 +730,14 @@ internal final class _ZStackNode: _ViewNode {
   }
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
     return children.reduce(CGSize._zero) { acc, c in
-      let s = c.sizeThatFits(proposal)
+      let s = c.measure(proposal)
       return CGSize(width: max(acc.width, s.width), height: max(acc.height, s.height))
     }
   }
   override func place(in rect: CGRect) {
     frame = rect
     for c in children {
-      let s = c.sizeThatFits(ProposedViewSize(rect.size))
+      let s = c.measure(ProposedViewSize(rect.size))
       c.place(in: CGRect(origin: alignment.origin(of: s, in: rect), size: s))
     }
   }
@@ -753,7 +764,7 @@ internal final class _PaddingNode: _ViewNode {
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
     let h = insets.leading + insets.trailing, v = insets.top + insets.bottom
     let inner = ProposedViewSize(width: proposal.width.map { max(0, $0 - h) }, height: proposal.height.map { max(0, $0 - v) })
-    let s = children[0].sizeThatFits(inner)
+    let s = children[0].measure(inner)
     return CGSize(width: s.width + h, height: s.height + v)
   }
   override func place(in rect: CGRect) {
@@ -784,7 +795,7 @@ internal final class _FrameNode: _ViewNode {
   }
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
     let pw = proposal.width ?? idealW, ph = proposal.height ?? idealH
-    let child = children[0].sizeThatFits(ProposedViewSize(width: pw.map { clamp($0, minW, maxW) },
+    let child = children[0].measure(ProposedViewSize(width: pw.map { clamp($0, minW, maxW) },
                                                           height: ph.map { clamp($0, minH, maxH) }))
     // A bounded frame is its bound when proposed more; an infinite maximum
     // takes all that is proposed.
@@ -807,7 +818,7 @@ internal final class _FrameNode: _ViewNode {
   }
   override func place(in rect: CGRect) {
     frame = rect
-    let s = children[0].sizeThatFits(ProposedViewSize(rect.size))
+    let s = children[0].measure(ProposedViewSize(rect.size))
     let cs = CGSize(width: min(s.width, rect._width), height: min(s.height, rect._height))
     children[0].place(in: CGRect(origin: alignment.origin(of: cs, in: rect), size: cs))
   }
