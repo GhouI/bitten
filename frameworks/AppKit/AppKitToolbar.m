@@ -602,7 +602,65 @@ static BOOL standard_identifier(NSString *i) {
 
 /* ---- the status bar ---- */
 
-@implementation NSStatusBarButton
+@interface NSStatusBar (BittenStatusBarLayout)
+- (void)_bn_layout;
+@end
+
+@interface NSStatusItem (BittenStatusItemInternal)
+- (void)_bn_buttonClicked:(id)sender;
+@end
+
+@implementation NSStatusBarButton {
+  @public
+    __weak NSStatusItem *_bn_item;
+}
+- (void)setTitle:(NSString *)title {
+    [super setTitle:title];
+    [_bn_item.statusBar _bn_layout];
+}
+- (void)setImage:(NSImage *)image {
+    [super setImage:image];
+    [_bn_item.statusBar _bn_layout];
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    BOOL hasSub = self.subviews.count > 0;
+    BOOL hasImg = self.image && self.image.size.width > 1 && self.image.size.height > 1 && self.image.representations.count > 0;
+    BOOL hasTitle = self.title.length > 0;
+    if (hasImg || hasTitle) {
+        [super drawRect:dirtyRect];
+        return;
+    }
+    if (!hasSub) {
+        NSRect r = NSInsetRect(self.bounds, 2, 3);
+        [[NSColor colorWithRed:0.22 green:0.46 blue:0.86 alpha:1.0] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:5 yRadius:5] fill];
+        NSString *app = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleName"] ?: @"App";
+        NSString *lbl = app.length > 3 ? [app substringToIndex:3] : app;
+        NSDictionary *attrs = @{
+            NSFontAttributeName: [NSFont systemFontOfSize:10],
+            NSForegroundColorAttributeName: [NSColor whiteColor],
+        };
+        NSSize ts = [lbl sizeWithAttributes:attrs];
+        [lbl drawAtPoint:NSMakePoint(r.origin.x + (r.size.width - ts.width) / 2,
+                                     r.origin.y + (r.size.height - ts.height) / 2)
+          withAttributes:attrs];
+    }
+}
+- (void)mouseDown:(NSEvent *)event {
+    NSStatusItem *item = _bn_item;
+    if (item && item.menu) {
+        [item.menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, 0) inView:self];
+        return;
+    }
+    if (self.action) {
+        [NSApp sendAction:self.action to:self.target from:self];
+        return;
+    }
+    [super mouseDown:event];
+}
+- (void)rightMouseDown:(NSEvent *)event {
+    [self mouseDown:event];
+}
 @end
 
 @implementation NSStatusItem {
@@ -619,27 +677,41 @@ static BOOL standard_identifier(NSString *i) {
     _statusBar = bar;
     _length = length;
     _visible = YES;
-    _button = [[NSStatusBarButton alloc] initWithFrame:NSMakeRect(0, 0, length > 0 ? length : 24, 22)];
+    _button = [[NSStatusBarButton alloc] initWithFrame:NSMakeRect(0, 0, length > 0 ? length : 28, 24)];
+    _button->_bn_item = self;
     _button.bordered = NO;
     _button.title = @"";
     return self;
 }
 - (NSStatusBar *)statusBar { return _statusBar; }
 - (CGFloat)length { return _length; }
-- (void)setLength:(CGFloat)l { _length = l; }
+- (void)setLength:(CGFloat)l {
+    _length = l;
+    CGFloat w = l > 0 ? l : (_button.frame.size.width > 0 ? _button.frame.size.width : 28);
+    _button.frame = NSMakeRect(_button.frame.origin.x, _button.frame.origin.y, w, 24);
+    [_statusBar _bn_layout];
+}
 - (NSStatusBarButton *)button { return _button; }
 - (NSMenu *)menu { return _menu; }
 - (void)setMenu:(NSMenu *)m { _menu = m; }
 - (BOOL)isVisible { return _visible; }
-- (void)setVisible:(BOOL)v { _visible = v; }
+- (void)setVisible:(BOOL)v { _visible = v; [_statusBar _bn_layout]; }
 - (NSStatusItemBehavior)behavior { return _behavior; }
 - (void)setBehavior:(NSStatusItemBehavior)b { _behavior = b; }
 - (NSStatusItemAutosaveName)autosaveName { return _autosaveName; }
 - (void)setAutosaveName:(NSStatusItemAutosaveName)n { _autosaveName = [n copy]; }
+- (void)popUpStatusItemMenu:(NSMenu *)menu {
+    if (menu) [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, 0) inView:_button];
+}
+- (void)_bn_buttonClicked:(id)sender {
+    (void)sender;
+    if (_menu) [self popUpStatusItemMenu:_menu];
+}
 @end
 
 @implementation NSStatusBar {
     NSMutableArray<NSStatusItem *> *_items;
+    NSPanel *_barPanel;
 }
 + (NSStatusBar *)systemStatusBar {
     static NSStatusBar *bar;
@@ -650,12 +722,57 @@ static BOOL standard_identifier(NSString *i) {
     });
     return bar;
 }
+- (void)_bn_layout {
+    if (!NSApp || !NSApp.isRunning) return;
+    NSMutableArray<NSStatusItem *> *vis = [NSMutableArray array];
+    for (NSStatusItem *it in _items)
+        if (it.isVisible && it.button) [vis addObject:it];
+    if (!vis.count) {
+        [_barPanel orderOut:nil];
+        return;
+    }
+    CGFloat x = 6, h = 28;
+    for (NSStatusItem *it in vis) {
+        CGFloat w = it.length > 0 ? it.length : it.button.frame.size.width;
+        if (w < 24) w = 28;
+        if (it.button.title.length && w < (CGFloat)it.button.title.length * 8 + 14)
+            w = (CGFloat)it.button.title.length * 8 + 14;
+        it.button.frame = NSMakeRect(x, 2, w, 24);
+        x += w + 4;
+    }
+    CGFloat totalW = x + 4;
+    if (totalW < 120) totalW = 120;
+    NSRect scr = [NSScreen mainScreen] ? [NSScreen mainScreen].frame : NSMakeRect(0, 0, 1440, 900);
+    NSRect frame = NSMakeRect(MAX(0, scr.size.width - totalW - 16), MAX(0, scr.size.height - h - 8), totalW, h);
+    if (!_barPanel) {
+        _barPanel = [[NSPanel alloc] initWithContentRect:frame
+                                               styleMask:NSWindowStyleMaskTitled
+                                                 backing:NSBackingStoreBuffered defer:NO];
+        NSString *appName = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleName"] ?: @"Status Bar";
+        _barPanel.title = [NSString stringWithFormat:@"%@ Menu Bar", appName];
+        _barPanel.level = NSStatusWindowLevel;
+        _barPanel.backgroundColor = [NSColor colorWithRed:0.93 green:0.93 blue:0.94 alpha:1.0];
+    } else {
+        [_barPanel setFrame:[_barPanel frameRectForContentRect:frame] display:NO];
+    }
+    NSView *cv = _barPanel.contentView;
+    for (NSView *sub in [cv.subviews copy]) [sub removeFromSuperview];
+    for (NSStatusItem *it in vis) {
+        if (it.button.superview != cv) [cv addSubview:it.button];
+    }
+    [_barPanel orderFront:nil];
+    cv.needsDisplay = YES;
+}
 - (NSStatusItem *)statusItemWithLength:(CGFloat)length {
     NSStatusItem *i = [[NSStatusItem alloc] initWithBNStatusBar:self length:length];
     [_items addObject:i];
+    [self _bn_layout];
     return i;
 }
-- (void)removeStatusItem:(NSStatusItem *)item { [_items removeObjectIdenticalTo:item]; }
+- (void)removeStatusItem:(NSStatusItem *)item {
+    [_items removeObjectIdenticalTo:item];
+    [self _bn_layout];
+}
 - (BOOL)isVertical { return NO; }
 - (CGFloat)thickness { return 22; }
 @end

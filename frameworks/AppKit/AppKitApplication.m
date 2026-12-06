@@ -3,8 +3,16 @@
  * presentation options and the application's menus and icon. */
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+extern int bitten_display_event_fd(void);
+extern int _dispatch_get_main_queue_port_4CF(void);
+
+@interface NSApplication (BittenDisplayPump)
++ (void)_bn_pumpDisplayEvents;
+@end
 
 static const char app_props;
 static NSMutableDictionary *props(NSApplication *a) {
@@ -92,7 +100,20 @@ OBJ_PROP(NSMenu *, helpMenu, setHelpMenu, "helpMenu")
     modal_running = YES;
     modal_response = NSModalResponseContinue;
     [window makeKeyAndOrderFront:nil];
-    while (modal_running) [[NSRunLoop mainRunLoop] runMode:NSModalPanelRunLoopMode beforeDate:[NSDate distantFuture]];
+    while (modal_running) {
+        [NSApplication _bn_pumpDisplayEvents];
+        if (!modal_running) break;
+        int mfd = _dispatch_get_main_queue_port_4CF();
+        int dfd = bitten_display_event_fd();
+        struct pollfd fds[2];
+        nfds_t nfds = 0;
+        if (mfd >= 0) fds[nfds++] = (struct pollfd){ .fd = mfd, .events = POLLIN };
+        if (dfd >= 0) fds[nfds++] = (struct pollfd){ .fd = dfd, .events = POLLIN };
+        if (nfds > 0) poll(fds, nfds, 50);
+        [NSApplication _bn_pumpDisplayEvents];
+        if (!modal_running) break;
+        [[NSRunLoop mainRunLoop] runMode:NSModalPanelRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
+    }
     NSModalResponse r = modal_response;
     modal_window = saved;
     modal_running = wasRunning;

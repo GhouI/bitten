@@ -224,12 +224,15 @@ static double json_number(const char *s, const char *key, double fallback) {
 
 static void json_string(const char *s, const char *key, char *out, size_t size) {
     char k[16];
-    snprintf(k, sizeof k, "\"%s\":\"", key);
+    snprintf(k, sizeof k, "\"%s\":", key);
     const char *p = strstr(s, k);
     size_t o = 0;
     out[0] = 0;
     if (!p) return;
-    for (p += strlen(k); *p && *p != '"' && o + 1 < size; p++) {
+    p += strlen(k);
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != '"') return;
+    for (p++; *p && *p != '"' && o + 1 < size; p++) {
         if (*p == '\\' && p[1]) {
             p++;
             if (*p == 'n') out[o++] = '\n';
@@ -263,10 +266,12 @@ static void handle_input(const char *json) {
     };
     const char *t = strstr(json, "\"t\":");
     if (!t) return;
+    t += 4;
+    while (*t == ' ' || *t == '\t') t++;
     struct bitten_display_event e;
     memset(&e, 0, sizeof e);
     for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++)
-        if (!strncmp(t + 4, kinds[i].name, strlen(kinds[i].name))) e.type = kinds[i].type;
+        if (!strncmp(t, kinds[i].name, strlen(kinds[i].name))) e.type = kinds[i].type;
     if (!e.type) return;
     e.window = (uint32_t)json_number(json, "w", 0);
     e.x = json_number(json, "x", 0);

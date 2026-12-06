@@ -871,6 +871,9 @@ static const char kMainKey;
     if ([_delegate respondsToSelector:@selector(applicationDidFinishLaunching:)])
         [_delegate applicationDidFinishLaunching:n];
     [self _post:NSApplicationDidFinishLaunchingNotification];
+    NSStatusBar *sb = [NSStatusBar systemStatusBar];
+    if ([sb respondsToSelector:@selector(_bn_layout)])
+        ((void (*)(id, SEL))objc_msgSend)(sb, @selector(_bn_layout));
     [self activate];
 }
 /* The main thread runs the main run loop from here on, which drains the

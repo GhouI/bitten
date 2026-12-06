@@ -487,6 +487,41 @@ static const char *FS(NSString *path) { return path.fileSystemRepresentation; }
     }
     return out;
 }
+- (NSArray<NSURL *> *)mountedVolumeURLsIncludingResourceValuesForKeys:(NSArray *)propertyKeys
+                                                              options:(NSUInteger)options {
+    (void)propertyKeys;
+    NSMutableArray<NSURL *> *out = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    BOOL skipHidden = (options & (1UL << 1)) != 0; /* NSVolumeEnumerationSkipHiddenVolumes */
+    FILE *f = fopen("/proc/mounts", "r");
+    if (f) {
+        char line[1024];
+        while (fgets(line, sizeof line, f)) {
+            char dev[256] = {0}, mnt[512] = {0}, fstype[128] = {0};
+            if (sscanf(line, "%255s %511s %127s", dev, mnt, fstype) != 3) continue;
+            if (skipHidden && strcmp(mnt, "/") != 0) {
+                if (!strcmp(fstype, "proc") || !strcmp(fstype, "sysfs") || !strcmp(fstype, "devpts") ||
+                    !strcmp(fstype, "devtmpfs") || !strcmp(fstype, "tmpfs") || !strcmp(fstype, "cgroup") ||
+                    !strcmp(fstype, "cgroup2") || !strcmp(fstype, "mqueue") || !strcmp(fstype, "hugetlbfs") ||
+                    !strcmp(fstype, "debugfs") || !strcmp(fstype, "tracefs") || !strcmp(fstype, "securityfs") ||
+                    !strcmp(fstype, "pstore") || !strcmp(fstype, "autofs") || !strcmp(fstype, "bpf") ||
+                    !strcmp(fstype, "configfs") || !strcmp(fstype, "fusectl") || !strcmp(fstype, "overlay") ||
+                    !strncmp(mnt, "/proc", 5) || !strncmp(mnt, "/sys", 4) || !strncmp(mnt, "/dev", 4) ||
+                    !strncmp(mnt, "/run", 4))
+                    continue;
+            }
+            NSString *path = [NSString stringWithUTF8String:mnt];
+            if (path.length && ![seen containsObject:path]) {
+                [seen addObject:path];
+                [out addObject:[NSURL fileURLWithPath:path isDirectory:YES]];
+            }
+        }
+        fclose(f);
+    }
+    if (![seen containsObject:@"/"])
+        [out insertObject:[NSURL fileURLWithPath:@"/" isDirectory:YES] atIndex:0];
+    return out;
+}
 @end
 
 /* The standard directories, rooted at $HOME for the user domain. */

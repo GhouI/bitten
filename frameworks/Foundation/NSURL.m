@@ -392,6 +392,7 @@ static NSString *const kBookmarkPrefix = @"bitten-bookmark:";
 }
 - (NSString *)lastPathComponent { return self.path.lastPathComponent; }
 - (NSString *)pathExtension { return self.path.pathExtension; }
+- (NSArray<NSString *> *)pathComponents { return self.path.pathComponents; }
 - (NSURL *)URLByAppendingPathComponent:(NSString *)component {
     NSString *s = self.absoluteString, *tail = @"";
     NSRange cut = [s rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"?#"]];

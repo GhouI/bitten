@@ -146,6 +146,12 @@ static NSDictionary *text_attrs(NSFont *font, NSColor *color) {
     CGFloat w = menu.minimumWidth, h = 2 * kInset;
     for (NSMenuItem *i in bn_shown_items(menu)) {
         if (i.isSeparatorItem) { h += kSeparatorHeight; continue; }
+        if (i.view) {
+            NSSize vs = i.view.frame.size;
+            h += MAX(kRowHeight, vs.height);
+            w = MAX(w, vs.width + 2 * kInset);
+            continue;
+        }
         h += kRowHeight;
         CGFloat tw = [i.title sizeWithAttributes:text_attrs(font, NSColor.labelColor)].width;
         CGFloat kw = [key_label(i) sizeWithAttributes:text_attrs(font, NSColor.labelColor)].width;
@@ -158,7 +164,7 @@ static NSDictionary *text_attrs(NSFont *font, NSColor *color) {
     NSMutableArray *rows = [NSMutableArray array];
     CGFloat y = kInset;
     for (NSMenuItem *i in self.visibleItems) {
-        CGFloat h = i.isSeparatorItem ? kSeparatorHeight : kRowHeight;
+        CGFloat h = i.isSeparatorItem ? kSeparatorHeight : (i.view ? MAX(kRowHeight, i.view.frame.size.height) : kRowHeight);
         [rows addObject:[NSValue valueWithRect:NSMakeRect(kInset, y, self.bounds.size.width - 2 * kInset, h)]];
         y += h;
     }
@@ -199,6 +205,7 @@ static NSDictionary *text_attrs(NSFont *font, NSColor *color) {
             NSRectFill(NSMakeRect(r.origin.x + 6, NSMidY(r) - 0.5, r.size.width - 12, 1));
             continue;
         }
+        if (i.view) continue;
         BOOL lit = (NSInteger)k == self.highlighted && i.isEnabled;
         if (lit) {
             [NSColor.controlAccentColor setFill];
@@ -300,6 +307,8 @@ static NSDictionary *text_attrs(NSFont *font, NSColor *color) {
  * kept on the screen. */
 - (NSWindow *)windowFor:(NSMenu *)menu topLeft:(NSPoint)topLeft {
     [menu _bn_prepareForDisplay];
+    id<NSMenuDelegate> d = menu.delegate;
+    if ([d respondsToSelector:@selector(menuWillOpen:)]) [d menuWillOpen:menu];
     validate(menu);
     NSSize size = [BNMenuView sizeForMenu:menu];
     NSRect screen = [NSScreen mainScreen].visibleFrame;
@@ -317,10 +326,18 @@ static NSDictionary *text_attrs(NSFont *font, NSColor *color) {
     BNMenuView *v = [[BNMenuView alloc] initWithFrame:NSMakeRect(0, 0, f.size.width, f.size.height)];
     v.menu = menu;
     v.highlighted = -1;
+    NSArray<NSMenuItem *> *shown = v.visibleItems;
+    NSArray<NSValue *> *rows = v.rows;
+    for (NSUInteger k = 0; k < shown.count && k < rows.count; k++) {
+        NSView *cv = shown[k].view;
+        if (cv) {
+            [cv removeFromSuperview];
+            cv.frame = [rows[k] rectValue];
+            [v addSubview:cv];
+        }
+    }
     w.contentView = v;
     [w makeFirstResponder:v];
-    id<NSMenuDelegate> d = menu.delegate;
-    if ([d respondsToSelector:@selector(menuWillOpen:)]) [d menuWillOpen:menu];
     return w;
 }
 - (void)openSubmenuOf:(NSMenuItem *)item from:(BNMenuView *)view row:(NSRect)row {

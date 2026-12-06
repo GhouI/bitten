@@ -491,3 +491,117 @@ static const void *d_IOReportStateGetNameForIndex(const void *ch, int32_t idx) {
 DX_FN(IOReportStateGetNameForIndex);
 static int64_t d_IOReportStateGetResidency(const void *ch, int32_t idx) { (void)ch; (void)idx; return 0; }
 DX_FN(IOReportStateGetResidency);
+
+/* ---- DiskArbitration ---------------------------------------------------- */
+
+#define DA_KEY(name)                                                             \
+    static const struct cf_string *d_##name;                                     \
+    DX_EXPORT("_" #name, &d_##name)
+
+DA_KEY(kDADiskDescriptionDeviceModelKey);
+DA_KEY(kDADiskDescriptionDeviceProtocolKey);
+DA_KEY(kDADiskDescriptionMediaEncryptedKey);
+DA_KEY(kDADiskDescriptionMediaNameKey);
+DA_KEY(kDADiskDescriptionMediaRemovableKey);
+DA_KEY(kDADiskDescriptionMediaUUIDKey);
+DA_KEY(kDADiskDescriptionMediaWritableKey);
+DA_KEY(kDADiskDescriptionVolumeKindKey);
+DA_KEY(kDADiskDescriptionVolumeNameKey);
+DA_KEY(kDADiskDescriptionVolumePathKey);
+
+__attribute__((constructor)) static void da_init_keys(void) {
+    d_kDADiskDescriptionDeviceModelKey = d___CFStringMakeConstantString("DADeviceModel");
+    d_kDADiskDescriptionDeviceProtocolKey = d___CFStringMakeConstantString("DADeviceProtocol");
+    d_kDADiskDescriptionMediaEncryptedKey = d___CFStringMakeConstantString("DAMediaEncrypted");
+    d_kDADiskDescriptionMediaNameKey = d___CFStringMakeConstantString("DAMediaName");
+    d_kDADiskDescriptionMediaRemovableKey = d___CFStringMakeConstantString("DAMediaRemovable");
+    d_kDADiskDescriptionMediaUUIDKey = d___CFStringMakeConstantString("DAMediaUUID");
+    d_kDADiskDescriptionMediaWritableKey = d___CFStringMakeConstantString("DAMediaWritable");
+    d_kDADiskDescriptionVolumeKindKey = d___CFStringMakeConstantString("DAVolumeKind");
+    d_kDADiskDescriptionVolumeNameKey = d___CFStringMakeConstantString("DAVolumeName");
+    d_kDADiskDescriptionVolumePathKey = d___CFStringMakeConstantString("DAVolumePath");
+}
+
+struct da_session {
+    struct cf_object base;
+};
+struct da_disk {
+    struct cf_object base;
+    char bsd[64];
+    char path[512];
+};
+static const struct cf_ops da_ops = {NULL, NULL, NULL, NULL};
+
+static struct da_session *d_DASessionCreate(const void *alloc) {
+    return cf_alloc(alloc, sizeof(struct da_session), CF_CG_EVENT, &da_ops);
+}
+DX_FN(DASessionCreate);
+
+static struct da_disk *d_DADiskCreateFromVolumePath(const void *alloc, const void *session, const void *url) {
+    (void)session;
+    struct da_disk *d = cf_alloc(alloc, sizeof *d, CF_CG_EVENT, &da_ops);
+    if (!d) return NULL;
+    snprintf(d->bsd, sizeof d->bsd, "disk0s1");
+    snprintf(d->path, sizeof d->path, "/");
+    typedef Boolean (*url_fs_fn)(const void *, Boolean, uint8_t *, CFIndex);
+    url_fs_fn fn = (url_fs_fn)dx_registry_lookup("_CFURLGetFileSystemRepresentation");
+    if (url && fn) {
+        uint8_t buf[512] = {0};
+        if (fn(url, 1, buf, sizeof buf - 1) && buf[0]) snprintf(d->path, sizeof d->path, "%s", (const char *)buf);
+    }
+    return d;
+}
+DX_FN(DADiskCreateFromVolumePath);
+
+static struct da_disk *d_DADiskCreateFromBSDName(const void *alloc, const void *session, const char *name) {
+    (void)session;
+    struct da_disk *d = cf_alloc(alloc, sizeof *d, CF_CG_EVENT, &da_ops);
+    if (!d) return NULL;
+    snprintf(d->bsd, sizeof d->bsd, "%s", name ? name : "disk0s1");
+    snprintf(d->path, sizeof d->path, "/");
+    return d;
+}
+DX_FN(DADiskCreateFromBSDName);
+
+static const char *d_DADiskGetBSDName(const struct da_disk *d) {
+    return d ? d->bsd : "disk0s1";
+}
+DX_FN(DADiskGetBSDName);
+
+static io_object_t d_DADiskCopyIOMedia(const struct da_disk *d) {
+    (void)d;
+    return 0;
+}
+DX_FN(DADiskCopyIOMedia);
+
+static struct cf_dict *d_DADiskCopyDescription(const struct da_disk *d) {
+    struct cf_dict *dict = mutable_dict();
+    const char *path = d ? d->path : "/";
+    const char *vname = !strcmp(path, "/") ? "Macintosh HD" : (strrchr(path, '/') ? strrchr(path, '/') + 1 : path);
+    if (!vname[0]) vname = "Macintosh HD";
+    put_str(dict, "DAVolumeName", vname);
+    put_str(dict, "DAVolumeKind", "apfs");
+    put_str(dict, "DAMediaName", d ? d->bsd : "disk0s1");
+    put_str(dict, "DADeviceModel", "Linux Virtual Disk");
+    put_str(dict, "DADeviceProtocol", "NVMe");
+    put_bool(dict, "DAMediaWritable", true);
+    put_bool(dict, "DAMediaRemovable", false);
+    put_bool(dict, "DAMediaEncrypted", false);
+    struct cf_string *ps = str(path);
+    typedef const void *(*url_create_fn)(const void *, const void *, int, Boolean);
+    url_create_fn ufn = (url_create_fn)dx_registry_lookup("_CFURLCreateWithFileSystemPath");
+    if (ufn) {
+        const void *u = ufn(NULL, ps, 0, 1);
+        if (u) put(dict, "DAVolumePath", u);
+    }
+    d_CFRelease(ps);
+    return dict;
+}
+DX_FN(DADiskCopyDescription);
+
+/* CoreServices / CacheDelete */
+static uint64_t d_CSDiskSpaceGetRecoveryEstimate(const void *url) {
+    (void)url;
+    return 0;
+}
+DX_FN(CSDiskSpaceGetRecoveryEstimate);
