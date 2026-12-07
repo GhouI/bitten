@@ -369,11 +369,21 @@ static id nib_instantiate(struct nib_ctx *ctx, uint32_t idx) {
         if (fr.size.height <= 0) fr.size.height = 320;
         int64_t style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
         nib_obj_int(ctx, idx, @"NSWindowStyleMask", &style);
-        NSWindow *win = [[NSWindow alloc] initWithContentRect:fr styleMask:(NSWindowStyleMask)style
-                                                      backing:NSBackingStoreBuffered defer:NO];
+        NSString *winClsName = nib_obj_prop_string(ctx, idx, @"NSWindowClass");
+        Class winCls = winClsName.length ? NSClassFromString(winClsName) : nil;
+        if (!winCls || ![winCls isSubclassOfClass:[NSWindow class]])
+            winCls = [NSWindow class];
+        NSWindow *win = [[winCls alloc] initWithContentRect:fr styleMask:(NSWindowStyleMask)style
+                                                    backing:NSBackingStoreBuffered defer:NO];
         ctx->instances[@(idx)] = win;
         NSString *title = nib_obj_prop_string(ctx, idx, @"NSWindowTitle");
         if (title) win.title = title;
+        NSString *minStr = nib_obj_prop_string(ctx, idx, @"NSMinSize");
+        if (minStr.length) win.minSize = NSSizeFromString(minStr);
+        NSString *cminStr = nib_obj_prop_string(ctx, idx, @"NSWindowContentMinSize");
+        if (cminStr.length) win.contentMinSize = NSSizeFromString(cminStr);
+        NSString *autosave = nib_obj_prop_string(ctx, idx, @"NSFrameAutosaveName");
+        if (autosave.length) [win setFrameAutosaveName:autosave];
         uint32_t cv_ref = 0;
         if (nib_obj_ref(ctx, idx, @"NSWindowView", &cv_ref)) {
             id cv = nib_instantiate(ctx, cv_ref);
