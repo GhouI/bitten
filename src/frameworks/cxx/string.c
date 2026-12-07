@@ -391,10 +391,12 @@ static struct cxx_locale *d_locale_assign(struct cxx_locale *self, const struct 
     if (self) self->imp = other ? other->imp : NULL;
     return self;
 }
-static struct cxx_locale d_locale_global(const struct cxx_locale *other) {
-    struct cxx_locale prev = classic_locale;
+/* std::__1::locale has a non-trivial destructor, so Itanium x86-64 ABI returns it via hidden sret (%rdi). */
+static struct cxx_locale *d_locale_global(struct cxx_locale *ret, const struct cxx_locale *other) {
+    void *prev = classic_locale.imp;
     if (other) classic_locale.imp = other->imp;
-    return prev;
+    if (ret) ret->imp = prev;
+    return ret;
 }
 static bool d_locale_eq(const struct cxx_locale *self, const struct cxx_locale *other) {
     return (self ? self->imp : NULL) == (other ? other->imp : NULL);
@@ -530,16 +532,17 @@ static void d_ios_base_set_badbit(struct cxx_ios_base *self) {
 }
 DX_EXPORT("__ZNSt3__18ios_base33__set_badbit_and_consider_rethrowEv", d_ios_base_set_badbit);
 
-static struct cxx_locale d_ios_base_getloc(const struct cxx_ios_base *self) {
-    struct cxx_locale l = { self ? self->loc : NULL };
-    return l;
+static struct cxx_locale *d_ios_base_getloc(struct cxx_locale *ret, const struct cxx_ios_base *self) {
+    if (ret) ret->imp = self ? self->loc : NULL;
+    return ret;
 }
 DX_EXPORT("__ZNKSt3__18ios_base6getlocEv", d_ios_base_getloc);
 
-static struct cxx_locale d_ios_base_imbue(struct cxx_ios_base *self, const struct cxx_locale *loc) {
-    struct cxx_locale prev = { self ? self->loc : NULL };
+static struct cxx_locale *d_ios_base_imbue(struct cxx_locale *ret, struct cxx_ios_base *self, const struct cxx_locale *loc) {
+    void *prev = self ? self->loc : NULL;
     if (self) self->loc = loc ? loc->imp : NULL;
-    return prev;
+    if (ret) ret->imp = prev;
+    return ret;
 }
 DX_EXPORT("__ZNSt3__18ios_base5imbueERKNS_6localeE", d_ios_base_imbue);
 
@@ -752,6 +755,69 @@ DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED1Ev", d_ostream_dtor
 DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED2Ev", d_ostream_dtor);
 DX_EXPORT("__ZTv0_n24_NSt3__113basic_ostreamIcNS_11char_traitsIcEEED0Ev", d_ostream_dtor_del);
 DX_EXPORT("__ZTv0_n24_NSt3__113basic_ostreamIcNS_11char_traitsIcEEED1Ev", d_ostream_dtor);
+
+/* ---- std::__1::cout, cerr, clog, cin ---- */
+
+struct cxx_stdio_buf {
+    struct cxx_streambuf base;
+    FILE **fp;
+};
+static int d_stdio_sync(struct cxx_stdio_buf *self) {
+    if (self && self->fp && *self->fp) fflush(*self->fp);
+    return 0;
+}
+static long d_stdio_xsputn(struct cxx_stdio_buf *self, const char *s, long n) {
+    if (!self || !self->fp || !*self->fp || !s || n <= 0) return 0;
+    return (long)fwrite(s, 1, (size_t)n, *self->fp);
+}
+static int d_stdio_overflow(struct cxx_stdio_buf *self, int c) {
+    if (!self || !self->fp || !*self->fp) return -1;
+    if (c == -1) return fflush(*self->fp) == 0 ? 0 : -1;
+    return fputc(c, *self->fp);
+}
+static void *d_stdio_sb_vtable[16] = {
+    NULL,
+    &d_ti_streambuf,
+    (void *)d_sb_dtor,
+    (void *)d_sb_dtor,
+    (void *)d_sb_imbue,
+    (void *)d_sb_setbuf,
+    (void *)d_sb_seekoff,
+    (void *)d_sb_seekpos,
+    (void *)d_stdio_sync,      /* 6: sync */
+    (void *)d_sb_showmanyc,
+    (void *)d_sb_xsgetn,
+    (void *)d_sb_underflow,
+    (void *)d_sb_uflow,
+    (void *)d_sb_pbackfail,
+    (void *)d_stdio_xsputn,    /* 12: xsputn */
+    (void *)d_stdio_overflow,  /* 13: overflow */
+};
+static struct cxx_stdio_buf d_stdout_buf = { { &d_stdio_sb_vtable[2], NULL, NULL, NULL, NULL, NULL, NULL, NULL }, &stdout };
+static struct cxx_stdio_buf d_stderr_buf = { { &d_stdio_sb_vtable[2], NULL, NULL, NULL, NULL, NULL, NULL, NULL }, &stderr };
+static struct cxx_stdio_buf d_stdin_buf  = { { &d_stdio_sb_vtable[2], NULL, NULL, NULL, NULL, NULL, NULL, NULL }, &stdin };
+
+/* vbase offset at vptr[-3] == sizeof(void *) == 8 bytes to embedded cxx_ios_base. */
+static void *d_std_ostream_vtable[8] = {
+    (void *)(intptr_t)sizeof(void *),  /* vptr[-3]: virtual base offset to ios_base */
+    (void *)0,                         /* vptr[-2]: offset-to-top */
+    &d_ti_ostream,                     /* vptr[-1]: typeinfo */
+    (void *)d_ostream_dtor,            /* vptr[0]: ~basic_ostream() */
+    (void *)d_ostream_dtor,            /* vptr[1]: ~basic_ostream() deleting */
+    NULL, NULL, NULL,
+};
+struct cxx_std_stream {
+    void **vptr;
+    struct cxx_ios_base ios;
+};
+static struct cxx_std_stream d_std_cout = { .vptr = &d_std_ostream_vtable[3], .ios = { .precision = 6, .rdbuf = &d_stdout_buf.base } };
+static struct cxx_std_stream d_std_cerr = { .vptr = &d_std_ostream_vtable[3], .ios = { .precision = 6, .rdbuf = &d_stderr_buf.base } };
+static struct cxx_std_stream d_std_clog = { .vptr = &d_std_ostream_vtable[3], .ios = { .precision = 6, .rdbuf = &d_stderr_buf.base } };
+static struct cxx_std_stream d_std_cin  = { .vptr = &d_std_ostream_vtable[3], .ios = { .precision = 6, .rdbuf = &d_stdin_buf.base } };
+DX_EXPORT("__ZNSt3__14coutE", &d_std_cout);
+DX_EXPORT("__ZNSt3__14cerrE", &d_std_cerr);
+DX_EXPORT("__ZNSt3__14clogE", &d_std_clog);
+DX_EXPORT("__ZNSt3__13cinE",  &d_std_cin);
 
 /* ---- C++ exceptions & standard error types ---- */
 
