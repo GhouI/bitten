@@ -160,6 +160,8 @@
     [[self _bn_displayString] drawInRect:r];
 }
 - (void)setNeedsDisplay { [_controlView setNeedsDisplay:YES]; }
+- (NSInteger)backgroundStyle { return [objc_getAssociatedObject(self, @selector(backgroundStyle)) integerValue]; }
+- (void)setBackgroundStyle:(NSInteger)s { objc_setAssociatedObject(self, @selector(backgroundStyle), @(s), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 @end
 
 @implementation NSActionCell

@@ -378,3 +378,50 @@ static id display_link(id target, SEL sel, id source) {
 - (CGFloat)maximumPotentialExtendedDynamicRangeColorComponentValue { return 1; }
 - (CGFloat)maximumExtendedDynamicRangeColorComponentValue { return 1; }
 @end
+
+/* ---- standard AppKit string constants & utility functions ---- */
+
+NSString *const NSApplicationLaunchUserNotificationKey = @"NSApplicationLaunchUserNotificationKey";
+NSString *const NSCalibratedRGBColorSpace = @"NSCalibratedRGBColorSpace";
+NSString *const NSControlTextDidChangeNotification = @"NSControlTextDidChangeNotification";
+NSString *const NSDocumentTypeDocumentAttribute = @"DocumentType";
+NSString *const NSRTFTextDocumentType = @"NSRTF";
+NSString *const NSImageNameCaution = @"NSCaution";
+NSString *const NSImageNameFolder = @"NSFolder";
+NSString *const NSImageNameMultipleDocuments = @"NSMultipleDocuments";
+NSString *const NSImageNameQuickLookTemplate = @"NSQuickLookTemplate";
+NSString *const NSImageNameShareTemplate = @"NSShareTemplate";
+NSString *const NSImageNameStatusAvailable = @"NSStatusAvailable";
+NSString *const NSImageNameStatusPartiallyAvailable = @"NSStatusPartiallyAvailable";
+NSString *const NSImageNameStatusUnavailable = @"NSStatusUnavailable";
+NSString *const NSOutlineViewSelectionDidChangeNotification = @"NSOutlineViewSelectionDidChangeNotification";
+NSString *const NSTableViewColumnDidResizeNotification = @"NSTableViewColumnDidResizeNotification";
+NSString *const NSViewAnimationTargetKey = @"NSViewAnimationTargetKey";
+NSString *const NSViewAnimationEffectKey = @"NSViewAnimationEffectKey";
+NSString *const NSViewAnimationFadeInEffect = @"NSViewAnimationFadeInEffect";
+NSString *const NSViewAnimationFadeOutEffect = @"NSViewAnimationFadeOutEffect";
+NSString *const NSStringEncodingDetectionAllowLossyKey = @"NSStringEncodingDetectionAllowLossyKey";
+NSString *const NSStringEncodingDetectionLikelyLanguageKey = @"NSStringEncodingDetectionLikelyLanguageKey";
+
+BOOL _bn_NSIsEmptyRect(NSRect aRect) __asm__("_NSIsEmptyRect");
+BOOL _bn_NSIsEmptyRect(NSRect aRect) {
+    return !(aRect.size.width > 0 && aRect.size.height > 0);
+}
+
+void NSRectFillListWithColors(const NSRect *rects, NSColor *const *colors, NSInteger count) {
+    for (NSInteger i = 0; i < count; i++) {
+        if (colors && colors[i]) [colors[i] setFill];
+        NSRectFill(rects[i]);
+    }
+}
+
+NSString *NSFileTypeForHFSTypeCode(uint32_t hfsFileTypeCode) {
+    char s[5] = {
+        (char)((hfsFileTypeCode >> 24) & 0xff),
+        (char)((hfsFileTypeCode >> 16) & 0xff),
+        (char)((hfsFileTypeCode >> 8) & 0xff),
+        (char)(hfsFileTypeCode & 0xff),
+        0,
+    };
+    return [NSString stringWithFormat:@"'%s'", s];
+}
