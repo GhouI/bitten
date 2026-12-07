@@ -244,6 +244,28 @@ int main(int argc, char **argv) {
         NSSet *set = [NSSet setWithArray:rows];
         NSArray *fromSet = ((id (*)(id, SEL, id))objc_msgSend)(set, @selector(sortedArrayUsingDescriptors:), @[sdAsc]);
         CHECK(fromSet.count == 3 && [fromSet[0][@"v"] intValue] == 10 && [fromSet[2][@"v"] intValue] == 30);
+
+        /* NSCalendar & NSDateComponents round-trip */
+        Class CalCls = NSClassFromString(@"NSCalendar");
+        Class DCCls = NSClassFromString(@"NSDateComponents");
+        CHECK(CalCls != Nil && DCCls != Nil);
+        id cal = ((id (*)(id, SEL, id))objc_msgSend)(CalCls, @selector(calendarWithIdentifier:), @"gregorian");
+        ((void (*)(id, SEL, id))objc_msgSend)(cal, @selector(setTimeZone:), [NSTimeZone timeZoneForSecondsFromGMT:0]);
+        id dc = [DCCls new];
+        ((void (*)(id, SEL, NSInteger))objc_msgSend)(dc, @selector(setYear:), 2026);
+        ((void (*)(id, SEL, NSInteger))objc_msgSend)(dc, @selector(setMonth:), 12);
+        ((void (*)(id, SEL, NSInteger))objc_msgSend)(dc, @selector(setDay:), 7);
+        ((void (*)(id, SEL, NSInteger))objc_msgSend)(dc, @selector(setHour:), 9);
+        ((void (*)(id, SEL, NSInteger))objc_msgSend)(dc, @selector(setMinute:), 30);
+        NSDate *dt = ((id (*)(id, SEL, id))objc_msgSend)(cal, @selector(dateFromComponents:), dc);
+        CHECK(dt != nil);
+        id back = ((id (*)(id, SEL, NSUInteger, id))objc_msgSend)(cal, @selector(components:fromDate:), 4 | 8 | 16 | 32 | 64 | 512, dt);
+        CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(back, @selector(year)) == 2026);
+        CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(back, @selector(month)) == 12);
+        CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(back, @selector(day)) == 7);
+        CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(back, @selector(hour)) == 9);
+        CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(back, @selector(minute)) == 30);
+        CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(back, @selector(weekday)) == 2 /* Monday */);
     }
     puts("foundation more ok");
     return 0;
