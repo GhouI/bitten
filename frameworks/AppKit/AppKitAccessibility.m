@@ -338,3 +338,22 @@
 - (id)accessibilityFocusedUIElement { return self; }
 - (BOOL)isAccessibilityBridgeActive { return NO; }
 @end
+
+NSString *const NSAccessibilityUnknownSubrole = @"AXUnknown";
+NSString *const NSAccessibilityUnknownRole = @"AXUnknown";
+NSString *const NSAccessibilityWindowRole = @"AXWindow";
+NSString *const NSAccessibilityDialogSubrole = @"AXDialog";
+NSString *const NSAccessibilityFloatingWindowSubrole = @"AXFloatingWindow";
+NSString *const NSAccessibilityLayoutChangedNotification = @"AXLayoutChanged";
+NSString *const NSAccessibilityUIElementsKey = @"AXUIElements";
+NSString *const NSAccessibilityFocusedUIElementChangedNotification = @"AXFocusedUIElementChanged";
+NSString *const NSAccessibilityFocusedWindowChangedNotification = @"AXFocusedWindowChanged";
+NSString *const NSAccessibilityMainWindowChangedNotification = @"AXMainWindowChanged";
+NSString *const NSAccessibilityWindowCreatedNotification = @"AXWindowCreated";
+NSString *const NSAccessibilityWindowMiniaturizedNotification = @"AXWindowMiniaturized";
+NSString *const NSAccessibilityWindowDeminiaturizedNotification = @"AXWindowDeminiaturized";
+NSString *const NSAccessibilityUIElementDestroyedNotification = @"AXUIElementDestroyed";
+NSString *const NSAccessibilityApplicationActivatedNotification = @"AXApplicationActivated";
+NSString *const NSAccessibilityApplicationDeactivatedNotification = @"AXApplicationDeactivated";
+NSString *const NSAccessibilityApplicationHiddenNotification = @"AXApplicationHidden";
+NSString *const NSAccessibilityApplicationShownNotification = @"AXApplicationShown";
