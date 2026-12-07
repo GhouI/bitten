@@ -234,3 +234,18 @@ extension NSEvent {
     return SpecialKey(rawValue: Int(code))
   }
 }
+
+public protocol _AppKitKitNumericRawRepresentable: RawRepresentable, Comparable
+  where RawValue: Comparable, RawValue: Numeric {}
+
+extension _AppKitKitNumericRawRepresentable {
+  public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+  public static func + (lhs: Self, rhs: RawValue) -> Self { Self(rawValue: lhs.rawValue + rhs)! }
+  public static func + (lhs: RawValue, rhs: Self) -> Self { Self(rawValue: lhs + rhs.rawValue)! }
+  public static func - (lhs: Self, rhs: RawValue) -> Self { Self(rawValue: lhs.rawValue - rhs)! }
+  public static func - (lhs: Self, rhs: Self) -> RawValue { lhs.rawValue - rhs.rawValue }
+  public static func += (lhs: inout Self, rhs: RawValue) { lhs = Self(rawValue: lhs.rawValue + rhs)! }
+  public static func -= (lhs: inout Self, rhs: RawValue) { lhs = Self(rawValue: lhs.rawValue - rhs)! }
+}
+
+extension NSLayoutConstraint.Priority: _AppKitKitNumericRawRepresentable {}
