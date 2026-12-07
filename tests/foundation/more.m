@@ -229,6 +229,21 @@ int main(int argc, char **argv) {
         CHECK(nan._length == 0 && nan._isNegative && isnan([[NSDecimalNumber decimalNumberWithDecimal:nan] doubleValue]));
         NSDecimal zero = [NSDecimalNumber zero].decimalValue;
         CHECK(zero._length == 0 && !zero._isNegative);
+
+        /* NSSortDescriptor on NSArray, NSMutableArray, and NSSet */
+        Class SD = NSClassFromString(@"NSSortDescriptor");
+        CHECK(SD != Nil);
+        id sdAsc = ((id (*)(id, SEL, id, BOOL))objc_msgSend)(SD, @selector(sortDescriptorWithKey:ascending:), @"v", YES);
+        id sdDesc = ((id (*)(id, SEL))objc_msgSend)(sdAsc, @selector(reversedSortDescriptor));
+        NSArray *rows = @[ @{@"v": @30}, @{@"v": @10}, @{@"v": @20} ];
+        NSArray *asc = ((id (*)(id, SEL, id))objc_msgSend)(rows, @selector(sortedArrayUsingDescriptors:), @[sdAsc]);
+        CHECK([asc[0][@"v"] intValue] == 10 && [asc[1][@"v"] intValue] == 20 && [asc[2][@"v"] intValue] == 30);
+        NSMutableArray *mut = [rows mutableCopy];
+        ((void (*)(id, SEL, id))objc_msgSend)(mut, @selector(sortUsingDescriptors:), @[sdDesc]);
+        CHECK([mut[0][@"v"] intValue] == 30 && [mut[2][@"v"] intValue] == 10);
+        NSSet *set = [NSSet setWithArray:rows];
+        NSArray *fromSet = ((id (*)(id, SEL, id))objc_msgSend)(set, @selector(sortedArrayUsingDescriptors:), @[sdAsc]);
+        CHECK(fromSet.count == 3 && [fromSet[0][@"v"] intValue] == 10 && [fromSet[2][@"v"] intValue] == 30);
     }
     puts("foundation more ok");
     return 0;
