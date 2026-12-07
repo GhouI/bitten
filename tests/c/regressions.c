@@ -36,6 +36,49 @@ void CFRelease(Ref);
 Ref CFAutorelease(Ref);
 void *IOBSDNameMatching(unsigned int, unsigned int, const char *);
 void _os_activity_initiate_f(void *, const char *, unsigned int, void *, void (*)(void *));
+int usleep(unsigned int);
+struct ca_addr { uint32_t sel, scope, elem; };
+struct ca_asbd {
+    double rate;
+    uint32_t fmt, flags, bpp, fpp, bpf, ch, bpc, res;
+};
+struct ca_buf { uint32_t ch, sz; void *data; };
+struct ca_abl { uint32_t n; struct ca_buf bufs[1]; };
+struct ca_rcb { int32_t (*fn)(void *, uint32_t *, const void *, uint32_t, uint32_t, struct ca_abl *); void *ctx; };
+struct ca_aqb { uint32_t cap; void *data; uint32_t sz; void *ud; uint32_t pcap; void *pd; uint32_t pcnt; };
+int32_t AudioObjectGetPropertyData(uint32_t, const struct ca_addr *, uint32_t, const void *, uint32_t *, void *);
+void *AudioComponentFindNext(void *, const void *);
+int32_t AudioComponentInstanceNew(void *, void **);
+int32_t AudioComponentInstanceDispose(void *);
+int32_t AudioUnitInitialize(void *);
+int32_t AudioUnitSetProperty(void *, uint32_t, uint32_t, uint32_t, const void *, uint32_t);
+int32_t AudioOutputUnitStart(void *);
+int32_t AudioOutputUnitStop(void *);
+int32_t AudioQueueNewOutput(const struct ca_asbd *, void (*)(void *, void *, struct ca_aqb *), void *, void *, void *, uint32_t, void **);
+int32_t AudioQueueAllocateBuffer(void *, uint32_t, struct ca_aqb **);
+int32_t AudioQueueEnqueueBuffer(void *, struct ca_aqb *, uint32_t, const void *);
+int32_t AudioQueueStart(void *, const void *);
+int32_t AudioQueueDispose(void *, uint8_t);
+int32_t AudioQueueFreeBuffer(void *, struct ca_aqb *);
+
+static volatile int au_callbacks;
+static int32_t au_render_cb(void *ctx, uint32_t *flags, const void *ts, uint32_t bus, uint32_t nframes, struct ca_abl *abl) {
+    (void)flags; (void)ts; (void)bus;
+    if (abl && abl->n >= 1 && abl->bufs[0].data && nframes > 0) {
+        float *s = (float *)abl->bufs[0].data;
+        s[0] = 0.25f;
+        au_callbacks++;
+    }
+    *(int *)ctx = 1;
+    return 0;
+}
+
+static volatile int aq_callbacks;
+static void aq_out_cb(void *ud, void *q, struct ca_aqb *buf) {
+    (void)q; (void)buf;
+    if (ud) *(int *)ud = 1;
+    aq_callbacks++;
+}
 struct d_utimbuf { int64_t actime; int64_t modtime; };
 int utime(const char *, const struct d_utimbuf *);
 int open(const char *, int, ...);
@@ -201,6 +244,41 @@ int main(void) {
     CHECK(xcontent != 0 && xcontent[0] == 'h' && xcontent[6] == 'b' && xcontent[12] == 0);
     xmlFree(xcontent);
     xmlFreeDoc(xdoc);
+
+    /* 9. CoreAudio HAL default output device, AudioUnit render loop, and AudioQueue. */
+    struct ca_addr def_out = { 0x644f7574u /* 'dOut' */, 0x676c6f62u, 0 };
+    uint32_t dev_id = 0, dev_sz = sizeof dev_id;
+    CHECK(AudioObjectGetPropertyData(1, &def_out, 0, 0, &dev_sz, &dev_id) == 0);
+    CHECK(dev_id == 2 && dev_sz == sizeof dev_id);
+
+    void *comp = AudioComponentFindNext(0, 0);
+    CHECK(comp != 0);
+    void *au = 0;
+    CHECK(AudioComponentInstanceNew(comp, &au) == 0 && au != 0);
+    struct ca_asbd asbd = { 48000.0, 0x6c70636du, 1, 8, 1, 8, 2, 32, 0 };
+    CHECK(AudioUnitSetProperty(au, 8, 0, 0, &asbd, sizeof asbd) == 0);
+    int au_ctx = 0;
+    struct ca_rcb rcb = { au_render_cb, &au_ctx };
+    CHECK(AudioUnitSetProperty(au, 23, 0, 0, &rcb, sizeof rcb) == 0);
+    CHECK(AudioUnitInitialize(au) == 0);
+    CHECK(AudioOutputUnitStart(au) == 0);
+    for (int i = 0; i < 50 && au_callbacks < 2; i++) usleep(5000);
+    CHECK(AudioOutputUnitStop(au) == 0);
+    CHECK(AudioComponentInstanceDispose(au) == 0);
+    CHECK(au_ctx == 1 && au_callbacks >= 1);
+
+    void *aq = 0;
+    int aq_ctx = 0;
+    CHECK(AudioQueueNewOutput(&asbd, aq_out_cb, &aq_ctx, 0, 0, 0, &aq) == 0 && aq != 0);
+    struct ca_aqb *aqb = 0;
+    CHECK(AudioQueueAllocateBuffer(aq, 2048, &aqb) == 0 && aqb != 0);
+    aqb->sz = 2048;
+    CHECK(AudioQueueEnqueueBuffer(aq, aqb, 0, 0) == 0);
+    CHECK(AudioQueueStart(aq, 0) == 0);
+    for (int i = 0; i < 50 && aq_callbacks < 1; i++) usleep(5000);
+    CHECK(AudioQueueDispose(aq, 1) == 0);
+    CHECK(AudioQueueFreeBuffer(aq, aqb) == 0);
+    CHECK(aq_ctx == 1 && aq_callbacks >= 1);
 
     puts("c regressions ok");
     return 0;
