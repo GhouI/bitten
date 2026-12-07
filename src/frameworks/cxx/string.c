@@ -756,6 +756,39 @@ DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED2Ev", d_ostream_dtor
 DX_EXPORT("__ZTv0_n24_NSt3__113basic_ostreamIcNS_11char_traitsIcEEED0Ev", d_ostream_dtor_del);
 DX_EXPORT("__ZTv0_n24_NSt3__113basic_ostreamIcNS_11char_traitsIcEEED1Ev", d_ostream_dtor);
 
+/* ---- std::__1::basic_istream<char> & basic_iostream<char> ---- */
+static void d_istream_dtor(void *self) { (void)self; }
+static void d_istream_dtor_del(void *self) { free(self); }
+static void d_istream_sentry_ctor(struct cxx_ostream_sentry *self, void *is, bool noskipws) {
+    (void)noskipws;
+    if (self) { self->ok = true; self->os = is; }
+}
+static void *d_istream_read(void *is, char *s, long n) {
+    struct cxx_ios_base *ios = ostream_ios(is);
+    if (!ios || !ios->rdbuf || !s || n <= 0) return is;
+    struct cxx_streambuf *sb = ios->rdbuf;
+    long got = 0;
+    if (sb->vptr && sb->vptr[8]) {
+        long (*xsgetn_fn)(void *, char *, long) = (long (*)(void *, char *, long))sb->vptr[8];
+        got = xsgetn_fn(sb, s, n);
+    }
+    if (got < n) ios->rdstate |= 3u; /* eofbit | failbit */
+    return is;
+}
+DX_EXPORT("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED0Ev", d_istream_dtor_del);
+DX_EXPORT("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED1Ev", d_istream_dtor);
+DX_EXPORT("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED2Ev", d_istream_dtor);
+DX_EXPORT("__ZTv0_n24_NSt3__113basic_istreamIcNS_11char_traitsIcEEED0Ev", d_istream_dtor_del);
+DX_EXPORT("__ZTv0_n24_NSt3__113basic_istreamIcNS_11char_traitsIcEEED1Ev", d_istream_dtor);
+DX_EXPORT("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE6sentryC1ERS3_b", d_istream_sentry_ctor);
+DX_EXPORT("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE6sentryC2ERS3_b", d_istream_sentry_ctor);
+DX_EXPORT("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE4readEPcl", d_istream_read);
+DX_EXPORT("__ZNSt3__114basic_iostreamIcNS_11char_traitsIcEEED0Ev", d_istream_dtor_del);
+DX_EXPORT("__ZNSt3__114basic_iostreamIcNS_11char_traitsIcEEED1Ev", d_istream_dtor);
+DX_EXPORT("__ZNSt3__114basic_iostreamIcNS_11char_traitsIcEEED2Ev", d_istream_dtor);
+DX_EXPORT("__ZTv0_n24_NSt3__114basic_iostreamIcNS_11char_traitsIcEEED0Ev", d_istream_dtor_del);
+DX_EXPORT("__ZTv0_n24_NSt3__114basic_iostreamIcNS_11char_traitsIcEEED1Ev", d_istream_dtor);
+
 /* ---- std::__1::cout, cerr, clog, cin ---- */
 
 struct cxx_stdio_buf {

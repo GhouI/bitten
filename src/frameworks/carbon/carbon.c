@@ -502,3 +502,8 @@ static CFTypeRef d_AXValueCreate(uint32_t type, const void *value) {
     return NULL;
 }
 DX_FN(AXValueCreate);
+
+static uint32_t d_GetCurrentKeyModifiers(void) { return 0; }
+DX_FN(GetCurrentKeyModifiers);
+static uint32_t d_GetCurrentEventKeyModifiers(void) { return 0; }
+DX_FN(GetCurrentEventKeyModifiers);
