@@ -820,6 +820,12 @@ static const char kTableCellViewKey;
     NSInteger selectionHighlightStyle, columnAutoresizingStyle, style, rowSizeStyle, clickedRow, clickedColumn;
     NSUInteger gridStyleMask;
     SEL doubleAction;
+    NSArray *sortDescriptors;
+    NSString *autosaveName;
+    BOOL autosaveTableColumns, verticalMotionCanBeginDrag;
+    NSInteger draggingFeedbackStyle;
+    __weak NSTableColumn *highlightedColumn;
+    id selectedIndexes;
 }
 @end
 @implementation BNTableState
@@ -834,6 +840,8 @@ static const char kTableCellViewKey;
         emptySel = YES;
         backgroundColor = [NSColor clearColor];
         gridColor = [NSColor separatorColor];
+        Class mcls = NSClassFromString(@"NSMutableIndexSet");
+        if (mcls) selectedIndexes = ((id (*)(id, SEL))objc_msgSend)(mcls, @selector(indexSet));
     }
     return self;
 }
@@ -859,13 +867,33 @@ static const char kTableKey;
 }
 - (NSInteger)selectedRow { return self._bn_tv->selectedRow; }
 - (void)selectRowIndexes:(id)indexes byExtendingSelection:(BOOL)extend {
-    (void)extend;
-    if (indexes && [indexes respondsToSelector:@selector(firstIndex)]) {
+    BNTableState *st = self._bn_tv;
+    if (st->selectedIndexes) {
+        if (!extend) ((void (*)(id, SEL))objc_msgSend)(st->selectedIndexes, @selector(removeAllIndexes));
+        if (indexes && [indexes respondsToSelector:@selector(firstIndex)]) {
+            NSUInteger cur = ((NSUInteger (*)(id, SEL))objc_msgSend)(indexes, @selector(firstIndex));
+            while (cur != NSNotFound) {
+                ((void (*)(id, SEL, NSUInteger))objc_msgSend)(st->selectedIndexes, @selector(addIndex:), cur);
+                if (![indexes respondsToSelector:@selector(indexGreaterThanIndex:)]) break;
+                cur = ((NSUInteger (*)(id, SEL, NSUInteger))objc_msgSend)(indexes, @selector(indexGreaterThanIndex:), cur);
+            }
+        }
+        NSUInteger idx = ((NSUInteger (*)(id, SEL))objc_msgSend)(st->selectedIndexes, @selector(firstIndex));
+        st->selectedRow = (idx == NSNotFound) ? -1 : (NSInteger)idx;
+    } else if (indexes && [indexes respondsToSelector:@selector(firstIndex)]) {
         NSUInteger idx = ((NSUInteger (*)(id, SEL))objc_msgSend)(indexes, @selector(firstIndex));
-        self._bn_tv->selectedRow = (idx == NSNotFound) ? -1 : (NSInteger)idx;
+        st->selectedRow = (idx == NSNotFound) ? -1 : (NSInteger)idx;
     }
+    self.needsDisplay = YES;
 }
-- (void)deselectAll:(id)sender { (void)sender; self._bn_tv->selectedRow = -1; }
+- (void)deselectAll:(id)sender {
+    (void)sender;
+    BNTableState *st = self._bn_tv;
+    if (st->selectedIndexes) ((void (*)(id, SEL))objc_msgSend)(st->selectedIndexes, @selector(removeAllIndexes));
+    st->selectedRow = -1;
+    self.needsDisplay = YES;
+}
+- (BOOL)isFlipped { return YES; }
 - (void)reloadData { self.needsDisplay = YES; }
 - (CGFloat)rowHeight { return self._bn_tv->rowHeight; }
 - (void)setRowHeight:(CGFloat)h { self._bn_tv->rowHeight = h; }
@@ -916,13 +944,156 @@ static const char kTableKey;
 - (NSInteger)clickedRow { return self._bn_tv->clickedRow; }
 - (NSInteger)clickedColumn { return self._bn_tv->clickedColumn; }
 - (id)selectedRowIndexes {
+    BNTableState *st = self._bn_tv;
+    if (st->selectedIndexes) return [st->selectedIndexes copy];
     Class cls = NSClassFromString(@"NSIndexSet");
     if (!cls) return nil;
-    NSInteger r = self._bn_tv->selectedRow;
-    if (r >= 0) return ((id (*)(id, SEL, NSUInteger))objc_msgSend)(cls, @selector(indexSetWithIndex:), (NSUInteger)r);
-    return ((id (*)(id, SEL))objc_msgSend)(cls, @selector(indexSet));
+    return st->selectedRow >= 0
+        ? ((id (*)(id, SEL, NSUInteger))objc_msgSend)(cls, @selector(indexSetWithIndex:), (NSUInteger)st->selectedRow)
+        : ((id (*)(id, SEL))objc_msgSend)(cls, @selector(indexSet));
 }
-- (void)deselectRow:(NSInteger)row { if (self._bn_tv->selectedRow == row) self._bn_tv->selectedRow = -1; }
+- (BOOL)isRowSelected:(NSInteger)row {
+    if (row < 0) return NO;
+    BNTableState *st = self._bn_tv;
+    if (st->selectedIndexes)
+        return ((BOOL (*)(id, SEL, NSUInteger))objc_msgSend)(st->selectedIndexes, @selector(containsIndex:), (NSUInteger)row);
+    return st->selectedRow == row;
+}
+- (NSInteger)numberOfSelectedRows {
+    BNTableState *st = self._bn_tv;
+    if (st->selectedIndexes) return (NSInteger)((NSUInteger (*)(id, SEL))objc_msgSend)(st->selectedIndexes, @selector(count));
+    return st->selectedRow >= 0 ? 1 : 0;
+}
+- (void)deselectRow:(NSInteger)row {
+    BNTableState *st = self._bn_tv;
+    if (st->selectedIndexes) {
+        if (row >= 0) ((void (*)(id, SEL, NSUInteger))objc_msgSend)(st->selectedIndexes, @selector(removeIndex:), (NSUInteger)row);
+        NSUInteger first = ((NSUInteger (*)(id, SEL))objc_msgSend)(st->selectedIndexes, @selector(firstIndex));
+        st->selectedRow = (first == NSNotFound) ? -1 : (NSInteger)first;
+    } else if (st->selectedRow == row) {
+        st->selectedRow = -1;
+    }
+}
+- (CGFloat)_bn_rowStep:(NSInteger)row {
+    BNTableState *st = self._bn_tv;
+    CGFloat h = st->rowHeight > 0 ? st->rowHeight : 17.0;
+    id del = st->delegate;
+    if (del && [del respondsToSelector:@selector(tableView:heightOfRow:)]) {
+        CGFloat dh = ((CGFloat (*)(id, SEL, id, NSInteger))objc_msgSend)(del, @selector(tableView:heightOfRow:), self, row);
+        if (dh > 0) h = dh;
+    }
+    return h + st->intercellSpacing.height;
+}
+- (NSRect)rectOfRow:(NSInteger)row {
+    NSInteger n = self.numberOfRows;
+    if (row < 0 || row >= n) return NSZeroRect;
+    CGFloat y = 0;
+    id del = self._bn_tv->delegate;
+    BOOL customH = (del && [del respondsToSelector:@selector(tableView:heightOfRow:)]);
+    if (customH) {
+        for (NSInteger r = 0; r < row; r++) y += [self _bn_rowStep:r];
+    } else {
+        y = row * [self _bn_rowStep:0];
+    }
+    CGFloat step = [self _bn_rowStep:row];
+    return NSMakeRect(0, y, self.bounds.size.width, step);
+}
+- (NSRect)rectOfColumn:(NSInteger)col {
+    NSArray<NSTableColumn *> *cols = self._bn_tv->columns;
+    if (col < 0 || col >= (NSInteger)cols.count) return NSZeroRect;
+    CGFloat sp = self._bn_tv->intercellSpacing.width;
+    CGFloat x = 0;
+    for (NSInteger c = 0; c < col; c++) x += cols[(NSUInteger)c].width + sp;
+    return NSMakeRect(x, 0, cols[(NSUInteger)col].width + sp, self.bounds.size.height);
+}
+- (NSRect)frameOfCellAtColumn:(NSInteger)col row:(NSInteger)row {
+    NSRect rr = [self rectOfRow:row];
+    NSRect cr = [self rectOfColumn:col];
+    if (NSIsEmptyRect(rr) || NSIsEmptyRect(cr)) return NSZeroRect;
+    NSSize sp = self._bn_tv->intercellSpacing;
+    return NSMakeRect(cr.origin.x + sp.width * 0.5, rr.origin.y + sp.height * 0.5,
+                      fmax(0, cr.size.width - sp.width), fmax(0, rr.size.height - sp.height));
+}
+- (NSRange)rowsInRect:(NSRect)rect {
+    NSInteger n = self.numberOfRows;
+    if (n <= 0 || rect.size.height <= 0) return NSMakeRange(0, 0);
+    CGFloat minY = NSMinY(rect), maxY = NSMaxY(rect);
+    NSInteger first = -1, last = -1;
+    CGFloat y = 0;
+    for (NSInteger r = 0; r < n; r++) {
+        CGFloat step = [self _bn_rowStep:r];
+        if (y + step > minY && y < maxY) {
+            if (first < 0) first = r;
+            last = r;
+        }
+        y += step;
+        if (y >= maxY) break;
+    }
+    if (first < 0) return NSMakeRange(0, 0);
+    return NSMakeRange((NSUInteger)first, (NSUInteger)(last - first + 1));
+}
+- (NSInteger)rowAtPoint:(NSPoint)point {
+    NSInteger n = self.numberOfRows;
+    if (n <= 0 || point.y < 0) return -1;
+    CGFloat y = 0;
+    for (NSInteger r = 0; r < n; r++) {
+        CGFloat step = [self _bn_rowStep:r];
+        if (point.y >= y && point.y < y + step) return r;
+        y += step;
+    }
+    return -1;
+}
+- (NSInteger)columnAtPoint:(NSPoint)point {
+    NSArray<NSTableColumn *> *cols = self._bn_tv->columns;
+    CGFloat sp = self._bn_tv->intercellSpacing.width;
+    CGFloat x = 0;
+    for (NSUInteger c = 0; c < cols.count; c++) {
+        CGFloat w = cols[c].width + sp;
+        if (point.x >= x && point.x < x + w) return (NSInteger)c;
+        x += w;
+    }
+    return -1;
+}
+- (NSInteger)columnWithIdentifier:(NSString *)identifier {
+    NSArray<NSTableColumn *> *cols = self._bn_tv->columns;
+    for (NSUInteger c = 0; c < cols.count; c++) {
+        if ([cols[c].identifier isEqualToString:identifier]) return (NSInteger)c;
+    }
+    return -1;
+}
+- (NSTableColumn *)tableColumnWithIdentifier:(NSString *)identifier {
+    NSInteger idx = [self columnWithIdentifier:identifier];
+    return idx >= 0 ? self._bn_tv->columns[(NSUInteger)idx] : nil;
+}
+- (id)columnIndexesInRect:(NSRect)rect {
+    Class mcls = NSClassFromString(@"NSMutableIndexSet");
+    id set = mcls ? ((id (*)(id, SEL))objc_msgSend)(mcls, @selector(indexSet)) : nil;
+    if (!set) return nil;
+    NSArray<NSTableColumn *> *cols = self._bn_tv->columns;
+    CGFloat sp = self._bn_tv->intercellSpacing.width, x = 0;
+    for (NSUInteger c = 0; c < cols.count; c++) {
+        CGFloat w = cols[c].width + sp;
+        if (x + w > NSMinX(rect) && x < NSMaxX(rect))
+            ((void (*)(id, SEL, NSUInteger))objc_msgSend)(set, @selector(addIndex:), c);
+        x += w;
+    }
+    return set;
+}
+- (void)noteNumberOfRowsChanged { self.needsDisplay = YES; }
+- (NSArray *)sortDescriptors { return self._bn_tv->sortDescriptors ?: @[]; }
+- (void)setSortDescriptors:(NSArray *)sd { self._bn_tv->sortDescriptors = [sd copy]; }
+- (NSString *)autosaveName { return self._bn_tv->autosaveName; }
+- (void)setAutosaveName:(NSString *)name { self._bn_tv->autosaveName = [name copy]; }
+- (BOOL)autosaveTableColumns { return self._bn_tv->autosaveTableColumns; }
+- (void)setAutosaveTableColumns:(BOOL)b { self._bn_tv->autosaveTableColumns = b; }
+- (NSTableColumn *)highlightedTableColumn { return self._bn_tv->highlightedColumn; }
+- (void)setHighlightedTableColumn:(NSTableColumn *)col { self._bn_tv->highlightedColumn = col; }
+- (void)setIndicatorImage:(NSImage *)img inTableColumn:(NSTableColumn *)col { (void)img; (void)col; }
+- (NSImage *)indicatorImageInTableColumn:(NSTableColumn *)col { (void)col; return nil; }
+- (NSInteger)draggingDestinationFeedbackStyle { return self._bn_tv->draggingFeedbackStyle; }
+- (void)setDraggingDestinationFeedbackStyle:(NSInteger)s { self._bn_tv->draggingFeedbackStyle = s; }
+- (BOOL)verticalMotionCanBeginDrag { return self._bn_tv->verticalMotionCanBeginDrag; }
+- (void)setVerticalMotionCanBeginDrag:(BOOL)b { self._bn_tv->verticalMotionCanBeginDrag = b; }
 - (void)scrollRowToVisible:(NSInteger)row { (void)row; }
 - (void)sizeLastColumnToFit {}
 - (void)beginUpdates {}

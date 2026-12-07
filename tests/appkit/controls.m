@@ -54,6 +54,12 @@
 }
 @end
 
+@interface DummyDS : NSObject
+@end
+@implementation DummyDS
+- (NSInteger)numberOfRowsInTableView:(id)tv { (void)tv; return 5; }
+@end
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -217,6 +223,20 @@ int main(void) {
         CHECK(((NSUInteger (*)(id, SEL))objc_msgSend)(bc, @selector(highlightsBy)) == 3);
         ((void (*)(id, SEL, BOOL))objc_msgSend)(bc, @selector(setTransparent:), YES);
         CHECK(((BOOL (*)(id, SEL))objc_msgSend)(bc, @selector(isTransparent)) == YES);
+
+        /* NSTableView geometry & selection. */
+        NSTableView *tv = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 300, 120)];
+        DummyDS *ds = [DummyDS new];
+        ((void (*)(id, SEL, id))objc_msgSend)(tv, @selector(setDataSource:), ds);
+        ((void (*)(id, SEL, CGFloat))objc_msgSend)(tv, @selector(setRowHeight:), 20.0);
+        ((void (*)(id, SEL, NSSize))objc_msgSend)(tv, @selector(setIntercellSpacing:), NSMakeSize(2, 2));
+        NSRange vis = ((NSRange (*)(id, SEL, NSRect))objc_msgSend)(tv, @selector(rowsInRect:), NSMakeRect(0, 22, 300, 44));
+        CHECK(vis.location == 1 && vis.length == 2);
+        CHECK(((NSInteger (*)(id, SEL, NSPoint))objc_msgSend)(tv, @selector(rowAtPoint:), NSMakePoint(10, 50)) == 2);
+        id sel = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(NSClassFromString(@"NSIndexSet"), @selector(indexSetWithIndex:), 2);
+        ((void (*)(id, SEL, id, BOOL))objc_msgSend)(tv, @selector(selectRowIndexes:byExtendingSelection:), sel, NO);
+        CHECK(((BOOL (*)(id, SEL, NSInteger))objc_msgSend)(tv, @selector(isRowSelected:), 2));
+        CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(tv, @selector(numberOfSelectedRows)) == 1);
 
         puts("appkit controls ok");
     }
