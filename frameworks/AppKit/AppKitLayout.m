@@ -806,6 +806,89 @@ void bn_layout_tree(NSView *root) {
     in_pass = NO;
 }
 
+/* Minimum size of `root` that satisfies all constraints in its subtree,
+ * without mutating any view frames. Matches AppKit's -[NSView fittingSize]. */
+NSSize bn_fitting_size(NSView *root) {
+    if (!root) return NSZeroSize;
+    NSSize fallback = root.intrinsicContentSize;
+    NSSize def = NSMakeSize(fallback.width == NSViewNoIntrinsicMetric ? root.frame.size.width : fallback.width,
+                            fallback.height == NSViewNoIntrinsicMetric ? root.frame.size.height : fallback.height);
+    if (in_pass) return def;
+    @autoreleasepool {
+        [root updateConstraintsForSubtreeIfNeeded];
+        NSMutableArray *all = [NSMutableArray array];
+        collect(root, all);
+        if (!all.count) return def;
+        BNLayoutPass *P = [BNLayoutPass new];
+        P->_s = bn_solver_new();
+        P->_items = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality |
+                                                       NSPointerFunctionsStrongMemory
+                                          valueOptions:NSPointerFunctionsStrongMemory];
+        P->_root = root;
+        NSMutableArray *usable = [NSMutableArray array];
+        for (NSLayoutConstraint *c in all) {
+            if (!c.firstAnchor || !anchor_in_tree(c.firstAnchor, root) ||
+                (c.secondAnchor && !anchor_in_tree(c.secondAnchor, root)))
+                continue;
+            [usable addObject:c];
+            register_anchor_items(P, c.firstAnchor);
+            register_anchor_items(P, c.secondAnchor);
+        }
+        if (!usable.count) return def;
+        Vars rv = [P _bn_vars:root];
+        NSArray *items = [[P->_items keyEnumerator] allObjects];
+        for (id item in items) {
+            Vars x = [P _bn_vars:item];
+            if (item == root) {
+                eq(P, x.l, 1, 0, 0, 0, NSLayoutPriorityRequired);
+                eq(P, x.t, 1, 0, 0, 0, NSLayoutPriorityRequired);
+                Expr w0 = {{x.w}, {1}, 1, 0}, h0 = {{x.h}, {1}, 1, 0};
+                add(P, &w0, BN_GE, NSLayoutPriorityRequired);
+                add(P, &h0, BN_GE, NSLayoutPriorityRequired);
+                /* Pull root toward 0 at FittingSizeCompression (50), weaker than
+                 * content compression resistance (750) and hugging (250). */
+                eq(P, x.w, 1, 0, 0, 0, 50);
+                eq(P, x.h, 1, 0, 0, 0, 50);
+                NSSize isz = root.intrinsicContentSize;
+                if (isz.width != NSViewNoIntrinsicMetric && isz.width >= 0) {
+                    Expr e = {{x.w}, {1}, 1, -isz.width};
+                    add(P, &e, BN_LE, [root contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationHorizontal]);
+                    add(P, &e, BN_GE, [root contentCompressionResistancePriorityForOrientation:NSLayoutConstraintOrientationHorizontal]);
+                }
+                if (isz.height != NSViewNoIntrinsicMetric && isz.height >= 0) {
+                    Expr e = {{x.h}, {1}, 1, -isz.height};
+                    add(P, &e, BN_LE, [root contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationVertical]);
+                    add(P, &e, BN_GE, [root contentCompressionResistancePriorityForOrientation:NSLayoutConstraintOrientationVertical]);
+                }
+            } else if ([item isKindOfClass:[NSLayoutGuide class]]) {
+                NSLayoutGuide *g = item;
+                NSView *o = g.owningView;
+                Vars ov = [P _bn_vars:o];
+                NSEdgeInsets in = NSEdgeInsetsZero;
+                if (g == objc_getAssociatedObject(o, &kSafeGuide)) in = o.safeAreaInsets;
+                BOOL builtIn = g == objc_getAssociatedObject(o, &kSafeGuide) ||
+                               g == objc_getAssociatedObject(o, &kMarginsGuide);
+                if (builtIn) {
+                    eq(P, x.l, 1, ov.l, -1, in.left, NSLayoutPriorityRequired);
+                    eq(P, x.t, 1, ov.t, -1, in.top, NSLayoutPriorityRequired);
+                    eq(P, x.w, 1, ov.w, -1, -(in.left + in.right), NSLayoutPriorityRequired);
+                    eq(P, x.h, 1, ov.h, -1, -(in.top + in.bottom), NSLayoutPriorityRequired);
+                }
+            } else {
+                NSView *v = item;
+                if (v.translatesAutoresizingMaskIntoConstraints) autoresizing(P, v);
+                else intrinsic(P, v);
+            }
+        }
+        for (NSLayoutConstraint *c in usable) add_constraint(P, c);
+        CGFloat w = bn_solver_value(P->_s, rv.w);
+        CGFloat h = bn_solver_value(P->_s, rv.h);
+        if (w < 0 || isnan(w)) w = 0;
+        if (h < 0 || isnan(h)) h = 0;
+        return NSMakeSize(ceil(w), ceil(h));
+    }
+}
+
 /* ---- stack views ---- */
 
 @implementation NSStackView {

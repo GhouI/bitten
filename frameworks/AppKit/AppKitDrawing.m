@@ -365,8 +365,8 @@ static CGPathRef bn_rounded(CGRect r, CGFloat radius) CF_RETURNS_RETAINED {
 }
 /* Fills the background and saves the state, clipped to the corners when the
  * layer masks; bn_layer_border's caller restores it. */
-static void bn_layer_background(BNBackingLayer *layer, CGContextRef c, CGRect b) {
-    CGColorRef bg = layer.backgroundColor;
+static void bn_layer_background(BNBackingLayer *layer, CGContextRef c, CGRect b, BOOL skipBg) {
+    CGColorRef bg = skipBg ? NULL : layer.backgroundColor;
     if (bg && CGColorGetAlpha(bg) > 0) {
         CGPathRef p = bn_rounded(b, layer.cornerRadius);
         CGContextSaveGState(c);
@@ -535,7 +535,9 @@ static void profile_add(id view, double ms) {
         CGContextBeginTransparencyLayerWithRect(c, b, NULL);
     }
     if (layer) {
-        bn_layer_background(layer, c, b);
+        /* NSVisualEffectView paints its own translucent material instead of
+         * any placeholder layer.backgroundColor set behind it. */
+        bn_layer_background(layer, c, b, [self isKindOfClass:[NSVisualEffectView class]]);
         /* In the view's upright space: the layer's top is the view's top. */
         CGContextSaveGState(c);
         if (flipped) {

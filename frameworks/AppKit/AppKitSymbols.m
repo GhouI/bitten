@@ -731,6 +731,123 @@ static int glyph(struct pen *p, const struct sym *s) {
         CGPathCloseSubpath(p->fill);
         return 1;
     }
+    bool filled = has(s, "fill");
+    if (!strcmp(b, "cpu")) {
+        /* Processor die with pins on all four sides */
+        box(p, 0.24, 0.24, 0.52, 0.52, 0.08);
+        if (filled) CGPathAddRoundedRect(p->fill, &p->m, CGRectMake(0.36, 0.36, 0.28, 0.28), 0.04, 0.04);
+        else box(p, 0.36, 0.36, 0.28, 0.28, 0.04);
+        for (int i = 0; i < 3; i++) {
+            CGFloat t = 0.34 + i * 0.16;
+            seg(p, t, 0.10, t, 0.24);
+            seg(p, t, 0.76, t, 0.90);
+            seg(p, 0.10, t, 0.24, t);
+            seg(p, 0.76, t, 0.90, t);
+        }
+        return 1;
+    }
+    if (!strcmp(b, "memorychip")) {
+        /* RAM chip with horizontal pins on left and right */
+        box(p, 0.24, 0.16, 0.52, 0.68, 0.08);
+        if (filled) CGPathAddRoundedRect(p->fill, &p->m, CGRectMake(0.35, 0.28, 0.30, 0.44), 0.04, 0.04);
+        for (int i = 0; i < 4; i++) {
+            CGFloat y = 0.26 + i * 0.16;
+            seg(p, 0.10, y, 0.24, y);
+            seg(p, 0.76, y, 0.90, y);
+        }
+        return 1;
+    }
+    if (!strcmp(b, "tv") || !strcmp(b, "display")) {
+        /* Monitor screen with stand */
+        if (filled) CGPathAddRoundedRect(p->fill, &p->m, CGRectMake(0.10, 0.16, 0.80, 0.54), 0.08, 0.08);
+        else box(p, 0.10, 0.16, 0.80, 0.54, 0.08);
+        seg(p, 0.50, 0.70, 0.50, 0.84);
+        seg(p, 0.30, 0.84, 0.70, 0.84);
+        return 1;
+    }
+    if (!strcmp(b, "opticaldiscdrive") || !strcmp(b, "internaldrive") || !strcmp(b, "externaldrive")) {
+        /* Drive enclosure with slot / activity LED */
+        box(p, 0.10, 0.24, 0.80, 0.52, 0.10);
+        seg(p, 0.10, 0.56, 0.90, 0.56);
+        dot(p, 0.76, 0.66, 0.045);
+        seg(p, 0.22, 0.66, 0.56, 0.66);
+        return 1;
+    }
+    if (!strcmp(b, "fanblades") || !strcmp(b, "fan")) {
+        /* 4-blade cooling fan */
+        dot(p, 0.50, 0.50, 0.10);
+        for (int k = 0; k < 4; k++) {
+            CGFloat a = k * M_PI / 2 + 0.35;
+            CGFloat cx = 0.50 + 0.23 * cos(a), cy = 0.50 + 0.23 * sin(a);
+            if (filled) CGPathAddEllipseInRect(p->fill, &p->m, CGRectMake(cx - 0.14, cy - 0.14, 0.28, 0.28));
+            else ring(p, cx, cy, 0.14);
+        }
+        return 1;
+    }
+    if (!strcmp(b, "server")) {
+        /* Stacked 3U server rack */
+        for (int i = 0; i < 3; i++) {
+            CGFloat y = 0.12 + i * 0.28;
+            box(p, 0.12, y, 0.76, 0.20, 0.05);
+            dot(p, 0.24, y + 0.10, 0.035);
+            seg(p, 0.36, y + 0.10, 0.78, y + 0.10);
+        }
+        return 1;
+    }
+    if (!strcmp(b, "chart") && has(s, "bar")) {
+        /* Three ascending bar chart columns */
+        CGMutablePathRef t = filled ? p->fill : p->stroke;
+        CGPathAddRoundedRect(t, &p->m, CGRectMake(0.14, 0.54, 0.18, 0.32), 0.03, 0.03);
+        CGPathAddRoundedRect(t, &p->m, CGRectMake(0.41, 0.34, 0.18, 0.52), 0.03, 0.03);
+        CGPathAddRoundedRect(t, &p->m, CGRectMake(0.68, 0.16, 0.18, 0.70), 0.03, 0.03);
+        return 1;
+    }
+    if (!strcmp(b, "heart")) {
+        CGMutablePathRef t = filled ? p->fill : p->stroke;
+        CGPathMoveToPoint(t, &p->m, 0.50, 0.84);
+        CGPathAddCurveToPoint(t, &p->m, 0.18, 0.62, 0.10, 0.42, 0.14, 0.28);
+        CGPathAddCurveToPoint(t, &p->m, 0.18, 0.14, 0.38, 0.14, 0.50, 0.30);
+        CGPathAddCurveToPoint(t, &p->m, 0.62, 0.14, 0.82, 0.14, 0.86, 0.28);
+        CGPathAddCurveToPoint(t, &p->m, 0.90, 0.42, 0.82, 0.62, 0.50, 0.84);
+        CGPathCloseSubpath(t);
+        return 1;
+    }
+    if (!strcmp(b, "ladybug")) {
+        /* Ladybug body, head, center wing line, and legs */
+        ring(p, 0.50, 0.56, 0.26);
+        dot(p, 0.50, 0.26, 0.10);
+        seg(p, 0.50, 0.32, 0.50, 0.82);
+        dot(p, 0.38, 0.50, 0.04);
+        dot(p, 0.62, 0.50, 0.04);
+        dot(p, 0.40, 0.66, 0.04);
+        dot(p, 0.60, 0.66, 0.04);
+        seg(p, 0.14, 0.44, 0.26, 0.48);
+        seg(p, 0.74, 0.48, 0.86, 0.44);
+        seg(p, 0.12, 0.60, 0.24, 0.60);
+        seg(p, 0.76, 0.60, 0.88, 0.60);
+        seg(p, 0.16, 0.74, 0.28, 0.70);
+        seg(p, 0.72, 0.70, 0.84, 0.74);
+        return 1;
+    }
+    if (!strcmp(b, "thermometer")) {
+        /* Thermometer bulb + stem + mercury column */
+        box(p, 0.40, 0.10, 0.20, 0.56, 0.10);
+        if (filled) dot(p, 0.50, 0.74, 0.18);
+        else ring(p, 0.50, 0.74, 0.18);
+        seg(p, 0.50, 0.34, 0.50, 0.74);
+        dot(p, 0.50, 0.74, 0.09);
+        return 1;
+    }
+    if (!strcmp(b, "circle") && has(s, "grid")) {
+        /* circle.grid.3x3(.fill): 3x3 matrix of dots */
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++) {
+                CGFloat cx = 0.22 + c * 0.28, cy = 0.22 + r * 0.28;
+                if (filled) dot(p, cx, cy, 0.09);
+                else ring(p, cx, cy, 0.085);
+            }
+        return 1;
+    }
     if (!strcmp(b, "circle") || !strcmp(b, "square") || !strcmp(b, "app")) {
         /* The bare shape; its fill comes from draw_symbol. */
         return 2;
@@ -781,7 +898,7 @@ static void draw_symbol_plain(CGContextRef c, const char *name, double x, double
     CGFloat lw = fmax(1, side * 0.085);
 
     struct pen container = {CGPathCreateMutable(), CGPathCreateMutable(), unit};
-    if (circled || base_is(&s, "circle")) {
+    if (circled || (base_is(&s, "circle") && !has(&s, "grid"))) {
         CGRect e = CGRectMake(0.08, 0.08, 0.84, 0.84);
         CGPathAddEllipseInRect(filled ? container.fill : container.stroke, &unit, e);
     } else if (squared || (base_is(&s, "square") && !own_square) || base_is(&s, "app")) {
@@ -822,7 +939,7 @@ static void draw_symbol_plain(CGContextRef c, const char *name, double x, double
 
     /* The glyph, smaller inside a container. */
     CGAffineTransform inner = unit;
-    if (boxed && !(base_is(&s, "circle") || (base_is(&s, "square") && !own_square) || base_is(&s, "app")))
+    if (boxed && !((base_is(&s, "circle") && !has(&s, "grid")) || (base_is(&s, "square") && !own_square) || base_is(&s, "app")))
         inner = CGAffineTransformConcat(CGAffineTransformMake(0.56, 0, 0, 0.56, 0.22, 0.22), unit);
     struct pen glyphpen = {CGPathCreateMutable(), CGPathCreateMutable(), inner};
     int known = glyph(&glyphpen, &s);

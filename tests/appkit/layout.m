@@ -303,6 +303,21 @@ int main(void) {
     NSView *fresh = [NSView new];
     CHECK(!fresh.needsUpdateConstraints);
 
+    /* fittingSize solves constraints on a zero-height NSStackView without mutating frames. */
+    NSStackView *vstack = [[NSStackView alloc] initWithFrame:NSMakeRect(0, 0, 280, 0)];
+    vstack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    vstack.spacing = 10;
+    NSView *fs1 = auto_view(), *fs2 = auto_view();
+    [fs1.widthAnchor constraintEqualToConstant:280].active = YES;
+    [fs1.heightAnchor constraintEqualToConstant:120].active = YES;
+    [fs2.widthAnchor constraintEqualToConstant:280].active = YES;
+    [fs2.heightAnchor constraintEqualToConstant:80].active = YES;
+    [vstack addArrangedSubview:fs1];
+    [vstack addArrangedSubview:fs2];
+    NSSize fitSz = vstack.fittingSize;
+    CHECK(fabs(fitSz.width - 280) < 1.0 && fabs(fitSz.height - 210) < 1.0);
+    CHECK(fabs(vstack.frame.size.height - 0) < 0.5);
+
     printf("layout ok\n");
     return 0;
 }

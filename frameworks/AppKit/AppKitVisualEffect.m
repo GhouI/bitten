@@ -2,6 +2,7 @@
  * material's tint over what is behind (there is no blur). */
 
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 
 @implementation NSVisualEffectView {
@@ -68,6 +69,11 @@
      * the material is all but opaque. */
     alpha = [self _bn_blurredBehind] ? MIN(alpha, 0.8) : MAX(alpha, 0.96);
     [[NSColor colorWithWhite:dark ? 0.15 : 0.93 alpha:alpha] setFill];
-    NSRectFill(self.bounds);
+    CGFloat radius = self.layer ? self.layer.cornerRadius : 0;
+    if (radius > 0) {
+        [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:radius yRadius:radius] fill];
+    } else {
+        NSRectFill(self.bounds);
+    }
 }
 @end

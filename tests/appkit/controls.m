@@ -120,16 +120,16 @@ int main(void) {
         [well deactivate];
         CHECK(!well.isActive);
 
-        /* Icon-only NSButton created via initWithFrame: + setImage: uses NSImageOnly
-         * instead of drawing default "Button" text; explicit title keeps NSImageLeft. */
+        /* Matches macOS NSButtonCell: setImage: when imagePosition is NSNoImage
+         * switches to NSImageOnly even if title was set; buttonWithTitle:image:
+         * uses NSImageLeading. */
         NSImage *sym = [NSImage imageWithSystemSymbolName:@"gearshape" accessibilityDescription:nil];
         NSButton *iconBtn = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 18, 18)];
+        iconBtn.title = @"Settings";
         iconBtn.image = sym;
         CHECK(iconBtn.imagePosition == NSImageOnly);
-        NSButton *titledBtn = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 80, 24)];
-        titledBtn.title = @"Settings";
-        titledBtn.image = sym;
-        CHECK(titledBtn.imagePosition == NSImageLeft);
+        NSButton *titledBtn = [NSButton buttonWithTitle:@"Settings" image:sym target:nil action:NULL];
+        CHECK(titledBtn.imagePosition == NSImageLeading);
 
         /* NSSlider updates doubleValue and fires action on mouse events. */
         NSWindow *sw = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 220, 60)
