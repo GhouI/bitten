@@ -113,6 +113,11 @@ static NSFont *font(NSString *name, CGFloat size) {
 - (NSFont *)verticalFont { return self; }
 - (NSFont *)screenFont { return self; }
 - (NSFont *)printerFont { return self; }
+- (NSFont *)fontWithSize:(CGFloat)fontSize {
+    CGFloat sz = fontSize > 0 ? fontSize : self.pointSize;
+    CTFontRef f = CTFontCreateCopyWithAttributes(CT(self), sz, NULL, NULL);
+    return f ? (__bridge_transfer NSFont *)f : [NSFont systemFontOfSize:sz];
+}
 - (const CGFloat *)matrix {
     static CGFloat m[6];
     CGFloat s = self.pointSize;

@@ -744,6 +744,9 @@ int main(void) {
         extern NSString *const NSAccessibilityLayoutChangedNotification;
         CHECK([NSAccessibilityUnknownSubrole isEqualToString:@"AXUnknown"]);
         CHECK([NSAccessibilityLayoutChangedNotification isEqualToString:@"AXLayoutChanged"]);
+        NSFont *f1 = [NSFont systemFontOfSize:13];
+        NSFont *f2 = ((id (*)(id, SEL, CGFloat))objc_msgSend)(f1, @selector(fontWithSize:), 20.0);
+        CHECK(f2 != nil && fabs(f2.pointSize - 20.0) < 0.1);
     }
 
     puts("AppKit basics ok");
