@@ -8,6 +8,9 @@ id objc_getClass(const char *);
 const char *class_getName(id);
 id class_getSuperclass(id);
 id object_getClass(id);
+id object_setClass(id, id);
+id objc_allocateClassPair(id, const char *, unsigned long);
+void objc_registerClassPair(id);
 void *sel_registerName(const char *);
 id objc_retain(id);
 void objc_release(id);
@@ -42,6 +45,7 @@ id swift_dynamicCastObjCClassMetatype(id, id);
 const unsigned long *swift_getObjCClassMetadata(id);
 id swift_getObjCClassFromMetadata(const void *);
 id swift_getObjCClassFromObject(id);
+const void *swift_getObjectType(id);
 extern char OBJC_CLASS_$__TtCs12_SwiftObject[];
 
 static long notes[64];
@@ -147,6 +151,16 @@ int main(void) {
     CHECK(swift_getObjCClassFromMetadata(wrap) == objc_getClass("NSObject"));
     CHECK(swift_getObjCClassFromMetadata(cls) == cls);
     CHECK(swift_getObjCClassFromObject(t) == cls && swift_getObjCClassFromObject(ns) == objc_getClass("NSObject"));
+    // KVO isa-swizzled subclasses (NSKVONotifying_*) must be unwrapped so Swift
+    // super calls via objc_msgSendSuper2 don't recurse infinitely.
+    id kvo_sub = objc_allocateClassPair(objc_getClass("NSObject"), "NSKVONotifying_NSObject", 0);
+    CHECK(kvo_sub != NULL);
+    objc_registerClassPair(kvo_sub);
+    object_setClass(ns, kvo_sub);
+    CHECK(object_getClass(ns) == kvo_sub);
+    CHECK(swift_getObjCClassFromMetadata(swift_getObjectType(ns)) == objc_getClass("NSObject"));
+    CHECK(swift_getObjCClassFromObject(ns) == objc_getClass("NSObject"));
+    object_setClass(ns, objc_getClass("NSObject"));
     objc_release(ns);
 
     // +alloc from Objective-C makes a Swift-counted object; its last release

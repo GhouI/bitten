@@ -52,7 +52,10 @@ static void *rt(const char *name) { return dx_registry_lookup(name); }
 /* ---- classes ------------------------------------------------------------------ */
 static int tagged(const void *obj) { return ((uintptr_t)obj & 0x8000000000000001ull) != 0; }
 
-/* The class object of an instance (Swift or Objective-C). */
+/* The class object of an instance (Swift or Objective-C).
+ * Unwraps KVO isa-swizzled subclasses (NSKVONotifying_*) so Swift dynamic
+ * type queries and objc_msgSendSuper2 see the real class, matching Apple's
+ * swift_getObjectType behavior. */
 static const void *class_of(const void *obj) {
     if (!obj) return NULL;
     if (!tagged(obj) && sw_is_native(obj)) {
@@ -60,7 +63,17 @@ static const void *class_of(const void *obj) {
         return sw_kind(m) == SW_KIND_CLASS ? m : NULL; /* boxes are not class instances */
     }
     RT(const void *(*)(const void *), getclass, "_object_getClass");
-    return getclass ? getclass(obj) : NULL;
+    const void *cls = getclass ? getclass(obj) : NULL;
+    if (cls) {
+        RT(const char *(*)(const void *), getname, "_class_getName");
+        RT(const void *(*)(const void *), getsuper, "_class_getSuperclass");
+        while (cls && getname && getsuper) {
+            const char *name = getname(cls);
+            if (!name || strncmp(name, "NSKVONotifying_", 15) != 0) break;
+            cls = getsuper(cls);
+        }
+    }
+    return cls;
 }
 /* Metadata for a class object: a Swift class is its own metadata, a plain
  * Objective-C class gets its wrapper. */
