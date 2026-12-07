@@ -62,6 +62,11 @@ int main(void) {
         CHECK([NSFileTypeForHFSTypeCode(0x666c6472u) isEqualToString:@"'fldr'"]);
         ((void (*)(id, SEL, NSInteger))objc_msgSend)(t, @selector(setBackgroundStyle:), 1);
         CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(t, @selector(backgroundStyle)) == 1);
+        NSSegmentedControl *seg = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(0, 0, 100, 24)];
+        seg.segmentCount = 2;
+        CHECK([seg.cell isKindOfClass:[NSSegmentedCell class]]);
+        ((void (*)(id, SEL, id, NSInteger))objc_msgSend)(seg.cell, @selector(setToolTip:forSegment:), @"Info", 0);
+        CHECK([[seg toolTipForSegment:0] isEqualToString:@"Info"]);
         printf("ok\n");
     }
     return 0;
