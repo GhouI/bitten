@@ -92,3 +92,29 @@ extension Notification.Name {
   public static let NSSystemTimeZoneDidChange = Notification.Name("kCFTimeZoneSystemTimeZoneDidChangeNotification")
   public static let NSCurrentLocaleDidChange = Notification.Name("kCFLocaleCurrentLocaleDidChangeNotification")
 }
+
+extension NSKeyedUnarchiver {
+  public static func unarchivedObject<DecodedObjectType>(
+    ofClass cls: DecodedObjectType.Type,
+    from data: Data
+  ) throws -> DecodedObjectType? where DecodedObjectType: NSObject, DecodedObjectType: NSCoding {
+    let obj = try self.unarchivedObject(ofClasses: [cls], from: data)
+    return obj as? DecodedObjectType
+  }
+
+  public static func unarchivedObject(
+    ofClasses classes: [AnyClass],
+    from data: Data
+  ) throws -> Any? {
+    let set = NSSet(array: classes)
+    return try self.unarchivedObject(ofClasses: (set as? Set<AnyHashable>), from: data)
+  }
+
+  public static func unarchivedArrayOfObjects<DecodedObjectType>(
+    ofClass cls: DecodedObjectType.Type,
+    from data: Data
+  ) throws -> [DecodedObjectType]? where DecodedObjectType: NSObject, DecodedObjectType: NSCoding {
+    let obj = try self.unarchivedObject(ofClasses: [NSArray.self, cls], from: data)
+    return obj as? [DecodedObjectType]
+  }
+}
