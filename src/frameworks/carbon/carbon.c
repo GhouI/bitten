@@ -18,6 +18,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "dx.h"
 
@@ -507,3 +508,75 @@ static uint32_t d_GetCurrentKeyModifiers(void) { return 0; }
 DX_FN(GetCurrentKeyModifiers);
 static uint32_t d_GetCurrentEventKeyModifiers(void) { return 0; }
 DX_FN(GetCurrentEventKeyModifiers);
+
+/* Carbon / HIServices Process Manager */
+typedef struct {
+    uint32_t highLongOfPSN;
+    uint32_t lowLongOfPSN;
+} bn_psn_t;
+
+static int32_t d_GetProcessForPID(int32_t pid, bn_psn_t *psn) {
+    if (!psn || pid <= 0) return -600; /* procNotFound */
+    psn->highLongOfPSN = 0;
+    psn->lowLongOfPSN = (uint32_t)pid;
+    return 0;
+}
+DX_FN(GetProcessForPID);
+
+static int32_t d_GetProcessPID(const bn_psn_t *psn, int32_t *pid) {
+    if (!psn || !pid) return -50;
+    *pid = (int32_t)psn->lowLongOfPSN;
+    return 0;
+}
+DX_FN(GetProcessPID);
+
+static int32_t d_GetCurrentProcess(bn_psn_t *psn) {
+    if (!psn) return -50;
+    psn->highLongOfPSN = 0;
+    psn->lowLongOfPSN = (uint32_t)getpid();
+    return 0;
+}
+DX_FN(GetCurrentProcess);
+
+static int32_t d_SameProcess(const bn_psn_t *a, const bn_psn_t *b, uint8_t *same) {
+    if (!a || !b || !same) return -50;
+    *same = (a->highLongOfPSN == b->highLongOfPSN && a->lowLongOfPSN == b->lowLongOfPSN) ? 1 : 0;
+    return 0;
+}
+DX_FN(SameProcess);
+
+static int32_t d_GetProcessInformation(const bn_psn_t *psn, void *info) {
+    if (!psn || !info) return -50;
+    /* ProcessInfoRec: uint32_t processInfoLength at +0; preserve caller length & pointers. */
+    return 0;
+}
+DX_FN(GetProcessInformation);
+
+static int32_t d_SetFrontProcess(const bn_psn_t *psn) { (void)psn; return 0; }
+DX_FN(SetFrontProcess);
+
+static int32_t d_SetFrontProcessWithOptions(const bn_psn_t *psn, uint32_t opts) {
+    (void)psn; (void)opts;
+    return 0;
+}
+DX_FN(SetFrontProcessWithOptions);
+
+static int32_t d_TransformProcessType(const bn_psn_t *psn, uint32_t state) {
+    (void)psn; (void)state;
+    return 0;
+}
+DX_FN(TransformProcessType);
+
+static int32_t d_SLPSPostEventRecordTo(bn_psn_t *psn, uint8_t *bytes) {
+    (void)psn; (void)bytes;
+    return 0;
+}
+DX_EXPORT("_SLPSPostEventRecordTo", d_SLPSPostEventRecordTo);
+DX_EXPORT("__SLPSPostEventRecordTo", d_SLPSPostEventRecordTo);
+
+static int32_t d_SLPSSetFrontProcessWithOptions(bn_psn_t *psn, uint32_t wid, uint32_t mode) {
+    (void)psn; (void)wid; (void)mode;
+    return 0;
+}
+DX_EXPORT("__SLPSSetFrontProcessWithOptions", d_SLPSSetFrontProcessWithOptions);
+DX_EXPORT("_SLPSSetFrontProcessWithOptions", d_SLPSSetFrontProcessWithOptions);

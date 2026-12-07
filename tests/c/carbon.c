@@ -89,6 +89,18 @@ int main(void) {
     extern void cxx_istream_d2(void *) __asm__("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED2Ev");
     CHECK(GetCurrentKeyModifiers() == 0 && GetCurrentEventKeyModifiers() == 0);
     cxx_istream_d2(NULL);
+    typedef struct { uint32_t hi, lo; } psn_t;
+    extern int32_t GetProcessForPID(int32_t, psn_t *);
+    extern int32_t GetProcessPID(const psn_t *, int32_t *);
+    extern int32_t GetCurrentProcess(psn_t *);
+    extern int32_t SameProcess(const psn_t *, const psn_t *, uint8_t *);
+    psn_t p1 = {0, 0}, p2 = {0, 0};
+    int32_t outpid = 0;
+    uint8_t same = 0;
+    CHECK(GetProcessForPID(1234, &p1) == 0 && p1.lo == 1234);
+    CHECK(GetProcessPID(&p1, &outpid) == 0 && outpid == 1234);
+    CHECK(GetCurrentProcess(&p2) == 0 && p2.lo > 0);
+    CHECK(SameProcess(&p1, &p1, &same) == 0 && same == 1);
     puts("carbon ok");
     return 0;
 }
