@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""bitten — Proton-style runner & prefix manager for macOS .dmg / .app bundles on Linux.
+
+Usage:
+  bitten run <App.dmg|App.app|binary|InstalledName> [options] [-- app-args...]
+  bitten install <App.dmg|App.app> [--force]
+  bitten list
+  bitten prefix <App>
+  bitten uninstall <App> [--purge]
+
+Environment:
+  BITTEN_HOME    Data root (default: $XDG_DATA_HOME/bitten or ~/.local/share/bitten)
+  BITTEN_MRUN    Path to mrun binary (default: <repo>/build/mrun or mrun on PATH)
+  BITTEN_DISPLAY Display backend: auto (default), wayland, x11, web
+"""
+import argparse
+import hashlib
+import json
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parent
+
+
+def data_root() -> Path:
+    env = os.environ.get("BITTEN_HOME")
+    if env:
+        return Path(env).expanduser().resolve()
+    xdg = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share"
+    return (base / "bitten").resolve()
+
+
+def apps_dir() -> Path:
+    return data_root() / "Applications"
+
+
+def prefixes_dir() -> Path:
+    return data_root() / "prefixes"
+
+
+def find_mrun() -> Path:
+    env = os.environ.get("BITTEN_MRUN")
+    if env:
+        p = Path(env).expanduser()
+        if p.is_file():
+            return p.resolve()
+    candidate = REPO_ROOT / "build" / "mrun"
+    if candidate.is_file():
+        return candidate
+    which = shutil.which("mrun")
+    if which:
+        return Path(which)
+    sys.exit("bitten: cannot find mrun binary (build with `make -j2 build/mrun` or set BITTEN_MRUN)")
+
+
+def find_dmgx() -> Path:
+    candidate = SCRIPT_DIR / "dmgx"
+    if candidate.is_file():
+        return candidate
+    which = shutil.which("dmgx")
+    if which:
+        return Path(which)
+    sys.exit("bitten: cannot find dmgx extractor")
+
+
+def read_bundle_info(app_path: Path) -> dict:
+    plist_path = app_path / "Contents" / "Info.plist"
+    if not plist_path.is_file():
+        sys.exit(f"bitten: not a valid macOS app bundle (missing Contents/Info.plist): {app_path}")
+    with plist_path.open("rb") as f:
+        info = plistlib.load(f)
+    exe = info.get("CFBundleExecutable")
+    if not exe:
+        sys.exit(f"bitten: CFBundleExecutable missing in {plist_path}")
+    exe_path = app_path / "Contents" / "MacOS" / exe
+    if not exe_path.is_file():
+        sys.exit(f"bitten: bundle executable not found: {exe_path}")
+    bundle_id = info.get("CFBundleIdentifier") or app_path.stem
+    name = info.get("CFBundleDisplayName") or info.get("CFBundleName") or app_path.stem
+    version = info.get("CFBundleShortVersionString") or info.get("CFBundleVersion") or ""
+    return {
+        "name": name,
+        "bundle_id": bundle_id,
+        "version": version,
+        "executable": exe_path,
+        "app_path": app_path,
+    }
+
+
+def sanitize_id(text: str) -> str:
+    clean = re.sub(r"[^A-Za-z0-9._-]+", "_", text.strip())
+    return clean.strip("._") or "default"
+
+
+def ensure_prefix(prefix_key: str) -> Path:
+    p = prefixes_dir() / sanitize_id(prefix_key)
+    for sub in (
+        "Library/Preferences",
+        "Library/Application Support",
+        "Library/Caches",
+        "Library/Logs",
+        "Desktop",
+        "Documents",
+        "Downloads",
+        "tmp",
+    ):
+        (p / sub).mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def discover_app_bundles(root: Path) -> list[Path]:
+    found = []
+    for dirpath, dirnames, _ in os.walk(root):
+        matches = [d for d in dirnames if d.endswith(".app")]
+        for m in sorted(matches):
+            candidate = Path(dirpath) / m
+            if (candidate / "Contents" / "Info.plist").is_file():
+                found.append(candidate)
+            dirnames.remove(m)
+    return found
+
+
+def dmg_stamp(dmg_path: Path) -> str:
+    st = dmg_path.stat()
+    h = hashlib.sha256(f"{dmg_path.resolve()}:{st.st_size}:{st.st_mtime_ns}".encode()).hexdigest()[:16]
+    return h
+
+
+def install_from_dmg(dmg_path: Path, force: bool = False) -> Path:
+    dmg_path = dmg_path.resolve()
+    if not dmg_path.is_file():
+        sys.exit(f"bitten: DMG not found: {dmg_path}")
+    apps_dir().mkdir(parents=True, exist_ok=True)
+    cache_meta = data_root() / "dmg-cache.json"
+    cache = {}
+    if cache_meta.is_file():
+        try:
+            cache = json.loads(cache_meta.read_text())
+        except Exception:
+            cache = {}
+    stamp = dmg_stamp(dmg_path)
+    key = str(dmg_path)
+    if not force and key in cache and cache[key].get("stamp") == stamp:
+        cached_app = Path(cache[key]["app_path"])
+        if (cached_app / "Contents" / "Info.plist").is_file():
+            return cached_app
+
+    dmgx = find_dmgx()
+    with tempfile.TemporaryDirectory(prefix="bitten-dmgx-") as tmp:
+        tmp_path = Path(tmp)
+        print(f"bitten: extracting {dmg_path.name}...", file=sys.stderr)
+        subprocess.check_call([sys.executable, str(dmgx), "extract", "--no-metadata", str(dmg_path), str(tmp_path)])
+        bundles = discover_app_bundles(tmp_path)
+        if not bundles:
+            sys.exit(f"bitten: no .app bundle found inside {dmg_path}")
+        src_app = bundles[0]
+        dst_app = apps_dir() / src_app.name
+        if dst_app.exists():
+            shutil.rmtree(dst_app)
+        shutil.copytree(src_app, dst_app, symlinks=True)
+
+    cache[key] = {"stamp": stamp, "app_path": str(dst_app)}
+    cache_meta.write_text(json.dumps(cache, indent=2) + "\n")
+    return dst_app
+
+
+def install_from_app(app_path: Path, force: bool = False) -> Path:
+    app_path = app_path.resolve()
+    read_bundle_info(app_path)
+    apps_dir().mkdir(parents=True, exist_ok=True)
+    dst_app = apps_dir() / app_path.name
+    if dst_app == app_path:
+        return dst_app
+    if dst_app.exists():
+        if not force:
+            return dst_app
+        shutil.rmtree(dst_app)
+    shutil.copytree(app_path, dst_app, symlinks=True)
+    return dst_app
+
+
+def resolve_installed(name: str) -> Path | None:
+    ad = apps_dir()
+    if not ad.is_dir():
+        return None
+    needle = name.lower()
+    if needle.endswith(".app"):
+        needle = needle[:-4]
+    for entry in sorted(ad.iterdir()):
+        if not entry.name.endswith(".app"):
+            continue
+        if entry.stem.lower() == needle:
+            return entry
+        try:
+            info = read_bundle_info(entry)
+            if info["bundle_id"].lower() == needle or info["name"].lower() == needle:
+                return entry
+        except SystemExit:
+            continue
+    return None
+
+
+def resolve_target(target: str, force_install: bool = False) -> tuple[Path, dict | None]:
+    p = Path(target).expanduser()
+    if p.is_file() and p.suffix.lower() == ".dmg":
+        app = install_from_dmg(p, force=force_install)
+        return app, read_bundle_info(app)
+    if p.is_dir() and p.suffix.lower() == ".app":
+        return p.resolve(), read_bundle_info(p.resolve())
+    if p.is_file():
+        return p.resolve(), None
+    installed = resolve_installed(target)
+    if installed:
+        return installed, read_bundle_info(installed)
+    sys.exit(f"bitten: target not found (not a .dmg, .app, binary, or installed app): {target}")
+
+
+def build_launch_env(prefix: Path | None, display: str | None) -> dict[str, str]:
+    env = os.environ.copy()
+    if prefix is not None:
+        # Preserve XAUTHORITY before redirecting HOME so X11 auth still works.
+        if "XAUTHORITY" not in env:
+            host_xauth = Path.home() / ".Xauthority"
+            if host_xauth.is_file():
+                env["XAUTHORITY"] = str(host_xauth)
+        env["HOME"] = str(prefix)
+        env["TMPDIR"] = str(prefix / "tmp")
+        env["BITTEN_PREFIX"] = str(prefix)
+    if display:
+        env["BITTEN_DISPLAY"] = display
+    elif "BITTEN_DISPLAY" not in env and "BITTEN_DISPLAY_PORT" not in env:
+        env["BITTEN_DISPLAY"] = "auto"
+    return env
+
+
+def cmd_install(args):
+    p = Path(args.source).expanduser()
+    if p.is_file() and p.suffix.lower() == ".dmg":
+        app = install_from_dmg(p, force=args.force)
+    elif p.is_dir() and p.suffix.lower() == ".app":
+        app = install_from_app(p, force=args.force)
+    else:
+        sys.exit(f"bitten: install requires a .dmg file or .app bundle: {args.source}")
+    info = read_bundle_info(app)
+    prefix = ensure_prefix(info["bundle_id"])
+    print(f"Installed {info['name']} ({info['bundle_id']} {info['version']})".strip())
+    print(f"  App:    {app}")
+    print(f"  Prefix: {prefix}")
+    print(f"  Run:    bitten run {app.stem}")
+
+
+def cmd_list(_args):
+    ad = apps_dir()
+    if not ad.is_dir():
+        print("No apps installed.")
+        return
+    entries = sorted(p for p in ad.iterdir() if p.name.endswith(".app") and (p / "Contents" / "Info.plist").is_file())
+    if not entries:
+        print("No apps installed.")
+        return
+    for app in entries:
+        info = read_bundle_info(app)
+        prefix = prefixes_dir() / sanitize_id(info["bundle_id"])
+        ver = f" {info['version']}" if info["version"] else ""
+        print(f"{app.stem:24s} {info['bundle_id']}{ver}")
+        print(f"  app={app}  prefix={prefix}")
+
+
+def cmd_prefix(args):
+    target, info = resolve_target(args.target)
+    key = info["bundle_id"] if info else target.name
+    print(ensure_prefix(key))
+
+
+def cmd_uninstall(args):
+    app = resolve_installed(args.target)
+    if not app:
+        sys.exit(f"bitten: installed app not found: {args.target}")
+    info = read_bundle_info(app)
+    shutil.rmtree(app)
+    print(f"Removed {app}")
+    if args.purge:
+        p = prefixes_dir() / sanitize_id(info["bundle_id"])
+        if p.exists():
+            shutil.rmtree(p)
+            print(f"Purged prefix {p}")
+
+
+def cmd_run(args):
+    target, info = resolve_target(args.target, force_install=args.reinstall)
+    mrun = find_mrun()
+    exe = info["executable"] if info else target
+    prefix = None if args.no_isolate else ensure_prefix(info["bundle_id"] if info else target.name)
+    env = build_launch_env(prefix, args.display)
+    app_args = list(args.app_args)
+    if app_args and app_args[0] == "--":
+        app_args = app_args[1:]
+    cmd = [str(mrun), str(exe), *app_args]
+    if args.dry_run:
+        print(json.dumps({
+            "cmd": cmd,
+            "prefix": str(prefix) if prefix else None,
+            "display": env.get("BITTEN_DISPLAY"),
+            "home": env.get("HOME"),
+        }))
+        return
+    os.execve(str(mrun), cmd, env)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="bitten",
+        description="Proton-style macOS .dmg / .app runner and prefix manager for Linux.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_run = sub.add_parser("run", help="Run a .dmg, .app bundle, installed app name, or Mach-O binary")
+    p_run.add_argument("target", help="Path to .dmg, .app, Mach-O binary, or installed app name")
+    p_run.add_argument("--display", choices=["auto", "wayland", "x11", "web"], help="Override BITTEN_DISPLAY backend")
+    p_run.add_argument("--no-isolate", action="store_true", help="Use host $HOME instead of an isolated per-app prefix")
+    p_run.add_argument("--reinstall", action="store_true", help="Force re-extraction if target is a .dmg")
+    p_run.add_argument("--dry-run", action="store_true", help="Print resolved launch command & environment as JSON")
+    p_run.add_argument("app_args", nargs="*", help="Arguments passed to the macOS binary (use `--` for flags)")
+    p_run.set_defaults(func=cmd_run)
+
+    p_inst = sub.add_parser("install", help="Install a .dmg or .app into BITTEN_HOME/Applications")
+    p_inst.add_argument("source", help="Path to .dmg or .app")
+    p_inst.add_argument("--force", action="store_true", help="Overwrite an existing installation")
+    p_inst.set_defaults(func=cmd_install)
+
+    p_list = sub.add_parser("list", help="List installed macOS apps")
+    p_list.set_defaults(func=cmd_list)
+
+    p_pfx = sub.add_parser("prefix", help="Print (and initialize) the isolated prefix path for an app")
+    p_pfx.add_argument("target", help="App name, .app bundle, or .dmg")
+    p_pfx.set_defaults(func=cmd_prefix)
+
+    p_un = sub.add_parser("uninstall", help="Uninstall an installed macOS app")
+    p_un.add_argument("target", help="Installed app name or bundle ID")
+    p_un.add_argument("--purge", action="store_true", help="Also delete the app's isolated prefix data")
+    p_un.set_defaults(func=cmd_uninstall)
+
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    extra_args = []
+    if "--" in raw_argv:
+        idx = raw_argv.index("--")
+        extra_args = raw_argv[idx + 1:]
+        raw_argv = raw_argv[:idx]
+    args = parser.parse_args(raw_argv)
+    if getattr(args, "command", None) == "run":
+        args.app_args = list(args.app_args) + extra_args
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
