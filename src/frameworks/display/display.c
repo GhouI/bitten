@@ -53,11 +53,13 @@ static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 struct window *display_windows;
 uint64_t display_version;                  /* bumped by every change */
 int display_x11_wake_fd = -1;
+int display_wayland_wake_fd = -1;
 
 void display_changed(void) {
     pthread_cond_broadcast(&changed);
     uint64_t one = 1;
     if (display_x11_wake_fd >= 0) (void)!write(display_x11_wake_fd, &one, sizeof one);
+    if (display_wayland_wake_fd >= 0) (void)!write(display_wayland_wake_fd, &one, sizeof one);
 }
 
 static struct window *find(uint32_t id) {
@@ -487,14 +489,34 @@ static void start_server(void) {
     dx_log(0, "display: windows at http://localhost:%d/", server_port);
 }
 
-/* The X11 viewer with BITTEN_DISPLAY=x11, the browser page otherwise (and
- * always for bitten_display_listen, which asks for a port). */
+/* Display backend selection:
+ *   - bitten_display_listen(port) (requested_port >= 0) always starts the
+ *     browser WebSocket server on that port.
+ *   - BITTEN_DISPLAY=wayland|x11|web picks that backend explicitly (native
+ *     backends fall back to the browser page if unreachable).
+ *   - BITTEN_DISPLAY=auto (or unset when BITTEN_DISPLAY_PORT is not set)
+ *     auto-detects a live Wayland compositor ($WAYLAND_DISPLAY), then X11
+ *     ($DISPLAY), and otherwise falls back to the browser page. */
 static void start_display(void) {
     event_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     const char *which = getenv("BITTEN_DISPLAY");
-    if (requested_port < 0 && which && !strcmp(which, "x11")) {
-        if (display_x11_start()) return;
-        dx_log(0, "display: no X11 display at %s; using the browser page", getenv("DISPLAY") ?: "(DISPLAY unset)");
+    if (requested_port < 0) {
+        if (which && !strcmp(which, "wayland")) {
+            if (display_wayland_start()) return;
+            dx_log(0, "display: no Wayland compositor at %s; using the browser page",
+                   getenv("WAYLAND_DISPLAY") ?: "(WAYLAND_DISPLAY unset)");
+        } else if (which && !strcmp(which, "x11")) {
+            if (display_x11_start()) return;
+            dx_log(0, "display: no X11 display at %s; using the browser page",
+                   getenv("DISPLAY") ?: "(DISPLAY unset)");
+        } else if (which && !strcmp(which, "web")) {
+            /* explicit browser page */
+        } else if ((!which || !*which || !strcmp(which, "auto")) && !getenv("BITTEN_DISPLAY_PORT")) {
+            const char *wl = getenv("WAYLAND_DISPLAY");
+            if (wl && *wl && display_wayland_start()) return;
+            const char *x11 = getenv("DISPLAY");
+            if (x11 && *x11 && display_x11_start()) return;
+        }
     }
     start_server();
 }
