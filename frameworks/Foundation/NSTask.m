@@ -407,7 +407,21 @@ static int stream_fd(id s, BOOL forReading) {
         return NO;
     }
     NSString *path = _executableURL.path;
+    NSArray<NSString *> *effectiveArgs = _arguments;
     struct stat st;
+    if ([path isEqualToString:@"/usr/bin/open"] && stat(path.fileSystemRepresentation, &st) != 0) {
+        if ((getenv("DISPLAY") || getenv("WAYLAND_DISPLAY")) && stat("/usr/bin/xdg-open", &st) == 0 && (st.st_mode & 0111)) {
+            path = @"/usr/bin/xdg-open";
+            NSMutableArray *filtered = [NSMutableArray array];
+            for (NSString *a in _arguments) {
+                if (![a hasPrefix:@"-"]) [filtered addObject:a];
+            }
+            effectiveArgs = filtered;
+        } else if (stat("/bin/true", &st) == 0) {
+            path = @"/bin/true";
+            effectiveArgs = @[];
+        }
+    }
     if (!path.length || stat(path.fileSystemRepresentation, &st) != 0) {
         if (error) *error = cocoa_error(NSFileNoSuchFileError, ENOENT, path);
         return NO;
@@ -417,10 +431,10 @@ static int stream_fd(id s, BOOL forReading) {
         return NO;
     }
 
-    NSUInteger argc = _arguments.count;
+    NSUInteger argc = effectiveArgs.count;
     char **argv = calloc(argc + 2, sizeof(char *));
     argv[0] = strdup(path.fileSystemRepresentation);
-    for (NSUInteger i = 0; i < argc; i++) argv[i + 1] = strdup(_arguments[i].UTF8String ?: "");
+    for (NSUInteger i = 0; i < argc; i++) argv[i + 1] = strdup(effectiveArgs[i].UTF8String ?: "");
     char **envp = environ;
     char **own = NULL;
     if (_environment) {

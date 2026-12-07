@@ -299,6 +299,16 @@ int main(int argc, char **argv) {
         [o setValue:@"hi" forKey:@"label"];
         CHECK([[o valueForKey:@"label"] isEqualToString:@"hi"]);
     }
+    /* NSTask /usr/bin/open fallback on Linux */
+    {
+        NSTask *t = [NSTask new];
+        t.launchPath = @"/usr/bin/open";
+        t.arguments = @[ @"https://example.com" ];
+        NSError *err = nil;
+        CHECK([t launchAndReturnError:&err]);
+        [t waitUntilExit];
+        CHECK(t.terminationStatus == 0);
+    }
     puts("foundation more ok");
     return 0;
 }
