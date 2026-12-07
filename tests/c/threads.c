@@ -124,6 +124,23 @@ int main(void) {
     CHECK(swc.weak_owners == 0);
     (void)zero_weak_called;
 
+    /* libc++ promise<void> / future<void> / __assoc_sub_state */
+    struct { void *state; } pr = { NULL }, fut = { NULL };
+    extern void pr_ctor(void *) __asm__("__ZNSt3__17promiseIvEC1Ev");
+    extern void pr_dtor(void *) __asm__("__ZNSt3__17promiseIvED1Ev");
+    extern void *pr_get_fut(void *, void *) __asm__("__ZNSt3__17promiseIvE10get_futureEv");
+    extern void pr_set_val(void *) __asm__("__ZNSt3__17promiseIvE9set_valueEv");
+    extern void fut_dtor(void *) __asm__("__ZNSt3__16futureIvED1Ev");
+    extern void assoc_wait(void *) __asm__("__ZNSt3__117__assoc_sub_state4waitEv");
+    pr_ctor(&pr);
+    CHECK(pr.state != NULL);
+    pr_get_fut(&fut, &pr);
+    CHECK(fut.state == pr.state);
+    pr_set_val(&pr);
+    assoc_wait(fut.state);
+    fut_dtor(&fut);
+    pr_dtor(&pr);
+
     puts("threads ok");
     return 0;
 }

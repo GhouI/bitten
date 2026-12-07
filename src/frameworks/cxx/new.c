@@ -395,3 +395,155 @@ DX_EXPORT("__ZNSt13exception_ptrC2ERKS_", d_ex_ptr_copy);
 DX_EXPORT("__ZNSt13exception_ptraSERKS_", d_ex_ptr_assign);
 DX_EXPORT("__ZNSt13exception_ptrD1Ev", d_ex_ptr_dtor);
 DX_EXPORT("__ZNSt13exception_ptrD2Ev", d_ex_ptr_dtor);
+
+/* libc++ std::__1::__assoc_sub_state, future<void>, promise<void> */
+struct cxx_assoc_sub_state {
+    void **vptr;
+    long shared_owners;
+    void *exception;
+    struct cxx_mutex mut;
+    char cv[48];
+    unsigned state;
+};
+_Static_assert(__builtin_offsetof(struct cxx_assoc_sub_state, mut) == 0x18, "mut offset");
+_Static_assert(__builtin_offsetof(struct cxx_assoc_sub_state, cv) == 0x58, "cv offset");
+_Static_assert(__builtin_offsetof(struct cxx_assoc_sub_state, state) == 0x88, "state offset");
+
+static void d_assoc_dtor(struct cxx_assoc_sub_state *self) {
+    if (!self) return;
+    d_cxx_cond_dtor(&self->cv);
+    d_cxx_mutex_dtor(&self->mut);
+}
+static void d_assoc_dtor_del(struct cxx_assoc_sub_state *self) {
+    d_assoc_dtor(self);
+    free(self);
+}
+static void d_assoc_on_zero(struct cxx_assoc_sub_state *self) {
+    d_assoc_dtor_del(self);
+}
+static void d_assoc_execute(struct cxx_assoc_sub_state *self) { (void)self; }
+static void *d_assoc_ti[2] = { NULL, (void *)"NSt3__117__assoc_sub_stateE" };
+static void *d_assoc_vtable[7] = {
+    NULL,
+    d_assoc_ti,
+    (void *)d_assoc_dtor,       /* 0: ~__assoc_sub_state() */
+    (void *)d_assoc_dtor_del,   /* 1: ~__assoc_sub_state() deleting */
+    (void *)d_assoc_on_zero,    /* 2: __on_zero_shared() */
+    (void *)d_assoc_execute,    /* 3: __execute() */
+    NULL,
+};
+static void assoc_release(struct cxx_assoc_sub_state *s) {
+    if (!s) return;
+    if (__atomic_sub_fetch(&s->shared_owners, 1, __ATOMIC_ACQ_REL) == -1) {
+        if (s->vptr && s->vptr[2]) ((void (*)(void *))s->vptr[2])(s);
+        else d_assoc_on_zero(s);
+    }
+}
+static void d_assoc_make_ready(struct cxx_assoc_sub_state *self) {
+    if (!self) return;
+    pthread_mutex_t *m = ensure_cxx_mutex(&self->mut, 0);
+    pthread_mutex_lock(m);
+    self->state |= 4u; /* ready */
+    pthread_cond_broadcast(ensure_cxx_cond(&self->cv));
+    pthread_mutex_unlock(m);
+}
+static void d_assoc_sub_wait(struct cxx_assoc_sub_state *self, void **unique_lock) {
+    if (!self) return;
+    if ((self->state & 4u) == 0) {
+        if (self->state & 8u) {
+            self->state &= ~8u;
+            if (self->vptr && self->vptr[3]) ((void (*)(void *))self->vptr[3])(self);
+        } else {
+            pthread_cond_t *c = ensure_cxx_cond(&self->cv);
+            pthread_mutex_t *m = ensure_cxx_mutex(*unique_lock, 0);
+            while ((self->state & 4u) == 0) pthread_cond_wait(c, m);
+        }
+    }
+}
+static void d_assoc_wait(struct cxx_assoc_sub_state *self) {
+    if (!self) return;
+    pthread_mutex_t *m = ensure_cxx_mutex(&self->mut, 0);
+    pthread_mutex_lock(m);
+    void *lk[2] = { &self->mut, (void *)1 };
+    d_assoc_sub_wait(self, lk);
+    pthread_mutex_unlock(m);
+}
+static void d_assoc_set_exception(struct cxx_assoc_sub_state *self, void *ep) {
+    if (!self) return;
+    pthread_mutex_t *m = ensure_cxx_mutex(&self->mut, 0);
+    pthread_mutex_lock(m);
+    self->exception = ep;
+    self->state |= 4u;
+    pthread_cond_broadcast(ensure_cxx_cond(&self->cv));
+    pthread_mutex_unlock(m);
+}
+DX_EXPORT("__ZTVNSt3__117__assoc_sub_stateE", d_assoc_vtable);
+DX_EXPORT("__ZTINSt3__117__assoc_sub_stateE", d_assoc_ti);
+DX_EXPORT("__ZNSt3__117__assoc_sub_state9__executeEv", d_assoc_execute);
+DX_EXPORT("__ZNSt3__117__assoc_sub_state12__make_readyEv", d_assoc_make_ready);
+DX_EXPORT("__ZNSt3__117__assoc_sub_state10__sub_waitERNS_11unique_lockINS_5mutexEEE", d_assoc_sub_wait);
+DX_EXPORT("__ZNSt3__117__assoc_sub_state4waitEv", d_assoc_wait);
+DX_EXPORT("__ZNSt3__117__assoc_sub_state13set_exceptionESt13exception_ptr", d_assoc_set_exception);
+
+struct cxx_state_holder { struct cxx_assoc_sub_state *state; };
+static void d_promise_void_ctor(struct cxx_state_holder *self) {
+    struct cxx_assoc_sub_state *s = calloc(1, sizeof *s);
+    s->vptr = &d_assoc_vtable[2];
+    s->shared_owners = 0;
+    s->state = 0;
+    if (self) self->state = s;
+}
+static void d_promise_void_dtor(struct cxx_state_holder *self) {
+    if (!self || !self->state) return;
+    if ((self->state->state & 4u) == 0) d_assoc_make_ready(self->state);
+    assoc_release(self->state);
+    self->state = NULL;
+}
+/* future<void> has a non-trivial destructor, so get_future() uses hidden sret (%rdi). */
+static struct cxx_state_holder *d_promise_void_get_future(struct cxx_state_holder *ret, struct cxx_state_holder *self) {
+    struct cxx_assoc_sub_state *s = self ? self->state : NULL;
+    if (s) {
+        __atomic_add_fetch(&s->shared_owners, 1, __ATOMIC_RELAXED);
+        s->state |= 2u; /* future_attached */
+    }
+    if (ret) ret->state = s;
+    return ret;
+}
+static void d_promise_void_set_value(struct cxx_state_holder *self) {
+    if (!self || !self->state) return;
+    pthread_mutex_t *m = ensure_cxx_mutex(&self->state->mut, 0);
+    pthread_mutex_lock(m);
+    self->state->state |= 5u; /* constructed | ready */
+    pthread_cond_broadcast(ensure_cxx_cond(&self->state->cv));
+    pthread_mutex_unlock(m);
+}
+static void d_future_void_dtor(struct cxx_state_holder *self) {
+    if (!self || !self->state) return;
+    assoc_release(self->state);
+    self->state = NULL;
+}
+DX_EXPORT("__ZNSt3__17promiseIvEC1Ev", d_promise_void_ctor);
+DX_EXPORT("__ZNSt3__17promiseIvEC2Ev", d_promise_void_ctor);
+DX_EXPORT("__ZNSt3__17promiseIvED1Ev", d_promise_void_dtor);
+DX_EXPORT("__ZNSt3__17promiseIvED2Ev", d_promise_void_dtor);
+DX_EXPORT("__ZNSt3__17promiseIvE10get_futureEv", d_promise_void_get_future);
+DX_EXPORT("__ZNSt3__17promiseIvE9set_valueEv", d_promise_void_set_value);
+DX_EXPORT("__ZNSt3__16futureIvED1Ev", d_future_void_dtor);
+DX_EXPORT("__ZNSt3__16futureIvED2Ev", d_future_void_dtor);
+
+static void *d_future_cat_obj[2] = { NULL, NULL };
+static const void *d_future_category(void) { return d_future_cat_obj; }
+static void *d_future_err_ti[2] = { NULL, (void *)"NSt3__112future_errorE" };
+static void d_future_err_ctor(void *self, int code, const void *cat) { (void)self; (void)code; (void)cat; }
+static void d_future_err_dtor(void *self) { (void)self; }
+static const char *d_future_err_what(const void *self) { (void)self; return "future_error"; }
+static void *d_future_err_vtable[5] = {
+    NULL, d_future_err_ti, (void *)d_future_err_dtor, (void *)d_future_err_dtor, (void *)d_future_err_what
+};
+DX_EXPORT("__ZNSt3__115future_categoryEv", d_future_category);
+DX_EXPORT("__ZNSt3__112future_errorC1ENS_10error_codeE", d_future_err_ctor);
+DX_EXPORT("__ZNSt3__112future_errorC2ENS_10error_codeE", d_future_err_ctor);
+DX_EXPORT("__ZNSt3__112future_errorD1Ev", d_future_err_dtor);
+DX_EXPORT("__ZNSt3__112future_errorD2Ev", d_future_err_dtor);
+DX_EXPORT("__ZTINSt3__112future_errorE", d_future_err_ti);
+DX_EXPORT("__ZTVNSt3__112future_errorE", d_future_err_vtable);
