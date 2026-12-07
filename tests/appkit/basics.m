@@ -738,6 +738,8 @@ int main(void) {
         CHECK(!((BOOL (*)(id, SEL))objc_msgSend)(it, @selector(isAlternate)));
         ((void (*)(id, SEL, BOOL))objc_msgSend)(it, @selector(setAlternate:), YES);
         CHECK(((BOOL (*)(id, SEL))objc_msgSend)(it, @selector(isAlternate)));
+        CHECK([it respondsToSelector:@selector(awakeFromNib)]);
+        ((void (*)(id, SEL))objc_msgSend)(it, @selector(awakeFromNib));
     }
 
     puts("AppKit basics ok");
