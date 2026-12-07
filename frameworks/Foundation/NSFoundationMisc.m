@@ -658,6 +658,17 @@ static NSMutableDictionary<NSString *, NSValueTransformer *> *vt_registry;
         if (stop) break;
     }
 }
+- (void)enumerateIndexesWithOptions:(NSUInteger)opts usingBlock:(void (^)(NSUInteger idx, BOOL *stop))block {
+    if (!block) return;
+    BOOL stop = NO;
+    NSArray<NSNumber *> *snap = [_items copy];
+    NSUInteger count = snap.count;
+    BOOL rev = (opts & 2u) != 0;
+    for (NSUInteger k = 0; k < count && !stop; k++) {
+        NSUInteger i = rev ? (count - 1 - k) : k;
+        block(snap[i].unsignedIntegerValue, &stop);
+    }
+}
 - (id)copyWithZone:(NSZone *)zone { return [[NSIndexSet alloc] initWithIndexSet:self]; }
 - (BOOL)isEqual:(id)other {
     if (other == self) return YES;
@@ -684,6 +695,14 @@ static NSMutableDictionary<NSString *, NSValueTransformer *> *vt_registry;
 - (void)removeIndex:(NSUInteger)value { [_items removeObject:@(value)]; }
 - (void)addIndexesInRange:(NSRange)range {
     for (NSUInteger i = 0; i < range.length; i++) [self addIndex:range.location + i];
+}
+- (void)addIndexes:(NSIndexSet *)indexSet {
+    if (!indexSet) return;
+    [indexSet enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL *stop) { (void)stop; [self addIndex:idx]; }];
+}
+- (void)removeIndexes:(NSIndexSet *)indexSet {
+    if (!indexSet) return;
+    [indexSet enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL *stop) { (void)stop; [self removeIndex:idx]; }];
 }
 - (void)removeAllIndexes { [_items removeAllObjects]; }
 @end
