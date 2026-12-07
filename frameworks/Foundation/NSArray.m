@@ -196,6 +196,17 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
 - (NSArray *)sortedArrayWithOptions:(NSSortOptions)opts usingComparator:(NSComparator)comparator {
     return sorted(self, comparator, NULL, NO);
 }
+- (NSArray *)sortedArrayUsingDescriptors:(NSArray *)sortDescriptors {
+    if (!sortDescriptors.count) return [self copy];
+    return [self sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
+        for (id sd in sortDescriptors) {
+            NSComparisonResult r = ((NSComparisonResult (*)(id, SEL, id, id))objc_msgSend)(
+                sd, @selector(compareObject:toObject:), a, b);
+            if (r != NSOrderedSame) return r;
+        }
+        return NSOrderedSame;
+    }];
+}
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
                                   objects:(id __unsafe_unretained[])buffer
                                     count:(NSUInteger)len {
@@ -274,6 +285,12 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
 }
 - (void)sortWithOptions:(NSSortOptions)opts usingComparator:(NSComparator)comparator {
     [self sortUsingComparator:comparator];
+}
+- (void)sortUsingDescriptors:(NSArray *)sortDescriptors {
+    if (!sortDescriptors.count) return;
+    NSArray *s = [self sortedArrayUsingDescriptors:sortDescriptors];
+    [self removeAllObjects];
+    [self addObjectsFromArray:s];
 }
 - (id)copyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFArrayCreateCopy(NULL, CFA(self)); }
 @end
