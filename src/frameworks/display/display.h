@@ -55,3 +55,38 @@ void display_push_event(const struct bitten_display_event *e);
 bool display_x11_start(void);
 /* Readable when the X11 viewer should look at the windows again; -1 when none. */
 extern int display_x11_wake_fd;
+
+/* Show the windows natively on Wayland ($WAYLAND_DISPLAY); false when
+ * no Wayland compositor is reachable. */
+bool display_wayland_start(void);
+/* Readable when the Wayland viewer should look at the windows again; -1 when none. */
+extern int display_wayland_wake_fd;
+
+/* Compute the dirty rect to repaint for a viewer whose buffer is at `since`
+ * (0 for a fresh buffer). Returns false if nothing changed; sets (rx,ry,rw,rh)
+ * clamped to (w->width, w->height) otherwise. */
+static inline bool display_dirty_rect(const struct window *w, uint64_t since,
+                                      uint32_t *rx, uint32_t *ry, uint32_t *rw, uint32_t *rh) {
+    if (!w->width || !w->height) return false;
+    if (since >= w->version) return false;
+    if (since < w->full_version || w->ndamage == 0) {
+        *rx = 0; *ry = 0; *rw = w->width; *rh = w->height;
+        return true;
+    }
+    uint32_t x0 = w->width, y0 = w->height, x1 = 0, y1 = 0;
+    for (int i = 0; i < w->ndamage; i++) {
+        if (w->damage[i].version <= since) continue;
+        uint32_t dx = w->damage[i].x, dy = w->damage[i].y;
+        uint32_t dw = w->damage[i].w, dh = w->damage[i].h;
+        if (!dw || !dh) continue;
+        if (dx < x0) x0 = dx;
+        if (dy < y0) y0 = dy;
+        if (dx + dw > x1) x1 = dx + dw;
+        if (dy + dh > y1) y1 = dy + dh;
+    }
+    if (x0 >= x1 || y0 >= y1) return false;
+    if (x1 > w->width) x1 = w->width;
+    if (y1 > w->height) y1 = w->height;
+    *rx = x0; *ry = y0; *rw = x1 - x0; *rh = y1 - y0;
+    return true;
+}

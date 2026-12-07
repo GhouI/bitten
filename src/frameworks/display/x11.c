@@ -20,15 +20,42 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/ipc.h>
+#include <sys/shm.h>
 #include <unistd.h>
 
 #define X_FUNCS(F)                                                                                      \
     F(XOpenDisplay) F(XInternAtom) F(XMatchVisualInfo) F(XCreateColormap) F(XCreateWindow)             \
     F(XDestroyWindow) F(XChangeProperty) F(XSetWMProtocols) F(XSetWMNormalHints) F(XStoreName)          \
     F(XMapRaised) F(XRaiseWindow) F(XResizeWindow) F(XCreateGC) F(XFreeGC) F(XCreateImage) F(XPutImage) \
-    F(XPending) F(XNextEvent) F(XFlush) F(XLookupString) F(XTranslateCoordinates)
+    F(XPending) F(XNextEvent) F(XFlush) F(XSync) F(XSetErrorHandler) F(XLookupString)                   \
+    F(XTranslateCoordinates)
 #define DECLARE(f) static __typeof__(&f) p##f;
 X_FUNCS(DECLARE)
+
+/* MIT-SHM ABI (stable since X11R5) — loaded via dlopen("libXext.so.6") so no
+ * build-time XShm.h header is required. */
+typedef struct {
+    unsigned long shmseg;
+    int shmid;
+    char *shmaddr;
+    Bool readOnly;
+} BittenXShmSegmentInfo;
+
+static Bool (*pXShmQueryExtension)(Display *);
+static XImage *(*pXShmCreateImage)(Display *, Visual *, unsigned int, int, char *, BittenXShmSegmentInfo *,
+                                   unsigned int, unsigned int);
+static Status (*pXShmAttach)(Display *, BittenXShmSegmentInfo *);
+static Status (*pXShmDetach)(Display *, BittenXShmSegmentInfo *);
+static Status (*pXShmPutImage)(Display *, Drawable, GC, XImage *, int, int, int, int, unsigned int, unsigned int, Bool);
+static bool xshm_available;
+static bool xshm_error_seen;
+
+static int xshm_err_handler(Display *d, XErrorEvent *ev) {
+    (void)d; (void)ev;
+    xshm_error_seen = true;
+    return 0;
+}
 
 static Display *dpy;
 static Window root;
@@ -42,6 +69,9 @@ struct xwin {
     Window xw;
     GC gc;
     XImage *image;
+    bool using_shm;
+    BittenXShmSegmentInfo shm_info;
+    uint64_t painted_version;              /* last window version converted into image */
     uint32_t width, height;                /* the last frame's size */
     uint32_t flags, front;
     int32_t level;
@@ -57,15 +87,28 @@ static struct xwin *by_window(Window xw) {
     return NULL;
 }
 
-static void destroy(struct xwin *x) {
-    if (x->image) {
+static void free_image(struct xwin *x) {
+    if (!x->image) return;
+    if (x->using_shm) {
+        pXShmDetach(dpy, &x->shm_info);
+        pXSync(dpy, False);
+        XDestroyImage(x->image);
+        if (x->shm_info.shmaddr && x->shm_info.shmaddr != (char *)-1) shmdt(x->shm_info.shmaddr);
+        x->using_shm = false;
+        memset(&x->shm_info, 0, sizeof x->shm_info);
+    } else {
         free(x->image->data);
         x->image->data = NULL;
         XDestroyImage(x->image);
     }
+    x->image = NULL;
+    x->painted_version = 0;
+}
+
+static void destroy(struct xwin *x) {
+    free_image(x);
     if (x->gc) pXFreeGC(dpy, x->gc);
     if (x->xw) pXDestroyWindow(dpy, x->xw);
-    x->image = NULL;
     x->gc = NULL;
     x->xw = 0;
 }
@@ -110,49 +153,105 @@ static void create(struct xwin *x, const struct window *w) {
     pXMapRaised(dpy, x->xw);
 }
 
-/* A frame in the window's visual: opaque windows over the page's grey,
- * see-through ones premultiplied. */
-static void paint(struct xwin *x, const struct window *w) {
-    bool argb = see_through(w->flags);
-    if (!x->image || x->width != w->width || x->height != w->height) {
-        if (x->image) {
-            free(x->image->data);
-            x->image->data = NULL;
-            XDestroyImage(x->image);
+/* Allocate (or reallocate on resize) the backing XImage, preferring MIT-SHM
+ * zero-copy shared memory when available and falling back to malloc + XPutImage. */
+static bool ensure_image(struct xwin *x, uint32_t w, uint32_t h, bool argb) {
+    if (x->image && x->width == w && x->height == h) return true;
+    free_image(x);
+    Visual *vis = argb ? visual32 : visual24;
+    unsigned int depth = argb ? 32 : (unsigned int)DefaultDepth(dpy, DefaultScreen(dpy));
+    if (xshm_available && w && h) {
+        memset(&x->shm_info, 0, sizeof x->shm_info);
+        XImage *img = pXShmCreateImage(dpy, vis, depth, ZPixmap, NULL, &x->shm_info, w, h);
+        if (img) {
+            size_t bytes = (size_t)img->bytes_per_line * (size_t)img->height;
+            x->shm_info.shmid = shmget(IPC_PRIVATE, bytes ? bytes : 4, IPC_CREAT | 0600);
+            if (x->shm_info.shmid >= 0) {
+                x->shm_info.shmaddr = (char *)shmat(x->shm_info.shmid, NULL, 0);
+                if (x->shm_info.shmaddr != (char *)-1) {
+                    img->data = x->shm_info.shmaddr;
+                    x->shm_info.readOnly = False;
+                    xshm_error_seen = false;
+                    int (*prev)(Display *, XErrorEvent *) = pXSetErrorHandler(xshm_err_handler);
+                    Status ok = pXShmAttach(dpy, &x->shm_info);
+                    pXSync(dpy, False);
+                    pXSetErrorHandler(prev);
+                    shmctl(x->shm_info.shmid, IPC_RMID, NULL);
+                    if (ok && !xshm_error_seen) {
+                        x->image = img;
+                        x->using_shm = true;
+                        x->width = w;
+                        x->height = h;
+                        return true;
+                    }
+                    if (xshm_error_seen) xshm_available = false;
+                    shmdt(x->shm_info.shmaddr);
+                } else {
+                    shmctl(x->shm_info.shmid, IPC_RMID, NULL);
+                }
+            }
+            memset(&x->shm_info, 0, sizeof x->shm_info);
+            img->data = NULL;
+            XDestroyImage(img);
         }
-        char *data = malloc((size_t)w->width * w->height * 4 + 4);
-        if (!data) { x->image = NULL; return; }
-        x->image = pXCreateImage(dpy, argb ? visual32 : visual24, argb ? 32 : DefaultDepth(dpy, DefaultScreen(dpy)),
-                                 ZPixmap, 0, data, w->width, w->height, 32, 0);
-        if (!x->image) { free(data); return; }
     }
-    uint32_t *out = (uint32_t *)x->image->data;
-    size_t n = (size_t)w->width * w->height;
-    for (size_t i = 0; i < n; i++) {
-        const uint8_t *p = w->rgba + i * 4;
-        uint32_t a = p[3], r, g, b;
-        if (argb) {
-            r = p[0] * a / 255; g = p[1] * a / 255; b = p[2] * a / 255;
-        } else {
-            r = (p[0] * a + 0xec * (255 - a)) / 255;
-            g = (p[1] * a + 0xec * (255 - a)) / 255;
-            b = (p[2] * a + 0xec * (255 - a)) / 255;
-            a = 255;
+    char *data = malloc((size_t)w * h * 4 + 4);
+    if (!data) return false;
+    x->image = pXCreateImage(dpy, vis, depth, ZPixmap, 0, data, w, h, 32, 0);
+    if (!x->image) { free(data); return false; }
+    x->using_shm = false;
+    x->width = w;
+    x->height = h;
+    return true;
+}
+
+/* Convert only the dirty rect (rx, ry, rw, rh) of the RGBA patch into the XImage.
+ * `patch` holds `rw * rh * 4` bytes tightly packed for that rect. */
+static void paint_rect(struct xwin *x, const uint8_t *patch, bool argb,
+                       uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh) {
+    if (!x->image || !patch || !rw || !rh) return;
+    uint32_t stride = (uint32_t)(x->image->bytes_per_line / 4);
+    uint32_t *base = (uint32_t *)x->image->data;
+    for (uint32_t row = 0; row < rh; row++) {
+        uint32_t *out = base + (size_t)(ry + row) * stride + rx;
+        const uint8_t *src = patch + (size_t)row * rw * 4;
+        for (uint32_t col = 0; col < rw; col++) {
+            const uint8_t *p = src + col * 4;
+            uint32_t a = p[3], r, g, b;
+            if (argb) {
+                r = p[0] * a / 255; g = p[1] * a / 255; b = p[2] * a / 255;
+            } else {
+                r = (p[0] * a + 0xec * (255 - a)) / 255;
+                g = (p[1] * a + 0xec * (255 - a)) / 255;
+                b = (p[2] * a + 0xec * (255 - a)) / 255;
+                a = 255;
+            }
+            out[col] = a << 24 | r << 16 | g << 8 | b;
         }
-        out[i] = a << 24 | r << 16 | g << 8 | b;
     }
+}
+
+static void put_rect(struct xwin *x, uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh) {
+    if (!x->image || !rw || !rh) return;
+    if (x->using_shm)
+        pXShmPutImage(dpy, x->xw, x->gc, x->image, (int)rx, (int)ry, (int)rx, (int)ry, rw, rh, False);
+    else
+        pXPutImage(dpy, x->xw, x->gc, x->image, (int)rx, (int)ry, (int)rx, (int)ry, rw, rh);
 }
 
 static void put(struct xwin *x) {
-    if (x->image) pXPutImage(dpy, x->xw, x->gc, x->image, 0, 0, 0, 0, x->width, x->height);
+    put_rect(x, 0, 0, x->width, x->height);
 }
 
-/* Bring the X windows up to date with the display's windows. */
+/* Bring the X windows up to date with the display's windows, copying and
+ * blitting only the damaged sub-rect whenever possible. */
 static void sync_windows(void) {
     static uint64_t seen;
     struct snap {
         struct window w;
-        bool has_rgba;
+        uint8_t *patch;
+        uint32_t rx, ry, rw, rh;
+        bool has_patch;
     };
     struct snap *snaps = NULL;
     size_t nsnaps = 0;
@@ -176,11 +275,31 @@ static void sync_windows(void) {
                 s->w = *w;
                 s->w.rgba = NULL;
                 if (!w->closed && w->rgba && w->width && w->height) {
-                    size_t bytes = (size_t)w->width * w->height * 4;
-                    s->w.rgba = malloc(bytes);
-                    if (s->w.rgba) {
-                        memcpy(s->w.rgba, w->rgba, bytes);
-                        s->has_rgba = true;
+                    /* Look up existing xwin to know what version it has painted. */
+                    uint64_t xver = 0;
+                    for (struct xwin *xw = xwins; xw; xw = xw->next) {
+                        if (xw->id == w->id && xw->image && xw->width == w->width && xw->height == w->height &&
+                            see_through(xw->flags) == see_through(w->flags) &&
+                            popup(xw->level) == popup(w->level) &&
+                            (xw->flags & 1) == (w->flags & 1)) {
+                            xver = xw->painted_version;
+                            break;
+                        }
+                    }
+                    uint32_t rx = 0, ry = 0, rw = w->width, rh = w->height;
+                    if (!display_dirty_rect(w, xver, &rx, &ry, &rw, &rh)) continue;
+                    size_t bytes = (size_t)rw * rh * 4;
+                    s->patch = malloc(bytes);
+                    if (s->patch) {
+                        if (rx == 0 && rw == w->width) {
+                            memcpy(s->patch, w->rgba + (size_t)ry * w->width * 4, bytes);
+                        } else {
+                            for (uint32_t r = 0; r < rh; r++)
+                                memcpy(s->patch + (size_t)r * rw * 4,
+                                       w->rgba + ((size_t)(ry + r) * w->width + rx) * 4, (size_t)rw * 4);
+                        }
+                        s->rx = rx; s->ry = ry; s->rw = rw; s->rh = rh;
+                        s->has_patch = true;
                     }
                 }
             }
@@ -199,13 +318,13 @@ static void sync_windows(void) {
                 destroy(x);
                 free(x);
             }
-            free(w->rgba);
+            free(snaps[i].patch);
             continue;
         }
-        if (!snaps[i].has_rgba) { free(w->rgba); continue; }
+        if (!snaps[i].has_patch) { free(snaps[i].patch); continue; }
         if (!x) {
             x = calloc(1, sizeof *x);
-            if (!x) { free(w->rgba); continue; }
+            if (!x) { free(snaps[i].patch); continue; }
             x->id = w->id;
             x->next = xwins;
             xwins = x;
@@ -227,11 +346,13 @@ static void sync_windows(void) {
         x->front = w->front;
         x->flags = w->flags;
         x->level = w->level;
-        paint(x, w);
-        x->width = w->width;
-        x->height = w->height;
-        put(x);
-        free(w->rgba);
+        if (ensure_image(x, w->width, w->height, see_through(w->flags))) {
+            paint_rect(x, snaps[i].patch, see_through(w->flags),
+                       snaps[i].rx, snaps[i].ry, snaps[i].rw, snaps[i].rh);
+            x->painted_version = w->version;
+            put_rect(x, snaps[i].rx, snaps[i].ry, snaps[i].rw, snaps[i].rh);
+        }
+        free(snaps[i].patch);
     }
     free(snaps);
     pXFlush(dpy);
@@ -413,6 +534,17 @@ bool display_x11_start(void) {
     X_FUNCS(LOAD)
     dpy = pXOpenDisplay(NULL);
     if (!dpy) return false;
+    void *xext = dlopen("libXext.so.6", RTLD_NOW | RTLD_LOCAL);
+    if (xext) {
+        pXShmQueryExtension = dlsym(xext, "XShmQueryExtension");
+        pXShmCreateImage = dlsym(xext, "XShmCreateImage");
+        pXShmAttach = dlsym(xext, "XShmAttach");
+        pXShmDetach = dlsym(xext, "XShmDetach");
+        pXShmPutImage = dlsym(xext, "XShmPutImage");
+        if (pXShmQueryExtension && pXShmCreateImage && pXShmAttach && pXShmDetach && pXShmPutImage &&
+            pXShmQueryExtension(dpy))
+            xshm_available = true;
+    }
     int screen = DefaultScreen(dpy);
     root = RootWindow(dpy, screen);
     visual24 = DefaultVisual(dpy, screen);
@@ -440,7 +572,8 @@ bool display_x11_start(void) {
     pthread_t t;
     if (display_x11_wake_fd < 0 || pthread_create(&t, NULL, viewer, NULL)) return false;
     pthread_detach(t);
-    dx_log(0, "display: windows on X11 display %s", DisplayString(dpy));
+    dx_log(0, "display: windows on X11 display %s (%s)", DisplayString(dpy),
+           xshm_available ? "MIT-SHM" : "XPutImage");
     return true;
 }
 
