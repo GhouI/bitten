@@ -9,6 +9,34 @@
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 
+@interface NSSliderCell (TestDecl)
+- (NSRect)barRectFlipped:(BOOL)flipped;
+- (NSRect)knobRectFlipped:(BOOL)flipped;
+- (void)drawBarInside:(NSRect)rect flipped:(BOOL)flipped;
+- (void)drawKnob:(NSRect)knobRect;
+@end
+
+@interface CustomSliderCell : NSSliderCell {
+  @public
+    int barDraws, knobDraws;
+}
+@end
+@implementation CustomSliderCell
+- (NSRect)barRectFlipped:(BOOL)flipped {
+    NSRect bar = [super barRectFlipped:flipped];
+    NSRect knob = [super knobRectFlipped:flipped]; /* must not recurse infinitely */
+    return NSMakeRect(bar.origin.x, knob.origin.y, bar.size.width, knob.size.height);
+}
+- (void)drawBarInside:(NSRect)rect flipped:(BOOL)flipped {
+    (void)rect; (void)flipped;
+    barDraws++;
+}
+- (void)drawKnob:(NSRect)knobRect {
+    (void)knobRect;
+    knobDraws++;
+}
+@end
+
 @interface Target : NSObject <NSToolbarDelegate>
 @property int clicks;
 @end
@@ -147,6 +175,19 @@ int main(void) {
                                             context:nil eventNumber:0 clickCount:1 pressure:1];
         [slider mouseUp:upEv];
         CHECK(slider.doubleValue > 10 && slider.doubleValue < 40 && t.clicks == prevClicks + 1);
+        CHECK(slider.isFlipped);
+
+        /* Custom NSSliderCell receives drawBarInside:flipped: & drawKnob: without recursion. */
+        NSSlider *customSlider = ((id (*)(id, SEL, double, double, double, id, SEL))objc_msgSend)(
+            [NSSlider class], @selector(sliderWithValue:minValue:maxValue:target:action:), 50.0, 0.0, 100.0, nil, NULL);
+        CustomSliderCell *sc = [CustomSliderCell new];
+        customSlider.cell = sc;
+        ((void (*)(id, SEL, double))objc_msgSend)(customSlider, @selector(setMinValue:), 0.0);
+        ((void (*)(id, SEL, double))objc_msgSend)(customSlider, @selector(setMaxValue:), 100.0);
+        customSlider.doubleValue = 75;
+        CHECK(fabs(sc.doubleValue - 75) < 0.01);
+        [customSlider drawRect:customSlider.bounds];
+        CHECK(sc->barDraws == 1 && sc->knobDraws == 1);
 
         /* NSView layout direction, NSColor alternating rows, NSMenu extras. */
         NSUserInterfaceLayoutDirection dir = ((NSUserInterfaceLayoutDirection (*)(id, SEL))objc_msgSend)(sv, @selector(userInterfaceLayoutDirection));
