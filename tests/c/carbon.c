@@ -84,6 +84,11 @@ int main(void) {
     CHECK(GetEventParameter(NULL, 0, 0, NULL, 0, NULL, NULL) == -9870);
     CHECK(UnregisterEventHotKey(hotkey) == 0 && RemoveEventHandler(handler) == 0);
     CHECK(LSRegisterURL(NULL, 1) == 0);
+    extern uint32_t GetCurrentKeyModifiers(void);
+    extern uint32_t GetCurrentEventKeyModifiers(void);
+    extern void cxx_istream_d2(void *) __asm__("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED2Ev");
+    CHECK(GetCurrentKeyModifiers() == 0 && GetCurrentEventKeyModifiers() == 0);
+    cxx_istream_d2(NULL);
     puts("carbon ok");
     return 0;
 }
