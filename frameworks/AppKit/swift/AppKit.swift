@@ -249,3 +249,8 @@ extension _AppKitKitNumericRawRepresentable {
 }
 
 extension NSLayoutConstraint.Priority: _AppKitKitNumericRawRepresentable {}
+
+extension NSScreen {
+  public var auxiliaryTopLeftArea: CGRect? { nil }
+  public var auxiliaryTopRightArea: CGRect? { nil }
+}
