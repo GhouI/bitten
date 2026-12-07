@@ -778,6 +778,40 @@ static NSMutableSet<NSString *> *missing_images;
         img = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)];
     }
     if (!img) {
+        static NSDictionary<NSString *, NSString *> *nsTemplateToSymbol;
+        if (!nsTemplateToSymbol) {
+            nsTemplateToSymbol = @{
+                @"NSShareTemplate": @"square.and.arrow.up",
+                @"NSQuickLookTemplate": @"eye",
+                @"NSActionTemplate": @"gearshape",
+                @"NSAddTemplate": @"plus",
+                @"NSRemoveTemplate": @"minus",
+                @"NSRefreshTemplate": @"arrow.clockwise",
+                @"NSRefreshFreestandingTemplate": @"arrow.clockwise",
+                @"NSStopProgressTemplate": @"xmark",
+                @"NSStopProgressFreestandingTemplate": @"xmark.circle",
+                @"NSInfo": @"info.circle",
+                @"NSFolder": @"folder",
+                @"NSTrashEmpty": @"trash",
+                @"NSTrashFull": @"trash.fill",
+                @"NSPreferencesGeneral": @"gearshape",
+                @"NSAdvanced": @"slider.horizontal.3",
+                @"NSUserAccounts": @"person.2",
+                @"NSGoBackTemplate": @"chevron.left",
+                @"NSGoForwardTemplate": @"chevron.right",
+                @"NSGoLeftTemplate": @"chevron.left",
+                @"NSGoRightTemplate": @"chevron.right",
+                @"NSRevealFreestandingTemplate": @"magnifyingglass",
+                @"NSFollowLinkFreestandingTemplate": @"arrow.right.circle",
+                @"NSInvalidDataFreestandingTemplate": @"exclamationmark.circle",
+                @"NSLockLockedTemplate": @"lock.fill",
+                @"NSLockUnlockedTemplate": @"lock.open",
+            };
+        }
+        NSString *sym = nsTemplateToSymbol[name];
+        if (sym) img = [NSImage imageWithSystemSymbolName:sym accessibilityDescription:name];
+    }
+    if (!img) {
         if (!missing_images) missing_images = [NSMutableSet set];
         [missing_images addObject:[name copy]];
         return nil;

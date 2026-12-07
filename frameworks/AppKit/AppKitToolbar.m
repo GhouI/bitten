@@ -47,15 +47,49 @@
 - (NSString *)toolTip { return _toolTip; }
 - (void)setToolTip:(NSString *)t { _toolTip = [t copy]; }
 - (NSImage *)image { return _image ?: ([_view respondsToSelector:@selector(image)] ? [(id)_view image] : nil); }
-- (void)setImage:(NSImage *)i { _image = i; }
+- (void)_bn_syncImageToView {
+    if (!_view || !_image) return;
+    if ([_view isKindOfClass:[NSButton class]]) {
+        NSButton *b = (NSButton *)_view;
+        b.image = _image;
+        if (!b.title.length || [b.title isEqualToString:@"Button"]) {
+            b.title = @"";
+            b.imagePosition = NSImageOnly;
+        }
+    } else if ([_view respondsToSelector:@selector(setImage:)]) {
+        [(id)_view setImage:_image];
+    }
+}
+- (void)setImage:(NSImage *)i {
+    _image = i;
+    [self _bn_syncImageToView];
+}
 - (NSView *)view { return _view; }
-- (void)setView:(NSView *)v { _view = v; }
-- (id)target { return _target; }
-- (void)setTarget:(id)t { _target = t; }
-- (SEL)action { return _action; }
-- (void)setAction:(SEL)a { _action = a; }
+- (void)setView:(NSView *)v {
+    _view = v;
+    [self _bn_syncImageToView];
+    if ([v isKindOfClass:[NSControl class]]) {
+        NSControl *c = (NSControl *)v;
+        if (_target && !c.target) c.target = _target;
+        if (_action && !c.action) c.action = _action;
+        c.enabled = _enabled;
+    }
+}
+- (id)target { return _target ?: ([_view isKindOfClass:[NSControl class]] ? ((NSControl *)_view).target : nil); }
+- (void)setTarget:(id)t {
+    _target = t;
+    if ([_view isKindOfClass:[NSControl class]]) ((NSControl *)_view).target = t;
+}
+- (SEL)action { return _action ?: ([_view isKindOfClass:[NSControl class]] ? ((NSControl *)_view).action : NULL); }
+- (void)setAction:(SEL)a {
+    _action = a;
+    if ([_view isKindOfClass:[NSControl class]]) ((NSControl *)_view).action = a;
+}
 - (BOOL)isEnabled { return _enabled; }
-- (void)setEnabled:(BOOL)e { _enabled = e; }
+- (void)setEnabled:(BOOL)e {
+    _enabled = e;
+    if ([_view isKindOfClass:[NSControl class]]) ((NSControl *)_view).enabled = e;
+}
 - (BOOL)isBordered { return _bordered; }
 - (void)setBordered:(BOOL)b { _bordered = b; }
 - (BOOL)isNavigational { return _navigational; }
@@ -929,6 +963,7 @@ static NSSplitView *find_split(NSView *v, int depth) {
             NSSize s = view.fittingSize;
             if (s.width <= 0) s = view.frame.size;
             if (item.minSize.width > s.width) s.width = item.minSize.width;
+            if (item.maxSize.width > 0 && s.width > item.maxSize.width) s.width = item.maxSize.width;
             widths[i] = s.width;
             fixed += s.width + gap;
         }
