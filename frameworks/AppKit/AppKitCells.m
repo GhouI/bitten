@@ -174,19 +174,50 @@
     if ((self = [super init])) {
         self.alignment = NSTextAlignmentCenter;
         self.lineBreakMode = NSLineBreakByTruncatingTail;
+        self.bordered = YES;
+        _bezelStyle = NSBezelStylePush;
         _imageDimsWhenDisabled = YES;
     }
     return self;
 }
+- (void)setButtonType:(NSButtonType)type {
+    objc_setAssociatedObject(self, @selector(setButtonType:), @(type), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSUInteger)highlightsBy {
+    return [objc_getAssociatedObject(self, @selector(highlightsBy)) unsignedIntegerValue];
+}
+- (void)setHighlightsBy:(NSUInteger)mask {
+    objc_setAssociatedObject(self, @selector(highlightsBy), @(mask), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSUInteger)showsStateBy {
+    return [objc_getAssociatedObject(self, @selector(showsStateBy)) unsignedIntegerValue];
+}
+- (void)setShowsStateBy:(NSUInteger)mask {
+    objc_setAssociatedObject(self, @selector(showsStateBy), @(mask), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isTransparent {
+    return [objc_getAssociatedObject(self, @selector(isTransparent)) boolValue];
+}
+- (void)setTransparent:(BOOL)t {
+    objc_setAssociatedObject(self, @selector(isTransparent), @(t), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSImageScaling)imageScaling {
+    NSNumber *n = objc_getAssociatedObject(self, @selector(imageScaling));
+    return n ? (NSImageScaling)n.integerValue : NSImageScaleProportionallyDown;
+}
+- (void)setImageScaling:(NSImageScaling)s {
+    objc_setAssociatedObject(self, @selector(imageScaling), @(s), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 - (instancetype)initTextCell:(NSString *)string {
     if ((self = [super initTextCell:string])) {
         self.alignment = NSTextAlignmentCenter;
+        self.bordered = YES;
         _bezelStyle = NSBezelStylePush;
     }
     return self;
 }
 - (void)drawBezelWithFrame:(NSRect)frame inView:(NSView *)controlView {
-    if (!self.isBordered) return;
+    if (!self.isBordered || self.isTransparent) return;
     [(_backgroundColor ?: [NSColor controlColor]) setFill];
     NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame, 0.5, 0.5) xRadius:5 yRadius:5];
     [p fill];
@@ -198,11 +229,17 @@
 }
 - (NSRect)drawTitle:(NSAttributedString *)title withFrame:(NSRect)frame inView:(NSView *)controlView {
     NSSize s = title.size;
-    NSRect r = NSMakeRect(frame.origin.x, NSMidY(frame) - s.height / 2, frame.size.width, s.height);
+    CGFloat x = frame.origin.x;
+    if (self.alignment == NSTextAlignmentCenter && frame.size.width > s.width)
+        x += (frame.size.width - s.width) / 2.0;
+    else if (self.alignment == NSTextAlignmentRight && frame.size.width > s.width)
+        x += frame.size.width - s.width;
+    NSRect r = NSMakeRect(x, NSMidY(frame) - s.height / 2, fmin(frame.size.width, s.width + 1), s.height);
     [title drawInRect:r];
     return r;
 }
 - (void)drawWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
+    if (self.isTransparent) return;
     [self drawBezelWithFrame:cellFrame inView:controlView];
     [self drawInteriorWithFrame:cellFrame inView:controlView];
 }

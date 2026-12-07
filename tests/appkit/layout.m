@@ -318,6 +318,28 @@ int main(void) {
     CHECK(fabs(fitSz.width - 280) < 1.0 && fabs(fitSz.height - 210) < 1.0);
     CHECK(fabs(vstack.frame.size.height - 0) < 0.5);
 
+    /* NSStackView gravity areas: leading pinned left, trailing pinned right. */
+    NSView *gHost = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 40)];
+    NSStackView *gStack = [[NSStackView alloc] initWithFrame:NSMakeRect(0, 0, 300, 40)];
+    gStack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    gStack.distribution = NSStackViewDistributionGravityAreas;
+    gStack.edgeInsets = NSEdgeInsetsMake(0, 10, 0, 10);
+    gStack.spacing = 8;
+    Sized *gLead = [[Sized alloc] initWithFrame:NSZeroRect];
+    gLead.size = NSMakeSize(50, 20);
+    Sized *gTrail1 = [[Sized alloc] initWithFrame:NSZeroRect];
+    gTrail1.size = NSMakeSize(20, 20);
+    Sized *gTrail2 = [[Sized alloc] initWithFrame:NSZeroRect];
+    gTrail2.size = NSMakeSize(80, 20);
+    [gStack addView:gLead inGravity:NSStackViewGravityLeading];
+    [gStack addView:gTrail1 inGravity:NSStackViewGravityTrailing];
+    [gStack addView:gTrail2 inGravity:NSStackViewGravityTrailing];
+    [gHost addSubview:gStack];
+    [gHost layoutSubtreeIfNeeded];
+    CHECK(fabs(gLead.frame.origin.x - 10) < 1.0);
+    CHECK(fabs(NSMaxX(gTrail2.frame) - 290) < 1.0);
+    CHECK(fabs(NSMaxX(gTrail1.frame) + 8 - gTrail2.frame.origin.x) < 1.0);
+
     printf("layout ok\n");
     return 0;
 }

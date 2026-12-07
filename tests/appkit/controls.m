@@ -208,6 +208,16 @@ int main(void) {
         id udc = ((id (*)(id, SEL))objc_msgSend)([NSUserDefaultsController class], @selector(sharedUserDefaultsController));
         CHECK(udc != nil);
 
+        /* NSButtonCell defaults & properties. */
+        NSButtonCell *bc = [[NSButtonCell alloc] init];
+        CHECK(bc.isBordered == YES);
+        CHECK(bc.alignment == NSTextAlignmentCenter);
+        ((void (*)(id, SEL, NSUInteger))objc_msgSend)(bc, @selector(setButtonType:), 1);
+        ((void (*)(id, SEL, NSUInteger))objc_msgSend)(bc, @selector(setHighlightsBy:), 3);
+        CHECK(((NSUInteger (*)(id, SEL))objc_msgSend)(bc, @selector(highlightsBy)) == 3);
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(bc, @selector(setTransparent:), YES);
+        CHECK(((BOOL (*)(id, SEL))objc_msgSend)(bc, @selector(isTransparent)) == YES);
+
         puts("appkit controls ok");
     }
     return 0;
