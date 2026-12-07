@@ -265,16 +265,39 @@ static NSSize fit(NSSize s, NSSize in) {
     NSColor *fg = self.isEnabled ? (_tint ?: NSColor.controlTextColor) : NSColor.disabledControlTextColor;
     NSRect content = b;
     if (self._bn_isCheck) {
+        BOOL mixed = _state == NSControlStateValueMixed;
         NSRect box = NSMakeRect(2, (b.size.height - 14) / 2, 14, 14);
         NSBezierPath *p = _type == NSButtonTypeRadio ? [NSBezierPath bezierPathWithOvalInRect:box]
-                                                     : [NSBezierPath bezierPathWithRoundedRect:box xRadius:3 yRadius:3];
-        [(on ? NSColor.controlAccentColor : NSColor.controlBackgroundColor) setFill];
+                                                     : [NSBezierPath bezierPathWithRoundedRect:box xRadius:3.5 yRadius:3.5];
+        [((on || mixed) ? NSColor.controlAccentColor : NSColor.controlBackgroundColor) setFill];
         [p fill];
-        [NSColor.separatorColor setStroke];
-        [p stroke];
+        if (!on && !mixed) {
+            [NSColor.separatorColor setStroke];
+            [p stroke];
+        }
         if (on) {
-            [NSColor.whiteColor setFill];
-            [[NSBezierPath bezierPathWithOvalInRect:inset(box, 4)] fill];
+            if (_type == NSButtonTypeRadio) {
+                [NSColor.whiteColor setFill];
+                [[NSBezierPath bezierPathWithOvalInRect:inset(box, 4)] fill];
+            } else {
+                NSBezierPath *chk = [NSBezierPath bezierPath];
+                chk.lineWidth = 1.8;
+                chk.lineCapStyle = NSLineCapStyleRound;
+                chk.lineJoinStyle = NSLineJoinStyleRound;
+                [chk moveToPoint:NSMakePoint(box.origin.x + 3.2, box.origin.y + 7.2)];
+                [chk lineToPoint:NSMakePoint(box.origin.x + 5.8, box.origin.y + 10.0)];
+                [chk lineToPoint:NSMakePoint(box.origin.x + 10.8, box.origin.y + 4.2)];
+                [NSColor.whiteColor setStroke];
+                [chk stroke];
+            }
+        } else if (mixed && _type != NSButtonTypeRadio) {
+            NSBezierPath *dash = [NSBezierPath bezierPath];
+            dash.lineWidth = 1.8;
+            dash.lineCapStyle = NSLineCapStyleRound;
+            [dash moveToPoint:NSMakePoint(box.origin.x + 3.5, NSMidY(box))];
+            [dash lineToPoint:NSMakePoint(box.origin.x + 10.5, NSMidY(box))];
+            [NSColor.whiteColor setStroke];
+            [dash stroke];
         }
         content = NSMakeRect(20, 0, b.size.width - 20, b.size.height);
     } else if (_bordered) {
