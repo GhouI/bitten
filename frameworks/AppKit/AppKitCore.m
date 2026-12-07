@@ -496,8 +496,11 @@ static BOOL super_flipped(NSView *v) { return v->_superview ? v->_superview.isFl
     NSFont *_font;
     BOOL _disabled;
     NSEventMask _actionMask;
+    id _formatter;
 }
 @synthesize target = _target, action = _action;
+- (id)formatter { return _formatter; }
+- (void)setFormatter:(id)f { _formatter = f; }
 - (NSInteger)sendActionOn:(NSEventMask)mask {
     NSInteger prev = (NSInteger)_actionMask;
     _actionMask = mask;

@@ -110,6 +110,21 @@ void bn_tree_visibility(NSView *root, BOOL visible) {
 @end
 
 @implementation NSWindow (NSViewControllerContent)
++ (instancetype)windowWithContentViewController:(NSViewController *)controller {
+    NSView *v = controller ? controller.view : nil;
+    NSSize s = controller ? controller.preferredContentSize : NSZeroSize;
+    if (s.width <= 0 || s.height <= 0) s = v ? v.frame.size : NSZeroSize;
+    if (s.width <= 0 || s.height <= 0) s = v ? v.fittingSize : NSZeroSize;
+    if (s.width <= 0) s.width = 480;
+    if (s.height <= 0) s.height = 320;
+    NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                             NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+    NSWindow *w = [[self alloc] initWithContentRect:NSMakeRect(0, 0, s.width, s.height)
+                                          styleMask:mask backing:NSBackingStoreBuffered defer:NO];
+    w.contentViewController = controller;
+    [w center];
+    return w;
+}
 - (NSViewController *)contentViewController { return _contentViewController; }
 - (void)setContentViewController:(NSViewController *)controller {
     _contentViewController = controller;
@@ -119,6 +134,8 @@ void bn_tree_visibility(NSView *root, BOOL visible) {
     if (preferred.width > 0 && preferred.height > 0) [self setContentSize:preferred];
     self.contentView = v;
     if (controller.title && !self.title.length) self.title = controller.title;
+    if ([controller respondsToSelector:@selector(_bn_attachToolbarToWindow:)])
+        ((void (*)(id, SEL, id))objc_msgSend)(controller, @selector(_bn_attachToolbarToWindow:), self);
 }
 @end
 

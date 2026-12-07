@@ -3,6 +3,7 @@
 // and NSSplitViewController's items with Auto Layout inside the panes.
 #import <AppKit/AppKit.h>
 #include <math.h>
+#include <objc/message.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -36,6 +37,20 @@
     return item;
 }
 - (void)go:(id)sender { self.pressed++; }
+@end
+
+@interface OutlineDS : NSObject
+@end
+@implementation OutlineDS
+- (NSInteger)outlineView:(NSOutlineView *)ov numberOfChildrenOfItem:(id)item {
+    return item ? 2 : 1;
+}
+- (id)outlineView:(NSOutlineView *)ov child:(NSInteger)index ofItem:(id)item {
+    return item ? [NSString stringWithFormat:@"child-%ld", (long)index] : @"root";
+}
+- (NSView *)outlineView:(NSOutlineView *)ov viewForTableColumn:(id)col item:(id)item {
+    return [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 24)];
+}
 @end
 
 static NSView *pane(CGFloat w, CGFloat h) { return [[NSView alloc] initWithFrame:NSMakeRect(0, 0, w, h)]; }
@@ -233,6 +248,46 @@ int main(void) {
     [tw sendEvent:mouse(NSEventTypeLeftMouseUp, tw, NSMidX(go), NSMidY(go))];
     CHECK(bar.pressed == 1);
     [tw close];
+
+    /* NSWindow +windowWithContentViewController: with toolbar NSTabViewController. */
+    NSTabViewController *tvc = [[NSTabViewController alloc] init];
+    ((void (*)(id, SEL, NSInteger))objc_msgSend)(tvc, @selector(setTabStyle:), 2);
+    NSViewController *tab1 = [NSViewController new];
+    tab1.title = @"Shortcuts";
+    tab1.view = pane(320, 200);
+    NSViewController *tab2 = [NSViewController new];
+    tab2.title = @"Settings";
+    tab2.view = pane(320, 200);
+    NSTabViewItem *ti1 = ((id (*)(id, SEL, id))objc_msgSend)([NSTabViewItem class], @selector(tabViewItemWithViewController:), tab1);
+    NSTabViewItem *ti2 = ((id (*)(id, SEL, id))objc_msgSend)([NSTabViewItem class], @selector(tabViewItemWithViewController:), tab2);
+    ((void (*)(id, SEL, id))objc_msgSend)(tvc, @selector(setTabViewItems:), @[ti1, ti2]);
+    NSWindow *vcw = ((id (*)(id, SEL, id))objc_msgSend)([NSWindow class], @selector(windowWithContentViewController:), tvc);
+    CHECK(vcw && vcw.contentViewController == tvc && vcw.toolbar != nil);
+    CHECK(vcw.toolbar.items.count == 2);
+    CHECK([vcw.title isEqualToString:@"Shortcuts"]);
+    ((void (*)(id, SEL, NSInteger))objc_msgSend)(tvc, @selector(setSelectedTabViewItemIndex:), 1);
+    CHECK([vcw.title isEqualToString:@"Settings"]);
+    [vcw close];
+
+    /* NSOutlineView row flattening, expansion & layout. */
+    NSOutlineView *ov = [[NSOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    OutlineDS *ods = [OutlineDS new];
+    ((void (*)(id, SEL, id))objc_msgSend)(ov, @selector(setDataSource:), ods);
+    ((void (*)(id, SEL, id))objc_msgSend)(ov, @selector(setDelegate:), ods);
+    ((void (*)(id, SEL))objc_msgSend)(ov, @selector(reloadData));
+    CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(ov, @selector(numberOfRows)) == 1 && ov.subviews.count == 1);
+    ((void (*)(id, SEL, id))objc_msgSend)(ov, @selector(expandItem:), @"root");
+    CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(ov, @selector(numberOfRows)) == 3 && ov.subviews.count == 3);
+    CHECK(((NSInteger (*)(id, SEL, NSInteger))objc_msgSend)(ov, @selector(levelForRow:), 1) == 1);
+
+    /* Tooltip rect & NSControl.formatter basics. */
+    NSInteger tipTag = ((NSInteger (*)(id, SEL, NSRect, id, void *))objc_msgSend)(
+        ov, @selector(addToolTipRect:owner:userData:), NSMakeRect(0, 0, 10, 10), ods, NULL);
+    CHECK(tipTag > 0);
+    ((void (*)(id, SEL, NSInteger))objc_msgSend)(ov, @selector(removeToolTip:), tipTag);
+    NSTextField *tf = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 80, 20)];
+    ((void (*)(id, SEL, id))objc_msgSend)(tf, @selector(setFormatter:), @"fmt");
+    CHECK([((id (*)(id, SEL))objc_msgSend)(tf, @selector(formatter)) isEqual:@"fmt"]);
 
     printf("split ok\n");
     return 0;
