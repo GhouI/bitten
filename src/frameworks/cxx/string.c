@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/random.h>
 #include <time.h>
 
 #include "dx.h"
@@ -206,6 +207,66 @@ static struct cxx_string *d_cxx_str_erase(struct cxx_string *s, size_t pos, size
 }
 DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE5eraseEmm", d_cxx_str_erase);
 
+static struct cxx_string *d_cxx_str_assign_ch(struct cxx_string *s, size_t n, char ch) {
+    if (n > str_cap(s)) str_grow(s, n);
+    if (n) memset(str_data(s), (unsigned char)ch, n);
+    str_set_size(s, n);
+    return s;
+}
+DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6assignEmc", d_cxx_str_assign_ch);
+
+static struct cxx_string *d_cxx_str_replace_n(struct cxx_string *s, size_t pos, size_t n1, const char *p, size_t n2) {
+    size_t cur = str_size(s);
+    if (pos > cur) pos = cur;
+    size_t avail = cur - pos;
+    if (n1 > avail) n1 = avail;
+    size_t new_sz = cur - n1 + n2;
+    const char *old_data = str_cdata(s);
+    bool aliases = p && n2 > 0 && p >= old_data && p < old_data + cur;
+    char *tmp = NULL;
+    if (aliases) {
+        tmp = malloc(n2);
+        if (tmp) memcpy(tmp, p, n2);
+        p = tmp;
+    }
+    if (new_sz > str_cap(s)) str_grow(s, new_sz);
+    char *dst = str_data(s);
+    size_t tail = cur - (pos + n1);
+    if (tail && n1 != n2) memmove(dst + pos + n2, dst + pos + n1, tail);
+    if (n2 && p) memcpy(dst + pos, p, n2);
+    str_set_size(s, new_sz);
+    free(tmp);
+    return s;
+}
+DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7replaceEmmPKcm", d_cxx_str_replace_n);
+
+static struct cxx_string *d_cxx_str_insert_n(struct cxx_string *s, size_t pos, const char *p, size_t n) {
+    return d_cxx_str_replace_n(s, pos, 0, p, n);
+}
+DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertEmPKcm", d_cxx_str_insert_n);
+
+static void d_cxx_str_grow_by(struct cxx_string *s, size_t old_cap, size_t delta_cap, size_t old_sz,
+                              size_t n_copy, size_t n_del, size_t n_add) {
+    size_t need = old_cap + delta_cap;
+    size_t new_alloc = need + 1;
+    if (new_alloc < 32) new_alloc = 32;
+    size_t grow = old_cap * 2 + 1;
+    if (new_alloc < grow) new_alloc = grow;
+    new_alloc = (new_alloc + 15u) & ~(size_t)15u;
+    char *buf = malloc(new_alloc);
+    if (!buf) dx_fatal("libc++: basic_string::__grow_by out of memory");
+    const char *old_ptr = str_cdata(s);
+    if (n_copy) memcpy(buf, old_ptr, n_copy);
+    size_t sec_cp = old_sz > n_copy + n_del ? old_sz - n_copy - n_del : 0;
+    if (sec_cp) memcpy(buf + n_copy + n_add, old_ptr + n_copy + n_del, sec_cp);
+    buf[old_sz - n_del + n_add] = '\0';
+    if (str_is_long(s)) free(s->u.l.data);
+    s->u.l.cap = new_alloc | 1ull;
+    s->u.l.size = old_sz - n_del + n_add;
+    s->u.l.data = buf;
+}
+DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE9__grow_byEmmmmmm", d_cxx_str_grow_by);
+
 static void d_cxx_str_copy_ctor(struct cxx_string *s, const struct cxx_string *other) {
     str_init_empty(s);
     str_assign_n(s, str_cdata(other), str_size(other));
@@ -319,6 +380,10 @@ static const struct cxx_locale *d_locale_classic(void) { return &classic_locale;
 DX_EXPORT("__ZNSt3__16locale7classicEv", d_locale_classic);
 
 static void d_locale_ctor(struct cxx_locale *self) { if (self) self->imp = NULL; }
+static void d_locale_ctor_name(struct cxx_locale *self, const char *name) {
+    (void)name;
+    if (self) self->imp = NULL;
+}
 static void d_locale_copy(struct cxx_locale *self, const struct cxx_locale *other) {
     if (self) self->imp = other ? other->imp : NULL;
 }
@@ -326,14 +391,38 @@ static struct cxx_locale *d_locale_assign(struct cxx_locale *self, const struct 
     if (self) self->imp = other ? other->imp : NULL;
     return self;
 }
+static struct cxx_locale d_locale_global(const struct cxx_locale *other) {
+    struct cxx_locale prev = classic_locale;
+    if (other) classic_locale.imp = other->imp;
+    return prev;
+}
+static bool d_locale_eq(const struct cxx_locale *self, const struct cxx_locale *other) {
+    return (self ? self->imp : NULL) == (other ? other->imp : NULL);
+}
+static bool d_locale_has_facet(const struct cxx_locale *self, const void *id) {
+    (void)self;
+    return id == &d_ctype_char_id;
+}
 static void d_locale_dtor(struct cxx_locale *self) { (void)self; }
+static void d_locale_facet_dtor(void *self) { (void)self; }
+static void d_locale_facet_zero(void *self) { free(self); }
+static void *d_locale_facet_ti[2] = { NULL, (void *)"NSt3__16locale5facetE" };
 DX_EXPORT("__ZNSt3__16localeC1Ev", d_locale_ctor);
 DX_EXPORT("__ZNSt3__16localeC2Ev", d_locale_ctor);
+DX_EXPORT("__ZNSt3__16localeC1EPKc", d_locale_ctor_name);
+DX_EXPORT("__ZNSt3__16localeC2EPKc", d_locale_ctor_name);
 DX_EXPORT("__ZNSt3__16localeC1ERKS0_", d_locale_copy);
 DX_EXPORT("__ZNSt3__16localeC2ERKS0_", d_locale_copy);
 DX_EXPORT("__ZNSt3__16localeaSERKS0_", d_locale_assign);
+DX_EXPORT("__ZNSt3__16locale6globalERKS0_", d_locale_global);
+DX_EXPORT("__ZNKSt3__16localeeqERKS0_", d_locale_eq);
+DX_EXPORT("__ZNKSt3__16locale9has_facetERNS0_2idE", d_locale_has_facet);
 DX_EXPORT("__ZNSt3__16localeD1Ev", d_locale_dtor);
 DX_EXPORT("__ZNSt3__16localeD2Ev", d_locale_dtor);
+DX_EXPORT("__ZNSt3__16locale5facetD1Ev", d_locale_facet_dtor);
+DX_EXPORT("__ZNSt3__16locale5facetD2Ev", d_locale_facet_dtor);
+DX_EXPORT("__ZNSt3__16locale5facet16__on_zero_sharedEv", d_locale_facet_zero);
+DX_EXPORT("__ZTINSt3__16locale5facetE", d_locale_facet_ti);
 
 /* Minimal ctype<char> facet object matching libc++'s vtable layout:
  * 0,1: ~facet(), 2: __on_zero_shared(),
@@ -606,9 +695,55 @@ static void *d_ostream_ls_ull(void *os, unsigned long long v) {
     if (n > 0) ostream_write(os, buf, (size_t)n);
     return os;
 }
+static void *d_ostream_ls_uint(void *os, unsigned int v) {
+    char buf[32];
+    int n = snprintf(buf, sizeof buf, "%u", v);
+    if (n > 0) ostream_write(os, buf, (size_t)n);
+    return os;
+}
+static void *d_ostream_write_fn(void *os, const char *s, long n) {
+    if (s && n > 0) ostream_write(os, s, (size_t)n);
+    return os;
+}
 DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPKv", d_ostream_ls_ptr);
 DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEi", d_ostream_ls_int);
+DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEj", d_ostream_ls_uint);
 DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEy", d_ostream_ls_ull);
+DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE5writeEPKcl", d_ostream_write_fn);
+
+/* ---- std::__1::__next_prime & random_device ---- */
+
+static bool is_prime_u64(size_t n) {
+    if (n < 2) return false;
+    if (n == 2 || n == 3) return true;
+    if ((n & 1u) == 0 || n % 3 == 0) return false;
+    for (size_t i = 5; i <= n / i; i += 6)
+        if (n % i == 0 || n % (i + 2) == 0) return false;
+    return true;
+}
+static size_t d_cxx_next_prime(size_t n) {
+    if (n <= 2) return 2;
+    if ((n & 1u) == 0) n++;
+    while (!is_prime_u64(n)) n += 2;
+    return n;
+}
+DX_EXPORT("__ZNSt3__112__next_primeEm", d_cxx_next_prime);
+
+static void d_random_device_ctor(void *self, const struct cxx_string *token) {
+    (void)self; (void)token;
+}
+static void d_random_device_dtor(void *self) { (void)self; }
+static unsigned int d_random_device_call(void *self) {
+    (void)self;
+    unsigned int v = 0;
+    if (getrandom(&v, sizeof v, 0) != (ssize_t)sizeof v) v = (unsigned int)rand();
+    return v;
+}
+DX_EXPORT("__ZNSt3__113random_deviceC1ERKNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEE", d_random_device_ctor);
+DX_EXPORT("__ZNSt3__113random_deviceC2ERKNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEE", d_random_device_ctor);
+DX_EXPORT("__ZNSt3__113random_deviceD1Ev", d_random_device_dtor);
+DX_EXPORT("__ZNSt3__113random_deviceD2Ev", d_random_device_dtor);
+DX_EXPORT("__ZNSt3__113random_deviceclEv", d_random_device_call);
 
 static void d_ostream_dtor(void *self) { (void)self; }
 static void d_ostream_dtor_del(void *self) { free(self); }
