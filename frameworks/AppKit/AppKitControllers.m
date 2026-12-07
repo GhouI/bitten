@@ -170,8 +170,26 @@ void bn_tree_visibility(NSView *root, BOOL visible) {
 - (void)close { [_window close]; }
 @end
 
+extern id _bn_storyboard_instantiate_nib(NSString *nibDirOrFile, NSBundle *bundle, NSString **outViewNibName);
+
 static const char kStoryboardInfoKey;
 static const char kStoryboardBundleKey;
+static const char kStoryboardPathKey;
+static const char kControllerStoryboardKey;
+
+@implementation NSViewController (BittenStoryboard)
+- (NSStoryboard *)storyboard { return objc_getAssociatedObject(self, &kControllerStoryboardKey); }
+- (void)_bn_setStoryboard:(NSStoryboard *)sb {
+    objc_setAssociatedObject(self, &kControllerStoryboardKey, sb, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+@end
+
+@implementation NSWindowController (BittenStoryboard)
+- (NSStoryboard *)storyboard { return objc_getAssociatedObject(self, &kControllerStoryboardKey); }
+- (void)_bn_setStoryboard:(NSStoryboard *)sb {
+    objc_setAssociatedObject(self, &kControllerStoryboardKey, sb, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+@end
 
 @implementation NSStoryboard (BittenStoryboard)
 + (NSStoryboard *)storyboardWithName:(NSString *)name bundle:(NSBundle *)bundle {
@@ -180,6 +198,7 @@ static const char kStoryboardBundleKey;
     objc_setAssociatedObject(sb, &kStoryboardBundleKey, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSString *path = [b pathForResource:name ofType:@"storyboardc"];
     if (path) {
+        objc_setAssociatedObject(sb, &kStoryboardPathKey, path, OBJC_ASSOCIATION_COPY_NONATOMIC);
         NSString *plistPath = [path stringByAppendingPathComponent:@"Info.plist"];
         NSData *data = [NSData dataWithContentsOfFile:plistPath];
         if (data) {
@@ -198,15 +217,42 @@ static const char kStoryboardBundleKey;
 }
 - (id)instantiateControllerWithIdentifier:(NSString *)identifier {
     if (!identifier) return nil;
-    /* Try instantiating a class matching the identifier (or module.identifier). */
+    NSBundle *b = objc_getAssociatedObject(self, &kStoryboardBundleKey) ?: [NSBundle mainBundle];
+    NSString *sbDir = objc_getAssociatedObject(self, &kStoryboardPathKey);
+    NSDictionary *info = objc_getAssociatedObject(self, &kStoryboardInfoKey);
+    if (sbDir.length) {
+        NSString *nibName = info[@"NSViewControllerIdentifiersToNibNames"][identifier]
+                         ?: info[@"NSWindowControllerIdentifiersToNibNames"][identifier]
+                         ?: identifier;
+        NSString *nibPath = [sbDir stringByAppendingPathComponent:[nibName stringByAppendingPathExtension:@"nib"]];
+        id obj = _bn_storyboard_instantiate_nib(nibPath, b, NULL);
+        if (obj) {
+            if ([obj respondsToSelector:@selector(_bn_setStoryboard:)])
+                ((void (*)(id, SEL, id))objc_msgSend)(obj, @selector(_bn_setStoryboard:), self);
+            return obj;
+        }
+    }
+    /* Fallback: instantiate a class matching the identifier (or module.identifier). */
     Class cls = NSClassFromString(identifier);
     if (!cls) {
-        NSBundle *b = objc_getAssociatedObject(self, &kStoryboardBundleKey) ?: [NSBundle mainBundle];
         NSString *exec = b.infoDictionary[@"CFBundleExecutable"];
         if (exec.length) cls = NSClassFromString([NSString stringWithFormat:@"%@.%@", exec, identifier]);
     }
-    if (cls) return [cls new];
-    return [NSViewController new];
+    id res = cls ? [cls new] : [NSViewController new];
+    if ([res respondsToSelector:@selector(_bn_setStoryboard:)])
+        ((void (*)(id, SEL, id))objc_msgSend)(res, @selector(_bn_setStoryboard:), self);
+    return res;
+}
+- (id)instantiateControllerWithIdentifier:(NSString *)identifier creator:(id (^)(NSCoder *))block {
+    if (block) {
+        id res = block(nil);
+        if (res) {
+            if ([res respondsToSelector:@selector(_bn_setStoryboard:)])
+                ((void (*)(id, SEL, id))objc_msgSend)(res, @selector(_bn_setStoryboard:), self);
+            return res;
+        }
+    }
+    return [self instantiateControllerWithIdentifier:identifier];
 }
 @end
 
