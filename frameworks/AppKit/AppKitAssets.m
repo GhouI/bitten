@@ -365,22 +365,82 @@ static CGImageRef image_from_rgba(NSData *rgba, uint32_t w, size_t h) {
             if (comp == 11 || comp == 10) {
                 rows = deepmap2_decode(payload, len, rgba, &width);
             } else if (comp == 4 || comp == 3 || comp == 0) {
-                /* LZFSE / LZVN / stored premultiplied BGRA rows */
-                size_t m = len;
-                uint8_t *px = comp ? lz_decode(payload, len, (size_t)w * h * 4 + 64, &m) : NULL;
-                const uint8_t *src = comp ? px : payload;
-                if (src && m >= (size_t)w * h * 4) {
+                /* LZFSE / LZVN / stored premultiplied BGRA (4 bpp) or GA8 (2 bpp) rows,
+                 * optionally split across KCBC bands for large bitmaps and @2x atlases. */
+                BOOL ga8 = !memcmp(c + 24, " 8AG", 4);
+                size_t bpp = ga8 ? 2 : 4;
+                size_t rowBytes = (size_t)w * bpp;
+                /* CSI TLV 1007 carries the exact padded bytesPerRow when present. */
+                const uint8_t *t = c + 184;
+                const uint8_t *tend = t + MIN((size_t)tlv, (size_t)(end - t));
+                while (t + 8 <= tend) {
+                    uint32_t ty = le32(t), tl = le32(t + 4);
+                    if ((size_t)tl > (size_t)(tend - (t + 8))) break;
+                    if (ty == 1007 && tl >= 4) {
+                        uint32_t rb = le32(t + 8);
+                        if (rb >= rowBytes) rowBytes = rb;
+                        break;
+                    }
+                    t += 8 + tl;
+                }
+                size_t need = rowBytes * h;
+                NSMutableData *decoded = nil;
+                const uint8_t *src = NULL;
+                size_t m = 0;
+                if (comp && len >= 20 && !memcmp(payload, "KCBC", 4)) {
+                    decoded = [NSMutableData dataWithCapacity:need];
+                    const uint8_t *bp = payload;
+                    size_t rem = len;
+                    while (rem >= 20 && !memcmp(bp, "KCBC", 4)) {
+                        uint32_t clen = le32(bp + 16);
+                        if (20 + (size_t)clen > rem) break;
+                        size_t bm = 0;
+                        uint8_t *chunk = lz_decode(bp + 20, clen, need - decoded.length + rowBytes + 64, &bm);
+                        if (!chunk) break;
+                        [decoded appendBytes:chunk length:bm];
+                        free(chunk);
+                        bp += 20 + clen;
+                        rem -= 20 + clen;
+                    }
+                    src = decoded.bytes;
+                    m = decoded.length;
+                } else if (comp) {
+                    uint8_t *px = lz_decode(payload, len, need + rowBytes + 64, &m);
+                    if (px) {
+                        decoded = [NSMutableData dataWithBytesNoCopy:px length:m freeWhenDone:YES];
+                        src = decoded.bytes;
+                    }
+                } else {
+                    src = payload;
+                    m = len;
+                }
+                if (src && m >= need) {
+                    if (rowBytes == (size_t)w * bpp && h && (m % h) == 0 && m / h > rowBytes)
+                        rowBytes = m / h;
                     rows = h;
                     uint8_t *q = more_pixels(rgba, (size_t)w * h);
-                    for (size_t k = 0; k < (size_t)w * h; k++, q += 4) {
-                        unsigned a = src[4 * k + 3];
-                        q[0] = a ? (uint8_t)MIN(255u, src[4 * k + 2] * 255u / a) : 0;
-                        q[1] = a ? (uint8_t)MIN(255u, src[4 * k + 1] * 255u / a) : 0;
-                        q[2] = a ? (uint8_t)MIN(255u, src[4 * k] * 255u / a) : 0;
-                        q[3] = (uint8_t)a;
+                    if (ga8) {
+                        for (uint32_t r = 0; r < h; r++) {
+                            const uint8_t *row = src + (size_t)r * rowBytes;
+                            for (uint32_t col = 0; col < w; col++, q += 4) {
+                                unsigned g = row[2 * col], a = row[2 * col + 1];
+                                uint8_t u = a ? (uint8_t)MIN(255u, g * 255u / a) : 0;
+                                q[0] = u; q[1] = u; q[2] = u; q[3] = (uint8_t)a;
+                            }
+                        }
+                    } else {
+                        for (uint32_t r = 0; r < h; r++) {
+                            const uint8_t *row = src + (size_t)r * rowBytes;
+                            for (uint32_t col = 0; col < w; col++, q += 4) {
+                                unsigned a = row[4 * col + 3];
+                                q[0] = a ? (uint8_t)MIN(255u, row[4 * col + 2] * 255u / a) : 0;
+                                q[1] = a ? (uint8_t)MIN(255u, row[4 * col + 1] * 255u / a) : 0;
+                                q[2] = a ? (uint8_t)MIN(255u, row[4 * col] * 255u / a) : 0;
+                                q[3] = (uint8_t)a;
+                            }
+                        }
                     }
                 }
-                free(px);
             }
             img = image_from_rgba(rgba, width, rows);
         }
