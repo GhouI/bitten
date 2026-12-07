@@ -522,6 +522,187 @@ void _bn_load_main_nib_or_storyboard(NSApplication *app) {
         nib_load_bplist(data, app);
 }
 
+static NSString *nib_resolve_file(NSString *path) {
+    if (!path.length) return nil;
+    BOOL isDir = NO;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:path isDirectory:&isDir]) return nil;
+    if (!isDir) return path;
+    NSArray<NSString *> *cands = @[@"keyedobjects.nib", @"keyedobjects-110000.nib", @"keyedobjects-101300.nib", @"runtime.nib"];
+    for (NSString *c in cands) {
+        NSString *p = [path stringByAppendingPathComponent:c];
+        if ([fm fileExistsAtPath:p]) return p;
+    }
+    return nil;
+}
+
+static BOOL nib_parse_archive(NSData *data, struct nib_ctx *out_ctx) {
+    const uint8_t *buf = data.bytes;
+    size_t len = data.length;
+    if (len < 50 || memcmp(buf, "NIBArchive", 10) != 0) return NO;
+
+    uint32_t obj_cnt = nib_u32(buf + 18), obj_off = nib_u32(buf + 22);
+    uint32_t key_cnt = nib_u32(buf + 26), key_off = nib_u32(buf + 30);
+    uint32_t val_cnt = nib_u32(buf + 34), val_off = nib_u32(buf + 38);
+    uint32_t cls_cnt = nib_u32(buf + 42), cls_off = nib_u32(buf + 46);
+    if (obj_cnt > 100000 || key_cnt > 100000 || val_cnt > 500000 || cls_cnt > 50000) return NO;
+
+    NSMutableArray<NSString *> *classes = [NSMutableArray arrayWithCapacity:cls_cnt];
+    size_t pos = cls_off;
+    for (uint32_t i = 0; i < cls_cnt; i++) {
+        uint64_t nlen = 0, ec = 0;
+        if (!nib_read_varint(buf, len, &pos, &nlen) || !nib_read_varint(buf, len, &pos, &ec)) return NO;
+        if (ec > 1024 || pos + ec * 4 + nlen > len) return NO;
+        pos += (size_t)ec * 4;
+        size_t slen = nlen > 0 && buf[pos + nlen - 1] == 0 ? (size_t)nlen - 1 : (size_t)nlen;
+        NSString *s = [[NSString alloc] initWithBytes:buf + pos length:slen encoding:NSUTF8StringEncoding] ?: @"";
+        [classes addObject:s];
+        pos += (size_t)nlen;
+    }
+
+    NSMutableArray<NSString *> *keys = [NSMutableArray arrayWithCapacity:key_cnt];
+    pos = key_off;
+    for (uint32_t i = 0; i < key_cnt; i++) {
+        uint64_t klen = 0;
+        if (!nib_read_varint(buf, len, &pos, &klen) || pos + klen > len) return NO;
+        NSString *s = [[NSString alloc] initWithBytes:buf + pos length:(size_t)klen encoding:NSUTF8StringEncoding] ?: @"";
+        [keys addObject:s];
+        pos += (size_t)klen;
+    }
+
+    struct nib_obj *objs = calloc(obj_cnt ?: 1, sizeof *objs);
+    struct nib_val *vals = calloc(val_cnt ?: 1, sizeof *vals);
+    if (!objs || !vals) { free(objs); free(vals); return NO; }
+
+    pos = obj_off;
+    BOOL ok = YES;
+    for (uint32_t i = 0; i < obj_cnt; i++) {
+        uint64_t ci = 0, vi = 0, vc = 0;
+        if (!nib_read_varint(buf, len, &pos, &ci) ||
+            !nib_read_varint(buf, len, &pos, &vi) ||
+            !nib_read_varint(buf, len, &pos, &vc)) { ok = NO; break; }
+        objs[i] = (struct nib_obj){ (uint32_t)ci, (uint32_t)vi, (uint32_t)vc };
+    }
+
+    pos = val_off;
+    for (uint32_t i = 0; ok && i < val_cnt; i++) {
+        uint64_t ki = 0;
+        if (!nib_read_varint(buf, len, &pos, &ki) || pos >= len) { ok = NO; break; }
+        uint8_t vt = buf[pos++];
+        vals[i].key_idx = (uint32_t)ki;
+        vals[i].type = vt;
+        switch (vt) {
+        case 0: if (pos + 1 > len) ok = NO; else { vals[i].intval = buf[pos]; pos += 1; } break;
+        case 1: if (pos + 2 > len) ok = NO; else { uint16_t v; memcpy(&v, buf + pos, 2); vals[i].intval = v; pos += 2; } break;
+        case 2: if (pos + 4 > len) ok = NO; else { vals[i].intval = nib_u32(buf + pos); pos += 4; } break;
+        case 3: if (pos + 8 > len) ok = NO; else { uint64_t v; memcpy(&v, buf + pos, 8); vals[i].intval = v; pos += 8; } break;
+        case 4: case 5: case 9: break;
+        case 6: if (pos + 4 > len) ok = NO; else pos += 4; break;
+        case 7: if (pos + 8 > len) ok = NO; else pos += 8; break;
+        case 8: {
+            uint64_t blen = 0;
+            if (!nib_read_varint(buf, len, &pos, &blen) || pos + blen > len) { ok = NO; break; }
+            vals[i].bytes = buf + pos;
+            vals[i].blen = (size_t)blen;
+            pos += (size_t)blen;
+            break;
+        }
+        case 10:
+            if (pos + 4 > len) { ok = NO; break; }
+            vals[i].ref_idx = nib_u32(buf + pos);
+            pos += 4;
+            break;
+        default: ok = NO; break;
+        }
+    }
+    if (!ok) { free(objs); free(vals); return NO; }
+    *out_ctx = (struct nib_ctx){ objs, obj_cnt, vals, val_cnt, classes, keys, [NSMutableDictionary dictionary] };
+    return YES;
+}
+
+id _bn_storyboard_instantiate_nib(NSString *nibDirOrFile, NSBundle *bundle, NSString **outViewNibName) {
+    NSString *file = nib_resolve_file(nibDirOrFile);
+    if (!file) return nil;
+    NSData *data = [NSData dataWithContentsOfFile:file];
+    if (!data) return nil;
+
+    NSString *clsName = nil;
+    NSString *origClsName = nil;
+    NSString *viewNibName = nil;
+
+    if (data.length >= 10 && memcmp(data.bytes, "NIBArchive", 10) == 0) {
+        struct nib_ctx ctx;
+        if (!nib_parse_archive(data, &ctx)) return nil;
+        /* Look for NSClassSwapper first (compiled storyboard scene controller), then NSViewController/NSWindowController. */
+        for (uint32_t i = 0; i < ctx.obj_cnt; i++) {
+            if (ctx.objs[i].cls_idx >= ctx.classes.count) continue;
+            NSString *c = ctx.classes[ctx.objs[i].cls_idx];
+            if ([c isEqualToString:@"NSClassSwapper"]) {
+                NSString *cn = nib_obj_prop_string(&ctx, i, @"NSClassName");
+                NSString *on = nib_obj_prop_string(&ctx, i, @"NSOriginalClassName");
+                NSString *vn = nib_obj_prop_string(&ctx, i, @"NSNibName");
+                if (cn.length) {
+                    clsName = cn;
+                    origClsName = on;
+                    viewNibName = vn;
+                    break;
+                }
+            }
+        }
+        if (!clsName) {
+            for (uint32_t i = 0; i < ctx.obj_cnt; i++) {
+                if (ctx.objs[i].cls_idx >= ctx.classes.count) continue;
+                NSString *c = ctx.classes[ctx.objs[i].cls_idx];
+                if ([c isEqualToString:@"NSViewController"] || [c isEqualToString:@"NSWindowController"] ||
+                    [c isEqualToString:@"NSTabViewController"] || [c isEqualToString:@"NSSplitViewController"]) {
+                    clsName = c;
+                    viewNibName = nib_obj_prop_string(&ctx, i, @"NSNibName");
+                    break;
+                }
+            }
+        }
+        free(ctx.objs);
+        free(ctx.vals);
+    } else if (data.length >= 8 && memcmp(data.bytes, "bplist00", 8) == 0) {
+        id plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+        NSArray *objs = [plist isKindOfClass:[NSDictionary class]] ? plist[@"$objects"] : nil;
+        if ([objs isKindOfClass:[NSArray class]]) {
+            for (id item in objs) {
+                if (![item isKindOfClass:[NSDictionary class]]) continue;
+                NSDictionary *d = item;
+                id cls = plist_deref(objs, d[@"$class"]);
+                if (![cls isKindOfClass:[NSDictionary class]]) continue;
+                if ([cls[@"$classname"] isEqualToString:@"NSClassSwapper"]) {
+                    id cn = plist_deref(objs, d[@"NSClassName"]);
+                    id on = plist_deref(objs, d[@"NSOriginalClassName"]);
+                    id vn = plist_deref(objs, d[@"NSNibName"]);
+                    if ([cn isKindOfClass:[NSString class]] && ((NSString *)cn).length) {
+                        clsName = cn;
+                        if ([on isKindOfClass:[NSString class]]) origClsName = on;
+                        if ([vn isKindOfClass:[NSString class]]) viewNibName = vn;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if (outViewNibName) *outViewNibName = viewNibName;
+    Class cls = clsName.length ? NSClassFromString(clsName) : nil;
+    if (!cls && origClsName.length) cls = NSClassFromString(origClsName);
+    if (!cls) return nil;
+
+    id obj = nil;
+    if ([cls isSubclassOfClass:[NSViewController class]]) {
+        obj = [[cls alloc] initWithNibName:viewNibName bundle:bundle];
+    } else if ([cls isSubclassOfClass:[NSWindowController class]] && viewNibName.length) {
+        obj = [[cls alloc] initWithWindowNibName:viewNibName];
+    } else {
+        obj = [[cls alloc] init];
+    }
+    return obj;
+}
+
 /* ---- NSBundle (NSNibLoading) ---- */
 
 @implementation NSBundle (BittenNibLoading)

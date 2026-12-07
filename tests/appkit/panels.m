@@ -4,7 +4,13 @@
 // delegate, the extension added when saving, New Folder, and running as a
 // modal panel, a sheet, or on its own.
 #import <AppKit/AppKit.h>
+#include <objc/message.h>
 #include <stdio.h>
+
+@interface DemoSceneVC : NSViewController
+@end
+@implementation DemoSceneVC
+@end
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -203,6 +209,45 @@ int main(void) {
     save.nameFieldStringValue = @"sheet";
     [save ok:nil];
     CHECK(sheet == NSModalResponseOK && [save.URL.path isEqual:P(@"sheet.txt")]);
+
+    /* NSStoryboard loading scene controllers from .storyboardc/Info.plist + .nib. */
+    NSString *bRoot = P(@"TestSB.bundle");
+    NSString *sbDir = [bRoot stringByAppendingPathComponent:@"Contents/Resources/Demo.storyboardc"];
+    NSString *nibDir = [sbDir stringByAppendingPathComponent:@"DemoScene.nib"];
+    [fm createDirectoryAtPath:nibDir withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSDictionary *sbInfo = @{
+        @"NSStoryboardDesignatedEntryPointIdentifier" : @"SceneID",
+        @"NSViewControllerIdentifiersToNibNames" : @{ @"SceneID" : @"DemoScene" },
+    };
+    NSData *infoData = [NSPropertyListSerialization dataWithPropertyList:sbInfo
+                                                                  format:NSPropertyListBinaryFormat_v1_0
+                                                                 options:0 error:NULL];
+    [infoData writeToFile:[sbDir stringByAppendingPathComponent:@"Info.plist"] atomically:YES];
+    NSDictionary *nibArch = @{
+        @"$objects" : @[
+            @"$null",
+            @{ @"$classname" : @"NSClassSwapper" },
+            @"DemoSceneVC",
+            @"NSViewController",
+            @"DemoView",
+            @{
+                @"$class" : @{ @"CF$UID" : @1 },
+                @"NSClassName" : @{ @"CF$UID" : @2 },
+                @"NSOriginalClassName" : @{ @"CF$UID" : @3 },
+                @"NSNibName" : @{ @"CF$UID" : @4 },
+            },
+        ],
+    };
+    NSData *nibData = [NSPropertyListSerialization dataWithPropertyList:nibArch
+                                                                 format:NSPropertyListBinaryFormat_v1_0
+                                                                options:0 error:NULL];
+    [nibData writeToFile:[nibDir stringByAppendingPathComponent:@"keyedobjects.nib"] atomically:YES];
+    NSBundle *sbBundle = [NSBundle bundleWithPath:bRoot];
+    id sb = ((id (*)(id, SEL, id, id))objc_msgSend)([NSStoryboard class], @selector(storyboardWithName:bundle:), @"Demo", sbBundle);
+    id vc = ((id (*)(id, SEL))objc_msgSend)(sb, @selector(instantiateInitialController));
+    CHECK([vc isKindOfClass:[DemoSceneVC class]]);
+    CHECK([((NSViewController *)vc).nibName isEqualToString:@"DemoView"]);
+    CHECK(((id (*)(id, SEL))objc_msgSend)(vc, @selector(storyboard)) == sb);
 
     [fm removeItemAtPath:tmp error:NULL];
     printf("panels ok\n");
