@@ -694,6 +694,47 @@ static NSSize fit(NSSize s, NSSize in) {
 }
 @end
 
+@implementation NSSegmentedCell (BittenSegmentedCell)
+static const char kSegBackingKey;
+- (NSSegmentedControl *)_bn_segControl {
+    if ([self.controlView isKindOfClass:[NSSegmentedControl class]])
+        return (NSSegmentedControl *)self.controlView;
+    NSSegmentedControl *s = objc_getAssociatedObject(self, &kSegBackingKey);
+    if (!s) {
+        s = [[NSSegmentedControl alloc] initWithFrame:NSZeroRect];
+        objc_setAssociatedObject(self, &kSegBackingKey, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return s;
+}
+- (NSInteger)segmentCount { return [self _bn_segControl].segmentCount; }
+- (void)setSegmentCount:(NSInteger)n { [self _bn_segControl].segmentCount = n; }
+- (NSSegmentSwitchTracking)trackingMode { return [self _bn_segControl].trackingMode; }
+- (void)setTrackingMode:(NSSegmentSwitchTracking)m { [self _bn_segControl].trackingMode = m; }
+- (NSSegmentStyle)segmentStyle { return [self _bn_segControl].segmentStyle; }
+- (void)setSegmentStyle:(NSSegmentStyle)s { [self _bn_segControl].segmentStyle = s; }
+- (void)setLabel:(NSString *)l forSegment:(NSInteger)i { [[self _bn_segControl] setLabel:l forSegment:i]; }
+- (NSString *)labelForSegment:(NSInteger)i { return [[self _bn_segControl] labelForSegment:i]; }
+- (void)setImage:(NSImage *)img forSegment:(NSInteger)i { [[self _bn_segControl] setImage:img forSegment:i]; }
+- (NSImage *)imageForSegment:(NSInteger)i { return [[self _bn_segControl] imageForSegment:i]; }
+- (void)setImageScaling:(NSImageScaling)s forSegment:(NSInteger)i { [[self _bn_segControl] setImageScaling:s forSegment:i]; }
+- (NSImageScaling)imageScalingForSegment:(NSInteger)i { return [[self _bn_segControl] imageScalingForSegment:i]; }
+- (void)setWidth:(CGFloat)w forSegment:(NSInteger)i { [[self _bn_segControl] setWidth:w forSegment:i]; }
+- (CGFloat)widthForSegment:(NSInteger)i { return [[self _bn_segControl] widthForSegment:i]; }
+- (void)setToolTip:(NSString *)t forSegment:(NSInteger)i { [[self _bn_segControl] setToolTip:t forSegment:i]; }
+- (NSString *)toolTipForSegment:(NSInteger)i { return [[self _bn_segControl] toolTipForSegment:i]; }
+- (void)setTag:(NSInteger)t forSegment:(NSInteger)i { [[self _bn_segControl] setTag:t forSegment:i]; }
+- (NSInteger)tagForSegment:(NSInteger)i { return [[self _bn_segControl] tagForSegment:i]; }
+- (void)setMenu:(NSMenu *)m forSegment:(NSInteger)i { [[self _bn_segControl] setMenu:m forSegment:i]; }
+- (NSMenu *)menuForSegment:(NSInteger)i { return [[self _bn_segControl] menuForSegment:i]; }
+- (void)setEnabled:(BOOL)e forSegment:(NSInteger)i { [[self _bn_segControl] setEnabled:e forSegment:i]; }
+- (BOOL)isEnabledForSegment:(NSInteger)i { return [[self _bn_segControl] isEnabledForSegment:i]; }
+- (void)setSelected:(BOOL)sel forSegment:(NSInteger)i { [[self _bn_segControl] setSelected:sel forSegment:i]; }
+- (BOOL)isSelectedForSegment:(NSInteger)i { return [[self _bn_segControl] isSelectedForSegment:i]; }
+- (NSInteger)selectedSegment { return [self _bn_segControl].selectedSegment; }
+- (void)setSelectedSegment:(NSInteger)i { [self _bn_segControl].selectedSegment = i; }
+- (BOOL)selectSegmentWithTag:(NSInteger)tag { return [[self _bn_segControl] selectSegmentWithTag:tag]; }
+@end
+
 /* ---- NSCursor ---- */
 
 @implementation NSCursor {
