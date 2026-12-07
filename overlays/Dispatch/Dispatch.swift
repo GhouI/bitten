@@ -251,7 +251,7 @@ public func - (time: DispatchWallTime, seconds: Double) -> DispatchWallTime {
   return DispatchWallTime(rawValue: _dispatch_time(time.rawValue, -_seconds(seconds)))
 }
 
-public enum DispatchTimeoutResult {
+@frozen public enum DispatchTimeoutResult {
   case success
   case timedOut
 }
