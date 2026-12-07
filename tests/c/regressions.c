@@ -48,6 +48,22 @@ int sqlite3_step(void *);
 int sqlite3_column_int(void *, int);
 const unsigned char *sqlite3_column_text(void *, int);
 int sqlite3_finalize(void *);
+int curl_global_init(long);
+void curl_global_cleanup(void);
+void *curl_easy_init(void);
+int curl_easy_setopt(void *, int, ...);
+void curl_easy_cleanup(void *);
+char *curl_version(void);
+void *curl_slist_append(void *, const char *);
+void curl_slist_free_all(void *);
+int BZ2_bzBuffToBuffCompress(char *, unsigned *, char *, unsigned, int, int, int);
+int BZ2_bzBuffToBuffDecompress(char *, unsigned *, char *, unsigned, int, int);
+const char *BZ2_bzlibVersion(void);
+void *xmlReadMemory(const char *, int, const char *, const char *, int);
+void *xmlDocGetRootElement(const void *);
+unsigned char *xmlNodeGetContent(const void *);
+void xmlFreeDoc(void *);
+extern void (*xmlFree)(void *);
 
 static void act_cb(void *ctx) { *(int *)ctx = 77; }
 
@@ -148,6 +164,43 @@ int main(void) {
     int act_ran = 0;
     _os_activity_initiate_f(0, "test", 0, &act_ran, act_cb);
     CHECK(act_ran == 77);
+
+    /* 6. libcurl bridge: global init, version, easy handle + setopt + slist. */
+    CHECK(curl_global_init(3 /* CURL_GLOBAL_DEFAULT */) == 0);
+    char *cver = curl_version();
+    CHECK(cver != 0 && cver[0] == 'l' && cver[1] == 'i' && cver[2] == 'b');
+    void *ch = curl_easy_init();
+    CHECK(ch != 0);
+    CHECK(curl_easy_setopt(ch, 10002 /* CURLOPT_URL */, "https://example.com") == 0);
+    void *sl = curl_slist_append(0, "X-Bitten: 1");
+    CHECK(sl != 0);
+    curl_slist_free_all(sl);
+    curl_easy_cleanup(ch);
+    curl_global_cleanup();
+
+    /* 7. libbz2 bridge: buffer-to-buffer compress + decompress round-trip. */
+    CHECK(BZ2_bzlibVersion() != 0);
+    char src_buf[128];
+    for (int i = 0; i < 120; i++) src_buf[i] = (char)('A' + (i % 13));
+    src_buf[120] = 0;
+    char comp_buf[512], decomp_buf[256];
+    unsigned comp_len = sizeof comp_buf, decomp_len = sizeof decomp_buf;
+    CHECK(BZ2_bzBuffToBuffCompress(comp_buf, &comp_len, src_buf, 120, 1, 0, 0) == 0);
+    CHECK(comp_len > 0 && comp_len < sizeof comp_buf);
+    CHECK(BZ2_bzBuffToBuffDecompress(decomp_buf, &decomp_len, comp_buf, comp_len, 0, 0) == 0);
+    CHECK(decomp_len == 120);
+    for (int i = 0; i < 120; i++) CHECK(decomp_buf[i] == src_buf[i]);
+
+    /* 8. libxml2 bridge: parse XML from memory and read element content. */
+    const char *xml = "<root><msg>hello-bitten</msg></root>";
+    void *xdoc = xmlReadMemory(xml, 36, "test.xml", 0, 0);
+    CHECK(xdoc != 0);
+    void *xroot = xmlDocGetRootElement(xdoc);
+    CHECK(xroot != 0);
+    unsigned char *xcontent = xmlNodeGetContent(xroot);
+    CHECK(xcontent != 0 && xcontent[0] == 'h' && xcontent[6] == 'b' && xcontent[12] == 0);
+    xmlFree(xcontent);
+    xmlFreeDoc(xdoc);
 
     puts("c regressions ok");
     return 0;
