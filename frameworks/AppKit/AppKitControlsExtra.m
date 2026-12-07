@@ -833,6 +833,171 @@ static const char kTableKey;
 - (void)registerNib:(id)nib forIdentifier:(NSString *)identifier { (void)nib; (void)identifier; }
 @end
 
+/* ---- NSOutlineView ----------------------------------------------------------------------- */
+
+@interface BNOutlineState : NSObject {
+  @public
+    CGFloat indentationPerLevel;
+    BOOL indentationMarkerFollowsCell, autosaveExpandedItems, stronglyReferencesItems;
+    __weak id outlineTableColumn;
+    NSMutableArray *flatItems;
+    NSMutableArray<NSNumber *> *flatLevels;
+    NSMutableSet *expanded;
+    NSMutableArray<NSView *> *rowViews;
+    BOOL rebuilding;
+}
+@end
+@implementation BNOutlineState
+- (instancetype)init {
+    if ((self = [super init])) {
+        indentationPerLevel = 16.0;
+        indentationMarkerFollowsCell = YES;
+        flatItems = [NSMutableArray array];
+        flatLevels = [NSMutableArray array];
+        expanded = [NSMutableSet set];
+        rowViews = [NSMutableArray array];
+    }
+    return self;
+}
+@end
+static const char kOutlineKey;
+
+@implementation NSOutlineView (BittenOutlineView)
+- (BOOL)isFlipped { return YES; }
+- (BNOutlineState *)_bn_ov { return assoc_box(self, &kOutlineKey, [BNOutlineState class]); }
+- (CGFloat)indentationPerLevel { return self._bn_ov->indentationPerLevel; }
+- (void)setIndentationPerLevel:(CGFloat)v { self._bn_ov->indentationPerLevel = v; }
+- (BOOL)indentationMarkerFollowsCell { return self._bn_ov->indentationMarkerFollowsCell; }
+- (void)setIndentationMarkerFollowsCell:(BOOL)b { self._bn_ov->indentationMarkerFollowsCell = b; }
+- (BOOL)autosaveExpandedItems { return self._bn_ov->autosaveExpandedItems; }
+- (void)setAutosaveExpandedItems:(BOOL)b { self._bn_ov->autosaveExpandedItems = b; }
+- (BOOL)stronglyReferencesItems { return self._bn_ov->stronglyReferencesItems; }
+- (void)setStronglyReferencesItems:(BOOL)b { self._bn_ov->stronglyReferencesItems = b; }
+- (id)outlineTableColumn { return self._bn_ov->outlineTableColumn ?: self.tableColumns.firstObject; }
+- (void)setOutlineTableColumn:(id)col { self._bn_ov->outlineTableColumn = col; }
+- (void)_bn_collectChildrenOf:(id)parent level:(NSInteger)level {
+    id ds = self.dataSource;
+    if (!ds || ![ds respondsToSelector:@selector(outlineView:numberOfChildrenOfItem:)] ||
+        ![ds respondsToSelector:@selector(outlineView:child:ofItem:)])
+        return;
+    NSInteger n = ((NSInteger (*)(id, SEL, id, id))objc_msgSend)(ds, @selector(outlineView:numberOfChildrenOfItem:), self, parent);
+    for (NSInteger i = 0; i < n; i++) {
+        id child = ((id (*)(id, SEL, id, NSInteger, id))objc_msgSend)(ds, @selector(outlineView:child:ofItem:), self, i, parent);
+        if (!child) continue;
+        [self._bn_ov->flatItems addObject:child];
+        [self._bn_ov->flatLevels addObject:@(level)];
+        if ([self._bn_ov->expanded containsObject:child]) [self _bn_collectChildrenOf:child level:level + 1];
+    }
+}
+- (void)_bn_rebuildRows {
+    BNOutlineState *s = self._bn_ov;
+    if (s->rebuilding) return;
+    s->rebuilding = YES;
+    for (NSView *rv in [s->rowViews copy]) [rv removeFromSuperview];
+    [s->rowViews removeAllObjects];
+    id del = self.delegate;
+    id col = self.outlineTableColumn;
+    CGFloat w = self.superview ? self.superview.bounds.size.width : self.bounds.size.width;
+    if (w <= 0) w = 400;
+    CGFloat y = 0;
+    CGFloat gap = self.intercellSpacing.height;
+    BOOL hasViewDel = del && [del respondsToSelector:@selector(outlineView:viewForTableColumn:item:)];
+    BOOL hasHeightDel = del && [del respondsToSelector:@selector(outlineView:heightOfRowByItem:)];
+    BOOL hasGroupDel = del && [del respondsToSelector:@selector(outlineView:isGroupItem:)];
+    for (NSUInteger i = 0; i < s->flatItems.count; i++) {
+        id item = s->flatItems[i];
+        NSInteger lvl = s->flatLevels[i].integerValue;
+        BOOL isGroup = hasGroupDel && ((BOOL (*)(id, SEL, id, id))objc_msgSend)(del, @selector(outlineView:isGroupItem:), self, item);
+        CGFloat rh = self.rowHeight > 0 ? self.rowHeight : 24.0;
+        if (hasHeightDel) {
+            CGFloat dh = ((CGFloat (*)(id, SEL, id, id))objc_msgSend)(del, @selector(outlineView:heightOfRowByItem:), self, item);
+            if (dh > 0) rh = dh;
+        }
+        NSView *cell = hasViewDel ? ((NSView *(*)(id, SEL, id, id, id))objc_msgSend)(
+                                        del, @selector(outlineView:viewForTableColumn:item:), self, isGroup ? nil : col, item)
+                                  : nil;
+        if (cell) {
+            CGFloat indent = lvl * s->indentationPerLevel;
+            cell.translatesAutoresizingMaskIntoConstraints = YES;
+            cell.frame = NSMakeRect(indent, y, fmax(0, w - indent), rh);
+            [self addSubview:cell];
+            [s->rowViews addObject:cell];
+        }
+        y += rh + gap;
+    }
+    if (y < self.superview.bounds.size.height) y = self.superview.bounds.size.height;
+    [self setFrameSize:NSMakeSize(w, y)];
+    s->rebuilding = NO;
+    self.needsDisplay = YES;
+}
+- (void)layout {
+    [super layout];
+    BNOutlineState *s = self._bn_ov;
+    if (!s->flatItems.count && self.dataSource) [self reloadData];
+    else if (s->flatItems.count && !s->rowViews.count) [self _bn_rebuildRows];
+    else if (self.superview && fabs(self.frame.size.width - self.superview.bounds.size.width) > 1.0 &&
+             self.superview.bounds.size.width > 0)
+        [self _bn_rebuildRows];
+}
+- (void)reloadData {
+    [self._bn_ov->flatItems removeAllObjects];
+    [self._bn_ov->flatLevels removeAllObjects];
+    [self _bn_collectChildrenOf:nil level:0];
+    [self _bn_rebuildRows];
+}
+- (NSInteger)numberOfRows {
+    if (!self._bn_ov->flatItems.count && self.dataSource) [self reloadData];
+    return (NSInteger)self._bn_ov->flatItems.count;
+}
+- (id)itemAtRow:(NSInteger)row {
+    NSArray *a = self._bn_ov->flatItems;
+    return (row >= 0 && (NSUInteger)row < a.count) ? a[(NSUInteger)row] : nil;
+}
+- (NSInteger)rowForItem:(id)item {
+    if (!item) return -1;
+    NSUInteger idx = [self._bn_ov->flatItems indexOfObjectIdenticalTo:item];
+    if (idx == NSNotFound) idx = [self._bn_ov->flatItems indexOfObject:item];
+    return idx == NSNotFound ? -1 : (NSInteger)idx;
+}
+- (BOOL)isItemExpanded:(id)item { return item && [self._bn_ov->expanded containsObject:item]; }
+- (void)expandItem:(id)item expandChildren:(BOOL)expandChildren {
+    (void)expandChildren;
+    if (item) [self._bn_ov->expanded addObject:item];
+    else {
+        id ds = self.dataSource;
+        if (ds && [ds respondsToSelector:@selector(outlineView:numberOfChildrenOfItem:)] &&
+            [ds respondsToSelector:@selector(outlineView:child:ofItem:)]) {
+            NSInteger n = ((NSInteger (*)(id, SEL, id, id))objc_msgSend)(ds, @selector(outlineView:numberOfChildrenOfItem:), self, nil);
+            for (NSInteger i = 0; i < n; i++) {
+                id c = ((id (*)(id, SEL, id, NSInteger, id))objc_msgSend)(ds, @selector(outlineView:child:ofItem:), self, i, nil);
+                if (c) [self._bn_ov->expanded addObject:c];
+            }
+        }
+    }
+    [self reloadData];
+}
+- (void)expandItem:(id)item { [self expandItem:item expandChildren:NO]; }
+- (void)collapseItem:(id)item collapseChildren:(BOOL)collapseChildren {
+    (void)collapseChildren;
+    if (item) [self._bn_ov->expanded removeObject:item];
+    else [self._bn_ov->expanded removeAllObjects];
+    [self reloadData];
+}
+- (void)collapseItem:(id)item { [self collapseItem:item collapseChildren:NO]; }
+- (void)reloadItem:(id)item reloadChildren:(BOOL)rc { (void)item; (void)rc; [self reloadData]; }
+- (void)reloadItem:(id)item { [self reloadItem:item reloadChildren:NO]; }
+- (NSInteger)levelForItem:(id)item {
+    NSInteger r = [self rowForItem:item];
+    return r >= 0 ? [self levelForRow:r] : 0;
+}
+- (NSInteger)levelForRow:(NSInteger)row {
+    NSArray<NSNumber *> *lv = self._bn_ov->flatLevels;
+    return (row >= 0 && (NSUInteger)row < lv.count) ? lv[(NSUInteger)row].integerValue : 0;
+}
+- (id)parentForItem:(id)item { (void)item; return nil; }
+- (NSInteger)childIndexForItem:(id)item { return [self rowForItem:item]; }
+@end
+
 /* ---- NSTabView, NSTabViewItem, NSTabViewController --------------------------------------- */
 
 @interface BNTabItemState : NSObject {
@@ -923,10 +1088,17 @@ static const char kTabViewKey;
     s->selectedIndex = index;
     NSView *v = self.selectedTabViewItem.view;
     if (v) {
+        v.translatesAutoresizingMaskIntoConstraints = YES;
+        v.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         v.frame = self.bounds;
         [self addSubview:v];
     }
     self.needsDisplay = YES;
+}
+- (void)layout {
+    [super layout];
+    NSView *v = self.selectedTabViewItem.view;
+    if (v && v.superview == self) v.frame = self.bounds;
 }
 - (void)selectTabViewItem:(NSTabViewItem *)item {
     NSUInteger idx = item ? [self._bn_tabv->items indexOfObjectIdenticalTo:item] : NSNotFound;
@@ -982,12 +1154,15 @@ static const char kTabViewKey;
 }
 @end
 
-static const char kTabVCKey;
+static const char kTabVCKey, kTabVCStyleKey, kTabVCTransKey, kTabVCPropTitleKey;
 @implementation NSTabViewController (BittenTabViewController)
+- (void)loadView {
+    self.view = self.tabView;
+}
 - (NSTabView *)tabView {
     NSTabView *tv = objc_getAssociatedObject(self, &kTabVCKey);
     if (!tv) {
-        tv = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+        tv = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 520, 420)];
         objc_setAssociatedObject(self, &kTabVCKey, tv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     return tv;
@@ -995,11 +1170,111 @@ static const char kTabVCKey;
 - (void)setTabView:(NSTabView *)tv {
     objc_setAssociatedObject(self, &kTabVCKey, tv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
+- (NSInteger)tabStyle { return [objc_getAssociatedObject(self, &kTabVCStyleKey) integerValue]; }
+- (void)setTabStyle:(NSInteger)s { objc_setAssociatedObject(self, &kTabVCStyleKey, @(s), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+- (NSUInteger)transitionOptions { return [objc_getAssociatedObject(self, &kTabVCTransKey) unsignedIntegerValue]; }
+- (void)setTransitionOptions:(NSUInteger)o { objc_setAssociatedObject(self, &kTabVCTransKey, @(o), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+- (BOOL)canPropagateSelectedChildViewControllerTitle {
+    NSNumber *n = objc_getAssociatedObject(self, &kTabVCPropTitleKey);
+    return n ? n.boolValue : YES;
+}
+- (void)setCanPropagateSelectedChildViewControllerTitle:(BOOL)b {
+    objc_setAssociatedObject(self, &kTabVCPropTitleKey, @(b), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 - (NSArray<NSTabViewItem *> *)tabViewItems { return self.tabView.tabViewItems; }
-- (void)addTabViewItem:(NSTabViewItem *)item { [self.tabView addTabViewItem:item]; }
-- (void)removeTabViewItem:(NSTabViewItem *)item { [self.tabView removeTabViewItem:item]; }
+- (void)setTabViewItems:(NSArray<NSTabViewItem *> *)items {
+    for (NSTabViewItem *old in [self.tabView.tabViewItems copy]) [self removeTabViewItem:old];
+    for (NSTabViewItem *it in items) [self addTabViewItem:it];
+}
+- (void)addTabViewItem:(NSTabViewItem *)item {
+    if (item.viewController) [self addChildViewController:item.viewController];
+    [self.tabView addTabViewItem:item];
+}
+- (void)insertTabViewItem:(NSTabViewItem *)item atIndex:(NSInteger)index {
+    if (item.viewController) [self addChildViewController:item.viewController];
+    [self.tabView insertTabViewItem:item atIndex:index];
+}
+- (void)removeTabViewItem:(NSTabViewItem *)item {
+    [self.tabView removeTabViewItem:item];
+}
+- (NSTabViewItem *)tabViewItemForViewController:(NSViewController *)vc {
+    for (NSTabViewItem *it in self.tabView.tabViewItems)
+        if (it.viewController == vc) return it;
+    return nil;
+}
 - (NSInteger)selectedTabViewItemIndex { return self.tabView._bn_tabv->selectedIndex; }
-- (void)setSelectedTabViewItemIndex:(NSInteger)i { [self.tabView selectTabViewItemAtIndex:i]; }
+- (void)setSelectedTabViewItemIndex:(NSInteger)i {
+    [self.tabView selectTabViewItemAtIndex:i];
+    NSTabViewItem *cur = self.tabView.selectedTabViewItem;
+    if (cur && self.canPropagateSelectedChildViewControllerTitle) {
+        NSString *t = cur.viewController.title.length ? cur.viewController.title : cur.label;
+        if (t.length) {
+            self.title = t;
+            self.view.window.title = t;
+        }
+    }
+    if (self.view.window.toolbar && cur)
+        self.view.window.toolbar.selectedItemIdentifier = [self _bn_toolbarIDForItem:cur index:i];
+}
+- (NSString *)_bn_toolbarIDForItem:(NSTabViewItem *)it index:(NSInteger)idx {
+    if ([it.identifier isKindOfClass:[NSString class]] && ((NSString *)it.identifier).length)
+        return (NSString *)it.identifier;
+    if (it.label.length) return it.label;
+    return [NSString stringWithFormat:@"tab.%ld", (long)idx];
+}
+- (void)_bn_attachToolbarToWindow:(NSWindow *)w {
+    if (!w || w.toolbar || self.tabStyle != 2 /* NSTabViewControllerTabStyleToolbar */) return;
+    if (!self.tabViewItems.count) return;
+    NSToolbar *tb = [[NSToolbar alloc] initWithIdentifier:@"BNTabViewControllerToolbar"];
+    tb.delegate = (id<NSToolbarDelegate>)self;
+    tb.displayMode = NSToolbarDisplayModeIconAndLabel;
+    w.toolbar = tb;
+    NSInteger sel = self.selectedTabViewItemIndex;
+    if (sel >= 0 && (NSUInteger)sel < self.tabViewItems.count)
+        tb.selectedItemIdentifier = [self _bn_toolbarIDForItem:self.tabViewItems[(NSUInteger)sel] index:sel];
+    if (self.canPropagateSelectedChildViewControllerTitle && self.tabView.selectedTabViewItem) {
+        NSTabViewItem *cur = self.tabView.selectedTabViewItem;
+        NSString *t = cur.viewController.title.length ? cur.viewController.title : cur.label;
+        if (t.length) w.title = t;
+    }
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    NSMutableArray<NSToolbarItemIdentifier> *ids = [NSMutableArray array];
+    NSArray<NSTabViewItem *> *items = self.tabViewItems;
+    for (NSUInteger i = 0; i < items.count; i++)
+        [ids addObject:[self _bn_toolbarIDForItem:items[i] index:(NSInteger)i]];
+    return ids;
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarSelectableItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)ident
+    willBeInsertedIntoToolbar:(BOOL)flag {
+    (void)toolbar; (void)flag;
+    NSArray<NSTabViewItem *> *items = self.tabViewItems;
+    for (NSUInteger i = 0; i < items.count; i++) {
+        NSTabViewItem *it = items[i];
+        if ([[self _bn_toolbarIDForItem:it index:(NSInteger)i] isEqualToString:ident]) {
+            NSToolbarItem *ti = [[NSToolbarItem alloc] initWithItemIdentifier:ident];
+            NSString *lbl = it.label.length ? it.label : (it.viewController.title ?: @"");
+            ti.label = lbl;
+            ti.paletteLabel = lbl;
+            ti.image = it.image;
+            ti.tag = (NSInteger)i;
+            ti.target = self;
+            ti.action = @selector(_bn_toolbarTabSelected:);
+            return ti;
+        }
+    }
+    return nil;
+}
+- (void)_bn_toolbarTabSelected:(NSToolbarItem *)sender {
+    self.selectedTabViewItemIndex = sender.tag;
+}
 @end
 
 /* ---- NSColorPanel ---- */
