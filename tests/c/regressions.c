@@ -92,6 +92,10 @@ cxx_str_t *cxx_str_insert_n(cxx_str_t *, unsigned long, const char *, unsigned l
 cxx_str_t *cxx_str_replace_n(cxx_str_t *, unsigned long, unsigned long, const char *, unsigned long) __asm__("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7replaceEmmPKcm");
 void cxx_str_dtor(cxx_str_t *) __asm__("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEED1Ev");
 unsigned int cxx_rd_call(void *) __asm__("__ZNSt3__113random_deviceclEv");
+extern void *cxx_std_cout __asm__("__ZNSt3__14coutE");
+extern void *cxx_std_cerr __asm__("__ZNSt3__14cerrE");
+void cxx_ios_getloc(cxx_loc_t *ret, const void *ios) __asm__("__ZNKSt3__18ios_base6getlocEv");
+void cxx_ios_imbue(cxx_loc_t *ret, void *ios, const cxx_loc_t *loc) __asm__("__ZNSt3__18ios_base5imbueERKNS_6localeE");
 struct d_utimbuf { int64_t actime; int64_t modtime; };
 int utime(const char *, const struct d_utimbuf *);
 int open(const char *, int, ...);
@@ -310,6 +314,23 @@ int main(void) {
     cxx_str_dtor(&cs);
     unsigned int r1 = cxx_rd_call(0), r2 = cxx_rd_call(0);
     CHECK(r1 != 0 || r2 != 0);
+
+    /* 11. std::__1::cout/cerr vbase layout & ios_base getloc/imbue sret ABI. */
+    void **cout_vptr = *(void ***)((void *)&cxx_std_cout);
+    CHECK(cout_vptr != 0 && (long)cout_vptr[-3] == 8);
+    void *cout_ios = (char *)&cxx_std_cout + (long)cout_vptr[-3];
+    cxx_loc_t got_loc = { (void *)0xdead }, prev_loc = { (void *)0xbeef };
+    cxx_loc_t new_loc = { (void *)0x1234 };
+    cxx_ios_getloc(&got_loc, cout_ios);
+    CHECK(got_loc.imp == 0);
+    cxx_ios_imbue(&prev_loc, cout_ios, &new_loc);
+    CHECK(prev_loc.imp == 0);
+    cxx_ios_getloc(&got_loc, cout_ios);
+    CHECK(got_loc.imp == (void *)0x1234);
+    cxx_loc_t reset_loc = { 0 };
+    cxx_ios_imbue(&prev_loc, cout_ios, &reset_loc);
+    CHECK(prev_loc.imp == (void *)0x1234);
+    CHECK(&cxx_std_cerr != 0);
 
     puts("c regressions ok");
     return 0;
