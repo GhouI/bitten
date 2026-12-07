@@ -238,6 +238,10 @@ int main(void) {
         CHECK(((BOOL (*)(id, SEL, NSInteger))objc_msgSend)(tv, @selector(isRowSelected:), 2));
         CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(tv, @selector(numberOfSelectedRows)) == 1);
 
+        NSScrollView *scr = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+        ((void (*)(id, SEL, NSInteger))objc_msgSend)(scr, @selector(setScrollerKnobStyle:), 2);
+        CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(scr, @selector(scrollerKnobStyle)) == 2);
+
         puts("appkit controls ok");
     }
     return 0;

@@ -10,6 +10,7 @@
     double _value;
     CGFloat _knobProportion;
     NSScrollerStyle _style;
+    NSScrollerKnobStyle _knobStyle;
 }
 + (CGFloat)scrollerWidthForControlSize:(NSControlSize)size scrollerStyle:(NSScrollerStyle)style {
     return style == NSScrollerStyleOverlay ? 0 : (size == NSControlSizeSmall ? 11 : 15);
@@ -22,8 +23,8 @@
 - (void)setKnobProportion:(CGFloat)p { _knobProportion = p; }
 - (NSScrollerStyle)scrollerStyle { return _style; }
 - (void)setScrollerStyle:(NSScrollerStyle)s { _style = s; }
-- (NSScrollerKnobStyle)knobStyle { return NSScrollerKnobStyleDefault; }
-- (void)setKnobStyle:(NSScrollerKnobStyle)s {}
+- (NSScrollerKnobStyle)knobStyle { return _knobStyle; }
+- (void)setKnobStyle:(NSScrollerKnobStyle)s { _knobStyle = s; }
 @end
 
 @implementation NSClipView {
@@ -103,10 +104,11 @@
     BOOL _hasV, _hasH, _autohides;
     NSBorderType _borderType;
     NSScrollerStyle _style;
+    NSScrollerKnobStyle _knobStyle;
     NSEdgeInsets _scrollerInsets;
     NSScrollElasticity _vElastic, _hElastic;
-    BOOL _predominant, _allowsMagnification;
-    CGFloat _magnification, _lineScroll;
+    BOOL _predominant, _allowsMagnification, _scrollsDynamically;
+    CGFloat _magnification, _lineScroll, _pageScroll;
 }
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
@@ -117,7 +119,9 @@
     _style = NSScrollerStyleOverlay;
     _magnification = 1;
     _lineScroll = 10;
+    _pageScroll = 10;
     _predominant = YES;
+    _scrollsDynamically = YES;
     return self;
 }
 - (NSClipView *)contentView { return _clip; }
@@ -173,6 +177,20 @@
     _hScroller.scrollerStyle = s;
     [self tile];
 }
+- (NSScrollerKnobStyle)scrollerKnobStyle { return _knobStyle; }
+- (void)setScrollerKnobStyle:(NSScrollerKnobStyle)s {
+    _knobStyle = s;
+    _vScroller.knobStyle = s;
+    _hScroller.knobStyle = s;
+}
+- (BOOL)scrollsDynamically { return _scrollsDynamically; }
+- (void)setScrollsDynamically:(BOOL)b { _scrollsDynamically = b; }
+- (CGFloat)pageScroll { return _pageScroll; }
+- (void)setPageScroll:(CGFloat)p { _pageScroll = p; }
+- (CGFloat)verticalPageScroll { return _pageScroll; }
+- (void)setVerticalPageScroll:(CGFloat)p { _pageScroll = p; }
+- (CGFloat)horizontalPageScroll { return _pageScroll; }
+- (void)setHorizontalPageScroll:(CGFloat)p { _pageScroll = p; }
 - (NSScrollElasticity)verticalScrollElasticity { return _vElastic; }
 - (void)setVerticalScrollElasticity:(NSScrollElasticity)e { _vElastic = e; }
 - (NSScrollElasticity)horizontalScrollElasticity { return _hElastic; }
