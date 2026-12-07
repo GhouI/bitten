@@ -297,6 +297,16 @@ static void objects(void) {
     CHECK(string_is(CFURLGetString(url), "file:///tmp/spaced%20name%23"));
     CFRef decoded = CFURLCopyFileSystemPath(url, 0);
     CHECK(CFEqual(path, decoded));
+    extern long CFStringGetMaximumSizeOfFileSystemRepresentation(CFRef);
+    extern unsigned char CFStringGetFileSystemRepresentation(CFRef, char *, long);
+    extern CFRef CFStringCreateWithFileSystemRepresentation(CFRef, const char *);
+    char fsrep[64] = {0};
+    CHECK(CFStringGetMaximumSizeOfFileSystemRepresentation(path) >= 18);
+    CHECK(CFStringGetFileSystemRepresentation(path, fsrep, sizeof fsrep));
+    CHECK(strcmp(fsrep, "/tmp/spaced name#") == 0);
+    CFRef fsback = CFStringCreateWithFileSystemRepresentation(NULL, fsrep);
+    CHECK(CFEqual(fsback, path));
+    CFRelease(fsback);
     uint8_t buf[64];
     CHECK(CFURLGetFileSystemRepresentation(url, 1, buf, sizeof buf) &&
           !strcmp((const char *)buf, "/tmp/spaced name#"));
