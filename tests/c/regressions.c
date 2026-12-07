@@ -79,6 +79,19 @@ static void aq_out_cb(void *ud, void *q, struct ca_aqb *buf) {
     if (ud) *(int *)ud = 1;
     aq_callbacks++;
 }
+
+typedef struct { unsigned char b[24]; } cxx_str_t;
+typedef struct { void *imp; } cxx_loc_t;
+void cxx_loc_ctor_name(cxx_loc_t *, const char *) __asm__("__ZNSt3__16localeC1EPKc");
+_Bool cxx_loc_eq(const cxx_loc_t *, const cxx_loc_t *) __asm__("__ZNKSt3__16localeeqERKS0_");
+_Bool cxx_loc_has_facet(const cxx_loc_t *, const void *) __asm__("__ZNKSt3__16locale9has_facetERNS0_2idE");
+extern int cxx_ctype_id __asm__("__ZNSt3__15ctypeIcE2idE");
+unsigned long cxx_next_prime(unsigned long) __asm__("__ZNSt3__112__next_primeEm");
+cxx_str_t *cxx_str_assign_ch(cxx_str_t *, unsigned long, char) __asm__("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6assignEmc");
+cxx_str_t *cxx_str_insert_n(cxx_str_t *, unsigned long, const char *, unsigned long) __asm__("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertEmPKcm");
+cxx_str_t *cxx_str_replace_n(cxx_str_t *, unsigned long, unsigned long, const char *, unsigned long) __asm__("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7replaceEmmPKcm");
+void cxx_str_dtor(cxx_str_t *) __asm__("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEED1Ev");
+unsigned int cxx_rd_call(void *) __asm__("__ZNSt3__113random_deviceclEv");
 struct d_utimbuf { int64_t actime; int64_t modtime; };
 int utime(const char *, const struct d_utimbuf *);
 int open(const char *, int, ...);
@@ -279,6 +292,24 @@ int main(void) {
     CHECK(AudioQueueDispose(aq, 1) == 0);
     CHECK(AudioQueueFreeBuffer(aq, aqb) == 0);
     CHECK(aq_ctx == 1 && aq_callbacks >= 1);
+
+    /* 10. libc++ locale, __next_prime, basic_string extras, random_device. */
+    cxx_loc_t l1 = { (void *)1 }, l2 = { (void *)2 };
+    cxx_loc_ctor_name(&l1, "C");
+    cxx_loc_ctor_name(&l2, "en_US.UTF-8");
+    CHECK(cxx_loc_eq(&l1, &l2));
+    CHECK(cxx_loc_has_facet(&l1, &cxx_ctype_id));
+    CHECK(cxx_next_prime(1) == 2 && cxx_next_prime(10) == 11 && cxx_next_prime(100) == 101);
+    cxx_str_t cs = {{0}};
+    cxx_str_assign_ch(&cs, 4, 'a');
+    CHECK((cs.b[0] >> 1) == 4 && cs.b[1] == 'a' && cs.b[4] == 'a');
+    cxx_str_insert_n(&cs, 2, "XY", 2);
+    CHECK((cs.b[0] >> 1) == 6 && cs.b[1] == 'a' && cs.b[3] == 'X' && cs.b[4] == 'Y' && cs.b[5] == 'a');
+    cxx_str_replace_n(&cs, 1, 4, "Z", 1);
+    CHECK((cs.b[0] >> 1) == 3 && cs.b[1] == 'a' && cs.b[2] == 'Z' && cs.b[3] == 'a');
+    cxx_str_dtor(&cs);
+    unsigned int r1 = cxx_rd_call(0), r2 = cxx_rd_call(0);
+    CHECK(r1 != 0 || r2 != 0);
 
     puts("c regressions ok");
     return 0;
