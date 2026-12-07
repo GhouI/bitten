@@ -894,6 +894,7 @@ NSSize bn_fitting_size(NSView *root) {
 @implementation NSStackView {
     NSMutableArray<NSView *> *_arranged;
     NSMapTable<NSView *, NSNumber *> *_custom;
+    NSMapTable<NSView *, NSNumber *> *_gravity;
     NSLayoutPriority _hug[2], _clip[2];
     BOOL _alignmentSet;
 }
@@ -909,6 +910,7 @@ NSSize bn_fitting_size(NSView *root) {
     if ((self = [super initWithFrame:frame])) {
         _arranged = [NSMutableArray array];
         _custom = [NSMapTable weakToStrongObjectsMapTable];
+        _gravity = [NSMapTable weakToStrongObjectsMapTable];
         _orientation = NSUserInterfaceLayoutOrientationHorizontal;
         _alignment = NSLayoutAttributeCenterY;
         _distribution = NSStackViewDistributionGravityAreas;
@@ -959,8 +961,44 @@ NSSize bn_fitting_size(NSView *root) {
     for (NSView *v in [_arranged copy]) { [self removeArrangedSubview:v]; [v removeFromSuperview]; }
     for (NSView *v in views) [self addArrangedSubview:v];
 }
-- (void)setViews:(NSArray *)views inGravity:(NSStackViewGravity)gravity { for (NSView *v in views) [self addArrangedSubview:v]; }
-- (void)addView:(NSView *)view inGravity:(NSStackViewGravity)gravity { [self addArrangedSubview:view]; }
+- (NSStackViewGravity)_bn_gravityOf:(NSView *)v {
+    NSNumber *n = [_gravity objectForKey:v];
+    return n ? (NSStackViewGravity)n.integerValue : NSStackViewGravityLeading;
+}
+- (NSArray<NSView *> *)viewsInGravity:(NSStackViewGravity)gravity {
+    NSMutableArray<NSView *> *res = [NSMutableArray array];
+    for (NSView *v in _arranged)
+        if ([self _bn_gravityOf:v] == gravity) [res addObject:v];
+    return res;
+}
+- (void)insertView:(NSView *)view atIndex:(NSUInteger)index inGravity:(NSStackViewGravity)gravity {
+    if (!view) return;
+    [_arranged removeObjectIdenticalTo:view];
+    [_gravity setObject:@(gravity) forKey:view];
+    /* Find insertion slot inside `_arranged` ordered by gravity (1=Leading, 2=Center, 3=Trailing). */
+    NSUInteger pos = 0, seen = 0;
+    while (pos < _arranged.count) {
+        NSStackViewGravity g = [self _bn_gravityOf:_arranged[pos]];
+        if (g > gravity) break;
+        if (g == gravity && seen >= index) break;
+        if (g == gravity) seen++;
+        pos++;
+    }
+    [_arranged insertObject:view atIndex:pos];
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    if (view.superview != self) [self addSubview:view];
+    [self _bn_changed];
+}
+- (void)setViews:(NSArray *)views inGravity:(NSStackViewGravity)gravity {
+    for (NSView *old in [self viewsInGravity:gravity]) {
+        [self removeArrangedSubview:old];
+        [old removeFromSuperview];
+    }
+    for (NSView *v in views) [self addView:v inGravity:gravity];
+}
+- (void)addView:(NSView *)view inGravity:(NSStackViewGravity)gravity {
+    [self insertView:view atIndex:NSUIntegerMax inGravity:gravity];
+}
 - (void)setCustomSpacing:(CGFloat)s afterView:(NSView *)v { if (v) [_custom setObject:@(s) forKey:v]; [self _bn_changed]; }
 - (CGFloat)customSpacingAfterView:(NSView *)v { NSNumber *n = [_custom objectForKey:v]; return n ? n.doubleValue : _spacing; }
 - (NSLayoutPriority)huggingPriorityForOrientation:(NSLayoutConstraintOrientation)o { return _hug[o ? 1 : 0]; }
@@ -998,20 +1036,76 @@ static NSLayoutConstraint *K(id a, NSLayoutAttribute aa, NSLayoutRelation r, id 
         return out;
     }
     /* along the axis */
-    [out addObject:K(views[0], lead, 0, self, lead, inLead, NSLayoutPriorityRequired)];
-    for (NSUInteger i = 1; i < views.count; i++) {
-        CGFloat gap = [self customSpacingAfterView:views[i - 1]];
-        NSLayoutRelation r = _distribution == NSStackViewDistributionEqualSpacing ? NSLayoutRelationGreaterThanOrEqual : 0;
-        [out addObject:K(views[i], lead, r, views[i - 1], trail, gap, NSLayoutPriorityRequired)];
-        if (_distribution == NSStackViewDistributionFillEqually)
-            [out addObject:K(views[i], size, 0, views[0], size, 0, NSLayoutPriorityRequired)];
+    BOOL useGravity = (_distribution == NSStackViewDistributionGravityAreas);
+    BOOL hasNonLeading = NO;
+    if (useGravity) {
+        for (NSView *v in views)
+            if ([self _bn_gravityOf:v] != NSStackViewGravityLeading) { hasNonLeading = YES; break; }
     }
-    if (_distribution == NSStackViewDistributionGravityAreas) {
-        [out addObject:K(self, trail, NSLayoutRelationGreaterThanOrEqual, views.lastObject, trail, inTrail,
-                         NSLayoutPriorityRequired)];
-        [out addObject:K(self, trail, 0, views.lastObject, trail, inTrail, hugMain)];
+    if (useGravity && hasNonLeading) {
+        NSMutableArray<NSView *> *leadV = [NSMutableArray array];
+        NSMutableArray<NSView *> *centV = [NSMutableArray array];
+        NSMutableArray<NSView *> *trailV = [NSMutableArray array];
+        for (NSView *v in views) {
+            NSStackViewGravity g = [self _bn_gravityOf:v];
+            if (g == NSStackViewGravityTrailing) [trailV addObject:v];
+            else if (g == NSStackViewGravityCenter) [centV addObject:v];
+            else [leadV addObject:v];
+        }
+        /* Chain inside each gravity group with exact spacing. */
+        NSArray<NSArray<NSView *> *> *groups = @[leadV, centV, trailV];
+        for (NSArray<NSView *> *grp in groups) {
+            for (NSUInteger i = 1; i < grp.count; i++) {
+                CGFloat gap = [self customSpacingAfterView:grp[i - 1]];
+                [out addObject:K(grp[i], lead, 0, grp[i - 1], trail, gap, NSLayoutPriorityRequired)];
+            }
+        }
+        /* Anchor leading group to leading edge, trailing group to trailing edge, center group to center. */
+        if (leadV.count)
+            [out addObject:K(leadV[0], lead, 0, self, lead, inLead, NSLayoutPriorityRequired)];
+        else
+            [out addObject:K(views[0], lead, NSLayoutRelationGreaterThanOrEqual, self, lead, inLead, NSLayoutPriorityRequired)];
+        if (trailV.count)
+            [out addObject:K(self, trail, 0, trailV.lastObject, trail, inTrail, NSLayoutPriorityRequired)];
+        else {
+            [out addObject:K(self, trail, NSLayoutRelationGreaterThanOrEqual, views.lastObject, trail, inTrail, NSLayoutPriorityRequired)];
+            [out addObject:K(self, trail, 0, views.lastObject, trail, inTrail, hugMain)];
+        }
+        if (centV.count) {
+            NSLayoutAttribute mainCenter = h ? NSLayoutAttributeCenterX : NSLayoutAttributeCenterY;
+            if (centV.count == 1) {
+                [out addObject:K(centV[0], mainCenter, 0, self, mainCenter, (inLead - inTrail) / 2, NSLayoutPriorityDefaultHigh)];
+            } else {
+                [out addObject:K(centV[centV.count / 2], mainCenter, 0, self, mainCenter, (inLead - inTrail) / 2, NSLayoutPriorityDefaultHigh)];
+            }
+        }
+        /* Non-overlap between distinct gravity groups, with soft hugging so fittingSize stays compact. */
+        NSView *prevLast = nil;
+        for (NSArray<NSView *> *grp in groups) {
+            if (!grp.count) continue;
+            if (prevLast) {
+                CGFloat gap = [self customSpacingAfterView:prevLast];
+                [out addObject:K(grp[0], lead, NSLayoutRelationGreaterThanOrEqual, prevLast, trail, gap, NSLayoutPriorityRequired)];
+                [out addObject:K(grp[0], lead, 0, prevLast, trail, gap, hugMain)];
+            }
+            prevLast = grp.lastObject;
+        }
     } else {
-        [out addObject:K(self, trail, 0, views.lastObject, trail, inTrail, NSLayoutPriorityRequired)];
+        [out addObject:K(views[0], lead, 0, self, lead, inLead, NSLayoutPriorityRequired)];
+        for (NSUInteger i = 1; i < views.count; i++) {
+            CGFloat gap = [self customSpacingAfterView:views[i - 1]];
+            NSLayoutRelation r = _distribution == NSStackViewDistributionEqualSpacing ? NSLayoutRelationGreaterThanOrEqual : 0;
+            [out addObject:K(views[i], lead, r, views[i - 1], trail, gap, NSLayoutPriorityRequired)];
+            if (_distribution == NSStackViewDistributionFillEqually)
+                [out addObject:K(views[i], size, 0, views[0], size, 0, NSLayoutPriorityRequired)];
+        }
+        if (useGravity) {
+            [out addObject:K(self, trail, NSLayoutRelationGreaterThanOrEqual, views.lastObject, trail, inTrail,
+                             NSLayoutPriorityRequired)];
+            [out addObject:K(self, trail, 0, views.lastObject, trail, inTrail, hugMain)];
+        } else {
+            [out addObject:K(self, trail, 0, views.lastObject, trail, inTrail, NSLayoutPriorityRequired)];
+        }
     }
     /* across it */
     for (NSView *v in views) {
