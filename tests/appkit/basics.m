@@ -732,6 +732,14 @@ int main(void) {
         CHECK([[NSFontManager sharedFontManager] availableMembersOfFontFamily:@""] == nil);
     }
 
+    /* NSMenuItem.alternate property */
+    {
+        NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:@"Alt" action:NULL keyEquivalent:@""];
+        CHECK(!((BOOL (*)(id, SEL))objc_msgSend)(it, @selector(isAlternate)));
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(it, @selector(setAlternate:), YES);
+        CHECK(((BOOL (*)(id, SEL))objc_msgSend)(it, @selector(isAlternate)));
+    }
+
     puts("AppKit basics ok");
     return 0;
 }

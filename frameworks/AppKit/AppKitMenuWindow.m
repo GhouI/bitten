@@ -120,6 +120,9 @@ static NSArray<NSMenuItem *> *bn_shown_items(NSMenu *menu) {
     NSMutableArray<NSMenuItem *> *a = [NSMutableArray array];
     for (NSMenuItem *i in menu.itemArray) {
         if (i.isHidden) continue;
+        if ([i respondsToSelector:@selector(isAlternate)] &&
+            ((BOOL (*)(id, SEL))objc_msgSend)(i, @selector(isAlternate)))
+            continue;
         if (i.isSeparatorItem && (a.count == 0 || a.lastObject.isSeparatorItem)) continue;
         [a addObject:i];
     }
