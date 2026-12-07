@@ -326,3 +326,72 @@ static void d_cxx_call_once(volatile unsigned long *flag, void *arg, void (*func
     pthread_mutex_unlock(&cxa_guard_mutex);
 }
 DX_EXPORT("__ZNSt3__111__call_onceERVmPvPFvS2_E", d_cxx_call_once);
+
+/* libc++ std::__1::__shared_count & __shared_weak_count (std::shared_ptr / weak_ptr):
+ *   offset 0x00: vptr (0:~dtor, 1:~dtor_del, 2:__on_zero_shared, 3:__get_deleter, 4:__on_zero_shared_weak)
+ *   offset 0x08: long __shared_owners_      (0 means 1 owner; -1 means 0 owners)
+ *   offset 0x10: long __shared_weak_owners_ (0 means 1 weak ref; -1 means 0 weak refs) */
+struct cxx_shared_weak_count {
+    void **vptr;
+    long shared_owners;
+    long shared_weak_owners;
+};
+static void d_cxx_shared_count_dtor(void *self) { (void)self; }
+static void d_cxx_shared_weak_count_dtor(void *self) { (void)self; }
+static const void *d_cxx_shared_weak_get_deleter(const void *self, const void *ti) {
+    (void)self; (void)ti;
+    return NULL;
+}
+static void d_cxx_shared_weak_release_weak(struct cxx_shared_weak_count *self) {
+    if (!self) return;
+    if (__atomic_load_n(&self->shared_weak_owners, __ATOMIC_ACQUIRE) == 0) {
+        if (self->vptr && self->vptr[4]) ((void (*)(void *))self->vptr[4])(self);
+    } else if (__atomic_sub_fetch(&self->shared_weak_owners, 1, __ATOMIC_ACQ_REL) == -1) {
+        if (self->vptr && self->vptr[4]) ((void (*)(void *))self->vptr[4])(self);
+    }
+}
+static struct cxx_shared_weak_count *d_cxx_shared_weak_lock(struct cxx_shared_weak_count *self) {
+    if (!self) return NULL;
+    long count = __atomic_load_n(&self->shared_owners, __ATOMIC_RELAXED);
+    while (count != -1) {
+        if (__atomic_compare_exchange_n(&self->shared_owners, &count, count + 1, 1,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+            return self;
+    }
+    return NULL;
+}
+static void *d_cxx_swc_ti[2] = { NULL, (void *)"NSt3__119__shared_weak_countE" };
+static void *d_cxx_bad_weak_ti[2] = { NULL, (void *)"NSt3__112bad_weak_ptrE" };
+static void d_cxx_bad_weak_dtor(void *self) { (void)self; }
+static const char *d_cxx_bad_weak_what(const void *self) { (void)self; return "bad_weak_ptr"; }
+static void *d_cxx_bad_weak_vtable[5] = {
+    NULL, d_cxx_bad_weak_ti, (void *)d_cxx_bad_weak_dtor, (void *)d_cxx_bad_weak_dtor, (void *)d_cxx_bad_weak_what
+};
+DX_EXPORT("__ZNSt3__114__shared_countD2Ev", d_cxx_shared_count_dtor);
+DX_EXPORT("__ZNSt3__119__shared_weak_countD2Ev", d_cxx_shared_weak_count_dtor);
+DX_EXPORT("__ZNKSt3__119__shared_weak_count13__get_deleterERKSt9type_info", d_cxx_shared_weak_get_deleter);
+DX_EXPORT("__ZNSt3__119__shared_weak_count14__release_weakEv", d_cxx_shared_weak_release_weak);
+DX_EXPORT("__ZNSt3__119__shared_weak_count4lockEv", d_cxx_shared_weak_lock);
+DX_EXPORT("__ZTINSt3__119__shared_weak_countE", d_cxx_swc_ti);
+DX_EXPORT("__ZNSt3__112bad_weak_ptrD1Ev", d_cxx_bad_weak_dtor);
+DX_EXPORT("__ZNSt3__112bad_weak_ptrD2Ev", d_cxx_bad_weak_dtor);
+DX_EXPORT("__ZTINSt3__112bad_weak_ptrE", d_cxx_bad_weak_ti);
+DX_EXPORT("__ZTVNSt3__112bad_weak_ptrE", d_cxx_bad_weak_vtable);
+
+/* std::exception_ptr (8-byte pointer wrapper). */
+struct cxx_ex_ptr { void *ptr; };
+static void d_ex_ptr_copy(struct cxx_ex_ptr *self, const struct cxx_ex_ptr *other) {
+    if (self) self->ptr = other ? other->ptr : NULL;
+}
+static struct cxx_ex_ptr *d_ex_ptr_assign(struct cxx_ex_ptr *self, const struct cxx_ex_ptr *other) {
+    if (self) self->ptr = other ? other->ptr : NULL;
+    return self;
+}
+static void d_ex_ptr_dtor(struct cxx_ex_ptr *self) {
+    if (self) self->ptr = NULL;
+}
+DX_EXPORT("__ZNSt13exception_ptrC1ERKS_", d_ex_ptr_copy);
+DX_EXPORT("__ZNSt13exception_ptrC2ERKS_", d_ex_ptr_copy);
+DX_EXPORT("__ZNSt13exception_ptraSERKS_", d_ex_ptr_assign);
+DX_EXPORT("__ZNSt13exception_ptrD1Ev", d_ex_ptr_dtor);
+DX_EXPORT("__ZNSt13exception_ptrD2Ev", d_ex_ptr_dtor);

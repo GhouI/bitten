@@ -109,6 +109,21 @@ int main(void) {
     int64_t s1 = sys_now();
     CHECK(s1 > 1000000000000000LL && sys_to_t(&s1) == s1 / 1000000LL);
 
+    /* libc++ __shared_weak_count lock & __release_weak */
+    struct { void **vptr; long shared_owners; long weak_owners; } swc = { 0, 0, 1 };
+    static int zero_weak_called;
+    void (*on_zero_weak)(void *) = NULL;
+    extern void *swc_lock(void *) __asm__("__ZNSt3__119__shared_weak_count4lockEv");
+    extern void swc_rel_weak(void *) __asm__("__ZNSt3__119__shared_weak_count14__release_weakEv");
+    CHECK(swc_lock(&swc) == &swc && swc.shared_owners == 1);
+    swc.shared_owners = -1;
+    CHECK(swc_lock(&swc) == NULL);
+    void *vt[5] = { 0, 0, 0, 0, (void *)on_zero_weak };
+    swc.vptr = vt;
+    swc_rel_weak(&swc);
+    CHECK(swc.weak_owners == 0);
+    (void)zero_weak_called;
+
     puts("threads ok");
     return 0;
 }
