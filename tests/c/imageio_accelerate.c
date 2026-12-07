@@ -41,6 +41,8 @@ long vImagePremultiplyData_RGBA8888(const vImage_Buffer *, const vImage_Buffer *
 extern Ref kSMDomainUserLaunchd;
 unsigned char SMJobSubmit(Ref, Ref, Ref, Ref *);
 unsigned char SMJobRemove(Ref, Ref, Ref, unsigned char, Ref *);
+Ref SMCopyAllJobDictionaries(Ref);
+long CFArrayGetCount(Ref);
 
 /* ---- building PNG files ---- */
 static uint8_t png[4096];
@@ -175,6 +177,9 @@ int main(void) {
     Ref err = NULL;
     CHECK(!SMJobSubmit(kSMDomainUserLaunchd, NULL, NULL, &err) && err && CFErrorGetCode(err) == 2);
     CHECK(!SMJobRemove(kSMDomainUserLaunchd, NULL, NULL, 1, &err) && CFErrorGetCode(err) == 6);
+    Ref jobs = SMCopyAllJobDictionaries(kSMDomainUserLaunchd);
+    CHECK(jobs != NULL && CFArrayGetCount(jobs) == 0);
+    CFRelease(jobs);
 
     puts("imageio/accelerate ok");
     return 0;
