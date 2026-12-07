@@ -82,6 +82,7 @@ static const char kStepperKey;
     NSInteger numberOfTickMarks, tickMarkPosition, sliderType;
     BOOL allowsTickMarkValuesOnly, vertical, continuous;
     NSColor *trackFillColor;
+    NSRect cellFrame;
 }
 @end
 @implementation BNSliderState
@@ -94,11 +95,115 @@ static const char kStepperKey;
 @end
 static const char kSliderKey;
 
-@implementation NSSlider (BittenSlider)
+@implementation NSSliderCell (BittenSliderCell)
 - (BNSliderState *)_bn_sl { return assoc_box(self, &kSliderKey, [BNSliderState class]); }
+- (double)minValue { return self._bn_sl->minValue; }
+- (void)setMinValue:(double)v { self._bn_sl->minValue = v; }
+- (double)maxValue { return self._bn_sl->maxValue; }
+- (void)setMaxValue:(double)v { self._bn_sl->maxValue = v; }
+- (double)altIncrementValue { return self._bn_sl->altIncrementValue; }
+- (void)setAltIncrementValue:(double)v { self._bn_sl->altIncrementValue = v; }
+- (NSInteger)numberOfTickMarks { return self._bn_sl->numberOfTickMarks; }
+- (void)setNumberOfTickMarks:(NSInteger)n { self._bn_sl->numberOfTickMarks = n; }
+- (NSInteger)tickMarkPosition { return self._bn_sl->tickMarkPosition; }
+- (void)setTickMarkPosition:(NSInteger)p { self._bn_sl->tickMarkPosition = p; }
+- (BOOL)allowsTickMarkValuesOnly { return self._bn_sl->allowsTickMarkValuesOnly; }
+- (void)setAllowsTickMarkValuesOnly:(BOOL)b { self._bn_sl->allowsTickMarkValuesOnly = b; }
+- (NSInteger)sliderType { return self._bn_sl->sliderType; }
+- (void)setSliderType:(NSInteger)t { self._bn_sl->sliderType = t; }
+- (BOOL)isVertical { return self._bn_sl->vertical; }
+- (void)setVertical:(BOOL)v { self._bn_sl->vertical = v; }
+- (CGFloat)knobThickness { return 21.0; }
+- (double)doubleValue { return self._bn_sl->value; }
+- (void)setDoubleValue:(double)v {
+    BNSliderState *s = self._bn_sl;
+    if (s->maxValue > s->minValue) {
+        if (v < s->minValue) v = s->minValue;
+        if (v > s->maxValue) v = s->maxValue;
+    }
+    s->value = v;
+    if (self.controlView) self.controlView.needsDisplay = YES;
+}
+- (float)floatValue { return (float)self.doubleValue; }
+- (void)setFloatValue:(float)v { self.doubleValue = v; }
+- (NSInteger)integerValue { return (NSInteger)llround(self.doubleValue); }
+- (void)setIntegerValue:(NSInteger)v { self.doubleValue = (double)v; }
+- (int)intValue { return (int)self.integerValue; }
+- (void)setIntValue:(int)v { self.doubleValue = (double)v; }
+- (NSRect)_bn_defaultBarRectFlipped:(BOOL)flipped {
+    (void)flipped;
+    NSRect b = self._bn_sl->cellFrame;
+    if (NSIsEmptyRect(b) && self.controlView) b = self.controlView.bounds;
+    if (self._bn_sl->vertical) return NSMakeRect(NSMidX(b) - 2, b.origin.y + 6, 4, fmax(0, b.size.height - 12));
+    return NSMakeRect(b.origin.x + 6, NSMidY(b) - 2, fmax(0, b.size.width - 12), 4);
+}
+- (NSRect)barRectFlipped:(BOOL)flipped {
+    return [self _bn_defaultBarRectFlipped:flipped];
+}
+- (NSRect)knobRectFlipped:(BOOL)flipped {
+    /* Use default bar geometry directly so subclasses overriding barRectFlipped:
+     * can safely call [super knobRectFlipped:] without infinite recursion. */
+    NSRect bar = [self _bn_defaultBarRectFlipped:flipped];
+    BNSliderState *s = self._bn_sl;
+    double frac = (s->maxValue > s->minValue) ? (s->value - s->minValue) / (s->maxValue - s->minValue) : 0;
+    if (frac < 0) frac = 0;
+    if (frac > 1) frac = 1;
+    CGFloat kt = self.knobThickness;
+    if (kt <= 0) kt = 21.0;
+    if (s->vertical) {
+        CGFloat span = fmax(0, bar.size.height - kt);
+        CGFloat ky = bar.origin.y + (flipped ? (1.0 - frac) : frac) * span;
+        return NSMakeRect(NSMidX(bar) - kt / 2, ky, kt, kt);
+    }
+    CGFloat span = fmax(0, bar.size.width - kt);
+    CGFloat kx = bar.origin.x + frac * span;
+    return NSMakeRect(kx, NSMidY(bar) - kt / 2, kt, kt);
+}
+- (void)drawBarInside:(NSRect)rect flipped:(BOOL)flipped {
+    (void)flipped;
+    BNSliderState *s = self._bn_sl;
+    double frac = (s->maxValue > s->minValue) ? (s->value - s->minValue) / (s->maxValue - s->minValue) : 0;
+    if (frac < 0) frac = 0;
+    if (frac > 1) frac = 1;
+    CGFloat r = fmin(rect.size.width, rect.size.height) / 2.0;
+    [[NSColor separatorColor] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:r yRadius:r] fill];
+    NSRect filled = s->vertical
+                        ? NSMakeRect(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height * frac)
+                        : NSMakeRect(rect.origin.x, rect.origin.y, rect.size.width * frac, rect.size.height);
+    NSColor *accent = s->trackFillColor ?: [NSColor controlAccentColor];
+    [accent setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:filled xRadius:r yRadius:r] fill];
+}
+- (void)drawKnob:(NSRect)knobRect {
+    [[NSColor whiteColor] setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:knobRect] fill];
+    [[NSColor separatorColor] setStroke];
+    [[NSBezierPath bezierPathWithOvalInRect:knobRect] stroke];
+}
+- (void)drawKnob {
+    BOOL fl = self.controlView ? self.controlView.isFlipped : NO;
+    [self drawKnob:[self knobRectFlipped:fl]];
+}
+- (void)drawWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
+    self.controlView = controlView;
+    self._bn_sl->cellFrame = cellFrame;
+    BOOL fl = controlView ? controlView.isFlipped : NO;
+    NSRect bar = [self barRectFlipped:fl];
+    [self drawBarInside:bar flipped:fl];
+    [self drawKnob];
+}
+@end
+
+@implementation NSSlider (BittenSlider)
+- (BNSliderState *)_bn_sl {
+    id c = self.cell;
+    if ([c isKindOfClass:[NSSliderCell class]]) return [c _bn_sl];
+    return assoc_box(self, &kSliderKey, [BNSliderState class]);
+}
 + (instancetype)sliderWithValue:(double)value minValue:(double)minValue maxValue:(double)maxValue
                          target:(id)target action:(SEL)action {
-    NSSlider *s = [[self alloc] initWithFrame:NSMakeRect(0, 0, 120, 21)];
+    NSSlider *s = [[self alloc] initWithFrame:NSMakeRect(0, 0, 120, 30)];
     s.minValue = minValue;
     s.maxValue = maxValue;
     s.doubleValue = value;
@@ -145,6 +250,7 @@ static const char kSliderKey;
 - (void)setIntegerValue:(NSInteger)v { self.doubleValue = (double)v; }
 - (int)intValue { return (int)self.integerValue; }
 - (void)setIntValue:(int)v { self.doubleValue = (double)v; }
+- (BOOL)isFlipped { return YES; }
 - (NSSize)intrinsicContentSize { return self._bn_sl->vertical ? NSMakeSize(21, -1) : NSMakeSize(-1, 21); }
 - (void)_bn_updateFromEvent:(NSEvent *)event send:(BOOL)send {
     if (!self.isEnabled) return;
@@ -179,22 +285,11 @@ static const char kSliderKey;
     [self _bn_updateFromEvent:event send:YES];
 }
 - (void)drawRect:(NSRect)dirty {
-    NSRect b = self.bounds;
-    BNSliderState *s = self._bn_sl;
-    double frac = (s->maxValue > s->minValue) ? (s->value - s->minValue) / (s->maxValue - s->minValue) : 0;
-    if (frac < 0) frac = 0; if (frac > 1) frac = 1;
-    NSRect track = NSMakeRect(6, NSMidY(b) - 2, fmax(0, b.size.width - 12), 4);
-    [[NSColor separatorColor] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:track xRadius:2 yRadius:2] fill];
-    NSRect filled = NSMakeRect(track.origin.x, track.origin.y, track.size.width * frac, track.size.height);
-    [(s->trackFillColor ?: [NSColor controlAccentColor]) setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:filled xRadius:2 yRadius:2] fill];
-    CGFloat kx = track.origin.x + track.size.width * frac;
-    NSRect knob = NSMakeRect(kx - 7, NSMidY(b) - 7, 14, 14);
-    [[NSColor whiteColor] setFill];
-    [[NSBezierPath bezierPathWithOvalInRect:knob] fill];
-    [[NSColor separatorColor] setStroke];
-    [[NSBezierPath bezierPathWithOvalInRect:knob] stroke];
+    (void)dirty;
+    id c = self.cell;
+    if ([c respondsToSelector:@selector(drawWithFrame:inView:)]) {
+        [c drawWithFrame:self.bounds inView:self];
+    }
 }
 @end
 

@@ -241,12 +241,15 @@ static const char kCellKey;
 /* The class a control's cell is made from: what the program set for the
  * class (or a superclass), else the usual one for text fields and buttons. */
 + (Class)_bn_cellClass {
+    Class ov = [self cellClass];
+    if (ov) return ov;
     for (Class c = self; c && c != [NSControl class]; c = class_getSuperclass(c)) {
         Class set = objc_getAssociatedObject(c, @selector(cellClass));
         if (set) return set;
     }
     if ([self isSubclassOfClass:[NSTextField class]]) return [NSTextFieldCell class];
     if ([self isSubclassOfClass:[NSButton class]]) return [NSButtonCell class];
+    if ([self isSubclassOfClass:[NSSlider class]]) return [NSSliderCell class];
     return [NSActionCell class];
 }
 - (id)cell {
