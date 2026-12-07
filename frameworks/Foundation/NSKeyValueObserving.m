@@ -149,15 +149,23 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
         g->ret = types ? types[0] : '@';
         break;
     }
-    if (!g->sel)
-        for (NSString *name in @[ [@"_" stringByAppendingString:key], key ]) {
+    if (!g->sel) {
+        for (NSString *name in @[ [@"_" stringByAppendingString:key],
+                                  [@"_is" stringByAppendingString:cap],
+                                  key,
+                                  [@"is" stringByAppendingString:cap] ]) {
             Ivar iv = class_getInstanceVariable(cls, name.UTF8String);
             const char *t = iv ? ivar_getTypeEncoding(iv) : NULL;
-            if (t && t[0] == '@') {
+            if (t && (t[0] == '@' || t[0] == '#' || t[0] == 'c' || t[0] == 'B' ||
+                      t[0] == 's' || t[0] == 'S' || t[0] == 'i' || t[0] == 'I' ||
+                      t[0] == 'q' || t[0] == 'Q' || t[0] == 'l' || t[0] == 'L' ||
+                      t[0] == 'f' || t[0] == 'd')) {
                 g->ivar = iv;
+                g->ret = t[0];
                 break;
             }
         }
+    }
     pthread_mutex_lock(&lock);
     keys = (__bridge NSMutableDictionary *)CFDictionaryGetValue(byClass, (__bridge void *)cls);
     if (!keys) {
@@ -187,7 +195,22 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
         default: return kvc_get_boxed(self, sel);
         }
     }
-    if (g->ivar) return object_getIvar(self, g->ivar);
+    if (g->ivar) {
+        if (g->ret == '@' || g->ret == '#') return object_getIvar(self, g->ivar);
+        char *p = (char *)(__bridge void *)self + ivar_getOffset(g->ivar);
+        switch (g->ret) {
+        case 'c': case 'B': return @(*(BOOL *)p);
+        case 's': return @(*(short *)p);
+        case 'S': return @(*(unsigned short *)p);
+        case 'i': return @(*(int *)p);
+        case 'I': return @(*(unsigned int *)p);
+        case 'q': case 'l': return @(*(long long *)p);
+        case 'Q': case 'L': return @(*(unsigned long long *)p);
+        case 'f': return @(*(float *)p);
+        case 'd': return @(*(double *)p);
+        default: return nil;
+        }
+    }
     return [self valueForUndefinedKey:key];
 }
 - (id)valueForUndefinedKey:(NSString *)key {
@@ -202,10 +225,17 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
     }
     return v;
 }
++ (BOOL)accessInstanceVariablesDirectly { return YES; }
 - (void)setValue:(id)value forKey:(NSString *)key {
     NSString *cap = key.length ? [[[key substringToIndex:1] uppercaseString] stringByAppendingString:[key substringFromIndex:1]] : key;
-    SEL sel = NSSelectorFromString([NSString stringWithFormat:@"set%@:", cap]);
-    if ([self respondsToSelector:sel]) {
+    SEL sel = NULL;
+    for (NSString *cand in @[ [NSString stringWithFormat:@"set%@:", cap],
+                              [NSString stringWithFormat:@"_set%@:", cap],
+                              [NSString stringWithFormat:@"setIs%@:", cap] ]) {
+        SEL s = NSSelectorFromString(cand);
+        if ([self respondsToSelector:s]) { sel = s; break; }
+    }
+    if (sel) {
         const char *types = method_getTypeEncoding(class_getInstanceMethod(object_getClass(self), sel));
         /* types: v24@0:8X16 — find the argument's type after the second ':' */
         const char *arg = types ? strchr(types, ':') : NULL;
@@ -226,6 +256,38 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
         }
         if (notify) [self didChangeValueForKey:key];
         return;
+    }
+    if ([[self class] accessInstanceVariablesDirectly]) {
+        Class cls = object_getClass(self);
+        for (NSString *name in @[ [@"_" stringByAppendingString:key],
+                                  [@"_is" stringByAppendingString:cap],
+                                  key,
+                                  [@"is" stringByAppendingString:cap] ]) {
+            Ivar iv = class_getInstanceVariable(cls, name.UTF8String);
+            if (!iv) continue;
+            const char *enc = ivar_getTypeEncoding(iv);
+            char t = enc ? enc[0] : '@';
+            [self willChangeValueForKey:key];
+            if (t == '@' || t == '#') {
+                object_setIvar(self, iv, value);
+            } else {
+                char *p = (char *)(__bridge void *)self + ivar_getOffset(iv);
+                switch (t) {
+                case 'c': case 'B': *(BOOL *)p = [value boolValue]; break;
+                case 's': *(short *)p = [value shortValue]; break;
+                case 'S': *(unsigned short *)p = [value unsignedShortValue]; break;
+                case 'i': *(int *)p = [value intValue]; break;
+                case 'I': *(unsigned int *)p = [value unsignedIntValue]; break;
+                case 'q': case 'l': *(long long *)p = [value longLongValue]; break;
+                case 'Q': case 'L': *(unsigned long long *)p = [value unsignedLongLongValue]; break;
+                case 'f': *(float *)p = [value floatValue]; break;
+                case 'd': *(double *)p = [value doubleValue]; break;
+                default: break;
+                }
+            }
+            [self didChangeValueForKey:key];
+            return;
+        }
     }
     [self setValue:value forUndefinedKey:key];
 }
