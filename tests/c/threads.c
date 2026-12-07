@@ -81,6 +81,34 @@ int main(void) {
     CHECK(sigaction(SIGUSR1, &sa, NULL) == 0);
     CHECK(pthread_kill(pthread_self(), SIGUSR1) == 0);
     CHECK(got_signal == 1);
+
+    /* libc++ __shared_mutex_base and chrono clocks */
+    extern void sm_ctor(void *) __asm__("__ZNSt3__119__shared_mutex_baseC1Ev");
+    extern void sm_dtor(void *) __asm__("__ZNSt3__119__shared_mutex_baseD1Ev");
+    extern void sm_lock(void *) __asm__("__ZNSt3__119__shared_mutex_base4lockEv");
+    extern void sm_unlock(void *) __asm__("__ZNSt3__119__shared_mutex_base6unlockEv");
+    extern int sm_try_lock(void *) __asm__("__ZNSt3__119__shared_mutex_base8try_lockEv");
+    extern void sm_lock_shared(void *) __asm__("__ZNSt3__119__shared_mutex_base11lock_sharedEv");
+    extern void sm_unlock_shared(void *) __asm__("__ZNSt3__119__shared_mutex_base13unlock_sharedEv");
+    extern int64_t steady_now(void) __asm__("__ZNSt3__16chrono12steady_clock3nowEv");
+    extern int64_t sys_now(void) __asm__("__ZNSt3__16chrono12system_clock3nowEv");
+    extern int64_t sys_to_t(const int64_t *) __asm__("__ZNSt3__16chrono12system_clock9to_time_tERKNS0_10time_pointIS1_NS0_8durationIxNS_5ratioILl1ELl1000000EEEEEEE");
+    uint64_t sm_buf[24] = {0};
+    sm_ctor(sm_buf);
+    sm_lock_shared(sm_buf);
+    sm_lock_shared(sm_buf);
+    sm_unlock_shared(sm_buf);
+    sm_unlock_shared(sm_buf);
+    CHECK(sm_try_lock(sm_buf) == 1);
+    sm_unlock(sm_buf);
+    sm_lock(sm_buf);
+    sm_unlock(sm_buf);
+    sm_dtor(sm_buf);
+    int64_t t1 = steady_now(), t2 = steady_now();
+    CHECK(t1 > 0 && t2 >= t1);
+    int64_t s1 = sys_now();
+    CHECK(s1 > 1000000000000000LL && sys_to_t(&s1) == s1 / 1000000LL);
+
     puts("threads ok");
     return 0;
 }
