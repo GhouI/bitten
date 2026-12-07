@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "dx.h"
 
@@ -201,6 +202,19 @@ static void d_cxx_cond_wait(void *self, void **unique_lock) {
     pthread_mutex_t *m = ensure_cxx_mutex(*unique_lock, 0);
     pthread_cond_wait(c, m);
 }
+static void d_cxx_cond_timed_wait(void *self, void **unique_lock, int64_t abs_ns) {
+    pthread_cond_t *c = ensure_cxx_cond(self);
+    pthread_mutex_t *m = ensure_cxx_mutex(*unique_lock, 0);
+    struct timespec ts;
+    if (abs_ns <= 0) {
+        ts.tv_sec = 0;
+        ts.tv_nsec = 0;
+    } else {
+        ts.tv_sec = (time_t)(abs_ns / 1000000000LL);
+        ts.tv_nsec = (long)(abs_ns % 1000000000LL);
+    }
+    pthread_cond_timedwait(c, m, &ts);
+}
 static void d_cxx_cond_dtor(void *self) {
     pthread_mutex_lock(&cxx_sync_init_lock);
     struct cxx_cond_node **pp = &cxx_cond_head;
@@ -219,8 +233,81 @@ static void d_cxx_cond_dtor(void *self) {
 DX_EXPORT("__ZNSt3__118condition_variable10notify_oneEv", d_cxx_cond_notify_one);
 DX_EXPORT("__ZNSt3__118condition_variable10notify_allEv", d_cxx_cond_notify_all);
 DX_EXPORT("__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE", d_cxx_cond_wait);
+DX_EXPORT("__ZNSt3__118condition_variable15__do_timed_waitERNS_11unique_lockINS_5mutexEEENS_6chrono10time_pointINS5_12system_clockENS5_8durationIxNS_5ratioILl1ELl1000000000EEEEEEE", d_cxx_cond_timed_wait);
 DX_EXPORT("__ZNSt3__118condition_variableD1Ev", d_cxx_cond_dtor);
 DX_EXPORT("__ZNSt3__118condition_variableD2Ev", d_cxx_cond_dtor);
+
+/* libc++ std::__1::__shared_mutex_base (Darwin sizeof >= 168 bytes; Linux pthread_rwlock_t is 56 bytes). */
+struct cxx_rwlock {
+    pthread_rwlock_t rw;
+    uint64_t magic;
+};
+_Static_assert(sizeof(struct cxx_rwlock) <= 128, "pthread_rwlock_t fits inside Darwin __shared_mutex_base");
+#define CXX_RW_MAGIC 0x42495452574C4B31ULL
+
+static pthread_rwlock_t *ensure_cxx_rwlock(void *raw) {
+    struct cxx_rwlock *cr = raw;
+    if (__atomic_load_n(&cr->magic, __ATOMIC_ACQUIRE) != CXX_RW_MAGIC) {
+        pthread_mutex_lock(&cxx_sync_init_lock);
+        if (cr->magic != CXX_RW_MAGIC) {
+            pthread_rwlock_init(&cr->rw, NULL);
+            __atomic_store_n(&cr->magic, CXX_RW_MAGIC, __ATOMIC_RELEASE);
+        }
+        pthread_mutex_unlock(&cxx_sync_init_lock);
+    }
+    return &cr->rw;
+}
+static void d_cxx_shmutex_ctor(void *self) {
+    struct cxx_rwlock *cr = self;
+    cr->magic = 0;
+    ensure_cxx_rwlock(self);
+}
+static void d_cxx_shmutex_dtor(void *self) {
+    struct cxx_rwlock *cr = self;
+    if (__atomic_load_n(&cr->magic, __ATOMIC_ACQUIRE) == CXX_RW_MAGIC) {
+        pthread_rwlock_destroy(&cr->rw);
+        cr->magic = 0;
+    }
+}
+static void d_cxx_shmutex_lock(void *self) { pthread_rwlock_wrlock(ensure_cxx_rwlock(self)); }
+static void d_cxx_shmutex_unlock(void *self) { pthread_rwlock_unlock(ensure_cxx_rwlock(self)); }
+static int d_cxx_shmutex_try_lock(void *self) { return pthread_rwlock_trywrlock(ensure_cxx_rwlock(self)) == 0; }
+static void d_cxx_shmutex_lock_shared(void *self) { pthread_rwlock_rdlock(ensure_cxx_rwlock(self)); }
+static void d_cxx_shmutex_unlock_shared(void *self) { pthread_rwlock_unlock(ensure_cxx_rwlock(self)); }
+static int d_cxx_shmutex_try_lock_shared(void *self) { return pthread_rwlock_tryrdlock(ensure_cxx_rwlock(self)) == 0; }
+DX_EXPORT("__ZNSt3__119__shared_mutex_baseC1Ev", d_cxx_shmutex_ctor);
+DX_EXPORT("__ZNSt3__119__shared_mutex_baseC2Ev", d_cxx_shmutex_ctor);
+DX_EXPORT("__ZNSt3__119__shared_mutex_baseD1Ev", d_cxx_shmutex_dtor);
+DX_EXPORT("__ZNSt3__119__shared_mutex_baseD2Ev", d_cxx_shmutex_dtor);
+DX_EXPORT("__ZNSt3__119__shared_mutex_base4lockEv", d_cxx_shmutex_lock);
+DX_EXPORT("__ZNSt3__119__shared_mutex_base6unlockEv", d_cxx_shmutex_unlock);
+DX_EXPORT("__ZNSt3__119__shared_mutex_base8try_lockEv", d_cxx_shmutex_try_lock);
+DX_EXPORT("__ZNSt3__119__shared_mutex_base11lock_sharedEv", d_cxx_shmutex_lock_shared);
+DX_EXPORT("__ZNSt3__119__shared_mutex_base13unlock_sharedEv", d_cxx_shmutex_unlock_shared);
+DX_EXPORT("__ZNSt3__119__shared_mutex_base15try_lock_sharedEv", d_cxx_shmutex_try_lock_shared);
+
+/* libc++ std::__1::chrono::{steady_clock,system_clock} */
+static int64_t d_chrono_steady_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+}
+static int64_t d_chrono_system_now(void) {
+    /* libc++ system_clock::duration on Darwin is microseconds (ratio<1, 1000000>). */
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000000LL + (int64_t)(ts.tv_nsec / 1000);
+}
+static int64_t d_chrono_system_to_time_t(const int64_t *tp_us) {
+    return tp_us ? (*tp_us / 1000000LL) : 0;
+}
+static int64_t d_chrono_system_from_time_t(int64_t t) {
+    return t * 1000000LL;
+}
+DX_EXPORT("__ZNSt3__16chrono12steady_clock3nowEv", d_chrono_steady_now);
+DX_EXPORT("__ZNSt3__16chrono12system_clock3nowEv", d_chrono_system_now);
+DX_EXPORT("__ZNSt3__16chrono12system_clock9to_time_tERKNS0_10time_pointIS1_NS0_8durationIxNS_5ratioILl1ELl1000000EEEEEEE", d_chrono_system_to_time_t);
+DX_EXPORT("__ZNSt3__16chrono12system_clock11from_time_tEl", d_chrono_system_from_time_t);
 
 static void d_cxx_call_once(volatile unsigned long *flag, void *arg, void (*func)(void *)) {
     if (__atomic_load_n(flag, __ATOMIC_ACQUIRE) == ~0UL) return;
