@@ -101,6 +101,16 @@ int main(void) {
     CHECK(GetProcessPID(&p1, &outpid) == 0 && outpid == 1234);
     CHECK(GetCurrentProcess(&p2) == 0 && p2.lo > 0);
     CHECK(SameProcess(&p1, &p1, &same) == 0 && same == 1);
+    extern CFRef kLSSharedFileListSessionLoginItems;
+    extern CFRef LSSharedFileListCreate(CFRef, CFRef, CFRef);
+    extern CFRef LSSharedFileListCopySnapshot(CFRef, uint32_t *);
+    uint32_t seed = 0;
+    CFRef sfl = LSSharedFileListCreate(NULL, kLSSharedFileListSessionLoginItems, NULL);
+    CHECK(sfl != NULL);
+    CFRef snap = LSSharedFileListCopySnapshot(sfl, &seed);
+    CHECK(snap != NULL && seed == 1);
+    CFRelease(snap);
+    CFRelease(sfl);
     puts("carbon ok");
     return 0;
 }

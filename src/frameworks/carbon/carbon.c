@@ -88,6 +88,10 @@ CF_CONSTANT(kLSQuarantineTypeOtherAttachment);
 CF_CONSTANT(kLSQuarantineOriginURLKey);
 CF_CONSTANT(kLSQuarantineDataURLKey);
 CF_CONSTANT(kAXTrustedCheckOptionPrompt);
+CF_CONSTANT(kLSSharedFileListSessionLoginItems);
+CF_CONSTANT(kLSSharedFileListGlobalLoginItems);
+CF_CONSTANT(kLSSharedFileListItemLast);
+CF_CONSTANT(kLSSharedFileListItemBeforeFirst);
 
 /* Values as Apple's frameworks define them. */
 __attribute__((constructor)) static void carbon_constants(void) {
@@ -109,6 +113,10 @@ __attribute__((constructor)) static void carbon_constants(void) {
     SET(kTISCategoryPaletteInputSource, "TISCategoryPaletteInputSource");
     SET(kTISCategoryInkInputSource, "TISCategoryInkInputSource");
     SET(kTISTypeKeyboardLayout, "TISTypeKeyboardLayout");
+    SET(kLSSharedFileListSessionLoginItems, "com.apple.LSSharedFileList.SessionLoginItems");
+    SET(kLSSharedFileListGlobalLoginItems, "com.apple.LSSharedFileList.GlobalLoginItems");
+    SET(kLSSharedFileListItemLast, "kLSSharedFileListItemLast");
+    SET(kLSSharedFileListItemBeforeFirst, "kLSSharedFileListItemBeforeFirst");
     SET(kTISTypeKeyboardInputMethodWithoutModes, "TISTypeKeyboardInputMethodWithoutModes");
     SET(kTISTypeKeyboardInputMethodModeEnabled, "TISTypeKeyboardInputMethodModeEnabled");
     SET(kTISTypeKeyboardInputMode, "TISTypeKeyboardInputMode");
@@ -580,3 +588,48 @@ static int32_t d_SLPSSetFrontProcessWithOptions(bn_psn_t *psn, uint32_t wid, uin
 }
 DX_EXPORT("__SLPSSetFrontProcessWithOptions", d_SLPSSetFrontProcessWithOptions);
 DX_EXPORT("_SLPSSetFrontProcessWithOptions", d_SLPSSetFrontProcessWithOptions);
+
+/* LaunchServices Shared File List (Login Items) */
+static CFTypeRef d_LSSharedFileListCreate(CFTypeRef alloc, CFTypeRef listType, CFTypeRef opts) {
+    (void)alloc; (void)listType; (void)opts;
+    CFTypeRef (*mk)(CFTypeRef, long, const void *) = cf("_CFArrayCreateMutable");
+    return mk(NULL, 0, dx_registry_lookup("_kCFTypeArrayCallBacks"));
+}
+DX_FN(LSSharedFileListCreate);
+
+static CFTypeRef d_LSSharedFileListCopySnapshot(CFTypeRef list, uint32_t *outSeed) {
+    (void)list;
+    if (outSeed) *outSeed = 1;
+    CFTypeRef (*mk)(CFTypeRef, const void **, long, const void *) = cf("_CFArrayCreate");
+    return mk(NULL, NULL, 0, dx_registry_lookup("_kCFTypeArrayCallBacks"));
+}
+DX_FN(LSSharedFileListCopySnapshot);
+
+static CFTypeRef d_LSSharedFileListInsertItemURL(CFTypeRef list, CFTypeRef insertAfter,
+                                                 CFTypeRef displayName, void *iconRef,
+                                                 CFTypeRef url, CFTypeRef propsToSet,
+                                                 CFTypeRef propsToClear) {
+    (void)list; (void)insertAfter; (void)displayName; (void)iconRef;
+    (void)url; (void)propsToSet; (void)propsToClear;
+    return cfstr("login-item");
+}
+DX_FN(LSSharedFileListInsertItemURL);
+
+static int32_t d_LSSharedFileListItemRemove(CFTypeRef list, CFTypeRef item) {
+    (void)list; (void)item;
+    return 0;
+}
+DX_FN(LSSharedFileListItemRemove);
+
+static CFTypeRef d_LSSharedFileListItemCopyDisplayName(CFTypeRef item) {
+    (void)item;
+    return cfstr("");
+}
+DX_FN(LSSharedFileListItemCopyDisplayName);
+
+static CFTypeRef d_LSSharedFileListItemCopyResolvedURL(CFTypeRef item, uint32_t flags, CFTypeRef *outError) {
+    (void)item; (void)flags;
+    if (outError) *outError = NULL;
+    return NULL;
+}
+DX_FN(LSSharedFileListItemCopyResolvedURL);
