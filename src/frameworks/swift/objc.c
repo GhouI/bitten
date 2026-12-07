@@ -463,7 +463,14 @@ static const void *d_swift_getObjCClassFromMetadataConditional(const sw_metadata
 DX_FN(swift_getObjCClassFromMetadataConditional);
 
 static const void *d_swift_getObjCClassFromObject(const void *obj) {
-    return obj ? objc_class_of((id)obj) : NULL;
+    if (!obj) return NULL;
+    Class c = objc_class_of((id)obj);
+    while (c) {
+        const char *name = class_name(c);
+        if (!name || strncmp(name, "NSKVONotifying_", 15) != 0) break;
+        c = c->superclass;
+    }
+    return c;
 }
 DX_FN(swift_getObjCClassFromObject);
 
