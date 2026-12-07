@@ -37,5 +37,10 @@ static Boolean d_SMJobBless(const void *domain, const void *label, const void *a
 DX_FN(SMJobBless);
 static const void *d_SMJobCopyDictionary(const void *domain, const void *label) { return NULL; }
 DX_FN(SMJobCopyDictionary);
+static const void *d_SMCopyAllJobDictionaries(const void *domain) {
+    (void)domain;
+    return d_CFArrayCreate(NULL, NULL, 0, NULL);
+}
+DX_FN(SMCopyAllJobDictionaries);
 static Boolean d_SMLoginItemSetEnabled(const void *identifier, Boolean enabled) { return 0; }
 DX_FN(SMLoginItemSetEnabled);
