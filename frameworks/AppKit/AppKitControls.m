@@ -164,7 +164,11 @@ static NSSize fit(NSSize s, NSSize in) {
 - (NSImage *)image { return _image; }
 - (void)setImage:(NSImage *)i {
     _image = i;
-    if (i && _imagePosition == NSNoImage) _imagePosition = (_hasExplicitTitle && _title.length) ? NSImageLeft : NSImageOnly;
+    /* Matches macOS NSButtonCell: setting an image while imagePosition is
+     * NSNoImage switches to NSImageOnly even if title was set (e.g. for
+     * accessibility/VoiceOver). Callers wanting both title and image set
+     * imagePosition explicitly or use buttonWithTitle:image:target:action:. */
+    if (i && _imagePosition == NSNoImage) _imagePosition = NSImageOnly;
     self.needsDisplay = YES;
 }
 - (NSImage *)alternateImage { return _alternateImage; }
@@ -305,7 +309,13 @@ static NSSize fit(NSSize s, NSSize in) {
                               color:_tint ?: fg];
         x += is.width + 4;
     }
-    if (ts.width) [title drawAtPoint:NSMakePoint(x, NSMidY(content) - ts.height / 2) withAttributes:attrs];
+    if (ts.width) {
+        CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+        CGContextSaveGState(c);
+        CGContextClipToRect(c, content);
+        [title drawAtPoint:NSMakePoint(x, NSMidY(content) - ts.height / 2) withAttributes:attrs];
+        CGContextRestoreGState(c);
+    }
 }
 @end
 

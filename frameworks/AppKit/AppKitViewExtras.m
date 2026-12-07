@@ -105,10 +105,9 @@ static const char k_alpha, k_tooltip, k_identifier, k_shadow, k_focus, k_tamic, 
 - (void)setTranslatesAutoresizingMaskIntoConstraints:(BOOL)b { set(self, &k_tamic, @(b)); }
 - (NSSize)intrinsicContentSize { return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric); }
 - (void)invalidateIntrinsicContentSize { self.needsLayout = YES; }
+extern NSSize bn_fitting_size(NSView *root);
 - (NSSize)fittingSize {
-    NSSize s = self.intrinsicContentSize;
-    return NSMakeSize(s.width == NSViewNoIntrinsicMetric ? self.frame.size.width : s.width,
-                      s.height == NSViewNoIntrinsicMetric ? self.frame.size.height : s.height);
+    return bn_fitting_size(self);
 }
 - (NSEdgeInsets)additionalSafeAreaInsets {
     NSValue *v = get(self, &k_additionalInsets);
