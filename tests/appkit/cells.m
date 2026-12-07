@@ -1,6 +1,7 @@
 // Cells: text and image cells hold their values and draw them; controls
 // hand out a cell of their +cellClass (a program's subclass included).
 #import <AppKit/AppKit.h>
+#include <objc/message.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -53,6 +54,14 @@ int main(void) {
         int ink = 0;
         for (int i = 0; i < 100 * 30; i++) ink += px[i * 4] < 0x80;
         CHECK(ink > 20);
+        extern NSString *const NSApplicationLaunchUserNotificationKey;
+        extern NSString *const NSImageNameFolder;
+        extern NSString *NSFileTypeForHFSTypeCode(uint32_t);
+        CHECK([NSApplicationLaunchUserNotificationKey isEqualToString:@"NSApplicationLaunchUserNotificationKey"]);
+        CHECK([NSImageNameFolder isEqualToString:@"NSFolder"]);
+        CHECK([NSFileTypeForHFSTypeCode(0x666c6472u) isEqualToString:@"'fldr'"]);
+        ((void (*)(id, SEL, NSInteger))objc_msgSend)(t, @selector(setBackgroundStyle:), 1);
+        CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(t, @selector(backgroundStyle)) == 1);
         printf("ok\n");
     }
     return 0;
