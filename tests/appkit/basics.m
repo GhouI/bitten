@@ -747,6 +747,14 @@ int main(void) {
         NSFont *f1 = [NSFont systemFontOfSize:13];
         NSFont *f2 = ((id (*)(id, SEL, CGFloat))objc_msgSend)(f1, @selector(fontWithSize:), 20.0);
         CHECK(f2 != nil && fabs(f2.pointSize - 20.0) < 0.1);
+        NSImage *shareImg = [NSImage imageNamed:@"NSShareTemplate"];
+        NSImage *qlImg = [NSImage imageNamed:@"NSQuickLookTemplate"];
+        CHECK(shareImg != nil && qlImg != nil);
+        NSToolbarItem *ti = [[NSToolbarItem alloc] initWithItemIdentifier:@"share"];
+        NSButton *tb = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 32, 24)];
+        ti.view = tb;
+        ti.image = shareImg;
+        CHECK(tb.image == shareImg && tb.title.length == 0 && tb.imagePosition == NSImageOnly);
     }
 
     puts("AppKit basics ok");
