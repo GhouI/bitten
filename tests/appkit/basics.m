@@ -740,6 +740,10 @@ int main(void) {
         CHECK(((BOOL (*)(id, SEL))objc_msgSend)(it, @selector(isAlternate)));
         CHECK([it respondsToSelector:@selector(awakeFromNib)]);
         ((void (*)(id, SEL))objc_msgSend)(it, @selector(awakeFromNib));
+        extern NSString *const NSAccessibilityUnknownSubrole;
+        extern NSString *const NSAccessibilityLayoutChangedNotification;
+        CHECK([NSAccessibilityUnknownSubrole isEqualToString:@"AXUnknown"]);
+        CHECK([NSAccessibilityLayoutChangedNotification isEqualToString:@"AXLayoutChanged"]);
     }
 
     puts("AppKit basics ok");
