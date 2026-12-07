@@ -35,6 +35,15 @@ int main(void) {
         CHECK(second.pixelsWide == 2 && NSEqualSizes(second.size, NSMakeSize(16, 16)));
         // Not an icon file, not an image: nil.
         CHECK([[NSImage alloc] initWithData:[NSData dataWithBytes:"icns\0\0\0\x08" length:8]] == nil);
+        // Simple vector PDF decodes to an NSImage of MediaBox size with rendered ink.
+        static const char pdf[] =
+            "%PDF-1.4\n1 0 obj\n<< /Type /Page /MediaBox [ 0 0 20 20 ] >>\nendobj\n"
+            "2 0 obj\n<< /Length 28 >>\nstream\n0 0 0 rg\n2 2 16 16 re\nf\nendstream\nendobj\n%%EOF\n";
+        NSImage *pimg = [[NSImage alloc] initWithData:[NSData dataWithBytes:pdf length:sizeof(pdf) - 1]];
+        CHECK(pimg != nil && NSEqualSizes(pimg.size, NSMakeSize(20, 20)));
+        CHECK(pimg.representations.count == 1);
+        NSBitmapImageRep *prep = (NSBitmapImageRep *)pimg.representations[0];
+        CHECK(prep.pixelsWide == 40 && prep.pixelsHigh == 40);
         puts("appkit icns ok");
     }
     return 0;
