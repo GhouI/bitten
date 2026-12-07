@@ -1116,7 +1116,12 @@ BOOL _bn_load_nib_at_path(NSString *nibDirOrFile, id owner, NSArray **topLevelOb
     return YES;
 }
 
-/* ---- NSBundle (NSNibLoading) ---- */
+/* ---- NSObject (NSNibAwaking) & NSBundle (NSNibLoading) ---- */
+
+@implementation NSObject (BittenNibAwaking)
+- (void)awakeFromNib {}
+- (void)prepareForInterfaceBuilder {}
+@end
 
 @implementation NSBundle (BittenNibLoading)
 + (BOOL)loadNibNamed:(NSString *)nibName owner:(id)owner {
