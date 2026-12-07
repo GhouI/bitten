@@ -38,6 +38,12 @@ void bn_tree_visibility(NSView *root, BOOL visible) {
     for (NSView *v in root.subviews) bn_tree_visibility(v, visible);
 }
 
+extern BOOL _bn_load_nib_at_path(NSString *nibDirOrFile, id owner, NSArray **topLevelObjects);
+static const char kStoryboardInfoKey;
+static const char kStoryboardBundleKey;
+static const char kStoryboardPathKey;
+static const char kControllerStoryboardKey;
+
 @implementation NSViewController {
     NSView *_view;
     NSString *_title;
@@ -75,7 +81,26 @@ void bn_tree_visibility(NSView *root, BOOL visible) {
 }
 - (NSView *)viewIfLoaded { return _view; }
 - (BOOL)isViewLoaded { return _view != nil; }
-- (void)loadView {}
+- (void)loadView {
+    NSString *name = _nibName;
+    NSBundle *b = _nibBundle ?: [NSBundle mainBundle];
+    NSStoryboard *sb = objc_getAssociatedObject(self, &kControllerStoryboardKey);
+    NSString *sbDir = sb ? objc_getAssociatedObject(sb, &kStoryboardPathKey) : nil;
+    if (name.length && sbDir.length) {
+        NSString *p = [sbDir stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"nib"]];
+        if (_bn_load_nib_at_path(p, self, NULL)) return;
+    }
+    if (!name.length) {
+        NSString *cn = NSStringFromClass([self class]);
+        NSRange dot = [cn rangeOfString:@"." options:NSBackwardsSearch];
+        if (dot.location != NSNotFound) cn = [cn substringFromIndex:dot.location + 1];
+        if ([b pathForResource:cn ofType:@"nib"]) name = cn;
+    }
+    if (name.length) {
+        NSString *p = [b pathForResource:name ofType:@"nib"];
+        if (p) _bn_load_nib_at_path(p, self, NULL);
+    }
+}
 - (void)loadViewIfNeeded { (void)[self view]; }
 - (void)viewDidLoad {}
 - (void)viewWillAppear {}
@@ -96,6 +121,10 @@ void bn_tree_visibility(NSView *root, BOOL visible) {
 - (void)setPreferredContentSize:(NSSize)s { _preferredContentSize = s; }
 
 - (NSArray<NSViewController *> *)childViewControllers { return [_children copy]; }
+- (void)setChildViewControllers:(NSArray<NSViewController *> *)children {
+    for (NSViewController *old in [_children copy]) [old removeFromParentViewController];
+    for (NSViewController *c in children) [self addChildViewController:c];
+}
 - (NSViewController *)parentViewController { return _parent; }
 - (void)addChildViewController:(NSViewController *)child {
     [child removeFromParentViewController];
@@ -175,7 +204,11 @@ void bn_tree_visibility(NSView *root, BOOL visible) {
 - (BOOL)isWindowLoaded { return _window != nil; }
 - (id)owner { return _owner ?: self; }
 - (void)setOwner:(id)owner { _owner = owner; }
-- (void)loadWindow {}
+- (void)loadWindow {
+    if (!_windowNibName.length) return;
+    NSString *p = [[NSBundle mainBundle] pathForResource:_windowNibName ofType:@"nib"];
+    if (p) _bn_load_nib_at_path(p, self.owner, NULL);
+}
 - (void)windowWillLoad {}
 - (void)windowDidLoad {}
 - (NSViewController *)contentViewController { return _contentViewController; }
@@ -188,11 +221,6 @@ void bn_tree_visibility(NSView *root, BOOL visible) {
 @end
 
 extern id _bn_storyboard_instantiate_nib(NSString *nibDirOrFile, NSBundle *bundle, NSString **outViewNibName);
-
-static const char kStoryboardInfoKey;
-static const char kStoryboardBundleKey;
-static const char kStoryboardPathKey;
-static const char kControllerStoryboardKey;
 
 @implementation NSViewController (BittenStoryboard)
 - (NSStoryboard *)storyboard { return objc_getAssociatedObject(self, &kControllerStoryboardKey); }

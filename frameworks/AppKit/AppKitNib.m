@@ -69,6 +69,7 @@ struct nib_val {
     uint32_t key_idx;
     uint8_t type;
     uint64_t intval;
+    double fval;
     uint32_t ref_idx;
     const uint8_t *bytes;
     size_t blen;
@@ -82,6 +83,8 @@ struct nib_ctx {
     NSArray<NSString *> *classes;
     NSArray<NSString *> *keys;
     NSMutableDictionary<NSNumber *, id> *instances;
+    __unsafe_unretained id owner;
+    uint32_t owner_idx;
 };
 
 static NSString *nib_obj_string(struct nib_ctx *ctx, uint32_t idx) {
@@ -143,6 +146,20 @@ static BOOL nib_obj_int(struct nib_ctx *ctx, uint32_t idx, NSString *key, int64_
     return NO;
 }
 
+static BOOL nib_obj_double(struct nib_ctx *ctx, uint32_t idx, NSString *key, double *out) {
+    if (idx >= ctx->obj_cnt) return NO;
+    uint32_t start = ctx->objs[idx].val_idx, end = start + ctx->objs[idx].val_cnt;
+    if (end > ctx->val_cnt) return NO;
+    for (uint32_t i = start; i < end; i++) {
+        if (ctx->vals[i].key_idx < ctx->keys.count &&
+            [ctx->keys[ctx->vals[i].key_idx] isEqualToString:key]) {
+            if (ctx->vals[i].type == 6 || ctx->vals[i].type == 7) { *out = ctx->vals[i].fval; return YES; }
+            if (ctx->vals[i].type <= 3) { *out = (double)(int64_t)ctx->vals[i].intval; return YES; }
+        }
+    }
+    return NO;
+}
+
 static NSString *nib_obj_prop_string(struct nib_ctx *ctx, uint32_t idx, NSString *key) {
     uint32_t ref = 0;
     if (!nib_obj_ref(ctx, idx, key, &ref)) return nil;
@@ -154,6 +171,72 @@ static NSString *nib_obj_prop_string(struct nib_ctx *ctx, uint32_t idx, NSString
     return nil;
 }
 
+static NSRect nib_obj_rect(struct nib_ctx *ctx, uint32_t idx) {
+    NSString *fr = nib_obj_prop_string(ctx, idx, @"NSFrame");
+    if (fr.length) return NSRectFromString(fr);
+    NSString *sz = nib_obj_prop_string(ctx, idx, @"NSFrameSize");
+    if (sz.length) {
+        NSSize s = NSSizeFromString(sz);
+        return NSMakeRect(0, 0, s.width, s.height);
+    }
+    return NSZeroRect;
+}
+
+static NSArray<NSNumber *> *nib_array_refs(struct nib_ctx *ctx, uint32_t arrIdx) {
+    NSMutableArray<NSNumber *> *res = [NSMutableArray array];
+    if (arrIdx >= ctx->obj_cnt) return res;
+    uint32_t s = ctx->objs[arrIdx].val_idx, e = s + ctx->objs[arrIdx].val_cnt;
+    if (e > ctx->val_cnt) return res;
+    for (uint32_t j = s; j < e; j++) {
+        if (ctx->vals[j].type == 10 && ctx->vals[j].key_idx < ctx->keys.count &&
+            [ctx->keys[ctx->vals[j].key_idx] isEqualToString:@"UINibEncoderEmptyKey"]) {
+            [res addObject:@(ctx->vals[j].ref_idx)];
+        }
+    }
+    return res;
+}
+
+static NSFont *nib_obj_font(struct nib_ctx *ctx, uint32_t fontIdx) {
+    if (fontIdx >= ctx->obj_cnt) return nil;
+    double sz = 13.0;
+    nib_obj_double(ctx, fontIdx, @"NSSize", &sz);
+    if (sz <= 0) sz = 13.0;
+    NSString *name = nib_obj_prop_string(ctx, fontIdx, @"NSName");
+    if (name.length) {
+        if ([name containsString:@"Bold"] || [name containsString:@"Semibold"] || [name containsString:@"Medium"])
+            return [NSFont boldSystemFontOfSize:sz];
+        NSFont *f = [NSFont fontWithName:name size:sz];
+        if (f) return f;
+    }
+    return [NSFont systemFontOfSize:sz];
+}
+
+static NSColor *nib_obj_color(struct nib_ctx *ctx, uint32_t colIdx) {
+    if (colIdx >= ctx->obj_cnt) return nil;
+    NSString *name = nib_obj_prop_string(ctx, colIdx, @"NSColorName");
+    if (name.length) {
+        SEL sel = NSSelectorFromString(name);
+        if ([[NSColor class] respondsToSelector:sel])
+            return ((NSColor *(*)(id, SEL))objc_msgSend)([NSColor class], sel);
+        if ([name isEqualToString:@"controlTextColor"] || [name isEqualToString:@"textColor"])
+            return [NSColor labelColor];
+    }
+    return nil;
+}
+
+static NSImage *nib_obj_image(struct nib_ctx *ctx, uint32_t imgIdx) {
+    if (imgIdx >= ctx->obj_cnt) return nil;
+    NSString *name = nib_obj_prop_string(ctx, imgIdx, @"NSImageName")
+                  ?: nib_obj_prop_string(ctx, imgIdx, @"NSResourceName");
+    if (!name.length) return nil;
+    NSImage *img = [NSImage imageNamed:name];
+    if (!img && [[NSImage class] respondsToSelector:@selector(imageWithSystemSymbolName:accessibilityDescription:)])
+        img = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+    return img;
+}
+
+static void nib_populate_subviews(struct nib_ctx *ctx, uint32_t idx, NSView *view);
+
 static id nib_instantiate(struct nib_ctx *ctx, uint32_t idx) {
     if (idx >= ctx->obj_cnt) return nil;
     id existing = ctx->instances[@(idx)];
@@ -161,16 +244,25 @@ static id nib_instantiate(struct nib_ctx *ctx, uint32_t idx) {
     if (ctx->objs[idx].cls_idx >= ctx->classes.count) return nil;
     NSString *clsName = ctx->classes[ctx->objs[idx].cls_idx];
 
+    if (idx == ctx->owner_idx && ctx->owner) return ctx->owner;
+    if ([clsName isEqualToString:@"NSNibExternalObjectPlaceholder"]) {
+        NSString *pid = nib_obj_prop_string(ctx, idx, @"NSExternalObjectPlaceholderIdentifier");
+        if (ctx->owner && (!pid.length || [pid hasPrefix:@"UpstreamPlaceholder"])) return ctx->owner;
+        return nil;
+    }
+
     NSString *effectiveCls = clsName;
     Class swapClass = nil;
     if ([clsName isEqualToString:@"NSClassSwapper"]) {
         NSString *custom = nib_obj_prop_string(ctx, idx, @"NSClassName");
         NSString *orig = nib_obj_prop_string(ctx, idx, @"NSOriginalClassName");
         swapClass = custom.length ? NSClassFromString(custom) : nil;
-        if ([orig isEqualToString:@"NSMenu"] || [orig isEqualToString:@"NSMenuItem"]) {
+        if (orig.length) {
             effectiveCls = orig;
         } else if (swapClass) {
-            id obj = [[swapClass alloc] init];
+            id obj = [swapClass isSubclassOfClass:[NSView class]]
+                   ? [[swapClass alloc] initWithFrame:nib_obj_rect(ctx, idx)]
+                   : [[swapClass alloc] init];
             if (obj) ctx->instances[@(idx)] = obj;
             return obj;
         }
@@ -182,16 +274,10 @@ static id nib_instantiate(struct nib_ctx *ctx, uint32_t idx) {
         NSMenu *menu = [[menuCls alloc] initWithTitle:title];
         ctx->instances[@(idx)] = menu;
         uint32_t items_ref = 0;
-        if (nib_obj_ref(ctx, idx, @"NSMenuItems", &items_ref) && items_ref < ctx->obj_cnt) {
-            uint32_t s = ctx->objs[items_ref].val_idx, e = s + ctx->objs[items_ref].val_cnt;
-            if (e <= ctx->val_cnt) {
-                for (uint32_t j = s; j < e; j++) {
-                    if (ctx->vals[j].type == 10 && ctx->vals[j].key_idx < ctx->keys.count &&
-                        [ctx->keys[ctx->vals[j].key_idx] isEqualToString:@"UINibEncoderEmptyKey"]) {
-                        id item = nib_instantiate(ctx, ctx->vals[j].ref_idx);
-                        if ([item isKindOfClass:[NSMenuItem class]]) [menu addItem:item];
-                    }
-                }
+        if (nib_obj_ref(ctx, idx, @"NSMenuItems", &items_ref)) {
+            for (NSNumber *n in nib_array_refs(ctx, items_ref)) {
+                id item = nib_instantiate(ctx, n.unsignedIntValue);
+                if ([item isKindOfClass:[NSMenuItem class]]) [menu addItem:item];
             }
         }
         return menu;
@@ -228,14 +314,252 @@ static id nib_instantiate(struct nib_ctx *ctx, uint32_t idx) {
         NSString *custom = nib_obj_prop_string(ctx, idx, @"NSClassName");
         if ([custom isEqualToString:@"NSApplication"]) return [NSApplication sharedApplication];
         if ([custom isEqualToString:@"NSFontManager"]) return [NSFontManager sharedFontManager];
+        if ([custom isEqualToString:@"NSFirstResponder"]) return nil;
+        if (ctx->owner) {
+            Class oc = custom.length ? NSClassFromString(custom) : nil;
+            if (!oc || [ctx->owner isKindOfClass:oc]) return ctx->owner;
+        }
         Class c = custom.length ? NSClassFromString(custom) : nil;
         if (c) {
             id obj = [[c alloc] init];
             if (obj) ctx->instances[@(idx)] = obj;
             return obj;
         }
+        return nil;
     }
+
+    if ([effectiveCls isEqualToString:@"NSGridRow"]) {
+        Class grCls = NSClassFromString(@"NSGridRow");
+        if (!grCls) return nil;
+        id row = [[grCls alloc] init];
+        ctx->instances[@(idx)] = row;
+        uint32_t cells_ref = 0;
+        if (nib_obj_ref(ctx, idx, @"NSGrid_cells", &cells_ref)) {
+            NSMutableArray *cells = [row valueForKey:@"cells"];
+            for (NSNumber *n in nib_array_refs(ctx, cells_ref)) {
+                id cell = nib_instantiate(ctx, n.unsignedIntValue);
+                if (cell && [cells isKindOfClass:[NSMutableArray class]]) [cells addObject:cell];
+            }
+        }
+        BOOL hidden = NO;
+        if (nib_obj_bool(ctx, idx, @"NSGrid_hidden", &hidden) && hidden)
+            ((void (*)(id, SEL, BOOL))objc_msgSend)(row, @selector(setHidden:), YES);
+        return row;
+    }
+
+    if ([effectiveCls isEqualToString:@"NSGridCell"]) {
+        Class gcCls = NSClassFromString(@"NSGridCell");
+        if (!gcCls) return nil;
+        id cell = [[gcCls alloc] init];
+        ctx->instances[@(idx)] = cell;
+        uint32_t cv_ref = 0;
+        if (nib_obj_ref(ctx, idx, @"NSGrid_content", &cv_ref)) {
+            id cv = nib_instantiate(ctx, cv_ref);
+            if ([cv isKindOfClass:[NSView class]])
+                ((void (*)(id, SEL, id))objc_msgSend)(cell, @selector(setContentView:), cv);
+        }
+        return cell;
+    }
+
+    if ([effectiveCls isEqualToString:@"NSWindowTemplate"]) {
+        NSRect fr = nib_obj_rect(ctx, idx);
+        NSString *wr = nib_obj_prop_string(ctx, idx, @"NSWindowRect");
+        if (wr.length) fr = NSRectFromString(wr);
+        if (fr.size.width <= 0) fr.size.width = 480;
+        if (fr.size.height <= 0) fr.size.height = 320;
+        int64_t style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+        nib_obj_int(ctx, idx, @"NSWindowStyleMask", &style);
+        NSWindow *win = [[NSWindow alloc] initWithContentRect:fr styleMask:(NSWindowStyleMask)style
+                                                      backing:NSBackingStoreBuffered defer:NO];
+        ctx->instances[@(idx)] = win;
+        NSString *title = nib_obj_prop_string(ctx, idx, @"NSWindowTitle");
+        if (title) win.title = title;
+        uint32_t cv_ref = 0;
+        if (nib_obj_ref(ctx, idx, @"NSWindowView", &cv_ref)) {
+            id cv = nib_instantiate(ctx, cv_ref);
+            if ([cv isKindOfClass:[NSView class]]) win.contentView = cv;
+        }
+        return win;
+    }
+
+    /* ---- NSView & NSControl subclasses ---- */
+    Class viewCls = (swapClass && [swapClass isSubclassOfClass:[NSView class]]) ? swapClass : NSClassFromString(effectiveCls);
+    if (!viewCls && ([effectiveCls hasSuffix:@"View"] || [effectiveCls hasSuffix:@"Control"] || [effectiveCls hasSuffix:@"Button"] || [effectiveCls hasSuffix:@"Field"]))
+        viewCls = [NSView class];
+    if (viewCls && [viewCls isSubclassOfClass:[NSView class]]) {
+        NSRect fr = nib_obj_rect(ctx, idx);
+        NSView *v = [[viewCls alloc] initWithFrame:fr];
+        if (!v) return nil;
+        ctx->instances[@(idx)] = v;
+
+        int64_t vflags = 0, tag = 0;
+        if (nib_obj_int(ctx, idx, @"NSvFlags", &vflags)) {
+            if (vflags & 0x80000000LL) v.hidden = YES;
+        }
+        BOOL hidden = NO;
+        if (nib_obj_bool(ctx, idx, @"NSHidden", &hidden) && hidden) v.hidden = YES;
+        if ([v isKindOfClass:[NSControl class]]) {
+            NSControl *ctl = (NSControl *)v;
+            BOOL enabled = YES;
+            if (nib_obj_bool(ctx, idx, @"NSEnabled", &enabled)) ctl.enabled = enabled;
+            if (nib_obj_int(ctx, idx, @"NSTag", &tag)) ctl.tag = (NSInteger)tag;
+        }
+
+        uint32_t cell_ref = 0;
+        BOOL hasCell = nib_obj_ref(ctx, idx, @"NSCell", &cell_ref);
+        if (hasCell) {
+            int64_t ctag = 0;
+            if (nib_obj_int(ctx, cell_ref, @"NSTag", &ctag) && [v isKindOfClass:[NSControl class]])
+                ((NSControl *)v).tag = (NSInteger)ctag;
+        }
+
+        if ([v isKindOfClass:[NSPopUpButton class]]) {
+            NSPopUpButton *pu = (NSPopUpButton *)v;
+            if (hasCell) {
+                uint32_t m_ref = 0;
+                if (nib_obj_ref(ctx, cell_ref, @"NSMenu", &m_ref)) {
+                    id m = nib_instantiate(ctx, m_ref);
+                    if ([m isKindOfClass:[NSMenu class]]) pu.menu = m;
+                }
+                uint32_t sel_ref = 0;
+                if (nib_obj_ref(ctx, cell_ref, @"NSMenuItem", &sel_ref)) {
+                    id selItem = nib_instantiate(ctx, sel_ref);
+                    if ([selItem isKindOfClass:[NSMenuItem class]] && [pu respondsToSelector:@selector(selectItem:)])
+                        ((void (*)(id, SEL, id))objc_msgSend)(pu, @selector(selectItem:), selItem);
+                }
+            }
+        } else if ([v isKindOfClass:[NSButton class]]) {
+            NSButton *btn = (NSButton *)v;
+            if (hasCell) {
+                NSString *title = nib_obj_prop_string(ctx, cell_ref, @"NSContents");
+                if (title) btn.title = title;
+                int64_t auxType = -1, bezel = -1, cflags = 0, bflags = 0, bflags2 = 0;
+                if (nib_obj_int(ctx, cell_ref, @"NSAuxButtonType", &auxType)) {
+                    if (auxType == 3) btn.buttonType = NSButtonTypeSwitch;
+                    else if (auxType == 4) btn.buttonType = NSButtonTypeRadio;
+                    else if (auxType == 1) btn.buttonType = NSButtonTypePushOnPushOff;
+                    else if (auxType == 7) btn.buttonType = NSButtonTypeMomentaryPushIn;
+                }
+                if (nib_obj_int(ctx, cell_ref, @"NSBezelStyle", &bezel) && bezel >= 0)
+                    btn.bezelStyle = (NSBezelStyle)bezel;
+                if (nib_obj_int(ctx, cell_ref, @"NSButtonFlags", &bflags)) {
+                    if ((bflags & 0x00800000LL) == 0 && auxType != 3 && auxType != 4) {
+                        /* Bordered bit in NSButtonFlags (0x800000 = bordered in IB nibs). */
+                    }
+                    if (bflags & 0x40000000LL) btn.state = NSControlStateValueOn;
+                }
+                (void)bflags2;
+                if (nib_obj_int(ctx, cell_ref, @"NSCellFlags", &cflags)) {
+                    if (cflags & 0x80000000LL) btn.state = NSControlStateValueOn;
+                }
+                uint32_t f_ref = 0;
+                if (nib_obj_ref(ctx, cell_ref, @"NSSupport", &f_ref)) {
+                    NSFont *f = nib_obj_font(ctx, f_ref);
+                    if (f) btn.font = f;
+                }
+                uint32_t img_ref = 0;
+                if (nib_obj_ref(ctx, cell_ref, @"NSNormalImage", &img_ref)) {
+                    NSImage *img = nib_obj_image(ctx, img_ref);
+                    if (img) btn.image = img;
+                }
+            }
+        } else if ([v isKindOfClass:[NSTextField class]]) {
+            NSTextField *tf = (NSTextField *)v;
+            if (hasCell) {
+                NSString *str = nib_obj_prop_string(ctx, cell_ref, @"NSContents");
+                if (str) tf.stringValue = str;
+                NSString *ph = nib_obj_prop_string(ctx, cell_ref, @"NSPlaceholderString");
+                if (ph) tf.placeholderString = ph;
+                int64_t cflags = 0, cflags2 = 0;
+                BOOL editable = NO, bezeled = NO, drawsBg = NO;
+                if (nib_obj_int(ctx, cell_ref, @"NSCellFlags", &cflags)) {
+                    editable = (cflags & 0x08000000LL) != 0;
+                    bezeled = (cflags & 0x40000000LL) != 0;
+                    drawsBg = (cflags & 0x00200000LL) != 0;
+                }
+                if (nib_obj_int(ctx, cell_ref, @"NSCellFlags2", &cflags2)) {
+                    NSInteger alignBits = (NSInteger)((cflags2 >> 26) & 0x7);
+                    if (alignBits == 1) tf.alignment = NSTextAlignmentRight;
+                    else if (alignBits == 2) tf.alignment = NSTextAlignmentCenter;
+                }
+                tf.editable = editable;
+                tf.selectable = editable;
+                tf.bezeled = bezeled;
+                tf.bordered = bezeled;
+                tf.drawsBackground = drawsBg || bezeled;
+                uint32_t f_ref = 0;
+                if (nib_obj_ref(ctx, cell_ref, @"NSSupport", &f_ref)) {
+                    NSFont *f = nib_obj_font(ctx, f_ref);
+                    if (f) tf.font = f;
+                }
+                uint32_t col_ref = 0;
+                if (nib_obj_ref(ctx, cell_ref, @"NSTextColor", &col_ref)) {
+                    NSColor *c = nib_obj_color(ctx, col_ref);
+                    if (c) tf.textColor = c;
+                }
+            }
+        } else if ([v isKindOfClass:[NSSlider class]]) {
+            NSSlider *sl = (NSSlider *)v;
+            if (hasCell) {
+                double mn = 0, mx = 100, val = 50;
+                if (nib_obj_double(ctx, cell_ref, @"NSMinValue", &mn))
+                    ((void (*)(id, SEL, double))objc_msgSend)(sl, @selector(setMinValue:), mn);
+                if (nib_obj_double(ctx, cell_ref, @"NSMaxValue", &mx))
+                    ((void (*)(id, SEL, double))objc_msgSend)(sl, @selector(setMaxValue:), mx);
+                if (nib_obj_double(ctx, cell_ref, @"NSValue", &val)) sl.doubleValue = val;
+                int64_t ticks = 0;
+                if (nib_obj_int(ctx, cell_ref, @"NSNumberOfTickMarks", &ticks) && ticks > 0 &&
+                    [sl respondsToSelector:@selector(setNumberOfTickMarks:)])
+                    ((void (*)(id, SEL, NSInteger))objc_msgSend)(sl, @selector(setNumberOfTickMarks:), (NSInteger)ticks);
+            }
+        } else if ([v isKindOfClass:[NSImageView class]]) {
+            NSImageView *iv = (NSImageView *)v;
+            if (hasCell) {
+                uint32_t img_ref = 0;
+                if (nib_obj_ref(ctx, cell_ref, @"NSContents", &img_ref)) {
+                    NSImage *img = nib_obj_image(ctx, img_ref);
+                    if (img) iv.image = img;
+                }
+            }
+        } else if ([effectiveCls isEqualToString:@"NSBox"] && [v respondsToSelector:@selector(setBoxType:)]) {
+            int64_t bt = 0;
+            if (nib_obj_int(ctx, idx, @"NSBoxType", &bt))
+                ((void (*)(id, SEL, NSInteger))objc_msgSend)(v, @selector(setBoxType:), (NSInteger)bt);
+            NSString *t = nib_obj_prop_string(ctx, idx, @"NSTitle");
+            if (t && [v respondsToSelector:@selector(setTitle:)])
+                ((void (*)(id, SEL, id))objc_msgSend)(v, @selector(setTitle:), t);
+        } else if ([v isKindOfClass:[NSScrollView class]]) {
+            uint32_t doc_ref = 0;
+            if (nib_obj_ref(ctx, idx, @"NSDocumentView", &doc_ref)) {
+                id dv = nib_instantiate(ctx, doc_ref);
+                if ([dv isKindOfClass:[NSView class]]) ((NSScrollView *)v).documentView = dv;
+            }
+        }
+
+        nib_populate_subviews(ctx, idx, v);
+        if ([effectiveCls isEqualToString:@"NSGridView"]) {
+            uint32_t rows_ref = 0;
+            if (nib_obj_ref(ctx, idx, @"NSGrid_rows", &rows_ref)) {
+                for (NSNumber *n in nib_array_refs(ctx, rows_ref))
+                    (void)nib_instantiate(ctx, n.unsignedIntValue);
+            }
+        }
+        return v;
+    }
+
     return nil;
+}
+
+static void nib_populate_subviews(struct nib_ctx *ctx, uint32_t idx, NSView *view) {
+    uint32_t subs_ref = 0;
+    if (!nib_obj_ref(ctx, idx, @"NSSubviews", &subs_ref)) return;
+    for (NSNumber *n in nib_array_refs(ctx, subs_ref)) {
+        id sub = nib_instantiate(ctx, n.unsignedIntValue);
+        if ([sub isKindOfClass:[NSView class]] && sub != view && ((NSView *)sub).superview != view) {
+            if ([view isKindOfClass:[NSScrollView class]] && [sub isKindOfClass:[NSClipView class]]) continue;
+            [view addSubview:sub];
+        }
+    }
 }
 
 static void nib_load_archive(NSData *data, NSApplication *app) {
@@ -299,8 +623,8 @@ static void nib_load_archive(NSData *data, NSApplication *app) {
         case 2: if (pos + 4 > len) ok = NO; else { vals[i].intval = nib_u32(buf + pos); pos += 4; } break;
         case 3: if (pos + 8 > len) ok = NO; else { uint64_t v; memcpy(&v, buf + pos, 8); vals[i].intval = v; pos += 8; } break;
         case 4: case 5: case 9: break;
-        case 6: if (pos + 4 > len) ok = NO; else pos += 4; break;
-        case 7: if (pos + 8 > len) ok = NO; else pos += 8; break;
+        case 6: if (pos + 4 > len) ok = NO; else { float v; memcpy(&v, buf + pos, 4); vals[i].fval = v; pos += 4; } break;
+        case 7: if (pos + 8 > len) ok = NO; else { double v; memcpy(&v, buf + pos, 8); vals[i].fval = v; pos += 8; } break;
         case 8: {
             uint64_t blen = 0;
             if (!nib_read_varint(buf, len, &pos, &blen) || pos + blen > len) { ok = NO; break; }
@@ -319,7 +643,7 @@ static void nib_load_archive(NSData *data, NSApplication *app) {
     }
 
     if (ok) {
-        struct nib_ctx ctx = { objs, obj_cnt, vals, val_cnt, classes, keys, [NSMutableDictionary dictionary] };
+        struct nib_ctx ctx = { objs, obj_cnt, vals, val_cnt, classes, keys, [NSMutableDictionary dictionary], nil, UINT32_MAX };
         uint32_t delegate_idx = UINT32_MAX;
         id delegate = nil;
 
@@ -597,8 +921,8 @@ static BOOL nib_parse_archive(NSData *data, struct nib_ctx *out_ctx) {
         case 2: if (pos + 4 > len) ok = NO; else { vals[i].intval = nib_u32(buf + pos); pos += 4; } break;
         case 3: if (pos + 8 > len) ok = NO; else { uint64_t v; memcpy(&v, buf + pos, 8); vals[i].intval = v; pos += 8; } break;
         case 4: case 5: case 9: break;
-        case 6: if (pos + 4 > len) ok = NO; else pos += 4; break;
-        case 7: if (pos + 8 > len) ok = NO; else pos += 8; break;
+        case 6: if (pos + 4 > len) ok = NO; else { float v; memcpy(&v, buf + pos, 4); vals[i].fval = v; pos += 4; } break;
+        case 7: if (pos + 8 > len) ok = NO; else { double v; memcpy(&v, buf + pos, 8); vals[i].fval = v; pos += 8; } break;
         case 8: {
             uint64_t blen = 0;
             if (!nib_read_varint(buf, len, &pos, &blen) || pos + blen > len) { ok = NO; break; }
@@ -616,7 +940,7 @@ static BOOL nib_parse_archive(NSData *data, struct nib_ctx *out_ctx) {
         }
     }
     if (!ok) { free(objs); free(vals); return NO; }
-    *out_ctx = (struct nib_ctx){ objs, obj_cnt, vals, val_cnt, classes, keys, [NSMutableDictionary dictionary] };
+    *out_ctx = (struct nib_ctx){ objs, obj_cnt, vals, val_cnt, classes, keys, [NSMutableDictionary dictionary], nil, UINT32_MAX };
     return YES;
 }
 
@@ -703,6 +1027,95 @@ id _bn_storyboard_instantiate_nib(NSString *nibDirOrFile, NSBundle *bundle, NSSt
     return obj;
 }
 
+BOOL _bn_load_nib_at_path(NSString *nibDirOrFile, id owner, NSArray **topLevelObjects) {
+    NSString *file = nib_resolve_file(nibDirOrFile);
+    if (!file) return NO;
+    NSData *data = [NSData dataWithContentsOfFile:file];
+    if (!data) return NO;
+    if (data.length < 10 || memcmp(data.bytes, "NIBArchive", 10) != 0) {
+        if (topLevelObjects) *topLevelObjects = @[];
+        if ([owner respondsToSelector:@selector(awakeFromNib)])
+            ((void (*)(id, SEL))objc_msgSend)(owner, @selector(awakeFromNib));
+        return YES;
+    }
+
+    struct nib_ctx ctx;
+    if (!nib_parse_archive(data, &ctx)) return NO;
+    ctx.owner = owner;
+
+    /* Find File's Owner object index (NSIBObjectData.NSRoot). */
+    for (uint32_t i = 0; i < ctx.obj_cnt; i++) {
+        if (ctx.objs[i].cls_idx >= ctx.classes.count) continue;
+        if ([ctx.classes[ctx.objs[i].cls_idx] isEqualToString:@"NSIBObjectData"]) {
+            uint32_t root_ref = 0;
+            if (nib_obj_ref(&ctx, i, @"NSRoot", &root_ref)) {
+                ctx.owner_idx = root_ref;
+                if (owner) ctx.instances[@(root_ref)] = owner;
+            }
+            break;
+        }
+    }
+
+    /* 1. Wire all NSNibOutletConnector connections (instantiating views/controls on demand). */
+    NSMutableArray *topObjs = [NSMutableArray array];
+    for (uint32_t i = 0; i < ctx.obj_cnt; i++) {
+        if (ctx.objs[i].cls_idx >= ctx.classes.count) continue;
+        if (![ctx.classes[ctx.objs[i].cls_idx] isEqualToString:@"NSNibOutletConnector"]) continue;
+        NSString *lbl = nib_obj_prop_string(&ctx, i, @"NSLabel");
+        uint32_t src_ref = 0, dst_ref = 0;
+        if (!lbl.length || !nib_obj_ref(&ctx, i, @"NSSource", &src_ref) ||
+            !nib_obj_ref(&ctx, i, @"NSDestination", &dst_ref)) continue;
+        id src = nib_instantiate(&ctx, src_ref);
+        id dst = nib_instantiate(&ctx, dst_ref);
+        if (src && dst) {
+            bn_set_outlet(src, lbl, dst);
+            if (src == owner && ![topObjs containsObject:dst]) [topObjs addObject:dst];
+        }
+    }
+
+    /* 2. Instantiate any remaining top-level NSWindowTemplate or root NSView not reached by outlets. */
+    for (uint32_t i = 0; i < ctx.obj_cnt; i++) {
+        if (ctx.objs[i].cls_idx >= ctx.classes.count) continue;
+        NSString *c = ctx.classes[ctx.objs[i].cls_idx];
+        if ([c isEqualToString:@"NSWindowTemplate"]) {
+            id w = nib_instantiate(&ctx, i);
+            if (w && ![topObjs containsObject:w]) [topObjs addObject:w];
+        }
+    }
+
+    /* 3. Wire all NSNibControlConnector target/action connections. */
+    for (uint32_t i = 0; i < ctx.obj_cnt; i++) {
+        if (ctx.objs[i].cls_idx >= ctx.classes.count) continue;
+        if (![ctx.classes[ctx.objs[i].cls_idx] isEqualToString:@"NSNibControlConnector"]) continue;
+        NSString *lbl = nib_obj_prop_string(&ctx, i, @"NSLabel");
+        uint32_t src_ref = 0, dst_ref = 0;
+        if (!lbl.length || !nib_obj_ref(&ctx, i, @"NSSource", &src_ref) ||
+            !nib_obj_ref(&ctx, i, @"NSDestination", &dst_ref)) continue;
+        id src = nib_instantiate(&ctx, src_ref);
+        id dst = nib_instantiate(&ctx, dst_ref);
+        SEL sel = NSSelectorFromString(lbl);
+        if (src && sel) {
+            if ([src respondsToSelector:@selector(setAction:)])
+                ((void (*)(id, SEL, SEL))objc_msgSend)(src, @selector(setAction:), sel);
+            if (dst && [src respondsToSelector:@selector(setTarget:)])
+                ((void (*)(id, SEL, id))objc_msgSend)(src, @selector(setTarget:), dst);
+        }
+    }
+
+    /* 4. Call -awakeFromNib on instantiated objects and owner. */
+    for (id obj in [ctx.instances.allValues copy]) {
+        if (obj != owner && [obj respondsToSelector:@selector(awakeFromNib)])
+            ((void (*)(id, SEL))objc_msgSend)(obj, @selector(awakeFromNib));
+    }
+    if ([owner respondsToSelector:@selector(awakeFromNib)])
+        ((void (*)(id, SEL))objc_msgSend)(owner, @selector(awakeFromNib));
+
+    if (topLevelObjects) *topLevelObjects = topObjs;
+    free(ctx.objs);
+    free(ctx.vals);
+    return YES;
+}
+
 /* ---- NSBundle (NSNibLoading) ---- */
 
 @implementation NSBundle (BittenNibLoading)
@@ -714,8 +1127,6 @@ id _bn_storyboard_instantiate_nib(NSString *nibDirOrFile, NSBundle *bundle, NSSt
     if (!nibName.length) return NO;
     NSString *p = [self pathForResource:nibName ofType:@"nib"];
     if (!p) return NO;
-    if ([owner respondsToSelector:@selector(awakeFromNib)])
-        ((void (*)(id, SEL))objc_msgSend)(owner, @selector(awakeFromNib));
-    return YES;
+    return _bn_load_nib_at_path(p, owner, topLevelObjects);
 }
 @end
