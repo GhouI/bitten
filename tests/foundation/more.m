@@ -18,6 +18,17 @@
 - (void)got:(NSNotification *)n { _heard++; _last = n.userInfo[@"word"]; }
 @end
 
+@interface BNKVCIvarObj : NSObject {
+    BOOL _finished;
+    NSInteger _count;
+    NSString *_label;
+}
+- (BOOL)finished;
+@end
+@implementation BNKVCIvarObj
+- (BOOL)finished { return _finished; }
+@end
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         // NSData
@@ -276,6 +287,17 @@ int main(int argc, char **argv) {
         CHECK(((NSUInteger (*)(id, SEL))objc_msgSend)(idxs, @selector(count)) == 3);
         NSArray *sub = ((id (*)(id, SEL, id))objc_msgSend)(nums, @selector(objectsAtIndexes:), idxs);
         CHECK(sub.count == 3 && [sub[0] isEqual:@30] && [sub[2] isEqual:@50]);
+    }
+    /* KVC direct ivar fallback for setValue:forKey: and valueForKey: */
+    {
+        BNKVCIvarObj *o = [BNKVCIvarObj new];
+        CHECK(!o.finished);
+        [o setValue:@YES forKey:@"finished"];
+        CHECK(o.finished && [[o valueForKey:@"finished"] boolValue]);
+        [o setValue:@42 forKey:@"count"];
+        CHECK([[o valueForKey:@"count"] integerValue] == 42);
+        [o setValue:@"hi" forKey:@"label"];
+        CHECK([[o valueForKey:@"label"] isEqualToString:@"hi"]);
     }
     puts("foundation more ok");
     return 0;
