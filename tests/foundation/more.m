@@ -267,6 +267,16 @@ int main(int argc, char **argv) {
         CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(back, @selector(minute)) == 30);
         CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(back, @selector(weekday)) == 2 /* Monday */);
     }
+    /* NSArray indexesOfObjectsWithOptions:passingTest: & objectsAtIndexes: */
+    {
+        NSArray *nums = @[ @10, @25, @30, @45, @50 ];
+        id idxs = ((id (*)(id, SEL, NSUInteger, BOOL (^)(id, NSUInteger, BOOL *)))objc_msgSend)(
+            nums, @selector(indexesOfObjectsWithOptions:passingTest:), 0,
+            ^BOOL(id obj, NSUInteger idx, BOOL *stop) { (void)idx; (void)stop; return [obj integerValue] >= 30; });
+        CHECK(((NSUInteger (*)(id, SEL))objc_msgSend)(idxs, @selector(count)) == 3);
+        NSArray *sub = ((id (*)(id, SEL, id))objc_msgSend)(nums, @selector(objectsAtIndexes:), idxs);
+        CHECK(sub.count == 3 && [sub[0] isEqual:@30] && [sub[2] isEqual:@50]);
+    }
     puts("foundation more ok");
     return 0;
 }
