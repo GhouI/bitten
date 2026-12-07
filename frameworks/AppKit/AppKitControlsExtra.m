@@ -409,6 +409,7 @@ static const char kPopUpKey;
 }
 - (NSMenuItem *)selectedItem { return [self itemAtIndex:self._bn_pu->selectedIndex]; }
 - (NSString *)titleOfSelectedItem { return self.selectedItem.title; }
+- (NSInteger)selectedTag { return self.selectedItem ? self.selectedItem.tag : -1; }
 - (NSInteger)indexOfItemWithTitle:(NSString *)title {
     NSArray<NSMenuItem *> *items = self.itemArray;
     for (NSUInteger i = 0; i < items.count; i++)
@@ -552,7 +553,7 @@ static const char kBoxKey;
 @property CGFloat height;
 @property CGFloat topPadding;
 @property CGFloat bottomPadding;
-@property (getter=isHidden) BOOL hidden;
+@property (nonatomic, getter=isHidden) BOOL hidden;
 - (NSGridCell *)cellAtIndex:(NSInteger)index;
 - (void)mergeCellsInRange:(NSRange)range;
 @end
@@ -560,6 +561,13 @@ static const char kBoxKey;
 - (instancetype)init {
     if ((self = [super init])) _cells = [NSMutableArray array];
     return self;
+}
+- (void)setHidden:(BOOL)hidden {
+    _hidden = hidden;
+    NSView *empty = [NSGridCell emptyContentView];
+    for (NSGridCell *cell in _cells) {
+        if (cell.contentView && cell.contentView != empty) cell.contentView.hidden = hidden;
+    }
 }
 - (NSInteger)numberOfCells { return (NSInteger)_cells.count; }
 - (NSGridCell *)cellAtIndex:(NSInteger)index {
@@ -574,7 +582,7 @@ static const char kBoxKey;
 @property CGFloat width;
 @property CGFloat leadingPadding;
 @property CGFloat trailingPadding;
-@property (getter=isHidden) BOOL hidden;
+@property (nonatomic, getter=isHidden) BOOL hidden;
 @end
 @implementation NSGridColumn
 @end

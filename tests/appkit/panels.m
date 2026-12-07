@@ -4,12 +4,18 @@
 // delegate, the extension added when saving, New Folder, and running as a
 // modal panel, a sheet, or on its own.
 #import <AppKit/AppKit.h>
+#include <math.h>
 #include <objc/message.h>
 #include <stdio.h>
+#include <string.h>
 
 @interface DemoSceneVC : NSViewController
+@property (strong) NSButton *okButton;
+@property int taps;
+- (void)onTap:(id)sender;
 @end
 @implementation DemoSceneVC
+- (void)onTap:(id)sender { (void)sender; _taps++; }
 @end
 #include <stdlib.h>
 #include <unistd.h>
@@ -248,6 +254,100 @@ int main(void) {
     CHECK([vc isKindOfClass:[DemoSceneVC class]]);
     CHECK([((NSViewController *)vc).nibName isEqualToString:@"DemoView"]);
     CHECK(((id (*)(id, SEL))objc_msgSend)(vc, @selector(storyboard)) == sb);
+
+    /* Minimal NIBArchive DemoView.nib: hydrates root NSView + NSButton, wires view/okButton outlets & onTap: action. */
+    {
+        NSMutableData *buf = [NSMutableData data];
+        const char hdr[50] = "NIBArchive";
+        [buf appendBytes:hdr length:50];
+        void (^putU32)(uint32_t) = ^(uint32_t v) { [buf appendBytes:&v length:4]; };
+        void (^putVar)(uint32_t) = ^(uint32_t v) {
+            uint8_t b = (uint8_t)(v | 0x80u);
+            [buf appendBytes:&b length:1];
+        };
+        /* Objects (11):
+         * 0: NSIBObjectData (NSRoot -> 1)
+         * 1: NSCustomObject (owner)
+         * 2: NSView (NSFrameSize -> 3, NSSubviews -> 4)
+         * 3: NSString "{300, 120}"
+         * 4: NSMutableArray (UINibEncoderEmptyKey -> 5)
+         * 5: NSButton (NSFrame -> 6)
+         * 6: NSString "{{10, 10}, {80, 24}}"
+         * 7: NSNibOutletConnector (NSLabel->8 "view", NSSource->1, NSDestination->2)
+         * 8: NSString "view"
+         * 9: NSNibOutletConnector (NSLabel->10 "okButton", NSSource->1, NSDestination->5)
+         * 10: NSString "okButton"
+         * 11: NSNibControlConnector (NSLabel->12 "onTap:", NSSource->5, NSDestination->1)
+         * 12: NSString "onTap:" */
+        NSArray<NSString *> *clsNames = @[@"NSIBObjectData", @"NSCustomObject", @"NSView", @"NSString",
+                                          @"NSMutableArray", @"NSButton", @"NSNibOutletConnector", @"NSNibControlConnector"];
+        NSArray<NSString *> *keyNames = @[@"NSRoot", @"NSFrameSize", @"NSSubviews", @"NS.bytes",
+                                          @"UINibEncoderEmptyKey", @"NSFrame", @"NSLabel", @"NSSource", @"NSDestination"];
+        uint32_t obj_off = (uint32_t)buf.length;
+        /* (cls, val_idx, val_cnt) */
+        uint32_t odata[13][3] = {
+            {0, 0, 1}, {1, 1, 0}, {2, 1, 2}, {3, 3, 1}, {4, 4, 1}, {5, 5, 1}, {3, 6, 1},
+            {6, 7, 3}, {3, 10, 1}, {6, 11, 3}, {3, 14, 1}, {7, 15, 3}, {3, 18, 1},
+        };
+        for (int i = 0; i < 13; i++) { putVar(odata[i][0]); putVar(odata[i][1]); putVar(odata[i][2]); }
+        uint32_t key_off = (uint32_t)buf.length;
+        for (NSString *k in keyNames) {
+            const char *s = k.UTF8String;
+            putVar((uint32_t)strlen(s));
+            [buf appendBytes:s length:strlen(s)];
+        }
+        uint32_t val_off = (uint32_t)buf.length;
+        void (^putRef)(uint32_t, uint32_t) = ^(uint32_t ki, uint32_t r) {
+            putVar(ki); uint8_t t = 10; [buf appendBytes:&t length:1]; putU32(r);
+        };
+        void (^putBytes)(uint32_t, const char *) = ^(uint32_t ki, const char *s) {
+            putVar(ki); uint8_t t = 8; [buf appendBytes:&t length:1];
+            putVar((uint32_t)strlen(s)); [buf appendBytes:s length:strlen(s)];
+        };
+        putRef(0, 1);                      /* 0: NSRoot -> 1 */
+        putRef(1, 3); putRef(2, 4);        /* 1,2: NSFrameSize -> 3, NSSubviews -> 4 */
+        putBytes(3, "{300, 120}");         /* 3 */
+        putRef(4, 5);                      /* 4: subview 5 */
+        putRef(5, 6);                      /* 5: NSFrame -> 6 */
+        putBytes(3, "{{10, 10}, {80, 24}}"); /* 6 */
+        putRef(6, 8); putRef(7, 1); putRef(8, 2);   /* 7,8,9: outlet view */
+        putBytes(3, "view");               /* 10 */
+        putRef(6, 10); putRef(7, 1); putRef(8, 5);  /* 11,12,13: outlet okButton */
+        putBytes(3, "okButton");           /* 14 */
+        putRef(6, 12); putRef(7, 5); putRef(8, 1);  /* 15,16,17: action onTap: */
+        putBytes(3, "onTap:");             /* 18 */
+        uint32_t cls_off = (uint32_t)buf.length;
+        for (NSString *c in clsNames) {
+            const char *s = c.UTF8String;
+            putVar((uint32_t)strlen(s) + 1);
+            putVar(0);
+            [buf appendBytes:s length:strlen(s) + 1];
+        }
+        uint32_t *h32 = (uint32_t *)((uint8_t *)buf.mutableBytes + 10);
+        h32[0] = 1; h32[1] = 10;
+        h32[2] = 13; h32[3] = obj_off;
+        h32[4] = (uint32_t)keyNames.count; h32[5] = key_off;
+        h32[6] = 19; h32[7] = val_off;
+        h32[8] = (uint32_t)clsNames.count; h32[9] = cls_off;
+        [buf writeToFile:[sbDir stringByAppendingPathComponent:@"DemoView.nib"] atomically:YES];
+    }
+    DemoSceneVC *dvc = (DemoSceneVC *)vc;
+    NSView *loadedView = dvc.view;
+    CHECK(loadedView && fabs(loadedView.frame.size.width - 300) < 0.5 && fabs(loadedView.frame.size.height - 120) < 0.5);
+    CHECK(dvc.okButton != nil && dvc.okButton.superview == loadedView);
+    [dvc.okButton performClick:nil];
+    CHECK(dvc.taps == 1);
+
+    /* NSPopUpButton.selectedTag & NSViewController.setChildViewControllers: */
+    NSPopUpButton *pu = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 120, 24)];
+    ((void (*)(id, SEL, id))objc_msgSend)(pu, @selector(addItemsWithTitles:), @[@"A", @"B"]);
+    NSArray<NSMenuItem *> *pitems = ((id (*)(id, SEL))objc_msgSend)(pu, @selector(itemArray));
+    pitems[0].tag = 10; pitems[1].tag = 42;
+    ((void (*)(id, SEL, NSInteger))objc_msgSend)(pu, @selector(selectItemAtIndex:), 1);
+    CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(pu, @selector(selectedTag)) == 42);
+    NSViewController *c1 = [NSViewController new], *c2 = [NSViewController new];
+    ((void (*)(id, SEL, id))objc_msgSend)(dvc, @selector(setChildViewControllers:), @[c1, c2]);
+    CHECK(dvc.childViewControllers.count == 2 && c1.parentViewController == dvc);
 
     [fm removeItemAtPath:tmp error:NULL];
     printf("panels ok\n");
