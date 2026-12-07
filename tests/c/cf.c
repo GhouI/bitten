@@ -312,6 +312,14 @@ static void objects(void) {
           !strcmp((const char *)buf, "/tmp/spaced name#"));
     CFRelease(decoded);
     CFRelease(url);
+    extern CFRef CFMessagePortCreateLocal(CFRef, CFRef, void *, void *, unsigned char *);
+    extern unsigned char CFMessagePortIsValid(CFRef);
+    extern void CFMessagePortInvalidate(CFRef);
+    unsigned char freeInfo = 1;
+    CFRef mp = CFMessagePortCreateLocal(NULL, path, NULL, NULL, &freeInfo);
+    CHECK(mp != NULL && CFMessagePortIsValid(mp) && freeInfo == 0);
+    CFMessagePortInvalidate(mp);
+    CFRelease(mp);
 }
 
 static void security(void) {

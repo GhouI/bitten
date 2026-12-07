@@ -556,11 +556,14 @@ DX_FN(SLSWindowIteratorGetWindowID);
 static void *d_CGEventTapCreate(uint32_t tap, uint32_t place, uint32_t opts, uint64_t mask,
                                 void *cb, void *user) {
     (void)tap; (void)place; (void)opts; (void)mask; (void)cb; (void)user;
-    return NULL;
+    static const uint8_t tag[4] = {'E', 'V', 'N', 'T'};
+    return (void *)d_CFDataCreate(NULL, tag, sizeof tag);
 }
 DX_FN(CGEventTapCreate);
 static void d_CGEventTapEnable(void *tap, bool enable) { (void)tap; (void)enable; }
 DX_FN(CGEventTapEnable);
+static bool d_CGEventTapIsEnabled(void *tap) { return tap != NULL; }
+DX_FN(CGEventTapIsEnabled);
 static CFArrayRef d_CGWindowListCreateDescriptionFromArray(CFArrayRef arr) {
     (void)arr;
     return d_CFArrayCreate(NULL, NULL, 0, dx_registry_lookup("_kCFTypeArrayCallBacks"));
