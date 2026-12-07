@@ -1287,7 +1287,7 @@ static BOOL bn_item_valid(NSMenuItem *item) {
 @end
 
 @implementation NSMenuItem {
-    BOOL _disabled, _hidden, _separator;
+    BOOL _disabled, _hidden, _separator, _alternate;
     __weak NSMenu *_menu;
     NSEventModifierFlags _mask;
     NSInteger _state;
@@ -1326,6 +1326,8 @@ static BOOL bn_item_valid(NSMenuItem *item) {
 - (void)setState:(NSInteger)s { _state = s; }
 - (BOOL)isHidden { return _hidden; }
 - (void)setHidden:(BOOL)h { _hidden = h; }
+- (BOOL)isAlternate { return _alternate; }
+- (void)setAlternate:(BOOL)a { _alternate = a; }
 - (NSImage *)image { return _image; }
 - (void)setImage:(NSImage *)i { _image = i; }
 - (NSString *)toolTip { return _toolTip; }
