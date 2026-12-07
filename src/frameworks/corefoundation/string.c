@@ -230,6 +230,23 @@ Boolean d_CFStringGetCString(const struct cf_string *s, char *buffer, CFIndex ca
 }
 DX_FN(CFStringGetCString);
 
+static CFIndex d_CFStringGetMaximumSizeOfFileSystemRepresentation(const struct cf_string *s) {
+    s = CF_STR(s);
+    if (!s) return 0;
+    return (CFIndex)(s->size + 1 > (size_t)s->length * 4 + 1 ? s->size + 1 : (size_t)s->length * 4 + 1);
+}
+DX_FN(CFStringGetMaximumSizeOfFileSystemRepresentation);
+
+static Boolean d_CFStringGetFileSystemRepresentation(const struct cf_string *s, char *buffer, CFIndex maxBufLen) {
+    return d_CFStringGetCString(s, buffer, maxBufLen, CF_UTF8);
+}
+DX_FN(CFStringGetFileSystemRepresentation);
+
+static struct cf_string *d_CFStringCreateWithFileSystemRepresentation(const void *allocator, const char *buffer) {
+    return buffer ? d_CFStringCreateWithCString(allocator, buffer, CF_UTF8) : NULL;
+}
+DX_FN(CFStringCreateWithFileSystemRepresentation);
+
 static struct cf_data *d_CFStringCreateExternalRepresentation(const void *allocator,
                                     const struct cf_string *s, CFStringEncoding encoding, uint8_t loss) {
     s = CF_STR(s);

@@ -218,6 +218,57 @@ static Boolean d_CFPreferencesSynchronize(const struct cf_string *app, const str
 }
 DX_FN(CFPreferencesSynchronize);
 
+static const void *d_CFBundleGetMainBundle(void) {
+    if (!have_msg()) return NULL;
+    id bcls = cls("NSBundle");
+    return bcls ? send0(bcls, "mainBundle") : NULL;
+}
+DX_FN(CFBundleGetMainBundle);
+
+static const void *d_CFBundleCreate(const void *allocator, const void *bundleURL) {
+    (void)allocator;
+    if (!bundleURL || !have_msg()) return NULL;
+    id bcls = cls("NSBundle");
+    if (!bcls) return NULL;
+    id b = MSGF(id, id, dx_sel, id)(bcls, dx_sel_register("bundleWithURL:"), (id)bundleURL);
+    return b ? d_CFRetain(b) : NULL;
+}
+DX_FN(CFBundleCreate);
+
+static const void *d_CFBundleCopyBundleURL(const void *bundle) {
+    id u = send0((id)bundle, "bundleURL");
+    return u ? d_CFRetain(u) : NULL;
+}
+DX_FN(CFBundleCopyBundleURL);
+
+static const void *d_CFBundleCopyResourcesDirectoryURL(const void *bundle) {
+    id u = send0((id)bundle, "resourceURL");
+    return u ? d_CFRetain(u) : NULL;
+}
+DX_FN(CFBundleCopyResourcesDirectoryURL);
+
+static const void *d_CFBundleCopyExecutableURL(const void *bundle) {
+    id u = send0((id)bundle, "executableURL");
+    return u ? d_CFRetain(u) : NULL;
+}
+DX_FN(CFBundleCopyExecutableURL);
+
+static const void *d_CFBundleGetIdentifier(const void *bundle) {
+    return send0((id)bundle, "bundleIdentifier");
+}
+DX_FN(CFBundleGetIdentifier);
+
+static const void *d_CFBundleGetInfoDictionary(const void *bundle) {
+    return send0((id)bundle, "infoDictionary");
+}
+DX_FN(CFBundleGetInfoDictionary);
+
+static const void *d_CFBundleGetValueForInfoDictionaryKey(const void *bundle, const struct cf_string *key) {
+    if (!bundle || !key || !have_msg()) return NULL;
+    return MSGF(id, id, dx_sel, id)((id)bundle, dx_sel_register("objectForInfoDictionaryKey:"), (id)key);
+}
+DX_FN(CFBundleGetValueForInfoDictionaryKey);
+
 static const void *d_CFBundleGetBundleWithIdentifier(const struct cf_string *bundleID) {
     if (!bundleID || !have_msg()) return NULL;
     id bcls = cls("NSBundle");
