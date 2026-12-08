@@ -2105,6 +2105,8 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
 
 ## 2026-11-26: IOKit; Security's code signing, authorization, transforms (PR: iokit-security)
 
+- 2026-12-08, Audacity 4.0.2 (Intel): Return an explicit unsupported error and no requirement when there is no signing requirement compiler. Qt startup continues on its own failure path; this does not validate unsigned code.
+
 - IOKit (`src/frameworks/iokit`): a registry of one service,
   `IOPlatformExpertDevice`, whose `IOPlatformUUID` comes from
   /etc/machine-id; matching by class or name, iterators, `FromPath`,
