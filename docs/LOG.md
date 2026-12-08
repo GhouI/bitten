@@ -8317,3 +8317,7 @@ script. That gives 358 sets as code point ranges (ExemplarSets.swift).
 - Test: tests/swiftlib/exemplar.swift (letters each language has and
   lacks).
 Target app (total `^MISSING`): 0 -> 0.
+
+## 2026-12-08: HandBrake compatibility
+
+Translate POSIX regex flags, errors, opaque storage and 64-bit Darwin match offsets to the Linux regex engine. The Mach-O regression verifies real captures, bounded search, errors and cleanup. Real HandBrake’s GUI scan applies its filter regexes and advances into later Foundation work; Darwin-only regex extensions are not emulated.
