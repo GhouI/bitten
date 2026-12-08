@@ -22,6 +22,9 @@
 
 #include "dx.h"
 
+/* Darwin and glibc return these two-field structs with the same x86-64 ABI. */
+DX_PASS(div); DX_PASS(ldiv); DX_PASS(lldiv);
+
 /* ---- program variables ------------------------------------------------ */
 
 int d_NXArgc;
