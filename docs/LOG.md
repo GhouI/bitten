@@ -1128,6 +1128,12 @@ SwiftUI with AppKit and the drawing stack).
 - No Docker here: `tests/e2e/target-app.sh` not run.
 - The Mac app window (total `^MISSING`): BEFORE -> AFTER.
 
+## 2026-12-08 follow-up: HandBrake preset index paths
+
+HandBrake 1.9.2 uses immutable NSIndexPath objects to walk its preset tree.
+The Mach-O regression covers path creation, copying, range reads, ordering
+and add/remove. HandBrake proceeds to the next missing Foundation method.
+
 ## 2026-11-25: key paths (PR: stdlib-keypaths)
 
 - `AnyKeyPath` (Hashable), `PartialKeyPath`, `KeyPath`, `WritableKeyPath`,
