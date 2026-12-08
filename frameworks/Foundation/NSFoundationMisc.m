@@ -992,6 +992,9 @@ static int64_t bn_days_from_civil(int64_t y, int64_t m, int64_t d) {
 - (BOOL)isDate:(NSDate *)date1 inSameDayAsDate:(NSDate *)date2;
 - (BOOL)isDateInToday:(NSDate *)date;
 @end
+NSString *const NSCalendarIdentifierGregorian = @"gregorian";
+NSString *const NSGregorianCalendar = @"gregorian";
+
 @implementation NSCalendar {
     NSString *_identifier;
     NSLocale *_locale;
@@ -1000,14 +1003,14 @@ static int64_t bn_days_from_civil(int64_t y, int64_t m, int64_t d) {
 }
 + (NSCalendar *)currentCalendar {
     static NSCalendar *c;
-    if (!c) c = [[self alloc] initWithCalendarIdentifier:@"gregorian"];
+    if (!c) c = [[self alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
     return c;
 }
 + (NSCalendar *)autoupdatingCurrentCalendar { return [self currentCalendar]; }
 + (NSCalendar *)calendarWithIdentifier:(NSString *)ident { return [[self alloc] initWithCalendarIdentifier:ident]; }
 - (instancetype)initWithCalendarIdentifier:(NSString *)ident {
     if ((self = [super init])) {
-        _identifier = [ident copy] ?: @"gregorian";
+        _identifier = [ident copy] ?: NSCalendarIdentifierGregorian;
         _locale = [NSLocale currentLocale];
         _timeZone = [NSTimeZone defaultTimeZone];
         _firstWeekday = 1;
@@ -1015,7 +1018,7 @@ static int64_t bn_days_from_civil(int64_t y, int64_t m, int64_t d) {
     }
     return self;
 }
-- (instancetype)init { return [self initWithCalendarIdentifier:@"gregorian"]; }
+- (instancetype)init { return [self initWithCalendarIdentifier:NSCalendarIdentifierGregorian]; }
 - (NSString *)calendarIdentifier { return _identifier; }
 - (NSLocale *)locale { return _locale; }
 - (void)setLocale:(NSLocale *)l { _locale = [l copy]; }

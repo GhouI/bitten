@@ -2797,6 +2797,13 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
 - Test: tests/swiftlib/calendar (calendar arithmetic, plist round trips,
   UTF-16 ranges).
 - Target app window (total `^MISSING`): 108 -> 62.
+## VLC: Gregorian calendar identifier exports
+
+VLC passes the legacy `NSGregorianCalendar` constant into NSCalendar.
+Export the legacy and modern Gregorian identifiers as real NSString
+values and reuse the canonical identifier for Foundation defaults.
+
+
 ## Apple events and Cocoa scripting
 
 - Foundation: NSAppleEventDescriptor.
