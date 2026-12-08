@@ -13,6 +13,8 @@
 
 ## 2026-11-24: libSystem core (PR: libsystem-core)
 
+- 2026-12-08, Audacity 4.0.2 (Intel): Copy a Blocks callback at atexit_b registration and release it after invoking it at orderly exit. Captured values and exit order are tested in Mach-O.
+
 - Files (`fs.c`): Darwin `stat`/`statfs`/`dirent` layouts, open/fcntl/at-flag
   translation, xattrs, `sendfile`.
 - Processes (`proc.c`): ids, passwd/group, rlimits, wait-status translation,
