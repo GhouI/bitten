@@ -361,6 +361,12 @@ static id nib_instantiate(struct nib_ctx *ctx, uint32_t idx) {
         return cell;
     }
 
+    if ([effectiveCls isEqualToString:@"NSCustomView"]) {
+        NSString *name = nib_obj_prop_string(ctx, idx, @"NSClassName");
+        Class custom = name.length ? NSClassFromString(name) : Nil;
+        effectiveCls = custom && [custom isSubclassOfClass:[NSView class]] ? name : @"NSView";
+    }
+
     if ([effectiveCls isEqualToString:@"NSWindowTemplate"]) {
         NSRect fr = nib_obj_rect(ctx, idx);
         NSString *wr = nib_obj_prop_string(ctx, idx, @"NSWindowRect");
@@ -1037,20 +1043,112 @@ id _bn_storyboard_instantiate_nib(NSString *nibDirOrFile, NSBundle *bundle, NSSt
     return obj;
 }
 
+/* Translate the keyed archive graph into the same objects and properties used
+ * by the flat NIBArchive decoder. Preserve indices so outlets share identity. */
+static uint32_t nib_keyed_index(id value, NSUInteger count) {
+    if (![value isKindOfClass:[NSDictionary class]] || [value count] != 1) return 0;
+    NSNumber *uid = value[@"CF$UID"];
+    if (![uid isKindOfClass:[NSNumber class]]) return 0;
+    NSUInteger i = uid.unsignedIntegerValue;
+    return i < count ? (uint32_t)i : 0;
+}
+
+static BOOL nib_parse_keyed(NSData *data, struct nib_ctx *ctx, NSMutableArray *backing) {
+    id plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+    if (![plist isKindOfClass:[NSDictionary class]] ||
+        ![plist[@"$archiver"] isEqual:@"NSKeyedArchiver"]) return NO;
+    NSArray *objects = plist[@"$objects"];
+    if (![objects isKindOfClass:[NSArray class]] || objects.count < 2 || objects.count > 100000) return NO;
+    id top = plist[@"$top"];
+    if (![top isKindOfClass:[NSDictionary class]]) return NO;
+    uint32_t root = nib_keyed_index(top[@"IB.objectdata"], objects.count);
+    if (!root) return NO;
+
+    size_t capacity = objects.count;
+    for (id object in objects) {
+        if (![object isKindOfClass:[NSDictionary class]]) continue;
+        capacity += [object count];
+        id members = object[@"NS.objects"];
+        if ([members isKindOfClass:[NSArray class]]) capacity += [members count];
+        if (capacity > 500000) return NO;
+    }
+
+    struct nib_obj *objs = calloc(objects.count, sizeof(*objs));
+    struct nib_val *vals = calloc(capacity, sizeof(*vals));
+    if (!objs || !vals) { free(objs); free(vals); return NO; }
+    NSMutableArray *classes = [NSMutableArray arrayWithObject:@""];
+    NSMutableArray *keys = [NSMutableArray arrayWithArray:@[@"NS.bytes", @"UINibEncoderEmptyKey"]];
+    NSMutableDictionary *classIndices = [NSMutableDictionary dictionaryWithObject:@0 forKey:@""];
+    NSMutableDictionary *keyIndices = [NSMutableDictionary dictionaryWithDictionary:@{@"NS.bytes":@0, @"UINibEncoderEmptyKey":@1}];
+    uint32_t n = 0;
+    for (uint32_t i = 1; i < objects.count; i++) {
+        id object = objects[i];
+        objs[i].val_idx = n;
+        if ([object isKindOfClass:[NSString class]]) {
+            NSData *utf8 = [object dataUsingEncoding:NSUTF8StringEncoding];
+            if (utf8) {
+                [backing addObject:utf8];
+                vals[n++] = (struct nib_val){ .type = 8, .bytes = utf8.bytes, .blen = utf8.length };
+            }
+        } else if ([object isKindOfClass:[NSDictionary class]]) {
+            uint32_t ci = nib_keyed_index(object[@"$class"], objects.count);
+            id cls = ci ? objects[ci] : nil;
+            id name = [cls isKindOfClass:[NSDictionary class]] ? cls[@"$classname"] : nil;
+            if ([name isKindOfClass:[NSString class]]) {
+                NSNumber *index = classIndices[name];
+                if (!index) {
+                    classIndices[name] = index = @(classes.count);
+                    [classes addObject:name];
+                }
+                objs[i].cls_idx = index.unsignedIntValue;
+            }
+            for (NSString *key in object) {
+                if ([key isEqualToString:@"$class"]) continue;
+                id value = object[key];
+                if ([key isEqualToString:@"NS.objects"] && [value isKindOfClass:[NSArray class]]) {
+                    for (id member in value) {
+                        uint32_t ref = nib_keyed_index(member, objects.count);
+                        if (ref) vals[n++] = (struct nib_val){ .key_idx = 1, .type = 10, .ref_idx = ref };
+                    }
+                    continue;
+                }
+                uint32_t ref = nib_keyed_index(value, objects.count);
+                BOOL number = [value isKindOfClass:[NSNumber class]];
+                if (!ref && !number) continue;
+                NSNumber *index = keyIndices[key];
+                if (!index) {
+                    keyIndices[key] = index = @(keys.count);
+                    [keys addObject:key];
+                }
+                struct nib_val v = { .key_idx = index.unsignedIntValue };
+                if (ref) { v.type = 10; v.ref_idx = ref; }
+                else if (strchr("fd", [value objCType][0])) { v.type = 7; v.fval = [value doubleValue]; }
+                else { v.type = 3; v.intval = [value unsignedLongLongValue]; }
+                vals[n++] = v;
+            }
+        }
+        objs[i].val_cnt = n - objs[i].val_idx;
+    }
+    if (![classes[objs[root].cls_idx] isEqualToString:@"NSIBObjectData"]) {
+        free(objs); free(vals); return NO;
+    }
+    *ctx = (struct nib_ctx){ objs, (uint32_t)objects.count, vals, n, classes, keys,
+                             [NSMutableDictionary dictionary], nil, UINT32_MAX };
+    return YES;
+}
+
 BOOL _bn_load_nib_at_path(NSString *nibDirOrFile, id owner, NSArray **topLevelObjects) {
     NSString *file = nib_resolve_file(nibDirOrFile);
     if (!file) return NO;
     NSData *data = [NSData dataWithContentsOfFile:file];
     if (!data) return NO;
-    if (data.length < 10 || memcmp(data.bytes, "NIBArchive", 10) != 0) {
-        if (topLevelObjects) *topLevelObjects = @[];
-        if ([owner respondsToSelector:@selector(awakeFromNib)])
-            ((void (*)(id, SEL))objc_msgSend)(owner, @selector(awakeFromNib));
-        return YES;
-    }
-
     struct nib_ctx ctx;
-    if (!nib_parse_archive(data, &ctx)) return NO;
+    __attribute__((objc_precise_lifetime)) NSMutableArray *backing = [NSMutableArray array];
+    if (data.length >= 10 && memcmp(data.bytes, "NIBArchive", 10) == 0) {
+        if (!nib_parse_archive(data, &ctx)) return NO;
+    } else if (data.length >= 8 && memcmp(data.bytes, "bplist00", 8) == 0) {
+        if (!nib_parse_keyed(data, &ctx, backing)) return NO;
+    } else return NO;
     ctx.owner = owner;
 
     /* Find File's Owner object index (NSIBObjectData.NSRoot). */
