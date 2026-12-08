@@ -292,4 +292,5 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_SEC_TRANSFORM, generic, "__NSCFSecTransform");
     cf_class(CF_SEC_ACCESS_CONTROL, generic, "__NSCFSecAccessControl");
     cf_class(CF_CG_IMAGE_SOURCE, generic, "__NSCFCGImageSource");
+    cf_class(CF_READ_STREAM, generic, "__NSCFReadStream");
 }

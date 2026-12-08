@@ -31,6 +31,13 @@ static inline CFRange CFRangeMake(CFIndex loc, CFIndex len) {
     return r;
 }
 
+typedef struct __CFReadStream *CFReadStreamRef;
+typedef CFIndex CFStreamStatus;
+enum {
+    kCFStreamStatusNotOpen = 0, kCFStreamStatusOpening, kCFStreamStatusOpen,
+    kCFStreamStatusReading, kCFStreamStatusWriting, kCFStreamStatusAtEnd,
+    kCFStreamStatusClosed, kCFStreamStatusError
+};
 typedef const void *CFTypeRef;
 typedef const struct CF_BRIDGED(id) __CFAllocator *CFAllocatorRef;
 typedef const struct CF_BRIDGED(NSString) __CFString *CFStringRef;
@@ -189,6 +196,13 @@ CFStringRef CFErrorGetDomain(CFErrorRef);
 CFIndex CFErrorGetCode(CFErrorRef);
 CFDictionaryRef CFErrorCopyUserInfo(CFErrorRef) CF_RETURNS_RETAINED;
 CFStringRef CFErrorCopyDescription(CFErrorRef) CF_RETURNS_RETAINED;
+
+CFTypeID CFReadStreamGetTypeID(void);
+CFReadStreamRef CFReadStreamCreateWithFile(CFAllocatorRef, CFURLRef) CF_RETURNS_RETAINED;
+Boolean CFReadStreamOpen(CFReadStreamRef);
+CFIndex CFReadStreamRead(CFReadStreamRef, uint8_t *buffer, CFIndex length);
+void CFReadStreamClose(CFReadStreamRef);
+CFStreamStatus CFReadStreamGetStatus(CFReadStreamRef);
 
 CFURLRef CFURLCreateWithString(CFAllocatorRef, CFStringRef, CFURLRef base) CF_RETURNS_RETAINED;
 CFURLRef CFURLCreateWithFileSystemPath(CFAllocatorRef, CFStringRef, CFIndex pathStyle, Boolean isDirectory) CF_RETURNS_RETAINED;
