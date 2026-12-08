@@ -218,6 +218,102 @@ static Boolean encode(const struct cf_string *s, CFStringEncoding encoding, Bool
     return ok;
 }
 
+/* A CFRange counts UTF-16 code units, while the backing buffer is UTF-8.
+ * Walk each scalar, stopping when output cannot fit another unit (UTF-16)
+ * or scalar (UTF-8/iconv). A NULL buffer or zero max_bytes performs a
+ * size-only preflight without writing output. */
+static CFIndex d_CFStringGetBytes(const struct cf_string *s, CFRange range,
+                                  CFStringEncoding encoding, uint8_t loss, Boolean external,
+                                  uint8_t *buffer, CFIndex max_bytes, CFIndex *used_bytes) {
+    if (used_bytes) *used_bytes = 0;
+    s = CF_STR(s);
+    const char *to = encoding_name(encoding);
+    if (!s || !to || !cf_range_valid(range, s->length) || (buffer && max_bytes < 0)) return 0;
+    if (!buffer || max_bytes == 0) {
+        buffer = NULL;
+        max_bytes = LONG_MAX;
+    }
+
+    Boolean utf16 = encoding == CF_UTF16 || encoding == CF_UTF16LE || encoding == CF_UTF16BE;
+    Boolean big_endian = encoding == CF_UTF16BE;
+    CFIndex used = 0, converted = 0;
+    if (encoding == CF_UTF16 && external) {
+        if (max_bytes < 2) return 0;
+        if (buffer) { buffer[0] = 0xff; buffer[1] = 0xfe; }
+        used = 2;
+    }
+
+    iconv_t cd = (iconv_t)-1;
+    if (!utf16 && encoding != CF_UTF8) {
+        cd = iconv_open(to, "UTF-8");
+        if (cd == (iconv_t)-1) return 0;
+    }
+    const char *p = s->bytes, *end = p + s->size;
+    CFIndex pos = 0, limit = range.location + range.length;
+    while (p < end && pos < limit) {
+        const char *start = p;
+        uint32_t cp = utf8_next(&p, end);
+        if (cp == UINT32_MAX) break;
+        unsigned units = cp < 0x10000 ? 1 : 2;
+        CFIndex next = pos + units;
+        if (next <= range.location) { pos = next; continue; }
+        unsigned first = pos < range.location ? (unsigned)(range.location - pos) : 0;
+        unsigned last = next > limit ? (unsigned)(limit - pos) : units;
+        pos = next;
+
+        if (utf16) {
+            uint16_t chars[2] = {(uint16_t)cp, 0};
+            if (units == 2) {
+                cp -= 0x10000;
+                chars[0] = (uint16_t)(0xd800 + (cp >> 10));
+                chars[1] = (uint16_t)(0xdc00 + (cp & 0x3ff));
+            }
+            while (first < last && max_bytes - used >= 2) {
+                uint16_t ch = chars[first++];
+                if (buffer) {
+                    buffer[used] = (uint8_t)(big_endian ? ch >> 8 : ch & 0xff);
+                    buffer[used + 1] = (uint8_t)(big_endian ? ch & 0xff : ch >> 8);
+                }
+                used += 2;
+                converted++;
+            }
+            if (first < last) break;
+            continue;
+        }
+        if (encoding == CF_UTF8) {
+            CFIndex bytes = p - start;
+            if (first || last != units || bytes > max_bytes - used) break;
+            if (buffer) memcpy(buffer + used, start, (size_t)bytes);
+            used += bytes;
+            converted += units;
+            continue;
+        }
+        char encoded[8];
+        size_t left = (size_t)(p - start), available = sizeof encoded;
+        char *in = (char *)start, *out = encoded;
+        if (!first && last == units && iconv(cd, &in, &left, &out, &available) != (size_t)-1) {
+            CFIndex bytes = out - encoded;
+            if (bytes > max_bytes - used) break;
+            if (buffer) memcpy(buffer + used, encoded, (size_t)bytes);
+            used += bytes;
+            converted += units;
+        } else {
+            if (!loss) break;
+            while (first < last && used < max_bytes) {
+                if (buffer) buffer[used] = loss;
+                used++;
+                converted++;
+                first++;
+            }
+            if (first < last) break;
+        }
+    }
+    if (cd != (iconv_t)-1) iconv_close(cd);
+    if (used_bytes) *used_bytes = used;
+    return converted;
+}
+DX_FN(CFStringGetBytes);
+
 Boolean d_CFStringGetCString(const struct cf_string *s, char *buffer, CFIndex capacity,
                                     CFStringEncoding encoding) {
     s = CF_STR(s);

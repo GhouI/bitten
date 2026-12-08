@@ -105,6 +105,8 @@ CFMutableStringRef CFStringCreateMutableCopy(CFAllocatorRef, CFIndex, CFStringRe
 CFIndex CFStringGetLength(CFStringRef);
 UniChar CFStringGetCharacterAtIndex(CFStringRef, CFIndex);
 void CFStringGetCharacters(CFStringRef, CFRange, UniChar *);
+CFIndex CFStringGetBytes(CFStringRef, CFRange, CFStringEncoding, uint8_t, Boolean,
+                         uint8_t *, CFIndex, CFIndex *);
 Boolean CFStringGetCString(CFStringRef, char *, CFIndex, CFStringEncoding);
 const char *CFStringGetCStringPtr(CFStringRef, CFStringEncoding);
 CFIndex CFStringGetMaximumSizeForEncoding(CFIndex, CFStringEncoding);
