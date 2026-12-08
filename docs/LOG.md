@@ -1028,6 +1028,14 @@ SwiftUI with AppKit and the drawing stack).
   arguments, generic use at -Onone. No Docker here: `tests/e2e/target-app.sh` not
   run.
 - The Mac app window (total `^MISSING`): 4,866 -> 4,776.
+## VLC: nil-terminated NSArray initializer
+
+VLC's Cocoa interface constructs arrays with
+`-[NSArray initWithObjects:...]`. Feed those arguments into the
+existing array-copy initializer and preserve the mutable subclass
+when used from NSMutableArray.
+
+
 ## 2026-11-25: Dictionary and Set, part 1: storage, hash table, core API (PR: stdlib-dictionary)
 
 - Apple's Darwin representation: `Dictionary`/`Set` are one word, a

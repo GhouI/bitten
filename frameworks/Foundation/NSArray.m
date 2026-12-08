@@ -82,6 +82,14 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
 + (instancetype)arrayWithArray:(NSArray *)array { return [[self alloc] initWithArray:array]; }
 - (instancetype)init { return make_array(self, NULL, 0); }
 - (instancetype)initWithObjects:(const id[])objects count:(NSUInteger)count { return make_array(self, objects, count); }
+- (instancetype)initWithObjects:(id)first, ... {
+    NSMutableArray *objects = [NSMutableArray array];
+    va_list ap;
+    va_start(ap, first);
+    for (id value = first; value; value = va_arg(ap, id)) [objects addObject:value];
+    va_end(ap);
+    return [self initWithArray:objects];
+}
 - (instancetype)initWithArray:(NSArray *)array {
     if (wants_mutable(self)) return (__bridge_transfer id)CFArrayCreateMutableCopy(NULL, 0, CFA(array ?: @[]));
     return (__bridge_transfer id)CFArrayCreateCopy(NULL, CFA(array ?: @[]));
