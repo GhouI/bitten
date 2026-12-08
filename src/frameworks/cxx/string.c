@@ -854,6 +854,71 @@ DX_EXPORT("__ZNSt3__13cinE",  &d_std_cin);
 
 /* ---- C++ exceptions & standard error types ---- */
 
+/* Non-throwing Itanium ABI layout for standard libc++abi exception objects
+ * (std::exception, std::bad_alloc, std::bad_exception): vtable holds
+ * [offset-to-top, RTTI, D1 complete dtor, D0 deleting dtor, what()]. */
+static void *d_class_typeinfo_vtable[8] = { NULL, NULL };
+
+static void d_std_exception_dtor(void *self) { (void)self; }
+static void d_std_exception_delete(void *self) { free(self); }
+
+struct d_exception_typeinfo {
+    void *vptr;
+    const char *name;
+};
+struct d_exception_derived_typeinfo {
+    struct d_exception_typeinfo ti;
+    const void *base;
+};
+
+static const char d_ts_exception[] = "St9exception";
+static struct d_exception_typeinfo d_ti_exception = {
+    &d_class_typeinfo_vtable[2], d_ts_exception,
+};
+DX_EXPORT("__ZTSSt9exception", d_ts_exception);
+DX_EXPORT("__ZTISt9exception", &d_ti_exception);
+
+#define DX_STANDARD_EXCEPTION(tag, mangled, message, typeinfo) \
+    static const char *d_##tag##_what(const void *self) {      \
+        (void)self;                                            \
+        return (message);                                      \
+    }                                                          \
+    static void *d_##tag##_vtable[] = {                        \
+        NULL,                                                  \
+        &(typeinfo),                                           \
+        (void *)d_std_exception_dtor,                          \
+        (void *)d_std_exception_delete,                        \
+        (void *)d_##tag##_what,                                \
+    };                                                         \
+    static void d_##tag##_ctor(void *self) {                   \
+        if (self) *(void ***)self = &d_##tag##_vtable[2];      \
+    }                                                          \
+    DX_EXPORT("__ZTVSt" mangled, d_##tag##_vtable);            \
+    DX_EXPORT("__ZNSt" mangled "C1Ev", d_##tag##_ctor);        \
+    DX_EXPORT("__ZNSt" mangled "C2Ev", d_##tag##_ctor);        \
+    DX_EXPORT("__ZNSt" mangled "D0Ev", d_std_exception_delete);\
+    DX_EXPORT("__ZNSt" mangled "D1Ev", d_std_exception_dtor);  \
+    DX_EXPORT("__ZNSt" mangled "D2Ev", d_std_exception_dtor);  \
+    DX_EXPORT("__ZNKSt" mangled "4whatEv", d_##tag##_what)
+
+static const char d_ts_bad_alloc[] = "St9bad_alloc";
+static struct d_exception_derived_typeinfo d_ti_bad_alloc = {
+    { &d_si_typeinfo_vtable[2], d_ts_bad_alloc }, &d_ti_exception,
+};
+DX_EXPORT("__ZTSSt9bad_alloc", d_ts_bad_alloc);
+DX_EXPORT("__ZTISt9bad_alloc", &d_ti_bad_alloc);
+DX_STANDARD_EXCEPTION(bad_alloc, "9bad_alloc", "std::bad_alloc", d_ti_bad_alloc);
+
+static const char d_ts_bad_exception[] = "St13bad_exception";
+static struct d_exception_derived_typeinfo d_ti_bad_exception = {
+    { &d_si_typeinfo_vtable[2], d_ts_bad_exception }, &d_ti_exception,
+};
+DX_EXPORT("__ZTSSt13bad_exception", d_ts_bad_exception);
+DX_EXPORT("__ZTISt13bad_exception", &d_ti_bad_exception);
+DX_STANDARD_EXCEPTION(bad_exception, "13bad_exception", "std::bad_exception", d_ti_bad_exception);
+
+DX_STANDARD_EXCEPTION(exception, "9exception", "std::exception", d_ti_exception);
+
 static void *d_length_error_vtable[6] = { NULL, NULL };
 DX_EXPORT("__ZTVSt12length_error", d_length_error_vtable);
 
