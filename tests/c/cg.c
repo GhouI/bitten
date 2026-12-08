@@ -95,6 +95,17 @@ int main(void) {
     CGContextFillRect(c, R(10, 10, 5, 5));
     p = px(c, 100, 12, 12);
     CHECK(near(p[0], 128, 2) && near(p[2], 128, 2) && p[3] == 255);
+    /* Repeated backgrounds, a colour boundary and a fractional edge: compare
+     * a row blended together to the same row blended one column at a time. */
+    for (int y = 0; y < 2; y++) {
+        CGContextSetRGBFillColor(c, 0.2, 0.6, 0.3, 0.8);
+        CGContextFillRect(c, R(0, y, 4, 1));
+        CGContextSetRGBFillColor(c, 0.7, 0.1, 0.4, 0.55);
+        if (!y) CGContextFillRect(c, R(0.5, y, 7, 1));
+        else for (int x = 0; x < 8; x++)
+            CGContextFillRect(c, R(x ? x : 0.5, y, x == 0 || x == 7 ? 0.5 : 1, 1));
+    }
+    CHECK(!memcmp(px(c, 100, 0, 0), px(c, 100, 0, 1), 8 * 4));
     /* clip */
     CGContextClearRect(c, R(0, 0, 100, 100));
     CHECK(px(c, 100, 15, 15)[3] == 0);

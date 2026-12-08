@@ -8330,3 +8330,12 @@ The benchmark needs Python 3 with `python-xlib` and an X server with XTEST.
 
 - Test: `xvfb-run -a python3 tests/display/x11-bench.py` uses a synthetic
   window to check key and scroll responses, no-change trials and ROI bounds.
+
+## CoreGraphics: blend repeated fill pixels once
+
+When a translucent colour covers a flat background, adjacent pixels often
+have the same destination bytes and coverage. Reuse the last result within
+that scanline rather than repeating the four source-over calculations. A
+new background pixel or coverage value uses the original calculation.
+- Test: `tests/c/cg.c` compares a single span with single-column draws over
+  two backgrounds, including partially covered edges.
