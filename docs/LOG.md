@@ -4101,6 +4101,10 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
   its second line at the left.
 - Target app (total `^MISSING`): 0 -> 0.
 
+## 2026-12-08 follow-up: HandBrake compatibility
+
+Support rounded text-field cell bezels, reproduce the state on copy, sync attached text fields, and render the outline. The Mach-O regression passes; HandBrake advances to its libhb worker.
+
 ## CoreGraphics: fast paths for 8-bit colour; layer contents and actions in debug output
 
 - The idle target app spent about 77% of a core on its main thread. Each

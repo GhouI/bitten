@@ -253,7 +253,44 @@
 }
 @end
 
-@implementation NSTextFieldCell
+@implementation NSTextFieldCell {
+    NSTextFieldBezelStyle _bezelStyle;
+}
+- (NSTextFieldBezelStyle)bezelStyle { return _bezelStyle; }
+- (void)setBezelStyle:(NSTextFieldBezelStyle)style {
+    _bezelStyle = style;
+    NSView *view = self.controlView;
+    if ([view isKindOfClass:[NSTextField class]]) ((NSTextField *)view).bezelStyle = style;
+    [view setNeedsDisplay:YES];
+}
+- (id)copyWithZone:(NSZone *)zone {
+    NSTextFieldCell *cell = [super copyWithZone:zone];
+    cell.bezelStyle = _bezelStyle;
+    cell.bezeled = self.bezeled;
+    cell.bordered = self.bordered;
+    cell.drawsBackground = _drawsBackground;
+    cell.backgroundColor = _backgroundColor;
+    cell.textColor = _textColor;
+    cell.placeholderString = _placeholderString;
+    cell.placeholderAttributedString = _placeholderAttributedString;
+    return cell;
+}
+- (void)drawWithFrame:(NSRect)frame inView:(NSView *)view {
+    if (!self.bezeled || _bezelStyle != NSTextFieldRoundedBezel) {
+        [super drawWithFrame:frame inView:view];
+        return;
+    }
+    NSRect inset = NSInsetRect(frame, 0.5, 0.5);
+    CGFloat r = MAX(0, MIN(5, MIN(inset.size.width, inset.size.height) / 2));
+    NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect:inset xRadius:r yRadius:r];
+    [NSGraphicsContext saveGraphicsState];
+    [outline addClip];
+    [self drawInteriorWithFrame:frame inView:view];
+    [NSGraphicsContext restoreGraphicsState];
+    [NSColor.separatorColor setStroke];
+    outline.lineWidth = 1;
+    [outline stroke];
+}
 @synthesize textColor = _textColor, backgroundColor = _backgroundColor, drawsBackground = _drawsBackground,
             placeholderString = _placeholderString, placeholderAttributedString = _placeholderAttributedString;
 - (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
