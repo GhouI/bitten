@@ -4831,6 +4831,8 @@ Debugging aids:
 
 ## CFString appends and indexing stay linear
 
+- 2026-12-08, Audacity 4.0.2 (Intel): Expose the UTF-8 system encoding through CFStringGetSystemEncoding. This clears the wxWidgets encoding query during startup.
+
 - Each `CFStringReplace` or append found its byte offsets by walking the
   UTF-8 from the start, then copied the whole string into a new buffer.
   Building a string by appending was quadratic, and indexing ASCII text
