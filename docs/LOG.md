@@ -6842,6 +6842,8 @@ Target app (total `^MISSING`): 0 -> 0.
 
 ## AppKit: a layout pass makes no strings
 
+- 2026-12-08, Audacity 4.0.2 (Intel): Implement the shared responder menu API; NSApplication uses its actual main menu. The Cocoa plug-in progresses to display setup.
+
 `_bn_layoutSubtree` runs for every view on every layout pass. It decides whether a view must lay out again by comparing the view's size and subview count with the last ones. The last ones were kept as a string made with `stringWithFormat:`, one per view per pass. In a profile of Settings page switches, that formatting was 13% of placing the SwiftUI tree's AppKit views.
 
 The size and count are now kept in a small object per view and updated in place.

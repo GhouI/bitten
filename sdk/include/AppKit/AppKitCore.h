@@ -6,6 +6,7 @@
 
 @interface NSResponder : NSObject
 @property (nullable, assign) NSResponder *nextResponder;
+@property (nullable, strong) NSMenu *menu;
 @property (readonly) BOOL acceptsFirstResponder;
 - (BOOL)becomeFirstResponder;
 - (BOOL)resignFirstResponder;
