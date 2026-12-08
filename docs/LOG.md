@@ -8108,6 +8108,8 @@ Target app (total `^MISSING`): 0 -> 0.
 
 ## Locale keywords, regions and codes
 
+- 2026-12-08, Audacity 4.0.2 (Intel): Export the CFLocale script key and preserve a script explicitly named in the locale identifier. Qt no longer dereferences an unresolved global during Audacity GUI initialization.
+
 `Locale` now keeps its identifier as given ("en-US",
 "de_DE@collation=phonebook;currency=CHF"), as the toolchain does, and reads
 the parts from it. Keywords (`@calendar=`, `collation`, `currency`,

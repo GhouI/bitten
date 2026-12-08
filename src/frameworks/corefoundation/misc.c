@@ -24,6 +24,7 @@ CF_STRING_CONSTANT(kCFErrorDescriptionKey);
 CF_STRING_CONSTANT(kCFLocaleIdentifier);
 CF_STRING_CONSTANT(kCFLocaleLanguageCode);
 CF_STRING_CONSTANT(kCFLocaleCountryCode);
+CF_STRING_CONSTANT(kCFLocaleScriptCode);
 
 __attribute__((constructor)) static void cf_init_strings(void) {
     d_kCFErrorDomainPOSIX = d___CFStringMakeConstantString("NSPOSIXErrorDomain");
@@ -36,6 +37,7 @@ __attribute__((constructor)) static void cf_init_strings(void) {
     d_kCFLocaleIdentifier = d___CFStringMakeConstantString("kCFLocaleIdentifier");
     d_kCFLocaleLanguageCode = d___CFStringMakeConstantString("kCFLocaleLanguageCode");
     d_kCFLocaleCountryCode = d___CFStringMakeConstantString("kCFLocaleCountryCode");
+    d_kCFLocaleScriptCode = d___CFStringMakeConstantString("kCFLocaleScriptCode");
 }
 
 struct cf_date {
@@ -155,13 +157,14 @@ DX_FN(CFErrorCopyDescription);
 
 struct cf_locale {
     struct cf_object base;
-    struct cf_string *language, *country, *identifier;
+    struct cf_string *language, *country, *script, *identifier;
 };
 
 static void locale_destroy(void *object) {
     struct cf_locale *locale = object;
     d_CFRelease(locale->language);
     d_CFRelease(locale->country);
+    d_CFRelease(locale->script);
     d_CFRelease(locale->identifier);
 }
 static Boolean locale_equal(const void *left, const void *right) {
@@ -178,7 +181,7 @@ CF_TYPE_ID(CFLocale, CF_LOCALE);
 static struct cf_locale *d_CFLocaleCopyCurrent(void) {
     const char *env = getenv("LC_ALL");
     if (!env || !*env) env = getenv("LANG");
-    char language[9] = "en", country[4] = "US";
+    char language[9] = "en", country[4] = "US", script[5] = "";
     if (env) {
         size_t n = strspn(env, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ");
         if (n >= 2 && n < sizeof language) {
@@ -187,6 +190,10 @@ static struct cf_locale *d_CFLocaleCopyCurrent(void) {
             for (const char *p = env + n; *p == '_' || *p == '-'; p += n) {
                 p++;
                 n = strcspn(p, "_-.@");
+                if (n == 4 && strspn(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") >= n) {
+                    script[0] = toupper((unsigned char)p[0]);
+                    for (size_t i = 1; i < n; i++) script[i] = tolower((unsigned char)p[i]);
+                }
                 if (n == 2 && isalpha((unsigned char)p[0]) && isalpha((unsigned char)p[1])) {
                     country[0] = toupper((unsigned char)p[0]);
                     country[1] = toupper((unsigned char)p[1]);
@@ -199,14 +206,16 @@ static struct cf_locale *d_CFLocaleCopyCurrent(void) {
             }
         }
     }
-    char identifier[sizeof language + sizeof country];
-    snprintf(identifier, sizeof identifier, "%s_%s", language, country);
+    char identifier[sizeof language + sizeof country + sizeof script];
+    if (*script) snprintf(identifier, sizeof identifier, "%s_%s_%s", language, script, country);
+    else snprintf(identifier, sizeof identifier, "%s_%s", language, country);
     struct cf_locale *locale = cf_alloc(NULL, sizeof *locale, CF_LOCALE, &locale_ops);
     if (!locale) return NULL;
     locale->language = d_CFStringCreateWithCString(NULL, language, CF_UTF8);
     locale->country = d_CFStringCreateWithCString(NULL, country, CF_UTF8);
+    locale->script = *script ? d_CFStringCreateWithCString(NULL, script, CF_UTF8) : NULL;
     locale->identifier = d_CFStringCreateWithCString(NULL, identifier, CF_UTF8);
-    if (!locale->language || !locale->country || !locale->identifier) {
+    if (!locale->language || !locale->country || (*script && !locale->script) || !locale->identifier) {
         d_CFRelease(locale);
         return NULL;
     }
@@ -224,6 +233,7 @@ static const void *d_CFLocaleGetValue(const struct cf_locale *locale, const stru
     if (!locale || !key) return NULL;
     if (d_CFEqual(key, d_kCFLocaleLanguageCode)) return locale->language;
     if (d_CFEqual(key, d_kCFLocaleCountryCode)) return locale->country;
+    if (d_CFEqual(key, d_kCFLocaleScriptCode)) return locale->script;
     if (d_CFEqual(key, d_kCFLocaleIdentifier)) return locale->identifier;
     return NULL;
 }
