@@ -726,6 +726,8 @@ for the Swift layer and for the smaller independent items.
 
 ## 2026-11-25: standard library: StaticString, text literal protocols, failure reports (PR: stdlib-staticstring)
 
+- 2026-12-08, Audacity 4.0.2 (Intel): Implement libc++ wide string assignment, copies and appends with the Darwin x86-64 layout. The app advances through its wxWidgets conversion initializers; Mach-O tests exercise inline and heap strings and self-append.
+
 - `stdlib/StaticString.swift`: `StaticString` (@frozen: start word, UTF-8
   count, flags byte; pointer or single-scalar representation) with all the
   literal conformances, `Unicode` and `Unicode.Scalar` (@frozen `UInt32`,
