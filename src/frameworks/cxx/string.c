@@ -50,6 +50,19 @@ static inline size_t str_size(const struct cxx_string *s) {
     return str_is_long(s) ? (size_t)s->u.l.size : (size_t)(s->u.s.size_tag >> 1);
 }
 
+/* libc++ returns a reference for at(), which crosses the ABI as a pointer. */
+static const char *d_cxx_str_at_const(const struct cxx_string *s, size_t index) {
+    if (index >= str_size(s))
+        dx_fatal("libc++ basic_string::at: index %zu out of range (C++ unwinding unsupported)", index);
+    return str_cdata(s) + index;
+}
+DX_EXPORT("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE2atEm", d_cxx_str_at_const);
+
+static char *d_cxx_str_at(struct cxx_string *s, size_t index) {
+    return (char *)d_cxx_str_at_const(s, index);
+}
+DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE2atEm", d_cxx_str_at);
+
 static inline size_t str_cap(const struct cxx_string *s) {
     return str_is_long(s) ? (size_t)((s->u.l.cap & ~1ULL) - 1) : 22u;
 }

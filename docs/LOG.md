@@ -2351,6 +2351,13 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
   (`String(format:)` with a CGFloat).
 - Target app window (total `^MISSING`): 703 -> 700.
 
+## VLC: libc++ string::at references
+
+VLC 3.0.24 bundles Breakpad, which imports the const form of libc++'s
+`basic_string::at`. Expose both forms and return references into the
+short or heap-backed string storage. Out-of-bounds indices produce a
+fatal diagnostic because Mach-O C++ unwinding is not yet supported.
+
 ## 2026-11-26: SwiftUI presentations, gestures, toolbars; NSImage; ABI fixes from the target app
 
 - `Presentation.swift`: alerts and confirmation dialogs (any button closes
