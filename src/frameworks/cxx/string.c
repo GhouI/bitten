@@ -644,6 +644,15 @@ static void *d_streambuf_vtable[16] = {
 };
 DX_EXPORT("__ZTVNSt3__115basic_streambufIcNS_11char_traitsIcEEEE", d_streambuf_vtable);
 
+static void d_sb_ctor(struct cxx_streambuf *self) {
+    *self = (struct cxx_streambuf){ .vptr = &d_streambuf_vtable[2] };
+}
+DX_EXPORT("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEEC1Ev", d_sb_ctor);
+DX_EXPORT("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEEC2Ev", d_sb_ctor);
+DX_EXPORT("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEED1Ev", d_sb_dtor);
+DX_EXPORT("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEED2Ev", d_sb_dtor);
+
+
 /* basic_ostream<char>: vbase offset to basic_ios is stored at vptr[-3] (i.e. -24 bytes from vptr). */
 static struct cxx_ios_base *ostream_ios(void *os) {
     if (!os) return NULL;
