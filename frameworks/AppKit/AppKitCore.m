@@ -1300,7 +1300,7 @@ static BOOL bn_item_valid(NSMenuItem *item) {
     NSImage *_image;
     NSString *_toolTip;
 }
-@synthesize title = _title, action = _action, target = _target, keyEquivalent = _keyEquivalent,
+@synthesize title = _title, attributedTitle = _attributedTitle, action = _action, target = _target, keyEquivalent = _keyEquivalent,
             submenu = _submenu, tag = _tag, representedObject = _representedObject;
 + (NSMenuItem *)separatorItem {
     NSMenuItem *i = [[self alloc] initWithTitle:@"" action:NULL keyEquivalent:@""];

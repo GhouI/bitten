@@ -3209,6 +3209,10 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
   still to be worked out.
 - Target app window (total `^MISSING`): 11 -> 11.
 
+## 2026-12-08 follow-up: AppKit: render attributed menu titles for HandBrake
+
+NSMenuItem keeps a copied attributed title and uses it in menu drawing. HandBrake 1.9.2 advances from attributed-title configuration to toolbar setup.
+
 ## Return conventions of frozen SwiftUI types, thread-safe Observation
 
 - SwiftUI: `GeometryReader`, `ScrollViewReader`, `ScrollPhase` and

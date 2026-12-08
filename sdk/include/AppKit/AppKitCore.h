@@ -834,6 +834,7 @@ typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJ
 + (NSMenuItem *)separatorItem;
 - (instancetype)initWithTitle:(NSString *)title action:(nullable SEL)action keyEquivalent:(NSString *)key;
 @property (copy) NSString *title;
+@property (nullable, copy) NSAttributedString *attributedTitle;
 @property (nullable) SEL action;
 @property (nullable, weak) id target;
 @property (copy) NSString *keyEquivalent;
