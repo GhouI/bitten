@@ -88,6 +88,7 @@ double CFDateGetAbsoluteTime(CFRef), CFAbsoluteTimeGetCurrent(void);
 CFRef CFErrorCreate(CFRef, CFRef, CFIndex, CFRef), CFErrorGetDomain(CFRef), CFErrorCopyDescription(CFRef);
 CFIndex CFErrorGetCode(CFRef);
 CFRef CFLocaleCopyCurrent(void), CFLocaleGetValue(CFRef, CFRef);
+extern const CFRef kCFLocaleScriptCode;
 CFRef CFUUIDCreate(CFRef), CFUUIDCreateString(CFRef, CFRef), CFUUIDCreateFromString(CFRef, CFRef);
 CFRef CFURLCreateWithFileSystemPath(CFRef, CFRef, CFIndex, Boolean);
 CFRef CFURLGetString(CFRef), CFURLCopyFileSystemPath(CFRef, CFIndex);
@@ -281,6 +282,12 @@ static void objects(void) {
     CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleLanguageCode), "pt"));
     CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleCountryCode), "BR"));
     CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleIdentifier), "pt_BR"));
+    CHECK(CFLocaleGetValue(locale, kCFLocaleScriptCode) == NULL);
+    CFRelease(locale);
+    CHECK(!setenv("LC_ALL", "sr-Latn-RS", 1));
+    locale = CFLocaleCopyCurrent();
+    CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleScriptCode), "Latn"));
+    CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleIdentifier), "sr_Latn_RS"));
     CFRelease(locale);
 
     CFRef uuid = CFUUIDCreate(NULL), uuid_text = CFUUIDCreateString(NULL, uuid);
