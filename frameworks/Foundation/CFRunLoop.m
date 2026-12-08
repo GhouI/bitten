@@ -5,9 +5,40 @@
  * programs import through Foundation (bundle keys, the shared booleans and
  * empty collections' objects). */
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
+#include <stdatomic.h>
 
 const CFRunLoopMode kCFRunLoopDefaultMode = (__bridge CFStringRef)@"kCFRunLoopDefaultMode";
 const CFRunLoopMode kCFRunLoopCommonModes = (__bridge CFStringRef)@"kCFRunLoopCommonModes";
+
+static const char common_modes_key;
+
+void CFRunLoopAddCommonMode(CFRunLoopRef rl, CFRunLoopMode mode) {
+    NSRunLoop *loop = (__bridge NSRunLoop *)rl;
+    NSString *name = (__bridge NSString *)mode;
+    if (!loop || !name.length || [name isEqualToString:NSRunLoopCommonModes]) return;
+    @synchronized(loop) {
+        NSMutableSet *common = objc_getAssociatedObject(loop, &common_modes_key);
+        if (!common) {
+            common = [NSMutableSet set];
+            objc_setAssociatedObject(loop, &common_modes_key, common, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        [common addObject:name];
+    }
+}
+
+static BOOL modes_include(NSRunLoop *loop, NSSet<NSString *> *modes) {
+    NSString *current = loop.currentMode ?: NSDefaultRunLoopMode;
+    if ([modes containsObject:current]) return YES;
+    if (![modes containsObject:NSRunLoopCommonModes]) return NO;
+    if ([current isEqualToString:NSDefaultRunLoopMode]) return YES;
+    @synchronized(loop) {
+        return [objc_getAssociatedObject(loop, &common_modes_key) containsObject:current];
+    }
+}
+
+static void deliver_pending_timers(void);
+static void deliver_pending_sources(void);
 
 const CFStringRef kCFBundleInfoDictionaryVersionKey = (__bridge CFStringRef)@"CFBundleInfoDictionaryVersion";
 const CFStringRef kCFBundleExecutableKey = (__bridge CFStringRef)@"CFBundleExecutable";
@@ -22,6 +53,7 @@ const CFStringRef kCFBundleLocalizationsKey = (__bridge CFStringRef)@"CFBundleLo
     CFOptionFlags _activities;
     BOOL _repeats, _valid;
     CFIndex _order;
+    NSMutableSet<NSString *> *_modes;
     void (^_block)(CFRunLoopObserverRef, CFRunLoopActivity);
 }
 @end
@@ -32,16 +64,18 @@ static NSMutableArray<__NSCFRunLoopObserver *> *main_observers;
 
 /* Called by the main NSRunLoop around each turn. */
 void _bn_runloop_notify(CFRunLoopActivity activity) {
-    if (!main_observers.count) return;
+    NSRunLoop *loop = [NSRunLoop mainRunLoop];
     NSArray *now = [main_observers copy];
     for (__NSCFRunLoopObserver *o in now) {
-        if (!o->_valid || !(o->_activities & activity)) continue;
+        if (!o->_valid || !(o->_activities & activity) || !modes_include(loop, o->_modes)) continue;
         o->_block((__bridge CFRunLoopObserverRef)o, activity);
         if (!o->_repeats) {
             o->_valid = NO;
             [main_observers removeObjectIdenticalTo:o];
         }
     }
+    if (activity & kCFRunLoopBeforeTimers) deliver_pending_timers();
+    if (activity & kCFRunLoopBeforeSources) deliver_pending_sources();
 }
 
 CFRunLoopRef CFRunLoopGetMain(void) { return (__bridge CFRunLoopRef)[NSRunLoop mainRunLoop]; }
@@ -92,8 +126,10 @@ CFRunLoopObserverRef CFRunLoopObserverCreateWithHandler(CFAllocatorRef allocator
     return (__bridge_retained CFRunLoopObserverRef)o;
 }
 void CFRunLoopAddObserver(CFRunLoopRef rl, CFRunLoopObserverRef observer, CFRunLoopMode mode) {
-    if ((__bridge NSRunLoop *)rl != [NSRunLoop mainRunLoop]) return;
+    if (!observer || !mode || (__bridge NSRunLoop *)rl != [NSRunLoop mainRunLoop]) return;
     __NSCFRunLoopObserver *o = (__bridge __NSCFRunLoopObserver *)observer;
+    if (!o->_modes) o->_modes = [NSMutableSet set];
+    [o->_modes addObject:(__bridge NSString *)mode];
     if (!main_observers) main_observers = [NSMutableArray array];
     if ([main_observers indexOfObjectIdenticalTo:o] != NSNotFound) return;
     NSUInteger i = 0;
@@ -101,7 +137,10 @@ void CFRunLoopAddObserver(CFRunLoopRef rl, CFRunLoopObserverRef observer, CFRunL
     [main_observers insertObject:o atIndex:i];
 }
 void CFRunLoopRemoveObserver(CFRunLoopRef rl, CFRunLoopObserverRef observer, CFRunLoopMode mode) {
-    [main_observers removeObjectIdenticalTo:(__bridge id)observer];
+    if (!observer || !mode || (__bridge NSRunLoop *)rl != [NSRunLoop mainRunLoop]) return;
+    __NSCFRunLoopObserver *o = (__bridge __NSCFRunLoopObserver *)observer;
+    [o->_modes removeObject:(__bridge NSString *)mode];
+    if (!o->_modes.count) [main_observers removeObjectIdenticalTo:o];
 }
 void CFRunLoopObserverInvalidate(CFRunLoopObserverRef observer) {
     __NSCFRunLoopObserver *o = (__bridge __NSCFRunLoopObserver *)observer;
@@ -118,6 +157,8 @@ Boolean CFRunLoopObserverIsValid(CFRunLoopObserverRef observer) {
     CFTimeInterval _interval;
     BOOL _valid;
     BOOL _scheduled;
+    BOOL _pending;
+    NSMutableSet<NSString *> *_modes;
     CFRunLoopTimerCallBack _callout;
     void *_info;
     void (*_release)(const void *);
@@ -125,6 +166,7 @@ Boolean CFRunLoopObserverIsValid(CFRunLoopObserverRef observer) {
 }
 - (void)arm;
 - (void)disarm;
+- (void)deliver;
 @end
 
 @implementation __NSCFRunLoopTimer
@@ -141,13 +183,17 @@ Boolean CFRunLoopObserverIsValid(CFRunLoopObserverRef observer) {
     dispatch_source_set_event_handler(s, ^{
         __NSCFRunLoopTimer *strong = weakSelf;
         if (!strong || !strong->_valid) return;
-        if (strong->_interval <= 0) {
-            [strong disarm];
-        }
-        if (strong->_callout) strong->_callout((__bridge CFRunLoopTimerRef)strong, strong->_info);
+        strong->_pending = YES;
+        [strong deliver];
     });
     _source = s;
     dispatch_resume(s);
+}
+- (void)deliver {
+    if (!_valid || !_scheduled || !_pending || !modes_include([NSRunLoop mainRunLoop], _modes)) return;
+    _pending = NO;
+    if (_interval <= 0) [self disarm];
+    if (_callout) _callout((__bridge CFRunLoopTimerRef)self, _info);
 }
 - (void)disarm {
     if (_source) {
@@ -162,6 +208,10 @@ Boolean CFRunLoopObserverIsValid(CFRunLoopObserverRef observer) {
 @end
 
 static NSMutableArray<__NSCFRunLoopTimer *> *main_timers;
+
+static void deliver_pending_timers(void) {
+    for (__NSCFRunLoopTimer *timer in [main_timers copy]) [timer deliver];
+}
 
 CFRunLoopTimerRef CFRunLoopTimerCreate(CFAllocatorRef allocator, CFAbsoluteTime fireDate, CFTimeInterval interval,
                                        CFOptionFlags flags, CFIndex order,
@@ -182,7 +232,11 @@ void CFRunLoopTimerSetNextFireDate(CFRunLoopTimerRef timer, CFAbsoluteTime fireD
     if (!timer) return;
     __NSCFRunLoopTimer *t = (__bridge __NSCFRunLoopTimer *)timer;
     t->_fireDate = fireDate;
+    t->_pending = NO;
     if (t->_valid && t->_scheduled) [t arm];
+}
+CFTimeInterval CFRunLoopTimerGetInterval(CFRunLoopTimerRef timer) {
+    return timer ? ((__bridge __NSCFRunLoopTimer *)timer)->_interval : 0;
 }
 void CFRunLoopTimerInvalidate(CFRunLoopTimerRef timer) {
     if (!timer) return;
@@ -196,17 +250,22 @@ Boolean CFRunLoopTimerIsValid(CFRunLoopTimerRef timer) {
     return timer ? ((__bridge __NSCFRunLoopTimer *)timer)->_valid : NO;
 }
 void CFRunLoopAddTimer(CFRunLoopRef rl, CFRunLoopTimerRef timer, CFRunLoopMode mode) {
-    if (!timer || (__bridge NSRunLoop *)rl != [NSRunLoop mainRunLoop]) return;
+    if (!timer || !mode || (__bridge NSRunLoop *)rl != [NSRunLoop mainRunLoop]) return;
     __NSCFRunLoopTimer *t = (__bridge __NSCFRunLoopTimer *)timer;
     if (!t->_valid) return;
+    if (!t->_modes) t->_modes = [NSMutableSet set];
+    [t->_modes addObject:(__bridge NSString *)mode];
+    if (t->_scheduled) return;
     if (!main_timers) main_timers = [NSMutableArray array];
     if ([main_timers indexOfObjectIdenticalTo:t] == NSNotFound) [main_timers addObject:t];
     t->_scheduled = YES;
     [t arm];
 }
 void CFRunLoopRemoveTimer(CFRunLoopRef rl, CFRunLoopTimerRef timer, CFRunLoopMode mode) {
-    if (!timer) return;
+    if (!timer || !mode || (__bridge NSRunLoop *)rl != [NSRunLoop mainRunLoop]) return;
     __NSCFRunLoopTimer *t = (__bridge __NSCFRunLoopTimer *)timer;
+    [t->_modes removeObject:(__bridge NSString *)mode];
+    if (t->_modes.count) return;
     t->_scheduled = NO;
     [t disarm];
     [main_timers removeObjectIdenticalTo:t];
@@ -216,7 +275,8 @@ void CFRunLoopRemoveTimer(CFRunLoopRef rl, CFRunLoopTimerRef timer, CFRunLoopMod
   @public
     BOOL _valid;
     BOOL _scheduled;
-    BOOL _signaled;
+    _Atomic bool _signaled;
+    NSMutableSet<NSString *> *_modes;
     void *_info;
     void (*_release)(const void *);
     void (*_perform)(void *);
@@ -230,14 +290,19 @@ void CFRunLoopRemoveTimer(CFRunLoopRef rl, CFRunLoopTimerRef timer, CFRunLoopMod
 
 static NSMutableArray<__NSCFRunLoopSource *> *main_sources;
 
+static void source_perform(__NSCFRunLoopSource *s) {
+    if (!s || !s->_valid || !s->_scheduled ||
+        !modes_include([NSRunLoop mainRunLoop], s->_modes)) return;
+    if (!atomic_exchange(&s->_signaled, false)) return;
+    if (s->_perform) s->_perform(s->_info);
+}
+
+static void deliver_pending_sources(void) {
+    for (__NSCFRunLoopSource *source in [main_sources copy]) source_perform(source);
+}
+
 static void dispatch_source_perform(__NSCFRunLoopSource *s) {
-    if (!s || !s->_valid || !s->_scheduled || !s->_signaled) return;
-    s->_signaled = NO;
-    if (s->_perform) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (s->_valid && s->_perform) s->_perform(s->_info);
-        });
-    }
+    dispatch_async(dispatch_get_main_queue(), ^{ source_perform(s); });
 }
 
 CFRunLoopSourceRef CFRunLoopSourceCreate(CFAllocatorRef allocator, CFIndex order, CFRunLoopSourceContext *context) {
@@ -254,8 +319,7 @@ CFRunLoopSourceRef CFRunLoopSourceCreate(CFAllocatorRef allocator, CFIndex order
 void CFRunLoopSourceSignal(CFRunLoopSourceRef source) {
     if (!source) return;
     __NSCFRunLoopSource *s = (__bridge __NSCFRunLoopSource *)source;
-    if (!s->_valid) return;
-    s->_signaled = YES;
+    atomic_store(&s->_signaled, true);
     dispatch_source_perform(s);
 }
 void CFRunLoopSourceInvalidate(CFRunLoopSourceRef source) {
@@ -269,17 +333,21 @@ Boolean CFRunLoopSourceIsValid(CFRunLoopSourceRef source) {
     return source ? ((__bridge __NSCFRunLoopSource *)source)->_valid : NO;
 }
 void CFRunLoopAddSource(CFRunLoopRef rl, CFRunLoopSourceRef source, CFRunLoopMode mode) {
-    if (!source || (__bridge NSRunLoop *)rl != [NSRunLoop mainRunLoop]) return;
+    if (!source || !mode || (__bridge NSRunLoop *)rl != [NSRunLoop mainRunLoop]) return;
     __NSCFRunLoopSource *s = (__bridge __NSCFRunLoopSource *)source;
     if (!s->_valid) return;
+    if (!s->_modes) s->_modes = [NSMutableSet set];
+    [s->_modes addObject:(__bridge NSString *)mode];
     if (!main_sources) main_sources = [NSMutableArray array];
     if ([main_sources indexOfObjectIdenticalTo:s] == NSNotFound) [main_sources addObject:s];
     s->_scheduled = YES;
-    if (s->_signaled) dispatch_source_perform(s);
+    if (atomic_load(&s->_signaled)) dispatch_source_perform(s);
 }
 void CFRunLoopRemoveSource(CFRunLoopRef rl, CFRunLoopSourceRef source, CFRunLoopMode mode) {
-    if (!source) return;
+    if (!source || !mode || (__bridge NSRunLoop *)rl != [NSRunLoop mainRunLoop]) return;
     __NSCFRunLoopSource *s = (__bridge __NSCFRunLoopSource *)source;
+    [s->_modes removeObject:(__bridge NSString *)mode];
+    if (s->_modes.count) return;
     s->_scheduled = NO;
     [main_sources removeObjectIdenticalTo:s];
 }
