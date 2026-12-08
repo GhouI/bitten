@@ -160,7 +160,7 @@ typedef NS_OPTIONS(NSUInteger, NSStringEnumerationOptions) {
 
 @class NSString, NSMutableString, NSArray<ObjectType>, NSMutableArray<ObjectType>,
     NSDictionary<KeyType, ObjectType>, NSMutableDictionary<KeyType, ObjectType>, NSData, NSNumber, NSError,
-    NSEnumerator<ObjectType>, NSCharacterSet, NSDate, NSURL, NSSet<ObjectType>, NSNotification;
+    NSEnumerator<ObjectType>, NSCharacterSet, NSDate, NSURL, NSSet<ObjectType>, NSNotification, NSIndexSet;
 
 @protocol NSCopying
 - (id)copyWithZone:(NSZone *)zone;
@@ -344,6 +344,7 @@ __attribute__((swift_bridge("Swift.String")))
 @end
 
 __attribute__((swift_bridge("Swift.Array")))
+
 @interface NSArray<__covariant ObjectType> : NSObject <NSCopying, NSMutableCopying, NSFastEnumeration>
 + (instancetype)array;
 + (instancetype)arrayWithObject:(ObjectType)object;
@@ -381,6 +382,8 @@ __attribute__((swift_bridge("Swift.Array")))
 - (void)addObjectsFromArray:(NSArray<ObjectType> *)array;
 - (void)insertObject:(ObjectType)object atIndex:(NSUInteger)index;
 - (void)removeObjectAtIndex:(NSUInteger)index;
+- (void)removeObjectsAtIndexes:(NSIndexSet *)indexes;
+- (void)insertObjects:(NSArray<ObjectType> *)objects atIndexes:(NSIndexSet *)indexes;
 - (void)removeLastObject;
 - (void)removeObject:(ObjectType)object;
 - (void)removeObjectIdenticalTo:(ObjectType)anObject;

@@ -8317,3 +8317,7 @@ script. That gives 358 sets as code point ranges (ExemplarSets.swift).
 - Test: tests/swiftlib/exemplar.swift (letters each language has and
   lacks).
 Target app (total `^MISSING`): 0 -> 0.
+
+## 2026-12-08: HandBrake compatibility
+
+Implement NSArray index-set insertion and removal with validation before mutation, stable positions, and safe self-aliasing. Mach-O regressions and the actual HandBrake source-opening workflow exercise both methods.

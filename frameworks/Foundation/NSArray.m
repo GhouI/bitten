@@ -232,6 +232,10 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
 }
 @end
 
+@protocol BNIndexEnumeration
+- (void)enumerateIndexesUsingBlock:(void (^)(NSUInteger index, BOOL *stop))block;
+@end
+
 @implementation NSMutableArray (Foundation)
 + (instancetype)arrayWithCapacity:(NSUInteger)capacity { return [[self alloc] init]; }
 - (instancetype)initWithCapacity:(NSUInteger)capacity {
@@ -253,6 +257,43 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
 - (void)removeObjectAtIndex:(NSUInteger)index {
     bounds(self, index, "removeObjectAtIndex:");
     CFArrayRemoveValueAtIndex(CFMA(self), (CFIndex)index);
+}
+- (void)removeObjectsAtIndexes:(NSIndexSet *)indexes {
+    NSMutableArray<NSNumber *> *positions = [NSMutableArray array];
+    NSUInteger count = self.count;
+    __block BOOL invalid = NO;
+    [(id<BNIndexEnumeration>)indexes enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) {
+        if (index >= count) { invalid = YES; *stop = YES; }
+        else [positions addObject:@(index)];
+    }];
+    if (invalid) {
+        [NSException raise:NSRangeException format:@"NSIndexSet index is outside the array"];
+        return;
+    }
+    /* NSIndexSet enumerates in ascending order. Remove backwards so that
+     * positions continue to refer to the original array. */
+    for (NSUInteger i = positions.count; i-- > 0;)
+        [self removeObjectAtIndex:positions[i].unsignedIntegerValue];
+}
+- (void)insertObjects:(NSArray *)objects atIndexes:(NSIndexSet *)indexes {
+    NSArray *values = [objects copy];
+    NSMutableArray<NSNumber *> *positions = [NSMutableArray array];
+    NSUInteger count = self.count;
+    __block BOOL invalid = NO;
+    [(id<BNIndexEnumeration>)indexes enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) {
+        if (index > count && index - count > positions.count) { invalid = YES; *stop = YES; }
+        else [positions addObject:@(index)];
+    }];
+    if (invalid) {
+        [NSException raise:NSRangeException format:@"NSIndexSet index exceeds insertion range"];
+        return;
+    }
+    if (positions.count != values.count) {
+        [NSException raise:NSInvalidArgumentException format:@"Object and index counts differ"];
+        return;
+    }
+    for (NSUInteger i = 0; i < positions.count; i++)
+        [self insertObject:values[i] atIndex:positions[i].unsignedIntegerValue];
 }
 - (void)removeLastObject {
     NSUInteger n = self.count;
