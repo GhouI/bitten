@@ -318,6 +318,16 @@ static void d_cxx_sort_u64(uint64_t *first, uint64_t *last, void *comp) {
 }
 DX_EXPORT("__ZNSt3__16__sortIRNS_6__lessIyyEEPyEEvT0_S5_T_", d_cxx_sort_u64);
 
+static int cmp_int(const void *a, const void *b) {
+    int x = *(const int *)a, y = *(const int *)b;
+    return (x > y) - (x < y);
+}
+static void d_cxx_sort_int(int *first, int *last, void *comp) {
+    (void)comp; /* This instantiation's comparator is stateless std::__less<int,int>. */
+    if (first && last && last > first) qsort(first, (size_t)(last - first), sizeof *first, cmp_int);
+}
+DX_EXPORT("__ZNSt3__16__sortIRNS_6__lessIiiEEPiEEvT0_S5_T_", d_cxx_sort_int);
+
 /* ---- std::__1::this_thread & thread ---- */
 
 static void d_cxx_sleep_for(const int64_t *ns_ptr) {
