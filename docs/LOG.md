@@ -67,6 +67,14 @@ libSystem but still use that load command.
   images. See `docs/DMG-FORMAT.md`.
 - Written by a delegated Codex agent to a spec, then reviewed and verified.
 
+## VLC: process-local Mach semaphores
+
+Implement the FIFO semaphore operations used by VLC to synchronize
+its media threads. Names are scoped to the running process and do not
+grant general Mach port or task rights. Waiters are awakened on
+signal or destruction, with cancellation cleanup for blocked threads.
+
+
 ## 2026-11-24: raw Darwin syscalls, malloc zones, peer credentials (PR: app-helper)
 
 Driven by running the real target: the `appcli` helper bundled in App.dmg (an
