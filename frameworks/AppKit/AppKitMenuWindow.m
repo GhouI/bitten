@@ -136,6 +136,22 @@ static NSArray<NSMenuItem *> *bn_shown_items(NSMenu *menu) {
 static NSDictionary *text_attrs(NSFont *font, NSColor *color) {
     return @{NSFontAttributeName : font, NSForegroundColorAttributeName : color};
 }
+
+static NSAttributedString *menu_title(NSMenuItem *item, NSFont *font, NSColor *color) {
+    NSDictionary *defaults = text_attrs(font, color);
+    NSAttributedString *custom = item.attributedTitle;
+    if (!custom) return [[NSAttributedString alloc] initWithString:item.title ?: @"" attributes:defaults];
+    NSMutableAttributedString *label = [[NSMutableAttributedString alloc] initWithString:custom.string
+                                                                               attributes:defaults];
+    for (NSUInteger i = 0; i < custom.length;) {
+        NSRange run;
+        NSDictionary *attributes = [custom attributesAtIndex:i effectiveRange:&run];
+        if (!run.length) break;
+        [label addAttributes:attributes range:run];
+        i = NSMaxRange(run);
+    }
+    return label;
+}
 static void bn_dump_view_tree(NSView *v, int depth) {
     NSRect f = v.frame;
     if ([v isKindOfClass:[NSButton class]]) {
@@ -172,7 +188,7 @@ static void bn_dump_view_tree(NSView *v, int depth) {
             continue;
         }
         h += kRowHeight;
-        CGFloat tw = [i.title sizeWithAttributes:text_attrs(font, NSColor.labelColor)].width;
+        CGFloat tw = [menu_title(i, font, NSColor.labelColor) size].width;
         CGFloat kw = [key_label(i) sizeWithAttributes:text_attrs(font, NSColor.labelColor)].width;
         w = MAX(w, 24 + (i.image ? 22 : 0) + tw + (kw > 0 ? kw + 28 : 0) + (i.submenu ? 28 : 0) + 16);
     }
@@ -240,7 +256,7 @@ static void bn_dump_view_tree(NSView *v, int depth) {
             if (i.image) [i.image drawInRect:NSMakeRect(x, r.origin.y + 3, 16, 16)];
             x += 22;
         }
-        [i.title drawAtPoint:NSMakePoint(x, textY) withAttributes:attrs];
+        [menu_title(i, font, color) drawAtPoint:NSMakePoint(x, textY)];
         NSString *right = i.submenu ? @"›" : key_label(i);
         if (right.length) {
             NSSize s = [right sizeWithAttributes:attrs];
