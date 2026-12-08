@@ -903,6 +903,12 @@ static NSMutableSet<NSString *> *missing_images;
 - (NSData *)TIFFRepresentation { return nil; }
 
 - (void)drawInRect:(NSRect)rect {
+    [self _bn_drawImageContentsInRect:rect];
+}
+/* Base rendering shared by the public entry points. Do not redispatch to
+ * the short selector: a subclass can override it and call super's long
+ * selector to choose its compositing parameters. */
+- (void)_bn_drawImageContentsInRect:(NSRect)rect {
     NSGraphicsContext *gc = [NSGraphicsContext currentContext];
     CGContextRef c = gc.CGContext;
     if (!c) return;
@@ -1007,7 +1013,7 @@ static NSMutableSet<NSString *> *missing_images;
             }
         }
     }
-    [self drawInRect:dst];
+    [self _bn_drawImageContentsInRect:dst];
     if (c) CGContextRestoreGState(c);
 }
 - (void)drawAtPoint:(NSPoint)p fromRect:(NSRect)src operation:(NSCompositingOperation)op fraction:(CGFloat)alpha {
