@@ -194,6 +194,24 @@ CFURLRef CFURLCreateWithString(CFAllocatorRef, CFStringRef, CFURLRef base) CF_RE
 CFURLRef CFURLCreateWithFileSystemPath(CFAllocatorRef, CFStringRef, CFIndex pathStyle, Boolean isDirectory) CF_RETURNS_RETAINED;
 CFStringRef CFURLGetString(CFURLRef);
 
+typedef const struct __CFUUID *CFUUIDRef;
+typedef struct {
+    uint8_t byte0, byte1, byte2, byte3, byte4, byte5, byte6, byte7;
+    uint8_t byte8, byte9, byte10, byte11, byte12, byte13, byte14, byte15;
+} CFUUIDBytes;
+CFTypeID CFUUIDGetTypeID(void);
+CFUUIDRef CFUUIDCreate(CFAllocatorRef) CF_RETURNS_RETAINED;
+CFUUIDRef CFUUIDCreateWithBytes(CFAllocatorRef,
+    uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t,
+    uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t) CF_RETURNS_RETAINED;
+CFUUIDRef CFUUIDCreateFromUUIDBytes(CFAllocatorRef, CFUUIDBytes) CF_RETURNS_RETAINED;
+CFUUIDRef CFUUIDGetConstantUUIDWithBytes(CFAllocatorRef,
+    uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t,
+    uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t);
+CFUUIDBytes CFUUIDGetUUIDBytes(CFUUIDRef);
+CFStringRef CFUUIDCreateString(CFAllocatorRef, CFUUIDRef) CF_RETURNS_RETAINED;
+CFUUIDRef CFUUIDCreateFromString(CFAllocatorRef, CFStringRef) CF_RETURNS_RETAINED;
+
 /* CFAttributedString (src/frameworks/corefoundation/attributed.c). */
 typedef const struct CF_BRIDGED(id) __CFAttributedString *CFAttributedStringRef;
 typedef struct CF_BRIDGED_MUTABLE(id) __CFAttributedString *CFMutableAttributedStringRef;

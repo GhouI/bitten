@@ -480,6 +480,27 @@ typedef struct {
     uint8_t byte8, byte9, byte10, byte11, byte12, byte13, byte14, byte15;
 } CFUUIDBytes;
 
+static struct cf_uuid *uuid_from_bytes(const void *allocator, const uint8_t bytes[16]) {
+    struct cf_uuid *u = cf_alloc(allocator, sizeof *u, CF_UUID, &uuid_ops);
+    if (u) memcpy(u->bytes, bytes, sizeof u->bytes);
+    return u;
+}
+
+static struct cf_uuid *d_CFUUIDCreateFromUUIDBytes(const void *allocator, CFUUIDBytes bytes) {
+    uint8_t raw[16];
+    memcpy(raw, &bytes, sizeof raw);
+    return uuid_from_bytes(allocator, raw);
+}
+DX_FN(CFUUIDCreateFromUUIDBytes);
+
+static struct cf_uuid *d_CFUUIDCreateWithBytes(const void *allocator,
+    uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3, uint8_t b4, uint8_t b5, uint8_t b6, uint8_t b7,
+    uint8_t b8, uint8_t b9, uint8_t b10, uint8_t b11, uint8_t b12, uint8_t b13, uint8_t b14, uint8_t b15) {
+    const uint8_t raw[16] = {b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15};
+    return uuid_from_bytes(allocator, raw);
+}
+DX_FN(CFUUIDCreateWithBytes);
+
 static CFUUIDBytes d_CFUUIDGetUUIDBytes(const struct cf_uuid *u) {
     CFUUIDBytes out;
     memset(&out, 0, sizeof out);
@@ -491,11 +512,8 @@ DX_FN(CFUUIDGetUUIDBytes);
 static struct cf_uuid *d_CFUUIDGetConstantUUIDWithBytes(const void *allocator,
     uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3, uint8_t b4, uint8_t b5, uint8_t b6, uint8_t b7,
     uint8_t b8, uint8_t b9, uint8_t b10, uint8_t b11, uint8_t b12, uint8_t b13, uint8_t b14, uint8_t b15) {
-    struct cf_uuid *u = cf_alloc(allocator, sizeof *u, CF_UUID, &uuid_ops);
-    if (!u) return NULL;
-    uint8_t tmp[16] = {b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15};
-    memcpy(u->bytes, tmp, 16);
-    return u;
+    const uint8_t raw[16] = {b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15};
+    return uuid_from_bytes(allocator, raw);
 }
 DX_FN(CFUUIDGetConstantUUIDWithBytes);
 
