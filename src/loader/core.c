@@ -143,6 +143,7 @@ void dx_report_deps(void (*cb)(const char *, const char *, int, void *), void *c
 void dx_libsystem_init(int argc, char **argv, char **envp);
 void dx_signal_init(void);
 void dx_rawsys_init(void);
+void dx_commpage_init(void);
 
 static void list_cb(const char *name, void *addr, void *ctx) {
     (void)addr;
@@ -229,6 +230,7 @@ int main(int argc, char **argv, char **envp) {
     dx_signal_init();
     dx_rawsys_init();
     dx_libsystem_init(dx_argc, dx_argv, envp);
+    if (!check) dx_commpage_init();
 
     struct dx_image *img = dx_load_image(image_path, 1);
     if (!img) dx_fatal("cannot load %s", image_path);
