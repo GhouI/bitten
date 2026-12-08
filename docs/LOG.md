@@ -8317,3 +8317,13 @@ script. That gives 358 sets as code point ranges (ExemplarSets.swift).
 - Test: tests/swiftlib/exemplar.swift (letters each language has and
   lacks).
 Target app (total `^MISSING`): 0 -> 0.
+
+## 2026-12-08: Blender Boost.Python startup
+
+- Added Itanium ABI type-info records for fundamental types and `void *`.
+  Blender 3.6.23's bundled Boost.Python could then register built-in
+  converters instead of crashing while reading a missing type name.
+- Added `cxx_fundamental_rtti` to check the records from a Mach-O guest.
+  Blender reached OpenVDB initialization and stopped at a separate missing
+  libc++ stream-storage API. Dynamic casts, exception unwinding, and the
+  complete Blender workflow were not verified by this change.
