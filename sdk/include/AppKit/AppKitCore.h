@@ -762,6 +762,8 @@ typedef NS_ENUM(NSUInteger, NSImageInterpolation) {
 @property (readonly) void *graphicsPort;
 @end
 
+APPKIT_EXTERN void NSDisableScreenUpdates(void);
+APPKIT_EXTERN void NSEnableScreenUpdates(void);
 APPKIT_EXTERN void NSRectFill(NSRect rect);
 APPKIT_EXTERN void NSRectFillUsingOperation(NSRect rect, NSCompositingOperation op);
 APPKIT_EXTERN void NSFrameRect(NSRect rect);
