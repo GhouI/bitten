@@ -147,6 +147,12 @@ static const char *FS(NSString *path) { return path.fileSystemRepresentation; }
     }
     return shared;
 }
+- (const char *)fileSystemRepresentationWithPath:(NSString *)path {
+    return path ? path.fileSystemRepresentation : NULL;
+}
+- (NSString *)stringWithFileSystemRepresentation:(const char *)path length:(NSUInteger)length {
+    return [[NSString alloc] initWithBytes:path length:length encoding:NSUTF8StringEncoding];
+}
 - (NSString *)currentDirectoryPath {
     char buf[4096];
     return getcwd(buf, sizeof buf) ? [NSString stringWithUTF8String:buf] : nil;

@@ -787,6 +787,8 @@ NS_SWIFT_NAME(FileManager)
                                                 options:(NSDirectoryEnumerationOptions)mask error:(NSError **)error;
 @property (class, readonly, strong) NSFileManager *defaultManager;
 @property (readonly, copy) NSString *currentDirectoryPath;
+- (const char *)fileSystemRepresentationWithPath:(NSString *)path;
+- (NSString *)stringWithFileSystemRepresentation:(const char *)path length:(NSUInteger)length;
 - (BOOL)changeCurrentDirectoryPath:(NSString *)path;
 - (BOOL)fileExistsAtPath:(NSString *)path;
 - (BOOL)fileExistsAtPath:(NSString *)path isDirectory:(BOOL *)isDirectory;
