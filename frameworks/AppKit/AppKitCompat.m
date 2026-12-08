@@ -127,6 +127,19 @@ static void bn_collect_key_views(NSView *v, NSMutableArray<NSView *> *out) {
         return (NSView *)((NSTextView *)fr).delegate;
     return [fr isKindOfClass:[NSView class]] ? fr : nil;
 }
+- (void)recalculateKeyViewLoop {
+    /* Traversal is derived from live geometry rather than a stale chain.
+     * Flush pending layout, then leave valid focus alone. If the responder
+     * was removed/hidden, migrate it to the first remaining eligible view. */
+    [self.contentView layoutSubtreeIfNeeded];
+    NSArray<NSView *> *loop = [self _bn_keyViewLoop];
+    NSView *focused = [self _bn_focusedKeyView];
+    if (!focused) return;
+    BOOL available = focused.window == self;
+    for (NSView *v = focused; available && v; v = v.superview)
+        if (v.isHidden) available = NO;
+    if (!available) [self makeFirstResponder:loop.firstObject];
+}
 - (void)_bn_selectKeyView:(NSInteger)step {
     NSArray<NSView *> *loop = [self _bn_keyViewLoop];
     if (!loop.count) return;

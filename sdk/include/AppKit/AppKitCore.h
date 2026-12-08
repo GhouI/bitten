@@ -142,6 +142,7 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
 - (void)display;
 - (NSRect)contentRectForFrameRect:(NSRect)frameRect;
 - (NSRect)frameRectForContentRect:(NSRect)contentRect;
+- (void)recalculateKeyViewLoop;
 - (void)selectNextKeyView:(nullable id)sender;
 - (void)selectPreviousKeyView:(nullable id)sender;
 - (void)selectKeyViewFollowingView:(NSView *)view;
