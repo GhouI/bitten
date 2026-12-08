@@ -249,6 +249,13 @@ not constant-time. DES/3DES/RC4/Blowfish, MD2/MD4, LZFSE and LZMA in
 libcompression are not implemented and say so through their documented
 failure values.
 
+## VLC: synchronous CoreFoundation file read streams
+
+Breakpad in VLC opens local bundle files using `CFReadStream`. Add
+descriptor-backed open/read/close and stream status for local file
+URLs, including EOF and automatic cleanup. This is synchronous
+file I/O, not scheduled or network streams.
+
 ## 2026-11-24: libdispatch (PR: libdispatch)
 
 Grand Central Dispatch, written by a delegated Codex agent from the public
