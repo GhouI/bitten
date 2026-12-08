@@ -335,6 +335,17 @@ static void d_cxx_thread_detach(pthread_t *self) {
 }
 DX_EXPORT("__ZNSt3__16thread6detachEv", d_cxx_thread_detach);
 
+static void d_cxx_thread_join(struct dx_thread **self) {
+    if (!self || !*self) dx_fatal("libc++ thread::join: not joinable");
+    /* libc++ stores a Darwin pthread_t, which here is dx_thread*, not a
+     * glibc pthread_t. Use the shim so the handle is released on success. */
+    int (*join)(struct dx_thread *, void **) = dx_registry_lookup("_pthread_join");
+    int err = join(*self, NULL);
+    if (err) dx_fatal("libc++ thread::join: pthread_join failed (%d)", err);
+    *self = NULL;
+}
+DX_EXPORT("__ZNSt3__16thread4joinEv", d_cxx_thread_join);
+
 static void d_cxx_thread_dtor(pthread_t *self) {
     if (self && *self) {
         pthread_detach(*self);
