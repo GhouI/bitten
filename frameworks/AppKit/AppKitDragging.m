@@ -139,6 +139,24 @@ static void enumerate_items(NSDraggingSession *s, NSArray<Class> *classes,
 - (void)resetSpringLoading {}
 @end
 
+/* Table drag negotiation uses the mask for the requested context. The
+ * configured value may explicitly be None, which differs from the default. */
+@implementation NSTableView (BittenDragSourceMask)
+static const char table_local_drag_mask;
+static const char table_remote_drag_mask;
+- (void)setDraggingSourceOperationMask:(NSDragOperation)mask forLocal:(BOOL)local {
+    const void *key = local ? &table_local_drag_mask : &table_remote_drag_mask;
+    objc_setAssociatedObject(self, key, @(mask), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session
+           sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    BOOL local = context == NSDraggingContextWithinApplication;
+    const void *key = local ? &table_local_drag_mask : &table_remote_drag_mask;
+    NSNumber *mask = objc_getAssociatedObject(self, key);
+    return mask ? mask.unsignedIntegerValue : local ? NSDragOperationEvery : NSDragOperationNone;
+}
+@end
+
 /* ---- starting ---- */
 
 @implementation NSView (NSDraggingSession)

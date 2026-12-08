@@ -3531,6 +3531,10 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
 - Target app (total `^MISSING`): 2 -> 2. All four onboarding pages render
   and Continue goes through to "You're all set".
 
+## 2026-12-08 follow-up: HandBrake framework support
+
+Table and outline views distinguish local and outside-app drag masks, including an explicit disabled mask. The Mach-O negotiation regression passes; actual HandBrake advances beyond initialization of the presets outline.
+
 ## Foundation: NSThread lifecycle; _Concurrency: custom executors reachable
 
 - NSThread now has a full lifecycle: `init`, `initWithBlock:`,
