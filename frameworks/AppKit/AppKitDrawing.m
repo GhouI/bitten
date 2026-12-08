@@ -33,6 +33,55 @@ void bitten_display_close(uint32_t window);
 int bitten_display_set_style(uint32_t window, uint32_t flags, int32_t level);
 void bitten_display_order_front(uint32_t window);
 
+/* Hold pending AppKit redraws during a screen-update transaction. */
+static NSUInteger screenUpdateDepth, screenUpdateGeneration;
+static NSHashTable<NSWindow *> *deferredScreenWindows;
+
+static NSArray<NSWindow *> *take_deferred_screen_windows(void) {
+    NSArray<NSWindow *> *windows = deferredScreenWindows.allObjects;
+    deferredScreenWindows = nil;
+    return windows;
+}
+
+void NSDisableScreenUpdates(void) {
+    NSUInteger generation;
+    @synchronized([NSWindow class]) {
+        if (screenUpdateDepth++ != 0) return;
+        generation = ++screenUpdateGeneration;
+    }
+    /* A forgotten enable must not leave the display frozen indefinitely. */
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        NSArray<NSWindow *> *windows;
+        @synchronized([NSWindow class]) {
+            if (!screenUpdateDepth || generation != screenUpdateGeneration) return;
+            screenUpdateDepth = 0;
+            windows = take_deferred_screen_windows();
+        }
+        for (NSWindow *window in windows) [window displayIfNeeded];
+    });
+}
+
+void NSEnableScreenUpdates(void) {
+    NSArray<NSWindow *> *windows;
+    @synchronized([NSWindow class]) {
+        if (!screenUpdateDepth || --screenUpdateDepth) return;
+        windows = take_deferred_screen_windows();
+    }
+    if (windows.count)
+        dispatch_async(dispatch_get_main_queue(), ^{
+            for (NSWindow *window in windows) [window displayIfNeeded];
+        });
+}
+
+static BOOL defer_screen_window(NSWindow *window) {
+    @synchronized([NSWindow class]) {
+        if (!screenUpdateDepth) return NO;
+        if (!deferredScreenWindows) deferredScreenWindows = [NSHashTable weakObjectsHashTable];
+        [deferredScreenWindows addObject:window];
+        return YES;
+    }
+}
+
 /* ---- NSGraphicsContext ---------------------------------------------------- */
 int bn_blend_mode_for_operation(NSCompositingOperation op);
 
@@ -757,6 +806,7 @@ static const char kFullKey;  /* @YES: the next frame repaints everything */
 }
 static const char kDrawingKey;
 - (void)_bn_displayPending {
+    if (defer_screen_window(self)) return;
     /* A display asked for while this window draws (a view changing the
      * window as it draws) comes after this frame, not inside it. */
     if ([objc_getAssociatedObject(self, &kDrawingKey) boolValue]) {

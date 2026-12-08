@@ -5215,6 +5215,14 @@ Debugging aids:
 - Test: `tests/appkit/drawing.m`.
 - Target app (total `^MISSING`): 0 -> 0.
 
+## VLC: defer AppKit window updates during screen transactions
+
+VLC brackets its video-window transition with AppKit's screen update
+API. Pause redraws without dropping dirty regions, and resume queued
+windows after the outermost enable or a timeout. The Mach-O test
+verifies nested disables hold real view drawing until re-enabled.
+
+
 ## Regex: captured components make typed values; a red-zone allocator
 
 - Opening Settings ▸ Terminal ▸ Advanced Font Settings corrupted the heap
