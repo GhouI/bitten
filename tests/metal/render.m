@@ -178,6 +178,11 @@ int main(int argc, char **argv) {
         tp.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
         id<MTLRenderPipelineState> tinted = [dev newRenderPipelineStateWithDescriptor:tp error:&err];
         CHECK(tinted && !err);
+        tp.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
+        tp.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+        tp.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+        id<MTLRenderPipelineState> premul = [dev newRenderPipelineStateWithDescriptor:tp error:&err];
+        CHECK(premul && !err);
         id<MTLBuffer> tint = [dev newBufferWithLength:16 options:MTLResourceStorageModeShared];
         Vertex half[3] = {{-1, 1, 0, 0, 1, 1, 1, 1}, {1, 1, 0, 0, 1, 1, 1, 1}, {-1, -1, 0, 0, 1, 1, 1, 1}};
         id<MTLTexture> other = [dev newTextureWithDescriptor:td];
@@ -188,8 +193,12 @@ int main(int argc, char **argv) {
             {{0, 1, 0, 0.5f}, 0, target, {0, 128, 0, 128}},  /* half over black (alpha: one, zero) */
             {{0, 1, 0, 0.5f}, 1, target, {128, 255, 128, 128}}, /* half over white */
             {{0, 1, 0, 0.5f}, 1, other, {128, 255, 128, 128}},
+            {{0, 0, 0, 0}, 1, target, {255, 255, 255, 0}}, /* original blend replaces alpha */
+            {{0, 0, 0, 0}, 0.25, target, {64, 64, 64, 255}},
+            {{1, 0, 0, 0}, 0.25, target, {64, 64, 255, 255}},
+            {{0, 0, 0, 0.5f}, 1, target, {128, 128, 128, 255}},
         };
-        for (int i = 0; i < 6; i++) {
+        for (size_t i = 0; i < sizeof steps / sizeof steps[0]; i++) {
             memcpy(tint.contents, steps[i].tint, 16);
             MTLRenderPassDescriptor *p2 = [MTLRenderPassDescriptor renderPassDescriptor];
             p2.colorAttachments[0].texture = steps[i].t;
@@ -197,7 +206,7 @@ int main(int argc, char **argv) {
             p2.colorAttachments[0].clearColor = MTLClearColorMake(steps[i].clear, steps[i].clear, steps[i].clear, 1);
             id<MTLCommandBuffer> b = [q commandBuffer];
             enc = [b renderCommandEncoderWithDescriptor:p2];
-            [enc setRenderPipelineState:tinted];
+            [enc setRenderPipelineState:i < 7 ? tinted : premul];
             [enc setVertexBytes:half length:sizeof half atIndex:0];
             [enc setFragmentBuffer:tint offset:0 atIndex:0];
             [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -207,7 +216,7 @@ int main(int argc, char **argv) {
             pixel(steps[i].t, 1, 1, p);            /* inside the triangle (top left) */
             if (!(near(p[0], steps[i].want[0]) && near(p[1], steps[i].want[1]) && near(p[2], steps[i].want[2]) &&
                   near(p[3], steps[i].want[3])))
-                printf("tint step %d: %d %d %d %d\n", i, p[0], p[1], p[2], p[3]);
+                printf("tint step %zu: %d %d %d %d\n", i, p[0], p[1], p[2], p[3]);
             CHECK(near(p[0], steps[i].want[0]) && near(p[1], steps[i].want[1]) && near(p[2], steps[i].want[2]) &&
                   near(p[3], steps[i].want[3]));
             pixel(steps[i].t, 14, 14, p);          /* outside it: the clear colour */

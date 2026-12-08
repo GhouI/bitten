@@ -8339,3 +8339,13 @@ that scanline rather than repeating the four source-over calculations. A
 new background pixel or coverage value uses the original calculation.
 - Test: `tests/c/cg.c` compares a single span with single-column draws over
   two backgrounds, including partially covered edges.
+
+## Metal: leave the target untouched for a zero source-over fragment
+
+For premultiplied source-over, an all-zero shader result leaves the
+destination unchanged. On linear RGBA8 and BGRA8 targets skip the load,
+blend and store for that pixel after running the shader. Other formats
+and blend states still use the ordinary path, as does a nonzero RGB
+component even when source alpha is zero.
+- Test: `tests/metal/render.m` checks zero, nonzero RGB at zero alpha,
+  translucent black, and a blend state that replaces destination alpha.

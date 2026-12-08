@@ -531,6 +531,7 @@ typedef struct {
     MTLViewport vp;
     MTLScissorRect scissor;
     BOOL scissorSet;
+    BOOL zeroKeepsPixel;
     float blend[4];
     BOOL cleared;      /* the pass cleared its target (to clear) */
     float clear[4];
@@ -760,6 +761,8 @@ static void raster_triangle(DrawState *s, const VOut *v0, const VOut *v1, const 
             }
             float outbuf[16 * 4] __attribute__((aligned(16)));
             ff->_entry(args, outbuf);
+            if (s->zeroKeepsPixel && outbuf[3] == 0 && outbuf[0] == 0 && outbuf[1] == 0 && outbuf[2] == 0)
+                continue;
             write_fragment(s, x, y, outbuf);
         }
     }
@@ -995,7 +998,14 @@ static void draw_shaded(DrawState *s, MTLPrimitiveType type, NSUInteger start, N
 - (void)pushDebugGroup:(NSString *)s {}
 - (void)popDebugGroup {}
 - (void)insertDebugSignpost:(NSString *)s {}
-- (void)setRenderPipelineState:(id<MTLRenderPipelineState>)st { _s.p = (BNMTLPipeline *)st; }
+- (void)setRenderPipelineState:(id<MTLRenderPipelineState>)st {
+    BNMTLPipeline *p = (BNMTLPipeline *)st;
+    _s.p = p;
+    _s.zeroKeepsPixel = p && _s.target && (_s.target->format == F_BGRA8 || _s.target->format == F_RGBA8) &&
+        p->_blend && p->_opRGB == MTLBlendOperationAdd && p->_opA == MTLBlendOperationAdd &&
+        p->_srcRGB == MTLBlendFactorOne && p->_srcA == MTLBlendFactorOne &&
+        p->_dstRGB == MTLBlendFactorOneMinusSourceAlpha && p->_dstA == MTLBlendFactorOneMinusSourceAlpha;
+}
 static void set_buffer(Bindings *b, id buf, NSUInteger off, NSUInteger i) {
     if (i >= 31) return;
     b->buffers[i] = buf;
