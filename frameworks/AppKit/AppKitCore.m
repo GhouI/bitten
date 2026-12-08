@@ -34,6 +34,11 @@ NSApplication *NSApp;
 /* ---- NSResponder ---------------------------------------------------------- */
 
 @implementation NSResponder
+static char responder_menu_key;
+- (NSMenu *)menu { return objc_getAssociatedObject(self, &responder_menu_key); }
+- (void)setMenu:(NSMenu *)menu {
+    objc_setAssociatedObject(self, &responder_menu_key, menu, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 - (BOOL)acceptsFirstResponder { return NO; }
 - (BOOL)becomeFirstResponder { return YES; }
 - (BOOL)resignFirstResponder { return YES; }
@@ -852,6 +857,10 @@ static const char kMainKey;
 }
 - (NSMenu *)mainMenu { return _mainMenu; }
 - (void)setMainMenu:(NSMenu *)m { _mainMenu = m; }
+/* NSApplication's NSResponder menu is the app's main menu, not a separate
+ * contextual menu. Use the public accessors for subclasses of either side. */
+- (NSMenu *)menu { return self.mainMenu; }
+- (void)setMenu:(NSMenu *)menu { self.mainMenu = menu; }
 - (BOOL)isRunning { return _running; }
 - (BOOL)isActive { return _active; }
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)p {
