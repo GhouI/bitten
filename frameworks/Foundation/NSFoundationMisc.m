@@ -43,6 +43,9 @@ static NSString *env_locale(void) {
 + (NSLocale *)autoupdatingCurrentLocale { return [self currentLocale]; }
 + (NSLocale *)systemLocale { return [self localeWithLocaleIdentifier:@""]; }
 + (NSArray<NSString *> *)availableLocaleIdentifiers { return @[ @"en_US", @"en_GB", @"de_DE", @"fr_FR", @"ja_JP" ]; }
++ (NSLocaleLanguageDirection)characterDirectionForLanguage:(NSString *)language {
+    return (NSLocaleLanguageDirection)CFLocaleGetLanguageCharacterDirection((__bridge CFStringRef)language);
+}
 + (NSArray<NSString *> *)preferredLanguages {
     NSString *l = env_locale();
     return @[ [l stringByReplacingOccurrencesOfString:@"_" withString:@"-"] ];

@@ -825,9 +825,15 @@ NSString *_Nullable NSHomeDirectoryForUser(NSString *_Nullable userName);
 
 /* keys for displayNameForKey:value: (NSLocale.Key in Swift) */
 typedef NSString *NSLocaleKey NS_TYPED_ENUM NS_SWIFT_NAME(NSLocale.Key);
+typedef NS_ENUM(NSUInteger, NSLocaleLanguageDirection) {
+    NSLocaleLanguageDirectionUnknown = 0, NSLocaleLanguageDirectionLeftToRight,
+    NSLocaleLanguageDirectionRightToLeft, NSLocaleLanguageDirectionTopToBottom,
+    NSLocaleLanguageDirectionBottomToTop
+};
 /* Toll-free bridged to CFLocale; here a locale is its identifier. */
 __attribute__((swift_bridge("Foundation.Locale")))
 @interface NSLocale : NSObject <NSCopying>
++ (NSLocaleLanguageDirection)characterDirectionForLanguage:(NSString *)isoLanguageCode;
 + (instancetype)localeWithLocaleIdentifier:(NSString *)ident;
 - (instancetype)initWithLocaleIdentifier:(NSString *)string;
 @property (readonly, copy) NSString *localeIdentifier;

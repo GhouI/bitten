@@ -6264,6 +6264,13 @@ Debugging aids:
 
 Target app (total `^MISSING`): 0 -> 0.
 
+## VLC: language character orientation
+
+Centralize language orientation in CoreFoundation using ICU where
+available, with a language fallback on systems without ICU. NSLocale
+uses the same service for VLC's left-to-right or right-to-left layout.
+
+
 ## Codable differential test
 
 `tests/swiftlib/codbehaviour` (63 cases: JSON key, date, data and float strategies; nested, unkeyed and super containers; error paths; property list coders) found and fixed:
