@@ -245,6 +245,13 @@ static struct cxx_string *d_cxx_str_insert_n(struct cxx_string *s, size_t pos, c
 }
 DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertEmPKcm", d_cxx_str_insert_n);
 
+static struct cxx_string *d_cxx_str_insert_cstr(struct cxx_string *s, size_t pos, const char *p) {
+    if (pos > str_size(s)) dx_fatal("libc++: basic_string::insert position out of range");
+    return d_cxx_str_insert_n(s, pos, p, strlen(p));
+}
+DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertEmPKc", d_cxx_str_insert_cstr);
+
+
 static void d_cxx_str_grow_by(struct cxx_string *s, size_t old_cap, size_t delta_cap, size_t old_sz,
                               size_t n_copy, size_t n_del, size_t n_add) {
     size_t need = old_cap + delta_cap;
