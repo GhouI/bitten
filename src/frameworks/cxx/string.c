@@ -64,6 +64,17 @@ static inline void str_set_size(struct cxx_string *s, size_t n) {
     }
 }
 
+static size_t d_cxx_str_rfind_char(const struct cxx_string *s, char ch, size_t pos) {
+    const char *data = str_cdata(s);
+    size_t length = str_size(s);
+    size_t i = pos < length ? pos + 1 : length;
+    while (i) {
+        if (data[--i] == ch) return i;
+    }
+    return SIZE_MAX;
+}
+DX_EXPORT("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE5rfindEcm", d_cxx_str_rfind_char);
+
 static void str_init_empty(struct cxx_string *s) {
     memset(s, 0, sizeof *s);
 }
