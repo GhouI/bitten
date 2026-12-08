@@ -3,6 +3,7 @@
  * __sort, and basic Itanium C++ ABI exception/RTTI symbols. */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -11,6 +12,7 @@
 #include <string.h>
 #include <sys/random.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "dx.h"
 
@@ -343,6 +345,12 @@ static void d_cxx_thread_dtor(pthread_t *self) {
 }
 DX_EXPORT("__ZNSt3__16threadD1Ev", d_cxx_thread_dtor);
 DX_EXPORT("__ZNSt3__16threadD2Ev", d_cxx_thread_dtor);
+
+static unsigned d_cxx_thread_hardware_concurrency(void) {
+    long count = sysconf(_SC_NPROCESSORS_ONLN);
+    return count > 0 && (unsigned long)count <= UINT_MAX ? (unsigned)count : 0;
+}
+DX_EXPORT("__ZNSt3__16thread20hardware_concurrencyEv", d_cxx_thread_hardware_concurrency);
 
 static pthread_key_t cxx_tls_key;
 static pthread_once_t cxx_tls_once = PTHREAD_ONCE_INIT;
