@@ -194,6 +194,9 @@ CFURLRef CFURLCreateWithString(CFAllocatorRef, CFStringRef, CFURLRef base) CF_RE
 CFURLRef CFURLCreateWithFileSystemPath(CFAllocatorRef, CFStringRef, CFIndex pathStyle, Boolean isDirectory) CF_RETURNS_RETAINED;
 CFStringRef CFURLGetString(CFURLRef);
 
+CFArrayRef CFBundleCopyLocalizationsForPreferences(CFArrayRef localizations,
+                                                   CFArrayRef preferences) CF_RETURNS_RETAINED;
+
 /* CFAttributedString (src/frameworks/corefoundation/attributed.c). */
 typedef const struct CF_BRIDGED(id) __CFAttributedString *CFAttributedStringRef;
 typedef struct CF_BRIDGED_MUTABLE(id) __CFAttributedString *CFMutableAttributedStringRef;

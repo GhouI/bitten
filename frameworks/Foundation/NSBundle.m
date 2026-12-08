@@ -261,11 +261,17 @@ static NSDictionary *read_table(NSString *path) {
 + (NSArray<NSString *> *)preferredLocalizationsFromArray:(NSArray<NSString *> *)localizations
                                          forPreferences:(NSArray<NSString *> *)preferences {
     for (NSString *wanted in preferences ?: [NSLocale preferredLanguages]) {
-        NSString *language = [wanted componentsSeparatedByString:@"-"].firstObject;
-        for (NSString *have in localizations)
-            if ([have caseInsensitiveCompare:wanted] == NSOrderedSame) return @[ have ];
-        for (NSString *have in localizations)
-            if ([[have componentsSeparatedByString:@"-"].firstObject caseInsensitiveCompare:language] == NSOrderedSame) return @[ have ];
+        NSString *tag = [wanted stringByReplacingOccurrencesOfString:@"_" withString:@"-"];
+        NSString *language = [tag componentsSeparatedByString:@"-"].firstObject;
+        for (NSString *have in localizations) {
+            NSString *candidate = [have stringByReplacingOccurrencesOfString:@"_" withString:@"-"];
+            if ([candidate caseInsensitiveCompare:tag] == NSOrderedSame) return @[ have ];
+        }
+        for (NSString *have in localizations) {
+            NSString *candidate = [have stringByReplacingOccurrencesOfString:@"_" withString:@"-"];
+            if ([[candidate componentsSeparatedByString:@"-"].firstObject caseInsensitiveCompare:language]
+                    == NSOrderedSame) return @[ have ];
+        }
     }
     for (NSString *fallback in @[ @"en", @"English", @"Base" ])
         if ([localizations containsObject:fallback]) return @[ fallback ];
@@ -348,3 +354,10 @@ static NSDictionary *read_table(NSString *path) {
 }
 - (NSString *)description { return [NSString stringWithFormat:@"NSBundle <%@>%@", _path, _main ? @" (loaded)" : @""]; }
 @end
+
+
+CFArrayRef CFBundleCopyLocalizationsForPreferences(CFArrayRef localizations, CFArrayRef preferences) {
+    return (__bridge_retained CFArrayRef)[NSBundle
+        preferredLocalizationsFromArray:(__bridge NSArray *)localizations
+                        forPreferences:(__bridge NSArray *)preferences];
+}

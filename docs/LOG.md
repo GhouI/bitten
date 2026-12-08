@@ -11,6 +11,15 @@
 - A Mach-O test built with clang + ld64.lld (no Apple SDK) runs: chained
   fixups, a constructor and a thread-local variable.
 
+## VLC: CFBundle localization preferences
+
+VLC asks CFBundle to choose a localization from the advertised
+locale list. Delegate to Foundation's existing NSBundle selection,
+matching language tags case-insensitively with either "_" or "-"
+while returning the original identifier. A Mach-O fixture checks
+exact matches ahead of language fallback and English fallback.
+
+
 ## 2026-11-24: libSystem core (PR: libsystem-core)
 
 - Files (`fs.c`): Darwin `stat`/`statfs`/`dirent` layouts, open/fcntl/at-flag
