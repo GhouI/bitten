@@ -47,6 +47,7 @@ int IOPMCopyAssertionsByProcess(Ref *);
 int SecStaticCodeCreateWithPath(Ref, unsigned int, Ref *);
 int SecCodeCopySigningInformation(Ref, unsigned int, Ref *);
 int SecCodeCopyDesignatedRequirement(Ref, unsigned int, Ref *);
+int SecRequirementCreateWithString(Ref, unsigned int, Ref *);
 extern Ref kSecCodeInfoUnique, kSecTransformInputAttributeName, kSecDigestSHA1,
     kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
 int AuthorizationCreate(const void *, const void *, unsigned int, void **);
@@ -131,6 +132,10 @@ int main(void) {
     CHECK(SecCodeCopySigningInformation(code, 0, &info) == 0 && info);
     CHECK(CFDictionaryGetValue(info, kSecCodeInfoUnique) == NULL);
     CHECK(SecCodeCopyDesignatedRequirement(code, 0, &req) == -67062 && req == NULL);
+    req = code;
+    CHECK(SecRequirementCreateWithString(S("anchor apple"), 0, &req) == -4 && req == NULL);
+    req = code;
+    CHECK(SecRequirementCreateWithString(NULL, 0, &req) == -50 && req == NULL);
 
     /* authorization: refs yes, rights no */
     void *auth = NULL;

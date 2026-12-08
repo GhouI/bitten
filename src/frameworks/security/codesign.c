@@ -128,6 +128,16 @@ static OSStatus d_SecCodeCopyDesignatedRequirement(struct sec_code *code, uint32
 }
 DX_FN(SecCodeCopyDesignatedRequirement);
 
+static OSStatus d_SecRequirementCreateWithString(const void *text, uint32_t flags, const void **req) {
+    if (!req) return ERR_PARAM;
+    *req = NULL;
+    if (!text || flags || d_CFGetTypeID(text) != CF_STRING) return ERR_PARAM;
+    /* No Darwin code-requirement compiler or trust engine is available. Do
+     * not supply a NULL/empty requirement as a successful result. */
+    return ERR_UNIMPLEMENTED;
+}
+DX_FN(SecRequirementCreateWithString);
+
 static OSStatus d_SecStaticCodeCheckValidity(struct sec_code *code, uint32_t flags, const void *req) {
     return ERR_CS_UNSIGNED;
 }
