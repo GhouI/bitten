@@ -541,7 +541,8 @@ DX_FN(perror);
 DX_PASS(getenv); DX_PASS(setenv); DX_PASS(unsetenv); DX_PASS(putenv);
 DX_PASS(arc4random); DX_PASS(arc4random_buf); DX_PASS(arc4random_uniform);
 DX_PASS(random); DX_PASS(srandom); DX_PASS(rand); DX_PASS(srand); DX_PASS(rand_r);
-DX_PASS(drand48); DX_PASS(srand48); DX_PASS(lrand48);
+DX_PASS(drand48); DX_PASS(srand48); DX_PASS(lrand48); DX_PASS(mrand48);
+DX_PASS(erand48); DX_PASS(nrand48); DX_PASS(jrand48); DX_PASS(seed48); DX_PASS(lcong48);
 static void d_srandomdev(void) {
     unsigned seed = 0;
     if (getrandom(&seed, sizeof seed, 0) != sizeof seed) seed = (unsigned)getpid();
