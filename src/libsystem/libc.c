@@ -710,9 +710,10 @@ DX_PASS(fmin); DX_PASS(fmax); DX_PASS(copysign); DX_PASS(nan); DX_PASS(remainder
 DX_PASS(acosh); DX_PASS(asinh); DX_PASS(atanh); DX_PASS(erf); DX_PASS(erfc);
 DX_PASS(fdim); DX_PASS(j0); DX_PASS(j1); DX_PASS(jn); DX_PASS(y0); DX_PASS(y1); DX_PASS(yn);
 DX_PASS(lgamma); DX_PASS(lgamma_r); DX_PASS(tgamma); DX_PASS(logb);
-DX_PASS(nextafter); DX_PASS(nexttoward); DX_PASS(scalb); DX_PASS(scalbln);
-DX_PASS(sinf); DX_PASS(cosf); DX_PASS(tanf); DX_PASS(expf); DX_PASS(logf); DX_PASS(powf);
-DX_PASS(sqrtf); DX_PASS(floorf); DX_PASS(ceilf); DX_PASS(roundf); DX_PASS(truncf);
+DX_PASS(nextafter); DX_PASS(nexttoward); DX_PASS(scalb); DX_PASS(scalbln); DX_PASS(scalbn);
+DX_PASS(sinf); DX_PASS(cosf); DX_PASS(tanf); DX_PASS(asinf); DX_PASS(acosf); DX_PASS(atanf);
+DX_PASS(expf); DX_PASS(exp2f); DX_PASS(logf); DX_PASS(powf); DX_PASS(sqrtf); DX_PASS(cbrtf);
+DX_PASS(floorf); DX_PASS(ceilf); DX_PASS(roundf); DX_PASS(truncf); DX_PASS(ldexpf); DX_PASS(scalbnf);
 DX_PASS(fmodf); DX_PASS(fabsf); DX_PASS(atan2f); DX_PASS(log2f); DX_PASS(log10f);
 DX_PASS(fminf); DX_PASS(fmaxf); DX_PASS(lroundf); DX_PASS(rintf); DX_PASS(hypotf);
 DX_PASS(fma); DX_PASS(fmaf); DX_PASS(remainderf); DX_PASS(nearbyintf);

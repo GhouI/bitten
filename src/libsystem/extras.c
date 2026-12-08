@@ -283,6 +283,22 @@ static int d___fpclassifyf(float x) {
     }
 }
 DX_FN(__fpclassifyf);
+static int d___isfinited(double x) { return isfinite(x) != 0; }
+DX_FN(__isfinited);
+static int d___isfinitef(float x) { return isfinite(x) != 0; }
+DX_FN(__isfinitef);
+static int d___isinfd(double x) { return isinf(x) != 0; }
+DX_FN(__isinfd);
+static int d___isinff(float x) { return isinf(x) != 0; }
+DX_FN(__isinff);
+static int d___isnand(double x) { return isnan(x) != 0; }
+DX_FN(__isnand);
+static int d___isnanf(float x) { return isnan(x) != 0; }
+DX_FN(__isnanf);
+static int d___isnormald(double x) { return isnormal(x) != 0; }
+DX_FN(__isnormald);
+static int d___isnormalf(float x) { return isnormal(x) != 0; }
+DX_FN(__isnormalf);
 static double d___exp10(double x) { return exp10(x); }
 DX_FN(__exp10);
 static float d___exp10f(float x) { return exp10f(x); }
