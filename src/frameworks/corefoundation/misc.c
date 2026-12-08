@@ -24,6 +24,9 @@ CF_STRING_CONSTANT(kCFErrorDescriptionKey);
 CF_STRING_CONSTANT(kCFLocaleIdentifier);
 CF_STRING_CONSTANT(kCFLocaleLanguageCode);
 CF_STRING_CONSTANT(kCFLocaleCountryCode);
+CF_STRING_CONSTANT(kCFURLVolumeLocalizedNameKey);
+CF_STRING_CONSTANT(kCFURLVolumeIsLocalKey);
+CF_STRING_CONSTANT(kCFURLVolumeIsEjectableKey);
 
 __attribute__((constructor)) static void cf_init_strings(void) {
     d_kCFErrorDomainPOSIX = d___CFStringMakeConstantString("NSPOSIXErrorDomain");
@@ -36,6 +39,9 @@ __attribute__((constructor)) static void cf_init_strings(void) {
     d_kCFLocaleIdentifier = d___CFStringMakeConstantString("kCFLocaleIdentifier");
     d_kCFLocaleLanguageCode = d___CFStringMakeConstantString("kCFLocaleLanguageCode");
     d_kCFLocaleCountryCode = d___CFStringMakeConstantString("kCFLocaleCountryCode");
+    d_kCFURLVolumeLocalizedNameKey = d___CFStringMakeConstantString("kCFURLVolumeLocalizedNameKey");
+    d_kCFURLVolumeIsLocalKey = d___CFStringMakeConstantString("kCFURLVolumeIsLocalKey");
+    d_kCFURLVolumeIsEjectableKey = d___CFStringMakeConstantString("kCFURLVolumeIsEjectableKey");
 }
 
 struct cf_date {
@@ -559,6 +565,120 @@ static struct cf_url *d_CFURLCreateFromFileSystemRepresentation(const void *allo
     return u;
 }
 DX_FN(CFURLCreateFromFileSystemRepresentation);
+
+struct cf_volume_enumerator {
+    struct cf_object head;
+    struct cf_url **urls;
+    size_t count, index, capacity;
+    int skip_hidden, failed;
+};
+static void volume_enum_destroy(void *object) {
+    struct cf_volume_enumerator *e = object;
+    for (size_t i = 0; i < e->count; i++) d_CFRelease(e->urls[i]);
+    free(e->urls);
+}
+static const struct cf_ops volume_enum_ops = { .destroy = volume_enum_destroy };
+CF_TYPE_ID(CFURLEnumerator, CF_URL_ENUMERATOR);
+
+static int add_volume(const char *path, int hidden, int local, void *context) {
+    (void)local;
+    struct cf_volume_enumerator *e = context;
+    if (hidden && e->skip_hidden) return 1;
+    struct cf_url *url = file_url(e->head.allocator, path, 1, NULL);
+    if (!url) { e->failed = 1; return 0; }
+    for (size_t i = 0; i < e->count; i++) {
+        if (d_CFEqual(url, e->urls[i])) { d_CFRelease(url); return 1; }
+    }
+    if (e->count == e->capacity) {
+        size_t cap = e->capacity ? 2 * e->capacity : 8;
+        struct cf_url **new_urls = realloc(e->urls, cap * sizeof(*new_urls));
+        if (!new_urls) {
+            d_CFRelease(url);
+            e->failed = 1;
+            return 0;
+        }
+        e->urls = new_urls;
+        e->capacity = cap;
+    }
+    e->urls[e->count++] = url;
+    return 1;
+}
+
+static struct cf_volume_enumerator *d_CFURLEnumeratorCreateForMountedVolumes(
+    const void *allocator, unsigned long options, const struct cf_array *property_keys) {
+    /* Metadata is looked up on demand by CFURLCopyResourcePropertyForKey. */
+    (void)property_keys;
+    struct cf_volume_enumerator *e = cf_alloc(allocator, sizeof(*e), CF_URL_ENUMERATOR, &volume_enum_ops);
+    if (!e) return NULL;
+    e->skip_hidden = (options & (1u << 1)) != 0;
+    if (dx_visit_directory_mounts(add_volume, e) < 0 || e->failed) {
+        d_CFRelease(e);
+        return NULL;
+    }
+    return e;
+}
+DX_FN(CFURLEnumeratorCreateForMountedVolumes);
+
+static unsigned long d_CFURLEnumeratorGetNextURL(struct cf_volume_enumerator *e,
+                                                 const struct cf_url **url, void **error) {
+    enum { success = 1, end = 2 };
+    if (error) *error = NULL;
+    if (url) *url = NULL;
+    if (!e || e->index == e->count) return end;
+    if (url) *url = e->urls[e->index];
+    ++e->index;
+    return success;
+}
+DX_FN(CFURLEnumeratorGetNextURL);
+
+
+struct found_volume { const char *url_path; char *root; size_t length; int local; };
+static int find_volume(const char *path, int hidden, int local, void *arg) {
+    (void)hidden;
+    struct found_volume *found = arg;
+    size_t n = strlen(path);
+    if (n <= found->length || strncmp(path, found->url_path, n) ||
+        (n != 1 && found->url_path[n] != '/' && found->url_path[n])) return 1;
+    char *root = strdup(path);
+    if (!root) return 0;
+    free(found->root);
+    found->root = root;
+    found->length = n;
+    found->local = local;
+    return 1;
+}
+
+static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
+                                                  const struct cf_string *key,
+                                                  const void **value, void **error) {
+    if (error) *error = NULL;
+    if (!value) return 0;
+    *value = NULL;
+    if (!key) return 0;
+    Boolean want_name = d_CFEqual(key, d_kCFURLVolumeLocalizedNameKey);
+    Boolean want_local = d_CFEqual(key, d_kCFURLVolumeIsLocalKey);
+    if (!want_name && !want_local) return 0; /* Linux mount tables don't say whether a drive can eject. */
+    char *path = url_path(url, 0);
+    if (!path || path[0] != '/') { free(path); return 0; }
+    struct found_volume found = { .url_path = path };
+    dx_visit_directory_mounts(find_volume, &found);
+    if (found.root) {
+        if (want_name) {
+            const char *name = strrchr(found.root, '/');
+            if (!name || !name[1]) name = found.root;
+            else ++name;
+            *value = d_CFStringCreateWithCString(NULL, name, CF_UTF8);
+        } else {
+            const void **boolean = dx_registry_lookup(found.local ? "_kCFBooleanTrue" : "_kCFBooleanFalse");
+            if (boolean) *value = d_CFRetain(*boolean);
+        }
+    }
+    free(found.root);
+    free(path);
+    return *value != NULL;
+}
+DX_FN(CFURLCopyResourcePropertyForKey);
+
 
 static struct cf_url *d_CFURLCopyAbsoluteURL(const struct cf_url *url) {
     return url ? (struct cf_url *)d_CFRetain(url) : NULL;
