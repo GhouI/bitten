@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "cf.h"
+#include "locale_ids.h"
 
 #define CF_STRING_CONSTANT(name) \
     static const struct cf_string *d_##name; \
@@ -213,6 +214,41 @@ static struct cf_locale *d_CFLocaleCopyCurrent(void) {
     return locale;
 }
 DX_FN(CFLocaleCopyCurrent);
+
+static struct cf_array *d_CFLocaleCopyAvailableLocaleIdentifiers(void) {
+    const size_t capacity = sizeof locale_ids / sizeof *locale_ids;
+    const void **items = calloc(capacity, sizeof *items);
+    if (!items) return NULL;
+    size_t count = 0;
+    while (count < capacity) {
+        items[count] = d_CFStringCreateWithCString(NULL, locale_ids[count], CF_UTF8);
+        if (!items[count]) break;
+        count++;
+    }
+    struct cf_array *result = count == capacity ?
+        d_CFArrayCreate(NULL, items, (CFIndex)count, &d_kCFTypeArrayCallBacks) : NULL;
+    for (size_t i = 0; i < count; i++) d_CFRelease(items[i]);
+    free(items);
+    return result;
+}
+DX_FN(CFLocaleCopyAvailableLocaleIdentifiers);
+
+static struct cf_array *d_CFLocaleCopyPreferredLanguages(void) {
+    struct cf_locale *locale = d_CFLocaleCopyCurrent();
+    if (!locale) return NULL;
+    const char *identifier = d_CFStringGetCStringPtr(locale->identifier, CF_UTF8);
+    char *lang = identifier ? strdup(identifier) : NULL;
+    d_CFRelease(locale);
+    if (!lang) return NULL;
+    for (char *p = lang; *p; p++) if (*p == '_') *p = '-';
+    const void *name = d_CFStringCreateWithCString(NULL, lang, CF_UTF8);
+    free(lang);
+    if (!name) return NULL;
+    struct cf_array *result = d_CFArrayCreate(NULL, &name, 1, &d_kCFTypeArrayCallBacks);
+    d_CFRelease(name);
+    return result;
+}
+DX_FN(CFLocaleCopyPreferredLanguages);
 
 static const struct cf_string *d_CFLocaleGetIdentifier(const struct cf_locale *locale) {
     return locale ? locale->identifier : NULL;

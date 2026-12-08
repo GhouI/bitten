@@ -96,6 +96,9 @@ Boolean CFEqual(CFTypeRef a, CFTypeRef b);
 CFHashCode CFHash(CFTypeRef cf);
 CFStringRef CFCopyDescription(CFTypeRef cf) CF_RETURNS_RETAINED;
 
+CFArrayRef CFLocaleCopyAvailableLocaleIdentifiers(void) CF_RETURNS_RETAINED;
+CFArrayRef CFLocaleCopyPreferredLanguages(void) CF_RETURNS_RETAINED;
+
 CFTypeID CFStringGetTypeID(void);
 CFStringRef CFStringCreateWithCString(CFAllocatorRef, const char *, CFStringEncoding) CF_RETURNS_RETAINED;
 CFStringRef CFStringCreateWithBytes(CFAllocatorRef, const uint8_t *, CFIndex, CFStringEncoding, Boolean) CF_RETURNS_RETAINED;
@@ -189,6 +192,7 @@ CFStringRef CFErrorGetDomain(CFErrorRef);
 CFIndex CFErrorGetCode(CFErrorRef);
 CFDictionaryRef CFErrorCopyUserInfo(CFErrorRef) CF_RETURNS_RETAINED;
 CFStringRef CFErrorCopyDescription(CFErrorRef) CF_RETURNS_RETAINED;
+
 
 CFURLRef CFURLCreateWithString(CFAllocatorRef, CFStringRef, CFURLRef base) CF_RETURNS_RETAINED;
 CFURLRef CFURLCreateWithFileSystemPath(CFAllocatorRef, CFStringRef, CFIndex pathStyle, Boolean isDirectory) CF_RETURNS_RETAINED;
