@@ -32,6 +32,14 @@
 - Tests: `files`, `threads` (TSD destructors, static-initialised mutex/cond,
   TLV per thread, `SA_SIGINFO` delivery).
 
+## VLC: deferred pthread cancellation
+
+VLC's core disables cancellation during startup. Translate Darwin's
+cancellation-state values and cancelled join sentinel, and route
+requests via the existing Darwin wrapper's host pthread handle. A
+Mach-O test verifies a request deferred while disabled and delivered
+at a cancellation point after re-enabling it.
+
 ## 2026-11-24: sockets, kqueue, Go binaries (PR: net-kqueue)
 
 - `net.c`: BSD `sockaddr` (length byte, `AF_INET6` = 30), socket-option and

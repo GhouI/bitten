@@ -259,10 +259,29 @@ DX_FN(pthread_create);
 static int d_pthread_join(struct dx_thread *t, void **result) {
     if (!t) return 3;
     int r = pthread_join((pthread_t)t->host, result);
-    if (!r) free(t);
+    if (!r) {
+        if (result && *result == PTHREAD_CANCELED) *result = (void *)1; /* Darwin PTHREAD_CANCELED */
+        free(t);
+    }
     return dx_errno_to_darwin(r);
 }
 DX_FN(pthread_join);
+
+static int d_pthread_setcancelstate(int state, int *previous) {
+    /* Darwin uses enabled = 1, disabled = 0; glibc uses the reverse. */
+    if (state != 0 && state != 1) return 22;
+    int old;
+    int r = pthread_setcancelstate(state == 1 ? PTHREAD_CANCEL_ENABLE : PTHREAD_CANCEL_DISABLE, &old);
+    if (!r && previous) *previous = old == PTHREAD_CANCEL_ENABLE ? 1 : 0;
+    return dx_errno_to_darwin(r);
+}
+DX_FN(pthread_setcancelstate);
+
+static int d_pthread_cancel(struct dx_thread *t) {
+    return t ? dx_errno_to_darwin(pthread_cancel((pthread_t)t->host)) : 3;
+}
+DX_FN(pthread_cancel);
+DX_PASS(pthread_testcancel);
 
 static int d_pthread_detach(struct dx_thread *t) {
     if (!t) return 3;
