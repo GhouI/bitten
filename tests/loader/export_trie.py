@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Exercise legacy ld64 export-trie empty leaf edges (e.g. VLC's libvlccore)."""
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def uleb(n):
+    buf = bytearray()
+    while n >= 128:
+        buf.append(128 | (n & 127))
+        n >>= 7
+    buf.append(n)
+    return bytes(buf)
+
+
+def encode_trie(nodes):
+    """Encode a list of (terminal_bytes, [(edge_bytes, child_idx), ...]) nodes."""
+    offsets = [0] * len(nodes)
+    for _ in range(16):
+        cur = 0
+        encoded = []
+        changed = False
+        for i, (term, edges) in enumerate(nodes):
+            if offsets[i] != cur:
+                offsets[i] = cur
+                changed = True
+            buf = bytearray(uleb(len(term)) + term + bytes([len(edges)]))
+            for edge, child in edges:
+                buf += edge + b"\x00" + uleb(offsets[child])
+            encoded.append(bytes(buf))
+            cur += len(buf)
+        if not changed:
+            return b"".join(encoded)
+    raise RuntimeError("export trie offsets did not converge")
+
+
+def make_legacy_trie(lib, empty_edge_first):
+    data = bytearray(lib.read_bytes())
+    offset = 32  # mach_header_64
+    ncmds = struct.unpack_from("<I", data, 16)[0]
+    symtab = None
+    export_field = None
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from("<II", data, offset)
+        if cmd == 0x2:  # LC_SYMTAB
+            symtab = struct.unpack_from("<IIII", data, offset + 8)
+        elif cmd in (0x22, 0x80000022):  # LC_DYLD_INFO[_ONLY]
+            export_field = offset + 40
+        elif cmd == 0x80000033:  # LC_DYLD_EXPORTS_TRIE
+            export_field = offset + 8
+        offset += size
+
+    assert symtab is not None and export_field is not None
+    symoff, nsyms, stroff, _ = symtab
+
+    values = {}
+    for i in range(nsyms):
+        nameoff, _, _, _, value = struct.unpack_from("<IBBHQ", data, symoff + 16 * i)
+        start = stroff + nameoff
+        name = bytes(data[start:data.index(0, start)])
+        values[name] = value
+
+    def term_bytes(name):
+        return b"\x00" + uleb(values[name])
+
+    # Place the exact-name export _pick under an empty child edge of the
+    # non-terminal _pick node, alongside the longer _pick_long child.
+    branch_edges = [(b"", 3), (b"_long", 2)] if empty_edge_first else [(b"_long", 2), (b"", 3)]
+    trie = encode_trie([
+        (b"", [(b"_pick", 1)]),          # 0: root
+        (b"", branch_edges),             # 1: _pick (non-terminal)
+        (term_bytes(b"_pick_long"), []), # 2: _pick_long terminal
+        (term_bytes(b"_pick"), []),      # 3: _pick terminal via empty edge
+    ])
+
+    trieoff, reserved = struct.unpack_from("<II", data, export_field)
+    assert len(trie) <= reserved, f"trie {len(trie)} > reserved {reserved}"
+    data[trieoff:trieoff + len(trie)] = trie
+    struct.pack_into("<I", data, export_field + 4, len(trie))
+    lib.write_bytes(data)
+
+
+def main():
+    mrun, cc, ld, sdk = sys.argv[1:]
+    cc = [cc, "-target", "x86_64-apple-macos11", "-c"]
+    ld = [ld, "-arch", "x86_64", "-platform_version", "macos", "11.0", "11.0"]
+
+    with tempfile.TemporaryDirectory(prefix="bitten-export-trie-") as tmp:
+        tmp = Path(tmp)
+        (tmp / "lib.c").write_text(
+            "int pick(void) { return 17; }\n"
+            "int pick_long(void) { return 23; }\n"
+            "int reserve_linkedit_trie_space(void) { return 0; }\n"
+        )
+        (tmp / "test.c").write_text(
+            "extern int pick(void), pick_long(void);\n"
+            "int main(void) { return pick() != 17 || pick_long() != 23; }\n"
+        )
+        subprocess.run([*cc, tmp / "lib.c", "-o", tmp / "lib.o"], check=True)
+        subprocess.run([*cc, tmp / "test.c", "-o", tmp / "test.o"], check=True)
+
+        for empty_first in (False, True):
+            lib = tmp / f"liblegacy_{int(empty_first)}.dylib"
+            exe = tmp / f"test_{int(empty_first)}"
+            subprocess.run([*ld, "-dylib", "-install_name", f"@loader_path/{lib.name}",
+                            "-o", lib, tmp / "lib.o"], check=True)
+            subprocess.run([*ld, "-e", "_main", "-L" + sdk, "-lSystem",
+                            "-o", exe, tmp / "test.o", lib], check=True)
+            make_legacy_trie(lib, empty_edge_first=empty_first)
+            subprocess.run([mrun, "--check", exe], check=True)
+            subprocess.run([mrun, exe], check=True)
+
+    print("export trie ok")
+
+
+if __name__ == "__main__":
+    main()
