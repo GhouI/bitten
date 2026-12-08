@@ -1981,6 +1981,9 @@ typedef NS_ENUM(NSUInteger, NSDateFormatterStyle) {
 typedef NS_ENUM(NSUInteger, NSDateFormatterBehavior) {
     NSDateFormatterBehaviorDefault = 0, NSDateFormatterBehavior10_0 = 1000, NSDateFormatterBehavior10_4 = 1040,
 } NS_SWIFT_NAME(DateFormatter.Behavior);
+extern NSString *const NSCalendarIdentifierGregorian;
+extern NSString *const NSGregorianCalendar;
+
 typedef NS_OPTIONS(NSUInteger, NSCalendarUnit) {
     NSCalendarUnitEra = 1UL << 1, NSCalendarUnitYear = 1UL << 2, NSCalendarUnitMonth = 1UL << 3,
     NSCalendarUnitDay = 1UL << 4, NSCalendarUnitHour = 1UL << 5, NSCalendarUnitMinute = 1UL << 6,
