@@ -1465,6 +1465,26 @@ struct method_description {
     SEL name;
     const char *types;
 };
+static struct method_description *d_protocol_copyMethodDescriptionList(struct protocol *p,
+    char required, char instance, unsigned *out_count) {
+    if (out_count) *out_count = 0;
+    if (!p) return NULL;
+    void *raw = instance ? (required ? p->instance_methods : p->opt_instance_methods)
+                         : (required ? p->class_methods : p->opt_class_methods);
+    struct mlist *l = convert_methods(raw);
+    if (!l || l->count <= 0) { free(l); return NULL; }
+    unsigned n = (unsigned)l->count;
+    struct method_description *out = calloc((size_t)n + 1, sizeof(*out));
+    if (out) {
+        for (unsigned i = 0; i < n; i++)
+            out[i] = (struct method_description){ l->m[i].name, l->m[i].types };
+        if (out_count) *out_count = n;
+    }
+    free(l);
+    return out;
+}
+DX_FN(protocol_copyMethodDescriptionList);
+
 static struct method_description d_protocol_getMethodDescription(struct protocol *p, SEL sel, char required,
                                                                  char instance) {
     struct method_description d = {NULL, NULL};
