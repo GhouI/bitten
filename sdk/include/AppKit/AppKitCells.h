@@ -7,6 +7,7 @@
 typedef NS_ENUM(NSUInteger, NSCellType) { NSNullCellType = 0, NSTextCellType = 1, NSImageCellType = 2 };
 
 @interface NSCell : NSObject <NSCopying>
+@property NSUserInterfaceLayoutDirection userInterfaceLayoutDirection;
 - (instancetype)init;
 - (instancetype)initTextCell:(NSString *)string;
 - (instancetype)initImageCell:(nullable NSImage *)image;
