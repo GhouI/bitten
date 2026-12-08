@@ -647,10 +647,34 @@ int bitten_display_present_rect(uint32_t id, const void *pixels, size_t width, s
         return bitten_display_present(id, pixels, width, height, row_bytes, bitmap_info, x, y, title);
     }
     if (patch) {
-        for (size_t r = 0; r < rh; r++)
-            memcpy(w->rgba + ((ry + r) * width + rx) * 4, patch + r * rw * 4, rw * 4);
+        size_t left = rw, right = 0, top = rh, bottom = 0;
+        for (size_t r = 0; r < rh; r++) {
+            uint8_t *old = w->rgba + ((ry + r) * width + rx) * 4;
+            const uint8_t *src = patch + r * rw * 4;
+            if (!memcmp(old, src, rw * 4)) continue;
+            size_t lo = 0, hi = rw;
+            while (lo + 16 <= hi && !memcmp(old + lo * 4, src + lo * 4, 64)) lo += 16;
+            while (hi - lo >= 16 && !memcmp(old + (hi - 16) * 4, src + (hi - 16) * 4, 64)) hi -= 16;
+            while (!memcmp(old + lo * 4, src + lo * 4, 4)) lo++;
+            while (!memcmp(old + (hi - 1) * 4, src + (hi - 1) * 4, 4)) hi--;
+            memcpy(old + lo * 4, src + lo * 4, (hi - lo) * 4);
+            if (lo < left) left = lo;
+            if (hi > right) right = hi;
+            if (r < top) top = r;
+            bottom = r + 1;
+        }
+        if (right) {
+            rx += left; ry += top;
+            rw = right - left; rh = bottom - top;
+        } else {
+            rx = ry = rw = rh = 0;
+        }
     }
     free(patch);
+    if (!rw && !rh && w->x == (int32_t)x && w->y == (int32_t)y && !strcmp(w->title, title ? title : "")) {
+        pthread_mutex_unlock(&display_lock);
+        return 0;
+    }
     w->x = (int32_t)x;
     w->y = (int32_t)y;
     snprintf(w->title, sizeof w->title, "%s", title ? title : "");

@@ -8330,3 +8330,14 @@ The benchmark needs Python 3 with `python-xlib` and an X server with XTEST.
 
 - Test: `xvfb-run -a python3 tests/display/x11-bench.py` uses a synthetic
   window to check key and scroll responses, no-change trials and ROI bounds.
+
+## Display: present only changed pixels of a partial repaint
+
+A moving clip view and its document can invalidate nearly the whole pane
+while only a few columns of the final image change. Compare the converted
+rows of a partial repaint to the retained display frame and send the bounding
+rectangle of the differences. This compares the final composition, including
+overlapping views. A new or resized window still gets a complete frame;
+an unchanged image can still update the window title and position.
+- Test: `tests/c/display.c` repaints the whole bitmap after changing two
+  retained pixels, checks the rectangle and its bytes on the wire, then resizes.

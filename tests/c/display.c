@@ -154,6 +154,13 @@ int main(void) {
     CHECK(read_some(fd, msg, plen) == plen && msg[0] == 3 && msg[1] == 7 && msg[13] == 4 && msg[17] == 3);
     CHECK(msg[39] == 1 && msg[43] == 1 && msg[47] == 2 && msg[51] == 1);   /* x 1, y 1, 2 wide, 1 high */
     CHECK(msg[55] == 0 && msg[56] == 0 && msg[57] == 255 && msg[58] == 255); /* blue */
+    CGContextSetRGBFillColor(ctx, 1, 0, 0, 1);
+    CGContextFillRect(ctx, all);
+    CHECK(bitten_display_present_rect(7, CGBitmapContextGetData(ctx), 4, 3, CGBitmapContextGetBytesPerRow(ctx),
+                                      2 | 0x2000, 40, 30, "Test", 0, 0, 4, 3) == 0);
+    CHECK(read_some(fd, hdr, 2) == 2 && hdr[1] == plen && read_some(fd, msg, plen) == plen);
+    CHECK(msg[0] == 3 && msg[39] == 1 && msg[43] == 1 && msg[47] == 2 && msg[51] == 1);
+    CHECK(msg[55] == 255 && msg[56] == 0 && msg[57] == 0 && msg[58] == 255);
     /* a size the window does not have is presented whole */
     CHECK(bitten_display_present_rect(7, CGBitmapContextGetData(ctx), 2, 3, CGBitmapContextGetBytesPerRow(ctx),
                                       2 | 0x2000, 40, 30, "Test", 0, 0, 1, 1) == 0);
