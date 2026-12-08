@@ -16,7 +16,7 @@ FROM ubuntu:24.04 AS build
 # Combine, ...); without it the image has no Swift and Swift apps cannot start.
 ARG SWIFT=6.3.1
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev make clang lld python3 \
-        ca-certificates curl binutils libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev \
+        ca-certificates curl binutils libcurl4-openssl-dev libedit2 libopenal1 libgcc-13-dev libncurses-dev \
         libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev pkg-config tzdata zlib1g-dev libx11-dev \
     && rm -rf /var/lib/apt/lists/* \
     && case "$(uname -m)" in x86_64) p=ubuntu24.04 ;; aarch64) p=ubuntu24.04-aarch64 ;; *) exit 1 ;; esac \
@@ -46,7 +46,7 @@ RUN make -j"$(nproc)" BUILD=/out check && make check-dmgx
 
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        python3 zsh procps less ca-certificates libx11-6 \
+        python3 zsh procps less ca-certificates libx11-6 libopenal1 \
         # Metal: tools/metal-compile.py builds an app's shaders with clang
         # (it reads Apple's AIR) into a shared object on first use
         clang libc6-dev binutils \
