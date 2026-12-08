@@ -8282,6 +8282,10 @@ that now.
   locales, styles and templates).
 Target app (total `^MISSING`): 0 -> 0.
 
+## 2026-12-08 follow-up: HandBrake framework support
+
+Implement the shared Touch Bar model: lazy responder construction, delegate items and caching, custom views, identifiers and spacer items. Linux does not provide a physical Touch Bar. Mach-O regression passes and HandBrake advances to keyboard focus recalculation.
+
 ## Person names
 
 New: `PersonNameComponents`, `PersonNameComponentsFormatter` and
