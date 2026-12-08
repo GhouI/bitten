@@ -365,6 +365,8 @@ __attribute__((swift_bridge("Swift.Array")))
 - (NSArray<ObjectType> *)subarrayWithRange:(NSRange)range;
 - (NSString *)componentsJoinedByString:(NSString *)separator;
 - (BOOL)isEqualToArray:(NSArray<ObjectType> *)other;
+- (void)makeObjectsPerformSelector:(SEL)selector;
+- (void)makeObjectsPerformSelector:(SEL)selector withObject:(nullable id)argument;
 - (void)enumerateObjectsUsingBlock:(void (^)(ObjectType obj, NSUInteger idx, BOOL *stop))block;
 - (NSArray<ObjectType> *)sortedArrayUsingComparator:(NSComparator)comparator;
 - (NSArray<ObjectType> *)sortedArrayWithOptions:(NSSortOptions)opts usingComparator:(NSComparator)comparator;

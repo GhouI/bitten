@@ -186,6 +186,14 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
     return other == self || ([other isKindOfClass:[NSArray class]] && [self isEqualToArray:other]);
 }
 - (NSUInteger)hash { return self.count; }
+- (void)makeObjectsPerformSelector:(SEL)selector {
+    for (id object in [self copy])
+        ((void (*)(id, SEL))objc_msgSend)(object, selector);
+}
+- (void)makeObjectsPerformSelector:(SEL)selector withObject:(id)argument {
+    for (id object in [self copy])
+        ((void (*)(id, SEL, id))objc_msgSend)(object, selector, argument);
+}
 - (void)enumerateObjectsUsingBlock:(void (^)(id, NSUInteger, BOOL *))block {
     BOOL stop = NO;
     NSUInteger n = self.count;

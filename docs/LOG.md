@@ -8317,3 +8317,7 @@ script. That gives 358 sets as code point ranges (ExemplarSets.swift).
 - Test: tests/swiftlib/exemplar.swift (letters each language has and
   lacks).
 Target app (total `^MISSING`): 0 -> 0.
+
+## 2026-12-08: HandBrake compatibility
+
+Implement the generic NSArray selector-dispatch methods with zero or one object argument. The Mach-O regression checks dispatch, repeated objects, and nil arguments. The actual HandBrake workflow advances to invocation-based undo, which this fix does not implement.
