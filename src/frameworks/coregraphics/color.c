@@ -102,7 +102,7 @@ DX_FN(CGColorSpaceCreateDeviceRGB);
 static struct cg_colorspace *d_CGColorSpaceCreateDeviceGray(void) { return cg_retain(cg_space_gray()); }
 DX_FN(CGColorSpaceCreateDeviceGray);
 
-static struct cg_colorspace *d_CGColorSpaceCreateWithName(const void *name) {
+struct cg_colorspace *d_CGColorSpaceCreateWithName(const void *name) {
     if (!name) return NULL;
     const void *gray[] = {d_kCGColorSpaceGenericGray, d_kCGColorSpaceGenericGrayGamma2_2,
                           d_kCGColorSpaceLinearGray, d_kCGColorSpaceExtendedGray,
