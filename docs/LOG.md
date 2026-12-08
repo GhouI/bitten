@@ -8317,3 +8317,16 @@ script. That gives 358 sets as code point ranges (ExemplarSets.swift).
 - Test: tests/swiftlib/exemplar.swift (letters each language has and
   lacks).
 Target app (total `^MISSING`): 0 -> 0.
+
+## Sampling X11 interaction latency
+
+`tools/x11-bench.py` sends keys or wheel steps to a prepared X11 window and
+compares pixel samples in memory, optionally cropped to a client-relative
+rectangle. Key results separate observed latency from no-change trials;
+scroll results include change, capture and injection intervals plus long
+quiet gaps. These are X11 observations, not displayed frame times, confirmed
+dropped keys or proof of stalls. See `--help` for setup and limitations.
+The benchmark needs Python 3 with `python-xlib` and an X server with XTEST.
+
+- Test: `xvfb-run -a python3 tests/display/x11-bench.py` uses a synthetic
+  window to check key and scroll responses, no-change trials and ROI bounds.
