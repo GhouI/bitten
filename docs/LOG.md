@@ -5062,6 +5062,14 @@ Debugging aids:
   round-trips it through PNG.
 - Target app (total `^MISSING`): 0 -> 0.
 
+## VLC: prevent recursion when NSImage subclasses call super
+
+The Growl framework bundled with VLC overrides the short drawInRect:
+method and calls the longer compositing method on super. Dispatching
+back to the public short method caused stack overflow. Both base
+methods now share a private rendering entry and preserve drawing.
+
+
 ## SwiftUI: a state change rebuilds only its own host
 
 - Every `@State`, `@FocusState`, observed-object and observation change
