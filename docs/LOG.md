@@ -4535,6 +4535,8 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
 
 ## Thread-local destruction for Intel macOS ripgrep
 
+- 2026-12-08, Audacity 4.0.2 (Intel): Join libc++ threads through the Darwin pthread shim, clearing the thread handle after success. The Mach-O test verifies that the caller observes completed thread work.
+
 - The upstream ripgrep 16.0.0 Intel Mac executable searched successfully
   with one worker but aborted on `_tlv_atexit` when given four workers.
   Register Mach-O thread-local callbacks with glibc so they run in
