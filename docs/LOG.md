@@ -7452,6 +7452,13 @@ answer NO.
 - Test: tests/appkit/basics.m (a sheet is key, its parent main and lit).
 Target app (total `^MISSING`): 0 -> 0.
 
+## VLC: float rounding and NaN
+
+Export the same-ABI C library functions llroundf, llrint, llrintf, and nanf. VLC uses
+float rounding in input startup. A Mach-O fixture exercises tie
+rounding and verifies the returned NaN in the float register.
+
+
 ## Observation registrations drop their key sets
 
 Opening and closing the target app's Settings 20 times grew its memory
