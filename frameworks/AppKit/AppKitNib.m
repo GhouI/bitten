@@ -538,11 +538,15 @@ static id nib_instantiate(struct nib_ctx *ctx, uint32_t idx) {
             NSString *t = nib_obj_prop_string(ctx, idx, @"NSTitle");
             if (t && [v respondsToSelector:@selector(setTitle:)])
                 ((void (*)(id, SEL, id))objc_msgSend)(v, @selector(setTitle:), t);
-        } else if ([v isKindOfClass:[NSScrollView class]]) {
+        } else if ([v isKindOfClass:[NSScrollView class]] || [v isKindOfClass:[NSClipView class]]) {
             uint32_t doc_ref = 0;
-            if (nib_obj_ref(ctx, idx, @"NSDocumentView", &doc_ref)) {
-                id dv = nib_instantiate(ctx, doc_ref);
-                if ([dv isKindOfClass:[NSView class]]) ((NSScrollView *)v).documentView = dv;
+            if (nib_obj_ref(ctx, idx, @"NSDocumentView", &doc_ref) ||
+                nib_obj_ref(ctx, idx, @"NSDocView", &doc_ref)) {
+                id doc = nib_instantiate(ctx, doc_ref);
+                if ([doc isKindOfClass:[NSView class]] && doc != v) {
+                    if ([v isKindOfClass:[NSScrollView class]]) ((NSScrollView *)v).documentView = doc;
+                    else ((NSClipView *)v).documentView = doc;
+                }
             }
         }
 
@@ -566,8 +570,13 @@ static void nib_populate_subviews(struct nib_ctx *ctx, uint32_t idx, NSView *vie
     for (NSNumber *n in nib_array_refs(ctx, subs_ref)) {
         id sub = nib_instantiate(ctx, n.unsignedIntValue);
         if ([sub isKindOfClass:[NSView class]] && sub != view && ((NSView *)sub).superview != view) {
-            if ([view isKindOfClass:[NSScrollView class]] && [sub isKindOfClass:[NSClipView class]]) continue;
-            [view addSubview:sub];
+            if ([view isKindOfClass:[NSScrollView class]] && [sub isKindOfClass:[NSClipView class]]) {
+                ((NSScrollView *)view).contentView = sub;
+            } else if ([view isKindOfClass:[NSClipView class]] && !((NSClipView *)view).documentView) {
+                ((NSClipView *)view).documentView = sub;
+            } else {
+                [view addSubview:sub];
+            }
         }
     }
 }
