@@ -16,6 +16,7 @@ struct cf_string {
     CFIndex max_length;
     Boolean mutable;
     size_t capacity;   /* bytes allocated for a mutable string's appends (0: just size + 1) */
+    void *owned_buf;   /* caller buffer adopted by *NoCopy constructors */
 };
 
 static uint32_t utf8_next(const char **cursor, const char *end) {
@@ -48,6 +49,7 @@ static uint32_t utf8_next(const char **cursor, const char *end) {
 static void string_destroy(void *object) {
     struct cf_string *s = object;
     free(s->bytes);
+    free(s->owned_buf);
 }
 static Boolean string_equal(const void *left, const void *right) {
     const struct cf_string *a = left, *b = right;
@@ -139,6 +141,33 @@ static struct cf_string *d_CFStringCreateWithBytes(const void *allocator, const 
     return s;
 }
 DX_FN(CFStringCreateWithBytes);
+
+static struct cf_string *d_CFStringCreateWithBytesNoCopy(const void *allocator, const uint8_t *bytes,
+                                                         CFIndex length, CFStringEncoding encoding,
+                                                         Boolean external, const void *deallocator) {
+    struct cf_string *s = d_CFStringCreateWithBytes(allocator, bytes, length, encoding, external);
+    if (s && bytes && deallocator != d_kCFAllocatorNull) s->owned_buf = (void *)bytes;
+    return s;
+}
+DX_FN(CFStringCreateWithBytesNoCopy);
+
+static struct cf_string *d_CFStringCreateWithCharacters(const void *allocator,
+                                                        const uint16_t *characters, CFIndex length) {
+    if (length < 0 || length > LONG_MAX / (CFIndex)sizeof *characters) return NULL;
+    /* UniChar is native-endian UTF-16 (little-endian on x86-64); preserve a leading U+FEFF. */
+    return d_CFStringCreateWithBytes(allocator, (const uint8_t *)characters,
+                                     length * (CFIndex)sizeof *characters, CF_UTF16LE, 0);
+}
+DX_FN(CFStringCreateWithCharacters);
+
+static struct cf_string *d_CFStringCreateWithCharactersNoCopy(const void *allocator,
+                                                              const uint16_t *characters, CFIndex length,
+                                                              const void *deallocator) {
+    struct cf_string *s = d_CFStringCreateWithCharacters(allocator, characters, length);
+    if (s && characters && deallocator != d_kCFAllocatorNull) s->owned_buf = (void *)characters;
+    return s;
+}
+DX_FN(CFStringCreateWithCharactersNoCopy);
 
 struct cf_string *d_CFStringCreateWithCString(const void *allocator, const char *bytes,
                                               CFStringEncoding encoding) {
