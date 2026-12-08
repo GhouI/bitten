@@ -237,6 +237,69 @@ DX_EXPORT("__ZNSt3__118condition_variable15__do_timed_waitERNS_11unique_lockINS_
 DX_EXPORT("__ZNSt3__118condition_variableD1Ev", d_cxx_cond_dtor);
 DX_EXPORT("__ZNSt3__118condition_variableD2Ev", d_cxx_cond_dtor);
 
+/* libc++ shared_timed_mutex retains the guest's mutex, condition variables,
+ * and reader/writer state because its templated timed methods access them
+ * inline. Reuse the existing host-backed Darwin mutex and CV adapters. */
+struct cxx_shared_timed_mutex {
+    struct cxx_mutex mutex;
+    char writers[48];
+    char readers_drained[48];
+    uint32_t state;
+};
+static const uint32_t CXX_WRITER = 1u << 31;
+static const uint32_t CXX_MAX_READERS = (1u << 31) - 1;
+
+static void d_cxx_shared_timed_ctor(struct cxx_shared_timed_mutex *self) {
+    self->mutex.magic = 0;
+    self->state = 0;
+    ensure_cxx_mutex(&self->mutex, 0);
+}
+DX_EXPORT("__ZNSt3__118shared_timed_mutexC1Ev", d_cxx_shared_timed_ctor);
+DX_EXPORT("__ZNSt3__118shared_timed_mutexC2Ev", d_cxx_shared_timed_ctor);
+
+static void d_cxx_shared_timed_lock(struct cxx_shared_timed_mutex *self) {
+    pthread_mutex_t *mu = ensure_cxx_mutex(&self->mutex, 0);
+    pthread_mutex_lock(mu);
+    while (self->state & CXX_WRITER) pthread_cond_wait(ensure_cxx_cond(self->writers), mu);
+    self->state |= CXX_WRITER;
+    while (self->state & CXX_MAX_READERS)
+        pthread_cond_wait(ensure_cxx_cond(self->readers_drained), mu);
+    pthread_mutex_unlock(mu);
+}
+DX_EXPORT("__ZNSt3__118shared_timed_mutex4lockEv", d_cxx_shared_timed_lock);
+
+static void d_cxx_shared_timed_unlock(struct cxx_shared_timed_mutex *self) {
+    pthread_mutex_t *mu = ensure_cxx_mutex(&self->mutex, 0);
+    pthread_mutex_lock(mu);
+    self->state = 0;
+    pthread_cond_broadcast(ensure_cxx_cond(self->writers));
+    pthread_mutex_unlock(mu);
+}
+DX_EXPORT("__ZNSt3__118shared_timed_mutex6unlockEv", d_cxx_shared_timed_unlock);
+
+static void d_cxx_shared_timed_lock_shared(struct cxx_shared_timed_mutex *self) {
+    pthread_mutex_t *mu = ensure_cxx_mutex(&self->mutex, 0);
+    pthread_mutex_lock(mu);
+    while ((self->state & CXX_WRITER) || (self->state & CXX_MAX_READERS) == CXX_MAX_READERS)
+        pthread_cond_wait(ensure_cxx_cond(self->writers), mu);
+    ++self->state;
+    pthread_mutex_unlock(mu);
+}
+DX_EXPORT("__ZNSt3__118shared_timed_mutex11lock_sharedEv", d_cxx_shared_timed_lock_shared);
+
+static void d_cxx_shared_timed_unlock_shared(struct cxx_shared_timed_mutex *self) {
+    pthread_mutex_t *mu = ensure_cxx_mutex(&self->mutex, 0);
+    pthread_mutex_lock(mu);
+    --self->state;
+    uint32_t readers = self->state & CXX_MAX_READERS;
+    if ((self->state & CXX_WRITER) && !readers)
+        pthread_cond_signal(ensure_cxx_cond(self->readers_drained));
+    else if (!(self->state & CXX_WRITER) && readers == CXX_MAX_READERS - 1)
+        pthread_cond_signal(ensure_cxx_cond(self->writers));
+    pthread_mutex_unlock(mu);
+}
+DX_EXPORT("__ZNSt3__118shared_timed_mutex13unlock_sharedEv", d_cxx_shared_timed_unlock_shared);
+
 /* libc++ std::__1::__shared_mutex_base (Darwin sizeof >= 168 bytes; Linux pthread_rwlock_t is 56 bytes). */
 struct cxx_rwlock {
     pthread_rwlock_t rw;
