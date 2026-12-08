@@ -64,6 +64,28 @@ static inline void str_set_size(struct cxx_string *s, size_t n) {
     }
 }
 
+static int d_string_compare_substr_n(const struct cxx_string *self, size_t pos,
+                                     size_t count, const char *other, size_t other_len) {
+    size_t length = str_size(self);
+    if (pos > length) dx_fatal("libc++: basic_string::compare position out of range");
+    if (count > length - pos) count = length - pos;
+    size_t prefix = count < other_len ? count : other_len;
+    int cmp = prefix ? memcmp(str_cdata(self) + pos, other, prefix) : 0;
+    return cmp ? cmp : (count > other_len) - (count < other_len);
+}
+DX_EXPORT("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEmmPKcm", d_string_compare_substr_n);
+
+static int d_string_compare_substr(const struct cxx_string *self, size_t pos,
+                                   size_t count, const char *other) {
+    return d_string_compare_substr_n(self, pos, count, other, strlen(other));
+}
+DX_EXPORT("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEmmPKc", d_string_compare_substr);
+
+static int d_string_compare_cstr(const struct cxx_string *self, const char *other) {
+    return d_string_compare_substr(self, 0, str_size(self), other);
+}
+DX_EXPORT("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEPKc", d_string_compare_cstr);
+
 static void str_init_empty(struct cxx_string *s) {
     memset(s, 0, sizeof *s);
 }
