@@ -2428,6 +2428,8 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
 - Target app window (total `^MISSING`): 454 -> 394.
 ## Pasteboard, item providers, Canvas, and ABI fixes from the target app's code
 
+- 2026-12-08, Audacity 4.0.2 (Intel): Bridge Carbon clipboard references to real AppKit pasteboards; count and change state reflect shared data. Deferred pasteboard providers explicitly return unsupported.
+
 - AppKit: NSPasteboard and NSPasteboardItem (typed pasteboard-type
   constants; the general pasteboard's text syncs with `$BITTEN_CLIPBOARD`).
   Foundation: NSItemProvider.
