@@ -8317,3 +8317,10 @@ script. That gives 358 sets as code point ranges (ExemplarSets.swift).
 - Test: tests/swiftlib/exemplar.swift (letters each language has and
   lacks).
 Target app (total `^MISSING`): 0 -> 0.
+
+## VLC: CoreFoundation locale lists
+
+VLC asks CoreFoundation for available locale IDs and preferred
+languages during startup. Use the same generated CLDR locale IDs as
+Swift Foundation and translate the existing current locale identifier
+to a language tag for the preferred list.
