@@ -1907,6 +1907,8 @@ void NSLogv(NSString *format, va_list args) NS_FORMAT_FUNCTION(1, 0);
 NSString *NSStringFromClass(Class cls);
 NSString *NSStringFromSelector(SEL sel);
 const char *NSGetSizeAndAlignment(const char *typePtr, NSUInteger *_Nullable sizep, NSUInteger *_Nullable alignp);
+NSString * _Nullable NSStringFromProtocol(Protocol * _Nullable p);
+Protocol * _Nullable NSProtocolFromString(NSString * _Nullable name);
 Class NSClassFromString(NSString *name);
 SEL NSSelectorFromString(NSString *name);
 
