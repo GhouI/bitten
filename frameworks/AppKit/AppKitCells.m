@@ -11,6 +11,8 @@
 
 @implementation NSCell {
     id _objectValue;
+    BOOL _hasLayoutDirection;
+    NSUserInterfaceLayoutDirection _layoutDirection;
 }
 @synthesize type = _type, image = _image, font = _font, alignment = _alignment, lineBreakMode = _lineBreakMode,
             wraps = _wraps, scrollable = _scrollable, usesSingleLineMode = _usesSingleLineMode,
@@ -50,6 +52,8 @@
     c->_image = _image;
     c->_font = _font;
     c->_alignment = _alignment;
+    c->_hasLayoutDirection = _hasLayoutDirection;
+    c->_layoutDirection = _layoutDirection;
     c->_lineBreakMode = _lineBreakMode;
     c->_wraps = _wraps;
     c->_enabled = _enabled;
@@ -58,6 +62,16 @@
     c->_target = _target;
     c->_action = _action;
     return c;
+}
+
+- (NSUserInterfaceLayoutDirection)userInterfaceLayoutDirection {
+    return _hasLayoutDirection ? _layoutDirection : [NSApp userInterfaceLayoutDirection];
+}
+- (void)setUserInterfaceLayoutDirection:(NSUserInterfaceLayoutDirection)direction {
+    if (_hasLayoutDirection && _layoutDirection == direction) return;
+    _layoutDirection = direction;
+    _hasLayoutDirection = YES;
+    [_controlView setNeedsDisplay:YES];
 }
 
 - (id)objectValue { return _objectValue; }
