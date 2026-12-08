@@ -140,6 +140,8 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
 - (void)close;
 - (void)center;
 - (void)display;
++ (NSRect)contentRectForFrameRect:(NSRect)frameRect styleMask:(NSWindowStyleMask)style;
++ (NSRect)frameRectForContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)style;
 - (NSRect)contentRectForFrameRect:(NSRect)frameRect;
 - (NSRect)frameRectForContentRect:(NSRect)contentRect;
 - (void)selectNextKeyView:(nullable id)sender;
