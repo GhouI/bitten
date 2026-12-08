@@ -2370,6 +2370,13 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
   which now comes from the key path.
 - Target app window (total `^MISSING`): 700 -> 454.
 
+## VLC: NSArray initialization with optional item copying
+
+VLC constructs arrays via `initWithArray:copyItems:`. Preserve the
+elements by identity when the flag is false and send each element
+`copyWithZone:` when true before building the requested array.
+
+
 ## 2026-11-26: JPEG (PR: jpeg)
 
 - Baseline and extended sequential JPEG (`coregraphics/jpeg.c`): Huffman
