@@ -1272,12 +1272,65 @@ static struct ivar **d_class_copyIvarList(Class cls, unsigned *count) {
     return out;
 }
 DX_FN(class_copyIvarList);
+enum ivar_ownership { IVAR_UNRETAINED, IVAR_STRONG, IVAR_WEAK };
+
+/* The layout describes pointer slots in the declaring class. The upper
+ * nibble skips slots; the lower nibble marks owned slots. */
+static int layout_marks(const uint8_t *layout, size_t slot) {
+    if (!layout) return 0;
+    for (unsigned char run; (run = *layout++) != 0;) {
+        size_t skip = run >> 4, scan = run & 15;
+        if (slot < skip) return 0;
+        slot -= skip;
+        if (slot < scan) return 1;
+        slot -= scan;
+    }
+    return 0;
+}
+
+static enum ivar_ownership ownership_for_ivar(Class cls, struct ivar *iv) {
+    for (Class c = cls; c; c = c->superclass) {
+        REALIZED(c);
+        struct class_rw *rw = RW(c);
+        const struct class_ro *ro = rw->ro;
+        struct ivar_list *list = ro->ivars;
+        for (uint32_t i = 0; list && i < list->count; i++) {
+            struct ivar *entry = (struct ivar *)((char *)&list->first + i * list->entsize);
+            if (entry != iv) continue;
+            size_t start = ((size_t)ro->instance_start + sizeof(void *) - 1) & ~(sizeof(void *) - 1);
+            if (rw->instance_size > ro->instance_size) start += rw->instance_size - ro->instance_size;
+            if (*iv->offset < 0 || (size_t)*iv->offset < start) return IVAR_UNRETAINED;
+            size_t displacement = (size_t)*iv->offset - start;
+            if (displacement % sizeof(void *)) return IVAR_UNRETAINED;
+            size_t slot = displacement / sizeof(void *);
+            if (layout_marks(ro->ivar_layout, slot)) return IVAR_STRONG;
+            if (layout_marks(ro->weak_ivar_layout, slot)) return IVAR_WEAK;
+            return IVAR_UNRETAINED;
+        }
+    }
+    return IVAR_UNRETAINED;
+}
+
 static id d_object_getIvar(id obj, struct ivar *iv) {
-    return obj && iv && iv->offset ? *(id *)((char *)obj + *iv->offset) : NULL;
+    if (!obj || !iv || !iv->offset) return NULL;
+    id *slot = (id *)((char *)obj + *iv->offset);
+    if (ownership_for_ivar(objc_class_of(obj), iv) == IVAR_WEAK)
+        return dx_objc_autorelease(dx_objc_load_weak_retained((void **)slot));
+    return *slot;
 }
 DX_FN(object_getIvar);
 static void d_object_setIvar(id obj, struct ivar *iv, id value) {
-    if (obj && iv && iv->offset) *(id *)((char *)obj + *iv->offset) = value;
+    if (!obj || !iv || !iv->offset) return;
+    id *slot = (id *)((char *)obj + *iv->offset);
+    enum ivar_ownership ownership = ownership_for_ivar(objc_class_of(obj), iv);
+    if (ownership == IVAR_WEAK) dx_objc_store_weak((void **)slot, value);
+    else if (ownership == IVAR_STRONG) {
+        id previous = *slot;
+        if (previous == value) return;
+        dx_objc_retain(value);
+        *slot = value;
+        dx_objc_release(previous);
+    } else *slot = value;
 }
 DX_FN(object_setIvar);
 static void *d_object_getIndexedIvars(id obj) {
