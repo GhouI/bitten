@@ -1338,6 +1338,7 @@ NS_SWIFT_NAME(UndoManager)
 @property (readonly, getter=isRedoing) BOOL redoing;
 - (void)removeAllActions;
 - (void)removeAllActionsWithTarget:(id)target;
+- (id)prepareWithInvocationTarget:(id)target;
 - (void)registerUndoWithTarget:(id)target selector:(SEL)selector object:(nullable id)anObject;
 - (void)registerUndoWithTarget:(id)target handler:(void (^)(id target))undoHandler NS_REFINED_FOR_SWIFT;
 - (void)setActionName:(NSString *)actionName;

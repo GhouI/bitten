@@ -402,7 +402,11 @@ static BOOL can_forward_type(const char *t) {
     [self invoke];
 }
 - (void)invoke {
-    id target = self.target;
+    [self _bn_invokeOnTarget:self.target];
+}
+/* Undo invokes a previously recorded call without turning its weak target
+ * into a retained argument of the stored invocation. */
+- (void)_bn_invokeOnTarget:(id)target {
     if (!target) return;
     const bn_arg *r = [_sig _bn_ret];
     uint64_t gp[6] = {0}, out[4] = {0};
@@ -413,11 +417,13 @@ static BOOL can_forward_type(const char *t) {
     if (sret) gp[ngp++] = (uint64_t)(uintptr_t)_ret;
     for (NSUInteger i = 0; i < _sig.numberOfArguments; i++) {
         const bn_arg *a = [_sig _bn_arg:i];
+        uintptr_t receiver = (uintptr_t)(__bridge void *)target;
+        const void *value = i == 0 ? &receiver : (const void *)_values[i];
         size_t words = (a->size + 7) / 8;
         if (uses_registers(a, ngp, nfp)) {
             for (size_t w = 0; w < words && w < 2; w++) {
                 uint64_t word = 0;
-                memcpy(&word, _values[i] + 8 * w, a->size - 8 * w < 8 ? a->size - 8 * w : 8);
+                memcpy(&word, (const char *)value + 8 * w, a->size - 8 * w < 8 ? a->size - 8 * w : 8);
                 if (word_kind(a, w) == K_SSE) {
                     memcpy(&fp[nfp++], &word, sizeof(word));
                 } else {
@@ -429,7 +435,7 @@ static BOOL can_forward_type(const char *t) {
             if (aligned + words > cap) stack = realloc(stack, (cap = (aligned + words) * 2) * sizeof(uint64_t));
             if (aligned != nstack) stack[nstack++] = 0;
             memset(stack + nstack, 0, words * 8);
-            memcpy(stack + nstack, _values[i], a->size);
+            memcpy(stack + nstack, value, a->size);
             nstack += words;
         }
     }

@@ -13,17 +13,29 @@ NSNotificationName const NSUndoManagerDidOpenUndoGroupNotification = @"NSUndoMan
 NSNotificationName const NSUndoManagerWillCloseUndoGroupNotification = @"NSUndoManagerWillCloseUndoGroupNotification";
 NSNotificationName const NSUndoManagerDidCloseUndoGroupNotification = @"NSUndoManagerDidCloseUndoGroupNotification";
 
+@interface NSInvocation (BittenUndoReplay)
+- (void)_bn_invokeOnTarget:(id)target;
+@end
+
 @interface _BNUndoAction : NSObject {
   @public
     __unsafe_unretained id _target;
     SEL _selector;
     id _object;
     void (^_handler)(id);
+    NSInvocation *_invocation;
+    __weak id _invocationTarget;
 }
 @end
 @implementation _BNUndoAction
+- (BOOL)hasTarget:(id)target {
+    return (_invocation ? _invocationTarget : _target) == target;
+}
 - (void)perform {
-    if (_handler) _handler(_target);
+    if (_invocation) {
+        id target = _invocationTarget;
+        if (target) [_invocation _bn_invokeOnTarget:target];
+    } else if (_handler) _handler(_target);
     else ((void (*)(id, SEL, id))objc_msgSend)(_target, _selector, _object);
 }
 @end
@@ -41,6 +53,24 @@ NSNotificationName const NSUndoManagerDidCloseUndoGroupNotification = @"NSUndoMa
         _name = @"";
     }
     return self;
+}
+@end
+
+@interface NSUndoManager (BittenInvocationRegistration)
+- (void)_bn_recordInvocation:(NSInvocation *)invocation target:(id)target;
+@end
+
+@interface _BNUndoInvocationProxy : NSObject
+@property (weak) NSUndoManager *manager;
+@property (weak) id undoTarget;
+@end
+
+@implementation _BNUndoInvocationProxy
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)selector {
+    return [self.undoTarget methodSignatureForSelector:selector];
+}
+- (void)forwardInvocation:(NSInvocation *)invocation {
+    [self.manager _bn_recordInvocation:invocation target:self.undoTarget];
 }
 @end
 
@@ -119,6 +149,24 @@ NSNotificationName const NSUndoManagerDidCloseUndoGroupNotification = @"NSUndoMa
     }
     [_open->_actions addObject:a];
 }
+- (id)prepareWithInvocationTarget:(id)target {
+    _BNUndoInvocationProxy *proxy = [_BNUndoInvocationProxy new];
+    proxy.undoTarget = target;
+    proxy.manager = self;
+    return proxy;
+}
+- (void)_bn_recordInvocation:(NSInvocation *)invocation target:(id)target {
+    if (!target || _disabled) return;
+    if (invocation.methodSignature.methodReturnLength)
+        [NSException raise:NSInvalidArgumentException format:@"An undo method must return void"];
+    // Keep the arguments, not the recipient. It often owns this manager.
+    invocation.target = nil;
+    [invocation retainArguments];
+    _BNUndoAction *action = [_BNUndoAction new];
+    action->_invocationTarget = target;
+    action->_invocation = invocation;
+    [self _add:action];
+}
 - (void)registerUndoWithTarget:(id)target selector:(SEL)selector object:(id)object {
     _BNUndoAction *a = [_BNUndoAction new];
     a->_target = target;
@@ -171,12 +219,18 @@ NSNotificationName const NSUndoManagerDidCloseUndoGroupNotification = @"NSUndoMa
     _open = nil;
     _level = 0;
 }
+static void remove_actions_for_target(_BNUndoGroup *group, id target) {
+    NSMutableArray *keep = [NSMutableArray array];
+    for (_BNUndoAction *action in group->_actions) if (![action hasTarget:target]) [keep addObject:action];
+    group->_actions = keep;
+}
 - (void)removeAllActionsWithTarget:(id)target {
+    if (_open) remove_actions_for_target(_open, target);
     for (NSMutableArray<_BNUndoGroup *> *stack in @[ _undo, _redo ]) {
-        for (_BNUndoGroup *g in stack) {
-            NSMutableArray *keep = [NSMutableArray array];
-            for (_BNUndoAction *a in g->_actions) if (a->_target != target) [keep addObject:a];
-            g->_actions = keep;
+        for (NSUInteger i = stack.count; i > 0; i--) {
+            _BNUndoGroup *group = stack[i - 1];
+            remove_actions_for_target(group, target);
+            if (!group->_actions.count) [stack removeObjectAtIndex:i - 1];
         }
     }
 }
