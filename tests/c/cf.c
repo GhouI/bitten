@@ -89,6 +89,11 @@ CFRef CFErrorCreate(CFRef, CFRef, CFIndex, CFRef), CFErrorGetDomain(CFRef), CFEr
 CFIndex CFErrorGetCode(CFRef);
 CFRef CFLocaleCopyCurrent(void), CFLocaleGetValue(CFRef, CFRef);
 CFRef CFUUIDCreate(CFRef), CFUUIDCreateString(CFRef, CFRef), CFUUIDCreateFromString(CFRef, CFRef);
+typedef struct { uint8_t bytes[16]; } CFUUIDBytes;
+CFRef CFUUIDCreateFromUUIDBytes(CFRef, CFUUIDBytes);
+CFRef CFUUIDCreateWithBytes(CFRef, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t,
+                            uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t);
+CFUUIDBytes CFUUIDGetUUIDBytes(CFRef);
 CFRef CFURLCreateWithFileSystemPath(CFRef, CFRef, CFIndex, Boolean);
 CFRef CFURLGetString(CFRef), CFURLCopyFileSystemPath(CFRef, CFIndex);
 Boolean CFURLGetFileSystemRepresentation(CFRef, Boolean, uint8_t *, CFIndex);
@@ -290,6 +295,24 @@ static void objects(void) {
     CHECK(CFEqual(uuid, parsed));
     CFRelease(parsed);
     CFRelease(uuid_text);
+    CFRelease(uuid);
+
+    const CFUUIDBytes raw = {{0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+                              0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff}};
+    uuid = CFUUIDCreateFromUUIDBytes(NULL, raw);
+    CFRef uuid2 = CFUUIDCreateWithBytes(NULL, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+                                        0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff);
+    CHECK(uuid && uuid2 && CFEqual(uuid, uuid2));
+    CFUUIDBytes roundtrip = CFUUIDGetUUIDBytes(uuid);
+    CHECK(memcmp(raw.bytes, roundtrip.bytes, sizeof raw.bytes) == 0);
+    uuid_text = CFUUIDCreateString(NULL, uuid);
+    CHECK(string_is(uuid_text, "00112233-4455-6677-8899-AABBCCDDEEFF"));
+    parsed = CFUUIDCreateFromString(NULL, uuid_text);
+    CHECK(parsed && CFEqual(uuid, parsed));
+    CHECK(!CFUUIDCreateFromUUIDBytes(kCFAllocatorNull, raw));
+    CFRelease(parsed);
+    CFRelease(uuid_text);
+    CFRelease(uuid2);
     CFRelease(uuid);
 
     CFRef path = __CFStringMakeConstantString("/tmp/spaced name#");
