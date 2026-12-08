@@ -3533,6 +3533,8 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
 
 ## Foundation: NSThread lifecycle; _Concurrency: custom executors reachable
 
+- 2026-12-08, Audacity 4.0.2 (Intel): Track run loop common modes for observers, timers and sources. A Mach-O test verifies that an ordinary mode excludes a pending common source/timer until explicitly included.
+
 - NSThread now has a full lifecycle: `init`, `initWithBlock:`,
   `initWithTarget:selector:object:`, `start`, an overridable `main`,
   `cancel`, `isExecuting`, `isFinished`, `qualityOfService`,
