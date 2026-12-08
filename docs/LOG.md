@@ -3481,6 +3481,15 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
 - Test: tests/appkit/autoresize.m.
 - Target app (total `^MISSING`): 11 -> 11. The appearance page's color-scheme
   and toolbar-layout previews show their miniature windows.
+## VLC: AppKit pop-up button cells
+
+VLC's Cocoa interface subclasses `NSPopUpButtonCell`. Expose the
+class with its NSButtonCell superclass, own the menu and selection
+in its cell, and route NSPopUpButton through that shared state.
+A focused fixture checks subclass initialization, selection and
+state reflection between a control and an attached cell.
+
+
 ## Formatters and regular expressions
 
 - Foundation (NSDateFormatter.m): NSDateFormatter with Unicode TR35

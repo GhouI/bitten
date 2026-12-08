@@ -287,6 +287,7 @@ static const char kCellKey;
         if (set) return set;
     }
     if ([self isSubclassOfClass:[NSTextField class]]) return [NSTextFieldCell class];
+    if ([self isSubclassOfClass:[NSPopUpButton class]]) return [NSPopUpButtonCell class];
     if ([self isSubclassOfClass:[NSButton class]]) return [NSButtonCell class];
     if ([self isSubclassOfClass:[NSSlider class]]) return [NSSliderCell class];
     if ([self isSubclassOfClass:[NSSegmentedControl class]]) return [NSSegmentedCell class];
