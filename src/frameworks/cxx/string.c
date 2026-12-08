@@ -148,6 +148,19 @@ static struct cxx_string *d_cxx_str_append_n(struct cxx_string *s, const char *p
 }
 DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6appendEPKcm", d_cxx_str_append_n);
 
+static struct cxx_string *d_cxx_str_append_fill(struct cxx_string *s, size_t n, char c) {
+    if (!n) return s;
+    size_t old = str_size(s);
+    if (n > SIZE_MAX - old - 16)
+        dx_fatal("libc++ basic_string::append: result too large (C++ unwinding unsupported)");
+    size_t total = old + n;
+    if (total > str_cap(s)) str_grow(s, total);
+    memset(str_data(s) + old, (unsigned char)c, n);
+    str_set_size(s, total);
+    return s;
+}
+DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6appendEmc", d_cxx_str_append_fill);
+
 static struct cxx_string *d_cxx_str_append_cstr(struct cxx_string *s, const char *p) {
     return str_append_n(s, p, p ? strlen(p) : 0);
 }

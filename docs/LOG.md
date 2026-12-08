@@ -153,6 +153,13 @@ Where it stops: the Mac app window itself (`Contents/MacOS/App`) cannot start.
 It needs an Objective-C runtime, a Swift runtime and standard library,
 Foundation, AppKit, SwiftUI and Metal. `TARGET-APP.md` sizes each.
 
+## VLC: libc++ string repeat-character append
+
+VLC's Breakpad dependency calls `basic_string::append(size_t, char)`
+after its initial path processing. The helper preserves the prefix,
+appends the requested byte even when it is NUL, and handles crossing
+from short to heap-backed storage.
+
 ## 2026-11-24: provenance note (PR: provenance-note)
 
 The delegated agent's final report for the frameworks batch arrived after the
