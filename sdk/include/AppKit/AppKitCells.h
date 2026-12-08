@@ -62,6 +62,32 @@ typedef NS_ENUM(NSUInteger, NSCellType) { NSNullCellType = 0, NSTextCellType = 1
 - (void)drawBezelWithFrame:(NSRect)frame inView:(NSView *)controlView;
 @end
 
+@interface NSPopUpButtonCell : NSButtonCell
+- (instancetype)initTextCell:(NSString *)title pullsDown:(BOOL)flag;
+@property BOOL pullsDown, autoenablesItems;
+@property (nullable, strong) NSMenu *menu;
+@property (readonly) NSArray<NSMenuItem *> *itemArray;
+@property (readonly) NSArray<NSString *> *itemTitles;
+@property (readonly) NSInteger numberOfItems, indexOfSelectedItem, selectedTag;
+@property (readonly, nullable) NSMenuItem *selectedItem;
+@property (readonly, nullable) NSString *titleOfSelectedItem;
+- (void)addItemWithTitle:(NSString *)title;
+- (void)addItemsWithTitles:(NSArray<NSString *> *)titles;
+- (void)insertItemWithTitle:(NSString *)title atIndex:(NSInteger)index;
+- (void)removeAllItems;
+- (void)removeItemAtIndex:(NSInteger)index;
+- (void)removeItemWithTitle:(NSString *)title;
+- (nullable NSMenuItem *)itemAtIndex:(NSInteger)index;
+- (nullable NSMenuItem *)itemWithTitle:(NSString *)title;
+- (NSInteger)indexOfItemWithTitle:(NSString *)title;
+- (NSInteger)indexOfItemWithTag:(NSInteger)tag;
+- (NSInteger)indexOfItemWithRepresentedObject:(nullable id)object;
+- (void)selectItemAtIndex:(NSInteger)index;
+- (void)selectItem:(nullable NSMenuItem *)item;
+- (void)selectItemWithTitle:(NSString *)title;
+- (BOOL)selectItemWithTag:(NSInteger)tag;
+@end
+
 @interface NSTextFieldCell : NSActionCell
 @property (nullable, copy) NSColor *textColor, *backgroundColor;
 @property BOOL drawsBackground;

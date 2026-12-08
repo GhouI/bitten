@@ -350,10 +350,10 @@ static const char kSwitchKey;
 @end
 static const char kPopUpKey;
 
-@implementation NSPopUpButton (BittenPopUpButton)
+@implementation NSPopUpButtonCell
 - (BNPopUpState *)_bn_pu { return assoc_box(self, &kPopUpKey, [BNPopUpState class]); }
-- (instancetype)initWithFrame:(NSRect)frame pullsDown:(BOOL)flag {
-    self = [super initWithFrame:frame];
+- (instancetype)initTextCell:(NSString *)title pullsDown:(BOOL)flag {
+    self = [super initTextCell:title];
     if (self) self._bn_pu->pullsDown = flag;
     return self;
 }
@@ -366,7 +366,7 @@ static const char kPopUpKey;
     self._bn_pu->menu = m ?: [[NSMenu alloc] initWithTitle:@""];
     if (self._bn_pu->selectedIndex >= (NSInteger)self._bn_pu->menu.numberOfItems)
         self._bn_pu->selectedIndex = self._bn_pu->menu.numberOfItems > 0 ? 0 : -1;
-    self.needsDisplay = YES;
+    self.controlView.needsDisplay = YES;
 }
 - (NSArray<NSMenuItem *> *)itemArray { return self._bn_pu->menu.itemArray; }
 - (NSInteger)numberOfItems { return self._bn_pu->menu.numberOfItems; }
@@ -385,19 +385,19 @@ static const char kPopUpKey;
     NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:title ?: @"" action:NULL keyEquivalent:@""];
     [self._bn_pu->menu insertItem:it atIndex:index];
     if (self._bn_pu->selectedIndex < 0) self._bn_pu->selectedIndex = 0;
-    self.needsDisplay = YES;
+    self.controlView.needsDisplay = YES;
 }
 - (void)removeAllItems {
     [self._bn_pu->menu removeAllItems];
     self._bn_pu->selectedIndex = -1;
-    self.needsDisplay = YES;
+    self.controlView.needsDisplay = YES;
 }
 - (void)removeItemAtIndex:(NSInteger)index {
     if (index < 0 || index >= self.numberOfItems) return;
     [self._bn_pu->menu removeItemAtIndex:index];
     if (self._bn_pu->selectedIndex >= self.numberOfItems)
         self._bn_pu->selectedIndex = self.numberOfItems - 1;
-    self.needsDisplay = YES;
+    self.controlView.needsDisplay = YES;
 }
 - (void)removeItemWithTitle:(NSString *)title {
     NSInteger idx = [self indexOfItemWithTitle:title];
@@ -431,7 +431,7 @@ static const char kPopUpKey;
 - (NSMenuItem *)itemWithTitle:(NSString *)title { return [self itemAtIndex:[self indexOfItemWithTitle:title]]; }
 - (void)selectItemAtIndex:(NSInteger)index {
     self._bn_pu->selectedIndex = (index >= 0 && index < self.numberOfItems) ? index : -1;
-    self.needsDisplay = YES;
+    self.controlView.needsDisplay = YES;
 }
 - (void)selectItem:(NSMenuItem *)item {
     NSUInteger idx = item ? [self.itemArray indexOfObjectIdenticalTo:item] : NSNotFound;
@@ -444,6 +444,51 @@ static const char kPopUpKey;
     [self selectItemAtIndex:idx];
     return YES;
 }
+- (NSString *)title { return self.titleOfSelectedItem ?: [super title]; }
+@end
+
+@implementation NSPopUpButton (BittenPopUpButton)
+- (NSPopUpButtonCell *)_bn_popupCell {
+    id cell = self.cell;
+    if ([cell isKindOfClass:[NSPopUpButtonCell class]]) return cell;
+    // Legacy clients can attach a generic cell to a popup control.
+    NSPopUpButtonCell *state = assoc_box(self, @selector(_bn_popupCell), [NSPopUpButtonCell class]);
+    state.controlView = self;
+    return state;
+}
+- (instancetype)initWithFrame:(NSRect)frame pullsDown:(BOOL)flag {
+    self = [super initWithFrame:frame];
+    if (self) self._bn_popupCell.pullsDown = flag;
+    return self;
+}
+- (BOOL)pullsDown { return self._bn_popupCell.pullsDown; }
+- (void)setPullsDown:(BOOL)b { self._bn_popupCell.pullsDown = b; }
+- (BOOL)autoenablesItems { return self._bn_popupCell.autoenablesItems; }
+- (void)setAutoenablesItems:(BOOL)b { self._bn_popupCell.autoenablesItems = b; }
+- (NSMenu *)menu { return self._bn_popupCell.menu; }
+- (void)setMenu:(NSMenu *)menu { self._bn_popupCell.menu = menu; }
+- (NSArray<NSMenuItem *> *)itemArray { return self._bn_popupCell.itemArray; }
+- (NSArray<NSString *> *)itemTitles { return self._bn_popupCell.itemTitles; }
+- (NSInteger)numberOfItems { return self._bn_popupCell.numberOfItems; }
+- (void)addItemWithTitle:(NSString *)title { [self._bn_popupCell addItemWithTitle:title]; }
+- (void)addItemsWithTitles:(NSArray<NSString *> *)titles { [self._bn_popupCell addItemsWithTitles:titles]; }
+- (void)insertItemWithTitle:(NSString *)title atIndex:(NSInteger)i { [self._bn_popupCell insertItemWithTitle:title atIndex:i]; }
+- (void)removeAllItems { [self._bn_popupCell removeAllItems]; }
+- (void)removeItemAtIndex:(NSInteger)i { [self._bn_popupCell removeItemAtIndex:i]; }
+- (void)removeItemWithTitle:(NSString *)title { [self._bn_popupCell removeItemWithTitle:title]; }
+- (NSInteger)indexOfSelectedItem { return self._bn_popupCell.indexOfSelectedItem; }
+- (NSMenuItem *)itemAtIndex:(NSInteger)i { return [self._bn_popupCell itemAtIndex:i]; }
+- (NSMenuItem *)selectedItem { return self._bn_popupCell.selectedItem; }
+- (NSString *)titleOfSelectedItem { return self._bn_popupCell.titleOfSelectedItem; }
+- (NSInteger)selectedTag { return self._bn_popupCell.selectedTag; }
+- (NSInteger)indexOfItemWithTitle:(NSString *)title { return [self._bn_popupCell indexOfItemWithTitle:title]; }
+- (NSInteger)indexOfItemWithTag:(NSInteger)tag { return [self._bn_popupCell indexOfItemWithTag:tag]; }
+- (NSInteger)indexOfItemWithRepresentedObject:(id)obj { return [self._bn_popupCell indexOfItemWithRepresentedObject:obj]; }
+- (NSMenuItem *)itemWithTitle:(NSString *)title { return [self._bn_popupCell itemWithTitle:title]; }
+- (void)selectItemAtIndex:(NSInteger)i { [self._bn_popupCell selectItemAtIndex:i]; }
+- (void)selectItem:(NSMenuItem *)item { [self._bn_popupCell selectItem:item]; }
+- (void)selectItemWithTitle:(NSString *)title { [self._bn_popupCell selectItemWithTitle:title]; }
+- (BOOL)selectItemWithTag:(NSInteger)tag { return [self._bn_popupCell selectItemWithTag:tag]; }
 - (NSString *)title { return self.titleOfSelectedItem ?: [super title]; }
 @end
 
