@@ -671,9 +671,13 @@ int bitten_display_present_rect(uint32_t id, const void *pixels, size_t width, s
         }
     }
     free(patch);
-    if (!rw && !rh && w->x == (int32_t)x && w->y == (int32_t)y && !strcmp(w->title, title ? title : "")) {
-        pthread_mutex_unlock(&display_lock);
-        return 0;
+    if (!rw || !rh) {
+        if (w->x == (int32_t)x && w->y == (int32_t)y && !strcmp(w->title, title ? title : "")) {
+            pthread_mutex_unlock(&display_lock);
+            return 0;
+        }
+        rx = ry = 0;
+        rw = width; rh = height;
     }
     w->x = (int32_t)x;
     w->y = (int32_t)y;

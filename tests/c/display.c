@@ -161,6 +161,10 @@ int main(void) {
     CHECK(read_some(fd, hdr, 2) == 2 && hdr[1] == plen && read_some(fd, msg, plen) == plen);
     CHECK(msg[0] == 3 && msg[39] == 1 && msg[43] == 1 && msg[47] == 2 && msg[51] == 1);
     CHECK(msg[55] == 255 && msg[56] == 0 && msg[57] == 0 && msg[58] == 255);
+    CHECK(bitten_display_present_rect(7, CGBitmapContextGetData(ctx), 4, 3, CGBitmapContextGetBytesPerRow(ctx),
+                                      2 | 0x2000, 41, 30, "Move", 0, 0, 4, 3) == 0);
+    CHECK(read_some(fd, hdr, 2) == 2 && read_some(fd, msg, hdr[1]) == hdr[1]);
+    CHECK(msg[5] == 41 && !memcmp(msg + 35, "Move", 4));
     /* a size the window does not have is presented whole */
     CHECK(bitten_display_present_rect(7, CGBitmapContextGetData(ctx), 2, 3, CGBitmapContextGetBytesPerRow(ctx),
                                       2 | 0x2000, 40, 30, "Test", 0, 0, 1, 1) == 0);
