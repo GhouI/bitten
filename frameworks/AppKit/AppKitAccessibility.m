@@ -256,6 +256,26 @@
 @end
 
 @implementation NSCell (BittenAccessibility)
+- (BOOL)accessibilitySetOverrideValue:(id)value forAttribute:(NSString *)attribute {
+    if (attribute.length == 0 || [self isKindOfClass:[NSSegmentedCell class]]) return NO;
+    NSMutableDictionary *overrides = objc_getAssociatedObject(self, @selector(accessibilitySetOverrideValue:forAttribute:));
+    if (value) {
+        if (!overrides) {
+            overrides = [NSMutableDictionary dictionary];
+            objc_setAssociatedObject(self, @selector(accessibilitySetOverrideValue:forAttribute:), overrides, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        overrides[attribute] = value;
+    } else {
+        [overrides removeObjectForKey:attribute];
+    }
+    return YES;
+}
+
+/* Overrides are external accessibility data, not ordinary cell properties. */
+- (id)_bn_accessibilityOverrideValueForAttribute:(NSString *)attribute {
+    NSDictionary *overrides = objc_getAssociatedObject(self, @selector(accessibilitySetOverrideValue:forAttribute:));
+    return attribute ? overrides[attribute] : nil;
+}
 - (NSString *)accessibilityLabel { return objc_getAssociatedObject(self, @selector(accessibilityLabel)); }
 - (void)setAccessibilityLabel:(NSString *)v { objc_setAssociatedObject(self, @selector(accessibilityLabel), v, OBJC_ASSOCIATION_COPY_NONATOMIC); }
 - (NSString *)accessibilityTitle { return objc_getAssociatedObject(self, @selector(accessibilityTitle)); }
