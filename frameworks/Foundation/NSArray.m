@@ -86,6 +86,12 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
     if (wants_mutable(self)) return (__bridge_transfer id)CFArrayCreateMutableCopy(NULL, 0, CFA(array ?: @[]));
     return (__bridge_transfer id)CFArrayCreateCopy(NULL, CFA(array ?: @[]));
 }
+- (instancetype)initWithArray:(NSArray *)array copyItems:(BOOL)copyItems {
+    if (!copyItems) return [self initWithArray:array];
+    NSMutableArray *copies = [NSMutableArray arrayWithCapacity:array.count];
+    for (id object in array) [copies addObject:[object copyWithZone:NULL]];
+    return [self initWithArray:copies];
+}
 + (instancetype)arrayWithContentsOfFile:(NSString *)path { return [[self alloc] initWithContentsOfFile:path]; }
 + (instancetype)arrayWithContentsOfURL:(NSURL *)url { return [[self alloc] initWithContentsOfURL:url]; }
 + (instancetype)arrayWithContentsOfURL:(NSURL *)url error:(NSError **)error {
