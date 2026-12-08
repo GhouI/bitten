@@ -2257,6 +2257,8 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
 
 ## 2026-11-26: libSystem odds, CoreFoundation over Foundation, Symbols, QuickLookUI (PR: odds)
 
+- 2026-12-08, Audacity 4.0.2 (Intel): Expose ABI-compatible libc wide character functions used by Audacity. The app advances past wcsncpy and the Mach-O test checks padding, copying and conversion.
+
 - libSystem (`src/libsystem/extras.c`): `getifaddrs`/`freeifaddrs` in
   Darwin's layout (BSD sockaddrs, IFF_ bits, AF_LINK entries with the
   hardware address), `waitid` with Darwin's siginfo, `renamex_np` and

@@ -782,6 +782,12 @@ DX_PASS(mbstowcs); DX_PASS(wcstombs); DX_PASS(mbrtowc); DX_PASS(wcrtomb); DX_PAS
 DX_PASS(wctomb); DX_PASS(mblen); DX_PASS(wcslen); DX_PASS(wcwidth); DX_PASS(mbsinit);
 DX_PASS(mbsrtowcs); DX_PASS(wcscmp); DX_PASS(wmemcpy); DX_PASS(wmemset); DX_PASS(wmemchr);
 DX_PASS(wmemcmp); DX_PASS(wmemmove); DX_PASS(btowc); DX_PASS(wctob); DX_PASS(wcsstr);
+/* Darwin x86-64 and Linux use the same wchar_t representation and this
+ * locale shim passes through host locale handles. */
+DX_PASS(wcscasecmp); DX_PASS(wcschr); DX_PASS(wcscoll); DX_PASS(wcscpy); DX_PASS(wcsdup);
+DX_PASS(wcsncpy); DX_PASS(wcspbrk); DX_PASS(wcsspn);
+DX_PASS(wcstod); DX_PASS(wcstol); DX_PASS(wcstoll); DX_PASS(wcstoul); DX_PASS(wcstoull);
+DX_PASS(wcstod_l); DX_PASS(wcstol_l); DX_PASS(wcstoul_l);
 DX_PASS(pause); DX_PASS(mkstemps);
 
 static long d_times(void *buf) {
