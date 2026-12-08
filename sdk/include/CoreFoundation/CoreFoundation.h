@@ -49,6 +49,11 @@ typedef const struct CF_BRIDGED(NSDate) __CFDate *CFDateRef;
 typedef struct CF_BRIDGED(NSError) __CFError *CFErrorRef;
 typedef const struct CF_BRIDGED(NSNull) __CFNull *CFNullRef;
 typedef const struct CF_BRIDGED(NSLocale) __CFLocale *CFLocaleRef;
+typedef CFIndex CFLocaleLanguageDirection;
+enum { kCFLocaleLanguageDirectionUnknown = 0, kCFLocaleLanguageDirectionLeftToRight,
+       kCFLocaleLanguageDirectionRightToLeft, kCFLocaleLanguageDirectionTopToBottom,
+       kCFLocaleLanguageDirectionBottomToTop };
+CFLocaleLanguageDirection CFLocaleGetLanguageCharacterDirection(CFStringRef language);
 typedef const struct CF_BRIDGED(NSURL) __CFURL *CFURLRef;
 
 enum {
@@ -95,6 +100,7 @@ CFTypeID CFGetTypeID(CFTypeRef cf);
 Boolean CFEqual(CFTypeRef a, CFTypeRef b);
 CFHashCode CFHash(CFTypeRef cf);
 CFStringRef CFCopyDescription(CFTypeRef cf) CF_RETURNS_RETAINED;
+
 
 CFTypeID CFStringGetTypeID(void);
 CFStringRef CFStringCreateWithCString(CFAllocatorRef, const char *, CFStringEncoding) CF_RETURNS_RETAINED;
