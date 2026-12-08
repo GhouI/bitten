@@ -1,9 +1,9 @@
-#include <limits.h>
 /* libc++ ABI v1 (macOS x86-64) runtime support: std::__1::basic_string<char>,
  * basic_ostream/basic_streambuf/ios_base/locale, thread/this_thread helpers,
  * __sort, and basic Itanium C++ ABI exception/RTTI symbols. */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
