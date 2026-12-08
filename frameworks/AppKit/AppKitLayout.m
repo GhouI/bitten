@@ -13,6 +13,7 @@
 #import <AppKit/AppKit.h>
 #import <AppKit/AppKitLayout.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <objc/runtime.h>
@@ -177,6 +178,22 @@ static void schedule(NSView *v) {
 }
 
 /* ---- constraints ---- */
+
+NSDictionary *_NSDictionaryOfVariableBindings(NSString *names, ...) {
+    NSMutableDictionary *bindings = [NSMutableDictionary dictionary];
+    NSCharacterSet *whitespace = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    va_list ap;
+    va_start(ap, names);
+    for (NSString *piece in [names componentsSeparatedByString:@","]) {
+        NSString *key = [piece stringByTrimmingCharactersInSet:whitespace];
+        if (!key.length) continue;
+        id value = va_arg(ap, id);
+        if (!value) break;
+        bindings[key] = value;
+    }
+    va_end(ap);
+    return [bindings copy];
+}
 
 @implementation NSLayoutConstraint {
     NSLayoutAnchor *_first, *_second;
