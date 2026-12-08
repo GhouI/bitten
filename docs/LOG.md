@@ -2382,6 +2382,14 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
 - Target app window (total `^MISSING`): 454 -> 454 (images the program
   loads at run time; no import changes).
 
+## VLC: libc quotient and remainder values
+
+VLC uses `lldiv` in playback clock calculations. Export the standard
+libc division family, whose quotient/remainder structs have the same
+x86-64 ABI on Darwin and glibc, and verify the returned fields from
+a Mach-O caller.
+
+
 ## 2026-11-26: Parameter packs in the runtime (PR: packs)
 
 - Swift runtime (`swift/packs.c`, taken over from the runtime side for
