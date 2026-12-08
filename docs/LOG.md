@@ -4533,6 +4533,10 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
   captures, and extended math run without stubs. From #167.
 - Target app: not rechecked; the change only adds exports.
 
+## 2026-12-08 follow-up: libSystem: translate pthread scheduling parameters for HandBrake
+
+Translate Darwin scheduling policies for pthread scheduling calls. HandBrake 1.9.2 starts its libhb worker; the Mach-O test covers SCHED_OTHER and invalid Darwin policies.
+
 ## Thread-local destruction for Intel macOS ripgrep
 
 - The upstream ripgrep 16.0.0 Intel Mac executable searched successfully
