@@ -480,6 +480,8 @@ static void fill_row(void *arg, size_t row, size_t x0, size_t x1, const float *c
     /* A plain colour drawn source-over into 8-bit colour: blended here, as
      * cg_blend_pixel would (bounded layers and clip boxes were limited above). */
     bool direct = !c->paint->shade && t->blend == CG_BLEND_NORMAL && f->bytes == 4 && !f->gray && !f->alpha_only;
+    uint32_t last_pixel = 0, last_result = 0;
+    CGFloat last_coverage = -1;
     for (size_t x = x0; x < x1; x++) {
         float k = cov[x - x0];
         if (k <= 0) continue;
@@ -492,7 +494,17 @@ static void fill_row(void *arg, size_t row, size_t x0, size_t x1, const float *c
             CGFloat coverage = k;
             if (clip) coverage *= clip[x] / 255.0;
             if (coverage <= 0) continue;
-            blend_normal8(f, line + x * 4, premul, coverage * t->alpha);
+            uint8_t *d = line + x * 4;
+            uint32_t pixel;
+            memcpy(&pixel, d, 4);
+            if (pixel == last_pixel && coverage == last_coverage) {
+                memcpy(d, &last_result, 4);
+            } else {
+                blend_normal8(f, d, premul, coverage * t->alpha);
+                last_pixel = pixel;
+                last_coverage = coverage;
+                memcpy(&last_result, d, 4);
+            }
             continue;
         }
         if (c->paint->shade) {
