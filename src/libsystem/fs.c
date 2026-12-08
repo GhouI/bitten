@@ -684,6 +684,51 @@ static struct d_dirent *d_readdir(struct d_dir *dir) {
 DX_EXPORT("_readdir", d_readdir);
 DX_EXPORT("_readdir$INODE64", d_readdir);
 
+typedef int (*d_scandir_filter)(const struct d_dirent *);
+typedef int (*d_scandir_compare)(const struct d_dirent **,
+                                 const struct d_dirent **);
+
+static int d_scandir_sort(const void *a, const void *b, void *context) {
+    return (*(d_scandir_compare *)context)(a, b);
+}
+
+static int d_scandir(const char *path, struct d_dirent ***out,
+                     d_scandir_filter filter, d_scandir_compare compare) {
+    PBUF;
+    struct dirent **host;
+    int count = scandir(P(path), &host, NULL, NULL);
+    if (count < 0) return DX_RET(count);
+    struct d_dirent **entries = calloc(count ? (size_t)count : 1, sizeof(*entries));
+    int accepted = 0;
+    if (!entries) goto nomem;
+    for (int i = 0; i < count; i++) {
+        struct d_dirent entry = {0};
+        dirent_from_host(host[i], &entry);
+        if (filter && !filter(&entry)) continue;
+        entries[accepted] = malloc(sizeof(entry));
+        if (!entries[accepted]) goto nomem;
+        *entries[accepted++] = entry;
+    }
+    for (int i = 0; i < count; i++) free(host[i]);
+    free(host);
+    if (compare)
+        qsort_r(entries, (size_t)accepted, sizeof(*entries), d_scandir_sort, &compare);
+    *out = entries;
+    return accepted;
+nomem:
+    for (int i = 0; i < count; i++) free(host[i]);
+    free(host);
+    for (int i = 0; i < accepted; i++) free(entries[i]);
+    free(entries);
+    dx_set_errno(12);
+    return -1;
+}
+DX_EXPORT("_scandir$INODE64", d_scandir);
+static int d_alphasort(const struct d_dirent **a, const struct d_dirent **b) {
+    return strcoll((*a)->d_name, (*b)->d_name);
+}
+DX_EXPORT("_alphasort$INODE64", d_alphasort);
+
 /* ---- extended attributes, misc ------------------------------------------ */
 
 /* Darwin adds (position, options); options bit 0 = XATTR_NOFOLLOW. */
