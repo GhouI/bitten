@@ -531,6 +531,7 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @class NSButton, NSToolbar, NSWindowTab, NSWindowTabGroup, NSTitlebarAccessoryViewController;
 
 @interface NSWindow (BittenWindowState)
+- (void)useOptimizedDrawing:(BOOL)flag;
 @property (class) BOOL allowsAutomaticWindowTabbing;
 @property (class, readonly) NSWindowUserTabbingPreference userTabbingPreference;
 @property NSWindowTabbingMode tabbingMode;

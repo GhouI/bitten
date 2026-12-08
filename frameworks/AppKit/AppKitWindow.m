@@ -71,6 +71,10 @@ static NSSize gets(NSWindow *w, NSString *k, NSSize dflt) {
 static NSString *autosave_key(NSString *name) { return [@"NSWindow Frame " stringByAppendingString:name]; }
 
 @implementation NSWindow (BittenWindowState)
+/* The historical focus-lock optimization was removed in AppKit. The
+ * deprecated selector deliberately does not change modern drawing. */
+- (void)useOptimizedDrawing:(BOOL)flag { (void)flag; }
+
 + (BOOL)allowsAutomaticWindowTabbing { return allows_tabbing; }
 + (void)setAllowsAutomaticWindowTabbing:(BOOL)allows { allows_tabbing = allows; }
 + (NSWindowUserTabbingPreference)userTabbingPreference { return NSWindowUserTabbingPreferenceManual; }
