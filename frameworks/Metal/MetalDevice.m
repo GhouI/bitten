@@ -824,6 +824,7 @@ static bool key_function(KeyHash *k, BNMTLFunction *f, Bindings *b, bool narrow)
         for (int i = 0; i < 31; i++)
             if (b->buffers[i] && b->offsets[i]) { narrow = false; break; }
     }
+    key_add(k, &narrow, sizeof narrow);
     key_add(k, &f->_entry, sizeof f->_entry);
     for (int i = 0; i < f->_nargs; i++) {
         Arg *a = &f->_args[i];
