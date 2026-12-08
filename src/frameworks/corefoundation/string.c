@@ -97,6 +97,11 @@ static const char *encoding_name(CFStringEncoding encoding) {
     }
 }
 
+/* Bitten's system text encoding is UTF-8, like its Foundation and Linux
+ * filesystem paths. Legacy resource encodings are still requested explicitly. */
+static CFStringEncoding d_CFStringGetSystemEncoding(void) { return CF_UTF8; }
+DX_FN(CFStringGetSystemEncoding);
+
 static struct cf_string *d_CFStringCreateWithBytes(const void *allocator, const uint8_t *bytes,
                                                    CFIndex length, CFStringEncoding encoding,
                                                    Boolean external) {

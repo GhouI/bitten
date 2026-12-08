@@ -50,6 +50,7 @@ CFIndex CFStringGetLength(CFRef), CFStringGetMaximumSizeForEncoding(CFIndex, uin
 Boolean CFStringGetCString(CFRef, char *, CFIndex, uint32_t);
 const char *CFStringGetCStringPtr(CFRef, uint32_t);
 void CFStringGetCharacters(CFRef, CFRange, uint16_t *);
+unsigned int CFStringGetSystemEncoding(void);
 uint16_t CFStringGetCharacterAtIndex(CFRef, CFIndex);
 CFIndex CFStringCompare(CFRef, CFRef, unsigned long);
 Boolean CFStringHasPrefix(CFRef, CFRef), CFStringHasSuffix(CFRef, CFRef);
@@ -112,6 +113,10 @@ static int string_is(CFRef s, const char *text) {
 static void strings(void) {
     const char text[] = "caf\xc3\xa9 \xf0\x9f\x98\x80";
     CFRef s = CFStringCreateWithCString(kCFAllocatorDefault, text, UTF8);
+    CHECK(CFStringGetSystemEncoding() == UTF8);
+    CFRef system_text = CFStringCreateWithCString(NULL, text, CFStringGetSystemEncoding());
+    CHECK(system_text && CFEqual(system_text, s));
+    CFRelease(system_text);
     CHECK(s && CFStringGetLength(s) == 7);
     CHECK(string_is(s, text) && !CFStringGetCStringPtr(s, ASCII));
     char buffer[32];
