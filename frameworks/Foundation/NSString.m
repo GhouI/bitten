@@ -533,6 +533,10 @@ static void check_range(NSString *s, NSRange range, const char *what) {
     __autoreleasing NSData *keep = (__bridge_transfer NSData *)m; /* lives until the pool drains */
     return (const char *)CFDataGetBytePtr((__bridge CFDataRef)keep);
 }
+- (BOOL)getCString:(char *)buffer maxLength:(NSUInteger)maxBufferCount encoding:(NSStringEncoding)e {
+    if (!buffer || maxBufferCount > (NSUInteger)__LONG_MAX__) return NO;
+    return CFStringGetCString(CFS(self), buffer, (CFIndex)maxBufferCount, BNCFEncoding(e));
+}
 - (NSUInteger)lengthOfBytesUsingEncoding:(NSStringEncoding)e {
     NSData *d = [self dataUsingEncoding:e];
     return d ? (NSUInteger)CFDataGetLength((__bridge CFDataRef)d) : 0;

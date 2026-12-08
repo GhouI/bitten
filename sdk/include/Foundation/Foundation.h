@@ -206,6 +206,7 @@ __attribute__((swift_bridge("Swift.String")))
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range;
 @property (readonly, nullable) const char *UTF8String;
 - (nullable const char *)cStringUsingEncoding:(NSStringEncoding)encoding;
+- (BOOL)getCString:(char *)buffer maxLength:(NSUInteger)maxBufferCount encoding:(NSStringEncoding)encoding;
 - (NSUInteger)lengthOfBytesUsingEncoding:(NSStringEncoding)encoding;
 - (nullable NSData *)dataUsingEncoding:(NSStringEncoding)encoding;
 - (nullable NSData *)dataUsingEncoding:(NSStringEncoding)encoding allowLossyConversion:(BOOL)lossy;
