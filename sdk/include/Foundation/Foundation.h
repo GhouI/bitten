@@ -237,6 +237,7 @@ __attribute__((swift_bridge("Swift.String")))
 - (NSString *)substringWithRange:(NSRange)range;
 - (NSString *)stringByAppendingString:(NSString *)string;
 - (NSString *)stringByAppendingFormat:(NSString *)format, ... NS_FORMAT_FUNCTION(1, 2);
+- (NSString *)stringByReplacingCharactersInRange:(NSRange)range withString:(NSString *)replacement;
 - (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement;
 - (NSArray *)componentsSeparatedByString:(NSString *)separator;
 @property (readonly, copy) NSString *lowercaseString;
