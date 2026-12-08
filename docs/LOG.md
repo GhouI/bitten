@@ -2298,6 +2298,13 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
 - Runtime: tuple elements are completed before their layout is taken.
 - Target app window (total `^MISSING`): 1,033 -> 779.
 
+### VLC: preserve the path passed to dirname
+
+Darwin's dirname leaves its input unchanged, unlike glibc's. VLC
+passes a borrowed image name into dirname; mutating the loader's
+copy broke later plugin run-path resolution. Use private scratch
+storage and test that dladdr still returns the complete image path.
+
 ## 2026-11-26: Regex: _StringProcessing and RegexBuilder (PR: regex)
 
 - `libswift_StringProcessing`: Swift's `Regex` over a parsed tree and a
