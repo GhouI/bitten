@@ -16,6 +16,7 @@
 @implementation NSToolbarItem {
     NSToolbarItemIdentifier _identifier;
     NSString *_label, *_paletteLabel, *_toolTip, *_title;
+    NSSet<NSString *> *_possibleLabels;
     NSImage *_image;
     NSView *_view;
     __weak id _target;
@@ -38,6 +39,8 @@
 - (NSToolbarItemIdentifier)itemIdentifier { return _identifier; }
 - (NSToolbar *)toolbar { return _toolbar; }
 - (void)_bn_setToolbar:(NSToolbar *)t { _toolbar = t; }
+- (NSSet<NSString *> *)possibleLabels { return _possibleLabels ?: [NSSet set]; }
+- (void)setPossibleLabels:(NSSet<NSString *> *)labels { _possibleLabels = [labels copy]; }
 - (NSString *)label { return _label; }
 - (void)setLabel:(NSString *)l { _label = [l copy] ?: @""; }
 - (NSString *)paletteLabel { return _paletteLabel.length ? _paletteLabel : _label; }
@@ -125,6 +128,7 @@
 - (id)copyWithZone:(NSZone *)zone {
     NSToolbarItem *c = [[[self class] alloc] initWithItemIdentifier:_identifier];
     c.label = _label;
+    c.possibleLabels = _possibleLabels ?: [NSSet set];
     c.paletteLabel = _paletteLabel;
     c.toolTip = _toolTip;
     c.image = _image;
@@ -962,6 +966,11 @@ static NSSplitView *find_split(NSView *v, int depth) {
             NSView *view = v;
             NSSize s = view.fittingSize;
             if (s.width <= 0) s = view.frame.size;
+            if (item.possibleLabels.count) {
+                NSDictionary *attrs = @{NSFontAttributeName: [NSFont systemFontOfSize:[NSFont systemFontSize]]};
+                for (NSString *label in item.possibleLabels)
+                    s.width = MAX(s.width, ceil([label sizeWithAttributes:attrs].width) + 12);
+            }
             if (item.minSize.width > s.width) s.width = item.minSize.width;
             if (item.maxSize.width > 0 && s.width > item.maxSize.width) s.width = item.maxSize.width;
             widths[i] = s.width;

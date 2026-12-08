@@ -7221,6 +7221,10 @@ docs/NEXT.md now lists the URL, ISO 8601, String, os, NSFontManager and Combine 
 
 Target app (total `^MISSING`): 0 -> 0.
 
+## 2026-12-08 follow-up: AppKit: reserve toolbar widths for HandBrake labels
+
+NSToolbarItem keeps possible labels and sizes toolbar items for the longest option. The targeted Mach-O test passes; HandBrake reaches its presets view.
+
 ## Main-thread checks cached per thread
 
 Dispatch (`on_main_thread`) and Swift concurrency (`sw_on_main_thread`) asked

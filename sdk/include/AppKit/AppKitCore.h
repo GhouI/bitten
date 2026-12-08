@@ -1898,6 +1898,7 @@ typedef NS_ENUM(NSInteger, NSToolbarItemGroupControlRepresentation) {
 @property (nullable, readonly, weak) NSToolbar *toolbar;
 - (void)_bn_setToolbar:(nullable NSToolbar *)toolbar;
 @property (copy) NSString *label;
+@property (copy) NSSet<NSString *> *possibleLabels;
 @property (copy) NSString *paletteLabel;
 @property (copy) NSString *title;
 @property (nullable, copy) NSString *toolTip;
