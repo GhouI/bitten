@@ -820,6 +820,10 @@ static inline void key_add(KeyHash *k, const void *p, size_t n) {
 }
 static bool key_function(KeyHash *k, BNMTLFunction *f, Bindings *b, bool narrow) {
     if (!f) return true;
+    if (narrow) {
+        for (int i = 0; i < 31; i++)
+            if (b->buffers[i] && b->offsets[i]) { narrow = false; break; }
+    }
     key_add(k, &f->_entry, sizeof f->_entry);
     for (int i = 0; i < f->_nargs; i++) {
         Arg *a = &f->_args[i];

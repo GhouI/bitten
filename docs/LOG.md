@@ -8347,8 +8347,9 @@ a pane's background draw. When the vertex shader reads no memory, a
 texture-free fragment shader's read-only uniform can be keyed by the
 four-byte words it actually reads. The compiler inspects optimized IR
 with the entry signature preserved. Only direct, constant-offset numeric
-loads within the first 256 bytes qualify. Unknown uses, dynamic indexing,
-unsupported shaders, and old manifests retain whole-buffer hashing. The
+loads within the first 256 bytes qualify. Offset bindings disable narrowing
+for the whole stage: another argument could read back into an aliased buffer.
+Unknown uses, dynamic indexing, unsupported shaders, and old manifests retain whole-buffer hashing. The
 shader-cache directory version changes so existing installations pick up
 the new manifest. The existing draw key still includes the target, clear,
 bindings, geometry and pipeline state.

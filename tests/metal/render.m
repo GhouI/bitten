@@ -217,6 +217,25 @@ int main(int argc, char **argv) {
             pixel(steps[i].t, 14, 14, p);          /* outside it: the clear colour */
             CHECK(near(p[0], (int)(steps[i].clear * 255)) && near(p[3], 255));
         }
+        tp.fragmentFunction = [lib newFunctionWithName:@"alias_fragment"];
+        id<MTLRenderPipelineState> alias = [dev newRenderPipelineStateWithDescriptor:tp error:&err];
+        CHECK(alias && !err);
+        rp.colorAttachments[0].texture = target;
+        memset(tint.contents, 0, 32);
+        for (int i = 0; i < 2; i++) {
+            ((float *)tint.contents)[3] = i;
+            id<MTLCommandBuffer> b = [q commandBuffer];
+            enc = [b renderCommandEncoderWithDescriptor:rp];
+            [enc setRenderPipelineState:alias];
+            [enc setFragmentBuffer:tint offset:0 atIndex:0];
+            [enc setFragmentBuffer:tint offset:16 atIndex:1];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            [enc endEncoding];
+            [b commit];
+            [b waitUntilCompleted];
+            pixel(target, 1, 1, p);
+            CHECK(p[1] == i * 255);
+        }
     }
 
     printf("render ok\n");
