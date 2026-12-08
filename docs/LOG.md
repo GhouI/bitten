@@ -3426,6 +3426,10 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
 - Target app (total `^MISSING`): 11 -> 11. The appearance page now shows the
   "Default theme" and "Built-in themes" cards.
 
+## 2026-12-08 follow-up: HandBrake compatibility
+
+Honor ARC metadata for owning and zeroing weak reflective ivar access, interpreting the layout at the declaring class. The Mach-O regression fails against unmodified Bitten and passes now. The separate unsafe-unretained HandBrake outlet needed the AppKit nib hierarchy fix rather than runtime retention.
+
 ## Casts to CoreFoundation types; crash reports
 
 - Swift runtime (casts.c): a cast to a CoreFoundation type (a foreign
