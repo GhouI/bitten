@@ -5644,6 +5644,10 @@ Debugging aids:
   escapes, error paths, decoding from arrays, slices and lazy sequences).
 - Target app (total `^MISSING`): 0 -> 0.
 
+## 2026-12-08 follow-up: HandBrake compatibility
+
+Retain actual nib hierarchy rather than dropping the decoded NSClipView. Restore the document view used by scrolling and by the non-owning outlets. A generated valid NIBArchive and Mach-O regression verify correct hierarchy; HandBrake gets through its preset view's outlet crash.
+
 ## Foundation: JSON encoding is linear in object and array size
 
 - The JSON encoder copied an array or object's members each time it added
