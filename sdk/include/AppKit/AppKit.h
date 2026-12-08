@@ -9,4 +9,5 @@
 #import <AppKit/AppKitSplit.h>
 #import <AppKit/AppKitDragging.h>
 #import <AppKit/AppKitPanels.h>
+#import <AppKit/AppKitTouchBar.h>
 #endif
