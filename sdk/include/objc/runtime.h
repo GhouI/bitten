@@ -102,6 +102,8 @@ BOOL protocol_isEqual(Protocol *proto, Protocol *other);
 BOOL protocol_conformsToProtocol(Protocol *proto, Protocol *other);
 struct objc_method_description protocol_getMethodDescription(Protocol *proto, SEL aSel,
                                                              BOOL isRequiredMethod, BOOL isInstanceMethod);
+struct objc_method_description *protocol_copyMethodDescriptionList(Protocol *proto,
+    BOOL isRequiredMethod, BOOL isInstanceMethod, unsigned int *outCount);
 BOOL sel_isMapped(SEL sel);
 
 void objc_setAssociatedObject(id object, const void *key, id value, objc_AssociationPolicy policy);
