@@ -6677,6 +6677,8 @@ Target app (total `^MISSING`): 0 -> 0.
 
 ## String search and comparison differential test
 
+- 2026-12-08, Audacity 4.0.2 (Intel): Add libc++ narrow character find, which Audacity calls while parsing a URI during initialization. The Mach-O test checks short and long layouts, an embedded NUL and not-found results.
+
 A new test (`strbehaviour`, 85 cases from swift-foundation) covers the target app's most-used String APIs: trimming, the contains variants, comparisons and sorting, `range(of:options:range:)`, `replacingOccurrences` and `folding`.
 
 How strings are now compared and searched:

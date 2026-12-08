@@ -50,6 +50,15 @@ static inline size_t str_size(const struct cxx_string *s) {
     return str_is_long(s) ? (size_t)s->u.l.size : (size_t)(s->u.s.size_tag >> 1);
 }
 
+static size_t d_cxx_str_find_char(const struct cxx_string *s, char needle, size_t pos) {
+    size_t size = str_size(s);
+    if (pos >= size) return SIZE_MAX;
+    const char *start = str_cdata(s);
+    const char *hit = memchr(start + pos, (unsigned char)needle, size - pos);
+    return hit ? (size_t)(hit - start) : SIZE_MAX;
+}
+DX_EXPORT("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE4findEcm", d_cxx_str_find_char);
+
 static inline size_t str_cap(const struct cxx_string *s) {
     return str_is_long(s) ? (size_t)((s->u.l.cap & ~1ULL) - 1) : 22u;
 }
