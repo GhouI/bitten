@@ -10,6 +10,7 @@
 #include <locale.h>
 #include <malloc.h>
 #include <math.h>
+#include <search.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -366,6 +367,8 @@ DX_PASS(strtof); DX_PASS(strtold); DX_PASS(strtoimax); DX_PASS(strtoumax);
 DX_PASS(atoi); DX_PASS(atol); DX_PASS(atoll); DX_PASS(atof);
 DX_PASS(bzero); DX_PASS(bcopy); DX_PASS(bcmp); DX_PASS(ffs); DX_PASS(index); DX_PASS(rindex);
 DX_PASS(qsort); DX_PASS(bsearch); DX_PASS(abs); DX_PASS(labs); DX_PASS(llabs);
+/* POSIX search-tree nodes are opaque; key-pointer layout and VISIT tags match. */
+DX_PASS(tsearch); DX_PASS(tfind); DX_PASS(tdelete); DX_PASS(twalk);
 /* Darwin's qsort_r takes the context first, both in the call and the callback. */
 struct qsort_ctx {
     void *thunk;
