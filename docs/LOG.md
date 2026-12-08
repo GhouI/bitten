@@ -4125,6 +4125,10 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
     the Metal/terminal owner.
 - Target app (total `^MISSING`): 0 -> 0.
 
+## 2026-12-08 follow-up: AppKit: export variable binding maps used by HandBrake
+
+NSDictionaryOfVariableBindings maps names to actual objects, including whitespace handling. This does not implement the existing VFL parser stub.
+
 ## Partial window redraws; CoreGraphics clip boxes; stable sorting
 
 - A view whose layer shows a presented image (the terminal's Metal frames)

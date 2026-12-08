@@ -37,6 +37,9 @@ static const NSLayoutPriority NSStackViewVisibilityPriorityNotVisible = 0;
 
 @class NSLayoutAnchor, NSLayoutGuide, NSLayoutXAxisAnchor, NSLayoutYAxisAnchor, NSLayoutDimension;
 
+NSDictionary *_NSDictionaryOfVariableBindings(NSString *names, ...) NS_REQUIRES_NIL_TERMINATION;
+#define NSDictionaryOfVariableBindings(...) _NSDictionaryOfVariableBindings(@"" #__VA_ARGS__, __VA_ARGS__, nil)
+
 @interface NSLayoutConstraint : NSObject
 + (instancetype)constraintWithItem:(id)view1 attribute:(NSLayoutAttribute)attr1 relatedBy:(NSLayoutRelation)relation
                             toItem:(nullable id)view2 attribute:(NSLayoutAttribute)attr2 multiplier:(CGFloat)multiplier
