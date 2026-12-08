@@ -6274,6 +6274,14 @@ Target app (total `^MISSING`): 0 -> 0.
 
 Target app (total `^MISSING`): 0 -> 0.
 
+## VLC: Gregorian calendar ordinality
+
+The seasonal-icon preference in VLC uses the day-of-year ordinal.
+Compute that ordinal from local Gregorian civil days (not elapsed
+24-hour blocks across transitions), and expose simple containing-unit
+ordinals while returning NSNotFound for unsupported combinations.
+
+
 ## Numeric differential test
 
 `tests/swiftlib/numbehaviour` (69 cases: parsing and printing, integer and floating-point arithmetic, rounding, strides, ranges, SIMD) found and fixed:

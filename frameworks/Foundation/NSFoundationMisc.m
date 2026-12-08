@@ -1061,6 +1061,25 @@ static int64_t bn_days_from_civil(int64_t y, int64_t m, int64_t d) {
 - (NSInteger)component:(NSUInteger)unit fromDate:(NSDate *)date {
     return [[self components:unit fromDate:date] valueForComponent:unit];
 }
+- (NSUInteger)ordinalityOfUnit:(NSCalendarUnit)smaller inUnit:(NSCalendarUnit)larger
+                       forDate:(NSDate *)date {
+    if (!date || ![_identifier isEqualToString:@"gregorian"]) return NSNotFound;
+    NSDateComponents *c = [self components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
+        NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond fromDate:date];
+    if (larger == NSCalendarUnitYear) {
+        if (smaller == NSCalendarUnitMonth) return (NSUInteger)c.month;
+        if (smaller == NSCalendarUnitDay)
+            return (NSUInteger)(bn_days_from_civil(c.year, c.month, c.day)
+                              - bn_days_from_civil(c.year, 1, 1) + 1);
+    }
+    if (smaller == NSCalendarUnitDay && larger == NSCalendarUnitMonth) return (NSUInteger)c.day;
+    if (smaller == NSCalendarUnitHour && larger == NSCalendarUnitDay) return (NSUInteger)c.hour + 1;
+    if (smaller == NSCalendarUnitMinute && larger == NSCalendarUnitHour) return (NSUInteger)c.minute + 1;
+    if (smaller == NSCalendarUnitSecond && larger == NSCalendarUnitMinute) return (NSUInteger)c.second + 1;
+    if (smaller == NSCalendarUnitMinute && larger == NSCalendarUnitDay)
+        return (NSUInteger)(c.hour * 60 + c.minute + 1);
+    return NSNotFound;
+}
 - (NSDate *)dateFromComponents:(NSDateComponents *)comps {
     if (!comps) return nil;
     NSInteger y = comps.year == BNDateComponentUndefined ? 1970 : comps.year;
