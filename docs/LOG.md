@@ -13,6 +13,8 @@
 
 ## 2026-11-24: libSystem core (PR: libsystem-core)
 
+- 2026-12-08, Audacity 4.0.2 (Intel): The official Intel app passed VST registration and proceeded through a real log-file write with Darwin-sized char stringbuf and filebuf objects. The Mach-O stream-buffer test verifies read, write, overwrite, EOF, append mode, and seek positions; this does not validate a complete Audacity GUI workflow.
+
 - Files (`fs.c`): Darwin `stat`/`statfs`/`dirent` layouts, open/fcntl/at-flag
   translation, xattrs, `sendfile`.
 - Processes (`proc.c`): ids, passwd/group, rlimits, wait-status translation,

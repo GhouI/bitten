@@ -789,6 +789,389 @@ DX_EXPORT("__ZNSt3__114basic_iostreamIcNS_11char_traitsIcEEED2Ev", d_istream_dto
 DX_EXPORT("__ZTv0_n24_NSt3__114basic_iostreamIcNS_11char_traitsIcEEED0Ev", d_istream_dtor_del);
 DX_EXPORT("__ZTv0_n24_NSt3__114basic_iostreamIcNS_11char_traitsIcEEED1Ev", d_istream_dtor);
 
+/* Darwin libc++'s char stringbuf has a streambuf base followed by its
+ * string, high-water mark, and open mode. Own the string here rather than
+ * passing a guest ABI C++ object to the host's C++ runtime. */
+struct cxx_stringbuf {
+    struct cxx_streambuf base;
+    struct cxx_string text;
+    char *highmark;
+    uint32_t mode;
+};
+_Static_assert(sizeof(struct cxx_stringbuf) == 0x68, "Darwin char stringbuf layout");
+enum { SS_APP = 1, SS_ATE = 2, SS_IN = 8, SS_OUT = 16 };
+struct cxx_darwin_fpos { uint64_t state[16]; int64_t off; };
+
+static size_t sbuf_size(const struct cxx_stringbuf *self) {
+    const char *start = str_cdata(&self->text);
+    size_t high = self->highmark ? (size_t)(self->highmark - start) : 0;
+    size_t put = self->base.nout ? (size_t)(self->base.nout - start) : 0;
+    return put > high ? put : high;
+}
+static size_t sbuf_get(const struct cxx_stringbuf *self) {
+    return self->base.ninp ? (size_t)(self->base.ninp - str_cdata(&self->text)) : 0;
+}
+static void sbuf_positions(struct cxx_stringbuf *self, size_t get, size_t put, size_t len) {
+    char *start = str_data(&self->text);
+    self->highmark = start + len;
+    if (self->mode & SS_IN) {
+        self->base.binp = start;
+        self->base.ninp = start + get;
+        self->base.einp = start + len;
+    }
+    if (self->mode & SS_OUT) {
+        self->base.bout = start;
+        self->base.nout = start + put;
+        /* Route writes through overflow; ensure the string size, terminator
+         * and independent read position agree after each inline sputc. */
+        self->base.eout = self->base.nout;
+    }
+}
+static void sbuf_normalize(struct cxx_stringbuf *self) {
+    size_t len = sbuf_size(self);
+    size_t put = self->base.nout ? self->base.nout - str_data(&self->text) : 0;
+    str_set_size(&self->text, len);
+    sbuf_positions(self, sbuf_get(self), put, len);
+}
+static void sbuf_dtor(struct cxx_stringbuf *self) {
+    d_cxx_str_dtor(&self->text);
+    d_locale_dtor((struct cxx_locale *)&self->base.loc);
+    memset(&self->base, 0, sizeof(self->base));
+}
+static void sbuf_delete(struct cxx_stringbuf *self) { sbuf_dtor(self); free(self); }
+static long sbuf_write(struct cxx_stringbuf *self, const char *text, long count) {
+    if (!(self->mode & SS_OUT) || count <= 0) return 0;
+    size_t len = sbuf_size(self), get = sbuf_get(self);
+    char *old = str_data(&self->text);
+    size_t put = self->mode & SS_APP ? len : self->base.nout ? (size_t)(self->base.nout - old) : 0;
+    if ((size_t)count > (size_t)PTRDIFF_MAX - put - 32) return 0;
+    size_t end = put + (size_t)count;
+    if (end > str_cap(&self->text)) {
+        /* Preserve pointers passed through str/view when replacing text. */
+        uintptr_t distance = (uintptr_t)text - (uintptr_t)old;
+        str_set_size(&self->text, len);
+        str_grow(&self->text, end);
+        if (distance < len) text = str_data(&self->text) + distance;
+    }
+    memmove(str_data(&self->text) + put, text, (size_t)count);
+    if (end > len) len = end;
+    str_set_size(&self->text, len);
+    sbuf_positions(self, get, end, len);
+    return count;
+}
+static int sbuf_overflow(struct cxx_stringbuf *self, int c) {
+    if (!(self->mode & SS_OUT)) return -1;
+    if (c == -1) return 0;
+    char byte = (char)c;
+    return sbuf_write(self, &byte, 1) == 1 ? (unsigned char)byte : -1;
+}
+static int sbuf_underflow(struct cxx_stringbuf *self) {
+    if (!(self->mode & SS_IN)) return -1;
+    sbuf_normalize(self);
+    return self->base.ninp < self->base.einp ? (unsigned char)*self->base.ninp : -1;
+}
+static int sbuf_uflow(struct cxx_stringbuf *self) {
+    int c = sbuf_underflow(self);
+    if (c != -1) ++self->base.ninp;
+    return c;
+}
+static long sbuf_read(struct cxx_stringbuf *self, char *out, long n) {
+    sbuf_normalize(self);
+    return d_sb_xsgetn(&self->base, out, n);
+}
+static int sbuf_pbackfail(struct cxx_stringbuf *self, int c) {
+    if (!(self->mode & SS_IN) || !self->base.ninp || self->base.ninp == self->base.binp) return -1;
+    char *prev = self->base.ninp - 1;
+    if (c != -1 && !(self->mode & SS_OUT) && (unsigned char)*prev != c) return -1;
+    if (c != -1) *prev = (char)c;
+    self->base.ninp = prev;
+    return c == -1 ? 0 : c;
+}
+static struct cxx_darwin_fpos sbuf_seekoff(struct cxx_stringbuf *self, long off, int way, int mode) {
+    struct cxx_darwin_fpos result = {{0}, -1};
+    int which = mode & (SS_IN | SS_OUT);
+    if (!which || (self->mode & which) != (unsigned)which) return result;
+    sbuf_normalize(self);
+    size_t get = sbuf_get(self), len = sbuf_size(self);
+    size_t put = self->base.nout ? self->base.nout - str_data(&self->text) : 0;
+    size_t base;
+    if (way == 0) base = 0;
+    else if (way == 1 && which != (SS_IN | SS_OUT)) base = which == SS_IN ? get : put;
+    else if (way == 2) base = len;
+    else return result;
+    int64_t next;
+    if (__builtin_add_overflow((int64_t)base, (int64_t)off, &next) || next < 0 || (uint64_t)next > len)
+        return result;
+    sbuf_positions(self, which & SS_IN ? (size_t)next : get,
+                   which & SS_OUT ? (size_t)next : put, len);
+    result.off = next;
+    return result;
+}
+static struct cxx_darwin_fpos sbuf_seekpos(struct cxx_stringbuf *self,
+                                           struct cxx_darwin_fpos pos, int mode) {
+    return sbuf_seekoff(self, pos.off, 0, mode);
+}
+static struct cxx_string sbuf_str(const struct cxx_stringbuf *self) {
+    struct cxx_string result;
+    d_str_init_ptr_len(&result, str_cdata(&self->text), sbuf_size(self));
+    return result;
+}
+#define SB_NAME "NSt3__115basic_stringbufIcNS_11char_traitsIcEENS_9allocatorIcEEEE"
+DX_EXPORT("__ZNKSt3__115basic_stringbufIcNS_11char_traitsIcEENS_9allocatorIcEEE3strEv", sbuf_str);
+static const struct { void *vptr; const char *name; void *parent; } d_ti_stringbuf = {
+    &d_si_typeinfo_vtable[2], SB_NAME, &d_ti_streambuf
+};
+static void *d_stringbuf_vtable[] = {
+    NULL, (void *)&d_ti_stringbuf,
+    (void *)sbuf_dtor, (void *)sbuf_delete, (void *)d_sb_imbue, (void *)d_sb_setbuf,
+    (void *)sbuf_seekoff, (void *)sbuf_seekpos, (void *)d_sb_sync, (void *)d_sb_showmanyc,
+    (void *)sbuf_read, (void *)sbuf_underflow, (void *)sbuf_uflow, (void *)sbuf_pbackfail,
+    (void *)sbuf_write, (void *)sbuf_overflow,
+};
+DX_EXPORT("__ZTV" SB_NAME, d_stringbuf_vtable);
+DX_EXPORT("__ZTI" SB_NAME, &d_ti_stringbuf);
+#undef SB_NAME
+
+#define SS_NAME "NSt3__118basic_stringstreamIcNS_11char_traitsIcEENS_9allocatorIcEEEE"
+enum { SS_OSTREAM_OFF = 0x10, SS_BUFFER_OFF = 0x18, SS_IOS_OFF = 0x80 };
+static void ss_dtor(void *self) {
+    sbuf_dtor((struct cxx_stringbuf *)((char *)self + SS_BUFFER_OFF));
+    d_basic_ios_dtor((char *)self + SS_IOS_OFF);
+}
+static void ss_delete(void *self) { ss_dtor(self); free(self); }
+static void ss_os_dtor(void *self) { ss_dtor((char *)self - SS_OSTREAM_OFF); }
+static void ss_os_delete(void *self) { ss_delete((char *)self - SS_OSTREAM_OFF); }
+static void ss_ios_dtor(void *self) { ss_dtor((char *)self - SS_IOS_OFF); }
+static void ss_ios_delete(void *self) { ss_delete((char *)self - SS_IOS_OFF); }
+/* The primary basic_istream, secondary basic_ostream and virtual basic_ios
+ * address points. The constructor's VTT contains construction address
+ * points as well as the final secondary address points. */
+static void *d_ti_ss[3] = { &d_si_typeinfo_vtable[2], (void *)SS_NAME, NULL };
+static void *d_ss_vtable[] = {
+    (void *)SS_IOS_OFF, NULL, d_ti_ss, (void *)ss_dtor, (void *)ss_delete,
+    (void *)(SS_IOS_OFF - SS_OSTREAM_OFF), (void *)(intptr_t)-SS_OSTREAM_OFF,
+    d_ti_ss, (void *)ss_os_dtor, (void *)ss_os_delete,
+    (void *)(intptr_t)-SS_IOS_OFF, (void *)(intptr_t)-SS_IOS_OFF,
+    d_ti_ss, (void *)ss_ios_dtor, (void *)ss_ios_delete,
+};
+static const char d_tn_iostream[] = "NSt3__114basic_iostreamIcNS_11char_traitsIcEEEE";
+static const char d_tn_istream[] = "NSt3__113basic_istreamIcNS_11char_traitsIcEEEE";
+static void *d_ti_iostream[] = { &d_si_typeinfo_vtable[2], (void *)d_tn_iostream, NULL };
+static void *d_ti_istream[] = { &d_si_typeinfo_vtable[2], (void *)d_tn_istream, NULL };
+static void *ss_io_build[] = {
+    (void *)SS_IOS_OFF, NULL, d_ti_iostream, NULL, NULL,
+    (void *)(SS_IOS_OFF - SS_OSTREAM_OFF), (void *)(intptr_t)-SS_OSTREAM_OFF, d_ti_iostream, NULL, NULL,
+    (void *)(intptr_t)-SS_IOS_OFF, (void *)(intptr_t)-SS_IOS_OFF, d_ti_iostream, NULL, NULL,
+};
+static void *ss_i_build[] = {
+    (void *)SS_IOS_OFF, NULL, d_ti_istream, NULL, NULL,
+    (void *)(intptr_t)-SS_IOS_OFF, (void *)(intptr_t)-SS_IOS_OFF, d_ti_istream, NULL, NULL,
+};
+static void *ss_o_build[] = {
+    (void *)(SS_IOS_OFF - SS_OSTREAM_OFF), NULL, &d_ti_ostream, NULL, NULL,
+    (void *)(intptr_t)(SS_OSTREAM_OFF - SS_IOS_OFF), (void *)(intptr_t)(SS_OSTREAM_OFF - SS_IOS_OFF),
+    &d_ti_ostream, NULL, NULL,
+};
+static void **d_ss_vtt[] = {
+    &d_ss_vtable[3], &ss_io_build[3], &ss_i_build[3], &ss_i_build[8],
+    &ss_o_build[3], &ss_o_build[8], &ss_io_build[13], &ss_io_build[8], &d_ss_vtable[13], &d_ss_vtable[8],
+};
+DX_EXPORT("__ZTV" SS_NAME, d_ss_vtable);
+DX_EXPORT("__ZTT" SS_NAME, d_ss_vtt);
+DX_EXPORT("__ZTI" SS_NAME, d_ti_ss);
+DX_EXPORT("__ZNSt3__118basic_stringstreamIcNS_11char_traitsIcEENS_9allocatorIcEEED1Ev", ss_dtor);
+#undef SS_NAME
+
+/* Darwin uses 128-byte mbstate_t slots in filebuf, unlike glibc. The guest
+ * observes __file_ inline (is_open), so do not use a host C++ filebuf. */
+struct cxx_filebuf {
+    struct cxx_streambuf base;
+    char ext_region[0x38];
+    FILE *file;
+    void *codecvt;
+    uint64_t state[16], last_state[16];
+    uint32_t mode, current_mode;
+    uint64_t reserved;
+};
+_Static_assert(offsetof(struct cxx_filebuf, file) == 0x78, "Darwin filebuf __file_ offset");
+_Static_assert(sizeof(struct cxx_filebuf) == 0x198, "Darwin char filebuf extent");
+enum { FB_BINARY = 4, FB_TRUNC = 32, FB_NOREPLACE = 64 };
+static void *d_filebuf_vtable[16];
+
+static int filebuf_unread(struct cxx_filebuf *self) {
+    if (!self->base.ninp || self->base.ninp >= self->base.einp) return 0;
+    if (fseeko(self->file, self->base.ninp - self->base.einp, SEEK_CUR) != 0) return -1;
+    self->base.binp = self->base.ninp = self->base.einp = NULL;
+    return 0;
+}
+static int filebuf_sync(struct cxx_filebuf *self) {
+    if (!self->file) return -1;
+    if (filebuf_unread(self) != 0) return -1;
+    return (self->mode & SS_OUT) ? fflush(self->file) : 0;
+}
+static int filebuf_underflow(struct cxx_filebuf *self) {
+    if (!self->file || !(self->mode & SS_IN)) return -1;
+    if (self->base.ninp && self->base.ninp < self->base.einp) return (unsigned char)*self->base.ninp;
+    int c = fgetc(self->file);
+    if (c == EOF) return -1;
+    self->ext_region[0] = (char)c;
+    self->base.binp = self->base.ninp = self->ext_region;
+    self->base.einp = self->ext_region + 1;
+    return (unsigned char)c;
+}
+static int filebuf_uflow(struct cxx_filebuf *self) {
+    int c = filebuf_underflow(self);
+    if (c != -1) ++self->base.ninp;
+    return c;
+}
+static int filebuf_pback(struct cxx_filebuf *self, int c) {
+    if (!self->file || !(self->mode & SS_IN) ||
+        self->base.ninp != self->base.einp || !self->base.binp) return -1;
+    if (c != -1 && (unsigned char)*self->base.binp != c) return -1;
+    self->base.ninp = self->base.binp;
+    return (unsigned char)*self->base.ninp;
+}
+static long filebuf_read(struct cxx_filebuf *self, char *out, long n) {
+    if (!self->file || !(self->mode & SS_IN) || n <= 0) return 0;
+    long pending = d_sb_xsgetn(&self->base, out, n);
+    size_t more = fread(out + pending, 1, (size_t)(n - pending), self->file);
+    if (more) {
+        self->ext_region[0] = out[pending + more - 1];
+        self->base.binp = self->ext_region;
+        self->base.ninp = self->base.einp = self->ext_region + 1;
+    }
+    return pending + (long)more;
+}
+static long filebuf_write(struct cxx_filebuf *self, const char *in, long n) {
+    if (!self->file || !(self->mode & SS_OUT) || n <= 0 || filebuf_unread(self) != 0) return 0;
+    self->base.binp = self->base.ninp = self->base.einp = NULL;
+    return (long)fwrite(in, 1, (size_t)n, self->file);
+}
+static int filebuf_overflow(struct cxx_filebuf *self, int c) {
+    if (c == -1) return filebuf_sync(self) == 0 ? 0 : -1;
+    char byte = (char)c;
+    return filebuf_write(self, &byte, 1) == 1 ? (unsigned char)c : -1;
+}
+static struct cxx_darwin_fpos filebuf_seekoff(struct cxx_filebuf *self, long off, int way, int which) {
+    struct cxx_darwin_fpos pos = {{0}, -1};
+    if (!self->file || !(which & self->mode & (SS_IN | SS_OUT)) || way < 0 || way > 2 ||
+        filebuf_sync(self) != 0 ||
+        fseeko(self->file, (off_t)off, way == 0 ? SEEK_SET : way == 1 ? SEEK_CUR : SEEK_END) != 0)
+        return pos;
+    self->base.binp = self->base.ninp = self->base.einp = NULL;
+    pos.off = ftello(self->file);
+    return pos;
+}
+static struct cxx_darwin_fpos filebuf_seekpos(struct cxx_filebuf *self,
+                                             struct cxx_darwin_fpos pos, int which) {
+    return filebuf_seekoff(self, pos.off, 0, which);
+}
+static void filebuf_ctor(struct cxx_filebuf *self) {
+    memset(self, 0, sizeof *self);
+    self->base.vptr = &d_filebuf_vtable[2];
+    d_locale_ctor((struct cxx_locale *)&self->base.loc);
+}
+static struct cxx_filebuf *filebuf_open(struct cxx_filebuf *self, const char *path, unsigned mode) {
+    if (self->file || !path || (mode & ~(SS_APP | SS_ATE | SS_IN | SS_OUT | FB_BINARY | FB_TRUNC | FB_NOREPLACE)))
+        return NULL;
+    const char *how;
+    switch (mode & ~(SS_ATE | FB_BINARY)) {
+    case SS_IN: how = "rb"; break;
+    case SS_OUT: case SS_OUT | FB_TRUNC: how = "wb"; break;
+    case SS_IN | SS_OUT: how = "r+b"; break;
+    case SS_IN | SS_OUT | FB_TRUNC: how = "w+b"; break;
+    case SS_OUT | FB_NOREPLACE: case SS_OUT | FB_TRUNC | FB_NOREPLACE: how = "wbx"; break;
+    case SS_IN | SS_OUT | FB_TRUNC | FB_NOREPLACE: how = "w+bx"; break;
+    case SS_APP: case SS_OUT | SS_APP: how = "ab"; break;
+    case SS_IN | SS_APP: case SS_IN | SS_OUT | SS_APP: how = "a+b"; break;
+    default: return NULL;
+    }
+    char buffer[4096];
+    self->file = fopen(dx_path(path, buffer, sizeof buffer), how);
+    if (!self->file) return NULL;
+    if ((mode & SS_ATE) && fseeko(self->file, 0, SEEK_END) != 0) {
+        fclose(self->file);
+        self->file = NULL;
+        return NULL;
+    }
+    self->mode = mode | ((mode & SS_APP) ? SS_OUT : 0);
+    return self;
+}
+static struct cxx_filebuf *filebuf_close(struct cxx_filebuf *self) {
+    if (!self->file) return NULL;
+    int result = fclose(self->file);
+    self->file = NULL;
+    self->mode = 0;
+    self->base.binp = self->base.ninp = self->base.einp = NULL;
+    return result == 0 ? self : NULL;
+}
+static void filebuf_dtor(struct cxx_filebuf *self) {
+    if (self->file) filebuf_close(self);
+    d_locale_dtor((struct cxx_locale *)&self->base.loc);
+}
+static void filebuf_del(struct cxx_filebuf *self) { filebuf_dtor(self); free(self); }
+#define FB_NAME "NSt3__113basic_filebufIcNS_11char_traitsIcEEE"
+static const struct { void *vptr; const char *name; void *parent; } d_ti_filebuf = {
+    &d_si_typeinfo_vtable[2], FB_NAME "E", &d_ti_streambuf
+};
+static void *d_filebuf_vtable[16] = {
+    NULL, (void *)&d_ti_filebuf,
+    (void *)filebuf_dtor, (void *)filebuf_del, (void *)d_sb_imbue, (void *)d_sb_setbuf,
+    (void *)filebuf_seekoff, (void *)filebuf_seekpos, (void *)filebuf_sync, (void *)d_sb_showmanyc,
+    (void *)filebuf_read, (void *)filebuf_underflow, (void *)filebuf_uflow, (void *)filebuf_pback,
+    (void *)filebuf_write, (void *)filebuf_overflow,
+};
+DX_EXPORT("__ZTV" FB_NAME "E", d_filebuf_vtable);
+DX_EXPORT("__ZTI" FB_NAME "E", &d_ti_filebuf);
+DX_EXPORT("__Z" FB_NAME "C1Ev", filebuf_ctor);
+DX_EXPORT("__Z" FB_NAME "C2Ev", filebuf_ctor);
+DX_EXPORT("__Z" FB_NAME "D1Ev", filebuf_dtor);
+DX_EXPORT("__Z" FB_NAME "D2Ev", filebuf_dtor);
+DX_EXPORT("__Z" FB_NAME "4openEPKcj", filebuf_open);
+DX_EXPORT("__Z" FB_NAME "5closeEv", filebuf_close);
+#undef FB_NAME
+
+/* A single-direction stream has a basic_{i,o}stream primary base and a
+ * basic_ios virtual base placed after the full embedded stream buffer. */
+#define BUFFER_STREAM(tag, name, cb, bios, parent, destroy_buf, buf_type) \
+    static void tag##_dtor(void *s) { destroy_buf((struct buf_type *)((char *)s + cb)); d_basic_ios_dtor((char *)s + bios); } \
+    static void tag##_del(void *s) { tag##_dtor(s); free(s); } \
+    static void tag##_ios_dtor(void *s) { tag##_dtor((char *)s - bios); } \
+    static void tag##_ios_del(void *s) { tag##_del((char *)s - bios); } \
+    static void *tag##_ti[] = { &d_si_typeinfo_vtable[2], (void *)(name "E"), (void *)(parent) }; \
+    static void *tag##_vt[] = { (void *)(bios), NULL, tag##_ti, tag##_dtor, tag##_del, \
+        (void *)(intptr_t)-(bios), (void *)(intptr_t)-(bios), tag##_ti, tag##_ios_dtor, tag##_ios_del }; \
+    static void *tag##_base_vt[] = { (void *)(bios), NULL, (void *)(parent), 0, 0, \
+        (void *)(intptr_t)-(bios), (void *)(intptr_t)-(bios), (void *)(parent), 0, 0 }; \
+    static void **tag##_vtt[] = { &tag##_vt[3], &tag##_base_vt[3], &tag##_base_vt[8], &tag##_vt[8] }; \
+    DX_EXPORT("__ZTV" name "E", tag##_vt); \
+    DX_EXPORT("__ZTT" name "E", tag##_vtt); \
+    DX_EXPORT("__ZTI" name "E", tag##_ti); \
+    DX_EXPORT("__Z" name "D1Ev", tag##_dtor)
+
+BUFFER_STREAM(ofs, "NSt3__114basic_ofstreamIcNS_11char_traitsIcEEE", 8, 0x1a0, &d_ti_ostream, filebuf_dtor, cxx_filebuf);
+BUFFER_STREAM(ifs, "NSt3__114basic_ifstreamIcNS_11char_traitsIcEEE", 16, 0x1a8, d_ti_istream, filebuf_dtor, cxx_filebuf);
+BUFFER_STREAM(oss, "NSt3__119basic_ostringstreamIcNS_11char_traitsIcEENS_9allocatorIcEEE", 8, 0x70, &d_ti_ostream, sbuf_dtor, cxx_stringbuf);
+BUFFER_STREAM(iss, "NSt3__119basic_istringstreamIcNS_11char_traitsIcEENS_9allocatorIcEEE", 16, 0x78, d_ti_istream, sbuf_dtor, cxx_stringbuf);
+#undef BUFFER_STREAM
+
+static void stream_file_open(void *self, const struct cxx_string *path, unsigned mode,
+                             size_t offset, unsigned direction) {
+    struct cxx_ios_base *ios = ostream_ios(self);
+    if (!ios) return;
+    struct cxx_filebuf *file = (struct cxx_filebuf *)((char *)self + offset);
+    if (filebuf_open(file, str_cdata(path), mode | direction)) d_ios_base_clear(ios, 0);
+    else d_ios_base_clear(ios, ios->rdstate | 2u);
+}
+static void ofs_open(void *self, const struct cxx_string *path, unsigned mode) {
+    stream_file_open(self, path, mode, 8, SS_OUT);
+}
+static void ifs_open(void *self, const struct cxx_string *path, unsigned mode) {
+    stream_file_open(self, path, mode, 16, SS_IN);
+}
+DX_EXPORT("__ZNSt3__114basic_ofstreamIcNS_11char_traitsIcEEE4openERKNS_12basic_stringIcS2_NS_9allocatorIcEEEEj", ofs_open);
+DX_EXPORT("__ZNSt3__114basic_ifstreamIcNS_11char_traitsIcEEE4openERKNS_12basic_stringIcS2_NS_9allocatorIcEEEEj", ifs_open);
+
 /* ---- std::__1::cout, cerr, clog, cin ---- */
 
 struct cxx_stdio_buf {
