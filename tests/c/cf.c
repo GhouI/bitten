@@ -50,6 +50,9 @@ CFIndex CFStringGetLength(CFRef), CFStringGetMaximumSizeForEncoding(CFIndex, uin
 Boolean CFStringGetCString(CFRef, char *, CFIndex, uint32_t);
 const char *CFStringGetCStringPtr(CFRef, uint32_t);
 void CFStringGetCharacters(CFRef, CFRange, uint16_t *);
+CFRef CFStringCreateWithCharacters(CFRef, const uint16_t *, CFIndex);
+CFRef CFStringCreateWithCharactersNoCopy(CFRef, const uint16_t *, CFIndex, CFRef);
+CFRef CFStringCreateWithBytesNoCopy(CFRef, const uint8_t *, CFIndex, uint32_t, Boolean, CFRef);
 uint16_t CFStringGetCharacterAtIndex(CFRef, CFIndex);
 CFIndex CFStringCompare(CFRef, CFRef, unsigned long);
 Boolean CFStringHasPrefix(CFRef, CFRef), CFStringHasSuffix(CFRef, CFRef);
@@ -124,6 +127,37 @@ static void strings(void) {
     CFStringGetCharacters(s, (CFRange){4, 3}, units);
     CHECK(units[0] == ' ' && units[1] == 0xd83d && units[2] == 0xde00);
     CHECK(CFStringGetCharacterAtIndex(s, 3) == 0xe9 && CFStringGetCharacterAtIndex(s, 6) == 0xde00);
+
+    uint16_t codepoints[] = {0xfeff, 0xe9, 0x0000, 0xd83d, 0xde00};
+    CFRef from_chars = CFStringCreateWithCharacters(NULL, codepoints, 5);
+    CHECK(from_chars && CFStringGetLength(from_chars) == 5);
+    codepoints[0] = 'x'; /* copied, independent of caller buffer */
+    uint16_t roundtrip[5];
+    CFStringGetCharacters(from_chars, (CFRange){0, 5}, roundtrip);
+    CHECK(roundtrip[0] == 0xfeff && !memcmp(roundtrip + 1, codepoints + 1, 4 * sizeof(uint16_t)));
+    CFRelease(from_chars);
+
+    CFRef empty_chars = CFStringCreateWithCharacters(NULL, NULL, 0);
+    CHECK(empty_chars && CFStringGetLength(empty_chars) == 0);
+    CFRelease(empty_chars);
+    CHECK(!CFStringCreateWithCharacters(NULL, NULL, 1));
+    CHECK(!CFStringCreateWithCharacters(NULL, codepoints, -1));
+    CHECK(!CFStringCreateWithCharacters(kCFAllocatorNull, codepoints, 1));
+
+    const uint16_t stack_u16[] = {'o', 'k'};
+    CFRef nocopy_null = CFStringCreateWithCharactersNoCopy(NULL, stack_u16, 2, kCFAllocatorNull);
+    CHECK(nocopy_null && string_is(nocopy_null, "ok"));
+    CFRelease(nocopy_null);
+    uint16_t *heap_u16 = malloc(2 * sizeof(uint16_t));
+    heap_u16[0] = 'h'; heap_u16[1] = 'i';
+    CFRef nocopy_owned = CFStringCreateWithCharactersNoCopy(NULL, heap_u16, 2, NULL);
+    CHECK(nocopy_owned && string_is(nocopy_owned, "hi"));
+    CFRelease(nocopy_owned);
+    uint8_t *heap_u8 = malloc(3);
+    memcpy(heap_u8, "abc", 3);
+    CFRef bytes_nocopy = CFStringCreateWithBytesNoCopy(NULL, heap_u8, 3, UTF8, 0, NULL);
+    CHECK(bytes_nocopy && string_is(bytes_nocopy, "abc"));
+    CFRelease(bytes_nocopy);
     CFRef prefix = __CFStringMakeConstantString("caf"), suffix = __CFStringMakeConstantString("\xf0\x9f\x98\x80");
     CHECK(CFStringHasPrefix(s, prefix) && CFStringHasSuffix(s, suffix));
     CHECK(prefix == __CFStringMakeConstantString("caf"));
