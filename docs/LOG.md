@@ -8302,6 +8302,12 @@ name first.
   styles by hand).
 Target app (total `^MISSING`): 0 -> 0.
 
+## 2026-12-08 follow-up: HandBrake keyboard focus
+
+Recalculate live key traversal after layout without displacing valid focus;
+move focus when its view is hidden or detached. The Mach-O test passes and
+Bitten renders HandBrake’s main window and Open dialog.
+
 ## Exemplar characters
 
 `Locale.exemplarCharacterSet` is new. It gives the characters a language is
