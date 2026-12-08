@@ -63,6 +63,7 @@ typedef NS_ENUM(NSUInteger, NSCellType) { NSNullCellType = 0, NSTextCellType = 1
 @end
 
 @interface NSTextFieldCell : NSActionCell
+@property NSTextFieldBezelStyle bezelStyle;
 @property (nullable, copy) NSColor *textColor, *backgroundColor;
 @property BOOL drawsBackground;
 @property (nullable, copy) NSString *placeholderString;
