@@ -3461,6 +3461,10 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
   previews. With #157 and the other session's crash reports: no crashes in
   5 runs of 30 s.
 
+## 2026-12-08 follow-up: HandBrake framework support
+
+Instantiate the registered NSCustomView subclass and preserve its archived children. The generated valid NIBArchive regression fails on the old generic view and passes after; HandBrake's actual preview subclass now initializes.
+
 ## AppKit: autoresizing masks; views draw outside their bounds
 
 - `setFrameSize:` now calls `resizeSubviewsWithOldSize:`, and each subview's
