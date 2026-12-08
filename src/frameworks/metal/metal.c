@@ -116,7 +116,7 @@ struct bn_metal_lib *bitten_metal_open(const void *data, size_t len, char *why, 
     char cache_root[PATH_MAX], dir[PATH_MAX + 64], so[PATH_MAX + 96], man[PATH_MAX + 96],
         lib[PATH_MAX + 128], tmp[PATH_MAX + 96];
     snprintf(cache_root, sizeof cache_root, "%s/Library/Caches/bitten/metal", home && *home ? home : "/tmp");
-    snprintf(dir, sizeof dir, "%s/%016llx-%zx", cache_root, (unsigned long long)fnv64(data, len), len);
+    snprintf(dir, sizeof dir, "%s/v2-%016llx-%zx", cache_root, (unsigned long long)fnv64(data, len), len);
     snprintf(so, sizeof so, "%s/shaders.so", dir);
     snprintf(man, sizeof man, "%s/manifest.txt", dir);
     if (!exists(so) || !exists(man)) {

@@ -360,6 +360,7 @@ typedef struct {
     int slot;          /* the argument's position */
     ArgKind kind;
     int index;         /* buffer/texture/sampler index */
+    uint64_t readWords;
     char input[96];    /* fragment input name */
 } Arg;
 typedef struct {
@@ -371,6 +372,7 @@ typedef struct {
 
 @interface BNMTLFunction : NSObject <MTLFunction> {
 @public
+    BOOL _memoryFree;
     NSString *_name, *_label;
     __weak id<MTLDevice> _device;
     MTLFunctionType _type;
@@ -441,6 +443,7 @@ typedef struct {
             cur = [BNMTLFunction new];
             cur->_name = w[1];
             cur->_device = _device;
+            cur->_memoryFree = w.count >= 4 && [w[3] isEqual:@"memory-free"];
             cur->_type = [w[2] isEqual:@"vertex"] ? MTLFunctionTypeVertex : [w[2] isEqual:@"fragment"] ? MTLFunctionTypeFragment
                                                                                                         : MTLFunctionTypeKernel;
             cur->_entry = (bn_shader_fn)bitten_metal_entry(_lib, w[1].UTF8String);
@@ -461,6 +464,8 @@ typedef struct {
             else if ([k isEqual:@"input"]) a->kind = A_INPUT;
             else a->kind = A_OTHER;
             if ((a->kind == A_BUFFER || a->kind == A_TEXTURE || a->kind == A_SAMPLER) && w.count > 3) a->index = w[3].intValue;
+            if (a->kind == A_BUFFER && [w.lastObject hasPrefix:@"words:"])
+                a->readWords = strtoull([w.lastObject UTF8String] + 6, NULL, 16);
             if (a->kind == A_INPUT && w.count > 3) snprintf(a->input, sizeof a->input, "%s", w[3].UTF8String);
         } else if ([w[0] isEqual:@"out"] && cur && w.count >= 3 && cur->_nouts < 16) {
             Out *o = &cur->_outs[cur->_nouts++];
@@ -813,8 +818,13 @@ static inline void key_add(KeyHash *k, const void *p, size_t n) {
     k->h2 = h2;
     k->n += n;
 }
-static bool key_function(KeyHash *k, BNMTLFunction *f, Bindings *b) {
+static bool key_function(KeyHash *k, BNMTLFunction *f, Bindings *b, bool narrow) {
     if (!f) return true;
+    if (narrow) {
+        for (int i = 0; i < 31; i++)
+            if (b->buffers[i] && b->offsets[i]) { narrow = false; break; }
+    }
+    key_add(k, &narrow, sizeof narrow);
     key_add(k, &f->_entry, sizeof f->_entry);
     for (int i = 0; i < f->_nargs; i++) {
         Arg *a = &f->_args[i];
@@ -836,7 +846,14 @@ static bool key_function(KeyHash *k, BNMTLFunction *f, Bindings *b) {
         }
         uint64_t len = p ? n : UINT64_MAX;
         key_add(k, &len, sizeof len);
-        if (p) key_add(k, p, n);
+        uint64_t words = narrow ? a->readWords : 0;
+        if (p && words && (size_t)(64 - __builtin_clzll(words)) <= n / 4) {
+            while (words) {
+                unsigned bit = __builtin_ctzll(words);
+                key_add(k, (const uint8_t *)p + bit * 4, 4);
+                words &= words - 1;
+            }
+        } else if (p) key_add(k, p, n);
     }
     return k->ok;
 }
@@ -871,7 +888,8 @@ static bool memo_digest(DrawState *s, MTLPrimitiveType type, NSUInteger start, N
     key_add(&k, s->clear, sizeof s->clear);
     int32_t t[4] = {s->target->width, s->target->height, s->target->bytes_per_row, s->target->format};
     key_add(&k, t, sizeof t);
-    if (!key_function(&k, p->_vertex, s->vb) || !key_function(&k, p->_fragment, s->fb) || !k.ok) return false;
+    if (!key_function(&k, p->_vertex, s->vb, false) ||
+        !key_function(&k, p->_fragment, s->fb, p->_vertex->_memoryFree) || !k.ok) return false;
     *out = (MemoDigest){k.h1, k.h2, k.n};
     return true;
 }

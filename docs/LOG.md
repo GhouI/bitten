@@ -8339,3 +8339,20 @@ that scanline rather than repeating the four source-over calculations. A
 new background pixel or coverage value uses the original calculation.
 - Test: `tests/c/cg.c` compares a single span with single-column draws over
   two backgrounds, including partially covered edges.
+
+## Metal: don't invalidate a saved draw for unread uniform fields
+
+Typing can change one field of a shared uniform buffer without affecting
+a pane's background draw. When the vertex shader reads no memory, a
+texture-free fragment shader's read-only uniform can be keyed by the
+four-byte words it actually reads. The compiler inspects optimized IR
+with the entry signature preserved. Only direct, constant-offset numeric
+loads within the first 256 bytes qualify. Offset bindings disable narrowing
+for the whole stage: another argument could read back into an aliased buffer.
+Unknown uses, dynamic indexing, unsupported shaders, and old manifests retain whole-buffer hashing. The
+shader-cache directory version changes so existing installations pick up
+the new manifest. The existing draw key still includes the target, clear,
+bindings, geometry and pipeline state.
+- Tests: `tests/metal/read-masks.py` (fixed loads and conservative fallbacks),
+  `tests/metal/render.m` and `tests/metal/staged.sh` (change a uniform's
+  unused bytes and replay; change a used field or clear colour and redraw).

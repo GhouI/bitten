@@ -334,6 +334,58 @@ def wrapper(ll, name):
     return w
 
 
+def buffer_masks(ll, name, slots):
+    """Four-byte words read through a uniform pointer. Unknown uses keep the full binding."""
+    m = re.search(r'^define [^\n]* @' + re.escape(name) + r'\(([^\n]*)\) [^\n]*\{\n([\s\S]*?)^}', ll, re.M)
+    if not m or '%"' in m[2] or re.search(r'\b(inttoptr|ptrtoint|asm|store|atomicrmw|cmpxchg|invoke|callbr|va_arg)\b', m[2]):
+        return {}
+    scalar = r'i8|i16|i32|i64|half|float|double'
+    uses = {}
+    var = r'%[-\w.$]+'
+    for line in m[2].splitlines():
+        op = re.fullmatch(r'\s*(?:(' + var + r') = )?(.*)', line)
+        lhs, rhs = op.groups()
+        if 'load ' in rhs and not re.match(r'load (?:<\d+ x (?:' + scalar + r')>|(?:' + scalar + r')), ptr ', rhs):
+            return {}
+        if re.search(r'\bcall\b', rhs) and not re.match(
+                r'(?:tail )?call [^@()]+ @llvm\.(?:exp|floor|maxnum|minnum|pow|sqrt)\.(?:v\d+)?f\d+\(', rhs):
+            return {}
+        for operand in re.findall(var, rhs):
+            uses.setdefault(operand, []).append((lhs, rhs))
+    def read_words(root):
+        todo = [(root, 0)]
+        mask = 0
+        while todo:
+            ptr, off = todo.pop()
+            addr = r'ptr addrspace\(2\) ' + re.escape(ptr)
+            for lhs, rhs in uses.get(ptr, []):
+                gep = re.fullmatch(r'getelementptr(?: inbounds| nuw| nusw)* i8, ' + addr + r', i64 (\d+)', rhs)
+                if gep and lhs and int(gep[1]) + off < 256:
+                    todo.append((lhs, int(gep[1]) + off))
+                    continue
+                load = re.fullmatch(r'load (?:<([248]) x )?(i8|i16|i32|i64|half|float|double)>?, ' + addr +
+                                    r'(?:, align \d+)?(?:, ![\w.]+ !\d+)*', rhs)
+                if not load:
+                    return 0
+                size = {'i8': 1, 'i16': 2, 'half': 2, 'i32': 4, 'float': 4, 'i64': 8, 'double': 8}[load[2]]
+                end = off + int(load[1] or 1) * size
+                if end > 256:
+                    return 0
+                mask |= (1 << ((end + 3) // 4)) - (1 << (off // 4))
+        return mask
+
+    masks = {}
+    for slot, arg in enumerate(split_args(m[1])):
+        if 'ptr' in arg and (slot not in slots or not arg.startswith('ptr addrspace(2) ')):
+            return {}
+        p = re.fullmatch(r'ptr addrspace\(2\) .*?\breadonly\b.* (' + var + r')', arg)
+        if p:
+            mask = read_words(p[1])
+            if mask:
+                masks[slot] = mask
+    return masks
+
+
 def main():
     lib, out = sys.argv[1], sys.argv[2]
     clang = sys.argv[3] if len(sys.argv) > 3 else os.environ.get('BITTEN_CLANG', 'clang')
@@ -359,9 +411,6 @@ def main():
         if not name:
             continue
         kind, args, outs = d
-        manifest.append('function %s %s' % (name, kind))
-        manifest += args
-        manifest += ['out %d %s' % (j, o) for j, o in enumerate(outs)]
         # strip the air module metadata that names functions in other modules; define intrinsics
         body = re.sub(r'^declare [^@]*@air\..*$', '', ll, flags=re.M)
         defs = [define_intrinsic(dl) for dl in re.findall(r'^declare [^@]*@air\..*$', ll, re.M)]
@@ -369,6 +418,21 @@ def main():
         # internalize everything but the wrapper so modules link together
         body = re.sub(r'^define (?!internal|void @bn_call_)', 'define internal ', body, flags=re.M)
         body = body.replace('section "air.static_init"', '')
+        if kind == 'fragment' and any(' buffer ' in a for a in args) and not any(' texture ' in a or ' sampler ' in a for a in args):
+            signature = r'^define internal ([^\n]* @' + re.escape(name) + r'\()'
+            visible, exported = re.subn(signature, r'define \1', body, flags=re.M)
+            opt = subprocess.run([clang, '-O2', '-fPIC', '-S', '-emit-llvm', '-x', 'ir', '-', '-o', '-',
+                                  '-Wno-override-module'], input=visible, capture_output=True, text=True)
+            if exported == 1 and opt.returncode == 0:
+                masks = buffer_masks(opt.stdout, name, {int(a.split()[1]) for a in args if ' buffer ' in a})
+                args = [a + (' words:%x' % masks[int(a.split()[1])] if ' buffer ' in a and int(a.split()[1]) in masks else '')
+                        for a in args]
+        sig = re.search(r'^define [^\n]* @' + re.escape(name) + r'\([^\n]*\) [^{}\n]*#(\d+) \{', ll, re.M)
+        attrs = re.search(r'^attributes #' + sig[1] + r' = \{ ([^"\n]*)', ll, re.M) if sig else None
+        pure_vertex = kind == 'vertex' and attrs and re.search(r'\bmemory\(none\)', attrs[1])
+        manifest.append('function %s %s%s' % (name, kind, ' memory-free' if pure_vertex else ''))
+        manifest += args
+        manifest += ['out %d %s' % (j, o) for j, o in enumerate(outs)]
         open(llp, 'w').write(body)
         o = os.path.join(out, 'f%d.o' % i)
         subprocess.run([clang, '-c', '-O2', '-fPIC', '-x', 'ir', llp, '-o', o, '-Wno-override-module'], check=True)
