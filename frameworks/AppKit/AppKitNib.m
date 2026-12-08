@@ -266,6 +266,11 @@ static id nib_instantiate(struct nib_ctx *ctx, uint32_t idx) {
             if (obj) ctx->instances[@(idx)] = obj;
             return obj;
         }
+    } else if ([clsName isEqualToString:@"NSCustomView"]) {
+        NSString *custom = nib_obj_prop_string(ctx, idx, @"NSClassName");
+        Class candidate = custom.length ? NSClassFromString(custom) : nil;
+        if (candidate && [candidate isSubclassOfClass:[NSView class]]) swapClass = candidate;
+        effectiveCls = @"NSView";
     }
 
     if ([effectiveCls isEqualToString:@"NSMenu"]) {
