@@ -384,6 +384,7 @@ __attribute__((swift_bridge("Swift.Array")))
 - (void)removeLastObject;
 - (void)removeObject:(ObjectType)object;
 - (void)removeObjectIdenticalTo:(ObjectType)anObject;
+- (void)removeObjectsInArray:(NSArray<ObjectType> *)otherArray;
 - (void)removeAllObjects;
 - (void)replaceObjectAtIndex:(NSUInteger)index withObject:(ObjectType)object;
 - (void)setObject:(ObjectType)object atIndexedSubscript:(NSUInteger)index;

@@ -268,6 +268,14 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
     for (NSUInteger i = self.count; i-- > 0;)
         if ([self objectAtIndex:i] == object) CFArrayRemoveValueAtIndex(CFMA(self), (CFIndex)i);
 }
+- (void)removeObjectsInArray:(NSArray *)array {
+    if (array == self) {
+        [self removeAllObjects];
+        return;
+    }
+    for (NSUInteger i = self.count; i-- > 0;)
+        if ([array containsObject:[self objectAtIndex:i]]) [self removeObjectAtIndex:i];
+}
 - (void)removeAllObjects { CFArrayRemoveAllValues(CFMA(self)); }
 - (void)replaceObjectAtIndex:(NSUInteger)index withObject:(id)object {
     if (!object) BNRaise("NSInvalidArgumentException", "-[NSMutableArray replaceObjectAtIndex:withObject:]: object cannot be nil");

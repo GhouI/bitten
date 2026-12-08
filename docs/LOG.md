@@ -5644,6 +5644,11 @@ Debugging aids:
   escapes, error paths, decoding from arrays, slices and lazy sequences).
 - Target app (total `^MISSING`): 0 -> 0.
 
+## 2026-12-08 follow-up: HandBrake recent-list removal
+
+NSMutableArray can remove equal objects named by another array, including
+its own contents. HandBrake 1.9.2 uses this API during startup.
+
 ## Foundation: JSON encoding is linear in object and array size
 
 - The JSON encoder copied an array or object's members each time it added
