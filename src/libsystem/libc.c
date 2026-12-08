@@ -680,7 +680,21 @@ __asm__(
 
 DX_FN(setjmp); DX_FN(longjmp); DX_FN(_setjmp); DX_FN(_longjmp);
 DX_FN(sigsetjmp); DX_FN(siglongjmp);
-DX_PASS(basename); DX_PASS(dirname);
+DX_PASS(basename);
+/* Darwin dirname(const char *) does not change its input; glibc's
+ * destructive version must not receive borrowed dyld image names. */
+static char *d_dirname(const char *path) {
+    static __thread char scratch[PATH_MAX];
+    if (!path) return dirname(NULL);
+    size_t n = strnlen(path, sizeof scratch);
+    if (n == sizeof scratch) {
+        dx_set_errno(dx_errno_to_darwin(ENAMETOOLONG));
+        return NULL;
+    }
+    memmove(scratch, path, n + 1);
+    return dirname(scratch);
+}
+DX_FN(dirname);
 DX_PASS(getopt); DX_PASS(getopt_long);
 DX_EXPORT("_optarg", &optarg);
 DX_EXPORT("_optind", &optind);

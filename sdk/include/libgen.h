@@ -4,6 +4,6 @@
 #include <sys/cdefs.h>
 __BEGIN_DECLS
 char *basename(char *);
-char *dirname(char *);
+char *dirname(const char *);
 __END_DECLS
 #endif
