@@ -612,7 +612,7 @@ DX_EXPORT("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE6xsputnEPKcl", d_sb
 DX_EXPORT("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE9showmanycEv", d_sb_showmanyc);
 
 /* RTTI & vtables */
-static void *d_si_typeinfo_vtable[8] = { NULL, NULL };
+void *d_si_typeinfo_vtable[8] = { NULL, NULL };
 DX_EXPORT("__ZTVN10__cxxabiv120__si_class_type_infoE", d_si_typeinfo_vtable);
 
 static struct { void *vptr; const char *name; } d_ti_streambuf = {

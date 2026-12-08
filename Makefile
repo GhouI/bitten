@@ -51,6 +51,16 @@ $(BUILD)/obj/%.o: src/%.S
 # libSystem generated from the symbols bitten implements. No Apple SDK.
 TEST_C    := $(filter-out $(EXCLUDE),$(wildcard tests/c/*.c))
 TEST_BINS := $(if $(HAVE_MACHO),$(patsubst tests/c/%.c,$(BUILD)/tests/c/%,$(TEST_C)))
+TEST_CXX := $(wildcard tests/cxx/*.cpp)
+TEST_BINS += $(if $(HAVE_MACHO),$(patsubst tests/cxx/%.cpp,$(BUILD)/tests/c/%,$(TEST_CXX)))
+
+$(BUILD)/tests/c/%: tests/cxx/%.cpp $(BUILD)/sdk/libSystem.tbd
+	@mkdir -p $(dir $@)
+	$(MACHO_CC) -target x86_64-apple-macos11 -x c++ -std=c++17 -O0 -ffreestanding \
+	    -fno-exceptions -fno-stack-protector -c -o $@.o $<
+	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
+	    -L$(BUILD)/sdk -lSystem -o $@ $@.o
+
 $(BUILD)/sdk/libSystem.tbd: $(BUILD)/mrun tools/gen-tbd.sh
 	@mkdir -p $(dir $@)
 	tools/gen-tbd.sh $(BUILD)/mrun > $@.tmp && (cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@)
