@@ -3,6 +3,7 @@
  * __sort, and basic Itanium C++ ABI exception/RTTI symbols. */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -692,6 +693,73 @@ static void *d_ostream_ls_int(void *os, int v) {
     if (n > 0) ostream_write(os, buf, (size_t)n);
     return os;
 }
+/* Narrow floating insertion uses libc++'s fmtflags and the streambuf ABI.
+ * The host printf conversion supplies classic num_put formatting; custom
+ * guest num_put facets are not currently bridged. */
+static bool ostream_write_complete(struct cxx_streambuf *sb, const char *data, size_t n) {
+    if (!n) return true;
+    if (!sb || !sb->vptr || !sb->vptr[12]) return false;
+    long (*write)(void *, const char *, long) = (void *)sb->vptr[12];
+    return write(sb, data, (long)n) == (long)n;
+}
+
+static void *d_ostream_ls_double(void *os, double value) {
+    struct cxx_ios_base *ios = ostream_ios(os);
+    if (!ios || ios->rdstate) return os;
+    enum { fixed = 0x4, internal = 0x10, left = 0x20, scientific = 0x100,
+           showpoint = 0x400, showpos = 0x800, uppercase = 0x4000 };
+    unsigned flags = ios->fmtflags;
+    unsigned floating = flags & (fixed | scientific);
+    int precision = ios->precision < 0 ? 6 :
+        ios->precision > INT_MAX ? INT_MAX : (int)ios->precision;
+    char fmt[8] = "%";
+    size_t i = 1;
+    if (flags & showpos) fmt[i++] = '+';
+    if (flags & showpoint) fmt[i++] = '#';
+    if (floating != (fixed | scientific)) { fmt[i++] = '.'; fmt[i++] = '*'; }
+    char spec = floating == fixed ? 'f' : floating == scientific ? 'e' :
+        floating == (fixed | scientific) ? 'a' : 'g';
+    fmt[i++] = flags & uppercase ? (char)(spec - ('a' - 'A')) : spec;
+    fmt[i] = 0;
+    char *data = NULL;
+    int len = floating == (fixed | scientific) ? asprintf(&data, fmt, value) :
+        asprintf(&data, fmt, precision, value);
+    if (len < 0) { ios->rdstate |= 1u; return os; }
+
+    struct cxx_streambuf *sb = ios->rdbuf;
+    int64_t width = ios->width;
+    ios->width = 0;
+    long pad = width > len ? width - len : 0;
+    size_t prefix = 0;
+    if (pad && (flags & internal) && !(flags & left)) {
+        if (data[0] == '+' || data[0] == '-') prefix++;
+        if ((size_t)len >= prefix + 2 && data[prefix] == '0' &&
+            (data[prefix + 1] == 'x' || data[prefix + 1] == 'X')) prefix += 2;
+    }
+    bool ok = ostream_write_complete(sb, data, (flags & left) ? (size_t)len : prefix);
+    if (pad && ok) {
+        /* ios_base has ten additional pointer/size fields after loc,
+         * followed by basic_ios::tie and basic_ios<char>::fill (int_type). */
+        int fill;
+        memcpy(&fill, (char *)ios + sizeof(*ios) + 11 * sizeof(void *), sizeof fill);
+        char padding[128];
+        memset(padding, fill == -1 ? ' ' : (unsigned char)fill, sizeof padding);
+        while (pad && ok) {
+            size_t n = pad > (long)sizeof padding ? sizeof padding : (size_t)pad;
+            ok = ostream_write_complete(sb, padding, n);
+            pad -= (long)n;
+        }
+    }
+    if (!(flags & left) && ok)
+        ok = ostream_write_complete(sb, data + prefix, (size_t)len - prefix);
+    if (!ok) ios->rdstate |= 1u;
+    free(data);
+    return os;
+}
+DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEd", d_ostream_ls_double);
+static void *d_ostream_ls_float(void *os, float value) { return d_ostream_ls_double(os, value); }
+DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", d_ostream_ls_float);
+
 static void *d_ostream_ls_ull(void *os, unsigned long long v) {
     char buf[32];
     int n = snprintf(buf, sizeof buf, "%llu", v);
