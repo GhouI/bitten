@@ -74,6 +74,7 @@ struct cg_gradient {
 
 struct cg_colorspace *cg_space_rgb(void);
 struct cg_colorspace *cg_space_gray(void);
+struct cg_colorspace *d_CGColorSpaceCreateWithName(const void *name);
 /* RGBA of a color, straight alpha. */
 void cg_color_rgba(const struct cg_color *color, CGFloat out[4]);
 void cg_gradient_at(const struct cg_gradient *g, CGFloat t, CGFloat out[4]);
