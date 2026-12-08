@@ -946,6 +946,10 @@ typedef NS_ENUM(NSInteger, NSImageSymbolScale) {
 - (instancetype)configurationByApplyingConfiguration:(NSImageSymbolConfiguration *)configuration;
 @end
 
+extern NSImageName const NSImageNameTouchBarEnterFullScreenTemplate;
+extern NSImageName const NSImageNameTouchBarExitFullScreenTemplate;
+extern NSImageName const NSImageNameTouchBarRecordStopTemplate;
+
 @interface NSImage : NSObject <NSCopying>
 + (nullable NSImage *)imageNamed:(NSImageName)name;
 + (nullable instancetype)imageWithSystemSymbolName:(NSString *)name accessibilityDescription:(nullable NSString *)description;

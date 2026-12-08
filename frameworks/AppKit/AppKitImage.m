@@ -782,6 +782,12 @@ static NSMutableSet<NSString *> *missing_images;
         if (!nsTemplateToSymbol) {
             nsTemplateToSymbol = @{
                 @"NSShareTemplate": @"square.and.arrow.up",
+                @"NSTouchBarEnterFullScreenTemplate": @"arrow.up.left.and.arrow.down.right",
+                @"NSTouchBarExitFullScreenTemplate": @"arrow.down.right.and.arrow.up.left",
+                @"NSTouchBarRecordStopTemplate": @"stop.fill",
+                @"NSTouchBarPlayTemplate": @"play.fill",
+                @"NSTouchBarPauseTemplate": @"pause.fill",
+                @"NSTouchBarQuickLookTemplate": @"eye",
                 @"NSQuickLookTemplate": @"eye",
                 @"NSActionTemplate": @"gearshape",
                 @"NSAddTemplate": @"plus",

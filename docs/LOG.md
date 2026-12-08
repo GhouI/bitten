@@ -8317,3 +8317,7 @@ script. That gives 358 sets as code point ranges (ExemplarSets.swift).
 - Test: tests/swiftlib/exemplar.swift (letters each language has and
   lacks).
 Target app (total `^MISSING`): 0 -> 0.
+
+## 2026-12-08: HandBrake compatibility
+
+Expose the real shared image-name constants and map the standard template names to drawn system symbols. The Mach-O regression verifies accessible, cached template objects. Actual HandBrake’s Open dialog then successfully opens a local MP4 and starts scanning.
