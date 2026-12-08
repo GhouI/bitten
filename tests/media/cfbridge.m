@@ -8,6 +8,10 @@
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 
 CFDictionaryRef CFBundleCopyInfoDictionaryInDirectory(CFURLRef);
+CFURLRef CFBundleCopyResourceURL(CFTypeRef, CFStringRef, CFStringRef, CFStringRef);
+CFURLRef CFBundleCopyBuiltInPlugInsURL(CFTypeRef);
+Boolean CFURLCopyResourcePropertyForKey(CFURLRef, CFStringRef, CFTypeRef *, CFErrorRef *);
+extern const CFStringRef kCFURLIsPackageKey, kCFURLNameKey;
 CFTypeRef CFPreferencesCopyAppValue(CFStringRef, CFStringRef);
 void CFPreferencesSetAppValue(CFStringRef, CFTypeRef, CFStringRef);
 extern const CFStringRef kCFPreferencesCurrentApplication;
@@ -38,6 +42,30 @@ int main(void) {
         NSDictionary *got = (__bridge_transfer id)(CFBundleCopyInfoDictionaryInDirectory((__bridge CFURLRef)[NSURL fileURLWithPath:dir]));
         CHECK([got[@"CFBundleIdentifier"] isEqualToString:@"com.example.cfb"] && [got[@"CFBundleVersion"] isEqualToString:@"42"]);
         CHECK(CFBundleCopyInfoDictionaryInDirectory((__bridge CFURLRef)[NSURL fileURLWithPath:@"/nonexistent"]) == NULL);
+
+        NSString *resources = [dir stringByAppendingPathComponent:@"Contents/Resources/audio"];
+        CHECK([[NSFileManager defaultManager] createDirectoryAtPath:resources
+                             withIntermediateDirectories:YES attributes:nil error:NULL]);
+        NSString *resource = [resources stringByAppendingPathComponent:@"samples.dat"];
+        CHECK([plist writeToFile:resource atomically:YES]);
+        NSBundle *bundle = [NSBundle bundleWithPath:dir];
+        NSURL *found = (__bridge_transfer NSURL *)CFBundleCopyResourceURL((__bridge CFTypeRef)bundle,
+            (__bridge CFStringRef)@"samples", (__bridge CFStringRef)@"dat", (__bridge CFStringRef)@"audio");
+        CHECK([found.path isEqualToString:resource]);
+        CHECK(CFBundleCopyResourceURL((__bridge CFTypeRef)bundle, (__bridge CFStringRef)@"missing", NULL, NULL) == NULL);
+        NSURL *plugins = (__bridge_transfer NSURL *)CFBundleCopyBuiltInPlugInsURL((__bridge CFTypeRef)bundle);
+        CHECK([plugins.path isEqualToString:[dir stringByAppendingPathComponent:@"Contents/PlugIns"]]);
+        CFTypeRef property = NULL;
+        CHECK(CFURLCopyResourcePropertyForKey((__bridge CFURLRef)found, kCFURLNameKey, &property, NULL));
+        NSString *name = (__bridge_transfer id)property;
+        CHECK([name isEqualToString:@"samples.dat"]);
+        CHECK(CFURLCopyResourcePropertyForKey((__bridge CFURLRef)[NSURL fileURLWithPath:dir],
+            kCFURLIsPackageKey, &property, NULL) && property == kCFBooleanTrue);
+        CFRelease(property);
+        CFErrorRef resourceError = NULL;
+        CHECK(!CFURLCopyResourcePropertyForKey((__bridge CFURLRef)[NSURL fileURLWithPath:@"/nonexistent"],
+            kCFURLNameKey, &property, &resourceError) && !property && resourceError);
+        CFRelease(resourceError);
 
         CFPreferencesSetAppValue((__bridge CFStringRef)@"BittenTestKey", (__bridge CFTypeRef)@"value", kCFPreferencesCurrentApplication);
         NSString *v = (__bridge_transfer id)(CFPreferencesCopyAppValue((__bridge CFStringRef)@"BittenTestKey", kCFPreferencesCurrentApplication));

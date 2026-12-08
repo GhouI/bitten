@@ -247,6 +247,52 @@ static const void *d_CFBundleCopyResourcesDirectoryURL(const void *bundle) {
 }
 DX_FN(CFBundleCopyResourcesDirectoryURL);
 
+static const void *d_CFBundleCopyResourceURL(const void *bundle, const struct cf_string *name,
+                                          const struct cf_string *type, const struct cf_string *subdir) {
+    if (!bundle || !have_msg()) return NULL;
+    id url = MSGF(id, id, dx_sel, id, id, id)((id)bundle,
+        dx_sel_register("URLForResource:withExtension:subdirectory:"), (id)name, (id)type, (id)subdir);
+    return url ? d_CFRetain(url) : NULL;
+}
+DX_FN(CFBundleCopyResourceURL);
+
+static const void *d_CFBundleCopyBuiltInPlugInsURL(const void *bundle) {
+    id url = send0((id)bundle, "builtInPlugInsURL");
+    return url ? d_CFRetain(url) : NULL;
+}
+DX_FN(CFBundleCopyBuiltInPlugInsURL);
+
+/* CFURL's file metadata method is the same lookup as NSURL's. CF keys have
+ * their own ABI symbols; the backing string selects the Foundation field. */
+#define FILE_RESOURCE_KEYS(X) \
+    X(Name) X(LocalizedName) X(IsPackage) X(IsAliasFile)
+#define RESOURCE_DECLARE(key) \
+    static const struct cf_string *url_##key; \
+    DX_EXPORT("_kCFURL" #key "Key", &url_##key);
+FILE_RESOURCE_KEYS(RESOURCE_DECLARE)
+#undef RESOURCE_DECLARE
+
+__attribute__((constructor)) static void url_resource_keys_init(void) {
+#define RESOURCE_INIT(key) url_##key = d___CFStringMakeConstantString("NSURL" #key "Key");
+    FILE_RESOURCE_KEYS(RESOURCE_INIT)
+#undef RESOURCE_INIT
+}
+#undef FILE_RESOURCE_KEYS
+
+static Boolean d_CFURLCopyResourcePropertyForKey(const void *url, const struct cf_string *key,
+                                                 const void **out, const void **error) {
+    if (out) *out = NULL;
+    if (error) *error = NULL;
+    if (!url || !key || !have_msg()) return 0;
+    id value = NULL, ns_error = NULL;
+    Boolean ok = MSGF(Boolean, id, dx_sel, id *, id, id *)((id)url,
+        dx_sel_register("getResourceValue:forKey:error:"), &value, (id)key, &ns_error);
+    if (ok && out && value) *out = d_CFRetain(value);
+    if (!ok && error && ns_error) *error = d_CFRetain(ns_error);
+    return ok;
+}
+DX_FN(CFURLCopyResourcePropertyForKey);
+
 static const void *d_CFBundleCopyExecutableURL(const void *bundle) {
     id u = send0((id)bundle, "executableURL");
     return u ? d_CFRetain(u) : NULL;

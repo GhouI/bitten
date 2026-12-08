@@ -1412,6 +1412,8 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
 
 ## 2026-11-25: bundles, user defaults, property lists
 
+- 2026-12-08, Audacity 4.0.2 (Intel): Bridge bundle resource/plug-in URLs and URL resource metadata through Foundation. This lets Qt discover and load its genuine Cocoa platform plug-in; the Mach-O bridge test checks paths, property values and missing-file errors.
+
 - Foundation: `NSPropertyListSerialization` (XML and binary `bplist00`
   reading, XML writing), `NSBundle` (main bundle from the executable's
   `.app`; `Contents/` and flat layouts, so SwiftPM resource bundles work;
