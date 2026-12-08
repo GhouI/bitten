@@ -1648,6 +1648,17 @@ extern NSStreamPropertyKey const NSStreamDataWrittenToMemoryStreamKey, NSStreamF
 - (nullable NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector;
 + (nullable NSMethodSignature *)instanceMethodSignatureForSelector:(SEL)aSelector;
 @end
+@class NSInvocation;
+__attribute__((objc_root_class))
+@interface NSProxy <NSObject> {
+    Class isa;
+}
++ (id)alloc;
++ (id)allocWithZone:(nullable NSZone *)zone;
++ (Class)class;
+- (nullable NSMethodSignature *)methodSignatureForSelector:(SEL)selector;
+- (void)forwardInvocation:(NSInvocation *)invocation;
+@end
 @interface NSInvocation : NSObject
 + (NSInvocation *)invocationWithMethodSignature:(NSMethodSignature *)sig;
 @property (readonly, retain) NSMethodSignature *methodSignature;
