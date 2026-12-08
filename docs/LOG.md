@@ -34,6 +34,8 @@
 
 ## 2026-11-24: sockets, kqueue, Go binaries (PR: net-kqueue)
 
+- 2026-12-08, Audacity 4.0.2 (Intel): Translate SysV semaphore and shared-memory APIs to Linux with permissions enforced by the kernel. Qt completes single-instance setup on the normal path. The Mach-O test passes inside an isolated IPC namespace.
+
 - `net.c`: BSD `sockaddr` (length byte, `AF_INET6` = 30), socket-option and
   `MSG_*` numbering, `msghdr`/control-message repacking (fd passing),
   `getaddrinfo`/`getnameinfo` with Darwin's `addrinfo` layout and EAI codes,
