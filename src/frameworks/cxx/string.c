@@ -546,7 +546,8 @@ static struct cxx_locale *d_ios_base_imbue(struct cxx_locale *ret, struct cxx_io
 }
 DX_EXPORT("__ZNSt3__18ios_base5imbueERKNS_6localeE", d_ios_base_imbue);
 
-static void d_basic_ios_dtor(void *self) { (void)self; }
+void dx_cxx_ios_free_words(void *self);
+static void d_basic_ios_dtor(void *self) { dx_cxx_ios_free_words(self); }
 DX_EXPORT("__ZNSt3__19basic_iosIcNS_11char_traitsIcEEED1Ev", d_basic_ios_dtor);
 DX_EXPORT("__ZNSt3__19basic_iosIcNS_11char_traitsIcEEED2Ev", d_basic_ios_dtor);
 
