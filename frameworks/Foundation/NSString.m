@@ -820,6 +820,13 @@ static BOOL is_blank(unichar c) { return c == ' ' || c == '\t' || c == '\n' || c
     free(pin);
     return [parts copy];
 }
+- (NSString *)stringByReplacingCharactersInRange:(NSRange)range withString:(NSString *)replacement {
+    check_range(self, range, "stringByReplacingCharactersInRange:withString:");
+    if (!replacement) BNRaise("NSInvalidArgumentException", "replacement string is nil");
+    NSMutableString *mutable = [self mutableCopy];
+    [mutable replaceCharactersInRange:range withString:replacement];
+    return [mutable copy];
+}
 - (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement {
     if (!target.length) return [self copy];
     return [[self componentsSeparatedByString:target] componentsJoinedByString:replacement];
