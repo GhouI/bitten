@@ -445,13 +445,40 @@ static void unrecognized(id self, SEL sel) {
         dx_fatal("objc: %c[%s %s]: class %s is not implemented in bitten yet", meta ? '+' : '-',
                  class_name(named), sel, class_name(named));
     dx_fatal("objc: %c[%s %s]: unrecognized selector sent to %s %p\n"
-             "  (full message forwarding through NSInvocation is not implemented)",
+             "  (no compatible forwarding handler)",
              meta ? '+' : '-', class_name(meta ? (Class)self : cls), sel, meta ? "class" : "instance",
              (void *)self);
 }
 static void unrecognized_stret(void *out, id self, SEL sel) {
     (void)out;
     unrecognized(self, sel);
+}
+
+/* Dispatch passes a snapshot of the original SysV call. Foundation owns
+ * the type encoding and NSInvocation; libobjc does not import it. */
+extern void dx_objc_forward(void), dx_objc_forward_stret(void);
+
+static IMP invocation_forwarder(Class cls) {
+    Class invocation = (Class)dx_objc_lookup_class("NSInvocation");
+    return invocation && class_lookup_imp(cls, sel_intern("methodSignatureForSelector:")) &&
+           class_lookup_imp(cls, sel_intern("forwardInvocation:"))
+           ? class_lookup_imp(invocation->isa, sel_intern("_bittenForwardReceiver:selector:registers:vectors:stack:stret:result:"))
+           : NULL;
+}
+
+void dx_objc_forward_frame(const uint64_t *gp, const uint64_t *xmm,
+                           const uint64_t *stack, int stret, uint64_t *result) {
+    id receiver = (id)(uintptr_t)gp[stret];
+    SEL sel = (SEL)(uintptr_t)gp[stret + 1];
+    Class invocation = (Class)dx_objc_lookup_class("NSInvocation");
+    IMP bridge = invocation_forwarder(objc_class_of(receiver));
+    if (bridge) {
+        SEL entry = sel_intern("_bittenForwardReceiver:selector:registers:vectors:stack:stret:result:");
+        if (((signed char (*)(id, SEL, id, SEL, const uint64_t *, const uint64_t *,
+                              const uint64_t *, int, uint64_t *))bridge)
+            ((id)invocation, entry, receiver, sel, gp, xmm, stack, stret, result)) return;
+    }
+    unrecognized(receiver, sel);
 }
 
 IMP dx_objc_lookup(id *receiver_slot, SEL sel, Class cls, int stret) {
@@ -500,7 +527,9 @@ IMP dx_objc_lookup(id *receiver_slot, SEL sel, Class cls, int stret) {
             }
         }
     }
-    return stret ? (IMP)unrecognized_stret : (IMP)unrecognized;
+    if (stret < 2 && invocation_forwarder(cls))
+        return stret ? (IMP)dx_objc_forward_stret : (IMP)dx_objc_forward;
+    return stret == 1 ? (IMP)unrecognized_stret : (IMP)unrecognized;
 }
 
 /* ---- image loading (called by the loader) -------------------------------- */

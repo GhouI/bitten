@@ -90,6 +90,45 @@
 \name:
 .endm
 
+/* Save the original word in each argument register. Signatures requiring
+ * extended-precision or vector returns are not sent through these entries. */
+.macro FORWARD name, stret
+ENTRY \name
+    .cfi_startproc
+    subq $152, %rsp
+    .cfi_def_cfa_offset 160
+    movq %rdi, 0(%rsp)
+    movq %rsi, 8(%rsp)
+    movq %rdx, 16(%rsp)
+    movq %rcx, 24(%rsp)
+    movq %r8, 32(%rsp)
+    movq %r9, 40(%rsp)
+    movq %xmm0, 48(%rsp)
+    movq %xmm1, 56(%rsp)
+    movq %xmm2, 64(%rsp)
+    movq %xmm3, 72(%rsp)
+    movq %xmm4, 80(%rsp)
+    movq %xmm5, 88(%rsp)
+    movq %xmm6, 96(%rsp)
+    movq %xmm7, 104(%rsp)
+    movq %rsp, %rdi
+    leaq 48(%rsp), %rsi
+    leaq 160(%rsp), %rdx
+    movl $\stret, %ecx
+    leaq 112(%rsp), %r8
+    call dx_objc_forward_frame
+    movq 112(%rsp), %rax
+    movq 120(%rsp), %rdx
+    movq 128(%rsp), %xmm0
+    movq 136(%rsp), %xmm1
+    addq $152, %rsp
+    .cfi_def_cfa_offset 8
+    ret
+    .cfi_endproc
+.endm
+FORWARD dx_objc_forward, 0
+FORWARD dx_objc_forward_stret, 1
+
 /* id objc_msgSend(id self, SEL _cmd, ...) */
 ENTRY dx_objc_msgSend
 	testq %rdi, %rdi
@@ -111,7 +150,7 @@ ENTRY dx_objc_msgSend_fpret
 	je 9f
 	movq (%rdi), %r11
 	CACHE_LOOKUP %rsi
-	SLOW_PATH %rdi, 0x00, %rsi, 0
+	SLOW_PATH %rdi, 0x00, %rsi, 2
 9:	fldz
 	ret
 
@@ -121,7 +160,7 @@ ENTRY dx_objc_msgSend_fp2ret
 	je 9f
 	movq (%rdi), %r11
 	CACHE_LOOKUP %rsi
-	SLOW_PATH %rdi, 0x00, %rsi, 0
+	SLOW_PATH %rdi, 0x00, %rsi, 2
 9:	fldz
 	fldz
 	ret
