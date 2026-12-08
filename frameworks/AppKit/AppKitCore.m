@@ -590,17 +590,20 @@ static NSUInteger next_window_number = 1;
 /* Title bars are drawn by the display, so the content fills the frame
  * except for a 28-point title bar on titled windows without a full-size
  * content view. */
-- (CGFloat)_titleBarHeight {
-    return ((_styleMask & NSWindowStyleMaskTitled) && !(_styleMask & NSWindowStyleMaskFullSizeContentView)) ? 28 : 0;
+static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
+    return ((style & NSWindowStyleMaskTitled) && !(style & NSWindowStyleMaskFullSizeContentView)) ? 28 : 0;
 }
-- (NSRect)frameRectForContentRect:(NSRect)r {
-    r.size.height += [self _titleBarHeight];
+- (CGFloat)_titleBarHeight { return bn_title_bar_height(_styleMask); }
++ (NSRect)frameRectForContentRect:(NSRect)r styleMask:(NSWindowStyleMask)style {
+    r.size.height += bn_title_bar_height(style);
     return r;
 }
-- (NSRect)contentRectForFrameRect:(NSRect)r {
-    r.size.height -= [self _titleBarHeight];
++ (NSRect)contentRectForFrameRect:(NSRect)r styleMask:(NSWindowStyleMask)style {
+    r.size.height -= bn_title_bar_height(style);
     return r;
 }
+- (NSRect)frameRectForContentRect:(NSRect)r { return [[self class] frameRectForContentRect:r styleMask:_styleMask]; }
+- (NSRect)contentRectForFrameRect:(NSRect)r { return [[self class] contentRectForFrameRect:r styleMask:_styleMask]; }
 - (NSView *)contentView { return _contentView; }
 - (void)setContentView:(NSView *)view {
     NSView *old = _contentView;
