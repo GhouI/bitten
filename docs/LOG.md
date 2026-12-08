@@ -3531,6 +3531,14 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
 - Target app (total `^MISSING`): 2 -> 2. All four onboarding pages render
   and Continue goes through to "You're all set".
 
+## VLC: MediaPlayer now-playing metadata
+
+Provide a MediaPlayer dylib with the exported now-playing metadata
+keys, a process-local info center and artwork requests. The VLC Cocoa
+interface uses these facilities when a media file is opened. Remote
+hardware commands and OS-level media integration are not implemented.
+
+
 ## Foundation: NSThread lifecycle; _Concurrency: custom executors reachable
 
 - NSThread now has a full lifecycle: `init`, `initWithBlock:`,
