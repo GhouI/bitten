@@ -96,6 +96,13 @@ Dead ends: first read the pty failure as a missing `TIOCPTYGNAME` ioctl
 (the libSystem path was fine; the binary never called it), then as a missing
 working directory. `strace` showing `syscall_0x2000036` settled it.
 
+## 2026-12-08 follow-up: HandBrake power notifications
+
+IOPS limited-power notifications sample Linux mains availability on the
+main run loop. The Mach-O regression verifies transitions, no duplicate
+callbacks during steady state, and invalidation. HandBrake passes this
+startup call and reaches its AppKit controls.
+
 ## 2026-11-24: CoreFoundation, Security, libproc, resolver (PR: frameworks)
 
 - `src/frameworks/corefoundation`: reference-counted object model with

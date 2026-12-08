@@ -342,6 +342,14 @@ DX_FN(IOPSGetProvidingPowerSourceType);
 static double d_IOPSGetTimeRemainingEstimate(void) { return on_ac() ? -2.0 : -1.0; } /* unlimited / unknown */
 DX_FN(IOPSGetTimeRemainingEstimate);
 
+static int power_source_state(void) { return on_ac(); }
+static void *d_IOPSCreateLimitedPowerNotification(void (*callback)(void *), void *context) {
+    typedef void *(*create_source)(int (*)(void), void (*)(void *), void *);
+    create_source create = (create_source)dx_global_lookup("__bn_runloop_source_on_change");
+    return create && callback ? create(power_source_state, callback, context) : NULL;
+}
+DX_FN(IOPSCreateLimitedPowerNotification);
+
 /* ---- power management assertions ---- */
 
 static uint32_t next_assertion = 1;
