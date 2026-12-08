@@ -7442,6 +7442,14 @@ of each 32-bit word (a loop the compiler vectorizes): `convert_in` is 3.4%
 of idle and idle samples fell 11% (816 -> 727 over 20 s). Pixels unchanged.
 Target app (total `^MISSING`): 0 -> 0.
 
+## VLC: legacy 32-bit atomic additions
+
+VLC's TagLib plug-in uses OSAtomicAdd32Barrier for reference counts.
+Implement the barrier operation as a sequentially consistent atomic
+add and provide the relaxed companion. A Mach-O test races four
+workers and verifies add-and-return semantics.
+
+
 ## Sheets take key but not main
 
 `canBecomeMainWindow` was `canBecomeKeyWindow`, so a sheet (the target app's
