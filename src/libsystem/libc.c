@@ -21,6 +21,7 @@
 #include <wchar.h>
 
 #include "dx.h"
+#include "dx_objc.h"
 
 /* ---- program variables ------------------------------------------------ */
 
@@ -224,6 +225,22 @@ DX_EXPORT("__Exit", _exit);
 DX_PASS(abort);
 DX_PASS(atexit);
 DX_PASS(__cxa_atexit);
+
+static void run_exit_block(void *arg) {
+    struct dx_block *block = arg;
+    ((void (*)(void *))block->invoke)(block);
+    dx_block_release(block);
+}
+
+static int d_atexit_b(const struct dx_block *block) {
+    if (!block) { dx_set_errno(EINVAL); return -1; }
+    void *copy = dx_block_copy(block);
+    if (!copy) { dx_set_errno(ENOMEM); return -1; }
+    int status = __cxa_atexit(run_exit_block, copy, NULL);
+    if (status) dx_block_release(copy);
+    return status;
+}
+DX_FN(atexit_b);
 static void d___assert_rtn(const char *func, const char *file, int line, const char *expr) {
     dx_fatal("Assertion failed: (%s), function %s, file %s, line %d.", expr, func ? func : "?", file, line);
 }
