@@ -318,6 +318,44 @@ static int d_pthread_kill(struct dx_thread *t, int sig) {
     return dx_errno_to_darwin(pthread_kill((pthread_t)t->host, dx_sig_to_host(sig)));
 }
 DX_FN(pthread_kill);
+/* Darwin's policies are Mach policy values, not libc's SCHED_* values. */
+enum { D_SCHED_OTHER = 1, D_SCHED_RR = 2, D_SCHED_FIFO = 4 };
+
+static int d_pthread_setschedparam(struct dx_thread *thread, int policy, const int *priority) {
+    if (!thread) return dx_errno_to_darwin(ESRCH);
+    if (!priority) return dx_errno_to_darwin(EINVAL);
+    int host_policy;
+    switch (policy) {
+        case D_SCHED_OTHER: host_policy = SCHED_OTHER; break;
+        case D_SCHED_RR: host_policy = SCHED_RR; break;
+        case D_SCHED_FIFO: host_policy = SCHED_FIFO; break;
+        default: return dx_errno_to_darwin(EINVAL);
+    }
+    struct sched_param param = { .sched_priority = *priority };
+    return dx_errno_to_darwin(pthread_setschedparam((pthread_t)thread->host, host_policy, &param));
+}
+DX_FN(pthread_setschedparam);
+
+static int d_pthread_getschedparam(struct dx_thread *thread, int *policy, int *priority) {
+    if (!thread) return dx_errno_to_darwin(ESRCH);
+    if (!policy || !priority) return dx_errno_to_darwin(EINVAL);
+    int host_policy;
+    struct sched_param param;
+    int err = pthread_getschedparam((pthread_t)thread->host, &host_policy, &param);
+    if (err) return dx_errno_to_darwin(err);
+    int darwin_policy;
+    switch (host_policy) {
+        case SCHED_OTHER: darwin_policy = D_SCHED_OTHER; break;
+        case SCHED_RR: darwin_policy = D_SCHED_RR; break;
+        case SCHED_FIFO: darwin_policy = D_SCHED_FIFO; break;
+        default: return dx_errno_to_darwin(ENOTSUP);
+    }
+    *policy = darwin_policy;
+    *priority = param.sched_priority;
+    return 0;
+}
+DX_FN(pthread_getschedparam);
+
 static void d_pthread_yield_np(void) { sched_yield(); }
 DX_FN(pthread_yield_np);
 DX_PASS(sched_yield);
