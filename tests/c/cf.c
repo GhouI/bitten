@@ -50,6 +50,7 @@ CFIndex CFStringGetLength(CFRef), CFStringGetMaximumSizeForEncoding(CFIndex, uin
 Boolean CFStringGetCString(CFRef, char *, CFIndex, uint32_t);
 const char *CFStringGetCStringPtr(CFRef, uint32_t);
 void CFStringGetCharacters(CFRef, CFRange, uint16_t *);
+const uint16_t *CFStringGetCharactersPtr(CFRef);
 uint16_t CFStringGetCharacterAtIndex(CFRef, CFIndex);
 CFIndex CFStringCompare(CFRef, CFRef, unsigned long);
 Boolean CFStringHasPrefix(CFRef, CFRef), CFStringHasSuffix(CFRef, CFRef);
@@ -121,6 +122,7 @@ static void strings(void) {
     CHECK(CFStringGetMaximumSizeForEncoding(CFStringGetLength(s), UTF8) >= (CFIndex)strlen(text));
 
     uint16_t units[3];
+    CHECK(CFStringGetCharactersPtr(s) == NULL);
     CFStringGetCharacters(s, (CFRange){4, 3}, units);
     CHECK(units[0] == ' ' && units[1] == 0xd83d && units[2] == 0xde00);
     CHECK(CFStringGetCharacterAtIndex(s, 3) == 0xe9 && CFStringGetCharacterAtIndex(s, 6) == 0xde00);

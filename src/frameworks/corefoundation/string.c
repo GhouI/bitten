@@ -290,6 +290,14 @@ static void d_CFStringGetCharacters(const struct cf_string *s, CFRange range, ui
 }
 DX_FN(CFStringGetCharacters);
 
+static const uint16_t *d_CFStringGetCharactersPtr(const struct cf_string *s) {
+    /* The string backing store is UTF-8. The API never allocates a
+     * conversion; NULL asks clients to use CFStringGetCharacters instead. */
+    (void)s;
+    return NULL;
+}
+DX_FN(CFStringGetCharactersPtr);
+
 static uint16_t d_CFStringGetCharacterAtIndex(const struct cf_string *s, CFIndex index) {
     s = CF_STR(s);
     uint16_t unit = 0;

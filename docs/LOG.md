@@ -3428,6 +3428,8 @@ and stops at Foundation's `URL` (3,724 unimplemented imports, from 3,927).
 
 ## Casts to CoreFoundation types; crash reports
 
+- 2026-12-08, Audacity 4.0.2 (Intel): Return the documented no-direct-buffer result from CFStringGetCharactersPtr because backing storage is UTF-8. Audacity QtCore falls back to CFStringGetCharacters and passes this stage of startup.
+
 - Swift runtime (casts.c): a cast to a CoreFoundation type (a foreign
   class: CTFontDescriptor, CGColor, ...) from any object succeeds, as in
   Apple's runtime, where the compiler warns that such casts always do.
