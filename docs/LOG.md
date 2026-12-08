@@ -6122,6 +6122,8 @@ Debugging aids:
 
 ## Numbers, string algorithms and Codable synthesis checked; collection searching
 
+- 2026-12-08, Audacity 4.0.2 (Intel): Bridge libc++ numeric string conversions to the host parsers. Audacity passes logger initialization; Mach-O tests cover offset reporting, signed hexadecimal and decimal and floating-point values.
+
 - New test swiftlib `stdbehaviour`: 46 results of Double and Float
   printing over tricky values, integer edge cases and overflow reporting,
   parsing, split variants, string algorithms, Character and Unicode.Scalar

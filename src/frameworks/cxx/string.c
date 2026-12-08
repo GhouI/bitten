@@ -3,6 +3,7 @@
  * __sort, and basic Itanium C++ ABI exception/RTTI symbols. */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -305,6 +306,56 @@ static struct cxx_string d_cxx_str_plus_cstr(const char *lhs, const struct cxx_s
     return out;
 }
 DX_EXPORT("__ZNSt3__1plIcNS_11char_traitsIcEENS_9allocatorIcEEEENS_12basic_stringIT_T0_T1_EEPKS6_RKS9_", d_cxx_str_plus_cstr);
+
+/* Numeric conversions use libc's parsers. They terminate explicitly on the
+ * invalid/out-of-range cases that would require a Mach-O C++ exception. */
+static void conversion_position(const char *name, const char *start, char *end,
+                                int status, size_t *pos) {
+    if (start == end || status == EINVAL) dx_fatal("libc++ %s: invalid numeric string", name);
+    if (status == ERANGE) dx_fatal("libc++ %s: result out of range", name);
+    if (pos) *pos = (size_t)(end - start);
+}
+
+#define FROM_INTEGER(name, type, func, tail)                                                   \
+    static type d_cxx_##name(const struct cxx_string *s, size_t *pos, int base) {               \
+        if (base != 0 && (base < 2 || base > 36)) dx_fatal("libc++ " #name ": invalid base"); \
+        const char *start = str_cdata(s);                                                       \
+        char *end = NULL;                                                                       \
+        int old_errno = errno;                                                                  \
+        errno = 0;                                                                              \
+        type result = func(start, &end, base);                                                  \
+        int status = errno;                                                                     \
+        errno = old_errno;                                                                      \
+        conversion_position(#name, start, end, status, pos);                                    \
+        return result;                                                                          \
+    }                                                                                           \
+    DX_EXPORT("__ZNSt3__1" tail "ERKNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEPmi", d_cxx_##name)
+FROM_INTEGER(stol, long, strtol, "4stol");
+FROM_INTEGER(stoll, long long, strtoll, "5stoll");
+FROM_INTEGER(stoul, unsigned long, strtoul, "5stoul");
+#undef FROM_INTEGER
+
+static int d_cxx_stoi(const struct cxx_string *s, size_t *pos, int base) {
+    size_t used;
+    long v = d_cxx_stol(s, &used, base);
+    if (v < INT_MIN || v > INT_MAX) dx_fatal("libc++ stoi: result out of range");
+    if (pos) *pos = used;
+    return (int)v;
+}
+DX_EXPORT("__ZNSt3__14stoiERKNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEPmi", d_cxx_stoi);
+
+static double d_cxx_stod(const struct cxx_string *s, size_t *pos) {
+    const char *start = str_cdata(s);
+    char *end;
+    int old_errno = errno;
+    errno = 0;
+    double result = strtod(start, &end);
+    int status = errno;
+    errno = old_errno;
+    conversion_position("stod", start, end, status, pos);
+    return result;
+}
+DX_EXPORT("__ZNSt3__14stodERKNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEPm", d_cxx_stod);
 
 /* ---- std::__1::__sort<__less<uint64_t,uint64_t>&, uint64_t*> ---- */
 
