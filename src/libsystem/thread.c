@@ -215,6 +215,101 @@ static int d_pthread_attr_setguardsize(struct d_attr *a, size_t n) {
     return dx_errno_to_darwin(pthread_attr_setguardsize(&a->host, n));
 }
 DX_FN(pthread_attr_setguardsize);
+/* Darwin's scheduling policies use Mach policy numbers, not Linux SCHED_* values,
+ * and Darwin's struct sched_param is 8 bytes (int sched_priority + 4-byte pad). */
+enum {
+    D_SCHED_OTHER = 1,
+    D_SCHED_RR = 2,
+    D_SCHED_FIFO = 4,
+    D_PTHREAD_INHERIT_SCHED = 1,
+    D_PTHREAD_EXPLICIT_SCHED = 2,
+};
+
+struct d_sched_param {
+    int sched_priority;
+    char opaque[4];
+};
+_Static_assert(sizeof(struct d_sched_param) == 8, "Darwin struct sched_param is 8 bytes");
+
+static int sched_policy_to_host(int policy) {
+    switch (policy) {
+    case D_SCHED_OTHER: return SCHED_OTHER;
+    case D_SCHED_RR:    return SCHED_RR;
+    case D_SCHED_FIFO:  return SCHED_FIFO;
+    default:            return -1;
+    }
+}
+
+static int sched_policy_from_host(int host_policy) {
+    switch (host_policy) {
+    case SCHED_OTHER:
+    case SCHED_BATCH:
+    case SCHED_IDLE:
+        return D_SCHED_OTHER;
+    case SCHED_RR:   return D_SCHED_RR;
+    case SCHED_FIFO: return D_SCHED_FIFO;
+    default:         return -1;
+    }
+}
+
+static int d_pthread_attr_setinheritsched(struct d_attr *a, int inherit) {
+    if (!a || a->sig != SIG_ATTR) return dx_errno_to_darwin(EINVAL);
+    int host;
+    if (inherit == D_PTHREAD_INHERIT_SCHED) host = PTHREAD_INHERIT_SCHED;
+    else if (inherit == D_PTHREAD_EXPLICIT_SCHED) host = PTHREAD_EXPLICIT_SCHED;
+    else return dx_errno_to_darwin(EINVAL);
+    return dx_errno_to_darwin(pthread_attr_setinheritsched(&a->host, host));
+}
+DX_FN(pthread_attr_setinheritsched);
+
+static int d_pthread_attr_getinheritsched(const struct d_attr *a, int *inherit) {
+    if (!a || a->sig != SIG_ATTR || !inherit) return dx_errno_to_darwin(EINVAL);
+    int host;
+    int r = pthread_attr_getinheritsched(&a->host, &host);
+    if (!r) *inherit = (host == PTHREAD_EXPLICIT_SCHED) ? D_PTHREAD_EXPLICIT_SCHED : D_PTHREAD_INHERIT_SCHED;
+    return dx_errno_to_darwin(r);
+}
+DX_FN(pthread_attr_getinheritsched);
+
+static int d_pthread_attr_setschedpolicy(struct d_attr *a, int policy) {
+    if (!a || a->sig != SIG_ATTR) return dx_errno_to_darwin(EINVAL);
+    int host = sched_policy_to_host(policy);
+    if (host < 0) return dx_errno_to_darwin(EINVAL);
+    return dx_errno_to_darwin(pthread_attr_setschedpolicy(&a->host, host));
+}
+DX_FN(pthread_attr_setschedpolicy);
+
+static int d_pthread_attr_getschedpolicy(const struct d_attr *a, int *policy) {
+    if (!a || a->sig != SIG_ATTR || !policy) return dx_errno_to_darwin(EINVAL);
+    int host;
+    int r = pthread_attr_getschedpolicy(&a->host, &host);
+    if (r) return dx_errno_to_darwin(r);
+    int d = sched_policy_from_host(host);
+    if (d < 0) return dx_errno_to_darwin(ENOTSUP);
+    *policy = d;
+    return 0;
+}
+DX_FN(pthread_attr_getschedpolicy);
+
+static int d_pthread_attr_setschedparam(struct d_attr *a, const struct d_sched_param *param) {
+    if (!a || a->sig != SIG_ATTR || !param) return dx_errno_to_darwin(EINVAL);
+    struct sched_param hp = { .sched_priority = param->sched_priority };
+    return dx_errno_to_darwin(pthread_attr_setschedparam(&a->host, &hp));
+}
+DX_FN(pthread_attr_setschedparam);
+
+static int d_pthread_attr_getschedparam(const struct d_attr *a, struct d_sched_param *param) {
+    if (!a || a->sig != SIG_ATTR || !param) return dx_errno_to_darwin(EINVAL);
+    struct sched_param hp;
+    int r = pthread_attr_getschedparam(&a->host, &hp);
+    if (!r) {
+        memset(param, 0, sizeof *param);
+        param->sched_priority = hp.sched_priority;
+    }
+    return dx_errno_to_darwin(r);
+}
+DX_FN(pthread_attr_getschedparam);
+
 static int d_pthread_attr_set_qos_class_np(struct d_attr *a, int qos, int rel) { (void)a; (void)qos; (void)rel; return 0; }
 DX_FN(pthread_attr_set_qos_class_np);
 static int d_pthread_set_qos_class_self_np(int qos, int rel) { (void)qos; (void)rel; return 0; }
@@ -259,10 +354,54 @@ DX_FN(pthread_create);
 static int d_pthread_join(struct dx_thread *t, void **result) {
     if (!t) return 3;
     int r = pthread_join((pthread_t)t->host, result);
-    if (!r) free(t);
+    if (!r) {
+        if (result && *result == PTHREAD_CANCELED) *result = (void *)1; /* Darwin PTHREAD_CANCELED */
+        free(t);
+    }
     return dx_errno_to_darwin(r);
 }
 DX_FN(pthread_join);
+
+/* Darwin cancellation constants differ from glibc:
+ *   DISABLE=0, ENABLE=1  (glibc: ENABLE=0, DISABLE=1)
+ *   ASYNCHRONOUS=0, DEFERRED=2  (glibc: DEFERRED=0, ASYNCHRONOUS=1)
+ *   PTHREAD_CANCELED=(void *)1  (glibc: (void *)-1) */
+enum {
+    D_PTHREAD_CANCEL_DISABLE = 0,
+    D_PTHREAD_CANCEL_ENABLE = 1,
+    D_PTHREAD_CANCEL_ASYNCHRONOUS = 0,
+    D_PTHREAD_CANCEL_DEFERRED = 2,
+};
+
+static int d_pthread_setcancelstate(int state, int *previous) {
+    if (state != D_PTHREAD_CANCEL_DISABLE && state != D_PTHREAD_CANCEL_ENABLE)
+        return dx_errno_to_darwin(EINVAL);
+    int old;
+    int r = pthread_setcancelstate(
+        state == D_PTHREAD_CANCEL_ENABLE ? PTHREAD_CANCEL_ENABLE : PTHREAD_CANCEL_DISABLE, &old);
+    if (!r && previous)
+        *previous = (old == PTHREAD_CANCEL_ENABLE) ? D_PTHREAD_CANCEL_ENABLE : D_PTHREAD_CANCEL_DISABLE;
+    return dx_errno_to_darwin(r);
+}
+DX_FN(pthread_setcancelstate);
+
+static int d_pthread_setcanceltype(int type, int *previous) {
+    if (type != D_PTHREAD_CANCEL_ASYNCHRONOUS && type != D_PTHREAD_CANCEL_DEFERRED)
+        return dx_errno_to_darwin(EINVAL);
+    int old;
+    int r = pthread_setcanceltype(
+        type == D_PTHREAD_CANCEL_DEFERRED ? PTHREAD_CANCEL_DEFERRED : PTHREAD_CANCEL_ASYNCHRONOUS, &old);
+    if (!r && previous)
+        *previous = (old == PTHREAD_CANCEL_DEFERRED) ? D_PTHREAD_CANCEL_DEFERRED : D_PTHREAD_CANCEL_ASYNCHRONOUS;
+    return dx_errno_to_darwin(r);
+}
+DX_FN(pthread_setcanceltype);
+
+static int d_pthread_cancel(struct dx_thread *t) {
+    return t ? dx_errno_to_darwin(pthread_cancel((pthread_t)t->host)) : 3;
+}
+DX_FN(pthread_cancel);
+DX_PASS(pthread_testcancel);
 
 static int d_pthread_detach(struct dx_thread *t) {
     if (!t) return 3;
@@ -318,6 +457,53 @@ static int d_pthread_kill(struct dx_thread *t, int sig) {
     return dx_errno_to_darwin(pthread_kill((pthread_t)t->host, dx_sig_to_host(sig)));
 }
 DX_FN(pthread_kill);
+
+static int d_pthread_setschedparam(struct dx_thread *thread, int policy, const struct d_sched_param *param) {
+    if (!thread) return dx_errno_to_darwin(ESRCH);
+    if (!param) return dx_errno_to_darwin(EINVAL);
+    int host_policy = sched_policy_to_host(policy);
+    if (host_policy < 0) return dx_errno_to_darwin(EINVAL);
+    struct sched_param hp = { .sched_priority = param->sched_priority };
+    return dx_errno_to_darwin(pthread_setschedparam((pthread_t)thread->host, host_policy, &hp));
+}
+DX_FN(pthread_setschedparam);
+
+static int d_pthread_getschedparam(struct dx_thread *thread, int *policy, struct d_sched_param *param) {
+    if (!thread) return dx_errno_to_darwin(ESRCH);
+    if (!policy || !param) return dx_errno_to_darwin(EINVAL);
+    int host_policy;
+    struct sched_param hp;
+    int err = pthread_getschedparam((pthread_t)thread->host, &host_policy, &hp);
+    if (err) return dx_errno_to_darwin(err);
+    int darwin_policy = sched_policy_from_host(host_policy);
+    if (darwin_policy < 0) return dx_errno_to_darwin(ENOTSUP);
+    *policy = darwin_policy;
+    memset(param, 0, sizeof *param);
+    param->sched_priority = hp.sched_priority;
+    return 0;
+}
+DX_FN(pthread_getschedparam);
+
+static int d_sched_get_priority_min(int policy) {
+    int host_policy = sched_policy_to_host(policy);
+    if (host_policy < 0) {
+        dx_set_errno(dx_errno_to_darwin(EINVAL));
+        return -1;
+    }
+    return DX_RET(sched_get_priority_min(host_policy));
+}
+DX_FN(sched_get_priority_min);
+
+static int d_sched_get_priority_max(int policy) {
+    int host_policy = sched_policy_to_host(policy);
+    if (host_policy < 0) {
+        dx_set_errno(dx_errno_to_darwin(EINVAL));
+        return -1;
+    }
+    return DX_RET(sched_get_priority_max(host_policy));
+}
+DX_FN(sched_get_priority_max);
+
 static void d_pthread_yield_np(void) { sched_yield(); }
 DX_FN(pthread_yield_np);
 DX_PASS(sched_yield);
