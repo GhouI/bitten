@@ -726,6 +726,10 @@ check: $(BUILD)/mrun $(FRAMEWORKS) $(METAL_TOOLS) $(TEST_APPKITBINS) $(TEST_UNBI
 	tests/gen-tbd.sh
 	BUILD=$(BUILD) tests/run.sh
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/staged.sh)
+	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) check-export-trie)
+
+check-export-trie: $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
+	python3 tests/loader/export_trie.py $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
 
 check-dmgx:
 	python3 -m unittest discover -s tests/dmgx
@@ -733,7 +737,7 @@ check-dmgx:
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all clean check check-dmgx test-bins
+.PHONY: all clean check check-dmgx check-export-trie test-bins
 
 # The display server embeds its page (page.h, generated from page.html).
 $(BUILD)/obj/frameworks/display/display.o: src/frameworks/display/page.h

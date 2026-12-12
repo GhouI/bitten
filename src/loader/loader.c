@@ -321,29 +321,33 @@ static void *lookup_in_image(struct dx_image *img, const char *name, int depth);
 static void *trie_lookup(struct dx_image *img, const char *name, int depth) {
     if (!img->trie_size) return NULL;
     const uint8_t *start = img_off(img, img->trie_off);
-    if (!start) return NULL;
+    const uint8_t *last = img_off(img, (uint64_t)img->trie_off + img->trie_size - 1);
+    if (!start || last != start + img->trie_size - 1) return NULL;
     const uint8_t *end = start + img->trie_size;
     const uint8_t *p = start;
     const char *s = name;
     for (int guard = 0; guard < 4096; guard++) {
         if (p >= end) return NULL;
         uint64_t term = read_uleb(&p, end);
+        if (term > (size_t)(end - p)) return NULL;
         const uint8_t *children = p + term;
-        if (*s == 0) {
-            if (!term) return NULL;
-            uint64_t flags = read_uleb(&p, end);
+        if (*s == 0 && term) {
+            const uint8_t *term_end = children;
+            uint64_t flags = read_uleb(&p, term_end);
             if (flags & EXPORT_SYMBOL_FLAGS_REEXPORT) {
-                uint64_t ord = read_uleb(&p, end);
+                uint64_t ord = read_uleb(&p, term_end);
+                if (p >= term_end) return NULL;
                 const char *imp = (const char *)p;
                 if (!*imp) imp = name;
+                else if (!memchr(imp, 0, (size_t)(term_end - p))) return NULL;
                 if (ord == 0 || ord > (uint64_t)img->ndeps || depth > 8) return NULL;
                 struct dep *d = &img->deps[ord - 1];
                 if (d->img) return lookup_in_image(d->img, imp, depth + 1);
                 return dx_registry_lookup(imp);
             }
-            uint64_t value = read_uleb(&p, end);
+            uint64_t value = read_uleb(&p, term_end);
             if (flags & EXPORT_SYMBOL_FLAGS_STUB_AND_RESOLVER) {
-                uint64_t resolver = read_uleb(&p, end);
+                uint64_t resolver = read_uleb(&p, term_end);
                 void *(*fn)(void) = (void *)((uintptr_t)img->mh + resolver);
                 return fn();
             }
@@ -358,9 +362,14 @@ static void *trie_lookup(struct dx_image *img, const char *name, int depth) {
         for (unsigned i = 0; i < n && p < end; i++) {
             const char *edge = (const char *)p;
             size_t len = strnlen(edge, end - p);
+            if (len == (size_t)(end - p)) return NULL;
             p += len + 1;
+            if (p >= end) return NULL;
             uint64_t off = read_uleb(&p, end);
-            if (!found && len && !strncmp(s, edge, len)) {
+            /* Older ld64 can store an exact-name export under an empty child
+             * edge when a longer export shares that name as a prefix. */
+            if (len ? !strncmp(s, edge, len) : !*s) {
+                if (off >= img->trie_size) return NULL;
                 s += len;
                 p = start + off;
                 found = 1;
