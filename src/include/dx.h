@@ -55,6 +55,8 @@ struct dx_thread {
 struct dx_thread *dx_thread_self(void);
 struct dx_thread *dx_thread_attach(void); /* create + install block for calling thread */
 void dx_thread_run_destructors(struct dx_thread *t);
+int dx_thread_join(struct dx_thread *t, void **result);
+int dx_thread_detach(struct dx_thread *t);
 
 /* ---- errno ------------------------------------------------------------ */
 int dx_errno_to_darwin(int host_errno);

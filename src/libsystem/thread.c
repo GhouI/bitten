@@ -256,15 +256,18 @@ static int d_pthread_create(struct dx_thread **out, struct d_attr *attr, void *(
 }
 DX_FN(pthread_create);
 
-static int d_pthread_join(struct dx_thread *t, void **result) {
+int dx_thread_join(struct dx_thread *t, void **result) {
     if (!t) return 3;
     int r = pthread_join((pthread_t)t->host, result);
     if (!r) free(t);
     return dx_errno_to_darwin(r);
 }
+static int d_pthread_join(struct dx_thread *t, void **result) {
+    return dx_thread_join(t, result);
+}
 DX_FN(pthread_join);
 
-static int d_pthread_detach(struct dx_thread *t) {
+int dx_thread_detach(struct dx_thread *t) {
     if (!t) return 3;
     pthread_t host = (pthread_t)t->host;
     int prev = __atomic_fetch_or(&t->detached, 1, __ATOMIC_ACQ_REL);
@@ -272,6 +275,9 @@ static int d_pthread_detach(struct dx_thread *t) {
     int r = pthread_detach(host);
     if (prev & 2) free(t);
     return dx_errno_to_darwin(r);
+}
+static int d_pthread_detach(struct dx_thread *t) {
+    return dx_thread_detach(t);
 }
 DX_FN(pthread_detach);
 

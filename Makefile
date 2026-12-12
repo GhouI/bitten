@@ -49,8 +49,10 @@ $(BUILD)/obj/%.o: src/%.S
 # ---- tests ---------------------------------------------------------------
 # C tests are compiled to real Mach-O with clang + ld64.lld against a stub
 # libSystem generated from the symbols bitten implements. No Apple SDK.
-TEST_C    := $(filter-out $(EXCLUDE),$(wildcard tests/c/*.c))
-TEST_BINS := $(if $(HAVE_MACHO),$(patsubst tests/c/%.c,$(BUILD)/tests/c/%,$(TEST_C)))
+TEST_C       := $(filter-out $(EXCLUDE),$(wildcard tests/c/*.c))
+TEST_BINS    := $(if $(HAVE_MACHO),$(patsubst tests/c/%.c,$(BUILD)/tests/c/%,$(TEST_C)))
+TEST_CXX     := $(filter-out $(EXCLUDE),$(wildcard tests/cxx/*.cpp))
+TEST_CXXBINS := $(if $(HAVE_MACHO),$(patsubst tests/cxx/%.cpp,$(BUILD)/tests/cxx/%,$(TEST_CXX)))
 $(BUILD)/sdk/libSystem.tbd: $(BUILD)/mrun tools/gen-tbd.sh
 	@mkdir -p $(dir $@)
 	tools/gen-tbd.sh $(BUILD)/mrun > $@.tmp && (cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@)
@@ -59,6 +61,13 @@ $(BUILD)/tests/c/%: tests/c/%.c $(BUILD)/sdk/libSystem.tbd tests/include/darwin.
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) -target x86_64-apple-macos11 -O1 -ffreestanding -fno-builtin -fblocks -nostdinc \
 	    -Itests/include -fno-stack-protector -c -o $@.o $<
+	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
+	    -L$(BUILD)/sdk -lSystem -o $@ $@.o
+
+$(BUILD)/tests/cxx/%: tests/cxx/%.cpp $(BUILD)/sdk/libSystem.tbd
+	@mkdir -p $(dir $@)
+	$(MACHO_CC) -target x86_64-apple-macos11 -x c++ -std=c++17 -O0 -ffreestanding \
+	    -fno-exceptions -fno-stack-protector -c -o $@.o $<
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
 	    -L$(BUILD)/sdk -lSystem -o $@ $@.o
 
@@ -720,9 +729,9 @@ $(BUILD)/tests/swiftlib/%: tests/swiftlib/%.swift tests/swiftlib/%.c $(LIBSWIFTC
 	$(MACHO_LD) -arch x86_64 -platform_version macos $(call swlib_macos,$*) $(call swlib_macos,$*) -e _main \
 	    -L$(BUILD)/sdk -lSystem $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(SWLIB_LIBS_$*) -o $@ $@.o $@.swift.o
 
-test-bins: $(TEST_APPKITBINS) $(TEST_UNBINS) $(TEST_QCBINS) $(TEST_METALBINS) $(TEST_MEDIABINS) $(TEST_BINS) $(TEST_OBJCBINS) $(TEST_FNDBINS) $(TEST_GOBINS) $(TEST_SWIFTBINS) $(TEST_SWLIBBINS)
+test-bins: $(TEST_APPKITBINS) $(TEST_UNBINS) $(TEST_QCBINS) $(TEST_METALBINS) $(TEST_MEDIABINS) $(TEST_BINS) $(TEST_CXXBINS) $(TEST_OBJCBINS) $(TEST_FNDBINS) $(TEST_GOBINS) $(TEST_SWIFTBINS) $(TEST_SWLIBBINS)
 
-check: $(BUILD)/mrun $(FRAMEWORKS) $(METAL_TOOLS) $(TEST_APPKITBINS) $(TEST_UNBINS) $(TEST_QCBINS) $(TEST_METALBINS) $(TEST_MEDIABINS) $(TEST_BINS) $(TEST_OBJCBINS) $(TEST_FNDBINS) $(TEST_GOBINS) $(TEST_SWIFTBINS) $(TEST_SWLIBBINS)
+check: $(BUILD)/mrun $(FRAMEWORKS) $(METAL_TOOLS) $(TEST_APPKITBINS) $(TEST_UNBINS) $(TEST_QCBINS) $(TEST_METALBINS) $(TEST_MEDIABINS) $(TEST_BINS) $(TEST_CXXBINS) $(TEST_OBJCBINS) $(TEST_FNDBINS) $(TEST_GOBINS) $(TEST_SWIFTBINS) $(TEST_SWLIBBINS)
 	tests/gen-tbd.sh
 	BUILD=$(BUILD) tests/run.sh
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/staged.sh)
