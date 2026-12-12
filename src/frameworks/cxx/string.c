@@ -78,6 +78,26 @@ static void d_str_init_ptr_len(struct cxx_string *s, const char *p, size_t n) {
 }
 DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6__initEPKcm", d_str_init_ptr_len);
 
+/* A libc++ std::string result is returned through the hidden sret address;
+ * this LP64 decimal representation fits in the inline string buffer. */
+#define DX_INTEGER_TO_STRING(code, type, decimal_fmt)                              \
+    static struct cxx_string d_to_string_##code(type value) {                    \
+        struct cxx_string out;                                                   \
+        char decimal[22];                                                        \
+        int n = snprintf(decimal, sizeof(decimal), decimal_fmt, value);           \
+        d_str_init_ptr_len(&out, decimal, (size_t)n);                             \
+        return out;                                                              \
+    }                                                                             \
+    DX_EXPORT("__ZNSt3__19to_stringE" #code, d_to_string_##code)
+DX_INTEGER_TO_STRING(i, int, "%d");
+DX_INTEGER_TO_STRING(j, unsigned int, "%u");
+DX_INTEGER_TO_STRING(l, long, "%ld");
+DX_INTEGER_TO_STRING(m, unsigned long, "%lu");
+DX_INTEGER_TO_STRING(x, long long, "%lld");
+DX_INTEGER_TO_STRING(y, unsigned long long, "%llu");
+#undef DX_INTEGER_TO_STRING
+
+
 static void d_str_init_fill(struct cxx_string *s, size_t n, char c) {
     str_init_empty(s);
     if (n > 22) str_grow(s, n);
