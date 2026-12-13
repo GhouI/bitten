@@ -3,6 +3,7 @@
 
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#include <math.h>
 
 static id get(id o, const void *k) { return objc_getAssociatedObject(o, k); }
 static void set(id o, const void *k, id v) { objc_setAssociatedObject(o, k, v, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
@@ -25,8 +26,11 @@ static const char k_delegate, k_min_width, k_font, k_selection_mode, k_view, k_r
     NSDictionary *attrs = @{NSFontAttributeName : self.font};
     for (NSMenuItem *i in self.itemArray) {
         if (i.isHidden) continue;
-        h += i.isSeparatorItem ? 10 : 22;
-        w = MAX(w, [i.title sizeWithAttributes:attrs].width + 60);
+        if (i.isSeparatorItem) { h += 10; continue; }
+        NSAttributedString *at = i.attributedTitle;
+        NSSize ts = at ? at.size : [i.title sizeWithAttributes:attrs];
+        h += MAX(22, ceil(ts.height) + 4);
+        w = MAX(w, ts.width + 60);
     }
     return NSMakeSize(w, h);
 }

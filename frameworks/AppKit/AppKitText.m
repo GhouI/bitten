@@ -270,6 +270,10 @@ static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BO
 
 /* ---- NSTextField ---- */
 
+@interface NSControl (BittenExistingCell)
+- (id)_bn_existingCell;
+@end
+
 @implementation NSTextField {
     NSColor *_textColor, *_backgroundColor;
     BOOL _editable, _selectable, _bordered, _bezeled, _drawsBackground, _singleLine, _truncatesLast, _wraps;
@@ -335,16 +339,28 @@ static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BO
 - (void)setBordered:(BOOL)b {
     _bordered = b;
     if (b) _bezeled = NO;
+    id c = [self _bn_existingCell];
+    if ([c isKindOfClass:[NSTextFieldCell class]] && ((NSTextFieldCell *)c).isBordered != b)
+        ((NSTextFieldCell *)c).bordered = b;
     self.needsDisplay = YES;
 }
 - (BOOL)isBezeled { return _bezeled; }
 - (void)setBezeled:(BOOL)b {
     _bezeled = b;
     if (b) _bordered = NO;
+    id c = [self _bn_existingCell];
+    if ([c isKindOfClass:[NSTextFieldCell class]] && ((NSTextFieldCell *)c).isBezeled != b)
+        ((NSTextFieldCell *)c).bezeled = b;
     self.needsDisplay = YES;
 }
 - (NSTextFieldBezelStyle)bezelStyle { return _bezelStyle; }
-- (void)setBezelStyle:(NSTextFieldBezelStyle)s { _bezelStyle = s; }
+- (void)setBezelStyle:(NSTextFieldBezelStyle)s {
+    _bezelStyle = s;
+    id c = [self _bn_existingCell];
+    if ([c isKindOfClass:[NSTextFieldCell class]] && ((NSTextFieldCell *)c).bezelStyle != s)
+        ((NSTextFieldCell *)c).bezelStyle = s;
+    self.needsDisplay = YES;
+}
 - (BOOL)drawsBackground { return _drawsBackground; }
 - (void)setDrawsBackground:(BOOL)b { _drawsBackground = b; }
 - (NSInteger)maximumNumberOfLines { return _maxLines; }
@@ -400,11 +416,24 @@ static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BO
 - (NSSize)fittingSize { return self.intrinsicContentSize; }
 - (void)drawRect:(NSRect)dirty {
     NSRect b = self.bounds;
+    NSBezierPath *rounded = nil;
+    if (_bezeled && _bezelStyle == NSTextFieldRoundedBezel) {
+        NSRect outline = NSInsetRect(b, 0.5, 0.5);
+        if (outline.size.width > 0 && outline.size.height > 0) {
+            CGFloat r = MAX(0, MIN(5, MIN(outline.size.width, outline.size.height) / 2));
+            rounded = [NSBezierPath bezierPathWithRoundedRect:outline xRadius:r yRadius:r];
+        }
+    }
     if (_drawsBackground && _backgroundColor) {
         [_backgroundColor setFill];
-        NSRectFill(b);
+        if (rounded) [rounded fill];
+        else NSRectFill(b);
     }
-    if (_bezeled || _bordered) {
+    if (rounded) {
+        [NSColor.separatorColor setStroke];
+        rounded.lineWidth = 1;
+        [rounded stroke];
+    } else if (_bezeled || _bordered) {
         [NSColor.separatorColor setFill];
         NSFrameRect(b);
     }

@@ -71,6 +71,30 @@ static NSSize gets(NSWindow *w, NSString *k, NSSize dflt) {
 static NSString *autosave_key(NSString *name) { return [@"NSWindow Frame " stringByAppendingString:name]; }
 
 @implementation NSWindow (BittenWindowState)
+/* Legacy drawing selectors retained for ABI compatibility with macOS apps. */
+- (void)useOptimizedDrawing:(BOOL)flag { (void)flag; }
+BOOL_PROP(allowsConcurrentViewDrawing, setAllowsConcurrentViewDrawing, "allowsConcurrentViewDrawing", YES)
+BOOL_PROP(isAutodisplay, setAutodisplay, "autodisplay", YES)
+BOOL_PROP(isOneShot, setOneShot, "oneShot", NO)
+BOOL_PROP(preservesContentDuringLiveResize, setPreservesContentDuringLiveResize, "preservesContentDuringLiveResize", YES)
+BOOL_PROP(displaysWhenScreenProfileChanges, setDisplaysWhenScreenProfileChanges, "displaysWhenScreenProfileChanges", NO)
+- (void)disableFlushWindow {
+    NSInteger depth = geti(self, @"flushDisabledDepth", 0);
+    set(self, @"flushDisabledDepth", @(depth + 1));
+}
+- (void)enableFlushWindow {
+    NSInteger depth = geti(self, @"flushDisabledDepth", 0);
+    if (depth > 0) set(self, @"flushDisabledDepth", @(depth - 1));
+}
+- (BOOL)isFlushWindowDisabled { return geti(self, @"flushDisabledDepth", 0) > 0; }
+- (void)flushWindow {
+    if (!self.isFlushWindowDisabled) [self displayIfNeeded];
+}
+- (void)flushWindowIfNeeded {
+    if (!self.isFlushWindowDisabled && self.viewsNeedDisplay) [self displayIfNeeded];
+}
+- (void)disableScreenUpdatesUntilFlush {}
+
 + (BOOL)allowsAutomaticWindowTabbing { return allows_tabbing; }
 + (void)setAllowsAutomaticWindowTabbing:(BOOL)allows { allows_tabbing = allows; }
 + (NSWindowUserTabbingPreference)userTabbingPreference { return NSWindowUserTabbingPreferenceManual; }
@@ -121,7 +145,11 @@ BOOL_PROP(isMovableByWindowBackground, setMovableByWindowBackground, "movableByW
 BOOL_PROP(isReleasedWhenClosed, setReleasedWhenClosed, "releasedWhenClosed", YES)
 BOOL_PROP(hidesOnDeactivate, setHidesOnDeactivate, "hidesOnDeactivate", NO)
 BOOL_PROP(canHide, setCanHide, "canHide", YES)
-BOOL_PROP(autorecalculatesKeyViewLoop, setAutorecalculatesKeyViewLoop, "autorecalculatesKeyViewLoop", NO)
+- (BOOL)autorecalculatesKeyViewLoop { return getb(self, @"autorecalculatesKeyViewLoop", NO); }
+- (void)setAutorecalculatesKeyViewLoop:(BOOL)v {
+    set(self, @"autorecalculatesKeyViewLoop", @(v));
+    if (v) [self recalculateKeyViewLoop];
+}
 BOOL_PROP(allowsToolTipsWhenApplicationIsInactive, setAllowsToolTipsWhenApplicationIsInactive,
           "allowsToolTipsWhenApplicationIsInactive", NO)
 BOOL_PROP(ignoresMouseEvents, setIgnoresMouseEvents, "ignoresMouseEvents", NO)

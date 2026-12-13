@@ -67,7 +67,7 @@ static void set(id o, const void *key, id v) { objc_setAssociatedObject(o, key, 
 
 static const char k_alpha, k_tooltip, k_identifier, k_shadow, k_focus, k_tamic, k_postsFrame, k_postsBounds,
     k_clips, k_compositing, k_contentFilters, k_backgroundFilters, k_needsLayout, k_tracking, k_dragTypes, k_tag,
-    k_menu, k_additionalInsets;
+    k_additionalInsets;
 
 @interface BNLayoutSignature : NSObject {
   @public
@@ -241,8 +241,6 @@ static const char k_laidOut;
 - (BOOL)wantsDefaultClipping { return YES; }
 - (BOOL)inLiveResize { return self.window.inLiveResize; }
 - (void)viewDidChangeBackingProperties {}
-- (NSMenu *)menu { return get(self, &k_menu); }
-- (void)setMenu:(NSMenu *)m { set(self, &k_menu, m); }
 - (NSRect)convertRect:(NSRect)r fromView:(NSView *)view {
     NSPoint a = [self convertPoint:r.origin fromView:view];
     NSPoint b = [self convertPoint:NSMakePoint(NSMaxX(r), NSMaxY(r)) fromView:view];

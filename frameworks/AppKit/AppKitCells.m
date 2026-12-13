@@ -9,13 +9,25 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 
+static BOOL bn_cell_can_encode(id obj) {
+    if (!obj) return NO;
+    return [obj isKindOfClass:[NSString class]] || [obj isKindOfClass:[NSNumber class]] ||
+           [obj isKindOfClass:[NSData class]] || [obj isKindOfClass:[NSArray class]] ||
+           [obj isKindOfClass:[NSDictionary class]] || [obj isKindOfClass:[NSSet class]] ||
+           [obj isKindOfClass:[NSDate class]] || [obj isKindOfClass:[NSURL class]] ||
+           [obj respondsToSelector:@selector(encodeWithCoder:)];
+}
+
 @implementation NSCell {
     id _objectValue;
+    BOOL _bordered, _bezeled;
+    BOOL _hasLayoutDirection;
+    NSUserInterfaceLayoutDirection _layoutDirection;
 }
 @synthesize type = _type, image = _image, font = _font, alignment = _alignment, lineBreakMode = _lineBreakMode,
             wraps = _wraps, scrollable = _scrollable, usesSingleLineMode = _usesSingleLineMode,
             truncatesLastVisibleLine = _truncatesLastVisibleLine, enabled = _enabled, editable = _editable,
-            selectable = _selectable, bordered = _bordered, bezeled = _bezeled, highlighted = _highlighted,
+            selectable = _selectable, highlighted = _highlighted,
             state = _state, tag = _tag, target = _target, action = _action, representedObject = _representedObject,
             controlSize = _controlSize, focusRingType = _focusRingType, controlView = _controlView;
 
@@ -46,18 +58,108 @@
 - (id)copyWithZone:(NSZone *)zone {
     NSCell *c = [[[self class] allocWithZone:zone] init];
     c->_type = _type;
-    c->_objectValue = [_objectValue copy];
+    c->_objectValue = [_objectValue respondsToSelector:@selector(copyWithZone:)] ? [_objectValue copy] : _objectValue;
     c->_image = _image;
     c->_font = _font;
     c->_alignment = _alignment;
+    c->_hasLayoutDirection = _hasLayoutDirection;
+    c->_layoutDirection = _layoutDirection;
     c->_lineBreakMode = _lineBreakMode;
     c->_wraps = _wraps;
+    c->_scrollable = _scrollable;
+    c->_usesSingleLineMode = _usesSingleLineMode;
+    c->_truncatesLastVisibleLine = _truncatesLastVisibleLine;
     c->_enabled = _enabled;
+    c->_editable = _editable;
+    c->_selectable = _selectable;
+    c->_bordered = _bordered;
+    c->_bezeled = _bezeled;
+    c->_highlighted = _highlighted;
     c->_state = _state;
     c->_tag = _tag;
     c->_target = _target;
     c->_action = _action;
+    c->_representedObject = _representedObject;
+    c->_controlSize = _controlSize;
+    c->_focusRingType = _focusRingType;
     return c;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if (!coder.allowsKeyedCoding) return;
+    if (bn_cell_can_encode(_objectValue)) [coder encodeObject:_objectValue forKey:@"NSContents"];
+    [coder encodeInteger:(NSInteger)_type forKey:@"NSCellType"];
+    if (bn_cell_can_encode(_font)) [coder encodeObject:_font forKey:@"NSFont"];
+    [coder encodeInteger:(NSInteger)_alignment forKey:@"NSAlignment"];
+    [coder encodeInteger:(NSInteger)_lineBreakMode forKey:@"NSLineBreakMode"];
+    [coder encodeBool:_wraps forKey:@"NSWraps"];
+    [coder encodeBool:_scrollable forKey:@"NSScrollable"];
+    [coder encodeBool:_usesSingleLineMode forKey:@"NSUsesSingleLineMode"];
+    [coder encodeBool:_truncatesLastVisibleLine forKey:@"NSTruncatesLastVisibleLine"];
+    [coder encodeBool:_enabled forKey:@"NSEnabled"];
+    [coder encodeBool:_editable forKey:@"NSEditable"];
+    [coder encodeBool:_selectable forKey:@"NSSelectable"];
+    [coder encodeBool:_bordered forKey:@"NSBordered"];
+    [coder encodeBool:_bezeled forKey:@"NSBezeled"];
+    [coder encodeBool:_highlighted forKey:@"NSHighlighted"];
+    [coder encodeInteger:_state forKey:@"NSState"];
+    [coder encodeInteger:_tag forKey:@"NSTag"];
+    [coder encodeInteger:(NSInteger)_controlSize forKey:@"NSControlSize"];
+    [coder encodeInteger:(NSInteger)_focusRingType forKey:@"NSFocusRingType"];
+    if (_hasLayoutDirection)
+        [coder encodeInteger:(NSInteger)_layoutDirection forKey:@"NSUserInterfaceLayoutDirection"];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    if (!(self = [self init])) return nil;
+    if (!coder.allowsKeyedCoding) return self;
+    if ([coder containsValueForKey:@"NSContents"]) _objectValue = [coder decodeObjectForKey:@"NSContents"];
+    if ([coder containsValueForKey:@"NSCellType"]) _type = (NSCellType)[coder decodeIntegerForKey:@"NSCellType"];
+    if ([coder containsValueForKey:@"NSFont"]) _font = [coder decodeObjectForKey:@"NSFont"];
+    if ([coder containsValueForKey:@"NSAlignment"]) _alignment = (NSTextAlignment)[coder decodeIntegerForKey:@"NSAlignment"];
+    if ([coder containsValueForKey:@"NSLineBreakMode"]) _lineBreakMode = (NSLineBreakMode)[coder decodeIntegerForKey:@"NSLineBreakMode"];
+    if ([coder containsValueForKey:@"NSWraps"]) _wraps = [coder decodeBoolForKey:@"NSWraps"];
+    if ([coder containsValueForKey:@"NSScrollable"]) _scrollable = [coder decodeBoolForKey:@"NSScrollable"];
+    if ([coder containsValueForKey:@"NSUsesSingleLineMode"]) _usesSingleLineMode = [coder decodeBoolForKey:@"NSUsesSingleLineMode"];
+    if ([coder containsValueForKey:@"NSTruncatesLastVisibleLine"]) _truncatesLastVisibleLine = [coder decodeBoolForKey:@"NSTruncatesLastVisibleLine"];
+    if ([coder containsValueForKey:@"NSEnabled"]) _enabled = [coder decodeBoolForKey:@"NSEnabled"];
+    if ([coder containsValueForKey:@"NSEditable"]) _editable = [coder decodeBoolForKey:@"NSEditable"];
+    if ([coder containsValueForKey:@"NSSelectable"]) _selectable = [coder decodeBoolForKey:@"NSSelectable"];
+    if ([coder containsValueForKey:@"NSBordered"]) _bordered = [coder decodeBoolForKey:@"NSBordered"];
+    if ([coder containsValueForKey:@"NSBezeled"]) _bezeled = [coder decodeBoolForKey:@"NSBezeled"];
+    if ([coder containsValueForKey:@"NSHighlighted"]) _highlighted = [coder decodeBoolForKey:@"NSHighlighted"];
+    if ([coder containsValueForKey:@"NSState"]) _state = (NSControlStateValue)[coder decodeIntegerForKey:@"NSState"];
+    if ([coder containsValueForKey:@"NSTag"]) _tag = [coder decodeIntegerForKey:@"NSTag"];
+    if ([coder containsValueForKey:@"NSControlSize"]) _controlSize = (NSControlSize)[coder decodeIntegerForKey:@"NSControlSize"];
+    if ([coder containsValueForKey:@"NSFocusRingType"]) _focusRingType = (NSFocusRingType)[coder decodeIntegerForKey:@"NSFocusRingType"];
+    if ([coder containsValueForKey:@"NSUserInterfaceLayoutDirection"]) {
+        _layoutDirection = (NSUserInterfaceLayoutDirection)[coder decodeIntegerForKey:@"NSUserInterfaceLayoutDirection"];
+        _hasLayoutDirection = YES;
+    }
+    return self;
+}
+
+- (BOOL)isBordered { return _bordered; }
+- (void)setBordered:(BOOL)flag {
+    _bordered = flag;
+    if (flag) _bezeled = NO;
+    [_controlView setNeedsDisplay:YES];
+}
+- (BOOL)isBezeled { return _bezeled; }
+- (void)setBezeled:(BOOL)flag {
+    _bezeled = flag;
+    if (flag) _bordered = NO;
+    [_controlView setNeedsDisplay:YES];
+}
+
+- (NSUserInterfaceLayoutDirection)userInterfaceLayoutDirection {
+    return _hasLayoutDirection ? _layoutDirection : [NSApp userInterfaceLayoutDirection];
+}
+- (void)setUserInterfaceLayoutDirection:(NSUserInterfaceLayoutDirection)direction {
+    if (_hasLayoutDirection && _layoutDirection == direction) return;
+    _layoutDirection = direction;
+    _hasLayoutDirection = YES;
+    [_controlView setNeedsDisplay:YES];
 }
 
 - (id)objectValue { return _objectValue; }
@@ -215,7 +317,51 @@
         self.alignment = NSTextAlignmentCenter;
         self.bordered = YES;
         _bezelStyle = NSBezelStylePush;
+        _imageDimsWhenDisabled = YES;
     }
+    return self;
+}
+- (id)copyWithZone:(NSZone *)zone {
+    NSButtonCell *c = [super copyWithZone:zone];
+    c->_bezelStyle = _bezelStyle;
+    c->_imagePosition = _imagePosition;
+    c->_alternateTitle = [_alternateTitle copy];
+    c->_alternateImage = _alternateImage;
+    c->_backgroundColor = [_backgroundColor copy];
+    c->_imageDimsWhenDisabled = _imageDimsWhenDisabled;
+    c->_showsBorderOnlyWhileMouseInside = _showsBorderOnlyWhileMouseInside;
+    c.highlightsBy = self.highlightsBy;
+    c.showsStateBy = self.showsStateBy;
+    c.transparent = self.isTransparent;
+    c.imageScaling = self.imageScaling;
+    return c;
+}
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    if (!coder.allowsKeyedCoding) return;
+    [coder encodeInteger:(NSInteger)_bezelStyle forKey:@"NSBezelStyle"];
+    [coder encodeInteger:(NSInteger)_imagePosition forKey:@"NSImagePosition"];
+    if (_alternateTitle) [coder encodeObject:_alternateTitle forKey:@"NSAlternateTitle"];
+    [coder encodeBool:_imageDimsWhenDisabled forKey:@"NSImageDimsWhenDisabled"];
+    [coder encodeBool:_showsBorderOnlyWhileMouseInside forKey:@"NSShowsBorderOnlyWhileMouseInside"];
+    [coder encodeBool:self.isTransparent forKey:@"NSTransparent"];
+    [coder encodeInteger:(NSInteger)self.highlightsBy forKey:@"NSHighlightsBy"];
+    [coder encodeInteger:(NSInteger)self.showsStateBy forKey:@"NSShowsStateBy"];
+    [coder encodeInteger:(NSInteger)self.imageScaling forKey:@"NSImageScaling"];
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    if (!(self = [super initWithCoder:coder])) return nil;
+    if (!coder.allowsKeyedCoding) return self;
+    if ([coder containsValueForKey:@"NSBezelStyle"]) _bezelStyle = (NSBezelStyle)[coder decodeIntegerForKey:@"NSBezelStyle"];
+    if ([coder containsValueForKey:@"NSImagePosition"]) _imagePosition = (NSCellImagePosition)[coder decodeIntegerForKey:@"NSImagePosition"];
+    if ([coder containsValueForKey:@"NSAlternateTitle"]) _alternateTitle = [[coder decodeObjectForKey:@"NSAlternateTitle"] copy];
+    if ([coder containsValueForKey:@"NSImageDimsWhenDisabled"]) _imageDimsWhenDisabled = [coder decodeBoolForKey:@"NSImageDimsWhenDisabled"];
+    if ([coder containsValueForKey:@"NSShowsBorderOnlyWhileMouseInside"])
+        _showsBorderOnlyWhileMouseInside = [coder decodeBoolForKey:@"NSShowsBorderOnlyWhileMouseInside"];
+    if ([coder containsValueForKey:@"NSTransparent"]) self.transparent = [coder decodeBoolForKey:@"NSTransparent"];
+    if ([coder containsValueForKey:@"NSHighlightsBy"]) self.highlightsBy = (NSUInteger)[coder decodeIntegerForKey:@"NSHighlightsBy"];
+    if ([coder containsValueForKey:@"NSShowsStateBy"]) self.showsStateBy = (NSUInteger)[coder decodeIntegerForKey:@"NSShowsStateBy"];
+    if ([coder containsValueForKey:@"NSImageScaling"]) self.imageScaling = (NSImageScaling)[coder decodeIntegerForKey:@"NSImageScaling"];
     return self;
 }
 - (void)drawBezelWithFrame:(NSRect)frame inView:(NSView *)controlView {
@@ -253,9 +399,84 @@
 }
 @end
 
-@implementation NSTextFieldCell
+@implementation NSTextFieldCell {
+    NSTextFieldBezelStyle _bezelStyle;
+}
 @synthesize textColor = _textColor, backgroundColor = _backgroundColor, drawsBackground = _drawsBackground,
             placeholderString = _placeholderString, placeholderAttributedString = _placeholderAttributedString;
+- (NSTextFieldBezelStyle)bezelStyle { return _bezelStyle; }
+- (void)setBezelStyle:(NSTextFieldBezelStyle)style {
+    _bezelStyle = style;
+    NSView *view = self.controlView;
+    if ([view isKindOfClass:[NSTextField class]] && ((NSTextField *)view).bezelStyle != style)
+        ((NSTextField *)view).bezelStyle = style;
+    [view setNeedsDisplay:YES];
+}
+- (void)setBezeled:(BOOL)flag {
+    [super setBezeled:flag];
+    NSView *view = self.controlView;
+    if ([view isKindOfClass:[NSTextField class]] && ((NSTextField *)view).isBezeled != flag)
+        ((NSTextField *)view).bezeled = flag;
+}
+- (void)setBordered:(BOOL)flag {
+    [super setBordered:flag];
+    NSView *view = self.controlView;
+    if ([view isKindOfClass:[NSTextField class]] && ((NSTextField *)view).isBordered != flag)
+        ((NSTextField *)view).bordered = flag;
+}
+- (id)copyWithZone:(NSZone *)zone {
+    NSTextFieldCell *cell = [super copyWithZone:zone];
+    cell->_bezelStyle = _bezelStyle;
+    cell.drawsBackground = _drawsBackground;
+    cell.backgroundColor = _backgroundColor;
+    cell.textColor = _textColor;
+    cell.placeholderString = _placeholderString;
+    cell.placeholderAttributedString = _placeholderAttributedString;
+    return cell;
+}
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    if (!coder.allowsKeyedCoding) return;
+    [coder encodeInteger:(NSInteger)_bezelStyle forKey:@"NSTextFieldBezelStyle"];
+    [coder encodeBool:_drawsBackground forKey:@"NSDrawsBackground"];
+    if (_placeholderString) [coder encodeObject:_placeholderString forKey:@"NSPlaceholderString"];
+    if (bn_cell_can_encode(_placeholderAttributedString))
+        [coder encodeObject:_placeholderAttributedString forKey:@"NSPlaceholderAttributedString"];
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    if (!(self = [super initWithCoder:coder])) return nil;
+    if (!coder.allowsKeyedCoding) return self;
+    if ([coder containsValueForKey:@"NSTextFieldBezelStyle"])
+        _bezelStyle = (NSTextFieldBezelStyle)[coder decodeIntegerForKey:@"NSTextFieldBezelStyle"];
+    else if ([coder containsValueForKey:@"NSBezelStyle"])
+        _bezelStyle = (NSTextFieldBezelStyle)[coder decodeIntegerForKey:@"NSBezelStyle"];
+    if ([coder containsValueForKey:@"NSDrawsBackground"]) _drawsBackground = [coder decodeBoolForKey:@"NSDrawsBackground"];
+    if ([coder containsValueForKey:@"NSPlaceholderString"])
+        _placeholderString = [[coder decodeObjectForKey:@"NSPlaceholderString"] copy];
+    if ([coder containsValueForKey:@"NSPlaceholderAttributedString"])
+        _placeholderAttributedString = [[coder decodeObjectForKey:@"NSPlaceholderAttributedString"] copy];
+    return self;
+}
+- (void)drawWithFrame:(NSRect)frame inView:(NSView *)view {
+    if (!self.isBezeled || _bezelStyle != NSTextFieldRoundedBezel) {
+        [super drawWithFrame:frame inView:view];
+        return;
+    }
+    NSRect inset = NSInsetRect(frame, 0.5, 0.5);
+    if (inset.size.width <= 0 || inset.size.height <= 0) {
+        [self drawInteriorWithFrame:frame inView:view];
+        return;
+    }
+    CGFloat r = MAX(0, MIN(5, MIN(inset.size.width, inset.size.height) / 2));
+    NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect:inset xRadius:r yRadius:r];
+    [NSGraphicsContext saveGraphicsState];
+    [outline addClip];
+    [self drawInteriorWithFrame:frame inView:view];
+    [NSGraphicsContext restoreGraphicsState];
+    [NSColor.separatorColor setStroke];
+    outline.lineWidth = 1;
+    [outline stroke];
+}
 - (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
     if (_drawsBackground && _backgroundColor) {
         [_backgroundColor setFill];
@@ -287,15 +508,27 @@ static const char kCellKey;
         if (set) return set;
     }
     if ([self isSubclassOfClass:[NSTextField class]]) return [NSTextFieldCell class];
+    if ([self isSubclassOfClass:[NSPopUpButton class]]) return [NSPopUpButtonCell class];
     if ([self isSubclassOfClass:[NSButton class]]) return [NSButtonCell class];
     if ([self isSubclassOfClass:[NSSlider class]]) return [NSSliderCell class];
     if ([self isSubclassOfClass:[NSSegmentedControl class]]) return [NSSegmentedCell class];
     return [NSActionCell class];
 }
+- (id)_bn_existingCell {
+    return objc_getAssociatedObject(self, &kCellKey);
+}
 - (id)cell {
     NSCell *c = objc_getAssociatedObject(self, &kCellKey);
     if (!c) {
         c = [[[[self class] _bn_cellClass] alloc] initTextCell:@""];
+        if ([self isKindOfClass:[NSTextField class]] && [c isKindOfClass:[NSTextFieldCell class]]) {
+            NSTextField *tf = (NSTextField *)self;
+            NSTextFieldCell *tc = (NSTextFieldCell *)c;
+            tc.bezeled = tf.isBezeled;
+            if (tf.isBordered) tc.bordered = YES;
+            tc.bezelStyle = tf.bezelStyle;
+            tc.drawsBackground = tf.drawsBackground;
+        }
         c.controlView = self;
         objc_setAssociatedObject(self, &kCellKey, c, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }

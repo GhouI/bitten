@@ -6,6 +6,11 @@
 #import <AppKit/AppKit.h>
 #include <math.h>
 
+@interface NSResponder (BittenCoding)
+- (void)encodeWithCoder:(NSCoder *)coder;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder;
+@end
+
 @implementation NSScroller {
     double _value;
     CGFloat _knobProportion;
@@ -25,6 +30,25 @@
 - (void)setScrollerStyle:(NSScrollerStyle)s { _style = s; }
 - (NSScrollerKnobStyle)knobStyle { return _knobStyle; }
 - (void)setKnobStyle:(NSScrollerKnobStyle)s { _knobStyle = s; }
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    if (!coder.allowsKeyedCoding) return;
+    [coder encodeDouble:_value forKey:@"NSValue"];
+    [coder encodeDouble:_knobProportion forKey:@"NSPercent"];
+    [coder encodeInteger:(NSInteger)_style forKey:@"NSScrollerStyle"];
+    [coder encodeInteger:(NSInteger)_knobStyle forKey:@"NSScrollerKnobStyle"];
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    if (!(self = [super initWithCoder:coder])) return nil;
+    if (!coder.allowsKeyedCoding) return self;
+    if ([coder containsValueForKey:@"NSValue"]) self.doubleValue = [coder decodeDoubleForKey:@"NSValue"];
+    if ([coder containsValueForKey:@"NSPercent"]) _knobProportion = [coder decodeDoubleForKey:@"NSPercent"];
+    if ([coder containsValueForKey:@"NSScrollerStyle"])
+        _style = (NSScrollerStyle)[coder decodeIntegerForKey:@"NSScrollerStyle"];
+    if ([coder containsValueForKey:@"NSScrollerKnobStyle"])
+        _knobStyle = (NSScrollerKnobStyle)[coder decodeIntegerForKey:@"NSScrollerKnobStyle"];
+    return self;
+}
 @end
 
 @implementation NSClipView {
@@ -42,9 +66,32 @@
 }
 - (NSView *)documentView { return self.subviews.firstObject; }
 - (void)setDocumentView:(NSView *)v {
-    for (NSView *s in self.subviews) [s removeFromSuperview];
+    for (NSView *s in [self.subviews copy]) [s removeFromSuperview];
     if (v) [self addSubview:v];
     [self scrollToPoint:NSZeroPoint];
+}
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    if (!coder.allowsKeyedCoding) return;
+    [coder encodeBool:_drawsBackground forKey:@"NSDrawsBackground"];
+    [coder encodeBool:_autoInsets forKey:@"NSAutomaticallyAdjustsContentInsets"];
+    NSView *doc = self.documentView;
+    if (doc) [coder encodeObject:doc forKey:@"NSDocView"];
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    if (!(self = [super initWithCoder:coder])) return nil;
+    if (!coder.allowsKeyedCoding) return self;
+    if ([coder containsValueForKey:@"NSDrawsBackground"]) _drawsBackground = [coder decodeBoolForKey:@"NSDrawsBackground"];
+    if ([coder containsValueForKey:@"NSAutomaticallyAdjustsContentInsets"])
+        _autoInsets = [coder decodeBoolForKey:@"NSAutomaticallyAdjustsContentInsets"];
+    id doc = [coder containsValueForKey:@"NSDocView"] ? [coder decodeObjectForKey:@"NSDocView"] : nil;
+    if (!doc && [coder containsValueForKey:@"NSDocumentView"]) doc = [coder decodeObjectForKey:@"NSDocumentView"];
+    if ([doc isKindOfClass:[NSView class]] && doc != self && doc != self.documentView) self.documentView = doc;
+    if ([coder containsValueForKey:@"NSBounds"]) {
+        id b = [coder decodeObjectForKey:@"NSBounds"];
+        if ([b isKindOfClass:[NSString class]]) self.bounds = NSRectFromString(b);
+    }
+    return self;
 }
 - (BOOL)isFlipped { return self.documentView ? self.documentView.isFlipped : NO; }
 - (BOOL)drawsBackground { return _drawsBackground; }
@@ -122,6 +169,49 @@
     _pageScroll = 10;
     _predominant = YES;
     _scrollsDynamically = YES;
+    return self;
+}
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    if (!coder.allowsKeyedCoding) return;
+    if (_clip) [coder encodeObject:_clip forKey:@"NSContentView"];
+    if (_vScroller) [coder encodeObject:_vScroller forKey:@"NSVScroller"];
+    if (_hScroller) [coder encodeObject:_hScroller forKey:@"NSHScroller"];
+    [coder encodeBool:_hasV forKey:@"NSHasVerticalScroller"];
+    [coder encodeBool:_hasH forKey:@"NSHasHorizontalScroller"];
+    [coder encodeBool:_autohides forKey:@"NSAutohidesScrollers"];
+    [coder encodeInteger:(NSInteger)_borderType forKey:@"NSBorderType"];
+    [coder encodeInteger:(NSInteger)_style forKey:@"NSScrollerStyle"];
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    if (!(self = [super initWithCoder:coder])) return nil;
+    if (!coder.allowsKeyedCoding) return self;
+    if ([coder containsValueForKey:@"NSHasVerticalScroller"]) _hasV = [coder decodeBoolForKey:@"NSHasVerticalScroller"];
+    if ([coder containsValueForKey:@"NSHasHorizontalScroller"]) _hasH = [coder decodeBoolForKey:@"NSHasHorizontalScroller"];
+    if ([coder containsValueForKey:@"NSAutohidesScrollers"]) _autohides = [coder decodeBoolForKey:@"NSAutohidesScrollers"];
+    if ([coder containsValueForKey:@"NSBorderType"])
+        _borderType = (NSBorderType)[coder decodeIntegerForKey:@"NSBorderType"];
+    if ([coder containsValueForKey:@"NSScrollerStyle"])
+        self.scrollerStyle = (NSScrollerStyle)[coder decodeIntegerForKey:@"NSScrollerStyle"];
+    id vs = [coder containsValueForKey:@"NSVScroller"] ? [coder decodeObjectForKey:@"NSVScroller"] : nil;
+    if ([vs isKindOfClass:[NSScroller class]]) _vScroller = vs;
+    id hs = [coder containsValueForKey:@"NSHScroller"] ? [coder decodeObjectForKey:@"NSHScroller"] : nil;
+    if ([hs isKindOfClass:[NSScroller class]]) _hScroller = hs;
+    id cv = [coder containsValueForKey:@"NSContentView"] ? [coder decodeObjectForKey:@"NSContentView"] : nil;
+    if ([cv isKindOfClass:[NSClipView class]]) {
+        self.contentView = cv;
+    } else {
+        for (NSView *sub in [self.subviews copy]) {
+            if ([sub isKindOfClass:[NSClipView class]] && sub != _clip) {
+                self.contentView = (NSClipView *)sub;
+                break;
+            }
+        }
+    }
+    id doc = [coder containsValueForKey:@"NSDocumentView"] ? [coder decodeObjectForKey:@"NSDocumentView"] : nil;
+    if (!doc && [coder containsValueForKey:@"NSDocView"]) doc = [coder decodeObjectForKey:@"NSDocView"];
+    if ([doc isKindOfClass:[NSView class]] && doc != self) self.documentView = doc;
+    [self tile];
     return self;
 }
 - (NSClipView *)contentView { return _clip; }
