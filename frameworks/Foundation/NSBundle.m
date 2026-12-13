@@ -83,6 +83,88 @@ static NSDictionary *read_table(NSString *path) {
     return text ? parse_strings_text(text) : nil;
 }
 
+static NSString *canonical_legacy_language(NSString *lower) {
+    static const struct { const char *name, *code; } map[] = {
+        {"english", "en"}, {"french", "fr"}, {"german", "de"}, {"japanese", "ja"},
+        {"dutch", "nl"}, {"italian", "it"}, {"spanish", "es"}, {"portuguese", "pt"},
+        {"chinese", "zh"}, {"russian", "ru"}, {"korean", "ko"}, {"swedish", "sv"},
+        {"danish", "da"}, {"finnish", "fi"}, {"norwegian", "nb"}, {"polish", "pl"},
+        {"turkish", "tr"}, {"arabic", "ar"}, {"hebrew", "he"}, {"greek", "el"},
+        {"czech", "cs"}, {"hungarian", "hu"}, {"thai", "th"},
+    };
+    const char *u = lower.UTF8String;
+    if (!u) return lower;
+    for (size_t i = 0; i < sizeof map / sizeof map[0]; i++)
+        if (!strcmp(u, map[i].name)) return [NSString stringWithUTF8String:map[i].code];
+    return lower;
+}
+
+static BOOL is_ascii_alpha(NSString *s) {
+    NSUInteger n = s.length;
+    if (!n) return NO;
+    for (NSUInteger i = 0; i < n; i++) {
+        unichar c = [s characterAtIndex:i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) return NO;
+    }
+    return YES;
+}
+
+static BOOL is_ascii_digits(NSString *s) {
+    NSUInteger n = s.length;
+    if (!n) return NO;
+    for (NSUInteger i = 0; i < n; i++) {
+        unichar c = [s characterAtIndex:i];
+        if (c < '0' || c > '9') return NO;
+    }
+    return YES;
+}
+
+@interface _BNLocaleTag : NSObject {
+  @public
+    NSString *_raw;
+    NSString *_tag;
+    NSString *_lang;
+    NSString *_script;
+    NSString *_region;
+}
+@end
+@implementation _BNLocaleTag
++ (instancetype)tagWithString:(NSString *)raw {
+    if (![raw isKindOfClass:[NSString class]] || !raw.length) return nil;
+    _BNLocaleTag *t = [self new];
+    t->_raw = raw;
+    NSString *norm = [[raw stringByReplacingOccurrencesOfString:@"_" withString:@"-"] lowercaseString];
+    NSArray<NSString *> *parts = [norm componentsSeparatedByString:@"-"];
+    NSString *lang = canonical_legacy_language(parts.firstObject ?: @"");
+    t->_lang = lang;
+    if (parts.count <= 1) {
+        t->_tag = lang;
+    } else {
+        NSMutableArray<NSString *> *rebuilt = [NSMutableArray arrayWithObject:lang];
+        for (NSUInteger i = 1; i < parts.count; i++) {
+            NSString *sub = parts[i];
+            if (!sub.length) continue;
+            [rebuilt addObject:sub];
+            if (!t->_script && sub.length == 4 && is_ascii_alpha(sub)) {
+                t->_script = sub;
+            } else if (!t->_region && ((sub.length == 2 && is_ascii_alpha(sub)) ||
+                                       (sub.length == 3 && is_ascii_digits(sub)))) {
+                t->_region = sub;
+            }
+        }
+        t->_tag = [rebuilt componentsJoinedByString:@"-"];
+    }
+    if (!t->_script && [lang isEqualToString:@"zh"] && t->_region) {
+        if ([t->_region isEqualToString:@"cn"] || [t->_region isEqualToString:@"sg"])
+            t->_script = @"hans";
+        else if ([t->_region isEqualToString:@"tw"] || [t->_region isEqualToString:@"hk"] ||
+                 [t->_region isEqualToString:@"mo"])
+            t->_script = @"hant";
+    }
+    return t;
+}
+@end
+
 @implementation NSBundle {
     NSString *_path, *_contents, *_resources, *_executablePath;
     NSDictionary *_info;
@@ -260,16 +342,51 @@ static NSDictionary *read_table(NSString *path) {
 }
 + (NSArray<NSString *> *)preferredLocalizationsFromArray:(NSArray<NSString *> *)localizations
                                          forPreferences:(NSArray<NSString *> *)preferences {
+    if (!localizations.count) return @[];
+    NSMutableArray<_BNLocaleTag *> *candidates = [NSMutableArray arrayWithCapacity:localizations.count];
+    for (NSString *have in localizations) {
+        _BNLocaleTag *ct = [_BNLocaleTag tagWithString:have];
+        if (ct) [candidates addObject:ct];
+    }
     for (NSString *wanted in preferences ?: [NSLocale preferredLanguages]) {
-        NSString *language = [wanted componentsSeparatedByString:@"-"].firstObject;
-        for (NSString *have in localizations)
-            if ([have caseInsensitiveCompare:wanted] == NSOrderedSame) return @[ have ];
-        for (NSString *have in localizations)
-            if ([[have componentsSeparatedByString:@"-"].firstObject caseInsensitiveCompare:language] == NSOrderedSame) return @[ have ];
+        _BNLocaleTag *wt = [_BNLocaleTag tagWithString:wanted];
+        if (!wt) continue;
+        /* Tier 1: exact normalized tag match (e.g. fr-ca <-> fr_CA). */
+        for (_BNLocaleTag *ct in candidates)
+            if ([ct->_tag isEqualToString:wt->_tag]) return @[ ct->_raw ];
+        /* Tier 2: progressive BCP-47 prefix fallback (zh-Hans-CN -> zh-Hans -> zh, en-US -> en). */
+        NSArray<NSString *> *wparts = [wt->_tag componentsSeparatedByString:@"-"];
+        for (NSUInteger len = wparts.count; len > 1; len--) {
+            NSString *prefix = [[wparts subarrayWithRange:NSMakeRange(0, len - 1)] componentsJoinedByString:@"-"];
+            for (_BNLocaleTag *ct in candidates)
+                if ([ct->_tag isEqualToString:prefix]) return @[ ct->_raw ];
+        }
+        /* Tier 3: same language + same effective script (e.g. zh-CN -> zh-Hans, zh-Hans-SG -> zh-Hans-CN). */
+        if (wt->_script) {
+            for (_BNLocaleTag *ct in candidates)
+                if ([ct->_lang isEqualToString:wt->_lang] && ct->_script &&
+                    [ct->_script isEqualToString:wt->_script] && !ct->_region)
+                    return @[ ct->_raw ];
+            for (_BNLocaleTag *ct in candidates)
+                if ([ct->_lang isEqualToString:wt->_lang] && ct->_script &&
+                    [ct->_script isEqualToString:wt->_script])
+                    return @[ ct->_raw ];
+        }
+        /* Tier 4: same base language, different region, without conflicting scripts (e.g. pt-PT -> pt_BR). */
+        for (_BNLocaleTag *ct in candidates) {
+            if (![ct->_lang isEqualToString:wt->_lang]) continue;
+            if (wt->_script && ct->_script && ![wt->_script isEqualToString:ct->_script]) continue;
+            return @[ ct->_raw ];
+        }
     }
     for (NSString *fallback in @[ @"en", @"English", @"Base" ])
         if ([localizations containsObject:fallback]) return @[ fallback ];
-    return localizations.count ? @[ localizations.firstObject ] : @[];
+    for (NSString *fallback in @[ @"en", @"English", @"Base" ]) {
+        for (NSString *have in localizations)
+            if ([have isKindOfClass:[NSString class]] && [have caseInsensitiveCompare:fallback] == NSOrderedSame)
+                return @[ have ];
+    }
+    return @[ localizations.firstObject ];
 }
 - (NSString *)pathForAuxiliaryExecutable:(NSString *)name {
     NSString *dir = self.executablePath.stringByDeletingLastPathComponent;
@@ -348,3 +465,15 @@ static NSDictionary *read_table(NSString *path) {
 }
 - (NSString *)description { return [NSString stringWithFormat:@"NSBundle <%@>%@", _path, _main ? @" (loaded)" : @""]; }
 @end
+
+CFArrayRef CFBundleCopyLocalizationsForPreferences(CFArrayRef localizations, CFArrayRef preferences) {
+    if (!localizations) return NULL;
+    NSArray<NSString *> *result = [NSBundle
+        preferredLocalizationsFromArray:(__bridge NSArray *)localizations
+                         forPreferences:(__bridge NSArray *)preferences];
+    return (__bridge_retained CFArrayRef)result;
+}
+
+CFArrayRef CFBundleCopyPreferredLocalizationsFromArray(CFArrayRef localizations) {
+    return CFBundleCopyLocalizationsForPreferences(localizations, NULL);
+}

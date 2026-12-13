@@ -160,13 +160,14 @@ typedef NS_OPTIONS(NSUInteger, NSStringEnumerationOptions) {
 
 @class NSString, NSMutableString, NSArray<ObjectType>, NSMutableArray<ObjectType>,
     NSDictionary<KeyType, ObjectType>, NSMutableDictionary<KeyType, ObjectType>, NSData, NSNumber, NSError,
-    NSEnumerator<ObjectType>, NSCharacterSet, NSDate, NSURL, NSSet<ObjectType>, NSNotification;
+    NSEnumerator<ObjectType>, NSCharacterSet, NSDate, NSURL, NSSet<ObjectType>, NSNotification,
+    NSIndexPath, NSIndexSet, NSMutableIndexSet, NSDateComponents, NSCalendar;
 
 @protocol NSCopying
-- (id)copyWithZone:(NSZone *)zone;
+- (id)copyWithZone:(nullable NSZone *)zone;
 @end
 @protocol NSMutableCopying
-- (id)mutableCopyWithZone:(NSZone *)zone;
+- (id)mutableCopyWithZone:(nullable NSZone *)zone;
 @end
 
 typedef struct {
@@ -206,6 +207,7 @@ __attribute__((swift_bridge("Swift.String")))
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range;
 @property (readonly, nullable) const char *UTF8String;
 - (nullable const char *)cStringUsingEncoding:(NSStringEncoding)encoding;
+- (BOOL)getCString:(char *)buffer maxLength:(NSUInteger)maxBufferCount encoding:(NSStringEncoding)encoding;
 - (NSUInteger)lengthOfBytesUsingEncoding:(NSStringEncoding)encoding;
 - (nullable NSData *)dataUsingEncoding:(NSStringEncoding)encoding;
 - (nullable NSData *)dataUsingEncoding:(NSStringEncoding)encoding allowLossyConversion:(BOOL)lossy;
@@ -237,6 +239,7 @@ __attribute__((swift_bridge("Swift.String")))
 - (NSString *)substringWithRange:(NSRange)range;
 - (NSString *)stringByAppendingString:(NSString *)string;
 - (NSString *)stringByAppendingFormat:(NSString *)format, ... NS_FORMAT_FUNCTION(1, 2);
+- (NSString *)stringByReplacingCharactersInRange:(NSRange)range withString:(NSString *)replacement;
 - (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement;
 - (NSArray *)componentsSeparatedByString:(NSString *)separator;
 @property (readonly, copy) NSString *lowercaseString;
@@ -348,10 +351,12 @@ __attribute__((swift_bridge("Swift.Array")))
 + (instancetype)array;
 + (instancetype)arrayWithObject:(ObjectType)object;
 + (instancetype)arrayWithObjects:(const ObjectType _Nonnull [_Nullable])objects count:(NSUInteger)count;
-+ (instancetype)arrayWithObjects:(ObjectType)first, ... NS_REQUIRES_NIL_TERMINATION;
++ (instancetype)arrayWithObjects:(nullable ObjectType)first, ... NS_REQUIRES_NIL_TERMINATION;
 + (instancetype)arrayWithArray:(NSArray<ObjectType> *)array;
 - (instancetype)initWithObjects:(const ObjectType _Nonnull [_Nullable])objects count:(NSUInteger)count;
+- (instancetype)initWithObjects:(nullable ObjectType)first, ... NS_REQUIRES_NIL_TERMINATION;
 - (instancetype)initWithArray:(NSArray<ObjectType> *)array;
+- (instancetype)initWithArray:(NSArray<ObjectType> *)array copyItems:(BOOL)flag;
 @property (readonly) NSUInteger count;
 - (ObjectType)objectAtIndex:(NSUInteger)index;
 - (ObjectType)objectAtIndexedSubscript:(NSUInteger)index;
@@ -365,6 +370,8 @@ __attribute__((swift_bridge("Swift.Array")))
 - (NSArray<ObjectType> *)subarrayWithRange:(NSRange)range;
 - (NSString *)componentsJoinedByString:(NSString *)separator;
 - (BOOL)isEqualToArray:(NSArray<ObjectType> *)other;
+- (void)makeObjectsPerformSelector:(SEL)aSelector;
+- (void)makeObjectsPerformSelector:(SEL)aSelector withObject:(nullable id)argument;
 - (void)enumerateObjectsUsingBlock:(void (^)(ObjectType obj, NSUInteger idx, BOOL *stop))block;
 - (NSArray<ObjectType> *)sortedArrayUsingComparator:(NSComparator)comparator;
 - (NSArray<ObjectType> *)sortedArrayWithOptions:(NSSortOptions)opts usingComparator:(NSComparator)comparator;
@@ -380,12 +387,18 @@ __attribute__((swift_bridge("Swift.Array")))
 - (void)addObject:(ObjectType)object;
 - (void)addObjectsFromArray:(NSArray<ObjectType> *)array;
 - (void)insertObject:(ObjectType)object atIndex:(NSUInteger)index;
+- (void)insertObjects:(NSArray<ObjectType> *)objects atIndexes:(NSIndexSet *)indexes;
 - (void)removeObjectAtIndex:(NSUInteger)index;
+- (void)removeObjectsAtIndexes:(NSIndexSet *)indexes;
 - (void)removeLastObject;
 - (void)removeObject:(ObjectType)object;
+- (void)removeObject:(ObjectType)object inRange:(NSRange)range;
 - (void)removeObjectIdenticalTo:(ObjectType)anObject;
+- (void)removeObjectIdenticalTo:(ObjectType)anObject inRange:(NSRange)range;
+- (void)removeObjectsInArray:(NSArray<ObjectType> *)otherArray;
 - (void)removeAllObjects;
 - (void)replaceObjectAtIndex:(NSUInteger)index withObject:(ObjectType)object;
+- (void)replaceObjectsAtIndexes:(NSIndexSet *)indexes withObjects:(NSArray<ObjectType> *)objects;
 - (void)setObject:(ObjectType)object atIndexedSubscript:(NSUInteger)index;
 - (void)sortUsingComparator:(NSComparator)comparator;
 - (void)sortWithOptions:(NSSortOptions)opts usingComparator:(NSComparator)comparator;
@@ -787,6 +800,8 @@ NS_SWIFT_NAME(FileManager)
                                                 options:(NSDirectoryEnumerationOptions)mask error:(NSError **)error;
 @property (class, readonly, strong) NSFileManager *defaultManager;
 @property (readonly, copy) NSString *currentDirectoryPath;
+- (const char *)fileSystemRepresentationWithPath:(NSString *)path;
+- (NSString *)stringWithFileSystemRepresentation:(const char *)str length:(NSUInteger)len;
 - (BOOL)changeCurrentDirectoryPath:(NSString *)path;
 - (BOOL)fileExistsAtPath:(NSString *)path;
 - (BOOL)fileExistsAtPath:(NSString *)path isDirectory:(BOOL *)isDirectory;
@@ -1503,6 +1518,46 @@ typedef struct {
 @protocol NSSecureCoding <NSCoding>
 @property (class, readonly) BOOL supportsSecureCoding;
 @end
+
+@interface NSIndexPath : NSObject <NSCopying, NSSecureCoding>
++ (instancetype)indexPathWithIndex:(NSUInteger)index;
++ (instancetype)indexPathWithIndexes:(const NSUInteger *_Nullable)indexes length:(NSUInteger)length;
+- (instancetype)init;
+- (instancetype)initWithIndex:(NSUInteger)index;
+- (instancetype)initWithIndexes:(const NSUInteger *_Nullable)indexes length:(NSUInteger)length;
+@property (readonly) NSUInteger length;
+- (NSUInteger)indexAtPosition:(NSUInteger)position;
+- (void)getIndexes:(NSUInteger *)indexes;
+- (void)getIndexes:(NSUInteger *)indexes range:(NSRange)positionRange;
+- (NSIndexPath *)indexPathByAddingIndex:(NSUInteger)index;
+- (NSIndexPath *)indexPathByRemovingLastIndex;
+- (NSComparisonResult)compare:(NSIndexPath *)otherObject;
+@end
+
+@interface NSIndexSet : NSObject <NSCopying, NSMutableCopying>
++ (instancetype)indexSet;
++ (instancetype)indexSetWithIndex:(NSUInteger)value;
++ (instancetype)indexSetWithIndexesInRange:(NSRange)range;
+- (instancetype)initWithIndex:(NSUInteger)value;
+- (instancetype)initWithIndexesInRange:(NSRange)range;
+- (instancetype)initWithIndexSet:(NSIndexSet *)indexSet;
+@property (readonly) NSUInteger count;
+@property (readonly) NSUInteger firstIndex;
+@property (readonly) NSUInteger lastIndex;
+- (BOOL)containsIndex:(NSUInteger)value;
+- (NSUInteger)indexGreaterThanIndex:(NSUInteger)value;
+- (void)enumerateIndexesUsingBlock:(void (^)(NSUInteger idx, BOOL *stop))block;
+- (void)enumerateIndexesWithOptions:(NSUInteger)opts usingBlock:(void (^)(NSUInteger idx, BOOL *stop))block;
+@end
+
+@interface NSMutableIndexSet : NSIndexSet
+- (void)addIndex:(NSUInteger)value;
+- (void)removeIndex:(NSUInteger)value;
+- (void)addIndexesInRange:(NSRange)range;
+- (void)addIndexes:(NSIndexSet *)indexSet;
+- (void)removeIndexes:(NSIndexSet *)indexSet;
+- (void)removeAllIndexes;
+@end
 typedef NS_ENUM(NSInteger, NSDecodingFailurePolicy) {
     NSDecodingFailurePolicyRaiseException, NSDecodingFailurePolicySetErrorAndReturn
 };
@@ -1907,6 +1962,8 @@ void NSLogv(NSString *format, va_list args) NS_FORMAT_FUNCTION(1, 0);
 NSString *NSStringFromClass(Class cls);
 NSString *NSStringFromSelector(SEL sel);
 const char *NSGetSizeAndAlignment(const char *typePtr, NSUInteger *_Nullable sizep, NSUInteger *_Nullable alignp);
+NSString * _Nullable NSStringFromProtocol(Protocol * _Nullable proto);
+Protocol * _Nullable NSProtocolFromString(NSString * _Nullable namestr);
 Class NSClassFromString(NSString *name);
 SEL NSSelectorFromString(NSString *name);
 
@@ -1981,6 +2038,36 @@ typedef NS_ENUM(NSUInteger, NSDateFormatterStyle) {
 typedef NS_ENUM(NSUInteger, NSDateFormatterBehavior) {
     NSDateFormatterBehaviorDefault = 0, NSDateFormatterBehavior10_0 = 1000, NSDateFormatterBehavior10_4 = 1040,
 } NS_SWIFT_NAME(DateFormatter.Behavior);
+typedef NSString *NSCalendarIdentifier;
+extern NSCalendarIdentifier const NSCalendarIdentifierGregorian;
+extern NSCalendarIdentifier const NSCalendarIdentifierBuddhist;
+extern NSCalendarIdentifier const NSCalendarIdentifierChinese;
+extern NSCalendarIdentifier const NSCalendarIdentifierCoptic;
+extern NSCalendarIdentifier const NSCalendarIdentifierEthiopicAmeteMihret;
+extern NSCalendarIdentifier const NSCalendarIdentifierEthiopicAmeteAlem;
+extern NSCalendarIdentifier const NSCalendarIdentifierHebrew;
+extern NSCalendarIdentifier const NSCalendarIdentifierISO8601;
+extern NSCalendarIdentifier const NSCalendarIdentifierIndian;
+extern NSCalendarIdentifier const NSCalendarIdentifierIslamic;
+extern NSCalendarIdentifier const NSCalendarIdentifierIslamicCivil;
+extern NSCalendarIdentifier const NSCalendarIdentifierJapanese;
+extern NSCalendarIdentifier const NSCalendarIdentifierPersian;
+extern NSCalendarIdentifier const NSCalendarIdentifierRepublicOfChina;
+extern NSCalendarIdentifier const NSCalendarIdentifierIslamicTabular;
+extern NSCalendarIdentifier const NSCalendarIdentifierIslamicUmmAlQura;
+
+extern NSString *const NSGregorianCalendar;
+extern NSString *const NSBuddhistCalendar;
+extern NSString *const NSChineseCalendar;
+extern NSString *const NSHebrewCalendar;
+extern NSString *const NSIslamicCalendar;
+extern NSString *const NSIslamicCivilCalendar;
+extern NSString *const NSJapaneseCalendar;
+extern NSString *const NSRepublicOfChinaCalendar;
+extern NSString *const NSPersianCalendar;
+extern NSString *const NSIndianCalendar;
+extern NSString *const NSISO8601Calendar;
+
 typedef NS_OPTIONS(NSUInteger, NSCalendarUnit) {
     NSCalendarUnitEra = 1UL << 1, NSCalendarUnitYear = 1UL << 2, NSCalendarUnitMonth = 1UL << 3,
     NSCalendarUnitDay = 1UL << 4, NSCalendarUnitHour = 1UL << 5, NSCalendarUnitMinute = 1UL << 6,
@@ -1989,6 +2076,38 @@ typedef NS_OPTIONS(NSUInteger, NSCalendarUnit) {
     NSCalendarUnitYearForWeekOfYear = 1UL << 14, NSCalendarUnitNanosecond = 1UL << 15,
     NSCalendarUnitCalendar = 1UL << 20, NSCalendarUnitTimeZone = 1UL << 21,
 };
+
+@interface NSDateComponents : NSObject <NSCopying>
+@property (nullable, copy) NSCalendar *calendar;
+@property (nullable, copy) NSTimeZone *timeZone;
+@property NSInteger era, year, month, day, hour, minute, second, nanosecond;
+@property NSInteger weekday, weekdayOrdinal, quarter, weekOfMonth, weekOfYear, yearForWeekOfYear;
+@property BOOL leapMonth;
+@property (nullable, readonly, copy) NSDate *date;
+- (NSInteger)valueForComponent:(NSCalendarUnit)unit;
+- (void)setValue:(NSInteger)value forComponent:(NSCalendarUnit)unit;
+@end
+
+@interface NSCalendar : NSObject <NSCopying>
+@property (class, readonly, copy) NSCalendar *currentCalendar;
+@property (class, readonly, strong) NSCalendar *autoupdatingCurrentCalendar;
+@property (readonly, copy) NSCalendarIdentifier calendarIdentifier;
+@property (nullable, copy) NSLocale *locale;
+@property (copy) NSTimeZone *timeZone;
+@property NSUInteger firstWeekday;
+@property NSUInteger minimumDaysInFirstWeek;
++ (nullable NSCalendar *)calendarWithIdentifier:(NSCalendarIdentifier)calendarIdentifierConstant;
+- (nullable instancetype)initWithCalendarIdentifier:(NSCalendarIdentifier)ident;
+- (NSDateComponents *)components:(NSCalendarUnit)unitFlags fromDate:(NSDate *)date;
+- (NSInteger)component:(NSCalendarUnit)unit fromDate:(NSDate *)date;
+- (NSUInteger)ordinalityOfUnit:(NSCalendarUnit)smaller inUnit:(NSCalendarUnit)larger forDate:(NSDate *)date;
+- (nullable NSDate *)dateFromComponents:(NSDateComponents *)comps;
+- (NSDateComponents *)components:(NSCalendarUnit)unitFlags fromDate:(NSDate *)startDate toDate:(NSDate *)endDate options:(NSUInteger)opts;
+- (nullable NSDate *)dateByAddingComponents:(NSDateComponents *)comps toDate:(NSDate *)date options:(NSUInteger)opts;
+- (NSDate *)startOfDayForDate:(NSDate *)date;
+- (BOOL)isDate:(NSDate *)date1 inSameDayAsDate:(NSDate *)date2;
+- (BOOL)isDateInToday:(NSDate *)date;
+@end
 
 typedef NS_ENUM(NSUInteger, NSNumberFormatterStyle) {
     NSNumberFormatterNoStyle NS_SWIFT_NAME(none) = 0,

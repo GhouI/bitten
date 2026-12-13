@@ -34,6 +34,15 @@ NSString *BNDescribe(id object) {
 
 NSString *NSStringFromClass(Class cls) { return cls ? [NSString stringWithUTF8String:class_getName(cls)] : nil; }
 NSString *NSStringFromSelector(SEL sel) { return sel ? [NSString stringWithUTF8String:sel_getName(sel)] : nil; }
+NSString *NSStringFromProtocol(Protocol *proto) {
+    const char *name = proto ? protocol_getName(proto) : NULL;
+    return name ? [NSString stringWithUTF8String:name] : nil;
+}
+Protocol *NSProtocolFromString(NSString *name) {
+    if (!name.length) return nil;
+    const char *u = name.UTF8String;
+    return u ? objc_getProtocol(u) : nil;
+}
 Class NSClassFromString(NSString *name) { return name ? objc_getClass(name.UTF8String) : Nil; }
 SEL NSSelectorFromString(NSString *name) { return name ? sel_registerName(name.UTF8String) : NULL; }
 

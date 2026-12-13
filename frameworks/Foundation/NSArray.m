@@ -27,6 +27,13 @@ static void bounds(NSArray *a, NSUInteger index, const char *what) {
     }
 }
 
+static void check_range(NSArray *a, NSRange range, const char *what) {
+    NSUInteger n = a.count;
+    if (range.location > n || range.length > n - range.location)
+        BNRaise("NSRangeException", "-[NSArray %s]: range {%lu, %lu} extends beyond bounds [0 .. %lu]",
+                what, (unsigned long)range.location, (unsigned long)range.length, (unsigned long)n);
+}
+
 struct sort_ctx {
     __unsafe_unretained NSComparator comparator;
     SEL selector;
@@ -77,14 +84,56 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
     va_start(ap, first);
     for (id o = first; o; o = va_arg(ap, id)) [m addObject:o];
     va_end(ap);
-    return [[self alloc] initWithArray:m];
+    NSUInteger n = m.count;
+    if (!n) return [[self alloc] initWithObjects:NULL count:0];
+    id __unsafe_unretained stack[16];
+    id __unsafe_unretained *buf = n <= 16 ? stack : (id __unsafe_unretained *)malloc(n * sizeof(id));
+    if (!buf) BNRaise("NSMallocException", "+[NSArray arrayWithObjects:]: out of memory");
+    CFArrayGetValues(CFA(m), CFRangeMake(0, (CFIndex)n), (const void **)(void *)buf);
+    id result = [[self alloc] initWithObjects:buf count:n];
+    if (buf != stack) free(buf);
+    return result;
 }
 + (instancetype)arrayWithArray:(NSArray *)array { return [[self alloc] initWithArray:array]; }
 - (instancetype)init { return make_array(self, NULL, 0); }
 - (instancetype)initWithObjects:(const id[])objects count:(NSUInteger)count { return make_array(self, objects, count); }
+- (instancetype)initWithObjects:(id)first, ... {
+    NSMutableArray *objects = [NSMutableArray array];
+    va_list ap;
+    va_start(ap, first);
+    for (id value = first; value; value = va_arg(ap, id)) [objects addObject:value];
+    va_end(ap);
+    NSUInteger n = objects.count;
+    if (!n) return [self initWithObjects:NULL count:0];
+    id __unsafe_unretained stack[16];
+    id __unsafe_unretained *buf = n <= 16 ? stack : (id __unsafe_unretained *)malloc(n * sizeof(id));
+    if (!buf) BNRaise("NSMallocException", "-[NSArray initWithObjects:]: out of memory");
+    CFArrayGetValues(CFA(objects), CFRangeMake(0, (CFIndex)n), (const void **)(void *)buf);
+    self = [self initWithObjects:buf count:n];
+    if (buf != stack) free(buf);
+    return self;
+}
 - (instancetype)initWithArray:(NSArray *)array {
     if (wants_mutable(self)) return (__bridge_transfer id)CFArrayCreateMutableCopy(NULL, 0, CFA(array ?: @[]));
     return (__bridge_transfer id)CFArrayCreateCopy(NULL, CFA(array ?: @[]));
+}
+- (instancetype)initWithArray:(NSArray *)array copyItems:(BOOL)flag {
+    if (!flag) return [self initWithArray:array];
+    NSUInteger n = array.count;
+    if (!n) return [self initWithObjects:NULL count:0];
+    NSMutableArray *copies = [NSMutableArray arrayWithCapacity:n];
+    for (id object in array) {
+        id copied = [object copyWithZone:NULL];
+        if (!copied) BNRaise("NSInvalidArgumentException", "-[NSArray initWithArray:copyItems:]: copyWithZone: returned nil");
+        [copies addObject:copied];
+    }
+    id __unsafe_unretained stack[16];
+    id __unsafe_unretained *buf = n <= 16 ? stack : (id __unsafe_unretained *)malloc(n * sizeof(id));
+    if (!buf) BNRaise("NSMallocException", "-[NSArray initWithArray:copyItems:]: out of memory");
+    CFArrayGetValues(CFA(copies), CFRangeMake(0, (CFIndex)n), (const void **)(void *)buf);
+    self = [self initWithObjects:buf count:n];
+    if (buf != stack) free(buf);
+    return self;
 }
 + (instancetype)arrayWithContentsOfFile:(NSString *)path { return [[self alloc] initWithContentsOfFile:path]; }
 + (instancetype)arrayWithContentsOfURL:(NSURL *)url { return [[self alloc] initWithContentsOfURL:url]; }
@@ -159,7 +208,7 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
     return [m copy];
 }
 - (NSArray *)subarrayWithRange:(NSRange)range {
-    if (NSMaxRange(range) > self.count) BNRaise("NSRangeException", "-[NSArray subarrayWithRange:]: range {%lu, %lu} extends beyond bounds", range.location, range.length);
+    check_range(self, range, "subarrayWithRange:");
     void **items = malloc((range.length ? range.length : 1) * sizeof(void *));
     CFArrayGetValues(CFA(self), CFRangeMake((CFIndex)range.location, (CFIndex)range.length), (const void **)items);
     NSArray *r = (__bridge_transfer NSArray *)CFArrayCreate(NULL, (const void **)items, (CFIndex)range.length, &kCFTypeArrayCallBacks);
@@ -186,6 +235,17 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
     return other == self || ([other isKindOfClass:[NSArray class]] && [self isEqualToArray:other]);
 }
 - (NSUInteger)hash { return self.count; }
+- (void)makeObjectsPerformSelector:(SEL)selector {
+    if (!selector) BNRaise("NSInvalidArgumentException", "-[NSArray makeObjectsPerformSelector:]: NULL selector");
+    for (id object in [self copy])
+        ((void (*)(id, SEL))objc_msgSend)(object, selector);
+}
+- (void)makeObjectsPerformSelector:(SEL)selector withObject:(id)argument {
+    if (!selector) BNRaise("NSInvalidArgumentException", "-[NSArray makeObjectsPerformSelector:withObject:]: NULL selector");
+    id arg = argument;
+    for (id object in [self copy])
+        ((void (*)(id, SEL, id))objc_msgSend)(object, selector, arg);
+}
 - (void)enumerateObjectsUsingBlock:(void (^)(id, NSUInteger, BOOL *))block {
     BOOL stop = NO;
     NSUInteger n = self.count;
@@ -250,29 +310,154 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
     if (index > self.count) BNRaise("NSRangeException", "-[NSMutableArray insertObject:atIndex:]: index %lu beyond bounds", index);
     CFArrayInsertValueAtIndex(CFMA(self), (CFIndex)index, (__bridge const void *)object);
 }
+- (void)insertObjects:(NSArray *)objects atIndexes:(NSIndexSet *)indexes {
+    if (!objects) BNRaise("NSInvalidArgumentException", "-[NSMutableArray insertObjects:atIndexes:]: objects cannot be nil");
+    if (!indexes) BNRaise("NSInvalidArgumentException", "-[NSMutableArray insertObjects:atIndexes:]: indexes cannot be nil");
+    NSArray *values = [objects copy];
+    NSUInteger n = indexes.count;
+    if (n != values.count)
+        BNRaise("NSInvalidArgumentException", "-[NSMutableArray insertObjects:atIndexes:]: count of objects (%lu) differs from count of indexes (%lu)",
+                (unsigned long)values.count, (unsigned long)n);
+    if (!n) return;
+    NSUInteger stack[64];
+    NSUInteger *positions = n <= 64 ? stack : malloc(n * sizeof(NSUInteger));
+    if (!positions) BNRaise("NSMallocException", "-[NSMutableArray insertObjects:atIndexes:]: out of memory");
+    NSUInteger count = self.count;
+    __block NSUInteger k = 0;
+    __block BOOL invalid = NO;
+    __block NSUInteger badIndex = 0;
+    [indexes enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) {
+        if ((index > count && index - count > k) || k >= n) {
+            invalid = YES;
+            badIndex = index;
+            *stop = YES;
+            return;
+        }
+        positions[k++] = index;
+    }];
+    if (invalid) {
+        if (positions != stack) free(positions);
+        BNRaise("NSRangeException", "-[NSMutableArray insertObjects:atIndexes:]: index %lu beyond insertion bounds",
+                (unsigned long)badIndex);
+    }
+    for (NSUInteger i = 0; i < k; i++)
+        [self insertObject:values[i] atIndex:positions[i]];
+    if (positions != stack) free(positions);
+}
 - (void)removeObjectAtIndex:(NSUInteger)index {
     bounds(self, index, "removeObjectAtIndex:");
     CFArrayRemoveValueAtIndex(CFMA(self), (CFIndex)index);
+}
+- (void)removeObjectsAtIndexes:(NSIndexSet *)indexes {
+    if (!indexes) BNRaise("NSInvalidArgumentException", "-[NSMutableArray removeObjectsAtIndexes:]: indexes cannot be nil");
+    NSUInteger n = indexes.count;
+    if (!n) return;
+    NSUInteger stack[64];
+    NSUInteger *positions = n <= 64 ? stack : malloc(n * sizeof(NSUInteger));
+    if (!positions) BNRaise("NSMallocException", "-[NSMutableArray removeObjectsAtIndexes:]: out of memory");
+    NSUInteger count = self.count;
+    __block NSUInteger k = 0;
+    __block BOOL invalid = NO;
+    __block NSUInteger badIndex = 0;
+    [indexes enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) {
+        if (index >= count || k >= n) {
+            invalid = YES;
+            badIndex = index;
+            *stop = YES;
+            return;
+        }
+        positions[k++] = index;
+    }];
+    if (invalid) {
+        if (positions != stack) free(positions);
+        BNRaise("NSRangeException", "-[NSMutableArray removeObjectsAtIndexes:]: index %lu beyond bounds [0 .. %lu]",
+                (unsigned long)badIndex, (unsigned long)(count ? count - 1 : 0));
+    }
+    for (NSUInteger i = k; i-- > 0;)
+        [self removeObjectAtIndex:positions[i]];
+    if (positions != stack) free(positions);
 }
 - (void)removeLastObject {
     NSUInteger n = self.count;
     if (n) CFArrayRemoveValueAtIndex(CFMA(self), (CFIndex)n - 1);
 }
 - (void)removeObject:(id)object {
-    for (NSUInteger i = self.count; i-- > 0;) {
+    [self removeObject:object inRange:NSMakeRange(0, self.count)];
+}
+- (void)removeObject:(id)object inRange:(NSRange)range {
+    check_range(self, range, "removeObject:inRange:");
+    if (!object || !range.length) return;
+    id target = object;
+    for (NSUInteger i = range.location + range.length; i-- > range.location;) {
         id o = [self objectAtIndex:i];
-        if (o == object || [o isEqual:object]) CFArrayRemoveValueAtIndex(CFMA(self), (CFIndex)i);
+        if (o == target || [o isEqual:target]) CFArrayRemoveValueAtIndex(CFMA(self), (CFIndex)i);
     }
 }
 - (void)removeObjectIdenticalTo:(id)object {
-    for (NSUInteger i = self.count; i-- > 0;)
-        if ([self objectAtIndex:i] == object) CFArrayRemoveValueAtIndex(CFMA(self), (CFIndex)i);
+    [self removeObjectIdenticalTo:object inRange:NSMakeRange(0, self.count)];
+}
+- (void)removeObjectIdenticalTo:(id)object inRange:(NSRange)range {
+    check_range(self, range, "removeObjectIdenticalTo:inRange:");
+    if (!object || !range.length) return;
+    id target = object;
+    for (NSUInteger i = range.location + range.length; i-- > range.location;)
+        if ([self objectAtIndex:i] == target) CFArrayRemoveValueAtIndex(CFMA(self), (CFIndex)i);
+}
+- (void)removeObjectsInArray:(NSArray *)array {
+    if (!array.count || !self.count) return;
+    if (array == self) {
+        [self removeAllObjects];
+        return;
+    }
+    if (array.count > 16) {
+        NSSet *drop = [NSSet setWithArray:array];
+        for (NSUInteger i = self.count; i-- > 0;)
+            if ([drop containsObject:[self objectAtIndex:i]]) CFArrayRemoveValueAtIndex(CFMA(self), (CFIndex)i);
+    } else {
+        NSArray *drop = [array copy];
+        for (NSUInteger i = self.count; i-- > 0;)
+            if ([drop containsObject:[self objectAtIndex:i]]) CFArrayRemoveValueAtIndex(CFMA(self), (CFIndex)i);
+    }
 }
 - (void)removeAllObjects { CFArrayRemoveAllValues(CFMA(self)); }
 - (void)replaceObjectAtIndex:(NSUInteger)index withObject:(id)object {
     if (!object) BNRaise("NSInvalidArgumentException", "-[NSMutableArray replaceObjectAtIndex:withObject:]: object cannot be nil");
     bounds(self, index, "replaceObjectAtIndex:withObject:");
     CFArraySetValueAtIndex(CFMA(self), (CFIndex)index, (__bridge const void *)object);
+}
+- (void)replaceObjectsAtIndexes:(NSIndexSet *)indexes withObjects:(NSArray *)objects {
+    if (!indexes) BNRaise("NSInvalidArgumentException", "-[NSMutableArray replaceObjectsAtIndexes:withObjects:]: indexes cannot be nil");
+    if (!objects) BNRaise("NSInvalidArgumentException", "-[NSMutableArray replaceObjectsAtIndexes:withObjects:]: objects cannot be nil");
+    NSArray *values = [objects copy];
+    NSUInteger n = indexes.count;
+    if (n != values.count)
+        BNRaise("NSInvalidArgumentException", "-[NSMutableArray replaceObjectsAtIndexes:withObjects:]: count of objects (%lu) differs from count of indexes (%lu)",
+                (unsigned long)values.count, (unsigned long)n);
+    if (!n) return;
+    NSUInteger stack[64];
+    NSUInteger *positions = n <= 64 ? stack : malloc(n * sizeof(NSUInteger));
+    if (!positions) BNRaise("NSMallocException", "-[NSMutableArray replaceObjectsAtIndexes:withObjects:]: out of memory");
+    NSUInteger count = self.count;
+    __block NSUInteger k = 0;
+    __block BOOL invalid = NO;
+    __block NSUInteger badIndex = 0;
+    [indexes enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) {
+        if (index >= count || k >= n) {
+            invalid = YES;
+            badIndex = index;
+            *stop = YES;
+            return;
+        }
+        positions[k++] = index;
+    }];
+    if (invalid) {
+        if (positions != stack) free(positions);
+        BNRaise("NSRangeException", "-[NSMutableArray replaceObjectsAtIndexes:withObjects:]: index %lu beyond bounds [0 .. %lu]",
+                (unsigned long)badIndex, (unsigned long)(count ? count - 1 : 0));
+    }
+    for (NSUInteger i = 0; i < k; i++)
+        [self replaceObjectAtIndex:positions[i] withObject:values[i]];
+    if (positions != stack) free(positions);
 }
 - (void)setObject:(id)object atIndexedSubscript:(NSUInteger)index {
     if (index == self.count) [self addObject:object];
