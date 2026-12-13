@@ -16,6 +16,7 @@ struct cf_string {
     CFIndex max_length;
     Boolean mutable;
     size_t capacity;   /* bytes allocated for a mutable string's appends (0: just size + 1) */
+    void *owned_buf;   /* caller buffer adopted by *NoCopy constructors */
 };
 
 static uint32_t utf8_next(const char **cursor, const char *end) {
@@ -48,6 +49,7 @@ static uint32_t utf8_next(const char **cursor, const char *end) {
 static void string_destroy(void *object) {
     struct cf_string *s = object;
     free(s->bytes);
+    free(s->owned_buf);
 }
 static Boolean string_equal(const void *left, const void *right) {
     const struct cf_string *a = left, *b = right;
@@ -97,6 +99,10 @@ static const char *encoding_name(CFStringEncoding encoding) {
     }
 }
 
+/* The system text encoding is UTF-8, matching Foundation and POSIX paths. */
+static CFStringEncoding d_CFStringGetSystemEncoding(void) { return CF_UTF8; }
+DX_FN(CFStringGetSystemEncoding);
+
 static struct cf_string *d_CFStringCreateWithBytes(const void *allocator, const uint8_t *bytes,
                                                    CFIndex length, CFStringEncoding encoding,
                                                    Boolean external) {
@@ -139,6 +145,33 @@ static struct cf_string *d_CFStringCreateWithBytes(const void *allocator, const 
     return s;
 }
 DX_FN(CFStringCreateWithBytes);
+
+static struct cf_string *d_CFStringCreateWithBytesNoCopy(const void *allocator, const uint8_t *bytes,
+                                                         CFIndex length, CFStringEncoding encoding,
+                                                         Boolean external, const void *deallocator) {
+    struct cf_string *s = d_CFStringCreateWithBytes(allocator, bytes, length, encoding, external);
+    if (s && bytes && deallocator != d_kCFAllocatorNull) s->owned_buf = (void *)bytes;
+    return s;
+}
+DX_FN(CFStringCreateWithBytesNoCopy);
+
+static struct cf_string *d_CFStringCreateWithCharacters(const void *allocator,
+                                                        const uint16_t *characters, CFIndex length) {
+    if (length < 0 || length > LONG_MAX / (CFIndex)sizeof *characters) return NULL;
+    /* UniChar is native-endian UTF-16 (little-endian on x86-64); preserve a leading U+FEFF. */
+    return d_CFStringCreateWithBytes(allocator, (const uint8_t *)characters,
+                                     length * (CFIndex)sizeof *characters, CF_UTF16LE, 0);
+}
+DX_FN(CFStringCreateWithCharacters);
+
+static struct cf_string *d_CFStringCreateWithCharactersNoCopy(const void *allocator,
+                                                              const uint16_t *characters, CFIndex length,
+                                                              const void *deallocator) {
+    struct cf_string *s = d_CFStringCreateWithCharacters(allocator, characters, length);
+    if (s && characters && deallocator != d_kCFAllocatorNull) s->owned_buf = (void *)characters;
+    return s;
+}
+DX_FN(CFStringCreateWithCharactersNoCopy);
 
 struct cf_string *d_CFStringCreateWithCString(const void *allocator, const char *bytes,
                                               CFStringEncoding encoding) {
@@ -218,6 +251,103 @@ static Boolean encode(const struct cf_string *s, CFStringEncoding encoding, Bool
     return ok;
 }
 
+/* A CFRange counts UTF-16 code units, while the backing buffer is UTF-8.
+ * Walk each scalar, stopping when output cannot fit another unit (UTF-16)
+ * or scalar (UTF-8/iconv). A NULL buffer or zero max_bytes performs a
+ * size-only preflight without writing output. */
+static CFIndex d_CFStringGetBytes(const struct cf_string *s, CFRange range,
+                                  CFStringEncoding encoding, uint8_t loss, Boolean external,
+                                  uint8_t *buffer, CFIndex max_bytes, CFIndex *used_bytes) {
+    if (used_bytes) *used_bytes = 0;
+    s = CF_STR(s);
+    const char *to = encoding_name(encoding);
+    if (!s || !to || !cf_range_valid(range, s->length) || (buffer && max_bytes < 0)) return 0;
+    if (!range.length) return 0;
+    if (!buffer || max_bytes == 0) {
+        buffer = NULL;
+        max_bytes = LONG_MAX;
+    }
+
+    Boolean utf16 = encoding == CF_UTF16 || encoding == CF_UTF16LE || encoding == CF_UTF16BE;
+    Boolean big_endian = encoding == CF_UTF16BE;
+    CFIndex used = 0, converted = 0;
+    if (encoding == CF_UTF16 && external) {
+        if (max_bytes < 2) return 0;
+        if (buffer) { buffer[0] = 0xff; buffer[1] = 0xfe; }
+        used = 2;
+    }
+
+    iconv_t cd = (iconv_t)-1;
+    if (!utf16 && encoding != CF_UTF8) {
+        cd = iconv_open(to, "UTF-8");
+        if (cd == (iconv_t)-1) return 0;
+    }
+    const char *p = s->bytes, *end = p + s->size;
+    CFIndex pos = 0, limit = range.location + range.length;
+    while (p < end && pos < limit) {
+        const char *start = p;
+        uint32_t cp = utf8_next(&p, end);
+        if (cp == UINT32_MAX) break;
+        unsigned units = cp < 0x10000 ? 1 : 2;
+        CFIndex next = pos + units;
+        if (next <= range.location) { pos = next; continue; }
+        unsigned first = pos < range.location ? (unsigned)(range.location - pos) : 0;
+        unsigned last = next > limit ? (unsigned)(limit - pos) : units;
+        pos = next;
+
+        if (utf16) {
+            uint16_t chars[2] = {(uint16_t)cp, 0};
+            if (units == 2) {
+                cp -= 0x10000;
+                chars[0] = (uint16_t)(0xd800 + (cp >> 10));
+                chars[1] = (uint16_t)(0xdc00 + (cp & 0x3ff));
+            }
+            while (first < last && max_bytes - used >= 2) {
+                uint16_t ch = chars[first++];
+                if (buffer) {
+                    buffer[used] = (uint8_t)(big_endian ? ch >> 8 : ch & 0xff);
+                    buffer[used + 1] = (uint8_t)(big_endian ? ch & 0xff : ch >> 8);
+                }
+                used += 2;
+                converted++;
+            }
+            if (first < last) break;
+            continue;
+        }
+        if (encoding == CF_UTF8) {
+            CFIndex bytes = p - start;
+            if (first || last != units || bytes > max_bytes - used) break;
+            if (buffer) memcpy(buffer + used, start, (size_t)bytes);
+            used += bytes;
+            converted += units;
+            continue;
+        }
+        char encoded[8];
+        size_t left = (size_t)(p - start), available = sizeof encoded;
+        char *in = (char *)start, *out = encoded;
+        if (!first && last == units && iconv(cd, &in, &left, &out, &available) != (size_t)-1) {
+            CFIndex bytes = out - encoded;
+            if (bytes > max_bytes - used) break;
+            if (buffer) memcpy(buffer + used, encoded, (size_t)bytes);
+            used += bytes;
+            converted += units;
+        } else {
+            if (!loss) break;
+            while (first < last && used < max_bytes) {
+                if (buffer) buffer[used] = loss;
+                used++;
+                converted++;
+                first++;
+            }
+            if (first < last) break;
+        }
+    }
+    if (cd != (iconv_t)-1) iconv_close(cd);
+    if (used_bytes) *used_bytes = used;
+    return converted;
+}
+DX_FN(CFStringGetBytes);
+
 Boolean d_CFStringGetCString(const struct cf_string *s, char *buffer, CFIndex capacity,
                                     CFStringEncoding encoding) {
     s = CF_STR(s);
@@ -289,6 +419,13 @@ static void d_CFStringGetCharacters(const struct cf_string *s, CFRange range, ui
     }
 }
 DX_FN(CFStringGetCharacters);
+
+static const uint16_t *d_CFStringGetCharactersPtr(const struct cf_string *s) {
+    /* Backing storage is UTF-8; NULL directs callers to CFStringGetCharacters. */
+    (void)s;
+    return NULL;
+}
+DX_FN(CFStringGetCharactersPtr);
 
 static uint16_t d_CFStringGetCharacterAtIndex(const struct cf_string *s, CFIndex index) {
     s = CF_STR(s);

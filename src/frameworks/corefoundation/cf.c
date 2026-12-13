@@ -97,6 +97,7 @@ struct cf_string *d_CFCopyDescription(const void *object) {
         [CF_ATTRIBUTED_STRING] = "CFAttributedString", [CF_CT_FONT] = "CTFont",
         [CF_CT_DESCRIPTOR] = "CTFontDescriptor", [CF_CT_LINE] = "CTLine", [CF_CT_RUN] = "CTRun",
         [CF_CT_COLLECTION] = "CTFontCollection",
+        [CF_READ_STREAM] = "CFReadStream", [CF_URL_ENUMERATOR] = "CFURLEnumerator",
     };
     char buf[64];
     if (!o) return d_CFStringCreateWithCString(NULL, "(null)", CF_UTF8);
@@ -157,8 +158,8 @@ static const struct cf_ops boolean_ops = {.describe = boolean_desc};
 static struct cf_boolean boolean_true = {CF_STATIC(CF_BOOLEAN, &boolean_ops), 1};
 static struct cf_boolean boolean_false = {CF_STATIC(CF_BOOLEAN, &boolean_ops), 0};
 static struct cf_object null_value = CF_STATIC(CF_NULL, NULL);
-static const void *d_kCFBooleanTrue = &boolean_true;
-static const void *d_kCFBooleanFalse = &boolean_false;
+const void *d_kCFBooleanTrue = &boolean_true;
+const void *d_kCFBooleanFalse = &boolean_false;
 static const void *d_kCFNull = &null_value;
 DX_EXPORT("_kCFBooleanTrue", &d_kCFBooleanTrue);
 DX_EXPORT("_kCFBooleanFalse", &d_kCFBooleanFalse);

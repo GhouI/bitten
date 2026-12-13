@@ -50,6 +50,59 @@ typedef struct CF_BRIDGED(NSError) __CFError *CFErrorRef;
 typedef const struct CF_BRIDGED(NSNull) __CFNull *CFNullRef;
 typedef const struct CF_BRIDGED(NSLocale) __CFLocale *CFLocaleRef;
 typedef const struct CF_BRIDGED(NSURL) __CFURL *CFURLRef;
+typedef struct __CFReadStream *CFReadStreamRef;
+typedef struct __CFURLEnumerator *CFURLEnumeratorRef;
+typedef struct __CFBundle *CFBundleRef;
+
+typedef CFIndex CFStreamStatus;
+enum {
+    kCFStreamStatusNotOpen = 0,
+    kCFStreamStatusOpening = 1,
+    kCFStreamStatusOpen = 2,
+    kCFStreamStatusReading = 3,
+    kCFStreamStatusWriting = 4,
+    kCFStreamStatusAtEnd = 5,
+    kCFStreamStatusClosed = 6,
+    kCFStreamStatusError = 7
+};
+typedef struct {
+    CFIndex domain;
+    int32_t error;
+} CFStreamError;
+enum {
+    kCFStreamErrorDomainCustom = -1,
+    kCFStreamErrorDomainPOSIX = 1,
+    kCFStreamErrorDomainMacOSStatus = 2
+};
+typedef CFStringRef CFStreamPropertyKey;
+extern const CFStreamPropertyKey kCFStreamPropertyFileCurrentOffset;
+
+typedef CFIndex CFLocaleLanguageDirection;
+enum {
+    kCFLocaleLanguageDirectionUnknown = 0,
+    kCFLocaleLanguageDirectionLeftToRight = 1,
+    kCFLocaleLanguageDirectionRightToLeft = 2,
+    kCFLocaleLanguageDirectionTopToBottom = 3,
+    kCFLocaleLanguageDirectionBottomToTop = 4
+};
+
+typedef CFIndex CFURLEnumeratorResult;
+enum {
+    kCFURLEnumeratorSuccess = 1,
+    kCFURLEnumeratorEnd = 2,
+    kCFURLEnumeratorError = 3,
+    kCFURLEnumeratorDirectoryPostOrderSuccess = 4
+};
+typedef CFOptionFlags CFURLEnumeratorOptions;
+enum {
+    kCFURLEnumeratorDefaultBehavior = 0,
+    kCFURLEnumeratorDescendRecursively = 1UL << 0,
+    kCFURLEnumeratorSkipInvisibles = 1UL << 1,
+    kCFURLEnumeratorGenerateFileReferenceURLs = 1UL << 2,
+    kCFURLEnumeratorSkipPackageContents = 1UL << 3,
+    kCFURLEnumeratorIncludeDirectoriesPreOrder = 1UL << 4,
+    kCFURLEnumeratorIncludeDirectoriesPostOrder = 1UL << 5
+};
 
 enum {
     kCFStringEncodingMacRoman = 0,
@@ -97,14 +150,21 @@ CFHashCode CFHash(CFTypeRef cf);
 CFStringRef CFCopyDescription(CFTypeRef cf) CF_RETURNS_RETAINED;
 
 CFTypeID CFStringGetTypeID(void);
+CFStringEncoding CFStringGetSystemEncoding(void);
 CFStringRef CFStringCreateWithCString(CFAllocatorRef, const char *, CFStringEncoding) CF_RETURNS_RETAINED;
 CFStringRef CFStringCreateWithBytes(CFAllocatorRef, const uint8_t *, CFIndex, CFStringEncoding, Boolean) CF_RETURNS_RETAINED;
+CFStringRef CFStringCreateWithBytesNoCopy(CFAllocatorRef, const uint8_t *, CFIndex, CFStringEncoding, Boolean, CFAllocatorRef) CF_RETURNS_RETAINED;
+CFStringRef CFStringCreateWithCharacters(CFAllocatorRef, const UniChar *, CFIndex) CF_RETURNS_RETAINED;
+CFStringRef CFStringCreateWithCharactersNoCopy(CFAllocatorRef, const UniChar *, CFIndex, CFAllocatorRef) CF_RETURNS_RETAINED;
 CFStringRef CFStringCreateCopy(CFAllocatorRef, CFStringRef) CF_RETURNS_RETAINED;
 CFMutableStringRef CFStringCreateMutable(CFAllocatorRef, CFIndex) CF_RETURNS_RETAINED;
 CFMutableStringRef CFStringCreateMutableCopy(CFAllocatorRef, CFIndex, CFStringRef) CF_RETURNS_RETAINED;
 CFIndex CFStringGetLength(CFStringRef);
 UniChar CFStringGetCharacterAtIndex(CFStringRef, CFIndex);
 void CFStringGetCharacters(CFStringRef, CFRange, UniChar *);
+const UniChar *CFStringGetCharactersPtr(CFStringRef);
+CFIndex CFStringGetBytes(CFStringRef, CFRange, CFStringEncoding, uint8_t, Boolean,
+                         uint8_t *, CFIndex, CFIndex *);
 Boolean CFStringGetCString(CFStringRef, char *, CFIndex, CFStringEncoding);
 const char *CFStringGetCStringPtr(CFStringRef, CFStringEncoding);
 CFIndex CFStringGetMaximumSizeForEncoding(CFIndex, CFStringEncoding);
@@ -190,9 +250,68 @@ CFIndex CFErrorGetCode(CFErrorRef);
 CFDictionaryRef CFErrorCopyUserInfo(CFErrorRef) CF_RETURNS_RETAINED;
 CFStringRef CFErrorCopyDescription(CFErrorRef) CF_RETURNS_RETAINED;
 
+CFTypeID CFLocaleGetTypeID(void);
+CFLocaleRef CFLocaleGetSystem(void);
+CFLocaleRef CFLocaleCopyCurrent(void) CF_RETURNS_RETAINED;
+CFLocaleRef CFLocaleCreate(CFAllocatorRef, CFStringRef localeIdentifier) CF_RETURNS_RETAINED;
+CFStringRef CFLocaleGetIdentifier(CFLocaleRef);
+CFTypeRef CFLocaleGetValue(CFLocaleRef, CFStringRef key);
+CFArrayRef CFLocaleCopyAvailableLocaleIdentifiers(void) CF_RETURNS_RETAINED;
+CFArrayRef CFLocaleCopyISOLanguageCodes(void) CF_RETURNS_RETAINED;
+CFArrayRef CFLocaleCopyISOCountryCodes(void) CF_RETURNS_RETAINED;
+CFArrayRef CFLocaleCopyISOCurrencyCodes(void) CF_RETURNS_RETAINED;
+CFArrayRef CFLocaleCopyCommonISOCurrencyCodes(void) CF_RETURNS_RETAINED;
+CFArrayRef CFLocaleCopyPreferredLanguages(void) CF_RETURNS_RETAINED;
+CFLocaleLanguageDirection CFLocaleGetLanguageCharacterDirection(CFStringRef isoLangCode);
+CFLocaleLanguageDirection CFLocaleGetLanguageLineDirection(CFStringRef isoLangCode);
+extern const CFStringRef kCFLocaleIdentifier, kCFLocaleLanguageCode, kCFLocaleCountryCode, kCFLocaleScriptCode;
+
+CFTypeID CFReadStreamGetTypeID(void);
+CFReadStreamRef CFReadStreamCreateWithFile(CFAllocatorRef, CFURLRef) CF_RETURNS_RETAINED;
+Boolean CFReadStreamOpen(CFReadStreamRef);
+void CFReadStreamClose(CFReadStreamRef);
+CFIndex CFReadStreamRead(CFReadStreamRef, uint8_t *buffer, CFIndex length);
+CFStreamStatus CFReadStreamGetStatus(CFReadStreamRef);
+Boolean CFReadStreamHasBytesAvailable(CFReadStreamRef);
+CFErrorRef CFReadStreamCopyError(CFReadStreamRef) CF_RETURNS_RETAINED;
+CFStreamError CFReadStreamGetError(CFReadStreamRef);
+CFTypeRef CFReadStreamCopyProperty(CFReadStreamRef, CFStreamPropertyKey) CF_RETURNS_RETAINED;
+Boolean CFReadStreamSetProperty(CFReadStreamRef, CFStreamPropertyKey, CFTypeRef);
+
 CFURLRef CFURLCreateWithString(CFAllocatorRef, CFStringRef, CFURLRef base) CF_RETURNS_RETAINED;
 CFURLRef CFURLCreateWithFileSystemPath(CFAllocatorRef, CFStringRef, CFIndex pathStyle, Boolean isDirectory) CF_RETURNS_RETAINED;
+CFURLRef CFURLCreateFromFileSystemRepresentation(CFAllocatorRef, const uint8_t *, CFIndex, Boolean) CF_RETURNS_RETAINED;
 CFStringRef CFURLGetString(CFURLRef);
+CFURLRef CFURLGetBaseURL(CFURLRef);
+CFStringRef CFURLCopyFileSystemPath(CFURLRef, CFIndex pathStyle) CF_RETURNS_RETAINED;
+Boolean CFURLGetFileSystemRepresentation(CFURLRef, Boolean resolveAgainstBase, uint8_t *buffer, CFIndex maxBufLen);
+Boolean CFURLCopyResourcePropertyForKey(CFURLRef, CFStringRef key, void *propertyValueTypeRefPtr, CFErrorRef *error);
+extern const CFStringRef kCFURLNameKey, kCFURLLocalizedNameKey, kCFURLIsDirectoryKey,
+    kCFURLIsRegularFileKey, kCFURLIsSymbolicLinkKey, kCFURLIsVolumeKey, kCFURLIsPackageKey,
+    kCFURLIsAliasFileKey, kCFURLIsHiddenKey, kCFURLVolumeLocalizedNameKey, kCFURLVolumeNameKey,
+    kCFURLVolumeIsLocalKey, kCFURLVolumeIsEjectableKey, kCFURLVolumeIsReadOnlyKey;
+
+CFTypeID CFURLEnumeratorGetTypeID(void);
+CFURLEnumeratorRef CFURLEnumeratorCreateForMountedVolumes(CFAllocatorRef, CFURLEnumeratorOptions, CFArrayRef) CF_RETURNS_RETAINED;
+CFURLEnumeratorResult CFURLEnumeratorGetNextURL(CFURLEnumeratorRef, CFURLRef *url, CFErrorRef *error);
+
+typedef const struct __CFUUID *CFUUIDRef;
+typedef struct {
+    uint8_t byte0, byte1, byte2, byte3, byte4, byte5, byte6, byte7;
+    uint8_t byte8, byte9, byte10, byte11, byte12, byte13, byte14, byte15;
+} CFUUIDBytes;
+CFTypeID CFUUIDGetTypeID(void);
+CFUUIDRef CFUUIDCreate(CFAllocatorRef) CF_RETURNS_RETAINED;
+CFUUIDRef CFUUIDCreateWithBytes(CFAllocatorRef,
+    uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t,
+    uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t) CF_RETURNS_RETAINED;
+CFUUIDRef CFUUIDCreateFromUUIDBytes(CFAllocatorRef, CFUUIDBytes) CF_RETURNS_RETAINED;
+CFUUIDRef CFUUIDGetConstantUUIDWithBytes(CFAllocatorRef,
+    uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t,
+    uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t);
+CFUUIDBytes CFUUIDGetUUIDBytes(CFUUIDRef);
+CFStringRef CFUUIDCreateString(CFAllocatorRef, CFUUIDRef) CF_RETURNS_RETAINED;
+CFUUIDRef CFUUIDCreateFromString(CFAllocatorRef, CFStringRef) CF_RETURNS_RETAINED;
 
 /* CFAttributedString (src/frameworks/corefoundation/attributed.c). */
 typedef const struct CF_BRIDGED(id) __CFAttributedString *CFAttributedStringRef;
@@ -303,7 +422,27 @@ Boolean CFRunLoopSourceIsValid(CFRunLoopSourceRef source);
 void CFRunLoopAddSource(CFRunLoopRef rl, CFRunLoopSourceRef source, CFRunLoopMode mode);
 void CFRunLoopRemoveSource(CFRunLoopRef rl, CFRunLoopSourceRef source, CFRunLoopMode mode);
 
-/* ---- bundle keys ---- */
+/* ---- bundles ---- */
 extern const CFStringRef kCFBundleInfoDictionaryVersionKey, kCFBundleExecutableKey, kCFBundleIdentifierKey,
     kCFBundleVersionKey, kCFBundleDevelopmentRegionKey, kCFBundleNameKey, kCFBundleLocalizationsKey;
+CFBundleRef CFBundleGetMainBundle(void);
+CFBundleRef CFBundleCreate(CFAllocatorRef, CFURLRef) CF_RETURNS_RETAINED;
+CFURLRef CFBundleCopyBundleURL(CFBundleRef) CF_RETURNS_RETAINED;
+CFURLRef CFBundleCopyResourcesDirectoryURL(CFBundleRef) CF_RETURNS_RETAINED;
+CFURLRef CFBundleCopyResourceURL(CFBundleRef, CFStringRef resourceName, CFStringRef resourceType, CFStringRef subDirName) CF_RETURNS_RETAINED;
+CFURLRef CFBundleCopyResourceURLForLocalization(CFBundleRef, CFStringRef resourceName, CFStringRef resourceType, CFStringRef subDirName, CFStringRef localizationName) CF_RETURNS_RETAINED;
+CFArrayRef CFBundleCopyResourceURLsOfType(CFBundleRef, CFStringRef resourceType, CFStringRef subDirName) CF_RETURNS_RETAINED;
+CFArrayRef CFBundleCopyResourceURLsOfTypeForLocalization(CFBundleRef, CFStringRef resourceType, CFStringRef subDirName, CFStringRef localizationName) CF_RETURNS_RETAINED;
+CFURLRef CFBundleCopyBuiltInPlugInsURL(CFBundleRef) CF_RETURNS_RETAINED;
+CFURLRef CFBundleCopyPrivateFrameworksURL(CFBundleRef) CF_RETURNS_RETAINED;
+CFURLRef CFBundleCopyExecutableURL(CFBundleRef) CF_RETURNS_RETAINED;
+CFURLRef CFBundleCopyAuxiliaryExecutableURL(CFBundleRef, CFStringRef executableName) CF_RETURNS_RETAINED;
+CFStringRef CFBundleGetIdentifier(CFBundleRef);
+CFDictionaryRef CFBundleGetInfoDictionary(CFBundleRef);
+CFTypeRef CFBundleGetValueForInfoDictionaryKey(CFBundleRef, CFStringRef key);
+CFBundleRef CFBundleGetBundleWithIdentifier(CFStringRef bundleID);
+void *CFBundleGetFunctionPointerForName(CFBundleRef, CFStringRef functionName);
+CFDictionaryRef CFBundleCopyInfoDictionaryInDirectory(CFURLRef bundleURL) CF_RETURNS_RETAINED;
+CFDictionaryRef CFBundleCopyInfoDictionaryForURL(CFURLRef url) CF_RETURNS_RETAINED;
+CFArrayRef CFBundleCopyExecutableArchitecturesForURL(CFURLRef url) CF_RETURNS_RETAINED;
 #endif

@@ -34,6 +34,8 @@ enum cf_type {
     CF_SEC_CODE, CF_SEC_TRANSFORM, CF_SEC_ACCESS_CONTROL,
     /* ImageIO (coregraphics/imagesource.c) */
     CF_CG_IMAGE_SOURCE,
+    CF_READ_STREAM,
+    CF_URL_ENUMERATOR,
     CF_TYPE_COUNT
 };
 _Static_assert(CF_TYPE_COUNT <= 40, "CF_TYPE_MAX");
@@ -68,6 +70,8 @@ struct cf_object {
 
 extern const void *d_kCFAllocatorNull;
 extern const void *d_kCFAllocatorSystemDefault;
+extern const void *d_kCFBooleanTrue;
+extern const void *d_kCFBooleanFalse;
 
 static inline const void *cf_allocator(const void *allocator) {
     return allocator ? allocator : d_kCFAllocatorSystemDefault;
@@ -171,6 +175,7 @@ struct cf_dict *d_CFDictionaryCreate(const void *, const void **, const void **,
 struct cf_dict *d_CFDictionaryCreateCopy(const void *, const struct cf_dict *);
 const void *d_CFDictionaryGetValue(const struct cf_dict *, const void *);
 
+extern const struct cf_string *d_kCFErrorDomainPOSIX;
 extern const struct cf_string *d_kCFErrorDomainOSStatus;
 extern const struct cf_string *d_kCFErrorLocalizedDescriptionKey;
 struct cf_error *d_CFErrorCreate(const void *, const struct cf_string *, CFIndex,

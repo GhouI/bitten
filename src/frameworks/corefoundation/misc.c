@@ -1,18 +1,25 @@
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <errno.h>
+#include <pthread.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/random.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "cf.h"
+#include "dx_objc.h"
+#include "locale_ids.h"
 
 #define CF_STRING_CONSTANT(name) \
     static const struct cf_string *d_##name; \
     DX_EXPORT("_" #name, &d_##name)
 
-CF_STRING_CONSTANT(kCFErrorDomainPOSIX);
+const struct cf_string *d_kCFErrorDomainPOSIX;
+DX_EXPORT("_kCFErrorDomainPOSIX", &d_kCFErrorDomainPOSIX);
 const struct cf_string *d_kCFErrorDomainOSStatus;
 DX_EXPORT("_kCFErrorDomainOSStatus", &d_kCFErrorDomainOSStatus);
 CF_STRING_CONSTANT(kCFErrorDomainMach);
@@ -24,6 +31,21 @@ CF_STRING_CONSTANT(kCFErrorDescriptionKey);
 CF_STRING_CONSTANT(kCFLocaleIdentifier);
 CF_STRING_CONSTANT(kCFLocaleLanguageCode);
 CF_STRING_CONSTANT(kCFLocaleCountryCode);
+CF_STRING_CONSTANT(kCFLocaleScriptCode);
+CF_STRING_CONSTANT(kCFURLNameKey);
+CF_STRING_CONSTANT(kCFURLLocalizedNameKey);
+CF_STRING_CONSTANT(kCFURLIsDirectoryKey);
+CF_STRING_CONSTANT(kCFURLIsRegularFileKey);
+CF_STRING_CONSTANT(kCFURLIsSymbolicLinkKey);
+CF_STRING_CONSTANT(kCFURLIsVolumeKey);
+CF_STRING_CONSTANT(kCFURLIsPackageKey);
+CF_STRING_CONSTANT(kCFURLIsAliasFileKey);
+CF_STRING_CONSTANT(kCFURLIsHiddenKey);
+CF_STRING_CONSTANT(kCFURLVolumeLocalizedNameKey);
+CF_STRING_CONSTANT(kCFURLVolumeNameKey);
+CF_STRING_CONSTANT(kCFURLVolumeIsLocalKey);
+CF_STRING_CONSTANT(kCFURLVolumeIsEjectableKey);
+CF_STRING_CONSTANT(kCFURLVolumeIsReadOnlyKey);
 
 __attribute__((constructor)) static void cf_init_strings(void) {
     d_kCFErrorDomainPOSIX = d___CFStringMakeConstantString("NSPOSIXErrorDomain");
@@ -33,9 +55,24 @@ __attribute__((constructor)) static void cf_init_strings(void) {
     d_kCFErrorLocalizedDescriptionKey = d___CFStringMakeConstantString("NSLocalizedDescription");
     d_kCFErrorLocalizedFailureReasonKey = d___CFStringMakeConstantString("NSLocalizedFailureReason");
     d_kCFErrorDescriptionKey = d___CFStringMakeConstantString("NSDescription");
-    d_kCFLocaleIdentifier = d___CFStringMakeConstantString("kCFLocaleIdentifier");
-    d_kCFLocaleLanguageCode = d___CFStringMakeConstantString("kCFLocaleLanguageCode");
-    d_kCFLocaleCountryCode = d___CFStringMakeConstantString("kCFLocaleCountryCode");
+    d_kCFLocaleIdentifier = d___CFStringMakeConstantString("kCFLocaleIdentifierKey");
+    d_kCFLocaleLanguageCode = d___CFStringMakeConstantString("kCFLocaleLanguageCodeKey");
+    d_kCFLocaleCountryCode = d___CFStringMakeConstantString("kCFLocaleCountryCodeKey");
+    d_kCFLocaleScriptCode = d___CFStringMakeConstantString("kCFLocaleScriptCodeKey");
+    d_kCFURLNameKey = d___CFStringMakeConstantString("NSURLNameKey");
+    d_kCFURLLocalizedNameKey = d___CFStringMakeConstantString("NSURLLocalizedNameKey");
+    d_kCFURLIsDirectoryKey = d___CFStringMakeConstantString("NSURLIsDirectoryKey");
+    d_kCFURLIsRegularFileKey = d___CFStringMakeConstantString("NSURLIsRegularFileKey");
+    d_kCFURLIsSymbolicLinkKey = d___CFStringMakeConstantString("NSURLIsSymbolicLinkKey");
+    d_kCFURLIsVolumeKey = d___CFStringMakeConstantString("NSURLIsVolumeKey");
+    d_kCFURLIsPackageKey = d___CFStringMakeConstantString("NSURLIsPackageKey");
+    d_kCFURLIsAliasFileKey = d___CFStringMakeConstantString("NSURLIsAliasFileKey");
+    d_kCFURLIsHiddenKey = d___CFStringMakeConstantString("NSURLIsHiddenKey");
+    d_kCFURLVolumeLocalizedNameKey = d___CFStringMakeConstantString("NSURLVolumeLocalizedNameKey");
+    d_kCFURLVolumeNameKey = d___CFStringMakeConstantString("NSURLVolumeNameKey");
+    d_kCFURLVolumeIsLocalKey = d___CFStringMakeConstantString("NSURLVolumeIsLocalKey");
+    d_kCFURLVolumeIsEjectableKey = d___CFStringMakeConstantString("NSURLVolumeIsEjectableKey");
+    d_kCFURLVolumeIsReadOnlyKey = d___CFStringMakeConstantString("NSURLVolumeIsReadOnlyKey");
 }
 
 struct cf_date {
@@ -155,13 +192,14 @@ DX_FN(CFErrorCopyDescription);
 
 struct cf_locale {
     struct cf_object base;
-    struct cf_string *language, *country, *identifier;
+    struct cf_string *language, *country, *script, *identifier;
 };
 
 static void locale_destroy(void *object) {
     struct cf_locale *locale = object;
     d_CFRelease(locale->language);
     d_CFRelease(locale->country);
+    d_CFRelease(locale->script);
     d_CFRelease(locale->identifier);
 }
 static Boolean locale_equal(const void *left, const void *right) {
@@ -175,55 +213,208 @@ static CFHashCode locale_hash(const void *object) {
 static const struct cf_ops locale_ops = {.destroy = locale_destroy, .equal = locale_equal, .hash = locale_hash};
 CF_TYPE_ID(CFLocale, CF_LOCALE);
 
-static struct cf_locale *d_CFLocaleCopyCurrent(void) {
-    const char *env = getenv("LC_ALL");
-    if (!env || !*env) env = getenv("LANG");
-    char language[9] = "en", country[4] = "US";
-    if (env) {
-        size_t n = strspn(env, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ");
-        if (n >= 2 && n < sizeof language) {
-            for (size_t i = 0; i < n; i++) language[i] = tolower((unsigned char)env[i]);
-            language[n] = 0;
-            for (const char *p = env + n; *p == '_' || *p == '-'; p += n) {
-                p++;
-                n = strcspn(p, "_-.@");
-                if (n == 2 && isalpha((unsigned char)p[0]) && isalpha((unsigned char)p[1])) {
-                    country[0] = toupper((unsigned char)p[0]);
-                    country[1] = toupper((unsigned char)p[1]);
-                    break;
-                }
-                if (n == 3 && strspn(p, "0123456789") == 3) {
-                    memcpy(country, p, 3);
-                    break;
-                }
-            }
+static int locale_all_alpha(const char *s, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (!isalpha((unsigned char)s[i])) return 0;
+    return n > 0;
+}
+
+static int locale_all_digit(const char *s, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (!isdigit((unsigned char)s[i])) return 0;
+    return n > 0;
+}
+
+/* Parse a BCP-47 or POSIX locale identifier into normalized language, script, and region. */
+static int locale_parse(const char *raw, char language[9], char script[5], char country[4]) {
+    language[0] = '\0';
+    script[0] = '\0';
+    country[0] = '\0';
+    if (!raw || !*raw) return 0;
+
+    size_t n = strcspn(raw, "_-.@");
+    if (n < 2 || n > 8 || !locale_all_alpha(raw, n)) return 0;
+    if ((n == 5 && !strncasecmp(raw, "POSIX", 5)) && (raw[n] == '\0' || raw[n] == '.' || raw[n] == '@'))
+        return 0;
+
+    for (size_t i = 0; i < n; i++) language[i] = (char)tolower((unsigned char)raw[i]);
+    language[n] = '\0';
+
+    const char *p = raw + n;
+    while (*p == '_' || *p == '-') {
+        p++;
+        size_t len = strcspn(p, "_-.@");
+        if (len == 0 || len == 1) break; /* empty subtag or BCP-47 extension singleton (-u-, -x-, -t-) */
+        if (!script[0] && !country[0] && len == 4 && locale_all_alpha(p, len)) {
+            script[0] = (char)toupper((unsigned char)p[0]);
+            for (size_t i = 1; i < 4; i++) script[i] = (char)tolower((unsigned char)p[i]);
+            script[4] = '\0';
+        } else if (!country[0] && len == 2 && locale_all_alpha(p, len)) {
+            country[0] = (char)toupper((unsigned char)p[0]);
+            country[1] = (char)toupper((unsigned char)p[1]);
+            country[2] = '\0';
+        } else if (!country[0] && len == 3 && locale_all_digit(p, len)) {
+            memcpy(country, p, 3);
+            country[3] = '\0';
+        } else {
+            break;
+        }
+        p += len;
+    }
+
+    /* POSIX script modifiers such as sr_RS@latin or sr_RS@cyrillic. */
+    if (!script[0]) {
+        const char *at = strchr(p, '@');
+        if (at) {
+            at++;
+            size_t mlen = strcspn(at, ";=");
+            if (mlen == 5 && !strncasecmp(at, "latin", 5)) memcpy(script, "Latn", 5);
+            else if (mlen == 8 && !strncasecmp(at, "cyrillic", 8)) memcpy(script, "Cyrl", 5);
         }
     }
-    char identifier[sizeof language + sizeof country];
-    snprintf(identifier, sizeof identifier, "%s_%s", language, country);
-    struct cf_locale *locale = cf_alloc(NULL, sizeof *locale, CF_LOCALE, &locale_ops);
+    return 1;
+}
+
+static struct cf_locale *locale_build(const void *allocator, const char *language,
+                                      const char *script, const char *country) {
+    char identifier[32];
+    if (*language && *script && *country)
+        snprintf(identifier, sizeof identifier, "%s_%s_%s", language, script, country);
+    else if (*language && *script)
+        snprintf(identifier, sizeof identifier, "%s_%s", language, script);
+    else if (*language && *country)
+        snprintf(identifier, sizeof identifier, "%s_%s", language, country);
+    else
+        snprintf(identifier, sizeof identifier, "%s", language);
+
+    struct cf_locale *locale = cf_alloc(allocator, sizeof *locale, CF_LOCALE, &locale_ops);
     if (!locale) return NULL;
-    locale->language = d_CFStringCreateWithCString(NULL, language, CF_UTF8);
-    locale->country = d_CFStringCreateWithCString(NULL, country, CF_UTF8);
-    locale->identifier = d_CFStringCreateWithCString(NULL, identifier, CF_UTF8);
-    if (!locale->language || !locale->country || !locale->identifier) {
+    locale->language = *language ? d_CFStringCreateWithCString(allocator, language, CF_UTF8) : NULL;
+    locale->country = *country ? d_CFStringCreateWithCString(allocator, country, CF_UTF8) : NULL;
+    locale->script = *script ? d_CFStringCreateWithCString(allocator, script, CF_UTF8) : NULL;
+    locale->identifier = d_CFStringCreateWithCString(allocator, identifier, CF_UTF8);
+    if ((*language && !locale->language) || (*country && !locale->country) ||
+        (*script && !locale->script) || !locale->identifier) {
         d_CFRelease(locale);
         return NULL;
     }
     return locale;
 }
+
+static pthread_once_t system_locale_once = PTHREAD_ONCE_INIT;
+static struct cf_locale *system_locale;
+static void init_system_locale(void) {
+    system_locale = locale_build(NULL, "", "", "");
+    if (system_locale)
+        atomic_store_explicit(&system_locale->base.refs, LONG_MAX, memory_order_relaxed);
+}
+
+static const struct cf_locale *d_CFLocaleGetSystem(void) {
+    pthread_once(&system_locale_once, init_system_locale);
+    return system_locale;
+}
+DX_FN(CFLocaleGetSystem);
+
+static struct cf_locale *d_CFLocaleCreate(const void *allocator, const struct cf_string *ident) {
+    ident = CF_STR(ident);
+    if (!ident) return NULL;
+    const char *raw = d_CFStringGetCStringPtr(ident, CF_UTF8);
+    if (!raw) return NULL;
+    char language[9], script[5], country[4];
+    if (!locale_parse(raw, language, script, country))
+        return locale_build(allocator, "", "", "");
+    return locale_build(allocator, language, script, country);
+}
+DX_FN(CFLocaleCreate);
+
+static struct cf_locale *d_CFLocaleCopyCurrent(void) {
+    const char *env = getenv("LC_ALL");
+    if (!env || !*env) env = getenv("LC_MESSAGES");
+    if (!env || !*env) env = getenv("LANG");
+    char language[9], script[5], country[4];
+    if (!locale_parse(env, language, script, country)) {
+        memcpy(language, "en", 3);
+        script[0] = '\0';
+        memcpy(country, "US", 3);
+    }
+    return locale_build(NULL, language, script, country);
+}
 DX_FN(CFLocaleCopyCurrent);
 
+static struct cf_array *cf_string_array_from_cstrings(const char *const *list, size_t capacity) {
+    const void **items = calloc(capacity, sizeof *items);
+    if (!items) return NULL;
+    size_t count = 0;
+    while (count < capacity) {
+        items[count] = d_CFStringCreateWithCString(NULL, list[count], CF_UTF8);
+        if (!items[count]) break;
+        count++;
+    }
+    struct cf_array *result = count == capacity ?
+        d_CFArrayCreate(NULL, items, (CFIndex)count, &d_kCFTypeArrayCallBacks) : NULL;
+    for (size_t i = 0; i < count; i++) d_CFRelease(items[i]);
+    free(items);
+    return result;
+}
+
+static struct cf_array *d_CFLocaleCopyAvailableLocaleIdentifiers(void) {
+    return cf_string_array_from_cstrings(cf_locale_ids, sizeof cf_locale_ids / sizeof *cf_locale_ids);
+}
+DX_FN(CFLocaleCopyAvailableLocaleIdentifiers);
+
+static struct cf_array *d_CFLocaleCopyISOLanguageCodes(void) {
+    return cf_string_array_from_cstrings(cf_iso_language_codes,
+                                         sizeof cf_iso_language_codes / sizeof *cf_iso_language_codes);
+}
+DX_FN(CFLocaleCopyISOLanguageCodes);
+
+static struct cf_array *d_CFLocaleCopyISOCountryCodes(void) {
+    return cf_string_array_from_cstrings(cf_iso_country_codes,
+                                         sizeof cf_iso_country_codes / sizeof *cf_iso_country_codes);
+}
+DX_FN(CFLocaleCopyISOCountryCodes);
+
+static struct cf_array *d_CFLocaleCopyISOCurrencyCodes(void) {
+    return cf_string_array_from_cstrings(cf_iso_currency_codes,
+                                         sizeof cf_iso_currency_codes / sizeof *cf_iso_currency_codes);
+}
+DX_FN(CFLocaleCopyISOCurrencyCodes);
+
+static struct cf_array *d_CFLocaleCopyCommonISOCurrencyCodes(void) {
+    return cf_string_array_from_cstrings(cf_common_iso_currency_codes,
+                                         sizeof cf_common_iso_currency_codes / sizeof *cf_common_iso_currency_codes);
+}
+DX_FN(CFLocaleCopyCommonISOCurrencyCodes);
+
+static struct cf_array *d_CFLocaleCopyPreferredLanguages(void) {
+    struct cf_locale *locale = d_CFLocaleCopyCurrent();
+    if (!locale) return NULL;
+    const char *identifier = d_CFStringGetCStringPtr(locale->identifier, CF_UTF8);
+    char *lang = identifier ? strdup(identifier) : NULL;
+    d_CFRelease(locale);
+    if (!lang) return NULL;
+    for (char *p = lang; *p; p++) if (*p == '_') *p = '-';
+    const void *name = d_CFStringCreateWithCString(NULL, lang, CF_UTF8);
+    free(lang);
+    if (!name) return NULL;
+    struct cf_array *result = d_CFArrayCreate(NULL, &name, 1, &d_kCFTypeArrayCallBacks);
+    d_CFRelease(name);
+    return result;
+}
+DX_FN(CFLocaleCopyPreferredLanguages);
+
 static const struct cf_string *d_CFLocaleGetIdentifier(const struct cf_locale *locale) {
-    return locale ? locale->identifier : NULL;
+    if (!locale || !cf_is_cf(locale) || d_CFGetTypeID(locale) != CF_LOCALE) return NULL;
+    return locale->identifier;
 }
 DX_FN(CFLocaleGetIdentifier);
 
 static const void *d_CFLocaleGetValue(const struct cf_locale *locale, const struct cf_string *key) {
     key = CF_STR(key);
-    if (!locale || !key) return NULL;
+    if (!locale || !cf_is_cf(locale) || d_CFGetTypeID(locale) != CF_LOCALE || !key) return NULL;
     if (d_CFEqual(key, d_kCFLocaleLanguageCode)) return locale->language;
     if (d_CFEqual(key, d_kCFLocaleCountryCode)) return locale->country;
+    if (d_CFEqual(key, d_kCFLocaleScriptCode)) return locale->script;
     if (d_CFEqual(key, d_kCFLocaleIdentifier)) return locale->identifier;
     return NULL;
 }
@@ -480,6 +671,27 @@ typedef struct {
     uint8_t byte8, byte9, byte10, byte11, byte12, byte13, byte14, byte15;
 } CFUUIDBytes;
 
+static struct cf_uuid *uuid_from_bytes(const void *allocator, const uint8_t bytes[16]) {
+    struct cf_uuid *u = cf_alloc(allocator, sizeof *u, CF_UUID, &uuid_ops);
+    if (u) memcpy(u->bytes, bytes, sizeof u->bytes);
+    return u;
+}
+
+static struct cf_uuid *d_CFUUIDCreateFromUUIDBytes(const void *allocator, CFUUIDBytes bytes) {
+    uint8_t raw[16];
+    memcpy(raw, &bytes, sizeof raw);
+    return uuid_from_bytes(allocator, raw);
+}
+DX_FN(CFUUIDCreateFromUUIDBytes);
+
+static struct cf_uuid *d_CFUUIDCreateWithBytes(const void *allocator,
+    uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3, uint8_t b4, uint8_t b5, uint8_t b6, uint8_t b7,
+    uint8_t b8, uint8_t b9, uint8_t b10, uint8_t b11, uint8_t b12, uint8_t b13, uint8_t b14, uint8_t b15) {
+    const uint8_t raw[16] = {b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15};
+    return uuid_from_bytes(allocator, raw);
+}
+DX_FN(CFUUIDCreateWithBytes);
+
 static CFUUIDBytes d_CFUUIDGetUUIDBytes(const struct cf_uuid *u) {
     CFUUIDBytes out;
     memset(&out, 0, sizeof out);
@@ -491,11 +703,8 @@ DX_FN(CFUUIDGetUUIDBytes);
 static struct cf_uuid *d_CFUUIDGetConstantUUIDWithBytes(const void *allocator,
     uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3, uint8_t b4, uint8_t b5, uint8_t b6, uint8_t b7,
     uint8_t b8, uint8_t b9, uint8_t b10, uint8_t b11, uint8_t b12, uint8_t b13, uint8_t b14, uint8_t b15) {
-    struct cf_uuid *u = cf_alloc(allocator, sizeof *u, CF_UUID, &uuid_ops);
-    if (!u) return NULL;
-    uint8_t tmp[16] = {b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15};
-    memcpy(u->bytes, tmp, 16);
-    return u;
+    const uint8_t raw[16] = {b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15};
+    return uuid_from_bytes(allocator, raw);
 }
 DX_FN(CFUUIDGetConstantUUIDWithBytes);
 
@@ -559,6 +768,214 @@ static struct cf_url *d_CFURLCreateFromFileSystemRepresentation(const void *allo
     return u;
 }
 DX_FN(CFURLCreateFromFileSystemRepresentation);
+
+struct cf_volume_enumerator {
+    struct cf_object head;
+    struct cf_url **urls;
+    size_t count, index, capacity;
+    int skip_hidden, failed;
+};
+
+static void volume_enum_destroy(void *object) {
+    struct cf_volume_enumerator *e = object;
+    for (size_t i = 0; i < e->count; i++) d_CFRelease(e->urls[i]);
+    free(e->urls);
+}
+static const struct cf_ops volume_enum_ops = { .destroy = volume_enum_destroy };
+CF_TYPE_ID(CFURLEnumerator, CF_URL_ENUMERATOR);
+
+static int add_volume(const char *path, int hidden, int local, void *context) {
+    (void)local;
+    struct cf_volume_enumerator *e = context;
+    if (hidden && e->skip_hidden) return 1;
+    struct cf_url *url = file_url(e->head.allocator, path, 1, NULL);
+    if (!url) { e->failed = 1; return 0; }
+    for (size_t i = 0; i < e->count; i++) {
+        if (d_CFEqual(url, e->urls[i])) { d_CFRelease(url); return 1; }
+    }
+    if (e->count == e->capacity) {
+        size_t cap = e->capacity ? 2 * e->capacity : 8;
+        struct cf_url **new_urls = realloc(e->urls, cap * sizeof *new_urls);
+        if (!new_urls) {
+            d_CFRelease(url);
+            e->failed = 1;
+            return 0;
+        }
+        e->urls = new_urls;
+        e->capacity = cap;
+    }
+    e->urls[e->count++] = url;
+    return 1;
+}
+
+static struct cf_volume_enumerator *d_CFURLEnumeratorCreateForMountedVolumes(
+    const void *allocator, unsigned long options, const struct cf_array *property_keys) {
+    /* Metadata is queried on demand via CFURLCopyResourcePropertyForKey. */
+    (void)property_keys;
+    struct cf_volume_enumerator *e = cf_alloc(allocator, sizeof *e, CF_URL_ENUMERATOR, &volume_enum_ops);
+    if (!e) return NULL;
+    e->skip_hidden = (options & (1UL << 1)) != 0; /* kCFURLEnumeratorSkipInvisibles */
+    if (dx_visit_directory_mounts(add_volume, e) < 0 || e->failed) {
+        d_CFRelease(e);
+        return NULL;
+    }
+    return e;
+}
+DX_FN(CFURLEnumeratorCreateForMountedVolumes);
+
+static CFIndex d_CFURLEnumeratorGetNextURL(struct cf_volume_enumerator *e,
+                                           const struct cf_url **url, const void **error) {
+    enum { enum_success = 1, enum_end = 2 };
+    if (error) *error = NULL;
+    if (url) *url = NULL;
+    if (!e || !cf_is_cf(e) || d_CFGetTypeID(e) != CF_URL_ENUMERATOR || e->index >= e->count)
+        return enum_end;
+    if (url) *url = e->urls[e->index];
+    ++e->index;
+    return enum_success;
+}
+DX_FN(CFURLEnumeratorGetNextURL);
+
+struct found_volume {
+    const char *url_path;
+    char *root;
+    size_t length;
+    int local;
+};
+
+static int find_volume(const char *path, int hidden, int local, void *arg) {
+    (void)hidden;
+    struct found_volume *found = arg;
+    size_t n = strlen(path);
+    if (n <= found->length || strncmp(path, found->url_path, n) != 0 ||
+        (n != 1 && found->url_path[n] != '/' && found->url_path[n] != '\0'))
+        return 1;
+    char *root = strdup(path);
+    if (!root) return 0;
+    free(found->root);
+    found->root = root;
+    found->length = n;
+    found->local = local;
+    return 1;
+}
+
+static Boolean path_is_package_ext(const char *name) {
+    const char *dot = strrchr(name, '.');
+    if (!dot || !dot[1]) return 0;
+    const char *ext = dot + 1;
+    static const char *const exts[] = {
+        "app", "appex", "bundle", "framework", "kext", "plugin", "xpc"
+    };
+    for (size_t i = 0; i < sizeof exts / sizeof *exts; i++)
+        if (!strcasecmp(ext, exts[i])) return 1;
+    return 0;
+}
+
+static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
+                                                 const struct cf_string *key,
+                                                 const void **value,
+                                                 const void **error) {
+    if (value) *value = NULL;
+    if (error) *error = NULL;
+    key = CF_STR(key);
+    if (!url || !key || !cf_is_cf(url) || d_CFGetTypeID(url) != CF_URL) {
+        if (error) *error = d_CFErrorCreate(NULL, d_kCFErrorDomainPOSIX, dx_errno_to_darwin(EINVAL), NULL);
+        return 0;
+    }
+
+    char *path = url_path(url, 1);
+    if (!path || path[0] != '/') {
+        free(path);
+        if (error) *error = d_CFErrorCreate(NULL, d_kCFErrorDomainPOSIX, dx_errno_to_darwin(EINVAL), NULL);
+        return 0;
+    }
+    size_t plen = strlen(path);
+    while (plen > 1 && path[plen - 1] == '/') path[--plen] = '\0';
+
+    char mapped[PATH_MAX];
+    const char *host_path = dx_path(path, mapped, sizeof mapped);
+    struct stat lst, st;
+    if (lstat(host_path, &lst) != 0) {
+        int err = errno;
+        free(path);
+        if (error) *error = d_CFErrorCreate(NULL, d_kCFErrorDomainPOSIX, dx_errno_to_darwin(err), NULL);
+        return 0;
+    }
+    if (stat(host_path, &st) != 0) st = lst;
+
+    const char *slash = strrchr(path, '/');
+    const char *basename = (slash && slash[1]) ? slash + 1 : path;
+    Boolean handled = 1;
+    const void *result = NULL;
+
+    if (d_CFEqual(key, d_kCFURLNameKey) || d_CFEqual(key, d_kCFURLLocalizedNameKey)) {
+        result = d_CFStringCreateWithCString(NULL, basename, CF_UTF8);
+    } else if (d_CFEqual(key, d_kCFURLIsDirectoryKey)) {
+        result = d_CFRetain(S_ISDIR(st.st_mode) ? d_kCFBooleanTrue : d_kCFBooleanFalse);
+    } else if (d_CFEqual(key, d_kCFURLIsRegularFileKey)) {
+        result = d_CFRetain(S_ISREG(st.st_mode) ? d_kCFBooleanTrue : d_kCFBooleanFalse);
+    } else if (d_CFEqual(key, d_kCFURLIsSymbolicLinkKey) || d_CFEqual(key, d_kCFURLIsAliasFileKey)) {
+        result = d_CFRetain(S_ISLNK(lst.st_mode) ? d_kCFBooleanTrue : d_kCFBooleanFalse);
+    } else if (d_CFEqual(key, d_kCFURLIsPackageKey)) {
+        Boolean pkg = S_ISDIR(st.st_mode) && path_is_package_ext(basename);
+        result = d_CFRetain(pkg ? d_kCFBooleanTrue : d_kCFBooleanFalse);
+    } else if (d_CFEqual(key, d_kCFURLIsHiddenKey)) {
+        result = d_CFRetain(basename[0] == '.' ? d_kCFBooleanTrue : d_kCFBooleanFalse);
+    } else if (d_CFEqual(key, d_kCFURLVolumeLocalizedNameKey) || d_CFEqual(key, d_kCFURLVolumeNameKey) ||
+               d_CFEqual(key, d_kCFURLVolumeIsLocalKey) || d_CFEqual(key, d_kCFURLVolumeIsEjectableKey) ||
+               d_CFEqual(key, d_kCFURLVolumeIsReadOnlyKey) || d_CFEqual(key, d_kCFURLIsVolumeKey)) {
+        char resolved[PATH_MAX];
+        const char *mount_query = realpath(host_path, resolved) ? resolved : host_path;
+        struct found_volume found = { .url_path = mount_query };
+        dx_visit_directory_mounts(find_volume, &found);
+        if (d_CFEqual(key, d_kCFURLVolumeIsReadOnlyKey)) {
+            struct statvfs vfs;
+            Boolean ro = statvfs(host_path, &vfs) == 0 && (vfs.f_flag & ST_RDONLY) != 0;
+            result = d_CFRetain(ro ? d_kCFBooleanTrue : d_kCFBooleanFalse);
+        } else if (d_CFEqual(key, d_kCFURLVolumeIsEjectableKey)) {
+            result = d_CFRetain(d_kCFBooleanFalse);
+        } else if (found.root) {
+            if (d_CFEqual(key, d_kCFURLVolumeLocalizedNameKey) || d_CFEqual(key, d_kCFURLVolumeNameKey)) {
+                const char *vname = strrchr(found.root, '/');
+                if (!vname || !vname[1]) vname = found.root;
+                else vname++;
+                result = d_CFStringCreateWithCString(NULL, vname, CF_UTF8);
+            } else if (d_CFEqual(key, d_kCFURLVolumeIsLocalKey)) {
+                result = d_CFRetain(found.local ? d_kCFBooleanTrue : d_kCFBooleanFalse);
+            } else { /* kCFURLIsVolumeKey */
+                Boolean is_vol = strcmp(mount_query, found.root) == 0;
+                result = d_CFRetain(is_vol ? d_kCFBooleanTrue : d_kCFBooleanFalse);
+            }
+        }
+        free(found.root);
+    } else {
+        handled = 0;
+    }
+
+    free(path);
+    if (handled) {
+        if (value) *value = result;
+        else d_CFRelease(result);
+        return 1;
+    }
+
+    /* Delegate any remaining NSURL resource keys to Foundation when loaded. */
+    dx_class nsurl = dx_objc_lookup_class("NSURL");
+    Boolean (*responds)(dx_class, dx_sel) =
+        (Boolean (*)(dx_class, dx_sel))dx_registry_lookup("_class_respondsToSelector");
+    void (*msg)(void) = (void (*)(void))dx_registry_lookup("_objc_msgSend");
+    dx_sel sel = dx_sel_register("getResourceValue:forKey:error:");
+    if (nsurl && responds && msg && responds(nsurl, sel)) {
+        void *ns_val = NULL, *ns_err = NULL;
+        Boolean ok = ((Boolean (*)(void *, dx_sel, void **, void *, void **))msg)(
+            (void *)url, sel, &ns_val, (void *)key, &ns_err);
+        if (ok && value && ns_val) *value = d_CFRetain(ns_val);
+        if (!ok && error && ns_err) *error = d_CFRetain(ns_err);
+        return ok;
+    }
+    return 1;
+}
+DX_FN(CFURLCopyResourcePropertyForKey);
 
 static struct cf_url *d_CFURLCopyAbsoluteURL(const struct cf_url *url) {
     return url ? (struct cf_url *)d_CFRetain(url) : NULL;
