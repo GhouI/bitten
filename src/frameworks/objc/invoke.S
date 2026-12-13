@@ -67,4 +67,61 @@ dx_objc_invoke_impl:
 	popq %rbp
 	retq
 	.size dx_objc_invoke_impl, .-dx_objc_invoke_impl
+
+/* Same calling convention as dx_objc_invoke_impl, but for x87 long double
+ * returns (objc_msgSend_fpret): pops st(0) into out[0..1] (16 bytes). */
+	.globl dx_objc_invoke_fpret_impl
+	.hidden dx_objc_invoke_fpret_impl
+	.type dx_objc_invoke_fpret_impl, @function
+dx_objc_invoke_fpret_impl:
+	pushq %rbp
+	movq %rsp, %rbp
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	pushq %r15
+	subq $8, %rsp
+	movq %rdi, %r12          /* fn */
+	movq %rsi, %r13          /* gp */
+	movq %rdx, %r14          /* fp */
+	movq %r9, %r15           /* out */
+	movq %r8, %rax           /* nstack, rounded up to keep rsp 16-aligned */
+	shlq $3, %rax
+	addq $15, %rax
+	andq $-16, %rax
+	subq %rax, %rsp
+	xorq %r10, %r10
+1:	cmpq %r8, %r10
+	jae 2f
+	movq (%rcx,%r10,8), %r11
+	movq %r11, (%rsp,%r10,8)
+	incq %r10
+	jmp 1b
+2:	movsd 0(%r14), %xmm0
+	movsd 8(%r14), %xmm1
+	movsd 16(%r14), %xmm2
+	movsd 24(%r14), %xmm3
+	movsd 32(%r14), %xmm4
+	movsd 40(%r14), %xmm5
+	movsd 48(%r14), %xmm6
+	movsd 56(%r14), %xmm7
+	movq 0(%r13), %rdi
+	movq 8(%r13), %rsi
+	movq 16(%r13), %rdx
+	movq 24(%r13), %rcx
+	movq 32(%r13), %r8
+	movq 40(%r13), %r9
+	movl $8, %eax
+	callq *%r12
+	fstpt 0(%r15)
+	leaq -40(%rbp), %rsp
+	popq %r15
+	popq %r14
+	popq %r13
+	popq %r12
+	popq %rbx
+	popq %rbp
+	retq
+	.size dx_objc_invoke_fpret_impl, .-dx_objc_invoke_fpret_impl
 	.section .note.GNU-stack,"",@progbits

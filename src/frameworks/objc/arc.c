@@ -919,6 +919,14 @@ DX_EXPORT("_OBJC_METACLASS_$_NSObject", &dx_NSObject_meta);
 static int32_t nsobject_isa_offset = 0;
 DX_EXPORT("_OBJC_IVAR_$_NSObject.isa", &nsobject_isa_offset);
 
+/* NSProxy is an independent root class conforming to <NSObject>: it shares
+ * runtime object lifetime operations without inheriting NSObject's methods. */
+struct objc_class dx_NSProxy_class, dx_NSProxy_meta;
+DX_EXPORT("_OBJC_CLASS_$_NSProxy", &dx_NSProxy_class);
+DX_EXPORT("_OBJC_METACLASS_$_NSProxy", &dx_NSProxy_meta);
+static int32_t nsproxy_isa_offset = 0;
+DX_EXPORT("_OBJC_IVAR_$_NSProxy.isa", &nsproxy_isa_offset);
+
 static id ns_retain(id self, SEL _cmd) { (void)_cmd; return root_retain(self); }
 static void ns_release(id self, SEL _cmd) { (void)_cmd; root_release(self); }
 static id ns_autorelease(id self, SEL _cmd) { (void)_cmd; return root_autorelease(self); }
@@ -969,6 +977,7 @@ static char ns_conformsToProtocol_cls(id self, SEL _cmd, void *proto) { (void)_c
 static char ns_isEqual(id self, SEL _cmd, id other) { (void)_cmd; return self == other; }
 static unsigned long ns_hash(id self, SEL _cmd) { (void)_cmd; return (unsigned long)(uintptr_t)self >> 4; }
 static char ns_isProxy(id self, SEL _cmd) { (void)self; (void)_cmd; return 0; }
+static char nsproxy_isProxy(id self, SEL _cmd) { (void)self; (void)_cmd; return 1; }
 static void *ns_zone(id self, SEL _cmd) { (void)self; (void)_cmd; return NULL; }
 static id ns_copy(id self, SEL _cmd) { (void)_cmd; return MSG(id, id, SEL, void *)(self, SEL_copyWithZone, NULL); }
 static id ns_mutableCopy(id self, SEL _cmd) { (void)_cmd; return MSG(id, id, SEL, void *)(self, SEL_mutableCopyWithZone, NULL); }
@@ -984,8 +993,11 @@ static id ns_nil1(id self, SEL _cmd, SEL sel) { (void)self; (void)_cmd; (void)se
 static id ns_description(id self, SEL _cmd) { (void)self; (void)_cmd; return NULL; /* needs NSString: Foundation */ }
 static void ns_doesNotRecognizeSelector(id self, SEL _cmd, SEL sel) {
     (void)_cmd;
-    dx_fatal("objc: -[%s %s]: unrecognized selector sent to instance %p", class_name(objc_class_of(self)), sel,
-             (void *)self);
+    Class cls = objc_class_of(self);
+    int meta = class_realized(cls) && class_is_meta(cls);
+    dx_fatal("objc: %c[%s %s]: unrecognized selector sent to %s %p",
+             meta ? '+' : '-', class_name(meta ? (Class)self : cls), sel,
+             meta ? "class" : "instance", (void *)self);
 }
 
 /* Block classes: blocks are objects and answer the memory-management
@@ -1125,9 +1137,66 @@ void dx_objc_arc_init(void) {
     C("isEqual:", ns_isEqual, "c24@0:8@16");
     C("hash", ns_hash, "Q16@0:8");
     C("description", ns_description, "@16@0:8");
+    C("debugDescription", ns_description, "@16@0:8");
 #undef I
 #undef C
     dx_objc_register_class(ns);
+
+    Class proxy = make_class(&dx_NSProxy_class, &dx_NSProxy_meta, NULL, "NSProxy", 0);
+#define I(sel, fn, types) add_method(proxy, sel, (IMP)fn, types)
+#define C(sel, fn, types) add_method(proxy->isa, sel, (IMP)fn, types)
+    I("retain", ns_retain, "@16@0:8");
+    I("release", ns_release, "Vv16@0:8");
+    I("autorelease", ns_autorelease, "@16@0:8");
+    I("retainCount", ns_retainCount, "Q16@0:8");
+    I("dealloc", ns_dealloc, "v16@0:8");
+    I("finalize", ns_nothing, "v16@0:8");
+    I("self", ns_self, "@16@0:8");
+    I("class", ns_class, "#16@0:8");
+    I("superclass", ns_superclass, "#16@0:8");
+    I("isKindOfClass:", ns_isKindOfClass, "c24@0:8#16");
+    I("isMemberOfClass:", ns_isMemberOfClass, "c24@0:8#16");
+    I("respondsToSelector:", ns_respondsToSelector, "c24@0:8:16");
+    I("conformsToProtocol:", ns_conformsToProtocol, "c24@0:8@16");
+    I("isEqual:", ns_isEqual, "c24@0:8@16");
+    I("hash", ns_hash, "Q16@0:8");
+    I("isProxy", nsproxy_isProxy, "c16@0:8");
+    I("zone", ns_zone, "^v16@0:8");
+    I("performSelector:", ns_performSelector, "@24@0:8:16");
+    I("performSelector:withObject:", ns_performSelector1, "@32@0:8:16@24");
+    I("performSelector:withObject:withObject:", ns_performSelector2, "@40@0:8:16@24@32");
+    I("doesNotRecognizeSelector:", ns_doesNotRecognizeSelector, "v24@0:8:16");
+    I("forwardingTargetForSelector:", ns_nil1, "@24@0:8:16");
+    I("description", ns_description, "@16@0:8");
+    I("debugDescription", ns_description, "@16@0:8");
+    C("alloc", ns_alloc, "@16@0:8");
+    C("allocWithZone:", ns_allocWithZone, "@24@0:8^v16");
+    C("load", ns_nothing, "v16@0:8");
+    C("initialize", ns_nothing, "v16@0:8");
+    C("self", ns_self, "@16@0:8");
+    C("class", ns_class_cls, "#16@0:8");
+    C("superclass", ns_superclass_cls, "#16@0:8");
+    C("isSubclassOfClass:", ns_isSubclassOfClass, "c24@0:8#16");
+    C("isKindOfClass:", ns_isKindOfClass, "c24@0:8#16");
+    C("isMemberOfClass:", ns_isMemberOfClass, "c24@0:8#16");
+    C("conformsToProtocol:", ns_conformsToProtocol_cls, "c24@0:8@16");
+    C("respondsToSelector:", ns_respondsToSelector, "c24@0:8:16");
+    C("instancesRespondToSelector:", ns_instancesRespondToSelector, "c24@0:8:16");
+    C("resolveInstanceMethod:", ns_no, "c24@0:8:16");
+    C("resolveClassMethod:", ns_no, "c24@0:8:16");
+    C("retain", ns_self, "@16@0:8");
+    C("release", ns_nothing, "Vv16@0:8");
+    C("autorelease", ns_self, "@16@0:8");
+    C("copy", ns_self, "@16@0:8");
+    C("copyWithZone:", ns_copyWithZone_cls, "@24@0:8^v16");
+    C("isEqual:", ns_isEqual, "c24@0:8@16");
+    C("hash", ns_hash, "Q16@0:8");
+    C("isProxy", ns_isProxy, "c16@0:8");
+    C("description", ns_description, "@16@0:8");
+    C("debugDescription", ns_description, "@16@0:8");
+#undef I
+#undef C
+    dx_objc_register_class(proxy);
 
     Class nsblock = make_class(NULL, NULL, ns, "NSBlock", 0);
     add_method(nsblock, "retain", (IMP)block_retain, "@16@0:8");

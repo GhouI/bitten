@@ -41,6 +41,7 @@ struct objc_class {
 /* ---- compiler-emitted metadata ---- */
 #define RO_META 0x1
 #define RO_ROOT 0x2
+#define RO_IS_ARR 0x80
 struct class_ro {
     uint32_t flags, instance_start, instance_size, reserved;
     const uint8_t *ivar_layout;
@@ -165,6 +166,7 @@ id class_create_instance(Class cls, size_t extra);
 const char *class_name(Class cls);
 void flush_caches(void);
 extern struct objc_class dx_NSObject_class, dx_NSObject_meta;
+extern struct objc_class dx_NSProxy_class, dx_NSProxy_meta;
 
 /* msgsend.S */
 /* Declared without a prototype on purpose: every call site casts it to the
@@ -183,7 +185,8 @@ void object_dispose_impl(id obj);
 extern SEL SEL_retain, SEL_release, SEL_autorelease, SEL_dealloc, SEL_alloc, SEL_init, SEL_new,
     SEL_class, SEL_copyWithZone, SEL_mutableCopyWithZone, SEL_initialize, SEL_load,
     SEL_cxx_destruct, SEL_cxx_construct, SEL_resolveInstanceMethod, SEL_resolveClassMethod,
-    SEL_forwardingTargetForSelector, SEL_respondsToSelector, SEL_isKindOfClass, SEL_self,
+    SEL_forwardingTargetForSelector, SEL_methodSignatureForSelector, SEL_forwardInvocation,
+    SEL_doesNotRecognizeSelector, SEL_respondsToSelector, SEL_isKindOfClass, SEL_self,
     SEL_allocWithZone, SEL_retainCount, SEL_copy, SEL_allowsWeakReference, SEL_retainWeakReference;
 
 #endif

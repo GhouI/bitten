@@ -16,8 +16,8 @@ NSString *BNDescribe(id object) {
     return d ? d : @"(null)";
 }
 
-/* NSObject itself lives in the Objective-C runtime; Foundation adds the
- * parts that need NSString. */
+/* NSObject and NSProxy live in the Objective-C runtime; Foundation adds
+ * the description methods that need NSString. */
 @interface NSObject (FoundationAdditions)
 @end
 @implementation NSObject (FoundationAdditions)
@@ -29,6 +29,26 @@ NSString *BNDescribe(id object) {
 }
 + (NSString *)description {
     return [NSString stringWithUTF8String:class_getName(self)];
+}
++ (NSString *)debugDescription {
+    return [self description];
+}
+@end
+
+@interface NSProxy (FoundationAdditions)
+@end
+@implementation NSProxy (FoundationAdditions)
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<%s: %p>", object_getClassName(self), self];
+}
+- (NSString *)debugDescription {
+    return [self description];
+}
++ (NSString *)description {
+    return [NSString stringWithUTF8String:class_getName(self)];
+}
++ (NSString *)debugDescription {
+    return [self description];
 }
 @end
 
