@@ -269,6 +269,7 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_NULL, null, "__NSCFNull");
     cf_class(CF_LOCALE, locale, "__NSCFLocale");
     cf_class(CF_URL, url, "__NSCFURL");
+    cf_class(CF_PASTEBOARD, generic, "__NSCFPasteboard");
     cf_class(CF_ALLOCATOR, generic, "__NSCFAllocator");
     cf_class(CF_UUID, generic, "__NSCFUUID");
     cf_class(CF_SEC_CERTIFICATE, generic, "__NSCFSecCertificate");

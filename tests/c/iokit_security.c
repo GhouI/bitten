@@ -44,9 +44,17 @@ int IOPMAssertionCreateWithName(Ref, unsigned int, Ref, unsigned int *);
 int IOPMAssertionRelease(unsigned int);
 int IOPMCopyAssertionsByProcess(Ref *);
 
+Ref CFDataCreate(Ref, const unsigned char *, long);
 int SecStaticCodeCreateWithPath(Ref, unsigned int, Ref *);
 int SecCodeCopySigningInformation(Ref, unsigned int, Ref *);
 int SecCodeCopyDesignatedRequirement(Ref, unsigned int, Ref *);
+int SecRequirementCreateWithString(Ref, unsigned int, Ref *);
+int SecRequirementCreateWithStringAndErrors(Ref, unsigned int, Ref *, Ref *);
+int SecRequirementCreateWithData(Ref, unsigned int, Ref *);
+int SecStaticCodeCheckValidity(Ref, unsigned int, Ref);
+int SecStaticCodeCheckValidityWithErrors(Ref, unsigned int, Ref, Ref *);
+int SecCodeCheckValidity(Ref, unsigned int, Ref);
+int SecCodeCheckValidityWithErrors(Ref, unsigned int, Ref, Ref *);
 extern Ref kSecCodeInfoUnique, kSecTransformInputAttributeName, kSecDigestSHA1,
     kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
 int AuthorizationCreate(const void *, const void *, unsigned int, void **);
@@ -125,12 +133,50 @@ int main(void) {
     Ref byproc = NULL;
     CHECK(IOPMCopyAssertionsByProcess(&byproc) == 0 && byproc && CFDictionaryGetCount(byproc) == 0);
 
-    /* code signing: unsigned */
-    Ref code = NULL, info = NULL, req = (Ref)1;
+    /* code signing: unsigned and fail-closed requirements */
+    Ref code = (Ref)1, info = (Ref)1, req = (Ref)1, cs_err = NULL;
+    CHECK(SecStaticCodeCreateWithPath(NULL, 0, &code) == -50 && code == NULL);
     CHECK(SecStaticCodeCreateWithPath(CFURLCreateWithFileSystemPath(NULL, S("/bin/sh"), 0, 0), 0, &code) == 0 && code);
     CHECK(SecCodeCopySigningInformation(code, 0, &info) == 0 && info);
     CHECK(CFDictionaryGetValue(info, kSecCodeInfoUnique) == NULL);
     CHECK(SecCodeCopyDesignatedRequirement(code, 0, &req) == -67062 && req == NULL);
+
+    req = code;
+    CHECK(SecRequirementCreateWithString(S("anchor apple"), 0, &req) == -4 && req == NULL);
+    req = code;
+    CHECK(SecRequirementCreateWithString(S("anchor apple"), 1, &req) == -50 && req == NULL);
+    req = code;
+    CHECK(SecRequirementCreateWithString(NULL, 0, &req) == -50 && req == NULL);
+    CHECK(SecRequirementCreateWithString(S("anchor apple"), 0, NULL) == -50);
+
+    req = code; cs_err = NULL;
+    CHECK(SecRequirementCreateWithStringAndErrors(S("anchor apple"), 0, &cs_err, &req) == -4 &&
+          req == NULL && cs_err && CFErrorGetCode(cs_err) == -4);
+    CFRelease(cs_err);
+
+    const unsigned char req_bytes[] = {0xfa, 0xde, 0x0c, 0x00, 0, 0, 0, 8};
+    Ref req_data = CFDataCreate(NULL, req_bytes, sizeof req_bytes);
+    req = code;
+    CHECK(SecRequirementCreateWithData(req_data, 0, &req) == -4 && req == NULL);
+    req = code;
+    CHECK(SecRequirementCreateWithData(S("not-data"), 0, &req) == -50 && req == NULL);
+    req = code;
+    CHECK(SecRequirementCreateWithData(NULL, 0, &req) == -50 && req == NULL);
+    CHECK(SecRequirementCreateWithData(req_data, 0, NULL) == -50);
+    CFRelease(req_data);
+
+    CHECK(SecStaticCodeCheckValidity(NULL, 0, NULL) == -67069);
+    CHECK(SecStaticCodeCheckValidity(code, 0, NULL) == -67062);
+    CHECK(SecCodeCheckValidity(NULL, 0, NULL) == -67069);
+    CHECK(SecCodeCheckValidity(code, 0, NULL) == -67062);
+    cs_err = NULL;
+    CHECK(SecCodeCheckValidityWithErrors(NULL, 0, NULL, &cs_err) == -67069 &&
+          cs_err && CFErrorGetCode(cs_err) == -67069);
+    CFRelease(cs_err);
+    cs_err = NULL;
+    CHECK(SecStaticCodeCheckValidityWithErrors(code, 0, NULL, &cs_err) == -67062 &&
+          cs_err && CFErrorGetCode(cs_err) == -67062);
+    CFRelease(cs_err);
 
     /* authorization: refs yes, rights no */
     void *auth = NULL;

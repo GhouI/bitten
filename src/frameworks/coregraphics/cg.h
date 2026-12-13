@@ -74,6 +74,15 @@ struct cg_gradient {
 
 struct cg_colorspace *cg_space_rgb(void);
 struct cg_colorspace *cg_space_gray(void);
+struct cg_colorspace *d_CGColorSpaceCreateWithName(const void *name);
+extern const void *d_kCGColorSpaceSRGB;
+extern const void *d_kCGColorSpaceLinearSRGB;
+extern const void *d_kCGColorSpaceDisplayP3;
+extern const void *d_kCGColorSpaceLinearDisplayP3;
+extern const void *d_kCGColorSpaceDCIP3;
+extern const void *d_kCGColorSpaceITUR_709;
+extern const void *d_kCGColorSpaceITUR_2020;
+extern const void *d_kCGColorSpaceLinearITUR_2020;
 /* RGBA of a color, straight alpha. */
 void cg_color_rgba(const struct cg_color *color, CGFloat out[4]);
 void cg_gradient_at(const struct cg_gradient *g, CGFloat t, CGFloat out[4]);
