@@ -77,6 +77,10 @@ int dx_sig_from_host(int h);
  * Darwin paths that have no meaning on the host are redirected. Returns
  * either `path` itself or `buf`. */
 const char *dx_path(const char *path, char *buf, size_t buflen);
+/* Visit real directory mountpoints in the current mount namespace. A zero
+ * visitor result stops enumeration; the path is borrowed for that call. */
+typedef int (*dx_mount_visitor)(const char *path, int hidden, int local, void *context);
+int dx_visit_directory_mounts(dx_mount_visitor visit, void *context);
 
 /* ---- loader ----------------------------------------------------------- */
 struct dx_image;
