@@ -1,7 +1,8 @@
 /* NSMethodSignature (an Objective-C type encoding, split into the
  * argument and return types with their System V x86-64 classes) and
  * NSInvocation (arguments stored by value, invoked through dx_objc_invoke,
- * which loads registers and stack as the signature says). */
+ * which loads registers and stack as the signature says, and captured from
+ * message forwarding through dx_objc_forward_frame). */
 
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
@@ -11,13 +12,21 @@
 
 extern void dx_objc_invoke(void (*fn)(void), const uint64_t gp[6], const double fp[8], const uint64_t *stack,
                            size_t nstack, uint64_t out[4]);
+extern void dx_objc_invoke_fpret(void (*fn)(void), const uint64_t gp[6], const double fp[8], const uint64_t *stack,
+                                 size_t nstack, uint64_t out[4]);
+extern void *bn_objc_retain(void *obj) __asm__("_objc_retain");
+extern void bn_objc_release(void *obj) __asm__("_objc_release");
+extern void *bn_objc_autorelease(void *obj) __asm__("_objc_autorelease");
+extern void *_Block_copy(const void *block);
+extern void _Block_release(const void *block);
 
-/* How a value travels: in integer registers, vector registers, or memory. */
-enum { K_VOID, K_INT, K_SSE, K_MEMORY, K_MIXED };
+/* How a value travels under System V x86-64 ABI: integer registers, vector
+ * registers, x87 st(0) (long double return / stack arg), or memory. */
+enum { K_VOID, K_INT, K_SSE, K_X87, K_MEMORY, K_MIXED };
 typedef struct {
     char *type;      /* the encoding of this value alone */
     size_t size, align;
-    int kind;        /* for a struct <= 16 bytes: per eightbyte below */
+    int kind;        /* for an aggregate <= 16 bytes: per eightbyte below */
     int eight[2];    /* K_INT or K_SSE per eightbyte */
 } bn_arg;
 
@@ -64,7 +73,21 @@ static const char *type_end(const char *t) {
     }
 }
 
-/* Size, alignment and per-eightbyte classes of a type. */
+static void merge_class(int cls[2], size_t off, size_t size, int fcls) {
+    if (!cls || !size) return;
+    for (size_t b = off / 8; b <= (off + size - 1) / 8 && b < 2; b++) {
+        if (cls[b] == -1) cls[b] = fcls;
+        else if (cls[b] == fcls) continue;
+        else if (cls[b] == K_MEMORY || fcls == K_MEMORY) cls[b] = K_MEMORY;
+        else if (cls[b] == K_INT || fcls == K_INT) cls[b] = K_INT;
+        else cls[b] = K_MEMORY;
+    }
+}
+
+/* Size, alignment, and System V x86-64 per-eightbyte classes of a type.
+ * When `cls` is non-NULL, leaf fields are merged at their exact byte offset
+ * `base + field_off` into `cls[0..1]`, so nested structs, unions, and arrays
+ * classify identically to the compiler. */
 static void layout(const char *t, size_t *size, size_t *align, int cls[2], size_t base) {
     t = skip_qualifiers(t);
     size_t s = 0, a = 1;
@@ -76,30 +99,20 @@ static void layout(const char *t, size_t *size, size_t *align, int cls[2], size_
     case 'l': case 'L': case 'q': case 'Q': case '@': case '#': case ':': case '*': case '^': case '?': s = a = 8; break;
     case 'f': s = a = 4; c = K_SSE; break;
     case 'd': s = a = 8; c = K_SSE; break;
-    case 'D': s = a = 16; c = K_MEMORY; break;
+    case 'D': s = a = 16; c = K_X87; break;
     case 'v': s = 0; a = 1; c = K_VOID; break;
     case '[': {
         const char *p = t + 1;
         size_t n = strtoul(p, NULL, 10);
         p = skip_digits(p);
-        size_t es, ea;
-        int ec[2] = {K_INT, K_INT};
-        layout(p, &es, &ea, ec, base);
-        for (size_t i = 0; i < n; i++) {
-            size_t off = base + i * es;
-            int sub[2] = {K_INT, K_INT};
-            layout(p, &es, &ea, sub, off);
+        size_t es = 0, ea = 1;
+        layout(p, &es, &ea, NULL, 0);
+        if (cls && es) {
+            for (size_t i = 0; i < n && base + i * es < 16; i++)
+                layout(p, &es, &ea, cls, base + i * es);
         }
-        s = es * n;
-        a = ea;
-        if (cls) {
-            for (size_t i = 0; i < n; i++) {
-                size_t off = i * es;
-                if (off < 16) cls[off / 8] = ec[0];
-            }
-        }
-        *size = s;
-        *align = a;
+        *size = es * n;
+        *align = ea;
         return;
     }
     case '{': case '(': {
@@ -115,18 +128,12 @@ static void layout(const char *t, size_t *size, size_t *align, int cls[2], size_
                     p = q ? q + 1 : end;
                     continue;
                 }
-                size_t fs, fa;
-                int fc[2] = {K_INT, K_INT};
-                layout(p, &fs, &fa, fc, 0);
+                size_t fs = 0, fa = 1;
+                layout(p, &fs, &fa, NULL, 0);
                 if (!uni) off = (off + fa - 1) / fa * fa;
-                if (cls && fs) {
-                    /* Each eightbyte is SSE only if every field in it is. */
-                    for (size_t b = (uni ? 0 : off) / 8; b <= ((uni ? 0 : off) + fs - 1) / 8 && b < 2; b++) {
-                        int fcls = fc[b - (uni ? 0 : off) / 8 < 2 ? b - (uni ? 0 : off) / 8 : 0];
-                        if (cls[b] == -1) cls[b] = fcls;
-                        else if (fcls == K_INT) cls[b] = K_INT;
-                    }
-                }
+                size_t field_base = base + (uni ? 0 : off);
+                if (cls && fs && field_base < 16)
+                    layout(p, &fs, &fa, cls, field_base);
                 if (uni) maxs = fs > maxs ? fs : maxs;
                 else off += fs;
                 if (fa > maxa) maxa = fa;
@@ -142,10 +149,7 @@ static void layout(const char *t, size_t *size, size_t *align, int cls[2], size_
     }
     default: s = a = 8; break;
     }
-    if (cls) {
-        cls[0] = c == K_SSE ? K_SSE : (c == K_VOID ? K_VOID : K_INT);
-        cls[1] = cls[0];
-    }
+    merge_class(cls, base, s, c);
     *size = s;
     *align = a;
 }
@@ -166,15 +170,21 @@ static bn_arg parse_arg(const char *start, const char *end) {
     a.type = malloc(n + 1);
     memcpy(a.type, start, n);
     a.type[n] = 0;
-    char *d = a.type + (skip_digits(a.type) - a.type);  /* unused: offsets follow types */
-    (void)d;
     int cls[2] = {-1, -1};
     layout(a.type, &a.size, &a.align, cls, 0);
     const char *t = skip_qualifiers(a.type);
-    if (*t == 'v') a.kind = K_VOID;
-    else if (*t == '{' || *t == '(' || *t == '[') {
-        if (a.size > 16) a.kind = K_MEMORY;
-        else {
+    if (*t == 'v' || a.size == 0) {
+        a.kind = K_VOID;
+        a.eight[0] = a.eight[1] = K_VOID;
+    } else if (*t == 'D') {
+        a.kind = K_X87;
+        a.eight[0] = a.eight[1] = K_X87;
+    } else if (*t == '{' || *t == '(' || *t == '[') {
+        if (a.size > 16 || cls[0] == K_MEMORY || cls[1] == K_MEMORY ||
+            cls[0] == K_X87 || cls[1] == K_X87) {
+            a.kind = K_MEMORY;
+            a.eight[0] = a.eight[1] = K_MEMORY;
+        } else {
             a.eight[0] = cls[0] == -1 ? K_INT : cls[0];
             a.eight[1] = cls[1] == -1 ? K_INT : cls[1];
             a.kind = K_MIXED;
@@ -245,15 +255,132 @@ static bn_arg parse_arg(const char *start, const char *end) {
     Method m = class_getInstanceMethod(self, sel);
     return m ? [NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(m)] : nil;
 }
+- (void)forwardInvocation:(NSInvocation *)invocation {
+    [self doesNotRecognizeSelector:invocation.selector];
+}
 @end
+
+@interface NSProxy (BittenForwarding)
+@end
+@implementation NSProxy (BittenForwarding)
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)sel {
+    (void)sel;
+    return nil;
+}
+- (void)forwardInvocation:(NSInvocation *)invocation {
+    [self doesNotRecognizeSelector:invocation.selector];
+}
+@end
+
+/* Register allocation must agree when capturing and invoking a message.
+ * A small aggregate spills as a whole if either register bank is full. */
+static int word_kind(const bn_arg *a, size_t word) {
+    return a->kind == K_MIXED ? a->eight[word] : a->kind;
+}
+
+static BOOL uses_registers(const bn_arg *a, size_t gp, size_t fp) {
+    if (a->kind == K_MEMORY || a->kind == K_X87 || a->kind == K_VOID) return NO;
+    size_t words = (a->size + 7) / 8, need_gp = 0, need_fp = 0;
+    for (size_t w = 0; w < words; w++) {
+        if (word_kind(a, w) == K_SSE) need_fp++;
+        else need_gp++;
+    }
+    return gp + need_gp <= 6 && fp + need_fp <= 8;
+}
+
+static size_t align_stack(size_t words, size_t align) {
+    return align > 8 ? (words + 1) & ~(size_t)1 : words;
+}
+
+/* Validate encodings that the forwarding capture and invocation dispatch
+ * classify faithfully under System V x86-64 ABI. */
+static BOOL can_forward_type(const char *t, BOOL in_aggregate) {
+    t = skip_qualifiers(t);
+    if (!*t) return NO;
+    if (*t == 'v') return !in_aggregate;
+    if (*t == 'D') return !in_aggregate;
+    if (strchr("cCsSiIlLqQBfd@#:*^", *t)) return YES;
+    if (*t == '{' || *t == '(') {
+        char close = *t == '{' ? '}' : ')';
+        const char *end = type_end(t) - 1, *p = strchr(t, '=');
+        if (!p || p >= end || *end != close) return NO;
+        for (p++; p < end;) {
+            if (*p == '"') {
+                const char *q = strchr(p + 1, '"');
+                if (!q || q >= end) return NO;
+                p = q + 1;
+            } else {
+                if (!can_forward_type(p, YES)) return NO;
+                p = type_end(p);
+            }
+        }
+        return p == end;
+    }
+    if (*t == '[') {
+        const char *end = type_end(t) - 1;
+        if (end <= t || *end != ']') return NO;
+        const char *p = t + 1;
+        if (*p < '0' || *p > '9') return NO;
+        p = skip_digits(p);
+        if (p >= end || !can_forward_type(p, YES)) return NO;
+        return type_end(p) == end;
+    }
+    return NO;
+}
 
 @implementation NSInvocation {
     NSMethodSignature *_sig;
     uint8_t **_values;
     uint8_t *_ret;
     BOOL _retained;
-    NSMutableArray *_kept;
+    void **_retainedSlots; /* [0..n-1] arguments, [n] return value */
 }
+
+static void retain_slot(NSInvocation *inv, NSUInteger slot, const char *type, uint8_t *buf) {
+    if (!inv->_retained || !inv->_retainedSlots) return;
+    const char *t = skip_qualifiers(type);
+    if (*t == '@') {
+        void *newObj = *(void **)(void *)buf;
+        void *oldObj = inv->_retainedSlots[slot];
+        if (newObj == oldObj) return;
+        if (t[1] == '?') {
+            void *copied = newObj ? _Block_copy(newObj) : NULL;
+            *(void **)(void *)buf = copied;
+            inv->_retainedSlots[slot] = copied;
+            if (oldObj) _Block_release(oldObj);
+        } else {
+            if (newObj) bn_objc_retain(newObj);
+            inv->_retainedSlots[slot] = newObj;
+            if (oldObj) bn_objc_release(oldObj);
+        }
+    } else if (*t == '*') {
+        char *newStr = *(char **)(void *)buf;
+        char *oldStr = (char *)inv->_retainedSlots[slot];
+        if (newStr == oldStr) return;
+        char *dup = newStr ? strdup(newStr) : NULL;
+        *(char **)(void *)buf = dup;
+        inv->_retainedSlots[slot] = dup;
+        free(oldStr);
+    }
+}
+
+static void release_all_slots(NSInvocation *inv) {
+    if (!inv->_retained || !inv->_retainedSlots) return;
+    NSUInteger n = inv->_sig.numberOfArguments;
+    for (NSUInteger i = 0; i <= n; i++) {
+        void *p = inv->_retainedSlots[i];
+        if (!p) continue;
+        inv->_retainedSlots[i] = NULL;
+        const char *t = skip_qualifiers(i < n ? [inv->_sig getArgumentTypeAtIndex:i] : [inv->_sig methodReturnType]);
+        if (*t == '@') {
+            if (t[1] == '?') _Block_release(p);
+            else bn_objc_release(p);
+        } else if (*t == '*') {
+            free(p);
+        }
+    }
+}
+
 + (NSInvocation *)invocationWithMethodSignature:(NSMethodSignature *)sig {
     if (!sig) [NSException raise:NSInvalidArgumentException format:@"+[NSInvocation invocationWithMethodSignature:]: nil signature"];
     NSInvocation *inv = [[NSInvocation alloc] init];
@@ -264,31 +391,96 @@ static bn_arg parse_arg(const char *start, const char *end) {
     inv->_ret = calloc(1, sig.methodReturnLength + 32);
     return inv;
 }
+
++ (BOOL)_bittenForwardReceiver:(id)receiver selector:(SEL)sel registers:(const uint64_t *)gp
+                       vectors:(const uint64_t *)fp stack:(const uint64_t *)stack
+                          mode:(int)mode result:(uint64_t *)result {
+    NSMethodSignature *sig = [receiver methodSignatureForSelector:sel];
+    if (!sig || sig.numberOfArguments < 2) return NO;
+    const bn_arg *r = [sig _bn_ret];
+    int stret = (mode == 1);
+    int fpret = (mode == 2);
+    if (stret && r->kind != K_MEMORY) return NO;
+    if (fpret && r->kind != K_X87) return NO;
+    if (!stret && !fpret && (r->kind == K_MEMORY || r->kind == K_X87)) return NO;
+    if (r->align > 16 || !can_forward_type(r->type, NO)) return NO;
+    char arg0 = *skip_qualifiers([sig getArgumentTypeAtIndex:0]);
+    char arg1 = *skip_qualifiers([sig getArgumentTypeAtIndex:1]);
+    if ((arg0 != '@' && arg0 != '#') || arg1 != ':') return NO;
+
+    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+    size_t ngp = (size_t)stret, nfp = 0, nstack = 0;
+    for (NSUInteger i = 0; i < sig.numberOfArguments; i++) {
+        const bn_arg *a = [sig _bn_arg:i];
+        if (a->align > 16 || !a->size || !can_forward_type(a->type, NO)) return NO;
+        if (uses_registers(a, ngp, nfp)) {
+            size_t words = (a->size + 7) / 8;
+            for (size_t w = 0; w < words; w++) {
+                uint64_t word = word_kind(a, w) == K_SSE ? fp[nfp++] : gp[ngp++];
+                size_t remaining = a->size - 8 * w;
+                memcpy(inv->_values[i] + 8 * w, &word, remaining < 8 ? remaining : 8);
+            }
+        } else {
+            nstack = align_stack(nstack, a->align);
+            memcpy(inv->_values[i], stack + nstack, a->size);
+            nstack += (a->size + 7) / 8;
+        }
+    }
+
+    [receiver forwardInvocation:inv];
+
+    /* If forwardInvocation: retained the object return value on inv, keep it
+     * alive in the caller's autorelease pool before inv is released here. */
+    if (!stret && !fpret && inv->_retained && inv->_retainedSlots &&
+        *skip_qualifiers(r->type) == '@') {
+        void *keptRet = inv->_retainedSlots[sig.numberOfArguments];
+        if (keptRet) bn_objc_autorelease(bn_objc_retain(keptRet));
+    }
+
+    memset(result, 0, 4 * sizeof(*result));
+    if (stret) {
+        if (gp[0]) memcpy((void *)(uintptr_t)gp[0], inv->_ret, r->size);
+        result[0] = gp[0];
+    } else if (fpret) {
+        memcpy(result, inv->_ret, r->size <= 16 ? r->size : 16);
+    } else if (r->kind != K_VOID) {
+        ngp = nfp = 0;
+        for (size_t w = 0; w < (r->size + 7) / 8; w++) {
+            size_t slot = word_kind(r, w) == K_SSE ? 2 + nfp++ : ngp++;
+            size_t remaining = r->size - 8 * w;
+            memcpy(&result[slot], inv->_ret + 8 * w, remaining < 8 ? remaining : 8);
+        }
+    }
+    return YES;
+}
+
 - (void)dealloc {
+    release_all_slots(self);
+    free(_retainedSlots);
     NSUInteger n = _sig.numberOfArguments;
     for (NSUInteger i = 0; i < n; i++) free(_values[i]);
     free(_values);
     free(_ret);
 }
+
 - (NSMethodSignature *)methodSignature { return _sig; }
+
 - (void)retainArguments {
     if (_retained) return;
     _retained = YES;
-    _kept = [NSMutableArray array];
-    for (NSUInteger i = 0; i < _sig.numberOfArguments; i++) {
-        const char *t = [_sig getArgumentTypeAtIndex:i];
-        if (*t == '@') {
-            id o = *(__unsafe_unretained id *)(void *)_values[i];
-            if (o) [_kept addObject:o];
-        }
-    }
+    NSUInteger n = _sig.numberOfArguments;
+    _retainedSlots = calloc(n + 1, sizeof(void *));
+    for (NSUInteger i = 0; i < n; i++)
+        retain_slot(self, i, [_sig getArgumentTypeAtIndex:i], _values[i]);
+    retain_slot(self, n, [_sig methodReturnType], _ret);
 }
 - (BOOL)argumentsRetained { return _retained; }
+
 - (id)target { return _sig.numberOfArguments ? *(__unsafe_unretained id *)(void *)_values[0] : nil; }
 - (void)setTarget:(id)t {
     if (!_sig.numberOfArguments) return;
     *(__unsafe_unretained id *)(void *)_values[0] = t;
-    if (_retained && t) [_kept addObject:t];
+    retain_slot(self, 0, [_sig getArgumentTypeAtIndex:0], _values[0]);
 }
 - (SEL)selector { return _sig.numberOfArguments > 1 ? *(SEL *)_values[1] : NULL; }
 - (void)setSelector:(SEL)s {
@@ -301,77 +493,79 @@ static bn_arg parse_arg(const char *start, const char *end) {
 - (void)setArgument:(void *)buf atIndex:(NSInteger)i {
     if (i < 0 || (NSUInteger)i >= _sig.numberOfArguments) [NSException raise:NSRangeException format:@"bad argument index"];
     memcpy(_values[i], buf, [_sig _bn_arg:i]->size);
-    if (_retained && *[_sig getArgumentTypeAtIndex:i] == '@') {
-        id o = *(__unsafe_unretained id *)buf;
-        if (o) [_kept addObject:o];
-    }
+    retain_slot(self, (NSUInteger)i, [_sig getArgumentTypeAtIndex:(NSUInteger)i], _values[i]);
 }
 - (void)getReturnValue:(void *)buf { memcpy(buf, _ret, _sig.methodReturnLength); }
-- (void)setReturnValue:(void *)buf { memcpy(_ret, buf, _sig.methodReturnLength); }
+- (void)setReturnValue:(void *)buf {
+    memcpy(_ret, buf, _sig.methodReturnLength);
+    retain_slot(self, _sig.numberOfArguments, [_sig methodReturnType], _ret);
+}
 - (void)invokeWithTarget:(id)target {
     [self setTarget:target];
     [self invoke];
 }
 - (void)invoke {
-    id target = self.target;
-    if (!target) return;
+    [self _bn_invokeOnTarget:self.target];
+}
+
+/* Dispatch with an explicit target without storing it in argument slot 0
+ * (used by NSUndoManager so replaying an invocation never creates a strong
+ * reference to its weak target). */
+- (void)_bn_invokeOnTarget:(id)target {
     const bn_arg *r = [_sig _bn_ret];
+    if (!target) {
+        memset(_ret, 0, r->size);
+        retain_slot(self, _sig.numberOfArguments, r->type, _ret);
+        return;
+    }
     uint64_t gp[6] = {0}, out[4] = {0};
     double fp[8] = {0};
     NSUInteger ngp = 0, nfp = 0, nstack = 0, cap = 16;
     uint64_t *stack = calloc(cap, sizeof(uint64_t));
     BOOL sret = r->kind == K_MEMORY;
+    BOOL fpret = r->kind == K_X87;
     if (sret) gp[ngp++] = (uint64_t)(uintptr_t)_ret;
     for (NSUInteger i = 0; i < _sig.numberOfArguments; i++) {
         const bn_arg *a = [_sig _bn_arg:i];
+        uintptr_t receiver = (uintptr_t)(__bridge void *)target;
+        const void *value = i == 0 ? &receiver : (const void *)_values[i];
         size_t words = (a->size + 7) / 8;
-        int need_gp = 0, need_fp = 0;
-        if (a->kind == K_MIXED)
-            for (size_t w = 0; w < words && w < 2; w++) {
-                if (a->eight[w] == K_SSE) need_fp++;
-                else need_gp++;
-            }
-        else if (a->kind == K_SSE) need_fp = 1;
-        else if (a->kind == K_INT) need_gp = 1;
-        BOOL in_regs = a->kind != K_MEMORY && ngp + need_gp <= 6 && nfp + need_fp <= 8;
-        if (in_regs) {
+        if (uses_registers(a, ngp, nfp)) {
             for (size_t w = 0; w < words && w < 2; w++) {
                 uint64_t word = 0;
-                memcpy(&word, _values[i] + 8 * w, a->size - 8 * w < 8 ? a->size - 8 * w : 8);
-                int k = a->kind == K_MIXED ? a->eight[w] : a->kind;
-                if (k == K_SSE) {
-                    double d;
-                    if (a->size - 8 * w == 4 || (a->kind == K_SSE && a->size == 4)) {
-                        memcpy(&d, &word, 8);  /* low 32 bits carry the float */
-                    } else {
-                        memcpy(&d, &word, 8);
-                    }
-                    fp[nfp++] = d;
+                memcpy(&word, (const char *)value + 8 * w, a->size - 8 * w < 8 ? a->size - 8 * w : 8);
+                if (word_kind(a, w) == K_SSE) {
+                    memcpy(&fp[nfp++], &word, sizeof(word));
                 } else {
                     gp[ngp++] = word;
                 }
             }
         } else {
-            if (nstack + words > cap) stack = realloc(stack, (cap = (nstack + words) * 2) * sizeof(uint64_t));
+            size_t aligned = align_stack(nstack, a->align);
+            if (aligned + words > cap) stack = realloc(stack, (cap = (aligned + words) * 2) * sizeof(uint64_t));
+            if (aligned != nstack) stack[nstack++] = 0;
             memset(stack + nstack, 0, words * 8);
-            memcpy(stack + nstack, _values[i], a->size);
+            memcpy(stack + nstack, value, a->size);
             nstack += words;
         }
     }
-    /* A struct returned in memory takes its buffer in rdi, ahead of self:
-     * the _stret entry point expects that. */
-    IMP fn = sret ? (IMP)objc_msgSend_stret : (IMP)objc_msgSend;
-    dx_objc_invoke((void (*)(void))fn, gp, fp, stack, nstack, out);
+    if (fpret) {
+        dx_objc_invoke_fpret((void (*)(void))objc_msgSend_fpret, gp, fp, stack, nstack, out);
+    } else {
+        IMP fn = sret ? (IMP)objc_msgSend_stret : (IMP)objc_msgSend;
+        dx_objc_invoke((void (*)(void))fn, gp, fp, stack, nstack, out);
+    }
     free(stack);
-    if (!sret && r->kind != K_VOID) {
-        uint8_t tmp[16];
-        int k0 = r->kind == K_MIXED ? r->eight[0] : r->kind, k1 = r->kind == K_MIXED ? r->eight[1] : r->kind;
-        int ig = 0, ifp = 0;
-        uint64_t w0 = k0 == K_SSE ? out[2 + ifp++] : out[ig++];
-        uint64_t w1 = k1 == K_SSE ? out[2 + ifp++] : out[ig++];
-        memcpy(tmp, &w0, 8);
-        memcpy(tmp + 8, &w1, 8);
-        memcpy(_ret, tmp, r->size < 16 ? r->size : 16);
+    if (fpret) {
+        memcpy(_ret, out, r->size <= 16 ? r->size : 16);
+    } else if (!sret && r->kind != K_VOID) {
+        size_t ig = 0, ifp = 0;
+        for (size_t w = 0; w < (r->size + 7) / 8; w++) {
+            uint64_t word = word_kind(r, w) == K_SSE ? out[2 + ifp++] : out[ig++];
+            size_t remaining = r->size - 8 * w;
+            memcpy(_ret + 8 * w, &word, remaining < 8 ? remaining : 8);
+        }
+        retain_slot(self, _sig.numberOfArguments, r->type, _ret);
     }
 }
 @end
