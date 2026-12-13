@@ -34,6 +34,23 @@ NSApplication *NSApp;
 /* ---- NSResponder ---------------------------------------------------------- */
 
 @implementation NSResponder
+static char responder_menu_key;
+- (NSMenu *)menu { return objc_getAssociatedObject(self, &responder_menu_key); }
+- (void)setMenu:(NSMenu *)menu {
+    objc_setAssociatedObject(self, &responder_menu_key, menu, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if (!coder.allowsKeyedCoding) return;
+    NSMenu *m = self.menu;
+    if (m) [coder encodeObject:m forKey:@"NSMenu"];
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    if ((self = [super init]) && coder.allowsKeyedCoding) {
+        id m = [coder containsValueForKey:@"NSMenu"] ? [coder decodeObjectForKey:@"NSMenu"] : nil;
+        if ([m isKindOfClass:[NSMenu class]]) self.menu = m;
+    }
+    return self;
+}
 - (BOOL)acceptsFirstResponder { return NO; }
 - (BOOL)becomeFirstResponder { return YES; }
 - (BOOL)resignFirstResponder { return YES; }
@@ -85,6 +102,44 @@ static void subviews_changed(void) { __atomic_add_fetch(&subviews_generation, 1,
         _bounds = NSMakeRect(0, 0, frame.size.width, frame.size.height);
         _subviews = [NSMutableArray array];
         _needsDisplay = YES;
+    }
+    return self;
+}
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    if (!coder.allowsKeyedCoding) return;
+    [coder encodeObject:NSStringFromRect(_frame) forKey:@"NSFrame"];
+    if (!NSEqualRects(_bounds, NSMakeRect(0, 0, _frame.size.width, _frame.size.height)))
+        [coder encodeObject:NSStringFromRect(_bounds) forKey:@"NSBounds"];
+    [coder encodeBool:_hidden forKey:@"NSHidden"];
+    [coder encodeInteger:(NSInteger)_autoresizingMask forKey:@"NSAutoresizingMask"];
+    if (_subviews.count) [coder encodeObject:[_subviews copy] forKey:@"NSSubviews"];
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    NSRect fr = NSZeroRect;
+    if (coder.allowsKeyedCoding && [coder containsValueForKey:@"NSFrame"]) {
+        id f = [coder decodeObjectForKey:@"NSFrame"];
+        if ([f isKindOfClass:[NSString class]]) fr = NSRectFromString(f);
+    }
+    if (!(self = [self initWithFrame:fr])) return nil;
+    if (!coder.allowsKeyedCoding) return self;
+    if ([coder containsValueForKey:@"NSMenu"]) {
+        id m = [coder decodeObjectForKey:@"NSMenu"];
+        if ([m isKindOfClass:[NSMenu class]]) self.menu = m;
+    }
+    if ([coder containsValueForKey:@"NSBounds"]) {
+        id b = [coder decodeObjectForKey:@"NSBounds"];
+        if ([b isKindOfClass:[NSString class]]) _bounds = NSRectFromString(b);
+    }
+    if ([coder containsValueForKey:@"NSHidden"]) _hidden = [coder decodeBoolForKey:@"NSHidden"];
+    if ([coder containsValueForKey:@"NSAutoresizingMask"])
+        _autoresizingMask = (NSAutoresizingMaskOptions)[coder decodeIntegerForKey:@"NSAutoresizingMask"];
+    if ([coder containsValueForKey:@"NSSubviews"]) {
+        id subs = [coder decodeObjectForKey:@"NSSubviews"];
+        if ([subs isKindOfClass:[NSArray class]]) {
+            for (id sub in subs)
+                if ([sub isKindOfClass:[NSView class]] && sub != self) [self addSubview:sub];
+        }
     }
     return self;
 }
@@ -590,17 +645,20 @@ static NSUInteger next_window_number = 1;
 /* Title bars are drawn by the display, so the content fills the frame
  * except for a 28-point title bar on titled windows without a full-size
  * content view. */
-- (CGFloat)_titleBarHeight {
-    return ((_styleMask & NSWindowStyleMaskTitled) && !(_styleMask & NSWindowStyleMaskFullSizeContentView)) ? 28 : 0;
+static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
+    return ((style & NSWindowStyleMaskTitled) && !(style & NSWindowStyleMaskFullSizeContentView)) ? 28 : 0;
 }
-- (NSRect)frameRectForContentRect:(NSRect)r {
-    r.size.height += [self _titleBarHeight];
+- (CGFloat)_titleBarHeight { return bn_title_bar_height(_styleMask); }
++ (NSRect)frameRectForContentRect:(NSRect)r styleMask:(NSWindowStyleMask)style {
+    r.size.height += bn_title_bar_height(style);
     return r;
 }
-- (NSRect)contentRectForFrameRect:(NSRect)r {
-    r.size.height -= [self _titleBarHeight];
++ (NSRect)contentRectForFrameRect:(NSRect)r styleMask:(NSWindowStyleMask)style {
+    r.size.height -= bn_title_bar_height(style);
     return r;
 }
+- (NSRect)frameRectForContentRect:(NSRect)r { return [[self class] frameRectForContentRect:r styleMask:_styleMask]; }
+- (NSRect)contentRectForFrameRect:(NSRect)r { return [[self class] contentRectForFrameRect:r styleMask:_styleMask]; }
 - (NSView *)contentView { return _contentView; }
 - (void)setContentView:(NSView *)view {
     NSView *old = _contentView;
@@ -852,6 +910,10 @@ static const char kMainKey;
 }
 - (NSMenu *)mainMenu { return _mainMenu; }
 - (void)setMainMenu:(NSMenu *)m { _mainMenu = m; }
+/* NSApplication's NSResponder menu is the application's main menu, not a
+ * separate contextual menu. Forward through the public accessors. */
+- (NSMenu *)menu { return self.mainMenu; }
+- (void)setMenu:(NSMenu *)menu { self.mainMenu = menu; }
 - (BOOL)isRunning { return _running; }
 - (BOOL)isActive { return _active; }
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)p {
@@ -1184,6 +1246,29 @@ static const struct { unsigned short code; char plain, shifted; } bn_us_keys[] =
     }
     return self;
 }
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if (!coder.allowsKeyedCoding) return;
+    if (_title) [coder encodeObject:_title forKey:@"NSTitle"];
+    [coder encodeObject:[_items copy] forKey:@"NSMenuItems"];
+    [coder encodeBool:self.autoenablesItems forKey:@"NSAutoenablesItems"];
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    NSString *title = @"";
+    if (coder.allowsKeyedCoding && [coder containsValueForKey:@"NSTitle"]) {
+        id t = [coder decodeObjectForKey:@"NSTitle"];
+        if ([t isKindOfClass:[NSString class]]) title = t;
+    }
+    if (!(self = [self initWithTitle:title])) return nil;
+    if (!coder.allowsKeyedCoding) return self;
+    if ([coder containsValueForKey:@"NSAutoenablesItems"])
+        self.autoenablesItems = [coder decodeBoolForKey:@"NSAutoenablesItems"];
+    id items = [coder containsValueForKey:@"NSMenuItems"] ? [coder decodeObjectForKey:@"NSMenuItems"] : nil;
+    if ([items isKindOfClass:[NSArray class]]) {
+        for (id item in items)
+            if ([item isKindOfClass:[NSMenuItem class]]) [self addItem:item];
+    }
+    return self;
+}
 - (NSArray *)itemArray { return [_items copy]; }
 - (NSInteger)numberOfItems { return (NSInteger)_items.count; }
 - (void)addItem:(NSMenuItem *)item {
@@ -1300,8 +1385,8 @@ static BOOL bn_item_valid(NSMenuItem *item) {
     NSImage *_image;
     NSString *_toolTip;
 }
-@synthesize title = _title, action = _action, target = _target, keyEquivalent = _keyEquivalent,
-            submenu = _submenu, tag = _tag, representedObject = _representedObject;
+@synthesize title = _title, attributedTitle = _attributedTitle, action = _action, target = _target,
+            keyEquivalent = _keyEquivalent, submenu = _submenu, tag = _tag, representedObject = _representedObject;
 + (NSMenuItem *)separatorItem {
     NSMenuItem *i = [[self alloc] initWithTitle:@"" action:NULL keyEquivalent:@""];
     i->_separator = YES;
@@ -1310,10 +1395,68 @@ static BOOL bn_item_valid(NSMenuItem *item) {
 - (instancetype)init { return [self initWithTitle:@"" action:NULL keyEquivalent:@""]; }
 - (instancetype)initWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)key {
     if ((self = [super init])) {
-        _title = [title copy];
+        _title = [title copy] ?: @"";
         _action = action;
-        _keyEquivalent = [key copy];
+        _keyEquivalent = [key copy] ?: @"";
         _mask = NSEventModifierFlagCommand;
+    }
+    return self;
+}
+- (id)copyWithZone:(NSZone *)zone {
+    NSMenuItem *c = [[[self class] allocWithZone:zone] initWithTitle:_title ?: @"" action:_action
+                                                       keyEquivalent:_keyEquivalent ?: @""];
+    c->_attributedTitle = [_attributedTitle copy];
+    c->_target = _target;
+    c->_mask = _mask;
+    c->_state = _state;
+    c->_tag = _tag;
+    c->_disabled = _disabled;
+    c->_hidden = _hidden;
+    c->_separator = _separator;
+    c->_alternate = _alternate;
+    c->_image = _image;
+    c->_toolTip = [_toolTip copy];
+    c->_representedObject = _representedObject;
+    c->_submenu = _submenu;
+    return c;
+}
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if (!coder.allowsKeyedCoding) return;
+    [coder encodeObject:_title ?: @"" forKey:@"NSTitle"];
+    [coder encodeObject:_keyEquivalent ?: @"" forKey:@"NSKeyEquiv"];
+    [coder encodeInteger:(NSInteger)_mask forKey:@"NSKeyEquivModMask"];
+    [coder encodeInteger:_tag forKey:@"NSTag"];
+    [coder encodeInteger:_state forKey:@"NSState"];
+    [coder encodeBool:_disabled forKey:@"NSIsDisabled"];
+    [coder encodeBool:_hidden forKey:@"NSIsHidden"];
+    [coder encodeBool:_separator forKey:@"NSIsSeparator"];
+    [coder encodeBool:_alternate forKey:@"NSIsAlternate"];
+    if (_toolTip) [coder encodeObject:_toolTip forKey:@"NSToolTip"];
+    if (_submenu) [coder encodeObject:_submenu forKey:@"NSSubmenu"];
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    NSString *title = @"";
+    NSString *ke = @"";
+    if (coder.allowsKeyedCoding) {
+        id t = [coder containsValueForKey:@"NSTitle"] ? [coder decodeObjectForKey:@"NSTitle"] : nil;
+        if ([t isKindOfClass:[NSString class]]) title = t;
+        id k = [coder containsValueForKey:@"NSKeyEquiv"] ? [coder decodeObjectForKey:@"NSKeyEquiv"] : nil;
+        if ([k isKindOfClass:[NSString class]]) ke = k;
+    }
+    if (!(self = [self initWithTitle:title action:NULL keyEquivalent:ke])) return nil;
+    if (!coder.allowsKeyedCoding) return self;
+    if ([coder containsValueForKey:@"NSKeyEquivModMask"])
+        _mask = (NSEventModifierFlags)[coder decodeIntegerForKey:@"NSKeyEquivModMask"];
+    if ([coder containsValueForKey:@"NSTag"]) _tag = [coder decodeIntegerForKey:@"NSTag"];
+    if ([coder containsValueForKey:@"NSState"]) _state = [coder decodeIntegerForKey:@"NSState"];
+    if ([coder containsValueForKey:@"NSIsDisabled"]) _disabled = [coder decodeBoolForKey:@"NSIsDisabled"];
+    if ([coder containsValueForKey:@"NSIsHidden"]) _hidden = [coder decodeBoolForKey:@"NSIsHidden"];
+    if ([coder containsValueForKey:@"NSIsSeparator"]) _separator = [coder decodeBoolForKey:@"NSIsSeparator"];
+    if ([coder containsValueForKey:@"NSIsAlternate"]) _alternate = [coder decodeBoolForKey:@"NSIsAlternate"];
+    if ([coder containsValueForKey:@"NSToolTip"]) _toolTip = [[coder decodeObjectForKey:@"NSToolTip"] copy];
+    if ([coder containsValueForKey:@"NSSubmenu"]) {
+        id sub = [coder decodeObjectForKey:@"NSSubmenu"];
+        if ([sub isKindOfClass:[NSMenu class]]) _submenu = sub;
     }
     return self;
 }

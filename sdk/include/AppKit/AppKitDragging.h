@@ -117,6 +117,11 @@ APPKIT_EXTERN NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey
                                usingBlock:(void (^)(NSDraggingItem *draggingItem, NSInteger idx, BOOL *stop))block;
 @end
 
+@interface NSTableView (BittenDragSourceMask) <NSDraggingSource>
+- (void)setDraggingSourceOperationMask:(NSDragOperation)mask forLocal:(BOOL)isLocal;
+- (NSDragOperation)draggingSourceOperationMaskForLocal:(BOOL)isLocal;
+@end
+
 @interface NSView (NSDraggingSession)
 - (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items event:(NSEvent *)event
                                               source:(id<NSDraggingSource>)source;

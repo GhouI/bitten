@@ -33,6 +33,74 @@ void bitten_display_close(uint32_t window);
 int bitten_display_set_style(uint32_t window, uint32_t flags, int32_t level);
 void bitten_display_order_front(uint32_t window);
 
+/* Hold pending AppKit redraws during a screen-update transaction. */
+static pthread_mutex_t screenUpdateLock = PTHREAD_MUTEX_INITIALIZER;
+static NSUInteger screenUpdateDepth, screenUpdateGeneration;
+static NSHashTable<NSWindow *> *deferredScreenWindows;
+
+static NSArray<NSWindow *> *take_deferred_screen_windows_locked(void) {
+    NSArray<NSWindow *> *windows = deferredScreenWindows.allObjects;
+    deferredScreenWindows = nil;
+    return windows;
+}
+
+static void flush_deferred_screen_windows(NSArray<NSWindow *> *windows) {
+    if (!windows.count) return;
+    if ([NSThread isMainThread]) {
+        for (NSWindow *window in windows) [window displayIfNeeded];
+    } else {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            for (NSWindow *window in windows) [window displayIfNeeded];
+        });
+    }
+}
+
+void NSDisableScreenUpdates(void) {
+    NSUInteger generation = 0;
+    BOOL started = NO;
+    pthread_mutex_lock(&screenUpdateLock);
+    if (screenUpdateDepth++ == 0) {
+        generation = ++screenUpdateGeneration;
+        started = YES;
+    }
+    pthread_mutex_unlock(&screenUpdateLock);
+    if (!started) return;
+    /* As on macOS, an unmatched disable automatically re-enables after 1 s so
+     * the display cannot remain frozen indefinitely. */
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        NSArray<NSWindow *> *windows = nil;
+        pthread_mutex_lock(&screenUpdateLock);
+        if (screenUpdateDepth && generation == screenUpdateGeneration) {
+            screenUpdateDepth = 0;
+            windows = take_deferred_screen_windows_locked();
+        }
+        pthread_mutex_unlock(&screenUpdateLock);
+        flush_deferred_screen_windows(windows);
+    });
+}
+
+void NSEnableScreenUpdates(void) {
+    NSArray<NSWindow *> *windows = nil;
+    pthread_mutex_lock(&screenUpdateLock);
+    if (screenUpdateDepth && --screenUpdateDepth == 0) {
+        windows = take_deferred_screen_windows_locked();
+    }
+    pthread_mutex_unlock(&screenUpdateLock);
+    flush_deferred_screen_windows(windows);
+}
+
+static BOOL defer_screen_window(NSWindow *window) {
+    pthread_mutex_lock(&screenUpdateLock);
+    if (!screenUpdateDepth) {
+        pthread_mutex_unlock(&screenUpdateLock);
+        return NO;
+    }
+    if (!deferredScreenWindows) deferredScreenWindows = [NSHashTable weakObjectsHashTable];
+    [deferredScreenWindows addObject:window];
+    pthread_mutex_unlock(&screenUpdateLock);
+    return YES;
+}
+
 /* ---- NSGraphicsContext ---------------------------------------------------- */
 int bn_blend_mode_for_operation(NSCompositingOperation op);
 
@@ -757,6 +825,7 @@ static const char kFullKey;  /* @YES: the next frame repaints everything */
 }
 static const char kDrawingKey;
 - (void)_bn_displayPending {
+    if (defer_screen_window(self)) return;
     /* A display asked for while this window draws (a view changing the
      * window as it draws) comes after this frame, not inside it. */
     if ([objc_getAssociatedObject(self, &kDrawingKey) boolValue]) {

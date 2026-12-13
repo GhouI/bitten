@@ -267,6 +267,12 @@ static id nib_instantiate(struct nib_ctx *ctx, uint32_t idx) {
             return obj;
         }
     }
+    if ([effectiveCls isEqualToString:@"NSCustomView"]) {
+        NSString *custom = nib_obj_prop_string(ctx, idx, @"NSClassName");
+        Class candidate = custom.length ? NSClassFromString(custom) : nil;
+        if (!swapClass && candidate && [candidate isSubclassOfClass:[NSView class]]) swapClass = candidate;
+        effectiveCls = @"NSView";
+    }
 
     if ([effectiveCls isEqualToString:@"NSMenu"]) {
         NSString *title = nib_obj_prop_string(ctx, idx, @"NSTitle") ?: @"";
@@ -359,6 +365,37 @@ static id nib_instantiate(struct nib_ctx *ctx, uint32_t idx) {
                 ((void (*)(id, SEL, id))objc_msgSend)(cell, @selector(setContentView:), cv);
         }
         return cell;
+    }
+
+    if ([effectiveCls isEqualToString:@"NSLayoutConstraint"]) {
+        uint32_t first_ref = 0, second_ref = 0;
+        if (!nib_obj_ref(ctx, idx, @"NSFirstItem", &first_ref)) return nil;
+        id firstItem = nib_instantiate(ctx, first_ref);
+        if (!firstItem) return nil;
+        int64_t firstAttr = NSLayoutAttributeNotAnAttribute, secondAttr = NSLayoutAttributeNotAnAttribute,
+                rel = NSLayoutRelationEqual;
+        nib_obj_int(ctx, idx, @"NSFirstAttribute", &firstAttr);
+        nib_obj_int(ctx, idx, @"NSRelation", &rel);
+        id secondItem = nil;
+        if (nib_obj_ref(ctx, idx, @"NSSecondItem", &second_ref)) {
+            secondItem = nib_instantiate(ctx, second_ref);
+            nib_obj_int(ctx, idx, @"NSSecondAttribute", &secondAttr);
+        }
+        double mult = 1.0, constant = 0.0, prio = NSLayoutPriorityRequired;
+        nib_obj_double(ctx, idx, @"NSMultiplier", &mult);
+        nib_obj_double(ctx, idx, @"NSConstant", &constant);
+        NSLayoutConstraint *c = [NSLayoutConstraint constraintWithItem:firstItem
+                                                             attribute:(NSLayoutAttribute)firstAttr
+                                                             relatedBy:(NSLayoutRelation)rel
+                                                                toItem:secondItem
+                                                             attribute:(NSLayoutAttribute)secondAttr
+                                                            multiplier:mult
+                                                              constant:constant];
+        if (nib_obj_double(ctx, idx, @"NSPriority", &prio)) c.priority = (NSLayoutPriority)prio;
+        NSString *ident = nib_obj_prop_string(ctx, idx, @"NSIdentifier");
+        if (ident.length) c.identifier = ident;
+        if (c) ctx->instances[@(idx)] = c;
+        return c;
     }
 
     if ([effectiveCls isEqualToString:@"NSWindowTemplate"]) {
@@ -495,7 +532,7 @@ static id nib_instantiate(struct nib_ctx *ctx, uint32_t idx) {
                 tf.editable = editable;
                 tf.selectable = editable;
                 tf.bezeled = bezeled;
-                tf.bordered = bezeled;
+                if (!bezeled) tf.bordered = NO;
                 tf.drawsBackground = drawsBg || bezeled;
                 uint32_t f_ref = 0;
                 if (nib_obj_ref(ctx, cell_ref, @"NSSupport", &f_ref)) {
@@ -539,14 +576,63 @@ static id nib_instantiate(struct nib_ctx *ctx, uint32_t idx) {
             if (t && [v respondsToSelector:@selector(setTitle:)])
                 ((void (*)(id, SEL, id))objc_msgSend)(v, @selector(setTitle:), t);
         } else if ([v isKindOfClass:[NSScrollView class]]) {
+            NSScrollView *sv = (NSScrollView *)v;
+            int64_t sflags = 0;
+            BOOL hasFlags = nib_obj_int(ctx, idx, @"NSsFlags", &sflags);
+            if (hasFlags) {
+                sv.borderType = (NSBorderType)(sflags & 0x3);
+                sv.hasVerticalScroller = (sflags & 0x10) != 0;
+                sv.hasHorizontalScroller = (sflags & 0x20) != 0;
+                sv.autohidesScrollers = (sflags & 0x200) != 0;
+            }
+            uint32_t cv_ref = 0;
+            if (nib_obj_ref(ctx, idx, @"NSContentView", &cv_ref)) {
+                id cv = nib_instantiate(ctx, cv_ref);
+                if ([cv isKindOfClass:[NSClipView class]]) sv.contentView = cv;
+            }
+            uint32_t vs_ref = 0, hs_ref = 0;
+            if (nib_obj_ref(ctx, idx, @"NSVScroller", &vs_ref)) {
+                id vs = nib_instantiate(ctx, vs_ref);
+                if ([vs isKindOfClass:[NSScroller class]]) {
+                    sv.verticalScroller = vs;
+                    if (!hasFlags) sv.hasVerticalScroller = YES;
+                }
+            }
+            if (nib_obj_ref(ctx, idx, @"NSHScroller", &hs_ref)) {
+                id hs = nib_instantiate(ctx, hs_ref);
+                if ([hs isKindOfClass:[NSScroller class]]) {
+                    sv.horizontalScroller = hs;
+                    if (!hasFlags) sv.hasHorizontalScroller = YES;
+                }
+            }
             uint32_t doc_ref = 0;
-            if (nib_obj_ref(ctx, idx, @"NSDocumentView", &doc_ref)) {
+            if (nib_obj_ref(ctx, idx, @"NSDocumentView", &doc_ref) ||
+                nib_obj_ref(ctx, idx, @"NSDocView", &doc_ref)) {
                 id dv = nib_instantiate(ctx, doc_ref);
-                if ([dv isKindOfClass:[NSView class]]) ((NSScrollView *)v).documentView = dv;
+                if ([dv isKindOfClass:[NSView class]] && dv != sv) sv.documentView = dv;
+            }
+        } else if ([v isKindOfClass:[NSClipView class]]) {
+            uint32_t doc_ref = 0;
+            if (nib_obj_ref(ctx, idx, @"NSDocView", &doc_ref) ||
+                nib_obj_ref(ctx, idx, @"NSDocumentView", &doc_ref)) {
+                id doc = nib_instantiate(ctx, doc_ref);
+                if ([doc isKindOfClass:[NSView class]] && doc != v) ((NSClipView *)v).documentView = doc;
             }
         }
 
         nib_populate_subviews(ctx, idx, v);
+        NSString *boundsStr = nib_obj_prop_string(ctx, idx, @"NSBounds");
+        if (boundsStr.length) v.bounds = NSRectFromString(boundsStr);
+        BOOL tamic = YES;
+        if (nib_obj_bool(ctx, idx, @"NSViewTranslatesAutoresizingMaskIntoConstraints", &tamic))
+            v.translatesAutoresizingMaskIntoConstraints = tamic;
+        uint32_t cons_ref = 0;
+        if (nib_obj_ref(ctx, idx, @"NSViewConstraints", &cons_ref)) {
+            for (NSNumber *n in nib_array_refs(ctx, cons_ref)) {
+                id c = nib_instantiate(ctx, n.unsignedIntValue);
+                if ([c isKindOfClass:[NSLayoutConstraint class]]) [v addConstraint:c];
+            }
+        }
         if ([effectiveCls isEqualToString:@"NSGridView"]) {
             uint32_t rows_ref = 0;
             if (nib_obj_ref(ctx, idx, @"NSGrid_rows", &rows_ref)) {
@@ -566,8 +652,13 @@ static void nib_populate_subviews(struct nib_ctx *ctx, uint32_t idx, NSView *vie
     for (NSNumber *n in nib_array_refs(ctx, subs_ref)) {
         id sub = nib_instantiate(ctx, n.unsignedIntValue);
         if ([sub isKindOfClass:[NSView class]] && sub != view && ((NSView *)sub).superview != view) {
-            if ([view isKindOfClass:[NSScrollView class]] && [sub isKindOfClass:[NSClipView class]]) continue;
-            [view addSubview:sub];
+            if ([view isKindOfClass:[NSScrollView class]] && [sub isKindOfClass:[NSClipView class]]) {
+                ((NSScrollView *)view).contentView = sub;
+            } else if ([view isKindOfClass:[NSClipView class]] && !((NSClipView *)view).documentView) {
+                ((NSClipView *)view).documentView = sub;
+            } else {
+                [view addSubview:sub];
+            }
         }
     }
 }
@@ -1037,20 +1128,176 @@ id _bn_storyboard_instantiate_nib(NSString *nibDirOrFile, NSBundle *bundle, NSSt
     return obj;
 }
 
+/* Translate an NSKeyedArchiver property-list graph into the same object and
+ * property tables used by the NIBArchive decoder, preserving object indices so
+ * outlets, actions and view hierarchy share identity. */
+static uint32_t nib_keyed_index(id value, NSUInteger count) {
+    if (![value isKindOfClass:[NSDictionary class]] || [value count] != 1) return 0;
+    NSNumber *uid = value[@"CF$UID"];
+    if (![uid isKindOfClass:[NSNumber class]]) return 0;
+    NSUInteger i = uid.unsignedIntegerValue;
+    return i < count ? (uint32_t)i : 0;
+}
+
+static BOOL nib_parse_keyed(NSData *data, struct nib_ctx *ctx, NSMutableArray *backing) {
+    id plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+    if (![plist isKindOfClass:[NSDictionary class]] ||
+        ![plist[@"$archiver"] isEqual:@"NSKeyedArchiver"]) return NO;
+    NSArray *objects = plist[@"$objects"];
+    if (![objects isKindOfClass:[NSArray class]] || objects.count < 2 || objects.count > 100000) return NO;
+    id top = plist[@"$top"];
+    if (![top isKindOfClass:[NSDictionary class]]) return NO;
+
+    uint32_t root = nib_keyed_index(top[@"IB.objectdata"], objects.count);
+    if (!root) {
+        for (id val in ((NSDictionary *)top).allValues) {
+            uint32_t cand = nib_keyed_index(val, objects.count);
+            if (!cand || ![objects[cand] isKindOfClass:[NSDictionary class]]) continue;
+            uint32_t ci = nib_keyed_index(objects[cand][@"$class"], objects.count);
+            id cls = ci ? objects[ci] : nil;
+            if ([cls isKindOfClass:[NSDictionary class]] &&
+                [cls[@"$classname"] isEqual:@"NSIBObjectData"]) {
+                root = cand;
+                break;
+            }
+        }
+    }
+    if (!root) return NO;
+
+    size_t capacity = objects.count;
+    for (id object in objects) {
+        if (![object isKindOfClass:[NSDictionary class]]) continue;
+        capacity += [object count];
+        id members = object[@"NS.objects"];
+        if ([members isKindOfClass:[NSArray class]]) capacity += [members count];
+        if (capacity > 500000) return NO;
+    }
+
+    struct nib_obj *objs = calloc(objects.count, sizeof(*objs));
+    struct nib_val *vals = calloc(capacity ?: 1, sizeof(*vals));
+    if (!objs || !vals) { free(objs); free(vals); return NO; }
+
+    NSMutableArray<NSString *> *classes = [NSMutableArray arrayWithObject:@""];
+    NSMutableArray<NSString *> *keys = [NSMutableArray arrayWithArray:@[@"NS.bytes", @"UINibEncoderEmptyKey"]];
+    NSMutableDictionary<NSString *, NSNumber *> *classIndices = [NSMutableDictionary dictionaryWithObject:@0 forKey:@""];
+    NSMutableDictionary<NSString *, NSNumber *> *keyIndices =
+        [NSMutableDictionary dictionaryWithDictionary:@{@"NS.bytes" : @0, @"UINibEncoderEmptyKey" : @1}];
+    uint32_t n = 0;
+
+    for (uint32_t i = 1; i < objects.count; i++) {
+        id object = objects[i];
+        objs[i].val_idx = n;
+        if ([object isKindOfClass:[NSString class]]) {
+            NSData *utf8 = [object dataUsingEncoding:NSUTF8StringEncoding];
+            if (utf8 && n < capacity) {
+                [backing addObject:utf8];
+                vals[n++] = (struct nib_val){ .key_idx = 0, .type = 8, .bytes = utf8.bytes, .blen = utf8.length };
+            }
+        } else if ([object isKindOfClass:[NSData class]]) {
+            NSData *raw = object;
+            if (n < capacity) {
+                [backing addObject:raw];
+                vals[n++] = (struct nib_val){ .key_idx = 0, .type = 8, .bytes = raw.bytes, .blen = raw.length };
+            }
+        } else if ([object isKindOfClass:[NSDictionary class]]) {
+            uint32_t ci = nib_keyed_index(object[@"$class"], objects.count);
+            id cls = ci ? objects[ci] : nil;
+            id name = [cls isKindOfClass:[NSDictionary class]] ? cls[@"$classname"] : nil;
+            if ([name isKindOfClass:[NSString class]]) {
+                NSNumber *index = classIndices[name];
+                if (!index) {
+                    classIndices[name] = index = @(classes.count);
+                    [classes addObject:name];
+                }
+                objs[i].cls_idx = index.unsignedIntValue;
+            }
+            for (NSString *key in object) {
+                if ([key isEqualToString:@"$class"]) continue;
+                id value = object[key];
+                if ([key isEqualToString:@"NS.objects"] && [value isKindOfClass:[NSArray class]]) {
+                    for (id member in value) {
+                        uint32_t ref = nib_keyed_index(member, objects.count);
+                        if (ref && n < capacity)
+                            vals[n++] = (struct nib_val){ .key_idx = 1, .type = 10, .ref_idx = ref };
+                    }
+                    continue;
+                }
+                if ([key isEqualToString:@"NS.string"] && [value isKindOfClass:[NSString class]]) {
+                    NSData *utf8 = [value dataUsingEncoding:NSUTF8StringEncoding];
+                    if (utf8 && n < capacity) {
+                        [backing addObject:utf8];
+                        vals[n++] = (struct nib_val){ .key_idx = 0, .type = 8, .bytes = utf8.bytes, .blen = utf8.length };
+                    }
+                    continue;
+                }
+                if ([value isKindOfClass:[NSData class]]) {
+                    NSNumber *index = keyIndices[key];
+                    if (!index) {
+                        keyIndices[key] = index = @(keys.count);
+                        [keys addObject:key];
+                    }
+                    NSData *raw = value;
+                    if (n < capacity) {
+                        [backing addObject:raw];
+                        vals[n++] = (struct nib_val){ .key_idx = index.unsignedIntValue, .type = 8,
+                                                      .bytes = raw.bytes, .blen = raw.length };
+                    }
+                    continue;
+                }
+                uint32_t ref = nib_keyed_index(value, objects.count);
+                BOOL number = [value isKindOfClass:[NSNumber class]];
+                if (!ref && !number) continue;
+                NSNumber *index = keyIndices[key];
+                if (!index) {
+                    keyIndices[key] = index = @(keys.count);
+                    [keys addObject:key];
+                }
+                struct nib_val v = { .key_idx = index.unsignedIntValue };
+                if (ref) {
+                    v.type = 10;
+                    v.ref_idx = ref;
+                } else {
+                    const char *t = [value objCType];
+                    if (t && (t[0] == 'f' || t[0] == 'd')) {
+                        v.type = 7;
+                        v.fval = [value doubleValue];
+                    } else {
+                        v.type = 3;
+                        v.intval = (uint64_t)[value longLongValue];
+                    }
+                }
+                if (n < capacity) vals[n++] = v;
+            }
+        }
+        objs[i].val_cnt = n - objs[i].val_idx;
+    }
+
+    if (![classes[objs[root].cls_idx] isEqualToString:@"NSIBObjectData"]) {
+        free(objs);
+        free(vals);
+        return NO;
+    }
+    *ctx = (struct nib_ctx){ objs, (uint32_t)objects.count, vals, n, classes, keys,
+                             [NSMutableDictionary dictionary], nil, UINT32_MAX };
+    return YES;
+}
+
 BOOL _bn_load_nib_at_path(NSString *nibDirOrFile, id owner, NSArray **topLevelObjects) {
     NSString *file = nib_resolve_file(nibDirOrFile);
     if (!file) return NO;
     NSData *data = [NSData dataWithContentsOfFile:file];
     if (!data) return NO;
-    if (data.length < 10 || memcmp(data.bytes, "NIBArchive", 10) != 0) {
-        if (topLevelObjects) *topLevelObjects = @[];
-        if ([owner respondsToSelector:@selector(awakeFromNib)])
-            ((void (*)(id, SEL))objc_msgSend)(owner, @selector(awakeFromNib));
-        return YES;
-    }
 
     struct nib_ctx ctx;
-    if (!nib_parse_archive(data, &ctx)) return NO;
+    __attribute__((objc_precise_lifetime)) NSMutableArray *backing = [NSMutableArray array];
+    if (data.length >= 10 && memcmp(data.bytes, "NIBArchive", 10) == 0) {
+        if (!nib_parse_archive(data, &ctx)) return NO;
+    } else if ((data.length >= 8 && memcmp(data.bytes, "bplist00", 8) == 0) ||
+               (data.length >= 5 && memcmp(data.bytes, "<?xml", 5) == 0)) {
+        if (!nib_parse_keyed(data, &ctx, backing)) return NO;
+    } else {
+        return NO;
+    }
     ctx.owner = owner;
 
     /* Find File's Owner object index (NSIBObjectData.NSRoot). */
@@ -1112,12 +1359,15 @@ BOOL _bn_load_nib_at_path(NSString *nibDirOrFile, id owner, NSArray **topLevelOb
         }
     }
 
-    /* 4. Call -awakeFromNib on instantiated objects and owner. */
+    /* 4. Call -awakeFromNib once on each instantiated object, then on owner. */
+    NSHashTable *awakened = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
     for (id obj in [ctx.instances.allValues copy]) {
-        if (obj != owner && [obj respondsToSelector:@selector(awakeFromNib)])
+        if (obj == owner || [awakened containsObject:obj]) continue;
+        [awakened addObject:obj];
+        if ([obj respondsToSelector:@selector(awakeFromNib)])
             ((void (*)(id, SEL))objc_msgSend)(obj, @selector(awakeFromNib));
     }
-    if ([owner respondsToSelector:@selector(awakeFromNib)])
+    if (owner && [owner respondsToSelector:@selector(awakeFromNib)])
         ((void (*)(id, SEL))objc_msgSend)(owner, @selector(awakeFromNib));
 
     if (topLevelObjects) *topLevelObjects = topObjs;

@@ -13,6 +13,23 @@ NSImage *bn_asset_catalog_image(NSBundle *bundle, NSString *name);
 
 /* ---- views ---- */
 
+@interface BNCompatWeakView : NSObject {
+  @public
+    __weak NSView *view;
+}
+@end
+@implementation BNCompatWeakView
++ (instancetype)boxWith:(NSView *)v {
+    if (!v) return nil;
+    BNCompatWeakView *b = [self new];
+    b->view = v;
+    return b;
+}
+@end
+
+static const char kNextKeyViewKey;
+static const char kPrevKeyViewKey;
+
 @implementation NSView (BittenCompat)
 - (NSEdgeInsets)alignmentRectInsets { return NSEdgeInsetsMake(0, 0, 0, 0); }
 - (NSRect)alignmentRectForFrame:(NSRect)frame {
@@ -32,7 +49,51 @@ NSImage *bn_asset_catalog_image(NSBundle *bundle, NSString *name);
 - (void)setAutoresizesSubviews:(BOOL)b {
     objc_setAssociatedObject(self, @selector(autoresizesSubviews), @(b), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-- (BOOL)canBecomeKeyView { return self.acceptsFirstResponder && !self.isHidden; }
+- (BOOL)canBecomeKeyView {
+    if (self.isHiddenOrHasHiddenAncestor || !self.acceptsFirstResponder) return NO;
+    if ([self isKindOfClass:[NSControl class]] && !((NSControl *)self).isEnabled) return NO;
+    return YES;
+}
+- (NSView *)nextKeyView {
+    BNCompatWeakView *b = objc_getAssociatedObject(self, &kNextKeyViewKey);
+    return b ? b->view : nil;
+}
+- (NSView *)previousKeyView {
+    BNCompatWeakView *b = objc_getAssociatedObject(self, &kPrevKeyViewKey);
+    return b ? b->view : nil;
+}
+- (void)_bn_setPreviousKeyView:(NSView *)v {
+    objc_setAssociatedObject(self, &kPrevKeyViewKey, [BNCompatWeakView boxWith:v], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (void)setNextKeyView:(NSView *)next {
+    NSView *oldNext = self.nextKeyView;
+    if (oldNext == next) return;
+    if (oldNext && oldNext.previousKeyView == self) [oldNext _bn_setPreviousKeyView:nil];
+    objc_setAssociatedObject(self, &kNextKeyViewKey, [BNCompatWeakView boxWith:next], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (next) [next _bn_setPreviousKeyView:self];
+}
+- (NSView *)nextValidKeyView {
+    NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    NSView *v = self.nextKeyView;
+    while (v && ![seen containsObject:v]) {
+        [seen addObject:v];
+        if (v.canBecomeKeyView) return v;
+        if (v == self) break;
+        v = v.nextKeyView;
+    }
+    return nil;
+}
+- (NSView *)previousValidKeyView {
+    NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    NSView *v = self.previousKeyView;
+    while (v && ![seen containsObject:v]) {
+        [seen addObject:v];
+        if (v.canBecomeKeyView) return v;
+        if (v == self) break;
+        v = v.previousKeyView;
+    }
+    return nil;
+}
 - (BOOL)mouseDownCanMoveWindow { return NO; }
 - (void)viewDidMoveToSuperview {}
 - (void)viewDidHide {}
@@ -91,18 +152,29 @@ NSImage *bn_asset_catalog_image(NSBundle *bundle, NSString *name);
 - (void)disableCursorRects {}
 - (void)enableCursorRects {}
 - (void)invalidateCursorRectsForView:(NSView *)view {}
-/* The key-view loop as AppKit makes it without full keyboard access: the
- * text fields, text views and tables that take keyboard focus, in reading
- * order (top to bottom, then left to right) through the window. */
+/* The key-view loop: eligible key views in reading order (top to bottom,
+ * then left to right) through the window. */
+static void bn_clear_key_view_links(NSView *v) {
+    if (!v) return;
+    objc_setAssociatedObject(v, &kNextKeyViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(v, &kPrevKeyViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (NSView *sub in v.subviews) bn_clear_key_view_links(sub);
+}
 static void bn_collect_key_views(NSView *v, NSMutableArray<NSView *> *out) {
     if (v.isHidden) return;
     BOOL takes = NO;
-    if ([v isKindOfClass:[NSTextField class]]) takes = ((NSTextField *)v).isEditable && ((NSTextField *)v).isEnabled;
-    else if ([v isKindOfClass:[NSTextView class]]) takes = ((NSTextView *)v).isEditable && !((NSTextView *)v).isFieldEditor;
-    else {
+    if ([v isKindOfClass:[NSTextField class]]) {
+        takes = ((NSTextField *)v).isEditable && ((NSTextField *)v).isEnabled && v.canBecomeKeyView;
+    } else if ([v isKindOfClass:[NSTextView class]]) {
+        takes = ((NSTextView *)v).isEditable && !((NSTextView *)v).isFieldEditor && v.canBecomeKeyView;
+    } else if ([v isKindOfClass:[NSButton class]]) {
+        takes = NO;
+    } else if ([v isKindOfClass:[NSControl class]]) {
         static Class table;
         if (!table) table = NSClassFromString(@"NSTableView");
-        if (table && [v isKindOfClass:table]) takes = YES;
+        takes = table && [v isKindOfClass:table] && ((NSControl *)v).isEnabled && v.canBecomeKeyView;
+    } else {
+        takes = v.canBecomeKeyView;
     }
     if (takes && v.window) [out addObject:v];
     for (NSView *sub in v.subviews) bn_collect_key_views(sub, out);
@@ -127,10 +199,34 @@ static void bn_collect_key_views(NSView *v, NSMutableArray<NSView *> *out) {
         return (NSView *)((NSTextView *)fr).delegate;
     return [fr isKindOfClass:[NSView class]] ? fr : nil;
 }
+- (void)recalculateKeyViewLoop {
+    /* Flush pending layout, rebuild the circular nextKeyView/previousKeyView
+     * chain from live geometry, and migrate focus only if the currently
+     * focused view was removed or hidden. */
+    [self.contentView layoutSubtreeIfNeeded];
+    bn_clear_key_view_links(self.contentView);
+    NSArray<NSView *> *loop = [self _bn_keyViewLoop];
+    for (NSUInteger i = 0; i < loop.count; i++) {
+        loop[i].nextKeyView = loop[(i + 1) % loop.count];
+    }
+    NSView *focused = [self _bn_focusedKeyView];
+    if (!focused) return;
+    BOOL available = focused.window == self && !focused.isHiddenOrHasHiddenAncestor;
+    if (!available) [self makeFirstResponder:loop.firstObject];
+}
 - (void)_bn_selectKeyView:(NSInteger)step {
+    if (self.autorecalculatesKeyViewLoop) [self recalculateKeyViewLoop];
+    NSView *focused = [self _bn_focusedKeyView];
+    if (focused) {
+        NSView *next = step > 0 ? focused.nextValidKeyView : focused.previousValidKeyView;
+        if (next && next.window == self) {
+            [self makeFirstResponder:next];
+            return;
+        }
+    }
     NSArray<NSView *> *loop = [self _bn_keyViewLoop];
     if (!loop.count) return;
-    NSUInteger at = [loop indexOfObjectIdenticalTo:[self _bn_focusedKeyView]];
+    NSUInteger at = [loop indexOfObjectIdenticalTo:focused];
     NSUInteger next = at == NSNotFound ? (step > 0 ? 0 : loop.count - 1)
                                        : (at + loop.count + (NSUInteger)(step > 0 ? 1 : loop.count - 1)) % loop.count;
     [self makeFirstResponder:loop[next]];
@@ -138,11 +234,23 @@ static void bn_collect_key_views(NSView *v, NSMutableArray<NSView *> *out) {
 - (void)selectNextKeyView:(id)sender { [self _bn_selectKeyView:1]; }
 - (void)selectPreviousKeyView:(id)sender { [self _bn_selectKeyView:-1]; }
 - (void)selectKeyViewFollowingView:(NSView *)view {
+    if (self.autorecalculatesKeyViewLoop) [self recalculateKeyViewLoop];
+    NSView *next = view.nextValidKeyView;
+    if (next && next.window == self) {
+        [self makeFirstResponder:next];
+        return;
+    }
     NSArray<NSView *> *loop = [self _bn_keyViewLoop];
     NSUInteger at = [loop indexOfObjectIdenticalTo:view];
     if (loop.count) [self makeFirstResponder:loop[at == NSNotFound ? 0 : (at + 1) % loop.count]];
 }
 - (void)selectKeyViewPrecedingView:(NSView *)view {
+    if (self.autorecalculatesKeyViewLoop) [self recalculateKeyViewLoop];
+    NSView *prev = view.previousValidKeyView;
+    if (prev && prev.window == self) {
+        [self makeFirstResponder:prev];
+        return;
+    }
     NSArray<NSView *> *loop = [self _bn_keyViewLoop];
     NSUInteger at = [loop indexOfObjectIdenticalTo:view];
     if (loop.count) [self makeFirstResponder:loop[at == NSNotFound ? loop.count - 1 : (at + loop.count - 1) % loop.count]];
@@ -268,6 +376,10 @@ static const char kPresentingKey, kSheetWindowKey;
 
 /* ---- drawing variants ---- */
 
+@interface NSImage (BittenDrawInternal)
+- (void)_bn_drawInRect:(NSRect)dst fromRect:(NSRect)src operation:(NSCompositingOperation)op fraction:(CGFloat)alpha;
+@end
+
 @implementation NSImage (BittenCompat)
 - (void)drawInRect:(NSRect)dst fromRect:(NSRect)src operation:(NSCompositingOperation)op fraction:(CGFloat)alpha
     respectFlipped:(BOOL)respect hints:(NSDictionary *)hints {
@@ -281,12 +393,12 @@ static const char kPresentingKey, kSheetWindowKey;
         /* y now runs up: say so, or what draws by the context's flippedness
          * (symbols, drawing handlers) turns upside down */
         [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:NO]];
-        [self drawInRect:dst fromRect:src operation:op fraction:alpha];
+        [self _bn_drawInRect:dst fromRect:src operation:op fraction:alpha];
         [NSGraphicsContext setCurrentContext:g];
         CGContextRestoreGState(c);
         return;
     }
-    [self drawInRect:dst fromRect:src operation:op fraction:alpha];
+    [self _bn_drawInRect:dst fromRect:src operation:op fraction:alpha];
 }
 - (id)layerContentsForContentsScale:(CGFloat)scale {
     NSRect r = NSMakeRect(0, 0, self.size.width, self.size.height);
