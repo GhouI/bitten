@@ -81,7 +81,9 @@ CF_TYPE_ID(SecCode, CF_SEC_CODE);
 CF_TYPE_ID(SecStaticCode, CF_SEC_CODE);
 
 static OSStatus d_SecStaticCodeCreateWithPath(const void *url, uint32_t flags, struct sec_code **out) {
-    if (!url || !out || d_CFGetTypeID(url) != CF_URL) return ERR_PARAM;
+    if (!out) return ERR_PARAM;
+    *out = NULL;
+    if (!url || d_CFGetTypeID(url) != CF_URL) return ERR_PARAM;
     struct sec_code *c = cf_alloc(NULL, sizeof *c, CF_SEC_CODE, &code_ops);
     if (!c) return -108;
     c->url = d_CFRetain(url);
@@ -99,6 +101,7 @@ DX_FN(SecStaticCodeCreateWithPathAndAttributes);
 /* The running program: a code object without a path. */
 static OSStatus d_SecCodeCopySelf(uint32_t flags, struct sec_code **out) {
     if (!out) return ERR_PARAM;
+    *out = NULL;
     struct sec_code *c = cf_alloc(NULL, sizeof *c, CF_SEC_CODE, &code_ops);
     if (!c) return -108;
     *out = c;
@@ -107,7 +110,9 @@ static OSStatus d_SecCodeCopySelf(uint32_t flags, struct sec_code **out) {
 DX_FN(SecCodeCopySelf);
 
 static OSStatus d_SecCodeCopyStaticCode(struct sec_code *code, uint32_t flags, struct sec_code **out) {
-    if (!code || !out || d_CFGetTypeID(code) != CF_SEC_CODE) return ERR_CS_OBJECT_REQUIRED;
+    if (!out) return ERR_PARAM;
+    *out = NULL;
+    if (!code || d_CFGetTypeID(code) != CF_SEC_CODE) return ERR_CS_OBJECT_REQUIRED;
     *out = (struct sec_code *)d_CFRetain(code);
     return 0;
 }
@@ -115,7 +120,9 @@ DX_FN(SecCodeCopyStaticCode);
 
 /* Unsigned: an empty dictionary (Apple's has no "unique" for unsigned code). */
 static OSStatus d_SecCodeCopySigningInformation(struct sec_code *code, uint32_t flags, struct cf_dict **info) {
-    if (!code || !info || d_CFGetTypeID(code) != CF_SEC_CODE) return ERR_CS_OBJECT_REQUIRED;
+    if (!info) return ERR_PARAM;
+    *info = NULL;
+    if (!code || d_CFGetTypeID(code) != CF_SEC_CODE) return ERR_CS_OBJECT_REQUIRED;
     *info = empty_dict();
     return 0;
 }
@@ -128,20 +135,67 @@ static OSStatus d_SecCodeCopyDesignatedRequirement(struct sec_code *code, uint32
 }
 DX_FN(SecCodeCopyDesignatedRequirement);
 
+static OSStatus d_SecRequirementCreateWithString(const void *text, uint32_t flags, const void **req) {
+    if (!req) return ERR_PARAM;
+    *req = NULL;
+    if (!text || flags || d_CFGetTypeID(text) != CF_STRING) return ERR_PARAM;
+    /* No Darwin code-requirement compiler or trust engine is available;
+     * fail closed rather than returning a NULL or placeholder requirement. */
+    return ERR_UNIMPLEMENTED;
+}
+DX_FN(SecRequirementCreateWithString);
+
+static OSStatus d_SecRequirementCreateWithStringAndErrors(const void *text, uint32_t flags,
+                                                          struct cf_error **error, const void **req) {
+    if (error) *error = NULL;
+    if (!req) {
+        set_error(error, ERR_PARAM);
+        return ERR_PARAM;
+    }
+    *req = NULL;
+    if (!text || flags || d_CFGetTypeID(text) != CF_STRING) {
+        set_error(error, ERR_PARAM);
+        return ERR_PARAM;
+    }
+    set_error(error, ERR_UNIMPLEMENTED);
+    return ERR_UNIMPLEMENTED;
+}
+DX_FN(SecRequirementCreateWithStringAndErrors);
+
+static OSStatus d_SecRequirementCreateWithData(const void *data, uint32_t flags, const void **req) {
+    if (!req) return ERR_PARAM;
+    *req = NULL;
+    if (!data || flags || d_CFGetTypeID(data) != CF_DATA) return ERR_PARAM;
+    return ERR_UNIMPLEMENTED;
+}
+DX_FN(SecRequirementCreateWithData);
+
 static OSStatus d_SecStaticCodeCheckValidity(struct sec_code *code, uint32_t flags, const void *req) {
+    if (!code || d_CFGetTypeID(code) != CF_SEC_CODE) return ERR_CS_OBJECT_REQUIRED;
     return ERR_CS_UNSIGNED;
 }
 DX_FN(SecStaticCodeCheckValidity);
 static OSStatus d_SecStaticCodeCheckValidityWithErrors(struct sec_code *code, uint32_t flags, const void *req,
                                                        struct cf_error **error) {
-    set_error(error, ERR_CS_UNSIGNED);
-    return ERR_CS_UNSIGNED;
+    if (error) *error = NULL;
+    OSStatus status = (!code || d_CFGetTypeID(code) != CF_SEC_CODE) ? ERR_CS_OBJECT_REQUIRED : ERR_CS_UNSIGNED;
+    set_error(error, status);
+    return status;
 }
 DX_FN(SecStaticCodeCheckValidityWithErrors);
 static OSStatus d_SecCodeCheckValidity(struct sec_code *code, uint32_t flags, const void *req) {
+    if (!code || d_CFGetTypeID(code) != CF_SEC_CODE) return ERR_CS_OBJECT_REQUIRED;
     return ERR_CS_UNSIGNED;
 }
 DX_FN(SecCodeCheckValidity);
+static OSStatus d_SecCodeCheckValidityWithErrors(struct sec_code *code, uint32_t flags, const void *req,
+                                                 struct cf_error **error) {
+    if (error) *error = NULL;
+    OSStatus status = (!code || d_CFGetTypeID(code) != CF_SEC_CODE) ? ERR_CS_OBJECT_REQUIRED : ERR_CS_UNSIGNED;
+    set_error(error, status);
+    return status;
+}
+DX_FN(SecCodeCheckValidityWithErrors);
 
 /* ---- authorization: refs exist, rights are denied ---- */
 
