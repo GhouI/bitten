@@ -595,22 +595,10 @@ static NSMutableDictionary<NSString *, NSValueTransformer *> *vt_registry;
 - (void)cancel {}
 @end
 
-@interface NSIndexSet : NSObject <NSCopying> {
+@interface NSIndexSet () {
   @protected
     NSMutableArray<NSNumber *> *_items;
 }
-+ (instancetype)indexSet;
-+ (instancetype)indexSetWithIndex:(NSUInteger)value;
-+ (instancetype)indexSetWithIndexesInRange:(NSRange)range;
-- (instancetype)initWithIndex:(NSUInteger)value;
-- (instancetype)initWithIndexesInRange:(NSRange)range;
-- (instancetype)initWithIndexSet:(NSIndexSet *)indexSet;
-@property (readonly) NSUInteger count;
-@property (readonly) NSUInteger firstIndex;
-@property (readonly) NSUInteger lastIndex;
-- (BOOL)containsIndex:(NSUInteger)value;
-- (NSUInteger)indexGreaterThanIndex:(NSUInteger)value;
-- (void)enumerateIndexesUsingBlock:(void (^)(NSUInteger idx, BOOL *stop))block;
 @end
 
 @implementation NSIndexSet
@@ -628,6 +616,11 @@ static NSMutableDictionary<NSString *, NSValueTransformer *> *vt_registry;
     return self;
 }
 - (instancetype)initWithIndexesInRange:(NSRange)range {
+    if (range.length > 0 && range.location > NSUIntegerMax - range.length) {
+        [NSException raise:NSRangeException format:@"NSIndexSet range {%lu, %lu} overflows",
+                     (unsigned long)range.location, (unsigned long)range.length];
+        return nil;
+    }
     self = [self init];
     if (self) {
         for (NSUInteger i = 0; i < range.length; i++) [_items addObject:@(range.location + i)];
@@ -670,18 +663,12 @@ static NSMutableDictionary<NSString *, NSValueTransformer *> *vt_registry;
     }
 }
 - (id)copyWithZone:(NSZone *)zone { return [[NSIndexSet alloc] initWithIndexSet:self]; }
+- (id)mutableCopyWithZone:(NSZone *)zone { return [[NSMutableIndexSet alloc] initWithIndexSet:self]; }
 - (BOOL)isEqual:(id)other {
     if (other == self) return YES;
     if (![other isKindOfClass:[NSIndexSet class]]) return NO;
     return [_items isEqualToArray:((NSIndexSet *)other)->_items];
 }
-@end
-
-@interface NSMutableIndexSet : NSIndexSet
-- (void)addIndex:(NSUInteger)value;
-- (void)removeIndex:(NSUInteger)value;
-- (void)addIndexesInRange:(NSRange)range;
-- (void)removeAllIndexes;
 @end
 
 @implementation NSMutableIndexSet
@@ -900,16 +887,33 @@ static int64_t bn_days_from_civil(int64_t y, int64_t m, int64_t d) {
     return era * 146097 + (int64_t)doe - 719468;
 }
 
-@interface NSDateComponents : NSObject <NSCopying>
-@property (copy) id calendar;
-@property (copy) NSTimeZone *timeZone;
-@property NSInteger era, year, month, day, hour, minute, second, nanosecond;
-@property NSInteger weekday, weekdayOrdinal, quarter, weekOfMonth, weekOfYear, yearForWeekOfYear;
-@property BOOL leapMonth;
-@property (readonly, copy) NSDate *date;
-- (NSInteger)valueForComponent:(NSUInteger)unit;
-- (void)setValue:(NSInteger)value forComponent:(NSUInteger)unit;
-@end
+static NSInteger bn_weekday_from_days(int64_t z) {
+    /* 1970-01-01 was Thursday (5 in Sunday=1..Saturday=7). */
+    int64_t wd = (z + 4) % 7;
+    if (wd < 0) wd += 7;
+    return (NSInteger)(wd + 1);
+}
+
+static BOOL bn_is_week_unit(NSCalendarUnit u) {
+    return u == NSCalendarUnitWeekOfMonth || u == NSCalendarUnitWeekOfYear || u == (1UL << 8);
+}
+
+static NSUInteger bn_ordinality_in_days(NSCalendarUnit smaller, NSUInteger day1,
+                                        NSInteger hr, NSInteger mn, NSInteger sc, NSInteger ns) {
+    NSUInteger d0 = day1 - 1;
+    switch (smaller) {
+    case NSCalendarUnitDay: return day1;
+    case NSCalendarUnitHour: return d0 * 24 + (NSUInteger)hr + 1;
+    case NSCalendarUnitMinute: return (d0 * 24 + (NSUInteger)hr) * 60 + (NSUInteger)mn + 1;
+    case NSCalendarUnitSecond: return ((d0 * 24 + (NSUInteger)hr) * 60 + (NSUInteger)mn) * 60 + (NSUInteger)sc + 1;
+    case NSCalendarUnitNanosecond: {
+        uint64_t secs = ((uint64_t)d0 * 24 + (uint64_t)hr) * 3600 + (uint64_t)mn * 60 + (uint64_t)sc;
+        if (secs > (UINT64_MAX - 1 - (uint64_t)ns) / 1000000000ULL) return NSNotFound;
+        return (NSUInteger)(secs * 1000000000ULL + (uint64_t)ns + 1);
+    }
+    default: return NSNotFound;
+    }
+}
 
 @implementation NSDateComponents
 - (instancetype)init {
@@ -919,41 +923,41 @@ static int64_t bn_days_from_civil(int64_t y, int64_t m, int64_t d) {
     }
     return self;
 }
-- (NSInteger)valueForComponent:(NSUInteger)u {
+- (NSInteger)valueForComponent:(NSCalendarUnit)u {
     switch (u) {
-    case 2: return _era;
-    case 4: return _year;
-    case 8: return _month;
-    case 16: return _day;
-    case 32: return _hour;
-    case 64: return _minute;
-    case 128: return _second;
-    case 512: return _weekday;
-    case 1024: return _weekdayOrdinal;
-    case 2048: return _quarter;
-    case 4096: return _weekOfMonth;
-    case 8192: return _weekOfYear;
-    case 16384: return _yearForWeekOfYear;
-    case 32768: return _nanosecond;
+    case NSCalendarUnitEra: return _era;
+    case NSCalendarUnitYear: return _year;
+    case NSCalendarUnitMonth: return _month;
+    case NSCalendarUnitDay: return _day;
+    case NSCalendarUnitHour: return _hour;
+    case NSCalendarUnitMinute: return _minute;
+    case NSCalendarUnitSecond: return _second;
+    case NSCalendarUnitWeekday: return _weekday;
+    case NSCalendarUnitWeekdayOrdinal: return _weekdayOrdinal;
+    case NSCalendarUnitQuarter: return _quarter;
+    case NSCalendarUnitWeekOfMonth: return _weekOfMonth;
+    case NSCalendarUnitWeekOfYear: return _weekOfYear;
+    case NSCalendarUnitYearForWeekOfYear: return _yearForWeekOfYear;
+    case NSCalendarUnitNanosecond: return _nanosecond;
     default: return BNDateComponentUndefined;
     }
 }
-- (void)setValue:(NSInteger)v forComponent:(NSUInteger)u {
+- (void)setValue:(NSInteger)v forComponent:(NSCalendarUnit)u {
     switch (u) {
-    case 2: _era = v; break;
-    case 4: _year = v; break;
-    case 8: _month = v; break;
-    case 16: _day = v; break;
-    case 32: _hour = v; break;
-    case 64: _minute = v; break;
-    case 128: _second = v; break;
-    case 512: _weekday = v; break;
-    case 1024: _weekdayOrdinal = v; break;
-    case 2048: _quarter = v; break;
-    case 4096: _weekOfMonth = v; break;
-    case 8192: _weekOfYear = v; break;
-    case 16384: _yearForWeekOfYear = v; break;
-    case 32768: _nanosecond = v; break;
+    case NSCalendarUnitEra: _era = v; break;
+    case NSCalendarUnitYear: _year = v; break;
+    case NSCalendarUnitMonth: _month = v; break;
+    case NSCalendarUnitDay: _day = v; break;
+    case NSCalendarUnitHour: _hour = v; break;
+    case NSCalendarUnitMinute: _minute = v; break;
+    case NSCalendarUnitSecond: _second = v; break;
+    case NSCalendarUnitWeekday: _weekday = v; break;
+    case NSCalendarUnitWeekdayOrdinal: _weekdayOrdinal = v; break;
+    case NSCalendarUnitQuarter: _quarter = v; break;
+    case NSCalendarUnitWeekOfMonth: _weekOfMonth = v; break;
+    case NSCalendarUnitWeekOfYear: _weekOfYear = v; break;
+    case NSCalendarUnitYearForWeekOfYear: _yearForWeekOfYear = v; break;
+    case NSCalendarUnitNanosecond: _nanosecond = v; break;
     default: break;
     }
 }
@@ -968,30 +972,40 @@ static int64_t bn_days_from_civil(int64_t y, int64_t m, int64_t d) {
     return c;
 }
 - (NSDate *)date {
-    id cal = _calendar ?: [NSClassFromString(@"NSCalendar") performSelector:@selector(currentCalendar)];
-    return [cal performSelector:@selector(dateFromComponents:) withObject:self];
+    NSCalendar *cal = _calendar ?: [NSCalendar currentCalendar];
+    return [cal dateFromComponents:self];
 }
 @end
 
-@interface NSCalendar : NSObject <NSCopying>
-@property (class, readonly, copy) NSCalendar *currentCalendar;
-@property (class, readonly, strong) NSCalendar *autoupdatingCurrentCalendar;
-@property (readonly, copy) NSString *calendarIdentifier;
-@property (copy) NSLocale *locale;
-@property (copy) NSTimeZone *timeZone;
-@property NSUInteger firstWeekday;
-@property NSUInteger minimumDaysInFirstWeek;
-+ (NSCalendar *)calendarWithIdentifier:(NSString *)ident;
-- (instancetype)initWithCalendarIdentifier:(NSString *)ident;
-- (NSDateComponents *)components:(NSUInteger)unitFlags fromDate:(NSDate *)date;
-- (NSInteger)component:(NSUInteger)unit fromDate:(NSDate *)date;
-- (NSDate *)dateFromComponents:(NSDateComponents *)comps;
-- (NSDateComponents *)components:(NSUInteger)unitFlags fromDate:(NSDate *)startDate toDate:(NSDate *)endDate options:(NSUInteger)opts;
-- (NSDate *)dateByAddingComponents:(NSDateComponents *)comps toDate:(NSDate *)date options:(NSUInteger)opts;
-- (NSDate *)startOfDayForDate:(NSDate *)date;
-- (BOOL)isDate:(NSDate *)date1 inSameDayAsDate:(NSDate *)date2;
-- (BOOL)isDateInToday:(NSDate *)date;
-@end
+NSCalendarIdentifier const NSCalendarIdentifierGregorian = @"gregorian";
+NSCalendarIdentifier const NSCalendarIdentifierBuddhist = @"buddhist";
+NSCalendarIdentifier const NSCalendarIdentifierChinese = @"chinese";
+NSCalendarIdentifier const NSCalendarIdentifierCoptic = @"coptic";
+NSCalendarIdentifier const NSCalendarIdentifierEthiopicAmeteMihret = @"ethiopic";
+NSCalendarIdentifier const NSCalendarIdentifierEthiopicAmeteAlem = @"ethiopic-amete-alem";
+NSCalendarIdentifier const NSCalendarIdentifierHebrew = @"hebrew";
+NSCalendarIdentifier const NSCalendarIdentifierISO8601 = @"iso8601";
+NSCalendarIdentifier const NSCalendarIdentifierIndian = @"indian";
+NSCalendarIdentifier const NSCalendarIdentifierIslamic = @"islamic";
+NSCalendarIdentifier const NSCalendarIdentifierIslamicCivil = @"islamic-civil";
+NSCalendarIdentifier const NSCalendarIdentifierJapanese = @"japanese";
+NSCalendarIdentifier const NSCalendarIdentifierPersian = @"persian";
+NSCalendarIdentifier const NSCalendarIdentifierRepublicOfChina = @"roc";
+NSCalendarIdentifier const NSCalendarIdentifierIslamicTabular = @"islamic-tbla";
+NSCalendarIdentifier const NSCalendarIdentifierIslamicUmmAlQura = @"islamic-umalqura";
+
+NSString *const NSGregorianCalendar = @"gregorian";
+NSString *const NSBuddhistCalendar = @"buddhist";
+NSString *const NSChineseCalendar = @"chinese";
+NSString *const NSHebrewCalendar = @"hebrew";
+NSString *const NSIslamicCalendar = @"islamic";
+NSString *const NSIslamicCivilCalendar = @"islamic-civil";
+NSString *const NSJapaneseCalendar = @"japanese";
+NSString *const NSRepublicOfChinaCalendar = @"roc";
+NSString *const NSPersianCalendar = @"persian";
+NSString *const NSIndianCalendar = @"indian";
+NSString *const NSISO8601Calendar = @"iso8601";
+
 @implementation NSCalendar {
     NSString *_identifier;
     NSLocale *_locale;
@@ -1000,23 +1014,24 @@ static int64_t bn_days_from_civil(int64_t y, int64_t m, int64_t d) {
 }
 + (NSCalendar *)currentCalendar {
     static NSCalendar *c;
-    if (!c) c = [[self alloc] initWithCalendarIdentifier:@"gregorian"];
+    if (!c) c = [[self alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
     return c;
 }
 + (NSCalendar *)autoupdatingCurrentCalendar { return [self currentCalendar]; }
-+ (NSCalendar *)calendarWithIdentifier:(NSString *)ident { return [[self alloc] initWithCalendarIdentifier:ident]; }
-- (instancetype)initWithCalendarIdentifier:(NSString *)ident {
++ (NSCalendar *)calendarWithIdentifier:(NSCalendarIdentifier)ident { return [[self alloc] initWithCalendarIdentifier:ident]; }
+- (instancetype)initWithCalendarIdentifier:(NSCalendarIdentifier)ident {
     if ((self = [super init])) {
-        _identifier = [ident copy] ?: @"gregorian";
+        _identifier = [ident copy] ?: NSCalendarIdentifierGregorian;
         _locale = [NSLocale currentLocale];
         _timeZone = [NSTimeZone defaultTimeZone];
-        _firstWeekday = 1;
-        _minimumDaysInFirstWeek = 1;
+        BOOL iso = [_identifier isEqualToString:NSCalendarIdentifierISO8601];
+        _firstWeekday = iso ? 2 : 1;
+        _minimumDaysInFirstWeek = iso ? 4 : 1;
     }
     return self;
 }
-- (instancetype)init { return [self initWithCalendarIdentifier:@"gregorian"]; }
-- (NSString *)calendarIdentifier { return _identifier; }
+- (instancetype)init { return [self initWithCalendarIdentifier:NSCalendarIdentifierGregorian]; }
+- (NSCalendarIdentifier)calendarIdentifier { return _identifier; }
 - (NSLocale *)locale { return _locale; }
 - (void)setLocale:(NSLocale *)l { _locale = [l copy]; }
 - (NSTimeZone *)timeZone { return _timeZone; }
@@ -1025,7 +1040,7 @@ static int64_t bn_days_from_civil(int64_t y, int64_t m, int64_t d) {
 - (void)setFirstWeekday:(NSUInteger)d { _firstWeekday = d; }
 - (NSUInteger)minimumDaysInFirstWeek { return _minimumDaysInFirstWeek; }
 - (void)setMinimumDaysInFirstWeek:(NSUInteger)d { _minimumDaysInFirstWeek = d; }
-- (NSDateComponents *)components:(NSUInteger)unitFlags fromDate:(NSDate *)date {
+- (NSDateComponents *)components:(NSCalendarUnit)unitFlags fromDate:(NSDate *)date {
     NSDateComponents *c = [NSDateComponents new];
     if (!date) return c;
     NSTimeZone *tz = _timeZone ?: [NSTimeZone defaultTimeZone];
@@ -1033,33 +1048,124 @@ static int64_t bn_days_from_civil(int64_t y, int64_t m, int64_t d) {
     double unixSec = date.timeIntervalSince1970 + (double)off;
     int64_t whole = (int64_t)floor(unixSec);
     NSInteger nsec = (NSInteger)((unixSec - (double)whole) * 1e9);
+    if (nsec < 0) nsec = 0;
+    if (nsec >= 1000000000) nsec = 999999999;
     int64_t days = whole >= 0 ? whole / 86400 : (whole - 86399) / 86400;
     int64_t rem = whole - days * 86400;
     NSInteger y = 0, m = 0, d = 0, wd = 0;
     bn_civil_from_days(days, &y, &m, &d, &wd);
-    if (unitFlags & 2) c.era = y > 0 ? 1 : 0;
-    if (unitFlags & 4) c.year = y;
-    if (unitFlags & 8) c.month = m;
-    if (unitFlags & 16) c.day = d;
-    if (unitFlags & 32) c.hour = (NSInteger)(rem / 3600);
-    if (unitFlags & 64) c.minute = (NSInteger)((rem % 3600) / 60);
-    if (unitFlags & 128) c.second = (NSInteger)(rem % 60);
-    if (unitFlags & 512) c.weekday = wd;
-    if (unitFlags & 1024) c.weekdayOrdinal = (d - 1) / 7 + 1;
-    if (unitFlags & 2048) c.quarter = (m - 1) / 3 + 1;
-    if (unitFlags & 4096) c.weekOfMonth = (d - 1) / 7 + 1;
-    if (unitFlags & 8192) {
-        int64_t jan1 = bn_days_from_civil(y, 1, 1);
-        c.weekOfYear = (NSInteger)((days - jan1) / 7 + 1);
+    if (unitFlags & NSCalendarUnitEra) c.era = y > 0 ? 1 : 0;
+    if (unitFlags & NSCalendarUnitYear) c.year = y;
+    if (unitFlags & NSCalendarUnitMonth) c.month = m;
+    if (unitFlags & NSCalendarUnitDay) c.day = d;
+    if (unitFlags & NSCalendarUnitHour) c.hour = (NSInteger)(rem / 3600);
+    if (unitFlags & NSCalendarUnitMinute) c.minute = (NSInteger)((rem % 3600) / 60);
+    if (unitFlags & NSCalendarUnitSecond) c.second = (NSInteger)(rem % 60);
+    if (unitFlags & NSCalendarUnitWeekday) c.weekday = wd;
+    if (unitFlags & NSCalendarUnitWeekdayOrdinal) c.weekdayOrdinal = (d - 1) / 7 + 1;
+    if (unitFlags & NSCalendarUnitQuarter) c.quarter = (m - 1) / 3 + 1;
+    if (unitFlags & NSCalendarUnitWeekOfMonth) {
+        NSInteger fw = (_firstWeekday >= 1 && _firstWeekday <= 7) ? (NSInteger)_firstWeekday : 1;
+        NSInteger mon1Off = (bn_weekday_from_days(bn_days_from_civil(y, m, 1)) - fw + 7) % 7;
+        c.weekOfMonth = (d - 1 + mon1Off) / 7 + 1;
     }
-    if (unitFlags & 16384) c.yearForWeekOfYear = y;
-    if (unitFlags & 32768) c.nanosecond = nsec;
-    if (unitFlags & (1 << 20)) c.calendar = self;
-    if (unitFlags & (1 << 21)) c.timeZone = tz;
+    if (unitFlags & NSCalendarUnitWeekOfYear) {
+        NSInteger fw = (_firstWeekday >= 1 && _firstWeekday <= 7) ? (NSInteger)_firstWeekday : 1;
+        int64_t jan1 = bn_days_from_civil(y, 1, 1);
+        NSInteger jan1Off = (bn_weekday_from_days(jan1) - fw + 7) % 7;
+        c.weekOfYear = (NSInteger)(((days - jan1) + jan1Off) / 7 + 1);
+    }
+    if (unitFlags & NSCalendarUnitYearForWeekOfYear) c.yearForWeekOfYear = y;
+    if (unitFlags & NSCalendarUnitNanosecond) c.nanosecond = nsec;
+    if (unitFlags & NSCalendarUnitCalendar) c.calendar = self;
+    if (unitFlags & NSCalendarUnitTimeZone) c.timeZone = tz;
     return c;
 }
-- (NSInteger)component:(NSUInteger)unit fromDate:(NSDate *)date {
+- (NSInteger)component:(NSCalendarUnit)unit fromDate:(NSDate *)date {
     return [[self components:unit fromDate:date] valueForComponent:unit];
+}
+- (NSUInteger)ordinalityOfUnit:(NSCalendarUnit)smaller inUnit:(NSCalendarUnit)larger forDate:(NSDate *)date {
+    if (!date || !smaller || !larger ||
+        (smaller & (smaller - 1)) != 0 || (larger & (larger - 1)) != 0 ||
+        smaller == larger || (bn_is_week_unit(smaller) && bn_is_week_unit(larger)))
+        return NSNotFound;
+    NSDateComponents *c = [self components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
+        NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond |
+        NSCalendarUnitWeekday | NSCalendarUnitNanosecond fromDate:date];
+    NSInteger y = c.year, m = c.month, d = c.day, wd = c.weekday;
+    NSInteger hr = c.hour, mn = c.minute, sc = c.second, ns = c.nanosecond;
+    int64_t days = bn_days_from_civil(y, m, d);
+    int64_t jan1 = bn_days_from_civil(y, 1, 1);
+    NSUInteger dayOfYear = (NSUInteger)(days - jan1 + 1);
+    NSInteger quarter = (m - 1) / 3 + 1;
+    NSInteger qStartMonth = (quarter - 1) * 3 + 1;
+    int64_t qStart = bn_days_from_civil(y, qStartMonth, 1);
+    NSUInteger dayOfQuarter = (NSUInteger)(days - qStart + 1);
+    int64_t mon1 = bn_days_from_civil(y, m, 1);
+    NSInteger fw = (_firstWeekday >= 1 && _firstWeekday <= 7) ? (NSInteger)_firstWeekday : 1;
+    NSUInteger jan1Off = (NSUInteger)((bn_weekday_from_days(jan1) - fw + 7) % 7);
+    NSUInteger qStartOff = (NSUInteger)((bn_weekday_from_days(qStart) - fw + 7) % 7);
+    NSUInteger mon1Off = (NSUInteger)((bn_weekday_from_days(mon1) - fw + 7) % 7);
+    NSUInteger weekdayInWeek = (NSUInteger)((wd - fw + 7) % 7 + 1);
+
+    if (larger == NSCalendarUnitEra) {
+        NSUInteger yearInEra = y > 0 ? (NSUInteger)y : (NSUInteger)(1 - y);
+        if (smaller == NSCalendarUnitYear || smaller == NSCalendarUnitYearForWeekOfYear) return yearInEra;
+        if (smaller == NSCalendarUnitQuarter) return (yearInEra - 1) * 4 + (NSUInteger)quarter;
+        if (smaller == NSCalendarUnitMonth) return (yearInEra - 1) * 12 + (NSUInteger)m;
+        if (y <= 0) return NSNotFound;
+        int64_t eraStart = bn_days_from_civil(1, 1, 1);
+        NSUInteger dayInEra = (NSUInteger)(days - eraStart + 1);
+        if (bn_is_week_unit(smaller)) {
+            NSUInteger eraOff = (NSUInteger)((bn_weekday_from_days(eraStart) - fw + 7) % 7);
+            return ((dayInEra - 1) + eraOff) / 7 + 1;
+        }
+        if (smaller == NSCalendarUnitWeekday) return (dayInEra - 1) / 7 + 1;
+        return bn_ordinality_in_days(smaller, dayInEra, hr, mn, sc, ns);
+    }
+    if (larger == NSCalendarUnitYear || larger == NSCalendarUnitYearForWeekOfYear) {
+        if (smaller == NSCalendarUnitQuarter) return (NSUInteger)quarter;
+        if (smaller == NSCalendarUnitMonth) return (NSUInteger)m;
+        if (bn_is_week_unit(smaller)) return ((dayOfYear - 1) + jan1Off) / 7 + 1;
+        if (smaller == NSCalendarUnitWeekday) return (dayOfYear - 1) / 7 + 1;
+        return bn_ordinality_in_days(smaller, dayOfYear, hr, mn, sc, ns);
+    }
+    if (larger == NSCalendarUnitQuarter) {
+        if (smaller == NSCalendarUnitMonth) return (NSUInteger)((m - 1) % 3 + 1);
+        if (bn_is_week_unit(smaller)) return ((dayOfQuarter - 1) + qStartOff) / 7 + 1;
+        if (smaller == NSCalendarUnitWeekday) return (dayOfQuarter - 1) / 7 + 1;
+        return bn_ordinality_in_days(smaller, dayOfQuarter, hr, mn, sc, ns);
+    }
+    if (larger == NSCalendarUnitMonth) {
+        if (bn_is_week_unit(smaller)) return ((NSUInteger)(d - 1) + mon1Off) / 7 + 1;
+        if (smaller == NSCalendarUnitWeekday) return (NSUInteger)((d - 1) / 7 + 1);
+        return bn_ordinality_in_days(smaller, (NSUInteger)d, hr, mn, sc, ns);
+    }
+    if (bn_is_week_unit(larger)) {
+        if (smaller == NSCalendarUnitWeekday) return weekdayInWeek;
+        return bn_ordinality_in_days(smaller, weekdayInWeek, hr, mn, sc, ns);
+    }
+    if (larger == NSCalendarUnitDay || larger == NSCalendarUnitWeekday) {
+        if (smaller == NSCalendarUnitDay || smaller == NSCalendarUnitWeekday) return NSNotFound;
+        return bn_ordinality_in_days(smaller, 1, hr, mn, sc, ns);
+    }
+    if (larger == NSCalendarUnitHour) {
+        if (smaller == NSCalendarUnitMinute) return (NSUInteger)mn + 1;
+        if (smaller == NSCalendarUnitSecond) return (NSUInteger)mn * 60 + (NSUInteger)sc + 1;
+        if (smaller == NSCalendarUnitNanosecond)
+            return ((NSUInteger)mn * 60 + (NSUInteger)sc) * 1000000000ULL + (NSUInteger)ns + 1;
+        return NSNotFound;
+    }
+    if (larger == NSCalendarUnitMinute) {
+        if (smaller == NSCalendarUnitSecond) return (NSUInteger)sc + 1;
+        if (smaller == NSCalendarUnitNanosecond) return (NSUInteger)sc * 1000000000ULL + (NSUInteger)ns + 1;
+        return NSNotFound;
+    }
+    if (larger == NSCalendarUnitSecond) {
+        if (smaller == NSCalendarUnitNanosecond) return (NSUInteger)ns + 1;
+        return NSNotFound;
+    }
+    return NSNotFound;
 }
 - (NSDate *)dateFromComponents:(NSDateComponents *)comps {
     if (!comps) return nil;
@@ -1079,21 +1185,22 @@ static int64_t bn_days_from_civil(int64_t y, int64_t m, int64_t d) {
     NSInteger off = tz ? [tz secondsFromGMTForDate:approx] : 0;
     return [NSDate dateWithTimeIntervalSince1970:localSec - (double)off];
 }
-- (NSDateComponents *)components:(NSUInteger)unitFlags fromDate:(NSDate *)startDate toDate:(NSDate *)endDate options:(NSUInteger)opts {
+- (NSDateComponents *)components:(NSCalendarUnit)unitFlags fromDate:(NSDate *)startDate toDate:(NSDate *)endDate options:(NSUInteger)opts {
     (void)opts;
     NSDateComponents *c = [NSDateComponents new];
     if (!startDate || !endDate) return c;
     int64_t diff = (int64_t)(endDate.timeIntervalSince1970 - startDate.timeIntervalSince1970);
-    if (unitFlags & 16) { c.day = (NSInteger)(diff / 86400); diff %= 86400; }
-    if (unitFlags & 32) { c.hour = (NSInteger)(diff / 3600); diff %= 3600; }
-    if (unitFlags & 64) { c.minute = (NSInteger)(diff / 60); diff %= 60; }
-    if (unitFlags & 128) c.second = (NSInteger)diff;
+    if (unitFlags & NSCalendarUnitDay) { c.day = (NSInteger)(diff / 86400); diff %= 86400; }
+    if (unitFlags & NSCalendarUnitHour) { c.hour = (NSInteger)(diff / 3600); diff %= 3600; }
+    if (unitFlags & NSCalendarUnitMinute) { c.minute = (NSInteger)(diff / 60); diff %= 60; }
+    if (unitFlags & NSCalendarUnitSecond) c.second = (NSInteger)diff;
     return c;
 }
 - (NSDate *)dateByAddingComponents:(NSDateComponents *)comps toDate:(NSDate *)date options:(NSUInteger)opts {
     (void)opts;
     if (!date || !comps) return date;
-    NSDateComponents *base = [self components:(4 | 8 | 16 | 32 | 64 | 128) fromDate:date];
+    NSDateComponents *base = [self components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
+        NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond) fromDate:date];
     if (comps.year != BNDateComponentUndefined) base.year += comps.year;
     if (comps.month != BNDateComponentUndefined) base.month += comps.month;
     if (comps.day != BNDateComponentUndefined) base.day += comps.day;
@@ -1103,13 +1210,13 @@ static int64_t bn_days_from_civil(int64_t y, int64_t m, int64_t d) {
     return [self dateFromComponents:base];
 }
 - (NSDate *)startOfDayForDate:(NSDate *)date {
-    NSDateComponents *c = [self components:(4 | 8 | 16) fromDate:date];
+    NSDateComponents *c = [self components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay) fromDate:date];
     return [self dateFromComponents:c];
 }
 - (BOOL)isDate:(NSDate *)date1 inSameDayAsDate:(NSDate *)date2 {
     if (!date1 || !date2) return NO;
-    NSDateComponents *a = [self components:(4 | 8 | 16) fromDate:date1];
-    NSDateComponents *b = [self components:(4 | 8 | 16) fromDate:date2];
+    NSDateComponents *a = [self components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay) fromDate:date1];
+    NSDateComponents *b = [self components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay) fromDate:date2];
     return a.year == b.year && a.month == b.month && a.day == b.day;
 }
 - (BOOL)isDateInToday:(NSDate *)date {

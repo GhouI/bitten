@@ -533,6 +533,11 @@ static void check_range(NSString *s, NSRange range, const char *what) {
     __autoreleasing NSData *keep = (__bridge_transfer NSData *)m; /* lives until the pool drains */
     return (const char *)CFDataGetBytePtr((__bridge CFDataRef)keep);
 }
+- (BOOL)getCString:(char *)buffer maxLength:(NSUInteger)maxBufferCount encoding:(NSStringEncoding)e {
+    if (!buffer || maxBufferCount == 0) return NO;
+    CFIndex cap = maxBufferCount > (NSUInteger)__LONG_MAX__ ? (CFIndex)__LONG_MAX__ : (CFIndex)maxBufferCount;
+    return CFStringGetCString(CFS(self), buffer, cap, BNCFEncoding(e));
+}
 - (NSUInteger)lengthOfBytesUsingEncoding:(NSStringEncoding)e {
     NSData *d = [self dataUsingEncoding:e];
     return d ? (NSUInteger)CFDataGetLength((__bridge CFDataRef)d) : 0;
@@ -820,6 +825,13 @@ static BOOL is_blank(unichar c) { return c == ' ' || c == '\t' || c == '\n' || c
     free(pin);
     return [parts copy];
 }
+- (NSString *)stringByReplacingCharactersInRange:(NSRange)range withString:(NSString *)replacement {
+    check_range(self, range, "stringByReplacingCharactersInRange:withString:");
+    if (!replacement) BNRaise("NSInvalidArgumentException", "-[NSString stringByReplacingCharactersInRange:withString:]: nil argument");
+    NSMutableString *mutable = [self mutableCopy];
+    [mutable replaceCharactersInRange:range withString:replacement];
+    return [mutable copy];
+}
 - (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement {
     if (!target.length) return [self copy];
     return [[self componentsSeparatedByString:target] componentsJoinedByString:replacement];
@@ -923,9 +935,13 @@ static NSString *strip_trailing_slashes(NSString *s) {
     CFStringAppendCString((__bridge CFMutableStringRef)self, utf8, kCFStringEncodingUTF8);
     free(utf8);
 }
-- (void)setString:(NSString *)s { CFStringSetString((__bridge CFMutableStringRef)self, CFS(s)); }
+- (void)setString:(NSString *)s {
+    if (!s) BNRaise("NSInvalidArgumentException", "-[NSMutableString setString:]: nil argument");
+    CFStringSetString((__bridge CFMutableStringRef)self, CFS(s));
+}
 - (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)s {
     check_range(self, range, "replaceCharactersInRange:withString:");
+    if (!s) BNRaise("NSInvalidArgumentException", "-[NSMutableString replaceCharactersInRange:withString:]: nil argument");
     CFStringReplace((__bridge CFMutableStringRef)self, CFRangeMake((CFIndex)range.location, (CFIndex)range.length), CFS(s));
 }
 - (void)insertString:(NSString *)s atIndex:(NSUInteger)index {
