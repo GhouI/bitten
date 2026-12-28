@@ -1,6 +1,7 @@
 /* Auto Layout's visual format language: "H:|-[find]-[field(>=20)]-|" is the
  * constraints between the views it draws. */
 #import "AppKitLayoutPrivate.h"
+#import "AppKitThemedCell.h"
 
 typedef struct {
     NSLayoutRelation relation;
@@ -134,7 +135,7 @@ static NSLayoutConstraint *bn_format_constraint(id a, NSLayoutAttribute aa, id b
 
 NSArray<NSLayoutConstraint *> *bn_layout_visual_format(NSString *format, NSLayoutFormatOptions options, NSDictionary *metrics,
                                                        NSDictionary *views) {
-    enum { STANDARD_GAP = 8, STANDARD_MARGIN = 20 };
+    enum { STANDARD_MARGIN = 20 };
     BNVisualFormat *f = [BNVisualFormat new];
     f->_format = format;
     f->_metrics = metrics;
@@ -165,10 +166,13 @@ NSArray<NSLayoutConstraint *> *bn_layout_visual_format(NSString *format, NSLayou
     }
     id last = nil;
     for (;;) {
+        BOOL standard = NO;
         if (last) {
             if (![f next]) break;
             gapCount = [f connection:gaps];
-            if (f->_standard) gaps[0].constant = [f next] == '|' ? STANDARD_MARGIN : STANDARD_GAP;
+            standard = f->_standard;
+            BOOL toEdge = [f next] == '|';
+            if (standard && toEdge) gaps[0].constant = STANDARD_MARGIN;
             if ([f take:'|']) {
                 NSView *edge = bn_layout_item_view(last);
                 if (edge == last) edge = edge.superview;
@@ -196,6 +200,7 @@ NSArray<NSLayoutConstraint *> *bn_layout_visual_format(NSString *format, NSLayou
                 [out addObject:backwards ? bn_format_constraint(edge, lead, view, lead, gaps[i])
                                          : bn_format_constraint(view, lead, edge, lead, gaps[i])];
         } else if (last) {
+            if (standard) gaps[0].constant = bn_layout_standard_gap(last, view, f->_vertical);
             BOOL baselines = f->_vertical && (options & NSLayoutFormatSpacingBaselineToBaseline);
             NSLayoutAttribute from = baselines ? NSLayoutAttributeLastBaseline : trail;
             NSLayoutAttribute to = baselines ? NSLayoutAttributeFirstBaseline : lead;
@@ -221,4 +226,38 @@ NSArray<NSLayoutConstraint *> *bn_layout_visual_format(NSString *format, NSLayou
         for (NSUInteger i = 1; i < drawn.count; i++) [out addObject:bn_format_constraint(drawn[i], a, drawn[i - 1], a, same)];
     }
     return out;
+}
+
+static BOOL is_check(NSView *v) {
+    if (![v isKindOfClass:[NSButton class]]) return NO;
+    NSButtonType type = [(NSButton *)v _bn_buttonType];
+    return type == NSButtonTypeSwitch || type == NSButtonTypeRadio;
+}
+static BOOL is_bezel(NSView *v, NSBezelStyle style) {
+    return [v isKindOfClass:[NSButton class]] && ![v isKindOfClass:[NSPopUpButton class]] && !is_check(v) &&
+           ((NSButton *)v).isBordered && ((NSButton *)v).bezelStyle == style;
+}
+static BOOL is_label(NSView *v) {
+    return [v isKindOfClass:[NSTextField class]] && !((NSTextField *)v).isBezeled && !((NSTextField *)v).isBordered;
+}
+/* 8 between most views, 20 to the superview's edge; buttons stand further
+ * apart, and further from what is above or below them, and check boxes in a
+ * column closer. The numbers are those Interface Builder writes. */
+CGFloat bn_layout_standard_gap(id one, id other, BOOL vertical) {
+    if (![one isKindOfClass:[NSView class]] || ![other isKindOfClass:[NSView class]]) return 8;
+    NSView *a = one, *b = other;
+    if (a.superview == b || b.superview == a) return 20;
+    BOOL regular = [a isKindOfClass:[NSControl class]] ? ((NSControl *)a).controlSize == NSControlSizeRegular : YES;
+    if ([b isKindOfClass:[NSControl class]]) regular = regular && ((NSControl *)b).controlSize == NSControlSizeRegular;
+    BOOL pushA = is_bezel(a, NSBezelStylePush), pushB = is_bezel(b, NSBezelStylePush);
+    if (vertical) {
+        if (is_check(a) && is_check(b)) return 6;
+        if (!regular) return 8;
+        if (pushA && pushB) return 12;
+        if (pushA || pushB) return is_label(a) || is_label(b) ? 8 : 20;
+        BOOL popA = [a isKindOfClass:[NSPopUpButton class]], popB = [b isKindOfClass:[NSPopUpButton class]];
+        return (popA && is_check(b)) || (popB && is_check(a)) ? 20 : 8;
+    }
+    if (is_bezel(a, NSBezelStyleHelpButton) || is_bezel(b, NSBezelStyleHelpButton)) return 12;
+    return regular && pushA && pushB ? 12 : 8;
 }

@@ -157,6 +157,30 @@ static void hugging(void) {
     CHECK(fabs(push.frame.size.height - push.intrinsicContentSize.height) < 0.6);
     CHECK(picture.frame.size.height > 40);
 }
+static CGFloat standard_gap(NSView *one, NSView *other, NSString *format) {
+    NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)];
+    [host addSubview:one];
+    [host addSubview:other];
+    return [NSLayoutConstraint constraintsWithVisualFormat:format options:0 metrics:nil views:NSDictionaryOfVariableBindings(one, other)]
+        .firstObject.constant;
+}
+/* The gaps Interface Builder calls standard, and how tall its buttons are. */
+static void standard_metrics(void) {
+    NSString *across = @"[one]-[other]", *down = @"V:[one]-[other]";
+    NSButton *ok = [NSButton buttonWithTitle:@"OK" target:nil action:NULL], *no = [NSButton buttonWithTitle:@"Cancel" target:nil action:NULL];
+    NSButton *a = [NSButton checkboxWithTitle:@"A" target:nil action:NULL], *b = [NSButton checkboxWithTitle:@"B" target:nil action:NULL];
+    NSTextField *label = [NSTextField labelWithString:@"Label"];
+    NSPopUpButton *menu = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 80, 20) pullsDown:NO];
+    CHECK(standard_gap(ok, no, across) == 12 && standard_gap(ok, no, down) == 12);
+    CHECK(standard_gap(a, b, across) == 8 && standard_gap(a, b, down) == 6);
+    CHECK(standard_gap(label, ok, across) == 8 && standard_gap(label, ok, down) == 8);
+    CHECK(standard_gap(auto_view(), ok, down) == 20 && standard_gap(a, menu, down) == 20 && standard_gap(a, menu, across) == 8);
+    CHECK(ok.intrinsicContentSize.height == 20 && menu.intrinsicContentSize.height == 20);
+    ok.controlSize = no.controlSize = menu.controlSize = NSControlSizeSmall;
+    ok.font = menu.font = [NSFont systemFontOfSize:11];
+    CHECK(standard_gap(ok, no, across) == 8 && standard_gap(auto_view(), ok, down) == 8);
+    CHECK(ok.intrinsicContentSize.height < 20 && menu.intrinsicContentSize.height < 20);
+}
 static void visual_format(void) {
     NSView *a = auto_view(), *b = auto_view();
     NSDictionary *views = NSDictionaryOfVariableBindings(a, b);
@@ -615,6 +639,7 @@ int main(void) {
     CHECK(fabs(NSMaxX(gTrail1.frame) + 8 - gTrail2.frame.origin.x) < 1.0);
 
     visual_format();
+    standard_metrics();
     hugging();
     wrapped_text();
     sizes_across_a_stack();

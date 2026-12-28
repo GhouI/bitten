@@ -15,6 +15,7 @@
 #include <string.h>
 #import "AppKitNibArchive.h"
 #import "AppKitNibCoder.h"
+#import "AppKitLayoutPrivate.h"
 
 static void bn_set_outlet(id target, NSString *label, id value) {
     if (!target || !label.length || !value) return;
@@ -462,9 +463,8 @@ static void set_formatter_values(NSFormatter *f, NSDictionary *attrs) {
     if ([self containsValueForKey:@"NSConstantV2"]) k = [self decodeDoubleForKey:@"NSConstantV2"];
     else if ([self containsValueForKey:@"NSConstant"]) k = [self decodeDoubleForKey:@"NSConstant"];
     else if ([self containsValueForKey:@"NSSymbolicConstant"])
-        /* the standard gap: 8 between siblings, 20 to the container's edge */
-        k = [first isKindOfClass:[NSView class]] && [second isKindOfClass:[NSView class]] &&
-            ([first superview] == second || [second superview] == first) ? 20 : 8;
+        k = bn_layout_standard_gap(first, second, a1 != NSLayoutAttributeLeft && a1 != NSLayoutAttributeRight &&
+                                                      a1 != NSLayoutAttributeLeading && a1 != NSLayoutAttributeTrailing);
     Class c = nib_class([self decodeObjectForKey:@"NSClassName"]);
     if (![c isSubclassOfClass:[NSLayoutConstraint class]]) c = [NSLayoutConstraint class];
     NSLayoutConstraint *lc = [c constraintWithItem:first attribute:(NSLayoutAttribute)a1
