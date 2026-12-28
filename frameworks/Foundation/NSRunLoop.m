@@ -15,6 +15,8 @@
 
 int _dispatch_get_main_queue_port_4CF(void);
 int _bn_dispatch_main_drain(void);
+/* A thread that waits lets go of its OpenGL context. */
+void _bn_gl_sleep(int blocks), _bn_gl_wake(void);
 dispatch_queue_t _bn_dispatch_loop_queue_create(void);
 int _bn_dispatch_loop_queue_fd(dispatch_queue_t queue);
 int _bn_dispatch_loop_queue_drain(dispatch_queue_t queue);
@@ -168,7 +170,10 @@ void _bn_runloop_note_nonsource(void) { [NSRunLoop currentRunLoop]->_nonsources+
     }
     struct pollfd fd = {.fd = _isMain ? _dispatch_get_main_queue_port_4CF() : _bn_dispatch_loop_queue_fd(_queue),
                         .events = POLLIN};
-    poll(&fd, 1, handled || _stopped ? 0 : ms);
+    if (handled || _stopped) ms = 0;
+    _bn_gl_sleep(ms != 0);
+    poll(&fd, 1, ms);
+    _bn_gl_wake();
     @autoreleasepool {
         _bn_runloop_notify(self, kCFRunLoopAfterWaiting);
         tasks = _isMain ? _bn_dispatch_main_drain() : _bn_dispatch_loop_queue_drain(_queue);

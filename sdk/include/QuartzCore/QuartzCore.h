@@ -271,6 +271,8 @@ typedef struct _CGLPixelFormatObject *CGLPixelFormatObj;
 struct CVTimeStamp;
 @interface CAOpenGLLayer : CALayer
 @property (getter=isAsynchronous) BOOL asynchronous;
+@property (nullable) CGColorSpaceRef colorspace;
+@property BOOL wantsExtendedDynamicRangeContent;
 - (CGLPixelFormatObj)copyCGLPixelFormatForDisplayMask:(uint32_t)mask;
 - (void)releaseCGLPixelFormat:(CGLPixelFormatObj)format;
 - (CGLContextObj)copyCGLContextForPixelFormat:(CGLPixelFormatObj)format;

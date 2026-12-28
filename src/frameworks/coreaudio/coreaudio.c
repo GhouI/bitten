@@ -223,6 +223,12 @@ static double hal_rate = 48000.0;
 enum { kBittenOutputStreamID = 3, kBittenInputStreamID = 5, UnknownProperty = FOURCC('w', 'h', 'o', '?'), BadObject = FOURCC('!', 'o', 'b', 'j') };
 typedef struct { double mMinimum, mMaximum; } AudioValueRange;
 
+/* An AudioChannelLayout that describes its channels: left and right. */
+static const struct {
+    uint32_t tag, bitmap, count;
+    struct { uint32_t label, flags; float coordinates[3]; } channels[2];
+} stereo_layout = {.count = 2, .channels = {{.label = 1}, {.label = 2}}};
+
 static AudioStreamBasicDescription hal_format(void) {
     return (AudioStreamBasicDescription){hal_rate, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat | 8 /* packed */, 8, 1, 8, 2, 32, 0};
 }
@@ -260,6 +266,12 @@ static int hal_value(uint32_t obj, const AudioObjectPropertyAddress *addr, uint8
         case FOURCC('f', 's', 'z', '#'): GIVE(AudioValueRange, {64, 4096});
         case FOURCC('t', 'r', 'a', 'n'): GIVE(uint32_t, FOURCC('v', 'i', 'r', 't'));
         case FOURCC('d', 'f', 'l', 't'): case FOURCC('s', 'f', 'l', 't'): GIVE(uint32_t, !other);
+        case FOURCC('d', 'c', 'h', '2'): { /* the channels stereo goes to */
+            const uint32_t stereo[] = {1, 2};
+            memcpy(out, stereo, sizeof stereo);
+            return sizeof stereo;
+        }
+        case FOURCC('s', 'r', 'n', 'd'): memcpy(out, &stereo_layout, sizeof stereo_layout); return sizeof stereo_layout;
         case FOURCC('s', 't', 'm', '#'): if (other) return 0; GIVE(uint32_t, mic ? kBittenInputStreamID : kBittenOutputStreamID);
         case FOURCC('s', 'l', 'a', 'y'):
             if (other) { memset(out, 0, 8); return 8; }
@@ -479,7 +491,20 @@ struct bitten_audio_unit {
     volatile bool running;
     pthread_t thread;
     bool thread_started;
+    struct bitten_audio_unit *next;
 };
+/* The units there are. Using one that was disposed of is an error, not a
+ * crash; mpv disposes of a unit twice when it cannot set it up. */
+static struct bitten_audio_unit *units;
+static pthread_mutex_t units_lock = PTHREAD_MUTEX_INITIALIZER;
+enum { BadInstance = (int32_t)0x80008001 };
+static bool unit_exists(const void *inst) {
+    pthread_mutex_lock(&units_lock);
+    const struct bitten_audio_unit *u = units;
+    while (u && u != inst) u = u->next;
+    pthread_mutex_unlock(&units_lock);
+    return u != NULL;
+}
 
 /* The output units are the only components: there are no effects,
  * instruments or converters to load. */
@@ -540,6 +565,10 @@ static int32_t d_AudioComponentInstanceNew(void *comp, void **outInst) {
     u->format.mBytesPerPacket = 8;
     u->input_format = u->format;
     u->device = kBittenOutputDeviceID;
+    pthread_mutex_lock(&units_lock);
+    u->next = units;
+    units = u;
+    pthread_mutex_unlock(&units_lock);
     *outInst = u;
     return 0;
 }
@@ -549,7 +578,15 @@ static int32_t d_AudioOutputUnitStop(void *inst);
 
 static int32_t d_AudioComponentInstanceDispose(void *inst) {
     if (!inst) return 0;
+    if (!unit_exists(inst)) return BadInstance;
     d_AudioOutputUnitStop(inst);
+    pthread_mutex_lock(&units_lock);
+    struct bitten_audio_unit **at = &units;
+    while (*at && *at != inst) at = &(*at)->next;
+    const bool found = *at;
+    if (found) *at = (*at)->next;
+    pthread_mutex_unlock(&units_lock);
+    if (!found) return BadInstance;
     free(inst);
     return 0;
 }
@@ -566,6 +603,7 @@ DX_FN(AudioUnitInitialize);
 static int32_t d_AudioUnitUninitialize(void *inst) {
     struct bitten_audio_unit *u = inst;
     if (!u) return -50;
+    if (!unit_exists(u)) return BadInstance;
     d_AudioOutputUnitStop(inst);
     u->initialized = false;
     return 0;
@@ -578,7 +616,7 @@ static int32_t d_AudioUnitReset(void *inst, uint32_t scope, uint32_t elem) {
 }
 DX_FN(AudioUnitReset);
 
-enum { InvalidProperty = -10879, NoConnection = -10876, ReadOnly = -10865, IsRunning = 2001 };
+enum { InvalidProperty = -10879, NoConnection = -10876, ReadOnly = -10865, ChannelLayout = 19, IsRunning = 2001 };
 /* Where a unit keeps a property, and its size; NULL when it has no such property. */
 static void *au_property(struct bitten_audio_unit *u, uint32_t id, uint32_t element, uint32_t *size, bool *writable) {
     static uint32_t running, elements = 1;
@@ -595,6 +633,7 @@ static void *au_property(struct bitten_audio_unit *u, uint32_t id, uint32_t elem
     case 12: *writable = false; *size = sizeof latency; return &latency;
     case 2000: return &u->device;
     case 2005: *size = sizeof u->input_cb; return &u->input_cb; /* called when there is something recorded */
+    case ChannelLayout: *size = sizeof stereo_layout; return (void *)(uintptr_t)&stereo_layout; /* never written to */
     case IsRunning: *writable = false; running = u->running; return &running;
     }
     return NULL;
@@ -618,7 +657,7 @@ static int32_t d_AudioUnitSetProperty(void *inst, uint32_t prop_id, uint32_t sco
     uint32_t n;
     bool writable;
     void *at = au_property(inst, prop_id, elem, &n, &writable);
-    if (!at) return 0; /* a setting this unit has no use for */
+    if (!at || prop_id == ChannelLayout) return 0; /* a setting this unit has no use for */
     if (!writable) return ReadOnly;
     if ((prop_id == kAudioUnitProperty_SetRenderCallback || prop_id == 2005) && !data) {
         memset(at, 0, n);
@@ -913,6 +952,7 @@ DX_FN(AudioOutputUnitStart);
 static int32_t d_AudioOutputUnitStop(void *inst) {
     struct bitten_audio_unit *u = inst;
     if (!u) return 0;
+    if (!unit_exists(u)) return BadInstance;
     if (u->running || u->thread_started) {
         u->running = false;
         if (u->thread_started) {

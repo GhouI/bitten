@@ -5,7 +5,11 @@
  * own (Chromium's PartitionAlloc does, and reorders the list to put itself
  * first), so the list behaves like Darwin's, and a pointer handed to free,
  * realloc or malloc_size is offered to those zones before it is taken for a
- * host block. With no such zone the cost is one test. */
+ * host block. With no such zone the cost is one test.
+ *
+ * Blocks come cleared. macOS clears small blocks when they are freed and maps
+ * large ones afresh, so there memory a program forgot to set reads as zero,
+ * and programs come to depend on it. */
 #define _GNU_SOURCE
 #include <malloc.h>
 #include <pthread.h>
@@ -62,16 +66,33 @@ struct zone {
 /* ---- the host allocator as a zone ---------------------------------------- */
 
 static size_t host_size(struct zone *z, const void *p) { return p ? malloc_usable_size((void *)p) : 0; }
-static void *host_malloc(struct zone *z, size_t n) { return malloc(n); }
+/* Clears a block from `used` on, unless it is pages of its own, which the
+ * kernel cleared: glibc marks those in the word before the block. */
+static void *cleared(void *p, size_t used) {
+    if (!p || ((const size_t *)p)[-1] & 2) return p;
+    const size_t size = malloc_usable_size(p);
+    __asm__("" : "+r"(p)); /* or the compiler checks against the size asked for */
+    if (size > used) memset((char *)p + used, 0, size - used);
+    return p;
+}
+/* glibc's calloc passes over the blocks it caches for each thread, which are
+ * no larger than this. */
+enum { CACHED = 1032 };
+static void *new_block(size_t n) { return n > CACHED ? calloc(1, n) : cleared(malloc(n), 0); }
+static void *resized(void *p, size_t n) {
+    const size_t used = p ? malloc_usable_size(p) : 0;
+    return n || !p ? cleared(realloc(p, n), used) : realloc(p, n);
+}
+static void *host_malloc(struct zone *z, size_t n) { return new_block(n); }
 static void *host_calloc(struct zone *z, size_t a, size_t b) { return calloc(a, b); }
-static void *host_valloc(struct zone *z, size_t n) { return valloc(n); }
+static void *host_valloc(struct zone *z, size_t n) { return cleared(valloc(n), 0); }
 static void host_free(struct zone *z, void *p) { free(p); }
-static void *host_realloc(struct zone *z, void *p, size_t n) { return realloc(p, n); }
+static void *host_realloc(struct zone *z, void *p, size_t n) { return resized(p, n); }
 static void host_destroy(struct zone *z) {}
 static unsigned host_batch_malloc(struct zone *z, size_t n, void **out, unsigned count) {
     unsigned i = 0;
     for (; i < count; i++)
-        if (!(out[i] = malloc(n))) break;
+        if (!(out[i] = new_block(n))) break;
     return i;
 }
 static void host_batch_free(struct zone *z, void **p, unsigned count) {
@@ -79,7 +100,7 @@ static void host_batch_free(struct zone *z, void **p, unsigned count) {
 }
 static void *host_memalign(struct zone *z, size_t a, size_t n) {
     void *p = NULL;
-    return posix_memalign(&p, a < sizeof(void *) ? sizeof(void *) : a, n) ? NULL : p;
+    return posix_memalign(&p, a < sizeof(void *) ? sizeof(void *) : a, n) ? NULL : cleared(p, 0);
 }
 static void host_free_sized(struct zone *z, void *p, size_t n) { free(p); }
 /* Freed memory the allocator keeps goes back to the system (glibc keeps
@@ -243,9 +264,21 @@ static void d_free(void *p) {
 DX_FN(free);
 static void *d_realloc(void *p, size_t n) {
     struct zone *z = foreign_owner(p);
-    return z ? z->realloc(z, p, n) : realloc(p, n);
+    return z ? z->realloc(z, p, n) : resized(p, n);
 }
 DX_FN(realloc);
+static void *d_malloc(size_t n) { return new_block(n); }
+DX_FN(malloc);
+static void *d_valloc(size_t n) { return host_valloc(NULL, n); }
+DX_FN(valloc);
+static void *d_aligned_alloc(size_t a, size_t n) { return cleared(aligned_alloc(a, n), 0); }
+DX_FN(aligned_alloc);
+static int d_posix_memalign(void **out, size_t a, size_t n) {
+    int error = posix_memalign(out, a, n);
+    if (!error) cleared(*out, 0);
+    return error;
+}
+DX_FN(posix_memalign);
 static void *d_reallocf(void *p, size_t n) {
     void *r = d_realloc(p, n);
     if (!r && n) d_free(p);
@@ -253,13 +286,13 @@ static void *d_reallocf(void *p, size_t n) {
 }
 DX_FN(reallocf);
 
-static void *d_malloc_zone_malloc(struct zone *z, size_t n) { return is_host(z) ? malloc(n) : z->malloc(z, n); }
+static void *d_malloc_zone_malloc(struct zone *z, size_t n) { return is_host(z) ? new_block(n) : z->malloc(z, n); }
 DX_FN(malloc_zone_malloc);
 static void *d_malloc_zone_calloc(struct zone *z, size_t a, size_t b) {
     return is_host(z) ? calloc(a, b) : z->calloc(z, a, b);
 }
 DX_FN(malloc_zone_calloc);
-static void *d_malloc_zone_valloc(struct zone *z, size_t n) { return is_host(z) ? valloc(n) : z->valloc(z, n); }
+static void *d_malloc_zone_valloc(struct zone *z, size_t n) { return is_host(z) ? host_valloc(z, n) : z->valloc(z, n); }
 DX_FN(malloc_zone_valloc);
 static void *d_malloc_zone_realloc(struct zone *z, void *p, size_t n) {
     return is_host(z) ? d_realloc(p, n) : z->realloc(z, p, n);

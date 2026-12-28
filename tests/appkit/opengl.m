@@ -19,6 +19,7 @@ void glVertex3dv(const double *);
 void glGetIntegerv(GLenum, int *);
 void glGetDoublev(GLenum, double *);
 const char *glGetString(GLenum);
+const char *glGetStringi(GLenum, unsigned);
 GLenum glGetError(void);
 void glGenTextures(int, unsigned *);
 void glBindTexture(GLenum, unsigned);
@@ -195,6 +196,9 @@ int main(void) {
         [scene.openGLContext makeCurrentContext];
         glClearColor(0, 1, 0, 1);
         glClear(0x4000);
+        CHECK(!strncmp(glGetString(0x1F02), "2.1", 3) && !strncmp(glGetString(0x8B8C), "1.20", 4));
+        CHECK(strstr(glGetString(0x1F03), "GL_ARB_vertex_shader ") && strstr(glGetString(0x1F03), "GL_APPLE_vertex_array_object "));
+        CHECK(!strstr(glGetString(0x1F03), "GL_ARB_buffer_storage "));
         [scene.openGLContext flushBuffer];
         CHECK(pixel(w, 70, 50) == 0xff00ff00);
         glu();
@@ -235,8 +239,17 @@ int main(void) {
         glGetIntegerv(0x821B, &major);
         glGetIntegerv(0x821C, &minor);
         glGetIntegerv(0x9126, &profile);
-        CHECK(major * 10 + minor >= 32 && (profile & 1) && !glIsTexture(texture));
-        CHECK(glGetString(0x1F02) && strlen(glGetString(0x8B8C)));
+        CHECK(major * 10 + minor >= 32 && major * 10 + minor <= 41 && (profile & 1) && !glIsTexture(texture));
+        CHECK(glGetString(0x1F02) && atof(glGetString(0x1F02)) == major + minor / 10.0 && atof(glGetString(0x8B8C)) <= 4.1);
+        // only what macOS has is reported, as programs look up what goes with it
+        int extensions = 0;
+        glGetIntegerv(0x821D, &extensions);
+        CHECK(extensions > 0 && !glGetError());
+        for (int i = 0; i < extensions; i++) {
+            const char *name = glGetStringi(0x1F03, i);
+            CHECK(name && strcmp(name, "GL_ARB_buffer_storage") && strcmp(name, "GL_ARB_compute_shader"));
+        }
+        CHECK(!glGetStringi(0x1F03, extensions) && glGetError() == 0x501);
         // a multisampled frame reaches the window too
         NSView *smooth = [[NSView alloc] initWithFrame:NSMakeRect(130, 60, 40, 30)];
         [w.contentView addSubview:smooth];

@@ -166,8 +166,37 @@ struct cg_image *d_CGImageSourceCreateImageAtIndex(struct cg_image_source *s, si
     return img ? cg_retain(img) : NULL;
 }
 DX_FN(CGImageSourceCreateImageAtIndex);
+/* The image made smaller: each pixel the average of those it covers. */
+static struct cg_image *smaller(const struct cg_image *img, size_t w, size_t h) {
+    uint8_t *out = malloc(w * h * 4);
+    if (!out) return NULL;
+    for (size_t y = 0; y < h; y++) {
+        const size_t top = y * img->height / h, bottom = (y + 1) * img->height / h;
+        for (size_t x = 0; x < w; x++) {
+            const size_t left = x * img->width / w, right = (x + 1) * img->width / w, n = (bottom - top) * (right - left);
+            uint64_t sum[4] = {0};
+            for (size_t sy = top; sy < bottom; sy++)
+                for (size_t sx = left; sx < right; sx++)
+                    for (int c = 0; c < 4; c++) sum[c] += img->rgba[(sy * img->width + sx) * 4 + (size_t)c];
+            for (int c = 0; c < 4; c++) out[(y * w + x) * 4 + (size_t)c] = (uint8_t)((sum[c] + n / 2) / n);
+        }
+    }
+    struct cg_image *made = cg_image_from_rgba(out, w, h);
+    free(out);
+    return made;
+}
 static struct cg_image *d_CGImageSourceCreateThumbnailAtIndex(struct cg_image_source *s, size_t i, const void *options) {
-    return d_CGImageSourceCreateImageAtIndex(s, i, options);
+    struct cg_image *img = d_CGImageSourceCreateImageAtIndex(s, i, options);
+    const void *limit = options ? d_CFDictionaryGetValue(options, d_kCGImageSourceThumbnailMaxPixelSize) : NULL;
+    double most = 0;
+    if (!img || !limit || !d_CFNumberGetValue(limit, 13 /* double */, &most) || most < 1) return img;
+    const size_t longest = img->width > img->height ? img->width : img->height;
+    if (longest <= most) return img;
+    const double scale = most / (double)longest;
+    size_t w = (size_t)((double)img->width * scale + 0.5), h = (size_t)((double)img->height * scale + 0.5);
+    struct cg_image *made = smaller(img, w ? w : 1, h ? h : 1);
+    cg_release(img);
+    return made;
 }
 DX_FN(CGImageSourceCreateThumbnailAtIndex);
 

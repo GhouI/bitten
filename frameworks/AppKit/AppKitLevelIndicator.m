@@ -45,3 +45,42 @@
     }
 }
 @end
+
+
+@interface NSLevelIndicator : NSControl
+@end
+@implementation NSLevelIndicator
++ (Class)cellClass { return [NSLevelIndicatorCell class]; }
+- (NSLevelIndicatorCell *)_bn_level {
+    if (![self.cell isKindOfClass:[NSLevelIndicatorCell class]]) self.cell = [[NSLevelIndicatorCell alloc] initWithLevelIndicatorStyle:2];
+    return (NSLevelIndicatorCell *)self.cell;
+}
+- (NSUInteger)levelIndicatorStyle { return self._bn_level.levelIndicatorStyle; }
+- (double)minValue { return self._bn_level.minValue; }
+- (double)maxValue { return self._bn_level.maxValue; }
+- (double)warningValue { return self._bn_level.warningValue; }
+- (double)criticalValue { return self._bn_level.criticalValue; }
+- (NSInteger)numberOfTickMarks { return self._bn_level.numberOfTickMarks; }
+- (NSInteger)numberOfMajorTickMarks { return self._bn_level.numberOfMajorTickMarks; }
+#define LEVEL(type, setter, name) \
+    - (void)setter:(type)value { \
+        self._bn_level.name = value; \
+        self.needsDisplay = YES; \
+    }
+LEVEL(NSUInteger, setLevelIndicatorStyle, levelIndicatorStyle)
+LEVEL(double, setMinValue, minValue)
+LEVEL(double, setMaxValue, maxValue)
+LEVEL(double, setWarningValue, warningValue)
+LEVEL(double, setCriticalValue, criticalValue)
+LEVEL(NSInteger, setNumberOfTickMarks, numberOfTickMarks)
+LEVEL(NSInteger, setNumberOfMajorTickMarks, numberOfMajorTickMarks)
+- (double)doubleValue { return self._bn_level.doubleValue; }
+- (void)setDoubleValue:(double)value {
+    self._bn_level.doubleValue = value;
+    self.needsDisplay = YES;
+}
+- (NSInteger)integerValue { return (NSInteger)self.doubleValue; }
+- (void)setIntegerValue:(NSInteger)value { self.doubleValue = (double)value; }
+- (NSSize)intrinsicContentSize { return NSMakeSize(NSViewNoIntrinsicMetric, 18); }
+- (void)drawRect:(NSRect)dirty { [self._bn_level drawWithFrame:self.bounds inView:self]; }
+@end

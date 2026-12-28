@@ -88,6 +88,12 @@ int main(void) {
         CHECK(framework);
         Method m = class_getClassMethod([NSBundle class], @selector(bundleForClass:));
         original_bundle = (NSBundle *(*)(id, SEL, Class))method_setImplementation(m, (IMP)bundle_for_class);
+        NSWindow *mine = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 10, 10) styleMask:NSWindowStyleMaskTitled
+                                                       backing:NSBackingStoreBuffered defer:YES];
+        NSWindowController *keeper = [[NSWindowController alloc] initWithWindow:mine];
+        CHECK(mine.windowController == keeper);
+        keeper.window = nil;
+        CHECK(!mine.windowController);
         NSWindowController *alert = [[FrameworkController alloc] initWithWindowNibName:@"KitAlert"];
         CHECK([alert.windowNibName isEqualToString:@"KitAlert"]);
         CHECK([alert.windowNibPath.lastPathComponent isEqualToString:@"KitAlert.nib"] &&

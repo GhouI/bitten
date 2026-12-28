@@ -220,7 +220,7 @@ static const char kPresentingKey, kSheetWindowKey;
 - (void)setShouldCascadeWindows:(BOOL)cascade { _shouldCascadeWindows = cascade; }
 - (instancetype)initWithWindow:(NSWindow *)window {
     if ((self = [super init])) {
-        _window = window;
+        self.window = window;
         _shouldCascadeWindows = YES;
     }
     return self;
@@ -256,11 +256,16 @@ static const char kPresentingKey, kSheetWindowKey;
     if (!_window) {
         [self windowWillLoad];
         [self loadWindow];
+        if (self.windowFrameAutosaveName.length) [_window setFrameAutosaveName:self.windowFrameAutosaveName];
         if (_window) [self windowDidLoad];
     }
     return _window;
 }
-- (void)setWindow:(NSWindow *)window { _window = window; }
+- (void)setWindow:(NSWindow *)window {
+    if (_window != window && _window.windowController == self) _window.windowController = nil;
+    _window = window;
+    window.windowController = self;
+}
 - (BOOL)isWindowLoaded { return _window != nil; }
 - (id)owner { return _owner ?: self; }
 - (void)setOwner:(id)owner { _owner = owner; }

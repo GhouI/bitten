@@ -11,10 +11,8 @@
 #include <string.h>
 
 #include "dx.h"
+#include "fft.h"
 
-typedef long vDSP_Stride;
-typedef unsigned long vDSP_Length;
-typedef struct { float *realp, *imagp; } DSPSplitComplex;
 typedef struct { float real, imag; } DSPComplex;
 enum { FFT_FORWARD = 1, FFT_INVERSE = -1 };
 
@@ -23,7 +21,7 @@ struct fft_setup {
     double *cosv, *sinv;                    /* the twiddles of a 2^log2n transform */
 };
 
-static struct fft_setup *d_vDSP_create_fftsetup(vDSP_Length log2n, int radix) {
+struct fft_setup *bitten_fft_create(vDSP_Length log2n) {
     if (log2n > 24) return NULL;
     struct fft_setup *s = calloc(1, sizeof *s);
     if (!s) return NULL;
@@ -38,14 +36,16 @@ static struct fft_setup *d_vDSP_create_fftsetup(vDSP_Length log2n, int radix) {
     }
     return s;
 }
+static struct fft_setup *d_vDSP_create_fftsetup(vDSP_Length log2n, int radix) { return bitten_fft_create(log2n); }
 DX_FN(vDSP_create_fftsetup);
 
-static void d_vDSP_destroy_fftsetup(struct fft_setup *s) {
+void bitten_fft_destroy(struct fft_setup *s) {
     if (!s) return;
     free(s->cosv);
     free(s->sinv);
     free(s);
 }
+static void d_vDSP_destroy_fftsetup(struct fft_setup *s) { bitten_fft_destroy(s); }
 DX_FN(vDSP_destroy_fftsetup);
 
 /* In-place complex FFT of n = 2^log2n points (sign -1 forward, +1 inverse),
@@ -76,41 +76,50 @@ static void fft(const struct fft_setup *s, double *re, double *im, unsigned log2
     }
 }
 
-static void d_vDSP_fft_zrip(struct fft_setup *s, const DSPSplitComplex *c, vDSP_Stride stride, vDSP_Length log2n,
-                            int direction) {
-    if (!s || !c || log2n < 1 || log2n > s->log2n) return;
-    size_t n = (size_t)1 << log2n, h = n / 2;
+static double value(const void *p, size_t size, size_t i) { return size == sizeof(double) ? ((const double *)p)[i] : ((const float *)p)[i]; }
+static void put(void *p, size_t size, size_t i, double v) {
+    if (size == sizeof(double)) ((double *)p)[i] = v;
+    else ((float *)p)[i] = (float)v;
+}
+void bitten_fft_real(const struct fft_setup *s, void *real, void *imag, size_t size, vDSP_Stride stride, vDSP_Length log2n,
+                     int direction) {
+    if (!s || log2n < 1 || log2n > s->log2n) return;
+    size_t n = (size_t)1 << log2n, h = n / 2, by = (size_t)stride;
     double *re = calloc(n, sizeof(double)), *im = calloc(n, sizeof(double));
     if (!re || !im) { free(re); free(im); return; }
     if (direction == FFT_FORWARD) {
         for (size_t k = 0; k < h; k++) {
-            re[2 * k] = c->realp[k * (size_t)stride];
-            re[2 * k + 1] = c->imagp[k * (size_t)stride];
+            re[2 * k] = value(real, size, k * by);
+            re[2 * k + 1] = value(imag, size, k * by);
         }
         fft(s, re, im, (unsigned)log2n, -1);
-        c->realp[0] = (float)(2 * re[0]);
-        c->imagp[0] = (float)(2 * re[h]);
+        put(real, size, 0, 2 * re[0]);
+        put(imag, size, 0, 2 * re[h]);
         for (size_t k = 1; k < h; k++) {
-            c->realp[k * (size_t)stride] = (float)(2 * re[k]);
-            c->imagp[k * (size_t)stride] = (float)(2 * im[k]);
+            put(real, size, k * by, 2 * re[k]);
+            put(imag, size, k * by, 2 * im[k]);
         }
     } else {
-        re[0] = c->realp[0];
-        re[h] = c->imagp[0];
+        re[0] = value(real, size, 0);
+        re[h] = value(imag, size, 0);
         for (size_t k = 1; k < h; k++) {
-            re[k] = c->realp[k * (size_t)stride];
-            im[k] = c->imagp[k * (size_t)stride];
+            re[k] = value(real, size, k * by);
+            im[k] = value(imag, size, k * by);
             re[n - k] = re[k];
             im[n - k] = -im[k];
         }
         fft(s, re, im, (unsigned)log2n, +1);
         for (size_t k = 0; k < h; k++) {
-            c->realp[k * (size_t)stride] = (float)re[2 * k];
-            c->imagp[k * (size_t)stride] = (float)re[2 * k + 1];
+            put(real, size, k * by, re[2 * k]);
+            put(imag, size, k * by, re[2 * k + 1]);
         }
     }
     free(re);
     free(im);
+}
+static void d_vDSP_fft_zrip(struct fft_setup *s, const DSPSplitComplex *c, vDSP_Stride stride, vDSP_Length log2n,
+                            int direction) {
+    if (c) bitten_fft_real(s, c->realp, c->imagp, sizeof(float), stride, log2n, direction);
 }
 DX_FN(vDSP_fft_zrip);
 
@@ -200,6 +209,23 @@ static long d_vImageConvert_RGB888toRGBA8888(const vImage_Buffer *src, const vIm
     return kvImageNoError;
 }
 DX_FN(vImageConvert_RGB888toRGBA8888);
+/* 0 to 65535 becomes 0 to 1, as half precision numbers. */
+static long d_vImageConvert_16Uto16F(const vImage_Buffer *src, const vImage_Buffer *dst, uint32_t flags) {
+    if (!src || !dst || !src->data || !dst->data) return kvImageNullPointerArgument;
+    if (dst->width > src->width || dst->height > src->height) return kvImageBufferSizeMismatch;
+    for (unsigned long y = 0; y < dst->height; y++) {
+        const uint16_t *from = (const uint16_t *)((const char *)src->data + y * src->rowBytes);
+        uint16_t *to = (uint16_t *)((char *)dst->data + y * dst->rowBytes);
+        for (unsigned long x = 0; x < dst->width; x++) {
+            int e;
+            double m = frexp(from[x] / 65535.0, &e); /* 0.5 to 1 times 2^e */
+            to[x] = !from[x] ? 0 : e > -14 ? (uint16_t)(((e + 14) << 10) + lrint((m * 2 - 1) * 1024))
+                                           : (uint16_t)lrint(ldexp(m, e + 24));
+        }
+    }
+    return kvImageNoError;
+}
+DX_FN(vImageConvert_16Uto16F);
 
 static long d_vImagePremultiplyData_RGBA8888(const vImage_Buffer *src, const vImage_Buffer *dst, uint32_t flags) {
     if (!src || !dst || !src->data || !dst->data) return kvImageNullPointerArgument;

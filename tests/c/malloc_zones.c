@@ -90,6 +90,24 @@ int main(void) {
     q = realloc(q, 1000);
     CHECK(q && malloc_size(q) >= 1000);
     free(q);
+
+    /* blocks come cleared, whatever was in the memory before */
+    static const size_t sizes[] = {1, 24, 200, 1032, 5000, 70000};
+    for (int s = 0; s < 6; s++) {
+        void *old[8];
+        for (int i = 0; i < 8; i++) old[i] = memset(malloc(sizes[s]), 0xaa, sizes[s]);
+        for (int i = 0; i < 8; i++) free(old[i]);
+        for (int i = 0; i < 8; i++) {
+            unsigned char *b = old[i] = i < 6 ? malloc(sizes[s]) : malloc_zone_memalign(def, 64, sizes[s]);
+            for (size_t k = 0; k < sizes[s]; k++) CHECK(!b[k]);
+        }
+        for (int i = 0; i < 8; i++) {
+            unsigned char *b = realloc(memset(old[i], 0xbb, sizes[s]), sizes[s] * 2);
+            CHECK(b[0] == 0xbb && b[sizes[s] - 1] == 0xbb);
+            for (size_t k = malloc_size(b); k > sizes[s] + 32; k--) CHECK(!b[k - 1]);
+            free(b);
+        }
+    }
     CHECK(freed == 1 && resized == 1);
     malloc_zone_unregister(&mine);
     CHECK(malloc_get_all_zones(0, 0, &all, &n) == 0 && n == 2);

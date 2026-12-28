@@ -964,6 +964,7 @@ typedef NS_ENUM(NSInteger, NSMenuSelectionMode) {
 @property (copy, readonly) NSString *windowNibName;
 @property (copy, readonly) NSString *windowNibPath;
 @property (nullable, strong) NSWindow *window;
+@property (copy) NSString *windowFrameAutosaveName;
 @property (nullable, strong) NSViewController *contentViewController;
 @property (readonly, getter=isWindowLoaded) BOOL windowLoaded;
 @property (nullable, assign) id owner;
