@@ -316,11 +316,69 @@ BOOL bn_is_text_color(NSColor *c) {
 - (void)setBackgroundStyle:(NSInteger)s { objc_setAssociatedObject(self, @selector(backgroundStyle), @(s), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 @end
 
+/* A control here draws from its own state, where in AppKit the state is its
+ * cell's. A cell that is some control's (and not one shared by the rows of
+ * a table, say) therefore passes what it is given to that control, and
+ * answers with what the control has. */
+@interface NSControl (BittenOwnCell)
+- (id)_bn_existingCell;
+@end
+@interface NSTextField (BittenCellSize)
+- (NSSize)_bn_sizeInWidth:(CGFloat)width;
+- (NSEdgeInsets)_bn_insets;
+@end
+static id owner_of(NSCell *cell, Class kind) {
+    NSView *v = cell.controlView;
+    return [v isKindOfClass:kind] && [(NSControl *)v _bn_existingCell] == cell ? v : nil;
+}
+#define PASS(type, get, set, SETTER)                          \
+    -(type)get {                                              \
+        OWNER_CLASS *v = OWNER;                               \
+        return v ? v.get : [super get];                       \
+    }                                                         \
+    -(void)SETTER : (type)value {                             \
+        [super SETTER:value];                                 \
+        OWNER_CLASS *v = OWNER;                               \
+        if (v) [v SETTER:value];                              \
+    }
+
 @implementation NSActionCell
 @end
 
 static const char kCellKey; /* a control's cell */
+/* (A pop-up button's state is kept by its cell already.) */
+#define OWNER_CLASS NSButton
+#define OWNER ((NSButton *)([self isKindOfClass:[NSPopUpButtonCell class]] ? nil : owner_of(self, [NSButton class])))
 @implementation NSButtonCell
+PASS(NSImage *, image, image, setImage)
+PASS(NSControlStateValue, state, state, setState)
+PASS(NSFont *, font, font, setFont)
+- (id)objectValue {
+    NSButton *b = OWNER;
+    return b ? b.title : [super objectValue];
+}
+- (void)setObjectValue:(id)value {
+    [super setObjectValue:value];
+    NSButton *b = OWNER;
+    if (!b) return;
+    if ([value isKindOfClass:[NSAttributedString class]]) b.attributedTitle = value;
+    else b.title = [super stringValue];
+}
+- (NSString *)stringValue {
+    NSButton *b = OWNER;
+    return b ? b.title : [super stringValue];
+}
+- (NSAttributedString *)attributedTitle {
+    NSButton *b = OWNER;
+    return b ? b.attributedTitle : self.attributedStringValue;
+}
+- (void)setAttributedTitle:(NSAttributedString *)title { self.objectValue = title; }
+- (NSSize)cellSizeForBounds:(NSRect)bounds {
+    NSButton *b = owner_of(self, [NSButton class]);
+    if (!b) return [super cellSizeForBounds:bounds];
+    NSSize s = b.intrinsicContentSize;
+    return NSMakeSize(ceil(MIN(s.width, bounds.size.width)), ceil(MIN(s.height, bounds.size.height)));
+}
 @synthesize bezelStyle = _bezelStyle, imagePosition = _imagePosition, alternateTitle = _alternateTitle,
             alternateImage = _alternateImage, backgroundColor = _backgroundColor,
             imageDimsWhenDisabled = _imageDimsWhenDisabled,
@@ -516,11 +574,77 @@ static const char kCellKey; /* a control's cell */
 }
 @end
 
+#undef OWNER_CLASS
+#undef OWNER
+#define OWNER_CLASS NSTextField
+#define OWNER ((NSTextField *)owner_of(self, [NSTextField class]))
+#define PASS_OWN(type, get, SETTER, ivar)                     \
+    -(type)get {                                              \
+        NSTextField *v = OWNER;                               \
+        return v ? v.get : ivar;                              \
+    }                                                         \
+    -(void)SETTER : (type)value {                             \
+        ivar = value;                                         \
+        NSTextField *v = OWNER;                               \
+        if (v) [v SETTER:value];                              \
+    }
 @implementation NSTextFieldCell {
     NSTextFieldBezelStyle _bezelStyle;
+    NSColor *_textColor, *_backgroundColor;
+    BOOL _drawsBackground;
+    NSString *_placeholderString;
+    NSAttributedString *_placeholderAttributedString;
 }
-@synthesize textColor = _textColor, backgroundColor = _backgroundColor, drawsBackground = _drawsBackground,
-            placeholderString = _placeholderString, placeholderAttributedString = _placeholderAttributedString;
+PASS_OWN(NSColor *, textColor, setTextColor, _textColor)
+PASS_OWN(NSColor *, backgroundColor, setBackgroundColor, _backgroundColor)
+PASS_OWN(BOOL, drawsBackground, setDrawsBackground, _drawsBackground)
+PASS_OWN(NSString *, placeholderString, setPlaceholderString, _placeholderString)
+PASS_OWN(NSAttributedString *, placeholderAttributedString, setPlaceholderAttributedString, _placeholderAttributedString)
+PASS(NSFont *, font, font, setFont)
+PASS(NSTextAlignment, alignment, alignment, setAlignment)
+PASS(NSLineBreakMode, lineBreakMode, lineBreakMode, setLineBreakMode)
+PASS(BOOL, usesSingleLineMode, usesSingleLineMode, setUsesSingleLineMode)
+- (id)objectValue {
+    NSTextField *f = OWNER;
+    return f ? f.objectValue : [super objectValue];
+}
+- (void)setObjectValue:(id)value {
+    [super setObjectValue:value];
+    NSTextField *f = OWNER;
+    if (!f) return;
+    if ([value isKindOfClass:[NSAttributedString class]]) f.attributedStringValue = value;
+    else f.objectValue = value;
+}
+- (NSString *)stringValue {
+    NSTextField *f = OWNER;
+    return f ? f.stringValue : [super stringValue];
+}
+- (NSAttributedString *)attributedStringValue {
+    NSTextField *f = OWNER;
+    return f ? f.attributedStringValue : [super attributedStringValue];
+}
+- (NSAttributedString *)_bn_displayString {
+    NSTextField *f = OWNER;
+    return f ? f.attributedStringValue : [super _bn_displayString];
+}
+- (void)setWraps:(BOOL)flag {
+    [super setWraps:flag];
+    NSTextField *f = OWNER;
+    if (f) f.lineBreakMode = flag ? NSLineBreakByWordWrapping : NSLineBreakByClipping;
+}
+- (NSSize)cellSizeForBounds:(NSRect)bounds {
+    NSTextField *f = OWNER;
+    if (!f) return [super cellSizeForBounds:bounds];
+    NSSize s = [f _bn_sizeInWidth:bounds.size.width < 1e6 ? bounds.size.width : 0];
+    return NSMakeSize(ceil(MIN(s.width, bounds.size.width)), ceil(MIN(s.height, bounds.size.height)));
+}
+- (NSRect)drawingRectForBounds:(NSRect)rect {
+    NSTextField *f = OWNER;
+    if (!f) return [super drawingRectForBounds:rect];
+    NSEdgeInsets e = f._bn_insets;
+    return NSMakeRect(rect.origin.x + e.left, rect.origin.y + e.top, MAX(0, rect.size.width - e.left - e.right),
+                      MAX(0, rect.size.height - e.top - e.bottom));
+}
 - (NSTextFieldBezelStyle)bezelStyle { return _bezelStyle; }
 - (void)setBezelStyle:(NSTextFieldBezelStyle)style {
     _bezelStyle = style;
@@ -659,7 +783,14 @@ static const char kCellKey; /* a control's cell */
     return c;
 }
 - (void)setCell:(id)cell {
+    /* A cell that comes with a value brings it to its control. */
+    id value = nil;
+    if ([cell isKindOfClass:[NSTextFieldCell class]] || ([cell isKindOfClass:[NSButtonCell class]] &&
+                                                         ![cell isKindOfClass:[NSPopUpButtonCell class]]))
+        value = [cell objectValue];
     if ([cell isKindOfClass:[NSCell class]]) ((NSCell *)cell).controlView = self;
     objc_setAssociatedObject(self, &kCellKey, cell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if ([value isKindOfClass:[NSNumber class]] || ([value respondsToSelector:@selector(length)] && [value length]))
+        [cell setObjectValue:value];
 }
 @end

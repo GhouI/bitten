@@ -1032,7 +1032,15 @@ static NSMutableSet<NSString *> *missing_images;
     }
     return YES;
 }
-- (void)addRepresentation:(NSImageRep *)rep { [_reps addObject:rep]; }
+- (void)addRepresentation:(NSImageRep *)rep {
+    if (!rep) return;
+    [_reps addObject:rep];
+    /* an image made without a size has its first representation's */
+    if (_size.width <= 0 || _size.height <= 0) _size = rep.size;
+}
+- (void)addRepresentations:(NSArray<NSImageRep *> *)reps {
+    for (NSImageRep *rep in reps) [self addRepresentation:rep];
+}
 - (void)removeRepresentation:(NSImageRep *)rep { [_reps removeObjectIdenticalTo:rep]; }
 - (NSImageSymbolConfiguration *)symbolConfiguration { return _symbolConfiguration ?: [NSImageSymbolConfiguration new]; }
 - (NSImage *)imageWithSymbolConfiguration:(NSImageSymbolConfiguration *)configuration {

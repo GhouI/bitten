@@ -21,6 +21,8 @@
 @property (copy) NSString *title;
 @property NSInteger titlePosition;
 @property NSSize contentViewMargins;
+- (CGFloat)_bn_titleHeight;
+- (CGFloat)_bn_borderLine;
 @end
 
 /* ---- colours ------------------------------------------------------------ */
@@ -439,9 +441,9 @@ static const char title_cell_key, title_font_key;
 }
 - (void)setFrameFromContentFrame:(NSRect)content {
     NSSize m = self.contentViewMargins;
-    CGFloat title = self.titlePosition && self.title.length ? ceil(self.titleFont.pointSize * 1.4) : 0;
-    self.frame = NSMakeRect(content.origin.x - m.width, content.origin.y - m.height, content.size.width + 2 * m.width,
-                            content.size.height + 2 * m.height + title);
+    CGFloat line = self._bn_borderLine;
+    self.frame = NSMakeRect(content.origin.x - m.width - line, content.origin.y - m.height - line,
+                            content.size.width + 2 * (m.width + line), content.size.height + 2 * (m.height + line) + self._bn_titleHeight);
 }
 @end
 

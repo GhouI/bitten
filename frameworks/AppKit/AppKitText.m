@@ -12,7 +12,7 @@
 
 /* ---- string drawing ---- */
 
-static CFAttributedStringRef ct_string(NSAttributedString *s) {
+CFAttributedStringRef bn_ct_string(NSAttributedString *s) {
     CFMutableAttributedStringRef m = CFAttributedStringCreateMutable(NULL, 0);
     CFAttributedStringReplaceString(m, CFRangeMake(0, 0), (__bridge CFStringRef)s.string);
     NSUInteger i = 0, n = s.length;
@@ -52,7 +52,7 @@ static NSArray<NSAttributedString *> *lines_of(NSAttributedString *s, CGFloat wi
         if (width <= 0 || plen == 0) {
             [out addObject:para];
         } else {
-            CFAttributedStringRef ct = ct_string(para);
+            CFAttributedStringRef ct = bn_ct_string(para);
             CTLineRef full = CTLineCreateWithAttributedString(ct);
             double stack_adv[256];
             double *adv = plen <= 256 ? stack_adv : calloc(plen, sizeof *adv);
@@ -100,7 +100,7 @@ static NSArray<NSAttributedString *> *lines_of(NSAttributedString *s, CGFloat wi
     return out;
 }
 static NSSize line_size(NSAttributedString *line, CGFloat *ascent) {
-    CFAttributedStringRef ct = ct_string(line);
+    CFAttributedStringRef ct = bn_ct_string(line);
     CTLineRef l = CTLineCreateWithAttributedString(ct);
     CGFloat a = 0, d = 0, lead = 0;
     double w = CTLineGetTypographicBounds(l, &a, &d, &lead);
@@ -170,7 +170,7 @@ static void draw_text_aligned(NSAttributedString *s, NSRect rect, NSInteger maxL
     CGContextSaveGState(c);
     CGContextClipToRect(c, rect);
     for (NSAttributedString *l in lines) {
-        CFAttributedStringRef ct = ct_string(l);
+        CFAttributedStringRef ct = bn_ct_string(l);
         CTLineRef line = CTLineCreateWithAttributedString(ct);
         CGFloat a = 0, d = 0, lead = 0;
         double lw = CTLineGetTypographicBounds(line, &a, &d, &lead);
@@ -387,8 +387,9 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
 - (void)setSelectable:(BOOL)b { _selectable = b; }
 - (BOOL)isBordered { return _bordered; }
 - (void)setBordered:(BOOL)b {
+    /* the two are one choice: this takes a bezel away even for NO */
     _bordered = b;
-    if (b) _bezeled = NO;
+    _bezeled = NO;
     id c = [self _bn_existingCell];
     if ([c isKindOfClass:[NSTextFieldCell class]] && ((NSTextFieldCell *)c).isBordered != b)
         ((NSTextFieldCell *)c).bordered = b;
@@ -478,9 +479,12 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
     return (_bezeled || _bordered) ? NSEdgeInsetsMake(3, 4, 3, 4) : NSEdgeInsetsMake(0, 2, 0, 2);
 }
 - (BOOL)_bn_wraps { return !_singleLine && _maxLines != 1 && self.lineBreakMode == NSLineBreakByWordWrapping; }
-- (NSSize)intrinsicContentSize {
+- (NSSize)intrinsicContentSize { return [self _bn_sizeInWidth:_preferredMaxWidth]; }
+/* The size its text needs, wrapped to `width` when the field wraps (any
+ * width when it is 0). */
+- (NSSize)_bn_sizeInWidth:(CGFloat)width {
     NSEdgeInsets e = self._bn_insets;
-    CGFloat w = self._bn_wraps && _preferredMaxWidth > 0 ? _preferredMaxWidth - e.left - e.right : 0;
+    CGFloat w = self._bn_wraps && width > 0 ? MAX(1, width - e.left - e.right) : 0;
     NSAttributedString *a = self.attributedStringValue;
     if (!a.length && _placeholder) a = [[NSAttributedString alloc] initWithString:_placeholder
                                                                        attributes:@{NSFontAttributeName : self.font}];
