@@ -1788,7 +1788,6 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
     } else if ([cell isKindOfClass:[NSButtonCell class]]) {
         cell.state = [value respondsToSelector:@selector(integerValue)] ? [value integerValue] : NSControlStateValueOff;
     } else {
-        if ([cell isKindOfClass:[NSImageCell class]]) cell.image = [value isKindOfClass:[NSImage class]] ? value : nil;
         cell.objectValue = value;
     }
     BOOL selected = [_selection containsIndex:(NSUInteger)row] && _selectionHighlightStyle != NSTableViewSelectionHighlightStyleNone;

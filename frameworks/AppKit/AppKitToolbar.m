@@ -318,6 +318,8 @@ static BOOL standard_identifier(NSString *i) {
     _visible = v;
     [_window _bn_toolbarChangedFrom:before];
 }
+- (NSToolbarSizeMode)sizeMode { return _sizeMode; }
+- (void)setSizeMode:(NSToolbarSizeMode)m { _sizeMode = m; }
 - (NSToolbarDisplayMode)displayMode { return _displayMode; }
 - (void)setDisplayMode:(NSToolbarDisplayMode)m {
     CGFloat before = _window._bn_toolbarHeight;
@@ -379,6 +381,8 @@ static BOOL standard_identifier(NSString *i) {
 @end
 
 /* ---- NSPopover: a borderless child window beside its anchor ---- */
+
+static NSMutableArray<NSPopover *> *shown_popovers;
 
 @implementation NSPopover {
     NSViewController *_contentViewController;
@@ -482,12 +486,16 @@ static BOOL standard_identifier(NSString *i) {
     [parent addChildWindow:_window ordered:NSWindowAbove];
     [_window makeKeyAndOrderFront:nil];
     _shown = YES;
+    if (!shown_popovers) shown_popovers = [NSMutableArray array];
+    if (![shown_popovers containsObject:self]) [shown_popovers addObject:self];
     if ([d respondsToSelector:@selector(popoverDidShow:)])
         [d popoverDidShow:[NSNotification notificationWithName:NSPopoverDidShowNotification object:self]];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSPopoverDidShowNotification object:self];
 }
 - (void)close {
     if (!_shown) return;
+    NSPopover *keep = self;  /* only the list may hold it */
+    [shown_popovers removeObject:keep];
     id<NSPopoverDelegate> d = _delegate;
     [[NSNotificationCenter defaultCenter] postNotificationName:NSPopoverWillCloseNotification object:self];
     [_window.parentWindow removeChildWindow:_window];
@@ -497,12 +505,23 @@ static BOOL standard_identifier(NSString *i) {
         [d popoverDidClose:[NSNotification notificationWithName:NSPopoverDidCloseNotification object:self]];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSPopoverDidCloseNotification object:self];
 }
+/* A click outside puts a transient popover away; a semitransient one goes
+ * when the click is in the window it points into. */
+- (void)_bn_clickedIn:(NSWindow *)window {
+    for (NSWindow *w = window; w; w = w.parentWindow) if (w == _window) return;
+    if (_behavior == NSPopoverBehaviorTransient || (_behavior == NSPopoverBehaviorSemitransient && window == _anchorView.window))
+        [self performClose:nil];
+}
 - (void)performClose:(id)sender {
     id<NSPopoverDelegate> d = _delegate;
     if ([d respondsToSelector:@selector(popoverShouldClose:)] && ![d popoverShouldClose:self]) return;
     [self close];
 }
 @end
+
+void bn_popovers_mouse_down(NSWindow *window) {
+    for (NSPopover *p in [shown_popovers copy]) [p _bn_clickedIn:window];
+}
 
 /* ---- NSAlert: a panel with a message, details and buttons ---- */
 

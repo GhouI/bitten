@@ -302,6 +302,29 @@ static void show_value(NSControl *c, BNBinding *b, id v) {
 }
 @end
 
+/* A nib may bind the cell of a control; that binds the control. A cell on its
+ * own, as a table column's is, shows the value itself. */
+@implementation NSCell (BittenBinding)
+- (NSControl *)_bn_boundControl {
+    NSView *v = self.controlView;
+    return [v isKindOfClass:[NSControl class]] && ((NSControl *)v).cell == self ? (NSControl *)v : nil;
+}
+- (void)bind:(NSString *)name toObject:(id)observable withKeyPath:(NSString *)path options:(NSDictionary *)options {
+    NSControl *c = [self _bn_boundControl];
+    if (c) [c bind:name toObject:observable withKeyPath:path options:options];
+    else [super bind:name toObject:observable withKeyPath:path options:options];
+}
+- (void)unbind:(NSString *)name {
+    [[self _bn_boundControl] unbind:name];
+    [super unbind:name];
+}
+- (NSDictionary *)infoForBinding:(NSString *)name { return [super infoForBinding:name] ?: [[self _bn_boundControl] infoForBinding:name]; }
+- (void)_bn_showBinding:(BNBinding *)b {
+    if ([b->name isEqualToString:@"value"]) self.objectValue = [b modelValue];
+    else [super _bn_showBinding:b];
+}
+@end
+
 @implementation NSTextView (BittenBinding)
 - (void)_bn_showBinding:(BNBinding *)b {
     id v = [b modelValue];
