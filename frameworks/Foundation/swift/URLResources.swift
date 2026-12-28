@@ -58,6 +58,7 @@ public struct URLResourceValues {
   public var typeIdentifier: String? { return _get(.typeIdentifierKey) }
   public var volumeAvailableCapacity: Int? { return _get(.volumeAvailableCapacityKey) }
   public var volumeTotalCapacity: Int? { return _get(.volumeTotalCapacityKey) }
+  public var volumeIsLocal: Bool? { return _get(.volumeIsLocalKey) }
   public var isUbiquitousItem: Bool? { return _get(.isUbiquitousItemKey) }
   public var isExcludedFromBackup: Bool? {
     get { return _get(.isExcludedFromBackupKey) }
@@ -113,6 +114,7 @@ extension URL {
       case .linkCountKey: v[key] = Int(target.st_nlink)
       case .parentDirectoryURLKey: v[key] = deletingLastPathComponent()
       case .isExcludedFromBackupKey, .isUbiquitousItemKey: v[key] = false
+      case .volumeIsLocalKey: v[key] = true
       case .volumeAvailableCapacityKey, .volumeTotalCapacityKey:
         var fs = statfs()
         if p.withCString({ statfs($0, &fs) }) == 0 {

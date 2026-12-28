@@ -1,6 +1,6 @@
 // IndexPath: a list of indexes into nested collections (a section and an
 // item, a path down a tree). Value semantics over an array; prints as the
-// array does ("[1, 2]"). There is no NSIndexPath here to bridge to.
+// array does ("[1, 2]").
 
 public struct IndexPath: Hashable, Sendable, RandomAccessCollection, MutableCollection, Comparable, Codable,
   ExpressibleByArrayLiteral, CustomStringConvertible, CustomDebugStringConvertible

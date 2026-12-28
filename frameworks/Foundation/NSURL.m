@@ -427,12 +427,12 @@ static NSString *file_type(mode_t m) {
 }
 /* Bookmarks: the file's absolute URL; resolving it needs the file to exist. */
 static NSString *const kBookmarkPrefix = @"bitten-bookmark:";
-- (NSData *)bookmarkDataWithOptions:(NSUInteger)options includingResourceValuesForKeys:(NSArray *)keys
+- (NSData *)bookmarkDataWithOptions:(NSURLBookmarkCreationOptions)options includingResourceValuesForKeys:(NSArray *)keys
                       relativeToURL:(NSURL *)relativeURL error:(NSError **)error {
     if (![self checkResourceIsReachableAndReturnError:error]) return nil;
     return [[kBookmarkPrefix stringByAppendingString:self.absoluteString] dataUsingEncoding:NSUTF8StringEncoding];
 }
-- (instancetype)initByResolvingBookmarkData:(NSData *)data options:(NSUInteger)options relativeToURL:(NSURL *)relativeURL
+- (instancetype)initByResolvingBookmarkData:(NSData *)data options:(NSURLBookmarkResolutionOptions)options relativeToURL:(NSURL *)relativeURL
                         bookmarkDataIsStale:(BOOL *)isStale error:(NSError **)error {
     NSString *s = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
     if (isStale) *isStale = NO;
@@ -443,7 +443,7 @@ static NSString *const kBookmarkPrefix = @"bitten-bookmark:";
     self = [self initWithString:[s substringFromIndex:kBookmarkPrefix.length]];
     return self && [self checkResourceIsReachableAndReturnError:error] ? self : nil;
 }
-+ (instancetype)URLByResolvingBookmarkData:(NSData *)data options:(NSUInteger)options relativeToURL:(NSURL *)relativeURL
++ (instancetype)URLByResolvingBookmarkData:(NSData *)data options:(NSURLBookmarkResolutionOptions)options relativeToURL:(NSURL *)relativeURL
                        bookmarkDataIsStale:(BOOL *)isStale error:(NSError **)error {
     return [[self alloc] initByResolvingBookmarkData:data options:options relativeToURL:relativeURL
                                  bookmarkDataIsStale:isStale error:error];
@@ -465,7 +465,7 @@ static NSString *const kBookmarkPrefix = @"bitten-bookmark:";
     if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadCorruptFileError userInfo:@{NSURLErrorKey : url}];
     return nil;
 }
-+ (instancetype)URLByResolvingAliasFileAtURL:(NSURL *)url options:(NSUInteger)options error:(NSError **)error {
++ (instancetype)URLByResolvingAliasFileAtURL:(NSURL *)url options:(NSURLBookmarkResolutionOptions)options error:(NSError **)error {
     if (![url checkResourceIsReachableAndReturnError:error]) return nil;
     url = url.URLByResolvingSymlinksInPath;
     NSData *data = [self bookmarkDataWithContentsOfURL:url error:NULL];

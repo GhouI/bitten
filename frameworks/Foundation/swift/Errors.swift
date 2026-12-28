@@ -222,6 +222,39 @@ public struct URLError: _BridgedStoredNSError {
     public static var cannotLoadFromNetwork: Code { return Code(rawValue: -2000) }
   }
 
+  public static var unknown: Code { return .unknown }
+  public static var cancelled: Code { return .cancelled }
+  public static var badURL: Code { return .badURL }
+  public static var timedOut: Code { return .timedOut }
+  public static var unsupportedURL: Code { return .unsupportedURL }
+  public static var cannotFindHost: Code { return .cannotFindHost }
+  public static var cannotConnectToHost: Code { return .cannotConnectToHost }
+  public static var networkConnectionLost: Code { return .networkConnectionLost }
+  public static var dnsLookupFailed: Code { return .dnsLookupFailed }
+  public static var httpTooManyRedirects: Code { return .httpTooManyRedirects }
+  public static var resourceUnavailable: Code { return .resourceUnavailable }
+  public static var notConnectedToInternet: Code { return .notConnectedToInternet }
+  public static var redirectToNonExistentLocation: Code { return .redirectToNonExistentLocation }
+  public static var badServerResponse: Code { return .badServerResponse }
+  public static var userCancelledAuthentication: Code { return .userCancelledAuthentication }
+  public static var userAuthenticationRequired: Code { return .userAuthenticationRequired }
+  public static var zeroByteResource: Code { return .zeroByteResource }
+  public static var cannotDecodeRawData: Code { return .cannotDecodeRawData }
+  public static var cannotDecodeContentData: Code { return .cannotDecodeContentData }
+  public static var cannotParseResponse: Code { return .cannotParseResponse }
+  public static var fileDoesNotExist: Code { return .fileDoesNotExist }
+  public static var fileIsDirectory: Code { return .fileIsDirectory }
+  public static var noPermissionsToReadFile: Code { return .noPermissionsToReadFile }
+  public static var dataLengthExceedsMaximum: Code { return .dataLengthExceedsMaximum }
+  public static var secureConnectionFailed: Code { return .secureConnectionFailed }
+  public static var serverCertificateHasBadDate: Code { return .serverCertificateHasBadDate }
+  public static var serverCertificateUntrusted: Code { return .serverCertificateUntrusted }
+  public static var serverCertificateHasUnknownRoot: Code { return .serverCertificateHasUnknownRoot }
+  public static var serverCertificateNotYetValid: Code { return .serverCertificateNotYetValid }
+  public static var clientCertificateRejected: Code { return .clientCertificateRejected }
+  public static var clientCertificateRequired: Code { return .clientCertificateRequired }
+  public static var cannotLoadFromNetwork: Code { return .cannotLoadFromNetwork }
+
   public var failingURL: URL? {
     return (_nsError.userInfo?[NSURLErrorFailingURLErrorKey] as? NSURL).map { URL(_nsurl: $0) }
   }
