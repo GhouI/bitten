@@ -1236,7 +1236,8 @@ static const struct { unsigned short code; char plain, shifted; } bn_us_keys[] =
 @dynamic colorSpace, numberOfComponents, whiteComponent; /* AppKitColorSpace.m */
 + (NSColor *)colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a {
     NSColor *c = [[self alloc] init];
-    c->_r = r; c->_g = g; c->_b = b; c->_a = a;
+    c->_r = r; c->_g = g; c->_b = b;
+    c->_a = MAX(0, MIN(a, 1)); /* VLC asks for 100 */
     return c;
 }
 + (NSColor *)colorWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a {

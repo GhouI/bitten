@@ -27,9 +27,28 @@ static void drawn(void (^body)(NSRect)) {
     CGColorSpaceRelease(rgb);
 }
 
+static int draws;
+@interface Spill : NSView
+@end
+@implementation Spill
+- (void)drawRect:(NSRect)r { draws++; }
+@end
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        CHECK([NSColor colorWithCalibratedRed:0 green:0 blue:0 alpha:100].alphaComponent == 1);
+        /* A view with no width is not asked to draw. */
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, W, H) styleMask:NSWindowStyleMaskBorderless
+                                                         backing:NSBackingStoreBuffered defer:NO];
+        Spill *spill = [[Spill alloc] initWithFrame:NSMakeRect(10, 0, 0, H)];
+        [window.contentView addSubview:spill];
+        [window orderFront:nil];
+        [window display];
+        CHECK(draws == 0);
+        spill.frame = NSMakeRect(10, 0, 5, H);
+        [window display];
+        CHECK(draws > 0);
         NSButton *check = [NSButton checkboxWithTitle:@"" target:nil action:NULL];
         drawn(^(NSRect r) { [check.cell drawBezelWithFrame:r inView:check]; });
         CHECK(inked(0, W) == 0);

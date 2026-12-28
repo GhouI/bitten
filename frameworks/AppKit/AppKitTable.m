@@ -971,6 +971,9 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
     _rows[@(row)] = rv;
     rv->_cells = [NSMutableArray array];
     if (rv.isGroupRowStyle && (rv->_groupCell = [self _bn_makeCell:nil row:row])) [rv addSubview:rv->_groupCell];
+    /* A source list gives its headers their colour, whatever the nib says: VLC's say white. */
+    if (rv->_groupCell && self._bn_isSourceList && [rv->_groupCell isKindOfClass:[NSTableCellView class]])
+        ((NSTableCellView *)rv->_groupCell).textField.textColor = NSColor.secondaryLabelColor;
     for (NSTableColumn *c in _columns) {
         NSView *v = c.isHidden || rv.isGroupRowStyle ? nil : [self _bn_makeCell:c row:row];
         [rv->_cells addObject:v ?: (id)[NSNull null]];

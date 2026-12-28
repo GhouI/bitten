@@ -736,7 +736,8 @@ static void profile_add(id view, double ms) {
     /* dynamic colours resolve for this view's appearance */
     NSAppearance *drawingBefore = [NSAppearance _bn_swapDrawingAppearance:self.effectiveAppearance];
     size_t depth = bitten_cg_gstate_depth(c);
-    if (!updatesLayer && ![self _bn_surfaceIsCurrent]) {
+    /* An empty view is never asked to draw; VLC hides buttons by giving them no width. */
+    if (!updatesLayer && !NSIsEmptyRect(b) && ![self _bn_surfaceIsCurrent]) {
         if ([self isKindOfClass:[NSOpenGLView class]]) [(NSOpenGLView *)self _bn_lockContext];
         [self drawRect:b];
     }
