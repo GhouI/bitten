@@ -52,6 +52,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCREEN = (1440, 900)
+MINIATURIZED = 128    # the window flag: in the dock, not on the screen
 FATAL = re.compile(r"^bitten: (?:fatal: |(?=crashed))(.*)", re.M)
 ERRORS = [
     ("missing-symbol", re.compile(r"unimplemented Darwin symbol called: (\S+)")),
@@ -211,12 +212,13 @@ class Screen:
                 return
             self.windows[window] = {"id": window, "x": x, "y": y, "width": w, "height": h, "flags": flags,
                                     "level": level, "front": front, "title": title, "pixels": pixels}
-            if self.first_content is None and colours(self.windows[window]) >= 8:
+            if self.first_content is None and not flags & MINIATURIZED and colours(self.windows[window]) >= 8:
                 self.first_content = time.monotonic()
 
     def snapshot(self):
         with self.lock:
-            windows = [dict(w, pixels=bytes(w["pixels"])) for w in self.windows.values()]
+            windows = [dict(w, pixels=bytes(w["pixels"])) for w in self.windows.values()
+                       if not w["flags"] & MINIATURIZED]
         return sorted(windows, key=lambda w: (w["level"], w["front"]))
 
     def close(self):
@@ -317,12 +319,9 @@ def launch(app, mrun, program, out, timeout):
     settle = app.get("settle", 10)
     start = time.monotonic()
     screen, timed_out, best = None, False, []
-    with open(out / "stdout.txt", "wb") as so, open(out / "stderr.txt", "wb") as se:
-        child = subprocess.Popen(command, cwd=home, env=env, stdin=subprocess.PIPE if app.get("stdin") else subprocess.DEVNULL,
-                                 stdout=so, stderr=se, start_new_session=True)
-        if app.get("stdin"):
-            child.stdin.write(app["stdin"].encode())
-            child.stdin.close()
+    (home / "tmp" / "stdin").write_text(app.get("stdin", ""))
+    with open(home / "tmp" / "stdin", "rb") as si, open(out / "stdout.txt", "wb") as so, open(out / "stderr.txt", "wb") as se:
+        child = subprocess.Popen(command, cwd=home, env=env, stdin=si, stdout=so, stderr=se, start_new_session=True)
         while child.poll() is None:
             now = time.monotonic()
             if screen is None:
@@ -343,6 +342,7 @@ def launch(app, mrun, program, out, timeout):
                 break
             time.sleep(0.25)
         alive = child.poll() is None
+        shown = screen.snapshot() if screen and alive else best
         if alive and timed_out:
             stacks(child.pid, out)
         for s in (signal.SIGTERM, signal.SIGKILL):
@@ -355,7 +355,6 @@ def launch(app, mrun, program, out, timeout):
             except subprocess.TimeoutExpired:
                 continue
         status = child.wait()
-    shown = screen.snapshot() if screen and alive else best
     first = screen.first_content - start if screen and screen.first_content else None
     if screen:
         screen.close()

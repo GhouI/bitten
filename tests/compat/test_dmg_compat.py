@@ -62,6 +62,15 @@ class Windows(unittest.TestCase):
         screen.message(struct.pack("<BI", 2, 7))
         self.assertEqual(screen.snapshot(), [])
 
+    def test_miniaturized(self):
+        screen = viewer()
+        screen.message(frame(1, 4, 4, bytes(range(64)), flags=compat.MINIATURIZED))
+        self.assertIsNone(screen.first_content)
+        self.assertEqual(screen.snapshot(), [])
+        screen.message(frame(1, 4, 4, bytes(range(64))))
+        self.assertIsNotNone(screen.first_content)
+        self.assertEqual(len(screen.snapshot()), 1)
+
     def test_screenshot(self):
         screen = viewer()
         screen.message(frame(1, 2, 1, b"\x01\x02\x03\xff\xff\xff\xff\x00", flags=1))
@@ -98,7 +107,7 @@ class Verdicts(unittest.TestCase):
 class Run(unittest.TestCase):
     """The whole of run_app, with a stand-in for mrun and an app already unpacked."""
 
-    def run_with(self, script, **entry):
+    def run_with(self, script, seconds=20, **entry):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             mrun, image = d / "mrun", d / "x.dmg"
@@ -111,7 +120,7 @@ class Run(unittest.TestCase):
             root.mkdir(parents=True)
             root.with_name(root.name + ".stamp").write_text(compat.sha256(compat.ROOT / "tools" / "dmgx"))
             (root / "app").write_bytes(b"\xcf\xfa\xed\xfe\x07\x00\x00\x01")
-            options = types.SimpleNamespace(out=d / "out", cache=d / "cache", mrun=mrun, timeout=20, revision="r",
+            options = types.SimpleNamespace(out=d / "out", cache=d / "cache", mrun=mrun, timeout=seconds, revision="r",
                                             local={"App": str(image)}, images=threading.Lock())
             options.out.mkdir()
             result = compat.run_app({"name": "App", "family": "f", "program": "app", **entry}, options)
@@ -122,6 +131,10 @@ class Run(unittest.TestCase):
     def test_cli(self):
         result, _ = self.run_with("print('version 3')", kind="cli", expect=r"^version \d$")
         self.assertEqual((result["verdict"], result["check"]["missing"]), ("works", {"/usr/lib/libc++.1.dylib": ["_a"]}))
+
+    def test_stdin_never_read(self):
+        result, _ = self.run_with("import time; time.sleep(60)", kind="cli", stdin="x" * (1 << 20), seconds=1)
+        self.assertEqual(result["verdict"], "timeout")
 
     def test_crash(self):
         result, summary = self.run_with("""
