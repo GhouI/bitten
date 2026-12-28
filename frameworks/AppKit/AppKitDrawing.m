@@ -440,6 +440,14 @@ void NSEraseRect(NSRect r) {
 - (void)_bn_drawContents:(CGContextRef)ctx inRect:(CGRect)b flipped:(BOOL)flipped;
 @end
 
+@interface NSView (BittenOpenGLSurface)
+- (BOOL)_bn_surfaceIsCurrent;
+- (void)_bn_drawSurfaceIn:(CGContextRef)c flipped:(BOOL)flipped;
+@end
+@interface NSOpenGLView (BittenOpenGLSurface)
+- (void)_bn_lockContext;
+@end
+
 static CGPathRef bn_rounded(CGRect r, CGFloat radius) CF_RETURNS_RETAINED {
     radius = fmax(0, fmin(radius, fmin(r.size.width, r.size.height) / 2));
     return radius > 0 ? CGPathCreateWithRoundedRect(r, radius, radius, NULL) : CGPathCreateWithRect(r, NULL);
@@ -633,13 +641,17 @@ static void profile_add(id view, double ms) {
     /* dynamic colours resolve for this view's appearance */
     NSAppearance *drawingBefore = [NSAppearance _bn_swapDrawingAppearance:self.effectiveAppearance];
     size_t depth = bitten_cg_gstate_depth(c);
-    if (!updatesLayer) [self drawRect:b];
+    if (!updatesLayer && ![self _bn_surfaceIsCurrent]) {
+        if ([self isKindOfClass:[NSOpenGLView class]]) [(NSOpenGLView *)self _bn_lockContext];
+        [self drawRect:b];
+    }
     if (bitten_cg_gstate_depth(c) != depth && getenv("BITTEN_DEBUG"))
         fprintf(stderr, "bitten: %s drawRect: left %ld graphics states unbalanced\n", object_getClassName(self),
                 (long)bitten_cg_gstate_depth(c) - (long)depth);
     bitten_cg_restore_to_depth(c, depth); /* states the drawing saved and left */
     [NSGraphicsContext setCurrentContext:previous];
     [NSAppearance _bn_swapDrawingAppearance:drawingBefore];
+    [self _bn_drawSurfaceIn:c flipped:flipped]; /* its OpenGL context's last frame */
     if (layer) {
         depth = bitten_cg_gstate_depth(c);
         bn_layer_sublayers(layer, c, flipped);
