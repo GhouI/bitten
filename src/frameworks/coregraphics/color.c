@@ -57,15 +57,33 @@ struct cg_colorspace *cg_space_gray(void) {
 #define SPACE_NAME(name)                                                         \
     static const void *d_##name;                                                 \
     DX_EXPORT("_" #name, &d_##name)
+#define PUBLIC_SPACE_NAME(name)                                                  \
+    const void *d_##name;                                                        \
+    DX_EXPORT("_" #name, &d_##name)
 SPACE_NAME(kCGColorSpaceGenericGray);
 SPACE_NAME(kCGColorSpaceGenericRGB);
 SPACE_NAME(kCGColorSpaceGenericCMYK);
-SPACE_NAME(kCGColorSpaceSRGB);
+PUBLIC_SPACE_NAME(kCGColorSpaceSRGB);
 SPACE_NAME(kCGColorSpaceExtendedSRGB);
-SPACE_NAME(kCGColorSpaceLinearSRGB);
+PUBLIC_SPACE_NAME(kCGColorSpaceLinearSRGB);
 SPACE_NAME(kCGColorSpaceExtendedLinearSRGB);
-SPACE_NAME(kCGColorSpaceDisplayP3);
+PUBLIC_SPACE_NAME(kCGColorSpaceDisplayP3);
 SPACE_NAME(kCGColorSpaceExtendedDisplayP3);
+PUBLIC_SPACE_NAME(kCGColorSpaceLinearDisplayP3);
+SPACE_NAME(kCGColorSpaceExtendedLinearDisplayP3);
+PUBLIC_SPACE_NAME(kCGColorSpaceDCIP3);
+PUBLIC_SPACE_NAME(kCGColorSpaceITUR_709);
+PUBLIC_SPACE_NAME(kCGColorSpaceITUR_2020);
+PUBLIC_SPACE_NAME(kCGColorSpaceLinearITUR_2020);
+SPACE_NAME(kCGColorSpaceExtendedITUR_2020);
+SPACE_NAME(kCGColorSpaceExtendedLinearITUR_2020);
+SPACE_NAME(kCGColorSpaceITUR_2100_PQ);
+SPACE_NAME(kCGColorSpaceITUR_2100_HLG);
+SPACE_NAME(kCGColorSpaceDisplayP3_PQ);
+SPACE_NAME(kCGColorSpaceDisplayP3_HLG);
+SPACE_NAME(kCGColorSpaceAdobeRGB1998);
+SPACE_NAME(kCGColorSpaceROMMRGB);
+SPACE_NAME(kCGColorSpaceACESCGLinear);
 SPACE_NAME(kCGColorSpaceGenericGrayGamma2_2);
 SPACE_NAME(kCGColorSpaceLinearGray);
 SPACE_NAME(kCGColorSpaceExtendedGray);
@@ -86,6 +104,21 @@ __attribute__((constructor)) static void color_names(void) {
     NAME(kCGColorSpaceExtendedLinearSRGB);
     NAME(kCGColorSpaceDisplayP3);
     NAME(kCGColorSpaceExtendedDisplayP3);
+    NAME(kCGColorSpaceLinearDisplayP3);
+    NAME(kCGColorSpaceExtendedLinearDisplayP3);
+    NAME(kCGColorSpaceDCIP3);
+    NAME(kCGColorSpaceITUR_709);
+    NAME(kCGColorSpaceITUR_2020);
+    NAME(kCGColorSpaceLinearITUR_2020);
+    NAME(kCGColorSpaceExtendedITUR_2020);
+    NAME(kCGColorSpaceExtendedLinearITUR_2020);
+    NAME(kCGColorSpaceITUR_2100_PQ);
+    NAME(kCGColorSpaceITUR_2100_HLG);
+    NAME(kCGColorSpaceDisplayP3_PQ);
+    NAME(kCGColorSpaceDisplayP3_HLG);
+    NAME(kCGColorSpaceAdobeRGB1998);
+    NAME(kCGColorSpaceROMMRGB);
+    NAME(kCGColorSpaceACESCGLinear);
     NAME(kCGColorSpaceGenericGrayGamma2_2);
     NAME(kCGColorSpaceLinearGray);
     NAME(kCGColorSpaceExtendedGray);
@@ -102,8 +135,8 @@ DX_FN(CGColorSpaceCreateDeviceRGB);
 static struct cg_colorspace *d_CGColorSpaceCreateDeviceGray(void) { return cg_retain(cg_space_gray()); }
 DX_FN(CGColorSpaceCreateDeviceGray);
 
-static struct cg_colorspace *d_CGColorSpaceCreateWithName(const void *name) {
-    if (!name) return NULL;
+struct cg_colorspace *d_CGColorSpaceCreateWithName(const void *name) {
+    if (!name || d_CFGetTypeID(name) != CF_STRING) return NULL;
     const void *gray[] = {d_kCGColorSpaceGenericGray, d_kCGColorSpaceGenericGrayGamma2_2,
                           d_kCGColorSpaceLinearGray, d_kCGColorSpaceExtendedGray,
                           d_kCGColorSpaceExtendedLinearGray};
@@ -130,7 +163,21 @@ DX_FN(CGColorSpaceCopyName);
 static bool d_CGColorSpaceSupportsOutput(const struct cg_colorspace *s) { return s != NULL; }
 DX_FN(CGColorSpaceSupportsOutput);
 static bool d_CGColorSpaceIsWideGamutRGB(const struct cg_colorspace *s) {
-    return s && s->name && (d_CFEqual(s->name, d_kCGColorSpaceDisplayP3) || d_CFEqual(s->name, d_kCGColorSpaceExtendedDisplayP3));
+    if (!s || !s->name) return false;
+    const void *wide[] = {
+        d_kCGColorSpaceDisplayP3, d_kCGColorSpaceExtendedDisplayP3,
+        d_kCGColorSpaceLinearDisplayP3, d_kCGColorSpaceExtendedLinearDisplayP3,
+        d_kCGColorSpaceDCIP3, d_kCGColorSpaceITUR_2020,
+        d_kCGColorSpaceLinearITUR_2020, d_kCGColorSpaceExtendedITUR_2020,
+        d_kCGColorSpaceExtendedLinearITUR_2020, d_kCGColorSpaceITUR_2100_PQ,
+        d_kCGColorSpaceITUR_2100_HLG, d_kCGColorSpaceDisplayP3_PQ,
+        d_kCGColorSpaceDisplayP3_HLG, d_kCGColorSpaceExtendedSRGB,
+        d_kCGColorSpaceExtendedLinearSRGB, d_kCGColorSpaceAdobeRGB1998,
+        d_kCGColorSpaceROMMRGB, d_kCGColorSpaceACESCGLinear,
+    };
+    for (size_t i = 0; i < sizeof wide / sizeof *wide; i++)
+        if (d_CFEqual(s->name, wide[i])) return true;
+    return false;
 }
 DX_FN(CGColorSpaceIsWideGamutRGB);
 CF_TYPE_ID(CGColorSpace, CF_CG_COLORSPACE);

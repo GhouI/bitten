@@ -23,7 +23,12 @@ typedef CG_OPTIONS(uint32_t, CGGradientDrawingOptions) {
 
 CG_EXTERN const CFStringRef kCGColorSpaceGenericGray, kCGColorSpaceGenericRGB, kCGColorSpaceGenericCMYK,
     kCGColorSpaceSRGB, kCGColorSpaceExtendedSRGB, kCGColorSpaceLinearSRGB, kCGColorSpaceExtendedLinearSRGB,
-    kCGColorSpaceDisplayP3, kCGColorSpaceExtendedDisplayP3, kCGColorSpaceGenericGrayGamma2_2,
+    kCGColorSpaceDisplayP3, kCGColorSpaceExtendedDisplayP3, kCGColorSpaceLinearDisplayP3,
+    kCGColorSpaceExtendedLinearDisplayP3, kCGColorSpaceDCIP3, kCGColorSpaceITUR_709,
+    kCGColorSpaceITUR_2020, kCGColorSpaceLinearITUR_2020, kCGColorSpaceExtendedITUR_2020,
+    kCGColorSpaceExtendedLinearITUR_2020, kCGColorSpaceITUR_2100_PQ, kCGColorSpaceITUR_2100_HLG,
+    kCGColorSpaceDisplayP3_PQ, kCGColorSpaceDisplayP3_HLG, kCGColorSpaceAdobeRGB1998,
+    kCGColorSpaceROMMRGB, kCGColorSpaceACESCGLinear, kCGColorSpaceGenericGrayGamma2_2,
     kCGColorSpaceLinearGray, kCGColorSpaceExtendedGray, kCGColorSpaceExtendedLinearGray,
     kCGColorSpaceGenericRGBLinear;
 CG_EXTERN const CFStringRef kCGColorWhite, kCGColorBlack, kCGColorClear;
