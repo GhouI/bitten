@@ -57,6 +57,11 @@ static int d_getpgrp(void) { return getpgrp(); }
 DX_FN(getpgrp);
 static int d_getgroups(int n, gid_t *list) { return DX_RET(getgroups(n, list)); }
 DX_FN(getgroups);
+DX_EXPORT("_getgroups$DARWIN_EXTSN", d_getgroups);
+static int d_initgroups(const char *name, int gid) { return DX_RET(initgroups(name, (gid_t)gid)); }
+DX_FN(initgroups);
+static int d_setpgrp(void) { return setpgid(0, 0) ? DX_RET(-1) : getpgrp(); }
+DX_FN(setpgrp);
 static int d_setgroups(int n, const gid_t *list) { return DX_RET(setgroups(n, list)); }
 DX_FN(setgroups);
 static int d_getgrouplist(const char *name, int basegid, int *groups, int *ngroups) {
@@ -84,6 +89,13 @@ static char *d_getlogin(void) {
     return pw ? pw->pw_name : "root";
 }
 DX_FN(getlogin);
+static int d_getlogin_r(char *buf, size_t n) {
+    const char *name = d_getlogin();
+    if (strlen(name) >= n) return 34; /* ERANGE */
+    strcpy(buf, name);
+    return 0;
+}
+DX_FN(getlogin_r);
 static int d_gethostname(char *buf, size_t n) { return DX_RET(gethostname(buf, n)); }
 DX_FN(gethostname);
 static int d_getpagesize(void) { return 4096; }
@@ -251,6 +263,8 @@ DX_FN(wait4);
 static int d_waitpid(int pid, int *status, int options) { return d_wait4(pid, status, options, NULL); }
 DX_FN(waitpid);
 DX_EXPORT("_waitpid$NOCANCEL", d_waitpid);
+static int d_wait3(int *status, int options, struct rusage *ru) { return d_wait4(-1, status, options, ru); }
+DX_FN(wait3);
 static int d_wait(int *status) { return d_wait4(-1, status, 0, NULL); }
 DX_FN(wait);
 

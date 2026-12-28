@@ -352,6 +352,12 @@ static int d_clock_getres(int id, struct timespec *ts) {
     return DX_RET(clock_getres(h, ts));
 }
 DX_FN(clock_getres);
+static int d_clock_settime(int id, const struct timespec *ts) {
+    int h = clock_to_host(id);
+    if (h < 0) { dx_set_errno(22); return -1; }
+    return DX_RET(clock_settime(h, ts));
+}
+DX_FN(clock_settime);
 static uint64_t d_clock_gettime_nsec_np(int id) {
     struct timespec ts;
     int h = clock_to_host(id);
