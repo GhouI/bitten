@@ -8567,3 +8567,14 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   instead of eight of them, so files that take turns between chunks do not
   decode them again. MacVim's image (LZFSE) went from 40 s to 8 s, VLC's
   (bzip2) from 13 s to 5 s, with the same files.
+
+## 2026-12-28: menus copy; the queue takes in more apps (PR: menu-copy)
+
+- `NSMenu` can be copied, with items and submenus of its own. MacVim copies
+  its default main menu for each Vim it starts, and crashed after showing
+  its window.
+- The queue gains Blender 2.93, Obsidian, Signal, Discord and PrusaSlicer.
+- The harness follows the displays of programs an app starts (Discord's
+  updater hands over to the application), and an entry can say that an app
+  "refuses": Blender 4.2 opens a window that only says it cannot run without
+  Metal, and used to count as working.

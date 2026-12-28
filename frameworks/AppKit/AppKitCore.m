@@ -1383,6 +1383,15 @@ FIXED_COLOR(controlAccentColor, [NSColor colorWithSRGBRed:0 green:0.48 blue:1 al
     }
     return self;
 }
+/* The copy has items, and submenus, of its own. */
+- (id)copyWithZone:(NSZone *)zone {
+    NSMenu *c = [[[self class] allocWithZone:zone] initWithTitle:_title];
+    c.autoenablesItems = self.autoenablesItems;
+    c.minimumWidth = self.minimumWidth;
+    c.font = self.font;
+    for (NSMenuItem *item in _items) [c addItem:[item copy]];
+    return c;
+}
 - (void)encodeWithCoder:(NSCoder *)coder {
     if (!coder.allowsKeyedCoding) return;
     if (_title) [coder encodeObject:_title forKey:@"NSTitle"];
@@ -1566,7 +1575,7 @@ static BOOL bn_item_valid(NSMenuItem *item) {
     c->_image = _image;
     c->_toolTip = [_toolTip copy];
     c->_representedObject = _representedObject;
-    c->_submenu = _submenu;
+    c->_submenu = [_submenu copy];
     return c;
 }
 - (void)encodeWithCoder:(NSCoder *)coder {

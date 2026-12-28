@@ -855,7 +855,7 @@ typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJ
 - (BOOL)containsPoint:(NSPoint)point;
 @end
 
-@interface NSMenu : NSObject <NSCoding>
+@interface NSMenu : NSObject <NSCopying, NSCoding>
 - (instancetype)initWithTitle:(NSString *)title;
 @property (copy) NSString *title;
 @property (readonly, copy) NSArray<NSMenuItem *> *itemArray;
