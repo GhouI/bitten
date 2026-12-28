@@ -35,6 +35,24 @@ static void hear(const struct list *l, void *context, void *connection) {
 }
 static Ref str(const char *s) { return CFStringCreateWithCString(0, s, 0x08000100); }
 
+struct notice { int id; unsigned size, parent; int parent_type; unsigned child; int child_type; };
+static struct { int added, removed, setup; unsigned child; } told;
+static void notified(const struct notice *n, void *context) {
+    CHECK(context == &told);
+    if (n->id == 1) { told.setup++; return; }
+    if (n->id == 2) told.added++;
+    if (n->id == 3) told.removed++;
+    told.child = n->child;
+}
+int MIDIEndpointDispose(uint32_t);
+void *dlopen(const char *, int), *dlsym(void *, const char *);
+/* Foundation has the run loops. */
+static void run_loop(void) {
+    void *lib = dlopen("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", 2);
+    int (*run)(Ref, double, unsigned char) = dlsym(lib, "CFRunLoopRunInMode");
+    run(*(Ref *)dlsym(lib, "kCFRunLoopDefaultMode"), 0.05, 0);
+}
+
 int main(void) {
     struct { struct list l; uint8_t more[64]; } room;
     struct packet *p = MIDIPacketListInit(&room.l);
@@ -68,6 +86,21 @@ int main(void) {
     CHECK(!MIDIObjectGetIntegerProperty(source, kMIDIPropertyUniqueID, &unique));
     CHECK(!MIDIObjectFindByUniqueID(unique, &found, &type) && found == source && type == 2);
     CHECK(MIDIObjectFindByUniqueID(-5, &found, &type) == -10842);
+    enum { MANY = 40 };
+    uint32_t ports[MANY], other, made;
+    for (int i = 0; i < MANY; i++) CHECK(!MIDIInputPortCreate(client, str("p"), hear, 0, &ports[i]) && !MIDIPortConnectSource(ports[i], source, 0));
+    heard.calls = 0;
+    CHECK(!MIDIReceived(source, &room.l) && heard.calls == MANY);
+
+    CHECK(!MIDIClientCreate(str("watcher"), notified, &told, &other) && !MIDISourceCreate(client, str("late"), &made));
+    CHECK(!told.added);
+    run_loop();
+    CHECK(told.added == 1 && told.setup == 1 && told.child == made && !told.removed);
+    CHECK(!MIDIEndpointDispose(made));
+    run_loop();
+    CHECK(told.removed == 1 && told.setup == 2);
+    CHECK(!MIDIClientDispose(other));
+
     CHECK(!MIDIClientDispose(client) && !MIDIGetNumberOfSources() && MIDIReceived(source, &room.l) == -10834);
     puts("coremidi: ok");
     return 0;

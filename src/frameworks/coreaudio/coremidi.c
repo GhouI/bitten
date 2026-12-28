@@ -21,6 +21,9 @@ struct packet { uint64_t time; uint16_t length; uint8_t data[256]; };
 struct packet_list { uint32_t count; struct packet packet[1]; };
 #pragma pack(pop)
 typedef void (*read_proc)(const struct packet_list *, void *context, void *connection);
+/* Told to clients: 1 the setup changed, 2 an object was added, 3 removed. */
+struct notice { int32_t id; uint32_t size; MIDIRef parent; int32_t parent_type; MIDIRef child; int32_t child_type; };
+typedef void (*notify_proc)(const struct notice *, void *context);
 
 enum kind { FREE, CLIENT, INPUT, OUTPUT, SOURCE, DESTINATION };
 struct object {
@@ -30,6 +33,8 @@ struct object {
     void *context;
     int32_t unique;
     struct cf_dict *properties;
+    notify_proc notify; /* a client's, called on this run loop */
+    void *loop;
 };
 struct connection { MIDIRef port, source; void *context; };
 
@@ -60,6 +65,32 @@ static struct object *object(MIDIRef ref, enum kind kind) {
     struct object *o = ref && ref <= object_count ? &objects[ref - 1] : NULL;
     return o && o->kind != FREE && (kind == FREE || o->kind == kind) ? o : NULL;
 }
+/* Tells every client that an endpoint came or went, and that the setup did
+ * change. With the lock held; the calls come later, on the clients' loops. */
+struct telling { MIDIRef client; struct notice notice; };
+static void tell(void *arg) {
+    struct telling t = *(struct telling *)arg;
+    free(arg);
+    pthread_mutex_lock(&lock);
+    struct object *o = object(t.client, CLIENT);
+    notify_proc notify = o ? o->notify : NULL;
+    void *context = o ? o->context : NULL;
+    pthread_mutex_unlock(&lock);
+    if (notify) notify(&t.notice, context);
+}
+static void changed(MIDIRef endpoint, enum kind kind, bool added) {
+    for (uint32_t i = 0; i < object_count; i++) {
+        if (objects[i].kind != CLIENT || !objects[i].notify) continue;
+        void (*on_loop)(void *, const void *, void (*)(void *), void *) = cf_foundation_function("_bitten_call_on_loop");
+        const struct notice notices[] = {{added ? 2 : 3, sizeof(struct notice), 0, -1, endpoint, kind == SOURCE ? 2 : 3}, {1, 8, 0, 0, 0, 0}};
+        for (int k = 0; k < 2; k++) {
+            struct telling *t = malloc(sizeof *t);
+            if (!t) return;
+            *t = (struct telling){i + 1, notices[k]};
+            on_loop(objects[i].loop, NULL, tell, t);
+        }
+    }
+}
 static OSStatus create(enum kind kind, MIDIRef client, const struct cf_string *name, read_proc read, void *context, MIDIRef *out) {
     if (!out) return paramErr;
     *out = 0;
@@ -70,8 +101,9 @@ static OSStatus create(enum kind kind, MIDIRef client, const struct cf_string *n
         objects = more;
         struct cf_dict *p = d_CFDictionaryCreateMutable(NULL, 0, &d_kCFTypeDictionaryKeyCallBacks, &d_kCFTypeDictionaryValueCallBacks);
         if (name) d_CFDictionarySetValue(p, d_kMIDIPropertyName, name);
-        objects[object_count++] = (struct object){kind, client, read, context, (int32_t)object_count + 1000, p};
-        *out = object_count;
+        objects[object_count] = (struct object){kind, client, read, context, (int32_t)object_count + 1000, p, NULL, NULL};
+        *out = ++object_count;
+        if (kind >= SOURCE) changed(*out, kind, true);
     } else if (!status) {
         status = memFullErr;
     }
@@ -90,11 +122,16 @@ static OSStatus dispose(MIDIRef ref, enum kind a, enum kind b, OSStatus missing)
                 if (connections[c].port == i + 1 || connections[c].source == i + 1) connections[c] = connections[--connection_count];
                 else c++;
             if (each == o) continue;
+            enum kind was = each->kind;
             d_CFRelease(each->properties);
             *each = (struct object){0};
+            if (was >= SOURCE) changed(i + 1, was, false);
         }
+        enum kind was = o->kind;
         d_CFRelease(o->properties);
+        if (o->loop) d_CFRelease(o->loop);
         *o = (struct object){0};
+        if (was >= SOURCE) changed(ref, was, false);
     }
     pthread_mutex_unlock(&lock);
     return o ? noErr : missing;
@@ -102,9 +139,16 @@ static OSStatus dispose(MIDIRef ref, enum kind a, enum kind b, OSStatus missing)
 
 /* ---- clients, ports and endpoints ---- */
 
-static OSStatus d_MIDIClientCreate(const struct cf_string *name, void *notify, void *context, MIDIRef *out) {
-    (void)notify; /* the setup never changes */
-    return create(CLIENT, 0, name, NULL, context, out);
+static OSStatus d_MIDIClientCreate(const struct cf_string *name, notify_proc notify, void *context, MIDIRef *out) {
+    OSStatus status = create(CLIENT, 0, name, NULL, context, out);
+    if (status || !notify) return status;
+    void *(*current)(void) = cf_foundation_function("_CFRunLoopGetCurrent");
+    void *loop = d_CFRetain(current());
+    pthread_mutex_lock(&lock);
+    objects[*out - 1].loop = loop;
+    objects[*out - 1].notify = notify;
+    pthread_mutex_unlock(&lock);
+    return status;
 }
 DX_FN(MIDIClientCreate);
 static OSStatus d_MIDIClientDispose(MIDIRef c) { return dispose(c, CLIENT, CLIENT, InvalidClient); }
@@ -316,11 +360,16 @@ static OSStatus d_MIDISend(MIDIRef port, MIDIRef destination, const struct packe
 DX_FN(MIDISend);
 static OSStatus d_MIDIReceived(MIDIRef source, const struct packet_list *list) {
     if (!list) return paramErr;
-    struct { read_proc read; void *context, *connection; } to[32];
+    struct reader { read_proc read; void *context, *connection; } *to;
     size_t n = 0;
     pthread_mutex_lock(&lock);
     bool known = object(source, SOURCE);
-    for (size_t c = 0; known && c < connection_count && n < 32; c++)
+    to = known && connection_count ? malloc(connection_count * sizeof *to) : NULL;
+    if (known && connection_count && !to) {
+        pthread_mutex_unlock(&lock);
+        return memFullErr;
+    }
+    for (size_t c = 0; known && c < connection_count; c++)
         if (connections[c].source == source) {
             struct object *port = &objects[connections[c].port - 1];
             to[n].read = port->read;
@@ -330,6 +379,7 @@ static OSStatus d_MIDIReceived(MIDIRef source, const struct packet_list *list) {
     pthread_mutex_unlock(&lock);
     for (size_t i = 0; i < n; i++)
         if (to[i].read) to[i].read(list, to[i].context, to[i].connection);
+    free(to);
     return known ? noErr : UnknownEndpoint;
 }
 DX_FN(MIDIReceived);

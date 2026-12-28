@@ -584,11 +584,23 @@ static int32_t announce(void *listener, void *object, const void *what) { (void)
 DX_EXPORT("_AUParameterListenerNotify", announce);
 DX_EXPORT("_AUEventListenerNotify", announce);
 
+static void scale_sample(void *sample, int format, float volume) {
+    if (format == PA_SAMPLE_FLOAT32LE) {
+        *(float *)sample *= volume;
+        return;
+    }
+    double most = format == PA_SAMPLE_S16LE ? INT16_MAX : INT32_MAX;
+    double v = (format == PA_SAMPLE_S16LE ? *(int16_t *)sample : *(int32_t *)sample) * (double)volume;
+    v = v > most ? most : v < -most - 1 ? -most - 1 : v;
+    if (format == PA_SAMPLE_S16LE) *(int16_t *)sample = (int16_t)v;
+    else *(int32_t *)sample = (int32_t)v;
+}
+
 static void *audio_unit_thread(void *arg) {
     struct bitten_audio_unit *u = arg;
     pa_sample_spec ss = asbd_to_pa(&u->format);
     void *pa = pa_open_playback("AudioUnit", &ss);
-    const uint32_t frames = 512;
+    const uint32_t frames = u->max_frames && u->max_frames < 512 ? u->max_frames : 512; /* no more than was agreed */
     const uint32_t ch = ss.channels;
     const size_t bps = pa_bytes_per_sample(ss.format);
     const bool planar = (u->format.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
@@ -627,8 +639,7 @@ static void *audio_unit_thread(void *arg) {
         }
         sample_time += frames;
         float volume = unit_volume(u);
-        if (volume != 1 && ss.format == PA_SAMPLE_FLOAT32LE)
-            for (size_t i = 0; i < nbufs * per_buf_bytes / sizeof(float); i++) ((float *)(void *)raw)[i] *= volume;
+        for (size_t i = 0; volume != 1 && i < nbufs * per_buf_bytes / bps; i++) scale_sample(raw + i * bps, ss.format, volume);
 
         const void *write_ptr = raw;
         if (planar) {
@@ -913,38 +924,43 @@ DX_FN(AudioQueueGetParameter);
 /* ---- AudioServices -------------------------------------------------------- */
 
 /* System sounds are silent, so they are over at once: their completion runs
- * on the main queue, as it would after a real sound. */
+ * on the run loop and in the mode it was added for. */
 typedef void (*sound_done)(uint32_t sound, void *context);
-struct completion { uint32_t sound; sound_done done; void *context; };
+struct completion { uint32_t sound; sound_done done; void *context, *loop; const void *mode; };
 static struct completion completions[32];
 static pthread_mutex_t completions_lock = PTHREAD_MUTEX_INITIALIZER;
 static void run_completion(void *arg) {
     struct completion c = *(struct completion *)arg;
     free(arg);
+    if (c.loop) d_CFRelease(c.loop);
+    if (c.mode) d_CFRelease(c.mode);
     c.done(c.sound, c.context);
 }
 static void d_AudioServicesPlaySystemSound(uint32_t sid) {
-    static void (*async)(void *, void *, void (*)(void *));
-    if (!async) async = (void (*)(void *, void *, void (*)(void *)))dx_registry_lookup("_dispatch_async_f");
+    struct completion *run[sizeof completions / sizeof *completions];
+    size_t n = 0;
     pthread_mutex_lock(&completions_lock);
     for (size_t i = 0; i < sizeof completions / sizeof *completions; i++) {
         struct completion *c = completions[i].done && completions[i].sound == sid ? malloc(sizeof *c) : NULL;
         if (!c) continue;
         *c = completions[i];
-        async(dx_registry_lookup("__dispatch_main_q"), c, run_completion);
+        if (c->loop) d_CFRetain(c->loop);
+        if (c->mode) d_CFRetain(c->mode);
+        run[n++] = c;
     }
     pthread_mutex_unlock(&completions_lock);
+    void (*on_loop)(void *, const void *, void (*)(void *), void *) = n ? cf_foundation_function("_bitten_call_on_loop") : NULL;
+    for (size_t i = 0; i < n; i++) on_loop(run[i]->loop, run[i]->mode, run_completion, run[i]);
 }
 DX_FN(AudioServicesPlaySystemSound);
 DX_EXPORT("_AudioServicesPlayAlertSound", d_AudioServicesPlaySystemSound);
 static int32_t d_AudioServicesAddSystemSoundCompletion(uint32_t sid, void *loop, const void *mode, sound_done done, void *context) {
-    (void)loop; (void)mode;
     if (!done) return -50;
     int32_t status = -108;
     pthread_mutex_lock(&completions_lock);
     for (size_t i = 0; status && i < sizeof completions / sizeof *completions; i++)
         if (!completions[i].done) {
-            completions[i] = (struct completion){sid, done, context};
+            completions[i] = (struct completion){sid, done, context, loop ? (void *)d_CFRetain(loop) : NULL, mode ? d_CFRetain(mode) : NULL};
             status = 0;
         }
     pthread_mutex_unlock(&completions_lock);
@@ -954,7 +970,11 @@ DX_FN(AudioServicesAddSystemSoundCompletion);
 static void d_AudioServicesRemoveSystemSoundCompletion(uint32_t sid) {
     pthread_mutex_lock(&completions_lock);
     for (size_t i = 0; i < sizeof completions / sizeof *completions; i++)
-        if (completions[i].sound == sid) completions[i].done = NULL;
+        if (completions[i].done && completions[i].sound == sid) {
+            if (completions[i].loop) d_CFRelease(completions[i].loop);
+            if (completions[i].mode) d_CFRelease(completions[i].mode);
+            completions[i] = (struct completion){0};
+        }
     pthread_mutex_unlock(&completions_lock);
 }
 DX_FN(AudioServicesRemoveSystemSoundCompletion);

@@ -42,10 +42,35 @@ static int supply(void *converter, uint32_t *packets, struct list2 *l, void **de
 static int changes, renders;
 static uint64_t stamped;
 static void changed(void *context, void *unit, uint32_t property, uint32_t scope, uint32_t element) { changes++; }
+static uint32_t most_frames;
 static int silence(void *context, uint32_t *flags, const struct stamp *t, uint32_t bus, uint32_t frames, struct list2 *l) {
+    if (frames > most_frames) most_frames = frames;
     stamped = t->host;
     __atomic_add_fetch(&renders, 1, __ATOMIC_SEQ_CST);
     return 0;
+}
+
+void AudioServicesPlaySystemSound(uint32_t), AudioServicesRemoveSystemSoundCompletion(uint32_t);
+int AudioServicesAddSystemSoundCompletion(uint32_t, const void *, const void *, void (*)(uint32_t, void *), void *);
+void *dlopen(const char *, int), *dlsym(void *, const char *);
+static int sounds;
+static void *main_thread;
+void *pthread_self(void);
+int pthread_create(void **, void *, void *(*)(void *), void *), pthread_join(void *, void **);
+static void sounded(uint32_t sound, void *context) {
+    CHECK(sound == 7 && context == &sounds);
+    CHECK(pthread_self() != main_thread); /* it asked for the worker's loop */
+    __atomic_store_n(&sounds, 1, __ATOMIC_SEQ_CST);
+}
+static void *sound_worker(void *arg) {
+    void *lib = dlopen("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", 2); /* it has the run loops */
+    const void *(*current)(void) = dlsym(lib, "CFRunLoopGetCurrent"), *mode = *(const void **)dlsym(lib, "kCFRunLoopDefaultMode");
+    int (*run)(const void *, double, unsigned char) = dlsym(lib, "CFRunLoopRunInMode");
+    CHECK(!AudioServicesAddSystemSoundCompletion(7, current(), mode, sounded, &sounds));
+    AudioServicesPlaySystemSound(7);
+    for (int i = 0; i < 40 && !__atomic_load_n(&sounds, __ATOMIC_SEQ_CST); i++) run(mode, 0.05, 1);
+    AudioServicesRemoveSystemSoundCompletion(7);
+    return sounds ? arg : NULL;
 }
 
 int main(void) {
@@ -111,11 +136,18 @@ int main(void) {
     CHECK(!AudioUnitSetParameter(unit, 14, 0, 0, 0.5f, 0) && !AudioUnitGetParameter(unit, 14, 0, 0, &volume) && volume == 0.5f);
     struct { render call; void *context; } callback = {silence, 0};
     CHECK(!AudioUnitSetProperty(unit, 23, 1, 0, &callback, sizeof callback) && !AudioUnitInitialize(unit));
+    uint32_t limit = 64;
+    CHECK(!AudioUnitSetProperty(unit, 14, 0, 0, &limit, 4));
     CHECK(!AudioUnitAddPropertyListener(unit, 2001, changed, 0));
     CHECK(!AudioOutputUnitStart(unit));
     for (int i = 0; i < 200 && !__atomic_load_n(&renders, __ATOMIC_SEQ_CST); i++) usleep(10000);
     CHECK(!AudioOutputUnitStop(unit) && renders && stamped && changes == 2);
+    CHECK(most_frames == 64);
     AudioComponentInstanceDispose(unit);
+
+    void *thread, *result = NULL;
+    main_thread = pthread_self();
+    CHECK(!pthread_create(&thread, NULL, sound_worker, &thread) && !pthread_join(thread, &result) && result == &thread);
     puts("audio converter: ok");
     return 0;
 }

@@ -213,4 +213,7 @@ extern const struct cf_string *d_kCFErrorLocalizedDescriptionKey;
 struct cf_error *d_CFErrorCreate(const void *, const struct cf_string *, CFIndex,
                                const struct cf_dict *);
 
+/* A function Foundation exports, which is loaded if the program did not (format.c). */
+void *cf_foundation_function(const char *name);
+
 #endif

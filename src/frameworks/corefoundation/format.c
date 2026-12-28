@@ -8,15 +8,16 @@
 
 static struct cf_string *(*format_string)(const struct cf_string *format, va_list args);
 static pthread_once_t once = PTHREAD_ONCE_INIT;
-static void find_formatter(void) {
-    static const char name[] = "_bitten_CFStringFormat";
-    format_string = dx_global_lookup(name);
-    if (format_string) return;
+void *cf_foundation_function(const char *name) {
+    void *f = dx_global_lookup(name);
+    if (f) return f;
     void *(*load)(const char *, int) = dx_registry_lookup("_dlopen");
     load("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", 2);
-    format_string = dx_global_lookup(name);
-    if (!format_string) dx_fatal("CFString formatting needs Foundation.framework");
+    f = dx_global_lookup(name);
+    if (!f) dx_fatal("%s needs Foundation.framework", name);
+    return f;
 }
+static void find_formatter(void) { format_string = cf_foundation_function("_bitten_CFStringFormat"); }
 
 static struct cf_string *d_CFStringCreateWithFormatAndArguments(const void *allocator, const struct cf_dict *options,
                                                                 const struct cf_string *format, va_list args) {
