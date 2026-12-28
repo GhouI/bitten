@@ -738,6 +738,7 @@ __attribute__((swift_bridge("Swift.Set")))
 + (instancetype)characterSetWithCharactersInString:(NSString *)string;
 + (instancetype)characterSetWithRange:(NSRange)range;
 - (BOOL)characterIsMember:(unichar)character;
+- (BOOL)longCharacterIsMember:(uint32_t)character;
 @property (readonly, copy) NSCharacterSet *invertedSet;
 @end
 @interface NSMutableCharacterSet : NSCharacterSet
@@ -980,6 +981,20 @@ extern NSLocaleKey const NSLocaleGroupingSeparator;
 extern NSLocaleKey const NSLocaleUsesMetricSystem;
 extern NSLocaleKey const NSLocaleMeasurementSystem;
 
+@class NSURL;
+typedef NS_OPTIONS(NSUInteger, NSURLBookmarkCreationOptions) {
+    NSURLBookmarkCreationMinimalBookmark = 1UL << 9,
+    NSURLBookmarkCreationSuitableForBookmarkFile = 1UL << 10,
+    NSURLBookmarkCreationWithSecurityScope = 1UL << 11,
+    NSURLBookmarkCreationSecurityScopeAllowOnlyReadAccess = 1UL << 12,
+    NSURLBookmarkCreationWithoutImplicitSecurityScope = 1UL << 29,
+} NS_SWIFT_NAME(NSURL.BookmarkCreationOptions);
+typedef NS_OPTIONS(NSUInteger, NSURLBookmarkResolutionOptions) {
+    NSURLBookmarkResolutionWithoutUI = 1UL << 8,
+    NSURLBookmarkResolutionWithoutMounting = 1UL << 9,
+    NSURLBookmarkResolutionWithSecurityScope = 1UL << 10,
+    NSURLBookmarkResolutionWithoutImplicitStartAccessing = 1UL << 15,
+} NS_SWIFT_NAME(NSURL.BookmarkResolutionOptions);
 __attribute__((swift_bridge("Foundation.URL")))
 @interface NSURL : NSObject <NSCopying>
 - (BOOL)checkResourceIsReachableAndReturnError:(NSError **)error NS_SWIFT_NOTHROW;
@@ -1016,13 +1031,13 @@ __attribute__((swift_bridge("Foundation.URL")))
 @property (nullable, readonly, copy) NSURL *URLByResolvingSymlinksInPath;
 - (BOOL)getResourceValue:(out id _Nullable *_Nonnull)value forKey:(NSString *)key error:(NSError **)error;
 - (nullable NSDictionary<NSString *, id> *)resourceValuesForKeys:(NSArray<NSString *> *)keys error:(NSError **)error;
-- (nullable NSData *)bookmarkDataWithOptions:(NSUInteger)options includingResourceValuesForKeys:(nullable NSArray<NSString *> *)keys
+- (nullable NSData *)bookmarkDataWithOptions:(NSURLBookmarkCreationOptions)options includingResourceValuesForKeys:(nullable NSArray<NSString *> *)keys
                                relativeToURL:(nullable NSURL *)relativeURL error:(NSError **)error;
-- (nullable instancetype)initByResolvingBookmarkData:(NSData *)bookmarkData options:(NSUInteger)options
+- (nullable instancetype)initByResolvingBookmarkData:(NSData *)bookmarkData options:(NSURLBookmarkResolutionOptions)options
                                        relativeToURL:(nullable NSURL *)relativeURL
                                  bookmarkDataIsStale:(nullable BOOL *)isStale error:(NSError **)error;
-+ (nullable instancetype)URLByResolvingAliasFileAtURL:(NSURL *)url options:(NSUInteger)options error:(NSError **)error;
-+ (nullable instancetype)URLByResolvingBookmarkData:(NSData *)bookmarkData options:(NSUInteger)options
++ (nullable instancetype)URLByResolvingAliasFileAtURL:(NSURL *)url options:(NSURLBookmarkResolutionOptions)options error:(NSError **)error NS_SWIFT_NAME(init(resolvingAliasFileAt:options:));
++ (nullable instancetype)URLByResolvingBookmarkData:(NSData *)bookmarkData options:(NSURLBookmarkResolutionOptions)options
                                       relativeToURL:(nullable NSURL *)relativeURL
                                 bookmarkDataIsStale:(nullable BOOL *)isStale error:(NSError **)error;
 + (nullable NSData *)bookmarkDataWithContentsOfURL:(NSURL *)bookmarkFileURL error:(NSError **)error;

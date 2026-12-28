@@ -35,23 +35,8 @@ public func NSLocalizedString(_ key: String, tableName: String? = nil, bundle: B
 }
 
 extension URL {
-  public struct BookmarkCreationOptions: OptionSet, Sendable {
-    public let rawValue: UInt
-    public init(rawValue: UInt) { self.rawValue = rawValue }
-    public static let minimalBookmark = BookmarkCreationOptions(rawValue: 1 << 9)
-    public static let suitableForBookmarkFile = BookmarkCreationOptions(rawValue: 1 << 10)
-    public static let withSecurityScope = BookmarkCreationOptions(rawValue: 1 << 11)
-    public static let securityScopeAllowOnlyReadAccess = BookmarkCreationOptions(rawValue: 1 << 12)
-    public static let withoutImplicitSecurityScope = BookmarkCreationOptions(rawValue: 1 << 29)
-  }
-  public struct BookmarkResolutionOptions: OptionSet, Sendable {
-    public let rawValue: UInt
-    public init(rawValue: UInt) { self.rawValue = rawValue }
-    public static let withoutUI = BookmarkResolutionOptions(rawValue: 1 << 8)
-    public static let withoutMounting = BookmarkResolutionOptions(rawValue: 1 << 9)
-    public static let withSecurityScope = BookmarkResolutionOptions(rawValue: 1 << 10)
-    public static let withoutImplicitStartAccessing = BookmarkResolutionOptions(rawValue: 1 << 15)
-  }
+  public typealias BookmarkCreationOptions = NSURL.BookmarkCreationOptions
+  public typealias BookmarkResolutionOptions = NSURL.BookmarkResolutionOptions
 
   /// A bookmark here is the file's absolute path with the file's identity
   /// (device and inode) when it exists: resolving finds the path again, and
@@ -74,6 +59,15 @@ extension URL {
     guard FileManager.default.fileExists(atPath: path) else { throw CocoaError(.fileReadNoSuchFile) }
     bookmarkDataIsStale = lines.count > 1 && URL._fileIdentity(path) != String(lines[1])
     self.init(fileURLWithPath: path)
+  }
+  public init(resolvingAliasFileAt url: URL, options: BookmarkResolutionOptions = []) throws {
+    self.init(_nsurl: try NSURL(resolvingAliasFileAt: url, options: options))
+  }
+  /// The values as they are now: a bookmark here keeps none of its own.
+  public static func resourceValues(forKeys keys: Set<URLResourceKey>, fromBookmarkData data: Data) -> URLResourceValues? {
+    var stale = false
+    guard let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale) else { return nil }
+    return try? url.resourceValues(forKeys: keys)
   }
   public static func bookmarkData(withContentsOf url: URL) throws -> Data { return try Data(contentsOf: url) }
   public static func writeBookmarkData(_ data: Data, to url: URL) throws { try data.write(to: url) }

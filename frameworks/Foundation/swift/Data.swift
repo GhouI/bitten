@@ -415,7 +415,19 @@ public struct Data: Equatable, Hashable, RandomAccessCollection, MutableCollecti
       case .large(let s): return s.range.upperBound
       }
     }
-    internal var count: Int { return endIndex - startIndex }
+    @usableFromInline
+    internal var count: Int {
+      get { return endIndex - startIndex }
+      set {
+        precondition(newValue >= 0, "count must not be negative")
+        let c = endIndex - startIndex
+        if newValue > c {
+          resetBytes(in: endIndex..<(endIndex + newValue - c))
+        } else if newValue < c {
+          replaceSubrange((startIndex + newValue)..<endIndex, with: nil, count: 0)
+        }
+      }
+    }
 
     internal func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R {
       switch self {
@@ -632,15 +644,7 @@ public struct Data: Equatable, Hashable, RandomAccessCollection, MutableCollecti
   public var endIndex: Int { return _representation.endIndex }
   public var count: Int {
     get { return _representation.count }
-    set {
-      precondition(newValue >= 0, "count must not be negative")
-      let c = _representation.count
-      if newValue > c {
-        _representation.resetBytes(in: endIndex..<(endIndex + newValue - c))
-      } else if newValue < c {
-        _representation.replaceSubrange((startIndex + newValue)..<endIndex, with: nil, count: 0)
-      }
-    }
+    set { _representation.count = newValue }
   }
   public var isEmpty: Bool { return count == 0 }
   public var indices: Range<Int> { return startIndex..<endIndex }

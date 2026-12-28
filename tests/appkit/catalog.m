@@ -4,8 +4,10 @@
 // and point size, and is not found through +imageNamed:, which looks in
 // the main bundle. One rendition is a stored 2x2 BGRA bitmap; the other a
 // deepmap2 bitmap in two KCBC bands, whose MLEC header counts the bands
-// where an unbanded one gives its length.
+// where an unbanded one gives its length. Colours come from the same file,
+// one value for each appearance.
 #import <AppKit/AppKit.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,9 +15,9 @@
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 
-static uint8_t buf[4096];
+static uint8_t buf[8192];
 static size_t used;
-static uint32_t blocks[32][2], nblocks = 1; /* block 0 is the null block */
+static uint32_t blocks[64][2], nblocks = 1; /* block 0 is the null block */
 
 static void be32(uint8_t *p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
 static void be16(uint8_t *p, uint16_t v) { p[0] = v >> 8; p[1] = v; }
@@ -61,7 +63,7 @@ static void facet(const char *name, uint16_t ident, uint32_t *key, uint32_t *val
  * the start of the MLEC wrapper (dlen bytes of payload follow it). */
 static uint8_t *rendition(uint16_t ident, size_t dlen, uint32_t *key, uint32_t *value) {
     uint8_t *k, *v;
-    *key = block(4, &k);
+    *key = block(6, &k);
     le16(k, ident);
     le16(k + 2, 2);
     *value = block(184 + 16 + dlen, &v);
@@ -72,6 +74,24 @@ static uint8_t *rendition(uint16_t ident, size_t dlen, uint32_t *key, uint32_t *
     le16(v + 36, 12);  /* an image */
     memcpy(v + 184, "MLEC", 4);
     return v + 184;
+}
+
+/* A colour for one appearance (0 is any). */
+static void color_rendition(uint16_t ident, uint16_t appearance, uint32_t space, const double *parts, uint32_t n,
+                            uint32_t *key, uint32_t *value) {
+    uint8_t *k, *v;
+    *key = block(6, &k);
+    le16(k, ident);
+    le16(k + 2, 1);
+    le16(k + 4, appearance);
+    *value = block(184 + 16 + 8 * n, &v);
+    memcpy(v, "ISTC", 4);
+    le16(v + 36, 1009); /* a colour */
+    memcpy(v + 184, "RLOC", 4);
+    le32(v + 188, 1);
+    le32(v + 192, space);
+    le32(v + 196, n);
+    memcpy(v + 200, parts, 8 * n);
 }
 
 /* The image's pixels as premultiplied RGBA, rows top first. */
@@ -90,16 +110,19 @@ int main(void) {
     @autoreleasepool {
         used = 512; /* the header */
         uint8_t *p;
-        /* key format: identifier (17), scale (12) */
-        uint32_t keyformat = block(20, &p);
+        /* key format: identifier (17), scale (12), appearance (7) */
+        uint32_t keyformat = block(24, &p);
         memcpy(p, "tmfk", 4);
-        le32(p + 8, 2);
+        le32(p + 8, 3);
+        le32(p + 20, 7);
         le32(p + 12, 17);
         le32(p + 16, 12);
-        uint32_t fkeys[2], fvalues[2], rkeys[2], rvalues[2];
+        uint32_t fkeys[4], fvalues[4], rkeys[5], rvalues[5];
         facet("swatch", 7, &fkeys[0], &fvalues[0]);
         facet("banded", 8, &fkeys[1], &fvalues[1]);
-        uint32_t facets = tree(fkeys, fvalues, 2);
+        facet("tint", 9, &fkeys[2], &fvalues[2]);
+        facet("shade", 10, &fkeys[3], &fvalues[3]);
+        uint32_t facets = tree(fkeys, fvalues, 4);
         /* swatch: premultiplied BGRA, stored */
         const uint8_t bgra[16] = {0, 0, 255, 255,   0, 255, 0, 255,   255, 0, 0, 255,   0, 0, 64, 128};
         uint8_t *m = rendition(7, sizeof bgra, &rkeys[0], &rvalues[0]);
@@ -126,10 +149,20 @@ int main(void) {
             le16(d + 10, 1);
             memcpy(d + 12, rows[b], 8);
         }
-        uint32_t renditions = tree(rkeys, rvalues, 2);
+        color_rendition(9, 5, 1, (double[]){1, 1, 0, 0.25}, 4, &rkeys[2], &rvalues[2]);
+        color_rendition(9, 0, 1, (double[]){1, 0.5, 0, 0.75}, 4, &rkeys[3], &rvalues[3]);
+        color_rendition(10, 0, 2, (double[]){0.5, 1}, 2, &rkeys[4], &rvalues[4]);
+        uint32_t renditions = tree(rkeys, rvalues, 5);
+        /* dark is appearance 5 here */
+        uint32_t akey, avalue;
+        akey = block(24, &p);
+        memcpy(p, "NSAppearanceNameDarkAqua", 24);
+        avalue = block(2, &p);
+        le16(p, 5);
+        uint32_t appearances = tree(&akey, &avalue, 1);
         /* the block index and the named variables */
         uint8_t *index;
-        block(4 + 8 * 32, &index);
+        block(4 + 8 * 64, &index);
         size_t io = (size_t)(index - buf);
         be32(index, nblocks);
         for (uint32_t i = 0; i < nblocks; i++) {
@@ -138,11 +171,11 @@ int main(void) {
         }
         size_t vo = used;
         uint8_t *v = buf + vo;
-        be32(v, 3);
+        be32(v, 4);
         v += 4;
-        const char *names[3] = {"KEYFORMAT", "FACETKEYS", "RENDITIONS"};
-        uint32_t ids[3] = {keyformat, facets, renditions};
-        for (int i = 0; i < 3; i++) {
+        const char *names[4] = {"KEYFORMAT", "FACETKEYS", "RENDITIONS", "APPEARANCEKEYS"};
+        uint32_t ids[4] = {keyformat, facets, renditions, appearances};
+        for (int i = 0; i < 4; i++) {
             be32(v, ids[i]);
             v[4] = (uint8_t)strlen(names[i]);
             memcpy(v + 5, names[i], strlen(names[i]));
@@ -153,7 +186,7 @@ int main(void) {
         be32(buf + 8, 1);
         be32(buf + 12, nblocks);
         be32(buf + 16, (uint32_t)io);
-        be32(buf + 20, 4 + 8 * 32);
+        be32(buf + 20, 4 + 8 * 64);
         be32(buf + 24, (uint32_t)vo);
         be32(buf + 28, (uint32_t)(used - vo));
 
@@ -183,6 +216,16 @@ int main(void) {
         CHECK(!memcmp(px, rows[0], 8) && !memcmp(px + 8, rows[1], 8));
         CHECK([bundle imageForResource:@"absent"] == nil);
         CHECK([NSImage imageNamed:@"swatch"] == nil); /* not the main bundle's */
+        NSColor *tint = [NSColor colorNamed:@"tint" bundle:bundle];
+        CHECK(tint.greenComponent == 0.5 && tint.alphaComponent == 0.75);
+        __block CGFloat green = 0, alpha = 0;
+        [[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua] performAsCurrentDrawingAppearance:^{
+            green = tint.greenComponent;
+            alpha = tint.alphaComponent;
+        }];
+        CHECK(green == 1 && alpha == 0.25);
+        CHECK(fabs([NSColor colorNamed:@"shade" bundle:bundle].redComponent - 0.5) < 0.01);
+        CHECK(![NSColor colorNamed:@"swatch" bundle:bundle] && ![NSColor colorNamed:@"tint"]);
         [[NSFileManager defaultManager] removeItemAtPath:@(dir) error:NULL];
         printf("ok\n");
     }

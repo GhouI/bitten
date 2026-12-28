@@ -49,7 +49,7 @@ $(BUILD)/obj/frameworks/concurrency/%.o: src/frameworks/concurrency/%.c $(wildca
 	@mkdir -p $(dir $@)
 	$(CLANG) $(CFLAGS) -Wno-unused-function -fPIE -c -o $@ $<
 
-$(BUILD)/obj/%.o: src/%.S
+$(BUILD)/obj/%.o: src/%.S $(wildcard src/include/*.h src/frameworks/*/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) -c -o $@ $<
 
@@ -758,6 +758,7 @@ SWLIB_LIBS_dffields := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_httpdate := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_dnbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_fmmisc := $(FOUNDATION) $(FOUNDATION_COMBINE)
+SWLIB_LIBS_bridging := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_difmt := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_pncomp := $(FOUNDATION) $(FOUNDATION_COMBINE)
 SWLIB_LIBS_exemplar := $(FOUNDATION) $(FOUNDATION_COMBINE)

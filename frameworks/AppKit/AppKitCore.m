@@ -792,7 +792,14 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
     if (!was) bn_tree_visibility(_frameView, YES);
     [self display];
     [self _bn_orderFrontOnDisplay];
-    if (!was) [self _bn_occlusionChanged];
+    if (was) return;
+    static const char kShown;
+    if (!objc_getAssociatedObject(self, &kShown)) {
+        objc_setAssociatedObject(self, &kShown, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSView *first = self.firstResponder == self ? self.initialFirstResponder : nil;
+        if (first) [self makeFirstResponder:first];
+    }
+    [self _bn_occlusionChanged];
 }
 - (void)makeKeyAndOrderFront:(id)sender {
     if (getenv("BITTEN_EVENT_DEBUG")) {

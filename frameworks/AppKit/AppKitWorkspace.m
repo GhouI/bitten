@@ -197,8 +197,6 @@ static void refuse(void (^completion)(NSError *)) {
 - (NSRunningApplication *)frontmostApplication { return [NSRunningApplication currentApplication]; }
 - (NSRunningApplication *)menuBarOwningApplication { return [NSRunningApplication currentApplication]; }
 - (NSArray<NSRunningApplication *> *)runningApplications { return @[ [NSRunningApplication currentApplication] ]; }
-- (NSImage *)iconForFile:(NSString *)fullPath { return [NSImage new]; }
-- (NSImage *)iconForFileType:(NSString *)type { return [NSImage new]; }
 - (NSString *)absolutePathForAppBundleWithIdentifier:(NSString *)ident {
     return [self URLForApplicationWithBundleIdentifier:ident].path;
 }
@@ -214,8 +212,6 @@ static void refuse(void (^completion)(NSError *)) {
     if (type) *type = @"apfs";
     return YES;
 }
-- (NSImage *)iconForFiles:(NSArray<NSString *> *)fullPaths { return [NSImage new]; }
-- (NSImage *)iconForContentType:(id)contentType { return [NSImage new]; }
 - (BOOL)setIcon:(NSImage *)image forFile:(NSString *)fullPath options:(NSUInteger)options { return NO; }
 - (BOOL)isFilePackageAtPath:(NSString *)fullPath {
     struct stat st;

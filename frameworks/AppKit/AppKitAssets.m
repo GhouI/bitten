@@ -38,6 +38,7 @@ static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
     const uint8_t *_index;
     uint32_t _keyformat[32];
     int _nkeys;
+    uint16_t _dark;                                         /* the dark appearance's number */
     NSMutableDictionary<NSString *, NSData *> *_facets;   /* name -> attribute pairs */
     NSMutableArray<NSData *> *_renditionKeys, *_renditionValues;
     NSMutableDictionary *_decoded;                          /* rendition index -> CGImage */
@@ -93,7 +94,7 @@ static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
     /* named variables */
     uint32_t nvars = be32(_b + vo);
     const uint8_t *v = _b + vo + 4;
-    uint32_t facets = 0, renditions = 0, keyformat = 0;
+    uint32_t facets = 0, renditions = 0, keyformat = 0, appearances = 0;
     for (uint32_t i = 0; i < nvars && v + 5 <= _b + _len; i++) {
         uint32_t block = be32(v);
         uint8_t nl = v[4];
@@ -102,6 +103,7 @@ static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
         if ([name isEqualToString:@"FACETKEYS"]) facets = block;
         else if ([name isEqualToString:@"RENDITIONS"]) renditions = block;
         else if ([name isEqualToString:@"KEYFORMAT"]) keyformat = block;
+        else if ([name isEqualToString:@"APPEARANCEKEYS"]) appearances = block;
         v += 5 + nl;
     }
     const uint8_t *kf;
@@ -109,6 +111,11 @@ static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
     if (![self _block:keyformat data:&kf length:&kfl] || kfl < 12) return nil;
     _nkeys = (int)MIN(le32(kf + 8), 32u);
     for (int i = 0; i < _nkeys && 12 + 4u * (i + 1) <= kfl; i++) _keyformat[i] = le32(kf + 12 + 4 * i);
+    _dark = 1;
+    if (appearances)
+        [self _tree:appearances each:^(const uint8_t *k, uint32_t kl, const uint8_t *val, uint32_t vl) {
+            if (vl >= 2 && kl == 24 && !memcmp(k, "NSAppearanceNameDarkAqua", 24)) _dark = le16(val);
+        }];
     _facets = [NSMutableDictionary dictionary];
     [self _tree:facets each:^(const uint8_t *k, uint32_t kl, const uint8_t *val, uint32_t vl) {
         NSString *name = [[NSString alloc] initWithBytes:k length:strnlen((const char *)k, kl) encoding:NSUTF8StringEncoding];
@@ -508,6 +515,49 @@ static CGImageRef image_from_rgba(NSData *rgba, uint32_t w, size_t h) {
     return image;
 }
 
+/* A colour's value for an appearance, its general one when it has none. It
+ * is stored as "RLOC", a version, the colour space, a count and that many
+ * doubles, alpha last. */
+- (NSColor *)_color:(NSData *)facet appearance:(uint16_t)appearance {
+    const uint8_t *f = facet.bytes;
+    uint16_t count = le16(f + 4);
+    NSColor *general = nil;
+    for (NSUInteger i = 0; i < _renditionKeys.count; i++) {
+        NSData *k = _renditionKeys[i], *v = _renditionValues[i];
+        BOOL ok = YES;
+        for (uint16_t a = 0; a < count && ok && 6 + 4u * (a + 1) <= facet.length; a++)
+            ok = [self _key:k attribute:le16(f + 6 + 4 * a)] == le16(f + 8 + 4 * a);
+        const uint8_t *c = v.bytes;
+        uint16_t has = [self _key:k attribute:7];
+        if (!ok || (has && has != appearance) || v.length < 184 || le16(c + 36) != 1009) continue;
+        uint32_t tlv = le32(c + 168);
+        if (tlv > v.length - 184 || v.length - 184 - tlv < 16 || memcmp(c + 184 + tlv, "RLOC", 4)) continue;
+        const uint8_t *r = c + 184 + tlv;
+        uint32_t space = le32(r + 8) & 0xff, n = le32(r + 12);
+        double d[4];
+        if ((n != 2 && n != 4) || v.length - 184 - tlv < 16 + 8 * n) continue;
+        memcpy(d, r + 16, 8 * n);
+        NSColor *color;
+        if (n == 2) color = [NSColor colorWithWhite:d[0] alpha:d[1]];
+        else if (space == 3) color = [NSColor colorWithDisplayP3Red:d[0] green:d[1] blue:d[2] alpha:d[3]];
+        else color = [NSColor colorWithSRGBRed:d[0] green:d[1] blue:d[2] alpha:d[3]];
+        if (has == appearance) return color;
+        general = color;
+    }
+    return general;
+}
+- (NSColor *)colorNamed:(NSString *)name {
+    NSData *facet = _facets[name];
+    NSColor *light = facet ? [self _color:facet appearance:0] : nil;
+    if (!light) return nil;
+    NSColor *dark = [self _color:facet appearance:_dark];
+    return [NSColor colorWithName:name dynamicProvider:^NSColor *(NSAppearance *appearance) {
+        BOOL isDark = [[appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]]
+            isEqualToString:NSAppearanceNameDarkAqua];
+        return isDark ? dark : light;
+    }];
+}
+
 - (NSImage *)imageNamed:(NSString *)name {
     NSData *facet = _facets[name];
     if (!facet) return nil;
@@ -561,6 +611,16 @@ static BNAssetCatalog *catalog_for_bundle(NSBundle *bundle) {
     }
     return cat == [NSNull null] ? nil : cat;
 }
+
+@implementation NSColor (BittenAssets)
++ (NSColor *)colorNamed:(NSColorName)name { return [self colorNamed:name bundle:nil]; }
++ (NSColor *)colorNamed:(NSColorName)name bundle:(NSBundle *)bundle {
+    if (!name.length) return nil;
+    @synchronized([BNAssetCatalog class]) {
+        return [catalog_for_bundle(bundle ?: [NSBundle mainBundle]) colorNamed:name];
+    }
+}
+@end
 
 /* The image named `name` in the bundle's compiled asset catalog. */
 NSImage *bn_asset_catalog_image(NSBundle *bundle, NSString *name) {
