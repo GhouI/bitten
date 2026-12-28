@@ -87,23 +87,100 @@ static struct cf_string *string_new(const void *allocator, const char *bytes, si
     return s;
 }
 
-static const char *encoding_name(CFStringEncoding encoding) {
-    switch (encoding) {
-    case CF_MAC_ROMAN: return "MACINTOSH";
-    case CF_LATIN1: return "ISO-8859-1";
-    case CF_ASCII: return "ASCII";
-    case CF_UTF8: return "UTF-8";
-    case CF_UTF16: case CF_UTF16LE: return "UTF-16LE";
-    case CF_UTF16BE: return "UTF-16BE";
-    default: return NULL;
-    }
+/* The encodings the host's iconv converts: CFString's number, iconv's name,
+ * the display name, the Windows code page, and the most bytes a UTF-16
+ * unit takes. */
+static const struct { CFStringEncoding encoding; const char *iconv, *name; uint16_t codepage; uint8_t width; } encodings[] = {
+    {CF_UTF8, "UTF-8", "Unicode (UTF-8)", 65001, 3},
+    {CF_UTF16, "UTF-16LE", "Unicode (UTF-16)", 1200, 2},
+    {CF_UTF16LE, "UTF-16LE", "Unicode (UTF-16LE)", 1200, 2},
+    {CF_UTF16BE, "UTF-16BE", "Unicode (UTF-16BE)", 1201, 2},
+    {CF_UTF32, "UTF-32LE", "Unicode (UTF-32)", 12000, 4},
+    {CF_UTF32LE, "UTF-32LE", "Unicode (UTF-32LE)", 12000, 4},
+    {CF_UTF32BE, "UTF-32BE", "Unicode (UTF-32BE)", 12001, 4},
+    {CF_MAC_ROMAN, "MACINTOSH", "Western (Mac OS Roman)", 10000, 1},
+    {CF_ASCII, "ASCII", "Western (ASCII)", 20127, 1},
+    {CF_LATIN1, "ISO-8859-1", "Western (ISO Latin 1)", 28591, 1},
+    {0x202, "ISO-8859-2", "Central European (ISO Latin 2)", 28592, 1},
+    {0x203, "ISO-8859-3", "Western (ISO Latin 3)", 28593, 1},
+    {0x204, "ISO-8859-4", "Central European (ISO Latin 4)", 28594, 1},
+    {0x205, "ISO-8859-5", "Cyrillic (ISO 8859-5)", 28595, 1},
+    {0x206, "ISO-8859-6", "Arabic (ISO 8859-6)", 28596, 1},
+    {0x207, "ISO-8859-7", "Greek (ISO 8859-7)", 28597, 1},
+    {0x208, "ISO-8859-8", "Hebrew (ISO 8859-8)", 28598, 1},
+    {0x209, "ISO-8859-9", "Turkish (ISO Latin 5)", 28599, 1},
+    {0x20a, "ISO-8859-10", "Nordic (ISO Latin 6)", 0, 1},
+    {0x20b, "ISO-8859-11", "Thai (ISO 8859-11)", 874, 1},
+    {0x20d, "ISO-8859-13", "Baltic (ISO Latin 7)", 28603, 1},
+    {0x20e, "ISO-8859-14", "Celtic (ISO Latin 8)", 0, 1},
+    {0x20f, "ISO-8859-15", "Western (ISO Latin 9)", 28605, 1},
+    {0x210, "ISO-8859-16", "Romanian (ISO Latin 10)", 0, 1},
+    {0x400, "CP437", "Latin-US (DOS)", 437, 1},
+    {0x410, "CP850", "Western (DOS Latin 1)", 850, 1},
+    {0x411, "CP852", "Central European (DOS Latin 2)", 852, 1},
+    {0x413, "CP855", "Cyrillic (DOS)", 855, 1},
+    {0x414, "CP857", "Turkish (DOS)", 857, 1},
+    {0x419, "CP866", "Russian (DOS)", 866, 1},
+    {0x41d, "CP874", "Thai (Windows, DOS)", 874, 1},
+    {0x420, "CP932", "Japanese (Windows, DOS)", 932, 2},
+    {0x421, "CP936", "Simplified Chinese (Windows, DOS)", 936, 2},
+    {0x422, "CP949", "Korean (Windows, DOS)", 949, 2},
+    {0x423, "CP950", "Traditional Chinese (Windows, DOS)", 950, 2},
+    {0x500, "CP1252", "Western (Windows Latin 1)", 1252, 1},
+    {0x501, "CP1250", "Central European (Windows Latin 2)", 1250, 1},
+    {0x502, "CP1251", "Cyrillic (Windows)", 1251, 1},
+    {0x503, "CP1253", "Greek (Windows)", 1253, 1},
+    {0x504, "CP1254", "Turkish (Windows Latin 5)", 1254, 1},
+    {0x505, "CP1255", "Hebrew (Windows)", 1255, 1},
+    {0x506, "CP1256", "Arabic (Windows)", 1256, 1},
+    {0x507, "CP1257", "Baltic (Windows)", 1257, 1},
+    {0x508, "CP1258", "Vietnamese (Windows)", 1258, 1},
+    {0x631, "GBK", "Chinese (GBK)", 936, 2},
+    {0x632, "GB18030", "Chinese (GB 18030)", 54936, 4},
+    {0x820, "ISO-2022-JP", "Japanese (ISO 2022-JP)", 50220, 8},
+    {0x920, "EUC-JP", "Japanese (EUC)", 51932, 3},
+    {0x930, "GB2312", "Simplified Chinese (GB 2312)", 51936, 2},
+    {0x940, "EUC-KR", "Korean (EUC)", 51949, 2},
+    {0xa01, "SHIFT_JIS", "Japanese (Shift JIS)", 932, 2},
+    {0xa02, "KOI8-R", "Cyrillic (KOI8-R)", 20866, 1},
+    {0xa03, "BIG5", "Traditional Chinese (Big 5)", 950, 2},
+    {0xa08, "KOI8-U", "Ukrainian (KOI8-U)", 21866, 1},
+    {0x7, "MAC-CYRILLIC", "Cyrillic (Mac OS)", 10007, 1},
+    {0x1d, "MAC-CENTRALEUROPE", "Central European (Mac OS)", 10029, 1},
+};
+static int encoding_index(CFStringEncoding encoding) {
+    for (size_t i = 0; i < sizeof encodings / sizeof *encodings; i++)
+        if (encodings[i].encoding == encoding) return (int)i;
+    return -1;
 }
+static const char *encoding_name(CFStringEncoding encoding) {
+    int i = encoding_index(encoding);
+    return i < 0 ? NULL : encodings[i].iconv;
+}
+static Boolean d_CFStringIsEncodingAvailable(CFStringEncoding encoding) { return encoding_index(encoding) >= 0; }
+DX_FN(CFStringIsEncodingAvailable);
+static const struct cf_string *d_CFStringGetNameOfEncoding(CFStringEncoding encoding) {
+    int i = encoding_index(encoding);
+    return i < 0 ? NULL : d___CFStringMakeConstantString(encodings[i].name);
+}
+DX_FN(CFStringGetNameOfEncoding);
+static uint32_t d_CFStringConvertEncodingToWindowsCodepage(CFStringEncoding encoding) {
+    int i = encoding_index(encoding);
+    return i < 0 ? 0xffffffff : encodings[i].codepage;
+}
+DX_FN(CFStringConvertEncodingToWindowsCodepage);
+static CFStringEncoding d_CFStringConvertWindowsCodepageToEncoding(uint32_t codepage) {
+    for (size_t i = 0; codepage && i < sizeof encodings / sizeof *encodings; i++)
+        if (encodings[i].codepage == codepage) return encodings[i].encoding;
+    return 0xffffffff; /* kCFStringEncodingInvalidId */
+}
+DX_FN(CFStringConvertWindowsCodepageToEncoding);
 
 /* The system text encoding is UTF-8, matching Foundation and POSIX paths. */
 static CFStringEncoding d_CFStringGetSystemEncoding(void) { return CF_UTF8; }
 DX_FN(CFStringGetSystemEncoding);
 
-static struct cf_string *d_CFStringCreateWithBytes(const void *allocator, const uint8_t *bytes,
+struct cf_string *d_CFStringCreateWithBytes(const void *allocator, const uint8_t *bytes,
                                                    CFIndex length, CFStringEncoding encoding,
                                                    Boolean external) {
     const char *from = encoding_name(encoding);
@@ -126,6 +203,16 @@ static struct cf_string *d_CFStringCreateWithBytes(const void *allocator, const 
                 bytes += 2;
                 length -= 2;
             }
+        }
+    }
+    if (encoding == CF_UTF32 && external && length >= 4) {
+        if (!memcmp(bytes, "\xff\xfe\0", 4)) {
+            bytes += 4;
+            length -= 4;
+        } else if (!memcmp(bytes, "\0\0\xfe\xff", 4)) {
+            from = "UTF-32BE";
+            bytes += 4;
+            length -= 4;
         }
     }
     if ((size_t)length > SIZE_MAX / 4) return NULL;
@@ -155,7 +242,7 @@ static struct cf_string *d_CFStringCreateWithBytesNoCopy(const void *allocator, 
 }
 DX_FN(CFStringCreateWithBytesNoCopy);
 
-static struct cf_string *d_CFStringCreateWithCharacters(const void *allocator,
+struct cf_string *d_CFStringCreateWithCharacters(const void *allocator,
                                                         const uint16_t *characters, CFIndex length) {
     if (length < 0 || length > LONG_MAX / (CFIndex)sizeof *characters) return NULL;
     /* UniChar is native-endian UTF-16 (little-endian on x86-64); preserve a leading U+FEFF. */
@@ -191,7 +278,7 @@ struct cf_string *d_CFStringCreateCopy(const void *allocator, const struct cf_st
 }
 DX_FN(CFStringCreateCopy);
 
-static CFIndex d_CFStringGetLength(const struct cf_string *s) {
+CFIndex d_CFStringGetLength(const struct cf_string *s) {
     s = CF_STR(s);
     return s ? s->length : 0;
 }
@@ -207,10 +294,10 @@ const char *d_CFStringGetCStringPtr(const struct cf_string *s, CFStringEncoding 
 }
 DX_FN(CFStringGetCStringPtr);
 
-static CFIndex d_CFStringGetMaximumSizeForEncoding(CFIndex length, CFStringEncoding encoding) {
-    if (!encoding_name(encoding) || length < 0) return -1;
-    CFIndex width = encoding == CF_UTF8 ? 3 :
-        (encoding == CF_UTF16 || encoding == CF_UTF16LE || encoding == CF_UTF16BE) ? 2 : 1;
+CFIndex d_CFStringGetMaximumSizeForEncoding(CFIndex length, CFStringEncoding encoding) {
+    int i = encoding_index(encoding);
+    if (i < 0 || length < 0) return -1;
+    CFIndex width = encodings[i].width;
     return length <= LONG_MAX / width ? length * width : -1;
 }
 DX_FN(CFStringGetMaximumSizeForEncoding);
@@ -225,6 +312,12 @@ static Boolean encode(const struct cf_string *s, CFStringEncoding encoding, Bool
         *out++ = (char)0xff;
         *out++ = (char)0xfe;
         remaining -= 2;
+    }
+    if (encoding == CF_UTF32 && external) {
+        if (remaining < 4) return 0;
+        memcpy(out, "\xff\xfe\0", 4);
+        out += 4;
+        remaining -= 4;
     }
     if (encoding == CF_UTF8) {
         if (remaining < s->size) return 0;
@@ -246,6 +339,7 @@ static Boolean encode(const struct cf_string *s, CFStringEncoding encoding, Bool
         *out++ = loss;
         remaining--;
     }
+    if (ok && iconv(cd, NULL, NULL, &out, &remaining) == (size_t)-1) ok = 0; /* back to the initial shift state */
     iconv_close(cd);
     *size -= remaining;
     return ok;
@@ -255,7 +349,7 @@ static Boolean encode(const struct cf_string *s, CFStringEncoding encoding, Bool
  * Walk each scalar, stopping when output cannot fit another unit (UTF-16)
  * or scalar (UTF-8/iconv). A NULL buffer or zero max_bytes performs a
  * size-only preflight without writing output. */
-static CFIndex d_CFStringGetBytes(const struct cf_string *s, CFRange range,
+CFIndex d_CFStringGetBytes(const struct cf_string *s, CFRange range,
                                   CFStringEncoding encoding, uint8_t loss, Boolean external,
                                   uint8_t *buffer, CFIndex max_bytes, CFIndex *used_bytes) {
     if (used_bytes) *used_bytes = 0;
@@ -351,7 +445,8 @@ DX_FN(CFStringGetBytes);
 Boolean d_CFStringGetCString(const struct cf_string *s, char *buffer, CFIndex capacity,
                                     CFStringEncoding encoding) {
     s = CF_STR(s);
-    size_t terminator = encoding == CF_UTF16 || encoding == CF_UTF16BE || encoding == CF_UTF16LE ? 2 : 1;
+    size_t terminator = encoding == CF_UTF16 || encoding == CF_UTF16BE || encoding == CF_UTF16LE ? 2 :
+        encoding == CF_UTF32 || encoding == CF_UTF32BE || encoding == CF_UTF32LE ? 4 : 1;
     if (!buffer || capacity < (CFIndex)terminator) return 0;
     size_t size = capacity - terminator;
     if (!encode(s, encoding, 0, 0, buffer, &size)) { buffer[0] = 0; return 0; }
@@ -377,13 +472,13 @@ static struct cf_string *d_CFStringCreateWithFileSystemRepresentation(const void
 }
 DX_FN(CFStringCreateWithFileSystemRepresentation);
 
-static struct cf_data *d_CFStringCreateExternalRepresentation(const void *allocator,
+struct cf_data *d_CFStringCreateExternalRepresentation(const void *allocator,
                                     const struct cf_string *s, CFStringEncoding encoding, uint8_t loss) {
     s = CF_STR(s);
     if (!s) return NULL;
     CFIndex max = d_CFStringGetMaximumSizeForEncoding(s->length, encoding);
-    if (max < 0 || max > LONG_MAX - 2) return NULL;
-    size_t size = encoding == CF_UTF8 ? s->size : (size_t)max + 2;
+    if (max < 0 || max > LONG_MAX - 4) return NULL;
+    size_t size = encoding == CF_UTF8 ? s->size : (size_t)max + 4;
     char *bytes = malloc(size ? size : 1);
     if (!bytes) return NULL;
     struct cf_data *d = NULL;
@@ -401,7 +496,7 @@ static struct cf_string *d_CFStringCreateFromExternalRepresentation(const void *
 }
 DX_FN(CFStringCreateFromExternalRepresentation);
 
-static void d_CFStringGetCharacters(const struct cf_string *s, CFRange range, uint16_t *buffer) {
+void d_CFStringGetCharacters(const struct cf_string *s, CFRange range, uint16_t *buffer) {
     s = CF_STR(s);
     if (!s || !buffer || !cf_range_valid(range, s->length) || !range.length) return;
     const char *p = s->bytes, *end = p + s->size;
@@ -427,7 +522,7 @@ static const uint16_t *d_CFStringGetCharactersPtr(const struct cf_string *s) {
 }
 DX_FN(CFStringGetCharactersPtr);
 
-static uint16_t d_CFStringGetCharacterAtIndex(const struct cf_string *s, CFIndex index) {
+uint16_t d_CFStringGetCharacterAtIndex(const struct cf_string *s, CFIndex index) {
     s = CF_STR(s);
     uint16_t unit = 0;
     d_CFStringGetCharacters(s, (CFRange){index, 1}, &unit);
@@ -444,7 +539,7 @@ static uint32_t fold_case(uint32_t cp) {
     return cp >= 'A' && cp <= 'Z' ? cp + 'a' - 'A' : cp;
 }
 
-static CFIndex d_CFStringCompare(const struct cf_string *a, const struct cf_string *b, unsigned long options) {
+CFIndex d_CFStringCompare(const struct cf_string *a, const struct cf_string *b, unsigned long options) {
     a = CF_STR(a);
     b = CF_STR(b);
     if (a == b) return 0;
@@ -497,7 +592,7 @@ static Boolean d_CFStringHasSuffix(const struct cf_string *s, const struct cf_st
 }
 DX_FN(CFStringHasSuffix);
 
-static struct cf_string *d_CFStringCreateMutable(const void *allocator, CFIndex max) {
+struct cf_string *d_CFStringCreateMutable(const void *allocator, CFIndex max) {
     if (max < 0) return NULL;
     struct cf_string *s = string_new(allocator, "", 0);
     if (s) { s->mutable = 1; s->max_length = max; }
@@ -505,7 +600,7 @@ static struct cf_string *d_CFStringCreateMutable(const void *allocator, CFIndex 
 }
 DX_FN(CFStringCreateMutable);
 
-static struct cf_string *d_CFStringCreateMutableCopy(const void *allocator, CFIndex max,
+struct cf_string *d_CFStringCreateMutableCopy(const void *allocator, CFIndex max,
                                                       const struct cf_string *original) {
     original = CF_STR(original);
     if (!original || max < 0 || (max && max < original->length)) return NULL;
@@ -528,7 +623,7 @@ static size_t byte_offset(const struct cf_string *s, CFIndex index) {
     return p - s->bytes;
 }
 
-static void d_CFStringReplace(struct cf_string *s, CFRange range, const struct cf_string *replacement) {
+void d_CFStringReplace(struct cf_string *s, CFRange range, const struct cf_string *replacement) {
     s = CF_STR(s);
     replacement = CF_STR(replacement);
     if (!s || !s->mutable || !replacement || !cf_range_valid(range, s->length)) return;
@@ -569,7 +664,7 @@ static void d_CFStringReplace(struct cf_string *s, CFRange range, const struct c
 }
 DX_FN(CFStringReplace);
 
-static void d_CFStringAppend(struct cf_string *s, const struct cf_string *suffix) {
+void d_CFStringAppend(struct cf_string *s, const struct cf_string *suffix) {
     s = CF_STR(s);
     suffix = CF_STR(suffix);
     if (s) d_CFStringReplace(s, (CFRange){s->length, 0}, suffix);
@@ -590,7 +685,7 @@ static void d_CFStringDelete(struct cf_string *s, CFRange range) {
 }
 DX_FN(CFStringDelete);
 
-static void d_CFStringSetString(struct cf_string *s, const struct cf_string *replacement) {
+void d_CFStringSetString(struct cf_string *s, const struct cf_string *replacement) {
     s = CF_STR(s);
     replacement = CF_STR(replacement);
     if (s) d_CFStringReplace(s, (CFRange){0, s->length}, replacement);

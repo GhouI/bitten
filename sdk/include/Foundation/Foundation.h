@@ -244,6 +244,10 @@ __attribute__((swift_bridge("Swift.String")))
 - (NSArray *)componentsSeparatedByString:(NSString *)separator;
 @property (readonly, copy) NSString *lowercaseString;
 @property (readonly, copy) NSString *uppercaseString;
+@property (readonly, copy) NSString *decomposedStringWithCanonicalMapping;
+@property (readonly, copy) NSString *precomposedStringWithCanonicalMapping;
+@property (readonly, copy) NSString *decomposedStringWithCompatibilityMapping;
+@property (readonly, copy) NSString *precomposedStringWithCompatibilityMapping;
 @property (readonly) int intValue;
 @property (readonly) NSInteger integerValue;
 @property (readonly) long long longLongValue;
@@ -874,6 +878,7 @@ __attribute__((swift_bridge("Foundation.Locale")))
 @property (class, readonly, copy) NSArray<NSString *> *preferredLanguages;
 @property (nullable, readonly, copy) NSString *languageCode;
 @property (nullable, readonly, copy) NSString *countryCode;
+@property (nullable, readonly, copy) NSString *scriptCode;
 - (nullable NSString *)localizedStringForLocaleIdentifier:(NSString *)localeIdentifier;
 - (nullable NSString *)localizedStringForLanguageCode:(NSString *)languageCode;
 - (nullable NSString *)localizedStringForCountryCode:(NSString *)countryCode;
@@ -883,6 +888,7 @@ __attribute__((swift_bridge("Foundation.Locale")))
 - (nullable NSString *)localizedStringForCollationIdentifier:(NSString *)collationIdentifier;
 - (nullable NSString *)localizedStringForCollatorIdentifier:(NSString *)collatorIdentifier;
 - (nullable NSString *)localizedStringForCurrencyCode:(NSString *)currencyCode;
+- (nullable id)objectForKey:(NSLocaleKey)key;
 - (nullable NSString *)displayNameForKey:(NSLocaleKey)key value:(id)value;
 @end
 extern NSLocaleKey const NSLocaleIdentifier;
@@ -894,6 +900,11 @@ extern NSLocaleKey const NSLocaleCalendar;
 extern NSLocaleKey const NSLocaleCollationIdentifier;
 extern NSLocaleKey const NSLocaleCollatorIdentifier;
 extern NSLocaleKey const NSLocaleCurrencyCode;
+extern NSLocaleKey const NSLocaleCurrencySymbol;
+extern NSLocaleKey const NSLocaleDecimalSeparator;
+extern NSLocaleKey const NSLocaleGroupingSeparator;
+extern NSLocaleKey const NSLocaleUsesMetricSystem;
+extern NSLocaleKey const NSLocaleMeasurementSystem;
 
 __attribute__((swift_bridge("Foundation.URL")))
 @interface NSURL : NSObject <NSCopying>
