@@ -4,6 +4,7 @@
  * signature word that static initialisers set, so each wrapper keeps the
  * signature and stores the host object behind it. */
 #define _GNU_SOURCE
+#include <limits.h>
 #include <asm/prctl.h>
 #include <errno.h>
 #include <linux/futex.h>
@@ -612,8 +613,20 @@ static int d_pthread_mutexattr_settype(struct d_mutexattr *a, int type) {
     return dx_errno_to_darwin(pthread_mutexattr_settype(&a->host, host_mutex_type(type)));
 }
 DX_FN(pthread_mutexattr_settype);
-static int d_pthread_mutexattr_setpshared(struct d_mutexattr *a, int v) { (void)a; (void)v; return 0; }
+/* PTHREAD_PROCESS_SHARED and _PRIVATE are 1 and 2 on Darwin, 1 and 0 here. */
+static int d_pthread_mutexattr_setpshared(struct d_mutexattr *a, int v) {
+    if (a->sig != SIG_MATTR || (v != 1 && v != 2)) return 22; /* EINVAL */
+    return dx_errno_to_darwin(pthread_mutexattr_setpshared(&a->host, v == 1));
+}
 DX_FN(pthread_mutexattr_setpshared);
+static int d_pthread_mutexattr_getpshared(const struct d_mutexattr *a, int *out) {
+    int shared = 0;
+    if (a->sig != SIG_MATTR) return 22;
+    int e = pthread_mutexattr_getpshared(&a->host, &shared);
+    *out = shared ? 1 : 2;
+    return dx_errno_to_darwin(e);
+}
+DX_FN(pthread_mutexattr_getpshared);
 
 /* ---- condition variables --------------------------------------------- */
 
@@ -623,6 +636,35 @@ struct d_cond {
     pthread_cond_t *host;
 };
 _Static_assert(sizeof(struct d_cond) <= 48, "pthread_cond_t must fit Darwin's 48 bytes");
+
+/* A host condition variable does not fit in Darwin's 48 bytes, so it lives on
+ * the heap, which another process cannot see. One made for sharing between
+ * processes is instead a sequence number in the object itself: waiters sleep
+ * on it with a shared futex and a signal moves it on. */
+#define SIG_COND_SHARED 0x53434e44L /* 'SCND' */
+struct d_shared_cond {
+    long sig;
+    uint32_t sequence;
+};
+#define SHARED(c) (__atomic_load_n(&(c)->sig, __ATOMIC_ACQUIRE) == SIG_COND_SHARED)
+
+static int shared_cond_wake(struct d_cond *c, int count) {
+    uint32_t *sequence = &((struct d_shared_cond *)c)->sequence;
+    __atomic_add_fetch(sequence, 1, __ATOMIC_SEQ_CST);
+    syscall(SYS_futex, sequence, FUTEX_WAKE, count, NULL, NULL, 0);
+    return 0;
+}
+static int shared_cond_wait(struct d_cond *c, struct d_mutex *m, const struct timespec *deadline) {
+    uint32_t *sequence = &((struct d_shared_cond *)c)->sequence;
+    uint32_t seen = __atomic_load_n(sequence, __ATOMIC_SEQ_CST);
+    int e = pthread_mutex_unlock(&m->host);
+    if (e) return dx_errno_to_darwin(e);
+    long r = syscall(SYS_futex, sequence, FUTEX_WAIT_BITSET | FUTEX_CLOCK_REALTIME, seen, deadline, NULL,
+                     FUTEX_BITSET_MATCH_ANY);
+    e = r < 0 && errno == ETIMEDOUT ? ETIMEDOUT : 0; /* anything else is a wake-up, perhaps spurious */
+    int locked = pthread_mutex_lock(&m->host);
+    return dx_errno_to_darwin(locked ? locked : e);
+}
 
 static void cond_lazy(struct d_cond *c) {
     pthread_mutex_lock(&lazy_lock);
@@ -636,14 +678,26 @@ static void cond_lazy(struct d_cond *c) {
 }
 #define COND(c) do { if (__atomic_load_n(&(c)->sig, __ATOMIC_ACQUIRE) != SIG_COND) cond_lazy(c); } while (0)
 
-static int d_pthread_cond_init(struct d_cond *c, void *attr) {
-    (void)attr;
+#define SIG_CATTR 0x43415454L /* 'CATT' */
+struct d_condattr {
+    long sig;
+    int pshared; /* PTHREAD_PROCESS_SHARED is 1 on Darwin, PRIVATE 2 */
+};
+_Static_assert(sizeof(struct d_condattr) <= 16, "condattr");
+
+static int d_pthread_cond_init(struct d_cond *c, const struct d_condattr *attr) {
+    if (attr && attr->sig == SIG_CATTR && attr->pshared == 1) {
+        ((struct d_shared_cond *)c)->sequence = 0;
+        __atomic_store_n(&c->sig, SIG_COND_SHARED, __ATOMIC_RELEASE);
+        return 0;
+    }
     c->sig = 0;
     cond_lazy(c);
     return 0;
 }
 DX_FN(pthread_cond_init);
 static int d_pthread_cond_destroy(struct d_cond *c) {
+    if (SHARED(c)) c->sig = 0;
     if (c->sig == SIG_COND) {
         c->sig = 0;
         pthread_cond_destroy(c->host);
@@ -654,49 +708,67 @@ static int d_pthread_cond_destroy(struct d_cond *c) {
 }
 DX_FN(pthread_cond_destroy);
 static int d_pthread_cond_signal(struct d_cond *c) {
+    if (SHARED(c)) return shared_cond_wake(c, 1);
     COND(c);
     return dx_errno_to_darwin(pthread_cond_signal(c->host));
 }
 DX_FN(pthread_cond_signal);
 static int d_pthread_cond_broadcast(struct d_cond *c) {
+    if (SHARED(c)) return shared_cond_wake(c, INT_MAX);
     COND(c);
     return dx_errno_to_darwin(pthread_cond_broadcast(c->host));
 }
 DX_FN(pthread_cond_broadcast);
 static int d_pthread_cond_wait(struct d_cond *c, struct d_mutex *m) {
-    COND(c);
     MUTEX(m);
+    if (SHARED(c)) return shared_cond_wait(c, m, NULL);
+    COND(c);
     return dx_errno_to_darwin(pthread_cond_wait(c->host, &m->host));
 }
 DX_FN(pthread_cond_wait);
 static int d_pthread_cond_timedwait(struct d_cond *c, struct d_mutex *m, const struct timespec *abs) {
-    COND(c);
     MUTEX(m);
+    if (SHARED(c)) return shared_cond_wait(c, m, abs);
+    COND(c);
     return dx_errno_to_darwin(pthread_cond_timedwait(c->host, &m->host, abs));
 }
 DX_FN(pthread_cond_timedwait);
 static int d_pthread_cond_timedwait_relative_np(struct d_cond *c, struct d_mutex *m,
                                                 const struct timespec *rel) {
-    COND(c);
-    MUTEX(m);
-    if (!rel) return dx_errno_to_darwin(pthread_cond_wait(c->host, &m->host));
+    if (!rel) return d_pthread_cond_wait(c, m);
     if (rel->tv_sec < 0 || rel->tv_nsec < 0 || rel->tv_nsec >= 1000000000L) return 22; /* EINVAL */
     struct timespec abs;
     clock_gettime(CLOCK_REALTIME, &abs);
     if (rel->tv_sec > INT64_MAX - abs.tv_sec - 1)
-        return dx_errno_to_darwin(pthread_cond_wait(c->host, &m->host));
+        return d_pthread_cond_wait(c, m);
     abs.tv_sec += rel->tv_sec;
     abs.tv_nsec += rel->tv_nsec;
     if (abs.tv_nsec >= 1000000000L) {
         abs.tv_sec++;
         abs.tv_nsec -= 1000000000L;
     }
-    return dx_errno_to_darwin(pthread_cond_timedwait(c->host, &m->host, &abs));
+    return d_pthread_cond_timedwait(c, m, &abs);
 }
 DX_FN(pthread_cond_timedwait_relative_np);
-static int d_pthread_condattr_init(void *a) { memset(a, 0, 16); return 0; }
+static int d_pthread_condattr_init(struct d_condattr *a) {
+    a->sig = SIG_CATTR;
+    a->pshared = 2;
+    return 0;
+}
 DX_FN(pthread_condattr_init);
-static int d_pthread_condattr_destroy(void *a) { (void)a; return 0; }
+static int d_pthread_condattr_getpshared(const struct d_condattr *a, int *out) {
+    if (a->sig != SIG_CATTR) return 22; /* EINVAL */
+    *out = a->pshared;
+    return 0;
+}
+DX_FN(pthread_condattr_getpshared);
+static int d_pthread_condattr_setpshared(struct d_condattr *a, int value) {
+    if (a->sig != SIG_CATTR || (value != 1 && value != 2)) return 22;
+    a->pshared = value;
+    return 0;
+}
+DX_FN(pthread_condattr_setpshared);
+static int d_pthread_condattr_destroy(struct d_condattr *a) { a->sig = 0; return 0; }
 DX_FN(pthread_condattr_destroy);
 
 /* ---- rwlock / once ---------------------------------------------------- */

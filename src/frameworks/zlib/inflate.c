@@ -8,6 +8,7 @@ enum phase {
     I_DYNAMIC, I_CODE_LENGTHS, I_TREE_LENGTHS, I_REPEAT,
     I_SYMBOL, I_LITERAL, I_LENGTH, I_DISTANCE, I_DIST_EXTRA, I_MATCH,
     I_TRAILER, I_G_SIZE, I_DONE, I_BAD,
+    I_SYNC, /* looking for a flush point (inflateSync) */
 };
 
 /* Counts and symbols in canonical order (RFC 1951 section 3.2.2). */
@@ -27,6 +28,7 @@ struct inflater {
     uint32_t checksum, header_crc;
     unsigned flags, left, dist, length, extra;
     unsigned nlit, ndist, ncode, index, repeat, repeat_value;
+    unsigned sync; /* bytes of 00 00 FF FF that inflateSync has matched */
     struct tree lit, distances, codes;
     uint8_t lengths[288 + 32];
     uint8_t ring[32768];
@@ -498,6 +500,8 @@ int dz_inflate(dz_stream *s, int flush) {
             return Z_STREAM_END;
         case I_BAD:
             return Z_DATA_ERROR;
+        case I_SYNC:
+            return Z_STREAM_ERROR;
         }
         if ((flush == Z_BLOCK || flush == Z_TREES) && (boundary || (flush == Z_TREES && tree_ready)))
             goto pause;
@@ -510,3 +514,52 @@ pause:
     return Z_OK;
 }
 DX_EXPORT("_inflate", dz_inflate);
+
+/* Skip damaged input up to the next full flush point: the empty stored block
+ * 00 00 FF FF that deflate writes for Z_FULL_FLUSH, after which nothing
+ * refers back. Without one in this input, the count carries over to the next
+ * call and the result is Z_DATA_ERROR. */
+static int d_inflateSync(dz_stream *s) {
+    struct inflater *i = state(s);
+    if (!i) return Z_STREAM_ERROR;
+    if (!s->avail_in && i->nbits < 8) return Z_BUF_ERROR;
+    if (i->phase != I_SYNC) {
+        i->phase = I_SYNC;
+        i->sync = 0;
+        i->bits >>= i->nbits & 7;
+        i->nbits -= i->nbits & 7;
+    }
+    while (i->sync < 4 && (i->nbits || s->avail_in)) {
+        uint8_t byte;
+        if (i->nbits) {
+            byte = (uint8_t)i->bits;
+            i->bits >>= 8;
+            i->nbits -= 8;
+        } else {
+            byte = *s->next_in++;
+            s->avail_in--;
+            s->total_in++;
+        }
+        if (byte == (i->sync < 2 ? 0 : 0xff)) i->sync++;
+        else i->sync = byte ? 0 : i->sync == 2 ? 2 : 1;
+    }
+    if (i->sync != 4) return Z_DATA_ERROR;
+    /* Checksums no longer cover the whole output, so read on as raw data. */
+    unsigned long in = s->total_in, out = s->total_out;
+    enum wrapper requested = i->requested;
+    unsigned bits = i->requested_bits;
+    reset(s, i, RAW, bits);
+    i->requested = requested;
+    s->total_in = in;
+    s->total_out = out;
+    return Z_OK;
+}
+DX_FN(inflateSync);
+
+/* True just after a full flush, where the decoder holds no partial byte. */
+static int d_inflateSyncPoint(dz_stream *s) {
+    struct inflater *i = state(s);
+    if (!i) return Z_STREAM_ERROR;
+    return i->phase == I_STORED && !i->left && !i->nbits;
+}
+DX_FN(inflateSyncPoint);
