@@ -104,6 +104,8 @@ NSNotificationName const NSTableViewColumnDidMoveNotification = @"NSTableViewCol
 - (BOOL)_bn_isSourceList {
     return _selectionHighlightStyle == NSTableViewSelectionHighlightStyleSourceList || _style == NSTableViewStyleSourceList;
 }
+/* How far in from the sides a source list marks a row. */
+- (CGFloat)_bn_sideInset { return self._bn_isSourceList ? 8 : 0; }
 - (NSInteger)effectiveStyle { return _style ? _style : NSTableViewStyleFullWidth; }
 - (NSInteger)effectiveRowSizeStyle { return _rowSizeStyle; }
 - (NSArray *)sortDescriptors { return _sortDescriptors ?: @[]; }
@@ -362,6 +364,9 @@ NSNotificationName const NSTableViewColumnDidMoveNotification = @"NSTableViewCol
     if (NSIsEmptyRect(r)) return NSZeroRect;
     if (column >= 0 && NSIsEmptyRect(c)) return NSZeroRect;
     if (column < 0) c = r;      /* a group row's one cell */
+    CGFloat side = self._bn_sideInset; /* cells keep inside the shape a chosen row has */
+    if (side && c.origin.x < side) c.size.width -= side - c.origin.x, c.origin.x = side;
+    if (side) c.size.width = MIN(c.size.width, NSMaxX(r) - side - c.origin.x);
     return NSMakeRect(c.origin.x + _spacing.width / 2, r.origin.y + _spacing.height / 2, MAX(0, c.size.width - _spacing.width),
                       MAX(0, r.size.height - _spacing.height));
 }

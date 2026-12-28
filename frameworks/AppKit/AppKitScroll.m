@@ -193,6 +193,7 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
     NSEdgeInsets _scrollerInsets;
     NSScrollElasticity _vElastic, _hElastic;
     BOOL _predominant, _allowsMagnification, _scrollsDynamically;
+    BOOL _adjusted;                     /* the top inset is the title bar's */
     CGFloat _magnification, _lineScroll, _pageScroll;
 }
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -350,7 +351,36 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
 - (void)setHorizontalLineScroll:(CGFloat)l { _lineScroll = l; }
 - (BOOL)isFlipped { return NO; }
 - (void)flashScrollers {}
+/* In a window whose content goes on under the title bar, a scroll view that
+ * reaches up there keeps its content below the bar. */
+- (CGFloat)_bn_underTitleBar {
+    NSWindow *w = self.window;
+    const NSWindowStyleMask both = NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView;
+    if ((w.styleMask & both) != both || !self.superview) return 0;
+    NSRect here = [self convertRect:self.bounds toView:nil];
+    return MIN(here.size.height, MAX(0, NSMaxY(here) - (w.frame.size.height - 28)));
+}
+- (void)_bn_adjustInsets {
+    if (!_clip.automaticallyAdjustsContentInsets) return;
+    NSEdgeInsets e = _clip.contentInsets;
+    CGFloat top = self._bn_underTitleBar;
+    if (e.top == top || (!top && !_adjusted)) return;
+    _adjusted = top > 0;
+    e.top = top;
+    _clip.contentInsets = e;
+}
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    [self tile];
+}
+- (void)layout {
+    [super layout];
+    CGFloat top = _clip.contentInsets.top;
+    [self _bn_adjustInsets];
+    if (_clip.contentInsets.top != top) [self tile];
+}
 - (void)tile {
+    [self _bn_adjustInsets];
     NSRect b = self.bounds;
     CGFloat border = _borderType == NSNoBorder ? 0 : 1;
     NSEdgeInsets e = _clip.contentInsets;
