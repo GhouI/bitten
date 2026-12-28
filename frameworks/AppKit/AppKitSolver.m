@@ -6,7 +6,11 @@
  * subject (or brought in through an artificial variable), and the
  * objective (the weighted errors) is minimised by the primal simplex. A
  * required constraint that cannot be satisfied is dropped, as AppKit
- * breaks one when constraints conflict. */
+ * breaks one when constraints conflict.
+ *
+ * A pivot touches few of the tableau's rows, so each symbol keeps a list of
+ * the rows it was put in: every row that has the symbol is in its list, which
+ * may also name rows that no longer do. */
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +24,11 @@ typedef struct {
     int *sym;
     double *coef;
     double constant;
+    int id;                  /* its place in the tableau's rows, or 0 outside it */
+    int basic;               /* the symbol it is solved for */
 } Row;
+
+typedef struct { int n, cap, *id; } Column;
 
 struct bn_solver {
     int nsyms, capsyms;
@@ -29,6 +37,10 @@ struct bn_solver {
     Row objective;
     Row *artificial;
     int nvars;
+    Row **tableau;           /* by id; NULL where a row went */
+    int nrows, caprows;
+    Column *columns;         /* per symbol: ids of the rows it may be in */
+    int *place;              /* per symbol, scratch: 1 + its index in a row, all 0 between uses */
 };
 
 #define EPS 1.0e-8
@@ -77,15 +89,16 @@ static void row_remove(Row *r, int sym) {
     int i = row_find(r, sym);
     if (i >= 0) row_remove_at(r, i);
 }
-/* coef * sym added to the row (dropping it when it cancels). */
-static void row_insert_sym(Row *r, int sym, double coef) {
-    int i = row_find(r, sym);
-    if (i >= 0) {
-        r->coef[i] += coef;
-        if (near_zero(r->coef[i])) row_remove_at(r, i);
-        return;
+static void column_add(bn_solver *s, int sym, int id) {
+    Column *c = &s->columns[sym];
+    if (c->n == c->cap) {
+        c->cap = c->cap ? c->cap * 2 : 4;
+        c->id = realloc(c->id, sizeof(int) * c->cap);
     }
-    if (near_zero(coef)) return;
+    c->id[c->n++] = id;
+}
+/* A symbol the row does not have, put at its end. */
+static void row_append(bn_solver *s, Row *r, int sym, double coef) {
     if (r->n == r->cap) {
         r->cap = r->cap ? r->cap * 2 : 8;
         r->sym = realloc(r->sym, sizeof(int) * r->cap);
@@ -94,11 +107,38 @@ static void row_insert_sym(Row *r, int sym, double coef) {
     r->sym[r->n] = sym;
     r->coef[r->n] = coef;
     r->n++;
+    if (r->id) column_add(s, sym, r->id);
+}
+/* coef * sym added to the row (dropping it when it cancels). */
+static void row_insert_sym(bn_solver *s, Row *r, int sym, double coef) {
+    int i = row_find(r, sym);
+    if (i >= 0) {
+        r->coef[i] += coef;
+        if (near_zero(r->coef[i])) row_remove_at(r, i);
+    } else if (!near_zero(coef))
+        row_append(s, r, sym, coef);
 }
 /* coef * other added to the row. */
-static void row_insert_row(Row *r, const Row *o, double coef) {
+static void row_insert_row(bn_solver *s, Row *r, const Row *o, double coef) {
     r->constant += o->constant * coef;
-    for (int i = 0; i < o->n; i++) row_insert_sym(r, o->sym[i], o->coef[i] * coef);
+    int *place = s->place;
+    for (int i = 0; i < r->n; i++) place[r->sym[i]] = i + 1;
+    for (int k = 0; k < o->n; k++) {
+        int sym = o->sym[k], i = place[sym] - 1;
+        double add = o->coef[k] * coef;
+        if (i >= 0) {
+            r->coef[i] += add;
+            if (near_zero(r->coef[i])) {
+                row_remove_at(r, i);
+                place[sym] = 0;
+                if (i < r->n) place[r->sym[i]] = i + 1;
+            }
+        } else if (!near_zero(add)) {
+            row_append(s, r, sym, add);
+            place[sym] = r->n;
+        }
+    }
+    for (int i = 0; i < r->n; i++) place[r->sym[i]] = 0;
 }
 static void row_reverse(Row *r) {
     r->constant = -r->constant;
@@ -117,16 +157,16 @@ static void row_solve_for(Row *r, int sym) {
         }
     }
 }
-static void row_solve_for_pair(Row *r, int lhs, int rhs) {
-    row_insert_sym(r, lhs, -1.0);
+static void row_solve_for_pair(bn_solver *s, Row *r, int lhs, int rhs) {
+    row_insert_sym(s, r, lhs, -1.0);
     row_solve_for(r, rhs);
 }
-static void row_substitute(Row *r, int sym, const Row *by) {
+static void row_substitute(bn_solver *s, Row *r, int sym, const Row *by) {
     int i = row_find(r, sym);
     if (i < 0) return;
     double c = r->coef[i];
     row_remove_at(r, i);
-    row_insert_row(r, by, c);
+    row_insert_row(s, r, by, c);
 }
 
 /* ---- the solver ---- */
@@ -136,7 +176,11 @@ static int new_symbol(bn_solver *s, unsigned char type) {
         int cap = s->capsyms ? s->capsyms * 2 : 64;
         s->type = realloc(s->type, cap);
         s->rows = realloc(s->rows, sizeof(Row *) * cap);
-        for (int i = s->capsyms; i < cap; i++) s->rows[i] = NULL;
+        s->columns = realloc(s->columns, sizeof(Column) * cap);
+        s->place = realloc(s->place, sizeof(int) * cap);
+        memset(s->rows + s->capsyms, 0, sizeof(Row *) * (cap - s->capsyms));
+        memset(s->columns + s->capsyms, 0, sizeof(Column) * (cap - s->capsyms));
+        memset(s->place + s->capsyms, 0, sizeof(int) * (cap - s->capsyms));
         s->capsyms = cap;
     }
     s->type[s->nsyms] = type;
@@ -151,9 +195,14 @@ bn_solver *bn_solver_new(void) {
 
 void bn_solver_free(bn_solver *s) {
     if (!s) return;
-    for (int i = 0; i < s->nsyms; i++)
+    for (int i = 0; i < s->nsyms; i++) {
         if (s->rows[i]) { row_free(s->rows[i]); free(s->rows[i]); }
+        free(s->columns[i].id);
+    }
     row_free(&s->objective);
+    free(s->tableau);
+    free(s->columns);
+    free(s->place);
     free(s->type);
     free(s->rows);
     free(s);
@@ -169,11 +218,42 @@ double bn_solver_value(bn_solver *s, int var) {
     return s->rows[var] ? s->rows[var]->constant : 0;
 }
 
+/* Puts a row, solved for sym, in the tableau (or back in it). */
+static void set_row(bn_solver *s, int sym, Row *row) {
+    s->rows[sym] = row;
+    row->basic = sym;
+    if (row->id) return;
+    if (s->nrows + 1 >= s->caprows) {
+        s->caprows = s->caprows ? s->caprows * 2 : 64;
+        s->tableau = realloc(s->tableau, sizeof(Row *) * s->caprows);
+    }
+    row->id = ++s->nrows;
+    s->tableau[row->id] = row;
+    for (int i = 0; i < row->n; i++) column_add(s, row->sym[i], row->id);
+}
+static void drop_row(bn_solver *s, Row *row) {
+    if (row->id) s->tableau[row->id] = NULL;
+    row_free(row);
+    free(row);
+}
+/* No row but `row`, which it is solved for, has sym after this. */
 static void substitute(bn_solver *s, int sym, const Row *row) {
-    for (int i = 0; i < s->nsyms; i++)
-        if (s->rows[i] && s->rows[i] != row) row_substitute(s->rows[i], sym, row);
-    row_substitute(&s->objective, sym, row);
-    if (s->artificial) row_substitute(s->artificial, sym, row);
+    Column column = s->columns[sym];
+    memset(&s->columns[sym], 0, sizeof(Column));
+    for (int i = 0; i < column.n; i++) {
+        Row *r = s->tableau[column.id[i]];
+        if (r && r != row) row_substitute(s, r, sym, row);
+    }
+    free(column.id);
+    row_substitute(s, &s->objective, sym, row);
+    if (s->artificial) row_substitute(s, s->artificial, sym, row);
+}
+static void remove_symbol(bn_solver *s, int sym) {
+    Column *c = &s->columns[sym];
+    for (int i = 0; i < c->n; i++)
+        if (s->tableau[c->id[i]]) row_remove(s->tableau[c->id[i]], sym);
+    c->n = 0;
+    row_remove(&s->objective, sym);
 }
 
 /* The entering symbol: one with a negative cost in the objective. */
@@ -183,17 +263,19 @@ static int entering_symbol(bn_solver *s, const Row *objective) {
     return 0;
 }
 
-/* The basic symbol to leave: the minimum ratio among restricted rows. */
+/* The basic symbol to leave: the minimum ratio among restricted rows, the
+ * first symbol made where several have it. */
 static int leaving_symbol(bn_solver *s, int entering) {
     double best = INFINITY;
     int found = 0;
-    for (int i = 1; i < s->nsyms; i++) {
-        Row *r = s->rows[i];
-        if (!r || s->type[i] == SYM_EXTERNAL) continue;
+    const Column *column = &s->columns[entering];
+    for (int k = 0; k < column->n; k++) {
+        const Row *r = s->tableau[column->id[k]];
+        if (!r || s->type[r->basic] == SYM_EXTERNAL) continue;
         double c = row_coef(r, entering);
         if (c < -EPS) {
             double ratio = -r->constant / c;
-            if (ratio < best) { best = ratio; found = i; }
+            if (ratio < best || (ratio == best && r->basic < found)) { best = ratio; found = r->basic; }
         }
     }
     return found;
@@ -207,9 +289,9 @@ static void optimize(bn_solver *s, Row *objective) {
         if (!leaving) return;                 /* unbounded: leave as is */
         Row *row = s->rows[leaving];
         s->rows[leaving] = NULL;
-        row_solve_for_pair(row, leaving, entering);
+        row_solve_for_pair(s, row, leaving, entering);
         substitute(s, entering, row);
-        s->rows[entering] = row;
+        set_row(s, entering, row);
     }
 }
 
@@ -223,7 +305,7 @@ static int any_pivotable(bn_solver *s, const Row *r) {
 
 static int add_with_artificial(bn_solver *s, Row *row) {
     int art = new_symbol(s, SYM_SLACK);
-    s->rows[art] = row_copy(row);
+    set_row(s, art, row_copy(row));
     s->artificial = row_copy(row);
     optimize(s, s->artificial);
     int ok = near_zero(s->artificial->constant);
@@ -232,12 +314,10 @@ static int add_with_artificial(bn_solver *s, Row *row) {
     s->artificial = NULL;
     if (!ok) {
         if (s->rows[art]) {
-            row_free(s->rows[art]);
-            free(s->rows[art]);
+            drop_row(s, s->rows[art]);
             s->rows[art] = NULL;
         }
-        for (int i = 0; i < s->nsyms; i++) if (s->rows[i]) row_remove(s->rows[i], art);
-        row_remove(&s->objective, art);
+        remove_symbol(s, art);
         row_free(row);
         free(row);
         return 0;
@@ -246,26 +326,23 @@ static int add_with_artificial(bn_solver *s, Row *row) {
         Row *r = s->rows[art];
         s->rows[art] = NULL;
         if (r->n == 0) {
-            row_free(r);
-            free(r);
+            drop_row(s, r);
             row_free(row);
             free(row);
             return ok;
         }
         int entering = any_pivotable(s, r);
         if (!entering) {
-            row_free(r);
-            free(r);
+            drop_row(s, r);
             row_free(row);
             free(row);
             return 0;
         }
-        row_solve_for_pair(r, art, entering);
+        row_solve_for_pair(s, r, art, entering);
         substitute(s, entering, r);
-        s->rows[entering] = r;
+        set_row(s, entering, r);
     }
-    for (int i = 0; i < s->nsyms; i++) if (s->rows[i]) row_remove(s->rows[i], art);
-    row_remove(&s->objective, art);
+    remove_symbol(s, art);
     row_free(row);
     free(row);
     return ok;
@@ -278,30 +355,30 @@ int bn_solver_add(bn_solver *s, const int *vars, const double *coefs, int n, dou
     for (int i = 0; i < n; i++) {
         if (near_zero(coefs[i])) continue;
         Row *basic = s->rows[vars[i]];
-        if (basic) row_insert_row(row, basic, coefs[i]);
-        else row_insert_sym(row, vars[i], coefs[i]);
+        if (basic) row_insert_row(s, row, basic, coefs[i]);
+        else row_insert_sym(s, row, vars[i], coefs[i]);
     }
     int marker = 0, other = 0;
     if (relation != BN_EQ) {
         /* expr <= 0: expr + slack = 0; expr >= 0: expr - slack = 0. */
         double c = relation == BN_LE ? 1.0 : -1.0;
         marker = new_symbol(s, SYM_SLACK);
-        row_insert_sym(row, marker, c);
+        row_insert_sym(s, row, marker, c);
         if (!required) {
             other = new_symbol(s, SYM_ERROR);
-            row_insert_sym(row, other, -c);
-            row_insert_sym(&s->objective, other, strength);
+            row_insert_sym(s, row, other, -c);
+            row_insert_sym(s, &s->objective, other, strength);
         }
     } else if (!required) {
         marker = new_symbol(s, SYM_ERROR);
         other = new_symbol(s, SYM_ERROR);
-        row_insert_sym(row, marker, -1.0);
-        row_insert_sym(row, other, 1.0);
-        row_insert_sym(&s->objective, marker, strength);
-        row_insert_sym(&s->objective, other, strength);
+        row_insert_sym(s, row, marker, -1.0);
+        row_insert_sym(s, row, other, 1.0);
+        row_insert_sym(s, &s->objective, marker, strength);
+        row_insert_sym(s, &s->objective, other, strength);
     } else {
         marker = new_symbol(s, SYM_DUMMY);
-        row_insert_sym(row, marker, 1.0);
+        row_insert_sym(s, row, marker, 1.0);
     }
     if (row->constant < 0) row_reverse(row);
 
@@ -329,7 +406,7 @@ int bn_solver_add(bn_solver *s, const int *vars, const double *coefs, int n, dou
     } else {
         row_solve_for(row, subject);
         substitute(s, subject, row);
-        s->rows[subject] = row;
+        set_row(s, subject, row);
     }
     optimize(s, &s->objective);
     return 1;
