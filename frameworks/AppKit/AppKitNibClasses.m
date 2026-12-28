@@ -229,31 +229,27 @@ static void take_text_cell(NSTextField *t, NSTextFieldCell *cell) {
 }
 @end
 
-static const char kStepperCell;
 @implementation NSStepperCell (BittenNibCoding)
 - (instancetype)initWithCoder:(NSCoder *)c {
     if (!(self = [super initWithCoder:c])) return nil;
-    objc_setAssociatedObject(self, &kStepperCell, @{
-        @"min" : @([c decodeDoubleForKey:@"NSMinValue"]),
-        @"max" : has(c, @"NSMaxValue") ? @([c decodeDoubleForKey:@"NSMaxValue"]) : @59,
-        @"step" : has(c, @"NSIncrement") ? @([c decodeDoubleForKey:@"NSIncrement"]) : @1,
-        @"value" : @([c decodeDoubleForKey:@"NSValue"]),
-        @"wraps" : @([c decodeBoolForKey:@"NSValueWraps"]),
-    }, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    self.minValue = [c decodeDoubleForKey:@"NSMinValue"];
+    self.maxValue = has(c, @"NSMaxValue") ? [c decodeDoubleForKey:@"NSMaxValue"] : 59;
+    self.increment = has(c, @"NSIncrement") ? [c decodeDoubleForKey:@"NSIncrement"] : 1;
+    self.valueWraps = [c decodeBoolForKey:@"NSValueWraps"];
+    self.doubleValue = [c decodeDoubleForKey:@"NSValue"];
     return self;
 }
 @end
 @implementation NSStepper (BittenNibCoding)
 - (instancetype)initWithCoder:(NSCoder *)c {
     if (!(self = [super initWithCoder:c])) return nil;
-    NSCell *cell = decode(c, @"NSCell", [NSCell class]);
-    NSDictionary *d = cell ? objc_getAssociatedObject(cell, &kStepperCell) : nil;
-    if (d) {
-        self.minValue = [d[@"min"] doubleValue];
-        self.maxValue = [d[@"max"] doubleValue];
-        self.increment = [d[@"step"] doubleValue];
-        self.valueWraps = [d[@"wraps"] boolValue];
-        self.doubleValue = [d[@"value"] doubleValue];
+    NSStepperCell *cell = decode(c, @"NSCell", [NSStepperCell class]);
+    if (cell) {
+        self.minValue = cell.minValue;
+        self.maxValue = cell.maxValue;
+        self.increment = cell.increment;
+        self.valueWraps = cell.valueWraps;
+        self.doubleValue = cell.doubleValue;
     }
     return self;
 }

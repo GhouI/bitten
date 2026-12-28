@@ -1496,8 +1496,8 @@ static const char kOutlineKey;
 - (void)_bn_post:(NSString *)name item:(id)item {
     [[NSNotificationCenter defaultCenter] postNotificationName:name object:self userInfo:@{@"NSObject" : item}];
 }
-/* YES when anything opened. */
-- (BOOL)_bn_expand:(id)item children:(BOOL)children {
+/* Adds what opened to `opened`, innermost first. */
+- (void)_bn_expand:(id)item children:(BOOL)children opened:(NSMutableArray *)opened {
     BNOutlineState *s = self._bn_ov;
     BOOL changed = NO;
     if (item && ![s->expanded containsObject:item] && [self isExpandable:item] &&
@@ -1507,29 +1507,33 @@ static const char kOutlineKey;
         changed = YES;
     }
     if (children)
-        for (id c in [self _bn_childrenOf:item]) changed |= [self _bn_expand:c children:YES];
-    if (changed && item) [self _bn_post:NSOutlineViewItemDidExpandNotification item:item];
-    return changed;
+        for (id c in [self _bn_childrenOf:item]) [self _bn_expand:c children:YES opened:opened];
+    if (changed) [opened addObject:item];
 }
 - (void)expandItem:(id)item expandChildren:(BOOL)children {
-    if ([self _bn_expand:item children:children || !item]) [self _bn_relist];
+    NSMutableArray *opened = [NSMutableArray array];
+    [self _bn_expand:item children:children || !item opened:opened];
+    if (!opened.count) return;
+    [self _bn_relist]; /* observers find the new rows */
+    for (id i in opened) [self _bn_post:NSOutlineViewItemDidExpandNotification item:i];
 }
 - (void)expandItem:(id)item { [self expandItem:item expandChildren:NO]; }
-- (BOOL)_bn_collapse:(id)item children:(BOOL)children {
+- (void)_bn_collapse:(id)item children:(BOOL)children closed:(NSMutableArray *)closed {
     BNOutlineState *s = self._bn_ov;
-    BOOL changed = NO;
     if (children)
-        for (id c in [self _bn_childrenOf:item]) changed |= [self _bn_collapse:c children:YES];
+        for (id c in [self _bn_childrenOf:item]) [self _bn_collapse:c children:YES closed:closed];
     if (item && [s->expanded containsObject:item] && [self _bn_delegateAllows:@selector(outlineView:shouldCollapseItem:) item:item]) {
         [self _bn_post:NSOutlineViewItemWillCollapseNotification item:item];
         [s->expanded removeObject:item];
-        [self _bn_post:NSOutlineViewItemDidCollapseNotification item:item];
-        changed = YES;
+        [closed addObject:item];
     }
-    return changed;
 }
 - (void)collapseItem:(id)item collapseChildren:(BOOL)children {
-    if ([self _bn_collapse:item children:children || !item]) [self _bn_relist];
+    NSMutableArray *closed = [NSMutableArray array];
+    [self _bn_collapse:item children:children || !item closed:closed];
+    if (!closed.count) return;
+    [self _bn_relist];
+    for (id i in closed) [self _bn_post:NSOutlineViewItemDidCollapseNotification item:i];
 }
 - (void)collapseItem:(id)item { [self collapseItem:item collapseChildren:NO]; }
 - (void)reloadItem:(id)item reloadChildren:(BOOL)rc { (void)item; (void)rc; [self _bn_relist]; }

@@ -105,6 +105,8 @@ int main(void) {
         Surface s = IOSurfaceCreate((__bridge CFDictionaryRef)p);
         CHECK(s && IOSurfaceGetWidth(s) == 10 && IOSurfaceGetBytesPerRow(s) == 64);
         CHECK(IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, 65) == 128);
+        CHECK(!IOSurfaceCreate((__bridge CFDictionaryRef)@{(__bridge id)kIOSurfaceWidth : @64, (__bridge id)kIOSurfaceBytesPerElement : @1,
+                                                           (__bridge id)kIOSurfaceHeight : @((1ul << 58) + 1)}));
         uint32_t seed = IOSurfaceGetSeed(s);
         CHECK(IOSurfaceLock(s, 0, NULL) == 0);
         ((unsigned char *)IOSurfaceGetBaseAddress(s))[64 * 4 - 1] = 7;

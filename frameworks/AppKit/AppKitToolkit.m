@@ -5,6 +5,7 @@
  * font panel, colour sampler and combo box. Hardware that is not here
  * (tablets, trackpads, printers) reports nothing. */
 #import <AppKit/AppKit.h>
+#import "AppKitControlsPrivate.h"
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -394,11 +395,6 @@ KEEP_NUM(NSInteger, arrowPosition, setArrowPosition, 2, integerValue)
 - (void)stopAnimation { [self stopAnimation:nil]; }
 @end
 
-/* A stepper's value lives in its control; a cell on its own holds one too. */
-@interface NSStepperCell : NSActionCell
-@property double minValue, maxValue, increment;
-@property BOOL valueWraps, autorepeat;
-@end
 @implementation NSStepperCell
 - (instancetype)init {
     if ((self = [super init])) {
