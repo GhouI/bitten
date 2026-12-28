@@ -128,6 +128,22 @@ extern char **environ;
 - (NSRunningApplication *)menuBarOwningApplication { return [NSRunningApplication currentApplication]; }
 - (NSArray<NSRunningApplication *> *)runningApplications { return @[ [NSRunningApplication currentApplication] ]; }
 - (NSImage *)iconForFile:(NSString *)fullPath { return [NSImage new]; }
+- (NSImage *)iconForFileType:(NSString *)type { return [NSImage new]; }
+- (NSString *)absolutePathForAppBundleWithIdentifier:(NSString *)ident {
+    return [self URLForApplicationWithBundleIdentifier:ident].path;
+}
+- (NSArray<NSString *> *)mountedRemovableMedia { return @[]; }
+- (NSArray<NSString *> *)mountedLocalVolumePaths { return @[ @"/" ]; }
+- (BOOL)getFileSystemInfoForPath:(NSString *)path isRemovable:(BOOL *)removable isWritable:(BOOL *)writable
+                   isUnmountable:(BOOL *)unmountable description:(NSString **)description type:(NSString **)type {
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return NO;
+    if (removable) *removable = NO;
+    if (writable) *writable = [[NSFileManager defaultManager] isWritableFileAtPath:path];
+    if (unmountable) *unmountable = NO;
+    if (description) *description = @"hard";
+    if (type) *type = @"apfs";
+    return YES;
+}
 - (NSImage *)iconForFiles:(NSArray<NSString *> *)fullPaths { return [NSImage new]; }
 - (NSImage *)iconForContentType:(id)contentType { return [NSImage new]; }
 - (BOOL)setIcon:(NSImage *)image forFile:(NSString *)fullPath options:(NSUInteger)options { return NO; }

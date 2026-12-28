@@ -357,6 +357,15 @@ void NSEraseRect(NSRect r) {
                                  endAngle:(CGFloat)a1 clockwise:(BOOL)cw {
     CGPathAddArc(_path, NULL, c.x, c.y, radius, a0 * M_PI / 180, a1 * M_PI / 180, cw);
 }
+- (void)appendBezierPathWithArcWithCenter:(NSPoint)c radius:(CGFloat)radius startAngle:(CGFloat)a0 endAngle:(CGFloat)a1 {
+    [self appendBezierPathWithArcWithCenter:c radius:radius startAngle:a0 endAngle:a1 clockwise:NO];
+}
+- (void)appendBezierPathWithPoints:(NSPoint *)points count:(NSInteger)count {
+    if (count <= 0) return;
+    if (CGPathIsEmpty(_path)) CGPathMoveToPoint(_path, NULL, points->x, points->y);
+    else CGPathAddLineToPoint(_path, NULL, points->x, points->y);
+    for (NSInteger i = 1; i < count; i++) CGPathAddLineToPoint(_path, NULL, points[i].x, points[i].y);
+}
 /* A circular arc tangent to the lines from the current point to p1 and from
  * p1 to p2 (CGPathAddArcToPoint). */
 - (void)appendBezierPathWithArcFromPoint:(NSPoint)p1 toPoint:(NSPoint)p2 radius:(CGFloat)radius {

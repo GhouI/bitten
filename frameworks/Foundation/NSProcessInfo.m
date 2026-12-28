@@ -144,6 +144,11 @@ NSString *NSTemporaryDirectory(void) {
     }
     return self;
 }
+- (instancetype)initWithUUIDBytes:(const unsigned char *)bytes {
+    if ((self = [super init])) memcpy(_bytes, bytes, 16);
+    return self;
+}
+- (void)getUUIDBytes:(unsigned char *)bytes { memcpy(bytes, _bytes, 16); }
 - (instancetype)initWithUUIDString:(NSString *)string {
     if (!(self = [super init])) return nil;
     const char *s = string.UTF8String;

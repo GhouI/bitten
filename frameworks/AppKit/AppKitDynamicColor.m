@@ -47,6 +47,7 @@
     return c;
 }
 - (NSColor *)colorUsingColorSpace:(NSColorSpace *)space { return [self.resolved colorUsingColorSpace:space]; }
+- (NSInteger)type { return 2; } /* NSColorTypeCatalog */
 - (NSColorName)colorNameComponent { return _name; }
 - (NSString *)description {
     if (_base) return [NSString stringWithFormat:@"%@ alpha %g", _base.description, _alpha];
@@ -97,8 +98,16 @@ static NSColor *pair(NSString *name, unsigned light, CGFloat la, unsigned darkc,
 - (NSColor *)highlightWithLevel:(CGFloat)level { return [self blendedColorWithFraction:level ofColor:NSColor.whiteColor]; }
 - (NSColor *)shadowWithLevel:(CGFloat)level { return [self blendedColorWithFraction:level ofColor:NSColor.blackColor]; }
 
+/* One object each: programs keep them without retaining them. */
 #define SYS(sel, l, la, d, da) \
-    +(NSColor *)sel { return pair(@#sel, l, la, d, da); }
+    +(NSColor *)sel {                             \
+        static NSColor *color;                    \
+        static dispatch_once_t once;              \
+        dispatch_once(&once, ^{                   \
+            color = pair(@#sel, l, la, d, da);    \
+        });                                       \
+        return color;                             \
+    }
 SYS(systemRedColor, 0xFF3B30, 1, 0xFF453A, 1)
 SYS(systemOrangeColor, 0xFF9500, 1, 0xFF9F0A, 1)
 SYS(systemYellowColor, 0xFFCC00, 1, 0xFFD60A, 1)
@@ -148,10 +157,15 @@ SYS(highlightColor, 0xFFFFFF, 1, 0xB4B4B4, 1)
 SYS(windowFrameTextColor, 0x000000, 0.85, 0xFFFFFF, 0.85)
 SYS(scrubberTexturedBackgroundColor, 0xFFFFFF, 1, 0x1E1E1E, 1)
 + (NSArray<NSColor *> *)alternatingContentBackgroundColors {
-    return @[
-        pair(@"alternatingContentBackgroundColor0", 0xFFFFFF, 1, 0x1E1E1E, 1),
-        pair(@"alternatingContentBackgroundColor1", 0xF5F5F5, 1, 0x262626, 1),
-    ];
+    static NSArray *colors;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        colors = @[
+            pair(@"alternatingContentBackgroundColor0", 0xFFFFFF, 1, 0x1E1E1E, 1),
+            pair(@"alternatingContentBackgroundColor1", 0xF5F5F5, 1, 0x262626, 1),
+        ];
+    });
+    return colors;
 }
 + (NSArray<NSColor *> *)controlAlternatingRowBackgroundColors {
     return [self alternatingContentBackgroundColors];
