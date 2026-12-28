@@ -11,9 +11,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
-#include "dx.h"
+#include "../corefoundation/cf.h"
 
 /* ---- PulseAudio simple API (ABI-stable since PulseAudio 0.9) -------------- */
 
@@ -159,94 +160,90 @@ static void *pa_open_playback(const char *stream_name, const pa_sample_spec *ss)
 
 static float hal_volume = 1.0f;
 static uint32_t hal_mute = 0;
+static double hal_rate = 48000.0;
 
-static int32_t d_AudioObjectHasProperty(uint32_t obj, const AudioObjectPropertyAddress *addr) {
-    if (!addr) return 0;
+enum { kBittenOutputStreamID = 3, UnknownProperty = FOURCC('w', 'h', 'o', '?'), BadObject = FOURCC('!', 'o', 'b', 'j') };
+typedef struct { double mMinimum, mMaximum; } AudioValueRange;
+
+static AudioStreamBasicDescription hal_format(void) {
+    return (AudioStreamBasicDescription){hal_rate, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat | 8 /* packed */, 8, 1, 8, 2, 32, 0};
+}
+/* The value of a property, and its size; -1 when the object does not have it.
+ * Strings are CF constants, so a caller that releases one does no harm. */
+static int hal_value(uint32_t obj, const AudioObjectPropertyAddress *addr, uint8_t out[64]) {
+#define GIVE(type, ...) do { type v = __VA_ARGS__; memcpy(out, &v, sizeof v); return sizeof v; } while (0)
+    const bool input = addr->mScope == FOURCC('i', 'n', 'p', 't');
     if (obj == kAudioObjectSystemObject) {
-        return addr->mSelector == FOURCC('d', 'O', 'u', 't') ||
-               addr->mSelector == FOURCC('d', 'e', 'v', '#') ||
-               addr->mSelector == FOURCC('s', 'O', 'u', 't');
+        switch (addr->mSelector) {
+        case FOURCC('d', 'O', 'u', 't'): case FOURCC('s', 'O', 'u', 't'): case FOURCC('d', 'e', 'v', '#'): GIVE(uint32_t, kBittenOutputDeviceID);
+        case FOURCC('d', 'I', 'n', ' '): GIVE(uint32_t, 0); /* there is no input device */
+        }
+    } else if (obj == kBittenOutputDeviceID) {
+        switch (addr->mSelector) {
+        case FOURCC('n', 's', 'r', 't'): GIVE(double, hal_rate);
+        case FOURCC('n', 's', 'r', '#'): {
+            AudioValueRange rates[] = {{44100, 44100}, {48000, 48000}, {96000, 96000}};
+            memcpy(out, rates, sizeof rates);
+            return sizeof rates;
+        }
+        case FOURCC('l', 'i', 'v', 'n'): GIVE(uint32_t, 1);
+        case FOURCC('g', 'o', 'i', 'n'): case FOURCC('g', 'o', 'n', 'e'): case FOURCC('l', 't', 'n', 'c'): case FOURCC('s', 'a', 'f', 't'): GIVE(uint32_t, 0);
+        case FOURCC('v', 'o', 'l', 'm'): if (input) return -1; GIVE(float, hal_volume);
+        case FOURCC('m', 'u', 't', 'e'): if (input) return -1; GIVE(uint32_t, hal_mute);
+        case FOURCC('f', 's', 'i', 'z'): GIVE(uint32_t, 512);
+        case FOURCC('f', 's', 'z', '#'): GIVE(AudioValueRange, {64, 4096});
+        case FOURCC('t', 'r', 'a', 'n'): GIVE(uint32_t, FOURCC('v', 'i', 'r', 't'));
+        case FOURCC('d', 'f', 'l', 't'): case FOURCC('s', 'f', 'l', 't'): GIVE(uint32_t, !input);
+        case FOURCC('s', 't', 'm', '#'): if (input) return 0; GIVE(uint32_t, kBittenOutputStreamID);
+        case FOURCC('s', 'l', 'a', 'y'):
+            if (input) { memset(out, 0, 8); return 8; }
+            GIVE(AudioBufferList, {.mNumberBuffers = 1, .mBuffers = {{.mNumberChannels = 2}}});
+        case FOURCC('l', 'n', 'a', 'm'): GIVE(const void *, d___CFStringMakeConstantString("Default Output"));
+        case FOURCC('l', 'm', 'a', 'k'): GIVE(const void *, d___CFStringMakeConstantString("bitten"));
+        case FOURCC('u', 'i', 'd', ' '): case FOURCC('m', 'u', 'i', 'd'): GIVE(const void *, d___CFStringMakeConstantString("BittenDefaultOutput"));
+        case FOURCC('n', 'a', 'm', 'e'): strcpy((char *)out, "Default Output"); return sizeof "Default Output";
+        }
+    } else if (obj == kBittenOutputStreamID) {
+        switch (addr->mSelector) {
+        case FOURCC('s', 'd', 'i', 'r'): case FOURCC('l', 't', 'n', 'c'): GIVE(uint32_t, 0);
+        case FOURCC('s', 'c', 'h', 'n'): GIVE(uint32_t, 1);
+        case FOURCC('s', 'f', 'm', 't'): case FOURCC('p', 'f', 't', ' '): GIVE(AudioStreamBasicDescription, hal_format());
+        }
     }
-    if (obj == kBittenOutputDeviceID) {
-        return addr->mSelector == FOURCC('n', 's', 'r', 't') ||
-               addr->mSelector == FOURCC('l', 'i', 'v', 'n') ||
-               addr->mSelector == FOURCC('v', 'o', 'l', 'm') ||
-               addr->mSelector == FOURCC('m', 'u', 't', 'e') ||
-               addr->mSelector == FOURCC('s', 'l', 'a', 'y');
-    }
-    return 0;
+    return -1;
+#undef GIVE
+}
+static bool hal_object(uint32_t obj) { return obj >= kAudioObjectSystemObject && obj <= kBittenOutputStreamID; }
+
+static uint8_t d_AudioObjectHasProperty(uint32_t obj, const AudioObjectPropertyAddress *addr) {
+    uint8_t value[64];
+    return addr && hal_value(obj, addr, value) >= 0;
 }
 DX_FN(AudioObjectHasProperty);
 
 static int32_t d_AudioObjectGetPropertyDataSize(uint32_t obj, const AudioObjectPropertyAddress *addr, uint32_t qsz,
                                                 const void *qdata, uint32_t *out_sz) {
     (void)qsz; (void)qdata;
-    if (!out_sz) return -50;
-    *out_sz = 0;
-    if (!addr) return 0;
-    if (obj == kAudioObjectSystemObject) {
-        if (addr->mSelector == FOURCC('d', 'O', 'u', 't') ||
-            addr->mSelector == FOURCC('s', 'O', 'u', 't') ||
-            addr->mSelector == FOURCC('d', 'e', 'v', '#')) {
-            *out_sz = sizeof(uint32_t);
-            return 0;
-        }
-    } else if (obj == kBittenOutputDeviceID) {
-        if (addr->mSelector == FOURCC('n', 's', 'r', 't')) { *out_sz = sizeof(double); return 0; }
-        if (addr->mSelector == FOURCC('l', 'i', 'v', 'n') ||
-            addr->mSelector == FOURCC('m', 'u', 't', 'e')) { *out_sz = sizeof(uint32_t); return 0; }
-        if (addr->mSelector == FOURCC('v', 'o', 'l', 'm')) { *out_sz = sizeof(float); return 0; }
-        if (addr->mSelector == FOURCC('s', 'l', 'a', 'y')) { *out_sz = sizeof(AudioBufferList); return 0; }
-    }
-    return 0;
+    if (!addr || !out_sz) return -50;
+    uint8_t value[64];
+    int n = hal_value(obj, addr, value);
+    *out_sz = n > 0 ? (uint32_t)n : 0;
+    return n >= 0 ? 0 : hal_object(obj) ? UnknownProperty : BadObject;
 }
 DX_FN(AudioObjectGetPropertyDataSize);
 
 static int32_t d_AudioObjectGetPropertyData(uint32_t obj, const AudioObjectPropertyAddress *addr, uint32_t qsz,
                                             const void *qdata, uint32_t *io_sz, void *out_data) {
     (void)qsz; (void)qdata;
-    if (!io_sz || !out_data) return -50;
-    if (addr && obj == kAudioObjectSystemObject) {
-        if ((addr->mSelector == FOURCC('d', 'O', 'u', 't') ||
-             addr->mSelector == FOURCC('s', 'O', 'u', 't') ||
-             addr->mSelector == FOURCC('d', 'e', 'v', '#')) && *io_sz >= sizeof(uint32_t)) {
-            uint32_t id = kBittenOutputDeviceID;
-            memcpy(out_data, &id, sizeof id);
-            *io_sz = sizeof id;
-            return 0;
-        }
-    } else if (addr && obj == kBittenOutputDeviceID) {
-        if (addr->mSelector == FOURCC('n', 's', 'r', 't') && *io_sz >= sizeof(double)) {
-            double rate = 48000.0;
-            memcpy(out_data, &rate, sizeof rate);
-            *io_sz = sizeof rate;
-            return 0;
-        }
-        if (addr->mSelector == FOURCC('l', 'i', 'v', 'n') && *io_sz >= sizeof(uint32_t)) {
-            uint32_t alive = 1;
-            memcpy(out_data, &alive, sizeof alive);
-            *io_sz = sizeof alive;
-            return 0;
-        }
-        if (addr->mSelector == FOURCC('v', 'o', 'l', 'm') && *io_sz >= sizeof(float)) {
-            memcpy(out_data, &hal_volume, sizeof hal_volume);
-            *io_sz = sizeof hal_volume;
-            return 0;
-        }
-        if (addr->mSelector == FOURCC('m', 'u', 't', 'e') && *io_sz >= sizeof(uint32_t)) {
-            memcpy(out_data, &hal_mute, sizeof hal_mute);
-            *io_sz = sizeof hal_mute;
-            return 0;
-        }
-        if (addr->mSelector == FOURCC('s', 'l', 'a', 'y') && *io_sz >= sizeof(AudioBufferList)) {
-            AudioBufferList abl = {.mNumberBuffers = 1, .mBuffers = {{.mNumberChannels = 2, .mDataByteSize = 0, .mData = NULL}}};
-            memcpy(out_data, &abl, sizeof abl);
-            *io_sz = sizeof abl;
-            return 0;
-        }
-    }
-    memset(out_data, 0, *io_sz);
-    *io_sz = 0;
+    if (!addr || !io_sz || !out_data) return -50;
+    uint8_t value[64];
+    int n = hal_value(obj, addr, value);
+    if (n < 0) return hal_object(obj) ? UnknownProperty : BadObject;
+    /* Lists and names may be cut short; a single value may not. */
+    if (*io_sz < (uint32_t)n && addr->mSelector != FOURCC('n', 's', 'r', '#') && addr->mSelector != FOURCC('n', 'a', 'm', 'e'))
+        return FOURCC('!', 's', 'i', 'z');
+    if (*io_sz > (uint32_t)n) *io_sz = (uint32_t)n;
+    memcpy(out_data, value, *io_sz);
     return 0;
 }
 DX_FN(AudioObjectGetPropertyData);
@@ -259,6 +256,8 @@ static int32_t d_AudioObjectSetPropertyData(uint32_t obj, const AudioObjectPrope
             memcpy(&hal_volume, data, sizeof hal_volume);
         else if (addr->mSelector == FOURCC('m', 'u', 't', 'e') && sz >= sizeof(uint32_t))
             memcpy(&hal_mute, data, sizeof hal_mute);
+        else if (addr->mSelector == FOURCC('n', 's', 'r', 't') && sz >= sizeof(double))
+            memcpy(&hal_rate, data, sizeof hal_rate);
     }
     return 0;
 }
@@ -299,29 +298,73 @@ DX_FN(AudioHardwareDestroyAggregateDevice);
 
 /* ---- AudioComponent & AudioUnit (OutputUnit -> PulseAudio/PipeWire) ------- */
 
+typedef void (*au_listener)(void *context, void *unit, uint32_t property, uint32_t scope, uint32_t element);
 struct bitten_audio_unit {
+    const struct component *component;
     AudioStreamBasicDescription format;
     AURenderCallbackStruct render_cb;
+    uint32_t max_frames;
+    uint32_t input_enabled;
+    uint32_t output_disabled;
+    struct { uint32_t id, scope, element; float value; } params[16];
+    uint32_t param_count;
+    struct { uint32_t property; au_listener call; void *context; } listeners[8];
+    uint32_t listener_count;
     bool initialized;
     volatile bool running;
     pthread_t thread;
     bool thread_started;
 };
 
-static int default_output_component_tag;
-
-static void *d_AudioComponentFindNext(void *inComp, const AudioComponentDescription *desc) {
-    (void)desc;
-    if (inComp != NULL) return NULL;
-    return &default_output_component_tag;
+/* The output units are the only components: there are no effects,
+ * instruments or converters to load. */
+static const struct component { uint32_t type, subtype, maker; const char *name; } components[] = {
+    {FOURCC('a', 'u', 'o', 'u'), FOURCC('d', 'e', 'f', ' '), FOURCC('a', 'p', 'p', 'l'), "Apple: DefaultOutputUnit"},
+    {FOURCC('a', 'u', 'o', 'u'), FOURCC('a', 'h', 'a', 'l'), FOURCC('a', 'p', 'p', 'l'), "Apple: AUHAL"},
+    {FOURCC('a', 'u', 'o', 'u'), FOURCC('s', 'y', 's', ' '), FOURCC('a', 'p', 'p', 'l'), "Apple: SystemOutputUnit"},
+};
+static const struct component *next_component(const struct component *c, const AudioComponentDescription *d) {
+    const struct component *end = components + sizeof components / sizeof *components;
+    for (c = c ? c + 1 : components; c < end; c++)
+        if (!d || ((!d->componentType || d->componentType == c->type) && (!d->componentSubType || d->componentSubType == c->subtype) &&
+                   (!d->componentManufacturer || d->componentManufacturer == c->maker))) return c;
+    return NULL;
 }
+static void *d_AudioComponentFindNext(void *after, const AudioComponentDescription *desc) { return (void *)(uintptr_t)next_component(after, desc); }
 DX_FN(AudioComponentFindNext);
+static uint32_t d_AudioComponentCount(const AudioComponentDescription *desc) {
+    uint32_t n = 0;
+    for (const struct component *c = NULL; (c = next_component(c, desc));) n++;
+    return n;
+}
+DX_FN(AudioComponentCount);
+static int32_t d_AudioComponentCopyName(const struct component *c, const void **out) {
+    if (!c || !out) return -50;
+    *out = d_CFStringCreateWithCString(NULL, c->name, CF_UTF8);
+    return 0;
+}
+DX_FN(AudioComponentCopyName);
+static int32_t d_AudioComponentGetDescription(const struct component *c, AudioComponentDescription *out) {
+    if (!c || !out) return -50;
+    *out = (AudioComponentDescription){c->type, c->subtype, c->maker, 0, 0};
+    return 0;
+}
+DX_FN(AudioComponentGetDescription);
+static int32_t d_AudioComponentGetVersion(const struct component *c, uint32_t *out) {
+    if (!c || !out) return -50;
+    *out = 0x00010000;
+    return 0;
+}
+DX_FN(AudioComponentGetVersion);
+static const void *d_AudioComponentInstanceGetComponent(const struct bitten_audio_unit *u) { return u ? u->component : NULL; }
+DX_FN(AudioComponentInstanceGetComponent);
 
 static int32_t d_AudioComponentInstanceNew(void *comp, void **outInst) {
-    (void)comp;
-    if (!outInst) return -50;
+    if (!comp || !outInst) return -50;
     struct bitten_audio_unit *u = calloc(1, sizeof *u);
     if (!u) return -108;
+    u->component = comp;
+    u->max_frames = 512;
     u->format.mSampleRate = 48000.0;
     u->format.mFormatID = kAudioFormatLinearPCM;
     u->format.mFormatFlags = kAudioFormatFlagIsFloat;
@@ -368,41 +411,196 @@ static int32_t d_AudioUnitReset(void *inst, uint32_t scope, uint32_t elem) {
 }
 DX_FN(AudioUnitReset);
 
+enum { InvalidProperty = -10879, NoConnection = -10876, ReadOnly = -10865, IsRunning = 2001 };
+/* Where a unit keeps a property, and its size; NULL when it has no such property. */
+static void *au_property(struct bitten_audio_unit *u, uint32_t id, uint32_t element, uint32_t *size, bool *writable) {
+    static uint32_t device = kBittenOutputDeviceID, running, elements = 1;
+    static double latency;
+    *writable = true;
+    *size = sizeof(uint32_t);
+    switch (id) {
+    case kAudioUnitProperty_StreamFormat: *size = sizeof u->format; return &u->format;
+    case kAudioUnitProperty_SampleRate: *size = sizeof(double); return &u->format.mSampleRate;
+    case kAudioUnitProperty_SetRenderCallback: *size = sizeof u->render_cb; return &u->render_cb;
+    case 14: return &u->max_frames;
+    case 2003: return element ? &u->input_enabled : &u->output_disabled; /* EnableIO; the output's is kept inverted */
+    case 11: *writable = false; return &elements;
+    case 12: *writable = false; *size = sizeof latency; return &latency;
+    case 2000: return &device;
+    case IsRunning: *writable = false; running = u->running; return &running;
+    }
+    return NULL;
+}
+static int32_t d_AudioUnitGetPropertyInfo(void *inst, uint32_t id, uint32_t scope, uint32_t element, uint32_t *size, uint8_t *writable) {
+    (void)scope;
+    uint32_t n;
+    bool w;
+    if (!inst) return -50;
+    if (!au_property(inst, id, element, &n, &w)) return InvalidProperty;
+    if (size) *size = n;
+    if (writable) *writable = w;
+    return 0;
+}
+DX_FN(AudioUnitGetPropertyInfo);
+
 static int32_t d_AudioUnitSetProperty(void *inst, uint32_t prop_id, uint32_t scope, uint32_t elem,
                                       const void *data, uint32_t sz) {
-    (void)scope; (void)elem;
-    struct bitten_audio_unit *u = inst;
-    if (!u || !data) return -50;
-    if (prop_id == kAudioUnitProperty_StreamFormat && sz >= sizeof(AudioStreamBasicDescription)) {
-        memcpy(&u->format, data, sizeof u->format);
-    } else if (prop_id == kAudioUnitProperty_SetRenderCallback && sz >= sizeof(AURenderCallbackStruct)) {
-        memcpy(&u->render_cb, data, sizeof u->render_cb);
+    (void)scope;
+    if (!inst) return -50;
+    uint32_t n;
+    bool writable;
+    void *at = au_property(inst, prop_id, elem, &n, &writable);
+    if (!at) return 0; /* a setting this unit has no use for */
+    if (!writable) return ReadOnly;
+    if (prop_id == kAudioUnitProperty_SetRenderCallback && !data) {
+        memset(at, 0, n);
+        return 0;
     }
+    if (!data || sz < n) return -50;
+    if (prop_id == 2003 && !elem) {
+        uint32_t on;
+        memcpy(&on, data, sizeof on);
+        *(uint32_t *)at = !on;
+        return 0;
+    }
+    if (prop_id == 2000) { /* the one device, or the default */
+        uint32_t device;
+        memcpy(&device, data, sizeof device);
+        return device == 0 || device == kBittenOutputDeviceID ? 0 : -50;
+    }
+    memcpy(at, data, n);
     return 0;
 }
 DX_FN(AudioUnitSetProperty);
 
 static int32_t d_AudioUnitGetProperty(void *inst, uint32_t prop_id, uint32_t scope, uint32_t elem,
                                       void *data, uint32_t *io_sz) {
-    (void)scope; (void)elem;
-    struct bitten_audio_unit *u = inst;
-    if (!u || !data || !io_sz) return -50;
-    if (prop_id == kAudioUnitProperty_StreamFormat && *io_sz >= sizeof(AudioStreamBasicDescription)) {
-        memcpy(data, &u->format, sizeof u->format);
-        *io_sz = sizeof u->format;
-    } else if (prop_id == kAudioUnitProperty_SampleRate && *io_sz >= sizeof(double)) {
-        memcpy(data, &u->format.mSampleRate, sizeof(double));
-        *io_sz = sizeof(double);
-    }
+    (void)scope;
+    if (!inst || !data || !io_sz) return -50;
+    uint32_t n;
+    bool writable;
+    const void *at = au_property(inst, prop_id, elem, &n, &writable);
+    if (!at) return InvalidProperty;
+    if (*io_sz < n) return -50;
+    *io_sz = n;
+    memcpy(data, at, n);
+    if (prop_id == 2003 && !elem) *(uint32_t *)data = !*(const uint32_t *)at;
     return 0;
 }
 DX_FN(AudioUnitGetProperty);
+
+static int32_t d_AudioUnitSetParameter(void *inst, uint32_t id, uint32_t scope, uint32_t element, float value, uint32_t offset) {
+    (void)offset;
+    struct bitten_audio_unit *u = inst;
+    if (!u) return -50;
+    uint32_t i = 0;
+    while (i < u->param_count && (u->params[i].id != id || u->params[i].scope != scope || u->params[i].element != element)) i++;
+    if (i == sizeof u->params / sizeof *u->params) return -10878; /* no such parameter */
+    u->params[i].id = id;
+    u->params[i].scope = scope;
+    u->params[i].element = element;
+    u->params[i].value = value;
+    if (i == u->param_count) u->param_count++;
+    return 0;
+}
+DX_FN(AudioUnitSetParameter);
+static int32_t d_AudioUnitGetParameter(void *inst, uint32_t id, uint32_t scope, uint32_t element, float *out) {
+    struct bitten_audio_unit *u = inst;
+    if (!u || !out) return -50;
+    for (uint32_t i = 0; i < u->param_count; i++)
+        if (u->params[i].id == id && u->params[i].scope == scope && u->params[i].element == element) {
+            *out = u->params[i].value;
+            return 0;
+        }
+    if (id != 14) return -10878;
+    *out = 1; /* the output volume, never set */
+    return 0;
+}
+DX_FN(AudioUnitGetParameter);
+static float unit_volume(struct bitten_audio_unit *u) {
+    float v = 1;
+    for (uint32_t i = 0; i < u->param_count; i++) if (u->params[i].id == 14) v = u->params[i].value;
+    return hal_mute ? 0 : v;
+}
+
+static int32_t d_AudioUnitAddPropertyListener(void *inst, uint32_t property, au_listener call, void *context) {
+    struct bitten_audio_unit *u = inst;
+    if (!u || !call) return -50;
+    if (u->listener_count == sizeof u->listeners / sizeof *u->listeners) return -108;
+    u->listeners[u->listener_count].property = property;
+    u->listeners[u->listener_count].call = call;
+    u->listeners[u->listener_count++].context = context;
+    return 0;
+}
+DX_FN(AudioUnitAddPropertyListener);
+static int32_t d_AudioUnitRemovePropertyListenerWithUserData(void *inst, uint32_t property, au_listener call, void *context) {
+    struct bitten_audio_unit *u = inst;
+    if (!u) return -50;
+    for (uint32_t i = 0; i < u->listener_count;)
+        if (u->listeners[i].property == property && u->listeners[i].call == call && u->listeners[i].context == context)
+            u->listeners[i] = u->listeners[--u->listener_count];
+        else i++;
+    return 0;
+}
+DX_FN(AudioUnitRemovePropertyListenerWithUserData);
+static void tell_running(struct bitten_audio_unit *u) {
+    for (uint32_t i = 0; i < u->listener_count; i++)
+        if (u->listeners[i].property == IsRunning) u->listeners[i].call(u->listeners[i].context, u, IsRunning, 0, 0);
+}
+
+/* Pulls what the unit would play. Element 1 is the input side, which has no device. */
+static int32_t d_AudioUnitRender(void *inst, uint32_t *flags, const AudioTimeStamp *time, uint32_t bus, uint32_t frames, AudioBufferList *data) {
+    struct bitten_audio_unit *u = inst;
+    uint32_t none = 0;
+    if (!u || !time || !data) return -50;
+    if (bus || !u->render_cb.inputProc) return NoConnection;
+    return u->render_cb.inputProc(u->render_cb.inputProcRefCon, flags ? flags : &none, time, bus, frames, data);
+}
+DX_FN(AudioUnitRender);
+
+/* Parameter listeners serve plug-in views; an output unit has no parameters to watch. */
+static int32_t new_listener(void **out) {
+    if (!out) return -50;
+    return (*out = calloc(1, 16)) ? 0 : -108;
+}
+static int32_t d_AUListenerCreate(void *proc, void *context, void *loop, const void *mode, float interval, void **out) {
+    (void)proc; (void)context; (void)loop; (void)mode; (void)interval;
+    return new_listener(out);
+}
+DX_FN(AUListenerCreate);
+static int32_t d_AUEventListenerCreate(void *proc, void *context, void *loop, const void *mode, float interval, float granularity, void **out) {
+    (void)proc; (void)context; (void)loop; (void)mode; (void)interval; (void)granularity;
+    return new_listener(out);
+}
+DX_FN(AUEventListenerCreate);
+static int32_t d_AUListenerDispose(void *listener) { free(listener); return 0; }
+DX_FN(AUListenerDispose);
+static int32_t watch(void *listener, void *object, const void *what) { (void)object; return listener && what ? 0 : -50; }
+DX_EXPORT("_AUEventListenerAddEventType", watch);
+DX_EXPORT("_AUEventListenerRemoveEventType", watch);
+DX_EXPORT("_AUListenerAddParameter", watch);
+DX_EXPORT("_AUListenerRemoveParameter", watch);
+static int32_t announce(void *listener, void *object, const void *what) { (void)listener; (void)object; return what ? 0 : -50; }
+DX_EXPORT("_AUParameterListenerNotify", announce);
+DX_EXPORT("_AUEventListenerNotify", announce);
+
+static void scale_sample(void *sample, int format, float volume) {
+    if (format == PA_SAMPLE_FLOAT32LE) {
+        *(float *)sample *= volume;
+        return;
+    }
+    double most = format == PA_SAMPLE_S16LE ? INT16_MAX : INT32_MAX;
+    double v = (format == PA_SAMPLE_S16LE ? *(int16_t *)sample : *(int32_t *)sample) * (double)volume;
+    v = v > most ? most : v < -most - 1 ? -most - 1 : v;
+    if (format == PA_SAMPLE_S16LE) *(int16_t *)sample = (int16_t)v;
+    else *(int32_t *)sample = (int32_t)v;
+}
 
 static void *audio_unit_thread(void *arg) {
     struct bitten_audio_unit *u = arg;
     pa_sample_spec ss = asbd_to_pa(&u->format);
     void *pa = pa_open_playback("AudioUnit", &ss);
-    const uint32_t frames = 512;
+    const uint32_t frames = u->max_frames && u->max_frames < 512 ? u->max_frames : 512; /* no more than was agreed */
     const uint32_t ch = ss.channels;
     const size_t bps = pa_bytes_per_sample(ss.format);
     const bool planar = (u->format.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
@@ -432,11 +630,16 @@ static void *audio_unit_thread(void *arg) {
             memset(abl->mBuffers[b].mData, 0, per_buf_bytes);
         }
         uint32_t flags = 0;
-        AudioTimeStamp ts = {.mSampleTime = sample_time, .mFlags = 1};
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        AudioTimeStamp ts = {.mSampleTime = sample_time, .mRateScalar = 1, .mFlags = 1 | 2 | 4, /* sample time, host time, rate */
+                             .mHostTime = (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec};
         if (u->render_cb.inputProc) {
             u->render_cb.inputProc(u->render_cb.inputProcRefCon, &flags, &ts, 0, frames, abl);
         }
         sample_time += frames;
+        float volume = unit_volume(u);
+        for (size_t i = 0; volume != 1 && i < nbufs * per_buf_bytes / bps; i++) scale_sample(raw + i * bps, ss.format, volume);
 
         const void *write_ptr = raw;
         if (planar) {
@@ -481,6 +684,7 @@ static int32_t d_AudioOutputUnitStart(void *inst) {
         return -108;
     }
     u->thread_started = true;
+    tell_running(u);
     return 0;
 }
 DX_FN(AudioOutputUnitStart);
@@ -491,9 +695,11 @@ static int32_t d_AudioOutputUnitStop(void *inst) {
     if (u->running || u->thread_started) {
         u->running = false;
         if (u->thread_started) {
-            pthread_join(u->thread, NULL);
+            if (pthread_equal(u->thread, pthread_self())) pthread_detach(u->thread); /* stopped from its own render callback */
+            else pthread_join(u->thread, NULL);
             u->thread_started = false;
         }
+        tell_running(u);
     }
     return 0;
 }
@@ -717,10 +923,62 @@ DX_FN(AudioQueueGetParameter);
 
 /* ---- AudioServices -------------------------------------------------------- */
 
-static void d_AudioServicesPlayAlertSound(uint32_t sid) { (void)sid; }
-DX_FN(AudioServicesPlayAlertSound);
-static void d_AudioServicesPlaySystemSound(uint32_t sid) { (void)sid; }
+/* System sounds are silent, so they are over at once: their completion runs
+ * on the run loop and in the mode it was added for. */
+typedef void (*sound_done)(uint32_t sound, void *context);
+struct completion { uint32_t sound; sound_done done; void *context, *loop; const void *mode; };
+static struct completion completions[32];
+static pthread_mutex_t completions_lock = PTHREAD_MUTEX_INITIALIZER;
+static void run_completion(void *arg) {
+    struct completion c = *(struct completion *)arg;
+    free(arg);
+    if (c.loop) d_CFRelease(c.loop);
+    if (c.mode) d_CFRelease(c.mode);
+    c.done(c.sound, c.context);
+}
+static void d_AudioServicesPlaySystemSound(uint32_t sid) {
+    struct completion *run[sizeof completions / sizeof *completions];
+    size_t n = 0;
+    pthread_mutex_lock(&completions_lock);
+    for (size_t i = 0; i < sizeof completions / sizeof *completions; i++) {
+        struct completion *c = completions[i].done && completions[i].sound == sid ? malloc(sizeof *c) : NULL;
+        if (!c) continue;
+        *c = completions[i];
+        if (c->loop) d_CFRetain(c->loop);
+        if (c->mode) d_CFRetain(c->mode);
+        run[n++] = c;
+    }
+    pthread_mutex_unlock(&completions_lock);
+    void (*on_loop)(void *, const void *, void (*)(void *), void *) = n ? cf_foundation_function("_bitten_call_on_loop") : NULL;
+    for (size_t i = 0; i < n; i++) on_loop(run[i]->loop, run[i]->mode, run_completion, run[i]);
+}
 DX_FN(AudioServicesPlaySystemSound);
+DX_EXPORT("_AudioServicesPlayAlertSound", d_AudioServicesPlaySystemSound);
+static int32_t d_AudioServicesAddSystemSoundCompletion(uint32_t sid, void *loop, const void *mode, sound_done done, void *context) {
+    if (!done) return -50;
+    int32_t status = -108;
+    pthread_mutex_lock(&completions_lock);
+    for (size_t i = 0; status && i < sizeof completions / sizeof *completions; i++)
+        if (!completions[i].done) {
+            completions[i] = (struct completion){sid, done, context, loop ? (void *)d_CFRetain(loop) : NULL, mode ? d_CFRetain(mode) : NULL};
+            status = 0;
+        }
+    pthread_mutex_unlock(&completions_lock);
+    return status;
+}
+DX_FN(AudioServicesAddSystemSoundCompletion);
+static void d_AudioServicesRemoveSystemSoundCompletion(uint32_t sid) {
+    pthread_mutex_lock(&completions_lock);
+    for (size_t i = 0; i < sizeof completions / sizeof *completions; i++)
+        if (completions[i].done && completions[i].sound == sid) {
+            if (completions[i].loop) d_CFRelease(completions[i].loop);
+            if (completions[i].mode) d_CFRelease(completions[i].mode);
+            completions[i] = (struct completion){0};
+        }
+    pthread_mutex_unlock(&completions_lock);
+}
+DX_FN(AudioServicesRemoveSystemSoundCompletion);
+
 static int32_t d_AudioServicesCreateSystemSoundID(const void *url, uint32_t *out_sid) {
     (void)url;
     static uint32_t next_sid = 1000;

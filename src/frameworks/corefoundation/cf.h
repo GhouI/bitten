@@ -200,6 +200,8 @@ struct cf_key_callbacks {
 };
 extern const struct cf_key_callbacks d_kCFTypeDictionaryKeyCallBacks;
 extern const struct cf_callbacks d_kCFTypeDictionaryValueCallBacks;
+struct cf_dict *d_CFDictionaryCreateMutable(const void *, CFIndex, const struct cf_key_callbacks *, const struct cf_callbacks *);
+void d_CFDictionarySetValue(struct cf_dict *, const void *, const void *);
 struct cf_dict *d_CFDictionaryCreate(const void *, const void **, const void **, CFIndex,
                                     const struct cf_key_callbacks *, const struct cf_callbacks *);
 struct cf_dict *d_CFDictionaryCreateCopy(const void *, const struct cf_dict *);
@@ -210,5 +212,8 @@ extern const struct cf_string *d_kCFErrorDomainOSStatus;
 extern const struct cf_string *d_kCFErrorLocalizedDescriptionKey;
 struct cf_error *d_CFErrorCreate(const void *, const struct cf_string *, CFIndex,
                                const struct cf_dict *);
+
+/* A function Foundation exports, which is loaded if the program did not (format.c). */
+void *cf_foundation_function(const char *name);
 
 #endif

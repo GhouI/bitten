@@ -223,6 +223,14 @@ void CFRunLoopPerformBlock(CFRunLoopRef rl, CFTypeRef mode, void (^block)(void))
     [(__bridge NSRunLoop *)rl performBlock:block];
 }
 
+/* For CoreAudio and CoreMIDI, whose C code calls programs back on a run
+ * loop: the main one, in the default mode, unless told otherwise. */
+__attribute__((visibility("default"))) void bitten_call_on_loop(CFRunLoopRef loop, CFStringRef mode, void (*call)(void *), void *argument) {
+    NSRunLoop *rl = loop ? (__bridge NSRunLoop *)loop : [NSRunLoop mainRunLoop];
+    [rl performInModes:@[ (__bridge NSString *)mode ?: NSDefaultRunLoopMode ] block:^{ call(argument); }];
+    [rl _bn_wake];
+}
+
 CFRunLoopObserverRef CFRunLoopObserverCreate(CFAllocatorRef allocator, CFOptionFlags activities,
                                              Boolean repeats, CFIndex order,
                                              CFRunLoopObserverCallBack callout,
