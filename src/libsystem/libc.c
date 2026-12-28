@@ -19,6 +19,7 @@
 #include <sys/random.h>
 #include <unistd.h>
 #include <wchar.h>
+#include <wctype.h>
 
 #include "dx.h"
 #include "dx_objc.h"
@@ -382,9 +383,12 @@ DX_FN(memset_pattern4);
 DX_PASS(isalpha); DX_PASS(isdigit); DX_PASS(isalnum); DX_PASS(isspace); DX_PASS(isupper);
 DX_PASS(islower); DX_PASS(isxdigit); DX_PASS(ispunct); DX_PASS(isprint); DX_PASS(isgraph);
 DX_PASS(iscntrl); DX_PASS(isblank); DX_PASS(toupper); DX_PASS(tolower);
-static int d___tolower(int c) { return tolower(c); }
+/* Compiled code tests ASCII through _DefaultRuneLocale and calls these for
+ * everything else, wide characters included. As on Darwin, characters past
+ * ASCII have a class and a case only in a multibyte (UTF-8) locale. */
+static int d___tolower(int c) { return c >= 128 && MB_CUR_MAX > 1 ? (int)towlower((wint_t)c) : tolower(c); }
 DX_FN(__tolower);
-static int d___toupper(int c) { return toupper(c); }
+static int d___toupper(int c) { return c >= 128 && MB_CUR_MAX > 1 ? (int)towupper((wint_t)c) : toupper(c); }
 DX_FN(__toupper);
 
 #define D_CTYPE_A 0x00000100L
@@ -435,8 +439,23 @@ __attribute__((constructor)) static void rune_init(void) {
         d_default_rune_locale.mapupper[c] = c < 128 ? toupper(c) : c;
     }
 }
+static uint32_t wide_rune_type(wint_t c) {
+    uint32_t t = 0;
+    if (iswalpha(c)) t |= D_CTYPE_A;
+    if (iswcntrl(c)) t |= D_CTYPE_C;
+    if (iswgraph(c)) t |= D_CTYPE_G;
+    if (iswlower(c)) t |= D_CTYPE_L;
+    if (iswpunct(c)) t |= D_CTYPE_P;
+    if (iswspace(c)) t |= D_CTYPE_S;
+    if (iswupper(c)) t |= D_CTYPE_U;
+    if (iswblank(c)) t |= D_CTYPE_B;
+    if (iswprint(c)) t |= D_CTYPE_R;
+    return t;
+}
 static int d___maskrune(int c, unsigned long f) {
-    return (c >= 0 && c < 256) ? (int)(d_default_rune_locale.runetype[c] & f) : 0;
+    if (c < 0) return 0;
+    if (c >= 128 && MB_CUR_MAX > 1) return (int)(wide_rune_type((wint_t)c) & f);
+    return c < 256 ? (int)(d_default_rune_locale.runetype[c] & f) : 0;
 }
 DX_FN(__maskrune);
 
