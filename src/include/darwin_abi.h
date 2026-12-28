@@ -47,6 +47,8 @@ struct d_statfs { /* $INODE64 layout, 2168 bytes */
     uint32_t f_reserved[7];
 };
 _Static_assert(sizeof(struct d_statfs) == 2168, "Darwin statfs64 is 2168 bytes");
+struct statfs;
+void dx_statfs_from_host(const struct statfs *host, const char *mount_point, struct d_statfs *out);
 
 struct d_dirent { /* $INODE64 layout */
     uint64_t d_ino;
