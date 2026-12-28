@@ -1,0 +1,102 @@
+// What clicking through Qt 5 and Sparkle programs needs: a modal session that
+// starts while the program waits for an event still gets its own, a tracking
+// area whose owner is no responder leaves cursor updates to the view under the
+// mouse, and a framework's window controller finds its nib in the framework.
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
+
+typedef struct _NSModalSession *NSModalSession;
+@interface NSApplication (Test)
+- (NSModalSession)beginModalSessionForWindow:(NSWindow *)window;
+- (NSModalResponse)runModalSession:(NSModalSession)session;
+- (void)endModalSession:(NSModalSession)session;
+@end
+
+@interface ClickView : NSView
+@property int clicks, cursorUpdates;
+@end
+@implementation ClickView
+- (void)mouseDown:(NSEvent *)event { self.clicks++; }
+- (void)cursorUpdate:(NSEvent *)event { self.cursorUpdates++; }
+@end
+
+@interface AreaOwner : NSObject
+@property int cursorUpdates, entered;
+@end
+@implementation AreaOwner
+- (void)mouseEntered:(NSEvent *)event { self.entered++; }
+- (void)cursorUpdate:(NSEvent *)event { self.cursorUpdates++; }
+@end
+
+@interface FrameworkController : NSWindowController
+@end
+@implementation FrameworkController
+@end
+
+static NSBundle *framework;
+static NSBundle *(*original_bundle)(id, SEL, Class);
+static NSBundle *bundle_for_class(id self, SEL cmd, Class cls) {
+    return cls == [FrameworkController class] ? framework : original_bundle(self, cmd, cls);
+}
+
+static NSEvent *mouse(NSEventType type, NSWindow *w) {
+    return [NSEvent mouseEventWithType:type location:NSMakePoint(50, 50) modifierFlags:0 timestamp:1
+                          windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+}
+
+int main(void) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered defer:NO];
+        ClickView *view = [[ClickView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+        w.contentView = view;
+        [w makeKeyAndOrderFront:nil];
+
+        __block int inModal = -1;
+        [NSTimer scheduledTimerWithTimeInterval:0.02 repeats:NO block:^(NSTimer *t) {
+            [NSApp postEvent:mouse(NSEventTypeLeftMouseDown, w) atStart:NO];
+            NSModalSession session = [NSApp beginModalSessionForWindow:w];
+            for (int i = 0; i < 5; i++) [NSApp runModalSession:session];
+            inModal = view.clicks;
+            [NSApp endModalSession:session];
+        }];
+        NSEvent *key = [NSApp nextEventMatchingMask:NSEventMaskKeyDown untilDate:[NSDate dateWithTimeIntervalSinceNow:0.3]
+                                             inMode:NSDefaultRunLoopMode dequeue:YES];
+        CHECK(!key && inModal == 1);
+
+        AreaOwner *owner = [AreaOwner new];
+        [view addTrackingArea:[[NSTrackingArea alloc] initWithRect:view.bounds
+                                                           options:NSTrackingMouseEnteredAndExited | NSTrackingCursorUpdate |
+                                                                   NSTrackingActiveAlways
+                                                             owner:owner userInfo:nil]];
+        [w sendEvent:mouse(NSEventTypeMouseMoved, w)];
+        CHECK(owner.entered == 1 && owner.cursorUpdates == 0 && view.cursorUpdates == 1);
+
+        NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                             [NSString stringWithFormat:@"Kit%d.framework", getpid()]];
+        NSString *resources = [root stringByAppendingPathComponent:@"Resources"];
+        CHECK([[NSFileManager defaultManager] createDirectoryAtPath:resources withIntermediateDirectories:YES attributes:nil error:NULL]);
+        NSString *nib = [resources stringByAppendingPathComponent:@"KitAlert.nib"];
+        CHECK([[NSData data] writeToFile:nib atomically:YES]);
+        framework = [NSBundle bundleWithPath:root];
+        CHECK(framework);
+        Method m = class_getClassMethod([NSBundle class], @selector(bundleForClass:));
+        original_bundle = (NSBundle *(*)(id, SEL, Class))method_setImplementation(m, (IMP)bundle_for_class);
+        NSWindowController *alert = [[FrameworkController alloc] initWithWindowNibName:@"KitAlert"];
+        CHECK([alert.windowNibName isEqualToString:@"KitAlert"]);
+        CHECK([alert.windowNibPath.lastPathComponent isEqualToString:@"KitAlert.nib"] &&
+              [alert.windowNibPath containsString:root.lastPathComponent]);
+        CHECK(![[NSWindowController alloc] initWithWindowNibName:@"KitAlert"].windowNibPath);
+        NSWindowController *byPath = [[NSWindowController alloc] initWithWindowNibPath:nib owner:owner];
+        CHECK([byPath.windowNibPath isEqualToString:nib] && byPath.owner == owner);
+        [[NSFileManager defaultManager] removeItemAtPath:root error:NULL];
+    }
+    printf("program events ok\n");
+    return 0;
+}

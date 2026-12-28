@@ -60,6 +60,15 @@ int32_t AudioQueueEnqueueBuffer(void *, struct ca_aqb *, uint32_t, const void *)
 int32_t AudioQueueStart(void *, const void *);
 int32_t AudioQueueDispose(void *, uint8_t);
 int32_t AudioQueueFreeBuffer(void *, struct ca_aqb *);
+int32_t AudioQueueStop(void *, uint8_t);
+int32_t AudioQueueSetProperty(void *, uint32_t, const void *, uint32_t);
+int32_t AudioQueueGetProperty(void *, uint32_t, void *, uint32_t *);
+int32_t AudioQueueAddPropertyListener(void *, uint32_t, void (*)(void *, void *, uint32_t), void *);
+int32_t AudioQueueNewInput(const struct ca_asbd *, void *, void *, void *, void *, uint32_t, void **);
+static void aq_running_changed(void *ud, void *q, uint32_t property) {
+    uint32_t running = 2, size = sizeof running;
+    if (AudioQueueGetProperty(q, property, &running, &size) == 0) *(int *)ud = *(int *)ud * 10 + (int)running + 1;
+}
 
 static volatile int au_callbacks;
 static int32_t au_render_cb(void *ctx, uint32_t *flags, const void *ts, uint32_t bus, uint32_t nframes, struct ca_abl *abl) {
@@ -291,8 +300,24 @@ int main(void) {
     CHECK(AudioQueueAllocateBuffer(aq, 2048, &aqb) == 0 && aqb != 0);
     aqb->sz = 2048;
     CHECK(AudioQueueEnqueueBuffer(aq, aqb, 0, 0) == 0);
+    /* SDL names the device by its UID before it starts the queue. */
+    struct ca_addr dev_uid = { 0x75696420u /* 'uid ' */, 0x676c6f62u, 0 };
+    const void *uid = 0;
+    uint32_t uid_sz = sizeof uid;
+    CHECK(AudioObjectGetPropertyData(dev_id, &dev_uid, 0, 0, &uid_sz, &uid) == 0 && uid != 0);
+    CHECK(AudioQueueSetProperty(aq, 0x61716364u /* 'aqcd' */, &uid, sizeof uid) == 0);
+    CHECK(AudioQueueSetProperty(aq, 0x61716364u, &uid, 4) == -66683);
+    CHECK(AudioQueueSetProperty(aq, 0x3f3f3f3fu, &uid, sizeof uid) == -66684);
+    uint32_t stereo[3] = { (101u << 16) | 2, 0, 0 }, layout[3] = {0}, layout_sz = sizeof layout;
+    CHECK(AudioQueueSetProperty(aq, 0x6171636cu /* 'aqcl' */, stereo, sizeof stereo) == 0);
+    CHECK(AudioQueueGetProperty(aq, 0x6171636cu, layout, &layout_sz) == 0 && layout[0] == stereo[0] && layout_sz == 12);
+    int aq_runs = 0;
+    CHECK(AudioQueueAddPropertyListener(aq, 0x6171726eu /* 'aqrn' */, aq_running_changed, &aq_runs) == 0);
+    void *aq_in = 0;
+    CHECK(AudioQueueNewInput(&asbd, 0, 0, 0, 0, 0, &aq_in) == -66680 && !aq_in);
     CHECK(AudioQueueStart(aq, 0) == 0);
     for (int i = 0; i < 50 && aq_callbacks < 1; i++) usleep(5000);
+    CHECK(AudioQueueStop(aq, 1) == 0 && aq_runs == 21); /* running, then not */
     CHECK(AudioQueueDispose(aq, 1) == 0);
     CHECK(AudioQueueFreeBuffer(aq, aqb) == 0);
     CHECK(aq_ctx == 1 && aq_callbacks >= 1);

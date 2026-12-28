@@ -162,6 +162,7 @@ static float hal_volume = 1.0f;
 static uint32_t hal_mute = 0;
 static double hal_rate = 48000.0;
 
+#define OUTPUT_UID "BittenDefaultOutput"
 enum { kBittenOutputStreamID = 3, UnknownProperty = FOURCC('w', 'h', 'o', '?'), BadObject = FOURCC('!', 'o', 'b', 'j') };
 typedef struct { double mMinimum, mMaximum; } AudioValueRange;
 
@@ -200,7 +201,7 @@ static int hal_value(uint32_t obj, const AudioObjectPropertyAddress *addr, uint8
             GIVE(AudioBufferList, {.mNumberBuffers = 1, .mBuffers = {{.mNumberChannels = 2}}});
         case FOURCC('l', 'n', 'a', 'm'): GIVE(const void *, d___CFStringMakeConstantString("Default Output"));
         case FOURCC('l', 'm', 'a', 'k'): GIVE(const void *, d___CFStringMakeConstantString("bitten"));
-        case FOURCC('u', 'i', 'd', ' '): case FOURCC('m', 'u', 'i', 'd'): GIVE(const void *, d___CFStringMakeConstantString("BittenDefaultOutput"));
+        case FOURCC('u', 'i', 'd', ' '): case FOURCC('m', 'u', 'i', 'd'): GIVE(const void *, d___CFStringMakeConstantString(OUTPUT_UID));
         case FOURCC('n', 'a', 'm', 'e'): strcpy((char *)out, "Default Output"); return sizeof "Default Output";
         }
     } else if (obj == kBittenOutputStreamID) {
@@ -724,6 +725,7 @@ struct aq_node {
     struct aq_node *next;
 };
 
+typedef void (*aq_property_changed)(void *user_data, void *aq, uint32_t property);
 struct bitten_audio_queue {
     AudioStreamBasicDescription format;
     AudioQueueOutputCallback cb;
@@ -735,6 +737,9 @@ struct bitten_audio_queue {
     bool running, paused, stopping;
     pthread_t thread;
     bool thread_started;
+    uint32_t metering, layout_size;
+    void *layout;
+    struct aq_listener { uint32_t property; aq_property_changed changed; void *user_data; } listeners[8];
 };
 
 static void *audio_queue_thread(void *arg) {
@@ -782,6 +787,28 @@ static void *audio_queue_thread(void *arg) {
     return NULL;
 }
 
+enum {
+    kAudioQueueErr_InvalidDevice = -66680,
+    kAudioQueueErr_InvalidPropertySize = -66683,
+    kAudioQueueErr_InvalidProperty = -66684,
+    kAudioQueueProperty_IsRunning = FOURCC('a', 'q', 'r', 'n'),
+    kAudioQueueProperty_CurrentDevice = FOURCC('a', 'q', 'c', 'd'),
+    kAudioQueueProperty_ChannelLayout = FOURCC('a', 'q', 'c', 'l'),
+    kAudioQueueProperty_StreamDescription = FOURCC('a', 'q', 'f', 't'),
+    kAudioQueueProperty_EnableLevelMetering = FOURCC('a', 'q', 'm', 'e'),
+    kAudioQueueDeviceProperty_SampleRate = FOURCC('a', 'q', 's', 'r'),
+    kAudioQueueDeviceProperty_NumberChannels = FOURCC('a', 'q', 'd', 'c'),
+};
+
+static void aq_changed(struct bitten_audio_queue *q, uint32_t property) {
+    struct aq_listener now[sizeof q->listeners / sizeof *q->listeners];
+    pthread_mutex_lock(&q->lock);
+    memcpy(now, q->listeners, sizeof now);
+    pthread_mutex_unlock(&q->lock);
+    for (size_t i = 0; i < sizeof now / sizeof *now; i++)
+        if (now[i].changed && now[i].property == property) now[i].changed(now[i].user_data, q, property);
+}
+
 static int32_t d_AudioQueueNewOutput(const AudioStreamBasicDescription *fmt, AudioQueueOutputCallback cb,
                                      void *user_data, void *rl, void *rl_mode, uint32_t flags, void **out_q) {
     (void)rl; (void)rl_mode; (void)flags;
@@ -798,6 +825,15 @@ static int32_t d_AudioQueueNewOutput(const AudioStreamBasicDescription *fmt, Aud
     return 0;
 }
 DX_FN(AudioQueueNewOutput);
+
+/* There is no input device to record from. */
+static int32_t d_AudioQueueNewInput(const AudioStreamBasicDescription *fmt, void *cb, void *user_data, void *rl,
+                                    void *rl_mode, uint32_t flags, void **out_q) {
+    (void)cb; (void)user_data; (void)rl; (void)rl_mode; (void)flags;
+    if (out_q) *out_q = NULL;
+    return fmt && out_q ? kAudioQueueErr_InvalidDevice : -50;
+}
+DX_FN(AudioQueueNewInput);
 
 static int32_t d_AudioQueueAllocateBuffer(void *aq, uint32_t bytes, AudioQueueBuffer **out_buf) {
     (void)aq;
@@ -846,6 +882,7 @@ static int32_t d_AudioQueueStart(void *aq, const void *start_time) {
     pthread_mutex_lock(&q->lock);
     q->paused = false;
     q->stopping = false;
+    const bool started = !q->running;
     if (!q->thread_started) {
         q->running = true;
         if (pthread_create(&q->thread, NULL, audio_queue_thread, q) == 0)
@@ -853,6 +890,7 @@ static int32_t d_AudioQueueStart(void *aq, const void *start_time) {
     }
     pthread_cond_signal(&q->cond);
     pthread_mutex_unlock(&q->lock);
+    if (started) aq_changed(q, kAudioQueueProperty_IsRunning);
     return 0;
 }
 DX_FN(AudioQueueStart);
@@ -872,6 +910,7 @@ static int32_t d_AudioQueueStop(void *aq, uint8_t immediate) {
     struct bitten_audio_queue *q = aq;
     if (!q) return 0;
     pthread_mutex_lock(&q->lock);
+    const bool stopped = q->running;
     q->stopping = true;
     q->running = false;
     pthread_cond_broadcast(&q->cond);
@@ -887,6 +926,7 @@ static int32_t d_AudioQueueStop(void *aq, uint8_t immediate) {
     }
     q->tail = NULL;
     pthread_mutex_unlock(&q->lock);
+    if (stopped) aq_changed(q, kAudioQueueProperty_IsRunning);
     return 0;
 }
 DX_FN(AudioQueueStop);
@@ -902,6 +942,7 @@ static int32_t d_AudioQueueDispose(void *aq, uint8_t immediate) {
     d_AudioQueueStop(q, immediate);
     pthread_mutex_destroy(&q->lock);
     pthread_cond_destroy(&q->cond);
+    free(q->layout);
     free(q);
     return 0;
 }
@@ -920,6 +961,103 @@ static int32_t d_AudioQueueGetParameter(void *aq, uint32_t param_id, float *out_
     return 0;
 }
 DX_FN(AudioQueueGetParameter);
+
+static int32_t aq_property_size(const struct bitten_audio_queue *q, uint32_t property) {
+    switch (property) {
+    case kAudioQueueProperty_IsRunning: case kAudioQueueProperty_EnableLevelMetering:
+    case kAudioQueueDeviceProperty_NumberChannels: return sizeof(uint32_t);
+    case kAudioQueueProperty_CurrentDevice: return sizeof(void *);
+    case kAudioQueueProperty_ChannelLayout: return (int32_t)q->layout_size;
+    case kAudioQueueDeviceProperty_SampleRate: return sizeof(double);
+    case kAudioQueueProperty_StreamDescription: return sizeof(AudioStreamBasicDescription);
+    }
+    return 0;
+}
+static int32_t d_AudioQueueGetPropertySize(void *aq, uint32_t property, uint32_t *size) {
+    if (!aq || !size) return -50;
+    *size = (uint32_t)aq_property_size(aq, property);
+    return *size ? 0 : kAudioQueueErr_InvalidProperty;
+}
+DX_FN(AudioQueueGetPropertySize);
+
+static int32_t d_AudioQueueGetProperty(void *aq, uint32_t property, void *out, uint32_t *size) {
+    struct bitten_audio_queue *q = aq;
+    if (!q || !out || !size) return -50;
+    const uint32_t need = (uint32_t)aq_property_size(q, property);
+    if (!need) return kAudioQueueErr_InvalidProperty;
+    if (*size < need) return kAudioQueueErr_InvalidPropertySize;
+    *size = need;
+    const AudioStreamBasicDescription device = hal_format();
+    pthread_mutex_lock(&q->lock);
+    switch (property) {
+    case kAudioQueueProperty_IsRunning: *(uint32_t *)out = q->running; break;
+    case kAudioQueueProperty_EnableLevelMetering: *(uint32_t *)out = q->metering; break;
+    case kAudioQueueProperty_CurrentDevice: *(const void **)out = d___CFStringMakeConstantString(OUTPUT_UID); break;
+    case kAudioQueueProperty_ChannelLayout: memcpy(out, q->layout, need); break;
+    case kAudioQueueProperty_StreamDescription: *(AudioStreamBasicDescription *)out = q->format; break;
+    case kAudioQueueDeviceProperty_NumberChannels: *(uint32_t *)out = device.mChannelsPerFrame; break;
+    case kAudioQueueDeviceProperty_SampleRate: *(double *)out = device.mSampleRate; break;
+    }
+    pthread_mutex_unlock(&q->lock);
+    return 0;
+}
+DX_FN(AudioQueueGetProperty);
+
+static int32_t d_AudioQueueSetProperty(void *aq, uint32_t property, const void *value, uint32_t size) {
+    struct bitten_audio_queue *q = aq;
+    if (!q || !value) return -50;
+    if (property == kAudioQueueProperty_ChannelLayout) {
+        void *layout = size >= 12 ? malloc(size) : NULL; /* an AudioChannelLayout's tag, bitmap and count */
+        if (!layout) return size < 12 ? kAudioQueueErr_InvalidPropertySize : -108;
+        memcpy(layout, value, size);
+        pthread_mutex_lock(&q->lock);
+        free(q->layout);
+        q->layout = layout;
+        q->layout_size = size;
+        pthread_mutex_unlock(&q->lock);
+        return 0;
+    }
+    if (property != kAudioQueueProperty_CurrentDevice && property != kAudioQueueProperty_EnableLevelMetering)
+        return kAudioQueueErr_InvalidProperty;
+    if (size != (uint32_t)aq_property_size(q, property)) return kAudioQueueErr_InvalidPropertySize;
+    if (property == kAudioQueueProperty_CurrentDevice) {
+        const void *uid = *(const void *const *)value; /* NULL is the default device */
+        return !uid || d_CFEqual(uid, d___CFStringMakeConstantString(OUTPUT_UID)) ? 0 : kAudioQueueErr_InvalidDevice;
+    }
+    pthread_mutex_lock(&q->lock);
+    q->metering = *(const uint32_t *)value;
+    pthread_mutex_unlock(&q->lock);
+    return 0;
+}
+DX_FN(AudioQueueSetProperty);
+
+static int32_t d_AudioQueueAddPropertyListener(void *aq, uint32_t property, aq_property_changed changed, void *user_data) {
+    struct bitten_audio_queue *q = aq;
+    if (!q || !changed) return -50;
+    int32_t status = -108;
+    pthread_mutex_lock(&q->lock);
+    for (size_t i = 0; status && i < sizeof q->listeners / sizeof *q->listeners; i++)
+        if (!q->listeners[i].changed) {
+            q->listeners[i] = (struct aq_listener){property, changed, user_data};
+            status = 0;
+        }
+    pthread_mutex_unlock(&q->lock);
+    return status;
+}
+DX_FN(AudioQueueAddPropertyListener);
+
+static int32_t d_AudioQueueRemovePropertyListener(void *aq, uint32_t property, aq_property_changed changed, void *user_data) {
+    struct bitten_audio_queue *q = aq;
+    if (!q) return -50;
+    pthread_mutex_lock(&q->lock);
+    for (size_t i = 0; i < sizeof q->listeners / sizeof *q->listeners; i++) {
+        struct aq_listener *l = &q->listeners[i];
+        if (l->property == property && l->changed == changed && l->user_data == user_data) *l = (struct aq_listener){0};
+    }
+    pthread_mutex_unlock(&q->lock);
+    return 0;
+}
+DX_FN(AudioQueueRemovePropertyListener);
 
 /* ---- AudioServices -------------------------------------------------------- */
 

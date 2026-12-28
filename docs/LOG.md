@@ -8432,3 +8432,15 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Carbon: secure event input, the event queues (always empty), and Apple
   event handlers, which are accepted and not called.
 - Tests: `tests/appkit/hitheme.m`, `tests/appkit/fullscreen_apps.m`.
+
+## 2026-12-28: using OpenSCAD, ScummVM and Blender
+
+- Clicking through the three apps rather than only opening them. OpenSCAD's
+  Welcome window hung on the first mouse move (Qt 5's tracking owner forwards
+  `cursorUpdate:` to itself), and its modal sessions could be starved of
+  events when started from a tracking loop.
+- ScummVM's SDL backend names its audio device through `AudioQueueSetProperty`;
+  audio queues now have properties and listeners.
+- `NSWindowController` finds its nib in the bundle of its owner's class, so
+  windows that belong to a framework (Sparkle's update alert) load.
+- `NSMutableCharacterSet`'s class methods return sets the caller may change.
