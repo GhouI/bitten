@@ -886,8 +886,36 @@ static BOOL standard_identifier(NSString *i) {
 @implementation BNToolbarView {
     NSArray<NSToolbarItem *> *_shown;
     NSMutableArray<NSView *> *_views;   /* per item: its view, or NSNull for spaces */
+    BOOL _fresh;                        /* new items, not validated yet */
 }
 - (BOOL)isFlipped { return YES; }
+/* Items validate when they are first shown and after events, never in
+ * layout: validating may ask for a redraw, which lays the bar out again. */
+- (void)_bn_validateItems {
+    for (NSUInteger i = 0; i < _shown.count; i++) {
+        NSToolbarItem *item = _shown[i];
+        if (_views[i] == (id)[NSNull null]) continue;
+        if (item.autovalidates || item.target) [item validate];
+        [self _bn_syncEnabled:i];
+    }
+}
+- (void)_bn_syncEnabled:(NSUInteger)i {
+    NSToolbarItem *item = _shown[i];
+    NSView *view = _views[i];
+    if ([view isKindOfClass:[NSButton class]] && ((NSButton *)view).isEnabled != item.isEnabled) {
+        ((NSButton *)view).enabled = item.isEnabled;
+        view.needsDisplay = YES;
+    }
+    if ([item isKindOfClass:[NSToolbarItemGroup class]] && !item.view) {
+        NSArray<NSToolbarItem *> *subs = ((NSToolbarItemGroup *)item).subitems;
+        for (NSButton *b in view.subviews) {
+            NSUInteger k = (NSUInteger)(b.tag & 0xFF);
+            if (k >= subs.count || b.isEnabled == subs[k].isEnabled) continue;
+            b.enabled = subs[k].isEnabled;
+            b.needsDisplay = YES;
+        }
+    }
+}
 static NSString *const kSidebarTracking = @"NSToolbarSidebarTrackingSeparatorItemIdentifier";
 static BOOL is_space(NSToolbarItem *i) {
     NSString *s = i.itemIdentifier;
@@ -918,6 +946,7 @@ static BOOL is_space(NSToolbarItem *i) {
     if ([items isEqualToArray:_shown ?: @[]] && _views) return;
     for (NSView *v in [self.subviews copy]) [v removeFromSuperview];
     _shown = items;
+    _fresh = YES;
     _views = [NSMutableArray array];
     for (NSToolbarItem *item in items) {
         if (is_space(item)) {
@@ -1031,17 +1060,15 @@ static NSSplitView *find_split(NSView *v, int depth) {
         if (s.height <= 0) s.height = view.frame.size.height;
         s.height = MIN(MAX(s.height, 16), h - 4);
         view.frame = NSMakeRect(x, floor((h - s.height) / 2), widths[i], s.height);
-        /* Items validate as AppKit's toolbar does before showing them. */
-        if (item.autovalidates || item.target) [item validate];
-        if ([view isKindOfClass:[NSButton class]]) ((NSButton *)view).enabled = item.isEnabled;
-        if ([item isKindOfClass:[NSToolbarItemGroup class]] && !item.view) {
-            NSArray<NSToolbarItem *> *subs = ((NSToolbarItemGroup *)item).subitems;
-            for (NSButton *b in view.subviews)
-                if ((NSUInteger)(b.tag & 0xFF) < subs.count) b.enabled = subs[(NSUInteger)(b.tag & 0xFF)].isEnabled;
-        }
         x += widths[i] + gap;
     }
     free(widths);
+    if (_fresh) {
+        _fresh = NO;
+        [self _bn_validateItems];
+    }
+    for (NSUInteger i = 0; i < n; i++)
+        if (_views[i] != (id)[NSNull null]) [self _bn_syncEnabled:i];
     [super layout];
 }
 - (void)drawRect:(NSRect)dirty {

@@ -506,7 +506,12 @@ static NSString *bn_key_characters(unsigned short code) {
     /* After events, as AppKit's updateWindows: each visible window updates. */
     if (!bn_tracking)
         for (NSWindow *w in [NSApp windows])
-            if (w.isVisible) [w _bn_tell:NSWindowDidUpdateNotification delegate:@selector(windowDidUpdate:)];
+            if (w.isVisible) {
+                [w _bn_tell:NSWindowDidUpdateNotification delegate:@selector(windowDidUpdate:)];
+                NSView *toolbar = w._bn_toolbarView;
+                if ([toolbar respondsToSelector:@selector(_bn_validateItems)])
+                    ((void (*)(id, SEL))objc_msgSend)(toolbar, @selector(_bn_validateItems));
+            }
 }
 
 /* Starts listening once the display is up (after the first window shows). */
