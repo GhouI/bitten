@@ -28,6 +28,9 @@ int main(void) {
     CHECK(CFAbsoluteTimeAddGregorianUnits(30 * 86400.0 + 0.5, NULL, ((struct units){.months = 1})) == 58 * 86400.0 + 0.5);
     CHECK(CFAbsoluteTimeAddGregorianUnits(1154 * 86400.0, NULL, (struct units){.years = 1}) == 1519 * 86400.0);
     CHECK(CFAbsoluteTimeAddGregorianUnits(0, NULL, (struct units){.months = -1, .hours = 2, .seconds = 1.5}) == -31 * 86400.0 + 7201.5);
+    NSTimeZone *east = [NSTimeZone timeZoneForSecondsFromGMT:7200];
+    double late = 58 * 86400.0 + 23 * 3600.0; /* 28 February 2001 23:00 UTC, 1 March 01:00 there */
+    CHECK(CFAbsoluteTimeAddGregorianUnits(late, (__bridge const void *)east, (struct units){.months = 1}) == late + 31 * 86400.0);
 
     CFDictionaryRef version = _CFCopySystemVersionDictionary();
     NSLocale *chinese = [NSLocale localeWithLocaleIdentifier:@"zh_Hans_CN"];

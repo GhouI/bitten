@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generates src/frameworks/corefoundation/normalize_tables.h: the Unicode
-decompositions, combining classes and compositions CFStringNormalize uses,
-from Python's copy of the Unicode Character Database. Hangul syllables are
+decompositions, combining classes, compositions and case foldings CFString
+uses, from Python's copy of the Unicode Character Database. Hangul syllables are
 algorithmic and left out.
 
     tools/gen-normalization.py > src/frameworks/corefoundation/normalize_tables.h
@@ -56,5 +56,10 @@ for c in points:
         pairs.append((int(parts[0], 16), int(parts[1], 16), c))
 print("static const struct { uint32_t first, second, composed; } compositions[] = {")
 rows([f"{{0x{a:x}, 0x{b:x}, 0x{c:x}}}" for a, b, c in sorted(pairs)], 5)
+print("};")
+folds = [(c, chr(c).casefold()) for c in points if c > 0x7F and chr(c).casefold() != chr(c).lower()]
+print("/* Foldings that are not the lowercase character. */")
+print("static const struct { uint32_t from, to[3]; } case_folds[] = {")
+rows([f"{{0x{c:x}, {{{', '.join(f'0x{ord(x):x}' for x in to)}}}}}" for c, to in folds], 5)
 print("};")
 print(f"generated {len(pool)} decomposed code points", file=sys.stderr)

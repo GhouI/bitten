@@ -62,11 +62,22 @@ static struct parts parts_of(const struct cf_url *url) {
     const char *s = text_of(url);
     return s ? split(s) : (struct parts){0};
 }
-/* Where a relative URL's scheme and authority come from. */
+/* Where a relative URL's scheme and authority come from: the nearest URL up
+ * the chain of bases that has them, the authority from no further than the
+ * scheme. */
 static struct parts origin_of(const struct cf_url *url) {
-    struct parts p = parts_of(url);
-    const struct cf_url *base = url ? d_CFURLGetBaseURL(url) : NULL;
-    return !p.scheme.at && !p.authority.at && base ? parts_of(base) : p;
+    struct parts found = parts_of(url);
+    while (!found.scheme.at && url && (url = d_CFURLGetBaseURL(url))) {
+        struct parts p = parts_of(url);
+        found.scheme = p.scheme;
+        if (found.authority.at) continue;
+        found.authority = p.authority;
+        found.user = p.user;
+        found.password = p.password;
+        found.host = p.host;
+        found.port = p.port;
+    }
+    return found;
 }
 static Boolean decomposable(const struct parts *p) {
     return !p->scheme.at || p->authority.at || (p->path.n && *p->path.at == '/');
@@ -280,6 +291,64 @@ static struct cf_url *d_CFURLCreateCopyAppendingPathExtension(const void *alloca
 }
 DX_FN(CFURLCreateCopyAppendingPathExtension);
 
+/* ---- resolving against the base ---------------------------------------------------------------- */
+
+/* RFC 3986, 5.2.4, in place. */
+static void remove_dots(char *path) {
+    char *out = path;
+    for (const char *in = path; *in;) {
+        size_t n = strcspn(in + 1, "/") + 1; /* "/segment" */
+        if (*in != '/') { memmove(out, in, n); out += n; }
+        else if (n == 2 && in[1] == '.') { if (!in[2]) *out++ = '/'; }
+        else if (n == 3 && in[1] == '.' && in[2] == '.') {
+            while (out > path && *--out != '/') {}
+            if (!in[3]) *out++ = '/';
+        } else { memmove(out, in, n); out += n; }
+        in += n;
+    }
+    *out = 0;
+}
+static struct cf_url *d_CFURLCopyAbsoluteURL(const struct cf_url *url) {
+    const struct cf_url *parent = url ? d_CFURLGetBaseURL(url) : NULL;
+    if (!parent) return url ? (struct cf_url *)d_CFRetain(url) : NULL;
+    struct cf_url *base = d_CFURLCopyAbsoluteURL(parent), *r = NULL;
+    struct parts u = parts_of(url), b = parts_of(base);
+    char *path = NULL, *text = NULL;
+    const char *whole = text_of(url);
+    if (u.scheme.at || !whole) {
+        text = strdup(whole ? whole : "");
+    } else {
+        int made;
+        struct span authority = u.authority.at ? u.authority : b.authority;
+        if (u.authority.at || (u.path.n && *u.path.at == '/')) {
+            made = asprintf(&path, "%.*s", (int)u.path.n, u.path.at);
+        } else if (!u.path.n) {
+            made = asprintf(&path, "%.*s", (int)b.path.n, b.path.at);
+        } else {
+            const char *slash = b.path.n ? memrchr(b.path.at, '/', b.path.n) : NULL;
+            made = asprintf(&path, "%.*s%.*s", slash ? (int)(slash + 1 - b.path.at) : authority.at != NULL,
+                            slash ? b.path.at : "/", (int)u.path.n, u.path.at);
+        }
+        if (made < 0) path = NULL;
+        if (path && u.path.n) remove_dots(path);
+        struct span query = u.path.n || u.query.at || u.authority.at ? u.query : b.query;
+        if (path && asprintf(&text, "%.*s:%s%.*s%s%s%.*s%s%.*s", (int)b.scheme.n, b.scheme.at ? b.scheme.at : "",
+                             authority.at ? "//" : "", (int)authority.n, authority.at ? authority.at : "", path,
+                             query.at ? "?" : "", (int)query.n, query.at ? query.at : "", u.fragment.at ? "#" : "",
+                             (int)u.fragment.n, u.fragment.at ? u.fragment.at : "") < 0) text = NULL;
+    }
+    struct cf_string *s = text ? d_CFStringCreateWithCString(NULL, text, CF_UTF8) : NULL;
+    if (s) {
+        r = d_CFURLCreateWithString(NULL, s, NULL);
+        d_CFRelease(s);
+    }
+    free(path);
+    free(text);
+    d_CFRelease(base);
+    return r;
+}
+DX_FN(CFURLCopyAbsoluteURL);
+
 /* ---- bytes ------------------------------------------------------------------------------------ */
 
 static struct cf_url *d_CFURLCreateWithBytes(const void *allocator, const uint8_t *bytes, CFIndex n, CFStringEncoding encoding,
@@ -293,7 +362,10 @@ DX_FN(CFURLCreateWithBytes);
 static struct cf_url *d_CFURLCreateAbsoluteURLWithBytes(const void *allocator, const uint8_t *bytes, CFIndex n,
                                                         CFStringEncoding encoding, const struct cf_url *base, Boolean compat) {
     (void)compat;
-    return d_CFURLCreateWithBytes(allocator, bytes, n, encoding, base);
+    struct cf_url *relative = d_CFURLCreateWithBytes(allocator, bytes, n, encoding, base);
+    struct cf_url *r = d_CFURLCopyAbsoluteURL(relative);
+    if (relative) d_CFRelease(relative);
+    return r;
 }
 DX_FN(CFURLCreateAbsoluteURLWithBytes);
 static struct cf_data *d_CFURLCreateData(const void *allocator, const struct cf_url *url, CFStringEncoding encoding, Boolean escape) {
@@ -345,19 +417,24 @@ DX_FN(CFURLCreateWithFileSystemPathRelativeToBase);
 /* ---- resources (files only) ----------------------------------------------------------------------- */
 
 enum { URL_UNKNOWN_SCHEME = -11, URL_NOT_FOUND = -12, URL_ACCESS = -13, URL_UNKNOWN = -10 };
+/* The host's name for a file URL's path. */
+static const char *host_path(const struct cf_url *url, char path[4096], char mapped[4096]) {
+    return d_CFURLGetFileSystemRepresentation(url, 1, (uint8_t *)path, 4096) ? dx_path(path, mapped, 4096) : NULL;
+}
 static int32_t resource_error(void) { return errno == ENOENT ? URL_NOT_FOUND : errno == EACCES ? URL_ACCESS : URL_UNKNOWN; }
 
 static Boolean d_CFURLCreateDataAndPropertiesFromResource(const void *allocator, const struct cf_url *url, struct cf_data **data,
         const void **properties, const void *desired, int32_t *error) {
     (void)desired;
-    char path[4096];
+    char path[4096], mapped[4096];
+    const char *host;
     if (data) *data = NULL;
     if (properties) *properties = NULL;
     int32_t code = 0;
-    if (!d_CFURLGetFileSystemRepresentation(url, 1, (uint8_t *)path, sizeof path)) {
+    if (!(host = host_path(url, path, mapped))) {
         code = URL_UNKNOWN_SCHEME;
     } else if (data) {
-        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        int fd = open(host, O_RDONLY | O_CLOEXEC);
         struct stat st;
         if (fd < 0 || fstat(fd, &st)) code = resource_error();
         else {
@@ -378,11 +455,12 @@ DX_FN(CFURLCreateDataAndPropertiesFromResource);
 static Boolean d_CFURLWriteDataAndPropertiesToResource(const struct cf_url *url, const struct cf_data *data, const void *properties,
                                                        int32_t *error) {
     (void)properties;
-    char path[4096];
+    char path[4096], mapped[4096];
+    const char *host;
     int32_t code = 0;
-    if (!d_CFURLGetFileSystemRepresentation(url, 1, (uint8_t *)path, sizeof path)) code = URL_UNKNOWN_SCHEME;
+    if (!(host = host_path(url, path, mapped))) code = URL_UNKNOWN_SCHEME;
     else if (data) {
-        FILE *f = fopen(path, "wbe");
+        FILE *f = fopen(host, "wbe");
         size_t n = (size_t)d_CFDataGetLength(data);
         if (!f) code = resource_error();
         else {
@@ -395,10 +473,11 @@ static Boolean d_CFURLWriteDataAndPropertiesToResource(const struct cf_url *url,
 }
 DX_FN(CFURLWriteDataAndPropertiesToResource);
 static Boolean d_CFURLDestroyResource(const struct cf_url *url, int32_t *error) {
-    char path[4096];
+    char path[4096], mapped[4096];
+    const char *host;
     int32_t code = 0;
-    if (!d_CFURLGetFileSystemRepresentation(url, 1, (uint8_t *)path, sizeof path)) code = URL_UNKNOWN_SCHEME;
-    else if (remove(path)) code = resource_error();
+    if (!(host = host_path(url, path, mapped))) code = URL_UNKNOWN_SCHEME;
+    else if (remove(host)) code = resource_error();
     if (error) *error = code;
     return !code;
 }

@@ -149,15 +149,21 @@ DX_FN(CFAbsoluteTimeGetCurrent);
 /* Calendar arithmetic. Years and months move by the calendar, and a day past
  * the end of the month they land in stops at its last. The rest is seconds. */
 struct cf_gregorian_units { int32_t years, months, days, hours, minutes; double seconds; };
+/* A CFTimeZone is an NSTimeZone. */
+static double zone_offset(const void *zone, double at) {
+    long (*send)(const void *, dx_sel, const void *) = dx_registry_lookup("_objc_msgSend");
+    if (!zone || !send) return 0;
+    struct cf_date *date = d_CFDateCreate(NULL, at);
+    double offset = (double)send(zone, dx_sel_register("secondsFromGMTForDate:"), date);
+    d_CFRelease(date);
+    return offset;
+}
 static double d_CFAbsoluteTimeAddGregorianUnits(double at, const void *zone, struct cf_gregorian_units u) {
-    static double (*offset_at)(const void *, double);
-    if (zone && !offset_at) offset_at = (double (*)(const void *, double))dx_registry_lookup("_CFTimeZoneGetSecondsFromGMT");
-    double offset = zone && offset_at ? offset_at(zone, at) : 0;
-    double whole = floor(at + offset), fraction = at + offset - whole;
-    time_t t = (time_t)whole + 978307200;
-    struct tm tm;
-    gmtime_r(&t, &tm);
-    if (u.years || u.months) {
+    double local = at + zone_offset(zone, at), whole = floor(local), fraction = local - whole;
+    if (u.years || u.months || u.days) {
+        time_t t = (time_t)whole + 978307200;
+        struct tm tm;
+        gmtime_r(&t, &tm);
         static const int lengths[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
         long month = (tm.tm_year + 1900L + u.years) * 12 + tm.tm_mon + u.months, year = month / 12;
         month %= 12;
@@ -165,9 +171,13 @@ static double d_CFAbsoluteTimeAddGregorianUnits(double at, const void *zone, str
         tm.tm_year = (int)(year - 1900);
         tm.tm_mon = (int)month;
         if (tm.tm_mday > last) tm.tm_mday = last;
+        tm.tm_mday += u.days;
+        local = (double)(timegm(&tm) - 978307200) + fraction;
+        /* The offset that holds at the wall-clock time arrived at. */
+        double guess = local - zone_offset(zone, at);
+        at = local - zone_offset(zone, guess);
     }
-    double moved = (double)(timegm(&tm) - 978307200) + fraction - offset;
-    return moved + u.days * 86400.0 + u.hours * 3600.0 + u.minutes * 60.0 + u.seconds;
+    return at + u.hours * 3600.0 + u.minutes * 60.0 + u.seconds;
 }
 DX_FN(CFAbsoluteTimeAddGregorianUnits);
 
@@ -1140,11 +1150,6 @@ static struct cf_dict *d_CFURLCopyResourcePropertiesForKeys(const struct cf_url 
     return result;
 }
 DX_FN(CFURLCopyResourcePropertiesForKeys);
-
-static struct cf_url *d_CFURLCopyAbsoluteURL(const struct cf_url *url) {
-    return url ? (struct cf_url *)d_CFRetain(url) : NULL;
-}
-DX_FN(CFURLCopyAbsoluteURL);
 
 static struct cf_string *d_CFURLCopyLastPathComponent(const struct cf_url *url) {
     char *path = url_path(url, 0);

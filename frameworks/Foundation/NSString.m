@@ -998,27 +998,8 @@ static NSString *strip_trailing_slashes(NSString *s) {
 - (id)copyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFStringCreateCopy(NULL, CFS(self)); }
 @end
 
-/* ---- CFString's formatting, which is NSString's ------------------------------ */
+/* ---- CFString's formatting, which is NSString's (see format.c) ---------------- */
 
-CFStringRef CFStringCreateWithFormatAndArguments(CFAllocatorRef allocator, CFDictionaryRef options, CFStringRef format,
-                                                 va_list args) {
+CFStringRef bitten_CFStringFormat(CFStringRef format, va_list args) {
     return (__bridge_retained CFStringRef)format_string((__bridge NSString *)format, args, NO);
-}
-CFStringRef CFStringCreateWithFormat(CFAllocatorRef allocator, CFDictionaryRef options, CFStringRef format, ...) {
-    va_list ap;
-    va_start(ap, format);
-    CFStringRef s = CFStringCreateWithFormatAndArguments(allocator, options, format, ap);
-    va_end(ap);
-    return s;
-}
-void CFStringAppendFormatAndArguments(CFMutableStringRef s, CFDictionaryRef options, CFStringRef format, va_list args) {
-    CFStringRef text = CFStringCreateWithFormatAndArguments(NULL, options, format, args);
-    CFStringAppend(s, text);
-    CFRelease(text);
-}
-void CFStringAppendFormat(CFMutableStringRef s, CFDictionaryRef options, CFStringRef format, ...) {
-    va_list ap;
-    va_start(ap, format);
-    CFStringAppendFormatAndArguments(s, options, format, ap);
-    va_end(ap);
 }

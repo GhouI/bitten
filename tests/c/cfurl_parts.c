@@ -30,6 +30,10 @@ CFRef CFURLCreateCopyAppendingPathExtension(CFRef, CFRef, CFRef);
 CFRef CFURLCreateStringByAddingPercentEscapes(CFRef, CFRef, CFRef, CFRef, unsigned);
 CFRef CFURLCreateStringByReplacingPercentEscapes(CFRef, CFRef, CFRef);
 
+CFRef CFURLCreateAbsoluteURLWithBytes(CFRef, const uint8_t *, CFIndex, unsigned, CFRef, unsigned char);
+CFRef CFURLCopyAbsoluteURL(CFRef);
+CFRef CFURLGetBaseURL(CFRef);
+
 static CFRef str(const char *s) { return CFStringCreateWithCString(0, s, UTF8); }
 static CFRef url(const char *s) { return CFURLCreateWithBytes(0, (const uint8_t *)s, (CFIndex)strlen(s), UTF8, 0); }
 static int is(CFRef s, const char *want) {
@@ -77,6 +81,20 @@ int main(void) {
     CHECK(is(CFURLCreateStringByReplacingPercentEscapes(0, esc, none), "a b/\xc3\xa9%"));
     CHECK(is(CFURLCreateStringByReplacingPercentEscapes(0, esc, str("/")), "a b%2F\xc3\xa9%"));
     CHECK(is(CFURLCreateStringByReplacingPercentEscapes(0, esc, 0), "a%20b%2F%C3%A9%"));
+    CFRef base = url("https://example.com/dir/page?x");
+    static const char *const joined[][2] = {
+        {"child", "https://example.com/dir/child"}, {"../up#f", "https://example.com/up#f"}, {"/top", "https://example.com/top"},
+        {"//other.example/p", "https://other.example/p"}, {"?q", "https://example.com/dir/page?q"}, {"./a/./b/..", "https://example.com/dir/a/"},
+        {"ftp://x/y", "ftp://x/y"}, {"../../../z", "https://example.com/z"},
+    };
+    for (int i = 0; i < 8; i++) {
+        CFRef made = CFURLCreateAbsoluteURLWithBytes(0, (const uint8_t *)joined[i][0], (CFIndex)strlen(joined[i][0]), UTF8, base, 1);
+        CHECK(is(CFURLGetString(made), joined[i][1]) && !CFURLGetBaseURL(made));
+    }
+    CFRef other = CFURLCreateWithBytes(0, (const uint8_t *)"//other.example/d/", 18, UTF8, base);
+    CFRef leaf = CFURLCreateWithBytes(0, (const uint8_t *)"leaf", 4, UTF8, other);
+    CHECK(is(CFURLCopyScheme(leaf), "https") && is(CFURLCopyHostName(leaf), "other.example"));
+    CHECK(is(CFURLGetString(CFURLCopyAbsoluteURL(leaf)), "https://other.example/d/leaf"));
     puts("cfurl parts: ok");
     return 0;
 }

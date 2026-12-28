@@ -31,6 +31,8 @@ void CFStringFold(CFRef, unsigned long, CFRef);
 int CFStringGetIntValue(CFRef);
 double CFStringGetDoubleValue(CFRef);
 void CFRelease(CFRef);
+CFRef CFStringCreateWithFormat(CFRef, CFRef, CFRef, ...);
+CFIndex CFStringGetBytes(CFRef, CFRange, unsigned, unsigned char, unsigned char, unsigned char *, CFIndex, CFIndex *);
 
 static CFRef str(const char *s) { return CFStringCreateWithCString(0, s, UTF8); }
 static CFRef mut(const char *s) {
@@ -129,6 +131,30 @@ int main(void) {
 
     CFRef n = str("  -42abc"), d = str("3.25e2x");
     CHECK(CFStringGetIntValue(n) == -42 && CFStringGetDoubleValue(d) == 325.0);
+    CFRef marks = str("q\xcc\x87\xcc\xa3y"), below = str("\xcc\xa3");
+    CFRange f = CFStringFind(marks, below, 16);
+    CHECK(f.location == 2 && f.length == 1);
+    CFRef street = str("Stra\xc3\x9f" "e"), shout = str("STRASSE"), s1 = str("s");
+    f = CFStringFind(street, shout, 1);
+    CHECK(f.location == 0 && f.length == 6);
+    CHECK(CFStringFind(street, s1, 1).location == 0 && CFStringFind(street, s1, 1 | 4).location == 0);
+    CFRef odos = str("\xce\x9f\xce\x94\xce\x9f\xce\xa3"), low = str("\xce\xbf\xce\xb4\xce\xbf\xcf\x82");
+    CHECK(CFStringFind(odos, low, 1).length == 4);
+    CFRef accent = str("e\xcc\x81t"), e = str("e");
+    CHECK(CFStringFind(accent, e, 128).length == 2);
+    m = mut("");
+    CFRef emoji = str("\xf0\x9f\x98\x80");
+    CFStringPad(m, emoji, 4, 0);
+    CHECK(is(m, "\xf0\x9f\x98\x80\xf0\x9f\x98\x80"));
+    CFRelease(m);
+    unsigned char wide[16];
+    CFIndex used = 0;
+    CHECK(CFStringGetBytes(e, (CFRange){0, 1}, 0x0c000100, 0, 1, wide, 16, &used) == 1 && used == 8);
+    CHECK(!memcmp(wide, "\xff\xfe\0\0e\0\0\0", 8));
+
+    /* Formatting, in a program that links CoreFoundation alone. */
+    CFRef format = str("%d of %@, %s"), made = CFStringCreateWithFormat(0, 0, format, 7, shout, "x");
+    CHECK(is(made, "7 of STRASSE, x"));
     puts("cfstring ops: ok");
     return 0;
 }

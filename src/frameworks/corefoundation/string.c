@@ -370,6 +370,11 @@ CFIndex d_CFStringGetBytes(const struct cf_string *s, CFRange range,
         if (buffer) { buffer[0] = 0xff; buffer[1] = 0xfe; }
         used = 2;
     }
+    if (encoding == CF_UTF32 && external) {
+        if (max_bytes < 4) return 0;
+        if (buffer) memcpy(buffer, "\xff\xfe\0", 4);
+        used = 4;
+    }
 
     iconv_t cd = (iconv_t)-1;
     if (!utf16 && encoding != CF_UTF8) {

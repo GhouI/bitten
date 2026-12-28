@@ -25,21 +25,25 @@ static void *need(void *p) {
 struct text {
     uint32_t *points;
     CFIndex *from; /* the UTF-16 index each point came from; from[count] is the end */
+    CFIndex *to;   /* and the one after it; reordered marks keep their own */
     size_t count, capacity;
 };
-static void text_add(struct text *t, uint32_t point, CFIndex from) {
+static void text_add(struct text *t, uint32_t point, CFIndex from, CFIndex to) {
     if (t->count + 1 >= t->capacity) {
         t->capacity = t->capacity ? t->capacity * 2 : 64;
         t->points = need(realloc(t->points, t->capacity * sizeof *t->points));
         t->from = need(realloc(t->from, t->capacity * sizeof *t->from));
+        t->to = need(realloc(t->to, t->capacity * sizeof *t->to));
     }
     t->points[t->count] = point;
+    t->to[t->count] = to;
     t->from[t->count++] = from;
-    t->from[t->count] = from;
+    t->from[t->count] = to;
 }
 static void text_free(struct text *t) {
     free(t->points);
     free(t->from);
+    free(t->to);
 }
 
 static const uint32_t *decompose(uint32_t c, int compat, size_t *n) {
@@ -92,29 +96,37 @@ static struct text text_of(const struct cf_string *s, CFRange range, int apart, 
         uint32_t c = units[i];
         if (c >= 0xd800 && c < 0xdc00 && i + 1 < range.length && units[i + 1] >= 0xdc00 && units[i + 1] < 0xe000)
             c = 0x10000 + ((c - 0xd800) << 10) + (units[++i] - 0xdc00);
+        CFIndex past = range.location + i + 1;
         size_t n = 0;
         const uint32_t *parts = apart && c >= 0xa0 ? decompose(c, compat, &n) : NULL;
         if (parts) {
-            for (size_t k = 0; k < n; k++) text_add(&t, parts[k], at);
+            for (size_t k = 0; k < n; k++) text_add(&t, parts[k], at, past);
         } else if (apart && c >= 0xac00 && c < 0xd7a4) {
             uint32_t syllable = c - 0xac00;
-            text_add(&t, 0x1100 + syllable / 588, at);
-            text_add(&t, 0x1161 + syllable % 588 / 28, at);
-            if (syllable % 28) text_add(&t, 0x11a7 + syllable % 28, at);
+            text_add(&t, 0x1100 + syllable / 588, at, past);
+            text_add(&t, 0x1161 + syllable % 588 / 28, at, past);
+            if (syllable % 28) text_add(&t, 0x11a7 + syllable % 28, at, past);
         } else {
-            text_add(&t, c, at);
+            text_add(&t, c, at, past);
         }
     }
     free(units);
-    if (!t.capacity) { text_add(&t, 0, range.location); t.count = 0; }
+    if (!t.capacity) { text_add(&t, 0, range.location, range.location); t.count = 0; }
     t.from[t.count] = range.location + range.length;
     for (size_t i = 1; apart && i < t.count; i++) {
         int cc = combining_class(t.points[i]);
         if (!cc) continue;
         uint32_t c = t.points[i];
+        CFIndex from = t.from[i], to = t.to[i];
         size_t j = i;
-        while (j && combining_class(t.points[j - 1]) > cc) { t.points[j] = t.points[j - 1]; j--; }
+        for (; j && combining_class(t.points[j - 1]) > cc; j--) {
+            t.points[j] = t.points[j - 1];
+            t.from[j] = t.from[j - 1];
+            t.to[j] = t.to[j - 1];
+        }
         t.points[j] = c;
+        t.from[j] = from;
+        t.to[j] = to;
     }
     return t;
 }
@@ -156,10 +168,10 @@ static void change_case(struct cf_string *s, int how) {
         uint32_t c = t.points[i];
         int up = how == TO_UPPER || (how == TO_TITLE && !in_word);
         if (c == 0xdf && up) { /* sharp s has no single capital */
-            text_add(&out, 'S', 0);
-            text_add(&out, how == TO_UPPER ? 'S' : 's', 0);
+            text_add(&out, 'S', 0, 0);
+            text_add(&out, how == TO_UPPER ? 'S' : 's', 0, 0);
         } else {
-            text_add(&out, up ? upper(c) : lower(c), 0);
+            text_add(&out, up ? upper(c) : lower(c), 0, 0);
         }
         in_word = is_letter(c) || (in_word && (c == '\'' || c == 0x2019 || combining_class(c)));
     }
@@ -206,21 +218,39 @@ static void d_CFStringNormalize(struct cf_string *s, CFIndex form) {
 }
 DX_FN(CFStringNormalize);
 
+/* A point's full case folding: one to three points. */
+static size_t fold_case(uint32_t c, uint32_t out[3]) {
+    size_t lo = 0, hi = sizeof case_folds / sizeof *case_folds;
+    while (c >= 0x80 && lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        if (case_folds[mid].from < c) lo = mid + 1;
+        else hi = mid;
+    }
+    if (c < 0x80 || lo == sizeof case_folds / sizeof *case_folds || case_folds[lo].from != c) {
+        out[0] = lower(c);
+        return 1;
+    }
+    size_t n = 0;
+    while (n < 3 && case_folds[lo].to[n]) { out[n] = case_folds[lo].to[n]; n++; }
+    return n;
+}
+
 /* Folding: 1 case, 128 diacritics, 256 width. */
 static struct text folded_text(const struct cf_string *s, CFRange range, unsigned long options) {
-    struct text t = text_of(s, range, (options & (NONLITERAL | DIACRITIC_INSENSITIVE)) != 0, 0);
-    size_t out = 0;
+    struct text t = text_of(s, range, (options & (NONLITERAL | DIACRITIC_INSENSITIVE)) != 0, 0), out = {0};
+    text_add(&out, 0, range.location, range.location);
+    out.count = 0;
     for (size_t i = 0; i < t.count; i++) {
-        uint32_t c = t.points[i];
+        uint32_t c = t.points[i], folded[3];
         if ((options & DIACRITIC_INSENSITIVE) && combining_class(c)) continue;
         if (options & WIDTH_INSENSITIVE) c = c >= 0xff01 && c <= 0xff5e ? c - 0xfee0 : c == 0x3000 ? ' ' : c;
-        if (options & CASE_INSENSITIVE) c = lower(c);
-        t.points[out] = c;
-        t.from[out++] = t.from[i];
+        folded[0] = c;
+        size_t n = options & CASE_INSENSITIVE ? fold_case(c, folded) : 1;
+        for (size_t k = 0; k < n; k++) text_add(&out, folded[k], t.from[i], t.to[i]);
     }
-    t.from[out] = range.location + range.length;
-    t.count = out;
-    return t;
+    out.from[out.count] = range.location + range.length;
+    text_free(&t);
+    return out;
 }
 static void d_CFStringFold(struct cf_string *s, unsigned long options, const void *locale) {
     (void)locale;
@@ -237,20 +267,37 @@ DX_FN(CFStringFold);
 
 /* ---- searching ------------------------------------------------------------------------------- */
 
-/* Does the needle match at i, on whole characters of the original? */
-static int matches_at(const struct text *t, const struct text *pin, size_t i) {
+/* Does the needle match at i, on whole characters of the original? Marks
+ * put in canonical order may come from either side of their neighbours, so
+ * the range covers every matched point and must take in no other. */
+static int matches_at(const struct text *t, const struct text *pin, size_t i, unsigned long options, CFRange *found) {
     if (memcmp(t->points + i, pin->points, pin->count * sizeof *pin->points)) return 0;
     size_t end = i + pin->count;
-    return (!i || t->from[i] != t->from[i - 1]) && (end == t->count || t->from[end] != t->from[end - 1]);
+    CFIndex from = t->from[i], to = t->to[i];
+    for (size_t k = i + 1; k < end; k++) {
+        if (t->from[k] < from) from = t->from[k];
+        if (t->to[k] > to) to = t->to[k];
+    }
+    for (size_t k = i; k--;) {
+        if (t->from[k] < to && t->to[k] > from) return 0;
+        if (!combining_class(t->points[k])) break;
+    }
+    for (size_t k = end; k < t->count; k++) {
+        if (t->from[k] < to && t->to[k] > from) return 0;
+        if (!combining_class(t->points[k])) break;
+    }
+    /* Diacritics folded away after the match go with it. */
+    if (options & DIACRITIC_INSENSITIVE) to = t->from[end];
+    *found = (CFRange){from, to - from};
+    return 1;
 }
 static Boolean find_in(const struct text *t, const struct text *pin, unsigned long options, CFRange *found) {
     if (!pin->count || pin->count > t->count) return 0;
-    size_t last = t->count - pin->count, step = 0;
-    size_t tries = options & ANCHORED ? 1 : last + 1;
-    for (; step < tries; step++) {
-        size_t i = options & BACKWARDS ? last - step : step;
-        if (!matches_at(t, pin, i)) continue;
-        if (found) *found = (CFRange){t->from[i], t->from[i + pin->count] - t->from[i]};
+    size_t last = t->count - pin->count, tries = options & ANCHORED ? 1 : last + 1;
+    CFRange at;
+    for (size_t step = 0; step < tries; step++) {
+        if (!matches_at(t, pin, options & BACKWARDS ? last - step : step, options, &at)) continue;
+        if (found) *found = at;
         return 1;
     }
     return 0;
@@ -455,10 +502,17 @@ static void d_CFStringPad(struct cf_string *s, const struct cf_string *pad, CFIn
         d_CFStringReplace(s, (CFRange){length, n - length}, d___CFStringMakeConstantString(""));
         return;
     }
-    for (; m && n < length; n++, index++) {
-        uint16_t c = d_CFStringGetCharacterAtIndex(pad, index % m);
-        d_CFStringAppendCharacters(s, &c, 1);
+    if (!m || n == length) return;
+    CFIndex added = length - n;
+    uint16_t *units = need(malloc((size_t)added * sizeof *units));
+    for (CFIndex i = 0; i < added; i++) units[i] = d_CFStringGetCharacterAtIndex(pad, (index + i) % m);
+    for (CFIndex i = 0; i < added; i++) { /* half a character at either end */
+        if (units[i] < 0xd800 || units[i] > 0xdfff) continue;
+        if (units[i] < 0xdc00 && i + 1 < added && units[i + 1] >= 0xdc00 && units[i + 1] <= 0xdfff) i++;
+        else units[i] = 0xfffd;
     }
+    d_CFStringAppendCharacters(s, units, added);
+    free(units);
 }
 DX_FN(CFStringPad);
 
