@@ -221,13 +221,13 @@ int main(int argc, char **argv, char **envp) {
         return 2;
     }
 
+    dx_thread_attach();
     dx_commpage_init(argv);
     const char *image_path = argv[i];
     dx_argc = argc - i;
     dx_argv = argv + i;
     if (argv0) dx_argv[0] = (char *)argv0;
     dx_envp = envp;
-    dx_thread_attach();
     dx_signal_init();
     dx_rawsys_init();
     dx_libsystem_init(dx_argc, dx_argv, envp);

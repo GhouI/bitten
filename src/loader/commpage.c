@@ -159,12 +159,12 @@ static uint64_t probe_host_cpu_capabilities(uint8_t ncpus, uint16_t *cache_line_
 }
 
 /* The address is just below the top of a program's memory, where the kernel
- * may have put the stack: start over with a stack somewhere else, once. */
+ * may have put the stack: start over, once, for a stack somewhere else. One
+ * that is always in the same place (setarch -R, a debugger) stays there. */
 static void start_over(char **argv) {
     static const char mark[] = "BITTEN_STARTED_OVER";
-    if (getenv(mark)) return;
-    int old = personality(0xffffffff);
-    if (old != -1) personality((unsigned long)old & ~(unsigned long)ADDR_NO_RANDOMIZE);
+    int persona = personality(0xffffffff);
+    if (getenv(mark) || persona == -1 || (persona & ADDR_NO_RANDOMIZE)) return;
     setenv(mark, "1", 1);
     execv("/proc/self/exe", argv);
     unsetenv(mark);
