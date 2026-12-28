@@ -99,6 +99,11 @@ struct cf_string *d_CFCopyDescription(const void *object) {
         [CF_CT_COLLECTION] = "CTFontCollection",
         [CF_READ_STREAM] = "CFReadStream", [CF_URL_ENUMERATOR] = "CFURLEnumerator",
         [CF_PASTEBOARD] = "Pasteboard",
+        [CF_CV_PIXEL_BUFFER] = "CVPixelBuffer", [CF_CV_PIXEL_BUFFER_POOL] = "CVPixelBufferPool",
+        [CF_CV_METAL_TEXTURE_CACHE] = "CVMetalTextureCache", [CF_CV_METAL_TEXTURE] = "CVMetalTexture",
+        [CF_CM_BLOCK_BUFFER] = "CMBlockBuffer", [CF_CM_SAMPLE_BUFFER] = "CMSampleBuffer",
+        [CF_CM_FORMAT] = "CMFormatDescription", [CF_CM_SIMPLE_QUEUE] = "CMSimpleQueue",
+        [CF_CM_CLOCK] = "CMClock", [CF_VT_PIXEL_TRANSFER] = "VTPixelTransferSession",
     };
     char buf[64];
     if (!o) return d_CFStringCreateWithCString(NULL, "(null)", CF_UTF8);
