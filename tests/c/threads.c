@@ -60,6 +60,15 @@ static void on_usr1(int sig, void *info, void *ctx) {
     if (sig == SIGUSR1 && si->si_signo == SIGUSR1 && ctx) got_signal = 1;
 }
 
+unsigned pthread_mach_thread_np(pthread_t);
+pthread_t pthread_from_mach_thread_np(unsigned);
+pthread_t pthread_self(void);
+static unsigned gone;
+static void *by_port(void *arg) {
+    gone = pthread_mach_thread_np(pthread_self());
+    return pthread_from_mach_thread_np(gone) == pthread_self() ? arg : NULL;
+}
+
 int main(void) {
     CHECK(pthread_key_create(&key, dtor) == 0);
     pthread_t t[4];
@@ -140,6 +149,12 @@ int main(void) {
     assoc_wait(fut.state);
     fut_dtor(&fut);
     pr_dtor(&pr);
+
+    pthread_t other;
+    void *found = NULL;
+    CHECK(pthread_from_mach_thread_np(pthread_mach_thread_np(pthread_self())) == pthread_self());
+    CHECK(!pthread_create(&other, NULL, by_port, &other) && !pthread_join(other, &found) && found == &other);
+    CHECK(!pthread_from_mach_thread_np(gone));
 
     puts("threads ok");
     return 0;

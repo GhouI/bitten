@@ -613,6 +613,16 @@ $(call swift_fw_lib,$(1)): $(wildcard frameworks/$(1)/*.swift) $(OVERLAY_LIBS) $
 endef
 $(foreach f,$(SWIFT_FWS),$(eval $(call swift_framework,$(f))))
 
+# Programs for macOS 11 and earlier find Network's Swift API in a library of
+# its own, which passes on the framework's.
+LIBSWIFTNETWORK := $(if $(SWIFT_FW_LIBS),$(FW_ROOT)/usr/lib/swift/libswiftNetwork.dylib)
+FRAMEWORKS += $(LIBSWIFTNETWORK)
+all: $(LIBSWIFTNETWORK)
+$(LIBSWIFTNETWORK): $(call swift_fw_lib,Network)
+	@mkdir -p $(dir $@)
+	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -dylib \
+	    -install_name /usr/lib/swift/libswiftNetwork.dylib -L$(BUILD)/sdk -lSystem -reexport_library $< -o $@
+
 # Tests in ordinary Swift, against that standard library: tests/swiftlib/
 # NAME.swift with a C driver NAME.c (functions exported with @_silgen_name;
 # swiftcc and C agree for plain integer and pointer arguments).

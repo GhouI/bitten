@@ -155,7 +155,11 @@ static void make_current_key(void) { pthread_key_create(&current_key, release_cu
 }
 + (NSGraphicsContext *)currentContext {
     pthread_once(&current_once, make_current_key);
-    return (__bridge NSGraphicsContext *)pthread_getspecific(current_key);
+    /* Retained and autoreleased: callers put it back with setCurrentContext:
+     * after making another current, which lets go of this one. A plain
+     * bridge cast would compile to neither. */
+    void *context = pthread_getspecific(current_key);
+    return context ? (__bridge_transfer NSGraphicsContext *)(void *)CFRetain(context) : nil;
 }
 + (void)setCurrentContext:(NSGraphicsContext *)context {
     pthread_once(&current_once, make_current_key);

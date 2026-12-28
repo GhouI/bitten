@@ -237,6 +237,15 @@ int main(void) {
         glGetIntegerv(0x9126, &profile);
         CHECK(major * 10 + minor >= 32 && (profile & 1) && !glIsTexture(texture));
         CHECK(glGetString(0x1F02) && strlen(glGetString(0x8B8C)));
+        // a multisampled frame reaches the window too
+        NSView *smooth = [[NSView alloc] initWithFrame:NSMakeRect(130, 60, 40, 30)];
+        [w.contentView addSubview:smooth];
+        modern.view = smooth;
+        [modern makeCurrentContext];
+        glClearColor(0, 1, 1, 1);
+        glClear(0x4000);
+        [modern flushBuffer];
+        CHECK(pixel(w, 150, 25) == 0xff00ffff && glGetError() == 0);
 
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         [NSThread detachNewThreadWithBlock:^{

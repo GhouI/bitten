@@ -268,6 +268,15 @@ uint8_t *cg_jpeg_decode(const uint8_t *data, size_t n, size_t *w, size_t *h);
 /* A premultiplied RGBA sample at image coordinates (u, v), v down. */
 void cg_image_sample(const struct cg_image *img, CGFloat u, CGFloat v, bool smooth, bool tile, CGFloat out[4]);
 
+/* ---- gradients ----------------------------------------------------------- */
+
+struct cg_context;
+struct cg_gradient *d_CGGradientCreateWithColorComponents(struct cg_colorspace *space, const CGFloat *components,
+                                                          const CGFloat *locations, size_t count);
+void d_CGContextDrawLinearGradient(struct cg_context *c, const struct cg_gradient *g, CGPoint p0, CGPoint p1, uint32_t options);
+void d_CGContextDrawRadialGradient(struct cg_context *c, const struct cg_gradient *g, CGPoint p0, CGFloat r0, CGPoint p1, CGFloat r1,
+                                   uint32_t options);
+
 /* ---- CF type ids --------------------------------------------------------- */
 
 void *cg_retain(const void *o);

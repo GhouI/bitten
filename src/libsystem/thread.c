@@ -29,7 +29,8 @@ static void (*destructors[DX_TSD_SLOTS])(void *);
 static unsigned char key_used[DX_TSD_SLOTS];
 static uint32_t key_gen[DX_TSD_SLOTS];
 static pthread_mutex_t key_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct dx_thread *main_thread;
+static struct dx_thread *main_thread, *running;
+static pthread_mutex_t running_lock = PTHREAD_MUTEX_INITIALIZER;
 #define MAIN_STACK (8UL << 20)
 int dx_rawsys_enable_thread(void);
 
@@ -69,6 +70,11 @@ static void thread_cleanup(void *arg) {
     struct dx_thread *t = arg;
     dx_thread_run_destructors(t);
     if (t == main_thread) return;
+    pthread_mutex_lock(&running_lock);
+    if (t->prev) t->prev->next = t->next;
+    else running = t->next;
+    if (t->next) t->next->prev = t->prev;
+    pthread_mutex_unlock(&running_lock);
     self_block = NULL;
     syscall(SYS_arch_prctl, ARCH_SET_GS, 0UL);
     int prev = __atomic_fetch_or(&t->detached, 2, __ATOMIC_ACQ_REL);
@@ -117,6 +123,11 @@ static void install(struct dx_thread *t) {
     if (t != main_thread) dx_rawsys_enable_thread();
     pthread_once(&cleanup_once, cleanup_init);
     pthread_setspecific(cleanup_key, t);
+    pthread_mutex_lock(&running_lock);
+    t->next = running;
+    if (running) running->prev = t;
+    running = t;
+    pthread_mutex_unlock(&running_lock);
 }
 
 struct dx_thread *dx_thread_attach(void) {
@@ -476,6 +487,14 @@ static int d_pthread_threadid_np(struct dx_thread *t, uint64_t *id) {
 DX_FN(pthread_threadid_np);
 static unsigned d_pthread_mach_thread_np(struct dx_thread *t) { return t ? (unsigned)t->tid : 0; }
 DX_FN(pthread_mach_thread_np);
+static struct dx_thread *d_pthread_from_mach_thread_np(unsigned port) {
+    pthread_mutex_lock(&running_lock);
+    struct dx_thread *t = running;
+    while (t && (unsigned)t->tid != port) t = t->next;
+    pthread_mutex_unlock(&running_lock);
+    return t;
+}
+DX_FN(pthread_from_mach_thread_np);
 static unsigned d_mach_thread_self(void) { return (unsigned)dx_thread_self()->tid; }
 DX_FN(mach_thread_self);
 static int d_pthread_setname_np(const char *name) {

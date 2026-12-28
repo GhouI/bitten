@@ -3,6 +3,16 @@
 #import "FoundationInternal.h"
 #include <math.h>
 
+/* The header's inline functions, for the programs that call them by name. */
+#define EXPORTED(type, name, arguments, ...)                                             \
+    __attribute__((visibility("default"), used)) type bn_##name arguments __asm__("_" #name); \
+    type bn_##name arguments { return __VA_ARGS__; }
+EXPORTED(BOOL, NSEqualRects, (NSRect a, NSRect b), NSEqualRects(a, b))
+EXPORTED(BOOL, NSEqualSizes, (NSSize a, NSSize b), NSEqualSizes(a, b))
+EXPORTED(BOOL, NSEqualPoints, (NSPoint a, NSPoint b), NSEqualPoints(a, b))
+EXPORTED(BOOL, NSIsEmptyRect, (NSRect r), NSIsEmptyRect(r))
+#undef EXPORTED
+
 const NSPoint NSZeroPoint = {0, 0};
 const NSSize NSZeroSize = {0, 0};
 const NSRect NSZeroRect = {{0, 0}, {0, 0}};

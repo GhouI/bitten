@@ -351,9 +351,9 @@ static struct cg_gradient *d_CGGradientCreateWithColors(struct cg_colorspace *sp
 }
 DX_FN(CGGradientCreateWithColors);
 
-static struct cg_gradient *d_CGGradientCreateWithColorComponents(struct cg_colorspace *space,
-                                                                 const CGFloat *components,
-                                                                 const CGFloat *locations, size_t count) {
+struct cg_gradient *d_CGGradientCreateWithColorComponents(struct cg_colorspace *space,
+                                                          const CGFloat *components,
+                                                          const CGFloat *locations, size_t count) {
     if (!space || !components) return NULL;
     struct cg_gradient *g = gradient_new((int)count);
     if (!g) return NULL;

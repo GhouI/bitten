@@ -45,6 +45,8 @@ enum cf_type {
     CF_BAG,
     /* HIServices regions (carbon/hishape.c) */
     CF_HISHAPE,
+    /* Functions and shadings (coregraphics/shading.c) */
+    CF_CG_FUNCTION, CF_CG_SHADING,
     CF_TYPE_COUNT
 };
 _Static_assert(CF_TYPE_COUNT <= 96, "CF_TYPE_MAX");
