@@ -258,7 +258,7 @@ static bool make_device(void) {
     vk.precise = f.f10.features.occlusionQueryPrecise;
     vk.a8 = f.five.maintenance5;
     vk.mirror_clamp = f.f12.samplerMirrorClampToEdge;
-    vk.info.barycentric = f.barycentric.fragmentShaderBarycentric;
+    vk.barycentric = f.barycentric.fragmentShaderBarycentric;
     vk.info.bc = f.f10.features.textureCompressionBC;
     vk.info.stencil_export = bn_vk_extension(VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME);
     return true;

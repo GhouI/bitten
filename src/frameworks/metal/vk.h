@@ -49,7 +49,7 @@ struct vk {
     uint32_t family;
     VkPhysicalDeviceLimits limits;
     VkPhysicalDeviceMemoryProperties memory;
-    bool divisor, zero_divisor, null_descriptor, clamp, lines, wide_points, a8, min_lod, multi_viewport, dual_source, anisotropy, precise, mirror_clamp;
+    bool divisor, zero_divisor, null_descriptor, clamp, lines, wide_points, a8, min_lod, multi_viewport, dual_source, anisotropy, precise, mirror_clamp, barycentric;
     uint32_t host_alignment;
 
     pthread_mutex_t lock;         /* for all below; one thread may take it again */
@@ -179,6 +179,7 @@ struct vk_key {
 };
 struct bn_vk_pipeline {
     struct vk_stage *stages[2];                          /* the vertex or compute function's, and the fragment's */
+    VkShaderModule corners;                              /* what gives the fragment function its place in the triangle, or null */
     struct bn_pipeline pipe;
     uint32_t buffers[BN_BUFFERS + 1], buffer_count;      /* the argument index of each vertex buffer; BN_BUFFERS is one of zeros */
     VkVertexInputBindingDescription bindings[BN_BUFFERS + 1];
@@ -188,6 +189,8 @@ struct bn_vk_pipeline {
     pthread_mutex_t lock;
     struct vk_variant { struct vk_key key; uint32_t size[3], threadgroup[BN_BUFFERS]; VkPipeline pipeline; struct vk_variant *next; } *variants;
 };
+uint32_t *bn_vk_corners(const struct bn_shader *vertex, bool primitive, uint32_t location, uint32_t *count);   /* vk_corners.c */
+bool bn_vk_takes_corners(uint32_t *words, uint32_t *n, uint32_t location, bool *primitive);
 VkPipeline bn_vk_render_variant(struct bn_vk_pipeline *p, const struct vk_key *key);
 VkPipeline bn_vk_compute_variant(struct bn_vk_pipeline *p, const uint32_t size[3], const uint32_t threadgroup[BN_BUFFERS]);
 #endif

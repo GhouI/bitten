@@ -215,6 +215,12 @@ struct bn_vk_pipeline *bitten_vulkan_render_pipeline(const struct bn_pipeline *p
         for (int i = 0; words && i < g->desc.varying_count; i++)
             for (int k = 0; k < v->desc.varying_count; k++)
                 if (where[i] && !strcmp(v->desc.varyings[k].name, g->desc.varyings[i].name)) *where[i] = (uint32_t)k;
+        bool primitive;
+        if (words && !vk.barycentric && bn_vk_takes_corners(words, &n, (uint32_t)v->desc.varying_count, &primitive)) {
+            uint32_t size, *corners = bn_vk_corners(v, primitive, (uint32_t)v->desc.varying_count, &size);
+            if (corners) p->corners = module_of(corners, size);
+            free(corners);
+        }
         if (p->stages[1]) p->stages[1]->module = module_of(words, n);
         free(words);
     }
@@ -256,6 +262,7 @@ static void pipeline_destroy(void *what) {
     }
     stage_free(p->stages[0]);
     stage_free(p->stages[1]);
+    if (p->corners) vk.DestroyShaderModule(vk.device, p->corners, NULL);
     pthread_mutex_destroy(&p->lock);
     free(p);
 }
@@ -275,7 +282,7 @@ static VkSpecializationInfo specialization(const struct vk_stage *t) {
 }
 static VkPipeline render_variant(const struct bn_vk_pipeline *p, const struct vk_key *k) {
     const struct bn_pipeline *pipe = &p->pipe;
-    VkPipelineShaderStageCreateInfo stages[2] = {0};
+    VkPipelineShaderStageCreateInfo stages[3] = {0};
     VkSpecializationInfo special[2];
     uint32_t count = 0;
     for (int i = 0; i < 2; i++) {
@@ -286,6 +293,10 @@ static VkPipeline render_variant(const struct bn_vk_pipeline *p, const struct vk
             .module = p->stages[i]->module, .pName = "main", .pSpecializationInfo = &special[i],
         };
     }
+    if (p->corners && pipe->rasterizes && k->topology == 2)
+        stages[count++] = (VkPipelineShaderStageCreateInfo){
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_GEOMETRY_BIT, .module = p->corners, .pName = "main",
+        };
     VkPipelineVertexInputDivisorStateCreateInfoEXT divisors = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT, .vertexBindingDivisorCount = p->divisor_count, .pVertexBindingDivisors = p->divisors,
     };

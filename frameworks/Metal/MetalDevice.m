@@ -478,7 +478,7 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
 - (BOOL)supportsTextureSampleCount:(NSUInteger)c { return mtl_gpu ? c && !(c & (c - 1)) && (c & mtl_gpu->samples) : c == 1 || c == 4; }
 - (BOOL)areRasterOrderGroupsSupported { return NO; }
 - (BOOL)isDepth24Stencil8PixelFormatSupported { return mtl_gpu && mtl_gpu->depth24; }
-- (BOOL)supportsShaderBarycentricCoordinates { return !mtl_gpu || mtl_gpu->barycentric; }
+- (BOOL)supportsShaderBarycentricCoordinates { return YES; }
 - (BOOL)areProgrammableSamplePositionsSupported { return NO; }
 - (MTLArgumentBuffersTier)argumentBuffersSupport { return MTLArgumentBuffersTier2; }
 - (NSUInteger)maxArgumentBufferSamplerCount { return 1024; }

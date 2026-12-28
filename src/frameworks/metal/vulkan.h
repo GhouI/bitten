@@ -20,7 +20,7 @@ struct bn_vk_info {
     uint32_t max_group[3], max_group_threads, max_threadgroup_bytes;
     uint32_t samples;             /* the sample counts it has, one bit each */
     bool unified, low_power;      /* it shares the processor's memory; it is part of the processor */
-    bool bc, depth24, barycentric, float_filter, float_samples, stencil_export;
+    bool bc, depth24, float_filter, float_samples, stencil_export;
 };
 /* Null when there is no driver that can run Metal's shaders, or BITTEN_METAL says not to use it. */
 const struct bn_vk_info *bitten_vulkan(void);
