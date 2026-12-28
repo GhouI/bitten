@@ -51,6 +51,9 @@ typedef NS_ENUM(NSUInteger, NSCellType) { NSNullCellType = 0, NSTextCellType = 1
 @interface NSActionCell : NSCell
 @end
 
+@interface NSImageCell : NSCell
+@end
+
 @interface NSButtonCell : NSActionCell
 @property NSBezelStyle bezelStyle;
 @property NSCellImagePosition imagePosition;
@@ -58,6 +61,8 @@ typedef NS_ENUM(NSUInteger, NSCellType) { NSNullCellType = 0, NSTextCellType = 1
 @property (nullable, strong) NSImage *alternateImage;
 @property (nullable, copy) NSColor *backgroundColor;
 @property BOOL imageDimsWhenDisabled, showsBorderOnlyWhileMouseInside;
+@property (copy) NSString *keyEquivalent;
+@property NSEventModifierFlags keyEquivalentModifierMask;
 - (void)drawImage:(NSImage *)image withFrame:(NSRect)frame inView:(NSView *)controlView;
 - (NSRect)drawTitle:(NSAttributedString *)title withFrame:(NSRect)frame inView:(NSView *)controlView;
 - (void)drawBezelWithFrame:(NSRect)frame inView:(NSView *)controlView;

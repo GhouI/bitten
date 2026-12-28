@@ -91,6 +91,9 @@
         id b = [coder decodeObjectForKey:@"NSBounds"];
         if ([b isKindOfClass:[NSString class]]) self.bounds = NSRectFromString(b);
     }
+    if ([coder containsValueForKey:@"NScvFlags"]) _drawsBackground = ([coder decodeIntForKey:@"NScvFlags"] & 0x4) != 0;
+    id background = [coder decodeObjectForKey:@"NSBGColor"];
+    if ([background isKindOfClass:[NSColor class]]) _backgroundColor = background;
     return self;
 }
 - (BOOL)isFlipped { return self.documentView ? self.documentView.isFlipped : NO; }
@@ -189,6 +192,13 @@
     if ([coder containsValueForKey:@"NSHasVerticalScroller"]) _hasV = [coder decodeBoolForKey:@"NSHasVerticalScroller"];
     if ([coder containsValueForKey:@"NSHasHorizontalScroller"]) _hasH = [coder decodeBoolForKey:@"NSHasHorizontalScroller"];
     if ([coder containsValueForKey:@"NSAutohidesScrollers"]) _autohides = [coder decodeBoolForKey:@"NSAutohidesScrollers"];
+    if ([coder containsValueForKey:@"NSsFlags"]) {
+        int flags = [coder decodeIntForKey:@"NSsFlags"];
+        _borderType = (NSBorderType)(flags & 0x3);
+        _hasV = (flags & 0x10) != 0;
+        _hasH = (flags & 0x20) != 0;
+        _autohides = (flags & 0x200) != 0;
+    }
     if ([coder containsValueForKey:@"NSBorderType"])
         _borderType = (NSBorderType)[coder decodeIntegerForKey:@"NSBorderType"];
     if ([coder containsValueForKey:@"NSScrollerStyle"])
@@ -211,6 +221,11 @@
     id doc = [coder containsValueForKey:@"NSDocumentView"] ? [coder decodeObjectForKey:@"NSDocumentView"] : nil;
     if (!doc && [coder containsValueForKey:@"NSDocView"]) doc = [coder decodeObjectForKey:@"NSDocView"];
     if ([doc isKindOfClass:[NSView class]] && doc != self) self.documentView = doc;
+    /* (the header's clip view and the corner view are the table's to place) */
+    for (NSView *sub in [self.subviews copy])
+        if (sub != _clip && sub != _vScroller && sub != _hScroller &&
+            ([sub isKindOfClass:[NSClipView class]] || [sub isKindOfClass:[NSScroller class]]))
+            [sub removeFromSuperview];
     [self tile];
     return self;
 }
