@@ -337,6 +337,29 @@ static const void *d_CFBundleGetValueForInfoDictionaryKey(const void *bundle, co
 }
 DX_FN(CFBundleGetValueForInfoDictionaryKey);
 
+/* CFBundleVersion as a number: a plain one, or "1.2.3" with an optional
+ * stage "d4", "a4", "b4" or "f4" in the layout of a 'vers' resource. */
+static uint32_t d_CFBundleGetVersionNumber(const void *bundle) {
+    const void *v = d_CFBundleGetValueForInfoDictionaryKey(bundle, d___CFStringMakeConstantString("CFBundleVersion"));
+    char s[64];
+    if (!v || d_CFGetTypeID(v) != CF_STRING || !d_CFStringGetCString(v, s, sizeof s, 0x08000100)) return 0;
+    char *p;
+    unsigned long major = strtoul(s, &p, 10), minor = 0, fix = 0, build = 0xff;
+    if (p == s) return 0;
+    if (!*p) return (uint32_t)major;
+    if (*p == '.') minor = strtoul(p + 1, &p, 10);
+    if (*p == '.') fix = strtoul(p + 1, &p, 10);
+    unsigned stage = 0x80;
+    if (*p) {
+        stage = *p == 'd' ? 0x20 : *p == 'a' ? 0x40 : *p == 'b' ? 0x60 : *p == 'f' ? 0x80 : 0;
+        if (!stage) return 0;
+        build = strtoul(p + 1, NULL, 10);
+    }
+    if (major > 99 || minor > 9 || fix > 9 || build > 0xff) return 0;
+    return (uint32_t)((major / 10) << 28 | (major % 10) << 24 | minor << 20 | fix << 16 | stage << 8 | build);
+}
+DX_FN(CFBundleGetVersionNumber);
+
 static const void *d_CFBundleGetBundleWithIdentifier(const struct cf_string *bundleID) {
     if (!bundleID || !have_msg()) return NULL;
     id bcls = cls("NSBundle");
