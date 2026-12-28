@@ -33,6 +33,7 @@ static NSMutableDictionary *props(NSApplication *a) {
 static NSWindow *modal_window;
 static NSModalResponse modal_response;
 static BOOL modal_running;
+static BOOL updating_windows;
 
 @implementation NSApplication (BittenApplicationState)
 - (NSApplicationActivationPolicy)activationPolicy {
@@ -161,8 +162,29 @@ static NSMutableArray *modal_stack;
 - (void)replyToApplicationShouldTerminate:(BOOL)shouldTerminate {
     if (shouldTerminate) exit(0);
 }
-- (void)updateWindows {}
-- (void)setWindowsNeedUpdate:(BOOL)needUpdate {}
+/* After events, and when setWindowsNeedUpdate: asks: each visible window
+ * updates and its toolbar validates its items. Timers and drawing alone do
+ * not bring it about, as on macOS. */
+- (void)updateWindows {
+    updating_windows = YES;
+    for (NSWindow *w in self.windows) {
+        if (!w.isVisible) continue;
+        [w _bn_tell:NSWindowDidUpdateNotification delegate:@selector(windowDidUpdate:)];
+        NSView *toolbar = w._bn_toolbarView;
+        if ([toolbar respondsToSelector:@selector(_bn_validateItems)])
+            ((void (*)(id, SEL))objc_msgSend)(toolbar, @selector(_bn_validateItems));
+    }
+    updating_windows = NO;
+}
+- (void)setWindowsNeedUpdate:(BOOL)needUpdate {
+    static BOOL queued;
+    if (!needUpdate || queued || updating_windows) return;
+    queued = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        queued = NO;
+        [self updateWindows];
+    });
+}
 - (void)arrangeInFront:(id)sender {
     for (NSWindow *w in self.windows) if (w.isVisible) [w orderFront:nil];
 }

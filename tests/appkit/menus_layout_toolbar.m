@@ -151,11 +151,13 @@ static void test_table_drag_mask(void) {
  * not again by the drawing that follows. */
 @interface RedrawingItem : NSToolbarItem
 @property int validations;
+@property BOOL off;
 @end
 @implementation RedrawingItem
 - (void)validate {
     self.validations++;
     self.view.needsDisplay = YES;
+    self.enabled = !self.off;
 }
 @end
 @interface RedrawingToolbar : NSObject <NSToolbarDelegate>
@@ -184,6 +186,22 @@ static void test_toolbar_validation_settles(void) {
     for (int i = 0; i < 50; i++) dispatch_async(dispatch_get_main_queue(), ^{ turns++; });
     [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
     CHECK(turns == 50 && d.item.validations >= 1 && d.item.validations < 10);
+
+    /* A change no event brought about reaches the item when the app asks. */
+    int before = d.item.validations;
+    d.item.off = YES;
+    [NSApp setWindowsNeedUpdate:YES];
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    CHECK(d.item.validations > before && d.item.validations < before + 10);
+    CHECK(!d.item.isEnabled && !((NSButton *)d.item.view).isEnabled);
+
+    /* Enabling a control redraws it, and only when that changes it. */
+    NSButton *b = (NSButton *)d.item.view;
+    b.needsDisplay = NO;
+    b.enabled = NO;
+    CHECK(!b.needsDisplay);
+    b.enabled = YES;
+    CHECK(b.needsDisplay);
     [w close];
 }
 
