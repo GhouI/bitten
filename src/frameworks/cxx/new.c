@@ -16,13 +16,17 @@
 
 /* ---- operator new / operator delete ---- */
 
-static void *must(void *p, size_t n) {
-    if (!p && n) {
-        fprintf(stderr, "bitten: operator new(%zu) failed (std::bad_alloc)\n", n);
-        abort();
-    }
-    return p;
+typedef void (*new_handler)(void);
+static new_handler current_new_handler;
+static new_handler d_set_new_handler(new_handler f) {
+    return __atomic_exchange_n(&current_new_handler, f, __ATOMIC_ACQ_REL);
 }
+DX_EXPORT("__ZSt15set_new_handlerPFvvE", d_set_new_handler);
+static new_handler d_get_new_handler(void) { return __atomic_load_n(&current_new_handler, __ATOMIC_ACQUIRE); }
+DX_EXPORT("__ZSt15get_new_handlerv", d_get_new_handler);
+static const char d_nothrow;
+DX_EXPORT("__ZSt7nothrow", &d_nothrow);
+
 static void *aligned(size_t n, size_t align) {
     if (align < sizeof(void *)) align = sizeof(void *);
     void *p = NULL;
@@ -30,9 +34,23 @@ static void *aligned(size_t n, size_t align) {
     return p;
 }
 
-static void *d_new(size_t n) { return must(malloc(n ? n : 1), n); }
+/* The new-handler frees something, throws, or is absent. */
+static void run_new_handler(void) {
+    new_handler f = d_get_new_handler();
+    if (!f) dx_cxx_throw_bad_alloc();
+    f();
+}
+static void *d_new(size_t n) {
+    void *p;
+    while (!(p = malloc(n ? n : 1))) run_new_handler();
+    return p;
+}
 static void *d_new_nothrow(size_t n, const void *tag) { (void)tag; return malloc(n ? n : 1); }
-static void *d_new_aligned(size_t n, size_t align) { return must(aligned(n, align), n); }
+static void *d_new_aligned(size_t n, size_t align) {
+    void *p;
+    while (!(p = aligned(n, align))) run_new_handler();
+    return p;
+}
 static void *d_new_aligned_nothrow(size_t n, size_t align, const void *tag) { (void)tag; return aligned(n, align); }
 static void d_delete(void *p) { free(p); }
 static void d_delete_sized(void *p, size_t n) { (void)n; free(p); }
@@ -105,12 +123,6 @@ static void d___cxa_pure_virtual(void) {
     abort();
 }
 DX_EXPORT("___cxa_pure_virtual", d___cxa_pure_virtual);
-
-static void d_std_terminate(void) {
-    fprintf(stderr, "bitten: std::terminate() called\n");
-    abort();
-}
-DX_EXPORT("__ZSt9terminatev", d_std_terminate);
 
 /* ---- libc++ mutex, recursive_mutex, condition_variable ----
  * Darwin pthread_mutex_t is 64 bytes (Linux is 40), pthread_cond_t is 48 bytes
@@ -518,24 +530,6 @@ DX_EXPORT("__ZNSt3__112bad_weak_ptrD1Ev", d_cxx_bad_weak_dtor);
 DX_EXPORT("__ZNSt3__112bad_weak_ptrD2Ev", d_cxx_bad_weak_dtor);
 DX_EXPORT("__ZTINSt3__112bad_weak_ptrE", &d_cxx_bad_weak_ti);
 DX_EXPORT("__ZTVNSt3__112bad_weak_ptrE", d_cxx_bad_weak_vtable);
-
-/* ---- std::exception_ptr (8-byte pointer wrapper) ---- */
-struct cxx_ex_ptr { void *ptr; };
-static void d_ex_ptr_copy(struct cxx_ex_ptr *self, const struct cxx_ex_ptr *other) {
-    if (self) self->ptr = other ? other->ptr : NULL;
-}
-static struct cxx_ex_ptr *d_ex_ptr_assign(struct cxx_ex_ptr *self, const struct cxx_ex_ptr *other) {
-    if (self) self->ptr = other ? other->ptr : NULL;
-    return self;
-}
-static void d_ex_ptr_dtor(struct cxx_ex_ptr *self) {
-    if (self) self->ptr = NULL;
-}
-DX_EXPORT("__ZNSt13exception_ptrC1ERKS_", d_ex_ptr_copy);
-DX_EXPORT("__ZNSt13exception_ptrC2ERKS_", d_ex_ptr_copy);
-DX_EXPORT("__ZNSt13exception_ptraSERKS_", d_ex_ptr_assign);
-DX_EXPORT("__ZNSt13exception_ptrD1Ev", d_ex_ptr_dtor);
-DX_EXPORT("__ZNSt13exception_ptrD2Ev", d_ex_ptr_dtor);
 
 /* ---- libc++ __assoc_sub_state, future<void>, promise<void> ---- */
 struct cxx_assoc_sub_state {

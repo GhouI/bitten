@@ -49,6 +49,9 @@ void objc_disposeClassPair(Class cls);
 id objc_constructInstance(Class cls, void *bytes);
 void *objc_destructInstance(id obj);
 void objc_enumerationMutation(id obj);
+void objc_setEnumerationMutationHandler(void (*handler)(id));
+typedef void (*objc_uncaught_exception_handler)(id);
+objc_uncaught_exception_handler objc_setUncaughtExceptionHandler(objc_uncaught_exception_handler handler);
 
 Class object_getClass(id obj);
 Class object_setClass(id obj, Class cls);
