@@ -141,8 +141,8 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
 - (BOOL)imageHugsTitle { return YES; }
 - (void)setImageHugsTitle:(BOOL)b {}
 - (NSBezelStyle)bezelStyle { return _bezelStyle; }
-- (void)setBezelStyle:(NSBezelStyle)s { _bezelStyle = s; }
-- (void)setButtonType:(NSButtonType)t { _type = t; }
+- (void)setBezelStyle:(NSBezelStyle)s { _bezelStyle = s; self.needsDisplay = YES; }
+- (void)setButtonType:(NSButtonType)t { _type = t; self.needsDisplay = YES; }
 - (NSControlStateValue)state { return _state; }
 - (void)setState:(NSControlStateValue)s {
     _state = s;
@@ -151,7 +151,7 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
 - (BOOL)allowsMixedState { return _allowsMixed; }
 - (void)setAllowsMixedState:(BOOL)b { _allowsMixed = b; }
 - (BOOL)isBordered { return _bordered; }
-- (void)setBordered:(BOOL)b { _bordered = b; }
+- (void)setBordered:(BOOL)b { _bordered = b; self.needsDisplay = YES; }
 - (BOOL)isTransparent { return _transparent; }
 - (void)setTransparent:(BOOL)b { _transparent = b; }
 - (BOOL)showsBorderOnlyWhileMouseInside { return _borderOnHover; }
@@ -159,7 +159,7 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
 - (BOOL)isSpringLoaded { return _springLoaded; }
 - (void)setSpringLoaded:(BOOL)b { _springLoaded = b; }
 - (NSColor *)contentTintColor { return _tint; }
-- (void)setContentTintColor:(NSColor *)c { _tint = c; }
+- (void)setContentTintColor:(NSColor *)c { _tint = c; self.needsDisplay = YES; }
 - (NSColor *)bezelColor { return _bezelColor; }
 - (void)setBezelColor:(NSColor *)c { _bezelColor = c; }
 - (NSString *)keyEquivalent { return _keyEquivalent; }
