@@ -137,7 +137,7 @@ HANDWRITTEN = {"NSImageCell", "NSNib", "NSResponder", "NSView", "NSWindow", "NSA
                "NSColor", "NSFont", "NSScreen", "NSGraphicsContext", "NSMenu",
                "NSMenuItem", "NSControl", "NSAppearance", "NSBezierPath", "NSWorkspace", "NSRunningApplication", "NSWorkspaceOpenConfiguration",
                "NSViewController", "NSWindowController", "NSImage", "NSImageRep", "NSBitmapImageRep",
-               "NSImageSymbolConfiguration", "NSPasteboard", "NSPasteboardItem", "NSColorSpace", "NSVisualEffectView", "NSAnimationContext", "NSShadow", "NSTrackingArea", "NSScroller", "NSClipView", "NSScrollView", "NSTextField", "NSImageView", "NSButton", "NSPopUpButton", "NSProgressIndicator", "NSSegmentedControl", "NSCursor", "NSParagraphStyle", "NSMutableParagraphStyle", "NSGradient", "NSSound", "NSHapticFeedbackManager", "NSAccessibilityCustomAction", "NSGestureRecognizer", "NSClickGestureRecognizer", "NSPressGestureRecognizer", "NSToolbar", "NSToolbarItem", "NSToolbarItemGroup", "NSMenuToolbarItem", "NSTitlebarAccessoryViewController", "NSPopover", "NSAlert", "NSStatusBar", "NSSplitViewController", "NSSplitViewItem", "NSText", "NSTextView", "NSTextAttachment", "NSTextContainer", "NSLayoutManager", "NSTextRange", "NSTextInputContext", "NSFontManager", "NSDraggingItem", "NSPanel", "NSSavePanel", "NSOpenPanel", "NSCell", "NSActionCell", "NSButtonCell", "NSPopUpButtonCell", "NSTextFieldCell", "NSColorWell", "NSTouchBar", "NSTouchBarItem", "NSCustomTouchBarItem", "NSGroupTouchBarItem", "NSPopoverTouchBarItem"}
+               "NSImageSymbolConfiguration", "NSPasteboard", "NSPasteboardItem", "NSColorSpace", "NSVisualEffectView", "NSAnimationContext", "NSShadow", "NSTrackingArea", "NSScroller", "NSClipView", "NSScrollView", "NSTextField", "NSImageView", "NSButton", "NSPopUpButton", "NSProgressIndicator", "NSSegmentedControl", "NSCursor", "NSParagraphStyle", "NSMutableParagraphStyle", "NSGradient", "NSSound", "NSHapticFeedbackManager", "NSAccessibilityCustomAction", "NSGestureRecognizer", "NSClickGestureRecognizer", "NSPressGestureRecognizer", "NSToolbar", "NSToolbarItem", "NSToolbarItemGroup", "NSMenuToolbarItem", "NSTitlebarAccessoryViewController", "NSPopover", "NSAlert", "NSStatusBar", "NSSplitViewController", "NSSplitViewItem", "NSText", "NSTextView", "NSTextAttachment", "NSTextContainer", "NSLayoutManager", "NSTextRange", "NSTextInputContext", "NSFontManager", "NSDraggingItem", "NSPanel", "NSSavePanel", "NSOpenPanel", "NSCell", "NSActionCell", "NSButtonCell", "NSPopUpButtonCell", "NSTextFieldCell", "NSStepperCell", "NSColorWell", "NSTouchBar", "NSTouchBarItem", "NSCustomTouchBarItem", "NSGroupTouchBarItem", "NSPopoverTouchBarItem"}
 
 NOTIFICATIONS = """
 NSTextDidChangeNotification NSTextDidBeginEditingNotification NSTextDidEndEditingNotification
@@ -175,6 +175,8 @@ NSMenuDidEndTrackingNotification NSMenuDidChangeItemNotification NSMenuDidBeginT
 NSMenuDidAddItemNotification NSFontSetChangedNotification
 NSAccessibilityValueChangedNotification NSAccessibilityTitleChangedNotification
 NSAccessibilitySelectedTextChangedNotification NSAccessibilityAnnouncementRequestedNotification
+NSColorPanelColorDidChangeNotification NSWindowDidChangeBackingPropertiesNotification
+NSControlTintDidChangeNotification NSTableViewSelectionDidChangeNotification NSWorkspaceDidUnmountNotification
 """.split()
 
 # String constants whose value is their own name (Apple's convention for
@@ -183,7 +185,7 @@ NSAccessibilitySelectedTextChangedNotification NSAccessibilityAnnouncementReques
 ATTRIBUTED_STRING_KEYS = """
 NSParagraphStyleAttributeName NSForegroundColorAttributeName NSFontAttributeName
 NSUnderlineStyleAttributeName NSBaselineOffsetAttributeName NSBackgroundColorAttributeName
-NSShadowAttributeName
+NSShadowAttributeName NSObliquenessAttributeName NSStrikethroughStyleAttributeName NSUnderlineColorAttributeName
 """.split()
 
 STRINGS = """
@@ -217,6 +219,23 @@ NSAccessibilityChildrenAttribute NSAccessibilityPositionAttribute NSAccessibilit
 NSAccessibilityOrientationAttribute NSAccessibilityMinimizedAttribute NSAccessibilityMainAttribute
 NSAccessibilityHiddenAttribute NSAccessibilityFocusedWindowAttribute
 NSAccessibilityCloseButtonAttribute NSAccessibilityFullScreenButtonAttribute
+NSAccessibilityCellRole NSAccessibilityCheckBoxRole NSAccessibilityColorWellRole NSAccessibilityColumnRole
+NSAccessibilityComboBoxRole NSAccessibilityGrowAreaRole NSAccessibilityIncrementorRole NSAccessibilityLinkRole
+NSAccessibilityMenuBarRole NSAccessibilityMenuButtonRole NSAccessibilityMenuItemRole NSAccessibilityMenuRole
+NSAccessibilityOutlineRole NSAccessibilityPopUpButtonRole NSAccessibilityProgressIndicatorRole
+NSAccessibilityScrollBarRole NSAccessibilitySliderRole NSAccessibilityTableRole NSAccessibilityTextFieldRole
+NSAccessibilityToolbarRole NSAccessibilityValueIndicatorRole NSAccessibilitySearchFieldSubrole
+NSAccessibilitySecureTextFieldSubrole NSAccessibilitySwitchSubrole NSAccessibilityTabButtonSubrole
+NSAccessibilityDecrementAction NSAccessibilityIncrementAction NSAccessibilityPressAction
+NSAccessibilityRaiseAction NSAccessibilityShowMenuAction NSAccessibilityFocusedAttribute
+NSAccessibilityValueAttribute NSAccessibilityTitleAttribute NSAccessibilityDescriptionAttribute
+NSAccessibilityMinimizeButtonAttribute NSAccessibilityZoomButtonAttribute
+NSAccessibilitySelectedTextRangeAttribute NSAccessibilityAttributedStringForRangeParameterizedAttribute
+NSAccessibilityBoundsForRangeParameterizedAttribute NSAccessibilityLineForIndexParameterizedAttribute
+NSAccessibilityRangeForLineParameterizedAttribute NSAccessibilityRangeForPositionParameterizedAttribute
+NSAccessibilityStringForRangeParameterizedAttribute NSAccessibilityStyleRangeForIndexParameterizedAttribute
+NSFileContentsPboardType NSHTMLTextDocumentType NSImageHintUserInterfaceLayoutDirection NSImageNameComputer
+NSCharacterEncodingDocumentOption NSWorkspaceRecycleOperation
 """.split()
 
 # Documented values that are not simply the constant's name.
@@ -278,6 +297,58 @@ STRING_VALUES = {
     "NSAccessibilityFocusedWindowAttribute": "AXFocusedWindow",
     "NSAccessibilityCloseButtonAttribute": "AXCloseButton",
     "NSAccessibilityFullScreenButtonAttribute": "AXFullScreenButton",
+    "NSAccessibilityCellRole": "AXCell",
+    "NSAccessibilityCheckBoxRole": "AXCheckBox",
+    "NSAccessibilityColorWellRole": "AXColorWell",
+    "NSAccessibilityColumnRole": "AXColumn",
+    "NSAccessibilityComboBoxRole": "AXComboBox",
+    "NSAccessibilityGrowAreaRole": "AXGrowArea",
+    "NSAccessibilityIncrementorRole": "AXIncrementor",
+    "NSAccessibilityLinkRole": "AXLink",
+    "NSAccessibilityMenuBarRole": "AXMenuBar",
+    "NSAccessibilityMenuButtonRole": "AXMenuButton",
+    "NSAccessibilityMenuItemRole": "AXMenuItem",
+    "NSAccessibilityMenuRole": "AXMenu",
+    "NSAccessibilityOutlineRole": "AXOutline",
+    "NSAccessibilityPopUpButtonRole": "AXPopUpButton",
+    "NSAccessibilityProgressIndicatorRole": "AXProgressIndicator",
+    "NSAccessibilityScrollBarRole": "AXScrollBar",
+    "NSAccessibilitySliderRole": "AXSlider",
+    "NSAccessibilityTableRole": "AXTable",
+    "NSAccessibilityTextFieldRole": "AXTextField",
+    "NSAccessibilityToolbarRole": "AXToolbar",
+    "NSAccessibilityValueIndicatorRole": "AXValueIndicator",
+    "NSAccessibilitySearchFieldSubrole": "AXSearchField",
+    "NSAccessibilitySecureTextFieldSubrole": "AXSecureTextField",
+    "NSAccessibilitySwitchSubrole": "AXSwitch",
+    "NSAccessibilityTabButtonSubrole": "AXTabButton",
+    "NSAccessibilityDecrementAction": "AXDecrement",
+    "NSAccessibilityIncrementAction": "AXIncrement",
+    "NSAccessibilityPressAction": "AXPress",
+    "NSAccessibilityRaiseAction": "AXRaise",
+    "NSAccessibilityShowMenuAction": "AXShowMenu",
+    "NSAccessibilityFocusedAttribute": "AXFocused",
+    "NSAccessibilityValueAttribute": "AXValue",
+    "NSAccessibilityTitleAttribute": "AXTitle",
+    "NSAccessibilityDescriptionAttribute": "AXDescription",
+    "NSAccessibilityMinimizeButtonAttribute": "AXMinimizeButton",
+    "NSAccessibilityZoomButtonAttribute": "AXZoomButton",
+    "NSAccessibilitySelectedTextRangeAttribute": "AXSelectedTextRange",
+    "NSAccessibilityAttributedStringForRangeParameterizedAttribute": "AXAttributedStringForRange",
+    "NSAccessibilityBoundsForRangeParameterizedAttribute": "AXBoundsForRange",
+    "NSAccessibilityLineForIndexParameterizedAttribute": "AXLineForIndex",
+    "NSAccessibilityRangeForLineParameterizedAttribute": "AXRangeForLine",
+    "NSAccessibilityRangeForPositionParameterizedAttribute": "AXRangeForPosition",
+    "NSAccessibilityStringForRangeParameterizedAttribute": "AXStringForRange",
+    "NSAccessibilityStyleRangeForIndexParameterizedAttribute": "AXStyleRangeForIndex",
+    "NSFileContentsPboardType": "NXFileContentsPboardType",
+    "NSHTMLTextDocumentType": "NSHTML",
+    "NSImageNameComputer": "NSComputer",
+    "NSCharacterEncodingDocumentOption": "CharacterEncoding",
+    "NSWorkspaceRecycleOperation": "recycle",
+    "NSObliquenessAttributeName": "NSObliqueness",
+    "NSStrikethroughStyleAttributeName": "NSStrikethrough",
+    "NSUnderlineColorAttributeName": "NSUnderlineColor",
 }
 
 # CGFloat constants (NSFontWeight values are the documented weights).

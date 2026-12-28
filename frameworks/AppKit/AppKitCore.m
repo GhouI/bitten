@@ -1028,6 +1028,14 @@ static NSEventModifierFlags current_flags;
     e->_keyCode = code;
     return e;
 }
+- (void)_bn_setType:(NSEventType)type location:(NSPoint)location flags:(NSEventModifierFlags)flags
+          timestamp:(NSTimeInterval)time windowNumber:(NSInteger)number {
+    _type = type;
+    _location = location;
+    _flags = flags;
+    _timestamp = time;
+    _windowNumber = number;
+}
 - (NSEventType)type { return _type; }
 - (NSEventModifierFlags)modifierFlags { return _flags; }
 - (NSTimeInterval)timestamp { return _timestamp; }
@@ -1133,22 +1141,32 @@ static const struct { unsigned short code; char plain, shifted; } bn_us_keys[] =
 }
 /* The fixed named colours (the system colours that change with the
  * appearance are in AppKitDynamicColor.m). */
-+ (NSColor *)blackColor { return [self colorWithWhite:0 alpha:1]; }
-+ (NSColor *)whiteColor { return [self colorWithWhite:1 alpha:1]; }
-+ (NSColor *)clearColor { return [self colorWithWhite:0 alpha:0]; }
-+ (NSColor *)grayColor { return [self colorWithWhite:0.5 alpha:1]; }
-+ (NSColor *)lightGrayColor { return [self colorWithWhite:2.0 / 3.0 alpha:1]; }
-+ (NSColor *)darkGrayColor { return [self colorWithWhite:1.0 / 3.0 alpha:1]; }
-+ (NSColor *)redColor { return [self colorWithSRGBRed:1 green:0 blue:0 alpha:1]; }
-+ (NSColor *)greenColor { return [self colorWithSRGBRed:0 green:1 blue:0 alpha:1]; }
-+ (NSColor *)blueColor { return [self colorWithSRGBRed:0 green:0 blue:1 alpha:1]; }
-+ (NSColor *)cyanColor { return [self colorWithSRGBRed:0 green:1 blue:1 alpha:1]; }
-+ (NSColor *)magentaColor { return [self colorWithSRGBRed:1 green:0 blue:1 alpha:1]; }
-+ (NSColor *)yellowColor { return [self colorWithSRGBRed:1 green:1 blue:0 alpha:1]; }
-+ (NSColor *)orangeColor { return [self colorWithSRGBRed:1 green:0.5 blue:0 alpha:1]; }
-+ (NSColor *)purpleColor { return [self colorWithSRGBRed:0.5 green:0 blue:0.5 alpha:1]; }
-+ (NSColor *)brownColor { return [self colorWithSRGBRed:0.6 green:0.4 blue:0.2 alpha:1]; }
-+ (NSColor *)controlAccentColor { return [self colorWithSRGBRed:0 green:0.48 blue:1 alpha:1]; }
+/* One object each, as on macOS: programs keep them without retaining them. */
+#define FIXED_COLOR(name, value)       \
+    +(NSColor *)name {                 \
+        static NSColor *color;         \
+        static dispatch_once_t once;   \
+        dispatch_once(&once, ^{        \
+            color = value;             \
+        });                            \
+        return color;                  \
+    }
+FIXED_COLOR(blackColor, [NSColor colorWithWhite:0 alpha:1])
+FIXED_COLOR(whiteColor, [NSColor colorWithWhite:1 alpha:1])
+FIXED_COLOR(clearColor, [NSColor colorWithWhite:0 alpha:0])
+FIXED_COLOR(grayColor, [NSColor colorWithWhite:0.5 alpha:1])
+FIXED_COLOR(lightGrayColor, [NSColor colorWithWhite:2.0 / 3.0 alpha:1])
+FIXED_COLOR(darkGrayColor, [NSColor colorWithWhite:1.0 / 3.0 alpha:1])
+FIXED_COLOR(redColor, [NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1])
+FIXED_COLOR(greenColor, [NSColor colorWithSRGBRed:0 green:1 blue:0 alpha:1])
+FIXED_COLOR(blueColor, [NSColor colorWithSRGBRed:0 green:0 blue:1 alpha:1])
+FIXED_COLOR(cyanColor, [NSColor colorWithSRGBRed:0 green:1 blue:1 alpha:1])
+FIXED_COLOR(magentaColor, [NSColor colorWithSRGBRed:1 green:0 blue:1 alpha:1])
+FIXED_COLOR(yellowColor, [NSColor colorWithSRGBRed:1 green:1 blue:0 alpha:1])
+FIXED_COLOR(orangeColor, [NSColor colorWithSRGBRed:1 green:0.5 blue:0 alpha:1])
+FIXED_COLOR(purpleColor, [NSColor colorWithSRGBRed:0.5 green:0 blue:0.5 alpha:1])
+FIXED_COLOR(brownColor, [NSColor colorWithSRGBRed:0.6 green:0.4 blue:0.2 alpha:1])
+FIXED_COLOR(controlAccentColor, [NSColor colorWithSRGBRed:0 green:0.48 blue:1 alpha:1])
 + (NSColor *)selectedContentBackgroundColor { return [self controlAccentColor]; }
 @end
 
