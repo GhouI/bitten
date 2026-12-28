@@ -33,6 +33,16 @@ display. clang, LLVM's `ld64.lld` and the open-source Swift compiler build
 bitten's Mach-O libraries; Go also produces test programs. Compiling an
 uncached Metal shader needs Python and a compatible clang at runtime.
 
+### OpenGL is the host's, through EGL
+OpenGL is the same specification on both systems with the same C calling
+convention, and Linux has complete implementations: Mesa (which also draws
+on the CPU) and the GPU vendors' drivers. bitten binds each `gl` call to the
+host's and writes what is Apple's own: CGL, GLU, the `APPLE` extensions and
+AppKit's classes. This is the same line as libcurl and OpenAL: a host
+facility behind a Darwin interface. Contexts draw off screen and a finished
+frame is copied into the view's window, so the browser and X11 displays both
+work and OpenGL never needs a Linux window. The cost is that copy.
+
 ### Implement macOS libraries natively, not by running Apple's
 The alternative design keeps Apple's own userland (`libSystem.dylib`,
 Foundation, ...) and emulates only the kernel beneath it. That needs Apple's
