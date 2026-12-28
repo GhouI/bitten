@@ -127,6 +127,19 @@ on Wayland this uses Xwayland, not a native Wayland client. Xlib headers
 enable the back end at build time. Only selecting it loads `libX11.so.6`;
 if it cannot start, `mrun` falls back to the browser.
 
+### A C++ standard library of our own, not LLVM's
+macOS programs import several hundred functions from `libc++.1.dylib`: string
+and stream members, locale facets, number parsing. Building LLVM's libc++ for
+the Mach-O target would have supplied them. The owner chose instead to have
+one abstract library of bitten's own cover those areas, with no LLVM code in
+it. `frameworks/libcxx` is written as a whole library, by area, rather than
+by collecting the symbols one app misses, so the next app finds them too.
+
+It replaced C functions that built C++ objects by hand. C++ source gets
+vtables, RTTI, construction order and mangled names from the compiler, and
+`char` and `wchar_t` from one template. LLVM's published list of symbol names
+served to measure coverage; it is not in the repository.
+
 ## Dead ends and corrections
 
 - **`LC_UNIXTHREAD` means "static binary".** Wrong. Go's linker emits it for

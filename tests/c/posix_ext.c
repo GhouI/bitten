@@ -9,6 +9,8 @@ int sem_init(sem_t *, int, unsigned);
 int pthread_atfork(void (*)(void), void (*)(void), void (*)(void));
 int fork(void), waitpid(int, int *, int), getpid(void);
 void _exit(int) __attribute__((noreturn));
+double strtod(const char *, char **);
+long strtol(const char *, char **, int);
 double strtod_l(const char *, char **, void *);
 unsigned long long strtoull_l(const char *, char **, int, void *);
 int swprintf(int *, size_t, const int *, ...);
@@ -103,6 +105,12 @@ int main(void) {
         CHECK(notify_cancel(reuse) == 0 && close(second) == 0 && second == first);
     }
     CHECK(strtoull_l("ff", NULL, 16, NULL) == 255);
+    errno = 0;
+    CHECK(strtol("99999999999999999999", NULL, 10) == 0x7fffffffffffffff && errno == 34); /* ERANGE */
+    errno = 0;
+    CHECK(strtod("1e999", NULL) > 1e308 && errno == 34);
+    errno = 0;
+    CHECK(strtol("12", NULL, 10) == 12 && errno == 0);
     int wide[16];
     static const int format[] = {'%', 'd', '!', 0};
     CHECK(swprintf(wide, 16, format, 12) == 3 && wide[0] == '1' && wide[2] == '!');

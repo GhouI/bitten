@@ -298,10 +298,11 @@ int main(void) {
     CHECK(aq_ctx == 1 && aq_callbacks >= 1);
 
     /* 10. libc++ locale, __next_prime, basic_string extras, random_device. */
-    cxx_loc_t l1 = { (void *)1 }, l2 = { (void *)2 };
+    cxx_loc_t l1 = { (void *)1 }, l2 = { (void *)2 }, l3 = { (void *)3 };
     cxx_loc_ctor_name(&l1, "C");
     cxx_loc_ctor_name(&l2, "en_US.UTF-8");
-    CHECK(cxx_loc_eq(&l1, &l2));
+    cxx_loc_ctor_name(&l3, "en_US.UTF-8");
+    CHECK(cxx_loc_eq(&l2, &l3) && !cxx_loc_eq(&l1, &l2)); /* equal by name */
     CHECK(cxx_loc_has_facet(&l1, &cxx_ctype_id));
     CHECK(cxx_next_prime(1) == 2 && cxx_next_prime(10) == 11 && cxx_next_prime(100) == 101);
     cxx_str_t cs = {{0}};
@@ -319,17 +320,15 @@ int main(void) {
     void **cout_vptr = *(void ***)((void *)&cxx_std_cout);
     CHECK(cout_vptr != 0 && (long)cout_vptr[-3] == 8);
     void *cout_ios = (char *)&cxx_std_cout + (long)cout_vptr[-3];
-    cxx_loc_t got_loc = { (void *)0xdead }, prev_loc = { (void *)0xbeef };
-    cxx_loc_t new_loc = { (void *)0x1234 };
+    cxx_loc_t got_loc = { (void *)0xdead }, prev_loc = { (void *)0xbeef }, first_loc = { (void *)0xf00d };
+    cxx_ios_getloc(&first_loc, cout_ios);
+    CHECK(first_loc.imp && first_loc.imp != (void *)0xf00d);
+    cxx_ios_imbue(&prev_loc, cout_ios, &l2);
+    CHECK(prev_loc.imp == first_loc.imp);
     cxx_ios_getloc(&got_loc, cout_ios);
-    CHECK(got_loc.imp == 0);
-    cxx_ios_imbue(&prev_loc, cout_ios, &new_loc);
-    CHECK(prev_loc.imp == 0);
-    cxx_ios_getloc(&got_loc, cout_ios);
-    CHECK(got_loc.imp == (void *)0x1234);
-    cxx_loc_t reset_loc = { 0 };
-    cxx_ios_imbue(&prev_loc, cout_ios, &reset_loc);
-    CHECK(prev_loc.imp == (void *)0x1234);
+    CHECK(got_loc.imp == l2.imp && l2.imp != first_loc.imp);
+    cxx_ios_imbue(&prev_loc, cout_ios, &first_loc);
+    CHECK(prev_loc.imp == l2.imp);
     CHECK(&cxx_std_cerr != 0);
 
     puts("c regressions ok");
