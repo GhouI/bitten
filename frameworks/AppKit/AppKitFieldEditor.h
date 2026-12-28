@@ -14,6 +14,7 @@ enum {
 NSString *bn_bullets(NSUInteger n);
 /* Whether a colour is one that turns white on a selected row. */
 BOOL bn_is_text_color(NSColor *c);
+NSAttributedString *bn_dressed(NSAttributedString *own, NSDictionary *otherwise); /* attributes for where it has none */
 
 @interface NSTextView (BittenFieldEditor)
 /* Shows a bullet for each character and never copies its text. */
@@ -34,6 +35,8 @@ BOOL bn_is_text_color(NSColor *c);
 /* On a selected row, where text is white. */
 - (void)_bn_setOnSelection:(BOOL)b;
 - (NSColor *)_bn_drawnColor;
+- (NSString *)_bn_shownPlaceholder;
+- (NSAttributedString *)_bn_shownString;
 - (void)_bn_editingEndedBy:(NSInteger)movement in:(NSWindow *)window;
 - (void)_bn_setSendsActionOnEndEditing:(BOOL)b;
 - (void)textDidChange:(NSNotification *)n;

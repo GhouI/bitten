@@ -235,11 +235,12 @@ static NSLayoutConstraint *K(id a, NSLayoutAttribute aa, NSLayoutRelation r, id 
             [out addObject:K(self, trail, 0, views.lastObject, trail, inTrail, NSLayoutPriorityRequired)];
         }
     }
-    /* across it */
+    /* across it: as large as its largest view needs. A view's hold on its own
+     * size goes before the stack's on it, or a small one could be stretched. */
     for (NSView *v in views) {
         [out addObject:K(v, xlead, NSLayoutRelationGreaterThanOrEqual, self, xlead, inXLead, NSLayoutPriorityRequired)];
         [out addObject:K(self, xtrail, NSLayoutRelationGreaterThanOrEqual, v, xtrail, inXTrail, NSLayoutPriorityRequired)];
-        [out addObject:K(self, xsize, 0, v, xsize, inXLead + inXTrail, hugCross)];
+        [out addObject:K(self, xsize, 0, v, xsize, inXLead + inXTrail, MAX(1, hugCross - 1))];
         switch (_alignment) {
         case NSLayoutAttributeTop: case NSLayoutAttributeLeading: case NSLayoutAttributeLeft:
             [out addObject:K(v, xlead, 0, self, xlead, inXLead, NSLayoutPriorityRequired)];

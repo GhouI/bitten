@@ -1,5 +1,6 @@
-/* ImageIO's image destinations: PNG files, of one image. Other types cannot
- * be written, and creating a destination for one fails. */
+/* ImageIO's image destinations: PNG files, of one image, and TIFF files, of
+ * several. Other types cannot be written, and creating a destination for one
+ * fails. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -140,29 +141,42 @@ static uint8_t *png(const struct cg_image *image, size_t *length) {
 struct cg_destination {
     struct cf_object base;
     struct cg_consumer *to;
-    struct cg_image *image;
-    bool finished;
+    struct cg_image **images;
+    double (*dpi)[2];
+    size_t count, room;
+    bool tiff, finished;
 };
 static void destination_destroy(void *object) {
     struct cg_destination *d = object;
     if (d->to) d_CFRelease(d->to);
-    if (d->image) cg_release(d->image);
+    for (size_t i = 0; i < d->count; i++) cg_release(d->images[i]);
+    free(d->images);
+    free(d->dpi);
 }
 static const struct cf_ops destination_ops = {.destroy = destination_destroy};
 CF_TYPE_ID(CGImageDestination, CF_CG_IMAGE_DESTINATION);
 
-static const struct cf_array *one_type(void) {
-    const void *type = d___CFStringMakeConstantString("public.png");
-    return d_CFArrayCreate(NULL, &type, 1, &d_kCFTypeArrayCallBacks);
+static const struct cf_array *d_CGImageDestinationCopyTypeIdentifiers(void) {
+    const void *types[] = {d___CFStringMakeConstantString("public.png"), d___CFStringMakeConstantString("public.tiff")};
+    return d_CFArrayCreate(NULL, types, 2, &d_kCFTypeArrayCallBacks);
 }
-DX_EXPORT("_CGImageDestinationCopyTypeIdentifiers", one_type);
+DX_FN(CGImageDestinationCopyTypeIdentifiers);
+static bool is_tiff(const struct cf_string *type) { return type && d_CFEqual(type, d___CFStringMakeConstantString("public.tiff")); }
+static bool is_png(const struct cf_string *type) { return type && d_CFEqual(type, d___CFStringMakeConstantString("public.png")); }
 
 /* Takes the consumer over. */
 static struct cg_destination *destination(struct cg_consumer *to, const struct cf_string *type, size_t count) {
-    bool usable = to && type && count == 1 && d_CFEqual(type, d___CFStringMakeConstantString("public.png"));
+    bool usable = to && (is_tiff(type) ? count > 0 && count < 4096 : is_png(type) && count == 1);
     struct cg_destination *d = usable ? cf_alloc(NULL, sizeof *d, CF_CG_IMAGE_DESTINATION, &destination_ops) : NULL;
-    if (d) d->to = to;
-    else if (to) d_CFRelease(to);
+    if (!d) {
+        if (to) d_CFRelease(to);
+        return NULL;
+    }
+    d->to = to;
+    d->tiff = is_tiff(type);
+    d->images = calloc(count, sizeof *d->images);
+    d->dpi = calloc(count, sizeof *d->dpi);
+    d->room = d->images && d->dpi ? count : 0;
     return d;
 }
 static struct cg_destination *d_CGImageDestinationCreateWithDataConsumer(struct cg_consumer *to, const struct cf_string *type,
@@ -180,15 +194,20 @@ DX_FN(CGImageDestinationCreateWithData);
 static struct cg_destination *d_CGImageDestinationCreateWithURL(const void *url, const struct cf_string *type, size_t count,
                                                                 const void *options) {
     (void)options;
-    if (!type || !d_CFEqual(type, d___CFStringMakeConstantString("public.png"))) return NULL; /* before the file is made */
+    if (!is_png(type) && !is_tiff(type)) return NULL; /* before the file is made */
     return destination(d_CGDataConsumerCreateWithURL(url), type, count);
 }
 DX_FN(CGImageDestinationCreateWithURL);
 static void d_CGImageDestinationSetProperties(struct cg_destination *d, const void *properties) { (void)d; (void)properties; }
 DX_FN(CGImageDestinationSetProperties);
+extern const struct cf_string *d_kCGImagePropertyDPIWidth, *d_kCGImagePropertyDPIHeight;
 static void d_CGImageDestinationAddImage(struct cg_destination *d, struct cg_image *image, const void *properties) {
-    (void)properties;
-    if (d && image && !d->image) d->image = cg_retain(image);
+    if (!d || !image || d->count == d->room) return;
+    const void *across = properties ? d_CFDictionaryGetValue(properties, d_kCGImagePropertyDPIWidth) : NULL,
+               *down = properties ? d_CFDictionaryGetValue(properties, d_kCGImagePropertyDPIHeight) : NULL;
+    if (across) d_CFNumberGetValue(across, 13 /* double */, &d->dpi[d->count][0]);
+    if (down) d_CFNumberGetValue(down, 13, &d->dpi[d->count][1]);
+    d->images[d->count++] = cg_retain(image);
 }
 DX_FN(CGImageDestinationAddImage);
 struct cg_image *d_CGImageSourceCreateImageAtIndex(struct cg_image_source *, size_t, const void *);
@@ -200,10 +219,10 @@ static void d_CGImageDestinationAddImageFromSource(struct cg_destination *d, str
 }
 DX_FN(CGImageDestinationAddImageFromSource);
 static bool d_CGImageDestinationFinalize(struct cg_destination *d) {
-    if (!d || d->finished || !d->image || !d->image->rgba) return false;
+    if (!d || d->finished || !d->count || !d->images[0]->rgba) return false;
     d->finished = true;
     size_t n = 0;
-    uint8_t *bytes = png(d->image, &n);
+    uint8_t *bytes = d->tiff ? cg_tiff_encode(d->images, (const double(*)[2])d->dpi, d->count, &n) : png(d->images[0], &n);
     bool written = bytes && put(d->to, bytes, n);
     free(bytes);
     return written;

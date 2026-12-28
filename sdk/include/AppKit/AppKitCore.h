@@ -1002,6 +1002,9 @@ typedef NS_ENUM(NSInteger, NSImageSymbolScale) {
 - (instancetype)initWithCGImage:(CGImageRef)cgImage;
 - (nullable instancetype)initWithData:(NSData *)data;
 + (nullable instancetype)imageRepWithData:(NSData *)data;
++ (NSArray<NSImageRep *> *)imageRepsWithData:(NSData *)data;
++ (nullable NSData *)TIFFRepresentationOfImageRepsInArray:(NSArray<NSImageRep *> *)array;
+- (nullable NSData *)TIFFRepresentation;
 - (nullable instancetype)initWithBitmapDataPlanes:(unsigned char *_Nullable *_Nullable)planes pixelsWide:(NSInteger)width
                                        pixelsHigh:(NSInteger)height bitsPerSample:(NSInteger)bps
                                   samplesPerPixel:(NSInteger)spp hasAlpha:(BOOL)alpha isPlanar:(BOOL)isPlanar

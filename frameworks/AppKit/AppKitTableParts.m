@@ -228,7 +228,7 @@
 
 static void set_background_style(NSView *v, NSInteger style) {
     for (NSView *s in v.subviews) {
-        if ([s isKindOfClass:[NSTextField class]]) [(NSTextField *)s _bn_setOnSelection:style == 1];
+        if ([s respondsToSelector:@selector(_bn_setOnSelection:)]) [(NSTextField *)s _bn_setOnSelection:style == 1];
         else if ([s isKindOfClass:[NSTableCellView class]]) ((NSTableCellView *)s).backgroundStyle = style;
         else set_background_style(s, style);
     }
@@ -254,7 +254,7 @@ static void set_background_style(NSView *v, NSInteger style) {
     NSInteger style = self.interiorBackgroundStyle;
     for (NSView *v in self.subviews) {
         if ([v isKindOfClass:[NSTableCellView class]]) ((NSTableCellView *)v).backgroundStyle = style;
-        else if ([v isKindOfClass:[NSTextField class]]) [(NSTextField *)v _bn_setOnSelection:style == 1];
+        else if ([v respondsToSelector:@selector(_bn_setOnSelection:)]) [(NSTextField *)v _bn_setOnSelection:style == 1];
     }
     self.needsDisplay = YES;
 }

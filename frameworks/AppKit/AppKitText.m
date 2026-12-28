@@ -298,11 +298,42 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
 }
 @end
 
+@interface NSButton (BittenCheck)
+- (BOOL)_bn_isCheck;
+@end
+@interface NSSlider (BittenVertical)
+- (BOOL)isVertical;
+@end
+@interface NSDatePicker : NSControl
+@end
+/* How firmly each kind of view keeps to its own size until it is told
+ * otherwise, across and down: Interface Builder leaves these out of a nib. */
+static NSSize default_hugging(NSView *v) {
+    const NSSize none = {250, 250}, height = {250, 750}, both = {750, 750};
+    if ([v isKindOfClass:[NSPopUpButton class]]) return height;
+    if ([v isKindOfClass:[NSButton class]]) {
+        NSButton *button = (NSButton *)v;
+        if (button._bn_isCheck) return none;
+        switch (button.bezelStyle) {
+        case NSBezelStyleHelpButton: return both;
+        case NSBezelStylePush: case NSBezelStyleToolbar: case NSBezelStyleAccessoryBarAction: case NSBezelStyleAccessoryBar:
+        case NSBezelStylePushDisclosure: case NSBezelStyleBadge: return height;
+        default: return none;
+        }
+    }
+    if ([v isKindOfClass:[NSStepper class]]) return both;
+    if ([v isKindOfClass:[NSSlider class]] && ((NSSlider *)v).isVertical) return NSMakeSize(750, 250);
+    return [v isKindOfClass:[NSTextField class]] || [v isKindOfClass:[NSSlider class]] || [v isKindOfClass:[NSScroller class]] ||
+                   [v isKindOfClass:[NSSegmentedControl class]] || [v isKindOfClass:[NSProgressIndicator class]] ||
+                   [v isKindOfClass:[NSDatePicker class]] || [v isKindOfClass:[NSPathControl class]] ? height : none;
+}
 @implementation NSView (BittenLayoutPriority)
 - (NSLayoutPriority)contentHuggingPriorityForOrientation:(NSLayoutConstraintOrientation)o {
     NSNumber *n = objc_getAssociatedObject(self, o ? @selector(setContentHuggingPriority:forOrientation:)
                                                    : @selector(contentHuggingPriorityForOrientation:));
-    return n ? n.floatValue : 250;
+    if (n) return n.floatValue;
+    NSSize hugging = default_hugging(self);
+    return o ? hugging.height : hugging.width;
 }
 - (void)setContentHuggingPriority:(NSLayoutPriority)p forOrientation:(NSLayoutConstraintOrientation)o {
     objc_setAssociatedObject(self, o ? @selector(setContentHuggingPriority:forOrientation:)
@@ -434,6 +465,8 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
 - (void)setPlaceholderString:(NSString *)s { _placeholder = [s copy]; }
 - (NSAttributedString *)placeholderAttributedString { return _placeholderAttributed; }
 - (void)setPlaceholderAttributedString:(NSAttributedString *)a { _placeholderAttributed = [a copy]; }
+/* What an empty field shows where the program gave it nothing to show. */
+- (NSString *)_bn_shownPlaceholder { return _placeholder; }
 - (CGFloat)preferredMaxLayoutWidth { return _preferredMaxWidth; }
 - (void)setPreferredMaxLayoutWidth:(CGFloat)w { _preferredMaxWidth = w; }
 - (id<NSTextFieldDelegate>)delegate { return _delegate; }
@@ -463,6 +496,10 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
                                                           attributes:@{NSFontAttributeName : self.font,
                                                                        NSForegroundColorAttributeName : [self _bn_drawnColor]}];
 }
+/* The text to show: with the field's font and colour where it brings none. */
+- (NSAttributedString *)_bn_shownString {
+    return bn_dressed(self.attributedStringValue, @{NSFontAttributeName : self.font, NSForegroundColorAttributeName : [self _bn_drawnColor]});
+}
 - (NSColor *)_bn_drawnColor {
     return _onSelection && bn_is_text_color(self.textColor) ? [NSColor alternateSelectedControlTextColor] : self.textColor;
 }
@@ -489,7 +526,7 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
 - (NSSize)_bn_sizeInWidth:(CGFloat)width {
     NSEdgeInsets e = self._bn_insets;
     CGFloat w = self._bn_wraps && width > 0 ? MAX(1, width - e.left - e.right) : 0;
-    NSAttributedString *a = self.attributedStringValue;
+    NSAttributedString *a = self._bn_shownString;
     if (!a.length && _placeholder) a = [[NSAttributedString alloc] initWithString:_placeholder
                                                                        attributes:@{NSFontAttributeName : self.font}];
     NSSize s = text_size(a, w, _maxLines);
@@ -500,7 +537,7 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
 - (void)drawRect:(NSRect)dirty {
     NSRect b = self.bounds;
     NSBezierPath *rounded = nil;
-    if (_bezeled && _bezelStyle == NSTextFieldRoundedBezel) {
+    if (_bezeled && self.bezelStyle == NSTextFieldRoundedBezel) {
         NSRect outline = NSInsetRect(b, 0.5, 0.5);
         if (outline.size.width > 0 && outline.size.height > 0) {
             CGFloat r = MAX(0, MIN(5, MIN(outline.size.width, outline.size.height) / 2));
@@ -523,11 +560,12 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
     if ([self _bn_editor].string.length) return;
     NSEdgeInsets e = self._bn_insets;
     NSRect r = NSMakeRect(e.left, e.top, b.size.width - e.left - e.right, b.size.height - e.top - e.bottom);
-    NSAttributedString *a = self.attributedStringValue;
+    NSAttributedString *a = self._bn_shownString;
     if (!a.length) {
+        NSString *placeholder = self._bn_shownPlaceholder;
         a = _placeholderAttributed;
-        if (!a && _placeholder)
-            a = [[NSAttributedString alloc] initWithString:_placeholder
+        if (!a && placeholder)
+            a = [[NSAttributedString alloc] initWithString:placeholder
                                                 attributes:@{NSFontAttributeName : self.font,
                                                              NSForegroundColorAttributeName : NSColor.placeholderTextColor}];
     }

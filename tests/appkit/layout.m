@@ -140,6 +140,23 @@ static NSView *lay_out(NSArray<NSString *> *formats, NSLayoutFormatOptions optio
     [host layoutSubtreeIfNeeded];
     return host;
 }
+/* Room to spare goes to the view that keeps less to its own size: a field and
+ * a button keep their heights, a plain view does not. */
+static void hugging(void) {
+    NSTextField *field = [NSTextField textFieldWithString:@"Name"];
+    NSButton *push = [NSButton buttonWithTitle:@"Go" target:nil action:NULL];
+    NSView *plain = auto_view();
+    field.translatesAutoresizingMaskIntoConstraints = push.translatesAutoresizingMaskIntoConstraints = NO;
+    CHECK([field contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationVertical] == 750);
+    CHECK([field contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationHorizontal] == 250);
+    CHECK([plain contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationVertical] == 250);
+    NSImageView *picture = [NSImageView imageViewWithImage:[[NSImage alloc] initWithSize:NSMakeSize(10, 10)]];
+    picture.translatesAutoresizingMaskIntoConstraints = NO;
+    lay_out(@[ @"V:|[picture][field][push]|", @"H:|[picture]|", @"H:|[field]|", @"H:|[push]|" ], 0, NSDictionaryOfVariableBindings(picture, field, push));
+    CHECK(fabs(field.frame.size.height - field.intrinsicContentSize.height) < 0.6);
+    CHECK(fabs(push.frame.size.height - push.intrinsicContentSize.height) < 0.6);
+    CHECK(picture.frame.size.height > 40);
+}
 static void visual_format(void) {
     NSView *a = auto_view(), *b = auto_view();
     NSDictionary *views = NSDictionaryOfVariableBindings(a, b);
@@ -208,6 +225,37 @@ static void leaving_views(void) {
     w.delegate = delegate;
     [w setContentSize:NSMakeSize(320, 100)];
     CHECK(delegate.width == 320);
+}
+
+/* Views of different sizes in a stack keep each their own across it; one
+ * that asks for no size is as large as the stack. */
+static void sizes_across_a_stack(void) {
+    NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+    NSStackView *stack = [NSStackView new];
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.alignment = NSLayoutAttributeLeading;
+    for (NSString *title in @[ @"One", @"A longer title" ]) {
+        NSButton *b = [NSButton buttonWithTitle:title target:nil action:NULL];
+        b.bordered = NO;                    /* asks for less than the frame it was made with */
+        [stack addArrangedSubview:b];
+    }
+    NSTextField *yielding = [NSTextField labelWithString:@"Yields"];
+    [yielding setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                       forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [stack addArrangedSubview:yielding];
+    NSView *plain = [NSView new];
+    [plain.heightAnchor constraintEqualToConstant:10].active = YES;
+    [stack addArrangedSubview:plain];
+    [host addSubview:stack];
+    [stack.leadingAnchor constraintEqualToAnchor:host.leadingAnchor].active = YES;
+    [stack.topAnchor constraintEqualToAnchor:host.topAnchor].active = YES;
+    [host layoutSubtreeIfNeeded];
+    NSArray<NSView *> *views = stack.arrangedSubviews;
+    for (int i = 0; i < 3; i++) CHECK(fabs(views[i].frame.size.width - views[i].intrinsicContentSize.width) < 1.0);
+    CHECK(views[0].frame.size.width < views[1].frame.size.width);
+    CHECK(fabs(stack.frame.size.width - views[1].frame.size.width) < 0.6);
+    CHECK(fabs(plain.frame.size.width - stack.frame.size.width) < 0.6);
 }
 
 int main(void) {
@@ -492,6 +540,8 @@ int main(void) {
     CHECK(fabs(NSMaxX(gTrail1.frame) + 8 - gTrail2.frame.origin.x) < 1.0);
 
     visual_format();
+    hugging();
+    sizes_across_a_stack();
     leaving_views();
     scrolled_content();
     boxed_content();

@@ -49,7 +49,7 @@
     for (NSUInteger row = rows.location; row < NSMaxRange(rows); row++) {
         if (![_selection containsIndex:row]) continue;
         NSRect r = [self rectOfRow:(NSInteger)row];
-        if (self._bn_isSourceList) [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 8, 0) xRadius:5 yRadius:5] fill];
+        if (self._bn_isSourceList) [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, self._bn_sideInset, 0) xRadius:5 yRadius:5] fill];
         else NSRectFill(r);
     }
     [_columnSelection enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) { NSRectFill([self rectOfColumn:(NSInteger)i]); }];

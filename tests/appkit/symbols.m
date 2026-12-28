@@ -42,6 +42,8 @@ int main(void) {
         CGContextSetRGBFillColor(c, 1, 1, 1, 1);
         CGContextFillRect(c, CGRectMake(0, 0, W, H));
         [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:NO]];
+        /* no system symbol is named with capitals: such a name is the program's own */
+        CHECK(![NSImage imageWithSystemSymbolName:@"PerfectMatch" accessibilityDescription:nil]);
         for (int i = 0; i < N; i++) {
             NSImage *img = [NSImage imageWithSystemSymbolName:@(names[i]) accessibilityDescription:nil];
             CHECK(img != nil);

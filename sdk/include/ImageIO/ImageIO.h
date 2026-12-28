@@ -1,4 +1,4 @@
-/* ImageIO: the part of it that reads image files. */
+/* ImageIO: the part of it that reads and writes image files. */
 #ifndef IMAGEIO_IMAGEIO_H
 #define IMAGEIO_IMAGEIO_H
 
@@ -10,14 +10,23 @@ extern "C" {
 #endif
 
 typedef struct CGImageSource *CGImageSourceRef;
+typedef struct CGImageDestination *CGImageDestinationRef;
 
 extern const CFStringRef kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight, kCGImagePropertyOrientation;
+extern const CFStringRef kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight;
 extern const CFStringRef kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceCreateThumbnailWithTransform;
 extern const CFStringRef kCGImageSourceThumbnailMaxPixelSize;
 
 CGImageSourceRef CGImageSourceCreateWithURL(CFURLRef url, CFDictionaryRef options);
+CGImageSourceRef CGImageSourceCreateWithData(CFDataRef data, CFDictionaryRef options);
+size_t CGImageSourceGetCount(CGImageSourceRef source);
+CGImageRef CGImageSourceCreateImageAtIndex(CGImageSourceRef source, size_t index, CFDictionaryRef options);
 CFDictionaryRef CGImageSourceCopyPropertiesAtIndex(CGImageSourceRef source, size_t index, CFDictionaryRef options);
 CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t index, CFDictionaryRef options);
+
+CGImageDestinationRef CGImageDestinationCreateWithData(CFMutableDataRef data, CFStringRef type, size_t count, CFDictionaryRef options);
+void CGImageDestinationAddImage(CGImageDestinationRef destination, CGImageRef image, CFDictionaryRef properties);
+bool CGImageDestinationFinalize(CGImageDestinationRef destination);
 
 #ifdef __cplusplus
 }

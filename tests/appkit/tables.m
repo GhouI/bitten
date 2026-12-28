@@ -12,6 +12,10 @@
 + (instancetype)sortDescriptorWithKey:(NSString *)key ascending:(BOOL)up;
 @property (readonly) BOOL ascending;
 @end
+@interface NSView (Drawn)
+- (NSBitmapImageRep *)bitmapImageRepForCachingDisplayInRect:(NSRect)r;
+- (void)cacheDisplayInRect:(NSRect)r toBitmapImageRep:(NSBitmapImageRep *)rep;
+@end
 @interface NSWindow (Backing)
 - (CGContextRef)_bn_backingContext;
 @end
@@ -264,6 +268,34 @@ static void test_outline(void) {
     CHECK(o.numberOfRows == 3);
 }
 
+/* A template image on a chosen row is as white as the text beside it. */
+static void test_images(void) {
+    NSImage *black = [[NSImage alloc] initWithSize:NSMakeSize(10, 10)];
+    [black lockFocus];
+    [NSColor.blackColor setFill];
+    NSRectFill(NSMakeRect(0, 0, 10, 10));
+    [black unlockFocus];
+    black.template = YES;
+    NSTableRowView *row = [[NSTableRowView alloc] initWithFrame:NSMakeRect(0, 0, 100, 20)];
+    NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:row.bounds];
+    NSImageView *image = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+    image.image = black;
+    [cell addSubview:image];
+    [row addSubview:cell];
+    for (NSColor *tint in @[ NSColor.controlAccentColor, NSColor.labelColor, NSColor.redColor ]) {
+        image.contentTintColor = tint;
+        CGFloat green[2];
+        for (int chosen = 0; chosen < 2; chosen++) {
+            row.emphasized = row.selected = chosen;
+            NSBitmapImageRep *drawn = [image bitmapImageRepForCachingDisplayInRect:image.bounds];
+            [image cacheDisplayInRect:image.bounds toBitmapImageRep:drawn];
+            green[chosen] = [drawn colorAtX:5 y:5].greenComponent;
+        }
+        CHECK(green[0] < 0.6);
+        CHECK(tint == NSColor.redColor ? green[1] < 0.6 : green[1] > 0.95);     /* a colour of its own stays */
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -273,6 +305,7 @@ int main(void) {
         test_cells();
         test_views();
         test_outline();
+        test_images();
         printf("tables ok\n");
     }
     return 0;

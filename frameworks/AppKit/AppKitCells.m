@@ -22,6 +22,13 @@ static BOOL bn_cell_can_encode(id obj) {
            [obj respondsToSelector:@selector(encodeWithCoder:)];
 }
 
+NSAttributedString *bn_dressed(NSAttributedString *own, NSDictionary *otherwise) {
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:own.string attributes:otherwise];
+    [own enumerateAttributesInRange:NSMakeRange(0, own.length) options:0 usingBlock:^(NSDictionary *a, NSRange range, BOOL *stop) {
+        [text addAttributes:a range:range];
+    }];
+    return text;
+}
 BOOL bn_is_text_color(NSColor *c) {
     return [c isEqual:[NSColor labelColor]] || [c isEqual:[NSColor secondaryLabelColor]] || [c isEqual:[NSColor textColor]] ||
            [c isEqual:[NSColor controlTextColor]] || [c isEqual:[NSColor blackColor]];
@@ -257,9 +264,13 @@ BOOL bn_is_text_color(NSColor *c) {
     return @{NSFontAttributeName : [self _bn_font], NSParagraphStyleAttributeName : p,
              NSForegroundColorAttributeName : color};
 }
+/* Attributed text with the cell's font and colour where it brings none. */
+- (NSAttributedString *)_bn_dressed:(NSAttributedString *)own {
+    return bn_dressed(own, [self _bn_textAttributes]);
+}
 - (NSAttributedString *)_bn_displayString {
     id v = _objectValue;
-    if ([v isKindOfClass:[NSAttributedString class]]) return v;
+    if ([v isKindOfClass:[NSAttributedString class]]) return [self _bn_dressed:v];
     return [[NSAttributedString alloc] initWithString:self.stringValue attributes:[self _bn_textAttributes]];
 }
 
@@ -296,13 +307,13 @@ BOOL bn_is_text_color(NSColor *c) {
     return NSMakeRect(NSMidX(r) - s.width / 2, NSMidY(r) - s.height / 2, s.width, s.height);
 }
 - (void)drawWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
-    if (_bordered || _bezeled) {
-        [[NSColor colorWithWhite:0 alpha:0.2] setStroke];
-        NSBezierPath *p = [NSBezierPath bezierPathWithRect:NSInsetRect(cellFrame, 0.5, 0.5)];
-        p.lineWidth = 1;
-        [p stroke];
-    }
     [self drawInteriorWithFrame:cellFrame inView:controlView];
+    if (!_bordered && !_bezeled) return;
+    /* over the interior, which may fill the whole frame */
+    [[NSColor colorWithWhite:0 alpha:0.2] setStroke];
+    NSBezierPath *p = [NSBezierPath bezierPathWithRect:NSInsetRect(cellFrame, 0.5, 0.5)];
+    p.lineWidth = 1;
+    [p stroke];
 }
 - (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
     if (_image && (_type == NSImageCellType || !self.stringValue.length)) {
@@ -655,12 +666,7 @@ PASS(NSFont *, font, font, setFont)
 /* The button's title in the cell's font and colour, or in what it brings. */
 - (NSAttributedString *)_bn_titleShown {
     NSAttributedString *own = OWNER.attributedTitle;
-    if (!own) return [self _bn_displayString];
-    NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:own.string attributes:[self _bn_textAttributes]];
-    [own enumerateAttributesInRange:NSMakeRange(0, own.length) options:0 usingBlock:^(NSDictionary *a, NSRange range, BOOL *stop) {
-        [text addAttributes:a range:range];
-    }];
-    return text;
+    return own ? [self _bn_dressed:own] : [self _bn_displayString];
 }
 - (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
     NSImage *img = self._bn_imageShown;
@@ -728,7 +734,7 @@ PASS(BOOL, usesSingleLineMode, usesSingleLineMode, setUsesSingleLineMode)
 }
 - (NSAttributedString *)_bn_displayString {
     NSTextField *f = OWNER;
-    return f ? f.attributedStringValue : [super _bn_displayString];
+    return f ? f._bn_shownString : [super _bn_displayString];
 }
 - (void)setWraps:(BOOL)flag {
     [super setWraps:flag];
@@ -811,7 +817,7 @@ PASS(BOOL, usesSingleLineMode, usesSingleLineMode, setUsesSingleLineMode)
     return self;
 }
 - (void)drawWithFrame:(NSRect)frame inView:(NSView *)view {
-    if (!self.isBezeled || _bezelStyle != NSTextFieldRoundedBezel) {
+    if (!self.isBezeled || self.bezelStyle != NSTextFieldRoundedBezel) {
         [super drawWithFrame:frame inView:view];
         return;
     }
@@ -831,13 +837,14 @@ PASS(BOOL, usesSingleLineMode, usesSingleLineMode, setUsesSingleLineMode)
     [outline stroke];
 }
 - (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
-    if (_drawsBackground && _backgroundColor) {
-        [_backgroundColor setFill];
+    /* asked, not read: a field's own settings are its cell's */
+    if (self.drawsBackground && self.backgroundColor) {
+        [self.backgroundColor setFill];
         NSRectFill(cellFrame);
     }
-    if (!self.stringValue.length && (_placeholderAttributedString || _placeholderString.length)) {
-        NSAttributedString *p = _placeholderAttributedString
-            ?: [[NSAttributedString alloc] initWithString:_placeholderString
+    if (!self.stringValue.length && (self.placeholderAttributedString || self.placeholderString.length)) {
+        NSAttributedString *p = self.placeholderAttributedString
+            ?: [[NSAttributedString alloc] initWithString:self.placeholderString
                                                attributes:@{NSFontAttributeName : [self _bn_font],
                                                             NSForegroundColorAttributeName : [NSColor placeholderTextColor]}];
         [p drawInRect:[self titleRectForBounds:cellFrame]];
