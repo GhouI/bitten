@@ -14,6 +14,8 @@ queue_t dispatch_get_global_queue(long, unsigned long);
 queue_t dispatch_get_current_queue(void);
 queue_t dispatch_queue_create(const char *, attr_t);
 queue_t dispatch_queue_create_with_target(const char *, attr_t, queue_t);
+queue_t dispatch_queue_create_with_target_v2(const char *, attr_t, queue_t)
+    __asm__("_dispatch_queue_create_with_target$V2");
 attr_t dispatch_queue_attr_make_with_qos_class(attr_t, unsigned, int);
 attr_t dispatch_queue_attr_make_initially_inactive(attr_t);
 const char *dispatch_queue_get_label(queue_t);
@@ -181,7 +183,7 @@ static void test_target_and_suspend(void) {
     static int inherited_key, local_key;
     queue_t target = dispatch_queue_create("test.target", NULL);
     attr_t attr = dispatch_queue_attr_make_initially_inactive(CONCURRENT);
-    queue_t first = dispatch_queue_create_with_target("test.first", attr, target);
+    queue_t first = dispatch_queue_create_with_target_v2("test.first", attr, target);
     queue_t second = dispatch_queue_create("test.second", CONCURRENT);
     dispatch_set_target_queue(second, target);
     dispatch_queue_set_specific(target, &inherited_key, (void *)1, NULL);

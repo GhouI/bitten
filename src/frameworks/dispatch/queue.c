@@ -494,6 +494,8 @@ static struct dispatch_queue *d_dispatch_queue_create_with_target(const char *la
     return queue;
 }
 DX_FN(dispatch_queue_create_with_target);
+/* The name the SDK headers bind since macOS 10.12. */
+DX_EXPORT("_dispatch_queue_create_with_target$V2", d_dispatch_queue_create_with_target);
 
 static struct dispatch_queue *d_dispatch_queue_create(const char *label, const struct dispatch_attr *attr) {
     return d_dispatch_queue_create_with_target(label, attr, NULL);
