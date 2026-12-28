@@ -42,7 +42,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends golang-go pytho
 # the Go tests' go.mod wants Go 1.24, newer than Ubuntu 24.04's golang-go
 ENV GOTOOLCHAIN=go1.24.0
 COPY tests ./tests
-RUN make -j"$(nproc)" BUILD=/out check && make check-dmgx
+RUN make -j"$(nproc)" BUILD=/out check && make check-dmgx check-compat
 
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \

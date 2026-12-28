@@ -165,6 +165,7 @@ docs/            architecture, target app analysis, decisions, work log
 ```
 make check        # Mach-O tests; needs clang, lld and swiftc; Go tests need Go
 make check-dmgx   # disk-image reader
+make check-compat # the app compatibility runner's own logic
 docker build --target test .   # everything, in a clean container
 ```
 
@@ -176,6 +177,13 @@ terminal viewer. It does not exercise the app's own window.
 A GitHub Actions workflow that builds the test and runtime images is in
 `ci/github-actions.yml`; copy it to `.github/workflows/ci.yml` to switch it
 on.
+
+`tools/dmg-compat` runs real apps: it downloads each `.dmg` listed in
+`tests/compat/queue.json` (checked against its SHA-256), unpacks it, lists
+the imports bitten lacks, launches the program with no desktop and writes its
+output, errors, a screenshot and a verdict per app, and a summary that groups
+the failures by cause. `tools/dmg-compat VLC` runs one app;
+`tools/dmg-compat --help` describes the queue format.
 
 The tests are real Mach-O programs. C tests are compiled for
 `x86_64-apple-macos` against hand-written declarations and linked with LLVM's

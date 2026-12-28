@@ -744,10 +744,13 @@ check-export-trie: $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
 check-dmgx:
 	python3 -m unittest discover -s tests/dmgx
 
+check-compat:
+	python3 -m unittest discover -s tests/compat
+
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all clean check check-dmgx check-export-trie test-bins
+.PHONY: all clean check check-dmgx check-compat check-export-trie test-bins
 
 # The display server embeds its page (page.h, generated from page.html).
 $(BUILD)/obj/frameworks/display/display.o: src/frameworks/display/page.h
