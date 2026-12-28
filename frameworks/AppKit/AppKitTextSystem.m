@@ -5,6 +5,7 @@
  * objects around them. */
 
 #import <AppKit/AppKit.h>
+#import "AppKitFieldEditor.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <math.h>
@@ -389,6 +390,8 @@ static NSTextInputContext *current_context;
     BOOL _editable, _selectable, _rich, _drawsBackground, _allowsUndo, _hResizable, _vResizable, _fieldEditor,
         _usesFindBar, _importsGraphics, _continuousSpellChecking;
     __weak id<NSTextViewDelegate> _delegate;
+    BOOL _secure, _editing, _ending, _forced;
+    NSInteger _movement;               /* what is ending the editing */
     _BNTextUndo *_typingUndo; /* the open "Typing" step, extended while typing continues */
 }
 - (instancetype)initWithFrame:(NSRect)frame textContainer:(NSTextContainer *)container {
@@ -518,6 +521,7 @@ static NSTextInputContext *current_context;
     if (NSMaxRange(r) > n) r.length = n - r.location;
     _selected = r;
     self.needsDisplay = YES;
+    if (_fieldEditor && [(id)_delegate isKindOfClass:[NSTextField class]]) [(NSTextField *)_delegate _bn_layOutEditor];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSTextViewDidChangeSelectionNotification object:self];
 }
 - (NSArray<NSValue *> *)selectedRanges { return @[ [NSValue valueWithRange:_selected] ]; }
@@ -540,11 +544,67 @@ static NSTextInputContext *current_context;
     if (_container.widthTracksTextView)
         _container.size = NSMakeSize(MAX(0, f.size.width - 2 * _inset.width), _container.size.height);
 }
+- (void)_bn_setSecure:(BOOL)b { _secure = b; }
+/* What is drawn: the text, or a bullet for each character of a password. */
+- (NSString *)_bn_shown { return _secure ? bn_bullets(_storage.length) : _storage.string; }
+- (NSSize)_bn_textSize {
+    NSSize s = [self._bn_shown sizeWithAttributes:self._bn_attributes];
+    return NSMakeSize(s.width + 2 * _container.lineFragmentPadding, s.height);
+}
+- (void)_bn_detachAsFieldEditor {
+    _typingUndo = nil;
+    _editing = NO;
+}
+/* Ends editing whatever the delegate says: what was typed is taken as it is. */
+- (void)_bn_forceEndEditing {
+    _forced = YES;
+    [self resignFirstResponder];
+    _forced = NO;
+}
+/* Editing ends when the view gives first responder up: its delegate may
+ * refuse, and is told what ended it. */
+- (BOOL)resignFirstResponder {
+    if (_ending) return YES;
+    id d = _delegate;
+    NSInteger movement = _movement;
+    if (_fieldEditor || _editing) {
+        if (_editable && !_forced && [d respondsToSelector:@selector(textShouldEndEditing:)] &&
+            !((BOOL (*)(id, SEL, id))objc_msgSend)(d, @selector(textShouldEndEditing:), self)) {
+            _movement = 0;
+            return NO;
+        }
+        _ending = YES;
+        NSNotification *n = [NSNotification notificationWithName:NSTextDidEndEditingNotification object:self
+                                                        userInfo:@{@"NSTextMovement" : @(movement)}];
+        if ([d respondsToSelector:@selector(textDidEndEditing:)])
+            ((void (*)(id, SEL, id))objc_msgSend)(d, @selector(textDidEndEditing:), n);
+        [[NSNotificationCenter defaultCenter] postNotification:n];
+        _ending = _editing = NO;
+    }
+    _movement = 0;
+    self.needsDisplay = YES;
+    return YES;
+}
+- (void)_bn_endFieldEditing:(NSInteger)movement {
+    NSWindow *w = self.window;
+    NSTextField *field = [(id)_delegate isKindOfClass:[NSTextField class]] ? (NSTextField *)_delegate : nil;
+    _movement = movement;
+    BOOL ended = [w makeFirstResponder:nil];
+    _movement = 0;
+    if (ended) [field _bn_editingEndedBy:movement in:w];
+}
 - (void)_bn_changed:(BOOL)byUser {
     if (_vResizable || _hResizable) [self sizeToFit];
     self.needsDisplay = YES;
     if (byUser) {
         id<NSTextViewDelegate> d = _delegate;
+        if (!_editing) {
+            _editing = YES;
+            NSNotification *b = [NSNotification notificationWithName:NSTextDidBeginEditingNotification object:self];
+            if ([d respondsToSelector:@selector(textDidBeginEditing:)])
+                ((void (*)(id, SEL, id))objc_msgSend)(d, @selector(textDidBeginEditing:), b);
+            [[NSNotificationCenter defaultCenter] postNotification:b];
+        }
         NSNotification *n = [NSNotification notificationWithName:NSTextDidChangeNotification object:self];
         if ([d respondsToSelector:@selector(textDidChange:)]) [d textDidChange:n];
         [[NSNotificationCenter defaultCenter] postNotification:n];
@@ -553,6 +613,9 @@ static NSTextInputContext *current_context;
 - (BOOL)shouldChangeTextInRange:(NSRange)r replacementString:(NSString *)s {
     if (!_editable) return NO;
     id<NSTextViewDelegate> d = _delegate;
+    if (!_editing && [d respondsToSelector:@selector(textShouldBeginEditing:)] &&
+        !((BOOL (*)(id, SEL, id))objc_msgSend)(d, @selector(textShouldBeginEditing:), self))
+        return NO;
     if ([d respondsToSelector:@selector(textView:shouldChangeTextInRange:replacementString:)])
         return [d textView:self shouldChangeTextInRange:r replacementString:s];
     return YES;
@@ -621,7 +684,7 @@ static NSTextInputContext *current_context;
     [super doCommandBySelector:sel];
 }
 - (void)insertNewline:(id)s {
-    if (_fieldEditor) [self.window makeFirstResponder:nil];
+    if (_fieldEditor) [self _bn_endFieldEditing:NSTextMovementReturn];
     else [self insertText:@"\n"];
 }
 - (void)insertLineBreak:(id)s { [self insertText:@"\n"]; }
@@ -629,11 +692,13 @@ static NSTextInputContext *current_context;
 /* In a field editor Tab and Shift-Tab move between controls, as in
  * AppKit; in a text view Tab is a character. */
 - (void)insertTab:(id)s {
-    if (_fieldEditor) [self.window selectNextKeyView:self];
+    if (_fieldEditor && [(id)_delegate isKindOfClass:[NSTextField class]]) [self _bn_endFieldEditing:NSTextMovementTab];
+    else if (_fieldEditor) [self.window selectNextKeyView:self];
     else [self insertText:@"\t"];
 }
 - (void)insertBacktab:(id)s {
-    if (_fieldEditor) [self.window selectPreviousKeyView:self];
+    if (_fieldEditor && [(id)_delegate isKindOfClass:[NSTextField class]]) [self _bn_endFieldEditing:NSTextMovementBacktab];
+    else if (_fieldEditor) [self.window selectPreviousKeyView:self];
 }
 - (void)deleteBackward:(id)s {
     if (_selected.length) [self _bn_replace:_selected with:@""];
@@ -771,12 +836,13 @@ static const char k_tv_kbd_anchor;
 - (void)scrollToBeginningOfDocument:(id)s { [self scrollRangeToVisible:NSMakeRange(0, 0)]; }
 - (void)scrollToEndOfDocument:(id)s { [self scrollRangeToVisible:NSMakeRange(_storage.length, 0)]; }
 - (void)copy:(id)sender {
-    if (!_selected.length) return;
+    if (!_selected.length || _secure) return;
     NSPasteboard *pb = [NSPasteboard generalPasteboard];
     [pb clearContents];
     [pb setString:[_storage.string substringWithRange:_selected] forType:NSPasteboardTypeString];
 }
 - (void)cut:(id)sender {
+    if (_secure) return;
     [self copy:sender];
     if (_editable) [self _bn_replace:_selected with:@""];
 }
@@ -805,7 +871,7 @@ static const char k_tv_kbd_anchor;
     return [_storage attributedSubstringFromRange:r];
 }
 - (NSRect)_bn_rectForIndex:(NSUInteger)i {
-    NSString *str = _storage.string;
+    NSString *str = self._bn_shown;
     NSFont *f = self.font;
     CGFloat lh = ceil(f.ascender - f.descender);
     NSUInteger line = 0, start = 0;
@@ -826,7 +892,7 @@ static const char k_tv_kbd_anchor;
 /* The insertion point nearest `p` (view coordinates): on the line under
  * it, the character boundary closest to its x. */
 - (NSUInteger)_bn_indexForPoint:(NSPoint)p {
-    NSString *str = _storage.string;
+    NSString *str = self._bn_shown;
     NSUInteger n = str.length;
     NSFont *f = self.font;
     CGFloat lh = ceil(f.ascender - f.descender);
@@ -917,7 +983,8 @@ static const char k_tv_anchor;
         if (a.origin.y == z.origin.y) NSRectFill(NSMakeRect(a.origin.x, a.origin.y, z.origin.x - a.origin.x, a.size.height));
         else NSRectFill(NSMakeRect(textRect.origin.x, a.origin.y, textRect.size.width, NSMaxY(z) - a.origin.y));
     }
-    if (_storage.length) [_storage drawInRect:textRect];
+    if (_secure) [self._bn_shown drawInRect:textRect withAttributes:self._bn_attributes];
+    else if (_storage.length) [_storage drawInRect:textRect];
     if (_editable && self.window.firstResponder == self && !_selected.length) {
         [_insertionPointColor setFill];
         NSRectFill([self _bn_rectForIndex:_selected.location]);

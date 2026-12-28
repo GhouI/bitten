@@ -4,6 +4,7 @@
  * it, which then gets the drags and the mouse-up; keys go to the first
  * responder; close and resize requests act like the title bar's controls. */
 #import <AppKit/AppKit.h>
+#import "AppKitFieldEditor.h"
 #import <objc/message.h>
 
 /* The main run loop's queue (dispatch/queue.c): window events are run loop
@@ -145,7 +146,7 @@ static void collect_areas(NSView *v, NSPoint p, NSMutableArray *inside) {
     NSResponder *current = objc_getAssociatedObject(self, &kFirstResponderKey);
     if (![current isKindOfClass:[NSText class]] || ![(NSTextView *)current isFieldEditor]) return;
     if (object && [(NSTextView *)current delegate] != object) return;
-    [current resignFirstResponder];
+    [(NSTextView *)current _bn_forceEndEditing];
     objc_setAssociatedObject(self, &kFirstResponderKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 - (BOOL)makeFirstResponder:(NSResponder *)responder {
@@ -159,6 +160,8 @@ static void collect_areas(NSView *v, NSPoint p, NSMutableArray *inside) {
     if (current && ![current resignFirstResponder]) return NO;
     objc_setAssociatedObject(self, &kFirstResponderKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (responder && responder != self && ![responder becomeFirstResponder]) return NO;
+    /* a text field hands first responder on to its editor */
+    if (objc_getAssociatedObject(self, &kFirstResponderKey)) return YES;
     objc_setAssociatedObject(self, &kFirstResponderKey, responder == self ? nil : responder,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return YES;

@@ -13,6 +13,7 @@ typedef NS_ENUM(NSUInteger, NSCellType) { NSNullCellType = 0, NSTextCellType = 1
 - (instancetype)initImageCell:(nullable NSImage *)image;
 @property NSCellType type;
 @property (nullable, copy) id objectValue;
+@property BOOL sendsActionOnEndEditing;
 @property (copy) NSString *stringValue;
 @property (copy) NSAttributedString *attributedStringValue;
 @property (copy) NSString *title;
