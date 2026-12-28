@@ -204,17 +204,17 @@ int main(void) {
         for (int y = 0; y < H; y++) rows += px[y][W / 2][0] < 255;
         CHECK(rows == 1);
 
-        /* A selected value that is nil leaves the first item selected. */
+        /* A selected value that is nil is the item the null placeholder names. */
         Rate *rate = [Rate new];
         rate.names = @[ @"Auto", @"44.1", @"48" ];
         NSPopUpButton *rates = [[NSPopUpButton alloc] initWithFrame:whole pullsDown:NO];
         [rates bind:@"content" toObject:rate withKeyPath:@"names" options:nil];
-        [rates bind:@"selectedValue" toObject:rate withKeyPath:@"name" options:nil];
-        CHECK([rates.titleOfSelectedItem isEqualToString:@"Auto"]);
+        [rates bind:@"selectedValue" toObject:rate withKeyPath:@"name" options:@{@"NSNullPlaceholder" : @"44.1"}];
+        CHECK([rates.titleOfSelectedItem isEqualToString:@"44.1"]);
         rate.name = @"48";
         CHECK([rates.titleOfSelectedItem isEqualToString:@"48"]);
         rate.name = nil;
-        CHECK([rates.titleOfSelectedItem isEqualToString:@"Auto"]);
+        CHECK([rates.titleOfSelectedItem isEqualToString:@"44.1"]);
     }
     puts("control faces ok");
     return 0;

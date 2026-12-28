@@ -265,12 +265,16 @@ static void show_value(NSControl *c, BNBinding *b, id v) {
         id v = [b modelValue];
         BOOL title = [name isEqualToString:@"selectedValue"];
         NSInteger found = -1;
+        if (title && !v) {
+            /* The item put in for no value, or the one the placeholder names. */
+            BNBinding *content = bindings_of(self)[@"content"] ?: bindings_of(self)[@"contentValues"];
+            if (content && [content->options[@"NSInsertsNullPlaceholder"] boolValue]) found = p.numberOfItems ? 0 : -1;
+            else v = b->options[@"NSNullPlaceholder"];
+        }
         for (NSInteger i = 0; i < p.numberOfItems && found < 0; i++) {
             NSMenuItem *item = [p itemAtIndex:i];
             if (title ? v && [item.title isEqualToString:text_of(v)] : v == item.representedObject || [v isEqual:item.representedObject]) found = i;
         }
-        /* no value at all is the first item's, as HandBrake's "Auto" sample rate */
-        if (found < 0 && !v && title && p.numberOfItems) found = 0;
         [p selectItemAtIndex:found];
     } else if ([name isEqualToString:@"fontBold"]) {
         NSFontManager *m = [NSFontManager sharedFontManager];
