@@ -407,12 +407,10 @@ extern id _bn_storyboard_instantiate_nib(NSString *nibDirOrFile, NSBundle *bundl
 - (void)windowControllerWillLoadNib:(NSWindowController *)wc {}
 @end
 
-@interface NSDocumentController : NSObject
-+ (NSDocumentController *)sharedDocumentController;
+@interface NSDocumentController ()
 @property (readonly, copy) NSArray<NSDocument *> *documents;
 @property (readonly) NSDocument *currentDocument;
 @property (readonly, copy) NSString *defaultType;
-@property (readonly, copy) NSArray<NSURL *> *recentDocumentURLs;
 @end
 
 static NSDocumentController *bn_shared_doc_controller;
@@ -450,8 +448,13 @@ static NSDocumentController *bn_shared_doc_controller;
     if (!url) return;
     [_recentURLs removeObject:url];
     [_recentURLs insertObject:url atIndex:0];
+    while (_recentURLs.count > self.maximumRecentDocumentCount) [_recentURLs removeLastObject];
+    [NSApp _bn_listRecentDocuments:_recentURLs];
 }
-- (void)clearRecentDocuments:(id)sender { [_recentURLs removeAllObjects]; }
+- (void)clearRecentDocuments:(id)sender {
+    [_recentURLs removeAllObjects];
+    [NSApp _bn_listRecentDocuments:_recentURLs];
+}
 - (NSTimeInterval)autosavingDelay { return _autosavingDelay; }
 - (void)setAutosavingDelay:(NSTimeInterval)d { _autosavingDelay = d; }
 - (NSString *)defaultType {

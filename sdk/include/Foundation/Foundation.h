@@ -234,6 +234,10 @@ __attribute__((swift_bridge("Swift.String")))
               contentsEnd:(nullable NSUInteger *)contentsEndPtr forRange:(NSRange)range;
 - (NSRange)lineRangeForRange:(NSRange)range;
 - (NSRange)paragraphRangeForRange:(NSRange)range;
+- (NSComparisonResult)localizedCompare:(NSString *)string;
+- (NSComparisonResult)localizedCaseInsensitiveCompare:(NSString *)string;
+- (BOOL)localizedCaseInsensitiveContainsString:(NSString *)str;
+- (NSString *)stringByAbbreviatingWithTildeInPath;
 - (NSString *)substringFromIndex:(NSUInteger)from;
 - (NSString *)substringToIndex:(NSUInteger)to;
 - (NSString *)substringWithRange:(NSRange)range;

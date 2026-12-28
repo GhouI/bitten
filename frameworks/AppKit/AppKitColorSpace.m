@@ -173,5 +173,29 @@ static const char space_key, lab_key; /* lab_key: a Lab colour's own components,
     if (b) *b = self.blueComponent;
     if (a) *a = self.alphaComponent;
 }
+- (void)getHue:(CGFloat *)h saturation:(CGFloat *)s brightness:(CGFloat *)b alpha:(CGFloat *)a {
+    CGFloat r = self.redComponent, g = self.greenComponent, bl = self.blueComponent;
+    CGFloat hi = fmax(r, fmax(g, bl)), d = hi - fmin(r, fmin(g, bl)), hue = 0;
+    if (d > 0) hue = (hi == r ? fmod((g - bl) / d + 6, 6) : hi == g ? (bl - r) / d + 2 : (r - g) / d + 4) / 6;
+    if (h) *h = hue;
+    if (s) *s = hi > 0 ? d / hi : 0;
+    if (b) *b = hi;
+    if (a) *a = self.alphaComponent;
+}
+- (CGFloat)hueComponent {
+    CGFloat h;
+    [self getHue:&h saturation:NULL brightness:NULL alpha:NULL];
+    return h;
+}
+- (CGFloat)saturationComponent {
+    CGFloat s;
+    [self getHue:NULL saturation:&s brightness:NULL alpha:NULL];
+    return s;
+}
+- (CGFloat)brightnessComponent {
+    CGFloat b;
+    [self getHue:NULL saturation:NULL brightness:&b alpha:NULL];
+    return b;
+}
 - (CGFloat)whiteComponent { return 0.2126 * self.redComponent + 0.7152 * self.greenComponent + 0.0722 * self.blueComponent; }
 @end

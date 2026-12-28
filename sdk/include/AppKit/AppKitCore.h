@@ -2030,6 +2030,7 @@ typedef NS_ENUM(NSUInteger, NSToolbarDisplayMode) {
     NSToolbarDisplayModeDefault, NSToolbarDisplayModeIconAndLabel, NSToolbarDisplayModeIconOnly,
     NSToolbarDisplayModeLabelOnly
 };
+typedef NS_ENUM(NSUInteger, NSToolbarSizeMode) { NSToolbarSizeModeDefault, NSToolbarSizeModeRegular, NSToolbarSizeModeSmall };
 typedef NSInteger NSToolbarItemVisibilityPriority NS_TYPED_EXTENSIBLE_ENUM;
 static const NSToolbarItemVisibilityPriority NSToolbarItemVisibilityPriorityStandard = 0;
 static const NSToolbarItemVisibilityPriority NSToolbarItemVisibilityPriorityLow = -1000;
@@ -2508,6 +2509,43 @@ typedef NS_OPTIONS(NSUInteger, NSWritingToolsResultOptions) {
 @property BOOL showsApplicationBadge;
 @property (nullable, readonly, weak) id owner;
 - (void)display;
+@end
+@interface NSMenu (BittenAppMenus)
+- (void)_setMenuName:(NSString *)name;
+- (NSMenuItem *)insertItemWithTitle:(NSString *)string action:(nullable SEL)selector keyEquivalent:(NSString *)charCode
+                            atIndex:(NSInteger)index;
+@end
+@interface NSApplication (BittenAppMenus)
+- (void)_bn_listRecentDocuments:(NSArray<NSURL *> *)urls;
+- (void)addWindowsItem:(NSWindow *)win title:(NSString *)string filename:(BOOL)isFilename;
+- (void)changeWindowsItem:(NSWindow *)win title:(NSString *)string filename:(BOOL)isFilename;
+- (void)removeWindowsItem:(NSWindow *)win;
+- (void)replyToOpenOrPrint:(NSUInteger)reply;
+@end
+@interface NSApplication (BittenOpenURLs)
+- (void)_bn_openURLs:(NSArray<NSURL *> *)urls;
+@end
+@interface NSDocumentController : NSObject
++ (NSDocumentController *)sharedDocumentController;
+@property (readonly, copy) NSArray<NSURL *> *recentDocumentURLs;
+@property (readonly) NSUInteger maximumRecentDocumentCount;
+- (void)noteNewRecentDocumentURL:(NSURL *)url;
+- (IBAction)clearRecentDocuments:(nullable id)sender;
+@end
+@interface NSView (BittenTrackingRects)
+- (NSInteger)addTrackingRect:(NSRect)rect owner:(id)owner userData:(nullable void *)data assumeInside:(BOOL)flag;
+- (void)removeTrackingRect:(NSInteger)tag;
+@end
+@interface NSBezierPath (BittenTransform)
+- (void)transformUsingAffineTransform:(NSAffineTransform *)transform;
+@end
+@interface NSColor (BittenHSB)
+@property (readonly) CGFloat hueComponent, saturationComponent, brightnessComponent;
+- (void)getHue:(nullable CGFloat *)hue saturation:(nullable CGFloat *)saturation brightness:(nullable CGFloat *)brightness
+         alpha:(nullable CGFloat *)alpha;
+@end
+@interface NSToolbar (BittenSizeMode)
+@property NSToolbarSizeMode sizeMode;
 @end
 @protocol NSUserInterfaceItemSearching <NSObject>
 - (void)searchForItemsWithSearchString:(NSString *)searchString resultLimit:(NSInteger)resultLimit
