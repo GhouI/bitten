@@ -113,7 +113,16 @@ enum {
     kCFStringEncodingUTF16BE = 0x10000100,
     kCFStringEncodingUTF16LE = 0x14000100
 };
-enum { kCFCompareCaseInsensitive = 1 };
+enum {
+    kCFCompareCaseInsensitive = 1, kCFCompareBackwards = 4, kCFCompareAnchored = 8, kCFCompareNonliteral = 16,
+    kCFCompareLocalized = 32, kCFCompareNumerically = 64, kCFCompareDiacriticInsensitive = 128,
+    kCFCompareWidthInsensitive = 256, kCFCompareForcedOrdering = 512
+};
+typedef CFIndex CFStringNormalizationForm;
+enum {
+    kCFStringNormalizationFormD = 0, kCFStringNormalizationFormKD = 1, kCFStringNormalizationFormC = 2,
+    kCFStringNormalizationFormKC = 3
+};
 typedef enum {
     kCFNumberSInt8Type = 1, kCFNumberSInt16Type = 2, kCFNumberSInt32Type = 3, kCFNumberSInt64Type = 4,
     kCFNumberFloat32Type = 5, kCFNumberFloat64Type = 6, kCFNumberCharType = 7, kCFNumberShortType = 8,
@@ -177,6 +186,21 @@ void CFStringAppendCString(CFMutableStringRef, const char *, CFStringEncoding);
 void CFStringReplace(CFMutableStringRef, CFRange, CFStringRef);
 void CFStringDelete(CFMutableStringRef, CFRange);
 void CFStringSetString(CFMutableStringRef, CFStringRef);
+CFStringRef CFStringCreateWithFormat(CFAllocatorRef, CFDictionaryRef options, CFStringRef format, ...) CF_RETURNS_RETAINED;
+CFStringRef CFStringCreateWithFormatAndArguments(CFAllocatorRef, CFDictionaryRef options, CFStringRef format, __builtin_va_list) CF_RETURNS_RETAINED;
+void CFStringAppendFormat(CFMutableStringRef, CFDictionaryRef options, CFStringRef format, ...);
+void CFStringAppendFormatAndArguments(CFMutableStringRef, CFDictionaryRef options, CFStringRef format, __builtin_va_list);
+CFStringRef CFStringCreateWithSubstring(CFAllocatorRef, CFStringRef, CFRange) CF_RETURNS_RETAINED;
+CFRange CFStringFind(CFStringRef, CFStringRef, CFOptionFlags);
+Boolean CFStringFindWithOptions(CFStringRef, CFStringRef, CFRange, CFOptionFlags, CFRange *);
+CFIndex CFStringFindAndReplace(CFMutableStringRef, CFStringRef, CFStringRef, CFRange, CFOptionFlags);
+void CFStringInsert(CFMutableStringRef, CFIndex, CFStringRef);
+void CFStringTrimWhitespace(CFMutableStringRef);
+void CFStringLowercase(CFMutableStringRef, CFLocaleRef);
+void CFStringUppercase(CFMutableStringRef, CFLocaleRef);
+void CFStringCapitalize(CFMutableStringRef, CFLocaleRef);
+void CFStringNormalize(CFMutableStringRef, CFStringNormalizationForm);
+CFArrayRef CFStringCreateArrayBySeparatingStrings(CFAllocatorRef, CFStringRef, CFStringRef) CF_RETURNS_RETAINED;
 
 CFTypeID CFArrayGetTypeID(void);
 CFArrayRef CFArrayCreate(CFAllocatorRef, const void **, CFIndex, const CFArrayCallBacks *) CF_RETURNS_RETAINED;
@@ -264,7 +288,8 @@ CFArrayRef CFLocaleCopyCommonISOCurrencyCodes(void) CF_RETURNS_RETAINED;
 CFArrayRef CFLocaleCopyPreferredLanguages(void) CF_RETURNS_RETAINED;
 CFLocaleLanguageDirection CFLocaleGetLanguageCharacterDirection(CFStringRef isoLangCode);
 CFLocaleLanguageDirection CFLocaleGetLanguageLineDirection(CFStringRef isoLangCode);
-extern const CFStringRef kCFLocaleIdentifier, kCFLocaleLanguageCode, kCFLocaleCountryCode, kCFLocaleScriptCode;
+extern const CFStringRef kCFLocaleIdentifier, kCFLocaleLanguageCode, kCFLocaleCountryCode, kCFLocaleScriptCode,
+    kCFLocaleDecimalSeparator, kCFLocaleGroupingSeparator;
 
 CFTypeID CFReadStreamGetTypeID(void);
 CFReadStreamRef CFReadStreamCreateWithFile(CFAllocatorRef, CFURLRef) CF_RETURNS_RETAINED;

@@ -42,6 +42,9 @@ enum cf_type {
     CF_CV_PIXEL_BUFFER, CF_CV_PIXEL_BUFFER_POOL, CF_CV_METAL_TEXTURE_CACHE, CF_CV_METAL_TEXTURE,
     CF_CM_BLOCK_BUFFER, CF_CM_SAMPLE_BUFFER, CF_CM_FORMAT, CF_CM_SIMPLE_QUEUE, CF_CM_CLOCK,
     CF_VT_PIXEL_TRANSFER,
+    CF_BAG,
+    /* HIServices regions (carbon/hishape.c) */
+    CF_HISHAPE,
     CF_TYPE_COUNT
 };
 _Static_assert(CF_TYPE_COUNT <= 96, "CF_TYPE_MAX");
@@ -146,12 +149,31 @@ Boolean d_CFNumberGetValue(const struct cf_number *n, CFIndex type, void *out);
 enum {
     CF_MAC_ROMAN = 0, CF_UTF16 = 0x100, CF_LATIN1 = 0x201, CF_ASCII = 0x600,
     CF_UTF8 = 0x08000100, CF_UTF16BE = 0x10000100, CF_UTF16LE = 0x14000100,
+    CF_UTF32 = 0x0c000100, CF_UTF32BE = 0x18000100, CF_UTF32LE = 0x1c000100,
 };
 struct cf_string *d_CFStringCreateWithCString(const void *, const char *, CFStringEncoding);
 struct cf_string *d_CFStringCreateCopy(const void *, const struct cf_string *);
 const char *d_CFStringGetCStringPtr(const struct cf_string *, CFStringEncoding);
 Boolean d_CFStringGetCString(const struct cf_string *, char *, CFIndex, CFStringEncoding);
 struct cf_string *d___CFStringMakeConstantString(const char *);
+CFIndex d_CFStringGetLength(const struct cf_string *);
+void d_CFStringGetCharacters(const struct cf_string *, CFRange, uint16_t *);
+uint16_t d_CFStringGetCharacterAtIndex(const struct cf_string *, CFIndex);
+struct cf_string *d_CFStringCreateWithCharacters(const void *, const uint16_t *, CFIndex);
+struct cf_string *d_CFStringCreateMutable(const void *, CFIndex);
+struct cf_string *d_CFStringCreateMutableCopy(const void *, CFIndex, const struct cf_string *);
+void d_CFStringReplace(struct cf_string *, CFRange, const struct cf_string *);
+void d_CFStringAppend(struct cf_string *, const struct cf_string *);
+void d_CFStringSetString(struct cf_string *, const struct cf_string *);
+CFIndex d_CFStringCompare(const struct cf_string *, const struct cf_string *, unsigned long);
+struct cf_string *d_CFStringCreateWithBytes(const void *, const uint8_t *, CFIndex, CFStringEncoding, Boolean);
+
+CFIndex d_CFStringGetMaximumSizeForEncoding(CFIndex, CFStringEncoding);
+CFIndex d_CFStringGetBytes(const struct cf_string *, CFRange, CFStringEncoding, uint8_t, Boolean, uint8_t *, CFIndex, CFIndex *);
+struct cf_data *d_CFStringCreateExternalRepresentation(const void *, const struct cf_string *, CFStringEncoding, uint8_t);
+
+/* What NSLocale answers for a key, kept for the life of the program (bundle.c). */
+const void *cf_locale_value(const struct cf_string *identifier, const struct cf_string *key);
 
 struct cf_data *d_CFDataCreate(const void *, const uint8_t *, CFIndex);
 const uint8_t *d_CFDataGetBytePtr(const struct cf_data *);
@@ -176,6 +198,8 @@ struct cf_key_callbacks {
 };
 extern const struct cf_key_callbacks d_kCFTypeDictionaryKeyCallBacks;
 extern const struct cf_callbacks d_kCFTypeDictionaryValueCallBacks;
+struct cf_dict *d_CFDictionaryCreateMutable(const void *, CFIndex, const struct cf_key_callbacks *, const struct cf_callbacks *);
+void d_CFDictionarySetValue(struct cf_dict *, const void *, const void *);
 struct cf_dict *d_CFDictionaryCreate(const void *, const void **, const void **, CFIndex,
                                     const struct cf_key_callbacks *, const struct cf_callbacks *);
 struct cf_dict *d_CFDictionaryCreateCopy(const void *, const struct cf_dict *);

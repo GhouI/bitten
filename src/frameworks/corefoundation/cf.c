@@ -97,7 +97,7 @@ struct cf_string *d_CFCopyDescription(const void *object) {
         [CF_ATTRIBUTED_STRING] = "CFAttributedString", [CF_CT_FONT] = "CTFont",
         [CF_CT_DESCRIPTOR] = "CTFontDescriptor", [CF_CT_LINE] = "CTLine", [CF_CT_RUN] = "CTRun",
         [CF_CT_COLLECTION] = "CTFontCollection",
-        [CF_READ_STREAM] = "CFReadStream", [CF_URL_ENUMERATOR] = "CFURLEnumerator",
+        [CF_READ_STREAM] = "CFReadStream", [CF_URL_ENUMERATOR] = "CFURLEnumerator", [CF_BAG] = "CFBag", [CF_HISHAPE] = "HIShape",
         [CF_PASTEBOARD] = "Pasteboard",
         [CF_CV_PIXEL_BUFFER] = "CVPixelBuffer", [CF_CV_PIXEL_BUFFER_POOL] = "CVPixelBufferPool",
         [CF_CV_METAL_TEXTURE_CACHE] = "CVMetalTextureCache", [CF_CV_METAL_TEXTURE] = "CVMetalTexture",
@@ -175,6 +175,7 @@ DX_EXPORT("___kCFBooleanTrue", &boolean_true);
 DX_EXPORT("___kCFBooleanFalse", &boolean_false);
 CF_TYPE_ID(CFBoolean, CF_BOOLEAN);
 CF_TYPE_ID(CFNull, CF_NULL);
+CF_TYPE_ID(CFBag, CF_BAG);
 
 static Boolean d_CFBooleanGetValue(const struct cf_boolean *b) { return b && b->value; }
 DX_FN(CFBooleanGetValue);
