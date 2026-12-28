@@ -64,6 +64,28 @@ TOGGLE(toggleAutomaticLinkDetection, isAutomaticLinkDetectionEnabled, setAutomat
 - (void)orderFrontSubstitutionsPanel:(id)sender {}
 @end
 
+/* ---- attributed strings ---- */
+
+@implementation NSMutableAttributedString (BittenParagraphs)
+- (void)_bn_paragraphs:(NSRange)range change:(void (^)(NSMutableParagraphStyle *))change {
+    NSRange whole = [self.string paragraphRangeForRange:range];
+    NSMutableArray *styles = [NSMutableArray array], *ranges = [NSMutableArray array];
+    [self enumerateAttribute:NSParagraphStyleAttributeName inRange:whole options:0 usingBlock:^(id value, NSRange sub, BOOL *stop) {
+        NSMutableParagraphStyle *p = [(value ?: NSParagraphStyle.defaultParagraphStyle) mutableCopy];
+        change(p);
+        [styles addObject:p];
+        [ranges addObject:[NSValue valueWithRange:sub]];
+    }];
+    for (NSUInteger i = 0; i < styles.count; i++) [self addAttribute:NSParagraphStyleAttributeName value:styles[i] range:[ranges[i] rangeValue]];
+}
+- (void)setAlignment:(NSTextAlignment)alignment range:(NSRange)range {
+    [self _bn_paragraphs:range change:^(NSMutableParagraphStyle *p) { p.alignment = alignment; }];
+}
+- (void)setBaseWritingDirection:(NSInteger)direction range:(NSRange)range {
+    [self _bn_paragraphs:range change:^(NSMutableParagraphStyle *p) { p.baseWritingDirection = direction; }];
+}
+@end
+
 /* ---- attributed strings as files ---- */
 
 extern NSString *const NSDocumentTypeDocumentAttribute;
