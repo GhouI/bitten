@@ -523,6 +523,9 @@ static int d_execlp(const char *file, const char *arg0, ...) {
 }
 DX_FN(execlp);
 
+static unsigned d_alarm(unsigned seconds) { return alarm(seconds); }
+DX_FN(alarm);
+
 static int d_system(const char *cmd) {
     char *with_lib = cmd ? dx_shell_command(cmd) : NULL;
     if (cmd && !with_lib) return DX_RET(-1);

@@ -389,3 +389,38 @@ static int d_nftw(const char *path, d_nftw_fn fn, int depth, int flags) {
 DX_FN(nftw);
 DX_EXPORT("_nftw$INODE64", d_nftw);
 
+
+/* ---- access control lists ---------------------------------------------
+ * macOS keeps its own kind on files (ACL_TYPE_EXTENDED); no file here has
+ * one and none can be stored. The POSIX kinds were never supported there. */
+#define ACL_TYPE_EXTENDED 0x100
+static void *no_acl(int type, int found) {
+    if (type != ACL_TYPE_EXTENDED) errno = EINVAL;
+    else if (found) errno = ENOENT;
+    DX_RET(-1);
+    return NULL;
+}
+static void *d_acl_get_file(const char *path, int type) {
+    char buf[PATH_MAX];
+    return no_acl(type, access(dx_path(path, buf, sizeof buf), F_OK) == 0);
+}
+DX_FN(acl_get_file);
+static void *d_acl_get_link_np(const char *path, int type) {
+    struct stat st;
+    return no_acl(type, lstat(path, &st) == 0);
+}
+DX_FN(acl_get_link_np);
+static void *d_acl_get_fd_np(int fd, int type) { return no_acl(type, fcntl(fd, F_GETFD) >= 0); }
+DX_FN(acl_get_fd_np);
+static void *d_acl_get_fd(int fd) { return d_acl_get_fd_np(fd, ACL_TYPE_EXTENDED); }
+DX_FN(acl_get_fd);
+static int d_acl_set_file(const char *path, int type, void *acl) {
+    errno = type == ACL_TYPE_EXTENDED ? ENOTSUP : EINVAL;
+    return DX_RET(-1);
+}
+DX_FN(acl_set_file);
+static int d_acl_free(void *object) {
+    errno = EINVAL; /* none was ever handed out */
+    return DX_RET(-1);
+}
+DX_FN(acl_free);

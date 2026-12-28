@@ -79,3 +79,11 @@ static int32_t d_AEDeterminePermissionToAutomateTarget(const struct ae_desc *tar
     return target ? procNotFound : paramErr;
 }
 DX_FN(AEDeterminePermissionToAutomateTarget);
+
+/* The event cannot be delivered, for the same reason. */
+static int32_t d_AESendMessage(const struct ae_desc *event, struct ae_desc *reply, int32_t mode, long timeout) {
+    if (!event) return paramErr;
+    if (reply) d_AEInitializeDesc(reply);
+    return procNotFound;
+}
+DX_FN(AESendMessage);

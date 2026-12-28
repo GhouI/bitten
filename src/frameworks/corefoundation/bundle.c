@@ -197,6 +197,16 @@ static Boolean d_CFPreferencesGetAppBooleanValue(const struct cf_string *key, co
     return b;
 }
 DX_FN(CFPreferencesGetAppBooleanValue);
+static CFIndex d_CFPreferencesGetAppIntegerValue(const struct cf_string *key, const struct cf_string *app, Boolean *valid) {
+    const void *v = d_CFPreferencesCopyAppValue(key, app);
+    Boolean number = v && MSGF(Boolean, id, dx_sel, dx_sel)((id)v, dx_sel_register("respondsToSelector:"),
+                                                            dx_sel_register("integerValue"));
+    CFIndex i = number ? MSGF(CFIndex, id, dx_sel)((id)v, dx_sel_register("integerValue")) : 0;
+    if (valid) *valid = number;
+    if (v) d_CFRelease(v);
+    return i;
+}
+DX_FN(CFPreferencesGetAppIntegerValue);
 
 static Boolean d_CFPreferencesAppSynchronize(const struct cf_string *app) {
     id d = defaults_for(app);
