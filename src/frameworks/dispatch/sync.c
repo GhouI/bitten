@@ -469,6 +469,11 @@ static void *d_dispatch_block_create(unsigned long flags, const void *block) {
     return dispatch_copy_block(&wrapper);
 }
 DX_FN(dispatch_block_create);
+static void *d_dispatch_block_create_with_qos_class(unsigned long flags, unsigned qos, int priority, const void *block) {
+    (void)qos; (void)priority;
+    return d_dispatch_block_create(flags, block);
+}
+DX_FN(dispatch_block_create_with_qos_class);
 
 static void d_dispatch_block_perform(unsigned long flags, void *block) {
     (void)flags;

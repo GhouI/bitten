@@ -528,3 +528,39 @@ CFArrayRef CFBundleCopyLocalizationsForPreferences(CFArrayRef localizations, CFA
 CFArrayRef CFBundleCopyPreferredLocalizationsFromArray(CFArrayRef localizations) {
     return CFBundleCopyLocalizationsForPreferences(localizations, NULL);
 }
+
+/* The Script Manager's numbers for localizations. */
+static const struct { const char *name; SInt32 language, region, script; } script_codes[] = {
+    {"en", 0, 0, 0}, {"en_GB", 0, 2, 0}, {"fr", 1, 1, 0}, {"de", 2, 3, 0}, {"it", 3, 4, 0}, {"nl", 4, 6, 0}, {"sv", 5, 7, 0},
+    {"es", 6, 8, 0}, {"da", 7, 9, 0}, {"pt_PT", 8, 10, 0}, {"pt", 8, 71, 0}, {"no", 9, 12, 0}, {"he", 10, 13, 5},
+    {"ja", 11, 14, 1}, {"ar", 12, 16, 4}, {"fi", 13, 17, 0}, {"el", 14, 20, 6}, {"tr", 17, 24, 35}, {"zh_TW", 19, 53, 2},
+    {"ko", 23, 51, 3}, {"pl", 25, 42, 29}, {"hu", 26, 43, 29}, {"ru", 32, 49, 7}, {"zh_CN", 33, 52, 25}, {"cs", 38, 56, 29},
+};
+Boolean CFBundleGetLocalizationInfoForLocalization(CFStringRef name, SInt32 *language, SInt32 *region, SInt32 *script, CFStringEncoding *encoding) {
+    NSString *want = name ? [(__bridge NSString *)name stringByReplacingOccurrencesOfString:@"-" withString:@"_"]
+                          : [NSBundle mainBundle].preferredLocalizations.firstObject ?: @"en";
+    for (int whole = 1; whole >= 0; whole--) {
+        NSString *part = whole ? want : [want componentsSeparatedByString:@"_"].firstObject;
+        for (size_t i = 0; i < sizeof script_codes / sizeof *script_codes; i++) {
+            if (![part isEqualToString:@(script_codes[i].name)]) continue;
+            if (language) *language = script_codes[i].language;
+            if (region) *region = script_codes[i].region;
+            if (script) *script = script_codes[i].script;
+            if (encoding) *encoding = (CFStringEncoding)script_codes[i].script;
+            return true;
+        }
+    }
+    if (language) *language = -1;
+    if (region) *region = -1;
+    if (script) *script = -1;
+    if (encoding) *encoding = (CFStringEncoding)-1;
+    return false;
+}
+CFStringRef CFBundleCopyLocalizationForLocalizationInfo(SInt32 language, SInt32 region, SInt32 script, CFStringEncoding encoding) {
+    for (int pass = 0; pass < 3; pass++) /* by region, else by language, else by script */
+        for (size_t i = 0; i < sizeof script_codes / sizeof *script_codes; i++)
+            if (pass == 0 ? region >= 0 && script_codes[i].region == region && (language < 0 || script_codes[i].language == language)
+                : pass == 1 ? script_codes[i].language == language : script >= 0 && script_codes[i].script == script)
+                return (__bridge_retained CFStringRef) @(script_codes[i].name);
+    return NULL;
+}

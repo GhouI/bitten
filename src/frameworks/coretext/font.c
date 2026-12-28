@@ -913,12 +913,8 @@ static Ref d_CTFontCopyDefaultCascadeListForLanguages(const struct ct_font *f, R
     const void *descs[4];
     CFIndex n = 0;
     for (int i = 0; i < 4; i++) {
-        Ref s = ct_cfstring(names[i]);
-        const void *k[] = {d_kCTFontFamilyNameAttribute}, *v[] = {s};
-        Ref dict = make_dict(k, v, 1);
-        descs[n++] = desc_new(dict);
-        cg_release(dict);
-        cg_release(s);
+        struct ttf *face = ct_face_for_name(names[i]);
+        if (face && !strcasecmp(face->family, names[i])) descs[n++] = face_desc(face, NULL);
     }
     Ref a = make_array(descs, n);
     for (CFIndex i = 0; i < n; i++) cg_release(descs[i]);
@@ -943,6 +939,36 @@ static struct ct_collection *d_CTFontCollectionCreateWithFontDescriptors(Ref des
 }
 DX_FN(CTFontCollectionCreateWithFontDescriptors);
 
+/* Every installed face, and the stand-ins for the fonts every Mac has:
+ * programs look those up in the list, and some do not start without them. */
+static Ref everything(void) {
+    static const char *const macs[] = {"Andale Mono", "Courier", "Courier New", "Geneva", "Helvetica", "Helvetica Neue",
+                                       "Lucida Grande", "Menlo", "Monaco", "Times", "Times New Roman"};
+    Ref faces = matching_faces(NULL, 0);
+    Ref all = CALL(Ref, CFArrayCreateMutableCopy, (Ref, CFIndex, Ref))(NULL, 0, faces);
+    cg_release(faces);
+    for (size_t i = 0; i < sizeof macs / sizeof *macs; i++) {
+        bool installed = false;
+        for (int k = 0; k < ct_face_count() && !installed; k++) {
+            struct ttf *face = ct_face_at(k);
+            installed = face && !strcasecmp(face->family, macs[i]);
+        }
+        if (installed) continue;
+        Ref name = ct_cfstring(macs[i]);
+        const void *keys[] = {d_kCTFontFamilyNameAttribute}, *vals[] = {name};
+        Ref dict = make_dict(keys, vals, 1);
+        struct ct_desc *family = desc_new(dict);
+        Ref stand_ins = apple_stand_in(family);
+        for (CFIndex k = 0; stand_ins && k < d_CFArrayGetCount(stand_ins); k++)
+            CALL(void, CFArrayAppendValue, (Ref, const void *))(all, d_CFArrayGetValueAtIndex(stand_ins, k));
+        if (stand_ins) cg_release(stand_ins);
+        cg_release(family);
+        cg_release(dict);
+        cg_release(name);
+    }
+    return all;
+}
+
 /* The installed faces matching any of the collection's descriptors (all
  * of them for an empty collection), plus the stand-ins for Apple fonts the
  * descriptors name; NULL when nothing matches. */
@@ -951,7 +977,7 @@ static Ref d_CTFontCollectionCreateMatchingFontDescriptors(const struct ct_colle
     CFIndex n = d_CFArrayGetCount(c->descriptors);
     const struct ct_desc **descs = calloc((size_t)(n ? n : 1), sizeof *descs);
     for (CFIndex i = 0; i < n; i++) descs[i] = d_CFArrayGetValueAtIndex(c->descriptors, i);
-    Ref arr = matching_faces(descs, n);
+    Ref arr = n ? matching_faces(descs, n) : everything();
     for (CFIndex i = 0; i < n; i++) {
         bool hit = false;
         for (int k = 0; k < ct_face_count() && !hit; k++) {
@@ -982,28 +1008,28 @@ static struct ct_collection *d_CTFontCollectionCreateFromAvailableFonts(Ref opti
 }
 DX_FN(CTFontCollectionCreateFromAvailableFonts);
 
-/* Every installed family, or PostScript name, sorted, each once. */
+/* Every family, or PostScript name, sorted, each once. */
+static int name_order(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
 static Ref available_names(bool families) {
-    int count = ct_face_count();
-    struct ttf **all = calloc((size_t)(count ? count : 1), sizeof *all);
-    int n = 0;
-    for (int i = 0; i < count; i++)
-        if ((all[n] = ct_face_at(i))) n++;
-    qsort(all, (size_t)n, sizeof *all, face_order);
-    const void **names = calloc((size_t)(n ? n : 1), sizeof *names);
-    int k = 0;
-    for (int i = 0; i < n; i++) {
-        const char *v = families ? all[i]->family : (all[i]->postscript[0] ? all[i]->postscript : all[i]->full);
-        if (!v[0]) continue;
-        bool dup = false;
-        for (int j = 0; j < i && !dup; j++)
-            dup = !strcmp(v, families ? all[j]->family : (all[j]->postscript[0] ? all[j]->postscript : all[j]->full));
-        if (!dup) names[k++] = ct_cfstring(v);
+    Ref all = everything();
+    CFIndex count = d_CFArrayGetCount(all), n = 0, kept = 0;
+    char **names = calloc((size_t)(count ? count : 1), sizeof *names);
+    const void **out = calloc((size_t)(count ? count : 1), sizeof *out);
+    for (CFIndex i = 0; i < count; i++) {
+        const struct ct_desc *d = d_CFArrayGetValueAtIndex(all, i);
+        char name[256] = "";
+        cstring(d_CFDictionaryGetValue(d->attributes, families ? d_kCTFontFamilyNameAttribute : d_kCTFontNameAttribute), name, sizeof name);
+        if (name[0] && (names[n] = strdup(name))) n++;
     }
-    Ref arr = make_array(names, k);
-    for (int i = 0; i < k; i++) cg_release(names[i]);
+    qsort(names, (size_t)n, sizeof *names, name_order);
+    for (CFIndex i = 0; i < n; i++)
+        if (!i || strcmp(names[i], names[i - 1])) out[kept++] = ct_cfstring(names[i]);
+    Ref arr = make_array(out, kept);
+    for (CFIndex i = 0; i < kept; i++) cg_release(out[i]);
+    for (CFIndex i = 0; i < n; i++) free(names[i]);
     free(names);
-    free(all);
+    free(out);
+    cg_release(all);
     return arr;
 }
 static Ref d_CTFontManagerCopyAvailableFontFamilyNames(void) { return available_names(true); }

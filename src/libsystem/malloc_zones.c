@@ -300,6 +300,13 @@ static size_t d_malloc_zone_pressure_relief(struct zone *z, size_t goal) {
 DX_FN(malloc_zone_pressure_relief);
 static int d_malloc_zone_check(struct zone *z) { return 1; }
 DX_FN(malloc_zone_check);
+static void d_malloc_zone_print(struct zone *z, int verbose) { (void)z; (void)verbose; }
+DX_FN(malloc_zone_print);
+/* Set by tools that record allocations; none is here. */
+static void *malloc_logger;
+DX_EXPORT("_malloc_logger", &malloc_logger);
+static void d_cache_simulate_memory_warning_event(uint64_t event) { (void)event; }
+DX_FN(cache_simulate_memory_warning_event);
 static void d_malloc_zone_statistics(struct zone *z, struct zone_statistics *s) {
     if (is_host(z) || !z->introspect || !z->introspect->statistics) intro_statistics(z, s);
     else z->introspect->statistics(z, s);

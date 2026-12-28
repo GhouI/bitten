@@ -304,6 +304,8 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_CT_LINE, generic, "__NSCFCTLine");
     cf_class(CF_CT_RUN, generic, "__NSCFCTRun");
     cf_class(CF_CT_COLLECTION, generic, "__NSCFCTFontCollection");
+    cf_class(CF_CT_TYPESETTER, generic, "__NSCFCTTypesetter");
+    cf_class(CF_CT_PARAGRAPH_STYLE, generic, "__NSCFCTParagraphStyle");
     cf_class(CF_SEC_CODE, generic, "__NSCFSecCode");
     cf_class(CF_SEC_KEYCHAIN_ITEM, generic, "__NSCFSecKeychainItem");
     cf_class(CF_SEC_TRANSFORM, generic, "__NSCFSecTransform");

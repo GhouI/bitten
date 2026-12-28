@@ -104,6 +104,29 @@ static struct cg_provider *d_CGDataProviderCreateWithData(void *info, const void
 }
 DX_FN(CGDataProviderCreateWithData);
 
+static struct cg_provider *d_CGDataProviderCreateWithFilename(const char *path) {
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    if (!f) return NULL;
+    long size = fseek(f, 0, SEEK_END) ? -1 : ftell(f);
+    uint8_t *bytes = size >= 0 ? malloc((size_t)size + 1) : NULL;
+    rewind(f);
+    bool read = bytes && fread(bytes, 1, (size_t)size, f) == (size_t)size;
+    fclose(f);
+    struct cg_provider *p = read ? cf_alloc(NULL, sizeof *p, CF_CG_PROVIDER, &provider_ops) : NULL;
+    if (!p) { free(bytes); return NULL; }
+    p->bytes = bytes;
+    p->length = (size_t)size;
+    p->owns = true;
+    return p;
+}
+DX_FN(CGDataProviderCreateWithFilename);
+static struct cg_provider *d_CGDataProviderCreateWithURL(const void *url) {
+    Boolean (*represent)(const void *, Boolean, uint8_t *, CFIndex) = dx_registry_lookup("_CFURLGetFileSystemRepresentation");
+    uint8_t path[4096];
+    return url && represent && represent(url, 1, path, sizeof path) ? d_CGDataProviderCreateWithFilename((const char *)path) : NULL;
+}
+DX_FN(CGDataProviderCreateWithURL);
+
 static CFDataRef d_CGDataProviderCopyData(const struct cg_provider *p) {
     return p ? d_CFDataCreate(NULL, p->bytes, (CFIndex)p->length) : NULL;
 }

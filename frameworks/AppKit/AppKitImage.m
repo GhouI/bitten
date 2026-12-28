@@ -858,6 +858,39 @@ NSImageName const NSImageNameTouchBarUserTemplate = @"NSTouchBarUserTemplate";
 NSImageName const NSImageNameTouchBarVolumeDownTemplate = @"NSTouchBarVolumeDownTemplate";
 NSImageName const NSImageNameTouchBarVolumeUpTemplate = @"NSTouchBarVolumeUpTemplate";
 
+/* The marks and arrows of menus, by the names AppKit keeps them under, and
+ * the background of a chosen item. */
+static NSImage *menu_image(NSString *name) {
+    static NSDictionary<NSString *, NSArray *> *shapes; /* points of a 9 point square, to fill or, if open, to stroke */
+    if (!shapes)
+        shapes = @{
+            @"NSMenuSubmenu" : @[ @2, @1, @2, @8, @8, @4.5 ],
+            @"NSMenuSubmenuLeft" : @[ @7, @1, @7, @8, @1, @4.5 ],
+            @"NSMenuScrollDown" : @[ @1, @7, @8, @7, @4.5, @1.5 ],
+            @"NSMenuScrollUp" : @[ @1, @2, @8, @2, @4.5, @7.5 ],
+            @"NSMenuMixedState" : @[ @1, @4, @8, @4, @8, @5.5, @1, @5.5 ],
+            @"NSMenuCheckmark" : @[ @1, @4, @3.5, @1, @8, @8, @3.5, @3 ],
+            @"NSMenuItemSelection" : @[ @0, @0, @9, @0, @9, @9, @0, @9 ],
+        };
+    NSArray<NSNumber *> *points = shapes[name];
+    if (!points) return nil;
+    BOOL selection = [name isEqualToString:@"NSMenuItemSelection"];
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(9, 9) flipped:NO drawingHandler:^BOOL(NSRect r) {
+        NSBezierPath *path = [NSBezierPath bezierPath];
+        for (NSUInteger i = 0; i < points.count; i += 2) {
+            NSPoint p = NSMakePoint(r.origin.x + points[i].doubleValue * r.size.width / 9, r.origin.y + points[i + 1].doubleValue * r.size.height / 9);
+            if (i) [path lineToPoint:p];
+            else [path moveToPoint:p];
+        }
+        [path closePath];
+        [selection ? NSColor.selectedContentBackgroundColor : NSColor.blackColor setFill];
+        [path fill];
+        return YES;
+    }];
+    image.template = !selection;
+    return image;
+}
+
 /* Names looked up and not found: asked again, they cost nothing (until
  * an image takes the name). */
 static NSMutableSet<NSString *> *missing_images;
@@ -881,6 +914,7 @@ static NSMutableSet<NSString *> *missing_images;
          * on the image existing, as it does on macOS). */
         img = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)];
     }
+    if (!img) img = menu_image(name);
     if (!img) {
         static NSDictionary<NSString *, NSString *> *nsTemplateToSymbol;
         if (!nsTemplateToSymbol) {
@@ -909,6 +943,7 @@ static NSMutableSet<NSString *> *missing_images;
                 @"NSFollowLinkFreestandingTemplate" : @"arrow.right.circle",
                 @"NSInvalidDataFreestandingTemplate" : @"exclamationmark.circle",
                 @"NSLockLockedTemplate" : @"lock.fill",
+                @"NSSecurity" : @"lock.fill",
                 @"NSLockUnlockedTemplate" : @"lock.open",
                 @"NSTouchBarAddDetailTemplate" : @"plus.circle",
                 @"NSTouchBarAddTemplate" : @"plus",

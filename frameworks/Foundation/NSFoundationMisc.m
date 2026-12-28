@@ -817,7 +817,6 @@ static NSMutableDictionary<NSString *, NSValueTransformer *> *vt_registry;
 - (void)invalidate {}
 @end
 
-NSString *const NSUserNotificationDefaultSoundName = @"DefaultSoundName";
 @interface NSUserNotification : NSObject
 @property (copy) NSString *title;
 @property (copy) NSString *subtitle;
@@ -825,10 +824,12 @@ NSString *const NSUserNotificationDefaultSoundName = @"DefaultSoundName";
 @property (copy) NSString *identifier;
 @property (copy) NSDictionary *userInfo;
 @property (copy) NSString *soundName;
+@property (copy) id contentImage;
 @property BOOL hasActionButton;
 @property (copy) NSString *actionButtonTitle, *otherButtonTitle;
 @property (copy) NSDate *deliveryDate;
 @end
+NSString *const NSUserNotificationDefaultSoundName = @"DefaultSoundName";
 @implementation NSUserNotification
 @end
 

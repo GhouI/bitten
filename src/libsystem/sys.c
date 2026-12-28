@@ -37,6 +37,9 @@ static void *d_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t o
         hf |= MAP_ANONYMOUS;
         fd = -1; /* Darwin passes a VM tag here */
         off = 0;
+        /* Darwin promises memory it may not have: programs reserve far more
+         * than the machine's (WebKit takes 96 GB) and use little of it. */
+        hf |= MAP_NORESERVE;
     }
     if (!(hf & (MAP_SHARED | MAP_PRIVATE))) hf |= MAP_PRIVATE;
     void *r = mmap(addr, len, prot & 7, hf, fd, off);

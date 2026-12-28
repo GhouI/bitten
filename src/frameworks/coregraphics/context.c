@@ -1339,3 +1339,44 @@ static void d_CGContextEndTransparencyLayer(CGContextRef c) {
     free(l);
 }
 DX_FN(CGContextEndTransparencyLayer);
+
+/* ---- glyphs in the context's font ---- */
+
+/* Drawn from the text position on, which moves past them. Positions and
+ * advances are in text space. */
+static void show_glyphs(CGContextRef c, const uint16_t *glyphs, const CGSize *advances, size_t n) {
+    if (!c || !c->gs->font || !glyphs || !n) return;
+    void *(*sized)(const void *, CGFloat, const CGAffineTransform *, const void *) = dx_registry_lookup("_CTFontCreateWithGraphicsFont");
+    double (*measure)(const void *, int, const uint16_t *, CGSize *, long) = dx_registry_lookup("_CTFontGetAdvancesForGlyphs");
+    void (*draw)(const void *, const uint16_t *, const CGPoint *, size_t, CGContextRef) = dx_registry_lookup("_CTFontDrawGlyphs");
+    CGPoint *at = malloc(n * sizeof *at);
+    CGSize *own = malloc(n * sizeof *own);
+    void *font = sized(c->gs->font, c->gs->font_size, NULL, NULL);
+    if (at && own && font) {
+        if (!advances) measure(font, 0, glyphs, own, (long)n);
+        CGPoint pen = {0, 0};
+        for (size_t i = 0; i < n; i++) {
+            at[i] = pen;
+            pen.x += advances ? advances[i].width : own[i].width + c->gs->character_spacing;
+            pen.y += advances ? advances[i].height : 0;
+        }
+        draw(font, glyphs, at, n, c);
+        pen = cg_apply(c->gs->text_matrix, pen);
+        c->gs->text_matrix.tx = pen.x;
+        c->gs->text_matrix.ty = pen.y;
+    }
+    cg_release(font);
+    free(own);
+    free(at);
+}
+static void d_CGContextShowGlyphs(CGContextRef c, const uint16_t *glyphs, size_t n) { show_glyphs(c, glyphs, NULL, n); }
+DX_FN(CGContextShowGlyphs);
+static void d_CGContextShowGlyphsWithAdvances(CGContextRef c, const uint16_t *glyphs, const CGSize *advances, size_t n) {
+    show_glyphs(c, glyphs, advances, n);
+}
+DX_FN(CGContextShowGlyphsWithAdvances);
+static void d_CGContextShowGlyphsAtPoint(CGContextRef c, CGFloat x, CGFloat y, const uint16_t *glyphs, size_t n) {
+    d_CGContextSetTextPosition(c, x, y);
+    show_glyphs(c, glyphs, NULL, n);
+}
+DX_FN(CGContextShowGlyphsAtPoint);

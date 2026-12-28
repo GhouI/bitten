@@ -23,6 +23,7 @@
 
 #include "dx.h"
 #include "dx_objc.h"
+#include "macho.h"
 
 /* ---- program variables ------------------------------------------------ */
 
@@ -109,6 +110,24 @@ static uint32_t d_dyld_get_program_sdk_version(void) {
     return 0;
 }
 DX_FN(dyld_get_program_sdk_version);
+/* The version of a library, named without its directory, `lib` and suffix,
+ * that the program was linked against; -1 when it was not. */
+static int32_t d_NSVersionOfLinkTimeLibrary(const char *name) {
+    const struct mach_header_64 *mh = dx_image_count() ? dx_image_header(0) : NULL;
+    if (!mh || !name) return -1;
+    size_t n = strlen(name);
+    const struct load_command *lc = (const void *)(mh + 1);
+    for (uint32_t i = 0; i < mh->ncmds; i++, lc = (const void *)((const char *)lc + lc->cmdsize)) {
+        if (lc->cmd != LC_LOAD_DYLIB && lc->cmd != LC_LOAD_WEAK_DYLIB && lc->cmd != LC_REEXPORT_DYLIB) continue;
+        const struct dylib_command *d = (const void *)lc;
+        const char *path = (const char *)lc + d->name_off, *leaf = strrchr(path, '/');
+        leaf = leaf ? leaf + 1 : path;
+        if (!strncmp(leaf, "lib", 3) && strncmp(name, "lib", 3)) leaf += 3;
+        if (!strncmp(leaf, name, n) && (!leaf[n] || leaf[n] == '.')) return (int32_t)d->current_version;
+    }
+    return -1;
+}
+DX_FN(NSVersionOfLinkTimeLibrary);
 static uint32_t d_dyld_get_active_platform(void) { return 1; }
 DX_FN(dyld_get_active_platform);
 /* `#available` checks. bitten presents macOS 15.0.0 exactly: anything

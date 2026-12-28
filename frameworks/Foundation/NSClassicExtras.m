@@ -105,3 +105,29 @@ static NSString *normalized(NSString *s, int form) {
 @implementation NSRunLoop (BittenCancel)
 - (void)cancelPerformSelectorsWithTarget:(id)target { [NSObject cancelPreviousPerformRequestsWithTarget:target]; }
 @end
+
+extern void *malloc_default_zone(void);
+void *NSDefaultMallocZone(void) { return malloc_default_zone(); }
+
+@implementation NSValue (BittenClassic)
++ (NSValue *)value:(const void *)value withObjCType:(const char *)type { return [self valueWithBytes:value objCType:type]; }
+@end
+@implementation NSString (BittenOlder)
+- (NSStringEncoding)fastestEncoding { return NSUTF16StringEncoding; }
+- (NSString *)localizedLowercaseString { return [self lowercaseStringWithLocale:NSLocale.currentLocale]; }
+- (NSString *)localizedUppercaseString { return [self uppercaseStringWithLocale:NSLocale.currentLocale]; }
+@end
+@implementation NSPropertyListSerialization (BittenClassic)
++ (id)propertyListFromData:(NSData *)data mutabilityOption:(NSPropertyListMutabilityOptions)options
+                    format:(NSPropertyListFormat *)format errorDescription:(NSString **)description {
+    __autoreleasing NSError *error = nil;
+    id list = data ? [self propertyListWithData:data options:options format:format error:&error] : nil;
+    if (description) *description = list ? nil : error.localizedDescription ?: @"no data";
+    return list;
+}
+@end
+@implementation NSFileManager (BittenClassic)
+- (BOOL)changeFileAttributes:(NSDictionary *)attributes atPath:(NSString *)path {
+    return [self setAttributes:attributes ofItemAtPath:path error:NULL];
+}
+@end

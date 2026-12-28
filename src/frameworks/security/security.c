@@ -403,3 +403,14 @@ static int32_t d_SessionGetInfo(uint32_t session, uint32_t *id, uint32_t *attrib
     return 0;
 }
 DX_FN(SessionGetInfo);
+
+/* There is one keychain, the user's: a choice between the user's, the
+ * system's and the common ones changes nothing. */
+static int32_t d_SecKeychainSetPreferenceDomain(int32_t domain) { return domain >= 0 && domain <= 3 ? 0 : -50 /* errSecParam */; }
+DX_FN(SecKeychainSetPreferenceDomain);
+static int32_t d_SecKeychainGetPreferenceDomain(int32_t *domain) {
+    if (!domain) return -50;
+    *domain = 0; /* kSecPreferencesDomainUser */
+    return 0;
+}
+DX_FN(SecKeychainGetPreferenceDomain);
