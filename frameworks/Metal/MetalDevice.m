@@ -250,6 +250,8 @@ static NSMutableSet *listened;
         self->_end = NSProcessInfo.processInfo.systemUptime;
         @synchronized(self) { self->_status = ok ? MTLCommandBufferStatusCompleted : MTLCommandBufferStatusError; }
         for (MTLCommandBufferHandler h in completed) h(self);
+        /* what it kept until now is let go, however long the program keeps the buffer */
+        @synchronized(self) { self->_scheduled = self->_completed = self->_drawables = self->_signals = nil; }
         dispatch_semaphore_signal(self->_done);
     });
 }
@@ -354,6 +356,7 @@ static NSMutableSet *listened;
             (NSUInteger)t->height, (NSUInteger)t->bytes_per_row, t->format);
     _presented = CFAbsoluteTimeGetCurrent();
     for (void (^h)(id) in _handlers) h(self);
+    _handlers = nil;
 }
 - (void)present { [self _bn_presentAfter:nil]; }
 /* From the card the pixels are copied to memory first, once what `queue` was given is done. */

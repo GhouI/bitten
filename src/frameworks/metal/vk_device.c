@@ -181,6 +181,10 @@ static bool choose(const char *how) {
 static VkBool32 VKAPI_PTR complain(VkDebugUtilsMessageSeverityFlagBitsEXT s, VkDebugUtilsMessageTypeFlagsEXT t,
                                    const VkDebugUtilsMessengerCallbackDataEXT *d, void *context) {
     (void)s, (void)t, (void)context;
+    /* a colour the pass has nothing for is dropped, in Metal as in Vulkan */
+    if (d->pMessageIdName && !strcmp(d->pMessageIdName, "Undefined-Value-ShaderFragmentOutputMismatch") &&
+        strstr(d->pMessage, "`VK_FORMAT_UNDEFINED`"))
+        return VK_FALSE;
     fprintf(stderr, "vulkan: %s\n", d->pMessage);
     return VK_FALSE;
 }

@@ -163,6 +163,22 @@ static NSString *const textures = SOURCE(
         set.to[1][0] = set.image.sample(set.smooth, float2(0.5)).x;
     });
 
+// Pointers to variables, kept in structures and chosen as the shader runs; and beside pointers to buffers.
+static NSString *const pointers = SOURCE(
+    struct Parts { thread float *parts[4]; thread int *n; };
+    struct Either { thread float *mine; device float *theirs; float get(int which) thread { return which ? *theirs : *mine; } };
+    struct Any { const thread float &a; const thread float &b; device float *c; bool on[3]; };
+    kernel void pointers(device float *out [[buffer(0)]], constant uint2 &from [[buffer(1)]], uint i [[thread_position_in_grid]]) {
+        float a = i, b = 10 + i, c = 20 + i, d = 30 + i;
+        int n = 0;
+        Parts p = {{&a, &b, &c, &d}, &n};
+        for (uint k = 0; k < from.y; k++) { *p.parts[(from.x + k) & 3] += k + 1; *p.n += 1; }
+        Any any = {b, c, out + 8 + i, {true, i > 1, false}};
+        const thread float *const thread *chosen = (const thread float *const thread *)&any;
+        Either e = {&d, out + 8 + i};
+        out[i] = a + b * 2 + c * 3 + d * 4 + n * 1000 + (any.on[from.y & 1] ? *chosen[from.x & 1] * 10000 : 0) + e.get(i & 1);
+    });
+
 int main(int argc, char **argv) {
     dev = MTLCreateSystemDefaultDevice();
     queue = [dev newCommandQueue];
@@ -211,6 +227,20 @@ int main(int argc, char **argv) {
         CHECK(flip ? o[0] == 10.5 && o[1] == 20.5 && o[2] == 30.5 : o[0] == 1 && o[1] == 2 && o[2] == 3);
     }
     CHECK(![lib newFunctionWithName:@"missing" constantValues:values error:&err] && err);
+
+    lib = compile(pointers, nil);
+    id<MTLBuffer> numbers = buffer(64);
+    for (int i = 0; i < 4; i++) ((float *)numbers.contents)[8 + i] = 100 * (i + 1);
+    run(pipeline([lib newFunctionWithName:@"pointers"]), MTLSizeMake(4, 1, 1), MTLSizeMake(4, 1, 1), ^(id<MTLComputeCommandEncoder> e) {
+        [e setBuffer:numbers offset:0 atIndex:0];
+        [e setBytes:(uint32_t[]){3, 6} length:8 atIndex:1];
+    });
+    for (int i = 0; i < 4; i++) {
+        float v[4] = {i, 10 + i, 20 + i, 30 + i};
+        for (int k = 0; k < 6; k++) v[(3 + k) & 3] += k + 1;
+        float want = v[0] + v[1] * 2 + v[2] * 3 + v[3] * 4 + 6000 + v[2] * 10000 + (i & 1 ? 100 * (i + 1) : v[3]);
+        if (((float *)numbers.contents)[i] != want) printf("FAIL pointers %d: %g, not %g\n", i, ((float *)numbers.contents)[i], want);
+    }
 
     /* threadgroups: 100 threads by 16, so the last group has 4 */
     lib = compile(groups, nil);

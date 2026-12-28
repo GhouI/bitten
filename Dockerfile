@@ -17,7 +17,7 @@ FROM ubuntu:24.04 AS build
 ARG SWIFT=6.3.1
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev make clang lld python3 \
         ca-certificates curl binutils libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev \
-        libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev pkg-config tzdata zlib1g-dev libx11-dev \
+        libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev pkg-config tzdata zlib1g-dev libx11-dev libvulkan-dev \
     && rm -rf /var/lib/apt/lists/* \
     && case "$(uname -m)" in x86_64) p=ubuntu24.04 ;; aarch64) p=ubuntu24.04-aarch64 ;; *) exit 1 ;; esac \
     && curl -fsSL "https://download.swift.org/swift-$SWIFT-release/ubuntu2404${p#ubuntu24.04}/swift-$SWIFT-RELEASE/swift-$SWIFT-RELEASE-$p.tar.gz" \
@@ -37,7 +37,7 @@ RUN make -j"$(nproc)" BUILD=/out && test -f /out/root/System/Library/Frameworks/
 FROM build AS test
 # fonts-dejavu-core, fonts-liberation: open TrueType fonts for CoreText (tests/c/coretext).
 RUN apt-get update && apt-get install -y --no-install-recommends golang-go python3 ca-certificates fonts-dejavu-core \
-    fonts-liberation libopenal1 libegl1 libgl1-mesa-dri \
+    fonts-liberation libopenal1 libegl1 libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers vulkan-validationlayers \
     && rm -rf /var/lib/apt/lists/*
 # the Go tests' go.mod wants Go 1.24, newer than Ubuntu 24.04's golang-go
 ENV GOTOOLCHAIN=go1.24.0
@@ -51,6 +51,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libicu76 libexpat1 \
         # OpenGL: Mesa, which draws on the CPU where there is no GPU
         libegl1 libgl1-mesa-dri \
+        # Vulkan, which Metal can draw through
+        libvulkan1 mesa-vulkan-drivers \
         # Metal: tools/metal-compile.py builds an app's shaders with clang
         # (it reads Apple's AIR) into a shared object on first use
         clang libc6-dev binutils \

@@ -101,8 +101,20 @@ class Pointers:
     """What every pointer in a function may refer to: the device's buffers, or a Memory."""
 
     def __init__(self, module, function):
+        self.module, self.function = module, function
+        brought = {}
+        while True:
+            self.sort(brought)
+            again = self.brought()
+            if {n: (set(a), b) for n, (a, b) in again.items()} == {n: (set(a), b) for n, (a, b) in brought.items()}:
+                return
+            brought = again
+
+    def sort(self, brought):
+        """Which pointers may be to the same things. `brought` has the loads of pointers from variables that pointers
+        to variables were stored in: {name: ({name: the pointer stored}, whether a buffer's may have been too)}."""
         self.up, self.objects, self.device, self.group = {}, {}, set(), set()
-        self.module = module
+        module, function = self.module, self.function
         given, joins = [], []
         for b in function.blocks:
             for c in b.phis + b.code:
@@ -112,9 +124,11 @@ class Pointers:
                     self.join(c.name, c.args[0])
                 elif c.op in ('phi', 'select') and c.type[0] == 'ptr':
                     joins.append((c.name, [a for a in c.args[1 if c.op == 'select' else 0:] if not isinstance(a, Const)]))
+                elif c.name in brought:
+                    joins.append((c.name, list(brought[c.name][0].values())))
+                    if brought[c.name][1]:
+                        self.device.add(self.find(c.name))
                 elif c.type[0] == 'ptr':
-                    given.append(c)
-                if c.op == 'store' and c.args[0].type[0] == 'ptr':
                     given.append(c)
                 for a in c.args:
                     if isinstance(a, Address):
@@ -122,7 +136,7 @@ class Pointers:
         for c in given:
             if c.op == 'call' and c.info == 'bn_threadgroup':
                 self.group.add(self.find(c.name))
-            elif c.op != 'store':
+            else:
                 self.device.add(self.find(c.name))
         mixed = self.meet(joins)
         self.device, self.group = {self.find(x) for x in self.device}, {self.find(x) for x in self.group}
@@ -147,9 +161,75 @@ class Pointers:
                 self.place(self.memory[root], o)
         for root, variables in mixed.items():
             self.memory[self.find(root)] = Mixed(self.memory[self.find(variables)])
-        for c in given:
-            if c.op == 'store' and self.of(c.args[0]):
-                raise Unsupported('a pointer to a variable, stored')
+
+    def brought(self):
+        """The loads of pointers that `sort` takes. A pointer in a variable is as in Mixed, whatever it is to."""
+        held, up = {}, {}                   # what is in each Memory; those that are copied to one another count as one
+
+        def one(m):
+            while m in up:
+                m = up[m]
+            return m
+
+        def place(a):
+            m = self.of(a)
+            return m.of if isinstance(m, Mixed) else m
+
+        def holds(m, a=None):
+            pointers, buffers = held.setdefault(one(m), ({}, set()))
+            if a is None:
+                buffers.add(True)
+            else:
+                pointers['@' + a.name if isinstance(a, Address) else a.name] = a
+
+        def copied(to, source):
+            if not to:
+                if source:
+                    self.kept.append(source)
+            elif not source:
+                holds(to)
+            elif one(to) is not one(source):
+                (pointers, buffers), away = held.setdefault(one(to), ({}, set())), held.pop(one(source), ({}, set()))
+                pointers.update(away[0])
+                buffers |= away[1]
+                up[one(source)] = one(to)
+        self.kept, loads, numbers = [], [], {}
+        code = [c for b in self.function.blocks for c in b.code]
+        for c in code:
+            if c.op == 'load' and c.type[0] == 'ptr':
+                loads.append(c)
+            elif c.op == 'load':
+                numbers[c.name] = c
+        for c in code:
+            if c.op == 'store':
+                v, to = c.args[0], place(c.args[1])
+                if v.type[0] == 'ptr':
+                    if isinstance(v, Const):
+                        continue
+                    if not self.of(v):
+                        if to:
+                            holds(to)
+                    elif not to or to.storage == WORKGROUP or to is SPECIALIZED or self.of(v) is SPECIALIZED:
+                        raise Unsupported('a pointer to a variable, stored in a buffer')
+                    else:
+                        holds(to, v)
+                elif isinstance(v, Ref) and v.name in numbers:
+                    copied(to, place(numbers[v.name].args[0]))
+                elif to and 'ptr' in str(v.type):
+                    raise Unsupported('a structure with pointers, stored whole')
+                elif to and ('int', 64) in (v.type, v.type[-1]) and not isinstance(v, Const):
+                    holds(to)
+            elif c.op == 'call' and c.info.startswith(('llvm.memcpy', 'llvm.memmove')):
+                copied(place(c.args[0]), place(c.args[1]))
+        if any(held.get(one(m), ({},))[0] for m in self.kept):
+            raise Unsupported('a pointer to a variable, copied to a buffer')
+        out = {}
+        for c in loads:
+            m = place(c.args[0])
+            pointers, buffers = held.get(one(m), ({}, set())) if m else ({}, set())
+            if pointers:
+                out[c.name] = pointers, bool(buffers) or isinstance(self.of(c.args[0]), Mixed)
+        return out
 
     def meet(self, joins):
         """Join the pointers that phis and selects bring together. Where those are both buffers and variables only the
@@ -490,11 +570,8 @@ class Shader:
             if n <= width:
                 out.append(x)
             else:
-                k = n // width
-                while k > 4:                 # 64 bits to 8: by way of 32
-                    raise Unsupported('64 bits taken apart in bytes')
-                parts = self.cast(('vec', k, ('int', width)), x)
-                out.extend(self.b.make('CompositeExtract', self.type(('int', width)), parts, i) for i in range(k))
+                halves = self.apart(x, n, 32) if n // width > 4 else [x]        # 64 bits to 8: by way of 32
+                out.extend(p for h in halves for p in self.apart(h, n // len(halves), width))
         if n < width:
             k = width // n
             if len(out) % k:
@@ -703,7 +780,7 @@ class Shader:
             raise Unsupported('a store to a buffer or a variable')
         m = self.in_memory(t)
         if t[0] == 'ptr':
-            v = self.place(v)
+            v = self.place(self.as_mixed(v.memory if isinstance(v.memory, Mixed) else None, v))
         elif self.element(t) == I1:
             v = self.each(t, lambda e, x: self.b.make('Select', self.type(self.like(e, I8)), x, self.number(self.like(e, I8), 1),
                                                       self.number(self.like(e, I8), 0)), v)
@@ -1258,7 +1335,11 @@ class Shader:
             t = self.like(c.type, ('int', bits(c.type)))
             v = self.b.make('AtomicLoad', self.type(t), self.atomic_place(t, p), self.b.uint(1), self.b.uint(0))
             return self.cast(c.type, v) if t != c.type else v
-        return self.load(c.type, p, c.info[1])
+        v = self.load(c.type, p, c.info[1])
+        memory = self.pointers.of(Ref(c.type, c.name)) if c.type[0] == 'ptr' else None
+        if isinstance(memory, Mixed):
+            return Pointer(memory, v.base)
+        return Pointer(memory, self.b.make('UConvert', self.type(I32), v.base)) if memory else v
 
     def do_store(self, c):
         p, v = self.get(c.args[1]), c.args[0]
