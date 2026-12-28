@@ -1,6 +1,6 @@
 /* CoreGraphics: draw into bitmap contexts and check the pixels. */
-#include <stdbool.h>
 #include "darwin.h"
+#define bool _Bool
 
 typedef double CGFloat;
 typedef struct { CGFloat x, y; } CGPoint;
@@ -343,7 +343,7 @@ int main(void) {
         struct { unsigned v; void (*draw)(void *, CGContextRef); void (*release)(void *); } how = {0, left_red, count_release};
         CGAffineTransform same = {1, 0, 0, 1, 0, 0};
         int released = 0;
-        CGRef pattern = CGPatternCreate(&released, R(0, 0, 4, 4), same, 4, 4, 0, true, &how), space = CGColorSpaceCreatePattern(NULL);
+        CGRef pattern = CGPatternCreate(&released, R(0, 0, 4, 4), same, 4, 4, 0, 1, &how), space = CGColorSpaceCreatePattern(NULL);
         CGFloat one = 1;
         CGContextSetRGBFillColor(x, 0, 0, 1, 1);
         CGContextSaveGState(x);
@@ -360,7 +360,7 @@ int main(void) {
         CHECK(released == 1);
         struct { unsigned v; void (*evaluate)(void *, const CGFloat *, CGFloat *); void (*release)(void *); } ramp = {0, ramp_red, NULL};
         CGRef rgb = CGColorSpaceCreateDeviceRGB(), f = CGFunctionCreate(NULL, 1, NULL, 4, NULL, &ramp);
-        CGRef shading = CGShadingCreateAxial(rgb, P(0, 0), P(8, 0), f, false, false);
+        CGRef shading = CGShadingCreateAxial(rgb, P(0, 0), P(8, 0), f, 0, 0);
         CGContextDrawShading(x, shading);
         CHECK(d[0] < 30 && d[7 * 4] > 225 && d[7 * 4 + 1] == 0 && d[7 * 4 + 3] == 255);
         CGShadingRelease(shading);
