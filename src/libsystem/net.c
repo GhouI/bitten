@@ -847,3 +847,16 @@ static struct hostent *d_gethostbyname(const char *name) {
     return h;
 }
 DX_FN(gethostbyname);
+static struct hostent *d_gethostbyname2(const char *name, int af) {
+    struct hostent *h = gethostbyname2(name, af_to_host(af));
+    if (h) h->h_addrtype = af_from_host(h->h_addrtype);
+    return h;
+}
+DX_FN(gethostbyname2);
+static struct hostent *d_gethostbyaddr(const void *addr, uint32_t len, int af) {
+    struct hostent *h = gethostbyaddr(addr, len, af_to_host(af));
+    if (h) h->h_addrtype = af_from_host(h->h_addrtype);
+    return h;
+}
+DX_FN(gethostbyaddr);
+DX_PASS(getprotobynumber); DX_PASS(if_nameindex); DX_PASS(if_freenameindex);

@@ -234,8 +234,6 @@ static const char *d_querylocale(int mask, locale_t l) {
 }
 DX_FN(querylocale);
 
-DX_PASS(swprintf); DX_PASS(vswprintf);
-
 /* ---- strings and names ------------------------------------------------------------------- */
 
 static char *d_strnstr(const char *s, const char *find, size_t n) {
