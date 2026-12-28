@@ -92,6 +92,7 @@ extern char std_cout[] __asm__("__ZNSt3__14coutE");
 #define MODE_IN  8u
 #define MODE_OUT 16u
 
+void *classic_locale(void) __asm__("__ZNSt3__16locale7classicEv");
 static char capture[128];
 static size_t capture_len;
 static int fail_writes;
@@ -150,7 +151,7 @@ int main(void) {
     memset(&base_sb, 0xff, sizeof base_sb);
     sb_ctor(&base_sb);
     CHECK((const void **)base_sb.vptr == sb_vtable + 2);
-    CHECK(!base_sb.loc && !base_sb.gbase && !base_sb.gptr && !base_sb.gend &&
+    CHECK(base_sb.loc && !base_sb.gbase && !base_sb.gptr && !base_sb.gend &&
           !base_sb.pbase && !base_sb.pptr && !base_sb.pend);
     char tmp[4];
     CHECK(CALL(&base_sb, 8, long, char *, long)(&base_sb, tmp, 4) == 0);
@@ -160,6 +161,7 @@ int main(void) {
 
     /* 4. basic_stringbuf & stream VTTs */
     Stringbuf sbuf = {0};
+    sb_ctor(&sbuf.base);
     sbuf.base.vptr = &stringbuf_vtable[2];
     sbuf.mode = MODE_IN | MODE_OUT;
     Streambuf *sb = &sbuf.base;
@@ -244,7 +246,9 @@ int main(void) {
     void *cap_vt[13] = { 0 };
     cap_vt[12] = (void *)emit_capture;
     Streambuf cap_sb = { .vptr = cap_vt };
-    TestOstream os = { stream_vt + 3, { .rdbuf = &cap_sb, .precision = 6, .fill = -1 } };
+    TestOstream os = { stream_vt + 3, { .rdbuf = &cap_sb } };
+    ios_init(&os.ios, &cap_sb);
+    os.ios.fill = -1;
 
     capture_len = 0;
     CHECK(insert_double(&os, 123.125) == &os && !strcmp(capture, "123.125"));
@@ -339,8 +343,7 @@ int main(void) {
     *(void **)(cin_ios + 0x28) = saved_buf;
 
     /* The inline ctype<char>::is() reads __tab_ at offset 16 */
-    void *classic = NULL;
-    const uint32_t *table = *(const uint32_t **)(use_facet(&classic, ctype_id) + 16);
+    const uint32_t *table = *(const uint32_t **)(use_facet(classic_locale(), ctype_id) + 16);
     CHECK((table[' '] & 0x4000u) && !(table['w'] & 0x4000u) && (table['7'] & 0x400u));
 
     puts("cxx streams ok");

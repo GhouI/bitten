@@ -23,6 +23,7 @@ MACHO_LD  ?= $(or $(shell command -v ld64.lld 2>/dev/null),$(shell ls /usr/lib/l
 HAVE_MACHO := $(and $(shell command -v $(MACHO_CC) 2>/dev/null),$(shell command -v $(MACHO_LD) 2>/dev/null))
 FW_ROOT    := $(BUILD)/root
 FOUNDATION := $(FW_ROOT)/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+LIBCXX := $(FW_ROOT)/usr/lib/libc++.1.dylib
 FRAMEWORKS := $(if $(HAVE_MACHO),$(FOUNDATION))
 
 all: $(BUILD)/mrun $(FRAMEWORKS)
@@ -57,21 +58,43 @@ $(BUILD)/sdk/libSystem.tbd: $(BUILD)/mrun tools/gen-tbd.sh
 	@mkdir -p $(dir $@)
 	tools/gen-tbd.sh $(BUILD)/mrun > $@.tmp && (cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@)
 
-$(BUILD)/tests/c/%: tests/c/%.c tests/include/darwin.h | $(BUILD)/sdk/libSystem.tbd
+# These call the C++ library by symbol name.
+CXX_USERS := cxx_% carbon regressions threads
+$(BUILD)/tests/c/%: tests/c/%.c tests/include/darwin.h | $(LIBCXX) $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) -target x86_64-apple-macos11 -O1 -ffreestanding -fno-builtin -fblocks -nostdinc \
 	    -Itests/include -fno-stack-protector -c -o $@.o $<
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
-	    -L$(BUILD)/sdk -lSystem -o $@ $@.o
+	    $(if $(filter $(CXX_USERS),$*),$(LIBCXX)) -L$(BUILD)/sdk -lSystem -o $@ $@.o
 
+# Those named lib_* are compiled like the library, on its headers.
+cxx_test_flags = $(if $(filter lib_%,$(1)),$(LIBCXX_CFLAGS) -Iframeworks/libcxx,$(or $(CXXOPT_$(1)),-O0))
 # Without frame pointers, functions get every kind of unwind encoding.
 CXXOPT_exceptions := -O2 -fomit-frame-pointer
-$(BUILD)/tests/cxx/%: tests/cxx/%.cpp | $(BUILD)/sdk/libSystem.tbd
+$(BUILD)/tests/cxx/%: tests/cxx/%.cpp | $(LIBCXX) $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
-	$(MACHO_CC) -target x86_64-apple-macos11 -x c++ -std=c++17 $(or $(CXXOPT_$*),-O0) -ffreestanding \
+	$(MACHO_CC) -target x86_64-apple-macos11 -x c++ -std=c++17 $(call cxx_test_flags,$*) -ffreestanding \
 	    -fexceptions -fno-stack-protector -c -o $@.o $<
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
-	    -L$(BUILD)/sdk -lSystem -o $@ $@.o
+	    $(LIBCXX) -L$(BUILD)/sdk -lSystem -o $@ $@.o
+
+# ---- C++ standard library ----------------------------------------------------
+# Our own, in C++ templates over the ABI that programs are compiled for
+# (frameworks/libcxx). Exceptions, RTTI and operator new are not in it: they
+# are the loader's, in src/frameworks/cxx.
+FRAMEWORKS += $(if $(HAVE_MACHO),$(LIBCXX))
+all: $(if $(HAVE_MACHO),$(LIBCXX))
+LIBCXX_CFLAGS := -target x86_64-apple-macos11 -x c++ -std=c++20 -O2 -ffreestanding -nostdinc++ -nostdlibinc \
+                 -Isdk/include -fno-stack-protector -Drestrict=__restrict -Wall -Wno-unused-parameter \
+                 -Wno-undefined-var-template -Wno-unused-private-field
+LIBCXX_OBJS := $(patsubst frameworks/libcxx/%.cpp,$(BUILD)/fw/libcxx/%.o,$(wildcard frameworks/libcxx/*.cpp))
+$(BUILD)/fw/libcxx/%.o: frameworks/libcxx/%.cpp $(wildcard frameworks/libcxx/*.h sdk/include/*.h)
+	@mkdir -p $(dir $@)
+	$(MACHO_CC) $(LIBCXX_CFLAGS) -c -o $@ $<
+$(LIBCXX): $(LIBCXX_OBJS) | $(BUILD)/sdk/libSystem.tbd
+	@mkdir -p $(dir $@)
+	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -dylib -install_name /usr/lib/libc++.1.dylib \
+	    -L$(BUILD)/sdk -lSystem -o $@ $(LIBCXX_OBJS)
 
 # ---- Foundation ------------------------------------------------------------
 MACHO_TARGET := -target x86_64-apple-macos11

@@ -163,12 +163,6 @@ static _Noreturn void throw_simple(void **vtable, const struct dx_si_type_info *
     *object = &vtable[2];
     dx_cxa_throw(object, type, d_exception_destroy);
 }
-static _Noreturn void throw_error(void **vtable, const struct dx_si_type_info *type, const char *what) {
-    struct error *object = dx_cxa_allocate_exception(sizeof *object);
-    object->vtable = &vtable[2];
-    set_message(object, what, strlen(what));
-    dx_cxa_throw(object, type, (void (*)(void *))d_error_destroy);
-}
 
 void dx_cxx_throw_bad_alloc(void) { throw_simple(vt_bad_alloc, &ti_bad_alloc); }
 void dx_cxx_throw_bad_cast(void) { throw_simple(vt_bad_cast, &ti_bad_cast); }
@@ -177,23 +171,3 @@ static void d_bad_typeid(void) { throw_simple(vt_bad_typeid, &ti_bad_typeid); }
 DX_EXPORT("___cxa_bad_typeid", d_bad_typeid);
 static void d_bad_array_new_length(void) { throw_simple(vt_bad_array_new_length, &ti_bad_array_new_length); }
 DX_EXPORT("___cxa_throw_bad_array_new_length", d_bad_array_new_length);
-
-void dx_cxx_throw_length_error(const char *what) { throw_error(vt_length_error, &ti_length_error, what); }
-void dx_cxx_throw_out_of_range(const char *what) { throw_error(vt_out_of_range, &ti_out_of_range, what); }
-void dx_cxx_throw_invalid_argument(const char *what) {
-    throw_error(vt_invalid_argument, &ti_invalid_argument, what);
-}
-
-static void d_vector_length(const void *self) { (void)self; dx_cxx_throw_length_error("vector"); }
-static void d_vector_range(const void *self) { (void)self; dx_cxx_throw_out_of_range("vector"); }
-static void d_string_length(const void *self) { (void)self; dx_cxx_throw_length_error("basic_string"); }
-static void d_string_range(const void *self) { (void)self; dx_cxx_throw_out_of_range("basic_string"); }
-DX_EXPORT("__ZNKSt3__120__vector_base_commonILb1EE20__throw_length_errorEv", d_vector_length);
-DX_EXPORT("__ZNKSt3__120__vector_base_commonILb1EE20__throw_out_of_rangeEv", d_vector_range);
-DX_EXPORT("__ZNKSt3__121__basic_string_commonILb1EE20__throw_length_errorEv", d_string_length);
-DX_EXPORT("__ZNKSt3__121__basic_string_commonILb1EE20__throw_out_of_rangeEv", d_string_range);
-
-static void d_throw_system_error(int code, const char *what) {
-    dx_fatal("libc++: system_error(%d): %s", code, what ? what : "");
-}
-DX_EXPORT("__ZNSt3__120__throw_system_errorEiPKc", d_throw_system_error);

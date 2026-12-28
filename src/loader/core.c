@@ -122,7 +122,7 @@ const char *dx_path(const char *path, char *buf, size_t buflen) {
     /* Only bitten's own read-only system files are redirected, and only
      * when the file really is in the framework root. Anything else,
      * including paths a program is about to create, is left alone. */
-    static const char *const prefixes[] = {"/System/Library/", "/usr/lib/swift/", NULL};
+    static const char *const prefixes[] = {"/System/Library/", "/usr/lib/swift/", "/usr/lib/libc++", NULL};
     for (int i = 0; prefixes[i]; i++) {
         if (strncmp(path, prefixes[i], strlen(prefixes[i]))) continue;
         if (access(path, F_OK) == 0) return path;

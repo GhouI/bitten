@@ -131,6 +131,10 @@ static locale_t locale_or_c(locale_t l) {
         return r_;                                                   \
     } while (0)
 #define STRTO_L(name, type)                                                       \
+    static type d_##name(const char *s, char **end, int base) {                   \
+        KEEP_ERRNO(type, name(s, end, base));                                     \
+    }                                                                             \
+    DX_FN(name);                                                                  \
     static type d_##name##_l(const char *s, char **end, int base, locale_t l) {   \
         (void)l;                                                                  \
         KEEP_ERRNO(type, name(s, end, base));                                     \
@@ -140,6 +144,14 @@ STRTO_L(strtol, long);
 STRTO_L(strtoul, unsigned long);
 STRTO_L(strtoll, long long);
 STRTO_L(strtoull, unsigned long long);
+DX_EXPORT("_strtoimax", d_strtoll);
+DX_EXPORT("_strtoumax", d_strtoull);
+#define STRTO_FLOAT(name, type)                                                   \
+    static type d_##name(const char *s, char **end) { KEEP_ERRNO(type, name(s, end)); } \
+    DX_FN(name)
+STRTO_FLOAT(strtod, double);
+STRTO_FLOAT(strtof, float);
+STRTO_FLOAT(strtold, long double);
 static double strtod_in(const char *s, char **end, locale_t l) { IN_LOCALE(l, double, strtod(s, end)); }
 static float strtof_in(const char *s, char **end, locale_t l) { IN_LOCALE(l, float, strtof(s, end)); }
 static long double strtold_in(const char *s, char **end, locale_t l) { IN_LOCALE(l, long double, strtold(s, end)); }
