@@ -216,6 +216,7 @@ static const char kPresentingKey, kSheetWindowKey;
     __unsafe_unretained id _owner;
     BOOL _shouldCascadeWindows, _loaded;
 }
+@dynamic windowFrameAutosaveName; /* AppKitControlOptions.m */
 - (BOOL)shouldCascadeWindows { return _shouldCascadeWindows; }
 - (void)setShouldCascadeWindows:(BOOL)cascade { _shouldCascadeWindows = cascade; }
 - (instancetype)initWithWindow:(NSWindow *)window {
