@@ -240,6 +240,7 @@ static bn_arg parse_arg(const char *start, const char *end) {
     return n;
 }
 - (BOOL)isOneway { return _types[0] == 'V'; }
+- (const char *)_bn_types { return _types; }
 - (const bn_arg *)_bn_arg:(NSUInteger)i { return &_args[i]; }
 - (const bn_arg *)_bn_ret { return &_ret; }
 - (BOOL)isEqual:(id)o { return [o isKindOfClass:[NSMethodSignature class]] && !strcmp(((NSMethodSignature *)o)->_types, _types); }
