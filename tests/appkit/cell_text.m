@@ -18,6 +18,13 @@ int main(void) {
                                                                      attributes:@{NSFontAttributeName : [NSFont systemFontOfSize:10]}];
         CHECK(cell.cellSize.height < plain.height && cell.cellSize.width < plain.width);
 
+        /* A shared cell's colour is kept from one row and put back for the next. */
+        NSColor *usual = cell.textColor;
+        CHECK(usual && [usual isEqual:NSColor.controlTextColor]);
+        cell.textColor = NSColor.orangeColor;
+        cell.textColor = usual;
+        CHECK([cell.textColor isEqual:usual]);
+
         NSTextField *label = [NSTextField labelWithString:@"Plain"];
         label.font = large;
         plain = label.fittingSize;

@@ -258,7 +258,7 @@ BOOL bn_is_text_color(NSColor *c) {
     NSColor *color = self.isEnabled ? [NSColor labelColor] : [NSColor disabledControlTextColor];
     if ([self respondsToSelector:@selector(textColor)]) {
         NSColor *c = ((NSColor * (*)(id, SEL))objc_msgSend)(self, @selector(textColor));
-        if (c) color = c;
+        if (c && (self.isEnabled || !bn_is_text_color(c))) color = c;
     }
     if (self.backgroundStyle == 1 && bn_is_text_color(color)) color = [NSColor alternateSelectedControlTextColor];
     return @{NSFontAttributeName : [self _bn_font], NSParagraphStyleAttributeName : p,
@@ -704,7 +704,15 @@ PASS(NSFont *, font, font, setFont)
     NSString *_placeholderString;
     NSAttributedString *_placeholderAttributedString;
 }
-PASS_OWN(NSColor *, textColor, setTextColor, _textColor)
+/* Never nil: a program keeps a cell's colour to put it back for the next row. */
+- (NSColor *)textColor {
+    NSTextField *f = OWNER;
+    return f ? f.textColor : _textColor ?: [NSColor controlTextColor];
+}
+- (void)setTextColor:(NSColor *)color {
+    _textColor = color;
+    OWNER.textColor = color;
+}
 PASS_OWN(NSColor *, backgroundColor, setBackgroundColor, _backgroundColor)
 PASS_OWN(BOOL, drawsBackground, setDrawsBackground, _drawsBackground)
 PASS_OWN(NSString *, placeholderString, setPlaceholderString, _placeholderString)
