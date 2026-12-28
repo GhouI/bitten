@@ -395,35 +395,3 @@ static struct cf_string *d_SecCopyErrorMessageString(int32_t status, void *reser
     return d_CFStringCreateWithCString(NULL, message, CF_UTF8);
 }
 DX_FN(SecCopyErrorMessageString);
-
-/* ---- entitlements and trust settings ---- */
-
-/* Programs run here without a code signature's entitlements: no sandbox,
- * no groups. The task is an object of its own because callers release it. */
-static const void *d_SecTaskCreateFromSelf(const void *allocator) {
-    return d_CFStringCreateWithCString(allocator, "SecTask", 0x08000100);
-}
-DX_FN(SecTaskCreateFromSelf);
-static const void *d_SecTaskCopyValueForEntitlement(const void *task, const struct cf_string *name, struct cf_error **error) {
-    if (error) *error = NULL;
-    return NULL;
-}
-DX_FN(SecTaskCopyValueForEntitlement);
-static const void *d_SecTaskCopyValuesForEntitlements(const void *task, const struct cf_array *names, struct cf_error **error) {
-    if (error) *error = NULL;
-    return NULL;
-}
-DX_FN(SecTaskCopyValuesForEntitlements);
-
-/* No certificate has trust settings of its own. */
-enum { SEC_NO_TRUST_SETTINGS = -25263 };
-static int32_t d_SecTrustSettingsCopyCertificates(int domain, const struct cf_array **out) {
-    if (out) *out = NULL;
-    return SEC_NO_TRUST_SETTINGS;
-}
-DX_FN(SecTrustSettingsCopyCertificates);
-static int32_t d_SecTrustSettingsCopyTrustSettings(const void *certificate, int domain, const struct cf_array **out) {
-    if (out) *out = NULL;
-    return SEC_NO_TRUST_SETTINGS;
-}
-DX_FN(SecTrustSettingsCopyTrustSettings);

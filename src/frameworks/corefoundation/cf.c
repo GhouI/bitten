@@ -98,7 +98,7 @@ struct cf_string *d_CFCopyDescription(const void *object) {
         [CF_CG_PROVIDER] = "CGDataProvider", [CF_CG_EVENT] = "CGEvent",
         [CF_ATTRIBUTED_STRING] = "CFAttributedString", [CF_CT_FONT] = "CTFont",
         [CF_CT_DESCRIPTOR] = "CTFontDescriptor", [CF_CT_LINE] = "CTLine", [CF_CT_RUN] = "CTRun",
-        [CF_CT_COLLECTION] = "CTFontCollection", [CF_CG_FONT] = "CGFont",
+        [CF_CT_COLLECTION] = "CTFontCollection",
         [CF_READ_STREAM] = "CFReadStream", [CF_URL_ENUMERATOR] = "CFURLEnumerator",
         [CF_PASTEBOARD] = "Pasteboard",
         [CF_CV_PIXEL_BUFFER] = "CVPixelBuffer", [CF_CV_PIXEL_BUFFER_POOL] = "CVPixelBufferPool",

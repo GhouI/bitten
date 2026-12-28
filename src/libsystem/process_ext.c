@@ -175,54 +175,6 @@ static int d_task_create_identity_token(uint32_t task, uint32_t *token) {
 }
 DX_FN(task_create_identity_token);
 
-struct thread_times {
-    uint64_t user, system; /* microseconds */
-    int state;             /* the letter in /proc */
-    char name[64];
-};
-static bool read_thread(uint32_t tid, struct thread_times *t) {
-    char path[64], line[512];
-    snprintf(path, sizeof path, "/proc/self/task/%u/stat", tid);
-    FILE *f = fopen(path, "re");
-    if (!f) return false;
-    bool ok = fgets(line, sizeof line, f) != NULL;
-    fclose(f);
-    char *open = ok ? strchr(line, '(') : NULL, *shut = ok ? strrchr(line, ')') : NULL;
-    unsigned long user, system;
-    char state;
-    if (!open || !shut || sscanf(shut + 2, "%c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &state, &user, &system) != 3)
-        return false;
-    uint64_t tick = 1000000 / (uint64_t)sysconf(_SC_CLK_TCK);
-    *t = (struct thread_times){user * tick, system * tick, state, ""};
-    snprintf(t->name, sizeof t->name, "%.*s", (int)(shut - open - 1), open + 1);
-    return true;
-}
-static int d_thread_info(uint32_t thread, int flavor, void *out, uint32_t *count) {
-    enum { RUNNING = 1, WAITING = 3, TIMESHARE = 1 };
-    struct thread_times t;
-    if (!read_thread(thread, &t)) return KERN_INVALID_ARGUMENT;
-    int state = t.state == 'R' ? RUNNING : WAITING;
-    struct { int32_t user[2], system[2], cpu, policy, state, flags, suspended, slept; } basic = {
-        {(int32_t)(t.user / 1000000), (int32_t)(t.user % 1000000)},
-        {(int32_t)(t.system / 1000000), (int32_t)(t.system % 1000000)}, 0, TIMESHARE, state, 0, 0, 0};
-    struct { uint64_t id, handle, queue; } identifier = {thread, 0, 0};
-    struct { uint64_t user, system; int32_t cpu, policy, state, flags, slept, current, base, max; char name[64]; } extended = {
-        t.user * 1000, t.system * 1000, 0, TIMESHARE, state, 0, 0, 31, 31, 63, ""};
-    memcpy(extended.name, t.name, sizeof t.name);
-    const void *from;
-    size_t size;
-    switch (flavor) {
-    case 3: from = &basic; size = sizeof basic; break;           /* THREAD_BASIC_INFO */
-    case 4: from = &identifier; size = sizeof identifier; break; /* THREAD_IDENTIFIER_INFO */
-    case 5: from = &extended; size = sizeof extended; break;     /* THREAD_EXTENDED_INFO */
-    default: return KERN_INVALID_ARGUMENT;
-    }
-    if (*count * sizeof(int32_t) < size) return KERN_INVALID_ARGUMENT;
-    memcpy(out, from, size);
-    *count = (uint32_t)(size / sizeof(int32_t));
-    return KERN_SUCCESS;
-}
-DX_FN(thread_info);
 /* One frame up the chain that %rbp starts; no pointer authentication here. */
 static uintptr_t d_pthread_stack_frame_decode_np(uintptr_t frame, uintptr_t *return_address) {
     if (return_address) *return_address = ((uintptr_t *)frame)[1];

@@ -29,7 +29,7 @@ enum cf_type {
     CF_CG_PROVIDER, CF_CG_EVENT,
     CF_ATTRIBUTED_STRING,
     /* CoreText (src/frameworks/coretext) */
-    CF_CG_FONT, CF_CT_FONT, CF_CT_DESCRIPTOR, CF_CT_LINE, CF_CT_RUN, CF_CT_COLLECTION,
+    CF_CT_FONT, CF_CT_DESCRIPTOR, CF_CT_LINE, CF_CT_RUN, CF_CT_COLLECTION,
     /* Security's code signing, transforms and access control (security/) */
     CF_SEC_CODE, CF_SEC_TRANSFORM, CF_SEC_ACCESS_CONTROL,
     /* ImageIO (coregraphics/imagesource.c) */
