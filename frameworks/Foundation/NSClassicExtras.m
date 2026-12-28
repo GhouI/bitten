@@ -69,20 +69,6 @@ static NSString *normalized(NSString *s, int form) {
 }
 @end
 
-@implementation NSIndexSet (BittenClassic)
-- (NSUInteger)getIndexes:(NSUInteger *)buffer maxCount:(NSUInteger)max inIndexRange:(NSRange *)range {
-    NSUInteger from = range ? range->location : 0, end = range ? NSMaxRange(*range) : NSNotFound, n = 0;
-    NSUInteger at = [self containsIndex:from] ? from : [self indexGreaterThanIndex:from];
-    for (; n < max && at != NSNotFound && at < end; at = [self indexGreaterThanIndex:at]) buffer[n++] = at;
-    if (range) {
-        NSUInteger next = n ? buffer[n - 1] + 1 : end;
-        if (at == NSNotFound || at >= end) next = end;
-        *range = NSMakeRange(next, end - next);
-    }
-    return n;
-}
-@end
-
 @implementation NSObject (BittenClassicKVC)
 - (NSDictionary<NSString *, id> *)dictionaryWithValuesForKeys:(NSArray<NSString *> *)keys {
     NSMutableDictionary *values = [NSMutableDictionary dictionary];

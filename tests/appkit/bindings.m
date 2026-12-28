@@ -186,9 +186,25 @@ static void test_view_cells(void) {
     CHECK(p.pathItems.count == 2 && [p.pathItems[1].title isEqualToString:@"lib"] && [p.pathItems[0].URL.path isEqualToString:@"/usr"]);
 }
 
+/* A nib may bind a control's cell instead of the control. */
+static void test_cells(void) {
+    Track *one = [Track named:@"one"];
+    one.gain = 1;
+    NSButton *b = [NSButton checkboxWithTitle:@"on" target:nil action:NULL];
+    [b.cell bind:@"value" toObject:one withKeyPath:@"gain" options:nil];
+    CHECK(b.state == NSControlStateValueOn && [b.cell infoForBinding:@"value"]);
+    [b performClick:nil];
+    CHECK(one.gain == 0);
+    NSCell *alone = [[NSTextFieldCell alloc] initTextCell:@""];
+    [alone bind:@"value" toObject:one withKeyPath:@"name" options:nil];
+    one.name = @"two";
+    CHECK([alone.stringValue isEqualToString:@"two"]);
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        test_cells();
         test_controls();
         test_array();
         test_tree();

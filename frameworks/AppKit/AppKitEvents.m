@@ -318,6 +318,7 @@ void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow);
 
 /* ---- the application: events in from the display ---- */
 
+void bn_popovers_mouse_down(NSWindow *window); /* AppKitToolbar.m */
 @implementation NSApplication (BittenEvents)
 /* The first object along the key window's responder chain (then the
  * window, its delegate, the application and its delegate) that handles
@@ -353,6 +354,7 @@ void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow);
                            (unsigned long)original.modifierFlags);
         return;
     }
+    if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown) bn_popovers_mouse_down(event.window);
     /* Command-key shortcuts go to the key window's views first (a
      * shortcut recorder, a button's key equivalent), then the main menu. */
     if (event.type == NSEventTypeKeyDown && (event.modifierFlags & NSEventModifierFlagCommand) &&

@@ -1650,29 +1650,47 @@ typedef struct {
 - (NSComparisonResult)compare:(NSIndexPath *)otherObject;
 @end
 
-@interface NSIndexSet : NSObject <NSCopying, NSMutableCopying>
+typedef NS_OPTIONS(NSUInteger, NSEnumerationOptions) { NSEnumerationConcurrent = 1, NSEnumerationReverse = 2 };
+@interface NSIndexSet : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
 + (instancetype)indexSet;
 + (instancetype)indexSetWithIndex:(NSUInteger)value;
 + (instancetype)indexSetWithIndexesInRange:(NSRange)range;
 - (instancetype)initWithIndex:(NSUInteger)value;
 - (instancetype)initWithIndexesInRange:(NSRange)range;
 - (instancetype)initWithIndexSet:(NSIndexSet *)indexSet;
+- (BOOL)isEqualToIndexSet:(NSIndexSet *)indexSet;
 @property (readonly) NSUInteger count;
 @property (readonly) NSUInteger firstIndex;
 @property (readonly) NSUInteger lastIndex;
-- (BOOL)containsIndex:(NSUInteger)value;
 - (NSUInteger)indexGreaterThanIndex:(NSUInteger)value;
+- (NSUInteger)indexLessThanIndex:(NSUInteger)value;
+- (NSUInteger)indexGreaterThanOrEqualToIndex:(NSUInteger)value;
+- (NSUInteger)indexLessThanOrEqualToIndex:(NSUInteger)value;
+- (NSUInteger)getIndexes:(NSUInteger *)indexBuffer maxCount:(NSUInteger)bufferSize inIndexRange:(nullable NSRange *)range;
+- (NSUInteger)countOfIndexesInRange:(NSRange)range;
+- (BOOL)containsIndex:(NSUInteger)value;
+- (BOOL)containsIndexesInRange:(NSRange)range;
+- (BOOL)containsIndexes:(NSIndexSet *)indexSet;
+- (BOOL)intersectsIndexesInRange:(NSRange)range;
 - (void)enumerateIndexesUsingBlock:(void (^)(NSUInteger idx, BOOL *stop))block;
-- (void)enumerateIndexesWithOptions:(NSUInteger)opts usingBlock:(void (^)(NSUInteger idx, BOOL *stop))block;
+- (void)enumerateIndexesWithOptions:(NSEnumerationOptions)opts usingBlock:(void (^)(NSUInteger idx, BOOL *stop))block;
+- (void)enumerateIndexesInRange:(NSRange)range options:(NSEnumerationOptions)opts usingBlock:(void (^)(NSUInteger idx, BOOL *stop))block;
+- (NSUInteger)indexPassingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))predicate;
+- (NSIndexSet *)indexesPassingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))predicate;
+- (void)enumerateRangesUsingBlock:(void (^)(NSRange range, BOOL *stop))block;
+- (void)enumerateRangesWithOptions:(NSEnumerationOptions)opts usingBlock:(void (^)(NSRange range, BOOL *stop))block;
+- (void)enumerateRangesInRange:(NSRange)range options:(NSEnumerationOptions)opts usingBlock:(void (^)(NSRange range, BOOL *stop))block;
 @end
 
 @interface NSMutableIndexSet : NSIndexSet
 - (void)addIndex:(NSUInteger)value;
 - (void)removeIndex:(NSUInteger)value;
 - (void)addIndexesInRange:(NSRange)range;
+- (void)removeIndexesInRange:(NSRange)range;
 - (void)addIndexes:(NSIndexSet *)indexSet;
 - (void)removeIndexes:(NSIndexSet *)indexSet;
 - (void)removeAllIndexes;
+- (void)shiftIndexesStartingAtIndex:(NSUInteger)index by:(NSInteger)delta;
 @end
 typedef NS_ENUM(NSInteger, NSDecodingFailurePolicy) {
     NSDecodingFailurePolicyRaiseException, NSDecodingFailurePolicySetErrorAndReturn

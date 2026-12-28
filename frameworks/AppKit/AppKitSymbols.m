@@ -589,7 +589,29 @@ static int glyph(struct pen *p, const struct sym *s) {
         }
         return 1;
     }
-    if (!strcmp(b, "gauge")) {
+    if (!strcmp(b, "pin")) {
+        /* a drawing pin: its head, a collar and the point */
+        seg(p, 0.34, 0.12, 0.66, 0.12);
+        seg(p, 0.4, 0.12, 0.36, 0.44);
+        seg(p, 0.6, 0.12, 0.64, 0.44);
+        mv(p, 0.24, 0.58);
+        CGPathAddQuadCurveToPoint(p->stroke, &p->m, 0.5, 0.34, 0.76, 0.58);
+        CGPathCloseSubpath(p->stroke);
+        seg(p, 0.5, 0.58, 0.5, 0.9);
+        return 1;
+    }
+    if (!strncmp(b, "antenna", 7)) {
+        /* a transmitter with two waves on each side */
+        dot(p, 0.5, 0.42, 0.07);
+        seg(p, 0.5, 0.42, 0.5, 0.88);
+        for (int k = 0; k < 2; k++) {
+            CGFloat r = 0.2 + 0.17 * k;
+            arc(p, 0.5, 0.42, r, -M_PI / 4, M_PI / 4, false);
+            arc(p, 0.5, 0.42, r, M_PI * 0.75, M_PI * 1.25, false);
+        }
+        return 1;
+    }
+    if (!strcmp(b, "gauge") || !strcmp(b, "speedometer")) {
         /* a dial: most of a circle, tick dots and a needle */
         arc(p, 0.5, 0.56, 0.38, M_PI * 0.8, M_PI * 2.2, false);
         for (int k = 0; k < 5; k++) {
@@ -746,7 +768,7 @@ static int glyph(struct pen *p, const struct sym *s) {
         seg(p, 0.28, 0.64, 0.56, 0.64);
         return 1;
     }
-    if (!strcmp(b, "slider.horizontal.3")) {
+    if (!strcmp(b, "slider")) {
         const CGFloat at[3] = {0.66, 0.34, 0.58};
         for (int k = 0; k < 3; k++) {
             CGFloat y = 0.22 + 0.28 * k;

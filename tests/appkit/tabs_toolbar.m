@@ -103,6 +103,8 @@ static void test_toolbar(void) {
     CHECK(NSMinY(bar.frame) == NSMaxY(content) && bar.frame.size.height == more);
     click([item_view(1) convertPoint:NSMakePoint(5, 5) toView:nil]);
     CHECK(d.clicks == 1);
+    t.sizeMode = NSToolbarSizeModeSmall;
+    CHECK(t.sizeMode == NSToolbarSizeModeSmall);
     t.displayMode = NSToolbarDisplayModeIconOnly;
     CHECK(w.frame.size.height < before.size.height + more && NSEqualRects(w.contentView.frame, content));
     [w toggleToolbarShown:nil];

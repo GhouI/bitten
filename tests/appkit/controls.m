@@ -127,9 +127,28 @@ int main(void) {
         CHECK(fabs(NSMidX(pw.frame) - mid) < 1);
         [pop close];
         CHECK(!pop.isShown && w.childWindows.count == 0);
+        /* A transient one goes when something else is clicked. */
+        NSEvent *(^click)(NSWindow *) = ^(NSWindow *in) {
+            return [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(5, 5) modifierFlags:0 timestamp:0
+                                  windowNumber:in.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+        };
+        [pop showRelativeToRect:NSZeroRect ofView:w.contentView preferredEdge:NSRectEdgeMaxY];
+        [NSApp sendEvent:click(w)];
+        CHECK(pop.isShown);
+        pop.behavior = NSPopoverBehaviorTransient;
+        [NSApp sendEvent:click(w.childWindows.firstObject)];
+        CHECK(pop.isShown);
+        [NSApp sendEvent:click(w)];
+        CHECK(!pop.isShown);
 
         NSStatusItem *si = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
         CHECK(si.button != nil && [NSStatusBar systemStatusBar].thickness > 0);
+
+        for (NSColor *c in @[ [NSColor systemRedColor], [NSColor labelColor], [NSColor colorWithSRGBRed:0.25 green:0.5 blue:0.125 alpha:0.75] ]) {
+            NSData *data = [NSKeyedArchiver archivedDataWithRootObject:c requiringSecureCoding:YES error:NULL];
+            NSColor *back = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSColor class] fromData:data error:NULL];
+            CHECK(back.type == c.type && fabs(back.redComponent - c.redComponent) < 1e-6 && fabs(back.alphaComponent - c.alphaComponent) < 1e-6);
+        }
 
         NSColor *p3 = [NSColor colorWithDisplayP3Red:1 green:0 blue:0 alpha:1];
         CHECK(p3.colorSpace == [NSColorSpace displayP3ColorSpace] && p3.redComponent > 1.0);

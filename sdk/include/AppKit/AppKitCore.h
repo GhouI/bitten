@@ -2584,6 +2584,11 @@ typedef NS_OPTIONS(NSUInteger, NSWritingToolsResultOptions) {
 @interface NSBezierPath (BittenTransform)
 - (void)transformUsingAffineTransform:(NSAffineTransform *)transform;
 @end
+typedef NS_ENUM(NSInteger, NSColorType) { NSColorTypeComponentBased = 0, NSColorTypePattern = 1, NSColorTypeCatalog = 2 };
+@interface NSColor (BittenCoding) <NSSecureCoding>
+@property (readonly) NSColorType type;
+@property (readonly, copy) NSString *colorNameComponent;
+@end
 @interface NSColor (BittenHSB)
 @property (readonly) CGFloat hueComponent, saturationComponent, brightnessComponent;
 - (void)getHue:(nullable CGFloat *)hue saturation:(nullable CGFloat *)saturation brightness:(nullable CGFloat *)brightness
