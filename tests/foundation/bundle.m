@@ -119,6 +119,10 @@ int main(int argc, char **argv) {
         CHECK([NSBundle bundleWithPath:@"/System/Library/Frameworks/Carbon.framework"] == carbon);
         CHECK([[NSBundle bundleForClass:[NSBundle class]].bundleIdentifier isEqualToString:@"com.apple.Foundation"]);
         CHECK([NSBundle bundleWithIdentifier:@"com.apple.NoSuchThing"] == nil);
+        CFBundleRef foundation = CFBundleGetBundleWithIdentifier((__bridge CFStringRef)@"com.apple.Foundation");
+        CHECK(foundation && CFBundleGetFunctionPointerForName(foundation, (__bridge CFStringRef)@"NSStringFromClass") == (void *)NSStringFromClass);
+        CHECK(CFBundleGetFunctionPointerForName(foundation, (__bridge CFStringRef)@"malloc") != NULL);
+        CHECK(CFBundleGetFunctionPointerForName(foundation, (__bridge CFStringRef)@"NoSuchFunction") == NULL);
         CHECK([NSBundle bundleWithPath:@"/System/Library/Frameworks/NoSuchThing.framework"] == nil);
 
         [[NSFileManager defaultManager] removeItemAtPath:root error:NULL];
