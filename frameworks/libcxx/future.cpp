@@ -1,39 +1,11 @@
-/* <future>, waiting on atomics, and std::filesystem's status call.
+/* <future>, and waiting on atomics.
  *
  * std::promise and std::future share an __assoc_sub_state; the versions for a
  * type T are templates in the program, which derive from it. */
-#include "std.h"
-#include <sys/stat.h>
+#include "mutex.h"
 
 namespace std {
 inline namespace __1 {
-
-/* ---- <mutex>, <condition_variable>: src/frameworks/cxx/new.c ---- */
-class mutex {
-    pthread_mutex_t __m_ = PTHREAD_MUTEX_INITIALIZER;
-public:
-    constexpr mutex() = default;
-    ~mutex() noexcept;
-    void lock();
-    void unlock() noexcept;
-};
-template <class M> class unique_lock {
-    M *__m_;
-    bool __owns_;
-public:
-    explicit unique_lock(M &m) : __m_(&m), __owns_(true) { m.lock(); }
-    unique_lock(const unique_lock &) = delete;
-    ~unique_lock() { if (__owns_) __m_->unlock(); }
-    void unlock() { __m_->unlock(); __owns_ = false; }
-};
-class condition_variable {
-    pthread_cond_t __cv_ = PTHREAD_COND_INITIALIZER;
-public:
-    constexpr condition_variable() = default;
-    ~condition_variable();
-    void notify_all() noexcept;
-    void wait(unique_lock<mutex> &) noexcept;
-};
 
 /* ---- <future> ---- */
 enum class future_errc { future_already_retrieved = 1, promise_already_satisfied, no_state, broken_promise };
@@ -220,48 +192,6 @@ void __cxx_atomic_notify_all(const volatile void *p) {
     pthread_mutex_unlock(&c.lock);
 }
 void __cxx_atomic_notify_one(const volatile void *p) { __cxx_atomic_notify_all(p); }
-
-/* ---- <filesystem> ---- */
-inline namespace __fs {
-namespace filesystem {
-class path {
-    string __pn_;
-public:
-    const char *c_str() const { return __pn_.c_str(); }
-};
-enum class file_type : signed char {
-    none, not_found = -1, regular = 1, directory, symlink, block, character, fifo, socket, unknown
-};
-enum class perms : unsigned { none = 0, mask = 07777, unknown = 0xffff };
-class file_status {
-    file_type __ft_;
-    perms __prms_;
-public:
-    explicit file_status(file_type t, perms p = perms::unknown) noexcept : __ft_(t), __prms_(p) {}
-    file_status(const file_status &) noexcept = default;
-    ~file_status() {}
-};
-file_status __status(const path &p, error_code *ec) {
-    struct stat st;
-    if (stat(p.c_str(), &st)) {
-        int e = errno;
-        bool absent = e == ENOENT || e == ENOTDIR;
-        if (ec) ec->assign(e, generic_category());
-        else if (!absent) __throw_system_error(e, "status");
-        return file_status(absent ? file_type::not_found : file_type::none);
-    }
-    if (ec) ec->clear();
-    file_type t = S_ISREG(st.st_mode)    ? file_type::regular
-                  : S_ISDIR(st.st_mode)  ? file_type::directory
-                  : S_ISBLK(st.st_mode)  ? file_type::block
-                  : S_ISCHR(st.st_mode)  ? file_type::character
-                  : S_ISFIFO(st.st_mode) ? file_type::fifo
-                  : S_ISSOCK(st.st_mode) ? file_type::socket
-                                         : file_type::unknown;
-    return file_status(t, perms(st.st_mode & 07777));
-}
-}
-}
 
 } // namespace __1
 } // namespace std

@@ -8444,3 +8444,15 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - `NSWindowController` finds its nib in the bundle of its owner's class, so
   windows that belong to a framework (Sparkle's update alert) load.
 - `NSMutableCharacterSet`'s class methods return sets the caller may change.
+
+## 2026-12-28: `std::filesystem`
+
+- `frameworks/libcxx/filesystem.cpp` has every function programs import for
+  `<filesystem>`: path decomposition and iteration, directory iterators and
+  entries, copying, permissions, times, and `filesystem_error`. It takes over
+  the status call that lived with the futures.
+- `timed_mutex`, `recursive_timed_mutex` and the `std::bind` placeholders.
+- Foundation's C string methods from before encodings had names.
+- Blender 4.2.3 stopped on the first of these. It now runs until it says the
+  graphics card is not supported: since 4.0 its only backend on macOS is
+  Metal, with shaders compiled from source and compute passes.

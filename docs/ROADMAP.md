@@ -41,7 +41,7 @@ in-flight fixes are not counted as shipped.
 | Layer | What works | Boundary |
 | --- | --- | --- |
 | Loader and libSystem | Mach-O loading and binding; translated file, process, socket, kqueue and raw BSD calls run C and Go programs | x86-64 slices and implemented Darwin calls only |
-| Blocks, Objective-C and C++ | Block copy/dispose, class registration, message dispatch, ARC, forwarding; C++ allocation operators; Objective-C and C++ exceptions; C++ strings, streams and locales | C++ `filesystem`, `pmr` and floating-point `to_chars` |
+| Blocks, Objective-C and C++ | Block copy/dispose, class registration, message dispatch, ARC, forwarding; C++ allocation operators; Objective-C and C++ exceptions; C++ strings, streams, locales and `filesystem` | C++ `pmr` and floating-point `to_chars` |
 | Dispatch, compression and CommonCrypto | Queues, groups, semaphores, sources; zlib, LZFSE/LZVN, hashes and AES | Selected APIs, not the entire system libraries |
 | CoreFoundation and Foundation | Bridged collections, files, bundles, plists, defaults, run loops, timers, KVC/KVO, invocation, tasks and pipes; URLSession uses host libcurl | A class being present does not imply it implements every selector |
 | Security and services | Certificate and policy objects; anonymous in-process XPC; a per-user job table behind `launchctl` | No system keychain, Security trust evaluation, Mach bootstrap service or named XPC services |
@@ -49,7 +49,7 @@ in-flight fixes are not counted as shipped.
 | CoreGraphics, CoreText, ImageIO and asset catalogs | CPU bitmap drawing, paths, gradients, TrueType glyphs, PNG and baseline JPEG; named bitmap and atlas renditions from `Assets.car` | No full text shaping or PDF/SVG catalog rendering |
 | QuartzCore and AppKit | Layer trees, window bitmaps, controls, text, menus, panels and Auto Layout; browser or X11 display and input | Drawing a sublayer works; compositing a view's own backing-layer contents is a separate gap |
 | OpenGL | Legacy and core contexts to 4.1, CGL, GLU, `NSOpenGLContext` and `NSOpenGLView` on the host's EGL | Frames are read back and drawn into the window, so a large view costs a copy per frame; no `CAOpenGLLayer`, and no textures shared with Metal |
-| Metal | Memory-backed buffers and textures, supported AIR vertex/fragment shaders, triangle rasterisation, blending and drawable presentation | Software only; no compute encoder. Off-screen rendering and visible presentation are separate milestones |
+| Metal | Memory-backed buffers and textures, supported AIR vertex/fragment shaders, triangle rasterisation, blending and drawable presentation | Software only; no compute encoder, and no compiling Metal source at run time, which Blender 4 and later depend on. Off-screen rendering and visible presentation are separate milestones |
 | SwiftUI, Combine and Observation | A hosted view graph, layout, controls, state and environment drive real AppKit windows | View coverage, layout fidelity and runtime stability remain incomplete |
 | Other app frameworks | Network connections/listeners over sockets, CryptoKit hashing and keys, Swift Charts marks, AppIntents declarations | Frameworks differ in scope: for example, no Secure Enclave or system service to invoke intents |
 

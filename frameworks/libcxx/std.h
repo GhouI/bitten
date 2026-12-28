@@ -416,6 +416,21 @@ public:
     bool __release_shared() noexcept;
     long use_count() const noexcept { return __atomic_load_n(&__shared_owners_, __ATOMIC_RELAXED) + 1; }
 };
+class __shared_weak_count : private __shared_count {
+    long __shared_weak_owners_;
+protected:
+    virtual ~__shared_weak_count();
+public:
+    explicit __shared_weak_count(long refs = 0) noexcept : __shared_count(refs), __shared_weak_owners_(refs) {}
+    void __add_shared() noexcept;
+    void __add_weak() noexcept;
+    void __release_shared() noexcept;
+    void __release_weak() noexcept;
+    __shared_weak_count *lock() noexcept;
+    virtual const void *__get_deleter(const type_info &) const noexcept;
+private:
+    virtual void __on_zero_shared_weak() noexcept = 0;
+};
 
 /* ---- <system_error> ---- */
 class error_condition;
