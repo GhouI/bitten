@@ -1486,8 +1486,8 @@ static const char kOutlineKey;
 }
 - (BOOL)isExpandable:(id)item {
     id ds = self.dataSource;
-    return [ds respondsToSelector:@selector(outlineView:isItemExpandable:)] &&
-           ((BOOL (*)(id, SEL, id, id))objc_msgSend)(ds, @selector(outlineView:isItemExpandable:), self, item);
+    if (![ds respondsToSelector:@selector(outlineView:isItemExpandable:)]) return [self _bn_childrenOf:item].count > 0;
+    return ((BOOL (*)(id, SEL, id, id))objc_msgSend)(ds, @selector(outlineView:isItemExpandable:), self, item);
 }
 - (BOOL)_bn_delegateAllows:(SEL)ask item:(id)item {
     id d = self.delegate;
