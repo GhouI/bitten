@@ -8629,3 +8629,15 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   the maker in the name; for a name it did not know it cleared the surface
   data between drawing and lighting it, and rendered objects black. F12 now
   gives a lit scene. (For Intel's it warns of limited support.)
+
+## 2026-12-28: progress per library (PR: readme-progress)
+
+- The README's chart counted one app's imports and had said 100% since 8
+  December. `tools/library-coverage.py` now counts, per macOS library, what
+  every Mach-O file in the compatibility queue's images imports and how much
+  of it bitten can bind: 7,546 of 8,901 (84.7%). `--verify` compares that with
+  `mrun --check`: nothing counted as done fails to bind.
+- qBittorrent's image could not be downloaded (HTTP 403), so it is not in the
+  numbers.
+- The roadmap says what bitten is for (any program, not chosen ones) and how
+  Metal gets to the GPU: a translation layer to Vulkan. Not started.

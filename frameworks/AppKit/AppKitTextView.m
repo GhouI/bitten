@@ -664,12 +664,15 @@ static const char k_tv_anchor;
 - (void)mouseUp:(NSEvent *)event {
     objc_setAssociatedObject(self, &k_tv_anchor, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
+- (void)drawViewBackgroundInRect:(NSRect)rect {
+    if (!_drawsBackground || !_backgroundColor) return;
+    [_backgroundColor setFill];
+    NSRectFill(rect);
+}
+- (BOOL)shouldDrawInsertionPoint { return _editable && self.window.firstResponder == self && !_selected.length; }
 - (void)drawRect:(NSRect)dirty {
     NSRect b = self.bounds;
-    if (_drawsBackground && _backgroundColor) {
-        [_backgroundColor setFill];
-        NSRectFill(dirty);
-    }
+    [self drawViewBackgroundInRect:dirty];
     CGFloat pad = _container.lineFragmentPadding;
     NSRect textRect = NSMakeRect(_inset.width + pad, _inset.height, MAX(0, b.size.width - 2 * (_inset.width + pad)),
                                  MAX(0, b.size.height - 2 * _inset.height));
@@ -681,7 +684,7 @@ static const char k_tv_anchor;
     }
     if (_secure) [self._bn_shown drawInRect:textRect withAttributes:self._bn_attributes];
     else if (_storage.length) [_storage drawInRect:textRect];
-    if (_editable && self.window.firstResponder == self && !_selected.length) {
+    if (self.shouldDrawInsertionPoint) {
         [_insertionPointColor setFill];
         NSRectFill([self _bn_rectForIndex:_selected.location]);
     }

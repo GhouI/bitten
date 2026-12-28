@@ -1370,6 +1370,10 @@ enum {
 @property (readonly, copy) NSArray<NSTrackingArea *> *trackingAreas;
 - (void)addTrackingArea:(NSTrackingArea *)trackingArea;
 - (void)removeTrackingArea:(NSTrackingArea *)trackingArea;
+/* the owner answers view:stringForToolTip:point:userData:, or is a string */
+- (NSInteger)addToolTipRect:(NSRect)rect owner:(id)owner userData:(nullable void *)data;
+- (void)removeToolTip:(NSInteger)tag;
+- (void)removeAllToolTips;
 - (void)addCursorRect:(NSRect)rect cursor:(NSCursor *)object;
 - (void)removeCursorRect:(NSRect)rect cursor:(NSCursor *)object;
 - (void)resetCursorRects;
@@ -2605,6 +2609,11 @@ typedef NS_OPTIONS(NSUInteger, NSWritingToolsResultOptions) {
 @end
 @interface NSBezierPath (BittenTransform)
 - (void)transformUsingAffineTransform:(NSAffineTransform *)transform;
+@end
+@interface NSAffineTransform (NSAppKitAdditions)
+- (void)concat;
+- (void)set;
+- (NSBezierPath *)transformBezierPath:(NSBezierPath *)path;
 @end
 typedef NS_ENUM(NSInteger, NSColorType) { NSColorTypeComponentBased = 0, NSColorTypePattern = 1, NSColorTypeCatalog = 2 };
 @interface NSColor (BittenCoding) <NSSecureCoding>

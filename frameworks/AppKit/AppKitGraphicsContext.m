@@ -206,6 +206,31 @@ void NSRectClipList(const NSRect *rects, NSInteger count) {
 /* The alert sound: there is no audio output. */
 void NSBeep(void) {}
 
+/* ---- transforms ---- */
+
+static CGAffineTransform matrix_of(NSAffineTransform *t) {
+    NSAffineTransformStruct s = t.transformStruct;
+    return CGAffineTransformMake(s.m11, s.m12, s.m21, s.m22, s.tX, s.tY);
+}
+@implementation NSAffineTransform (NSAppKitAdditions)
+- (void)concat {
+    CGContextRef c = current_cg();
+    if (c) CGContextConcatCTM(c, matrix_of(self));
+}
+/* Instead of the context's matrix. */
+- (void)set {
+    CGContextRef c = current_cg();
+    if (!c) return;
+    CGContextConcatCTM(c, CGAffineTransformInvert(CGContextGetCTM(c)));
+    CGContextConcatCTM(c, matrix_of(self));
+}
+- (NSBezierPath *)transformBezierPath:(NSBezierPath *)path {
+    NSBezierPath *moved = [path copy];
+    [moved transformUsingAffineTransform:self];
+    return moved;
+}
+@end
+
 /* ---- shadows ---- */
 
 @implementation NSShadow {

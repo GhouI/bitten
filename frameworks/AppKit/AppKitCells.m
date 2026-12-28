@@ -243,12 +243,12 @@ BOOL bn_is_text_color(NSColor *c) {
 - (float)floatValue { return [self.stringValue floatValue]; }
 - (void)setFloatValue:(float)v { self.objectValue = @(v); }
 
-- (NSFont *)_bn_font { return _font ?: [NSFont systemFontOfSize:[NSFont systemFontSize]]; }
+- (NSFont *)_bn_font { return self.font ?: [NSFont systemFontOfSize:[NSFont systemFontSize]]; }
 - (NSDictionary *)_bn_textAttributes {
     NSMutableParagraphStyle *p = [NSMutableParagraphStyle new];
     p.alignment = _alignment;
     p.lineBreakMode = _lineBreakMode;
-    NSColor *color = _enabled ? [NSColor labelColor] : [NSColor disabledControlTextColor];
+    NSColor *color = self.isEnabled ? [NSColor labelColor] : [NSColor disabledControlTextColor];
     if ([self respondsToSelector:@selector(textColor)]) {
         NSColor *c = ((NSColor * (*)(id, SEL))objc_msgSend)(self, @selector(textColor));
         if (c) color = c;
@@ -312,6 +312,13 @@ BOOL bn_is_text_color(NSColor *c) {
     NSRect r = [self titleRectForBounds:cellFrame];
     [[self _bn_displayString] drawInRect:r];
 }
+ASSOC_NUMBER(NSInteger, baseWritingDirection, setBaseWritingDirection, -1, integerValue)
+ASSOC_NUMBER(BOOL, allowsMixedState, setAllowsMixedState, NO, boolValue)
+- (NSInteger)nextState {
+    if (self.state == NSControlStateValueOn) return NSControlStateValueOff;
+    return self.state == NSControlStateValueOff && self.allowsMixedState ? NSControlStateValueMixed : NSControlStateValueOn;
+}
+- (void)setNextState { self.state = self.nextState; }
 - (void)setNeedsDisplay { [_controlView setNeedsDisplay:YES]; }
 - (NSInteger)backgroundStyle { return [objc_getAssociatedObject(self, @selector(backgroundStyle)) integerValue]; }
 - (void)setBackgroundStyle:(NSInteger)s { objc_setAssociatedObject(self, @selector(backgroundStyle), @(s), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
@@ -368,8 +375,24 @@ static const char kCellKey; /* a control's cell */
 #define OWNER_CLASS NSButton
 #define OWNER ((NSButton *)([self isKindOfClass:[NSPopUpButtonCell class]] ? nil : owner_of(self, [NSButton class])))
 @implementation NSButtonCell {
-    NSString *_keyEquivalent; /* without a button */
+    NSString *_keyEquivalent; /* these are used without a button */
+    NSBezelStyle _bezelStyle;
+    NSCellImagePosition _imagePosition;
 }
+#define PASS_BUTTON(type, get, SETTER, ivar)                  \
+    -(type)get {                                              \
+        NSButton *b = OWNER;                                  \
+        return b ? b.get : ivar;                              \
+    }                                                         \
+    -(void)SETTER : (type)value {                             \
+        ivar = value;                                         \
+        OWNER.get = value;                                    \
+    }
+PASS_BUTTON(NSBezelStyle, bezelStyle, setBezelStyle, _bezelStyle)
+PASS_BUTTON(NSCellImagePosition, imagePosition, setImagePosition, _imagePosition)
+PASS(BOOL, isBordered, isBordered, setBordered)
+PASS(BOOL, isEnabled, isEnabled, setEnabled)
+PASS(BOOL, isHighlighted, isHighlighted, setHighlighted)
 PASS(NSImage *, image, image, setImage)
 PASS(NSControlStateValue, state, state, setState)
 PASS(NSFont *, font, font, setFont)
@@ -407,7 +430,7 @@ PASS(NSFont *, font, font, setFont)
     NSSize s = b.intrinsicContentSize;
     return NSMakeSize(ceil(MIN(s.width, bounds.size.width)), ceil(MIN(s.height, bounds.size.height)));
 }
-@synthesize bezelStyle = _bezelStyle, imagePosition = _imagePosition, alternateTitle = _alternateTitle,
+@synthesize alternateTitle = _alternateTitle,
             alternateImage = _alternateImage, backgroundColor = _backgroundColor,
             imageDimsWhenDisabled = _imageDimsWhenDisabled,
             showsBorderOnlyWhileMouseInside = _showsBorderOnlyWhileMouseInside,
@@ -562,9 +585,30 @@ PASS(NSFont *, font, font, setFont)
     return what == BNThemedCheckBox || what == BNThemedRadio;
 }
 - (NSRect)titleRectForBounds:(NSRect)rect {
+    if (self._bn_isCheck) return NSMakeRect(rect.origin.x + 20, rect.origin.y, MAX(0, rect.size.width - 20), rect.size.height);
     NSRect r = [super titleRectForBounds:rect];
-    if (!self._bn_isCheck) return r;
-    return NSMakeRect(r.origin.x + 20, r.origin.y, MAX(0, r.size.width - 20), r.size.height);
+    if (!self._bn_imageShown || !self._bn_showsTitle) return r;
+    NSRect image, title;
+    [self _bn_layOut:rect image:&image title:&title];
+    return NSIntersectionRect(title, r);
+}
+- (NSRect)imageRectForBounds:(NSRect)rect {
+    NSRect image, title;
+    [self _bn_layOut:rect image:&image title:&title];
+    return image;
+}
+- (NSImage *)_bn_imageShown {
+    if (self.imagePosition == NSNoImage) return nil;
+    return self.state == NSControlStateValueOn && _alternateImage ? _alternateImage : self.image;
+}
+- (BOOL)_bn_showsTitle { return self.stringValue.length && self.imagePosition != NSImageOnly; }
+- (void)_bn_layOut:(NSRect)bounds image:(NSRect *)image title:(NSRect *)title {
+    NSRect r = [self drawingRectForBounds:bounds];
+    NSImage *shown = self._bn_imageShown;
+    NSSize s = shown ? shown.size : NSZeroSize, t = self._bn_showsTitle ? self._bn_titleShown.size : NSZeroSize;
+    CGFloat k = MIN(1, MIN(r.size.width / MAX(s.width, 1), r.size.height / MAX(s.height, 1)));
+    NSView *view = self.controlView;
+    bn_button_layout(r, NSMakeSize(s.width * k, s.height * k), t, self.imagePosition, NO, view ? view.isFlipped : YES, image, title);
 }
 /* The push button Return presses, or one that is on: Qt draws its default
  * button so. */
@@ -595,11 +639,10 @@ PASS(NSFont *, font, font, setFont)
 }
 - (NSRect)drawTitle:(NSAttributedString *)title withFrame:(NSRect)frame inView:(NSView *)controlView {
     NSSize s = title.size;
-    CGFloat x = frame.origin.x;
-    if (self.alignment == NSTextAlignmentCenter && frame.size.width > s.width)
-        x += (frame.size.width - s.width) / 2.0;
-    else if (self.alignment == NSTextAlignmentRight && frame.size.width > s.width)
-        x += frame.size.width - s.width;
+    /* a check or radio button's stays beside its box */
+    CGFloat x = frame.origin.x, room = self._bn_isCheck ? 0 : MAX(0, frame.size.width - s.width);
+    if (self.alignment == NSTextAlignmentCenter) x += room / 2;
+    else if (self.alignment == NSTextAlignmentRight) x += room;
     NSRect r = NSMakeRect(x, NSMidY(frame) - s.height / 2, fmin(frame.size.width, s.width + 1), s.height);
     [title drawInRect:r];
     return r;
@@ -609,12 +652,22 @@ PASS(NSFont *, font, font, setFont)
     [self drawBezelWithFrame:cellFrame inView:controlView];
     [self drawInteriorWithFrame:cellFrame inView:controlView];
 }
+/* The button's title in the cell's font and colour, or in what it brings. */
+- (NSAttributedString *)_bn_titleShown {
+    NSAttributedString *own = OWNER.attributedTitle;
+    if (!own) return [self _bn_displayString];
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:own.string attributes:[self _bn_textAttributes]];
+    [own enumerateAttributesInRange:NSMakeRange(0, own.length) options:0 usingBlock:^(NSDictionary *a, NSRange range, BOOL *stop) {
+        [text addAttributes:a range:range];
+    }];
+    return text;
+}
 - (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
-    NSImage *img = self.state == NSControlStateValueOn && _alternateImage ? _alternateImage : self.image;
+    NSImage *img = self._bn_imageShown;
     if (self._bn_isCheck) [self _bn_drawThemed:self._bn_themed inFrame:cellFrame];
-    else if (img && _imagePosition != NSNoImage) [self drawImage:img withFrame:[self imageRectForBounds:cellFrame] inView:controlView];
-    if (!self.stringValue.length || _imagePosition == NSImageOnly) return;
-    NSAttributedString *title = [self _bn_displayString];
+    else if (img) [self drawImage:img withFrame:[self imageRectForBounds:cellFrame] inView:controlView];
+    if (!self._bn_showsTitle) return;
+    NSAttributedString *title = self._bn_titleShown;
     if (self.isBordered && !self._bn_isCheck && self._bn_isAccented && title.length) {
         NSMutableAttributedString *light = [title mutableCopy];
         [light addAttribute:NSForegroundColorAttributeName value:NSColor.whiteColor range:NSMakeRange(0, title.length)];
@@ -841,6 +894,14 @@ PASS(BOOL, usesSingleLineMode, usesSingleLineMode, setUsesSingleLineMode)
     if ([cell isKindOfClass:[NSTextFieldCell class]] || ([cell isKindOfClass:[NSButtonCell class]] &&
                                                          ![cell isKindOfClass:[NSPopUpButtonCell class]]))
         value = [cell objectValue];
+    if ([cell isKindOfClass:[NSButtonCell class]] && [self isKindOfClass:[NSButton class]] &&
+        ![cell isKindOfClass:[NSPopUpButtonCell class]]) {
+        NSButton *b = (NSButton *)self;
+        [b setButtonType:[cell _bn_buttonType]];
+        b.bezelStyle = [cell bezelStyle];
+        b.bordered = [cell isBordered];
+        b.imagePosition = [cell imagePosition];
+    }
     if ([cell isKindOfClass:[NSCell class]]) ((NSCell *)cell).controlView = self;
     objc_setAssociatedObject(self, &kCellKey, cell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if ([value isKindOfClass:[NSNumber class]] || ([value respondsToSelector:@selector(length)] && [value length]))

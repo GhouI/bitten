@@ -64,6 +64,31 @@ static NSImage *document_icon(NSString *extension) {
     });
 }
 
+/* An application without an icon of its own: a tile with an A in it. */
+static NSImage *generic_app_icon(void) {
+    return drawn(^(CGFloat u, NSRect all) {
+        [rgb(0.93, 0.95, 0.98) setFill];
+        [box(u, 2.5, 2.5, 27, 27, 6) fill];
+        [rgb(0.55, 0.65, 0.8) setStroke];
+        NSBezierPath *edge = box(u, 2.5, 2.5, 27, 27, 6);
+        edge.lineWidth = u;
+        [edge stroke];
+        NSBezierPath *a = [NSBezierPath bezierPath];
+        [a moveToPoint:NSMakePoint(9 * u, 8.5 * u)];
+        [a lineToPoint:NSMakePoint(16 * u, 24 * u)];
+        [a lineToPoint:NSMakePoint(23 * u, 8.5 * u)];
+        [a moveToPoint:NSMakePoint(8 * u, 13.5 * u)];
+        [a lineToPoint:NSMakePoint(24 * u, 13.5 * u)];
+        a.lineWidth = 2.2 * u;
+        a.lineCapStyle = NSLineCapStyleRound;
+        a.lineJoinStyle = NSLineJoinStyleRound;
+        [rgb(0.25, 0.48, 0.85) setStroke];
+        [a stroke];
+    });
+}
+static BOOL is_app_type(NSString *type) {
+    return [@[ @"app", @"com.apple.application", @"com.apple.application-bundle", @"com.apple.application-file", @"'APPL'" ] containsObject:type];
+}
 static NSImage *app_icon(NSString *path) {
     NSDictionary *info = [NSBundle bundleWithPath:path].infoDictionary;
     NSString *name = info[@"CFBundleIconFile"] ?: info[@"CFBundleIconName"];
@@ -75,13 +100,22 @@ static NSImage *app_icon(NSString *path) {
     return icon;
 }
 
+/* The running program's icon, at its own size. */
+NSImage *bn_program_icon(void) {
+    static NSImage *icon;
+    if (icon) return icon;
+    icon = app_icon([NSBundle mainBundle].bundlePath) ?: generic_app_icon();
+    icon.size = NSMakeSize(128, 128);
+    return icon;
+}
+
 @implementation NSWorkspace (BittenFileIcons)
 - (NSImage *)iconForFile:(NSString *)path {
     BOOL directory = NO;
     if (!path.length || ![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&directory] || !directory)
         return document_icon(path.pathExtension);
     if ([path.stringByStandardizingPath isEqualToString:@"/"]) return volume_icon();
-    if ([path.pathExtension.lowercaseString isEqualToString:@"app"]) return app_icon(path) ?: folder_icon();
+    if ([path.pathExtension.lowercaseString isEqualToString:@"app"]) return app_icon(path) ?: generic_app_icon();
     return [self isFilePackageAtPath:path] ? document_icon(path.pathExtension) : folder_icon();
 }
 - (NSImage *)iconForFiles:(NSArray<NSString *> *)paths {
@@ -91,10 +125,12 @@ static NSImage *app_icon(NSString *path) {
 - (NSImage *)iconForFileType:(NSString *)type {
     if ([@[ @"public.folder", @"public.directory", @"'fldr'" ] containsObject:type]) return folder_icon();
     if ([type isEqualToString:@"public.volume"]) return volume_icon();
+    if (is_app_type(type)) return generic_app_icon();
     return document_icon([type containsString:@"."] || [type hasPrefix:@"'"] ? nil : type);
 }
 - (NSImage *)iconForContentType:(id)type {
     NSString *extension = [type valueForKey:@"preferredFilenameExtension"];
+    if (is_app_type([type valueForKey:@"identifier"])) return generic_app_icon();
     return extension.length ? document_icon(extension) : [self iconForFileType:[type valueForKey:@"identifier"]];
 }
 @end

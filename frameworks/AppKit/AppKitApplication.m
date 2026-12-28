@@ -42,6 +42,7 @@ static NSModalResponse modal_response;
 static BOOL modal_running;
 static BOOL updating_windows;
 
+NSImage *bn_program_icon(void); /* AppKitFileIcons.m */
 @implementation NSApplication (BittenApplicationState)
 - (NSApplicationActivationPolicy)activationPolicy {
     NSNumber *n = props(self)[@"policy"];
@@ -276,20 +277,8 @@ static NSMutableArray *modal_stack;
     }
     return t;
 }
-/* The bundle's icon (CFBundleIconFile), or the generic application icon. */
-- (NSImage *)applicationIconImage {
-    NSImage *i = objc_getAssociatedObject(self, @selector(applicationIconImage));
-    if (i) return i;
-    NSString *name = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleIconFile"];
-    if (name.length) {
-        NSString *path = [[NSBundle mainBundle] pathForResource:name.stringByDeletingPathExtension
-                                                         ofType:name.pathExtension.length ? name.pathExtension : @"icns"];
-        if (path) i = [[NSImage alloc] initWithContentsOfFile:path];
-    }
-    if (!i) i = [NSImage imageNamed:NSImageNameApplicationIcon];
-    if (i) objc_setAssociatedObject(self, @selector(applicationIconImage), i, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    return i;
-}
+/* The one the program set, or its bundle's. */
+- (NSImage *)applicationIconImage { return objc_getAssociatedObject(self, @selector(applicationIconImage)) ?: bn_program_icon(); }
 - (void)setApplicationIconImage:(NSImage *)i {
     objc_setAssociatedObject(self, @selector(applicationIconImage), i, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
