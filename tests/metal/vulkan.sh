@@ -1,5 +1,5 @@
 #!/bin/sh
-# The compute, draw and render tests through the host's Vulkan driver, which may be
+# The compute, draw, render and compiled tests through the host's Vulkan driver, which may be
 # Mesa's for the processor, with the validation layer's word on each call.
 # And without a driver: the processor renderer draws them.
 set -eu
@@ -15,7 +15,7 @@ run draw
 unset VK_DRIVER_FILES VK_ICD_FILENAMES
 
 export BITTEN_VULKAN_VALIDATE=1
-for test in compute draw render; do
+for test in compute draw render compiled; do
     run $test
     device=$(echo "$out" | sed -n 's/^metal: drawing with Vulkan on //p')
     [ -n "$device" ] || { echo "skip tests/metal/vulkan.sh: no Vulkan device"; exit 0; }
