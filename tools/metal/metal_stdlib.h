@@ -193,6 +193,8 @@ template<class T, int N> BN_FN constexpr vec<T, N> operator--(vec<T, N> &a, int)
     typedef T bn_element; \
     packed_vec() = default; \
     template<class U> constexpr explicit packed_vec(const vec<U, N> &o) : packed_vec(vec<T, N>(o)) {} \
+    template<class U> constexpr explicit packed_vec(const packed_vec<U, N> &o) : packed_vec(vec<T, N>(vec<U, N>(o))) {} \
+    template<class U> constexpr explicit operator vec<U, N>() const { return vec<U, N>(vec<T, N>(*this)); } \
     constexpr packed_vec(T s) : packed_vec(vec<T, N>(s)) {} \
     constexpr T &operator[](size_t i) { return (&x)[i]; } \
     constexpr T operator[](size_t i) const { return BN_CONST ? vec<T, N>(*this)[i] : (&x)[i]; }

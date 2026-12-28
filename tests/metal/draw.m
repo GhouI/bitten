@@ -38,6 +38,9 @@ static NSString *const source = SOURCE(
     fragment float4 facing(Quad in [[stage_in]], bool front [[front_facing]]) { return front ? float4(0, 1, 0, 1) : float4(1, 0, 0, 1); }
     struct Many { float4 color [[color(0)]]; uint2 at [[color(1)]]; float depth [[depth(any)]]; };
     fragment Many many(Quad in [[stage_in]]) { return {in.color, uint2(in.at.xy), 0.25}; }
+    struct Held { float4 color [[color(0), raster_order_group(0)]]; uint2 at [[color(1)]]; };
+    fragment float4 onto(Quad in [[stage_in]], Held held) { return held.color + float4(0, 0, float(held.at.x) / 255, 0); }
+    fragment float4 halved(Quad in [[stage_in]], float4 held [[color(0)]]) { return held / 2; }
     fragment float4 round_point(Quad in [[stage_in]], float2 at [[point_coord]]) { return float4(at, 0, 1); }
     fragment float4 textured(Quad in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]],
                              constant float &lod [[buffer(0)]]) {
@@ -303,6 +306,25 @@ static void blending_and_targets(id<MTLTexture> to) {
         [e setDepthStencilState:write];
         box(e, 0, -1, 1, 1, 0.5f, 0x10203040);
     });
+    /* shaders that read what the targets hold: each triangle of the strips sees the one before */
+    d = describe(@"box", @"onto");
+    d.colorAttachments[1].pixelFormat = MTLPixelFormatRG16Uint;
+    id<MTLRenderPipelineState> onto = pipeline(d);
+    d.fragmentFunction = [lib newFunctionWithName:@"halved"];
+    id<MTLRenderPipelineState> halved = pipeline(d);
+    id<MTLTexture> sum = texture(MTLPixelFormatRGBA8Unorm, SIZE, NO);
+    MTLRenderPassDescriptor *again = pass(sum, nil);
+    again.colorAttachments[0].clearColor = MTLClearColorMake(1, 0.5, 0, 1);
+    again.colorAttachments[1].texture = where;
+    again.colorAttachments[1].loadAction = MTLLoadActionLoad;
+    draw(again, ^(id<MTLRenderCommandEncoder> e) {
+        [e setRenderPipelineState:onto];
+        box(e, -1, -1, 1, 1, 0, 0);
+        box(e, -1, -1, 1, 1, 0, 0);
+        [e setRenderPipelineState:halved];
+        box(e, -1, -1, 1, 0, 0, 0);
+    });
+    CHECK(close_to(pixel(sum, 50, 5), 0xff8064ff) && close_to(pixel(sum, 50, 60), 0x80403280) && close_to(pixel(sum, 5, 5), 0xff800eff));
     uint16_t at[2];
     [where getBytes:at bytesPerRow:4 fromRegion:MTLRegionMake2D(50, 33, 1, 1) mipmapLevel:0];
     CHECK(at[0] == 50 && at[1] == 33);

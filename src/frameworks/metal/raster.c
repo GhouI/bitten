@@ -237,6 +237,13 @@ static void fill_in(const struct shading *s, struct fragment *f, int x, int y, f
     f->in.layer = p->layer;
     f->in.viewport = p->flat->viewport;
     f->in.varyings = (const uint32_t *)f->varyings;
+    const struct bn_draw *d = s->r->draw;
+    for (uint32_t m = d->pipeline->fragment->desc.reads_color; m; m &= m - 1) {
+        int i = __builtin_ctz(m);
+        bn_f4 c = {0, 0, 0, 0};
+        if (i < BN_COLORS && d->color[i].data && (uint32_t)x < d->width && (uint32_t)y < d->height) c = d->color[i].format->load(pixel(&d->color[i], x, y, p->layer));
+        memcpy(f->in.color[i & (BN_COLORS - 1)], &c, 16);
+    }
     if (p->corners == 1) f->in.point_coord[0] = dx / p->size + 0.5f, f->in.point_coord[1] = dy / p->size + 0.5f;
     if (p->corners == 3) {
         float x1 = (float)(p->x[1] - p->x[0]) / 256.0f, y1 = (float)(p->y[1] - p->y[0]) / 256.0f, x2 = (float)(p->x[2] - p->x[0]) / 256.0f,

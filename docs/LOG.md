@@ -8601,3 +8601,18 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Known: a pixel holds one sample, so multisampled drawing is right but its
   edges are not smoothed. No tessellation, ray tracing, mesh shaders or
   compressed textures.
+
+## 2026-12-28: Blender 4.2 runs (PR: metal-on)
+
+- The Metal device says what the renderer can do: argument buffers and
+  read-write textures (tier 2), filtering 32-bit floats, barycentric
+  coordinates, asking for the level of detail, and four samples. Blender
+  4.2.3 opens on that, draws the default scene and moves the cube. The first
+  start compiles about 200 shaders and takes over a minute; later ones take
+  seconds.
+- Fragment shaders can read what the targets hold (`[[color(n)]]` inputs).
+- The compiler takes conversions between packed vectors, fields named like
+  swizzles, members that refer to threadgroup arrays, chained assignments to
+  swizzles, and names such as `ray_data`. Blender's EEVEE shaders need all of
+  them.
+- Known: an EEVEE render (F12) finishes, but the cube is black.
