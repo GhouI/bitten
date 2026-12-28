@@ -4,10 +4,12 @@
 #include <langinfo.h>
 #include <locale.h>
 #include <pthread.h>
+#include <stdbool.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/random.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
@@ -59,6 +61,11 @@ CF_STRING_CONSTANT(kCFURLVolumeNameKey);
 CF_STRING_CONSTANT(kCFURLVolumeIsLocalKey);
 CF_STRING_CONSTANT(kCFURLVolumeIsEjectableKey);
 CF_STRING_CONSTANT(kCFURLVolumeIsReadOnlyKey);
+CF_STRING_CONSTANT(kCFURLVolumeURLKey);
+CF_STRING_CONSTANT(kCFURLVolumeTotalCapacityKey);
+CF_STRING_CONSTANT(kCFURLVolumeAvailableCapacityKey);
+CF_STRING_CONSTANT(kCFURLVolumeSupportsCaseSensitiveNamesKey);
+CF_STRING_CONSTANT(kCFURLQuarantinePropertiesKey);
 
 __attribute__((constructor)) static void cf_init_strings(void) {
     d_kCFErrorDomainPOSIX = d___CFStringMakeConstantString("NSPOSIXErrorDomain");
@@ -96,6 +103,11 @@ __attribute__((constructor)) static void cf_init_strings(void) {
     d_kCFURLVolumeIsLocalKey = d___CFStringMakeConstantString("NSURLVolumeIsLocalKey");
     d_kCFURLVolumeIsEjectableKey = d___CFStringMakeConstantString("NSURLVolumeIsEjectableKey");
     d_kCFURLVolumeIsReadOnlyKey = d___CFStringMakeConstantString("NSURLVolumeIsReadOnlyKey");
+    d_kCFURLVolumeURLKey = d___CFStringMakeConstantString("NSURLVolumeURLKey");
+    d_kCFURLVolumeTotalCapacityKey = d___CFStringMakeConstantString("NSURLVolumeTotalCapacityKey");
+    d_kCFURLVolumeAvailableCapacityKey = d___CFStringMakeConstantString("NSURLVolumeAvailableCapacityKey");
+    d_kCFURLVolumeSupportsCaseSensitiveNamesKey = d___CFStringMakeConstantString("NSURLVolumeSupportsCaseSensitiveNamesKey");
+    d_kCFURLQuarantinePropertiesKey = d___CFStringMakeConstantString("NSURLQuarantinePropertiesKey");
 }
 
 struct cf_date {
@@ -121,6 +133,10 @@ static struct cf_date *d_CFDateCreate(const void *allocator, double time) {
     return d;
 }
 DX_FN(CFDateCreate);
+
+static const double d_since_1970 = 978307200.0, d_since_1904 = 3061152000.0;
+DX_EXPORT("_kCFAbsoluteTimeIntervalSince1970", &d_since_1970);
+DX_EXPORT("_kCFAbsoluteTimeIntervalSince1904", &d_since_1904);
 
 static double d_CFAbsoluteTimeGetCurrent(void) {
     struct timespec now;
@@ -935,6 +951,19 @@ static Boolean path_is_package_ext(const char *name) {
     return 0;
 }
 
+static bool ignores_case(const char *host_path) {
+    struct statfs fs;
+    if (statfs(host_path, &fs)) return false;
+    switch ((uint32_t)fs.f_type) {
+    case 0x4d44:                                           /* FAT */
+    case 0x2011bab0:                                       /* exFAT */
+    case 0x517b: case 0xff534d42: case 0xfe534d42:         /* SMB */
+    case 0x4244: case 0x482b:                              /* HFS, HFS+ */
+        return true;
+    }
+    return false;
+}
+
 static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
                                                  const struct cf_string *key,
                                                  const void **value,
@@ -987,7 +1016,8 @@ static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
         result = d_CFRetain(basename[0] == '.' ? d_kCFBooleanTrue : d_kCFBooleanFalse);
     } else if (d_CFEqual(key, d_kCFURLVolumeLocalizedNameKey) || d_CFEqual(key, d_kCFURLVolumeNameKey) ||
                d_CFEqual(key, d_kCFURLVolumeIsLocalKey) || d_CFEqual(key, d_kCFURLVolumeIsEjectableKey) ||
-               d_CFEqual(key, d_kCFURLVolumeIsReadOnlyKey) || d_CFEqual(key, d_kCFURLIsVolumeKey)) {
+               d_CFEqual(key, d_kCFURLVolumeIsReadOnlyKey) || d_CFEqual(key, d_kCFURLIsVolumeKey) ||
+               d_CFEqual(key, d_kCFURLVolumeURLKey)) {
         char resolved[PATH_MAX];
         const char *mount_query = realpath(host_path, resolved) ? resolved : host_path;
         struct found_volume found = { .url_path = mount_query };
@@ -1006,12 +1036,24 @@ static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
                 result = d_CFStringCreateWithCString(NULL, vname, CF_UTF8);
             } else if (d_CFEqual(key, d_kCFURLVolumeIsLocalKey)) {
                 result = d_CFRetain(found.local ? d_kCFBooleanTrue : d_kCFBooleanFalse);
+            } else if (d_CFEqual(key, d_kCFURLVolumeURLKey)) {
+                result = d_CFURLCreateFromFileSystemRepresentation(NULL, (const uint8_t *)found.root,
+                                                                   (CFIndex)strlen(found.root), 1);
             } else { /* kCFURLIsVolumeKey */
                 Boolean is_vol = strcmp(mount_query, found.root) == 0;
                 result = d_CFRetain(is_vol ? d_kCFBooleanTrue : d_kCFBooleanFalse);
             }
         }
         free(found.root);
+    } else if (d_CFEqual(key, d_kCFURLVolumeTotalCapacityKey) || d_CFEqual(key, d_kCFURLVolumeAvailableCapacityKey)) {
+        struct statvfs vfs;
+        if (statvfs(host_path, &vfs) == 0) {
+            Boolean total = d_CFEqual(key, d_kCFURLVolumeTotalCapacityKey);
+            int64_t bytes = (int64_t)((total ? vfs.f_blocks : vfs.f_bavail) * vfs.f_frsize);
+            result = d_CFNumberCreate(NULL, 4 /* kCFNumberSInt64Type */, &bytes);
+        }
+    } else if (d_CFEqual(key, d_kCFURLVolumeSupportsCaseSensitiveNamesKey)) {
+        result = d_CFRetain(ignores_case(host_path) ? d_kCFBooleanFalse : d_kCFBooleanTrue);
     } else {
         handled = 0;
     }
@@ -1040,6 +1082,27 @@ static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
     return 1;
 }
 DX_FN(CFURLCopyResourcePropertyForKey);
+
+/* Keys that have no value for this file are left out. */
+static struct cf_dict *d_CFURLCopyResourcePropertiesForKeys(const struct cf_url *url, const struct cf_array *keys,
+                                                            const void **error) {
+    if (error) *error = NULL;
+    CFIndex wanted = keys ? d_CFArrayGetCount(keys) : 0, found = 0;
+    const void **names = calloc((size_t)wanted * 2 + 1, sizeof *names), **values = names + wanted;
+    if (!names) return NULL;
+    Boolean ok = 1;
+    for (CFIndex i = 0; ok && i < wanted; i++) {
+        names[found] = d_CFArrayGetValueAtIndex(keys, i);
+        ok = d_CFURLCopyResourcePropertyForKey(url, names[found], &values[found], error);
+        if (ok && values[found]) found++;
+    }
+    struct cf_dict *result = ok ? d_CFDictionaryCreate(NULL, names, values, found, &d_kCFTypeDictionaryKeyCallBacks,
+                                                       &d_kCFTypeDictionaryValueCallBacks) : NULL;
+    while (found) d_CFRelease(values[--found]);
+    free(names);
+    return result;
+}
+DX_FN(CFURLCopyResourcePropertiesForKeys);
 
 static struct cf_url *d_CFURLCopyAbsoluteURL(const struct cf_url *url) {
     return url ? (struct cf_url *)d_CFRetain(url) : NULL;

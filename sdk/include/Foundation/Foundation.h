@@ -435,6 +435,7 @@ __attribute__((swift_bridge("Swift.Dictionary")))
 - (void)setObject:(ObjectType)object forKey:(KeyType<NSCopying>)key;
 - (void)setObject:(ObjectType)object forKeyedSubscript:(KeyType<NSCopying>)key;
 - (void)removeObjectForKey:(KeyType)key;
+- (void)removeObjectsForKeys:(NSArray<KeyType> *)keyArray;
 - (void)removeAllObjects;
 - (void)addEntriesFromDictionary:(NSDictionary<KeyType, ObjectType> *)other;
 @end
@@ -586,7 +587,7 @@ extern NSString *const NSURLErrorKey, *const NSLocalizedRecoverySuggestionErrorK
     *const NSLocalizedRecoveryOptionsErrorKey, *const NSRecoveryAttempterErrorKey, *const NSHelpAnchorErrorKey,
     *const NSMultipleUnderlyingErrorsKey, *const NSStringEncodingErrorKey, *const NSLocalizedFailureErrorKey;
 enum {
-    NSFileNoSuchFileError = 4, NSFileReadNoSuchFileError = 260, NSFileReadUnsupportedSchemeError = 262, NSFileReadNoPermissionError = 257,
+    NSFileNoSuchFileError = 4, NSFileReadCorruptFileError = 259, NSFileReadNoSuchFileError = 260, NSFileReadUnsupportedSchemeError = 262, NSFileReadNoPermissionError = 257,
     NSFileReadUnknownError = 256, NSFileReadInapplicableStringEncodingError = 261,
     NSFileWriteUnknownError = 512, NSFileWriteNoPermissionError = 513, NSFileWriteFileExistsError = 516,
     NSFileWriteUnsupportedSchemeError = 518,
@@ -939,6 +940,10 @@ __attribute__((swift_bridge("Foundation.URL")))
 + (nullable instancetype)URLByResolvingBookmarkData:(NSData *)bookmarkData options:(NSUInteger)options
                                       relativeToURL:(nullable NSURL *)relativeURL
                                 bookmarkDataIsStale:(nullable BOOL *)isStale error:(NSError **)error;
++ (nullable NSData *)bookmarkDataWithContentsOfURL:(NSURL *)bookmarkFileURL error:(NSError **)error;
++ (BOOL)writeBookmarkData:(NSData *)bookmarkData toURL:(NSURL *)bookmarkFileURL options:(NSUInteger)options error:(NSError **)error;
+- (BOOL)setResourceValue:(nullable id)value forKey:(NSString *)key error:(NSError **)error;
+- (BOOL)setResourceValues:(NSDictionary<NSString *, id> *)keyedValues error:(NSError **)error;
 - (BOOL)startAccessingSecurityScopedResource;
 - (void)stopAccessingSecurityScopedResource;
 @end
@@ -1920,6 +1925,8 @@ extern NSURLResourceKey const NSURLVolumeIsEjectableKey NS_SWIFT_NAME(URLResourc
 extern NSURLResourceKey const NSURLVolumeIsReadOnlyKey NS_SWIFT_NAME(URLResourceKey.volumeIsReadOnlyKey);
 extern NSURLResourceKey const NSURLVolumeAvailableCapacityKey NS_SWIFT_NAME(URLResourceKey.volumeAvailableCapacityKey);
 extern NSURLResourceKey const NSURLVolumeTotalCapacityKey NS_SWIFT_NAME(URLResourceKey.volumeTotalCapacityKey);
+extern NSURLResourceKey const NSURLVolumeURLKey NS_SWIFT_NAME(URLResourceKey.volumeURLKey);
+extern NSURLResourceKey const NSURLVolumeSupportsCaseSensitiveNamesKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsCaseSensitiveNamesKey);
 extern NSURLResourceKey const NSURLIsUbiquitousItemKey NS_SWIFT_NAME(URLResourceKey.isUbiquitousItemKey);
 extern NSURLResourceKey const NSURLFileProtectionKey NS_SWIFT_NAME(URLResourceKey.fileProtectionKey);
 extern NSURLResourceKey const NSURLAddedToDirectoryDateKey NS_SWIFT_NAME(URLResourceKey.addedToDirectoryDateKey);

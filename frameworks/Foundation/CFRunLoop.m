@@ -407,6 +407,16 @@ CFRunLoopTimerRef CFRunLoopTimerCreate(CFAllocatorRef allocator, CFAbsoluteTime 
     }
     return (__bridge_retained CFRunLoopTimerRef)t;
 }
+static void call_timer_block(CFRunLoopTimerRef timer, void *info) {
+    ((__bridge void (^)(CFRunLoopTimerRef))info)(timer);
+}
+CFRunLoopTimerRef CFRunLoopTimerCreateWithHandler(CFAllocatorRef allocator, CFAbsoluteTime fireDate, CFTimeInterval interval,
+                                                  CFOptionFlags flags, CFIndex order, void (^block)(CFRunLoopTimerRef)) {
+    if (!block) return NULL;
+    void *handler = (__bridge_retained void *)[block copy];
+    CFRunLoopTimerContext context = {.info = handler, .release = CFRelease};
+    return CFRunLoopTimerCreate(allocator, fireDate, interval, flags, order, call_timer_block, &context);
+}
 CFAbsoluteTime CFRunLoopTimerGetNextFireDate(CFRunLoopTimerRef timer) {
     if (!timer) return 0;
     NSRunLoop *loop = [NSRunLoop mainRunLoop];

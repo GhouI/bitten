@@ -187,6 +187,7 @@ CFIndex CFArrayGetCount(CFArrayRef);
 const void *CFArrayGetValueAtIndex(CFArrayRef, CFIndex);
 void CFArrayGetValues(CFArrayRef, CFRange, const void **);
 void CFArrayAppendValue(CFMutableArrayRef, const void *);
+void CFArrayAppendArray(CFMutableArrayRef, CFArrayRef, CFRange);
 void CFArrayInsertValueAtIndex(CFMutableArrayRef, CFIndex, const void *);
 void CFArraySetValueAtIndex(CFMutableArrayRef, CFIndex, const void *);
 void CFArrayRemoveValueAtIndex(CFMutableArrayRef, CFIndex);
@@ -286,10 +287,14 @@ CFURLRef CFURLGetBaseURL(CFURLRef);
 CFStringRef CFURLCopyFileSystemPath(CFURLRef, CFIndex pathStyle) CF_RETURNS_RETAINED;
 Boolean CFURLGetFileSystemRepresentation(CFURLRef, Boolean resolveAgainstBase, uint8_t *buffer, CFIndex maxBufLen);
 Boolean CFURLCopyResourcePropertyForKey(CFURLRef, CFStringRef key, void *propertyValueTypeRefPtr, CFErrorRef *error);
+CFDictionaryRef CFURLCopyResourcePropertiesForKeys(CFURLRef, CFArrayRef keys, CFErrorRef *error) CF_RETURNS_RETAINED;
+Boolean CFURLSetResourcePropertyForKey(CFURLRef, CFStringRef key, CFTypeRef propertyValue, CFErrorRef *error);
 extern const CFStringRef kCFURLNameKey, kCFURLLocalizedNameKey, kCFURLIsDirectoryKey,
     kCFURLIsRegularFileKey, kCFURLIsSymbolicLinkKey, kCFURLIsVolumeKey, kCFURLIsPackageKey,
     kCFURLIsAliasFileKey, kCFURLIsHiddenKey, kCFURLVolumeLocalizedNameKey, kCFURLVolumeNameKey,
-    kCFURLVolumeIsLocalKey, kCFURLVolumeIsEjectableKey, kCFURLVolumeIsReadOnlyKey;
+    kCFURLVolumeIsLocalKey, kCFURLVolumeIsEjectableKey, kCFURLVolumeIsReadOnlyKey, kCFURLVolumeURLKey,
+    kCFURLVolumeTotalCapacityKey, kCFURLVolumeAvailableCapacityKey, kCFURLVolumeSupportsCaseSensitiveNamesKey,
+    kCFURLQuarantinePropertiesKey;
 
 CFTypeID CFURLEnumeratorGetTypeID(void);
 CFURLEnumeratorRef CFURLEnumeratorCreateForMountedVolumes(CFAllocatorRef, CFURLEnumeratorOptions, CFArrayRef) CF_RETURNS_RETAINED;
@@ -414,6 +419,10 @@ Boolean CFRunLoopObserverIsValid(CFRunLoopObserverRef observer);
 CFRunLoopTimerRef CFRunLoopTimerCreate(CFAllocatorRef allocator, CFAbsoluteTime fireDate, CFTimeInterval interval,
     CFOptionFlags flags, CFIndex order, CFRunLoopTimerCallBack callout, CFRunLoopTimerContext *context)
     CF_RETURNS_RETAINED;
+#ifdef __BLOCKS__
+CFRunLoopTimerRef CFRunLoopTimerCreateWithHandler(CFAllocatorRef allocator, CFAbsoluteTime fireDate, CFTimeInterval interval,
+    CFOptionFlags flags, CFIndex order, void (^block)(CFRunLoopTimerRef timer)) CF_RETURNS_RETAINED;
+#endif
 CFAbsoluteTime CFRunLoopTimerGetNextFireDate(CFRunLoopTimerRef timer);
 void CFRunLoopTimerSetNextFireDate(CFRunLoopTimerRef timer, CFAbsoluteTime fireDate);
 CFTimeInterval CFRunLoopTimerGetInterval(CFRunLoopTimerRef timer);

@@ -223,6 +223,9 @@ static id freeze(id self, CFMutableDictionaryRef table) {
 - (void)removeObjectForKey:(id)key {
     if (key) CFDictionaryRemoveValue(CFMD(self), (__bridge const void *)key);
 }
+- (void)removeObjectsForKeys:(NSArray *)keys {
+    for (id key in keys) [self removeObjectForKey:key];
+}
 - (void)removeAllObjects { CFDictionaryRemoveAllValues(CFMD(self)); }
 - (void)setValue:(id)value forKey:(NSString *)key {
     if (!key) return;

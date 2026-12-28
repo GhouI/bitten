@@ -2,6 +2,7 @@
 #include <limits.h>
 #include <sys/param.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 /* Components of a parsed URL (strong references: the pieces are fresh
@@ -293,7 +294,11 @@ static NSString *file_type(mode_t m) {
                  [key isEqualToString:NSURLVolumeNameKey] ||
                  [key isEqualToString:NSURLVolumeIsLocalKey] ||
                  [key isEqualToString:NSURLVolumeIsEjectableKey] ||
-                 [key isEqualToString:NSURLVolumeIsReadOnlyKey]) {
+                 [key isEqualToString:NSURLVolumeIsReadOnlyKey] ||
+                 [key isEqualToString:NSURLVolumeURLKey] ||
+                 [key isEqualToString:NSURLVolumeTotalCapacityKey] ||
+                 [key isEqualToString:NSURLVolumeAvailableCapacityKey] ||
+                 [key isEqualToString:NSURLVolumeSupportsCaseSensitiveNamesKey]) {
             CFTypeRef cfv = NULL;
             if (CFURLCopyResourcePropertyForKey((__bridge CFURLRef)self, (__bridge CFStringRef)key, &cfv, NULL) && cfv)
                 v = (__bridge_transfer id)cfv;
@@ -372,15 +377,32 @@ static NSString *file_type(mode_t m) {
     }
     return NO;
 }
+/* Two dates have a place in a Linux file system. The other values (backup
+ * exclusion, quarantine, hidden) are accepted and not recorded. */
 - (BOOL)setResourceValue:(id)value forKey:(NSURLResourceKey)key error:(NSError **)error {
-    (void)value; (void)key;
-    if (error) *error = nil;
-    return YES;
+    return [self setResourceValues:value ? @{key : value} : @{} error:error];
 }
 - (BOOL)setResourceValues:(NSDictionary<NSURLResourceKey, id> *)keyedValues error:(NSError **)error {
-    (void)keyedValues;
     if (error) *error = nil;
-    return YES;
+    NSDate *read = keyedValues[NSURLContentAccessDateKey], *written = keyedValues[NSURLContentModificationDateKey];
+    if (!read && !written) return YES;
+    if (![self checkResourceIsReachableAndReturnError:error]) return NO;
+    NSString *path = self.path;
+    struct stat st;
+    if (stat(path.fileSystemRepresentation, &st) == 0) {
+        struct timeval times[2] = {{st.st_atimespec.tv_sec, (int)(st.st_atimespec.tv_nsec / 1000)},
+                                   {st.st_mtimespec.tv_sec, (int)(st.st_mtimespec.tv_nsec / 1000)}};
+        for (int i = 0; i < 2; i++) {
+            NSDate *date = i ? written : read;
+            if (!date) continue;
+            double t = date.timeIntervalSince1970, whole = __builtin_floor(t);
+            times[i].tv_sec = (time_t)whole;
+            times[i].tv_usec = (int)((t - whole) * 1e6);
+        }
+        if (utimes(path.fileSystemRepresentation, times) == 0) return YES;
+    }
+    BNSetPOSIXError(error, path, NO);
+    return NO;
 }
 /* Bookmarks: the file's absolute URL; resolving it needs the file to exist. */
 static NSString *const kBookmarkPrefix = @"bitten-bookmark:";
@@ -405,9 +427,28 @@ static NSString *const kBookmarkPrefix = @"bitten-bookmark:";
     return [[self alloc] initByResolvingBookmarkData:data options:options relativeToURL:relativeURL
                                  bookmarkDataIsStale:isStale error:error];
 }
-/* Finder's alias files are unknown here; symbolic links resolve. */
+/* Bookmark files hold a bookmark's data. Finder's own are unknown here, and a
+ * symbolic link counts as one. */
++ (BOOL)writeBookmarkData:(NSData *)data toURL:(NSURL *)url options:(NSUInteger)options error:(NSError **)error {
+    return [data writeToURL:url options:NSDataWritingAtomic error:error];
+}
++ (NSData *)bookmarkDataWithContentsOfURL:(NSURL *)url error:(NSError **)error {
+    if (![url checkResourceIsReachableAndReturnError:error]) return nil;
+    struct stat st;
+    if (lstat(url.path.fileSystemRepresentation, &st) == 0 && S_ISLNK(st.st_mode))
+        return [url.URLByResolvingSymlinksInPath bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil
+                                                           relativeToURL:nil error:error];
+    NSData *data = S_ISREG(st.st_mode) && st.st_size < 65536 ? [NSData dataWithContentsOfURL:url options:0 error:NULL] : nil;
+    NSData *prefix = [kBookmarkPrefix dataUsingEncoding:NSUTF8StringEncoding];
+    if (data.length > prefix.length && !memcmp(data.bytes, prefix.bytes, prefix.length)) return data;
+    if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadCorruptFileError userInfo:@{NSURLErrorKey : url}];
+    return nil;
+}
 + (instancetype)URLByResolvingAliasFileAtURL:(NSURL *)url options:(NSUInteger)options error:(NSError **)error {
-    return [url checkResourceIsReachableAndReturnError:error] ? url.URLByResolvingSymlinksInPath : nil;
+    if (![url checkResourceIsReachableAndReturnError:error]) return nil;
+    url = url.URLByResolvingSymlinksInPath;
+    NSData *data = [self bookmarkDataWithContentsOfURL:url error:NULL];
+    return data ? [self URLByResolvingBookmarkData:data options:options relativeToURL:nil bookmarkDataIsStale:NULL error:error] : url;
 }
 - (BOOL)startAccessingSecurityScopedResource { return YES; }
 - (void)stopAccessingSecurityScopedResource {}
@@ -479,6 +520,43 @@ NSString *const NSURLVolumeIsEjectableKey = @"NSURLVolumeIsEjectableKey";
 NSString *const NSURLVolumeIsReadOnlyKey = @"NSURLVolumeIsReadOnlyKey";
 NSString *const NSURLVolumeAvailableCapacityKey = @"NSURLVolumeAvailableCapacityKey";
 NSString *const NSURLVolumeTotalCapacityKey = @"NSURLVolumeTotalCapacityKey";
+NSString *const NSURLVolumeURLKey = @"NSURLVolumeURLKey";
+NSString *const NSURLVolumeSupportsCaseSensitiveNamesKey = @"NSURLVolumeSupportsCaseSensitiveNamesKey";
 NSString *const NSURLIsUbiquitousItemKey = @"NSURLIsUbiquitousItemKey";
 NSString *const NSURLFileProtectionKey = @"NSURLFileProtectionKey";
 NSString *const NSURLAddedToDirectoryDateKey = @"NSURLAddedToDirectoryDateKey";
+
+/* ---- CoreFoundation's names for bookmarks and settable values ---- */
+static void hand_over(NSError *e, CFErrorRef *error) {
+    if (error) *error = (__bridge_retained CFErrorRef)e;
+}
+CFDataRef CFURLCreateBookmarkData(CFAllocatorRef allocator, CFURLRef url, CFOptionFlags options, CFArrayRef keys,
+                                  CFURLRef relative, CFErrorRef *error) {
+    NSError *e = nil;
+    NSData *data = [(__bridge NSURL *)url bookmarkDataWithOptions:options includingResourceValuesForKeys:(__bridge NSArray *)keys
+                                                    relativeToURL:(__bridge NSURL *)relative error:&e];
+    hand_over(e, error);
+    return (__bridge_retained CFDataRef)data;
+}
+CFDataRef CFURLCreateBookmarkDataFromFile(CFAllocatorRef allocator, CFURLRef file, CFErrorRef *error) {
+    NSError *e = nil;
+    NSData *data = [NSURL bookmarkDataWithContentsOfURL:(__bridge NSURL *)file error:&e];
+    hand_over(e, error);
+    return (__bridge_retained CFDataRef)data;
+}
+CFURLRef CFURLCreateByResolvingBookmarkData(CFAllocatorRef allocator, CFDataRef data, CFOptionFlags options,
+                                            CFURLRef relative, CFArrayRef keys, Boolean *stale, CFErrorRef *error) {
+    NSError *e = nil;
+    BOOL changed = NO;
+    NSURL *url = [NSURL URLByResolvingBookmarkData:(__bridge NSData *)data options:options relativeToURL:(__bridge NSURL *)relative
+                               bookmarkDataIsStale:&changed error:&e];
+    if (stale) *stale = changed;
+    hand_over(e, error);
+    return (__bridge_retained CFURLRef)url;
+}
+Boolean CFURLSetResourcePropertyForKey(CFURLRef url, CFStringRef key, CFTypeRef value, CFErrorRef *error) {
+    NSError *e = nil;
+    BOOL ok = [(__bridge NSURL *)url setResourceValue:(__bridge id)value forKey:(__bridge NSString *)key error:&e];
+    hand_over(e, error);
+    return ok;
+}
