@@ -50,7 +50,7 @@ extension URL {
     if let id = URL._fileIdentity(path) { text += "\n" + id }
     return Data(text.utf8)
   }
-  public init(resolvingBookmarkData data: Data, options: BookmarkResolutionOptions = [], relativeTo relativeURL: URL? = nil,
+  public init(resolvingBookmarkData data: __shared Data, options: BookmarkResolutionOptions = [], relativeTo relativeURL: __shared URL? = nil,
               bookmarkDataIsStale: inout Bool) throws {
     let text = String(decoding: data, as: UTF8.self)
     guard text.hasPrefix(URL._bookmarkMagic) else { throw CocoaError(.fileReadCorruptFile) }
@@ -60,7 +60,7 @@ extension URL {
     bookmarkDataIsStale = lines.count > 1 && URL._fileIdentity(path) != String(lines[1])
     self.init(fileURLWithPath: path)
   }
-  public init(resolvingAliasFileAt url: URL, options: BookmarkResolutionOptions = []) throws {
+  public init(resolvingAliasFileAt url: __shared URL, options: BookmarkResolutionOptions = []) throws {
     self.init(_nsurl: try NSURL(resolvingAliasFileAt: url, options: options))
   }
   /// The values as they are now: a bookmark here keeps none of its own.
