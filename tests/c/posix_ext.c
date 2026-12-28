@@ -17,6 +17,9 @@ char *mktemp(char *);
 int mkdir(const char *, int), unlink(const char *), rmdir(const char *), symlink(const char *, const char *);
 int open(const char *, int, ...), close(int);
 ssize_t read(int, void *, size_t), write(int, const void *, size_t);
+int fcopyfile(int, int, void *, unsigned);
+const char *querylocale(int, void *);
+int notify_register_file_descriptor(const char *, int *, int, int *), notify_cancel(int);
 int copyfile(const char *, const char *, void *, unsigned);
 int nftw(const char *, int (*)(const char *, const void *, int, void *), int, int) __asm("_nftw$INODE64");
 extern const char *const sys_errlist[];
@@ -92,6 +95,13 @@ int main(void) {
 
     char *end;
     CHECK(strtod_l("2.5x", &end, NULL) == 2.5 && *end == 'x');
+    CHECK(strtod_l("2.5", NULL, (void *)-1) == 2.5 && querylocale(2, (void *)-1) && querylocale(2, NULL));
+    int first, second, reuse;
+    CHECK(notify_register_file_descriptor("a", &first, 0, &reuse) == 0 && notify_cancel(reuse) == 0 && close(first) == 0);
+    for (int i = 0; i < 2000; i++) {
+        CHECK(notify_register_file_descriptor("a", &second, 0, &reuse) == 0);
+        CHECK(notify_cancel(reuse) == 0 && close(second) == 0 && second == first);
+    }
     CHECK(strtoull_l("ff", NULL, 16, NULL) == 255);
     int wide[16];
     static const int format[] = {'%', 'd', '!', 0};
@@ -112,7 +122,12 @@ int main(void) {
     CHECK(fd >= 0 && write(fd, "data", 4) == 4 && close(fd) == 0);
     CHECK(copyfile(a, b, NULL, 0xf) == 0);
     CHECK(copyfile(a, b, NULL, 0xf | 1 << 17) == -1 && errno == 17);
+    CHECK(copyfile(a, a, NULL, 0xf) == -1 && copyfile(a, a, NULL, 0xf | 1 << 21) == -1); /* onto itself */
+    int same = open(a, 0), out = open(a, 1);
+    CHECK(fcopyfile(same, out, NULL, 8) == -1 && close(same) == 0 && close(out) == 0);
     char buf[8];
+    fd = open(a, 0);
+    CHECK(fd >= 0 && read(fd, buf, 8) == 4 && close(fd) == 0);
     fd = open(b, 0);
     CHECK(fd >= 0 && read(fd, buf, 8) == 4 && !memcmp(buf, "data", 4) && close(fd) == 0);
     CHECK(symlink("a", l) == 0);

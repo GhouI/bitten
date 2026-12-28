@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -90,11 +91,12 @@ static uint32_t make_port(unsigned kind) {
     return p->name;
 }
 
+static void discard_message(struct message *m, int buffers);
 static void drop_messages(struct port *p) {
     while (p->first) {
         struct message *m = p->first;
         p->first = m->next;
-        free(m);
+        discard_message(m, INT_MAX);
     }
     p->last = NULL;
     p->queued = 0;
@@ -190,33 +192,59 @@ DX_FN(mach_port_set_attributes);
 enum { DESC_PORT, DESC_OOL, DESC_OOL_PORTS, DESC_OOL_VOLATILE };
 
 /* Out-of-line memory reaches the receiver as a copy of its own, which it
- * frees with vm_deallocate. */
-static bool copy_descriptors(struct msg_header *h) {
+ * frees with vm_deallocate. The walk calls `each` for every such buffer and
+ * stops when it answers false, giving how many buffers it had done. */
+typedef bool (*ool_fn)(uint8_t *descriptor, size_t bytes);
+static bool each_ool(struct msg_header *h, int limit, int *done, ool_fn each) {
+    *done = 0;
+    if (!(h->bits & MSG_COMPLEX)) return true;
     uint8_t *p = (uint8_t *)(h + 1), *end = (uint8_t *)h + h->size;
     if (end - p < 4) return false;
     uint32_t count;
     memcpy(&count, p, 4);
     p += 4;
-    for (uint32_t i = 0; i < count; i++) {
+    for (uint32_t i = 0; i < count && *done < limit; i++) {
         if (end - p < 12) return false;
         uint8_t type = p[11];
         if (type == DESC_PORT) { p += 12; continue; }
         if (type > DESC_OOL_VOLATILE || end - p < 16) return false;
-        void *address;
         uint32_t n;
-        memcpy(&address, p, 8);
         memcpy(&n, p + 12, 4);
-        size_t bytes = type == DESC_OOL_PORTS ? (size_t)n * 4 : n;
-        if (bytes) {
-            void *copy = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-            if (copy == MAP_FAILED) return false;
-            memcpy(copy, address, bytes);
-            if (p[8]) munmap(address, bytes);
-            memcpy(p, &copy, 8);
-        }
+        if (!each(p, type == DESC_OOL_PORTS ? (size_t)n * 4 : n)) return false;
+        ++*done;
         p += 16;
     }
     return true;
+}
+static void *ool_address(const uint8_t *d) {
+    void *address;
+    memcpy(&address, d, 8);
+    return address;
+}
+static bool ool_copy(uint8_t *d, size_t bytes) {
+    if (!bytes) return true;
+    void *copy = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (copy == MAP_FAILED) return false;
+    struct iovec to = {copy, bytes}, from = {ool_address(d), bytes};
+    if (process_vm_readv(getpid(), &to, 1, &from, 1, 0) != (ssize_t)bytes) {
+        munmap(copy, bytes);
+        return false;
+    }
+    memcpy(d, &copy, 8);
+    return true;
+}
+static bool ool_free(uint8_t *d, size_t bytes) {
+    if (bytes) munmap(ool_address(d), bytes);
+    return true;
+}
+/* The sender asked for its buffer to go with the message. */
+static bool ool_consume(uint8_t *d, size_t bytes) { return d[8] ? ool_free(d, bytes) : true; }
+
+/* A message nobody will receive takes its buffers with it. */
+static void discard_message(struct message *m, int buffers) {
+    int done;
+    each_ool(&m->head, buffers, &done, ool_free);
+    free(m);
 }
 
 static void deadline_after(struct timespec *ts, uint32_t ms) {
@@ -237,7 +265,11 @@ static int send_message(const struct msg_header *h, uint32_t size, bool timed, u
     m->head.remote = h->local;
     m->head.local = h->remote;
     m->head.bits = (h->bits & ~0xffffu) | (h->bits & 0xff) << 8 | (h->bits >> 8 & 0xff);
-    if ((h->bits & MSG_COMPLEX) && !copy_descriptors(&m->head)) { free(m); return MACH_SEND_INVALID_DATA; }
+    int copied, consumed;
+    if (!each_ool(&m->head, INT_MAX, &copied, ool_copy)) {
+        discard_message(m, copied);
+        return MACH_SEND_INVALID_DATA;
+    }
     struct timespec until;
     if (timed) deadline_after(&until, ms);
     pthread_mutex_lock(&lock);
@@ -246,15 +278,16 @@ static int send_message(const struct msg_header *h, uint32_t size, bool timed, u
         p = find(h->remote);
         if (!p || p->queued < QUEUE_LIMIT) break;
         int e = timed ? pthread_cond_timedwait(&changed, &lock, &until) : pthread_cond_wait(&changed, &lock);
-        if (e == ETIMEDOUT) { pthread_mutex_unlock(&lock); free(m); return MACH_SEND_TIMED_OUT; }
+        if (e == ETIMEDOUT) { pthread_mutex_unlock(&lock); discard_message(m, INT_MAX); return MACH_SEND_TIMED_OUT; }
     }
-    if (!p || p->kind == 3) { pthread_mutex_unlock(&lock); free(m); return MACH_SEND_INVALID_DEST; }
+    if (!p || p->kind == 3) { pthread_mutex_unlock(&lock); discard_message(m, INT_MAX); return MACH_SEND_INVALID_DEST; }
     if (p->last) p->last->next = m;
     else p->first = m;
     p->last = m;
     p->queued++;
     pthread_cond_broadcast(&changed);
     pthread_mutex_unlock(&lock);
+    each_ool((struct msg_header *)h, INT_MAX, &consumed, ool_consume);
     return KERN_SUCCESS;
 }
 
@@ -299,23 +332,33 @@ static int receive_message(struct msg_header *h, uint32_t limit, uint32_t name, 
     if (fits) {
         memcpy(h, &m->head, size);
         memcpy((uint8_t *)h + padded, &(struct msg_trailer){0, sizeof(struct msg_trailer)}, sizeof(struct msg_trailer));
+        free(m);
+        return KERN_SUCCESS;
     }
-    free(m);
-    return fits ? KERN_SUCCESS : MACH_RCV_TOO_LARGE;
+    discard_message(m, INT_MAX);
+    return MACH_RCV_TOO_LARGE;
 }
 
+/* mach_msg is no cancellation point: a thread cancelled while it waits here
+ * goes at its next one, not holding the lock. */
+static int exchange(struct msg_header *h, int options, uint32_t send_size, uint32_t rcv_size, uint32_t rcv_name,
+                    uint32_t timeout) {
+    int rc = KERN_SUCCESS, state;
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &state);
+    if (options & MACH_SEND_MSG) rc = send_message(h, send_size, options & MACH_SEND_TIMEOUT, timeout);
+    if (!rc && (options & MACH_RCV_MSG)) rc = receive_message(h, rcv_size, rcv_name, options, timeout);
+    pthread_setcancelstate(state, NULL);
+    return rc;
+}
 static int d_mach_msg(struct msg_header *h, int options, uint32_t send_size, uint32_t rcv_size, uint32_t rcv_name,
                       uint32_t timeout, uint32_t notify) {
     (void)notify;
-    int rc = KERN_SUCCESS;
-    if (options & MACH_SEND_MSG) rc = send_message(h, send_size, options & MACH_SEND_TIMEOUT, timeout);
-    if (!rc && (options & MACH_RCV_MSG)) rc = receive_message(h, rcv_size, rcv_name, options, timeout);
-    return rc;
+    return exchange(h, options, send_size, rcv_size, rcv_name, timeout);
 }
 DX_FN(mach_msg);
-static int d_mach_msg_send(struct msg_header *h) { return send_message(h, h->size, false, 0); }
+static int d_mach_msg_send(struct msg_header *h) { return exchange(h, MACH_SEND_MSG, h->size, 0, 0, 0); }
 DX_FN(mach_msg_send);
-static int d_mach_msg_receive(struct msg_header *h) { return receive_message(h, h->size, h->local, 0, 0); }
+static int d_mach_msg_receive(struct msg_header *h) { return exchange(h, MACH_RCV_MSG, 0, h->size, h->local, 0); }
 DX_FN(mach_msg_receive);
 
 /* ---- bootstrap -------------------------------------------------------------- */

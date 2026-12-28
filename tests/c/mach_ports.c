@@ -18,6 +18,9 @@ int task_set_exception_ports(unsigned, unsigned, unsigned, unsigned, int);
 int task_info(unsigned, int, void *, unsigned *);
 int task_threads(unsigned, unsigned **, unsigned *);
 int vm_remap(unsigned, unsigned long *, unsigned long, unsigned long, int, unsigned, unsigned long, int, int *, int *, int);
+int vm_allocate(unsigned, unsigned long *, unsigned long, int);
+int pthread_cancel(pthread_t);
+int usleep(unsigned);
 int vm_deallocate(unsigned, unsigned long, unsigned long);
 
 enum { SEND = 1, RECEIVE = 2, LARGE = 4, RECEIVE_TIMEOUT = 0x100 };
@@ -33,6 +36,12 @@ static void *serve(void *arg) {
     CHECK(mach_msg(&out.h, SEND, sizeof out, 0, 0, 0, 0) == 0);
     /* parked until the port goes away */
     CHECK(mach_msg(&in.h, RECEIVE, 0, sizeof in, port, 0, 0) == 0x10004009);
+    return arg;
+}
+
+static void *wait_forever(void *arg) {
+    struct note_in in;
+    mach_msg(&in.h, RECEIVE, 0, sizeof in, *(unsigned *)arg, 0, 0);
     return arg;
 }
 
@@ -62,6 +71,28 @@ int main(void) {
     void *r;
     CHECK(pthread_join(t, &r) == 0 && r == &port);
     CHECK(mach_msg(&out.h, SEND, sizeof out, 0, 0, 0, 0) == 0x10000003);
+
+    /* A refused message leaves the sender's buffer alone; one that arrives
+     * takes it and brings the receiver a copy. */
+    struct { header h; unsigned count; char *address __attribute__((packed, aligned(4))); unsigned char dealloc, copy, pad, type;
+             unsigned size; char trailer[8]; } big = {{19 | 0x80000000u, 44, port, 0, 0, 9}, 1, NULL, 1, 0, 0, 1, 4096};
+    unsigned long buffer = 0;
+    CHECK(vm_allocate(self, &buffer, 4096, 1) == 0);
+    *(char *)buffer = 'x';
+    big.address = (char *)buffer;
+    CHECK(mach_msg(&big.h, SEND, 44, 0, 0, 0, 0) == 0x10000003 && *(char *)buffer == 'x');
+    big.h.remote = reply;
+    CHECK(mach_msg(&big.h, SEND, 44, 0, 0, 0, 0) == 0);
+    CHECK(mach_msg(&big.h, RECEIVE, 0, sizeof big, reply, 0, 0) == 0 && big.h.id == 9);
+    CHECK(big.address && *big.address == 'x');
+
+    /* Cancelling a waiting receiver must not take the port layer with it. */
+    CHECK(pthread_create(&t, NULL, wait_forever, &reply) == 0);
+    usleep(20000);
+    CHECK(pthread_cancel(t) == 0);
+    usleep(20000);
+    struct note wake = {{19, sizeof wake, reply, 0, 0, 1}, 0};
+    CHECK(mach_msg(&wake.h, SEND, sizeof wake, 0, 0, 0, 0) == 0 && pthread_join(t, &r) == 0);
 
     unsigned service = 1;
     CHECK(bootstrap_look_up(bootstrap_port, "org.example.none", &service) == 1102 && !service);

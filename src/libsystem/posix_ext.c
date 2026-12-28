@@ -104,9 +104,10 @@ __attribute__((constructor)) static void errlist_init(void) {
 
 /* ---- numbers in a locale -------------------------------------------------------------- */
 
-static locale_t locale_or_global(locale_t l) { /* NULL is the C locale, -1 the global one */
+/* NULL is the C locale. LC_GLOBAL_LOCALE stays what it is: uselocale takes
+ * it, but glibc's own _l functions do not, so those are not used here. */
+static locale_t locale_or_c(locale_t l) {
     static locale_t c;
-    if (l == LC_GLOBAL_LOCALE) return uselocale((locale_t)0);
     if (l) return l;
     if (!__atomic_load_n(&c, __ATOMIC_ACQUIRE)) {
         locale_t made = newlocale(LC_ALL_MASK, "C", (locale_t)0), none = 0;
@@ -114,10 +115,10 @@ static locale_t locale_or_global(locale_t l) { /* NULL is the C locale, -1 the g
     }
     return c;
 }
-/* Run a call that has no _l form in glibc under the locale given. */
+/* Run a call under the locale given. */
 #define IN_LOCALE(l, type, expr)                         \
     do {                                                 \
-        locale_t old_ = uselocale(locale_or_global(l));  \
+        locale_t old_ = uselocale(locale_or_c(l));  \
         type r_ = (expr);                                \
         uselocale(old_);                                 \
         return r_;                                       \
@@ -139,20 +140,23 @@ STRTO_L(strtol, long);
 STRTO_L(strtoul, unsigned long);
 STRTO_L(strtoll, long long);
 STRTO_L(strtoull, unsigned long long);
+static double strtod_in(const char *s, char **end, locale_t l) { IN_LOCALE(l, double, strtod(s, end)); }
+static float strtof_in(const char *s, char **end, locale_t l) { IN_LOCALE(l, float, strtof(s, end)); }
+static long double strtold_in(const char *s, char **end, locale_t l) { IN_LOCALE(l, long double, strtold(s, end)); }
 static double d_strtod_l(const char *s, char **end, locale_t l) {
-    KEEP_ERRNO(double, strtod_l(s, end, locale_or_global(l)));
+    KEEP_ERRNO(double, strtod_in(s, end, l));
 }
 DX_FN(strtod_l);
 static float d_strtof_l(const char *s, char **end, locale_t l) {
-    KEEP_ERRNO(float, strtof_l(s, end, locale_or_global(l)));
+    KEEP_ERRNO(float, strtof_in(s, end, l));
 }
 DX_FN(strtof_l);
 static long double d_strtold_l(const char *s, char **end, locale_t l) {
-    KEEP_ERRNO(long double, strtold_l(s, end, locale_or_global(l)));
+    KEEP_ERRNO(long double, strtold_in(s, end, l));
 }
 DX_FN(strtold_l);
 static size_t d_strftime_l(char *s, size_t n, const char *f, const struct tm *t, locale_t l) {
-    return strftime_l(s, n, f, t, locale_or_global(l));
+    IN_LOCALE(l, size_t, strftime(s, n, f, t));
 }
 DX_FN(strftime_l);
 static int d_vsnprintf_l(char *s, size_t n, locale_t l, const char *f, va_list ap) {
@@ -186,7 +190,7 @@ static int d_asprintf_l(char **s, locale_t l, const char *f, ...) {
 }
 DX_FN(asprintf_l);
 static int d_sscanf_l(const char *s, locale_t l, const char *f, ...) {
-    locale_t old = uselocale(locale_or_global(l));
+    locale_t old = uselocale(locale_or_c(l));
     va_list ap;
     va_start(ap, f);
     int r = vsscanf(s, f, ap);
@@ -224,7 +228,9 @@ DX_FN(___mb_cur_max_l);
 static const char *d_querylocale(int mask, locale_t l) {
     static const int item[] = {LC_COLLATE, LC_CTYPE, LC_MESSAGES, LC_MONETARY, LC_NUMERIC, LC_TIME};
     if (!(mask & 63)) { dx_set_errno(22); return NULL; }
-    return nl_langinfo_l(_NL_LOCALE_NAME(item[__builtin_ctz((unsigned)mask & 63)]), locale_or_global(l));
+    int category = item[__builtin_ctz((unsigned)mask & 63)];
+    if (l == LC_GLOBAL_LOCALE) return setlocale(category, NULL);
+    return nl_langinfo_l(_NL_LOCALE_NAME(category), locale_or_c(l));
 }
 DX_FN(querylocale);
 
@@ -405,9 +411,13 @@ static int d_copyfile_state_set(struct copyfile_state *s, uint32_t what, const v
 }
 DX_FN(copyfile_state_set);
 
+static bool same_file(const struct stat *a, const struct stat *b) {
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
+}
 static int copy_fd(int in, int out, struct copyfile_state *state, uint32_t flags) {
-    struct stat st;
-    if (fstat(in, &st) < 0) return -1;
+    struct stat st, to;
+    if (fstat(in, &st) < 0 || fstat(out, &to) < 0) return -1;
+    if (same_file(&st, &to)) { errno = EINVAL; return -1; } /* truncating it would lose the data */
     if (flags & COPYFILE_DATA) {
         if (ftruncate(out, 0) < 0 && errno != EINVAL) return -1;
         char buf[1 << 16];
@@ -431,8 +441,12 @@ static int d_fcopyfile(int in, int out, struct copyfile_state *state, uint32_t f
 DX_FN(fcopyfile);
 
 static int copy_path(const char *from, const char *to, struct copyfile_state *state, uint32_t flags) {
-    struct stat st;
+    struct stat st, existing;
     if ((flags & COPYFILE_NOFOLLOW_SRC ? lstat : stat)(from, &st) < 0) return -1;
+    if ((flags & COPYFILE_NOFOLLOW_DST ? lstat : stat)(to, &existing) == 0 && same_file(&st, &existing)) {
+        errno = EINVAL;
+        return -1;
+    }
     if (flags & COPYFILE_UNLINK && unlink(to) < 0 && errno != ENOENT) return -1;
     if (S_ISLNK(st.st_mode)) {
         char target[PATH_MAX];
