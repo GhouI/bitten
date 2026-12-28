@@ -169,7 +169,16 @@ static int d_mach_vm_deallocate(uint32_t task, uint64_t address, uint64_t size) 
 DX_FN(mach_vm_deallocate);
 DX_EXPORT("_vm_deallocate", d_mach_vm_deallocate);
 static int d_mach_vm_protect(uint32_t task, uint64_t address, uint64_t size, int setmax, int prot) {
-    if (setmax) return KERN_SUCCESS; /* Linux has no separate limit */
+    if (setmax) { /* takes away what is above the limit; Linux cannot hold a later call to it */
+        uint64_t end = page_up(address + size);
+        struct region r;
+        for (uint64_t at = address & ~(PAGE - 1); at < end; at = r.hi) {
+            if (!region_at(at, &r) || r.lo > at) return KERN_INVALID_ADDRESS;
+            uint64_t to = r.hi < end ? r.hi : end;
+            if ((r.prot & ~prot) && mprotect((void *)at, to - at, r.prot & prot)) return KERN_PROTECTION_FAILURE;
+        }
+        return KERN_SUCCESS;
+    }
     return mprotect((void *)address, size, prot & 7) ? KERN_PROTECTION_FAILURE : KERN_SUCCESS;
 }
 DX_FN(mach_vm_protect);
@@ -254,7 +263,6 @@ static int d_mach_make_memory_entry_64(uint32_t task, uint64_t *size, uint64_t a
         if (prot & ~r.prot & 3) return KERN_PROTECTION_FAILURE;
         fd = file_behind(address, &r, &offset);
         if (fd < 0 && !r.shared) fd = share_in_place(address, length, r.prot);
-        if (fd >= 0) fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
     }
     if (fd >= 0 && !(prot & 2)) fd = read_only(fd);
     if (fd < 0) return KERN_RESOURCE_SHORTAGE;
@@ -282,10 +290,7 @@ static int d_mach_vm_remap(uint32_t target, uint64_t *address, uint64_t size, ui
     int fd = -1;
     if (!copy && r.hi >= from + size) {
         fd = file_behind(from, &r, &offset);
-        if (fd < 0 && !r.shared && (r.prot & PROT_WRITE)) {
-            fd = share_in_place(from, size, r.prot);
-            if (fd >= 0) fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
-        }
+        if (fd < 0 && !r.shared && (r.prot & PROT_WRITE)) fd = share_in_place(from, size, r.prot);
     }
     int result;
     if (fd >= 0) {

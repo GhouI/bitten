@@ -102,7 +102,7 @@ struct port {
     bool dead;                /* a dead name */
     bool once;                /* a send-once right */
     uint32_t sends;           /* user references to the send right or dead name */
-    int rfd, sfd;             /* queue ends; for a set, rfd is its epoll */
+    int rfd, sfd;             /* queue ends; for a set, its epoll and what wakes it when it goes */
     uint64_t id;
     struct dx_kobject object; /* kinds that are not queues */
     uint64_t context;
@@ -473,7 +473,7 @@ static int send_message(struct mach_header *h, uint32_t size, bool timed, uint32
 
     pthread_mutex_lock(&table_lock);
     struct port *dest = NULL;
-    struct { uint64_t address; uint32_t size; uint8_t disposition; bool ports; } *drops = NULL;
+    struct { uint64_t address; uint32_t size; uint8_t disposition; bool ports, unmap; } *drops = NULL;
     unsigned ndrops = 0;
     if (!h->remote || h->remote == ~0u) result = MACH_SEND_INVALID_DEST;
     else if (!(dest = find(h->remote)) || dest->kind != PORT_QUEUE) result = MACH_SEND_INVALID_DEST;
@@ -514,6 +514,7 @@ static int send_message(struct mach_header *h, uint32_t size, bool timed, uint32
             }
             if (d->deallocate && drops) {
                 drops[ndrops].address = d->address;
+                drops[ndrops].unmap = true;
                 drops[ndrops++].size = d->size;
             }
             at += sizeof *d;
@@ -526,6 +527,7 @@ static int send_message(struct mach_header *h, uint32_t size, bool timed, uint32
                 drops[ndrops].size = d->size;
                 drops[ndrops].disposition = d->disposition;
                 drops[ndrops].ports = true;
+                drops[ndrops].unmap = d->deallocate;
                 ndrops++;
             }
             at += sizeof *d;
@@ -556,8 +558,12 @@ static int send_message(struct mach_header *h, uint32_t size, bool timed, uint32
     if (dest) drop(dest);
     pthread_mutex_unlock(&table_lock);
     if (!result)
-        for (unsigned i = 0; i < ndrops; i++)
-            if (!drops[i].ports && drops[i].size) munmap((void *)drops[i].address, drops[i].size);
+        for (unsigned i = 0; i < ndrops; i++) {
+            size_t len = drops[i].ports ? drops[i].size * sizeof(uint32_t) : drops[i].size;
+            if (!drops[i].unmap || !len) continue;
+            dx_vm_forget(drops[i].address, len);
+            munmap((void *)drops[i].address, len);
+        }
     out_free(&o);
     free(drops);
     free(data);
@@ -885,6 +891,15 @@ static void destroy_receive(struct port *p) { /* table_lock held */
     if (p->rfd >= 0) shutdown(p->rfd, SHUT_RDWR);
 }
 
+/* Threads waiting on the set hold its epoll open: give them something to see. */
+static void remove_set(struct port *p) { /* table_lock held */
+    if (p->refs > 1 && (p->sfd = high_fd(eventfd(1, EFD_CLOEXEC))) >= 0) {
+        struct epoll_event ee = {.events = EPOLLIN};
+        epoll_ctl(p->rfd, EPOLL_CTL_ADD, p->sfd, &ee);
+    }
+    remove_name(p);
+}
+
 static int notify_through(int sfd, int32_t id, uint32_t value) {
     struct {
         struct mach_header h;
@@ -918,7 +933,7 @@ static int mod_refs(uint32_t name, uint32_t right, int delta) {
         break;
     case RIGHT_PORT_SET:
         if (p->kind != PORT_SET) result = KERN_INVALID_RIGHT;
-        else if (delta == -1) remove_name(p);
+        else if (delta == -1) remove_set(p);
         else if (delta) result = KERN_INVALID_VALUE;
         break;
     case RIGHT_SEND: case RIGHT_SEND_ONCE: case RIGHT_DEAD_NAME: {
@@ -965,7 +980,8 @@ static int d_mach_port_destroy(uint32_t task, uint32_t name) {
     struct port *p = find(name);
     if (p) {
         if (p->receive) destroy_receive(p);
-        remove_name(p);
+        if (p->kind == PORT_SET) remove_set(p);
+        else remove_name(p);
     }
     pthread_mutex_unlock(&table_lock);
     return p ? KERN_SUCCESS : KERN_INVALID_NAME;
@@ -1209,7 +1225,7 @@ uint32_t dx_mach_make_kobject(const struct dx_kobject *o) {
         p->object.fd = high_fd(o->fd);
         p->sends = 1;
         name = p->name;
-    }
+    } else if (o->fd >= 0) close(o->fd);
     pthread_mutex_unlock(&table_lock);
     return name;
 }

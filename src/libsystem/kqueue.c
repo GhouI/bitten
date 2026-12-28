@@ -180,8 +180,18 @@ static int d_kqueue(void) {
 }
 DX_FN(kqueue);
 
+/* The port keeps the queue open under another descriptor, so closing ours
+ * would leave the epoll registration behind. */
+static void mach_unwatch(struct kq *k, struct aux *a) {
+    if (a->fd < 0) return;
+    epoll_ctl(k->epfd, EPOLL_CTL_DEL, a->fd, NULL);
+    close(a->fd);
+    a->fd = -1;
+}
+
 static void aux_free(struct kq *k, struct aux *a) {
-    if (a->kind == EVFILT_TIMER || a->kind == EVFILT_PROC || a->kind == EVFILT_MACHPORT) {
+    if (a->kind == EVFILT_MACHPORT) mach_unwatch(k, a);
+    else if (a->kind == EVFILT_TIMER || a->kind == EVFILT_PROC) {
         if (a->fd >= 0) close(a->fd);
     } else if (a->kind == EVFILT_VNODE && k->inofd >= 0 && a->fd >= 0) {
         inotify_rm_watch(k->inofd, a->fd);
@@ -484,7 +494,7 @@ static int apply(struct kq *k, const struct d_kevent64 *c) {
             int fd = dx_mach_poll_fd((uint32_t)c->ident);
             if (fd < 0) return ENOTSUP;
             if (!a) a = aux_new(k, c);
-            else if (a->fd >= 0) close(a->fd); /* the name may be another port by now */
+            else mach_unwatch(k, a); /* the name may be another port by now */
             a->fd = fd;
             a->flags = c->flags & (EV_ONESHOT | EV_CLEAR | EV_DISPATCH);
             a->udata = c->udata;
