@@ -100,6 +100,12 @@ struct host_ssl {
     void (*X509_VERIFY_PARAM_set_time)(void *, time_t);
     int (*X509_VERIFY_PARAM_set_flags)(void *, unsigned long);
     void (*ERR_clear_error)(void);
+    void *(*X509_get_subject_name)(const void *);
+    int (*X509_NAME_get_index_by_NID)(const void *, int, int);
+    void *(*X509_NAME_get_entry)(const void *, int);
+    void *(*X509_NAME_ENTRY_get_data)(const void *);
+    int (*ASN1_STRING_to_UTF8)(unsigned char **, const void *);
+    void (*CRYPTO_free)(void *, const char *, int);
 };
 #define CALLS(X) \
     X(d2i_X509) X(i2d_X509) X(X509_free) X(OPENSSL_sk_new_null) X(OPENSSL_sk_push) X(OPENSSL_sk_num) \
@@ -108,7 +114,8 @@ struct host_ssl {
     X(X509_STORE_CTX_set_default) X(X509_STORE_CTX_get0_param) X(X509_STORE_CTX_get0_chain) \
     X(X509_STORE_CTX_get_error) X(X509_verify_cert) X(X509_VERIFY_PARAM_set1_host) \
     X(X509_VERIFY_PARAM_set_hostflags) X(X509_VERIFY_PARAM_set1_ip_asc) X(X509_VERIFY_PARAM_set_time) \
-    X(X509_VERIFY_PARAM_set_flags) X(ERR_clear_error)
+    X(X509_VERIFY_PARAM_set_flags) X(ERR_clear_error) X(X509_get_subject_name) X(X509_NAME_get_index_by_NID) \
+    X(X509_NAME_get_entry) X(X509_NAME_ENTRY_get_data) X(ASN1_STRING_to_UTF8) X(CRYPTO_free)
 static struct host_ssl host;
 static bool host_ok;
 static void *system_roots; /* the machine's, found and parsed once */
@@ -360,3 +367,42 @@ static const void *d_SecTrustGetCertificateAtIndex(struct sec_trust *trust, CFIn
     return d_CFArrayGetValueAtIndex(chain_of(trust), i);
 }
 DX_FN(SecTrustGetCertificateAtIndex);
+
+/* ---- whose a certificate is ---- */
+
+/* The first of the subject's fields there is, by OpenSSL's numbers. */
+static struct cf_string *subject_field(const struct sec_certificate *cert, const int *fields, int count) {
+    const struct host_ssl *h = host_ssl();
+    void *parsed = h && cert && d_CFGetTypeID(cert) == CF_SEC_CERTIFICATE ? x509(h, cert) : NULL;
+    if (!parsed) return NULL;
+    struct cf_string *found = NULL;
+    const void *name = h->X509_get_subject_name(parsed);
+    for (int i = 0; i < count && !found; i++) {
+        int at = name ? h->X509_NAME_get_index_by_NID(name, fields[i], -1) : -1;
+        if (at < 0) continue;
+        unsigned char *text = NULL;
+        int size = h->ASN1_STRING_to_UTF8(&text, h->X509_NAME_ENTRY_get_data(h->X509_NAME_get_entry(name, at)));
+        if (size >= 0) found = d_CFStringCreateWithBytes(NULL, text, size, CF_UTF8, false);
+        if (text) h->CRYPTO_free(text, "", 0);
+    }
+    h->X509_free(parsed);
+    h->ERR_clear_error();
+    return found;
+}
+enum { COMMON_NAME = 13, ORGANIZATION = 17, UNIT = 18, EMAIL = 48 };
+static int32_t d_SecCertificateCopyCommonName(const struct sec_certificate *cert, struct cf_string **out) {
+    if (!cert || !out) return SEC_PARAM;
+    *out = subject_field(cert, (const int[]){COMMON_NAME}, 1);
+    return 0;
+}
+DX_FN(SecCertificateCopyCommonName);
+static struct cf_string *d_SecCertificateCopySubjectSummary(const struct sec_certificate *cert) {
+    return subject_field(cert, (const int[]){COMMON_NAME, UNIT, ORGANIZATION, EMAIL}, 4);
+}
+DX_FN(SecCertificateCopySubjectSummary);
+static struct cf_string *d_SecCertificateCopyLongDescription(const void *allocator, const struct sec_certificate *cert, struct cf_error **error) {
+    struct cf_string *summary = d_SecCertificateCopySubjectSummary(cert);
+    if (!summary) security_error(error, SEC_PARAM, "The certificate has no subject to describe");
+    return summary;
+}
+DX_FN(SecCertificateCopyLongDescription);

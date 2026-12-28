@@ -22,6 +22,8 @@ int SecTrustEvaluate(Ref, uint32_t *), SecTrustGetTrustResult(Ref, uint32_t *);
 _Bool SecTrustEvaluateWithError(Ref, Ref *);
 long SecTrustGetCertificateCount(Ref);
 Ref SecTrustGetCertificateAtIndex(Ref, long);
+int SecCertificateCopyCommonName(Ref, Ref *);
+Ref SecCertificateCopySubjectSummary(Ref), SecCertificateCopyLongDescription(Ref, Ref, Ref *);
 int unsetenv(const char *);
 
 /* CN=Test Root, and one it signed for example.test, *.wild.test and
@@ -99,6 +101,10 @@ int main(void) {
     const double in_2026 = 800000000, in_2010 = 300000000, in_2110 = 3450000000.0;
     CHECK(!unsetenv("BITTEN_INSECURE_TRUST"));
     Ref root = certificate(root_der, sizeof root_der), leaf = certificate(leaf_der, sizeof leaf_der), trust = NULL;
+    Ref owner = NULL;
+    CHECK(!SecCertificateCopyCommonName(leaf, &owner) && owner && CFEqual(owner, __CFStringMakeConstantString("example.test")));
+    CHECK(CFEqual(SecCertificateCopySubjectSummary(root), __CFStringMakeConstantString("Test Root")));
+    CHECK(CFEqual(SecCertificateCopyLongDescription(NULL, root, NULL), __CFStringMakeConstantString("Test Root")));
     CHECK(!SecTrustCreateWithCertificates(leaf, NULL, &trust) && trust);
     CHECK(judge(trust, "example.test", in_2026) == NOT_TRUSTED);
     CHECK(SecTrustGetCertificateCount(trust) == 1);
