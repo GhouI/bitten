@@ -214,7 +214,7 @@ static const char kPresentingKey, kSheetWindowKey;
     NSViewController *_contentViewController;
     NSString *_windowNibName, *_windowNibPath;
     __unsafe_unretained id _owner;
-    BOOL _shouldCascadeWindows;
+    BOOL _shouldCascadeWindows, _loaded;
 }
 - (BOOL)shouldCascadeWindows { return _shouldCascadeWindows; }
 - (void)setShouldCascadeWindows:(BOOL)cascade { _shouldCascadeWindows = cascade; }
@@ -226,10 +226,7 @@ static const char kPresentingKey, kSheetWindowKey;
     return self;
 }
 - (instancetype)initWithWindowNibName:(NSString *)windowNibName {
-    if ((self = [super init])) {
-        _windowNibName = [windowNibName copy];
-        _shouldCascadeWindows = YES;
-    }
+    if ((self = [self initWithWindow:nil])) _windowNibName = [windowNibName copy];
     return self;
 }
 - (instancetype)initWithWindowNibName:(NSString *)windowNibName owner:(id)owner {
@@ -253,11 +250,13 @@ static const char kPresentingKey, kSheetWindowKey;
 }
 - (instancetype)init { return [self initWithWindow:nil]; }
 - (NSWindow *)window {
-    if (!_window) {
+    if (!_window && !_loaded) {
         [self windowWillLoad];
         [self loadWindow];
         if (self.windowFrameAutosaveName.length) [_window setFrameAutosaveName:self.windowFrameAutosaveName];
-        if (_window) [self windowDidLoad];
+        /* A nib without a window leaves making one to -windowDidLoad. */
+        _loaded = self.windowNibPath != nil;
+        if (_window || _loaded) [self windowDidLoad];
     }
     return _window;
 }
@@ -266,7 +265,7 @@ static const char kPresentingKey, kSheetWindowKey;
     _window = window;
     window.windowController = self;
 }
-- (BOOL)isWindowLoaded { return _window != nil; }
+- (BOOL)isWindowLoaded { return _window != nil || _loaded; }
 - (id)owner { return _owner ?: self; }
 - (void)setOwner:(id)owner { _owner = owner; }
 - (void)loadWindow {

@@ -24,6 +24,8 @@ void bn_layout_view_removed(NSView *view, NSView *from);
 static unsigned long subviews_generation;
 unsigned long bn_subviews_generation(void) { return __atomic_load_n(&subviews_generation, __ATOMIC_RELAXED); }
 static void subviews_changed(void) { __atomic_add_fetch(&subviews_generation, 1, __ATOMIC_RELAXED); }
+extern void *bn_retain_autorelease(void *object) __asm__("_objc_retainAutorelease");
+
 @implementation NSView
 @dynamic autoresizesSubviews; /* AppKitViewSettings.m */
 /* A window or superview going away leaves its views without one (they
@@ -409,6 +411,8 @@ static __unsafe_unretained NSView *restacked;
 - (void)removeFromSuperview {
     NSView *s = _superview;
     if (!s) return;
+    /* A program that does not own the view may still use it until the pool goes. */
+    bn_retain_autorelease((__bridge void *)self);
     [s willRemoveSubview:self];
     [self viewWillMoveToSuperview:nil];
     NSMutableArray *rest = [s->_subviews mutableCopy];

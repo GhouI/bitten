@@ -471,6 +471,8 @@ PASS(NSFont *, font, font, setFont)
     c->_backgroundColor = [_backgroundColor copy];
     c->_imageDimsWhenDisabled = _imageDimsWhenDisabled;
     c->_showsBorderOnlyWhileMouseInside = _showsBorderOnlyWhileMouseInside;
+    NSButton *b = self._bn_button;
+    [c setButtonType:b ? b._bn_buttonType : self._bn_buttonType];
     c.highlightsBy = self.highlightsBy;
     c.showsStateBy = self.showsStateBy;
     c.transparent = self.isTransparent;

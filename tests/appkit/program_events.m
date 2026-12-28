@@ -38,6 +38,24 @@ typedef struct _NSModalSession *NSModalSession;
 - (void)cursorUpdate:(NSEvent *)event { self.cursorUpdates++; }
 @end
 
+/* Prepares itself in the designated initialiser, as MacVim's settings do. */
+@interface PreparedController : NSWindowController
+@property NSMutableArray *items;
+@property int loaded;
+@end
+@implementation PreparedController
+- (NSString *)windowNibPath { return self.windowNibName; }
+- (void)loadWindow {}
+- (void)windowDidLoad {
+    self.loaded++;
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 10, 10) styleMask:NSWindowStyleMaskTitled
+                                                backing:NSBackingStoreBuffered defer:YES];
+}
+- (instancetype)initWithWindow:(NSWindow *)w {
+    if ((self = [super initWithWindow:nil])) _items = [NSMutableArray array];
+    return self;
+}
+@end
 @interface FrameworkController : NSWindowController
 @end
 @implementation FrameworkController
@@ -103,6 +121,23 @@ int main(void) {
         CHECK(mine.windowController == keeper);
         keeper.window = nil;
         CHECK(!mine.windowController);
+        PreparedController *prepared = [[PreparedController alloc] initWithWindowNibName:@"None"];
+        CHECK(prepared.items && [PreparedController new].items);
+        /* it makes its window itself once its nib, which has none, is loaded */
+        CHECK(!prepared.isWindowLoaded && prepared.window && prepared.window == prepared.window && prepared.loaded == 1);
+        /* a view taken out of its superview lasts until the pool goes, for programs without ARC */
+        __weak NSView *removed;
+        @autoreleasepool {
+            NSView *above = [NSView new];
+            @autoreleasepool {
+                NSView *below = [NSView new];
+                [above addSubview:below];
+                removed = below;
+            }
+            [above.subviews[0] removeFromSuperview];
+            CHECK(removed && !removed.superview && !above.subviews.count);
+        }
+        CHECK(!removed);
         NSWindowController *alert = [[FrameworkController alloc] initWithWindowNibName:@"KitAlert"];
         CHECK([alert.windowNibName isEqualToString:@"KitAlert"]);
         CHECK([alert.windowNibPath.lastPathComponent isEqualToString:@"KitAlert.nib"] &&

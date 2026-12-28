@@ -4,6 +4,7 @@
 #import <AppKit/AppKitBase.h>
 #import <AppKit/AppKitCore.h>
 #import <AppKit/AppKitCells.h>
+#import <AppKit/AppKitMatrix.h>
 #import <AppKit/AppKitBindings.h>
 #import <AppKit/AppKitTabView.h>
 #import <AppKit/AppKitClasses.h>
