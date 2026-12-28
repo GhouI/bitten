@@ -4,6 +4,7 @@
  * formatted numeric insertion, and standard stream objects (cout/cerr/clog/cin). */
 #define _GNU_SOURCE
 #include <limits.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -130,11 +131,22 @@ static void *d_ctype_vtable[16] = {
 };
 static struct {
     void *vptr;
-    uint64_t pad[8];
-} classic_ctype = { &d_ctype_vtable[2], { 0 } };
+    long shared_owners;
+    const uint32_t *table; /* __tab_: read by the inline ctype<char>::is() */
+    uint64_t pad[6];
+} classic_ctype = { .vptr = &d_ctype_vtable[2] };
+
+static pthread_once_t classic_ctype_once = PTHREAD_ONCE_INIT;
+static void classic_ctype_init(void) {
+    /* Darwin's classic table is _DefaultRuneLocale.__runetype. */
+    const char *runes = dx_registry_lookup("__DefaultRuneLocale");
+    if (!runes) dx_fatal("libc++: _DefaultRuneLocale unavailable");
+    classic_ctype.table = (const uint32_t *)(runes + 60);
+}
 
 static const void *d_locale_use_facet(const struct cxx_locale *self, const void *id) {
     (void)self; (void)id;
+    pthread_once(&classic_ctype_once, classic_ctype_init);
     return &classic_ctype;
 }
 DX_EXPORT("__ZNKSt3__16locale9use_facetERNS0_2idE", d_locale_use_facet);
@@ -412,19 +424,34 @@ static struct cxx_darwin_fpos d_sb_seekpos(void *self, struct cxx_darwin_fpos po
 }
 static int d_sb_sync(void *self) { (void)self; return 0; }
 static long d_sb_showmanyc(void *self) { (void)self; return 0; }
-static long d_sb_xsgetn(struct cxx_streambuf *self, char *s, long n) {
-    if (!self || !s || n <= 0 || !self->ninp || !self->einp) return 0;
-    long avail = self->einp - self->ninp;
-    if (avail <= 0) return 0;
-    long take = n < avail ? n : avail;
-    memcpy(s, self->ninp, (size_t)take);
-    self->ninp += take;
-    return take;
-}
 static int d_sb_underflow(void *self) { (void)self; return -1; }
 static int d_sb_uflow(struct cxx_streambuf *self) {
-    if (!self || !self->ninp || self->ninp >= self->einp) return -1;
+    if (!self) return -1;
+    if (!self->ninp || self->ninp >= self->einp) {
+        /* Call virtual underflow() at vtable slot 9. */
+        if (!self->vptr || ((int (*)(void *))self->vptr[9])(self) == -1) return -1;
+        if (!self->ninp || self->ninp >= self->einp) return -1;
+    }
     return (unsigned char)*self->ninp++;
+}
+static long d_sb_xsgetn(struct cxx_streambuf *self, char *s, long n) {
+    if (!self || !s) return 0;
+    long done = 0;
+    while (done < n) {
+        long avail = self->ninp && self->ninp < self->einp ? self->einp - self->ninp : 0;
+        if (avail) {
+            long take = n - done < avail ? n - done : avail;
+            memcpy(s + done, self->ninp, (size_t)take);
+            self->ninp += take;
+            done += take;
+        } else {
+            /* Call virtual uflow() at vtable slot 10. */
+            int c = self->vptr ? ((int (*)(void *))self->vptr[10])(self) : -1;
+            if (c == -1) break;
+            s[done++] = (char)c;
+        }
+    }
+    return done;
 }
 static int d_sb_pbackfail(void *self, int c) { (void)self; (void)c; return -1; }
 static long d_sb_xsputn(struct cxx_streambuf *self, const char *s, long n) {
@@ -678,45 +705,57 @@ static void *d_ostream_ls_bool(void *os, bool v) {
     return ostream_insert_formatted(os, bios, s, strlen(s));
 }
 static void *d_ostream_ls_ptr(void *os, const void *p) {
+    struct cxx_basic_ios *bios = stream_basic_ios(os);
+    if (!bios) return os;
+    if (bios->base.rdstate) { bios->base.rdstate |= CXX_IOS_FAILBIT; return os; }
     char buf[32];
-    int n = snprintf(buf, sizeof buf, "%p", p);
-    if (n > 0) ostream_emit_raw(os, buf, (size_t)n);
+    int n = snprintf(buf, sizeof buf, "0x%lx", (unsigned long)p);
+    return ostream_insert_formatted(os, bios, buf, (size_t)n);
+}
+/* bits holds the value zero-extended from its own width, as hex and octal
+ * output shows it; value is the same number sign-extended when signed. */
+static void *ostream_insert_integer(void *os, unsigned long long bits, long long value, bool is_signed) {
+    struct cxx_basic_ios *bios = stream_basic_ios(os);
+    if (!bios) return os;
+    if (bios->base.rdstate) { bios->base.rdstate |= CXX_IOS_FAILBIT; return os; }
+    unsigned flags = bios->base.fmtflags;
+    unsigned base = flags & CXX_IOS_BASEFIELD;
+    char buf[40];
+    int n;
+    if (base == CXX_IOS_HEX)
+        n = snprintf(buf, sizeof buf,
+                     flags & CXX_IOS_SHOWBASE ? (flags & CXX_IOS_UPPERCASE ? "%#llX" : "%#llx")
+                                              : (flags & CXX_IOS_UPPERCASE ? "%llX" : "%llx"), bits);
+    else if (base == CXX_IOS_OCT)
+        n = snprintf(buf, sizeof buf, flags & CXX_IOS_SHOWBASE ? "%#llo" : "%llo", bits);
+    else if (is_signed)
+        n = snprintf(buf, sizeof buf, flags & CXX_IOS_SHOWPOS ? "%+lld" : "%lld", value);
+    else
+        n = snprintf(buf, sizeof buf, "%llu", bits);
+    return ostream_insert_formatted(os, bios, buf, (size_t)n);
+}
+#define OSTREAM_INTEGER(tag, type, utype, is_signed)                                    \
+    static void *d_ostream_ls_##tag(void *os, type v) {                                 \
+        return ostream_insert_integer(os, (utype)v, (long long)v, is_signed);           \
+    }
+OSTREAM_INTEGER(short, short, unsigned short, true)
+OSTREAM_INTEGER(ushort, unsigned short, unsigned short, false)
+OSTREAM_INTEGER(int, int, unsigned int, true)
+OSTREAM_INTEGER(uint, unsigned int, unsigned int, false)
+OSTREAM_INTEGER(long, long, unsigned long, true)
+OSTREAM_INTEGER(ulong, unsigned long, unsigned long, false)
+OSTREAM_INTEGER(ll, long long, unsigned long long, true)
+OSTREAM_INTEGER(ull, unsigned long long, unsigned long long, false)
+#undef OSTREAM_INTEGER
+static void *d_ostream_put(void *os, char c) {
+    ostream_emit_raw(os, &c, 1);
     return os;
 }
-static void *d_ostream_ls_int(void *os, int v) {
-    char buf[32];
-    int n = snprintf(buf, sizeof buf, "%d", v);
-    if (n > 0) ostream_emit_raw(os, buf, (size_t)n);
-    return os;
-}
-static void *d_ostream_ls_uint(void *os, unsigned int v) {
-    char buf[32];
-    int n = snprintf(buf, sizeof buf, "%u", v);
-    if (n > 0) ostream_emit_raw(os, buf, (size_t)n);
-    return os;
-}
-static void *d_ostream_ls_long(void *os, long v) {
-    char buf[32];
-    int n = snprintf(buf, sizeof buf, "%ld", v);
-    if (n > 0) ostream_emit_raw(os, buf, (size_t)n);
-    return os;
-}
-static void *d_ostream_ls_ulong(void *os, unsigned long v) {
-    char buf[32];
-    int n = snprintf(buf, sizeof buf, "%lu", v);
-    if (n > 0) ostream_emit_raw(os, buf, (size_t)n);
-    return os;
-}
-static void *d_ostream_ls_ll(void *os, long long v) {
-    char buf[32];
-    int n = snprintf(buf, sizeof buf, "%lld", v);
-    if (n > 0) ostream_emit_raw(os, buf, (size_t)n);
-    return os;
-}
-static void *d_ostream_ls_ull(void *os, unsigned long long v) {
-    char buf[32];
-    int n = snprintf(buf, sizeof buf, "%llu", v);
-    if (n > 0) ostream_emit_raw(os, buf, (size_t)n);
+static void *d_ostream_flush(void *os) {
+    struct cxx_basic_ios *bios = stream_basic_ios(os);
+    struct cxx_streambuf *sb = bios ? bios->base.rdbuf : NULL;
+    if (sb && sb->vptr && ((int (*)(void *))sb->vptr[6])(sb) == -1)
+        bios->base.rdstate |= CXX_IOS_BADBIT;
     return os;
 }
 static void *d_ostream_write_fn(void *os, const char *s, long n) {
@@ -725,7 +764,11 @@ static void *d_ostream_write_fn(void *os, const char *s, long n) {
 }
 DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEb", d_ostream_ls_bool);
 DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPKv", d_ostream_ls_ptr);
+DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEs", d_ostream_ls_short);
+DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEt", d_ostream_ls_ushort);
 DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEi", d_ostream_ls_int);
+DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE3putEc", d_ostream_put);
+DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE5flushEv", d_ostream_flush);
 DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEj", d_ostream_ls_uint);
 DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEl", d_ostream_ls_long);
 DX_EXPORT("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEm", d_ostream_ls_ulong);
@@ -744,9 +787,24 @@ DX_EXPORT("__ZTv0_n24_NSt3__113basic_ostreamIcNS_11char_traitsIcEEED1Ev", d_ostr
 static void d_istream_dtor(void *self) { (void)self; }
 static void d_istream_dtor_del(void *self) { free(self); }
 static void d_istream_sentry_ctor(struct cxx_stream_sentry *self, void *is, bool noskipws) {
-    (void)noskipws;
     struct cxx_basic_ios *bios = stream_basic_ios(is);
     bool ok = bios && bios->base.rdstate == CXX_IOS_GOODBIT;
+    if (ok && !noskipws && (bios->base.fmtflags & CXX_IOS_SKIPWS) && bios->base.rdbuf) {
+        struct cxx_streambuf *sb = bios->base.rdbuf;
+        for (;;) {
+            /* sgetc(), then sbumpc(), through virtual underflow() and uflow(). */
+            int c = sb->ninp && sb->ninp < sb->einp ? (unsigned char)*sb->ninp
+                                                    : ((int (*)(void *))sb->vptr[9])(sb);
+            if (c == -1) {
+                bios->base.rdstate |= CXX_IOS_EOFBIT;
+                ok = false;
+                break;
+            }
+            if (c != ' ' && (c < '\t' || c > '\r')) break;
+            if (sb->ninp && sb->ninp < sb->einp) sb->ninp++;
+            else ((int (*)(void *))sb->vptr[10])(sb);
+        }
+    }
     if (bios && !ok) bios->base.rdstate |= CXX_IOS_FAILBIT;
     if (self) {
         self->ok = ok;
@@ -1054,7 +1112,8 @@ static int filebuf_pback(struct cxx_filebuf *self, int c) {
 static long filebuf_read(struct cxx_filebuf *self, char *out, long n) {
     if (!self->file || !(self->mode & CXX_IOS_IN) || n <= 0) return 0;
     if (filebuf_switch_dir(self, CXX_IOS_IN) != 0) return 0;
-    long pending = d_sb_xsgetn(&self->base, out, n);
+    long pending = 0;
+    if (self->base.ninp && self->base.ninp < self->base.einp) out[pending++] = *self->base.ninp++;
     size_t more = fread(out + pending, 1, (size_t)(n - pending), self->file);
     if (more) {
         self->ext_region[0] = out[pending + more - 1];

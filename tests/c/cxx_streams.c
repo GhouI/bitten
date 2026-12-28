@@ -76,6 +76,15 @@ extern void *insert_double(void *, double) __asm__("__ZNSt3__113basic_ostreamIcN
 extern void *insert_float(void *, float) __asm__("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf");
 extern void *insert_ldouble(void *, long double) __asm__("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEe");
 extern void *insert_bool(void *, _Bool) __asm__("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEb");
+extern void *insert_int(void *, int) __asm__("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEi");
+extern void *insert_short(void *, short) __asm__("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEs");
+extern void *insert_ptr(void *, const void *) __asm__("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPKv");
+extern void *ostream_put(void *, char) __asm__("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE3putEc");
+extern void istream_sentry(void *, void *, _Bool) __asm__("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE6sentryC1ERS3_b");
+extern const char *use_facet(const void *, const void *) __asm__("__ZNKSt3__16locale9use_facetERNS0_2idE");
+extern char ctype_id[] __asm__("__ZNSt3__15ctypeIcE2idE");
+extern char std_cin[] __asm__("__ZNSt3__13cinE");
+extern void *std_streambuf_vt[] __asm__("__ZTVNSt3__115basic_streambufIcNS_11char_traitsIcEEEE");
 extern char std_cout[] __asm__("__ZNSt3__14coutE");
 
 #define CALL(b, slot, ret, ...) ((ret (*)(void *, ##__VA_ARGS__))(b)->vptr[slot])
@@ -94,6 +103,16 @@ static long emit_capture(void *sb, const char *data, long n) {
     capture_len += (size_t)n;
     capture[capture_len] = 0;
     return n;
+}
+
+/* A stream buffer overriding only underflow(), as custom sources do. */
+static char source_text[] = " \t\nword";
+static int source_underflow(void *raw) {
+    char **sb = raw;
+    if (sb[3] == source_text + sizeof source_text - 1) return -1;
+    if (!sb[3]) sb[2] = sb[3] = source_text;
+    sb[4] = sb[3] + 1;
+    return (unsigned char)*sb[3];
 }
 
 int main(void) {
@@ -258,6 +277,32 @@ int main(void) {
     insert_bool(&os, 1);
     CHECK(!strcmp(capture, "true"));
 
+    /* Integers honor base, sign, showbase, width, and fill */
+    os.ios.flags = 0x0008; /* hex */
+    os.ios.width = 4;
+    os.ios.fill = '0';
+    capture_len = 0;
+    insert_int(&os, 255);
+    CHECK(!strcmp(capture, "00ff") && os.ios.width == 0);
+    capture_len = 0;
+    insert_int(&os, -1);
+    CHECK(!strcmp(capture, "ffffffff"));
+    capture_len = 0;
+    insert_short(&os, -1);
+    CHECK(!strcmp(capture, "ffff"));
+    os.ios.flags = 0x4208; /* uppercase | showbase | hex */
+    capture_len = 0;
+    insert_int(&os, 255);
+    CHECK(!strcmp(capture, "0XFF"));
+    os.ios.flags = 0x0802; /* showpos | dec */
+    capture_len = 0;
+    insert_int(&os, 7);
+    ostream_put(&os, '!');
+    CHECK(!strcmp(capture, "+7!"));
+    capture_len = 0;
+    insert_ptr(&os, NULL);
+    CHECK(!strcmp(capture, "0x0"));
+
     /* Failed write sets badbit (0x1), subsequent insert sets failbit (0x4) */
     fail_writes = 1;
     capture_len = 0;
@@ -273,6 +318,30 @@ int main(void) {
     void *cout_ios = std_cout + (long)cout_vptr[-3];
     *ios_iword(cout_ios, 2) = 777;
     CHECK(*ios_iword(cout_ios, 2) == 777);
+
+    /* The input sentry skips whitespace; base uflow() and xsgetn() refill
+     * through the overridden underflow() */
+    void *src_vt[16];
+    memcpy(src_vt, std_streambuf_vt, sizeof src_vt);
+    src_vt[11] = (void *)source_underflow;
+    void *src[8] = { &src_vt[2] };
+    char *cin_ios = std_cin + (long)(*(void ***)std_cin)[-3];
+    void *saved_buf = *(void **)(cin_ios + 0x28);
+    *(void **)(cin_ios + 0x28) = src;
+    void *sentry[2] = {0};
+    istream_sentry(sentry, std_cin, 0);
+    CHECK(*(_Bool *)sentry && *((char **)src)[3] == 'w');
+    char word[8] = {0};
+    CHECK(((long (*)(void *, char *, long))src_vt[10])(src, word, 7) == 4 && !strcmp(word, "word"));
+    istream_sentry(sentry, std_cin, 0);
+    CHECK(!*(_Bool *)sentry && (*(uint32_t *)(cin_ios + 0x20) & 2u));
+    ios_clear(cin_ios, 0);
+    *(void **)(cin_ios + 0x28) = saved_buf;
+
+    /* The inline ctype<char>::is() reads __tab_ at offset 16 */
+    void *classic = NULL;
+    const uint32_t *table = *(const uint32_t **)(use_facet(&classic, ctype_id) + 16);
+    CHECK((table[' '] & 0x4000u) && !(table['w'] & 0x4000u) && (table['7'] & 0x400u));
 
     puts("cxx streams ok");
     return 0;

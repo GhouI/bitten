@@ -596,6 +596,9 @@ static void d_assoc_sub_wait(struct cxx_assoc_sub_state *self, void **unique_loc
     if ((self->state & 4u) == 0) {
         if (self->state & 8u) {
             self->state &= ~8u;
+            /* __execute() stores the result under __mut_, so give up the lock. */
+            pthread_mutex_unlock(ensure_cxx_mutex(unique_lock[0], 0));
+            *(bool *)&unique_lock[1] = false;
             if (self->vptr && self->vptr[3]) ((void (*)(void *))self->vptr[3])(self);
         } else {
             pthread_cond_t *c = ensure_cxx_cond(&self->cv);
@@ -610,7 +613,7 @@ static void d_assoc_wait(struct cxx_assoc_sub_state *self) {
     pthread_mutex_lock(m);
     void *lk[2] = { &self->mut, (void *)1 };
     d_assoc_sub_wait(self, lk);
-    pthread_mutex_unlock(m);
+    if (*(bool *)&lk[1]) pthread_mutex_unlock(m);
 }
 static void d_assoc_set_exception(struct cxx_assoc_sub_state *self, void *ep) {
     if (!self) return;

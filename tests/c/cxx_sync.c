@@ -27,6 +27,16 @@ extern void smb_unlock(struct shared_timed_mutex *) __asm__("__ZNSt3__119__share
 extern void mutex_dtor(void *) __asm__("__ZNSt3__15mutexD2Ev");
 extern void cv_dtor(void *) __asm__("__ZNSt3__118condition_variableD2Ev");
 
+extern void *assoc_vtable[] __asm__("__ZTVNSt3__117__assoc_sub_stateE");
+extern void assoc_wait(void *) __asm__("__ZNSt3__117__assoc_sub_state4waitEv");
+extern void assoc_make_ready(void *) __asm__("__ZNSt3__117__assoc_sub_state12__make_readyEv");
+static int deferred_runs;
+/* __deferred_assoc_state::__execute() stores its result, locking the state. */
+static void deferred_execute(void *state) {
+    deferred_runs++;
+    assoc_make_ready(state);
+}
+
 static void *join_worker(void *p) {
     *(int *)p = 42;
     return NULL;
@@ -113,6 +123,18 @@ int main(void) {
     CHECK(smb_try_lock(&base_mu) == 0);
     smb_unlock(&base_mu);
     smb_dtor(&base_mu);
+
+    /* Waiting on std::async(launch::deferred) runs it without self-deadlock */
+    void *vt[7];
+    memcpy(vt, assoc_vtable, sizeof vt);
+    vt[5] = (void *)deferred_execute;
+    void *state[18] = { &vt[2] };
+    *(unsigned *)((char *)state + 0x88) = 8; /* deferred */
+    assoc_wait(state);
+    assoc_wait(state);
+    CHECK(deferred_runs == 1);
+    cv_dtor((char *)state + 0x58);
+    mutex_dtor((char *)state + 0x18);
 
     puts("cxx sync ok");
     return 0;
