@@ -1,5 +1,5 @@
 /* NSSegmentedControl and its cell. */
-#import <AppKit/AppKit.h>
+#import "AppKitControlsPrivate.h"
 #import <objc/runtime.h>
 
 @interface BNSegment : NSObject
@@ -80,6 +80,7 @@
 - (NSString *)toolTipForSegment:(NSInteger)i { return [self _seg:i].toolTip; }
 - (void)setTag:(NSInteger)t forSegment:(NSInteger)i { [self _seg:i].tag = t; }
 - (NSInteger)tagForSegment:(NSInteger)i { return [self _seg:i].tag; }
+- (NSInteger)selectedTag { return self.selectedSegment >= 0 ? [self tagForSegment:self.selectedSegment] : -1; }
 - (void)setMenu:(NSMenu *)m forSegment:(NSInteger)i { [self _seg:i].menu = m; }
 - (NSMenu *)menuForSegment:(NSInteger)i { return [self _seg:i].menu; }
 - (void)setEnabled:(BOOL)e forSegment:(NSInteger)i { [self _seg:i].enabled = e; }
@@ -200,7 +201,8 @@
         NSSize is = s.image ? s.image.size : NSZeroSize;
         CGFloat cx = NSMidX(r) - (ts.width + is.width + (ts.width && is.width ? 4 : 0)) / 2;
         if (s.image) {
-            [s.image drawInRect:NSMakeRect(cx, NSMidY(r) - is.height / 2, is.width, is.height)];
+            [s.image _bn_drawTemplateInRect:NSMakeRect(cx, NSMidY(r) - is.height / 2, is.width, is.height)
+                                      color:attrs[NSForegroundColorAttributeName]];
             cx += is.width + 4;
         }
         if (ts.width) [s.label drawAtPoint:NSMakePoint(cx, NSMidY(r) - ts.height / 2) withAttributes:attrs];

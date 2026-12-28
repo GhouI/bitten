@@ -511,6 +511,7 @@ static CGImageRef image_from_rgba(NSData *rgba, uint32_t w, size_t h) {
     }
     if (!img) return nil;
     NSImage *image = [[NSImage alloc] initWithCGImage:img size:NSMakeSize(w / scale, h / scale)];
+    image.template = (le32(c + 8) & 8) != 0; /* rendered as a template */
     if (owned) CGImageRelease(owned);
     return image;
 }

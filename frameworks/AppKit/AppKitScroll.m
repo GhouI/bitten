@@ -267,6 +267,7 @@
     [_clip removeFromSuperview];
     _clip = clip;
     if (clip) {
+        clip.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         [self addSubview:clip];
         if (!clip.documentView && doc) clip.documentView = doc;
     }

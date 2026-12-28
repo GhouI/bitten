@@ -124,6 +124,14 @@ static void autoresizing(BNLayoutPass *P, NSView *v) {
     NSView *s = v.superview;
     Vars me = [P _bn_vars:v], sup = [P _bn_vars:s];
     NSRect f = v.frame, sb = s.bounds;
+    NSEdgeInsets in;
+    if ([s _bn_getInsets:&in ofSubview:v]) {
+        eq(P, me.l, 1, sup.l, -1, in.left, NSLayoutPriorityRequired);
+        eq(P, me.t, 1, sup.t, -1, in.top, NSLayoutPriorityRequired);
+        eq(P, me.w, 1, sup.w, -1, -(in.left + in.right), NSLayoutPriorityRequired);
+        eq(P, me.h, 1, sup.h, -1, -(in.top + in.bottom), NSLayoutPriorityRequired);
+        return;
+    }
     NSAutoresizingMaskOptions m = v.autoresizingMask;
     /* x axis */
     CGFloat left = f.origin.x - sb.origin.x, right = sb.size.width - left - f.size.width;
@@ -182,24 +190,38 @@ static void autoresizing(BNLayoutPass *P, NSView *v) {
     }
 }
 
-/* A view's frame in the root's coordinates, y down. */
-static NSRect root_rect(NSView *v, NSView *root) {
-    if (v == root || !v.superview) return NSMakeRect(0, 0, v.bounds.size.width, v.bounds.size.height);
+/* A scroll view places its clip view itself, whatever the clip view says. */
+static BOOL keeps_frame(NSView *v) {
+    if (v.translatesAutoresizingMaskIntoConstraints) return YES;
     NSView *s = v.superview;
-    NSRect r = root_rect(s, root), f = v.frame, sb = s.bounds;
-    CGFloat top = s.isFlipped ? f.origin.y - sb.origin.y : sb.size.height - (f.origin.y - sb.origin.y) - f.size.height;
-    return NSMakeRect(r.origin.x + f.origin.x - sb.origin.x, r.origin.y + top, f.size.width, f.size.height);
+    return [v isKindOfClass:[NSClipView class]] && [s isKindOfClass:[NSScrollView class]] && ((NSScrollView *)s).contentView == v;
 }
 
-/* The weakest wish: stay where it is, so an unconstrained edge does not move. */
+/* The weakest wish: stay where it is in its superview, so an unconstrained
+ * edge does not move. */
 static void stay(BNLayoutPass *P, NSView *v) {
     Vars x = [P _bn_vars:v];
-    NSRect r = root_rect(v, P->_root);
-    int vars[4] = {x.l, x.t, x.w, x.h};
-    double at[4] = {r.origin.x, r.origin.y, r.size.width, r.size.height};
-    for (int i = 0; i < 4; i++) {
+    NSView *s = v.superview;
+    NSRect f = v == P->_root || !s ? v.bounds : v.frame, sb = s.bounds;
+    if (v == P->_root || !s) f.origin = sb.origin = NSZeroPoint;
+    else if (!s.isFlipped) f.origin.y = sb.origin.y + sb.size.height - (f.origin.y - sb.origin.y) - f.size.height;
+    Vars sup = v == P->_root || !s ? x : [P _bn_vars:s];
+    int at[2] = {x.l, x.t}, from[2] = {sup.l, sup.t}, size[2] = {x.w, x.h};
+    double off[2] = {f.origin.x - sb.origin.x, f.origin.y - sb.origin.y}, len[2] = {f.size.width, f.size.height};
+    /* a document lies on the bottom of a clip view that is not flipped */
+    BOOL onBottom = v != P->_root && !s.isFlipped && [s isKindOfClass:[NSClipView class]];
+    for (int i = 0; i < 2; i++) {
+        Expr e = {{0}, {0}, 0, -off[i]};
+        expr_add(&e, at[i], 1);
+        if (from[i] != at[i]) expr_add(&e, from[i], -1);
+        if (i && onBottom) {
+            e.c = v.frame.origin.y - sb.origin.y;
+            expr_add(&e, x.h, 1);
+            expr_add(&e, sup.h, -1);
+        }
+        bn_solver_add(P->_s, e.var, e.coef, e.n, e.c, BN_EQ, 1.0e-3);
         double one = 1;
-        bn_solver_add(P->_s, &vars[i], &one, 1, -at[i], BN_EQ, 1.0e-3);
+        bn_solver_add(P->_s, &size[i], &one, 1, -len[i], BN_EQ, 1.0e-3);
     }
 }
 
@@ -282,7 +304,7 @@ static void add_with_ancestors(BNLayoutPass *P, NSView *v) {
 
 static void place(BNLayoutPass *P, NSView *v) {
     for (NSView *sub in v.subviews) {
-        if ([P _bn_has:sub] && !sub.translatesAutoresizingMaskIntoConstraints) {
+        if ([P _bn_has:sub] && !keeps_frame(sub)) {
             Vars me = [P _bn_vars:sub], sup = [P _bn_vars:v];
             double l = bn_solver_value(P->_s, me.l), t = bn_solver_value(P->_s, me.t);
             double w = fmax(0, bn_solver_value(P->_s, me.w)), h = fmax(0, bn_solver_value(P->_s, me.h));
@@ -392,7 +414,7 @@ static void solve(NSView *root) {
                     }
                 } else {
                     NSView *v = item;
-                    if (v.translatesAutoresizingMaskIntoConstraints) autoresizing(P, v);
+                    if (keeps_frame(v)) autoresizing(P, v);
                     else intrinsic(P, v);
                 }
             }
@@ -423,14 +445,21 @@ void bn_layout_tree(NSView *root) {
 
 /* Minimum size of `root` that satisfies all constraints in its subtree,
  * without mutating any view frames. Matches AppKit's -[NSView fittingSize]. */
+static NSSize fitting_size(NSView *root, NSSize def);
 NSSize bn_fitting_size(NSView *root) {
     if (!root) return NSZeroSize;
     NSSize fallback = root.intrinsicContentSize;
     NSSize def = NSMakeSize(fallback.width == NSViewNoIntrinsicMetric ? root.frame.size.width : fallback.width,
                             fallback.height == NSViewNoIntrinsicMetric ? root.frame.size.height : fallback.height);
     if (in_pass) return def;
+    [root updateConstraintsForSubtreeIfNeeded];
+    return fitting_size(root, def);
+}
+/* The size a pane's contents ask for by their constraints, zero when there
+ * are none; asked during a pass. */
+NSSize bn_layout_content_size(NSView *pane) { return fitting_size(pane, NSZeroSize); }
+static NSSize fitting_size(NSView *root, NSSize def) {
     @autoreleasepool {
-        [root updateConstraintsForSubtreeIfNeeded];
         NSMutableArray *all = [NSMutableArray array];
         collect(root, all);
         if (!all.count) return def;
@@ -491,7 +520,7 @@ NSSize bn_fitting_size(NSView *root) {
                 }
             } else {
                 NSView *v = item;
-                if (v.translatesAutoresizingMaskIntoConstraints) autoresizing(P, v);
+                if (keeps_frame(v)) autoresizing(P, v);
                 else intrinsic(P, v);
             }
         }

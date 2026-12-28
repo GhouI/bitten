@@ -2,6 +2,7 @@
 // (in registers and in memory) arguments and returns, and arguments
 // spilled to the stack.
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -21,6 +22,29 @@ typedef struct { double a, b, c, d; } Big;
 - (long)sum:(long)a :(long)b :(long)c :(long)d :(long)e :(long)f :(long)g :(long)h { return a + b + c + d + e + f + g + h; }
 - (NSString *)describe:(id)o withPoint:(NSPoint)p { return [NSString stringWithFormat:@"%@@%g,%g", o, p.x, p.y]; }
 @end
+
+/* Says when what holds it has gone. */
+static BOOL gone;
+@interface Watcher : NSObject
+@end
+@implementation Watcher
+- (void)dealloc { gone = YES; }
+@end
+
+/* The type is part of the signature, which must outlive the last mention of it. */
+static void check_type_outlives_signature(id o, SEL sel) {
+    @autoreleasepool {
+        NSMethodSignature *m;
+        @autoreleasepool {
+            m = [o methodSignatureForSelector:sel];
+            objc_setAssociatedObject(m, &gone, [Watcher new], OBJC_ASSOCIATION_RETAIN);
+        }
+        const char *type = [m getArgumentTypeAtIndex:2];
+        m = nil;
+        CHECK(!gone && *type == '@');
+    }
+    CHECK(gone);
+}
 
 int main(void) {
     @autoreleasepool {
@@ -90,6 +114,7 @@ int main(void) {
         __unsafe_unretained NSString *res = nil;
         [inv getReturnValue:&res];
         CHECK([res isEqualToString:@"x@1,2"]);
+        check_type_outlives_signature(c, @selector(describe:withPoint:));
         puts("foundation invocation ok");
     }
     return 0;

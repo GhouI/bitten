@@ -15,6 +15,8 @@
 @interface NSView (BNLayoutPrivate)
 - (NSMutableArray *)_bn_constraintStore;
 - (NSArray<NSLayoutConstraint *> *)_bn_generatedConstraints;
+/* Whether the view keeps `v` at these distances from its own edges. */
+- (BOOL)_bn_getInsets:(NSEdgeInsets *)insets ofSubview:(NSView *)v;
 @end
 @interface NSLayoutAnchor () {
 @public
@@ -31,5 +33,9 @@ extern CFMutableSetRef bn_layout_sources;
 void bn_layout_note_source(NSView *v);
 /* The view an item is, or the one a guide belongs to. */
 NSView *bn_layout_item_view(id item);
+/* The constraints a visual format string draws (AppKitVisualFormat.m). */
+NSArray<NSLayoutConstraint *> *bn_layout_visual_format(NSString *format, NSLayoutFormatOptions options, NSDictionary *metrics,
+                                                       NSDictionary *views);
+NSSize bn_layout_content_size(NSView *pane);
 /* Has the view's window laid out and drawn again. */
 void bn_layout_schedule(NSView *v);

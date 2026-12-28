@@ -262,6 +262,9 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
 - (void)setLineBreakMode:(NSLineBreakMode)m {
     objc_setAssociatedObject(self, @selector(lineBreakMode), @(m), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
+- (NSInteger)selectedTag { return self.tag; }
+- (BOOL)usesSingleLineMode { return ((NSCell *)self.cell).usesSingleLineMode; }
+- (void)setUsesSingleLineMode:(BOOL)b { ((NSCell *)self.cell).usesSingleLineMode = b; }
 - (NSControlSize)controlSize { return [objc_getAssociatedObject(self, @selector(controlSize)) integerValue]; }
 - (void)setControlSize:(NSControlSize)s {
     objc_setAssociatedObject(self, @selector(controlSize), @(s), OBJC_ASSOCIATION_RETAIN_NONATOMIC);

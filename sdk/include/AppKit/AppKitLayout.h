@@ -11,7 +11,20 @@
 typedef NS_ENUM(NSInteger, NSLayoutRelation) {
     NSLayoutRelationLessThanOrEqual = -1, NSLayoutRelationEqual = 0, NSLayoutRelationGreaterThanOrEqual = 1
 };
-typedef NS_OPTIONS(NSUInteger, NSLayoutFormatOptions) { NSLayoutFormatDirectionLeadingToTrailing = 0 };
+typedef NS_OPTIONS(NSUInteger, NSLayoutFormatOptions) {
+    NSLayoutFormatAlignAllLeft = 1 << NSLayoutAttributeLeft, NSLayoutFormatAlignAllRight = 1 << NSLayoutAttributeRight,
+    NSLayoutFormatAlignAllTop = 1 << NSLayoutAttributeTop, NSLayoutFormatAlignAllBottom = 1 << NSLayoutAttributeBottom,
+    NSLayoutFormatAlignAllLeading = 1 << NSLayoutAttributeLeading, NSLayoutFormatAlignAllTrailing = 1 << NSLayoutAttributeTrailing,
+    NSLayoutFormatAlignAllCenterX = 1 << NSLayoutAttributeCenterX, NSLayoutFormatAlignAllCenterY = 1 << NSLayoutAttributeCenterY,
+    NSLayoutFormatAlignAllLastBaseline = 1 << NSLayoutAttributeLastBaseline,
+    NSLayoutFormatAlignAllBaseline = NSLayoutFormatAlignAllLastBaseline,
+    NSLayoutFormatAlignAllFirstBaseline = 1 << NSLayoutAttributeFirstBaseline,
+    NSLayoutFormatAlignmentMask = 0xFFFF,
+    NSLayoutFormatDirectionLeadingToTrailing = 0 << 16, NSLayoutFormatDirectionLeftToRight = 1 << 16,
+    NSLayoutFormatDirectionRightToLeft = 2 << 16, NSLayoutFormatDirectionMask = 0x3 << 16,
+    NSLayoutFormatSpacingEdgeToEdge = 0 << 19, NSLayoutFormatSpacingBaselineToBaseline = 1 << 19,
+    NSLayoutFormatSpacingMask = 0x1 << 19
+};
 typedef NS_ENUM(NSInteger, NSUserInterfaceLayoutOrientation) {
     NSUserInterfaceLayoutOrientationHorizontal = 0, NSUserInterfaceLayoutOrientationVertical = 1
 };
@@ -175,6 +188,8 @@ APPKIT_EXTERN NSDictionary<NSString *, id> *_NSDictionaryOfVariableBindings(NSSt
 - (NSLayoutPriority)clippingResistancePriorityForOrientation:(NSLayoutConstraintOrientation)orientation;
 - (void)setClippingResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
 - (void)setVisibilityPriority:(NSLayoutPriority)priority forView:(NSView *)view;
+- (NSLayoutPriority)visibilityPriorityForView:(NSView *)view;
+- (void)removeView:(NSView *)view;
 @end
 
 #pragma clang assume_nonnull end

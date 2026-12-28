@@ -175,6 +175,7 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
     _frameView.frame = NSMakeRect(0, 0, frame.size.width, frame.size.height);
     _contentView.frame = [self _bn_contentViewFrame];
     if (resized) {
+        [_contentView layoutSubtreeIfNeeded]; /* who hears of it looks at frames */
         if ([_delegate respondsToSelector:@selector(windowDidResize:)])
             [_delegate windowDidResize:[NSNotification notificationWithName:NSWindowDidResizeNotification
                                                                      object:self userInfo:nil]];

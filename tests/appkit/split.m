@@ -310,6 +310,48 @@ int main(void) {
     ((void (*)(id, SEL, id))objc_msgSend)(tf, @selector(setFormatter:), @"fmt");
     CHECK([((id (*)(id, SEL))objc_msgSend)(tf, @selector(formatter)) isEqual:@"fmt"]);
 
+    /* Placed by Auto Layout with nothing that says how high it is, a split
+     * view is as high as its panes' contents ask. */
+    NSView *host = pane(200, 400), *upper = pane(0, 0), *lower = pane(0, 0);
+    NSSplitView *stacked = [[NSSplitView alloc] initWithFrame:NSZeroRect];
+    stacked.translatesAutoresizingMaskIntoConstraints = NO;
+    [stacked addArrangedSubview:upper];
+    [stacked addArrangedSubview:lower];
+    NSLayoutConstraint *tall = nil;
+    for (NSView *p in stacked.arrangedSubviews) {
+        NSView *content = pane(0, 0);
+        content.translatesAutoresizingMaskIntoConstraints = NO;
+        [p addSubview:content];
+        [NSLayoutConstraint activateConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-5-[v]-5-|" options:0 metrics:nil
+                                                                                          views:@{@"v" : content}]];
+        [NSLayoutConstraint activateConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"|[v]|" options:0 metrics:nil
+                                                                                          views:@{@"v" : content}]];
+        tall = [content.heightAnchor constraintEqualToConstant:p == upper ? 30 : 90];
+        tall.active = YES;
+    }
+    [host addSubview:stacked];
+    [NSLayoutConstraint activateConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"|-10-[s]-10-|" options:0 metrics:nil
+                                                                                      views:@{@"s" : stacked}]];
+    [stacked.topAnchor constraintEqualToAnchor:host.topAnchor].active = YES;
+    [host layoutSubtreeIfNeeded];
+    RECT(stacked, 10, 251, 180, 149);
+    RECT(upper, 0, 0, 180, 40);
+    RECT(lower, 0, 49, 180, 100);
+    tall.constant = 120;
+    [host layoutSubtreeIfNeeded];
+    RECT(stacked, 10, 221, 180, 179);
+    RECT(upper, 0, 0, 180, 40);
+    RECT(lower, 0, 49, 180, 130);
+    [stacked.bottomAnchor constraintEqualToAnchor:host.bottomAnchor].active = YES; /* the size it is given wins */
+    [host layoutSubtreeIfNeeded];
+    RECT(stacked, 10, 0, 180, 400);
+    CHECK(NEAR(upper.frame.size.height + lower.frame.size.height, 391) && lower.frame.size.height >= 130);
+
+    /* Buttons keep the single line mode of their cell. */
+    NSButton *single = [NSButton new];
+    single.usesSingleLineMode = YES;
+    CHECK(single.usesSingleLineMode && ((NSCell *)single.cell).usesSingleLineMode);
+
     printf("split ok\n");
     return 0;
 }

@@ -53,10 +53,161 @@
 - (NSSize)intrinsicContentSize { return self.size; }
 @end
 
+/* Looks at a view's width when its window says it changed size. */
+@interface Resized : NSObject <NSWindowDelegate>
+@property NSView *view;
+@property CGFloat width;
+@end
+@implementation Resized
+- (void)windowDidResize:(NSNotification *)note { self.width = self.view.frame.size.width; }
+@end
+
 static NSView *auto_view(void) {
     NSView *v = [[NSView alloc] initWithFrame:NSZeroRect];
     v.translatesAutoresizingMaskIntoConstraints = NO;
     return v;
+}
+
+/* A scroll view places a clip view of the program's, and what is in it
+ * stays at its place as the views around grow. */
+@interface FlippedClip : NSClipView
+@end
+@implementation FlippedClip
+- (BOOL)isFlipped { return YES; }
+@end
+static void scrolled_content(void) {
+    NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)], *doc = auto_view(), *row = auto_view();
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    NSClipView *clip = [FlippedClip new];
+    clip.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.contentView = clip;
+    scroll.documentView = doc;
+    [doc addSubview:row];
+    [host addSubview:scroll];
+    NSDictionary *views = NSDictionaryOfVariableBindings(scroll, row, doc);
+    for (NSString *f in @[ @"|-40-[scroll]|", @"V:|-30-[scroll]|", @"|[doc]|", @"|[row]|", @"V:|[row(500)]|" ])
+        [NSLayoutConstraint activateConstraints:[NSLayoutConstraint constraintsWithVisualFormat:f options:0 metrics:nil views:views]];
+    [host layoutSubtreeIfNeeded];
+    RECT(scroll, 40, 0, 260, 170);
+    RECT(clip, 0, 0, 260, 170);
+    RECT(doc, 0, 0, 260, 500);
+    [clip scrollToPoint:NSMakePoint(0, 100)];
+    host.frame = NSMakeRect(0, 0, 400, 260);
+    [host layoutSubtreeIfNeeded];
+    RECT(clip, 0, 0, 360, 230);
+    RECT(doc, 0, 0, 360, 500);
+    CHECK(clip.bounds.origin.y == 100);
+}
+
+/* A box grows with what its content view holds. */
+@interface NSBox (Used)
+@property NSInteger titlePosition;
+@property NSSize contentViewMargins;
+@property (strong) NSView *contentView;
+@end
+static void boxed_content(void) {
+    NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)], *row = auto_view();
+    NSBox *box = [NSBox new];
+    box.translatesAutoresizingMaskIntoConstraints = NO;
+    box.titlePosition = 0;
+    box.contentViewMargins = NSMakeSize(3, 4);
+    [box.contentView addSubview:row];
+    [host addSubview:box];
+    NSDictionary *views = NSDictionaryOfVariableBindings(box, row);
+    for (NSString *f in @[ @"|-10-[box]-10-|", @"V:|[box]", @"|[row]|", @"V:|[row(50)]|" ])
+        [NSLayoutConstraint activateConstraints:[NSLayoutConstraint constraintsWithVisualFormat:f options:0 metrics:nil views:views]];
+    [host layoutSubtreeIfNeeded];
+    RECT(box, 10, 140, 180, 60);
+    RECT(box.contentView, 4, 5, 172, 50);
+    RECT(row, 0, 0, 172, 50);
+}
+
+static BOOL refused(NSString *format, NSDictionary *views) {
+    @try {
+        [NSLayoutConstraint constraintsWithVisualFormat:format options:0 metrics:nil views:views];
+    } @catch (NSException *e) {
+        return [e.name isEqual:NSInvalidArgumentException] && [e.reason containsString:format];
+    }
+    return NO;
+}
+static NSView *lay_out(NSArray<NSString *> *formats, NSLayoutFormatOptions options, NSDictionary *views) {
+    NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)];
+    for (NSString *name in [views.allKeys sortedArrayUsingSelector:@selector(compare:)]) [host addSubview:views[name]];
+    NSDictionary *metrics = @{@"wide" : @90, @"gap" : @12, @"weak" : @200};
+    for (NSString *f in formats)
+        [NSLayoutConstraint activateConstraints:[NSLayoutConstraint constraintsWithVisualFormat:f options:options metrics:metrics views:views]];
+    [host layoutSubtreeIfNeeded];
+    return host;
+}
+static void visual_format(void) {
+    NSView *a = auto_view(), *b = auto_view();
+    NSDictionary *views = NSDictionaryOfVariableBindings(a, b);
+    lay_out(@[ @"|-[a(wide)]-[b]-|", @"V:|[a]|", @"V:|-10-[b(30)]" ], 0, views); /* standard gaps */
+    RECT(a, 20, 0, 90, 100);
+    RECT(b, 118, 60, 162, 30);
+
+    a = auto_view(), b = auto_view(), views = NSDictionaryOfVariableBindings(a, b);
+    lay_out(@[ @"H:|-gap-[a(b)]-(>=4,==gap@weak)-[b]-0-|", @"V:[a(20)]-5-|" ], 0, views);
+    RECT(a, 12, 5, 138, 20);
+    RECT(b, 162, b.frame.origin.y, 138, b.frame.size.height);
+
+    a = auto_view(), b = auto_view(), views = NSDictionaryOfVariableBindings(a, b);
+    lay_out(@[ @"H:|[a(>=10,<=50,100@900)][b]|", @"V:|[a(40)]" ], NSLayoutFormatAlignAllTop | NSLayoutFormatAlignAllBottom, views);
+    RECT(a, 0, 60, 50, 40);
+    RECT(b, 50, 60, 250, 40);
+
+    a = auto_view(), b = auto_view(), views = NSDictionaryOfVariableBindings(a, b);
+    lay_out(@[ @"H:|-10-[a(40)]-5-[b(60)]", @"V:|[a]|", @"V:|[b]|" ], NSLayoutFormatDirectionRightToLeft, views);
+    RECT(a, 250, 0, 40, 100);
+    RECT(b, 185, 0, 60, 100);
+
+    NSArray *cs = [NSLayoutConstraint constraintsWithVisualFormat:@"[a]-(<=7@300)-[b]" options:0 metrics:nil views:views];
+    NSLayoutConstraint *c = cs.firstObject;
+    CHECK(cs.count == 1 && c.firstItem == b && c.secondItem == a && c.firstAttribute == NSLayoutAttributeLeading &&
+          c.secondAttribute == NSLayoutAttributeTrailing && c.constant == 7 && c.priority == 300 &&
+          c.relation == NSLayoutRelationLessThanOrEqual && !c.active);
+    CHECK(refused(@"H:|[a", views) && refused(@"[missing]", views) && refused(@"[a(tall)]", views) && refused(@"[a]-5[b]", views));
+    [a removeFromSuperview];
+    CHECK(refused(@"|[a]", views));
+}
+
+/* A view that leaves takes what tied it to the views above with it. */
+static void leaving_views(void) {
+    NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)], *v = auto_view(), *inner = auto_view(), *other = auto_view();
+    [host addSubview:v];
+    [host addSubview:other];
+    [v addSubview:inner];
+    [v.widthAnchor constraintEqualToConstant:30].active = YES;
+    NSLayoutConstraint *left = [v.leftAnchor constraintEqualToAnchor:host.leftAnchor];
+    NSLayoutConstraint *deep = [inner.topAnchor constraintEqualToAnchor:host.topAnchor];
+    NSLayoutConstraint *kept = [other.topAnchor constraintEqualToAnchor:host.topAnchor];
+    left.active = deep.active = kept.active = YES;
+    [host addSubview:v]; /* to the front: nothing changes */
+    CHECK(left.active && deep.active && host.constraints.count == 3);
+    [v removeFromSuperview];
+    CHECK(!left.active && !deep.active && kept.active && host.constraints.count == 1 && v.constraints.count == 1);
+
+    NSStackView *stack = [NSStackView stackViewWithViews:@[ v, other ]];
+    CHECK(!kept.active && stack.views.count == 2);
+    [stack removeView:v];
+    CHECK(!v.superview && stack.arrangedSubviews.count == 1);
+    [other removeFromSuperview];
+    CHECK(!stack.arrangedSubviews.count);
+    [stack setVisibilityPriority:NSStackViewVisibilityPriorityNotVisible forView:other];
+    CHECK(other.hidden && [stack visibilityPriorityForView:other] == 0 && [stack visibilityPriorityForView:v] == 1000);
+
+    /* A window's delegate that hears of a new size finds the views laid out. */
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskTitled
+                                                backing:NSBackingStoreBuffered defer:NO];
+    Resized *delegate = [Resized new];
+    delegate.view = auto_view();
+    [w.contentView addSubview:delegate.view];
+    [NSLayoutConstraint activateConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"|[v]|" options:0 metrics:nil
+                                                                                      views:@{@"v" : delegate.view}]];
+    w.delegate = delegate;
+    [w setContentSize:NSMakeSize(320, 100)];
+    CHECK(delegate.width == 320);
 }
 
 int main(void) {
@@ -339,6 +490,11 @@ int main(void) {
     CHECK(fabs(gLead.frame.origin.x - 10) < 1.0);
     CHECK(fabs(NSMaxX(gTrail2.frame) - 290) < 1.0);
     CHECK(fabs(NSMaxX(gTrail1.frame) + 8 - gTrail2.frame.origin.x) < 1.0);
+
+    visual_format();
+    leaving_views();
+    scrolled_content();
+    boxed_content();
 
     printf("layout ok\n");
     return 0;

@@ -9,7 +9,7 @@
  * autoresizing masks); when the split view gets a new size from Auto Layout
  * it rearranges them, and the layout pass solves again for what is inside
  * them (bn_layout_note_rearranged). */
-#import <AppKit/AppKit.h>
+#import "AppKitLayoutPrivate.h"
 #import <AppKit/AppKitSplit.h>
 #include <math.h>
 #include <objc/runtime.h>
@@ -48,9 +48,11 @@ extern void bn_layout_note_rearranged(void);
     NSMutableArray<NSView *> *_arranged;      /* when not arranging all subviews */
     NSHashTable<NSView *> *_collapsed;
     NSMapTable<NSView *, NSNumber *> *_holding, *_expanded;
+    NSMapTable<NSView *, NSNumber *> *_contents; /* what the panes' contents ask for, under Auto Layout */
     NSInteger _drag;
     CGFloat _dragOffset;
     BOOL _placing, _restored, _needsFit;
+    BOOL _roomy; /* there is room for every pane's contents */
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -61,6 +63,7 @@ extern void bn_layout_note_rearranged(void);
         _collapsed = [NSHashTable weakObjectsHashTable];
         _holding = [NSMapTable weakToStrongObjectsMapTable];
         _expanded = [NSMapTable weakToStrongObjectsMapTable];
+        _contents = [NSMapTable weakToStrongObjectsMapTable];
         _drag = -1;
     }
     return self;
@@ -178,7 +181,7 @@ extern void bn_layout_note_rearranged(void);
 }
 - (CGFloat)_bn_minOf:(NSView *)v {
     NSSplitViewItem *item = [self _bn_item:v];
-    return item ? [item _bn_min] : 0;
+    return fmax(item ? [item _bn_min] : 0, _roomy ? [_contents objectForKey:v].doubleValue : 0);
 }
 - (CGFloat)_bn_maxOf:(NSView *)v {
     NSSplitViewItem *item = [self _bn_item:v];
@@ -284,7 +287,48 @@ extern void bn_layout_note_rearranged(void);
 }
 - (void)updateConstraints {
     [self _bn_fitIfNeeded];
+    if (!self.translatesAutoresizingMaskIntoConstraints) bn_layout_note_source(self);
     [super updateConstraints];
+}
+/* Placed by Auto Layout, the view is as large as its panes' contents ask,
+ * unless something else gives it a size. */
+- (NSArray<NSLayoutConstraint *> *)_bn_generatedConstraints {
+    if (self.translatesAutoresizingMaskIntoConstraints || !self.arrangedSubviews.count) return nil;
+    CGFloat length = [self _bn_dividersTotal], across = 0;
+    for (NSView *v in self.arrangedSubviews) {
+        NSSize s = [self _bn_out:v] ? NSZeroSize : bn_layout_content_size(v);
+        CGFloat along = _vertical ? s.width : s.height;
+        [_contents setObject:@(along) forKey:v];
+        length += along;
+        across = fmax(across, _vertical ? s.height : s.width);
+    }
+    NSMutableArray *out = [NSMutableArray array];
+    for (int axis = 0; axis < 2; axis++) {
+        CGFloat want = axis ? across : length;
+        if (axis && !want) continue;
+        for (int least = 0; least < 2; least++) {
+            NSLayoutConstraint *c =
+                [NSLayoutConstraint constraintWithItem:self
+                                             attribute:_vertical == !axis ? NSLayoutAttributeWidth : NSLayoutAttributeHeight
+                                             relatedBy:least ? NSLayoutRelationGreaterThanOrEqual : NSLayoutRelationEqual
+                                                toItem:nil
+                                             attribute:NSLayoutAttributeNotAnAttribute
+                                            multiplier:1
+                                              constant:want];
+            c.priority = least ? NSLayoutPriorityDefaultHigh - 10 : NSLayoutPriorityDefaultLow - 10;
+            [out addObject:c];
+        }
+    }
+    return out;
+}
+/* Whether every pane's contents fit; if so, none is made smaller. */
+- (void)_bn_raise:(NSMutableArray<NSNumber *> *)sizes {
+    NSArray<NSView *> *panes = self.arrangedSubviews;
+    CGFloat wanted = [self _bn_dividersTotal];
+    for (NSView *v in panes) wanted += [self _bn_out:v] ? 0 : [_contents objectForKey:v].doubleValue;
+    _roomy = !self.translatesAutoresizingMaskIntoConstraints && wanted <= [self _bn_length] + 0.5;
+    for (NSUInteger i = 0; _roomy && i < panes.count; i++)
+        if (![self _bn_out:panes[i]]) sizes[i] = @(fmax(sizes[i].doubleValue, [_contents objectForKey:panes[i]].doubleValue));
 }
 
 /* Makes the panes fill the view, by holding priority. */
@@ -295,6 +339,7 @@ extern void bn_layout_note_rearranged(void);
     if (len <= 0 || !self.arrangedSubviews.count) return;
     if (!_restored && _autosaveName) [self _bn_restore];
     NSMutableArray<NSNumber *> *sizes = [self _bn_sizes];
+    [self _bn_raise:sizes];
     CGFloat total = [self _bn_dividersTotal];
     for (NSNumber *n in sizes) total += n.doubleValue;
     [self _bn_give:len - total to:sizes except:nil];

@@ -18,6 +18,7 @@ extension NSImage {
     if let img = NSImage(named: NSImage.Name(name)) {
       self.init(size: img.size)
       for rep in img.representations { addRepresentation(rep) }
+      isTemplate = img.isTemplate
     } else {
       self.init(size: NSSize(width: 1, height: 1))
     }
