@@ -171,7 +171,7 @@ static const char kControllerStoryboardKey;
 @implementation NSWindowController {
     NSWindow *_window;
     NSViewController *_contentViewController;
-    NSString *_windowNibName;
+    NSString *_windowNibName, *_windowNibPath;
     __unsafe_unretained id _owner;
     BOOL _shouldCascadeWindows;
 }
@@ -191,6 +191,25 @@ static const char kControllerStoryboardKey;
     }
     return self;
 }
+- (instancetype)initWithWindowNibName:(NSString *)windowNibName owner:(id)owner {
+    if ((self = [self initWithWindowNibName:windowNibName])) _owner = owner;
+    return self;
+}
+- (instancetype)initWithWindowNibPath:(NSString *)path owner:(id)owner {
+    if ((self = [self initWithWindowNibName:path.lastPathComponent.stringByDeletingPathExtension owner:owner]))
+        _windowNibPath = [path copy];
+    return self;
+}
+- (NSString *)windowNibName { return _windowNibName; }
+- (NSString *)windowNibPath {
+    if (_windowNibPath) return _windowNibPath;
+    /* A subclass may name its nib by overriding windowNibName. */
+    NSString *name = self.windowNibName;
+    if (!name.length) return nil;
+    /* A framework's window controller keeps its nib in the framework. */
+    return [[NSBundle bundleForClass:[self.owner class]] pathForResource:name ofType:@"nib"]
+               ?: [[NSBundle mainBundle] pathForResource:name ofType:@"nib"];
+}
 - (instancetype)init { return [self initWithWindow:nil]; }
 - (NSWindow *)window {
     if (!_window) {
@@ -205,8 +224,7 @@ static const char kControllerStoryboardKey;
 - (id)owner { return _owner ?: self; }
 - (void)setOwner:(id)owner { _owner = owner; }
 - (void)loadWindow {
-    if (!_windowNibName.length) return;
-    NSString *p = [[NSBundle mainBundle] pathForResource:_windowNibName ofType:@"nib"];
+    NSString *p = self.windowNibPath;
     if (p) _bn_load_nib_at_path(p, self.owner, NULL);
 }
 - (void)windowWillLoad {}

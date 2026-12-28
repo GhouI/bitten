@@ -123,6 +123,12 @@ int main(void) {
         CHECK(note && CFEqual(note, CFSTR("hello")));
         CFRelease(note);
         CFRelease(s);
+        /* The class methods of NSMutableCharacterSet give sets of the caller's own. */
+        NSMutableCharacterSet *own = [NSMutableCharacterSet alphanumericCharacterSet];
+        [own addCharactersInString:@"-_"];
+        CHECK([own characterIsMember:'_'] && [own characterIsMember:'a']);
+        CHECK(![[NSCharacterSet alphanumericCharacterSet] characterIsMember:'_']);
+        CHECK(![[NSMutableCharacterSet alphanumericCharacterSet] characterIsMember:'_']);
         puts("foundation classic ok");
     }
     return 0;

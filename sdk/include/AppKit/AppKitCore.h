@@ -925,6 +925,10 @@ typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJ
 @interface NSWindowController : NSResponder
 - (instancetype)initWithWindow:(nullable NSWindow *)window;
 - (instancetype)initWithWindowNibName:(NSString *)windowNibName;
+- (instancetype)initWithWindowNibName:(NSString *)windowNibName owner:(id)owner;
+- (instancetype)initWithWindowNibPath:(NSString *)windowNibPath owner:(id)owner;
+@property (copy, readonly) NSString *windowNibName;
+@property (copy, readonly) NSString *windowNibPath;
 @property (nullable, strong) NSWindow *window;
 @property (nullable, strong) NSViewController *contentViewController;
 @property (readonly, getter=isWindowLoaded) BOOL windowLoaded;

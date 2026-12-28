@@ -12,6 +12,7 @@ extern int _dispatch_get_main_queue_port_4CF(void);
 
 @interface NSApplication (BittenDisplayPump)
 + (void)_bn_pumpDisplayEvents;
++ (int)_bn_setTracking:(int)depth;
 @end
 
 static const char app_props;
@@ -102,6 +103,7 @@ OBJ_PROP(NSMenu *, helpMenu, setHelpMenu, "helpMenu")
     modal_running = YES;
     modal_response = NSModalResponseContinue;
     [window makeKeyAndOrderFront:nil];
+    int tracking = [NSApplication _bn_setTracking:0];
     while (modal_running) {
         [NSApplication _bn_pumpDisplayEvents];
         if (!modal_running) break;
@@ -116,6 +118,7 @@ OBJ_PROP(NSMenu *, helpMenu, setHelpMenu, "helpMenu")
         if (!modal_running) break;
         [[NSRunLoop mainRunLoop] runMode:NSModalPanelRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
     }
+    [NSApplication _bn_setTracking:tracking];
     NSModalResponse r = modal_response;
     modal_window = saved;
     modal_running = wasRunning;
@@ -133,8 +136,10 @@ static NSMutableArray *modal_stack;
 }
 - (NSModalResponse)_bn_stepModal {
     if (!modal_running) return modal_response;
+    int tracking = [NSApplication _bn_setTracking:0];
     [NSApplication _bn_pumpDisplayEvents];
     [[NSRunLoop mainRunLoop] runMode:NSModalPanelRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
+    [NSApplication _bn_setTracking:tracking];
     return modal_running ? NSModalResponseContinue : modal_response;
 }
 - (void)_bn_popModal {

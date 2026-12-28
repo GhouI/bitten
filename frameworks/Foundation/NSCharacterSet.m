@@ -66,7 +66,8 @@ static BOOL t_url_query(unichar c) { return t_url_path(c) || c == '?'; }
         @synchronized([NSCharacterSet class]) {              \
             if (!shared) shared = build(test);               \
         }                                                    \
-        return shared;                                       \
+        /* NSMutableCharacterSet's are the caller's to change */ \
+        return self == [NSCharacterSet class] ? shared : [shared mutableCopy]; \
     }
 
 @implementation NSCharacterSet

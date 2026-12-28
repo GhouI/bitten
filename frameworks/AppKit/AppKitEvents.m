@@ -102,6 +102,10 @@ static void collect_areas(NSView *v, NSPoint p, NSMutableArray *inside) {
     for (NSView *s in v.subviews) collect_areas(s, p, inside);
 }
 
+@interface NSWindow (BittenHitView)
+- (NSView *)_bn_hitView:(NSPoint)p;
+@end
+
 @implementation NSWindow (BittenTracking)
 - (void)_bn_trackMouse:(NSEvent *)event {
     NSMutableArray<NSTrackingArea *> *now = [NSMutableArray array];
@@ -121,8 +125,13 @@ static void collect_areas(NSView *v, NSPoint p, NSMutableArray *inside) {
                     (unsigned long)a.options);
         if (entered && (a.options & NSTrackingMouseEnteredAndExited))
             [a.owner mouseEntered:tracking_event(NSEventTypeMouseEntered, event, a)];
-        if (entered && (a.options & NSTrackingCursorUpdate) && [a.owner respondsToSelector:@selector(cursorUpdate:)])
-            [a.owner cursorUpdate:tracking_event(NSEventTypeCursorUpdate, event, a)];
+        if (entered && (a.options & NSTrackingCursorUpdate)) {
+            /* An owner outside the responder chain is passed over for the
+             * view under the mouse. Qt 5's helper object, which never sees
+             * the call on macOS, answers it by calling itself forever. */
+            id receiver = [a.owner isKindOfClass:[NSResponder class]] ? a.owner : [self _bn_hitView:event.locationInWindow];
+            [receiver cursorUpdate:tracking_event(NSEventTypeCursorUpdate, event, a)];
+        }
         if ((a.options & NSTrackingMouseMoved) && event.type == NSEventTypeMouseMoved)
             [a.owner mouseMoved:event];
     }
@@ -393,6 +402,13 @@ static NSString *bn_key_characters(unsigned short code) {
     return @"";
 }
 
+/* A modal session delivers its events itself, even one that a timer or
+ * source started from inside a tracking loop. Returns the depth to restore. */
++ (int)_bn_setTracking:(int)depth {
+    int was = bn_tracking;
+    bn_tracking = depth;
+    return was;
+}
 + (void)_bn_pumpDisplayEvents {
     /* Events a tracking loop left (or the program posted) go first. */
     while (!bn_tracking && bn_pending.count) {
