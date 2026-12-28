@@ -87,6 +87,11 @@ FOUNDATION_OBJS := $(patsubst frameworks/Foundation/%.m,$(BUILD)/fw/Foundation/%
 $(BUILD)/fw/Foundation/%.o: frameworks/Foundation/%.m $(wildcard frameworks/Foundation/*.h sdk/include/*/*.h sdk/include/*.h)
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) $(FW_CFLAGS) -c -o $@ $<
+$(BUILD)/fw/Foundation/UTTypeTable.h: frameworks/UniformTypeIdentifiers/swift/UTType.swift tools/gen-uttypes.py
+	@mkdir -p $(dir $@)
+	python3 tools/gen-uttypes.py $< > $@.tmp && mv $@.tmp $@
+$(BUILD)/fw/Foundation/UTType.o: $(BUILD)/fw/Foundation/UTTypeTable.h
+$(BUILD)/fw/Foundation/UTType.o: FW_CFLAGS += -I$(BUILD)/fw/Foundation
 $(FOUNDATION): $(FOUNDATION_OBJS) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
 	$(MACHO_LD) -arch x86_64 -platform_version macos $(FOUNDATION_MACOS) $(FOUNDATION_MACOS) -dylib \

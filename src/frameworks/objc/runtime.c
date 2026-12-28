@@ -438,10 +438,29 @@ void ensure_initialized(Class cls) {
 
 /* ---- slow-path lookup (called from msgsend.S) ---------------------------- */
 
-static void unrecognized(id self, SEL sel) {
+extern int dx_stub_mode; /* BITTEN_STUBS=zero */
+
+/* With BITTEN_STUBS=zero, says once per class and selector that nothing
+ * answers and lets the message return zero, as missing functions do. */
+int dx_objc_stub_message(Class cls, int meta, SEL sel) {
+    static struct { Class cls; SEL sel; } seen[1024];
+    static _Atomic unsigned count;
+    if (!dx_stub_mode) return 0;
+    unsigned n = count < 1024 ? count : 1024;
+    for (unsigned i = 0; i < n; i++)
+        if (seen[i].cls == cls && seen[i].sel == sel) return 1;
+    unsigned at = count++;
+    if (at < 1024) { seen[at].cls = cls; seen[at].sel = sel; }
+    fprintf(stderr, "bitten: objc: %c[%s %s]: unrecognized selector (returning 0)\n", meta ? '+' : '-',
+            class_name(cls), sel);
+    return 1;
+}
+
+static id unrecognized(id self, SEL sel) {
     Class cls = objc_class_of(self);
     int meta = class_realized(cls) && class_is_meta(cls);
     Class named = meta ? (Class)self : cls;
+    if (dx_objc_stub_message(named, meta, sel)) return NULL;
     if (class_realized(named) && (RW(named)->flags & RW_PLACEHOLDER))
         dx_fatal("objc: %c[%s %s]: class %s is not implemented in bitten yet", meta ? '+' : '-',
                  class_name(named), sel, class_name(named));
@@ -480,7 +499,10 @@ void dx_objc_forward_frame(const uint64_t *gp, const uint64_t *xmm,
     Class cls = objc_class_of(receiver);
     int meta = class_realized(cls) && class_is_meta(cls);
     Class named = meta ? (Class)receiver : cls;
-    if (class_realized(named) && (RW(named)->flags & RW_PLACEHOLDER)) unrecognized(receiver, sel);
+    if (class_realized(named) && (RW(named)->flags & RW_PLACEHOLDER)) {
+        unrecognized(receiver, sel);
+        return;
+    }
 
     if (sel != SEL_methodSignatureForSelector && sel != SEL_forwardInvocation &&
         sel != SEL_doesNotRecognizeSelector) {

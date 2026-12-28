@@ -1043,10 +1043,12 @@ static void ns_nothing(id self, SEL _cmd) { (void)self; (void)_cmd; }
 static char ns_no(id self, SEL _cmd, SEL sel) { (void)self; (void)_cmd; (void)sel; return 0; }
 static id ns_nil1(id self, SEL _cmd, SEL sel) { (void)self; (void)_cmd; (void)sel; return NULL; }
 static id ns_description(id self, SEL _cmd) { (void)self; (void)_cmd; return NULL; /* needs NSString: Foundation */ }
+int dx_objc_stub_message(Class cls, int meta, SEL sel);
 static void ns_doesNotRecognizeSelector(id self, SEL _cmd, SEL sel) {
     (void)_cmd;
     Class cls = objc_class_of(self);
     int meta = class_realized(cls) && class_is_meta(cls);
+    if (dx_objc_stub_message(meta ? (Class)self : cls, meta, sel)) return;
     dx_fatal("objc: %c[%s %s]: unrecognized selector sent to %s %p",
              meta ? '+' : '-', class_name(meta ? (Class)self : cls), sel,
              meta ? "class" : "instance", (void *)self);
