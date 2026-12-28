@@ -7,10 +7,45 @@
 #include <unistd.h>
 #import "AppKitImagePrivate.h"
 
+/* One channel of an icon's older entries: a byte below 128 is followed by
+ * that many and one more bytes, one from 128 by a byte that comes 125 times
+ * less. Every fourth byte of `to`; NULL when `from` ends early. */
+static const uint8_t *icns_channel(const uint8_t *from, const uint8_t *end, uint8_t *to, size_t count) {
+    for (size_t i = 0; i < count;) {
+        if (end - from < 2) return NULL;
+        const uint8_t head = *from++;
+        const size_t run = head < 128 ? head + 1u : head - 125u;
+        if (run > count - i || (head < 128 && (size_t)(end - from) < run)) return NULL;
+        for (size_t k = 0; k < run; k++, i++) to[i * 4] = head < 128 ? *from++ : *from;
+        if (head >= 128) from++;
+    }
+    return from;
+}
+/* An entry of `side` x `side` pixels kept as channels: red, green and blue
+ * with the alpha in a mask of its own, or all four with the alpha first. */
+static NSBitmapImageRep *icns_channels_rep(const uint8_t *from, const uint8_t *end, const uint8_t *mask, NSInteger side) {
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:side pixelsHigh:side bitsPerSample:8
+                                                                samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+                                                                 colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:side * 4
+                                                                   bitsPerPixel:32];
+    uint8_t *p = rep.bitmapData;
+    const size_t count = (size_t)(side * side);
+    if (!p) return nil;
+    if (mask)
+        for (size_t i = 0; i < count; i++) p[i * 4 + 3] = mask[i];
+    else if (!(from = icns_channel(from, end, p + 3, count))) return nil;
+    for (int c = 0; c < 3; c++)
+        if (!(from = icns_channel(from, end, p + c, count))) return nil;
+    for (size_t i = 0; i < count * 4; i++)
+        if (i % 4 != 3) p[i] = (uint8_t)((p[i] * p[i | 3] + 127) / 255);
+    return rep;
+}
+
 /* Icon files (.icns): a big-endian "icns" header and (type, length,
- * data) entries. The PNG entries become one representation each, sized in
- * points (types ic11..ic14 and ic10 are @2x), the largest first. Older
- * raw-bitmap entries are skipped. */
+ * data) entries. The PNG and JPEG 2000 entries become one representation
+ * each, sized in points (types ic11..ic14 and ic10 are @2x), the largest
+ * first; the older entries of plain channels do where there is no other of
+ * their size. */
 NSImage *bn_icns_image(NSImage *img, NSData *data) {
     const uint8_t *b = data.bytes;
     NSUInteger n = data.length;
@@ -19,13 +54,16 @@ NSImage *bn_icns_image(NSImage *img, NSData *data) {
         {"icp4", 16}, {"icp5", 32}, {"icp6", 64}, {"ic07", 128}, {"ic08", 256}, {"ic09", 512},
         {"ic11", 16}, {"ic12", 32}, {"ic13", 128}, {"ic14", 256}, {"ic10", 512},
     };
+    struct { char type[5], mask[5]; NSInteger side; const uint8_t *from, *end, *alpha; } plain[] = {
+        {"is32", "s8mk", 16}, {"il32", "l8mk", 32}, {"ih32", "h8mk", 48}, {"it32", "t8mk", 128}, {"ic04", "", 16}, {"ic05", "", 32},
+    };
     NSMutableArray<NSBitmapImageRep *> *reps = [NSMutableArray array];
     CGFloat largest = 0;
     for (NSUInteger i = 8; i + 8 <= n;) {
         uint32_t len = (uint32_t)b[i + 4] << 24 | (uint32_t)b[i + 5] << 16 | (uint32_t)b[i + 6] << 8 | b[i + 7];
         if (len < 8 || i + len > n) break;
         for (size_t k = 0; k < sizeof kinds / sizeof kinds[0]; k++) {
-            if (memcmp(b + i, kinds[k].type, 4) != 0 || len < 16 || memcmp(b + i + 8, "\x89PNG", 4) != 0) continue;
+            if (memcmp(b + i, kinds[k].type, 4) != 0) continue;
             NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:[data subdataWithRange:NSMakeRange(i + 8, len - 8)]];
             if (!rep) break;
             rep.size = NSMakeSize(kinds[k].points, kinds[k].points);
@@ -33,7 +71,24 @@ NSImage *bn_icns_image(NSImage *img, NSData *data) {
             largest = MAX(largest, kinds[k].points);
             break;
         }
+        const uint8_t *from = b + i + 8, *end = b + i + len;
+        for (size_t k = 0; k < sizeof plain / sizeof plain[0]; k++) {
+            if (!memcmp(b + i, plain[k].mask, 4) && end - from == plain[k].side * plain[k].side) plain[k].alpha = from;
+            if (memcmp(b + i, plain[k].type, 4) != 0) continue;
+            if (end - from >= 4 && (!plain[k].mask[0] ? !memcmp(from, "ARGB", 4) : plain[k].side == 128)) from += 4;
+            else if (!plain[k].mask[0]) continue;
+            plain[k].from = from;
+            plain[k].end = end;
+        }
         i += len;
+    }
+    for (size_t k = 0; k < sizeof plain / sizeof plain[0]; k++) {
+        BOOL have = !plain[k].from || (plain[k].mask[0] && !plain[k].alpha);
+        for (NSBitmapImageRep *rep in reps) have |= rep.pixelsWide == plain[k].side;
+        NSBitmapImageRep *rep = have ? nil : icns_channels_rep(plain[k].from, plain[k].end, plain[k].alpha, plain[k].side);
+        if (!rep) continue;
+        [reps addObject:rep];
+        largest = MAX(largest, plain[k].side);
     }
     if (!reps.count) return nil;
     [reps sortUsingComparator:^NSComparisonResult(NSBitmapImageRep *x, NSBitmapImageRep *y) {

@@ -39,6 +39,25 @@ int main(void) {
         CHECK([root hitTest:NSMakePoint(20, 100)] == child);
         CHECK([root hitTest:NSMakePoint(20, 40)] == f);
         CHECK([root hitTest:NSMakePoint(150, 150)] == root);
+
+        // Who watches a view hears once of a frame set, and of bounds.
+        __block int frames = 0, bounds = 0;
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center addObserverForName:NSViewFrameDidChangeNotification object:child queue:nil usingBlock:^(NSNotification *n) { frames++; }];
+        [center addObserverForName:NSViewBoundsDidChangeNotification object:child queue:nil usingBlock:^(NSNotification *n) { bounds++; }];
+        child.frame = NSMakeRect(1, 2, 30, 40);
+        CHECK(frames == 1 && bounds == 0);
+        child.frame = child.frame;
+        CHECK(frames == 1);
+        [child setFrameOrigin:NSMakePoint(5, 5)];
+        [child setFrameSize:NSMakeSize(50, 50)];
+        CHECK(frames == 3);
+        [child setBoundsOrigin:NSMakePoint(5, 0)];
+        CHECK(frames == 3 && bounds == 1);
+        child.postsFrameChangedNotifications = child.postsBoundsChangedNotifications = NO;
+        child.frame = NSMakeRect(0, 0, 10, 10);
+        [child setBoundsOrigin:NSZeroPoint];
+        CHECK(frames == 3 && bounds == 1);
         puts("appkit geometry ok");
     }
     return 0;

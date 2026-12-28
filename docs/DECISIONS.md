@@ -28,8 +28,8 @@ No Darling code, headers or binaries were used.
 bitten implements the Darwin interfaces rather than shipping Apple system
 libraries or calling another compatibility layer. It can use host
 facilities for the work behind those interfaces: glibc for system calls,
-libcurl for URLSession, open fonts for CoreText and optionally libX11 for
-display. clang, LLVM's `ld64.lld` and the open-source Swift compiler build
+libcurl for URLSession, open fonts for CoreText, OpenJPEG for JPEG 2000
+images and optionally libX11 for display. clang, LLVM's `ld64.lld` and the open-source Swift compiler build
 bitten's Mach-O libraries; Go also produces test programs. Compiling an
 uncached Metal shader needs Python and a compatible clang at runtime.
 

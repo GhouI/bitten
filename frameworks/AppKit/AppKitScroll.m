@@ -163,8 +163,6 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
     if (NSEqualPoints(b.origin, self.bounds.origin)) return;
     self.bounds = b;
     self.needsDisplay = YES;
-    if (self.postsBoundsChangedNotifications)
-        [[NSNotificationCenter defaultCenter] postNotificationName:NSViewBoundsDidChangeNotification object:self];
     if ([self.superview isKindOfClass:[NSScrollView class]]) [(NSScrollView *)self.superview reflectScrolledClipView:self];
     [self _bn_tellDocument:NO];
 }

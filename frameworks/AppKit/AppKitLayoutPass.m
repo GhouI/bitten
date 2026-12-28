@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #import "AppKitLayoutPrivate.h"
+#import "AppKitFieldEditor.h"
 #include "AppKitSolver.h"
 
 typedef struct {
@@ -245,6 +246,8 @@ static void intrinsic(BNLayoutPass *P, NSView *v) {
     add(P, &h, BN_GE, NSLayoutPriorityRequired);
 }
 
+static unsigned rearranged;
+
 /* The position of v under root as subview indices from the top, or nil if
  * v is not in root's tree. Sorting these orders views as a depth-first walk
  * from root would meet them (a view before its subviews). */
@@ -323,6 +326,18 @@ static void place(BNLayoutPass *P, NSView *v) {
     }
 }
 
+/* Text that wraps learns its width only from a solution, and its height from
+ * its width: YES when some text is another height in the width it got, so
+ * that the constraints are to be solved again. */
+static BOOL text_wrapped(BNLayoutPass *P) {
+    BOOL again = NO;
+    for (id item in P->_items)
+        if ([item isKindOfClass:[NSTextField class]] && !keeps_frame(item) &&
+            [(NSTextField *)item _bn_laidOutInWidth:bn_solver_value(P->_s, [P _bn_vars:item].w)])
+            again = YES;
+    return again;
+}
+
 static void place_guides(BNLayoutPass *P) {
     for (id item in P->_items) {
         if (![item isKindOfClass:[NSLayoutGuide class]]) continue;
@@ -339,7 +354,6 @@ static void place_guides(BNLayoutPass *P) {
 }
 
 static BOOL in_pass;
-static unsigned rearranged;
 
 /* A view that places its own subviews (split views) moved them: what was
  * solved from their old frames is solved again. */
@@ -423,6 +437,7 @@ static void solve(NSView *root) {
                         object_getClassName(root), (unsigned long)all.count, (unsigned long)usable.count,
                         (unsigned long)P->_items.count);
             for (NSLayoutConstraint *c in usable) add_constraint(P, c);
+            if (text_wrapped(P)) rearranged++;
             place(P, root);
             place_guides(P);
         }
@@ -445,7 +460,9 @@ void bn_layout_tree(NSView *root) {
 
 /* Minimum size of `root` that satisfies all constraints in its subtree,
  * without mutating any view frames. Matches AppKit's -[NSView fittingSize]. */
-static NSSize fitting_size(NSView *root, NSSize def);
+static NSSize fitting_size(NSView *root, NSSize def, NSSize near, NSLayoutPriority hold);
+/* Weaker than hugging (250) and compression resistance (750). */
+static const NSLayoutPriority kCompression = 50, kWindowSize = 500;
 NSSize bn_fitting_size(NSView *root) {
     if (!root) return NSZeroSize;
     NSSize fallback = root.intrinsicContentSize;
@@ -453,12 +470,29 @@ NSSize bn_fitting_size(NSView *root) {
                             fallback.height == NSViewNoIntrinsicMetric ? root.frame.size.height : fallback.height);
     if (in_pass) return def;
     [root updateConstraintsForSubtreeIfNeeded];
-    return fitting_size(root, def);
+    return fitting_size(root, def, NSZeroSize, kCompression);
 }
 /* The size a pane's contents ask for by their constraints, zero when there
  * are none; asked during a pass. */
-NSSize bn_layout_content_size(NSView *pane) { return fitting_size(pane, NSZeroSize); }
-static NSSize fitting_size(NSView *root, NSSize def) {
+NSSize bn_layout_content_size(NSView *pane) { return fitting_size(pane, NSZeroSize, NSZeroSize, kCompression); }
+/* The size a window's content takes when it had `size`: that one, but where
+ * the constraints that go before a window's own size want another. */
+NSSize bn_layout_size_near(NSView *content, NSSize size) {
+    if (in_pass) return size;
+    [content updateConstraintsForSubtreeIfNeeded];
+    return fitting_size(content, size, size, kWindowSize);
+}
+static NSSize fitting_size_once(NSView *root, NSSize def, NSSize near, NSLayoutPriority hold, BOOL *again);
+static NSSize fitting_size(NSView *root, NSSize def, NSSize near, NSLayoutPriority hold) {
+    BOOL again = NO;
+    NSSize s = fitting_size_once(root, def, near, hold, &again);
+    for (int i = 0; again && i < 3; i++) {
+        again = NO;
+        s = fitting_size_once(root, def, near, hold, &again);
+    }
+    return s;
+}
+static NSSize fitting_size_once(NSView *root, NSSize def, NSSize near, NSLayoutPriority hold, BOOL *again) {
     @autoreleasepool {
         NSMutableArray *all = [NSMutableArray array];
         collect(root, all);
@@ -489,10 +523,8 @@ static NSSize fitting_size(NSView *root, NSSize def) {
                 Expr w0 = {{x.w}, {1}, 1, 0}, h0 = {{x.h}, {1}, 1, 0};
                 add(P, &w0, BN_GE, NSLayoutPriorityRequired);
                 add(P, &h0, BN_GE, NSLayoutPriorityRequired);
-                /* Pull root toward 0 at FittingSizeCompression (50), weaker than
-                 * content compression resistance (750) and hugging (250). */
-                eq(P, x.w, 1, 0, 0, 0, 50);
-                eq(P, x.h, 1, 0, 0, 0, 50);
+                eq(P, x.w, 1, 0, 0, near.width, hold);
+                eq(P, x.h, 1, 0, 0, near.height, hold);
                 NSSize isz = root.intrinsicContentSize;
                 if (isz.width != NSViewNoIntrinsicMetric && isz.width >= 0) {
                     Expr e = {{x.w}, {1}, 1, -isz.width};
@@ -525,6 +557,7 @@ static NSSize fitting_size(NSView *root, NSSize def) {
             }
         }
         for (NSLayoutConstraint *c in usable) add_constraint(P, c);
+        *again = text_wrapped(P);
         CGFloat w = bn_solver_value(P->_s, rv.w);
         CGFloat h = bn_solver_value(P->_s, rv.h);
         if (w < 0 || isnan(w)) w = 0;

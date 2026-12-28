@@ -147,6 +147,7 @@ static void collect_areas(NSView *v, NSPoint p, NSMutableArray *inside) {
 }
 @end
 
+extern void bn_popovers_give_back_key(NSWindow *window); /* AppKitPopover.m */
 @implementation NSWindow (BittenEvents)
 - (BOOL)performKeyEquivalent:(NSEvent *)event { return [self.contentView performKeyEquivalent:event]; }
 - (NSResponder *)firstResponder {
@@ -174,6 +175,7 @@ static void collect_areas(NSView *v, NSPoint p, NSMutableArray *inside) {
     if (current && ![current resignFirstResponder]) return NO;
     objc_setAssociatedObject(self, &kFirstResponderKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (responder && responder != self && ![responder becomeFirstResponder]) return NO;
+    if (responder) bn_popovers_give_back_key(self);
     /* a text field hands first responder on to its editor */
     if (objc_getAssociatedObject(self, &kFirstResponderKey)) return YES;
     objc_setAssociatedObject(self, &kFirstResponderKey, responder == self ? nil : responder,
