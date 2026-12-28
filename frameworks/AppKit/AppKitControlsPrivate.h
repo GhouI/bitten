@@ -2,6 +2,11 @@
  * header only names. */
 #import <AppKit/AppKit.h>
 
+/* A stepper's value lives in its control; a cell on its own holds one too. */
+@interface NSStepperCell : NSActionCell
+@property double minValue, maxValue, increment;
+@property BOOL valueWraps, autorepeat;
+@end
 @interface NSStepper (BittenDeclared)
 @property double minValue, maxValue, increment;
 @property BOOL valueWraps, autorepeat;

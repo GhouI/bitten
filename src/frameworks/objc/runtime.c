@@ -438,10 +438,29 @@ void ensure_initialized(Class cls) {
 
 /* ---- slow-path lookup (called from msgsend.S) ---------------------------- */
 
-static void unrecognized(id self, SEL sel) {
+extern int dx_stub_mode; /* BITTEN_STUBS=zero */
+
+/* With BITTEN_STUBS=zero, says once per class and selector that nothing
+ * answers and lets the message return zero, as missing functions do. */
+int dx_objc_stub_message(Class cls, int meta, SEL sel) {
+    static struct { Class cls; SEL sel; } seen[1024];
+    static _Atomic unsigned count;
+    if (!dx_stub_mode) return 0;
+    unsigned n = count < 1024 ? count : 1024;
+    for (unsigned i = 0; i < n; i++)
+        if (seen[i].cls == cls && seen[i].sel == sel) return 1;
+    unsigned at = count++;
+    if (at < 1024) { seen[at].cls = cls; seen[at].sel = sel; }
+    fprintf(stderr, "bitten: objc: %c[%s %s]: unrecognized selector (returning 0)\n", meta ? '+' : '-',
+            class_name(cls), sel);
+    return 1;
+}
+
+static id unrecognized(id self, SEL sel) {
     Class cls = objc_class_of(self);
     int meta = class_realized(cls) && class_is_meta(cls);
     Class named = meta ? (Class)self : cls;
+    if (dx_objc_stub_message(named, meta, sel)) return NULL;
     if (class_realized(named) && (RW(named)->flags & RW_PLACEHOLDER))
         dx_fatal("objc: %c[%s %s]: class %s is not implemented in bitten yet", meta ? '+' : '-',
                  class_name(named), sel, class_name(named));
@@ -449,10 +468,6 @@ static void unrecognized(id self, SEL sel) {
              "  (no compatible forwarding handler)",
              meta ? '+' : '-', class_name(meta ? (Class)self : cls), sel, meta ? "class" : "instance",
              (void *)self);
-}
-static void unrecognized_stret(void *out, id self, SEL sel) {
-    (void)out;
-    unrecognized(self, sel);
 }
 
 /* Dispatch passes a snapshot of the original SysV call. Foundation owns
@@ -480,7 +495,10 @@ void dx_objc_forward_frame(const uint64_t *gp, const uint64_t *xmm,
     Class cls = objc_class_of(receiver);
     int meta = class_realized(cls) && class_is_meta(cls);
     Class named = meta ? (Class)receiver : cls;
-    if (class_realized(named) && (RW(named)->flags & RW_PLACEHOLDER)) unrecognized(receiver, sel);
+    if (class_realized(named) && (RW(named)->flags & RW_PLACEHOLDER)) {
+        unrecognized(receiver, sel);
+        return;
+    }
 
     if (sel != SEL_methodSignatureForSelector && sel != SEL_forwardInvocation &&
         sel != SEL_doesNotRecognizeSelector) {
@@ -543,11 +561,8 @@ static IMP objc_lookup_impl(id *receiver_slot, SEL sel, Class cls, int mode, int
         if (!((char (*)(id, SEL, SEL))res->imp)((id)inst, rsel, sel)) break;
     }
 
-    if (RW(inst)->flags & RW_PLACEHOLDER)
-        return mode == 1 ? (IMP)unrecognized_stret : (IMP)unrecognized;
-
     /* Step 2: fast forwarding target */
-    if (sel != SEL_forwardingTargetForSelector && depth < 16) {
+    if (sel != SEL_forwardingTargetForSelector && depth < 16 && !(RW(inst)->flags & RW_PLACEHOLDER)) {
         Class recv_cls = objc_class_of(receiver);
         IMP fwd = class_lookup_imp(recv_cls, SEL_forwardingTargetForSelector);
         if (fwd) {

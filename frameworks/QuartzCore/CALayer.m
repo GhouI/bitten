@@ -503,14 +503,41 @@ static CGRect gravity_rect(NSString *g, CGRect b, CGSize content) {
 size_t bitten_cg_gstate_depth(CGContextRef c);
 void bitten_cg_restore_to_depth(CGContextRef c, size_t depth);
 
+/* The image an IOSurface shows now (Foundation implements the class), or
+ * NULL for another object. The pixels stay the surface's own. */
+static CGImageRef surface_image(id contents) {
+    static Class surface_class;
+    if (!surface_class) surface_class = NSClassFromString(@"IOSurface");
+    if (!surface_class || ![contents isKindOfClass:surface_class]) return NULL;
+    extern uint32_t IOSurfaceGetPixelFormat(void *);
+    extern void *IOSurfaceGetBaseAddress(void *);
+    extern size_t IOSurfaceGetWidth(void *), IOSurfaceGetHeight(void *), IOSurfaceGetBytesPerRow(void *);
+    void *s = (__bridge void *)contents;
+    CGBitmapInfo info;
+    switch (IOSurfaceGetPixelFormat(s)) {
+    case 'BGRA': info = kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst; break;
+    case 'RGBA': info = kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast; break;
+    default: return NULL;
+    }
+    size_t w = IOSurfaceGetWidth(s), h = IOSurfaceGetHeight(s), bpr = IOSurfaceGetBytesPerRow(s);
+    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, IOSurfaceGetBaseAddress(s), bpr * h, NULL);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef img = CGImageCreate(w, h, 8, 32, bpr, space, info, provider, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    return img;
+}
+
 /* Draws the layer's contents image into `b`, placed by contentsGravity
  * and contentsScale (bottom is minimum Y, as on Apple's systems), upright
  * when `flipped` says the coordinates run downward. AppKit draws a
  * view's backing layer contents through this too. */
 - (void)_bn_drawContents:(CGContextRef)ctx inRect:(CGRect)b flipped:(BOOL)flipped {
     id contents = _contents;
-    if (!contents || CFGetTypeID((__bridge CFTypeRef)contents) != CGImageGetTypeID()) return;
-    CGImageRef img = (__bridge CGImageRef)contents;
+    if (!contents) return;
+    CGImageRef surface = surface_image(contents);
+    if (!surface && CFGetTypeID((__bridge CFTypeRef)contents) != CGImageGetTypeID()) return;
+    CGImageRef img = surface ?: (__bridge CGImageRef)contents;
     CGFloat k = _contentsScale > 0 ? _contentsScale : 1;
     CGRect r = gravity_rect(_contentsGravity, b, CGSizeMake(CGImageGetWidth(img) / k, CGImageGetHeight(img) / k));
     /* Backing-aligned, as Core Animation puts contents on the display's
@@ -533,6 +560,7 @@ void bitten_cg_restore_to_depth(CGContextRef c, size_t depth);
     }
     CGContextDrawImage(ctx, r, img);
     CGContextRestoreGState(ctx);
+    CGImageRelease(surface);
 }
 
 /* The blend mode a compositingFilter names: a Core Animation filter name

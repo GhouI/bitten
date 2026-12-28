@@ -1337,6 +1337,9 @@ static const char kTableKey;
 - (void)registerNib:(id)nib forIdentifier:(NSString *)identifier { (void)nib; (void)identifier; }
 @end
 
+extern NSString *const NSOutlineViewItemWillExpandNotification, *const NSOutlineViewItemDidExpandNotification,
+    *const NSOutlineViewItemWillCollapseNotification, *const NSOutlineViewItemDidCollapseNotification;
+
 /* ---- NSOutlineView ----------------------------------------------------------------------- */
 
 @interface BNOutlineState : NSObject {
@@ -1443,12 +1446,7 @@ static const char kOutlineKey;
              self.superview.bounds.size.width > 0)
         [self _bn_rebuildRows];
 }
-- (void)reloadData {
-    [self._bn_ov->flatItems removeAllObjects];
-    [self._bn_ov->flatLevels removeAllObjects];
-    [self _bn_collectChildrenOf:nil level:0];
-    [self _bn_rebuildRows];
-}
+- (void)reloadData { [self _bn_relist]; }
 - (NSInteger)numberOfRows {
     if (!self._bn_ov->flatItems.count && self.dataSource) [self reloadData];
     return (NSInteger)self._bn_ov->flatItems.count;
@@ -1464,31 +1462,81 @@ static const char kOutlineKey;
     return idx == NSNotFound ? -1 : (NSInteger)idx;
 }
 - (BOOL)isItemExpanded:(id)item { return item && [self._bn_ov->expanded containsObject:item]; }
-- (void)expandItem:(id)item expandChildren:(BOOL)expandChildren {
-    (void)expandChildren;
-    if (item) [self._bn_ov->expanded addObject:item];
-    else {
-        id ds = self.dataSource;
-        if (ds && [ds respondsToSelector:@selector(outlineView:numberOfChildrenOfItem:)] &&
-            [ds respondsToSelector:@selector(outlineView:child:ofItem:)]) {
-            NSInteger n = ((NSInteger (*)(id, SEL, id, id))objc_msgSend)(ds, @selector(outlineView:numberOfChildrenOfItem:), self, nil);
-            for (NSInteger i = 0; i < n; i++) {
-                id c = ((id (*)(id, SEL, id, NSInteger, id))objc_msgSend)(ds, @selector(outlineView:child:ofItem:), self, i, nil);
-                if (c) [self._bn_ov->expanded addObject:c];
-            }
-        }
+/* Item changes redo the rows here and not through -reloadData: subclasses
+ * expand items from their own -reloadData (PXSourceList's groups). */
+- (void)_bn_relist {
+    BNOutlineState *s = self._bn_ov;
+    [s->flatItems removeAllObjects];
+    [s->flatLevels removeAllObjects];
+    [self _bn_collectChildrenOf:nil level:0];
+    [self _bn_rebuildRows];
+}
+- (NSArray *)_bn_childrenOf:(id)item {
+    id ds = self.dataSource;
+    NSMutableArray *children = [NSMutableArray array];
+    if (![ds respondsToSelector:@selector(outlineView:numberOfChildrenOfItem:)] ||
+        ![ds respondsToSelector:@selector(outlineView:child:ofItem:)])
+        return children;
+    NSInteger n = ((NSInteger (*)(id, SEL, id, id))objc_msgSend)(ds, @selector(outlineView:numberOfChildrenOfItem:), self, item);
+    for (NSInteger i = 0; i < n; i++) {
+        id c = ((id (*)(id, SEL, id, NSInteger, id))objc_msgSend)(ds, @selector(outlineView:child:ofItem:), self, i, item);
+        if (c) [children addObject:c];
     }
-    [self reloadData];
+    return children;
+}
+- (BOOL)isExpandable:(id)item {
+    id ds = self.dataSource;
+    if (![ds respondsToSelector:@selector(outlineView:isItemExpandable:)]) return [self _bn_childrenOf:item].count > 0;
+    return ((BOOL (*)(id, SEL, id, id))objc_msgSend)(ds, @selector(outlineView:isItemExpandable:), self, item);
+}
+- (BOOL)_bn_delegateAllows:(SEL)ask item:(id)item {
+    id d = self.delegate;
+    return ![d respondsToSelector:ask] || ((BOOL (*)(id, SEL, id, id))objc_msgSend)(d, ask, self, item);
+}
+- (void)_bn_post:(NSString *)name item:(id)item {
+    [[NSNotificationCenter defaultCenter] postNotificationName:name object:self userInfo:@{@"NSObject" : item}];
+}
+/* Adds what opened to `opened`, innermost first. */
+- (void)_bn_expand:(id)item children:(BOOL)children opened:(NSMutableArray *)opened {
+    BNOutlineState *s = self._bn_ov;
+    BOOL changed = NO;
+    if (item && ![s->expanded containsObject:item] && [self isExpandable:item] &&
+        [self _bn_delegateAllows:@selector(outlineView:shouldExpandItem:) item:item]) {
+        [self _bn_post:NSOutlineViewItemWillExpandNotification item:item];
+        [s->expanded addObject:item];
+        changed = YES;
+    }
+    if (children)
+        for (id c in [self _bn_childrenOf:item]) [self _bn_expand:c children:YES opened:opened];
+    if (changed) [opened addObject:item];
+}
+- (void)expandItem:(id)item expandChildren:(BOOL)children {
+    NSMutableArray *opened = [NSMutableArray array];
+    [self _bn_expand:item children:children || !item opened:opened];
+    if (!opened.count) return;
+    [self _bn_relist]; /* observers find the new rows */
+    for (id i in opened) [self _bn_post:NSOutlineViewItemDidExpandNotification item:i];
 }
 - (void)expandItem:(id)item { [self expandItem:item expandChildren:NO]; }
-- (void)collapseItem:(id)item collapseChildren:(BOOL)collapseChildren {
-    (void)collapseChildren;
-    if (item) [self._bn_ov->expanded removeObject:item];
-    else [self._bn_ov->expanded removeAllObjects];
-    [self reloadData];
+- (void)_bn_collapse:(id)item children:(BOOL)children closed:(NSMutableArray *)closed {
+    BNOutlineState *s = self._bn_ov;
+    if (children)
+        for (id c in [self _bn_childrenOf:item]) [self _bn_collapse:c children:YES closed:closed];
+    if (item && [s->expanded containsObject:item] && [self _bn_delegateAllows:@selector(outlineView:shouldCollapseItem:) item:item]) {
+        [self _bn_post:NSOutlineViewItemWillCollapseNotification item:item];
+        [s->expanded removeObject:item];
+        [closed addObject:item];
+    }
+}
+- (void)collapseItem:(id)item collapseChildren:(BOOL)children {
+    NSMutableArray *closed = [NSMutableArray array];
+    [self _bn_collapse:item children:children || !item closed:closed];
+    if (!closed.count) return;
+    [self _bn_relist];
+    for (id i in closed) [self _bn_post:NSOutlineViewItemDidCollapseNotification item:i];
 }
 - (void)collapseItem:(id)item { [self collapseItem:item collapseChildren:NO]; }
-- (void)reloadItem:(id)item reloadChildren:(BOOL)rc { (void)item; (void)rc; [self reloadData]; }
+- (void)reloadItem:(id)item reloadChildren:(BOOL)rc { (void)item; (void)rc; [self _bn_relist]; }
 - (void)reloadItem:(id)item { [self reloadItem:item reloadChildren:NO]; }
 - (NSInteger)levelForItem:(id)item {
     NSInteger r = [self rowForItem:item];
