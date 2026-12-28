@@ -298,11 +298,42 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
 }
 @end
 
+@interface NSButton (BittenCheck)
+- (BOOL)_bn_isCheck;
+@end
+@interface NSSlider (BittenVertical)
+- (BOOL)isVertical;
+@end
+@interface NSDatePicker : NSControl
+@end
+/* How firmly each kind of view keeps to its own size until it is told
+ * otherwise, across and down: Interface Builder leaves these out of a nib. */
+static NSSize default_hugging(NSView *v) {
+    const NSSize none = {250, 250}, height = {250, 750}, both = {750, 750};
+    if ([v isKindOfClass:[NSPopUpButton class]]) return height;
+    if ([v isKindOfClass:[NSButton class]]) {
+        NSButton *button = (NSButton *)v;
+        if (button._bn_isCheck) return none;
+        switch (button.bezelStyle) {
+        case NSBezelStyleHelpButton: return both;
+        case NSBezelStylePush: case NSBezelStyleToolbar: case NSBezelStyleAccessoryBarAction: case NSBezelStyleAccessoryBar:
+        case NSBezelStylePushDisclosure: case NSBezelStyleBadge: return height;
+        default: return none;
+        }
+    }
+    if ([v isKindOfClass:[NSStepper class]]) return both;
+    if ([v isKindOfClass:[NSSlider class]] && ((NSSlider *)v).isVertical) return NSMakeSize(750, 250);
+    return [v isKindOfClass:[NSTextField class]] || [v isKindOfClass:[NSSlider class]] || [v isKindOfClass:[NSScroller class]] ||
+                   [v isKindOfClass:[NSSegmentedControl class]] || [v isKindOfClass:[NSProgressIndicator class]] ||
+                   [v isKindOfClass:[NSDatePicker class]] || [v isKindOfClass:[NSPathControl class]] ? height : none;
+}
 @implementation NSView (BittenLayoutPriority)
 - (NSLayoutPriority)contentHuggingPriorityForOrientation:(NSLayoutConstraintOrientation)o {
     NSNumber *n = objc_getAssociatedObject(self, o ? @selector(setContentHuggingPriority:forOrientation:)
                                                    : @selector(contentHuggingPriorityForOrientation:));
-    return n ? n.floatValue : 250;
+    if (n) return n.floatValue;
+    NSSize hugging = default_hugging(self);
+    return o ? hugging.height : hugging.width;
 }
 - (void)setContentHuggingPriority:(NSLayoutPriority)p forOrientation:(NSLayoutConstraintOrientation)o {
     objc_setAssociatedObject(self, o ? @selector(setContentHuggingPriority:forOrientation:)

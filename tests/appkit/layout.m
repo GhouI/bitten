@@ -140,6 +140,23 @@ static NSView *lay_out(NSArray<NSString *> *formats, NSLayoutFormatOptions optio
     [host layoutSubtreeIfNeeded];
     return host;
 }
+/* Room to spare goes to the view that keeps less to its own size: a field and
+ * a button keep their heights, a plain view does not. */
+static void hugging(void) {
+    NSTextField *field = [NSTextField textFieldWithString:@"Name"];
+    NSButton *push = [NSButton buttonWithTitle:@"Go" target:nil action:NULL];
+    NSView *plain = auto_view();
+    field.translatesAutoresizingMaskIntoConstraints = push.translatesAutoresizingMaskIntoConstraints = NO;
+    CHECK([field contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationVertical] == 750);
+    CHECK([field contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationHorizontal] == 250);
+    CHECK([plain contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationVertical] == 250);
+    NSImageView *picture = [NSImageView imageViewWithImage:[[NSImage alloc] initWithSize:NSMakeSize(10, 10)]];
+    picture.translatesAutoresizingMaskIntoConstraints = NO;
+    lay_out(@[ @"V:|[picture][field][push]|", @"H:|[picture]|", @"H:|[field]|", @"H:|[push]|" ], 0, NSDictionaryOfVariableBindings(picture, field, push));
+    CHECK(fabs(field.frame.size.height - field.intrinsicContentSize.height) < 0.6);
+    CHECK(fabs(push.frame.size.height - push.intrinsicContentSize.height) < 0.6);
+    CHECK(picture.frame.size.height > 40);
+}
 static void visual_format(void) {
     NSView *a = auto_view(), *b = auto_view();
     NSDictionary *views = NSDictionaryOfVariableBindings(a, b);
@@ -492,6 +509,7 @@ int main(void) {
     CHECK(fabs(NSMaxX(gTrail1.frame) + 8 - gTrail2.frame.origin.x) < 1.0);
 
     visual_format();
+    hugging();
     leaving_views();
     scrolled_content();
     boxed_content();
