@@ -333,6 +333,7 @@ static BOOL bar_visible = YES;
     [coder encodeBool:_alternate forKey:@"NSIsAlternate"];
     if (_toolTip) [coder encodeObject:_toolTip forKey:@"NSToolTip"];
     if (_submenu) [coder encodeObject:_submenu forKey:@"NSSubmenu"];
+    if (_representedObject) [coder encodeObject:_representedObject forKey:@"NSRepObject"];
 }
 - (instancetype)initWithCoder:(NSCoder *)coder {
     NSString *title = @"";
@@ -436,12 +437,4 @@ static BOOL bar_visible = YES;
 /* An ampersand marks the letter after it; menus here do not show it. */
 - (void)setTitleWithMnemonic:(NSString *)title { self.title = [title stringByReplacingOccurrencesOfString:@"&" withString:@""]; }
 - (void)setMnemonicLocation:(NSUInteger)location {}
-@end
-
-/* These run, not NSMenuItem's own accessors: the object a copied or decoded
- * item gets in its instance variable is not seen. */
-static const char k_represented;
-@implementation NSMenuItem (BittenRepresentedObject)
-- (id)representedObject { return assoc(self, &k_represented); }
-- (void)setRepresentedObject:(id)o { set_assoc(self, &k_represented, o); }
 @end
