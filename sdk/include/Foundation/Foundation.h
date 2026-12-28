@@ -155,6 +155,8 @@ typedef NS_OPTIONS(NSUInteger, NSStringEnumerationOptions) {
 } NS_SWIFT_NAME(NSString.EnumerationOptions);
 
 #define NS_FORMAT_FUNCTION(F, A) __attribute__((format(__NSString__, F, A)))
+/* The object lives on while the pointer into it is used. */
+#define NS_RETURNS_INNER_POINTER __attribute__((objc_returns_inner_pointer))
 #define NS_REQUIRES_NIL_TERMINATION __attribute__((sentinel))
 
 #pragma clang assume_nonnull begin
@@ -354,7 +356,7 @@ __attribute__((swift_bridge("Swift.String")))
 @property (readonly) NSInteger integerValue;
 @property (readonly) NSUInteger unsignedIntegerValue;
 @property (readonly, copy) NSString *stringValue;
-@property (readonly) const char *objCType;
+@property (readonly) const char *objCType NS_RETURNS_INNER_POINTER;
 - (NSComparisonResult)compare:(NSNumber *)other;
 - (BOOL)isEqualToNumber:(NSNumber *)number;
 @end
@@ -479,7 +481,7 @@ __attribute__((swift_bridge("Swift.Dictionary")))
 + (NSValue *)valueWithRange:(NSRange)range;
 - (void)getValue:(void *)value;
 - (void)getValue:(void *)value size:(NSUInteger)size;
-@property (readonly) const char *objCType;
+@property (readonly) const char *objCType NS_RETURNS_INNER_POINTER;
 @property (readonly) void *pointerValue;
 @property (readonly) id nonretainedObjectValue;
 @property (readonly) NSRange rangeValue;
@@ -1842,10 +1844,10 @@ extern NSStreamPropertyKey const NSStreamDataWrittenToMemoryStreamKey, NSStreamF
 @interface NSMethodSignature : NSObject
 + (nullable NSMethodSignature *)signatureWithObjCTypes:(const char *)types;
 @property (readonly) NSUInteger numberOfArguments;
-- (const char *)getArgumentTypeAtIndex:(NSUInteger)idx;
+- (const char *)getArgumentTypeAtIndex:(NSUInteger)idx NS_RETURNS_INNER_POINTER;
 @property (readonly) NSUInteger frameLength;
 - (BOOL)isOneway;
-@property (readonly) const char *methodReturnType;
+@property (readonly) const char *methodReturnType NS_RETURNS_INNER_POINTER;
 @property (readonly) NSUInteger methodReturnLength;
 @end
 @class NSInvocation;
