@@ -919,8 +919,7 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
     v.translatesAutoresizingMaskIntoConstraints = YES;
     SEL value = pick(self, @selector(tableView:objectValueForTableColumn:row:), @selector(outlineView:objectValueForTableColumn:byItem:));
     if ([v respondsToSelector:@selector(setObjectValue:)] && [ds respondsToSelector:value]) {
-        id o = [self _bn_valueOf:c row:row];
-        if (o) [(id)v setObjectValue:o];
+        [(id)v setObjectValue:[self _bn_valueOf:c row:row]];
     }
     return v;
 }
@@ -1104,8 +1103,8 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
             swap(old, rv->_groupCell);
         }
         [columns enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stopColumns) {
-            if (i >= rv->_cells.count || rv->_cells[i] == [NSNull null]) return;
-            NSView *old = rv->_cells[i], *new = [self _bn_makeCell:self->_columns[i] row:(NSInteger)row];
+            if (i >= rv->_cells.count) return;
+            NSView *old = rv->_cells[i] == (id)[NSNull null] ? nil : rv->_cells[i], *new = [self _bn_makeCell:self->_columns[i] row:(NSInteger)row];
             rv->_cells[i] = new ?: (id)[NSNull null];
             swap(old, new);
         }];
@@ -1133,6 +1132,7 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
     self.needsDisplay = YES;
     if (_updates) return;
     [self _bn_placeRows];
+    if (_editor) _editor.frame = [self frameOfCellAtColumn:_editedColumn row:_editedRow];
     if (!self.window) [self _bn_fillRows];
 }
 /* Gives rows new numbers; one mapped to -1 is gone. */
@@ -1168,6 +1168,14 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
         _lastSelected = last;
     }
     for (NSNumber *row in _rows) [self _bn_styleRow:_rows[row] row:row.integerValue];
+    if (!_editor) return;
+    NSInteger edited = to(_editedRow);
+    if (edited >= 0) {
+        _editedRow = edited;
+    } else {
+        [self _bn_endCellEditing:NO];
+        [self.window makeFirstResponder:self];
+    }
 }
 - (void)insertRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSUInteger)animation {
     if (!indexes.count) return;
@@ -1544,9 +1552,10 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
         if ([d respondsToSelector:q]) {
             s = ((id (*)(id, SEL, id, id, void *))objc_msgSend)(d, q, self, _columns[i], [self _bn_key:row]);
         } else if (self._bn_isViewBased) {
-            NSView *v = [_rows[@(row)] viewAtColumn:(NSInteger)i];
+            NSView *shown = [_rows[@(row)] viewAtColumn:(NSInteger)i], *v = shown ?: [self _bn_makeCell:_columns[i] row:row], *made = shown ? nil : v;
             if ([v isKindOfClass:[NSTableCellView class]]) v = ((NSTableCellView *)v).textField;
             if ([v isKindOfClass:[NSTextField class]]) s = ((NSTextField *)v).stringValue;
+            if (made) [self _bn_spare:made];
         } else {
             id o = [self _bn_valueOf:_columns[i] row:row];
             s = [o isKindOfClass:[NSAttributedString class]] ? [o string] : [o isKindOfClass:[NSString class]] ? o : nil;

@@ -37,6 +37,7 @@
 @end
 @implementation ViewList
 - (NSView *)tableView:(NSTableView *)t viewForTableColumn:(NSTableColumn *)c row:(NSInteger)r {
+    if (![self.names[(NSUInteger)r] length]) return nil;
     NSTableCellView *v = (NSTableCellView *)[t makeViewWithIdentifier:@"name" owner:self];
     if (!v) {
         self.made++;
@@ -158,6 +159,21 @@ static void test_cells(void) {
     [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
     CHECK([l.names[1] isEqual:@"typed"] && t.editedRow == -1);
 
+    /* an edit stays with its row, and ends when the row goes */
+    [t editColumn:0 row:1 withEvent:nil select:YES];
+    [l.names insertObject:@"first" atIndex:0];
+    [t insertRowsAtIndexes:[NSIndexSet indexSetWithIndex:0] withAnimation:0];
+    CHECK(t.editedRow == 2);
+    e = (NSTextView *)w.firstResponder;
+    [e insertText:@"moved" replacementRange:NSMakeRange(NSNotFound, 0)];
+    [e doCommandBySelector:@selector(insertNewline:)];
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    CHECK([l.names[1] isEqual:@"row 0"] && [l.names[2] isEqual:@"moved"]);
+    [t editColumn:0 row:0 withEvent:nil select:YES];
+    [l.names removeObjectAtIndex:0];
+    [t removeRowsAtIndexes:[NSIndexSet indexSetWithIndex:0] withAnimation:0];
+    CHECK(t.editedRow == -1 && w.firstResponder == t && [l.names[0] isEqual:@"row 0"]);
+
     /* the header sorts, one way and then the other */
     t.tableColumns[0].sortDescriptorPrototype = [NSSortDescriptor sortDescriptorWithKey:@"self" ascending:YES];
     click(t.headerView, NSMakePoint(30, 10), 0, 1);
@@ -201,6 +217,20 @@ static void test_views(void) {
     l.names[1] = @"changed";
     [t reloadDataForRowIndexes:[NSIndexSet indexSetWithIndex:1] columnIndexes:[NSIndexSet indexSetWithIndex:0]];
     CHECK([((NSTableCellView *)[t viewAtColumn:0 row:1 makeIfNecessary:NO]).textField.stringValue isEqualToString:@"changed"]);
+
+    /* a cell with no view can get one */
+    l.names[1] = @"";
+    [t reloadDataForRowIndexes:[NSIndexSet indexSetWithIndex:1] columnIndexes:[NSIndexSet indexSetWithIndex:0]];
+    CHECK(![t viewAtColumn:0 row:1 makeIfNecessary:NO]);
+    l.names[1] = @"back";
+    [t reloadDataForRowIndexes:[NSIndexSet indexSetWithIndex:1] columnIndexes:[NSIndexSet indexSetWithIndex:0]];
+    CHECK([((NSTableCellView *)[t viewAtColumn:0 row:1 makeIfNecessary:NO]).textField.stringValue isEqualToString:@"back"]);
+
+    /* typing finds a row that has no views yet */
+    l.names[700] = @"zebra";
+    [w makeFirstResponder:t];
+    press(6, @"z");
+    CHECK(t.selectedRow == 700);
 
     /* fewer rows after a reload: no selection beyond them */
     [t selectRowIndexes:[NSIndexSet indexSetWithIndex:999] byExtendingSelection:NO];
