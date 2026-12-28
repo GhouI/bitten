@@ -131,6 +131,7 @@ static void events(NSString *dir) {
     dispatch_resume(queue);
     FSEventStreamInvalidate(s);
     FSEventStreamRelease(s);
+    dispatch_sync(queue, ^{});  /* a batch still on the queue holds the stream */
     CHECK(released == 2);
 }
 
