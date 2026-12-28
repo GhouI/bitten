@@ -8641,3 +8641,14 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   numbers.
 - The roadmap says what bitten is for (any program, not chosen ones) and how
   Metal gets to the GPU: a translation layer to Vulkan. Not started.
+
+## 2026-12-28: Metal on the graphics card (PR: metal-default)
+
+- Metal draws through the host's Vulkan driver where there is a graphics card
+  that can do what it needs, with shaders translated to SPIR-V from Metal
+  source and from compiled libraries. The processor renderer draws elsewhere.
+  `BITTEN_METAL` chooses ([DECISIONS.md](DECISIONS.md)).
+- Tried on Mesa's driver for the processor alone, with Khronos's validation
+  layer. `tests/metal/card.sh` checks and times a real card.
+- Known: for a device whose name has no maker Blender knows, such as
+  "llvmpipe", its renders are black, as in "EEVEE renders" above.
