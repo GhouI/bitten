@@ -184,6 +184,20 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
     if (moved) [self _bn_tell:NSWindowDidMoveNotification delegate:@selector(windowDidMove:)];
     if (flag) [self display];
 }
+/* The constraints of a window's content that go before the window's own size
+ * set it, now and as they change; its top left corner stays. */
+- (BOOL)_bn_followsContent {
+    return _made && !(_styleMask & (1 << 14) /* full screen */) && _frame.size.width > 0 && _frame.size.height > 0;
+}
+- (void)_bn_contentWantsClientSize:(NSSize)size {
+    NSSize now = _frameView.frame.size;
+    NSRect f = _frame;
+    f.size.width += size.width - now.width;
+    f.size.height += size.height - now.height;
+    f.origin.y -= size.height - now.height;
+    [self setFrame:f display:NO];
+    _frameView.needsDisplay = YES;
+}
 - (void)setContentSize:(NSSize)size {
     NSRect f = [self frameRectForContentRect:NSMakeRect(_frame.origin.x, _frame.origin.y, size.width, size.height)];
     [self setFrame:f display:YES];
