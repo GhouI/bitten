@@ -53,6 +53,18 @@ int main(void) {
         static unsigned char plain[H][W][4];
         drawn(^(NSRect r) { [push drawBezelWithFrame:r inView:nil]; });
         CHECK(inked(0, W) > W * H / 2);
+        CHECK(px[H / 2][W / 2][2] - px[H / 2][W / 2][0] < 30);
+        /* Qt's default button: on, with a white label over it. */
+        push.bezelStyle = NSBezelStylePush;
+        push.state = NSControlStateValueOn;
+        drawn(^(NSRect r) { [push drawBezelWithFrame:r inView:nil]; });
+        CHECK(px[H / 2][W / 2][2] - px[H / 2][W / 2][0] > 100);
+        NSButton *ok = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, W, H)];
+        ok.keyEquivalent = @"\r";
+        drawn(^(NSRect r) { [ok.cell drawBezelWithFrame:r inView:nil]; });
+        CHECK(px[H / 2][W / 2][2] - px[H / 2][W / 2][0] > 100);
+        push = [NSButtonCell new];
+        drawn(^(NSRect r) { [push drawBezelWithFrame:r inView:nil]; });
         memcpy(plain, px, sizeof px);
         drawn(^(NSRect r) { [menu drawBezelWithFrame:r inView:nil]; });
         int arrows = 0;

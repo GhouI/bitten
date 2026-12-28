@@ -909,7 +909,7 @@ static size_t d_wcsnrtombs(char *dst, const wchar_t **src, size_t nwc, size_t le
 }
 DX_FN(wcsnrtombs);
 
-DX_PASS(wcslen); DX_PASS(wcsnlen); DX_PASS(wcwidth); DX_PASS(mbsinit);
+DX_PASS(wcslen); DX_PASS(wcsnlen); DX_PASS(wcwidth); DX_PASS(wcswidth); DX_PASS(mbsinit);
 DX_PASS(wcscmp); DX_PASS(wcsncmp); DX_PASS(wcscasecmp); DX_PASS(wcsncasecmp);
 DX_PASS(wcscpy); DX_PASS(wcsncpy); DX_PASS(wcscat); DX_PASS(wcsncat);
 DX_PASS(wcschr); DX_PASS(wcsrchr); DX_PASS(wcsstr); DX_PASS(wcspbrk);

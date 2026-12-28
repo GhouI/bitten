@@ -289,6 +289,17 @@ static int32_t d_SecTrustGetTrustResult(struct sec_trust *trust, uint32_t *resul
     return 0;
 }
 DX_FN(SecTrustGetTrustResult);
+/* The older call, which also gave the chain and what is known of each
+ * certificate in it; the latter is not. */
+static const struct cf_array *d_SecTrustCopyCertificateChain(struct sec_trust *trust);
+static int32_t d_SecTrustGetResult(struct sec_trust *trust, uint32_t *result, const struct cf_array **chain, const void **evidence) {
+    if (evidence) *evidence = NULL;
+    if (chain) *chain = NULL;
+    int32_t status = d_SecTrustGetTrustResult(trust, result);
+    if (!status && chain) *chain = d_SecTrustCopyCertificateChain(trust);
+    return status;
+}
+DX_FN(SecTrustGetResult);
 
 /* ---- what it is evaluated with ---- */
 

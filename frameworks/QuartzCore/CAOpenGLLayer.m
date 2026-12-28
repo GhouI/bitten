@@ -13,6 +13,7 @@ int CGLSetCurrentContext(CGLContextObj);
 CGLContextObj CGLGetCurrentContext(void);
 int CGLFlushDrawable(CGLContextObj);
 void glFlush(void);
+void glViewport(int, int, int, int);
 void bitten_cgl_set_presenter(CGLContextObj, void (*)(void *, void *, int, int), void *);
 void bitten_cgl_set_size(CGLContextObj, int, int);
 
@@ -29,14 +30,16 @@ void bitten_cgl_set_size(CGLContextObj, int, int);
 
 static void release_pixels(void *info, const void *data, size_t size) { free((void *)data); }
 static void take_frame(void *info, void *pixels, int width, int height) {
+    CAOpenGLLayer *layer = (__bridge CAOpenGLLayer *)info;
+    /* An opaque layer's alpha means nothing: VLC leaves it 0. */
+    CGImageAlphaInfo alpha = layer.opaque ? kCGImageAlphaNoneSkipFirst : kCGImageAlphaPremultipliedFirst;
     CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, pixels, (size_t)width * height * 4, release_pixels);
     CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
-    CGImageRef image = CGImageCreate(width, height, 8, 32, (size_t)width * 4, rgb,
-                                     kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little, provider, NULL, false,
-                                     kCGRenderingIntentDefault);
+    CGImageRef image = CGImageCreate(width, height, 8, 32, (size_t)width * 4, rgb, alpha | kCGBitmapByteOrder32Little, provider,
+                                     NULL, false, kCGRenderingIntentDefault);
     CGColorSpaceRelease(rgb);
     CGDataProviderRelease(provider);
-    [(__bridge CAOpenGLLayer *)info _bn_storeContents:(__bridge_transfer id)image];
+    [layer _bn_storeContents:(__bridge_transfer id)image];
 }
 
 - (void)dealloc {
@@ -69,6 +72,7 @@ static void take_frame(void *info, void *pixels, int width, int height) {
 
 /* ---- drawing ---- */
 - (void)display {
+    BOOL asked = self.needsDisplay;
     [super display]; /* no longer asked for */
     CGFloat scale = self.contentsScale;
     int width = (int)round(self.bounds.size.width * scale), height = (int)round(self.bounds.size.height * scale);
@@ -77,16 +81,20 @@ static void take_frame(void *info, void *pixels, int width, int height) {
         if (!_format) _format = [self copyCGLPixelFormatForDisplayMask:1];
         if (_format) _context = [self copyCGLContextForPixelFormat:_format];
         if (!_context) return;
-        bitten_cgl_set_presenter(_context, take_frame, (__bridge void *)self);
     }
     CFTimeInterval now = CACurrentMediaTime();
     CGLContextObj before = CGLGetCurrentContext();
     if ([self canDrawInCGLContext:_context pixelFormat:_format forLayerTime:now displayTime:NULL]) {
         bitten_cgl_set_size(_context, width, height);
         CGLSetCurrentContext(_context);
+        glViewport(0, 0, width, height); /* programs read the layer's size from it */
         [self drawInCGLContext:_context pixelFormat:_format forLayerTime:now displayTime:NULL];
         CGLSetCurrentContext(_context); /* the program may have left another one */
+        /* Set only now: the program may flush by itself, which shows nothing. */
+        bitten_cgl_set_presenter(_context, take_frame, (__bridge void *)self);
         CGLFlushDrawable(_context);
+        bitten_cgl_set_presenter(_context, NULL, NULL);
+        if (!asked) [self _bn_changed]; /* the program's own idea: no one is about to show it */
     }
     CGLSetCurrentContext(before);
 }

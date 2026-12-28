@@ -23,6 +23,8 @@ static bool cstring(Ref s, char *out, size_t size) {
 
 #define KEY(name) const void *d_##name; DX_EXPORT("_" #name, &d_##name)
 KEY(kCTFontAttributeName);
+KEY(kCTVerticalFormsAttributeName);
+KEY(kCTTypesetterOptionForcedEmbeddingLevel);
 KEY(kCTForegroundColorAttributeName);
 KEY(kCTForegroundColorFromContextAttributeName);
 KEY(kCTKernAttributeName);

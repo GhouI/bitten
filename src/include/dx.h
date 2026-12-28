@@ -82,6 +82,8 @@ void dx_kqueue_signal(int host_signal);
  * Darwin paths that have no meaning on the host are redirected. Returns
  * either `path` itself or `buf`. */
 const char *dx_path(const char *path, char *buf, size_t buflen);
+/* For dx_path: the host font for one of macOS's font files (coretext/fonts.c). */
+const char *dx_font_file(const char *path);
 int dx_is_console(const char *path);
 /* The mrun option that stands in for a macOS command the host lacks, or NULL. */
 const char *dx_own_command(const char *path);

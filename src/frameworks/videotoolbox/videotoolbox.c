@@ -91,6 +91,15 @@ enum {
     X(kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder, "UsingHardwareAcceleratedVideoDecoder") \
     X(kVTDecompressionPropertyKey_RealTime, "RealTime") \
     X(kVTDecompressionPropertyKey_ThreadCount, "ThreadCount") \
+    X(kVTDecompressionPropertyKey_FieldMode, "FieldMode") \
+    X(kVTDecompressionProperty_FieldMode_BothFields, "BothFields") \
+    X(kVTDecompressionProperty_FieldMode_TopFieldOnly, "TopFieldOnly") \
+    X(kVTDecompressionProperty_FieldMode_BottomFieldOnly, "BottomFieldOnly") \
+    X(kVTDecompressionProperty_FieldMode_SingleField, "SingleField") \
+    X(kVTDecompressionProperty_FieldMode_DeinterlaceFields, "DeinterlaceFields") \
+    X(kVTDecompressionPropertyKey_DeinterlaceMode, "DeinterlaceMode") \
+    X(kVTDecompressionProperty_DeinterlaceMode_VerticalFilter, "VerticalFilter") \
+    X(kVTDecompressionProperty_DeinterlaceMode_Temporal, "Temporal") \
     X(kVTProfileLevel_HEVC_Main42210_AutoLevel, "HEVC_Main42210_AutoLevel") \
     X(kVTVideoEncoderList_CodecType, "CodecType") \
     X(kVTVideoEncoderList_EncoderID, "EncoderID") \

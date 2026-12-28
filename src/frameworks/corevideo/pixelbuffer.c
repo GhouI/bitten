@@ -21,6 +21,7 @@
     X(kCVPixelBufferCGImageCompatibilityKey, "CGImageCompatibility") \
     X(kCVPixelBufferOpenGLCompatibilityKey, "OpenGLCompatibility") \
     X(kCVPixelFormatOpenGLCompatibility, "OpenGLCompatibility") \
+    X(kCVPixelBufferIOSurfaceOpenGLTextureCompatibilityKey, "IOSurfaceOpenGLTextureCompatibility") \
     X(kCVPixelBufferIOSurfacePropertiesKey, "IOSurfaceProperties") \
     X(kCVPixelBufferMetalCompatibilityKey, "MetalCompatibility") \
     X(kCVPixelBufferPoolMinimumBufferCountKey, "MinimumBufferCount") \

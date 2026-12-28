@@ -803,3 +803,57 @@ NSString *NSAccessibilityActionDescription(NSString *action) { return NSAccessib
 @implementation NSButton (BittenHighlight)
 - (void)highlight:(BOOL)on { self.highlighted = on; }
 @end
+
+/* ---- alerts as functions, and the named grays ---- */
+
+const CGFloat NSBlack = 0, NSDarkGray = 1.0 / 3, NSLightGray = 2.0 / 3, NSWhite = 1;
+
+static NSAlert *alert_for(NSAlertStyle style, NSString *title, NSString *format, va_list args, NSString *first, NSString *second,
+                          NSString *third) {
+    NSAlert *alert = [NSAlert new];
+    alert.alertStyle = style;
+    alert.messageText = title ?: @"Alert";
+    alert.informativeText = format ? [[NSString alloc] initWithFormat:format arguments:args] : @"";
+    [alert addButtonWithTitle:first ?: @"OK"];
+    if (second) [alert addButtonWithTitle:second];
+    if (third) [alert addButtonWithTitle:third];
+    return alert;
+}
+/* The default button is 1, the alternate one 0, the other one -1. */
+static NSInteger classic_answer(NSModalResponse response, BOOL hasSecond) {
+    NSInteger at = response - NSAlertFirstButtonReturn;
+    return at <= 0 ? 1 : at == 1 && hasSecond ? 0 : -1;
+}
+#define ALERT_PANEL(name, style)                                                                                        \
+    NSInteger name(NSString *title, NSString *format, NSString *first, NSString *second, NSString *third, ...) {        \
+        va_list args;                                                                                                   \
+        va_start(args, third);                                                                                          \
+        NSAlert *alert = alert_for(style, title, format, args, first, second, third);                                   \
+        va_end(args);                                                                                                   \
+        return classic_answer([alert runModal], second != nil);                                                         \
+    }
+ALERT_PANEL(NSRunAlertPanel, NSAlertStyleWarning)
+ALERT_PANEL(NSRunInformationalAlertPanel, NSAlertStyleInformational)
+ALERT_PANEL(NSRunCriticalAlertPanel, NSAlertStyleCritical)
+
+static void begin_sheet(NSAlert *alert, NSWindow *window, id delegate, SEL ended, SEL dismissed, void *context, BOOL hasSecond) {
+    void (^answer)(NSModalResponse) = ^(NSModalResponse response) {
+        NSInteger code = classic_answer(response, hasSecond);
+        if (ended) ((void (*)(id, SEL, id, NSInteger, void *))objc_msgSend)(delegate, ended, window, code, context);
+        if (dismissed) ((void (*)(id, SEL, id, NSInteger, void *))objc_msgSend)(delegate, dismissed, window, code, context);
+    };
+    if (window) [alert beginSheetModalForWindow:window completionHandler:answer];
+    else answer([alert runModal]);
+}
+#define ALERT_SHEET(name, style)                                                                                        \
+    void name(NSString *title, NSString *first, NSString *second, NSString *third, NSWindow *window, id delegate,       \
+              SEL ended, SEL dismissed, void *context, NSString *format, ...) {                                         \
+        va_list args;                                                                                                   \
+        va_start(args, format);                                                                                         \
+        NSAlert *alert = alert_for(style, title, format, args, first, second, third);                                   \
+        va_end(args);                                                                                                   \
+        begin_sheet(alert, window, delegate, ended, dismissed, context, second != nil);                                 \
+    }
+ALERT_SHEET(NSBeginAlertSheet, NSAlertStyleWarning)
+ALERT_SHEET(NSBeginInformationalAlertSheet, NSAlertStyleInformational)
+ALERT_SHEET(NSBeginCriticalAlertSheet, NSAlertStyleCritical)

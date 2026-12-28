@@ -311,6 +311,11 @@ static const void *d_LSCopyApplicationURLsForBundleIdentifier(const void *identi
     return app ? retained(msg(dx_objc_lookup_class("NSArray"), "arrayWithObject:", app)) : no_application(error);
 }
 DX_FN(LSCopyApplicationURLsForBundleIdentifier);
+/* No application is registered for a scheme, and none can be made the default. */
+static const void *d_LSCopyDefaultHandlerForURLScheme(const void *scheme) { (void)scheme; return NULL; }
+DX_FN(LSCopyDefaultHandlerForURLScheme);
+static const void *d_LSCopyAllHandlersForURLScheme(const void *scheme) { (void)scheme; return NULL; }
+DX_FN(LSCopyAllHandlersForURLScheme);
 static OSStatus d_LSGetApplicationForInfo(uint32_t type, uint32_t creator, const void *extension, uint32_t roles, void *ref, const void **url) {
     (void)type; (void)creator; (void)extension; (void)roles;
     if (ref) memset(ref, 0, 80);
@@ -478,6 +483,63 @@ static OSErr d_FSGetVolumeInfo(int16_t volume, unsigned long index, int16_t *act
     return root ? (OSErr)make_ref("/", root) : noErr;
 }
 DX_FN(FSGetVolumeInfo);
+/* No volume's device or abilities are known. */
+static OSStatus d_FSGetVolumeParms(int16_t volume, void *info, size_t size) {
+    if (info) memset(info, 0, size);
+    return volume && volume != -100 ? nsvErr : paramErr;
+}
+DX_FN(FSGetVolumeParms);
+#pragma pack(push, 2)
+struct utc_time { uint16_t high; uint32_t low; uint16_t fraction; }; /* seconds since 1904 */
+struct catalog_info {
+    uint16_t flags;
+    int16_t volume;
+    uint32_t parent, node;
+    uint8_t sharing, privileges, reserved[2];
+    struct utc_time created, modified, changed, accessed, backed_up;
+    uint32_t user, group;
+    uint8_t reserved_access, access;
+    uint16_t mode;
+    void *security;
+    uint8_t finder[32];
+    uint64_t data_size, data_on_disk, resource_size, resource_on_disk;
+    uint32_t valence, encoding;
+};
+#pragma pack(pop)
+_Static_assert(sizeof(struct catalog_info) == 148, "FSCatalogInfo is 148 bytes");
+static struct utc_time utc_time(struct timespec t) {
+    uint64_t s = (uint64_t)t.tv_sec + 2082844800u;
+    return (struct utc_time){(uint16_t)(s >> 32), (uint32_t)s, (uint16_t)((uint64_t)t.tv_nsec * 65536 / 1000000000)};
+}
+/* All that is known, whichever parts are asked for. FSSpecs are not made. */
+static OSErr d_FSGetCatalogInfo(const struct fs_ref *ref, uint32_t which, struct catalog_info *info, uint16_t *name, void *spec, struct fs_ref *parent) {
+    const char *p = path_of(ref);
+    struct stat st;
+    if (!p || lstat(p, &st)) return fnfErr;
+    if (spec) return paramErr;
+    const char *last = strrchr(p, '/');
+    if (name) {
+        const struct cf_string *text = d_CFStringCreateWithCString(NULL, p[1] ? last + 1 : "Macintosh HD", CF_UTF8);
+        CFIndex n = text ? d_CFStringGetLength(text) : 0;
+        if (n > 255) n = 255;
+        name[0] = (uint16_t)n;
+        if (n) d_CFStringGetCharacters(text, (CFRange){0, n}, name + 1);
+        if (text) d_CFRelease(text);
+    }
+    if (which && info) {
+        *info = (struct catalog_info){
+            .flags = S_ISDIR(st.st_mode) ? 0x10 : 0, .volume = -100, .node = (uint32_t)st.st_ino,
+            .created = utc_time(st.st_mtim), .modified = utc_time(st.st_mtim), .changed = utc_time(st.st_ctim), .accessed = utc_time(st.st_atim),
+            .user = st.st_uid, .group = st.st_gid, .mode = (uint16_t)st.st_mode,
+            .data_size = S_ISDIR(st.st_mode) ? 0 : (uint64_t)st.st_size, .data_on_disk = S_ISDIR(st.st_mode) ? 0 : (uint64_t)st.st_blocks * 512};
+        info->access = (uint8_t)(!access(p, R_OK) << 2 | !access(p, W_OK) << 1 | !access(p, X_OK));
+    }
+    if (!parent) return noErr;
+    char up[PATH_MAX];
+    snprintf(up, sizeof up, "%.*s", last == p ? 1 : (int)(last - p), p);
+    return p[1] ? (OSErr)make_ref(up, parent) : noErr;
+}
+DX_FN(FSGetCatalogInfo);
 
 /* ---- Memory Manager ---- */
 
