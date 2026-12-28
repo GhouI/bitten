@@ -8616,3 +8616,9 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   swizzles, and names such as `ray_data`. Blender's EEVEE shaders need all of
   them.
 - Known: an EEVEE render (F12) finishes, but the cube is black.
+## 2026-12-28: the middle mouse button (PR: metal-on)
+
+- The display's middle button arrives as `otherMouseDown:`, `otherMouseDragged:`
+  and `otherMouseUp:` with button number 2, and in `pressedMouseButtons`. It
+  was reported as the left button, so Blender could not turn its view.
+- Test: `tests/appkit/program_events`.

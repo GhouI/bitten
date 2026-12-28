@@ -130,6 +130,7 @@ static const struct { unsigned short code; char plain, shifted; } bn_us_keys[] =
 - (NSInteger)buttonNumber {
     switch (_type) {
     case NSEventTypeRightMouseDown: case NSEventTypeRightMouseUp: case NSEventTypeRightMouseDragged: return 1;
+    case NSEventTypeOtherMouseDown: case NSEventTypeOtherMouseUp: case NSEventTypeOtherMouseDragged: return 2;
     default: return 0;
     }
 }
@@ -202,7 +203,7 @@ static const struct { unsigned short code; char plain, shifted; } bn_us_keys[] =
 static BOOL coalescing = YES;
 + (BOOL)isMouseCoalescingEnabled { return coalescing; }
 + (void)setMouseCoalescingEnabled:(BOOL)enabled { coalescing = enabled; }
-/* Buttons held down now (bit 0 left, bit 1 right), from the events the
+/* Buttons held down now (bit 0 left, bit 1 right, bit 2 middle), from the events the
  * display has delivered (AppKitEvents.m). */
 NSUInteger bn_pressed_buttons;
 + (NSUInteger)pressedMouseButtons { return bn_pressed_buttons; }
@@ -217,7 +218,8 @@ NSUInteger bn_pressed_buttons;
 - (float)pressure {
     switch (self.type) {
     case NSEventTypeLeftMouseDown: case NSEventTypeLeftMouseDragged:
-    case NSEventTypeRightMouseDown: case NSEventTypeRightMouseDragged: return 1;
+    case NSEventTypeRightMouseDown: case NSEventTypeRightMouseDragged:
+    case NSEventTypeOtherMouseDown: case NSEventTypeOtherMouseDragged: return 1;
     default: return 0;
     }
 }

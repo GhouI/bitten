@@ -245,6 +245,23 @@ void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow);
         else [target rightMouseDown:event];
         break;
     }
+    /* The middle button moves no focus, and no gesture recognizer here takes it. */
+    case NSEventTypeOtherMouseDown: {
+        NSView *target = [self _bn_hitView:event.locationInWindow] ?: self.contentView;
+        objc_setAssociatedObject(self, &kTrackingKey, target, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [target otherMouseDown:event];
+        break;
+    }
+    case NSEventTypeOtherMouseDragged:
+        [self _bn_trackMouse:event];
+        [objc_getAssociatedObject(self, &kTrackingKey) ?: self.contentView otherMouseDragged:event];
+        break;
+    case NSEventTypeOtherMouseUp: {
+        NSView *target = objc_getAssociatedObject(self, &kTrackingKey) ?: self.contentView;
+        objc_setAssociatedObject(self, &kTrackingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [target otherMouseUp:event];
+        break;
+    }
     case NSEventTypeLeftMouseDragged:
     case NSEventTypeRightMouseDragged: {
         [self _bn_trackMouse:event];
@@ -447,16 +464,18 @@ static NSString *bn_key_characters(unsigned short code) {
         NSEvent *event = nil;
         switch (e.type) {
         case 1: case 2: case 3: case 4: {
-            NSEventType type;
-            BOOL right = e.button == 2;
-            if (e.type == 1) type = right ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown;
-            else if (e.type == 2) type = right ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp;
-            else if (e.type == 3) type = NSEventTypeMouseMoved;
-            else type = right ? NSEventTypeRightMouseDragged : NSEventTypeLeftMouseDragged;
+            /* the display's buttons: left, middle, right */
+            static const NSEventType types[3][3] = {
+                {NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp, NSEventTypeLeftMouseDragged},
+                {NSEventTypeOtherMouseDown, NSEventTypeOtherMouseUp, NSEventTypeOtherMouseDragged},
+                {NSEventTypeRightMouseDown, NSEventTypeRightMouseUp, NSEventTypeRightMouseDragged}};
+            static const NSUInteger bits[3] = {1, 4, 2};
+            unsigned button = e.button < 3 ? e.button : 0;
+            NSEventType type = e.type == 3 ? NSEventTypeMouseMoved : types[button][e.type == 1 ? 0 : e.type == 2 ? 1 : 2];
             NSInteger clicks = e.type == 1 ? click_count(loc, t) : 1;
             extern NSUInteger bn_pressed_buttons;
-            if (e.type == 1) bn_pressed_buttons |= right ? 2 : 1;
-            if (e.type == 2) bn_pressed_buttons &= ~(NSUInteger)(right ? 2 : 1);
+            if (e.type == 1) bn_pressed_buttons |= bits[button];
+            if (e.type == 2) bn_pressed_buttons &= ~bits[button];
             event = [NSEvent mouseEventWithType:type location:loc modifierFlags:flags timestamp:t
                                    windowNumber:window.windowNumber context:nil eventNumber:0
                                      clickCount:clicks pressure:1];
