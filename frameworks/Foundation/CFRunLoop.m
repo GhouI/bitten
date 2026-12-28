@@ -324,6 +324,10 @@ Boolean CFRunLoopContainsObserver(CFRunLoopRef rl, CFRunLoopObserverRef observer
         return [o->_modes containsObject:m];
     }
 }
+CFRunLoopMode CFRunLoopCopyCurrentMode(CFRunLoopRef rl) {
+    NSString *mode = ((__bridge NSRunLoop *)rl).currentMode;
+    return mode ? (__bridge_retained CFRunLoopMode)mode : NULL;
+}
 void CFRunLoopObserverInvalidate(CFRunLoopObserverRef observer) {
     if (!observer) return;
     __NSCFRunLoopObserver *o = (__bridge __NSCFRunLoopObserver *)observer;

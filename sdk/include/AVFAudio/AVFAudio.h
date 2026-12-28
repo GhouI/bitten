@@ -98,5 +98,43 @@ typedef OSStatus (^AVAudioSourceNodeRenderBlock)(BOOL *isSilence, const AudioTim
 - (void)reset;
 @end
 
+/* ---- speech: no voices are installed, so nothing is said (AVSpeech.m) ---- */
+
+typedef NS_ENUM(NSInteger, AVSpeechBoundary) { AVSpeechBoundaryImmediate, AVSpeechBoundaryWord };
+typedef NS_ENUM(NSInteger, AVSpeechSynthesisVoiceQuality) {
+    AVSpeechSynthesisVoiceQualityDefault = 1, AVSpeechSynthesisVoiceQualityEnhanced, AVSpeechSynthesisVoiceQualityPremium,
+};
+extern const float AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate;
+@interface AVSpeechSynthesisVoice : NSObject
++ (NSArray<AVSpeechSynthesisVoice *> *)speechVoices;
++ (NSString *)currentLanguageCode;
++ (nullable AVSpeechSynthesisVoice *)voiceWithLanguage:(nullable NSString *)language;
++ (nullable AVSpeechSynthesisVoice *)voiceWithIdentifier:(NSString *)identifier;
+@property (readonly) NSString *language, *identifier, *name;
+@property (readonly) AVSpeechSynthesisVoiceQuality quality;
+@end
+@interface AVSpeechUtterance : NSObject <NSCopying>
++ (instancetype)speechUtteranceWithString:(NSString *)string;
+- (instancetype)initWithString:(NSString *)string;
+@property (nullable, retain) AVSpeechSynthesisVoice *voice;
+@property (readonly) NSString *speechString;
+@property float rate, pitchMultiplier, volume;
+@property NSTimeInterval preUtteranceDelay, postUtteranceDelay;
+@end
+@class AVSpeechSynthesizer;
+@protocol AVSpeechSynthesizerDelegate <NSObject>
+@optional
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didCancelSpeechUtterance:(AVSpeechUtterance *)utterance;
+@end
+@interface AVSpeechSynthesizer : NSObject
+@property (nullable, weak) id<AVSpeechSynthesizerDelegate> delegate;
+@property (readonly, getter=isSpeaking) BOOL speaking;
+@property (readonly, getter=isPaused) BOOL paused;
+- (void)speakUtterance:(AVSpeechUtterance *)utterance;
+- (BOOL)stopSpeakingAtBoundary:(AVSpeechBoundary)boundary;
+- (BOOL)pauseSpeakingAtBoundary:(AVSpeechBoundary)boundary;
+- (BOOL)continueSpeaking;
+@end
+
 #pragma clang assume_nonnull end
 #endif

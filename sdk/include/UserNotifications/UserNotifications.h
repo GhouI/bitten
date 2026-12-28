@@ -139,7 +139,11 @@ extern NSString *const UNErrorDomain;
                                options:(UNNotificationCategoryOptions)options;
 @end
 
+typedef NS_ENUM(NSInteger, UNShowPreviewsSetting) {
+    UNShowPreviewsSettingAlways, UNShowPreviewsSettingWhenAuthenticated, UNShowPreviewsSettingNever,
+};
 @interface UNNotificationSettings : NSObject <NSCopying>
+@property (readonly) UNShowPreviewsSetting showPreviewsSetting;
 @property (readonly) UNAuthorizationStatus authorizationStatus;
 @property (readonly) UNNotificationSetting soundSetting, badgeSetting, alertSetting, notificationCenterSetting,
     lockScreenSetting, carPlaySetting, criticalAlertSetting, announcementSetting, timeSensitiveSetting,

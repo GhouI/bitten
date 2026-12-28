@@ -1,7 +1,7 @@
 #include <stdbool.h>
 #include <string.h>
 
-#include "../corefoundation/cf.h"
+#include "sec.h"
 
 #define SECURITY_CONSTANTS(X) \
     X(kSecClass, "class") \
@@ -13,6 +13,10 @@
     X(kSecAttrAccessControl, "accc") \
     X(kSecAttrApplicationLabel, "klbl") \
     X(kSecAttrCanSign, "sign") \
+    X(kSecAttrCanEncrypt, "encr") \
+    X(kSecAttrCanDecrypt, "decr") \
+    X(kSecAttrCanWrap, "wrap") \
+    X(kSecAttrCanUnwrap, "unwp") \
     X(kSecAttrCreationDate, "cdat") \
     X(kSecAttrModificationDate, "mdat") \
     X(kSecAttrDescription, "desc") \
@@ -98,16 +102,6 @@ __attribute__((constructor)) static void security_constants_init(void) {
 #undef SEC_INIT
 }
 
-enum {
-    SEC_UNIMPLEMENTED = -4, SEC_PARAM = -50, SEC_ALLOCATE = -108,
-    SEC_ITEM_NOT_FOUND = -25300, SEC_NOT_TRUSTED = -67843,
-};
-
-struct sec_certificate {
-    struct cf_object base;
-    struct cf_data *der;
-};
-
 static void certificate_destroy(void *object) {
     struct sec_certificate *cert = object;
     d_CFRelease(cert->der);
@@ -138,7 +132,7 @@ static bool der_sequence(const uint8_t *bytes, size_t n) {
     return len && len == n - header;
 }
 
-static struct sec_certificate *d_SecCertificateCreateWithData(const void *allocator,
+struct sec_certificate *d_SecCertificateCreateWithData(const void *allocator,
                                                               const struct cf_data *data) {
     if (d_CFGetTypeID(data) != CF_DATA) return NULL;
     const uint8_t *bytes = d_CFDataGetBytePtr(data);
@@ -157,11 +151,6 @@ static const struct cf_data *d_SecCertificateCopyData(const struct sec_certifica
 }
 DX_FN(SecCertificateCopyData);
 
-struct sec_policy {
-    struct cf_object base;
-    struct cf_string *hostname;
-    Boolean server, basic; /* basic: X.509 rules only, no name check */
-};
 static void policy_destroy(void *object) {
     struct sec_policy *policy = object;
     d_CFRelease(policy->hostname);
@@ -177,7 +166,7 @@ static CFHashCode policy_hash(const void *object) {
 static const struct cf_ops policy_ops = {.destroy = policy_destroy, .equal = policy_equal, .hash = policy_hash};
 CF_TYPE_ID(SecPolicy, CF_SEC_POLICY);
 
-static struct sec_policy *d_SecPolicyCreateSSL(Boolean server, const struct cf_string *hostname) {
+struct sec_policy *d_SecPolicyCreateSSL(Boolean server, const struct cf_string *hostname) {
     hostname = CF_STR(hostname);
     if (hostname && d_CFGetTypeID(hostname) != CF_STRING) return NULL;
     struct sec_policy *policy = cf_alloc(NULL, sizeof *policy, CF_SEC_POLICY, &policy_ops);
@@ -225,69 +214,7 @@ DX_FN(SecKeychainRemoveCallback);
 static void *d_SecIdentityCopyPreferred(const void *name, const void *usage, const void *issuers) { return NULL; }
 DX_FN(SecIdentityCopyPreferred);
 
-struct sec_trust {
-    struct cf_object base;
-    struct cf_array *chain, *policies;
-    const void *verify_date;
-};
-static void trust_destroy(void *object) {
-    struct sec_trust *trust = object;
-    d_CFRelease(trust->chain);
-    d_CFRelease(trust->policies);
-    d_CFRelease(trust->verify_date);
-}
-static const struct cf_ops trust_ops = {.destroy = trust_destroy};
-CF_TYPE_ID(SecTrust, CF_SEC_TRUST);
-
-static int32_t trust_array(const void *input, CFTypeID type, struct cf_array **out) {
-    if (d_CFGetTypeID(input) == type) {
-        *out = d_CFArrayCreate(NULL, &input, 1, &d_kCFTypeArrayCallBacks);
-        return *out ? 0 : SEC_ALLOCATE;
-    }
-    if (d_CFGetTypeID(input) != CF_ARRAY) return SEC_PARAM;
-    CFIndex count = d_CFArrayGetCount(input);
-    if (!count) return SEC_PARAM;
-    if ((size_t)count > SIZE_MAX / sizeof(void *)) return SEC_ALLOCATE;
-    const void **items = malloc((size_t)count * sizeof *items);
-    if (!items) return SEC_ALLOCATE;
-    for (CFIndex i = 0; i < count; i++) {
-        items[i] = d_CFArrayGetValueAtIndex(input, i);
-        if (d_CFGetTypeID(items[i]) != type) { free(items); return SEC_PARAM; }
-    }
-    *out = d_CFArrayCreate(NULL, items, count, &d_kCFTypeArrayCallBacks);
-    free(items);
-    return *out ? 0 : SEC_ALLOCATE;
-}
-
-static int32_t d_SecTrustCreateWithCertificates(const void *certs, const void *policies,
-                                                struct sec_trust **out) {
-    if (!out) return SEC_PARAM;
-    *out = NULL;
-    struct sec_trust *trust = cf_alloc(NULL, sizeof *trust, CF_SEC_TRUST, &trust_ops);
-    if (!trust) return SEC_ALLOCATE;
-    int32_t status = trust_array(certs, CF_SEC_CERTIFICATE, &trust->chain);
-    if (!status && policies) status = trust_array(policies, CF_SEC_POLICY, &trust->policies);
-    if (status) { d_CFRelease(trust); return status; }
-    *out = trust;
-    return 0;
-}
-DX_FN(SecTrustCreateWithCertificates);
-
-static int32_t d_SecTrustSetVerifyDate(struct sec_trust *trust, const void *date) {
-    if (d_CFGetTypeID(trust) != CF_SEC_TRUST || d_CFGetTypeID(date) != CF_DATE) return SEC_PARAM;
-    const void *old = trust->verify_date;
-    trust->verify_date = d_CFRetain(date);
-    d_CFRelease(old);
-    return 0;
-}
-DX_FN(SecTrustSetVerifyDate);
-
-static const struct cf_array *d_SecTrustCopyCertificateChain(const struct sec_trust *trust) {
-    return d_CFGetTypeID(trust) == CF_SEC_TRUST ? d_CFRetain(trust->chain) : NULL;
-}
-DX_FN(SecTrustCopyCertificateChain);
-
-static void security_error(struct cf_error **out, CFIndex code, const char *message) {
+void security_error(struct cf_error **out, CFIndex code, const char *message) {
     if (!out) return;
     const void *key = d_kCFErrorLocalizedDescriptionKey;
     const void *value = d___CFStringMakeConstantString(message);
@@ -296,25 +223,6 @@ static void security_error(struct cf_error **out, CFIndex code, const char *mess
     *out = d_CFErrorCreate(NULL, d_kCFErrorDomainOSStatus, code, info);
     d_CFRelease(info);
 }
-
-static bool d_SecTrustEvaluateWithError(const struct sec_trust *trust, struct cf_error **error) {
-    if (error) *error = NULL;
-    if (d_CFGetTypeID(trust) != CF_SEC_TRUST) {
-        security_error(error, SEC_PARAM, "Invalid certificate trust object.");
-        return false;
-    }
-    const char *insecure = getenv("BITTEN_INSECURE_TRUST");
-    if (insecure && !strcmp(insecure, "1")) {
-        static atomic_flag warned = ATOMIC_FLAG_INIT;
-        if (!atomic_flag_test_and_set_explicit(&warned, memory_order_relaxed))
-            dx_log(0, "WARNING: BITTEN_INSECURE_TRUST=1 accepts certificates without verification");
-        return true;
-    }
-    security_error(error, SEC_NOT_TRUSTED, "Certificate trust evaluation is not implemented in bitten.");
-    return false;
-}
-DX_FN(SecTrustEvaluateWithError);
-
 
 /* The keychain is Foundation's (Keychain.m); a program without Foundation
  * has an empty one. */

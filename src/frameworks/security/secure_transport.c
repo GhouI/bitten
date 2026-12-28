@@ -134,6 +134,12 @@ static OSStatus d_SSLSetConnection(struct ssl_context *c, const void *connection
     return noErr;
 }
 DX_FN(SSLSetConnection);
+static OSStatus d_SSLGetConnection(struct ssl_context *c, const void **connection) {
+    if (!c || !connection) return PARAM;
+    *connection = c->connection;
+    return noErr;
+}
+DX_FN(SSLGetConnection);
 static OSStatus d_SSLSetPeerDomainName(struct ssl_context *c, const char *name, size_t length) {
     if (!c || (length && !name)) return PARAM;
     free(c->name);
@@ -200,6 +206,9 @@ static OSStatus d_SSLGetSupportedCiphers(struct ssl_context *c, uint32_t *cipher
     return noErr;
 }
 DX_FN(SSLGetSupportedCiphers);
+/* The host's list is of those that are enabled. */
+DX_EXPORT("_SSLGetNumberEnabledCiphers", d_SSLGetNumberSupportedCiphers);
+DX_EXPORT("_SSLGetEnabledCiphers", d_SSLGetSupportedCiphers);
 static OSStatus d_SSLSetEnabledCiphers(struct ssl_context *c, const uint32_t *ciphers, size_t count) {
     if (!c || !ciphers || !count) return PARAM;
     /* TLS 1.3's (0x13..) are set apart from the others. */

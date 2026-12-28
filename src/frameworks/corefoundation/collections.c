@@ -138,6 +138,13 @@ static void d_CFArrayGetValues(const struct cf_array *a, CFRange range, const vo
 }
 DX_FN(CFArrayGetValues);
 
+static void d_CFArrayApplyFunction(const struct cf_array *a, CFRange range, void (*apply)(const void *, void *), void *context) {
+    a = CF_STR(a);
+    if (!a || !apply || !cf_range_valid(range, a->count)) return;
+    for (CFIndex i = 0; i < range.length; i++) apply(d_CFArrayGetValueAtIndex(a, range.location + i), context);
+}
+DX_FN(CFArrayApplyFunction);
+
 static Boolean d_CFArrayContainsValue(const struct cf_array *a, CFRange range, const void *value) {
     a = CF_STR(a);
     if (!a || !cf_range_valid(range, a->count)) return 0;
@@ -550,3 +557,79 @@ __attribute__((constructor)) static void empty_collections_init(void) {
     empty_dict.keys = d_kCFTypeDictionaryKeyCallBacks;
     empty_dict.values = d_kCFTypeDictionaryValueCallBacks;
 }
+
+/* ---- CFBinaryHeap: the least value first --------------------------------- */
+
+struct heap_callbacks {
+    CFIndex version;
+    const void *(*retain)(const void *allocator, const void *value);
+    void (*release)(const void *allocator, const void *value);
+    const void *(*describe)(const void *value);
+    CFIndex (*compare)(const void *left, const void *right, void *info);
+};
+struct heap_context { CFIndex version; void *info; };
+struct cf_heap {
+    struct cf_object base;
+    struct heap_callbacks callbacks;
+    void *info;
+    const void **values;
+    CFIndex count;
+    size_t capacity;
+};
+static Boolean heap_before(const struct cf_heap *h, const void *left, const void *right) {
+    return h->callbacks.compare ? h->callbacks.compare(left, right, h->info) < 0 : left < right;
+}
+static void d_CFBinaryHeapRemoveAllValues(struct cf_heap *h) {
+    while (h->count) {
+        const void *value = h->values[--h->count];
+        if (h->callbacks.release) h->callbacks.release(h->base.allocator, value);
+    }
+}
+DX_FN(CFBinaryHeapRemoveAllValues);
+static void heap_destroy(void *object) {
+    d_CFBinaryHeapRemoveAllValues(object);
+    free(((struct cf_heap *)object)->values);
+}
+static const struct cf_ops heap_ops = {.destroy = heap_destroy};
+CF_TYPE_ID(CFBinaryHeap, CF_BINARY_HEAP);
+static struct cf_heap *d_CFBinaryHeapCreate(const void *allocator, CFIndex capacity, const struct heap_callbacks *callbacks,
+                                            const struct heap_context *context) {
+    struct cf_heap *h = cf_alloc(allocator, sizeof *h, CF_BINARY_HEAP, &heap_ops);
+    if (!h) return NULL;
+    if (callbacks) h->callbacks = *callbacks;
+    if (context) h->info = context->info;
+    return h;
+}
+DX_FN(CFBinaryHeapCreate);
+static CFIndex d_CFBinaryHeapGetCount(const struct cf_heap *h) { return h->count; }
+DX_FN(CFBinaryHeapGetCount);
+static void d_CFBinaryHeapAddValue(struct cf_heap *h, const void *value) {
+    void *values;
+    if (!cf_grow(h->values, &h->capacity, h->count + 1, sizeof *h->values, &values)) return;
+    h->values = values;
+    if (h->callbacks.retain) value = h->callbacks.retain(h->base.allocator, value);
+    CFIndex i = h->count++;
+    for (; i && heap_before(h, value, h->values[(i - 1) / 2]); i = (i - 1) / 2) h->values[i] = h->values[(i - 1) / 2];
+    h->values[i] = value;
+}
+DX_FN(CFBinaryHeapAddValue);
+static const void *d_CFBinaryHeapGetMinimum(const struct cf_heap *h) { return h->count ? h->values[0] : NULL; }
+DX_FN(CFBinaryHeapGetMinimum);
+static Boolean d_CFBinaryHeapGetMinimumIfPresent(const struct cf_heap *h, const void **value) {
+    if (h->count && value) *value = h->values[0];
+    return h->count != 0;
+}
+DX_FN(CFBinaryHeapGetMinimumIfPresent);
+static void d_CFBinaryHeapRemoveMinimumValue(struct cf_heap *h) {
+    if (!h->count) return;
+    const void *least = h->values[0], *last = h->values[--h->count];
+    CFIndex i = 0;
+    for (CFIndex child; (child = 2 * i + 1) < h->count; i = child) {
+        if (child + 1 < h->count && heap_before(h, h->values[child + 1], h->values[child])) child++;
+        if (!heap_before(h, h->values[child], last)) break;
+        h->values[i] = h->values[child];
+    }
+    h->values[i] = last;
+    if (h->callbacks.release) h->callbacks.release(h->base.allocator, least);
+}
+DX_FN(CFBinaryHeapRemoveMinimumValue);

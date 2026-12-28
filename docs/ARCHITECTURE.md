@@ -94,7 +94,7 @@ is in the places where the systems differ:
 | Mach | Ports are Unix socket pairs: the receive right is one end, send rights are descriptors for the other, and rights move between processes as `SCM_RIGHTS`, so no server process is needed. Bootstrap names are abstract sockets. Memory entries are memfds; `EVFILT_MACHPORT` and dispatch Mach sources poll the sockets. No-senders notifications and Mach exceptions are never delivered |
 | libproc | Process listings and details from `/proc` |
 | CoreFoundation | Reference-counted objects and toll-free bridging; run loops, timers, bundle and preference APIs share implementations with Foundation |
-| Security | Certificate and policy objects; no keychain store or certificate trust evaluation. Foundation's URLSession uses the host's libcurl for network transport, including TLS |
+| Security | Certificates, policies and trust evaluation by the host's OpenSSL 3. Foundation's URLSession uses the host's libcurl for network transport, including TLS |
 
 Most paths are ordinary Linux paths. The container provides `/Applications`,
 `/Users`, `/private/tmp` and a macOS-compatible `/usr/bin/login`. For missing

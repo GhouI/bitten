@@ -181,9 +181,14 @@ static double d_CFAbsoluteTimeAddGregorianUnits(double at, const void *zone, str
 }
 DX_FN(CFAbsoluteTimeAddGregorianUnits);
 
-static double d_CFDateGetAbsoluteTime(const struct cf_date *d) { return d ? d->time : 0; }
+double d_CFDateGetAbsoluteTime(const struct cf_date *d) { return d ? d->time : 0; }
 DX_FN(CFDateGetAbsoluteTime);
 
+static CFIndex d_CFDateCompare(const struct cf_date *a, const struct cf_date *b, void *context) {
+    double left = d_CFDateGetAbsoluteTime(a), right = d_CFDateGetAbsoluteTime(b);
+    return (left > right) - (left < right);
+}
+DX_FN(CFDateCompare);
 static double d_CFDateGetTimeIntervalSinceDate(const struct cf_date *a, const struct cf_date *b) {
     return a->time - b->time;
 }
@@ -264,6 +269,11 @@ static struct cf_string *d_CFErrorCopyDescription(const struct cf_error *e) {
     return description;
 }
 DX_FN(CFErrorCopyDescription);
+static const void *d_CFErrorCopyFailureReason(const struct cf_error *e) {
+    const void *reason = e ? d_CFDictionaryGetValue(e->info, d_kCFErrorLocalizedFailureReasonKey) : NULL;
+    return reason ? d_CFRetain(reason) : NULL;
+}
+DX_FN(CFErrorCopyFailureReason);
 
 struct cf_locale {
     struct cf_object base;
@@ -1229,3 +1239,18 @@ static struct cf_url *d_CFURLCreateFileReferenceURL(const void *allocator, const
     return url ? (struct cf_url *)d_CFRetain(url) : NULL;
 }
 DX_FN(CFURLCreateFileReferenceURL);
+
+/* The alert is AppKit's (frameworks/AppKit/HITheme.m), which a program that
+ * only asks for one has not loaded. */
+static int32_t d_CFUserNotificationDisplayAlert(double timeout, unsigned long flags, const void *icon, const void *sound, const void *strings,
+                                                const void *header, const void *message, const void *button, const void *alternate,
+                                                const void *other, unsigned long *response) {
+    void *(*open)(const char *, int) = (void *(*)(const char *, int))dx_registry_lookup("_dlopen");
+    void *(*find)(void *, const char *) = (void *(*)(void *, const char *))dx_registry_lookup("_dlsym");
+    void *appkit = open("/System/Library/Frameworks/AppKit.framework/AppKit", 1);
+    __typeof__(&d_CFUserNotificationDisplayAlert) show =
+        appkit ? (__typeof__(show))find(appkit, "CFUserNotificationDisplayAlert") : NULL;
+    if (!show || show == d_CFUserNotificationDisplayAlert) return -1;
+    return show(timeout, flags, icon, sound, strings, header, message, button, alternate, other, response);
+}
+DX_FN(CFUserNotificationDisplayAlert);

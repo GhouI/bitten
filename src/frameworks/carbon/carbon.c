@@ -293,6 +293,13 @@ static CFTypeRef d_TISCreateInputSourceList(CFTypeRef properties, unsigned char 
     return list;
 }
 DX_FN(TISCreateInputSourceList);
+static CFTypeRef d_TISCreateASCIICapableInputSourceList(void) { return d_TISCreateInputSourceList(NULL, 0); }
+DX_FN(TISCreateASCIICapableInputSourceList);
+/* Text goes to the key window; there is no document to set anything on. */
+static OSStatus d_TSMSetDocumentProperty(void *document, uint32_t tag, uint32_t size, const void *data) { return document ? noErr : -50; }
+DX_FN(TSMSetDocumentProperty);
+static OSStatus d_TSMRemoveDocumentProperty(void *document, uint32_t tag) { return document ? noErr : -50; }
+DX_FN(TSMRemoveDocumentProperty);
 
 static OSStatus d_TISSelectInputSource(CFTypeRef source) { return noErr; }
 DX_FN(TISSelectInputSource);
@@ -302,6 +309,7 @@ DX_FN(TISEnableInputSource);
 /* An ADB-era keyboard type number: 40 is the ANSI extended keyboard. */
 static uint8_t d_LMGetKbdType(void) { return 40; }
 DX_FN(LMGetKbdType);
+DX_EXPORT("_LMGetKbdLast", d_LMGetKbdType);
 static uint32_t d_KBGetLayoutType(int16_t type) {
     (void)type;
     return 0x414e5349; /* 'ANSI' */
@@ -586,6 +594,16 @@ static int32_t d_TransformProcessType(const bn_psn_t *psn, uint32_t state) {
     return 0;
 }
 DX_FN(TransformProcessType);
+/* What Chromium's helper processes, which show nothing, tell the window
+ * server and Launch Services about themselves. */
+static int32_t d_SetApplicationIsDaemon(unsigned char daemon) { return 0; }
+DX_FN(SetApplicationIsDaemon);
+static int32_t d_CGSSetDenyWindowServerConnections(unsigned char deny) { return 0; }
+DX_FN(CGSSetDenyWindowServerConnections);
+static void d__LSSetApplicationLaunchServicesServerConnectionStatus(uint64_t flags, const void *allow) {}
+DX_FN(_LSSetApplicationLaunchServicesServerConnectionStatus);
+static void d__CSCheckFixDisable(void) {}
+DX_FN(_CSCheckFixDisable);
 
 static int32_t d_SLPSPostEventRecordTo(bn_psn_t *psn, uint8_t *bytes) {
     (void)psn; (void)bytes;

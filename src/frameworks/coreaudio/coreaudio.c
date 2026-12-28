@@ -275,6 +275,12 @@ static int32_t d_AudioObjectRemovePropertyListener(uint32_t obj, const void *add
     return 0;
 }
 DX_FN(AudioObjectRemovePropertyListener);
+/* The devices never change. */
+static int32_t d_AudioObjectAddPropertyListenerBlock(uint32_t obj, const AudioObjectPropertyAddress *addr, void *queue, const void *block) {
+    return !hal_object(obj) ? BadObject : addr && block ? 0 : -50;
+}
+DX_FN(AudioObjectAddPropertyListenerBlock);
+DX_EXPORT("_AudioObjectRemovePropertyListenerBlock", d_AudioObjectAddPropertyListenerBlock);
 
 static int32_t d_AudioObjectIsPropertySettable(uint32_t obj, const AudioObjectPropertyAddress *addr, uint8_t *out) {
     if (out) {
@@ -705,6 +711,58 @@ static int32_t d_AudioOutputUnitStop(void *inst) {
     return 0;
 }
 DX_FN(AudioOutputUnitStop);
+
+/* ---- IO procedures: a device calling the program directly ----------------- */
+
+typedef int32_t (*io_proc)(uint32_t device, const AudioTimeStamp *now, const AudioBufferList *input, const AudioTimeStamp *input_time,
+                           AudioBufferList *output, const AudioTimeStamp *output_time, void *client);
+struct io_procedure {
+    io_proc proc;
+    void *client;
+    struct bitten_audio_unit *unit; /* what plays it */
+};
+static int32_t render_io(void *context, uint32_t *flags, const AudioTimeStamp *time, uint32_t bus, uint32_t frames, AudioBufferList *data) {
+    const struct io_procedure *p = context;
+    const AudioBufferList none = {0};
+    return p->proc(kBittenOutputDeviceID, time, &none, time, data, time, p->client);
+}
+static int32_t d_AudioDeviceCreateIOProcID(uint32_t device, io_proc proc, void *client, struct io_procedure **out) {
+    if (!proc || !out) return -50;
+    *out = NULL;
+    if (device != kBittenOutputDeviceID) return BadObject;
+    struct io_procedure *p = calloc(1, sizeof *p);
+    void *unit = NULL;
+    if (!p || d_AudioComponentInstanceNew(d_AudioComponentFindNext(NULL, &(AudioComponentDescription){0}), &unit) || !unit) {
+        free(p);
+        return -108;
+    }
+    *p = (struct io_procedure){proc, client, unit};
+    p->unit->format = hal_format();
+    p->unit->render_cb = (AURenderCallbackStruct){render_io, p};
+    *out = p;
+    return 0;
+}
+DX_FN(AudioDeviceCreateIOProcID);
+static int32_t d_AudioDeviceDestroyIOProcID(uint32_t device, struct io_procedure *p) {
+    if (device != kBittenOutputDeviceID) return BadObject;
+    if (!p) return -50;
+    d_AudioComponentInstanceDispose(p->unit);
+    free(p);
+    return 0;
+}
+DX_FN(AudioDeviceDestroyIOProcID);
+/* Without a procedure the device just runs, which it always does. */
+static int32_t d_AudioDeviceStart(uint32_t device, struct io_procedure *p) {
+    return device != kBittenOutputDeviceID ? BadObject : p ? d_AudioOutputUnitStart(p->unit) : 0;
+}
+DX_FN(AudioDeviceStart);
+static int32_t d_AudioDeviceStop(uint32_t device, struct io_procedure *p) {
+    return device != kBittenOutputDeviceID ? BadObject : p ? d_AudioOutputUnitStop(p->unit) : 0;
+}
+DX_FN(AudioDeviceStop);
+/* The server is not of this process: there is nothing to unload. */
+static int32_t d_AudioHardwareUnload(void) { return 0; }
+DX_FN(AudioHardwareUnload);
 
 /* ---- AudioQueue (AudioQueueNewOutput -> PulseAudio/PipeWire) -------------- */
 

@@ -50,6 +50,10 @@ static uint8_t px[64 * 64 * 4];
 /* RGBA at (x, y), y from the bottom (CoreGraphics' coordinates). */
 static const uint8_t *at(int x, int y) { return px + ((63 - y) * 64 + x) * 4; }
 
+@interface CATransaction ()
++ (void)addCommitHandler:(void (^)(void))block forPhase:(int)phase;
+@end
+
 int main(void) {
     @autoreleasepool {
         /* transforms */
@@ -218,6 +222,21 @@ int main(void) {
 
         /* transactions: nested values, the completion block at the outer commit */
         __block int completed = 0;
+        /* commit handlers run with the outermost commit, by phase */
+        NSMutableString *phases = [NSMutableString string];
+        [CATransaction flush];
+        [CATransaction begin];
+        [CATransaction addCommitHandler:^{ [phases appendString:@"2"]; } forPhase:2];
+        [CATransaction begin];
+        [CATransaction addCommitHandler:^{
+            [phases appendString:@"0"];
+            [CATransaction addCommitHandler:^{ [phases appendString:@"1"]; } forPhase:1];
+        } forPhase:0];
+        [CATransaction commit];
+        CHECK(!phases.length);
+        [CATransaction commit];
+        CHECK([phases isEqualToString:@"012"]);
+
         [CATransaction begin];
         [CATransaction setAnimationDuration:2];
         [CATransaction setCompletionBlock:^{ completed++; }];

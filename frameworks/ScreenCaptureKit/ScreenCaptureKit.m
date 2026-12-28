@@ -83,3 +83,84 @@ static NSError *declined(void) {
     dispatch_async(dispatch_get_global_queue(0, 0), ^{ handler(NULL, declined()); });
 }
 @end
+
+#define NAME(name) SCStreamFrameInfo const name = @#name
+NAME(SCStreamFrameInfoStatus);
+NAME(SCStreamFrameInfoDisplayTime);
+NAME(SCStreamFrameInfoScaleFactor);
+NAME(SCStreamFrameInfoContentScale);
+NAME(SCStreamFrameInfoContentRect);
+NAME(SCStreamFrameInfoBoundingRect);
+NAME(SCStreamFrameInfoScreenRect);
+NAME(SCStreamFrameInfoDirtyRects);
+NAME(SCStreamFrameInfoPresenterOverlayContentRect);
+
+static void answer(void (^handler)(NSError *), NSError *error) {
+    if (handler) dispatch_async(dispatch_get_global_queue(0, 0), ^{ handler(error); });
+}
+@implementation SCStream
+- (instancetype)initWithFilter:(SCContentFilter *)filter
+                 configuration:(SCStreamConfiguration *)configuration
+                      delegate:(id<SCStreamDelegate>)delegate {
+    return [super init];
+}
+- (BOOL)addStreamOutput:(id)output type:(NSInteger)type sampleHandlerQueue:(dispatch_queue_t)queue error:(NSError **)error { return YES; }
+- (BOOL)removeStreamOutput:(id)output type:(NSInteger)type error:(NSError **)error { return YES; }
+- (void)updateContentFilter:(SCContentFilter *)filter completionHandler:(void (^)(NSError *))handler { answer(handler, nil); }
+- (void)updateConfiguration:(SCStreamConfiguration *)configuration completionHandler:(void (^)(NSError *))handler { answer(handler, nil); }
+- (void)startCaptureWithCompletionHandler:(void (^)(NSError *))handler { answer(handler, declined()); }
+- (void)stopCaptureWithCompletionHandler:(void (^)(NSError *))handler { answer(handler, declined()); }
+@end
+
+@implementation SCContentSharingPickerConfiguration
+- (instancetype)init {
+    if ((self = [super init])) {
+        _excludedWindowIDs = @[];
+        _excludedBundleIDs = @[];
+        _allowsChangingSelectedContent = YES;
+    }
+    return self;
+}
+- (id)copyWithZone:(NSZone *)zone {
+    SCContentSharingPickerConfiguration *copy = [[self class] new];
+    copy.allowedPickerModes = _allowedPickerModes;
+    copy.excludedWindowIDs = _excludedWindowIDs;
+    copy.excludedBundleIDs = _excludedBundleIDs;
+    copy.allowsChangingSelectedContent = _allowsChangingSelectedContent;
+    return copy;
+}
+@end
+@implementation SCContentSharingPicker {
+    NSHashTable<id<SCContentSharingPickerObserver>> *_observers;
+}
++ (SCContentSharingPicker *)sharedPicker {
+    static SCContentSharingPicker *picker;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ picker = [self new]; });
+    return picker;
+}
+- (instancetype)init {
+    if ((self = [super init])) {
+        _observers = [NSHashTable weakObjectsHashTable];
+        _defaultConfiguration = [SCContentSharingPickerConfiguration new];
+    }
+    return self;
+}
+- (void)addObserver:(id<SCContentSharingPickerObserver>)observer {
+    @synchronized(self) { [_observers addObject:observer]; }
+}
+- (void)removeObserver:(id<SCContentSharingPickerObserver>)observer {
+    @synchronized(self) { [_observers removeObject:observer]; }
+}
+- (void)setConfiguration:(SCContentSharingPickerConfiguration *)configuration forStream:(SCStream *)stream {}
+- (void)present {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSArray *observers;
+        @synchronized(self) { observers = self->_observers.allObjects; }
+        for (id<SCContentSharingPickerObserver> observer in observers) [observer contentSharingPickerStartDidFailWithError:declined()];
+    });
+}
+- (void)presentPickerUsingContentStyle:(NSInteger)style { [self present]; }
+- (void)presentPickerForStream:(SCStream *)stream { [self present]; }
+- (void)presentPickerForStream:(SCStream *)stream usingContentStyle:(NSInteger)style { [self present]; }
+@end

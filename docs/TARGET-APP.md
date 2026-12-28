@@ -29,8 +29,8 @@ the GUI. The viewer on port 7680 is separate from the browser display on
 port 7681, which shows the app's own windows.
 
 The local server path does not need certificate trust evaluation.
-`SecTrustEvaluateWithError` does not verify certificate chains yet, so
-external connections that depend on it fail with the default settings.
+`SecTrustEvaluateWithError` verifies chains with the host's OpenSSL 3 and
+its root certificates, for external connections that depend on it.
 The [container end-to-end check](../tests/e2e/target-app.sh) exercises a
 local session, not remote login or every CLI subcommand.
 

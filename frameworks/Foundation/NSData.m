@@ -272,6 +272,9 @@ static void *map_file(const char *path, size_t *length) {
                                  userInfo:url ? @{NSURLErrorKey : url} : nil];
     return NO;
 }
+- (NSData *)base64EncodedDataWithOptions:(NSDataBase64EncodingOptions)options {
+    return [[self base64EncodedStringWithOptions:options] dataUsingEncoding:NSASCIIStringEncoding];
+}
 - (NSString *)base64EncodedStringWithOptions:(NSDataBase64EncodingOptions)options {
     const uint8_t *in = self.bytes;
     NSUInteger n = self.length;

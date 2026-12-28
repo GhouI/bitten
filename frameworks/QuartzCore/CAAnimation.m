@@ -228,10 +228,19 @@
 @public
     NSMutableDictionary *values;
     void (^completion)(void);
+    NSMutableArray<void (^)(void)> *handlers[3]; /* before layout, before and after the commit */
 }
 @end
 @implementation BNTransaction
 @end
+/* A handler may add another. */
+static void run_handlers(BNTransaction *t, int phase) {
+    while (t->handlers[phase].count) {
+        void (^handler)(void) = t->handlers[phase].firstObject;
+        [t->handlers[phase] removeObjectAtIndex:0];
+        handler();
+    }
+}
 
 static pthread_key_t stack_key;
 static pthread_once_t stack_once = PTHREAD_ONCE_INIT;
@@ -280,10 +289,20 @@ static BNTransaction *current(void) {
     NSMutableArray *s = stack();
     BNTransaction *t = s.lastObject;
     if (!t) return;
-    [s removeLastObject];
+    if (s.count == 1) {
+        run_handlers(t, 0);
+        run_handlers(t, 1);
+        [s removeObjectIdenticalTo:t];
+        run_handlers(t, 2);
+    } else [s removeLastObject];
+    BNTransaction *outer = s.lastObject;
+    if (outer)
+        for (int phase = 0; phase < 3; phase++) {
+            if (!outer->handlers[phase]) outer->handlers[phase] = t->handlers[phase];
+            else if (t->handlers[phase]) [outer->handlers[phase] addObjectsFromArray:t->handlers[phase]];
+        }
     void (^done)(void) = t->completion;
     if (!done) return;
-    BNTransaction *outer = s.lastObject;
     if (outer) {                                   /* runs when the outer one does */
         void (^prev)(void) = outer->completion;
         outer->completion = prev ? ^{ prev(); done(); } : done;
@@ -293,6 +312,13 @@ static BNTransaction *current(void) {
 }
 + (void)flush {
     while (stack().count) [self commit];
+}
+/* Not in Apple's headers; Chromium lines its frames up with it. */
++ (void)addCommitHandler:(void (^)(void))block forPhase:(int)phase {
+    if (!block || phase < 0 || phase > 2) return;
+    BNTransaction *t = current();
+    if (!t->handlers[phase]) t->handlers[phase] = [NSMutableArray array];
+    [t->handlers[phase] addObject:[block copy]];
 }
 + (void)lock { pthread_once(&stack_once, stack_init); [big_lock lock]; }
 + (void)unlock { [big_lock unlock]; }

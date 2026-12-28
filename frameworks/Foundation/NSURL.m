@@ -303,6 +303,8 @@ static NSString *file_type(mode_t m) {
             if (CFURLCopyResourcePropertyForKey((__bridge CFURLRef)self, (__bridge CFStringRef)key, &cfv, NULL) && cfv)
                 v = (__bridge_transfer id)cfv;
         }
+        else if ([key isEqualToString:NSURLVolumeAvailableCapacityForImportantUsageKey])
+            v = [self resourceValuesForKeys:@[ NSURLVolumeAvailableCapacityKey ] error:NULL][NSURLVolumeAvailableCapacityKey];
         else if ([key isEqualToString:NSURLIsReadableKey]) v = @(access(path.fileSystemRepresentation, R_OK) == 0);
         else if ([key isEqualToString:NSURLIsWritableKey]) v = @(access(path.fileSystemRepresentation, W_OK) == 0);
         else if ([key isEqualToString:NSURLIsExecutableKey]) v = @(access(path.fileSystemRepresentation, X_OK) == 0);
@@ -519,6 +521,7 @@ NSString *const NSURLVolumeIsLocalKey = @"NSURLVolumeIsLocalKey";
 NSString *const NSURLVolumeIsEjectableKey = @"NSURLVolumeIsEjectableKey";
 NSString *const NSURLVolumeIsReadOnlyKey = @"NSURLVolumeIsReadOnlyKey";
 NSString *const NSURLVolumeAvailableCapacityKey = @"NSURLVolumeAvailableCapacityKey";
+NSString *const NSURLVolumeAvailableCapacityForImportantUsageKey = @"NSURLVolumeAvailableCapacityForImportantUsageKey";
 NSString *const NSURLVolumeTotalCapacityKey = @"NSURLVolumeTotalCapacityKey";
 NSString *const NSURLVolumeURLKey = @"NSURLVolumeURLKey";
 NSString *const NSURLVolumeSupportsCaseSensitiveNamesKey = @"NSURLVolumeSupportsCaseSensitiveNamesKey";

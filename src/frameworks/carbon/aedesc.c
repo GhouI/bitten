@@ -7,7 +7,7 @@
 #include "../corefoundation/cf.h"
 
 typedef int16_t OSErr;
-enum { noErr = 0, paramErr = -50, memFullErr = -108, procNotFound = -600, errAENotAEDesc = -1704 };
+enum { noErr = 0, paramErr = -50, memFullErr = -108, procNotFound = -600, errAEDescNotFound = -1701, errAENotAEDesc = -1704 };
 #define TYPE_NULL 0x6e756c6cu /* 'null' */
 
 struct ae_data {
@@ -72,6 +72,13 @@ static OSErr d_AEReplaceDescData(uint32_t type, const void *bytes, CFIndex size,
     return noErr;
 }
 DX_FN(AEReplaceDescData);
+
+/* Events here are Foundation's objects: their descriptors carry no parameters. */
+static OSErr d_AEGetParamPtr(const struct ae_desc *event, uint32_t keyword, uint32_t wanted, uint32_t *type,
+                             void *out, CFIndex capacity, CFIndex *size) {
+    return event ? errAEDescNotFound : paramErr;
+}
+DX_FN(AEGetParamPtr);
 
 /* No application that takes Apple events is ever running. */
 static int32_t d_AEDeterminePermissionToAutomateTarget(const struct ae_desc *target, uint32_t event_class,
