@@ -252,8 +252,10 @@ static NSPoint local_point(NSView *v, NSPoint p) {
 
 - (NSURL *)URL { return _url; }
 - (NSURL *)directoryURL { return _directoryURL; }
+/* A folder that is not there leaves the panel where it is. */
 - (void)setDirectoryURL:(NSURL *)u {
-    if (!u) return;
+    BOOL folder = NO;
+    if (!u || ![[NSFileManager defaultManager] fileExistsAtPath:u.path isDirectory:&folder] || !folder) return;
     if (_directoryURL && ![_directoryURL isEqual:u]) [_back addObject:_directoryURL];
     [self _bn_go:u];
 }

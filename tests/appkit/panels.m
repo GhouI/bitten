@@ -118,6 +118,7 @@ int main(void) {
     open.directoryURL = [NSURL fileURLWithPath:P(@"Folder") isDirectory:YES];
     [open beginWithCompletionHandler:^(NSModalResponse r) { got = r; }];
     key(open, 123, @"");
+    open.directoryURL = [NSURL fileURLWithPath:P(@"Nowhere") isDirectory:YES]; /* not there: it stays */
     CHECK([open.directoryURL.path isEqual:tmp]);
     key(open, 125, @"");
     key(open, 125, @"");
