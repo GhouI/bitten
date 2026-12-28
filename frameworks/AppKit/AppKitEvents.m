@@ -628,6 +628,7 @@ static void bn_tell_live_resize(NSView *v, BOOL start) {
     if (!bn_pending) bn_pending = [NSMutableArray array];
     NSDate *until = expiration ?: [NSDate distantPast];
     NSEvent *found = nil;
+    BOOL polled = NO;
     bn_tracking++;
     for (;;) {
         [NSApplication _bn_pumpDisplayEvents];
@@ -638,8 +639,10 @@ static void bn_tell_live_resize(NSView *v, BOOL start) {
                 break;
             }
         NSTimeInterval left = until.timeIntervalSinceNow;
-        if (found || left <= 0) break;
-        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:MIN(left, 0.01)]];
+        if (found || polled) break;
+        polled = left <= 0; /* timers and sources get a turn even without waiting */
+        [[NSRunLoop currentRunLoop] runMode:mode ?: NSDefaultRunLoopMode
+                                 beforeDate:[NSDate dateWithTimeIntervalSinceNow:MIN(MAX(left, 0), 0.01)]];
     }
     bn_tracking--;
     if (found && dequeue) [self _bn_setCurrentEvent:found];

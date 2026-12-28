@@ -46,6 +46,7 @@ BNWindowDepth NSBestDepth(NSString *space, NSInteger bps, NSInteger bpp, BOOL pl
     return BNDepth24RGB;
 }
 
+CFDataRef CGColorSpaceCopyICCData(CGColorSpaceRef space);
 @implementation NSScreen (BittenToolkit)
 + (BOOL)screensHaveSeparateSpaces { return YES; }
 - (int)depth { return BNDepth24RGB; }
@@ -313,7 +314,10 @@ static const char k_icc;
     if (self) put(self, &k_icc, [data copy]);
     return self;
 }
-- (NSData *)ICCProfileData { return get(self, &k_icc); }
+- (NSData *)ICCProfileData {
+    NSData *given = get(self, &k_icc);
+    return given ?: (__bridge_transfer NSData *)CGColorSpaceCopyICCData(self.CGColorSpace);
+}
 @end
 
 /* ---- cells and controls ---- */
