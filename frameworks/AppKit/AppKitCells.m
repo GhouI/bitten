@@ -817,7 +817,7 @@ PASS(BOOL, usesSingleLineMode, usesSingleLineMode, setUsesSingleLineMode)
     return self;
 }
 - (void)drawWithFrame:(NSRect)frame inView:(NSView *)view {
-    if (!self.isBezeled || _bezelStyle != NSTextFieldRoundedBezel) {
+    if (!self.isBezeled || self.bezelStyle != NSTextFieldRoundedBezel) {
         [super drawWithFrame:frame inView:view];
         return;
     }
