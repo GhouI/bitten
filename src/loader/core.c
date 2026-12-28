@@ -131,6 +131,10 @@ const char *dx_path(const char *path, char *buf, size_t buflen) {
         for (size_t i = 0; i < sizeof bundles / sizeof *bundles; i++)
             if (!access(bundles[i], R_OK)) return bundles[i];
     }
+    if ((!strncmp(path, "/System/Library/Fonts/", 22) || !strncmp(path, "/Library/Fonts/", 15)) && access(path, F_OK)) {
+        const char *font = dx_font_file(path);
+        if (font) return font;
+    }
     if (!root || path[0] != '/') return path;
     /* Only bitten's own read-only system files are redirected, and only
      * when the file really is in the framework root. Anything else,

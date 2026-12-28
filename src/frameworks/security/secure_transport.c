@@ -90,7 +90,7 @@ struct ssl_context {
     io_proc read, write;
     const void *connection;
     enum state state;
-    bool break_on_auth, told_auth;
+    bool break_on_auth, told_auth, unchecked;
     char *name;
     uint8_t record[MOST]; /* the one being read */
     size_t have;
@@ -156,6 +156,25 @@ static OSStatus d_SSLSetSessionOption(struct ssl_context *c, int option, Boolean
     return noErr;
 }
 DX_FN(SSLSetSessionOption);
+/* The older way to leave the server's certificates to the program. */
+static OSStatus d_SSLSetEnableCertVerify(struct ssl_context *c, Boolean on) {
+    if (!c) return PARAM;
+    c->unchecked = !on;
+    return noErr;
+}
+DX_FN(SSLSetEnableCertVerify);
+static OSStatus d_SSLNewContext(Boolean server, struct ssl_context **out) {
+    if (!out) return PARAM;
+    *out = d_SSLCreateContext(NULL, server ? 0 : CLIENT_SIDE, STREAM);
+    return *out ? noErr : server ? UNIMPLEMENTED : ALLOCATE;
+}
+DX_FN(SSLNewContext);
+static OSStatus d_SSLDisposeContext(struct ssl_context *c) {
+    if (!c) return PARAM;
+    d_CFRelease(c);
+    return noErr;
+}
+DX_FN(SSLDisposeContext);
 static OSStatus d_SSLSetCertificate(struct ssl_context *c, const struct cf_array *certificates) {
     if (!c) return PARAM;
     return certificates && d_CFArrayGetCount(certificates) ? UNIMPLEMENTED : noErr; /* no client certificates */
@@ -327,7 +346,7 @@ static OSStatus d_SSLHandshake(struct ssl_context *c) {
     if (!c || !c->read || !c->write) return PARAM;
     if (c->state == CLOSED || c->state == ABORTED) return CLOSED_ABORT;
     if (c->state == IDLE) {
-        o.SSL_set_verify(c->ssl, !c->break_on_auth, NULL);
+        o.SSL_set_verify(c->ssl, !c->break_on_auth && !c->unchecked, NULL);
         if (c->name) {
             void *param = o.SSL_get0_param(c->ssl);
             if (!o.X509_VERIFY_PARAM_set1_ip_asc(param, c->name)) { /* a name, then */
@@ -459,3 +478,20 @@ static OSStatus d_SSLCopyPeerTrust(struct ssl_context *c, const void **trust) {
     return status;
 }
 DX_FN(SSLCopyPeerTrust);
+static OSStatus d_SSLCopyPeerCertificates(struct ssl_context *c, const struct cf_array **certificates) {
+    const void *trust = NULL;
+    if (!certificates) return PARAM;
+    *certificates = NULL;
+    OSStatus status = d_SSLCopyPeerTrust(c, &trust);
+    if (status || !trust) return status;
+    CFIndex (*count)(const void *) = dx_registry_lookup("_SecTrustGetCertificateCount");
+    const void *(*at)(const void *, CFIndex) = dx_registry_lookup("_SecTrustGetCertificateAtIndex");
+    CFIndex n = count(trust);
+    const void **all = calloc((size_t)n + 1, sizeof *all);
+    for (CFIndex i = 0; all && i < n; i++) all[i] = at(trust, i);
+    if (all) *certificates = d_CFArrayCreate(NULL, all, n, &d_kCFTypeArrayCallBacks);
+    free(all);
+    d_CFRelease(trust);
+    return *certificates ? noErr : ALLOCATE;
+}
+DX_FN(SSLCopyPeerCertificates);

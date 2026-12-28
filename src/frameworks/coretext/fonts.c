@@ -232,3 +232,22 @@ struct ttf *ct_face_covering(const struct ttf *of, uint32_t c) {
     pthread_mutex_unlock(&lock);
     return found ? found : (struct ttf *)of;
 }
+
+/* ---- Apple's font files --------------------------------------------------------- */
+
+/* The installed file that stands in for a font file of macOS's that a program
+ * opens by path (/System/Library/Fonts/HelveticaNeue.dfont), or NULL. */
+const char *dx_font_file(const char *path) {
+    static const char *const names[] = {"Helvetica", "Arial", "LucidaGrande", "SFNS", "Geneva", "Verdana", "Tahoma", "Menlo", "Monaco",
+                                        "SFMono", "Courier", "Andale Mono", "Times", "Georgia", "NewYork", "Palatino"};
+    const char *name = strrchr(path, '/') + 1;
+    if (!font_file(name) && !strstr(name, ".dfont")) return NULL;
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+        if (!starts(name, names[i])) continue;
+        char plain[128];
+        snprintf(plain, sizeof plain, "%.*s", (int)(strrchr(name, '.') - name), name);
+        const struct ttf *f = ct_face_for_name(plain);
+        return f ? f->path : NULL;
+    }
+    return NULL;
+}

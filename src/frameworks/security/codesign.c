@@ -372,6 +372,11 @@ static OSStatus d_SecItemImport(const void *data, const void *filename, int *for
     return data ? ERR_UNIMPLEMENTED : ERR_PARAM;
 }
 DX_FN(SecItemImport);
+static OSStatus d_SecItemExport(const void *items, uint32_t format, uint32_t flags, const void *params, const void **out) {
+    if (out) *out = NULL;
+    return ERR_UNIMPLEMENTED;
+}
+DX_FN(SecItemExport);
 
 struct sec_access_control {
     struct cf_object base;

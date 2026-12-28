@@ -70,6 +70,7 @@ CFAbsoluteTime CFRunLoopGetNextTimerFireDate(CFRunLoopRef, CFRunLoopMode);
 
 int CGLChoosePixelFormat(const unsigned *, CGLPixelFormatObj *, int *);
 void glClearColor(float, float, float, float);
+void glGetIntegerv(unsigned, int *);
 void glClear(unsigned);
 
 enum { W = 120, H = 120 };
@@ -170,10 +171,21 @@ static void older_calls(void) {
 
 @interface Red : CAOpenGLLayer
 @end
+/* Stands in for the view that shows the layer. */
+@interface Shower : NSObject <CALayerDelegate> {
+  @public
+    int told;
+}
+@end
+@implementation Shower
+- (void)_bn_layersChanged { told++; }
+@end
+static int viewport[4];
 @implementation Red
 - (void)drawInCGLContext:(CGLContextObj)context pixelFormat:(CGLPixelFormatObj)format forLayerTime:(CFTimeInterval)time
              displayTime:(const struct CVTimeStamp *)stamp {
-    glClearColor(1, 0, 0, 1);
+    glGetIntegerv(0x0BA2, viewport);
+    glClearColor(1, 0, 0, self.opaque ? 0 : 1);
     glClear(0x4000);
 }
 @end
@@ -190,6 +202,18 @@ static void gl_layer(void) {
     memset(pixels, 0, sizeof pixels);
     CGContextDrawImage(cg, CGRectMake(0, 0, 40, 30), frame);
     CHECK((pixels[(H - 10) * W + 10] & 0xffffff) == 0xff);
+    CHECK(!viewport[0] && !viewport[1] && viewport[2] == 40 && viewport[3] == 30);
+    /* VLC draws each frame by calling display itself: it must show. */
+    Shower *view = [Shower new];
+    layer.delegate = view;
+    [layer display];
+    CHECK(view->told == 1);
+    layer.opaque = YES; /* what it leaves in alpha is then no matter */
+    [layer display];
+    memset(pixels, 0, sizeof pixels);
+    CGContextDrawImage(cg, CGRectMake(0, 0, 40, 30), (__bridge CGImageRef)layer.contents);
+    CHECK((pixels[(H - 10) * W + 10] & 0xffffff) == 0xff);
+    layer.delegate = nil;
 }
 
 int main(void) {

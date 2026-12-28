@@ -349,7 +349,9 @@ static const char kCellKey; /* a control's cell */
 /* (A pop-up button's state is kept by its cell already.) */
 #define OWNER_CLASS NSButton
 #define OWNER ((NSButton *)([self isKindOfClass:[NSPopUpButtonCell class]] ? nil : owner_of(self, [NSButton class])))
-@implementation NSButtonCell
+@implementation NSButtonCell {
+    NSString *_keyEquivalent; /* without a button */
+}
 PASS(NSImage *, image, image, setImage)
 PASS(NSControlStateValue, state, state, setState)
 PASS(NSFont *, font, font, setFont)
@@ -368,6 +370,14 @@ PASS(NSFont *, font, font, setFont)
     NSButton *b = OWNER;
     return b ? b.title : [super stringValue];
 }
+- (NSString *)keyEquivalent {
+    NSButton *b = OWNER;
+    return b ? b.keyEquivalent : _keyEquivalent;
+}
+- (void)setKeyEquivalent:(NSString *)key {
+    _keyEquivalent = [key copy];
+    OWNER.keyEquivalent = key;
+}
 - (NSAttributedString *)attributedTitle {
     NSButton *b = OWNER;
     return b ? b.attributedTitle : self.attributedStringValue;
@@ -382,7 +392,7 @@ PASS(NSFont *, font, font, setFont)
 @synthesize bezelStyle = _bezelStyle, imagePosition = _imagePosition, alternateTitle = _alternateTitle,
             alternateImage = _alternateImage, backgroundColor = _backgroundColor,
             imageDimsWhenDisabled = _imageDimsWhenDisabled,
-            showsBorderOnlyWhileMouseInside = _showsBorderOnlyWhileMouseInside, keyEquivalent = _keyEquivalent,
+            showsBorderOnlyWhileMouseInside = _showsBorderOnlyWhileMouseInside,
             keyEquivalentModifierMask = _keyEquivalentModifierMask;
 - (NSButtonType)_bn_buttonType {
     return (NSButtonType)[objc_getAssociatedObject(self, @selector(setButtonType:)) integerValue];
@@ -536,11 +546,25 @@ PASS(NSFont *, font, font, setFont)
     if (!self._bn_isCheck) return r;
     return NSMakeRect(r.origin.x + 20, r.origin.y, MAX(0, r.size.width - 20), r.size.height);
 }
+/* The push button Return presses, or one that is on: Qt draws its default
+ * button so. */
+- (BOOL)_bn_isAccented {
+    return self.isEnabled && !_backgroundColor &&
+           ([self.keyEquivalent isEqualToString:@"\r"] ||
+            (self.bezelStyle == NSBezelStylePush && self.state == NSControlStateValueOn));
+}
 - (void)drawBezelWithFrame:(NSRect)frame inView:(NSView *)controlView {
     if (self.isTransparent || self._bn_isCheck) return;
     if (self._bn_themed == BNThemedDisclosure && [self _bn_drawThemed:BNThemedDisclosure inFrame:frame]) return;
     if (!self.isBordered) return;
-    [(_backgroundColor ?: [NSColor controlColor]) setFill];
+    /* A push button's frame leaves room around its bezel, which has one height
+     * for each control size; toolkits place their labels by that. */
+    CGFloat height = self.controlSize == NSControlSizeSmall ? 19 : self.controlSize == NSControlSizeMini ? 16 : 22;
+    if (self.bezelStyle == NSBezelStylePush && frame.size.height > height + 6)
+        frame = NSInsetRect(frame, 6, (frame.size.height - height) / 2);
+    NSColor *face = _backgroundColor ?: self._bn_isAccented ? NSColor.controlAccentColor : NSColor.controlColor;
+    if (self.isHighlighted) face = [face blendedColorWithFraction:0.15 ofColor:NSColor.blackColor];
+    [face setFill];
     NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame, 0.5, 0.5) xRadius:5 yRadius:5];
     [p fill];
     [[NSColor colorWithWhite:0 alpha:0.15] setStroke];
@@ -569,8 +593,14 @@ PASS(NSFont *, font, font, setFont)
     NSImage *img = self.state == NSControlStateValueOn && _alternateImage ? _alternateImage : self.image;
     if (self._bn_isCheck) [self _bn_drawThemed:self._bn_themed inFrame:cellFrame];
     else if (img && _imagePosition != NSNoImage) [self drawImage:img withFrame:[self imageRectForBounds:cellFrame] inView:controlView];
-    if (self.stringValue.length && _imagePosition != NSImageOnly)
-        [self drawTitle:[self _bn_displayString] withFrame:[self titleRectForBounds:cellFrame] inView:controlView];
+    if (!self.stringValue.length || _imagePosition == NSImageOnly) return;
+    NSAttributedString *title = [self _bn_displayString];
+    if (self.isBordered && !self._bn_isCheck && self._bn_isAccented && title.length) {
+        NSMutableAttributedString *light = [title mutableCopy];
+        [light addAttribute:NSForegroundColorAttributeName value:NSColor.whiteColor range:NSMakeRange(0, title.length)];
+        title = light;
+    }
+    [self drawTitle:title withFrame:[self titleRectForBounds:cellFrame] inView:controlView];
 }
 @end
 

@@ -478,6 +478,13 @@ static void autoresize(CGFloat old, CGFloat new, unsigned mask, CGFloat *origin,
 }
 - (CGRect)convertRect:(CGRect)r fromLayer:(CALayer *)l { return l ? [l convertRect:r toLayer:self] :
     CGRectApplyAffineTransform(r, CGAffineTransformInvert([self _bn_toRoot])); }
+/* What a scroll layer around it leaves of it. */
+- (CGRect)visibleRect {
+    for (CALayer *l = self.superlayer; l; l = l.superlayer)
+        if ([l isKindOfClass:NSClassFromString(@"CAScrollLayer")])
+            return CGRectIntersection(_bounds, [self convertRect:l.bounds fromLayer:l]);
+    return _bounds;
+}
 - (BOOL)containsPoint:(CGPoint)p { return CGRectContainsPoint(_bounds, p); }
 /* p is in the superlayer's coordinates. */
 - (CALayer *)hitTest:(CGPoint)p {
