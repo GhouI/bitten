@@ -42,10 +42,29 @@ static NSString *env_locale(void) {
 + (NSLocale *)currentLocale { return [self localeWithLocaleIdentifier:env_locale()]; }
 + (NSLocale *)autoupdatingCurrentLocale { return [self currentLocale]; }
 + (NSLocale *)systemLocale { return [self localeWithLocaleIdentifier:@""]; }
-+ (NSArray<NSString *> *)availableLocaleIdentifiers { return @[ @"en_US", @"en_GB", @"de_DE", @"fr_FR", @"ja_JP" ]; }
++ (NSArray<NSString *> *)availableLocaleIdentifiers {
+    return (__bridge_transfer NSArray<NSString *> *)CFLocaleCopyAvailableLocaleIdentifiers() ?: @[];
+}
++ (NSArray<NSString *> *)ISOLanguageCodes {
+    return (__bridge_transfer NSArray<NSString *> *)CFLocaleCopyISOLanguageCodes() ?: @[];
+}
++ (NSArray<NSString *> *)ISOCountryCodes {
+    return (__bridge_transfer NSArray<NSString *> *)CFLocaleCopyISOCountryCodes() ?: @[];
+}
++ (NSArray<NSString *> *)ISOCurrencyCodes {
+    return (__bridge_transfer NSArray<NSString *> *)CFLocaleCopyISOCurrencyCodes() ?: @[];
+}
++ (NSArray<NSString *> *)commonISOCurrencyCodes {
+    return (__bridge_transfer NSArray<NSString *> *)CFLocaleCopyCommonISOCurrencyCodes() ?: @[];
+}
++ (NSLocaleLanguageDirection)characterDirectionForLanguage:(NSString *)language {
+    return (NSLocaleLanguageDirection)CFLocaleGetLanguageCharacterDirection((__bridge CFStringRef)language);
+}
++ (NSLocaleLanguageDirection)lineDirectionForLanguage:(NSString *)language {
+    return (NSLocaleLanguageDirection)CFLocaleGetLanguageLineDirection((__bridge CFStringRef)language);
+}
 + (NSArray<NSString *> *)preferredLanguages {
-    NSString *l = env_locale();
-    return @[ [l stringByReplacingOccurrencesOfString:@"_" withString:@"-"] ];
+    return (__bridge_transfer NSArray<NSString *> *)CFLocaleCopyPreferredLanguages() ?: @[ @"en-US" ];
 }
 - (NSString *)languageCode {
     NSString *i = self.localeIdentifier;

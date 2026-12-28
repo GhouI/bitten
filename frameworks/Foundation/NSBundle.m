@@ -291,43 +291,94 @@ static NSDictionary *read_table(NSString *path) {
 
 /* ---- resources ---- */
 
-- (NSArray<NSString *> *)_searchDirectories:(NSString *)subpath {
-    NSString *base = self.resourcePath;
-    if (subpath.length) base = [base stringByAppendingPathComponent:subpath];
-    NSString *dev = [self.developmentLocalization stringByAppendingPathExtension:@"lproj"];
-    return @[ base, [base stringByAppendingPathComponent:dev], [base stringByAppendingPathComponent:@"Base.lproj"] ];
+- (NSArray<NSString *> *)_searchDirectories:(NSString *)subpath localization:(NSString *)localization {
+    NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+    NSString *root = self.resourcePath;
+    NSString *base = subpath.length ? [root stringByAppendingPathComponent:subpath] : root;
+    if (!localization.length) [dirs addObject:base];
+    NSMutableArray<NSString *> *langs = [NSMutableArray array];
+    if (localization.length) {
+        [langs addObject:localization];
+    } else {
+        NSArray<NSString *> *avail = self.localizations;
+        if (avail.count) {
+            NSArray<NSString *> *pref = [NSBundle preferredLocalizationsFromArray:avail];
+            for (NSString *l in pref)
+                if (![langs containsObject:l]) [langs addObject:l];
+        }
+        NSString *dev = self.developmentLocalization;
+        if (dev.length && ![langs containsObject:dev]) [langs addObject:dev];
+        if (![langs containsObject:@"Base"]) [langs addObject:@"Base"];
+    }
+    for (NSString *lang in langs) {
+        NSString *lproj = [lang stringByAppendingPathExtension:@"lproj"];
+        NSString *top = [root stringByAppendingPathComponent:lproj];
+        if (subpath.length) top = [top stringByAppendingPathComponent:subpath];
+        if (![dirs containsObject:top]) [dirs addObject:top];
+        if (subpath.length) {
+            NSString *nested = [base stringByAppendingPathComponent:lproj];
+            if (![dirs containsObject:nested]) [dirs addObject:nested];
+        }
+    }
+    return dirs;
 }
-- (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext inDirectory:(NSString *)subpath {
-    NSString *file = name ?: @"";
-    if (ext.length) file = [file stringByAppendingPathExtension:ext];
-    if (!file.length) return nil;
-    for (NSString *dir in [self _searchDirectories:subpath]) {
+- (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext inDirectory:(NSString *)subpath
+              forLocalization:(NSString *)localization {
+    if ([ext hasPrefix:@"."]) ext = [ext substringFromIndex:1];
+    if (!name.length && !ext.length) return nil;
+    NSArray<NSString *> *dirs = [self _searchDirectories:subpath localization:localization];
+    if (!name.length) {
+        for (NSString *dir in dirs) {
+            for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL])
+                if ([f.pathExtension isEqualToString:ext]) return [dir stringByAppendingPathComponent:f];
+        }
+        return nil;
+    }
+    NSString *file = ext.length ? [name stringByAppendingPathExtension:ext] : name;
+    for (NSString *dir in dirs) {
         NSString *p = [dir stringByAppendingPathComponent:file];
         if (exists(p)) return p;
     }
     return nil;
 }
-- (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext {
-    return [self pathForResource:name ofType:ext inDirectory:nil];
+- (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext inDirectory:(NSString *)subpath {
+    return [self pathForResource:name ofType:ext inDirectory:subpath forLocalization:nil];
 }
-- (NSArray<NSString *> *)pathsForResourcesOfType:(NSString *)ext inDirectory:(NSString *)subpath {
+- (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext {
+    return [self pathForResource:name ofType:ext inDirectory:nil forLocalization:nil];
+}
+- (NSArray<NSString *> *)pathsForResourcesOfType:(NSString *)ext inDirectory:(NSString *)subpath
+                                 forLocalization:(NSString *)localization {
+    if ([ext hasPrefix:@"."]) ext = [ext substringFromIndex:1];
     NSMutableArray *out = [NSMutableArray array];
-    for (NSString *dir in [self _searchDirectories:subpath])
+    for (NSString *dir in [self _searchDirectories:subpath localization:localization])
         for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL])
             if (!ext.length || [f.pathExtension isEqualToString:ext]) [out addObject:[dir stringByAppendingPathComponent:f]];
     return out;
 }
-- (NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext subdirectory:(NSString *)subpath {
-    NSString *p = [self pathForResource:name ofType:ext inDirectory:subpath];
+- (NSArray<NSString *> *)pathsForResourcesOfType:(NSString *)ext inDirectory:(NSString *)subpath {
+    return [self pathsForResourcesOfType:ext inDirectory:subpath forLocalization:nil];
+}
+- (NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext subdirectory:(NSString *)subpath
+             localization:(NSString *)localization {
+    NSString *p = [self pathForResource:name ofType:ext inDirectory:subpath forLocalization:localization];
     return p ? [NSURL fileURLWithPath:p] : nil;
 }
+- (NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext subdirectory:(NSString *)subpath {
+    return [self URLForResource:name withExtension:ext subdirectory:subpath localization:nil];
+}
 - (NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext {
-    return [self URLForResource:name withExtension:ext subdirectory:nil];
+    return [self URLForResource:name withExtension:ext subdirectory:nil localization:nil];
+}
+- (NSArray<NSURL *> *)URLsForResourcesWithExtension:(NSString *)ext subdirectory:(NSString *)subpath
+                                       localization:(NSString *)localization {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *p in [self pathsForResourcesOfType:ext inDirectory:subpath forLocalization:localization])
+        [out addObject:[NSURL fileURLWithPath:p]];
+    return out;
 }
 - (NSArray<NSURL *> *)URLsForResourcesWithExtension:(NSString *)ext subdirectory:(NSString *)subpath {
-    NSMutableArray *out = [NSMutableArray array];
-    for (NSString *p in [self pathsForResourcesOfType:ext inDirectory:subpath]) [out addObject:[NSURL fileURLWithPath:p]];
-    return out;
+    return [self URLsForResourcesWithExtension:ext subdirectory:subpath localization:nil];
 }
 
 - (NSDictionary *)_table:(NSString *)table {
