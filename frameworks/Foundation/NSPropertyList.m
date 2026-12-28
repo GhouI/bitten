@@ -566,4 +566,11 @@ static NSData *bplist_write(id plist) {
     NSMutableString *scratch = [NSMutableString string];
     return xml_write(scratch, plist, 0);
 }
++ (id)propertyListFromData:(NSData *)data mutabilityOption:(NSPropertyListMutabilityOptions)options
+                    format:(NSPropertyListFormat *)format errorDescription:(NSString **)description {
+    __autoreleasing NSError *error = nil;
+    id list = data ? [self propertyListWithData:data options:options format:format error:&error] : nil;
+    if (description) *description = list ? nil : error.localizedDescription ?: @"no data";
+    return list;
+}
 @end

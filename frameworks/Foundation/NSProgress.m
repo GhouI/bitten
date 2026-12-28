@@ -3,6 +3,8 @@
 
 #import <Foundation/Foundation.h>
 
+NSString *const NSProgressKindFile = @"NSProgressKindFile";
+
 @implementation NSProgress {
     int64_t _total, _completed;
     BOOL _cancelled, _paused, _cancellable, _pausable;

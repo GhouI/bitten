@@ -299,6 +299,14 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
     for (NSUInteger i = 0; i + 1 < parts.count; i++) target = [target valueForKey:parts[i]];
     [target setValue:value forKey:parts.lastObject];
 }
+- (NSDictionary<NSString *, id> *)dictionaryWithValuesForKeys:(NSArray<NSString *> *)keys {
+    NSMutableDictionary *values = [NSMutableDictionary dictionary];
+    for (NSString *key in keys) values[key] = [self valueForKey:key] ?: [NSNull null];
+    return values;
+}
+- (void)setValuesForKeysWithDictionary:(NSDictionary<NSString *, id> *)values {
+    for (NSString *key in values) [self setValue:values[key] == [NSNull null] ? nil : values[key] forKey:key];
+}
 @end
 
 

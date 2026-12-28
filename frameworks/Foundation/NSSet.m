@@ -100,6 +100,9 @@ static id make_set(id self, const id __unsafe_unretained objects[], NSUInteger c
     [s appendString:@"\n)}"];
     return s;
 }
+- (NSArray *)sortedArrayUsingDescriptors:(NSArray *)sortDescriptors {
+    return [self.allObjects sortedArrayUsingDescriptors:sortDescriptors];
+}
 @end
 
 @implementation NSMutableSet (Foundation)

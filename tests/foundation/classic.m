@@ -1,4 +1,4 @@
-// Older Foundation calls (NSClassicExtras.m), type identifiers (UTType.m)
+// Older Foundation calls, type identifiers (UTType.m)
 // and IOSurface.
 #import <Foundation/Foundation.h>
 #include <stdio.h>

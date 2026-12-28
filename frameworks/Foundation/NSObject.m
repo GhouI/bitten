@@ -64,6 +64,9 @@ static void unrecognized(id self, SEL selector) {
 }
 @end
 
+extern void *malloc_default_zone(void);
+void *NSDefaultMallocZone(void) { return malloc_default_zone(); }
+
 NSString *NSStringFromClass(Class cls) { return cls ? [NSString stringWithUTF8String:class_getName(cls)] : nil; }
 NSString *NSStringFromSelector(SEL sel) { return sel ? [NSString stringWithUTF8String:sel_getName(sel)] : nil; }
 NSString *NSStringFromProtocol(Protocol *proto) {
