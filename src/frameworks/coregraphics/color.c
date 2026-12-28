@@ -297,6 +297,7 @@ static struct cg_color *color_new(struct cg_colorspace *space, const CGFloat *c)
 void cg_color_rgba(const struct cg_color *color, CGFloat out[4]) {
     if (!color) { out[0] = out[1] = out[2] = 0; out[3] = 1; return; }
     cg_space_to_rgba(color->space, color->c, out);
+    out[3] = out[3] < 0 ? 0 : out[3] > 1 ? 1 : out[3];
 }
 
 static struct cg_color *d_CGColorCreate(struct cg_colorspace *space, const CGFloat *components) {
