@@ -684,3 +684,54 @@ static uint8_t d_UAZoomEnabled(void) { return 0; }
 DX_FN(UAZoomEnabled);
 static OSStatus d_UAZoomChangeFocus(const void *focus, const void *highlight, uint32_t type) { return 0; }
 DX_FN(UAZoomChangeFocus);
+
+/* ---- Launch Services by file reference ---- */
+
+struct item_info { uint32_t flags, type, creator; const void *extension; };
+static OSStatus d_LSCopyItemInfoForRef(const struct fs_ref *ref, uint32_t which, struct item_info *out) {
+    enum { WantExtension = 1, PlainFile = 1, Package = 2, Application = 4, Container = 8, Invisible = 0x40 };
+    const char *p = path_of(ref);
+    struct stat st;
+    if (!p || stat(p, &st)) return fnfErr;
+    if (!out) return paramErr;
+    *out = (struct item_info){0};
+    const char *name = strrchr(p, '/') ? strrchr(p, '/') + 1 : p, *dot = strrchr(name, '.');
+    if (dot == name || (dot && !dot[1])) dot = NULL;
+    out->flags = !S_ISDIR(st.st_mode) ? PlainFile : dot && !strcmp(dot, ".app") ? Package | Application | Container : Container;
+    if (*name == '.') out->flags |= Invisible;
+    if (which & WantExtension && dot) out->extension = d_CFStringCreateWithCString(NULL, dot + 1, 0x08000100 /* UTF-8 */);
+    return noErr;
+}
+DX_FN(LSCopyItemInfoForRef);
+static OSStatus d_LSCopyDisplayNameForRef(const struct fs_ref *ref, const void **out) {
+    const char *p = path_of(ref);
+    if (!out) return paramErr;
+    *out = NULL;
+    if (!p) return fnfErr;
+    const char *name = strrchr(p, '/') && p[1] ? strrchr(p, '/') + 1 : p;
+    *out = d_CFStringCreateWithCString(NULL, name, 0x08000100 /* UTF-8 */);
+    return *out ? noErr : memFullErr;
+}
+DX_FN(LSCopyDisplayNameForRef);
+static OSErr d_FSResolveAliasFileWithMountFlags(struct fs_ref *ref, Boolean chains, Boolean *dir, Boolean *aliased, unsigned long flags) {
+    (void)flags;
+    return d_FSResolveAliasFile(ref, chains, dir, aliased);
+}
+DX_FN(FSResolveAliasFileWithMountFlags);
+static OSStatus d_LSOpenURLsWithRole(const void *urls, uint32_t roles, const void *event, const void *params, void *processes, CFIndex limit) {
+    (void)roles; (void)event; (void)params;
+    if (processes && limit > 0) memset(processes, 0, 8 * (size_t)limit);
+    CFIndex n = urls ? d_CFArrayGetCount(urls) : 0;
+    OSStatus status = n ? noErr : paramErr;
+    for (CFIndex i = 0; i < n && !status; i++) status = d_LSOpenCFURLRef(d_CFArrayGetValueAtIndex(urls, i), NULL);
+    return status;
+}
+DX_FN(LSOpenURLsWithRole);
+static const void *d_CSCopyMachineName(void) {
+    char name[256] = "";
+    gethostname(name, sizeof name - 1);
+    char *dot = strchr(name, '.');
+    if (dot) *dot = 0;
+    return d_CFStringCreateWithCString(NULL, name, 0x08000100 /* UTF-8 */);
+}
+DX_FN(CSCopyMachineName);

@@ -135,18 +135,10 @@ static int d_task_get_special_port(uint32_t task, int which, uint32_t *port) {
 }
 DX_FN(task_get_special_port);
 
-/* Another thread cannot be stopped or inspected from here. */
-static int thread_unsupported(uint32_t thread) { (void)thread; return KERN_NOT_SUPPORTED; }
-DX_EXPORT("_thread_suspend", thread_unsupported);
-DX_EXPORT("_thread_resume", thread_unsupported);
-DX_EXPORT("_task_suspend", thread_unsupported);
-DX_EXPORT("_task_resume", thread_unsupported);
-static int d_thread_get_state(uint32_t thread, int flavor, void *state, uint32_t *count) {
-    (void)thread; (void)flavor; (void)state;
-    if (count) *count = 0;
-    return KERN_NOT_SUPPORTED;
-}
-DX_FN(thread_get_state);
+/* A task that stopped itself could not start itself again. */
+static int task_unsupported(uint32_t task) { (void)task; return KERN_NOT_SUPPORTED; }
+DX_EXPORT("_task_suspend", task_unsupported);
+DX_EXPORT("_task_resume", task_unsupported);
 
 /* The kernel hands lists back in memory the caller frees with vm_deallocate. */
 static int d_task_threads(uint32_t task, uint32_t **threads, uint32_t *count) {

@@ -389,6 +389,8 @@ static uint8_t d_AXIsProcessTrustedWithOptions(CFTypeRef options) {
 }
 DX_FN(AXIsProcessTrustedWithOptions);
 
+static int32_t d_AXUIElementPostKeyboardEvent(CFTypeRef application, uint16_t character, uint16_t key, uint8_t down) { return 0; }
+DX_FN(AXUIElementPostKeyboardEvent);
 static CFTypeRef d_AXUIElementCreateSystemWide(void) { return NULL; }
 DX_FN(AXUIElementCreateSystemWide);
 

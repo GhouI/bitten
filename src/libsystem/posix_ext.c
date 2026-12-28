@@ -343,6 +343,10 @@ extern unsigned __int128 __umodti3(unsigned __int128, unsigned __int128);
 extern __int128 __divti3(__int128, __int128);
 extern __int128 __modti3(__int128, __int128);
 DX_PASS(__udivti3); DX_PASS(__umodti3); DX_PASS(__divti3); DX_PASS(__modti3);
+extern __int128 __fixdfti(double);
+extern unsigned __int128 __fixunsdfti(double);
+extern double __floattidf(__int128), __floatuntidf(unsigned __int128);
+DX_PASS(__fixdfti); DX_PASS(__fixunsdfti); DX_PASS(__floattidf); DX_PASS(__floatuntidf);
 
 static int d___darwin_check_fd_set_overflow(int fd, const void *set, int unlimited) {
     (void)set;

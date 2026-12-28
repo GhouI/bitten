@@ -665,3 +665,12 @@ static void d_gluNextContour(struct tess *t, unsigned type) {
     d_gluTessBeginContour(t);
 }
 DX_FN(gluNextContour);
+
+static unsigned char d_gluCheckExtension(const unsigned char *name, const unsigned char *all) {
+    const char *want = (const char *)name, *list = (const char *)all;
+    size_t n = want ? strlen(want) : 0;
+    for (const char *p = list; n && p && (p = strstr(p, want)); p += n)
+        if ((p == list || p[-1] == ' ') && (!p[n] || p[n] == ' ')) return 1;
+    return 0;
+}
+DX_FN(gluCheckExtension);

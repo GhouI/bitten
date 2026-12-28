@@ -105,7 +105,6 @@ static void install(struct dx_thread *t) {
     t->tsd[0] = t;
     t->tsd[1] = &t->d_errno;
     t->host = (unsigned long)pthread_self();
-    t->tid = (uint64_t)syscall(SYS_gettid);
     pthread_attr_t a;
     if (pthread_getattr_np(pthread_self(), &a) == 0) {
         void *addr;
@@ -117,6 +116,7 @@ static void install(struct dx_thread *t) {
         }
         pthread_attr_destroy(&a);
     }
+    __atomic_store_n(&t->tid, (uint64_t)syscall(SYS_gettid), __ATOMIC_RELEASE);
     if (syscall(SYS_arch_prctl, ARCH_SET_GS, (unsigned long)t) != 0)
         dx_fatal("arch_prctl(ARCH_SET_GS) failed: %s", strerror(errno));
     self_block = t;
@@ -351,6 +351,16 @@ static int d_pthread_attr_set_qos_class_np(struct d_attr *a, int qos, int rel) {
 DX_FN(pthread_attr_set_qos_class_np);
 static int d_pthread_set_qos_class_self_np(int qos, int rel) { (void)qos; (void)rel; return 0; }
 DX_FN(pthread_set_qos_class_self_np);
+static int d_pthread_get_qos_class_np(pthread_t thread, int *qos, int *rel) {
+    (void)thread;
+    if (qos) *qos = 0x15; /* QOS_CLASS_DEFAULT */
+    if (rel) *rel = 0;
+    return 0;
+}
+DX_FN(pthread_get_qos_class_np);
+/* Asked by thread-local destructors, of code that would not run then. */
+static int d_pthread_self_is_exiting_np(void) { return 0; }
+DX_FN(pthread_self_is_exiting_np);
 
 /* ---- create / join ---------------------------------------------------- */
 
@@ -475,17 +485,23 @@ static void d_pthread_exit(void *v) {
 DX_FN(pthread_exit);
 static int d_pthread_main_np(void) { return dx_thread_self() == main_thread; }
 DX_FN(pthread_main_np);
-static void *d_pthread_get_stackaddr_np(struct dx_thread *t) { return t ? t->stack_hi : NULL; }
+/* A thread finds out its id and stack itself as it starts, and its creator
+ * may ask before that. */
+static struct dx_thread *started(struct dx_thread *t) {
+    while (t && !__atomic_load_n(&t->tid, __ATOMIC_ACQUIRE)) sched_yield();
+    return t;
+}
+static void *d_pthread_get_stackaddr_np(struct dx_thread *t) { return started(t) ? t->stack_hi : NULL; }
 DX_FN(pthread_get_stackaddr_np);
-static size_t d_pthread_get_stacksize_np(struct dx_thread *t) { return t ? t->stack_size : 0; }
+static size_t d_pthread_get_stacksize_np(struct dx_thread *t) { return started(t) ? t->stack_size : 0; }
 DX_FN(pthread_get_stacksize_np);
 static int d_pthread_threadid_np(struct dx_thread *t, uint64_t *id) {
     if (!t) t = dx_thread_self();
-    *id = t->tid;
+    *id = started(t)->tid;
     return 0;
 }
 DX_FN(pthread_threadid_np);
-static unsigned d_pthread_mach_thread_np(struct dx_thread *t) { return t ? (unsigned)t->tid : 0; }
+static unsigned d_pthread_mach_thread_np(struct dx_thread *t) { return started(t) ? (unsigned)t->tid : 0; }
 DX_FN(pthread_mach_thread_np);
 static struct dx_thread *d_pthread_from_mach_thread_np(unsigned port) {
     pthread_mutex_lock(&running_lock);

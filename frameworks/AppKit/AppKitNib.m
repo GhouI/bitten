@@ -1342,4 +1342,17 @@ void _bn_load_main_nib_or_storyboard(NSApplication *app) {
     if (!p) return NO;
     return _bn_load_nib_at_path(p, owner, topLevelObjects);
 }
+/* The table gives the owner and takes the objects at the top level. */
++ (BOOL)loadNibFile:(NSString *)path externalNameTable:(NSDictionary *)table withZone:(void *)zone {
+    if (!path.length) return NO;
+    NSArray *top = nil;
+    BOOL ok = _bn_load_nib_at_path(path, table[@"NSOwner"], &top);
+    id list = table[@"NSTopLevelObjects"];
+    if ([list isKindOfClass:[NSMutableArray class]]) [list addObjectsFromArray:top ?: @[]];
+    return ok;
+}
+- (BOOL)loadNibFile:(NSString *)name externalNameTable:(NSDictionary *)table withZone:(void *)zone {
+    NSString *path = name.length ? [self pathForResource:name.stringByDeletingPathExtension ofType:@"nib"] : nil;
+    return [NSBundle loadNibFile:path externalNameTable:table withZone:zone];
+}
 @end
