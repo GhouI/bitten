@@ -1,21 +1,9 @@
 /* Older Foundation methods that programs still send: string comparison and
- * search over a range, canonical composition, whole-array sorting by
+ * search over a range, whole-array sorting by
  * selector, UUID bytes, time zone names and file-reference URLs. */
 #import "FoundationInternal.h"
 
-char *_bn_normalize(const char *s, int form);
-static NSString *normalized(NSString *s, int form) {
-    const char *utf8 = s.UTF8String;
-    char *n = utf8 ? _bn_normalize(utf8, form) : NULL;
-    NSString *out = n ? @(n) : nil;
-    free(n);
-    return out ?: [s copy];
-}
 @implementation NSString (BittenClassic)
-- (NSString *)precomposedStringWithCanonicalMapping { return normalized(self, 0); }
-- (NSString *)decomposedStringWithCanonicalMapping { return normalized(self, 1); }
-- (NSString *)precomposedStringWithCompatibilityMapping { return normalized(self, 2); }
-- (NSString *)decomposedStringWithCompatibilityMapping { return normalized(self, 3); }
 - (NSComparisonResult)compare:(NSString *)other options:(NSStringCompareOptions)options range:(NSRange)range {
     return [[self substringWithRange:range] compare:other options:options];
 }

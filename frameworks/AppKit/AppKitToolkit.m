@@ -96,7 +96,6 @@ CFDataRef CGColorSpaceCopyICCData(CGColorSpaceRef space);
           timestamp:(NSTimeInterval)time windowNumber:(NSInteger)number;
 @end
 @implementation NSEvent (BittenToolkit)
-- (short)subtype { return 0; } /* NSEventSubtypeMouseEvent, for what is not one of the kinds above */
 - (id)copyWithZone:(NSZone *)zone { return self; } /* events never change */
 + (NSEvent *)otherEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)flags
                       timestamp:(NSTimeInterval)time windowNumber:(NSInteger)number context:(id)context
@@ -162,8 +161,6 @@ UP(touchesEndedWithEvent) UP(touchesCancelledWithEvent) UP(pressureChangeWithEve
 
 @implementation NSView (BittenToolkit)
 KEEP_NUM(NSUInteger, allowedTouchTypes, setAllowedTouchTypes, 0, unsignedIntegerValue)
-KEEP_NUM(BOOL, wantsBestResolutionOpenGLSurface, setWantsBestResolutionOpenGLSurface, NO, boolValue)
-KEEP_NUM(BOOL, wantsExtendedDynamicRangeOpenGLSurface, setWantsExtendedDynamicRangeOpenGLSurface, NO, boolValue)
 - (void)removeFromSuperviewWithoutNeedingDisplay { [self removeFromSuperview]; }
 - (void)displayRectIgnoringOpacity:(NSRect)rect inContext:(NSGraphicsContext *)context {
     if (!context) return;
@@ -234,7 +231,6 @@ KEEP_NUM(BOOL, wantsExtendedDynamicRangeOpenGLSurface, setWantsExtendedDynamicRa
 /* ---- windows ---- */
 
 @implementation NSWindow (BittenToolkit)
-KEEP_OBJ(id, defaultButtonCell, setDefaultButtonCell)
 static const char k_borders, k_file;
 - (instancetype)initWithContentRect:(NSRect)rect styleMask:(NSWindowStyleMask)style backing:(NSBackingStoreType)backing
                               defer:(BOOL)defer screen:(NSScreen *)screen {
@@ -296,7 +292,6 @@ static const char k_borders, k_file;
                                            alpha:self.alphaComponent] : nil;
 }
 - (NSString *)catalogNameComponent { return @"System"; }
-- (NSImage *)patternImage { return nil; }
 + (NSColor *)unemphasizedSelectedTextColor { return [NSColor textColor]; }
 + (NSUInteger)currentControlTint { return 1; } /* NSBlueControlTint */
 @end
@@ -807,12 +802,4 @@ NSString *NSAccessibilityActionDescription(NSString *action) { return NSAccessib
 @end
 @implementation NSButton (BittenHighlight)
 - (void)highlight:(BOOL)on { self.highlighted = on; }
-@end
-@implementation NSControl (BittenToolkit)
-- (void)takeStringValueFrom:(id)sender { self.stringValue = [sender stringValue]; }
-- (void)takeIntValueFrom:(id)sender { self.integerValue = [sender intValue]; }
-- (void)takeIntegerValueFrom:(id)sender { self.integerValue = [sender integerValue]; }
-- (void)takeFloatValueFrom:(id)sender { self.doubleValue = [sender floatValue]; }
-- (void)takeDoubleValueFrom:(id)sender { self.doubleValue = [sender doubleValue]; }
-- (void)takeObjectValueFrom:(id)sender { self.objectValue = [sender objectValue]; }
 @end

@@ -4,15 +4,6 @@
 #include <pwd.h>
 #include <unistd.h>
 
-@implementation NSString (BittenAppExtras)
-- (NSComparisonResult)localizedCompare:(NSString *)s { return [self compare:s options:0]; }
-- (NSComparisonResult)localizedCaseInsensitiveCompare:(NSString *)s { return [self compare:s options:NSCaseInsensitiveSearch]; }
-/* The Finder's order: numbers by value, whatever the case. */
-- (NSComparisonResult)localizedStandardCompare:(NSString *)s {
-    NSComparisonResult r = [self compare:s options:NSCaseInsensitiveSearch | NSNumericSearch];
-    return r != NSOrderedSame ? r : [self compare:s options:NSNumericSearch];
-}
-@end
 
 @implementation NSArray (BittenAppExtras)
 - (NSUInteger)indexOfObject:(id)object inRange:(NSRange)range {
@@ -52,13 +43,6 @@
     if (insert) return lo;
     if (last) return lo > range.location && compare(self[lo - 1], object) == NSOrderedSame ? lo - 1 : NSNotFound;
     return lo < NSMaxRange(range) && compare(self[lo], object) == NSOrderedSame ? lo : NSNotFound;
-}
-@end
-@implementation NSMutableArray (BittenAppExtras)
-- (void)setArray:(NSArray *)other {
-    NSArray *objects = [other copy];
-    [self removeAllObjects];
-    [self addObjectsFromArray:objects];
 }
 @end
 

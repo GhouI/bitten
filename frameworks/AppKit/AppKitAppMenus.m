@@ -18,11 +18,6 @@ static NSMenu *recent_menu(void) { return objc_getAssociatedObject(NSApp, "BNRec
         [NSApp _bn_listRecentDocuments:[[NSDocumentController sharedDocumentController] recentDocumentURLs]];
     }
 }
-- (NSMenuItem *)insertItemWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)key atIndex:(NSInteger)i {
-    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:key];
-    [self insertItem:item atIndex:i];
-    return item;
-}
 @end
 
 @implementation NSApplication (BittenAppMenus)

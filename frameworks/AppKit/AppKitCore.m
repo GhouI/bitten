@@ -81,6 +81,7 @@ static unsigned long subviews_generation;
 unsigned long bn_subviews_generation(void) { return __atomic_load_n(&subviews_generation, __ATOMIC_RELAXED); }
 static void subviews_changed(void) { __atomic_add_fetch(&subviews_generation, 1, __ATOMIC_RELAXED); }
 @implementation NSView
+@dynamic autoresizesSubviews; /* AppKitCompat.m */
 /* A window or superview going away leaves its views without one (they
  * don't own it, and may outlive it). */
 - (void)_bn_forgetWindow:(NSWindow *)w {
@@ -617,9 +618,9 @@ static BOOL super_flipped(NSView *v) { return v->_superview ? v->_superview.isFl
 - (void)takeStringValueFrom:(id)sender { self.stringValue = [sender stringValue]; }
 - (void)takeObjectValueFrom:(id)sender { self.objectValue = [sender objectValue]; }
 - (void)takeDoubleValueFrom:(id)sender { self.doubleValue = [sender doubleValue]; }
-- (void)takeFloatValueFrom:(id)sender { self.floatValue = [sender floatValue]; }
+- (void)takeFloatValueFrom:(id)sender { self.doubleValue = [sender floatValue]; }
 - (void)takeIntegerValueFrom:(id)sender { self.integerValue = [sender integerValue]; }
-- (void)takeIntValueFrom:(id)sender { self.intValue = [sender intValue]; }
+- (void)takeIntValueFrom:(id)sender { self.integerValue = [sender intValue]; }
 - (NSFont *)font { return _font ?: [NSFont systemFontOfSize:[NSFont systemFontSize]]; }
 - (void)setFont:(NSFont *)font { _font = font; }
 @end
@@ -655,6 +656,7 @@ static NSUInteger next_window_number = 1;
     BNFrameView *_frameView;
     BOOL _made; /* initWithContentRect:... is over */
 }
+@dynamic contentViewController; /* AppKitControllers.m */
 - (NSView *)_bn_frameView { return _frameView; }
 @synthesize delegate = _delegate;
 - (void)dealloc {
@@ -950,6 +952,7 @@ static const char kMainKey;
     NSApplicationActivationPolicy _policy;
     NSAppearance *_appearance;
 }
+@dynamic effectiveAppearance; /* AppKitAppearance.m */
 @synthesize delegate = _delegate;
 - (NSAppearance *)appearance { return _appearance; }
 /* Every window follows (those without an appearance of their own). */
@@ -1229,6 +1232,8 @@ static const struct { unsigned short code; char plain, shifted; } bn_us_keys[] =
 @implementation NSColor {
     CGFloat _r, _g, _b, _a;
 }
+@dynamic CGColor, patternImage; /* AppKitDrawing.m */
+@dynamic colorSpace, numberOfComponents, whiteComponent; /* AppKitColorSpace.m */
 + (NSColor *)colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a {
     NSColor *c = [[self alloc] init];
     c->_r = r; c->_g = g; c->_b = b; c->_a = a;

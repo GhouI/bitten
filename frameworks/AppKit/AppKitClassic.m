@@ -87,29 +87,7 @@ ROLE(windowFrameColor, separatorColor)
 - (instancetype)initWithIconRef:(void *)icon { return nil; }
 @end
 
-@implementation NSBitmapImageRep (BittenClassic)
-/* The pixels of the focused view (or locked image) under a rectangle. */
-- (instancetype)initWithFocusedViewRect:(NSRect)rect {
-    CGContextRef cg = NSGraphicsContext.currentContext.CGContext;
-    CGImageRef whole = cg ? CGBitmapContextCreateImage(cg) : NULL;
-    if (!whole) return nil;
-    CGRect device = CGContextConvertRectToDeviceSpace(cg, rect);
-    device.origin.y = CGImageGetHeight(whole) - CGRectGetMaxY(device);
-    CGImageRef part = CGImageCreateWithImageInRect(whole, CGRectIntegral(device));
-    CGImageRelease(whole);
-    if (!part) return nil;
-    self = [self initWithCGImage:part];
-    CGImageRelease(part);
-    self.size = rect.size;
-    return self;
-}
-@end
 
-@implementation NSGraphicsContext (BittenClassic)
-+ (NSGraphicsContext *)graphicsContextWithGraphicsPort:(void *)port flipped:(BOOL)flipped {
-    return port ? [self graphicsContextWithCGContext:port flipped:flipped] : nil;
-}
-@end
 
 /* ---- open and save panels --------------------------------------------------------- */
 
@@ -154,19 +132,10 @@ ROLE(windowFrameColor, separatorColor)
 
 /* ---- views and controls ------------------------------------------------------------- */
 
-@implementation NSApplication (BittenClassic)
-/* The menu to use as the application menu; ours is always the first. */
-- (void)setAppleMenu:(NSMenu *)menu { keep(self, @selector(setAppleMenu:), menu); }
-@end
 
 /* Private, and what AppKit itself uses to find the special menus. */
 @implementation NSMenu (BittenClassic)
 - (NSString *)_menuName { return kept(self, @selector(_menuName)); }
-- (void)_setMenuName:(NSString *)name {
-    keep(self, @selector(_menuName), [name copy]);
-    if ([name isEqualToString:@"NSWindowsMenu"]) NSApp.windowsMenu = self;
-    else if ([name isEqualToString:@"NSServicesMenu"]) NSApp.servicesMenu = self;
-}
 @end
 
 @implementation NSSearchFieldCell (BittenClassic)
@@ -206,8 +175,6 @@ static NSButtonCell *shown(NSButtonCell *cell) { return (id)cell == NSNull.null 
 @implementation NSLayoutManager (BittenClassic)
 - (NSInteger)typesetterBehavior { return [kept(self, @selector(typesetterBehavior)) integerValue]; }
 - (void)setTypesetterBehavior:(NSInteger)behavior { keep(self, @selector(typesetterBehavior), @(behavior)); }
-- (BOOL)usesScreenFonts { return [kept(self, @selector(usesScreenFonts)) boolValue]; }
-- (void)setUsesScreenFonts:(BOOL)flag { keep(self, @selector(usesScreenFonts), @(flag)); }
 @end
 @implementation NSParagraphStyle (BittenClassic)
 - (float)tighteningFactorForTruncation {
@@ -221,10 +188,6 @@ static NSButtonCell *shown(NSButtonCell *cell) { return (id)cell == NSNull.null 
 
 /* ---- menus and panels ----------------------------------------------------------------- */
 
-@implementation NSMenuItem (BittenClassic)
-- (BOOL)allowsKeyEquivalentWhenHidden { return [kept(self, @selector(allowsKeyEquivalentWhenHidden)) boolValue]; }
-- (void)setAllowsKeyEquivalentWhenHidden:(BOOL)flag { keep(self, @selector(allowsKeyEquivalentWhenHidden), @(flag)); }
-@end
 
 /* ---- level indicators ------------------------------------------------------------------ */
 
