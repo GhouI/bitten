@@ -58,6 +58,9 @@ int main(void) {
         CHECK([web._bn_text isEqualToString:@"Version 2\nFixed a crash <sometimes>.\n• One\n• Two!"]);
         CHECK([web.title isEqualToString:@"Release & notes"]);
         CHECK(spin(^{ return (BOOL)(nav.finished == 1); }));
+        WKWebView *list = [WKWebView new];
+        [list loadHTMLString:@"<ul><li>\n <p>First</p>\n<p>more</p></li><li><div><p>Second</p></div></li></ul>" baseURL:nil];
+        CHECK([list._bn_text isEqualToString:@"• First\nmore\n• Second"]);
         __block NSError *jsError = nil;
         [web evaluateJavaScript:@"1+1" completionHandler:^(id r, NSError *e) { jsError = e; }];
         CHECK(spin(^{ return (BOOL)(jsError != nil); }));

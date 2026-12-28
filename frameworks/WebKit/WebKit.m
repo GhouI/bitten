@@ -50,7 +50,7 @@ NSString *bn_html_text(NSString *html) {
                                                 @"h5", @"h6", @"tr", @"table", @"section", @"article", @"header",
                                                 @"footer", @"blockquote", @"pre", @"hr", @"dt", @"dd"]];
     NSMutableString *out = [NSMutableString string];
-    NSUInteger n = html.length, i = 0;
+    NSUInteger n = html.length, i = 0, bullet = 0; /* where the text after a list item's bullet starts */
     NSString *skipUntil = nil;
     BOOL space = NO;
     while (i < n) {
@@ -74,10 +74,15 @@ NSString *bn_html_text(NSString *html) {
                 skipUntil = name;
                 continue;
             }
+            BOOL item = !closing && [name isEqualToString:@"li"];
+            if (bullet && out.length == bullet && !item && !closing) continue; /* its first block stays beside it */
             if ([blocks containsObject:name]) {
                 while ([out hasSuffix:@" "]) [out deleteCharactersInRange:NSMakeRange(out.length - 1, 1)];
                 if (out.length && ![out hasSuffix:@"\n"]) [out appendString:@"\n"];
-                if (!closing && [name isEqualToString:@"li"]) [out appendString:@"• "];
+                if (item) {
+                    [out appendString:@"• "];
+                    bullet = out.length;
+                }
                 space = NO;
             }
             continue;
@@ -91,7 +96,7 @@ NSString *bn_html_text(NSString *html) {
             if (decoded) { piece = decoded; i = semi.location + 1; }
             else piece = @"&";
         } else if (c == ' ' || c == '\n' || c == '\t' || c == '\r') {
-            space = out.length && ![out hasSuffix:@"\n"];
+            space = out.length && out.length != bullet && ![out hasSuffix:@"\n"];
             continue;
         } else {
             piece = [NSString stringWithCharacters:&c length:1];
