@@ -92,7 +92,7 @@ struct cf_string *d_CFCopyDescription(const void *object) {
         [CF_ARRAY] = "CFArray", [CF_DICTIONARY] = "CFDictionary", [CF_SET] = "CFSet",
         [CF_DATE] = "CFDate", [CF_ERROR] = "CFError", [CF_LOCALE] = "CFLocale",
         [CF_UUID] = "CFUUID", [CF_URL] = "CFURL", [CF_SEC_CERTIFICATE] = "SecCertificate",
-        [CF_SEC_POLICY] = "SecPolicy", [CF_SEC_TRUST] = "SecTrust",
+        [CF_SEC_POLICY] = "SecPolicy", [CF_SEC_TRUST] = "SecTrust", [CF_SSL_CONTEXT] = "SSLContext",
         [CF_CG_COLORSPACE] = "CGColorSpace", [CF_CG_COLOR] = "CGColor", [CF_CG_PATH] = "CGPath",
         [CF_CG_CONTEXT] = "CGContext", [CF_CG_IMAGE] = "CGImage", [CF_CG_GRADIENT] = "CGGradient",
         [CF_CG_PATTERN] = "CGPattern", [CF_CG_FUNCTION] = "CGFunction", [CF_CG_SHADING] = "CGShading",
