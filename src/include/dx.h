@@ -85,6 +85,8 @@ const char *dx_path(const char *path, char *buf, size_t buflen);
 /* For dx_path: the host font for one of macOS's font files (coretext/fonts.c). */
 const char *dx_font_file(const char *path);
 int dx_is_console(const char *path);
+/* For ncurses: cur_term and the like are read anew (terminfo.c). */
+void dx_terminfo_changed(void);
 /* The mrun option that stands in for a macOS command the host lacks, or NULL. */
 const char *dx_own_command(const char *path);
 /* Visit real directory mountpoints in the current mount namespace. A zero

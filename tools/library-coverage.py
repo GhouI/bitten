@@ -23,7 +23,6 @@ import argparse
 import collections
 import concurrent.futures
 import csv
-import ctypes
 import datetime
 import importlib.machinery
 import importlib.util
@@ -149,24 +148,11 @@ def implemented(mrun, nm):
     return symbols | LOADER
 
 
-def host_library():
-    """Whether the host's own copy answers for a symbol, as in src/frameworks/hostlib."""
-    def load(name):
-        try:
-            return ctypes.CDLL(name)
-        except OSError:
-            return None
-    expat = load("libexpat.so.1")
-    icu = next(((v, [load(f"libicuuc.so.{v}"), load(f"libicui18n.so.{v}")])
-                for v in range(99, 49, -1) if load(f"libicuuc.so.{v}")), (0, []))
-    if not expat or not icu[0]:
-        sys.exit("library-coverage: needs the host's expat and ICU, which bitten binds to")
-
-    def has(library, symbol):
-        if library == "libexpat":
-            return hasattr(expat, symbol[1:])
-        return library == "libicucore" and any(l and hasattr(l, f"{symbol[1:]}_{icu[0]}") for l in icu[1])
-    return has
+def host_symbols(mrun, wanted):
+    """Of the (library, symbol) pairs, those the host's own copy of a library answers."""
+    lines = "".join(f"{library}.dylib {symbol}\n" for library, symbol in wanted if library.startswith("lib"))
+    printed = subprocess.run([str(mrun), "--host-symbols"], input=lines, capture_output=True, text=True).stdout
+    return {(library.removesuffix(".dylib"), symbol) for library, symbol in map(str.split, printed.splitlines())}
 
 
 def compat():
@@ -241,10 +227,7 @@ def main():
     module = compat()
     queue = json.loads((ROOT / "tests" / "compat" / "queue.json").read_text())
     queue = queue if isinstance(queue, list) else queue["apps"]
-    symbols, host = implemented(o.mrun, nm), host_library()
-
-    def bound(library, symbol):
-        return symbol in symbols or host(library, symbol)
+    symbols = implemented(o.mrun, nm)
 
     images, apps, skipped = {}, [], []
     for app in queue:
@@ -268,6 +251,11 @@ def main():
                 files += 1
                 for key in found:
                     wanted[key].add(sha)
+
+    host = host_symbols(o.mrun, wanted)
+
+    def bound(library, symbol):
+        return symbol in symbols or (library, symbol) in host
 
     count = collections.defaultdict(lambda: [0, 0])
     library_count = collections.defaultdict(lambda: [0, 0])
