@@ -358,6 +358,8 @@ APPKIT_EXTERN int NSApplicationMain(int argc, const char *_Nonnull *_Nonnull arg
 - (void)getComponents:(CGFloat *)components;
 - (void)getRed:(nullable CGFloat *)r green:(nullable CGFloat *)g blue:(nullable CGFloat *)b alpha:(nullable CGFloat *)a;
 @property (readonly) CGFloat whiteComponent;
++ (nullable NSColor *)colorNamed:(NSColorName)name;
++ (nullable NSColor *)colorNamed:(NSColorName)name bundle:(nullable NSBundle *)bundle;
 + (NSColor *)colorWithName:(nullable NSColorName)name dynamicProvider:(NSColor * (^)(NSAppearance *appearance))provider;
 - (nullable NSColor *)blendedColorWithFraction:(CGFloat)fraction ofColor:(NSColor *)color;
 - (nullable NSColor *)highlightWithLevel:(CGFloat)level;

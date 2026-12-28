@@ -56,7 +56,19 @@ int main(void) {
         [ctx handleEvent:key([NSString stringWithCharacters:&left length:1], NSEventModifierFlagShift)];
         CHECK([c.typed isEqualToString:@"hi"]);
         CHECK([c.commands isEqual:(@[ @"insertNewline:", @"deleteBackward:", @"moveLeftAndModifySelection:" ])]);
+        [c interpretKeyEvents:@[ key(@"!", 0) ]];
+        CHECK([c.typed isEqualToString:@"hi!"]);
         CHECK(![[[NSView alloc] initWithFrame:NSZeroRect] inputContext]);
+
+        NSWindow *first = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 100) styleMask:NSWindowStyleMaskTitled
+                                                        backing:NSBackingStoreBuffered defer:NO];
+        NSTextView *start = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 50, 50)];
+        [first.contentView addSubview:start];
+        first.initialFirstResponder = start;
+        CHECK(first.firstResponder == first);
+        [first makeKeyAndOrderFront:nil];
+        CHECK(first.firstResponder == start);
+        [first orderOut:nil];
 
         NSTextView *tv = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
         for (NSString *s in @[ @"a", @"b", @"c" ]) [tv keyDown:key(s, 0)];

@@ -164,7 +164,10 @@ static NSDictionary *parse_bindings(NSDictionary *d) {
         if ([[NSKeyBindingManager sharedKeyBindingManager] _bn_performCommandsFor:e
                                                                              with:^(SEL cmd) { [self doCommandBySelector:cmd]; }])
             continue;
-        if (e.characters.length) [self insertText:e.characters];
+        if (!e.characters.length) continue;
+        if ([self conformsToProtocol:@protocol(NSTextInputClient)])
+            [(id<NSTextInputClient>)self insertText:e.characters replacementRange:NSMakeRange(NSNotFound, 0)];
+        else [self insertText:e.characters];
     }
 }
 - (void)doCommandBySelector:(SEL)sel {
