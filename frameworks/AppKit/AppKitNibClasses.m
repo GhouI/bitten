@@ -188,6 +188,12 @@ static void take_text_cell(NSTextField *t, NSTextFieldCell *cell) {
 @end
 
 @implementation NSImageCell
+- (NSCellType)type { return NSImageCellType; }
+- (NSString *)stringValue { return @""; }
+- (void)setObjectValue:(id)value {
+    [super setObjectValue:value];
+    self.image = [value isKindOfClass:[NSImage class]] ? value : nil;
+}
 - (instancetype)initWithCoder:(NSCoder *)c {
     if (!(self = [super initWithCoder:c])) return nil;
     static const char *const names[] = {"NSScale", "NSAlign", "NSStyle"};
