@@ -874,6 +874,9 @@ static const char kDrawingKey; /* on a window: it is drawing */
 }
 @end
 
+@interface NSWindow (BittenTitleBar)
+- (CGFloat)_titleBarHeight;
+@end
 @implementation NSWindow (BittenDisplay)
 void bn_debug_callers(void);
 /* BITTEN_DISPLAY_DEBUG, read once. */
@@ -1097,7 +1100,7 @@ static const char kStyleKey;
 - (uint32_t)_bn_styleFlags {
     uint32_t flags = 0;
     if (!(self.styleMask & NSWindowStyleMaskTitled)) flags |= 1;
-    else if (self.styleMask & NSWindowStyleMaskFullSizeContentView) flags |= 4;
+    else if (!self._titleBarHeight) flags |= 4; /* the content reaches under the title bar */
     if (self.titleVisibility == NSWindowTitleHidden) flags |= 8;
     CGFloat bgAlpha = self.backgroundColor ? self.backgroundColor.alphaComponent : 1;
     if (!self.isOpaque || bgAlpha < 1) flags |= 2;
