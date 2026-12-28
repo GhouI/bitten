@@ -637,6 +637,37 @@ static void *main_loop(void) {
 DX_EXPORT("_GetMainEventLoop", main_loop);
 static void *d_GetCFRunLoopFromEventLoop(void *loop) { return loop; }
 DX_FN(GetCFRunLoopFromEventLoop);
+/* Events reach a program through its NSApplication, never through this queue. */
+static void *event_queue(void) {
+    static char queue;
+    return &queue;
+}
+DX_EXPORT("_GetMainEventQueue", event_queue);
+DX_EXPORT("_GetCurrentEventQueue", event_queue);
+static unsigned long d_GetNumEventsInQueue(void *queue) { return 0; }
+DX_FN(GetNumEventsInQueue);
+
+/* No other program reads this one's keys, secure or not. */
+static int secure_input;
+static OSStatus d_EnableSecureEventInput(void) {
+    __atomic_add_fetch(&secure_input, 1, __ATOMIC_RELAXED);
+    return 0;
+}
+DX_FN(EnableSecureEventInput);
+static OSStatus d_DisableSecureEventInput(void) {
+    if (__atomic_sub_fetch(&secure_input, 1, __ATOMIC_RELAXED) < 0) __atomic_store_n(&secure_input, 0, __ATOMIC_RELAXED);
+    return 0;
+}
+DX_FN(DisableSecureEventInput);
+static Boolean d_IsSecureEventInputEnabled(void) { return __atomic_load_n(&secure_input, __ATOMIC_RELAXED) > 0; }
+DX_FN(IsSecureEventInputEnabled);
+
+/* Apple events reach programs through NSAppleEventManager; a C handler is
+ * accepted and not called. */
+static OSErr d_AEInstallEventHandler(uint32_t class, uint32_t id, void *handler, long context, Boolean system) { return handler ? 0 : -50; }
+DX_FN(AEInstallEventHandler);
+static OSErr d_AERemoveEventHandler(uint32_t class, uint32_t id, void *handler, Boolean system) { return 0; }
+DX_FN(AERemoveEventHandler);
 static double d_GetCurrentEventTime(void) { return (double)d_UpTime() / 1e9; }
 DX_FN(GetCurrentEventTime);
 static double d_GetEventTime(void *event) { return event ? d_GetCurrentEventTime() : 0; }

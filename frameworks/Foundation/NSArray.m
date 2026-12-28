@@ -252,6 +252,9 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
     for (NSUInteger i = 0; i < n && !stop; i++) block([self objectAtIndex:i], i, &stop);
 }
 - (NSArray *)sortedArrayUsingComparator:(NSComparator)comparator { return sorted(self, comparator, NULL, NO); }
+- (NSArray *)sortedArrayUsingFunction:(NSInteger (*)(id, id, void *))compare context:(void *)context {
+    return [self sortedArrayUsingComparator:^NSComparisonResult(id a, id b) { return (NSComparisonResult)compare(a, b, context); }];
+}
 - (NSArray *)sortedArrayUsingSelector:(SEL)selector { return sorted(self, nil, selector, NO); }
 - (NSArray *)sortedArrayWithOptions:(NSSortOptions)opts usingComparator:(NSComparator)comparator {
     return sorted(self, comparator, NULL, NO);

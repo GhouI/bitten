@@ -32,6 +32,19 @@
 @interface NSColor (Test)
 - (NSString *)colorSpaceName;
 @end
+@interface NSBezierPath (Test)
+- (NSBezierPath *)bezierPathByReversingPath;
+@end
+@interface NSBitmapImageRep (Test)
+- (instancetype)initWithFocusedViewRect:(NSRect)rect;
+@end
+@interface NSArray (Test)
+- (NSArray *)sortedArrayUsingFunction:(NSInteger (*)(id, id, void *))compare context:(void *)context;
+@end
+static NSInteger by_length(id a, id b, void *sign) {
+    NSUInteger x = [a length], y = [b length];
+    return (x > y ? 1 : x < y ? -1 : 0) * *(int *)sign;
+}
 CFArrayRef CFBundleCopyBundleLocalizations(CFBundleRef);
 void *IONotificationPortCreate(uint32_t);
 CFRunLoopSourceRef IONotificationPortGetRunLoopSource(void *);
@@ -78,6 +91,29 @@ int main(void) {
 
         CHECK([[NSColor labelColor].colorSpaceName isEqual:@"NSNamedColorSpace"]);
         CHECK([[NSColor redColor].colorSpaceName isEqual:@"NSCalibratedRGBColorSpace"]);
+
+        int down = -1;
+        NSArray *words = [@[@"bb", @"a", @"ccc"] sortedArrayUsingFunction:by_length context:&down];
+        CHECK([words isEqual:(@[@"ccc", @"bb", @"a"])]);
+
+        // a square with a hole cut by the reversed inner square, not filled by the winding rule
+        NSBezierPath *outer = [NSBezierPath bezierPathWithRect:NSMakeRect(0, 0, 20, 20)], *inner = [NSBezierPath bezierPathWithRect:NSMakeRect(5, 5, 10, 10)];
+        [outer appendBezierPath:inner];
+        CHECK([outer containsPoint:NSMakePoint(10, 10)]);
+        outer = [NSBezierPath bezierPathWithRect:NSMakeRect(0, 0, 20, 20)];
+        [outer appendBezierPath:[inner bezierPathByReversingPath]];
+        CHECK(![outer containsPoint:NSMakePoint(10, 10)] && [outer containsPoint:NSMakePoint(2, 2)]);
+
+        // what was drawn, read back in the coordinates it was drawn in
+        NSImage *canvas = [[NSImage alloc] initWithSize:NSMakeSize(20, 10)];
+        [canvas lockFocus];
+        [[NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1] setFill];
+        NSRectFill(NSMakeRect(0, 0, 10, 5));
+        NSBitmapImageRep *red = [[NSBitmapImageRep alloc] initWithFocusedViewRect:NSMakeRect(0, 0, 10, 5)];
+        NSBitmapImageRep *none = [[NSBitmapImageRep alloc] initWithFocusedViewRect:NSMakeRect(0, 5, 10, 5)];
+        [canvas unlockFocus];
+        CHECK(red.size.width == 10 && red.size.height == 5);
+        CHECK([red colorAtX:1 y:1].redComponent > .9 && [red colorAtX:1 y:1].alphaComponent > .9 && [none colorAtX:1 y:1].alphaComponent < .1);
 
         CFArrayRef localizations = CFBundleCopyBundleLocalizations(CFBundleGetMainBundle());
         if (localizations) CFRelease(localizations);

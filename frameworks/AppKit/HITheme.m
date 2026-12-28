@@ -44,6 +44,11 @@ typedef struct {
     UInt8 filler;
     const void *font;
 } TextInfo;
+typedef struct { UInt32 version, state; UInt16 kind, direction, size; } GrowBoxInfo;
+typedef struct { UInt32 version; UInt16 style, direction; UInt32 size, adornment, kind, position; } TabInfo;
+typedef struct { UInt32 version; UInt16 type, state; } MenuItemInfo;
+typedef struct { UInt32 version, state; UInt16 type; UInt32 attributes; CGFloat titleHeight, titleWidth; } WindowInfo;
+typedef struct { UInt32 version, state; UInt16 widget; UInt32 windowState; UInt16 windowType; UInt32 attributes; CGFloat titleHeight, titleWidth; } WidgetInfo;
 #pragma pack(pop)
 
 enum { Inactive = 0, Active = 1, Pressed = 2, Unavailable = 7, UnavailableInactive = 8 };
@@ -287,6 +292,39 @@ OSStatus HIThemeDrawPlacard(const CGRect *r, const StateInfo *info, CGContextRef
 
 /* ---- tracks: progress bars, sliders and scroll bars ---- */
 
+enum { Horizontal = 1 << 0, RightToLeft = 1 << 1, ShowThumb = 1 << 2, HideTrack = 1 << 6 }; /* attributes */
+/* Track kinds: scroll bars 0, 1, 9; sliders 2, 6, 10; progress bars 3, 7,
+ * 11; indeterminate bars 4, 8, 12. */
+static BOOL is_scroller(const TrackInfo *t) { return t->kind == 0 || t->kind == 1 || t->kind == 9; }
+static BOOL is_slider(const TrackInfo *t) { return t->kind == 2 || t->kind == 6 || t->kind == 10; }
+static CGFloat track_length(const TrackInfo *t) { return t->attributes & Horizontal ? t->bounds.size.width : t->bounds.size.height; }
+static CGFloat track_thickness(const TrackInfo *t) { return t->attributes & Horizontal ? t->bounds.size.height : t->bounds.size.width; }
+static double track_part(const TrackInfo *t) {
+    double range = (double)t->max - t->min, part = range > 0 ? MIN(1, MAX(0, (t->value - t->min) / range)) : 0;
+    return t->attributes & RightToLeft ? 1 - part : part;
+}
+/* The piece of a track from `at` on, width wide and centred across it. */
+static CGRect track_piece(const TrackInfo *t, BOOL down, CGFloat at, CGFloat size, CGFloat width) {
+    CGRect r = t->bounds;
+    CGFloat side = (track_thickness(t) - width) / 2;
+    if (t->attributes & Horizontal) return CGRectMake(r.origin.x + at, r.origin.y + side, size, width);
+    /* vertical tracks start at the bottom, scroll bars at the top */
+    if (down != is_scroller(t)) at = track_length(t) - at - size;
+    return CGRectMake(r.origin.x + side, r.origin.y + at, width, size);
+}
+static CGRect track_thumb(const TrackInfo *t, BOOL down) {
+    CGFloat length = track_length(t), thick = track_thickness(t);
+    if (is_slider(t)) {
+        CGFloat knob = MIN(thick, 16);
+        return track_piece(t, down, (length - knob) * track_part(t), knob, knob);
+    }
+    double range = (double)t->max - t->min;
+    if (!is_scroller(t) || range <= 0) return CGRectNull;
+    double shown = t->part.viewsize > 0 ? t->part.viewsize / (range + t->part.viewsize) : 0.2;
+    CGFloat size = MIN(length, MAX(20, length * shown));
+    return track_piece(t, down, (length - size) * track_part(t), size, MAX(4, thick - 6));
+}
+
 OSStatus HIThemeGetTrackBounds(const TrackInfo *info, CGRect *out) {
     if (!info || !out) return kParamErr;
     *out = info->bounds;
@@ -294,49 +332,224 @@ OSStatus HIThemeGetTrackBounds(const TrackInfo *info, CGRect *out) {
 }
 OSStatus HIThemeDrawTrack(const TrackInfo *info, const CGRect *ghost, CGContextRef cg, UInt32 orientation) {
     if (!info) return kParamErr;
-    CGRect r = info->bounds;
-    BOOL across = info->attributes & 1, down = orientation == 0, off = info->enableState == 1;
-    double range = (double)info->max - info->min, part = range > 0 ? MIN(1, MAX(0, (info->value - info->min) / range)) : 0;
-    if (info->attributes & 1 << 1) part = 1 - part;
-    int kind = info->kind;
-    /* scroll bars 0, 1, 9; sliders 2, 6, 10; progress bars 3, 7, 11; indeterminate bars 4, 8, 12 */
-    BOOL scroller = kind == 0 || kind == 1 || kind == 9, slider = kind == 2 || kind == 6 || kind == 10;
-    BOOL endless = kind == 4 || kind == 8 || kind == 12;
+    BOOL down = orientation == 0, off = info->enableState == 1, scroller = is_scroller(info), slider = is_slider(info);
+    BOOL endless = info->kind == 4 || info->kind == 8 || info->kind == 12;
+    double part = track_part(info);
     draw(cg, orientation, ^{
-        CGFloat length = across ? r.size.width : r.size.height, thick = across ? r.size.height : r.size.width;
-        CGFloat (^from_start)(CGFloat, CGFloat) = ^CGFloat(CGFloat at, CGFloat size) {
-            /* vertical tracks start at the bottom, scroll bars at the top */
-            BOOL top = down == (scroller || across);
-            return across || top ? at : length - at - size;
-        };
-        CGRect (^piece)(CGFloat, CGFloat, CGFloat) = ^CGRect(CGFloat at, CGFloat size, CGFloat width) {
-            CGFloat s = from_start(at, size), side = (thick - width) / 2;
-            return across ? CGRectMake(r.origin.x + s, r.origin.y + side, size, width) : CGRectMake(r.origin.x + side, r.origin.y + s, width, size);
-        };
-        CGFloat bar = scroller ? thick : MIN(thick, slider ? 4 : 6);
+        CGFloat length = track_length(info), thick = track_thickness(info), bar = scroller ? thick : MIN(thick, slider ? 4 : 6);
+        CGRect thumb = info->attributes & ShowThumb ? track_thumb(info, down) : CGRectNull;
         NSColor *groove = [NSColor.labelColor colorWithAlphaComponent:0.12], *accent = off ? NSColor.disabledControlTextColor : NSColor.controlAccentColor;
         void (^fill)(CGRect, NSColor *, CGFloat) = ^(CGRect at, NSColor *c, CGFloat radius) {
             [c setFill];
             [[NSBezierPath bezierPathWithRoundedRect:at xRadius:radius yRadius:radius] fill];
         };
-        if (!(info->attributes & 1 << 6)) fill(piece(0, length, bar), groove, scroller ? 0 : bar / 2);
+        if (!(info->attributes & HideTrack)) fill(track_piece(info, down, 0, length, bar), groove, scroller ? 0 : bar / 2);
         if (scroller) {
-            double shown = info->part.viewsize > 0 ? info->part.viewsize / (range + info->part.viewsize) : 0.2;
-            CGFloat size = MIN(length, MAX(20, length * shown));
-            if (range > 0 && info->attributes & 1 << 2)
-                fill(piece((length - size) * part, size, MAX(4, thick - 6)), [NSColor.labelColor colorWithAlphaComponent:0.4], MAX(4, thick - 6) / 2);
+            if (!CGRectIsNull(thumb)) fill(thumb, [NSColor.labelColor colorWithAlphaComponent:0.4], MAX(4, thick - 6) / 2);
         } else if (slider) {
-            CGFloat knob = MIN(thick, 16), at = (length - knob) * part;
-            fill(piece(0, at + knob / 2, bar), accent, bar / 2);
-            CGRect k = piece(at, knob, knob);
-            if (info->attributes & 1 << 2) rounded(k, knob / 2, NSColor.whiteColor, NSColor.separatorColor);
+            CGFloat knob = MIN(thick, 16);
+            fill(track_piece(info, down, 0, (length - knob) * part + knob / 2, bar), accent, bar / 2);
+            if (!CGRectIsNull(thumb)) rounded(thumb, knob / 2, NSColor.whiteColor, NSColor.separatorColor);
         } else if (endless) {
             double phase = (info->part.phase % 32) / 32.0;
             CGFloat size = length * 0.3, at = (length + size) * phase - size;
             CGFloat start = MAX(0, at), end = MIN(length, at + size);
-            if (end > start) fill(piece(start, end - start, bar), accent, bar / 2);
+            if (end > start) fill(track_piece(info, down, start, end - start, bar), accent, bar / 2);
         } else if (part > 0) {
-            fill(piece(0, length * part, bar), accent, bar / 2);
+            fill(track_piece(info, down, 0, length * part, bar), accent, bar / 2);
+        }
+    });
+    return noErr;
+}
+OSStatus HIThemeDrawTrackTickMarks(const TrackInfo *info, unsigned long count, CGContextRef cg, UInt32 orientation) {
+    if (!info) return kParamErr;
+    draw(cg, orientation, ^{
+        CGFloat knob = MIN(track_thickness(info), 16), length = track_length(info) - knob;
+        [NSColor.tertiaryLabelColor setFill];
+        for (unsigned long i = 0; i < count; i++) {
+            CGRect mark = track_piece(info, orientation == 0, knob / 2 + (count > 1 ? length * i / (count - 1) : length / 2) - 0.5, 1, 6);
+            /* along the side the thumb does not cover */
+            if (info->attributes & Horizontal) mark.origin.y = orientation == 0 ? CGRectGetMaxY(info->bounds) - 6 : info->bounds.origin.y;
+            else mark.origin.x = CGRectGetMaxX(info->bounds) - 6;
+            NSRectFill(mark);
+        }
+    });
+    return noErr;
+}
+
+/* The parts of a track. Those that ask where they are count from the top
+ * left, and macOS 10.7 and later has no arrows at the ends of scroll bars. */
+enum { PageUpPart = 22, PageDownPart = 23, IndicatorPart = 129 };
+typedef const struct shape *HIShapeRef;
+extern HIShapeRef HIShapeCreateWithRect(const CGRect *);
+
+OSStatus HIThemeGetTrackDragRect(const TrackInfo *info, CGRect *out) { return HIThemeGetTrackBounds(info, out); }
+OSStatus HIThemeGetTrackPartBounds(const TrackInfo *info, SInt16 part, CGRect *out) {
+    if (!info || !out) return kParamErr;
+    CGRect thumb = track_thumb(info, YES), r = info->bounds;
+    *out = CGRectZero;
+    if (CGRectIsNull(thumb)) return part == IndicatorPart ? kParamErr : noErr;
+    if (part == IndicatorPart) *out = thumb;
+    else if (part == PageUpPart || part == PageDownPart) {
+        /* page up is the side of the lower values */
+        BOOL across = info->attributes & Horizontal, first = (part == PageUpPart) == (is_scroller(info) || across);
+        if (across && info->attributes & RightToLeft) first = !first;
+        CGRect before, after;
+        CGRectDivide(r, &before, &after, across ? CGRectGetMinX(thumb) - r.origin.x : CGRectGetMinY(thumb) - r.origin.y, across ? CGRectMinXEdge : CGRectMinYEdge);
+        if (first) *out = before;
+        else CGRectDivide(after, &before, out, across ? thumb.size.width : thumb.size.height, across ? CGRectMinXEdge : CGRectMinYEdge);
+    }
+    return noErr;
+}
+Boolean HIThemeHitTestTrack(const TrackInfo *info, const CGPoint *point, SInt16 *out) {
+    static const SInt16 parts[] = {IndicatorPart, PageUpPart, PageDownPart};
+    if (out) *out = 0;
+    if (!info || !point || !CGRectContainsPoint(info->bounds, *point)) return false;
+    for (int i = 0; i < 3; i++) {
+        CGRect r;
+        if (HIThemeGetTrackPartBounds(info, parts[i], &r) || !CGRectContainsPoint(r, *point)) continue;
+        if (out) *out = parts[i];
+        return true;
+    }
+    return false;
+}
+Boolean HIThemeHitTestScrollBarArrows(const CGRect *bounds, const void *info, Boolean across, const CGPoint *point, CGRect *track, SInt16 *out) {
+    if (track && bounds) *track = *bounds;
+    if (out) *out = 0;
+    return false;
+}
+OSStatus HIThemeGetTrackThumbShape(const TrackInfo *info, HIShapeRef *out) {
+    if (!info || !out) return kParamErr;
+    CGRect thumb = track_thumb(info, YES);
+    if (CGRectIsNull(thumb)) return kParamErr;
+    *out = HIShapeCreateWithRect(&thumb);
+    return noErr;
+}
+OSStatus HIThemeGetButtonShape(const CGRect *bounds, const ButtonInfo *info, HIShapeRef *out) {
+    if (!bounds || !info || !out) return kParamErr;
+    *out = HIShapeCreateWithRect(bounds);
+    return noErr;
+}
+
+/* ---- tabs, menus and windows ---- */
+
+OSStatus HIThemeDrawTab(const CGRect *bounds, const TabInfo *info, CGContextRef cg, UInt32 orientation, CGRect *label) {
+    if (!bounds || !info) return kParamErr;
+    CGRect r = *bounds;
+    if (label) *label = CGRectInset(r, 8, 2);
+    BOOL front = info->style == 3 || info->style == 4 || info->style == 6, off = info->style == 5 || info->style == 6;
+    draw(cg, orientation, ^{
+        NSColor *fill = front ? off ? NSColor.disabledControlTextColor : NSColor.controlAccentColor : NSColor.controlColor;
+        if (info->style == 1) fill = [NSColor.labelColor colorWithAlphaComponent:0.2];
+        rounded(CGRectInset(r, 0.5, 0.5), 4, fill, NSColor.separatorColor);
+    });
+    return noErr;
+}
+OSStatus HIThemeDrawTabPane(const CGRect *bounds, const void *info, CGContextRef cg, UInt32 orientation) {
+    if (!bounds || !info) return kParamErr;
+    CGRect r = *bounds;
+    draw(cg, orientation, ^{ rounded(CGRectInset(r, 0.5, 0.5), 4, [NSColor.labelColor colorWithAlphaComponent:0.04], NSColor.separatorColor); });
+    return noErr;
+}
+OSStatus HIThemeDrawMenuBackground(const CGRect *bounds, const void *info, CGContextRef cg, UInt32 orientation) {
+    if (!bounds) return kParamErr;
+    CGRect r = *bounds;
+    draw(cg, orientation, ^{
+        [NSColor.windowBackgroundColor setFill];
+        NSRectFill(r);
+    });
+    return noErr;
+}
+OSStatus HIThemeDrawMenuBarBackground(const CGRect *bounds, const void *info, CGContextRef cg, UInt32 orientation) {
+    return HIThemeDrawMenuBackground(bounds, info, cg, orientation);
+}
+OSStatus HIThemeGetMenuBackgroundShape(const CGRect *bounds, const void *info, HIShapeRef *out) {
+    if (!bounds || !out) return kParamErr;
+    *out = HIShapeCreateWithRect(bounds);
+    return noErr;
+}
+OSStatus HIThemeDrawMenuItem(const CGRect *menu, const CGRect *item, const MenuItemInfo *info, CGContextRef cg, UInt32 orientation, CGRect *content) {
+    if (!item || !info) return kParamErr;
+    CGRect r = *item;
+    if (content) *content = r;
+    if (info->state == 1)
+        draw(cg, orientation, ^{
+            [NSColor.selectedContentBackgroundColor setFill];
+            NSRectFill(r);
+        });
+    return noErr;
+}
+OSStatus HIThemeDrawMenuSeparator(const CGRect *menu, const CGRect *item, const MenuItemInfo *info, CGContextRef cg, UInt32 orientation) {
+    if (!item) return kParamErr;
+    CGRect r = CGRectMake(item->origin.x, floor(CGRectGetMidY(*item)), item->size.width, 1);
+    draw(cg, orientation, ^{
+        [NSColor.separatorColor setFill];
+        NSRectFillUsingOperation(r, NSCompositingOperationSourceOver);
+    });
+    return noErr;
+}
+OSStatus GetThemeMenuSeparatorHeight(SInt16 *out) {
+    if (!out) return kParamErr;
+    *out = 12;
+    return noErr;
+}
+
+static CGFloat title_height(const WindowInfo *info) { return info->titleHeight > 0 ? info->titleHeight : 22; }
+/* The frame goes around the content: a title bar above and an edge. */
+OSStatus HIThemeDrawWindowFrame(const CGRect *content, const WindowInfo *info, CGContextRef cg, UInt32 orientation, CGRect *title) {
+    if (!content || !info) return kParamErr;
+    CGFloat height = title_height(info);
+    CGRect bar = CGRectMake(content->origin.x, orientation == 0 ? content->origin.y - height : CGRectGetMaxY(*content), content->size.width, height);
+    CGRect all = CGRectUnion(*content, bar);
+    if (title) *title = CGRectInset(bar, MIN(70, bar.size.width / 2), 0);
+    draw(cg, orientation, ^{
+        [NSColor.windowBackgroundColor setFill];
+        NSRectFill(bar);
+        [NSColor.separatorColor setFill];
+        NSFrameRect(all);
+    });
+    return noErr;
+}
+/* Widgets, in this order: close, zoom, minimise, tool bar, document icon. */
+OSStatus HIThemeDrawTitleBarWidget(const CGRect *content, const WidgetInfo *info, CGContextRef cg, UInt32 orientation) {
+    if (!content || !info) return kParamErr;
+    if (info->widget > 2) return noErr;
+    static const int place[] = {0, 2, 1};
+    CGFloat height = info->titleHeight > 0 ? info->titleHeight : 22, side = 12;
+    CGRect r = CGRectMake(content->origin.x + 8 + 20 * place[info->widget],
+                          orientation == 0 ? content->origin.y - (height + side) / 2 : CGRectGetMaxY(*content) + (height - side) / 2, side, side);
+    UInt16 widget = info->widget;
+    BOOL lit = info->state == Active || info->state == Pressed;
+    draw(cg, orientation, ^{
+        NSColor *c = !lit ? NSColor.tertiaryLabelColor : widget == 0 ? NSColor.systemRedColor : widget == 1 ? NSColor.systemGreenColor : NSColor.systemYellowColor;
+        rounded(CGRectInset(r, 0.5, 0.5), side / 2, c, NSColor.separatorColor);
+    });
+    return noErr;
+}
+OSStatus HIThemeGetWindowShape(const CGRect *content, const WindowInfo *info, UInt16 region, HIShapeRef *out) {
+    if (!content || !info || !out) return kParamErr;
+    CGRect r = *content;
+    r.origin.y -= title_height(info);
+    enum { TitleBar = 0, Content = 33 };
+    if (region == Content) r = *content;
+    else if (region == TitleBar) r.size.height = title_height(info);
+    else r.size.height += title_height(info);
+    *out = HIShapeCreateWithRect(&r);
+    return noErr;
+}
+OSStatus HIThemeGetGrowBoxBounds(const CGPoint *origin, const GrowBoxInfo *info, CGRect *out) {
+    if (!origin || !info || !out) return kParamErr;
+    CGFloat side = info->size ? 11 : 15;
+    *out = CGRectMake(origin->x, origin->y, side, side);
+    return noErr;
+}
+OSStatus HIThemeDrawGrowBox(const CGPoint *origin, const GrowBoxInfo *info, CGContextRef cg, UInt32 orientation) {
+    CGRect r;
+    if (HIThemeGetGrowBoxBounds(origin, info, &r)) return kParamErr;
+    draw(cg, orientation, ^{
+        for (int i = 1; i <= 3; i++) {
+            const double p[2][2] = {{1 - i * 0.27, 0.95}, {0.95, 1 - i * 0.27}};
+            stroke_points(r, orientation == 0, NSColor.tertiaryLabelColor, 1, 2, p);
         }
     });
     return noErr;
@@ -344,6 +557,11 @@ OSStatus HIThemeDrawTrack(const TrackInfo *info, const CGRect *ghost, CGContextR
 
 /* ---- metrics and colours ---- */
 
+OSStatus CopyThemeIdentifier(CFStringRef *out) {
+    if (!out) return kParamErr;
+    *out = (__bridge CFStringRef)@"com.apple.theme.appearance.aqua";
+    return noErr;
+}
 OSStatus GetThemeMetric(UInt32 metric, SInt32 *out) {
     static const struct { UInt16 metric, value; } metrics[] = {
         {0, 15}, {1, 11}, {2, 18}, {3, 18}, {4, 1}, {5, 1}, {6, 1}, {7, 3}, {8, 2}, {9, 1}, {10, 22}, {11, 7}, {12, 11}, {13, 12}, {14, 1},
@@ -483,3 +701,7 @@ SInt32 CFUserNotificationDisplayAlert(CFTimeInterval timeout, CFOptionFlags flag
     if (response) *response = answer;
     return 0;
 }
+
+/* ---- the mouse ---- */
+
+UInt32 GetCurrentEventButtonState(void) { return (UInt32)NSEvent.pressedMouseButtons; }

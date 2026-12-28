@@ -8418,3 +8418,17 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   space names Qt compares with exist.
 - Tests: `tests/metal/opengl_present.m`, `tests/loader/export_trie.py`,
   `tests/appkit/fullscreen_apps.m`.
+
+## OpenSCAD opens: what Qt 5.9's cocoa plugin and mac style still missed
+
+- `HITheme.m` has the rest of what `QMacStyle` calls: tabs, menus, window
+  frames and their widgets, grow boxes, tick marks, and the parts, thumb and
+  hit testing of tracks. Drawing a track and finding its parts share one
+  geometry.
+- The pasteboard types from before uniform type identifiers were unbound, so
+  Qt put garbage pointers in an array and crashed.
+- Selectors: `initWithFocusedViewRect:`, `bezierPathByReversingPath`,
+  `setDepthLimit:`, `sortedArrayUsingFunction:context:` and others.
+- Carbon: secure event input, the event queues (always empty), and Apple
+  event handlers, which are accepted and not called.
+- Tests: `tests/appkit/hitheme.m`, `tests/appkit/fullscreen_apps.m`.
