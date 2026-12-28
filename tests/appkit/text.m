@@ -62,12 +62,12 @@ int main(void) {
 
         NSWindow *first = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 100) styleMask:NSWindowStyleMaskTitled
                                                         backing:NSBackingStoreBuffered defer:NO];
-        NSTextView *start = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 50, 50)];
-        [first.contentView addSubview:start];
-        first.initialFirstResponder = start;
+        NSTextView *opening = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 50, 50)];
+        [first.contentView addSubview:opening];
+        first.initialFirstResponder = opening;
         CHECK(first.firstResponder == first);
         [first makeKeyAndOrderFront:nil];
-        CHECK(first.firstResponder == start);
+        CHECK(first.firstResponder == opening);
         [first orderOut:nil];
 
         NSTextView *tv = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];

@@ -49,7 +49,7 @@ $(BUILD)/obj/frameworks/concurrency/%.o: src/frameworks/concurrency/%.c $(wildca
 	@mkdir -p $(dir $@)
 	$(CLANG) $(CFLAGS) -Wno-unused-function -fPIE -c -o $@ $<
 
-$(BUILD)/obj/%.o: src/%.S
+$(BUILD)/obj/%.o: src/%.S $(wildcard src/include/*.h src/frameworks/*/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) -c -o $@ $<
 
