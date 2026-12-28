@@ -350,6 +350,8 @@ class Shader:
     def type(self, t):
         k = t[0]
         if k == 'int':
+            if t[1] > 64:
+                raise Unsupported('numbers of %d bits' % t[1])
             return self.b.bool() if t[1] == 1 else self.b.int(container(t[1]))
         if k == 'float':
             if t[1] not in (16, 32):
@@ -932,6 +934,8 @@ class Shader:
                     self.access(of(c.args[0]), c.type, c.info[1])
                 elif c.op == 'store':
                     self.access(of(c.args[1]), c.args[0].type, c.info[1])
+                if c.op in ('load', 'store') and c.info[0] and isinstance(of(c.args[-1]), Memory):
+                    of(c.args[-1]).atomic = True
                 elif c.op in ('atomicrmw', 'cmpxchg'):
                     m = of(c.args[0])
                     if isinstance(m, Mixed):
@@ -1246,16 +1250,35 @@ class Shader:
         se, te = self.element(s), self.element(t)
         if se == I1 or te == I1:
             return self.packed(s, t, v)
-        if not wide(s) and not wide(t):
+        odd = [x for x in (se, te) if x[0] == 'int' and container(x[1]) != x[1]]
+        if not odd and not wide(s) and not wide(t):
             return self.cast(t, v)
         n = min(bits(se), bits(te))
         if se == te:
             return self.gather(t, self.elements(s, v))
+        if odd:                              # as 48 bits are to three of 16
+            if max(bits(se), bits(te)) > 64 or n not in (8, 16, 32) or bits(se) % n or bits(te) % n:
+                raise Unsupported('numbers of %d bits' % odd[0][1])
+            parts = []
+            for x in self.elements(s, v):
+                x = self.cast(('int', n), x) if se[0] == 'float' and bits(se) == n else x
+                parts += [x] if bits(se) == n else self.apart(x, container(bits(se)), n)[:bits(se) // n]
+            if bits(te) == n:
+                return self.gather(t, [self.cast(te, x) if te[0] == 'float' else x for x in parts])
+            k, all_of = bits(te) // n, container(bits(te))
+            none = [self.scalar(('int', n), 0)] * (all_of // n - k)
+            return self.gather(t, [self.joined(parts[i:i + k] + none, n, all_of) for i in range(0, len(parts), k)])
         return self.from_words(t, self.as_words(s, v, n), n)
 
     def packed(self, s, t, v):
         """Between a vector of booleans and a number with a bit for each."""
         if self.element(s) == I1:
+            if t[0] == 'vec':                # as four are to two numbers of two bits
+                n, whole = bits(t[2]), self.packed(s, ('int', s[1]), v)
+                if t[2][0] != 'int':
+                    raise Unsupported('booleans and bits of other numbers')
+                w = ('int', s[1])
+                return self.gather(t, [self.trim(t[2], self.resized(w, t[2], self.b.make('ShiftRightLogical', self.type(w), whole, self.scalar(w, i * n)))) for i in range(t[1])])
             r = self.scalar(t, 0)
             for i, x in enumerate(self.elements(s, v)):
                 r = self.b.make('BitwiseOr', self.type(t), r, self.b.make('Select', self.type(t), x, self.scalar(t, 1 << i), self.scalar(t, 0)))
@@ -1267,6 +1290,9 @@ class Shader:
             return [k for x in self.elements(s, v) for k in self.bits_of(s[2], x)]
         return self.gather(t, self.bits_of(s, v))
 
+    def resized(self, s, t, v):
+        return v if container(bits(s)) == container(bits(t)) else self.b.make('UConvert', self.type(t), v)
+
     def bits_of(self, s, v):
         zero = self.scalar(s, 0)
         return [self.b.make('INotEqual', self.type(I1), self.b.make('BitwiseAnd', self.type(s), v, self.scalar(s, 1 << i)), zero)
@@ -1274,12 +1300,17 @@ class Shader:
 
     # vectors and aggregates
 
+    def index(self, a):
+        """An index into a vector and its type."""
+        k = self.get(a)
+        return (self.b.make('Select', self.type(I32), k, self.b.uint(1), self.b.uint(0)), I32) if a.type == I1 else (k, a.type)
+
     def do_extractelement(self, c):
         t, i = c.args[0].type, self.known(c.args[1])
         v = self.get(c.args[0])
         if i is not None:
             return self.extract(t, v, i)
-        k, kt = self.get(c.args[1]), c.args[1].type
+        k, kt = self.index(c.args[1])
         if not wide(t):
             return self.b.make('VectorExtractDynamic', self.type(t[2]), v, k)
         r = v[0]
@@ -1298,11 +1329,11 @@ class Shader:
         if wide(t):
             if i is not None:
                 return v[:i] + [x] + v[i + 1:]
-            k, kt = self.get(c.args[2]), c.args[2].type
+            k, kt = self.index(c.args[2])
             return [self.b.make('Select', self.type(t[2]), self.b.make('IEqual', self.b.bool(), k, self.scalar(kt, i)), x, y) for i, y in enumerate(v)]
         if i is not None:
             return self.b.make('CompositeInsert', self.type(t), x, v, i)
-        return self.b.make('VectorInsertDynamic', self.type(t), v, x, self.get(c.args[2]))
+        return self.b.make('VectorInsertDynamic', self.type(t), v, x, self.index(c.args[2])[0])
 
     def do_shufflevector(self, c):
         t, s = c.type, c.args[0].type
@@ -1429,6 +1460,8 @@ class Shader:
             f = getattr(self, 'call_' + name[3:], None)
             if f:
                 return f(c)
+        elif name.startswith('air.'):        # those that air.py leaves
+            name = name.split('.')[1].removeprefix('fast_')
         elif name.endswith('f'):
             name = name[:-1]
         f = SAME.get(name)
@@ -1737,6 +1770,8 @@ class Shader:
         return Pointer(None, self.joined([self.pushed_word(at), self.pushed_word(at + 1)], 32, 64))
 
     def call_threadgroup(self, c):
+        if self.stage != KERNEL:
+            raise Unsupported('tile memory')
         i = self.known(c.args[0])
         key = ('threadgroup', i)
         if key not in self.constants:
@@ -1802,9 +1837,7 @@ class Shader:
             raise Unsupported('the stage input %s' % name)
         signed = kind == 'i'
         element = b.int(32, 1) if signed else self.type(kind)
-        t = b.vector(element, n)
-        if name in ('CLIP', 'SAMPLE_MASK'):
-            t = b.array_of(element, b.uint(n))
+        t = b.array_of(element, b.uint(n)) if name in ('CLIP', 'SAMPLE_MASK') else b.vector(element, n)
         i = b.variable(storage, t)
         for m in marks:
             b.decorate(i, *m)
@@ -2061,6 +2094,8 @@ class Shader:
 
     def extent(self, c, im, level):
         """A texture's size at a level, as whole numbers: its axes, and its layers."""
+        if im.cube:
+            raise Unsupported('a cube sampled by its texels')
         n = im.axes + im.array
         t = ('vec', n, I32) if n > 1 else I32
         self.b.need('ImageQuery')

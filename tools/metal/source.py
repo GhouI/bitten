@@ -830,7 +830,10 @@ def compile_source(source, out, cache, clang, defines, gpu=False):
     def compiled(path, text, flags, *more):
         with open(path, 'w') as f:
             f.write(text)
-        r = run([clang] + flags + ['-include-pch', precompiled(clang, cache, flags), '-x', 'c++', path] + list(more))
+        try:
+            r = run([clang] + flags + ['-include-pch', precompiled(clang, cache, flags), '-x', 'c++', path] + list(more), timeout=600)
+        except subprocess.TimeoutExpired:    # calls within calls, each written out, can come to that
+            raise Failed('program_source: error: this takes too long to compile\n')
         if r.returncode:
             raise Failed(r.stderr.replace(path, 'program_source'))
     if gpu:

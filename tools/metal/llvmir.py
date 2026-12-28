@@ -150,6 +150,8 @@ def offsets(t):
 
 def constant_bytes(c):
     """A constant as it lies in memory."""
+    if not isinstance(c, Const):
+        raise Unsupported('an address in a constant')
     t, v = c.type, c.value
     if not isinstance(v, list):
         if t[0] in ('int', 'float', 'ptr'):

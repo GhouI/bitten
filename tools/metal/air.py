@@ -294,14 +294,15 @@ def atomic(b, name, returns, types):
         b.do('ret void')
         return True
     op, sign, t = parts[3], parts[4] if len(parts) > 5 else '', returns if returns != 'void' else types[1]
+    shared = ('atomic ', ' monotonic') if parts[2] != 'private' else ('', '')
     if op == 'load':
         kept = t if t not in REALS else 'i32'
-        v = b.let('load atomic %s, %s %%a0 monotonic, align 4' % (kept, types[0]))
+        v = b.let('load %s%s, %s %%a0%s, align 4' % (*shared[:1], kept, types[0], *shared[1:]))
         b.do('ret %s %s' % (t, v if kept == t else b.let('bitcast i32 %s to float' % v)))
         return True
     if op == 'store':
         v = '%a1' if t not in REALS else b.let('bitcast float %a1 to i32')
-        b.do('store atomic %s %s, %s %%a0 monotonic, align 4' % (t if t not in REALS else 'i32', v, types[0]))
+        b.do('store %s%s %s, %s %%a0%s, align 4' % (shared[0], t if t not in REALS else 'i32', v, types[0], shared[1]))
         b.do('ret void')
         return True
     word = {'xchg': 'xchg', 'add': 'add', 'sub': 'sub', 'and': 'and', 'or': 'or', 'xor': 'xor'}.get(op) or \
@@ -368,6 +369,13 @@ def number(b, op, parts, t, types):
     if op in ('dfdx', 'dfdy'):
         wide = b.gather('float', ([b.convert(e, 'float', x) for x in b.lanes(t, a[0])] + ['0.0'] * 4)[:4])
         return b.gather(e, [b.convert('float', e, x) for x in b.lanes(F4, b.call('bn_dd' + op[-1], wide))[:n]])
+    if op == 'fwidth':
+        x, y = [b.llvm('fabs', t, number(b, by, parts, t, types)) for by in ('dfdx', 'dfdy')]
+        return b.let('fadd %s %s, %s' % (t, x, y))
+    if op == 'ldexp':
+        f = 'llvm.ldexp.%s.%s' % (suffix(t), suffix(types[1]))
+        b.declared['@' + f] = 'declare %s @%s(%s, %s)' % (t, f, t, types[1])
+        return b.let('call %s @%s(%s %s, %s %s)' % (t, f, t, a[0], types[1], a[1]))
     if op == 'saturate':
         return b.llvm('minnum', t, b.llvm('maxnum', t, a[0], every(t, '0.0')), every(t, '1.0'))
     if op == 'rsqrt':
@@ -726,9 +734,15 @@ def compile_library(modules, out, clang):
             continue
         if not found:
             continue
-        r = subprocess.run([clang] + FLAGS + ['-S', '-emit-llvm', '-x', 'ir', '-', '-o', paths[2]], input=prepared(ll, found, declared), capture_output=True, text=True)
+        names = ', '.join(e.name for e in found)
+        try:                                 # calls within calls, each written out, can come to more than there is time for
+            r = subprocess.run([clang] + FLAGS + ['-S', '-emit-llvm', '-x', 'ir', '-', '-o', paths[2]], input=prepared(ll, found, declared),
+                               capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            complain(names, 'so many calls within calls')
+            continue
         if r.returncode:
-            complain(', '.join(e.name for e in found), r.stderr)
+            complain(names, r.stderr)
             continue
         translate.with_room(lambda: work(paths[2], found))
     text = '#include "%s"\n' % os.path.join(source.HERE, 'shader_abi.h')
