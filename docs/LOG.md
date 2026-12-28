@@ -8615,7 +8615,6 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   swizzles, members that refer to threadgroup arrays, chained assignments to
   swizzles, and names such as `ray_data`. Blender's EEVEE shaders need all of
   them.
-- Known: an EEVEE render (F12) finishes, but the cube is black.
 
 ## 2026-12-28: the middle mouse button (PR: metal-on)
 
@@ -8623,3 +8622,10 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   and `otherMouseUp:` with button number 2, and in `pressedMouseButtons`. It
   was reported as the left button, so Blender could not turn its view.
 - Test: `tests/appkit/program_events`.
+
+## 2026-12-28: EEVEE renders (PR: metal-eevee)
+
+- The Metal device's name ends in "(AMD)". Blender picks its workarounds by
+  the maker in the name; for a name it did not know it cleared the surface
+  data between drawing and lighting it, and rendered objects black. F12 now
+  gives a lit scene. (For Intel's it warns of limited support.)

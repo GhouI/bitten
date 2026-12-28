@@ -283,7 +283,10 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
     if ((self = [super init])) _libraries = [NSMutableDictionary dictionary];
     return self;
 }
-- (NSString *)name { return @"bitten Software Renderer"; }
+/* Programs look for a maker in the name: for one it does not know, Blender
+ * clears what it has just drawn, and its renders are black. It warns of
+ * Intel's. */
+- (NSString *)name { return @"bitten Software Renderer (AMD)"; }
 - (uint64_t)registryID { return 1; }
 - (BOOL)hasUnifiedMemory { return YES; }
 - (BOOL)isLowPower { return NO; }
