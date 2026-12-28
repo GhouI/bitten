@@ -487,6 +487,9 @@ static id display_link(id target, SEL sel, id source) {
 @implementation NSScreen (BittenDisplayLink)
 - (id)displayLinkWithTarget:(id)target selector:(SEL)selector { return display_link(target, selector, nil); }
 - (NSInteger)maximumFramesPerSecond { return 60; }
+- (NSTimeInterval)minimumRefreshInterval { return 1.0 / 60; }
+- (NSTimeInterval)maximumRefreshInterval { return 1.0 / 60; }
+- (NSTimeInterval)displayUpdateGranularity { return 0; }
 - (CGFloat)maximumPotentialExtendedDynamicRangeColorComponentValue { return 1; }
 - (CGFloat)maximumExtendedDynamicRangeColorComponentValue { return 1; }
 @end

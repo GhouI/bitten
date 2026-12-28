@@ -22,10 +22,20 @@ __attribute__((constructor)) static void bridge_fonts(void) {
 
 /* The system UI fonts by name: what CoreText resolves ".AppleSystemUIFont"
  * and friends to. */
+/* Fonts are shared and stay: programs keep the ones AppKit hands out without
+ * retaining them (Chromium's menu font). */
 static NSFont *font(NSString *name, CGFloat size) {
     if (size <= 0) size = [NSFont systemFontSize];
-    CTFontRef f = CTFontCreateWithName((__bridge CFStringRef)name, size, NULL);
-    return (__bridge_transfer NSFont *)f;
+    static NSMutableDictionary<NSString *, NSFont *> *shared;
+    NSString *key = [NSString stringWithFormat:@"%.17g %@", size, name];
+    @synchronized([NSFont class]) {
+        if (!shared) shared = [NSMutableDictionary dictionary];
+        NSFont *known = shared[key];
+        if (known) return known;
+        NSFont *f = (__bridge_transfer NSFont *)CTFontCreateWithName((__bridge CFStringRef)name, size, NULL);
+        if (f && shared.count < 1024) shared[key] = f;
+        return f;
+    }
 }
 
 @implementation NSFont

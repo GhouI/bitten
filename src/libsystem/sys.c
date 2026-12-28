@@ -1,5 +1,6 @@
 /* Virtual memory, time, Mach basics, sysctl, sysconf. */
 #define _GNU_SOURCE
+#include <cpuid.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -531,6 +532,14 @@ static int sysctl_by_name(const char *name, void *oldp, size_t *oldlenp) {
     if (!strcmp(name, "kern.ipc.somaxconn")) return out_int(oldp, oldlenp, 4096, 4);
     if (!strcmp(name, "kern.ipc.maxsockbuf")) return out_int(oldp, oldlenp, 8388608, 4);
     if (!strcmp(name, "kern.secure_kernel")) return out_int(oldp, oldlenp, 0, 4);
+    if (!strcmp(name, "kern.nx")) return out_int(oldp, oldlenp, 1, 4);
+    if (!strcmp(name, "kern.memorystatus_vm_pressure_level")) return out_int(oldp, oldlenp, 1, 4); /* normal */
+    if (!strcmp(name, "kern.hv_vmm_present")) {
+        unsigned a = 0, b = 0, c = 0, d = 0;
+        __get_cpuid(1, &a, &b, &c, &d);
+        return out_int(oldp, oldlenp, c >> 31, 4); /* the bit hypervisors set */
+    }
+    if (!strcmp(name, "hw.nperflevels")) return out_int(oldp, oldlenp, 1, 4);
     if (!strcmp(name, "kern.boottime")) {
         struct sysinfo si;
         sysinfo(&si);

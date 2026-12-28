@@ -140,6 +140,17 @@ HANDWRITTEN = {"NSImageCell", "NSNib", "NSResponder", "NSView", "NSWindow", "NSA
                "NSImageSymbolConfiguration", "NSPasteboard", "NSPasteboardItem", "NSColorSpace", "NSVisualEffectView", "NSAnimationContext", "NSShadow", "NSTrackingArea", "NSScroller", "NSClipView", "NSScrollView", "NSTextField", "NSImageView", "NSButton", "NSPopUpButton", "NSProgressIndicator", "NSSegmentedControl", "NSCursor", "NSParagraphStyle", "NSMutableParagraphStyle", "NSGradient", "NSSound", "NSHapticFeedbackManager", "NSAccessibilityCustomAction", "NSGestureRecognizer", "NSClickGestureRecognizer", "NSPressGestureRecognizer", "NSToolbar", "NSToolbarItem", "NSToolbarItemGroup", "NSMenuToolbarItem", "NSTitlebarAccessoryViewController", "NSPopover", "NSAlert", "NSStatusBar", "NSSplitViewController", "NSSplitViewItem", "NSText", "NSTextView", "NSTextAttachment", "NSTextContainer", "NSLayoutManager", "NSTextRange", "NSTextInputContext", "NSFontManager", "NSDraggingItem", "NSPanel", "NSSavePanel", "NSOpenPanel", "NSCell", "NSActionCell", "NSButtonCell", "NSPopUpButtonCell", "NSTextFieldCell", "NSStepperCell", "NSColorWell", "NSTouchBar", "NSTouchBarItem", "NSCustomTouchBarItem", "NSGroupTouchBarItem", "NSPopoverTouchBarItem"}
 
 NOTIFICATIONS = """
+NSAccessibilityCreatedNotification NSAccessibilityDrawerCreatedNotification
+NSAccessibilityHelpTagCreatedNotification NSAccessibilityMovedNotification NSAccessibilityResizedNotification
+NSAccessibilityRowCollapsedNotification NSAccessibilityRowCountChangedNotification
+NSAccessibilityRowExpandedNotification NSAccessibilitySelectedCellsChangedNotification
+NSAccessibilitySelectedChildrenChangedNotification NSAccessibilitySelectedChildrenMovedNotification
+NSAccessibilitySelectedColumnsChangedNotification NSAccessibilitySelectedRowsChangedNotification
+NSAccessibilitySheetCreatedNotification NSAccessibilityUnitsChangedNotification
+NSAccessibilityWindowMovedNotification NSAccessibilityWindowResizedNotification
+NSScreenColorSpaceDidChangeNotification NSWindowWillMoveNotification
+NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification NSWorkspaceSessionDidResignActiveNotification
+NSWorkspaceWillPowerOffNotification
 NSTextDidChangeNotification NSTextDidBeginEditingNotification NSTextDidEndEditingNotification
 NSToolbarWillAddItemNotification NSToolbarDidRemoveItemNotification NSPopoverWillShowNotification
 NSPopoverDidCloseNotification
@@ -236,6 +247,43 @@ NSAccessibilityRangeForLineParameterizedAttribute NSAccessibilityRangeForPositio
 NSAccessibilityStringForRangeParameterizedAttribute NSAccessibilityStyleRangeForIndexParameterizedAttribute
 NSFileContentsPboardType NSHTMLTextDocumentType NSImageHintUserInterfaceLayoutDirection NSImageNameComputer
 NSCharacterEncodingDocumentOption NSWorkspaceRecycleOperation
+NSAccessibilityAscendingSortDirectionValue NSAccessibilityBackgroundColorTextAttribute
+NSAccessibilityCancelAction NSAccessibilityCellForColumnAndRowParameterizedAttribute
+NSAccessibilityChildrenInNavigationOrderAttribute NSAccessibilityColumnCountAttribute
+NSAccessibilityColumnHeaderUIElementsAttribute NSAccessibilityColumnIndexRangeAttribute
+NSAccessibilityColumnsAttribute NSAccessibilityConfirmAction NSAccessibilityContentListSubrole
+NSAccessibilityContentsAttribute NSAccessibilityDefinitionListSubrole
+NSAccessibilityDescendingSortDirectionValue NSAccessibilityDisclosedByRowAttribute
+NSAccessibilityDisclosedRowsAttribute NSAccessibilityDisclosingAttribute
+NSAccessibilityDisclosureLevelAttribute NSAccessibilityDisclosureTriangleRole NSAccessibilityEnabledAttribute
+NSAccessibilityExpandedAttribute NSAccessibilityFontSizeKey NSAccessibilityFontTextAttribute
+NSAccessibilityForegroundColorTextAttribute NSAccessibilityGridRole NSAccessibilityHeaderAttribute
+NSAccessibilityHelpAttribute NSAccessibilityHelpTagRole NSAccessibilityHorizontalOrientationValue
+NSAccessibilityHorizontalScrollBarAttribute NSAccessibilityIndexAttribute
+NSAccessibilityInsertionPointLineNumberAttribute NSAccessibilityLevelIndicatorRole
+NSAccessibilityLinkedUIElementsAttribute NSAccessibilityMarkedMisspelledTextAttribute
+NSAccessibilityMaxValueAttribute NSAccessibilityMinValueAttribute NSAccessibilityNumberOfCharactersAttribute
+NSAccessibilityOutlineRowSubrole NSAccessibilityPlaceholderValueAttribute
+NSAccessibilityRTFForRangeParameterizedAttribute NSAccessibilityRadioGroupRole
+NSAccessibilityRangeForIndexParameterizedAttribute NSAccessibilityRequiredAttribute
+NSAccessibilityRoleDescriptionAttribute NSAccessibilityRowCountAttribute
+NSAccessibilityRowHeaderUIElementsAttribute NSAccessibilityRowIndexRangeAttribute NSAccessibilityRowsAttribute
+NSAccessibilityScrollAreaRole NSAccessibilitySearchCurrentElementKey NSAccessibilitySearchDirectionKey
+NSAccessibilitySearchDirectionNext NSAccessibilitySearchDirectionPrevious NSAccessibilitySearchIdentifiersKey
+NSAccessibilitySearchResultsLimitKey NSAccessibilitySearchTextKey NSAccessibilitySelectedAttribute
+NSAccessibilitySelectedChildrenAttribute NSAccessibilitySelectedRowsAttribute
+NSAccessibilitySelectedTextAttribute NSAccessibilitySortDirectionAttribute NSAccessibilitySplittersAttribute
+NSAccessibilityStrikethroughTextAttribute NSAccessibilityTabsAttribute NSAccessibilityTitleUIElementAttribute
+NSAccessibilityToolbarButtonAttribute NSAccessibilityTopLevelUIElementAttribute NSAccessibilityURLAttribute
+NSAccessibilityUnderlineTextAttribute NSAccessibilityUnknownSortDirectionValue
+NSAccessibilityValueDescriptionAttribute NSAccessibilityVerticalOrientationValue
+NSAccessibilityVerticalScrollBarAttribute NSAccessibilityVisibleCellsAttribute
+NSAccessibilityVisibleCharacterRangeAttribute NSAccessibilityVisibleChildrenAttribute
+NSAccessibilityVisibleColumnsAttribute NSAccessibilityVisibleRowsAttribute NSAccessibilityWindowAttribute
+NSFontNameAttribute NSFontSymbolicTrait NSFontTraitsAttribute NSImageCompressionFactor
+NSMarkedClauseSegmentAttributeName NSPrintAllPages NSPrintFirstPage NSPrintLastPage
+NSTextInputReplacementRangeAttributeName NSTouchBarItemIdentifierCandidateList
+NSTouchBarItemIdentifierCharacterPicker NSWritingDirectionAttributeName
 """.split()
 
 # Documented values that are not simply the constant's name.
@@ -349,6 +397,108 @@ STRING_VALUES = {
     "NSObliquenessAttributeName": "NSObliqueness",
     "NSStrikethroughStyleAttributeName": "NSStrikethrough",
     "NSUnderlineColorAttributeName": "NSUnderlineColor",
+    "NSAccessibilityAscendingSortDirectionValue": "AXAscendingSortDirection",
+    "NSAccessibilityBackgroundColorTextAttribute": "AXBackgroundColor",
+    "NSAccessibilityCancelAction": "AXCancel",
+    "NSAccessibilityCellForColumnAndRowParameterizedAttribute": "AXCellForColumnAndRow",
+    "NSAccessibilityChildrenInNavigationOrderAttribute": "AXChildrenInNavigationOrder",
+    "NSAccessibilityColumnCountAttribute": "AXColumnCount",
+    "NSAccessibilityColumnHeaderUIElementsAttribute": "AXColumnHeaderUIElements",
+    "NSAccessibilityColumnIndexRangeAttribute": "AXColumnIndexRange",
+    "NSAccessibilityColumnsAttribute": "AXColumns",
+    "NSAccessibilityConfirmAction": "AXConfirm",
+    "NSAccessibilityContentListSubrole": "AXContentList",
+    "NSAccessibilityContentsAttribute": "AXContents",
+    "NSAccessibilityCreatedNotification": "AXCreated",
+    "NSAccessibilityDefinitionListSubrole": "AXDefinitionList",
+    "NSAccessibilityDescendingSortDirectionValue": "AXDescendingSortDirection",
+    "NSAccessibilityDisclosedByRowAttribute": "AXDisclosedByRow",
+    "NSAccessibilityDisclosedRowsAttribute": "AXDisclosedRows",
+    "NSAccessibilityDisclosingAttribute": "AXDisclosing",
+    "NSAccessibilityDisclosureLevelAttribute": "AXDisclosureLevel",
+    "NSAccessibilityDisclosureTriangleRole": "AXDisclosureTriangle",
+    "NSAccessibilityDrawerCreatedNotification": "AXDrawerCreated",
+    "NSAccessibilityEnabledAttribute": "AXEnabled",
+    "NSAccessibilityExpandedAttribute": "AXExpanded",
+    "NSAccessibilityFontSizeKey": "AXFontSize",
+    "NSAccessibilityFontTextAttribute": "AXFont",
+    "NSAccessibilityForegroundColorTextAttribute": "AXForegroundColor",
+    "NSAccessibilityGridRole": "AXGrid",
+    "NSAccessibilityHeaderAttribute": "AXHeader",
+    "NSAccessibilityHelpAttribute": "AXHelp",
+    "NSAccessibilityHelpTagCreatedNotification": "AXHelpTagCreated",
+    "NSAccessibilityHelpTagRole": "AXHelpTag",
+    "NSAccessibilityHorizontalOrientationValue": "AXHorizontalOrientation",
+    "NSAccessibilityHorizontalScrollBarAttribute": "AXHorizontalScrollBar",
+    "NSAccessibilityIndexAttribute": "AXIndex",
+    "NSAccessibilityInsertionPointLineNumberAttribute": "AXInsertionPointLineNumber",
+    "NSAccessibilityLevelIndicatorRole": "AXLevelIndicator",
+    "NSAccessibilityLinkedUIElementsAttribute": "AXLinkedUIElements",
+    "NSAccessibilityMarkedMisspelledTextAttribute": "AXMarkedMisspelled",
+    "NSAccessibilityMaxValueAttribute": "AXMaxValue",
+    "NSAccessibilityMinValueAttribute": "AXMinValue",
+    "NSAccessibilityMovedNotification": "AXMoved",
+    "NSAccessibilityNumberOfCharactersAttribute": "AXNumberOfCharacters",
+    "NSAccessibilityOutlineRowSubrole": "AXOutlineRow",
+    "NSAccessibilityPlaceholderValueAttribute": "AXPlaceholderValue",
+    "NSAccessibilityRTFForRangeParameterizedAttribute": "AXRTFForRange",
+    "NSAccessibilityRadioGroupRole": "AXRadioGroup",
+    "NSAccessibilityRangeForIndexParameterizedAttribute": "AXRangeForIndex",
+    "NSAccessibilityRequiredAttribute": "AXRequired",
+    "NSAccessibilityResizedNotification": "AXResized",
+    "NSAccessibilityRoleDescriptionAttribute": "AXRoleDescription",
+    "NSAccessibilityRowCollapsedNotification": "AXRowCollapsed",
+    "NSAccessibilityRowCountAttribute": "AXRowCount",
+    "NSAccessibilityRowCountChangedNotification": "AXRowCountChanged",
+    "NSAccessibilityRowExpandedNotification": "AXRowExpanded",
+    "NSAccessibilityRowHeaderUIElementsAttribute": "AXRowHeaderUIElements",
+    "NSAccessibilityRowIndexRangeAttribute": "AXRowIndexRange",
+    "NSAccessibilityRowsAttribute": "AXRows",
+    "NSAccessibilityScrollAreaRole": "AXScrollArea",
+    "NSAccessibilitySearchCurrentElementKey": "AXSearchCurrentElement",
+    "NSAccessibilitySearchDirectionKey": "AXSearchDirection",
+    "NSAccessibilitySearchDirectionNext": "AXSearchDirectionNext",
+    "NSAccessibilitySearchDirectionPrevious": "AXSearchDirectionPrevious",
+    "NSAccessibilitySearchIdentifiersKey": "AXSearchIdentifiers",
+    "NSAccessibilitySearchResultsLimitKey": "AXSearchResultsLimit",
+    "NSAccessibilitySearchTextKey": "AXSearchText",
+    "NSAccessibilitySelectedAttribute": "AXSelected",
+    "NSAccessibilitySelectedCellsChangedNotification": "AXSelectedCellsChanged",
+    "NSAccessibilitySelectedChildrenAttribute": "AXSelectedChildren",
+    "NSAccessibilitySelectedChildrenChangedNotification": "AXSelectedChildrenChanged",
+    "NSAccessibilitySelectedChildrenMovedNotification": "AXSelectedChildrenMoved",
+    "NSAccessibilitySelectedColumnsChangedNotification": "AXSelectedColumnsChanged",
+    "NSAccessibilitySelectedRowsAttribute": "AXSelectedRows",
+    "NSAccessibilitySelectedRowsChangedNotification": "AXSelectedRowsChanged",
+    "NSAccessibilitySelectedTextAttribute": "AXSelectedText",
+    "NSAccessibilitySheetCreatedNotification": "AXSheetCreated",
+    "NSAccessibilitySortDirectionAttribute": "AXSortDirection",
+    "NSAccessibilitySplittersAttribute": "AXSplitters",
+    "NSAccessibilityStrikethroughTextAttribute": "AXStrikethrough",
+    "NSAccessibilityTabsAttribute": "AXTabs",
+    "NSAccessibilityTitleUIElementAttribute": "AXTitleUIElement",
+    "NSAccessibilityToolbarButtonAttribute": "AXToolbarButton",
+    "NSAccessibilityTopLevelUIElementAttribute": "AXTopLevelUIElement",
+    "NSAccessibilityURLAttribute": "AXURL",
+    "NSAccessibilityUnderlineTextAttribute": "AXUnderline",
+    "NSAccessibilityUnitsChangedNotification": "AXUnitsChanged",
+    "NSAccessibilityUnknownSortDirectionValue": "AXUnknownSortDirection",
+    "NSAccessibilityValueDescriptionAttribute": "AXValueDescription",
+    "NSAccessibilityVerticalOrientationValue": "AXVerticalOrientation",
+    "NSAccessibilityVerticalScrollBarAttribute": "AXVerticalScrollBar",
+    "NSAccessibilityVisibleCellsAttribute": "AXVisibleCells",
+    "NSAccessibilityVisibleCharacterRangeAttribute": "AXVisibleCharacterRange",
+    "NSAccessibilityVisibleChildrenAttribute": "AXVisibleChildren",
+    "NSAccessibilityVisibleColumnsAttribute": "AXVisibleColumns",
+    "NSAccessibilityVisibleRowsAttribute": "AXVisibleRows",
+    "NSAccessibilityWindowAttribute": "AXWindow",
+    "NSAccessibilityWindowMovedNotification": "AXWindowMoved",
+    "NSAccessibilityWindowResizedNotification": "AXWindowResized",
+    "NSFontSymbolicTrait": "NSCTFontSymbolicTrait",
+    "NSFontTraitsAttribute": "NSCTFontTraitsAttribute",
+    "NSMarkedClauseSegmentAttributeName": "NSMarkedClauseSegment",
+    "NSTextInputReplacementRangeAttributeName": "NSTextInputReplacementRange",
+    "NSWritingDirectionAttributeName": "NSWritingDirection",
 }
 
 # CGFloat constants (NSFontWeight values are the documented weights).

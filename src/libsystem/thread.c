@@ -914,6 +914,8 @@ static void d_os_unfair_lock_lock(uint32_t *l) {
     }
 }
 DX_FN(os_unfair_lock_lock);
+static void d_os_unfair_lock_lock_with_options(uint32_t *l, uint32_t options) { d_os_unfair_lock_lock(l); }
+DX_FN(os_unfair_lock_lock_with_options);
 static int d_os_unfair_lock_trylock(uint32_t *l) {
     uint32_t z = 0;
     return __atomic_compare_exchange_n(l, &z, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);

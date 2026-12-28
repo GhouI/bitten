@@ -270,6 +270,8 @@ static uint32_t d_CGDisplayUnitNumber(uint32_t display) { (void)display; return 
 DX_FN(CGDisplayUnitNumber);
 static uint32_t d_CGDisplayIsBuiltin(uint32_t display) { (void)display; return 1; }
 DX_FN(CGDisplayIsBuiltin);
+static uint8_t d_CGDisplayUsesForceToGray(void) { return 0; }
+DX_FN(CGDisplayUsesForceToGray);
 static uint32_t d_CGDisplayIsOnline(uint32_t display) { return display == 1 ? 1 : 0; }
 DX_FN(CGDisplayIsOnline);
 static uint32_t d_CGDisplayIsActive(uint32_t display) { return display == 1 ? 1 : 0; }

@@ -99,3 +99,17 @@ static NSString *normalized(NSString *s, int form) {
 - (NSURL *)filePathURL { return self.isFileURL ? self : nil; }
 - (NSURL *)fileReferenceURL { return self.isFileURL && [self checkResourceIsReachableAndReturnError:NULL] ? self : nil; }
 @end
+
+/* Inline in the headers, functions to programs built with other ones. */
+BOOL bn_equal_points(NSPoint a, NSPoint b) __asm__("_NSEqualPoints");
+BOOL bn_equal_points(NSPoint a, NSPoint b) { return a.x == b.x && a.y == b.y; }
+BOOL bn_equal_sizes(NSSize a, NSSize b) __asm__("_NSEqualSizes");
+BOOL bn_equal_sizes(NSSize a, NSSize b) { return a.width == b.width && a.height == b.height; }
+BOOL bn_equal_rects(NSRect a, NSRect b) __asm__("_NSEqualRects");
+BOOL bn_equal_rects(NSRect a, NSRect b) { return bn_equal_points(a.origin, b.origin) && bn_equal_sizes(a.size, b.size); }
+
+/* -performSelector:target:argument:order:modes: messages are the target's
+ * to cancel here, as delayed ones are. */
+@implementation NSRunLoop (BittenCancel)
+- (void)cancelPerformSelectorsWithTarget:(id)target { [NSObject cancelPreviousPerformRequestsWithTarget:target]; }
+@end
