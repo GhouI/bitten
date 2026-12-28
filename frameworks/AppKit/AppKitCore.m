@@ -854,7 +854,7 @@ static const char kMainKey;
 /* ---- NSApplication --------------------------------------------------------------- */
 
 @implementation NSApplication {
-    BOOL _running, _active, _launched;
+    BOOL _running, _stopped, _active, _launched;
     NSMenu *_mainMenu;
     NSApplicationActivationPolicy _policy;
     NSAppearance *_appearance;
@@ -953,16 +953,15 @@ static const char kMainKey;
 - (void)run {
     BOOL outer = _running;
     _running = YES;
+    _stopped = NO;
     [self finishLaunching];
-    while (_running) [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate distantFuture]];
+    while (!_stopped) [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate distantFuture]];
+    _stopped = NO; /* ends the innermost run only */
     _running = outer;
 }
-/* Ends the modal loop if one is running, else the innermost -run, once what
- * called this is done. */
 - (void)stop:(id)sender {
-    if (self.modalWindow) { [self stopModal]; return; }
-    _running = NO;
-    CFRunLoopStop(CFRunLoopGetMain());
+    if (self.modalWindow) [self stopModal];
+    else _stopped = YES;
 }
 - (void)terminate:(id)sender {
     if ([_delegate respondsToSelector:@selector(applicationShouldTerminate:)] &&

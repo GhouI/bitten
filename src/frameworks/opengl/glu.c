@@ -473,6 +473,16 @@ static double contour_area(const struct tess *t, int first, int end) {
     }
     return sum / 2;
 }
+/* Whether each contour runs along one line, and so has nothing to fill. */
+static bool level_contours(const struct tess *t) {
+    for (int k = 0, first = 0; k < t->contour_count; first = t->contours[k++]) {
+        int other = first;
+        while (other < t->contours[k] && t->corners[other].x == t->corners[first].x && t->corners[other].y == t->corners[first].y) other++;
+        for (int i = other + 1; i < t->contours[k]; i++)
+            if (cross_at(t, first, other, i)) return false;
+    }
+    return true;
+}
 static void emit(struct tess *t, const int *triangles, int count) {
     if (!count) return;
     tell_begin(t, 4);
@@ -490,7 +500,7 @@ static bool clip_ears(struct tess *t) {
         double area = fabs(contour_area(t, first, t->contours[k]));
         if (area > widest) widest = area, outer = k;
     }
-    if (outer < 0) return true; /* nothing to fill */
+    if (outer < 0) return level_contours(t); /* else a figure whose halves cancel out */
 #define NEXT(i, first, end) ((i) + 1 < (end) ? (i) + 1 : (first))
     for (int k = 0, f = 0; k < t->contour_count; f = t->contours[k++])
         for (int i = f; i < t->contours[k]; i++)
@@ -639,8 +649,16 @@ static void d_gluTessEndPolygon(struct tess *t) {
 }
 DX_FN(gluTessEndPolygon);
 /* The older names. */
-DX_EXPORT("_gluBeginPolygon", d_gluTessBeginPolygon);
-DX_EXPORT("_gluEndPolygon", d_gluTessEndPolygon);
+static void d_gluBeginPolygon(struct tess *t) {
+    d_gluTessBeginPolygon(t, NULL);
+    d_gluTessBeginContour(t);
+}
+DX_FN(gluBeginPolygon);
+static void d_gluEndPolygon(struct tess *t) {
+    d_gluTessEndContour(t);
+    d_gluTessEndPolygon(t);
+}
+DX_FN(gluEndPolygon);
 static void d_gluNextContour(struct tess *t, unsigned type) {
     (void)type;
     d_gluTessEndContour(t);

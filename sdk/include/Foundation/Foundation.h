@@ -946,6 +946,7 @@ __attribute__((swift_bridge("Foundation.URL")))
 - (nullable instancetype)initByResolvingBookmarkData:(NSData *)bookmarkData options:(NSUInteger)options
                                        relativeToURL:(nullable NSURL *)relativeURL
                                  bookmarkDataIsStale:(nullable BOOL *)isStale error:(NSError **)error;
++ (nullable instancetype)URLByResolvingAliasFileAtURL:(NSURL *)url options:(NSUInteger)options error:(NSError **)error;
 + (nullable instancetype)URLByResolvingBookmarkData:(NSData *)bookmarkData options:(NSUInteger)options
                                       relativeToURL:(nullable NSURL *)relativeURL
                                 bookmarkDataIsStale:(nullable BOOL *)isStale error:(NSError **)error;

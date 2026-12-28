@@ -405,6 +405,10 @@ static NSString *const kBookmarkPrefix = @"bitten-bookmark:";
     return [[self alloc] initByResolvingBookmarkData:data options:options relativeToURL:relativeURL
                                  bookmarkDataIsStale:isStale error:error];
 }
+/* Finder's alias files are unknown here; symbolic links resolve. */
++ (instancetype)URLByResolvingAliasFileAtURL:(NSURL *)url options:(NSUInteger)options error:(NSError **)error {
+    return [url checkResourceIsReachableAndReturnError:error] ? url.URLByResolvingSymlinksInPath : nil;
+}
 - (BOOL)startAccessingSecurityScopedResource { return YES; }
 - (void)stopAccessingSecurityScopedResource {}
 - (BOOL)checkPromisedItemIsReachableAndReturnError:(NSError **)error {

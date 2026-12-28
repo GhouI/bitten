@@ -40,6 +40,9 @@ void gluTessBeginContour(GLUtesselator *);
 void gluTessVertex(GLUtesselator *, double *, void *);
 void gluTessEndContour(GLUtesselator *);
 void gluTessEndPolygon(GLUtesselator *);
+void gluBeginPolygon(GLUtesselator *);
+void gluNextContour(GLUtesselator *, GLenum);
+void gluEndPolygon(GLUtesselator *);
 CGLContextObj CGLGetCurrentContext(void);
 int CGLSetCurrentContext(CGLContextObj);
 
@@ -91,6 +94,13 @@ static void tess_vertex(void *v) {
         area += ((last[1][0] - last[0][0]) * (last[2][1] - last[0][1]) - (last[2][0] - last[0][0]) * (last[1][1] - last[0][1])) / 2;
 }
 
+static void tess_combine(double at[3], void *data[4], float weight[4], void **out) {
+    static double made[8][3];
+    static int count;
+    (void)data, (void)weight;
+    *out = memcpy(made[count++ % 8], at, sizeof made[0]);
+}
+
 static void glu(void) {
     double model[16], projection[16], x, y, z;
     int view[4] = {0, 0, 200, 100};
@@ -126,8 +136,26 @@ static void glu(void) {
     for (int i = 0; i < 4; i++) gluTessVertex(t, hole[i], hole[i]);
     gluTessEndContour(t);
     gluTessEndPolygon(t);
-    gluDeleteTess(t);
     CHECK(area > 59.999 && area < 60.001);
+
+    // the same through the older calls
+    area = 0;
+    gluBeginPolygon(t);
+    for (int i = 0; i < 6; i++) gluTessVertex(t, outer[i], outer[i]);
+    gluNextContour(t, 100122);
+    for (int i = 0; i < 4; i++) gluTessVertex(t, hole[i], hole[i]);
+    gluEndPolygon(t);
+    CHECK(area > 59.999 && area < 60.001);
+
+    // a bow tie, whose halves' signed areas cancel out
+    static double bow[4][3] = {{0, 0}, {2, 2}, {0, 2}, {2, 0}};
+    area = 0;
+    gluTessCallback(t, 100105, (void (*)(void))tess_combine);
+    gluBeginPolygon(t);
+    for (int i = 0; i < 4; i++) gluTessVertex(t, bow[i], bow[i]);
+    gluEndPolygon(t);
+    CHECK(area > 1.999 && area < 2.001);
+    gluDeleteTess(t);
 }
 
 int main(void) {
@@ -170,6 +198,26 @@ int main(void) {
         [scene.openGLContext flushBuffer];
         CHECK(pixel(w, 70, 50) == 0xff00ff00);
         glu();
+
+        // a context made current through CGL stays so when its object goes
+        [NSOpenGLContext clearCurrentContext];
+        CGLContextObj plain = scene.openGLContext.CGLContextObj;
+        CGLSetCurrentContext(plain);
+        @autoreleasepool { CHECK([NSOpenGLContext currentContext].CGLContextObj == plain); }
+        CHECK(CGLGetCurrentContext() == plain);
+
+        // a view drawn from outside before its window first draws
+        NSOpenGLView *early = [[NSOpenGLView alloc] initWithFrame:NSMakeRect(130, 60, 40, 30) pixelFormat:format];
+        [w.contentView addSubview:early];
+        CHECK(early.openGLContext.view == early);
+        [early.openGLContext makeCurrentContext];
+        glClearColor(1, 1, 0, 1);
+        glClear(0x4000);
+        [early.openGLContext flushBuffer];
+        [w display];
+        CHECK(pixel(w, 165, 15) == 0xffffff00);
+        [early removeFromSuperview];
+        [scene.openGLContext makeCurrentContext];
 
         NSOpenGLContext *first = scene.openGLContext;
         unsigned texture = 0, array = 0;

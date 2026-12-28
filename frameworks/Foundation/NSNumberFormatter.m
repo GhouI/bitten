@@ -472,7 +472,39 @@ static NSString *spell_integer(unsigned long long n) {
 - (NSString *)negativeInfinitySymbol { return _negativeInfinity ?: @"-∞"; }
 - (void)setNegativeInfinitySymbol:(NSString *)s { _negativeInfinity = [s copy]; }
 - (NSString *)positiveFormat { return _positiveFormat ?: @"#"; }
-- (void)setPositiveFormat:(NSString *)s { _positiveFormat = [s copy]; }
+/* "#,##0.00 kg": the digits' counts and grouping, and the text around them.
+ * A percent sign multiplies by a hundred. */
+- (void)setPositiveFormat:(NSString *)s {
+    _positiveFormat = [s copy];
+    NSRange negative = [s rangeOfString:@";"];
+    if (negative.location != NSNotFound) s = [s substringToIndex:negative.location];
+    NSCharacterSet *digits = [NSCharacterSet characterSetWithCharactersInString:@"#0,.@"];
+    NSUInteger from = 0, to = s.length;
+    while (from < to && ![digits characterIsMember:[s characterAtIndex:from]]) from++;
+    while (to > from && ![digits characterIsMember:[s characterAtIndex:to - 1]]) to--;
+    if (from == to || [s isEqualToString:@"#"]) return;
+    NSString *core = [s substringWithRange:NSMakeRange(from, to - from)];
+    NSUInteger point = [core rangeOfString:@"."].location;
+    NSString *whole = point == NSNotFound ? core : [core substringToIndex:point];
+    NSString *fraction = point == NSNotFound ? @"" : [core substringFromIndex:point + 1];
+    NSUInteger comma = [whole rangeOfString:@"," options:NSBackwardsSearch].location;
+    self.usesGroupingSeparator = comma != NSNotFound;
+    if (comma != NSNotFound) self.groupingSize = whole.length - comma - 1;
+    self.minimumIntegerDigits = [whole componentsSeparatedByString:@"0"].count - 1;
+    self.minimumFractionDigits = [fraction componentsSeparatedByString:@"0"].count - 1;
+    self.maximumFractionDigits = fraction.length;
+    NSString *(^affix)(NSString *) = ^(NSString *a) {
+        a = [a stringByReplacingOccurrencesOfString:@"¤¤" withString:self.currencyCode];
+        a = [a stringByReplacingOccurrencesOfString:@"¤" withString:self.currencySymbol];
+        a = [a stringByReplacingOccurrencesOfString:@"%" withString:self.percentSymbol];
+        return [a stringByReplacingOccurrencesOfString:@"'" withString:@""];
+    };
+    NSString *before = [s substringToIndex:from], *after = [s substringFromIndex:to];
+    if ([before rangeOfString:@"%"].length || [after rangeOfString:@"%"].length) self.multiplier = @100;
+    self.positivePrefix = affix(before);
+    self.positiveSuffix = self.negativeSuffix = affix(after);
+    self.negativePrefix = [self.minusSign stringByAppendingString:affix(before)];
+}
 - (NSString *)negativeFormat { return _negativeFormat ?: @"-#"; }
 - (void)setNegativeFormat:(NSString *)s { _negativeFormat = [s copy]; }
 

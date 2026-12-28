@@ -558,7 +558,7 @@ static void profile_add(id view, double ms) {
  * directly, so this does nothing then. */
 - (void)drawLayer:(CALayer *)layer inContext:(CGContextRef)ctx {
     if (!ctx || ctx == bn_visible_ctx) return;
-    if ([self wantsUpdateLayer]) return;
+    if ([self wantsUpdateLayer] || [self respondsToSelector:@selector(displayLayer:)]) return;
     NSGraphicsContext *previous = [NSGraphicsContext currentContext];
     [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:ctx flipped:self.isFlipped]];
     NSAppearance *drawingBefore = [NSAppearance _bn_swapDrawingAppearance:self.effectiveAppearance];
@@ -603,12 +603,15 @@ static void profile_add(id view, double ms) {
     CGContextTranslateCTM(c, -b.origin.x, -b.origin.y);
     BNBackingLayer *layer = (BNBackingLayer *)self.layer;
     /* A view that keeps its looks in its layer updates the layer, when it
-     * needs display, instead of drawing (AppKit's wantsUpdateLayer); before
-     * the layer is painted, in the view's appearance. */
-    BOOL updatesLayer = layer && [self wantsUpdateLayer];
+     * needs display, instead of drawing (AppKit's wantsUpdateLayer, or the
+     * layer delegate's displayLayer:, as Qt's views do); before the layer is
+     * painted, in the view's appearance. */
+    BOOL displaysLayer = layer && [self respondsToSelector:@selector(displayLayer:)];
+    BOOL updatesLayer = displaysLayer || (layer && [self wantsUpdateLayer]);
     if (updatesLayer && self.needsDisplay) {
         NSAppearance *before = [NSAppearance _bn_swapDrawingAppearance:self.effectiveAppearance];
-        [self updateLayer];
+        if (displaysLayer) [(id<CALayerDelegate>)self displayLayer:self.layer];
+        else [self updateLayer];
         [NSAppearance _bn_swapDrawingAppearance:before];
     }
     /* The view's alpha and its layer's opacity both fade it and its subviews. */

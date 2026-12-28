@@ -173,6 +173,10 @@ static void each_token(NSString *format, TokenBlock block) {
     }
 }
 
+static void set_symbols(NSMutableDictionary *__strong *all, NSString *name, NSArray *value) {
+    if (!*all) *all = [NSMutableDictionary dictionary];
+    (*all)[name] = [value copy];
+}
 @implementation NSDateFormatter {
     NSString *_format;     /* explicit, or nil for the styles' */
     NSDateFormatterStyle _dateStyle, _timeStyle;
@@ -182,6 +186,7 @@ static void each_token(NSString *format, TokenBlock block) {
     BOOL _lenient, _relative;
     NSDate *_defaultDate, *_twoDigitStartDate;
     NSString *_am, *_pm;
+    NSMutableDictionary<NSString *, NSArray *> *_symbols;     /* set by the program */
     NSFormattingContext _context;
     NSDateFormatterBehavior _behavior;
 }
@@ -204,6 +209,7 @@ static void each_token(NSString *format, TokenBlock block) {
     f->_relative = _relative;
     f->_defaultDate = _defaultDate;
     f->_twoDigitStartDate = _twoDigitStartDate;
+    f->_symbols = [_symbols mutableCopy];
     f->_am = _am;
     f->_pm = _pm;
     return f;
@@ -239,6 +245,24 @@ static void each_token(NSString *format, TokenBlock block) {
 - (void)setDefaultDate:(NSDate *)d { _defaultDate = d; }
 - (NSDate *)twoDigitStartDate { return _twoDigitStartDate ?: [NSDate dateWithTimeIntervalSinceNow:-80 * 365.2425 * 86400]; }
 - (void)setTwoDigitStartDate:(NSDate *)d { _twoDigitStartDate = d; }
+- (void)setMonthSymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"monthSymbols", a); }
+- (void)setShortMonthSymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"shortMonthSymbols", a); }
+- (void)setStandaloneMonthSymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"standaloneMonthSymbols", a); }
+- (void)setShortStandaloneMonthSymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"shortStandaloneMonthSymbols", a); }
+- (void)setVeryShortMonthSymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"veryShortMonthSymbols", a); }
+- (void)setVeryShortStandaloneMonthSymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"veryShortStandaloneMonthSymbols", a); }
+- (void)setWeekdaySymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"weekdaySymbols", a); }
+- (void)setShortWeekdaySymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"shortWeekdaySymbols", a); }
+- (void)setStandaloneWeekdaySymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"standaloneWeekdaySymbols", a); }
+- (void)setShortStandaloneWeekdaySymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"shortStandaloneWeekdaySymbols", a); }
+- (void)setVeryShortWeekdaySymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"veryShortWeekdaySymbols", a); }
+- (void)setVeryShortStandaloneWeekdaySymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"veryShortStandaloneWeekdaySymbols", a); }
+- (void)setEraSymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"eraSymbols", a); }
+- (void)setLongEraSymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"longEraSymbols", a); }
+- (void)setShortQuarterSymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"shortQuarterSymbols", a); }
+- (void)setQuarterSymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"quarterSymbols", a); }
+- (void)setShortStandaloneQuarterSymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"shortStandaloneQuarterSymbols", a); }
+- (void)setStandaloneQuarterSymbols:(NSArray<NSString *> *)a { set_symbols(&_symbols, @"standaloneQuarterSymbols", a); }
 - (NSString *)AMSymbol { return [self _amSymbol]; }
 /* the locale's AM and PM unless set */
 - (NSString *)_amSymbol {
@@ -258,10 +282,10 @@ static void each_token(NSString *format, TokenBlock block) {
 - (void)setFormatterBehavior:(NSDateFormatterBehavior)b { _behavior = b; }
 - (BOOL)generatesCalendarDates { return NO; }
 - (void)setGeneratesCalendarDates:(BOOL)v {}
-- (NSArray<NSString *> *)monthSymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->months, 12) : array_of(kMonths, 12); }
-- (NSArray<NSString *> *)shortMonthSymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortMonths, 12) : array_of(kShortMonths, 12); }
-- (NSArray<NSString *> *)standaloneMonthSymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->standaloneMonths, 12) : array_of(kMonths, 12); }
-- (NSArray<NSString *> *)shortStandaloneMonthSymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortStandaloneMonths, 12) : array_of(kShortMonths, 12); }
+- (NSArray<NSString *> *)monthSymbols { if (_symbols[@"monthSymbols"]) return _symbols[@"monthSymbols"]; const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->months, 12) : array_of(kMonths, 12); }
+- (NSArray<NSString *> *)shortMonthSymbols { if (_symbols[@"shortMonthSymbols"]) return _symbols[@"shortMonthSymbols"]; const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortMonths, 12) : array_of(kShortMonths, 12); }
+- (NSArray<NSString *> *)standaloneMonthSymbols { if (_symbols[@"standaloneMonthSymbols"]) return _symbols[@"standaloneMonthSymbols"]; const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->standaloneMonths, 12) : array_of(kMonths, 12); }
+- (NSArray<NSString *> *)shortStandaloneMonthSymbols { if (_symbols[@"shortStandaloneMonthSymbols"]) return _symbols[@"shortStandaloneMonthSymbols"]; const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortStandaloneMonths, 12) : array_of(kShortMonths, 12); }
 /* Narrow names, eras and quarters: the locale's row, else English. */
 static NSString *const kNarrowMonths[12] = {@"J", @"F", @"M", @"A", @"M", @"J", @"J", @"A", @"S", @"O", @"N", @"D"};
 static NSString *const kNarrowWeekdays[7] = {@"S", @"M", @"T", @"W", @"T", @"F", @"S"};
@@ -269,30 +293,30 @@ static NSString *const kEras[6] = {@"BC", @"AD", @"Before Christ", @"Anno Domini
 static NSString *const kQuarters[24] = {@"Q1", @"Q2", @"Q3", @"Q4", @"1st quarter", @"2nd quarter", @"3rd quarter", @"4th quarter",
                                         @"1", @"2", @"3", @"4", @"Q1", @"Q2", @"Q3", @"Q4", @"1st quarter", @"2nd quarter",
                                         @"3rd quarter", @"4th quarter", @"1", @"2", @"3", @"4"};
-- (NSArray<NSString *> *)veryShortMonthSymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->narrowMonths, 12) : array_of(kNarrowMonths, 12); }
-- (NSArray<NSString *> *)veryShortStandaloneMonthSymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->narrowAloneMonths, 12) : array_of(kNarrowMonths, 12); }
-- (NSArray<NSString *> *)weekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->weekdays, 7) : array_of(kWeekdays, 7); }
-- (NSArray<NSString *> *)shortWeekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortWeekdays, 7) : array_of(kShortWeekdays, 7); }
-- (NSArray<NSString *> *)standaloneWeekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->standaloneWeekdays, 7) : array_of(kWeekdays, 7); }
-- (NSArray<NSString *> *)shortStandaloneWeekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortStandaloneWeekdays, 7) : array_of(kShortWeekdays, 7); }
-- (NSArray<NSString *> *)veryShortWeekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->narrowWeekdays, 7) : array_of(kNarrowWeekdays, 7); }
-- (NSArray<NSString *> *)veryShortStandaloneWeekdaySymbols { const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->narrowAloneWeekdays, 7) : array_of(kNarrowWeekdays, 7); }
+- (NSArray<NSString *> *)veryShortMonthSymbols { if (_symbols[@"veryShortMonthSymbols"]) return _symbols[@"veryShortMonthSymbols"]; const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->narrowMonths, 12) : array_of(kNarrowMonths, 12); }
+- (NSArray<NSString *> *)veryShortStandaloneMonthSymbols { if (_symbols[@"veryShortStandaloneMonthSymbols"]) return _symbols[@"veryShortStandaloneMonthSymbols"]; const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->narrowAloneMonths, 12) : array_of(kNarrowMonths, 12); }
+- (NSArray<NSString *> *)weekdaySymbols { if (_symbols[@"weekdaySymbols"]) return _symbols[@"weekdaySymbols"]; const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->weekdays, 7) : array_of(kWeekdays, 7); }
+- (NSArray<NSString *> *)shortWeekdaySymbols { if (_symbols[@"shortWeekdaySymbols"]) return _symbols[@"shortWeekdaySymbols"]; const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortWeekdays, 7) : array_of(kShortWeekdays, 7); }
+- (NSArray<NSString *> *)standaloneWeekdaySymbols { if (_symbols[@"standaloneWeekdaySymbols"]) return _symbols[@"standaloneWeekdaySymbols"]; const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->standaloneWeekdays, 7) : array_of(kWeekdays, 7); }
+- (NSArray<NSString *> *)shortStandaloneWeekdaySymbols { if (_symbols[@"shortStandaloneWeekdaySymbols"]) return _symbols[@"shortStandaloneWeekdaySymbols"]; const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortStandaloneWeekdays, 7) : array_of(kShortWeekdays, 7); }
+- (NSArray<NSString *> *)veryShortWeekdaySymbols { if (_symbols[@"veryShortWeekdaySymbols"]) return _symbols[@"veryShortWeekdaySymbols"]; const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->narrowWeekdays, 7) : array_of(kNarrowWeekdays, 7); }
+- (NSArray<NSString *> *)veryShortStandaloneWeekdaySymbols { if (_symbols[@"veryShortStandaloneWeekdaySymbols"]) return _symbols[@"veryShortStandaloneWeekdaySymbols"]; const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->narrowAloneWeekdays, 7) : array_of(kNarrowWeekdays, 7); }
 /* before and after the epoch, in the given width (0 short, 1 long, 2 narrow) */
 - (NSArray<NSString *> *)_eras:(int)width {
     const DateLocaleRow *r = date_locale_row(self.locale);
     return r ? c_names(r->eras + 2 * width, 2) : array_of(kEras + 2 * width, 2);
 }
-- (NSArray<NSString *> *)eraSymbols { return [self _eras:0]; }
-- (NSArray<NSString *> *)longEraSymbols { return [self _eras:1]; }
+- (NSArray<NSString *> *)eraSymbols { if (_symbols[@"eraSymbols"]) return _symbols[@"eraSymbols"]; return [self _eras:0]; }
+- (NSArray<NSString *> *)longEraSymbols { if (_symbols[@"longEraSymbols"]) return _symbols[@"longEraSymbols"]; return [self _eras:1]; }
 /* quarters: format then standalone, each short, wide, narrow */
 - (NSArray<NSString *> *)_quarters:(int)set {
     const DateLocaleRow *r = date_locale_row(self.locale);
     return r ? c_names(r->quarters + 4 * set, 4) : array_of(kQuarters + 4 * set, 4);
 }
-- (NSArray<NSString *> *)shortQuarterSymbols { return [self _quarters:0]; }
-- (NSArray<NSString *> *)quarterSymbols { return [self _quarters:1]; }
-- (NSArray<NSString *> *)shortStandaloneQuarterSymbols { return [self _quarters:3]; }
-- (NSArray<NSString *> *)standaloneQuarterSymbols { return [self _quarters:4]; }
+- (NSArray<NSString *> *)shortQuarterSymbols { if (_symbols[@"shortQuarterSymbols"]) return _symbols[@"shortQuarterSymbols"]; return [self _quarters:0]; }
+- (NSArray<NSString *> *)quarterSymbols { if (_symbols[@"quarterSymbols"]) return _symbols[@"quarterSymbols"]; return [self _quarters:1]; }
+- (NSArray<NSString *> *)shortStandaloneQuarterSymbols { if (_symbols[@"shortStandaloneQuarterSymbols"]) return _symbols[@"shortStandaloneQuarterSymbols"]; return [self _quarters:3]; }
+- (NSArray<NSString *> *)standaloneQuarterSymbols { if (_symbols[@"standaloneQuarterSymbols"]) return _symbols[@"standaloneQuarterSymbols"]; return [self _quarters:4]; }
 
 + (NSString *)localizedStringFromDate:(NSDate *)date dateStyle:(NSDateFormatterStyle)ds timeStyle:(NSDateFormatterStyle)ts {
     NSDateFormatter *f = [self new];

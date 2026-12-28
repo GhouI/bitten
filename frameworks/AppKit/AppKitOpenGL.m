@@ -115,6 +115,7 @@ static _Thread_local __unsafe_unretained NSOpenGLContext *current;
     __weak NSView *_view;
     struct timespec _shown;
     int _transparent;
+    BOOL _created, _presents; /* made its CGL context; draws into a view */
 }
 static void release_pixels(void *info, const void *data, size_t size) { free((void *)data); }
 
@@ -153,6 +154,7 @@ static void present(void *info, void *pixels, int width, int height) {
     if (!(self = [super init])) return nil;
     if (!format || CGLCreateContext(format.CGLPixelFormatObj, share.CGLContextObj, &_context)) return nil;
     _format = format;
+    _created = YES;
     return self;
 }
 - (instancetype)initWithCGLContextObj:(CGLContextObj)context {
@@ -164,8 +166,9 @@ static void present(void *info, void *pixels, int width, int height) {
 - (void)dealloc {
     if (current == self) current = nil;
     if (!_context) return;
-    bitten_cgl_set_presenter(_context, NULL, NULL);
-    if (CGLGetCurrentContext() == _context) CGLSetCurrentContext(NULL);
+    /* An object made around a program's CGL context leaves that as it is. */
+    if (_presents) bitten_cgl_set_presenter(_context, NULL, NULL);
+    if (_created && CGLGetCurrentContext() == _context) CGLSetCurrentContext(NULL);
     CGLReleaseContext(_context);
 }
 - (NSOpenGLPixelFormat *)pixelFormat { return _format; }
@@ -175,6 +178,7 @@ static void present(void *info, void *pixels, int width, int height) {
 - (void)setView:(NSView *)view {
     if (_view != view) [_view _bn_setSurface:NULL];
     _view = view;
+    _presents = view != nil;
     bitten_cgl_set_presenter(_context, view ? present : NULL, (__bridge void *)self);
     [self update];
 }
@@ -258,6 +262,7 @@ static void present(void *info, void *pixels, int width, int height) {
     if (_context == context) return;
     [_context clearDrawable];
     _context = context;
+    context.view = self;
     _prepared = NO;
 }
 - (void)clearGLContext { self.openGLContext = nil; }
