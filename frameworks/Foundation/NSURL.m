@@ -293,7 +293,11 @@ static NSString *file_type(mode_t m) {
                  [key isEqualToString:NSURLVolumeNameKey] ||
                  [key isEqualToString:NSURLVolumeIsLocalKey] ||
                  [key isEqualToString:NSURLVolumeIsEjectableKey] ||
-                 [key isEqualToString:NSURLVolumeIsReadOnlyKey]) {
+                 [key isEqualToString:NSURLVolumeIsReadOnlyKey] ||
+                 [key isEqualToString:NSURLVolumeURLKey] ||
+                 [key isEqualToString:NSURLVolumeTotalCapacityKey] ||
+                 [key isEqualToString:NSURLVolumeAvailableCapacityKey] ||
+                 [key isEqualToString:NSURLVolumeSupportsCaseSensitiveNamesKey]) {
             CFTypeRef cfv = NULL;
             if (CFURLCopyResourcePropertyForKey((__bridge CFURLRef)self, (__bridge CFStringRef)key, &cfv, NULL) && cfv)
                 v = (__bridge_transfer id)cfv;
@@ -479,6 +483,8 @@ NSString *const NSURLVolumeIsEjectableKey = @"NSURLVolumeIsEjectableKey";
 NSString *const NSURLVolumeIsReadOnlyKey = @"NSURLVolumeIsReadOnlyKey";
 NSString *const NSURLVolumeAvailableCapacityKey = @"NSURLVolumeAvailableCapacityKey";
 NSString *const NSURLVolumeTotalCapacityKey = @"NSURLVolumeTotalCapacityKey";
+NSString *const NSURLVolumeURLKey = @"NSURLVolumeURLKey";
+NSString *const NSURLVolumeSupportsCaseSensitiveNamesKey = @"NSURLVolumeSupportsCaseSensitiveNamesKey";
 NSString *const NSURLIsUbiquitousItemKey = @"NSURLIsUbiquitousItemKey";
 NSString *const NSURLFileProtectionKey = @"NSURLFileProtectionKey";
 NSString *const NSURLAddedToDirectoryDateKey = @"NSURLAddedToDirectoryDateKey";

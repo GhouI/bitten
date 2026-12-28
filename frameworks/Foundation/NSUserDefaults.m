@@ -45,6 +45,8 @@ static NSDictionary *argument_domain(void) {
     return d;
 }
 
+extern const CFStringRef kCFPreferencesCurrentApplication, kCFPreferencesAnyApplication;
+
 @implementation NSUserDefaults {
     NSString *_suite; /* persistent domain this object writes */
     NSMutableDictionary *_domain, *_global, *_registered;
@@ -245,6 +247,31 @@ static NSUserDefaults *standard;
         save_domain(_suite, _domain);
     }
     return YES;
+}
+
+/* ---- CoreFoundation: a domain's keys, and several changes at once ---- */
+static NSString *domain_name(CFStringRef app) {
+    if (!app || CFEqual(app, kCFPreferencesCurrentApplication)) return [NSUserDefaults standardUserDefaults]->_suite;
+    return CFEqual(app, kCFPreferencesAnyApplication) ? NSGlobalDomain : (__bridge NSString *)app;
+}
+CFArrayRef CFPreferencesCopyKeyList(CFStringRef app, CFStringRef user, CFStringRef host) {
+    NSArray *keys = [[NSUserDefaults standardUserDefaults] persistentDomainForName:domain_name(app)].allKeys;
+    return keys.count ? (__bridge_retained CFArrayRef)keys : NULL;
+}
+CFDictionaryRef CFPreferencesCopyMultiple(CFArrayRef keys, CFStringRef app, CFStringRef user, CFStringRef host) {
+    NSDictionary *domain = [[NSUserDefaults standardUserDefaults] persistentDomainForName:domain_name(app)] ?: @{};
+    if (!keys) return (__bridge_retained CFDictionaryRef)domain;
+    NSMutableDictionary *found = [NSMutableDictionary dictionary];
+    for (NSString *key in (__bridge NSArray *)keys) found[key] = domain[key];
+    return (__bridge_retained CFDictionaryRef)found;
+}
+void CFPreferencesSetMultiple(CFDictionaryRef values, CFArrayRef removed, CFStringRef app, CFStringRef user, CFStringRef host) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSString *name = domain_name(app);
+    NSMutableDictionary *domain = [[defaults persistentDomainForName:name] mutableCopy] ?: [NSMutableDictionary dictionary];
+    if (removed) [domain removeObjectsForKeys:(__bridge NSArray *)removed];
+    if (values) [domain addEntriesFromDictionary:(__bridge NSDictionary *)values];
+    [defaults setPersistentDomain:domain forName:name];
 }
 @end
 

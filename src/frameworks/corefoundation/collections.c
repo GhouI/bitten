@@ -163,6 +163,12 @@ static void d_CFArrayAppendValue(struct cf_array *a, const void *value) {
 }
 DX_FN(CFArrayAppendValue);
 
+static void d_CFArrayAppendArray(struct cf_array *a, const struct cf_array *other, CFRange range) {
+    if (!a || !cf_range_valid(range, d_CFArrayGetCount(other))) return;
+    for (CFIndex i = 0; i < range.length; i++) d_CFArrayAppendValue(a, d_CFArrayGetValueAtIndex(other, range.location + i));
+}
+DX_FN(CFArrayAppendArray);
+
 static void d_CFArraySetValueAtIndex(struct cf_array *a, CFIndex index, const void *value) {
     if (!a || !a->mutable || index < 0 || index > a->count) return;
     if (index == a->count) { d_CFArrayAppendValue(a, value); return; }
