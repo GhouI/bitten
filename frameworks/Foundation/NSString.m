@@ -454,6 +454,37 @@ static void check_range(NSString *s, NSRange range, const char *what) {
     return s;
 }
 
+/* The C string methods from before encodings were named: they use the
+ * system's encoding, which is Mac Roman wherever the language is written in
+ * Latin letters. */
++ (NSStringEncoding)defaultCStringEncoding { return NSMacOSRomanStringEncoding; }
++ (instancetype)stringWithCString:(const char *)c { return [[self alloc] initWithCString:c]; }
++ (instancetype)stringWithCString:(const char *)c length:(NSUInteger)n { return [[self alloc] initWithCString:c length:n]; }
+- (instancetype)initWithCString:(const char *)c { return [self initWithCString:c encoding:[NSString defaultCStringEncoding]]; }
+- (instancetype)initWithCString:(const char *)c length:(NSUInteger)n {
+    return [self initWithBytes:c length:n encoding:[NSString defaultCStringEncoding]];
+}
+- (instancetype)initWithCStringNoCopy:(char *)c length:(NSUInteger)n freeWhenDone:(BOOL)done {
+    self = [self initWithCString:c length:n];
+    if (done) free(c);
+    return self;
+}
+- (const char *)cString {
+    const char *c = [self cStringUsingEncoding:[NSString defaultCStringEncoding]];
+    if (!c) BNRaise("NSCharacterConversionException", "-[NSString cString]: a character has no form in the C string encoding");
+    return c;
+}
+- (const char *)lossyCString {
+    __autoreleasing NSMutableData *d = [[self dataUsingEncoding:[NSString defaultCStringEncoding] allowLossyConversion:YES] mutableCopy];
+    [d appendBytes:"" length:1];
+    return d.bytes; /* lives until the pool drains */
+}
+- (NSUInteger)cStringLength { return [self lengthOfBytesUsingEncoding:[NSString defaultCStringEncoding]]; }
+- (void)getCString:(char *)buffer { [self getCString:buffer maxLength:NSUIntegerMax]; }
+- (void)getCString:(char *)buffer maxLength:(NSUInteger)max {
+    [self getCString:buffer maxLength:max == NSUIntegerMax ? self.cStringLength + 1 : max + 1 encoding:[NSString defaultCStringEncoding]];
+}
+
 - (instancetype)init { return adopt(self, CFStringCreateWithCString(NULL, "", kCFStringEncodingUTF8)); }
 - (instancetype)initWithUTF8String:(const char *)c {
     if (!c) BNRaise("NSInvalidArgumentException", "-[NSString initWithUTF8String:]: NULL cString");

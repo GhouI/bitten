@@ -105,20 +105,6 @@ bool __shared_count::__release_shared() noexcept {
     __on_zero_shared();
     return true;
 }
-class __shared_weak_count : private __shared_count {
-    long __shared_weak_owners_;
-protected:
-    virtual ~__shared_weak_count();
-public:
-    void __add_shared() noexcept;
-    void __add_weak() noexcept;
-    void __release_shared() noexcept;
-    void __release_weak() noexcept;
-    __shared_weak_count *lock() noexcept;
-    virtual const void *__get_deleter(const type_info &) const noexcept;
-private:
-    virtual void __on_zero_shared_weak() noexcept = 0;
-};
 __shared_weak_count::~__shared_weak_count() {}
 void __shared_weak_count::__add_shared() noexcept { __shared_count::__add_shared(); }
 void __shared_weak_count::__add_weak() noexcept { __atomic_add_fetch(&__shared_weak_owners_, 1, __ATOMIC_RELAXED); }
