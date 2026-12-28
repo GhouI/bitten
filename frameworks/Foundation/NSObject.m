@@ -16,11 +16,21 @@ NSString *BNDescribe(id object) {
     return d ? d : @"(null)";
 }
 
+static void unrecognized(id self, SEL selector) {
+    BOOL isClass = object_isClass(self);
+    [NSException raise:NSInvalidArgumentException format:@"%c[%s %s]: unrecognized selector sent to %s %p", isClass ? '+' : '-',
+                       isClass ? class_getName((Class)self) : object_getClassName(self), sel_getName(selector),
+                       isClass ? "class" : "instance", self];
+}
+
 /* NSObject and NSProxy live in the Objective-C runtime; Foundation adds
- * the description methods that need NSString. */
+ * the description methods that need NSString, and the exception for a
+ * message no one understands. */
 @interface NSObject (FoundationAdditions)
 @end
 @implementation NSObject (FoundationAdditions)
+- (void)doesNotRecognizeSelector:(SEL)selector { unrecognized(self, selector); }
++ (void)doesNotRecognizeSelector:(SEL)selector { unrecognized(self, selector); }
 - (NSString *)description {
     return [NSString stringWithFormat:@"<%s: %p>", object_getClassName(self), self];
 }
@@ -38,6 +48,8 @@ NSString *BNDescribe(id object) {
 @interface NSProxy (FoundationAdditions)
 @end
 @implementation NSProxy (FoundationAdditions)
+- (void)doesNotRecognizeSelector:(SEL)selector { unrecognized(self, selector); }
++ (void)doesNotRecognizeSelector:(SEL)selector { unrecognized(self, selector); }
 - (NSString *)description {
     return [NSString stringWithFormat:@"<%s: %p>", object_getClassName(self), self];
 }
