@@ -1,5 +1,6 @@
 /* CoreGraphics: draw into bitmap contexts and check the pixels. */
 #include "darwin.h"
+#define bool _Bool
 
 typedef double CGFloat;
 typedef struct { CGFloat x, y; } CGPoint;
@@ -75,6 +76,18 @@ static unsigned char *px(CGContextRef c, size_t h, int x, int y) {
 }
 
 static int near(int a, int b, int tol) { return a - b <= tol && b - a <= tol; }
+
+CGRef CGPatternCreate(void *, CGRect, CGAffineTransform, CGFloat, CGFloat, int, bool, const void *), CGColorSpaceCreatePattern(CGRef);
+void CGPatternRelease(CGRef), CGContextSetFillPattern(CGContextRef, CGRef, const CGFloat *), CGContextSetFillColorSpace(CGContextRef, CGRef);
+CGRef CGFunctionCreate(void *, size_t, const CGFloat *, size_t, const CGFloat *, const void *);
+CGRef CGShadingCreateAxial(CGRef, CGPoint, CGPoint, CGRef, bool, bool);
+void CGFunctionRelease(CGRef), CGShadingRelease(CGRef), CGContextDrawShading(CGContextRef, CGRef);
+static void left_red(void *info, CGContextRef c) {
+    CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+    CGContextFillRect(c, R(0, 0, 2, 4));
+}
+static void count_release(void *info) { ++*(int *)info; }
+static void ramp_red(void *info, const CGFloat *in, CGFloat *out) { out[0] = *in; out[1] = out[2] = 0; out[3] = 1; }
 
 int main(void) {
     CGContextRef c = rgba(100, 100);
@@ -321,6 +334,39 @@ int main(void) {
         CHECK(memcmp(CGBitmapContextGetData(a), CGBitmapContextGetData(b), 60 * CGBitmapContextGetBytesPerRow(a)) == 0);
         CGContextRelease(a);
         CGContextRelease(b);
+    }
+    /* a pattern repeats its cell, is part of the saved state, and a shading runs its function */
+    {
+        CGContextRef x = rgba(8, 8);
+        unsigned char *d = CGBitmapContextGetData(x);
+        size_t row = CGBitmapContextGetBytesPerRow(x);
+        struct { unsigned v; void (*draw)(void *, CGContextRef); void (*release)(void *); } how = {0, left_red, count_release};
+        CGAffineTransform same = {1, 0, 0, 1, 0, 0};
+        int released = 0;
+        CGRef pattern = CGPatternCreate(&released, R(0, 0, 4, 4), same, 4, 4, 0, 1, &how), space = CGColorSpaceCreatePattern(NULL);
+        CGFloat one = 1;
+        CGContextSetRGBFillColor(x, 0, 0, 1, 1);
+        CGContextSaveGState(x);
+        CGContextSetFillColorSpace(x, space);
+        CGContextSetFillPattern(x, pattern, &one);
+        CGContextFillRect(x, R(0, 0, 8, 4));
+        CGContextRestoreGState(x);
+        CGContextFillRect(x, R(0, 4, 8, 4));
+        unsigned char *low = d + 7 * row;
+        CHECK(low[0] == 255 && low[3] == 255 && low[3 * 4 + 3] == 0 && low[4 * 4] == 255 && low[7 * 4 + 3] == 0);
+        CHECK(d[2] == 255 && d[0] == 0);
+        CGPatternRelease(pattern);
+        CGColorSpaceRelease(space);
+        CHECK(released == 1);
+        struct { unsigned v; void (*evaluate)(void *, const CGFloat *, CGFloat *); void (*release)(void *); } ramp = {0, ramp_red, NULL};
+        CGRef rgb = CGColorSpaceCreateDeviceRGB(), f = CGFunctionCreate(NULL, 1, NULL, 4, NULL, &ramp);
+        CGRef shading = CGShadingCreateAxial(rgb, P(0, 0), P(8, 0), f, 0, 0);
+        CGContextDrawShading(x, shading);
+        CHECK(d[0] < 30 && d[7 * 4] > 225 && d[7 * 4 + 1] == 0 && d[7 * 4 + 3] == 255);
+        CGShadingRelease(shading);
+        CGFunctionRelease(f);
+        CGColorSpaceRelease(rgb);
+        CGContextRelease(x);
     }
     puts("coregraphics ok");
     return 0;

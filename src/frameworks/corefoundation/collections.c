@@ -427,6 +427,16 @@ static void d_CFDictionaryGetKeysAndValues(const struct cf_dict *d, const void *
 }
 DX_FN(CFDictionaryGetKeysAndValues);
 
+static void d_CFDictionaryApplyFunction(const struct cf_dict *d, void (*apply)(const void *, const void *, void *), void *context) {
+    CFIndex n = d ? d_CFDictionaryGetCount(d) : 0;
+    const void **pairs = n > 0 ? malloc(2 * n * sizeof *pairs) : NULL;
+    if (!pairs) return;
+    d_CFDictionaryGetKeysAndValues(d, pairs, pairs + n);
+    for (CFIndex i = 0; i < n; i++) apply(pairs[i], pairs[n + i], context);
+    free(pairs);
+}
+DX_FN(CFDictionaryApplyFunction);
+
 void d_CFDictionarySetValue(struct cf_dict *d, const void *key, const void *value) {
     if (d && d->mutable) dict_insert(d, dict_find(d, key), key, value);
 }

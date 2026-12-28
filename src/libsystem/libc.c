@@ -145,6 +145,7 @@ static int system_library(const char *path) {
         "c++", "c++.1", "c++abi", "stdc++", "stdc++.6", "z", "z.1", "bz2", "bz2.1.0", "compression", "sqlite3",
         "sqlite3.0", "curl", "curl.4", "xml2", "xml2.2", "iconv", "iconv.2", "charset", "charset.1", "ncurses",
         "ncurses.5.4", "curses", "proc", "sandbox", "sandbox.1", "swiftCore", NULL};
+    if (!strncmp(path, "/System/Library/Java/", 21)) return 0; /* an extension folder: never bitten's */
     if (!strncmp(path, "/usr/lib/", 9) || !strncmp(path, "/System/Library/", 16)) return 1;
     if (strchr(path, '/') || strncmp(path, "lib", 3)) return 0;
     for (int i = 0; names[i]; i++) {

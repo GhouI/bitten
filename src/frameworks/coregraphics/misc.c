@@ -2,6 +2,7 @@
  * sources) and CGEvent objects. There is no window server: the window list
  * is empty, no button is pressed and no input has arrived. CGEvents are
  * value holders, so programs that read and write their fields work. */
+#include <stdarg.h>
 #include <string.h>
 #include <time.h>
 
@@ -74,6 +75,17 @@ static double d_CGEventSourceSecondsSinceLastEventType(int stateID, uint32_t typ
 }
 DX_FN(CGEventSourceSecondsSinceLastEventType);
 
+static const struct cf_ops event_source_ops = {NULL, NULL, NULL, NULL};
+struct cg_event_source { struct cf_object base; int state; };
+static void *d_CGEventSourceCreate(int stateID) {
+    struct cg_event_source *s = cf_alloc(NULL, sizeof *s, CF_CG_EVENT, &event_source_ops);
+    if (s) s->state = stateID;
+    return s;
+}
+DX_FN(CGEventSourceCreate);
+static int d_CGEventSourceGetSourceStateID(const struct cg_event_source *s) { return s ? s->state : 0; }
+DX_FN(CGEventSourceGetSourceStateID);
+
 /* ---- events ---------------------------------------------------------------------------- */
 
 struct cg_event {
@@ -122,6 +134,24 @@ static struct cg_event *d_CGEventCreateMouseEvent(const void *source, uint32_t t
     return e;
 }
 DX_FN(CGEventCreateMouseEvent);
+
+/* Wheels: vertical, horizontal, depth. Units: 0 pixels, 1 lines (ten pixels). */
+static struct cg_event *d_CGEventCreateScrollWheelEvent(const void *source, uint32_t units, uint32_t wheels, int32_t wheel1, ...) {
+    struct cg_event *e = event_new();
+    if (!e) return NULL;
+    e->type = 22;                                     /* kCGEventScrollWheel */
+    e->integers[88] = units == 0;                     /* kCGScrollWheelEventIsContinuous */
+    va_list more;
+    va_start(more, wheel1);
+    for (uint32_t i = 0; i < wheels && i < 3; i++) {
+        int32_t by = i ? va_arg(more, int32_t) : wheel1;
+        e->integers[11 + i] = units ? by : by / 10;   /* kCGScrollWheelEventDeltaAxis1... */
+        e->integers[96 + i] = units ? by * 10 : by;   /* kCGScrollWheelEventPointDeltaAxis1... */
+    }
+    va_end(more);
+    return e;
+}
+DX_FN(CGEventCreateScrollWheelEvent);
 
 static uint32_t d_CGEventGetType(const struct cg_event *e) { return e ? e->type : 0; }
 DX_FN(CGEventGetType);
@@ -243,6 +273,10 @@ static CGRect d_CGDisplayBounds(uint32_t display) {
     return (CGRect){{0, 0}, {(double)w, (double)h}};
 }
 DX_FN(CGDisplayBounds);
+/* Windows are separate surfaces of the host: there is no picture of a whole
+ * screen, which is what macOS answers without the screen recording permission. */
+static void *d_CGDisplayCreateImage(uint32_t display) { return NULL; }
+DX_FN(CGDisplayCreateImage);
 
 static size_t d_CGDisplayPixelsWide(uint32_t display) {
     (void)display;

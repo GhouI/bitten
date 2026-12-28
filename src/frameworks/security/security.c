@@ -330,3 +330,11 @@ static int32_t d_SecTrustSettingsCopyTrustSettings(const void *certificate, int 
     return SEC_NO_TRUST_SETTINGS;
 }
 DX_FN(SecTrustSettingsCopyTrustSettings);
+
+/* The one login session there is: it has a display and may have a terminal. */
+static int32_t d_SessionGetInfo(uint32_t session, uint32_t *id, uint32_t *attributes) {
+    if (id) *id = 100000;
+    if (attributes) *attributes = 0x10 /* sessionHasGraphicAccess */ | 0x20 /* sessionHasTTY */;
+    return 0;
+}
+DX_FN(SessionGetInfo);

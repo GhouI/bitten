@@ -476,12 +476,18 @@ static NSString *spell_integer(unsigned long long n) {
  * A percent sign multiplies by a hundred. */
 - (void)setPositiveFormat:(NSString *)s {
     _positiveFormat = [s copy];
-    NSRange negative = [s rangeOfString:@";"];
-    if (negative.location != NSNotFound) s = [s substringToIndex:negative.location];
+    NSRange split = [s rangeOfString:@";"];
+    NSString *negative = split.location == NSNotFound ? nil : [s substringFromIndex:NSMaxRange(split)];
+    if (negative) s = [s substringToIndex:split.location];
     NSCharacterSet *digits = [NSCharacterSet characterSetWithCharactersInString:@"#0,.@"];
-    NSUInteger from = 0, to = s.length;
-    while (from < to && ![digits characterIsMember:[s characterAtIndex:from]]) from++;
-    while (to > from && ![digits characterIsMember:[s characterAtIndex:to - 1]]) to--;
+    NSRange (^digitsIn)(NSString *) = ^(NSString *part) {
+        NSUInteger from = 0, to = part.length;
+        while (from < to && ![digits characterIsMember:[part characterAtIndex:from]]) from++;
+        while (to > from && ![digits characterIsMember:[part characterAtIndex:to - 1]]) to--;
+        return NSMakeRange(from, to - from);
+    };
+    NSRange number = digitsIn(s);
+    NSUInteger from = number.location, to = NSMaxRange(number);
     if (from == to || [s isEqualToString:@"#"]) return;
     NSString *core = [s substringWithRange:NSMakeRange(from, to - from)];
     NSUInteger point = [core rangeOfString:@"."].location;
@@ -500,10 +506,15 @@ static NSString *spell_integer(unsigned long long n) {
         return [a stringByReplacingOccurrencesOfString:@"'" withString:@""];
     };
     NSString *before = [s substringToIndex:from], *after = [s substringFromIndex:to];
-    if ([before rangeOfString:@"%"].length || [after rangeOfString:@"%"].length) self.multiplier = @100;
+    self.multiplier = [before rangeOfString:@"%"].length || [after rangeOfString:@"%"].length ? @100 : nil;
     self.positivePrefix = affix(before);
     self.positiveSuffix = self.negativeSuffix = affix(after);
     self.negativePrefix = [self.minusSign stringByAppendingString:affix(before)];
+    /* Of a negative pattern ("0.00;(0.00)") only the text around the digits counts. */
+    NSRange other = digitsIn(negative ?: @"");
+    if (!other.length) return;
+    self.negativePrefix = affix([negative substringToIndex:other.location]);
+    self.negativeSuffix = affix([negative substringFromIndex:NSMaxRange(other)]);
 }
 - (NSString *)negativeFormat { return _negativeFormat ?: @"-#"; }
 - (void)setNegativeFormat:(NSString *)s { _negativeFormat = [s copy]; }

@@ -23,6 +23,7 @@ void cg_release(const void *o) { if (o) d_CFRelease(o); }
 static void space_destroy(void *o) {
     struct cg_colorspace *s = o;
     cg_release(s->name);
+    cg_release(s->under);
 }
 static const struct cf_ops space_ops = {space_destroy, NULL, NULL, NULL};
 
@@ -148,6 +149,15 @@ struct cg_colorspace *d_CGColorSpaceCreateWithName(const void *name) {
 }
 DX_FN(CGColorSpaceCreateWithName);
 
+static struct cg_colorspace *d_CGColorSpaceCreatePattern(struct cg_colorspace *under) {
+    struct cg_colorspace *s = space_new(CG_PATTERN, NULL);
+    if (!s) return NULL;
+    s->under = cg_retain(under);
+    s->components = under ? under->components : 0;
+    return s;
+}
+DX_FN(CGColorSpaceCreatePattern);
+
 /* NULL for a white point that is not one (Y is 1, X and Z are positive).
  * Everything is shown in sRGB, whose black is zero, so a black point other
  * than that has no effect. */
@@ -198,6 +208,10 @@ void cg_space_to_rgba(const struct cg_colorspace *space, const CGFloat *c, CGFlo
     switch (space->model) {
     case CG_GRAY: out[0] = out[1] = out[2] = c[0]; break;
     case CG_RGB: memmove(out, c, 3 * sizeof *out); break;
+    case CG_PATTERN:
+        if (space->components >= 3) memmove(out, c, 3 * sizeof *out);
+        else out[0] = out[1] = out[2] = space->components ? c[0] : 0;
+        break;
     case CG_LAB: {
         CGFloat alpha = c[3];
         lab_to_rgb(space, c, out);
@@ -213,6 +227,7 @@ void cg_space_from_rgba(const struct cg_colorspace *space, const CGFloat rgba[4]
     case CG_GRAY: out[0] = 0.2126 * rgba[0] + 0.7152 * rgba[1] + 0.0722 * rgba[2]; break;
     case CG_RGB: memmove(out, rgba, 3 * sizeof *out); break;
     case CG_LAB: rgb_to_lab(space, rgba, out); break;
+    case CG_PATTERN: break;
     }
     out[space->components] = alpha;
 }
@@ -223,7 +238,7 @@ static void d_CGColorSpaceRelease(struct cg_colorspace *s) { cg_release(s); }
 DX_FN(CGColorSpaceRelease);
 static size_t d_CGColorSpaceGetNumberOfComponents(const struct cg_colorspace *s) { return s ? (size_t)s->components : 0; }
 DX_FN(CGColorSpaceGetNumberOfComponents);
-/* CGColorSpaceModel: monochrome 0, RGB 1, Lab 3. */
+/* CGColorSpaceModel: monochrome 0, RGB 1, Lab 3, pattern 6. */
 static int d_CGColorSpaceGetModel(const struct cg_colorspace *s) { return s ? (int)s->model : -1; }
 DX_FN(CGColorSpaceGetModel);
 static const void *d_CGColorSpaceGetName(const struct cg_colorspace *s) { return s ? s->name : NULL; }
@@ -254,11 +269,15 @@ CF_TYPE_ID(CGColorSpace, CF_CG_COLORSPACE);
 
 /* ---- colors -------------------------------------------------------------- */
 
-static void color_destroy(void *o) { cg_release(((struct cg_color *)o)->space); }
+static void color_destroy(void *o) {
+    struct cg_color *k = o;
+    cg_release(k->space);
+    cg_release(k->pattern);
+}
 
 static Boolean color_equal(const void *a, const void *b) {
     const struct cg_color *x = a, *y = b;
-    if (x->count != y->count || x->space->model != y->space->model) return 0;
+    if (x->count != y->count || x->space->model != y->space->model || x->pattern != y->pattern) return 0;
     for (int i = 0; i < x->count; i++)
         if (x->c[i] != y->c[i]) return 0;
     return 1;
@@ -284,6 +303,13 @@ static struct cg_color *d_CGColorCreate(struct cg_colorspace *space, const CGFlo
     return color_new(space, components);
 }
 DX_FN(CGColorCreate);
+static struct cg_color *d_CGColorCreateWithPattern(struct cg_colorspace *space, struct cg_pattern *pattern, const CGFloat *c) {
+    if (!space || space->model != CG_PATTERN || !pattern) return NULL;
+    struct cg_color *k = color_new(space, c);
+    if (k) k->pattern = cg_retain(pattern);
+    return k;
+}
+DX_FN(CGColorCreateWithPattern);
 
 static struct cg_color *d_CGColorCreateGenericRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
     CGFloat c[] = {r, g, b, a};
@@ -371,7 +397,7 @@ static CGFloat d_CGColorGetAlpha(const struct cg_color *k) { return k ? k->c[k->
 DX_FN(CGColorGetAlpha);
 static struct cg_colorspace *d_CGColorGetColorSpace(const struct cg_color *k) { return k ? k->space : NULL; }
 DX_FN(CGColorGetColorSpace);
-static const void *d_CGColorGetPattern(const struct cg_color *k) { return NULL; }
+static const void *d_CGColorGetPattern(const struct cg_color *k) { return k ? k->pattern : NULL; }
 DX_FN(CGColorGetPattern);
 CF_TYPE_ID(CGColor, CF_CG_COLOR);
 
@@ -384,7 +410,7 @@ static void gradient_destroy(void *o) {
 }
 static const struct cf_ops gradient_ops = {gradient_destroy, NULL, NULL, NULL};
 
-static struct cg_gradient *gradient_new(int count) {
+static struct cg_gradient *cg_gradient_new(int count) {
     if (count < 1) return NULL;
     struct cg_gradient *g = cf_alloc(NULL, sizeof *g, CF_CG_GRADIENT, &gradient_ops);
     if (!g) return NULL;
@@ -405,7 +431,7 @@ typedef const void *CFArrayRef;
 static struct cg_gradient *d_CGGradientCreateWithColors(struct cg_colorspace *space, CFArrayRef colors,
                                                         const CGFloat *locations) {
     if (!colors) return NULL;
-    struct cg_gradient *g = gradient_new((int)d_CFArrayGetCount((const struct cf_array *)colors));
+    struct cg_gradient *g = cg_gradient_new((int)d_CFArrayGetCount((const struct cf_array *)colors));
     if (!g) return NULL;
     for (int i = 0; i < g->count; i++) cg_color_rgba(d_CFArrayGetValueAtIndex((const struct cf_array *)colors, i), g->rgba[i]);
     gradient_default_locations(g, locations);
@@ -417,7 +443,7 @@ struct cg_gradient *d_CGGradientCreateWithColorComponents(struct cg_colorspace *
                                                           const CGFloat *components,
                                                           const CGFloat *locations, size_t count) {
     if (!space || !components) return NULL;
-    struct cg_gradient *g = gradient_new((int)count);
+    struct cg_gradient *g = cg_gradient_new((int)count);
     if (!g) return NULL;
     int n = space->components + 1;
     for (int i = 0; i < g->count; i++) {

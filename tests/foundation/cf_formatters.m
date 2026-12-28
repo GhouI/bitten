@@ -72,6 +72,13 @@ int main(void) {
     CFNumberFormatterSetFormat(n, (__bridge CFStringRef)@"#,##0.# kg");
     v = -4321.25;
     EQ(CFNumberFormatterCreateStringWithValue(NULL, n, kCFNumberDoubleType, &v), @"-4,321.2 kg");
+    CFNumberFormatterSetFormat(n, (__bridge CFStringRef)@"#%");
+    v = 0.5;
+    EQ(CFNumberFormatterCreateStringWithValue(NULL, n, kCFNumberDoubleType, &v), @"50%");
+    CFNumberFormatterSetFormat(n, (__bridge CFStringRef)@"0.00;(0.00)");
+    EQ(CFNumberFormatterCreateStringWithValue(NULL, n, kCFNumberDoubleType, &v), @"0.50");
+    v = -1.5;
+    EQ(CFNumberFormatterCreateStringWithValue(NULL, n, kCFNumberDoubleType, &v), @"(1.50)");
     CFNumberFormatterSetProperty(n, kCFNumberFormatterPerMillSymbol, (__bridge CFTypeRef)@"o/oo");
     CFDateFormatterSetProperty(d, kCFDateFormatterMonthSymbols, (__bridge CFTypeRef)[@"a b M d e f g h i j k l" componentsSeparatedByString:@" "]);
     CFDateFormatterSetFormat(d, (__bridge CFStringRef)@"MMMM");

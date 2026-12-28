@@ -565,6 +565,10 @@ static int32_t d_GetProcessInformation(const bn_psn_t *psn, void *info) {
 }
 DX_FN(GetProcessInformation);
 
+/* The menu bar names the app after its bundle. */
+static int32_t d_CPSSetProcessName(const bn_psn_t *psn, const char *name) { (void)psn; (void)name; return 0; }
+DX_FN(CPSSetProcessName);
+
 static int32_t d_SetFrontProcess(const bn_psn_t *psn) { (void)psn; return 0; }
 DX_FN(SetFrontProcess);
 

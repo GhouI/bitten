@@ -352,6 +352,14 @@ static const void *d_CFBundleGetValueForInfoDictionaryKey(const void *bundle, co
 }
 DX_FN(CFBundleGetValueForInfoDictionaryKey);
 
+static void *d_CFBundleGetDataPointerForName(const void *bundle, const struct cf_string *name) {
+    char buf[256];
+    if (!name || !d_CFStringGetCString(CF_STR(name), buf, sizeof buf, CF_UTF8)) return NULL;
+    void *(*find)(void *, const char *) = dx_registry_lookup("_dlsym");
+    return find ? find((void *)-2 /* RTLD_DEFAULT */, buf) : NULL;
+}
+DX_FN(CFBundleGetDataPointerForName);
+
 /* CFBundleVersion as a number: a plain one, or "1.2.3" with an optional
  * stage "d4", "a4", "b4" or "f4" in the layout of a 'vers' resource. */
 static uint32_t d_CFBundleGetVersionNumber(const void *bundle) {

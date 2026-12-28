@@ -47,6 +47,7 @@ int main(int argc, char **argv) {
     printf("caller %d program %d\\n", call(h, "plugin_loads"), dlopen("libhidden.dylib", 2 | 0x10) != 0);
     printf("chained %d\\n", call(h, "chained"));
     printf("system %d %d\\n", dlopen("libz.dylib", 2) != 0, dlopen("/usr/lib/libobjc.A.dylib", 2) != 0);
+    printf("extension %d\\n", dlopen("/System/Library/Java/Extensions/libx.dylib", 2) != 0);
     void *none = dlopen("libnothing.1.dylib", 2);
     char *why = dlerror();
     printf("missing %d %d\\n", none != 0, why != 0);
@@ -94,7 +95,7 @@ def main():
 
         got = run()
         expected = ("noload 0\nloaded 1\nplugin 42\nown 100 dependency 7 next 1\nself 1 first 100 0\ncaller 1 program 0\nchained 2\n"
-                    "system 1 1\nmissing 0 1\n")
+                    "system 1 1\nextension 0\nmissing 0 1\n")
         assert got == expected, got
         cases = [
             (["libleaf.dylib"], {}, "1"),                                              # the program's run path

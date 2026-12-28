@@ -7,5 +7,6 @@
 #include <CoreGraphics/CGPath.h>
 #include <CoreGraphics/CGImage.h>
 #include <CoreGraphics/CGContext.h>
+#include <CoreGraphics/CGPattern.h>
 #include <CoreGraphics/CGWindow.h>
 #endif

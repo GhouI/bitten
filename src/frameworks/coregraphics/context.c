@@ -7,6 +7,7 @@
  * Not drawn: shadows (the state is kept, the shadow is not painted) and
  * blend modes other than normal, copy and clear (drawn as normal). Text
  * state is kept here for CoreText to use. */
+#include <pthread.h>
 #include <string.h>
 
 #include "cg.h"
@@ -16,6 +17,8 @@ enum { MODE_FILL = 0, MODE_EOFILL = 1, MODE_STROKE = 2, MODE_FILL_STROKE = 3, MO
 struct gstate {
     CGAffineTransform ctm;
     CGFloat fill[4], stroke[4];                /* straight RGBA */
+    struct cg_pattern *fill_pattern, *stroke_pattern;   /* instead of the colours, if set */
+    CGSize pattern_phase;
     struct cg_colorspace *fill_space, *stroke_space;
     CGFloat alpha, line_width, miter_limit, flatness;
     int cap, join, blend, interpolation, text_mode;
@@ -67,6 +70,8 @@ static void gstate_free(struct gstate *g) {
     cg_mask_release(g->clip);
     cg_release(g->fill_space);
     cg_release(g->stroke_space);
+    cg_release(g->fill_pattern);
+    cg_release(g->stroke_pattern);
     cg_release(g->font);
     free(g);
 }
@@ -124,6 +129,8 @@ static struct gstate *gstate_copy(const struct gstate *s) {
     g->clip = cg_mask_retain(s->clip);
     cg_retain(g->fill_space);
     cg_retain(g->stroke_space);
+    cg_retain(g->fill_pattern);
+    cg_retain(g->stroke_pattern);
     cg_retain(g->font);
     return g;
 }
@@ -276,34 +283,47 @@ DX_FN(CGContextGetCTM);
 static CGAffineTransform d_CGContextGetUserSpaceToDeviceSpaceTransform(CGContextRef c) { return d_CGContextGetCTM(c); }
 DX_FN(CGContextGetUserSpaceToDeviceSpaceTransform);
 
+/* The colour to set, in place of any pattern. */
+static CGFloat *solid(struct cg_pattern **pattern, CGFloat *rgba) {
+    cg_release(*pattern);
+    *pattern = NULL;
+    return rgba;
+}
+#define FILL(c) solid(&(c)->gs->fill_pattern, (c)->gs->fill)
+#define STROKE(c) solid(&(c)->gs->stroke_pattern, (c)->gs->stroke)
+
 static void set_rgba(CGFloat *dst, CGFloat r, CGFloat g, CGFloat b, CGFloat a) { dst[0] = r; dst[1] = g; dst[2] = b; dst[3] = a; }
 
 static void d_CGContextSetRGBFillColor(CGContextRef c, CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
-    if (c) set_rgba(c->gs->fill, r, g, b, a);
+    if (c) set_rgba(FILL(c), r, g, b, a);
 }
 DX_FN(CGContextSetRGBFillColor);
 static void d_CGContextSetRGBStrokeColor(CGContextRef c, CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
-    if (c) set_rgba(c->gs->stroke, r, g, b, a);
+    if (c) set_rgba(STROKE(c), r, g, b, a);
 }
 DX_FN(CGContextSetRGBStrokeColor);
-static void d_CGContextSetGrayFillColor(CGContextRef c, CGFloat g, CGFloat a) { if (c) set_rgba(c->gs->fill, g, g, g, a); }
+static void d_CGContextSetGrayFillColor(CGContextRef c, CGFloat g, CGFloat a) { if (c) set_rgba(FILL(c), g, g, g, a); }
 DX_FN(CGContextSetGrayFillColor);
-static void d_CGContextSetGrayStrokeColor(CGContextRef c, CGFloat g, CGFloat a) { if (c) set_rgba(c->gs->stroke, g, g, g, a); }
+static void d_CGContextSetGrayStrokeColor(CGContextRef c, CGFloat g, CGFloat a) { if (c) set_rgba(STROKE(c), g, g, g, a); }
 DX_FN(CGContextSetGrayStrokeColor);
 static void cmyk(CGFloat *dst, CGFloat cy, CGFloat m, CGFloat y, CGFloat k, CGFloat a) {
     set_rgba(dst, (1 - cy) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k), a);
 }
 static void d_CGContextSetCMYKFillColor(CGContextRef c, CGFloat cy, CGFloat m, CGFloat y, CGFloat k, CGFloat a) {
-    if (c) cmyk(c->gs->fill, cy, m, y, k, a);
+    if (c) cmyk(FILL(c), cy, m, y, k, a);
 }
 DX_FN(CGContextSetCMYKFillColor);
 static void d_CGContextSetCMYKStrokeColor(CGContextRef c, CGFloat cy, CGFloat m, CGFloat y, CGFloat k, CGFloat a) {
-    if (c) cmyk(c->gs->stroke, cy, m, y, k, a);
+    if (c) cmyk(STROKE(c), cy, m, y, k, a);
 }
 DX_FN(CGContextSetCMYKStrokeColor);
-static void d_CGContextSetFillColorWithColor(CGContextRef c, const struct cg_color *k) { if (c) cg_color_rgba(k, c->gs->fill); }
+static void set_color(const struct cg_color *k, struct cg_pattern **pattern, CGFloat *rgba) {
+    cg_color_rgba(k, solid(pattern, rgba));
+    if (k) *pattern = cg_retain(k->pattern);
+}
+static void d_CGContextSetFillColorWithColor(CGContextRef c, const struct cg_color *k) { if (c) set_color(k, &c->gs->fill_pattern, c->gs->fill); }
 DX_FN(CGContextSetFillColorWithColor);
-static void d_CGContextSetStrokeColorWithColor(CGContextRef c, const struct cg_color *k) { if (c) cg_color_rgba(k, c->gs->stroke); }
+static void d_CGContextSetStrokeColorWithColor(CGContextRef c, const struct cg_color *k) { if (c) set_color(k, &c->gs->stroke_pattern, c->gs->stroke); }
 DX_FN(CGContextSetStrokeColorWithColor);
 
 static void space_color(const struct cg_colorspace *s, const CGFloat *comps, CGFloat *dst) {
@@ -317,7 +337,7 @@ static void d_CGContextSetFillColorSpace(CGContextRef c, struct cg_colorspace *s
     cg_retain(s);
     cg_release(c->gs->fill_space);
     c->gs->fill_space = s;
-    set_rgba(c->gs->fill, 0, 0, 0, 1);
+    set_rgba(FILL(c), 0, 0, 0, 1);
 }
 DX_FN(CGContextSetFillColorSpace);
 static void d_CGContextSetStrokeColorSpace(CGContextRef c, struct cg_colorspace *s) {
@@ -325,13 +345,35 @@ static void d_CGContextSetStrokeColorSpace(CGContextRef c, struct cg_colorspace 
     cg_retain(s);
     cg_release(c->gs->stroke_space);
     c->gs->stroke_space = s;
-    set_rgba(c->gs->stroke, 0, 0, 0, 1);
+    set_rgba(STROKE(c), 0, 0, 0, 1);
 }
 DX_FN(CGContextSetStrokeColorSpace);
-static void d_CGContextSetFillColor(CGContextRef c, const CGFloat *comps) { if (c) space_color(c->gs->fill_space, comps, c->gs->fill); }
+static void d_CGContextSetFillColor(CGContextRef c, const CGFloat *comps) { if (c) space_color(c->gs->fill_space, comps, FILL(c)); }
 DX_FN(CGContextSetFillColor);
-static void d_CGContextSetStrokeColor(CGContextRef c, const CGFloat *comps) { if (c) space_color(c->gs->stroke_space, comps, c->gs->stroke); }
+static void d_CGContextSetStrokeColor(CGContextRef c, const CGFloat *comps) { if (c) space_color(c->gs->stroke_space, comps, STROKE(c)); }
 DX_FN(CGContextSetStrokeColor);
+
+/* The components: a colour for a pattern without colours, then the alpha. */
+static void set_pattern(struct cg_colorspace *space, struct cg_pattern *p, const CGFloat *comps, struct cg_pattern **pattern,
+                        CGFloat *rgba) {
+    if (!p || !comps) return;
+    struct cg_color k = {.space = space, .count = 1, .pattern = p};
+    if (!p->coloured && space && space->model == CG_PATTERN && space->under) k.count = space->under->components + 1;
+    for (int i = 0; i < k.count; i++) k.c[i] = comps[i];
+    struct cg_colorspace plain = {.model = k.count == 4 ? CG_RGB : CG_PATTERN};
+    k.space = &plain;
+    set_color(&k, pattern, rgba);
+}
+static void d_CGContextSetFillPattern(CGContextRef c, struct cg_pattern *p, const CGFloat *comps) {
+    if (c) set_pattern(c->gs->fill_space, p, comps, &c->gs->fill_pattern, c->gs->fill);
+}
+DX_FN(CGContextSetFillPattern);
+static void d_CGContextSetStrokePattern(CGContextRef c, struct cg_pattern *p, const CGFloat *comps) {
+    if (c) set_pattern(c->gs->stroke_space, p, comps, &c->gs->stroke_pattern, c->gs->stroke);
+}
+DX_FN(CGContextSetStrokePattern);
+static void d_CGContextSetPatternPhase(CGContextRef c, CGSize phase) { if (c) c->gs->pattern_phase = phase; }
+DX_FN(CGContextSetPatternPhase);
 
 static void d_CGContextSetAlpha(CGContextRef c, CGFloat a) { if (c) c->gs->alpha = a < 0 ? 0 : a > 1 ? 1 : a; }
 DX_FN(CGContextSetAlpha);
@@ -552,6 +594,72 @@ static CGFloat ctm_scale(CGContextRef c) {
     return det > 0 ? sqrt(det) : 1;
 }
 
+/* ---- patterns: the cell as an image, looked up for each device point ---- */
+
+struct pattern_paint {
+    const struct cg_pattern *pattern;
+    struct cg_image *cell;
+    CGAffineTransform inv;                     /* device -> pattern */
+    CGSize phase;
+    CGFloat alpha;
+};
+
+static void shade_pattern(const struct cg_paint *paint, CGFloat x, CGFloat y, CGFloat out[4]) {
+    const struct pattern_paint *pp = paint->info;
+    const struct cg_pattern *p = pp->pattern;
+    CGPoint u = cg_apply(pp->inv, (CGPoint){x - pp->phase.width, y - pp->phase.height});
+    CGFloat px = u.x - p->bounds.origin.x, py = u.y - p->bounds.origin.y;
+    px -= floor(px / p->xstep) * p->xstep;
+    py -= floor(py / p->ystep) * p->ystep;
+    out[0] = out[1] = out[2] = out[3] = 0;
+    if (px >= p->bounds.size.width || py >= p->bounds.size.height) return;
+    cg_image_sample(pp->cell, px / p->bounds.size.width * pp->cell->width,
+                    (1 - py / p->bounds.size.height) * pp->cell->height, false, false, out);
+    for (int i = 0; i < 4; i++) out[i] *= pp->alpha;
+}
+
+static struct cg_image *pattern_cell(struct cg_pattern *p, const CGFloat rgba[4]) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    struct cg_image *cell = p->coloured ? cg_retain(p->cell) : NULL;
+    pthread_mutex_unlock(&lock);
+    if (cell) return cell;
+    CGFloat w = ceil(p->bounds.size.width * hypot(p->matrix.a, p->matrix.b));
+    CGFloat h = ceil(p->bounds.size.height * hypot(p->matrix.c, p->matrix.d));
+    w = w < 1 ? 1 : w > 4096 ? 4096 : w;
+    h = h < 1 ? 1 : h > 4096 ? 4096 : h;
+    CGContextRef c = bitmap_context(NULL, (size_t)w, (size_t)h, 8, 0, cg_space_rgb(), 1 /* premultiplied last */, NULL, NULL);
+    if (!c) return NULL;
+    CGFloat sx = w / p->bounds.size.width, sy = h / p->bounds.size.height;
+    c->gs->ctm = (CGAffineTransform){sx, 0, 0, sy, -p->bounds.origin.x * sx, -p->bounds.origin.y * sy};
+    if (!p->coloured) {
+        set_rgba(c->gs->fill, rgba[0], rgba[1], rgba[2], 1);
+        set_rgba(c->gs->stroke, rgba[0], rgba[1], rgba[2], 1);
+    }
+    p->draw(p->info, c);
+    cell = cg_image_from_surface(&c->bitmap, c->space, c->bitmap_info);
+    cg_release(c);
+    pthread_mutex_lock(&lock);
+    if (p->coloured && !p->cell) p->cell = cg_retain(cell);
+    pthread_mutex_unlock(&lock);
+    return cell;
+}
+
+/* What fills or strokes: the pattern if there is one (pp keeps its cell,
+ * for pattern_done), else the colour. */
+static struct cg_paint paint_for(CGContextRef c, struct cg_pattern *p, const CGFloat rgba[4], struct pattern_paint *pp) {
+    *pp = (struct pattern_paint){0};
+    if (p && (pp->cell = pattern_cell(p, rgba))) {
+        pp->pattern = p;
+        pp->inv = cg_invert(p->matrix);
+        pp->phase = c->gs->pattern_phase;
+        pp->alpha = rgba[3];
+        return (struct cg_paint){{0}, shade_pattern, pp, true};
+    }
+    return (struct cg_paint){{rgba[0], rgba[1], rgba[2], rgba[3]}, NULL, NULL, false};
+}
+static void pattern_done(struct pattern_paint *pp) { cg_release(pp->cell); }
+
 /* Fill a device-space path. */
 static void fill_path(CGContextRef c, const struct cg_path *p, bool eo, const struct cg_paint *paint) {
     struct cg_target t = target(c);
@@ -580,14 +688,16 @@ static void stroke_outline(CGContextRef c, const struct cg_path *p, struct cg_po
 static void stroke_path(CGContextRef c, const struct cg_path *p) {
     struct cg_polys outline = {0};
     stroke_outline(c, p, &outline);
-    struct cg_paint paint = {{c->gs->stroke[0], c->gs->stroke[1], c->gs->stroke[2], c->gs->stroke[3]}, NULL, NULL, false};
+    struct pattern_paint pp;
+    struct cg_paint paint = paint_for(c, c->gs->stroke_pattern, c->gs->stroke, &pp);
     struct cg_target t = target(c);
     cg_fill_polys(&t, &outline, false, &paint);
+    pattern_done(&pp);
     cg_polys_free(&outline);
 }
 
-static struct cg_paint fill_paint(CGContextRef c) {
-    return (struct cg_paint){{c->gs->fill[0], c->gs->fill[1], c->gs->fill[2], c->gs->fill[3]}, NULL, NULL, false};
+static struct cg_paint fill_paint(CGContextRef c, struct pattern_paint *pp) {
+    return paint_for(c, c->gs->fill_pattern, c->gs->fill, pp);
 }
 
 void cg_context_fill_path(void *ctx, const struct cg_path *user_path) {
@@ -596,8 +706,10 @@ void cg_context_fill_path(void *ctx, const struct cg_path *user_path) {
     struct cg_path *dev = cg_path_new();
     if (!dev) return;
     cg_path_append(dev, user_path, &c->gs->ctm);
-    struct cg_paint paint = fill_paint(c);
+    struct pattern_paint pp;
+    struct cg_paint paint = fill_paint(c, &pp);
     fill_path(c, dev, false, &paint);
+    pattern_done(&pp);
     cg_release(dev);
 }
 
@@ -612,9 +724,12 @@ bool cg_context_text_target(void *ctx, struct cg_target *out_t, CGAffineTransfor
 
 static void d_CGContextDrawPath(CGContextRef c, int mode) {
     if (!c) return;
-    struct cg_paint paint = fill_paint(c);
-    if (mode == MODE_FILL || mode == MODE_FILL_STROKE) fill_path(c, c->path, false, &paint);
-    if (mode == MODE_EOFILL || mode == MODE_EOFILL_STROKE) fill_path(c, c->path, true, &paint);
+    if (mode != MODE_STROKE) {
+        struct pattern_paint pp;
+        struct cg_paint paint = fill_paint(c, &pp);
+        fill_path(c, c->path, mode == MODE_EOFILL || mode == MODE_EOFILL_STROKE, &paint);
+        pattern_done(&pp);
+    }
     if (mode == MODE_STROKE || mode == MODE_FILL_STROKE || mode == MODE_EOFILL_STROKE) stroke_path(c, c->path);
     cg_path_clear(c->path);
 }
