@@ -3,6 +3,7 @@
  * their own controls through these. A normal orientation means the context
  * has its origin at the top left, an inverted one that it does not. */
 #import <AppKit/AppKit.h>
+#import "AppKitThemedCell.h"
 #include <math.h>
 
 @interface NSColor (AlternatingRows) /* AppKitDynamicColor.m */
@@ -180,6 +181,21 @@ OSStatus HIThemeDrawButton(const CGRect *bounds, const ButtonInfo *info, CGConte
         }
     });
     return noErr;
+}
+/* The same button for a cell, in the current context. */
+BOOL bn_draw_themed_cell(NSRect frame, BNThemedCell what, NSControlSize size, NSInteger state, BOOL enabled, BOOL pressed) {
+    static const UInt16 kinds[][3] = {
+        [BNThemedCheckBox] = {CheckBox, SmallCheckBox, MiniCheckBox}, [BNThemedRadio] = {RadioButton, SmallRadio, MiniRadio},
+        [BNThemedDisclosure] = {DisclosureTriangle, DisclosureTriangle, DisclosureTriangle},
+        [BNThemedPopUp] = {NormalPopup, SmallPopup, MiniPopup}, [BNThemedPullDown] = {ComboBox, SmallComboBox, MiniComboBox}};
+    NSGraphicsContext *context = NSGraphicsContext.currentContext;
+    if (what == BNThemedNone || !context.CGContext) return NO;
+    ButtonInfo info = {.state = !enabled ? Unavailable : pressed ? Pressed : Active,
+                       .kind = kinds[what][size == NSControlSizeSmall ? 1 : size == NSControlSizeMini ? 2 : 0],
+                       .value = state == NSControlStateValueMixed ? 2 : state == NSControlStateValueOn};
+    CGRect r = frame;
+    HIThemeDrawButton(&r, &info, context.CGContext, context.isFlipped ? 0 : 1, NULL);
+    return YES;
 }
 OSStatus HIThemeGetButtonContentBounds(const CGRect *bounds, const ButtonInfo *info, CGRect *out) {
     return bounds && info && out ? HIThemeDrawButton(bounds, info, NULL, 0, out) : kParamErr;
