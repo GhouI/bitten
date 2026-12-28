@@ -404,6 +404,7 @@ __attribute__((swift_bridge("Swift.Array")))
 - (void)replaceObjectAtIndex:(NSUInteger)index withObject:(ObjectType)object;
 - (void)replaceObjectsAtIndexes:(NSIndexSet *)indexes withObjects:(NSArray<ObjectType> *)objects;
 - (void)setObject:(ObjectType)object atIndexedSubscript:(NSUInteger)index;
+- (void)setArray:(NSArray<ObjectType> *)otherArray;
 - (void)sortUsingComparator:(NSComparator)comparator;
 - (void)sortWithOptions:(NSSortOptions)opts usingComparator:(NSComparator)comparator;
 @end

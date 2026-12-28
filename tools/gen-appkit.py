@@ -186,7 +186,7 @@ NSControlTintDidChangeNotification NSTableViewSelectionDidChangeNotification NSW
 ATTRIBUTED_STRING_KEYS = """
 NSParagraphStyleAttributeName NSForegroundColorAttributeName NSFontAttributeName
 NSUnderlineStyleAttributeName NSBaselineOffsetAttributeName NSBackgroundColorAttributeName
-NSShadowAttributeName NSObliquenessAttributeName NSStrikethroughStyleAttributeName NSUnderlineColorAttributeName
+NSShadowAttributeName NSObliquenessAttributeName NSLigatureAttributeName NSStrikethroughStyleAttributeName NSUnderlineColorAttributeName
 """.split()
 
 STRINGS = """
@@ -205,7 +205,9 @@ NSImageHintInterpolation NSImageHintCTM NSImageNameApplicationIcon NSImageNameIn
 NSFontTextStyleTitle3 NSFontTextStyleTitle2 NSFontTextStyleSubheadline NSFontTextStyleFootnote
 NSFontTextStyleCaption1 NSFontTextStyleBody NSFontTextStyleHeadline NSFontTextStyleTitle1
 NSFontTextStyleLargeTitle NSFontTextStyleCallout NSFontTextStyleCaption2
-NSFontCascadeListAttribute
+NSFontCascadeListAttribute NSFontFixedAdvanceAttribute
+NSImageNamePreferencesGeneral NSImageNameColorPanel NSImageNameAdvanced NSToolbarSeparatorItemIdentifier
+NSViewAnimationStartFrameKey NSViewAnimationEndFrameKey NSTouchBarItemIdentifierCharacterPicker
 NSEventTrackingRunLoopMode NSDeviceRGBColorSpace
 NSAppearanceNameDarkAqua NSAppearanceNameAqua
 NSAccessibilityTextAreaRole NSAccessibilityStaticTextRole NSAccessibilitySplitterRole
@@ -267,6 +269,12 @@ STRING_VALUES = {
     "NSUnderlineStyleAttributeName": "NSUnderline",
     "NSBaselineOffsetAttributeName": "NSBaselineOffset",
     "NSShadowAttributeName": "NSShadow",
+    "NSLigatureAttributeName": "NSLigature",
+    "NSFontFixedAdvanceAttribute": "NSCTFontFixedAdvanceAttribute",
+    "NSImageNamePreferencesGeneral": "NSPreferencesGeneral",
+    "NSImageNameColorPanel": "NSColorPanel",
+    "NSImageNameAdvanced": "NSAdvanced",
+    "NSToolbarSeparatorItemIdentifier": "NSToolbarSeparatorItem",
     "NSAccessibilityButtonRole": "AXButton",
     "NSAccessibilityGroupRole": "AXGroup",
     "NSAccessibilityImageRole": "AXImage",

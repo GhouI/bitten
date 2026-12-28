@@ -79,13 +79,92 @@ static SEL command_for(NSEvent *e) {
     return NULL;
 }
 
+/* The bindings above, or a dictionary a program put in their place. Its
+ * keys are a character after any of ^ (control), ~ (option), $ (shift),
+ * @ (command) and # (numeric keypad); a value is a command, an array of
+ * commands, or a dictionary for the key pressed next. */
+@implementation NSKeyBindingManager {
+    NSDictionary *_dictionary, *_parsed, *_next; /* _next: after the first key of a sequence */
+}
++ (NSKeyBindingManager *)sharedKeyBindingManager {
+    static NSKeyBindingManager *shared;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ shared = [self new]; });
+    return shared;
+}
+enum { M_CTRL = 1, M_OPT = 2, M_SHIFT = 4, M_CMD = 8, M_PAD = 16 };
+static NSString *key_name(unichar c, unsigned mods) { return [NSString stringWithFormat:@"%u %u", mods, c]; }
+static NSDictionary *parse_bindings(NSDictionary *d) {
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    for (NSString *key in d) {
+        if (![key isKindOfClass:[NSString class]] || !key.length) continue;
+        unsigned mods = 0;
+        for (NSUInteger i = 0; i + 1 < key.length; i++) {
+            unichar m = [key characterAtIndex:i];
+            mods |= m == '^' ? M_CTRL : m == '~' ? M_OPT : m == '$' ? M_SHIFT : m == '@' ? M_CMD : m == '#' ? M_PAD : 0;
+        }
+        unichar c = [key characterAtIndex:key.length - 1];
+        if (c >= 'A' && c <= 'Z') {
+            c += 'a' - 'A';
+            mods |= M_SHIFT;
+        }
+        id v = d[key];
+        out[key_name(c, mods)] = [v isKindOfClass:[NSDictionary class]] ? parse_bindings(v) : v;
+    }
+    return out;
+}
+- (NSDictionary *)dictionary { return _dictionary; }
+- (void)setDictionary:(NSDictionary *)d {
+    _dictionary = [d copy];
+    _parsed = d ? parse_bindings(d) : nil;
+    _next = nil;
+}
+/* Whether the key means commands (then performed), and not text. */
+- (BOOL)_bn_performCommandsFor:(NSEvent *)e with:(void (NS_NOESCAPE ^)(SEL))perform {
+    if (!_parsed) {
+        SEL cmd = command_for(e);
+        if (cmd) perform(cmd);
+        return cmd != NULL;
+    }
+    NSString *chars = e.charactersIgnoringModifiers;
+    if (!chars.length) return NO;
+    unichar c = [chars characterAtIndex:0];
+    NSEventModifierFlags m = e.modifierFlags;
+    unsigned mods = (m & NSEventModifierFlagControl ? M_CTRL : 0) | (m & NSEventModifierFlagOption ? M_OPT : 0) |
+                    (m & NSEventModifierFlagShift ? M_SHIFT : 0) | (m & NSEventModifierFlagCommand ? M_CMD : 0);
+    if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    NSDictionary *from = _next ?: _parsed;
+    _next = nil;
+    id v = nil;
+    if (m & NSEventModifierFlagNumericPad) v = from[key_name(c, mods | M_PAD)];
+    if (!v) v = from[key_name(c, mods)];
+    /* "?" already says shift */
+    if (!v && !(c >= 'a' && c <= 'z')) v = from[key_name(c, mods & ~(unsigned)M_SHIFT)];
+    if ([v isKindOfClass:[NSDictionary class]]) {
+        _next = v;
+        return YES;
+    }
+    if (v) {
+        for (NSString *name in [v isKindOfClass:[NSArray class]] ? v : @[ v ]) perform(NSSelectorFromString(name));
+        return YES;
+    }
+    if (from != _parsed) return YES; /* no such sequence */
+    if ((mods & (M_CTRL | M_CMD)) || (c >= 0xF700 && c <= 0xF8FF)) {
+        perform(@selector(noop:));
+        return YES;
+    }
+    return NO;
+}
+@end
+
 @implementation NSResponder (BittenTextInput)
 - (void)interpretKeyEvents:(NSArray<NSEvent *> *)events {
     for (NSEvent *e in events) {
         if (e.type != NSEventTypeKeyDown) continue;
-        SEL cmd = command_for(e);
-        if (cmd) [self doCommandBySelector:cmd];
-        else if (e.characters.length) [self insertText:e.characters];
+        if ([[NSKeyBindingManager sharedKeyBindingManager] _bn_performCommandsFor:e
+                                                                             with:^(SEL cmd) { [self doCommandBySelector:cmd]; }])
+            continue;
+        if (e.characters.length) [self insertText:e.characters];
     }
 }
 - (void)doCommandBySelector:(SEL)sel {
@@ -135,10 +214,12 @@ static NSTextInputContext *current_context;
 - (BOOL)handleEvent:(NSEvent *)event {
     id<NSTextInputClient> c = _client;
     if (!c || event.type != NSEventTypeKeyDown) return NO;
-    SEL cmd = command_for(event);
-    if (cmd) {
-        if (cmd != @selector(noop:)) [c doCommandBySelector:cmd];
-        else return NO;
+    __block BOOL handled = YES;
+    if ([[NSKeyBindingManager sharedKeyBindingManager] _bn_performCommandsFor:event with:^(SEL cmd) {
+            if (cmd != @selector(noop:)) [c doCommandBySelector:cmd];
+            else handled = NO;
+        }]) {
+        return handled;
     } else if (event.characters.length) {
         [c insertText:event.characters replacementRange:NSMakeRange(NSNotFound, 0)];
     } else {
@@ -206,7 +287,8 @@ static NSTextInputContext *current_context;
 @end
 
 @implementation NSLayoutManager {
-    __unsafe_unretained NSMutableAttributedString *_textStorage;
+    __unsafe_unretained NSTextStorage *_textStorage;
+    id _typesetter;
     NSMutableArray<NSTextContainer *> *_containers;
     BOOL _allowsNonContiguousLayout;
 }
@@ -215,8 +297,26 @@ static NSTextInputContext *current_context;
     _containers = [NSMutableArray array];
     return self;
 }
-- (NSMutableAttributedString *)textStorage { return _textStorage; }
-- (void)setTextStorage:(NSMutableAttributedString *)s { _textStorage = s; }
+- (NSTextStorage *)textStorage { return _textStorage; }
+- (void)setTextStorage:(NSTextStorage *)s { _textStorage = s; }
+/* Moves this layout manager, and with it its text views, to other text. */
+- (void)replaceTextStorage:(NSTextStorage *)s {
+    NSLayoutManager *keep = self; /* the storage holds its layout managers */
+    [_textStorage removeLayoutManager:keep];
+    [s addLayoutManager:keep];
+}
+/* Kept for the program; text is laid out by CoreText, not by it. */
+- (id)typesetter { return _typesetter; }
+- (void)setTypesetter:(id)t { _typesetter = t; }
+- (NSTextView *)firstTextView {
+    for (NSTextContainer *c in _containers)
+        if (c.textView) return c.textView;
+    return nil;
+}
+- (void)processEditingForTextStorage:(NSTextStorage *)s edited:(NSTextStorageEditActions)what range:(NSRange)r
+                      changeInLength:(NSInteger)delta invalidatedRange:(NSRange)invalid {
+    for (NSTextContainer *c in _containers) [c.textView _bn_storageEdited];
+}
 - (NSArray<NSTextContainer *> *)textContainers { return [_containers copy]; }
 - (void)addTextContainer:(NSTextContainer *)c {
     [_containers addObject:c];
@@ -378,7 +478,7 @@ static NSTextInputContext *current_context;
 @end
 
 @implementation NSTextView {
-    NSMutableAttributedString *_storage;
+    NSTextStorage *_storage;
     NSTextContainer *_container;
     NSLayoutManager *_layoutManager;
     NSRange _selected;
@@ -396,13 +496,20 @@ static NSTextInputContext *current_context;
 }
 - (instancetype)initWithFrame:(NSRect)frame textContainer:(NSTextContainer *)container {
     self = [super initWithFrame:frame];
-    _storage = [[NSMutableAttributedString alloc] initWithString:@""];
     _container = container ?: [[NSTextContainer alloc] initWithSize:NSMakeSize(frame.size.width, 1e7)];
     _container.textView = self;
     _container.widthTracksTextView = YES;
-    _layoutManager = [NSLayoutManager new];
-    _layoutManager.textStorage = _storage;
-    [_layoutManager addTextContainer:_container];
+    /* a container already set up with a layout manager and text brings them */
+    _layoutManager = _container.layoutManager;
+    if (!_layoutManager) {
+        _layoutManager = [NSLayoutManager new];
+        [_layoutManager addTextContainer:_container];
+    }
+    _storage = _layoutManager.textStorage;
+    if (!_storage) {
+        _storage = [NSTextStorage new];
+        [_storage addLayoutManager:_layoutManager];
+    }
     _editable = _selectable = _rich = _drawsBackground = YES;
     _vResizable = YES;
     _maxSize = NSMakeSize(1e7, 1e7);
@@ -421,7 +528,16 @@ static NSTextInputContext *current_context;
 }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return _selectable; }
-- (NSMutableAttributedString *)textStorage { return _storage; }
+- (NSTextStorage *)textStorage { return _storage; }
+/* The text changed, by this view or by the program. */
+- (void)_bn_storageEdited {
+    NSUInteger n = _storage.length;
+    if (NSMaxRange(_selected) > n) {
+        NSUInteger at = MIN(_selected.location, n);
+        _selected = NSMakeRange(at, MIN(_selected.length, n - at));
+    }
+    self.needsDisplay = YES;
+}
 - (NSTextContainer *)textContainer { return _container; }
 - (void)setTextContainer:(NSTextContainer *)c {
     _container = c;

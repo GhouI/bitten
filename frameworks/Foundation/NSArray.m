@@ -463,6 +463,11 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
     if (index == self.count) [self addObject:object];
     else [self replaceObjectAtIndex:index withObject:object];
 }
+- (void)setArray:(NSArray *)array {
+    array = [array copy]; /* it may be this one */
+    [self removeAllObjects];
+    [self addObjectsFromArray:array];
+}
 - (void)sortUsingComparator:(NSComparator)comparator {
     NSArray *s = sorted(self, comparator, NULL, NO);
     [self removeAllObjects];

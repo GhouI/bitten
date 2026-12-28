@@ -235,6 +235,24 @@ static NSMutableArray *modal_stack;
 @end
 
 @implementation NSApplication (BittenServices)
+/* Asked for matches by the Help menu's search field. The menus drawn here
+ * have none, so handlers are kept and not called. */
+- (NSMutableArray *)_bn_searchHandlers {
+    NSMutableArray *a = objc_getAssociatedObject(self, _cmd);
+    if (!a) objc_setAssociatedObject(self, _cmd, a = [NSMutableArray array], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return a;
+}
+- (void)registerUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler {
+    if (handler && [self._bn_searchHandlers indexOfObjectIdenticalTo:handler] == NSNotFound) [self._bn_searchHandlers addObject:handler];
+}
+- (void)unregisterUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler {
+    if (handler) [self._bn_searchHandlers removeObjectIdenticalTo:handler];
+}
+- (BOOL)searchString:(NSString *)find inUserInterfaceItemString:(NSString *)text searchRange:(NSRange)range foundRange:(NSRange *)found {
+    NSRange r = [text rangeOfString:find options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch range:range];
+    if (found) *found = r;
+    return r.location != NSNotFound;
+}
 - (id)servicesProvider { return objc_getAssociatedObject(self, @selector(servicesProvider)); }
 - (void)setServicesProvider:(id)p {
     objc_setAssociatedObject(self, @selector(servicesProvider), p, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
