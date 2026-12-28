@@ -336,7 +336,7 @@ static OSStatus make_ref(const char *path, struct fs_ref *out) {
         *slash = 0;
         if (!realpath(slash == copy ? "/" : copy, full)) status = dirNFErr;
         else if (snprintf(full + strlen(full), sizeof full - strlen(full), "%s%s", strcmp(full, "/") ? "/" : "", slash + 1) >= PATH_MAX) status = paramErr;
-    } else if (!status && !realpath(path, full)) {
+    } else if (!status && (!realpath(path, full) || stat(full, &st))) {
         status = fnfErr;
     }
     free(copy);
