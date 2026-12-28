@@ -376,6 +376,9 @@ static int32_t d_CGSetDisplayTransferByTable(uint32_t display, uint32_t cap, con
 DX_FN(CGSetDisplayTransferByTable);
 static void d_CGDisplayRestoreColorSyncSettings(void) {}
 DX_FN(CGDisplayRestoreColorSyncSettings);
+/* Calls back for each colour profile a device has; no display here has one. */
+static void d_ColorSyncIterateDeviceProfiles(void *callback, void *context) { (void)callback, (void)context; }
+DX_FN(ColorSyncIterateDeviceProfiles);
 static uint32_t d_CGDisplayIsInHWMirrorSet(uint32_t display) { (void)display; return 0; }
 DX_FN(CGDisplayIsInHWMirrorSet);
 static int32_t d_CGBeginDisplayConfiguration(void **config) {

@@ -7,7 +7,6 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -190,6 +189,13 @@ struct context {
     int width, height;           /* the surface's */
     int want_width, want_height; /* the view's, taken up when next current */
     pthread_mutex_t lock;
+    int depth;              /* of the lock */
+    pthread_t locker;
+    bool lent;              /* made current while locked */
+    bool bound;             /* to the thread `binder`, as far as EGL knows */
+    bool shared;            /* more than one thread uses it */
+    int wanted;             /* how many threads wait for `binder` to let go */
+    pthread_t binder;
     int parameters[4]; /* swap interval, opacity, order, backing size... */
     bool enabled[1024];
     presenter *present;
@@ -197,6 +203,52 @@ struct context {
     void *client;
 };
 static __thread struct context *current;
+/* A Mac lets a context be current on several threads at once, as long as they
+ * take turns; EGL binds it to one. So a thread lets go of its context, which
+ * stays its current one, when it gives up the lock it took to use it, when it
+ * is about to wait for that lock and when it sleeps for want of work. It gets
+ * it back when it next takes the lock or makes the context current, and, if no
+ * other thread uses the context, when it wakes. */
+static __thread bool unbound, slept;
+static pthread_mutex_t binding = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t let_go = PTHREAD_COND_INITIALIZER;
+
+static void bound_to(struct context *c, bool bound) {
+    pthread_mutex_lock(&binding);
+    if (bound || pthread_equal(c->binder, pthread_self())) c->bound = bound;
+    if (bound) c->binder = pthread_self();
+    else pthread_cond_broadcast(&let_go);
+    pthread_mutex_unlock(&binding);
+}
+static void unbind(void) {
+    if (!current || unbound || !egl.MakeCurrent(display, NULL, NULL, NULL)) return;
+    unbound = true;
+    bound_to(current, false);
+}
+/* Binds a context to this thread in place of `current`, or with NULL none.
+ * One that another thread is busy with is waited for, though not for ever:
+ * that thread may be waiting for this one. */
+static bool bind(struct context *c) {
+    if (c) {
+        pthread_mutex_lock(&binding);
+        if (c->bound && !pthread_equal(c->binder, pthread_self())) {
+            struct timespec limit;
+            clock_gettime(CLOCK_REALTIME, &limit);
+            limit.tv_sec += 5;
+            c->shared = true;
+            __atomic_add_fetch(&c->wanted, 1, __ATOMIC_RELAXED);
+            while (c->bound && !pthread_cond_timedwait(&let_go, &binding, &limit)) {}
+            __atomic_sub_fetch(&c->wanted, 1, __ATOMIC_RELAXED);
+        } else if (c->binder && !pthread_equal(c->binder, pthread_self())) c->shared = true;
+        pthread_mutex_unlock(&binding);
+    }
+    if (!egl.MakeCurrent(display, c ? c->surface : NULL, c ? c->surface : NULL, c ? c->egl : NULL)) return false;
+    if (current && current != c && !unbound) bound_to(current, false);
+    unbound = false;
+    if (c) bound_to(c, true);
+    return true;
+}
+static bool holds_lock(struct context *c) { return c->depth && pthread_equal(c->locker, pthread_self()); }
 
 static bool make_surface(struct context *c, int width, int height) {
     int size[] = {EGL_WIDTH, width, EGL_HEIGHT, height, EGL_NONE};
@@ -206,7 +258,7 @@ static bool make_surface(struct context *c, int width, int height) {
     c->surface = s;
     c->width = width;
     c->height = height;
-    if (current == c) egl.MakeCurrent(display, s, s, c->egl);
+    if (current == c && !unbound) egl.MakeCurrent(display, s, s, c->egl);
     if (old) egl.DestroySurface(display, old);
     return true;
 }
@@ -254,17 +306,19 @@ static int d_CGLCreateContext(struct format *f, struct context *share, struct co
 DX_FN(CGLCreateContext);
 
 static int d_CGLSetCurrentContext(struct context *c) {
+    if (c && holds_lock(c)) c->lent = true;
     if (c == current) {
+        if (c && unbound && !bind(c)) return BAD_CONTEXT;
         if (c) take_size(c);
         return NO_ERROR;
     }
     if (!dx_gl_available()) return c ? BAD_CONTEXT : NO_ERROR;
     egl.BindAPI(EGL_OPENGL_API);
-    if (c) take_size(c);
-    if (!egl.MakeCurrent(display, c ? c->surface : NULL, c ? c->surface : NULL, c ? c->egl : NULL)) return BAD_CONTEXT;
+    if (!bind(c)) return BAD_CONTEXT;
     if (c) __atomic_add_fetch(&c->refs, 1, __ATOMIC_RELAXED);
     struct context *old = current;
     current = c;
+    if (c) take_size(c);
     void d_CGLReleaseContext(struct context *);
     d_CGLReleaseContext(old);
     return NO_ERROR;
@@ -302,16 +356,36 @@ static void *d_CGLGetShareGroup(struct context *c) { return c; }
 DX_FN(CGLGetShareGroup);
 static int d_CGLLockContext(struct context *c) {
     if (!c) return BAD_CONTEXT;
-    pthread_mutex_lock(&c->lock);
+    if (pthread_mutex_trylock(&c->lock)) {
+        if (c == current) unbind(); /* its holder may need it */
+        pthread_mutex_lock(&c->lock);
+    }
+    c->locker = pthread_self();
+    if (!c->depth++) c->lent = false;
+    if (c == current && unbound && bind(c)) c->lent = true;
     return NO_ERROR;
 }
 DX_FN(CGLLockContext);
 static int d_CGLUnlockContext(struct context *c) {
-    if (!c) return BAD_CONTEXT;
+    if (!c || !holds_lock(c)) return BAD_CONTEXT;
+    if (c->depth == 1 && c->lent && c == current) unbind();
+    c->depth--;
     pthread_mutex_unlock(&c->lock);
     return NO_ERROR;
 }
 DX_FN(CGLUnlockContext);
+
+/* Around the wait of a run loop or a dispatch thread. */
+void bitten_gl_sleep(int blocks) {
+    slept = current && !unbound && !holds_lock(current) && (blocks || __atomic_load_n(&current->wanted, __ATOMIC_RELAXED));
+    if (slept) unbind();
+}
+void bitten_gl_wake(void) {
+    if (slept && current && unbound && !current->shared) bind(current);
+    slept = false;
+}
+DX_EXPORT("__bn_gl_sleep", bitten_gl_sleep);
+DX_EXPORT("__bn_gl_wake", bitten_gl_wake);
 
 /* ---- showing a frame ---- */
 
@@ -378,12 +452,16 @@ static int d_CGLFlushDrawable(struct context *c) {
     if (!c) return BAD_CONTEXT;
     if (!c->present) return NO_ERROR;
     struct context *before = d_CGLRetainContext(current);
-    bool switched = before != c;
+    bool switched = before != c || unbound, none = !before || unbound;
+    if (switched && __atomic_load_n(&c->bound, __ATOMIC_RELAXED) && !pthread_equal(c->binder, pthread_self())) {
+        d_CGLReleaseContext(before);
+        return BAD_CONTEXT; /* another thread is drawing in it */
+    }
     /* No take_size here: a new surface would lose the frame. */
     if (switched) egl.MakeCurrent(display, c->surface, c->surface, c->egl);
     void *pixels = read_surface(c);
     int width = c->width, height = c->height;
-    if (switched) egl.MakeCurrent(display, before ? before->surface : NULL, before ? before->surface : NULL, before ? before->egl : NULL);
+    if (switched) egl.MakeCurrent(display, none ? NULL : before->surface, none ? NULL : before->surface, none ? NULL : before->egl);
     d_CGLReleaseContext(before);
     if (pixels) c->present(c->present_info, pixels, width, height);
     return NO_ERROR;

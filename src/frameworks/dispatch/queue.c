@@ -315,6 +315,8 @@ static void notify_loop(struct dispatch_loop *loop) {
 }
 
 static void *worker_main(void *arg);
+/* A thread without work lets go of its OpenGL context (opengl/cgl.c). */
+void bitten_gl_sleep(int blocks), bitten_gl_wake(void);
 
 static void scheduler_wake(void) {
     if (!pending_queues) return;
@@ -409,7 +411,9 @@ static void *worker_main(void *arg) {
         struct dispatch_queue **slot;
         while (!(slot = select_queue(NULL))) {
             ++idle_workers;
+            bitten_gl_sleep(1);
             int werr = dispatch_cond_wait(&worker_cond, &scheduler_lock, expiry);
+            bitten_gl_wake();
             --idle_workers;
             if (werr == ETIMEDOUT && !(slot = select_queue(NULL))) {
                 --worker_count;

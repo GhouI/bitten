@@ -1,6 +1,7 @@
 /* CAOpenGLLayer: a layer whose contents an OpenGL context draws. The context
  * is off screen (src/frameworks/opengl/cgl.c) and hands over each finished
- * frame, which becomes the layer's contents. */
+ * frame, which becomes the layer's contents. As on a Mac, programs draw into
+ * a framebuffer object, which some of them (IINA) rely on. */
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
 #include <stdlib.h>
@@ -12,8 +13,24 @@ void CGLReleaseContext(CGLContextObj);
 int CGLSetCurrentContext(CGLContextObj);
 CGLContextObj CGLGetCurrentContext(void);
 int CGLFlushDrawable(CGLContextObj);
+int CGLLockContext(CGLContextObj);
+int CGLUnlockContext(CGLContextObj);
 void glFlush(void);
+void glGenFramebuffers(int, uint32_t *);
+void glGenRenderbuffers(int, uint32_t *);
+void glBindFramebuffer(uint32_t, uint32_t);
+void glBindRenderbuffer(uint32_t, uint32_t);
+void glRenderbufferStorage(uint32_t, uint32_t, int, int);
+void glFramebufferRenderbuffer(uint32_t, uint32_t, uint32_t, uint32_t);
+void glBlitFramebuffer(int, int, int, int, int, int, int, int, uint32_t, uint32_t);
 void glViewport(int, int, int, int);
+void glDisable(uint32_t);
+void glGetIntegerv(uint32_t, int *);
+enum {
+    GL_FRAMEBUFFER = 0x8D40, GL_READ_FRAMEBUFFER = 0x8CA8, GL_DRAW_FRAMEBUFFER = 0x8CA9, GL_RENDERBUFFER = 0x8D41,
+    GL_RENDERBUFFER_BINDING = 0x8CA7, GL_COLOR_ATTACHMENT0 = 0x8CE0, GL_DEPTH_STENCIL_ATTACHMENT = 0x821A, GL_RGBA8 = 0x8058,
+    GL_DEPTH24_STENCIL8 = 0x88F0, GL_COLOR_BUFFER_BIT = 0x4000, GL_NEAREST = 0x2600, GL_SCISSOR_TEST = 0x0C11,
+};
 void bitten_cgl_set_presenter(CGLContextObj, void (*)(void *, void *, int, int), void *);
 void bitten_cgl_set_size(CGLContextObj, int, int);
 
@@ -25,8 +42,17 @@ void bitten_cgl_set_size(CGLContextObj, int, int);
 @implementation CAOpenGLLayer {
     CGLPixelFormatObj _format;
     CGLContextObj _context;
+    CGColorSpaceRef _colorspace;
+    uint32_t _framebuffer, _buffers[2];  /* colour; depth and stencil */
+    int _width, _height;
 }
-@synthesize asynchronous = _asynchronous;
+@synthesize asynchronous = _asynchronous, wantsExtendedDynamicRangeContent = _wantsExtendedDynamicRangeContent;
+- (CGColorSpaceRef)colorspace { return _colorspace; }
+- (void)setColorspace:(CGColorSpaceRef)space {
+    CGColorSpaceRetain(space);
+    CGColorSpaceRelease(_colorspace);
+    _colorspace = space;
+}
 
 static void release_pixels(void *info, const void *data, size_t size) { free((void *)data); }
 static void take_frame(void *info, void *pixels, int width, int height) {
@@ -39,7 +65,12 @@ static void take_frame(void *info, void *pixels, int width, int height) {
                                      NULL, false, kCGRenderingIntentDefault);
     CGColorSpaceRelease(rgb);
     CGDataProviderRelease(provider);
-    [layer _bn_storeContents:(__bridge_transfer id)image];
+    id contents = (__bridge_transfer id)image;
+    if ([NSThread isMainThread]) [layer _bn_storeContents:contents];
+    else dispatch_async(dispatch_get_main_queue(), ^{
+        [layer _bn_storeContents:contents];
+        [layer _bn_changed];
+    });
 }
 
 - (void)dealloc {
@@ -48,6 +79,7 @@ static void take_frame(void *info, void *pixels, int width, int height) {
         [self releaseCGLContext:_context];
     }
     if (_format) [self releaseCGLPixelFormat:_format];
+    CGColorSpaceRelease(_colorspace);
 }
 
 /* ---- for subclasses to override ---- */
@@ -71,6 +103,27 @@ static void take_frame(void *info, void *pixels, int width, int height) {
              displayTime:(const struct CVTimeStamp *)stamp { glFlush(); }
 
 /* ---- drawing ---- */
+- (void)_bn_bindFramebufferOfWidth:(int)width height:(int)height {
+    BOOL made = _framebuffer != 0;
+    if (!made) {
+        glGenFramebuffers(1, &_framebuffer);
+        glGenRenderbuffers(2, _buffers);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, _framebuffer);
+    if (width != _width || height != _height) {
+        int bound = 0;
+        glGetIntegerv(GL_RENDERBUFFER_BINDING, &bound);
+        for (int i = 0; i < 2; i++) {
+            glBindRenderbuffer(GL_RENDERBUFFER, _buffers[i]);
+            glRenderbufferStorage(GL_RENDERBUFFER, i ? GL_DEPTH24_STENCIL8 : GL_RGBA8, width, height);
+            if (!made) glFramebufferRenderbuffer(GL_FRAMEBUFFER, i ? GL_DEPTH_STENCIL_ATTACHMENT : GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, _buffers[i]);
+        }
+        glBindRenderbuffer(GL_RENDERBUFFER, (uint32_t)bound);
+        _width = width;
+        _height = height;
+    }
+    glViewport(0, 0, width, height);
+}
 - (void)display {
     BOOL asked = self.needsDisplay;
     [super display]; /* no longer asked for */
@@ -83,20 +136,30 @@ static void take_frame(void *info, void *pixels, int width, int height) {
         if (!_context) return;
     }
     CFTimeInterval now = CACurrentMediaTime();
+    CGLLockContext(_context);
     CGLContextObj before = CGLGetCurrentContext();
     if ([self canDrawInCGLContext:_context pixelFormat:_format forLayerTime:now displayTime:NULL]) {
         bitten_cgl_set_size(_context, width, height);
-        CGLSetCurrentContext(_context);
-        glViewport(0, 0, width, height); /* programs read the layer's size from it */
+        if (CGLSetCurrentContext(_context)) { /* another thread keeps it */
+            CGLUnlockContext(_context);
+            return;
+        }
+        [self _bn_bindFramebufferOfWidth:width height:height];
         [self drawInCGLContext:_context pixelFormat:_format forLayerTime:now displayTime:NULL];
         CGLSetCurrentContext(_context); /* the program may have left another one */
+        glDisable(GL_SCISSOR_TEST);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, _framebuffer);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
         /* Set only now: the program may flush by itself, which shows nothing. */
         bitten_cgl_set_presenter(_context, take_frame, (__bridge void *)self);
         CGLFlushDrawable(_context);
         bitten_cgl_set_presenter(_context, NULL, NULL);
-        if (!asked) [self _bn_changed]; /* the program's own idea: no one is about to show it */
+        if (!asked && [NSThread isMainThread]) [self _bn_changed]; /* the program's own idea: no one is about to show it */
     }
-    CGLSetCurrentContext(before);
+    if (before != _context) CGLSetCurrentContext(before);
+    CGLUnlockContext(_context);
 }
 - (void)setNeedsDisplay {
     [super setNeedsDisplay];

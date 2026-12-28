@@ -256,6 +256,7 @@ static const char kPresentingKey, kSheetWindowKey;
     if (!_window) {
         [self windowWillLoad];
         [self loadWindow];
+        if (self.windowFrameAutosaveName.length) [_window setFrameAutosaveName:self.windowFrameAutosaveName];
         if (_window) [self windowDidLoad];
     }
     return _window;

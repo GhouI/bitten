@@ -140,6 +140,11 @@ module QuickLookUI [system] {
   export *
 }
 
+module QuickLookThumbnailing [system] {
+  header "QuickLookThumbnailing/QuickLookThumbnailing.h"
+  export *
+}
+
 module MediaPlayer [system] {
   header "MediaPlayer/MediaPlayer.h"
   export *
