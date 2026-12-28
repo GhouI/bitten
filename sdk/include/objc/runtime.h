@@ -42,6 +42,7 @@ Class objc_getMetaClass(const char *name);
 int objc_getClassList(Class *buffer, int count);
 Class *objc_copyClassList(unsigned int *count);
 Protocol *objc_getProtocol(const char *name);
+Protocol *__unsafe_unretained *objc_copyProtocolList(unsigned int *outCount);
 Class objc_allocateClassPair(Class superclass, const char *name, size_t extraBytes);
 void objc_registerClassPair(Class cls);
 void objc_disposeClassPair(Class cls);
@@ -55,6 +56,10 @@ id object_copy(id obj, size_t size);
 id object_dispose(id obj);
 id object_getIvar(id obj, Ivar ivar);
 void object_setIvar(id obj, Ivar ivar, id value);
+void object_setIvarWithStrongDefault(id obj, Ivar ivar, id value);
+Ivar object_getInstanceVariable(id obj, const char *name, void **outValue);
+Ivar object_setInstanceVariable(id obj, const char *name, void *value);
+Ivar object_setInstanceVariableWithStrongDefault(id obj, const char *name, void *value);
 void *object_getIndexedIvars(id obj);
 
 const char *class_getName(Class cls);
@@ -66,9 +71,14 @@ void class_setVersion(Class cls, int version);
 size_t class_getInstanceSize(Class cls);
 Ivar class_getInstanceVariable(Class cls, const char *name);
 Ivar *class_copyIvarList(Class cls, unsigned int *count);
+const uint8_t *class_getIvarLayout(Class cls);
+const uint8_t *class_getWeakIvarLayout(Class cls);
+void class_setIvarLayout(Class cls, const uint8_t *layout);
+void class_setWeakIvarLayout(Class cls, const uint8_t *layout);
 Method class_getInstanceMethod(Class cls, SEL sel);
 Method class_getClassMethod(Class cls, SEL sel);
 IMP class_getMethodImplementation(Class cls, SEL sel);
+IMP class_getMethodImplementation_stret(Class cls, SEL sel);
 BOOL class_respondsToSelector(Class cls, SEL sel);
 Method *class_copyMethodList(Class cls, unsigned int *count);
 BOOL class_conformsToProtocol(Class cls, Protocol *protocol);
@@ -102,6 +112,16 @@ BOOL protocol_isEqual(Protocol *proto, Protocol *other);
 BOOL protocol_conformsToProtocol(Protocol *proto, Protocol *other);
 struct objc_method_description protocol_getMethodDescription(Protocol *proto, SEL aSel,
                                                              BOOL isRequiredMethod, BOOL isInstanceMethod);
+struct objc_method_description *protocol_copyMethodDescriptionList(Protocol *proto,
+                                                                   BOOL isRequiredMethod,
+                                                                   BOOL isInstanceMethod,
+                                                                   unsigned int *outCount);
+objc_property_t protocol_getProperty(Protocol *proto, const char *name,
+                                     BOOL isRequiredProperty, BOOL isInstanceProperty);
+objc_property_t *protocol_copyPropertyList(Protocol *proto, unsigned int *outCount);
+objc_property_t *protocol_copyPropertyList2(Protocol *proto, unsigned int *outCount,
+                                            BOOL isRequiredProperty, BOOL isInstanceProperty);
+Protocol *__unsafe_unretained *protocol_copyProtocolList(Protocol *proto, unsigned int *outCount);
 BOOL sel_isMapped(SEL sel);
 
 void objc_setAssociatedObject(id object, const void *key, id value, objc_AssociationPolicy policy);
