@@ -63,6 +63,10 @@ static const char kEditor, kSecureEditor, kEndSends, kClip, kGiven;
     NSTextView *e = [self _bn_editor];
     return e && ![e.string isEqualToString:objc_getAssociatedObject(self, &kGiven) ?: @""];
 }
+- (NSSize)_bn_editorSizeIn:(NSSize)shown {
+    NSSize text = [[self _bn_editor] _bn_textSize];
+    return NSMakeSize(MAX(shown.width, ceil(text.width) + 2), MAX(shown.height, ceil(text.height)));
+}
 /* The editor is as wide as its text, in a clip the size of the field's
  * text area that follows the insertion point. */
 - (void)_bn_layOutEditor {
@@ -70,7 +74,8 @@ static const char kEditor, kSecureEditor, kEndSends, kClip, kGiven;
     NSTextView *e = (NSTextView *)clip.documentView;
     if (!e) return;
     NSSize shown = clip.frame.size;
-    CGFloat w = MAX(shown.width, ceil([e _bn_textSize].width) + 2), h = MAX(shown.height, ceil([e _bn_textSize].height));
+    NSSize size = [self _bn_editorSizeIn:shown];
+    CGFloat w = size.width, h = size.height;
     if (e.frame.size.width != w || e.frame.size.height != h) e.frame = NSMakeRect(0, 0, w, h);
     NSRect end = [e _bn_rectForIndex:NSMaxRange(e.selectedRange)];
     NSPoint o = clip.bounds.origin;

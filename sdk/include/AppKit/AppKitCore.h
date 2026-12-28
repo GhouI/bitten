@@ -1694,6 +1694,25 @@ APPKIT_EXTERN NSNotificationName const NSControlTextDidChangeNotification;
 @property CGFloat preferredMaxLayoutWidth;
 @property (nullable, weak) id<NSTextFieldDelegate> delegate;
 @end
+typedef NS_ENUM(NSUInteger, NSTokenStyle) {
+    NSTokenStyleDefault = 0, NSTokenStyleNone = 1, NSTokenStyleRounded = 2, NSTokenStyleSquared = 3, NSTokenStylePlainSquared = 4,
+};
+@class NSTokenField;
+@protocol NSTokenFieldDelegate <NSTextFieldDelegate>
+@optional
+- (nullable NSString *)tokenField:(NSTokenField *)f displayStringForRepresentedObject:(id)object;
+- (nullable NSString *)tokenField:(NSTokenField *)f editingStringForRepresentedObject:(id)object;
+- (nullable id)tokenField:(NSTokenField *)f representedObjectForEditingString:(NSString *)string;
+- (NSTokenStyle)tokenField:(NSTokenField *)f styleForRepresentedObject:(id)object;
+- (NSArray *)tokenField:(NSTokenField *)f shouldAddObjects:(NSArray *)objects atIndex:(NSUInteger)index;
+@end
+@interface NSTokenField : NSTextField
+@property NSTokenStyle tokenStyle;
+@property (null_resettable, copy) NSCharacterSet *tokenizingCharacterSet;
+@property NSTimeInterval completionDelay;
+@property (class, readonly, copy) NSCharacterSet *defaultTokenizingCharacterSet;
+@property (class, readonly) NSTimeInterval defaultCompletionDelay;
+@end
 
 typedef NS_OPTIONS(NSUInteger, NSCursorFrameResizeDirections) {
     NSCursorFrameResizeDirectionsInward = 1 << 0, NSCursorFrameResizeDirectionsOutward = 1 << 1,
