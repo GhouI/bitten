@@ -66,7 +66,7 @@
 - (void)setInformativeText:(NSString *)t { _informativeText = [t copy] ?: @""; }
 - (NSAlertStyle)alertStyle { return _style; }
 - (void)setAlertStyle:(NSAlertStyle)s { _style = s; }
-- (NSImage *)icon { return _icon; }
+- (NSImage *)icon { return _icon ?: NSApp.applicationIconImage; }
 - (void)setIcon:(NSImage *)i { _icon = i; }
 - (NSArray<NSButton *> *)buttons { return [_buttons copy]; }
 - (NSView *)accessoryView { return _accessoryView; }
@@ -109,7 +109,11 @@
         [self addButtonWithTitle:@"OK"];
         _defaultButton = YES;
     }
-    CGFloat w = 420, pad = 20, y = pad;
+    /* As wide as the buttons in their row and the accessory beside the icon take. */
+    CGFloat pad = 20, y = pad, side = 64, left = pad + side + 16, row = 2 * pad - 8;
+    for (NSButton *b in _buttons)
+        if (!b.isHidden) row += MAX(b.intrinsicContentSize.width, 72) + 8;
+    CGFloat w = MAX(MAX(420, row), left + _accessoryView.frame.size.width + pad), column = w - left - pad;
     if (!_window) {
         _window = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, w, 160)
                                              styleMask:NSWindowStyleMaskTitled
@@ -118,25 +122,29 @@
         _window.releasedWhenClosed = NO;
     }
     BNAlertContent *content = [[BNAlertContent alloc] initWithFrame:NSMakeRect(0, 0, w, 160)];
+    NSImageView *icon = [[NSImageView alloc] initWithFrame:NSMakeRect(pad, pad, side, side)];
+    icon.imageScaling = NSImageScaleProportionallyUpOrDown;
+    icon.image = self.icon;
+    [content addSubview:icon];
     NSTextField *msg = [NSTextField wrappingLabelWithString:_messageText];
     msg.font = [NSFont boldSystemFontOfSize:13];
-    msg.preferredMaxLayoutWidth = w - 2 * pad;
+    msg.preferredMaxLayoutWidth = column;
     NSSize ms = msg.intrinsicContentSize;
-    msg.frame = NSMakeRect(pad, y, w - 2 * pad, ms.height);
+    msg.frame = NSMakeRect(left, y, column, ms.height);
     [content addSubview:msg];
     y += ms.height + 8;
     if (_informativeText.length) {
         NSTextField *info = [NSTextField wrappingLabelWithString:_informativeText];
         info.font = [NSFont systemFontOfSize:11];
-        info.preferredMaxLayoutWidth = w - 2 * pad;
+        info.preferredMaxLayoutWidth = column;
         NSSize is = info.intrinsicContentSize;
-        info.frame = NSMakeRect(pad, y, w - 2 * pad, is.height);
+        info.frame = NSMakeRect(left, y, column, is.height);
         [content addSubview:info];
         y += is.height + 8;
     }
     if (_accessoryView) {
         NSRect f = _accessoryView.frame;
-        f.origin = NSMakePoint(pad, y);
+        f.origin = NSMakePoint(left, y);
         _accessoryView.frame = f;
         [content addSubview:_accessoryView];
         y += f.size.height + 8;
@@ -144,10 +152,11 @@
     if (_showsSuppressionButton) {
         NSButton *s = self.suppressionButton;
         NSSize ss = s.intrinsicContentSize;
-        s.frame = NSMakeRect(pad, y, ss.width, ss.height);
+        s.frame = NSMakeRect(left, y, ss.width, ss.height);
         [content addSubview:s];
         y += ss.height + 8;
     }
+    y = MAX(y, pad + side + 8);
     y += 4;
     CGFloat x = w - pad, bh = 22;
     for (NSButton *b in _buttons) {
