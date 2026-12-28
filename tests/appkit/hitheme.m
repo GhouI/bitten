@@ -10,6 +10,7 @@
 struct button { unsigned version, state; unsigned short kind, value, adornment; unsigned char animation[16]; };
 struct frame { unsigned version, kind, state; unsigned char focused; };
 struct part { unsigned version, state, kind; };
+struct text { unsigned version, state; unsigned short font; unsigned char pad[2]; unsigned horizontal, vertical, options, truncation, lines; unsigned char cut, filler; const void *ctfont; };
 struct track { unsigned version; unsigned short kind; CGRect bounds; int min, max, value; unsigned reserved; unsigned short attributes; unsigned char enabled, filler, info[8]; };
 #pragma pack(pop)
 int HIThemeDrawButton(const CGRect *, const struct button *, CGContextRef, unsigned, CGRect *);
@@ -20,6 +21,7 @@ int HIThemeDrawFocusRect(const CGRect *, unsigned char, CGContextRef, unsigned);
 int HIThemeDrawTrack(const struct track *, const CGRect *, CGContextRef, unsigned);
 int HIThemeBrushCreateCGColor(short, CGColorRef *);
 int GetThemeMetric(unsigned, int *);
+int HIThemeDrawTextBox(const void *, const CGRect *, struct text *, CGContextRef, unsigned);
 
 enum { W = 100, H = 40 };
 static unsigned pixels[W * H];
@@ -71,6 +73,21 @@ int main(void) {
         CHECK(!HIThemeDrawTrack(&bar, NULL, cg, 0));
         unsigned filled = pixels[20 * W + 20], empty = pixels[20 * W + 65];
         CHECK(filled != empty && pixels[20 * W + 50] == filled);
+
+        /* Text goes to the side asked for, and stops at the edge when truncated. */
+        CGRect whole = CGRectMake(0, 0, W, H);
+        struct text label_text = {.state = 1, .horizontal = 0};
+        clear();
+        CHECK(!HIThemeDrawTextBox(CFSTR("ab"), &whole, &label_text, cg, 0) && marked(0, 0, 40, H) && !marked(60, 0, W, H));
+        clear();
+        label_text.horizontal = 2;
+        CHECK(!HIThemeDrawTextBox(CFSTR("ab"), &whole, &label_text, cg, 0) && !marked(0, 0, 40, H) && marked(60, 0, W, H));
+        clear();
+        label_text.horizontal = 0;
+        CHECK(!HIThemeDrawTextBox(CFSTR("one two three four five six"), &whole, &label_text, cg, 0) && marked(0, 20, W, H));
+        clear();
+        label_text.truncation = 2;
+        CHECK(!HIThemeDrawTextBox(CFSTR("one two three four five six"), &whole, &label_text, cg, 0) && marked(0, 0, W, 20) && !marked(0, 20, W, H));
 
         CGColorRef color = NULL;
         CHECK(!HIThemeBrushCreateCGColor(-3, &color) && color && CGColorGetAlpha(color) > 0);

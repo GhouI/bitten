@@ -23,7 +23,7 @@ long GetHandleSize(char **);
 short PtrToHand(const void *, char ***, long), MemError(void), Gestalt(unsigned, int *);
 const char *GetMacOSStatusErrorString(int);
 char *strstr(const char *, const char *);
-int symlink(const char *, const char *), unlink(const char *), mkdir(const char *, unsigned short), rmdir(const char *), setenv(const char *, const char *, int);
+int rename(const char *, const char *), symlink(const char *, const char *), unlink(const char *), mkdir(const char *, unsigned short), rmdir(const char *), setenv(const char *, const char *, int);
 
 static Ref str(const char *s) { return CFStringCreateWithCString(0, s, 0x08000100); }
 static int is(Ref s, const char *want) {
@@ -41,6 +41,9 @@ int main(void) {
     CHECK(is(UTTypeCopyPreferredTagWithClass(kUTTypeHTML, kUTTagClassFilenameExtension), "html"));
     Ref odd = UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension, str("aup3"), 0);
     CHECK(UTTypeIsDynamic(odd) && is(UTTypeCopyPreferredTagWithClass(odd, kUTTagClassFilenameExtension), "aup3"));
+    Ref sound = UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension, str("aup3"), str("public.audio"));
+    CHECK(UTTypeConformsTo(sound, str("public.audio")) && UTTypeConformsTo(sound, str("public.data")) && !UTTypeConformsTo(odd, str("public.audio")));
+    CHECK(is(UTTypeCopyPreferredTagWithClass(sound, kUTTagClassFilenameExtension), "aup3"));
     CHECK(is(CFDictionaryGetValue(UTTypeCopyDeclaration(kUTTypeTIFF), kUTTypeIdentifierKey), "public.tiff"));
 
     unsigned long at = 0;
@@ -59,6 +62,14 @@ int main(void) {
     CHECK(!symlink("/tmp/bitten-cs", "/tmp/bitten-cs/link") && !FSPathMakeRef("/tmp/bitten-cs/link", &again, 0));
     CHECK(FSCompareFSRefs(&ref, &again) && !FSResolveAliasFile(&again, 1, &dir, &aliased) && aliased && dir && !FSCompareFSRefs(&ref, &again));
     unlink("/tmp/bitten-cs/link");
+    /* A reference is to the file, not to whatever later has its name. */
+    FSRef file;
+    CHECK(!mkdir("/tmp/bitten-cs/a", 0755) && !FSPathMakeRef("/tmp/bitten-cs/a", &file, 0));
+    CHECK(!rename("/tmp/bitten-cs/a", "/tmp/bitten-cs/b") && !mkdir("/tmp/bitten-cs/a", 0755));
+    CHECK(FSRefMakePath(&file, path, sizeof path) == -43 && !CFURLCreateFromFSRef(0, &file));
+    CHECK(!FSPathMakeRef("/tmp/bitten-cs/a", &again, 0) && FSCompareFSRefs(&file, &again));
+    rmdir("/tmp/bitten-cs/a");
+    rmdir("/tmp/bitten-cs/b");
     setenv("HOME", "/tmp/bitten-cs", 1);
     CHECK(!FSFindFolder(-32763, 'pref', 1, &found) && !FSRefMakePath(&found, path, sizeof path) && strstr(path, "/bitten-cs/Library/Preferences"));
     CHECK(FSFindFolder(-32763, 'none', 0, &found) == -120);

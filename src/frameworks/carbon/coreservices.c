@@ -102,6 +102,7 @@ __attribute__((constructor)) static void type_constants(void) {
 }
 
 #define DYNAMIC "dyn."
+#define CONFORMING ".--."
 static const char *text(const struct cf_string *s, char *buf, size_t n) {
     return s && d_CFStringGetCString(CF_STR(s), buf, (CFIndex)n, CF_UTF8) ? buf : NULL;
 }
@@ -118,6 +119,8 @@ static bool has(const char *list, const char *word) {
 }
 static bool conforms(const char *id, const char *to) {
     if (!strcasecmp(id, to)) return true;
+    const char *as = !strncmp(id, DYNAMIC, 4) ? strstr(id, CONFORMING) : NULL;
+    if (as) return conforms(as + strlen(CONFORMING), to);
     const struct uttype *t = type_named(id);
     for (const char *p = t ? t->parents : ""; *p; p += strcspn(p, " ") + 1) {
         char parent[128];
@@ -162,7 +165,10 @@ static struct cf_array *list_of(const char *words) {
 static struct cf_string *d_UTTypeCopyPreferredTagWithClass(const struct cf_string *type, const struct cf_string *class) {
     char id[256], c[64];
     if (!text(type, id, sizeof id) || !text(class, c, sizeof c)) return NULL;
-    /* A dynamic identifier spells its tag out: dyn.<class initial>.<tag>. */
+    /* A dynamic identifier spells out its tag and the type it was asked to
+     * conform to, if any: dyn.<class initial>.<tag>[.--.<type>]. */
+    char *as = !strncmp(id, DYNAMIC, 4) ? strstr(id, CONFORMING) : NULL;
+    if (as) *as = 0;
     if (!strncmp(id, DYNAMIC, 4) && id[4] && id[5] == '.')
         return (id[4] == 'e') == !strcmp(c, "public.filename-extension") ? d_CFStringCreateWithCString(NULL, id + 6, CF_UTF8) : NULL;
     const struct uttype *t = type_named(id);
@@ -180,8 +186,9 @@ static struct cf_array *d_UTTypeCreateAllIdentifiersForTag(const struct cf_strin
     for (size_t i = 0; i < COUNT(uttypes) && n < 16; i++)
         if (has(tags_of(&uttypes[i], c), t) && (!want || conforms(uttypes[i].id, want))) found[n++] = constant(uttypes[i].id);
     if (!n) {
-        char made[300];
-        snprintf(made, sizeof made, DYNAMIC "%c.%s", !strcmp(c, "public.filename-extension") ? 'e' : 'm', t);
+        char made[600];
+        snprintf(made, sizeof made, DYNAMIC "%c.%s%s%s", !strcmp(c, "public.filename-extension") ? 'e' : 'm', t,
+                 want ? CONFORMING : "", want ? want : "");
         found[n++] = constant(made);
     }
     return d_CFArrayCreate(NULL, found, n, &d_kCFTypeArrayCallBacks);
@@ -270,9 +277,9 @@ static OSStatus d_LSOpenFromURLSpec(const struct launch_spec *spec, const void *
     if (!spec) return paramErr;
     CFIndex n = spec->items ? d_CFArrayGetCount(spec->items) : 0;
     if (!n) return spec->app ? d_LSOpenCFURLRef(spec->app, launched) : paramErr;
+    if (spec->app) return kLSApplicationNotFoundErr; /* the opener picks the application; none can be chosen for it */
     OSStatus status = noErr;
     for (CFIndex i = 0; i < n && !status; i++) status = d_LSOpenCFURLRef(d_CFArrayGetValueAtIndex(spec->items, i), NULL);
-    if (launched && spec->app) *launched = d_CFRetain(spec->app);
     return status;
 }
 DX_FN(LSOpenFromURLSpec);
@@ -313,8 +320,10 @@ _Static_assert(sizeof(struct fs_ref) == 80, "FSRef is 80 bytes");
 #define REF_MAGIC 0x42465352u
 
 static pthread_mutex_t paths_lock = PTHREAD_MUTEX_INITIALIZER;
-static char **paths;
-static uint32_t path_count;
+/* A reference is to a file, not to its name: once another file has the
+ * name, or none does, the reference no longer resolves. */
+static struct place { char *path; dev_t device; ino_t inode; } *places;
+static uint32_t place_count;
 
 static OSStatus make_ref(const char *path, struct fs_ref *out) {
     char full[PATH_MAX];
@@ -334,12 +343,12 @@ static OSStatus make_ref(const char *path, struct fs_ref *out) {
     if (status) return status;
     pthread_mutex_lock(&paths_lock);
     uint32_t i = 0;
-    while (i < path_count && strcmp(paths[i], full)) i++;
-    if (i == path_count) {
-        char **more = path_count % 64 ? paths : realloc(paths, (path_count + 64) * sizeof *paths);
+    while (i < place_count && (places[i].device != st.st_dev || places[i].inode != st.st_ino || strcmp(places[i].path, full))) i++;
+    if (i == place_count) {
+        struct place *more = place_count % 64 ? places : realloc(places, (place_count + 64) * sizeof *places);
         char *kept = strdup(full);
-        if (more) paths = more;
-        if (more && kept) paths[path_count++] = kept;
+        if (more) places = more;
+        if (more && kept) places[place_count++] = (struct place){kept, st.st_dev, st.st_ino};
         else { free(kept); status = memFullErr; }
     }
     pthread_mutex_unlock(&paths_lock);
@@ -349,9 +358,10 @@ static OSStatus make_ref(const char *path, struct fs_ref *out) {
 static const char *path_of(const struct fs_ref *ref) {
     if (!ref || ref->magic != REF_MAGIC) return NULL;
     pthread_mutex_lock(&paths_lock);
-    const char *p = ref->number < path_count ? paths[ref->number] : NULL;
+    struct place p = ref->number < place_count ? places[ref->number] : (struct place){0};
     pthread_mutex_unlock(&paths_lock);
-    return p;
+    struct stat st;
+    return p.path && !lstat(p.path, &st) && st.st_dev == p.device && st.st_ino == p.inode ? p.path : NULL;
 }
 static OSStatus d_FSPathMakeRef(const char *path, struct fs_ref *ref, Boolean *dir) {
     struct stat st;

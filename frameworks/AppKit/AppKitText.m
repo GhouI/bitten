@@ -125,6 +125,38 @@ static NSSize text_size(NSAttributedString *s, CGFloat width, NSInteger maxLines
     }
     return NSMakeSize(w, h);
 }
+static NSParagraphStyle *style_of(NSAttributedString *s) {
+    return s.length ? [s attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL] : nil;
+}
+static BOOL truncates(NSLineBreakMode mode) {
+    return mode == NSLineBreakByTruncatingHead || mode == NSLineBreakByTruncatingTail || mode == NSLineBreakByTruncatingMiddle;
+}
+/* As much of a line as fits in `width` around an ellipsis, which goes where
+ * the mode says and looks like what it replaces. */
+static NSAttributedString *truncated(NSAttributedString *line, CGFloat width, NSLineBreakMode mode) {
+    NSUInteger n = line.length;
+    if (!n || line_size(line, NULL).width <= width) return line;
+    NSAttributedString *best = nil;
+    NSUInteger lo = 0, hi = n - 1;
+    while (lo <= hi) {
+        NSUInteger keep = (lo + hi) / 2;
+        NSUInteger head = mode == NSLineBreakByTruncatingHead ? 0 : mode == NSLineBreakByTruncatingTail ? keep : (keep + 1) / 2;
+        NSRange cut = NSMakeRange(head, n - keep);
+        /* Whole characters only. */
+        NSRange first = [line.string rangeOfComposedCharacterSequenceAtIndex:cut.location];
+        if (first.location < cut.location) cut = NSMakeRange(first.location, NSMaxRange(cut) - first.location);
+        if (NSMaxRange(cut) < n) cut.length = NSMaxRange([line.string rangeOfComposedCharacterSequenceAtIndex:NSMaxRange(cut) - 1]) - cut.location;
+        NSMutableAttributedString *t = [line mutableCopy];
+        [t replaceCharactersInRange:cut withString:@"\u2026"];
+        if (line_size(t, NULL).width <= width || !keep) {
+            best = t;
+            lo = keep + 1;
+        } else {
+            hi = keep - 1;
+        }
+    }
+    return best;
+}
 /* Draws lines from the top of `rect`, in the current context's
  * orientation, shaping each output line once. */
 static void draw_text_aligned(NSAttributedString *s, NSRect rect, NSInteger maxLines, BOOL wrap, NSTextAlignment al) {
@@ -164,6 +196,24 @@ static void draw_text_aligned(NSAttributedString *s, NSRect rect, NSInteger maxL
 static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BOOL wrap) {
     draw_text_aligned(s, rect, maxLines, wrap, NSTextAlignmentLeft);
 }
+/* Each paragraph as its style asks: aligned, and wrapped, clipped or truncated. */
+static void draw_styled(NSAttributedString *s, NSRect rect) {
+    NSParagraphStyle *style = style_of(s);
+    if (!style || (style.alignment == NSTextAlignmentLeft && style.lineBreakMode == NSLineBreakByWordWrapping)) {
+        draw_text(s, rect, 0, YES);
+        return;
+    }
+    BOOL wraps = style.lineBreakMode == NSLineBreakByWordWrapping || style.lineBreakMode == NSLineBreakByCharWrapping;
+    if (truncates(style.lineBreakMode)) {
+        NSMutableAttributedString *whole = [NSMutableAttributedString new];
+        for (NSAttributedString *line in lines_of(s, 0)) {
+            if (whole.length) [whole appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"]];
+            [whole appendAttributedString:truncated(line, rect.size.width, style.lineBreakMode)];
+        }
+        s = whole;
+    }
+    draw_text_aligned(s, rect, 0, wraps, style.alignment);
+}
 
 @implementation NSAttributedString (NSStringDrawing)
 - (NSSize)size { return text_size(self, 0, 0); }
@@ -172,7 +222,7 @@ static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BO
     BOOL flipped = [NSGraphicsContext currentContext].isFlipped;
     draw_text(self, NSMakeRect(p.x, flipped ? p.y : p.y, s.width + 1, s.height), 0, NO);
 }
-- (void)drawInRect:(NSRect)r { draw_text(self, r, 0, YES); }
+- (void)drawInRect:(NSRect)r { draw_styled(self, r); }
 - (NSRect)boundingRectWithSize:(NSSize)size options:(NSStringDrawingOptions)options context:(id)context {
     NSSize s = text_size(self, (options & NSStringDrawingUsesLineFragmentOrigin) ? size.width : 0, 0);
     return NSMakeRect(0, 0, s.width, s.height);

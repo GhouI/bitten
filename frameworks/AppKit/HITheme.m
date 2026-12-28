@@ -451,11 +451,14 @@ SInt32 CFUserNotificationDisplayAlert(CFTimeInterval timeout, CFOptionFlags flag
                 [alert addButtonWithTitle:names[i]];
                 choice[shown++] = i;
             }
-        if (timeout > 0)
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                if (alert.window.isVisible) [NSApp abortModal];
-            });
+        /* Time is up once the alert is the one being run: a dialog opened over it is left alone until it closes. */
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
+        NSTimer *expiry = timeout > 0 ? [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *t) {
+            if (deadline.timeIntervalSinceNow <= 0 && NSApp.modalWindow == alert.window) [NSApp abortModal];
+        }] : nil;
+        if (expiry) [[NSRunLoop mainRunLoop] addTimer:expiry forMode:NSRunLoopCommonModes];
         NSInteger picked = [alert runModal] - NSAlertFirstButtonReturn;
+        [expiry invalidate];
         [alert.window orderOut:nil];
         if (picked >= 0 && picked < shown) answer = (CFOptionFlags)choice[picked];
     };

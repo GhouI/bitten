@@ -26,7 +26,26 @@ enum { noErr = 0, paramErr = -50, memFullErr = -108 };
 enum op { UNION, INTERSECT, DIFFERENCE, XOR };
 
 static void shape_free(void *object) { free(((struct shape *)object)->boxes); }
-static const struct cf_ops shape_ops = {.destroy = shape_free};
+/* Equal areas have equal lists. */
+static Boolean shape_equal(const void *a, const void *b) {
+    const struct shape *x = a, *y = b;
+    for (size_t i = 0; x->count == y->count && i < x->count; i++) {
+        struct box p = x->boxes[i], q = y->boxes[i];
+        if (p.x0 != q.x0 || p.y0 != q.y0 || p.x1 != q.x1 || p.y1 != q.y1) return 0;
+    }
+    return x->count == y->count;
+}
+static CFHashCode shape_hash(const void *object) {
+    const struct shape *s = object;
+    CFHashCode h = s->count;
+    for (size_t i = 0; i < s->count; i++) {
+        struct box b = s->boxes[i];
+        double edges[] = {b.x0 + 0.0, b.y0 + 0.0, b.x1 + 0.0, b.y1 + 0.0}; /* -0 hashes as 0 */
+        h = h * 31 + cf_hash_bytes(edges, sizeof edges);
+    }
+    return h;
+}
+static const struct cf_ops shape_ops = {.destroy = shape_free, .equal = shape_equal, .hash = shape_hash};
 CF_TYPE_ID(HIShape, CF_HISHAPE);
 
 static struct shape *make(void) { return cf_alloc(NULL, sizeof(struct shape), CF_HISHAPE, &shape_ops); }
@@ -166,6 +185,7 @@ DX_FN(HIShapeContainsPoint);
 static Boolean d_HIShapeIntersectsRect(const struct shape *s, const HIRect *r) {
     if (!s || !r) return 0;
     struct box b = box_of(r);
+    if (empty_box(b)) return 0;
     for (size_t i = 0; i < s->count; i++)
         if (b.x0 < s->boxes[i].x1 && b.x1 > s->boxes[i].x0 && b.y0 < s->boxes[i].y1 && b.y1 > s->boxes[i].y0) return 1;
     return 0;
@@ -267,10 +287,10 @@ static OSStatus d_HIShapeOffset(struct shape *s, double dx, double dy) {
     return noErr;
 }
 DX_FN(HIShapeOffset);
-/* Inset: what is left once the outside has grown by dx and dy. */
-static OSStatus d_HIShapeInset(struct shape *s, double dx, double dy) {
-    if (!s) return paramErr;
-    if (!s->count) return noErr;
+/* Along one axis (the other amount is 0): inwards, what is left once the
+ * outside has grown by that much; outwards, the shape grown. */
+static OSStatus inset(struct shape *s, double dx, double dy) {
+    if (!s->count || (!dx && !dy)) return noErr;
     HIRect bounds;
     d_HIShapeGetBounds(s, &bounds);
     bool shrink = dx >= 0 && dy >= 0;
@@ -294,5 +314,10 @@ static OSStatus d_HIShapeInset(struct shape *s, double dx, double dy) {
     free(grown.boxes);
     free(outside.boxes);
     return status;
+}
+static OSStatus d_HIShapeInset(struct shape *s, double dx, double dy) {
+    if (!s) return paramErr;
+    OSStatus status = inset(s, dx, 0);
+    return status ? status : inset(s, 0, dy);
 }
 DX_FN(HIShapeInset);

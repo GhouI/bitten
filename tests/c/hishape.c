@@ -5,7 +5,7 @@ typedef struct { double x, y, w, h; } Rect;
 typedef struct { double x, y; } Point;
 typedef const void *Shape;
 Shape HIShapeCreateWithRect(const Rect *);
-Shape HIShapeCreateMutable(void);
+Shape HIShapeCreateMutable(void), HIShapeCreateMutableWithRect(const Rect *), HIShapeCreateCopy(Shape);
 Shape HIShapeCreateMutableCopy(Shape);
 Shape HIShapeCreateUnion(Shape, Shape);
 Shape HIShapeCreateIntersection(Shape, Shape);
@@ -16,6 +16,8 @@ int HIShapeUnionWithRect(Shape, const Rect *), HIShapeDifference(Shape, Shape, S
 int HIShapeInset(Shape, double, double);
 int HIShapeEnumerate(Shape, unsigned, int (*)(int, Shape, const Rect *, void *), void *);
 void CFRelease(const void *);
+unsigned char CFEqual(const void *, const void *);
+unsigned long CFHash(const void *);
 
 struct walk { int begins, rects, ends; double area; Rect first; };
 static int step(int message, Shape s, const Rect *r, void *context) {
@@ -55,6 +57,11 @@ int main(void) {
     CHECK(w.begins == 1 && w.ends == 1 && w.rects == 4 && w.area == 7500 && same(w.first, (Rect){0, 0, 100, 25}));
     CHECK(same(walk(ring, 1).first, (Rect){0, 75, 100, 25}));
     CHECK(!HIShapeIntersectsRect(ring, &(Rect){30, 30, 40, 40}) && HIShapeIntersectsRect(ring, &(Rect){10, 10, 20, 20}));
+    Rect square = {0, 0, 100, 100}, spot = {5, 5, 0, 0}, wide;
+    Shape one = HIShapeCreateMutableWithRect(&square), two = HIShapeCreateCopy(one);
+    CHECK(CFEqual(one, two) && CFHash(one) == CFHash(two) && !HIShapeIntersectsRect(one, &spot));
+    CHECK(!HIShapeInset(one, 5, -5) && HIShapeGetBounds(one, &wide) && !CFEqual(one, two));
+    CHECK(same(wide, (Rect){5, -5, 90, 110}));
     CHECK(!HIShapeInset(ring, 5, 5) && walk(ring, 0).area == 90 * 90 - 60 * 60);
     CHECK(!HIShapeInset(ring, -5, -5) && walk(ring, 0).area == 7500);
     CHECK(!HIShapeOffset(ring, 10, -10) && same(*HIShapeGetBounds(ring, &r), (Rect){10, -10, 100, 100}));
