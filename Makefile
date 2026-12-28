@@ -174,10 +174,11 @@ $(BUILD)/tests/metal/%: tests/metal/%.m $(METAL) $(wildcard sdk/include/*/*.h)
 # ---- small Objective-C frameworks ----------------------------------------------
 # Each of OBJC_FWS is frameworks/NAME/*.m over Foundation, built into
 # NAME.framework/Versions/A/NAME; tests/media links them all.
-OBJC_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLookUI
+OBJC_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLookUI MediaPlayer
 # What else one links (WebKit's views are AppKit views).
 OBJC_FW_EXTRA_WebKit = $(APPKIT)
 OBJC_FW_EXTRA_QuickLookUI = $(APPKIT)
+OBJC_FW_EXTRA_MediaPlayer = $(APPKIT)
 objc_fw_lib = $(FW_ROOT)/System/Library/Frameworks/$(1).framework/Versions/A/$(1)
 objc_fw_objs = $(patsubst frameworks/$(1)/%.m,$(BUILD)/fw/$(1)/%.o,$(wildcard frameworks/$(1)/*.m))
 OBJC_FW_LIBS := $(if $(HAVE_MACHO),$(foreach f,$(OBJC_FWS),$(call objc_fw_lib,$(f))))
@@ -735,6 +736,10 @@ check: $(BUILD)/mrun $(FRAMEWORKS) $(METAL_TOOLS) $(TEST_APPKITBINS) $(TEST_UNBI
 	tests/gen-tbd.sh
 	BUILD=$(BUILD) tests/run.sh
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/staged.sh)
+	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) check-export-trie)
+
+check-export-trie: $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
+	python3 tests/loader/export_trie.py $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
 
 check-dmgx:
 	python3 -m unittest discover -s tests/dmgx
@@ -742,7 +747,7 @@ check-dmgx:
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all clean check check-dmgx test-bins
+.PHONY: all clean check check-dmgx check-export-trie test-bins
 
 # The display server embeds its page (page.h, generated from page.html).
 $(BUILD)/obj/frameworks/display/display.o: src/frameworks/display/page.h
