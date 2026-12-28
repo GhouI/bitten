@@ -48,6 +48,7 @@ static void destroy(void *object) {
     l->running = false;
     bool within = l->calling && pthread_equal(l->thread, pthread_self());
     if (within) *l->gone = true;
+    pthread_cond_broadcast(&l->changed);
     while (l->threads > within) pthread_cond_wait(&l->changed, &l->lock);
     pthread_mutex_unlock(&l->lock);
     pthread_cond_destroy(&l->changed);
@@ -81,7 +82,8 @@ static void *tick(void *argument) {
         struct timespec until = {(time_t)(next / SECOND), (long)(next % SECOND)};
         while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &until, NULL) == EINTR) {}
         pthread_mutex_lock(&l->lock);
-        while (l->calling) pthread_cond_wait(&l->changed, &l->lock); /* an earlier thread's last */
+        /* an earlier thread's last callback */
+        while (l->calling && l->running && l->run == s.run) pthread_cond_wait(&l->changed, &l->lock);
         if (!l->running || l->run != s.run) break;
         struct timestamp current = stamp(host_now()), shown = stamp(next + SECOND / REFRESH);
         output *callback = l->callback;

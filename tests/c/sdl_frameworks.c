@@ -37,6 +37,8 @@ extern int CAClockNew(unsigned, void **);
 extern int CAClockStart(void *);
 extern int CAClockStop(void *);
 extern int CAClockSetCurrentTime(void *, const struct clock_time *);
+extern int CAClockSetPlayRate(void *, double);
+extern int CAClockGetStartTime(void *, unsigned, struct clock_time *);
 extern int CAClockGetCurrentTime(void *, unsigned, struct clock_time *);
 extern int CAClockDispose(void *);
 
@@ -61,6 +63,17 @@ static int release(void *link, const struct stamp *now, const struct stamp *show
     (void)now, (void)shown, (void)flags, (void)out, (void)context;
     CVDisplayLinkRelease(link);
     calls = -1;
+    return 0;
+}
+/* Restarts the link, leaves its new thread time to wait for this callback,
+ * and then releases it. */
+static int restart(void *link, const struct stamp *now, const struct stamp *shown, unsigned long long flags, unsigned long long *out, void *context) {
+    (void)now, (void)shown, (void)flags, (void)out, (void)context;
+    CVDisplayLinkStop(link);
+    CVDisplayLinkStart(link);
+    usleep(60000);
+    CVDisplayLinkRelease(link);
+    calls = -2;
     return 0;
 }
 static int slow(void *link, const struct stamp *now, const struct stamp *shown, unsigned long long flags, unsigned long long *out, void *context) {
@@ -113,6 +126,10 @@ static void display_link(void) {
     CHECK(CVDisplayLinkStart(link) == 0);
     for (int i = 0; i < 500 && !calls; i++) usleep(10000);
     CHECK(calls == -1);
+    CHECK(CVDisplayLinkCreateWithActiveCGDisplays(&link) == 0 && CVDisplayLinkSetOutputCallback(link, restart, 0) == 0);
+    CHECK(CVDisplayLinkStart(link) == 0);
+    for (int i = 0; i < 500 && calls != -2; i++) usleep(10000);
+    CHECK(calls == -2);
 }
 
 int main(void) {
@@ -147,8 +164,10 @@ int main(void) {
     CHECK(CAClockGetCurrentTime(clock, t.format, &t) == 0 && t.time.number == 5);
     CHECK(CAClockStart(clock) == 0);
     usleep(30000);
+    CHECK(CAClockSetPlayRate(clock, 2) == 0);
     CHECK(CAClockStop(clock) == 0 && CAClockGetCurrentTime(clock, t.format, &t) == 0 && t.time.number >= 5.03);
     CHECK(CAClockGetCurrentTime(clock, 0x73616d70 /* 'samp' */, &t) == 0 && t.time.number >= 5.03 * 44100);
+    CHECK(CAClockGetStartTime(clock, 0x73656373, &t) == 0 && t.time.number == 5);
     CAClockDispose(clock);
     puts("sdl frameworks ok");
     return 0;

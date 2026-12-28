@@ -21,7 +21,8 @@ struct clock {
     bool running;
     double at, rate;  /* seconds on the clock when it last started, stopped or was set */
     uint64_t since;
-    struct clock_time start;
+    double start;     /* the same two when it last started */
+    uint64_t start_host;
 };
 static uint64_t host_now(void) {
     struct timespec ts;
@@ -32,11 +33,10 @@ static double seconds_of(const struct clock *c, uint64_t now) {
     return c->running ? c->at + (double)(now - c->since) / 1e9 * c->rate : c->at;
 }
 enum { SAMPLE_RATE = 44100, BEATS_PER_SECOND = 2 };
-static int32_t express(const struct clock *c, double seconds, uint32_t format, struct clock_time *out) {
+static int32_t express(double seconds, uint32_t format, struct clock_time *out) {
     memset(out, 0, sizeof *out);
     out->format = format;
     switch (format) {
-    case HOST: out->time.host = c->since + (uint64_t)((seconds - c->at) / c->rate * 1e9); return 0;
     case SECONDS: out->time.number = seconds; return 0;
     case SAMPLES: out->time.number = seconds * SAMPLE_RATE; return 0;
     case BEATS: out->time.number = seconds * BEATS_PER_SECOND; return 0;
@@ -59,7 +59,8 @@ DX_FN(CAClockDispose);
 static int32_t d_CAClockStart(struct clock *c) {
     if (!c) return BAD_CLOCK;
     if (c->running) return 0;
-    c->since = host_now();
+    c->since = c->start_host = host_now();
+    c->start = c->at;
     c->running = true;
     return 0;
 }
@@ -80,7 +81,7 @@ static int32_t d_CAClockGetCurrentTime(struct clock *c, uint32_t format, struct 
         *out = (struct clock_time){.format = HOST, .time.host = now};
         return 0;
     }
-    return express(c, seconds_of(c, now), format, out);
+    return express(seconds_of(c, now), format, out);
 }
 DX_FN(CAClockGetCurrentTime);
 static int32_t d_CAClockGetCurrentTempo(struct clock *c, double *tempo, struct clock_time *when) {
@@ -90,7 +91,10 @@ static int32_t d_CAClockGetCurrentTempo(struct clock *c, double *tempo, struct c
 }
 DX_FN(CAClockGetCurrentTempo);
 static int32_t d_CAClockGetStartTime(struct clock *c, uint32_t format, struct clock_time *out) {
-    return c && out ? express(c, c->at, format, out) : BAD_CLOCK;
+    if (!c || !out) return BAD_CLOCK;
+    if (format != HOST) return express(c->start, format, out);
+    *out = (struct clock_time){.format = HOST, .time.host = c->start_host};
+    return 0;
 }
 DX_FN(CAClockGetStartTime);
 static int32_t d_CAClockSetCurrentTime(struct clock *c, const struct clock_time *t) {
