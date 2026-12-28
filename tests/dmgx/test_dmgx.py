@@ -223,6 +223,28 @@ class DecoderTest(unittest.TestCase):
             DMGX["decode_lzfse"](LZFSE_STREAM[:-4], len(LZFSE_TEXT))
         with self.assertRaises(DMGX["ImageError"]):
             DMGX["decode_lzfse"](LZVN_STREAM, len(LZVN_TEXT) - 1)
+        # Damaged tables and payloads end in an ImageError or wrong bytes, never in another exception.
+        for position in range(4, len(LZFSE_STREAM) - 4):
+            damaged = bytearray(LZFSE_STREAM)
+            damaged[position] ^= 0xff
+            try:
+                DMGX["decode_lzfse"](damaged, len(LZFSE_TEXT))
+            except DMGX["ImageError"]:
+                pass
+
+    def test_chunks_decode_once(self):
+        """Files that take turns between many chunks do not decode them again."""
+        count = 40
+        sectors = [bytes([index]) * SECTOR for index in range(count)]
+        chunks = [(0x80000005, index, 1, zlib.compress(sector)) for index, sector in enumerate(sectors)]
+        with tempfile.TemporaryFile() as file:
+            file.write(make_udif([(0, count, chunks)], count))
+            file.flush()
+            disk = DMGX["disk_reader"](file)
+            for _ in range(2):
+                for index, sector in enumerate(sectors):
+                    self.assertEqual(disk.read(index * SECTOR, SECTOR), sector)
+            self.assertEqual(len(disk.cache), count)
 
     def test_udif(self):
         zlib_sector = b"z" * SECTOR

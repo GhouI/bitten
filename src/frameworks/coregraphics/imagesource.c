@@ -29,7 +29,9 @@ enum { STATUS_UNKNOWN_TYPE = -3, STATUS_INVALID_DATA = -4, STATUS_COMPLETE = 0 }
     X(kCGImageSourceCreateThumbnailFromImageIfAbsent, "kCGImageSourceCreateThumbnailFromImageIfAbsent") \
     X(kCGImageSourceCreateThumbnailFromImageAlways, "kCGImageSourceCreateThumbnailFromImageAlways") \
     X(kCGImageSourceCreateThumbnailWithTransform, "kCGImageSourceCreateThumbnailWithTransform") \
-    X(kCGImageSourceThumbnailMaxPixelSize, "kCGImageSourceThumbnailMaxPixelSize")
+    X(kCGImageSourceThumbnailMaxPixelSize, "kCGImageSourceThumbnailMaxPixelSize") \
+    X(kCGImageDestinationLossyCompressionQuality, "kCGImageDestinationLossyCompressionQuality") \
+    X(kCGImageDestinationBackgroundColor, "kCGImageDestinationBackgroundColor")
 
 #define IO_DECLARE(name, value) static const struct cf_string *d_##name; DX_EXPORT("_" #name, &d_##name);
 IMAGEIO_CONSTANTS(IO_DECLARE)
@@ -143,6 +145,13 @@ static int d_CGImageSourceGetStatusAtIndex(struct cg_image_source *s, size_t i) 
 }
 DX_FN(CGImageSourceGetStatusAtIndex);
 
+/* The types it decodes. */
+static const struct cf_array *d_CGImageSourceCopyTypeIdentifiers(void) {
+    const void *types[] = {d___CFStringMakeConstantString("public.png"), d___CFStringMakeConstantString("public.jpeg")};
+    return d_CFArrayCreate(NULL, types, 2, &d_kCFTypeArrayCallBacks);
+}
+DX_FN(CGImageSourceCopyTypeIdentifiers);
+
 static size_t d_CGImageSourceGetCount(struct cg_image_source *s) { return s && decoded(s) ? 1 : 0; }
 DX_FN(CGImageSourceGetCount);
 
@@ -152,7 +161,7 @@ static const struct cf_string *d_CGImageSourceGetType(struct cg_image_source *s)
 }
 DX_FN(CGImageSourceGetType);
 
-static struct cg_image *d_CGImageSourceCreateImageAtIndex(struct cg_image_source *s, size_t i, const void *options) {
+struct cg_image *d_CGImageSourceCreateImageAtIndex(struct cg_image_source *s, size_t i, const void *options) {
     struct cg_image *img = s && i == 0 ? decoded(s) : NULL;
     return img ? cg_retain(img) : NULL;
 }

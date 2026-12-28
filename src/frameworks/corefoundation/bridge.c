@@ -312,6 +312,8 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_SEC_ACCESS_CONTROL, generic, "__NSCFSecAccessControl");
     cf_class(CF_SSL_CONTEXT, generic, "__NSCFSSLContext");
     cf_class(CF_CG_IMAGE_SOURCE, generic, "__NSCFCGImageSource");
+    cf_class(CF_CG_IMAGE_DESTINATION, generic, "__NSCFCGImageDestination");
+    cf_class(CF_CG_CONSUMER, generic, "__NSCFCGDataConsumer");
     cf_class(CF_READ_STREAM, generic, "__NSCFReadStream");
     cf_class(CF_URL_ENUMERATOR, generic, "__NSCFURLEnumerator");
     cf_class(CF_CV_PIXEL_BUFFER, generic, "__NSCFCVPixelBuffer");

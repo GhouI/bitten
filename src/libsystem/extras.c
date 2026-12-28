@@ -246,6 +246,19 @@ static void d_warnx(const char *fmt, ...) {
     va_end(ap);
 }
 DX_FN(warnx);
+static void d_warn(const char *fmt, ...) {
+    int error = errno;
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(stderr, "%s: ", program_invocation_short_name);
+    if (fmt) {
+        vfprintf(stderr, fmt, ap);
+        fputs(": ", stderr);
+    }
+    fprintf(stderr, "%s\n", strerror(error));
+    va_end(ap);
+}
+DX_FN(warn);
 
 /* The main thread runs at user-interactive QoS on macOS. */
 static unsigned d_qos_class_main(void) { return 0x21; }

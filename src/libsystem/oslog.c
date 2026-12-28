@@ -53,6 +53,12 @@ static struct os_log_s *d_os_log_create(const char *subsystem, const char *categ
     return l;
 }
 DX_FN(os_log_create);
+/* What <os/log.h> called before macOS 10.12's release: Sparkle 1 still does. */
+static struct os_log_s *d__os_log_create(void *dso, const char *subsystem, const char *category) {
+    (void)dso;
+    return d_os_log_create(subsystem, category);
+}
+DX_FN(_os_log_create);
 /* os_log_create as Swift's OSLog(__subsystem:category:), which the overlay's
  * OSLog(subsystem:category:) delegates to. */
 static struct os_log_s *d__bitten_os_log_init(const char *subsystem, const char *category) {
@@ -185,6 +191,30 @@ DX_EXPORT("__os_log_impl", d__os_log_impl);
 DX_EXPORT("__os_log_error_impl", d__os_log_impl);
 DX_EXPORT("__os_log_fault_impl", d__os_log_impl);
 DX_EXPORT("__os_log_debug_impl", d__os_log_impl);
+
+/* The variadic form of the same: its format may have {public} and %@. */
+static void d__os_log_internal(void *dso, struct os_log_s *log, uint8_t type, const char *fmt, ...) {
+    (void)dso;
+    if (!fmt || !d_os_log_type_enabled(log, type)) return;
+    char plain[1024];
+    size_t n = 0;
+    for (const char *f = fmt; *f && n + 1 < sizeof plain; f++) {
+        plain[n++] = *f;
+        if (*f != '%') continue;
+        if (f[1] == '%' && n + 1 < sizeof plain) plain[n++] = *++f;
+        else if (f[1] == '{' && strchr(f, '}')) f = strchr(f, '}');
+    }
+    plain[n] = 0;
+    void *(*make)(void *, const char *, uint32_t) = dx_registry_lookup("_CFStringCreateWithCString");
+    void *(*format)(void *, void *, void *, void *) = dx_registry_lookup("_CFStringCreateWithFormatAndArguments");
+    if (!make || !format) return;
+    va_list ap;
+    va_start(ap, fmt);
+    void *message = format(NULL, NULL, make(NULL, plain, 0x08000100 /* UTF-8 */), ap);
+    va_end(ap);
+    fprintf(stderr, "%s\n", describe(message));
+}
+DX_FN(_os_log_internal);
 
 /* ---- signposts: accepted and dropped ------------------------------------------ */
 static bool d_os_signpost_enabled(struct os_log_s *log) { return false; }

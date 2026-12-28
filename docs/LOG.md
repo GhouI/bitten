@@ -8538,3 +8538,32 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   Obsidian's row of tabs could not be reached. The window is now asked, and
   such a window is shown like one with a full-size content view.
 - Test: `tests/appkit/hidden_title_bar.m`.
+
+## 2026-12-28: what stopped the last apps of the queue (PR: queue-stops)
+
+- KeePassXC: PCSC (`SCard*`) answers that there are no readers.
+- Mumble: ImageIO destinations write PNG, `CGDataConsumer`, and
+  `LSCopyApplicationURLsForBundleIdentifier`.
+- CMake (Qt 5): combo box cells have the `_buttonCell` Qt reaches for by name
+  and draw their own button.
+- Transmission: Quartz is an umbrella that exports QuickLookUI;
+  `_os_log_create` and `_os_log_internal` exist under their own names, so
+  Sparkle 1 no longer calls a null function.
+- Joplin (Electron 29): a window's init sends itself no frame methods that a
+  subclass may override, since that subclass is not set up yet; the sandbox
+  call answers AMFI as an unsandboxed program sees it; the remote
+  accessibility flag can be read back.
+- Views are told when they join and leave a superview and before they draw;
+  `lockFocus` draws outside `drawRect:`. `AppKitDocumented.m` holds the
+  documented methods of core classes that were missing. Run loops send
+  ordered messages in order and cancel them singly.
+- Known: Joplin's GPU process stops on a null string and Chromium goes on in
+  software. ImageIO writes no other format than PNG.
+
+## 2026-12-28: dmgx unpacks faster (PR: queue-stops)
+
+- LZFSE: each round of literals or of a match is decoded from one 64-bit
+  word instead of a call per field, and chunks stay cached up to 64 MB
+  instead of eight of them, so files that take turns between chunks do not
+  decode them again. MacVim's image (LZFSE) went from 40 s to 8 s, VLC's
+  (bzip2) from 13 s to 5 s, with the same files.

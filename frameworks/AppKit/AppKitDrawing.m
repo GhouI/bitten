@@ -943,6 +943,25 @@ static const char kFullKey;  /* @YES: the next frame repaints everything */
      * updateWindows after each turn), events or not. */
     if (self.isVisible) [self _bn_tell:NSWindowDidUpdateNotification delegate:@selector(windowDidUpdate:)];
 }
+/* Shows the backing bitmap, or a rect of it. */
+- (void)_bn_present:(CGContextRef)c rect:(NSRect)dirty full:(BOOL)full {
+    /* The page's coordinates run down from the top of the main screen. */
+    NSRect screen = [NSScreen mainScreen].frame;
+    double top = CGRectGetMaxY(screen) - CGRectGetMaxY(self.frame);
+    size_t bw = CGBitmapContextGetWidth(c), bh = CGBitmapContextGetHeight(c);
+    uint32_t info = kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little;
+    if (full) {
+        bitten_display_present((uint32_t)self.windowNumber, CGBitmapContextGetData(c), bw, bh,
+                               CGBitmapContextGetBytesPerRow(c), info, self.frame.origin.x, top, self.title.UTF8String ?: "");
+    } else {
+        /* only the repainted rect goes to the display (its rows run down from the top) */
+        size_t x0 = (size_t)floor(NSMinX(dirty)), x1 = (size_t)ceil(NSMaxX(dirty));
+        size_t y0 = (size_t)floor(bh - NSMaxY(dirty)), y1 = (size_t)ceil(bh - NSMinY(dirty));
+        bitten_display_present_rect((uint32_t)self.windowNumber, CGBitmapContextGetData(c), bw, bh,
+                                    CGBitmapContextGetBytesPerRow(c), info, self.frame.origin.x, top,
+                                    self.title.UTF8String ?: "", x0, y0, x1 - x0, y1 - y0);
+    }
+}
 - (void)_bn_drawPending {
     /* Layout first: views it moves mark where they were and are, and this
      * frame repaints those. */
@@ -953,6 +972,7 @@ static const char kFullKey;  /* @YES: the next frame repaints everything */
         /* views a program put over the content, in the frame view */
         for (NSView *v in self._bn_frameView.subviews)
             if (v != self.contentView) [v layoutSubtreeIfNeeded];
+        [self._bn_frameView viewWillDraw]; /* may mark more to draw */
     }
     BOOL full = [objc_getAssociatedObject(self, &kFullKey) boolValue];
     NSValue *dirtyValue = objc_getAssociatedObject(self, &kDirtyKey);
@@ -1054,22 +1074,7 @@ static const char kFullKey;  /* @YES: the next frame repaints everything */
             for (size_t x = 0; x < w; x++) opaque += px[y * bpr + x * 4 + 3] != 0;
         fprintf(stderr, "bitten: presented %s (window %ld) %zux%zu, %zu pixels not transparent\n", self.title.UTF8String ?: "", (long)self.windowNumber, w, h, opaque);
     }
-    /* The page's coordinates run down from the top of the main screen. */
-    NSRect screen = [NSScreen mainScreen].frame;
-    double top = CGRectGetMaxY(screen) - CGRectGetMaxY(self.frame);
-    size_t bw = CGBitmapContextGetWidth(c), bh = CGBitmapContextGetHeight(c);
-    uint32_t info = kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little;
-    if (full) {
-        bitten_display_present((uint32_t)self.windowNumber, CGBitmapContextGetData(c), bw, bh,
-                               CGBitmapContextGetBytesPerRow(c), info, self.frame.origin.x, top, self.title.UTF8String ?: "");
-    } else {
-        /* only the repainted rect goes to the display (its rows run down from the top) */
-        size_t x0 = (size_t)floor(NSMinX(dirty)), x1 = (size_t)ceil(NSMaxX(dirty));
-        size_t y0 = (size_t)floor(bh - NSMaxY(dirty)), y1 = (size_t)ceil(bh - NSMinY(dirty));
-        bitten_display_present_rect((uint32_t)self.windowNumber, CGBitmapContextGetData(c), bw, bh,
-                                    CGBitmapContextGetBytesPerRow(c), info, self.frame.origin.x, top,
-                                    self.title.UTF8String ?: "", x0, y0, x1 - x0, y1 - y0);
-    }
+    [self _bn_present:c rect:dirty full:full];
     [NSApplication _bn_listenToDisplay];
 }
 
