@@ -100,7 +100,7 @@ static NSUserDefaults *standard;
     }
 }
 - (void)_changed {
-    save_domain(_suite, _domain);
+    @synchronized(self) { save_domain(_suite, _domain); }
     [[NSNotificationCenter defaultCenter] postNotificationName:NSUserDefaultsDidChangeNotification object:self];
 }
 - (void)setObject:(id)value forKey:(NSString *)key {
