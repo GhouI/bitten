@@ -39,6 +39,7 @@ the [`progress`](https://github.com/GhouI/bitten/tree/progress) branch).
 | SwiftUI | Partial: views, modifiers, state, environment, navigation, tables, charts; drawn through AppKit |
 | CoreGraphics, CoreText, ImageIO | Runs for drawing, paths, gradients, text layout with real font files, PNG and JPEG |
 | Windows on screen | A browser page served by `mrun` (default http://localhost:7681), or X11 windows; both accept mouse and keyboard input |
+| OpenGL | Runs up to 4.1, with CGL, GLU and `NSOpenGLView`, on the Linux machine's own OpenGL (needs `libEGL.so.1`, from Mesa or a GPU driver) |
 | Metal | A software device compiles supported Metal library shaders for x86-64 and rasterises draws on the CPU. It renders the target app's terminal frames |
 | Asset catalogs | AppKit and SwiftUI read named bitmap images from `Assets.car` (the main bundle's and package resource bundles'), including packed atlases and banded deepmap2 bitmaps. Vector renditions are not drawn |
 | launchd | Emulated: `launchctl` bootstrap/bootout/kickstart/print/list work against a job table |
