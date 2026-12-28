@@ -24,9 +24,15 @@ HAVE_MACHO := $(and $(shell command -v $(MACHO_CC) 2>/dev/null),$(shell command 
 FW_ROOT    := $(BUILD)/root
 FOUNDATION := $(FW_ROOT)/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
 LIBCXX := $(FW_ROOT)/usr/lib/libc++.1.dylib
+# Everything built on the Mach-O side; each section below adds what it builds.
 FRAMEWORKS := $(if $(HAVE_MACHO),$(FOUNDATION))
 
-all: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS)
+# Mach-O links, for the macOS version $(1): the library installed as $(2),
+# and a program. Objects, libraries and -o follow.
+macho_dylib = $(MACHO_LD) -arch x86_64 -platform_version macos $(1) $(1) -dylib -install_name $(2) -L$(BUILD)/sdk -lSystem
+macho_program = $(MACHO_LD) -arch x86_64 -platform_version macos $(1) $(1) -e _main -L$(BUILD)/sdk -lSystem
+
+all: $(BUILD)/mrun $(BUILD)/libbitten-exec.so
 
 # Loaded into the Linux programs that apps start, so that they can start
 # macOS programs.
@@ -52,6 +58,9 @@ $(BUILD)/obj/frameworks/concurrency/%.o: src/frameworks/concurrency/%.c $(wildca
 $(BUILD)/obj/%.o: src/%.S $(wildcard src/include/*.h src/frameworks/*/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) -c -o $@ $<
+
+# The display server embeds its page (page.h, generated from page.html).
+$(BUILD)/obj/frameworks/display/display.o: src/frameworks/display/page.h
 
 # ---- tests ---------------------------------------------------------------
 # C tests are compiled to real Mach-O with clang + ld64.lld against a stub
@@ -89,7 +98,6 @@ $(BUILD)/tests/cxx/%: tests/cxx/%.cpp | $(LIBCXX) $(BUILD)/sdk/libSystem.tbd
 # (frameworks/libcxx). Exceptions, RTTI and operator new are not in it: they
 # are the loader's, in src/frameworks/cxx.
 FRAMEWORKS += $(if $(HAVE_MACHO),$(LIBCXX))
-all: $(if $(HAVE_MACHO),$(LIBCXX))
 LIBCXX_CFLAGS := -target x86_64-apple-macos11 -x c++ -std=c++20 -O2 -ffreestanding -nostdinc++ -nostdlibinc \
                  -Isdk/include -fno-stack-protector -Drestrict=__restrict -Wall -Wno-unused-parameter \
                  -Wno-undefined-var-template -Wno-unused-private-field
@@ -99,8 +107,7 @@ $(BUILD)/fw/libcxx/%.o: frameworks/libcxx/%.cpp $(wildcard frameworks/libcxx/*.h
 	$(MACHO_CC) $(LIBCXX_CFLAGS) -c -o $@ $<
 $(LIBCXX): $(LIBCXX_OBJS) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
-	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -dylib -install_name /usr/lib/libc++.1.dylib \
-	    -L$(BUILD)/sdk -lSystem -o $@ $(LIBCXX_OBJS)
+	$(call macho_dylib,11.0,/usr/lib/libc++.1.dylib) -o $@ $(LIBCXX_OBJS)
 
 # ---- Foundation ------------------------------------------------------------
 MACHO_TARGET := -target x86_64-apple-macos11
@@ -123,9 +130,7 @@ $(BUILD)/fw/Foundation/UTType.o: $(BUILD)/fw/Foundation/UTTypeTable.h
 $(BUILD)/fw/Foundation/UTType.o: FW_CFLAGS += -I$(BUILD)/fw/Foundation
 $(FOUNDATION): $(FOUNDATION_OBJS) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
-	$(MACHO_LD) -arch x86_64 -platform_version macos $(FOUNDATION_MACOS) $(FOUNDATION_MACOS) -dylib \
-	    -install_name /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation \
-	    -L$(BUILD)/sdk -lSystem -o $@ $(FOUNDATION_OBJS) $(FOUNDATION_SWIFT_LINK)
+	$(call macho_dylib,$(FOUNDATION_MACOS),/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation) -o $@ $(FOUNDATION_OBJS) $(FOUNDATION_SWIFT_LINK)
 
 # ---- AppKit ----------------------------------------------------------------
 # Objective-C like Foundation. The class skeleton and the exported
@@ -134,7 +139,6 @@ $(FOUNDATION): $(FOUNDATION_OBJS) | $(BUILD)/sdk/libSystem.tbd
 # frameworks/AppKit/*.m.
 APPKIT := $(FW_ROOT)/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
 FRAMEWORKS += $(if $(HAVE_MACHO),$(APPKIT))
-all: $(if $(HAVE_MACHO),$(APPKIT))
 APPKIT_SRCS := $(wildcard frameworks/AppKit/*.m)
 APPKIT_OBJS := $(patsubst frameworks/AppKit/%.m,$(BUILD)/fw/AppKit/%.o,$(APPKIT_SRCS)) $(BUILD)/fw/AppKit/AppKitClasses.o
 sdk/include/AppKit/AppKitClasses.h: tools/gen-appkit.py
@@ -149,68 +153,21 @@ $(BUILD)/fw/AppKit/%.o: frameworks/AppKit/%.m sdk/include/AppKit/AppKitClasses.h
 	$(MACHO_CC) $(FW_CFLAGS) -c -o $@ $<
 $(APPKIT): $(APPKIT_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
-	$(MACHO_LD) -arch x86_64 -platform_version macos $(if $(APPKIT_SWIFT_OBJ),$(FOUNDATION_MACOS) $(FOUNDATION_MACOS),11.0 11.0) -dylib \
-	    -install_name /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit \
-	    -L$(BUILD)/sdk -lSystem $(FOUNDATION) -o $@ $(APPKIT_OBJS) $(APPKIT_SWIFT_LINK)
+	$(call macho_dylib,$(if $(APPKIT_SWIFT_OBJ),$(FOUNDATION_MACOS),11.0),/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit) $(FOUNDATION) -o $@ $(APPKIT_OBJS) $(APPKIT_SWIFT_LINK)
 
-# ---- UserNotifications -------------------------------------------------------
-# Objective-C over Foundation, like AppKit (frameworks/UserNotifications).
-USERNOTIFICATIONS := $(FW_ROOT)/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications
-FRAMEWORKS += $(if $(HAVE_MACHO),$(USERNOTIFICATIONS))
-all: $(if $(HAVE_MACHO),$(USERNOTIFICATIONS))
-UN_OBJS := $(patsubst frameworks/UserNotifications/%.m,$(BUILD)/fw/UserNotifications/%.o,$(wildcard frameworks/UserNotifications/*.m))
-$(BUILD)/fw/UserNotifications/%.o: frameworks/UserNotifications/%.m $(wildcard sdk/include/UserNotifications/*.h sdk/include/Foundation/*.h)
-	@mkdir -p $(dir $@)
-	$(MACHO_CC) $(FW_CFLAGS) -c -o $@ $<
-$(USERNOTIFICATIONS): $(UN_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
-	@mkdir -p $(dir $@)
-	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -dylib \
-	    -install_name /System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications \
-	    -L$(BUILD)/sdk -lSystem $(FOUNDATION) -o $@ $(UN_OBJS)
-
-# ---- Metal ---------------------------------------------------------------------
-# Objective-C over Foundation (frameworks/Metal), with the renderer in
-# src/frameworks/metal.
-METAL := $(FW_ROOT)/System/Library/Frameworks/Metal.framework/Versions/A/Metal
-FRAMEWORKS += $(if $(HAVE_MACHO),$(METAL))
-all: $(if $(HAVE_MACHO),$(METAL))
-METAL_OBJS := $(patsubst frameworks/Metal/%.m,$(BUILD)/fw/Metal/%.o,$(wildcard frameworks/Metal/*.m))
-$(BUILD)/fw/Metal/%.o: frameworks/Metal/%.m $(wildcard frameworks/Metal/*.h src/frameworks/metal/render.h tools/metal/*.h sdk/include/Metal/*.h sdk/include/Foundation/*.h)
-	@mkdir -p $(dir $@)
-	$(MACHO_CC) $(FW_CFLAGS) -c -o $@ $<
-$(METAL): $(METAL_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
-	@mkdir -p $(dir $@)
-	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -dylib \
-	    -install_name /System/Library/Frameworks/Metal.framework/Versions/A/Metal \
-	    -L$(BUILD)/sdk -lSystem $(FOUNDATION) -o $@ $(METAL_OBJS)
-
-# The shader compiler, next to mrun as root/ is (find_tool in
-# src/frameworks/metal/metal.c), so a build tree away from the sources
-# (the Docker image's /out) compiles Metal libraries too.
-METAL_TOOLS := $(patsubst tools/%,$(BUILD)/tools/%,tools/metal-compile.py tools/metal-runtime.c $(wildcard tools/metal/*.h tools/metal/*.py))
-all: $(METAL_TOOLS)
-$(BUILD)/tools/%: tools/%
-	@mkdir -p $(dir $@)
-	cp $< $@
-
-# Metal tests, like the AppKit ones.
-TEST_METAL     := $(wildcard tests/metal/*.m)
-TEST_METALBINS := $(if $(HAVE_MACHO),$(patsubst tests/metal/%.m,$(BUILD)/tests/metal/%,$(TEST_METAL)))
-# The render test's shaders: AIR written by hand, packed into a metallib.
-$(BUILD)/tests/metal/render.metallib: $(wildcard tests/metal/shaders/*.ll) tools/metal-pack.py
-	@mkdir -p $(dir $@)
-	python3 tools/metal-pack.py $@ $(MACHO_CC) $(wildcard tests/metal/shaders/*.ll)
-$(BUILD)/tests/metal/render: $(BUILD)/tests/metal/render.metallib
-$(BUILD)/tests/metal/%: tests/metal/%.m $(METAL) $(wildcard sdk/include/*/*.h)
-	@mkdir -p $(dir $@)
-	$(MACHO_CC) $(FW_CFLAGS) -O1 -c -o $@.o $<
-	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
-	    -L$(BUILD)/sdk -lSystem $(FOUNDATION) $(METAL) -o $@ $@.o
-
-# ---- small Objective-C frameworks ----------------------------------------------
+# ---- Objective-C frameworks ------------------------------------------------------
 # Each of OBJC_FWS is frameworks/NAME/*.m over Foundation, built into
-# NAME.framework/Versions/A/NAME; tests/media links them all.
-OBJC_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLookUI QuickLookThumbnailing Quartz MediaPlayer AVFoundation StoreKit JavaScriptCore ScriptingBridge
+# NAME.framework/Versions/A/NAME. QuartzCore's Swift overlay
+# (frameworks/QuartzCore/swift) is with the Swift libraries above Foundation.
+# MEDIA_FWS are the ones tests/media links.
+MEDIA_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLookUI QuickLookThumbnailing Quartz MediaPlayer AVFoundation StoreKit JavaScriptCore ScriptingBridge
+OBJC_FWS := UserNotifications Metal QuartzCore $(MEDIA_FWS)
+objc_fw_lib = $(FW_ROOT)/System/Library/Frameworks/$(1).framework/Versions/A/$(1)
+USERNOTIFICATIONS := $(call objc_fw_lib,UserNotifications)
+METAL := $(call objc_fw_lib,Metal)
+QUARTZCORE := $(call objc_fw_lib,QuartzCore)
+# The compiler and the renderer in src/frameworks/metal share these headers.
+OBJC_FW_DEPS_Metal := $(wildcard src/frameworks/metal/render.h tools/metal/*.h)
 # What else one links (WebKit's views are AppKit views).
 OBJC_FW_EXTRA_WebKit = $(APPKIT)
 OBJC_FW_EXTRA_QuickLookUI = $(APPKIT)
@@ -222,56 +179,54 @@ OBJC_FW_FLAGS_AVFoundation = -reexport_library $(call objc_fw_lib,AVFAudio)
 # Quartz is an umbrella; of what it covers, the preview panel is here.
 OBJC_FW_EXTRA_Quartz = $(call objc_fw_lib,QuickLookUI)
 OBJC_FW_FLAGS_Quartz = -reexport_library $(call objc_fw_lib,QuickLookUI)
-objc_fw_lib = $(FW_ROOT)/System/Library/Frameworks/$(1).framework/Versions/A/$(1)
 objc_fw_objs = $(patsubst frameworks/$(1)/%.m,$(BUILD)/fw/$(1)/%.o,$(wildcard frameworks/$(1)/*.m))
-OBJC_FW_LIBS := $(if $(HAVE_MACHO),$(foreach f,$(OBJC_FWS),$(call objc_fw_lib,$(f))))
-FRAMEWORKS += $(OBJC_FW_LIBS)
-all: $(OBJC_FW_LIBS)
+FRAMEWORKS += $(if $(HAVE_MACHO),$(foreach f,$(OBJC_FWS),$(call objc_fw_lib,$(f))))
 define objc_framework
-$(BUILD)/fw/$(1)/%.o: frameworks/$(1)/%.m $(wildcard sdk/include/$(1)/*.h sdk/include/Foundation/*.h sdk/include/CoreGraphics/*.h sdk/include/AppKit/*.h sdk/include/QuartzCore/*.h sdk/include/CoreMedia/*.h sdk/include/CoreVideo/*.h)
+$(BUILD)/fw/$(1)/%.o: frameworks/$(1)/%.m $(wildcard frameworks/$(1)/*.h sdk/include/*/*.h sdk/include/*.h) $(OBJC_FW_DEPS_$(1))
 	@mkdir -p $$(dir $$@)
 	$(MACHO_CC) $(FW_CFLAGS) -c -o $$@ $$<
 $(call objc_fw_lib,$(1)): $(call objc_fw_objs,$(1)) $(FOUNDATION) $(OBJC_FW_EXTRA_$(1)) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $$(dir $$@)
-	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -dylib \
-	    -install_name /System/Library/Frameworks/$(1).framework/Versions/A/$(1) \
-	    -L$(BUILD)/sdk -lSystem $(FOUNDATION) $(OBJC_FW_EXTRA_$(1)) $(OBJC_FW_FLAGS_$(1)) -o $$@ $(call objc_fw_objs,$(1))
+	$(call macho_dylib,11.0,/System/Library/Frameworks/$(1).framework/Versions/A/$(1)) $(FOUNDATION) $(OBJC_FW_EXTRA_$(1)) $(OBJC_FW_FLAGS_$(1)) -o $$@ $(call objc_fw_objs,$(1))
 endef
 $(foreach f,$(OBJC_FWS),$(eval $(call objc_framework,$(f))))
-TEST_MEDIA     := $(wildcard tests/media/*.m)
-TEST_MEDIABINS := $(if $(HAVE_MACHO),$(patsubst tests/media/%.m,$(BUILD)/tests/media/%,$(TEST_MEDIA)))
-$(BUILD)/tests/media/%: tests/media/%.m $(OBJC_FW_LIBS) $(APPKIT) $(wildcard sdk/include/*/*.h)
-	@mkdir -p $(dir $@)
-	$(MACHO_CC) $(FW_CFLAGS) -O1 -c -o $@.o $<
-	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
-	    -L$(BUILD)/sdk -lSystem -syslibroot $(FW_ROOT) $(FOUNDATION) $(APPKIT) $(QUARTZCORE) $(OBJC_FW_LIBS) -o $@ $@.o
 
-# UserNotifications tests, like the AppKit ones.
-TEST_UN     := $(wildcard tests/usernotifications/*.m)
-TEST_UNBINS := $(if $(HAVE_MACHO),$(patsubst tests/usernotifications/%.m,$(BUILD)/tests/usernotifications/%,$(TEST_UN)))
-$(BUILD)/tests/usernotifications/%: tests/usernotifications/%.m $(USERNOTIFICATIONS) $(wildcard sdk/include/*/*.h)
+# ---- Metal ---------------------------------------------------------------------
+# The shader compiler, next to mrun as root/ is (find_tool in
+# src/frameworks/metal/metal.c), so a build tree away from the sources
+# (the Docker image's /out) compiles Metal libraries too.
+METAL_TOOLS := $(patsubst tools/%,$(BUILD)/tools/%,tools/metal-compile.py tools/metal-runtime.c $(wildcard tools/metal/*.h tools/metal/*.py))
+all: $(METAL_TOOLS)
+$(BUILD)/tools/%: tools/%
 	@mkdir -p $(dir $@)
-	$(MACHO_CC) $(FW_CFLAGS) -O1 -c -o $@.o $<
-	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
-	    -L$(BUILD)/sdk -lSystem $(FOUNDATION) $(USERNOTIFICATIONS) -o $@ $@.o
+	cp $< $@
 
-# AppKit tests, like the Foundation ones.
-TEST_APPKIT     := $(wildcard tests/appkit/*.m)
-TEST_APPKITBINS := $(if $(HAVE_MACHO),$(patsubst tests/appkit/%.m,$(BUILD)/tests/appkit/%,$(TEST_APPKIT)))
-$(BUILD)/tests/appkit/%: tests/appkit/%.m $(APPKIT) $(wildcard sdk/include/*/*.h)
+# The render test's shaders: AIR written by hand, packed into a metallib.
+$(BUILD)/tests/metal/render.metallib: $(wildcard tests/metal/shaders/*.ll) tools/metal-pack.py
 	@mkdir -p $(dir $@)
-	$(MACHO_CC) $(FW_CFLAGS) -O1 -c -o $@.o $<
-	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
-	    -L$(BUILD)/sdk -lSystem $(FOUNDATION) $(APPKIT) -o $@ $@.o
+	python3 tools/metal-pack.py $@ $(MACHO_CC) $(wildcard tests/metal/shaders/*.ll)
+$(BUILD)/tests/metal/render: $(BUILD)/tests/metal/render.metallib
 
-# Tests that use Foundation, compiled against the SDK headers in sdk/include.
-TEST_FND     := $(wildcard tests/foundation/*.m)
-TEST_FNDBINS := $(if $(HAVE_MACHO),$(patsubst tests/foundation/%.m,$(BUILD)/tests/foundation/%,$(TEST_FND)))
-$(BUILD)/tests/foundation/%: tests/foundation/%.m $(FOUNDATION) $(wildcard sdk/include/*/*.h)
-	@mkdir -p $(dir $@)
-	$(MACHO_CC) $(FW_CFLAGS) -O1 -c -o $@.o $<
-	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
-	    -L$(BUILD)/sdk -lSystem $(FOUNDATION) -o $@ $@.o
+# ---- Objective-C test programs -------------------------------------------------
+# tests/DIR/*.m against the SDK headers in sdk/include, linked with Foundation
+# and OBJC_TEST_LIBS_DIR.
+OBJC_TESTS := foundation appkit usernotifications quartzcore metal media
+OBJC_TEST_LIBS_appkit := $(APPKIT)
+OBJC_TEST_LIBS_usernotifications := $(USERNOTIFICATIONS)
+OBJC_TEST_LIBS_quartzcore := $(QUARTZCORE) $(APPKIT)
+OBJC_TEST_LIBS_metal := $(METAL)
+OBJC_TEST_LIBS_media := $(APPKIT) $(QUARTZCORE) $(foreach f,$(MEDIA_FWS),$(call objc_fw_lib,$(f)))
+# Quartz and AVFoundation pass on other frameworks, which the linker looks up.
+OBJC_TEST_FLAGS_media := -syslibroot $(FW_ROOT)
+objc_test_bins = $(patsubst tests/$(1)/%.m,$(BUILD)/tests/$(1)/%,$(wildcard tests/$(1)/*.m))
+TEST_FWBINS := $(if $(HAVE_MACHO),$(foreach d,$(OBJC_TESTS),$(call objc_test_bins,$(d))))
+define objc_tests
+$(BUILD)/tests/$(1)/%: tests/$(1)/%.m $(FOUNDATION) $(OBJC_TEST_LIBS_$(1)) $(wildcard sdk/include/*/*.h)
+	@mkdir -p $$(dir $$@)
+	$(MACHO_CC) $(FW_CFLAGS) -O1 -c -o $$@.o $$<
+	$(call macho_program,11.0) $(OBJC_TEST_FLAGS_$(1)) $(FOUNDATION) $(OBJC_TEST_LIBS_$(1)) -o $$@ $$@.o
+endef
+$(foreach d,$(OBJC_TESTS),$(eval $(call objc_tests,$(d))))
 
 # Objective-C tests (ARC, blocks), against tests/include/objc.h.
 TEST_OBJC     := $(wildcard tests/objc/*.m)
@@ -281,8 +236,7 @@ $(BUILD)/tests/objc/%: tests/objc/%.m tests/include/objc.h tests/include/darwin.
 	$(MACHO_CC) -target x86_64-apple-macos11 -x objective-c -fobjc-arc -fblocks -O1 -ffreestanding \
 	    -fno-builtin -nostdinc -Itests/include -fno-stack-protector -Wno-objc-root-class \
 	    -Wno-unused-parameter -c -o $@.o $<
-	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
-	    -L$(BUILD)/sdk -lSystem -o $@ $@.o
+	$(call macho_program,11.0) -o $@ $@.o
 
 # Go tests: real darwin/amd64 binaries from the Go toolchain's own linker.
 # They are built when a Go toolchain is available (GO=...), otherwise skipped.
@@ -301,6 +255,7 @@ $(BUILD)/tests/go/%: tests/go/%/main.go tests/go/go.mod
 # Each test is tests/swift/NAME.swift (plus tests/swift/prelude.swift) and a
 # C driver tests/swift/NAME.c with main(). Built when swiftc is available.
 SWIFTC ?= $(or $(shell command -v swiftc 2>/dev/null),$(wildcard /opt/swift/usr/bin/swiftc))
+HAVE_SWIFT := $(and $(SWIFTC),$(HAVE_MACHO))
 SWIFT_FLAGS ?= -O
 SWIFTFLAGS_ALL := -parse-stdlib -target x86_64-apple-macos11 -runtime-compatibility-version none \
                   -wmo -parse-as-library $(SWIFT_FLAGS)
@@ -313,7 +268,7 @@ swift_module = $(or $(shell sed -n '1s|^// module: *||p' $(1)),$(subst -,_,$(2))
 # that the test imports, which is how compiled code meets types whose layout
 # it cannot know.
 TEST_SWIFT     := $(filter-out tests/swift/prelude.swift tests/swift/%.lib.swift,$(wildcard tests/swift/*.swift))
-TEST_SWIFTBINS := $(if $(and $(SWIFTC),$(HAVE_MACHO)),$(patsubst tests/swift/%.swift,$(BUILD)/tests/swift/%,$(TEST_SWIFT)))
+TEST_SWIFTBINS := $(if $(HAVE_SWIFT),$(patsubst tests/swift/%.swift,$(BUILD)/tests/swift/%,$(TEST_SWIFT)))
 swift_lib = $(wildcard tests/swift/$(1).lib.swift)
 $(BUILD)/tests/swift/%: tests/swift/%.swift tests/swift/%.c tests/swift/prelude.swift $(wildcard tests/swift/*.flags tests/swift/*.lib.swift) tests/include/darwin.h | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
@@ -324,8 +279,7 @@ $(BUILD)/tests/swift/%: tests/swift/%.swift tests/swift/%.c tests/swift/prelude.
 	    $(if $(call swift_lib,$*),-I $@.lib) -c -o $@.swift.o tests/swift/prelude.swift $<
 	$(MACHO_CC) -target x86_64-apple-macos11 -O1 -ffreestanding -fno-builtin -fblocks -nostdinc \
 	    -Itests/include -fno-stack-protector -c -o $@.o tests/swift/$*.c
-	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
-	    -L$(BUILD)/sdk -lSystem -o $@ $@.o $@.swift.o $(if $(call swift_lib,$*),$@.lib.o)
+	$(call macho_program,11.0) -o $@ $@.o $@.swift.o $(if $(call swift_lib,$*),$@.lib.o)
 
 # ---- the Swift standard library ------------------------------------------
 # libswiftCore.dylib is Swift source of our own (stdlib/), compiled as the
@@ -345,9 +299,9 @@ $(BUILD)/stdlib/SIMD.swift: tools/gen-simd.py
 $(BUILD)/stdlib/Codable.swift: tools/gen-codable.py
 	@mkdir -p $(dir $@)
 	python3 tools/gen-codable.py > $@.tmp && mv $@.tmp $@
-SWIFT_TARGET := -target x86_64-apple-macos11 -runtime-compatibility-version none
-FRAMEWORKS   += $(if $(and $(SWIFTC),$(HAVE_MACHO)),$(LIBSWIFTCORE))
-all: $(if $(and $(SWIFTC),$(HAVE_MACHO)),$(LIBSWIFTCORE))
+swift_target = -target x86_64-apple-macos$(1) -runtime-compatibility-version none
+SWIFT_TARGET := $(call swift_target,11)
+FRAMEWORKS   += $(if $(HAVE_SWIFT),$(LIBSWIFTCORE))
 
 $(BUILD)/stdlib/Integers.swift: tools/gen-integers.py
 	@mkdir -p $(dir $@)
@@ -377,9 +331,7 @@ $(BUILD)/stdlib/%.o: stdlib/%.c
 	    -fno-stack-protector -Wall -c -o $@ $<
 $(LIBSWIFTCORE): $(BUILD)/stdlib/Swift.o $(STDLIB_COBJS) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
-	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -dylib \
-	    -install_name /usr/lib/swift/libswiftCore.dylib \
-	    -L$(BUILD)/sdk -lSystem -o $@ $(BUILD)/stdlib/Swift.o $(STDLIB_COBJS)
+	$(call macho_dylib,11.0,/usr/lib/swift/libswiftCore.dylib) -o $@ $(BUILD)/stdlib/Swift.o $(STDLIB_COBJS)
 
 # ---- an SDK and the Swift overlays ----------------------------------------
 # build/MacOSX.sdk is bitten's own macOS SDK: the headers in sdk/include
@@ -392,11 +344,11 @@ $(LIBSWIFTCORE): $(BUILD)/stdlib/Swift.o $(STDLIB_COBJS) | $(BUILD)/sdk/libSyste
 # cannot shadow ours.
 SDKROOT      := $(BUILD)/MacOSX.sdk
 SWIFTRES     := $(BUILD)/swift-res
+SWIFT_LIBFLAGS := -enable-library-evolution -wmo -parse-as-library -O
 SWIFT_TOOLRES = $(dir $(SWIFTC))../lib/swift
 OVERLAYS     := $(notdir $(wildcard overlays/*))
-OVERLAY_LIBS := $(if $(and $(SWIFTC),$(HAVE_MACHO)),$(foreach o,$(OVERLAYS),$(FW_ROOT)/usr/lib/swift/libswift$(o).dylib))
+OVERLAY_LIBS := $(if $(HAVE_SWIFT),$(foreach o,$(OVERLAYS),$(FW_ROOT)/usr/lib/swift/libswift$(o).dylib))
 FRAMEWORKS   += $(OVERLAY_LIBS)
-all: $(OVERLAY_LIBS)
 SWIFT_SDKFLAGS = -sdk $(SDKROOT) -resource-dir $(SWIFTRES) -I $(SWIFT_MODDIR) \
                  -Xfrontend -disable-implicit-concurrency-module-import \
                  -Xfrontend -disable-implicit-string-processing-module-import
@@ -426,7 +378,7 @@ OVERLAY_DEPS_Observation := _Concurrency
 # hidden ($ld$hide) from older targets.
 OVERLAY_MACOS_CoreGraphics := 14.0
 overlay_macos  = $(or $(OVERLAY_MACOS_$(1)),11.0)
-overlay_target = $(if $(OVERLAY_MACOS_$(1)),-target x86_64-apple-macos$(OVERLAY_MACOS_$(1)) -runtime-compatibility-version none,$(SWIFT_TARGET))
+overlay_target = $(if $(OVERLAY_MACOS_$(1)),$(call swift_target,$(OVERLAY_MACOS_$(1))),$(SWIFT_TARGET))
 overlay_lib = $(FW_ROOT)/usr/lib/swift/libswift$(1).dylib
 overlay_deps = $(foreach d,$(OVERLAY_DEPS_$(1)),$(call overlay_lib,$(d)))
 
@@ -434,12 +386,10 @@ overlay_deps = $(foreach d,$(OVERLAY_DEPS_$(1)),$(call overlay_lib,$(d)))
 $(FW_ROOT)/usr/lib/swift/libswift%.dylib: $$(wildcard overlays/%/*.swift overlays/%/swiftc.flags) $$(call overlay_deps,$$*) $(LIBSWIFTCORE) $(SDKROOT)/.stamp $(SWIFTRES)/.stamp
 	@mkdir -p $(dir $@) $(BUILD)/overlays
 	$(SWIFTC) -module-name $* -module-link-name swift$* $(call overlay_target,$*) $(SWIFT_SDKFLAGS) \
-	    $(shell cat overlays/$*/swiftc.flags 2>/dev/null) -enable-library-evolution -wmo -parse-as-library -O \
+	    $(shell cat overlays/$*/swiftc.flags 2>/dev/null) $(SWIFT_LIBFLAGS) \
 	    -emit-module -emit-module-path $(SWIFT_MODDIR)/$*.swiftmodule \
 	    -c -o $(BUILD)/overlays/$*.o $(wildcard overlays/$*/*.swift)
-	$(MACHO_LD) -arch x86_64 -platform_version macos $(call overlay_macos,$*) $(call overlay_macos,$*) -dylib \
-	    -install_name /usr/lib/swift/libswift$*.dylib \
-	    -L$(BUILD)/sdk -lSystem $(LIBSWIFTCORE) $(call overlay_deps,$*) -o $@ $(BUILD)/overlays/$*.o
+	$(call macho_dylib,$(call overlay_macos,$*),/usr/lib/swift/libswift$*.dylib) $(LIBSWIFTCORE) $(call overlay_deps,$*) -o $@ $(BUILD)/overlays/$*.o
 
 # ---- CoreGraphics.framework ---------------------------------------------------
 # CoreGraphics' C API is in the loader's export registry; on current macOS
@@ -447,17 +397,13 @@ $(FW_ROOT)/usr/lib/swift/libswift%.dylib: $$(wildcard overlays/%/*.swift overlay
 # to CoreGraphics.framework. The framework image is empty and re-exports
 # the overlay, which keeps one copy of its types in a process.
 COREGRAPHICS := $(FW_ROOT)/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
-COREGRAPHICS_SWIFT := $(if $(and $(SWIFTC),$(HAVE_MACHO)),$(call overlay_lib,CoreGraphics))
+COREGRAPHICS_SWIFT := $(if $(HAVE_SWIFT),$(call overlay_lib,CoreGraphics))
 FRAMEWORKS += $(if $(COREGRAPHICS_SWIFT),$(COREGRAPHICS))
-all: $(if $(COREGRAPHICS_SWIFT),$(COREGRAPHICS))
 $(COREGRAPHICS): $(COREGRAPHICS_SWIFT) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@) $(BUILD)/fw/CoreGraphics
 	echo 'static int bitten_coregraphics_shim __attribute__((unused));' > $(BUILD)/fw/CoreGraphics/shim.c
 	$(MACHO_CC) $(MACHO_TARGET) -c -o $(BUILD)/fw/CoreGraphics/shim.o $(BUILD)/fw/CoreGraphics/shim.c
-	$(MACHO_LD) -arch x86_64 -platform_version macos 14.0 14.0 -dylib \
-	    -install_name /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics \
-	    -compatibility_version 64 -current_version 2050 \
-	    -L$(BUILD)/sdk -lSystem -reexport_library $(COREGRAPHICS_SWIFT) -o $@ $(BUILD)/fw/CoreGraphics/shim.o
+	$(call macho_dylib,14.0,/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics) -compatibility_version 64 -current_version 2050 -reexport_library $(COREGRAPHICS_SWIFT) -o $@ $(BUILD)/fw/CoreGraphics/shim.o
 
 # ---- Foundation's Swift overlay ---------------------------------------------
 # On macOS Foundation's Swift API lives in Foundation.framework itself, so
@@ -465,20 +411,20 @@ $(COREGRAPHICS): $(COREGRAPHICS_SWIFT) | $(BUILD)/sdk/libSystem.tbd
 # the Clang module of the same name) and linked into the framework with the
 # Objective-C objects.
 FOUNDATION_SWIFT_SRCS := $(wildcard frameworks/Foundation/swift/*.swift)
-FOUNDATION_SWIFT_OBJ  := $(if $(and $(SWIFTC),$(HAVE_MACHO),$(FOUNDATION_SWIFT_SRCS)),$(BUILD)/fw/Foundation/FoundationSwift.o)
+FOUNDATION_SWIFT_OBJ  := $(if $(and $(HAVE_SWIFT),$(FOUNDATION_SWIFT_SRCS)),$(BUILD)/fw/Foundation/FoundationSwift.o)
 # Foundation's overlay adds Combine publishers, so Combine comes first.
 FOUNDATION_COMBINE    := $(FW_ROOT)/System/Library/Frameworks/Combine.framework/Versions/A/Combine
 FOUNDATION_SWIFT_LINK  = $(if $(FOUNDATION_SWIFT_OBJ),$(FOUNDATION_SWIFT_OBJ) $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(FOUNDATION_COMBINE))
 $(FOUNDATION): $(FOUNDATION_SWIFT_OBJ)
 $(BUILD)/fw/Foundation/FoundationSwift.o: $(FOUNDATION_SWIFT_SRCS) $(OVERLAY_LIBS) $(FOUNDATION_COMBINE) $(SDKROOT)/.stamp $(SWIFTRES)/.stamp
 	@mkdir -p $(dir $@)
-	$(SWIFTC) -module-name Foundation -target x86_64-apple-macos$(FOUNDATION_MACOS) -runtime-compatibility-version none $(SWIFT_SDKFLAGS) \
-	    -enable-library-evolution -wmo -parse-as-library -O \
+	$(SWIFTC) -module-name Foundation $(call swift_target,$(FOUNDATION_MACOS)) $(SWIFT_SDKFLAGS) \
+	    $(SWIFT_LIBFLAGS) \
 	    -emit-module -emit-module-path $(SWIFT_MODDIR)/Foundation.swiftmodule \
 	    -c -o $@ $(FOUNDATION_SWIFT_SRCS)
 	@echo '@_exported import Foundation' > $(BUILD)/fw/Foundation/FoundationEssentials.swift
-	$(SWIFTC) -module-name FoundationEssentials -target x86_64-apple-macos$(FOUNDATION_MACOS) -runtime-compatibility-version none $(SWIFT_SDKFLAGS) \
-	    -enable-library-evolution -wmo -parse-as-library -O \
+	$(SWIFTC) -module-name FoundationEssentials $(call swift_target,$(FOUNDATION_MACOS)) $(SWIFT_SDKFLAGS) \
+	    $(SWIFT_LIBFLAGS) \
 	    -emit-module -emit-module-path $(SWIFT_MODDIR)/FoundationEssentials.swiftmodule \
 	    -c -o $(BUILD)/fw/Foundation/FoundationEssentials.o $(BUILD)/fw/Foundation/FoundationEssentials.swift
 	@touch $@
@@ -487,43 +433,16 @@ $(BUILD)/fw/Foundation/FoundationSwift.o: $(FOUNDATION_SWIFT_SRCS) $(OVERLAY_LIB
 # Clang module of the same name) and linked in with the Objective-C
 # objects, as Foundation's Swift part is.
 APPKIT_SWIFT_SRCS := $(wildcard frameworks/AppKit/swift/*.swift)
-APPKIT_SWIFT_OBJ  := $(if $(and $(SWIFTC),$(HAVE_MACHO),$(APPKIT_SWIFT_SRCS)),$(BUILD)/fw/AppKit/AppKitSwift.o)
+APPKIT_SWIFT_OBJ  := $(if $(and $(HAVE_SWIFT),$(APPKIT_SWIFT_SRCS)),$(BUILD)/fw/AppKit/AppKitSwift.o)
 APPKIT_SWIFT_LINK  = $(if $(APPKIT_SWIFT_OBJ),$(APPKIT_SWIFT_OBJ) $(LIBSWIFTCORE) $(OVERLAY_LIBS))
 $(BUILD)/fw/AppKit/AppKitSwift.o: $(APPKIT_SWIFT_SRCS) $(FOUNDATION) $(OVERLAY_LIBS) $(wildcard sdk/include/AppKit/*.h) sdk/include/AppKit/AppKitClasses.h $(SDKROOT)/.stamp $(SWIFTRES)/.stamp
 	@mkdir -p $(dir $@)
-	$(SWIFTC) -module-name AppKit -target x86_64-apple-macos$(FOUNDATION_MACOS) -runtime-compatibility-version none $(SWIFT_SDKFLAGS) \
-	    -enable-library-evolution -wmo -parse-as-library -O \
+	$(SWIFTC) -module-name AppKit $(call swift_target,$(FOUNDATION_MACOS)) $(SWIFT_SDKFLAGS) \
+	    $(SWIFT_LIBFLAGS) \
 	    -emit-module -emit-module-path $(SWIFT_MODDIR)/AppKit.swiftmodule \
 	    -c -o $@ $(APPKIT_SWIFT_SRCS)
 	@touch $@
 $(APPKIT): $(APPKIT_SWIFT_OBJ)
-
-# ---- QuartzCore ----------------------------------------------------------------
-# Objective-C over Foundation, CoreGraphics and CoreText (frameworks/
-# QuartzCore): layers drawn with -renderInContext:, animations that report
-# but do not interpolate, transactions and display links. Its Swift overlay
-# (frameworks/QuartzCore/swift, libswiftQuartzCore) bridges CATransform3D to
-# NSValue, so it is built after Foundation's Swift module, not in overlays/.
-QUARTZCORE := $(FW_ROOT)/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
-FRAMEWORKS += $(if $(HAVE_MACHO),$(QUARTZCORE))
-all: $(if $(HAVE_MACHO),$(QUARTZCORE))
-QC_OBJS := $(patsubst frameworks/QuartzCore/%.m,$(BUILD)/fw/QuartzCore/%.o,$(wildcard frameworks/QuartzCore/*.m))
-$(BUILD)/fw/QuartzCore/%.o: frameworks/QuartzCore/%.m $(wildcard sdk/include/QuartzCore/*.h sdk/include/Foundation/*.h sdk/include/CoreGraphics/*.h sdk/include/CoreText/*.h)
-	@mkdir -p $(dir $@)
-	$(MACHO_CC) $(FW_CFLAGS) -c -o $@ $<
-$(QUARTZCORE): $(QC_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
-	@mkdir -p $(dir $@)
-	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -dylib \
-	    -install_name /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore \
-	    -L$(BUILD)/sdk -lSystem $(FOUNDATION) -o $@ $(QC_OBJS)
-# QuartzCore tests, like the AppKit ones.
-TEST_QC     := $(wildcard tests/quartzcore/*.m)
-TEST_QCBINS := $(if $(HAVE_MACHO),$(patsubst tests/quartzcore/%.m,$(BUILD)/tests/quartzcore/%,$(TEST_QC)))
-$(BUILD)/tests/quartzcore/%: tests/quartzcore/%.m $(QUARTZCORE) $(APPKIT) $(wildcard sdk/include/*/*.h)
-	@mkdir -p $(dir $@)
-	$(MACHO_CC) $(FW_CFLAGS) -O1 -c -o $@.o $<
-	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
-	    -L$(BUILD)/sdk -lSystem $(FOUNDATION) $(QUARTZCORE) $(APPKIT) -o $@ $@.o
 
 # ---- Swift libraries above Foundation ------------------------------------------
 # Apple's Swift-only libraries that use Foundation's Swift API, so they are
@@ -533,20 +452,16 @@ $(BUILD)/tests/quartzcore/%: tests/quartzcore/%.m $(QUARTZCORE) $(APPKIT) $(wild
 LATE_SWIFT := QuartzCore UniformTypeIdentifiers
 LATE_SWIFT_LIBS_QuartzCore := $(QUARTZCORE)
 late_swift_lib = $(FW_ROOT)/usr/lib/swift/libswift$(1).dylib
-LATE_SWIFT_DYLIBS := $(if $(and $(SWIFTC),$(HAVE_MACHO)),$(foreach l,$(LATE_SWIFT),$(call late_swift_lib,$(l))))
+LATE_SWIFT_DYLIBS := $(if $(HAVE_SWIFT),$(foreach l,$(LATE_SWIFT),$(call late_swift_lib,$(l))))
 FRAMEWORKS += $(LATE_SWIFT_DYLIBS)
-all: $(LATE_SWIFT_DYLIBS)
 define late_swift
 $(call late_swift_lib,$(1)): $(wildcard frameworks/$(1)/swift/*.swift) $(LATE_SWIFT_LIBS_$(1)) $(FOUNDATION) $(OVERLAY_LIBS) $(SDKROOT)/.stamp $(SWIFTRES)/.stamp
 	@mkdir -p $$(dir $$@) $(BUILD)/overlays
-	$(SWIFTC) -module-name $(1) -module-link-name swift$(1) -target x86_64-apple-macos$(FOUNDATION_MACOS) \
-	    -runtime-compatibility-version none $(SWIFT_SDKFLAGS) -enable-library-evolution -wmo -parse-as-library -O \
+	$(SWIFTC) -module-name $(1) -module-link-name swift$(1) $(call swift_target,$(FOUNDATION_MACOS)) $(SWIFT_SDKFLAGS) $(SWIFT_LIBFLAGS) \
 	    -emit-module -emit-module-path $(SWIFT_MODDIR)/$(1).swiftmodule \
 	    -c -o $(BUILD)/overlays/$(1).o $(wildcard frameworks/$(1)/swift/*.swift)
 	@touch $(BUILD)/overlays/$(1).o
-	$(MACHO_LD) -arch x86_64 -platform_version macos $(FOUNDATION_MACOS) $(FOUNDATION_MACOS) -dylib \
-	    -install_name /usr/lib/swift/libswift$(1).dylib \
-	    -L$(BUILD)/sdk -lSystem $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(FOUNDATION) $(LATE_SWIFT_LIBS_$(1)) -o $$@ $(BUILD)/overlays/$(1).o
+	$(call macho_dylib,$(FOUNDATION_MACOS),/usr/lib/swift/libswift$(1).dylib) $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(FOUNDATION) $(LATE_SWIFT_LIBS_$(1)) -o $$@ $(BUILD)/overlays/$(1).o
 endef
 $(foreach l,$(LATE_SWIFT),$(eval $(call late_swift,$(l))))
 
@@ -554,24 +469,21 @@ $(foreach l,$(LATE_SWIFT),$(eval $(call late_swift,$(l))))
 # Objective-C (the picker view controller, over AppKit) and Swift (its
 # configuration, results and delegate) in one framework, like Foundation.
 PHOTOSUI := $(FW_ROOT)/System/Library/Frameworks/PhotosUI.framework/Versions/A/PhotosUI
-PHOTOSUI_ON := $(if $(and $(SWIFTC),$(HAVE_MACHO)),$(PHOTOSUI))
+PHOTOSUI_ON := $(if $(HAVE_SWIFT),$(PHOTOSUI))
 FRAMEWORKS += $(PHOTOSUI_ON)
-all: $(PHOTOSUI_ON)
 $(BUILD)/fw/PhotosUI/PhotosUI.o: frameworks/PhotosUI/PhotosUI.m $(wildcard sdk/include/PhotosUI/*.h sdk/include/AppKit/*.h)
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) $(FW_CFLAGS) -c -o $@ $<
 $(BUILD)/fw/PhotosUI/PhotosUISwift.o: $(wildcard frameworks/PhotosUI/swift/*.swift) $(FOUNDATION) $(APPKIT) $(OVERLAY_LIBS) $(SDKROOT)/.stamp $(SWIFTRES)/.stamp
 	@mkdir -p $(dir $@)
-	$(SWIFTC) -module-name PhotosUI -target x86_64-apple-macos$(FOUNDATION_MACOS) -runtime-compatibility-version none \
-	    $(SWIFT_SDKFLAGS) -enable-library-evolution -wmo -parse-as-library -O \
+	$(SWIFTC) -module-name PhotosUI $(call swift_target,$(FOUNDATION_MACOS)) \
+	    $(SWIFT_SDKFLAGS) $(SWIFT_LIBFLAGS) \
 	    -emit-module -emit-module-path $(SWIFT_MODDIR)/PhotosUI.swiftmodule \
 	    -c -o $@ $(wildcard frameworks/PhotosUI/swift/*.swift)
 	@touch $@
 $(PHOTOSUI): $(BUILD)/fw/PhotosUI/PhotosUI.o $(BUILD)/fw/PhotosUI/PhotosUISwift.o $(FOUNDATION) $(APPKIT) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
-	$(MACHO_LD) -arch x86_64 -platform_version macos $(FOUNDATION_MACOS) $(FOUNDATION_MACOS) -dylib \
-	    -install_name /System/Library/Frameworks/PhotosUI.framework/Versions/A/PhotosUI \
-	    -L$(BUILD)/sdk -lSystem $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(FOUNDATION) $(APPKIT) \
+	$(call macho_dylib,$(FOUNDATION_MACOS),/System/Library/Frameworks/PhotosUI.framework/Versions/A/PhotosUI) $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(FOUNDATION) $(APPKIT) \
 	    -o $@ $(BUILD)/fw/PhotosUI/PhotosUI.o $(BUILD)/fw/PhotosUI/PhotosUISwift.o
 
 # ---- frameworks written in Swift ------------------------------------------
@@ -581,9 +493,8 @@ $(PHOTOSUI): $(BUILD)/fw/PhotosUI/PhotosUI.o $(BUILD)/fw/PhotosUI/PhotosUISwift.
 # _Concurrency implicitly, as ordinary Swift code does.
 SWIFT_FWS     := $(patsubst frameworks/%/,%,$(sort $(dir $(wildcard frameworks/*/*.swift))))
 swift_fw_lib   = $(FW_ROOT)/System/Library/Frameworks/$(1).framework/Versions/A/$(1)
-SWIFT_FW_LIBS := $(if $(and $(SWIFTC),$(HAVE_MACHO)),$(foreach f,$(SWIFT_FWS),$(call swift_fw_lib,$(f))))
+SWIFT_FW_LIBS := $(if $(HAVE_SWIFT),$(foreach f,$(SWIFT_FWS),$(call swift_fw_lib,$(f))))
 FRAMEWORKS    += $(SWIFT_FW_LIBS)
-all: $(SWIFT_FW_LIBS)
 # Swift frameworks that import other Swift frameworks (built first, linked).
 # One rule per framework: the path names the framework twice, which a
 # pattern rule cannot express.
@@ -604,7 +515,7 @@ SWIFT_FW_MACOS_Charts := 14.0
 # Libraries besides frameworks a Swift framework links (the late Swift ones).
 SWIFT_FW_EXTRA_AppIntents = $(call late_swift_lib,UniformTypeIdentifiers)
 swift_fw_macos  = $(or $(SWIFT_FW_MACOS_$(1)),11.0)
-swift_fw_target = $(if $(SWIFT_FW_MACOS_$(1)),-target x86_64-apple-macos$(SWIFT_FW_MACOS_$(1)) -runtime-compatibility-version none,$(SWIFT_TARGET))
+swift_fw_target = $(if $(SWIFT_FW_MACOS_$(1)),$(call swift_target,$(SWIFT_FW_MACOS_$(1))),$(SWIFT_TARGET))
 # Combine sits below Foundation (whose Swift overlay adds its publishers and
 # RunLoop's Scheduler conformance), so it is built without Foundation or
 # AppKit.
@@ -615,13 +526,11 @@ $(call swift_fw_lib,$(1)): $(wildcard frameworks/$(1)/*.swift) $(OVERLAY_LIBS) $
 	@mkdir -p $$(dir $$@) $(BUILD)/swiftfw
 	$(SWIFTC) -module-name $(1) $(call swift_fw_target,$(1)) -sdk $(SDKROOT) -resource-dir $(SWIFTRES) -I $(SWIFT_MODDIR) \
 	    -Xfrontend -disable-implicit-string-processing-module-import \
-	    -enable-library-evolution -wmo -parse-as-library -O \
+	    $(SWIFT_LIBFLAGS) \
 	    -emit-module -emit-module-path $(SWIFT_MODDIR)/$(1).swiftmodule \
 	    -c -o $(BUILD)/swiftfw/$(1).o $(wildcard frameworks/$(1)/*.swift)
 	@touch $(BUILD)/swiftfw/$(1).o
-	$(MACHO_LD) -arch x86_64 -platform_version macos $(call swift_fw_macos,$(1)) $(call swift_fw_macos,$(1)) -dylib \
-	    -install_name /System/Library/Frameworks/$(1).framework/Versions/A/$(1) \
-	    -L$(BUILD)/sdk -lSystem $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(call swift_fw_base,$(1)) \
+	$(call macho_dylib,$(call swift_fw_macos,$(1)),/System/Library/Frameworks/$(1).framework/Versions/A/$(1)) $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(call swift_fw_base,$(1)) \
 	    $(foreach d,$(SWIFT_FW_DEPS_$(1)),$(call swift_fw_lib,$(d))) $(SWIFT_FW_EXTRA_$(1)) -o $$@ $(BUILD)/swiftfw/$(1).o
 endef
 $(foreach f,$(SWIFT_FWS),$(eval $(call swift_framework,$(f))))
@@ -630,182 +539,81 @@ $(foreach f,$(SWIFT_FWS),$(eval $(call swift_framework,$(f))))
 # its own, which passes on the framework's.
 LIBSWIFTNETWORK := $(if $(SWIFT_FW_LIBS),$(FW_ROOT)/usr/lib/swift/libswiftNetwork.dylib)
 FRAMEWORKS += $(LIBSWIFTNETWORK)
-all: $(LIBSWIFTNETWORK)
 $(LIBSWIFTNETWORK): $(call swift_fw_lib,Network)
 	@mkdir -p $(dir $@)
-	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -dylib \
-	    -install_name /usr/lib/swift/libswiftNetwork.dylib -L$(BUILD)/sdk -lSystem -reexport_library $< -o $@
+	$(call macho_dylib,11.0,/usr/lib/swift/libswiftNetwork.dylib) -reexport_library $< -o $@
 
 # Tests in ordinary Swift, against that standard library: tests/swiftlib/
 # NAME.swift with a C driver NAME.c (functions exported with @_silgen_name;
 # swiftcc and C agree for plain integer and pointer arguments).
 TEST_SWLIB     := $(wildcard tests/swiftlib/*.swift)
-TEST_SWLIBBINS := $(if $(and $(SWIFTC),$(HAVE_MACHO)),$(patsubst tests/swiftlib/%.swift,$(BUILD)/tests/swiftlib/%,$(TEST_SWLIB)))
+TEST_SWLIBBINS := $(if $(HAVE_SWIFT),$(patsubst tests/swiftlib/%.swift,$(BUILD)/tests/swiftlib/%,$(TEST_SWLIB)))
 # They import _Concurrency implicitly, as ordinary Swift code does, and can
 # import the SDK's modules and overlays.
 LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 # A test can name a later deployment target: symbols that moved between
 # dylibs (errno into _errno, the signal constants into _signal, both in
 # macOS 14) are hidden from older targets by $ld$hide directives.
-SWLIB_MACOS_darwin := 14.0
-SWLIB_MACOS_packs := 14.0
-SWLIB_MACOS_xexistential := 14.0
-SWLIB_LIBS_calendar := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_MACOS_calendar := 14.0
-swlib_macos = $(or $(SWLIB_MACOS_$(1)),11.0)
-# Frameworks a test links besides the overlays.
-SWLIB_LIBS_foundation := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_behaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_fbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_mfbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_stdbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_combinebehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_combinetime := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_combinemore := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_fsbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_sfbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_urlcbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_strbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_urlpbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_errdesc := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_uuidbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_jwbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_jdbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_jpbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_jsbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_plbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_isbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_kvo := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_oslog := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_uibehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_umbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_isobehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_sxbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_relbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_dfbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_dsbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_calarith := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_bcbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_nlbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_lcbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_rfbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_vbbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_dpbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_ivbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_dcbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_anbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_cmpbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_markdown := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_predbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_predall := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_unbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_fmbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_locbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_MACOS_locbehaviour := 14.0
-SWLIB_LIBS_procbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_listformatter := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_MACOS_listformatter := 14.0
-SWLIB_LIBS_nsrebehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_objcside := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_dumpbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_conc2behaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_MACOS_conc2behaviour := 15.0
-SWLIB_LIBS_frtbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_dispbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_unibehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_attrbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_MACOS_attrbehaviour := 14.0
-SWLIB_LIBS_langbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_MACOS_langbehaviour := 15.0
-SWLIB_LIBS_databehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_collbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_numbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_codbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_filebehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_calbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_obsbehaviour := $(call overlay_lib,Observation)
-SWLIB_MACOS_obsbehaviour := 14.0
-SWLIB_LIBS_formats := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_coretext := $(FOUNDATION)
-SWLIB_LIBS_handoff := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Observation)
-SWLIB_LIBS_urlrequest := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_formatters := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_MACOS_formatters := 14.0
-SWLIB_LIBS_xml := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_MACOS_xml := 14.0
-SWLIB_LIBS_cryptokit := $(FOUNDATION) $(call swift_fw_lib,CryptoKit)
-SWLIB_LIBS_network := $(FOUNDATION) $(call swift_fw_lib,Network)
-SWLIB_MACOS_network := 14.0
-SWLIB_MACOS_coregraphics := 14.0
-SWLIB_LIBS_uttype := $(FOUNDATION) $(call late_swift_lib,UniformTypeIdentifiers)
-SWLIB_MACOS_uttype := 14.0
-SWLIB_LIBS_localized := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_MACOS_localized := 14.0
-SWLIB_LIBS_formatstyle := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_MACOS_formatstyle := 14.0
-SWLIB_LIBS_attributed := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_MACOS_attributed := 14.0
-SWLIB_LIBS_photosui := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(PHOTOSUI)
-SWLIB_MACOS_photosui := 14.0
+SWLIB_MACOS_14 := appintents attrbehaviour attributed calendar charts \
+                  coregraphics darwin formatstyle formatters listformatter \
+                  localized locbehaviour network obsbehaviour packs photosui \
+                  regressions swiftui swiftuimore swiftuireg uttype \
+                  xexistential xml
+SWLIB_MACOS_15 := conc2behaviour langbehaviour
+swlib_macos = $(or $(if $(filter $(1),$(SWLIB_MACOS_14)),14.0),$(if $(filter $(1),$(SWLIB_MACOS_15)),15.0),11.0)
+# Besides the overlays a test links Foundation and Combine, or nothing more
+# when it is about what lies below them, or what SWLIB_LIBS_NAME says.
+SWLIB_BELOW_FOUNDATION := anyhashable arrays async basics cdecl codable \
+                          collections concbehaviour coregraphics darwin \
+                          describe dictionaries dispatch executors failures \
+                          floats hashing keypaths multipayload numerics \
+                          optionsets packs pointers printing reflbehaviour \
+                          reflection regex regexbehaviour simd strings \
+                          tuplecasts xexistential
 SWLIB_LIBS_appintents := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call late_swift_lib,UniformTypeIdentifiers) $(call swift_fw_lib,AppIntents) $(LIBCONCURRENCY)
-SWLIB_MACOS_appintents := 14.0
-SWLIB_LIBS_smallswift := $(FOUNDATION) $(call swift_fw_lib,CryptoKit) $(call swift_fw_lib,Accessibility) $(call swift_fw_lib,Symbols)
-SWLIB_LIBS_swiftui := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call overlay_lib,Observation)
-SWLIB_LIBS_swiftuimore := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call overlay_lib,Observation)
-SWLIB_LIBS_swiftuireg := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call overlay_lib,Observation)
-SWLIB_LIBS_locobs := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Observation)
-SWLIB_LIBS_asyncbytes := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_lkbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_calsym := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_calseq := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_dffields := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_httpdate := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_dnbehaviour := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_fmmisc := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_bridging := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_difmt := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_pncomp := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_exemplar := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_LIBS_regressions := $(FOUNDATION) $(FOUNDATION_COMBINE)
-SWLIB_MACOS_regressions := 14.0
-SWLIB_MACOS_swiftui := 14.0
-SWLIB_MACOS_swiftuimore := 14.0
-SWLIB_MACOS_swiftuireg := 14.0
 SWLIB_LIBS_charts := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call swift_fw_lib,Charts)
-SWLIB_MACOS_charts := 14.0
-$(BUILD)/tests/swiftlib/%: tests/swiftlib/%.swift tests/swiftlib/%.c $(LIBSWIFTCORE) $(OVERLAY_LIBS) tests/include/darwin.h $$(SWLIB_LIBS_$$*)
+SWLIB_LIBS_coretext := $(FOUNDATION)
+SWLIB_LIBS_cryptokit := $(FOUNDATION) $(call swift_fw_lib,CryptoKit)
+SWLIB_LIBS_handoff := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Observation)
+SWLIB_LIBS_locobs := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Observation)
+SWLIB_LIBS_network := $(FOUNDATION) $(call swift_fw_lib,Network)
+SWLIB_LIBS_obsbehaviour := $(call overlay_lib,Observation)
+SWLIB_LIBS_photosui := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(PHOTOSUI)
+SWLIB_LIBS_smallswift := $(FOUNDATION) $(call swift_fw_lib,CryptoKit) $(call swift_fw_lib,Accessibility) $(call swift_fw_lib,Symbols)
+SWLIB_SWIFTUI := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call overlay_lib,Observation)
+SWLIB_LIBS_swiftui := $(SWLIB_SWIFTUI)
+SWLIB_LIBS_swiftuimore := $(SWLIB_SWIFTUI)
+SWLIB_LIBS_swiftuireg := $(SWLIB_SWIFTUI)
+SWLIB_LIBS_uttype := $(FOUNDATION) $(call late_swift_lib,UniformTypeIdentifiers)
+swlib_libs = $(if $(filter $(1),$(SWLIB_BELOW_FOUNDATION)),,$(or $(SWLIB_LIBS_$(1)),$(FOUNDATION) $(FOUNDATION_COMBINE)))
+$(BUILD)/tests/swiftlib/%: tests/swiftlib/%.swift tests/swiftlib/%.c $(LIBSWIFTCORE) $(OVERLAY_LIBS) tests/include/darwin.h $$(call swlib_libs,$$*)
 	@mkdir -p $(dir $@)
-	$(SWIFTC) -target x86_64-apple-macos$(call swlib_macos,$*) -runtime-compatibility-version none -sdk $(SDKROOT) -resource-dir $(SWIFTRES) -I $(SWIFT_MODDIR) \
+	$(SWIFTC) $(call swift_target,$(call swlib_macos,$*)) -sdk $(SDKROOT) -resource-dir $(SWIFTRES) -I $(SWIFT_MODDIR) \
 	    -module-name $(subst -,_,$*) -parse-as-library \
 	    -Xfrontend -disable-implicit-string-processing-module-import \
 	    -wmo $(SWIFT_FLAGS) -c -o $@.swift.o $<
 	$(MACHO_CC) -target x86_64-apple-macos11 -O1 -ffreestanding -fno-builtin -fblocks -nostdinc \
 	    -Itests/include -fno-stack-protector -c -o $@.o tests/swiftlib/$*.c
-	$(MACHO_LD) -arch x86_64 -platform_version macos $(call swlib_macos,$*) $(call swlib_macos,$*) -e _main \
-	    -L$(BUILD)/sdk -lSystem $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(SWLIB_LIBS_$*) -o $@ $@.o $@.swift.o
+	$(call macho_program,$(call swlib_macos,$*)) $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(call swlib_libs,$*) -o $@ $@.o $@.swift.o
 
-test-bins: $(TEST_APPKITBINS) $(TEST_UNBINS) $(TEST_QCBINS) $(TEST_METALBINS) $(TEST_MEDIABINS) $(TEST_BINS) $(TEST_CXXBINS) $(TEST_OBJCBINS) $(TEST_FNDBINS) $(TEST_GOBINS) $(TEST_SWIFTBINS) $(TEST_SWLIBBINS)
+TEST_ALL := $(TEST_FWBINS) $(TEST_BINS) $(TEST_CXXBINS) $(TEST_OBJCBINS) $(TEST_GOBINS) $(TEST_SWIFTBINS) $(TEST_SWLIBBINS)
+test-bins: $(TEST_ALL)
 
-check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(TEST_APPKITBINS) $(TEST_UNBINS) $(TEST_QCBINS) $(TEST_METALBINS) $(TEST_MEDIABINS) $(TEST_BINS) $(TEST_CXXBINS) $(TEST_OBJCBINS) $(TEST_FNDBINS) $(TEST_GOBINS) $(TEST_SWIFTBINS) $(TEST_SWLIBBINS)
+check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(TEST_ALL)
 	tests/gen-tbd.sh
 	BUILD=$(BUILD) tests/run.sh
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/staged.sh)
-	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries)
+	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS))
 
-check-export-trie: $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
-	python3 tests/loader/export_trie.py $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
-
-check-dlopen: $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
-	python3 tests/loader/dlopen_paths.py $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
-
-check-classic-relocs: $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
-	python3 tests/loader/classic_relocs.py $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
-
-check-secure-transport: $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
-	python3 tests/loader/secure_transport.py $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
-
-check-host-libraries: $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
-	python3 tests/loader/host_libraries.py $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
+# Each builds Mach-O files of its own and runs them.
+LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries
+check-export-trie: SCRIPT := export_trie.py
+check-dlopen: SCRIPT := dlopen_paths.py
+check-classic-relocs: SCRIPT := classic_relocs.py
+check-secure-transport: SCRIPT := secure_transport.py
+check-host-libraries: SCRIPT := host_libraries.py
+$(LOADER_CHECKS): $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
+	python3 tests/loader/$(SCRIPT) $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
 
 check-dmgx:
 	python3 -m unittest discover -s tests/dmgx
@@ -813,10 +621,10 @@ check-dmgx:
 check-compat:
 	python3 -m unittest discover -s tests/compat
 
+# Named last: every section has added its libraries by now.
+all: $(FRAMEWORKS)
+
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all clean check check-dmgx check-compat check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries test-bins
-
-# The display server embeds its page (page.h, generated from page.html).
-$(BUILD)/obj/frameworks/display/display.o: src/frameworks/display/page.h
+.PHONY: all clean check check-dmgx check-compat $(LOADER_CHECKS) test-bins
