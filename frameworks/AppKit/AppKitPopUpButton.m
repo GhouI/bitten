@@ -1,5 +1,6 @@
 /* NSPopUpButton and its cell, which holds the menu. */
 #import <AppKit/AppKit.h>
+#include <math.h>
 #import "AppKitThemedCell.h"
 #import "AppKitControlsPrivate.h"
 #import "AppKitAssociated.h"
@@ -409,14 +410,17 @@ ASSOC_NUMBER(NSInteger, arrowPosition, setArrowPosition, 2, integerValue)
 }
 /* Wide enough for any of its items. */
 - (NSSize)intrinsicContentSize {
-    NSSize s = [super intrinsicContentSize];
-    if (self._bn_hasArrow) s.width += 8;
     NSDictionary *attributes = @{NSFontAttributeName : self.font};
-    CGFloat own = self.attributedTitle.size.width, widest = own;
-    if (!self.pullsDown)
-        for (NSMenuItem *item in self.itemArray) widest = MAX(widest, [title_of(item) sizeWithAttributes:attributes].width);
-    s.width += widest - own;
-    return s;
+    NSImage *image = self._bn_shownImage;
+    BOOL plain = !self.isBordered, bare = image && self.imagePosition == NSImageOnly;
+    NSSize text = bare ? NSZeroSize : [self.title ?: @"" sizeWithAttributes:attributes];
+    if (!bare && !self.pullsDown)
+        for (NSMenuItem *item in self.itemArray)
+            text.width = MAX(text.width, [title_of(item) ?: @"" sizeWithAttributes:attributes].width);
+    CGFloat w = ceil(text.width) + image.size.width + (text.width && image ? 4 : 0), h = MAX(text.height, image.size.height);
+    w += plain ? 4 : 18;
+    if (self._bn_hasArrow) w += plain ? 14 : 10;
+    return NSMakeSize(w, plain ? h + 2 : MAX(h + 8, 22));
 }
 - (void)setTitle:(NSString *)title {
     [self._bn_popupCell setTitle:title];

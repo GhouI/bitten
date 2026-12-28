@@ -57,6 +57,16 @@ static int blue(int x, int y) { return px[y][x][2] - px[y][x][0] > 100; }
 @implementation Rate
 @end
 
+/* A button cell with a face of its own. */
+@interface Slab : NSButtonCell
+@end
+@implementation Slab
+- (void)drawBezelWithFrame:(NSRect)r inView:(NSView *)v {
+    [[NSColor colorWithSRGBRed:0 green:0 blue:1 alpha:1] setFill];
+    NSRectFill(r);
+}
+@end
+
 static NSEvent *mouse(NSEventType type, CGFloat x, CGFloat y, NSWindow *w) {
     return [NSEvent mouseEventWithType:type location:NSMakePoint(x, y) modifierFlags:0 timestamp:0 windowNumber:w.windowNumber
                                context:nil eventNumber:0 clickCount:1 pressure:1];
@@ -96,6 +106,18 @@ int main(void) {
         ok.enabled = NO;
         draw_view(ok);
         CHECK(!blue(10, H / 2));
+
+        Slab *slab = [[Slab alloc] initTextCell:@""];
+        slab.bezelStyle = NSBezelStyleShadowlessSquare;
+        NSButton *own = [[NSButton alloc] initWithFrame:whole];
+        own.cell = slab;
+        CHECK(own.bezelStyle == NSBezelStyleShadowlessSquare);
+        own.attributedTitle = [[NSAttributedString alloc] initWithString:@"Go" attributes:@{NSForegroundColorAttributeName : NSColor.whiteColor}];
+        draw_view(own);
+        CHECK(blue(1, 1) && blue(W - 2, H - 2) && dark(0, 0, W, H) == 0);
+        int white = 0;
+        for (int x = 0; x < W; x++) white += px[H / 2][x][0] > 200;
+        CHECK(white > 2 && white < 30);
 
         NSWindow *w = [[NSWindow alloc] initWithContentRect:whole styleMask:NSWindowStyleMaskBorderless
                                                     backing:NSBackingStoreBuffered defer:NO];

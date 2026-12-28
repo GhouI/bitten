@@ -1,7 +1,12 @@
 /* NSButton: push buttons, check boxes, radio buttons and the other kinds. */
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 #import "AppKitThemedCell.h"
 #import "AppKitControlsPrivate.h"
+
+@interface NSControl (BittenOwnCell) /* AppKitCells.m */
+- (id)_bn_existingCell;
+@end
 
 static BOOL is_dark(NSColor *color) {
     NSColor *c = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
@@ -184,9 +189,25 @@ static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
     return NSMakeSize(w + 24, MAX(h + 8, 22));
 }
 - (NSSize)fittingSize { return self.intrinsicContentSize; }
+/* A cell of the program's own class that draws some part itself. */
+- (NSButtonCell *)_bn_drawingCell {
+    NSButtonCell *cell = [self _bn_existingCell];
+    Class own = [cell class], usual = [NSButtonCell class];
+    if (![cell isKindOfClass:usual] || own == usual) return nil;
+    const SEL parts[] = {@selector(drawWithFrame:inView:), @selector(drawInteriorWithFrame:inView:), @selector(drawBezelWithFrame:inView:),
+                         @selector(drawTitle:withFrame:inView:), @selector(drawImage:withFrame:inView:)};
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; i++)
+        if (class_getMethodImplementation(own, parts[i]) != class_getMethodImplementation(usual, parts[i])) return cell;
+    return nil;
+}
 - (void)drawRect:(NSRect)dirty {
     if (_transparent) return;
     NSRect b = self.bounds;
+    NSButtonCell *drawing = [self _bn_drawingCell];
+    if (drawing) {
+        [drawing drawWithFrame:b inView:self];
+        return;
+    }
     BOOL on = _state == NSControlStateValueOn, pressed = self.isHighlighted;
     NSColor *fg = self.isEnabled ? (_tint ?: NSColor.controlTextColor) : NSColor.disabledControlTextColor;
     NSRect content = b;

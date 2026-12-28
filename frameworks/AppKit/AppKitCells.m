@@ -368,8 +368,24 @@ static const char kCellKey; /* a control's cell */
 #define OWNER_CLASS NSButton
 #define OWNER ((NSButton *)([self isKindOfClass:[NSPopUpButtonCell class]] ? nil : owner_of(self, [NSButton class])))
 @implementation NSButtonCell {
-    NSString *_keyEquivalent; /* without a button */
+    NSString *_keyEquivalent; /* these are used without a button */
+    NSBezelStyle _bezelStyle;
+    NSCellImagePosition _imagePosition;
 }
+#define PASS_BUTTON(type, get, SETTER, ivar)                  \
+    -(type)get {                                              \
+        NSButton *b = OWNER;                                  \
+        return b ? b.get : ivar;                              \
+    }                                                         \
+    -(void)SETTER : (type)value {                             \
+        ivar = value;                                         \
+        OWNER.get = value;                                    \
+    }
+PASS_BUTTON(NSBezelStyle, bezelStyle, setBezelStyle, _bezelStyle)
+PASS_BUTTON(NSCellImagePosition, imagePosition, setImagePosition, _imagePosition)
+PASS(BOOL, isBordered, isBordered, setBordered)
+PASS(BOOL, isEnabled, isEnabled, setEnabled)
+PASS(BOOL, isHighlighted, isHighlighted, setHighlighted)
 PASS(NSImage *, image, image, setImage)
 PASS(NSControlStateValue, state, state, setState)
 PASS(NSFont *, font, font, setFont)
@@ -407,7 +423,7 @@ PASS(NSFont *, font, font, setFont)
     NSSize s = b.intrinsicContentSize;
     return NSMakeSize(ceil(MIN(s.width, bounds.size.width)), ceil(MIN(s.height, bounds.size.height)));
 }
-@synthesize bezelStyle = _bezelStyle, imagePosition = _imagePosition, alternateTitle = _alternateTitle,
+@synthesize alternateTitle = _alternateTitle,
             alternateImage = _alternateImage, backgroundColor = _backgroundColor,
             imageDimsWhenDisabled = _imageDimsWhenDisabled,
             showsBorderOnlyWhileMouseInside = _showsBorderOnlyWhileMouseInside,
@@ -609,12 +625,22 @@ PASS(NSFont *, font, font, setFont)
     [self drawBezelWithFrame:cellFrame inView:controlView];
     [self drawInteriorWithFrame:cellFrame inView:controlView];
 }
+/* The button's title in the cell's font and colour, or in what it brings. */
+- (NSAttributedString *)_bn_titleShown {
+    NSAttributedString *own = OWNER.attributedTitle;
+    if (!own) return [self _bn_displayString];
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:own.string attributes:[self _bn_textAttributes]];
+    [own enumerateAttributesInRange:NSMakeRange(0, own.length) options:0 usingBlock:^(NSDictionary *a, NSRange range, BOOL *stop) {
+        [text addAttributes:a range:range];
+    }];
+    return text;
+}
 - (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
     NSImage *img = self.state == NSControlStateValueOn && _alternateImage ? _alternateImage : self.image;
     if (self._bn_isCheck) [self _bn_drawThemed:self._bn_themed inFrame:cellFrame];
-    else if (img && _imagePosition != NSNoImage) [self drawImage:img withFrame:[self imageRectForBounds:cellFrame] inView:controlView];
-    if (!self.stringValue.length || _imagePosition == NSImageOnly) return;
-    NSAttributedString *title = [self _bn_displayString];
+    else if (img && self.imagePosition != NSNoImage) [self drawImage:img withFrame:[self imageRectForBounds:cellFrame] inView:controlView];
+    if (!self.stringValue.length || self.imagePosition == NSImageOnly) return;
+    NSAttributedString *title = self._bn_titleShown;
     if (self.isBordered && !self._bn_isCheck && self._bn_isAccented && title.length) {
         NSMutableAttributedString *light = [title mutableCopy];
         [light addAttribute:NSForegroundColorAttributeName value:NSColor.whiteColor range:NSMakeRange(0, title.length)];
@@ -841,6 +867,14 @@ PASS(BOOL, usesSingleLineMode, usesSingleLineMode, setUsesSingleLineMode)
     if ([cell isKindOfClass:[NSTextFieldCell class]] || ([cell isKindOfClass:[NSButtonCell class]] &&
                                                          ![cell isKindOfClass:[NSPopUpButtonCell class]]))
         value = [cell objectValue];
+    if ([cell isKindOfClass:[NSButtonCell class]] && [self isKindOfClass:[NSButton class]] &&
+        ![cell isKindOfClass:[NSPopUpButtonCell class]]) {
+        NSButton *b = (NSButton *)self;
+        [b setButtonType:[cell _bn_buttonType]];
+        b.bezelStyle = [cell bezelStyle];
+        b.bordered = [cell isBordered];
+        b.imagePosition = [cell imagePosition];
+    }
     if ([cell isKindOfClass:[NSCell class]]) ((NSCell *)cell).controlView = self;
     objc_setAssociatedObject(self, &kCellKey, cell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if ([value isKindOfClass:[NSNumber class]] || ([value respondsToSelector:@selector(length)] && [value length]))
