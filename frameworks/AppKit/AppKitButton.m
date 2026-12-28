@@ -265,4 +265,5 @@ static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
         CGContextRestoreGState(c);
     }
 }
+- (void)highlight:(BOOL)on { self.highlighted = on; }
 @end

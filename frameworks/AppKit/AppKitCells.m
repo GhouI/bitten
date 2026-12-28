@@ -4,13 +4,14 @@
  * with a cell directly. A cell holds that state and draws its title and
  * image in a frame. */
 #import <AppKit/AppKit.h>
-#import "AppKitFieldEditor.h"
 #import <AppKit/AppKitCells.h>
-#import "AppKitNibCoder.h"
-#import "AppKitThemedCell.h"
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#import "AppKitFieldEditor.h"
+#import "AppKitNibCoder.h"
+#import "AppKitThemedCell.h"
+#import "AppKitAssociated.h"
 
 static BOOL bn_cell_can_encode(id obj) {
     if (!obj) return NO;
@@ -314,6 +315,23 @@ BOOL bn_is_text_color(NSColor *c) {
 - (void)setNeedsDisplay { [_controlView setNeedsDisplay:YES]; }
 - (NSInteger)backgroundStyle { return [objc_getAssociatedObject(self, @selector(backgroundStyle)) integerValue]; }
 - (void)setBackgroundStyle:(NSInteger)s { objc_setAssociatedObject(self, @selector(backgroundStyle), @(s), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+/* The cell's whole text always fits its tool tip's place: nothing expands. */
+- (NSRect)expansionFrameWithFrame:(NSRect)frame inView:(NSView *)view { return NSZeroRect; }
+- (void)drawWithExpansionFrame:(NSRect)frame inView:(NSView *)view { [self drawInteriorWithFrame:frame inView:view]; }
+- (NSRect)focusRingMaskBoundsForFrame:(NSRect)frame inView:(NSView *)view { return frame; }
+- (NSUInteger)hitTestForEvent:(NSEvent *)event inRect:(NSRect)frame ofView:(NSView *)view {
+    NSPoint p = [view convertPoint:event.locationInWindow fromView:nil];
+    return NSMouseInRect(p, frame, view.isFlipped) ? 1 /* content */ : 0;
+}
+- (BOOL)startTrackingAt:(NSPoint)start inView:(NSView *)view { return YES; }
+- (BOOL)continueTracking:(NSPoint)last at:(NSPoint)at inView:(NSView *)view { return YES; }
+- (void)stopTracking:(NSPoint)last at:(NSPoint)stop inView:(NSView *)view mouseIsUp:(BOOL)up {}
+- (BOOL)showsFirstResponder { return [assoc(self, @selector(showsFirstResponder)) boolValue]; }
+- (void)setShowsFirstResponder:(BOOL)b { set_assoc(self, @selector(showsFirstResponder), @(b)); }
+- (void)performClick:(id)sender {
+    id view = self.controlView;
+    if (self.isEnabled && self.action) [NSApp sendAction:self.action to:self.target from:view ?: self];
+}
 @end
 
 /* A control here draws from its own state, where in AppKit the state is its

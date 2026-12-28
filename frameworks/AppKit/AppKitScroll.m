@@ -53,6 +53,25 @@
         _knobStyle = (NSScrollerKnobStyle)[coder decodeIntegerForKey:@"NSScrollerKnobStyle"];
     return self;
 }
++ (CGFloat)scrollerWidth { return [self scrollerWidthForControlSize:NSControlSizeRegular]; }
++ (CGFloat)scrollerWidthForControlSize:(NSControlSize)size {
+    return [self scrollerWidthForControlSize:size scrollerStyle:NSScrollerStyleLegacy];
+}
+- (NSInteger)hitPart { return 0; }
+- (NSInteger)testPart:(NSPoint)p { return 0; }
+- (NSRect)rectForPart:(NSInteger)part {
+    NSRect b = self.bounds;
+    BOOL vertical = b.size.height >= b.size.width;
+    CGFloat length = vertical ? b.size.height : b.size.width, knob = MAX(20, length * self.knobProportion);
+    CGFloat at = (length - knob) * self.doubleValue;
+    if (part == 6) return b;      /* NSScrollerKnobSlot */
+    if (part != 2) return NSZeroRect;
+    return vertical ? NSMakeRect(0, at, b.size.width, knob) : NSMakeRect(at, 0, knob, b.size.height);
+}
+- (void)drawKnobSlotInRect:(NSRect)rect highlight:(BOOL)highlight {
+    [[[NSColor labelColor] colorWithAlphaComponent:0.06] setFill];
+    NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
+}
 @end
 
 @implementation NSClipView {
@@ -402,6 +421,33 @@
     if (_borderType == NSNoBorder) return;
     [NSColor.separatorColor setFill];
     NSFrameRect(self.bounds);
+}
+static NSSize scroll_extra(Class h, Class v, NSUInteger border, NSControlSize size, NSScrollerStyle style) {
+    CGFloat edge = border == 0 ? 0 : 2;
+    return NSMakeSize(edge + (v ? [v scrollerWidthForControlSize:size scrollerStyle:style] : 0),
+                      edge + (h ? [h scrollerWidthForControlSize:size scrollerStyle:style] : 0));
+}
++ (NSSize)frameSizeForContentSize:(NSSize)s horizontalScrollerClass:(Class)h verticalScrollerClass:(Class)v
+                       borderType:(NSBorderType)border controlSize:(NSControlSize)size scrollerStyle:(NSScrollerStyle)style {
+    NSSize e = scroll_extra(h, v, border, size, style);
+    return NSMakeSize(s.width + e.width, s.height + e.height);
+}
++ (NSSize)contentSizeForFrameSize:(NSSize)s horizontalScrollerClass:(Class)h verticalScrollerClass:(Class)v
+                       borderType:(NSBorderType)border controlSize:(NSControlSize)size scrollerStyle:(NSScrollerStyle)style {
+    NSSize e = scroll_extra(h, v, border, size, style);
+    return NSMakeSize(MAX(0, s.width - e.width), MAX(0, s.height - e.height));
+}
++ (NSSize)frameSizeForContentSize:(NSSize)s hasHorizontalScroller:(BOOL)h hasVerticalScroller:(BOOL)v
+                       borderType:(NSBorderType)border {
+    return [self frameSizeForContentSize:s horizontalScrollerClass:h ? [NSScroller class] : Nil
+                   verticalScrollerClass:v ? [NSScroller class] : Nil borderType:border
+                             controlSize:NSControlSizeRegular scrollerStyle:NSScrollerStyleLegacy];
+}
++ (NSSize)contentSizeForFrameSize:(NSSize)s hasHorizontalScroller:(BOOL)h hasVerticalScroller:(BOOL)v
+                       borderType:(NSBorderType)border {
+    return [self contentSizeForFrameSize:s horizontalScrollerClass:h ? [NSScroller class] : Nil
+                   verticalScrollerClass:v ? [NSScroller class] : Nil borderType:border
+                             controlSize:NSControlSizeRegular scrollerStyle:NSScrollerStyleLegacy];
 }
 @end
 

@@ -242,3 +242,22 @@ static NSTextInputContext *current_context;
     return c;
 }
 @end
+
+/* The input manager of before NSTextInputContext takes no events. */
+@interface NSInputManager : NSObject
+@end
+
+@implementation NSInputManager
++ (NSInputManager *)currentInputManager {
+    static NSInputManager *shared;
+    return shared ?: (shared = [self new]);
+}
+- (BOOL)wantsToHandleMouseEvents { return NO; }
+- (BOOL)handleMouseEvent:(NSEvent *)event { return NO; }
+- (BOOL)wantsToInterpretAllKeystrokes { return NO; }
+- (BOOL)wantsToDelayTextChangeNotifications { return NO; }
+- (void)markedTextAbandoned:(id)client {}
+- (void)markedTextSelectionChanged:(NSRange)selection client:(id)client {}
+- (NSString *)localizedInputManagerName { return nil; }
+- (NSString *)language { return nil; }
+@end

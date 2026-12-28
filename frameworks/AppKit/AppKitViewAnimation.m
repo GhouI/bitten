@@ -5,6 +5,12 @@
 #import <AppKit/AppKit.h>
 #include <math.h>
 
+NSString *const NSViewAnimationTargetKey = @"NSViewAnimationTargetKey";
+NSString *const NSViewAnimationEffectKey = @"NSViewAnimationEffectKey";
+NSString *const NSViewAnimationFadeInEffect = @"NSViewAnimationFadeInEffect";
+NSString *const NSViewAnimationFadeOutEffect = @"NSViewAnimationFadeOutEffect";
+
+
 NSNotificationName const NSAnimationProgressMarkNotification = @"NSAnimationProgressMarkNotification";
 NSString *const NSAnimationProgressMark = @"NSAnimationProgressMark";
 

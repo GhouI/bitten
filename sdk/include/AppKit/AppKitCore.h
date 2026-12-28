@@ -855,6 +855,10 @@ typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJ
 - (BOOL)containsPoint:(NSPoint)point;
 @end
 
+typedef NS_ENUM(NSInteger, NSMenuSelectionMode) {
+    NSMenuSelectionModeAutomatic = 0, NSMenuSelectionModeSelectOne = 1, NSMenuSelectionModeSelectAny = 2
+};
+@protocol NSMenuDelegate;
 @interface NSMenu : NSObject <NSCopying, NSCoding>
 - (instancetype)initWithTitle:(NSString *)title;
 @property (copy) NSString *title;
@@ -879,6 +883,13 @@ typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJ
 - (BOOL)performKeyEquivalent:(NSEvent *)event;
 - (void)performActionForItemAtIndex:(NSInteger)index;
 - (void)update;
+@property (nullable, weak) id<NSMenuDelegate> delegate;
+@property CGFloat minimumWidth;
+@property (null_resettable, strong) NSFont *font;
+@property NSMenuSelectionMode selectionMode;
+@property (readonly) CGFloat menuBarHeight;
+@property (readonly) NSSize size;
+- (NSInteger)indexOfItemWithTitle:(NSString *)title;
 @end
 
 @interface NSMenuItem : NSObject <NSCopying, NSCoding>
@@ -902,6 +913,11 @@ typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJ
 @property (getter=isEnabled) BOOL enabled;
 @property NSInteger tag;
 @property (nullable, strong) id representedObject;
+@property (nullable, strong) NSView *view;
+@property (nullable, copy) NSString *subtitle;
+@property (readonly, getter=isHighlighted) BOOL highlighted;
+@property (readonly, getter=isHiddenOrHasHiddenAncestor) BOOL hiddenOrHasHiddenAncestor;
+@property (nullable, readonly, weak) NSMenuItem *parentItem;
 @end
 
 @interface NSNib : NSObject
@@ -1317,16 +1333,12 @@ enum {
 - (nullable NSMenu *)menuForEvent:(NSEvent *)event;
 @end
 
-@interface NSView (BittenExtras)
+@interface NSView (BittenViewSettings)
 @property CGFloat alphaValue;
 @property (nullable, copy) NSString *toolTip;
 @property (nullable, copy) NSUserInterfaceItemIdentifier identifier;
 @property (nullable, copy) NSShadow *shadow;
 @property NSFocusRingType focusRingType;
-@property BOOL translatesAutoresizingMaskIntoConstraints;
-@property (readonly) NSSize intrinsicContentSize;
-- (void)invalidateIntrinsicContentSize;
-@property (readonly) NSSize fittingSize;
 @property NSEdgeInsets additionalSafeAreaInsets;
 @property (readonly) NSEdgeInsets safeAreaInsets;
 @property (readonly) NSRect safeAreaRect;
@@ -1336,24 +1348,10 @@ enum {
 @property (nullable, strong) id compositingFilter;
 @property (copy) NSArray *contentFilters;
 @property (copy) NSArray *backgroundFilters;
-@property BOOL needsLayout;
-- (void)layoutSubtreeIfNeeded;
-/* bitten: runs -layout in this subtree where needed, without solving the
- * window's constraints (for hosts that size their subviews while drawing). */
-- (void)_bn_layoutSubtree;
-- (void)updateTrackingAreas;
-@property (readonly, copy) NSArray<NSTrackingArea *> *trackingAreas;
-- (void)addTrackingArea:(NSTrackingArea *)trackingArea;
-- (void)removeTrackingArea:(NSTrackingArea *)trackingArea;
-- (void)addCursorRect:(NSRect)rect cursor:(NSCursor *)object;
-- (void)removeCursorRect:(NSRect)rect cursor:(NSCursor *)object;
-- (void)resetCursorRects;
-- (void)discardCursorRects;
 - (void)registerForDraggedTypes:(NSArray<NSPasteboardType> *)newTypes;
 - (void)unregisterDraggedTypes;
 @property (readonly, copy) NSArray<NSPasteboardType> *registeredDraggedTypes;
 @property (nullable, readonly) NSScrollView *enclosingScrollView;
-@property (readonly) NSRect visibleRect;
 - (BOOL)isDescendantOf:(NSView *)view;
 @property (readonly, getter=isHiddenOrHasHiddenAncestor) BOOL hiddenOrHasHiddenAncestor;
 @property (readonly) NSInteger tag;
@@ -1362,6 +1360,21 @@ enum {
 @property (readonly) BOOL wantsDefaultClipping;
 @property (readonly) BOOL inLiveResize;
 - (void)viewDidChangeBackingProperties;
+@end
+@interface NSView (BittenTrackingArea)
+- (void)updateTrackingAreas;
+@property (readonly, copy) NSArray<NSTrackingArea *> *trackingAreas;
+- (void)addTrackingArea:(NSTrackingArea *)trackingArea;
+- (void)removeTrackingArea:(NSTrackingArea *)trackingArea;
+- (void)addCursorRect:(NSRect)rect cursor:(NSCursor *)object;
+- (void)removeCursorRect:(NSRect)rect cursor:(NSCursor *)object;
+- (void)resetCursorRects;
+- (void)discardCursorRects;
+- (NSInteger)addTrackingRect:(NSRect)rect owner:(id)owner userData:(nullable void *)data assumeInside:(BOOL)flag;
+- (void)removeTrackingRect:(NSInteger)tag;
+@end
+@interface NSView (BittenViewGeometry)
+@property (readonly) NSRect visibleRect;
 - (NSRect)convertRect:(NSRect)rect fromView:(nullable NSView *)view;
 - (NSRect)convertRect:(NSRect)rect toView:(nullable NSView *)view;
 - (NSPoint)convertPointToBacking:(NSPoint)point;
@@ -2584,10 +2597,6 @@ typedef NS_OPTIONS(NSUInteger, NSWritingToolsResultOptions) {
 - (void)noteNewRecentDocumentURL:(NSURL *)url;
 - (IBAction)clearRecentDocuments:(nullable id)sender;
 @end
-@interface NSView (BittenTrackingRects)
-- (NSInteger)addTrackingRect:(NSRect)rect owner:(id)owner userData:(nullable void *)data assumeInside:(BOOL)flag;
-- (void)removeTrackingRect:(NSInteger)tag;
-@end
 @interface NSBezierPath (BittenTransform)
 - (void)transformUsingAffineTransform:(NSAffineTransform *)transform;
 @end
@@ -2632,9 +2641,6 @@ typedef NS_OPTIONS(NSUInteger, NSWindowOcclusionState) { NSWindowOcclusionStateV
 - (void)_bn_installCoreEventHandlers;
 @end
 
-typedef NS_ENUM(NSInteger, NSMenuSelectionMode) {
-    NSMenuSelectionModeAutomatic = 0, NSMenuSelectionModeSelectOne = 1, NSMenuSelectionModeSelectAny = 2
-};
 @protocol NSMenuDelegate <NSObject>
 @optional
 - (void)menuNeedsUpdate:(NSMenu *)menu;
@@ -2644,26 +2650,11 @@ typedef NS_ENUM(NSInteger, NSMenuSelectionMode) {
 - (void)menuDidClose:(NSMenu *)menu;
 - (void)menu:(NSMenu *)menu willHighlightItem:(nullable NSMenuItem *)item;
 @end
-@interface NSMenu (BittenExtras)
-@property (nullable, weak) id<NSMenuDelegate> delegate;
-@property CGFloat minimumWidth;
-@property (null_resettable, strong) NSFont *font;
-@property NSMenuSelectionMode selectionMode;
-@property (readonly) CGFloat menuBarHeight;
-@property (readonly) NSSize size;
-- (NSInteger)indexOfItemWithTitle:(NSString *)title;
+@interface NSMenu (BittenMenuWindow)
 - (BOOL)popUpMenuPositioningItem:(nullable NSMenuItem *)item atLocation:(NSPoint)location inView:(nullable NSView *)view
     NS_SWIFT_NAME(popUp(positioning:at:in:));
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view;
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view withFont:(nullable NSFont *)font;
 - (void)cancelTracking;
 - (void)cancelTrackingWithoutAnimation;
-@end
-@interface NSMenuItem (BittenExtras)
-@property (nullable, strong) NSView *view;
-@property (nullable, strong) id representedObject;
-@property (nullable, copy) NSString *subtitle;
-@property (readonly, getter=isHighlighted) BOOL highlighted;
-@property (readonly, getter=isHiddenOrHasHiddenAncestor) BOOL hiddenOrHasHiddenAncestor;
-@property (nullable, readonly, weak) NSMenuItem *parentItem;
 @end

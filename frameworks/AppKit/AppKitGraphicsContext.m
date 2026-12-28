@@ -12,6 +12,10 @@ static void release_current_context(void *p) {
 }
 static void make_current_key(void) { pthread_key_create(&current_key, release_current_context); }
 
+@interface NSWindow (BittenSWTBacking)
+- (CGContextRef)_bn_backingContext;
+@end
+
 @implementation NSGraphicsContext {
     CGContextRef _cg;
     BOOL _flipped;
@@ -104,6 +108,17 @@ static NSMutableArray *context_stack(void) {
 - (CGContextRef)CGContext { return _cg; }
 - (BOOL)isFlipped { return _flipped; }
 - (BOOL)isDrawingToScreen { return YES; }
+/* On the window's backing bitmap, or, before it has one, on nothing. */
++ (NSGraphicsContext *)graphicsContextWithWindow:(NSWindow *)window {
+    CGContextRef c = [window _bn_backingContext];
+    if (c) return [self graphicsContextWithCGContext:c flipped:NO];
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    c = CGBitmapContextCreate(NULL, 1, 1, 8, 4, rgb, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(rgb);
+    NSGraphicsContext *g = [self graphicsContextWithCGContext:c flipped:NO];
+    CGContextRelease(c);
+    return g;
+}
 @end
 
 /* ---- colours and rects ---- */
@@ -190,3 +205,52 @@ void NSRectClipList(const NSRect *rects, NSInteger count) {
 }
 /* The alert sound: there is no audio output. */
 void NSBeep(void) {}
+
+/* ---- shadows ---- */
+
+@implementation NSShadow {
+    NSSize _offset;
+    CGFloat _blur;
+    NSColor *_color;
+}
+- (instancetype)init {
+    self = [super init];
+    _color = [NSColor colorWithWhite:0 alpha:1.0 / 3];
+    return self;
+}
+- (NSSize)shadowOffset { return _offset; }
+- (void)setShadowOffset:(NSSize)s { _offset = s; }
+- (CGFloat)shadowBlurRadius { return _blur; }
+- (void)setShadowBlurRadius:(CGFloat)r { _blur = r; }
+- (NSColor *)shadowColor { return _color; }
+- (void)setShadowColor:(NSColor *)c { _color = c; }
+- (void)set {
+    CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+    if (c) CGContextSetShadowWithColor(c, _offset, _blur, _color.CGColor);
+}
+- (id)copyWithZone:(NSZone *)zone {
+    NSShadow *s = [[NSShadow alloc] init];
+    s->_offset = _offset;
+    s->_blur = _blur;
+    s->_color = _color;
+    return s;
+}
+@end
+
+void NSDrawWindowBackground(NSRect rect) {
+    [NSColor.windowBackgroundColor setFill];
+    NSRectFill(rect);
+}
+
+BOOL _bn_NSIsEmptyRect(NSRect aRect) __asm__("_NSIsEmptyRect");
+
+BOOL _bn_NSIsEmptyRect(NSRect aRect) {
+    return !(aRect.size.width > 0 && aRect.size.height > 0);
+}
+
+void NSRectFillListWithColors(const NSRect *rects, NSColor *const *colors, NSInteger count) {
+    for (NSInteger i = 0; i < count; i++) {
+        if (colors && colors[i]) [colors[i] setFill];
+        NSRectFill(rects[i]);
+    }
+}

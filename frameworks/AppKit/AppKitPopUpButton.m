@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #import "AppKitThemedCell.h"
 #import "AppKitControlsPrivate.h"
+#import "AppKitAssociated.h"
 
 @interface BNPopUpState : NSObject {
   @public
@@ -291,6 +292,10 @@ static NSString *title_of(NSMenuItem *item) {
         [self addItemWithTitle:title];
         [self selectItemAtIndex:self.numberOfItems - 1];
     }
+}
+ASSOC_NUMBER(NSInteger, arrowPosition, setArrowPosition, 2, integerValue)
+- (void)performClickWithFrame:(NSRect)frame inView:(NSView *)view {
+    [self.menu popUpMenuPositioningItem:self.selectedItem atLocation:frame.origin inView:view];
 }
 @end
 

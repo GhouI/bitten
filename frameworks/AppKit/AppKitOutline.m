@@ -6,6 +6,16 @@
 #include <fcntl.h>
 #import "AppKitTablePrivate.h"
 
+NSString *const NSOutlineViewSelectionDidChangeNotification = @"NSOutlineViewSelectionDidChangeNotification";
+NSString *const NSOutlineViewItemWillExpandNotification = @"NSOutlineViewItemWillExpandNotification";
+NSString *const NSOutlineViewItemDidExpandNotification = @"NSOutlineViewItemDidExpandNotification";
+NSString *const NSOutlineViewItemWillCollapseNotification = @"NSOutlineViewItemWillCollapseNotification";
+NSString *const NSOutlineViewItemDidCollapseNotification = @"NSOutlineViewItemDidCollapseNotification";
+NSString *const NSOutlineViewSelectionIsChangingNotification = @"NSOutlineViewSelectionIsChangingNotification";
+NSString *const NSOutlineViewColumnDidMoveNotification = @"NSOutlineViewColumnDidMoveNotification";
+NSString *const NSOutlineViewColumnDidResizeNotification = @"NSOutlineViewColumnDidResizeNotification";
+
+
 /* ---- the outline ---- */
 
 @interface BNOutlineRow : NSObject {

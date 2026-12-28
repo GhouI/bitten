@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdarg.h>
 #import "AppKitLayoutPrivate.h"
+#import "AppKitAssociated.h"
 
 const char bn_constraints_key, bn_safe_guide_key, bn_margins_guide_key;
 static const char kGuides;
@@ -276,6 +277,16 @@ NSDictionary<NSString *, id> *_NSDictionaryOfVariableBindings(NSString *commaSep
 
 /* ---- views ---- */
 
+static const char k_tamic, k_needsLayout;
+@interface BNLayoutSignature : NSObject {
+  @public
+    CGFloat width, height;
+    NSUInteger count;
+}
+@end
+@implementation BNLayoutSignature
+@end
+
 @implementation NSView (NSConstraintBasedLayout)
 - (NSMutableArray *)_bn_constraintStore {
     NSMutableArray *a = objc_getAssociatedObject(self, &bn_constraints_key);
@@ -381,4 +392,57 @@ NSDictionary<NSString *, id> *_NSDictionaryOfVariableBindings(NSString *commaSep
 
 /* Constraints a view adds to the pass itself (stack views). */
 - (NSArray<NSLayoutConstraint *> *)_bn_generatedConstraints { return nil; }
+- (BOOL)translatesAutoresizingMaskIntoConstraints {
+    NSNumber *n = assoc(self, &k_tamic);
+    return n ? n.boolValue : YES;
+}
+- (void)setTranslatesAutoresizingMaskIntoConstraints:(BOOL)b { set_assoc(self, &k_tamic, @(b)); }
+- (NSSize)intrinsicContentSize { return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric); }
+- (void)invalidateIntrinsicContentSize { self.needsLayout = YES; }
+extern NSSize bn_fitting_size(NSView *root);
+- (NSSize)fittingSize {
+    return bn_fitting_size(self);
+}
+- (BOOL)needsLayout { return [assoc(self, &k_needsLayout) boolValue]; }
+- (void)setNeedsLayout:(BOOL)b {
+    set_assoc(self, &k_needsLayout, @(b));
+    if (!b) return;
+    /* A layout pass soon (the window lays out before it draws); what
+     * layout moves repaints itself. Not a repaint of this view. */
+    if (self.window) [self.window _bn_invalidateRect:NSZeroRect];
+    else self.needsDisplay = YES;
+}
+/* Solves the tree's constraints (AppKitLayoutPass.m), then lets views lay out. */
+extern void bn_layout_tree(NSView *root);
+- (void)layoutSubtreeIfNeeded {
+    NSView *root = self;
+    while (root.superview) root = root.superview;
+    bn_layout_tree(root);
+    [self _bn_layoutSubtree];
+}
+/* As in AppKit, a view lays out when asked to and also when its size or
+ * its subviews changed since it last did (frame changes mark views as
+ * needing layout there), the first time included. */
+static const char k_laidOut;
+- (void)_bn_layoutSubtree {
+    NSSize size = self.bounds.size;
+    NSArray *subviews = self.subviews;
+    NSUInteger count = subviews.count;
+    /* The size and subview count it last laid out with, kept in place (this
+     * runs for every view on every layout pass: no string or object made). */
+    BNLayoutSignature *sig = objc_getAssociatedObject(self, &k_laidOut);
+    BOOL changed = !sig || sig->width != size.width || sig->height != size.height || sig->count != count;
+    if (self.needsLayout || changed) {
+        self.needsLayout = NO;
+        if (!sig) {
+            sig = [BNLayoutSignature new];
+            objc_setAssociatedObject(self, &k_laidOut, sig, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        sig->width = size.width;
+        sig->height = size.height;
+        sig->count = count;
+        [self layout];
+    }
+    for (NSView *v in self.subviews) [v _bn_layoutSubtree];
+}
 @end

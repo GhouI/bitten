@@ -123,6 +123,15 @@ APPKIT_EXTERN NSDictionary<NSString *, id> *_NSDictionaryOfVariableBindings(NSSt
 @end
 
 @interface NSView (NSConstraintBasedLayout) <NSLayoutAnchorProviding>
+@property BOOL translatesAutoresizingMaskIntoConstraints;
+@property (readonly) NSSize intrinsicContentSize;
+- (void)invalidateIntrinsicContentSize;
+@property (readonly) NSSize fittingSize;
+@property BOOL needsLayout;
+- (void)layoutSubtreeIfNeeded;
+/* bitten: runs -layout in this subtree where needed, without solving the
+ * window's constraints (for hosts that size their subviews while drawing). */
+- (void)_bn_layoutSubtree;
 @property (readonly, strong) NSLayoutYAxisAnchor *firstBaselineAnchor;
 @property (readonly, strong) NSLayoutYAxisAnchor *lastBaselineAnchor;
 @property (readonly, copy) NSArray<NSLayoutConstraint *> *constraints;

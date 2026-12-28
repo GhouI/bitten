@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #import "AppKitTablePrivate.h"
 
+NSString *const NSTableViewColumnDidResizeNotification = @"NSTableViewColumnDidResizeNotification";
+
+
 NSString *const NSTableViewRowViewKey = @"NSTableViewRowViewKey";
 NSString *const NSOutlineViewDisclosureButtonKey = @"NSOutlineViewDisclosureButtonKey";
 NSString *const NSOutlineViewShowHideButtonKey = @"NSOutlineViewShowHideButtonKey";

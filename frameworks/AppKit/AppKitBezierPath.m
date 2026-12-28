@@ -1,6 +1,49 @@
 /* NSBezierPath over CGPath. */
+#import <CoreText/CoreText.h>
 #include <math.h>
+#include <stdlib.h>
+#include <string.h>
 #import "AppKitDrawingPrivate.h"
+
+/* NSBezierPathElement: move, line, curve, close. Quadratic curves come out
+ * as the cubic ones they equal. */
+typedef void (^BNElementVisitor)(NSInteger index, NSInteger kind, const CGPoint *points, BOOL *stop);
+static void visit_elements(CGPathRef path, BNElementVisitor visit) {
+    __block NSInteger index = 0;
+    __block CGPoint current = CGPointZero, start = CGPointZero;
+    __block BOOL stop = NO;
+    CGPathApplyWithBlock(path, ^(const CGPathElement *e) {
+        if (stop) return;
+        CGPoint q[3];
+        switch (e->type) {
+        case kCGPathElementMoveToPoint:
+            visit(index++, 0, e->points, &stop);
+            current = start = e->points[0];
+            break;
+        case kCGPathElementAddLineToPoint:
+            visit(index++, 1, e->points, &stop);
+            current = e->points[0];
+            break;
+        case kCGPathElementAddQuadCurveToPoint:
+            q[0] = CGPointMake(current.x + 2 * (e->points[0].x - current.x) / 3, current.y + 2 * (e->points[0].y - current.y) / 3);
+            q[1] = CGPointMake(e->points[1].x + 2 * (e->points[0].x - e->points[1].x) / 3,
+                               e->points[1].y + 2 * (e->points[0].y - e->points[1].y) / 3);
+            q[2] = e->points[1];
+            visit(index++, 2, q, &stop);
+            current = q[2];
+            break;
+        case kCGPathElementAddCurveToPoint:
+            visit(index++, 2, e->points, &stop);
+            current = e->points[2];
+            break;
+        case kCGPathElementCloseSubpath:
+            visit(index++, 3, &start, &stop);
+            current = start;
+            break;
+        }
+    });
+}
+static CGFloat default_flatness = 0.6;
 
 @implementation NSBezierPath {
     CGMutablePathRef _path;
@@ -172,4 +215,120 @@
 - (BOOL)containsPoint:(NSPoint)p { return CGPathContainsPoint(_path, NULL, p, _winding == 1); }   /* 1: NSWindingRuleEvenOdd */
 - (NSRect)bounds { return CGPathGetBoundingBox(_path); }
 - (CGPathRef)CGPath { return _path; }
++ (CGFloat)defaultFlatness { return default_flatness; }
++ (void)setDefaultFlatness:(CGFloat)f { default_flatness = f; }
+- (NSInteger)elementCount {
+    __block NSInteger n = 0;
+    visit_elements(self.CGPath, ^(NSInteger i, NSInteger kind, const CGPoint *p, BOOL *stop) { n++; });
+    return n;
+}
+- (NSUInteger)elementAtIndex:(NSInteger)wanted associatedPoints:(NSPoint *)points {
+    __block NSInteger found = -1;
+    visit_elements(self.CGPath, ^(NSInteger i, NSInteger kind, const CGPoint *p, BOOL *stop) {
+        if (i != wanted) return;
+        found = kind;
+        if (points) memcpy(points, p, (kind == 2 ? 3 : 1) * sizeof *points);
+        *stop = YES;
+    });
+    if (found < 0) [NSException raise:NSRangeException format:@"-[NSBezierPath elementAtIndex:]: index %ld out of bounds", (long)wanted];
+    return (NSUInteger)found;
+}
+- (NSUInteger)elementAtIndex:(NSInteger)index { return [self elementAtIndex:index associatedPoints:NULL]; }
+- (NSPoint)currentPoint { return CGPathGetCurrentPoint(self.CGPath); }
+- (NSRect)controlPointBounds { return CGPathGetBoundingBox(self.CGPath); }
+- (NSBezierPath *)bezierPathByFlatteningPath {
+    NSBezierPath *flat = [NSBezierPath bezierPath];
+    __block NSPoint from = NSZeroPoint;
+    visit_elements(self.CGPath, ^(NSInteger i, NSInteger kind, const CGPoint *p, BOOL *stop) {
+        if (kind == 0) [flat moveToPoint:p[0]];
+        else if (kind == 1) [flat lineToPoint:p[0]];
+        else if (kind == 3) [flat closePath];
+        else {
+            CGFloat length = hypot(p[0].x - from.x, p[0].y - from.y) + hypot(p[1].x - p[0].x, p[1].y - p[0].y) +
+                             hypot(p[2].x - p[1].x, p[2].y - p[1].y);
+            int steps = (int)fmax(2, fmin(100, sqrt(length / fmax(default_flatness, 0.05)) * 2));
+            for (int k = 1; k <= steps; k++) {
+                CGFloat t = (CGFloat)k / steps, u = 1 - t;
+                [flat lineToPoint:NSMakePoint(
+                    u * u * u * from.x + 3 * u * u * t * p[0].x + 3 * u * t * t * p[1].x + t * t * t * p[2].x,
+                    u * u * u * from.y + 3 * u * u * t * p[0].y + 3 * u * t * t * p[1].y + t * t * t * p[2].y)];
+            }
+        }
+        from = kind == 2 ? p[2] : p[0];
+    });
+    flat.lineWidth = self.lineWidth;
+    flat.windingRule = self.windingRule;
+    return flat;
+}
+- (void)appendBezierPathWithCGGlyphs:(const CGGlyph *)glyphs count:(NSInteger)n inFont:(NSFont *)font {
+    CGPoint at = self.isEmpty ? CGPointZero : self.currentPoint;
+    for (NSInteger i = 0; i < n; i++) {
+        CGAffineTransform t = CGAffineTransformMakeTranslation(at.x, at.y);
+        CGPathRef outline = CTFontCreatePathForGlyph((__bridge CTFontRef)font, glyphs[i], &t);
+        if (outline) [self appendBezierPath:[NSBezierPath _bn_bezierPathWithCGPath:outline]];
+        CGPathRelease(outline);
+        CGSize advance = CGSizeZero;
+        CTFontGetAdvancesForGlyphs((__bridge CTFontRef)font, kCTFontOrientationHorizontal, &glyphs[i], &advance, 1);
+        at.x += advance.width;
+    }
+}
+/* NSGlyph is 32 bits wide, CGGlyph 16. */
+- (void)appendBezierPathWithGlyphs:(const unsigned *)glyphs count:(NSInteger)n inFont:(NSFont *)font {
+    CGGlyph *narrow = n > 0 ? malloc((size_t)n * sizeof *narrow) : NULL;
+    if (!narrow) return;
+    for (NSInteger i = 0; i < n; i++) narrow[i] = (CGGlyph)glyphs[i];
+    [self appendBezierPathWithCGGlyphs:narrow count:n inFont:font];
+    free(narrow);
+}
+/* Each subpath from its end to its start. */
+- (NSBezierPath *)bezierPathByReversingPath {
+    typedef struct { int curve; CGPoint from, c1, c2, to; } segment;
+    NSBezierPath *reversed = [self copy];
+    [reversed removeAllPoints];
+    __block CGPoint at = CGPointZero, start = CGPointZero;
+    __block BOOL closed = NO, begun = NO;
+    NSMutableData *segments = [NSMutableData data];
+    void (^finish)(void) = ^{
+        const segment *s = segments.bytes;
+        size_t n = segments.length / sizeof *s;
+        if (begun) [reversed moveToPoint:at];
+        while (n--) {
+            if (s[n].curve) [reversed curveToPoint:s[n].from controlPoint1:s[n].c2 controlPoint2:s[n].c1];
+            else [reversed lineToPoint:s[n].from];
+        }
+        if (closed) [reversed closePath];
+        segments.length = 0;
+        begun = closed = NO;
+    };
+    void (^add)(segment) = ^(segment s) {
+        if (closed) finish();
+        begun = YES;
+        [segments appendBytes:&s length:sizeof s];
+        at = s.to;
+    };
+    CGPathApplyWithBlock(self.CGPath, ^(const CGPathElement *e) {
+        const CGPoint *p = e->points;
+        switch (e->type) {
+        case kCGPathElementMoveToPoint:
+            finish();
+            begun = YES;
+            at = start = p[0];
+            break;
+        case kCGPathElementAddLineToPoint: add((segment){0, at, CGPointZero, CGPointZero, p[0]}); break;
+        case kCGPathElementAddQuadCurveToPoint: {
+            CGPoint a = {at.x + (p[0].x - at.x) * 2 / 3, at.y + (p[0].y - at.y) * 2 / 3};
+            CGPoint b = {p[1].x + (p[0].x - p[1].x) * 2 / 3, p[1].y + (p[0].y - p[1].y) * 2 / 3};
+            add((segment){1, at, a, b, p[1]});
+            break;
+        }
+        case kCGPathElementAddCurveToPoint: add((segment){1, at, p[0], p[1], p[2]}); break;
+        case kCGPathElementCloseSubpath:
+            if (!CGPointEqualToPoint(at, start)) add((segment){0, at, CGPointZero, CGPointZero, start});
+            closed = YES;
+            break;
+        }
+    });
+    finish();
+    return reversed;
+}
 @end

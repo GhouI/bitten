@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #import "AppKitInternal.h"
 
+NSString *const NSApplicationLaunchUserNotificationKey = @"NSApplicationLaunchUserNotificationKey";
+
 NSApplication *NSApp;
 
 extern int bitten_display_event_fd(void);
@@ -128,7 +130,7 @@ OBJ_PROP(NSMenu *, helpMenu, setHelpMenu, "helpMenu")
     modal_running = wasRunning;
     return r;
 }
-/* A modal session run in steps (AppKitToolkit.m): each step handles what is
+/* A modal session run in steps: each step handles what is
  * waiting and returns. */
 static NSMutableArray *modal_stack;
 - (void)_bn_pushModal:(NSWindow *)window {
@@ -308,6 +310,20 @@ static NSMutableArray *modal_stack;
 
 /* ---- NSApplication --------------------------------------------------------------- */
 
+@interface BNModalSession : NSObject {
+  @public
+    NSWindow *window;
+    BOOL ended;
+}
+@end
+@implementation BNModalSession
+@end
+@interface NSApplication (BittenModalSteps)
+- (void)_bn_pushModal:(NSWindow *)window;
+- (NSModalResponse)_bn_stepModal;
+- (void)_bn_popModal;
+@end
+
 @implementation NSApplication {
     BOOL _running, _stopped, _active, _launched;
     NSMenu *_mainMenu;
@@ -454,6 +470,51 @@ static NSMutableArray *modal_stack;
     [self _post:NSApplicationWillTerminateNotification];
     exit(0);
 }
+- (void *)beginModalSessionForWindow:(NSWindow *)window {
+    BNModalSession *s = [BNModalSession new];
+    s->window = window;
+    [self _bn_pushModal:window];
+    [window makeKeyAndOrderFront:nil];
+    return (__bridge_retained void *)s;
+}
+- (NSModalResponse)runModalSession:(void *)session { return session ? [self _bn_stepModal] : NSModalResponseStop; }
+- (void)endModalSession:(void *)session {
+    if (!session) return;
+    BNModalSession *s = (__bridge_transfer BNModalSession *)session;
+    if (!s->ended) [self _bn_popModal];
+    s->ended = YES;
+}
+- (void)beginSheet:(NSWindow *)sheet modalForWindow:(NSWindow *)window modalDelegate:(id)delegate
+       didEndSelector:(SEL)didEnd contextInfo:(void *)info {
+    void (^done)(NSModalResponse) = ^(NSModalResponse code) {
+        if (delegate && didEnd)
+            ((void (*)(id, SEL, id, NSInteger, void *))objc_msgSend)(delegate, didEnd, sheet, code, info);
+    };
+    if (window) [window beginSheet:sheet completionHandler:done];
+    else done([self runModalForWindow:sheet]);
+}
+/* The Services menu's question; no services here. */
+- (id)validRequestorForSendType:(NSPasteboardType)sendType returnType:(NSPasteboardType)returnType { return nil; }
+- (NSGraphicsContext *)context { return NSGraphicsContext.currentContext; }
+- (void)preventWindowOrdering {}
+- (void)reportException:(NSException *)exception { NSLog(@"%@: %@", exception.name, exception.reason); }
+- (void)updateWindowsItem:(NSWindow *)window {}
+- (void)runPageLayout:(id)sender {}
+- (void)endSheet:(NSWindow *)sheet returnCode:(NSInteger)code {
+    if (sheet.sheetParent) [sheet.sheetParent endSheet:sheet returnCode:code];
+    else if (NSApp.modalWindow == sheet) [NSApp stopModalWithCode:code];
+}
+- (void)endSheet:(NSWindow *)sheet { [self endSheet:sheet returnCode:NSModalResponseStop]; }
+- (NSWindow *)makeWindowsPerform:(SEL)selector inOrder:(BOOL)ordered {
+    for (NSWindow *w in self.windows)
+        if ([w respondsToSelector:selector] && ((id (*)(id, SEL))objc_msgSend)(w, selector)) return w;
+    return nil;
+}
+- (NSUInteger)enabledRemoteNotificationTypes { return 0; }
+- (void)activateContextHelpMode:(id)sender {}
+- (void)extendStateRestoration {}
+- (void)completeStateRestoration {}
+- (BOOL)isProtectedDataAvailable { return YES; }
 @end
 
 const double NSAppKitVersionNumber = 2487.0;
@@ -470,3 +531,6 @@ int NSApplicationMain(int argc, const char *argv[]) {
     [app run];
     return 0;
 }
+
+/* For programs whose main is not NSApplicationMain. */
+BOOL NSApplicationLoad(void) { return [NSApplication sharedApplication] != nil; }
