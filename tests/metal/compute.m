@@ -55,6 +55,8 @@ static NSString *const language = SOURCE(
     namespace inner { constant int two = 2; int twice(int x) { return x * two; } }
     void both(thread float &x, thread float2 &y) { x += 1; y.yx = float2(x, 2); }
     bool same(float a, float b) { return abs(a - b) < 1e-4; }
+    struct Texel { union { struct { uint x; uint y; }; uint2 xy; }; float2 rg; };
+    template<typename T> vec<T, 2> sum_of(vec<T, 3> a, vec<T, 3> b) { return a.xy + b.xy; }
     kernel void language(device uint *out [[buffer(0)]], constant Packed &p [[buffer(1)]], device Aligned *q [[buffer(2)]]) {
         int n = 0;
         auto ok = [&](bool b) { if (!b) out[n / 32] |= 1u << (n % 32); n++; };
@@ -92,13 +94,18 @@ static NSString *const language = SOURCE(
         ok(as_type<uint>(half2(1.0h, -2.0h)) == 0xc0003c00u);
         ok(uint(Kind::b) == 4 && inner::twice(4) == 8);
         ok(max3(1, 5, 3) == 5 && median3(1, 5, 3) == 3 && isnan(NAN) && isinf(INFINITY) && !isfinite(INFINITY));   /* 30 */
-        float x = 1; float2 y; both(x, y); ok(x == 2 && y.y == 2 && y.x == 2);
+        float ray_data = 1; float x = ray_data; float2 y; both(x, y); ok(x == 2 && y.y == 2 && y.x == 2);
         int e; float f = frexp(8.0, e); ok(f == 0.5 && e == 4);
         array<float, 4> a = {{1, 2, 3, 4}}; ok(a[2] == 3 && a.size() == 4);
         uint3 u = uint3(float3(1.9, 2.1, 3)); ok(all(u == uint3(1, 2, 3)) && all(u.xyz.zy == uint2(3, 2)));
         ok(all(max(float2(1, 4), 2.0) == float2(2, 4)) && all(-v == 0 - v) && all(~uint2(0) == uint2(UINT_MAX)));
         float none = as_type<float>(p.c.x * 0x7fc00000u);           /* 36: a NaN the compiler does not see */
         ok(isnan(none) && clamp(none, 0.0, 1.0) == 0 && max(2.0, none) == 2 && all(saturate(float3(none, 2, 0.5)) == float3(0, 1, 0.5)));
+        packed_int3 whole = packed_int3(1, -2, 3);                  /* packed vectors of other types */
+        ok(all(float3(whole) == float3(1, -2, 3)) && all(float3(packed_float3(whole)) == float3(1, -2, 3)) && all(uint2(packed_float2(1.5, 2)) == uint2(1, 2)));
+        Texel t; t.xy = uint2(4, 5); t.rg = float2(1, 2); t.rg.x = 3;   /* fields named like swizzles */
+        ok(all(sum_of(int3(1, 2, 3), int3(4)) == int2(5, 6)) && t.x + t.y == 9 && all(t.xy + 1 == uint2(5, 6)) && all(t.rg == float2(3, 2)));
+        float3 c[2]; c[0].xy = c[1].yx = float2(1, 2); ok(all(c[0].xy == float2(1, 2)) && all(c[1].xy == float2(2, 1)));
         ok(VALUE == 7);
         out[2] = n;
     });
@@ -116,6 +123,11 @@ static NSString *const constants = SOURCE(
 
 static NSString *const groups = SOURCE(
     template<typename T> T most(threadgroup T &at, T v) { return atomic_fetch_max_explicit((threadgroup _atomic<T> *)&at, v, memory_order_relaxed); }
+    struct Holder {
+        threadgroup uint (&held)[16];
+        Holder(threadgroup uint (&h)[16]) : held(h) {}
+        void add(uint i, uint v) { held[i] += v; }
+    };
     kernel void groups(device atomic_uint *total [[buffer(0)]], device uint *out [[buffer(1)]], threadgroup uint *shared [[threadgroup(0)]],
                        uint3 at [[thread_position_in_grid]], uint3 local [[thread_position_in_threadgroup]],
                        uint i [[thread_index_in_threadgroup]], uint3 group [[threadgroup_position_in_grid]],
@@ -129,6 +141,12 @@ static NSString *const groups = SOURCE(
         most(highest, at.x);
         threadgroup_barrier(mem_flags::mem_threadgroup);
         atomic_fetch_add_explicit(total, 1, memory_order_relaxed);
+        threadgroup uint own[16];
+        own[i] = 1;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        Holder(own).add(i, i);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (own[(i + 1) % count.x] != (i + 1) % count.x + 1) sum = 0;
         out[at.x] = sum * 1000 + highest + group.x * 100000;
     });
 
@@ -164,7 +182,7 @@ int main(int argc, char **argv) {
     const uint32_t *w = out.contents;
     for (uint32_t i = 0; i < w[2]; i++)
         if (w[i / 32] >> (i % 32) & 1) printf("FAIL language check %u\n", i);
-    CHECK(w[2] == 38 && !w[0] && !w[1]);
+    CHECK(w[2] == 41 && !w[0] && !w[1]);
 
     /* function constants: the slots the buffers are in, an argument that is there or not */
     lib = compile(constants, nil);

@@ -51,6 +51,7 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 typedef NS_ENUM(NSUInteger, NSEventType) {
     NSEventTypeLeftMouseDown = 1, NSEventTypeLeftMouseUp = 2,
     NSEventTypeRightMouseDown = 3, NSEventTypeRightMouseUp = 4,
+    NSEventTypeOtherMouseDown = 25, NSEventTypeOtherMouseUp = 26, NSEventTypeOtherMouseDragged = 27,
     NSEventTypeMouseMoved = 5, NSEventTypeLeftMouseDragged = 6, NSEventTypeRightMouseDragged = 7,
     NSEventTypeMouseEntered = 8, NSEventTypeMouseExited = 9,
     NSEventTypeKeyDown = 10, NSEventTypeKeyUp = 11, NSEventTypeFlagsChanged = 12,

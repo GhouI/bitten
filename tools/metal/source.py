@@ -81,8 +81,8 @@ def swizzles(n):
                 elements = ', '.join('xyzw'[i] for i in pick)
                 puts = ' '.join('%s = v.%s;' % ('xyzw'[i], 'xyzw'[j]) for j, i in enumerate(pick))
                 out.append('BN_FN constexpr vec<T, %d> bn_g_%s() const { return BN_CONST ? vec<T, %d>(%s) : bn_shuffle<%s>(); } '
-                           'BN_FN void bn_p_%s(vec<T, %d> v) { %s } __declspec(property(get=bn_g_%s, put=bn_p_%s)) vec<T, %d> %s;'
-                           % (k, name, k, elements, ', '.join(map(str, pick)), name, k, puts, name, name, k, name))
+                           'BN_FN vec<T, %d> bn_p_%s(vec<T, %d> v) { %s return v; } __declspec(property(get=bn_g_%s, put=bn_p_%s)) vec<T, %d> %s;'
+                           % (k, name, k, elements, ', '.join(map(str, pick)), k, name, k, puts, name, name, k, name))
     return ''.join(out)
 
 
@@ -147,7 +147,7 @@ TOKEN = re.compile(r'''(?P<line>^\#[^\n]*)|(?P<space>\s+|//[^\n]*|/\*.*?\*/)|(?P
 |(?P<num>(?:0[xX][0-9a-fA-F']+[uUlL]*|(?:\d[\d']*\.?\d*|\.\d+)(?:[eE][+-]?\d+)?[a-zA-Z0-9_]*))
 |(?P<id>[A-Za-z_]\w*)|(?P<op>::|->|\+\+|--|<<=|>>=|&&|\|\||[-+*/%&|^!=<>]=|.)''', re.M | re.S | re.X)
 OPEN = {'(': ')', '[': ']', '{': '}'}
-SPACES = {'device', 'thread', 'threadgroup', 'constant', 'threadgroup_imageblock', 'ray_data', 'object_data'}
+SPACES = {'device', 'thread', 'threadgroup', 'constant', 'threadgroup_imageblock'}
 ASSIGNS = {'=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>=', '++', '--'}
 SWIZZLE = re.compile(r'[xyzw]{2,4}$|[rgba]{2,4}$')
 STAGES = {'vertex': 'BN_VERTEX', 'fragment': 'BN_FRAGMENT', 'kernel': 'BN_KERNEL'}
@@ -179,6 +179,10 @@ class Source:
         """The indices of the tokens in [a, b) that are not space."""
         return [i for i in range(a, b) if self.kind[i] not in ('space', 'line') and self.text[i]]
 
+    def after(self, i):
+        """The text of the next token that is not space."""
+        return next((self.text[j] for j in range(i + 1, len(self.text)) if self.kind[j] not in ('space', 'line') and self.text[j]), '')
+
     def blank(self, a, b):
         for i in range(a, b):
             if self.kind[i] != 'line':
@@ -206,6 +210,7 @@ class Program:
     def __init__(self, text):
         self.s = Source(text)
         self.records = {}      # qualified name -> [Declared]
+        self.unnamed = {}      # the same -> names like swizzles in unnamed records inside it
         self.aliases = {}
         self.entries = []      # (stage, name, scope, return type, [Declared], attributes)
         self.constants = []    # function constants: Declared
@@ -312,7 +317,14 @@ class Program:
         self.records['::'.join(inner)] = []
         if texts[at] == 'class':
             s.text[brace] = '{public:'
-        self.scope(brace + 1, s.match.get(brace, brace), inner, 'record')
+        close = s.match.get(brace, brace)
+        self.scope(brace + 1, close, inner, 'record')
+        names = self.unnamed.pop('::'.join(inner), []) + [f.name for f in self.records['::'.join(inner)] if SWIZZLE.match(f.name)]
+        if not name and s.after(close) == ';':     # its fields are the outer record's
+            self.unnamed.setdefault('::'.join(path), []).extend(names)
+        elif names and close != brace:
+            s.text[close] = ''.join('constexpr auto &bn_g_%s() { return %s; } constexpr const auto &bn_g_%s() const { return %s; } '
+                                    % (n, n, n, n) for n in dict.fromkeys(names)) + s.text[close]
 
     def declared(self, a, b):
         """The name, type and attributes in [a, b), one declarator."""
@@ -460,9 +472,8 @@ class Program:
     def words(self):
         """Take out address spaces, make a number without a suffix a float, and
         read swizzles with a call: clang finds no operators for two properties in
-        a template."""
+        a template. A record with a field of such a name has the call too."""
         s = self.s
-        fields = {f.name for r in self.records.values() for f in r}
         order = s.solid(0, len(s.text))
         following = dict(zip(order, order[1:]))
         previous = ''
@@ -481,7 +492,7 @@ class Program:
                     s.text[i] = 'static __thread'   # one group runs on one thread
                 else:
                     s.text[i] = ''
-            elif kind == 'id' and previous in ('.', '->') and SWIZZLE.match(text) and text not in fields:
+            elif kind == 'id' and previous in ('.', '->') and SWIZZLE.match(text):
                 if i in following and s.text[following[i]] not in ASSIGNS:
                     s.text[i] = 'bn_g_%s()' % text
             elif kind == 'id' and text == 'is_function_constant_defined':
@@ -494,6 +505,8 @@ class Program:
         s = self.s
         for j in s.solid(i + 1, len(s.text)):
             if s.text[j] in ('*', '&'):
+                return False
+            if s.text[j] == '(' and s.after(j) in ('*', '&'):   # T (&name)[n]
                 return False
             if s.text[j] in (';', '=', '[', ',', '{', '(', ')'):
                 return s.text[j] != ')'
@@ -624,7 +637,9 @@ class Entry:
         known = next((KNOWN[stage][k] for k in a if k in KNOWN[stage]), None)
         if known:
             return '%s(%s)' % (want, known)
-        if stage == 'fragment' and ('user' in a or any(k in FRAGMENT_VECTORS for k in a)):
+        if stage == 'fragment' and not d.pointer and not d.reference and any('color' in f.attributes for f in self.p.fields(d.type, self.path) or []):
+            return self.stage_in(d, var, want)
+        if stage == 'fragment' and ('user' in a or 'color' in a or any(k in FRAGMENT_VECTORS for k in a)):
             self.do('%s %s{};' % (want, var))
             self.fragment_field(var, want, d)
             return var
@@ -695,7 +710,10 @@ class Entry:
             self.do('%s = %s;' % (target, plain))
         elif vector:
             self.do('bn_set(%s, %s);' % (target, vector))
-        elif not any(k in a for k in ('point_size', 'clip_distance', 'color')):
+        elif 'color' in a:
+            self.do('if (%s) bn_set(%s, in->color[%s]);' % (active(a), target, a['color']))
+            self.say('if (%s) d->reads_color |= 1u << (%s);' % (active(a), a['color']))
+        elif not any(k in a for k in ('point_size', 'clip_distance')):
             self.do('bn_set(%s, in->varyings + (%s));' % (target, self.varying(t, f)))
 
     def vertex_output(self, value, t, f):

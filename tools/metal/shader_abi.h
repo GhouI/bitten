@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 /* Part of the shader cache's key: raise it when anything here changes. */
-#define BN_SHADER_ABI 1
+#define BN_SHADER_ABI 2
 
 #define BN_BUFFERS 31
 #define BN_TEXTURES 128
@@ -83,6 +83,7 @@ struct bn_fragment_in {
     float position[4], point_coord[2], barycentric[3];
     uint32_t front_facing, primitive_id, sample_id, sample_mask, layer, viewport;
     const uint32_t *varyings;
+    uint32_t color[BN_COLORS][4];     /* what the targets hold, for the ones in reads_color */
 };
 struct bn_fragment_out {
     uint32_t color[BN_COLORS][4];     /* floats or integers, as the target is */
@@ -132,6 +133,7 @@ struct bn_shader_desc {
     struct bn_attribute attributes[BN_ATTRIBUTES];
     int32_t attribute_count;
     uint32_t color_mask;              /* the colour outputs written */
+    uint32_t reads_color;             /* and those the shader reads as [[color(n)]] inputs */
     uint8_t writes_depth, writes_stencil, writes_sample_mask, writes_layer, writes_viewport, writes_point_size;
     uint8_t clip_count, early_tests, returns_position;
     uint32_t group_size[3], max_group_threads;

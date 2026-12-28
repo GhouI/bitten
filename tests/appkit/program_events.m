@@ -2,6 +2,7 @@
 // starts while the program waits for an event still gets its own, a tracking
 // area whose owner is no responder leaves cursor updates to the view under the
 // mouse, and a framework's window controller finds its nib in the framework.
+// Also the middle button, which is not the left one.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <stdio.h>
@@ -19,8 +20,12 @@ typedef struct _NSModalSession *NSModalSession;
 
 @interface ClickView : NSView
 @property int clicks, cursorUpdates;
+@property NSInteger middle;       /* a digit for each middle button event: down 1, dragged 2, up 3 */
 @end
 @implementation ClickView
+- (void)otherMouseDown:(NSEvent *)event { self.middle = self.middle * 10 + (event.buttonNumber == 2 ? 1 : 9); }
+- (void)otherMouseDragged:(NSEvent *)event { self.middle = self.middle * 10 + 2; }
+- (void)otherMouseUp:(NSEvent *)event { self.middle = self.middle * 10 + 3; }
 - (void)mouseDown:(NSEvent *)event { self.clicks++; }
 - (void)cursorUpdate:(NSEvent *)event { self.cursorUpdates++; }
 @end
@@ -57,6 +62,10 @@ int main(void) {
         ClickView *view = [[ClickView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
         w.contentView = view;
         [w makeKeyAndOrderFront:nil];
+        [w sendEvent:mouse(NSEventTypeOtherMouseDown, w)];
+        [w sendEvent:mouse(NSEventTypeOtherMouseDragged, w)];
+        [w sendEvent:mouse(NSEventTypeOtherMouseUp, w)];
+        CHECK(view.middle == 123 && view.clicks == 0);
 
         __block int inModal = -1;
         [NSTimer scheduledTimerWithTimeInterval:0.02 repeats:NO block:^(NSTimer *t) {
