@@ -404,6 +404,7 @@ void bn_layout_view_removed(NSView *view, NSView *from) {
 /* Constraints a view adds to the pass itself (stack views). */
 - (NSArray<NSLayoutConstraint *> *)_bn_generatedConstraints { return nil; }
 - (BOOL)_bn_getInsets:(NSEdgeInsets *)insets ofSubview:(NSView *)v { return NO; }
+- (NSView *)_bn_baselineViewLast:(BOOL)last { return nil; }
 - (BOOL)translatesAutoresizingMaskIntoConstraints {
     NSNumber *n = assoc(self, &k_tamic);
     return n ? n.boolValue : YES;

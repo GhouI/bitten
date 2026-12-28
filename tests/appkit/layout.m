@@ -258,6 +258,52 @@ static void sizes_across_a_stack(void) {
     CHECK(fabs(plain.frame.size.width - stack.frame.size.width) < 0.6);
 }
 
+/* A row is as tall as the column in it, not pulled toward its short label;
+ * the column's baseline is that of its first view. */
+static void rows_of_a_form(void) {
+    NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 500, 400)];
+    NSStackView *form = [NSStackView new];
+    form.translatesAutoresizingMaskIntoConstraints = NO;
+    form.orientation = NSUserInterfaceLayoutOrientationVertical;
+    form.alignment = NSLayoutAttributeLeading;
+    [form setHuggingPriority:1000 forOrientation:NSLayoutConstraintOrientationVertical];
+    for (int i = 0; i < 2; i++) {
+        NSStackView *column = [NSStackView new], *row = [NSStackView new];
+        column.orientation = NSUserInterfaceLayoutOrientationVertical;
+        column.alignment = NSLayoutAttributeLeading;
+        [column setHuggingPriority:1000 forOrientation:NSLayoutConstraintOrientationVertical];
+        for (NSString *title in @[ @"First", @"Second", @"Third" ])
+            [column addArrangedSubview:[NSButton checkboxWithTitle:title target:nil action:NULL]];
+        NSTextField *label = [NSTextField labelWithString:@"Options:"];
+        [label setContentHuggingPriority:749 forOrientation:NSLayoutConstraintOrientationVertical];
+        row.alignment = i ? NSLayoutAttributeCenterY : NSLayoutAttributeFirstBaseline;
+        [row setHuggingPriority:750 forOrientation:NSLayoutConstraintOrientationVertical];
+        [row addArrangedSubview:label];
+        [row addArrangedSubview:column];
+        [label.firstBaselineAnchor constraintEqualToAnchor:column.arrangedSubviews[0].firstBaselineAnchor].active = YES;
+        [form addArrangedSubview:row];
+    }
+    [host addSubview:form];
+    [form.leadingAnchor constraintEqualToAnchor:host.leadingAnchor].active = YES;
+    [form.topAnchor constraintEqualToAnchor:host.topAnchor].active = YES;
+    [host layoutSubtreeIfNeeded];
+    for (NSStackView *row in form.arrangedSubviews) {
+        NSTextField *label = row.arrangedSubviews[0];
+        NSStackView *column = row.arrangedSubviews[1];
+        CGFloat tall = 0;
+        for (NSView *b in column.arrangedSubviews) {
+            CHECK(fabs(b.frame.size.height - b.intrinsicContentSize.height) < 0.6);
+            tall += b.frame.size.height;
+        }
+        CHECK(fabs(column.frame.size.height - tall - 2 * column.spacing) < 0.6);
+        CHECK(fabs(row.frame.size.height - column.frame.size.height) < 3);
+        NSView *first = column.arrangedSubviews[0];
+        CGFloat labelLine = NSMaxY([label convertRect:label.bounds toView:host]) - label.firstBaselineOffsetFromTop;
+        CGFloat firstLine = NSMaxY([first convertRect:first.bounds toView:host]) - first.firstBaselineOffsetFromTop;
+        CHECK(fabs(labelLine - firstLine) < 0.6);
+    }
+}
+
 /* A label that wraps is as tall as its text is in the width it is given. */
 static void wrapped_text(void) {
     NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 120, 300)];
@@ -572,6 +618,7 @@ int main(void) {
     hugging();
     wrapped_text();
     sizes_across_a_stack();
+    rows_of_a_form();
     leaving_views();
     scrolled_content();
     boxed_content();

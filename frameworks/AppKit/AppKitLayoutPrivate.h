@@ -15,6 +15,8 @@
 @interface NSView (BNLayoutPrivate)
 - (NSMutableArray *)_bn_constraintStore;
 - (NSArray<NSLayoutConstraint *> *)_bn_generatedConstraints;
+/* The view inside this one whose baseline is its own (stack views), or nil. */
+- (NSView *)_bn_baselineViewLast:(BOOL)last;
 /* Whether the view keeps `v` at these distances from its own edges. */
 - (BOOL)_bn_getInsets:(NSEdgeInsets *)insets ofSubview:(NSView *)v;
 @end
