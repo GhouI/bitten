@@ -1,9 +1,9 @@
 /* ImageIO's image sources over the decoders here: PNG (png.c), baseline JPEG
- * (jpeg.c) and TIFF (tiff.c), which may hold several images. A source
- * holds the file's bytes; images are decoded when asked for. Other formats
- * are recognised by their signature (so the type is right) but decode to
- * nothing: their status is kCGImageStatusUnknownType. Thumbnails are the
- * full image. */
+ * (jpeg.c), JPEG 2000 (jpeg2000.c) and TIFF (tiff.c), which may hold several
+ * images. A source holds the file's bytes; images are decoded when asked
+ * for. Other formats are recognised by their signature (so the type is
+ * right) but decode to nothing: their status is kCGImageStatusUnknownType.
+ * Thumbnails are the full image. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,6 +82,7 @@ static const char *type_of(const struct cg_image_source *s) {
     size_t n = s->length;
     if (n >= 8 && !memcmp(b, "\x89PNG\r\n\x1a\n", 8)) return "public.png";
     if (n >= 3 && b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff) return "public.jpeg";
+    if (cg_is_jpeg2000(b, n)) return "public.jpeg-2000";
     if (n >= 6 && (!memcmp(b, "GIF87a", 6) || !memcmp(b, "GIF89a", 6))) return "com.compuserve.gif";
     if (n >= 4 && (!memcmp(b, "II*\0", 4) || !memcmp(b, "MM\0*", 4))) return "public.tiff";
     if (n >= 2 && !memcmp(b, "BM", 2)) return "com.microsoft.bmp";
@@ -99,6 +100,7 @@ static struct cg_image *decoded(struct cg_image_source *s, size_t i) {
         size_t w = 0, h = 0;
         uint8_t *rgba = cg_png_decode(s->bytes, s->length, &w, &h);
         if (!rgba) rgba = cg_jpeg_decode(s->bytes, s->length, &w, &h);
+        if (!rgba) rgba = cg_jpeg2000_decode(s->bytes, s->length, &w, &h);
         if (!rgba) rgba = cg_tiff_decode(s->bytes, s->length, i, &w, &h);
         if (rgba) {
             s->images[i] = cg_image_from_rgba(rgba, w, h);
@@ -180,8 +182,8 @@ DX_FN(CGImageSourceGetStatusAtIndex);
 /* The types it decodes. */
 static const struct cf_array *d_CGImageSourceCopyTypeIdentifiers(void) {
     const void *types[] = {d___CFStringMakeConstantString("public.png"), d___CFStringMakeConstantString("public.jpeg"),
-                           d___CFStringMakeConstantString("public.tiff")};
-    return d_CFArrayCreate(NULL, types, 3, &d_kCFTypeArrayCallBacks);
+                           d___CFStringMakeConstantString("public.tiff"), d___CFStringMakeConstantString("public.jpeg-2000")};
+    return d_CFArrayCreate(NULL, types, 4, &d_kCFTypeArrayCallBacks);
 }
 DX_FN(CGImageSourceCopyTypeIdentifiers);
 
