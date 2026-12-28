@@ -373,6 +373,66 @@ static int exec_login(char *const argv[], char *const envp[]) {
     return exec_any(prog, nargv, env);
 }
 
+/* Linux programs, such as a shell given a command line, may start a Mach-O
+ * program in turn. The kernel cannot, so they get a library that hands
+ * those to mrun (src/preload/exec.c), found next to mrun or installed. */
+static const char *preload_path(void) {
+    static char found[PATH_MAX];
+    static int checked;
+    if (!checked) {
+        const char *l = dx_loader_path(), *slash = strrchr(l, '/');
+        int n = snprintf(found, sizeof found, "%.*s/libbitten-exec.so", slash ? (int)(slash - l) : 0, l);
+        if (n >= (int)sizeof found || access(found, R_OK) != 0) {
+            strcpy(found, "/usr/local/lib/bitten/libbitten-exec.so");
+            if (access(found, R_OK) != 0) found[0] = 0;
+        }
+        checked = 1;
+    }
+    return found[0] ? found : NULL;
+}
+static int exec_native(const char *path, char *const argv[], char *const envp[]) {
+    const char *lib = preload_path(), *loader = dx_loader_path(), *others = "";
+    if (!lib) return execve(path, argv, envp);
+    int n = count_args(envp), k = 0;
+    char **env = alloca((n + 3) * sizeof(char *));
+    for (int i = 0; i < n; i++) {
+        if (!strncmp(envp[i], "BITTEN_LOADER=", 14)) continue;
+        if (!strncmp(envp[i], "LD_PRELOAD=", 11)) others = envp[i] + 11;
+        else env[k++] = envp[i];
+    }
+    size_t pl = strlen(lib) + strlen(others) + 13, ll = strlen(loader) + 15;
+    char *pre = alloca(pl), *ldr = alloca(ll);
+    snprintf(pre, pl, "LD_PRELOAD=%s%s%s", lib, *others ? ":" : "", others);
+    snprintf(ldr, ll, "BITTEN_LOADER=%s", loader);
+    env[k++] = pre;
+    env[k++] = ldr;
+    env[k] = NULL;
+    return execve(path, argv, env);
+}
+
+/* The same for a command line system() or popen() is about to give the
+ * shell: one that starts the real shell with the library (malloced). */
+static char *quoted(char *o, const char *s) {
+    *o++ = '\'';
+    for (; *s; s++) {
+        if (*s == '\'') o = stpcpy(o, "'\\''");
+        else *o++ = *s;
+    }
+    *o++ = '\'';
+    return o;
+}
+char *dx_shell_command(const char *cmd) {
+    const char *lib = preload_path(), *loader = dx_loader_path();
+    if (!lib) return strdup(cmd);
+    char *out = malloc(4 * (strlen(cmd) + strlen(lib) + strlen(loader)) + 128);
+    if (!out) return NULL;
+    char *o = quoted(stpcpy(out, "LD_PRELOAD="), lib);
+    o = quoted(stpcpy(o, "${LD_PRELOAD:+:$LD_PRELOAD} BITTEN_LOADER="), loader);
+    o = quoted(stpcpy(o, " exec /bin/sh -c "), cmd);
+    *o = 0;
+    return out;
+}
+
 static int exec_any(const char *path, char *const argv[], char *const envp[]) {
     char pbuf[PATH_MAX];
     const char *p = dx_path(path, pbuf, sizeof pbuf);
@@ -388,7 +448,7 @@ static int exec_any(const char *path, char *const argv[], char *const envp[]) {
         nargv[k] = NULL;
         return execve(dx_loader_path(), nargv, envp);
     }
-    if (!dx_is_macho_file(p)) return execve(p, argv, envp);
+    if (!dx_is_macho_file(p)) return exec_native(p, argv, envp);
     int n = count_args(argv);
     char **nargv = alloca((n + 6) * sizeof(char *));
     int k = 0;
@@ -464,7 +524,10 @@ static int d_execlp(const char *file, const char *arg0, ...) {
 DX_FN(execlp);
 
 static int d_system(const char *cmd) {
-    int r = system(cmd);
+    char *with_lib = cmd ? dx_shell_command(cmd) : NULL;
+    if (cmd && !with_lib) return DX_RET(-1);
+    int r = system(with_lib);
+    free(with_lib);
     return r < 0 ? DX_RET(r) : dx_wait_status_from_host(r);
 }
 DX_FN(system);
