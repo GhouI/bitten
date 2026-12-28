@@ -9,7 +9,7 @@
 
 NSString *bn_bullets(NSUInteger n) { return [@"" stringByPaddingToLength:n withString:@"\u2022" startingAtIndex:0]; }
 
-static const char kEditor, kSecureEditor, kEndSends, kClip;
+static const char kEditor, kSecureEditor, kEndSends, kClip, kGiven;
 
 @implementation NSWindow (BittenFieldEditor)
 - (NSText *)fieldEditor:(BOOL)create forObject:(id)object {
@@ -46,6 +46,20 @@ static const char kEditor, kSecureEditor, kEndSends, kClip;
     NSEdgeInsets e = [self _bn_insets];
     NSRect b = self.bounds;
     return NSMakeRect(e.left, e.top, MAX(0, b.size.width - e.left - e.right), MAX(0, b.size.height - e.top - e.bottom));
+}
+/* Puts a value set while the field is edited in its editor. */
+- (void)_bn_showInEditor:(NSString *)string {
+    NSTextView *e = [self _bn_editor];
+    if (!e) return;
+    objc_setAssociatedObject(self, &kGiven, string ?: @"", OBJC_ASSOCIATION_COPY_NONATOMIC);
+    if ([e.string isEqualToString:string ?: @""]) return;
+    e.string = string ?: @"";
+    [self _bn_layOutEditor];
+}
+/* Whether the editor's text is no longer what the field gave it. */
+- (BOOL)_bn_isEdited {
+    NSTextView *e = [self _bn_editor];
+    return e && ![e.string isEqualToString:objc_getAssociatedObject(self, &kGiven) ?: @""];
 }
 /* The editor is as wide as its text, in a clip the size of the field's
  * text area that follows the insertion point. */
@@ -90,6 +104,7 @@ static const char kEditor, kSecureEditor, kEndSends, kClip;
     if ([f respondsToSelector:@selector(editingStringForObjectValue:)] && text.length)
         text = [f editingStringForObjectValue:self.objectValue] ?: text;
     e.string = text;
+    objc_setAssociatedObject(self, &kGiven, text, OBJC_ASSOCIATION_COPY_NONATOMIC);
     clip.documentView = e;
     [self addSubview:clip];
     objc_setAssociatedObject(self, &kClip, clip, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -140,7 +155,7 @@ static const char kEditor, kSecureEditor, kEndSends, kClip;
 /* The value typed so far, without ending editing. */
 - (void)validateEditing {
     NSTextView *e = [self _bn_editor];
-    if (e) [self _bn_takeEdited:e.string];
+    if ([self _bn_isEdited]) [self _bn_takeEdited:e.string];
 }
 - (BOOL)abortEditing {
     NSTextView *e = [self _bn_editor];
@@ -206,7 +221,7 @@ static const char kEditor, kSecureEditor, kEndSends, kClip;
     NSTextView *e = [self _bn_editor];
     if (!e) return;
     NSInteger movement = [n.userInfo[@"NSTextMovement"] integerValue];
-    if (self.isEditable) [self _bn_takeEdited:e.string];
+    if (self.isEditable && [self _bn_isEdited]) [self _bn_takeEdited:e.string];
     [self _bn_tell:@selector(controlTextDidEndEditing:) name:NSControlTextDidEndEditingNotification
               info:@{@"NSTextMovement" : @(movement)}];
     [self _bn_removeEditor];

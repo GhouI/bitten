@@ -19,6 +19,7 @@ NSString *bn_bullets(NSUInteger n);
 - (NSRect)_bn_rectForIndex:(NSUInteger)index;
 - (NSSize)_bn_textSize;
 - (void)_bn_detachAsFieldEditor;
+- (void)_bn_forceEndEditing;
 - (void)delete:(id)sender;
 @end
 
@@ -26,6 +27,8 @@ NSString *bn_bullets(NSUInteger n);
 - (NSEdgeInsets)_bn_insets;
 - (NSTextView *)_bn_editor;
 - (void)_bn_layOutEditor;
+- (void)_bn_showInEditor:(NSString *)string;
+- (BOOL)_bn_isEdited;
 - (void)_bn_editingEndedBy:(NSInteger)movement in:(NSWindow *)window;
 - (void)_bn_setSendsActionOnEndEditing:(BOOL)b;
 - (void)textDidChange:(NSNotification *)n;

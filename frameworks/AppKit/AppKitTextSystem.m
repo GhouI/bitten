@@ -390,7 +390,7 @@ static NSTextInputContext *current_context;
     BOOL _editable, _selectable, _rich, _drawsBackground, _allowsUndo, _hResizable, _vResizable, _fieldEditor,
         _usesFindBar, _importsGraphics, _continuousSpellChecking;
     __weak id<NSTextViewDelegate> _delegate;
-    BOOL _secure, _editing, _ending;
+    BOOL _secure, _editing, _ending, _forced;
     NSInteger _movement;               /* what is ending the editing */
     _BNTextUndo *_typingUndo; /* the open "Typing" step, extended while typing continues */
 }
@@ -555,6 +555,12 @@ static NSTextInputContext *current_context;
     _typingUndo = nil;
     _editing = NO;
 }
+/* Ends editing whatever the delegate says: what was typed is taken as it is. */
+- (void)_bn_forceEndEditing {
+    _forced = YES;
+    [self resignFirstResponder];
+    _forced = NO;
+}
 /* Editing ends when the view gives first responder up: its delegate may
  * refuse, and is told what ended it. */
 - (BOOL)resignFirstResponder {
@@ -562,7 +568,7 @@ static NSTextInputContext *current_context;
     id d = _delegate;
     NSInteger movement = _movement;
     if (_fieldEditor || _editing) {
-        if (_editable && [d respondsToSelector:@selector(textShouldEndEditing:)] &&
+        if (_editable && !_forced && [d respondsToSelector:@selector(textShouldEndEditing:)] &&
             !((BOOL (*)(id, SEL, id))objc_msgSend)(d, @selector(textShouldEndEditing:), self)) {
             _movement = 0;
             return NO;

@@ -113,6 +113,31 @@ int main(void) {
         [(NSTextView *)b.currentEditor insertText:@"%" replacementRange:NSMakeRange(NSNotFound, 0)];
         CHECK([w makeFirstResponder:nil] && [b.objectValue isEqual:@0.4] && [b.stringValue isEqualToString:@"40%"]);
 
+        /* Numbers follow the typing, and giving up brings the old one back. */
+        b.formatter = nil;
+        b.integerValue = 10;
+        [w makeFirstResponder:b];
+        CHECK(b.integerValue == 10 && [b.objectValue isEqual:@10]);
+        [(NSTextView *)b.currentEditor insertText:@"20" replacementRange:NSMakeRange(NSNotFound, 0)];
+        CHECK(b.integerValue == 20 && [b.objectValue isEqual:@"20"]);
+        [b abortEditing];
+        CHECK(b.integerValue == 10);
+
+        /* An attributed value set meanwhile shows, and outlives the editing. */
+        [w makeFirstResponder:b];
+        b.objectValue = [[NSAttributedString alloc] initWithString:@"styled" attributes:@{@"mark" : @1}];
+        CHECK([b.currentEditor.string isEqualToString:@"styled"] && [b.stringValue isEqualToString:@"styled"]);
+        CHECK([w makeFirstResponder:nil] && [b.stringValue isEqualToString:@"styled"]);
+        CHECK([b.attributedStringValue attribute:@"mark" atIndex:0 effectiveRange:NULL]);
+
+        /* The window can end editing that the delegate would keep going. */
+        [w makeFirstResponder:a];
+        [(NSTextView *)a.currentEditor insertText:@"forced" replacementRange:NSMakeRange(NSNotFound, 0)];
+        l.refuse = YES;
+        [w endEditingFor:a];
+        l.refuse = NO;
+        CHECK(!a.currentEditor && w.firstResponder == w && [a.stringValue isEqualToString:@"forced"]);
+
         /* A password field has an editor of its own that copies nothing. */
         NSSecureTextField *s = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(10, 50, 100, 22)];
         [w.contentView addSubview:s];

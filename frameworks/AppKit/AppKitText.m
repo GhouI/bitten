@@ -390,11 +390,17 @@ static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BO
 - (void)setStringValue:(NSString *)s {
     _attributed = nil;
     [super setStringValue:s];
-    NSTextView *e = [self _bn_editor];
-    if (e && ![e.string isEqualToString:s ?: @""]) {
-        e.string = s ?: @"";
-        [self _bn_layOutEditor];
-    }
+    [self _bn_showInEditor:s];
+}
+/* What has been typed so far counts; until then the value is the one set. */
+- (id)objectValue {
+    if (![self _bn_isEdited]) return [super objectValue];
+    NSString *typed = self.stringValue;
+    id value = nil, f = self.formatter;
+    if ([f respondsToSelector:@selector(getObjectValue:forString:errorDescription:)] &&
+        [f getObjectValue:&value forString:typed errorDescription:NULL] && value)
+        return value;
+    return typed;
 }
 - (NSAttributedString *)attributedStringValue {
     return _attributed ?: [[NSAttributedString alloc] initWithString:self.stringValue
@@ -404,6 +410,7 @@ static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BO
 - (void)setAttributedStringValue:(NSAttributedString *)a {
     [super setStringValue:a.string ?: @""];
     _attributed = [a copy];
+    [self _bn_showInEditor:a.string];
     self.needsDisplay = YES;
 }
 - (BOOL)isFlipped { return YES; }
