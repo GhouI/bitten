@@ -71,6 +71,9 @@ long CTLineGetStringIndexForPosition(Ref, CGPoint);
 void CTLineDraw(Ref, void *);
 extern Ref kCTFontAttributeName, kCTForegroundColorAttributeName;
 
+extern Ref kCTFontURLAttribute;
+Ref CFURLGetString(Ref);
+extern Ref kCTFontSizeAttribute;
 static Ref S(const char *s) { return CFStringCreateWithCString(0, s, 0x08000100); }
 
 static Ref attributed(const char *text, Ref font, Ref color) {
@@ -101,6 +104,10 @@ int main(void) {
         const void *k[] = {kCTFontFamilyNameAttribute}, *v[] = {S("menlo")};
         Ref d = CTFontDescriptorCreateWithAttributes(CFDictionaryCreate(0, k, v, 1, kCFTypeDictionaryKeyCallBacks,
                                                                         kCFTypeDictionaryValueCallBacks));
+        /* a descriptor answers for the font it stands for: its file, too */
+        Ref file = CTFontDescriptorCopyAttribute(d, kCTFontURLAttribute);
+        CHECK(file && CFStringGetLength(CFURLGetString(file)) > 0);
+        CHECK(!CTFontDescriptorCopyAttribute(d, kCTFontSizeAttribute));
         Ref m = CTFontDescriptorCreateMatchingFontDescriptors(d, 0);
         /* an Apple family gives all of its stand-in's faces, under Apple's
          * names (DejaVu Sans Mono: Book, Bold, Oblique, Bold Oblique) */

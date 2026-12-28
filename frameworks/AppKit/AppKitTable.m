@@ -2029,15 +2029,16 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
 }
 - (void)_bn_list:(id)parent level:(NSInteger)level into:(NSMutableArray *)list {
     if (level > 200) return;
-    NSInteger index = 0;
-    for (id item in [self _bn_childrenOf:parent]) {
+    NSInteger count = [self numberOfChildrenOfItem:parent];
+    for (NSInteger index = 0; index < count; index++) {
+        id item = [self child:index ofItem:parent];
         BNOutlineRow *r = [BNOutlineRow new];
         r->item = item;
         r->parent = parent;
         r->level = level;
-        r->index = index++;
+        r->index = index;
         [list addObject:r];
-        if ([_expanded containsObject:item]) [self _bn_list:item level:level + 1 into:list];
+        if (item && [_expanded containsObject:item]) [self _bn_list:item level:level + 1 into:list];
     }
 }
 - (void)_bn_listRows {
@@ -2066,6 +2067,8 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
 }
 - (id)itemAtRow:(NSInteger)row {
     BNOutlineRow *r = [self _bn_rowAt:row];
+    /* a data source in the middle of a change may have had no item to give */
+    if (r && !r->item) r->item = [self child:r->index ofItem:r->parent];
     return r ? r->item : nil;
 }
 - (NSInteger)rowForItem:(id)item {
@@ -2101,7 +2104,8 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
     _listed = NO;
     [self _bn_listRows];
     CFMutableDictionaryRef now = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
-    for (NSUInteger i = _list.count; i--;) CFDictionarySetValue(now, (__bridge void *)_list[i]->item, (void *)(i + 1));
+    for (NSUInteger i = _list.count; i--;)
+        if (_list[i]->item) CFDictionarySetValue(now, (__bridge void *)_list[i]->item, (void *)(i + 1));
     [self _bn_renumber:^NSInteger(NSInteger row) {
         if (row >= (NSInteger)old.count) return -1;
         return (NSInteger)(intptr_t)CFDictionaryGetValue(now, (__bridge void *)old[(NSUInteger)row]->item) - 1;
