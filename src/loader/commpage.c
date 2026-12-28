@@ -9,8 +9,10 @@
 #include <cpuid.h>
 #include <errno.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/personality.h>
 #include <unistd.h>
 
 #include "dx.h"
@@ -156,13 +158,30 @@ static uint64_t probe_host_cpu_capabilities(uint8_t ncpus, uint16_t *cache_line_
     return caps;
 }
 
-void dx_commpage_init(void) {
+/* The address is just below the top of a program's memory, where the kernel
+ * may have put the stack: start over with a stack somewhere else, once. */
+static void start_over(char **argv) {
+    static const char mark[] = "BITTEN_STARTED_OVER";
+    if (getenv(mark)) return;
+    int old = personality(0xffffffff);
+    if (old != -1) personality((unsigned long)old & ~(unsigned long)ADDR_NO_RANDOMIZE);
+    setenv(mark, "1", 1);
+    execv("/proc/self/exe", argv);
+    unsetenv(mark);
+}
+
+void dx_commpage_init(char **argv) {
     void *const start = (void *)0x00007fffffe00000ULL;
     int flags = MAP_PRIVATE | MAP_ANONYMOUS;
 #ifdef MAP_FIXED_NOREPLACE
     flags |= MAP_FIXED_NOREPLACE;
 #endif
     unsigned char *page = mmap(start, COMMPAGE_SIZE, PROT_READ | PROT_WRITE, flags, -1, 0);
+    if (page == MAP_FAILED && errno == EEXIST) {
+        start_over(argv);
+        errno = EEXIST;
+    }
+    unsetenv("BITTEN_STARTED_OVER");
     if (page == MAP_FAILED) {
         dx_log(1, "cannot map Darwin commpage: %s", strerror(errno));
         return;
