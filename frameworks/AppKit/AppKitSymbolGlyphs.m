@@ -28,6 +28,11 @@ static int signs(struct pen *p, const struct sym *s) {
         ln(p, 0.8, 0.28);
         return 1;
     }
+    if (!strcmp(b, "nosign")) {
+        ring(p, 0.5, 0.5, 0.36);
+        seg(p, 0.25, 0.25, 0.75, 0.75);
+        return 1;
+    }
     if (!strcmp(b, "ellipsis")) {
         for (int i = 0; i < 3; i++) dot(p, 0.2 + 0.3 * i, 0.5, 0.075);
         return 1;
