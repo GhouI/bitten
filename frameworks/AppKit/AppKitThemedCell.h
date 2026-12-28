@@ -9,6 +9,8 @@ typedef NS_ENUM(NSInteger, BNThemedCell) {
 BOOL bn_draw_themed_cell(NSRect frame, BNThemedCell what, NSControlSize size, NSInteger state, BOOL enabled, BOOL pressed);
 /* The line around a control's face: a separator's is too faint on a window. */
 NSColor *bn_control_edge(void);
+/* How tall layout has a push button or a pop-up button of a control size. */
+CGFloat bn_push_height(NSControlSize size);
 /* What a pop-up button has at its right end, or a pull-down one (single). */
 void bn_draw_menu_arrows(NSRect frame, BOOL single, NSColor *ink);
 

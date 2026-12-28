@@ -8,6 +8,10 @@
 - (id)_bn_existingCell;
 @end
 
+CGFloat bn_push_height(NSControlSize size) {
+    return size == NSControlSizeSmall ? 17 : size == NSControlSizeMini ? 14 : size == NSControlSizeLarge ? 28 : 20;
+}
+
 static BOOL is_dark(NSColor *color) {
     NSColor *c = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
     return c && 0.3 * c.redComponent + 0.59 * c.greenComponent + 0.11 * c.blueComponent < 0.6;
@@ -227,8 +231,9 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
     NSSize i = _image && _imagePosition != NSNoImage ? _image.size : NSZeroSize;
     NSSize all = both(i, t, _imagePosition);
     CGFloat w = all.width, h = all.height;
-    if (self._bn_isCheck) return NSMakeSize(w + 20, MAX(h, 16));
+    if (self._bn_isCheck) return NSMakeSize(w + 20, MAX(h, self.controlSize == NSControlSizeRegular ? 16 : 14));
     if (!_bordered) return NSMakeSize(w + 4, h + 2);
+    if (_bezelStyle == NSBezelStylePush) return NSMakeSize(w + 24, MAX(h + 4, bn_push_height(self.controlSize)));
     return NSMakeSize(w + 24, MAX(h + 8, 22));
 }
 - (NSSize)fittingSize { return self.intrinsicContentSize; }
