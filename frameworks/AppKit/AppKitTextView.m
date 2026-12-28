@@ -189,6 +189,7 @@
 - (NSSize)textContainerInset { return _inset; }
 - (void)setTextContainerInset:(NSSize)s {
     _inset = s;
+    [self _bn_fitContainer];
     self.needsDisplay = YES;
 }
 - (NSPoint)textContainerOrigin { return NSMakePoint(_inset.width, _inset.height); }
@@ -197,6 +198,7 @@
 - (NSRange)selectedRange { return _selected; }
 - (void)setSelectedRange:(NSRange)r {
     _typingUndo = nil; /* typing elsewhere is a new step */
+    _columnX = nil;
     NSUInteger n = _storage.length;
     if (r.location > n) r.location = n;
     if (NSMaxRange(r) > n) r.length = n - r.location;
@@ -235,16 +237,20 @@
     [super viewDidMoveToSuperview];
     if ([self.superview isKindOfClass:[NSClipView class]]) [self sizeToFit];
 }
-- (void)setFrame:(NSRect)f {
-    [super setFrame:f];
+- (void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    [self _bn_fitContainer];
+}
+- (void)_bn_fitContainer {
     if (_container.widthTracksTextView)
-        _container.size = NSMakeSize(MAX(0, f.size.width - 2 * _inset.width), _container.size.height);
+        _container.size = NSMakeSize(MAX(0, self.frame.size.width - 2 * _inset.width), _container.size.height);
 }
 - (void)_bn_setSecure:(BOOL)b { _secure = b; }
-/* What is drawn: the text, or a bullet for each character of a password. */
-- (NSString *)_bn_shown { return _secure ? bn_bullets(_storage.length) : _storage.string; }
+- (BOOL)_bn_isSecure { return _secure; }
+/* The size of the text on lines of its own, however wide the view is. */
 - (NSSize)_bn_textSize {
-    NSSize s = [self._bn_shown sizeWithAttributes:self._bn_attributes];
+    NSString *shown = _secure ? bn_bullets(_storage.length) : _storage.string;
+    NSSize s = [shown sizeWithAttributes:self._bn_attributes];
     return NSMakeSize(s.width + 2 * _container.lineFragmentPadding, s.height);
 }
 - (void)_bn_detachAsFieldEditor {
@@ -422,28 +428,40 @@
 - (void)moveForward:(id)s { [self moveRight:s]; }
 - (void)moveToBeginningOfDocument:(id)s { self.selectedRange = NSMakeRange(0, 0); }
 - (void)moveToEndOfDocument:(id)s { self.selectedRange = NSMakeRange(_storage.length, 0); }
-- (NSRange)_bn_lineAt:(NSUInteger)i {
+- (NSRange)_bn_paragraphAt:(NSUInteger)i {
     NSString *str = _storage.string;
     NSUInteger start, end;
     [str getLineStart:&start end:NULL contentsEnd:&end forRange:NSMakeRange(MIN(i, str.length), 0)];
     return NSMakeRange(start, end - start);
 }
+/* The line as laid out, up to where the insertion point still is on it. */
+- (NSRange)_bn_lineAt:(NSUInteger)i {
+    NSRange para = [self _bn_paragraphAt:i], line;
+    if (!para.length) return para;
+    [_layoutManager lineFragmentRectForGlyphAtIndex:MIN(i, _storage.length - 1) effectiveRange:&line];
+    NSUInteger end = NSMaxRange(line) < NSMaxRange(para) ? NSMaxRange(line) - 1 : NSMaxRange(para);
+    return NSMakeRange(line.location, end - line.location);
+}
 - (void)moveToBeginningOfLine:(id)s { self.selectedRange = NSMakeRange([self _bn_lineAt:_selected.location].location, 0); }
 - (void)moveToEndOfLine:(id)s { self.selectedRange = NSMakeRange(NSMaxRange([self _bn_lineAt:_selected.location]), 0); }
-- (void)moveToBeginningOfParagraph:(id)s { [self moveToBeginningOfLine:s]; }
-- (void)moveToEndOfParagraph:(id)s { [self moveToEndOfLine:s]; }
+- (void)moveToBeginningOfParagraph:(id)s { self.selectedRange = NSMakeRange([self _bn_paragraphAt:_selected.location].location, 0); }
+- (void)moveToEndOfParagraph:(id)s { self.selectedRange = NSMakeRange(NSMaxRange([self _bn_paragraphAt:_selected.location]), 0); }
+/* To the line above or below, as near as it has a place to the x the
+ * first of several such moves began at. */
+- (void)_bn_moveToY:(CGFloat)y from:(NSRect)caret {
+    NSNumber *x = _columnX ?: @(caret.origin.x);
+    self.selectedRange = NSMakeRange([self _bn_indexForPoint:NSMakePoint(x.doubleValue, y)], 0);
+    _columnX = x;
+}
 - (void)moveUp:(id)s {
-    NSRange line = [self _bn_lineAt:_selected.location];
-    if (line.location == 0) return [self moveToBeginningOfDocument:s];
-    NSRange prev = [self _bn_lineAt:line.location - 1];
-    self.selectedRange = NSMakeRange(prev.location + MIN(_selected.location - line.location, prev.length), 0);
+    NSRect caret = [self _bn_rectForIndex:_selected.location];
+    if (caret.origin.y <= self.textContainerOrigin.y) return [self moveToBeginningOfDocument:s];
+    [self _bn_moveToY:caret.origin.y - 1 from:caret];
 }
 - (void)moveDown:(id)s {
-    NSRange line = [self _bn_lineAt:_selected.location];
-    NSUInteger next = NSMaxRange(line) + 1;
-    if (next > _storage.length) return [self moveToEndOfDocument:s];
-    NSRange n = [self _bn_lineAt:next];
-    self.selectedRange = NSMakeRange(n.location + MIN(_selected.location - line.location, n.length), 0);
+    NSRect caret = [self _bn_rectForIndex:NSMaxRange(_selected)];
+    if (NSMaxY(caret) >= NSMaxY([self _bn_rectForIndex:_storage.length])) return [self moveToEndOfDocument:s];
+    [self _bn_moveToY:NSMaxY(caret) + 1 from:caret];
 }
 /* Words: runs of letters and digits. Leftward goes to the start of the
  * word before the caret (past any spaces and punctuation), rightward to
@@ -511,8 +529,8 @@ static const char k_tv_kbd_anchor;
 - (void)moveWordForwardAndModifySelection:(id)s { [self _bn_extend:@selector(moveWordRight:) forward:YES]; }
 - (void)moveToBeginningOfLineAndModifySelection:(id)s { [self _bn_extend:@selector(moveToBeginningOfLine:) forward:NO]; }
 - (void)moveToEndOfLineAndModifySelection:(id)s { [self _bn_extend:@selector(moveToEndOfLine:) forward:YES]; }
-- (void)moveToBeginningOfParagraphAndModifySelection:(id)s { [self _bn_extend:@selector(moveToBeginningOfLine:) forward:NO]; }
-- (void)moveToEndOfParagraphAndModifySelection:(id)s { [self _bn_extend:@selector(moveToEndOfLine:) forward:YES]; }
+- (void)moveToBeginningOfParagraphAndModifySelection:(id)s { [self _bn_extend:@selector(moveToBeginningOfParagraph:) forward:NO]; }
+- (void)moveToEndOfParagraphAndModifySelection:(id)s { [self _bn_extend:@selector(moveToEndOfParagraph:) forward:YES]; }
 - (void)moveToBeginningOfDocumentAndModifySelection:(id)s { [self _bn_extend:@selector(moveToBeginningOfDocument:) forward:NO]; }
 - (void)moveToEndOfDocumentAndModifySelection:(id)s { [self _bn_extend:@selector(moveToEndOfDocument:) forward:YES]; }
 - (void)moveToLeftEndOfLineAndModifySelection:(id)s { [self _bn_extend:@selector(moveToBeginningOfLine:) forward:NO]; }
@@ -521,7 +539,7 @@ static const char k_tv_kbd_anchor;
 - (void)moveToRightEndOfLine:(id)s { [self moveToEndOfLine:s]; }
 
 - (void)deleteToEndOfParagraph:(id)s {
-    NSRange line = [self _bn_lineAt:_selected.location];
+    NSRange line = [self _bn_paragraphAt:_selected.location];
     NSUInteger end = NSMaxRange(line);
     [self _bn_replace:NSMakeRange(_selected.location, end > _selected.location ? end - _selected.location : MIN(1, _storage.length - _selected.location)) with:@""];
 }
@@ -566,52 +584,42 @@ static const char k_tv_kbd_anchor;
     if (actual) *actual = r;
     return [_storage attributedSubstringFromRange:r];
 }
+/* Where the insertion point before a character is drawn. */
 - (NSRect)_bn_rectForIndex:(NSUInteger)i {
-    NSString *str = self._bn_shown;
-    NSFont *f = self.font;
-    CGFloat lh = ceil(f.ascender - f.descender);
-    NSUInteger line = 0, start = 0;
-    for (NSUInteger k = 0; k < i && k < str.length; k++)
-        if ([str characterAtIndex:k] == '\n') {
-            line++;
-            start = k + 1;
-        }
-    NSString *prefix = [str substringWithRange:NSMakeRange(start, MIN(i, str.length) - start)];
-    CGFloat x = [prefix sizeWithAttributes:self._bn_attributes].width;
-    return NSMakeRect(_inset.width + _container.lineFragmentPadding + x, _inset.height + line * lh, 1, lh);
+    NSPoint o = self.textContainerOrigin;
+    NSRect extra = _layoutManager.extraLineFragmentRect;
+    if (i >= _storage.length && extra.size.height > 0)
+        return NSMakeRect(o.x + _container.lineFragmentPadding, o.y + extra.origin.y, 1, extra.size.height);
+    NSRect line = [_layoutManager lineFragmentRectForGlyphAtIndex:i effectiveRange:NULL];
+    return NSMakeRect(o.x + [_layoutManager locationForGlyphAtIndex:i].x, o.y + line.origin.y, 1, line.size.height);
 }
 - (NSRect)firstRectForCharacterRange:(NSRange)r actualRange:(NSRangePointer)actual {
     if (actual) *actual = r;
     NSRect local = [self _bn_rectForIndex:r.location];
     return self.window ? [self.window convertRectToScreen:[self convertRect:local toView:nil]] : local;
 }
-/* The insertion point nearest `p` (view coordinates): on the line under
- * it, the character boundary closest to its x. */
+/* The insertion point nearest `p` (view coordinates): on the line at its
+ * height, the character boundary closest to its x. Past the end of a line
+ * that wraps it stays on that line, before the last character. */
 - (NSUInteger)_bn_indexForPoint:(NSPoint)p {
-    NSString *str = self._bn_shown;
-    NSUInteger n = str.length;
-    NSFont *f = self.font;
-    CGFloat lh = ceil(f.ascender - f.descender);
-    NSInteger line = lh > 0 ? (NSInteger)floor((p.y - _inset.height) / lh) : 0;
-    if (line < 0) return 0;
-    NSUInteger start = 0;
-    for (NSInteger k = 0; k < line; k++) {
-        NSRange nl = [str rangeOfString:@"\n" options:0 range:NSMakeRange(start, n - start)];
-        if (nl.location == NSNotFound) return n;   /* below the last line */
-        start = nl.location + 1;
+    NSUInteger n = _storage.length;
+    p.x -= self.textContainerOrigin.x;
+    p.y -= self.textContainerOrigin.y;
+    if (p.y < 0 || !n) return 0;
+    NSRange line;
+    NSRect last = [_layoutManager lineFragmentRectForGlyphAtIndex:n effectiveRange:NULL];
+    if (p.y >= NSMaxY(last)) return n;
+    CGFloat through = 0;
+    NSUInteger i = [_layoutManager glyphIndexForPoint:p inTextContainer:_container fractionOfDistanceThroughGlyph:&through];
+    if (i >= n) return n;
+    NSRange c = [_storage.string rangeOfComposedCharacterSequenceAtIndex:i];
+    if (c.length > 1) {
+        CGFloat left = [_layoutManager locationForGlyphAtIndex:c.location].x, right = [self _bn_rectForIndex:NSMaxRange(c)].origin.x;
+        through = p.x + self.textContainerOrigin.x > (left + right) / 2 ? 1 : 0;
     }
-    NSRange nl = [str rangeOfString:@"\n" options:0 range:NSMakeRange(start, n - start)];
-    NSUInteger end = nl.location == NSNotFound ? n : nl.location;
-    CGFloat x = p.x - _inset.width - _container.lineFragmentPadding, before = 0;
-    NSDictionary *attrs = self._bn_attributes;
-    for (NSUInteger i = start; i < end;) {
-        NSRange c = [str rangeOfComposedCharacterSequenceAtIndex:i];
-        CGFloat after = [[str substringWithRange:NSMakeRange(start, NSMaxRange(c) - start)] sizeWithAttributes:attrs].width;
-        if (x < (before + after) / 2) return i;
-        before = after;
-        i = NSMaxRange(c);
-    }
-    return end;
+    if (through < 0.5) return c.location;
+    [_layoutManager lineFragmentRectForGlyphAtIndex:i effectiveRange:&line];
+    return NSMaxRange(c) < NSMaxRange(line) || NSMaxRange(line) == n ? NSMaxRange(c) : c.location;
 }
 - (NSUInteger)characterIndexForInsertionAtPoint:(NSPoint)p { return [self _bn_indexForPoint:p]; }
 - (NSUInteger)characterIndexForPoint:(NSPoint)screenPoint {
@@ -671,19 +679,19 @@ static const char k_tv_anchor;
 }
 - (BOOL)shouldDrawInsertionPoint { return _editable && self.window.firstResponder == self && !_selected.length; }
 - (void)drawRect:(NSRect)dirty {
-    NSRect b = self.bounds;
     [self drawViewBackgroundInRect:dirty];
-    CGFloat pad = _container.lineFragmentPadding;
-    NSRect textRect = NSMakeRect(_inset.width + pad, _inset.height, MAX(0, b.size.width - 2 * (_inset.width + pad)),
-                                 MAX(0, b.size.height - 2 * _inset.height));
-    if (_selected.length) {
-        NSRect a = [self _bn_rectForIndex:_selected.location], z = [self _bn_rectForIndex:NSMaxRange(_selected)];
-        [NSColor.selectedTextBackgroundColor setFill];
-        if (a.origin.y == z.origin.y) NSRectFill(NSMakeRect(a.origin.x, a.origin.y, z.origin.x - a.origin.x, a.size.height));
-        else NSRectFill(NSMakeRect(textRect.origin.x, a.origin.y, textRect.size.width, NSMaxY(z) - a.origin.y));
+    NSPoint o = self.textContainerOrigin;
+    NSRange shown = [_layoutManager glyphRangeForBoundingRect:NSOffsetRect(dirty, -o.x, -o.y) inTextContainer:_container];
+    NSRange selected = NSIntersectionRange(_selected, shown);
+    [_layoutManager drawBackgroundForGlyphRange:shown atPoint:o];
+    if (selected.length) {
+        NSUInteger n;
+        const NSRect *rects = [_layoutManager rectArrayForCharacterRange:selected withinSelectedCharacterRange:_selected
+                                                         inTextContainer:_container rectCount:&n];
+        [self.selectedTextAttributes[NSBackgroundColorAttributeName] ?: NSColor.selectedTextBackgroundColor setFill];
+        for (NSUInteger i = 0; i < n; i++) NSRectFill(NSOffsetRect(rects[i], o.x, o.y));
     }
-    if (_secure) [self._bn_shown drawInRect:textRect withAttributes:self._bn_attributes];
-    else if (_storage.length) [_storage drawInRect:textRect];
+    [_layoutManager drawGlyphsForGlyphRange:shown atPoint:o];
     if (self.shouldDrawInsertionPoint) {
         [_insertionPointColor setFill];
         NSRectFill([self _bn_rectForIndex:_selected.location]);
