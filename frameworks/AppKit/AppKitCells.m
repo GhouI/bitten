@@ -4,6 +4,7 @@
  * with a cell directly. A cell holds that state and draws its title and
  * image in a frame. */
 #import <AppKit/AppKit.h>
+#import "AppKitFieldEditor.h"
 #import <AppKit/AppKitCells.h>
 #import "AppKitNibCoder.h"
 #include <math.h>
@@ -159,6 +160,7 @@ static BOOL bn_cell_can_encode(id obj) {
     if (!_wraps && _lineBreakMode < NSLineBreakByClipping) _lineBreakMode = NSLineBreakByClipping;
     _controlSize = (NSControlSize)((f2 >> 17) & 0x7);
     _alignment = (NSTextAlignment)((f2 >> 26) & 0x7);
+    self.sendsActionOnEndEditing = (f2 & 0x400000) != 0;
     id support = [coder decodeObjectForKey:@"NSSupport"];
     if ([support isKindOfClass:[NSFont class]]) _font = support;
     if ([_objectValue isKindOfClass:[NSImage class]]) _image = _objectValue;
@@ -170,6 +172,11 @@ static BOOL bn_cell_can_encode(id obj) {
     }
     objc_setAssociatedObject(self, @selector(formatter), [coder decodeObjectForKey:@"NSFormatter"],
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)sendsActionOnEndEditing { return [objc_getAssociatedObject(self, @selector(sendsActionOnEndEditing)) boolValue]; }
+- (void)setSendsActionOnEndEditing:(BOOL)b {
+    objc_setAssociatedObject(self, @selector(sendsActionOnEndEditing), @(b), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if ([(id)_controlView isKindOfClass:[NSTextField class]]) [(NSTextField *)_controlView _bn_setSendsActionOnEndEditing:b];
 }
 - (id)formatter { return objc_getAssociatedObject(self, @selector(formatter)); }
 - (void)setFormatter:(id)f { objc_setAssociatedObject(self, @selector(formatter), f, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }

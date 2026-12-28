@@ -1593,6 +1593,11 @@ typedef NS_ENUM(NSUInteger, NSTextFieldBezelStyle) { NSTextFieldSquareBezel = 0,
 - (void)sizeToFit;
 @property (nullable, readonly) id cell;
 @property (nullable, readonly) NSText *currentEditor;
+- (void)validateEditing;
+- (BOOL)abortEditing;
+@property (nullable, strong) NSFormatter *formatter;
+@property float floatValue;
+@property int intValue;
 @end
 @interface NSView (BittenLayoutPriority)
 - (NSLayoutPriority)contentHuggingPriorityForOrientation:(NSLayoutConstraintOrientation)orientation;
@@ -1602,6 +1607,7 @@ typedef NS_ENUM(NSUInteger, NSTextFieldBezelStyle) { NSTextFieldSquareBezel = 0,
                                  forOrientation:(NSLayoutConstraintOrientation)orientation;
 @end
 
+APPKIT_EXTERN NSNotificationName const NSControlTextDidChangeNotification;
 @class NSTextField;
 @protocol NSTextFieldDelegate <NSObject>
 @optional
@@ -2308,6 +2314,9 @@ typedef NSString *NSTextInputSourceIdentifier NS_SWIFT_NAME(NSTextInputSourceIde
 @end
 
 @interface NSText : NSView
+@end
+@interface NSText (BittenString)
+@property (copy) NSString *string;
 @end
 @protocol NSTextViewDelegate <NSObject>
 @optional

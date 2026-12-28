@@ -64,6 +64,8 @@
 @interface NSTextLayoutManager : NSObject
 @end
 
+APPKIT_EXTERN NSNotificationName const NSControlTextDidBeginEditingNotification;
+APPKIT_EXTERN NSNotificationName const NSControlTextDidEndEditingNotification;
 APPKIT_EXTERN NSNotificationName const NSTextDidChangeNotification;
 APPKIT_EXTERN NSNotificationName const NSTextDidBeginEditingNotification;
 APPKIT_EXTERN NSNotificationName const NSTextDidEndEditingNotification;

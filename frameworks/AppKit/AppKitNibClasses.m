@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 #include <math.h>
 #include <string.h>
+#import "AppKitFieldEditor.h"
 #import "AppKitNibCoder.h"
 
 /* The implementation bitten's own class nearest to `cls` has: the one a
@@ -106,6 +107,7 @@ static void take_text_cell(NSTextField *t, NSTextFieldCell *cell) {
     if (cell.placeholderString) t.placeholderString = cell.placeholderString;
     if (cell.placeholderAttributedString) t.placeholderAttributedString = cell.placeholderAttributedString;
     t.wraps = cell.wraps;
+    [t _bn_setSendsActionOnEndEditing:cell.sendsActionOnEndEditing];
 }
 
 @implementation NSControl (BittenNibCoding)

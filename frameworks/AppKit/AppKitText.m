@@ -6,6 +6,7 @@
 #import <CoreText/CoreText.h>
 #import <objc/runtime.h>
 #include <math.h>
+#import "AppKitFieldEditor.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -221,10 +222,6 @@ static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BO
 }
 - (NSInteger)tag { return [objc_getAssociatedObject(self, @selector(tag)) integerValue]; }
 - (void)setTag:(NSInteger)t { objc_setAssociatedObject(self, @selector(tag), @(t), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-- (id)objectValue { return self.stringValue; }
-- (void)setObjectValue:(id)v {
-    self.stringValue = [v isKindOfClass:[NSString class]] ? v : [v description] ?: @"";
-}
 - (NSAttributedString *)attributedStringValue {
     return [[NSAttributedString alloc] initWithString:self.stringValue attributes:@{NSFontAttributeName : self.font}];
 }
@@ -239,6 +236,8 @@ static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BO
     self.frame = f;
 }
 - (NSText *)currentEditor { return nil; }
+- (void)validateEditing {}
+- (BOOL)abortEditing { return NO; }
 - (BOOL)refusesFirstResponder { return [objc_getAssociatedObject(self, @selector(refusesFirstResponder)) boolValue]; }
 - (void)setRefusesFirstResponder:(BOOL)b {
     objc_setAssociatedObject(self, @selector(refusesFirstResponder), @(b), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -383,9 +382,19 @@ static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BO
 - (void)setPreferredMaxLayoutWidth:(CGFloat)w { _preferredMaxWidth = w; }
 - (id<NSTextFieldDelegate>)delegate { return _delegate; }
 - (void)setDelegate:(id<NSTextFieldDelegate>)d { _delegate = d; }
+/* While it is edited, a field's text is its editor's. */
+- (NSString *)stringValue {
+    NSTextView *e = [self _bn_editor];
+    return e ? [e.string copy] : [super stringValue];
+}
 - (void)setStringValue:(NSString *)s {
     _attributed = nil;
     [super setStringValue:s];
+    NSTextView *e = [self _bn_editor];
+    if (e && ![e.string isEqualToString:s ?: @""]) {
+        e.string = s ?: @"";
+        [self _bn_layOutEditor];
+    }
 }
 - (NSAttributedString *)attributedStringValue {
     return _attributed ?: [[NSAttributedString alloc] initWithString:self.stringValue
@@ -398,7 +407,7 @@ static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BO
     self.needsDisplay = YES;
 }
 - (BOOL)isFlipped { return YES; }
-- (BOOL)acceptsFirstResponder { return _editable || _selectable; }
+- (BOOL)acceptsFirstResponder { return (_editable || _selectable) && self.isEnabled; }
 - (NSEdgeInsets)_bn_insets {
     return (_bezeled || _bordered) ? NSEdgeInsetsMake(3, 4, 3, 4) : NSEdgeInsetsMake(0, 2, 0, 2);
 }
@@ -437,6 +446,7 @@ static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BO
         [NSColor.separatorColor setFill];
         NSFrameRect(b);
     }
+    if ([self _bn_editor].string.length) return;
     NSEdgeInsets e = self._bn_insets;
     NSRect r = NSMakeRect(e.left, e.top, b.size.width - e.left - e.right, b.size.height - e.top - e.bottom);
     NSAttributedString *a = self.attributedStringValue;
@@ -448,6 +458,9 @@ static void draw_text(NSAttributedString *s, NSRect rect, NSInteger maxLines, BO
                                                              NSForegroundColorAttributeName : NSColor.placeholderTextColor}];
     }
     if (!a.length) return;
+    if ([self isKindOfClass:[NSSecureTextField class]] && self.stringValue.length)
+        a = [[NSAttributedString alloc] initWithString:bn_bullets(self.stringValue.length)
+                                            attributes:[a attributesAtIndex:0 effectiveRange:NULL]];
     draw_text_aligned(a, r, _maxLines, self._bn_wraps, self.alignment);
 }
 @end

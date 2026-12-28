@@ -159,6 +159,8 @@ static void collect_areas(NSView *v, NSPoint p, NSMutableArray *inside) {
     if (current && ![current resignFirstResponder]) return NO;
     objc_setAssociatedObject(self, &kFirstResponderKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (responder && responder != self && ![responder becomeFirstResponder]) return NO;
+    /* a text field hands first responder on to its editor */
+    if (objc_getAssociatedObject(self, &kFirstResponderKey)) return YES;
     objc_setAssociatedObject(self, &kFirstResponderKey, responder == self ? nil : responder,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return YES;
