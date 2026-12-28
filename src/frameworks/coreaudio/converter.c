@@ -1,21 +1,22 @@
 /* AudioConverter between linear PCM formats: sample type and size, byte
  * order, interleaving, channel count and sample rate. Everything passes
- * through 32-bit float; rates change by linear interpolation. Compressed
- * formats are refused when the converter is made. Host-time helpers are
- * here too. */
+ * through 32-bit float; rates change by linear interpolation. PCM also
+ * becomes AAC-LC (aac.c); other compressed formats, and reading AAC, are
+ * refused when the converter is made. Host-time helpers are here too. */
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "aac.h"
 #include "dx.h"
 
 typedef int32_t OSStatus;
 #define CODE(a, b, c, d) ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (uint32_t)(d))
 enum {
     noErr = 0, paramErr = -50, memFullErr = -108,
-    FormatNotSupported = CODE('f', 'm', 't', '?'), PropertyNotSupported = CODE('p', 'r', 'o', 'p'), BadPropertySize = CODE('!', 's', 'i', 'z'),
+    FormatNotSupported = CODE('f', 'm', 't', '?'), PropertyNotSupported = CODE('p', 'r', 'o', 'p'), OutputTooSmall = CODE('o', 't', 's', 'z'), BadPropertySize = CODE('!', 's', 'i', 'z'),
     IsFloat = 1, IsBigEndian = 2, IsSigned = 4, IsPacked = 8, IsAlignedHigh = 16, IsPlanar = 32,
     MAX_CHANNELS = 64,
 };
@@ -31,7 +32,21 @@ struct converter {
     size_t frames, room;
     int32_t map[MAX_CHANNELS];
     bool mapped;
+    struct converter *outer; /* the converter to AAC this one feeds, which the app knows */
+    struct encoder *encoder;
 };
+/* What a converter to AAC has besides: its input goes through a converter to
+ * interleaved float first. */
+struct encoder {
+    struct aac *aac;
+    struct converter *pcm;
+    uint32_t bit_rate;
+    uint64_t taken, sent;    /* frames in, packets out */
+    size_t waiting;
+    bool ended;
+    float frames[];
+};
+struct packet { int64_t start; uint32_t frames, bytes; };
 
 static bool pcm(const struct format *f) {
     uint32_t wide = f->flags & IsPlanar ? 1 : f->channels;
@@ -79,9 +94,43 @@ static uint8_t *place(const struct buffer_list *l, const struct format *f, uint3
     return l->buffer[0].data ? (uint8_t *)l->buffer[0].data + (frame * f->channels + channel) * size : NULL;
 }
 
+static OSStatus d_AudioConverterDispose(struct converter *c);
+static OSStatus d_AudioConverterNew(const struct format *in, const struct format *out, struct converter **made);
+static uint32_t packet_bytes(const struct converter *c) { return AAC_PACKET_PER_CHANNEL * c->out.channels; }
+static OSStatus new_encoder(const struct format *in, const struct format *out, struct converter **made) {
+    if (!pcm(in) || !(in->rate > 0)) return FormatNotSupported;
+    uint32_t channels = out->channels ? out->channels : in->channels;
+    double rate = out->rate > 0 ? out->rate : in->rate;
+    uint32_t bit_rate = 64000 * channels;
+    struct aac *aac = aac_new(rate, channels, bit_rate);
+    if (!aac) return FormatNotSupported;
+    struct converter *c = calloc(1, sizeof *c);
+    struct encoder *e = calloc(1, sizeof *e + AAC_FRAMES * channels * sizeof(float));
+    if (!c || !e) {
+        aac_free(aac);
+        free(c);
+        free(e);
+        return memFullErr;
+    }
+    c->in = *in;
+    c->out = (struct format){rate, out->id, 0, 0, AAC_FRAMES, 0, channels, 0, 0};
+    c->encoder = e;
+    e->aac = aac;
+    e->bit_rate = bit_rate;
+    struct format samples = {rate, CODE('l', 'p', 'c', 'm'), IsFloat | IsPacked, 4 * channels, 1, 4 * channels, channels, 32, 0};
+    OSStatus status = d_AudioConverterNew(in, &samples, &e->pcm);
+    if (status) {
+        d_AudioConverterDispose(c);
+        return status;
+    }
+    e->pcm->outer = c;
+    *made = c;
+    return noErr;
+}
 static OSStatus d_AudioConverterNew(const struct format *in, const struct format *out, struct converter **made) {
     if (!in || !out || !made) return paramErr;
     *made = NULL;
+    if (out->id == CODE('a', 'a', 'c', ' ')) return new_encoder(in, out, made);
     if (!pcm(in) || !pcm(out) || !(in->rate > 0) || !(out->rate > 0)) return FormatNotSupported;
     struct converter *c = calloc(1, sizeof *c);
     if (!c) return memFullErr;
@@ -93,6 +142,11 @@ static OSStatus d_AudioConverterNew(const struct format *in, const struct format
 DX_FN(AudioConverterNew);
 static OSStatus d_AudioConverterDispose(struct converter *c) {
     if (!c) return paramErr;
+    if (c->encoder) {
+        d_AudioConverterDispose(c->encoder->pcm);
+        aac_free(c->encoder->aac);
+        free(c->encoder);
+    }
     free(c->held);
     free(c);
     return noErr;
@@ -102,6 +156,14 @@ static OSStatus d_AudioConverterReset(struct converter *c) {
     if (!c) return paramErr;
     c->at = 0;
     c->frames = 0;
+    if (c->encoder) {
+        struct encoder *e = c->encoder;
+        d_AudioConverterReset(e->pcm);
+        aac_reset(e->aac);
+        e->taken = e->sent = 0;
+        e->waiting = 0;
+        e->ended = false;
+    }
     return noErr;
 }
 DX_FN(AudioConverterReset);
@@ -157,10 +219,11 @@ static void set_sizes(struct buffer_list *l, const struct format *f, size_t fram
     for (uint32_t i = 0; i < l->count; i++) l->buffer[i].bytes = (uint32_t)(frames * f->frame_bytes);
 }
 
+static OSStatus encode(struct converter *c, input_proc more, void *context, uint32_t *packets, struct buffer_list *l, struct packet *descriptions);
 static OSStatus d_AudioConverterFillComplexBuffer(struct converter *c, input_proc more, void *context, uint32_t *packets, struct buffer_list *l,
                                                   void *descriptions) {
-    (void)descriptions; /* PCM packets are all one size */
     if (!c || !more || !packets || !l) return paramErr;
+    if (c->encoder) return encode(c, more, context, packets, l, descriptions); /* PCM packets are all one size */
     size_t want = *packets, room = capacity(l, &c->out), done = 0;
     if (want > room) want = room;
     double step = c->in.rate / c->out.rate;
@@ -182,7 +245,7 @@ static OSStatus d_AudioConverterFillComplexBuffer(struct converter *c, input_pro
         for (uint32_t i = 0; i < in->count; i++) in->buffer[i] = (struct buffer){c->in.flags & IsPlanar ? 1 : c->in.channels, 0, NULL};
         double ask = ceil(c->at + (double)(want - done) * step - (double)c->frames);
         uint32_t got = ask < 1 ? 1 : ask > 65536 ? 65536 : (uint32_t)ask;
-        status = more(c, &got, in, NULL, context);
+        status = more(c->outer ? c->outer : c, &got, in, NULL, context);
         size_t given = capacity(in, &c->in);
         if (got > given) got = (uint32_t)given;
         if (got && !hold(c, in, got)) status = memFullErr;
@@ -196,6 +259,40 @@ static OSStatus d_AudioConverterFillComplexBuffer(struct converter *c, input_pro
 }
 DX_FN(AudioConverterFillComplexBuffer);
 
+/* Whole packets, as many as fit. A packet needs a frame's worth of input;
+ * what there is waits for the next call when the app has no more yet. */
+static OSStatus encode(struct converter *c, input_proc more, void *context, uint32_t *packets, struct buffer_list *l, struct packet *descriptions) {
+    struct encoder *e = c->encoder;
+    uint32_t channels = c->out.channels, done = 0, used = 0;
+    OSStatus status = noErr;
+    if (!l->count || !l->buffer[0].data) return paramErr;
+    if (l->buffer[0].bytes < packet_bytes(c)) return OutputTooSmall;
+    while (done < *packets && l->buffer[0].bytes - used >= packet_bytes(c)) {
+        while (e->waiting < AAC_FRAMES && !e->ended && !status) {
+            uint32_t frames = AAC_FRAMES - (uint32_t)e->waiting;
+            struct buffer_list into = {1, {{channels, frames * channels * 4, e->frames + e->waiting * channels}}};
+            status = d_AudioConverterFillComplexBuffer(e->pcm, more, context, &frames, &into, NULL);
+            e->waiting += frames;
+            e->taken += frames;
+            if (!status && e->waiting < AAC_FRAMES) e->ended = true;
+        }
+        if (e->waiting < AAC_FRAMES && !e->ended) break;
+        /* The last frame comes out of the packet after its own. */
+        if (e->ended && (!e->taken || e->sent * AAC_FRAMES >= e->taken + AAC_FRAMES)) break;
+        memset(e->frames + e->waiting * channels, 0, (AAC_FRAMES - e->waiting) * channels * sizeof *e->frames);
+        e->waiting = 0;
+        size_t size = aac_encode(e->aac, e->frames, (uint8_t *)l->buffer[0].data + used);
+        if (descriptions) descriptions[done] = (struct packet){used, 0, (uint32_t)size};
+        used += (uint32_t)size;
+        e->sent++;
+        done++;
+        if (status) break;
+    }
+    l->buffer[0].bytes = used;
+    *packets = done;
+    return status;
+}
+
 struct one_shot { const void *bytes; uint32_t size, frame; bool given; };
 static OSStatus give_once(struct converter *c, uint32_t *packets, struct buffer_list *l, void **descriptions, void *context) {
     struct one_shot *once = context;
@@ -207,7 +304,7 @@ static OSStatus give_once(struct converter *c, uint32_t *packets, struct buffer_
     return noErr;
 }
 static OSStatus d_AudioConverterConvertBuffer(struct converter *c, uint32_t in_size, const void *in, uint32_t *out_size, void *out) {
-    if (!c || !in || !out_size || !out || (c->in.flags | c->out.flags) & IsPlanar) return paramErr;
+    if (!c || !in || !out_size || !out || c->encoder || (c->in.flags | c->out.flags) & IsPlanar) return paramErr;
     struct one_shot once = {in, in_size, c->in.frame_bytes, false};
     struct buffer_list l = {1, {{c->out.channels, *out_size, out}}};
     uint32_t frames = *out_size / c->out.frame_bytes;
@@ -217,46 +314,146 @@ static OSStatus d_AudioConverterConvertBuffer(struct converter *c, uint32_t in_s
 }
 DX_FN(AudioConverterConvertBuffer);
 
+/* Where AAC's channels are in the input, for a layout with another order. */
+static void order_channels(struct converter *c, uint32_t tag) {
+    static const struct { uint32_t tag; int8_t from[6]; } orders[] = {
+        {113u << 16 | 3, {2, 0, 1}}, {117u << 16 | 5, {2, 0, 1, 3, 4}}, {121u << 16 | 6, {2, 0, 1, 4, 5, 3}}, /* MPEG_3_0_A, 5_0_A, 5_1_A */
+    };
+    c->mapped = false;
+    for (size_t i = 0; i < sizeof orders / sizeof *orders; i++)
+        if (orders[i].tag == tag && (tag & 0xffff) == c->out.channels) {
+            for (uint32_t ch = 0; ch < c->out.channels; ch++) c->map[ch] = orders[i].from[ch];
+            c->mapped = true;
+        }
+}
 static OSStatus d_AudioConverterSetProperty(struct converter *c, uint32_t property, uint32_t size, const void *data) {
     if (!c || !data) return paramErr;
+    struct encoder *e = c->encoder;
+    uint32_t v = 0;
+    memcpy(&v, data, size < 4 ? size : 4);
     switch (property) {
     case CODE('c', 'h', 'm', 'p'): /* channel map */
         if (size != c->out.channels * sizeof *c->map) return BadPropertySize;
+        if (e) c = e->pcm;
         memcpy(c->map, data, size);
         c->mapped = true;
         return noErr;
+    case CODE('i', 'c', 'l', ' '):
+        if (e && size >= 4) order_channels(e->pcm, v);
+        return noErr;
+    case CODE('b', 'r', 'a', 't'):
+        if (!e) break;
+        if (size != 4) return BadPropertySize;
+        aac_set_bit_rate(e->aac, e->bit_rate = v);
+        return noErr;
+    case CODE('v', 'b', 'r', 'q'): /* quality for a variable rate, up to 127 */
+        if (!e) break;
+        if (size != 4) return BadPropertySize;
+        aac_set_bit_rate(e->aac, e->bit_rate = (16000 + (v > 127 ? 127 : v) * 1100) * c->out.channels);
+        return noErr;
+    case CODE('c', 'd', 'q', 'u'): case CODE('a', 'c', 'b', 'f'): /* the encoder's effort, and how the rate may vary */
+        if (!e) break;
+        return noErr;
     case CODE('s', 'r', 'c', 'q'): case CODE('s', 'r', 'c', 'a'): case CODE('p', 'r', 'i', 'm'): case CODE('p', 'r', 'm', 'm'):
-    case CODE('d', 'i', 't', 'h'): case CODE('i', 'c', 'l', ' '): case CODE('o', 'c', 'l', ' '):
+    case CODE('d', 'i', 't', 'h'): case CODE('o', 'c', 'l', ' '):
         return noErr; /* quality, priming, dither and layouts: hints this converter has one answer for */
     }
     return PropertyNotSupported;
 }
 DX_FN(AudioConverterSetProperty);
-static OSStatus d_AudioConverterGetProperty(struct converter *c, uint32_t property, uint32_t *size, void *data) {
-    if (!c || !size || !data) return paramErr;
-    const void *from = NULL;
-    uint32_t n = 4, v = 0;
-    switch (property) {
-    case CODE('a', 'c', 'i', 'd'): from = &c->in; n = sizeof c->in; break;
-    case CODE('a', 'c', 'o', 'd'): from = &c->out; n = sizeof c->out; break;
-    case CODE('m', 'i', 'b', 's'): v = c->in.frame_bytes; from = &v; break;
-    case CODE('m', 'o', 'b', 's'): v = c->out.frame_bytes; from = &v; break;
-    case CODE('x', 'o', 'p', 's'): v = c->out.frame_bytes; from = &v; break;
-    case CODE('c', 'o', 'b', 's'): { /* output bytes for this many input bytes */
-        if (*size < 4) return BadPropertySize;
-        memcpy(&v, data, 4);
-        v = (uint32_t)ceil(v / c->in.frame_bytes * c->out.rate / c->in.rate) * c->out.frame_bytes;
-        from = &v;
-        break;
+
+/* An MPEG-4 elementary stream descriptor around the two bytes a decoder
+ * needs. */
+static uint32_t cookie(const struct encoder *e, uint8_t *to) {
+    uint8_t config[2];
+    aac_config(e->aac, config);
+    uint32_t largest = packet_bytes(e->pcm->outer), r = e->bit_rate;
+    const uint8_t all[] = {
+        3, 0x80, 0x80, 0x80, 34, 0, 0, 0,
+        4, 0x80, 0x80, 0x80, 20, 0x40, 0x15, (uint8_t)(largest >> 16), (uint8_t)(largest >> 8), (uint8_t)largest,
+        (uint8_t)(r >> 24), (uint8_t)(r >> 16), (uint8_t)(r >> 8), (uint8_t)r, (uint8_t)(r >> 24), (uint8_t)(r >> 16), (uint8_t)(r >> 8), (uint8_t)r,
+        5, 0x80, 0x80, 0x80, 2, config[0], config[1],
+        6, 0x80, 0x80, 0x80, 1, 2,
+    };
+    memcpy(to, all, sizeof all);
+    return sizeof all;
+}
+/* The rates an encoder takes, as ranges of one. */
+static uint32_t bit_rates(const struct converter *c, double *to) {
+    static const uint16_t kbps[] = {8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 72, 80, 96, 112, 128, 144, 160, 192, 224, 256, 288, 320, 384, 448, 512, 576, 640, 768, 960};
+    uint32_t n = 0;
+    double most = c->out.rate / AAC_FRAMES * packet_bytes(c) * 8;
+    for (size_t i = 0; i < sizeof kbps / sizeof *kbps; i++) {
+        double rate = kbps[i] * 1000.0;
+        if (rate < 8000.0 * c->out.channels || rate > most) continue;
+        to[n++] = rate;
+        to[n++] = rate;
     }
+    return n * (uint32_t)sizeof *to;
+}
+
+/* A property's value in `value`, and its size; `given` is what the caller passed in. */
+enum { LARGEST_PROPERTY = 512 };
+static OSStatus property_value(const struct converter *c, uint32_t property, const uint32_t *given, uint8_t *value, uint32_t *size) {
+    const struct encoder *e = c->encoder;
+    uint32_t v = 0;
+    switch (property) {
+    case CODE('a', 'c', 'i', 'd'): memcpy(value, &c->in, *size = sizeof c->in); return noErr;
+    case CODE('a', 'c', 'o', 'd'): memcpy(value, &c->out, *size = sizeof c->out); return noErr;
+    case CODE('m', 'i', 'b', 's'): v = c->in.frame_bytes; break;
+    case CODE('m', 'o', 'b', 's'): case CODE('x', 'o', 'p', 's'): v = e ? packet_bytes(c) : c->out.frame_bytes; break;
+    case CODE('c', 'o', 'b', 's'): /* output bytes for this many input bytes */
+        v = given ? *given : 0;
+        v = (uint32_t)ceil(v / c->in.frame_bytes * c->out.rate / c->in.rate);
+        v = e ? (v / AAC_FRAMES + 2) * packet_bytes(c) : v * c->out.frame_bytes;
+        break;
+    case CODE('p', 'r', 'i', 'm'): { /* frames of silence before the sound, and after it */
+        uint32_t prime[2] = {e ? AAC_FRAMES : 0, 0};
+        if (e && e->ended && e->sent * AAC_FRAMES > e->taken + AAC_FRAMES) prime[1] = (uint32_t)((e->sent - 1) * AAC_FRAMES - e->taken);
+        memcpy(value, prime, *size = sizeof prime);
+        return noErr;
+    }
+    case CODE('c', 'm', 'g', 'c'):
+        if (!e) return PropertyNotSupported;
+        *size = cookie(e, value);
+        return noErr;
+    case CODE('b', 'r', 'a', 't'):
+        if (!e) return PropertyNotSupported;
+        v = e->bit_rate;
+        break;
+    case CODE('a', 'e', 'b', 'r'): case CODE('v', 'e', 'b', 'r'):
+        if (!e) return PropertyNotSupported;
+        *size = bit_rates(c, (double *)(void *)value);
+        return noErr;
     default: return PropertyNotSupported;
     }
+    memcpy(value, &v, *size = sizeof v);
+    return noErr;
+}
+static OSStatus d_AudioConverterGetProperty(struct converter *c, uint32_t property, uint32_t *size, void *data) {
+    if (!c || !size || !data) return paramErr;
+    _Alignas(8) uint8_t value[LARGEST_PROPERTY];
+    uint32_t n = 0, given = 0;
+    if (*size >= 4) memcpy(&given, data, 4);
+    OSStatus status = property_value(c, property, &given, value, &n);
+    if (status) return status;
     if (*size < n) return BadPropertySize;
-    memcpy(data, from, n);
+    memcpy(data, value, n);
     *size = n;
     return noErr;
 }
 DX_FN(AudioConverterGetProperty);
+static OSStatus d_AudioConverterGetPropertyInfo(struct converter *c, uint32_t property, uint32_t *size, uint8_t *writable) {
+    if (!c) return paramErr;
+    _Alignas(8) uint8_t value[LARGEST_PROPERTY];
+    uint32_t n = 0;
+    OSStatus status = property_value(c, property, NULL, value, &n);
+    if (status) return status;
+    if (size) *size = n;
+    if (writable) *writable = property == CODE('b', 'r', 'a', 't') || property == CODE('p', 'r', 'i', 'm');
+    return noErr;
+}
+DX_FN(AudioConverterGetPropertyInfo);
 
 /* ---- host time: nanoseconds, as on every Intel Mac ---- */
 

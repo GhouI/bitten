@@ -1,0 +1,22 @@
+/* An AAC-LC encoder, for AudioConverter. */
+#ifndef BITTEN_AAC_H
+#define BITTEN_AAC_H
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+enum { AAC_FRAMES = 1024, AAC_PACKET_PER_CHANNEL = 768 };
+struct aac;
+/* NULL if AAC has no such sampling rate or number of channels. */
+struct aac *aac_new(double rate, uint32_t channels, uint32_t bits_per_second);
+void aac_free(struct aac *a);
+void aac_reset(struct aac *a);
+void aac_set_bit_rate(struct aac *a, uint32_t bits_per_second);
+/* Encode AAC_FRAMES frames of interleaved samples (-1 to 1), channels in
+ * AAC's order. The packet decodes to the frames before these: the first is
+ * silence, and the last needs one more packet after it. Returns its size, at
+ * most AAC_PACKET_PER_CHANNEL bytes for each channel. */
+size_t aac_encode(struct aac *a, const float *samples, uint8_t *packet);
+/* The two bytes of AudioSpecificConfig. */
+void aac_config(const struct aac *a, uint8_t config[2]);
+#endif
