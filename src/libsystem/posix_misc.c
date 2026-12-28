@@ -3,9 +3,9 @@
  * string and sort helpers. Constants and structures that differ from Linux
  * are translated. */
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <ctype.h>
 #include <fnmatch.h>
 #include <limits.h>
 #include <search.h>
@@ -336,3 +336,15 @@ DX_PASS(tmpnam); DX_PASS(tempnam);
 DX_PASS(ualarm);
 static char *d_ctermid_r(char *buf) { return buf ? strcpy(buf, "/dev/tty") : NULL; }
 DX_FN(ctermid_r);
+
+/* ---- memory, errors, threads ---------------------------------------------------- */
+
+static int d_memset_s(void *s, size_t smax, int c, size_t n) {
+    if (!s) return 22;                                    /* EINVAL */
+    int err = 0;
+    if (n > smax) { n = smax; err = 84; }                 /* EOVERFLOW */
+    volatile unsigned char *p = s;
+    while (n--) *p++ = (unsigned char)c;
+    return err;
+}
+DX_FN(memset_s);

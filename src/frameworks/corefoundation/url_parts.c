@@ -1,5 +1,5 @@
 /* CFURL components, percent escapes, and URLs from bytes. A URL's string
- * is kept as given (misc.c); it is split here by RFC 3986. A relative URL
+ * is kept as given (url.c); it is split here by RFC 3986. A relative URL
  * takes its scheme and authority from its base. */
 #define _GNU_SOURCE
 #include <ctype.h>

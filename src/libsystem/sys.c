@@ -783,3 +783,13 @@ static int d_notify_register_file_descriptor(const char *name, int *fd, int flag
 DX_FN(notify_register_file_descriptor);
 static int d_notify_post(const char *name) { (void)name; return 0; }
 DX_FN(notify_post);
+
+/* No notification is ever posted to this process (notify_post goes
+ * nowhere), so the handler is kept and never called. */
+static int next_token = 100;
+static uint32_t d_notify_register_dispatch(const char *name, int *token, void *queue, void *handler) {
+    if (!name || !token) return 1000000;                  /* NOTIFY_STATUS_FAILED */
+    *token = __atomic_fetch_add(&next_token, 1, __ATOMIC_RELAXED);
+    return 0;
+}
+DX_FN(notify_register_dispatch);

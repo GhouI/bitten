@@ -1,5 +1,5 @@
 /* Mach port rights and messages between the files that implement them
- * (mach_ipc.c, mach_vm.c) and those that wait on ports (kqueue, dispatch). */
+ * (mach_ipc.c, mach_msg.c, mach_vm.c) and those that wait on ports (kqueue, dispatch). */
 #ifndef BITTEN_MACH_H
 #define BITTEN_MACH_H
 #include <stdint.h>

@@ -26,46 +26,29 @@
  * the record forgets the object when deinit starts and is freed when the
  * last weak reference goes away. */
 #define _GNU_SOURCE
-#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
-
-#include "dx_objc.h"
-#include "swift_internal.h"
 #include <malloc.h>
+#include <linux/hw_breakpoint.h>
+#include <linux/perf_event.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#include "heap.h"
+
 static int quarantine = -1;
 
-#define RC_UNOWNED_MASK 0xFFFFFFFFull
-#define RC_DEINITING (1ull << 32)
-#define RC_HAS_WEAK (1ull << 33)
 #define RC_OBJC_SIDE (1ull << 34)            /* the Objective-C runtime has an entry for it */
 #define RC_STRONG_SHIFT 35
 #define RC_STRONG_ONE (1ull << RC_STRONG_SHIFT)
 #define RC_STRONG_MAX (~0ull >> RC_STRONG_SHIFT)
 #define RC_INITIAL 1ull                     /* strong 1, unowned 1 */
-#define RC_IMMORTAL (~0ull)                 /* what swift_initStaticObject stores */
 
-static inline int rc_immortal(uint64_t w) { return (w & RC_UNOWNED_MASK) == RC_UNOWNED_MASK; }
 static inline uint64_t rc_strong_extra(uint64_t w) { return w >> RC_STRONG_SHIFT; }
 
-/* Pointers with the sign bit set are never heap objects on x86-64 (Apple's
- * runtime makes the same check), and NULL is a no-op everywhere. */
-static inline int valid(const void *p) { return (intptr_t)p > 0; }
-
-static inline uint64_t rc_load(const sw_heap_object *o) {
-    return __atomic_load_n(&o->refcounts, __ATOMIC_RELAXED);
-}
-static inline int rc_cas(sw_heap_object *o, uint64_t *old, uint64_t new) {
-    return __atomic_compare_exchange_n(&o->refcounts, old, new, 1, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
-}
-
-static void weak_object_deiniting(sw_heap_object *o);
 static void obj_trace(const char *what, sw_heap_object *o);
 static const char *trace_obj_name;
-/* BITTEN_HEAP_QUARANTINE=1 keeps freed objects' memory, filled with a
- * poison pattern, so a later retain or release of one is reported (with
- * the caller's return addresses) instead of corrupting whatever reused it. */
-#include <malloc.h>
+
 #define SW_POISON 0xddddddddddddddddull
 static void report_stale(const char *what, const sw_heap_object *o) {
     char line[256];
@@ -163,14 +146,6 @@ static void obj_trace(const char *what, sw_heap_object *o) {
     fprintf(stderr, "%s\n", line);
 }
 
-/* BITTEN_WATCH_OBJ=Name arms a hardware write breakpoint on the first byte
- * (the metadata pointer) of each new object whose class name contains
- * Name, keeping the four newest: a later write to it, which nothing
- * legitimate does, stops the writer with SIGTRAP and a crash report. */
-#include <linux/hw_breakpoint.h>
-#include <linux/perf_event.h>
-#include <sys/syscall.h>
-#include <unistd.h>
 static const char *watch_obj_name;
 static int watch_obj_inited;
 static void obj_watch(sw_heap_object *o) {
@@ -255,7 +230,7 @@ static void init_static_object(void *ctx) {
     si->o->metadata = si->m;
     __atomic_store_n(&si->o->refcounts, RC_IMMORTAL, __ATOMIC_RELEASE);
 }
-static void d_swift_once(uintptr_t *predicate, void (*fn)(void *), void *ctx);
+
 static sw_heap_object *d_swift_initStaticObject(const sw_metadata *m, sw_heap_object *o) {
     struct static_init si = {o, m};
     d_swift_once((uintptr_t *)o - 1, init_static_object, &si);
@@ -318,7 +293,7 @@ void sw_destroy(sw_heap_object *o) {
 /* The strong count reached zero and the object is marked: cut its weak
  * references, then destroy it. */
 static void deinit_object(sw_heap_object *o, uint64_t w) {
-    if (w & RC_HAS_WEAK) weak_object_deiniting(o);
+    if (w & RC_HAS_WEAK) sw_weak_object_deiniting(o);
     sw_destroy(o);
 }
 
@@ -468,7 +443,7 @@ void sw_set_deallocating(sw_heap_object *o) {
     do {
         if (rc_immortal(w) || (w & RC_DEINITING)) return;
     } while (!rc_cas(o, &w, w | RC_DEINITING));
-    if (w & RC_HAS_WEAK) weak_object_deiniting(o);
+    if (w & RC_HAS_WEAK) sw_weak_object_deiniting(o);
 }
 DX_EXPORT("_swift_setDeallocating", sw_set_deallocating);
 
@@ -547,7 +522,7 @@ DX_FN(swift_unownedRetainCount);
 
 /* Drops the unowned count the strong references held. The memory goes once
  * no unowned reference is left (stack objects hold one more and never go). */
-static void d_swift_deallocObject(sw_heap_object *o, size_t size, size_t align_mask) {
+void d_swift_deallocObject(sw_heap_object *o, size_t size, size_t align_mask) {
     if (!valid(o)) return;
     sw_unowned_release_n(o, 1);
 }
@@ -567,7 +542,7 @@ static void d_swift_deallocClassInstance(sw_heap_object *o, size_t size, size_t 
     if (!valid(o)) return;
     uint64_t w = rc_load(o);
     if (rc_immortal(w)) return;
-    if (w & RC_HAS_WEAK) weak_object_deiniting(o);
+    if (w & RC_HAS_WEAK) sw_weak_object_deiniting(o);
     /* Only an object the Objective-C runtime noted (a __weak variable,
      * associated objects, a side retain count) has anything to clear there:
      * most objects skip the side-table lookup. */
@@ -622,18 +597,18 @@ DX_FN(swift_deallocPartialClassInstance);
 
 /* ---- uniqueness -------------------------------------------------------------------- */
 
-static int unique(const sw_heap_object *o) {
+int sw_unique(const sw_heap_object *o) {
     uint64_t w = __atomic_load_n(&o->refcounts, __ATOMIC_ACQUIRE);
     return !rc_immortal(w) && rc_strong_extra(w) == 0;
 }
-static _Bool d_swift_isUniquelyReferenced_native(const sw_heap_object *o) { return valid(o) && unique(o); }
+static _Bool d_swift_isUniquelyReferenced_native(const sw_heap_object *o) { return valid(o) && sw_unique(o); }
 DX_FN(swift_isUniquelyReferenced_native);
 DX_EXPORT("_swift_isUniquelyReferenced_nonNull_native", d_swift_isUniquelyReferenced_native);
 
 /* The non-native forms accept any object; an Objective-C object is never
  * reported unique (callers then copy, which is always safe). */
 static _Bool d_swift_isUniquelyReferencedNonObjC(const sw_heap_object *o) {
-    return valid(o) && sw_is_native(o) && unique(o);
+    return valid(o) && sw_is_native(o) && sw_unique(o);
 }
 DX_FN(swift_isUniquelyReferencedNonObjC);
 DX_EXPORT("_swift_isUniquelyReferencedNonObjC_nonNull", d_swift_isUniquelyReferencedNonObjC);
@@ -653,476 +628,10 @@ DX_EXPORT("_swift_isUniquelyReferenced_nonNull_bridgeObject",
  * call. Returns true after reporting (the caller then traps). */
 static _Bool d_swift_isEscapingClosureAtFileLocation(const sw_heap_object *o, const char *file, int32_t file_len,
                                                      int32_t line, int32_t column, unsigned type) {
-    if (!valid(o) || unique(o)) return 0;
+    if (!valid(o) || sw_unique(o)) return 0;
     fprintf(stderr, "%.*s:%d:%d: Fatal error: %s\n", (int)file_len, file ? file : "", line, column,
             type == 1 ? "closure argument passed as @noescape to Objective-C has escaped"
                       : "closure argument was escaped in withoutActuallyEscaping block");
     return 1;
 }
 DX_FN(swift_isEscapingClosureAtFileLocation);
-
-/* ---- native weak references ----------------------------------------------------------- */
-
-struct weak_record {
-    struct weak_record *next; /* hash chain, while the object is alive */
-    sw_heap_object *object;   /* NULL once deinit has started */
-    size_t refs;              /* weak slots pointing here, +1 while object is set */
-};
-#define WEAK_BUCKETS 1024
-static struct weak_record *weak_table[WEAK_BUCKETS];
-static pthread_mutex_t weak_lock = PTHREAD_MUTEX_INITIALIZER;
-static size_t weak_bucket(const void *o) { return ((uintptr_t)o >> 4) % WEAK_BUCKETS; }
-
-/* Under weak_lock. NULL if the object is already deiniting. */
-static struct weak_record *weak_record_for(sw_heap_object *o) {
-    for (struct weak_record *r = weak_table[weak_bucket(o)]; r; r = r->next)
-        if (r->object == o) return r;
-    uint64_t w = rc_load(o);
-    do {
-        if (w & RC_DEINITING) return NULL;
-    } while (!rc_cas(o, &w, w | RC_HAS_WEAK));
-    struct weak_record *r = malloc(sizeof *r);
-    r->object = o;
-    r->refs = 1;
-    r->next = weak_table[weak_bucket(o)];
-    weak_table[weak_bucket(o)] = r;
-    return r;
-}
-
-static void weak_record_drop(struct weak_record *r) {
-    if (!--r->refs) free(r);
-}
-
-static void weak_object_deiniting(sw_heap_object *o) {
-    pthread_mutex_lock(&weak_lock);
-    for (struct weak_record **pp = &weak_table[weak_bucket(o)]; *pp; pp = &(*pp)->next)
-        if ((*pp)->object == o) {
-            struct weak_record *r = *pp;
-            *pp = r->next;
-            r->object = NULL;
-            weak_record_drop(r);
-            break;
-        }
-    pthread_mutex_unlock(&weak_lock);
-}
-
-typedef struct sw_weak_ref {
-    struct weak_record *record;
-} sw_weak_ref;
-
-static sw_weak_ref *d_swift_weakInit(sw_weak_ref *ref, sw_heap_object *o) {
-    struct weak_record *r = NULL;
-    if (valid(o) && !rc_immortal(rc_load(o))) {
-        pthread_mutex_lock(&weak_lock);
-        r = weak_record_for(o);
-        if (r) r->refs++;
-        pthread_mutex_unlock(&weak_lock);
-    } else if (valid(o)) {
-        /* immortal objects never die: a record that is never cut suffices */
-        r = malloc(sizeof *r);
-        r->next = NULL;
-        r->object = o;
-        r->refs = 1;
-    }
-    ref->record = r;
-    return ref;
-}
-DX_FN(swift_weakInit);
-
-static void d_swift_weakDestroy(sw_weak_ref *ref) {
-    struct weak_record *r = ref->record;
-    ref->record = NULL;
-    if (!r) return;
-    pthread_mutex_lock(&weak_lock);
-    weak_record_drop(r);
-    pthread_mutex_unlock(&weak_lock);
-}
-DX_FN(swift_weakDestroy);
-
-static sw_weak_ref *d_swift_weakAssign(sw_weak_ref *ref, sw_heap_object *o) {
-    sw_weak_ref fresh;
-    d_swift_weakInit(&fresh, o);
-    d_swift_weakDestroy(ref);
-    ref->record = fresh.record;
-    return ref;
-}
-DX_FN(swift_weakAssign);
-
-static sw_heap_object *d_swift_weakLoadStrong(sw_weak_ref *ref) {
-    struct weak_record *r = ref->record;
-    if (!r) return NULL;
-    pthread_mutex_lock(&weak_lock);
-    sw_heap_object *o = r->object;
-    if (o && !sw_try_retain(o)) o = NULL;
-    pthread_mutex_unlock(&weak_lock);
-    return o;
-}
-DX_FN(swift_weakLoadStrong);
-
-static sw_heap_object *d_swift_weakTakeStrong(sw_weak_ref *ref) {
-    sw_heap_object *o = d_swift_weakLoadStrong(ref);
-    d_swift_weakDestroy(ref);
-    return o;
-}
-DX_FN(swift_weakTakeStrong);
-
-static sw_weak_ref *d_swift_weakCopyInit(sw_weak_ref *dst, sw_weak_ref *src) {
-    struct weak_record *r = src->record;
-    if (r) {
-        pthread_mutex_lock(&weak_lock);
-        if (r->object) r->refs++;
-        else r = NULL; /* already nil: no need to share the record */
-        pthread_mutex_unlock(&weak_lock);
-    }
-    dst->record = r;
-    return dst;
-}
-DX_FN(swift_weakCopyInit);
-
-static sw_weak_ref *d_swift_weakTakeInit(sw_weak_ref *dst, sw_weak_ref *src) {
-    dst->record = src->record;
-    return dst;
-}
-DX_FN(swift_weakTakeInit);
-
-static sw_weak_ref *d_swift_weakCopyAssign(sw_weak_ref *dst, sw_weak_ref *src) {
-    if (dst == src) return dst;
-    sw_weak_ref fresh;
-    d_swift_weakCopyInit(&fresh, src);
-    d_swift_weakDestroy(dst);
-    dst->record = fresh.record;
-    return dst;
-}
-DX_FN(swift_weakCopyAssign);
-
-static sw_weak_ref *d_swift_weakTakeAssign(sw_weak_ref *dst, sw_weak_ref *src) {
-    if (dst == src) return dst;
-    d_swift_weakDestroy(dst);
-    dst->record = src->record;
-    return dst;
-}
-DX_FN(swift_weakTakeAssign);
-
-static size_t d_swift_weakRetainCount(sw_heap_object *o) {
-    if (!valid(o) || !(rc_load(o) & RC_HAS_WEAK)) return 0;
-    size_t n = 0;
-    pthread_mutex_lock(&weak_lock);
-    for (struct weak_record *r = weak_table[weak_bucket(o)]; r; r = r->next)
-        if (r->object == o) n = r->refs - 1;
-    pthread_mutex_unlock(&weak_lock);
-    return n;
-}
-DX_FN(swift_weakRetainCount);
-
-/* ---- value witnesses of the builtin reference types -------------------------------------
- * Builtin.NativeObject ($sBoWV), Builtin.UnknownObject ($sBOWV) and
- * Builtin.BridgeObject ($sBbWV), the tables swiftc uses for class references
- * and class-constrained existentials. Each is a single strong pointer whose extra inhabitants are the even values below 4 GiB (the
- * zero page Darwin reserves on x86-64); odd values are Objective-C tagged
- * pointers, so they stay valid. This matches what swiftc inlines. */
-static unsigned pointer_get_enum_tag(const sw_opaque *v, unsigned empty_cases, const sw_metadata *self) {
-    if (!empty_cases) return 0;
-    uint64_t p;
-    memcpy(&p, v, 8);
-    if (p & 0xFFFFFFFF00000001ull) return 0;
-    return (unsigned)(p >> 1) + 1;
-}
-static void pointer_store_enum_tag(sw_opaque *v, unsigned which, unsigned empty_cases, const sw_metadata *self) {
-    if (!which) return; /* the payload is already in place */
-    uint64_t p = (uint64_t)(which - 1) << 1;
-    memcpy(v, &p, 8);
-}
-
-#define REF_VWT(prefix, retain, release)                                                                \
-    static sw_opaque *prefix##_init_buffer(sw_value_buffer *d, sw_value_buffer *s, const sw_metadata *m) { \
-        d->w[0] = retain(s->w[0]);                                                                     \
-        return (sw_opaque *)d;                                                                         \
-    }                                                                                                  \
-    static void prefix##_destroy(sw_opaque *o, const sw_metadata *m) { release(*(void **)o); }        \
-    static sw_opaque *prefix##_init_copy(sw_opaque *d, sw_opaque *s, const sw_metadata *m) {          \
-        *(void **)d = retain(*(void **)s);                                                             \
-        return d;                                                                                      \
-    }                                                                                                  \
-    static sw_opaque *prefix##_assign_copy(sw_opaque *d, sw_opaque *s, const sw_metadata *m) {        \
-        void *old = *(void **)d;                                                                       \
-        *(void **)d = retain(*(void **)s);                                                             \
-        release(old);                                                                                  \
-        return d;                                                                                      \
-    }                                                                                                  \
-    static sw_opaque *prefix##_init_take(sw_opaque *d, sw_opaque *s, const sw_metadata *m) {          \
-        *(void **)d = *(void **)s;                                                                     \
-        return d;                                                                                      \
-    }                                                                                                  \
-    static sw_opaque *prefix##_assign_take(sw_opaque *d, sw_opaque *s, const sw_metadata *m) {        \
-        void *old = *(void **)d;                                                                       \
-        *(void **)d = *(void **)s;                                                                     \
-        release(old);                                                                                  \
-        return d;                                                                                      \
-    }
-#define REF_VWT_INIT(prefix)                                                                          \
-    {                                                                                                  \
-        prefix##_init_buffer, prefix##_destroy, prefix##_init_copy, prefix##_assign_copy,             \
-            prefix##_init_take, prefix##_assign_take, pointer_get_enum_tag,                            \
-            pointer_store_enum_tag, 8, 8, 7 | SW_VW_IS_NON_POD, 0x7FFFFFFF                          \
-    }
-
-static void *native_retain(void *o) { return sw_retain(o); }
-static void native_release(void *o) { sw_release_n(o, 1); }
-REF_VWT(native, native_retain, native_release)
-REF_VWT(unknown, sw_unknown_retain, sw_unknown_release)
-REF_VWT(bridge, sw_bridge_retain, sw_bridge_release)
-const sw_vwt sw_vwt_native_object = REF_VWT_INIT(native);
-const sw_vwt sw_vwt_unknown_object = REF_VWT_INIT(unknown);
-const sw_vwt sw_vwt_bridge_object = REF_VWT_INIT(bridge);
-DX_EXPORT("_$sBoWV", &sw_vwt_native_object);
-DX_EXPORT("_$sBOWV", &sw_vwt_unknown_object);
-DX_EXPORT("_$sBbWV", &sw_vwt_bridge_object);
-/* Their metadata ({value witnesses, kind}; the address point is the second
- * word), which the runtime needs when a generic type has a field of one of
- * these types, e.g. _BridgeStorage's Builtin.BridgeObject. */
-static const struct { const sw_vwt *vwt; uintptr_t kind; }
-    md_native_object = {&sw_vwt_native_object, SW_KIND_OPAQUE},
-    md_unknown_object = {&sw_vwt_unknown_object, SW_KIND_OPAQUE},
-    md_bridge_object = {&sw_vwt_bridge_object, SW_KIND_OPAQUE};
-DX_EXPORT("_$sBoN", &md_native_object);
-DX_EXPORT("_$sBON", &md_unknown_object);
-DX_EXPORT("_$sBbN", &md_bridge_object);
-
-/* () -> () ($syycWV), the table swiftc uses for any thick closure value:
- * a function pointer and a (nullable) native context. A function pointer
- * has no alignment bits to spare, so its extra inhabitants are simply the
- * values below 4 GiB. */
-typedef struct {
-    void *fn;
-    sw_heap_object *ctx;
-} closure;
-static sw_opaque *closure_init_buffer(sw_value_buffer *d, sw_value_buffer *s, const sw_metadata *m) {
-    d->w[0] = s->w[0];
-    d->w[1] = sw_retain(s->w[1]);
-    return (sw_opaque *)d;
-}
-static void closure_destroy(sw_opaque *o, const sw_metadata *m) { sw_release(((closure *)o)->ctx); }
-static sw_opaque *closure_init_copy(sw_opaque *d, sw_opaque *s, const sw_metadata *m) {
-    *(closure *)d = *(closure *)s;
-    sw_retain(((closure *)d)->ctx);
-    return d;
-}
-static sw_opaque *closure_assign_copy(sw_opaque *d, sw_opaque *s, const sw_metadata *m) {
-    sw_heap_object *old = ((closure *)d)->ctx;
-    *(closure *)d = *(closure *)s;
-    sw_retain(((closure *)d)->ctx);
-    sw_release(old);
-    return d;
-}
-static sw_opaque *closure_init_take(sw_opaque *d, sw_opaque *s, const sw_metadata *m) {
-    *(closure *)d = *(closure *)s;
-    return d;
-}
-static sw_opaque *closure_assign_take(sw_opaque *d, sw_opaque *s, const sw_metadata *m) {
-    sw_heap_object *old = ((closure *)d)->ctx;
-    *(closure *)d = *(closure *)s;
-    sw_release(old);
-    return d;
-}
-static unsigned closure_get_enum_tag(const sw_opaque *v, unsigned empty_cases, const sw_metadata *m) {
-    uint64_t fn = (uint64_t)((const closure *)v)->fn;
-    if (!empty_cases || fn > 0xFFFFFFFEull) return 0;
-    return (unsigned)fn + 1;
-}
-static void closure_store_enum_tag(sw_opaque *v, unsigned which, unsigned empty_cases, const sw_metadata *m) {
-    if (which) ((closure *)v)->fn = (void *)(uintptr_t)(which - 1);
-}
-const sw_vwt sw_vwt_thick_closure = {
-    closure_init_buffer, closure_destroy, closure_init_copy, closure_assign_copy, closure_init_take,
-    closure_assign_take, closure_get_enum_tag, closure_store_enum_tag, 16, 16, 7 | SW_VW_IS_NON_POD, 0x7FFFFFFF,
-};
-DX_EXPORT("_$syycWV", &sw_vwt_thick_closure);
-
-/* ---- boxes ------------------------------------------------------------------------------
- * swift_allocBox makes a heap box for a value of a runtime type (local
- * variables captured by closures, at -Onone and in generic code). Each boxed
- * type gets one box metadata, laid out as the ABI's generic box: heap
- * metadata header, kind, value offset, boxed type. */
-typedef struct box_metadata {
-    sw_heap_metadata_header header;
-    uintptr_t kind; /* SW_KIND_HEAP_GENERIC_LOCAL_VARIABLE; the metadata address point */
-    uint32_t offset;
-    const sw_metadata *boxed;
-    struct box_metadata *next;
-} box_metadata;
-static box_metadata *box_of(const sw_heap_object *o) {
-    return (box_metadata *)((char *)o->metadata - offsetof(box_metadata, kind));
-}
-
-typedef struct {
-    sw_heap_object *object;
-    sw_opaque *value;
-} sw_box_pair;
-
-static size_t box_size(const box_metadata *b, size_t *align_mask) {
-    const sw_vwt *v = b->boxed ? sw_vwt_of(b->boxed) : NULL;
-    size_t am = v ? (v->flags & SW_VW_ALIGNMENT_MASK) : 7;
-    if (am < 7) am = 7;
-    *align_mask = am;
-    return b->offset + (v ? v->size : 0);
-}
-
-/* BITTEN_TRACE_BOX=TypeName logs where boxes of types whose name contains
- * TypeName are allocated and freed (raw return addresses, newest first). */
-static const char *trace_box_name;
-static int trace_box_inited;
-static void box_trace(const char *what, sw_heap_object *o, const sw_metadata *type) {
-    if (!trace_box_inited) {
-        trace_box_name = getenv("BITTEN_TRACE_BOX");
-        trace_box_inited = 1;
-    }
-    if (!trace_box_name || !type) return;
-    const char *name = sw_type_name(type, 1);
-    if (!name || !strstr(name, trace_box_name)) return;
-    char line[512];
-    int n = snprintf(line, sizeof line, "bitten: box %s %p (%s):", what, (void *)o, name);
-    void **fp = __builtin_frame_address(0);
-    for (int i = 0; i < 10 && fp && n < (int)sizeof line - 20; i++) {
-        void *ret = fp[1];
-        n += snprintf(line + n, sizeof line - n, " %p", ret);
-        void **next = fp[0];
-        /* frames without frame pointers break the chain: stay on this stack */
-        if (next <= fp || (char *)next - (char *)fp > (1 << 20)) break;
-        fp = next;
-    }
-    fprintf(stderr, "%s\n", line);
-}
-
-static void box_destroy(void *obj) {
-    sw_heap_object *o = obj;
-    box_metadata *b = box_of(o);
-    box_trace("freed", o, b->boxed);
-    if (b->boxed) sw_vwt_of(b->boxed)->destroy((sw_opaque *)((char *)o + b->offset), b->boxed);
-    d_swift_deallocObject(o, 0, 0);
-}
-
-#define BOX_BUCKETS 256
-static box_metadata *box_table[BOX_BUCKETS];
-static pthread_mutex_t box_lock = PTHREAD_MUTEX_INITIALIZER;
-
-static const sw_metadata *box_metadata_for(const sw_metadata *type) {
-    /* Box metadata is made once per type and never dropped: each thread
-     * keeps what it used recently (existentials are boxed constantly), and
-     * only a miss takes the lock. */
-    static __thread box_metadata *recent[256];
-    size_t r = ((uintptr_t)type >> 4) & 255;
-    if (recent[r] && recent[r]->boxed == type) return (const sw_metadata *)&recent[r]->kind;
-    size_t h = ((uintptr_t)type >> 4) % BOX_BUCKETS;
-    pthread_mutex_lock(&box_lock);
-    box_metadata *b = box_table[h];
-    while (b && b->boxed != type) b = b->next;
-    if (!b) {
-        b = calloc(1, sizeof *b);
-        b->header.destroy = box_destroy;
-        b->header.vwt = &sw_vwt_native_object;
-        b->kind = SW_KIND_HEAP_GENERIC_LOCAL_VARIABLE;
-        size_t am = sw_vwt_of(type)->flags & SW_VW_ALIGNMENT_MASK;
-        b->offset = (uint32_t)((sizeof(sw_heap_object) + am) & ~am);
-        b->boxed = type;
-        b->next = box_table[h];
-        box_table[h] = b;
-    }
-    pthread_mutex_unlock(&box_lock);
-    recent[r] = b;
-    return (const sw_metadata *)&b->kind;
-}
-
-static sw_box_pair d_swift_allocBox(const sw_metadata *type) {
-    const sw_metadata *m = box_metadata_for(type);
-    box_metadata *b = (box_metadata *)((char *)m - offsetof(box_metadata, kind));
-    size_t am, size = box_size(b, &am);
-    sw_heap_object *o = sw_alloc_object(m, size, am);
-    box_trace("made", o, type);
-    return (sw_box_pair){o, (sw_opaque *)((char *)o + b->offset)};
-}
-DX_FN(swift_allocBox);
-
-/* A box whose value was never initialised, or was already destroyed. */
-static void d_swift_deallocBox(sw_heap_object *o) { d_swift_deallocObject(o, 0, 0); }
-DX_FN(swift_deallocBox);
-
-static sw_opaque *d_swift_projectBox(sw_heap_object *o) {
-    /* boxes of empty types may be nil: any address will do for them */
-    if (!o) return NULL;
-    return (sw_opaque *)((char *)o + box_of(o)->offset);
-}
-DX_FN(swift_projectBox);
-
-/* `buffer` is an existential buffer holding a reference to a box. Make sure
- * the box is not shared before it is written to (copy-on-write). */
-static sw_box_pair d_swift_makeBoxUnique(sw_value_buffer *buffer, const sw_metadata *type, size_t align_mask) {
-    sw_heap_object *box = buffer->w[0];
-    size_t offset = (sizeof(sw_heap_object) + align_mask) & ~align_mask;
-    sw_opaque *value = (sw_opaque *)((char *)box + offset);
-    if (unique(box)) return (sw_box_pair){box, value};
-    sw_box_pair fresh = d_swift_allocBox(type);
-    sw_vwt_of(type)->initializeWithCopy(fresh.value, value, type);
-    buffer->w[0] = fresh.object;
-    sw_release_n(box, 1);
-    return fresh;
-}
-DX_FN(swift_makeBoxUnique);
-
-/* One immortal box serves every value of an empty type. */
-static struct {
-    box_metadata md;
-    sw_heap_object object;
-} empty_box = {
-    .md = {.header = {NULL, box_destroy, &sw_vwt_native_object},
-           .kind = SW_KIND_HEAP_GENERIC_LOCAL_VARIABLE,
-           .offset = sizeof(sw_heap_object)},
-    .object = {(const sw_metadata *)&empty_box.md.kind, RC_IMMORTAL},
-};
-static sw_heap_object *d_swift_allocEmptyBox(void) { return &empty_box.object; }
-DX_FN(swift_allocEmptyBox);
-
-/* Fills the vtable slots of methods that were deleted (unavailable
- * initializers and the like): calling one is a bug in the program. */
-static void d_swift_deletedMethodError(void) { dx_fatal("swift: fatal error: call of deleted method"); }
-DX_FN(swift_deletedMethodError);
-
-/* ---- swift_once ---------------------------------------------------------------------------
- * The predicate is one word. Compiled code tests it inline against ~0
- * ("cmpq $-1, token; jne slow") before calling here, as with dispatch_once
- * on Darwin, so ~0 must mean done. 0 is the initial state, 1 is "running". */
-static pthread_mutex_t once_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t once_cond = PTHREAD_COND_INITIALIZER;
-#define ONCE_DONE (~(uintptr_t)0)
-#define ONCE_RUNNING ((uintptr_t)1)
-
-static void d_swift_once(uintptr_t *predicate, void (*fn)(void *), void *ctx) {
-    if (__atomic_load_n(predicate, __ATOMIC_ACQUIRE) == ONCE_DONE) return;
-    pthread_mutex_lock(&once_lock);
-    while (*predicate == ONCE_RUNNING) pthread_cond_wait(&once_cond, &once_lock);
-    if (*predicate == ONCE_DONE) {
-        pthread_mutex_unlock(&once_lock);
-        return;
-    }
-    *predicate = ONCE_RUNNING;
-    pthread_mutex_unlock(&once_lock);
-    fn(ctx);
-    pthread_mutex_lock(&once_lock);
-    __atomic_store_n(predicate, ONCE_DONE, __ATOMIC_RELEASE);
-    pthread_cond_broadcast(&once_cond);
-    pthread_mutex_unlock(&once_lock);
-}
-DX_FN(swift_once);
-
-/* ---- exclusivity ----------------------------------------------------------------------------
- * swift_beginAccess/swift_endAccess let the runtime catch overlapping
- * accesses to the same variable, a diagnostic for programs that are already
- * wrong. They are accepted without tracking: a correct program behaves the
- * same, an incorrect one is not stopped. The buffer the compiler passes is
- * scratch space owned by the runtime; it is cleared so endAccess has nothing
- * stale to look at. */
-static void d_swift_beginAccess(void *pointer, sw_value_buffer *buffer, uintptr_t flags, void *pc) {
-    if (buffer) memset(buffer, 0, sizeof *buffer);
-}
-DX_FN(swift_beginAccess);
-static void d_swift_endAccess(sw_value_buffer *buffer) {}
-DX_FN(swift_endAccess);

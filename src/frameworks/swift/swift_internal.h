@@ -1,11 +1,14 @@
 /* Contracts between the parts of bitten's Swift runtime (src/frameworks/swift).
  *
  *   images.c     __swift5_* sections of every loaded image
- *   heap.c       objects, reference counts, boxes, weak/unowned, once, access
+ *   heap.c       objects, strong and unowned reference counts; weak.c, boxes.c
+ *   once.c       swift_once, exclusivity
  *   objc.c       SwiftObject root class, unknown/bridge objects, ObjC metadata
  *   metadata.c   value witnesses, struct/enum/class/tuple/function metadata,
  *                singleton and generic instantiation
- *   demangle.c   mangled type names -> metadata, generic environments, type names
+ *   demangle.c   mangled type names -> a tree
+ *   resolve.c    the tree -> metadata, generic environments
+ *   type_names.c the tree and metadata -> names for people
  *   protocols.c  conformance lookup, witness tables, associated types
  *   casts.c      dynamic casts
  *   errors.c     error boxes, throwing hooks, fatal error reports
@@ -82,10 +85,10 @@ void sw_bridge_release(void *bits);
 /* ---- metadata.c, generic.c, enum.c, tuple.c ----------------------------------- */
 /* Value witness tables of the builtin types, exported as $sB*WV. The
  * reference types' tables ($sBoWV, $sBOWV, $sBbWV) and the closure one
- * ($syycWV) are defined in heap.c. */
+ * ($syycWV) are defined in reference_witnesses.c. */
 extern const sw_vwt sw_vwt_pod8, sw_vwt_empty, sw_vwt_native_object, sw_vwt_unknown_object,
     sw_vwt_bridge_object;
-extern const sw_vwt sw_vwt_thick_closure; /* $syycWV, heap.c */
+extern const sw_vwt sw_vwt_thick_closure; /* $syycWV, reference_witnesses.c */
 extern const sw_metadata *const sw_empty_tuple_metadata; /* $sytN */
 const sw_metadata *sw_get_tuple_metadata(size_t n, const sw_metadata *const *elements,
                                      const char *labels);
@@ -154,7 +157,7 @@ unsigned sw_get_enum_tag_single_payload(const sw_opaque *v, unsigned empty_cases
 void sw_store_enum_tag_single_payload(sw_opaque *v, unsigned which, unsigned empty_cases,
                                       const sw_metadata *payload, sw_xi_store_fn store);
 
-/* ---- demangle.c ---------------------------------------------------------------- */
+/* ---- demangle.c, resolve.c, type_names.c ---------------------------------------------------------------- */
 /* A generic environment: what the generic parameters of a mangled name
  * (x, q_, qd__, ...) stand for. Built from a context descriptor's generic
  * signature (sw_env_init) and then given the arguments either as the

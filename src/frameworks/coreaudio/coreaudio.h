@@ -1,0 +1,142 @@
+/* Shared by the files of CoreAudio and AudioToolbox: pulse.c, hal.c,
+ * audio_format.c, audio_unit.c, audio_queue.c and system_sound.c. */
+#ifndef BITTEN_COREAUDIO_H
+#define BITTEN_COREAUDIO_H
+#include "../corefoundation/cf.h"
+
+enum {
+    PA_SAMPLE_S16LE     = 3,
+    PA_SAMPLE_FLOAT32LE = 5,
+    PA_SAMPLE_S32LE     = 7,
+    PA_STREAM_PLAYBACK  = 1,
+};
+
+typedef struct {
+    int format;
+    uint32_t rate;
+    uint8_t channels;
+} pa_sample_spec;
+
+#define FOURCC(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
+
+enum {
+    kAudioFormatLinearPCM       = FOURCC('l', 'p', 'c', 'm'),
+    kAudioFormatFlagIsFloat     = 1u << 0,
+    kAudioFormatFlagIsSignedInt = 1u << 2,
+    kAudioFormatFlagIsNonInterleaved = 1u << 5,
+
+    kAudioUnitProperty_StreamFormat      = 8,
+    kAudioUnitProperty_SampleRate        = 2,
+    kAudioUnitProperty_SetRenderCallback = 23,
+
+    kAudioObjectSystemObject = 1,
+    kBittenOutputDeviceID    = 2,
+    kBittenInputDeviceID     = 4,
+};
+
+typedef struct {
+    double mSampleRate;
+    uint32_t mFormatID;
+    uint32_t mFormatFlags;
+    uint32_t mBytesPerPacket;
+    uint32_t mFramesPerPacket;
+    uint32_t mBytesPerFrame;
+    uint32_t mChannelsPerFrame;
+    uint32_t mBitsPerChannel;
+    uint32_t mReserved;
+} AudioStreamBasicDescription;
+
+typedef struct {
+    uint32_t mNumberChannels;
+    uint32_t mDataByteSize;
+    void *mData;
+} AudioBuffer;
+
+typedef struct {
+    uint32_t mNumberBuffers;
+    AudioBuffer mBuffers[1];
+} AudioBufferList;
+
+typedef struct {
+    double mSampleTime;
+    uint64_t mHostTime;
+    double mRateScalar;
+    uint64_t mWordClockTime;
+    uint32_t mSMPTETime[6];
+    uint32_t mFlags;
+    uint32_t mReserved;
+} AudioTimeStamp;
+
+typedef int32_t (*AURenderCallback)(void *inRefCon, uint32_t *ioActionFlags,
+                                    const AudioTimeStamp *inTimeStamp, uint32_t inBusNumber,
+                                    uint32_t inNumberFrames, AudioBufferList *ioData);
+
+typedef struct {
+    AURenderCallback inputProc;
+    void *inputProcRefCon;
+} AURenderCallbackStruct;
+
+typedef struct {
+    uint32_t componentType;
+    uint32_t componentSubType;
+    uint32_t componentManufacturer;
+    uint32_t componentFlags;
+    uint32_t componentFlagsMask;
+} AudioComponentDescription;
+
+#define OUTPUT_UID "BittenDefaultOutput"
+
+/* An AudioChannelLayout that describes its channels: left and right. */
+struct stereo_layout {
+    uint32_t tag, bitmap, count;
+    struct { uint32_t label, flags; float coordinates[3]; } channels[2];
+};
+
+typedef void (*au_listener)(void *context, void *unit, uint32_t property, uint32_t scope, uint32_t element);
+struct bitten_audio_unit {
+    const struct component *component;
+    AudioStreamBasicDescription format;
+    AURenderCallbackStruct render_cb;
+    AudioStreamBasicDescription input_format; /* element 1: what is recorded */
+    AURenderCallbackStruct input_cb;
+    uint8_t *recorded; /* interleaved, for AudioUnitRender during input_cb */
+    uint32_t recorded_frames;
+    uint32_t device;
+    uint32_t max_frames;
+    uint32_t input_enabled;
+    uint32_t output_disabled;
+    struct { uint32_t id, scope, element; float value; } params[16];
+    uint32_t param_count;
+    struct { uint32_t property; au_listener call; void *context; } listeners[8];
+    uint32_t listener_count;
+    bool initialized;
+    volatile bool running;
+    pthread_t thread;
+    bool thread_started;
+    struct bitten_audio_unit *next;
+};
+
+/* pulse.c */
+extern int (*ca_p_pa_simple_write)(void *, const void *, size_t, int *);
+extern int (*ca_p_pa_simple_drain)(void *, int *);
+extern void (*ca_p_pa_simple_free)(void *);
+extern int (*ca_p_pa_simple_read)(void *, void *, size_t, int *);
+pa_sample_spec ca_asbd_to_pa(const AudioStreamBasicDescription *asbd);
+size_t ca_pa_bytes_per_sample(int fmt);
+void *ca_pa_open(int direction, const char *stream_name, const pa_sample_spec *ss, uint32_t frames);
+void *ca_pa_open_playback(const char *stream_name, const pa_sample_spec *ss);
+bool ca_have_input(void);
+
+/* hal.c */
+extern uint32_t ca_hal_mute;
+extern const struct stereo_layout ca_stereo_layout;
+AudioStreamBasicDescription ca_hal_format(void);
+
+/* audio_unit.c */
+void *d_AudioComponentFindNext(void *after, const AudioComponentDescription *desc);
+int32_t d_AudioComponentInstanceNew(void *comp, void **outInst);
+int32_t d_AudioComponentInstanceDispose(void *inst);
+int32_t d_AudioOutputUnitStart(void *inst);
+int32_t d_AudioOutputUnitStop(void *inst);
+
+#endif

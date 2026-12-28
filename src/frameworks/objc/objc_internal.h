@@ -153,7 +153,7 @@ static inline int class_realized(Class c) {
 }
 static inline int class_is_meta(Class c) { return (RW(c)->flags & RW_META) != 0; }
 
-/* runtime.c */
+/* runtime.c, selectors.c, classes.c, lookup.c */
 extern pthread_mutex_t dx_objc_lock; /* recursive */
 SEL sel_intern(const char *name);
 void realize_class(Class cls);
@@ -175,7 +175,7 @@ void dx_objc_msgSend(void);
 extern void (*const dx_objc_msgSend_ptr)(void);
 #define MSG(ret, ...) ((ret (*)(__VA_ARGS__))dx_objc_msgSend_ptr)
 
-/* arc.c */
+/* arc.c, nsobject.c */
 id root_retain(id obj);
 void root_release(id obj);
 int root_try_retain(id obj);
