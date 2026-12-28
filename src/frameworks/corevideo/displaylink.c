@@ -1,0 +1,188 @@
+/* CVDisplayLink: a thread that calls the program once per refresh of the one
+ * display, which runs at 60 Hz. */
+#include <errno.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "../corefoundation/cf.h"
+
+enum { SUCCESS = 0, INVALID_ARGUMENT = -6661, ALREADY_RUNNING = -6671, NOT_RUNNING = -6672, CALLBACKS_NOT_SET = -6673 };
+enum { SECOND = 1000000000, REFRESH = 60, VIDEO_TIME_SCALE = 600000, VIDEO_PERIOD = VIDEO_TIME_SCALE / REFRESH };
+enum { VIDEO_TIME_VALID = 1, HOST_TIME_VALID = 2, REFRESH_PERIOD_VALID = 8, RATE_VALID = 16 };
+
+struct timestamp {
+    uint32_t version;
+    int32_t scale;
+    int64_t video_time;
+    uint64_t host_time;
+    double rate;
+    int64_t period;
+    char smpte[24];
+    uint64_t flags, reserved;
+};
+_Static_assert(sizeof(struct timestamp) == 80, "CVTimeStamp");
+struct link;
+typedef int32_t output(struct link *, const struct timestamp *now, const struct timestamp *shown, uint64_t flags, uint64_t *flags_out, void *);
+
+struct link {
+    struct cf_object base;
+    pthread_mutex_t lock;
+    output *callback;
+    void *context;
+    uint32_t display;
+    bool running;
+    unsigned run; /* counts starts, so that an earlier thread knows to end */
+};
+static void destroy(void *object) {
+    struct link *l = object;
+    pthread_mutex_destroy(&l->lock);
+}
+static const struct cf_ops link_ops = {destroy, NULL, NULL, NULL};
+
+static uint64_t host_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * SECOND + (uint64_t)ts.tv_nsec;
+}
+static struct timestamp stamp(uint64_t host_time) {
+    return (struct timestamp){.scale = VIDEO_TIME_SCALE, .video_time = (int64_t)(host_time / 1000 * (VIDEO_TIME_SCALE / 1000) / 1000),
+                              .host_time = host_time, .rate = 1, .period = VIDEO_PERIOD,
+                              .flags = VIDEO_TIME_VALID | HOST_TIME_VALID | REFRESH_PERIOD_VALID | RATE_VALID};
+}
+
+struct start { struct link *link; unsigned run; };
+static void *tick(void *argument) {
+    struct start s = *(struct start *)argument;
+    struct link *l = s.link;
+    free(argument);
+    for (uint64_t next = host_now(); ; ) {
+        next += SECOND / REFRESH;
+        uint64_t now = host_now();
+        if (next < now) next = now; /* fell behind: skip what was missed */
+        struct timespec until = {(time_t)(next / SECOND), (long)(next % SECOND)};
+        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &until, NULL) == EINTR) {}
+        pthread_mutex_lock(&l->lock);
+        bool on = l->running && l->run == s.run;
+        struct timestamp current = stamp(host_now()), shown = stamp(next + SECOND / REFRESH);
+        output *callback = l->callback;
+        void *context = l->context;
+        pthread_mutex_unlock(&l->lock);
+        if (!on) break;
+        uint64_t flags = 0;
+        if (callback) callback(l, &current, &shown, 0, &flags, context);
+    }
+    d_CFRelease(l);
+    return NULL;
+}
+
+static int32_t d_CVDisplayLinkCreateWithCGDisplay(uint32_t display, struct link **out) {
+    if (!out) return INVALID_ARGUMENT;
+    struct link *l = cf_alloc(NULL, sizeof *l, CF_CG_EVENT, &link_ops);
+    *out = l;
+    if (!l) return INVALID_ARGUMENT;
+    pthread_mutex_init(&l->lock, NULL);
+    l->display = display;
+    return SUCCESS;
+}
+DX_FN(CVDisplayLinkCreateWithCGDisplay);
+static int32_t d_CVDisplayLinkCreateWithActiveCGDisplays(struct link **out) { return d_CVDisplayLinkCreateWithCGDisplay(1, out); }
+DX_FN(CVDisplayLinkCreateWithActiveCGDisplays);
+static int32_t d_CVDisplayLinkCreateWithCGDisplays(const uint32_t *displays, CFIndex n, struct link **out) {
+    return n > 0 && displays ? d_CVDisplayLinkCreateWithCGDisplay(*displays, out) : INVALID_ARGUMENT;
+}
+DX_FN(CVDisplayLinkCreateWithCGDisplays);
+static int32_t d_CVDisplayLinkCreateWithOpenGLDisplayMask(uint32_t mask, struct link **out) {
+    (void)mask;
+    return d_CVDisplayLinkCreateWithCGDisplay(1, out);
+}
+DX_FN(CVDisplayLinkCreateWithOpenGLDisplayMask);
+static int32_t d_CVDisplayLinkSetOutputCallback(struct link *l, output *callback, void *context) {
+    if (!l) return INVALID_ARGUMENT;
+    pthread_mutex_lock(&l->lock);
+    l->callback = callback;
+    l->context = context;
+    pthread_mutex_unlock(&l->lock);
+    return SUCCESS;
+}
+DX_FN(CVDisplayLinkSetOutputCallback);
+
+static int32_t d_CVDisplayLinkStart(struct link *l) {
+    if (!l) return INVALID_ARGUMENT;
+    pthread_mutex_lock(&l->lock);
+    int32_t result = l->running ? ALREADY_RUNNING : !l->callback ? CALLBACKS_NOT_SET : SUCCESS;
+    if (!result) {
+        struct start *s = malloc(sizeof *s);
+        *s = (struct start){d_CFRetain(l), ++l->run};
+        l->running = true;
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, tick, s)) {
+            free(s);
+            d_CFRelease(l);
+            l->running = false;
+            result = INVALID_ARGUMENT;
+        } else pthread_detach(thread);
+    }
+    pthread_mutex_unlock(&l->lock);
+    return result;
+}
+DX_FN(CVDisplayLinkStart);
+static int32_t d_CVDisplayLinkStop(struct link *l) {
+    if (!l) return INVALID_ARGUMENT;
+    pthread_mutex_lock(&l->lock);
+    int32_t result = l->running ? SUCCESS : NOT_RUNNING;
+    l->running = false;
+    pthread_mutex_unlock(&l->lock);
+    return result;
+}
+DX_FN(CVDisplayLinkStop);
+static Boolean d_CVDisplayLinkIsRunning(struct link *l) { return l && l->running; }
+DX_FN(CVDisplayLinkIsRunning);
+static struct link *d_CVDisplayLinkRetain(struct link *l) { return l ? (struct link *)d_CFRetain(l) : NULL; }
+DX_FN(CVDisplayLinkRetain);
+static void d_CVDisplayLinkRelease(struct link *l) { if (l) d_CFRelease(l); }
+DX_FN(CVDisplayLinkRelease);
+static CFTypeID d_CVDisplayLinkGetTypeID(void) { return CF_CG_EVENT; }
+DX_FN(CVDisplayLinkGetTypeID);
+
+static int32_t d_CVDisplayLinkSetCurrentCGDisplay(struct link *l, uint32_t display) {
+    if (!l) return INVALID_ARGUMENT;
+    l->display = display;
+    return SUCCESS;
+}
+DX_FN(CVDisplayLinkSetCurrentCGDisplay);
+static int32_t d_CVDisplayLinkSetCurrentCGDisplayFromOpenGLContext(struct link *l, void *context, void *format) {
+    (void)context, (void)format;
+    return d_CVDisplayLinkSetCurrentCGDisplay(l, 1);
+}
+DX_FN(CVDisplayLinkSetCurrentCGDisplayFromOpenGLContext);
+static uint32_t d_CVDisplayLinkGetCurrentCGDisplay(struct link *l) { return l ? l->display : 0; }
+DX_FN(CVDisplayLinkGetCurrentCGDisplay);
+
+struct cv_time { int64_t value; int32_t scale, flags; };
+static struct cv_time d_CVDisplayLinkGetNominalOutputVideoRefreshPeriod(struct link *l) {
+    return l ? (struct cv_time){VIDEO_PERIOD, VIDEO_TIME_SCALE, 0} : (struct cv_time){0, 0, 1 /* indefinite */};
+}
+DX_FN(CVDisplayLinkGetNominalOutputVideoRefreshPeriod);
+static struct cv_time d_CVDisplayLinkGetOutputVideoLatency(struct link *l) {
+    return l ? (struct cv_time){0, VIDEO_TIME_SCALE, 0} : (struct cv_time){0, 0, 1};
+}
+DX_FN(CVDisplayLinkGetOutputVideoLatency);
+static double d_CVDisplayLinkGetActualOutputVideoRefreshPeriod(struct link *l) { return l && l->running ? 1.0 / REFRESH : 0; }
+DX_FN(CVDisplayLinkGetActualOutputVideoRefreshPeriod);
+static int32_t d_CVDisplayLinkGetCurrentTime(struct link *l, struct timestamp *out) {
+    if (!l || !out) return INVALID_ARGUMENT;
+    if (!l->running) return NOT_RUNNING;
+    *out = stamp(host_now());
+    return SUCCESS;
+}
+DX_FN(CVDisplayLinkGetCurrentTime);
+static int32_t d_CVDisplayLinkTranslateTime(struct link *l, const struct timestamp *in, struct timestamp *out) {
+    if (!l || !in || !out) return INVALID_ARGUMENT;
+    *out = stamp(in->flags & HOST_TIME_VALID ? in->host_time : (uint64_t)in->video_time * (SECOND / VIDEO_TIME_SCALE));
+    return SUCCESS;
+}
+DX_FN(CVDisplayLinkTranslateTime);
