@@ -57,14 +57,14 @@ $(BUILD)/sdk/libSystem.tbd: $(BUILD)/mrun tools/gen-tbd.sh
 	@mkdir -p $(dir $@)
 	tools/gen-tbd.sh $(BUILD)/mrun > $@.tmp && (cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@)
 
-$(BUILD)/tests/c/%: tests/c/%.c $(BUILD)/sdk/libSystem.tbd tests/include/darwin.h
+$(BUILD)/tests/c/%: tests/c/%.c tests/include/darwin.h | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) -target x86_64-apple-macos11 -O1 -ffreestanding -fno-builtin -fblocks -nostdinc \
 	    -Itests/include -fno-stack-protector -c -o $@.o $<
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
 	    -L$(BUILD)/sdk -lSystem -o $@ $@.o
 
-$(BUILD)/tests/cxx/%: tests/cxx/%.cpp $(BUILD)/sdk/libSystem.tbd
+$(BUILD)/tests/cxx/%: tests/cxx/%.cpp | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) -target x86_64-apple-macos11 -x c++ -std=c++17 -O0 -ffreestanding \
 	    -fno-exceptions -fno-stack-protector -c -o $@.o $<
@@ -85,7 +85,7 @@ FOUNDATION_OBJS := $(patsubst frameworks/Foundation/%.m,$(BUILD)/fw/Foundation/%
 $(BUILD)/fw/Foundation/%.o: frameworks/Foundation/%.m $(wildcard frameworks/Foundation/*.h sdk/include/*/*.h sdk/include/*.h)
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) $(FW_CFLAGS) -c -o $@ $<
-$(FOUNDATION): $(FOUNDATION_OBJS) $(BUILD)/sdk/libSystem.tbd
+$(FOUNDATION): $(FOUNDATION_OBJS) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
 	$(MACHO_LD) -arch x86_64 -platform_version macos $(FOUNDATION_MACOS) $(FOUNDATION_MACOS) -dylib \
 	    -install_name /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation \
@@ -111,7 +111,7 @@ $(BUILD)/fw/AppKit/AppKitClasses.o: $(BUILD)/fw/AppKit/AppKitClasses.m sdk/inclu
 $(BUILD)/fw/AppKit/%.o: frameworks/AppKit/%.m sdk/include/AppKit/AppKitClasses.h $(wildcard frameworks/AppKit/*.h sdk/include/*/*.h sdk/include/*.h)
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) $(FW_CFLAGS) -c -o $@ $<
-$(APPKIT): $(APPKIT_OBJS) $(FOUNDATION) $(BUILD)/sdk/libSystem.tbd
+$(APPKIT): $(APPKIT_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
 	$(MACHO_LD) -arch x86_64 -platform_version macos $(if $(APPKIT_SWIFT_OBJ),$(FOUNDATION_MACOS) $(FOUNDATION_MACOS),11.0 11.0) -dylib \
 	    -install_name /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit \
@@ -126,7 +126,7 @@ UN_OBJS := $(patsubst frameworks/UserNotifications/%.m,$(BUILD)/fw/UserNotificat
 $(BUILD)/fw/UserNotifications/%.o: frameworks/UserNotifications/%.m $(wildcard sdk/include/UserNotifications/*.h sdk/include/Foundation/*.h)
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) $(FW_CFLAGS) -c -o $@ $<
-$(USERNOTIFICATIONS): $(UN_OBJS) $(FOUNDATION) $(BUILD)/sdk/libSystem.tbd
+$(USERNOTIFICATIONS): $(UN_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -dylib \
 	    -install_name /System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications \
@@ -142,7 +142,7 @@ METAL_OBJS := $(patsubst frameworks/Metal/%.m,$(BUILD)/fw/Metal/%.o,$(wildcard f
 $(BUILD)/fw/Metal/%.o: frameworks/Metal/%.m $(wildcard sdk/include/Metal/*.h sdk/include/Foundation/*.h)
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) $(FW_CFLAGS) -c -o $@ $<
-$(METAL): $(METAL_OBJS) $(FOUNDATION) $(BUILD)/sdk/libSystem.tbd
+$(METAL): $(METAL_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -dylib \
 	    -install_name /System/Library/Frameworks/Metal.framework/Versions/A/Metal \
@@ -188,7 +188,7 @@ define objc_framework
 $(BUILD)/fw/$(1)/%.o: frameworks/$(1)/%.m $(wildcard sdk/include/$(1)/*.h sdk/include/Foundation/*.h sdk/include/CoreGraphics/*.h sdk/include/AppKit/*.h)
 	@mkdir -p $$(dir $$@)
 	$(MACHO_CC) $(FW_CFLAGS) -c -o $$@ $$<
-$(call objc_fw_lib,$(1)): $(call objc_fw_objs,$(1)) $(FOUNDATION) $(OBJC_FW_EXTRA_$(1)) $(BUILD)/sdk/libSystem.tbd
+$(call objc_fw_lib,$(1)): $(call objc_fw_objs,$(1)) $(FOUNDATION) $(OBJC_FW_EXTRA_$(1)) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $$(dir $$@)
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -dylib \
 	    -install_name /System/Library/Frameworks/$(1).framework/Versions/A/$(1) \
@@ -233,7 +233,7 @@ $(BUILD)/tests/foundation/%: tests/foundation/%.m $(FOUNDATION) $(wildcard sdk/i
 # Objective-C tests (ARC, blocks), against tests/include/objc.h.
 TEST_OBJC     := $(wildcard tests/objc/*.m)
 TEST_OBJCBINS := $(if $(HAVE_MACHO),$(patsubst tests/objc/%.m,$(BUILD)/tests/objc/%,$(TEST_OBJC)))
-$(BUILD)/tests/objc/%: tests/objc/%.m $(BUILD)/sdk/libSystem.tbd tests/include/objc.h tests/include/darwin.h
+$(BUILD)/tests/objc/%: tests/objc/%.m tests/include/objc.h tests/include/darwin.h | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) -target x86_64-apple-macos11 -x objective-c -fobjc-arc -fblocks -O1 -ffreestanding \
 	    -fno-builtin -nostdinc -Itests/include -fno-stack-protector -Wno-objc-root-class \
@@ -272,7 +272,7 @@ swift_module = $(or $(shell sed -n '1s|^// module: *||p' $(1)),$(subst -,_,$(2))
 TEST_SWIFT     := $(filter-out tests/swift/prelude.swift tests/swift/%.lib.swift,$(wildcard tests/swift/*.swift))
 TEST_SWIFTBINS := $(if $(and $(SWIFTC),$(HAVE_MACHO)),$(patsubst tests/swift/%.swift,$(BUILD)/tests/swift/%,$(TEST_SWIFT)))
 swift_lib = $(wildcard tests/swift/$(1).lib.swift)
-$(BUILD)/tests/swift/%: tests/swift/%.swift tests/swift/%.c tests/swift/prelude.swift $(wildcard tests/swift/*.flags tests/swift/*.lib.swift) $(BUILD)/sdk/libSystem.tbd tests/include/darwin.h
+$(BUILD)/tests/swift/%: tests/swift/%.swift tests/swift/%.c tests/swift/prelude.swift $(wildcard tests/swift/*.flags tests/swift/*.lib.swift) tests/include/darwin.h | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
 	$(if $(call swift_lib,$*),$(SWIFTC) $(SWIFTFLAGS_ALL) -enable-library-evolution -module-name $(subst -,_,$*)_lib \
 	    -emit-module -emit-module-path $@.lib/$(subst -,_,$*)_lib.swiftmodule -c -o $@.lib.o \
@@ -332,7 +332,7 @@ $(BUILD)/stdlib/%.o: stdlib/%.c
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) -target x86_64-apple-macos11 -O1 -ffreestanding -fno-builtin -nostdlibinc \
 	    -fno-stack-protector -Wall -c -o $@ $<
-$(LIBSWIFTCORE): $(BUILD)/stdlib/Swift.o $(STDLIB_COBJS) $(BUILD)/sdk/libSystem.tbd
+$(LIBSWIFTCORE): $(BUILD)/stdlib/Swift.o $(STDLIB_COBJS) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -dylib \
 	    -install_name /usr/lib/swift/libswiftCore.dylib \
@@ -407,7 +407,7 @@ COREGRAPHICS := $(FW_ROOT)/System/Library/Frameworks/CoreGraphics.framework/Vers
 COREGRAPHICS_SWIFT := $(if $(and $(SWIFTC),$(HAVE_MACHO)),$(call overlay_lib,CoreGraphics))
 FRAMEWORKS += $(if $(COREGRAPHICS_SWIFT),$(COREGRAPHICS))
 all: $(if $(COREGRAPHICS_SWIFT),$(COREGRAPHICS))
-$(COREGRAPHICS): $(COREGRAPHICS_SWIFT) $(BUILD)/sdk/libSystem.tbd
+$(COREGRAPHICS): $(COREGRAPHICS_SWIFT) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@) $(BUILD)/fw/CoreGraphics
 	echo 'static int bitten_coregraphics_shim __attribute__((unused));' > $(BUILD)/fw/CoreGraphics/shim.c
 	$(MACHO_CC) $(MACHO_TARGET) -c -o $(BUILD)/fw/CoreGraphics/shim.o $(BUILD)/fw/CoreGraphics/shim.c
@@ -468,7 +468,7 @@ QC_OBJS := $(patsubst frameworks/QuartzCore/%.m,$(BUILD)/fw/QuartzCore/%.o,$(wil
 $(BUILD)/fw/QuartzCore/%.o: frameworks/QuartzCore/%.m $(wildcard sdk/include/QuartzCore/*.h sdk/include/Foundation/*.h sdk/include/CoreGraphics/*.h sdk/include/CoreText/*.h)
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) $(FW_CFLAGS) -c -o $@ $<
-$(QUARTZCORE): $(QC_OBJS) $(FOUNDATION) $(BUILD)/sdk/libSystem.tbd
+$(QUARTZCORE): $(QC_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -dylib \
 	    -install_name /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore \
@@ -524,7 +524,7 @@ $(BUILD)/fw/PhotosUI/PhotosUISwift.o: $(wildcard frameworks/PhotosUI/swift/*.swi
 	    -emit-module -emit-module-path $(SWIFT_MODDIR)/PhotosUI.swiftmodule \
 	    -c -o $@ $(wildcard frameworks/PhotosUI/swift/*.swift)
 	@touch $@
-$(PHOTOSUI): $(BUILD)/fw/PhotosUI/PhotosUI.o $(BUILD)/fw/PhotosUI/PhotosUISwift.o $(FOUNDATION) $(APPKIT) $(BUILD)/sdk/libSystem.tbd
+$(PHOTOSUI): $(BUILD)/fw/PhotosUI/PhotosUI.o $(BUILD)/fw/PhotosUI/PhotosUISwift.o $(FOUNDATION) $(APPKIT) | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
 	$(MACHO_LD) -arch x86_64 -platform_version macos $(FOUNDATION_MACOS) $(FOUNDATION_MACOS) -dylib \
 	    -install_name /System/Library/Frameworks/PhotosUI.framework/Versions/A/PhotosUI \
