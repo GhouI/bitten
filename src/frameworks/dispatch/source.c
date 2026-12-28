@@ -16,14 +16,17 @@
 #include <unistd.h>
 
 #include "internal.h"
+#include "../../libsystem/mach.h"
 
-enum source_kind { SRC_TIMER, SRC_READ, SRC_WRITE, SRC_SIGNAL, SRC_PROC, SRC_ADD, SRC_OR, SRC_VNODE, SRC_MEMPRESSURE };
+enum source_kind { SRC_TIMER, SRC_READ, SRC_WRITE, SRC_SIGNAL, SRC_PROC, SRC_ADD, SRC_OR, SRC_VNODE, SRC_MEMPRESSURE,
+                   SRC_MACH_RECV, SRC_MACH_SEND };
 
 struct source_type { enum source_kind kind; };
 static const struct source_type timer_type = { SRC_TIMER }, read_type = { SRC_READ },
     write_type = { SRC_WRITE }, signal_type = { SRC_SIGNAL }, proc_type = { SRC_PROC },
     add_type = { SRC_ADD }, or_type = { SRC_OR }, vnode_type = { SRC_VNODE },
-    mempressure_type = { SRC_MEMPRESSURE };
+    mempressure_type = { SRC_MEMPRESSURE }, mach_recv_type = { SRC_MACH_RECV },
+    mach_send_type = { SRC_MACH_SEND };
 
 #define EXPORT_TYPE(name, type) \
     DX_EXPORT("_dispatch_source_type_" #name, &type); \
@@ -38,9 +41,11 @@ EXPORT_TYPE(data_add, add_type);
 EXPORT_TYPE(data_or, or_type);
 EXPORT_TYPE(vnode, vnode_type);
 EXPORT_TYPE(memorypressure, mempressure_type);
+EXPORT_TYPE(mach_recv, mach_recv_type);
+EXPORT_TYPE(mach_send, mach_send_type);
 
 enum {
-    PROC_EXIT = 0x80000000u,
+    PROC_EXIT = 0x80000000u, MACH_SEND_DEAD = 1,
     VNODE_DELETE = 0x01, VNODE_WRITE = 0x02, VNODE_EXTEND = 0x04, VNODE_ATTRIB = 0x08,
     VNODE_LINK = 0x10, VNODE_RENAME = 0x20, VNODE_REVOKE = 0x40,
 };
@@ -91,8 +96,9 @@ static atomic_uint signal_readers[NSIG];
 static struct signal_observer *retired_observers[NSIG];
 static unsigned signal_users[NSIG];
 
+/* Sources watched for one event at a time, and again after the handler ran. */
 static bool is_rw(const struct dispatch_source *source) {
-    return source->kind == SRC_READ || source->kind == SRC_WRITE;
+    return source->kind == SRC_READ || source->kind == SRC_WRITE || source->kind == SRC_MACH_RECV;
 }
 
 static bool has_handler(struct source_handler handler) {
@@ -208,10 +214,10 @@ static void merge_data(struct dispatch_source *source, unsigned long data) {
     case SRC_ADD: case SRC_TIMER: case SRC_SIGNAL:
         source->data += data;
         break;
-    case SRC_OR: case SRC_PROC: case SRC_VNODE: case SRC_MEMPRESSURE:
+    case SRC_OR: case SRC_PROC: case SRC_VNODE: case SRC_MEMPRESSURE: case SRC_MACH_SEND:
         source->data |= data;
         break;
-    case SRC_READ: case SRC_WRITE:
+    case SRC_READ: case SRC_WRITE: case SRC_MACH_RECV:
         source->data = data;
         break;
     }
@@ -231,8 +237,9 @@ static void arm_fd(struct dispatch_source *source) {
     if (is_rw(source) && (source->pending_data || source->event_running)) return;
     if (!source->token) source->token = ++next_token;
     struct epoll_event ev = { .events = EPOLLIN, .data.u64 = source->token };
-    if (is_rw(source)) ev.events = EPOLLONESHOT | (source->kind == SRC_READ ? EPOLLIN : EPOLLOUT);
+    if (is_rw(source)) ev.events = EPOLLONESHOT | (source->kind == SRC_WRITE ? EPOLLOUT : EPOLLIN);
     if (source->kind == SRC_PROC) ev.events |= EPOLLONESHOT;
+    if (source->kind == SRC_MACH_SEND) ev.events = EPOLLONESHOT; /* a hangup is always reported */
 
     if (source->fallback) {
         source->armed = true;
@@ -292,7 +299,7 @@ static unsigned long vnode_data(struct dispatch_source *source) {
     return flags & source->mask;
 }
 
-static void fd_ready(struct dispatch_source *source) {
+static void fd_ready(struct dispatch_source *source, uint32_t events) {
     switch (source->kind) {
     case SRC_READ: {
         source->armed = false;
@@ -314,6 +321,16 @@ static void fd_ready(struct dispatch_source *source) {
         source->armed = false;
         source->exited = true;
         merge_data(source, PROC_EXIT);
+        break;
+    case SRC_MACH_RECV:
+        source->armed = false;
+        if (dx_mach_ready_port((uint32_t)source->handle)) merge_data(source, 1);
+        else if (!(events & (EPOLLHUP | EPOLLERR))) arm_fd(source); /* someone else took the message */
+        break;
+    case SRC_MACH_SEND:
+        source->armed = false;
+        source->exited = true;
+        merge_data(source, MACH_SEND_DEAD);
         break;
     case SRC_TIMER:
         merge_data(source, read_counter(source->fd));
@@ -352,7 +369,7 @@ static void *manager_main(void *unused) {
             } else {
                 for (struct dispatch_source *s = active_sources; s; s = s->next) {
                     if (s->token == token) {
-                        fd_ready(s);
+                        fd_ready(s, events[i].events);
                         break;
                     }
                 }
@@ -363,7 +380,7 @@ static void *manager_main(void *unused) {
         for (struct dispatch_source *s = active_sources; s; s = s->next) {
             if (!s->fallback || !s->armed) continue;
             struct pollfd p = { .fd = s->fd, .events = s->kind == SRC_READ ? POLLIN : POLLOUT };
-            if (poll(&p, 1, 0) > 0) fd_ready(s);
+            if (poll(&p, 1, 0) > 0) fd_ready(s, 0);
             else timeout = 20;
         }
         pthread_mutex_unlock(&source_lock);
@@ -517,6 +534,12 @@ static struct dispatch_source *d_dispatch_source_create(const struct source_type
         if (!(mask & PROC_EXIT) || handle > INT_MAX) goto invalid;
         source->fd = syscall(SYS_pidfd_open, (int)handle, 0);
         if (source->fd < 0) goto invalid;
+        break;
+    case SRC_MACH_RECV:
+        if (handle > UINT32_MAX || (source->fd = dx_mach_poll_fd((uint32_t)handle)) < 0) goto invalid;
+        break;
+    case SRC_MACH_SEND:
+        if (handle > UINT32_MAX || (source->fd = dx_mach_death_fd((uint32_t)handle)) < 0) goto invalid;
         break;
     case SRC_VNODE: {
         if (handle > INT_MAX || !mask) goto invalid;
