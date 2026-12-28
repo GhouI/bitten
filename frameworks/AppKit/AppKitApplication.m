@@ -119,6 +119,29 @@ OBJ_PROP(NSMenu *, helpMenu, setHelpMenu, "helpMenu")
     modal_running = wasRunning;
     return r;
 }
+/* A modal session run in steps (AppKitToolkit.m): each step handles what is
+ * waiting and returns. */
+static NSMutableArray *modal_stack;
+- (void)_bn_pushModal:(NSWindow *)window {
+    if (!modal_stack) modal_stack = [NSMutableArray array];
+    [modal_stack addObject:@[ modal_window ?: [NSNull null], @(modal_running) ]];
+    modal_window = window;
+    modal_running = YES;
+    modal_response = NSModalResponseContinue;
+}
+- (NSModalResponse)_bn_stepModal {
+    if (!modal_running) return modal_response;
+    [NSApplication _bn_pumpDisplayEvents];
+    [[NSRunLoop mainRunLoop] runMode:NSModalPanelRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
+    return modal_running ? NSModalResponseContinue : modal_response;
+}
+- (void)_bn_popModal {
+    NSArray *saved = modal_stack.lastObject;
+    if (!saved) return;
+    [modal_stack removeLastObject];
+    modal_window = saved[0] == [NSNull null] ? nil : saved[0];
+    modal_running = [saved[1] boolValue];
+}
 - (void)stopModalWithCode:(NSModalResponse)code {
     modal_response = code;
     modal_running = NO;

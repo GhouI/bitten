@@ -808,6 +808,15 @@ static NSCursor *named(NSString *name) {
 + (NSCursor *)frameResizeCursorFromPosition:(NSCursorFrameResizePosition)p inDirections:(NSCursorFrameResizeDirections)d {
     return named([NSString stringWithFormat:@"frameResize%lu", (unsigned long)p]);
 }
+/* AppKit's own window-edge cursors, which Qt asks for by name. */
++ (NSCursor *)_windowResizeEastWestCursor { return named(@"resizeLeftRight"); }
++ (NSCursor *)_windowResizeNorthSouthCursor { return named(@"resizeUpDown"); }
++ (NSCursor *)_windowResizeNorthEastSouthWestCursor {
+    return [self frameResizeCursorFromPosition:NSCursorFrameResizePositionTopRight inDirections:NSCursorFrameResizeDirectionsAll];
+}
++ (NSCursor *)_windowResizeNorthWestSouthEastCursor {
+    return [self frameResizeCursorFromPosition:NSCursorFrameResizePositionTopLeft inDirections:NSCursorFrameResizeDirectionsAll];
+}
 + (NSCursor *)currentCursor { return current_cursor ?: [self arrowCursor]; }
 + (NSCursor *)currentSystemCursor { return [self currentCursor]; }
 + (void)hide {}

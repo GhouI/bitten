@@ -508,6 +508,25 @@ static BOOL standard_identifier(NSString *i) {
     __weak id<NSAlertDelegate> _delegate;
     NSString *_helpAnchor;
 }
+/* The older alerts answer 1, 0 and -1 for their three buttons. */
++ (NSAlert *)alertWithMessageText:(NSString *)message defaultButton:(NSString *)first alternateButton:(NSString *)second
+                      otherButton:(NSString *)third informativeTextWithFormat:(NSString *)format, ... {
+    NSAlert *a = [[NSAlert alloc] init];
+    a.messageText = message;
+    va_list ap;
+    va_start(ap, format);
+    a.informativeText = format ? [[NSString alloc] initWithFormat:format arguments:ap] : @"";
+    va_end(ap);
+    [a addButtonWithTitle:first.length ? first : @"OK"].tag = 1;
+    if (second.length) [a addButtonWithTitle:second].tag = 0;
+    if (third.length) [a addButtonWithTitle:third].tag = -1;
+    return a;
+}
+- (void)beginSheetModalForWindow:(NSWindow *)window modalDelegate:(id)delegate didEndSelector:(SEL)ended contextInfo:(void *)info {
+    [self beginSheetModalForWindow:window completionHandler:^(NSModalResponse r) {
+        if (delegate && ended) ((void (*)(id, SEL, id, NSInteger, void *))objc_msgSend)(delegate, ended, self, r, info);
+    }];
+}
 + (NSAlert *)alertWithError:(NSError *)error {
     NSAlert *a = [[NSAlert alloc] init];
     a.messageText = error.localizedDescription ?: @"";
@@ -608,6 +627,7 @@ static BOOL standard_identifier(NSString *i) {
     y += 4;
     CGFloat x = w - pad, bh = 22;
     for (NSButton *b in _buttons) {
+        if (b.isHidden) continue; /* Qt hides the one it adds for Escape */
         NSSize bs = b.intrinsicContentSize;
         CGFloat bw = MAX(bs.width, 72);
         x -= bw;
