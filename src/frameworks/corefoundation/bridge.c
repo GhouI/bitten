@@ -269,6 +269,7 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_NULL, null, "__NSCFNull");
     cf_class(CF_LOCALE, locale, "__NSCFLocale");
     cf_class(CF_URL, url, "__NSCFURL");
+    cf_class(CF_PASTEBOARD, generic, "__NSCFPasteboard");
     cf_class(CF_ALLOCATOR, generic, "__NSCFAllocator");
     cf_class(CF_UUID, generic, "__NSCFUUID");
     cf_class(CF_SEC_CERTIFICATE, generic, "__NSCFSecCertificate");
@@ -292,4 +293,6 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_SEC_TRANSFORM, generic, "__NSCFSecTransform");
     cf_class(CF_SEC_ACCESS_CONTROL, generic, "__NSCFSecAccessControl");
     cf_class(CF_CG_IMAGE_SOURCE, generic, "__NSCFCGImageSource");
+    cf_class(CF_READ_STREAM, generic, "__NSCFReadStream");
+    cf_class(CF_URL_ENUMERATOR, generic, "__NSCFURLEnumerator");
 }

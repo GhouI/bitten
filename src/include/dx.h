@@ -55,6 +55,8 @@ struct dx_thread {
 struct dx_thread *dx_thread_self(void);
 struct dx_thread *dx_thread_attach(void); /* create + install block for calling thread */
 void dx_thread_run_destructors(struct dx_thread *t);
+int dx_thread_join(struct dx_thread *t, void **result);
+int dx_thread_detach(struct dx_thread *t);
 
 /* ---- errno ------------------------------------------------------------ */
 int dx_errno_to_darwin(int host_errno);
@@ -77,6 +79,10 @@ int dx_sig_from_host(int h);
  * Darwin paths that have no meaning on the host are redirected. Returns
  * either `path` itself or `buf`. */
 const char *dx_path(const char *path, char *buf, size_t buflen);
+/* Visit real directory mountpoints in the current mount namespace. A zero
+ * visitor result stops enumeration; the path is borrowed for that call. */
+typedef int (*dx_mount_visitor)(const char *path, int hidden, int local, void *context);
+int dx_visit_directory_mounts(dx_mount_visitor visit, void *context);
 
 /* ---- loader ----------------------------------------------------------- */
 struct dx_image;

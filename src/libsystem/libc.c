@@ -5,11 +5,11 @@
 #include <getopt.h>
 #include <inttypes.h>
 #include <langinfo.h>
-#include <libgen.h>
 #include <limits.h>
 #include <locale.h>
 #include <malloc.h>
 #include <math.h>
+#include <search.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -21,6 +21,7 @@
 #include <wchar.h>
 
 #include "dx.h"
+#include "dx_objc.h"
 
 /* ---- program variables ------------------------------------------------ */
 
@@ -224,6 +225,34 @@ DX_EXPORT("__Exit", _exit);
 DX_PASS(abort);
 DX_PASS(atexit);
 DX_PASS(__cxa_atexit);
+
+static void run_exit_block(void *arg) {
+    struct dx_block *block = arg;
+    ((void (*)(void *))block->invoke)(block);
+    dx_block_release(block);
+}
+
+static int d_atexit_b(const struct dx_block *block) {
+    if (!block) {
+        dx_set_errno(dx_errno_to_darwin(EINVAL));
+        return -1;
+    }
+    void *copy = dx_block_copy(block);
+    if (!copy) {
+        dx_set_errno(dx_errno_to_darwin(ENOMEM));
+        return -1;
+    }
+    int saved = errno;
+    errno = 0;
+    int status = __cxa_atexit(run_exit_block, copy, NULL);
+    if (status) {
+        dx_set_errno(dx_errno_to_darwin(errno ? errno : ENOMEM));
+        dx_block_release(copy);
+    }
+    errno = saved;
+    return status;
+}
+DX_FN(atexit_b);
 static void d___assert_rtn(const char *func, const char *file, int line, const char *expr) {
     dx_fatal("Assertion failed: (%s), function %s, file %s, line %d.", expr, func ? func : "?", file, line);
 }
@@ -365,7 +394,11 @@ DX_PASS(strtol); DX_PASS(strtoul); DX_PASS(strtoll); DX_PASS(strtoull); DX_PASS(
 DX_PASS(strtof); DX_PASS(strtold); DX_PASS(strtoimax); DX_PASS(strtoumax);
 DX_PASS(atoi); DX_PASS(atol); DX_PASS(atoll); DX_PASS(atof);
 DX_PASS(bzero); DX_PASS(bcopy); DX_PASS(bcmp); DX_PASS(ffs); DX_PASS(index); DX_PASS(rindex);
-DX_PASS(qsort); DX_PASS(bsearch); DX_PASS(abs); DX_PASS(labs); DX_PASS(llabs);
+DX_PASS(qsort); DX_PASS(bsearch); DX_PASS(abs); DX_PASS(labs); DX_PASS(llabs); DX_PASS(imaxabs);
+/* Darwin and glibc return these two-field structs with the same x86-64 ABI. */
+DX_PASS(div); DX_PASS(ldiv); DX_PASS(lldiv); DX_PASS(imaxdiv);
+/* POSIX search-tree nodes are opaque; key-pointer layout and VISIT tags match. */
+DX_PASS(tsearch); DX_PASS(tfind); DX_PASS(tdelete); DX_PASS(twalk);
 /* Darwin's qsort_r takes the context first, both in the call and the callback. */
 struct qsort_ctx {
     void *thunk;
@@ -541,7 +574,8 @@ DX_FN(perror);
 DX_PASS(getenv); DX_PASS(setenv); DX_PASS(unsetenv); DX_PASS(putenv);
 DX_PASS(arc4random); DX_PASS(arc4random_buf); DX_PASS(arc4random_uniform);
 DX_PASS(random); DX_PASS(srandom); DX_PASS(rand); DX_PASS(srand); DX_PASS(rand_r);
-DX_PASS(drand48); DX_PASS(srand48); DX_PASS(lrand48);
+DX_PASS(drand48); DX_PASS(srand48); DX_PASS(lrand48); DX_PASS(mrand48);
+DX_PASS(erand48); DX_PASS(nrand48); DX_PASS(jrand48); DX_PASS(seed48); DX_PASS(lcong48);
 static void d_srandomdev(void) {
     unsigned seed = 0;
     if (getrandom(&seed, sizeof seed, 0) != sizeof seed) seed = (unsigned)getpid();
@@ -680,7 +714,92 @@ __asm__(
 
 DX_FN(setjmp); DX_FN(longjmp); DX_FN(_setjmp); DX_FN(_longjmp);
 DX_FN(sigsetjmp); DX_FN(siglongjmp);
-DX_PASS(basename); DX_PASS(dirname);
+
+/* Darwin's dirname(3) and basename(3) never modify their input string; they
+ * return a pointer to a thread-local buffer, and *_r write into a caller-
+ * supplied buffer of at least MAXPATHLEN (1024) bytes. */
+#define D_MAXPATHLEN 1024
+
+static char *dirname_into(const char *path, char *out, size_t cap) {
+    if (!out || cap < 2) {
+        dx_set_errno(dx_errno_to_darwin(EINVAL));
+        return NULL;
+    }
+    if (!path || !*path) {
+        out[0] = '.';
+        out[1] = '\0';
+        return out;
+    }
+    const char *end = path + strlen(path) - 1;
+    while (end > path && *end == '/') end--;
+    while (end > path && *end != '/') end--;
+    if (end == path) {
+        out[0] = (*end == '/') ? '/' : '.';
+        out[1] = '\0';
+        return out;
+    }
+    do { end--; } while (end > path && *end == '/');
+    size_t len = (size_t)(end - path + 1);
+    if (len >= cap) {
+        dx_set_errno(dx_errno_to_darwin(ENAMETOOLONG));
+        return NULL;
+    }
+    memmove(out, path, len);
+    out[len] = '\0';
+    return out;
+}
+
+static char *basename_into(const char *path, char *out, size_t cap) {
+    if (!out || cap < 2) {
+        dx_set_errno(dx_errno_to_darwin(EINVAL));
+        return NULL;
+    }
+    if (!path || !*path) {
+        out[0] = '.';
+        out[1] = '\0';
+        return out;
+    }
+    const char *end = path + strlen(path) - 1;
+    while (end > path && *end == '/') end--;
+    if (end == path && *end == '/') {
+        out[0] = '/';
+        out[1] = '\0';
+        return out;
+    }
+    const char *start = end;
+    while (start > path && *(start - 1) != '/') start--;
+    size_t len = (size_t)(end - start + 1);
+    if (len >= cap) {
+        dx_set_errno(dx_errno_to_darwin(ENAMETOOLONG));
+        return NULL;
+    }
+    memmove(out, start, len);
+    out[len] = '\0';
+    return out;
+}
+
+static char *d_dirname(const char *path) {
+    static __thread char buf[PATH_MAX];
+    return dirname_into(path, buf, sizeof buf);
+}
+DX_FN(dirname);
+
+static char *d_dirname_r(const char *path, char *buf) {
+    return dirname_into(path, buf, D_MAXPATHLEN);
+}
+DX_FN(dirname_r);
+
+static char *d_basename(const char *path) {
+    static __thread char buf[PATH_MAX];
+    return basename_into(path, buf, sizeof buf);
+}
+DX_FN(basename);
+
+static char *d_basename_r(const char *path, char *buf) {
+    return basename_into(path, buf, D_MAXPATHLEN);
+}
+DX_FN(basename_r);
+
 DX_PASS(getopt); DX_PASS(getopt_long);
 DX_EXPORT("_optarg", &optarg);
 DX_EXPORT("_optind", &optind);
@@ -710,11 +829,18 @@ DX_PASS(fmin); DX_PASS(fmax); DX_PASS(copysign); DX_PASS(nan); DX_PASS(remainder
 DX_PASS(acosh); DX_PASS(asinh); DX_PASS(atanh); DX_PASS(erf); DX_PASS(erfc);
 DX_PASS(fdim); DX_PASS(j0); DX_PASS(j1); DX_PASS(jn); DX_PASS(y0); DX_PASS(y1); DX_PASS(yn);
 DX_PASS(lgamma); DX_PASS(lgamma_r); DX_PASS(tgamma); DX_PASS(logb);
-DX_PASS(nextafter); DX_PASS(nexttoward); DX_PASS(scalb); DX_PASS(scalbln);
-DX_PASS(sinf); DX_PASS(cosf); DX_PASS(tanf); DX_PASS(expf); DX_PASS(logf); DX_PASS(powf);
-DX_PASS(sqrtf); DX_PASS(floorf); DX_PASS(ceilf); DX_PASS(roundf); DX_PASS(truncf);
+DX_PASS(nextafter); DX_PASS(nexttoward); DX_PASS(scalb); DX_PASS(scalbln); DX_PASS(scalbn);
+DX_PASS(sinf); DX_PASS(cosf); DX_PASS(tanf); DX_PASS(asinf); DX_PASS(acosf); DX_PASS(atanf);
+DX_PASS(sinhf); DX_PASS(coshf); DX_PASS(tanhf); DX_PASS(asinhf); DX_PASS(acoshf); DX_PASS(atanhf);
+DX_PASS(expf); DX_PASS(exp2f); DX_PASS(expm1f); DX_PASS(logf); DX_PASS(log1pf);
+DX_PASS(powf); DX_PASS(sqrtf); DX_PASS(cbrtf);
+DX_PASS(floorf); DX_PASS(ceilf); DX_PASS(roundf); DX_PASS(truncf);
+DX_PASS(frexpf); DX_PASS(ldexpf); DX_PASS(modff); DX_PASS(scalbnf); DX_PASS(scalblnf);
 DX_PASS(fmodf); DX_PASS(fabsf); DX_PASS(atan2f); DX_PASS(log2f); DX_PASS(log10f);
-DX_PASS(fminf); DX_PASS(fmaxf); DX_PASS(lroundf); DX_PASS(rintf); DX_PASS(hypotf);
+DX_PASS(fminf); DX_PASS(fmaxf); DX_PASS(lroundf); DX_PASS(llroundf);
+DX_PASS(rintf); DX_PASS(lrintf); DX_PASS(llrint); DX_PASS(llrintf); DX_PASS(hypotf);
+DX_PASS(copysignf); DX_PASS(nextafterf); DX_PASS(logbf); DX_PASS(fdimf);
+DX_PASS(erff); DX_PASS(erfcf); DX_PASS(lgammaf); DX_PASS(tgammaf); DX_PASS(nanf);
 DX_PASS(fma); DX_PASS(fmaf); DX_PASS(remainderf); DX_PASS(nearbyintf);
 /* long double is the x87 80-bit format on both systems */
 DX_PASS(floorl); DX_PASS(ceill); DX_PASS(truncl); DX_PASS(roundl); DX_PASS(rintl);
@@ -773,15 +899,177 @@ static nl_item host_nl_item(int d) {
 }
 static char *d_nl_langinfo(int item) { return nl_langinfo(host_nl_item(item)); }
 DX_FN(nl_langinfo);
+static int use_default_locale(locale_t l) { return !l || l == LC_GLOBAL_LOCALE; }
 static char *d_nl_langinfo_l(int item, locale_t l) {
-    return l ? nl_langinfo_l(host_nl_item(item), l) : nl_langinfo(host_nl_item(item));
+    return use_default_locale(l) ? nl_langinfo(host_nl_item(item)) : nl_langinfo_l(host_nl_item(item), l);
 }
 DX_FN(nl_langinfo_l);
 
-DX_PASS(mbstowcs); DX_PASS(wcstombs); DX_PASS(mbrtowc); DX_PASS(wcrtomb); DX_PASS(mbtowc);
-DX_PASS(wctomb); DX_PASS(mblen); DX_PASS(wcslen); DX_PASS(wcwidth); DX_PASS(mbsinit);
-DX_PASS(mbsrtowcs); DX_PASS(wcscmp); DX_PASS(wmemcpy); DX_PASS(wmemset); DX_PASS(wmemchr);
-DX_PASS(wmemcmp); DX_PASS(wmemmove); DX_PASS(btowc); DX_PASS(wctob); DX_PASS(wcsstr);
+/* ---- wide characters ---------------------------------------------------
+ * Both Darwin x86-64 and Linux x86-64 use signed 32-bit UTF-32 wchar_t, and
+ * glibc's 8-byte mbstate_t fits inside Darwin's 128-byte mbstate_t (both use
+ * all-zeros for the initial shift state). Functions that set errno (including
+ * EILSEQ, which is 84 on Linux vs 92 on Darwin) or accept Darwin's NULL
+ * locale_t are wrapped accordingly. */
+_Static_assert(sizeof(wchar_t) == 4 && (wchar_t)-1 < 0,
+               "Darwin and Linux share signed 32-bit wchar_t");
+_Static_assert(sizeof(mbstate_t) <= 128,
+               "glibc mbstate_t fits inside Darwin's 128-byte mbstate_t");
+
+#define DX_WIDE_ERRNO(type, call)                                      \
+    do {                                                               \
+        int saved_ = errno;                                            \
+        errno = 0;                                                     \
+        type r_ = (call);                                              \
+        if (errno) dx_set_errno(dx_errno_to_darwin(errno));            \
+        errno = saved_;                                                \
+        return r_;                                                     \
+    } while (0)
+
+static size_t d_mbstowcs(wchar_t *dst, const char *src, size_t n) {
+    DX_WIDE_ERRNO(size_t, mbstowcs(dst, src, n));
+}
+DX_FN(mbstowcs);
+static size_t d_wcstombs(char *dst, const wchar_t *src, size_t n) {
+    DX_WIDE_ERRNO(size_t, wcstombs(dst, src, n));
+}
+DX_FN(wcstombs);
+static size_t d_mbrtowc(wchar_t *pwc, const char *s, size_t n, mbstate_t *ps) {
+    DX_WIDE_ERRNO(size_t, mbrtowc(pwc, s, n, ps));
+}
+DX_FN(mbrtowc);
+static size_t d_wcrtomb(char *s, wchar_t wc, mbstate_t *ps) {
+    DX_WIDE_ERRNO(size_t, wcrtomb(s, wc, ps));
+}
+DX_FN(wcrtomb);
+static int d_mbtowc(wchar_t *pwc, const char *s, size_t n) {
+    DX_WIDE_ERRNO(int, mbtowc(pwc, s, n));
+}
+DX_FN(mbtowc);
+static int d_wctomb(char *s, wchar_t wc) {
+    DX_WIDE_ERRNO(int, wctomb(s, wc));
+}
+DX_FN(wctomb);
+static int d_mblen(const char *s, size_t n) {
+    DX_WIDE_ERRNO(int, mblen(s, n));
+}
+DX_FN(mblen);
+static size_t d_mbsrtowcs(wchar_t *dst, const char **src, size_t len, mbstate_t *ps) {
+    DX_WIDE_ERRNO(size_t, mbsrtowcs(dst, src, len, ps));
+}
+DX_FN(mbsrtowcs);
+static size_t d_wcsrtombs(char *dst, const wchar_t **src, size_t len, mbstate_t *ps) {
+    DX_WIDE_ERRNO(size_t, wcsrtombs(dst, src, len, ps));
+}
+DX_FN(wcsrtombs);
+static size_t d_mbrlen(const char *s, size_t n, mbstate_t *ps) {
+    DX_WIDE_ERRNO(size_t, mbrlen(s, n, ps));
+}
+DX_FN(mbrlen);
+static size_t d_mbsnrtowcs(wchar_t *dst, const char **src, size_t nms, size_t len, mbstate_t *ps) {
+    DX_WIDE_ERRNO(size_t, mbsnrtowcs(dst, src, nms, len, ps));
+}
+DX_FN(mbsnrtowcs);
+static size_t d_wcsnrtombs(char *dst, const wchar_t **src, size_t nwc, size_t len, mbstate_t *ps) {
+    DX_WIDE_ERRNO(size_t, wcsnrtombs(dst, src, nwc, len, ps));
+}
+DX_FN(wcsnrtombs);
+
+DX_PASS(wcslen); DX_PASS(wcsnlen); DX_PASS(wcwidth); DX_PASS(mbsinit);
+DX_PASS(wcscmp); DX_PASS(wcsncmp); DX_PASS(wcscasecmp); DX_PASS(wcsncasecmp);
+DX_PASS(wcscpy); DX_PASS(wcsncpy); DX_PASS(wcscat); DX_PASS(wcsncat);
+DX_PASS(wcschr); DX_PASS(wcsrchr); DX_PASS(wcsstr); DX_PASS(wcspbrk);
+DX_PASS(wcsspn); DX_PASS(wcscspn); DX_PASS(wcscoll); DX_PASS(wcsxfrm);
+DX_PASS(wmemcpy); DX_PASS(wmemset); DX_PASS(wmemchr); DX_PASS(wmemcmp); DX_PASS(wmemmove);
+DX_PASS(btowc); DX_PASS(wctob);
+
+static int d_wcscasecmp_l(const wchar_t *a, const wchar_t *b, locale_t l) {
+    return use_default_locale(l) ? wcscasecmp(a, b) : wcscasecmp_l(a, b, l);
+}
+DX_FN(wcscasecmp_l);
+static int d_wcsncasecmp_l(const wchar_t *a, const wchar_t *b, size_t n, locale_t l) {
+    return use_default_locale(l) ? wcsncasecmp(a, b, n) : wcsncasecmp_l(a, b, n, l);
+}
+DX_FN(wcsncasecmp_l);
+static int d_wcscoll_l(const wchar_t *a, const wchar_t *b, locale_t l) {
+    return use_default_locale(l) ? wcscoll(a, b) : wcscoll_l(a, b, l);
+}
+DX_FN(wcscoll_l);
+static size_t d_wcsxfrm_l(wchar_t *dst, const wchar_t *src, size_t n, locale_t l) {
+    return use_default_locale(l) ? wcsxfrm(dst, src, n) : wcsxfrm_l(dst, src, n, l);
+}
+DX_FN(wcsxfrm_l);
+
+static wchar_t *d_wcsdup(const wchar_t *s) {
+    DX_WIDE_ERRNO(wchar_t *, wcsdup(s));
+}
+DX_FN(wcsdup);
+static double d_wcstod(const wchar_t *s, wchar_t **end) {
+    DX_WIDE_ERRNO(double, wcstod(s, end));
+}
+DX_FN(wcstod);
+static float d_wcstof(const wchar_t *s, wchar_t **end) {
+    DX_WIDE_ERRNO(float, wcstof(s, end));
+}
+DX_FN(wcstof);
+static long double d_wcstold(const wchar_t *s, wchar_t **end) {
+    DX_WIDE_ERRNO(long double, wcstold(s, end));
+}
+DX_FN(wcstold);
+static long d_wcstol(const wchar_t *s, wchar_t **end, int base) {
+    DX_WIDE_ERRNO(long, wcstol(s, end, base));
+}
+DX_FN(wcstol);
+static long long d_wcstoll(const wchar_t *s, wchar_t **end, int base) {
+    DX_WIDE_ERRNO(long long, wcstoll(s, end, base));
+}
+DX_FN(wcstoll);
+static unsigned long d_wcstoul(const wchar_t *s, wchar_t **end, int base) {
+    DX_WIDE_ERRNO(unsigned long, wcstoul(s, end, base));
+}
+DX_FN(wcstoul);
+static unsigned long long d_wcstoull(const wchar_t *s, wchar_t **end, int base) {
+    DX_WIDE_ERRNO(unsigned long long, wcstoull(s, end, base));
+}
+DX_FN(wcstoull);
+static intmax_t d_wcstoimax(const wchar_t *s, wchar_t **end, int base) {
+    DX_WIDE_ERRNO(intmax_t, wcstoimax(s, end, base));
+}
+DX_FN(wcstoimax);
+static uintmax_t d_wcstoumax(const wchar_t *s, wchar_t **end, int base) {
+    DX_WIDE_ERRNO(uintmax_t, wcstoumax(s, end, base));
+}
+DX_FN(wcstoumax);
+static double d_wcstod_l(const wchar_t *s, wchar_t **end, locale_t l) {
+    DX_WIDE_ERRNO(double, use_default_locale(l) ? wcstod(s, end) : wcstod_l(s, end, l));
+}
+DX_FN(wcstod_l);
+static float d_wcstof_l(const wchar_t *s, wchar_t **end, locale_t l) {
+    DX_WIDE_ERRNO(float, use_default_locale(l) ? wcstof(s, end) : wcstof_l(s, end, l));
+}
+DX_FN(wcstof_l);
+static long double d_wcstold_l(const wchar_t *s, wchar_t **end, locale_t l) {
+    DX_WIDE_ERRNO(long double, use_default_locale(l) ? wcstold(s, end) : wcstold_l(s, end, l));
+}
+DX_FN(wcstold_l);
+static long d_wcstol_l(const wchar_t *s, wchar_t **end, int base, locale_t l) {
+    DX_WIDE_ERRNO(long, use_default_locale(l) ? wcstol(s, end, base) : wcstol_l(s, end, base, l));
+}
+DX_FN(wcstol_l);
+static long long d_wcstoll_l(const wchar_t *s, wchar_t **end, int base, locale_t l) {
+    DX_WIDE_ERRNO(long long, use_default_locale(l) ? wcstoll(s, end, base) : wcstoll_l(s, end, base, l));
+}
+DX_FN(wcstoll_l);
+static unsigned long d_wcstoul_l(const wchar_t *s, wchar_t **end, int base, locale_t l) {
+    DX_WIDE_ERRNO(unsigned long, use_default_locale(l) ? wcstoul(s, end, base) : wcstoul_l(s, end, base, l));
+}
+DX_FN(wcstoul_l);
+static unsigned long long d_wcstoull_l(const wchar_t *s, wchar_t **end, int base, locale_t l) {
+    DX_WIDE_ERRNO(unsigned long long, use_default_locale(l) ? wcstoull(s, end, base) : wcstoull_l(s, end, base, l));
+}
+DX_FN(wcstoull_l);
+#undef DX_WIDE_ERRNO
+
 DX_PASS(pause); DX_PASS(mkstemps);
 
 static long d_times(void *buf) {
