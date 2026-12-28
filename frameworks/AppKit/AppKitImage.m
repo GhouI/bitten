@@ -330,8 +330,15 @@ static NSMutableSet<NSString *> *missing_images;
     named_images[name] = img;
     return img;
 }
+/* System symbols are named in lowercase letters, digits and dots; a program
+ * that asks for its own picture this way first is told there is none. */
+static BOOL is_symbol_name(NSString *name) {
+    static NSCharacterSet *others;
+    if (!others) others = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz0123456789."].invertedSet;
+    return name.length && [name rangeOfCharacterFromSet:others].location == NSNotFound;
+}
 + (instancetype)imageWithSystemSymbolName:(NSString *)name accessibilityDescription:(NSString *)description {
-    if (!name) return nil;
+    if (!is_symbol_name(name)) return nil;
     NSImage *img = [[self alloc] initWithSize:NSMakeSize(16, 16)];
     img->_symbol = [name copy];
     img->_description = [description copy];
@@ -342,9 +349,8 @@ static NSMutableSet<NSString *> *missing_images;
                  accessibilityDescription:(NSString *)description {
     return [self imageWithSystemSymbolName:name accessibilityDescription:description];
 }
-+ (instancetype)imageWithSymbolName:(NSString *)name variableValue:(double)value {
-    return [self imageWithSystemSymbolName:name accessibilityDescription:nil];
-}
+/* A symbol of the program's own, from its asset catalog. */
++ (instancetype)imageWithSymbolName:(NSString *)name variableValue:(double)value { return [self imageNamed:name]; }
 + (instancetype)imageWithSize:(NSSize)size flipped:(BOOL)flipped drawingHandler:(BOOL (^)(NSRect))handler {
     NSImage *img = [[self alloc] initWithSize:size];
     img->_handler = [handler copy];

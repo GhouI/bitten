@@ -463,6 +463,10 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
                                                           attributes:@{NSFontAttributeName : self.font,
                                                                        NSForegroundColorAttributeName : [self _bn_drawnColor]}];
 }
+/* The text to show: with the field's font and colour where it brings none. */
+- (NSAttributedString *)_bn_shownString {
+    return bn_dressed(self.attributedStringValue, @{NSFontAttributeName : self.font, NSForegroundColorAttributeName : [self _bn_drawnColor]});
+}
 - (NSColor *)_bn_drawnColor {
     return _onSelection && bn_is_text_color(self.textColor) ? [NSColor alternateSelectedControlTextColor] : self.textColor;
 }
@@ -489,7 +493,7 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
 - (NSSize)_bn_sizeInWidth:(CGFloat)width {
     NSEdgeInsets e = self._bn_insets;
     CGFloat w = self._bn_wraps && width > 0 ? MAX(1, width - e.left - e.right) : 0;
-    NSAttributedString *a = self.attributedStringValue;
+    NSAttributedString *a = self._bn_shownString;
     if (!a.length && _placeholder) a = [[NSAttributedString alloc] initWithString:_placeholder
                                                                        attributes:@{NSFontAttributeName : self.font}];
     NSSize s = text_size(a, w, _maxLines);
@@ -523,7 +527,7 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
     if ([self _bn_editor].string.length) return;
     NSEdgeInsets e = self._bn_insets;
     NSRect r = NSMakeRect(e.left, e.top, b.size.width - e.left - e.right, b.size.height - e.top - e.bottom);
-    NSAttributedString *a = self.attributedStringValue;
+    NSAttributedString *a = self._bn_shownString;
     if (!a.length) {
         a = _placeholderAttributed;
         if (!a && _placeholder)
