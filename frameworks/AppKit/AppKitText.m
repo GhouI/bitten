@@ -329,6 +329,7 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
     NSInteger _maxLines;
     NSString *_placeholder;
     NSAttributedString *_placeholderAttributed, *_attributed;
+    BOOL _onSelection;
     CGFloat _preferredMaxWidth;
     NSTextFieldBezelStyle _bezelStyle;
     __weak id<NSTextFieldDelegate> _delegate;
@@ -453,9 +454,17 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
     return typed;
 }
 - (NSAttributedString *)attributedStringValue {
-    return _attributed ?: [[NSAttributedString alloc] initWithString:self.stringValue
+    return _attributed && ![self _bn_isEdited] ? _attributed : [[NSAttributedString alloc] initWithString:self.stringValue
                                                           attributes:@{NSFontAttributeName : self.font,
-                                                                       NSForegroundColorAttributeName : self.textColor}];
+                                                                       NSForegroundColorAttributeName : [self _bn_drawnColor]}];
+}
+- (NSColor *)_bn_drawnColor {
+    return _onSelection && bn_is_text_color(self.textColor) ? [NSColor alternateSelectedControlTextColor] : self.textColor;
+}
+- (void)_bn_setOnSelection:(BOOL)b {
+    if (b == _onSelection) return;
+    _onSelection = b;
+    self.needsDisplay = YES;
 }
 - (void)setAttributedStringValue:(NSAttributedString *)a {
     [super setStringValue:a.string ?: @""];

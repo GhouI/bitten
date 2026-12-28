@@ -20,6 +20,11 @@ static BOOL bn_cell_can_encode(id obj) {
            [obj respondsToSelector:@selector(encodeWithCoder:)];
 }
 
+BOOL bn_is_text_color(NSColor *c) {
+    return [c isEqual:[NSColor labelColor]] || [c isEqual:[NSColor secondaryLabelColor]] || [c isEqual:[NSColor textColor]] ||
+           [c isEqual:[NSColor controlTextColor]] || [c isEqual:[NSColor blackColor]];
+}
+
 @implementation NSCell {
     id _objectValue;
     BOOL _bordered, _bezeled;
@@ -213,7 +218,8 @@ static BOOL bn_cell_can_encode(id obj) {
     id v = _objectValue;
     if ([v isKindOfClass:[NSString class]]) return v;
     if ([v isKindOfClass:[NSAttributedString class]]) return [v string];
-    return v ? [v description] : @"";
+    NSString *formatted = v && self.formatter ? [(id)self.formatter stringForObjectValue:v] : nil;
+    return formatted ?: ([v description] ?: @"");
 }
 - (void)setStringValue:(NSString *)s { self.objectValue = s ?: @""; }
 - (NSAttributedString *)attributedStringValue {
@@ -245,6 +251,7 @@ static BOOL bn_cell_can_encode(id obj) {
         NSColor *c = ((NSColor * (*)(id, SEL))objc_msgSend)(self, @selector(textColor));
         if (c) color = c;
     }
+    if (self.backgroundStyle == 1 && bn_is_text_color(color)) color = [NSColor alternateSelectedControlTextColor];
     return @{NSFontAttributeName : [self _bn_font], NSParagraphStyleAttributeName : p,
              NSForegroundColorAttributeName : color};
 }

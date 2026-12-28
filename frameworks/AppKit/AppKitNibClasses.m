@@ -481,6 +481,10 @@ static const char kSegmentItems;
 
 /* ---- tables ---- */
 
+@interface NSTableView (BittenSetUp)
+- (void)_bn_setUp;
+@end
+
 @implementation NSTableColumn (BittenNibCoding)
 - (instancetype)initWithCoder:(NSCoder *)c {
     if (!(self = [self initWithIdentifier:decode(c, @"NSIdentifier", [NSString class]) ?: @""])) return nil;
@@ -504,6 +508,7 @@ static const char kSegmentItems;
 @implementation NSTableView (BittenNibCoding)
 - (instancetype)initWithCoder:(NSCoder *)c {
     if (!(self = [super initWithCoder:c])) return nil;
+    [self _bn_setUp];
     if (has(c, @"NSRowHeight")) self.rowHeight = [c decodeDoubleForKey:@"NSRowHeight"];
     if (has(c, @"NSIntercellSpacingWidth"))
         self.intercellSpacing = NSMakeSize([c decodeDoubleForKey:@"NSIntercellSpacingWidth"],
@@ -528,7 +533,7 @@ static const char kSegmentItems;
     self.allowsTypeSelect = [c decodeBoolForKey:@"NSAllowsTypeSelect"];
     for (id column in decode(c, @"NSTableColumns", [NSArray class]))
         if ([column isKindOfClass:[NSTableColumn class]]) [self addTableColumn:column];
-    self.headerView = decode(c, @"NSHeaderView", [NSView class]);
+    self.headerView = decode(c, @"NSHeaderView", [NSTableHeaderView class]);
     NSView *corner = decode(c, @"NSCornerView", [NSView class]);
     if (corner) self.cornerView = corner;
     NSDictionary *views = decode(c, @"NSTableViewArchivedReusableViewsKey", [NSDictionary class]);

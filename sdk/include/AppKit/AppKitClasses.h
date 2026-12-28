@@ -9,21 +9,11 @@
 @end
 @interface NSTokenField : NSTextField
 @end
-@interface NSTableHeaderView : NSView
-@end
 @interface NSSlider : NSControl
 @end
 @interface NSStepper : NSControl
 @end
 @interface NSSwitch : NSControl
-@end
-@interface NSTableView : NSControl
-@end
-@interface NSOutlineView : NSTableView
-@end
-@interface NSTableCellView : NSView
-@end
-@interface NSTableColumn : NSObject
 @end
 @interface NSTabView : NSView
 @end
@@ -48,8 +38,6 @@
 @interface NSSecureTextFieldCell : NSTextFieldCell
 @end
 @interface NSTokenFieldCell : NSTextFieldCell
-@end
-@interface NSTableHeaderCell : NSTextFieldCell
 @end
 @interface NSSliderCell : NSActionCell
 @end

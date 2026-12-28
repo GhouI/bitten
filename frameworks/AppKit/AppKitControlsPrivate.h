@@ -38,33 +38,6 @@
 - (void)addTabViewItem:(NSTabViewItem *)item;
 - (void)selectTabViewItem:(NSTabViewItem *)item;
 @end
-@interface NSTableColumn (BittenDeclared)
-- (instancetype)initWithIdentifier:(NSString *)identifier;
-@property (copy) NSString *identifier, *title, *headerToolTip;
-@property CGFloat width, minWidth, maxWidth;
-@property NSUInteger resizingMask;
-@property (getter=isHidden) BOOL hidden;
-@property (getter=isEditable) BOOL editable;
-@property (strong) id sortDescriptorPrototype, headerCell, dataCell;
-@end
-@interface NSTableView (BittenDeclared)
-@property (weak) id dataSource, delegate;
-@property CGFloat rowHeight;
-@property NSSize intercellSpacing;
-@property (strong) NSColor *backgroundColor, *gridColor;
-@property BOOL allowsColumnReordering, allowsColumnResizing, allowsEmptySelection, allowsMultipleSelection,
-    allowsColumnSelection, usesAlternatingRowBackgroundColors, allowsTypeSelect;
-@property NSUInteger gridStyleMask;
-@property NSInteger selectionHighlightStyle, columnAutoresizingStyle, style, rowSizeStyle;
-@property (strong) NSView *headerView, *cornerView;
-@property (copy) NSString *autosaveName;
-- (void)addTableColumn:(NSTableColumn *)column;
-- (void)registerNib:(id)nib forIdentifier:(NSString *)identifier;
-@end
-@interface NSOutlineView (BittenDeclared)
-@property CGFloat indentationPerLevel;
-@property (weak) id outlineTableColumn;
-@end
 @interface NSUserDefaultsController (BittenDeclared)
 + (NSUserDefaultsController *)sharedUserDefaultsController;
 @end

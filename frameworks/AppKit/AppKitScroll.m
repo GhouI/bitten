@@ -11,6 +11,10 @@
 - (nullable instancetype)initWithCoder:(NSCoder *)coder;
 @end
 
+@interface NSTableView (BittenClip)
+- (void)_bn_clipChanged:(BOOL)resized;
+@end
+
 @implementation NSScroller {
     double _value;
     CGFloat _knobProportion;
@@ -118,6 +122,11 @@
     NSView *d = self.documentView;
     return d ? [d convertRect:self.bounds fromView:self] : NSZeroRect;
 }
+/* A table shows the rows in view, and is told when those change. */
+- (void)_bn_tellDocument:(BOOL)resized {
+    NSView *d = self.documentView;
+    if ([d isKindOfClass:[NSTableView class]]) [(NSTableView *)d _bn_clipChanged:resized];
+}
 /* Keeps the visible area inside the document. */
 - (NSRect)constrainBoundsRect:(NSRect)proposed {
     NSRect doc = self.documentRect;
@@ -135,6 +144,7 @@
     if (self.postsBoundsChangedNotifications)
         [[NSNotificationCenter defaultCenter] postNotificationName:NSViewBoundsDidChangeNotification object:self];
     if ([self.superview isKindOfClass:[NSScrollView class]]) [(NSScrollView *)self.superview reflectScrolledClipView:self];
+    [self _bn_tellDocument:NO];
 }
 - (void)drawRect:(NSRect)dirty {
     if (!_drawsBackground || !_backgroundColor) return;
@@ -142,15 +152,18 @@
     NSRectFill(dirty);
 }
 - (void)setFrame:(NSRect)frame {
+    NSSize old = self.frame.size;
     [super setFrame:frame];
     NSRect b = [self constrainBoundsRect:self.bounds];
     if (!NSEqualRects(b, self.bounds)) self.bounds = b;
+    if (!NSEqualSizes(old, frame.size)) [self _bn_tellDocument:YES];
 }
 @end
 
 @implementation NSScrollView {
     NSClipView *_clip;
     NSScroller *_vScroller, *_hScroller;
+    NSClipView *_headerClip;            /* a table's header, over the clip view */
     BOOL _hasV, _hasH, _autohides;
     NSBorderType _borderType;
     NSScrollerStyle _style;
@@ -324,6 +337,21 @@
                           b.size.height - 2 * border - e.top - e.bottom - (_hasH ? sw : 0));
     r.size.width = MAX(0, r.size.width);
     r.size.height = MAX(0, r.size.height);
+    NSView *doc = _clip.documentView, *header = [doc isKindOfClass:[NSTableView class]] ? ((NSTableView *)doc).headerView : nil;
+    CGFloat headerHeight = MIN(header.frame.size.height, r.size.height);
+    if (header && headerHeight > 0) {
+        if (!_headerClip) {
+            _headerClip = [[NSClipView alloc] initWithFrame:NSZeroRect];
+            _headerClip.drawsBackground = NO;
+        }
+        if (_headerClip.documentView != header) _headerClip.documentView = header;
+        if (_headerClip.superview != self) [self addSubview:_headerClip];
+        r.size.height -= headerHeight;
+        _headerClip.frame = NSMakeRect(r.origin.x, NSMaxY(r), r.size.width, headerHeight);
+    } else {
+        [_headerClip removeFromSuperview];
+        _headerClip = nil;
+    }
     _clip.frame = r;
     [self reflectScrolledClipView:_clip];
 }
@@ -336,6 +364,8 @@
     [self tile];
 }
 - (void)reflectScrolledClipView:(NSClipView *)clip {
+    if (clip != _clip) return;
+    [_headerClip scrollToPoint:NSMakePoint(clip.bounds.origin.x, 0)];
     NSRect doc = clip.documentRect, vis = clip.bounds;
     CGFloat dh = doc.size.height - vis.size.height, dw = doc.size.width - vis.size.width;
     _vScroller.knobProportion = doc.size.height > 0 ? MIN(1, vis.size.height / doc.size.height) : 1;
