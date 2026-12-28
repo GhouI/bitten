@@ -293,12 +293,13 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
 - (void)_bn_finished:(NSOperation *)op {
     pthread_mutex_lock(&_mutex);
     /* once: an observed change and a check may both see it finish */
-    if ([_ops indexOfObjectIdenticalTo:op] == NSNotFound) {
+    NSValue *key = [NSValue valueWithPointer:(__bridge void *)op];
+    if (![_started containsObject:key]) {
         pthread_mutex_unlock(&_mutex);
         return;
     }
     [_ops removeObject:op];
-    [_started removeObject:[NSValue valueWithPointer:(__bridge void *)op]];
+    [_started removeObject:key];
     _running--;
     pthread_mutex_unlock(&_mutex);
     dispatch_group_leave(_all);
@@ -377,8 +378,12 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
 }
 - (void)addOperations:(NSArray<NSOperation *> *)ops waitUntilFinished:(BOOL)wait {
     for (NSOperation *op in ops) [self addOperation:op];
-    if (wait)
-        for (NSOperation *op in ops) [op waitUntilFinished];
+    if (!wait) return;
+    for (NSOperation *op in ops) {
+        [op waitUntilFinished];
+        /* Its thread may not have taken it off the queue yet. */
+        [self _bn_finished:op];
+    }
 }
 - (void)addOperationWithBlock:(void (^)(void))block {
     [self addOperation:[NSBlockOperation blockOperationWithBlock:block]];
