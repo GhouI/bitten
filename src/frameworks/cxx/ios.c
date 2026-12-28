@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "dx_stdio.h"
 #include "cxx_internal.h"
 
 /* ---- std::__1::locale & ctype<char> ---- */
@@ -1049,7 +1050,7 @@ DX_EXPORT("__ZNSt3__118basic_stringstreamIcNS_11char_traitsIcEENS_9allocatorIcEE
 struct cxx_filebuf {
     struct cxx_streambuf base; /* 0x00..0x3f */
     char ext_region[0x38];     /* 0x40..0x77: __extbuf_..__ibs_ */
-    FILE *file;                /* 0x78: __file_ */
+    d_FILE *file;              /* 0x78: __file_ */
     void *codecvt;             /* 0x80: __cv_ */
     uint64_t state[16];        /* 0x88..0x107: __st_ (Darwin 128-byte mbstate_t) */
     uint64_t last_state[16];   /* 0x108..0x187: __st_last_ */
@@ -1064,24 +1065,24 @@ static void *d_filebuf_vtable[16];
 
 static int filebuf_unread(struct cxx_filebuf *self) {
     if (!self->base.ninp || self->base.ninp >= self->base.einp) return 0;
-    if (fseeko(self->file, self->base.ninp - self->base.einp, SEEK_CUR) != 0) return -1;
+    if (fseeko(dx_file_host(self->file), self->base.ninp - self->base.einp, SEEK_CUR) != 0) return -1;
     self->base.binp = self->base.ninp = self->base.einp = NULL;
     return 0;
 }
 static int filebuf_sync(struct cxx_filebuf *self) {
     if (!self->file) return -1;
     if (filebuf_unread(self) != 0) return -1;
-    int r = (self->mode & CXX_IOS_OUT) ? fflush(self->file) : 0;
+    int r = (self->mode & CXX_IOS_OUT) ? fflush(dx_file_host(self->file)) : 0;
     self->current_mode = 0;
     return r;
 }
 static int filebuf_switch_dir(struct cxx_filebuf *self, uint32_t target) {
     if (self->current_mode == target) return 0;
     if (self->current_mode == CXX_IOS_OUT) {
-        if (fflush(self->file) != 0) return -1;
+        if (fflush(dx_file_host(self->file)) != 0) return -1;
     } else if (self->current_mode == CXX_IOS_IN) {
         if (filebuf_unread(self) != 0) return -1;
-        if (fseeko(self->file, 0, SEEK_CUR) != 0) return -1;
+        if (fseeko(dx_file_host(self->file), 0, SEEK_CUR) != 0) return -1;
     }
     self->current_mode = target;
     return 0;
@@ -1090,7 +1091,7 @@ static int filebuf_underflow(struct cxx_filebuf *self) {
     if (!self->file || !(self->mode & CXX_IOS_IN)) return -1;
     if (self->base.ninp && self->base.ninp < self->base.einp) return (unsigned char)*self->base.ninp;
     if (filebuf_switch_dir(self, CXX_IOS_IN) != 0) return -1;
-    int c = fgetc(self->file);
+    int c = fgetc(dx_file_host(self->file));
     if (c == EOF) return -1;
     self->ext_region[0] = (char)c;
     self->base.binp = self->base.ninp = self->ext_region;
@@ -1114,7 +1115,7 @@ static long filebuf_read(struct cxx_filebuf *self, char *out, long n) {
     if (filebuf_switch_dir(self, CXX_IOS_IN) != 0) return 0;
     long pending = 0;
     if (self->base.ninp && self->base.ninp < self->base.einp) out[pending++] = *self->base.ninp++;
-    size_t more = fread(out + pending, 1, (size_t)(n - pending), self->file);
+    size_t more = dx_file_read(out + pending, 1, (size_t)(n - pending), self->file);
     if (more) {
         self->ext_region[0] = out[pending + more - 1];
         self->base.binp = self->ext_region;
@@ -1126,7 +1127,7 @@ static long filebuf_write(struct cxx_filebuf *self, const char *in, long n) {
     if (!self->file || !(self->mode & CXX_IOS_OUT) || n <= 0) return 0;
     if (filebuf_switch_dir(self, CXX_IOS_OUT) != 0) return 0;
     self->base.binp = self->base.ninp = self->base.einp = NULL;
-    return (long)fwrite(in, 1, (size_t)n, self->file);
+    return (long)dx_file_write(in, 1, (size_t)n, self->file);
 }
 static int filebuf_overflow(struct cxx_filebuf *self, int c) {
     if (c == -1) return filebuf_sync(self) == 0 ? 0 : -1;
@@ -1137,10 +1138,10 @@ static struct cxx_darwin_fpos filebuf_seekoff(struct cxx_filebuf *self, long off
     struct cxx_darwin_fpos pos = { { 0 }, -1 };
     if (!self->file || !((unsigned)which & self->mode & (CXX_IOS_IN | CXX_IOS_OUT)) ||
         way < 0 || way > 2 || filebuf_sync(self) != 0 ||
-        fseeko(self->file, (off_t)off, way == 0 ? SEEK_SET : way == 1 ? SEEK_CUR : SEEK_END) != 0)
+        fseeko(dx_file_host(self->file), (off_t)off, way == 0 ? SEEK_SET : way == 1 ? SEEK_CUR : SEEK_END) != 0)
         return pos;
     self->base.binp = self->base.ninp = self->base.einp = NULL;
-    pos.off = ftello(self->file);
+    pos.off = ftello(dx_file_host(self->file));
     return pos;
 }
 static struct cxx_darwin_fpos filebuf_seekpos(struct cxx_filebuf *self,
@@ -1173,10 +1174,10 @@ static struct cxx_filebuf *filebuf_open(struct cxx_filebuf *self, const char *pa
     default: return NULL;
     }
     char buffer[4096];
-    self->file = fopen(dx_path(path, buffer, sizeof buffer), how);
+    self->file = dx_file_wrap(fopen(dx_path(path, buffer, sizeof buffer), how));
     if (!self->file) return NULL;
-    if ((mode & CXX_IOS_ATE) && fseeko(self->file, 0, SEEK_END) != 0) {
-        fclose(self->file);
+    if ((mode & CXX_IOS_ATE) && fseeko(dx_file_host(self->file), 0, SEEK_END) != 0) {
+        dx_file_close(self->file);
         self->file = NULL;
         return NULL;
     }
@@ -1186,7 +1187,7 @@ static struct cxx_filebuf *filebuf_open(struct cxx_filebuf *self, const char *pa
 }
 static struct cxx_filebuf *filebuf_close(struct cxx_filebuf *self) {
     if (!self->file) return NULL;
-    int result = fclose(self->file);
+    int result = dx_file_close(self->file);
     self->file = NULL;
     self->mode = 0;
     self->current_mode = 0;

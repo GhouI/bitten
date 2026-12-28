@@ -9,6 +9,7 @@
 #include <stdlib.h>
 
 #include "dx.h"
+#include "dx_stdio.h"
 
 static void *curl_handle;
 static pthread_mutex_t curl_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -51,10 +52,8 @@ CURL_SYM_VOID(curl_free, (void *p), (p));
 CURL_SYM(curl_getdate, long, (const char *p, const long *unused), (p, unused), -1);
 
 /* Easy interface */
-CURL_SYM(curl_easy_init, void *, (void), (), NULL);
 CURL_SYM(curl_easy_duphandle, void *, (void *h), (h), NULL);
 CURL_SYM_VOID(curl_easy_cleanup, (void *h), (h));
-CURL_SYM_VOID(curl_easy_reset, (void *h), (h));
 CURL_SYM(curl_easy_perform, int, (void *h), (h), 2);
 CURL_SYM(curl_easy_pause, int, (void *h, int bitmask), (h, bitmask), 2);
 CURL_SYM(curl_easy_strerror, const char *, (int code), (code), "curl error");
@@ -64,13 +63,44 @@ CURL_SYM(curl_easy_recv, int, (void *h, void *buf, size_t buflen, size_t *n), (h
 CURL_SYM(curl_easy_send, int, (void *h, const void *buf, size_t buflen, size_t *n), (h, buf, buflen, n), 2);
 CURL_SYM(curl_easy_upkeep, int, (void *h), (h), 0);
 
-/* Variadic 3-argument setters/getters (single pointer or integer arg in %rdx) */
+/* Variadic 3-argument setters/getters (single pointer or integer arg in %rdx).
+ * Without callbacks curl uses the FILEs the program gave it as data, and
+ * those are Darwin's: its default fread and fwrite are replaced to match. */
 static int d_curl_easy_setopt(void *h, int opt, intptr_t arg) {
     static int (*fn)(void *, int, ...);
+    enum { OPT_WRITEDATA = 10001, OPT_READDATA = 10009, OPT_STDERR = 10037, OPT_WRITEFUNCTION = 20011,
+           OPT_READFUNCTION = 20012 };
     if (!fn) fn = (int (*)(void *, int, ...))curl_sym("curl_easy_setopt");
-    return fn ? fn(h, opt, arg) : 2;
+    if (!fn) return 2;
+    if (opt == OPT_STDERR && arg) arg = (intptr_t)dx_file_host((d_FILE *)arg);
+    if (opt == OPT_WRITEFUNCTION && !arg) arg = (intptr_t)dx_file_write;
+    if (opt == OPT_READFUNCTION && !arg) arg = (intptr_t)dx_file_read;
+    if (opt == OPT_WRITEDATA && !arg) arg = (intptr_t)dx_stdout;
+    if (opt == OPT_READDATA && !arg) arg = (intptr_t)dx_stdin;
+    return fn(h, opt, arg);
 }
 DX_FN(curl_easy_setopt);
+static void *curl_defaults(void *h) {
+    if (h) {
+        d_curl_easy_setopt(h, 20011, 0);
+        d_curl_easy_setopt(h, 20012, 0);
+        d_curl_easy_setopt(h, 10001, 0);
+        d_curl_easy_setopt(h, 10009, 0);
+    }
+    return h;
+}
+static void *d_curl_easy_init(void) {
+    static void *(*fn)(void);
+    if (!fn) fn = (void *(*)(void))curl_sym("curl_easy_init");
+    return fn ? curl_defaults(fn()) : NULL;
+}
+DX_FN(curl_easy_init);
+static void d_curl_easy_reset(void *h) {
+    static void (*fn)(void *);
+    if (!fn) fn = (void (*)(void *))curl_sym("curl_easy_reset");
+    if (fn) { fn(h); curl_defaults(h); }
+}
+DX_FN(curl_easy_reset);
 
 static int d_curl_easy_getinfo(void *h, int info, void *arg) {
     static int (*fn)(void *, int, ...);

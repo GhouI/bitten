@@ -30,16 +30,12 @@
 int d_NXArgc;
 char **d_NXArgv;
 const char *d___progname = "";
-static FILE *d_stdinp, *d_stdoutp, *d_stderrp;
 static unsigned long d_stack_chk_guard;
 
 DX_EXPORT("_NXArgc", &d_NXArgc);
 DX_EXPORT("_NXArgv", &d_NXArgv);
 DX_EXPORT("___progname", &d___progname);
 DX_EXPORT("_environ", &environ);
-DX_EXPORT("___stdinp", &d_stdinp);
-DX_EXPORT("___stdoutp", &d_stdoutp);
-DX_EXPORT("___stderrp", &d_stderrp);
 DX_EXPORT("___stack_chk_guard", &d_stack_chk_guard);
 extern void __stack_chk_fail(void);
 extern int __cxa_atexit(void (*)(void *), void *, void *);
@@ -51,9 +47,6 @@ void dx_libsystem_init(int argc, char **argv, char **envp) {
     d_NXArgv = argv;
     const char *slash = argc ? strrchr(argv[0], '/') : NULL;
     d___progname = argc ? (slash ? slash + 1 : argv[0]) : "";
-    d_stdinp = stdin;
-    d_stdoutp = stdout;
-    d_stderrp = stderr;
     if (getrandom(&d_stack_chk_guard, sizeof d_stack_chk_guard, 0) != sizeof d_stack_chk_guard)
         d_stack_chk_guard = 0x2f5c9d1b00a3e7ULL;
     d_stack_chk_guard &= ~0xffUL; /* keep a terminating zero byte */
@@ -570,53 +563,6 @@ static int d___maskrune(int c, unsigned long f) {
     return c < 256 ? (int)(d_default_rune_locale.runetype[c] & f) : 0;
 }
 DX_FN(__maskrune);
-
-/* ---- stdio -------------------------------------------------------------
- * FILE is opaque to well-behaved callers, so host FILE objects are handed
- * out directly. */
-DX_PASS(fprintf); DX_PASS(vfprintf); DX_PASS(printf); DX_PASS(vprintf); DX_PASS(sprintf);
-DX_PASS(vsprintf); DX_PASS(snprintf); DX_PASS(vsnprintf); DX_PASS(asprintf); DX_PASS(vasprintf);
-DX_PASS(dprintf); DX_PASS(vdprintf); DX_PASS(sscanf); DX_PASS(vsscanf); DX_PASS(fscanf);
-DX_PASS(scanf);
-DX_PASS(fputc); DX_PASS(fputs); DX_PASS(putc); DX_PASS(putchar); DX_PASS(puts);
-DX_PASS(fgetc); DX_PASS(fgets); DX_PASS(getc); DX_PASS(getchar); DX_PASS(ungetc);
-DX_PASS(fwrite); DX_PASS(fread); DX_PASS(fflush); DX_PASS(fclose); DX_PASS(fileno);
-DX_PASS(fseek); DX_PASS(ftell); DX_PASS(fseeko); DX_PASS(ftello); DX_PASS(rewind);
-DX_PASS(feof); DX_PASS(ferror); DX_PASS(clearerr); DX_PASS(setvbuf); DX_PASS(setbuf);
-DX_PASS(getline); DX_PASS(getdelim); DX_PASS(tmpfile); DX_PASS(flockfile);
-DX_PASS(funlockfile); DX_PASS(pclose); DX_PASS(popen); DX_PASS(setlinebuf);
-DX_PASS(putc_unlocked); DX_PASS(getc_unlocked); DX_PASS(putchar_unlocked);
-DX_PASS(getchar_unlocked);
-
-static FILE *d_fdopen(int fd, const char *mode) {
-    FILE *f = fdopen(fd, mode);
-    if (!f) dx_set_errno(dx_errno_to_darwin(errno));
-    return f;
-}
-DX_FN(fdopen);
-DX_EXPORT("_fdopen$DARWIN_EXTSN", d_fdopen);
-
-static FILE *d_fopen(const char *path, const char *mode) {
-    char buf[PATH_MAX];
-    FILE *f = fopen(dx_path(path, buf, sizeof buf), mode);
-    if (!f) dx_set_errno(dx_errno_to_darwin(errno));
-    return f;
-}
-DX_FN(fopen);
-DX_EXPORT("_fopen$DARWIN_EXTSN", d_fopen);
-static FILE *d_freopen(const char *path, const char *mode, FILE *f) {
-    char buf[PATH_MAX];
-    FILE *r = freopen(dx_path(path, buf, sizeof buf), mode, f);
-    if (!r) dx_set_errno(dx_errno_to_darwin(errno));
-    return r;
-}
-DX_FN(freopen);
-static void d_perror(const char *s) {
-    const char *msg = strerror(dx_errno_from_darwin(dx_thread_self()->d_errno));
-    if (s && *s) fprintf(stderr, "%s: %s\n", s, msg);
-    else fprintf(stderr, "%s\n", msg);
-}
-DX_FN(perror);
 
 /* ---- environment, randomness, misc ------------------------------------ */
 
