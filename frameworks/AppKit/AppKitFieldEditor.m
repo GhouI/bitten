@@ -260,6 +260,7 @@ static const char kEditor, kSecureEditor, kEndSends, kClip, kGiven;
 @implementation NSSearchField (BittenEditing)
 - (void)textDidChange:(NSNotification *)n {
     [super textDidChange:n];
+    self.needsDisplay = YES;                /* its cross comes and goes with the text */
     if (!self.sendsWholeSearchString) {
         [self validateEditing];
         [self sendAction:self.action to:self.target];
