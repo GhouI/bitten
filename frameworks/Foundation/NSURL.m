@@ -1,9 +1,12 @@
 #import "FoundationInternal.h"
+#include <ctype.h>
 #include <limits.h>
 #include <sys/param.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
+
+extern uint32_t dyld_get_program_sdk_version(void);
 
 /* Components of a parsed URL (strong references: the pieces are fresh
  * substrings that nothing else keeps alive). */
@@ -332,18 +335,36 @@ static NSString *file_type(mode_t m) {
     return values != nil;
 }
 + (instancetype)URLWithString:(NSString *)string { return [[self alloc] initWithString:string]; }
++ (instancetype)URLWithString:(NSString *)string encodingInvalidCharacters:(BOOL)encode {
+    return [[self alloc] initWithString:string encodingInvalidCharacters:encode];
+}
 + (instancetype)fileURLWithPath:(NSString *)path { return [[self alloc] initFileURLWithPath:path]; }
 + (instancetype)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDirectory {
     if (isDirectory && ![path hasSuffix:@"/"]) path = [path stringByAppendingString:@"/"];
     return [[self alloc] initFileURLWithPath:path];
 }
+/* Programs built with macOS 14's SDK or later get characters no URL may hold
+ * percent-encoded; for older ones they make the string invalid. */
 - (instancetype)initWithString:(NSString *)string {
+    return [self initWithString:string encodingInvalidCharacters:dyld_get_program_sdk_version() >= 0x000e0000];
+}
+- (instancetype)initWithString:(NSString *)string encodingInvalidCharacters:(BOOL)encode {
     if (!string.length) return nil;
     /* spaces and control characters make a string invalid as a URL */
     const char *u = string.UTF8String;
-    for (const char *c = u; c && *c; c++)
-        if ((unsigned char)*c <= ' ') return nil;
-    return (__bridge_transfer id)CFURLCreateWithString(NULL, (__bridge CFStringRef)string, NULL);
+    NSMutableString *encoded = nil;
+    if (encode) {
+        for (const char *c = u; c && *c; c++) {
+            unsigned char b = *c;
+            BOOL invalid = b <= ' ' || b > '~' || strchr("\"<>\\^`{|}", b) || (b == '%' && !(isxdigit((unsigned char)c[1]) && isxdigit((unsigned char)c[2])));
+            if (invalid && !encoded) encoded = [[NSMutableString alloc] initWithBytes:u length:c - u encoding:NSASCIIStringEncoding];
+            if (encoded) [encoded appendFormat:invalid ? @"%%%02X" : @"%c", b];
+        }
+    } else {
+        for (const char *c = u; c && *c; c++)
+            if ((unsigned char)*c <= ' ') return nil;
+    }
+    return (__bridge_transfer id)CFURLCreateWithString(NULL, (__bridge CFStringRef)(encoded ?: string), NULL);
 }
 - (instancetype)initFileURLWithPath:(NSString *)path {
     if (!path) BNRaise("NSInvalidArgumentException", "-[NSURL initFileURLWithPath:]: nil string parameter");

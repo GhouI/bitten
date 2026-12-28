@@ -6,6 +6,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+extern uint32_t dyld_get_program_sdk_version(void);
+@interface NSURL (EncodingInvalidCharacters)
++ (instancetype)URLWithString:(NSString *)string encodingInvalidCharacters:(BOOL)encode;
+@end
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); exit(1); } } while (0)
 
 static BOOL same(NSRange r, NSUInteger location, NSUInteger length) { return r.location == location && r.length == length; }
@@ -59,6 +63,11 @@ int main(void) {
         CHECK([resolve(@"server.sock", @"file:///run/user/0/rex/") isEqualToString:@"file:///run/user/0/rex/server.sock"]);
         CHECK([[NSURL URLWithString:@"http://h/x" relativeToURL:nil].absoluteString isEqualToString:@"http://h/x"]);
         CHECK([NSURL URLWithString:@"has space" relativeToURL:[NSURL URLWithString:base]] == nil);
+        /* this program is built with macOS 11's SDK; ones built with macOS 14's get the encoding by default */
+        CHECK(dyld_get_program_sdk_version() == 0x000b0000);
+        CHECK([[NSURL URLWithString:@"file:///a b/%41%/\u00e9" encodingInvalidCharacters:YES].absoluteString isEqualToString:@"file:///a%20b/%41%25/%C3%A9"]);
+        CHECK([[NSURL URLWithString:@"file:///a b/c" encodingInvalidCharacters:YES].path isEqualToString:@"/a b/c"]);
+        CHECK([NSURL URLWithString:@"file:///a b/c" encodingInvalidCharacters:NO] == nil);
     }
     puts("helper output ok");
     return 0;
