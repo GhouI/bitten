@@ -15,6 +15,7 @@ Ref UTTypeCopyDeclaration(Ref);
 extern Ref kUTTypeHTML, kUTTypeText, kUTTypeImage, kUTTypeTIFF, kUTTagClassFilenameExtension, kUTTypeIdentifierKey;
 int LSGetExtensionInfo(unsigned long, const unsigned short *, unsigned long *);
 int FSPathMakeRef(const char *, FSRef *, unsigned char *), FSRefMakePath(const FSRef *, char *, unsigned);
+short FSGetCatalogInfo(const FSRef *, unsigned, void *, unsigned short *, void *, FSRef *);
 short FSFindFolder(short, unsigned, unsigned char, FSRef *), FSCompareFSRefs(const FSRef *, const FSRef *);
 short FSResolveAliasFile(FSRef *, unsigned char, unsigned char *, unsigned char *);
 char **NewHandle(long);
@@ -62,6 +63,10 @@ int main(void) {
     CHECK(!symlink("/tmp/bitten-cs", "/tmp/bitten-cs/link") && !FSPathMakeRef("/tmp/bitten-cs/link", &again, 0));
     CHECK(FSCompareFSRefs(&ref, &again) && !FSResolveAliasFile(&again, 1, &dir, &aliased) && aliased && dir && !FSCompareFSRefs(&ref, &again));
     unlink("/tmp/bitten-cs/link");
+    unsigned short name[256], info[74];
+    CHECK(!FSGetCatalogInfo(&ref, 2, info, name, 0, &again) && (info[0] & 0x10)); /* a folder */
+    CHECK(name[0] == 9 && name[1] == 'b' && name[9] == 's');
+    CHECK(!FSRefMakePath(&again, path, sizeof path) && !strcmp(path + strlen(path) - 4, "/tmp"));
     /* A reference is to the file, not to whatever later has its name. */
     FSRef file;
     CHECK(!mkdir("/tmp/bitten-cs/a", 0755) && !FSPathMakeRef("/tmp/bitten-cs/a", &file, 0));

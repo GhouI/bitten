@@ -32,6 +32,10 @@ unsigned char *CGBitmapContextGetData(void *);
 unsigned long CGBitmapContextGetBytesPerRow(void *);
 void CGContextSetTextPosition(void *, CGFloat, CGFloat);
 Ref CTFontCreateWithName(Ref, CGFloat, const void *);
+Ref CTFontCopyNameForGlyph(Ref, unsigned short);
+unsigned short CTFontGetGlyphWithName(Ref, Ref);
+int open(const char *, int, ...);
+long read(int, void *, unsigned long);
 Ref CTFontCreateCopyWithSymbolicTraits(Ref, CGFloat, const void *, unsigned int, unsigned int);
 unsigned int CTFontGetSymbolicTraits(Ref);
 CGFloat CTFontGetSize(Ref), CTFontGetAscent(Ref), CTFontGetDescent(Ref);
@@ -191,6 +195,14 @@ int main(void) {
     unsigned short chars[] = {'W', 'i'}, glyphs[2];
     CHECK(CTFontGetGlyphsForCharacters(sans, chars, glyphs, 2) && glyphs[0] && glyphs[1] && glyphs[0] != glyphs[1]);
     CGSize adv[2];
+    Ref named = CTFontCopyNameForGlyph(sans, glyphs[0]);
+    CHECK(named && CFEqual(named, S("W")) && CTFontGetGlyphWithName(sans, named) == glyphs[0]);
+    CHECK(!CTFontGetGlyphWithName(sans, S("no such glyph")));
+    /* macOS's own font files open as the fonts that stand in for them */
+    unsigned char magic[4] = {0};
+    int file = open("/System/Library/Fonts/HelveticaNeue.dfont", 0);
+    CHECK(file >= 0 && read(file, magic, 4) == 4 && (magic[1] == 1 || magic[0] == 'O' || magic[0] == 't'));
+    CHECK(open("/System/Library/Fonts/None.dfont", 0) < 0);
     double total = CTFontGetAdvancesForGlyphs(sans, 0, glyphs, adv, 2);
     CHECK(adv[0].width > adv[1].width && total == adv[0].width + adv[1].width);
     unsigned short mg[2];
