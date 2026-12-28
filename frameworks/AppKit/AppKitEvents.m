@@ -4,6 +4,7 @@
  * it, which then gets the drags and the mouse-up; keys go to the first
  * responder; close and resize requests act like the title bar's controls. */
 #import <AppKit/AppKit.h>
+#import "AppKitInternal.h"
 #import "AppKitFieldEditor.h"
 #import <objc/message.h>
 
@@ -48,7 +49,6 @@ static NSTimeInterval now_seconds(void) {
 
 /* ---- first responders and mouse tracking, per window ---- */
 
-void bn_debug_callers(void); /* AppKitCore.m */
 static const char kFirstResponderKey, kTrackingKey;
 
 /* ---- tracking areas ----
@@ -318,7 +318,7 @@ void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow);
 
 /* ---- the application: events in from the display ---- */
 
-void bn_popovers_mouse_down(NSWindow *window); /* AppKitToolbar.m */
+void bn_popovers_mouse_down(NSWindow *window); /* AppKitPopover.m */
 @implementation NSApplication (BittenEvents)
 /* The first object along the key window's responder chain (then the
  * window, its delegate, the application and its delegate) that handles

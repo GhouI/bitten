@@ -1,0 +1,137 @@
+/* NSBox. */
+#import <AppKit/AppKit.h>
+#include <math.h>
+#import "AppKitControlsPrivate.h"
+
+@interface BNBoxState : NSObject {
+  @public
+    NSString *title;
+    NSInteger titlePosition, boxType, borderType;
+    NSColor *borderColor, *fillColor;
+    CGFloat borderWidth, cornerRadius;
+    NSSize contentViewMargins;
+    BOOL transparent;
+    NSView *contentView;
+}
+@end
+@implementation BNBoxState
+- (instancetype)init {
+    if ((self = [super init])) {
+        title = @"Box";
+        borderWidth = 1;
+        contentViewMargins = NSMakeSize(5, 5);
+        titlePosition = 2; /* at the top */
+    }
+    return self;
+}
+@end
+static const char kBoxKey;
+
+@interface NSBox (BittenTitleFont)
+@property (strong) NSFont *titleFont;
+@end
+@implementation NSBox (BittenBox)
+- (BNBoxState *)_bn_bx { return assoc_box(self, &kBoxKey, [BNBoxState class]); }
+- (NSString *)title { return self._bn_bx->title; }
+- (void)setTitle:(NSString *)t { self._bn_bx->title = [t copy]; [self _bn_placeContent]; self.needsDisplay = YES; }
+- (NSInteger)titlePosition { return self._bn_bx->titlePosition; }
+- (void)setTitlePosition:(NSInteger)p { self._bn_bx->titlePosition = p; [self _bn_placeContent]; self.needsDisplay = YES; }
+- (NSInteger)boxType { return self._bn_bx->boxType; }
+- (void)setBoxType:(NSInteger)t { self._bn_bx->boxType = t; [self _bn_placeContent]; self.needsDisplay = YES; }
+- (NSInteger)borderType { return self._bn_bx->borderType; }
+- (void)setBorderType:(NSInteger)t { self._bn_bx->borderType = t; [self _bn_placeContent]; self.needsDisplay = YES; }
+- (NSColor *)borderColor { return self._bn_bx->borderColor ?: [NSColor separatorColor]; }
+- (void)setBorderColor:(NSColor *)c { self._bn_bx->borderColor = c; self.needsDisplay = YES; }
+- (NSColor *)fillColor { return self._bn_bx->fillColor ?: [NSColor clearColor]; }
+- (void)setFillColor:(NSColor *)c { self._bn_bx->fillColor = c; self.needsDisplay = YES; }
+- (CGFloat)borderWidth { return self._bn_bx->borderWidth; }
+- (void)setBorderWidth:(CGFloat)w { self._bn_bx->borderWidth = w; [self _bn_placeContent]; self.needsDisplay = YES; }
+- (CGFloat)cornerRadius { return self._bn_bx->cornerRadius; }
+- (void)setCornerRadius:(CGFloat)r { self._bn_bx->cornerRadius = r; self.needsDisplay = YES; }
+- (NSSize)contentViewMargins { return self._bn_bx->contentViewMargins; }
+- (void)setContentViewMargins:(NSSize)m { self._bn_bx->contentViewMargins = m; [self _bn_placeContent]; }
+- (BOOL)isTransparent { return self._bn_bx->transparent; }
+- (void)setTransparent:(BOOL)t { self._bn_bx->transparent = t; self.needsDisplay = YES; }
+/* The title of a plain box stands above its frame, or below it. */
+- (NSDictionary *)_bn_titleAttributes {
+    return @{NSFontAttributeName : self.titleFont, NSForegroundColorAttributeName : NSColor.labelColor};
+}
+- (CGFloat)_bn_titleHeight {
+    BNBoxState *s = self._bn_bx;
+    if (s->boxType != 0 || !s->titlePosition || !s->title.length) return 0;
+    return ceil([s->title sizeWithAttributes:self._bn_titleAttributes].height) + 2;
+}
+- (NSRect)_bn_frameRect {
+    NSRect r = self.bounds;
+    CGFloat h = [self _bn_titleHeight];
+    BOOL below = self._bn_bx->titlePosition >= 4;
+    if (below != self.isFlipped) r.origin.y += h;
+    r.size.height -= h;
+    return r;
+}
+- (CGFloat)_bn_borderLine {
+    BNBoxState *s = self._bn_bx;
+    return s->boxType == 0 || s->borderType ? s->borderWidth : 0;
+}
+- (void)_bn_placeContent {
+    BNBoxState *s = self._bn_bx;
+    if (!s->contentView) return;
+    CGFloat line = self._bn_borderLine;
+    NSRect r = [self _bn_frameRect];
+    CGFloat dx = MIN(r.size.width / 2, line + s->contentViewMargins.width),
+            dy = MIN(r.size.height / 2, line + s->contentViewMargins.height);
+    s->contentView.frame = NSInsetRect(r, MAX(0, dx), MAX(0, dy));
+}
+- (void)resizeSubviewsWithOldSize:(NSSize)old {
+    [super resizeSubviewsWithOldSize:old];
+    [self _bn_placeContent];
+}
+- (NSView *)contentView {
+    BNBoxState *s = self._bn_bx;
+    if (!s->contentView) {
+        s->contentView = [[NSView alloc] initWithFrame:self.bounds];
+        [self _bn_placeContent];
+        [self addSubview:s->contentView];
+    }
+    return s->contentView;
+}
+- (void)setContentView:(NSView *)v {
+    BNBoxState *s = self._bn_bx;
+    [s->contentView removeFromSuperview];
+    s->contentView = v;
+    if (v) {
+        [self _bn_placeContent];
+        [self addSubview:v];
+    }
+}
+- (void)sizeToFit {}
+- (void)drawRect:(NSRect)dirty {
+    BNBoxState *s = self._bn_bx;
+    if (s->transparent) return;
+    NSRect b = self.bounds;
+    if (s->boxType == 2 /* NSBoxSeparator */) {
+        [[NSColor separatorColor] setFill];
+        NSRectFill(b);
+        return;
+    }
+    if ([self _bn_titleHeight] > 0) {
+        NSSize size = [s->title sizeWithAttributes:self._bn_titleAttributes];
+        BOOL below = s->titlePosition >= 4;
+        [s->title drawAtPoint:NSMakePoint(8, below != self.isFlipped ? 0 : NSMaxY(b) - ceil(size.height))
+               withAttributes:self._bn_titleAttributes];
+        b = [self _bn_frameRect];
+    }
+    if (s->boxType == 0 && !s->fillColor && !s->borderColor && b.size.width > 1 && b.size.height > 1) {
+        NSBezierPath *frame = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5) xRadius:5 yRadius:5];
+        [[NSColor.labelColor colorWithAlphaComponent:0.03] setFill];
+        [frame fill];
+        [NSColor.separatorColor setStroke];
+        [frame stroke];
+        return;
+    }
+    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5)
+                                                      xRadius:s->cornerRadius yRadius:s->cornerRadius];
+    if (s->fillColor) { [s->fillColor setFill]; [p fill]; }
+    if (s->borderWidth > 0 && s->borderColor) { [s->borderColor setStroke]; [p stroke]; }
+}
+@end

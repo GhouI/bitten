@@ -155,7 +155,7 @@ extern NSSize bn_fitting_size(NSView *root);
     if (self.window) [self.window _bn_invalidateRect:NSZeroRect];
     else self.needsDisplay = YES;
 }
-/* Solves the tree's constraints (AppKitLayout.m), then lets views lay out. */
+/* Solves the tree's constraints (AppKitLayoutPass.m), then lets views lay out. */
 extern void bn_layout_tree(NSView *root);
 - (void)layoutSubtreeIfNeeded {
     NSView *root = self;

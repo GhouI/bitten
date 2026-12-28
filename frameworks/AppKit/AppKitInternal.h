@@ -1,0 +1,49 @@
+/* What AppKit's files use of one another, by the file that has it. */
+#ifndef BN_APPKIT_INTERNAL_H
+#define BN_APPKIT_INTERNAL_H
+#import <AppKit/AppKit.h>
+
+/* ---- AppKitWindow.m ---- */
+
+/* Every window there is. */
+extern NSMutableArray<NSWindow *> *bn_all_windows;
+/* Debugging: prints the return addresses of the caller's frames. */
+void bn_debug_callers(void);
+
+/* ---- AppKitWindowDisplay.m ---- */
+
+@interface NSWindow (BittenPartialDisplay)
+- (void)_bn_invalidateRect:(NSRect)r;
+- (void)_bn_scheduleDisplay;
+@end
+@interface NSView (BittenContentsDiff)
+- (BOOL)_bn_contentsChange:(NSRect *)changed;
+@end
+
+/* ---- AppKitView.m ---- */
+
+@interface NSView (BittenWindowChanges)
+- (void)_setWindow:(NSWindow *)window;
+- (void)_bn_forgetWindow:(NSWindow *)w;
+- (void)_bn_invalidateOwnArea;
+@end
+
+/* ---- AppKitControllers.m ---- */
+
+void bn_view_visibility(NSView *view, BOOL visible);
+void bn_tree_visibility(NSView *root, BOOL visible);
+
+/* ---- AppKitEvents.m ---- */
+
+@interface NSView (BittenTrackingState)
+- (void)_bn_setTrackingAreasNeedUpdate;
+@end
+
+/* ---- AppKitAppearance.m ---- */
+
+@interface NSWindow (BittenAppearanceChange)
+- (void)_bn_appearanceChanged;
+- (NSArray<NSView *> *)_bn_viewsFollowingAppearance;
+@end
+
+#endif

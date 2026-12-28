@@ -1,6 +1,7 @@
 /* Tab views: a strip of tabs over a box that shows the selected item's
  * view, or only that view when the tabs are not wanted. */
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 #include <math.h>
 #import "AppKitNibCoder.h"
 
@@ -304,5 +305,140 @@ static void prepare(NSTabView *self) {
 - (void)setControlSize:(NSControlSize)s {
     _controlSize = s;
     [self _bn_relabel];
+}
+@end
+
+/* ---- NSTabViewController --------------------------------------- */
+
+static const char kTabVCKey, kTabVCStyleKey, kTabVCTransKey, kTabVCPropTitleKey;
+@implementation NSTabViewController (BittenTabViewController)
+- (void)loadView {
+    self.view = self.tabView;
+}
+- (NSTabView *)tabView {
+    NSTabView *tv = objc_getAssociatedObject(self, &kTabVCKey);
+    if (!tv) {
+        tv = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 520, 420)];
+        objc_setAssociatedObject(self, &kTabVCKey, tv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [self _bn_styleTabs];
+    }
+    return tv;
+}
+- (void)setTabView:(NSTabView *)tv {
+    objc_setAssociatedObject(self, &kTabVCKey, tv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSInteger)tabStyle { return [objc_getAssociatedObject(self, &kTabVCStyleKey) integerValue]; }
+- (void)setTabStyle:(NSInteger)s {
+    objc_setAssociatedObject(self, &kTabVCStyleKey, @(s), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (objc_getAssociatedObject(self, &kTabVCKey)) [self _bn_styleTabs];
+}
+/* On top (0) or at the bottom (1), in the window's toolbar (2), or left to
+ * the app (-1). */
+- (void)_bn_styleTabs {
+    NSInteger s = self.tabStyle;
+    self.tabView.tabViewType = s == 0 ? NSTopTabsBezelBorder : s == 1 ? NSBottomTabsBezelBorder : NSNoTabsNoBorder;
+}
+- (NSUInteger)transitionOptions { return [objc_getAssociatedObject(self, &kTabVCTransKey) unsignedIntegerValue]; }
+- (void)setTransitionOptions:(NSUInteger)o { objc_setAssociatedObject(self, &kTabVCTransKey, @(o), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+- (BOOL)canPropagateSelectedChildViewControllerTitle {
+    NSNumber *n = objc_getAssociatedObject(self, &kTabVCPropTitleKey);
+    return n ? n.boolValue : YES;
+}
+- (void)setCanPropagateSelectedChildViewControllerTitle:(BOOL)b {
+    objc_setAssociatedObject(self, &kTabVCPropTitleKey, @(b), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSArray<NSTabViewItem *> *)tabViewItems { return self.tabView.tabViewItems; }
+- (void)setTabViewItems:(NSArray<NSTabViewItem *> *)items {
+    for (NSTabViewItem *old in [self.tabView.tabViewItems copy]) [self removeTabViewItem:old];
+    for (NSTabViewItem *it in items) [self addTabViewItem:it];
+}
+- (void)addTabViewItem:(NSTabViewItem *)item {
+    if (item.viewController) [self addChildViewController:item.viewController];
+    [self.tabView addTabViewItem:item];
+}
+- (void)insertTabViewItem:(NSTabViewItem *)item atIndex:(NSInteger)index {
+    if (item.viewController) [self addChildViewController:item.viewController];
+    [self.tabView insertTabViewItem:item atIndex:index];
+}
+- (void)removeTabViewItem:(NSTabViewItem *)item {
+    [self.tabView removeTabViewItem:item];
+}
+- (NSTabViewItem *)tabViewItemForViewController:(NSViewController *)vc {
+    for (NSTabViewItem *it in self.tabView.tabViewItems)
+        if (it.viewController == vc) return it;
+    return nil;
+}
+- (NSInteger)selectedTabViewItemIndex { return [self.tabView indexOfTabViewItem:self.tabView.selectedTabViewItem]; }
+- (void)setSelectedTabViewItemIndex:(NSInteger)i {
+    [self.tabView selectTabViewItemAtIndex:i];
+    NSTabViewItem *cur = self.tabView.selectedTabViewItem;
+    if (cur && self.canPropagateSelectedChildViewControllerTitle) {
+        NSString *t = cur.viewController.title.length ? cur.viewController.title : cur.label;
+        if (t.length) {
+            self.title = t;
+            self.view.window.title = t;
+        }
+    }
+    if (self.view.window.toolbar && cur)
+        self.view.window.toolbar.selectedItemIdentifier = [self _bn_toolbarIDForItem:cur index:i];
+}
+- (NSString *)_bn_toolbarIDForItem:(NSTabViewItem *)it index:(NSInteger)idx {
+    if ([it.identifier isKindOfClass:[NSString class]] && ((NSString *)it.identifier).length)
+        return (NSString *)it.identifier;
+    if (it.label.length) return it.label;
+    return [NSString stringWithFormat:@"tab.%ld", (long)idx];
+}
+- (void)_bn_attachToolbarToWindow:(NSWindow *)w {
+    if (!w || w.toolbar || self.tabStyle != 2 /* NSTabViewControllerTabStyleToolbar */) return;
+    if (!self.tabViewItems.count) return;
+    NSToolbar *tb = [[NSToolbar alloc] initWithIdentifier:@"BNTabViewControllerToolbar"];
+    tb.delegate = (id<NSToolbarDelegate>)self;
+    tb.displayMode = NSToolbarDisplayModeIconAndLabel;
+    w.toolbar = tb;
+    NSInteger sel = self.selectedTabViewItemIndex;
+    if (sel >= 0 && (NSUInteger)sel < self.tabViewItems.count)
+        tb.selectedItemIdentifier = [self _bn_toolbarIDForItem:self.tabViewItems[(NSUInteger)sel] index:sel];
+    if (self.canPropagateSelectedChildViewControllerTitle && self.tabView.selectedTabViewItem) {
+        NSTabViewItem *cur = self.tabView.selectedTabViewItem;
+        NSString *t = cur.viewController.title.length ? cur.viewController.title : cur.label;
+        if (t.length) w.title = t;
+    }
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    NSMutableArray<NSToolbarItemIdentifier> *ids = [NSMutableArray array];
+    NSArray<NSTabViewItem *> *items = self.tabViewItems;
+    for (NSUInteger i = 0; i < items.count; i++)
+        [ids addObject:[self _bn_toolbarIDForItem:items[i] index:(NSInteger)i]];
+    return ids;
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarSelectableItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)ident
+    willBeInsertedIntoToolbar:(BOOL)flag {
+    (void)toolbar; (void)flag;
+    NSArray<NSTabViewItem *> *items = self.tabViewItems;
+    for (NSUInteger i = 0; i < items.count; i++) {
+        NSTabViewItem *it = items[i];
+        if ([[self _bn_toolbarIDForItem:it index:(NSInteger)i] isEqualToString:ident]) {
+            NSToolbarItem *ti = [[NSToolbarItem alloc] initWithItemIdentifier:ident];
+            NSString *lbl = it.label.length ? it.label : (it.viewController.title ?: @"");
+            ti.label = lbl;
+            ti.paletteLabel = lbl;
+            ti.image = it.image;
+            ti.tag = (NSInteger)i;
+            ti.target = self;
+            ti.action = @selector(_bn_toolbarTabSelected:);
+            return ti;
+        }
+    }
+    return nil;
+}
+- (void)_bn_toolbarTabSelected:(NSToolbarItem *)sender {
+    self.selectedTabViewItemIndex = sender.tag;
 }
 @end
