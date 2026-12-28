@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The libraries that programs find in macOS and bitten in the host: ICU,
-expat, ncurses, libedit and CUPS, with the places where they differ."""
+expat, libffi, ncurses, libedit and CUPS, with the places where they differ."""
 import ctypes.util
 import os
 import pty
@@ -11,6 +11,8 @@ from pathlib import Path
 
 LIBRARIES = {
     "icucore": ("/usr/lib/libicucore.A.dylib", ["_ucol_open", "_ucol_strcoll", "_ucol_close", "_u_strlen", "_uloc_getDefault"]),
+    "ffi": ("/usr/lib/libffi.dylib", ["_ffi_prep_cif", "_ffi_call", "_ffi_closure_alloc", "_ffi_closure_free", "_ffi_prep_closure_loc",
+                                      "_ffi_type_pointer", "_ffi_type_double", "_ffi_type_sint32", "_ffi_type_uint8"]),
     "expat": ("/usr/lib/libexpat.1.dylib", ["_XML_ParserCreate", "_XML_SetElementHandler", "_XML_Parse", "_XML_ParserFree"]),
 }
 SCREEN_LIBRARIES = {
@@ -35,6 +37,20 @@ void *XML_ParserCreate(const char *);
 void XML_SetElementHandler(void *, void (*)(void *, const char *, const char **), void (*)(void *, const char *));
 int XML_Parse(void *, const char *, int, int);
 void XML_ParserFree(void *);
+/* The structures as Apple's ffi.h has them: a closure's trampoline is 24 bytes. */
+typedef struct type { unsigned long size; unsigned short alignment, type; struct type **elements; } ffi_type;
+typedef struct { int abi; unsigned nargs; ffi_type **args; ffi_type *result; unsigned bytes, flags; } ffi_cif;
+typedef struct { char trampoline[24]; ffi_cif *cif; void (*fun)(void); void *user_data; } ffi_closure;
+int ffi_prep_cif(ffi_cif *, int, unsigned, ffi_type *, ffi_type **);
+void ffi_call(ffi_cif *, void (*)(void), void *, void **);
+ffi_closure *ffi_closure_alloc(unsigned long, void **);
+void ffi_closure_free(void *);
+int ffi_prep_closure_loc(ffi_closure *, ffi_cif *, void (*)(ffi_cif *, void *, void **, void *), void *, void *);
+extern ffi_type ffi_type_pointer, ffi_type_double, ffi_type_sint32, ffi_type_uint8;
+static double mixed(int a, double b, unsigned char c, double *d) { return a * b + c + *d; }
+static void called(ffi_cif *cif, void *result, void **args, void *extra) {
+    *(double *)result = *(int *)args[0] - *(double *)args[1] + *(unsigned char *)args[2] * *(double *)extra + **(double **)args[3];
+}
 static int elements;
 static void start(void *context, const char *name, const char **attributes) { elements += attributes[0] ? 10 : 1; }
 static void end(void *context, const char *name) {}
@@ -49,6 +65,22 @@ int main(void) {
     XML_SetElementHandler(parser, start, end);
     printf("%d %d\\n", XML_Parse(parser, "<a><b c='d'/></a>", 17, 1), elements);
     XML_ParserFree(parser);
+    ffi_type *types[] = {&ffi_type_sint32, &ffi_type_double, &ffi_type_uint8, &ffi_type_pointer};
+    ffi_cif cif;
+    int n = -3, made = ffi_prep_cif(&cif, 2, 4, &ffi_type_double, types);
+    double x = 2.5, y = 100, z = 0, *py = &y, ten = 10;
+    unsigned char k = 200;
+    void *values[] = {&n, &x, &k, &py}, *code[3];
+    ffi_call(&cif, (void (*)(void))mixed, &z, values);
+    printf("%d %d %g\\n", made, cif.nargs, z);
+    ffi_closure *closures[3];
+    for (int i = 0; i < 3; i++) {
+        closures[i] = ffi_closure_alloc(sizeof(ffi_closure), &code[i]);
+        made |= ffi_prep_closure_loc(closures[i], &cif, called, &ten, code[i]);
+    }
+    for (int i = 0; i < 3; i++) z = ((double (*)(int, double, unsigned char, double *))code[i])(i, x, k, &y);
+    for (int i = 0; i < 3; i++) ffi_closure_free(closures[i]);
+    printf("%d %g\\n", made, z);
     return 0;
 }
 """
@@ -186,13 +218,13 @@ def on_terminal(command):
 
 def main():
     mrun, cc, ld, sdk = sys.argv[1], sys.argv[2].split(), sys.argv[3].split(), sys.argv[4]
-    if not ctypes.util.find_library("icui18n") or not ctypes.util.find_library("expat"):
-        print("host libraries: skipped, no ICU or expat here")
+    if not ctypes.util.find_library("icui18n") or not ctypes.util.find_library("expat") or not ctypes.util.find_library("ffi"):
+        print("host libraries: skipped, no ICU, expat or libffi here")
         return
     with tempfile.TemporaryDirectory() as tmp:
         program = build(Path(tmp), "main", MAIN, LIBRARIES, cc, ld, sdk)
         out = subprocess.run([mrun, program], capture_output=True, text=True, timeout=60)
-        expected = "1 4 -1\n-1\n1 11\n"
+        expected = "1 4 -1\n-1\n1 11\n0 4 292.5\n0 2099.5\n"
         if out.stdout != expected or out.returncode:
             sys.exit(f"host libraries: got {out.stdout!r}, expected {expected!r}\n{out.stderr}")
         absent = [name for name in ("ncursesw", "panelw", "edit", "cups") if not ctypes.util.find_library(name)]

@@ -32,6 +32,22 @@ _Static_assert(sizeof(dz_stream) == 112 && offsetof(dz_stream, adler) == 96, "Da
 
 #define DZ_VERSION "1.2.12"
 
+/* What a gzip member says about its file. A decoder fills one in: extra_max,
+ * name_max and comm_max are the room for each, done is 1 after the header. */
+typedef struct {
+    int text;
+    unsigned long time;
+    int xflags, os;
+    uint8_t *extra;
+    unsigned extra_len, extra_max;
+    uint8_t *name;
+    unsigned name_max;
+    uint8_t *comment;
+    unsigned comm_max;
+    int hcrc, done;
+} dz_header;
+_Static_assert(sizeof(dz_header) == 80 && offsetof(dz_header, comment) == 56, "Darwin gz_header");
+
 int dz_allocators(dz_stream *, const char *, int);
 int dz_inflate_init(dz_stream *, int, const char *, int);
 int dz_inflate(dz_stream *, int);

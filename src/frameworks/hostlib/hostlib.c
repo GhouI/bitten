@@ -5,6 +5,7 @@
  * listed here as different, so that it is never bound by mistake:
  *
  *   ICU, expat    no difference
+ *   libffi        ffi.c: the size of a closure
  *   ncurses       ncurses.c: characters with attributes, the mouse, streams
  *   panel         no difference; a PANEL is a pointer
  *   libedit       editline.c: the streams
@@ -34,6 +35,7 @@ struct library {
 };
 static struct library libraries[] = {
     {"expat.", {"libexpat.so.1"}, "", NULL},
+    {"ffi.", {"libffi.so.8", "libffi.so.7"}, "", NULL}, /* in 7 closures are as small as Apple's */
     {"ncurses.", {"libncursesw.so.6", "libncurses.so.6"},
      " ^_nc_ ^_trace *add_wch *in_wch *ins_wch *bkgrnd *border_set *box_set *hline_set *vline_set *echo_wchar *getcchar *setcchar"
      " *wunctrl *mousemask *getmouse *newterm *getwin *putwin ", NULL},
