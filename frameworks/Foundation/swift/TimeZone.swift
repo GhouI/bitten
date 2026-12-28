@@ -113,7 +113,7 @@ public struct TimeZone: Hashable, Sendable, CustomStringConvertible, CustomDebug
     _box = _TimeZoneBox(identifier: _TimeZoneBox.gmtName(seconds), fixedOffset: seconds)
   }
 
-  public init?(abbreviation: String) {
+  public init?(abbreviation: __shared String) {
     switch abbreviation.uppercased() {
     case "GMT", "UTC": self.init(identifier: "GMT")
     case "EST", "EDT": self.init(identifier: "America/New_York")

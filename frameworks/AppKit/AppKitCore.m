@@ -951,11 +951,19 @@ static const char kMainKey;
  * main dispatch queue: window server events, timers and Swift's MainActor
  * all arrive there as blocks, and run loop observers see each turn. */
 - (void)run {
+    BOOL outer = _running;
     _running = YES;
     [self finishLaunching];
-    [[NSRunLoop mainRunLoop] run];
+    while (_running) [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate distantFuture]];
+    _running = outer;
 }
-- (void)stop:(id)sender { _running = NO; }
+/* Ends the modal loop if one is running, else the innermost -run, once what
+ * called this is done. */
+- (void)stop:(id)sender {
+    if (self.modalWindow) { [self stopModal]; return; }
+    _running = NO;
+    CFRunLoopStop(CFRunLoopGetMain());
+}
 - (void)terminate:(id)sender {
     if ([_delegate respondsToSelector:@selector(applicationShouldTerminate:)] &&
         [_delegate applicationShouldTerminate:self] != NSTerminateNow)
