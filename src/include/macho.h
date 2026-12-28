@@ -104,6 +104,7 @@ struct nlist_64 {
 #define N_STAB 0xe0
 #define N_TYPE 0x0e
 #define N_EXT 0x01
+#define N_WEAK_DEF 0x0080 /* on an undefined symbol: a reference to one */
 #define N_SECT 0x0e
 #define N_ABS 0x02
 #define N_WEAK_REF 0x40

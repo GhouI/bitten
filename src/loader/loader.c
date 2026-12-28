@@ -1288,6 +1288,13 @@ static void *classic_symbol(struct dx_image *img, uint32_t index) {
     if (!syms || !strs || index >= img->symtab.nsyms || syms[index].n_strx >= img->symtab.strsize)
         dx_fatal("%s: bad symbol %u in a relocation", img->path, index);
     const struct nlist_64 *n = &syms[index];
+    if ((n->n_type & N_EXT) && (n->n_desc & N_WEAK_DEF)) {
+        /* Weak definitions, and references to them, all mean the first one. */
+        for (int i = 0; i < nimages; i++) {
+            void *first = lookup_in_image(images[i], strs + n->n_strx, 0);
+            if (first) return first;
+        }
+    }
     if ((n->n_type & N_TYPE) == N_SECT) return (void *)(n->n_value + img->slide);
     if ((n->n_type & N_TYPE) == N_ABS) return (void *)n->n_value;
     int64_t ordinal = BIND_SPECIAL_DYLIB_FLAT_LOOKUP;

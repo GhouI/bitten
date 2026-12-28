@@ -18,6 +18,7 @@ int room_for_relocation_entries_one(void) { return 1; }
 int room_for_relocation_entries_two(void) { return 2; }
 int room_for_relocation_entries_three(void) { return 3; }
 __attribute__((section("__DATA,__dyld"))) void *dyld_entry[2] = {(void *)0x1000, (void *)0x1000};
+__attribute__((weak)) int shared = 2;         /* the program's comes first */
 static int started;
 __attribute__((constructor)) static void start(void) { started = *second; }
 int classic(void) {
@@ -26,10 +27,15 @@ int classic(void) {
     if (started != 2 || compare("a", "a") || !compare("a", "b")) return 1;
     if (!environ) return 2;                    /* a symbol pointer */
     if (!lookup("__dyld_image_count", &found) || !found) return 3;
+    if (shared != 1) return 5;
     return puts("classic") < 0 ? 4 : 42;       /* a lazy pointer */
 }
 """
-MAIN = "int classic(void); int main(void) { return classic() == 42 ? 0 : 1; }\n"
+MAIN = """
+__attribute__((weak)) int shared = 1;
+int classic(void);
+int main(void) { return classic() == 42 && shared == 1 ? 0 : 1; }
+"""
 
 
 def uleb(data, at):
