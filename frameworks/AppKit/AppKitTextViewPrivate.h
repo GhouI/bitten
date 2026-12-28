@@ -16,6 +16,7 @@
     NSDictionary *_typingAttributes, *_markedTextAttributes, *_selectedTextAttributes, *_linkTextAttributes;
     NSTextAlignment _alignment;
     NSNumber *_writingDirection; /* nil: natural */
+    NSNumber *_columnX;           /* where moves up and down began, or nil */
     NSParagraphStyle *_defaultParagraphStyle;
     BOOL _editable, _selectable, _rich, _drawsBackground, _allowsUndo, _hResizable, _vResizable, _fieldEditor,
         _usesFindBar, _importsGraphics, _continuousSpellChecking;
