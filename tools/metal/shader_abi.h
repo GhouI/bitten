@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 /* Part of the shader cache's key: raise it when anything here changes. */
-#define BN_SHADER_ABI 2
+#define BN_SHADER_ABI 3
 
 #define BN_BUFFERS 31
 #define BN_TEXTURES 128
@@ -152,10 +152,80 @@ struct bn_constant {                  /* bn_constants[], ends with a null name *
     void *value;
     uint8_t *defined;
 };
+struct bn_global {                    /* bn_globals[], ends with a null name: what the constants set */
+    const char *name;
+    const void *value;
+    uint32_t size;
+};
 /* The library also exports void bn_constants_set(void), called once the
  * function constants have their values. */
 
+/* ---- shaders for a GPU: what translate.py and vulkan.c agree on ---- */
+
+/* The stage inputs and outputs of a shader (bn_in_f and the others below). */
+enum bn_io {
+    BN_IO_ATTRIBUTE, BN_IO_VARYING, BN_IO_FLAT, BN_IO_LINEAR, BN_IO_CENTROID, BN_IO_SAMPLE, BN_IO_CENTROID_LINEAR, BN_IO_SAMPLE_LINEAR,
+    BN_IO_POSITION, BN_IO_POINT_SIZE, BN_IO_CLIP, BN_IO_LAYER, BN_IO_VIEWPORT,
+    BN_IO_VERTEX_ID, BN_IO_INSTANCE_ID, BN_IO_BASE_VERTEX, BN_IO_BASE_INSTANCE,
+    BN_IO_FRONT_FACING, BN_IO_PRIMITIVE_ID, BN_IO_SAMPLE_ID, BN_IO_SAMPLE_MASK, BN_IO_POINT_COORD, BN_IO_BARYCENTRIC, BN_IO_TARGET,
+    BN_IO_COLOR, BN_IO_SECOND, BN_IO_DEPTH, BN_IO_STENCIL,
+    BN_IO_IN_GRID, BN_IO_IN_GROUP, BN_IO_GROUP, BN_IO_GROUPS, BN_IO_GROUP_SIZE, BN_IO_GRID_SIZE, BN_IO_INDEX_IN_GROUP,
+};
+/* The push constants, in words: the addresses of the vertex or compute
+ * function's struct bn_args and of the fragment function's, and what a
+ * dispatch is, in threads but for BASE and GROUPS. */
+enum bn_push {
+    BN_PUSH_ARGS, BN_PUSH_ARGS_HIGH, BN_PUSH_FRAGMENT, BN_PUSH_FRAGMENT_HIGH, BN_PUSH_BASE, BN_PUSH_BASE_Y, BN_PUSH_BASE_Z,
+    BN_PUSH_GROUP_SIZE, BN_PUSH_GROUP_SIZE_Y, BN_PUSH_GROUP_SIZE_Z, BN_PUSH_GROUPS, BN_PUSH_GROUPS_Y, BN_PUSH_GROUPS_Z,
+    BN_PUSH_GRID_SIZE, BN_PUSH_GRID_SIZE_Y, BN_PUSH_GRID_SIZE_Z, BN_PUSH_WORDS,
+};
+/* The specialization constants with fixed numbers. */
+enum bn_spec { BN_SPEC_SIZE_X, BN_SPEC_SIZE_Y, BN_SPEC_SIZE_Z, BN_SPEC_THREADGROUP };
+/* The tables of set 0. A texture is its place in the tables of images. The
+ * places after a cube's are its faces as an array, among the sampled, and a
+ * texture's further levels, among the stored. A sampler's place is followed
+ * by the same sampler for comparing. */
+enum bn_table { BN_TABLE_SAMPLED, BN_TABLE_STORED, BN_TABLE_SAMPLERS, BN_TABLE_TEXELS, BN_TABLE_STORED_TEXELS, BN_TABLES };
+
 /* ---- what the renderer provides to shaders ---- */
+
+#ifdef BN_GPU
+/* translate.py makes instructions of these. What depends on where a call is
+ * among the threads is convergent. A texture's shape is BN_SHAPE. */
+#define BN_VALUE __attribute__((const, nothrow))
+#define BN_HERE __attribute__((convergent, const, nothrow))
+#define BN_EFFECT __attribute__((convergent, nothrow))
+#define BN_IMAGE uint32_t shape, const struct bn_tex *t
+#define BN_READS __attribute__((pure, nothrow))
+extern "C" {
+BN_VALUE const bn_args *bn_args_here(void) __asm__("bn_args");
+BN_VALUE void *bn_threadgroup(uint32_t index);
+BN_VALUE float bn_in_f(uint32_t what, uint32_t index, uint32_t part);
+BN_VALUE uint32_t bn_in_u(uint32_t what, uint32_t index, uint32_t part);
+BN_EFFECT void bn_out_f(uint32_t what, uint32_t index, uint32_t part, float value);
+BN_EFFECT void bn_out_u(uint32_t what, uint32_t index, uint32_t part, uint32_t value);
+BN_EFFECT void bn_out_i(uint32_t what, uint32_t index, uint32_t part, uint32_t value);
+BN_EFFECT void bn_early_tests(void);
+BN_HERE bn_f4 bn_ddx(bn_f4 v);
+BN_HERE bn_f4 bn_ddy(bn_f4 v);
+BN_EFFECT void bn_discard(void);
+BN_EFFECT uint32_t bn_helper(void);
+BN_EFFECT void bn_group_barrier(void);
+BN_HERE bn_f4 bn_image_sample(BN_IMAGE, uint64_t sampler, bn_f4 at, bn_i4 offset, float bias, float min_lod);
+BN_VALUE bn_f4 bn_image_sample_level(BN_IMAGE, uint64_t sampler, bn_f4 at, bn_i4 offset, float level);
+BN_VALUE bn_f4 bn_image_sample_grad(BN_IMAGE, uint64_t sampler, bn_f4 at, bn_i4 offset, bn_f4 dx, bn_f4 dy, float min_lod);
+BN_HERE float bn_image_compare(BN_IMAGE, uint64_t sampler, bn_f4 at, bn_i4 offset, float reference, float bias, float min_lod);
+BN_VALUE float bn_image_compare_level(BN_IMAGE, uint64_t sampler, bn_f4 at, bn_i4 offset, float reference, float level);
+BN_VALUE bn_f4 bn_image_gather(BN_IMAGE, uint64_t sampler, bn_f4 at, bn_i4 offset, uint32_t component);
+BN_VALUE bn_f4 bn_image_gather_compare(BN_IMAGE, uint64_t sampler, bn_f4 at, bn_i4 offset, float reference);
+BN_HERE float bn_image_lod(BN_IMAGE, uint64_t sampler, bn_f4 at, uint32_t clamped);
+BN_READS bn_f4 bn_image_read(BN_IMAGE, bn_i4 at, uint32_t level);
+BN_EFFECT void bn_image_write(BN_IMAGE, bn_i4 at, uint32_t level, bn_f4 value);
+/* 0 exchange, 1 add, 2 sub, 3 and, 4 or, 5 xor, 6 min, 7 max */
+BN_EFFECT uint32_t bn_image_atomic(BN_IMAGE, bn_i4 at, uint32_t operation, uint32_t value);
+BN_VALUE uint32_t bn_image_size(BN_IMAGE, uint32_t what, uint32_t level);
+}
+#else
 
 #ifdef __cplusplus
 extern "C" {
@@ -183,5 +253,6 @@ void *bn_image_address(const struct bn_tex *t, bn_i4 at, uint32_t level); /* nul
 uint32_t bn_image_size(const struct bn_tex *t, uint32_t what, uint32_t level); /* 0 width, 1 height, 2 depth, 3 layers, 4 levels, 5 samples */
 #ifdef __cplusplus
 }
+#endif
 #endif
 #endif
