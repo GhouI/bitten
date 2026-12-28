@@ -271,6 +271,19 @@ DX_FN(fputs);
 DX_EXPORT("_fputs$DARWIN_EXTSN", d_fputs);
 static int d_puts(const char *s) { return ON(dx_stdout, int, fputs(s, h) < 0 ? EOF : fputc('\n', h), r == EOF); }
 DX_FN(puts);
+static char *d_gets(char *s) {
+    char *at = s;
+    for (int c; (c = d_getc(dx_stdin)) != '\n';) {
+        if (c == EOF) {
+            if (at == s) return NULL;
+            break;
+        }
+        *at++ = (char)c;
+    }
+    *at = 0;
+    return s;
+}
+DX_FN(gets);
 static ssize_t d_getdelim(char **line, size_t *cap, int delim, d_FILE *f) {
     return ON(f, ssize_t, getdelim(line, cap, delim, h), r < 0);
 }

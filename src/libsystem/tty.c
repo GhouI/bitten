@@ -165,6 +165,13 @@ static int d_tcflush(int fd, int q) {
     return DX_RET(tcflush(fd, h));
 }
 DX_FN(tcflush);
+static int d_tcflow(int fd, int action) {
+    /* Darwin: TCOOFF 1, TCOON 2, TCIOFF 3, TCION 4 */
+    static const int host[] = {TCOOFF, TCOON, TCIOFF, TCION};
+    if (action < 1 || action > 4) { dx_set_errno(22); return -1; }
+    return DX_RET(tcflow(fd, host[action - 1]));
+}
+DX_FN(tcflow);
 static int d_tcdrain(int fd) { return DX_RET(tcdrain(fd)); }
 DX_FN(tcdrain);
 static int d_tcsendbreak(int fd, int len) { return DX_RET(tcsendbreak(fd, len)); }

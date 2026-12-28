@@ -81,6 +81,10 @@ static int d_task_get_exception_ports(uint32_t task, uint32_t mask, uint32_t *ma
 }
 DX_FN(task_get_exception_ports);
 DX_EXPORT("_host_get_exception_ports", d_task_get_exception_ports);
+/* The host's own take its privileged port, which only root is given. */
+static int host_not_privileged(void) { return KERN_INVALID_ARGUMENT; }
+DX_EXPORT("_host_set_exception_ports", host_not_privileged);
+DX_EXPORT("_host_swap_exception_ports", host_not_privileged);
 static int d_task_set_exception_ports(uint32_t task, uint32_t mask, uint32_t port, uint32_t behavior, int flavor) {
     (void)task;
     return set_exception_ports(mask, port, behavior, flavor);
@@ -107,6 +111,16 @@ static int d_thread_set_exception_ports(uint32_t thread, uint32_t mask, uint32_t
     return KERN_SUCCESS;
 }
 DX_FN(thread_set_exception_ports);
+static int d_thread_swap_exception_ports(uint32_t thread, uint32_t mask, uint32_t port, uint32_t behavior, int flavor,
+                                         uint32_t *masks, uint32_t *count, uint32_t *old, uint32_t *old_behavior,
+                                         int *old_flavor) {
+    int rc = d_thread_get_exception_ports(thread, mask, masks, count, old, old_behavior, old_flavor);
+    return rc ? rc : d_thread_set_exception_ports(thread, mask, port, behavior, flavor);
+}
+DX_FN(thread_swap_exception_ports);
+/* There are no vouchers to put in a message. */
+static bool d_voucher_mach_msg_set(void *header) { (void)header; return false; }
+DX_FN(voucher_mach_msg_set);
 /* The MIG servers answer FALSE for a message they do not know, and set the
  * reply's error; no exception message is ever produced here. */
 static int d_exc_server(const struct msg_header *in, struct msg_header *out) {
@@ -127,13 +141,22 @@ static int d_exception_raise(uint32_t port, uint32_t thread, uint32_t task, int 
 }
 DX_FN(exception_raise);
 
+enum { TASK_KERNEL_PORT = 1, TASK_BOOTSTRAP_PORT = 4, SPECIAL_PORTS = 16 };
+static uint32_t special_ports[SPECIAL_PORTS] = {[TASK_KERNEL_PORT] = TASK_SELF, [TASK_BOOTSTRAP_PORT] = BOOTSTRAP_NAME};
 static int d_task_get_special_port(uint32_t task, int which, uint32_t *port) {
     (void)task;
-    if (!port) return KERN_INVALID_ARGUMENT;
-    *port = which == 4 ? BOOTSTRAP_NAME : which == 1 ? TASK_SELF : 0;
+    if (!port || which < 0 || which >= SPECIAL_PORTS) return KERN_INVALID_ARGUMENT;
+    *port = __atomic_load_n(&special_ports[which], __ATOMIC_ACQUIRE);
     return *port ? KERN_SUCCESS : KERN_FAILURE;
 }
 DX_FN(task_get_special_port);
+static int d_task_set_special_port(uint32_t task, int which, uint32_t port) {
+    if (task != TASK_SELF || which < 0 || which >= SPECIAL_PORTS) return KERN_INVALID_ARGUMENT;
+    if (which == TASK_KERNEL_PORT) return KERN_NO_ACCESS;
+    __atomic_store_n(&special_ports[which], port, __ATOMIC_RELEASE);
+    return KERN_SUCCESS;
+}
+DX_FN(task_set_special_port);
 
 /* A task that stopped itself could not start itself again. */
 static int task_unsupported(uint32_t task) { (void)task; return KERN_NOT_SUPPORTED; }
@@ -282,3 +305,82 @@ static int d_clock_get_time(uint32_t clock, struct mach_timespec *t) {
     return KERN_SUCCESS;
 }
 DX_FN(clock_get_time);
+
+/* A message to the port when the time comes. The alarms wait in a list, in
+ * order, for one thread that sleeps until the first. */
+struct alarm_message { /* clock_alarm_reply */
+    struct msg_header h;
+    uint64_t ndr;
+    int32_t code, type;
+    struct mach_timespec time;
+};
+struct alarm {
+    struct alarm *next;
+    struct timespec at; /* CLOCK_MONOTONIC */
+    uint32_t port;
+    int type;
+};
+static struct alarm *alarms;
+static pthread_mutex_t alarm_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t alarm_change;
+static bool before(const struct timespec *a, const struct timespec *b) {
+    return a->tv_sec != b->tv_sec ? a->tv_sec < b->tv_sec : a->tv_nsec < b->tv_nsec;
+}
+static void *alarm_thread(void *unused) {
+    pthread_mutex_lock(&alarm_lock);
+    for (;;) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        struct alarm *a = alarms;
+        if (!a) pthread_cond_wait(&alarm_change, &alarm_lock);
+        else if (before(&now, &a->at)) pthread_cond_timedwait(&alarm_change, &alarm_lock, &(struct timespec){a->at.tv_sec, a->at.tv_nsec});
+        else {
+            alarms = a->next;
+            pthread_mutex_unlock(&alarm_lock);
+            enum { MOVE_SEND_ONCE = 18, ALARM_REPLY = 3125107, SEND = 1, SEND_TIMEOUT = 0x10 };
+            struct alarm_message m = {.h = {.bits = MOVE_SEND_ONCE, .size = sizeof m, .remote = a->port, .id = ALARM_REPLY},
+                                      .ndr = 0x100000000, .type = a->type, .time = {(uint32_t)now.tv_sec, (int32_t)now.tv_nsec}};
+            dx_mach_msg(&m, SEND | SEND_TIMEOUT, sizeof m, 0, 0, 0, 0);
+            free(a);
+            pthread_mutex_lock(&alarm_lock);
+        }
+    }
+    return unused;
+}
+static void alarm_start(void) {
+    pthread_condattr_t monotonic;
+    pthread_condattr_init(&monotonic);
+    pthread_condattr_setclock(&monotonic, CLOCK_MONOTONIC);
+    pthread_cond_init(&alarm_change, &monotonic);
+    pthread_t thread;
+    if (!pthread_create(&thread, NULL, alarm_thread, NULL)) pthread_detach(thread);
+}
+static int d_clock_alarm(uint32_t clock, int type, struct mach_timespec time, uint32_t port) {
+    enum { TIME_ABSOLUTE = 0, TIME_RELATIVE = 1, SECOND = 1000000000 };
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    if ((clock != CLOCK_PORT && clock != CLOCK_PORT + 1) || (type != TIME_ABSOLUTE && type != TIME_RELATIVE)) return KERN_INVALID_ARGUMENT;
+    if (time.nsec < 0 || time.nsec >= SECOND) return KERN_INVALID_VALUE;
+    uint32_t reply, sent;
+    int error = dx_mach_extract_right(port, 21 /* MAKE_SEND_ONCE */, &reply, &sent);
+    if (error) return error;
+    struct alarm *a = malloc(sizeof *a);
+    if (!a) return KERN_RESOURCE_SHORTAGE;
+    struct timespec now, own;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    clock_gettime(clock == CLOCK_PORT ? CLOCK_MONOTONIC : CLOCK_REALTIME, &own);
+    int64_t delay = (int64_t)time.sec * SECOND + time.nsec;
+    if (type == TIME_ABSOLUTE) delay -= own.tv_sec * (int64_t)SECOND + own.tv_nsec;
+    if (delay < 0) delay = 0;
+    int64_t at = now.tv_sec * (int64_t)SECOND + now.tv_nsec + delay;
+    *a = (struct alarm){.at = {at / SECOND, at % SECOND}, .port = reply, .type = type};
+    pthread_once(&once, alarm_start);
+    pthread_mutex_lock(&alarm_lock);
+    struct alarm **place = &alarms;
+    while (*place && !before(&a->at, &(*place)->at)) place = &(*place)->next;
+    a->next = *place;
+    *place = a;
+    pthread_cond_signal(&alarm_change);
+    pthread_mutex_unlock(&alarm_lock);
+    return KERN_SUCCESS;
+}
+DX_FN(clock_alarm);

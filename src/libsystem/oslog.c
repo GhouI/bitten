@@ -257,6 +257,17 @@ static void *d__os_activity_create(void *dso, const char *desc, void *parent, ui
 }
 DX_EXPORT("__os_activity_create", d__os_activity_create);
 
+/* What stands for "the activity at hand" and "none" when one is created. */
+static struct { void *isa; } activity_current, activity_none;
+DX_EXPORT("__os_activity_current", &activity_current);
+DX_EXPORT("__os_activity_none", &activity_none);
+static void *activity_retain(void *activity) { return activity; }
+static void activity_release(void *activity) { (void)activity; }
+__attribute__((constructor(110))) static void activity_init(void) {
+    if (dx_os_object_class)
+        activity_current.isa = activity_none.isa = dx_os_object_class("OS_os_activity", NULL, activity_retain, activity_release);
+}
+
 static void d_os_activity_scope_enter(void *act, void *state) { (void)act; (void)state; }
 DX_FN(os_activity_scope_enter);
 static void d_os_activity_scope_leave(void *state) { (void)state; }

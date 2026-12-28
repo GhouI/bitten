@@ -1,7 +1,11 @@
 /* BSD and Mach calls that language runtimes (the Java virtual machine, Chez
  * Scheme) make about the machine, its users and their own threads. */
 #define _GNU_SOURCE
+#include <ctype.h>
+#include <dlfcn.h>
 #include <errno.h>
+#include <limits.h>
+#include <netdb.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -15,6 +19,47 @@ DX_PASS(getloadavg);
 
 static int d_lockf(int fd, int command, off_t size) { return DX_RET(lockf(fd, command, size)); }
 DX_FN(lockf);
+DX_PASS(getpass); DX_PASS(hstrerror); DX_PASS(isascii);
+static int d_sethostname(const char *name, int n) { return DX_RET(sethostname(name, (size_t)n)); }
+DX_FN(sethostname);
+static int d_getdomainname(char *name, int n) { return DX_RET(getdomainname(name, (size_t)n)); }
+DX_FN(getdomainname);
+/* Quotas are the volume's to keep, and none here has any. */
+static int d_quotactl(const char *path, int command, int id, void *data) {
+    (void)command; (void)id; (void)data;
+    char buf[PATH_MAX];
+    if (access(dx_path(path, buf, sizeof buf), F_OK)) return DX_RET(-1);
+    dx_set_errno(45); /* ENOTSUP */
+    return -1;
+}
+DX_FN(quotactl);
+/* crypt is in a library of its own on Linux, which every system that can log
+ * a user in has. */
+static char *d_crypt(const char *key, const char *salt) {
+    static char *(*host)(const char *, const char *);
+    if (!host) {
+        void *library = dlopen("libcrypt.so.1", RTLD_LAZY | RTLD_LOCAL);
+        if (!library) library = dlopen("libcrypt.so.2", RTLD_LAZY | RTLD_LOCAL);
+        if (library) host = (char *(*)(const char *, const char *))dlsym(library, "crypt");
+        if (!host) { dx_set_errno(78); return NULL; } /* ENOSYS */
+    }
+    errno = 0;
+    char *r = host(key, salt);
+    if (!r || *r == '*') { dx_set_errno(dx_errno_to_darwin(errno ? errno : EINVAL)); return NULL; }
+    return r;
+}
+DX_FN(crypt);
+/* A mark in the instruction cache is all this makes on other processors; x86
+ * keeps its caches in step. */
+static void d_sys_icache_invalidate(void *start, size_t n) { __builtin___clear_cache((char *)start, (char *)start + n); }
+DX_FN(sys_icache_invalidate);
+static int d___math_errhandling(void) { return 2; } /* MATH_ERREXCEPT */
+DX_FN(__math_errhandling);
+static void *d___memccpy_chk(void *to, const void *from, int c, size_t n, size_t room) {
+    if (n > room) dx_fatal("__memccpy_chk: buffer overflow detected");
+    return memccpy(to, from, c, n);
+}
+DX_FN(__memccpy_chk);
 
 static int d_getpeereid(int fd, uid_t *uid, gid_t *gid) {
     struct ucred peer;

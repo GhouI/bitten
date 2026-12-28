@@ -174,6 +174,14 @@ static int d_task_create_identity_token(uint32_t task, uint32_t *token) {
     return KERN_SUCCESS;
 }
 DX_FN(task_create_identity_token);
+/* A token is the task's own port here, so whoever was sent one has the task. */
+static int d_task_identity_token_get_task_port(uint32_t token, uint32_t flavor, uint32_t *port) {
+    enum { TASK_FLAVOR_NAME = 3 };
+    if (!port || flavor > TASK_FLAVOR_NAME || dx_mach_task_pid(token) < 0) return KERN_INVALID_ARGUMENT;
+    *port = token;
+    return KERN_SUCCESS;
+}
+DX_FN(task_identity_token_get_task_port);
 
 /* One frame up the chain that %rbp starts; no pointer authentication here. */
 static uintptr_t d_pthread_stack_frame_decode_np(uintptr_t frame, uintptr_t *return_address) {

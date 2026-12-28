@@ -9,6 +9,7 @@
 #include <limits.h>
 #include <locale.h>
 #include <math.h>
+#include <monetary.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdarg.h>
@@ -26,6 +27,7 @@
 
 #include "darwin_abi.h"
 #include "dx.h"
+#include "dx_stdio.h"
 
 /* ---- fork handlers and lock attributes --------------------------------------- */
 
@@ -176,6 +178,28 @@ static int d_vsnprintf_l(char *s, size_t n, locale_t l, const char *f, va_list a
     IN_LOCALE(l, int, vsnprintf(s, n, f, ap));
 }
 DX_FN(vsnprintf_l);
+static int d_vfprintf_l(d_FILE *f, locale_t l, const char *format, va_list ap) {
+    IN_LOCALE(l, int, vfprintf(dx_file_host(f), format, ap));
+}
+DX_FN(vfprintf_l);
+static int d_vprintf_l(locale_t l, const char *format, va_list ap) { return d_vfprintf_l(dx_stdout, l, format, ap); }
+DX_FN(vprintf_l);
+static int d_fprintf_l(d_FILE *f, locale_t l, const char *format, ...) {
+    va_list ap;
+    va_start(ap, format);
+    int r = d_vfprintf_l(f, l, format, ap);
+    va_end(ap);
+    return r;
+}
+DX_FN(fprintf_l);
+static int d_printf_l(locale_t l, const char *format, ...) {
+    va_list ap;
+    va_start(ap, format);
+    int r = d_vfprintf_l(dx_stdout, l, format, ap);
+    va_end(ap);
+    return r;
+}
+DX_FN(printf_l);
 static int d_snprintf_l(char *s, size_t n, locale_t l, const char *f, ...) {
     va_list ap;
     va_start(ap, f);
@@ -234,6 +258,26 @@ static size_t d_wcsrtombs_l(char *s, const wchar_t **w, size_t n, mbstate_t *st,
     IN_LOCALE(l, size_t, wcsrtombs(s, w, n, st));
 }
 DX_FN(wcsrtombs_l);
+
+/* There is no strfmon that takes a va_list: up to 16 amounts are passed on. */
+static ssize_t d_strfmon_l(char *s, size_t n, locale_t l, const char *format, ...) {
+    va_list ap;
+    va_start(ap, format);
+    double v[16];
+    for (int i = 0; i < 16; i++) v[i] = va_arg(ap, double);
+    va_end(ap);
+    locale_t old = uselocale(locale_or_c(l));
+    errno = 0;
+    ssize_t r = strfmon(s, n, format, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]);
+    uselocale(old);
+    return DX_RET(r);
+}
+DX_FN(strfmon_l);
+
+/* LC_C_LOCALE is the address of this object, so it has to be a locale. */
+static struct __locale_struct d__c_locale;
+DX_EXPORT("__c_locale", &d__c_locale);
+__attribute__((constructor)) static void c_locale_init(void) { d__c_locale = *locale_or_c(NULL); }
 
 /* MB_CUR_MAX: Darwin reads a variable for the global locale and calls for others. */
 int dx_mb_cur_max = 1; /* kept current by setlocale */
@@ -392,39 +436,3 @@ static int d_nftw(const char *path, d_nftw_fn fn, int depth, int flags) {
 }
 DX_FN(nftw);
 DX_EXPORT("_nftw$INODE64", d_nftw);
-
-
-/* ---- access control lists ---------------------------------------------
- * macOS keeps its own kind on files (ACL_TYPE_EXTENDED); no file here has
- * one and none can be stored. The POSIX kinds were never supported there. */
-#define ACL_TYPE_EXTENDED 0x100
-static void *no_acl(int type, int found) {
-    if (type != ACL_TYPE_EXTENDED) errno = EINVAL;
-    else if (found) errno = ENOENT;
-    DX_RET(-1);
-    return NULL;
-}
-static void *d_acl_get_file(const char *path, int type) {
-    char buf[PATH_MAX];
-    return no_acl(type, access(dx_path(path, buf, sizeof buf), F_OK) == 0);
-}
-DX_FN(acl_get_file);
-static void *d_acl_get_link_np(const char *path, int type) {
-    struct stat st;
-    return no_acl(type, lstat(path, &st) == 0);
-}
-DX_FN(acl_get_link_np);
-static void *d_acl_get_fd_np(int fd, int type) { return no_acl(type, fcntl(fd, F_GETFD) >= 0); }
-DX_FN(acl_get_fd_np);
-static void *d_acl_get_fd(int fd) { return d_acl_get_fd_np(fd, ACL_TYPE_EXTENDED); }
-DX_FN(acl_get_fd);
-static int d_acl_set_file(const char *path, int type, void *acl) {
-    errno = type == ACL_TYPE_EXTENDED ? ENOTSUP : EINVAL;
-    return DX_RET(-1);
-}
-DX_FN(acl_set_file);
-static int d_acl_free(void *object) {
-    errno = EINVAL; /* none was ever handed out */
-    return DX_RET(-1);
-}
-DX_FN(acl_free);

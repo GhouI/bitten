@@ -13,7 +13,7 @@ struct xpc_object {
     const struct xpc_type *type;
 };
 
-#define TYPES(X) X(dictionary) X(string) X(date) X(connection) X(error)
+#define TYPES(X) X(dictionary) X(array) X(string) X(date) X(connection) X(error) X(bool) X(int64) X(uint64) X(double) X(data)
 #define TYPE(name) static struct xpc_type type_##name; DX_EXPORT("__xpc_type_" #name, &type_##name);
 TYPES(TYPE)
 
@@ -76,6 +76,111 @@ static void *d_xpc_date_create_from_current(void) {
 DX_FN(xpc_date_create_from_current);
 static int64_t d_xpc_date_get_value(const struct xpc_date *date) { return date && date->base.type == &type_date ? date->nanoseconds : 0; }
 DX_FN(xpc_date_get_value);
+
+#define NUMBER(name, of)                                                                      \
+    struct xpc_##name { struct xpc_object base; of value; };                                  \
+    static void *d_xpc_##name##_create(of value) {                                            \
+        struct xpc_##name *n = xpc_alloc(sizeof *n, &type_##name, "OS_xpc_" #name, nothing);  \
+        n->value = value;                                                                     \
+        return n;                                                                             \
+    }                                                                                         \
+    DX_FN(xpc_##name##_create);                                                               \
+    static of d_xpc_##name##_get_value(const struct xpc_##name *n) {                        \
+        return n && n->base.type == &type_##name ? n->value : 0;                              \
+    }                                                                                         \
+    DX_FN(xpc_##name##_get_value)
+NUMBER(int64, int64_t);
+NUMBER(uint64, uint64_t);
+NUMBER(double, double);
+
+/* The two booleans are one object each, which programs compare with. */
+struct xpc_bool { struct xpc_object base; bool value; };
+static struct xpc_bool bool_true = {.base = {.object = DISPATCH_STATIC_OBJECT(DISPATCH_XPC), .type = &type_bool}, .value = true};
+static struct xpc_bool bool_false = {.base = {.object = DISPATCH_STATIC_OBJECT(DISPATCH_XPC), .type = &type_bool}};
+DX_EXPORT("__xpc_bool_true", &bool_true);
+DX_EXPORT("__xpc_bool_false", &bool_false);
+static void *d_xpc_bool_create(bool value) { return value ? &bool_true : &bool_false; }
+DX_FN(xpc_bool_create);
+static bool d_xpc_bool_get_value(const struct xpc_bool *b) { return b && b->base.type == &type_bool && b->value; }
+DX_FN(xpc_bool_get_value);
+
+struct xpc_data { struct xpc_object base; size_t length; uint8_t *bytes; };
+static void data_dispose(struct dispatch_object *object) { free(((struct xpc_data *)object)->bytes); }
+static void *d_xpc_data_create(const void *bytes, size_t length) {
+    struct xpc_data *d = xpc_alloc(sizeof *d, &type_data, "OS_xpc_data", data_dispose);
+    if (!(d->bytes = malloc(length ? length : 1))) dx_fatal("xpc: allocation failed");
+    if (bytes && length) memcpy(d->bytes, bytes, length);
+    d->length = bytes ? length : 0;
+    return d;
+}
+DX_FN(xpc_data_create);
+static size_t d_xpc_data_get_length(const struct xpc_data *d) { return d && d->base.type == &type_data ? d->length : 0; }
+DX_FN(xpc_data_get_length);
+static const void *d_xpc_data_get_bytes_ptr(const struct xpc_data *d) {
+    return d && d->base.type == &type_data && d->length ? d->bytes : NULL;
+}
+DX_FN(xpc_data_get_bytes_ptr);
+
+/* ---- arrays ---- */
+
+struct xpc_array {
+    struct xpc_object base;
+    pthread_mutex_t lock;
+    void **values;
+    size_t count;
+};
+static bool is_array(const struct xpc_array *a) { return a && a->base.type == &type_array; }
+static void array_dispose(struct dispatch_object *object) {
+    struct xpc_array *a = (struct xpc_array *)object;
+    for (size_t i = 0; i < a->count; i++) dispatch_object_release(a->values[i]);
+    free(a->values);
+    pthread_mutex_destroy(&a->lock);
+}
+#define XPC_ARRAY_APPEND ((size_t)-1)
+static void d_xpc_array_set_value(struct xpc_array *a, size_t at, void *value) {
+    if (!is_array(a)) return;
+    if (!value) dx_fatal("xpc_array_set_value: the value may not be NULL");
+    dispatch_object_retain(value);
+    pthread_mutex_lock(&a->lock);
+    void *old = NULL;
+    if (at == XPC_ARRAY_APPEND) {
+        void **grown = realloc(a->values, (a->count + 1) * sizeof *grown);
+        if (!grown) dx_fatal("xpc: allocation failed");
+        a->values = grown;
+        a->values[a->count++] = value;
+    } else if (at < a->count) {
+        old = a->values[at];
+        a->values[at] = value;
+    } else dx_fatal("xpc_array_set_value: index %zu beyond bounds (%zu)", at, a->count);
+    pthread_mutex_unlock(&a->lock);
+    dispatch_object_release(old);
+}
+DX_FN(xpc_array_set_value);
+static void d_xpc_array_append_value(struct xpc_array *a, void *value) { d_xpc_array_set_value(a, XPC_ARRAY_APPEND, value); }
+DX_FN(xpc_array_append_value);
+static void *d_xpc_array_create(void *const *values, size_t count) {
+    struct xpc_array *a = xpc_alloc(sizeof *a, &type_array, "OS_xpc_array", array_dispose);
+    pthread_mutex_init(&a->lock, NULL);
+    for (size_t i = 0; values && i < count; i++) d_xpc_array_append_value(a, values[i]);
+    return a;
+}
+DX_FN(xpc_array_create);
+static size_t d_xpc_array_get_count(const struct xpc_array *a) { return is_array(a) ? a->count : 0; }
+DX_FN(xpc_array_get_count);
+static void *d_xpc_array_get_value(struct xpc_array *a, size_t at) {
+    if (!is_array(a)) return NULL;
+    pthread_mutex_lock(&a->lock);
+    void *value = at < a->count ? a->values[at] : NULL;
+    pthread_mutex_unlock(&a->lock);
+    return value;
+}
+DX_FN(xpc_array_get_value);
+static bool d_xpc_array_apply(struct xpc_array *a, void *block) {
+    for (size_t i = 0; i < d_xpc_array_get_count(a); i++)
+        if (!((bool (*)(void *, size_t, void *))(void *)((struct dx_block *)block)->invoke)(block, i, d_xpc_array_get_value(a, i))) return false;
+    return true;
+}
+DX_FN(xpc_array_apply);
 
 /* ---- dictionaries ---- */
 
@@ -140,6 +245,42 @@ static size_t d_xpc_dictionary_get_count(struct xpc_dictionary *d) {
     return count;
 }
 DX_FN(xpc_dictionary_get_count);
+/* Goes through the values there are at the start: the block may change them. */
+static bool d_xpc_dictionary_apply(struct xpc_dictionary *d, void *block) {
+    if (!readable(d)) return true;
+    pthread_mutex_lock(&d->lock);
+    size_t count = d->count;
+    struct xpc_entry *entries = dispatch_alloc((count + 1) * sizeof *entries);
+    for (size_t i = 0; i < count; i++) {
+        entries[i] = (struct xpc_entry){strdup(d->entries[i].key), d->entries[i].value};
+        dispatch_object_retain(entries[i].value);
+    }
+    pthread_mutex_unlock(&d->lock);
+    bool more = true;
+    for (size_t i = 0; i < count; i++) {
+        more = more && ((bool (*)(void *, const char *, void *))(void *)((struct dx_block *)block)->invoke)(block, entries[i].key, entries[i].value);
+        free(entries[i].key);
+        dispatch_object_release(entries[i].value);
+    }
+    free(entries);
+    return more;
+}
+DX_FN(xpc_dictionary_apply);
+#define DICTIONARY_VALUE(name, of)                                                                   \
+    static void d_xpc_dictionary_set_##name(struct xpc_dictionary *d, const char *key, of value) {   \
+        void *object = d_xpc_##name##_create(value);                                                 \
+        d_xpc_dictionary_set_value(d, key, object);                                                  \
+        dispatch_object_release(object);                                                             \
+    }                                                                                                \
+    DX_FN(xpc_dictionary_set_##name);                                                                \
+    static of d_xpc_dictionary_get_##name(struct xpc_dictionary *d, const char *key) {             \
+        return d_xpc_##name##_get_value(d_xpc_dictionary_get_value(d, key));                         \
+    }                                                                                                \
+    DX_FN(xpc_dictionary_get_##name)
+DICTIONARY_VALUE(int64, int64_t);
+DICTIONARY_VALUE(uint64, uint64_t);
+DICTIONARY_VALUE(double, double);
+DICTIONARY_VALUE(bool, bool);
 static void d_xpc_dictionary_set_string(struct xpc_dictionary *d, const char *key, const char *text) {
     void *value = d_xpc_string_create(text);
     d_xpc_dictionary_set_value(d, key, value);
@@ -260,4 +401,5 @@ __attribute__((constructor(110))) static void xpc_init(void) {
         *errors[i]->entries = (struct xpc_entry){(char *)key_description, d_xpc_string_create(texts[i])};
         errors[i]->count = 1;
     }
+    bool_true.base.object.isa = bool_false.base.object.isa = dispatch_object_class("OS_xpc_bool", "OS_xpc_object");
 }

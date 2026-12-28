@@ -522,6 +522,16 @@ DX_EXPORT("__Unwind_GetLanguageSpecificData", _Unwind_GetLanguageSpecificData);
 DX_EXPORT("__Unwind_GetTextRelBase", _Unwind_GetTextRelBase);
 DX_EXPORT("__Unwind_GetDataRelBase", _Unwind_GetDataRelBase);
 
+/* libgcc's older registration of whole sections, for programs that bring its
+ * start files. */
+extern void __register_frame_info(const void *, void *), __register_frame_info_bases(const void *, void *, void *, void *);
+extern void __register_frame_info_table(void *, void *), __register_frame_info_table_bases(void *, void *, void *, void *);
+extern void __register_frame_table(void *), *__deregister_frame_info(const void *), *__deregister_frame_info_bases(const void *);
+extern const void *_Unwind_Find_FDE(void *, void *);
+DX_PASS(__register_frame_info); DX_PASS(__register_frame_info_bases); DX_PASS(__register_frame_info_table);
+DX_PASS(__register_frame_info_table_bases); DX_PASS(__register_frame_table); DX_PASS(__deregister_frame_info);
+DX_PASS(__deregister_frame_info_bases); DX_PASS(_Unwind_Find_FDE);
+
 /* For code generated at run time: a JIT registers each function's FDE on
  * macOS, where the host's version takes a whole section. A copy made here
  * supplies the CIE and terminator it needs. */

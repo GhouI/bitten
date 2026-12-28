@@ -160,6 +160,24 @@ static void d_qsort_r(void *base, size_t n, size_t width, void *thunk,
     qsort_r(base, n, width, qsort_adapter, &q);
 }
 DX_FN(qsort_r);
+/* Comparisons given as blocks. */
+static int block_compare(void *block, const void *a, const void *b) {
+    return ((int (*)(void *, const void *, const void *))(void *)((struct dx_block *)block)->invoke)(block, a, b);
+}
+static void d_qsort_b(void *base, size_t n, size_t width, void *block) { d_qsort_r(base, n, width, block, block_compare); }
+DX_FN(qsort_b);
+static void *d_bsearch_b(const void *key, const void *base, size_t n, size_t width, void *block) {
+    for (size_t low = 0, high = n; low < high;) {
+        size_t middle = low + (high - low) / 2;
+        const void *here = (const char *)base + middle * width;
+        int order = block_compare(block, key, here);
+        if (!order) return (void *)here;
+        if (order > 0) low = middle + 1;
+        else high = middle;
+    }
+    return NULL;
+}
+DX_FN(bsearch_b);
 DX_EXPORT("___bzero", bzero);
 static void *d___memcpy_chk(void *d, const void *s, size_t n, size_t dn) { (void)dn; return memcpy(d, s, n); }
 DX_FN(__memcpy_chk);
@@ -290,7 +308,7 @@ DX_FN(__maskrune);
 
 DX_PASS(getenv); DX_PASS(setenv); DX_PASS(unsetenv); DX_PASS(putenv);
 DX_PASS(arc4random); DX_PASS(arc4random_buf); DX_PASS(arc4random_uniform);
-DX_PASS(random); DX_PASS(srandom); DX_PASS(rand); DX_PASS(srand); DX_PASS(rand_r);
+DX_PASS(random); DX_PASS(srandom); DX_PASS(initstate); DX_PASS(setstate); DX_PASS(rand); DX_PASS(srand); DX_PASS(rand_r);
 DX_PASS(drand48); DX_PASS(srand48); DX_PASS(lrand48); DX_PASS(mrand48);
 DX_PASS(erand48); DX_PASS(nrand48); DX_PASS(jrand48); DX_PASS(seed48); DX_PASS(lcong48);
 static void d_srandomdev(void) {
