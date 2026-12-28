@@ -265,7 +265,7 @@ int main(int argc, char **argv) {
     float got[16];
     [to getBytes:got bytesPerRow:32 fromRegion:MTLRegionMake2D(0, 0, 2, 2) mipmapLevel:0];
     CHECK(got[0] == 1 && got[1] == 0 && got[5] == 1 && got[7] == 1);
-    CHECK(fabsf(got[8] - 0.5f) < 1e-3 && fabsf(got[9] - 0.5f) < 1e-3 && fabsf(got[10] - 0.5f) < 1e-3);   /* between all four */
+    CHECK(fabsf(got[8] - 0.5f) < 3e-3 && fabsf(got[9] - 0.5f) < 3e-3 && fabsf(got[10] - 0.5f) < 3e-3);   /* between all four, as near as eight bits are */
     uint16_t deep[2];
     [solid getBytes:deep bytesPerRow:4 bytesPerImage:4 fromRegion:MTLRegionMake3D(0, 0, 1, 2, 1, 1) mipmapLevel:0 slice:0];
     CHECK(deep[0] == 15 && deep[1] == 65005);
@@ -282,7 +282,7 @@ int main(int argc, char **argv) {
     [ae setSamplerState:[dev newSamplerStateWithDescriptor:sd] atIndex:1];
     [ae setBuffer:out offset:32 atIndex:3];
     run(pipeline(set), MTLSizeMake(1, 1, 1), MTLSizeMake(1, 1, 1), ^(id<MTLComputeCommandEncoder> e) { [e setBuffer:args offset:0 atIndex:0]; });
-    CHECK(fabsf(((float *)out.contents)[8] - 0.5f) < 1e-3);
+    CHECK(fabsf(((float *)out.contents)[8] - 0.5f) < 3e-3);
 
     /* errors name the program's own lines */
     err = nil;

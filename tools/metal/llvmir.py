@@ -45,10 +45,10 @@ class Global:
 
 
 class Instruction:
-    __slots__ = ('op', 'name', 'type', 'args', 'info')
+    __slots__ = ('op', 'name', 'type', 'args', 'info', 'aligns')
 
-    def __init__(self, op, name, type, args, info=None):
-        self.op, self.name, self.type, self.args, self.info = op, name, type, args, info
+    def __init__(self, op, name, type, args, info=None, aligns=()):
+        self.op, self.name, self.type, self.args, self.info, self.aligns = op, name, type, args, info, aligns
 
 
 class Block:
@@ -719,11 +719,12 @@ class Reader:
                 raise Unsupported('a call through a pointer')
             raise Unsupported('the call %s' % self.text.strip()[:200])
         self.expect('(')
-        args = []
+        args, aligns = [], []                 # of a call, `aligns` says what is known of each argument
         while not self.take(')'):
             if self.peek() == 'metadata':
                 return None                   # what debuggers and optimizers are told
             t_ = self.type()
+            aligns.append(1)
             while self.peek() not in (',', ')') and self.peek() is not None:
                 w = self.peek()
                 if w[0] in '%@<[{' or w[0].isdigit() or w[0] in '-+' or w in (
@@ -734,10 +735,10 @@ class Reader:
                 if self.peek() == '(':
                     self.skip()
                 elif w == 'align':
-                    self.next()
+                    aligns[-1] = int(self.next())
             args.append(self.value(t_))
             self.take(',')
-        return Instruction('call', name, t, args, unquoted(callee))
+        return Instruction('call', name, t, args, unquoted(callee), aligns)
 
     def read_atomicrmw(self, name):
         self.flags()

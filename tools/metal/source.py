@@ -35,7 +35,8 @@ FLAGS = ['-std=gnu++17', '-O2', '-fPIC', '-fdeclspec', '-march=native', '-fno-ex
 
 # For a GPU: LLVM IR for a machine without particulars, with every call inlined.
 GPU_FLAGS = [f for f in FLAGS if f not in ('-fPIC', '-march=native', '-fvisibility=hidden')] + [
-    '-target', 'spir64-unknown-unknown', '-DBN_GPU=1', '-ffreestanding', '-fno-vectorize', '-fno-slp-vectorize', '-mllvm', '-inline-threshold=100000000']
+    '-target', 'spir64-unknown-unknown', '-DBN_GPU=1', '-ffreestanding', '-fno-vectorize', '-fno-slp-vectorize', '-mllvm', '-inline-threshold=100000000', '-mllvm', '-inlinecold-threshold=100000000',
+    '-mllvm', '-inline-cold-callsite-threshold=100000000']
 
 # What the language defines before the source begins, for its #if lines.
 MACROS = '''#define __METAL__ 1
@@ -814,6 +815,8 @@ def compile_source(source, out, cache, clang, defines, gpu=False):
     macros = os.path.join(out, 'macros.h')
     with open(macros, 'w') as f:
         f.write(MACROS % version)
+    if gpu:
+        defines = defines + ['-Dnoinline=always_inline']      # a shader is one function
     r = run([clang, '-E', '-x', 'c++', '-std=c++17', '-nostdinc', '-Wno-everything', '-include', macros] + defines + ['-'],
             input='#line 1 "program_source"\n' + text)
     if r.returncode:

@@ -10,11 +10,15 @@
 #include <string.h>
 
 #include "../../src/frameworks/metal/render.h"
+#include "../../src/frameworks/metal/vulkan.h"
 
 /* BITTEN_METAL_DEBUG=1 traces what programs ask the device for. */
 extern int mtl_debug;
 #define TRACE(...) do { if (mtl_debug < 0) mtl_debug = getenv("BITTEN_METAL_DEBUG") != NULL; \
                         if (mtl_debug) fprintf(stderr, "metal: " __VA_ARGS__); } while (0)
+
+/* The graphics card that draws, or null when the processor does. */
+extern const struct bn_vk_info *mtl_gpu;
 
 NSError *mtl_error(NSUInteger code, NSString *message);
 
@@ -71,7 +75,9 @@ typedef struct {
     void *_bytes;
     NSUInteger _length;
     void (^_deallocator)(void *, NSUInteger);
+    struct bn_vk_buffer *_vk;
 }
+- (instancetype)initWithBNLength:(NSUInteger)n mode:(MTLStorageMode)mode bytes:(void *)bytes device:(id<MTLDevice>)dev;   /* for the card */
 @end
 
 @interface BNMTLTexture : BNMTLResource <MTLTexture> {
@@ -83,16 +89,22 @@ typedef struct {
     NSUInteger _parentLevel, _parentSlice, _allocated;
     BOOL _framebufferOnly;
     void *_owned;                  /* freed with the texture */
+    struct bn_vk_texture *_vk;     /* on the card: `_tex` has only its sizes */
     id _parent, _buffer, _memoryOwner;
 }
 /* Nil when the device has no such texture. */
 - (instancetype)initWithBNDescriptor:(MTLTextureDescriptor *)d device:(id<MTLDevice>)dev bytes:(void *)bytes row:(NSUInteger)row;
+- (uint64_t)gpuResourceID;
+/* On the card, over a buffer's memory when there is one. */
+- (instancetype)initWithBNDescriptor:(MTLTextureDescriptor *)d device:(id<MTLDevice>)dev buffer:(BNMTLBuffer *)b offset:(NSUInteger)offset
+                                 row:(NSUInteger)row;
 @end
 
 @interface BNMTLSampler : BNMTLObject <MTLSamplerState> {
 @public
     uint64_t _state[2];   /* AIR's encoding, as constexpr samplers have it */
     uint64_t _word;       /* shader_abi.h's */
+    uint64_t _handle;     /* what shaders are given: that, or its place on the card */
 }
 @end
 
@@ -135,6 +147,7 @@ typedef struct {
     BNMTLFunction *_vertex, *_fragment;
     BOOL _fromSource;
     struct bn_pipeline _pipe;
+    struct bn_vk_pipeline *_vk;
     /* AIR's: one colour, and the fragment argument -> vertex output slot */
     BOOL _blend;
     MTLBlendFactor _srcRGB, _dstRGB, _srcA, _dstA;
@@ -149,6 +162,7 @@ typedef struct {
 @public
     BNMTLFunction *_function;
     NSUInteger _most;
+    struct bn_vk_pipeline *_vk;
 }
 @end
 
@@ -200,6 +214,8 @@ typedef struct {
     uint8_t *bytes[BN_BUFFERS];       /* setBytes' copies, kept for the next */
     size_t lengths[BN_BUFFERS], rooms[BN_BUFFERS];
     struct bn_args args;
+    struct bn_vk_encoder *gpu;        /* or null */
+    BOOL computes;
 } Bindings;
 void bind_buffer(Bindings *b, id<MTLBuffer> buffer, NSUInteger offset, NSUInteger i);
 void bind_offset(Bindings *b, NSUInteger offset, NSUInteger i);
@@ -208,13 +224,18 @@ void bind_texture(Bindings *b, id<MTLTexture> t, NSUInteger i);
 void bind_sampler(Bindings *b, id<MTLSamplerState> s, NSUInteger i);
 void bindings_free(Bindings *b);
 
-@interface BNMTLEncoder : BNMTLObject <MTLCommandEncoder>
+/* On the card each records with an encoder of the renderer's; without, work is done as it is encoded. */
+@interface BNMTLEncoder : BNMTLObject <MTLCommandEncoder> {
+@public
+    struct bn_vk_encoder *_gpu;
+}
 - (void)memoryBarrierWithScope:(NSUInteger)scope;
 @end
 @interface BNMTLRenderEncoder : BNMTLEncoder <MTLRenderCommandEncoder>
-- (instancetype)initWithBNPass:(MTLRenderPassDescriptor *)d device:(id<MTLDevice>)dev;
+- (instancetype)initWithBNPass:(MTLRenderPassDescriptor *)d device:(id<MTLDevice>)dev commands:(struct bn_vk_commands *)c;
 @end
 @interface BNMTLComputeEncoder : BNMTLEncoder <MTLComputeCommandEncoder>
+- (instancetype)initWithBNType:(MTLDispatchType)type commands:(struct bn_vk_commands *)c;
 @end
 @interface BNMTLBlitEncoder : BNMTLEncoder <MTLBlitCommandEncoder>
 @end

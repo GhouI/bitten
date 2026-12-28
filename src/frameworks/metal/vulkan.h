@@ -33,7 +33,8 @@ struct bn_vk_buffer {
 };
 /* `bytes` is null, or whole pages of the program's that become the buffer. */
 struct bn_vk_buffer *bitten_vulkan_buffer(uint64_t size, bool visible, void *bytes);
-void bitten_vulkan_buffer_free(struct bn_vk_buffer *b);
+/* `then` is called once the memory is not used, when there is one. */
+void bitten_vulkan_buffer_free(struct bn_vk_buffer *b, void (*then)(void *), void *context);
 
 struct bn_vk_texture_desc {
     uint32_t type, format;        /* MTLTextureType, MTLPixelFormat */
@@ -78,6 +79,8 @@ struct bn_vk_event *bitten_vulkan_event(void);
 void bitten_vulkan_event_free(struct bn_vk_event *e);
 uint64_t bitten_vulkan_event_value(struct bn_vk_event *e);
 void bitten_vulkan_event_set(struct bn_vk_event *e, uint64_t value);
+/* Waits until more work is done than when it returned `seen`, 0 at first. */
+uint64_t bitten_vulkan_progress(uint64_t seen);
 void bitten_vulkan_encode_event(struct bn_vk_commands *c, struct bn_vk_event *e, uint64_t value, bool signals);
 
 /* Work is recorded by an encoder; those of one command buffer may be used
@@ -94,9 +97,12 @@ struct bn_vk_pass {
     uint32_t width, height, layers;
     uint64_t visible, visible_size;  /* the address of the buffer for counts of samples, or 0 */
 };
+/* `pass` is null for work that is not drawing. Of an encoder that is `apart` the dispatches may overlap but for barriers. */
 struct bn_vk_encoder *bitten_vulkan_encoder(struct bn_vk_commands *c, const struct bn_vk_pass *pass, bool apart);
-void bitten_vulkan_encoder_end(struct bn_vk_encoder *e, const struct bn_vk_pass *pass);   /* `pass` has the store actions, set late */
+void bitten_vulkan_encoder_end(struct bn_vk_encoder *e);
 void bitten_vulkan_barrier(struct bn_vk_encoder *e);
+/* A texture shaders are given: one over the program's memory is brought up to date, and what is written goes back there. */
+void bitten_vulkan_use(struct bn_vk_encoder *e, struct bn_vk_texture *t, bool writes);
 
 /* Memory for a draw's own data until the command buffer is done. */
 void *bitten_vulkan_scratch(struct bn_vk_encoder *e, size_t size, uint64_t *address);

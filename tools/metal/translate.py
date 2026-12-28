@@ -30,8 +30,11 @@ def enumerators(prefix):
     """{name: number} of an enum in shader_abi.h whose names start so."""
     text = open(os.path.join(HERE, 'shader_abi.h')).read()
     m = re.search(r'enum\s+\w*\s*\{\s*(%s[^}]*)\}' % prefix, text)
-    names = re.findall(r'\w+', re.sub(r'/\*.*?\*/', '', m[1], flags=re.S))
-    return {n[len(prefix):]: i for i, n in enumerate(names)}
+    out, i = {}, 0
+    for name, start, more in re.findall(r'(\w+)(?:\s*=\s*(\w+)\s*\+\s*(\d+))?\s*(?:,|$)', re.sub(r'/\*.*?\*/', '', m[1], flags=re.S)):
+        out[name[len(prefix):]] = i = out[start[len(prefix):]] + int(more) if start else i
+        i += 1
+    return out
 
 
 IO = enumerators('BN_IO_')
@@ -83,6 +86,14 @@ class Memory:
         self.element = self.variable = None
 
 
+class Mixed:
+    """What a pointer refers to that is a buffer's address or a place among variables, as the shader runs: a 64-bit
+    number, with the top bit set for a place in the memory `of`."""
+
+    def __init__(self, of):
+        self.of = of
+
+
 SPECIALIZED = Memory(None)                  # the globals whose values are given when a pipeline is made
 
 
@@ -92,7 +103,7 @@ class Pointers:
     def __init__(self, module, function):
         self.up, self.objects, self.device, self.group = {}, {}, set(), set()
         self.module = module
-        given = []
+        given, joins = [], []
         for b in function.blocks:
             for c in b.phis + b.code:
                 if c.op == 'alloca':
@@ -100,8 +111,7 @@ class Pointers:
                 elif c.op == 'getelementptr' or c.op in ('freeze', 'bitcast', 'addrspacecast') and c.type[0] == 'ptr':
                     self.join(c.name, c.args[0])
                 elif c.op in ('phi', 'select') and c.type[0] == 'ptr':
-                    for a in c.args[1 if c.op == 'select' else 0:]:
-                        self.join(c.name, a)
+                    joins.append((c.name, [a for a in c.args[1 if c.op == 'select' else 0:] if not isinstance(a, Const)]))
                 elif c.type[0] == 'ptr':
                     given.append(c)
                 if c.op == 'store' and c.args[0].type[0] == 'ptr':
@@ -114,6 +124,7 @@ class Pointers:
                 self.group.add(self.find(c.name))
             elif c.op != 'store':
                 self.device.add(self.find(c.name))
+        mixed = self.meet(joins)
         self.device, self.group = {self.find(x) for x in self.device}, {self.find(x) for x in self.group}
         workgroup = Memory(WORKGROUP)
         self.workgroup = workgroup
@@ -134,9 +145,42 @@ class Pointers:
                 self.memory[root] = None
             for o in objects:
                 self.place(self.memory[root], o)
+        for root, variables in mixed.items():
+            self.memory[self.find(root)] = Mixed(self.memory[self.find(variables)])
         for c in given:
             if c.op == 'store' and self.of(c.args[0]):
                 raise Unsupported('a pointer to a variable, stored')
+
+    def meet(self, joins):
+        """Join the pointers that phis and selects bring together. Where those are both buffers and variables only the
+        result is Mixed: {it: a pointer to the variables}."""
+        named = [(name, [self.address(a) if isinstance(a, Address) else a.name for a in args]) for name, args in joins]
+        kinds = {}
+        for x in list(self.up):
+            root = self.find(x)
+            kinds[root] = ({'variable'} if self.objects.get(root) or x in self.group else set()) | ({'buffer'} if x in self.device else set()) | kinds.get(root, set())
+        again = True
+        while again:
+            again = False
+            for name, args in named:
+                have = kinds.setdefault(self.find(name), set())
+                new = set().union(have, *(kinds.get(self.find(a), set()) for a in args))
+                if new != have:
+                    kinds[self.find(name)], again = new, True
+        is_mixed = {name: len(kinds[self.find(name)]) > 1 for name, _ in named}
+        variables = {}
+        for name, args in named:
+            for a in args:
+                if not is_mixed[name] or len(kinds.get(self.find(a), ())) > 1:
+                    self.unite(name, a)
+        for name, args in named:
+            if is_mixed[name]:
+                for a in args:
+                    root = self.find(a)
+                    if kinds.get(root) == {'variable'}:
+                        other = variables.setdefault(self.find(name), a)
+                        self.unite(other, a)
+        return variables
 
     def find(self, x):
         up = self.up
@@ -163,7 +207,10 @@ class Pointers:
         if isinstance(other, Const):
             self.find(name)
             return
-        a, b = self.find(name), self.find(self.address(other) if isinstance(other, Address) else other.name)
+        self.unite(name, self.address(other) if isinstance(other, Address) else other.name)
+
+    def unite(self, a, b):
+        a, b = self.find(a), self.find(b)
         if a != b:
             self.up[a] = b
             for o in self.objects.pop(a, []):
@@ -278,10 +325,15 @@ class Shader:
         n &= (1 << 64) - 1
         return n - (1 << 64) if n >> 63 else n
 
+    @staticmethod
+    def reckoned(memory):
+        """The type of the number a pointer is."""
+        return I32 if memory and not isinstance(memory, Mixed) else I64
+
     def leaves(self, t, v):
         """A value's parts, each one id, with their types."""
         if t[0] == 'ptr':
-            return [(I32 if v.memory else I64, self.place(v))]
+            return [(self.reckoned(v.memory), self.place(v))]
         if t[0] == 'struct':
             return [x for e, p in zip(t[1], v) for x in self.leaves(e, p)]
         if t[0] == 'array':
@@ -293,7 +345,7 @@ class Shader:
     def shape(self, t, memory):
         """The types leaves() would give."""
         if t[0] == 'ptr':
-            return [I32 if memory else I64]
+            return [self.reckoned(memory)]
         if t[0] == 'struct':
             return [x for e in t[1] for x in self.shape(e, None)]
         if t[0] == 'array':
@@ -489,7 +541,7 @@ class Shader:
 
     def place(self, p):
         """Where a pointer points, as one number: an address, or bytes into its memory."""
-        t = I32 if p.memory else I64
+        t = self.reckoned(p.memory)
         at = self.scalar(t, p.at)
         if p.memory is SPECIALIZED:
             raise Unsupported('a pointer to a function constant')
@@ -501,10 +553,28 @@ class Shader:
             raise Unsupported('an index into a function constant')
         if dynamic is None:
             return Pointer(p.memory, p.base, p.at + by)
-        if p.memory:
+        t = self.reckoned(p.memory)
+        if t == I32:
             dynamic = self.b.make('UConvert', self.type(I32), dynamic)
-        t = I32 if p.memory else I64
         return Pointer(p.memory, dynamic if p.base is None else self.add(t, p.base, dynamic), p.at + by)
+
+    def as_mixed(self, m, p):
+        """p, a buffer's or a variable's, as one that may be either."""
+        if p.memory is m:
+            return p
+        x = self.place(p)
+        if p.memory:
+            x = self.b.make('BitwiseOr', self.type(I64), self.b.make('UConvert', self.type(I64), x), self.scalar(I64, 1 << 63))
+        return Pointer(m, x)
+
+    def either(self, p):
+        """(whether a Mixed pointer is to a variable, it as one, it as a buffer's). The wrong one is to memory that may
+        be read: the variables' start, or the arguments."""
+        b, x = self.b, self.place(p)
+        variable = b.make('SLessThan', b.bool(), x, self.scalar(I64, 0))
+        at = b.make('Select', self.type(I32), variable, b.make('UConvert', self.type(I32), x), b.uint(0))
+        address = b.make('Select', self.type(I64), variable, self.place(self.call_args(None)), x)
+        return variable, Pointer(p.memory.of, at), Pointer(None, address)
 
     def choose_element(self, m):
         """The type of the array behind a memory: that of every access, or else words small enough for all."""
@@ -588,6 +658,10 @@ class Shader:
             return [self.load(e, Pointer(p.memory, p.base, p.at + at), min(align, at & -at or align)) for e, at in elements]
         if p.memory is SPECIALIZED:
             return self.given(t, p)
+        if isinstance(p.memory, Mixed):
+            variable, one, other = self.either(p)
+            both = zip(self.leaves(t, self.load(t, one, align)), self.leaves(t, self.load(t, other, align)))
+            return self.rebuild(t, [self.b.make('Select', self.type(l), self.splat(self.like(l, I1), variable), x, y) for (l, x), (_, y) in both], None)
         m = self.in_memory(t)
         if p.memory is None:
             if wide(m):
@@ -595,7 +669,7 @@ class Shader:
                 v = [self.load(m[2], Pointer(None, p.base, p.at + i * step), min(align, step)) for i in range(m[1])]
             else:
                 self.small(m)
-                v = self.b.make('Load', self.type(m), self.reach(p, m), 2, align)
+                v = self.b.make('Load', self.type(m), self.reach(p, m), 2, max(align, bits(self.element(m)) // 8))
         elif m == p.memory.element:
             v = self.b.make('Load', self.type(m), self.slot(p, 0))
         else:
@@ -625,6 +699,8 @@ class Shader:
             for (e, at), x in zip(elements, v):
                 self.store(e, x, Pointer(p.memory, p.base, p.at + at), min(align, at & -at or align))
             return
+        if isinstance(p.memory, Mixed):
+            raise Unsupported('a store to a buffer or a variable')
         m = self.in_memory(t)
         if t[0] == 'ptr':
             v = self.place(v)
@@ -638,7 +714,7 @@ class Shader:
                     self.store(m[2], x, Pointer(None, p.base, p.at + i * step), min(align, step))
                 return
             self.small(m)
-            self.b.do('Store', self.reach(p, m), v, 2, align)
+            self.b.do('Store', self.reach(p, m), v, 2, max(align, bits(self.element(m)) // 8))
         elif m == p.memory.element:
             self.b.do('Store', self.slot(p, 0), v)
         else:
@@ -695,7 +771,7 @@ class Shader:
         self.pointers = Pointers(self.module, f)
         self.look()
         self.find_spare()
-        memories = {id(m): m for m in self.pointers.memory.values() if m and m is not SPECIALIZED}
+        memories = {id(m): m for m in self.pointers.memory.values() if m and m is not SPECIALIZED and not isinstance(m, Mixed)}
         for m in memories.values():
             if m.accesses or m.atomic or m.storage == WORKGROUP:
                 self.choose_element(m)
@@ -779,6 +855,8 @@ class Shader:
                     self.access(of(c.args[1]), c.args[0].type, c.info[1])
                 elif c.op in ('atomicrmw', 'cmpxchg'):
                     m = of(c.args[0])
+                    if isinstance(m, Mixed):
+                        raise Unsupported('an atomic operation on a buffer or a variable')
                     if m:
                         m.atomic = True
                 elif c.op == 'call':
@@ -786,11 +864,9 @@ class Shader:
                     if c.info.startswith(('llvm.memcpy', 'llvm.memmove', 'llvm.memset')):
                         n = self.known(c.args[2])
                         sides = c.args[:1 if 'memset' in c.info else 2]
-                        aligns = [a.value for a in c.args if a.type == ('align',)]
-                        for a, align in zip(sides, aligns):
-                            if n is None or n % 4 or min(aligns) < 4:
-                                align = 1
-                            self.access(of(a), I32 if align >= 4 else I8, min(align, 4))
+                        t = I32 if n is not None and n % 4 == 0 and min(c.aligns[:len(sides)]) >= 4 else I8
+                        for a in sides:
+                            self.access(of(a), t, size(t))
                     elif c.info in ('bn_in_f', 'bn_in_u', 'bn_out_f', 'bn_out_u', 'bn_out_i'):
                         what, index, part = [self.known(a) for a in c.args[:3]]
                         if what is None or index is None or part is None:
@@ -799,6 +875,8 @@ class Shader:
                         self.parts[key] = max(self.parts.get(key, 0), part + 1)
 
     def access(self, m, t, align):
+        if isinstance(m, Mixed):
+            m = m.of
         if m is None or m is SPECIALIZED:
             return
         if t[0] == 'struct':
@@ -866,10 +944,16 @@ class Shader:
 
     def edge(self, a, y):
         for c, v in [(c, self.get(c.args[c.info.index(a)])) for c in y.phis if self.known_undefined(c.args[c.info.index(a)]) is False]:
-            if c.type[0] == 'ptr' and v.memory is None and self.pointers.of(Ref(c.type, c.name)):
-                v = Pointer(self.pointers.of(Ref(c.type, c.name)), None, 0xffffffff)       # null
+            if c.type[0] == 'ptr':
+                v = self.converted(v, self.pointers.of(Ref(c.type, c.name)))
             for (_, var), (_, i) in zip(self.variables[c.name], self.leaves(c.type, v)):
                 self.b.do('Store', var, i)
+
+    def converted(self, p, memory):
+        """A pointer that a phi or a select brings to `memory`."""
+        if isinstance(memory, Mixed):
+            return self.as_mixed(memory, p)
+        return Pointer(memory, None, 0xffffffff) if memory and p.memory is None else p       # null
 
     @staticmethod
     def known_undefined(a):
@@ -941,9 +1025,12 @@ class Shader:
         t = c.args[0].type
         a, b = self.get(c.args[0]), self.get(c.args[1])
         if t[0] == 'ptr':
-            if (a.memory is None) != (b.memory is None):         # a variable is never null
+            if isinstance(a.memory, Mixed) or isinstance(b.memory, Mixed):
+                m = a.memory if isinstance(a.memory, Mixed) else b.memory
+                a, b = self.as_mixed(m, a), self.as_mixed(m, b)
+            elif (a.memory is None) != (b.memory is None):         # a variable is never null
                 return self.b.truth(c.info != 'eq')
-            t = I32 if a.memory else I64
+            t = self.reckoned(a.memory)
             a, b = self.place(a), self.place(b)
         e = self.element(t)
         if e == I1:
@@ -976,11 +1063,11 @@ class Shader:
         k, a, b = [self.get(x) for x in c.args]
         t, kt = c.type, c.args[0].type
         if t[0] == 'ptr':
-            m = a.memory or b.memory
+            m = self.pointers.of(Ref(t, c.name))
             if m is SPECIALIZED:
                 raise Unsupported('a pointer to one function constant or another')
-            pt = I32 if m else I64
-            a, b = [Pointer(m, None, 0xffffffff) if m and not x.memory else x for x in (a, b)]
+            pt = self.reckoned(m)
+            a, b = self.converted(a, m), self.converted(b, m)
             return Pointer(m, self.b.make('Select', self.type(pt), k, self.place(a), self.place(b)))
         if t[0] in ('struct', 'array') or wide(t) or kt[0] == 'vec' and wide(kt):
             if kt[0] == 'vec':
@@ -1094,9 +1181,17 @@ class Shader:
             for i, x in enumerate(self.elements(s, v)):
                 r = self.b.make('BitwiseOr', self.type(t), r, self.b.make('Select', self.type(t), x, self.scalar(t, 1 << i), self.scalar(t, 0)))
             return r
+        if s[0] == 'vec':
+            n = bits(s[2])
+            if t[0] != 'vec' or t[1] != n * s[1]:
+                raise Unsupported('booleans and bits of other numbers')
+            return [k for x in self.elements(s, v) for k in self.bits_of(s[2], x)]
+        return self.gather(t, self.bits_of(s, v))
+
+    def bits_of(self, s, v):
         zero = self.scalar(s, 0)
-        return self.gather(t, [self.b.make('INotEqual', self.type(I1), self.b.make('BitwiseAnd', self.type(s), v, self.scalar(s, 1 << i)), zero)
-                               for i in range(t[1])])
+        return [self.b.make('INotEqual', self.type(I1), self.b.make('BitwiseAnd', self.type(s), v, self.scalar(s, 1 << i)), zero)
+                for i in range(bits(s))]
 
     # vectors and aggregates
 
@@ -1519,7 +1614,7 @@ class Shader:
 
     def llvm_memset(self, c):
         p, byte, n = self.get(c.args[0]), self.known(c.args[1]), self.known(c.args[2])
-        align = next(a.value for a in c.args if a.type == ('align',))
+        align = c.aligns[0]
         if n is None or byte is None or n > 1 << 14:
             raise Unsupported('memory filled whose size is not constant')
         t = I32 if n % 4 == 0 and align >= 4 else I8
@@ -1529,7 +1624,7 @@ class Shader:
 
     def llvm_memcpy(self, c):
         to, source, n = self.get(c.args[0]), self.get(c.args[1]), self.known(c.args[2])
-        align = min(a.value for a in c.args if a.type == ('align',))
+        align = min(c.aligns[:2])
         if n is None or n > 1 << 14:
             raise Unsupported('memory copied whose size is not constant')
         t = I32 if n % 4 == 0 and align >= 4 else I8
@@ -1612,6 +1707,9 @@ class Shader:
                 b.need('SampleRateShading')
         elif name == 'ATTRIBUTE':
             marks.append((30, index))
+            for e in (b.float(), b.int(), b.int(32, 1)):           # vk_pipelines.c may give it another type, as its buffer has
+                b.pointer(INPUT, e)
+                b.pointer(INPUT, b.vector(e, n))
         elif name in ('COLOR', 'SECOND'):
             marks.append((30, index))
             if name == 'SECOND':
@@ -1650,9 +1748,22 @@ class Shader:
 
     def call_in_f(self, c, kind=F32):
         what, index, part = [self.known(a) for a in c.args]
+        if IO_NAME[what] == 'TARGET':
+            return self.target(index, part, kind)
         if IO_NAME[what] in KERNEL_INPUTS:
             return self.position(IO_NAME[what], part)
         return self.take(what, index, part, kind)
+
+    def target(self, index, part, kind):
+        """What a colour target held before the draw: the renderer passes a copy."""
+        b, four = self.b, ('vec', 4, kind)
+        key = ('target', index, kind)
+        if key not in self.loaded:
+            im = Image(2 | (0 if kind == F32 else 2) << 5)
+            at = [b.make('ConvertFToU', b.int(), self.take(IO['POSITION'], 0, i, F32)) for i in range(2)]
+            image = self.entry(0, self.image_type(im), self.pushed_word(PUSHED['TARGETS'] + index), True)
+            self.loaded[key] = b.make('ImageFetch', self.type(four), image, self.gather(('vec', 2, I32), at), 2, b.uint(0))
+        return self.extract(four, self.loaded[key], part)
 
     def call_in_u(self, c):
         return self.call_in_f(c, I32)

@@ -1,8 +1,6 @@
 /* What the parts of the Vulkan renderer share. vulkan.h is its outside. */
 #ifndef BITTEN_METAL_VK_H
 #define BITTEN_METAL_VK_H
-#if __has_include(<vulkan/vulkan_core.h>)
-#define BN_VULKAN 1
 #include <pthread.h>
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
@@ -20,7 +18,7 @@
     X(GetBufferMemoryRequirements) X(GetBufferDeviceAddress) X(CreateImage) X(DestroyImage) X(GetImageMemoryRequirements) X(BindImageMemory) \
     X(CreateImageView) X(DestroyImageView) X(CreateBufferView) X(DestroyBufferView) X(CreateSampler) X(CreateDescriptorSetLayout) \
     X(CreateDescriptorPool) X(AllocateDescriptorSets) X(UpdateDescriptorSets) X(CreatePipelineLayout) X(CreatePipelineCache) \
-    X(GetPipelineCacheData) X(CreateShaderModule) X(DestroyShaderModule) X(CreateGraphicsPipelines) X(CreateComputePipelines) \
+    X(CreateShaderModule) X(DestroyShaderModule) X(CreateGraphicsPipelines) X(CreateComputePipelines) \
     X(DestroyPipeline) X(CreateCommandPool) X(ResetCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) \
     X(CreateSemaphore) X(DestroySemaphore) X(GetSemaphoreCounterValue) X(SignalSemaphore) X(WaitSemaphores) X(QueueSubmit2) \
     X(CreateQueryPool) X(ResetQueryPool) X(CmdPipelineBarrier2) X(CmdBeginRendering) X(CmdEndRendering) X(CmdBindPipeline) \
@@ -51,19 +49,21 @@ struct vk {
     uint32_t family;
     VkPhysicalDeviceLimits limits;
     VkPhysicalDeviceMemoryProperties memory;
-    bool divisor, zero_divisor, null_descriptor, clamp, lines, wide_points, a8, min_lod, multi_viewport, dual_source, anisotropy, cube_arrays, precise;
+    bool divisor, zero_divisor, null_descriptor, clamp, lines, wide_points, a8, min_lod, multi_viewport, dual_source, anisotropy, precise, mirror_clamp;
     uint32_t host_alignment;
 
-    pthread_mutex_t lock;         /* for all below */
+    pthread_mutex_t lock;         /* for all below; one thread may take it again */
     pthread_cond_t submitted_one;
     /* what is under way */
     VkSemaphore timeline;         /* reaches a command buffer's value when it is done */
     uint64_t submitted, serial;
     bool lost;
     struct bn_vk_commands *first, *last;     /* those not done, oldest first */
-    struct bn_vk_commands *held;             /* committed, but waiting for an event nothing has been sent to signal */
+    struct bn_vk_commands *held;             /* committed, in order, and not all sent: they wait for events */
     struct vk_retired *retired, **retired_end;
-    struct vk_recorder *spare, *setup;       /* `setup` runs before the next command buffer */
+    struct vk_recorder *spare, *setup;       /* `setup` runs before the next command buffer that is sent */
+    uint64_t setup_serial, setup_bytes;
+    uint32_t shared;                         /* images that stand for memory of the program */
     /* tables */
     VkDescriptorSet set;
     VkDescriptorSetLayout set_layout;
@@ -71,7 +71,7 @@ struct vk {
     VkPipelineCache cache;
     uint32_t textures, next_texture;
     uint8_t *used;                /* the places taken */
-    struct { uint64_t word; bool made; } samplers[VK_SAMPLERS / 2];
+    uint64_t samplers[VK_SAMPLERS / 2];
     uint32_t sampler_count;
     struct bn_vk_buffer *nowhere; /* what an empty binding reads */
 };
@@ -82,6 +82,9 @@ bool bn_vk_extension(const char *name);
 
 /* Free something once everything recorded or submitted so far is done. With the lock held. */
 void bn_vk_retire(void (*free)(void *), void *what);
+void bn_vk_collect(void);                                /* take in what has finished; with the lock held */
+bool bn_vk_reached(uint64_t value);                      /* waits until the timeline has */
+uint64_t bn_vk_now(void);
 
 /* ---- memory (vk_memory.c), with the lock held ---- */
 
@@ -107,13 +110,12 @@ struct vk_chunk *bn_vk_find(uint64_t address);
 struct vk_recorder {              /* a command buffer with memory of its own, used again when it is done */
     VkCommandPool pool;
     VkCommandBuffer buffer;
+    bool busy;                    /* an encoder is writing to it */
     struct vk_scratch { struct bn_vk_buffer *b; uint64_t used; struct vk_scratch *next; } *scratch, *full;
-    struct vk_queries { VkQueryPool pool; uint32_t used; struct vk_queries *next; } *queries;
+    struct vk_queries { VkQueryPool pool; uint32_t used; struct vk_queries *next; } *queries, *old_queries;
     struct vk_recorder *next;
 };
-struct vk_recorder *bn_vk_recorder(void);                /* with the lock held, begun */
-void bn_vk_recorder_done(struct vk_recorder *r);         /* with the lock held: its work is over */
-void *bn_vk_scratch(struct vk_recorder *r, size_t size, uint64_t *address);   /* takes the lock */
+void *bn_vk_scratch(struct vk_recorder *r, size_t size, uint64_t *address);
 void bn_vk_everything(VkCommandBuffer b);                /* a barrier between all before and all after */
 
 struct vk_batch {                 /* recorders between events */
@@ -124,18 +126,17 @@ struct vk_batch {                 /* recorders between events */
 struct bn_vk_commands {
     uint64_t serial, value;       /* when it was made; what the timeline reaches when it is done */
     const void *queue;
-    struct vk_batch *batches, *batch;
+    struct vk_batch *batches, *batch, *unsent;           /* all, the last, and the first not sent */
     struct bn_vk_commands *before, *after, *next_held;
-    bool sent, done, failed, orphan, committed;
+    bool committed, sent, done, failed, orphan;
 };
-/* Send the recorders, after what `setup` has, with the lock held. The value to wait for. */
-uint64_t bn_vk_submit(struct vk_batch *batches);
-bool bn_vk_reached(uint64_t value);                      /* waits for it */
-struct vk_recorder *bn_vk_setup(void);                   /* with the lock held */
+void bn_vk_commands_done(struct bn_vk_commands *c);
+struct vk_recorder *bn_vk_setup(void);                   /* with the lock held, like the next */
+void bn_vk_setup_grew(uint64_t bytes);
 
 /* ---- textures (vk_textures.c) ---- */
 
-struct vk_format { VkFormat format, stored; uint8_t bytes, block, swizzle; VkImageAspectFlags aspects; };
+struct vk_format { VkFormat format; uint8_t bytes, block, swizzle; VkImageAspectFlags aspects; };
 const struct vk_format *bn_vk_format(uint32_t pixel_format);
 struct vk_image {
     VkImage image;
@@ -171,22 +172,22 @@ void bn_vk_to_memory(VkCommandBuffer b, const struct vk_image *i);
 
 /* ---- pipelines (vk_pipelines.c) ---- */
 
+
 struct vk_key {
     VkFormat color[BN_COLORS], depth, stencil;
-    uint8_t samples, topology, lines, clamp;
+    uint8_t samples, topology, lines, clamp;             /* topology: points, lines, triangles */
+};
+struct bn_vk_pipeline {
+    struct vk_stage *stages[2];                          /* the vertex or compute function's, and the fragment's */
+    struct bn_pipeline pipe;
+    uint32_t buffers[BN_BUFFERS + 1], buffer_count;      /* the argument index of each vertex buffer; BN_BUFFERS is one of zeros */
+    VkVertexInputBindingDescription bindings[BN_BUFFERS + 1];
+    VkVertexInputBindingDivisorDescriptionEXT divisors[BN_BUFFERS + 1];
+    VkVertexInputAttributeDescription attributes[BN_ATTRIBUTES];
+    uint32_t attribute_count, divisor_count;
+    pthread_mutex_t lock;
+    struct vk_variant { struct vk_key key; uint32_t size[3], threadgroup[BN_BUFFERS]; VkPipeline pipeline; struct vk_variant *next; } *variants;
 };
 VkPipeline bn_vk_render_variant(struct bn_vk_pipeline *p, const struct vk_key *key);
 VkPipeline bn_vk_compute_variant(struct bn_vk_pipeline *p, const uint32_t size[3], const uint32_t threadgroup[BN_BUFFERS]);
-struct bn_vk_pipeline {
-    VkShaderModule vertex, fragment, compute;
-    struct vk_stage *stages[3];       /* what the modules need to be told */
-    struct bn_pipeline *pipe;
-    const struct bn_shader *shader;
-    struct bn_vk_formats formats;
-    uint32_t buffers[BN_BUFFERS + 1], buffer_count;   /* the argument index of each vertex buffer binding; BN_BUFFERS is a buffer of zeros */
-    bool writes;                      /* a compute function that writes buffers or textures */
-    pthread_mutex_t lock;
-    struct vk_variant { struct vk_key key; uint32_t size[3], threadgroup; VkPipeline pipeline; struct vk_variant *next; } *variants;
-};
-#endif
 #endif

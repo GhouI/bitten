@@ -1,4 +1,5 @@
-/* Command encoders. Work is done as it is encoded: a draw or a dispatch has
+/* Command encoders. On a graphics card they record what is done when the
+ * command buffer is committed; without one, a draw or a dispatch has
  * finished when the method returns. */
 #import "BNMetal.h"
 
@@ -7,13 +8,21 @@
 void bind_buffer(Bindings *b, id<MTLBuffer> buffer, NSUInteger offset, NSUInteger i) {
     if (i >= BN_BUFFERS) return;
     b->buffers[i] = buffer;
-    b->args.buffers[i] = buffer ? (const uint8_t *)((BNMTLBuffer *)buffer)->_bytes + offset : NULL;
+    b->args.buffers[i] = buffer ? (const uint8_t *)(uintptr_t)((BNMTLBuffer *)buffer).gpuAddress + offset : NULL;
 }
 void bind_offset(Bindings *b, NSUInteger offset, NSUInteger i) {
     if (i < BN_BUFFERS && b->buffers[i]) bind_buffer(b, b->buffers[i], offset, i);
 }
 void bind_bytes(Bindings *b, const void *p, NSUInteger n, NSUInteger i) {
     if (i >= BN_BUFFERS) return;
+    if (b->gpu) {
+        uint64_t address = 0;
+        void *copy = bitten_vulkan_scratch(b->gpu, n + 16, &address);     /* a shader may read a whole vector at the last element */
+        if (copy) memcpy(copy, p, n);
+        b->buffers[i] = nil;
+        b->args.buffers[i] = (const void *)(uintptr_t)address;
+        return;
+    }
     if (n > b->rooms[i]) {
         free(b->bytes[i]);
         b->rooms[i] = (n + 255) & ~(NSUInteger)255;
@@ -27,26 +36,33 @@ void bind_bytes(Bindings *b, const void *p, NSUInteger n, NSUInteger i) {
 void bind_texture(Bindings *b, id<MTLTexture> t, NSUInteger i) {
     if (i >= BN_TEXTURES) return;
     b->textures[i] = t;
-    b->args.textures[i] = t ? &((BNMTLTexture *)t)->_tex : NULL;
+    BNMTLTexture *x = (BNMTLTexture *)t;
+    b->args.textures[i] = t ? (const struct bn_tex *)(uintptr_t)[x gpuResourceID] : NULL;
+    if (b->gpu && t) bitten_vulkan_use(b->gpu, x->_vk, b->computes && (x->_usage & MTLTextureUsageShaderWrite));
 }
 void bind_sampler(Bindings *b, id<MTLSamplerState> s, NSUInteger i) {
     if (i >= BN_SAMPLERS) return;
     b->samplers[i] = s;
-    b->args.samplers[i] = s ? ((BNMTLSampler *)s)->_word : BN_SAMP_DEFAULT;
+    b->args.samplers[i] = s ? ((BNMTLSampler *)s)->_handle : mtl_gpu ? 0 : BN_SAMP_DEFAULT;
 }
 static void bind_sampler_lod(Bindings *b, id<MTLSamplerState> s, float least, float most, NSUInteger i) {
     bind_sampler(b, s, i);
     if (i >= BN_SAMPLERS || !s) return;
     uint64_t lo = (uint64_t)(fminf(fmaxf(least, 0), 15.9f) * 16), hi = (uint64_t)(fminf(fmaxf(most, 0), 15.9f) * 16);
-    uint64_t *w = &b->args.samplers[i];
-    *w = (*w & ~(255ull << BN_SAMP_LOD_MIN_SHIFT) & ~(255ull << BN_SAMP_LOD_MAX_SHIFT)) | lo << BN_SAMP_LOD_MIN_SHIFT | hi << BN_SAMP_LOD_MAX_SHIFT;
+    uint64_t w = ((BNMTLSampler *)s)->_word;
+    w = (w & ~(255ull << BN_SAMP_LOD_MIN_SHIFT) & ~(255ull << BN_SAMP_LOD_MAX_SHIFT)) | lo << BN_SAMP_LOD_MIN_SHIFT | hi << BN_SAMP_LOD_MAX_SHIFT;
+    b->args.samplers[i] = mtl_gpu ? bitten_vulkan_sampler(w) : w;
 }
 void bindings_free(Bindings *b) {
     for (int i = 0; i < BN_BUFFERS; i++) free(b->bytes[i]);
 }
 
 @implementation BNMTLEncoder
-- (void)endEncoding {}
+- (void)endEncoding {
+    bitten_vulkan_encoder_end(_gpu);
+    _gpu = NULL;
+}
+- (void)dealloc { bitten_vulkan_encoder_end(_gpu); }
 - (void)pushDebugGroup:(NSString *)s {}
 - (void)popDebugGroup {}
 - (void)insertDebugSignpost:(NSString *)s {}
@@ -56,8 +72,8 @@ void bindings_free(Bindings *b) {
 - (void)useHeaps:(const id *)h count:(NSUInteger)n {}
 - (void)updateFence:(id)f {}
 - (void)waitForFence:(id)f {}
-- (void)memoryBarrierWithScope:(NSUInteger)scope {}
-- (void)memoryBarrierWithResources:(const id *)r count:(NSUInteger)n {}
+- (void)memoryBarrierWithScope:(NSUInteger)scope { bitten_vulkan_barrier(_gpu); }
+- (void)memoryBarrierWithResources:(const id *)r count:(NSUInteger)n { bitten_vulkan_barrier(_gpu); }
 - (void)sampleCountersInBuffer:(id)b atSampleIndex:(NSUInteger)i withBarrier:(BOOL)barrier {}
 @end
 
@@ -90,6 +106,21 @@ static uint32_t mip(NSUInteger size, NSUInteger level) { return (uint32_t)(size 
     if (a.loadAction == MTLLoadActionClear) bitten_metal_fill(&r, w, h, _d.layers, value, stencil);
     return r;
 }
+/* The same on the card. */
+- (struct bn_vk_attachment)_bn_attachment:(MTLRenderPassAttachmentDescriptor *)a clear:(const uint32_t *)value {
+    BNMTLTexture *t = (BNMTLTexture *)a.texture, *to = (BNMTLTexture *)a.resolveTexture;
+    if (![t isKindOfClass:[BNMTLTexture class]] || a.level >= t->_tex.levels) return (struct bn_vk_attachment){0};
+    uint32_t w = mip(t->_tex.width, a.level), h = mip(t->_tex.height, a.level);
+    if (!_d.width || w < _d.width) _d.width = w;
+    if (!_d.height || h < _d.height) _d.height = h;
+    struct bn_vk_attachment r = {
+        .texture = t->_vk, .resolve = to ? to->_vk : NULL, .level = (uint32_t)a.level, .slice = (uint32_t)a.slice, .plane = (uint32_t)a.depthPlane,
+        .resolve_level = (uint32_t)a.resolveLevel, .resolve_slice = (uint32_t)a.resolveSlice, .resolve_plane = (uint32_t)a.resolveDepthPlane,
+        .load = (uint32_t)a.loadAction, .store = (uint32_t)a.storeAction,
+    };
+    memcpy(r.clear, value, sizeof r.clear);
+    return r;
+}
 static void colour_words(const struct bn_format *f, MTLClearColor c, uint32_t out[4]) {
     double v[4] = {c.red, c.green, c.blue, c.alpha};
     for (int i = 0; i < 4; i++) {
@@ -98,26 +129,30 @@ static void colour_words(const struct bn_format *f, MTLClearColor c, uint32_t ou
         else memcpy(&out[i], &x, 4);
     }
 }
-- (instancetype)initWithBNPass:(MTLRenderPassDescriptor *)d device:(id<MTLDevice>)dev {
+- (instancetype)initWithBNPass:(MTLRenderPassDescriptor *)d device:(id<MTLDevice>)dev commands:(struct bn_vk_commands *)commands {
     if (!(self = [super init])) return nil;
     _device = dev;
     _pass = [d copy];
     _d.layers = d.renderTargetArrayLength ? (uint32_t)d.renderTargetArrayLength : 1;
+    struct bn_vk_pass pass = {.layers = _d.layers};
     uint32_t value[4] = {0};
     for (NSUInteger i = 0; i < BN_COLORS; i++) {
         MTLRenderPassColorAttachmentDescriptor *c = _pass.colorAttachments[i];
         if (!c.texture) continue;
         colour_words(bitten_metal_format((uint32_t)c.texture.pixelFormat), c.clearColor, value);
-        _d.color[i] = [self _bn_target:c clear:value stencil:0];
+        if (commands) pass.color[i] = [self _bn_attachment:c clear:value];
+        else _d.color[i] = [self _bn_target:c clear:value stencil:0];
         TRACE("render pass colour %lu: %lux%lu format %lu, load %lu, clear %.3f %.3f %.3f %.3f\n", (unsigned long)i,
               (unsigned long)c.texture.width, (unsigned long)c.texture.height, (unsigned long)c.texture.pixelFormat,
               (unsigned long)c.loadAction, c.clearColor.red, c.clearColor.green, c.clearColor.blue, c.clearColor.alpha);
     }
     float depth = (float)_pass.depthAttachment.clearDepth;
     memcpy(value, &depth, 4);
-    _d.depth = [self _bn_target:_pass.depthAttachment clear:value stencil:0];
+    if (commands) pass.depth = [self _bn_attachment:_pass.depthAttachment clear:value];
+    else _d.depth = [self _bn_target:_pass.depthAttachment clear:value stencil:0];
     value[0] = _pass.stencilAttachment.clearStencil;
-    _d.stencil = [self _bn_target:_pass.stencilAttachment clear:value stencil:1];
+    if (commands) pass.stencil = [self _bn_attachment:_pass.stencilAttachment clear:value];
+    else _d.stencil = [self _bn_target:_pass.stencilAttachment clear:value stencil:1];
     if (d.renderTargetWidth && (!_d.width || d.renderTargetWidth < _d.width)) _d.width = (uint32_t)d.renderTargetWidth;
     if (d.renderTargetHeight && (!_d.height || d.renderTargetHeight < _d.height)) _d.height = (uint32_t)d.renderTargetHeight;
     _d.viewports[0] = (struct bn_viewport){0, 0, _d.width, _d.height, 0, 1};
@@ -126,6 +161,12 @@ static void colour_words(const struct bn_format *f, MTLClearColor c, uint32_t ou
     _d.vertex = &_vb.args;
     _d.fragment = &_fb.args;
     _visible = (BNMTLBuffer *)d.visibilityResultBuffer;
+    if (commands) {
+        pass.width = _d.width, pass.height = _d.height;
+        if (_visible) pass.visible = _visible.gpuAddress, pass.visible_size = _visible->_length;
+        _gpu = _vb.gpu = _fb.gpu = bitten_vulkan_encoder(commands, &pass, false);
+        return _gpu ? self : nil;
+    }
 
     MTLRenderPassColorAttachmentDescriptor *c = _pass.colorAttachments[0];
     BNMTLTexture *t = (BNMTLTexture *)c.texture;
@@ -141,6 +182,7 @@ static void colour_words(const struct bn_format *f, MTLClearColor c, uint32_t ou
     return self;
 }
 - (void)dealloc {
+    _vb.gpu = _fb.gpu = NULL;
     bindings_free(&_vb);
     bindings_free(&_fb);
 }
@@ -149,6 +191,12 @@ static void colour_words(const struct bn_format *f, MTLClearColor c, uint32_t ou
     _seenAt = NULL;
 }
 - (void)endEncoding {
+    [super endEncoding];
+    if (_vb.gpu) {
+        _vb.gpu = _fb.gpu = NULL;
+        _pass = nil;
+        return;
+    }
     [self _bn_visible];
     for (NSUInteger i = 0; _pass && i < BN_COLORS + 1; i++) {
         MTLRenderPassAttachmentDescriptor *c = i < BN_COLORS ? (MTLRenderPassAttachmentDescriptor *)_pass.colorAttachments[i] : _pass.depthAttachment;
@@ -233,6 +281,10 @@ STAGE(Fragment, _fb)
     memcpy(_d.blend_color, v, sizeof v);
 }
 - (void)setVisibilityResultMode:(MTLVisibilityResultMode)mode offset:(NSUInteger)offset {
+    if (_gpu) {
+        bitten_vulkan_visibility(_gpu, (uint32_t)mode, offset);
+        return;
+    }
     [self _bn_visible];
     _d.visible = NULL;
     if (!mode || !_visible || offset + 8 > _visible->_length) return;
@@ -254,12 +306,17 @@ STAGE(Fragment, _fb)
 - (void)useHeap:(id)h stages:(NSUInteger)s {}
 - (void)updateFence:(id)f afterStages:(NSUInteger)s {}
 - (void)waitForFence:(id)f beforeStages:(NSUInteger)s {}
-- (void)textureBarrier {}
-- (void)memoryBarrierWithScope:(NSUInteger)scope afterStages:(NSUInteger)a beforeStages:(NSUInteger)b {}
-- (void)memoryBarrierWithResources:(const id *)r count:(NSUInteger)n afterStages:(NSUInteger)a beforeStages:(NSUInteger)b {}
+- (void)textureBarrier { bitten_vulkan_barrier(_gpu); }
+- (void)memoryBarrierWithScope:(NSUInteger)scope afterStages:(NSUInteger)a beforeStages:(NSUInteger)b { bitten_vulkan_barrier(_gpu); }
+- (void)memoryBarrierWithResources:(const id *)r count:(NSUInteger)n afterStages:(NSUInteger)a beforeStages:(NSUInteger)b { bitten_vulkan_barrier(_gpu); }
 
 - (void)_bn_draw:(MTLPrimitiveType)type start:(NSUInteger)start count:(NSUInteger)count instances:(NSUInteger)instances
         instance:(NSUInteger)base indices:(const void *)indices type:(MTLIndexType)it vertex:(NSInteger)baseVertex {
+    [self _bn_draw:type start:start count:count instances:instances instance:base indices:indices type:it vertex:baseVertex indirect:0];
+}
+/* On the card `indices` is an address, and so is `indirect`, of the counts. */
+- (void)_bn_draw:(MTLPrimitiveType)type start:(NSUInteger)start count:(NSUInteger)count instances:(NSUInteger)instances
+        instance:(NSUInteger)base indices:(const void *)indices type:(MTLIndexType)it vertex:(NSInteger)baseVertex indirect:(uint64_t)indirect {
     if (!_pipeline || !count || !instances) return;
     if (_pipeline->_fromSource) {
         TRACE("draw %s: %s/%s type %lu, %lu vertices x %lu instances\n", _pipeline->_label.UTF8String ?: "", _pipeline->_vertex->_name.UTF8String,
@@ -271,7 +328,12 @@ STAGE(Fragment, _fb)
         _d.base_vertex = (int32_t)baseVertex;
         _d.indices = indices;
         _d.index_bytes = it == MTLIndexTypeUInt16 ? 2 : 4;
-        bitten_metal_draw(&_d);
+        if (_gpu) {
+            const struct bn_vk_draw v = {_pipeline->_vk, (uint64_t)(uintptr_t)indices, indirect};
+            bitten_vulkan_draw(_gpu, &_d, &v);
+        } else {
+            bitten_metal_draw(&_d);
+        }
         return;
     }
     uint32_t *wide = NULL;
@@ -296,7 +358,7 @@ STAGE(Fragment, _fb)
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)t indexCount:(NSUInteger)c indexType:(MTLIndexType)it indexBuffer:(id<MTLBuffer>)ib
             indexBufferOffset:(NSUInteger)o instanceCount:(NSUInteger)n baseVertex:(NSInteger)v baseInstance:(NSUInteger)b {
     if (!ib) return;
-    [self _bn_draw:t start:0 count:c instances:n instance:b indices:(const uint8_t *)ib.contents + o type:it vertex:v];
+    [self _bn_draw:t start:0 count:c instances:n instance:b indices:(const uint8_t *)(uintptr_t)ib.gpuAddress + o type:it vertex:v];
 }
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)t indexCount:(NSUInteger)c indexType:(MTLIndexType)it indexBuffer:(id<MTLBuffer>)ib
             indexBufferOffset:(NSUInteger)o instanceCount:(NSUInteger)n {
@@ -307,11 +369,20 @@ STAGE(Fragment, _fb)
     [self drawIndexedPrimitives:t indexCount:c indexType:it indexBuffer:ib indexBufferOffset:o instanceCount:1 baseVertex:0 baseInstance:0];
 }
 - (void)drawPrimitives:(MTLPrimitiveType)t indirectBuffer:(id<MTLBuffer>)b indirectBufferOffset:(NSUInteger)o {
+    if (_gpu) {
+        [self _bn_draw:t start:0 count:1 instances:1 instance:0 indices:NULL type:MTLIndexTypeUInt32 vertex:0 indirect:b.gpuAddress + o];
+        return;
+    }
     const MTLDrawPrimitivesIndirectArguments *a = (const void *)((const uint8_t *)b.contents + o);
     [self drawPrimitives:t vertexStart:a->vertexStart vertexCount:a->vertexCount instanceCount:a->instanceCount baseInstance:a->baseInstance];
 }
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)t indexType:(MTLIndexType)it indexBuffer:(id<MTLBuffer>)ib indexBufferOffset:(NSUInteger)io
                indirectBuffer:(id<MTLBuffer>)b indirectBufferOffset:(NSUInteger)o {
+    if (_gpu) {
+        [self _bn_draw:t start:0 count:1 instances:1 instance:0 indices:(const void *)(uintptr_t)(ib.gpuAddress + io) type:it vertex:0
+              indirect:b.gpuAddress + o];
+        return;
+    }
     const MTLDrawIndexedPrimitivesIndirectArguments *a = (const void *)((const uint8_t *)b.contents + o);
     [self drawIndexedPrimitives:t indexCount:a->indexCount indexType:it indexBuffer:ib
               indexBufferOffset:io + a->indexStart * (it == MTLIndexTypeUInt16 ? 2u : 4u) instanceCount:a->instanceCount
@@ -325,15 +396,28 @@ STAGE(Fragment, _fb)
     Bindings _b;
     BNMTLComputePipeline *_pipeline;
     uint32_t _threadgroup[BN_BUFFERS];
+    MTLDispatchType _type;
+}
+- (instancetype)initWithBNType:(MTLDispatchType)type commands:(struct bn_vk_commands *)c {
+    if (!(self = [super init])) return nil;
+    _type = type;
+    _b.computes = YES;
+    if (c) _gpu = _b.gpu = bitten_vulkan_encoder(c, NULL, type == MTLDispatchTypeConcurrent);
+    return self;
 }
 - (void)dealloc { bindings_free(&_b); }
-- (NSUInteger)dispatchType { return MTLDispatchTypeSerial; }
+- (void)endEncoding {
+    [super endEncoding];
+    _b.gpu = NULL;
+}
+- (NSUInteger)dispatchType { return _type; }
 - (void)setComputePipelineState:(id<MTLComputePipelineState>)p { _pipeline = (BNMTLComputePipeline *)p; }
 STAGE(, _b)
 - (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i { if (i < BN_BUFFERS) _threadgroup[i] = (uint32_t)n; }
 - (void)setStageInRegion:(MTLRegion)r {}
 - (void)setImageblockWidth:(NSUInteger)w height:(NSUInteger)h {}
-- (void)dispatchThreads:(MTLSize)n threadsPerThreadgroup:(MTLSize)g {
+- (void)dispatchThreads:(MTLSize)n threadsPerThreadgroup:(MTLSize)g { [self _bn_dispatch:n group:g indirect:0]; }
+- (void)_bn_dispatch:(MTLSize)n group:(MTLSize)g indirect:(uint64_t)indirect {
     if (!_pipeline) return;
     TRACE("dispatch %s: %s, %lux%lux%lu threads by %lux%lux%lu\n", _pipeline->_label.UTF8String ?: "", _pipeline->_function->_name.UTF8String, (unsigned long)n.width,
           (unsigned long)n.height, (unsigned long)n.depth, (unsigned long)g.width, (unsigned long)g.height, (unsigned long)g.depth);
@@ -343,12 +427,17 @@ STAGE(, _b)
         .group = {(uint32_t)g.width, (uint32_t)g.height, (uint32_t)g.depth},
     };
     memcpy(d.threadgroup_bytes, _threadgroup, sizeof _threadgroup);
-    bitten_metal_dispatch(&d);
+    if (_gpu) bitten_vulkan_dispatch(_gpu, _pipeline->_vk, &d, indirect);
+    else bitten_metal_dispatch(&d);
 }
 - (void)dispatchThreadgroups:(MTLSize)n threadsPerThreadgroup:(MTLSize)g {
     [self dispatchThreads:MTLSizeMake(n.width * g.width, n.height * g.height, n.depth * g.depth) threadsPerThreadgroup:g];
 }
 - (void)dispatchThreadgroupsWithIndirectBuffer:(id<MTLBuffer>)b indirectBufferOffset:(NSUInteger)o threadsPerThreadgroup:(MTLSize)g {
+    if (_gpu) {
+        [self _bn_dispatch:MTLSizeMake(0, 0, 0) group:g indirect:b.gpuAddress + o];
+        return;
+    }
     const uint32_t *n = (const uint32_t *)((const uint8_t *)b.contents + o);
     [self dispatchThreadgroups:MTLSizeMake(n[0], n[1], n[2]) threadsPerThreadgroup:g];
 }
@@ -359,9 +448,13 @@ STAGE(, _b)
 @implementation BNMTLBlitEncoder
 - (void)copyFromBuffer:(id<MTLBuffer>)src sourceOffset:(NSUInteger)so toBuffer:(id<MTLBuffer>)dst
      destinationOffset:(NSUInteger)to size:(NSUInteger)size {
-    if (src && dst) memmove((uint8_t *)dst.contents + to, (const uint8_t *)src.contents + so, size);
+    if (_gpu && src && dst) bitten_vulkan_copy(_gpu, src.gpuAddress + so, dst.gpuAddress + to, size);
+    else if (src && dst) memmove((uint8_t *)dst.contents + to, (const uint8_t *)src.contents + so, size);
 }
-- (void)fillBuffer:(id<MTLBuffer>)b range:(NSRange)r value:(uint8_t)v { if (b) memset((uint8_t *)b.contents + r.location, v, r.length); }
+- (void)fillBuffer:(id<MTLBuffer>)b range:(NSRange)r value:(uint8_t)v {
+    if (_gpu && b) bitten_vulkan_fill(_gpu, b.gpuAddress + r.location, r.length, v);
+    else if (b) memset((uint8_t *)b.contents + r.location, v, r.length);
+}
 
 - (void)copyFromTexture:(id<MTLTexture>)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl
            sourceOrigin:(MTLOrigin)so sourceSize:(MTLSize)n toTexture:(id<MTLTexture>)dst
@@ -369,7 +462,9 @@ STAGE(, _b)
     if (!src || !dst) return;
     const uint32_t from[3] = {(uint32_t)so.x, (uint32_t)so.y, (uint32_t)so.z}, at[3] = {(uint32_t)to.x, (uint32_t)to.y, (uint32_t)to.z};
     const uint32_t size[3] = {(uint32_t)n.width, (uint32_t)n.height, (uint32_t)n.depth};
-    bitten_metal_tex_copy(&((BNMTLTexture *)src)->_tex, (uint32_t)sl, (uint32_t)ss, from, size, &((BNMTLTexture *)dst)->_tex, (uint32_t)dl, (uint32_t)ds, at);
+    BNMTLTexture *s = (BNMTLTexture *)src, *d = (BNMTLTexture *)dst;
+    if (_gpu) bitten_vulkan_copy_texture(_gpu, s->_vk, (uint32_t)sl, (uint32_t)ss, from, size, d->_vk, (uint32_t)dl, (uint32_t)ds, at);
+    else bitten_metal_tex_copy(&s->_tex, (uint32_t)sl, (uint32_t)ss, from, size, &d->_tex, (uint32_t)dl, (uint32_t)ds, at);
 }
 - (void)copyFromTexture:(id<MTLTexture>)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl toTexture:(id<MTLTexture>)dst
        destinationSlice:(NSUInteger)ds destinationLevel:(NSUInteger)dl sliceCount:(NSUInteger)slices levelCount:(NSUInteger)levels {
@@ -386,34 +481,38 @@ STAGE(, _b)
                sliceCount:MIN(((BNMTLTexture *)src)->_tex.layers, ((BNMTLTexture *)dst)->_tex.layers)
                levelCount:MIN(src.mipmapLevelCount, dst.mipmapLevelCount)];
 }
-static void between(id<MTLTexture> t, NSUInteger slice, NSUInteger level, MTLOrigin o, MTLSize n, id<MTLBuffer> b, NSUInteger offset, NSUInteger row,
-                    NSUInteger image, NSUInteger options, int out) {
+static void between(struct bn_vk_encoder *gpu, id<MTLTexture> t, NSUInteger slice, NSUInteger level, MTLOrigin o, MTLSize n, id<MTLBuffer> b, NSUInteger offset, NSUInteger row,
+                    NSUInteger image, NSUInteger options, bool out) {
     if (!t || !b) return;
     const uint32_t at[3] = {(uint32_t)o.x, (uint32_t)o.y, (uint32_t)o.z}, size[3] = {(uint32_t)n.width, (uint32_t)n.height, (uint32_t)n.depth};
-    bitten_metal_tex_bytes(&((BNMTLTexture *)t)->_tex, (uint32_t)level, (uint32_t)slice, at, size, (uint8_t *)b.contents + offset, row, image,
-                           (uint32_t)options, out);
+    BNMTLTexture *x = (BNMTLTexture *)t;
+    if (gpu) bitten_vulkan_copy_bytes(gpu, x->_vk, (uint32_t)level, (uint32_t)slice, at, size, b.gpuAddress + offset, row, image, (uint32_t)options, out);
+    else bitten_metal_tex_bytes(&x->_tex, (uint32_t)level, (uint32_t)slice, at, size, (uint8_t *)b.contents + offset, row, image, (uint32_t)options, out);
 }
 - (void)copyFromTexture:(id<MTLTexture>)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl sourceOrigin:(MTLOrigin)so
              sourceSize:(MTLSize)n toBuffer:(id<MTLBuffer>)b destinationOffset:(NSUInteger)offset destinationBytesPerRow:(NSUInteger)row
     destinationBytesPerImage:(NSUInteger)image options:(MTLBlitOption)options {
-    between(src, ss, sl, so, n, b, offset, row, image, options, 1);
+    between(_gpu, src, ss, sl, so, n, b, offset, row, image, options, 1);
 }
 - (void)copyFromTexture:(id<MTLTexture>)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl sourceOrigin:(MTLOrigin)so
              sourceSize:(MTLSize)n toBuffer:(id<MTLBuffer>)b destinationOffset:(NSUInteger)offset destinationBytesPerRow:(NSUInteger)row
     destinationBytesPerImage:(NSUInteger)image {
-    between(src, ss, sl, so, n, b, offset, row, image, 0, 1);
+    between(_gpu, src, ss, sl, so, n, b, offset, row, image, 0, 1);
 }
 - (void)copyFromBuffer:(id<MTLBuffer>)b sourceOffset:(NSUInteger)offset sourceBytesPerRow:(NSUInteger)row sourceBytesPerImage:(NSUInteger)image
             sourceSize:(MTLSize)n toTexture:(id<MTLTexture>)dst destinationSlice:(NSUInteger)ds destinationLevel:(NSUInteger)dl
      destinationOrigin:(MTLOrigin)o options:(MTLBlitOption)options {
-    between(dst, ds, dl, o, n, b, offset, row, image, options, 0);
+    between(_gpu, dst, ds, dl, o, n, b, offset, row, image, options, 0);
 }
 - (void)copyFromBuffer:(id<MTLBuffer>)b sourceOffset:(NSUInteger)offset sourceBytesPerRow:(NSUInteger)row sourceBytesPerImage:(NSUInteger)image
             sourceSize:(MTLSize)n toTexture:(id<MTLTexture>)dst destinationSlice:(NSUInteger)ds destinationLevel:(NSUInteger)dl
      destinationOrigin:(MTLOrigin)o {
-    between(dst, ds, dl, o, n, b, offset, row, image, 0, 0);
+    between(_gpu, dst, ds, dl, o, n, b, offset, row, image, 0, 0);
 }
-- (void)generateMipmapsForTexture:(id<MTLTexture>)t { if (t) bitten_metal_tex_mipmaps(&((BNMTLTexture *)t)->_tex); }
+- (void)generateMipmapsForTexture:(id<MTLTexture>)t {
+    if (_gpu && t) bitten_vulkan_mipmaps(_gpu, ((BNMTLTexture *)t)->_vk);
+    else if (t) bitten_metal_tex_mipmaps(&((BNMTLTexture *)t)->_tex);
+}
 - (void)synchronizeResource:(id<MTLResource>)r {}
 - (void)synchronizeTexture:(id<MTLTexture>)t slice:(NSUInteger)s level:(NSUInteger)l {}
 - (void)optimizeContentsForGPUAccess:(id<MTLTexture>)t {}
