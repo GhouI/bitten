@@ -65,7 +65,7 @@ def replace_trie(lib, trie):
     lib.write_bytes(data)
 
 
-def make_legacy_trie(lib, empty_edge_first):
+def make_legacy_trie(lib, shape):
     data = bytearray(lib.read_bytes())
     symtab, _ = locate_tables(data)
     symoff, nsyms, stroff, _ = symtab
@@ -82,7 +82,17 @@ def make_legacy_trie(lib, empty_edge_first):
 
     # Place the exact-name export _pick under an empty child edge of the
     # non-terminal _pick node, alongside the longer _pick_long child.
-    branch_edges = [(b"", 3), (b"_long", 2)] if empty_edge_first else [(b"_long", 2), (b"", 3)]
+    branch_edges = [(b"", 3), (b"_long", 2)] if shape == "first" else [(b"_long", 2), (b"", 3)]
+    if shape == "inner":
+        # fontconfig 2.13: an empty edge leads to a node with names below it.
+        nodes = [
+            (b"", [(b"_pi", 1)]),
+            (b"", [(b"zza", 4), (b"", 2)]),
+            (b"", [(b"ck", 3)]),
+            (term_bytes(b"_pick"), [(b"_long", 4)]),
+            (term_bytes(b"_pick_long"), []),
+        ]
+        return replace_trie(lib, encode_trie(nodes))
     trie = encode_trie([
         (b"", [(b"_pick", 1)]),          # 0: root
         (b"", branch_edges),             # 1: _pick (non-terminal)
@@ -135,14 +145,14 @@ def main():
         subprocess.run([*cc, tmp / "test.c", "-o", tmp / "test.o"], check=True)
         subprocess.run([*cc, tmp / "probe_bad.c", "-o", tmp / "probe_bad.o"], check=True)
 
-        for empty_first in (False, True):
-            lib = tmp / f"liblegacy_{int(empty_first)}.dylib"
-            exe = tmp / f"test_{int(empty_first)}"
+        for shape in ("last", "first", "inner"):
+            lib = tmp / f"liblegacy_{shape}.dylib"
+            exe = tmp / f"test_{shape}"
             subprocess.run([*ld, "-dylib", "-install_name", f"@loader_path/{lib.name}",
                             "-o", lib, tmp / "lib.o"], check=True)
             subprocess.run([*ld, "-e", "_main", "-L" + sdk, "-lSystem",
                             "-o", exe, tmp / "test.o", lib], check=True)
-            make_legacy_trie(lib, empty_edge_first=empty_first)
+            make_legacy_trie(lib, shape)
             subprocess.run([mrun, "--check", exe], check=True)
             subprocess.run([mrun, exe], check=True)
 

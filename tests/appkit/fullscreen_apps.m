@@ -29,6 +29,9 @@
 + (BOOL)canInitWithPasteboard:(NSPasteboard *)board;
 - (instancetype)initWithPasteboard:(NSPasteboard *)board;
 @end
+@interface NSColor (Test)
+- (NSString *)colorSpaceName;
+@end
 CFArrayRef CFBundleCopyBundleLocalizations(CFBundleRef);
 void *IONotificationPortCreate(uint32_t);
 CFRunLoopSourceRef IONotificationPortGetRunLoopSource(void *);
@@ -72,6 +75,9 @@ int main(void) {
         [board clearContents];
         [board setData:[rep representationUsingType:4 properties:@{}] forType:NSPasteboardTypePNG];
         CHECK([NSImage canInitWithPasteboard:board] && [[NSImage alloc] initWithPasteboard:board].size.width == 3);
+
+        CHECK([[NSColor labelColor].colorSpaceName isEqual:@"NSNamedColorSpace"]);
+        CHECK([[NSColor redColor].colorSpaceName isEqual:@"NSCalibratedRGBColorSpace"]);
 
         CFArrayRef localizations = CFBundleCopyBundleLocalizations(CFBundleGetMainBundle());
         if (localizations) CFRelease(localizations);

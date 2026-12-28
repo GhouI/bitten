@@ -100,6 +100,7 @@ void dx_run_initializers(void);
 int dx_is_macho_file(const char *path);
 const char *dx_loader_path(void);
 const char *dx_main_path(void);
+_Bool dx_main_imports(const char *name);
 const char *dx_stub_name(const void *p);
 const char *dx_stub_value_name(uintptr_t v);
 /* Start and size of a section of a loaded image, by section name (any segment). */
