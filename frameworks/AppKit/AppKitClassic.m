@@ -216,3 +216,42 @@ static NSButtonCell *shown(NSButtonCell *cell) { return (id)cell == NSNull.null 
 - (NSMenu *)searchMenuTemplate { return [(NSSearchFieldCell *)self.cell searchMenuTemplate]; }
 - (void)setSearchMenuTemplate:(NSMenu *)menu { [(NSSearchFieldCell *)self.cell setSearchMenuTemplate:menu]; }
 @end
+
+/* ---- controls --------------------------------------------------------------------- */
+
+@implementation NSControl (BittenClassic)
+- (float)floatValue { return (float)self.doubleValue; }
+- (void)setFloatValue:(float)v { self.doubleValue = v; }
+/* Drops the edit in progress, if there is one. */
+- (BOOL)abortEditing {
+    NSText *editor = [self currentEditor];
+    if (!editor) return NO;
+    [self.window makeFirstResponder:nil];
+    return YES;
+}
+@end
+
+/* ---- text layout -------------------------------------------------------------------- */
+
+@implementation NSLayoutManager (BittenClassic)
+- (NSInteger)typesetterBehavior { return [kept(self, @selector(typesetterBehavior)) integerValue]; }
+- (void)setTypesetterBehavior:(NSInteger)behavior { keep(self, @selector(typesetterBehavior), @(behavior)); }
+- (BOOL)usesScreenFonts { return [kept(self, @selector(usesScreenFonts)) boolValue]; }
+- (void)setUsesScreenFonts:(BOOL)flag { keep(self, @selector(usesScreenFonts), @(flag)); }
+@end
+@implementation NSParagraphStyle (BittenClassic)
+- (float)tighteningFactorForTruncation {
+    NSNumber *n = kept(self, @selector(tighteningFactorForTruncation));
+    return n ? n.floatValue : 0.05f;
+}
+@end
+@implementation NSMutableParagraphStyle (BittenClassic)
+- (void)setTighteningFactorForTruncation:(float)f { keep(self, @selector(tighteningFactorForTruncation), @(f)); }
+@end
+
+/* ---- menus and panels ----------------------------------------------------------------- */
+
+@implementation NSMenuItem (BittenClassic)
+- (BOOL)allowsKeyEquivalentWhenHidden { return [kept(self, @selector(allowsKeyEquivalentWhenHidden)) boolValue]; }
+- (void)setAllowsKeyEquivalentWhenHidden:(BOOL)flag { keep(self, @selector(allowsKeyEquivalentWhenHidden), @(flag)); }
+@end
