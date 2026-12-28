@@ -13,6 +13,7 @@
 #include <sys/sendfile.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/uio.h>
 #include <sys/xattr.h>
@@ -944,3 +945,55 @@ static int d_sendfile(int fd, int s, off_t offset, off_t *len, struct d_sf_hdtr 
     return rc;
 }
 DX_FN(sendfile);
+
+/* ---- files ---------------------------------------------------------------------- */
+
+/* RENAME_SWAP (2) and RENAME_EXCL (4) are Linux's RENAME_EXCHANGE and
+ * RENAME_NOREPLACE. */
+static int d_renamex_np(const char *from, const char *to, unsigned flags) {
+    char a[4096], b[4096];
+    const char *pa = dx_path(from, a, sizeof a), *pb = dx_path(to, b, sizeof b);
+    unsigned h = 0;
+    if (flags & 2) h |= 2;
+    if (flags & 4) h |= 1;
+    if (flags & ~6u) { dx_set_errno(22); return -1; }
+    return DX_RET((int)syscall(SYS_renameat2, AT_FDCWD, pa, AT_FDCWD, pb, h));
+}
+DX_FN(renamex_np);
+static int d_renameatx_np(int fromfd, const char *from, int tofd, const char *to, unsigned flags) {
+    if (fromfd == -2) fromfd = AT_FDCWD;                  /* Darwin's AT_FDCWD */
+    if (tofd == -2) tofd = AT_FDCWD;
+    char a[4096], b[4096];
+    const char *pa = dx_path(from, a, sizeof a), *pb = dx_path(to, b, sizeof b);
+    unsigned h = (flags & 2 ? 2u : 0u) | (flags & 4 ? 1u : 0u);
+    return DX_RET((int)syscall(SYS_renameat2, fromfd, pa, tofd, pb, h));
+}
+DX_FN(renameatx_np);
+
+/* mkdir -p. Returns 0, or an errno (Darwin's) rather than setting it;
+ * EEXIST when the whole path already exists as a directory. */
+static int mkpath_common(int dfd, const char *path, unsigned short mode) {
+    if (!path || !*path) return 2;                        /* ENOENT */
+    char buf[4096];
+    const char *mapped = (dfd == AT_FDCWD || path[0] == '/') ? dx_path(path, buf, sizeof buf) : path;
+    char p[4096];
+    size_t len = (size_t)snprintf(p, sizeof p, "%s", mapped);
+    if (len >= sizeof p) return 63;                       /* ENAMETOOLONG */
+    while (len > 1 && p[len - 1] == '/') p[--len] = 0;
+    struct stat st;
+    if (!fstatat(dfd, p, &st, 0)) return S_ISDIR(st.st_mode) ? 17 : 20;   /* EEXIST, ENOTDIR */
+    for (char *s = p + 1; *s; s++) {
+        if (*s != '/') continue;
+        *s = 0;
+        if (mkdirat(dfd, p, 0777) < 0 && errno != EEXIST) return dx_errno_to_darwin(errno);
+        *s = '/';
+    }
+    if (mkdirat(dfd, p, mode) < 0 && errno != EEXIST) return dx_errno_to_darwin(errno);
+    return 0;
+}
+static int d_mkpath_np(const char *path, unsigned short mode) { return mkpath_common(AT_FDCWD, path, mode); }
+DX_FN(mkpath_np);
+static int d_mkpathat_np(int dfd, const char *path, unsigned short mode) {
+    return mkpath_common(dfd == -2 ? AT_FDCWD : dfd, path, mode);
+}
+DX_FN(mkpathat_np);

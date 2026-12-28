@@ -229,3 +229,7 @@ static int d___sandbox_ms(const char *policy, int call, void *argument) {
     return DX_RET(-1);
 }
 DX_FN(__sandbox_ms);
+
+/* The main thread runs at user-interactive QoS on macOS. */
+static unsigned d_qos_class_main(void) { return 0x21; }
+DX_FN(qos_class_main);

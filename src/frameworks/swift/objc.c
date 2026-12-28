@@ -8,7 +8,7 @@
  * lazily like any other class. SwiftObject's memory-management methods use
  * Swift reference counting, so objc_msgSend(-retain), objc_retain (which
  * sees a class with custom retain/release and sends the message), autorelease
- * pools and __weak variables all end up in heap.c. */
+ * pools and __weak variables all end up in heap.c and weak.c. */
 #define _GNU_SOURCE
 #include <stdlib.h>
 #include <string.h>

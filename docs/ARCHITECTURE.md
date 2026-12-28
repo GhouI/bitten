@@ -26,7 +26,8 @@ those requests in user space.
 
 ## The loader (`src/loader`)
 
-`loader.c` does what dyld does for a process:
+`loader.c` and the files beside it (`fixups.c`, `symbols.c`, `paths.c`,
+`sections.c`, `stubs.c`, `images.c`) do what dyld does for a process:
 
 1. **Picks the x86-64 slice** of a universal ("fat") file.
 2. **Maps the segments.** The main executable goes at its linked address

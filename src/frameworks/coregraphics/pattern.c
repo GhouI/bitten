@@ -1,4 +1,4 @@
-/* CoreGraphics: patterns. Contexts paint with them in context.c. */
+/* CoreGraphics: patterns. Contexts paint with them in context_draw.c. */
 #include "cg.h"
 
 /* ---- patterns -------------------------------------------------------------- */

@@ -156,7 +156,7 @@ int main(void) {
     resp t3 = swift_getTupleTypeMetadata(0, 3, els, NULL, NULL);
     CHECK(VWT(t3.m)->size == 16 && swift_getTupleTypeMetadata(0, 3, els, NULL, NULL).m == t3.m);
     copies = destroys = 0;
-    unsigned long x[2] = {0x500000001ul, 9}, y[2];
+    unsigned long x[2] = {0x500000001ul, 9}, y[2] = {0}; /* y[0] has padding, which no copy writes */
     VWT(t3.m)->init_copy(y, x, t3.m);
     VWT(t3.m)->assign_copy(y, x, t3.m);
     VWT(t3.m)->destroy(y, t3.m);

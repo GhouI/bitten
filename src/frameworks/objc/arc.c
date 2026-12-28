@@ -1,13 +1,12 @@
 /* Objective-C object lifetime: reference counts, weak references,
- * autorelease pools, the ARC entry points the compiler emits, associated
- * objects, property accessors' helpers, @synchronized, and NSObject. */
+ * associated objects, destruction, autorelease pools and the ARC entry
+ * points the compiler emits. */
 #define _GNU_SOURCE
 #include <stdlib.h>
 #include <malloc.h>
-#include <stdbool.h>
 #include <string.h>
 
-#include "objc_internal.h"
+#include "arc_internal.h"
 
 /* ---- side table -----------------------------------------------------------
  * Reference counts live outside the objects, in sharded hash tables keyed by
@@ -221,7 +220,6 @@ static id store_weak(id *location, id obj) {
     return obj;
 }
 
-
 static void weak_clear(id obj) {
     pthread_mutex_lock(&weak_lock);
     for (struct weak_ref **pp = &weak_table[weak_bucket(obj)]; *pp;) {
@@ -247,10 +245,6 @@ void dx_objc_weak_referent_dying(void *obj) {
     shard_unlock(s);
     if (weak) weak_clear(obj);
 }
-
-static id d_objc_retain(id obj);
-static void d_objc_release(id obj);
-static id d_objc_autorelease(id obj);
 
 static id d_objc_storeWeak(id *location, id obj) { return store_weak(location, obj); }
 DX_FN(objc_storeWeak);
@@ -521,19 +515,15 @@ DX_FN(object_copy);
 
 /* ---- retain / release entry points ---------------------------------------- */
 
-static id ns_retain(id self, SEL _cmd);
-static void ns_release(id self, SEL _cmd);
-static id ns_autorelease(id self, SEL _cmd);
-
 /* Does this class use NSObject's own retain/release? */
 static int default_rr(Class cls);
 static int custom_rr(Class c) { return !default_rr(c); }
 static int default_rr(Class cls) {
     struct class_rw *rw = RW(cls);
     if (!rw->rr_state) {
-        int custom = class_lookup_imp(cls, SEL_retain) != (IMP)ns_retain ||
-                     class_lookup_imp(cls, SEL_release) != (IMP)ns_release ||
-                     class_lookup_imp(cls, SEL_autorelease) != (IMP)ns_autorelease;
+        int custom = class_lookup_imp(cls, SEL_retain) != (IMP)dx_objc_ns_retain ||
+                     class_lookup_imp(cls, SEL_release) != (IMP)dx_objc_ns_release ||
+                     class_lookup_imp(cls, SEL_autorelease) != (IMP)dx_objc_ns_autorelease;
         rw->rr_state = custom ? 2 : 1;
     }
     return rw->rr_state == 1;
@@ -544,7 +534,7 @@ static void zombie(id obj, const char *what) {
     fprintf(stderr, "bitten: %s of freed %s %p\n", what, class_name(((Class *)obj)[1]), (void *)obj);
     abort();
 }
-static id d_objc_retain(id obj) {
+id d_objc_retain(id obj) {
     if (!obj || ((uintptr_t)obj & 1)) return obj;
     Class c = obj->isa;
     if ((uintptr_t)c == 0xddddddddddddddddull) zombie(obj, "retain");
@@ -552,7 +542,7 @@ static id d_objc_retain(id obj) {
     return MSG(id, id, SEL)(obj, SEL_retain);
 }
 DX_FN(objc_retain);
-static void d_objc_release(id obj) {
+void d_objc_release(id obj) {
     if (!obj || ((uintptr_t)obj & 1)) return;
     Class c = obj->isa;
     if (class_realized(c) && default_rr(c)) root_release(obj);
@@ -570,7 +560,7 @@ struct pool {
     size_t depth; /* number of pools pushed */
 };
 static __thread struct pool tls_pool;
-static pthread_key_t pool_key;
+pthread_key_t dx_objc_pool_key;
 #define POOL_MARK ((id)(uintptr_t)-1)
 
 static void pool_push_obj(struct pool *p, id obj) {
@@ -583,7 +573,7 @@ static void pool_push_obj(struct pool *p, id obj) {
 
 static void *d_objc_autoreleasePoolPush(void) {
     struct pool *p = &tls_pool;
-    if (!p->cap) pthread_setspecific(pool_key, p);
+    if (!p->cap) pthread_setspecific(dx_objc_pool_key, p);
     pool_push_obj(p, POOL_MARK);
     p->depth++;
     return (void *)(uintptr_t)p->count; /* token: index just past the mark */
@@ -613,7 +603,7 @@ static void d_objc_autoreleasePoolPop(void *token) {
 DX_FN(objc_autoreleasePoolPop);
 DX_EXPORT("__objc_autoreleasePoolPop", d_objc_autoreleasePoolPop);
 
-static void pool_thread_exit(void *arg) {
+void dx_objc_pool_thread_exit(void *arg) {
     struct pool *p = arg;
     pool_drain_to(p, 0);
     free(p->objs);
@@ -621,12 +611,12 @@ static void pool_thread_exit(void *arg) {
     p->cap = 0;
 }
 
-static id d_objc_autorelease(id obj) {
+id d_objc_autorelease(id obj) {
     if (!obj || ((uintptr_t)obj & 1)) return obj;
     Class c = obj->isa;
     if (class_realized(c) && !default_rr(c)) return MSG(id, id, SEL)(obj, SEL_autorelease);
     struct pool *p = &tls_pool;
-    if (!p->cap) pthread_setspecific(pool_key, p);
+    if (!p->cap) pthread_setspecific(dx_objc_pool_key, p);
     /* with no pool in place the object waits for thread exit */
     pool_push_obj(p, obj);
     return obj;
@@ -636,7 +626,7 @@ void *dx_objc_autorelease(void *obj) { return d_objc_autorelease(obj); }
 
 id root_autorelease(id obj) {
     struct pool *p = &tls_pool;
-    if (!p->cap) pthread_setspecific(pool_key, p);
+    if (!p->cap) pthread_setspecific(dx_objc_pool_key, p);
     pool_push_obj(p, obj);
     return obj;
 }
@@ -764,535 +754,3 @@ static char d_objc_opt_respondsToSelector(id obj, SEL sel) {
     return obj ? MSG(char, id, SEL, SEL)(obj, SEL_respondsToSelector, sel) : 0;
 }
 DX_FN(objc_opt_respondsToSelector);
-
-/* ---- property helpers ------------------------------------------------------ */
-
-#define PROP_LOCKS 64
-static pthread_mutex_t prop_locks[PROP_LOCKS];
-static pthread_mutex_t *prop_lock(void *slot) { return &prop_locks[((uintptr_t)slot >> 4) % PROP_LOCKS]; }
-
-static id d_objc_getProperty(id self, SEL _cmd, ptrdiff_t offset, char atomic) {
-    (void)_cmd;
-    id *slot = (id *)((char *)self + offset);
-    if (!atomic) return *slot;
-    pthread_mutex_lock(prop_lock(slot));
-    id value = d_objc_retain(*slot);
-    pthread_mutex_unlock(prop_lock(slot));
-    return d_objc_autorelease(value);
-}
-DX_FN(objc_getProperty);
-
-static void set_property(id self, ptrdiff_t offset, id value, int atomic, int copy) {
-    id *slot = (id *)((char *)self + offset);
-    id keep;
-    if (copy == 1) keep = value ? MSG(id, id, SEL, void *)(value, SEL_copyWithZone, NULL) : NULL;
-    else if (copy == 2) keep = value ? MSG(id, id, SEL, void *)(value, SEL_mutableCopyWithZone, NULL) : NULL;
-    else {
-        if (*slot == value) return;
-        keep = d_objc_retain(value);
-    }
-    id old;
-    if (atomic) {
-        pthread_mutex_lock(prop_lock(slot));
-        old = *slot;
-        *slot = keep;
-        pthread_mutex_unlock(prop_lock(slot));
-    } else {
-        old = *slot;
-        *slot = keep;
-    }
-    d_objc_release(old);
-}
-static void d_objc_setProperty(id self, SEL _cmd, ptrdiff_t offset, id value, char atomic, signed char copy) {
-    (void)_cmd;
-    set_property(self, offset, value, atomic, copy);
-}
-DX_FN(objc_setProperty);
-static void d_objc_setProperty_atomic(id self, SEL _cmd, id value, ptrdiff_t offset) { (void)_cmd; set_property(self, offset, value, 1, 0); }
-DX_FN(objc_setProperty_atomic);
-static void d_objc_setProperty_nonatomic(id self, SEL _cmd, id value, ptrdiff_t offset) { (void)_cmd; set_property(self, offset, value, 0, 0); }
-DX_FN(objc_setProperty_nonatomic);
-static void d_objc_setProperty_atomic_copy(id self, SEL _cmd, id value, ptrdiff_t offset) { (void)_cmd; set_property(self, offset, value, 1, 1); }
-DX_FN(objc_setProperty_atomic_copy);
-static void d_objc_setProperty_nonatomic_copy(id self, SEL _cmd, id value, ptrdiff_t offset) { (void)_cmd; set_property(self, offset, value, 0, 1); }
-DX_FN(objc_setProperty_nonatomic_copy);
-static void d_objc_copyStruct(void *dest, const void *src, ptrdiff_t size, char atomic, char strong) {
-    (void)strong;
-    if (atomic) {
-        pthread_mutex_t *l1 = prop_lock((void *)src), *l2 = prop_lock(dest);
-        if (l1 == l2) {
-            pthread_mutex_lock(l1);
-            memmove(dest, src, (size_t)size);
-            pthread_mutex_unlock(l1);
-        } else {
-            if (l1 > l2) { pthread_mutex_t *tmp = l1; l1 = l2; l2 = tmp; }
-            pthread_mutex_lock(l1);
-            pthread_mutex_lock(l2);
-            memmove(dest, src, (size_t)size);
-            pthread_mutex_unlock(l2);
-            pthread_mutex_unlock(l1);
-        }
-        return;
-    }
-    memmove(dest, src, (size_t)size);
-}
-DX_FN(objc_copyStruct);
-
-/* ---- @synchronized ---------------------------------------------------------- */
-
-struct sync_node {
-    struct sync_node *next;
-    id obj;
-    pthread_mutex_t lock;
-    int users;
-};
-static struct sync_node *sync_nodes;
-static pthread_mutex_t sync_table_lock = PTHREAD_MUTEX_INITIALIZER;
-
-static int d_objc_sync_enter(id obj) {
-    if (!obj) return 0;
-    pthread_mutex_lock(&sync_table_lock);
-    struct sync_node *n = sync_nodes, *spare = NULL;
-    for (; n; n = n->next) {
-        if (n->obj == obj) break;
-        if (!n->users && !spare) spare = n;
-    }
-    if (!n) {
-        n = spare;
-        if (!n) {
-            n = calloc(1, sizeof *n);
-            pthread_mutexattr_t a;
-            pthread_mutexattr_init(&a);
-            pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
-            pthread_mutex_init(&n->lock, &a);
-            n->next = sync_nodes;
-            sync_nodes = n;
-        }
-        n->obj = obj;
-    }
-    n->users++;
-    pthread_mutex_unlock(&sync_table_lock);
-    pthread_mutex_lock(&n->lock);
-    return 0;
-}
-DX_FN(objc_sync_enter);
-static int d_objc_sync_exit(id obj) {
-    if (!obj) return 0;
-    pthread_mutex_lock(&sync_table_lock);
-    struct sync_node *n = sync_nodes;
-    while (n && n->obj != obj) n = n->next;
-    if (n) {
-        pthread_mutex_unlock(&n->lock);
-        if (!--n->users) n->obj = NULL;
-    }
-    pthread_mutex_unlock(&sync_table_lock);
-    return n ? 0 : -1;
-}
-DX_FN(objc_sync_exit);
-
-/* ---- exceptions and misc ---------------------------------------------------- */
-
-/* Objective-C exceptions are C++ exceptions whose object is one retained
- * `id` and whose type record names the class. Every such record, the
- * compiler's included, has this vtable, and dx_cxx_can_catch recognises it. */
-struct ehtype {
-    void **vtable;
-    const char *name;
-    Class cls;
-};
-struct thrown {
-    id object;
-    struct ehtype type;
-};
-static bool ehtype_no(const void *self) { (void)self; return false; }
-void *dx_objc_ehtype_vtable[8] = {NULL, NULL, ehtype_no, ehtype_no, ehtype_no, ehtype_no, ehtype_no, ehtype_no};
-DX_EXPORT("_objc_ehtype_vtable", dx_objc_ehtype_vtable);
-static const struct ehtype ehtype_id = {&dx_objc_ehtype_vtable[2], "id", NULL};
-DX_EXPORT("_OBJC_EHTYPE_id", &ehtype_id);
-
-bool dx_objc_can_catch(const struct ehtype *catches, const struct ehtype *thrown, void **object) {
-    if (thrown->vtable != &dx_objc_ehtype_vtable[2]) return false;
-    id exception = *(id *)*object;
-    if (catches != &ehtype_id) {
-        Class cls = exception ? objc_class_of(exception) : NULL;
-        while (cls && cls != catches->cls) cls = cls->superclass;
-        if (!cls) return false;
-    }
-    *object = exception;
-    return true;
-}
-
-static void destroy_thrown(void *object) { d_objc_release(((struct thrown *)object)->object); }
-static void d_objc_exception_throw(id exception) {
-    struct thrown *t = dx_cxa_allocate_exception(sizeof *t);
-    t->object = d_objc_retain(exception);
-    Class cls = exception ? objc_class_of(exception) : NULL;
-    t->type = (struct ehtype){&dx_objc_ehtype_vtable[2], cls ? class_name(cls) : "nil", cls};
-    if (dx_verbose >= 1) {
-        id why = NULL;
-        char (*responds)(Class, dx_sel) = dx_registry_lookup("_class_respondsToSelector");
-        if (cls && responds(cls, dx_sel_register("reason"))) why = MSG(id, id, dx_sel)(exception, dx_sel_register("reason"));
-        const char *text = why ? MSG(const char *, id, dx_sel)(why, dx_sel_register("UTF8String")) : NULL;
-        dx_log(1, "objc: throwing %s: %s", t->type.name, text ? text : "");
-    }
-    dx_cxa_throw(t, &t->type, destroy_thrown);
-}
-DX_FN(objc_exception_throw);
-DX_EXPORT("_objc_exception_rethrow", dx_cxa_rethrow);
-DX_EXPORT("_objc_begin_catch", dx_cxa_begin_catch);
-DX_EXPORT("_objc_end_catch", dx_cxa_end_catch);
-
-typedef void (*uncaught_handler)(id);
-static uncaught_handler uncaught;
-static void report_uncaught(void *object) {
-    if (uncaught) uncaught(object);
-}
-static uncaught_handler d_objc_setUncaughtExceptionHandler(uncaught_handler f) {
-    uncaught_handler old = uncaught;
-    uncaught = f;
-    dx_cxx_set_objc_uncaught(report_uncaught);
-    return old;
-}
-DX_FN(objc_setUncaughtExceptionHandler);
-
-static void d_objc_terminate(void) {
-    void (*terminate)(void) = dx_registry_lookup("__ZSt9terminatev");
-    terminate();
-}
-DX_FN(objc_terminate);
-static void (*enumeration_mutation)(id);
-static void d_objc_setEnumerationMutationHandler(void (*f)(id)) { enumeration_mutation = f; }
-DX_FN(objc_setEnumerationMutationHandler);
-static void d_objc_enumerationMutation(id obj) {
-    if (enumeration_mutation) enumeration_mutation(obj);
-    dx_fatal("objc: collection %p of class %s was mutated while being enumerated", (void *)obj,
-             obj ? class_name(objc_class_of(obj)) : "nil");
-}
-DX_FN(objc_enumerationMutation);
-
-/* ---- NSObject ---------------------------------------------------------------- */
-
-struct objc_class dx_NSObject_class, dx_NSObject_meta;
-DX_EXPORT("_OBJC_CLASS_$_NSObject", &dx_NSObject_class);
-DX_EXPORT("_OBJC_METACLASS_$_NSObject", &dx_NSObject_meta);
-static int32_t nsobject_isa_offset = 0;
-DX_EXPORT("_OBJC_IVAR_$_NSObject.isa", &nsobject_isa_offset);
-
-/* NSProxy is an independent root class conforming to <NSObject>: it shares
- * runtime object lifetime operations without inheriting NSObject's methods. */
-struct objc_class dx_NSProxy_class, dx_NSProxy_meta;
-DX_EXPORT("_OBJC_CLASS_$_NSProxy", &dx_NSProxy_class);
-DX_EXPORT("_OBJC_METACLASS_$_NSProxy", &dx_NSProxy_meta);
-static int32_t nsproxy_isa_offset = 0;
-DX_EXPORT("_OBJC_IVAR_$_NSProxy.isa", &nsproxy_isa_offset);
-
-static id ns_retain(id self, SEL _cmd) { (void)_cmd; return root_retain(self); }
-static void ns_release(id self, SEL _cmd) { (void)_cmd; root_release(self); }
-static id ns_autorelease(id self, SEL _cmd) { (void)_cmd; return root_autorelease(self); }
-static unsigned long ns_retainCount(id self, SEL _cmd) { (void)_cmd; return root_retain_count(self); }
-static void ns_dealloc(id self, SEL _cmd) { (void)_cmd; object_dispose_impl(self); }
-static id ns_alloc(id self, SEL _cmd) { (void)_cmd; return class_create_instance((Class)self, 0); }
-static id ns_allocWithZone(id self, SEL _cmd, void *zone) { (void)_cmd; (void)zone; return class_create_instance((Class)self, 0); }
-static id ns_init(id self, SEL _cmd) { (void)_cmd; return self; }
-static id ns_new(id self, SEL _cmd) {
-    (void)_cmd;
-    id obj = MSG(id, id, SEL)(self, SEL_alloc);
-    return obj ? MSG(id, id, SEL)(obj, SEL_init) : NULL;
-}
-static id ns_self(id self, SEL _cmd) { (void)_cmd; return self; }
-static Class ns_class(id self, SEL _cmd) { (void)_cmd; return objc_class_of(self); }
-static Class ns_class_cls(id self, SEL _cmd) { (void)_cmd; return (Class)self; }
-static Class ns_superclass(id self, SEL _cmd) { (void)_cmd; return objc_class_of(self)->superclass; }
-static Class ns_superclass_cls(id self, SEL _cmd) { (void)_cmd; return ((Class)self)->superclass; }
-static char ns_isKindOfClass(id self, SEL _cmd, Class cls) {
-    (void)_cmd;
-    for (Class c = objc_class_of(self); c; c = c->superclass)
-        if (c == cls) return 1;
-    return 0;
-}
-static char ns_isMemberOfClass(id self, SEL _cmd, Class cls) { (void)_cmd; return objc_class_of(self) == cls; }
-static char ns_isSubclassOfClass(id self, SEL _cmd, Class cls) {
-    (void)_cmd;
-    for (Class c = (Class)self; c; c = c->superclass)
-        if (c == cls) return 1;
-    return 0;
-}
-static char ns_respondsToSelector(id self, SEL _cmd, SEL sel) {
-    (void)_cmd;
-    return sel && class_lookup_imp(objc_class_of(self), sel) != NULL;
-}
-static char ns_instancesRespondToSelector(id self, SEL _cmd, SEL sel) {
-    (void)_cmd;
-    return sel && class_lookup_imp((Class)self, sel) != NULL;
-}
-static char class_conforms(Class cls, void *proto) {
-    char (*conforms)(Class, void *) = dx_registry_lookup("_class_conformsToProtocol");
-    for (Class c = cls; c; c = c->superclass)
-        if (conforms(c, proto)) return 1;
-    return 0;
-}
-static char ns_conformsToProtocol(id self, SEL _cmd, void *proto) { (void)_cmd; return class_conforms(objc_class_of(self), proto); }
-static char ns_conformsToProtocol_cls(id self, SEL _cmd, void *proto) { (void)_cmd; return class_conforms((Class)self, proto); }
-static char ns_isEqual(id self, SEL _cmd, id other) { (void)_cmd; return self == other; }
-static unsigned long ns_hash(id self, SEL _cmd) { (void)_cmd; return (unsigned long)(uintptr_t)self >> 4; }
-static char ns_isProxy(id self, SEL _cmd) { (void)self; (void)_cmd; return 0; }
-static char nsproxy_isProxy(id self, SEL _cmd) { (void)self; (void)_cmd; return 1; }
-static void *ns_zone(id self, SEL _cmd) { (void)self; (void)_cmd; return NULL; }
-static id ns_copy(id self, SEL _cmd) { (void)_cmd; return MSG(id, id, SEL, void *)(self, SEL_copyWithZone, NULL); }
-static id ns_mutableCopy(id self, SEL _cmd) { (void)_cmd; return MSG(id, id, SEL, void *)(self, SEL_mutableCopyWithZone, NULL); }
-static id ns_copyWithZone_cls(id self, SEL _cmd, void *z) { (void)_cmd; (void)z; return self; }
-static id ns_performSelector(id self, SEL _cmd, SEL sel) { (void)_cmd; return MSG(id, id, SEL)(self, sel); }
-static id ns_performSelector1(id self, SEL _cmd, SEL sel, id a) { (void)_cmd; return MSG(id, id, SEL, id)(self, sel, a); }
-static id ns_performSelector2(id self, SEL _cmd, SEL sel, id a, id b) { (void)_cmd; return MSG(id, id, SEL, id, id)(self, sel, a, b); }
-static IMP ns_methodForSelector(id self, SEL _cmd, SEL sel) { (void)_cmd; return class_lookup_imp(objc_class_of(self), sel); }
-static IMP ns_instanceMethodForSelector(id self, SEL _cmd, SEL sel) { (void)_cmd; return class_lookup_imp((Class)self, sel); }
-static void ns_nothing(id self, SEL _cmd) { (void)self; (void)_cmd; }
-static char ns_no(id self, SEL _cmd, SEL sel) { (void)self; (void)_cmd; (void)sel; return 0; }
-static id ns_nil1(id self, SEL _cmd, SEL sel) { (void)self; (void)_cmd; (void)sel; return NULL; }
-static id ns_description(id self, SEL _cmd) { (void)self; (void)_cmd; return NULL; /* needs NSString: Foundation */ }
-int dx_objc_stub_message(Class cls, int meta, SEL sel);
-static void ns_doesNotRecognizeSelector(id self, SEL _cmd, SEL sel) {
-    (void)_cmd;
-    Class cls = objc_class_of(self);
-    int meta = class_realized(cls) && class_is_meta(cls);
-    if (dx_objc_stub_message(meta ? (Class)self : cls, meta, sel)) return;
-    dx_fatal("objc: %c[%s %s]: unrecognized selector sent to %s %p",
-             meta ? '+' : '-', class_name(meta ? (Class)self : cls), sel,
-             meta ? "class" : "instance", (void *)self);
-}
-
-/* Block classes: blocks are objects and answer the memory-management
- * messages by using the Blocks runtime. */
-extern void *dx_NSConcreteStackBlock[32], *dx_NSConcreteMallocBlock[32], *dx_NSConcreteGlobalBlock[32];
-extern void *(*dx_block_retain_object)(void *);
-extern void (*dx_block_release_object)(void *);
-static id block_retain(id self, SEL _cmd) { (void)_cmd; return dx_block_copy(self); }
-static void block_release(id self, SEL _cmd) { (void)_cmd; dx_block_release(self); }
-static id block_copy(id self, SEL _cmd) { (void)_cmd; return dx_block_copy(self); }
-static id block_copyWithZone(id self, SEL _cmd, void *z) { (void)_cmd; (void)z; return dx_block_copy(self); }
-static id block_autorelease(id self, SEL _cmd) { (void)_cmd; return root_autorelease(self); }
-static void *block_retain_object(void *o) { return d_objc_retain(o); }
-static void block_release_object(void *o) { d_objc_release(o); }
-
-/* OS objects (dispatch, xpc): retain/release are provided by their library. */
-static Class os_object_class;
-static struct class_rw *os_rw(id self) {
-    for (Class c = objc_class_of(self); c; c = c->superclass)
-        if (RW(c)->os_retain) return RW(c);
-    return NULL;
-}
-static id os_retain(id self, SEL _cmd) {
-    (void)_cmd;
-    struct class_rw *rw = os_rw(self);
-    return rw ? rw->os_retain(self) : self;
-}
-static void os_release(id self, SEL _cmd) {
-    (void)_cmd;
-    struct class_rw *rw = os_rw(self);
-    if (rw) rw->os_release(self);
-}
-static void os_dealloc(id self, SEL _cmd) { (void)self; (void)_cmd; }
-
-void dx_objc_register_class(Class cls);
-
-/* The same, building the class pair in storage the caller exports (as
- * _OBJC_CLASS_$_<name>), for OS object classes Swift code refers to by
- * symbol. Call once, early. */
-void *dx_os_object_class_in(void *storage, void *meta_storage, const char *name, void *(*retain)(void *),
-                            void (*release)(void *)) {
-    Class c = make_class((Class)storage, (Class)meta_storage, os_object_class, name, 0);
-    dx_objc_register_class(c);
-    RW(c)->os_retain = retain;
-    RW(c)->os_release = release;
-    return c;
-}
-
-/* As dx_os_object_class_in, under a named superclass (which must exist).
- * For the dispatch classes Swift refers to by symbol (src/frameworks/
- * dispatch/swift_classes.c), whose hierarchy is OS_dispatch_object ->
- * OS_dispatch_queue... */
-void *dx_os_object_class_in_super(void *storage, void *meta_storage, const char *name,
-                                  const char *super_name, void *(*retain)(void *),
-                                  void (*release)(void *)) {
-    Class super = super_name ? (Class)dx_objc_lookup_class(super_name) : NULL;
-    Class c = make_class((Class)storage, (Class)meta_storage, super ? super : os_object_class, name, 0);
-    dx_objc_register_class(c);
-    RW(c)->os_retain = retain;
-    RW(c)->os_release = release;
-    return c;
-}
-
-void *dx_os_object_class(const char *name, const char *super_name, void *(*retain)(void *),
-                         void (*release)(void *)) {
-    Class c = (Class)dx_objc_lookup_class(name);
-    if (!c) {
-        Class super = super_name ? (Class)dx_objc_lookup_class(super_name) : NULL;
-        if (super_name && !super) super = dx_os_object_class(super_name, NULL, retain, release);
-        c = make_class(NULL, NULL, super ? super : os_object_class, name, 0);
-        dx_objc_register_class(c);
-    }
-    if (retain && !RW(c)->os_retain) {
-        RW(c)->os_retain = retain;
-        RW(c)->os_release = release;
-    }
-    return c;
-}
-
-void dx_objc_arc_init(void) {
-    for (int i = 0; i < PROP_LOCKS; i++) pthread_mutex_init(&prop_locks[i], NULL);
-    pthread_key_create(&pool_key, pool_thread_exit);
-
-    Class ns = make_class(&dx_NSObject_class, &dx_NSObject_meta, NULL, "NSObject", 0);
-    Class meta = ns->isa;
-#define I(sel, fn, types) add_method(ns, sel, (IMP)fn, types)
-#define C(sel, fn, types) add_method(meta, sel, (IMP)fn, types)
-    I("retain", ns_retain, "@16@0:8");
-    I("release", ns_release, "Vv16@0:8");
-    I("autorelease", ns_autorelease, "@16@0:8");
-    I("retainCount", ns_retainCount, "Q16@0:8");
-    I("dealloc", ns_dealloc, "v16@0:8");
-    I("init", ns_init, "@16@0:8");
-    I("self", ns_self, "@16@0:8");
-    I("class", ns_class, "#16@0:8");
-    I("superclass", ns_superclass, "#16@0:8");
-    I("isKindOfClass:", ns_isKindOfClass, "c24@0:8#16");
-    I("isMemberOfClass:", ns_isMemberOfClass, "c24@0:8#16");
-    I("respondsToSelector:", ns_respondsToSelector, "c24@0:8:16");
-    I("conformsToProtocol:", ns_conformsToProtocol, "c24@0:8@16");
-    I("isEqual:", ns_isEqual, "c24@0:8@16");
-    I("hash", ns_hash, "Q16@0:8");
-    I("isProxy", ns_isProxy, "c16@0:8");
-    I("zone", ns_zone, "^v16@0:8");
-    I("copy", ns_copy, "@16@0:8");
-    I("mutableCopy", ns_mutableCopy, "@16@0:8");
-    I("performSelector:", ns_performSelector, "@24@0:8:16");
-    I("performSelector:withObject:", ns_performSelector1, "@32@0:8:16@24");
-    I("performSelector:withObject:withObject:", ns_performSelector2, "@40@0:8:16@24@32");
-    I("methodForSelector:", ns_methodForSelector, "^?24@0:8:16");
-    I("doesNotRecognizeSelector:", ns_doesNotRecognizeSelector, "v24@0:8:16");
-    I("forwardingTargetForSelector:", ns_nil1, "@24@0:8:16");
-    I("description", ns_description, "@16@0:8");
-    I("debugDescription", ns_description, "@16@0:8");
-    I("finalize", ns_nothing, "v16@0:8");
-    C("alloc", ns_alloc, "@16@0:8");
-    C("allocWithZone:", ns_allocWithZone, "@24@0:8^v16");
-    C("new", ns_new, "@16@0:8");
-    C("load", ns_nothing, "v16@0:8");
-    C("initialize", ns_nothing, "v16@0:8");
-    C("self", ns_self, "@16@0:8");
-    C("class", ns_class_cls, "#16@0:8");
-    C("superclass", ns_superclass_cls, "#16@0:8");
-    C("isSubclassOfClass:", ns_isSubclassOfClass, "c24@0:8#16");
-    C("isKindOfClass:", ns_isKindOfClass, "c24@0:8#16");
-    C("respondsToSelector:", ns_respondsToSelector, "c24@0:8:16");
-    C("instancesRespondToSelector:", ns_instancesRespondToSelector, "c24@0:8:16");
-    C("instanceMethodForSelector:", ns_instanceMethodForSelector, "^?24@0:8:16");
-    C("conformsToProtocol:", ns_conformsToProtocol_cls, "c24@0:8@16");
-    C("resolveInstanceMethod:", ns_no, "c24@0:8:16");
-    C("resolveClassMethod:", ns_no, "c24@0:8:16");
-    C("retain", ns_self, "@16@0:8");
-    C("release", ns_nothing, "Vv16@0:8");
-    C("autorelease", ns_self, "@16@0:8");
-    C("copy", ns_self, "@16@0:8");
-    C("copyWithZone:", ns_copyWithZone_cls, "@24@0:8^v16");
-    C("isEqual:", ns_isEqual, "c24@0:8@16");
-    C("hash", ns_hash, "Q16@0:8");
-    C("description", ns_description, "@16@0:8");
-    C("debugDescription", ns_description, "@16@0:8");
-#undef I
-#undef C
-    dx_objc_register_class(ns);
-
-    Class proxy = make_class(&dx_NSProxy_class, &dx_NSProxy_meta, NULL, "NSProxy", 0);
-#define I(sel, fn, types) add_method(proxy, sel, (IMP)fn, types)
-#define C(sel, fn, types) add_method(proxy->isa, sel, (IMP)fn, types)
-    I("retain", ns_retain, "@16@0:8");
-    I("release", ns_release, "Vv16@0:8");
-    I("autorelease", ns_autorelease, "@16@0:8");
-    I("retainCount", ns_retainCount, "Q16@0:8");
-    I("dealloc", ns_dealloc, "v16@0:8");
-    I("finalize", ns_nothing, "v16@0:8");
-    I("self", ns_self, "@16@0:8");
-    I("class", ns_class, "#16@0:8");
-    I("superclass", ns_superclass, "#16@0:8");
-    I("isKindOfClass:", ns_isKindOfClass, "c24@0:8#16");
-    I("isMemberOfClass:", ns_isMemberOfClass, "c24@0:8#16");
-    I("respondsToSelector:", ns_respondsToSelector, "c24@0:8:16");
-    I("conformsToProtocol:", ns_conformsToProtocol, "c24@0:8@16");
-    I("isEqual:", ns_isEqual, "c24@0:8@16");
-    I("hash", ns_hash, "Q16@0:8");
-    I("isProxy", nsproxy_isProxy, "c16@0:8");
-    I("zone", ns_zone, "^v16@0:8");
-    I("performSelector:", ns_performSelector, "@24@0:8:16");
-    I("performSelector:withObject:", ns_performSelector1, "@32@0:8:16@24");
-    I("performSelector:withObject:withObject:", ns_performSelector2, "@40@0:8:16@24@32");
-    I("doesNotRecognizeSelector:", ns_doesNotRecognizeSelector, "v24@0:8:16");
-    I("forwardingTargetForSelector:", ns_nil1, "@24@0:8:16");
-    I("description", ns_description, "@16@0:8");
-    I("debugDescription", ns_description, "@16@0:8");
-    C("alloc", ns_alloc, "@16@0:8");
-    C("allocWithZone:", ns_allocWithZone, "@24@0:8^v16");
-    C("load", ns_nothing, "v16@0:8");
-    C("initialize", ns_nothing, "v16@0:8");
-    C("self", ns_self, "@16@0:8");
-    C("class", ns_class_cls, "#16@0:8");
-    C("superclass", ns_superclass_cls, "#16@0:8");
-    C("isSubclassOfClass:", ns_isSubclassOfClass, "c24@0:8#16");
-    C("isKindOfClass:", ns_isKindOfClass, "c24@0:8#16");
-    C("isMemberOfClass:", ns_isMemberOfClass, "c24@0:8#16");
-    C("conformsToProtocol:", ns_conformsToProtocol_cls, "c24@0:8@16");
-    C("respondsToSelector:", ns_respondsToSelector, "c24@0:8:16");
-    C("instancesRespondToSelector:", ns_instancesRespondToSelector, "c24@0:8:16");
-    C("resolveInstanceMethod:", ns_no, "c24@0:8:16");
-    C("resolveClassMethod:", ns_no, "c24@0:8:16");
-    C("retain", ns_self, "@16@0:8");
-    C("release", ns_nothing, "Vv16@0:8");
-    C("autorelease", ns_self, "@16@0:8");
-    C("copy", ns_self, "@16@0:8");
-    C("copyWithZone:", ns_copyWithZone_cls, "@24@0:8^v16");
-    C("isEqual:", ns_isEqual, "c24@0:8@16");
-    C("hash", ns_hash, "Q16@0:8");
-    C("isProxy", ns_isProxy, "c16@0:8");
-    C("description", ns_description, "@16@0:8");
-    C("debugDescription", ns_description, "@16@0:8");
-#undef I
-#undef C
-    dx_objc_register_class(proxy);
-
-    Class nsblock = make_class(NULL, NULL, ns, "NSBlock", 0);
-    add_method(nsblock, "retain", (IMP)block_retain, "@16@0:8");
-    add_method(nsblock, "release", (IMP)block_release, "Vv16@0:8");
-    add_method(nsblock, "autorelease", (IMP)block_autorelease, "@16@0:8");
-    add_method(nsblock, "copy", (IMP)block_copy, "@16@0:8");
-    add_method(nsblock, "copyWithZone:", (IMP)block_copyWithZone, "@24@0:8^v16");
-    dx_objc_register_class(nsblock);
-    static struct objc_class stack_meta, malloc_meta, global_meta;
-    dx_objc_register_class(make_class((Class)dx_NSConcreteStackBlock, &stack_meta, nsblock, "__NSStackBlock__", 0));
-    dx_objc_register_class(make_class((Class)dx_NSConcreteMallocBlock, &malloc_meta, nsblock, "__NSMallocBlock__", 0));
-    dx_objc_register_class(make_class((Class)dx_NSConcreteGlobalBlock, &global_meta, nsblock, "__NSGlobalBlock__", 0));
-    dx_block_retain_object = block_retain_object;
-    dx_block_release_object = block_release_object;
-
-    os_object_class = make_class(NULL, NULL, ns, "OS_object", 0);
-    add_method(os_object_class, "retain", (IMP)os_retain, "@16@0:8");
-    add_method(os_object_class, "release", (IMP)os_release, "Vv16@0:8");
-    add_method(os_object_class, "dealloc", (IMP)os_dealloc, "v16@0:8");
-    dx_objc_register_class(os_object_class);
-}
-
-/* os_retain/os_release: libSystem's retain and release for OS objects
- * (dispatch and XPC objects, os_log handles), which are Objective-C
- * objects here. */
-static void *d_os_retain(void *o) { return o ? d_objc_retain(o) : o; }
-DX_FN(os_retain);
-static void d_os_release(void *o) {
-    if (o) d_objc_release(o);
-}
-DX_FN(os_release);
-/* Vouchers (activity and importance tokens passed with IPC) are never made
- * here, so there is never a previous one to hand back. */
-static void *d_voucher_adopt(void *voucher) {
-    (void)voucher;
-    return NULL;
-}
-DX_FN(voucher_adopt);

@@ -814,3 +814,45 @@ static int d_ptrace(int req, int pid, void *addr, int data) {
     return -1;
 }
 DX_FN(ptrace);
+
+int dx_sig_from_host(int h);
+
+/* ---- waitid ------------------------------------------------------------------ */
+
+struct d_siginfo {
+    int signo, err, code;
+    int32_t pid;
+    uint32_t uid;
+    int status;
+    void *addr;
+    void *value;
+    long band;
+    unsigned long pad[7];
+};
+
+static int d_waitid(int idtype, int id, struct d_siginfo *info, int options) {
+    int h_idtype = idtype == 0 ? P_ALL : idtype == 1 ? P_PID : idtype == 2 ? P_PGID : -1;
+    if (h_idtype < 0) { dx_set_errno(22); return -1; }
+    int h_opts = 0;
+    if (options & 0x01) h_opts |= WNOHANG;
+    if (options & 0x04) h_opts |= WEXITED;
+    if (options & 0x08) h_opts |= WSTOPPED;
+    if (options & 0x10) h_opts |= WCONTINUED;
+    if (options & 0x20) h_opts |= WNOWAIT;
+    siginfo_t si;
+    memset(&si, 0, sizeof si);
+    int r = waitid((idtype_t)h_idtype, (id_t)id, &si, h_opts);
+    if (r < 0) return DX_RET(r);
+    if (info) {
+        memset(info, 0, sizeof *info);
+        if (si.si_pid) {
+            info->signo = 20;                             /* SIGCHLD */
+            info->code = si.si_code;
+            info->pid = si.si_pid;
+            info->uid = si.si_uid;
+            info->status = si.si_code == CLD_EXITED ? si.si_status : dx_sig_from_host(si.si_status);
+        }
+    }
+    return 0;
+}
+DX_FN(waitid);
