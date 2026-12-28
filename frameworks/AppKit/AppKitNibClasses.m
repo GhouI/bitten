@@ -116,7 +116,6 @@ static void take_text_cell(NSTextField *t, NSTextFieldCell *cell) {
     if (!c.allowsKeyedCoding) return self;
     NSCell *cell = decode(c, @"NSCell", [NSCell class]);
     if (cell) {
-        [self setCell:cell];
         self.enabled = cell.isEnabled;
         if (cell.font) self.font = cell.font;
         self.alignment = cell.alignment;
@@ -144,6 +143,7 @@ static void take_text_cell(NSTextField *t, NSTextFieldCell *cell) {
                 self.stringValue = shown ?: @"";
             }
         }
+        [self setCell:cell]; /* last: from here on it answers for the control */
     }
     if (has(c, @"NSEnabled")) self.enabled = [c decodeBoolForKey:@"NSEnabled"];
     if (has(c, @"NSTag")) self.tag = [c decodeIntegerForKey:@"NSTag"];
