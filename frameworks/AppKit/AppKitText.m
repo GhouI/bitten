@@ -365,7 +365,7 @@ static NSSize default_hugging(NSView *v) {
     NSString *_placeholder;
     NSAttributedString *_placeholderAttributed, *_attributed;
     BOOL _onSelection;
-    CGFloat _preferredMaxWidth;
+    CGFloat _preferredMaxWidth, _givenWidth;
     NSTextFieldBezelStyle _bezelStyle;
     __weak id<NSTextFieldDelegate> _delegate;
 }
@@ -520,7 +520,20 @@ static NSSize default_hugging(NSView *v) {
     return (_bezeled || _bordered) ? NSEdgeInsetsMake(3, 4, 3, 4) : NSEdgeInsetsMake(0, 2, 0, 2);
 }
 - (BOOL)_bn_wraps { return !_singleLine && _maxLines != 1 && self.lineBreakMode == NSLineBreakByWordWrapping; }
-- (NSSize)intrinsicContentSize { return [self _bn_sizeInWidth:_preferredMaxWidth]; }
+- (NSSize)intrinsicContentSize {
+    NSSize s = [self _bn_sizeInWidth:_preferredMaxWidth];
+    if (_preferredMaxWidth <= 0 && _givenWidth > 0 && _givenWidth < s.width && self._bn_wraps)
+        s.height = [self _bn_sizeInWidth:_givenWidth].height;
+    return s;
+}
+/* The width layout gives a field that wraps and was not told where: it is
+ * as tall as its text is in that width. YES when that is another height. */
+- (BOOL)_bn_laidOutInWidth:(CGFloat)width {
+    if (_preferredMaxWidth > 0 || width <= 0 || fabs(width - _givenWidth) < 0.5 || !self._bn_wraps) return NO;
+    CGFloat was = self.intrinsicContentSize.height;
+    _givenWidth = width;
+    return fabs(self.intrinsicContentSize.height - was) > 0.5;
+}
 /* The size its text needs, wrapped to `width` when the field wraps (any
  * width when it is 0). */
 - (NSSize)_bn_sizeInWidth:(CGFloat)width {
