@@ -445,7 +445,9 @@ void bn_layout_tree(NSView *root) {
 
 /* Minimum size of `root` that satisfies all constraints in its subtree,
  * without mutating any view frames. Matches AppKit's -[NSView fittingSize]. */
-static NSSize fitting_size(NSView *root, NSSize def);
+static NSSize fitting_size(NSView *root, NSSize def, NSSize near, NSLayoutPriority hold);
+/* Weaker than hugging (250) and compression resistance (750). */
+static const NSLayoutPriority kCompression = 50, kWindowSize = 500;
 NSSize bn_fitting_size(NSView *root) {
     if (!root) return NSZeroSize;
     NSSize fallback = root.intrinsicContentSize;
@@ -453,12 +455,19 @@ NSSize bn_fitting_size(NSView *root) {
                             fallback.height == NSViewNoIntrinsicMetric ? root.frame.size.height : fallback.height);
     if (in_pass) return def;
     [root updateConstraintsForSubtreeIfNeeded];
-    return fitting_size(root, def);
+    return fitting_size(root, def, NSZeroSize, kCompression);
 }
 /* The size a pane's contents ask for by their constraints, zero when there
  * are none; asked during a pass. */
-NSSize bn_layout_content_size(NSView *pane) { return fitting_size(pane, NSZeroSize); }
-static NSSize fitting_size(NSView *root, NSSize def) {
+NSSize bn_layout_content_size(NSView *pane) { return fitting_size(pane, NSZeroSize, NSZeroSize, kCompression); }
+/* The size a window's content takes when it had `size`: that one, but where
+ * the constraints that go before a window's own size want another. */
+NSSize bn_layout_size_near(NSView *content, NSSize size) {
+    if (in_pass) return size;
+    [content updateConstraintsForSubtreeIfNeeded];
+    return fitting_size(content, size, size, kWindowSize);
+}
+static NSSize fitting_size(NSView *root, NSSize def, NSSize near, NSLayoutPriority hold) {
     @autoreleasepool {
         NSMutableArray *all = [NSMutableArray array];
         collect(root, all);
@@ -489,10 +498,8 @@ static NSSize fitting_size(NSView *root, NSSize def) {
                 Expr w0 = {{x.w}, {1}, 1, 0}, h0 = {{x.h}, {1}, 1, 0};
                 add(P, &w0, BN_GE, NSLayoutPriorityRequired);
                 add(P, &h0, BN_GE, NSLayoutPriorityRequired);
-                /* Pull root toward 0 at FittingSizeCompression (50), weaker than
-                 * content compression resistance (750) and hugging (250). */
-                eq(P, x.w, 1, 0, 0, 0, 50);
-                eq(P, x.h, 1, 0, 0, 0, 50);
+                eq(P, x.w, 1, 0, 0, near.width, hold);
+                eq(P, x.h, 1, 0, 0, near.height, hold);
                 NSSize isz = root.intrinsicContentSize;
                 if (isz.width != NSViewNoIntrinsicMetric && isz.width >= 0) {
                     Expr e = {{x.w}, {1}, 1, -isz.width};

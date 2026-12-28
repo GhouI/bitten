@@ -141,6 +141,49 @@ int main(void) {
         [NSApp sendEvent:click(w)];
         CHECK(!pop.isShown);
 
+        /* The edge is the view's own (a flipped view's greatest y is its
+         * bottom), the opposite one where there is no room for it. */
+        NSButton *flipped = [NSButton buttonWithTitle:@"Here" target:nil action:NULL];
+        [w.contentView addSubview:flipped];
+        [w setFrameOrigin:NSMakePoint(100, 300)];
+        NSRect (^at)(NSRectEdge) = ^(NSRectEdge edge) {
+            [pop showRelativeToRect:NSZeroRect ofView:flipped preferredEdge:edge];
+            NSRect f = w.childWindows.firstObject.frame;
+            [pop close];
+            return f;
+        };
+        NSRect button = [w convertRectToScreen:[flipped convertRect:flipped.bounds toView:nil]];
+        CHECK(fabs(NSMaxY(at(NSRectEdgeMaxY)) - NSMinY(button)) < 1);
+        CHECK(fabs(NSMinY(at(NSRectEdgeMinY)) - NSMaxY(button)) < 1);
+        [w setFrameOrigin:NSMakePoint(100, 0)];
+        button = [w convertRectToScreen:[flipped convertRect:flipped.bounds toView:nil]];
+        CHECK(fabs(NSMinY(at(NSRectEdgeMaxY)) - NSMaxY(button)) < 1);
+        /* As large as its content's constraints ask, now and when they change. */
+        NSViewController *asks = [NSViewController new];
+        asks.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 50, 60)];
+        NSView *inner = [NSView new];
+        inner.translatesAutoresizingMaskIntoConstraints = NO;
+        [asks.view addSubview:inner];
+        NSLayoutConstraint *width = [inner.widthAnchor constraintEqualToConstant:140];
+        width.active = [inner.leadingAnchor constraintEqualToAnchor:asks.view.leadingAnchor].active =
+            [inner.trailingAnchor constraintEqualToAnchor:asks.view.trailingAnchor].active = YES;
+        NSPopover *sized = [NSPopover new];
+        sized.contentViewController = asks;
+        [w makeKeyAndOrderFront:nil];
+        [sized showRelativeToRect:NSZeroRect ofView:flipped preferredEdge:NSRectEdgeMaxY];
+        CHECK(NSEqualSizes(asks.view.frame.size, NSMakeSize(140, 60)));
+        width.constant = 90;
+        [w.childWindows.firstObject display];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+        CHECK(NSEqualSizes(asks.view.frame.size, NSMakeSize(90, 60)));
+        /* The insertion point put back in the window behind takes the keys there. */
+        CHECK(!w.isKeyWindow);
+        NSTextField *typed = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 10, 80, 22)];
+        [w.contentView addSubview:typed];
+        [w makeFirstResponder:typed];
+        CHECK(w.isKeyWindow && sized.isShown);
+        [sized close];
+
         NSStatusItem *si = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
         CHECK(si.button != nil && [NSStatusBar systemStatusBar].thickness > 0);
 
