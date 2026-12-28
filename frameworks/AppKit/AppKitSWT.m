@@ -673,7 +673,6 @@ BOOL NSApplicationLoad(void) { return [NSApplication sharedApplication] != nil; 
 NSString *const NSDeviceResolution = @"NSDeviceResolution";
 NSString *const NSAttachmentAttributeName = @"NSAttachment";
 NSString *const NSCursorAttributeName = @"NSCursor";
-NSString *const NSLigatureAttributeName = @"NSLigature";
 NSString *const NSStrikethroughColorAttributeName = @"NSStrikethroughColor";
 NSString *const NSStrokeWidthAttributeName = @"NSStrokeWidth";
 NSString *const NSDragPboard = @"Apple CFPasteboard drag";
