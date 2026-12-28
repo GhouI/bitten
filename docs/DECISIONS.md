@@ -195,3 +195,12 @@ the symbols Apple's does. So `stdlib/` re-declares the public API (taken
 from the demangled imports of real programs and the documented API) with
 implementations written here. Layouts of `@frozen` types follow the ABI,
 because programs inline against them.
+
+### Metal source becomes C++, and clang compiles it
+The Metal Shading Language is C++14 with attributes, address spaces and a
+standard library, so `tools/metal/source.py` rewrites only what C++ lacks and
+leaves the rest to clang, which the image already has for AIR. The standard
+library and the renderer are written here; no shader cross-compiler or Metal
+translation layer is used. A shader is an ordinary function on the
+processor, called through the structures in `tools/metal/shader_abi.h`; its
+version is part of the cache key, so raise it with every change there.

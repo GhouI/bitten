@@ -8578,3 +8578,26 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   updater hands over to the application), and an entry can say that an app
   "refuses": Blender 4.2 opens a window that only says it cannot run without
   Metal, and used to count as working.
+
+## 2026-12-28: Metal source is compiled while the program runs (PR: metal-source)
+
+- `newLibraryWithSource:` works. `tools/metal/source.py` turns the Metal
+  Shading Language into C++ (attributes, address spaces, function constants,
+  threadgroup variables, swizzles), and clang compiles that with a standard
+  library of our own (`tools/metal/metal_stdlib.h`) into a shared object,
+  cached by source, macros and compiler. Errors carry the program's own line
+  numbers.
+- A new renderer in C (`src/frameworks/metal`) draws with those shaders:
+  vertex layouts, instances, strips, points and lines, depth, stencil,
+  culling, blending, up to eight targets, layers, scissors, occlusion counts,
+  derivatives and discards. Compute has threadgroups, barriers (coroutines),
+  atomics and indirect dispatches. Textures have every type, mipmaps, views,
+  buffers behind them, and blits.
+- Libraries that arrive as AIR (a `.metallib`) keep the older path
+  (`metal.c`, `AirDraw.m`). `MetalDevice.m` is cut up by what its classes do.
+- `min`, `max` and `clamp` give the operand that is a number when the other
+  is a NaN: Blender's colour conversion depends on it.
+- Tests: `tests/metal/compute` and `tests/metal/draw`.
+- Known: a pixel holds one sample, so multisampled drawing is right but its
+  edges are not smoothed. No tessellation, ray tracing, mesh shaders or
+  compressed textures.

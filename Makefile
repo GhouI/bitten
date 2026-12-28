@@ -37,7 +37,7 @@ $(BUILD)/libbitten-exec.so: src/preload/exec.c
 $(BUILD)/mrun: $(OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
 
-$(BUILD)/obj/%.o: src/%.c $(wildcard src/include/*.h src/frameworks/*/*.h)
+$(BUILD)/obj/%.o: src/%.c $(wildcard src/include/*.h src/frameworks/*/*.h tools/metal/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -fPIE -c -o $@ $<
 
@@ -169,13 +169,13 @@ $(USERNOTIFICATIONS): $(UN_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
 	    -L$(BUILD)/sdk -lSystem $(FOUNDATION) -o $@ $(UN_OBJS)
 
 # ---- Metal ---------------------------------------------------------------------
-# Objective-C over Foundation (frameworks/Metal). No GPU: no devices, and
-# descriptors that hold their values.
+# Objective-C over Foundation (frameworks/Metal), with the renderer in
+# src/frameworks/metal.
 METAL := $(FW_ROOT)/System/Library/Frameworks/Metal.framework/Versions/A/Metal
 FRAMEWORKS += $(if $(HAVE_MACHO),$(METAL))
 all: $(if $(HAVE_MACHO),$(METAL))
 METAL_OBJS := $(patsubst frameworks/Metal/%.m,$(BUILD)/fw/Metal/%.o,$(wildcard frameworks/Metal/*.m))
-$(BUILD)/fw/Metal/%.o: frameworks/Metal/%.m $(wildcard sdk/include/Metal/*.h sdk/include/Foundation/*.h)
+$(BUILD)/fw/Metal/%.o: frameworks/Metal/%.m $(wildcard frameworks/Metal/*.h src/frameworks/metal/render.h tools/metal/*.h sdk/include/Metal/*.h sdk/include/Foundation/*.h)
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) $(FW_CFLAGS) -c -o $@ $<
 $(METAL): $(METAL_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
@@ -187,7 +187,7 @@ $(METAL): $(METAL_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
 # The shader compiler, next to mrun as root/ is (find_tool in
 # src/frameworks/metal/metal.c), so a build tree away from the sources
 # (the Docker image's /out) compiles Metal libraries too.
-METAL_TOOLS := $(BUILD)/tools/metal-compile.py $(BUILD)/tools/metal-runtime.c
+METAL_TOOLS := $(patsubst tools/%,$(BUILD)/tools/%,tools/metal-compile.py tools/metal-runtime.c $(wildcard tools/metal/*.h tools/metal/*.py))
 all: $(METAL_TOOLS)
 $(BUILD)/tools/%: tools/%
 	@mkdir -p $(dir $@)

@@ -11,7 +11,8 @@
 @synthesize textureType = _textureType, pixelFormat = _pixelFormat, width = _width, height = _height,
             depth = _depth, mipmapLevelCount = _mipmapLevelCount, sampleCount = _sampleCount,
             arrayLength = _arrayLength, resourceOptions = _resourceOptions, cpuCacheMode = _cpuCacheMode,
-            storageMode = _storageMode, usage = _usage, allowGPUOptimizedContents = _allowGPUOptimizedContents;
+            storageMode = _storageMode, usage = _usage, allowGPUOptimizedContents = _allowGPUOptimizedContents,
+            swizzle = _swizzle, hazardTrackingMode = _hazardTrackingMode;
 - (instancetype)init {
     if ((self = [super init])) {
         _textureType = MTLTextureType2D;
@@ -20,6 +21,7 @@
         _storageMode = MTLStorageModeManaged;
         _usage = MTLTextureUsageShaderRead;
         _allowGPUOptimizedContents = YES;
+        _swizzle = MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha);
     }
     return self;
 }
@@ -36,6 +38,19 @@
     }
     return d;
 }
++ (MTLTextureDescriptor *)textureCubeDescriptorWithPixelFormat:(MTLPixelFormat)format size:(NSUInteger)size mipmapped:(BOOL)mipmapped {
+    MTLTextureDescriptor *d = [self texture2DDescriptorWithPixelFormat:format width:size height:size mipmapped:mipmapped];
+    d.textureType = MTLTextureTypeCube;
+    return d;
+}
++ (MTLTextureDescriptor *)textureBufferDescriptorWithPixelFormat:(MTLPixelFormat)format width:(NSUInteger)w
+                                                 resourceOptions:(MTLResourceOptions)options usage:(MTLTextureUsage)usage {
+    MTLTextureDescriptor *d = [self texture2DDescriptorWithPixelFormat:format width:w height:1 mipmapped:NO];
+    d.textureType = MTLTextureTypeTextureBuffer;
+    d.resourceOptions = options;
+    d.usage = usage;
+    return d;
+}
 - (id)copyWithZone:(NSZone *)zone {
     MTLTextureDescriptor *d = [[self class] new];
     d->_textureType = _textureType; d->_pixelFormat = _pixelFormat;
@@ -43,6 +58,7 @@
     d->_mipmapLevelCount = _mipmapLevelCount; d->_sampleCount = _sampleCount; d->_arrayLength = _arrayLength;
     d->_resourceOptions = _resourceOptions; d->_cpuCacheMode = _cpuCacheMode; d->_storageMode = _storageMode;
     d->_usage = _usage; d->_allowGPUOptimizedContents = _allowGPUOptimizedContents;
+    d->_swizzle = _swizzle; d->_hazardTrackingMode = _hazardTrackingMode;
     return d;
 }
 @end
@@ -127,7 +143,8 @@
     MTLRenderPassStencilAttachmentDescriptor *_stencil;
 }
 @synthesize renderTargetWidth = _renderTargetWidth, renderTargetHeight = _renderTargetHeight,
-            renderTargetArrayLength = _renderTargetArrayLength, defaultRasterSampleCount = _defaultRasterSampleCount;
+            renderTargetArrayLength = _renderTargetArrayLength, defaultRasterSampleCount = _defaultRasterSampleCount,
+            visibilityResultBuffer = _visibilityResultBuffer;
 + (MTLRenderPassDescriptor *)renderPassDescriptor { return [self new]; }
 - (instancetype)init {
     if ((self = [super init])) {
@@ -151,6 +168,7 @@
     d->_renderTargetHeight = _renderTargetHeight;
     d->_renderTargetArrayLength = _renderTargetArrayLength;
     d->_defaultRasterSampleCount = _defaultRasterSampleCount;
+    d->_visibilityResultBuffer = _visibilityResultBuffer;
     return d;
 }
 @end
@@ -201,7 +219,10 @@
             vertexDescriptor = _vertexDescriptor, rasterSampleCount = _rasterSampleCount,
             alphaToCoverageEnabled = _alphaToCoverageEnabled, rasterizationEnabled = _rasterizationEnabled,
             depthAttachmentPixelFormat = _depthAttachmentPixelFormat,
-            stencilAttachmentPixelFormat = _stencilAttachmentPixelFormat;
+            stencilAttachmentPixelFormat = _stencilAttachmentPixelFormat, inputPrimitiveTopology = _inputPrimitiveTopology,
+            maxVertexAmplificationCount = _maxVertexAmplificationCount, alphaToOneEnabled = _alphaToOneEnabled,
+            supportIndirectCommandBuffers = _supportIndirectCommandBuffers, binaryArchives = _binaryArchives,
+            vertexBuffers = _vertexBuffers, fragmentBuffers = _fragmentBuffers;
 - (instancetype)init {
     if ((self = [super init])) [self reset];
     return self;
@@ -215,7 +236,15 @@
     _alphaToCoverageEnabled = NO;
     _rasterizationEnabled = YES;
     _depthAttachmentPixelFormat = _stencilAttachmentPixelFormat = MTLPixelFormatInvalid;
+    _inputPrimitiveTopology = 0;
+    _maxVertexAmplificationCount = 1;
+    _alphaToOneEnabled = _supportIndirectCommandBuffers = NO;
+    _binaryArchives = nil;
+    _vertexBuffers = [NSClassFromString(@"MTLPipelineBufferDescriptorArray") new];
+    _fragmentBuffers = [NSClassFromString(@"MTLPipelineBufferDescriptorArray") new];
 }
+/* There is always one to set attributes on. */
+- (MTLVertexDescriptor *)vertexDescriptor { return _vertexDescriptor ?: (_vertexDescriptor = [MTLVertexDescriptor new]); }
 - (NSUInteger)sampleCount { return _rasterSampleCount; }
 - (void)setSampleCount:(NSUInteger)n { _rasterSampleCount = n; }
 - (MTLRenderPipelineColorAttachmentDescriptorArray *)colorAttachments { return _colors; }
@@ -231,6 +260,11 @@
     d->_rasterizationEnabled = _rasterizationEnabled;
     d->_depthAttachmentPixelFormat = _depthAttachmentPixelFormat;
     d->_stencilAttachmentPixelFormat = _stencilAttachmentPixelFormat;
+    d->_inputPrimitiveTopology = _inputPrimitiveTopology;
+    d->_maxVertexAmplificationCount = _maxVertexAmplificationCount;
+    d->_alphaToOneEnabled = _alphaToOneEnabled;
+    d->_supportIndirectCommandBuffers = _supportIndirectCommandBuffers;
+    d->_binaryArchives = [_binaryArchives copy];
     return d;
 }
 @end
@@ -275,6 +309,7 @@ static size_t data_type_size(MTLDataType t) {
     _values[[name copy]] = [NSData dataWithBytes:value length:data_type_size(type)];
 }
 - (void)reset { [_values removeAllObjects]; }
+- (NSData *)_bn_valueForKey:(id)indexOrName { return _values[indexOrName]; }
 - (id)copyWithZone:(NSZone *)zone {
     MTLFunctionConstantValues *c = [[self class] new];
     [c->_values addEntriesFromDictionary:_values];
