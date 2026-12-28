@@ -157,6 +157,30 @@ static void hugging(void) {
     CHECK(fabs(push.frame.size.height - push.intrinsicContentSize.height) < 0.6);
     CHECK(picture.frame.size.height > 40);
 }
+static CGFloat standard_gap(NSView *one, NSView *other, NSString *format) {
+    NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)];
+    [host addSubview:one];
+    [host addSubview:other];
+    return [NSLayoutConstraint constraintsWithVisualFormat:format options:0 metrics:nil views:NSDictionaryOfVariableBindings(one, other)]
+        .firstObject.constant;
+}
+/* The gaps Interface Builder calls standard, and how tall its buttons are. */
+static void standard_metrics(void) {
+    NSString *across = @"[one]-[other]", *down = @"V:[one]-[other]";
+    NSButton *ok = [NSButton buttonWithTitle:@"OK" target:nil action:NULL], *no = [NSButton buttonWithTitle:@"Cancel" target:nil action:NULL];
+    NSButton *a = [NSButton checkboxWithTitle:@"A" target:nil action:NULL], *b = [NSButton checkboxWithTitle:@"B" target:nil action:NULL];
+    NSTextField *label = [NSTextField labelWithString:@"Label"];
+    NSPopUpButton *menu = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 80, 20) pullsDown:NO];
+    CHECK(standard_gap(ok, no, across) == 12 && standard_gap(ok, no, down) == 12);
+    CHECK(standard_gap(a, b, across) == 8 && standard_gap(a, b, down) == 6);
+    CHECK(standard_gap(label, ok, across) == 8 && standard_gap(label, ok, down) == 8);
+    CHECK(standard_gap(auto_view(), ok, down) == 20 && standard_gap(a, menu, down) == 20 && standard_gap(a, menu, across) == 8);
+    CHECK(ok.intrinsicContentSize.height == 20 && menu.intrinsicContentSize.height == 20);
+    ok.controlSize = no.controlSize = menu.controlSize = NSControlSizeSmall;
+    ok.font = menu.font = [NSFont systemFontOfSize:11];
+    CHECK(standard_gap(ok, no, across) == 8 && standard_gap(auto_view(), ok, down) == 8);
+    CHECK(ok.intrinsicContentSize.height < 20 && menu.intrinsicContentSize.height < 20);
+}
 static void visual_format(void) {
     NSView *a = auto_view(), *b = auto_view();
     NSDictionary *views = NSDictionaryOfVariableBindings(a, b);
@@ -256,6 +280,84 @@ static void sizes_across_a_stack(void) {
     CHECK(views[0].frame.size.width < views[1].frame.size.width);
     CHECK(fabs(stack.frame.size.width - views[1].frame.size.width) < 0.6);
     CHECK(fabs(plain.frame.size.width - stack.frame.size.width) < 0.6);
+}
+
+/* A row is as tall as the column in it, not pulled toward its short label;
+ * the column's baseline is that of its first view. */
+static void rows_of_a_form(void) {
+    NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 500, 400)];
+    NSStackView *form = [NSStackView new];
+    form.translatesAutoresizingMaskIntoConstraints = NO;
+    form.orientation = NSUserInterfaceLayoutOrientationVertical;
+    form.alignment = NSLayoutAttributeLeading;
+    [form setHuggingPriority:1000 forOrientation:NSLayoutConstraintOrientationVertical];
+    for (int i = 0; i < 2; i++) {
+        NSStackView *column = [NSStackView new], *row = [NSStackView new];
+        column.orientation = NSUserInterfaceLayoutOrientationVertical;
+        column.alignment = NSLayoutAttributeLeading;
+        [column setHuggingPriority:1000 forOrientation:NSLayoutConstraintOrientationVertical];
+        for (NSString *title in @[ @"First", @"Second", @"Third" ])
+            [column addArrangedSubview:[NSButton checkboxWithTitle:title target:nil action:NULL]];
+        NSTextField *label = [NSTextField labelWithString:@"Options:"];
+        [label setContentHuggingPriority:749 forOrientation:NSLayoutConstraintOrientationVertical];
+        row.alignment = i ? NSLayoutAttributeCenterY : NSLayoutAttributeFirstBaseline;
+        [row setHuggingPriority:750 forOrientation:NSLayoutConstraintOrientationVertical];
+        [row addArrangedSubview:label];
+        [row addArrangedSubview:column];
+        [label.firstBaselineAnchor constraintEqualToAnchor:column.arrangedSubviews[0].firstBaselineAnchor].active = YES;
+        [form addArrangedSubview:row];
+    }
+    [host addSubview:form];
+    [form.leadingAnchor constraintEqualToAnchor:host.leadingAnchor].active = YES;
+    [form.topAnchor constraintEqualToAnchor:host.topAnchor].active = YES;
+    [host layoutSubtreeIfNeeded];
+    for (NSStackView *row in form.arrangedSubviews) {
+        NSTextField *label = row.arrangedSubviews[0];
+        NSStackView *column = row.arrangedSubviews[1];
+        CGFloat tall = 0;
+        for (NSView *b in column.arrangedSubviews) {
+            CHECK(fabs(b.frame.size.height - b.intrinsicContentSize.height) < 0.6);
+            tall += b.frame.size.height;
+        }
+        CHECK(fabs(column.frame.size.height - tall - 2 * column.spacing) < 0.6);
+        CHECK(fabs(row.frame.size.height - column.frame.size.height) < 3);
+        NSView *first = column.arrangedSubviews[0];
+        CGFloat labelLine = NSMaxY([label convertRect:label.bounds toView:host]) - label.firstBaselineOffsetFromTop;
+        CGFloat firstLine = NSMaxY([first convertRect:first.bounds toView:host]) - first.firstBaselineOffsetFromTop;
+        CHECK(fabs(labelLine - firstLine) < 0.6);
+    }
+}
+
+/* A window takes the size its content's constraints ask for, its top left
+ * corner staying; what only hugs gives way to the window's size. */
+static void window_follows_content(void) {
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 300, 300) styleMask:NSWindowStyleMaskTitled
+                                                backing:NSBackingStoreBuffered defer:NO];
+    NSView *box = auto_view(), *content = w.contentView;
+    [content addSubview:box];
+    NSLayoutConstraint *height = [box.heightAnchor constraintEqualToConstant:80];
+    [NSLayoutConstraint activateConstraints:@[
+        height, [box.widthAnchor constraintGreaterThanOrEqualToConstant:200],
+        [box.topAnchor constraintEqualToAnchor:content.topAnchor constant:10],
+        [box.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:10],
+        [content.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:10],
+        [content.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:10]
+    ]];
+    CGFloat top = NSMaxY(w.frame);
+    [w orderFront:nil];
+    [w display];
+    RECT(content, 0, 0, 300, 100);
+    RECT(box, 10, 10, 280, 80);
+    CHECK(fabs(NSMaxY(w.frame) - top) < 0.6 && fabs(w.frame.origin.x - 100) < 0.6);
+    height.constant = 150;
+    [w display];
+    RECT(content, 0, 0, 300, 170);
+    CHECK(fabs(NSMaxY(w.frame) - top) < 0.6);
+    height.priority = NSLayoutPriorityDefaultLow;
+    [w setContentSize:NSMakeSize(100, 400)];
+    [w display];
+    RECT(content, 0, 0, 220, 400);
+    [w close];
 }
 
 /* A label that wraps is as tall as its text is in the width it is given. */
@@ -569,9 +671,12 @@ int main(void) {
     CHECK(fabs(NSMaxX(gTrail1.frame) + 8 - gTrail2.frame.origin.x) < 1.0);
 
     visual_format();
+    standard_metrics();
     hugging();
     wrapped_text();
     sizes_across_a_stack();
+    rows_of_a_form();
+    window_follows_content();
     leaving_views();
     scrolled_content();
     boxed_content();

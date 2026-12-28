@@ -420,7 +420,7 @@ ASSOC_NUMBER(NSInteger, arrowPosition, setArrowPosition, 2, integerValue)
     CGFloat w = ceil(text.width) + image.size.width + (text.width && image ? 4 : 0), h = MAX(text.height, image.size.height);
     w += plain ? 4 : 18;
     if (self._bn_hasArrow) w += plain ? 14 : 10;
-    return NSMakeSize(w, plain ? h + 2 : MAX(h + 8, 22));
+    return NSMakeSize(w, plain ? h + 2 : MAX(h + 4, bn_push_height(self.controlSize)));
 }
 - (void)setTitle:(NSString *)title {
     [self._bn_popupCell setTitle:title];

@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #import "AppKitAssociated.h"
+#import "AppKitFieldEditor.h"
 
 CFAttributedStringRef bn_ct_string(NSAttributedString *s);
 @interface NSTextView (BittenStorageEdited)
@@ -181,13 +182,19 @@ static void line_height(NSAttributedString *text, NSRange r, CGFloat *ascent, CG
     *ascent = up;
     *descent = down;
 }
+/* The text itself, or a bullet for each character of a password. */
+- (NSAttributedString *)_bn_text:(NSRange)r {
+    NSAttributedString *text = [_textStorage attributedSubstringFromRange:r];
+    if (!r.length || ![self.firstTextView _bn_isSecure]) return text;
+    return [[NSAttributedString alloc] initWithString:bn_bullets(r.length) attributes:[text attributesAtIndex:0 effectiveRange:NULL]];
+}
 - (void)_bn_layOutParagraph:(NSRange)para in:(CGFloat)width {
     NSTextStorage *s = _textStorage;
     NSString *str = s.string;
     NSParagraphStyle *style = [s attribute:NSParagraphStyleAttributeName atIndex:para.location effectiveRange:NULL]
                                   ?: NSParagraphStyle.defaultParagraphStyle;
     CGFloat *adv = calloc(para.length, sizeof *adv);
-    advances([s attributedSubstringFromRange:para], adv);
+    advances([self _bn_text:para], adv);
     BOOL bounded = width < 1e6;
     CGFloat right = style.tailIndent > 0 ? MIN(width, style.tailIndent) : width + style.tailIndent;
     NSLineBreakMode mode = style.lineBreakMode != NSLineBreakByWordWrapping ? style.lineBreakMode : _forMode;
@@ -478,7 +485,7 @@ static void line_height(NSAttributedString *text, NSRange r, CGFloat *ascent, CG
 /* ---- drawing ---- */
 
 - (NSAttributedString *)_bn_shown:(NSRange)r {
-    NSAttributedString *plain = [_textStorage attributedSubstringFromRange:r];
+    NSAttributedString *plain = [self _bn_text:r];
     if (!_temporary) return plain;
     NSMutableAttributedString *s = [plain mutableCopy];
     [_temporary enumerateAttributesInRange:r options:0 usingBlock:^(NSDictionary *d, NSRange at, BOOL *stop) {

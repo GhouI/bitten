@@ -84,6 +84,36 @@ static unsigned pixel(CGContextRef c, int x, int y) {
     return (unsigned)p[2] << 16 | (unsigned)p[1] << 8 | p[0];
 }
 
+@interface FromTop : NSView
+@end
+@implementation FromTop
+- (BOOL)isFlipped { return YES; }
+- (void)drawRect:(NSRect)r {
+    [NSColor.redColor setFill];
+    NSRectFill(NSMakeRect(0, 0, self.bounds.size.width, 10));
+}
+@end
+@interface NSView (Snapshot)
+- (NSBitmapImageRep *)bitmapImageRepForCachingDisplayInRect:(NSRect)r;
+- (void)cacheDisplayInRect:(NSRect)r toBitmapImageRep:(NSBitmapImageRep *)rep;
+@end
+/* A snapshot is upright, has the subviews, and is of the part asked for. */
+static void snapshots(void) {
+    FromTop *v = [[FromTop alloc] initWithFrame:NSMakeRect(7, 9, 40, 40)];
+    FromTop *inner = [[FromTop alloc] initWithFrame:NSMakeRect(20, 20, 20, 20)];
+    [v addSubview:inner];
+    const struct { NSRect part; int red[2], clear[2]; } cases[] = {
+        {{{0, 0}, {40, 40}}, {5, 5}, {5, 35}}, {{{0, 0}, {40, 40}}, {30, 25}, {30, 35}}, {{{20, 20}, {20, 20}}, {5, 5}, {5, 15}},
+    };
+    for (int i = 0; i < 3; i++) {
+        NSBitmapImageRep *r = [v bitmapImageRepForCachingDisplayInRect:cases[i].part];
+        [v cacheDisplayInRect:cases[i].part toBitmapImageRep:r];
+        CHECK([r colorAtX:cases[i].red[0] y:cases[i].red[1]].alphaComponent > 0.9);
+        CHECK([r colorAtX:cases[i].clear[0] y:cases[i].clear[1]].alphaComponent < 0.1);
+    }
+    CHECK(v.needsDisplay);
+}
+
 int main(void) {
     @autoreleasepool {
         setenv("BITTEN_DISPLAY_PORT", "0", 1); // any free port
@@ -197,6 +227,7 @@ int main(void) {
         CHECK(pixel(c, 2, 2) == 0xFF0000);
         [over removeFromSuperview];
         [w close];
+        snapshots();
         printf("ok\n");
     }
     return 0;

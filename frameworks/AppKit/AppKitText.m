@@ -586,6 +586,9 @@ static NSSize default_hugging(NSView *v) {
     if ([self isKindOfClass:[NSSecureTextField class]] && self.stringValue.length)
         a = [[NSAttributedString alloc] initWithString:bn_bullets(self.stringValue.length)
                                             attributes:[a attributesAtIndex:0 effectiveRange:NULL]];
-    draw_text_aligned(a, r, _maxLines, self._bn_wraps, self.alignment);
+    [self _bn_drawText:a inRect:r];
+}
+- (void)_bn_drawText:(NSAttributedString *)text inRect:(NSRect)rect {
+    draw_text_aligned(text, rect, _maxLines, self._bn_wraps, self.alignment);
 }
 @end

@@ -9,8 +9,6 @@
 @end
 @interface NSSearchField : NSTextField
 @end
-@interface NSTokenField : NSTextField
-@end
 @interface NSSlider : NSControl
 @end
 @interface NSStepper : NSControl

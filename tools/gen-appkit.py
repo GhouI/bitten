@@ -139,7 +139,7 @@ HANDWRITTEN = {"NSImageCell", "NSTextTab", "NSNib", "NSResponder", "NSView", "NS
                "NSViewController", "NSWindowController", "NSImage", "NSImageRep", "NSBitmapImageRep",
                "NSImageSymbolConfiguration", "NSPasteboard", "NSPasteboardItem", "NSColorSpace", "NSVisualEffectView", "NSAnimationContext", "NSShadow", "NSTrackingArea", "NSScroller", "NSClipView", "NSScrollView", "NSTextField", "NSImageView", "NSButton", "NSPopUpButton", "NSProgressIndicator", "NSSegmentedControl", "NSCursor", "NSParagraphStyle", "NSMutableParagraphStyle", "NSGradient", "NSSound", "NSHapticFeedbackManager", "NSAccessibilityCustomAction", "NSGestureRecognizer", "NSClickGestureRecognizer", "NSPressGestureRecognizer", "NSToolbar", "NSToolbarItem", "NSToolbarItemGroup", "NSMenuToolbarItem", "NSTitlebarAccessoryViewController", "NSPopover", "NSAlert", "NSStatusBar", "NSSplitViewController", "NSSplitViewItem", "NSText", "NSTextView", "NSTextAttachment", "NSTextContainer", "NSLayoutManager", "NSTextRange", "NSTextInputContext", "NSFontManager", "NSDraggingItem", "NSPanel", "NSSavePanel", "NSOpenPanel", "NSCell", "NSActionCell", "NSButtonCell", "NSPopUpButtonCell", "NSTextFieldCell", "NSStepperCell", "NSColorWell", "NSTouchBar", "NSTouchBarItem", "NSCustomTouchBarItem", "NSGroupTouchBarItem", "NSPopoverTouchBarItem"}
 HANDWRITTEN |= {"NSTableView", "NSOutlineView", "NSTableColumn", "NSTableCellView", "NSTableHeaderView", "NSTableHeaderCell",
-                "NSController", "NSObjectController", "NSTabView", "NSTabViewItem"}
+                "NSController", "NSObjectController", "NSTabView", "NSTabViewItem", "NSTokenField"}
 
 NOTIFICATIONS = """
 NSAccessibilityCreatedNotification NSAccessibilityDrawerCreatedNotification

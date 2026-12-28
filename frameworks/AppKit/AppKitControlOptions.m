@@ -32,9 +32,6 @@ TEXT_OPTION(contentType, setContentType)
 @implementation NSSlider (BittenOptions)
 - (CGFloat)knobThickness { return [[self.cell valueForKey:@"knobThickness"] doubleValue]; }
 @end
-@implementation NSTokenField (BittenOptions)
-OPTION(NSUInteger, tokenStyle, setTokenStyle, 0)
-@end
 @implementation NSApplication (BittenOptions)
 /* There is no Touch Bar to customise. */
 - (void)toggleTouchBarCustomizationPalette:(id)sender {}

@@ -100,14 +100,3 @@ NSString *const NSControlTextDidChangeNotification = @"NSControlTextDidChangeNot
     objc_setAssociatedObject(self, @selector(isContinuous), @(b), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 @end
-
-@implementation NSTokenField (BittenControl)
-ASSOC_PROPERTY(NSCharacterSet *, _bn_tokenizing, _bn_setTokenizing, OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-- (NSCharacterSet *)tokenizingCharacterSet { return [self _bn_tokenizing] ?: [[self class] defaultTokenizingCharacterSet]; }
-- (void)setTokenizingCharacterSet:(NSCharacterSet *)s { [self _bn_setTokenizing:s]; }
-+ (NSCharacterSet *)defaultTokenizingCharacterSet { return [NSCharacterSet characterSetWithCharactersInString:@","]; }
-ASSOC_PROPERTY(NSNumber *, _bn_delay, _bn_setDelay, OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-- (NSTimeInterval)completionDelay { return [self _bn_delay].doubleValue; }
-- (void)setCompletionDelay:(NSTimeInterval)d { [self _bn_setDelay:@(d)]; }
-+ (NSTimeInterval)defaultCompletionDelay { return 0; }
-@end

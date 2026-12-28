@@ -277,7 +277,7 @@ static void profile_add(id view, double ms) {
     if (group) CGContextEndTransparencyLayer(c);
     CGContextRestoreGState(c);
     bn_visible = savedVisible;
-    self.needsDisplay = NO;
+    if (c == bn_visible_ctx) self.needsDisplay = NO; /* not for a snapshot */
     if (profiling) profile_add(self, now_ms() - t0 - kids);
 }
 static NSMutableArray<NSView *> *focused;
@@ -350,13 +350,16 @@ static NSMutableArray<NSView *> *focused;
                                                colorSpaceName:@"NSCalibratedRGBColorSpace"
                                                   bytesPerRow:w * 4 bitsPerPixel:32];
 }
+/* The view with its subviews, upright. */
 - (void)cacheDisplayInRect:(NSRect)rect toBitmapImageRep:(NSBitmapImageRep *)rep {
-    if (!rep) return;
-    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
-    if (!ctx) return;
-    [NSGraphicsContext saveGraphicsState];
-    [NSGraphicsContext setCurrentContext:ctx];
-    [self drawRect:rect];
-    [NSGraphicsContext restoreGraphicsState];
+    __attribute__((objc_precise_lifetime)) NSGraphicsContext *context = rep ? [NSGraphicsContext graphicsContextWithBitmapImageRep:rep] : nil;
+    CGContextRef c = context.CGContext;
+    if (!c) return;
+    NSRect f = self.frame, b = self.bounds;
+    CGFloat up = self.isFlipped ? NSMaxY(b) - NSMaxY(rect) : NSMinY(rect) - NSMinY(b);
+    CGContextSaveGState(c);
+    CGContextTranslateCTM(c, NSMinX(b) - NSMinX(rect) - f.origin.x, -up - f.origin.y);
+    [self _bn_drawIn:c parentFlipped:NO];
+    CGContextRestoreGState(c);
 }
 @end

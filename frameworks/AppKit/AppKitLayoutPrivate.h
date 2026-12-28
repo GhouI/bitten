@@ -15,6 +15,8 @@
 @interface NSView (BNLayoutPrivate)
 - (NSMutableArray *)_bn_constraintStore;
 - (NSArray<NSLayoutConstraint *> *)_bn_generatedConstraints;
+/* The view inside this one whose baseline is its own (stack views), or nil. */
+- (NSView *)_bn_baselineViewLast:(BOOL)last;
 /* Whether the view keeps `v` at these distances from its own edges. */
 - (BOOL)_bn_getInsets:(NSEdgeInsets *)insets ofSubview:(NSView *)v;
 @end
@@ -36,6 +38,9 @@ NSView *bn_layout_item_view(id item);
 /* The constraints a visual format string draws (AppKitVisualFormat.m). */
 NSArray<NSLayoutConstraint *> *bn_layout_visual_format(NSString *format, NSLayoutFormatOptions options, NSDictionary *metrics,
                                                        NSDictionary *views);
+/* The standard gap between two views, or a view and the superview it is in:
+ * Interface Builder's "standard value", and "-" in a visual format. */
+CGFloat bn_layout_standard_gap(id one, id other, BOOL vertical);
 NSSize bn_layout_content_size(NSView *pane);
 /* Has the view's window laid out and drawn again. */
 void bn_layout_schedule(NSView *v);

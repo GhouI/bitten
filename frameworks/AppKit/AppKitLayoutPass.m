@@ -73,6 +73,9 @@ static BOOL anchor_expr(BNLayoutPass *P, NSLayoutAnchor *a, double k, Expr *e) {
         return anchor_expr(P, a->_to, k, e) && anchor_expr(P, a->_from, -k, e);
     }
     id item = a->_item;
+    if (a->_attr == NSLayoutAttributeFirstBaseline || a->_attr == NSLayoutAttributeLastBaseline)
+        for (id in = item; in; in = [in isKindOfClass:[NSView class]] ? [in _bn_baselineViewLast:a->_attr == NSLayoutAttributeLastBaseline] : nil)
+            if ([P _bn_has:in]) item = in;
     if (!item || ![P _bn_has:item]) return NO;
     Vars v = [P _bn_vars:item];
     NSView *view = [item isKindOfClass:[NSView class]] ? item : nil;
@@ -383,6 +386,16 @@ static void register_anchor_items(BNLayoutPass *P, NSLayoutAnchor *a) {
     }
 }
 
+/* A window's own size holds more firmly than a view hugs its content (250)
+ * and less than it resists being squeezed (750): 500 on macOS. The wishes
+ * of a pass add up here, so it has the weight of some thousand huggings. */
+static const NSLayoutPriority kWindowHold = 600;
+
+@interface NSWindow (BittenLayout) /* AppKitWindow.m */
+- (BOOL)_bn_followsContent;
+- (void)_bn_contentWantsClientSize:(NSSize)size;
+@end
+
 static void solve(NSView *root) {
     @autoreleasepool {
         NSMutableArray *all = [NSMutableArray array];
@@ -405,13 +418,25 @@ static void solve(NSView *root) {
             }
             /* Structure: the root's size, frames kept by masks, intrinsic sizes, guides. */
             NSArray *items = [[P->_items keyEnumerator] allObjects];
+            NSWindow *window = root.window;
+            NSView *content = window.contentView;
+            BOOL follows = content && content.superview == root && [P _bn_has:content] && [window _bn_followsContent];
+            NSLayoutPriority hold = follows ? kWindowHold : NSLayoutPriorityRequired;
+            NSSize size = root.bounds.size;
             for (id item in items) {
                 Vars x = [P _bn_vars:item];
                 if (item == root) {
                     eq(P, x.l, 1, 0, 0, 0, NSLayoutPriorityRequired);
                     eq(P, x.t, 1, 0, 0, 0, NSLayoutPriorityRequired);
-                    eq(P, x.w, 1, 0, 0, root.bounds.size.width, NSLayoutPriorityRequired);
-                    eq(P, x.h, 1, 0, 0, root.bounds.size.height, NSLayoutPriorityRequired);
+                    eq(P, x.w, 1, 0, 0, size.width, hold);
+                    eq(P, x.h, 1, 0, 0, size.height, hold);
+                } else if (follows && item == content) {
+                    Vars r = [P _bn_vars:root];
+                    NSRect f = content.frame;
+                    eq(P, x.l, 1, 0, 0, f.origin.x, NSLayoutPriorityRequired);
+                    eq(P, x.t, 1, 0, 0, size.height - NSMaxY(f), NSLayoutPriorityRequired);
+                    eq(P, x.w, 1, r.w, -1, f.size.width - size.width, NSLayoutPriorityRequired);
+                    eq(P, x.h, 1, r.h, -1, f.size.height - size.height, NSLayoutPriorityRequired);
                 } else if ([item isKindOfClass:[NSLayoutGuide class]]) {
                     NSLayoutGuide *g = item;
                     NSView *o = g.owningView;
@@ -438,6 +463,15 @@ static void solve(NSView *root) {
                         (unsigned long)P->_items.count);
             for (NSLayoutConstraint *c in usable) add_constraint(P, c);
             if (text_wrapped(P)) rearranged++;
+            else if (follows) {
+                Vars r = [P _bn_vars:root];
+                NSSize want = NSMakeSize(ceil(bn_solver_value(P->_s, r.w) - 0.01), ceil(bn_solver_value(P->_s, r.h) - 0.01));
+                if (fabs(want.width - size.width) > 0.5 || fabs(want.height - size.height) > 0.5) {
+                    [window _bn_contentWantsClientSize:want];
+                    rearranged++;
+                    return;
+                }
+            }
             place(P, root);
             place_guides(P);
         }
