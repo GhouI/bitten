@@ -94,21 +94,6 @@ static void release_pattern_image(void *info) { CFRelease(info); }
 + (NSColor *)colorWithPatternImage:(NSImage *)image {
     return image ? [[BNPatternColor alloc] initWithPatternImage:image] : [NSColor clearColor];
 }
-+ (NSColor *)controlHighlightColor { return [NSColor colorWithWhite:0.89 alpha:1]; }
-+ (NSColor *)controlLightHighlightColor { return [NSColor colorWithWhite:1 alpha:1]; }
-+ (NSColor *)controlShadowColor { return [NSColor colorWithWhite:0.67 alpha:1]; }
-+ (NSColor *)controlDarkShadowColor { return [NSColor colorWithWhite:0.33 alpha:1]; }
-+ (NSColor *)alternateSelectedControlColor { return [NSColor selectedContentBackgroundColor]; }
-+ (NSColor *)secondarySelectedControlColor { return [NSColor colorWithWhite:0.86 alpha:1]; }
-- (NSColor *)colorUsingColorSpaceName:(NSString *)name {
-    if ([name isEqualToString:@"NSPatternColorSpace"] || [name isEqualToString:@"NSNamedColorSpace"]) return nil;
-    CGFloat r = self.redComponent, g = self.greenComponent, b = self.blueComponent, a = self.alphaComponent;
-    if ([name hasSuffix:@"WhiteColorSpace"]) return [NSColor colorWithWhite:0.299 * r + 0.587 * g + 0.114 * b alpha:a];
-    return [NSColor colorWithSRGBRed:r green:g blue:b alpha:a];
-}
-- (NSColor *)colorUsingColorSpaceName:(NSString *)name device:(NSDictionary *)device {
-    return [self colorUsingColorSpaceName:name];
-}
 @end
 
 @interface NSColorList : NSObject
@@ -246,13 +231,6 @@ static CGFloat default_flatness = 0.6;
 - (NSUInteger)elementAtIndex:(NSInteger)index { return [self elementAtIndex:index associatedPoints:NULL]; }
 - (NSPoint)currentPoint { return CGPathGetCurrentPoint(self.CGPath); }
 - (NSRect)controlPointBounds { return CGPathGetBoundingBox(self.CGPath); }
-- (void)transformUsingAffineTransform:(NSAffineTransform *)transform {
-    NSAffineTransformStruct s = transform.transformStruct;
-    CGAffineTransform t = {s.m11, s.m12, s.m21, s.m22, s.tX, s.tY};
-    CGPathRef moved = CGPathCreateCopyByTransformingPath(self.CGPath, &t);
-    [self _bn_setCGPath:moved];
-    CGPathRelease(moved);
-}
 - (NSBezierPath *)bezierPathByFlatteningPath {
     NSBezierPath *flat = [NSBezierPath bezierPath];
     __block NSPoint from = NSZeroPoint;
@@ -305,32 +283,6 @@ static void sheet_ended(id delegate, SEL did_end, id sheet, NSInteger code, void
     if (delegate && did_end)
         ((void (*)(id, SEL, id, NSInteger, void *))objc_msgSend)(delegate, did_end, sheet, code, context);
 }
-@implementation NSApplication (BittenSWT)
-- (void)replyToOpenOrPrint:(NSUInteger)reply {}
-@end
-@implementation NSSavePanel (BittenSWT)
-- (void)beginSheetForDirectory:(NSString *)directory file:(NSString *)name modalForWindow:(NSWindow *)window
-                 modalDelegate:(id)delegate didEndSelector:(SEL)did_end contextInfo:(void *)context {
-    if (directory.length) self.directoryURL = [NSURL fileURLWithPath:directory];
-    if (name) self.nameFieldStringValue = name;
-    [self beginSheetModalForWindow:window completionHandler:^(NSModalResponse code) {
-        sheet_ended(delegate, did_end, self, code, context);
-    }];
-}
-- (NSInteger)runModalForDirectory:(NSString *)directory file:(NSString *)name {
-    if (directory.length) self.directoryURL = [NSURL fileURLWithPath:directory];
-    if (name) self.nameFieldStringValue = name;
-    return [self runModal];
-}
-- (NSString *)filename { return self.URL.path; }
-@end
-@implementation NSOpenPanel (BittenSWT)
-- (NSArray<NSString *> *)filenames {
-    NSMutableArray *paths = [NSMutableArray array];
-    for (NSURL *u in self.URLs) [paths addObject:u.path];
-    return paths;
-}
-@end
 
 /* ---- windows and views ------------------------------------------------------------- */
 
@@ -363,9 +315,6 @@ static void set_key(NSButtonCell *cell, NSString *key) {
 @end
 
 @implementation NSView (BittenSWT)
-- (BOOL)mouse:(NSPoint)p inRect:(NSRect)r { return NSMouseInRect(p, r, self.isFlipped); }
-- (BOOL)acceptsTouchEvents { return [objc_getAssociatedObject(self, &touches_key) boolValue]; }
-- (void)setAcceptsTouchEvents:(BOOL)b { objc_setAssociatedObject(self, &touches_key, @(b), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 - (BOOL)wantsRestingTouches { return NO; }
 - (void)setWantsRestingTouches:(BOOL)b {}
 - (BOOL)lockFocusIfCanDraw { return NO; }
@@ -450,8 +399,6 @@ static const char title_cell_key, title_font_key;
 /* ---- images ------------------------------------------------------------------------------ */
 
 @implementation NSImage (BittenSWT)
-- (BOOL)scalesWhenResized { return YES; }
-- (void)setScalesWhenResized:(BOOL)b {}
 - (NSImageRep *)bestRepresentationForDevice:(NSDictionary *)device { return self.representations.firstObject; }
 @end
 @implementation NSImageRep (BittenSWT)

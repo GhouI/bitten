@@ -190,7 +190,6 @@ static NSMutableArray<NSView *> *focused;
     CGContextRef c = self._bn_backingContext;
     return c ? [NSGraphicsContext graphicsContextWithCGContext:c flipped:NO] : nil;
 }
-- (void)runToolbarCustomizationPalette:(id)sender {}
 - (NSEvent *)currentEvent { return NSApp.currentEvent; }
 - (void)postEvent:(NSEvent *)event atStart:(BOOL)first { [NSApp postEvent:event atStart:first]; }
 - (void)discardEventsMatchingMask:(NSEventMask)mask beforeEvent:(NSEvent *)last { [NSApp discardEventsMatchingMask:mask beforeEvent:last]; }

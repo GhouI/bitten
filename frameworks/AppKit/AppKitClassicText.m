@@ -54,7 +54,6 @@ TOGGLE(toggleAutomaticTextReplacement, isAutomaticTextReplacementEnabled, setAut
 TOGGLE(toggleAutomaticSpellingCorrection, isAutomaticSpellingCorrectionEnabled, setAutomaticSpellingCorrectionEnabled)
 TOGGLE(toggleAutomaticLinkDetection, isAutomaticLinkDetectionEnabled, setAutomaticLinkDetectionEnabled)
 - (void)insertTabIgnoringFieldEditor:(id)sender { [self insertText:@"\t"]; }
-- (void)insertNewlineIgnoringFieldEditor:(id)sender { [self insertText:@"\n"]; }
 - (void)makeTextWritingDirectionNatural:(id)sender { [self setBaseWritingDirection:-1]; }
 - (void)makeTextWritingDirectionLeftToRight:(id)sender { [self setBaseWritingDirection:0]; }
 - (void)makeTextWritingDirectionRightToLeft:(id)sender { [self setBaseWritingDirection:1]; }
@@ -111,10 +110,6 @@ NSString *const NSCharacterEncodingDocumentAttribute = @"CharacterEncoding";
 - (void)runToolbarCustomizationPalette:(id)sender { [self.toolbar runCustomizationPalette:sender]; }
 @end
 
-@implementation NSOpenPanel (BittenAccessory)
-- (void)setAccessoryViewDisclosed:(BOOL)flag { objc_setAssociatedObject(self, @selector(isAccessoryViewDisclosed), @(flag), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-- (BOOL)isAccessoryViewDisclosed { return [objc_getAssociatedObject(self, @selector(isAccessoryViewDisclosed)) boolValue]; }
-@end
 
 @implementation NSFontPanel (BittenAttributes)
 - (void)setSelectedAttributes:(NSDictionary *)attributes isMultiple:(BOOL)multiple {

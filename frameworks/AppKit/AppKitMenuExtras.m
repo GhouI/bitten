@@ -69,17 +69,10 @@ static const char k_delegate, k_min_width, k_font, k_selection_mode, k_view, k_r
 - (NSString *)subtitle { return get(self, &k_subtitle); }
 - (void)setSubtitle:(NSString *)s { set(self, &k_subtitle, [s copy]); }
 - (BOOL)isHighlighted { return [get(self, &k_highlighted) boolValue]; }
-- (BOOL)allowsKeyEquivalentWhenHidden { return [get(self, &k_key_when_hidden) boolValue]; }
-- (void)setAllowsKeyEquivalentWhenHidden:(BOOL)v { set(self, &k_key_when_hidden, @(v)); }
 /* Shortcuts set in System Settings: there are none. */
 + (BOOL)usesUserKeyEquivalents { return NO; }
 + (void)setUsesUserKeyEquivalents:(BOOL)v {}
 - (NSString *)userKeyEquivalent { return @""; }
-+ (NSMenuItem *)sectionHeaderWithTitle:(NSString *)title {
-    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title ?: @"" action:NULL keyEquivalent:@""];
-    item.enabled = NO;
-    return item;
-}
 - (NSImage *)onStateImage { return get(self, &k_on_image); }
 - (void)setOnStateImage:(NSImage *)i { set(self, &k_on_image, i); }
 - (NSImage *)offStateImage { return get(self, &k_off_image); }

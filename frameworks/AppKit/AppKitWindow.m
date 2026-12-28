@@ -136,8 +136,6 @@ INT_PROP(NSWindowCollectionBehavior, collectionBehavior, setCollectionBehavior, 
          NSWindowCollectionBehaviorDefault)
 INT_PROP(NSWindowLevel, level, setLevel, "level", NSNormalWindowLevel)
 BOOL_PROP(isOpaque, setOpaque, "opaque", YES)
-BOOL_PROP(showsResizeIndicator, setShowsResizeIndicator, "showsResizeIndicator", YES)
-BOOL_PROP(showsToolbarButton, setShowsToolbarButton, "showsToolbarButton", YES)
 BOOL_PROP(hasShadow, setHasShadow, "hasShadow", YES)
 - (CGFloat)alphaValue {
     NSNumber *n = get(self, @"alphaValue");

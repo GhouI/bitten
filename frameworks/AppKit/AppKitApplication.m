@@ -262,7 +262,6 @@ static NSMutableArray *modal_stack;
 - (void)setServicesProvider:(id)p {
     objc_setAssociatedObject(self, @selector(servicesProvider), p, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-- (void)registerServicesMenuSendTypes:(NSArray<NSPasteboardType> *)send returnTypes:(NSArray<NSPasteboardType> *)ret {}
 - (NSDockTile *)dockTile {
     NSDockTile *t = objc_getAssociatedObject(self, @selector(dockTile));
     if (!t) {
