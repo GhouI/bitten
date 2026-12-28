@@ -289,6 +289,8 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_CG_CONTEXT, generic, "__NSCFCGContext");
     cf_class(CF_CG_IMAGE, generic, "__NSCFCGImage");
     cf_class(CF_CG_GRADIENT, generic, "__NSCFCGGradient");
+    cf_class(CF_CG_FUNCTION, generic, "__NSCFCGFunction");
+    cf_class(CF_CG_SHADING, generic, "__NSCFCGShading");
     cf_class(CF_CG_PROVIDER, generic, "__NSCFCGDataProvider");
     cf_class(CF_CG_EVENT, generic, "__NSCFCGEvent");
     cf_class(CF_ATTRIBUTED_STRING, mattr, "__NSCFAttributedString");

@@ -168,16 +168,15 @@ DX_FN(CGLDescribePixelFormat);
 
 static EGLConfig config_for(const struct format *f) {
     /* Depth and stencil always, since programs that forget to ask for them
-     * get them on real hardware. Samples are given up first. */
-    for (int samples = f->samples; ; samples = 0) {
-        int want[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
-                      EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8,
-                      EGL_SAMPLE_BUFFERS, samples > 0, EGL_SAMPLES, samples, EGL_NONE};
-        EGLConfig c = NULL;
-        int n = 0;
-        if (egl.ChooseConfig(display, want, &c, 1, &n) && n) return c;
-        if (!samples) return NULL;
-    }
+     * get them on real hardware. Never more than one sample: Mesa cannot
+     * read back the pixels of a multisampled pbuffer, and frames are shown
+     * by reading them. */
+    static const int want[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_RED_SIZE, 8,
+                               EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8,
+                               EGL_SAMPLE_BUFFERS, 0, EGL_NONE};
+    EGLConfig c = NULL;
+    int n = 0;
+    return egl.ChooseConfig(display, want, &c, 1, &n) && n ? c : NULL;
 }
 
 /* ---- contexts ---- */
@@ -347,7 +346,7 @@ static void *read_surface(struct context *c) {
         *(void **)&read = dx_gl_host("glReadPixels");
     }
     size_t row = (size_t)c->width * 4;
-    char *pixels = malloc(row * (size_t)c->height), *swap = malloc(row);
+    char *pixels = calloc((size_t)c->height, row), *swap = malloc(row);
     if (!pixels || !swap) {
         free(pixels);
         free(swap);

@@ -51,6 +51,7 @@ struct dx_thread {
     int detached;
     uint64_t tid;
     uint32_t tsd_gen[DX_TSD_SLOTS];
+    struct dx_thread *next, *prev; /* the running threads (thread.c) */
 };
 struct dx_thread *dx_thread_self(void);
 struct dx_thread *dx_thread_attach(void); /* create + install block for calling thread */

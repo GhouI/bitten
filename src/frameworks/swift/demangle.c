@@ -1783,6 +1783,16 @@ static proto_ref resolve_proto(struct resolver *R, const struct node *n) {
         print_node(&b, n);
         const void *p = find_by_name(sb_take(&b), SW_CTX_PROTOCOL);
         free(b.s);
+        if (!p && n->kids[0]->kind == NK_MODULE) {
+            /* One declared @objc in Swift has no Swift descriptor, only an
+             * Objective-C protocol under the old mangling of its name. */
+            RT(const void *(*)(const char *), getproto, "_objc_getProtocol");
+            const char *module = n->kids[0]->text, *name = n->kids[1]->text;
+            char old[512];
+            if (snprintf(old, sizeof old, "_TtP%zu%s%zu%s_", strlen(module), module, strlen(name), name) < (int)sizeof old)
+                p = getproto ? getproto(old) : NULL;
+            if (p) return (proto_ref)p | PROTO_OBJC;
+        }
         if (!p) rfail(R, n, "no protocol with this name is loaded");
         return (proto_ref)p;
     }
@@ -2198,6 +2208,16 @@ static void print_proto_ref(struct sbuf *b, proto_ref p, int qualified) {
         /* a protocol_t the runtime has not registered: its name is the
          * field after isa */
         if (!n) n = ((const char *const *)proto)[1];
+        /* One declared in Swift: _TtP, then the module and the name, each
+         * after its length, and an underscore. */
+        char *module, *name, *end;
+        size_t m = n && !strncmp(n, "_TtP", 4) ? strtoul(n + 4, &module, 10) : 0;
+        size_t k = m && m < strlen(module) ? strtoul(module + m, &name, 10) : 0;
+        if (k && k < strlen(name) && !strcmp(end = name + k, "_")) {
+            if (qualified) sb_printf(b, "%.*s.", (int)m, module);
+            sb_printf(b, "%.*s", (int)k, name);
+            return;
+        }
         sb_puts(b, n ? n : "?");
     } else {
         print_desc_name(b, (const sw_context_descriptor *)p, qualified);

@@ -1110,15 +1110,15 @@ static void draw_gradient(CGContextRef c, struct gradient_paint *gp) {
     }
 }
 
-static void d_CGContextDrawLinearGradient(CGContextRef c, const struct cg_gradient *g, CGPoint p0, CGPoint p1, uint32_t options) {
+void d_CGContextDrawLinearGradient(CGContextRef c, const struct cg_gradient *g, CGPoint p0, CGPoint p1, uint32_t options) {
     if (!c || !g) return;
     struct gradient_paint gp = {g, cg_invert(c->gs->ctm), p0, p1, 0, 0, (int)options, false};
     draw_gradient(c, &gp);
 }
 DX_FN(CGContextDrawLinearGradient);
 
-static void d_CGContextDrawRadialGradient(CGContextRef c, const struct cg_gradient *g, CGPoint p0, CGFloat r0,
-                                          CGPoint p1, CGFloat r1, uint32_t options) {
+void d_CGContextDrawRadialGradient(CGContextRef c, const struct cg_gradient *g, CGPoint p0, CGFloat r0,
+                                   CGPoint p1, CGFloat r1, uint32_t options) {
     if (!c || !g) return;
     struct gradient_paint gp = {g, cg_invert(c->gs->ctm), p0, p1, r0, r1, (int)options, true};
     draw_gradient(c, &gp);
