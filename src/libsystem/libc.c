@@ -75,10 +75,7 @@ DX_FN(_NSGetExecutablePath);
 
 /* ---- process exit ------------------------------------------------------ */
 
-DX_PASS(exit);
-DX_PASS(_exit);
-DX_EXPORT("__Exit", _exit);
-DX_PASS(abort);
+/* exit, _exit and abort are in crash.c, which can say who called them. */
 DX_PASS(atexit);
 DX_PASS(__cxa_atexit);
 
@@ -119,7 +116,7 @@ static void d_abort_report_np(const char *fmt, ...) {
     vfprintf(stderr, fmt, ap);
     va_end(ap);
     fputc('\n', stderr);
-    abort();
+    ((void (*)(void))dx_registry_lookup("_abort"))();
 }
 DX_FN(abort_report_np);
 
