@@ -14,28 +14,6 @@
 }
 @end
 
-@implementation NSIndexSet (BittenAppExtras)
-- (NSUInteger)countOfIndexesInRange:(NSRange)range {
-    __block NSUInteger n = 0;
-    [self enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
-        if (i >= NSMaxRange(range)) *stop = YES;
-        else if (i >= range.location) n++;
-    }];
-    return n;
-}
-- (NSUInteger)indexLessThanIndex:(NSUInteger)value {
-    __block NSUInteger found = NSNotFound;
-    [self enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
-        if (i >= value) *stop = YES;
-        else found = i;
-    }];
-    return found;
-}
-@end
-@implementation NSMutableIndexSet (BittenAppExtras)
-- (void)removeIndexesInRange:(NSRange)range { [self removeIndexes:[NSIndexSet indexSetWithIndexesInRange:range]]; }
-@end
-
 @implementation NSArray (BittenAppExtras)
 - (NSUInteger)indexOfObject:(id)object inRange:(NSRange)range {
     if (NSMaxRange(range) > self.count) [NSException raise:NSRangeException format:@"-[NSArray indexOfObject:inRange:]: range beyond bounds"];
