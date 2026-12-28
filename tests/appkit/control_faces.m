@@ -1,0 +1,237 @@
+/* What controls draw on their faces: the arrows of a pop-up button and a
+ * stepper, a dial's dot, the default button's colour, a separator's line. */
+#import <AppKit/AppKit.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
+
+@interface NSStepper (Test)
+@property double minValue, maxValue, increment;
+@property BOOL valueWraps, autorepeat;
+@end
+@interface NSSlider (Test)
+@property double minValue, maxValue;
+@property NSInteger sliderType;
+@end
+@interface NSBox (Test)
+@property NSInteger boxType;
+@end
+
+enum { W = 120, H = 40 };
+static unsigned char px[H][W][4]; /* rows from the top */
+static void draw_view(NSView *v) {
+    memset(px, 255, sizeof px);
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGContextRef c = CGBitmapContextCreate(px, W, H, 8, W * 4, rgb, kCGImageAlphaPremultipliedLast);
+    if (v.isFlipped) {
+        CGContextTranslateCTM(c, 0, H);
+        CGContextScaleCTM(c, 1, -1);
+    }
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:v.isFlipped]];
+    [v drawRect:v.bounds];
+    [NSGraphicsContext restoreGraphicsState];
+    CGContextRelease(c);
+    CGColorSpaceRelease(rgb);
+}
+/* Dark pixels in a part of what was drawn. */
+static int dark(int x0, int y0, int x1, int y1) {
+    int n = 0;
+    for (int y = MAX(0, y0); y < MIN(H, y1); y++)
+        for (int x = MAX(0, x0); x < MIN(W, x1); x++) n += px[y][x][0] < 110 && px[y][x][2] < 110;
+    return n;
+}
+static int blue(int x, int y) { return px[y][x][2] - px[y][x][0] > 100; }
+
+@interface Counter : NSObject
+@property int count;
+@end
+@implementation Counter
+- (void)count:(id)sender { self.count++; }
+@end
+@interface Rate : NSObject
+@property (copy) NSString *name;
+@property (copy) NSArray *names;
+@end
+@implementation Rate
+@end
+
+/* A button cell with a face of its own. */
+@interface Slab : NSButtonCell
+@end
+@implementation Slab
+- (void)drawBezelWithFrame:(NSRect)r inView:(NSView *)v {
+    [[NSColor colorWithSRGBRed:0 green:0 blue:1 alpha:1] setFill];
+    NSRectFill(r);
+}
+@end
+
+static int painted;
+@interface Painter : NSButtonCell
+@end
+@implementation Painter
+- (void)drawImage:(NSImage *)image withFrame:(NSRect)frame inView:(NSView *)view {
+    painted++;
+    [super drawImage:image withFrame:frame inView:view];
+}
+@end
+
+static NSEvent *mouse(NSEventType type, CGFloat x, CGFloat y, NSWindow *w) {
+    return [NSEvent mouseEventWithType:type location:NSMakePoint(x, y) modifierFlags:0 timestamp:0 windowNumber:w.windowNumber
+                               context:nil eventNumber:0 clickCount:1 pressure:1];
+}
+static void click(NSView *v, CGFloat x, CGFloat y) {
+    [v mouseDown:mouse(NSEventTypeLeftMouseDown, x, y, v.window)];
+    [v mouseUp:mouse(NSEventTypeLeftMouseUp, x, y, v.window)];
+}
+
+int main(void) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        NSRect whole = NSMakeRect(0, 0, W, H);
+
+        NSPopUpButton *menu = [[NSPopUpButton alloc] initWithFrame:whole pullsDown:NO];
+        [menu addItemWithTitle:@"One"];
+        draw_view(menu);
+        CHECK(dark(5, 5, 45, H - 5) > 15);           /* the title, at the left */
+        CHECK(dark(48, 5, W - 20, H - 5) == 0);
+        CHECK(dark(W - 20, 5, W - 4, H / 2) > 5);    /* an arrow up and one down */
+        CHECK(dark(W - 20, H / 2, W - 4, H - 5) > 5);
+
+        /* The title given to a pull-down button is its first item's. */
+        NSPopUpButton *pull = [[NSPopUpButton alloc] initWithFrame:whole pullsDown:YES];
+        [pull addItemsWithTitles:@[ @"status menu", @"Ratio" ]];
+        pull.title = @"Ratio: 0.5";
+        CHECK([pull.title isEqualToString:@"Ratio: 0.5"] && [[pull itemTitleAtIndex:0] isEqualToString:@"Ratio: 0.5"]);
+        CHECK(pull.numberOfItems == 2);
+
+        NSButton *ok = [NSButton buttonWithTitle:@"OK" target:nil action:NULL];
+        ok.frame = whole;
+        draw_view(ok);
+        CHECK(!blue(10, H / 2));
+        ok.keyEquivalent = @"\r";
+        draw_view(ok);
+        CHECK(blue(10, H / 2) && dark(20, 5, W - 20, H - 5) == 0); /* with a white title */
+        ok.enabled = NO;
+        draw_view(ok);
+        CHECK(!blue(10, H / 2));
+
+        Slab *slab = [[Slab alloc] initTextCell:@""];
+        slab.bezelStyle = NSBezelStyleShadowlessSquare;
+        NSButton *own = [[NSButton alloc] initWithFrame:whole];
+        own.cell = slab;
+        CHECK(own.bezelStyle == NSBezelStyleShadowlessSquare);
+        own.attributedTitle = [[NSAttributedString alloc] initWithString:@"Go" attributes:@{NSForegroundColorAttributeName : NSColor.whiteColor}];
+        draw_view(own);
+        CHECK(blue(1, 1) && blue(W - 2, H - 2) && dark(0, 0, W, H) == 0);
+        int white = 0;
+        for (int x = 0; x < W; x++) white += px[H / 2][x][0] > 200;
+        CHECK(white > 2 && white < 30);
+
+        /* An image given to the button is drawn by its cell too, on the side
+         * of the title that its position names. */
+        NSImage *mark = [NSImage imageWithSize:NSMakeSize(10, 10) flipped:NO drawingHandler:^BOOL(NSRect r) {
+            [NSColor.blueColor setFill];
+            NSRectFill(r);
+            return YES;
+        }];
+        for (int cells = 0; cells < 2; cells++) {
+            NSButton *b = [[NSButton alloc] initWithFrame:whole];
+            if (cells) b.cell = [[Painter alloc] initTextCell:@""];
+            b.bordered = NO;
+            b.title = @"";
+            b.image = mark;
+            b.imagePosition = NSImageOnly;
+            draw_view(b);
+            CHECK(blue(W / 2, H / 2) && !blue(W / 2 - 8, H / 2));
+            b.title = @"Go";
+            b.imagePosition = NSImageLeft;
+            draw_view(b);
+            int left = 0, right = 0;
+            for (int x = 0; x < W; x++) *(x < W / 2 ? &left : &right) += blue(x, H / 2);
+            CHECK(left >= 9 && !right && dark(W / 2, 2, W, H - 2) > 5);
+            b.imagePosition = NSImageRight;
+            draw_view(b);
+            for (int x = left = right = 0; x < W; x++) *(x < W / 2 ? &left : &right) += blue(x, H / 2);
+            CHECK(!left && right >= 9 && dark(0, 2, W / 2, H - 2) > 5);
+            CHECK(painted == cells * 3);
+        }
+
+        /* A check or radio button is as wide as its title is drawn, in the
+         * button's font where an attributed title has none. */
+        for (int cells = 0; cells < 2; cells++) {
+            NSButton *radio = [[NSButton alloc] initWithFrame:whole];
+            if (cells) radio.cell = [[Painter alloc] initTextCell:@""];
+            [radio setButtonType:NSButtonTypeRadio];
+            radio.font = [NSFont systemFontOfSize:20];
+            radio.attributedTitle = [[NSAttributedString alloc] initWithString:@"Score" attributes:@{}];
+            NSSize fits = [radio.cell cellSize];
+            draw_view(radio);
+            CHECK(fits.width > 70 && fits.width < 76 && dark(62, 0, W, H) > 30); /* the last letter */
+            radio.frame = NSMakeRect(0, 0, fits.width, H);
+            draw_view(radio);
+            CHECK(dark(62, 0, W, H) > 30);
+        }
+
+        NSWindow *w = [[NSWindow alloc] initWithContentRect:whole styleMask:NSWindowStyleMaskBorderless
+                                                    backing:NSBackingStoreBuffered defer:NO];
+        Counter *counter = [Counter new];
+        NSStepper *stepper = [[NSStepper alloc] initWithFrame:NSMakeRect(0, 0, 19, H)];
+        [w.contentView addSubview:stepper];
+        stepper.minValue = 0;
+        stepper.maxValue = 2;
+        stepper.target = counter;
+        stepper.action = @selector(count:);
+        draw_view(stepper);
+        CHECK(dark(4, 5, 15, H / 2) > 5 && dark(4, H / 2, 15, H - 5) > 5);
+        click(stepper, 9, H - 8);
+        CHECK(stepper.doubleValue == 1 && counter.count == 1);
+        click(stepper, 9, 8);
+        CHECK(stepper.doubleValue == 0 && counter.count == 2);
+        click(stepper, 9, 8);
+        CHECK(stepper.doubleValue == 2);             /* around the other way */
+        stepper.valueWraps = NO;
+        stepper.autorepeat = NO;
+        click(stepper, 9, H - 8);
+        CHECK(stepper.doubleValue == 2 && counter.count == 4);
+        stepper.enabled = NO;
+        click(stepper, 9, 8);
+        CHECK(stepper.doubleValue == 2 && counter.count == 4);
+
+        NSSlider *dial = [[NSSlider alloc] initWithFrame:NSMakeRect(0, 0, H, H)];
+        [w.contentView addSubview:dial];
+        dial.sliderType = 1;
+        dial.minValue = 0;
+        dial.maxValue = 4;
+        dial.doubleValue = 1;                        /* a quarter of the way: at the right */
+        draw_view(dial);
+        CHECK(dark(H / 2 + 5, H / 2 - 5, H - 3, H / 2 + 5) > 5 && dark(3, 3, H / 2, H - 3) == 0);
+        dial.doubleValue = 3;
+        draw_view(dial);
+        CHECK(dark(3, H / 2 - 5, H / 2 - 5, H / 2 + 5) > 5 && dark(H / 2, 3, H - 3, H - 3) == 0);
+        click(dial, H / 2, 4);                       /* the bottom is half way */
+        CHECK(dial.doubleValue > 1.8 && dial.doubleValue < 2.2);
+
+        NSBox *line = [[NSBox alloc] initWithFrame:whole];
+        line.boxType = 2;
+        draw_view(line);
+        int rows = 0;
+        for (int y = 0; y < H; y++) rows += px[y][W / 2][0] < 255;
+        CHECK(rows == 1);
+
+        /* A selected value that is nil is the item the null placeholder names. */
+        Rate *rate = [Rate new];
+        rate.names = @[ @"Auto", @"44.1", @"48" ];
+        NSPopUpButton *rates = [[NSPopUpButton alloc] initWithFrame:whole pullsDown:NO];
+        [rates bind:@"content" toObject:rate withKeyPath:@"names" options:nil];
+        [rates bind:@"selectedValue" toObject:rate withKeyPath:@"name" options:@{@"NSNullPlaceholder" : @"44.1"}];
+        CHECK([rates.titleOfSelectedItem isEqualToString:@"44.1"]);
+        rate.name = @"48";
+        CHECK([rates.titleOfSelectedItem isEqualToString:@"48"]);
+        rate.name = nil;
+        CHECK([rates.titleOfSelectedItem isEqualToString:@"44.1"]);
+    }
+    puts("control faces ok");
+    return 0;
+}

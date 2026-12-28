@@ -15,12 +15,13 @@
   @public
     double minValue, maxValue, increment, value;
     BOOL valueWraps, autorepeat;
+    NSInteger pressed; /* 1: the upper half, 2: the lower */
 }
 @end
 @implementation BNStepperState
 - (instancetype)init {
     if ((self = [super init])) {
-        minValue = 0; maxValue = 100; increment = 1; value = 0;
+        minValue = 0; maxValue = 59; increment = 1; value = 0;
         valueWraps = YES; autorepeat = YES;
     }
     return self;
@@ -58,11 +59,40 @@ static const char kStepperKey;
 - (void)setStringValue:(NSString *)s { self.doubleValue = s.doubleValue; }
 - (NSSize)intrinsicContentSize { return NSMakeSize(19, 27); }
 - (void)drawRect:(NSRect)dirty {
-    NSRect b = self.bounds;
-    [[NSColor controlColor] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5) xRadius:4 yRadius:4] fill];
-    [[NSColor separatorColor] setStroke];
-    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5) xRadius:4 yRadius:4] stroke];
+    bn_draw_themed_cell(NSInsetRect(self.bounds, 2, 1), BNThemedStepper, self.controlSize, self._bn_st->pressed, self.isEnabled, NO);
+}
+- (void)_bn_step {
+    BNStepperState *s = self._bn_st;
+    double v = s->value + (s->pressed == 1 ? s->increment : -s->increment);
+    if (v > s->maxValue) v = s->valueWraps ? s->minValue : s->maxValue;
+    else if (v < s->minValue) v = s->valueWraps ? s->maxValue : s->minValue;
+    self.doubleValue = v;
+    [self sendAction:self.action to:self.target];
+}
+/* While the button is held down. */
+- (void)_bn_repeat {
+    if (!self._bn_st->pressed || !self.window) return;
+    [self _bn_step];
+    [self performSelector:@selector(_bn_repeat) withObject:nil afterDelay:0.075];
+}
+- (void)mouseDown:(NSEvent *)event {
+    if (!self.isEnabled) return;
+    BNStepperState *s = self._bn_st;
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    s->pressed = (p.y < NSMidY(self.bounds)) == self.isFlipped ? 1 : 2;
+    self.needsDisplay = YES;
+    if (!s->autorepeat) return;
+    [self _bn_step];
+    [self performSelector:@selector(_bn_repeat) withObject:nil afterDelay:0.4];
+}
+- (void)mouseUp:(NSEvent *)event {
+    BNStepperState *s = self._bn_st;
+    if (!s->pressed) return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(_bn_repeat) object:nil];
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    if (!s->autorepeat && NSPointInRect(p, self.bounds)) [self _bn_step];
+    s->pressed = 0;
+    self.needsDisplay = YES;
 }
 @end
 
@@ -137,9 +167,7 @@ static const char kSliderKey;
      * can safely call [super knobRectFlipped:] without infinite recursion. */
     NSRect bar = [self _bn_defaultBarRectFlipped:flipped];
     BNSliderState *s = self._bn_sl;
-    double frac = (s->maxValue > s->minValue) ? (s->value - s->minValue) / (s->maxValue - s->minValue) : 0;
-    if (frac < 0) frac = 0;
-    if (frac > 1) frac = 1;
+    double frac = self._bn_fraction;
     CGFloat kt = self.knobThickness;
     if (kt <= 0) kt = 21.0;
     if (s->vertical) {
@@ -154,35 +182,74 @@ static const char kSliderKey;
 - (void)drawBarInside:(NSRect)rect flipped:(BOOL)flipped {
     (void)flipped;
     BNSliderState *s = self._bn_sl;
-    double frac = (s->maxValue > s->minValue) ? (s->value - s->minValue) / (s->maxValue - s->minValue) : 0;
-    if (frac < 0) frac = 0;
-    if (frac > 1) frac = 1;
+    double frac = self._bn_fraction;
     CGFloat r = fmin(rect.size.width, rect.size.height) / 2.0;
     [[NSColor separatorColor] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:r yRadius:r] fill];
     NSRect filled = s->vertical
                         ? NSMakeRect(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height * frac)
                         : NSMakeRect(rect.origin.x, rect.origin.y, rect.size.width * frac, rect.size.height);
-    NSColor *accent = s->trackFillColor ?: [NSColor controlAccentColor];
+    NSColor *accent = !self._bn_isOn ? [NSColor tertiaryLabelColor] : s->trackFillColor ?: [NSColor controlAccentColor];
     [accent setFill];
     [[NSBezierPath bezierPathWithRoundedRect:filled xRadius:r yRadius:r] fill];
 }
 - (void)drawKnob:(NSRect)knobRect {
     [[NSColor whiteColor] setFill];
     [[NSBezierPath bezierPathWithOvalInRect:knobRect] fill];
-    [[NSColor separatorColor] setStroke];
+    [bn_control_edge() setStroke];
     [[NSBezierPath bezierPathWithOvalInRect:knobRect] stroke];
 }
 - (void)drawKnob {
     BOOL fl = self.controlView ? self.controlView.isFlipped : NO;
     [self drawKnob:[self knobRectFlipped:fl]];
 }
+/* Its control says whether it can be used. */
+- (BOOL)_bn_isOn {
+    id view = self.controlView;
+    return [view isKindOfClass:[NSControl class]] ? ((NSControl *)view).isEnabled : self.isEnabled;
+}
+/* How far along its values the slider is, from 0 to 1. */
+- (double)_bn_fraction {
+    BNSliderState *s = self._bn_sl;
+    double f = s->maxValue > s->minValue ? (s->value - s->minValue) / (s->maxValue - s->minValue) : 0;
+    return f < 0 ? 0 : f > 1 ? 1 : f;
+}
+/* A dial: a dot on its face goes clockwise around from the top. */
+- (void)_bn_drawDialInFrame:(NSRect)frame flipped:(BOOL)flipped {
+    BNSliderState *s = self._bn_sl;
+    CGFloat side = fmin(frame.size.width, frame.size.height) - 2, up = flipped ? -1 : 1;
+    NSPoint c = NSMakePoint(NSMidX(frame), NSMidY(frame));
+    if (s->numberOfTickMarks > 0) {
+        [[NSColor tertiaryLabelColor] setFill];
+        for (NSInteger i = 0; i < s->numberOfTickMarks; i++) {
+            double a = 2 * M_PI * i / s->numberOfTickMarks;
+            NSRectFillUsingOperation(NSMakeRect(c.x + sin(a) * (side / 2 - 0.5) - 0.5, c.y + up * cos(a) * (side / 2 - 0.5) - 0.5, 1, 1),
+                                     NSCompositingOperationSourceOver);
+        }
+        side -= 6;
+    }
+    if (side < 4) return;
+    NSBezierPath *face = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(c.x - side / 2, c.y - side / 2, side, side)];
+    [[NSColor controlColor] setFill];
+    [face fill];
+    [bn_control_edge() setStroke];
+    [face stroke];
+    double a = 2 * M_PI * self._bn_fraction;
+    CGFloat dot = fmax(3, side / 6), r = side / 2 - dot;
+    [(self._bn_isOn ? [NSColor controlTextColor] : [NSColor disabledControlTextColor]) setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(c.x + sin(a) * r - dot / 2, c.y + up * cos(a) * r - dot / 2, dot, dot)] fill];
+}
 - (void)drawWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
     self.controlView = controlView;
     self._bn_sl->cellFrame = cellFrame;
     BOOL fl = controlView ? controlView.isFlipped : NO;
+    if (self._bn_sl->sliderType == 1 /* NSSliderTypeCircular */) {
+        [self _bn_drawDialInFrame:cellFrame flipped:fl];
+        return;
+    }
     NSRect bar = [self barRectFlipped:fl];
     [self drawBarInside:bar flipped:fl];
+    if (self._bn_sl->numberOfTickMarks > 0) [self drawTickMarks];
     [self drawKnob];
 }
 - (NSRect)rectOfTickMarkAtIndex:(NSInteger)index { return [(id)self.controlView rectOfTickMarkAtIndex:index]; }
@@ -255,14 +322,20 @@ static const char kSliderKey;
 - (int)intValue { return (int)self.integerValue; }
 - (void)setIntValue:(int)v { self.doubleValue = (double)v; }
 - (BOOL)isFlipped { return YES; }
-- (NSSize)intrinsicContentSize { return self._bn_sl->vertical ? NSMakeSize(21, -1) : NSMakeSize(-1, 21); }
+- (NSSize)intrinsicContentSize {
+    if (self._bn_sl->sliderType == 1) return self.controlSize == NSControlSizeRegular ? NSMakeSize(28, 30) : NSMakeSize(18, 20);
+    return self._bn_sl->vertical ? NSMakeSize(21, -1) : NSMakeSize(-1, 21);
+}
 - (void)_bn_updateFromEvent:(NSEvent *)event send:(BOOL)send {
     if (!self.isEnabled) return;
     BNSliderState *s = self._bn_sl;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     NSRect b = self.bounds;
     double frac = 0;
-    if (s->vertical) {
+    if (s->sliderType == 1) {
+        frac = atan2(p.x - NSMidX(b), NSMidY(b) - p.y) / (2 * M_PI);
+        if (frac < 0) frac += 1;
+    } else if (s->vertical) {
         CGFloat len = fmax(1.0, b.size.height - 12.0);
         frac = (p.y - 6.0) / len;
     } else {
@@ -354,19 +427,6 @@ static const char kSwitchKey;
 }
 - (NSSize)cellSize { return NSMakeSize(19, 27); }
 - (void)drawWithFrame:(NSRect)frame inView:(NSView *)view {
-    NSBezierPath *box = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame, 2.5, 1.5) xRadius:4 yRadius:4];
-    [[NSColor controlColor] setFill];
-    [box fill];
-    [[NSColor separatorColor] setStroke];
-    [box stroke];
-    CGFloat x = NSMidX(frame), y = NSMidY(frame), up = view.isFlipped ? -1 : 1;
-    [[NSColor controlTextColor] setStroke];
-    for (int s = -1; s <= 1; s += 2) {
-        NSBezierPath *arrow = [NSBezierPath bezierPath];
-        [arrow moveToPoint:NSMakePoint(x - 3, y + s * up * 4)];
-        [arrow lineToPoint:NSMakePoint(x, y + s * up * 7)];
-        [arrow lineToPoint:NSMakePoint(x + 3, y + s * up * 4)];
-        [arrow stroke];
-    }
+    bn_draw_themed_cell(NSInsetRect(frame, 2, 1), BNThemedStepper, self.controlSize, 0, self.isEnabled, NO);
 }
 @end

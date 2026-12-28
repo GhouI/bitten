@@ -124,7 +124,10 @@ static const char kBoxKey;
     NSRect b = self.bounds;
     if (s->boxType == 2 /* NSBoxSeparator */) {
         [[NSColor separatorColor] setFill];
-        NSRectFill(b);
+        /* one line, in the middle of however much room the box has */
+        if (b.size.width >= b.size.height) b = NSMakeRect(b.origin.x, floor(NSMidY(b)), b.size.width, 1);
+        else b = NSMakeRect(floor(NSMidX(b)), b.origin.y, 1, b.size.height);
+        NSRectFillUsingOperation(b, NSCompositingOperationSourceOver);
         return;
     }
     if ([self _bn_titleHeight] > 0) {

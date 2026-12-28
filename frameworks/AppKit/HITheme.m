@@ -51,7 +51,9 @@ typedef struct { UInt32 version, state; UInt16 type; UInt32 attributes; CGFloat 
 typedef struct { UInt32 version, state; UInt16 widget; UInt32 windowState; UInt16 windowType; UInt32 attributes; CGFloat titleHeight, titleWidth; } WidgetInfo;
 #pragma pack(pop)
 
-enum { Inactive = 0, Active = 1, Pressed = 2, Unavailable = 7, UnavailableInactive = 8 };
+enum { Inactive = 0, Active = 1, Pressed = 2, PressedDown = 3, Unavailable = 7, UnavailableInactive = 8 };
+NSColor *bn_control_edge(void) { return [NSColor.labelColor colorWithAlphaComponent:0.22]; }
+
 static BOOL disabled(UInt32 state) { return state == Unavailable || state == UnavailableInactive; }
 
 static void draw(CGContextRef cg, UInt32 orientation, void (^body)(void)) {
@@ -97,6 +99,20 @@ static void rounded(CGRect r, CGFloat radius, NSColor *fill, NSColor *edge) {
     [path stroke];
 }
 
+static void menu_arrows(CGRect r, BOOL down, BOOL single, NSColor *ink) {
+    CGRect arrows = CGRectMake(NSMaxX(r) - 16, r.origin.y, 12, r.size.height);
+    CGFloat up = down ? -4 : 4;
+    if (single) {
+        triangle(centered(arrows, 7, 5), down, ink, PointDown);
+        return;
+    }
+    triangle(NSOffsetRect(centered(arrows, 6, 4), 0, up), down, ink, PointUp);
+    triangle(NSOffsetRect(centered(arrows, 6, 4), 0, -up), down, ink, PointDown);
+}
+void bn_draw_menu_arrows(NSRect frame, BOOL single, NSColor *ink) {
+    menu_arrows(frame, NSGraphicsContext.currentContext.isFlipped, single, ink);
+}
+
 /* ---- buttons ---- */
 
 enum {
@@ -125,7 +141,7 @@ OSStatus HIThemeDrawButton(const CGRect *bounds, const ButtonInfo *info, CGConte
         }
     }
     draw(cg, orientation, ^{
-        NSColor *ink = off ? NSColor.disabledControlTextColor : NSColor.controlTextColor, *edge = NSColor.separatorColor;
+        NSColor *ink = off ? NSColor.disabledControlTextColor : NSColor.controlTextColor, *edge = bn_control_edge();
         NSColor *face = pressed ? NSColor.selectedControlColor : NSColor.controlColor, *accent = NSColor.controlAccentColor;
         if (is_check(kind) || is_radio(kind)) {
             CGRect box = indicator(kind, r);
@@ -156,6 +172,10 @@ OSStatus HIThemeDrawButton(const CGRect *bounds, const ButtonInfo *info, CGConte
             rounded(r, 4, NSColor.controlColor, edge);
             CGRect half = CGRectMake(r.origin.x, r.origin.y, r.size.width, r.size.height / 2);
             CGRect other = NSOffsetRect(half, 0, half.size.height);
+            if (pressed || info->state == PressedDown) {
+                [NSColor.selectedControlColor setFill];
+                [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(pressed == down ? half : other, 1, 1) xRadius:3 yRadius:3] fill];
+            }
             triangle(centered(down ? half : other, 6, 4), down, ink, PointUp);
             triangle(centered(down ? other : half, 6, 4), down, ink, PointDown);
         } else {
@@ -165,13 +185,7 @@ OSStatus HIThemeDrawButton(const CGRect *bounds, const ButtonInfo *info, CGConte
             BOOL primary = (kind == PushButton || (kind >= NormalPush && kind <= MiniPush)) && info->adornment & 1 && !off;
             rounded(r, radius, primary ? accent : info->value && square ? NSColor.selectedControlColor : face, edge);
             if (menu) {
-                CGRect arrows = CGRectMake(NSMaxX(r) - 16, r.origin.y, 12, r.size.height);
-                if (kind >= ComboBox && kind <= MiniComboBox) triangle(centered(arrows, 7, 5), down, ink, PointDown);
-                else {
-                    CGFloat up = down ? -4 : 4;
-                    triangle(NSOffsetRect(centered(arrows, 6, 4), 0, up), down, ink, PointUp);
-                    triangle(NSOffsetRect(centered(arrows, 6, 4), 0, -up), down, ink, PointDown);
-                }
+                menu_arrows(r, down, kind >= ComboBox && kind <= MiniComboBox, ink);
             } else if (kind == ArrowButton || kind == SmallArrow || kind == MiniArrow) {
                 int way = info->adornment & 1 << 6 ? PointLeft : info->adornment & 1 << 10 ? PointRight
                         : info->adornment & 1 << 9 ? PointUp : PointDown;
@@ -192,12 +206,14 @@ BOOL bn_draw_themed_cell(NSRect frame, BNThemedCell what, NSControlSize size, NS
     static const UInt16 kinds[][3] = {
         [BNThemedCheckBox] = {CheckBox, SmallCheckBox, MiniCheckBox}, [BNThemedRadio] = {RadioButton, SmallRadio, MiniRadio},
         [BNThemedDisclosure] = {DisclosureTriangle, DisclosureTriangle, DisclosureTriangle},
+        [BNThemedStepper] = {IncDecButton, SmallIncDec, MiniIncDec},
         [BNThemedPopUp] = {NormalPopup, SmallPopup, MiniPopup}, [BNThemedPullDown] = {ComboBox, SmallComboBox, MiniComboBox}};
     NSGraphicsContext *context = NSGraphicsContext.currentContext;
     if (what == BNThemedNone || !context.CGContext) return NO;
     ButtonInfo info = {.state = !enabled ? Unavailable : pressed ? Pressed : Active,
                        .kind = kinds[what][size == NSControlSizeSmall ? 1 : size == NSControlSizeMini ? 2 : 0],
                        .value = state == NSControlStateValueMixed ? 2 : state == NSControlStateValueOn};
+    if (what == BNThemedStepper && enabled && state) info.state = state == 1 ? Pressed : PressedDown;
     CGRect r = frame;
     HIThemeDrawButton(&r, &info, context.CGContext, context.isFlipped ? 0 : 1, NULL);
     return YES;

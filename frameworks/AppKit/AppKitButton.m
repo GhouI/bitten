@@ -1,9 +1,47 @@
 /* NSButton: push buttons, check boxes, radio buttons and the other kinds. */
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 #import "AppKitThemedCell.h"
 #import "AppKitControlsPrivate.h"
 
+@interface NSControl (BittenOwnCell) /* AppKitCells.m */
+- (id)_bn_existingCell;
+@end
+
+static BOOL is_dark(NSColor *color) {
+    NSColor *c = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+    return c && 0.3 * c.redComponent + 0.59 * c.greenComponent + 0.11 * c.blueComponent < 0.6;
+}
 static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
+static BOOL is_stacked(NSCellImagePosition p) { return p == NSImageAbove || p == NSImageBelow; }
+/* The image and the title together. */
+static NSSize both(NSSize image, NSSize title, NSCellImagePosition p) {
+    CGFloat gap = image.width && title.width ? 4 : 0, w = MAX(image.width, title.width), h = MAX(image.height, title.height);
+    if (p == NSImageOverlaps) return NSMakeSize(w, h);
+    if (is_stacked(p)) return NSMakeSize(w, image.height + title.height + gap / 2);
+    return NSMakeSize(image.width + title.width + gap, h);
+}
+void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePosition position, BOOL leading, BOOL flipped,
+                      NSRect *imageRect, NSRect *titleRect) {
+    NSSize all = both(image, title, position);
+    CGFloat x = leading ? NSMinX(content) : MAX(NSMinX(content), NSMidX(content) - all.width / 2), y = NSMidY(content) - all.height / 2;
+    NSRect i = NSMakeRect(x, NSMidY(content) - image.height / 2, image.width, image.height);
+    NSRect t = NSMakeRect(x, NSMidY(content) - title.height / 2, title.width, title.height);
+    if (is_stacked(position)) {
+        BOOL first = (position == NSImageAbove) == flipped; /* the image has the lower y */
+        i.origin = NSMakePoint(x + (all.width - image.width) / 2, first ? y : y + all.height - image.height);
+        t.origin = NSMakePoint(x + (all.width - title.width) / 2, first ? y + all.height - title.height : y);
+    } else if (position == NSImageOverlaps) {
+        i.origin.x += (all.width - image.width) / 2;
+        t.origin.x += (all.width - title.width) / 2;
+    } else if (position == NSImageRight || position == NSImageTrailing) {
+        i.origin.x += all.width - image.width;
+    } else {
+        t.origin.x += all.width - title.width;
+    }
+    *imageRect = i;
+    *titleRect = t;
+}
 
 @implementation NSButton {
     NSString *_title, *_alternateTitle, *_keyEquivalent;
@@ -171,18 +209,48 @@ static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
 }
 - (NSButtonType)_bn_buttonType { return _type; }
 - (BOOL)_bn_isCheck { return _type == NSButtonTypeSwitch || _type == NSButtonTypeRadio; }
+/* The title as it is drawn: an attributed one brings its own fonts and
+ * colours, and has the button's where it brings none. */
+- (NSAttributedString *)_bn_text:(NSString *)title color:(NSColor *)color {
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc]
+        initWithString:title attributes:@{NSFontAttributeName : self.font, NSForegroundColorAttributeName : color}];
+    if ([title isEqualToString:_attributedTitle.string])
+        [_attributedTitle enumerateAttributesInRange:NSMakeRange(0, title.length) options:0
+                                          usingBlock:^(NSDictionary *own, NSRange range, BOOL *stop) {
+            [text addAttributes:own range:range];
+        }];
+    return text;
+}
 - (NSSize)intrinsicContentSize {
-    NSSize t = _imagePosition == NSImageOnly ? NSZeroSize : self.attributedTitle.size;
+    NSSize t = _imagePosition == NSImageOnly || !self.title.length ? NSZeroSize
+                                                                   : [self _bn_text:self.title color:NSColor.controlTextColor].size;
     NSSize i = _image && _imagePosition != NSNoImage ? _image.size : NSZeroSize;
-    CGFloat w = t.width + i.width + (t.width && i.width ? 4 : 0), h = MAX(t.height, i.height);
+    NSSize all = both(i, t, _imagePosition);
+    CGFloat w = all.width, h = all.height;
     if (self._bn_isCheck) return NSMakeSize(w + 20, MAX(h, 16));
     if (!_bordered) return NSMakeSize(w + 4, h + 2);
     return NSMakeSize(w + 24, MAX(h + 8, 22));
 }
 - (NSSize)fittingSize { return self.intrinsicContentSize; }
+/* A cell of the program's own class that draws some part itself. */
+- (NSButtonCell *)_bn_drawingCell {
+    NSButtonCell *cell = [self _bn_existingCell];
+    Class own = [cell class], usual = [NSButtonCell class];
+    if (![cell isKindOfClass:usual] || own == usual) return nil;
+    const SEL parts[] = {@selector(drawWithFrame:inView:), @selector(drawInteriorWithFrame:inView:), @selector(drawBezelWithFrame:inView:),
+                         @selector(drawTitle:withFrame:inView:), @selector(drawImage:withFrame:inView:)};
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; i++)
+        if (class_getMethodImplementation(own, parts[i]) != class_getMethodImplementation(usual, parts[i])) return cell;
+    return nil;
+}
 - (void)drawRect:(NSRect)dirty {
     if (_transparent) return;
     NSRect b = self.bounds;
+    NSButtonCell *drawing = [self _bn_drawingCell];
+    if (drawing) {
+        [drawing drawWithFrame:b inView:self];
+        return;
+    }
     BOOL on = _state == NSControlStateValueOn, pressed = self.isHighlighted;
     NSColor *fg = self.isEnabled ? (_tint ?: NSColor.controlTextColor) : NSColor.disabledControlTextColor;
     NSRect content = b;
@@ -194,7 +262,7 @@ static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
         [((on || mixed) ? NSColor.controlAccentColor : NSColor.controlBackgroundColor) setFill];
         [p fill];
         if (!on && !mixed) {
-            [NSColor.separatorColor setStroke];
+            [bn_control_edge() setStroke];
             [p stroke];
         }
         if (on) {
@@ -227,12 +295,15 @@ static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
         return;
     } else if (_bordered) {
         NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:inset(b, 1) xRadius:5 yRadius:5];
-        NSColor *fill = _bezelColor ?: (on && _type != NSButtonTypeMomentaryPushIn ? NSColor.controlAccentColor
-                                                                                    : NSColor.controlColor);
+        /* A button that is on, and the one Return presses. */
+        BOOL accented = (on && _type != NSButtonTypeMomentaryPushIn) ||
+                        (_bezelStyle == NSBezelStylePush && self.isEnabled && [_keyEquivalent isEqualToString:@"\r"]);
+        NSColor *fill = _bezelColor ?: accented ? NSColor.controlAccentColor : NSColor.controlColor;
+        if (!_tint && self.isEnabled && (_bezelColor ? is_dark(_bezelColor) : accented)) fg = NSColor.whiteColor;
         if (pressed) fill = [fill blendedColorWithFraction:0.15 ofColor:NSColor.blackColor];
         [fill setFill];
         [p fill];
-        [NSColor.separatorColor setStroke];
+        [bn_control_edge() setStroke];
         [p stroke];
     } else if (pressed) {
         [[NSColor.labelColor colorWithAlphaComponent:0.1] setFill];
@@ -248,20 +319,16 @@ static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
             is = fit(is, content.size);
     }
     NSString *title = on && _alternateTitle.length ? _alternateTitle : self.title;
-    NSDictionary *attrs = @{NSFontAttributeName : self.font, NSForegroundColorAttributeName : fg};
-    NSSize ts = _imagePosition == NSImageOnly || !title.length ? NSZeroSize : [title sizeWithAttributes:attrs];
-    CGFloat total = ts.width + is.width + (ts.width && is.width ? 4 : 0);
-    CGFloat x = self._bn_isCheck ? NSMinX(content) : NSMidX(content) - total / 2;
-    if (is.width) {
-        [img _bn_drawTemplateInRect:NSMakeRect(x, NSMidY(content) - is.height / 2, is.width, is.height)
-                              color:_tint ?: fg];
-        x += is.width + 4;
-    }
+    NSAttributedString *text = [self _bn_text:title color:fg];
+    NSSize ts = _imagePosition == NSImageOnly || !title.length ? NSZeroSize : text.size;
+    NSRect ir, tr;
+    bn_button_layout(content, is, ts, _imagePosition, self._bn_isCheck, YES, &ir, &tr);
+    if (is.width) [img _bn_drawTemplateInRect:ir color:_tint ?: fg];
     if (ts.width) {
         CGContextRef c = [NSGraphicsContext currentContext].CGContext;
         CGContextSaveGState(c);
         CGContextClipToRect(c, content);
-        [title drawAtPoint:NSMakePoint(x, NSMidY(content) - ts.height / 2) withAttributes:attrs];
+        [text drawAtPoint:tr.origin];
         CGContextRestoreGState(c);
     }
 }
