@@ -1356,6 +1356,11 @@ FIXED_COLOR(controlAccentColor, [NSColor colorWithSRGBRed:0 green:0.48 blue:1 al
     [self addItem:i];
     return i;
 }
+- (NSMenuItem *)insertItemWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)key atIndex:(NSInteger)index {
+    NSMenuItem *i = [[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:key];
+    [self insertItem:i atIndex:index];
+    return i;
+}
 - (void)removeAllItems {
     for (NSMenuItem *i in _items) [self _bn_release:i];
     [_items removeAllObjects];

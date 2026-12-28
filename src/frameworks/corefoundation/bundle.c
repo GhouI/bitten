@@ -252,6 +252,11 @@ static const void *d_CFBundleCopyResourcesDirectoryURL(const void *bundle) {
     return u ? d_CFRetain(u) : NULL;
 }
 DX_FN(CFBundleCopyResourcesDirectoryURL);
+static const void *d_CFBundleCopyBundleLocalizations(const void *bundle) {
+    id list = send0((id)bundle, "localizations");
+    return list ? d_CFRetain(list) : NULL;
+}
+DX_FN(CFBundleCopyBundleLocalizations);
 
 static const void *d_CFBundleCopyResourceURL(const void *bundle, const struct cf_string *name,
                                              const struct cf_string *type, const struct cf_string *subdir) {

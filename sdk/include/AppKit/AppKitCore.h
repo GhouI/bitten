@@ -841,6 +841,7 @@ typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJ
 @property (readonly) NSInteger numberOfItems;
 - (void)addItem:(NSMenuItem *)item;
 - (NSMenuItem *)addItemWithTitle:(NSString *)title action:(nullable SEL)action keyEquivalent:(NSString *)key;
+- (NSMenuItem *)insertItemWithTitle:(NSString *)title action:(nullable SEL)action keyEquivalent:(NSString *)key atIndex:(NSInteger)index;
 - (void)removeAllItems;
 - (void)insertItem:(NSMenuItem *)newItem atIndex:(NSInteger)index;
 - (void)removeItem:(NSMenuItem *)item;

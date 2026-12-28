@@ -299,6 +299,11 @@ DX_FN(TISEnableInputSource);
 /* An ADB-era keyboard type number: 40 is the ANSI extended keyboard. */
 static uint8_t d_LMGetKbdType(void) { return 40; }
 DX_FN(LMGetKbdType);
+static uint32_t d_KBGetLayoutType(int16_t type) {
+    (void)type;
+    return 0x414e5349; /* 'ANSI' */
+}
+DX_FN(KBGetLayoutType);
 
 /* ---- Carbon events and hot keys ------------------------------------------ */
 

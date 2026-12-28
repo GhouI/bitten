@@ -251,6 +251,68 @@ static kern_return_t d_IOObjectRelease(io_object_t o) {
 DX_FN(IOObjectRelease);
 static kern_return_t d_IOObjectRetain(io_object_t o) { return KERN_SUCCESS; }
 DX_FN(IOObjectRetain);
+static Boolean d_IOObjectIsEqualTo(io_object_t a, io_object_t b) { return a == b; }
+DX_FN(IOObjectIsEqualTo);
+
+/* ---- notifications ----
+ * Services neither come nor go, so a notification port never has a message:
+ * what a program gets is the services that are there when it asks. */
+struct notification_port { uint32_t port; void *source; };
+
+static struct notification_port *d_IONotificationPortCreate(uint32_t main_port) {
+    struct notification_port *p = calloc(1, sizeof *p);
+    if (p) p->port = CF_CALL(mach_reply_port, uint32_t (*)(void))();
+    return p;
+}
+DX_FN(IONotificationPortCreate);
+static void d_IONotificationPortDestroy(struct notification_port *p) {
+    if (!p) return;
+    if (p->source) d_CFRelease(p->source);
+    CF_CALL(mach_port_mod_refs, int (*)(uint32_t, uint32_t, uint32_t, int))
+    (*(uint32_t *)dx_registry_lookup("_mach_task_self_"), p->port, 1 /* the receive right */, -1);
+    free(p);
+}
+DX_FN(IONotificationPortDestroy);
+static uint32_t d_IONotificationPortGetMachPort(struct notification_port *p) { return p ? p->port : 0; }
+DX_FN(IONotificationPortGetMachPort);
+static void *d_IONotificationPortGetRunLoopSource(struct notification_port *p) {
+    if (p && !p->source)
+        p->source = CF_CALL(CFMachPortCreateRunLoopSource, void *(*)(const void *, void *, CFIndex))(NULL, p, 0);
+    return p ? p->source : NULL;
+}
+DX_FN(IONotificationPortGetRunLoopSource);
+static void d_IONotificationPortSetDispatchQueue(struct notification_port *p, void *queue) {}
+DX_FN(IONotificationPortSetDispatchQueue);
+static void d_IODispatchCalloutFromMessage(void *unused, void *message, void *reference) {}
+DX_FN(IODispatchCalloutFromMessage);
+
+static kern_return_t d_IOServiceAddMatchingNotification(struct notification_port *p, const char *type, struct cf_dict *m,
+                                                        void *callback, void *context, io_object_t *iter) {
+    if (type && strcmp(type, "IOServiceTerminate")) return d_IOServiceGetMatchingServices(0, m, iter);
+    if (m) d_CFRelease(m);
+    if (!type || !iter) return KERN_INVALID_ARGUMENT;
+    *iter = new_iterator(NULL, 0);
+    return *iter ? KERN_SUCCESS : KERN_NO_SPACE;
+}
+DX_FN(IOServiceAddMatchingNotification);
+static kern_return_t d_IOServiceAddInterestNotification(struct notification_port *p, io_object_t service, const char *type,
+                                                        void *callback, void *context, io_object_t *notification) {
+    if (!notification) return KERN_INVALID_ARGUMENT;
+    *notification = new_iterator(NULL, 0);
+    return *notification ? KERN_SUCCESS : KERN_NO_SPACE;
+}
+DX_FN(IOServiceAddInterestNotification);
+
+/* ---- displays ---- */
+static struct cf_dict *d_IODisplayCreateInfoDictionary(uint32_t framebuffer, uint32_t options) {
+    struct cf_dict *d = mutable_dict(), *names = mutable_dict();
+    put_str(names, "en_US", "Bitten Display");
+    put(d, "DisplayProductName", names);
+    put_int(d, "DisplayVendorID", (int)CF_CALL(CGDisplayVendorNumber, uint32_t (*)(uint32_t))(1));
+    put_int(d, "DisplayProductID", (int)CF_CALL(CGDisplayModelNumber, uint32_t (*)(uint32_t))(1));
+    return d;
+}
+DX_FN(IODisplayCreateInfoDictionary);
 
 /* ---- power sources ---- */
 
