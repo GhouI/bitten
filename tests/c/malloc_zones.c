@@ -1,0 +1,84 @@
+/* malloc zones: a program can register its own zone, move it to the front of
+ * the list, and have free, realloc and malloc_size find its blocks. */
+#include "darwin.h"
+
+typedef struct zone zone_t;
+struct zone {
+    void *reserved1, *reserved2;
+    size_t (*size)(zone_t *, const void *);
+    void *(*malloc)(zone_t *, size_t);
+    void *(*calloc)(zone_t *, size_t, size_t);
+    void *(*valloc)(zone_t *, size_t);
+    void (*free)(zone_t *, void *);
+    void *(*realloc)(zone_t *, void *, size_t);
+    void (*destroy)(zone_t *);
+    const char *zone_name;
+    unsigned (*batch_malloc)(zone_t *, size_t, void **, unsigned);
+    void (*batch_free)(zone_t *, void **, unsigned);
+    void *introspect;
+    unsigned version;
+    void *(*memalign)(zone_t *, size_t, size_t);
+    void (*free_definite_size)(zone_t *, void *, size_t);
+    size_t (*pressure_relief)(zone_t *, size_t);
+    int (*claimed_address)(zone_t *, void *);
+};
+zone_t *malloc_default_zone(void);
+zone_t *malloc_default_purgeable_zone(void);
+int malloc_get_all_zones(unsigned, void *, zone_t ***, unsigned *);
+void malloc_zone_register(zone_t *);
+void malloc_zone_unregister(zone_t *);
+zone_t *malloc_zone_from_ptr(const void *);
+void *malloc_zone_malloc(zone_t *, size_t);
+size_t malloc_size(const void *);
+void *realloc(void *, size_t);
+
+static char pool[4096];
+static int freed, resized;
+static size_t pool_size(zone_t *z, const void *p) {
+    return (const char *)p >= pool && (const char *)p < pool + sizeof pool ? 64 : 0;
+}
+static void *pool_malloc(zone_t *z, size_t n) { return pool + 128; }
+static void pool_free(zone_t *z, void *p) { freed++; }
+static void *pool_realloc(zone_t *z, void *p, size_t n) { resized++; return pool + 256; }
+
+int main(void) {
+    static zone_t mine;
+    zone_t **all, *def = malloc_default_zone(), *purgeable = malloc_default_purgeable_zone();
+    unsigned n = 0;
+    CHECK(def && purgeable && def != purgeable);
+    CHECK(malloc_get_all_zones(0, 0, &all, &n) == 0 && n == 2);
+    CHECK(all[0] == def && all[1] == purgeable);
+    CHECK(def->introspect != 0);
+
+    mine = *def;
+    mine.size = pool_size;
+    mine.malloc = pool_malloc;
+    mine.free = pool_free;
+    mine.realloc = pool_realloc;
+    mine.zone_name = "Mine";
+    malloc_zone_register(&mine);
+    /* the way a program puts its zone first */
+    malloc_zone_unregister(def);
+    malloc_zone_register(def);
+    malloc_zone_unregister(purgeable);
+    malloc_zone_register(purgeable);
+    CHECK(malloc_get_all_zones(0, 0, &all, &n) == 0 && n == 3);
+    CHECK(all[0] == &mine);
+
+    void *p = malloc_zone_malloc(&mine, 10);
+    CHECK(p == pool + 128 && malloc_size(p) == 64 && malloc_zone_from_ptr(p) == &mine);
+    CHECK(realloc(p, 100) == pool + 256 && resized == 1);
+    free(p);
+    CHECK(freed == 1);
+
+    void *q = malloc(100);
+    CHECK(malloc_size(q) >= 100 && malloc_zone_from_ptr(q) == def);
+    q = realloc(q, 1000);
+    CHECK(q && malloc_size(q) >= 1000);
+    free(q);
+    CHECK(freed == 1 && resized == 1);
+    malloc_zone_unregister(&mine);
+    CHECK(malloc_get_all_zones(0, 0, &all, &n) == 0 && n == 2);
+    puts("malloc zones ok");
+    return 0;
+}

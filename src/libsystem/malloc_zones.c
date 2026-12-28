@@ -1,0 +1,295 @@
+/* malloc zones over the host allocator (malloc_zone_*, malloc_default_zone,
+ * malloc_get_all_zones, malloc_zone_register, free, realloc, malloc_size).
+ *
+ * The program's malloc is the host's. A program may register zones of its
+ * own (Chromium's PartitionAlloc does, and reorders the list to put itself
+ * first), so the list behaves like Darwin's, and a pointer handed to free,
+ * realloc or malloc_size is offered to those zones before it is taken for a
+ * host block. With no such zone the cost is one test. */
+#define _GNU_SOURCE
+#include <malloc.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "dx.h"
+
+struct zone;
+struct zone_statistics {
+    unsigned blocks_in_use;
+    size_t size_in_use, max_size_in_use, size_allocated;
+};
+struct zone_introspection {
+    int (*enumerator)(uint32_t task, void *ctx, unsigned types, uint64_t zone, void *reader, void *recorder);
+    size_t (*good_size)(struct zone *, size_t);
+    int (*check)(struct zone *);
+    void (*print)(struct zone *, int verbose);
+    void (*log)(struct zone *, void *);
+    void (*force_lock)(struct zone *);
+    void (*force_unlock)(struct zone *);
+    void (*statistics)(struct zone *, struct zone_statistics *);
+    int (*zone_locked)(struct zone *);
+    int (*enable_discharge_checking)(struct zone *);
+    void (*disable_discharge_checking)(struct zone *);
+    void (*discharge)(struct zone *, void *);
+    void *enumerate_discharged_pointers;
+    void (*reinit_lock)(struct zone *);
+    void (*print_task)(uint32_t task, unsigned level, uint64_t zone, void *reader, void *printer);
+    void (*task_statistics)(uint32_t task, uint64_t zone, void *reader, struct zone_statistics *);
+    unsigned zone_type;
+};
+/* malloc_zone_t: callers go through this table directly. */
+struct zone {
+    void *reserved1, *reserved2;
+    size_t (*size)(struct zone *, const void *);
+    void *(*malloc)(struct zone *, size_t);
+    void *(*calloc)(struct zone *, size_t, size_t);
+    void *(*valloc)(struct zone *, size_t);
+    void (*free)(struct zone *, void *);
+    void *(*realloc)(struct zone *, void *, size_t);
+    void (*destroy)(struct zone *);
+    const char *zone_name;
+    unsigned (*batch_malloc)(struct zone *, size_t, void **, unsigned);
+    void (*batch_free)(struct zone *, void **, unsigned);
+    struct zone_introspection *introspect;
+    unsigned version;
+    void *(*memalign)(struct zone *, size_t, size_t);
+    void (*free_definite_size)(struct zone *, void *, size_t);
+    size_t (*pressure_relief)(struct zone *, size_t);
+    int (*claimed_address)(struct zone *, void *);
+};
+
+/* ---- the host allocator as a zone ---------------------------------------- */
+
+static size_t host_size(struct zone *z, const void *p) { return p ? malloc_usable_size((void *)p) : 0; }
+static void *host_malloc(struct zone *z, size_t n) { return malloc(n); }
+static void *host_calloc(struct zone *z, size_t a, size_t b) { return calloc(a, b); }
+static void *host_valloc(struct zone *z, size_t n) { return valloc(n); }
+static void host_free(struct zone *z, void *p) { free(p); }
+static void *host_realloc(struct zone *z, void *p, size_t n) { return realloc(p, n); }
+static void host_destroy(struct zone *z) {}
+static unsigned host_batch_malloc(struct zone *z, size_t n, void **out, unsigned count) {
+    unsigned i = 0;
+    for (; i < count; i++)
+        if (!(out[i] = malloc(n))) break;
+    return i;
+}
+static void host_batch_free(struct zone *z, void **p, unsigned count) {
+    for (unsigned i = 0; i < count; i++) free(p[i]);
+}
+static void *host_memalign(struct zone *z, size_t a, size_t n) {
+    void *p = NULL;
+    return posix_memalign(&p, a < sizeof(void *) ? sizeof(void *) : a, n) ? NULL : p;
+}
+static void host_free_sized(struct zone *z, void *p, size_t n) { free(p); }
+/* Freed memory the allocator keeps goes back to the system (glibc keeps
+ * it in its arenas; programs ask for this after dropping a lot, and
+ * AppKit does when a window closes). Returns how much RSS dropped. */
+static size_t host_pressure_relief(struct zone *z, size_t goal) {
+    struct mallinfo2 before = mallinfo2();
+    malloc_trim(0);
+    struct mallinfo2 after = mallinfo2();
+    size_t held0 = before.arena + before.hblkhd, held1 = after.arena + after.hblkhd;
+    return held0 > held1 ? held0 - held1 : 0;
+}
+static int host_claimed(struct zone *z, void *p) { return p != NULL; }
+
+static int intro_enumerate(uint32_t task, void *ctx, unsigned types, uint64_t zone, void *reader, void *recorder) {
+    return 0;
+}
+static size_t intro_good_size(struct zone *z, size_t n) { return (n + 15) & ~(size_t)15; }
+static int intro_check(struct zone *z) { return 1; }
+static void intro_print(struct zone *z, int verbose) {}
+static void intro_log(struct zone *z, void *p) {}
+static void intro_nothing(struct zone *z) {}
+static void intro_statistics(struct zone *z, struct zone_statistics *s) {
+    struct mallinfo2 m = mallinfo2();
+    s->blocks_in_use = (unsigned)m.hblks;
+    s->size_in_use = s->max_size_in_use = m.uordblks + m.hblkhd;
+    s->size_allocated = m.arena + m.hblkhd;
+}
+static int intro_unlocked(struct zone *z) { return 0; }
+static struct zone_introspection host_introspection = {
+    .enumerator = intro_enumerate, .good_size = intro_good_size, .check = intro_check,
+    .print = intro_print, .log = intro_log, .force_lock = intro_nothing, .force_unlock = intro_nothing,
+    .statistics = intro_statistics, .zone_locked = intro_unlocked, .reinit_lock = intro_nothing,
+};
+
+#define HOST_ZONE(name)                                                                              \
+    {NULL, NULL, host_size, host_malloc, host_calloc, host_valloc, host_free, host_realloc,          \
+     host_destroy, name, host_batch_malloc, host_batch_free, &host_introspection, 10, host_memalign, \
+     host_free_sized, host_pressure_relief, host_claimed}
+static struct zone default_zone = HOST_ZONE("DefaultMallocZone");
+static struct zone purgeable_zone = HOST_ZONE("DefaultPurgeableMallocZone");
+
+static int is_host(const struct zone *z) { return !z || z->malloc == host_malloc; }
+
+/* ---- the list of zones ---------------------------------------------------- */
+
+#define MAX_ZONES 64
+static pthread_mutex_t zones_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct zone *zones[MAX_ZONES] = {&default_zone};
+static unsigned zone_count = 1;
+static unsigned foreign_count; /* registered zones that are the program's own */
+
+static int find_zone(const struct zone *z) {
+    for (unsigned i = 0; i < zone_count; i++)
+        if (zones[i] == z) return (int)i;
+    return -1;
+}
+static void d_malloc_zone_register(struct zone *z) {
+    pthread_mutex_lock(&zones_lock);
+    if (z && find_zone(z) < 0 && zone_count < MAX_ZONES) {
+        zones[zone_count++] = z;
+        if (!is_host(z)) __atomic_add_fetch(&foreign_count, 1, __ATOMIC_RELEASE);
+    }
+    pthread_mutex_unlock(&zones_lock);
+}
+DX_FN(malloc_zone_register);
+/* The last zone takes the removed one's place, as on Darwin: programs rely
+ * on that to move a zone of theirs to the front. */
+static void d_malloc_zone_unregister(struct zone *z) {
+    pthread_mutex_lock(&zones_lock);
+    int i = find_zone(z);
+    if (i >= 0) {
+        zones[i] = zones[--zone_count];
+        zones[zone_count] = NULL;
+        if (!is_host(z)) __atomic_sub_fetch(&foreign_count, 1, __ATOMIC_RELEASE);
+    }
+    pthread_mutex_unlock(&zones_lock);
+}
+DX_FN(malloc_zone_unregister);
+static int d_malloc_get_all_zones(uint32_t task, void *reader, struct zone ***out, unsigned *count) {
+    *out = zones;
+    *count = zone_count;
+    return 0;
+}
+DX_FN(malloc_get_all_zones);
+
+/* The program's own zone holding `p`, or NULL for a host block. */
+static struct zone *foreign_owner(const void *p) {
+    if (__builtin_expect(!__atomic_load_n(&foreign_count, __ATOMIC_ACQUIRE), 1) || !p) return NULL;
+    for (unsigned i = 0; i < MAX_ZONES; i++) {
+        struct zone *z = __atomic_load_n(&zones[i], __ATOMIC_ACQUIRE);
+        if (!z) break;
+        if (!is_host(z) && z->size && z->size(z, p)) return z;
+    }
+    return NULL;
+}
+
+/* A new zone allocates from the host heap; its memory is not freed with it. */
+static struct zone *d_malloc_create_zone(size_t start, unsigned flags) {
+    struct zone *z = malloc(sizeof *z);
+    if (!z) return NULL;
+    *z = default_zone;
+    z->zone_name = NULL;
+    d_malloc_zone_register(z);
+    return z;
+}
+DX_FN(malloc_create_zone);
+static void d_malloc_destroy_zone(struct zone *z) {
+    if (!z || z == &default_zone || z == &purgeable_zone) return;
+    d_malloc_zone_unregister(z);
+    if (!is_host(z)) {
+        if (z->destroy) z->destroy(z);
+        return;
+    }
+    free((void *)z->zone_name);
+    free(z);
+}
+DX_FN(malloc_destroy_zone);
+static struct zone *d_malloc_default_zone(void) { return &default_zone; }
+DX_FN(malloc_default_zone);
+static struct zone *d_malloc_default_purgeable_zone(void) {
+    d_malloc_zone_register(&purgeable_zone);
+    return &purgeable_zone;
+}
+DX_FN(malloc_default_purgeable_zone);
+static void d_malloc_set_zone_name(struct zone *z, const char *name) {
+    if (!z || z == &default_zone || z == &purgeable_zone) return;
+    char *copy = name ? strdup(name) : NULL;
+    if (is_host(z)) free((void *)z->zone_name);
+    z->zone_name = copy;
+}
+DX_FN(malloc_set_zone_name);
+static const char *d_malloc_get_zone_name(struct zone *z) { return z ? z->zone_name : NULL; }
+DX_FN(malloc_get_zone_name);
+
+/* ---- allocation ------------------------------------------------------------ */
+
+static size_t d_malloc_size(const void *p) {
+    struct zone *z = foreign_owner(p);
+    return z ? z->size(z, p) : host_size(NULL, p);
+}
+DX_FN(malloc_size);
+static void d_free(void *p) {
+    struct zone *z = foreign_owner(p);
+    if (z) z->free(z, p);
+    else free(p);
+}
+DX_FN(free);
+static void *d_realloc(void *p, size_t n) {
+    struct zone *z = foreign_owner(p);
+    return z ? z->realloc(z, p, n) : realloc(p, n);
+}
+DX_FN(realloc);
+static void *d_reallocf(void *p, size_t n) {
+    void *r = d_realloc(p, n);
+    if (!r && n) d_free(p);
+    return r;
+}
+DX_FN(reallocf);
+
+static void *d_malloc_zone_malloc(struct zone *z, size_t n) { return is_host(z) ? malloc(n) : z->malloc(z, n); }
+DX_FN(malloc_zone_malloc);
+static void *d_malloc_zone_calloc(struct zone *z, size_t a, size_t b) {
+    return is_host(z) ? calloc(a, b) : z->calloc(z, a, b);
+}
+DX_FN(malloc_zone_calloc);
+static void *d_malloc_zone_valloc(struct zone *z, size_t n) { return is_host(z) ? valloc(n) : z->valloc(z, n); }
+DX_FN(malloc_zone_valloc);
+static void *d_malloc_zone_realloc(struct zone *z, void *p, size_t n) {
+    return is_host(z) ? d_realloc(p, n) : z->realloc(z, p, n);
+}
+DX_FN(malloc_zone_realloc);
+static void *d_malloc_zone_memalign(struct zone *z, size_t a, size_t n) {
+    return is_host(z) || !z->memalign ? host_memalign(z, a, n) : z->memalign(z, a, n);
+}
+DX_FN(malloc_zone_memalign);
+static void d_malloc_zone_free(struct zone *z, void *p) {
+    if (is_host(z)) d_free(p);
+    else z->free(z, p);
+}
+DX_FN(malloc_zone_free);
+static unsigned d_malloc_zone_batch_malloc(struct zone *z, size_t n, void **out, unsigned count) {
+    return is_host(z) || !z->batch_malloc ? host_batch_malloc(z, n, out, count) : z->batch_malloc(z, n, out, count);
+}
+DX_FN(malloc_zone_batch_malloc);
+static void d_malloc_zone_batch_free(struct zone *z, void **p, unsigned count) {
+    for (unsigned i = 0; i < count; i++) d_malloc_zone_free(z, p[i]);
+}
+DX_FN(malloc_zone_batch_free);
+static struct zone *d_malloc_zone_from_ptr(const void *p) {
+    struct zone *z = foreign_owner(p);
+    return z ? z : p ? &default_zone : NULL;
+}
+DX_FN(malloc_zone_from_ptr);
+static size_t d_malloc_zone_pressure_relief(struct zone *z, size_t goal) {
+    return is_host(z) ? host_pressure_relief(z, goal) : z->pressure_relief ? z->pressure_relief(z, goal) : 0;
+}
+DX_FN(malloc_zone_pressure_relief);
+static int d_malloc_zone_check(struct zone *z) { return 1; }
+DX_FN(malloc_zone_check);
+static void d_malloc_zone_statistics(struct zone *z, struct zone_statistics *s) {
+    if (is_host(z) || !z->introspect || !z->introspect->statistics) intro_statistics(z, s);
+    else z->introspect->statistics(z, s);
+}
+DX_FN(malloc_zone_statistics);
+struct d_mstats {
+    size_t bytes_total, chunks_used, bytes_used, chunks_free, bytes_free;
+};
+static struct d_mstats d_mstats(void) {
+    struct mallinfo2 m = mallinfo2();
+    return (struct d_mstats){m.arena + m.hblkhd, m.hblks, m.uordblks + m.hblkhd, m.ordblks, m.fordblks};
+}
+DX_FN(mstats);
