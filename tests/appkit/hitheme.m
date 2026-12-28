@@ -78,16 +78,16 @@ int main(void) {
         CGRect whole = CGRectMake(0, 0, W, H);
         struct text label_text = {.state = 1, .horizontal = 0};
         clear();
-        CHECK(!HIThemeDrawTextBox(CFSTR("ab"), &whole, &label_text, cg, 0) && marked(0, 0, 40, H) && !marked(60, 0, W, H));
+        CHECK(!HIThemeDrawTextBox((__bridge const void *)@"ab", &whole, &label_text, cg, 0) && marked(0, 0, 40, H) && !marked(60, 0, W, H));
         clear();
         label_text.horizontal = 2;
-        CHECK(!HIThemeDrawTextBox(CFSTR("ab"), &whole, &label_text, cg, 0) && !marked(0, 0, 40, H) && marked(60, 0, W, H));
+        CHECK(!HIThemeDrawTextBox((__bridge const void *)@"ab", &whole, &label_text, cg, 0) && !marked(0, 0, 40, H) && marked(60, 0, W, H));
         clear();
         label_text.horizontal = 0;
-        CHECK(!HIThemeDrawTextBox(CFSTR("one two three four five six"), &whole, &label_text, cg, 0) && marked(0, 20, W, H));
+        CHECK(!HIThemeDrawTextBox((__bridge const void *)@"one two three four five six", &whole, &label_text, cg, 0) && marked(0, 20, W, H));
         clear();
         label_text.truncation = 2;
-        CHECK(!HIThemeDrawTextBox(CFSTR("one two three four five six"), &whole, &label_text, cg, 0) && marked(0, 0, W, 20) && !marked(0, 20, W, H));
+        CHECK(!HIThemeDrawTextBox((__bridge const void *)@"one two three four five six", &whole, &label_text, cg, 0) && marked(0, 0, W, 20) && !marked(0, 20, W, H));
 
         CGColorRef color = NULL;
         CHECK(!HIThemeBrushCreateCGColor(-3, &color) && color && CGColorGetAlpha(color) > 0);
