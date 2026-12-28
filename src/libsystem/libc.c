@@ -9,6 +9,7 @@
 #include <locale.h>
 #include <malloc.h>
 #include <math.h>
+#include <pthread.h>
 #include <search.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -140,22 +141,48 @@ static __thread char dl_error[512];
 static __thread int dl_error_set;
 static char shim_handle; /* stands for "a library provided by bitten" */
 
+/* The libraries of /usr/lib a program can name without a directory. Any
+ * other bare name nobody has is an error, so that programs which try one
+ * name after another reach the one they ship. */
+static int system_library(const char *path) {
+    static const char *const names[] = {
+        "System", "System.B", "c", "m", "pthread", "dl", "util", "info", "resolv", "resolv.9", "objc", "objc.A",
+        "c++", "c++.1", "c++abi", "stdc++", "stdc++.6", "z", "z.1", "bz2", "bz2.1.0", "compression", "sqlite3",
+        "sqlite3.0", "curl", "curl.4", "xml2", "xml2.2", "iconv", "iconv.2", "charset", "charset.1", "ncurses",
+        "ncurses.5.4", "curses", "proc", "sandbox", "sandbox.1", "swiftCore", NULL};
+    if (!strncmp(path, "/usr/lib/", 9) || !strncmp(path, "/System/Library/", 16)) return 1;
+    if (strchr(path, '/') || strncmp(path, "lib", 3)) return 0;
+    for (int i = 0; names[i]; i++) {
+        size_t n = strlen(names[i]);
+        if (!strncmp(path + 3, names[i], n) && !strcmp(path + 3 + n, ".dylib")) return 1;
+    }
+    return 0;
+}
+
+/* Loading, and running what it loaded, is one thread at a time; an
+ * initializer may load more. */
+static pthread_mutex_t dl_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
+
+#define D_RTLD_NOLOAD 0x10
+#define D_RTLD_FIRST 0x100      /* dlsym looks in the library itself only: the handle's low bit */
+
 static void *d_dlopen(const char *path, int mode) {
-    (void)mode;
     dl_error_set = 0;
     if (!path) return D_RTLD_DEFAULT;
-    char buf[PATH_MAX];
-    const char *p = dx_path(path, buf, sizeof buf);
-    if (access(p, R_OK) == 0 && dx_is_macho_file(p)) {
-        struct dx_image *img = dx_load_image(p, 0);
-        if (img) {
-            dx_run_initializers();
-            return img;
-        }
+    char found[PATH_MAX];
+    struct dx_image *img = NULL;
+    pthread_mutex_lock(&dl_lock);
+    int there = dx_dlopen_path(path, __builtin_return_address(0), found);
+    if (there && (mode & D_RTLD_NOLOAD)) {
+        img = dx_loaded_image(found);
+    } else if (there) {
+        img = dx_load_image(found, 0);
+        if (img) dx_run_initializers();
     }
+    pthread_mutex_unlock(&dl_lock);
+    if (img) return (char *)img + ((mode & D_RTLD_FIRST) != 0);
     /* System libraries and frameworks are implemented inside bitten. */
-    if (!strncmp(path, "/usr/lib/", 9) || !strncmp(path, "/System/Library/", 16) ||
-        (!strchr(path, '/') && strstr(path, ".dylib"))) {
+    if (!there && system_library(path)) {
         dx_log(1, "dlopen(%s) -> built-in shims", path);
         return &shim_handle;
     }
@@ -171,12 +198,15 @@ static void *d_dlsym(void *handle, const char *symbol) {
     snprintf(name, sizeof name, "_%s", symbol);
     void *r;
     dl_error_set = 0;
-    if (handle == D_RTLD_DEFAULT || handle == D_RTLD_NEXT || handle == D_RTLD_SELF ||
-        handle == D_RTLD_MAIN_ONLY || handle == &shim_handle || !handle)
+    if (handle == D_RTLD_NEXT || handle == D_RTLD_SELF)
+        r = dx_lookup_from(__builtin_return_address(0), handle == D_RTLD_NEXT, name);
+    else if (handle == D_RTLD_DEFAULT || handle == D_RTLD_MAIN_ONLY || handle == &shim_handle || !handle)
         r = dx_global_lookup(name);
     else {
-        r = dx_image_lookup(handle, name);
-        if (!r) r = dx_registry_lookup(name);
+        int first = (uintptr_t)handle & 1;
+        struct dx_image *img = (void *)((char *)handle - first);
+        r = first ? dx_image_lookup(img, name) : dx_handle_lookup(img, name);
+        if (!r && !first) r = dx_registry_lookup(name);
     }
     if (!r) {
         snprintf(dl_error, sizeof dl_error, "dlsym: symbol not found: %s", symbol);
