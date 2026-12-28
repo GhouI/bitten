@@ -13,7 +13,7 @@ static void find_formatter(void) {
     format_string = dx_global_lookup(name);
     if (format_string) return;
     void *(*load)(const char *, int) = dx_registry_lookup("_dlopen");
-    load("/System/Library/Frameworks/Foundation.framework/Foundation", 2);
+    load("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", 2);
     format_string = dx_global_lookup(name);
     if (!format_string) dx_fatal("CFString formatting needs Foundation.framework");
 }
