@@ -1,11 +1,15 @@
-/* The rest of NSApplication: hiding, the about panel (written to stderr:
- * there is no panel to show), modal sessions run on the main run loop,
- * presentation options and the application's menus and icon. */
+/* NSApplication: launching, the event loop, its windows and modal sessions
+ * (run on the main run loop), activation and hiding, the menus and the icon,
+ * and the about panel (written to stderr: there is no panel to show). */
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
+#import "AppKitInternal.h"
+
+NSApplication *NSApp;
 
 extern int bitten_display_event_fd(void);
 extern int _dispatch_get_main_queue_port_4CF(void);
@@ -301,3 +305,168 @@ static NSMutableArray *modal_stack;
 }
 - (BOOL)isFullKeyboardAccessEnabled { return NO; }
 @end
+
+/* ---- NSApplication --------------------------------------------------------------- */
+
+@implementation NSApplication {
+    BOOL _running, _stopped, _active, _launched;
+    NSMenu *_mainMenu;
+    NSApplicationActivationPolicy _policy;
+    NSAppearance *_appearance;
+}
+@dynamic effectiveAppearance; /* AppKitAppearance.m */
+@synthesize delegate = _delegate;
+- (NSAppearance *)appearance { return _appearance; }
+/* Every window follows (those without an appearance of their own). */
+- (void)setAppearance:(NSAppearance *)appearance {
+    if (getenv("BITTEN_APPEARANCE_DEBUG")) fprintf(stderr, "bitten: app appearance %s\n", appearance.name.UTF8String ?: "(none)");
+    /* effectiveAppearance is observable (programs restyle on its change) */
+    NSArray<NSWindow *> *windows = [bn_all_windows copy];
+    NSMutableArray<NSView *> *views = [NSMutableArray array];
+    for (NSWindow *w in windows) [views addObjectsFromArray:[w _bn_viewsFollowingAppearance]];
+    [self willChangeValueForKey:@"effectiveAppearance"];
+    for (NSWindow *w in windows)
+        if (!w.appearance) [w willChangeValueForKey:@"effectiveAppearance"];
+    for (NSView *v in views) [v willChangeValueForKey:@"effectiveAppearance"];
+    _appearance = appearance;
+    for (NSWindow *w in windows) [w _bn_appearanceChanged];
+    for (NSView *v in views.reverseObjectEnumerator) [v didChangeValueForKey:@"effectiveAppearance"];
+    for (NSWindow *w in windows)
+        if (!w.appearance) [w didChangeValueForKey:@"effectiveAppearance"];
+    [self didChangeValueForKey:@"effectiveAppearance"];
+}
++ (NSApplication *)sharedApplication {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSApp = [[self alloc] init];
+        CFRunLoopAddCommonMode(CFRunLoopGetMain(), (__bridge CFRunLoopMode)NSModalPanelRunLoopMode);
+        CFRunLoopAddCommonMode(CFRunLoopGetMain(), (__bridge CFRunLoopMode)NSEventTrackingRunLoopMode);
+    });
+    return NSApp;
+}
+- (NSArray *)windows { return bn_all_windows ? [bn_all_windows copy] : @[]; }
+- (NSWindow *)keyWindow {
+    for (NSWindow *w in bn_all_windows)
+        if (w.keyWindow) return w;
+    return nil;
+}
+- (NSWindow *)mainWindow {
+    for (NSWindow *w in bn_all_windows)
+        if (w.isMainWindow) return w;
+    return nil;
+}
+- (NSMenu *)mainMenu { return _mainMenu; }
+- (void)setMainMenu:(NSMenu *)m { _mainMenu = m; }
+/* NSApplication's NSResponder menu is the application's main menu, not a
+ * separate contextual menu. Forward through the public accessors. */
+- (NSMenu *)menu { return self.mainMenu; }
+- (void)setMenu:(NSMenu *)menu { self.mainMenu = menu; }
+- (BOOL)isRunning { return _running; }
+- (BOOL)isActive { return _active; }
+- (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)p {
+    _policy = p;
+    return YES;
+}
+- (void)_post:(NSNotificationName)name {
+    [[NSNotificationCenter defaultCenter] postNotificationName:name object:self];
+}
+- (void)activateIgnoringOtherApps:(BOOL)flag { [self activate]; }
+- (void)activate {
+    if (_active) return;
+    _active = YES;
+    /* The window server announces it, on a later turn: an app that is still
+     * building itself when it asks must not hear of it yet. */
+    dispatch_async(dispatch_get_main_queue(), ^{ [self _bn_announceActivation]; });
+}
+- (void)_bn_announceActivation {
+    [self _post:NSApplicationWillBecomeActiveNotification];
+    if ([_delegate respondsToSelector:@selector(applicationDidBecomeActive:)])
+        [_delegate applicationDidBecomeActive:[NSNotification notificationWithName:NSApplicationDidBecomeActiveNotification
+                                                                            object:self userInfo:nil]];
+    [self _post:NSApplicationDidBecomeActiveNotification];
+}
+/* The files named on the command line, which AppKit opens at launch. "-key
+ * value" pairs are defaults, not files. A program that reads its own command
+ * line turns this off with NSTreatUnknownArgumentsAsOpen. */
+- (NSArray<NSURL *> *)_bn_launchDocuments {
+    NSMutableArray *documents = [NSMutableArray array];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *key = @"NSTreatUnknownArgumentsAsOpen";
+    if ([defaults objectForKey:key] && ![defaults boolForKey:key]) return documents;
+    NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
+    for (NSUInteger i = 1; i < arguments.count; i++) {
+        if ([arguments[i] hasPrefix:@"-"]) {
+            if (i + 1 < arguments.count && ![arguments[i + 1] hasPrefix:@"-"]) i++;
+        } else if ([NSFileManager.defaultManager fileExistsAtPath:arguments[i]]) {
+            [documents addObject:[NSURL fileURLWithPath:arguments[i]]];
+        }
+    }
+    return documents;
+}
+- (void)finishLaunching {
+    if (_launched) return;
+    _launched = YES;
+    [self _bn_installCoreEventHandlers];
+    NSNotification *n = [NSNotification notificationWithName:NSApplicationWillFinishLaunchingNotification
+                                                      object:self userInfo:nil];
+    if ([_delegate respondsToSelector:@selector(applicationWillFinishLaunching:)])
+        [_delegate applicationWillFinishLaunching:n];
+    [self _post:NSApplicationWillFinishLaunchingNotification];
+    NSArray<NSURL *> *documents = [self _bn_launchDocuments];
+    [self _bn_openURLs:documents];
+    n = [NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification object:self userInfo:nil];
+    if ([_delegate respondsToSelector:@selector(applicationDidFinishLaunching:)])
+        [_delegate applicationDidFinishLaunching:n];
+    [self _post:NSApplicationDidFinishLaunchingNotification];
+    NSStatusBar *sb = [NSStatusBar systemStatusBar];
+    if ([sb respondsToSelector:@selector(_bn_layout)])
+        ((void (*)(id, SEL))objc_msgSend)(sb, @selector(_bn_layout));
+    [self activate];
+    BOOL shouldUntitled = !documents.count;
+    if (shouldUntitled && [_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)])
+        shouldUntitled = ((BOOL (*)(id, SEL, id))objc_msgSend)(_delegate, @selector(applicationShouldOpenUntitledFile:), self);
+    if (shouldUntitled && [_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)])
+        ((BOOL (*)(id, SEL, id))objc_msgSend)(_delegate, @selector(applicationOpenUntitledFile:), self);
+}
+/* The main thread runs the main run loop from here on, which drains the
+ * main dispatch queue: window server events, timers and Swift's MainActor
+ * all arrive there as blocks, and run loop observers see each turn. */
+- (void)run {
+    BOOL outer = _running;
+    _running = YES;
+    _stopped = NO;
+    [self finishLaunching];
+    while (!_stopped) [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate distantFuture]];
+    _stopped = NO; /* ends the innermost run only */
+    _running = outer;
+}
+- (void)stop:(id)sender {
+    if (self.modalWindow) [self stopModal];
+    else _stopped = YES;
+}
+- (void)terminate:(id)sender {
+    if ([_delegate respondsToSelector:@selector(applicationShouldTerminate:)] &&
+        [_delegate applicationShouldTerminate:self] != NSTerminateNow)
+        return;
+    if ([_delegate respondsToSelector:@selector(applicationWillTerminate:)])
+        [_delegate applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification
+                                                                          object:self userInfo:nil]];
+    [self _post:NSApplicationWillTerminateNotification];
+    exit(0);
+}
+@end
+
+const double NSAppKitVersionNumber = 2487.0;
+
+extern void _bn_load_main_nib_or_storyboard(NSApplication *app);
+
+int NSApplicationMain(int argc, const char *argv[]) {
+    NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
+    NSString *clsName = info[@"NSPrincipalClass"];
+    Class appClass = clsName.length ? NSClassFromString(clsName) : nil;
+    if (!appClass || ![appClass respondsToSelector:@selector(sharedApplication)]) appClass = [NSApplication class];
+    NSApplication *app = [appClass sharedApplication];
+    _bn_load_main_nib_or_storyboard(app);
+    [app run];
+    return 0;
+}

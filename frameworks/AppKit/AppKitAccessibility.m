@@ -461,3 +461,39 @@ NSString *const NSAccessibilityApplicationActivatedNotification = @"AXApplicatio
 NSString *const NSAccessibilityApplicationDeactivatedNotification = @"AXApplicationDeactivated";
 NSString *const NSAccessibilityApplicationHiddenNotification = @"AXApplicationHidden";
 NSString *const NSAccessibilityApplicationShownNotification = @"AXApplicationShown";
+
+/* ---- accessibility ------------------------------------------------------------------------------- */
+
+void NSAccessibilityPostNotification(id element, NSAccessibilityNotificationName notification) {}
+void NSAccessibilityPostNotificationWithUserInfo(id element, NSAccessibilityNotificationName notification,
+                                                 NSDictionary *userInfo) {}
+/* ---- custom accessibility actions ---- */
+
+@implementation NSAccessibilityCustomAction {
+    NSString *_name;
+    BOOL (^_handler)(void);
+    __weak id _target;
+    SEL _selector;
+}
+- (instancetype)initWithName:(NSString *)name handler:(BOOL (^)(void))handler {
+    self = [super init];
+    _name = [name copy];
+    _handler = [handler copy];
+    return self;
+}
+- (instancetype)initWithName:(NSString *)name target:(id)target selector:(SEL)selector {
+    self = [super init];
+    _name = [name copy];
+    _target = target;
+    _selector = selector;
+    return self;
+}
+- (NSString *)name { return _name; }
+- (void)setName:(NSString *)n { _name = [n copy]; }
+- (BOOL (^)(void))handler { return _handler; }
+- (void)setHandler:(BOOL (^)(void))h { _handler = [h copy]; }
+- (id)target { return _target; }
+- (void)setTarget:(id)t { _target = t; }
+- (SEL)selector { return _selector; }
+- (void)setSelector:(SEL)s { _selector = s; }
+@end

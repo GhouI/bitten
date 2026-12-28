@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Implemented in AppKitDrawing.m and AppKitControlsExtra.m. */
+/* Implemented in AppKitBezierPath.m and AppKitBox.m. */
 @interface NSBezierPath (BittenSWTState)
 @property NSUInteger windingRule;
 + (NSBezierPath *)_bn_bezierPathWithCGPath:(CGPathRef)path;

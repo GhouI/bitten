@@ -1,0 +1,268 @@
+/* NSButton: push buttons, check boxes, radio buttons and the other kinds. */
+#import <AppKit/AppKit.h>
+#import "AppKitThemedCell.h"
+#import "AppKitControlsPrivate.h"
+
+static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
+
+@implementation NSButton {
+    NSString *_title, *_alternateTitle, *_keyEquivalent;
+    NSAttributedString *_attributedTitle;
+    NSImage *_image, *_alternateImage;
+    NSCellImagePosition _imagePosition;
+    NSBezelStyle _bezelStyle;
+    NSButtonType _type;
+    NSControlStateValue _state;
+    BOOL _bordered, _transparent, _allowsMixed, _borderOnHover, _pressed, _springLoaded, _hasExplicitTitle;
+    NSColor *_tint, *_bezelColor;
+    NSEventModifierFlags _keyMask;
+    NSImageScaling _imageScaling;
+    NSImageAlignment _imageAlignment;
+    NSImageSymbolConfiguration *_symbolConfiguration;
+}
++ (instancetype)buttonWithTitle:(NSString *)title target:(id)target action:(SEL)action {
+    NSButton *b = [[self alloc] initWithFrame:NSZeroRect];
+    b.title = title;
+    b.target = target;
+    b.action = action;
+    [b sizeToFit];
+    return b;
+}
++ (instancetype)buttonWithImage:(NSImage *)image target:(id)target action:(SEL)action {
+    NSButton *b = [self buttonWithTitle:@"" target:target action:action];
+    b.image = image;
+    b.imagePosition = NSImageOnly;
+    [b sizeToFit];
+    return b;
+}
++ (instancetype)buttonWithTitle:(NSString *)title image:(NSImage *)image target:(id)target action:(SEL)action {
+    NSButton *b = [self buttonWithTitle:title target:target action:action];
+    b.image = image;
+    b.imagePosition = NSImageLeading;
+    [b sizeToFit];
+    return b;
+}
++ (instancetype)checkboxWithTitle:(NSString *)title target:(id)target action:(SEL)action {
+    NSButton *b = [self buttonWithTitle:title target:target action:action];
+    [b setButtonType:NSButtonTypeSwitch];
+    [b sizeToFit];
+    return b;
+}
++ (instancetype)radioButtonWithTitle:(NSString *)title target:(id)target action:(SEL)action {
+    NSButton *b = [self buttonWithTitle:title target:target action:action];
+    [b setButtonType:NSButtonTypeRadio];
+    [b sizeToFit];
+    return b;
+}
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    _title = @"Button";
+    _bordered = YES;
+    _bezelStyle = NSBezelStylePush;
+    _keyEquivalent = @"";
+    _imagePosition = NSNoImage;
+    _imageScaling = NSImageScaleProportionallyDown;
+    return self;
+}
+- (NSString *)title { return _attributedTitle ? _attributedTitle.string : _title; }
+- (void)setTitle:(NSString *)t {
+    _title = [t copy] ?: @"";
+    _attributedTitle = nil;
+    _hasExplicitTitle = YES;
+    self.needsDisplay = YES;
+}
+- (NSAttributedString *)attributedTitle {
+    return _attributedTitle ?: [[NSAttributedString alloc] initWithString:_title attributes:@{NSFontAttributeName : self.font}];
+}
+- (void)setAttributedTitle:(NSAttributedString *)a {
+    _attributedTitle = [a copy];
+    _hasExplicitTitle = YES;
+    self.needsDisplay = YES;
+}
+- (NSString *)alternateTitle { return _alternateTitle ?: @""; }
+- (void)setAlternateTitle:(NSString *)t { _alternateTitle = [t copy]; }
+- (NSString *)stringValue { return _title; }
+- (NSImage *)image { return _image; }
+- (void)setImage:(NSImage *)i {
+    _image = i;
+    /* Matches macOS NSButtonCell: setting an image while imagePosition is
+     * NSNoImage switches to NSImageOnly even if title was set (e.g. for
+     * accessibility/VoiceOver). Callers wanting both title and image set
+     * imagePosition explicitly or use buttonWithTitle:image:target:action:. */
+    if (i && _imagePosition == NSNoImage) _imagePosition = NSImageOnly;
+    self.needsDisplay = YES;
+}
+- (NSImage *)alternateImage { return _alternateImage; }
+- (void)setAlternateImage:(NSImage *)i { _alternateImage = i; }
+- (NSCellImagePosition)imagePosition { return _imagePosition; }
+- (void)setImagePosition:(NSCellImagePosition)p { _imagePosition = p; self.needsDisplay = YES; }
+- (NSImageScaling)imageScaling { return _imageScaling; }
+- (void)setImageScaling:(NSImageScaling)s { _imageScaling = s; self.needsDisplay = YES; }
+- (NSImageAlignment)imageAlignment { return _imageAlignment; }
+- (void)setImageAlignment:(NSImageAlignment)a { _imageAlignment = a; self.needsDisplay = YES; }
+- (BOOL)imageHugsTitle { return YES; }
+- (void)setImageHugsTitle:(BOOL)b {}
+- (NSBezelStyle)bezelStyle { return _bezelStyle; }
+- (void)setBezelStyle:(NSBezelStyle)s { _bezelStyle = s; }
+- (void)setButtonType:(NSButtonType)t { _type = t; }
+- (NSControlStateValue)state { return _state; }
+- (void)setState:(NSControlStateValue)s {
+    _state = s;
+    self.needsDisplay = YES;
+}
+- (BOOL)allowsMixedState { return _allowsMixed; }
+- (void)setAllowsMixedState:(BOOL)b { _allowsMixed = b; }
+- (BOOL)isBordered { return _bordered; }
+- (void)setBordered:(BOOL)b { _bordered = b; }
+- (BOOL)isTransparent { return _transparent; }
+- (void)setTransparent:(BOOL)b { _transparent = b; }
+- (BOOL)showsBorderOnlyWhileMouseInside { return _borderOnHover; }
+- (void)setShowsBorderOnlyWhileMouseInside:(BOOL)b { _borderOnHover = b; }
+- (BOOL)isSpringLoaded { return _springLoaded; }
+- (void)setSpringLoaded:(BOOL)b { _springLoaded = b; }
+- (NSColor *)contentTintColor { return _tint; }
+- (void)setContentTintColor:(NSColor *)c { _tint = c; }
+- (NSColor *)bezelColor { return _bezelColor; }
+- (void)setBezelColor:(NSColor *)c { _bezelColor = c; }
+- (NSString *)keyEquivalent { return _keyEquivalent; }
+- (void)setKeyEquivalent:(NSString *)k { _keyEquivalent = [k copy] ?: @""; }
+- (NSEventModifierFlags)keyEquivalentModifierMask { return _keyMask; }
+- (void)setKeyEquivalentModifierMask:(NSEventModifierFlags)m { _keyMask = m; }
+- (NSImageSymbolConfiguration *)symbolConfiguration { return _symbolConfiguration; }
+- (void)setSymbolConfiguration:(NSImageSymbolConfiguration *)c { _symbolConfiguration = c; }
+- (BOOL)hasDestructiveAction { return NO; }
+- (void)setHasDestructiveAction:(BOOL)b {}
+- (void)setPeriodicDelay:(float)delay interval:(float)interval {}
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)isFlipped { return YES; }
+- (void)_bn_toggle {
+    if (_type == NSButtonTypeSwitch || _type == NSButtonTypePushOnPushOff || _type == NSButtonTypeToggle ||
+        _type == NSButtonTypeOnOff)
+        self.state = _state == NSControlStateValueOn ? NSControlStateValueOff : NSControlStateValueOn;
+    else if (_type == NSButtonTypeRadio)
+        self.state = NSControlStateValueOn;
+}
+- (void)performClick:(id)sender {
+    if (!self.isEnabled) return;
+    [self _bn_toggle];
+    [self sendAction:self.action to:self.target];
+}
+- (void)mouseDown:(NSEvent *)event {
+    if (!self.isEnabled) return;
+    _pressed = YES;
+    self.highlighted = YES;
+    self.needsDisplay = YES;
+}
+- (void)mouseUp:(NSEvent *)event {
+    if (!_pressed) return;
+    _pressed = NO;
+    self.highlighted = NO;
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    if (NSPointInRect(p, self.bounds)) [self performClick:self];
+    self.needsDisplay = YES;
+}
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if (!_keyEquivalent.length || ![event.charactersIgnoringModifiers isEqualToString:_keyEquivalent]) return NO;
+    NSEventModifierFlags relevant = NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption |
+                                    NSEventModifierFlagControl;
+    if ((event.modifierFlags & relevant) != (_keyMask & relevant)) return NO;
+    [self performClick:self];
+    return YES;
+}
+- (NSButtonType)_bn_buttonType { return _type; }
+- (BOOL)_bn_isCheck { return _type == NSButtonTypeSwitch || _type == NSButtonTypeRadio; }
+- (NSSize)intrinsicContentSize {
+    NSSize t = _imagePosition == NSImageOnly ? NSZeroSize : self.attributedTitle.size;
+    NSSize i = _image && _imagePosition != NSNoImage ? _image.size : NSZeroSize;
+    CGFloat w = t.width + i.width + (t.width && i.width ? 4 : 0), h = MAX(t.height, i.height);
+    if (self._bn_isCheck) return NSMakeSize(w + 20, MAX(h, 16));
+    if (!_bordered) return NSMakeSize(w + 4, h + 2);
+    return NSMakeSize(w + 24, MAX(h + 8, 22));
+}
+- (NSSize)fittingSize { return self.intrinsicContentSize; }
+- (void)drawRect:(NSRect)dirty {
+    if (_transparent) return;
+    NSRect b = self.bounds;
+    BOOL on = _state == NSControlStateValueOn, pressed = self.isHighlighted;
+    NSColor *fg = self.isEnabled ? (_tint ?: NSColor.controlTextColor) : NSColor.disabledControlTextColor;
+    NSRect content = b;
+    if (self._bn_isCheck) {
+        BOOL mixed = _state == NSControlStateValueMixed;
+        NSRect box = NSMakeRect(2, (b.size.height - 14) / 2, 14, 14);
+        NSBezierPath *p = _type == NSButtonTypeRadio ? [NSBezierPath bezierPathWithOvalInRect:box]
+                                                     : [NSBezierPath bezierPathWithRoundedRect:box xRadius:3.5 yRadius:3.5];
+        [((on || mixed) ? NSColor.controlAccentColor : NSColor.controlBackgroundColor) setFill];
+        [p fill];
+        if (!on && !mixed) {
+            [NSColor.separatorColor setStroke];
+            [p stroke];
+        }
+        if (on) {
+            if (_type == NSButtonTypeRadio) {
+                [NSColor.whiteColor setFill];
+                [[NSBezierPath bezierPathWithOvalInRect:inset(box, 4)] fill];
+            } else {
+                NSBezierPath *chk = [NSBezierPath bezierPath];
+                chk.lineWidth = 1.8;
+                chk.lineCapStyle = NSLineCapStyleRound;
+                chk.lineJoinStyle = NSLineJoinStyleRound;
+                [chk moveToPoint:NSMakePoint(box.origin.x + 3.2, box.origin.y + 7.2)];
+                [chk lineToPoint:NSMakePoint(box.origin.x + 5.8, box.origin.y + 10.0)];
+                [chk lineToPoint:NSMakePoint(box.origin.x + 10.8, box.origin.y + 4.2)];
+                [NSColor.whiteColor setStroke];
+                [chk stroke];
+            }
+        } else if (mixed && _type != NSButtonTypeRadio) {
+            NSBezierPath *dash = [NSBezierPath bezierPath];
+            dash.lineWidth = 1.8;
+            dash.lineCapStyle = NSLineCapStyleRound;
+            [dash moveToPoint:NSMakePoint(box.origin.x + 3.5, NSMidY(box))];
+            [dash lineToPoint:NSMakePoint(box.origin.x + 10.5, NSMidY(box))];
+            [NSColor.whiteColor setStroke];
+            [dash stroke];
+        }
+        content = NSMakeRect(20, 0, b.size.width - 20, b.size.height);
+    } else if (_bezelStyle == NSBezelStyleDisclosure) {
+        bn_draw_themed_cell(b, BNThemedDisclosure, self.controlSize, _state, self.isEnabled, pressed);
+        return;
+    } else if (_bordered) {
+        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:inset(b, 1) xRadius:5 yRadius:5];
+        NSColor *fill = _bezelColor ?: (on && _type != NSButtonTypeMomentaryPushIn ? NSColor.controlAccentColor
+                                                                                    : NSColor.controlColor);
+        if (pressed) fill = [fill blendedColorWithFraction:0.15 ofColor:NSColor.blackColor];
+        [fill setFill];
+        [p fill];
+        [NSColor.separatorColor setStroke];
+        [p stroke];
+    } else if (pressed) {
+        [[NSColor.labelColor colorWithAlphaComponent:0.1] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:b xRadius:4 yRadius:4] fill];
+    }
+    NSImage *img = on && _alternateImage ? _alternateImage : _image;
+    NSSize is = img && _imagePosition != NSNoImage ? img.size : NSZeroSize;
+    if (is.width > 0 && is.height > 0 && content.size.width > 0 && content.size.height > 0) {
+        if (_imageScaling == NSImageScaleAxesIndependently) is = content.size;
+        else if (_imageScaling == NSImageScaleProportionallyUpOrDown) is = fit(is, content.size);
+        else if (_imageScaling == NSImageScaleProportionallyDown &&
+                 (is.width > content.size.width || is.height > content.size.height))
+            is = fit(is, content.size);
+    }
+    NSString *title = on && _alternateTitle.length ? _alternateTitle : self.title;
+    NSDictionary *attrs = @{NSFontAttributeName : self.font, NSForegroundColorAttributeName : fg};
+    NSSize ts = _imagePosition == NSImageOnly || !title.length ? NSZeroSize : [title sizeWithAttributes:attrs];
+    CGFloat total = ts.width + is.width + (ts.width && is.width ? 4 : 0);
+    CGFloat x = self._bn_isCheck ? NSMinX(content) : NSMidX(content) - total / 2;
+    if (is.width) {
+        [img _bn_drawTemplateInRect:NSMakeRect(x, NSMidY(content) - is.height / 2, is.width, is.height)
+                              color:_tint ?: fg];
+        x += is.width + 4;
+    }
+    if (ts.width) {
+        CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+        CGContextSaveGState(c);
+        CGContextClipToRect(c, content);
+        [title drawAtPoint:NSMakePoint(x, NSMidY(content) - ts.height / 2) withAttributes:attrs];
+        CGContextRestoreGState(c);
+    }
+}
+@end
