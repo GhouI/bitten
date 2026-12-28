@@ -298,6 +298,7 @@ int main(void) {
     ((void (*)(id, SEL))objc_msgSend)(late, @selector(reloadData));
     CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(late, @selector(numberOfRows)) == 2);
     changing.busy = NO;
+    CHECK(((NSInteger (*)(id, SEL, id))objc_msgSend)(late, @selector(rowForItem:), @"row-1") == 1);
     CHECK([((id (*)(id, SEL, NSInteger))objc_msgSend)(late, @selector(itemAtRow:), 1) isEqual:@"row-1"]);
 
     /* Tooltip rect & NSControl.formatter basics. */

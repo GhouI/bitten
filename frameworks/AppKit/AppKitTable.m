@@ -2077,7 +2077,7 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
     for (NSUInteger i = 0; i < n; i++)
         if (_list[i]->item == item) return (NSInteger)i;
     for (NSUInteger i = 0; i < n; i++)
-        if ([_list[i]->item isEqual:item]) return (NSInteger)i;
+        if ([[self itemAtRow:(NSInteger)i] isEqual:item]) return (NSInteger)i;
     return -1;
 }
 - (NSInteger)levelForRow:(NSInteger)row {
