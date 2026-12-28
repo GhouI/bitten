@@ -58,6 +58,27 @@ class Block:
         self.name, self.code, self.phis, self.end, self.after, self.before = name, [], [], None, [], []
 
 
+def library_atomic(c):
+    """The instructions for an atomic operation that is a call: clang before 20 takes this machine to have none."""
+    m = re.fullmatch(r'__atomic_(load|store|exchange|compare_exchange|fetch_(\w+))_([1248])', c.info)
+    if not m:
+        return [c]
+    n, a = int(m[3]), c.args
+    t = ('int', 8 * n)
+    if m[1] == 'load':
+        return [Instruction('load', c.name, t, a[:1], ('monotonic', n))]
+    if m[1] == 'store':
+        return [Instruction('store', None, VOID, [a[1], a[0]], ('monotonic', n))]
+    if m[1] != 'compare_exchange':
+        return [Instruction('atomicrmw', c.name, t, a[:2], m[2] or 'xchg')]
+    name = c.name or 'unused %x' % id(c)
+    old, both, now = [name + ' ' + x for x in ('expected', 'both', 'now')]
+    pair = ('struct', (t, ('int', 1)), False)
+    return [Instruction('load', old, t, [a[1]], (None, n)), Instruction('cmpxchg', both, pair, [a[0], Ref(t, old), a[2]]),
+            Instruction('extractvalue', now, t, [Ref(pair, both)], [0]), Instruction('store', None, VOID, [Ref(t, now), a[1]], (None, n)),
+            Instruction('extractvalue', name, ('int', 1), [Ref(pair, both)], [1])]
+
+
 class Function:
     __slots__ = ('name', 'type', 'parameters', 'blocks', 'attributes')
 
@@ -300,7 +321,7 @@ class Module:
             elif c.op == 'phi':
                 now.phis.append(c)
             else:
-                now.code.append(c)
+                now.code += library_atomic(c) if c.op == 'call' and c.info.startswith('__atomic_') else [c]
         by_name = {b.name: b for b in blocks}
         for b in blocks:
             if b.end.op == 'br':
