@@ -469,10 +469,6 @@ static id unrecognized(id self, SEL sel) {
              meta ? '+' : '-', class_name(meta ? (Class)self : cls), sel, meta ? "class" : "instance",
              (void *)self);
 }
-static void unrecognized_stret(void *out, id self, SEL sel) {
-    (void)out;
-    unrecognized(self, sel);
-}
 
 /* Dispatch passes a snapshot of the original SysV call. Foundation owns
  * the type encoding and NSInvocation; libobjc does not link against it. */
@@ -565,11 +561,8 @@ static IMP objc_lookup_impl(id *receiver_slot, SEL sel, Class cls, int mode, int
         if (!((char (*)(id, SEL, SEL))res->imp)((id)inst, rsel, sel)) break;
     }
 
-    if (RW(inst)->flags & RW_PLACEHOLDER)
-        return mode == 1 ? (IMP)unrecognized_stret : (IMP)unrecognized;
-
     /* Step 2: fast forwarding target */
-    if (sel != SEL_forwardingTargetForSelector && depth < 16) {
+    if (sel != SEL_forwardingTargetForSelector && depth < 16 && !(RW(inst)->flags & RW_PLACEHOLDER)) {
         Class recv_cls = objc_class_of(receiver);
         IMP fwd = class_lookup_imp(recv_cls, SEL_forwardingTargetForSelector);
         if (fwd) {

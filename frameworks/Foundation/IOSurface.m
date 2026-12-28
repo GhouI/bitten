@@ -41,6 +41,15 @@ struct plane { size_t width, height, bytesPerRow, bytesPerElement, offset; };
 }
 static NSMapTable *surfaces; /* id -> surface, weak */
 static size_t align_up(size_t n, size_t to) { return (n + to - 1) / to * to; }
+/* Fills in the row size when it was left out and gives where the plane ends;
+ * NO when that does not fit in memory. */
+static BOOL measure(struct plane *p, size_t *end) {
+    size_t row, bytes;
+    if (__builtin_mul_overflow(p->width, p->bytesPerElement, &row) || row > SIZE_MAX / 2) return NO;
+    if (!p->bytesPerRow) p->bytesPerRow = align_up(row, ROW_ALIGN);
+    return !__builtin_mul_overflow(p->bytesPerRow, p->height, &bytes) &&
+           !__builtin_add_overflow(p->offset, bytes, end) && *end <= SIZE_MAX / 2;
+}
 
 - (instancetype)initWithProperties:(NSDictionary *)p {
     if (!(self = [super init])) return nil;
@@ -49,21 +58,23 @@ static size_t align_up(size_t n, size_t to) { return (n + to - 1) / to * to; }
     _whole.bytesPerElement = [p[@"IOSurfaceBytesPerElement"] unsignedLongValue];
     _whole.bytesPerRow = [p[@"IOSurfaceBytesPerRow"] unsignedLongValue];
     _format = [p[@"IOSurfacePixelFormat"] unsignedIntValue];
-    if (!_whole.bytesPerRow) _whole.bytesPerRow = align_up(_whole.width * _whole.bytesPerElement, ROW_ALIGN);
-    size_t need = _whole.bytesPerRow * _whole.height;
+    size_t need;
+    if (!measure(&_whole, &need)) return nil;
     for (NSDictionary *info in p[@"IOSurfacePlaneInfo"]) {
         if (_planeCount == 4) break;
         struct plane *pl = &_planes[_planeCount++];
         pl->width = [info[@"IOSurfacePlaneWidth"] unsignedLongValue];
         pl->height = [info[@"IOSurfacePlaneHeight"] unsignedLongValue];
         pl->bytesPerElement = [info[@"IOSurfacePlaneBytesPerElement"] unsignedLongValue] ?: 1;
-        pl->bytesPerRow = [info[@"IOSurfacePlaneBytesPerRow"] unsignedLongValue]
-                              ?: align_up(pl->width * pl->bytesPerElement, ROW_ALIGN);
+        pl->bytesPerRow = [info[@"IOSurfacePlaneBytesPerRow"] unsignedLongValue];
         pl->offset = info[@"IOSurfacePlaneOffset"] ? [info[@"IOSurfacePlaneOffset"] unsignedLongValue] : need;
-        size_t end = pl->offset + pl->bytesPerRow * pl->height;
+        size_t end;
+        if (!measure(pl, &end)) return nil;
         if (end > need) need = end;
     }
-    _size = align_up([p[@"IOSurfaceAllocSize"] unsignedLongValue] > need ? [p[@"IOSurfaceAllocSize"] unsignedLongValue] : need, 4096);
+    size_t asked = [p[@"IOSurfaceAllocSize"] unsignedLongValue];
+    if (asked > SIZE_MAX / 2) return nil;
+    _size = align_up(asked > need ? asked : need, 4096);
     if (!_size) return nil;
     void *m = mmap(NULL, _size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (m == MAP_FAILED) return nil;

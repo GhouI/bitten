@@ -51,8 +51,6 @@
 @end
 @interface NSTableHeaderCell : NSTextFieldCell
 @end
-@interface NSStepperCell : NSActionCell
-@end
 @interface NSSliderCell : NSActionCell
 @end
 @interface NSSegmentedCell : NSActionCell
