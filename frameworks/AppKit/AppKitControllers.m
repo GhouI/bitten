@@ -533,6 +533,9 @@ static NSDocumentController *bn_shared_doc_controller;
   @public
     NSUserDefaults *_defaults;
     NSDictionary *_initialValues;
+    NSMutableSet<NSString *> *_watched;
+    NSMutableDictionary *_seen;
+    BOOL _changing;
 }
 @end
 @implementation _BNUserDefaultsValuesProxy
@@ -543,15 +546,42 @@ static NSDocumentController *bn_shared_doc_controller;
 }
 - (void)setValue:(id)value forKey:(NSString *)key {
     if (!key) return;
+    [self willChangeValueForKey:key];
+    _changing = YES;
     if (value) [_defaults setObject:value forKey:key];
     else [_defaults removeObjectForKey:key];
+    _changing = NO;
+    if (value) _seen[key] = value;
+    else [_seen removeObjectForKey:key];
+    [self didChangeValueForKey:key];
+}
+/* Defaults changed elsewhere reach what observes them here. */
+- (void)_bn_defaultsChanged:(NSNotification *)n {
+    if (_changing) return;
+    for (NSString *key in _watched.allObjects) {
+        id now = [self valueForKey:key];
+        if (now == _seen[key] || [now isEqual:_seen[key]]) continue;
+        [self willChangeValueForKey:key];
+        if (now) _seen[key] = now;
+        else [_seen removeObjectForKey:key];
+        [self didChangeValueForKey:key];
+    }
 }
 - (id)valueForUndefinedKey:(NSString *)key { return [self valueForKey:key]; }
 - (void)setValue:(id)value forUndefinedKey:(NSString *)key { [self setValue:value forKey:key]; }
 - (void)addObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath options:(NSKeyValueObservingOptions)options
-            context:(void *)context {}
-- (void)removeObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath {}
-- (void)removeObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath context:(void *)context {}
+            context:(void *)context {
+    if (!_watched) {
+        _watched = [NSMutableSet set];
+        _seen = [NSMutableDictionary dictionary];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_bn_defaultsChanged:)
+                                                     name:NSUserDefaultsDidChangeNotification object:nil];
+    }
+    NSString *key = [keyPath componentsSeparatedByString:@"."].firstObject;
+    [_watched addObject:key];
+    _seen[key] = [self valueForKey:key];
+    [super addObserver:observer forKeyPath:keyPath options:options context:context];
+}
 @end
 
 static NSUserDefaultsController *bn_shared_defaults_controller;
@@ -608,52 +638,4 @@ static const char kUDDefaultsKey, kUDInitialKey, kUDValuesKey, kUDAppliesKey;
 - (void)revert:(id)sender {}
 - (void)save:(id)sender {}
 - (void)revertToInitialValues:(id)sender {}
-@end
-
-/* ---- NSObject (NSKeyValueBindingCreation) ------------------------------------------------ */
-
-static const char kBindingsKey;
-
-@implementation NSObject (BittenKeyValueBinding)
-- (void)bind:(NSString *)binding toObject:(id)observable withKeyPath:(NSString *)keyPath options:(NSDictionary *)options {
-    if (!binding.length || !observable) return;
-    NSMutableDictionary *bindings = objc_getAssociatedObject(self, &kBindingsKey);
-    if (!bindings) {
-        bindings = [NSMutableDictionary dictionary];
-        objc_setAssociatedObject(self, &kBindingsKey, bindings, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    bindings[binding] = @{
-        @"NSObservedObject" : observable,
-        @"NSObservedKeyPath" : keyPath ?: @"",
-        @"NSOptions" : options ?: @{},
-    };
-    id val = keyPath.length ? [observable valueForKeyPath:keyPath] : nil;
-    id vt = options[@"NSValueTransformer"];
-    if (!vt) {
-        NSString *vtName = options[@"NSValueTransformerName"];
-        if ([vtName isKindOfClass:[NSString class]] && vtName.length) {
-            Class vtCls = NSClassFromString(@"NSValueTransformer");
-            if (vtCls)
-                vt = ((id (*)(id, SEL, id))objc_msgSend)(vtCls, @selector(valueTransformerForName:), vtName);
-        }
-    }
-    if (vt && [vt respondsToSelector:@selector(transformedValue:)])
-        val = ((id (*)(id, SEL, id))objc_msgSend)(vt, @selector(transformedValue:), val);
-    NSString *setterName = [NSString stringWithFormat:@"set%@%@:",
-                            [[binding substringToIndex:1] uppercaseString],
-                            [binding substringFromIndex:1]];
-    SEL setter = NSSelectorFromString(setterName);
-    if ([self respondsToSelector:setter]) {
-        ((void (*)(id, SEL, id))objc_msgSend)(self, setter, val);
-    }
-}
-- (void)unbind:(NSString *)binding {
-    NSMutableDictionary *bindings = objc_getAssociatedObject(self, &kBindingsKey);
-    if (bindings && binding) [bindings removeObjectForKey:binding];
-}
-- (NSDictionary *)infoForBinding:(NSString *)binding {
-    NSMutableDictionary *bindings = objc_getAssociatedObject(self, &kBindingsKey);
-    return binding ? bindings[binding] : nil;
-}
-- (NSArray<NSString *> *)exposedBindings { return @[]; }
 @end

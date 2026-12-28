@@ -541,6 +541,14 @@ NSArray<NSString *> *NSSearchPathForDirectoriesInDomains(NSSearchPathDirectory d
     default: return @[];
     }
     NSMutableArray *out = [NSMutableArray array];
+    /* a Linux home keeps its films in Videos, and has no Movies */
+    if (directory == NSMoviesDirectory && (mask & NSUserDomainMask)) {
+        BOOL dir = NO;
+        NSFileManager *fm = [NSFileManager defaultManager];
+        if (![fm fileExistsAtPath:[NSHomeDirectory() stringByAppendingPathComponent:sub]] &&
+            [fm fileExistsAtPath:[NSHomeDirectory() stringByAppendingPathComponent:@"Videos"] isDirectory:&dir] && dir)
+            sub = @"Videos";
+    }
     if (mask & NSUserDomainMask)
         [out addObject:expandTilde ? [NSHomeDirectory() stringByAppendingPathComponent:sub]
                                    : [@"~" stringByAppendingPathComponent:sub]];

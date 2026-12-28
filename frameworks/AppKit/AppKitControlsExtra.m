@@ -1017,161 +1017,7 @@ static const char kSearchFieldKey;
 - (void)setMaximumRecents:(NSInteger)m { self._bn_sf->maximumRecents = m; }
 @end
 
-/* ---- NSTabView, NSTabViewItem, NSTabViewController --------------------------------------- */
-
-@interface BNTabItemState : NSObject {
-  @public
-    id identifier;
-    NSString *label;
-    NSView *view;
-    NSViewController *viewController;
-    NSImage *image;
-}
-@end
-@implementation BNTabItemState
-@end
-static const char kTabItemKey;
-
-@implementation NSTabViewItem (BittenTabViewItem)
-- (BNTabItemState *)_bn_ti { return assoc_box(self, &kTabItemKey, [BNTabItemState class]); }
-- (instancetype)initWithIdentifier:(id)identifier {
-    self = [super init];
-    if (self) self._bn_ti->identifier = identifier;
-    return self;
-}
-+ (instancetype)tabViewItemWithViewController:(NSViewController *)vc {
-    NSTabViewItem *item = [[self alloc] initWithIdentifier:vc.title ?: @""];
-    item.viewController = vc;
-    item.label = vc.title ?: @"";
-    return item;
-}
-- (id)identifier { return self._bn_ti->identifier; }
-- (void)setIdentifier:(id)i { self._bn_ti->identifier = i; }
-- (NSString *)label { return self._bn_ti->label ?: @""; }
-- (void)setLabel:(NSString *)l { self._bn_ti->label = [l copy]; }
-- (NSView *)view { return self._bn_ti->view ?: self._bn_ti->viewController.view; }
-- (void)setView:(NSView *)v { self._bn_ti->view = v; }
-- (NSViewController *)viewController { return self._bn_ti->viewController; }
-- (void)setViewController:(NSViewController *)vc { self._bn_ti->viewController = vc; }
-- (NSImage *)image { return self._bn_ti->image; }
-- (void)setImage:(NSImage *)img { self._bn_ti->image = img; }
-@end
-
-@interface BNTabViewState : NSObject {
-  @public
-    NSMutableArray<NSTabViewItem *> *items;
-    NSInteger selectedIndex;
-    __weak id delegate;
-    NSInteger tabViewType, tabPosition, tabViewBorderType;
-    BOOL drawsBackground, allowsTruncatedLabels;
-    NSFont *font;
-    NSUInteger controlSize;
-}
-@end
-@implementation BNTabViewState
-- (instancetype)init {
-    if ((self = [super init])) {
-        items = [NSMutableArray array];
-        selectedIndex = -1;
-        drawsBackground = YES;
-    }
-    return self;
-}
-@end
-static const char kTabViewKey;
-
-@implementation NSTabView (BittenTabView)
-- (BNTabViewState *)_bn_tabv { return assoc_box(self, &kTabViewKey, [BNTabViewState class]); }
-- (NSArray<NSTabViewItem *> *)tabViewItems { return [self._bn_tabv->items copy]; }
-- (NSInteger)numberOfTabViewItems { return (NSInteger)self._bn_tabv->items.count; }
-- (NSTabViewItem *)selectedTabViewItem {
-    BNTabViewState *s = self._bn_tabv;
-    return (s->selectedIndex >= 0 && s->selectedIndex < (NSInteger)s->items.count)
-        ? s->items[(NSUInteger)s->selectedIndex] : nil;
-}
-- (void)addTabViewItem:(NSTabViewItem *)item {
-    if (!item) return;
-    BNTabViewState *s = self._bn_tabv;
-    [s->items addObject:item];
-    if (s->selectedIndex < 0) [self selectTabViewItemAtIndex:0];
-}
-- (void)removeTabViewItem:(NSTabViewItem *)item {
-    BNTabViewState *s = self._bn_tabv;
-    [s->items removeObject:item];
-    if (s->selectedIndex >= (NSInteger)s->items.count) s->selectedIndex = (NSInteger)s->items.count - 1;
-}
-- (void)selectTabViewItemAtIndex:(NSInteger)index {
-    BNTabViewState *s = self._bn_tabv;
-    if (index < 0 || index >= (NSInteger)s->items.count) return;
-    [self.selectedTabViewItem.view removeFromSuperview];
-    s->selectedIndex = index;
-    NSView *v = self.selectedTabViewItem.view;
-    if (v) {
-        v.translatesAutoresizingMaskIntoConstraints = YES;
-        v.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        v.frame = self.bounds;
-        [self addSubview:v];
-    }
-    self.needsDisplay = YES;
-}
-- (void)layout {
-    [super layout];
-    NSView *v = self.selectedTabViewItem.view;
-    if (v && v.superview == self) v.frame = self.bounds;
-}
-- (void)selectTabViewItem:(NSTabViewItem *)item {
-    NSUInteger idx = item ? [self._bn_tabv->items indexOfObjectIdenticalTo:item] : NSNotFound;
-    if (idx != NSNotFound) [self selectTabViewItemAtIndex:(NSInteger)idx];
-}
-- (void)selectTabViewItemWithIdentifier:(id)identifier {
-    BNTabViewState *s = self._bn_tabv;
-    for (NSUInteger i = 0; i < s->items.count; i++) {
-        if ([s->items[i].identifier isEqual:identifier]) {
-            [self selectTabViewItemAtIndex:(NSInteger)i];
-            return;
-        }
-    }
-}
-- (id)delegate { return self._bn_tabv->delegate; }
-- (void)setDelegate:(id)d { self._bn_tabv->delegate = d; }
-- (NSInteger)tabViewType { return self._bn_tabv->tabViewType; }
-- (void)setTabViewType:(NSInteger)t { self._bn_tabv->tabViewType = t; }
-- (NSInteger)tabPosition { return self._bn_tabv->tabPosition; }
-- (void)setTabPosition:(NSInteger)p { self._bn_tabv->tabPosition = p; }
-- (NSInteger)tabViewBorderType { return self._bn_tabv->tabViewBorderType; }
-- (void)setTabViewBorderType:(NSInteger)t { self._bn_tabv->tabViewBorderType = t; }
-- (BOOL)drawsBackground { return self._bn_tabv->drawsBackground; }
-- (void)setDrawsBackground:(BOOL)b { self._bn_tabv->drawsBackground = b; self.needsDisplay = YES; }
-- (BOOL)allowsTruncatedLabels { return self._bn_tabv->allowsTruncatedLabels; }
-- (void)setAllowsTruncatedLabels:(BOOL)b { self._bn_tabv->allowsTruncatedLabels = b; }
-- (NSFont *)font { return self._bn_tabv->font ?: [NSFont systemFontOfSize:13]; }
-- (void)setFont:(NSFont *)f { self._bn_tabv->font = f; }
-- (NSUInteger)controlSize { return self._bn_tabv->controlSize; }
-- (void)setControlSize:(NSUInteger)s { self._bn_tabv->controlSize = s; }
-- (NSRect)contentRect { return self.bounds; }
-- (NSSize)minimumSize { return NSMakeSize(100, 60); }
-- (NSTabViewItem *)tabViewItemAtIndex:(NSInteger)index {
-    BNTabViewState *s = self._bn_tabv;
-    return (index >= 0 && index < (NSInteger)s->items.count) ? s->items[(NSUInteger)index] : nil;
-}
-- (NSInteger)indexOfTabViewItem:(NSTabViewItem *)item {
-    NSUInteger idx = item ? [self._bn_tabv->items indexOfObjectIdenticalTo:item] : NSNotFound;
-    return idx == NSNotFound ? NSNotFound : (NSInteger)idx;
-}
-- (NSInteger)indexOfTabViewItemWithIdentifier:(id)identifier {
-    BNTabViewState *s = self._bn_tabv;
-    for (NSUInteger i = 0; i < s->items.count; i++)
-        if ([s->items[i].identifier isEqual:identifier]) return (NSInteger)i;
-    return NSNotFound;
-}
-- (void)insertTabViewItem:(NSTabViewItem *)item atIndex:(NSInteger)index {
-    if (!item) return;
-    BNTabViewState *s = self._bn_tabv;
-    NSUInteger idx = index < 0 ? 0 : ((NSUInteger)index > s->items.count ? s->items.count : (NSUInteger)index);
-    [s->items insertObject:item atIndex:idx];
-    if (s->selectedIndex < 0) [self selectTabViewItemAtIndex:0];
-}
-@end
+/* ---- NSTabViewController --------------------------------------- */
 
 static const char kTabVCKey, kTabVCStyleKey, kTabVCTransKey, kTabVCPropTitleKey;
 @implementation NSTabViewController (BittenTabViewController)
@@ -1183,6 +1029,7 @@ static const char kTabVCKey, kTabVCStyleKey, kTabVCTransKey, kTabVCPropTitleKey;
     if (!tv) {
         tv = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 520, 420)];
         objc_setAssociatedObject(self, &kTabVCKey, tv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [self _bn_styleTabs];
     }
     return tv;
 }
@@ -1190,7 +1037,16 @@ static const char kTabVCKey, kTabVCStyleKey, kTabVCTransKey, kTabVCPropTitleKey;
     objc_setAssociatedObject(self, &kTabVCKey, tv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 - (NSInteger)tabStyle { return [objc_getAssociatedObject(self, &kTabVCStyleKey) integerValue]; }
-- (void)setTabStyle:(NSInteger)s { objc_setAssociatedObject(self, &kTabVCStyleKey, @(s), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+- (void)setTabStyle:(NSInteger)s {
+    objc_setAssociatedObject(self, &kTabVCStyleKey, @(s), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (objc_getAssociatedObject(self, &kTabVCKey)) [self _bn_styleTabs];
+}
+/* On top (0) or at the bottom (1), in the window's toolbar (2), or left to
+ * the app (-1). */
+- (void)_bn_styleTabs {
+    NSInteger s = self.tabStyle;
+    self.tabView.tabViewType = s == 0 ? NSTopTabsBezelBorder : s == 1 ? NSBottomTabsBezelBorder : NSNoTabsNoBorder;
+}
 - (NSUInteger)transitionOptions { return [objc_getAssociatedObject(self, &kTabVCTransKey) unsignedIntegerValue]; }
 - (void)setTransitionOptions:(NSUInteger)o { objc_setAssociatedObject(self, &kTabVCTransKey, @(o), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 - (BOOL)canPropagateSelectedChildViewControllerTitle {
@@ -1221,7 +1077,7 @@ static const char kTabVCKey, kTabVCStyleKey, kTabVCTransKey, kTabVCPropTitleKey;
         if (it.viewController == vc) return it;
     return nil;
 }
-- (NSInteger)selectedTabViewItemIndex { return self.tabView._bn_tabv->selectedIndex; }
+- (NSInteger)selectedTabViewItemIndex { return [self.tabView indexOfTabViewItem:self.tabView.selectedTabViewItem]; }
 - (void)setSelectedTabViewItemIndex:(NSInteger)i {
     [self.tabView selectTabViewItemAtIndex:i];
     NSTabViewItem *cur = self.tabView.selectedTabViewItem;

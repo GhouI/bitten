@@ -138,7 +138,8 @@ HANDWRITTEN = {"NSImageCell", "NSTextTab", "NSNib", "NSResponder", "NSView", "NS
                "NSMenuItem", "NSControl", "NSAppearance", "NSBezierPath", "NSWorkspace", "NSRunningApplication", "NSWorkspaceOpenConfiguration",
                "NSViewController", "NSWindowController", "NSImage", "NSImageRep", "NSBitmapImageRep",
                "NSImageSymbolConfiguration", "NSPasteboard", "NSPasteboardItem", "NSColorSpace", "NSVisualEffectView", "NSAnimationContext", "NSShadow", "NSTrackingArea", "NSScroller", "NSClipView", "NSScrollView", "NSTextField", "NSImageView", "NSButton", "NSPopUpButton", "NSProgressIndicator", "NSSegmentedControl", "NSCursor", "NSParagraphStyle", "NSMutableParagraphStyle", "NSGradient", "NSSound", "NSHapticFeedbackManager", "NSAccessibilityCustomAction", "NSGestureRecognizer", "NSClickGestureRecognizer", "NSPressGestureRecognizer", "NSToolbar", "NSToolbarItem", "NSToolbarItemGroup", "NSMenuToolbarItem", "NSTitlebarAccessoryViewController", "NSPopover", "NSAlert", "NSStatusBar", "NSSplitViewController", "NSSplitViewItem", "NSText", "NSTextView", "NSTextAttachment", "NSTextContainer", "NSLayoutManager", "NSTextRange", "NSTextInputContext", "NSFontManager", "NSDraggingItem", "NSPanel", "NSSavePanel", "NSOpenPanel", "NSCell", "NSActionCell", "NSButtonCell", "NSPopUpButtonCell", "NSTextFieldCell", "NSStepperCell", "NSColorWell", "NSTouchBar", "NSTouchBarItem", "NSCustomTouchBarItem", "NSGroupTouchBarItem", "NSPopoverTouchBarItem"}
-HANDWRITTEN |= {"NSTableView", "NSOutlineView", "NSTableColumn", "NSTableCellView", "NSTableHeaderView", "NSTableHeaderCell"}
+HANDWRITTEN |= {"NSTableView", "NSOutlineView", "NSTableColumn", "NSTableCellView", "NSTableHeaderView", "NSTableHeaderCell",
+                "NSController", "NSObjectController", "NSTabView", "NSTabViewItem"}
 
 NOTIFICATIONS = """
 NSControlTextDidBeginEditingNotification NSControlTextDidEndEditingNotification
@@ -177,7 +178,7 @@ NSMenuDidEndTrackingNotification NSMenuDidChangeItemNotification NSMenuDidBeginT
 NSMenuDidAddItemNotification NSFontSetChangedNotification
 NSAccessibilityValueChangedNotification NSAccessibilityTitleChangedNotification
 NSAccessibilitySelectedTextChangedNotification NSAccessibilityAnnouncementRequestedNotification
-NSColorPanelColorDidChangeNotification NSWindowDidChangeBackingPropertiesNotification
+NSColorPanelColorDidChangeNotification NSScreenColorSpaceDidChangeNotification NSWindowDidChangeBackingPropertiesNotification
 NSControlTintDidChangeNotification NSTableViewSelectionDidChangeNotification NSWorkspaceDidUnmountNotification
 """.split()
 
@@ -240,6 +241,18 @@ NSAccessibilityRangeForLineParameterizedAttribute NSAccessibilityRangeForPositio
 NSAccessibilityStringForRangeParameterizedAttribute NSAccessibilityStyleRangeForIndexParameterizedAttribute
 NSFileContentsPboardType NSHTMLTextDocumentType NSImageHintUserInterfaceLayoutDirection NSImageNameComputer
 NSCharacterEncodingDocumentOption NSWorkspaceRecycleOperation
+NSContentArrayBinding NSContentBinding NSContentValuesBinding NSContentObjectsBinding NSEnabledBinding
+NSEditableBinding NSFilterPredicateBinding NSPredicateBinding NSSelectedObjectBinding NSSelectedTagBinding
+NSSelectedValueBinding NSSelectedIndexBinding NSSelectionIndexesBinding NSSelectionIndexPathsBinding
+NSSortDescriptorsBinding NSMinValueBinding NSImageBinding NSToolTipBinding NSAttributedStringBinding
+NSTextColorBinding NSFontBinding NSManagedObjectContextBinding NSPredicateFormatBindingOption
+NSDisplayPatternBindingOption NSInsertsNullPlaceholderBindingOption NSObservedObjectKey NSObservedKeyPathKey
+NSOptionsKey NSImageNameAddTemplate NSImageNameRemoveTemplate NSImageNameTouchBarSkipAhead15SecondsTemplate
+NSImageNameTouchBarSkipAhead30SecondsTemplate NSImageNameTouchBarSkipBack15SecondsTemplate
+NSImageNameTouchBarSkipBack30SecondsTemplate NSAboutPanelOptionApplicationIcon
+NSAboutPanelOptionApplicationName NSAboutPanelOptionApplicationVersion NSAboutPanelOptionCredits
+NSAboutPanelOptionVersion NSImageCompressionFactor NSTextEncodingNameDocumentOption
+NSBackingPropertyOldScaleFactorKey NSBackingPropertyOldColorSpaceKey
 """.split()
 
 # Documented values that are not simply the constant's name.
@@ -247,6 +260,46 @@ STRING_VALUES = {
     "NSAppearanceNameAqua": "NSAppearanceNameAqua",
     "NSAppearanceNameDarkAqua": "NSAppearanceNameDarkAqua",
     "NSValueBinding": "value",
+    "NSContentArrayBinding": "contentArray",
+    "NSContentBinding": "content",
+    "NSContentValuesBinding": "contentValues",
+    "NSContentObjectsBinding": "contentObjects",
+    "NSEnabledBinding": "enabled",
+    "NSEditableBinding": "editable",
+    "NSFilterPredicateBinding": "filterPredicate",
+    "NSPredicateBinding": "predicate",
+    "NSSelectedObjectBinding": "selectedObject",
+    "NSSelectedTagBinding": "selectedTag",
+    "NSSelectedValueBinding": "selectedValue",
+    "NSSelectedIndexBinding": "selectedIndex",
+    "NSSelectionIndexesBinding": "selectionIndexes",
+    "NSSelectionIndexPathsBinding": "selectionIndexPaths",
+    "NSSortDescriptorsBinding": "sortDescriptors",
+    "NSMinValueBinding": "minValue",
+    "NSImageBinding": "image",
+    "NSToolTipBinding": "toolTip",
+    "NSAttributedStringBinding": "attributedString",
+    "NSTextColorBinding": "textColor",
+    "NSFontBinding": "font",
+    "NSManagedObjectContextBinding": "managedObjectContext",
+    "NSPredicateFormatBindingOption": "NSPredicateFormat",
+    "NSDisplayPatternBindingOption": "NSDisplayPattern",
+    "NSInsertsNullPlaceholderBindingOption": "NSInsertsNullPlaceholder",
+    "NSObservedObjectKey": "NSObservedObject",
+    "NSObservedKeyPathKey": "NSObservedKeyPath",
+    "NSOptionsKey": "NSOptions",
+    "NSImageNameAddTemplate": "NSAddTemplate",
+    "NSImageNameRemoveTemplate": "NSRemoveTemplate",
+    "NSImageNameTouchBarSkipAhead15SecondsTemplate": "NSTouchBarSkipAhead15SecondsTemplate",
+    "NSImageNameTouchBarSkipAhead30SecondsTemplate": "NSTouchBarSkipAhead30SecondsTemplate",
+    "NSImageNameTouchBarSkipBack15SecondsTemplate": "NSTouchBarSkipBack15SecondsTemplate",
+    "NSImageNameTouchBarSkipBack30SecondsTemplate": "NSTouchBarSkipBack30SecondsTemplate",
+    "NSAboutPanelOptionApplicationIcon": "ApplicationIcon",
+    "NSAboutPanelOptionApplicationName": "ApplicationName",
+    "NSAboutPanelOptionApplicationVersion": "ApplicationVersion",
+    "NSAboutPanelOptionCredits": "Credits",
+    "NSAboutPanelOptionVersion": "Version",
+    "NSTextEncodingNameDocumentOption": "TextEncodingName",
     "NSTitleBinding": "title",
     "NSHiddenBinding": "hidden",
     "NSMaxValueBinding": "maxValue",
@@ -373,7 +426,7 @@ FLOATS = {
 def header():
     out = ["/* Generated by tools/gen-appkit.py: the AppKit classes that have no",
            " * hand-written interface yet, and the exported constants. */",
-           "#import <AppKit/AppKitCells.h>", "", "#pragma clang assume_nonnull begin"]
+           "#import <AppKit/AppKitCells.h>", "#import <AppKit/AppKitBindings.h>", "#import <AppKit/AppKitTabView.h>", "", "#pragma clang assume_nonnull begin"]
     for c, s in CLASSES:
         if c not in HANDWRITTEN:
             out.append(f"@interface {c} : {s}\n@end")

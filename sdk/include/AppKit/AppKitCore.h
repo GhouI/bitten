@@ -680,6 +680,11 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
  * frame). */
 - (NSView *)_bn_frameView;
 - (NSRect)_bn_contentViewFrame;
+/* What the display shows of the window: the toolbar and the content. */
+@property (readonly) NSRect _bn_clientRect;
+@property (readonly) CGFloat _bn_toolbarHeight;
+@property (readonly) BOOL _bn_toolbarShowsLabels;
+- (void)_bn_toolbarChangedFrom:(CGFloat)heightBefore;
 /* A full-size-content window's toolbar items, in the title bar's strip
  * over the content; nil without any. */
 - (nullable NSView *)_bn_toolbarView;
@@ -2127,6 +2132,8 @@ typedef NS_ENUM(NSInteger, NSToolbarItemGroupControlRepresentation) {
 - (void)removeItemWithItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier;
 @property (getter=isVisible) BOOL visible;
 @property NSToolbarDisplayMode displayMode;
+- (void)_bn_setWindow:(nullable NSWindow *)window;
+- (void)_bn_userSelected:(NSToolbarItemIdentifier)identifier;
 @property BOOL allowsUserCustomization;
 @property BOOL allowsExtensionItems;
 @property BOOL autosavesConfiguration;

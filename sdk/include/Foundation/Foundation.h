@@ -50,6 +50,7 @@ static inline BOOL NSIsEmptyRect(NSRect r) { return !(r.size.width > 0 && r.size
 NSRect NSOffsetRect(NSRect r, CGFloat dx, CGFloat dy);
 NSRect NSInsetRect(NSRect r, CGFloat dx, CGFloat dy);
 NSRect NSIntegralRect(NSRect r);
+NSRect NSIntegralRectWithOptions(NSRect r, unsigned long long options);
 NSRect NSUnionRect(NSRect a, NSRect b);
 NSRect NSIntersectionRect(NSRect a, NSRect b);
 BOOL NSIntersectsRect(NSRect a, NSRect b);

@@ -959,7 +959,7 @@ static const char kFullKey;  /* @YES: the next frame repaints everything */
         [self _bn_closeDisplay];
         return;
     }
-    NSRect content = [self contentRectForFrameRect:self.frame];
+    NSRect content = self._bn_clientRect;
     NSValue *before = objc_getAssociatedObject(self, &kBackingKey);
     CGContextRef c = [self _bn_backing:content.size];
     if (!c) return;

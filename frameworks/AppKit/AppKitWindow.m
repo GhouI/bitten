@@ -106,12 +106,29 @@ INT_PROP(NSWindowTitleVisibility, titleVisibility, setTitleVisibility, "titleVis
 BOOL_PROP(titlebarAppearsTransparent, setTitlebarAppearsTransparent, "titlebarAppearsTransparent", NO)
 INT_PROP(NSTitlebarSeparatorStyle, titlebarSeparatorStyle, setTitlebarSeparatorStyle, "titlebarSeparatorStyle",
          NSTitlebarSeparatorStyleAutomatic)
-INT_PROP(NSWindowToolbarStyle, toolbarStyle, setToolbarStyle, "toolbarStyle", NSWindowToolbarStyleAutomatic)
+- (NSWindowToolbarStyle)toolbarStyle { return (NSWindowToolbarStyle)[get(self, @"toolbarStyle") integerValue]; }
+- (void)setToolbarStyle:(NSWindowToolbarStyle)s {
+    CGFloat before = self._bn_toolbarHeight;
+    set(self, @"toolbarStyle", @(s));
+    if (self.toolbar) [self _bn_toolbarChangedFrom:before];
+}
 - (NSToolbar *)toolbar { return get(self, @"toolbar"); }
 - (void)setToolbar:(NSToolbar *)t {
+    CGFloat before = self._bn_toolbarHeight;
     set(self, @"toolbar", t);
-    /* the content view moves below the title strip when items show there */
-    self.contentView.frame = [self _bn_contentViewFrame];
+    [t _bn_setWindow:self];
+    [self _bn_toolbarChangedFrom:before];
+}
+/* The content keeps its size, and the window's top its place. */
+- (void)_bn_toolbarChangedFrom:(CGFloat)before {
+    CGFloat more = self._bn_toolbarHeight - before;
+    NSRect f = self.frame;
+    f.origin.y -= more;
+    f.size.height += more;
+    if (more) [self setFrame:f display:self.isVisible];
+    /* in a full-size-content window it moves below the title strip instead */
+    else self.contentView.frame = [self _bn_contentViewFrame];
+    if (self.isVisible) [self _bn_scheduleDisplay];
 }
 - (NSString *)subtitle { return get(self, @"subtitle") ?: @""; }
 - (void)setSubtitle:(NSString *)v { set(self, @"subtitle", [v copy]); }
@@ -177,8 +194,7 @@ SIZE_PROP(aspectRatio, setAspectRatio, "aspectRatio", NSMakeSize(0, 0))
 SIZE_PROP(contentAspectRatio, setContentAspectRatio, "contentAspectRatio", NSMakeSize(0, 0))
 SIZE_PROP(resizeIncrements, setResizeIncrements, "resizeIncrements", NSMakeSize(1, 1))
 - (NSRect)contentLayoutRect {
-    NSRect c = [self contentRectForFrameRect:self.frame];
-    return NSMakeRect(0, 0, c.size.width, c.size.height);
+    return [self _bn_contentViewFrame];
 }
 - (NSView *)initialFirstResponder { BNWeakBox *b = get(self, @"initialFirstResponder"); return b ? b->value : nil; }
 - (void)setInitialFirstResponder:(NSView *)v { set(self, @"initialFirstResponder", [BNWeakBox boxWith:v]); }
@@ -263,7 +279,7 @@ SIZE_PROP(resizeIncrements, setResizeIncrements, "resizeIncrements", NSMakeSize(
 }
 - (void)performZoom:(id)sender { [self zoom:sender]; }
 - (void)toggleFullScreen:(id)sender { [self zoom:sender]; }
-- (void)toggleToolbarShown:(id)sender {}
+- (void)toggleToolbarShown:(id)sender { self.toolbar.visible = !self.toolbar.isVisible; }
 - (NSButton *)standardWindowButton:(NSWindowButton)b {
     if (!(self.styleMask & NSWindowStyleMaskTitled)) return nil;
     NSString *k = [NSString stringWithFormat:@"button%lu", (unsigned long)b];

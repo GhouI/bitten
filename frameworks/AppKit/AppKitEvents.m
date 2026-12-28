@@ -409,7 +409,7 @@ static NSString *bn_key_characters(unsigned short code) {
          * last had focused) go to the key window, as all keys do. */
         if (!window && (e.type == 6 || e.type == 7) && NSApp.keyWindow.isVisible) window = NSApp.keyWindow;
         if (!window) continue;
-        NSRect content = [window contentRectForFrameRect:window.frame];
+        NSRect content = window._bn_clientRect;
         /* The display's coordinates run down from the content's top-left. */
         NSPoint loc = NSMakePoint(e.x, content.size.height - e.y);
         NSEventModifierFlags flags = e.modifiers;
@@ -482,7 +482,7 @@ static NSString *bn_key_characters(unsigned short code) {
             /* Within the window's content size limits, as AppKit's own
              * resizing keeps it. */
             NSSize lo = window.contentMinSize, hi = window.contentMaxSize;
-            double w = e.width, h = e.height;
+            double w = e.width, h = e.height - window._bn_toolbarHeight;
             if (hi.width > 0 && w > hi.width) w = hi.width;
             if (hi.height > 0 && h > hi.height) h = hi.height;
             if (w < lo.width) w = lo.width;
@@ -499,7 +499,7 @@ static NSString *bn_key_characters(unsigned short code) {
             /* Moved on the display: (x, y) is the content's top left, down from the screen's top. */
             NSRect moved = content;
             moved.origin = NSMakePoint(e.x, NSMaxY([NSScreen mainScreen].frame) - e.y - content.size.height);
-            [window setFrameOrigin:[window frameRectForContentRect:moved].origin];
+            [window setFrameOrigin:moved.origin];
             continue;
         }
         default:
