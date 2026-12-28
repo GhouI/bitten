@@ -140,51 +140,6 @@ static void d_vDSP_ztoc(const DSPSplitComplex *z, vDSP_Stride iz, DSPComplex *c,
 }
 DX_FN(vDSP_ztoc);
 
-static void d_vDSP_vsmul(const float *a, vDSP_Stride ia, const float *b, float *c, vDSP_Stride ic, vDSP_Length n) {
-    for (vDSP_Length i = 0; i < n; i++) c[i * (size_t)ic] = a[i * (size_t)ia] * *b;
-}
-DX_FN(vDSP_vsmul);
-static void d_vDSP_vadd(const float *a, vDSP_Stride ia, const float *b, vDSP_Stride ib, float *c, vDSP_Stride ic,
-                        vDSP_Length n) {
-    for (vDSP_Length i = 0; i < n; i++) c[i * (size_t)ic] = a[i * (size_t)ia] + b[i * (size_t)ib];
-}
-DX_FN(vDSP_vadd);
-static void d_vDSP_vmul(const float *a, vDSP_Stride ia, const float *b, vDSP_Stride ib, float *c, vDSP_Stride ic,
-                        vDSP_Length n) {
-    for (vDSP_Length i = 0; i < n; i++) c[i * (size_t)ic] = a[i * (size_t)ia] * b[i * (size_t)ib];
-}
-DX_FN(vDSP_vmul);
-static void d_vDSP_zvabs(const DSPSplitComplex *a, vDSP_Stride ia, float *c, vDSP_Stride ic, vDSP_Length n) {
-    for (vDSP_Length i = 0; i < n; i++)
-        c[i * (size_t)ic] = hypotf(a->realp[i * (size_t)ia], a->imagp[i * (size_t)ia]);
-}
-DX_FN(vDSP_zvabs);
-static void d_vDSP_zvmags(const DSPSplitComplex *a, vDSP_Stride ia, float *c, vDSP_Stride ic, vDSP_Length n) {
-    for (vDSP_Length i = 0; i < n; i++) {
-        float r = a->realp[i * (size_t)ia], m = a->imagp[i * (size_t)ia];
-        c[i * (size_t)ic] = r * r + m * m;
-    }
-}
-DX_FN(vDSP_zvmags);
-static void d_vDSP_maxv(const float *a, vDSP_Stride ia, float *c, vDSP_Length n) {
-    float m = -INFINITY;
-    for (vDSP_Length i = 0; i < n; i++) if (a[i * (size_t)ia] > m) m = a[i * (size_t)ia];
-    *c = m;
-}
-DX_FN(vDSP_maxv);
-static void d_vDSP_meanv(const float *a, vDSP_Stride ia, float *c, vDSP_Length n) {
-    double s = 0;
-    for (vDSP_Length i = 0; i < n; i++) s += a[i * (size_t)ia];
-    *c = n ? (float)(s / (double)n) : 0;
-}
-DX_FN(vDSP_meanv);
-static void d_vDSP_rmsqv(const float *a, vDSP_Stride ia, float *c, vDSP_Length n) {
-    double s = 0;
-    for (vDSP_Length i = 0; i < n; i++) s += (double)a[i * (size_t)ia] * a[i * (size_t)ia];
-    *c = n ? (float)sqrt(s / (double)n) : 0;
-}
-DX_FN(vDSP_rmsqv);
-
 /* ---- vImage ---- */
 
 typedef struct { void *data; unsigned long height, width; size_t rowBytes; } vImage_Buffer;
