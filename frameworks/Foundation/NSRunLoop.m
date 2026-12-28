@@ -89,7 +89,8 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, loop_key_destroy
     /* Each pass drains what it autoreleased, as AppKit's loop does: the
      * observers before waiting, and the main queue's work after. */
     @autoreleasepool {
-        _bn_runloop_notify(kCFRunLoopBeforeTimers | kCFRunLoopBeforeSources);
+        _bn_runloop_notify(kCFRunLoopBeforeTimers);
+        _bn_runloop_notify(kCFRunLoopBeforeSources);
         _bn_runloop_notify(kCFRunLoopBeforeWaiting);
     }
     poll(&fd, 1, ms);
