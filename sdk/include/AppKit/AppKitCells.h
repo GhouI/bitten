@@ -73,6 +73,7 @@ typedef NS_ENUM(NSUInteger, NSCellType) { NSNullCellType = 0, NSTextCellType = 1
 - (void)drawImage:(NSImage *)image withFrame:(NSRect)frame inView:(NSView *)controlView;
 - (NSRect)drawTitle:(NSAttributedString *)title withFrame:(NSRect)frame inView:(NSView *)controlView;
 - (void)drawBezelWithFrame:(NSRect)frame inView:(NSView *)controlView;
+- (void)setButtonType:(NSButtonType)type;
 @end
 
 @interface NSPopUpButtonCell : NSButtonCell

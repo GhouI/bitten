@@ -250,11 +250,16 @@ static void show_value(NSControl *c, BNBinding *b, id v) {
         NSInteger tag = [[b modelValue] integerValue];
         if ([self respondsToSelector:@selector(selectSegmentWithTag:)]) [(id)self selectSegmentWithTag:tag];
         else if ([self respondsToSelector:@selector(selectItemWithTag:)]) [(id)self selectItemWithTag:tag];
+        else if ([self isKindOfClass:[NSMatrix class]]) [(NSMatrix *)self selectCellWithTag:tag];
     } else if ([name isEqualToString:@"selectedIndex"]) {
         id v = [b modelValue];
         NSInteger i = v ? [v integerValue] : -1;
         if ([self isKindOfClass:[NSSegmentedControl class]]) ((NSSegmentedControl *)self).selectedSegment = i;
         else if ([self respondsToSelector:@selector(selectItemAtIndex:)]) [(id)self selectItemAtIndex:i];
+        else if ([self isKindOfClass:[NSMatrix class]]) {
+            NSInteger columns = MAX(1, ((NSMatrix *)self).numberOfColumns);
+            [(NSMatrix *)self selectCellAtRow:i < 0 ? -1 : i / columns column:i < 0 ? -1 : i % columns];
+        }
     } else if (popup && ([name isEqualToString:@"selectedValue"] || [name isEqualToString:@"selectedObject"])) {
         NSPopUpButton *p = (NSPopUpButton *)self;
         id v = [b modelValue];
@@ -292,7 +297,10 @@ static void show_value(NSControl *c, BNBinding *b, id v) {
     if ((b = all[@"selectedTag"]) && [self respondsToSelector:@selector(selectedTag)]) [b push:@([(id)self selectedTag])];
     if ((b = all[@"selectedIndex"]))
         [b push:@([self isKindOfClass:[NSSegmentedControl class]] ? ((NSSegmentedControl *)self).selectedSegment
-                  : popup ? ((NSPopUpButton *)self).indexOfSelectedItem : self.integerValue)];
+                  : popup ? ((NSPopUpButton *)self).indexOfSelectedItem
+                  : [self isKindOfClass:[NSMatrix class]] ? ((NSMatrix *)self).selectedRow * ((NSMatrix *)self).numberOfColumns +
+                                                                ((NSMatrix *)self).selectedColumn
+                  : self.integerValue)];
     if (popup && (b = all[@"selectedValue"])) [b push:((NSPopUpButton *)self).titleOfSelectedItem];
     if (popup && (b = all[@"selectedObject"])) [b push:((NSPopUpButton *)self).selectedItem.representedObject];
 }

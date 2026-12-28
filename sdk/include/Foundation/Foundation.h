@@ -406,6 +406,7 @@ __attribute__((swift_bridge("Swift.Array")))
 - (void)removeObjectAtIndex:(NSUInteger)index;
 - (void)removeObjectsAtIndexes:(NSIndexSet *)indexes;
 - (void)removeLastObject;
+- (void)removeObjectsInRange:(NSRange)range;
 - (void)removeObject:(ObjectType)object;
 - (void)removeObject:(ObjectType)object inRange:(NSRange)range;
 - (void)removeObjectIdenticalTo:(ObjectType)anObject;
