@@ -352,9 +352,8 @@ struct cf_dict *d_CFDictionaryCreate(const void *allocator, const void **keys, c
 }
 DX_FN(CFDictionaryCreate);
 
-static struct cf_dict *d_CFDictionaryCreateMutable(const void *allocator, CFIndex capacity,
-                                                     const struct cf_key_callbacks *keys,
-                                                     const struct cf_callbacks *values) {
+struct cf_dict *d_CFDictionaryCreateMutable(const void *allocator, CFIndex capacity,
+                                              const struct cf_key_callbacks *keys, const struct cf_callbacks *values) {
     return dict_create(allocator, capacity, CF_DICTIONARY, keys, values, 1);
 }
 DX_FN(CFDictionaryCreateMutable);
@@ -422,7 +421,7 @@ static void d_CFDictionaryGetKeysAndValues(const struct cf_dict *d, const void *
 }
 DX_FN(CFDictionaryGetKeysAndValues);
 
-static void d_CFDictionarySetValue(struct cf_dict *d, const void *key, const void *value) {
+void d_CFDictionarySetValue(struct cf_dict *d, const void *key, const void *value) {
     if (d && d->mutable) dict_insert(d, dict_find(d, key), key, value);
 }
 DX_FN(CFDictionarySetValue);
