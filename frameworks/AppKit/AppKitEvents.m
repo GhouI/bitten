@@ -5,6 +5,10 @@
  * responder; close and resize requests act like the title bar's controls. */
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
+
+/* The main run loop's queue (dispatch/queue.c): window events are run loop
+ * input, not blocks of the main queue. */
+dispatch_queue_t _bn_dispatch_runloop_queue(void);
 static NSEvent *bn_run_local_monitors(NSEvent *event);
 #include <dispatch/dispatch.h>
 #include <math.h>
@@ -511,7 +515,7 @@ static NSString *bn_key_characters(unsigned short code) {
     if (source) return;
     int fd = bitten_display_event_fd();
     if (fd < 0) return;
-    source = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)fd, 0, dispatch_get_main_queue());
+    source = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)fd, 0, _bn_dispatch_runloop_queue());
     dispatch_source_set_event_handler(source, ^{ [NSApplication _bn_pumpDisplayEvents]; });
     dispatch_resume(source);
 }
@@ -640,7 +644,7 @@ static void bn_tell_live_resize(NSView *v, BOOL start) {
     bn_tracking--;
     if (found && dequeue) [self _bn_setCurrentEvent:found];
     if (!bn_tracking && bn_pending.count)
-        dispatch_async(dispatch_get_main_queue(), ^{ [NSApplication _bn_pumpDisplayEvents]; });
+        dispatch_async(_bn_dispatch_runloop_queue(), ^{ [NSApplication _bn_pumpDisplayEvents]; });
     return found;
 }
 - (void)postEvent:(NSEvent *)event atStart:(BOOL)atStart {
@@ -648,7 +652,7 @@ static void bn_tell_live_resize(NSView *v, BOOL start) {
     if (!bn_pending) bn_pending = [NSMutableArray array];
     if (atStart) [bn_pending insertObject:event atIndex:0];
     else [bn_pending addObject:event];
-    if (!bn_tracking) dispatch_async(dispatch_get_main_queue(), ^{ [NSApplication _bn_pumpDisplayEvents]; });
+    if (!bn_tracking) dispatch_async(_bn_dispatch_runloop_queue(), ^{ [NSApplication _bn_pumpDisplayEvents]; });
 }
 @end
 
