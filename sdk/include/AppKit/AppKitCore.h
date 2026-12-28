@@ -874,6 +874,7 @@ typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJ
 @property (nullable, strong) NSMenu *submenu;
 @property (nullable, readonly, assign) NSMenu *menu;
 @property NSEventModifierFlags keyEquivalentModifierMask;
+@property BOOL allowsKeyEquivalentWhenHidden;
 @property (readonly) BOOL hasSubmenu;
 @property (readonly, getter=isSeparatorItem) BOOL separatorItem;
 @property NSInteger state;

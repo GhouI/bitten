@@ -52,7 +52,10 @@ struct cf_data *d_CFDataCreate(const void *allocator, const uint8_t *bytes, CFIn
 DX_FN(CFDataCreate);
 
 static void data_release_nothing(void *context, void *bytes, CFIndex length) {}
-static void data_release_free(void *context, void *bytes, CFIndex length) { free(bytes); }
+static void data_release_free(void *allocator, void *bytes, CFIndex length) {
+    d_CFAllocatorDeallocate(allocator, bytes);
+    if (allocator) d_CFRelease(allocator);
+}
 
 /* An immutable CFData that borrows bytes; release(context, bytes, length) runs once when it is destroyed. */
 struct cf_data *bitten_cf_data_create_no_copy(const void *allocator, const uint8_t *bytes, CFIndex length,
@@ -70,10 +73,9 @@ DX_EXPORT("_bitten_cf_data_create_no_copy", bitten_cf_data_create_no_copy);
 
 static struct cf_data *d_CFDataCreateWithBytesNoCopy(const void *allocator, const uint8_t *bytes, CFIndex length,
                                                      const void *bytesDeallocator) {
-    return bitten_cf_data_create_no_copy(allocator, bytes, length,
-                                         bytesDeallocator == d_kCFAllocatorNull ? data_release_nothing
-                                                                                : data_release_free,
-                                         NULL);
+    struct cf_data *d = bitten_cf_data_create_no_copy(allocator, bytes, length, data_release_free, NULL);
+    if (d && bytesDeallocator) d->release_context = (void *)d_CFRetain(bytesDeallocator);
+    return d;
 }
 DX_FN(CFDataCreateWithBytesNoCopy);
 

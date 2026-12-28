@@ -12,13 +12,14 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../corefoundation/cf.h"
 
 typedef int32_t OSStatus;
 enum {
     ERR_UNIMPLEMENTED = -4, ERR_PARAM = -50,
-    ERR_CS_UNSIGNED = -67062, ERR_CS_OBJECT_REQUIRED = -67069,
+    ERR_CS_UNSIGNED = -67062, ERR_CS_OBJECT_REQUIRED = -67069, ERR_CS_NO_SUCH_CODE = -67065,
     ERR_AUTH_DENIED = -60005, ERR_AUTH_INVALID_REF = -60002, ERR_AUTH_INVALID_SET = -60001,
 };
 
@@ -108,6 +109,41 @@ static OSStatus d_SecCodeCopySelf(uint32_t flags, struct sec_code **out) {
     return 0;
 }
 DX_FN(SecCodeCopySelf);
+
+/* The code of a process, by its number or audit token. Only the calling
+ * process's own is known. */
+static OSStatus d_SecCodeCopyGuestWithAttributes(struct sec_code *host, const void *attributes, uint32_t flags,
+                                                 struct sec_code **out) {
+    if (!out) return ERR_PARAM;
+    *out = NULL;
+    int64_t pid = 0;
+    const void *k = d___CFStringMakeConstantString("pid"), *a = d___CFStringMakeConstantString("audit");
+    const void *n = attributes ? d_CFDictionaryGetValue(attributes, k) : NULL;
+    const void *token = attributes ? d_CFDictionaryGetValue(attributes, a) : NULL;
+    if (n) d_CFNumberGetValue(n, 4, &pid);
+    else if (token && d_CFDataGetLength(token) == 32) pid = ((const int32_t *)d_CFDataGetBytePtr(token))[5];
+    return pid == getpid() ? d_SecCodeCopySelf(flags, out) : ERR_CS_NO_SUCH_CODE;
+}
+DX_FN(SecCodeCopyGuestWithAttributes);
+static OSStatus d_SecCodeCopyPath(struct sec_code *code, uint32_t flags, const void **url) {
+    if (!url) return ERR_PARAM;
+    *url = NULL;
+    if (!code || d_CFGetTypeID(code) != CF_SEC_CODE) return ERR_CS_OBJECT_REQUIRED;
+    if (code->url) *url = d_CFRetain(code->url);
+    else {
+        const void *(*main_bundle)(void) = dx_registry_lookup("_CFBundleGetMainBundle");
+        const void *(*bundle_url)(const void *) = dx_registry_lookup("_CFBundleCopyBundleURL");
+        if (main_bundle && bundle_url) *url = bundle_url(main_bundle());
+    }
+    return *url ? 0 : ERR_CS_NO_SUCH_CODE;
+}
+DX_FN(SecCodeCopyPath);
+/* Requirements are accepted as text and never compiled. */
+static OSStatus d_SecRequirementCopyData(const void *requirement, uint32_t flags, struct cf_data **data) {
+    if (data) *data = NULL;
+    return ERR_UNIMPLEMENTED;
+}
+DX_FN(SecRequirementCopyData);
 
 static OSStatus d_SecCodeCopyStaticCode(struct sec_code *code, uint32_t flags, struct sec_code **out) {
     if (!out) return ERR_PARAM;

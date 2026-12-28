@@ -1434,7 +1434,8 @@ static BOOL bn_item_valid(NSMenuItem *item) {
     NSEventModifierFlags mods = event.modifierFlags & bn_shortcut_mask;
     for (NSMenuItem *item in [_items copy]) {
         if (item.submenu && [item.submenu performKeyEquivalent:event]) return YES;
-        if (!item.keyEquivalent.length || !item.isEnabled || item.isHidden) continue;
+        if (!item.keyEquivalent.length || !item.isEnabled) continue;
+        if (item.isHidden && !item.allowsKeyEquivalentWhenHidden) continue;
         NSString *want = item.keyEquivalent;
         NSEventModifierFlags wantMods = item.keyEquivalentModifierMask & bn_shortcut_mask;
         /* An uppercase key equivalent implies shift. */

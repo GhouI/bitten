@@ -34,6 +34,9 @@ KEY(kCTStrokeColorAttributeName);
 KEY(kCTLigatureAttributeName);
 KEY(kCTBaselineOffsetAttributeName);
 KEY(kCTFontNameAttribute);
+KEY(kCTFontFormatAttribute);
+KEY(kCTFontVariationAxesAttribute);
+KEY(kCTFontManagerRegisteredFontsChangedNotification);
 KEY(kCTFontDisplayNameAttribute);
 KEY(kCTFontFamilyNameAttribute);
 KEY(kCTFontStyleNameAttribute);
@@ -90,6 +93,9 @@ __attribute__((constructor)) static void ct_keys(void) {
     SET(kCTLigatureAttributeName, "NSLigature");
     SET(kCTBaselineOffsetAttributeName, "CTBaselineOffset");
     SET(kCTFontNameAttribute, "NSFontNameAttribute");
+    SET(kCTFontFormatAttribute, "NSCTFontFormatAttribute");
+    SET(kCTFontVariationAxesAttribute, "NSCTFontVariationAxesAttribute");
+    SET(kCTFontManagerRegisteredFontsChangedNotification, "CTFontManagerFontChangedNotification");
     SET(kCTFontDisplayNameAttribute, "NSFontVisibleNameAttribute");
     SET(kCTFontFamilyNameAttribute, "NSFontFamilyAttribute");
     SET(kCTFontStyleNameAttribute, "NSFontFaceAttribute");
@@ -571,6 +577,7 @@ static Ref d_CTFontCopyAttribute(const struct ct_font *f, Ref key) {
     if (d_CFEqual(key, d_kCTFontSizeAttribute)) return number(f->size);
     if (d_CFEqual(key, d_kCTFontTraitsAttribute)) return d_CTFontCopyTraits(f);
     if (d_CFEqual(key, d_kCTFontURLAttribute)) return f->face->path ? url_for(f->face->path) : NULL;
+    if (d_CFEqual(key, d_kCTFontFormatAttribute)) return number(3); /* kCTFontFormatTrueType */
     return NULL;
 }
 DX_FN(CTFontCopyAttribute);
@@ -594,6 +601,7 @@ CF_TYPE_ID(CTFont, CF_CT_FONT);
 struct ct_desc {
     struct cf_object base;
     Ref attributes;                 /* CFDictionary */
+    struct ttf *face;               /* of a font made from data, which no name finds */
 };
 
 static void desc_destroy(void *o) { cg_release(((struct ct_desc *)o)->attributes); }
@@ -644,6 +652,7 @@ static struct ct_desc *d_CTFontDescriptorCreateCopyWithAttributes(const struct c
     free(k);
     free(v);
     struct ct_desc *r = desc_new(m);
+    if (r) r->face = d->face;
     cg_release(m);
     return r;
 }
@@ -858,7 +867,8 @@ static struct ct_font *d_CTFontCreateWithFontDescriptor(const struct ct_desc *d,
     Ref nm = d ? d_CFDictionaryGetValue(d->attributes, d_kCTFontNameAttribute) : NULL;
     if (!nm && d) nm = d_CFDictionaryGetValue(d->attributes, d_kCTFontFamilyNameAttribute);
     cstring(nm, name, sizeof name);
-    struct ttf *face = NULL;
+    struct ttf *face = d ? d->face : NULL;
+    if (face) return ct_font_new(face, size > 0 ? size : number_value(d_CFDictionaryGetValue(d->attributes, d_kCTFontSizeAttribute), 12), m, nm);
     Ref url = d ? d_CFDictionaryGetValue(d->attributes, d_kCTFontURLAttribute) : NULL;
     if (url) {
         char path[1024];
@@ -1026,6 +1036,105 @@ static bool d_CTFontManagerRegisterFontsForURL(Ref url, uint32_t scope, Ref *err
     return a != NULL;
 }
 DX_FN(CTFontManagerRegisterFontsForURL);
+
+/* A font that lives in memory only (a web font). Its face stays: fonts made
+ * from the descriptor point at it. */
+static struct ct_desc *d_CTFontManagerCreateFontDescriptorFromData(Ref data) {
+    if (!data) return NULL;
+    struct ttf *face = ttf_open_data(CALL(const uint8_t *, CFDataGetBytePtr, (Ref))(data),
+                                     (size_t)CALL(CFIndex, CFDataGetLength, (Ref))(data), 0);
+    if (!face) return NULL;
+    struct ct_desc *d = face_desc(face, NULL);
+    if (d) d->face = face;
+    return d;
+}
+DX_FN(CTFontManagerCreateFontDescriptorFromData);
+static Ref d_CTFontManagerCreateFontDescriptorsFromData(Ref data) {
+    struct ct_desc *d = d_CTFontManagerCreateFontDescriptorFromData(data);
+    const void *one[] = {d};
+    Ref a = make_array(one, d ? 1 : 0);
+    if (d) cg_release(d);
+    return a;
+}
+DX_FN(CTFontManagerCreateFontDescriptorsFromData);
+
+/* ---- names in a language, tables, and one family's fonts ------------------------------ */
+
+static Ref in_english(Ref value, Ref *language) {
+    if (language) *language = value ? ct_cfstring("en") : NULL;
+    return value;
+}
+static Ref d_CTFontCopyLocalizedName(const struct ct_font *f, Ref key, Ref *language) {
+    return in_english(d_CTFontCopyName(f, key), language);
+}
+DX_FN(CTFontCopyLocalizedName);
+static Ref d_CTFontDescriptorCopyLocalizedAttribute(const struct ct_desc *d, Ref key, Ref *language) {
+    return in_english(d_CTFontDescriptorCopyAttribute(d, key), language);
+}
+DX_FN(CTFontDescriptorCopyLocalizedAttribute);
+static bool d_CTFontDescriptorIsSystemUIFont(const struct ct_desc *d) {
+    char name[256];
+    return d && cstring(d_CFDictionaryGetValue(d->attributes, d_kCTFontNameAttribute), name, sizeof name) &&
+           (!strncmp(name, ".AppleSystemUIFont", 18) || !strncmp(name, ".SFNS", 5));
+}
+DX_FN(CTFontDescriptorIsSystemUIFont);
+static struct ct_font *d_CTFontCreateForStringWithLanguage(const struct ct_font *f, Ref string, CFRange range,
+                                                           Ref language) {
+    return d_CTFontCreateForString(f, string, range);
+}
+DX_FN(CTFontCreateForStringWithLanguage);
+static Ref d_CTFontCopyVariationAxesInternal(const struct ct_font *f) { return NULL; }
+DX_FN(CTFontCopyVariationAxesInternal);
+/* The array holds the tags themselves, not numbers. */
+Ref ct_table_tags(const struct ttf *face) {
+    const uint8_t *directory = face->data + face->offset;
+    unsigned n = (unsigned)(directory[4] << 8 | directory[5]);
+    if (face->offset + 12 + 16 * (size_t)n > face->size) n = 0;
+    const void **tags = calloc(n ? n : 1, sizeof *tags);
+    for (unsigned i = 0; tags && i < n; i++) {
+        const uint8_t *t = directory + 12 + 16 * i;
+        tags[i] = (void *)(uintptr_t)((uint32_t)t[0] << 24 | t[1] << 16 | t[2] << 8 | t[3]);
+    }
+    Ref a = CALL(Ref, CFArrayCreate, (Ref, const void **, CFIndex, Ref))(NULL, tags, tags ? n : 0, NULL);
+    free(tags);
+    return a;
+}
+static Ref d_CTFontCopyAvailableTables(const struct ct_font *f, uint32_t options) {
+    return f ? ct_table_tags(f->face) : NULL;
+}
+DX_FN(CTFontCopyAvailableTables);
+static Ref d_CTFontCopyCharacterSet(const struct ct_font *f) {
+    if (!f) return NULL;
+    Ref (*create)(Ref) = dx_global_lookup("_CFCharacterSetCreateMutable"); /* Foundation's */
+    void (*add)(Ref, CFRange) = dx_global_lookup("_CFCharacterSetAddCharactersInRange");
+    if (!create || !add) return NULL;
+    Ref set = create(NULL);
+    CFRange run = {0, 0};
+    for (uint32_t c = 0; c <= 0x110000; c++) {
+        if (c < 0x110000 && ttf_glyph(f->face, c)) {
+            if (!run.length) run.location = c;
+            run.length++;
+        } else if (run.length) {
+            add(set, run);
+            run.length = 0;
+        }
+        if (c == 0x3ffff) c = 0xdffff; /* nothing is assigned between */
+    }
+    return set;
+}
+DX_FN(CTFontCopyCharacterSet);
+static Ref d_CTFontCollectionCreateMatchingFontDescriptorsForFamily(const struct ct_collection *c, Ref family,
+                                                                    Ref options) {
+    if (!family) return NULL;
+    const void *k[] = {d_kCTFontFamilyNameAttribute}, *v[] = {family};
+    Ref dict = make_dict(k, v, 1);
+    struct ct_desc *d = desc_new(dict);
+    cg_release(dict);
+    Ref found = d_CTFontDescriptorCreateMatchingFontDescriptors(d, NULL);
+    cg_release(d);
+    return found;
+}
+DX_FN(CTFontCollectionCreateMatchingFontDescriptorsForFamily);
 
 /* ---- values from attributed strings ------------------------------------------------- */
 

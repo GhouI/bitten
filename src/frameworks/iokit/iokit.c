@@ -134,6 +134,12 @@ static struct cf_dict *d_IOBSDNameMatching(uint32_t port, uint32_t options, cons
     return matching("IOBSDName", bsdName);
 }
 DX_FN(IOBSDNameMatching);
+static struct cf_dict *d_IORegistryEntryIDMatching(uint64_t entry) {
+    struct cf_dict *m = mutable_dict();
+    put(m, "IORegistryEntryID", d_CFNumberCreate(NULL, 4, &entry));
+    return m;
+}
+DX_FN(IORegistryEntryIDMatching);
 
 static int match(const struct cf_dict *m, io_object_t *out) {
     char cls[128] = "", name[128] = "";
@@ -145,8 +151,14 @@ static int match(const struct cf_dict *m, io_object_t *out) {
         d_CFRelease(n);
     }
     int count = 0;
+    int64_t id = 0;
+    if (m) {
+        const void *k = str("IORegistryEntryID"), *v = d_CFDictionaryGetValue(m, k);
+        if (v) d_CFNumberGetValue(v, 4, &id);
+        d_CFRelease(k);
+    }
     for (io_object_t s = 1; s < NSERVICES; s++) {
-        bool ok = (cls[0] && (!strcmp(cls, service_class[s]) || !strcmp(cls, "IOService"))) ||
+        bool ok = (id && id == s) || (cls[0] && (!strcmp(cls, service_class[s]) || !strcmp(cls, "IOService"))) ||
                   (name[0] && !strcmp(name, service_name[s]));
         if (ok) out[count++] = s;
     }

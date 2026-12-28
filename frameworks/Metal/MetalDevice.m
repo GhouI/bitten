@@ -1332,6 +1332,11 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
 - (BOOL)supportsFamily:(MTLGPUFamily)f { return f == MTLGPUFamilyMac1 || f == MTLGPUFamilyMac2 || f == MTLGPUFamilyCommon1 ||
                                                 f == MTLGPUFamilyCommon2 || f == MTLGPUFamilyCommon3; }
 - (BOOL)supportsFeatureSet:(NSUInteger)f { return YES; }
+- (BOOL)supports32BitFloatFiltering { return NO; }
+- (BOOL)supports32BitMSAA { return NO; }
+- (BOOL)supportsBCTextureCompression { return NO; }
+- (BOOL)supportsQueryTextureLOD { return NO; }
+- (BOOL)supportsPullModelInterpolation { return NO; }
 - (BOOL)supportsTextureSampleCount:(NSUInteger)c { return c == 1; }
 - (BOOL)areRasterOrderGroupsSupported { return NO; }
 - (BOOL)isDepth24Stencil8PixelFormatSupported { return NO; }
@@ -1524,3 +1529,10 @@ NSArray<id<MTLDevice>> *MTLCopyAllDevices(void) {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     return device ? @[ device ] : @[];
 }
+/* Devices neither come nor go: the handler is never called. */
+NSArray<id<MTLDevice>> *MTLCopyAllDevicesWithObserver(id __strong *observer, void (^handler)(id<MTLDevice>, NSString *))
+    __attribute__((ns_returns_retained)) {
+    if (observer) *observer = [NSObject new];
+    return MTLCopyAllDevices();
+}
+void MTLRemoveDeviceObserver(id observer) {}

@@ -150,7 +150,7 @@ static void put_proxy(struct table *t, const char *prefix, const struct proxy *p
     snprintf(key, sizeof key, "%sPassword", prefix);
     put(t, key, string(p->password));
 }
-static struct cf_dict *settings(void) {
+struct cf_dict *sc_proxy_settings(void) {
     static const struct { const char *variable, *prefix; } kinds[] = {
         {"http_proxy", "HTTP"}, {"https_proxy", "HTTPS"}, {"ftp_proxy", "FTP"}};
     struct table t = {.n = 0};
@@ -186,9 +186,9 @@ static struct cf_dict *settings(void) {
     return finish(&t);
 }
 
-static struct cf_dict *d_SCDynamicStoreCopyProxies(const void *store) { return settings(); }
+static struct cf_dict *d_SCDynamicStoreCopyProxies(const void *store) { return sc_proxy_settings(); }
 DX_FN(SCDynamicStoreCopyProxies);
-static struct cf_dict *d_CFNetworkCopySystemProxySettings(void) { return settings(); }
+static struct cf_dict *d_CFNetworkCopySystemProxySettings(void) { return sc_proxy_settings(); }
 DX_FN(CFNetworkCopySystemProxySettings);
 
 static bool matches(const char *pattern, const char *host) {

@@ -1,7 +1,7 @@
-/* CFRunLoop over the main dispatch queue, as NSRunLoop is: the main run
- * loop is the main queue drained by -[NSRunLoop runMode:beforeDate:], which
- * tells observers when it is about to wait and when it has woken. Other
- * threads' run loops have no sources of their own. Also the CF constants
+/* CFRunLoop is NSRunLoop: a queue its thread drains, which tells observers
+ * when it is about to wait and when it has woken. Each loop has its own
+ * observers, timers and sources; one lock guards all of them. An observer or
+ * a timer belongs to one loop at a time, a source to any number. Also the CF constants
  * programs import through Foundation (bundle keys, the shared booleans and
  * empty collections' objects). */
 #import "FoundationInternal.h"
@@ -20,10 +20,11 @@ const CFStringRef kCFBundleDevelopmentRegionKey = (__bridge CFStringRef)@"CFBund
 const CFStringRef kCFBundleNameKey = (__bridge CFStringRef)@"CFBundleName";
 const CFStringRef kCFBundleLocalizationsKey = (__bridge CFStringRef)@"CFBundleLocalizations";
 
+static id loops_lock(void) { return [NSRunLoop class]; }
 static const char common_modes_key;
 static NSMutableSet<NSString *> *common_modes_for(NSRunLoop *loop);
-BOOL _bn_runloop_mode_is_common(NSRunLoop *loop, NSString *mode) {
-    @synchronized(loop) { return [common_modes_for(loop) containsObject:mode]; }
+BOOL _bn_runloop_is_common(NSRunLoop *loop, NSString *mode) {
+    @synchronized(loops_lock()) { return [common_modes_for(loop) containsObject:mode]; }
 }
 
 static BOOL is_common_mode_name(NSString *mode) {
@@ -34,7 +35,7 @@ static NSString *current_mode_of(NSRunLoop *loop) {
     return loop.currentMode ?: NSDefaultRunLoopMode;
 }
 
-/* Must be called while holding @synchronized(loop). */
+/* Must be called while holding loops_lock(). */
 static NSMutableSet<NSString *> *common_modes_for(NSRunLoop *loop) {
     NSMutableSet<NSString *> *common = objc_getAssociatedObject(loop, &common_modes_key);
     if (!common) {
@@ -42,12 +43,6 @@ static NSMutableSet<NSString *> *common_modes_for(NSRunLoop *loop) {
         objc_setAssociatedObject(loop, &common_modes_key, common, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     return common;
-}
-
-BOOL _bn_runloop_is_common(NSRunLoop *loop, NSString *mode) {
-    @synchronized(loop) {
-        return [common_modes_for(loop) containsObject:mode];
-    }
 }
 
 @interface __NSCFRunLoopObserver : NSObject {
@@ -59,6 +54,7 @@ BOOL _bn_runloop_is_common(NSRunLoop *loop, NSString *mode) {
     void *_info;
     void (*_release)(const void *);
     void (^_block)(CFRunLoopObserverRef, CFRunLoopActivity);
+    __weak NSRunLoop *_loop;
 }
 @end
 @implementation __NSCFRunLoopObserver
@@ -81,6 +77,7 @@ BOOL _bn_runloop_is_common(NSRunLoop *loop, NSString *mode) {
     void *_info;
     void (*_release)(const void *);
     dispatch_source_t _source;
+    __weak NSRunLoop *_loop;
 }
 - (void)arm;
 - (void)disarm;
@@ -90,9 +87,8 @@ BOOL _bn_runloop_is_common(NSRunLoop *loop, NSString *mode) {
 @interface __NSCFRunLoopSource : NSObject {
   @public
     BOOL _valid;
-    BOOL _scheduled;
     _Atomic bool _signaled;
-    NSMutableSet<NSString *> *_modes;
+    NSMapTable<NSRunLoop *, NSMutableSet<NSString *> *> *_modes; /* the loops it is in, each with the modes */
     void *_info;
     void (*_release)(const void *);
     void (*_schedule)(void *, CFRunLoopRef, CFRunLoopMode);
@@ -124,28 +120,36 @@ static void release_source_info(__NSCFRunLoopSource *source) {
 }
 @end
 
-static NSMutableArray<__NSCFRunLoopObserver *> *main_observers;
-static NSMutableArray<__NSCFRunLoopObserver *> *common_observers;
-static NSMutableArray<__NSCFRunLoopTimer *> *main_timers;
-static NSMutableArray<__NSCFRunLoopTimer *> *common_timers;
-static NSMutableArray<__NSCFRunLoopSource *> *main_sources;
-static NSMutableArray<__NSCFRunLoopSource *> *common_sources;
 
-static void deliver_pending_timers(void);
-static void deliver_pending_sources(void);
-static void dispatch_source_perform(__NSCFRunLoopSource *s);
+@implementation BNLoopItems
+- (instancetype)init {
+    if ((self = [super init])) {
+        _observers = [NSMutableArray array];
+        _commonObservers = [NSMutableArray array];
+        _timers = [NSMutableArray array];
+        _commonTimers = [NSMutableArray array];
+        _sources = [NSMutableArray array];
+        _commonSources = [NSMutableArray array];
+    }
+    return self;
+}
+@end
 
-/* Called by the main NSRunLoop around each turn. */
-void _bn_runloop_notify(CFRunLoopActivity activity) {
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
+static void deliver_pending_timers(NSRunLoop *loop);
+static void deliver_pending_sources(NSRunLoop *loop);
+static void dispatch_source_perform(__NSCFRunLoopSource *s, NSRunLoop *loop);
+
+/* Called by a run loop around each turn. */
+void _bn_runloop_notify(NSRunLoop *loop, CFRunLoopActivity activity) {
+    BNLoopItems *items = [loop _bn_items];
     NSArray<__NSCFRunLoopObserver *> *now;
-    @synchronized(loop) {
-        now = [main_observers copy];
+    @synchronized(loops_lock()) {
+        now = items->_observers.count ? [items->_observers copy] : nil;
     }
     for (__NSCFRunLoopObserver *o in now) {
         void (^block)(CFRunLoopObserverRef, CFRunLoopActivity) = nil;
         BOOL fire = NO;
-        @synchronized(loop) {
+        @synchronized(loops_lock()) {
             NSString *mode = current_mode_of(loop);
             if (o->_valid && (o->_activities & activity) && [o->_modes containsObject:mode]) {
                 fire = YES;
@@ -153,15 +157,15 @@ void _bn_runloop_notify(CFRunLoopActivity activity) {
                 if (!o->_repeats) {
                     o->_valid = NO;
                     [o->_modes removeAllObjects];
-                    [common_observers removeObjectIdenticalTo:o];
-                    [main_observers removeObjectIdenticalTo:o];
+                    [items->_commonObservers removeObjectIdenticalTo:o];
+                    [items->_observers removeObjectIdenticalTo:o];
                 }
             }
         }
         if (fire && block) block((__bridge CFRunLoopObserverRef)o, activity);
     }
-    if (activity & kCFRunLoopBeforeTimers) deliver_pending_timers();
-    if (activity & kCFRunLoopBeforeSources) deliver_pending_sources();
+    if (activity & kCFRunLoopBeforeTimers) deliver_pending_timers(loop);
+    if (activity & kCFRunLoopBeforeSources) deliver_pending_sources(loop);
 }
 
 CFRunLoopRef CFRunLoopGetMain(void) { return (__bridge CFRunLoopRef)[NSRunLoop mainRunLoop]; }
@@ -173,20 +177,21 @@ void CFRunLoopAddCommonMode(CFRunLoopRef rl, CFRunLoopMode mode) {
     if (!loop || !name.length || is_common_mode_name(name)) return;
     NSMutableArray<__NSCFRunLoopSource *> *scheduled = nil;
     NSMutableArray<__NSCFRunLoopSource *> *signaled = nil;
-    @synchronized(loop) {
+    @synchronized(loops_lock()) {
         NSMutableSet<NSString *> *common = common_modes_for(loop);
         if ([common containsObject:name]) return;
         [common addObject:name];
-        if (loop == [NSRunLoop mainRunLoop]) {
-            for (__NSCFRunLoopObserver *o in common_observers)
+        BNLoopItems *items = [loop _bn_items];
+        {
+            for (__NSCFRunLoopObserver *o in items->_commonObservers)
                 if (o->_valid) [o->_modes addObject:name];
-            for (__NSCFRunLoopTimer *t in common_timers)
+            for (__NSCFRunLoopTimer *t in items->_commonTimers)
                 if (t->_valid) [t->_modes addObject:name];
-            for (__NSCFRunLoopSource *s in common_sources) {
+            for (__NSCFRunLoopSource *s in items->_commonSources) {
                 if (!s->_valid) continue;
-                BOOL added = ![s->_modes containsObject:name];
-                if (added) {
-                    [s->_modes addObject:name];
+                NSMutableSet<NSString *> *modes = [s->_modes objectForKey:loop];
+                if (modes && ![modes containsObject:name]) {
+                    [modes addObject:name];
                     if (s->_schedule) {
                         if (!scheduled) scheduled = [NSMutableArray array];
                         [scheduled addObject:s];
@@ -202,7 +207,7 @@ void CFRunLoopAddCommonMode(CFRunLoopRef rl, CFRunLoopMode mode) {
     for (__NSCFRunLoopSource *s in scheduled)
         s->_schedule(s->_info, rl, (__bridge CFRunLoopMode)name);
     for (__NSCFRunLoopSource *s in signaled)
-        dispatch_source_perform(s);
+        dispatch_source_perform(s, loop);
 }
 
 void CFRunLoopRun(void) {
@@ -263,71 +268,76 @@ CFRunLoopObserverRef CFRunLoopObserverCreateWithHandler(CFAllocatorRef allocator
     return (__bridge_retained CFRunLoopObserverRef)o;
 }
 void CFRunLoopAddObserver(CFRunLoopRef rl, CFRunLoopObserverRef observer, CFRunLoopMode mode) {
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
-    if (!observer || !mode || (__bridge NSRunLoop *)rl != loop) return;
+    NSRunLoop *loop = (__bridge NSRunLoop *)rl;
+    if (!loop || !observer || !mode) return;
+    BNLoopItems *items = [loop _bn_items];
     __NSCFRunLoopObserver *o = (__bridge __NSCFRunLoopObserver *)observer;
     NSString *m = [(__bridge NSString *)mode copy];
     if (!m.length) return;
-    @synchronized(loop) {
-        if (!o->_valid) return;
+    @synchronized(loops_lock()) {
+        if (!o->_valid || (o->_loop && o->_loop != loop)) return;
+        o->_loop = loop;
         if (!o->_modes) o->_modes = [NSMutableSet set];
         if (is_common_mode_name(m)) {
-            if (!common_observers) common_observers = [NSMutableArray array];
-            if ([common_observers indexOfObjectIdenticalTo:o] == NSNotFound) [common_observers addObject:o];
+                if ([items->_commonObservers indexOfObjectIdenticalTo:o] == NSNotFound) [items->_commonObservers addObject:o];
             [o->_modes unionSet:common_modes_for(loop)];
         } else {
             [o->_modes addObject:m];
         }
-        if (!main_observers) main_observers = [NSMutableArray array];
-        if ([main_observers indexOfObjectIdenticalTo:o] == NSNotFound) {
+        if ([items->_observers indexOfObjectIdenticalTo:o] == NSNotFound) {
             NSUInteger i = 0;
-            while (i < main_observers.count && main_observers[i]->_order <= o->_order) i++;
-            [main_observers insertObject:o atIndex:i];
+            while (i < items->_observers.count && items->_observers[i]->_order <= o->_order) i++;
+            [items->_observers insertObject:o atIndex:i];
         }
     }
 }
 void CFRunLoopRemoveObserver(CFRunLoopRef rl, CFRunLoopObserverRef observer, CFRunLoopMode mode) {
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
-    if (!observer || !mode || (__bridge NSRunLoop *)rl != loop) return;
+    NSRunLoop *loop = (__bridge NSRunLoop *)rl;
+    if (!loop || !observer || !mode) return;
+    BNLoopItems *items = [loop _bn_items];
     __NSCFRunLoopObserver *o = (__bridge __NSCFRunLoopObserver *)observer;
     NSString *m = (__bridge NSString *)mode;
-    @synchronized(loop) {
+    @synchronized(loops_lock()) {
+        if (o->_loop != loop) return;
         if (is_common_mode_name(m)) {
-            [common_observers removeObjectIdenticalTo:o];
+            [items->_commonObservers removeObjectIdenticalTo:o];
             [o->_modes minusSet:common_modes_for(loop)];
         } else {
             [o->_modes removeObject:m];
         }
-        if (!o->_modes.count && [common_observers indexOfObjectIdenticalTo:o] == NSNotFound)
-            [main_observers removeObjectIdenticalTo:o];
+        if (!o->_modes.count && [items->_commonObservers indexOfObjectIdenticalTo:o] == NSNotFound)
+        {
+            [items->_observers removeObjectIdenticalTo:o];
+            o->_loop = nil;
+        }
     }
 }
 Boolean CFRunLoopContainsObserver(CFRunLoopRef rl, CFRunLoopObserverRef observer, CFRunLoopMode mode) {
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
-    if (!observer || !mode || (__bridge NSRunLoop *)rl != loop) return NO;
+    NSRunLoop *loop = (__bridge NSRunLoop *)rl;
+    if (!loop || !observer || !mode) return NO;
+    BNLoopItems *items = [loop _bn_items];
     __NSCFRunLoopObserver *o = (__bridge __NSCFRunLoopObserver *)observer;
     NSString *m = (__bridge NSString *)mode;
-    @synchronized(loop) {
-        if (!o->_valid) return NO;
-        if (is_common_mode_name(m)) return [common_observers indexOfObjectIdenticalTo:o] != NSNotFound;
+    @synchronized(loops_lock()) {
+        if (!o->_valid || o->_loop != loop) return NO;
+        if (is_common_mode_name(m)) return [items->_commonObservers indexOfObjectIdenticalTo:o] != NSNotFound;
         return [o->_modes containsObject:m];
     }
 }
 void CFRunLoopObserverInvalidate(CFRunLoopObserverRef observer) {
     if (!observer) return;
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
     __NSCFRunLoopObserver *o = (__bridge __NSCFRunLoopObserver *)observer;
-    @synchronized(loop) {
+    @synchronized(loops_lock()) {
+        BNLoopItems *items = [o->_loop _bn_items];
         o->_valid = NO;
         [o->_modes removeAllObjects];
-        [common_observers removeObjectIdenticalTo:o];
-        [main_observers removeObjectIdenticalTo:o];
+        [items->_commonObservers removeObjectIdenticalTo:o];
+        [items->_observers removeObjectIdenticalTo:o];
     }
 }
 Boolean CFRunLoopObserverIsValid(CFRunLoopObserverRef observer) {
     if (!observer) return NO;
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
-    @synchronized(loop) {
+    @synchronized(loops_lock()) {
         return ((__bridge __NSCFRunLoopObserver *)observer)->_valid;
     }
 }
@@ -335,13 +345,14 @@ Boolean CFRunLoopObserverIsValid(CFRunLoopObserverRef observer) {
 @implementation __NSCFRunLoopTimer
 - (void)arm {
     [self disarm];
-    if (!_valid || !_scheduled) return;
+    NSRunLoop *loop = _loop;
+    if (!_valid || !_scheduled || !loop) return;
     if (_interval <= 0 && _fired) return;
     double delta = _fireDate - CFAbsoluteTimeGetCurrent();
     if (delta > 315360000.0) return; /* distantFuture (>10 years): wait until rescheduled */
     if (delta < 0) delta = 0;
     uint64_t gen = ++_gen;
-    dispatch_source_t s = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _bn_dispatch_runloop_queue());
+    dispatch_source_t s = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, [loop _bn_queue]);
     uint64_t interval_ns = _interval > 0 ? (uint64_t)(_interval * 1e9) : DISPATCH_TIME_FOREVER;
     dispatch_source_set_timer(s, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delta * 1e9)), interval_ns, 0);
     __weak __NSCFRunLoopTimer *weakSelf = self;
@@ -349,8 +360,7 @@ Boolean CFRunLoopObserverIsValid(CFRunLoopObserverRef observer) {
         _bn_runloop_note_nonsource();
         __NSCFRunLoopTimer *strong = weakSelf;
         if (!strong) return;
-        NSRunLoop *loop = [NSRunLoop mainRunLoop];
-        @synchronized(loop) {
+        @synchronized(loops_lock()) {
             if (!strong->_valid || !strong->_scheduled || strong->_gen != gen) return;
             strong->_pending = YES;
         }
@@ -360,11 +370,11 @@ Boolean CFRunLoopObserverIsValid(CFRunLoopObserverRef observer) {
     dispatch_resume(s);
 }
 - (void)deliver {
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
     CFRunLoopTimerCallBack cb = NULL;
     void *info = NULL;
-    @synchronized(loop) {
-        if (!_valid || !_scheduled || ![_modes containsObject:current_mode_of(loop)]) return;
+    @synchronized(loops_lock()) {
+        NSRunLoop *loop = _loop;
+        if (!_valid || !_scheduled || !loop || ![_modes containsObject:current_mode_of(loop)]) return;
         if (_interval <= 0 && _fired) return;
         CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
         if (!_pending && _fireDate > now) return;
@@ -396,11 +406,11 @@ Boolean CFRunLoopObserverIsValid(CFRunLoopObserverRef observer) {
 }
 @end
 
-static void deliver_pending_timers(void) {
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
+static void deliver_pending_timers(NSRunLoop *loop) {
+    BNLoopItems *items = [loop _bn_items];
     NSArray<__NSCFRunLoopTimer *> *timers;
-    @synchronized(loop) {
-        timers = [main_timers copy];
+    @synchronized(loops_lock()) {
+        timers = [items->_timers copy];
     }
     for (__NSCFRunLoopTimer *timer in timers) [timer deliver];
 }
@@ -433,16 +443,14 @@ CFRunLoopTimerRef CFRunLoopTimerCreateWithHandler(CFAllocatorRef allocator, CFAb
 }
 CFAbsoluteTime CFRunLoopTimerGetNextFireDate(CFRunLoopTimerRef timer) {
     if (!timer) return 0;
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
-    @synchronized(loop) {
+    @synchronized(loops_lock()) {
         return ((__bridge __NSCFRunLoopTimer *)timer)->_fireDate;
     }
 }
 void CFRunLoopTimerSetNextFireDate(CFRunLoopTimerRef timer, CFAbsoluteTime fireDate) {
     if (!timer) return;
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
     __NSCFRunLoopTimer *t = (__bridge __NSCFRunLoopTimer *)timer;
-    @synchronized(loop) {
+    @synchronized(loops_lock()) {
         t->_fireDate = fireDate;
         t->_pending = NO;
         t->_fired = NO;
@@ -454,43 +462,42 @@ CFTimeInterval CFRunLoopTimerGetInterval(CFRunLoopTimerRef timer) {
 }
 void CFRunLoopTimerInvalidate(CFRunLoopTimerRef timer) {
     if (!timer) return;
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
     __NSCFRunLoopTimer *t = (__bridge __NSCFRunLoopTimer *)timer;
-    @synchronized(loop) {
+    @synchronized(loops_lock()) {
+        BNLoopItems *items = [t->_loop _bn_items];
         t->_valid = NO;
         t->_scheduled = NO;
         t->_pending = NO;
         [t->_modes removeAllObjects];
         [t disarm];
-        [common_timers removeObjectIdenticalTo:t];
-        [main_timers removeObjectIdenticalTo:t];
+        [items->_commonTimers removeObjectIdenticalTo:t];
+        [items->_timers removeObjectIdenticalTo:t];
     }
 }
 Boolean CFRunLoopTimerIsValid(CFRunLoopTimerRef timer) {
     if (!timer) return NO;
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
-    @synchronized(loop) {
+    @synchronized(loops_lock()) {
         return ((__bridge __NSCFRunLoopTimer *)timer)->_valid;
     }
 }
 void CFRunLoopAddTimer(CFRunLoopRef rl, CFRunLoopTimerRef timer, CFRunLoopMode mode) {
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
-    if (!timer || !mode || (__bridge NSRunLoop *)rl != loop) return;
+    NSRunLoop *loop = (__bridge NSRunLoop *)rl;
+    if (!loop || !timer || !mode) return;
+    BNLoopItems *items = [loop _bn_items];
     __NSCFRunLoopTimer *t = (__bridge __NSCFRunLoopTimer *)timer;
     NSString *m = [(__bridge NSString *)mode copy];
     if (!m.length) return;
-    @synchronized(loop) {
-        if (!t->_valid) return;
+    @synchronized(loops_lock()) {
+        if (!t->_valid || (t->_loop && t->_loop != loop)) return;
+        t->_loop = loop;
         if (!t->_modes) t->_modes = [NSMutableSet set];
         if (is_common_mode_name(m)) {
-            if (!common_timers) common_timers = [NSMutableArray array];
-            if ([common_timers indexOfObjectIdenticalTo:t] == NSNotFound) [common_timers addObject:t];
+                if ([items->_commonTimers indexOfObjectIdenticalTo:t] == NSNotFound) [items->_commonTimers addObject:t];
             [t->_modes unionSet:common_modes_for(loop)];
         } else {
             [t->_modes addObject:m];
         }
-        if (!main_timers) main_timers = [NSMutableArray array];
-        if ([main_timers indexOfObjectIdenticalTo:t] == NSNotFound) [main_timers addObject:t];
+        if ([items->_timers indexOfObjectIdenticalTo:t] == NSNotFound) [items->_timers addObject:t];
         if (!t->_scheduled) {
             t->_scheduled = YES;
             [t arm];
@@ -498,72 +505,76 @@ void CFRunLoopAddTimer(CFRunLoopRef rl, CFRunLoopTimerRef timer, CFRunLoopMode m
     }
 }
 void CFRunLoopRemoveTimer(CFRunLoopRef rl, CFRunLoopTimerRef timer, CFRunLoopMode mode) {
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
-    if (!timer || !mode || (__bridge NSRunLoop *)rl != loop) return;
+    NSRunLoop *loop = (__bridge NSRunLoop *)rl;
+    if (!loop || !timer || !mode) return;
+    BNLoopItems *items = [loop _bn_items];
     __NSCFRunLoopTimer *t = (__bridge __NSCFRunLoopTimer *)timer;
     NSString *m = (__bridge NSString *)mode;
-    @synchronized(loop) {
+    @synchronized(loops_lock()) {
+        if (t->_loop != loop) return;
         if (is_common_mode_name(m)) {
-            [common_timers removeObjectIdenticalTo:t];
+            [items->_commonTimers removeObjectIdenticalTo:t];
             [t->_modes minusSet:common_modes_for(loop)];
         } else {
             [t->_modes removeObject:m];
         }
-        if (!t->_modes.count && [common_timers indexOfObjectIdenticalTo:t] == NSNotFound) {
+        if (!t->_modes.count && [items->_commonTimers indexOfObjectIdenticalTo:t] == NSNotFound) {
             t->_scheduled = NO;
             t->_pending = NO;
             [t disarm];
-            [main_timers removeObjectIdenticalTo:t];
+            [items->_timers removeObjectIdenticalTo:t];
+            t->_loop = nil;
         }
     }
 }
 Boolean CFRunLoopContainsTimer(CFRunLoopRef rl, CFRunLoopTimerRef timer, CFRunLoopMode mode) {
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
-    if (!timer || !mode || (__bridge NSRunLoop *)rl != loop) return NO;
+    NSRunLoop *loop = (__bridge NSRunLoop *)rl;
+    if (!loop || !timer || !mode) return NO;
+    BNLoopItems *items = [loop _bn_items];
     __NSCFRunLoopTimer *t = (__bridge __NSCFRunLoopTimer *)timer;
     NSString *m = (__bridge NSString *)mode;
-    @synchronized(loop) {
-        if (!t->_valid) return NO;
-        if (is_common_mode_name(m)) return [common_timers indexOfObjectIdenticalTo:t] != NSNotFound;
+    @synchronized(loops_lock()) {
+        if (!t->_valid || t->_loop != loop) return NO;
+        if (is_common_mode_name(m)) return [items->_commonTimers indexOfObjectIdenticalTo:t] != NSNotFound;
         return [t->_modes containsObject:m];
     }
 }
 
-static void source_perform(__NSCFRunLoopSource *s) {
-    if (!s) return;
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
+static void source_perform(__NSCFRunLoopSource *s, NSRunLoop *loop) {
     void (*fn)(void *) = NULL;
     void *info = NULL;
-    @synchronized(loop) {
-        if (!s->_valid || !s->_scheduled || ![s->_modes containsObject:current_mode_of(loop)]) return;
+    @synchronized(loops_lock()) {
+        if (!s->_valid || ![[s->_modes objectForKey:loop] containsObject:current_mode_of(loop)]) return;
         if (!atomic_exchange(&s->_signaled, false)) return;
         fn = s->_perform;
         info = s->_info;
-        _bn_runloop_sources++;
+        [loop _bn_noteSource];
     }
     if (fn) fn(info);
 }
 
-static void deliver_pending_sources(void) {
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
+static void deliver_pending_sources(NSRunLoop *loop) {
+    BNLoopItems *items = [loop _bn_items];
     NSArray<__NSCFRunLoopSource *> *sources;
-    @synchronized(loop) {
-        sources = [main_sources copy];
+    @synchronized(loops_lock()) {
+        sources = items->_sources.count ? [items->_sources copy] : nil;
     }
-    for (__NSCFRunLoopSource *source in sources) source_perform(source);
+    for (__NSCFRunLoopSource *source in sources) source_perform(source, loop);
 }
 
-static void dispatch_source_perform(__NSCFRunLoopSource *s) {
-    dispatch_async(_bn_dispatch_runloop_queue(), ^{
+static void dispatch_source_perform(__NSCFRunLoopSource *s, NSRunLoop *loop) {
+    __weak NSRunLoop *weakLoop = loop; /* the loop's own queue must not keep it */
+    dispatch_async([loop _bn_queue], ^{
         _bn_runloop_note_nonsource(); /* source_perform counts what it performs */
-        source_perform(s);
+        NSRunLoop *home = weakLoop;
+        if (home) source_perform(s, home);
     });
 }
 
 CFRunLoopSourceRef CFRunLoopSourceCreate(CFAllocatorRef allocator, CFIndex order, CFRunLoopSourceContext *context) {
     __NSCFRunLoopSource *s = [__NSCFRunLoopSource new];
     s->_valid = YES;
-    s->_modes = [NSMutableSet set];
+    s->_modes = [NSMapTable weakToStrongObjectsMapTable];
     if (context) {
         s->_info = context->info;
         if (context->retain && s->_info) s->_info = (void *)context->retain(s->_info);
@@ -575,7 +586,7 @@ CFRunLoopSourceRef CFRunLoopSourceCreate(CFAllocatorRef allocator, CFIndex order
     return (__bridge_retained CFRunLoopSourceRef)s;
 }
 
-/* Must be called while holding @synchronized(loop). */
+/* Must be called while holding loops_lock(). */
 static void start_source_polling(__NSCFRunLoopSource *source, NSRunLoop *loop) {
     if (!source->_probe || source->_pollTimer) return;
     source->_lastProbe = source->_probe();
@@ -609,131 +620,111 @@ CFRunLoopSourceRef _bn_runloop_source_on_change(uint64_t (*probe)(void), void (*
 
 void CFRunLoopSourceSignal(CFRunLoopSourceRef source) {
     if (!source) return;
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
     __NSCFRunLoopSource *s = (__bridge __NSCFRunLoopSource *)source;
-    BOOL shouldDispatch = NO;
-    @synchronized(loop) {
+    NSArray<NSRunLoop *> *loops;
+    @synchronized(loops_lock()) {
         if (!s->_valid) return;
         atomic_store(&s->_signaled, true);
-        shouldDispatch = s->_scheduled;
+        loops = s->_modes.keyEnumerator.allObjects;
     }
-    if (shouldDispatch) dispatch_source_perform(s);
+    for (NSRunLoop *loop in loops) dispatch_source_perform(s, loop); /* the first to turn performs it */
 }
 void CFRunLoopSourceInvalidate(CFRunLoopSourceRef source) {
     if (!source) return;
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
     __NSCFRunLoopSource *s = (__bridge __NSCFRunLoopSource *)source;
-    NSArray<NSString *> *cancelled = nil;
-    void (*cancel_fn)(void *, CFRunLoopRef, CFRunLoopMode) = NULL;
-    void *info = NULL;
-    @synchronized(loop) {
+    NSMapTable<NSRunLoop *, NSMutableSet<NSString *> *> *left;
+    @synchronized(loops_lock()) {
         if (!s->_valid) return;
         s->_valid = NO;
-        s->_scheduled = NO;
         atomic_store(&s->_signaled, false);
         stop_source_polling(s);
-        if (s->_cancel && s->_modes.count) {
-            cancelled = s->_modes.allObjects;
-            cancel_fn = s->_cancel;
-            info = s->_info;
+        left = s->_modes;
+        s->_modes = nil;
+        for (NSRunLoop *loop in left) {
+            BNLoopItems *items = [loop _bn_items];
+            [items->_commonSources removeObjectIdenticalTo:s];
+            [items->_sources removeObjectIdenticalTo:s];
         }
-        [s->_modes removeAllObjects];
-        [common_sources removeObjectIdenticalTo:s];
-        [main_sources removeObjectIdenticalTo:s];
     }
-    CFRunLoopRef rl = (__bridge CFRunLoopRef)loop;
-    for (NSString *m in cancelled) cancel_fn(info, rl, (__bridge CFRunLoopMode)m);
+    if (s->_cancel)
+        for (NSRunLoop *loop in left)
+            for (NSString *m in [left objectForKey:loop])
+                s->_cancel(s->_info, (__bridge CFRunLoopRef)loop, (__bridge CFRunLoopMode)m);
     release_source_info(s);
 }
 Boolean CFRunLoopSourceIsValid(CFRunLoopSourceRef source) {
     if (!source) return NO;
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
-    @synchronized(loop) {
+    @synchronized(loops_lock()) {
         return ((__bridge __NSCFRunLoopSource *)source)->_valid;
     }
 }
 void CFRunLoopAddSource(CFRunLoopRef rl, CFRunLoopSourceRef source, CFRunLoopMode mode) {
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
-    if (!source || !mode || (__bridge NSRunLoop *)rl != loop) return;
+    NSRunLoop *loop = (__bridge NSRunLoop *)rl;
+    if (!loop || !source || !mode) return;
     __NSCFRunLoopSource *s = (__bridge __NSCFRunLoopSource *)source;
     NSString *m = [(__bridge NSString *)mode copy];
     if (!m.length) return;
-    NSMutableArray<NSString *> *added = nil;
-    void (*schedule_fn)(void *, CFRunLoopRef, CFRunLoopMode) = NULL;
-    void *info = NULL;
+    NSMutableSet<NSString *> *added;
     BOOL signaled = NO;
-    @synchronized(loop) {
+    @synchronized(loops_lock()) {
         if (!s->_valid) return;
-        if (!s->_modes) s->_modes = [NSMutableSet set];
-        if (is_common_mode_name(m)) {
-            if (!common_sources) common_sources = [NSMutableArray array];
-            if ([common_sources indexOfObjectIdenticalTo:s] == NSNotFound) [common_sources addObject:s];
-            for (NSString *cm in common_modes_for(loop)) {
-                if (![s->_modes containsObject:cm]) {
-                    [s->_modes addObject:cm];
-                    if (s->_schedule) {
-                        if (!added) added = [NSMutableArray array];
-                        [added addObject:cm];
-                    }
-                }
-            }
-        } else if (![s->_modes containsObject:m]) {
-            [s->_modes addObject:m];
-            if (s->_schedule) added = [NSMutableArray arrayWithObject:m];
+        BNLoopItems *items = [loop _bn_items];
+        NSMutableSet<NSString *> *modes = [s->_modes objectForKey:loop];
+        if (!modes) {
+            modes = [NSMutableSet set];
+            [s->_modes setObject:modes forKey:loop];
+            [items->_sources addObject:s];
         }
-        if (!main_sources) main_sources = [NSMutableArray array];
-        if ([main_sources indexOfObjectIdenticalTo:s] == NSNotFound) [main_sources addObject:s];
-        s->_scheduled = YES;
+        if (is_common_mode_name(m)) {
+            if ([items->_commonSources indexOfObjectIdenticalTo:s] == NSNotFound) [items->_commonSources addObject:s];
+            added = [common_modes_for(loop) mutableCopy];
+        } else {
+            added = [NSMutableSet setWithObject:m];
+        }
+        [added minusSet:modes];
+        [modes unionSet:added];
         start_source_polling(s, loop);
-        schedule_fn = s->_schedule;
-        info = s->_info;
         signaled = atomic_load(&s->_signaled);
     }
-    for (NSString *am in added) schedule_fn(info, rl, (__bridge CFRunLoopMode)am);
-    if (signaled) dispatch_source_perform(s);
+    if (s->_schedule)
+        for (NSString *am in added) s->_schedule(s->_info, rl, (__bridge CFRunLoopMode)am);
+    if (signaled) dispatch_source_perform(s, loop);
 }
 void CFRunLoopRemoveSource(CFRunLoopRef rl, CFRunLoopSourceRef source, CFRunLoopMode mode) {
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
-    if (!source || !mode || (__bridge NSRunLoop *)rl != loop) return;
+    NSRunLoop *loop = (__bridge NSRunLoop *)rl;
+    if (!loop || !source || !mode) return;
     __NSCFRunLoopSource *s = (__bridge __NSCFRunLoopSource *)source;
     NSString *m = (__bridge NSString *)mode;
-    NSMutableArray<NSString *> *removed = nil;
-    void (*cancel_fn)(void *, CFRunLoopRef, CFRunLoopMode) = NULL;
-    void *info = NULL;
-    @synchronized(loop) {
+    NSMutableSet<NSString *> *removed;
+    @synchronized(loops_lock()) {
+        BNLoopItems *items = [loop _bn_items];
+        NSMutableSet<NSString *> *modes = [s->_modes objectForKey:loop];
+        if (!modes) return;
         if (is_common_mode_name(m)) {
-            [common_sources removeObjectIdenticalTo:s];
-            for (NSString *cm in common_modes_for(loop)) {
-                if ([s->_modes containsObject:cm]) {
-                    [s->_modes removeObject:cm];
-                    if (s->_cancel) {
-                        if (!removed) removed = [NSMutableArray array];
-                        [removed addObject:cm];
-                    }
-                }
-            }
-        } else if ([s->_modes containsObject:m]) {
-            [s->_modes removeObject:m];
-            if (s->_cancel) removed = [NSMutableArray arrayWithObject:m];
+            [items->_commonSources removeObjectIdenticalTo:s];
+            removed = [common_modes_for(loop) mutableCopy];
+        } else {
+            removed = [NSMutableSet setWithObject:m];
         }
-        if (!s->_modes.count && [common_sources indexOfObjectIdenticalTo:s] == NSNotFound) {
-            s->_scheduled = NO;
-            stop_source_polling(s);
-            [main_sources removeObjectIdenticalTo:s];
+        [removed intersectSet:modes];
+        [modes minusSet:removed];
+        if (!modes.count && [items->_commonSources indexOfObjectIdenticalTo:s] == NSNotFound) {
+            [s->_modes removeObjectForKey:loop];
+            [items->_sources removeObjectIdenticalTo:s];
+            if (!s->_modes.count) stop_source_polling(s);
         }
-        cancel_fn = s->_cancel;
-        info = s->_info;
     }
-    for (NSString *rm in removed) cancel_fn(info, rl, (__bridge CFRunLoopMode)rm);
+    if (s->_cancel)
+        for (NSString *rm in removed) s->_cancel(s->_info, rl, (__bridge CFRunLoopMode)rm);
 }
 Boolean CFRunLoopContainsSource(CFRunLoopRef rl, CFRunLoopSourceRef source, CFRunLoopMode mode) {
-    NSRunLoop *loop = [NSRunLoop mainRunLoop];
-    if (!source || !mode || (__bridge NSRunLoop *)rl != loop) return NO;
+    NSRunLoop *loop = (__bridge NSRunLoop *)rl;
+    if (!loop || !source || !mode) return NO;
     __NSCFRunLoopSource *s = (__bridge __NSCFRunLoopSource *)source;
     NSString *m = (__bridge NSString *)mode;
-    @synchronized(loop) {
+    @synchronized(loops_lock()) {
         if (!s->_valid) return NO;
-        if (is_common_mode_name(m)) return [common_sources indexOfObjectIdenticalTo:s] != NSNotFound;
-        return [s->_modes containsObject:m];
+        if (is_common_mode_name(m)) return [[loop _bn_items]->_commonSources indexOfObjectIdenticalTo:s] != NSNotFound;
+        return [[s->_modes objectForKey:loop] containsObject:m];
     }
 }

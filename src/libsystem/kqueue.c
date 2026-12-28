@@ -147,6 +147,8 @@ static void kq_release(struct kq *k) {
     free(k);
 }
 
+static void kqueue_watch_forks(void);
+
 static struct kq *kq_get(int fd) {
     struct kq *k = NULL;
     pthread_mutex_lock(&kqs_lock);
@@ -158,7 +160,22 @@ static struct kq *kq_get(int fd) {
     return k;
 }
 
+/* Caller holds kqs_lock. */
+static void name_kqueue(int fd, struct kq *k) {
+    if (fd >= kqs_cap) {
+        int ncap = kqs_cap ? kqs_cap : 256;
+        while (ncap <= fd) ncap *= 2;
+        kqs = realloc(kqs, ncap * sizeof *kqs);
+        memset(kqs + kqs_cap, 0, (ncap - kqs_cap) * sizeof *kqs);
+        kqs_cap = ncap;
+    }
+    kqs[fd] = k;
+    __atomic_add_fetch(&kqs_active, 1, __ATOMIC_RELAXED);
+}
+
 static int d_kqueue(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, kqueue_watch_forks);
     int ep = epoll_create1(EPOLL_CLOEXEC);
     if (ep < 0) return DX_RET(-1);
     struct kq *k = calloc(1, sizeof *k);
@@ -167,19 +184,22 @@ static int d_kqueue(void) {
     k->refs = 1;
     pthread_mutex_init(&k->lock, NULL);
     pthread_mutex_lock(&kqs_lock);
-    if (ep >= kqs_cap) {
-        int ncap = kqs_cap ? kqs_cap : 256;
-        while (ncap <= ep) ncap *= 2;
-        kqs = realloc(kqs, ncap * sizeof *kqs);
-        memset(kqs + kqs_cap, 0, (ncap - kqs_cap) * sizeof *kqs);
-        kqs_cap = ncap;
-    }
-    kqs[ep] = k;
-    __atomic_add_fetch(&kqs_active, 1, __ATOMIC_RELAXED);
+    name_kqueue(ep, k);
     pthread_mutex_unlock(&kqs_lock);
     return ep;
 }
 DX_FN(kqueue);
+
+/* A duplicated descriptor names the same kqueue. */
+void dx_fd_duplicated(int from, int to) {
+    if (from == to || to < 0 || __atomic_load_n(&kqs_active, __ATOMIC_RELAXED) == 0) return;
+    pthread_mutex_lock(&kqs_lock);
+    if (from < kqs_cap && kqs[from]) {
+        __atomic_add_fetch(&kqs[from]->refs, 1, __ATOMIC_RELAXED);
+        name_kqueue(to, kqs[from]);
+    }
+    pthread_mutex_unlock(&kqs_lock);
+}
 
 /* The port keeps the queue open under another descriptor, so closing ours
  * would leave the epoll registration behind. */
@@ -256,6 +276,33 @@ static void signal_detach(struct kq *k, struct aux *a) {
     pthread_mutex_unlock(&signal_lock);
 }
 
+/* A forked child has none of its parent's kqueues, as on Darwin. Another
+ * thread may have held any of their locks, so nothing here takes one, and
+ * their memory is left alone. */
+static void fork_prepare(void) { pthread_mutex_lock(&kqs_lock); }
+static void fork_parent(void) { pthread_mutex_unlock(&kqs_lock); }
+static void fork_child(void) {
+    for (int i = 0; i < kqs_cap; i++) {
+        struct kq *k = kqs[i];
+        if (!k) continue;
+        kqs[i] = NULL;
+        close(i);
+        if (i != k->epfd) continue; /* a duplicate */
+        if (k->userfd >= 0) close(k->userfd);
+        if (k->inofd >= 0) close(k->inofd);
+    }
+    kqs_active = 0;
+    /* The eventfds are the parent's too: it must not count our signals. */
+    for (int i = 0; i < SIGNAL_SLOTS; i++) {
+        int fd = signal_slots[i].fd;
+        signal_slots[i].signal = signal_slots[i].fd = 0;
+        if (fd) close(fd);
+    }
+    pthread_mutex_init(&kqs_lock, NULL);
+    pthread_mutex_init(&signal_lock, NULL);
+}
+static void kqueue_watch_forks(void) { pthread_atfork(fork_prepare, fork_parent, fork_child); }
+
 static void aux_free(struct kq *k, struct aux *a) {
     if (a->kind == EVFILT_MACHPORT) mach_unwatch(k, a);
     else if (a->kind == EVFILT_TIMER || a->kind == EVFILT_PROC) {
@@ -281,6 +328,9 @@ void dx_fd_closed(int fd) {
         dead = kqs[fd];
         kqs[fd] = NULL;
         __atomic_sub_fetch(&kqs_active, 1, __ATOMIC_RELAXED);
+        /* a duplicate keeps it going */
+        for (int i = 0; i < kqs_cap && dead->epfd == fd; i++)
+            if (kqs[i] == dead) dead->epfd = i;
     }
     for (int i = 0; i < kqs_cap; i++) {
         struct kq *k = kqs[i];

@@ -6,6 +6,7 @@
 @interface NSCharacterSet () {
   @public
     uint8_t _bits[8192];
+    BOOL _beyond; /* every character past U+FFFF: what inverting a set adds */
 }
 @end
 
@@ -102,23 +103,28 @@ SHARED(URLFragmentAllowedCharacterSet, t_url_query)
     return s;
 }
 - (BOOL)characterIsMember:(unichar)c { return (_bits[c >> 3] >> (c & 7)) & 1; }
+- (BOOL)longCharacterIsMember:(uint32_t)c { return c > 0xffff ? c <= 0x10ffff && _beyond : [self characterIsMember:(unichar)c]; }
 - (NSCharacterSet *)invertedSet {
     NSCharacterSet *s = [NSCharacterSet new];
     for (int i = 0; i < 8192; i++) s->_bits[i] = (uint8_t)~_bits[i];
+    s->_beyond = !_beyond;
     return s;
 }
 - (id)copyWithZone:(NSZone *)zone {
     NSCharacterSet *s = [NSCharacterSet new];
     memcpy(s->_bits, _bits, sizeof _bits);
+    s->_beyond = _beyond;
     return s;
 }
 - (id)mutableCopyWithZone:(NSZone *)zone {
     NSMutableCharacterSet *s = [NSMutableCharacterSet new];
     memcpy(s->_bits, _bits, sizeof _bits);
+    s->_beyond = _beyond;
     return s;
 }
 - (BOOL)isEqual:(id)other {
-    return [other isKindOfClass:[NSCharacterSet class]] && !memcmp(((NSCharacterSet *)other)->_bits, _bits, sizeof _bits);
+    return [other isKindOfClass:[NSCharacterSet class]] && ((NSCharacterSet *)other)->_beyond == _beyond &&
+           !memcmp(((NSCharacterSet *)other)->_bits, _bits, sizeof _bits);
 }
 @end
 
@@ -137,13 +143,20 @@ SHARED(URLFragmentAllowedCharacterSet, t_url_query)
 }
 - (void)formUnionWithCharacterSet:(NSCharacterSet *)other {
     for (int i = 0; i < 8192; i++) _bits[i] |= other->_bits[i];
+    _beyond |= other->_beyond;
+}
+- (void)formIntersectionWithCharacterSet:(NSCharacterSet *)other {
+    for (int i = 0; i < 8192; i++) _bits[i] &= other->_bits[i];
+    _beyond &= other->_beyond;
 }
 - (void)invert {
     for (int i = 0; i < 8192; i++) _bits[i] = (uint8_t)~_bits[i];
+    _beyond = !_beyond;
 }
 - (id)copyWithZone:(NSZone *)zone {
     NSCharacterSet *s = [NSCharacterSet new];
     memcpy(s->_bits, _bits, sizeof _bits);
+    s->_beyond = _beyond;
     return s;
 }
 @end

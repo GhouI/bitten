@@ -41,6 +41,7 @@ struct ttf {
 };
 
 struct ttf *ttf_open(const char *path, int index);   /* NULL when not a TrueType font */
+struct ttf *ttf_open_data(const void *bytes, size_t size, int index);   /* copies the bytes */
 void ttf_close(struct ttf *f);
 uint16_t ttf_glyph(const struct ttf *f, uint32_t codepoint);
 int ttf_advance(const struct ttf *f, uint16_t glyph);
@@ -82,6 +83,7 @@ CGFloat ct_ascent(const struct ct_font *f);
 CGFloat ct_descent(const struct ct_font *f);
 CGFloat ct_leading(const struct ct_font *f);
 Ref ct_cfstring(const char *utf8);
+Ref ct_table_tags(const struct ttf *face);          /* CFArray of the tags, as integers */
 /* A CTFont for an attribute value: a CTFont, or an NSFont (by -fontName and
  * -pointSize), or NULL. Returned retained. */
 struct ct_font *ct_font_from_value(Ref value);

@@ -8,8 +8,59 @@
     X(kSecClassIdentity, "idnt") \
     X(kSecClassGenericPassword, "genp") \
     X(kSecClassInternetPassword, "inet") \
+    X(kSecClassCertificate, "cert") \
+    X(kSecClassKey, "keys") \
+    X(kSecAttrAccessControl, "accc") \
+    X(kSecAttrApplicationLabel, "klbl") \
+    X(kSecAttrCanSign, "sign") \
+    X(kSecAttrCreationDate, "cdat") \
+    X(kSecAttrModificationDate, "mdat") \
+    X(kSecAttrDescription, "desc") \
+    X(kSecAttrComment, "icmt") \
+    X(kSecAttrGeneric, "gena") \
     X(kSecAttrServer, "srvr") \
+    X(kSecAttrPath, "path") \
+    X(kSecAttrPort, "port") \
     X(kSecAttrProtocol, "ptcl") \
+    X(kSecAttrAuthenticationType, "atyp") \
+    X(kSecAttrSecurityDomain, "sdmn") \
+    X(kSecAttrIsPermanent, "perm") \
+    X(kSecAttrKeySizeInBits, "bsiz") \
+    X(kSecAttrKeyType, "type") \
+    X(kSecAttrKeyTypeRSA, "42") \
+    X(kSecAttrKeyTypeEC, "73") \
+    X(kSecAttrKeyTypeECSECPrimeRandom, "73") \
+    X(kSecAttrKeyClass, "kcls") \
+    X(kSecAttrKeyClassPublic, "0") \
+    X(kSecAttrKeyClassPrivate, "1") \
+    X(kSecAttrSynchronizable, "sync") \
+    X(kSecAttrSynchronizableAny, "syna") \
+    X(kSecAttrTokenID, "tkid") \
+    X(kSecAttrTokenIDSecureEnclave, "com.apple.setoken") \
+    X(kSecGuestAttributeAudit, "audit") \
+    X(kSecGuestAttributeDynamicCode, "dynamicCode") \
+    X(kSecGuestAttributeDynamicCodeInfoPlist, "dynamicCodeInfoPlist") \
+    X(kSecGuestAttributePid, "pid") \
+    X(kSecKeyAlgorithmECDSASignatureDigestX962SHA1, "algid:sign:ECDSA:digest-X962:SHA1") \
+    X(kSecKeyAlgorithmECDSASignatureMessageX962SHA256, "algid:sign:ECDSA:message-X962:SHA256") \
+    X(kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA1, "algid:sign:RSA:digest-PKCS1v15:SHA1") \
+    X(kSecKeyAlgorithmRSASignatureRaw, "algid:sign:RSA:raw") \
+    X(kSecMatchSearchList, "m_SearchList") \
+    X(kSecMatchCaseInsensitive, "m_CaseInsensitive") \
+    X(kSecPolicyAppleSSL, "1.2.840.113635.100.1.3") \
+    X(kSecPolicyAppleX509Basic, "1.2.840.113635.100.1.2") \
+    X(kSecPolicyOid, "SecPolicyOid") \
+    X(kSecPolicyName, "SecPolicyName") \
+    X(kSecPrivateKeyAttrs, "private") \
+    X(kSecPublicKeyAttrs, "public") \
+    X(kSecReturnPersistentRef, "r_PersistentRef") \
+    X(kSecUseAuthenticationUI, "u_AuthUI") \
+    X(kSecUseAuthenticationUIFail, "u_AuthUIF") \
+    X(kSecUseAuthenticationUISkip, "u_AuthUIS") \
+    X(kSecUseDataProtectionKeychain, "nleg") \
+    X(kSecUseKeychain, "u_Keychain") \
+    X(kSecValueRef, "v_Ref") \
+    X(kSecValuePersistentRef, "v_PersistentRef") \
     X(kSecAttrProtocolFTPProxy, "ftpx") \
     X(kSecAttrProtocolHTTPProxy, "htpx") \
     X(kSecAttrProtocolHTTPSProxy, "htsx") \
@@ -109,7 +160,7 @@ DX_FN(SecCertificateCopyData);
 struct sec_policy {
     struct cf_object base;
     struct cf_string *hostname;
-    Boolean server;
+    Boolean server, basic; /* basic: X.509 rules only, no name check */
 };
 static void policy_destroy(void *object) {
     struct sec_policy *policy = object;
@@ -117,7 +168,7 @@ static void policy_destroy(void *object) {
 }
 static Boolean policy_equal(const void *left, const void *right) {
     const struct sec_policy *a = left, *b = right;
-    return a->server == b->server && d_CFEqual(a->hostname, b->hostname);
+    return a->server == b->server && a->basic == b->basic && d_CFEqual(a->hostname, b->hostname);
 }
 static CFHashCode policy_hash(const void *object) {
     const struct sec_policy *policy = object;
@@ -139,6 +190,40 @@ static struct sec_policy *d_SecPolicyCreateSSL(Boolean server, const struct cf_s
     return policy;
 }
 DX_FN(SecPolicyCreateSSL);
+static struct sec_policy *d_SecPolicyCreateBasicX509(void) {
+    struct sec_policy *policy = d_SecPolicyCreateSSL(true, NULL);
+    if (policy) policy->basic = true;
+    return policy;
+}
+DX_FN(SecPolicyCreateBasicX509);
+static struct cf_dict *d_SecPolicyCopyProperties(const struct sec_policy *policy) {
+    if (!policy) return NULL;
+    const void *keys[] = {d_kSecPolicyOid, d_kSecPolicyName};
+    const void *values[] = {policy->basic ? d_kSecPolicyAppleX509Basic : d_kSecPolicyAppleSSL, policy->hostname};
+    return d_CFDictionaryCreate(NULL, keys, values, policy->hostname ? 2 : 1, &d_kCFTypeDictionaryKeyCallBacks,
+                                &d_kCFTypeDictionaryValueCallBacks);
+}
+DX_FN(SecPolicyCopyProperties);
+
+/* Nobody has changed the trust of any certificate. */
+enum { SEC_NO_TRUST_SETTINGS = -25263 };
+static int32_t d_SecTrustSettingsCopyCertificates(uint32_t domain, struct cf_array **out) {
+    if (out) *out = NULL;
+    return SEC_NO_TRUST_SETTINGS;
+}
+DX_FN(SecTrustSettingsCopyCertificates);
+static int32_t d_SecTrustSettingsCopyTrustSettings(const void *certificate, uint32_t domain, struct cf_array **out) {
+    if (out) *out = NULL;
+    return SEC_ITEM_NOT_FOUND;
+}
+DX_FN(SecTrustSettingsCopyTrustSettings);
+/* The keychain changes only through this process's own calls. */
+static int32_t d_SecKeychainAddCallback(void *callback, uint32_t events, void *context) { return 0; }
+DX_FN(SecKeychainAddCallback);
+static int32_t d_SecKeychainRemoveCallback(void *callback) { return 0; }
+DX_FN(SecKeychainRemoveCallback);
+static void *d_SecIdentityCopyPreferred(const void *name, const void *usage, const void *issuers) { return NULL; }
+DX_FN(SecIdentityCopyPreferred);
 
 struct sec_trust {
     struct cf_object base;
@@ -230,21 +315,33 @@ static bool d_SecTrustEvaluateWithError(const struct sec_trust *trust, struct cf
 }
 DX_FN(SecTrustEvaluateWithError);
 
+
+/* The keychain is Foundation's (Keychain.m); a program without Foundation
+ * has an empty one. */
 static int32_t d_SecItemCopyMatching(const struct cf_dict *query, const void **out) {
+    int32_t (*find)(const struct cf_dict *, const void **) = dx_global_lookup("__BNSecItemCopyMatching");
+    if (find && query) return find(query, out);
     if (out) *out = NULL;
     return SEC_ITEM_NOT_FOUND;
 }
 DX_FN(SecItemCopyMatching);
-
-static int32_t d_SecItemDelete(const struct cf_dict *query) { return SEC_ITEM_NOT_FOUND; }
+static int32_t d_SecItemDelete(const struct cf_dict *query) {
+    int32_t (*delete)(const struct cf_dict *) = dx_global_lookup("__BNSecItemDelete");
+    return delete && query ? delete(query) : SEC_ITEM_NOT_FOUND;
+}
 DX_FN(SecItemDelete);
-
-static int32_t d_SecItemAdd(const struct cf_dict *attrs, const void **result) {
-    (void)attrs;
+static int32_t d_SecItemAdd(const struct cf_dict *item, const void **result) {
+    int32_t (*add)(const struct cf_dict *, const void **) = dx_global_lookup("__BNSecItemAdd");
+    if (add && item) return add(item, result);
     if (result) *result = NULL;
-    return 0;
+    return SEC_UNIMPLEMENTED;
 }
 DX_FN(SecItemAdd);
+static int32_t d_SecItemUpdate(const struct cf_dict *query, const struct cf_dict *change) {
+    int32_t (*update)(const struct cf_dict *, const struct cf_dict *) = dx_global_lookup("__BNSecItemUpdate");
+    return update && query ? update(query, change) : SEC_ITEM_NOT_FOUND;
+}
+DX_FN(SecItemUpdate);
 
 static int32_t d_SecRequirementCopyString(const void *req, uint32_t flags, const struct cf_string **text) {
     (void)req; (void)flags;
@@ -298,38 +395,6 @@ static struct cf_string *d_SecCopyErrorMessageString(int32_t status, void *reser
     return d_CFStringCreateWithCString(NULL, message, CF_UTF8);
 }
 DX_FN(SecCopyErrorMessageString);
-
-/* ---- entitlements and trust settings ---- */
-
-/* Programs run here without a code signature's entitlements: no sandbox,
- * no groups. The task is an object of its own because callers release it. */
-static const void *d_SecTaskCreateFromSelf(const void *allocator) {
-    return d_CFStringCreateWithCString(allocator, "SecTask", 0x08000100);
-}
-DX_FN(SecTaskCreateFromSelf);
-static const void *d_SecTaskCopyValueForEntitlement(const void *task, const struct cf_string *name, struct cf_error **error) {
-    if (error) *error = NULL;
-    return NULL;
-}
-DX_FN(SecTaskCopyValueForEntitlement);
-static const void *d_SecTaskCopyValuesForEntitlements(const void *task, const struct cf_array *names, struct cf_error **error) {
-    if (error) *error = NULL;
-    return NULL;
-}
-DX_FN(SecTaskCopyValuesForEntitlements);
-
-/* No certificate has trust settings of its own. */
-enum { SEC_NO_TRUST_SETTINGS = -25263 };
-static int32_t d_SecTrustSettingsCopyCertificates(int domain, const struct cf_array **out) {
-    if (out) *out = NULL;
-    return SEC_NO_TRUST_SETTINGS;
-}
-DX_FN(SecTrustSettingsCopyCertificates);
-static int32_t d_SecTrustSettingsCopyTrustSettings(const void *certificate, int domain, const struct cf_array **out) {
-    if (out) *out = NULL;
-    return SEC_NO_TRUST_SETTINGS;
-}
-DX_FN(SecTrustSettingsCopyTrustSettings);
 
 /* The one login session there is: it has a display and may have a terminal. */
 static int32_t d_SessionGetInfo(uint32_t session, uint32_t *id, uint32_t *attributes) {

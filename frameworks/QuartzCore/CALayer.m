@@ -160,6 +160,18 @@ static void set_cg(CFTypeRef *slot, CFTypeRef value) {
     *slot = value;
 }
 
+@interface NSObject (BNLayers)
+- (void)_bn_layersChanged; /* AppKit's views */
+- (void)incrementUseCount; /* IOSurface, which Foundation implements */
+- (void)decrementUseCount;
+@end
+
+static BOOL is_surface(id contents) {
+    static Class surface_class;
+    if (!surface_class) surface_class = NSClassFromString(@"IOSurface");
+    return surface_class && [contents isKindOfClass:surface_class];
+}
+
 @implementation CALayer {
     CGRect _bounds;
     CGPoint _position, _anchorPoint;
@@ -232,7 +244,7 @@ static void set_cg(CFTypeRef *slot, CFTypeRef value) {
         _opacity = l->_opacity;
         _hidden = l->_hidden;
         set_cg((CFTypeRef *)&_backgroundColor, l->_backgroundColor);
-        _contents = l->_contents;
+        self.contents = l->_contents;
         _cornerRadius = l->_cornerRadius;
         _name = [l->_name copy];
     }
@@ -240,6 +252,7 @@ static void set_cg(CFTypeRef *slot, CFTypeRef value) {
 }
 
 - (void)dealloc {
+    if (is_surface(_contents)) [_contents decrementUseCount];
     set_cg((CFTypeRef *)&_backgroundColor, NULL);
     set_cg((CFTypeRef *)&_borderColor, NULL);
     set_cg((CFTypeRef *)&_shadowColor, NULL);
@@ -250,35 +263,93 @@ static void set_cg(CFTypeRef *slot, CFTypeRef value) {
 - (instancetype)presentationLayer { return self; }
 - (instancetype)modelLayer { return self; }
 
-/* New contents are shown without the view being asked to draw: the nearest
- * view up the layer tree repaints its area. */
-- (void)_bn_storeContents:(id)contents { _contents = contents; }
-- (void)setContents:(id)contents {
-    _contents = contents;
-    for (CALayer *l = self; l; l = l->_superlayer) {
-        id d = l.delegate;
-        SEL changed = NSSelectorFromString(@"_bn_layerContentsChanged");
-        if (![d respondsToSelector:changed]) continue;
-        ((void (*)(id, SEL))objc_msgSend)(d, changed);
-        return;
-    }
-}
-
 - (CGRect)bounds { return _bounds; }
 - (void)setBounds:(CGRect)b {
-    BOOL resized = !CGSizeEqualToSize(b.size, _bounds.size);
+    if (CGRectEqualToRect(b, _bounds)) return;
+    CGSize old = _bounds.size;
+    BOOL resized = !CGSizeEqualToSize(b.size, old);
     _bounds = b;
+    if (resized && _sublayers.count) [self resizeSublayersWithOldSize:old];
     if (resized) {
         [self setNeedsLayout];
         if (_needsDisplayOnBoundsChange) [self setNeedsDisplay];
     }
+    [self _bn_changed];
+}
+/* Autoresizing, as views have it: the margins and the size that may change
+ * share the superlayer's change in proportion to what they are. */
+static void autoresize(CGFloat old, CGFloat new, unsigned mask, CGFloat *origin, CGFloat *length) {
+    BOOL before = (mask & 1) != 0, size = (mask & 2) != 0, after = (mask & 4) != 0; /* as for X; Y's follow */
+    CGFloat parts[3] = {before ? *origin : 0, size ? *length : 0, after ? old - *origin - *length : 0};
+    int flexible = before + size + after;
+    CGFloat total = parts[0] + parts[1] + parts[2], change = new - old;
+    if (!flexible) return;
+    if (before) *origin += total > 0 ? change * parts[0] / total : change / flexible;
+    if (size) *length += total > 0 ? change * parts[1] / total : change / flexible;
+}
+- (void)resizeSublayersWithOldSize:(CGSize)old {
+    for (CALayer *l in [_sublayers copy]) if (l.autoresizingMask) [l resizeWithOldSuperlayerSize:old];
+}
+- (void)resizeWithOldSuperlayerSize:(CGSize)old {
+    CALayer *s = _superlayer;
+    if (!s || !_autoresizingMask) return;
+    CGRect f = self.frame, b = s->_bounds;
+    f.origin.x -= b.origin.x;
+    f.origin.y -= b.origin.y;
+    autoresize(old.width, b.size.width, _autoresizingMask, &f.origin.x, &f.size.width);
+    autoresize(old.height, b.size.height, _autoresizingMask / kCALayerMinYMargin, &f.origin.y, &f.size.height);
+    self.frame = CGRectOffset(f, b.origin.x, b.origin.y);
 }
 - (CGPoint)position { return _position; }
-- (void)setPosition:(CGPoint)p { _position = p; }
+- (void)setPosition:(CGPoint)p {
+    if (CGPointEqualToPoint(p, _position)) return;
+    _position = p;
+    [self _bn_changed];
+}
 - (CGPoint)anchorPoint { return _anchorPoint; }
 - (void)setAnchorPoint:(CGPoint)p { _anchorPoint = p; }
 - (CATransform3D)transform { return _transform; }
-- (void)setTransform:(CATransform3D)t { _transform = t; }
+- (void)setTransform:(CATransform3D)t {
+    if (CATransform3DEqualToTransform(t, _transform)) return;
+    _transform = t;
+    [self _bn_changed];
+}
+- (void)setHidden:(BOOL)hidden {
+    if (hidden == _hidden) return;
+    _hidden = hidden;
+    [self _bn_changed];
+}
+- (void)setOpacity:(float)opacity {
+    if (opacity == _opacity) return;
+    _opacity = opacity;
+    [self _bn_changed];
+}
+/* A surface is in use while a layer shows it: programs draw their next
+ * frame into another one, in this process or the one that made it. */
+- (void)_bn_storeContents:(id)contents {
+    id before = _contents;
+    if (before == contents) return;
+    if (is_surface(contents)) [contents incrementUseCount];
+    _contents = contents;
+    if (is_surface(before)) [before decrementUseCount];
+}
+- (void)setContents:(id)contents {
+    if (!contents && !_contents) return;
+    [self _bn_storeContents:contents];
+    [self _bn_changed];
+}
+- (void)setContentsChanged { [self _bn_changed]; } /* the same surface, drawn anew */
+
+/* What the layer shows changed: the view whose layers it is among repaints
+ * its area, as a commit to the window server would bring it to the screen. */
+- (void)_bn_changed {
+    for (CALayer *l = self; l; l = l->_superlayer) {
+        id<CALayerDelegate> view = l.delegate;
+        if (![view respondsToSelector:@selector(_bn_layersChanged)]) continue;
+        [(id)view _bn_layersChanged];
+        return;
+    }
+}
 - (CATransform3D)sublayerTransform { return _sublayerTransform; }
 - (void)setSublayerTransform:(CATransform3D)t { _sublayerTransform = t; }
 - (CGAffineTransform)affineTransform { return CATransform3DGetAffineTransform(_transform); }
@@ -301,7 +372,7 @@ static void set_cg(CFTypeRef *slot, CFTypeRef value) {
         if (sy > 0) size.height /= sy;
     }
     self.bounds = CGRectMake(_bounds.origin.x, _bounds.origin.y, size.width, size.height);
-    _position = CGPointMake(f.origin.x + _anchorPoint.x * f.size.width, f.origin.y + _anchorPoint.y * f.size.height);
+    self.position = CGPointMake(f.origin.x + _anchorPoint.x * f.size.width, f.origin.y + _anchorPoint.y * f.size.height);
 }
 
 - (BOOL)contentsAreFlipped {
@@ -311,7 +382,11 @@ static void set_cg(CFTypeRef *slot, CFTypeRef value) {
 }
 
 - (CGColorRef)backgroundColor { return _backgroundColor; }
-- (void)setBackgroundColor:(CGColorRef)c { set_cg((CFTypeRef *)&_backgroundColor, c); }
+- (void)setBackgroundColor:(CGColorRef)c {
+    BOOL same = CGColorEqualToColor(c, _backgroundColor);
+    set_cg((CFTypeRef *)&_backgroundColor, c);
+    if (!same) [self _bn_changed];
+}
 - (CGColorRef)borderColor { return _borderColor; }
 - (void)setBorderColor:(CGColorRef)c { set_cg((CFTypeRef *)&_borderColor, c); }
 - (CGColorRef)shadowColor { return _shadowColor; }
@@ -339,6 +414,7 @@ static void set_cg(CFTypeRef *slot, CFTypeRef value) {
     [_sublayers insertObject:layer atIndex:idx];
     layer->_superlayer = self;
     [self setNeedsLayout];
+    [layer _bn_changed];
 }
 - (void)addSublayer:(CALayer *)layer { [self insertSublayer:layer atIndex:(unsigned)_sublayers.count]; }
 - (void)insertSublayer:(CALayer *)layer below:(CALayer *)sibling {
@@ -361,6 +437,7 @@ static void set_cg(CFTypeRef *slot, CFTypeRef value) {
     [s->_sublayers removeObjectIdenticalTo:self];
     _superlayer = nil;
     [s setNeedsLayout];
+    [s _bn_changed];
 }
 
 /* ---- coordinates ---- */
@@ -369,6 +446,8 @@ static void set_cg(CFTypeRef *slot, CFTypeRef value) {
 - (CGAffineTransform)_bn_toSuper {
     CGAffineTransform t = CGAffineTransformMakeTranslation(-_bounds.origin.x - _anchorPoint.x * _bounds.size.width,
                                                            -_bounds.origin.y - _anchorPoint.y * _bounds.size.height);
+    if (_geometryFlipped) /* its own coordinates run down from its top */
+        t = CGAffineTransformConcat(t, CGAffineTransformMake(1, 0, 0, -1, 0, (1 - 2 * _anchorPoint.y) * _bounds.size.height));
     t = CGAffineTransformConcat(t, CATransform3DGetAffineTransform(_transform));
     t = CGAffineTransformConcat(t, CGAffineTransformMakeTranslation(_position.x, _position.y));
     CALayer *s = _superlayer;
@@ -517,12 +596,10 @@ static CGRect gravity_rect(NSString *g, CGRect b, CGSize content) {
 size_t bitten_cg_gstate_depth(CGContextRef c);
 void bitten_cg_restore_to_depth(CGContextRef c, size_t depth);
 
-/* The image an IOSurface shows now (Foundation implements the class), or
+/* The image an IOSurface shows now, or
  * NULL for another object. The pixels stay the surface's own. */
 static CGImageRef surface_image(id contents) {
-    static Class surface_class;
-    if (!surface_class) surface_class = NSClassFromString(@"IOSurface");
-    if (!surface_class || ![contents isKindOfClass:surface_class]) return NULL;
+    if (!is_surface(contents)) return NULL;
     extern uint32_t IOSurfaceGetPixelFormat(void *);
     extern void *IOSurfaceGetBaseAddress(void *);
     extern size_t IOSurfaceGetWidth(void *), IOSurfaceGetHeight(void *), IOSurfaceGetBytesPerRow(void *);

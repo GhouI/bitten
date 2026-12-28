@@ -443,7 +443,7 @@ DX_FN(CFStringCreateWithSubstring);
 static struct cf_string *d_CFStringCreateWithCStringNoCopy(const void *allocator, const char *bytes, CFStringEncoding encoding,
                                                            const void *deallocator) {
     struct cf_string *s = d_CFStringCreateWithCString(allocator, bytes, encoding);
-    if (s && deallocator != d_kCFAllocatorNull) free((void *)bytes);
+    if (s) d_CFAllocatorDeallocate(deallocator, (void *)bytes);
     return s;
 }
 DX_FN(CFStringCreateWithCStringNoCopy);

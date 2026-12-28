@@ -481,7 +481,41 @@ static void security(void) {
     CFRelease(data);
 }
 
+struct allocator_context {
+    CFIndex version;
+    void *info;
+    const void *(*retain)(const void *);
+    void (*release)(const void *);
+    CFRef (*describe)(const void *);
+    void *(*allocate)(CFIndex, unsigned long, void *);
+    void *(*reallocate)(void *, CFIndex, unsigned long, void *);
+    void (*deallocate)(void *, void *);
+    CFIndex (*preferred)(CFIndex, unsigned long, void *);
+};
+CFRef CFAllocatorCreate(CFRef, const struct allocator_context *);
+void *CFAllocatorAllocate(CFRef, CFIndex, unsigned long);
+CFRef CFDataCreateWithBytesNoCopy(CFRef, const uint8_t *, CFIndex, CFRef);
+CFRef CFStringCreateWithBytesNoCopy(CFRef, const uint8_t *, CFIndex, unsigned, Boolean, CFRef);
+static int freed, let_go;
+static void give_back(void *p, void *info) { CHECK(info == &freed); freed++; }
+static void let_info_go(const void *info) { let_go++; }
+/* Memory from anywhere, with an allocator that knows how to let it go. */
+static void allocators(void) {
+    static const uint8_t text[] = "not from malloc";
+    struct allocator_context c = {.info = &freed, .release = let_info_go, .deallocate = give_back};
+    CFRef a = CFAllocatorCreate(kCFAllocatorDefault, &c);
+    CHECK(a && !CFAllocatorAllocate(a, 8, 0));
+    CFRef d = CFDataCreateWithBytesNoCopy(NULL, text, 15, a);
+    CFRef s = CFStringCreateWithBytesNoCopy(NULL, text, 15, UTF8, 0, a);
+    CFRelease(a);
+    CHECK(d && s && CFDataGetBytePtr(d) == text && !freed && !let_go);
+    CFRelease(d);
+    CHECK(freed == 1 && !let_go);
+    CFRelease(s);
+    CHECK(freed == 2 && let_go == 1);
+}
 int main(void) {
+    allocators();
     strings();
     collections();
     objects();

@@ -473,6 +473,7 @@ void NSEraseRect(NSRect r) {
  * any sublayers the program added itself. The view's own
  * drawing still comes from drawRect:. */
 @interface BNBackingLayer : NSObject
+@property CGRect bounds;
 @property (getter=isHidden) BOOL hidden;
 @property float opacity;
 @property CGColorRef backgroundColor, borderColor;
@@ -541,9 +542,13 @@ static BOOL bn_layers_filter(NSArray *layers, int depth) {
 static void bn_layer_sublayers(BNBackingLayer *layer, CGContextRef c, BOOL flipped) {
     /* As in AppKit, a flipped view's backing layer has flipped geometry,
      * so text and contents in its sublayers come out upright. */
-    if (layer.sublayers.count && [(id)layer respondsToSelector:@selector(setGeometryFlipped:)] &&
-        ((CALayer *)layer).geometryFlipped != flipped)
-        ((CALayer *)layer).geometryFlipped = flipped;
+    if (!layer.sublayers.count) return;
+    if (flipped && !((CALayer *)layer).geometryFlipped) ((CALayer *)layer).geometryFlipped = YES;
+    if (!flipped && ((CALayer *)layer).geometryFlipped) { /* by the program, for its sublayers */
+        CGRect b = layer.bounds;
+        CGContextTranslateCTM(c, 0, CGRectGetMinY(b) + CGRectGetMaxY(b));
+        CGContextScaleCTM(c, 1, -1);
+    }
     /* Sublayers that blend with what is under them (a compositingFilter such
      * as destinationOut cutting a hole in a dimming layer) blend within the
      * view's layers, as Core Animation composites a layer tree on its own,
@@ -799,11 +804,11 @@ static const char kDrawingKey; /* on a window: it is drawing */
 - (void)_bn_invalidateOwnArea;
 @end
 @implementation NSView (BittenContentsDiff)
-/* A layer of this view was given new contents. While the window draws, this
+/* A layer of this view, or below it, looks different. While the window draws, this
  * frame shows them. */
-- (void)_bn_layerContentsChanged {
+- (void)_bn_layersChanged {
     if (![NSThread isMainThread]) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [self _bn_layerContentsChanged]; });
+        dispatch_async(dispatch_get_main_queue(), ^{ [self _bn_layersChanged]; });
         return;
     }
     if (self.window && !objc_getAssociatedObject(self.window, &kDrawingKey)) [self _bn_invalidateOwnArea];
