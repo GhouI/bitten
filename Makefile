@@ -210,7 +210,7 @@ $(BUILD)/tests/metal/%: tests/metal/%.m $(METAL) $(wildcard sdk/include/*/*.h)
 # ---- small Objective-C frameworks ----------------------------------------------
 # Each of OBJC_FWS is frameworks/NAME/*.m over Foundation, built into
 # NAME.framework/Versions/A/NAME; tests/media links them all.
-OBJC_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLookUI QuickLookThumbnailing Quartz MediaPlayer AVFoundation StoreKit ScriptingBridge
+OBJC_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLookUI QuickLookThumbnailing Quartz MediaPlayer AVFoundation StoreKit JavaScriptCore ScriptingBridge
 # What else one links (WebKit's views are AppKit views).
 OBJC_FW_EXTRA_WebKit = $(APPKIT)
 OBJC_FW_EXTRA_QuickLookUI = $(APPKIT)
