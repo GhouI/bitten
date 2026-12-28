@@ -10,10 +10,7 @@
 #include <string.h>
 
 #include "../corefoundation/cf.h"
-
-typedef struct { double x, y; } HIPoint;
-typedef struct { double x, y, width, height; } HIRect;
-typedef int32_t OSStatus;
+#include "hishape.h"
 
 struct box { double x0, y0, x1, y1; };
 struct shape {
@@ -22,7 +19,6 @@ struct shape {
     size_t count, room;
 };
 
-enum { noErr = 0, paramErr = -50, memFullErr = -108 };
 enum op { UNION, INTERSECT, DIFFERENCE, XOR };
 
 static void shape_free(void *object) { free(((struct shape *)object)->boxes); }
@@ -144,7 +140,7 @@ static struct shape *combined(enum op op, const struct shape *a, const struct sh
 
 /* ---- making shapes ---- */
 
-static struct shape *d_HIShapeCreateEmpty(void) { return make(); }
+struct shape *d_HIShapeCreateEmpty(void) { return make(); }
 DX_FN(HIShapeCreateEmpty);
 static struct shape *d_HIShapeCreateWithRect(const HIRect *r) {
     struct shape *s = r ? make() : NULL;
@@ -152,7 +148,7 @@ static struct shape *d_HIShapeCreateWithRect(const HIRect *r) {
     return s;
 }
 DX_FN(HIShapeCreateWithRect);
-static struct shape *d_HIShapeCreateCopy(const struct shape *from) {
+struct shape *d_HIShapeCreateCopy(const struct shape *from) {
     struct shape *s = from ? make() : NULL;
     for (size_t i = 0; s && i < from->count; i++) add(s, from->boxes[i]);
     return s;
@@ -172,17 +168,17 @@ DX_EXPORT("_HIShapeCreateMutableWithRect", d_HIShapeCreateWithRect);
 
 /* ---- asking about them ---- */
 
-static Boolean d_HIShapeIsEmpty(const struct shape *s) { return !s || !s->count; }
+Boolean d_HIShapeIsEmpty(const struct shape *s) { return !s || !s->count; }
 DX_FN(HIShapeIsEmpty);
-static Boolean d_HIShapeIsRectangular(const struct shape *s) { return s && s->count == 1; }
+Boolean d_HIShapeIsRectangular(const struct shape *s) { return s && s->count == 1; }
 DX_FN(HIShapeIsRectangular);
-static Boolean d_HIShapeContainsPoint(const struct shape *s, const HIPoint *p) {
+Boolean d_HIShapeContainsPoint(const struct shape *s, const HIPoint *p) {
     for (size_t i = 0; s && p && i < s->count; i++)
         if (p->x >= s->boxes[i].x0 && p->x < s->boxes[i].x1 && p->y >= s->boxes[i].y0 && p->y < s->boxes[i].y1) return 1;
     return 0;
 }
 DX_FN(HIShapeContainsPoint);
-static Boolean d_HIShapeIntersectsRect(const struct shape *s, const HIRect *r) {
+Boolean d_HIShapeIntersectsRect(const struct shape *s, const HIRect *r) {
     if (!s || !r) return 0;
     struct box b = box_of(r);
     if (empty_box(b)) return 0;
@@ -191,7 +187,7 @@ static Boolean d_HIShapeIntersectsRect(const struct shape *s, const HIRect *r) {
     return 0;
 }
 DX_FN(HIShapeIntersectsRect);
-static HIRect *d_HIShapeGetBounds(const struct shape *s, HIRect *out) {
+HIRect *d_HIShapeGetBounds(const struct shape *s, HIRect *out) {
     if (!out) return NULL;
     *out = (HIRect){0};
     if (!s || !s->count) return out;
@@ -222,9 +218,7 @@ static OSStatus d_HIShapeReplacePathInCGContext(const struct shape *s, void *con
 }
 DX_FN(HIShapeReplacePathInCGContext);
 
-/* Calls back with 1 to begin, 2 for each rectangle, 3 at the end. */
-typedef OSStatus (*shape_callback)(int message, const struct shape *s, const HIRect *r, void *context);
-static OSStatus d_HIShapeEnumerate(const struct shape *s, uint32_t options, shape_callback call, void *context) {
+OSStatus d_HIShapeEnumerate(const struct shape *s, uint32_t options, shape_callback call, void *context) {
     if (!s || !call) return paramErr;
     bool from_bottom = options & 1, from_right = options & 2;
     OSStatus status = call(1, s, NULL, context);
@@ -251,34 +245,34 @@ DX_FN(HIShapeEnumerate);
 
 /* ---- changing them ---- */
 
-static OSStatus d_HIShapeSetEmpty(struct shape *s) {
+OSStatus d_HIShapeSetEmpty(struct shape *s) {
     if (!s) return paramErr;
     s->count = 0;
     return noErr;
 }
 DX_FN(HIShapeSetEmpty);
-static OSStatus d_HIShapeSetWithShape(struct shape *s, const struct shape *from) {
+OSStatus d_HIShapeSetWithShape(struct shape *s, const struct shape *from) {
     return s && from ? combine(UNION, from->boxes, from->count, NULL, 0, s) : paramErr;
 }
 DX_FN(HIShapeSetWithShape);
 static OSStatus into(enum op op, const struct shape *a, const struct shape *b, struct shape *out) {
     return a && b && out ? combine(op, a->boxes, a->count, b->boxes, b->count, out) : paramErr;
 }
-static OSStatus d_HIShapeUnion(const struct shape *a, const struct shape *b, struct shape *out) { return into(UNION, a, b, out); }
+OSStatus d_HIShapeUnion(const struct shape *a, const struct shape *b, struct shape *out) { return into(UNION, a, b, out); }
 DX_FN(HIShapeUnion);
-static OSStatus d_HIShapeIntersect(const struct shape *a, const struct shape *b, struct shape *out) { return into(INTERSECT, a, b, out); }
+OSStatus d_HIShapeIntersect(const struct shape *a, const struct shape *b, struct shape *out) { return into(INTERSECT, a, b, out); }
 DX_FN(HIShapeIntersect);
-static OSStatus d_HIShapeDifference(const struct shape *a, const struct shape *b, struct shape *out) { return into(DIFFERENCE, a, b, out); }
+OSStatus d_HIShapeDifference(const struct shape *a, const struct shape *b, struct shape *out) { return into(DIFFERENCE, a, b, out); }
 DX_FN(HIShapeDifference);
-static OSStatus d_HIShapeXor(const struct shape *a, const struct shape *b, struct shape *out) { return into(XOR, a, b, out); }
+OSStatus d_HIShapeXor(const struct shape *a, const struct shape *b, struct shape *out) { return into(XOR, a, b, out); }
 DX_FN(HIShapeXor);
-static OSStatus d_HIShapeUnionWithRect(struct shape *s, const HIRect *r) {
+OSStatus d_HIShapeUnionWithRect(struct shape *s, const HIRect *r) {
     if (!s || !r) return paramErr;
     struct box b = box_of(r);
     return empty_box(b) ? noErr : combine(UNION, s->boxes, s->count, &b, 1, s);
 }
 DX_FN(HIShapeUnionWithRect);
-static OSStatus d_HIShapeOffset(struct shape *s, double dx, double dy) {
+OSStatus d_HIShapeOffset(struct shape *s, double dx, double dy) {
     if (!s) return paramErr;
     for (size_t i = 0; i < s->count; i++) {
         struct box *b = &s->boxes[i];
@@ -315,7 +309,7 @@ static OSStatus inset(struct shape *s, double dx, double dy) {
     free(outside.boxes);
     return status;
 }
-static OSStatus d_HIShapeInset(struct shape *s, double dx, double dy) {
+OSStatus d_HIShapeInset(struct shape *s, double dx, double dy) {
     if (!s) return paramErr;
     OSStatus status = inset(s, dx, 0);
     return status ? status : inset(s, 0, dy);
