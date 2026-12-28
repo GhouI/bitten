@@ -880,12 +880,30 @@ NSTextTabOptionKey const NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerm
                                            ? @{NSTabColumnTerminatorsAttributeName : [NSTextTab columnTerminatorsForLocale:nil]}
                                            : @{}];
 }
+/* The type says less than the alignment does, and is there for archives that
+ * have only it. Terminators, the one option there is, go as their characters. */
 - (instancetype)initWithCoder:(NSCoder *)c {
-    return [self initWithType:(NSTextTabType)[c decodeIntegerForKey:@"NSTabType"] location:[c decodeDoubleForKey:@"NSLocation"]];
+    NSTextTabType type = (NSTextTabType)[c decodeIntegerForKey:@"NSTabType"];
+    CGFloat location = [c decodeDoubleForKey:@"NSLocation"];
+    if (![c containsValueForKey:@"BNAlignment"]) return [self initWithType:type location:location];
+    NSString *ends = [c decodeObjectOfClass:NSString.class forKey:@"BNTerminators"];
+    return [self initWithTextAlignment:(NSTextAlignment)[c decodeIntegerForKey:@"BNAlignment"] location:location
+                               options:ends ? @{NSTabColumnTerminatorsAttributeName : [NSCharacterSet characterSetWithCharactersInString:ends]}
+                                            : @{}];
 }
 - (void)encodeWithCoder:(NSCoder *)c {
     [c encodeInteger:(NSInteger)self.tabStopType forKey:@"NSTabType"];
     [c encodeDouble:_location forKey:@"NSLocation"];
+    [c encodeInteger:(NSInteger)_alignment forKey:@"BNAlignment"];
+    NSCharacterSet *ends = _options[NSTabColumnTerminatorsAttributeName];
+    if (!ends) return;
+    NSMutableString *characters = [NSMutableString string];
+    for (unsigned u = 0; u < 0x10000; u++) {
+        unichar one = (unichar)u;
+        if ((one < 0xd800 || one > 0xdfff) && [ends characterIsMember:one])
+            [characters appendString:[NSString stringWithCharacters:&one length:1]];
+    }
+    [c encodeObject:characters forKey:@"BNTerminators"];
 }
 - (NSTextAlignment)alignment { return _alignment; }
 - (CGFloat)location { return _location; }

@@ -26,8 +26,16 @@ int main(void) {
         [style removeTabStop:[[NSTextTab alloc] initWithType:NSRightTabStopType location:90]];
         CHECK([style.tabStops isEqual:@[ natural ]] && copy.tabStops.count == 2 && ![copy isEqual:style]);
 
-        NSData *data = [NSKeyedArchiver archivedDataWithRootObject:right requiringSecureCoding:YES error:NULL];
-        CHECK(data && [[NSKeyedUnarchiver unarchivedObjectOfClass:NSTextTab.class fromData:data error:NULL] isEqual:right]);
+        NSTextTab *custom = [[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentRight location:7.5
+            options:@{NSTabColumnTerminatorsAttributeName : [NSCharacterSet characterSetWithCharactersInString:@",;\u20ac"]}];
+        for (NSTextTab *tab in @[ right, natural, custom ]) {
+            NSData *data = [NSKeyedArchiver archivedDataWithRootObject:tab requiringSecureCoding:YES error:NULL];
+            NSTextTab *read = [NSKeyedUnarchiver unarchivedObjectOfClass:NSTextTab.class fromData:data error:NULL];
+            CHECK(read.alignment == tab.alignment && read.location == tab.location && read.tabStopType == tab.tabStopType);
+            NSCharacterSet *kept = read.options[NSTabColumnTerminatorsAttributeName];
+            CHECK(tab == custom ? [kept characterIsMember:0x20ac] && [kept characterIsMember:';'] && ![kept characterIsMember:'.']
+                                : [read isEqual:tab]);
+        }
     }
     puts("texttab ok");
     return 0;
