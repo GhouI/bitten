@@ -249,6 +249,12 @@ static uint64_t d_mach_absolute_time(void) {
 DX_FN(mach_absolute_time);
 DX_EXPORT("_mach_continuous_time", d_mach_absolute_time);
 DX_EXPORT("_mach_approximate_time", d_mach_absolute_time);
+/* A signal ends the wait early with KERN_ABORTED. */
+static int d_mach_wait_until(uint64_t deadline) {
+    struct timespec ts = {(time_t)(deadline / 1000000000ULL), (long)(deadline % 1000000000ULL)};
+    return clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) ? 14 : 0;
+}
+DX_FN(mach_wait_until);
 struct d_timebase {
     uint32_t numer, denom;
 };

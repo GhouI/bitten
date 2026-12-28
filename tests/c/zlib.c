@@ -553,7 +553,39 @@ static void compression_tests(void) {
     CHECK(have == n && memcmp(out, short_text, n) == 0 && compression_stream_destroy(&s) == 0);
 }
 
+int inflateSync(z_stream *);
+/* A damaged first part is skipped up to the full flush that follows it. */
+static void sync_tests(void) {
+    static uint8_t first[600], second[600], packed[2000], out[1300];
+    for (unsigned i = 0; i < sizeof first; i++) { first[i] = (uint8_t)(i * i >> 3); second[i] = (uint8_t)(i * 7 % 61); }
+    z_stream s = {0};
+    CHECK(deflateInit_(&s, 6, zlibVersion(), sizeof s) == 0);
+    s.next_out = packed; s.avail_out = sizeof packed;
+    s.next_in = first; s.avail_in = sizeof first;
+    CHECK(deflate(&s, 3) == 0);
+    size_t flushed = s.total_out;
+    s.next_in = second; s.avail_in = sizeof second;
+    CHECK(deflate(&s, 4) == 1);
+    size_t size = s.total_out;
+    deflateEnd(&s);
+    memset(packed + 10, 0xa5, 40);
+    s = (z_stream){0};
+    CHECK(inflateInit_(&s, zlibVersion(), sizeof s) == 0);
+    s.next_in = packed; s.avail_in = (unsigned)size;
+    s.next_out = out; s.avail_out = sizeof out;
+    CHECK(inflate(&s, 0) == -3);
+    s.next_in = packed + 50;
+    s.avail_in = (unsigned)flushed - 52; /* stop in the middle of the marker */
+    CHECK(inflateSync(&s) == -3 && s.avail_in == 0);
+    s.avail_in = (unsigned)(size - flushed) + 2;
+    CHECK(inflateSync(&s) == 0 && s.avail_in == size - flushed);
+    s.next_out = out; s.avail_out = sizeof out;
+    CHECK(inflate(&s, 0) == 1 && sizeof out - s.avail_out == sizeof second && memcmp(out, second, sizeof second) == 0);
+    CHECK(inflateEnd(&s) == 0 && inflateSync(&s) == -2);
+}
+
 int main(void) {
+    sync_tests();
     reference_tests();
     roundtrips();
     flush_tests();

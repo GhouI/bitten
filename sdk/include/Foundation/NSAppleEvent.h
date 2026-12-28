@@ -18,10 +18,12 @@ typedef FourCharCode AEEventID;
 typedef int16_t AEReturnID;
 typedef int32_t AETransactionID;
 typedef int16_t OSErr;
+#pragma pack(push, 2)
 typedef struct AEDesc {
     DescType descriptorType;
     void *_Nullable dataHandle;
 } AEDesc;
+#pragma pack(pop)
 typedef AEDesc AppleEvent;
 typedef AEDesc AEDescList;
 typedef AEDesc AERecord;
