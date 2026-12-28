@@ -231,9 +231,22 @@ static void bn_collect_key_views(NSView *v, NSMutableArray<NSView *> *out) {
                                        : (at + loop.count + (NSUInteger)(step > 0 ? 1 : loop.count - 1)) % loop.count;
     [self makeFirstResponder:loop[next]];
 }
-- (void)selectNextKeyView:(id)sender { [self _bn_selectKeyView:1]; }
-- (void)selectPreviousKeyView:(id)sender { [self _bn_selectKeyView:-1]; }
-- (void)selectKeyViewFollowingView:(NSView *)view {
+/* A view that becomes first responder may ask which way the focus came. */
+static const char kSelectionDirectionKey;
+static void bn_moving(NSWindow *w, NSInteger direction, void (^move)(void)) {
+    objc_setAssociatedObject(w, &kSelectionDirectionKey, @(direction), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    move();
+    objc_setAssociatedObject(w, &kSelectionDirectionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSUInteger)keyViewSelectionDirection {
+    return [objc_getAssociatedObject(self, &kSelectionDirectionKey) unsignedIntegerValue]; /* direct, next, previous */
+}
+- (void)selectNextKeyView:(id)sender { bn_moving(self, 1, ^{ [self _bn_selectKeyView:1]; }); }
+- (void)selectPreviousKeyView:(id)sender { bn_moving(self, 2, ^{ [self _bn_selectKeyView:-1]; }); }
+- (void)resetCursorRects {}
+- (void)selectKeyViewFollowingView:(NSView *)view { bn_moving(self, 1, ^{ [self _bn_selectAfter:view]; }); }
+- (void)selectKeyViewPrecedingView:(NSView *)view { bn_moving(self, 2, ^{ [self _bn_selectBefore:view]; }); }
+- (void)_bn_selectAfter:(NSView *)view {
     if (self.autorecalculatesKeyViewLoop) [self recalculateKeyViewLoop];
     NSView *next = view.nextValidKeyView;
     if (next && next.window == self) {
@@ -244,7 +257,7 @@ static void bn_collect_key_views(NSView *v, NSMutableArray<NSView *> *out) {
     NSUInteger at = [loop indexOfObjectIdenticalTo:view];
     if (loop.count) [self makeFirstResponder:loop[at == NSNotFound ? 0 : (at + 1) % loop.count]];
 }
-- (void)selectKeyViewPrecedingView:(NSView *)view {
+- (void)_bn_selectBefore:(NSView *)view {
     if (self.autorecalculatesKeyViewLoop) [self recalculateKeyViewLoop];
     NSView *prev = view.previousValidKeyView;
     if (prev && prev.window == self) {
@@ -487,6 +500,9 @@ static id display_link(id target, SEL sel, id source) {
 @implementation NSScreen (BittenDisplayLink)
 - (id)displayLinkWithTarget:(id)target selector:(SEL)selector { return display_link(target, selector, nil); }
 - (NSInteger)maximumFramesPerSecond { return 60; }
+- (NSTimeInterval)minimumRefreshInterval { return 1.0 / 60; }
+- (NSTimeInterval)maximumRefreshInterval { return 1.0 / 60; }
+- (NSTimeInterval)displayUpdateGranularity { return 0; }
 - (CGFloat)maximumPotentialExtendedDynamicRangeColorComponentValue { return 1; }
 - (CGFloat)maximumExtendedDynamicRangeColorComponentValue { return 1; }
 @end

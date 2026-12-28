@@ -641,6 +641,7 @@ static int d_posix_spawn_file_actions_addchdir_np(struct file_actions **fa, cons
     return 0;
 }
 DX_FN(posix_spawn_file_actions_addchdir_np);
+DX_EXPORT("_posix_spawn_file_actions_addchdir", d_posix_spawn_file_actions_addchdir_np);
 static int d_posix_spawn_file_actions_addfchdir_np(struct file_actions **fa, int fd) {
     struct file_action *a = fa_add(fa);
     a->kind = FA_FCHDIR; a->fd = fd;

@@ -1,13 +1,13 @@
 /* NSRunLoop and NSTimer over dispatch.
  *
- * The main run loop is the main dispatch queue and the run loop queue
- * beside it: running it waits on their wake descriptor
- * (_dispatch_get_main_queue_port_4CF) and drains them
- * (_bn_dispatch_main_drain). Timers and performed blocks reach it through
- * the second, so they go on in a loop run from a main queue block. Other threads' run loops get a serial queue of their
- * own; their timers fire there, and running such a loop serves its
- * connections until a stop or the limit. CFRunLoop's observers, sources and
- * timers and the connections of distributed objects follow run loop modes; NSTimer and performed selectors run in every mode. */
+ * A run loop is a queue only its own thread runs: running the loop waits on
+ * the queue's descriptor and drains it. The main run loop's is the main
+ * dispatch queue and the run loop queue beside it, through which timers and
+ * performed blocks reach it, so they go on in a loop run from a main queue
+ * block. Nothing of a loop happens while its thread does not run it.
+ * CFRunLoop's observers, sources and timers and the connections of
+ * distributed objects follow run loop modes; NSTimer and performed selectors
+ * run in every mode. */
 #import "FoundationInternal.h"
 #include <math.h>
 #include <poll.h>
@@ -15,20 +15,14 @@
 
 int _dispatch_get_main_queue_port_4CF(void);
 int _bn_dispatch_main_drain(void);
+dispatch_queue_t _bn_dispatch_loop_queue_create(void);
+int _bn_dispatch_loop_queue_fd(dispatch_queue_t queue);
+int _bn_dispatch_loop_queue_drain(dispatch_queue_t queue);
+void _bn_dispatch_loop_queue_close(dispatch_queue_t queue);
 /* Distributed objects (NSConnection.m). */
 BOOL _bn_connections_handle(NSRunLoop *loop, NSString *mode);
 void _bn_connections_wait(NSRunLoop *loop, NSDate *limit);
-void _bn_runloop_notify(CFRunLoopActivity activity);
-
-/* What a turn of the main loop did. A run that ends after one source must
- * tell sources from timers, but both arrive as main queue tasks: tasks that
- * are not sources (timers, wake-ups) count themselves in
- * _bn_runloop_nonsources, and a CFRunLoopSource counts itself in
- * _bn_runloop_sources when it performs. */
-int _bn_runloop_nonsources, _bn_runloop_sources;
-void _bn_runloop_note_nonsource(void) {
-    if ([NSThread isMainThread]) _bn_runloop_nonsources++;
-}
+void _bn_runloop_notify(NSRunLoop *loop, CFRunLoopActivity activity);
 
 NSRunLoopMode const NSDefaultRunLoopMode = @"kCFRunLoopDefaultMode";
 NSRunLoopMode const NSRunLoopCommonModes = @"kCFRunLoopCommonModes";
@@ -49,9 +43,15 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, loop_key_destroy
     BOOL _isMain;
     NSString *_currentMode;
     _Atomic(BOOL) _stopped;
-    NSCondition *_wake; /* what a background loop waits on */
-    BOOL _woken;        /* since it last did, under _wake */
+    BNLoopItems *_items;
+    /* What a turn did. A run that ends after one source must tell sources
+     * from timers, but both arrive as tasks of the queue: tasks that are not
+     * sources (timers, wake-ups) count themselves in _nonsources, and a
+     * CFRunLoopSource counts itself in _sources when it performs. */
+    int _nonsources, _sources;
 }
+void _bn_runloop_note_nonsource(void) { [NSRunLoop currentRunLoop]->_nonsources++; }
+- (void)_bn_noteSource { _sources++; }
 
 + (NSRunLoop *)mainRunLoop {
     static NSRunLoop *main;
@@ -69,17 +69,21 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, loop_key_destroy
     NSRunLoop *loop = (__bridge NSRunLoop *)pthread_getspecific(loop_key);
     if (!loop) {
         loop = [NSRunLoop new];
-        loop->_queue = dispatch_queue_create("org.bitten.runloop", NULL);
-        loop->_wake = [NSCondition new];
+        loop->_queue = _bn_dispatch_loop_queue_create();
         pthread_setspecific(loop_key, (__bridge_retained void *)loop); /* lives with the thread */
     }
     return loop;
 }
 
+- (instancetype)init {
+    if ((self = [super init])) _items = [BNLoopItems new];
+    return self;
+}
 - (dispatch_queue_t)_bn_queue { return _queue; }
 - (void)dealloc {
-    if (_queue && !_isMain) dispatch_release(_queue);
+    if (_queue && !_isMain) _bn_dispatch_loop_queue_close(_queue);
 }
+- (BNLoopItems *)_bn_items { return _items; }
 - (CFRunLoopRef)getCFRunLoop { return (__bridge CFRunLoopRef)self; }
 - (NSRunLoopMode)currentMode { return _currentMode; }
 - (void)_bn_setCurrentMode:(NSRunLoopMode)mode { _currentMode = [mode copy]; }
@@ -94,79 +98,65 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, loop_key_destroy
     });
 }
 
-- (void)_bn_wake {
-    if (_isMain) {
-        dispatch_async(_queue, ^{ _bn_runloop_note_nonsource(); });
-        return;
-    }
-    [_wake lock];
-    _woken = YES;
-    [_wake broadcast];
-    [_wake unlock];
-}
+- (void)_bn_wake { dispatch_async(_queue, ^{ _bn_runloop_note_nonsource(); }); }
 - (void)_bn_stop {
     _stopped = YES;
     [self _bn_wake];
 }
 
-/* One turn of the main loop: what is ready, then a wait of `ms` at most
- * (none when something was ready), then what the wait brought. Each half
+/* One turn of the loop, on its thread: what is ready, then a wait of `ms` at
+ * most (none when something was ready), then what the wait brought. Each half
  * drains what it autoreleased, as AppKit's loop does. YES when a source was
  * handled. */
 - (BOOL)_bn_turnMode:(NSRunLoopMode)mode wait:(int)ms {
-    int savedNonsources = _bn_runloop_nonsources, savedSources = _bn_runloop_sources, tasks = 0;
-    _bn_runloop_nonsources = _bn_runloop_sources = 0;
+    int savedNonsources = _nonsources, savedSources = _sources, tasks = 0;
+    _nonsources = _sources = 0;
     BOOL handled;
     @autoreleasepool {
-        _bn_runloop_notify(kCFRunLoopBeforeTimers);
-        _bn_runloop_notify(kCFRunLoopBeforeSources);
-        if (_bn_connections_handle(self, mode)) _bn_runloop_sources++;
-        handled = _bn_runloop_sources > 0;
-        _bn_runloop_notify(kCFRunLoopBeforeWaiting);
+        _bn_runloop_notify(self, kCFRunLoopBeforeTimers);
+        _bn_runloop_notify(self, kCFRunLoopBeforeSources);
+        if (_bn_connections_handle(self, mode)) _sources++;
+        handled = _sources > 0;
+        _bn_runloop_notify(self, kCFRunLoopBeforeWaiting);
     }
-    struct pollfd fd = {.fd = _dispatch_get_main_queue_port_4CF(), .events = POLLIN};
+    struct pollfd fd = {.fd = _isMain ? _dispatch_get_main_queue_port_4CF() : _bn_dispatch_loop_queue_fd(_queue),
+                        .events = POLLIN};
     poll(&fd, 1, handled || _stopped ? 0 : ms);
     @autoreleasepool {
-        _bn_runloop_notify(kCFRunLoopAfterWaiting);
-        tasks = _bn_dispatch_main_drain();
+        _bn_runloop_notify(self, kCFRunLoopAfterWaiting);
+        tasks = _isMain ? _bn_dispatch_main_drain() : _bn_dispatch_loop_queue_drain(_queue);
     }
-    handled = tasks - _bn_runloop_nonsources + _bn_runloop_sources > 0;
-    _bn_runloop_nonsources = savedNonsources;
-    _bn_runloop_sources = savedSources;
+    handled = tasks - _nonsources + _sources > 0;
+    _nonsources = savedNonsources;
+    _sources = savedSources;
     return handled;
 }
 
 /* Runs the loop until `limit`, a stop or, with `once`, the first source. */
 - (CFRunLoopRunResult)_bn_runMode:(NSRunLoopMode)mode until:(NSDate *)limit once:(BOOL)once {
+    NSRunLoop *current = [NSRunLoop currentRunLoop];
+    if (current != self) return [current _bn_runMode:mode until:limit once:once]; /* a thread runs its own loop only */
     BOOL savedStopped = _stopped;
     NSString *savedMode = _currentMode;
     _stopped = NO;
     _currentMode = [mode copy];
-    BOOL onMain = _isMain && [NSThread isMainThread];
     CFRunLoopRunResult result = 0;
-    if (onMain) _bn_runloop_notify(kCFRunLoopEntry);
+    _bn_runloop_notify(self, kCFRunLoopEntry);
     while (!result) {
         NSTimeInterval left = limit ? limit.timeIntervalSinceNow : 0;
         BOOL handled = NO;
-        if (!onMain) _bn_notification_queues_turn(mode);
         if ([mode isEqualToString:NSConnectionReplyMode]) {
             /* Only connections have business in this mode. */
             handled = _bn_connections_handle(self, mode);
             if (!handled && left > 0) _bn_connections_wait(self, limit);
-        } else if (onMain) {
+        } else {
             handled = [self _bn_turnMode:mode wait:left <= 0 ? 0 : left > 86400 ? 86400000 : (int)ceil(left * 1000)];
-        } else if (!(handled = _bn_connections_handle(self, mode)) && left > 0) {
-            /* A background loop's timers run on its queue. */
-            [_wake lock];
-            if (!_stopped && !_woken) [_wake waitUntilDate:limit];
-            _woken = NO;
-            [_wake unlock];
         }
         if (handled && once) result = kCFRunLoopRunHandledSource;
         else if (_stopped) result = kCFRunLoopRunStopped;
         else if (!limit || limit.timeIntervalSinceNow <= 0) result = kCFRunLoopRunTimedOut;
     }
-    if (onMain) _bn_runloop_notify(kCFRunLoopExit);
+    _bn_runloop_notify(self, kCFRunLoopExit);
     _currentMode = savedMode;
     _stopped = savedStopped;
     return result;
@@ -174,8 +164,9 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, loop_key_destroy
 
 /* Runs the loop until a source was handled or `limit` came. */
 - (BOOL)runMode:(NSRunLoopMode)mode beforeDate:(NSDate *)limit {
-    /* What a background loop would return for happens on its queue, unseen
-     * here: let the caller look at its condition once a second. */
+    /* A loop with nothing to wait for returns at once on macOS. Here it is
+     * not known to be empty: let a background thread look at its condition
+     * once a second. */
     if (!_isMain && limit.timeIntervalSinceNow > 1) limit = [NSDate dateWithTimeIntervalSinceNow:1];
     [self _bn_runMode:mode until:limit once:YES];
     return YES;

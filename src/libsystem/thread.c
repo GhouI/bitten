@@ -663,6 +663,20 @@ static int d_pthread_mutexattr_setpshared(struct d_mutexattr *a, int v) {
     return dx_errno_to_darwin(pthread_mutexattr_setpshared(&a->host, v == 1));
 }
 DX_FN(pthread_mutexattr_setpshared);
+/* PTHREAD_PRIO_NONE, _INHERIT and _PROTECT have the same values on both. */
+static int d_pthread_mutexattr_setprotocol(struct d_mutexattr *a, int protocol) {
+    if (a->sig != SIG_MATTR) return 22;
+    return dx_errno_to_darwin(pthread_mutexattr_setprotocol(&a->host, protocol));
+}
+DX_FN(pthread_mutexattr_setprotocol);
+static int d_pthread_mutexattr_getprotocol(const struct d_mutexattr *a, int *protocol) {
+    if (a->sig != SIG_MATTR) return 22;
+    return dx_errno_to_darwin(pthread_mutexattr_getprotocol(&a->host, protocol));
+}
+DX_FN(pthread_mutexattr_getprotocol);
+/* Fair or first-fit hand-over: the host's mutex has one policy. */
+static int d_pthread_mutexattr_setpolicy_np(struct d_mutexattr *a, int policy) { return a->sig == SIG_MATTR ? 0 : 22; }
+DX_FN(pthread_mutexattr_setpolicy_np);
 static int d_pthread_mutexattr_getpshared(const struct d_mutexattr *a, int *out) {
     int shared = 0;
     if (a->sig != SIG_MATTR) return 22;
@@ -944,6 +958,8 @@ static void d_os_unfair_lock_lock(uint32_t *l) {
     }
 }
 DX_FN(os_unfair_lock_lock);
+static void d_os_unfair_lock_lock_with_options(uint32_t *l, uint32_t options) { d_os_unfair_lock_lock(l); }
+DX_FN(os_unfair_lock_lock_with_options);
 static int d_os_unfair_lock_trylock(uint32_t *l) {
     uint32_t z = 0;
     return __atomic_compare_exchange_n(l, &z, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);

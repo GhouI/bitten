@@ -13,12 +13,11 @@
 @implementation BNQueuedNotification
 @end
 
-static NSString *const waiting_queues = @"BNWaitingNotificationQueues";
 
 @implementation NSNotificationQueue {
     NSNotificationCenter *_center;
     NSMutableArray<BNQueuedNotification *> *_waiting;
-    CFRunLoopObserverRef _observer; /* the main thread's queues, while something waits */
+    CFRunLoopObserverRef _observer; /* on its thread's run loop, while something waits */
 }
 + (NSNotificationQueue *)defaultQueue {
     NSMutableDictionary *thread = NSThread.currentThread.threadDictionary;
@@ -86,13 +85,6 @@ static BOOL alike(NSNotification *a, NSNotification *b, NSUInteger mask) {
     entry->_modes = [modes copy];
     entry->_common = [modes containsObject:NSRunLoopCommonModes];
     [_waiting addObject:entry];
-    if (!NSThread.isMainThread) { /* these run loops have no observers, and call _bn_notification_queues_turn */
-        NSMutableDictionary *thread = NSThread.currentThread.threadDictionary;
-        NSMutableArray *queues = thread[waiting_queues];
-        if (!queues) thread[waiting_queues] = queues = [NSMutableArray array];
-        if ([queues indexOfObjectIdenticalTo:self] == NSNotFound) [queues addObject:self];
-        return;
-    }
     if (!_observer) {
         _observer = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeTimers | kCFRunLoopBeforeWaiting | kCFRunLoopExit, 1, 0,
             ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
@@ -100,15 +92,6 @@ static BOOL alike(NSNotification *a, NSNotification *b, NSUInteger mask) {
                                 idle:activity == kCFRunLoopBeforeWaiting];
             });
     }
-    for (NSRunLoopMode mode in entry->_modes) CFRunLoopAddObserver(CFRunLoopGetMain(), _observer, CFS(mode));
+    for (NSRunLoopMode mode in entry->_modes) CFRunLoopAddObserver(CFRunLoopGetCurrent(), _observer, CFS(mode));
 }
-- (BOOL)_bn_isEmpty { return !_waiting.count; }
 @end
-
-void _bn_notification_queues_turn(NSRunLoopMode mode) {
-    NSMutableArray<NSNotificationQueue *> *queues = NSThread.currentThread.threadDictionary[waiting_queues];
-    for (NSNotificationQueue *queue in [queues copy]) {
-        [queue _bn_postInMode:mode idle:YES];
-        if ([queue _bn_isEmpty]) [queues removeObjectIdenticalTo:queue];
-    }
-}

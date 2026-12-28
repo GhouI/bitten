@@ -128,6 +128,7 @@ DX_FN(CFShow);
 static struct cf_object system_allocator = CF_STATIC(CF_ALLOCATOR, NULL);
 static struct cf_object malloc_allocator = CF_STATIC(CF_ALLOCATOR, NULL);
 static struct cf_object null_allocator = CF_STATIC(CF_ALLOCATOR, NULL);
+static struct cf_object use_context = CF_STATIC(CF_ALLOCATOR, NULL);
 static const void *d_kCFAllocatorDefault;
 const void *d_kCFAllocatorSystemDefault = &system_allocator;
 static const void *d_kCFAllocatorMalloc = &malloc_allocator;
@@ -138,15 +139,81 @@ DX_EXPORT("_kCFAllocatorMalloc", &d_kCFAllocatorMalloc);
 DX_EXPORT("_kCFAllocatorNull", &d_kCFAllocatorNull);
 CF_TYPE_ID(CFAllocator, CF_ALLOCATOR);
 
+/* An allocator of the program's own. It serves what the program asks it for
+ * and what it is to free; CF's own objects stay in malloc's memory. */
+struct allocator_context {
+    CFIndex version;
+    void *info;
+    const void *(*retain)(const void *);
+    void (*release)(const void *);
+    const struct cf_string *(*describe)(const void *);
+    void *(*allocate)(CFIndex size, unsigned long hint, void *info);
+    void *(*reallocate)(void *ptr, CFIndex size, unsigned long hint, void *info);
+    void (*deallocate)(void *ptr, void *info);
+    CFIndex (*preferred)(CFIndex size, unsigned long hint, void *info);
+};
+struct cf_custom_allocator {
+    struct cf_object base;
+    struct allocator_context context;
+};
+static void allocator_destroy(void *object) {
+    struct cf_custom_allocator *a = object;
+    if (a->context.release) a->context.release(a->context.info);
+}
+static const struct cf_ops allocator_ops = {.destroy = allocator_destroy};
+static const struct allocator_context *custom(const void *allocator) {
+    const struct cf_custom_allocator *a = allocator;
+    return a && a->base.ops == &allocator_ops ? &a->context : NULL;
+}
+static const void *d_kCFAllocatorUseContext = &use_context;
+DX_EXPORT("_kCFAllocatorUseContext", &d_kCFAllocatorUseContext);
+
+static const void *d_CFAllocatorCreate(const void *allocator, const struct allocator_context *context) {
+    struct cf_custom_allocator *a = context ? cf_alloc(NULL, sizeof *a, CF_ALLOCATOR, &allocator_ops) : NULL;
+    if (!a) return NULL;
+    a->context = *context;
+    if (context->retain) a->context.info = (void *)context->retain(context->info);
+    return a;
+}
+DX_FN(CFAllocatorCreate);
+static void d_CFAllocatorGetContext(const void *allocator, struct allocator_context *out) {
+    const struct allocator_context *c = custom(allocator);
+    if (c) *out = *c;
+    else memset(out, 0, sizeof *out);
+}
+DX_FN(CFAllocatorGetContext);
+
 static void *d_CFAllocatorAllocate(const void *allocator, CFIndex size, unsigned long hint) {
-    return allocator != d_kCFAllocatorNull && size > 0 ? malloc(size) : NULL;
+    const struct allocator_context *c = custom(allocator);
+    if (allocator == d_kCFAllocatorNull || size <= 0) return NULL;
+    return !c ? malloc((size_t)size) : c->allocate ? c->allocate(size, hint, c->info) : NULL;
 }
 DX_FN(CFAllocatorAllocate);
 
-static void d_CFAllocatorDeallocate(const void *allocator, void *ptr) {
-    if (allocator != d_kCFAllocatorNull) free(ptr);
+void d_CFAllocatorDeallocate(const void *allocator, void *ptr) {
+    const struct allocator_context *c = custom(allocator);
+    if (allocator == d_kCFAllocatorNull || !ptr) return;
+    if (!c) free(ptr);
+    else if (c->deallocate) c->deallocate(ptr, c->info);
 }
 DX_FN(CFAllocatorDeallocate);
+
+static void *d_CFAllocatorReallocate(const void *allocator, void *ptr, CFIndex size, unsigned long hint) {
+    const struct allocator_context *c = custom(allocator);
+    if (!ptr) return d_CFAllocatorAllocate(allocator, size, hint);
+    if (size <= 0) {
+        d_CFAllocatorDeallocate(allocator, ptr);
+        return NULL;
+    }
+    if (allocator == d_kCFAllocatorNull) return NULL;
+    return !c ? realloc(ptr, (size_t)size) : c->reallocate ? c->reallocate(ptr, size, hint, c->info) : NULL;
+}
+DX_FN(CFAllocatorReallocate);
+static CFIndex d_CFAllocatorGetPreferredSizeForSize(const void *allocator, CFIndex size, unsigned long hint) {
+    const struct allocator_context *c = custom(allocator);
+    return c && c->preferred && size > 0 ? c->preferred(size, hint, c->info) : size;
+}
+DX_FN(CFAllocatorGetPreferredSizeForSize);
 
 static const void *d_CFAllocatorGetDefault(void) { return d_kCFAllocatorSystemDefault; }
 DX_FN(CFAllocatorGetDefault);

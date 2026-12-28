@@ -49,7 +49,7 @@ enum { OP_MESSAGE = 1, OP_ROOT, OP_SIGNATURE };
 @interface NSRunLoop (BittenConnections)
 - (void)_bn_setCurrentMode:(NSString *)mode;
 @end
-BOOL _bn_runloop_mode_is_common(NSRunLoop *loop, NSString *mode);
+BOOL _bn_runloop_is_common(NSRunLoop *loop, NSString *mode);
 
 /* What waits on a connection's queue: a frame, or (nil data) the news that
  * the peer is gone, behind everything the peer still sent. */
@@ -784,7 +784,7 @@ static NSConnection *next_for_loop(NSRunLoop *loop, NSString *mode) {
         if (!mode) {
             if (c->_independent) continue;
         } else if (![c->_modes containsObject:mode] &&
-                   !([c->_modes containsObject:NSRunLoopCommonModes] && _bn_runloop_mode_is_common(loop, mode))) {
+                   !([c->_modes containsObject:NSRunLoopCommonModes] && _bn_runloop_is_common(loop, mode))) {
             continue;
         }
         best = c;

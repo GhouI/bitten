@@ -172,6 +172,16 @@ static NSMutableArray<NSColorList *> *color_lists(void) {
 }
 @end
 
+@implementation NSColor (BittenCatalog)
+/* The System catalog's names are the names of the class methods. */
++ (NSColor *)colorWithCatalogName:(NSString *)list colorName:(NSString *)name {
+    if (![list isEqualToString:@"System"]) return [[NSColorList colorListNamed:list] colorWithKey:name];
+    SEL get = NSSelectorFromString(name);
+    if (![name hasSuffix:@"Color"] || ![self respondsToSelector:get]) return nil;
+    return ((NSColor * (*)(id, SEL))objc_msgSend)(self, get);
+}
+@end
+
 /* ---- Bezier paths ---------------------------------------------------------- */
 
 /* NSBezierPathElement: move, line, curve, close. Quadratic curves come out

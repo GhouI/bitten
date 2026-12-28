@@ -46,6 +46,15 @@ struct dispatch_queue {
     unsigned suspended, qos, autorelease;
     int relative;
     bool concurrent, barrier_running, inactive;
+    struct dispatch_loop *loop; /* the thread that runs it, when one does */
+};
+/* A thread that drains queues of its own as its run loop turns: the main
+ * thread, and any other with a run loop. `fd` is readable while one of them
+ * has work. */
+struct dispatch_loop {
+    int fd;
+    bool signaled;
+    struct dispatch_loop *next;
 };
 
 struct dispatch_execution {
@@ -57,7 +66,9 @@ struct dispatch_execution {
 static struct dispatch_attr concurrent_attr = {
     .object = DISPATCH_STATIC_OBJECT(DISPATCH_ATTR), .concurrent = true,
 };
+static struct dispatch_loop main_loop = {.fd = -1}, *loops = &main_loop;
 static struct dispatch_queue main_queue = {
+    .loop = &main_loop,
     .object = DISPATCH_STATIC_OBJECT(DISPATCH_QUEUE), .label = "com.apple.main-thread",
     .qos = 0x21, .autorelease = AUTORELEASE_WORK_ITEM,
 };
@@ -67,6 +78,7 @@ static struct dispatch_queue main_queue = {
  * of it and the main queue's blocks, and one started from a main queue block
  * runs it too, though never another main queue block. */
 static struct dispatch_queue runloop_queue = {
+    .loop = &main_loop,
     .object = DISPATCH_STATIC_OBJECT(DISPATCH_QUEUE), .label = "com.apple.main-thread",
     .qos = 0x21, .autorelease = AUTORELEASE_WORK_ITEM, .concurrent = true,
 };
@@ -100,8 +112,6 @@ static struct dispatch_queue *pending_queues;
 static struct dispatch_attr *attrs;
 static uint64_t last_order;
 static size_t worker_count, idle_workers, worker_limit;
-static int main_fd = -1;
-static bool main_signaled;
 static _Thread_local struct dispatch_execution *current_execution;
 
 static void d_dispatch_retain(void *arg);
@@ -255,8 +265,8 @@ __attribute__((constructor(102))) static void init_queue_classes(void) {
 static void scheduler_init(void) {
     long cpus = sysconf(_SC_NPROCESSORS_ONLN);
     worker_limit = cpus > 64 ? (size_t)cpus : 64;
-    main_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (main_fd < 0) dx_fatal("dispatch: cannot create main queue eventfd: %s", strerror(errno));
+    main_loop.fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (main_loop.fd < 0) dx_fatal("dispatch: cannot create main queue eventfd: %s", strerror(errno));
 }
 
 static void ensure_scheduler(void) {
@@ -268,25 +278,26 @@ struct dispatch_queue *dispatch_default_queue(void) {
     return &global_queues[2];
 }
 
-static bool task_can_run(struct dispatch_queue *origin, struct dispatch_task *task, bool main) {
+/* `loop` is the thread asking, NULL for a worker. */
+static bool task_can_run(struct dispatch_queue *origin, struct dispatch_task *task, struct dispatch_loop *loop) {
     if (task->barrier && origin->running) return false;
-    bool uses_main = false;
+    struct dispatch_loop *home = NULL;
     for (struct dispatch_queue *q = origin; q; q = q->target) {
         if (q->suspended || q->inactive || q->barrier_running || (!q->concurrent && q->running))
             return false;
         if (q->head && q->head->barrier && q->head->order < task->order) return false;
-        if (q == &main_queue || q == &runloop_queue) uses_main = true;
+        if (q->loop) home = q->loop;
     }
-    return uses_main == main;
+    return home == loop;
 }
 
-static struct dispatch_queue **select_queue(bool main) {
+static struct dispatch_queue **select_queue(struct dispatch_loop *loop) {
     struct dispatch_queue **best = NULL;
     uint64_t first = UINT64_MAX;
     /* Pick the oldest eligible head without moving work off a suspended origin or target. */
     for (struct dispatch_queue **p = &pending_queues; *p; p = &(*p)->pending_next) {
         struct dispatch_task *task = (*p)->head;
-        if (task->order < first && task_can_run(*p, task, main)) {
+        if (task->order < first && task_can_run(*p, task, loop)) {
             first = task->order;
             best = p;
         }
@@ -294,20 +305,22 @@ static struct dispatch_queue **select_queue(bool main) {
     return best;
 }
 
-static void notify_main(void) {
-    if (main_signaled) return;
+static void notify_loop(struct dispatch_loop *loop) {
+    if (loop->signaled) return;
     uint64_t one = 1;
     ssize_t n;
-    do n = write(main_fd, &one, sizeof one); while (n < 0 && errno == EINTR);
-    if (n != sizeof one && errno != EAGAIN) dx_fatal("dispatch: main queue wakeup failed");
-    main_signaled = true;
+    do n = write(loop->fd, &one, sizeof one); while (n < 0 && errno == EINTR);
+    if (n != sizeof one && errno != EAGAIN) dx_fatal("dispatch: run loop wakeup failed");
+    loop->signaled = true;
 }
 
 static void *worker_main(void *arg);
 
 static void scheduler_wake(void) {
-    if (!main_signaled && select_queue(true)) notify_main();
-    if (!select_queue(false)) return;
+    if (!pending_queues) return;
+    for (struct dispatch_loop *loop = loops; loop; loop = loop->next)
+        if (!loop->signaled && select_queue(loop)) notify_loop(loop);
+    if (!select_queue(NULL)) return;
     if (idle_workers) {
         pthread_cond_signal(&worker_cond);
     } else if (worker_count < worker_limit) {
@@ -351,7 +364,8 @@ static void run_task(struct dispatch_queue **slot) {
 
     /* On the main thread with no queue's block running, the main queue is the
      * current one. */
-    current_execution = run.chain[run.count - 1] == &runloop_queue ? NULL : &run;
+    struct dispatch_queue *last = run.chain[run.count - 1];
+    current_execution = last->loop && last != &main_queue ? NULL : &run;
     unsigned autorelease = AUTORELEASE_INHERIT;
     for (size_t i = 0; i < run.count && !autorelease; ++i)
         autorelease = run.chain[i]->autorelease;
@@ -393,11 +407,11 @@ static void *worker_main(void *arg) {
     for (;;) {
         uint64_t expiry = dispatch_now(CLOCK_MONOTONIC) + 2 * DISPATCH_NSEC;
         struct dispatch_queue **slot;
-        while (!(slot = select_queue(false))) {
+        while (!(slot = select_queue(NULL))) {
             ++idle_workers;
             int werr = dispatch_cond_wait(&worker_cond, &scheduler_lock, expiry);
             --idle_workers;
-            if (werr == ETIMEDOUT && !(slot = select_queue(false))) {
+            if (werr == ETIMEDOUT && !(slot = select_queue(NULL))) {
                 --worker_count;
                 pthread_mutex_unlock(&scheduler_lock);
                 return NULL;
@@ -809,7 +823,7 @@ static void sync_submit(struct dispatch_queue *queue, void *context, dispatch_fu
     pthread_mutex_lock(&scheduler_lock);
     check_sync(queue);
     enqueue_tasks(queue, task, task);
-    struct dispatch_queue **slot = select_queue(false);
+    struct dispatch_queue **slot = select_queue(NULL);
     if (slot && *slot == queue && queue->head == task) {
         run_task(slot);
     } else {
@@ -856,33 +870,79 @@ DX_FN(dispatch_async_and_wait);
 
 int dx_dispatch_main_fd(void) {
     ensure_scheduler();
-    return main_fd;
+    return main_loop.fd;
 }
 
-/* Runs what was ready on the main queue when it was called; how many tasks
+/* Runs what was ready for a loop's thread when it was called; how many tasks
  * that was. Work queued meanwhile waits for the next call: a run loop source
  * that signals itself again must not keep the caller's loop from turning. */
-int dx_dispatch_main_drain(void) {
+static int drain(struct dispatch_loop *loop) {
     int ran = 0;
-    ensure_scheduler();
     pthread_mutex_lock(&scheduler_lock);
     uint64_t last = last_order;
     struct dispatch_queue **slot;
-    while ((slot = select_queue(true)) && (*slot)->head->order <= last) {
+    while ((slot = select_queue(loop)) && (*slot)->head->order <= last) {
         run_task(slot);
         ran++;
         pthread_mutex_lock(&scheduler_lock);
     }
-    if (main_signaled) {
+    if (loop->signaled) {
         uint64_t value;
         ssize_t result;
-        do result = read(main_fd, &value, sizeof value); while (result < 0 && errno == EINTR);
-        main_signaled = false;
+        do result = read(loop->fd, &value, sizeof value); while (result < 0 && errno == EINTR);
+        loop->signaled = false;
     }
-    if (select_queue(true)) notify_main();
+    if (select_queue(loop)) notify_loop(loop);
     pthread_mutex_unlock(&scheduler_lock);
     return ran;
 }
+int dx_dispatch_main_drain(void) {
+    ensure_scheduler();
+    return drain(&main_loop);
+}
+
+/* The queue behind another thread's run loop (Foundation's). Only that
+ * thread runs its work, by draining it. */
+static void loop_queue_dispose(struct dispatch_object *object) {
+    struct dispatch_queue *queue = (struct dispatch_queue *)object;
+    free(queue->loop);
+}
+static struct dispatch_queue *loop_queue_create(void) {
+    ensure_scheduler();
+    struct dispatch_queue *queue = dispatch_alloc(sizeof *queue);
+    queue->label = "";
+    queue->concurrent = true; /* a loop run from its own work runs more of it */
+    queue->autorelease = AUTORELEASE_WORK_ITEM;
+    queue->loop = dispatch_alloc(sizeof *queue->loop);
+    queue->loop->fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (queue->loop->fd < 0) dx_fatal("dispatch: cannot create a run loop's eventfd: %s", strerror(errno));
+    queue->object.finalizer_queue = dispatch_default_queue();
+    dispatch_object_init(&queue->object, DISPATCH_QUEUE, "OS_dispatch_queue_runloop", "OS_dispatch_queue", loop_queue_dispose);
+    pthread_mutex_lock(&scheduler_lock);
+    queue->loop->next = main_loop.next;
+    main_loop.next = queue->loop;
+    pthread_mutex_unlock(&scheduler_lock);
+    return queue;
+}
+DX_EXPORT("__bn_dispatch_loop_queue_create", loop_queue_create);
+static int loop_queue_fd(struct dispatch_queue *queue) { return queue->loop->fd; }
+DX_EXPORT("__bn_dispatch_loop_queue_fd", loop_queue_fd);
+static int loop_queue_drain(struct dispatch_queue *queue) { return drain(queue->loop); }
+DX_EXPORT("__bn_dispatch_loop_queue_drain", loop_queue_drain);
+/* The thread has ended: what is still queued never runs. */
+static void loop_queue_close(struct dispatch_queue *queue) {
+    pthread_mutex_lock(&scheduler_lock);
+    for (struct dispatch_loop **l = &loops; *l; l = &(*l)->next)
+        if (*l == queue->loop) {
+            *l = queue->loop->next;
+            break;
+        }
+    close(queue->loop->fd);
+    queue->loop->fd = -1;
+    pthread_mutex_unlock(&scheduler_lock);
+    dispatch_object_release(queue);
+}
+DX_EXPORT("__bn_dispatch_loop_queue_close", loop_queue_close);
 /* The same for Foundation's run loop, which reports whether it handled
  * anything. */
 DX_EXPORT("__bn_dispatch_main_drain", dx_dispatch_main_drain);

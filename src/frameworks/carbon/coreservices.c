@@ -672,3 +672,15 @@ static double d_GetCurrentEventTime(void) { return (double)d_UpTime() / 1e9; }
 DX_FN(GetCurrentEventTime);
 static double d_GetEventTime(void *event) { return event ? d_GetCurrentEventTime() : 0; }
 DX_FN(GetEventTime);
+
+/* ---- URL schemes and the zoom of the accessibility settings ---- */
+
+/* Which application opens a scheme's URLs is the host's to say. */
+static OSStatus d_LSSetDefaultHandlerForURLScheme(const struct cf_string *scheme, const struct cf_string *bundle) {
+    return scheme && bundle ? kLSUnknownErr : paramErr;
+}
+DX_FN(LSSetDefaultHandlerForURLScheme);
+static uint8_t d_UAZoomEnabled(void) { return 0; }
+DX_FN(UAZoomEnabled);
+static OSStatus d_UAZoomChangeFocus(const void *focus, const void *highlight, uint32_t type) { return 0; }
+DX_FN(UAZoomChangeFocus);

@@ -126,6 +126,7 @@ static void d_res_9_nclose(void *state) {
     pthread_mutex_unlock(&resolver_locks[bucket]);
 }
 DX_FN(res_9_nclose);
+DX_EXPORT("_res_9_ndestroy", d_res_9_nclose); /* a state owns nothing beyond what closing it frees */
 
 static int resolver_query(void *state, const char *name, int cls, int type,
                           unsigned char *answer, int length, int search) {

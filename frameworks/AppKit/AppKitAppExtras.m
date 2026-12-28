@@ -104,19 +104,3 @@ PROPERTY(NSNumber *, _bn_delay, _bn_setDelay, OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 - (id)pasteboardPropertyListForType:(NSString *)type { return _fileType; }
 @end
 
-@interface NSSliderTouchBarItem : NSTouchBarItem
-@property (strong) NSSlider *slider;
-@property (copy) NSString *label, *customizationLabel;
-@property (weak) id target;
-@property SEL action;
-@property double doubleValue;
-@end
-@implementation NSSliderTouchBarItem
-- (instancetype)initWithIdentifier:(NSTouchBarItemIdentifier)identifier {
-    if ((self = [super initWithIdentifier:identifier])) _slider = [[NSSlider alloc] initWithFrame:NSMakeRect(0, 0, 160, 22)];
-    return self;
-}
-- (NSView *)view { return _slider; }
-- (double)doubleValue { return _slider.doubleValue; }
-- (void)setDoubleValue:(double)v { _slider.doubleValue = v; }
-@end

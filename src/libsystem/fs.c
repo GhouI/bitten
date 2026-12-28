@@ -104,6 +104,7 @@ static int d_creat(const char *path, int mode) {
 DX_FN(creat);
 
 __attribute__((weak)) void dx_fd_closed(int fd) { (void)fd; }
+void dx_fd_duplicated(int from, int to); /* kqueue.c */
 
 static int d_close(int fd) {
     dx_fd_closed(fd);
@@ -146,9 +147,16 @@ static int d_truncate(const char *path, off_t len) {
     return DX_RET(truncate(P(path), len));
 }
 DX_FN(truncate);
-static int d_dup(int fd) { return DX_RET(dup(fd)); }
+static int duplicated(int from, int to) {
+    dx_fd_duplicated(from, to);
+    return DX_RET(to);
+}
+static int d_dup(int fd) { return duplicated(fd, dup(fd)); }
 DX_FN(dup);
-static int d_dup2(int a, int b) { return DX_RET(dup2(a, b)); }
+static int d_dup2(int a, int b) {
+    if (a != b && fcntl(a, F_GETFD) >= 0) dx_fd_closed(b);
+    return duplicated(a, dup2(a, b));
+}
 DX_FN(dup2);
 static int d_pipe(int fds[2]) { return DX_RET(pipe(fds)); }
 DX_FN(pipe);
@@ -176,8 +184,8 @@ static short lock_type_from_host(short h) { return h == F_RDLCK ? 1 : h == F_WRL
 
 static int d_fcntl(int fd, int cmd, long arg) {
     switch (cmd) {
-    case 0: return DX_RET(fcntl(fd, F_DUPFD, (int)arg));
-    case 67: return DX_RET(fcntl(fd, F_DUPFD_CLOEXEC, (int)arg));
+    case 0: return duplicated(fd, fcntl(fd, F_DUPFD, (int)arg));
+    case 67: return duplicated(fd, fcntl(fd, F_DUPFD_CLOEXEC, (int)arg));
     case 1: return DX_RET(fcntl(fd, F_GETFD));
     case 2: return DX_RET(fcntl(fd, F_SETFD, (int)arg));
     case 3: {

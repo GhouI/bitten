@@ -94,18 +94,12 @@ static void pick_cmap(struct ttf *f) {
     }
 }
 
-struct ttf *ttf_open(const char *path, int index) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return NULL;
-    struct stat st;
-    if (fstat(fd, &st) || st.st_size < 12) { close(fd); return NULL; }
-    void *map = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
-    close(fd);
-    if (map == MAP_FAILED) return NULL;
+/* The face at `index` of the font file mapped at `map`, which it owns. */
+static struct ttf *parse(void *map, size_t size, int index, const char *path) {
     struct ttf *f = calloc(1, sizeof *f);
-    if (!f) { munmap(map, (size_t)st.st_size); return NULL; }
+    if (!f) { munmap(map, size); return NULL; }
     f->data = map;
-    f->size = (size_t)st.st_size;
+    f->size = size;
     uint32_t tag = u32(f->data);
     if (tag == TAG('t', 't', 'c', 'f')) {
         if (!in(f, 12, 4) || (uint32_t)index >= u32(f->data + 8) || !in(f, 12 + 4u * (uint32_t)index, 4)) goto fail;
@@ -169,12 +163,29 @@ struct ttf *ttf_open(const char *path, int index) {
     read_name(f, 17, typo, sizeof typo);
     if (typo[0]) snprintf(f->style, sizeof f->style, "%.63s", typo);
     if (!f->family[0]) goto fail;
-    f->path = strdup(path);
+    f->path = path ? strdup(path) : NULL;
     return f;
 fail:
     munmap(f->data, f->size);
     free(f);
     return NULL;
+}
+
+struct ttf *ttf_open(const char *path, int index) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) || st.st_size < 12) { close(fd); return NULL; }
+    void *map = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    return map == MAP_FAILED ? NULL : parse(map, (size_t)st.st_size, index, path);
+}
+struct ttf *ttf_open_data(const void *bytes, size_t size, int index) {
+    if (!bytes || size < 12) return NULL;
+    void *map = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (map == MAP_FAILED) return NULL;
+    memcpy(map, bytes, size);
+    return parse(map, size, index, NULL);
 }
 
 void ttf_close(struct ttf *f) {

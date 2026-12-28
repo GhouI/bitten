@@ -17,6 +17,7 @@ struct cf_string {
     Boolean mutable;
     size_t capacity;   /* bytes allocated for a mutable string's appends (0: just size + 1) */
     void *owned_buf;   /* caller buffer adopted by *NoCopy constructors */
+    const void *owned_by; /* the allocator that frees it, retained */
 };
 
 static uint32_t utf8_next(const char **cursor, const char *end) {
@@ -49,7 +50,8 @@ static uint32_t utf8_next(const char **cursor, const char *end) {
 static void string_destroy(void *object) {
     struct cf_string *s = object;
     free(s->bytes);
-    free(s->owned_buf);
+    if (s->owned_buf) d_CFAllocatorDeallocate(s->owned_by, s->owned_buf);
+    if (s->owned_by) d_CFRelease(s->owned_by);
 }
 static Boolean string_equal(const void *left, const void *right) {
     const struct cf_string *a = left, *b = right;
@@ -233,11 +235,16 @@ struct cf_string *d_CFStringCreateWithBytes(const void *allocator, const uint8_t
 }
 DX_FN(CFStringCreateWithBytes);
 
+static void adopt(struct cf_string *s, const void *buffer, const void *deallocator) {
+    if (!s || !buffer) return;
+    s->owned_buf = (void *)buffer;
+    s->owned_by = deallocator ? d_CFRetain(deallocator) : NULL;
+}
 static struct cf_string *d_CFStringCreateWithBytesNoCopy(const void *allocator, const uint8_t *bytes,
                                                          CFIndex length, CFStringEncoding encoding,
                                                          Boolean external, const void *deallocator) {
     struct cf_string *s = d_CFStringCreateWithBytes(allocator, bytes, length, encoding, external);
-    if (s && bytes && deallocator != d_kCFAllocatorNull) s->owned_buf = (void *)bytes;
+    adopt(s, bytes, deallocator);
     return s;
 }
 DX_FN(CFStringCreateWithBytesNoCopy);
@@ -255,7 +262,7 @@ static struct cf_string *d_CFStringCreateWithCharactersNoCopy(const void *alloca
                                                               const uint16_t *characters, CFIndex length,
                                                               const void *deallocator) {
     struct cf_string *s = d_CFStringCreateWithCharacters(allocator, characters, length);
-    if (s && characters && deallocator != d_kCFAllocatorNull) s->owned_buf = (void *)characters;
+    adopt(s, characters, deallocator);
     return s;
 }
 DX_FN(CFStringCreateWithCharactersNoCopy);

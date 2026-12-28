@@ -18,15 +18,24 @@ static inline CFStringRef CFS(NSString *s) { return (__bridge CFStringRef)s; }
 /* Run loop internals shared by NSRunLoop.m and CFRunLoop.m. The main run
  * loop's own work goes to a queue beside the main one (dispatch/queue.c). */
 dispatch_queue_t _bn_dispatch_runloop_queue(void);
-extern int _bn_runloop_nonsources, _bn_runloop_sources;
 void _bn_runloop_note_nonsource(void);
+/* What CFRunLoop calls added to a loop (CFRunLoop.m). */
+@class __NSCFRunLoopObserver, __NSCFRunLoopTimer, __NSCFRunLoopSource;
+@interface BNLoopItems : NSObject {
+  @public
+    NSMutableArray<__NSCFRunLoopObserver *> *_observers, *_commonObservers;
+    NSMutableArray<__NSCFRunLoopTimer *> *_timers, *_commonTimers;
+    NSMutableArray<__NSCFRunLoopSource *> *_sources, *_commonSources;
+}
+@end
 /* Whether a mode is one of the loop's common modes. */
 BOOL _bn_runloop_is_common(NSRunLoop *loop, NSString *mode);
-/* A background loop's turn, for the thread's notification queues (NSNotificationQueue.m). */
-void _bn_notification_queues_turn(NSRunLoopMode mode);
 @interface NSRunLoop (BittenRunLoop)
 - (CFRunLoopRunResult)_bn_runMode:(NSRunLoopMode)mode until:(NSDate *)limit once:(BOOL)once;
 - (void)_bn_stop;
+- (dispatch_queue_t)_bn_queue;
+- (BNLoopItems *)_bn_items;    /* CFRunLoop's observers, timers and sources */
+- (void)_bn_noteSource;
 - (void)_bn_wake;
 @end
 

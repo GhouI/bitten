@@ -456,6 +456,7 @@ int dx_objc_stub_message(Class cls, int meta, SEL sel) {
     return 1;
 }
 
+static void selector_dump(void);
 static id unrecognized(id self, SEL sel) {
     Class cls = objc_class_of(self);
     int meta = class_realized(cls) && class_is_meta(cls);
@@ -513,6 +514,9 @@ void dx_objc_forward_frame(const uint64_t *gp, const uint64_t *xmm,
         }
     }
 
+    static _Atomic int dumped;
+    if (!dumped++) selector_dump();
+    if (dx_objc_stub_message(named, meta, sel)) return;
     if (sel != SEL_doesNotRecognizeSelector) {
         IMP dnr = class_lookup_imp(cls, SEL_doesNotRecognizeSelector);
         if (dnr) {
@@ -849,7 +853,8 @@ static int by_live(const void *a, const void *b) {
     long x = ((const struct alloc_count *)a)->live, y = ((const struct alloc_count *)b)->live;
     return x < y ? 1 : x > y ? -1 : 0;
 }
-/* BITTEN_SELECTOR_DUMP=path: with each report, every method name some
+/* BITTEN_SELECTOR_DUMP=path: with each report, and at the first selector
+ * nobody implements, every method name some
  * class implements ("-name" for instances, "+name" for classes), one per
  * line, for comparing with the selectors a program sends
  * (tools/selector-audit.py). */

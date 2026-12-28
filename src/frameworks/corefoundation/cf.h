@@ -87,9 +87,14 @@ extern const void *d_kCFAllocatorSystemDefault;
 extern const void *d_kCFBooleanTrue;
 extern const void *d_kCFBooleanFalse;
 
+/* What an object made with `allocator` names as its own: never one the
+ * program made, which holds none of the object's memory. */
 static inline const void *cf_allocator(const void *allocator) {
-    return allocator ? allocator : d_kCFAllocatorSystemDefault;
+    const struct cf_object *a = allocator;
+    return a && !a->ops ? a : d_kCFAllocatorSystemDefault;
 }
+/* Frees memory handed over with the allocator that made it (cf.c). */
+void d_CFAllocatorDeallocate(const void *allocator, void *ptr);
 
 static inline void *cf_alloc(const void *allocator, size_t size, CFTypeID type,
                              const struct cf_ops *ops) {

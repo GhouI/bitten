@@ -987,6 +987,21 @@ static int expand(const char *name, const char *prefix, const char *with, char *
     return 1;
 }
 
+/* A framework named without a version (X.framework/X) or by its current one:
+ * bitten's own have no symbolic links to the one version they have. */
+static int try_framework(const char *name, char *out) {
+    const char *leaf = strrchr(name, '/'), *dot = strstr(name, ".framework/");
+    if (!leaf || !dot) return 0;
+    const char *rest = dot + strlen(".framework");
+    if (rest != leaf && strncmp(rest, "/Versions/Current/", 18)) return 0;
+    char cand[PATH_MAX];
+    for (char version = 'A'; version <= 'E'; version++) {
+        snprintf(cand, sizeof cand, "%.*s/Versions/%c%s", (int)(rest - name), name, version, leaf);
+        if (try_macho(cand, out)) return 1;
+    }
+    return 0;
+}
+
 /* Find the Mach-O file for an install name; 0 if none (shim-provided). */
 static int resolve_dylib_path(struct dx_image *from, const char *name, char *out) {
     char cand[PATH_MAX], tmp[PATH_MAX];
@@ -1034,7 +1049,7 @@ static int resolve_dylib_path(struct dx_image *from, const char *name, char *out
             free(sdir);
         }
     } else {
-        ok = try_macho(name, out);
+        ok = try_macho(name, out) || try_framework(name, out);
     }
     free(ldir);
     free(edir);

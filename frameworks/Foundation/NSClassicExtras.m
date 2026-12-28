@@ -99,3 +99,9 @@ static NSString *normalized(NSString *s, int form) {
 - (NSURL *)filePathURL { return self.isFileURL ? self : nil; }
 - (NSURL *)fileReferenceURL { return self.isFileURL && [self checkResourceIsReachableAndReturnError:NULL] ? self : nil; }
 @end
+
+/* -performSelector:target:argument:order:modes: messages are the target's
+ * to cancel here, as delayed ones are. */
+@implementation NSRunLoop (BittenCancel)
+- (void)cancelPerformSelectorsWithTarget:(id)target { [NSObject cancelPreviousPerformRequestsWithTarget:target]; }
+@end
