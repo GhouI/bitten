@@ -64,4 +64,7 @@ __attribute__((constructor)) static void bn_install_handlers(void) {
 - (void)raise { @throw self; }
 - (id)copyWithZone:(NSZone *)zone { return self; }
 - (NSString *)description { return _reason ?: _name; }
++ (void)raise:(NSExceptionName)name format:(NSString *)format arguments:(va_list)args {
+    [[NSException exceptionWithName:name reason:[[NSString alloc] initWithFormat:format arguments:args] userInfo:nil] raise];
+}
 @end

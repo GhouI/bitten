@@ -6,6 +6,9 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+NSString *const NSFileExtensionHidden = @"NSFileExtensionHidden";
+NSString *const NSFileBusy = @"NSFileBusy";
+
 NSFileAttributeKey const NSFileSize = @"NSFileSize";
 NSFileAttributeKey const NSFileType = @"NSFileType";
 NSFileAttributeKey const NSFileHFSCreatorCode = @"NSFileHFSCreatorCode";
@@ -542,6 +545,9 @@ static const char *FS(NSString *path) { return path.fileSystemRepresentation; }
     }
     if (!out.count) [out addObject:[NSURL fileURLWithPath:@"/" isDirectory:YES]];
     return out;
+}
+- (BOOL)changeFileAttributes:(NSDictionary *)attributes atPath:(NSString *)path {
+    return [self setAttributes:attributes ofItemAtPath:path error:NULL];
 }
 @end
 

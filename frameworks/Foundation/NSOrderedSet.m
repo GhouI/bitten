@@ -7,7 +7,6 @@
 - (NSArray *)objectsAtIndexes:(NSIndexSet *)indexes;
 - (void)enumerateObjectsWithOptions:(NSUInteger)options usingBlock:(void (^)(id, NSUInteger, BOOL *))block;
 - (NSIndexSet *)indexesOfObjectsPassingTest:(BOOL (^)(id, NSUInteger, BOOL *))test;
-- (NSArray *)sortedArrayUsingDescriptors:(NSArray *)descriptors;
 - (NSArray *)filteredArrayUsingPredicate:(id)predicate;
 @end
 

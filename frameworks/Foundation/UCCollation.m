@@ -11,7 +11,7 @@ typedef uint32_t UCCollationValue;
 enum { kCaseInsensitive = 1 << 3, kDiacriticInsensitive = 1 << 4, kPunctuationSignificant = 1 << 15, kDigitsAsNumber = 1 << 17 };
 enum { paramErr = -50, kUCOutputBufferTooSmall = -25340 };
 
-@interface NSString (BittenNormal) /* NSClassicExtras.m */
+@interface NSString (BittenNormal) /* NSString.m */
 - (NSString *)decomposedStringWithCanonicalMapping;
 @end
 

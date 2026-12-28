@@ -757,7 +757,7 @@ internal func _bitten_cyrillicToLatin(_ s: String) -> String {
 }
 
 /// -[NSString precomposedStringWithCanonicalMapping] and its three siblings
-/// (NSClassicExtras.m): the caller frees the result.
+/// (NSString.m): the caller frees the result.
 @_cdecl("_bn_normalize")
 public func _bnNormalize(_ s: UnsafePointer<CChar>, _ form: Int32) -> UnsafeMutablePointer<CChar>? {
   return strdup(_bitten_normalize(String(cString: s), form: Int(form)))

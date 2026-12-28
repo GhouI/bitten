@@ -89,4 +89,5 @@ static size_t size_of_type(const char *type) {
     return [self valueWithBytes:&p objCType:"^v"];
 }
 + (NSValue *)valueWithRange:(NSRange)range { return [self valueWithBytes:&range objCType:"{_NSRange=QQ}"]; }
++ (NSValue *)value:(const void *)value withObjCType:(const char *)type { return [self valueWithBytes:value objCType:type]; }
 @end

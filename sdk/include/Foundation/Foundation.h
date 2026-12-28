@@ -2242,7 +2242,7 @@ NS_SWIFT_NAME(ListFormatter)
 @property (null_resettable, copy) NSLocale *locale;
 @end
 
-/* ---- date, byte-count, components and relative formatters (NSDateFormatter.m) ---- */
+/* ---- date, byte-count, components and relative formatters ---- */
 typedef NS_ENUM(NSInteger, NSFormattingContext) {
     NSFormattingContextUnknown = 0, NSFormattingContextDynamic = 1, NSFormattingContextStandalone = 2,
     NSFormattingContextListItem = 3, NSFormattingContextBeginningOfSentence = 4, NSFormattingContextMiddleOfSentence = 5,
@@ -2532,7 +2532,7 @@ NS_SWIFT_NAME(RelativeDateTimeFormatter)
 - (NSString *)localizedStringForDate:(NSDate *)date relativeToDate:(NSDate *)referenceDate;
 @end
 
-/* ---- regular expressions and text checking (NSRegularExpression.m) ---- */
+/* ---- regular expressions and text checking ---- */
 typedef NS_OPTIONS(uint64_t, NSTextCheckingType) {
     NSTextCheckingTypeOrthography = 1ULL << 0, NSTextCheckingTypeSpelling = 1ULL << 1,
     NSTextCheckingTypeGrammar = 1ULL << 2, NSTextCheckingTypeDate = 1ULL << 3, NSTextCheckingTypeAddress = 1ULL << 4,
@@ -2603,7 +2603,7 @@ typedef NS_OPTIONS(NSUInteger, NSMatchingFlags) {
 @property (readonly) NSTextCheckingTypes checkingTypes;
 @end
 
-/* ---- XML: the event-driven parser and the node tree (NSXML.m) ---- */
+/* ---- XML: the event-driven parser and the node tree ---- */
 extern NSString *const NSXMLParserErrorDomain NS_SWIFT_NAME(XMLParser.errorDomain);
 typedef NS_ENUM(NSInteger, NSXMLParserError) {
     NSXMLParserInternalError = 1, NSXMLParserOutOfMemoryError = 2, NSXMLParserDocumentStartError = 3,

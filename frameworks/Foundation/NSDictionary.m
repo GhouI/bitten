@@ -209,6 +209,7 @@ static id freeze(id self, CFMutableDictionaryRef table) {
     [s appendString:@"\n}"];
     return s;
 }
+- (unsigned long long)fileSize { return [self[NSFileSize] unsignedLongLongValue]; }
 @end
 
 @implementation NSMutableDictionary (Foundation)

@@ -503,6 +503,16 @@ static NSString *const kBookmarkPrefix = @"bitten-bookmark:";
 }
 - (id)copyWithZone:(NSZone *)zone { return self; }
 - (NSString *)description { return self.absoluteString; }
++ (NSURL *)fileURLWithPathComponents:(NSArray<NSString *> *)parts {
+    return parts.count ? [NSURL fileURLWithPath:[NSString pathWithComponents:parts]] : nil;
+}
+- (NSString *)relativeString { return self.absoluteString; }
+- (BOOL)hasDirectoryPath { return [self.absoluteString hasSuffix:@"/"]; }
+- (void)removeCachedResourceValueForKey:(NSString *)key {}
+/* File-reference URLs (file:///.file/id=...) are never made here. */
+- (BOOL)isFileReferenceURL { return NO; }
+- (NSURL *)filePathURL { return self.isFileURL ? self : nil; }
+- (NSURL *)fileReferenceURL { return self.isFileURL && [self checkResourceIsReachableAndReturnError:NULL] ? self : nil; }
 @end
 
 /* URL resource keys: their values are their names. */
