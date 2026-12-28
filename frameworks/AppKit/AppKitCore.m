@@ -967,8 +967,13 @@ static const char kMainKey;
 - (void)activateIgnoringOtherApps:(BOOL)flag { [self activate]; }
 - (void)activate {
     if (_active) return;
-    [self _post:NSApplicationWillBecomeActiveNotification];
     _active = YES;
+    /* The window server announces it, on a later turn: an app that is still
+     * building itself when it asks must not hear of it yet. */
+    dispatch_async(dispatch_get_main_queue(), ^{ [self _bn_announceActivation]; });
+}
+- (void)_bn_announceActivation {
+    [self _post:NSApplicationWillBecomeActiveNotification];
     if ([_delegate respondsToSelector:@selector(applicationDidBecomeActive:)])
         [_delegate applicationDidBecomeActive:[NSNotification notificationWithName:NSApplicationDidBecomeActiveNotification
                                                                             object:self userInfo:nil]];

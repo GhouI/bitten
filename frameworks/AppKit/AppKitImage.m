@@ -53,7 +53,9 @@ void bn_draw_symbol(CGContextRef c, const char *name, double x, double y, double
     unsigned char *_data;
     BOOL _ownsData;
     NSInteger _bytesPerRow, _bitsPerPixel, _samplesPerPixel, _bitsPerSample;
+    NSUInteger _format; /* kAlphaFirst... */
 }
+enum { kAlphaFirst = 1 << 0, kAlphaStraight = 1 << 1, kLittle32 = 1 << 9 }; /* NSBitmapFormat */
 - (instancetype)initWithCGImage:(CGImageRef)cgImage {
     if ((self = [super init])) {
         _image = CGImageRetain(cgImage);
@@ -72,6 +74,16 @@ void bn_draw_symbol(CGContextRef c, const char *name, double x, double y, double
                          samplesPerPixel:(NSInteger)spp hasAlpha:(BOOL)alpha isPlanar:(BOOL)planar
                           colorSpaceName:(NSString *)space bytesPerRow:(NSInteger)rowBytes
                             bitsPerPixel:(NSInteger)pixelBits {
+    return [self initWithBitmapDataPlanes:planes pixelsWide:width pixelsHigh:height bitsPerSample:bps samplesPerPixel:spp
+                                 hasAlpha:alpha isPlanar:planar colorSpaceName:space bitmapFormat:0 bytesPerRow:rowBytes
+                             bitsPerPixel:pixelBits];
+}
+- (instancetype)initWithBitmapDataPlanes:(unsigned char **)planes pixelsWide:(NSInteger)width
+                              pixelsHigh:(NSInteger)height bitsPerSample:(NSInteger)bps
+                         samplesPerPixel:(NSInteger)spp hasAlpha:(BOOL)alpha isPlanar:(BOOL)planar
+                          colorSpaceName:(NSString *)space bitmapFormat:(NSUInteger)format
+                             bytesPerRow:(NSInteger)rowBytes bitsPerPixel:(NSInteger)pixelBits {
+    if (format & ~(NSUInteger)(kAlphaFirst | kAlphaStraight | kLittle32)) return nil;
     if (width <= 0 || height <= 0 || bps != 8 || planar || spp < 1 || spp > 4) return nil;
     if (!pixelBits) pixelBits = bps * spp;
     if (pixelBits != 8 * spp && !(pixelBits == 32 && spp == 3)) return nil;
@@ -85,6 +97,7 @@ void bn_draw_symbol(CGContextRef c, const char *name, double x, double y, double
         _samplesPerPixel = spp;
         _bitsPerPixel = pixelBits;
         _bytesPerRow = rowBytes;
+        _format = format;
         if (planes && planes[0]) {
             _data = planes[0];
         } else {
@@ -112,6 +125,7 @@ void bn_draw_symbol(CGContextRef c, const char *name, double x, double y, double
 - (NSInteger)bitsPerSample { return _bitsPerSample; }
 - (NSInteger)samplesPerPixel { return _samplesPerPixel; }
 - (NSInteger)bitsPerPixel { return _bitsPerPixel; }
+- (NSUInteger)bitmapFormat { return _format; }
 - (BOOL)isPlanar { return NO; }
 - (NSInteger)numberOfPlanes { return 1; }
 - (NSString *)colorSpaceName { return NSDeviceRGBColorSpace; }
@@ -145,8 +159,13 @@ void bn_draw_symbol(CGContextRef c, const char *name, double x, double y, double
 - (NSInteger)bytesPerPlane { return self.bytesPerRow * self.pixelsHigh; }
 /* How CoreGraphics reads the pixels. */
 - (CGBitmapInfo)_bn_bitmapInfo {
-    if (self.hasAlpha) return (CGBitmapInfo)kCGImageAlphaPremultipliedLast;
-    return (CGBitmapInfo)(_bitsPerPixel == 32 ? kCGImageAlphaNoneSkipLast : kCGImageAlphaNone);
+    BOOL first = (_format & kAlphaFirst) != 0, straight = (_format & kAlphaStraight) != 0;
+    CGBitmapInfo order = _format & kLittle32 ? kCGBitmapByteOrder32Little : 0;
+    if (self.hasAlpha)
+        return order | (CGBitmapInfo)(straight ? (first ? kCGImageAlphaFirst : kCGImageAlphaLast)
+                                               : (first ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaPremultipliedLast));
+    if (_bitsPerPixel != 8 * (_samplesPerPixel < 3 ? 2 : 4)) return kCGImageAlphaNone;
+    return order | (CGBitmapInfo)(first ? kCGImageAlphaNoneSkipFirst : kCGImageAlphaNoneSkipLast);
 }
 - (CGImageRef)CGImage {
     if (!_data) return _image;
@@ -158,9 +177,7 @@ void bn_draw_symbol(CGContextRef c, const char *name, double x, double y, double
     CFRelease(bytes);
     CGColorSpaceRef space = _samplesPerPixel < 3 ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB();
     _image = CGImageCreate((size_t)self.pixelsWide, h, 8, (size_t)_bitsPerPixel, (size_t)_bytesPerRow, space,
-                           _samplesPerPixel < 3 ? (CGBitmapInfo)(self.hasAlpha ? kCGImageAlphaPremultipliedLast : kCGImageAlphaNone)
-                                                : self._bn_bitmapInfo,
-                           provider, NULL, false, kCGRenderingIntentDefault);
+                           self._bn_bitmapInfo, provider, NULL, false, kCGRenderingIntentDefault);
     CGColorSpaceRelease(space);
     CGDataProviderRelease(provider);
     return _image;
@@ -171,14 +188,19 @@ void bn_draw_symbol(CGContextRef c, const char *name, double x, double y, double
     unsigned char *d = self.bitmapData;
     if (!d || x < 0 || y < 0 || x >= self.pixelsWide || y >= self.pixelsHigh) return nil;
     const unsigned char *p = d + y * _bytesPerRow + x * (_bitsPerPixel / 8);
-    if (_samplesPerPixel < 3) {
-        CGFloat a = self.hasAlpha ? p[1] / 255.0 : 1;
-        return [NSColor colorWithWhite:(a > 0 ? p[0] / 255.0 / (self.hasAlpha ? a : 1) : 0) alpha:a];
+    /* Where each sample is: the alpha before or after the colours, and the
+     * bytes of a little-endian pixel backwards. */
+    int colours = _samplesPerPixel < 3 ? 1 : 3, bytes = (int)_bitsPerPixel / 8;
+    int lead = (_format & kAlphaFirst) && bytes > colours ? 1 : 0;
+    CGFloat v[4];
+    for (int i = 0; i <= colours && i < bytes; i++) {
+        int at = i == colours ? (lead ? 0 : colours) : lead + i;
+        v[i] = p[_format & kLittle32 ? bytes - 1 - at : at] / 255.0;
     }
-    CGFloat a = self.hasAlpha ? p[3] / 255.0 : 1;
-    CGFloat k = self.hasAlpha && a > 0 ? 1 / a : 1;
-    return [NSColor colorWithSRGBRed:fmin(1, p[0] / 255.0 * k) green:fmin(1, p[1] / 255.0 * k)
-                                blue:fmin(1, p[2] / 255.0 * k) alpha:a];
+    CGFloat a = self.hasAlpha ? v[colours] : 1;
+    CGFloat k = self.hasAlpha && !(_format & kAlphaStraight) && a > 0 ? 1 / a : 1;
+    if (colours == 1) return [NSColor colorWithWhite:fmin(1, v[0] * k) alpha:a];
+    return [NSColor colorWithSRGBRed:fmin(1, v[0] * k) green:fmin(1, v[1] * k) blue:fmin(1, v[2] * k) alpha:a];
 }
 
 static void png_put32(NSMutableData *d, uint32_t v) {

@@ -150,6 +150,9 @@ static void make_current_key(void) { pthread_key_create(&current_key, release_cu
     c->_flipped = flipped;
     return c;
 }
++ (NSGraphicsContext *)graphicsContextWithGraphicsPort:(void *)port flipped:(BOOL)flipped {
+    return port ? [self graphicsContextWithCGContext:port flipped:flipped] : nil;
+}
 - (void)dealloc {
     if (_cg) CFRelease(_cg);
 }
@@ -211,13 +214,16 @@ static CGContextRef current_cg(void) { return [NSGraphicsContext currentContext]
     [self setFill];
     [self setStroke];
 }
+- (NSImage *)patternImage { return nil; }
 - (void)setFill {
     CGContextRef c = current_cg();
-    if (c) CGContextSetRGBFillColor(c, self.redComponent, self.greenComponent, self.blueComponent, self.alphaComponent);
+    if (c && self.patternImage) CGContextSetFillColorWithColor(c, self.CGColor);
+    else if (c) CGContextSetRGBFillColor(c, self.redComponent, self.greenComponent, self.blueComponent, self.alphaComponent);
 }
 - (void)setStroke {
     CGContextRef c = current_cg();
-    if (c) CGContextSetRGBStrokeColor(c, self.redComponent, self.greenComponent, self.blueComponent, self.alphaComponent);
+    if (c && self.patternImage) CGContextSetStrokeColorWithColor(c, self.CGColor);
+    else if (c) CGContextSetRGBStrokeColor(c, self.redComponent, self.greenComponent, self.blueComponent, self.alphaComponent);
 }
 /* Made once per colour and kept with it (colours are immutable). */
 - (CGColorRef)CGColor {
@@ -247,7 +253,8 @@ static CGContextRef current_cg(void) { return [NSGraphicsContext currentContext]
 
 void NSRectFill(NSRect r) {
     CGContextRef c = current_cg();
-    if (c) CGContextFillRect(c, r);
+    if (!c) return;
+    CGContextFillRect(c, r);
 }
 /* AppKit's compositing operations as CoreGraphics blend modes. */
 int bn_blend_mode_for_operation(NSCompositingOperation op) {
@@ -292,12 +299,16 @@ void NSEraseRect(NSRect r) {
     NSLineCapStyle _cap;
     NSLineJoinStyle _join;
     NSUInteger _winding; /* NSWindingRule: 0 non-zero, 1 even-odd */
+    CGFloat _miter, _dash[16], _dashPhase, _flatness;
+    NSInteger _dashCount;
 }
 + (NSBezierPath *)bezierPath { return [self new]; }
 - (instancetype)init {
     if ((self = [super init])) {
         _path = CGPathCreateMutable();
         _lineWidth = 1;
+        _miter = 10;
+        _flatness = 0.6;
     }
     return self;
 }
@@ -310,6 +321,9 @@ void NSEraseRect(NSRect r) {
     p->_cap = _cap;
     p->_join = _join;
     p->_winding = _winding;
+    p->_miter = _miter;
+    p->_flatness = _flatness;
+    [p setLineDash:_dash count:_dashCount phase:_dashPhase];
     return p;
 }
 + (NSBezierPath *)bezierPathWithRect:(NSRect)r {
@@ -402,6 +416,8 @@ void NSEraseRect(NSRect r) {
     CGContextSetLineWidth(c, _lineWidth);
     CGContextSetLineCap(c, (CGLineCap)_cap);
     CGContextSetLineJoin(c, (CGLineJoin)_join);
+    CGContextSetMiterLimit(c, _miter);
+    if (_dashCount) CGContextSetLineDash(c, _dashPhase, _dash, (size_t)_dashCount);
     [self _bn_apply:c];
     CGContextStrokePath(c);
     CGContextRestoreGState(c);
@@ -414,6 +430,29 @@ void NSEraseRect(NSRect r) {
     else CGContextClip(c);
 }
 - (void)setClip { [self addClip]; }
+- (CGFloat)miterLimit { return _miter; }
+- (void)setMiterLimit:(CGFloat)m { _miter = m; }
+- (CGFloat)flatness { return _flatness; }
+- (void)setFlatness:(CGFloat)f { _flatness = f; }
+- (void)setLineDash:(const CGFloat *)pattern count:(NSInteger)n phase:(CGFloat)phase {
+    _dashCount = pattern ? MAX(0, MIN(n, 16)) : 0;
+    for (NSInteger i = 0; i < _dashCount; i++) _dash[i] = pattern[i];
+    _dashPhase = phase;
+}
+- (void)getLineDash:(CGFloat *)pattern count:(NSInteger *)n phase:(CGFloat *)phase {
+    for (NSInteger i = 0; pattern && i < _dashCount; i++) pattern[i] = _dash[i];
+    if (n) *n = _dashCount;
+    if (phase) *phase = _dashPhase;
+}
+- (void)_bn_setCGPath:(CGPathRef)path {
+    CGPathRelease(_path);
+    _path = CGPathCreateMutableCopy(path);
+}
++ (NSBezierPath *)_bn_bezierPathWithCGPath:(CGPathRef)path {
+    NSBezierPath *p = [self new];
+    [p _bn_setCGPath:path];
+    return p;
+}
 - (CGFloat)lineWidth { return _lineWidth; }
 - (void)setLineWidth:(CGFloat)w { _lineWidth = w; }
 - (NSLineCapStyle)lineCapStyle { return _cap; }

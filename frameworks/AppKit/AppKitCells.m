@@ -595,9 +595,7 @@ BOOL bn_is_text_color(NSColor *c) {
 static const char kCellKey;
 /* The class a control's cell is made from: what the program set for the
  * class (or a superclass), else the usual one for text fields and buttons. */
-+ (Class)_bn_cellClass {
-    Class ov = [self cellClass];
-    if (ov) return ov;
++ (Class)_bn_defaultCellClass {
     for (Class c = self; c && c != [NSControl class]; c = class_getSuperclass(c)) {
         Class set = objc_getAssociatedObject(c, @selector(cellClass));
         if (set) return set;
@@ -609,13 +607,14 @@ static const char kCellKey;
     if ([self isSubclassOfClass:[NSSegmentedControl class]]) return [NSSegmentedCell class];
     return [NSActionCell class];
 }
++ (Class)cellClass { return [self _bn_defaultCellClass]; }
 - (id)_bn_existingCell {
     return objc_getAssociatedObject(self, &kCellKey);
 }
 - (id)cell {
     NSCell *c = objc_getAssociatedObject(self, &kCellKey);
     if (!c) {
-        c = [[[[self class] _bn_cellClass] alloc] initTextCell:@""];
+        c = [[[[self class] cellClass] alloc] initTextCell:@""];
         if ([self isKindOfClass:[NSTextField class]] && [c isKindOfClass:[NSTextFieldCell class]]) {
             NSTextField *tf = (NSTextField *)self;
             NSTextFieldCell *tc = (NSTextFieldCell *)c;

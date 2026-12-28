@@ -1380,7 +1380,6 @@ WRITING_TOOLS
 
 /* The cell class set for a control class (cells: AppKitCells.m). */
 @implementation NSControl (BittenCellClass)
-+ (Class)cellClass { return objc_getAssociatedObject(self, @selector(cellClass)); }
 + (void)setCellClass:(Class)c { objc_setAssociatedObject(self, @selector(cellClass), c, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 - (BOOL)isContinuous { return [objc_getAssociatedObject(self, @selector(isContinuous)) boolValue]; }
 - (void)setContinuous:(BOOL)b {

@@ -49,7 +49,7 @@ static const CGAffineTransform CG_IDENTITY = {1, 0, 0, 1, 0, 0};
 
 /* ---- color spaces, colors, gradients (color.c) ------------------------- */
 
-enum cg_model { CG_GRAY = 0, CG_RGB = 1, CG_LAB = 3 }; /* CGColorSpaceModel */
+enum cg_model { CG_GRAY = 0, CG_RGB = 1, CG_LAB = 3, CG_PATTERN = 6 }; /* CGColorSpaceModel */
 
 struct cg_colorspace {
     struct cf_object base;
@@ -57,6 +57,7 @@ struct cg_colorspace {
     int components;                   /* without alpha */
     const void *name;                 /* CFString, or NULL for device spaces */
     CGFloat white[3], range[4];       /* CG_LAB: white point; a and b limits */
+    struct cg_colorspace *under;      /* a pattern space's, for patterns without colours */
 };
 /* Straight sRGB from a space's components and alpha, and back. */
 void cg_space_to_rgba(const struct cg_colorspace *space, const CGFloat *c, CGFloat out[4]);
@@ -67,6 +68,20 @@ struct cg_color {
     struct cg_colorspace *space;
     CGFloat c[5];                     /* components then alpha */
     int count;                        /* components + 1 */
+    struct cg_pattern *pattern;
+};
+
+/* A cell a callback draws, repeated (pattern.c). */
+struct cg_pattern {
+    struct cf_object base;
+    void *info;
+    CGRect bounds;
+    CGAffineTransform matrix;         /* pattern space to the context's own space */
+    CGFloat xstep, ystep;
+    bool coloured;
+    void (*draw)(void *info, void *context);
+    void (*release)(void *info);
+    struct cg_image *cell;            /* as drawn once, for coloured patterns */
 };
 
 struct cg_gradient {

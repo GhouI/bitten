@@ -928,6 +928,13 @@ static void d_objc_exception_throw(id exception) {
     t->object = d_objc_retain(exception);
     Class cls = exception ? objc_class_of(exception) : NULL;
     t->type = (struct ehtype){&dx_objc_ehtype_vtable[2], cls ? class_name(cls) : "nil", cls};
+    if (dx_verbose >= 1) {
+        id why = NULL;
+        char (*responds)(Class, dx_sel) = dx_registry_lookup("_class_respondsToSelector");
+        if (cls && responds(cls, dx_sel_register("reason"))) why = MSG(id, id, dx_sel)(exception, dx_sel_register("reason"));
+        const char *text = why ? MSG(const char *, id, dx_sel)(why, dx_sel_register("UTF8String")) : NULL;
+        dx_log(1, "objc: throwing %s: %s", t->type.name, text ? text : "");
+    }
     dx_cxa_throw(t, &t->type, destroy_thrown);
 }
 DX_FN(objc_exception_throw);

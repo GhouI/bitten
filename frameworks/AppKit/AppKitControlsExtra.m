@@ -1268,4 +1268,6 @@ static NSColorPanel *shared_color_panel;
 - (void)setMode:(NSInteger)m { _mode = m; }
 - (void)setTarget:(id)t { _target = t; }
 - (void)setAction:(SEL)a { _action = a; }
+- (void)attachColorList:(id)list {}
+- (void)detachColorList:(id)list {}
 @end

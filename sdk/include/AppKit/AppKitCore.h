@@ -338,6 +338,8 @@ APPKIT_EXTERN int NSApplicationMain(int argc, const char *_Nonnull *_Nonnull arg
     *separatorColor, *selectedContentBackgroundColor;
 @property (readonly) CGFloat redComponent, greenComponent, blueComponent, alphaComponent;
 @property (readonly) CGColorRef CGColor NS_SWIFT_NAME(cgColor);
++ (NSColor *)colorWithPatternImage:(NSImage *)image;
+@property (nullable, readonly, strong) NSImage *patternImage;
 + (NSColor *)colorWithCGColor:(CGColorRef)cgColor;
 + (NSColor *)colorWithCIColor:(id)color;
 - (NSColor *)colorWithAlphaComponent:(CGFloat)alpha;

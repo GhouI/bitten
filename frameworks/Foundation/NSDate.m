@@ -11,8 +11,14 @@ static id make_date(NSTimeInterval reference) { return (__bridge_transfer id)CFD
 + (NSDate *)distantFuture { return make_date(63113904000.0); }
 + (NSDate *)distantPast { return make_date(-63114076800.0); }
 + (NSTimeInterval)timeIntervalSinceReferenceDate { return CFAbsoluteTimeGetCurrent(); }
-- (instancetype)init { return make_date(CFAbsoluteTimeGetCurrent()); }
-- (instancetype)initWithTimeIntervalSinceReferenceDate:(NSTimeInterval)s { return make_date(s); }
+- (instancetype)init {
+    if (![self isMemberOfClass:[NSDate class]]) return [self initWithTimeIntervalSinceReferenceDate:CFAbsoluteTimeGetCurrent()];
+    return make_date(CFAbsoluteTimeGetCurrent());
+}
+/* A subclass keeps the time itself. */
+- (instancetype)initWithTimeIntervalSinceReferenceDate:(NSTimeInterval)s {
+    return [self isMemberOfClass:[NSDate class]] ? make_date(s) : [super init];
+}
 - (instancetype)initWithTimeIntervalSince1970:(NSTimeInterval)s { return make_date(s - NSTimeIntervalSince1970); }
 - (instancetype)initWithTimeIntervalSinceNow:(NSTimeInterval)s { return make_date(CFAbsoluteTimeGetCurrent() + s); }
 - (NSTimeInterval)timeIntervalSinceReferenceDate { return CFDateGetAbsoluteTime(CFDA(self)); }
