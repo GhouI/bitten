@@ -6,8 +6,38 @@
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 
+/* CoreVideo's textures use a pixel buffer's own memory. */
+int32_t CVPixelBufferCreate(const void *, size_t, size_t, uint32_t, const void *, void **);
+void *CVPixelBufferGetBaseAddressOfPlane(void *, size_t);
+int32_t CVMetalTextureCacheCreate(const void *, const void *, id, const void *, void **);
+int32_t CVMetalTextureCacheCreateTextureFromImage(const void *, void *, void *, const void *, NSUInteger, size_t, size_t,
+                                                  size_t, void **);
+id<MTLTexture> CVMetalTextureGetTexture(void *);
+void CFRelease(const void *);
+
+static void video_textures(void) {
+    void *image, *cache, *wrapped;
+    CHECK(CVPixelBufferCreate(NULL, 32, 16, 0x34323076 /* 420v */, NULL, &image) == 0);
+    uint8_t *chroma = CVPixelBufferGetBaseAddressOfPlane(image, 1), pixel[2] = {0};
+    CHECK(CVMetalTextureCacheCreate(NULL, NULL, MTLCreateSystemDefaultDevice(), NULL, &cache) == 0);
+    CHECK(CVMetalTextureCacheCreateTextureFromImage(NULL, cache, image, NULL, 30 /* RG8 */, 16, 8, 2, &wrapped) == -6661);
+    CHECK(CVMetalTextureCacheCreateTextureFromImage(NULL, cache, image, NULL, 9999, 16, 8, 1, &wrapped) == -6684);
+    CHECK(CVMetalTextureCacheCreateTextureFromImage(NULL, cache, image, NULL, 30, 16, 8, 1, &wrapped) == 0);
+    id<MTLTexture> texture = CVMetalTextureGetTexture(wrapped);
+    CHECK(texture.width == 16 && texture.height == 8 && texture.pixelFormat == 30);
+    CFRelease(wrapped);
+    CFRelease(cache);
+    CFRelease(image); /* the texture still holds the memory */
+    chroma[2] = 77;
+    [texture getBytes:pixel bytesPerRow:2 fromRegion:MTLRegionMake2D(1, 0, 1, 1) mipmapLevel:0];
+    CHECK(pixel[0] == 77);
+    [texture replaceRegion:MTLRegionMake2D(2, 0, 1, 1) mipmapLevel:0 withBytes:(uint8_t[]){5, 6} bytesPerRow:2];
+    CHECK(chroma[4] == 5 && chroma[5] == 6);
+}
+
 int main(void) {
     @autoreleasepool {
+        video_textures();
         CHECK(MTLCreateSystemDefaultDevice() != nil && MTLCreateSystemDefaultDevice() == MTLCreateSystemDefaultDevice());
         CHECK(MTLCopyAllDevices().count == 1);
         /* The device comes back owned (+1), as programs built against

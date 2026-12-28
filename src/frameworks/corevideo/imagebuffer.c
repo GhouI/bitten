@@ -37,7 +37,7 @@
     X(kCVImageBufferYCbCrMatrix_SMPTE_240M_1995, "SMPTE_240M_1995") \
     X(kCVImageBufferYCbCrMatrix_ITU_R_2020, "ITU_R_2020")
 
-#define DECLARE(tag, value) static const void *d_##tag; DX_EXPORT("_" #tag, &d_##tag);
+#define DECLARE(tag, value) const void *d_##tag; DX_EXPORT("_" #tag, &d_##tag);
 IMAGE_TAGS(DECLARE)
 #undef DECLARE
 
@@ -120,3 +120,40 @@ static struct cg_colorspace *d_CVImageBufferCreateColorSpaceFromAttachments(cons
     return space;
 }
 DX_FN(CVImageBufferCreateColorSpaceFromAttachments);
+
+/* ---- code points (ITU-T H.273) ------------------------------------------- */
+
+struct code_point { int code; const void *const *name; };
+#define CODE(code, tag) {code, &d_kCVImageBuffer##tag}
+/* The first entry for a name is the code it maps back to. */
+static const struct code_point primaries[] = {
+    CODE(1, ColorPrimaries_ITU_R_709_2), CODE(5, ColorPrimaries_EBU_3213), CODE(6, ColorPrimaries_SMPTE_C),
+    CODE(7, ColorPrimaries_SMPTE_C), CODE(9, ColorPrimaries_ITU_R_2020), CODE(11, ColorPrimaries_DCI_P3),
+    CODE(12, ColorPrimaries_P3_D65), CODE(22, ColorPrimaries_P22), {0, NULL},
+}, transfers[] = {
+    CODE(1, TransferFunction_ITU_R_709_2), CODE(6, TransferFunction_ITU_R_709_2),
+    CODE(7, TransferFunction_SMPTE_240M_1995), CODE(8, TransferFunction_Linear), CODE(13, TransferFunction_sRGB),
+    CODE(14, TransferFunction_ITU_R_2020), CODE(15, TransferFunction_ITU_R_2020),
+    CODE(16, TransferFunction_SMPTE_ST_2084_PQ), CODE(17, TransferFunction_SMPTE_ST_428_1),
+    CODE(18, TransferFunction_ITU_R_2100_HLG), {0, NULL},
+}, matrices[] = {
+    CODE(1, YCbCrMatrix_ITU_R_709_2), CODE(6, YCbCrMatrix_ITU_R_601_4), CODE(5, YCbCrMatrix_ITU_R_601_4),
+    CODE(7, YCbCrMatrix_SMPTE_240M_1995), CODE(9, YCbCrMatrix_ITU_R_2020), {0, NULL},
+};
+#undef CODE
+static const void *name_of(const struct code_point *list, int code) {
+    for (; list->name; list++) if (list->code == code) return *list->name;
+    return NULL;
+}
+static int code_of(const struct code_point *list, const void *name) {
+    for (; name && list->name; list++) if (d_CFEqual(name, *list->name)) return list->code;
+    return 2; /* unspecified */
+}
+#define CODE_POINTS(kind, list) \
+    static const void *d_CV##kind##GetStringForIntegerCodePoint(int code) { return name_of(list, code); } \
+    DX_FN(CV##kind##GetStringForIntegerCodePoint); \
+    static int d_CV##kind##GetIntegerCodePointForString(const void *name) { return code_of(list, name); } \
+    DX_FN(CV##kind##GetIntegerCodePointForString)
+CODE_POINTS(ColorPrimaries, primaries);
+CODE_POINTS(TransferFunction, transfers);
+CODE_POINTS(YCbCrMatrix, matrices);

@@ -295,4 +295,14 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_CG_IMAGE_SOURCE, generic, "__NSCFCGImageSource");
     cf_class(CF_READ_STREAM, generic, "__NSCFReadStream");
     cf_class(CF_URL_ENUMERATOR, generic, "__NSCFURLEnumerator");
+    cf_class(CF_CV_PIXEL_BUFFER, generic, "__NSCFCVPixelBuffer");
+    cf_class(CF_CV_PIXEL_BUFFER_POOL, generic, "__NSCFCVPixelBufferPool");
+    cf_class(CF_CV_METAL_TEXTURE_CACHE, generic, "__NSCFCVMetalTextureCache");
+    cf_class(CF_CV_METAL_TEXTURE, generic, "__NSCFCVMetalTexture");
+    cf_class(CF_CM_BLOCK_BUFFER, generic, "__NSCFCMBlockBuffer");
+    cf_class(CF_CM_SAMPLE_BUFFER, generic, "__NSCFCMSampleBuffer");
+    cf_class(CF_CM_FORMAT, generic, "__NSCFCMFormatDescription");
+    cf_class(CF_CM_SIMPLE_QUEUE, generic, "__NSCFCMSimpleQueue");
+    cf_class(CF_CM_CLOCK, generic, "__NSCFCMClock");
+    cf_class(CF_VT_PIXEL_TRANSFER, generic, "__NSCFVTPixelTransferSession");
 }

@@ -3,8 +3,11 @@
  * The Linux host does not expose Apple VideoToolbox hardware codecs. Report
  * accurate capability queries (no hardware decode, empty encoder list, and
  * documented kVTCouldNotFindVideo{Encoder,Decoder}Err) so macOS media apps,
- * browsers, and transcoders cleanly fall back to their software pipelines. */
-#include "../corefoundation/cf.h"
+ * browsers, and transcoders cleanly fall back to their software pipelines.
+ *
+ * No compression or decompression session ever comes into being, so whatever
+ * is passed as one is invalid. Pixel transfer sessions are in transfer.c. */
+#include "../coremedia/cm.h"
 
 enum {
     kVTPropertyNotSupportedErr     = -12900,
@@ -12,6 +15,7 @@ enum {
     kVTInvalidSessionErr           = -12903,
     kVTAllocationFailedErr         = -12904,
     kVTCouldNotFindVideoDecoderErr = -12906,
+    kVTCouldNotCreateInstanceErr   = -12907,
     kVTCouldNotFindVideoEncoderErr = -12908,
 };
 
@@ -30,7 +34,61 @@ enum {
     X(kVTProfileLevel_H264_Main_AutoLevel, "H264_Main_AutoLevel")                                  \
     X(kVTProfileLevel_H264_High_AutoLevel, "H264_High_AutoLevel")                                  \
     X(kVTProfileLevel_HEVC_Main_AutoLevel, "HEVC_Main_AutoLevel")                                  \
-    X(kVTProfileLevel_HEVC_Main10_AutoLevel, "HEVC_Main10_AutoLevel")
+    X(kVTProfileLevel_HEVC_Main10_AutoLevel, "HEVC_Main10_AutoLevel") \
+    X(kVTCompressionPropertyKey_AllowFrameReordering, "AllowFrameReordering") \
+    X(kVTCompressionPropertyKey_AllowTemporalCompression, "AllowTemporalCompression") \
+    X(kVTCompressionPropertyKey_AverageBitRate, "AverageBitRate") \
+    X(kVTCompressionPropertyKey_ColorPrimaries, "ColorPrimaries") \
+    X(kVTCompressionPropertyKey_ContentLightLevelInfo, "ContentLightLevelInfo") \
+    X(kVTCompressionPropertyKey_DataRateLimits, "DataRateLimits") \
+    X(kVTCompressionPropertyKey_EncoderID, "EncoderID") \
+    X(kVTCompressionPropertyKey_ExpectedFrameRate, "ExpectedFrameRate") \
+    X(kVTCompressionPropertyKey_FieldCount, "FieldCount") \
+    X(kVTCompressionPropertyKey_FieldDetail, "FieldDetail") \
+    X(kVTCompressionPropertyKey_H264EntropyMode, "H264EntropyMode") \
+    X(kVTCompressionPropertyKey_MasteringDisplayColorVolume, "MasteringDisplayColorVolume") \
+    X(kVTCompressionPropertyKey_MaxFrameDelayCount, "MaxFrameDelayCount") \
+    X(kVTCompressionPropertyKey_MaxH264SliceBytes, "MaxH264SliceBytes") \
+    X(kVTCompressionPropertyKey_MaxKeyFrameInterval, "MaxKeyFrameInterval") \
+    X(kVTCompressionPropertyKey_MultiPassStorage, "MultiPassStorage") \
+    X(kVTCompressionPropertyKey_PixelAspectRatio, "PixelAspectRatio") \
+    X(kVTCompressionPropertyKey_Quality, "Quality") \
+    X(kVTCompressionPropertyKey_RealTime, "RealTime") \
+    X(kVTCompressionPropertyKey_TransferFunction, "TransferFunction") \
+    X(kVTCompressionPropertyKey_YCbCrMatrix, "YCbCrMatrix") \
+    X(kVTEncodeFrameOptionKey_ForceKeyFrame, "ForceKeyFrame") \
+    X(kVTH264EntropyMode_CABAC, "CABAC") \
+    X(kVTH264EntropyMode_CAVLC, "CAVLC") \
+    X(kVTPropertySupportedValueListKey, "PropertySupportedValueList") \
+    X(kVTCompressionPropertyKey_SuggestedLookAheadFrameCount, "SuggestedLookAheadFrameCount") \
+    X(kVTCompressionPropertyKey_SpatialAdaptiveQPLevel, "SpatialAdaptiveQPLevel") \
+    X(kVTCompressionPropertyKey_ReferenceBufferCount, "ReferenceBufferCount") \
+    X(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, "PrioritizeEncodingSpeedOverQuality") \
+    X(kVTCompressionPropertyKey_PreserveDynamicHDRMetadata, "PreserveDynamicHDRMetadata") \
+    X(kVTCompressionPropertyKey_MinAllowedFrameQP, "MinAllowedFrameQP") \
+    X(kVTCompressionPropertyKey_MaxAllowedFrameQP, "MaxAllowedFrameQP") \
+    X(kVTCompressionPropertyKey_HDRMetadataInsertionMode, "HDRMetadataInsertionMode") \
+    X(kVTVideoEncoderSpecification_RequiredEncoderGPURegistryID, "RequiredEncoderGPURegistryID") \
+    X(kVTVideoEncoderSpecification_PreferredEncoderGPURegistryID, "PreferredEncoderGPURegistryID") \
+    X(kVTVideoDecoderSpecification_RequiredDecoderGPURegistryID, "RequiredDecoderGPURegistryID") \
+    X(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, "MaxKeyFrameIntervalDuration") \
+    X(kVTCompressionPropertyKey_BaseLayerFrameRate, "BaseLayerFrameRate") \
+    X(kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, "UsingHardwareAcceleratedVideoEncoder") \
+    X(kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder, "UsingHardwareAcceleratedVideoDecoder") \
+    X(kVTDecompressionPropertyKey_RealTime, "RealTime") \
+    X(kVTDecompressionPropertyKey_ThreadCount, "ThreadCount") \
+    X(kVTProfileLevel_HEVC_Main42210_AutoLevel, "HEVC_Main42210_AutoLevel") \
+    X(kVTVideoEncoderList_CodecType, "CodecType") \
+    X(kVTVideoEncoderList_EncoderID, "EncoderID") \
+    X(kVTVideoEncoderList_CodecName, "CodecName") \
+    X(kVTVideoEncoderList_EncoderName, "EncoderName") \
+    X(kVTVideoEncoderList_DisplayName, "DisplayName") \
+    X(kVTPropertyTypeKey, "PropertyType") \
+    X(kVTPropertyReadWriteStatusKey, "PropertyReadWriteStatus") \
+    X(kVTPropertySupportedValueMinimumKey, "PropertySupportedValueMinimum") \
+    X(kVTPropertySupportedValueMaximumKey, "PropertySupportedValueMaximum") \
+    X(kVTHDRMetadataInsertionMode_None, "None") \
+    X(kVTHDRMetadataInsertionMode_Auto, "Auto")
 
 #define VT_DECL(sym, val)                                                                          \
     static const struct cf_string *d_##sym;                                                        \
@@ -89,18 +147,40 @@ DX_FN(VTCompressionSessionInvalidate);
 static void d_VTDecompressionSessionInvalidate(void *session) { (void)session; }
 DX_FN(VTDecompressionSessionInvalidate);
 
-static int32_t d_VTSessionSetProperty(void *session, const struct cf_string *key, const void *val) {
-    if (!session) return kVTInvalidSessionErr;
-    if (!key) return kVTParameterErr;
-    return kVTPropertyNotSupportedErr;
-}
-DX_FN(VTSessionSetProperty);
+static int32_t no_session(void) { return kVTInvalidSessionErr; }
+DX_EXPORT("_VTCompressionSessionPrepareToEncodeFrames", no_session);
+DX_EXPORT("_VTCompressionSessionEncodeFrame", no_session);
+DX_EXPORT("_VTCompressionSessionEncodeFrameWithOutputHandler", no_session);
+DX_EXPORT("_VTCompressionSessionCompleteFrames", no_session);
+DX_EXPORT("_VTCompressionSessionBeginPass", no_session);
+DX_EXPORT("_VTCompressionSessionEndPass", no_session);
+DX_EXPORT("_VTCompressionSessionGetTimeRangesForNextPass", no_session);
+DX_EXPORT("_VTDecompressionSessionDecodeFrame", no_session);
+DX_EXPORT("_VTDecompressionSessionDecodeFrameWithOutputHandler", no_session);
+DX_EXPORT("_VTDecompressionSessionFinishDelayedFrames", no_session);
+DX_EXPORT("_VTDecompressionSessionWaitForAsynchronousFrames", no_session);
 
-static int32_t d_VTSessionCopyProperty(void *session, const struct cf_string *key,
-                                       const void *allocator, void *value_out) {
-    if (value_out) *(void **)value_out = NULL;
-    if (!session) return kVTInvalidSessionErr;
-    if (!key) return kVTParameterErr;
-    return kVTPropertyNotSupportedErr;
+static void *d_VTCompressionSessionGetPixelBufferPool(void *session) { return NULL; }
+DX_FN(VTCompressionSessionGetPixelBufferPool);
+
+static Boolean d_VTDecompressionSessionCanAcceptFormatDescription(void *session, const void *format) { return 0; }
+DX_FN(VTDecompressionSessionCanAcceptFormatDescription);
+
+/* Multi-pass storage is a file that an encoder writes and there is none to write it. */
+static int32_t d_VTMultiPassStorageCreate(const void *allocator, const void *url, cm_time_range range,
+                                          const struct cf_dict *options, void **out) {
+    if (!out) return kVTParameterErr;
+    *out = NULL;
+    return kVTCouldNotCreateInstanceErr;
 }
-DX_FN(VTSessionCopyProperty);
+DX_FN(VTMultiPassStorageCreate);
+static int32_t d_VTMultiPassStorageClose(void *storage) { return kVTParameterErr; }
+DX_FN(VTMultiPassStorageClose);
+
+/* These load optional codecs where a Mac has them; here there are none to load. */
+static void d_VTRegisterProfessionalVideoWorkflowVideoDecoders(void) {}
+DX_FN(VTRegisterProfessionalVideoWorkflowVideoDecoders);
+static void d_VTRegisterProfessionalVideoWorkflowVideoEncoders(void) {}
+DX_FN(VTRegisterProfessionalVideoWorkflowVideoEncoders);
+static void d_VTRegisterSupplementalVideoDecoderIfAvailable(uint32_t codec) { (void)codec; }
+DX_FN(VTRegisterSupplementalVideoDecoderIfAvailable);

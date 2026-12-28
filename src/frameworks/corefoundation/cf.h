@@ -38,9 +38,13 @@ enum cf_type {
     CF_PASTEBOARD,
     CF_READ_STREAM,
     CF_URL_ENUMERATOR,
+    /* CoreVideo, CoreMedia and VideoToolbox */
+    CF_CV_PIXEL_BUFFER, CF_CV_PIXEL_BUFFER_POOL, CF_CV_METAL_TEXTURE_CACHE, CF_CV_METAL_TEXTURE,
+    CF_CM_BLOCK_BUFFER, CF_CM_SAMPLE_BUFFER, CF_CM_FORMAT, CF_CM_SIMPLE_QUEUE, CF_CM_CLOCK,
+    CF_VT_PIXEL_TRANSFER,
     CF_TYPE_COUNT
 };
-_Static_assert(CF_TYPE_COUNT <= 40, "CF_TYPE_MAX");
+_Static_assert(CF_TYPE_COUNT <= 96, "CF_TYPE_MAX");
 
 struct cf_ops {
     void (*destroy)(void *);
@@ -54,7 +58,7 @@ struct cf_ops {
 struct cf_class_slot {
     void *words[5];
 };
-#define CF_TYPE_MAX 40
+#define CF_TYPE_MAX 96
 extern struct cf_class_slot cf_classes[CF_TYPE_MAX];
 
 struct cf_object {

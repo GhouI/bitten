@@ -238,7 +238,7 @@ static BNMTLDevice *shared_device;
     MTLTextureUsage _usage;
     NSUInteger _mips, _arrayLength;
     BOOL _framebufferOnly, _ownsData;
-    id _parent;
+    id _parent, _memoryOwner;
 }
 @end
 @implementation BNMTLTexture
@@ -1377,6 +1377,25 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
 }
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d iosurface:(id)s plane:(NSUInteger)p {
     return [self newTextureWithDescriptor:d];
+}
+/* A texture over memory that `owner` keeps alive, for CoreVideo. The name makes the result owned (+1). */
+- (id<MTLTexture>)_newTextureWithPixelFormat:(NSUInteger)format width:(NSUInteger)width height:(NSUInteger)height
+                                          bytes:(void *)bytes bytesPerRow:(NSUInteger)row owner:(id)owner {
+    int code = format_code((MTLPixelFormat)format);
+    if ((code == F_BGRA8 && format != 80) || row < width * format_bpp(code) || row > INT32_MAX) return nil;
+    BNMTLTexture *t = [[BNMTLTexture alloc] init];
+    t->_device = self;
+    t->_pixelFormat = (MTLPixelFormat)format;
+    t->_type = MTLTextureType2D;
+    t->_usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
+    t->_mips = t->_arrayLength = 1;
+    t->_t.format = code;
+    t->_t.width = (int32_t)width;
+    t->_t.height = (int32_t)height;
+    t->_t.bytes_per_row = (int32_t)row;
+    t->_t.data = bytes;
+    t->_memoryOwner = owner;
+    return t;
 }
 - (id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)d {
     BNMTLSampler *s = [BNMTLSampler new];
