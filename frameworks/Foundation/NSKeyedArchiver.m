@@ -96,10 +96,39 @@ static BOOL is_plain(id o) {
     return [o isKindOfClass:[NSString class]] || [o isKindOfClass:[NSNumber class]] || [o isKindOfClass:[NSData class]];
 }
 
+/* What a user info dictionary holds may be anything; what cannot be archived
+ * stays behind. */
+@implementation NSError (BittenCoding)
++ (BOOL)supportsSecureCoding { return YES; }
+- (Class)classForCoder {
+    Class c = [self class];
+    return [NSStringFromClass(c) isEqualToString:@"__NSCFError"] ? [NSError class] : c;
+}
+- (void)encodeWithCoder:(NSCoder *)coder {
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    for (id key in self.userInfo) {
+        id value = self.userInfo[key];
+        if (is_plain(value) || [value isKindOfClass:[NSArray class]] || [value isKindOfClass:[NSDictionary class]] ||
+            [value isKindOfClass:[NSURL class]] || [value isKindOfClass:[NSDate class]] ||
+            [value respondsToSelector:@selector(encodeWithCoder:)])
+            info[key] = value;
+    }
+    [coder encodeObject:self.domain forKey:@"NSDomain"];
+    [coder encodeInteger:self.code forKey:@"NSCode"];
+    if (info.count) [coder encodeObject:info forKey:@"NSUserInfo"];
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    NSString *domain = [coder decodeObjectForKey:@"NSDomain"];
+    return [self initWithDomain:domain ?: @"" code:[coder decodeIntegerForKey:@"NSCode"]
+                       userInfo:[coder decodeObjectForKey:@"NSUserInfo"]];
+}
+@end
+
 @implementation NSKeyedArchiver {
     NSMutableArray *_objects;
     NSMutableDictionary *_current;
-    NSMutableDictionary *_seen;
+    NSMutableDictionary *_seen;     /* by address, so */
+    NSMutableArray *_kept;          /* what it names must stay alive */
     NSMutableDictionary *_classUIDs;
     NSMutableDictionary *_top;
     NSData *_encoded;
@@ -122,6 +151,7 @@ static BOOL is_plain(id o) {
     self = [super init];
     _objects = [NSMutableArray arrayWithObject:@"$null"];
     _seen = [NSMutableDictionary dictionary];
+    _kept = [NSMutableArray array];
     _classUIDs = [NSMutableDictionary dictionary];
     _top = [NSMutableDictionary dictionary];
     _current = _top;
@@ -166,6 +196,7 @@ static Class archive_class(id o) {
     NSValue *ident = [NSValue valueWithNonretainedObject:object];
     NSNumber *seen = _seen[ident];
     if (seen) return seen.unsignedIntegerValue;
+    [_kept addObject:object];
     if (is_plain(object)) {
         [_objects addObject:object];
         _seen[ident] = @(_objects.count - 1);

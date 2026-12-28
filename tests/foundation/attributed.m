@@ -37,6 +37,10 @@ int main(int argc, char **argv) {
         CHECK(![m isEqual:a] && [[a copy] isEqual:a]);
 
         NSProgress *p = [NSProgress progressWithTotalUnitCount:10];
+        p.fileURL = [NSURL fileURLWithPath:@"/tmp/out.mp4"];
+        [p publish];
+        CHECK([[p.userInfo[NSProgressFileURLKey] path] isEqualToString:@"/tmp/out.mp4"] && !p.isOld);
+        [p unpublish];
         NSProgress *c = [NSProgress progressWithTotalUnitCount:2 parent:p pendingUnitCount:5];
         c.completedUnitCount = 1;
         CHECK(p.fractionCompleted > 0.24 && p.fractionCompleted < 0.26);

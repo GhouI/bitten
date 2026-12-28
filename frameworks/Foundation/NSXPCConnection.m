@@ -1,10 +1,15 @@
-/* XPC connections within the process. There are no XPC services to reach
- * here: a connection to a named service never connects, so messages sent
- * through its proxies go to their error handlers (NSXPCConnectionInvalid)
- * and the connection is invalidated. A connection to an anonymous
- * listener's endpoint does connect: the listener's delegate is asked to
- * accept a connection for the other side, and from then on each side's
- * proxies send straight to the other side's exported object.
+/* XPC connections, within the process and to an app's own XPC services.
+ *
+ * A connection to an anonymous listener's endpoint stays in the process:
+ * the listener's delegate is asked to accept a connection for the other
+ * side, and from then on each side's proxies send straight to the other
+ * side's exported object.
+ *
+ * A connection to a named service reaches the .xpc bundle with that
+ * identifier inside the app (or a framework it loaded); NSXPCService.m
+ * starts it and carries the messages. Any other name is a system service
+ * there is nothing behind: messages go to their error handlers
+ * (NSXPCConnectionInvalid) and the connection is invalidated.
  *
  * A proxy is a small object that conforms to the remote interface's
  * protocol (Swift casts check that) and hands every message it does not
@@ -14,10 +19,11 @@
 #import <Foundation/Foundation.h>
 #include <objc/runtime.h>
 #include <unistd.h>
+#import "NSXPCInternal.h"
 
-static NSError *xpc_error(NSInteger code) {
-    NSString *msg = code == NSXPCConnectionInterrupted ? @"Couldn’t communicate with a helper application."
-                                                       : @"The connection to the service was invalidated.";
+NSError *_bn_xpc_error(NSInteger code) {
+    NSString *msg = code == NSXPCConnectionInvalid ? @"The connection to the service was invalidated."
+                                                   : @"Couldn’t communicate with a helper application.";
     return [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey : msg}];
 }
 
@@ -26,6 +32,8 @@ static NSError *xpc_error(NSInteger code) {
 - (id)_bn_peerObject;
 - (NSXPCInterface *)_bn_remoteInterface;
 - (void)_bn_setPeer:(NSXPCConnection *)peer;
+- (BOOL)_bn_isRemote;
+- (void)_bn_send:(NSInvocation *)inv handler:(void (^)(NSError *))handler synchronous:(BOOL)sync;
 @end
 
 /* ---- interfaces ---- */
@@ -83,7 +91,7 @@ static NSString *slot(SEL s, NSUInteger arg, BOOL reply) {
 static void sink_message(BNXPCSink *self, SEL _cmd) {
     void (^h)(NSError *) = self->_errorHandler;
     NSXPCConnection *c = self->_connection;
-    if (h) dispatch_async(dispatch_get_global_queue(0, 0), ^{ h(xpc_error(NSXPCConnectionInvalid)); });
+    if (h) dispatch_async(dispatch_get_global_queue(0, 0), ^{ h(_bn_xpc_error(NSXPCConnectionInvalid)); });
     [c _bn_failed];
 }
 
@@ -99,6 +107,7 @@ static void sink_message(BNXPCSink *self, SEL _cmd) {
     NSXPCConnection *_connection;
     void (^_errorHandler)(NSError *);
     Protocol *_protocol;
+    BOOL _synchronous;
 }
 @end
 
@@ -127,7 +136,18 @@ static void sink_message(BNXPCSink *self, SEL _cmd) {
         if (protocol_getMethodDescription(_protocol, sel, req, YES).name) return YES;
     return NO;
 }
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)sel {
+    for (int req = 0; _protocol && req < 2; req++) {
+        struct objc_method_description d = protocol_getMethodDescription(_protocol, sel, req, YES);
+        if (d.name) return [NSMethodSignature signatureWithObjCTypes:d.types];
+    }
+    return [super methodSignatureForSelector:sel];
+}
+- (void)forwardInvocation:(NSInvocation *)inv {
+    [_connection _bn_send:inv handler:_errorHandler synchronous:_synchronous];
+}
 - (id)forwardingTargetForSelector:(SEL)sel {
+    if ([_connection _bn_isRemote]) return nil;
     id peer = [_connection _bn_peerObject];
     if (peer && [peer respondsToSelector:sel]) return peer;
     BNXPCSink *sink = [BNXPCSink new];
@@ -190,11 +210,20 @@ static void sink_message(BNXPCSink *self, SEL _cmd) {
 - (id<NSXPCListenerDelegate>)delegate { return _delegate; }
 - (void)setDelegate:(id<NSXPCListenerDelegate>)d { _delegate = d; }
 - (NSXPCListenerEndpoint *)endpoint { return _endpoint; }
-/* A service's listener runs forever, as in a real XPC service; no one
- * connects to it here. */
+/* A service's listener runs forever, taking the app's connections as they
+ * come. */
 - (void)resume {
     _resumed = YES;
-    if (_service) dispatch_main();
+    if (!_service) return;
+    _bn_xpc_serve(^(BNXPCChannel *channel) { [self _bn_accept:channel]; });
+    dispatch_main();
+}
+- (void)_bn_accept:(BNXPCChannel *)channel {
+    id<NSXPCListenerDelegate> d = _delegate;
+    NSXPCConnection *c = [NSXPCConnection new];
+    [c _bn_setChannel:channel];
+    if (![d respondsToSelector:@selector(listener:shouldAcceptNewConnection:)] || ![d listener:self shouldAcceptNewConnection:c])
+        [c invalidate];
 }
 - (void)activate { [self resume]; }
 - (void)suspend { _resumed = NO; }
@@ -224,6 +253,9 @@ static __thread __unsafe_unretained NSXPCConnection *current;
     void (^_invalidation)(void);
     __weak NSXPCConnection *_peer;
     NSXPCConnection *_server;   /* the accepting side, kept by the client */
+    NSBundle *_service;         /* the service a client reaches */
+    BNXPCChannel *_channel;     /* to the other process, once there is one */
+    BOOL _accepted;             /* the service's side of a channel */
     BOOL _resumed, _invalid;
 }
 - (instancetype)init {
@@ -231,7 +263,10 @@ static __thread __unsafe_unretained NSXPCConnection *current;
     return self;
 }
 - (instancetype)initWithServiceName:(NSString *)name {
-    if ((self = [self init])) _serviceName = [name copy];
+    if ((self = [self init])) {
+        _serviceName = [name copy];
+        _service = _bn_xpc_service_bundle(name);
+    }
     return self;
 }
 - (instancetype)initWithMachServiceName:(NSString *)name options:(NSXPCConnectionOptions)options {
@@ -246,6 +281,54 @@ static __thread __unsafe_unretained NSXPCConnection *current;
     _peer = peer;
     _resumed = YES;
 }
+- (void)_bn_setChannel:(BNXPCChannel *)channel {
+    _accepted = YES;
+    _channel = channel;
+}
+- (BOOL)_bn_isRemote { return (_service || _accepted) && !_invalid; }
+
+/* The channel, connected on the first message and again after the service
+ * went away. */
+- (BNXPCChannel *)_bn_openChannel {
+    @synchronized(self) {
+        if (_invalid || !_resumed) return nil;
+        if (!_channel && _service && (_channel = _bn_xpc_connect(_service))) [_channel startFor:self];
+        return _channel;
+    }
+}
+- (void)_bn_send:(NSInvocation *)inv handler:(void (^)(NSError *))handler synchronous:(BOOL)sync {
+    BNXPCChannel *channel = [self _bn_openChannel];
+    if (channel) {
+        [channel send:inv handler:handler synchronous:sync];
+        return;
+    }
+    if (handler) handler(_bn_xpc_error(NSXPCConnectionInvalid));
+    [self invalidate];
+}
+/* The other process went away or closed its side. A client's connection
+ * survives that: its next message starts the service again. */
+- (void)_bn_channelClosed:(BNXPCChannel *)channel {
+    void (^h)(void);
+    @synchronized(self) {
+        if (_invalid || channel != _channel) return;
+        if (!_accepted) _channel = nil;
+        h = _interruption;
+    }
+    if (_accepted) [self invalidate];
+    else if (h) h();
+}
+- (void)_bn_perform:(void (^)(void))work {
+    __unsafe_unretained NSXPCConnection *outer = current;
+    current = self;
+    @try {
+        work();
+    } @catch (NSException *e) {
+        NSLog(@"%@: exception while handling a message: %@: %@", self, e.name, e.reason);
+    } @finally {
+        current = outer;
+    }
+}
+
 - (NSString *)serviceName { return _serviceName; }
 - (NSXPCListenerEndpoint *)endpoint { return _endpoint; }
 - (NSXPCInterface *)exportedInterface { return _exportedInterface; }
@@ -270,7 +353,11 @@ static __thread __unsafe_unretained NSXPCConnection *current;
 }
 - (id)remoteObjectProxy { return [self _bn_proxy:nil]; }
 - (id)remoteObjectProxyWithErrorHandler:(void (^)(NSError *))h { return [self _bn_proxy:h]; }
-- (id)synchronousRemoteObjectProxyWithErrorHandler:(void (^)(NSError *))h { return [self _bn_proxy:h]; }
+- (id)synchronousRemoteObjectProxyWithErrorHandler:(void (^)(NSError *))h {
+    BNXPCProxy *proxy = [self _bn_proxy:h];
+    proxy->_synchronous = YES;
+    return proxy;
+}
 
 /* The other side's exported object, if connected. */
 - (id)_bn_peerObject {
@@ -284,6 +371,7 @@ static __thread __unsafe_unretained NSXPCConnection *current;
 - (void)resume {
     if (_resumed || _invalid) return;
     _resumed = YES;
+    if (_accepted) [_channel startFor:self];
     if (_connectTo) {
         NSXPCListener *l = _connectTo->_listener;
         NSXPCConnection *server = [l _bn_connect:self];
@@ -296,7 +384,7 @@ static __thread __unsafe_unretained NSXPCConnection *current;
     }
 }
 - (void)activate { [self resume]; }
-- (void)suspend { _resumed = NO; }
+- (void)suspend { if (!_service && !_accepted) _resumed = NO; }
 /* A message could not be delivered: the connection is done for. */
 - (void)_bn_failed {
     if (_peer && !_peer->_invalid && !_invalid) return;
@@ -304,24 +392,30 @@ static __thread __unsafe_unretained NSXPCConnection *current;
 }
 - (void)invalidate {
     void (^h)(void);
+    BNXPCChannel *channel;
     @synchronized(self) {
         if (_invalid) return;
         _invalid = YES;
         h = _invalidation;
         _invalidation = nil;
         _interruption = nil;
+        channel = _channel;
+        _channel = nil;
     }
-    if (h) dispatch_async(dispatch_get_global_queue(0, 0), h);
+    [channel close];
+    if (h) dispatch_async(channel ? channel.queue : dispatch_get_global_queue(0, 0), h);
     NSXPCConnection *peer = _peer;
     if (peer && !peer->_invalid) [peer invalidate];
     _server = nil;
 }
 - (int)auditSessionIdentifier { return 0; }
-- (pid_t)processIdentifier { return _peer ? getpid() : 0; }
+- (pid_t)processIdentifier { return _channel ? _channel.pid : _peer ? getpid() : 0; }
 - (uid_t)effectiveUserIdentifier { return geteuid(); }
 - (gid_t)effectiveGroupIdentifier { return getegid(); }
 + (NSXPCConnection *)currentConnection { return current; }
-- (void)scheduleSendBarrierBlock:(void (^)(void))block { dispatch_async(dispatch_get_global_queue(0, 0), block); }
+- (void)scheduleSendBarrierBlock:(void (^)(void))block {
+    dispatch_async(_channel ? _channel.queue : dispatch_get_global_queue(0, 0), block);
+}
 - (void)setCodeSigningRequirement:(NSString *)r {}
 - (NSString *)description {
     return [NSString stringWithFormat:@"<NSXPCConnection: %p> connection to %@", (void *)self,

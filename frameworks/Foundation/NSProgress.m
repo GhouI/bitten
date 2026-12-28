@@ -132,6 +132,24 @@
 }
 - (NSString *)kind { return _kind; }
 - (void)setKind:(NSString *)k { _kind = [k copy]; }
+/* What a file operation says about itself, kept in the user info. */
+#define USER_INFO(getter, setter, key) \
+    - (id)getter { return _userInfo[key]; } \
+    - (void)setter:(id)v { [self setUserInfoObject:v forKey:key]; }
+USER_INFO(fileOperationKind, setFileOperationKind, NSProgressFileOperationKindKey)
+USER_INFO(fileURL, setFileURL, NSProgressFileURLKey)
+USER_INFO(fileTotalCount, setFileTotalCount, NSProgressFileTotalCountKey)
+USER_INFO(fileCompletedCount, setFileCompletedCount, NSProgressFileCompletedCountKey)
+USER_INFO(throughput, setThroughput, NSProgressThroughputKey)
+USER_INFO(estimatedTimeRemaining, setEstimatedTimeRemaining, NSProgressEstimatedTimeRemainingKey)
+
+/* Publishing shows a file's progress in other programs, such as the Finder;
+ * none here listen for it. */
+- (void)publish {}
+- (void)unpublish {}
+- (BOOL)isOld { return NO; }
++ (id)addSubscriberForFileURL:(NSURL *)url withPublishingHandler:(NSProgressPublishingHandler)handler { return [NSObject new]; }
++ (void)removeSubscriber:(id)subscriber {}
 - (NSString *)localizedDescription {
     if (_localizedDescription) return _localizedDescription;
     return [NSString stringWithFormat:@"%d%% completed", (int)(self.fractionCompleted * 100)];
@@ -149,3 +167,14 @@
                                       self.fractionCompleted, _completed, _total];
 }
 @end
+
+NSString *const NSProgressFileOperationKindKey = @"NSProgressFileOperationKindKey";
+NSString *const NSProgressFileURLKey = @"NSProgressFileURLKey";
+NSString *const NSProgressFileTotalCountKey = @"NSProgressFileTotalCountKey";
+NSString *const NSProgressFileCompletedCountKey = @"NSProgressFileCompletedCountKey";
+NSString *const NSProgressThroughputKey = @"NSProgressThroughputKey";
+NSString *const NSProgressEstimatedTimeRemainingKey = @"NSProgressEstimatedTimeRemainingKey";
+NSString *const NSProgressFileOperationKindDownloading = @"NSProgressFileOperationKindDownloading";
+NSString *const NSProgressFileOperationKindDecompressingAfterDownloading = @"NSProgressFileOperationKindDecompressingAfterDownloading";
+NSString *const NSProgressFileOperationKindReceiving = @"NSProgressFileOperationKindReceiving";
+NSString *const NSProgressFileOperationKindCopying = @"NSProgressFileOperationKindCopying";
