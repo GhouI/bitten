@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #import "AppKitLayoutPrivate.h"
+#import "AppKitFieldEditor.h"
 #include "AppKitSolver.h"
 
 typedef struct {
@@ -245,6 +246,8 @@ static void intrinsic(BNLayoutPass *P, NSView *v) {
     add(P, &h, BN_GE, NSLayoutPriorityRequired);
 }
 
+static unsigned rearranged;
+
 /* The position of v under root as subview indices from the top, or nil if
  * v is not in root's tree. Sorting these orders views as a depth-first walk
  * from root would meet them (a view before its subviews). */
@@ -323,6 +326,18 @@ static void place(BNLayoutPass *P, NSView *v) {
     }
 }
 
+/* Text that wraps learns its width only from a solution, and its height from
+ * its width: YES when some text is another height in the width it got, so
+ * that the constraints are to be solved again. */
+static BOOL text_wrapped(BNLayoutPass *P) {
+    BOOL again = NO;
+    for (id item in P->_items)
+        if ([item isKindOfClass:[NSTextField class]] && !keeps_frame(item) &&
+            [(NSTextField *)item _bn_laidOutInWidth:bn_solver_value(P->_s, [P _bn_vars:item].w)])
+            again = YES;
+    return again;
+}
+
 static void place_guides(BNLayoutPass *P) {
     for (id item in P->_items) {
         if (![item isKindOfClass:[NSLayoutGuide class]]) continue;
@@ -339,7 +354,6 @@ static void place_guides(BNLayoutPass *P) {
 }
 
 static BOOL in_pass;
-static unsigned rearranged;
 
 /* A view that places its own subviews (split views) moved them: what was
  * solved from their old frames is solved again. */
@@ -423,6 +437,7 @@ static void solve(NSView *root) {
                         object_getClassName(root), (unsigned long)all.count, (unsigned long)usable.count,
                         (unsigned long)P->_items.count);
             for (NSLayoutConstraint *c in usable) add_constraint(P, c);
+            if (text_wrapped(P)) rearranged++;
             place(P, root);
             place_guides(P);
         }
@@ -467,7 +482,17 @@ NSSize bn_layout_size_near(NSView *content, NSSize size) {
     [content updateConstraintsForSubtreeIfNeeded];
     return fitting_size(content, size, size, kWindowSize);
 }
+static NSSize fitting_size_once(NSView *root, NSSize def, NSSize near, NSLayoutPriority hold, BOOL *again);
 static NSSize fitting_size(NSView *root, NSSize def, NSSize near, NSLayoutPriority hold) {
+    BOOL again = NO;
+    NSSize s = fitting_size_once(root, def, near, hold, &again);
+    for (int i = 0; again && i < 3; i++) {
+        again = NO;
+        s = fitting_size_once(root, def, near, hold, &again);
+    }
+    return s;
+}
+static NSSize fitting_size_once(NSView *root, NSSize def, NSSize near, NSLayoutPriority hold, BOOL *again) {
     @autoreleasepool {
         NSMutableArray *all = [NSMutableArray array];
         collect(root, all);
@@ -532,6 +557,7 @@ static NSSize fitting_size(NSView *root, NSSize def, NSSize near, NSLayoutPriori
             }
         }
         for (NSLayoutConstraint *c in usable) add_constraint(P, c);
+        *again = text_wrapped(P);
         CGFloat w = bn_solver_value(P->_s, rv.w);
         CGFloat h = bn_solver_value(P->_s, rv.h);
         if (w < 0 || isnan(w)) w = 0;

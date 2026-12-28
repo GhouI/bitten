@@ -258,6 +258,35 @@ static void sizes_across_a_stack(void) {
     CHECK(fabs(plain.frame.size.width - stack.frame.size.width) < 0.6);
 }
 
+/* A label that wraps is as tall as its text is in the width it is given. */
+static void wrapped_text(void) {
+    NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 120, 300)];
+    NSTextField *label = [NSTextField wrappingLabelWithString:@"Some words that do not fit in one line of so narrow a view"];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    [label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    CGFloat line = label.intrinsicContentSize.height;
+    NSView *below = [NSView new];
+    below.translatesAutoresizingMaskIntoConstraints = NO;
+    [host addSubview:label];
+    [host addSubview:below];
+    [NSLayoutConstraint activateConstraints:@[
+        [label.topAnchor constraintEqualToAnchor:host.topAnchor], [label.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
+        [label.trailingAnchor constraintEqualToAnchor:host.trailingAnchor], [below.topAnchor constraintEqualToAnchor:label.bottomAnchor],
+        [below.leadingAnchor constraintEqualToAnchor:host.leadingAnchor], [below.widthAnchor constraintEqualToConstant:10],
+        [below.heightAnchor constraintEqualToConstant:10]
+    ]];
+    [host layoutSubtreeIfNeeded];
+    CGFloat narrow = label.frame.size.height;
+    CHECK(label.frame.size.width == 120 && narrow > 2.5 * line);
+    CHECK(fabs(NSMaxY(below.frame) - NSMinY(label.frame)) < 0.6);
+    [host setFrameSize:NSMakeSize(240, 300)];
+    [host layoutSubtreeIfNeeded];
+    CHECK(label.frame.size.height < narrow && label.frame.size.height > 1.5 * line);
+    [host setFrameSize:NSMakeSize(2000, 300)];
+    [host layoutSubtreeIfNeeded];
+    CHECK(fabs(label.frame.size.height - line) < 0.6);
+}
+
 int main(void) {
     [NSApplication sharedApplication];
 
@@ -541,6 +570,7 @@ int main(void) {
 
     visual_format();
     hugging();
+    wrapped_text();
     sizes_across_a_stack();
     leaving_views();
     scrolled_content();

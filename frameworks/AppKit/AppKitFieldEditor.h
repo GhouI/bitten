@@ -35,6 +35,7 @@ NSAttributedString *bn_dressed(NSAttributedString *own, NSDictionary *otherwise)
 /* On a selected row, where text is white. */
 - (void)_bn_setOnSelection:(BOOL)b;
 - (NSColor *)_bn_drawnColor;
+- (BOOL)_bn_laidOutInWidth:(CGFloat)width;
 - (NSString *)_bn_shownPlaceholder;
 - (NSAttributedString *)_bn_shownString;
 - (void)_bn_editingEndedBy:(NSInteger)movement in:(NSWindow *)window;
