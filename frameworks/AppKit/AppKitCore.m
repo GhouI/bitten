@@ -836,6 +836,8 @@ static const char kMainKey;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSApp = [[self alloc] init];
+        CFRunLoopAddCommonMode(CFRunLoopGetMain(), (__bridge CFRunLoopMode)NSModalPanelRunLoopMode);
+        CFRunLoopAddCommonMode(CFRunLoopGetMain(), (__bridge CFRunLoopMode)NSEventTrackingRunLoopMode);
     });
     return NSApp;
 }

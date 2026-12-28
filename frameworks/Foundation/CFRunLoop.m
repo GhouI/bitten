@@ -88,11 +88,29 @@ static NSMutableSet<NSString *> *common_modes_for(NSRunLoop *loop) {
     void (*_schedule)(void *, CFRunLoopRef, CFRunLoopMode);
     void (*_cancel)(void *, CFRunLoopRef, CFRunLoopMode);
     void (*_perform)(void *);
+    uint64_t (*_probe)(void);
+    uint64_t _lastProbe;
+    NSTimer *_pollTimer;
 }
 @end
+
+static void stop_source_polling(__NSCFRunLoopSource *source) {
+    [source->_pollTimer invalidate];
+    source->_pollTimer = nil;
+}
+
+static void release_source_info(__NSCFRunLoopSource *source) {
+    void (*rel)(const void *) = source->_release;
+    void *info = source->_info;
+    source->_release = NULL;
+    source->_info = NULL;
+    if (rel && info) rel(info);
+}
+
 @implementation __NSCFRunLoopSource
 - (void)dealloc {
-    if (_release && _info) _release(_info);
+    stop_source_polling(self);
+    release_source_info(self);
 }
 @end
 
@@ -522,6 +540,39 @@ CFRunLoopSourceRef CFRunLoopSourceCreate(CFAllocatorRef allocator, CFIndex order
     }
     return (__bridge_retained CFRunLoopSourceRef)s;
 }
+
+/* Must be called while holding @synchronized(loop). */
+static void start_source_polling(__NSCFRunLoopSource *source, NSRunLoop *loop) {
+    if (!source->_probe || source->_pollTimer) return;
+    source->_lastProbe = source->_probe();
+    __weak __NSCFRunLoopSource *weakSource = source;
+    source->_pollTimer = [NSTimer timerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
+        __NSCFRunLoopSource *s = weakSource;
+        if (!s) {
+            [timer invalidate];
+            return;
+        }
+        uint64_t current = s->_probe();
+        if (current == s->_lastProbe) return;
+        s->_lastProbe = current;
+        CFRunLoopSourceSignal((__bridge CFRunLoopSourceRef)s);
+    }];
+    [loop addTimer:source->_pollTimer forMode:NSRunLoopCommonModes];
+}
+
+/* Internal bridge for native backends that expose a state query without a
+ * Darwin notification port. Polling runs on the run loop where scheduled. */
+CFRunLoopSourceRef _bn_runloop_source_on_change(uint64_t (*probe)(void), void (*callback)(void *),
+                                                void *context) {
+    if (!probe || !callback) return NULL;
+    CFRunLoopSourceContext ctx = { .info = context, .perform = callback };
+    CFRunLoopSourceRef ref = CFRunLoopSourceCreate(NULL, 0, &ctx);
+    if (!ref) return NULL;
+    __NSCFRunLoopSource *source = (__bridge __NSCFRunLoopSource *)ref;
+    source->_probe = probe;
+    return ref;
+}
+
 void CFRunLoopSourceSignal(CFRunLoopSourceRef source) {
     if (!source) return;
     NSRunLoop *loop = [NSRunLoop mainRunLoop];
@@ -542,9 +593,11 @@ void CFRunLoopSourceInvalidate(CFRunLoopSourceRef source) {
     void (*cancel_fn)(void *, CFRunLoopRef, CFRunLoopMode) = NULL;
     void *info = NULL;
     @synchronized(loop) {
+        if (!s->_valid) return;
         s->_valid = NO;
         s->_scheduled = NO;
         atomic_store(&s->_signaled, false);
+        stop_source_polling(s);
         if (s->_cancel && s->_modes.count) {
             cancelled = s->_modes.allObjects;
             cancel_fn = s->_cancel;
@@ -556,6 +609,7 @@ void CFRunLoopSourceInvalidate(CFRunLoopSourceRef source) {
     }
     CFRunLoopRef rl = (__bridge CFRunLoopRef)loop;
     for (NSString *m in cancelled) cancel_fn(info, rl, (__bridge CFRunLoopMode)m);
+    release_source_info(s);
 }
 Boolean CFRunLoopSourceIsValid(CFRunLoopSourceRef source) {
     if (!source) return NO;
@@ -596,6 +650,7 @@ void CFRunLoopAddSource(CFRunLoopRef rl, CFRunLoopSourceRef source, CFRunLoopMod
         if (!main_sources) main_sources = [NSMutableArray array];
         if ([main_sources indexOfObjectIdenticalTo:s] == NSNotFound) [main_sources addObject:s];
         s->_scheduled = YES;
+        start_source_polling(s, loop);
         schedule_fn = s->_schedule;
         info = s->_info;
         signaled = atomic_load(&s->_signaled);
@@ -629,6 +684,7 @@ void CFRunLoopRemoveSource(CFRunLoopRef rl, CFRunLoopSourceRef source, CFRunLoop
         }
         if (!s->_modes.count && [common_sources indexOfObjectIdenticalTo:s] == NSNotFound) {
             s->_scheduled = NO;
+            stop_source_polling(s);
             [main_sources removeObjectIdenticalTo:s];
         }
         cancel_fn = s->_cancel;

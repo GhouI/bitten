@@ -32,5 +32,8 @@ void seekdir(DIR *, long) __DARWIN_INODE64(seekdir);
 long telldir(DIR *) __DARWIN_INODE64(telldir);
 int closedir(DIR *);
 int dirfd(DIR *);
+int scandir(const char *, struct dirent ***, int (*)(const struct dirent *),
+            int (*)(const struct dirent **, const struct dirent **)) __DARWIN_INODE64(scandir);
+int alphasort(const struct dirent **, const struct dirent **) __DARWIN_INODE64(alphasort);
 __END_DECLS
 #endif
