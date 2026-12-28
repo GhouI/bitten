@@ -179,6 +179,49 @@ struct mach_time_value { int32_t seconds, microseconds; };
 static struct mach_time_value time_value(struct timeval t) {
     return (struct mach_time_value){(int32_t)t.tv_sec, (int32_t)t.tv_usec};
 }
+/* What debuggers and crash reporters read about the loaded images: dyld's
+ * own list. dyld is not here, so its header describes nothing but its name. */
+struct dyld_header {
+    uint32_t magic, cpu, subtype, filetype, commands, commands_size, flags, reserved;
+    struct { uint32_t cmd, size; char name[16]; uint64_t address, length, offset, file_length; uint32_t most, initial, sections, flags; } text;
+    struct { uint32_t cmd, size; uint8_t uuid[16]; } uuid;
+};
+static const struct dyld_header dyld_header = {
+    0xfeedfacf, 0x01000007, 3, 7 /* dylinker */, 2, sizeof dyld_header.text + sizeof dyld_header.uuid, 0, 0,
+    {0x19, sizeof dyld_header.text, "__TEXT", 0, 4096, 0, 4096, 5, 5, 0, 0},
+    {0x1b, sizeof dyld_header.uuid, "bitten dyld\0\0\0\0"},
+};
+struct dyld_image { const void *header; const char *path; uintptr_t modified; };
+static void images_changed(int mode, uint32_t count, const struct dyld_image *images) { (void)mode; (void)count; (void)images; }
+static struct {
+    uint32_t version, count;
+    const struct dyld_image *images;
+    void (*changed)(int, uint32_t, const struct dyld_image *);
+    bool detached, initialized;
+    const void *dyld, *jit;
+    const char *dyld_version, *error;
+    uintptr_t termination, symbols, order, uuid_count;
+    const void *uuids, *self;
+    uintptr_t initial, error_kind;
+    const char *error_client, *error_target, *error_symbol;
+    uintptr_t cache_slide;
+    uint8_t cache_uuid[16];
+} image_infos = {.version = 13, .changed = images_changed, .initialized = true, .dyld = &dyld_header, .dyld_version = "1.0", .self = &image_infos};
+static void list_images(void) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    uint32_t n = dx_image_count();
+    if (n != image_infos.count) {
+        struct dyld_image *images = calloc(n, sizeof *images); /* the old list may still be read */
+        for (uint32_t i = 0; images && i < n; i++) images[i] = (struct dyld_image){dx_image_header(i), dx_image_name(i), 0};
+        if (images) {
+            image_infos.images = images;
+            image_infos.count = n;
+            if (!image_infos.initial) image_infos.initial = n;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+}
 static int d_task_info(uint32_t task, int flavor, void *out, uint32_t *count) {
     if (task != TASK_SELF || !out || !count) return KERN_INVALID_ARGUMENT;
     unsigned long pages = 0, resident = 0;
@@ -207,12 +250,14 @@ static int d_task_info(uint32_t task, int flavor, void *out, uint32_t *count) {
         purgeable_virtual, compressed, compressed_peak, compressed_lifetime, footprint;
     } vm = {.virt = virt, .page_size = 4096, .res = res, .peak = peak, .internal = res, .internal_peak = peak,
             .footprint = res};
+    struct __attribute__((packed)) { uint64_t address, size; int32_t format; } dyld = {(uintptr_t)&image_infos, sizeof image_infos, 1 /* 64-bit */};
     const void *from;
     size_t size;
     switch (flavor) {
     case 3: from = &times; size = sizeof times; break;       /* TASK_THREAD_TIMES_INFO */
     case 4: from = &basic32; size = sizeof basic32; break;   /* TASK_BASIC_INFO_32 */
     case 5: from = &basic64; size = sizeof basic64; break;   /* TASK_BASIC_INFO_64 */
+    case 17: list_images(); from = &dyld; size = sizeof dyld; break; /* TASK_DYLD_INFO */
     case 20: from = &basic; size = sizeof basic; break;      /* MACH_TASK_BASIC_INFO */
     case 22: from = &vm; size = sizeof vm; break;            /* TASK_VM_INFO */
     default: return KERN_INVALID_ARGUMENT;

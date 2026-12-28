@@ -785,7 +785,7 @@ check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(T
 	tests/gen-tbd.sh
 	BUILD=$(BUILD) tests/run.sh
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/staged.sh)
-	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) check-export-trie check-dlopen check-classic-relocs check-secure-transport)
+	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries)
 
 check-export-trie: $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
 	python3 tests/loader/export_trie.py $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
@@ -799,6 +799,9 @@ check-classic-relocs: $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
 check-secure-transport: $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
 	python3 tests/loader/secure_transport.py $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
 
+check-host-libraries: $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
+	python3 tests/loader/host_libraries.py $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
+
 check-dmgx:
 	python3 -m unittest discover -s tests/dmgx
 
@@ -808,7 +811,7 @@ check-compat:
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all clean check check-dmgx check-compat check-export-trie check-dlopen check-classic-relocs check-secure-transport test-bins
+.PHONY: all clean check check-dmgx check-compat check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries test-bins
 
 # The display server embeds its page (page.h, generated from page.html).
 $(BUILD)/obj/frameworks/display/display.o: src/frameworks/display/page.h

@@ -441,6 +441,7 @@ static void check_range(NSString *s, NSRange range, const char *what) {
 }
 
 @implementation NSString (Foundation)
++ (NSStringEncoding)defaultCStringEncoding { return NSUTF8StringEncoding; }
 
 + (instancetype)string { return [[self alloc] init]; }
 + (instancetype)stringWithUTF8String:(const char *)c { return [[self alloc] initWithUTF8String:c]; }
@@ -568,6 +569,13 @@ static void check_range(NSString *s, NSRange range, const char *what) {
     return r != NSOrderedSame ? r : (NSComparisonResult)-[self compare:other];
 }
 - (NSComparisonResult)localizedCaseInsensitiveCompare:(NSString *)other { return [self caseInsensitiveCompare:other]; }
+/* The Finder's order: runs of digits compare as numbers. */
+- (NSComparisonResult)localizedStandardCompare:(NSString *)other {
+    if (!other) return NSOrderedDescending;
+    CFOptionFlags flags = kCFCompareCaseInsensitive | kCFCompareNumerically | kCFCompareNonliteral;
+    NSComparisonResult r = (NSComparisonResult)CFStringCompare(CFS(self), CFS(other), flags);
+    return r != NSOrderedSame ? r : [self localizedCompare:other];
+}
 - (BOOL)localizedCaseInsensitiveContainsString:(NSString *)s {
     return [self rangeOfString:s options:NSCaseInsensitiveSearch].location != NSNotFound;
 }

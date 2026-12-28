@@ -25,6 +25,8 @@ static void bn_report_uncaught(id exception) {
         if (bn_uncaught_handler) bn_uncaught_handler(e);
         dprintf(2, "*** Terminating app due to uncaught exception '%s', reason: '%s'\n",
                 e.name.UTF8String, e.reason.UTF8String);
+        dprintf(2, "*** First throw call stack:\n");
+        for (NSString *line in e.callStackSymbols) dprintf(2, "%s\n", line.UTF8String);
     } else dprintf(2, "*** Terminating app due to uncaught exception of class '%s'\n", object_getClassName(exception));
 }
 static void bn_mutated(id collection) {
@@ -36,7 +38,9 @@ __attribute__((constructor)) static void bn_install_handlers(void) {
     objc_setEnumerationMutationHandler(bn_mutated);
 }
 
+/* Where it was made, which is nearly always where it is thrown. */
 @implementation NSException
+@synthesize callStackReturnAddresses = _callStackReturnAddresses;
 + (NSException *)exceptionWithName:(NSExceptionName)name reason:(NSString *)reason userInfo:(NSDictionary *)userInfo {
     return [[self alloc] initWithName:name reason:reason userInfo:userInfo];
 }
@@ -52,9 +56,11 @@ __attribute__((constructor)) static void bn_install_handlers(void) {
         _name = [name copy];
         _reason = [reason copy];
         _userInfo = [userInfo copy];
+        _callStackReturnAddresses = NSThread.callStackReturnAddresses;
     }
     return self;
 }
+- (NSArray<NSString *> *)callStackSymbols { return _bn_call_stack_symbols(_callStackReturnAddresses); }
 - (void)raise { @throw self; }
 - (id)copyWithZone:(NSZone *)zone { return self; }
 - (NSString *)description { return _reason ?: _name; }

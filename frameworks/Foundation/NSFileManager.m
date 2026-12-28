@@ -131,6 +131,39 @@ static const char *FS(NSString *path) { return path.fileSystemRepresentation; }
 @end
 
 @implementation NSFileManager
+- (NSString *)pathContentOfSymbolicLinkAtPath:(NSString *)path { return [self destinationOfSymbolicLinkAtPath:path error:NULL]; }
+- (NSDictionary *)fileAttributesAtPath:(NSString *)path traverseLink:(BOOL)follow {
+    return [self attributesOfItemAtPath:follow ? path.stringByResolvingSymlinksInPath : path error:NULL];
+}
+/* Puts a new file where an old one is, in one step; the old one is kept
+ * beside it when a backup name is given with NSFileManagerItemReplacementWithoutDeletingBackupItem. */
+- (BOOL)replaceItemAtURL:(NSURL *)old withItemAtURL:(NSURL *)new backupItemName:(NSString *)backup options:(NSUInteger)options
+        resultingItemURL:(NSURL **)result error:(NSError **)error {
+    enum { WITHOUT_DELETING_BACKUP = 1 << 1 };
+    NSString *to = old.path, *from = new.path;
+    if (backup.length && (options & WITHOUT_DELETING_BACKUP) && [self fileExistsAtPath:to]) {
+        NSString *aside = [to.stringByDeletingLastPathComponent stringByAppendingPathComponent:backup];
+        [self removeItemAtPath:aside error:NULL];
+        if (![self copyItemAtPath:to toPath:aside error:error]) return NO;
+    }
+    if (rename(from.fileSystemRepresentation, to.fileSystemRepresentation)) {
+        /* a directory in the way, or another file system */
+        if (errno != EXDEV && errno != ENOTEMPTY && errno != EEXIST && errno != EISDIR && errno != ENOTDIR) {
+            BNSetPOSIXError(error, from, NO);
+            return NO;
+        }
+        NSString *aside = [to stringByAppendingFormat:@".%@", NSUUID.UUID.UUIDString];
+        BOOL had = [self fileExistsAtPath:to];
+        if (had && ![self moveItemAtPath:to toPath:aside error:error]) return NO;
+        if (![self moveItemAtPath:from toPath:to error:error]) {
+            if (had) [self moveItemAtPath:aside toPath:to error:NULL];
+            return NO;
+        }
+        if (had) [self removeItemAtPath:aside error:NULL];
+    }
+    if (result) *result = old;
+    return YES;
+}
 - (NSDirectoryEnumerator<NSString *> *)enumeratorAtPath:(NSString *)path {
     return path ? [[NSDirectoryEnumerator alloc] _initWithManager:self path:path URL:nil options:0 errorHandler:nil] : nil;
 }
@@ -607,6 +640,13 @@ NSArray<NSString *> *NSSearchPathForDirectoriesInDomains(NSSearchPathDirectory d
     }
     NSString *joined = [out componentsJoinedByString:@"/"];
     return absolute ? [@"/" stringByAppendingString:joined] : joined;
+}
+/* Only absolute paths are resolved; one that leads nowhere is tidied up. */
+- (NSString *)stringByResolvingSymlinksInPath {
+    NSString *path = self.stringByExpandingTildeInPath;
+    char resolved[PATH_MAX];
+    if (![path hasPrefix:@"/"] || !realpath(path.fileSystemRepresentation, resolved)) return self.stringByStandardizingPath;
+    return @(resolved);
 }
 + (instancetype)stringWithContentsOfFile:(NSString *)path encoding:(NSStringEncoding)enc error:(NSError **)error {
     return [[self alloc] initWithContentsOfFile:path encoding:enc error:error];

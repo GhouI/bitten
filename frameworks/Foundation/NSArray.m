@@ -296,6 +296,14 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
 @end
 
 @implementation NSMutableArray (Foundation)
+- (void)exchangeObjectAtIndex:(NSUInteger)a withObjectAtIndex:(NSUInteger)b {
+    id first = [self objectAtIndex:a], second = [self objectAtIndex:b];
+    [self replaceObjectAtIndex:a withObject:second];
+    [self replaceObjectAtIndex:b withObject:first];
+}
+- (void)sortUsingFunction:(NSInteger (*)(id, id, void *))compare context:(void *)context {
+    [self sortUsingComparator:^NSComparisonResult(id a, id b) { return (NSComparisonResult)compare(a, b, context); }];
+}
 + (instancetype)arrayWithCapacity:(NSUInteger)capacity { return [[self alloc] init]; }
 - (instancetype)initWithCapacity:(NSUInteger)capacity {
     return (__bridge_transfer id)CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
