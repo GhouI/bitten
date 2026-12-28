@@ -95,7 +95,6 @@ static const char kPrevKeyViewKey;
     return nil;
 }
 - (BOOL)mouseDownCanMoveWindow { return NO; }
-- (void)viewDidMoveToSuperview {}
 - (void)viewDidHide {}
 - (void)viewDidUnhide {}
 - (void)viewWillStartLiveResize {}

@@ -381,15 +381,22 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     if (window) [self _bn_setTrackingAreasNeedUpdate];
     [self viewDidMoveToWindow];
 }
+/* Makes a view already among the subviews one of this view's, told so. */
+- (void)_bn_takeSubview:(NSView *)view {
+    [view viewWillMoveToSuperview:self];
+    view->_superview = self;
+    view.nextResponder = self;
+    [view _setWindow:_window];
+    [view viewDidMoveToSuperview];
+    [self didAddSubview:view];
+}
 - (void)addSubview:(NSView *)view {
     if (!view) return;
     [view removeFromSuperview];
     subviews_changed();
     _subviews = [_subviews mutableCopy];
     [_subviews addObject:view];
-    view->_superview = self;
-    view.nextResponder = self;
-    [view _setWindow:_window];
+    [self _bn_takeSubview:view];
     self.needsDisplay = YES;
 }
 - (void)addSubview:(NSView *)view positioned:(NSWindowOrderingMode)place relativeTo:(NSView *)other {
@@ -401,9 +408,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     subviews_changed();
     _subviews = [_subviews mutableCopy];
     [_subviews insertObject:view atIndex:i];
-    view->_superview = self;
-    view.nextResponder = self;
-    [view _setWindow:_window];
+    [self _bn_takeSubview:view];
     self.needsDisplay = YES;
 }
 - (void)replaceSubview:(NSView *)old with:(NSView *)replacement {
@@ -415,9 +420,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     subviews_changed();
     _subviews = [_subviews mutableCopy];
     [_subviews insertObject:replacement atIndex:MIN(i, _subviews.count)];
-    replacement->_superview = self;
-    replacement.nextResponder = self;
-    [replacement _setWindow:_window];
+    [self _bn_takeSubview:replacement];
     self.needsDisplay = YES;
 }
 - (void)setSubviews:(NSArray<NSView *> *)views {
@@ -434,9 +437,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     for (NSView *v in views) {
         if (v->_superview && v->_superview != self) [v removeFromSuperview];
         [_subviews addObject:v];
-        v->_superview = self;
-        v.nextResponder = self;
-        [v _setWindow:_window];
+        if (v->_superview != self) [self _bn_takeSubview:v];
     }
     self.needsDisplay = YES;
 }
@@ -455,12 +456,15 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
 - (void)removeFromSuperview {
     NSView *s = _superview;
     if (!s) return;
+    [s willRemoveSubview:self];
+    [self viewWillMoveToSuperview:nil];
     NSMutableArray *rest = [s->_subviews mutableCopy];
     [rest removeObjectIdenticalTo:self];
     subviews_changed();
     s->_subviews = rest;
     _superview = nil;
     [self _setWindow:nil];
+    [self viewDidMoveToSuperview];
     s.needsDisplay = YES;
 }
 /* Views draw as part of their window (AppKitDrawing.m). */
@@ -468,6 +472,10 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
 - (void)drawRect:(NSRect)dirtyRect {}
 - (void)layout {}
 - (void)viewDidMoveToWindow {}
+- (void)viewWillMoveToSuperview:(NSView *)superview {}
+- (void)viewDidMoveToSuperview {}
+- (void)didAddSubview:(NSView *)view {}
+- (void)willRemoveSubview:(NSView *)view {}
 - (void)viewWillMoveToWindow:(NSWindow *)window {}
 
 /* Converts between this view's coordinates and another's (or the window's
@@ -1333,7 +1341,7 @@ FIXED_COLOR(controlAccentColor, [NSColor colorWithSRGBRed:0 green:0.48 blue:1 al
     __weak NSMenu *_supermenu;
 }
 /* Items know their menu, and submenus the menu holding them. */
-- (void)_bn_adopt:(NSMenuItem *)item {
+- (void)_bn_takeSubview:(NSMenuItem *)item {
     [item _bn_setMenu:self];
     [item.submenu _bn_setSupermenu:self];
 }
@@ -1385,7 +1393,7 @@ FIXED_COLOR(controlAccentColor, [NSColor colorWithSRGBRed:0 green:0.48 blue:1 al
 - (void)addItem:(NSMenuItem *)item {
     if (!item) return;
     [_items addObject:item];
-    [self _bn_adopt:item];
+    [self _bn_takeSubview:item];
 }
 - (NSMenuItem *)addItemWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)key {
     NSMenuItem *i = [[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:key];
@@ -1404,7 +1412,7 @@ FIXED_COLOR(controlAccentColor, [NSColor colorWithSRGBRed:0 green:0.48 blue:1 al
 - (void)insertItem:(NSMenuItem *)item atIndex:(NSInteger)index {
     if (!item) return;
     [_items insertObject:item atIndex:(NSUInteger)MAX(0, MIN(index, (NSInteger)_items.count))];
-    [self _bn_adopt:item];
+    [self _bn_takeSubview:item];
 }
 - (void)removeItem:(NSMenuItem *)item {
     if ([_items indexOfObjectIdenticalTo:item] == NSNotFound) return;
@@ -1437,7 +1445,7 @@ FIXED_COLOR(controlAccentColor, [NSColor colorWithSRGBRed:0 green:0.48 blue:1 al
 - (void)setItems:(NSArray<NSMenuItem *> *)items {
     for (NSMenuItem *i in _items) [self _bn_release:i];
     _items = [items mutableCopy] ?: [NSMutableArray array];
-    for (NSMenuItem *i in _items) [self _bn_adopt:i];
+    for (NSMenuItem *i in _items) [self _bn_takeSubview:i];
 }
 - (NSMenu *)supermenu { return _supermenu; }
 - (void)setSupermenu:(NSMenu *)m { _supermenu = m; }
