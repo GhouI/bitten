@@ -3,6 +3,110 @@
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 
+static const char kAccessibilityOverridesKey;
+
+@implementation NSObject (NSAccessibilityOverrides)
+- (BOOL)accessibilitySetOverrideValue:(id)value forAttribute:(NSString *)attribute {
+    if (attribute.length == 0 || [self isKindOfClass:[NSSegmentedCell class]]) return NO;
+    NSMutableDictionary<NSString *, id> *overrides = objc_getAssociatedObject(self, &kAccessibilityOverridesKey);
+    if (value) {
+        if (!overrides) {
+            overrides = [NSMutableDictionary dictionary];
+            objc_setAssociatedObject(self, &kAccessibilityOverridesKey, overrides, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        overrides[attribute] = value;
+    } else if (overrides) {
+        [overrides removeObjectForKey:attribute];
+        if (overrides.count == 0)
+            objc_setAssociatedObject(self, &kAccessibilityOverridesKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return YES;
+}
+- (id)_bn_accessibilityOverrideValueForAttribute:(NSString *)attribute {
+    if (!attribute.length) return nil;
+    NSDictionary<NSString *, id> *overrides = objc_getAssociatedObject(self, &kAccessibilityOverridesKey);
+    return overrides[attribute];
+}
+- (id)accessibilityAttributeValue:(NSString *)attribute {
+    if (!attribute.length) return nil;
+    id override = [self _bn_accessibilityOverrideValueForAttribute:attribute];
+    if (override) return override;
+    if ([attribute isEqualToString:@"AXRole"] && [self respondsToSelector:@selector(accessibilityRole)])
+        return [(id)self accessibilityRole];
+    if ([attribute isEqualToString:@"AXSubrole"] && [self respondsToSelector:@selector(accessibilitySubrole)])
+        return [(id)self accessibilitySubrole];
+    if ([attribute isEqualToString:@"AXRoleDescription"] && [self respondsToSelector:@selector(accessibilityRoleDescription)])
+        return [(id)self accessibilityRoleDescription];
+    if ([attribute isEqualToString:@"AXTitle"] && [self respondsToSelector:@selector(accessibilityTitle)])
+        return [(id)self accessibilityTitle];
+    if ([attribute isEqualToString:@"AXDescription"] && [self respondsToSelector:@selector(accessibilityLabel)])
+        return [(id)self accessibilityLabel];
+    if ([attribute isEqualToString:@"AXHelp"] && [self respondsToSelector:@selector(accessibilityHelp)])
+        return [(id)self accessibilityHelp];
+    if ([attribute isEqualToString:@"AXValue"] && [self respondsToSelector:@selector(accessibilityValue)])
+        return [(id)self accessibilityValue];
+    if ([attribute isEqualToString:@"AXValueDescription"] && [self respondsToSelector:@selector(accessibilityValueDescription)])
+        return [(id)self accessibilityValueDescription];
+    if ([attribute isEqualToString:@"AXIdentifier"] && [self respondsToSelector:@selector(accessibilityIdentifier)])
+        return [(id)self accessibilityIdentifier];
+    if ([attribute isEqualToString:@"AXPlaceholderValue"] && [self respondsToSelector:@selector(accessibilityPlaceholderValue)])
+        return [(id)self accessibilityPlaceholderValue];
+    if ([attribute isEqualToString:@"AXParent"] && [self respondsToSelector:@selector(accessibilityParent)])
+        return [(id)self accessibilityParent];
+    if ([attribute isEqualToString:@"AXChildren"] && [self respondsToSelector:@selector(accessibilityChildren)])
+        return [(id)self accessibilityChildren];
+    if ([attribute isEqualToString:@"AXSelectedChildren"] && [self respondsToSelector:@selector(accessibilitySelectedChildren)])
+        return [(id)self accessibilitySelectedChildren];
+    if ([attribute isEqualToString:@"AXMinValue"] && [self respondsToSelector:@selector(accessibilityMinValue)])
+        return [(id)self accessibilityMinValue];
+    if ([attribute isEqualToString:@"AXMaxValue"] && [self respondsToSelector:@selector(accessibilityMaxValue)])
+        return [(id)self accessibilityMaxValue];
+    if ([attribute isEqualToString:@"AXRows"] && [self respondsToSelector:@selector(accessibilityRows)])
+        return [(id)self accessibilityRows];
+    if ([attribute isEqualToString:@"AXSelectedRows"] && [self respondsToSelector:@selector(accessibilitySelectedRows)])
+        return [(id)self accessibilitySelectedRows];
+    if ([attribute isEqualToString:@"AXVisibleRows"] && [self respondsToSelector:@selector(accessibilityVisibleRows)])
+        return [(id)self accessibilityVisibleRows];
+    if ([attribute isEqualToString:@"AXSelectedText"] && [self respondsToSelector:@selector(accessibilitySelectedText)])
+        return [(id)self accessibilitySelectedText];
+    if ([attribute isEqualToString:@"AXOrientation"] && [self respondsToSelector:@selector(accessibilityOrientation)])
+        return [(id)self accessibilityOrientation];
+    if ([attribute isEqualToString:@"AXEnabled"] && [self respondsToSelector:@selector(isAccessibilityEnabled)])
+        return @([(id)self isAccessibilityEnabled]);
+    if ([attribute isEqualToString:@"AXFocused"] && [self respondsToSelector:@selector(isAccessibilityFocused)])
+        return @([(id)self isAccessibilityFocused]);
+    if ([attribute isEqualToString:@"AXSelected"] && [self respondsToSelector:@selector(isAccessibilitySelected)])
+        return @([(id)self isAccessibilitySelected]);
+    if ([attribute isEqualToString:@"AXExpanded"] && [self respondsToSelector:@selector(isAccessibilityExpanded)])
+        return @([(id)self isAccessibilityExpanded]);
+    if ([attribute isEqualToString:@"AXHidden"] && [self respondsToSelector:@selector(isAccessibilityHidden)])
+        return @([(id)self isAccessibilityHidden]);
+    return nil;
+}
+- (NSArray<NSString *> *)accessibilityAttributeNames {
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    NSDictionary<NSString *, id> *overrides = objc_getAssociatedObject(self, &kAccessibilityOverridesKey);
+    if (overrides) [names addObjectsFromArray:overrides.allKeys];
+    NSArray<NSString *> *standard = @[
+        @"AXRole", @"AXSubrole", @"AXRoleDescription", @"AXTitle", @"AXDescription", @"AXHelp", @"AXValue",
+        @"AXIdentifier", @"AXParent", @"AXChildren", @"AXEnabled", @"AXFocused"
+    ];
+    for (NSString *attr in standard) {
+        if (![names containsObject:attr] && [self accessibilityAttributeValue:attr] != nil)
+            [names addObject:attr];
+    }
+    return [names copy];
+}
+- (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute {
+    (void)attribute;
+    return NO;
+}
+- (void)accessibilitySetValue:(id)value forAttribute:(NSString *)attribute {
+    (void)value;
+    (void)attribute;
+}
+@end
+
 @implementation NSResponder (BittenAccessibility)
 - (NSString *)accessibilityLabel { return objc_getAssociatedObject(self, @selector(accessibilityLabel)); }
 - (void)setAccessibilityLabel:(NSString *)v { objc_setAssociatedObject(self, @selector(accessibilityLabel), v, OBJC_ASSOCIATION_COPY_NONATOMIC); }

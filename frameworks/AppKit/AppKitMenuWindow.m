@@ -109,7 +109,6 @@ static void validate(NSMenu *menu) {
 }
 
 @interface BNMenuView : NSView
-@property (strong) NSMenu *menu;
 @property NSInteger highlighted;
 @end
 
@@ -135,6 +134,32 @@ static NSArray<NSMenuItem *> *bn_shown_items(NSMenu *menu) {
 - (NSArray<NSMenuItem *> *)visibleItems { return bn_shown_items(self.menu); }
 static NSDictionary *text_attrs(NSFont *font, NSColor *color) {
     return @{NSFontAttributeName : font, NSForegroundColorAttributeName : color};
+}
+static NSAttributedString *menu_title(NSMenuItem *item, NSFont *font, NSColor *color, BOOL forceColor) {
+    NSDictionary *defaults = text_attrs(font, color);
+    NSAttributedString *custom = item.attributedTitle;
+    if (!custom) return [[NSAttributedString alloc] initWithString:item.title ?: @"" attributes:defaults];
+    NSMutableAttributedString *label = [[NSMutableAttributedString alloc] initWithString:custom.string
+                                                                               attributes:defaults];
+    for (NSUInteger i = 0; i < custom.length;) {
+        NSRange run;
+        NSDictionary *attributes = [custom attributesAtIndex:i effectiveRange:&run];
+        if (!run.length) break;
+        [label addAttributes:attributes range:run];
+        i = NSMaxRange(run);
+    }
+    if (forceColor && label.length)
+        [label addAttribute:NSForegroundColorAttributeName value:color range:NSMakeRange(0, label.length)];
+    return label;
+}
+static CGFloat menu_row_height(NSMenuItem *i, NSFont *font) {
+    if (i.isSeparatorItem) return kSeparatorHeight;
+    if (i.view) return MAX(kRowHeight, i.view.frame.size.height);
+    if (i.attributedTitle) {
+        NSSize s = [menu_title(i, font, NSColor.labelColor, NO) size];
+        return MAX(kRowHeight, ceil(s.height) + 4);
+    }
+    return kRowHeight;
 }
 static void bn_dump_view_tree(NSView *v, int depth) {
     NSRect f = v.frame;
@@ -171,8 +196,8 @@ static void bn_dump_view_tree(NSView *v, int depth) {
             w = MAX(w, vs.width + 2 * kInset);
             continue;
         }
-        h += kRowHeight;
-        CGFloat tw = [i.title sizeWithAttributes:text_attrs(font, NSColor.labelColor)].width;
+        h += menu_row_height(i, font);
+        CGFloat tw = [menu_title(i, font, NSColor.labelColor, NO) size].width;
         CGFloat kw = [key_label(i) sizeWithAttributes:text_attrs(font, NSColor.labelColor)].width;
         w = MAX(w, 24 + (i.image ? 22 : 0) + tw + (kw > 0 ? kw + 28 : 0) + (i.submenu ? 28 : 0) + 16);
     }
@@ -181,9 +206,10 @@ static void bn_dump_view_tree(NSView *v, int depth) {
 /* The rows of the visible items, top down (separators included). */
 - (NSArray<NSValue *> *)rows {
     NSMutableArray *rows = [NSMutableArray array];
+    NSFont *font = self.menu.font ?: [NSFont menuFontOfSize:0];
     CGFloat y = kInset;
     for (NSMenuItem *i in self.visibleItems) {
-        CGFloat h = i.isSeparatorItem ? kSeparatorHeight : (i.view ? MAX(kRowHeight, i.view.frame.size.height) : kRowHeight);
+        CGFloat h = menu_row_height(i, font);
         [rows addObject:[NSValue valueWithRect:NSMakeRect(kInset, y, self.bounds.size.width - 2 * kInset, h)]];
         y += h;
     }
@@ -240,7 +266,9 @@ static void bn_dump_view_tree(NSView *v, int depth) {
             if (i.image) [i.image drawInRect:NSMakeRect(x, r.origin.y + 3, 16, 16)];
             x += 22;
         }
-        [i.title drawAtPoint:NSMakePoint(x, textY) withAttributes:attrs];
+        NSAttributedString *titleStr = menu_title(i, font, color, lit || !i.isEnabled);
+        CGFloat drawY = i.attributedTitle ? r.origin.y + MAX(0, (r.size.height - titleStr.size.height) / 2) : textY;
+        [titleStr drawAtPoint:NSMakePoint(x, drawY)];
         NSString *right = i.submenu ? @"›" : key_label(i);
         if (right.length) {
             NSSize s = [right sizeWithAttributes:attrs];

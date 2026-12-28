@@ -754,6 +754,73 @@ static NSImage *bn_pdf_image(NSImage *img, NSData *data) {
 static BOOL asset_catalog_has(NSBundle *bundle, NSString *name) {
     return bn_asset_catalog_has(bundle, name);
 }
+NSImageName const NSImageNameTouchBarAddDetailTemplate = @"NSTouchBarAddDetailTemplate";
+NSImageName const NSImageNameTouchBarAddTemplate = @"NSTouchBarAddTemplate";
+NSImageName const NSImageNameTouchBarAlarmTemplate = @"NSTouchBarAlarmTemplate";
+NSImageName const NSImageNameTouchBarAudioInputMuteTemplate = @"NSTouchBarAudioInputMuteTemplate";
+NSImageName const NSImageNameTouchBarAudioInputTemplate = @"NSTouchBarAudioInputTemplate";
+NSImageName const NSImageNameTouchBarAudioOutputMuteTemplate = @"NSTouchBarAudioOutputMuteTemplate";
+NSImageName const NSImageNameTouchBarAudioOutputVolumeHighTemplate = @"NSTouchBarAudioOutputVolumeHighTemplate";
+NSImageName const NSImageNameTouchBarAudioOutputVolumeLowTemplate = @"NSTouchBarAudioOutputVolumeLowTemplate";
+NSImageName const NSImageNameTouchBarAudioOutputVolumeMediumTemplate = @"NSTouchBarAudioOutputVolumeMediumTemplate";
+NSImageName const NSImageNameTouchBarAudioOutputVolumeOffTemplate = @"NSTouchBarAudioOutputVolumeOffTemplate";
+NSImageName const NSImageNameTouchBarBookmarksTemplate = @"NSTouchBarBookmarksTemplate";
+NSImageName const NSImageNameTouchBarColorPickerFill = @"NSTouchBarColorPickerFill";
+NSImageName const NSImageNameTouchBarCommunicationAudioTemplate = @"NSTouchBarCommunicationAudioTemplate";
+NSImageName const NSImageNameTouchBarComposeTemplate = @"NSTouchBarComposeTemplate";
+NSImageName const NSImageNameTouchBarDeleteTemplate = @"NSTouchBarDeleteTemplate";
+NSImageName const NSImageNameTouchBarDownloadTemplate = @"NSTouchBarDownloadTemplate";
+NSImageName const NSImageNameTouchBarEnterFullScreenTemplate = @"NSTouchBarEnterFullScreenTemplate";
+NSImageName const NSImageNameTouchBarExitFullScreenTemplate = @"NSTouchBarExitFullScreenTemplate";
+NSImageName const NSImageNameTouchBarFastForwardTemplate = @"NSTouchBarFastForwardTemplate";
+NSImageName const NSImageNameTouchBarFolderCopyToTemplate = @"NSTouchBarFolderCopyToTemplate";
+NSImageName const NSImageNameTouchBarFolderMoveToTemplate = @"NSTouchBarFolderMoveToTemplate";
+NSImageName const NSImageNameTouchBarFolderTemplate = @"NSTouchBarFolderTemplate";
+NSImageName const NSImageNameTouchBarGetInfoTemplate = @"NSTouchBarGetInfoTemplate";
+NSImageName const NSImageNameTouchBarGoBackTemplate = @"NSTouchBarGoBackTemplate";
+NSImageName const NSImageNameTouchBarGoDownTemplate = @"NSTouchBarGoDownTemplate";
+NSImageName const NSImageNameTouchBarGoForwardTemplate = @"NSTouchBarGoForwardTemplate";
+NSImageName const NSImageNameTouchBarGoUpTemplate = @"NSTouchBarGoUpTemplate";
+NSImageName const NSImageNameTouchBarHistoryTemplate = @"NSTouchBarHistoryTemplate";
+NSImageName const NSImageNameTouchBarListViewTemplate = @"NSTouchBarListViewTemplate";
+NSImageName const NSImageNameTouchBarNewFolderTemplate = @"NSTouchBarNewFolderTemplate";
+NSImageName const NSImageNameTouchBarOpenInBrowserTemplate = @"NSTouchBarOpenInBrowserTemplate";
+NSImageName const NSImageNameTouchBarPauseTemplate = @"NSTouchBarPauseTemplate";
+NSImageName const NSImageNameTouchBarPlayheadTemplate = @"NSTouchBarPlayheadTemplate";
+NSImageName const NSImageNameTouchBarPlayPauseTemplate = @"NSTouchBarPlayPauseTemplate";
+NSImageName const NSImageNameTouchBarPlayTemplate = @"NSTouchBarPlayTemplate";
+NSImageName const NSImageNameTouchBarQuickLookTemplate = @"NSTouchBarQuickLookTemplate";
+NSImageName const NSImageNameTouchBarRecordStartTemplate = @"NSTouchBarRecordStartTemplate";
+NSImageName const NSImageNameTouchBarRecordStopTemplate = @"NSTouchBarRecordStopTemplate";
+NSImageName const NSImageNameTouchBarRefreshTemplate = @"NSTouchBarRefreshTemplate";
+NSImageName const NSImageNameTouchBarRewindTemplate = @"NSTouchBarRewindTemplate";
+NSImageName const NSImageNameTouchBarRotateLeftTemplate = @"NSTouchBarRotateLeftTemplate";
+NSImageName const NSImageNameTouchBarRotateRightTemplate = @"NSTouchBarRotateRightTemplate";
+NSImageName const NSImageNameTouchBarSearchTemplate = @"NSTouchBarSearchTemplate";
+NSImageName const NSImageNameTouchBarShareTemplate = @"NSTouchBarShareTemplate";
+NSImageName const NSImageNameTouchBarSidebarTemplate = @"NSTouchBarSidebarTemplate";
+NSImageName const NSImageNameTouchBarSkipAheadTemplate = @"NSTouchBarSkipAheadTemplate";
+NSImageName const NSImageNameTouchBarSkipBackTemplate = @"NSTouchBarSkipBackTemplate";
+NSImageName const NSImageNameTouchBarSkipToEndTemplate = @"NSTouchBarSkipToEndTemplate";
+NSImageName const NSImageNameTouchBarSkipToStartTemplate = @"NSTouchBarSkipToStartTemplate";
+NSImageName const NSImageNameTouchBarSlideshowTemplate = @"NSTouchBarSlideshowTemplate";
+NSImageName const NSImageNameTouchBarTagIconTemplate = @"NSTouchBarTagIconTemplate";
+NSImageName const NSImageNameTouchBarTextBoldTemplate = @"NSTouchBarTextBoldTemplate";
+NSImageName const NSImageNameTouchBarTextBoxTemplate = @"NSTouchBarTextBoxTemplate";
+NSImageName const NSImageNameTouchBarTextCenterAlignTemplate = @"NSTouchBarTextCenterAlignTemplate";
+NSImageName const NSImageNameTouchBarTextItalicTemplate = @"NSTouchBarTextItalicTemplate";
+NSImageName const NSImageNameTouchBarTextJustifiedAlignTemplate = @"NSTouchBarTextJustifiedAlignTemplate";
+NSImageName const NSImageNameTouchBarTextLeftAlignTemplate = @"NSTouchBarTextLeftAlignTemplate";
+NSImageName const NSImageNameTouchBarTextListTemplate = @"NSTouchBarTextListTemplate";
+NSImageName const NSImageNameTouchBarTextRightAlignTemplate = @"NSTouchBarTextRightAlignTemplate";
+NSImageName const NSImageNameTouchBarTextStrikethroughTemplate = @"NSTouchBarTextStrikethroughTemplate";
+NSImageName const NSImageNameTouchBarTextUnderlineTemplate = @"NSTouchBarTextUnderlineTemplate";
+NSImageName const NSImageNameTouchBarUserAddTemplate = @"NSTouchBarUserAddTemplate";
+NSImageName const NSImageNameTouchBarUserGroupTemplate = @"NSTouchBarUserGroupTemplate";
+NSImageName const NSImageNameTouchBarUserTemplate = @"NSTouchBarUserTemplate";
+NSImageName const NSImageNameTouchBarVolumeDownTemplate = @"NSTouchBarVolumeDownTemplate";
+NSImageName const NSImageNameTouchBarVolumeUpTemplate = @"NSTouchBarVolumeUpTemplate";
+
 /* Names looked up and not found: asked again, they cost nothing (until
  * an image takes the name). */
 static NSMutableSet<NSString *> *missing_images;
@@ -781,31 +848,98 @@ static NSMutableSet<NSString *> *missing_images;
         static NSDictionary<NSString *, NSString *> *nsTemplateToSymbol;
         if (!nsTemplateToSymbol) {
             nsTemplateToSymbol = @{
-                @"NSShareTemplate": @"square.and.arrow.up",
-                @"NSQuickLookTemplate": @"eye",
-                @"NSActionTemplate": @"gearshape",
-                @"NSAddTemplate": @"plus",
-                @"NSRemoveTemplate": @"minus",
-                @"NSRefreshTemplate": @"arrow.clockwise",
-                @"NSRefreshFreestandingTemplate": @"arrow.clockwise",
-                @"NSStopProgressTemplate": @"xmark",
-                @"NSStopProgressFreestandingTemplate": @"xmark.circle",
-                @"NSInfo": @"info.circle",
-                @"NSFolder": @"folder",
-                @"NSTrashEmpty": @"trash",
-                @"NSTrashFull": @"trash.fill",
-                @"NSPreferencesGeneral": @"gearshape",
-                @"NSAdvanced": @"slider.horizontal.3",
-                @"NSUserAccounts": @"person.2",
-                @"NSGoBackTemplate": @"chevron.left",
-                @"NSGoForwardTemplate": @"chevron.right",
-                @"NSGoLeftTemplate": @"chevron.left",
-                @"NSGoRightTemplate": @"chevron.right",
-                @"NSRevealFreestandingTemplate": @"magnifyingglass",
-                @"NSFollowLinkFreestandingTemplate": @"arrow.right.circle",
-                @"NSInvalidDataFreestandingTemplate": @"exclamationmark.circle",
-                @"NSLockLockedTemplate": @"lock.fill",
-                @"NSLockUnlockedTemplate": @"lock.open",
+                @"NSShareTemplate" : @"square.and.arrow.up",
+                @"NSQuickLookTemplate" : @"eye",
+                @"NSActionTemplate" : @"gearshape",
+                @"NSAddTemplate" : @"plus",
+                @"NSRemoveTemplate" : @"minus",
+                @"NSRefreshTemplate" : @"arrow.clockwise",
+                @"NSRefreshFreestandingTemplate" : @"arrow.clockwise",
+                @"NSStopProgressTemplate" : @"xmark",
+                @"NSStopProgressFreestandingTemplate" : @"xmark.circle",
+                @"NSInfo" : @"info.circle",
+                @"NSFolder" : @"folder",
+                @"NSTrashEmpty" : @"trash",
+                @"NSTrashFull" : @"trash.fill",
+                @"NSPreferencesGeneral" : @"gearshape",
+                @"NSAdvanced" : @"slider.horizontal.3",
+                @"NSUserAccounts" : @"person.2",
+                @"NSGoBackTemplate" : @"chevron.left",
+                @"NSGoForwardTemplate" : @"chevron.right",
+                @"NSGoLeftTemplate" : @"chevron.left",
+                @"NSGoRightTemplate" : @"chevron.right",
+                @"NSRevealFreestandingTemplate" : @"magnifyingglass",
+                @"NSFollowLinkFreestandingTemplate" : @"arrow.right.circle",
+                @"NSInvalidDataFreestandingTemplate" : @"exclamationmark.circle",
+                @"NSLockLockedTemplate" : @"lock.fill",
+                @"NSLockUnlockedTemplate" : @"lock.open",
+                @"NSTouchBarAddDetailTemplate" : @"plus.circle",
+                @"NSTouchBarAddTemplate" : @"plus",
+                @"NSTouchBarAlarmTemplate" : @"clock",
+                @"NSTouchBarAudioInputMuteTemplate" : @"speaker.slash",
+                @"NSTouchBarAudioInputTemplate" : @"speaker",
+                @"NSTouchBarAudioOutputMuteTemplate" : @"speaker.slash",
+                @"NSTouchBarAudioOutputVolumeHighTemplate" : @"speaker.wave.3",
+                @"NSTouchBarAudioOutputVolumeLowTemplate" : @"speaker.wave.1",
+                @"NSTouchBarAudioOutputVolumeMediumTemplate" : @"speaker.wave.2",
+                @"NSTouchBarAudioOutputVolumeOffTemplate" : @"speaker.slash",
+                @"NSTouchBarBookmarksTemplate" : @"star",
+                @"NSTouchBarColorPickerFill" : @"square.fill",
+                @"NSTouchBarCommunicationAudioTemplate" : @"speaker",
+                @"NSTouchBarComposeTemplate" : @"square.and.pencil",
+                @"NSTouchBarDeleteTemplate" : @"trash",
+                @"NSTouchBarDownloadTemplate" : @"arrow.down.circle",
+                @"NSTouchBarEnterFullScreenTemplate" : @"arrow.up.left.and.arrow.down.right",
+                @"NSTouchBarExitFullScreenTemplate" : @"arrow.down.right.and.arrow.up.left",
+                @"NSTouchBarFastForwardTemplate" : @"forward.fill",
+                @"NSTouchBarFolderCopyToTemplate" : @"folder",
+                @"NSTouchBarFolderMoveToTemplate" : @"folder",
+                @"NSTouchBarFolderTemplate" : @"folder",
+                @"NSTouchBarGetInfoTemplate" : @"info.circle",
+                @"NSTouchBarGoBackTemplate" : @"chevron.left",
+                @"NSTouchBarGoDownTemplate" : @"chevron.down",
+                @"NSTouchBarGoForwardTemplate" : @"chevron.right",
+                @"NSTouchBarGoUpTemplate" : @"chevron.up",
+                @"NSTouchBarHistoryTemplate" : @"clock",
+                @"NSTouchBarIconViewTemplate" : @"square.grid.2x2",
+                @"NSTouchBarListViewTemplate" : @"list.bullet",
+                @"NSTouchBarNewFolderTemplate" : @"folder",
+                @"NSTouchBarOpenInBrowserTemplate" : @"arrow.up.right",
+                @"NSTouchBarPauseTemplate" : @"pause.fill",
+                @"NSTouchBarPlayheadTemplate" : @"play.fill",
+                @"NSTouchBarPlayPauseTemplate" : @"play.fill",
+                @"NSTouchBarPlayTemplate" : @"play.fill",
+                @"NSTouchBarQuickLookTemplate" : @"eye",
+                @"NSTouchBarRecordStartTemplate" : @"circle.fill",
+                @"NSTouchBarRecordStopTemplate" : @"stop.fill",
+                @"NSTouchBarRefreshTemplate" : @"arrow.clockwise",
+                @"NSTouchBarRewindTemplate" : @"backward.fill",
+                @"NSTouchBarRotateLeftTemplate" : @"arrow.counterclockwise",
+                @"NSTouchBarRotateRightTemplate" : @"arrow.clockwise",
+                @"NSTouchBarSearchTemplate" : @"magnifyingglass",
+                @"NSTouchBarShareTemplate" : @"square.and.arrow.up",
+                @"NSTouchBarSidebarTemplate" : @"sidebar.left",
+                @"NSTouchBarSkipAheadTemplate" : @"forward.end.fill",
+                @"NSTouchBarSkipBackTemplate" : @"backward.end.fill",
+                @"NSTouchBarSkipToEndTemplate" : @"forward.end.fill",
+                @"NSTouchBarSkipToStartTemplate" : @"backward.end.fill",
+                @"NSTouchBarSlideshowTemplate" : @"play.rectangle",
+                @"NSTouchBarTagIconTemplate" : @"tag",
+                @"NSTouchBarTextBoldTemplate" : @"bold",
+                @"NSTouchBarTextBoxTemplate" : @"textformat",
+                @"NSTouchBarTextCenterAlignTemplate" : @"text.aligncenter",
+                @"NSTouchBarTextItalicTemplate" : @"italic",
+                @"NSTouchBarTextJustifiedAlignTemplate" : @"text.justify",
+                @"NSTouchBarTextLeftAlignTemplate" : @"text.alignleft",
+                @"NSTouchBarTextListTemplate" : @"list.bullet",
+                @"NSTouchBarTextRightAlignTemplate" : @"text.alignright",
+                @"NSTouchBarTextStrikethroughTemplate" : @"strikethrough",
+                @"NSTouchBarTextUnderlineTemplate" : @"underline",
+                @"NSTouchBarUserAddTemplate" : @"person.badge.plus",
+                @"NSTouchBarUserGroupTemplate" : @"person.2",
+                @"NSTouchBarUserTemplate" : @"person",
+                @"NSTouchBarVolumeDownTemplate" : @"speaker.wave.1",
+                @"NSTouchBarVolumeUpTemplate" : @"speaker.wave.3",
             };
         }
         NSString *sym = nsTemplateToSymbol[name];
@@ -888,7 +1022,7 @@ static NSMutableSet<NSString *> *missing_images;
     if (!c) return NULL;
     NSGraphicsContext *saved = [NSGraphicsContext currentContext];
     [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:NO]];
-    [self drawInRect:NSMakeRect(0, 0, w, h)];
+    [self _bn_drawImageContentsInRect:NSMakeRect(0, 0, w, h)];
     [NSGraphicsContext setCurrentContext:saved];
     CGImageRef img = CGBitmapContextCreateImage(c);
     CGContextRelease(c);
@@ -903,6 +1037,12 @@ static NSMutableSet<NSString *> *missing_images;
 - (NSData *)TIFFRepresentation { return nil; }
 
 - (void)drawInRect:(NSRect)rect {
+    [self _bn_drawImageContentsInRect:rect];
+}
+/* Base rendering shared by all NSImage drawing entry points so subclasses can
+ * override any public draw selector and call another on super without
+ * triggering infinite recursion. */
+- (void)_bn_drawImageContentsInRect:(NSRect)rect {
     NSGraphicsContext *gc = [NSGraphicsContext currentContext];
     CGContextRef c = gc.CGContext;
     if (!c) return;
@@ -979,6 +1119,9 @@ static NSMutableSet<NSString *> *missing_images;
     CGContextRestoreGState(c);
 }
 - (void)drawInRect:(NSRect)dst fromRect:(NSRect)src operation:(NSCompositingOperation)op fraction:(CGFloat)alpha {
+    [self _bn_drawInRect:dst fromRect:src operation:op fraction:alpha];
+}
+- (void)_bn_drawInRect:(NSRect)dst fromRect:(NSRect)src operation:(NSCompositingOperation)op fraction:(CGFloat)alpha {
     NSGraphicsContext *gc = [NSGraphicsContext currentContext];
     CGContextRef c = gc.CGContext;
     if (c) {
@@ -1007,11 +1150,12 @@ static NSMutableSet<NSString *> *missing_images;
             }
         }
     }
-    [self drawInRect:dst];
+    [self _bn_drawImageContentsInRect:dst];
     if (c) CGContextRestoreGState(c);
 }
 - (void)drawAtPoint:(NSPoint)p fromRect:(NSRect)src operation:(NSCompositingOperation)op fraction:(CGFloat)alpha {
-    [self drawInRect:NSMakeRect(p.x, p.y, _size.width, _size.height) fromRect:src operation:op fraction:alpha];
+    NSSize sz = NSIsEmptyRect(src) ? _size : src.size;
+    [self drawInRect:NSMakeRect(p.x, p.y, sz.width, sz.height) fromRect:src operation:op fraction:alpha];
 }
 
 /* lockFocus: drawing goes into a bitmap that becomes the image. */
@@ -1023,7 +1167,7 @@ static NSMutableSet<NSString *> *missing_images;
     CGColorSpaceRelease(space);
     _savedContext = [NSGraphicsContext currentContext];
     [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:_focus flipped:NO]];
-    if (_reps.count) [self drawInRect:NSMakeRect(0, 0, w, h)];
+    if (_reps.count) [self _bn_drawImageContentsInRect:NSMakeRect(0, 0, w, h)];
 }
 - (void)unlockFocus {
     [NSGraphicsContext setCurrentContext:_savedContext];

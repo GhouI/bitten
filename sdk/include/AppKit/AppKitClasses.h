@@ -3,8 +3,6 @@
 #import <AppKit/AppKitCells.h>
 
 #pragma clang assume_nonnull begin
-@interface NSPopUpButton : NSButton
-@end
 @interface NSSecureTextField : NSTextField
 @end
 @interface NSSearchField : NSTextField
@@ -48,12 +46,6 @@
 @interface NSSegmentedCell : NSActionCell
 @end
 @interface NSTextTab : NSObject
-@end
-@interface NSTouchBar : NSObject
-@end
-@interface NSTouchBarItem : NSObject
-@end
-@interface NSCustomTouchBarItem : NSTouchBarItem
 @end
 @interface NSTextContentManager : NSObject
 @end

@@ -6,6 +6,7 @@
 
 @interface NSResponder : NSObject
 @property (nullable, assign) NSResponder *nextResponder;
+@property (nullable, strong) NSMenu *menu;
 @property (readonly) BOOL acceptsFirstResponder;
 - (BOOL)becomeFirstResponder;
 - (BOOL)resignFirstResponder;
@@ -91,6 +92,14 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
 - (nullable NSView *)hitTest:(NSPoint)point;
 @end
 
+@interface NSView (BittenKeyView)
+@property (readonly) BOOL canBecomeKeyView;
+@property (nullable, assign) NSView *nextKeyView;
+@property (nullable, readonly, assign) NSView *previousKeyView;
+@property (nullable, readonly, assign) NSView *nextValidKeyView;
+@property (nullable, readonly, assign) NSView *previousValidKeyView;
+@end
+
 @interface NSControl : NSView
 @property (nullable, weak) id target;
 @property (nullable) SEL action;
@@ -140,12 +149,18 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
 - (void)close;
 - (void)center;
 - (void)display;
++ (NSRect)contentRectForFrameRect:(NSRect)frameRect styleMask:(NSWindowStyleMask)style;
++ (NSRect)frameRectForContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)style;
 - (NSRect)contentRectForFrameRect:(NSRect)frameRect;
 - (NSRect)frameRectForContentRect:(NSRect)contentRect;
 - (void)selectNextKeyView:(nullable id)sender;
 - (void)selectPreviousKeyView:(nullable id)sender;
 - (void)selectKeyViewFollowingView:(NSView *)view;
 - (void)selectKeyViewPrecedingView:(NSView *)view;
+@end
+
+@interface NSWindow (BittenKeyView)
+- (void)recalculateKeyViewLoop;
 @end
 
 @protocol NSApplicationDelegate <NSObject>
@@ -531,6 +546,18 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @class NSButton, NSToolbar, NSWindowTab, NSWindowTabGroup, NSTitlebarAccessoryViewController;
 
 @interface NSWindow (BittenWindowState)
+- (void)useOptimizedDrawing:(BOOL)flag;
+@property BOOL allowsConcurrentViewDrawing;
+@property (getter=isAutodisplay) BOOL autodisplay;
+@property (getter=isOneShot) BOOL oneShot;
+@property BOOL preservesContentDuringLiveResize;
+@property BOOL displaysWhenScreenProfileChanges;
+- (void)flushWindow;
+- (void)flushWindowIfNeeded;
+- (void)disableFlushWindow;
+- (void)enableFlushWindow;
+@property (readonly, getter=isFlushWindowDisabled) BOOL flushWindowDisabled;
+- (void)disableScreenUpdatesUntilFlush;
 @property (class) BOOL allowsAutomaticWindowTabbing;
 @property (class, readonly) NSWindowUserTabbingPreference userTabbingPreference;
 @property NSWindowTabbingMode tabbingMode;
@@ -762,6 +789,8 @@ typedef NS_ENUM(NSUInteger, NSImageInterpolation) {
 @property (readonly) void *graphicsPort;
 @end
 
+APPKIT_EXTERN void NSDisableScreenUpdates(void);
+APPKIT_EXTERN void NSEnableScreenUpdates(void);
 APPKIT_EXTERN void NSRectFill(NSRect rect);
 APPKIT_EXTERN void NSRectFillUsingOperation(NSRect rect, NSCompositingOperation op);
 APPKIT_EXTERN void NSFrameRect(NSRect rect);
@@ -805,7 +834,7 @@ typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJ
 - (BOOL)containsPoint:(NSPoint)point;
 @end
 
-@interface NSMenu : NSObject
+@interface NSMenu : NSObject <NSCoding>
 - (instancetype)initWithTitle:(NSString *)title;
 @property (copy) NSString *title;
 @property (readonly, copy) NSArray<NSMenuItem *> *itemArray;
@@ -830,10 +859,11 @@ typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJ
 - (void)update;
 @end
 
-@interface NSMenuItem : NSObject
+@interface NSMenuItem : NSObject <NSCopying, NSCoding>
 + (NSMenuItem *)separatorItem;
 - (instancetype)initWithTitle:(NSString *)title action:(nullable SEL)action keyEquivalent:(NSString *)key;
 @property (copy) NSString *title;
+@property (nullable, copy) NSAttributedString *attributedTitle;
 @property (nullable) SEL action;
 @property (nullable, weak) id target;
 @property (copy) NSString *keyEquivalent;
@@ -945,6 +975,73 @@ typedef NS_ENUM(NSInteger, NSImageSymbolScale) {
 + (instancetype)configurationWithTextStyle:(NSString *)style scale:(NSImageSymbolScale)scale;
 - (instancetype)configurationByApplyingConfiguration:(NSImageSymbolConfiguration *)configuration;
 @end
+
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarAddDetailTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarAddTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarAlarmTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarAudioInputMuteTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarAudioInputTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarAudioOutputMuteTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarAudioOutputVolumeHighTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarAudioOutputVolumeLowTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarAudioOutputVolumeMediumTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarAudioOutputVolumeOffTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarBookmarksTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarColorPickerFill;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarCommunicationAudioTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarComposeTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarDeleteTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarDownloadTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarEnterFullScreenTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarExitFullScreenTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarFastForwardTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarFolderCopyToTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarFolderMoveToTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarFolderTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarGetInfoTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarGoBackTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarGoDownTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarGoForwardTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarGoUpTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarHistoryTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarListViewTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarNewFolderTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarOpenInBrowserTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarPauseTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarPlayheadTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarPlayPauseTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarPlayTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarQuickLookTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarRecordStartTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarRecordStopTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarRefreshTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarRewindTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarRotateLeftTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarRotateRightTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarSearchTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarShareTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarSidebarTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarSkipAheadTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarSkipBackTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarSkipToEndTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarSkipToStartTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarSlideshowTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarTagIconTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarTextBoldTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarTextBoxTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarTextCenterAlignTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarTextItalicTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarTextJustifiedAlignTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarTextLeftAlignTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarTextListTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarTextRightAlignTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarTextStrikethroughTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarTextUnderlineTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarUserAddTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarUserGroupTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarUserTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarVolumeDownTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarVolumeUpTemplate;
 
 @interface NSImage : NSObject <NSCopying>
 + (nullable NSImage *)imageNamed:(NSImageName)name;
@@ -1229,7 +1326,6 @@ enum {
 @property (readonly) BOOL wantsDefaultClipping;
 @property (readonly) BOOL inLiveResize;
 - (void)viewDidChangeBackingProperties;
-@property (nullable, strong) NSMenu *menu;
 - (NSRect)convertRect:(NSRect)rect fromView:(nullable NSView *)view;
 - (NSRect)convertRect:(NSRect)rect toView:(nullable NSView *)view;
 - (NSPoint)convertPointToBacking:(NSPoint)point;
@@ -1323,6 +1419,13 @@ typedef NS_ENUM(NSInteger, NSScrollElasticity) {
 @end
 
 @protocol NSAccessibility <NSObject>
+@end
+@interface NSObject (NSAccessibilityOverrides)
+- (BOOL)accessibilitySetOverrideValue:(nullable id)value forAttribute:(NSString *)attribute;
+- (nullable id)accessibilityAttributeValue:(NSString *)attribute;
+- (NSArray<NSString *> *)accessibilityAttributeNames;
+- (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute;
+- (void)accessibilitySetValue:(nullable id)value forAttribute:(NSString *)attribute;
 @end
 @interface NSResponder (BittenAccessibility) <NSAccessibility>
 @property (nullable, copy) NSString * accessibilityLabel;
@@ -1633,6 +1736,40 @@ typedef NS_ENUM(NSInteger, NSGestureRecognizerState) {
 - (BOOL)performKeyEquivalent:(NSEvent *)key;
 @end
 
+@interface NSPopUpButton : NSButton
+- (instancetype)initWithFrame:(NSRect)buttonFrame pullsDown:(BOOL)flag;
+@property BOOL pullsDown;
+@property BOOL autoenablesItems;
+@property NSRectEdge preferredEdge;
+@property (nullable, strong) NSMenu *menu;
+@property (readonly, copy) NSArray<NSMenuItem *> *itemArray;
+@property (readonly, copy) NSArray<NSString *> *itemTitles;
+@property (readonly) NSInteger numberOfItems;
+@property (readonly) NSInteger indexOfSelectedItem;
+@property (readonly) NSInteger selectedTag;
+@property (nullable, readonly, strong) NSMenuItem *selectedItem;
+@property (nullable, readonly, strong) NSMenuItem *lastItem;
+@property (nullable, readonly, copy) NSString *titleOfSelectedItem;
+- (void)addItemWithTitle:(NSString *)title;
+- (void)addItemsWithTitles:(NSArray<NSString *> *)itemTitles;
+- (void)insertItemWithTitle:(NSString *)title atIndex:(NSInteger)index;
+- (void)removeAllItems;
+- (void)removeItemAtIndex:(NSInteger)index;
+- (void)removeItemWithTitle:(NSString *)title;
+- (nullable NSMenuItem *)itemAtIndex:(NSInteger)index;
+- (nullable NSMenuItem *)itemWithTitle:(NSString *)title;
+- (NSString *)itemTitleAtIndex:(NSInteger)index;
+- (NSInteger)indexOfItem:(NSMenuItem *)item;
+- (NSInteger)indexOfItemWithTitle:(NSString *)title;
+- (NSInteger)indexOfItemWithTag:(NSInteger)tag;
+- (NSInteger)indexOfItemWithRepresentedObject:(nullable id)obj;
+- (void)selectItemAtIndex:(NSInteger)index;
+- (void)selectItem:(nullable NSMenuItem *)item;
+- (void)selectItemWithTitle:(NSString *)title;
+- (BOOL)selectItemWithTag:(NSInteger)tag;
+- (void)synchronizeTitleAndSelectedItem;
+@end
+
 @interface NSProgressIndicator : NSView
 @property double doubleValue;
 - (void)incrementBy:(double)delta;
@@ -1898,6 +2035,7 @@ typedef NS_ENUM(NSInteger, NSToolbarItemGroupControlRepresentation) {
 @property (nullable, readonly, weak) NSToolbar *toolbar;
 - (void)_bn_setToolbar:(nullable NSToolbar *)toolbar;
 @property (copy) NSString *label;
+@property (copy) NSSet<NSString *> *possibleLabels;
 @property (copy) NSString *paletteLabel;
 @property (copy) NSString *title;
 @property (nullable, copy) NSString *toolTip;

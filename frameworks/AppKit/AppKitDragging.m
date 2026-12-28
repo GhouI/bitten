@@ -139,6 +139,27 @@ static void enumerate_items(NSDraggingSession *s, NSArray<Class> *classes,
 - (void)resetSpringLoading {}
 @end
 
+/* Table and outline views store local and external drag-source operation masks
+ * separately, including an explicit NSDragOperationNone. */
+@implementation NSTableView (BittenDragSourceMask)
+static const char table_local_drag_mask;
+static const char table_remote_drag_mask;
+- (void)setDraggingSourceOperationMask:(NSDragOperation)mask forLocal:(BOOL)isLocal {
+    const void *key = isLocal ? &table_local_drag_mask : &table_remote_drag_mask;
+    objc_setAssociatedObject(self, key, @(mask), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSDragOperation)draggingSourceOperationMaskForLocal:(BOOL)isLocal {
+    const void *key = isLocal ? &table_local_drag_mask : &table_remote_drag_mask;
+    NSNumber *mask = objc_getAssociatedObject(self, key);
+    return mask ? mask.unsignedIntegerValue : (isLocal ? NSDragOperationEvery : NSDragOperationNone);
+}
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session
+    sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    (void)session;
+    return [self draggingSourceOperationMaskForLocal:(context == NSDraggingContextWithinApplication)];
+}
+@end
+
 /* ---- starting ---- */
 
 @implementation NSView (NSDraggingSession)

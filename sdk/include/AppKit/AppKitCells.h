@@ -6,7 +6,8 @@
 #pragma clang assume_nonnull begin
 typedef NS_ENUM(NSUInteger, NSCellType) { NSNullCellType = 0, NSTextCellType = 1, NSImageCellType = 2 };
 
-@interface NSCell : NSObject <NSCopying>
+@interface NSCell : NSObject <NSCopying, NSCoding>
+@property NSUserInterfaceLayoutDirection userInterfaceLayoutDirection;
 - (instancetype)init;
 - (instancetype)initTextCell:(NSString *)string;
 - (instancetype)initImageCell:(nullable NSImage *)image;
@@ -62,10 +63,78 @@ typedef NS_ENUM(NSUInteger, NSCellType) { NSNullCellType = 0, NSTextCellType = 1
 - (void)drawBezelWithFrame:(NSRect)frame inView:(NSView *)controlView;
 @end
 
+@interface NSPopUpButtonCell : NSButtonCell
+- (instancetype)initTextCell:(NSString *)title pullsDown:(BOOL)flag;
+@property BOOL pullsDown, autoenablesItems, usesItemFromMenu, altersStateOfSelectedItem;
+@property NSRectEdge preferredEdge;
+@property (nullable, strong) NSMenu *menu;
+@property (readonly) NSArray<NSMenuItem *> *itemArray;
+@property (readonly) NSArray<NSString *> *itemTitles;
+@property (readonly) NSInteger numberOfItems, indexOfSelectedItem, selectedTag;
+@property (readonly, nullable) NSMenuItem *selectedItem, *lastItem;
+@property (readonly, nullable) NSString *titleOfSelectedItem;
+- (void)addItemWithTitle:(NSString *)title;
+- (void)addItemsWithTitles:(NSArray<NSString *> *)titles;
+- (void)insertItemWithTitle:(NSString *)title atIndex:(NSInteger)index;
+- (void)removeAllItems;
+- (void)removeItemAtIndex:(NSInteger)index;
+- (void)removeItemWithTitle:(NSString *)title;
+- (nullable NSMenuItem *)itemAtIndex:(NSInteger)index;
+- (nullable NSMenuItem *)itemWithTitle:(NSString *)title;
+- (NSString *)itemTitleAtIndex:(NSInteger)index;
+- (NSInteger)indexOfItem:(NSMenuItem *)item;
+- (NSInteger)indexOfItemWithTitle:(NSString *)title;
+- (NSInteger)indexOfItemWithTag:(NSInteger)tag;
+- (NSInteger)indexOfItemWithRepresentedObject:(nullable id)object;
+- (void)selectItemAtIndex:(NSInteger)index;
+- (void)selectItem:(nullable NSMenuItem *)item;
+- (void)selectItemWithTitle:(NSString *)title;
+- (BOOL)selectItemWithTag:(NSInteger)tag;
+- (void)synchronizeTitleAndSelectedItem;
+@end
+
 @interface NSTextFieldCell : NSActionCell
+@property NSTextFieldBezelStyle bezelStyle;
 @property (nullable, copy) NSColor *textColor, *backgroundColor;
 @property BOOL drawsBackground;
 @property (nullable, copy) NSString *placeholderString;
 @property (nullable, copy) NSAttributedString *placeholderAttributedString;
+@end
+
+@interface NSCell (BittenAccessibility) <NSAccessibility>
+@property (nullable, copy) NSString *accessibilityLabel;
+@property (nullable, copy) NSString *accessibilityTitle;
+@property (nullable, copy) NSString *accessibilityHelp;
+@property (nullable, strong) id accessibilityValue;
+@property (nullable, copy) NSAccessibilityRole accessibilityRole;
+@property (nullable, copy) NSString *accessibilitySubrole;
+@property (nullable, copy) NSString *accessibilityRoleDescription;
+@property (nullable, copy) NSString *accessibilityIdentifier;
+@property (nullable, copy) NSString *accessibilityPlaceholderValue;
+@property (nullable, copy) NSString *accessibilityValueDescription;
+@property (nullable, copy) NSArray *accessibilityChildren;
+@property (nullable, copy) NSArray *accessibilityCustomActions;
+@property (nullable, copy) NSArray *accessibilitySelectedChildren;
+@property (nullable, weak) id accessibilityParent;
+@property (nullable, strong) id accessibilityMinValue;
+@property (nullable, strong) id accessibilityMaxValue;
+@property (nullable, copy) NSArray *accessibilityRows;
+@property (nullable, copy) NSArray *accessibilitySelectedRows;
+@property (nullable, copy) NSArray *accessibilityVisibleRows;
+@property (nullable, copy) NSString *accessibilitySelectedText;
+@property (nullable, strong) NSNumber *accessibilityOrientation;
+@property (nullable, strong) NSNumber *accessibilityIndex;
+@property (getter=isAccessibilityElement) BOOL accessibilityElement;
+@property (getter=isAccessibilityEnabled) BOOL accessibilityEnabled;
+@property (getter=isAccessibilityHidden) BOOL accessibilityHidden;
+@property (getter=isAccessibilitySelected) BOOL accessibilitySelected;
+@property (getter=isAccessibilityFocused) BOOL accessibilityFocused;
+@property (getter=isAccessibilityExpanded) BOOL accessibilityExpanded;
+@property (readonly) NSRect accessibilityFrame;
+- (BOOL)accessibilityPerformPress;
+- (BOOL)accessibilityPerformIncrement;
+- (BOOL)accessibilityPerformDecrement;
+- (nullable id)accessibilityHitTest:(NSPoint)point;
+@property (nullable, readonly) id accessibilityFocusedUIElement;
 @end
 #pragma clang assume_nonnull end
