@@ -1,11 +1,7 @@
 /* What NSImage's parts share: AppKitImage.m, AppKitBitmapImageRep.m and
  * AppKitImageFiles.m. */
 #import <AppKit/AppKit.h>
-
-/* ImageIO (src/frameworks/coregraphics/imagesource.c) */
-typedef struct CGImageSource *CGImageSourceRef;
-CGImageSourceRef CGImageSourceCreateWithData(CFDataRef data, CFDictionaryRef options);
-CGImageRef CGImageSourceCreateImageAtIndex(CGImageSourceRef src, size_t index, CFDictionaryRef options);
+#import <ImageIO/ImageIO.h>
 
 /* AppKitImageFiles.m. Each takes a new image and gives it the file's
  * contents, or returns nil for another kind of file. */

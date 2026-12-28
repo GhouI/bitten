@@ -107,8 +107,19 @@ NSImage *bn_program_icon(void); /* AppKitFileIcons.m */
 - (BOOL)isFlipped { return NO; }
 - (void)setFlipped:(BOOL)f {}
 - (void)recache {}
+/* The representation to show so many pixels wide: the smallest that has
+ * them, or else the largest. */
+- (NSImageRep *)_bn_representationForPixels:(CGFloat)wide {
+    NSImageRep *best = _reps.firstObject;
+    for (NSImageRep *rep in _reps) {
+        NSInteger has = best.pixelsWide, offers = rep.pixelsWide;
+        if (has < wide ? offers > has : offers >= wide && offers < has) best = rep;
+    }
+    return best;
+}
 - (NSImageRep *)bestRepresentationForRect:(NSRect)rect context:(NSGraphicsContext *)c hints:(NSDictionary *)h {
-    return _reps.firstObject;
+    CGRect pixels = c.CGContext ? CGContextConvertRectToDeviceSpace(c.CGContext, rect) : rect;
+    return [self _bn_representationForPixels:pixels.size.width];
 }
 - (NSImage *)imageWithLocale:(id)locale { return self; }
 - (instancetype)init { return [self initWithSize:NSZeroSize]; }
@@ -143,9 +154,9 @@ NSImage *bn_program_icon(void); /* AppKitFileIcons.m */
 - (instancetype)initWithData:(NSData *)data {
     if (data.length >= 8 && memcmp(data.bytes, "icns", 4) == 0) return bn_icns_image(self, data);
     if (data.length >= 5 && memcmp(data.bytes, "%PDF-", 5) == 0) return bn_pdf_image(self, data);
-    NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:data];
-    if (!rep) return nil;
-    if ((self = [self initWithSize:rep.size])) [self addRepresentation:rep];
+    NSArray<NSImageRep *> *reps = [NSBitmapImageRep imageRepsWithData:data];
+    if (!reps.count) return nil;
+    if ((self = [self initWithSize:reps[0].size])) [self addRepresentations:reps];
     return self;
 }
 - (instancetype)initWithContentsOfFile:(NSString *)file { return [self initWithData:[NSData dataWithContentsOfFile:file]]; }
@@ -203,7 +214,7 @@ static NSMutableSet<NSString *> *missing_images;
     if ([missing_images containsObject:name]) return nil;
     NSBundle *b = [NSBundle mainBundle];
     NSString *path = nil;
-    for (NSString *ext in @[ @"png", @"tiff", @"jpg", @"icns", @"pdf" ]) {
+    for (NSString *ext in @[ @"png", @"tiff", @"tif", @"jpg", @"icns", @"pdf" ]) {
         path = [b pathForResource:name ofType:ext];
         if (path) break;
     }
@@ -397,10 +408,10 @@ static BOOL is_symbol_name(NSString *name) {
 
 /* A bitmap of the image, rendering a drawing handler or symbol if needed. */
 - (CGImageRef)CGImageForProposedRect:(NSRect *)proposed context:(NSGraphicsContext *)context hints:(NSDictionary *)hints {
-    for (NSImageRep *r in _reps) {
-        CGImageRef img = [r CGImageForProposedRect:proposed context:context hints:hints];
-        if (img) return img;
-    }
+    NSRect whole = {NSZeroPoint, _size};
+    NSImageRep *best = [self bestRepresentationForRect:proposed ? *proposed : whole context:context hints:hints];
+    CGImageRef made = [best CGImageForProposedRect:proposed context:context hints:hints];
+    if (made) return made;
     size_t w = (size_t)(_size.width > 0 ? _size.width : 1), h = (size_t)(_size.height > 0 ? _size.height : 1);
     if (getenv("BITTEN_IMAGE_DEBUG"))
         fprintf(stderr, "bitten: image %p (%s) rendered %zux%zu, %lu reps\n", (__bridge void *)self,
@@ -423,7 +434,10 @@ static BOOL is_symbol_name(NSString *name) {
         fprintf(stderr, "bitten: image %p's CGImage %p\n", (__bridge void *)self, (void *)rep.CGImage);
     return rep.CGImage;
 }
-- (NSData *)TIFFRepresentation { return nil; }
+- (NSData *)TIFFRepresentation {
+    [self CGImageForProposedRect:NULL context:nil hints:nil]; /* draws one when it has none */
+    return [NSBitmapImageRep TIFFRepresentationOfImageRepsInArray:_reps];
+}
 
 - (void)drawInRect:(NSRect)rect {
     [self _bn_drawImageContentsInRect:rect];
@@ -436,7 +450,7 @@ static BOOL is_symbol_name(NSString *name) {
     CGContextRef c = gc.CGContext;
     if (!c) return;
     if (_reps.count) {
-        CGImageRef img = [_reps[0] CGImageForProposedRect:NULL context:nil hints:nil];
+        CGImageRef img = [[self bestRepresentationForRect:rect context:gc hints:nil] CGImageForProposedRect:NULL context:nil hints:nil];
         if (img) {
             if (gc.isFlipped) {
                 CGContextSaveGState(c);
@@ -573,7 +587,7 @@ static BOOL is_symbol_name(NSString *name) {
         CGImageRelease(img);
     }
 }
-- (NSImageRep *)bestRepresentationForDevice:(NSDictionary *)device { return self.representations.firstObject; }
+- (NSImageRep *)bestRepresentationForDevice:(NSDictionary *)device { return [self _bn_representationForPixels:_size.width]; }
 - (BOOL)scalesWhenResized { return YES; }
 - (void)setScalesWhenResized:(BOOL)flag {}
 - (void)compositeToPoint:(NSPoint)p operation:(NSCompositingOperation)op {
@@ -686,7 +700,7 @@ static NSString *image_type(NSPasteboard *board) {
 }
 - (NSString *)pathForImageResource:(NSImageName)name {
     if (name.pathExtension.length) return [self pathForResource:name ofType:nil];
-    for (NSString *ext in @[ @"png", @"pdf", @"jpg", @"jpeg", @"tiff", @"icns", @"svg" ]) {
+    for (NSString *ext in @[ @"png", @"pdf", @"jpg", @"jpeg", @"tiff", @"tif", @"icns", @"svg" ]) {
         NSString *p = [self pathForResource:name ofType:ext];
         if (p) return p;
     }

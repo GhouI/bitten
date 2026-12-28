@@ -45,7 +45,7 @@ int main(void) {
     ref canvas = CGBitmapContextCreate(to, W, H, 8, W * 4, rgb, 1);
     ((void (*)(ref, __typeof__(all), ref))(void *)CGContextDrawImage)(canvas, all, back);
     for (int i = 0; i < W * H; i++) CHECK(to[i] == from[i]);
-    CHECK(CFArrayGetCount(CGImageDestinationCopyTypeIdentifiers()) == 1 && CFArrayGetCount(CGImageSourceCopyTypeIdentifiers()) >= 2);
+    CHECK(CFArrayGetCount(CGImageDestinationCopyTypeIdentifiers()) == 2 && CFArrayGetCount(CGImageSourceCopyTypeIdentifiers()) >= 3);
 
     int context = 0;
     unsigned length = 9;
