@@ -441,8 +441,6 @@ static void check_range(NSString *s, NSRange range, const char *what) {
 }
 
 @implementation NSString (Foundation)
-+ (NSStringEncoding)defaultCStringEncoding { return NSUTF8StringEncoding; }
-
 + (instancetype)string { return [[self alloc] init]; }
 + (instancetype)stringWithUTF8String:(const char *)c { return [[self alloc] initWithUTF8String:c]; }
 + (instancetype)stringWithCString:(const char *)c encoding:(NSStringEncoding)e { return [[self alloc] initWithCString:c encoding:e]; }
