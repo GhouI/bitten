@@ -13,6 +13,7 @@
 #define MH_EXECUTE 2
 #define MH_DYLIB 6
 #define MH_BUNDLE 8
+#define MH_TWOLEVEL 0x80u
 #define MH_PIE 0x200000u
 
 struct fat_header {
@@ -70,6 +71,8 @@ struct section_64 {
 
 #define SECTION_TYPE 0xffu
 #define S_ZEROFILL 0x1
+#define S_NON_LAZY_SYMBOL_POINTERS 0x6
+#define S_LAZY_SYMBOL_POINTERS 0x7
 #define S_MOD_INIT_FUNC_POINTERS 0x9
 #define S_MOD_TERM_FUNC_POINTERS 0xa
 #define S_THREAD_LOCAL_REGULAR 0x11
@@ -103,6 +106,22 @@ struct nlist_64 {
 #define N_EXT 0x01
 #define N_SECT 0x0e
 #define N_ABS 0x02
+#define N_WEAK_REF 0x40
+
+struct dysymtab_command {
+    uint32_t cmd, cmdsize;
+    uint32_t ilocalsym, nlocalsym, iextdefsym, nextdefsym, iundefsym, nundefsym;
+    uint32_t tocoff, ntoc, modtaboff, nmodtab, extrefsymoff, nextrefsyms;
+    uint32_t indirectsymoff, nindirectsyms, extreloff, nextrel, locreloff, nlocrel;
+};
+#define INDIRECT_SYMBOL_LOCAL 0x80000000u
+#define INDIRECT_SYMBOL_ABS 0x40000000u
+
+struct relocation_info {
+    int32_t r_address;
+    uint32_t r_symbolnum : 24, r_pcrel : 1, r_length : 2, r_extern : 1, r_type : 4;
+};
+#define X86_64_RELOC_UNSIGNED 0
 
 struct dyld_info_command {
     uint32_t cmd, cmdsize;
