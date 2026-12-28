@@ -144,6 +144,23 @@ Objective-C exceptions are C++ exceptions with a type record of their own, so
 `@catch`, `@finally` and `catch` share all of it. An exception nobody
 catches leaves the stack as it was and ends in `std::terminate`.
 
+## C++ standard library (`frameworks/libcxx`)
+
+`/usr/lib/libc++.1.dylib` is a Mach-O library of our own, written in C++
+against the ABI programs are compiled for: libc++'s version 1, in
+`std::__1`. Most of the C++ library is templates in headers, already inside
+each program; the dylib holds what those headers leave out. `std.h`, `ios.h`,
+`facets.h` and `fstream.h` declare it, and three things in them are ABI:
+names and signatures, data members, and the order of virtual functions.
+
+Exceptions, RTTI and `operator new` stay in `src/frameworks/cxx`. A symbol the
+dylib does not have is looked up there too, which is where threads, mutexes
+and futures still are.
+
+Every named locale is UTF-8, as on macOS, and "C" is ASCII; what a name
+changes is punctuation. `<regex>` needs only its error class and two name
+tables from the library.
+
 ## Frameworks as Mach-O (`frameworks/`, `sdk/`)
 
 Frameworks can combine native code registered in `mrun` with Objective-C or
