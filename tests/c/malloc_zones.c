@@ -29,6 +29,9 @@ void malloc_zone_register(zone_t *);
 void malloc_zone_unregister(zone_t *);
 zone_t *malloc_zone_from_ptr(const void *);
 void *malloc_zone_malloc(zone_t *, size_t);
+void *malloc_zone_memalign(zone_t *, size_t, size_t);
+unsigned malloc_zone_batch_malloc(zone_t *, size_t, void **, unsigned);
+size_t malloc_zone_pressure_relief(zone_t *, size_t);
 size_t malloc_size(const void *);
 void *realloc(void *, size_t);
 
@@ -70,6 +73,17 @@ int main(void) {
     CHECK(realloc(p, 100) == pool + 256 && resized == 1);
     free(p);
     CHECK(freed == 1);
+
+    /* an older zone: what it lacks is not taken from the default zone, and
+     * fields its version does not have are not looked at */
+    void *few[2];
+    mine.version = 4;
+    mine.batch_malloc = 0;
+    mine.memalign = (void *)1;
+    mine.pressure_relief = (void *)1;
+    CHECK(malloc_zone_batch_malloc(&mine, 10, few, 2) == 2 && few[0] == pool + 128);
+    CHECK(malloc_zone_memalign(&mine, 64, 10) == 0);
+    CHECK(malloc_zone_pressure_relief(&mine, 0) == 0);
 
     void *q = malloc(100);
     CHECK(malloc_size(q) >= 100 && malloc_zone_from_ptr(q) == def);

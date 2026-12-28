@@ -52,7 +52,7 @@ struct zone {
     unsigned (*batch_malloc)(struct zone *, size_t, void **, unsigned);
     void (*batch_free)(struct zone *, void **, unsigned);
     struct zone_introspection *introspect;
-    unsigned version;
+    unsigned version; /* a zone may end here: memalign needs 5, pressure_relief 8 */
     void *(*memalign)(struct zone *, size_t, size_t);
     void (*free_definite_size)(struct zone *, void *, size_t);
     size_t (*pressure_relief)(struct zone *, size_t);
@@ -130,7 +130,20 @@ static int is_host(const struct zone *z) { return !z || z->malloc == host_malloc
 static pthread_mutex_t zones_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct zone *zones[MAX_ZONES] = {&default_zone};
 static unsigned zone_count = 1;
-static unsigned foreign_count; /* registered zones that are the program's own */
+/* The registered zones that are the program's own, for readers that take no
+ * lock. Unlike the list above, a zone here never moves while registered, so
+ * a scan cannot miss it because another zone came or went. */
+static struct zone *foreign[MAX_ZONES];
+static unsigned foreign_end; /* slots ever used */
+
+static void set_foreign(struct zone *old, struct zone *new) { /* zones_lock held */
+    for (unsigned i = 0; i < MAX_ZONES; i++) {
+        if (foreign[i] != old) continue;
+        __atomic_store_n(&foreign[i], new, __ATOMIC_RELEASE);
+        if (i >= foreign_end) __atomic_store_n(&foreign_end, i + 1, __ATOMIC_RELEASE);
+        return;
+    }
+}
 
 static int find_zone(const struct zone *z) {
     for (unsigned i = 0; i < zone_count; i++)
@@ -141,7 +154,7 @@ static void d_malloc_zone_register(struct zone *z) {
     pthread_mutex_lock(&zones_lock);
     if (z && find_zone(z) < 0 && zone_count < MAX_ZONES) {
         zones[zone_count++] = z;
-        if (!is_host(z)) __atomic_add_fetch(&foreign_count, 1, __ATOMIC_RELEASE);
+        if (!is_host(z)) set_foreign(NULL, z);
     }
     pthread_mutex_unlock(&zones_lock);
 }
@@ -154,7 +167,7 @@ static void d_malloc_zone_unregister(struct zone *z) {
     if (i >= 0) {
         zones[i] = zones[--zone_count];
         zones[zone_count] = NULL;
-        if (!is_host(z)) __atomic_sub_fetch(&foreign_count, 1, __ATOMIC_RELEASE);
+        if (!is_host(z)) set_foreign(z, NULL);
     }
     pthread_mutex_unlock(&zones_lock);
 }
@@ -168,11 +181,11 @@ DX_FN(malloc_get_all_zones);
 
 /* The program's own zone holding `p`, or NULL for a host block. */
 static struct zone *foreign_owner(const void *p) {
-    if (__builtin_expect(!__atomic_load_n(&foreign_count, __ATOMIC_ACQUIRE), 1) || !p) return NULL;
-    for (unsigned i = 0; i < MAX_ZONES; i++) {
-        struct zone *z = __atomic_load_n(&zones[i], __ATOMIC_ACQUIRE);
-        if (!z) break;
-        if (!is_host(z) && z->size && z->size(z, p)) return z;
+    unsigned end = __atomic_load_n(&foreign_end, __ATOMIC_ACQUIRE);
+    if (__builtin_expect(!end, 1) || !p) return NULL;
+    for (unsigned i = 0; i < end; i++) {
+        struct zone *z = __atomic_load_n(&foreign[i], __ATOMIC_ACQUIRE);
+        if (z && z->size && z->size(z, p)) return z;
     }
     return NULL;
 }
@@ -253,7 +266,8 @@ static void *d_malloc_zone_realloc(struct zone *z, void *p, size_t n) {
 }
 DX_FN(malloc_zone_realloc);
 static void *d_malloc_zone_memalign(struct zone *z, size_t a, size_t n) {
-    return is_host(z) || !z->memalign ? host_memalign(z, a, n) : z->memalign(z, a, n);
+    if (is_host(z)) return host_memalign(z, a, n);
+    return z->version >= 5 && z->memalign ? z->memalign(z, a, n) : NULL;
 }
 DX_FN(malloc_zone_memalign);
 static void d_malloc_zone_free(struct zone *z, void *p) {
@@ -262,7 +276,12 @@ static void d_malloc_zone_free(struct zone *z, void *p) {
 }
 DX_FN(malloc_zone_free);
 static unsigned d_malloc_zone_batch_malloc(struct zone *z, size_t n, void **out, unsigned count) {
-    return is_host(z) || !z->batch_malloc ? host_batch_malloc(z, n, out, count) : z->batch_malloc(z, n, out, count);
+    if (is_host(z)) return host_batch_malloc(z, n, out, count);
+    if (z->batch_malloc) return z->batch_malloc(z, n, out, count);
+    unsigned i = 0;
+    for (; i < count; i++)
+        if (!(out[i] = z->malloc(z, n))) break;
+    return i;
 }
 DX_FN(malloc_zone_batch_malloc);
 static void d_malloc_zone_batch_free(struct zone *z, void **p, unsigned count) {
@@ -275,7 +294,8 @@ static struct zone *d_malloc_zone_from_ptr(const void *p) {
 }
 DX_FN(malloc_zone_from_ptr);
 static size_t d_malloc_zone_pressure_relief(struct zone *z, size_t goal) {
-    return is_host(z) ? host_pressure_relief(z, goal) : z->pressure_relief ? z->pressure_relief(z, goal) : 0;
+    if (is_host(z)) return host_pressure_relief(z, goal);
+    return z->version >= 8 && z->pressure_relief ? z->pressure_relief(z, goal) : 0;
 }
 DX_FN(malloc_zone_pressure_relief);
 static int d_malloc_zone_check(struct zone *z) { return 1; }
