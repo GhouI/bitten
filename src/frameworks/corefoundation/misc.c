@@ -592,6 +592,19 @@ static const struct cf_url *d_CFURLGetBaseURL(const struct cf_url *url) {
 }
 DX_FN(CFURLGetBaseURL);
 
+static struct cf_string *d_CFURLCopyScheme(const struct cf_url *url) {
+    for (; url; url = url->relative_to) {
+        const char *text = d_CFStringGetCStringPtr(url->string, CF_UTF8), *end = text ? url_scheme_end(text) : NULL;
+        if (!end) continue;
+        char *scheme = strndup(text, (size_t)(end - text));
+        struct cf_string *s = d_CFStringCreateWithCString(NULL, scheme, CF_UTF8);
+        free(scheme);
+        return s;
+    }
+    return NULL;
+}
+DX_FN(CFURLCopyScheme);
+
 static char *url_path(const struct cf_url *url, Boolean resolve) {
     if (!url) return NULL;
     const char *text = d_CFStringGetCStringPtr(url->string, CF_UTF8);

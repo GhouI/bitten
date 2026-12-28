@@ -619,6 +619,20 @@ static int d_pthread_mutexattr_setpshared(struct d_mutexattr *a, int v) {
     return dx_errno_to_darwin(pthread_mutexattr_setpshared(&a->host, v == 1));
 }
 DX_FN(pthread_mutexattr_setpshared);
+/* PTHREAD_PRIO_NONE, _INHERIT and _PROTECT have the same values on both. */
+static int d_pthread_mutexattr_setprotocol(struct d_mutexattr *a, int protocol) {
+    if (a->sig != SIG_MATTR) return 22;
+    return dx_errno_to_darwin(pthread_mutexattr_setprotocol(&a->host, protocol));
+}
+DX_FN(pthread_mutexattr_setprotocol);
+static int d_pthread_mutexattr_getprotocol(const struct d_mutexattr *a, int *protocol) {
+    if (a->sig != SIG_MATTR) return 22;
+    return dx_errno_to_darwin(pthread_mutexattr_getprotocol(&a->host, protocol));
+}
+DX_FN(pthread_mutexattr_getprotocol);
+/* Fair or first-fit hand-over: the host's mutex has one policy. */
+static int d_pthread_mutexattr_setpolicy_np(struct d_mutexattr *a, int policy) { return a->sig == SIG_MATTR ? 0 : 22; }
+DX_FN(pthread_mutexattr_setpolicy_np);
 static int d_pthread_mutexattr_getpshared(const struct d_mutexattr *a, int *out) {
     int shared = 0;
     if (a->sig != SIG_MATTR) return 22;
