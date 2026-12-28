@@ -259,7 +259,9 @@ mounted image and to find the app bundle and its executables. See
 
 - **CPU emulation.** x86-64 hosts run x86-64 slices. arm64-only apps would
   need a translator.
-- **A Mach kernel or system service registry.** Foundation connects
+- **A Mach kernel or system service registry.** Distributed objects
+  (`NSConnection`) work between processes over Unix sockets, with names in a
+  private directory under `$XDG_RUNTIME_DIR` or `/tmp`. Foundation connects
   anonymous XPC listeners inside one process; it cannot reach named XPC
   services. The `launchctl` implementation manages a per-user job table
   and starts Linux or Mach-O processes without running launchd.

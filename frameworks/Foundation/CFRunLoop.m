@@ -21,6 +21,10 @@ const CFStringRef kCFBundleNameKey = (__bridge CFStringRef)@"CFBundleName";
 const CFStringRef kCFBundleLocalizationsKey = (__bridge CFStringRef)@"CFBundleLocalizations";
 
 static const char common_modes_key;
+static NSMutableSet<NSString *> *common_modes_for(NSRunLoop *loop);
+BOOL _bn_runloop_mode_is_common(NSRunLoop *loop, NSString *mode) {
+    @synchronized(loop) { return [common_modes_for(loop) containsObject:mode]; }
+}
 
 static BOOL is_common_mode_name(NSString *mode) {
     return [mode isEqualToString:NSRunLoopCommonModes];

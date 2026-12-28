@@ -5,9 +5,9 @@
  * (_dispatch_get_main_queue_port_4CF) and drains them
  * (_bn_dispatch_main_drain). Timers and performed blocks reach it through
  * the second, so they go on in a loop run from a main queue block. Other threads' run loops get a serial queue of their
- * own; their timers fire there, and running such a loop waits for a stop
- * or the limit. CFRunLoop's observers, sources and timers follow run loop
- * modes; NSTimer and performed selectors run in every mode. */
+ * own; their timers fire there, and running such a loop serves its
+ * connections until a stop or the limit. CFRunLoop's observers, sources and
+ * timers and the connections of distributed objects follow run loop modes; NSTimer and performed selectors run in every mode. */
 #import "FoundationInternal.h"
 #include <math.h>
 #include <poll.h>
@@ -15,6 +15,9 @@
 
 int _dispatch_get_main_queue_port_4CF(void);
 int _bn_dispatch_main_drain(void);
+/* Distributed objects (NSConnection.m). */
+BOOL _bn_connections_handle(NSRunLoop *loop, NSString *mode);
+void _bn_connections_wait(NSRunLoop *loop, NSDate *limit);
 void _bn_runloop_notify(CFRunLoopActivity activity);
 
 /* What a turn of the main loop did. A run that ends after one source must
@@ -47,6 +50,7 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, loop_key_destroy
     NSString *_currentMode;
     _Atomic(BOOL) _stopped;
     NSCondition *_wake; /* what a background loop waits on */
+    BOOL _woken;        /* since it last did, under _wake */
 }
 
 + (NSRunLoop *)mainRunLoop {
@@ -77,6 +81,7 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, loop_key_destroy
     if (_queue && !_isMain) dispatch_release(_queue);
 }
 - (NSRunLoopMode)currentMode { return _currentMode; }
+- (void)_bn_setCurrentMode:(NSRunLoopMode)mode { _currentMode = [mode copy]; }
 
 - (void)addTimer:(NSTimer *)timer forMode:(NSRunLoopMode)mode { [timer _bn_scheduleOn:_queue]; }
 - (void)performBlock:(void (^)(void))block { dispatch_async(_queue, block); }
@@ -94,6 +99,7 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, loop_key_destroy
         return;
     }
     [_wake lock];
+    _woken = YES;
     [_wake broadcast];
     [_wake unlock];
 }
@@ -113,6 +119,7 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, loop_key_destroy
     @autoreleasepool {
         _bn_runloop_notify(kCFRunLoopBeforeTimers);
         _bn_runloop_notify(kCFRunLoopBeforeSources);
+        if (_bn_connections_handle(self, mode)) _bn_runloop_sources++;
         handled = _bn_runloop_sources > 0;
         _bn_runloop_notify(kCFRunLoopBeforeWaiting);
     }
@@ -140,12 +147,17 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, loop_key_destroy
     while (!result) {
         NSTimeInterval left = limit ? limit.timeIntervalSinceNow : 0;
         BOOL handled = NO;
-        if (onMain) {
+        if ([mode isEqualToString:NSConnectionReplyMode]) {
+            /* Only connections have business in this mode. */
+            handled = _bn_connections_handle(self, mode);
+            if (!handled && left > 0) _bn_connections_wait(self, limit);
+        } else if (onMain) {
             handled = [self _bn_turnMode:mode wait:left <= 0 ? 0 : left > 86400 ? 86400000 : (int)ceil(left * 1000)];
-        } else if (left > 0) {
-            /* A background loop's own work runs on its queue. */
+        } else if (!(handled = _bn_connections_handle(self, mode)) && left > 0) {
+            /* A background loop's timers run on its queue. */
             [_wake lock];
-            if (!_stopped) [_wake waitUntilDate:limit];
+            if (!_stopped && !_woken) [_wake waitUntilDate:limit];
+            _woken = NO;
             [_wake unlock];
         }
         if (handled && once) result = kCFRunLoopRunHandledSource;
