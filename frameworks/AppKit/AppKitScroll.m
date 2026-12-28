@@ -4,6 +4,7 @@
  * report the knob position and proportion. */
 
 #import <AppKit/AppKit.h>
+#import "AppKitAssociated.h"
 #include <math.h>
 
 @interface NSResponder (BittenCoding)
@@ -87,6 +88,8 @@
     _autoInsets = YES;
     return self;
 }
+ASSOC_NUMBER(BOOL, copiesOnScroll, setCopiesOnScroll, YES, boolValue)
+ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 - (NSView *)documentView { return self.subviews.firstObject; }
 - (void)setDocumentView:(NSView *)v {
     for (NSView *s in [self.subviews copy]) [s removeFromSuperview];

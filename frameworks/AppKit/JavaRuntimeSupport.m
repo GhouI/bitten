@@ -396,6 +396,7 @@ static const char kJavaMenuKey, kJavaMenuDelegateKey;
 @implementation JRSAppKitAWT
 + (void)registerAWTAppWithOptions:(NSDictionary *)options {}
 + (void)markAppIsDaemon {}
++ (id)awtAppDelegate { return nil; }
 @end
 
 /* No input method composes text here, so keys always reach Java as they are. */

@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#import "AppKitAssociated.h"
 
 @interface BNToolTipView : NSView
 @property (copy) NSString *text;
@@ -32,11 +33,13 @@ static NSDictionary *tip_attributes(void) {
 
 static NSWindow *tip_window;
 static NSString *tip_text;          /* shown or about to be */
+static BOOL tip_is_rects;           /* asked for by a tool tip rect, which also ends it */
 static unsigned long tip_generation;
 
 void bn_tooltip_hide(void) {
     tip_generation++;
     tip_text = nil;
+    tip_is_rects = NO;
     if (tip_window) {
         [tip_window orderOut:nil];
         tip_window = nil;
@@ -79,18 +82,80 @@ static NSString *tip_at(NSWindow *window, NSView *hit, NSPoint inWindow) {
     return nil;
 }
 
-void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow) {
-    NSString *t = tip_at(window, hit, inWindow);
-    if (getenv("BITTEN_EVENT_DEBUG") && t && !(tip_text && [t isEqualToString:tip_text]))
-        fprintf(stderr, "bitten: tool tip '%s' over %s\n", t.UTF8String, object_getClassName(hit));
-    if (t && tip_text && [t isEqualToString:tip_text]) return; /* still over the same tip */
-    bn_tooltip_hide();
-    if (!t) return;
-    tip_text = [t copy];
+/* Shows the text after a moment, unless the pointer goes on. */
+static void tip_soon(NSString *text, NSPoint screenPoint) {
+    tip_text = [text copy];
     unsigned long generation = tip_generation;
-    NSPoint screenPoint = [window convertPointToScreen:inWindow];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (generation != tip_generation || !tip_text) return;
         tip_show(tip_text, screenPoint);
     });
 }
+
+void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow) {
+    NSString *t = tip_at(window, hit, inWindow);
+    if (getenv("BITTEN_EVENT_DEBUG") && t && !(tip_text && [t isEqualToString:tip_text]))
+        fprintf(stderr, "bitten: tool tip '%s' over %s\n", t.UTF8String, object_getClassName(hit));
+    if (t && tip_text && [t isEqualToString:tip_text]) return; /* still over the same tip */
+    if (!t && tip_is_rects) return;
+    bn_tooltip_hide();
+    if (t) tip_soon(t, [window convertPointToScreen:inWindow]);
+}
+
+/* ---- tool tip rects ---- */
+
+@interface NSObject (BittenToolTipOwner)
+- (NSString *)view:(NSView *)view stringForToolTip:(NSInteger)tag point:(NSPoint)point userData:(void *)data;
+@end
+
+/* Owns the tracking area behind a tool tip rect. The rect's tag is the area's
+ * address, as on macOS, and its owner answers mouseEntered: and mouseExited:
+ * by itself, so a program can send it those events. */
+@interface BNToolTipRect : NSObject {
+  @public
+    __weak NSView *view;
+    __weak id owner;
+    NSString *fixed; /* a string given as the owner is the tip */
+    void *data;
+    __weak NSTrackingArea *area;
+}
+@end
+@implementation BNToolTipRect
+- (void)mouseEntered:(NSEvent *)event {
+    NSView *v = view;
+    id o = owner;
+    NSString *t = fixed;
+    if (!t && [o respondsToSelector:@selector(view:stringForToolTip:point:userData:)])
+        t = [o view:v stringForToolTip:(NSInteger)(__bridge void *)area
+              point:[v convertPoint:event.locationInWindow fromView:nil] userData:data];
+    else if (!t) t = [o description];
+    if (!t.length || !v.window) return;
+    bn_tooltip_hide();
+    tip_soon(t, [v.window convertPointToScreen:event.locationInWindow]);
+    tip_is_rects = YES;
+}
+- (void)mouseExited:(NSEvent *)event {
+    if (tip_is_rects) bn_tooltip_hide();
+}
+@end
+
+@implementation NSView (BittenToolTipRects)
+- (NSInteger)addToolTipRect:(NSRect)rect owner:(id)owner userData:(void *)data {
+    BNToolTipRect *r = [BNToolTipRect new];
+    r->view = self;
+    r->owner = owner;
+    r->fixed = [owner isKindOfClass:[NSString class]] ? [owner copy] : nil;
+    r->data = data;
+    NSTrackingArea *a = [[NSTrackingArea alloc] initWithRect:rect options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways
+                                                       owner:r userInfo:nil];
+    r->area = a;
+    set_assoc(a, @selector(addToolTipRect:owner:userData:), r); /* the area does not keep its owner */
+    [self addTrackingArea:a];
+    return (NSInteger)(__bridge void *)a;
+}
+- (void)removeToolTip:(NSInteger)tag { [self removeTrackingRect:tag]; }
+- (void)removeAllToolTips {
+    for (NSTrackingArea *a in self.trackingAreas)
+        if (assoc(a, @selector(addToolTipRect:owner:userData:))) [self removeTrackingArea:a];
+}
+@end

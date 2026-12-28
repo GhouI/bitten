@@ -312,6 +312,13 @@ BOOL bn_is_text_color(NSColor *c) {
     NSRect r = [self titleRectForBounds:cellFrame];
     [[self _bn_displayString] drawInRect:r];
 }
+ASSOC_NUMBER(NSInteger, baseWritingDirection, setBaseWritingDirection, -1, integerValue)
+ASSOC_NUMBER(BOOL, allowsMixedState, setAllowsMixedState, NO, boolValue)
+- (NSInteger)nextState {
+    if (self.state == NSControlStateValueOn) return NSControlStateValueOff;
+    return self.state == NSControlStateValueOff && self.allowsMixedState ? NSControlStateValueMixed : NSControlStateValueOn;
+}
+- (void)setNextState { self.state = self.nextState; }
 - (void)setNeedsDisplay { [_controlView setNeedsDisplay:YES]; }
 - (NSInteger)backgroundStyle { return [objc_getAssociatedObject(self, @selector(backgroundStyle)) integerValue]; }
 - (void)setBackgroundStyle:(NSInteger)s { objc_setAssociatedObject(self, @selector(backgroundStyle), @(s), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }

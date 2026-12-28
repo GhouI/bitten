@@ -499,8 +499,10 @@ static NSMutableSet<NSString *> *missing_images;
     CGContextEndTransparencyLayer(c);
     CGContextRestoreGState(c);
 }
+/* Takes no notice of a flipped context, as on macOS: programs turn the
+ * context over themselves, or see the image upside down. */
 - (void)drawInRect:(NSRect)dst fromRect:(NSRect)src operation:(NSCompositingOperation)op fraction:(CGFloat)alpha {
-    [self _bn_drawInRect:dst fromRect:src operation:op fraction:alpha];
+    [self _bn_drawInRect:dst fromRect:src operation:op fraction:alpha upright:NO];
 }
 - (void)_bn_drawInRect:(NSRect)dst fromRect:(NSRect)src operation:(NSCompositingOperation)op fraction:(CGFloat)alpha {
     NSGraphicsContext *gc = [NSGraphicsContext currentContext];
@@ -611,22 +613,27 @@ static NSString *image_type(NSPasteboard *board) {
 }
 - (void)drawInRect:(NSRect)dst fromRect:(NSRect)src operation:(NSCompositingOperation)op fraction:(CGFloat)alpha
     respectFlipped:(BOOL)respect hints:(NSDictionary *)hints {
+    [self _bn_drawInRect:dst fromRect:src operation:op fraction:alpha upright:respect];
+}
+- (void)_bn_drawInRect:(NSRect)dst fromRect:(NSRect)src operation:(NSCompositingOperation)op fraction:(CGFloat)alpha
+               upright:(BOOL)upright {
     NSGraphicsContext *g = [NSGraphicsContext currentContext];
     CGContextRef c = g.CGContext;
-    if (respect && g.isFlipped && c) {
-        /* Upright in a flipped view: flip the image about its own rect. */
-        CGContextSaveGState(c);
-        CGContextTranslateCTM(c, 0, NSMinY(dst) + NSMaxY(dst));
-        CGContextScaleCTM(c, 1, -1);
-        /* y now runs up: say so, or what draws by the context's flippedness
-         * (symbols, drawing handlers) turns upside down */
-        [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:NO]];
+    if (!g.isFlipped || !c) {
         [self _bn_drawInRect:dst fromRect:src operation:op fraction:alpha];
-        [NSGraphicsContext setCurrentContext:g];
-        CGContextRestoreGState(c);
         return;
     }
+    CGContextSaveGState(c);
+    if (upright) { /* turned over about its own rect */
+        CGContextTranslateCTM(c, 0, NSMinY(dst) + NSMaxY(dst));
+        CGContextScaleCTM(c, 1, -1);
+    }
+    /* What draws by the context's flippedness (bitmaps, symbols, drawing
+     * handlers) draws as if y ran up: upside down here unless turned over. */
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:NO]];
     [self _bn_drawInRect:dst fromRect:src operation:op fraction:alpha];
+    [NSGraphicsContext setCurrentContext:g];
+    CGContextRestoreGState(c);
 }
 - (id)layerContentsForContentsScale:(CGFloat)scale {
     NSRect r = NSMakeRect(0, 0, self.size.width, self.size.height);
