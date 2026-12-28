@@ -147,6 +147,7 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, loop_key_destroy
     while (!result) {
         NSTimeInterval left = limit ? limit.timeIntervalSinceNow : 0;
         BOOL handled = NO;
+        if (!onMain) _bn_notification_queues_turn(mode);
         if ([mode isEqualToString:NSConnectionReplyMode]) {
             /* Only connections have business in this mode. */
             handled = _bn_connections_handle(self, mode);

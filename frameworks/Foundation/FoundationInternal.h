@@ -20,6 +20,10 @@ static inline CFStringRef CFS(NSString *s) { return (__bridge CFStringRef)s; }
 dispatch_queue_t _bn_dispatch_runloop_queue(void);
 extern int _bn_runloop_nonsources, _bn_runloop_sources;
 void _bn_runloop_note_nonsource(void);
+/* Whether a mode is one of the loop's common modes. */
+BOOL _bn_runloop_is_common(NSRunLoop *loop, NSString *mode);
+/* A background loop's turn, for the thread's notification queues (NSNotificationQueue.m). */
+void _bn_notification_queues_turn(NSRunLoopMode mode);
 @interface NSRunLoop (BittenRunLoop)
 - (CFRunLoopRunResult)_bn_runMode:(NSRunLoopMode)mode until:(NSDate *)limit once:(BOOL)once;
 - (void)_bn_stop;

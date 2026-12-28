@@ -218,12 +218,10 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
             object_getClassName(self), key.UTF8String);
 }
 - (id)valueForKeyPath:(NSString *)keyPath {
-    id v = self;
-    for (NSString *k in [keyPath componentsSeparatedByString:@"."]) {
-        v = [v valueForKey:k];
-        if (!v) return nil;
-    }
-    return v;
+    /* What the first key gives has the rest: a collection takes an operator with its path. */
+    NSRange dot = [keyPath rangeOfString:@"."];
+    if (!dot.length) return [self valueForKey:keyPath];
+    return [[self valueForKey:[keyPath substringToIndex:dot.location]] valueForKeyPath:[keyPath substringFromIndex:NSMaxRange(dot)]];
 }
 + (BOOL)accessInstanceVariablesDirectly { return YES; }
 - (void)setValue:(id)value forKey:(NSString *)key {
