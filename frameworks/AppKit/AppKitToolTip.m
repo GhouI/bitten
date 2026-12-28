@@ -8,7 +8,6 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-#import "AppKitAssociated.h"
 
 @interface BNToolTipView : NSView
 @property (copy) NSString *text;
@@ -147,15 +146,14 @@ void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow) {
     r->fixed = [owner isKindOfClass:[NSString class]] ? [owner copy] : nil;
     r->data = data;
     NSTrackingArea *a = [[NSTrackingArea alloc] initWithRect:rect options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways
-                                                       owner:r userInfo:nil];
+                                                       owner:r userInfo:@{ @"NSToolTipOwner" : r }]; /* which keeps the owner */
     r->area = a;
-    set_assoc(a, @selector(addToolTipRect:owner:userData:), r); /* the area does not keep its owner */
     [self addTrackingArea:a];
     return (NSInteger)(__bridge void *)a;
 }
 - (void)removeToolTip:(NSInteger)tag { [self removeTrackingRect:tag]; }
 - (void)removeAllToolTips {
     for (NSTrackingArea *a in self.trackingAreas)
-        if (assoc(a, @selector(addToolTipRect:owner:userData:))) [self removeTrackingArea:a];
+        if ([a.owner isKindOfClass:[BNToolTipRect class]]) [self removeTrackingArea:a];
 }
 @end

@@ -43,7 +43,7 @@ int main(void) {
         CHECK(tag && other && tag != other && v.trackingAreas.count == before + 2);
 
         NSTrackingArea *area = (__bridge NSTrackingArea *)(void *)tag;
-        CHECK([v.trackingAreas containsObject:area] && area.owner);
+        CHECK([v.trackingAreas containsObject:area] && area.owner && area.userInfo);
         NSEvent *e = [NSEvent enterExitEventWithType:NSEventTypeMouseEntered location:NSMakePoint(15, 15) modifierFlags:0 timestamp:0
                                         windowNumber:w.windowNumber context:nil eventNumber:0 trackingNumber:tag userData:NULL];
         [area.owner mouseEntered:e];
