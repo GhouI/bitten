@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""Run the real-app compatibility queue: download, extract, check, launch, record.
+
+For each app in the queue (tests/compat/queue.json) this downloads its .dmg,
+verifies the SHA-256, unpacks it with tools/dmgx, lists the imports bitten
+cannot satisfy (mrun --check), launches the program with no desktop and a
+timeout, and writes one directory of evidence per app:
+
+  result.json      everything below in one structured record
+  check.txt        mrun --check, unedited
+  stdout.txt stderr.txt
+  screenshot.png   the program's windows, when it showed any
+
+and summary.md / summary.json for the whole run. Nothing downloaded is kept
+in the repository: images and unpacked apps live in the cache directory.
+
+  tools/dmg-compat                       run the whole queue
+  tools/dmg-compat VLC CMake             run some of it
+  tools/dmg-compat --list                what is in the queue
+  tools/dmg-compat --family java         one toolkit family
+  tools/dmg-compat --local App=/x.dmg    an image already on disk (not verified)
+
+A queue entry has name, family, url, sha256, program (the executable's path
+inside the image; may contain wildcards) and kind:
+  gui   works when a window with content is up and the program is still
+        running when the time is over
+  cli   works when it exits with "status" (default 0) and its output matches
+        the regular expression "expect"
+and optionally args, env, timeout (seconds), settle (seconds to keep running
+after the first window with content) and stdin.
+"""
+import argparse
+import base64
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+import zlib
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCREEN = (1440, 900)
+MINIATURIZED = 128    # the window flag: in the dock, not on the screen
+FATAL = re.compile(r"^bitten: (?:fatal: |(?=crashed))(.*)", re.M)
+ERRORS = [
+    ("missing-symbol", re.compile(r"unimplemented Darwin symbol called: (\S+)")),
+    ("missing-class", re.compile(r"class (\S+) is not implemented in bitten")),
+    ("missing-constant", re.compile(r"object constant (\S+?),? (?:which )?is not implemented")),
+    ("missing-selector", re.compile(r"objc: ([+-]\[[^\]]+\]): unrecognized selector")),
+    ("exception", re.compile(r"(uncaught Objective-C exception[^\n]*|[^\n]*exceptions? (?:unwinding )?(?:is|are) not implemented[^\n]*|"
+                             r"terminating (?:due to|with) uncaught[^\n]*)")),
+    ("missing-library", re.compile(r"((?:cannot load|Library not loaded|image not found)[^\n]*)")),
+]
+
+
+def log(*parts):
+    print(*parts, file=sys.stderr, flush=True)
+
+
+# ---- getting the app ------------------------------------------------------------
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while block := f.read(1 << 20):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def download(app, cache):
+    image = cache / "images" / f"{app['sha256']}.dmg"
+    if image.is_file() and sha256(image) == app["sha256"]:
+        return image
+    image.parent.mkdir(parents=True, exist_ok=True)
+    part = image.with_suffix(".part")
+    last = None
+    for url in [app["url"], *app.get("mirrors", [])]:
+        for attempt in range(2):
+            try:
+                request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(request, timeout=60) as r, open(part, "wb") as f:
+                    shutil.copyfileobj(r, f, 1 << 20)
+                got = sha256(part)
+                if got != app["sha256"]:
+                    raise ValueError(f"SHA-256 is {got}, the queue says {app['sha256']}")
+                part.replace(image)
+                return image
+            except (OSError, ValueError) as error:
+                last = f"{url}: {error}"
+                time.sleep(1 + attempt)
+    raise RuntimeError(f"download failed: {last}")
+
+
+def unpack(image, cache):
+    dmgx = ROOT / "tools" / "dmgx"
+    stamp = sha256(dmgx)
+    name = sha256(image)[:16]
+    out = cache / "apps" / name
+    mark = cache / "apps" / f"{name}.stamp"
+    if out.is_dir() and mark.is_file() and mark.read_text() == stamp:
+        return out, 0.0
+    shutil.rmtree(out, ignore_errors=True)
+    mark.unlink(missing_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    start = time.monotonic()
+    r = subprocess.run([sys.executable, "-I", str(dmgx), "extract", "--no-metadata", str(image), str(out)],
+                       capture_output=True, text=True, errors="replace")
+    if r.returncode:
+        raise RuntimeError(f"extraction failed: {(r.stderr or r.stdout).strip()[-2000:]}")
+    mark.write_text(stamp)
+    return out, time.monotonic() - start
+
+
+def find_program(root, pattern):
+    exact = root / pattern
+    if exact.is_file():
+        return exact
+    for path in sorted(p for p in root.rglob(pattern.rsplit("/", 1)[-1]) if p.is_file()):
+        if fnmatch.fnmatch(str(path.relative_to(root)), pattern):
+            return path
+    raise RuntimeError(f"no {pattern} in the image")
+
+
+def slices(path):
+    """The CPU types in a Mach-O file."""
+    names = {0x01000007: "x86_64", 0x0100000C: "arm64", 7: "i386"}
+    with open(path, "rb") as f:
+        head = f.read(4096)
+    if head[:4] in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+        size = 20 if head[3] == 0xBE else 32
+        count = min(struct.unpack(">I", head[4:8])[0], 16)
+        kinds = [struct.unpack_from(">I", head, 8 + i * size)[0] for i in range(count)]
+    elif head[:4] in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe"):
+        kinds = [struct.unpack_from("<I", head, 4)[0]]
+    else:
+        return []
+    return [names.get(k, hex(k)) for k in kinds]
+
+
+# ---- its windows ------------------------------------------------------------------
+
+class Screen:
+    """A viewer of mrun's browser display (protocol: src/frameworks/display/display.c)."""
+
+    def __init__(self, port):
+        self.windows = {}
+        self.first_content = None
+        self.lock = threading.Lock()
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall((f"GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n"
+                           f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+                           "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+        self.file = self.sock.makefile("rb")
+        while self.file.readline() not in (b"\r\n", b""):
+            pass
+        self.sock.settimeout(None)
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        try:
+            while True:
+                head = self.file.read(2)
+                if len(head) < 2:
+                    return
+                size = head[1] & 127
+                if size == 126:
+                    size = struct.unpack(">H", self.file.read(2))[0]
+                elif size == 127:
+                    size = struct.unpack(">Q", self.file.read(8))[0]
+                data = self.file.read(size)
+                if len(data) < size:
+                    return
+                if head[0] & 15 == 2:
+                    self.message(data)
+        except (OSError, ValueError, struct.error):
+            return
+
+    def message(self, m):
+        kind, window = struct.unpack_from("<BI", m)
+        with self.lock:
+            if kind == 2:
+                self.windows.pop(window, None)
+                return
+            x, y, w, h, flags, level, front = struct.unpack_from("<iiIIIiI", m, 5)
+            tl = struct.unpack_from("<H", m, 33)[0]
+            title = m[35:35 + tl].decode("utf-8", "replace")
+            at = 35 + tl
+            old = self.windows.get(window)
+            if kind == 1:
+                pixels = bytearray(m[at:at + w * h * 4])
+            elif kind == 3 and old and (old["width"], old["height"]) == (w, h):
+                pixels = old["pixels"]
+                rx, ry, rw, rh = struct.unpack_from("<IIII", m, at)
+                at += 16
+                for row in range(rh):
+                    to = ((ry + row) * w + rx) * 4
+                    pixels[to:to + rw * 4] = m[at + row * rw * 4:at + (row + 1) * rw * 4]
+            else:
+                return
+            self.windows[window] = {"id": window, "x": x, "y": y, "width": w, "height": h, "flags": flags,
+                                    "level": level, "front": front, "title": title, "pixels": pixels}
+            if self.first_content is None and not flags & MINIATURIZED and colours(self.windows[window]) >= 8:
+                self.first_content = time.monotonic()
+
+    def snapshot(self):
+        with self.lock:
+            windows = [dict(w, pixels=bytes(w["pixels"])) for w in self.windows.values()
+                       if not w["flags"] & MINIATURIZED]
+        return sorted(windows, key=lambda w: (w["level"], w["front"]))
+
+    def close(self):
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.sock.close()
+
+
+def colours(window, limit=64):
+    """How many colours a window shows, counted up to limit: 1 or 2 is an empty window."""
+    data = window["pixels"]
+    seen = set()
+    for (pixel,) in struct.iter_unpack("<I", bytes(data[:len(data) & ~3])):
+        seen.add(pixel)
+        if len(seen) >= limit:
+            break
+    return len(seen)
+
+
+def write_png(path, width, height, rows):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    raw = b"".join(b"\0" + bytes(row) for row in rows)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
+def screenshot(path, windows):
+    width, height = SCREEN
+    rows = [bytearray(b"\x6b\x7a\x8f" * width) for _ in range(height)]
+    for w in windows:
+        bar = 0 if w["flags"] & 5 else 28
+        left = max(0, min(w["x"], width - min(w["width"], width)))
+        top = max(0, min(w["y"], height - min(w["height"] + bar, height)))
+        for y in range(top, min(top + bar, height)):
+            n = min(w["width"], width - left)
+            rows[y][left * 3:(left + n) * 3] = b"\xe0\xe0\xe0" * n
+        top += bar
+        for r in range(min(w["height"], height - top)):
+            n = min(w["width"], width - left)
+            line = w["pixels"][r * w["width"] * 4:(r * w["width"] + n) * 4]
+            out = rows[top + r]
+            alpha = line[3::4]
+            if alpha.count(255) == n:
+                for c in range(3):
+                    out[left * 3 + c:(left + n) * 3:3] = line[c::4]
+                continue
+            for i in range(n):
+                a = alpha[i]
+                if a:
+                    for c in range(3):
+                        k = (left + i) * 3 + c
+                        out[k] = (line[i * 4 + c] * a + out[k] * (255 - a)) // 255
+    write_png(path, width, height, rows)
+
+
+# ---- running it ---------------------------------------------------------------------
+
+def check(mrun, program, out):
+    try:
+        r = subprocess.run([str(mrun), "--check", str(program)], capture_output=True, text=True,
+                           errors="replace", timeout=180)
+        text, status = r.stdout + r.stderr, r.returncode
+    except subprocess.TimeoutExpired:
+        text, status = "timed out\n", None
+    (out / "check.txt").write_text(text)
+    missing, weak = {}, 0
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if parts[0] == "MISSING" and len(parts) >= 4:
+            missing.setdefault(parts[2], []).append(parts[3])
+        elif parts[0] == "WEAK":
+            weak += 1
+    loaded = any(line.startswith("SUMMARY") for line in text.splitlines())
+    return {"loaded": loaded, "status": status, "missing": {k: sorted(set(v)) for k, v in sorted(missing.items())},
+            "missing_count": sum(len(set(v)) for v in missing.values()), "weak_missing": weak,
+            "error": None if loaded else text.strip()[-1000:]}
+
+
+def launch(app, mrun, program, out, timeout):
+    home = Path(tempfile.mkdtemp(prefix="home-", dir=out))
+    for d in ("tmp", "Library/Preferences", "Library/Application Support", "Library/Caches", "Documents", "Downloads"):
+        (home / d).mkdir(parents=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("BITTEN_", "DISPLAY", "WAYLAND"))}
+    env.update(HOME=str(home), TMPDIR=str(home / "tmp"), BITTEN_DISPLAY="browser", BITTEN_DISPLAY_PORT="0",
+               BITTEN_CRASH_REPORT="stderr", BITTEN_AUDIO_NULL="1")
+    env.update(app.get("env", {}))
+    place = {"{home}": str(home), "{app}": str(program.parent.parent), "{repo}": str(ROOT)}
+
+    def fill(text):
+        for k, v in place.items():
+            text = text.replace(k, v)
+        return text
+    command = [str(mrun), str(program), *map(fill, app.get("args", []))]
+    gui = app.get("kind", "gui") == "gui"
+    settle = app.get("settle", 10)
+    start = time.monotonic()
+    screen, timed_out, best = None, False, []
+    (home / "tmp" / "stdin").write_text(app.get("stdin", ""))
+    with open(home / "tmp" / "stdin", "rb") as si, open(out / "stdout.txt", "wb") as so, open(out / "stderr.txt", "wb") as se:
+        child = subprocess.Popen(command, cwd=home, env=env, stdin=si, stdout=so, stderr=se, start_new_session=True)
+        while child.poll() is None:
+            now = time.monotonic()
+            if screen is None:
+                port = re.search(rb"windows at http://localhost:(\d+)/", (out / "stderr.txt").read_bytes()[:1 << 20])
+                if port:
+                    try:
+                        screen = Screen(int(port[1]))
+                    except OSError:
+                        screen = None
+            if screen and screen.windows:
+                shown = screen.snapshot()
+                if sum(map(colours, shown)) >= sum(map(colours, best)):
+                    best = shown
+            if gui and screen and screen.first_content and now - screen.first_content > settle:
+                break
+            if now - start > timeout:
+                timed_out = True
+                break
+            time.sleep(0.25)
+        alive = child.poll() is None
+        shown = screen.snapshot() if screen and alive else best
+        if alive and timed_out:
+            stacks(child.pid, out)
+        for s in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(child.pid, s)
+            except ProcessLookupError:
+                break
+            try:
+                child.wait(3)
+            except subprocess.TimeoutExpired:
+                continue
+        status = child.wait()
+    first = screen.first_content - start if screen and screen.first_content else None
+    if screen:
+        screen.close()
+    shutil.rmtree(home, ignore_errors=True)
+    windows = [{"title": w["title"], "width": w["width"], "height": w["height"], "colours": colours(w)} for w in shown]
+    if shown:
+        screenshot(out / "screenshot.png", shown)
+    result = {"command": command, "seconds": round(time.monotonic() - start, 1), "running_at_end": alive,
+              "timed_out": timed_out, "windows": windows, "first_content_after": first and round(first, 1),
+              "exit": None if alive or status < 0 else status,
+              "signal": signal.Signals(-status).name if status < 0 and not alive else None}
+    return result
+
+
+def stacks(pid, out):
+    """What a program that ran out of time was doing."""
+    lines = []
+    for task in sorted(Path(f"/proc/{pid}/task").glob("*"), key=lambda p: int(p.name)):
+        try:
+            state = re.search(r"State:\s+(.*)", (task / "status").read_text())[1]
+            lines.append(f"{task.name}\t{(task / 'comm').read_text().strip()}\t{state}\t{(task / 'wchan').read_text()}")
+        except (OSError, TypeError):
+            continue
+    (out / "threads.txt").write_text("\n".join(lines) + "\n")
+
+
+def errors_in(text):
+    found = []
+    for kind, pattern in ERRORS:
+        for m in pattern.finditer(text):
+            item = {"kind": kind, "what": m[1].strip()}
+            if item not in found:
+                found.append(item)
+    return found
+
+
+def fatal_line(text):
+    first = FATAL.search(text)
+    return first[1].strip() if first else None
+
+
+def cause(text):
+    """The same failure in two apps reads the same: without addresses and process ids."""
+    return re.sub(r"0x[0-9a-f]+", "…", re.sub(r", thread \d+| (?:instance|class) 0x[0-9a-f]+", "", text))
+
+
+def verdict(app, run, output):
+    if app.get("kind", "gui") == "cli":
+        if run["timed_out"]:
+            return "timeout", "still running when the time was over"
+        if run["signal"]:
+            return "crash", run["signal"]
+        if run["exit"] != app.get("status", 0):
+            return "fails", f"exit status {run['exit']}"
+        if app.get("expect") and not re.search(app["expect"], output, re.M):
+            return "fails", f"output does not match {app['expect']!r}"
+        return "works", ""
+    content = any(w["colours"] >= 8 for w in run["windows"])
+    if not run["running_at_end"]:
+        how = run["signal"] or f"exit status {run['exit']}"
+        return ("crash" if run["signal"] else "exits"), how + (" after showing a window" if content else "")
+    if content:
+        return "works", ""
+    return "no window", "blank window" if run["windows"] else "running, nothing on screen"
+
+
+def run_app(app, options):
+    out = options.out / app["name"]
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    result = {k: app.get(k) for k in ("name", "family", "kind", "url", "sha256", "program")}
+    result["bitten"] = options.revision
+    log(f"{app['name']}: preparing")
+    try:
+        if app["name"] in options.local:
+            image = Path(options.local[app["name"]])
+        else:
+            with options.images:
+                image = download(app, options.cache)
+        with options.images:
+            root, seconds = unpack(image, options.cache)
+        result["extract_seconds"] = round(seconds, 1)
+        program = find_program(root, app["program"])
+        result["architectures"] = slices(program)
+        if "x86_64" not in result["architectures"]:
+            raise RuntimeError(f"no x86-64 code: {result['architectures']}")
+        result["check"] = check(options.mrun, program, out)
+        log(f"{app['name']}: launching ({result['check']['missing_count']} imports missing)")
+        result["run"] = launch(app, options.mrun, program, out, options.timeout or app.get("timeout", 60))
+        err = (out / "stderr.txt").read_text(errors="replace")
+        output = (out / "stdout.txt").read_text(errors="replace") + err
+        result["errors"] = errors_in(output)
+        result["fatal"] = fatal_line(err)
+        result["verdict"], result["detail"] = verdict(app, result["run"], output)
+    except (RuntimeError, OSError) as error:
+        result.update(verdict="not run", detail=str(error), errors=[])
+    (out / "result.json").write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n")
+    log(f"{app['name']}: {result['verdict']} {result.get('detail') or ''}")
+    return result
+
+
+def summarise(results, options):
+    def cell(text):
+        return str(text).replace("|", "\\|").replace("\n", " ")
+    lines = [f"# DMG compatibility run, bitten {options.revision}", "",
+             "| App | Family | Verdict | Missing imports | Window after | First error |", "|---|---|---|---|---|---|"]
+    for r in results:
+        first = r.get("fatal") or next((f"{e['kind']}: {e['what']}" for e in r["errors"]), "")
+        if r["verdict"] == "works":
+            first = ""
+        after = r.get("run", {}).get("first_content_after")
+        lines.append("| " + " | ".join(map(cell, (
+            r["name"], r["family"], r["verdict"] + (f" ({r['detail']})" if r["detail"] else ""),
+            r["check"]["missing_count"] if "check" in r else "", f"{after} s" if after else "", first[:200]))) + " |")
+    works = sum(r["verdict"] == "works" for r in results)
+    lines += ["", f"{works} of {len(results)} work.", ""]
+    causes = {}
+    for r in results:
+        if r["verdict"] != "works":
+            what = r.get("fatal") or next((f"{e['kind']}: {e['what']}" for e in r["errors"]), r["detail"])
+            causes.setdefault(cause(what), []).append(r["name"])
+    if causes:
+        lines += ["## What stopped them", "", "| First fatal error | Apps |", "|---|---|"]
+        for what, apps in sorted(causes.items(), key=lambda i: (-len(i[1]), i[0])):
+            lines.append(f"| {cell(what[:300])} | {cell(', '.join(apps))} |")
+        lines.append("")
+    missing = {}
+    for r in results:
+        for library, symbols in r.get("check", {}).get("missing", {}).items():
+            for s in symbols:
+                missing.setdefault((library, s), set()).add(r["name"])
+    if missing:
+        lines += ["## Missing imports by library", "", "| Library | Symbols | Apps |", "|---|---|---|"]
+        libraries = {}
+        for (library, symbol), apps in missing.items():
+            entry = libraries.setdefault(library, [0, set()])
+            entry[0] += 1
+            entry[1] |= apps
+        for library, (count, apps) in sorted(libraries.items(), key=lambda i: (-len(i[1][1]), -i[1][0])):
+            lines.append(f"| {cell(library)} | {count} | {cell(', '.join(sorted(apps)))} |")
+        lines.append("")
+    (options.out / "summary.md").write_text("\n".join(lines))
+    (options.out / "summary.json").write_text(json.dumps(
+        {"bitten": options.revision, "apps": results,
+         "missing": [{"library": l, "symbol": s, "apps": sorted(a)} for (l, s), a in
+                     sorted(missing.items(), key=lambda i: (-len(i[1]), i[0]))]}, indent=1, ensure_ascii=False) + "\n")
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("names", nargs="*", metavar="APP")
+    parser.add_argument("--queue", type=Path, default=ROOT / "tests" / "compat" / "queue.json")
+    parser.add_argument("--out", type=Path, default=Path("compat-results"), help="where the evidence goes (compat-results)")
+    parser.add_argument("--cache", type=Path,
+                        default=Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "bitten-compat")
+    parser.add_argument("--mrun", type=Path, default=ROOT / "build" / "mrun")
+    parser.add_argument("--timeout", type=float, help="seconds per app, instead of the queue's")
+    parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--family", action="append")
+    parser.add_argument("--local", action="append", default=[], metavar="APP=IMAGE")
+    parser.add_argument("--list", action="store_true")
+    options = parser.parse_args()
+    options.local = dict(item.split("=", 1) for item in options.local)
+    queue = json.loads(options.queue.read_text())
+    unknown = set(options.names) - {a["name"] for a in queue}
+    if unknown:
+        parser.error(f"not in the queue: {', '.join(sorted(unknown))}")
+    apps = [a for a in queue if (not options.names or a["name"] in options.names)
+            and (not options.family or a["family"] in options.family)]
+    if options.list:
+        for a in apps:
+            print(a["name"], a["family"], a.get("kind", "gui"), a["url"], sep="\t")
+        return 0
+    if not options.mrun.is_file():
+        parser.error(f"{options.mrun} is not built (make)")
+    options.out, options.cache, options.mrun = (p.resolve() for p in (options.out, options.cache, options.mrun))
+    options.out.mkdir(parents=True, exist_ok=True)
+    git = subprocess.run(["git", "-C", str(ROOT), "describe", "--always", "--dirty"], capture_output=True, text=True)
+    options.revision = git.stdout.strip() or "unknown"
+    options.images = threading.Lock()
+    with ThreadPoolExecutor(options.jobs) as pool:
+        results = list(pool.map(lambda a: run_app(a, options), apps))
+    print(summarise(results, options))
+    return 0 if all(r["verdict"] == "works" for r in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
