@@ -41,7 +41,7 @@ in-flight fixes are not counted as shipped.
 | Layer | What works | Boundary |
 | --- | --- | --- |
 | Loader and libSystem | Mach-O loading and binding; translated file, process, socket, kqueue and raw BSD calls run C and Go programs | x86-64 slices and implemented Darwin calls only |
-| Blocks, Objective-C and C++ | Block copy/dispose, class registration, message dispatch, ARC, forwarding; C++ allocation operators; Objective-C and C++ exceptions | No full C++ standard library |
+| Blocks, Objective-C and C++ | Block copy/dispose, class registration, message dispatch, ARC, forwarding; C++ allocation operators; Objective-C and C++ exceptions; C++ strings, streams and locales | C++ `filesystem`, `pmr` and floating-point `to_chars` |
 | Dispatch, compression and CommonCrypto | Queues, groups, semaphores, sources; zlib, LZFSE/LZVN, hashes and AES | Selected APIs, not the entire system libraries |
 | CoreFoundation and Foundation | Bridged collections, files, bundles, plists, defaults, run loops, timers, KVC/KVO, invocation, tasks and pipes; URLSession uses host libcurl | A class being present does not imply it implements every selector |
 | Security and services | Certificate and policy objects; anonymous in-process XPC; a per-user job table behind `launchctl` | No system keychain, Security trust evaluation, Mach bootstrap service or named XPC services |
