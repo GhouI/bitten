@@ -11,6 +11,7 @@
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 #define SOURCE(...) @"#include <metal_stdlib>\nusing namespace metal;\n" #__VA_ARGS__
 
+static int failed;
 static id<MTLDevice> dev;
 static id<MTLCommandQueue> queue;
 
@@ -265,7 +266,7 @@ int main(int argc, char **argv) {
         float v[4] = {i, 10 + i, 20 + i, 30 + i};
         for (int k = 0; k < 6; k++) v[(3 + k) & 3] += k + 1;
         float want = v[0] + v[1] * 2 + v[2] * 3 + v[3] * 4 + 6000 + v[2] * 10000 + (i & 1 ? 100 * (i + 1) : v[3]);
-        if (((float *)numbers.contents)[i] != want) printf("FAIL pointers %d: %g, not %g\n", i, ((float *)numbers.contents)[i], want);
+        if (((float *)numbers.contents)[i] != want) failed = printf("FAIL pointers %d: %g, not %g\n", i, ((float *)numbers.contents)[i], want);
     }
 
     /* threadgroups: 100 threads by 16, so the last group has 4 */
@@ -372,7 +373,7 @@ int main(int argc, char **argv) {
         float level[2][4] = {{0}};
         for (NSUInteger i = 0; i < 2; i++) [pyramid getBytes:level[i] bytesPerRow:16 fromRegion:MTLRegionMake2D(2, 2, 2, 1) mipmapLevel:i];
         if (o[0] != 0.25f || o[1] != 0.25f || o[2] != 0.25f || o[3] != 804 || level[0][0] != 0.25f || level[1][0] != 0.25f)
-            printf("FAIL depths %d: %g %g %g %g, %g %g\n", with_stencil, o[0], o[1], o[2], o[3], level[0][0], level[1][0]);
+            failed = printf("FAIL depths %d: %g %g %g %g, %g %g\n", with_stencil, o[0], o[1], o[2], o[3], level[0][0], level[1][0]);
     }
 
     lib = compile(by_texel, nil);
@@ -395,7 +396,7 @@ int main(int argc, char **argv) {
     const float *got_texels = taken.contents, wanted[] = {10205, 0, 248, 1603, 1205.5, 1205};
     for (int i = 0; i < 55; i++) {
         float want = i < 49 ? 1300 + i : wanted[i - 49];
-        if (fabsf(got_texels[i] - want) > 0.05f) printf("FAIL texels %d: %g, not %g\n", i, got_texels[i], want);
+        if (fabsf(got_texels[i] - want) > 0.05f) failed = printf("FAIL texels %d: %g, not %g\n", i, got_texels[i], want);
     }
 
     /* errors name the program's own lines */
@@ -406,6 +407,7 @@ int main(int argc, char **argv) {
         printf("FAIL %s\n", err.localizedDescription.UTF8String);
         return 1;
     }
+    if (failed) return 1;
     printf("compute ok\n");
     return 0;
 }

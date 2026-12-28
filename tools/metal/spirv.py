@@ -157,9 +157,6 @@ class Builder:
     def uint(self, value):
         return self.constant(self.int(), value)
 
-    def ulong(self, value):
-        return self.constant(self.int(64), value, 64)
-
     def truth(self, value):
         return self.once('ConstantTrue' if value else 'ConstantFalse', self.bool(), typed=True)
 
