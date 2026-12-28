@@ -148,6 +148,15 @@ static struct d_passwd *d_getpwnam(const char *name) {
     return &d;
 }
 DX_FN(getpwnam);
+static struct d_passwd *d_getpwent(void) {
+    static __thread struct d_passwd d;
+    struct passwd *h = getpwent();
+    if (!h) return NULL;
+    passwd_from_host(h, &d);
+    return &d;
+}
+DX_FN(getpwent);
+DX_PASS(setpwent); DX_PASS(endpwent);
 /* struct group has the same layout on both systems. */
 static int d_getgrgid_r(unsigned gid, struct group *grp, char *buf, size_t n, struct group **res) {
     return dx_errno_to_darwin(getgrgid_r(gid, grp, buf, n, res));
@@ -159,6 +168,7 @@ static int d_getgrnam_r(const char *name, struct group *grp, char *buf, size_t n
 DX_FN(getgrnam_r);
 DX_PASS(getgrgid);
 DX_PASS(getgrnam);
+DX_PASS(getgrent); DX_PASS(setgrent); DX_PASS(endgrent);
 
 /* ---- limits / usage ------------------------------------------------------ */
 

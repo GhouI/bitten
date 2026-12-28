@@ -762,6 +762,20 @@ static int d_notify_register_check(const char *name, int *token) { (void)name; *
 DX_FN(notify_register_check);
 static int d_notify_cancel(int token) { (void)token; return 0; }
 DX_FN(notify_cancel);
+/* The descriptor stays readable-never: nothing is posted to it. */
+static int d_notify_register_file_descriptor(const char *name, int *fd, int flags, int *token) {
+    (void)name;
+    enum { NOTIFY_REUSE = 1 };
+    static int next = 2, writers[2];
+    if (!fd || !token) return 7; /* NOTIFY_STATUS_FAILED-class: invalid argument */
+    if (!(flags & NOTIFY_REUSE)) {
+        if (pipe2(writers, O_CLOEXEC) < 0) return 6; /* NOTIFY_STATUS_INVALID_FILE */
+        *fd = writers[0];
+    }
+    *token = __atomic_add_fetch(&next, 1, __ATOMIC_RELAXED);
+    return 0;
+}
+DX_FN(notify_register_file_descriptor);
 static int d_notify_post(const char *name) { (void)name; return 0; }
 DX_FN(notify_post);
 

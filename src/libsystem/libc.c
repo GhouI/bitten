@@ -867,11 +867,14 @@ static locale_t d_newlocale(int mask, const char *name, locale_t base) {
 DX_FN(newlocale);
 DX_PASS(freelocale); DX_PASS(uselocale); DX_PASS(duplocale);
 /* Darwin LC_* categories: ALL 0 COLLATE 1 CTYPE 2 MONETARY 3 NUMERIC 4 TIME 5 MESSAGES 6 */
+extern int dx_mb_cur_max;
 static char *d_setlocale(int cat, const char *name) {
     static const int map[] = {LC_ALL, LC_COLLATE, LC_CTYPE, LC_MONETARY, LC_NUMERIC, LC_TIME, LC_MESSAGES};
     if (cat < 0 || cat > 6) return NULL;
     char *r = setlocale(map[cat], name);
-    return r ? r : (name ? setlocale(map[cat], "C") : NULL);
+    if (!r && name) r = setlocale(map[cat], "C");
+    if (name) dx_mb_cur_max = (int)MB_CUR_MAX;
+    return r;
 }
 DX_FN(setlocale);
 DX_PASS(localeconv);
