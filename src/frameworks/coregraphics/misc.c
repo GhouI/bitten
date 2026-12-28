@@ -312,6 +312,8 @@ static uint32_t d_CGDisplayIsActive(uint32_t display) { return display == 1 ? 1 
 DX_FN(CGDisplayIsActive);
 static uint32_t d_CGDisplayIsMain(uint32_t display) { return display == 1 ? 1 : 0; }
 DX_FN(CGDisplayIsMain);
+static uint32_t d_CGDisplayUsesOpenGLAcceleration(uint32_t display) { return display == 1; }
+DX_FN(CGDisplayUsesOpenGLAcceleration);
 static uint32_t d_CGDisplayIsAsleep(uint32_t display) { (void)display; return 0; }
 DX_FN(CGDisplayIsAsleep);
 static uint32_t d_CGDisplayIsInMirrorSet(uint32_t display) { (void)display; return 0; }

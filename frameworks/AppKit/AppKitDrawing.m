@@ -282,6 +282,37 @@ void NSFrameRectWithWidth(NSRect r, CGFloat w) {
     CGContextFillRect(c, CGRectMake(CGRectGetMaxX(r) - w, r.origin.y, w, r.size.height));
 }
 void NSFrameRect(NSRect r) { NSFrameRectWithWidth(r, 1); }
+void NSFrameRectWithWidthUsingOperation(NSRect r, CGFloat w, NSCompositingOperation op) {
+    CGContextRef c = current_cg();
+    if (!c) return;
+    CGContextSaveGState(c);
+    CGContextSetBlendMode(c, (CGBlendMode)bn_blend_mode_for_operation(op));
+    NSFrameRectWithWidth(r, w);
+    CGContextRestoreGState(c);
+}
+/* The ring is drawn by the views themselves. */
+void NSSetFocusRingStyle(NSUInteger placement) {}
+/* The end images keep their length, the middle one is stretched between. */
+void NSDrawThreePartImage(NSRect frame, NSImage *start, NSImage *fill, NSImage *end, BOOL vertical, NSCompositingOperation op,
+                          CGFloat alpha, BOOL flipped) {
+    CGFloat length = vertical ? frame.size.height : frame.size.width;
+    CGFloat first = vertical ? start.size.height : start.size.width, last = vertical ? end.size.height : end.size.width;
+    if (first + last > length && first + last > 0) {
+        CGFloat k = length / (first + last);
+        first *= k;
+        last *= k;
+    }
+    BOOL fromTop = vertical && !flipped; /* the start is at the top */
+    NSImage *images[] = {start, fill, end};
+    CGFloat at[] = {0, first, length - last}, extent[] = {first, length - first - last, last};
+    for (int i = 0; i < 3; i++) {
+        if (extent[i] <= 0) continue;
+        CGFloat offset = fromTop ? length - at[i] - extent[i] : at[i];
+        NSRect r = vertical ? NSMakeRect(frame.origin.x, frame.origin.y + offset, frame.size.width, extent[i])
+                            : NSMakeRect(frame.origin.x + offset, frame.origin.y, extent[i], frame.size.height);
+        [images[i] drawInRect:r fromRect:NSZeroRect operation:op fraction:alpha respectFlipped:YES hints:nil];
+    }
+}
 void NSEraseRect(NSRect r) {
     CGContextRef c = current_cg();
     if (!c) return;

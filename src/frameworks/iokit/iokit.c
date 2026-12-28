@@ -252,6 +252,31 @@ static Boolean d_IOObjectConformsTo(io_object_t o, const char *cls) {
     return o > 0 && o < NSERVICES && cls && (!strcmp(cls, service_class[o]) || !strcmp(cls, "IOService"));
 }
 DX_FN(IOObjectConformsTo);
+static kern_return_t d_IOObjectGetClass(io_object_t o, char name[128]) {
+    if (o <= 0 || o >= NSERVICES || !name) return KERN_INVALID_ARGUMENT;
+    snprintf(name, 128, "%s", service_class[o]);
+    return KERN_SUCCESS;
+}
+DX_FN(IOObjectGetClass);
+/* The port is only passed back to the calls here, which do not look at it. */
+static kern_return_t d_IOMasterPort(uint32_t bootstrap, uint32_t *port) {
+    if (port) *port = 0;
+    return KERN_SUCCESS;
+}
+DX_FN(IOMasterPort);
+DX_EXPORT("_IOMainPort", d_IOMasterPort);
+static kern_return_t d_IORegistryEntryGetParentIterator(io_object_t entry, const char *plane, io_object_t *parents) {
+    if (parents) *parents = 0;
+    return IO_NOT_FOUND;
+}
+DX_FN(IORegistryEntryGetParentIterator);
+/* No service here has a driver plug-in to load. */
+static kern_return_t d_IOCreatePlugInInterfaceForService(io_object_t service, const void *plugin, const void *interface, void ***out,
+                                                         int32_t *score) {
+    if (out) *out = NULL;
+    return IO_NOT_FOUND;
+}
+DX_FN(IOCreatePlugInInterfaceForService);
 
 static kern_return_t d_IOObjectRelease(io_object_t o) {
     pthread_mutex_lock(&lock);

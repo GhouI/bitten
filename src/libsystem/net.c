@@ -859,4 +859,6 @@ static struct hostent *d_gethostbyaddr(const void *addr, uint32_t len, int af) {
     return h;
 }
 DX_FN(gethostbyaddr);
+DX_PASS(sethostent); DX_PASS(endhostent);
+DX_EXPORT("_in6addr_loopback", (void *)&in6addr_loopback);
 DX_PASS(getprotobynumber); DX_PASS(if_nameindex); DX_PASS(if_freenameindex);

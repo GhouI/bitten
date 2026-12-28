@@ -311,6 +311,11 @@ static const void *d_LSCopyApplicationURLsForBundleIdentifier(const void *identi
     return app ? retained(msg(dx_objc_lookup_class("NSArray"), "arrayWithObject:", app)) : no_application(error);
 }
 DX_FN(LSCopyApplicationURLsForBundleIdentifier);
+/* No application is registered for a scheme, and none can be made the default. */
+static const void *d_LSCopyDefaultHandlerForURLScheme(const void *scheme) { (void)scheme; return NULL; }
+DX_FN(LSCopyDefaultHandlerForURLScheme);
+static const void *d_LSCopyAllHandlersForURLScheme(const void *scheme) { (void)scheme; return NULL; }
+DX_FN(LSCopyAllHandlersForURLScheme);
 static OSStatus d_LSGetApplicationForInfo(uint32_t type, uint32_t creator, const void *extension, uint32_t roles, void *ref, const void **url) {
     (void)type; (void)creator; (void)extension; (void)roles;
     if (ref) memset(ref, 0, 80);
