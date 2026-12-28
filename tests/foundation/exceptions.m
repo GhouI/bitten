@@ -82,6 +82,22 @@ int main(void) {
         for (int i = 0; i < 200 && !entered; i++) [NSThread sleepForTimeInterval:0.01];
         CHECK(entered);
 
+        /* through an invocation, and for a message no one understands */
+        NSMutableArray *list = [NSMutableArray array];
+        NSInvocation *add = [NSInvocation invocationWithMethodSignature:[list methodSignatureForSelector:@selector(performSelector:)]];
+        SEL unknown = NSSelectorFromString(@"noSuchMessage");
+        add.selector = @selector(performSelector:);
+        [add setArgument:&unknown atIndex:2];
+        NSString *reason = nil;
+        @try {
+            [add invokeWithTarget:list];
+            CHECK(0);
+        } @catch (NSException *e) {
+            CHECK([e.name isEqualToString:NSInvalidArgumentException]);
+            reason = e.reason;
+        }
+        CHECK([reason hasPrefix:@"-["] && [reason rangeOfString:@"noSuchMessage]: unrecognized selector sent to instance"].length);
+
         /* through a block called by library code */
         @try {
             [@[ @1, @2 ] enumerateObjectsUsingBlock:^(id o, NSUInteger i, BOOL *stop) {

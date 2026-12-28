@@ -8,19 +8,29 @@
  * pushes `nstack` words of stack arguments (in order, lowest address
  * first), calls fn with al = 8 (for variadic callees), and stores rax, rdx,
  * xmm0 and xmm1 to out[0..3]. Callers place a hidden struct-return pointer
- * in gp[0] themselves. */
+ * in gp[0] themselves. Exceptions the callee throws pass through here, so
+ * the frame is described to the unwinder. */
 	.text
 	.globl dx_objc_invoke_impl
 	.hidden dx_objc_invoke_impl
 	.type dx_objc_invoke_impl, @function
 dx_objc_invoke_impl:
+	.cfi_startproc
 	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
 	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
 	pushq %rbx
 	pushq %r12
 	pushq %r13
 	pushq %r14
 	pushq %r15
+	.cfi_offset %rbx, -24
+	.cfi_offset %r12, -32
+	.cfi_offset %r13, -40
+	.cfi_offset %r14, -48
+	.cfi_offset %r15, -56
 	subq $8, %rsp
 	movq %rdi, %r12          /* fn */
 	movq %rsi, %r13          /* gp */
@@ -65,7 +75,9 @@ dx_objc_invoke_impl:
 	popq %r12
 	popq %rbx
 	popq %rbp
+	.cfi_def_cfa %rsp, 8
 	retq
+	.cfi_endproc
 	.size dx_objc_invoke_impl, .-dx_objc_invoke_impl
 
 /* Same calling convention as dx_objc_invoke_impl, but for x87 long double
@@ -74,13 +86,22 @@ dx_objc_invoke_impl:
 	.hidden dx_objc_invoke_fpret_impl
 	.type dx_objc_invoke_fpret_impl, @function
 dx_objc_invoke_fpret_impl:
+	.cfi_startproc
 	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
 	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
 	pushq %rbx
 	pushq %r12
 	pushq %r13
 	pushq %r14
 	pushq %r15
+	.cfi_offset %rbx, -24
+	.cfi_offset %r12, -32
+	.cfi_offset %r13, -40
+	.cfi_offset %r14, -48
+	.cfi_offset %r15, -56
 	subq $8, %rsp
 	movq %rdi, %r12          /* fn */
 	movq %rsi, %r13          /* gp */
@@ -122,6 +143,8 @@ dx_objc_invoke_fpret_impl:
 	popq %r12
 	popq %rbx
 	popq %rbp
+	.cfi_def_cfa %rsp, 8
 	retq
+	.cfi_endproc
 	.size dx_objc_invoke_fpret_impl, .-dx_objc_invoke_fpret_impl
 	.section .note.GNU-stack,"",@progbits

@@ -54,6 +54,12 @@ typedef NS_ENUM(NSUInteger, NSCellType) { NSNullCellType = 0, NSTextCellType = 1
 @interface NSImageCell : NSCell
 @end
 
+/* A stepper's value lives in its control; a cell on its own holds one too. */
+@interface NSStepperCell : NSActionCell
+@property double minValue, maxValue, increment;
+@property BOOL valueWraps, autorepeat;
+@end
+
 @interface NSButtonCell : NSActionCell
 @property NSBezelStyle bezelStyle;
 @property NSCellImagePosition imagePosition;
