@@ -243,12 +243,12 @@ BOOL bn_is_text_color(NSColor *c) {
 - (float)floatValue { return [self.stringValue floatValue]; }
 - (void)setFloatValue:(float)v { self.objectValue = @(v); }
 
-- (NSFont *)_bn_font { return _font ?: [NSFont systemFontOfSize:[NSFont systemFontSize]]; }
+- (NSFont *)_bn_font { return self.font ?: [NSFont systemFontOfSize:[NSFont systemFontSize]]; }
 - (NSDictionary *)_bn_textAttributes {
     NSMutableParagraphStyle *p = [NSMutableParagraphStyle new];
     p.alignment = _alignment;
     p.lineBreakMode = _lineBreakMode;
-    NSColor *color = _enabled ? [NSColor labelColor] : [NSColor disabledControlTextColor];
+    NSColor *color = self.isEnabled ? [NSColor labelColor] : [NSColor disabledControlTextColor];
     if ([self respondsToSelector:@selector(textColor)]) {
         NSColor *c = ((NSColor * (*)(id, SEL))objc_msgSend)(self, @selector(textColor));
         if (c) color = c;
@@ -578,8 +578,8 @@ PASS(NSFont *, font, font, setFont)
     return what == BNThemedCheckBox || what == BNThemedRadio;
 }
 - (NSRect)titleRectForBounds:(NSRect)rect {
+    if (self._bn_isCheck) return NSMakeRect(rect.origin.x + 20, rect.origin.y, MAX(0, rect.size.width - 20), rect.size.height);
     NSRect r = [super titleRectForBounds:rect];
-    if (self._bn_isCheck) return NSMakeRect(r.origin.x + 20, r.origin.y, MAX(0, r.size.width - 20), r.size.height);
     if (!self._bn_imageShown || !self._bn_showsTitle) return r;
     NSRect image, title;
     [self _bn_layOut:rect image:&image title:&title];
@@ -632,11 +632,10 @@ PASS(NSFont *, font, font, setFont)
 }
 - (NSRect)drawTitle:(NSAttributedString *)title withFrame:(NSRect)frame inView:(NSView *)controlView {
     NSSize s = title.size;
-    CGFloat x = frame.origin.x;
-    if (self.alignment == NSTextAlignmentCenter && frame.size.width > s.width)
-        x += (frame.size.width - s.width) / 2.0;
-    else if (self.alignment == NSTextAlignmentRight && frame.size.width > s.width)
-        x += frame.size.width - s.width;
+    /* a check or radio button's stays beside its box */
+    CGFloat x = frame.origin.x, room = self._bn_isCheck ? 0 : MAX(0, frame.size.width - s.width);
+    if (self.alignment == NSTextAlignmentCenter) x += room / 2;
+    else if (self.alignment == NSTextAlignmentRight) x += room;
     NSRect r = NSMakeRect(x, NSMidY(frame) - s.height / 2, fmin(frame.size.width, s.width + 1), s.height);
     [title drawInRect:r];
     return r;

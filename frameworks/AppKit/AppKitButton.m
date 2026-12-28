@@ -209,8 +209,21 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
 }
 - (NSButtonType)_bn_buttonType { return _type; }
 - (BOOL)_bn_isCheck { return _type == NSButtonTypeSwitch || _type == NSButtonTypeRadio; }
+/* The title as it is drawn: an attributed one brings its own fonts and
+ * colours, and has the button's where it brings none. */
+- (NSAttributedString *)_bn_text:(NSString *)title color:(NSColor *)color {
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc]
+        initWithString:title attributes:@{NSFontAttributeName : self.font, NSForegroundColorAttributeName : color}];
+    if ([title isEqualToString:_attributedTitle.string])
+        [_attributedTitle enumerateAttributesInRange:NSMakeRange(0, title.length) options:0
+                                          usingBlock:^(NSDictionary *own, NSRange range, BOOL *stop) {
+            [text addAttributes:own range:range];
+        }];
+    return text;
+}
 - (NSSize)intrinsicContentSize {
-    NSSize t = _imagePosition == NSImageOnly ? NSZeroSize : self.attributedTitle.size;
+    NSSize t = _imagePosition == NSImageOnly || !self.title.length ? NSZeroSize
+                                                                   : [self _bn_text:self.title color:NSColor.controlTextColor].size;
     NSSize i = _image && _imagePosition != NSNoImage ? _image.size : NSZeroSize;
     NSSize all = both(i, t, _imagePosition);
     CGFloat w = all.width, h = all.height;
@@ -306,14 +319,7 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
             is = fit(is, content.size);
     }
     NSString *title = on && _alternateTitle.length ? _alternateTitle : self.title;
-    /* An attributed title brings its own fonts and colours. */
-    NSMutableAttributedString *text = [[NSMutableAttributedString alloc]
-        initWithString:title attributes:@{NSFontAttributeName : self.font, NSForegroundColorAttributeName : fg}];
-    if ([title isEqualToString:_attributedTitle.string])
-        [_attributedTitle enumerateAttributesInRange:NSMakeRange(0, title.length) options:0
-                                          usingBlock:^(NSDictionary *own, NSRange range, BOOL *stop) {
-            [text addAttributes:own range:range];
-        }];
+    NSAttributedString *text = [self _bn_text:title color:fg];
     NSSize ts = _imagePosition == NSImageOnly || !title.length ? NSZeroSize : text.size;
     NSRect ir, tr;
     bn_button_layout(content, is, ts, _imagePosition, self._bn_isCheck, YES, &ir, &tr);

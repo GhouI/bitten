@@ -158,6 +158,22 @@ int main(void) {
             CHECK(painted == cells * 3);
         }
 
+        /* A check or radio button is as wide as its title is drawn, in the
+         * button's font where an attributed title has none. */
+        for (int cells = 0; cells < 2; cells++) {
+            NSButton *radio = [[NSButton alloc] initWithFrame:whole];
+            if (cells) radio.cell = [[Painter alloc] initTextCell:@""];
+            [radio setButtonType:NSButtonTypeRadio];
+            radio.font = [NSFont systemFontOfSize:20];
+            radio.attributedTitle = [[NSAttributedString alloc] initWithString:@"Score" attributes:@{}];
+            NSSize fits = [radio.cell cellSize];
+            draw_view(radio);
+            CHECK(fits.width > 70 && fits.width < 76 && dark(62, 0, W, H) > 30); /* the last letter */
+            radio.frame = NSMakeRect(0, 0, fits.width, H);
+            draw_view(radio);
+            CHECK(dark(62, 0, W, H) > 30);
+        }
+
         NSWindow *w = [[NSWindow alloc] initWithContentRect:whole styleMask:NSWindowStyleMaskBorderless
                                                     backing:NSBackingStoreBuffered defer:NO];
         Counter *counter = [Counter new];
