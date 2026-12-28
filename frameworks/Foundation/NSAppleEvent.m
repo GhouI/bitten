@@ -22,6 +22,10 @@
 NSNotificationName const NSAppleEventManagerWillProcessFirstEventNotification =
     @"NSAppleEventManagerWillProcessFirstEventNotification";
 
+OSErr AEGetDescData(const AEDesc *desc, void *data, long maximumSize);
+long AEGetDescDataSize(const AEDesc *desc);
+OSErr AEDisposeDesc(AEDesc *desc);
+
 static NSString *fourcc(FourCharCode c) {
     char s[5] = {(char)(c >> 24), (char)(c >> 16), (char)(c >> 8), (char)c, 0};
     return [NSString stringWithFormat:@"'%s'", s];
@@ -60,8 +64,13 @@ static const double kSeconds1904To2001 = 3061152000.0;
 - (instancetype)initWithDescriptorType:(DescType)t data:(NSData *)data {
     return [self initWithDescriptorType:t bytes:data.bytes length:data.length];
 }
+/* The descriptor becomes this object's to dispose of; its data is copied out first. */
 - (instancetype)initWithAEDescNoCopy:(const AEDesc *)d {
-    return [self initWithDescriptorType:d ? d->descriptorType : typeNull bytes:NULL length:0];
+    if (!d) return [self initWithDescriptorType:typeNull bytes:NULL length:0];
+    NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)AEGetDescDataSize(d)];
+    AEGetDescData(d, data.mutableBytes, (long)data.length);
+    if ((self = [self initWithDescriptorType:d->descriptorType data:data])) AEDisposeDesc((AEDesc *)d);
+    return self;
 }
 - (instancetype)initListDescriptor {
     if ((self = [self initWithDescriptorType:typeAEList bytes:NULL length:0])) _items = [NSMutableArray array];

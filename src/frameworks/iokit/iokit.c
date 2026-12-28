@@ -195,6 +195,15 @@ static kern_return_t d_IORegistryEntryGetChildIterator(io_object_t entry, const 
     return *iter ? KERN_SUCCESS : KERN_NO_SPACE;
 }
 DX_FN(IORegistryEntryGetChildIterator);
+/* The registry holds one entry with nothing above or below it, so there is
+ * nothing to walk in either direction. */
+static kern_return_t d_IORegistryEntryCreateIterator(io_object_t entry, const char *plane, uint32_t options,
+                                                     io_object_t *iter) {
+    if (!iter || !plane || !entry || entry >= NSERVICES) return KERN_INVALID_ARGUMENT;
+    *iter = new_iterator(NULL, 0);
+    return *iter ? KERN_SUCCESS : KERN_NO_SPACE;
+}
+DX_FN(IORegistryEntryCreateIterator);
 static kern_return_t d_IORegistryEntryGetParentEntry(io_object_t entry, const char *plane, io_object_t *parent) {
     if (parent) *parent = 0;
     return IO_NOT_FOUND;
