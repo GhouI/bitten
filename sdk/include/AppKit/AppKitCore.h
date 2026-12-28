@@ -1624,6 +1624,8 @@ typedef NS_ENUM(NSUInteger, NSTextFieldBezelStyle) { NSTextFieldSquareBezel = 0,
 @interface NSControl (BittenText)
 @property NSTextAlignment alignment;
 @property NSLineBreakMode lineBreakMode;
+@property BOOL usesSingleLineMode;
+@property (readonly) NSInteger selectedTag;
 @property NSControlSize controlSize;
 @property (getter=isHighlighted) BOOL highlighted;
 @property NSInteger tag;

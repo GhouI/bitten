@@ -83,6 +83,18 @@ static const char kBoxKey;
             dy = MIN(r.size.height / 2, line + s->contentViewMargins.height);
     s->contentView.frame = NSInsetRect(r, MAX(0, dx), MAX(0, dy));
 }
+/* How far the content view is from the edges, for Auto Layout: a box it
+ * sizes is as large as what is in it asks. */
+- (BOOL)_bn_getInsets:(NSEdgeInsets *)insets ofSubview:(NSView *)v {
+    BNBoxState *s = self._bn_bx;
+    if (!v || v != s->contentView || self.translatesAutoresizingMaskIntoConstraints || !v.translatesAutoresizingMaskIntoConstraints)
+        return NO;
+    CGFloat dx = MAX(0, self._bn_borderLine + s->contentViewMargins.width);
+    CGFloat dy = MAX(0, self._bn_borderLine + s->contentViewMargins.height), title = self._bn_titleHeight;
+    BOOL below = s->titlePosition >= 4;
+    *insets = NSEdgeInsetsMake(dy + (below ? 0 : title), dx, dy + (below ? title : 0), dx);
+    return YES;
+}
 - (void)resizeSubviewsWithOldSize:(NSSize)old {
     [super resizeSubviewsWithOldSize:old];
     [self _bn_placeContent];

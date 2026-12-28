@@ -190,10 +190,9 @@ NSDictionary<NSString *, id> *_NSDictionaryOfVariableBindings(NSString *commaSep
     return [[self alloc] initWithBNFirst:make_anchor(view1, attr1) relation:relation second:second multiplier:multiplier
                               constant:c];
 }
-/* The visual format language is not parsed here: no constraints. */
 + (NSArray *)constraintsWithVisualFormat:(NSString *)format options:(NSLayoutFormatOptions)opts metrics:(NSDictionary *)m
                                    views:(NSDictionary *)views {
-    return @[];
+    return bn_layout_visual_format(format, opts, m, views);
 }
 + (void)activateConstraints:(NSArray<NSLayoutConstraint *> *)cs { for (NSLayoutConstraint *c in cs) c.active = YES; }
 + (void)deactivateConstraints:(NSArray<NSLayoutConstraint *> *)cs { for (NSLayoutConstraint *c in cs) c.active = NO; }
@@ -286,6 +285,18 @@ static const char k_tamic, k_needsLayout;
 @end
 @implementation BNLayoutSignature
 @end
+
+/* A view that left its superview: what tied it, or views inside it, to the
+ * views above goes with it. */
+void bn_layout_view_removed(NSView *view, NSView *from) {
+    for (NSView *above = from; above; above = above.superview) {
+        NSArray *held = objc_getAssociatedObject(above, &bn_constraints_key);
+        for (NSLayoutConstraint *c in [held copy]) {
+            NSView *a = bn_layout_item_view(c.firstItem), *b = bn_layout_item_view(c.secondItem);
+            if ([a isDescendantOf:view] || [b isDescendantOf:view]) [above removeConstraint:c];
+        }
+    }
+}
 
 @implementation NSView (NSConstraintBasedLayout)
 - (NSMutableArray *)_bn_constraintStore {
@@ -392,6 +403,7 @@ static const char k_tamic, k_needsLayout;
 
 /* Constraints a view adds to the pass itself (stack views). */
 - (NSArray<NSLayoutConstraint *> *)_bn_generatedConstraints { return nil; }
+- (BOOL)_bn_getInsets:(NSEdgeInsets *)insets ofSubview:(NSView *)v { return NO; }
 - (BOOL)translatesAutoresizingMaskIntoConstraints {
     NSNumber *n = assoc(self, &k_tamic);
     return n ? n.boolValue : YES;

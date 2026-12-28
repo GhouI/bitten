@@ -17,6 +17,7 @@ NSString *const NSViewGlobalFrameDidChangeNotification = @"NSViewGlobalFrameDidC
 @end
 
 void bn_layout_view_freed(NSView *v);
+void bn_layout_view_removed(NSView *view, NSView *from);
 /* Counts changes to any view's subviews: a caller that checked an order
  * can tell nothing has moved since (SwiftUI hosts ordering their AppKit
  * views on every layout). */
@@ -334,9 +335,17 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     [view viewDidMoveToSuperview];
     [self didAddSubview:view];
 }
+/* A view put elsewhere among its siblings keeps its constraints. */
+static __unsafe_unretained NSView *restacked;
+- (void)_bn_takeOut:(NSView *)view {
+    NSView *before = restacked;
+    restacked = view->_superview == self ? view : nil;
+    [view removeFromSuperview];
+    restacked = before;
+}
 - (void)addSubview:(NSView *)view {
     if (!view) return;
-    [view removeFromSuperview];
+    [self _bn_takeOut:view];
     subviews_changed();
     _subviews = [_subviews mutableCopy];
     [_subviews addObject:view];
@@ -345,7 +354,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
 }
 - (void)addSubview:(NSView *)view positioned:(NSWindowOrderingMode)place relativeTo:(NSView *)other {
     if (!view) return;
-    [view removeFromSuperview];
+    [self _bn_takeOut:view];
     NSUInteger i = other ? [_subviews indexOfObjectIdenticalTo:other] : NSNotFound;
     if (i == NSNotFound) i = place == NSWindowBelow ? 0 : _subviews.count;
     else if (place == NSWindowAbove) i++;
@@ -407,6 +416,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     subviews_changed();
     s->_subviews = rest;
     _superview = nil;
+    if (self != restacked) bn_layout_view_removed(self, s);
     [self _setWindow:nil];
     [self viewDidMoveToSuperview];
     s.needsDisplay = YES;

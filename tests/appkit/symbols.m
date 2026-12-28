@@ -28,6 +28,8 @@ static const char *names[] = {
     "record.circle.fill", "exclamationmark.terminal", "exclamationmark",
     "square.stack.3d.up", "square",
     "doc.on.clipboard", "doc.on.doc", "text.alignleft", "text.alignright",
+    "pip.enter", "pip.exit", "puzzlepiece.extension", "puzzlepiece.extension.fill",
+    "aspectratio", "crop", "rotate.left", "paintbrush.fill", "captions.bubble", "computermouse", "circlebadge.fill",
 };
 enum { N = sizeof names / sizeof *names, S = 32, COLS = 8 };
 

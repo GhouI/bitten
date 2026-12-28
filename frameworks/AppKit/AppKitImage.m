@@ -208,6 +208,7 @@ static NSMutableSet<NSString *> *missing_images;
     if (!path && name.pathExtension.length) path = [b pathForResource:name ofType:nil];
     NSImage *img = path ? [[NSImage alloc] initWithContentsOfFile:path] : nil;
     if (!img) img = bn_asset_catalog_image(b, name);
+    if ([name.stringByDeletingPathExtension hasSuffix:@"Template"]) img.template = YES;
     if (!img && asset_catalog_has(b, name)) {
         /* Named in the catalog but not decodable here (a vector rendition):
          * an empty image of the usual icon size stands in (callers may rely

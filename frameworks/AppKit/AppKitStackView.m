@@ -5,6 +5,7 @@
     NSMutableArray<NSView *> *_arranged;
     NSMapTable<NSView *, NSNumber *> *_custom;
     NSMapTable<NSView *, NSNumber *> *_gravity;
+    NSMapTable<NSView *, NSNumber *> *_visibility;
     NSLayoutPriority _hug[2], _clip[2];
     BOOL _alignmentSet;
 }
@@ -21,6 +22,7 @@
         _arranged = [NSMutableArray array];
         _custom = [NSMapTable weakToStrongObjectsMapTable];
         _gravity = [NSMapTable weakToStrongObjectsMapTable];
+        _visibility = [NSMapTable weakToStrongObjectsMapTable];
         _orientation = NSUserInterfaceLayoutOrientationHorizontal;
         _alignment = NSLayoutAttributeCenterY;
         _distribution = NSStackViewDistributionGravityAreas;
@@ -115,7 +117,23 @@
 - (void)setHuggingPriority:(NSLayoutPriority)p forOrientation:(NSLayoutConstraintOrientation)o { _hug[o ? 1 : 0] = p; [self _bn_changed]; }
 - (NSLayoutPriority)clippingResistancePriorityForOrientation:(NSLayoutConstraintOrientation)o { return _clip[o ? 1 : 0]; }
 - (void)setClippingResistancePriority:(NSLayoutPriority)p forOrientation:(NSLayoutConstraintOrientation)o { _clip[o ? 1 : 0] = p; }
-- (void)setVisibilityPriority:(NSLayoutPriority)p forView:(NSView *)v { v.hidden = p <= NSStackViewVisibilityPriorityNotVisible; }
+- (void)setVisibilityPriority:(NSLayoutPriority)p forView:(NSView *)v {
+    if (!v) return;
+    [_visibility setObject:@(p) forKey:v];
+    v.hidden = p <= NSStackViewVisibilityPriorityNotVisible;
+}
+- (NSLayoutPriority)visibilityPriorityForView:(NSView *)v {
+    NSNumber *p = [_visibility objectForKey:v];
+    return p ? p.floatValue : NSStackViewVisibilityPriorityMustHold;
+}
+- (void)removeView:(NSView *)v {
+    if (v.superview == self) [v removeFromSuperview];
+    [self removeArrangedSubview:v];
+}
+- (void)willRemoveSubview:(NSView *)v {
+    [super willRemoveSubview:v];
+    if ([_arranged indexOfObjectIdenticalTo:v] != NSNotFound) [self removeArrangedSubview:v];
+}
 
 static NSLayoutConstraint *K(id a, NSLayoutAttribute aa, NSLayoutRelation r, id b, NSLayoutAttribute ba, CGFloat c,
                              NSLayoutPriority p) {

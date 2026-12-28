@@ -315,6 +315,88 @@ static int glyph(struct pen *p, const struct sym *s) {
         seg(p, 0.45, 0.62, 0.65, 0.62);
         return 1;
     }
+    if (!strcmp(b, "pip")) {
+        /* a screen with a small one in its corner, and an arrow to or from it */
+        bool leaves = has(s, "exit");
+        box(p, 0.06, 0.18, 0.88, 0.64, 0.1);
+        CGPathAddRoundedRect(p->fill, &p->m, CGRectMake(0.54, 0.52, 0.32, 0.22), 0.04, 0.04);
+        if (has(s, "enter") || leaves) {
+            CGFloat tip = leaves ? 0.2 : 0.44, end = leaves ? 0.44 : 0.2, head = leaves ? 0.14 : -0.14;
+            seg(p, end, end + 0.1, tip, tip + 0.1);
+            mv(p, tip + head, tip + 0.1);
+            ln(p, tip, tip + 0.1);
+            ln(p, tip, tip + 0.1 + head);
+        }
+        return 1;
+    }
+    if (!strcmp(b, "puzzlepiece")) {
+        /* a piece with a knob on top and one on the right, and a hole in
+         * each of the other sides */
+        CGMutablePathRef t = has(s, "fill") ? p->fill : p->stroke;
+        const CGFloat l = 0.12, r = 0.76, top = 0.28, bottom = 0.9, k = 0.1, mx = (l + r) / 2, my = (top + bottom) / 2;
+        CGPathMoveToPoint(t, &p->m, l, top);
+        CGPathAddArc(t, &p->m, mx, top - 0.05, k, M_PI * 0.83, M_PI * 0.17, false);
+        CGPathAddLineToPoint(t, &p->m, r, top);
+        CGPathAddArc(t, &p->m, r + 0.05, my, k, -M_PI * 0.67, M_PI * 0.67, false);
+        CGPathAddLineToPoint(t, &p->m, r, bottom);
+        CGPathAddArc(t, &p->m, mx, bottom - 0.05, k, M_PI * 0.17, M_PI * 0.83, true);
+        CGPathAddLineToPoint(t, &p->m, l, bottom);
+        CGPathAddArc(t, &p->m, l + 0.05, my, k, M_PI * 0.67, -M_PI * 0.67, true);
+        CGPathCloseSubpath(t);
+        return 1;
+    }
+    if (!strcmp(b, "aspectratio")) {
+        /* a frame with the corners of a smaller one inside */
+        box(p, 0.06, 0.18, 0.88, 0.64, 0.1);
+        mv(p, 0.22, 0.5), ln(p, 0.22, 0.34), ln(p, 0.38, 0.34);
+        mv(p, 0.78, 0.5), ln(p, 0.78, 0.66), ln(p, 0.62, 0.66);
+        return 1;
+    }
+    if (!strcmp(b, "crop") && s->n == 1) {
+        mv(p, 0.26, 0.06), ln(p, 0.26, 0.74), ln(p, 0.94, 0.74);
+        mv(p, 0.06, 0.26), ln(p, 0.74, 0.26), ln(p, 0.74, 0.94);
+        return 1;
+    }
+    if (!strcmp(b, "rotate")) {
+        /* a square with an arrow round its corner */
+        bool right = has(s, "right");
+        box(p, right ? 0.1 : 0.34, 0.42, 0.56, 0.5, 0.08);
+        CGFloat x = right ? 0.86 : 0.14;
+        mv(p, 0.5, 0.18);
+        CGPathAddQuadCurveToPoint(p->stroke, &p->m, x, 0.16, x, 0.42);
+        mv(p, x - 0.12, 0.3), ln(p, x, 0.43), ln(p, x + 0.12, 0.3);
+        return 1;
+    }
+    if (!strcmp(b, "paintbrush")) {
+        /* a handle from the top right, bristles at the bottom left */
+        seg(p, 0.9, 0.1, 0.48, 0.56);
+        CGMutablePathRef t = has(s, "fill") ? p->fill : p->stroke;
+        CGPathMoveToPoint(t, &p->m, 0.5, 0.62);
+        CGPathAddQuadCurveToPoint(t, &p->m, 0.36, 0.46, 0.26, 0.62);
+        CGPathAddQuadCurveToPoint(t, &p->m, 0.24, 0.8, 0.08, 0.86);
+        CGPathAddQuadCurveToPoint(t, &p->m, 0.46, 0.96, 0.5, 0.62);
+        CGPathCloseSubpath(t);
+        return 1;
+    }
+    if (!strcmp(b, "captions")) {
+        /* a speech bubble with two lines of text */
+        mv(p, 0.3, 0.76);
+        ln(p, 0.3, 0.94), ln(p, 0.48, 0.76);
+        box(p, 0.06, 0.14, 0.88, 0.62, 0.14);
+        seg(p, 0.22, 0.42, 0.5, 0.42), seg(p, 0.6, 0.42, 0.78, 0.42);
+        seg(p, 0.22, 0.58, 0.36, 0.58), seg(p, 0.46, 0.58, 0.78, 0.58);
+        return 1;
+    }
+    if (!strcmp(b, "computermouse") || !strcmp(b, "magicmouse")) {
+        box(p, 0.24, 0.08, 0.52, 0.84, 0.26);
+        if (b[0] == 'c') seg(p, 0.5, 0.22, 0.5, 0.38);
+        return 1;
+    }
+    if (!strcmp(b, "circlebadge")) {
+        if (has(s, "fill")) dot(p, 0.5, 0.5, 0.24);
+        else ring(p, 0.5, 0.5, 0.24);
+        return 1;
+    }
     if (!strcmp(b, "sidebar")) {
         box(p, 0.1, 0.2, 0.8, 0.6, 0.08);
         CGFloat x = has(s, "right") || has(s, "trailing") ? 0.65 : 0.35;

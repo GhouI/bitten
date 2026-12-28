@@ -135,6 +135,7 @@ int main(void) {
         le32(m + 4, 1);
         le32(m + 8, 11); /* deepmap2 */
         le32(m + 12, 2); /* two bands */
+        le32(m - 184 + 8, 8); /* a template */
         const uint8_t rows[2][8] = {{10, 20, 30, 255, 40, 50, 60, 255}, {70, 80, 90, 255, 200, 100, 0, 255}};
         for (int b = 0; b < 2; b++) {
             uint8_t *k = m + 16 + BAND * b;
@@ -211,6 +212,7 @@ int main(void) {
         CHECK(px[15] == 128 && px[12] >= 62 && px[12] <= 66 && px[13] == 0 && px[14] == 0);
         NSImage *banded = [bundle imageForResource:@"banded"];
         CHECK(banded != nil);
+        CHECK(banded.template && !image.template);
         CHECK(banded.size.width == 1 && banded.size.height == 1);
         pixels(banded, px);
         CHECK(!memcmp(px, rows[0], 8) && !memcmp(px + 8, rows[1], 8));
