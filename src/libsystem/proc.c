@@ -288,9 +288,6 @@ static int count_args(char *const argv[]) {
 
 /* execve that understands Mach-O targets: they are re-entered through the
  * loader, everything else (ELF programs, scripts) is run by the kernel. */
-static int is_launchctl(const char *p) {
-    return (!strcmp(p, "/bin/launchctl") || !strcmp(p, "/usr/bin/launchctl")) && access(p, X_OK) != 0;
-}
 /* macOS login(1) runs a program as a user without asking for a password
  * when root passes -f: `login [-pq] [-h host] [-l] [-f] user [prog [args]]`.
  * Terminal programs start shells that way. Linux's login cannot run a
@@ -437,13 +434,13 @@ static int exec_any(const char *path, char *const argv[], char *const envp[]) {
     char pbuf[PATH_MAX];
     const char *p = dx_path(path, pbuf, sizeof pbuf);
     if (is_login(path)) return exec_login(argv, envp);
-    if (is_launchctl(path) || is_launchctl(p)) {
-        /* there is no launchd: mrun stands in for launchctl */
+    const char *own = dx_own_command(path);
+    if (own) {
         int n = count_args(argv);
         char **nargv = alloca((n + 3) * sizeof(char *));
         int k = 0;
         nargv[k++] = (char *)dx_loader_path();
-        nargv[k++] = (char *)"--launchctl";
+        nargv[k++] = (char *)own;
         for (int i = 1; i < n; i++) nargv[k++] = argv[i];
         nargv[k] = NULL;
         return execve(dx_loader_path(), nargv, envp);
@@ -485,8 +482,7 @@ static int search_path(const char *file, char *out) {
         else snprintf(out, PATH_MAX, "%.*s/%s", len, path, file);
         struct stat st;
         if (access(out, X_OK) == 0 && stat(out, &st) == 0 && !S_ISDIR(st.st_mode)) return 0;
-        if (!strcmp(file, "launchctl") && (!strcmp(out, "/bin/launchctl") || !strcmp(out, "/usr/bin/launchctl")))
-            return 0;
+        if (dx_own_command(out)) return 0;
         path = *colon ? colon + 1 : colon;
     }
     errno = ENOENT;

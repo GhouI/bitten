@@ -237,6 +237,7 @@ __attribute__((swift_bridge("Swift.String")))
 - (NSRange)paragraphRangeForRange:(NSRange)range;
 - (NSComparisonResult)localizedCompare:(NSString *)string;
 - (NSComparisonResult)localizedCaseInsensitiveCompare:(NSString *)string;
+- (NSComparisonResult)localizedStandardCompare:(NSString *)string;
 - (BOOL)localizedCaseInsensitiveContainsString:(NSString *)str;
 - (NSString *)stringByAbbreviatingWithTildeInPath;
 - (NSString *)substringFromIndex:(NSUInteger)from;
@@ -270,6 +271,7 @@ __attribute__((swift_bridge("Swift.String")))
 @property (readonly, getter=isAbsolutePath) BOOL absolutePath;
 @property (readonly, copy) NSString *stringByExpandingTildeInPath;
 @property (readonly, copy) NSString *stringByStandardizingPath;
+@property (readonly, copy) NSString *stringByResolvingSymlinksInPath;
 @property (readonly) const char *fileSystemRepresentation;
 - (BOOL)getFileSystemRepresentation:(char *)cname maxLength:(NSUInteger)max;
 @property (readonly, copy) NSString *capitalizedString;
@@ -412,6 +414,8 @@ __attribute__((swift_bridge("Swift.Array")))
 - (void)setArray:(NSArray<ObjectType> *)otherArray;
 - (void)sortUsingComparator:(NSComparator)comparator;
 - (void)sortWithOptions:(NSSortOptions)opts usingComparator:(NSComparator)comparator;
+- (void)exchangeObjectAtIndex:(NSUInteger)a withObjectAtIndex:(NSUInteger)b;
+- (void)sortUsingFunction:(NSInteger (*)(ObjectType, ObjectType, void *_Nullable))compare context:(nullable void *)context;
 @end
 
 __attribute__((swift_bridge("Swift.Dictionary")))
@@ -657,6 +661,60 @@ __attribute__((swift_bridge("Swift.Set")))
 - (void)intersectSet:(NSSet<ObjectType> *)other;
 @end
 
+@class NSPredicate, NSIndexSet, NSSortDescriptor, NSCoder;
+@interface NSOrderedSet<__covariant ObjectType> : NSObject <NSCopying, NSMutableCopying, NSFastEnumeration>
++ (instancetype)orderedSet;
++ (instancetype)orderedSetWithObject:(ObjectType)object;
++ (instancetype)orderedSetWithObjects:(const ObjectType _Nonnull [_Nullable])objects count:(NSUInteger)count;
++ (instancetype)orderedSetWithObjects:(ObjectType)first, ... NS_REQUIRES_NIL_TERMINATION;
++ (instancetype)orderedSetWithArray:(NSArray<ObjectType> *)array;
++ (instancetype)orderedSetWithSet:(NSSet<ObjectType> *)set;
++ (instancetype)orderedSetWithOrderedSet:(NSOrderedSet<ObjectType> *)set;
+- (instancetype)initWithObjects:(const ObjectType _Nonnull [_Nullable])objects count:(NSUInteger)count;
+- (instancetype)initWithArray:(NSArray<ObjectType> *)array;
+- (instancetype)initWithArray:(NSArray<ObjectType> *)array copyItems:(BOOL)copy;
+- (instancetype)initWithSet:(NSSet<ObjectType> *)set;
+- (instancetype)initWithOrderedSet:(NSOrderedSet<ObjectType> *)set;
+@property (readonly) NSUInteger count;
+- (ObjectType)objectAtIndex:(NSUInteger)index;
+- (ObjectType)objectAtIndexedSubscript:(NSUInteger)index;
+- (NSUInteger)indexOfObject:(ObjectType)object;
+- (BOOL)containsObject:(ObjectType)object;
+@property (nullable, readonly, nonatomic) ObjectType firstObject, lastObject;
+@property (readonly, copy) NSArray<ObjectType> *array;
+@property (readonly, copy) NSSet<ObjectType> *set;
+@property (readonly, copy) NSOrderedSet<ObjectType> *reversedOrderedSet;
+- (BOOL)isEqualToOrderedSet:(NSOrderedSet<ObjectType> *)other;
+- (BOOL)isSubsetOfOrderedSet:(NSOrderedSet<ObjectType> *)other;
+- (BOOL)isSubsetOfSet:(NSSet<ObjectType> *)set;
+- (BOOL)intersectsOrderedSet:(NSOrderedSet<ObjectType> *)other;
+- (BOOL)intersectsSet:(NSSet<ObjectType> *)set;
+- (void)enumerateObjectsUsingBlock:(void (^)(ObjectType obj, NSUInteger idx, BOOL *stop))block;
+@end
+@interface NSMutableOrderedSet<ObjectType> : NSOrderedSet<ObjectType>
++ (instancetype)orderedSetWithCapacity:(NSUInteger)capacity;
+- (instancetype)initWithCapacity:(NSUInteger)capacity;
+- (void)insertObject:(ObjectType)object atIndex:(NSUInteger)index;
+- (void)addObject:(ObjectType)object;
+- (void)addObjectsFromArray:(NSArray<ObjectType> *)array;
+- (void)replaceObjectAtIndex:(NSUInteger)index withObject:(ObjectType)object;
+- (void)removeObjectAtIndex:(NSUInteger)index;
+- (void)removeObject:(ObjectType)object;
+- (void)removeAllObjects;
+- (void)removeObjectsInArray:(NSArray<ObjectType> *)array;
+- (void)removeObjectsAtIndexes:(NSIndexSet *)indexes;
+- (void)moveObjectsAtIndexes:(NSIndexSet *)indexes toIndex:(NSUInteger)index;
+- (void)exchangeObjectAtIndex:(NSUInteger)a withObjectAtIndex:(NSUInteger)b;
+- (void)setObject:(ObjectType)object atIndexedSubscript:(NSUInteger)index;
+- (void)intersectSet:(NSSet<ObjectType> *)set;
+- (void)minusSet:(NSSet<ObjectType> *)set;
+- (void)unionSet:(NSSet<ObjectType> *)set;
+- (void)intersectOrderedSet:(NSOrderedSet<ObjectType> *)other;
+- (void)minusOrderedSet:(NSOrderedSet<ObjectType> *)other;
+- (void)unionOrderedSet:(NSOrderedSet<ObjectType> *)other;
+- (void)sortUsingComparator:(NSComparisonResult (^)(ObjectType a, ObjectType b))compare;
+@end
+
 @interface NSCharacterSet : NSObject <NSCopying, NSMutableCopying>
 @property (class, readonly, copy) NSCharacterSet *whitespaceCharacterSet NS_SWIFT_NAME(whitespaces);
 @property (class, readonly, copy) NSCharacterSet *whitespaceAndNewlineCharacterSet NS_SWIFT_NAME(whitespacesAndNewlines);
@@ -700,6 +758,8 @@ __attribute__((__objc_exception__))
 @property (readonly, copy) NSString *reason;
 @property (nullable, readonly, copy) NSDictionary *userInfo;
 - (void)raise __attribute__((noreturn));
+@property (readonly, copy) NSArray<NSNumber *> *callStackReturnAddresses;
+@property (readonly, copy) NSArray<NSString *> *callStackSymbols;
 @end
 
 typedef struct {
@@ -841,6 +901,8 @@ NS_SWIFT_NAME(FileManager)
 - (BOOL)moveItemAtPath:(NSString *)source toPath:(NSString *)destination error:(NSError **)error;
 - (BOOL)createSymbolicLinkAtPath:(NSString *)path withDestinationPath:(NSString *)destination error:(NSError **)error;
 - (nullable NSString *)destinationOfSymbolicLinkAtPath:(NSString *)path error:(NSError **)error;
+- (BOOL)replaceItemAtURL:(NSURL *)originalItemURL withItemAtURL:(NSURL *)newItemURL backupItemName:(nullable NSString *)backupItemName
+                 options:(NSUInteger)options resultingItemURL:(NSURL *_Nullable *_Nullable)resultingURL error:(NSError **)error;
 - (nullable NSDictionary<NSFileAttributeKey, id> *)attributesOfItemAtPath:(NSString *)path error:(NSError **)error;
 @property (readonly, copy) NSURL *temporaryDirectory;
 - (nullable NSArray<NSString *> *)subpathsAtPath:(NSString *)path;
@@ -1793,6 +1855,13 @@ OBJC_ROOT_CLASS
 - (void)invokeWithTarget:(id)target;
 @end
 
+extern NSString *const NSProgressFileOperationKindKey, *const NSProgressFileURLKey, *const NSProgressFileTotalCountKey,
+    *const NSProgressFileCompletedCountKey, *const NSProgressThroughputKey, *const NSProgressEstimatedTimeRemainingKey;
+extern NSString *const NSProgressFileOperationKindDownloading, *const NSProgressFileOperationKindDecompressingAfterDownloading,
+    *const NSProgressFileOperationKindReceiving, *const NSProgressFileOperationKindCopying;
+typedef void (^NSProgressUnpublishingHandler)(void);
+@class NSProgress;
+typedef NSProgressUnpublishingHandler _Nullable (^NSProgressPublishingHandler)(NSProgress *progress);
 @interface NSProgress : NSObject
 + (nullable NSProgress *)currentProgress;
 + (NSProgress *)progressWithTotalUnitCount:(int64_t)unitCount;
@@ -1824,6 +1893,14 @@ OBJC_ROOT_CLASS
 @property (nullable, copy) NSString *kind;
 @property (null_resettable, copy) NSString *localizedDescription;
 @property (null_resettable, copy) NSString *localizedAdditionalDescription;
+@property (nullable, copy) NSString *fileOperationKind;
+@property (nullable, copy) NSURL *fileURL;
+@property (nullable, copy) NSNumber *fileTotalCount, *fileCompletedCount, *throughput, *estimatedTimeRemaining;
+- (void)publish;
+- (void)unpublish;
++ (id)addSubscriberForFileURL:(NSURL *)url withPublishingHandler:(NSProgressPublishingHandler)publishingHandler;
++ (void)removeSubscriber:(id)subscriber;
+@property (readonly, getter=isOld) BOOL old;
 @end
 @protocol NSItemProviderWriting <NSObject>
 @property (class, readonly, copy) NSArray<NSString *> *writableTypeIdentifiersForItemProvider;
@@ -2037,6 +2114,8 @@ extern NSNotificationName const NSDidBecomeSingleThreadedNotification;
 @interface NSUUID : NSObject <NSCopying>
 + (instancetype)UUID;
 - (instancetype)initWithUUIDString:(NSString *)string;
+- (instancetype)initWithUUIDBytes:(const unsigned char *)bytes;
+- (void)getUUIDBytes:(unsigned char *)bytes;
 @property (readonly, copy) NSString *UUIDString;
 @end
 

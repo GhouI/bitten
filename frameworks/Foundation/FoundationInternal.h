@@ -44,3 +44,6 @@ void *BNReadFile(const char *path, size_t *length);
 BOOL BNWriteFile(const char *path, const void *bytes, size_t length, BOOL atomically);
 /* Fill *error (if non-NULL) from errno for a failed file operation. */
 void BNSetPOSIXError(NSError **error, NSString *path, BOOL reading);
+/* The lines backtrace_symbols makes of return addresses (NSNotification.m). */
+NSArray<NSString *> *_bn_call_stack_symbols(NSArray<NSNumber *> *addresses);
+

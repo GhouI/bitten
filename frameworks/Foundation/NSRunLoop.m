@@ -84,6 +84,7 @@ void _bn_runloop_note_nonsource(void) { [NSRunLoop currentRunLoop]->_nonsources+
     if (_queue && !_isMain) _bn_dispatch_loop_queue_close(_queue);
 }
 - (BNLoopItems *)_bn_items { return _items; }
+- (CFRunLoopRef)getCFRunLoop { return (__bridge CFRunLoopRef)self; }
 - (NSRunLoopMode)currentMode { return _currentMode; }
 - (void)_bn_setCurrentMode:(NSRunLoopMode)mode { _currentMode = [mode copy]; }
 

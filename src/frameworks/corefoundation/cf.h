@@ -31,7 +31,8 @@ enum cf_type {
     /* CoreText (src/frameworks/coretext) */
     CF_CT_FONT, CF_CT_DESCRIPTOR, CF_CT_LINE, CF_CT_RUN, CF_CT_COLLECTION,
     /* Security's code signing, transforms and access control (security/) */
-    CF_SEC_CODE, CF_SEC_TRANSFORM, CF_SEC_ACCESS_CONTROL, CF_SSL_CONTEXT,
+    CF_SEC_CODE, CF_SEC_TRANSFORM, CF_SEC_ACCESS_CONTROL, CF_SSL_CONTEXT, CF_SEC_KEYCHAIN_ITEM,
+
     /* ImageIO (coregraphics/imagesource.c) */
     CF_CG_IMAGE_SOURCE,
     /* Carbon Pasteboard Manager (carbon/pasteboard.c) */

@@ -102,3 +102,17 @@ extension UUID: Codable {
     try c.encode(uuidString)
   }
 }
+
+extension UUID: _ObjectiveCBridgeable {
+  public func _bridgeToObjectiveC() -> NSUUID { return NSUUID(uuidBytes: _bytes) }
+  public static func _forceBridgeFromObjectiveC(_ x: NSUUID, result: inout UUID?) { result = _unconditionallyBridgeFromObjectiveC(x) }
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSUUID, result: inout UUID?) -> Bool {
+    result = _unconditionallyBridgeFromObjectiveC(x)
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSUUID?) -> UUID {
+    var u: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    withUnsafeMutableBytes(of: &u) { source?.getBytes($0.baseAddress!.assumingMemoryBound(to: UInt8.self)) }
+    return UUID(uuid: u)
+  }
+}

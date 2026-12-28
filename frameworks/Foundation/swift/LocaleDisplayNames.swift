@@ -166,7 +166,8 @@ extension Locale {
   /// language without data.
   public var exemplarCharacterSet: CharacterSet? {
     let p = _subtags
-    let keys = [[p.language, p.script, p.region].compactMap { $0 }.joined(separator: "_"),
+    let full: String = [p.language, p.script, p.region].compactMap { $0 }.joined(separator: "_")
+    let keys = [full,
                 p.script.map { "\(p.language)_\($0)" }, p.region.map { "\(p.language)_\($0)" }, p.language].compactMap { $0 }
     guard let key = keys.first(where: { Locale._exemplarSets[$0] != nil }), let ranges = Locale._exemplarSets[key] else { return nil }
     if let cached = _ExemplarCache.shared.get(key) { return cached }

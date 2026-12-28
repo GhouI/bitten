@@ -61,7 +61,15 @@ static const char *type_end(const char *t) {
     }
     case '^': return type_end(t + 1);
     case '@':
-        if (t[1] == '?') return t + 2;
+        if (t[1] == '?') {
+            if (t[2] != '<') return t + 2;
+            int depth = 0;  /* the block's own signature */
+            for (t += 2; *t; t++) {
+                if (*t == '<') depth++;
+                else if (*t == '>' && --depth == 0) return t + 1;
+            }
+            return t;
+        }
         if (t[1] == '"') {
             const char *q = strchr(t + 2, '"');
             return q ? q + 1 : t + 1;
@@ -393,6 +401,31 @@ static void release_all_slots(NSInvocation *inv) {
     return inv;
 }
 
+/* The arguments of a call in progress, read from its registers and stack;
+ * nil if one has a type that cannot be placed. */
++ (NSInvocation *)_bn_captureSignature:(NSMethodSignature *)sig registers:(const uint64_t *)gp
+                               vectors:(const uint64_t *)fp stack:(const uint64_t *)stack structReturn:(int)stret {
+    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+    size_t ngp = (size_t)stret, nfp = 0, nstack = 0;
+    for (NSUInteger i = 0; i < sig.numberOfArguments; i++) {
+        const bn_arg *a = [sig _bn_arg:i];
+        if (a->align > 16 || !a->size || !can_forward_type(a->type, NO)) return nil;
+        if (uses_registers(a, ngp, nfp)) {
+            size_t words = (a->size + 7) / 8;
+            for (size_t w = 0; w < words; w++) {
+                uint64_t word = word_kind(a, w) == K_SSE ? fp[nfp++] : gp[ngp++];
+                size_t remaining = a->size - 8 * w;
+                memcpy(inv->_values[i] + 8 * w, &word, remaining < 8 ? remaining : 8);
+            }
+        } else {
+            nstack = align_stack(nstack, a->align);
+            memcpy(inv->_values[i], stack + nstack, a->size);
+            nstack += (a->size + 7) / 8;
+        }
+    }
+    return inv;
+}
+
 + (BOOL)_bittenForwardReceiver:(id)receiver selector:(SEL)sel registers:(const uint64_t *)gp
                        vectors:(const uint64_t *)fp stack:(const uint64_t *)stack
                           mode:(int)mode result:(uint64_t *)result {
@@ -409,24 +442,8 @@ static void release_all_slots(NSInvocation *inv) {
     char arg1 = *skip_qualifiers([sig getArgumentTypeAtIndex:1]);
     if ((arg0 != '@' && arg0 != '#') || arg1 != ':') return NO;
 
-    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
-    size_t ngp = (size_t)stret, nfp = 0, nstack = 0;
-    for (NSUInteger i = 0; i < sig.numberOfArguments; i++) {
-        const bn_arg *a = [sig _bn_arg:i];
-        if (a->align > 16 || !a->size || !can_forward_type(a->type, NO)) return NO;
-        if (uses_registers(a, ngp, nfp)) {
-            size_t words = (a->size + 7) / 8;
-            for (size_t w = 0; w < words; w++) {
-                uint64_t word = word_kind(a, w) == K_SSE ? fp[nfp++] : gp[ngp++];
-                size_t remaining = a->size - 8 * w;
-                memcpy(inv->_values[i] + 8 * w, &word, remaining < 8 ? remaining : 8);
-            }
-        } else {
-            nstack = align_stack(nstack, a->align);
-            memcpy(inv->_values[i], stack + nstack, a->size);
-            nstack += (a->size + 7) / 8;
-        }
-    }
+    NSInvocation *inv = [self _bn_captureSignature:sig registers:gp vectors:fp stack:stack structReturn:stret];
+    if (!inv) return NO;
 
     [receiver forwardInvocation:inv];
 
@@ -445,7 +462,7 @@ static void release_all_slots(NSInvocation *inv) {
     } else if (fpret) {
         memcpy(result, inv->_ret, r->size <= 16 ? r->size : 16);
     } else if (r->kind != K_VOID) {
-        ngp = nfp = 0;
+        size_t ngp = 0, nfp = 0;
         for (size_t w = 0; w < (r->size + 7) / 8; w++) {
             size_t slot = word_kind(r, w) == K_SSE ? 2 + nfp++ : ngp++;
             size_t remaining = r->size - 8 * w;
@@ -512,7 +529,9 @@ static void release_all_slots(NSInvocation *inv) {
 /* Dispatch with an explicit target without storing it in argument slot 0
  * (used by NSUndoManager so replaying an invocation never creates a strong
  * reference to its weak target). */
-- (void)_bn_invokeOnTarget:(id)target {
+- (void)_bn_invokeOnTarget:(id)target { [self _bn_invokeOnTarget:target function:NULL]; }
+/* A block is called by passing it as the target of its own function. */
+- (void)_bn_invokeOnTarget:(id)target function:(IMP)function {
     const bn_arg *r = [_sig _bn_ret];
     if (!target) {
         memset(_ret, 0, r->size);
@@ -551,9 +570,9 @@ static void release_all_slots(NSInvocation *inv) {
         }
     }
     if (fpret) {
-        dx_objc_invoke_fpret((void (*)(void))objc_msgSend_fpret, gp, fp, stack, nstack, out);
+        dx_objc_invoke_fpret(function ? (void (*)(void))function : (void (*)(void))objc_msgSend_fpret, gp, fp, stack, nstack, out);
     } else {
-        IMP fn = sret ? (IMP)objc_msgSend_stret : (IMP)objc_msgSend;
+        IMP fn = function ?: sret ? (IMP)objc_msgSend_stret : (IMP)objc_msgSend;
         dx_objc_invoke((void (*)(void))fn, gp, fp, stack, nstack, out);
     }
     free(stack);

@@ -83,6 +83,8 @@ void dx_kqueue_signal(int host_signal);
  * either `path` itself or `buf`. */
 const char *dx_path(const char *path, char *buf, size_t buflen);
 int dx_is_console(const char *path);
+/* The mrun option that stands in for a macOS command the host lacks, or NULL. */
+const char *dx_own_command(const char *path);
 /* Visit real directory mountpoints in the current mount namespace. A zero
  * visitor result stops enumeration; the path is borrowed for that call. */
 typedef int (*dx_mount_visitor)(const char *path, int hidden, int local, void *context);
