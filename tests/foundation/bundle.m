@@ -112,6 +112,15 @@ int main(int argc, char **argv) {
             fileExistsAtPath:[root stringByAppendingPathComponent:@"Library/Preferences/org.example.prefs.plist"]]);
         CHECK(NSUserDefaults.standardUserDefaults != nil);
 
+        // macOS's own frameworks, wherever their code is.
+        NSBundle *carbon = [NSBundle bundleWithIdentifier:@"com.apple.Carbon"];
+        CHECK([carbon.bundlePath isEqualToString:@"/System/Library/Frameworks/Carbon.framework"]);
+        CHECK([carbon.bundleIdentifier isEqualToString:@"com.apple.Carbon"]);
+        CHECK([NSBundle bundleWithPath:@"/System/Library/Frameworks/Carbon.framework"] == carbon);
+        CHECK([[NSBundle bundleForClass:[NSBundle class]].bundleIdentifier isEqualToString:@"com.apple.Foundation"]);
+        CHECK([NSBundle bundleWithIdentifier:@"com.apple.NoSuchThing"] == nil);
+        CHECK([NSBundle bundleWithPath:@"/System/Library/Frameworks/NoSuchThing.framework"] == nil);
+
         [[NSFileManager defaultManager] removeItemAtPath:root error:NULL];
         printf("ok\n");
     }
