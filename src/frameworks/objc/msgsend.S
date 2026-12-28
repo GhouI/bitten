@@ -90,6 +90,53 @@
 \name:
 .endm
 
+/* Save integer and SSE argument registers, pass caller's 16-byte-aligned stack
+ * argument pointer, invoke dx_objc_forward_frame, and restore return registers
+ * (rax/rdx + xmm0/xmm1 for normal/stret, x87 st(0) for fpret).
+ * On entry rsp % 16 == 8 (return address on stack); subtracting 152 aligns rsp
+ * to 16 bytes before call and puts caller stack args at 160(%rsp). */
+.macro FORWARD name, mode
+ENTRY \name
+	.cfi_startproc
+	subq $152, %rsp
+	.cfi_def_cfa_offset 160
+	movq %rdi, 0(%rsp)
+	movq %rsi, 8(%rsp)
+	movq %rdx, 16(%rsp)
+	movq %rcx, 24(%rsp)
+	movq %r8, 32(%rsp)
+	movq %r9, 40(%rsp)
+	movq %xmm0, 48(%rsp)
+	movq %xmm1, 56(%rsp)
+	movq %xmm2, 64(%rsp)
+	movq %xmm3, 72(%rsp)
+	movq %xmm4, 80(%rsp)
+	movq %xmm5, 88(%rsp)
+	movq %xmm6, 96(%rsp)
+	movq %xmm7, 104(%rsp)
+	movq %rsp, %rdi
+	leaq 48(%rsp), %rsi
+	leaq 160(%rsp), %rdx
+	movl $\mode, %ecx
+	leaq 112(%rsp), %r8
+	call dx_objc_forward_frame
+.if \mode == 2
+	fldt 112(%rsp)
+.else
+	movq 112(%rsp), %rax
+	movq 120(%rsp), %rdx
+	movq 128(%rsp), %xmm0
+	movq 136(%rsp), %xmm1
+.endif
+	addq $152, %rsp
+	.cfi_def_cfa_offset 8
+	ret
+	.cfi_endproc
+.endm
+FORWARD dx_objc_forward, 0
+FORWARD dx_objc_forward_stret, 1
+FORWARD dx_objc_forward_fpret, 2
+
 /* id objc_msgSend(id self, SEL _cmd, ...) */
 ENTRY dx_objc_msgSend
 	testq %rdi, %rdi
@@ -109,9 +156,11 @@ ENTRY dx_objc_msgSend
 ENTRY dx_objc_msgSend_fpret
 	testq %rdi, %rdi
 	je 9f
+	testb $1, %dil
+	jne 8f
 	movq (%rdi), %r11
 	CACHE_LOOKUP %rsi
-	SLOW_PATH %rdi, 0x00, %rsi, 0
+8:	SLOW_PATH %rdi, 0x00, %rsi, 2
 9:	fldz
 	ret
 
@@ -119,9 +168,11 @@ ENTRY dx_objc_msgSend_fpret
 ENTRY dx_objc_msgSend_fp2ret
 	testq %rdi, %rdi
 	je 9f
+	testb $1, %dil
+	jne 8f
 	movq (%rdi), %r11
 	CACHE_LOOKUP %rsi
-	SLOW_PATH %rdi, 0x00, %rsi, 0
+8:	SLOW_PATH %rdi, 0x00, %rsi, 3
 9:	fldz
 	fldz
 	ret
@@ -130,9 +181,11 @@ ENTRY dx_objc_msgSend_fp2ret
 ENTRY dx_objc_msgSend_stret
 	testq %rsi, %rsi
 	je 9f
+	testb $1, %sil
+	jne 8f
 	movq (%rsi), %r11
 	CACHE_LOOKUP %rdx
-	SLOW_PATH %rsi, 0x08, %rdx, 1
+8:	SLOW_PATH %rsi, 0x08, %rdx, 1
 9:	movq %rdi, %rax
 	ret
 

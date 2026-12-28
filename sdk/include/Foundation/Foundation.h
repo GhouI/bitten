@@ -1338,6 +1338,7 @@ NS_SWIFT_NAME(UndoManager)
 @property (readonly, getter=isRedoing) BOOL redoing;
 - (void)removeAllActions;
 - (void)removeAllActionsWithTarget:(id)target;
+- (id)prepareWithInvocationTarget:(id)target;
 - (void)registerUndoWithTarget:(id)target selector:(SEL)selector object:(nullable id)anObject;
 - (void)registerUndoWithTarget:(id)target handler:(void (^)(id target))undoHandler NS_REFINED_FOR_SWIFT;
 - (void)setActionName:(NSString *)actionName;
@@ -1644,9 +1645,34 @@ extern NSStreamPropertyKey const NSStreamDataWrittenToMemoryStreamKey, NSStreamF
 @property (readonly) const char *methodReturnType;
 @property (readonly) NSUInteger methodReturnLength;
 @end
+@class NSInvocation;
 @interface NSObject (BittenMethodSignature)
 - (nullable NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector;
 + (nullable NSMethodSignature *)instanceMethodSignatureForSelector:(SEL)aSelector;
+- (void)forwardInvocation:(NSInvocation *)anInvocation;
+@end
+OBJC_ROOT_CLASS
+@interface NSProxy <NSObject> {
+    Class isa;
+}
++ (id)alloc OBJC_SWIFT_UNAVAILABLE("use object initializers instead");
++ (id)allocWithZone:(nullable NSZone *)zone OBJC_SWIFT_UNAVAILABLE("use object initializers instead");
++ (Class)class OBJC_SWIFT_UNAVAILABLE("use 'aClass.self' instead");
++ (nullable Class)superclass;
+- (void)dealloc OBJC_SWIFT_UNAVAILABLE("use 'deinit' to define a de-initializer");
+- (void)finalize;
+- (nullable NSMethodSignature *)methodSignatureForSelector:(SEL)sel;
+- (void)forwardInvocation:(NSInvocation *)invocation;
+- (void)doesNotRecognizeSelector:(SEL)aSelector;
+- (nullable id)forwardingTargetForSelector:(SEL)aSelector;
+@property (readonly, copy) NSString *description;
+@property (readonly, copy) NSString *debugDescription;
++ (BOOL)respondsToSelector:(SEL)aSelector;
++ (BOOL)instancesRespondToSelector:(SEL)aSelector;
++ (BOOL)conformsToProtocol:(Protocol *)protocol;
++ (BOOL)isSubclassOfClass:(Class)aClass;
++ (NSString *)description;
++ (NSString *)debugDescription;
 @end
 @interface NSInvocation : NSObject
 + (NSInvocation *)invocationWithMethodSignature:(NSMethodSignature *)sig;

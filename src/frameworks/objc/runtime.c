@@ -79,7 +79,8 @@ dx_sel dx_sel_register(const char *name) { return sel_intern(name); }
 SEL SEL_retain, SEL_release, SEL_autorelease, SEL_dealloc, SEL_alloc, SEL_init, SEL_new, SEL_class,
     SEL_copyWithZone, SEL_mutableCopyWithZone, SEL_initialize, SEL_load, SEL_cxx_destruct,
     SEL_cxx_construct, SEL_resolveInstanceMethod, SEL_resolveClassMethod,
-    SEL_forwardingTargetForSelector, SEL_respondsToSelector, SEL_isKindOfClass, SEL_self,
+    SEL_forwardingTargetForSelector, SEL_methodSignatureForSelector, SEL_forwardInvocation,
+    SEL_doesNotRecognizeSelector, SEL_respondsToSelector, SEL_isKindOfClass, SEL_self,
     SEL_allocWithZone, SEL_retainCount, SEL_copy, SEL_allowsWeakReference, SEL_retainWeakReference;
 
 /* ---- class table -------------------------------------------------------- */
@@ -445,7 +446,7 @@ static void unrecognized(id self, SEL sel) {
         dx_fatal("objc: %c[%s %s]: class %s is not implemented in bitten yet", meta ? '+' : '-',
                  class_name(named), sel, class_name(named));
     dx_fatal("objc: %c[%s %s]: unrecognized selector sent to %s %p\n"
-             "  (full message forwarding through NSInvocation is not implemented)",
+             "  (no compatible forwarding handler)",
              meta ? '+' : '-', class_name(meta ? (Class)self : cls), sel, meta ? "class" : "instance",
              (void *)self);
 }
@@ -454,7 +455,57 @@ static void unrecognized_stret(void *out, id self, SEL sel) {
     unrecognized(self, sel);
 }
 
-IMP dx_objc_lookup(id *receiver_slot, SEL sel, Class cls, int stret) {
+/* Dispatch passes a snapshot of the original SysV call. Foundation owns
+ * the type encoding and NSInvocation; libobjc does not link against it. */
+extern void dx_objc_forward(void), dx_objc_forward_stret(void), dx_objc_forward_fpret(void);
+
+static IMP invocation_forwarder(Class cls) {
+    Class invocation = (Class)dx_objc_lookup_class("NSInvocation");
+    if (!invocation) return NULL;
+    if (!class_lookup_imp(cls, SEL_methodSignatureForSelector) ||
+        !class_lookup_imp(cls, SEL_forwardInvocation))
+        return NULL;
+    return class_lookup_imp(invocation->isa,
+                            sel_intern("_bittenForwardReceiver:selector:registers:vectors:stack:mode:result:"));
+}
+
+void dx_objc_forward_frame(const uint64_t *gp, const uint64_t *xmm,
+                           const uint64_t *stack, int mode, uint64_t *result) {
+    int stret = (mode == 1);
+    memset(result, 0, 4 * sizeof(*result));
+    if (stret) result[0] = gp[0];
+    id receiver = (id)(uintptr_t)gp[stret];
+    SEL sel = (SEL)(uintptr_t)gp[stret + 1];
+    if (!receiver) return;
+    Class cls = objc_class_of(receiver);
+    int meta = class_realized(cls) && class_is_meta(cls);
+    Class named = meta ? (Class)receiver : cls;
+    if (class_realized(named) && (RW(named)->flags & RW_PLACEHOLDER)) unrecognized(receiver, sel);
+
+    if (sel != SEL_methodSignatureForSelector && sel != SEL_forwardInvocation &&
+        sel != SEL_doesNotRecognizeSelector) {
+        Class invocation = (Class)dx_objc_lookup_class("NSInvocation");
+        IMP bridge = invocation_forwarder(cls);
+        if (bridge) {
+            SEL entry = sel_intern("_bittenForwardReceiver:selector:registers:vectors:stack:mode:result:");
+            if (((signed char (*)(id, SEL, id, SEL, const uint64_t *, const uint64_t *,
+                                  const uint64_t *, int, uint64_t *))bridge)
+                ((id)invocation, entry, receiver, sel, gp, xmm, stack, mode, result))
+                return;
+        }
+    }
+
+    if (sel != SEL_doesNotRecognizeSelector) {
+        IMP dnr = class_lookup_imp(cls, SEL_doesNotRecognizeSelector);
+        if (dnr) {
+            ((void (*)(id, SEL, SEL))dnr)(receiver, SEL_doesNotRecognizeSelector, sel);
+            return;
+        }
+    }
+    unrecognized(receiver, sel);
+}
+
+static IMP objc_lookup_impl(id *receiver_slot, SEL sel, Class cls, int mode, int depth) {
     id receiver = *receiver_slot;
     if ((uintptr_t)receiver & 1) {
         const char *missing = dx_stub_value_name((uintptr_t)receiver);
@@ -482,25 +533,41 @@ IMP dx_objc_lookup(id *receiver_slot, SEL sel, Class cls, int stret) {
             pthread_mutex_unlock(&dx_objc_lock);
             return imp;
         }
-        /* dynamic method resolution, once */
+        /* Step 1: dynamic method resolution, once */
         SEL rsel = class_is_meta(cls) ? SEL_resolveClassMethod : SEL_resolveInstanceMethod;
-        struct method *res = attempt == 0 ? find_method(inst->isa, rsel) : NULL;
+        struct method *res = (attempt == 0 && !(RW(inst)->flags & RW_PLACEHOLDER))
+                                 ? find_method(inst->isa, rsel)
+                                 : NULL;
         pthread_mutex_unlock(&dx_objc_lock);
         if (!res || !res->imp) break;
         if (!((char (*)(id, SEL, SEL))res->imp)((id)inst, rsel, sel)) break;
     }
 
-    if (sel != SEL_forwardingTargetForSelector) {
-        IMP fwd = class_lookup_imp(cls, SEL_forwardingTargetForSelector);
+    if (RW(inst)->flags & RW_PLACEHOLDER)
+        return mode == 1 ? (IMP)unrecognized_stret : (IMP)unrecognized;
+
+    /* Step 2: fast forwarding target */
+    if (sel != SEL_forwardingTargetForSelector && depth < 16) {
+        Class recv_cls = objc_class_of(receiver);
+        IMP fwd = class_lookup_imp(recv_cls, SEL_forwardingTargetForSelector);
         if (fwd) {
             id target = ((id (*)(id, SEL, SEL))fwd)(receiver, SEL_forwardingTargetForSelector, sel);
             if (target && target != receiver) {
                 *receiver_slot = target;
-                return dx_objc_lookup(receiver_slot, sel, objc_class_of(target), stret);
+                return objc_lookup_impl(receiver_slot, sel, objc_class_of(target), mode, depth + 1);
             }
         }
     }
-    return stret ? (IMP)unrecognized_stret : (IMP)unrecognized;
+
+    /* Step 3 & 4: full NSInvocation forwarding -> doesNotRecognizeSelector: */
+    if (mode == 0) return (IMP)dx_objc_forward;
+    if (mode == 1) return (IMP)dx_objc_forward_stret;
+    if (mode == 2) return (IMP)dx_objc_forward_fpret;
+    return (IMP)unrecognized;
+}
+
+IMP dx_objc_lookup(id *receiver_slot, SEL sel, Class cls, int mode) {
+    return objc_lookup_impl(receiver_slot, sel, cls, mode, 0);
 }
 
 /* ---- image loading (called by the loader) -------------------------------- */
@@ -1061,14 +1128,18 @@ static Method d_class_getClassMethod(Class cls, SEL sel) {
 }
 DX_FN(class_getClassMethod);
 
-void dx_objc_msgForward(void);
 static IMP d_class_getMethodImplementation(Class cls, SEL sel) {
     if (!cls || !sel) return NULL;
     IMP imp = class_lookup_imp(cls, sel);
-    return imp ? imp : (IMP)unrecognized;
+    return imp ? imp : (IMP)dx_objc_forward;
 }
 DX_FN(class_getMethodImplementation);
-DX_EXPORT("_class_getMethodImplementation_stret", d_class_getMethodImplementation);
+static IMP d_class_getMethodImplementation_stret(Class cls, SEL sel) {
+    if (!cls || !sel) return NULL;
+    IMP imp = class_lookup_imp(cls, sel);
+    return imp ? imp : (IMP)dx_objc_forward_stret;
+}
+DX_FN(class_getMethodImplementation_stret);
 static char d_class_respondsToSelector(Class cls, SEL sel) {
     return cls && sel && class_lookup_imp(cls, sel) != NULL;
 }
@@ -1272,14 +1343,86 @@ static struct ivar **d_class_copyIvarList(Class cls, unsigned *count) {
     return out;
 }
 DX_FN(class_copyIvarList);
+enum ivar_ownership { IVAR_UNKNOWN, IVAR_UNRETAINED, IVAR_STRONG, IVAR_WEAK };
+
+/* An Objective-C 2.0 ivar layout is a NUL-terminated byte stream describing
+ * pointer-sized slots starting from the declaring class's aligned instance
+ * start. Each byte's high nibble skips unowned slots and low nibble marks
+ * owned (strong or weak) slots. */
+static int layout_marks(const uint8_t *layout, size_t slot) {
+    if (!layout) return 0;
+    for (unsigned char run; (run = *layout++) != 0;) {
+        size_t skip = run >> 4, scan = run & 15;
+        if (slot < skip) return 0;
+        slot -= skip;
+        if (slot < scan) return 1;
+        slot -= scan;
+    }
+    return 0;
+}
+
+static enum ivar_ownership ownership_for_ivar(Class cls, struct ivar *iv) {
+    if (!cls || !iv || !iv->offset) return IVAR_UNRETAINED;
+    for (Class c = cls; c; c = c->superclass) {
+        REALIZED(c);
+        struct class_rw *rw = RW(c);
+        const struct class_ro *ro = rw->ro;
+        struct ivar_list *list = ro->ivars;
+        for (uint32_t i = 0; list && i < list->count; i++) {
+            struct ivar *entry = (struct ivar *)((char *)&list->first + i * list->entsize);
+            if (entry != iv) continue;
+            if (iv->size < sizeof(void *)) return IVAR_UNRETAINED;
+            size_t slide = rw->instance_size > ro->instance_size
+                               ? (size_t)(rw->instance_size - ro->instance_size)
+                               : 0;
+            size_t start = ((size_t)ro->instance_start + slide + sizeof(void *) - 1) & ~(sizeof(void *) - 1);
+            if (*iv->offset < 0 || (size_t)*iv->offset < start)
+                return (ro->flags & RO_IS_ARR) ? IVAR_UNRETAINED : IVAR_UNKNOWN;
+            size_t displacement = (size_t)*iv->offset - start;
+            if (displacement % sizeof(void *)) return IVAR_UNRETAINED;
+            size_t slot = displacement / sizeof(void *);
+            if (layout_marks(ro->ivar_layout, slot)) return IVAR_STRONG;
+            if (layout_marks(ro->weak_ivar_layout, slot)) return IVAR_WEAK;
+            return (ro->flags & RO_IS_ARR) ? IVAR_UNRETAINED : IVAR_UNKNOWN;
+        }
+    }
+    return IVAR_UNRETAINED;
+}
+
 static id d_object_getIvar(id obj, struct ivar *iv) {
-    return obj && iv && iv->offset ? *(id *)((char *)obj + *iv->offset) : NULL;
+    if (!obj || !iv || !iv->offset) return NULL;
+    id *slot = (id *)((char *)obj + *iv->offset);
+    if (ownership_for_ivar(objc_class_of(obj), iv) == IVAR_WEAK)
+        return dx_objc_autorelease(dx_objc_load_weak_retained((void **)slot));
+    return *slot;
 }
 DX_FN(object_getIvar);
+
+static void object_set_ivar_impl(id obj, struct ivar *iv, id value, int assume_strong) {
+    if (!obj || !iv || !iv->offset) return;
+    id *slot = (id *)((char *)obj + *iv->offset);
+    enum ivar_ownership ownership = ownership_for_ivar(objc_class_of(obj), iv);
+    if (ownership == IVAR_UNKNOWN) ownership = assume_strong ? IVAR_STRONG : IVAR_UNRETAINED;
+    if (ownership == IVAR_WEAK) {
+        dx_objc_store_weak((void **)slot, value);
+    } else if (ownership == IVAR_STRONG) {
+        id previous = *slot;
+        if (previous == value) return;
+        dx_objc_retain(value);
+        *slot = value;
+        dx_objc_release(previous);
+    } else {
+        *slot = value;
+    }
+}
 static void d_object_setIvar(id obj, struct ivar *iv, id value) {
-    if (obj && iv && iv->offset) *(id *)((char *)obj + *iv->offset) = value;
+    object_set_ivar_impl(obj, iv, value, 0);
 }
 DX_FN(object_setIvar);
+static void d_object_setIvarWithStrongDefault(id obj, struct ivar *iv, id value) {
+    object_set_ivar_impl(obj, iv, value, 1);
+}
+DX_FN(object_setIvarWithStrongDefault);
 static void *d_object_getIndexedIvars(id obj) {
     if (!obj) return NULL;
     Class c = objc_class_of(obj);
@@ -1287,12 +1430,29 @@ static void *d_object_getIndexedIvars(id obj) {
 }
 DX_FN(object_getIndexedIvars);
 static struct ivar *d_object_getInstanceVariable(id obj, const char *name, void **out) {
-    if (!obj) return NULL;
+    if (!obj || !name) {
+        if (out) *out = NULL;
+        return NULL;
+    }
     struct ivar *iv = find_ivar(objc_class_of(obj), name);
-    if (iv && out && iv->offset) *out = *(void **)((char *)obj + *iv->offset);
+    if (out) *out = iv ? d_object_getIvar(obj, iv) : NULL;
     return iv;
 }
 DX_FN(object_getInstanceVariable);
+static struct ivar *d_object_setInstanceVariable(id obj, const char *name, void *value) {
+    if (!obj || !name) return NULL;
+    struct ivar *iv = find_ivar(objc_class_of(obj), name);
+    if (iv) object_set_ivar_impl(obj, iv, (id)value, 0);
+    return iv;
+}
+DX_FN(object_setInstanceVariable);
+static struct ivar *d_object_setInstanceVariableWithStrongDefault(id obj, const char *name, void *value) {
+    if (!obj || !name) return NULL;
+    struct ivar *iv = find_ivar(objc_class_of(obj), name);
+    if (iv) object_set_ivar_impl(obj, iv, (id)value, 1);
+    return iv;
+}
+DX_FN(object_setInstanceVariableWithStrongDefault);
 
 /* class_addIvar: only before objc_registerClassPair */
 static char d_class_addIvar(Class cls, const char *name, size_t size, uint8_t align_log2, const char *types) {
@@ -1465,24 +1625,121 @@ struct method_description {
     SEL name;
     const char *types;
 };
-static struct method_description d_protocol_getMethodDescription(struct protocol *p, SEL sel, char required,
-                                                                 char instance) {
-    struct method_description d = {NULL, NULL};
-    if (!p) return d;
+static struct method_description *d_protocol_copyMethodDescriptionList(struct protocol *p,
+    char required, char instance, unsigned *out_count) {
+    if (out_count) *out_count = 0;
+    if (!p) return NULL;
     void *raw = instance ? (required ? p->instance_methods : p->opt_instance_methods)
                          : (required ? p->class_methods : p->opt_class_methods);
     struct mlist *l = convert_methods(raw);
-    for (int i = 0; l && i < l->count; i++)
+    if (!l || l->count <= 0) {
+        free(l);
+        return NULL;
+    }
+    unsigned n = (unsigned)l->count;
+    struct method_description *out = calloc((size_t)n + 1, sizeof(*out));
+    if (out) {
+        for (unsigned i = 0; i < n; i++)
+            out[i] = (struct method_description){l->m[i].name, l->m[i].types};
+        if (out_count) *out_count = n;
+    }
+    free(l);
+    return out;
+}
+DX_FN(protocol_copyMethodDescriptionList);
+
+static struct method_description d_protocol_getMethodDescription(struct protocol *p, SEL sel, char required,
+                                                                 char instance) {
+    struct method_description d = {NULL, NULL};
+    if (!p || !sel) return d;
+    void *raw = instance ? (required ? p->instance_methods : p->opt_instance_methods)
+                         : (required ? p->class_methods : p->opt_class_methods);
+    struct mlist *l = convert_methods(raw);
+    for (int i = 0; l && i < l->count; i++) {
         if (l->m[i].name == sel) {
             d.name = sel;
             d.types = l->m[i].types;
+            break;
         }
+    }
     free(l);
     for (uintptr_t i = 0; !d.name && p->protocols && i < p->protocols->count; i++)
         d = d_protocol_getMethodDescription(p->protocols->list[i], sel, required, instance);
     return d;
 }
 DX_FN(protocol_getMethodDescription);
+
+static struct property_list *protocol_properties(struct protocol *p, char required, char instance) {
+    if (!p || !required) return NULL;
+    if (instance) return p->instance_properties;
+    if (p->size >= offsetof(struct protocol, class_properties) + sizeof(p->class_properties))
+        return p->class_properties;
+    return NULL;
+}
+static struct property **d_protocol_copyPropertyList2(struct protocol *p, unsigned *out_count,
+                                                      char required, char instance) {
+    if (out_count) *out_count = 0;
+    struct property_list *pl = protocol_properties(p, required, instance);
+    if (!pl || !pl->count) return NULL;
+    unsigned n = pl->count;
+    struct property **out = malloc(((size_t)n + 1) * sizeof(*out));
+    if (!out) return NULL;
+    for (unsigned i = 0; i < n; i++)
+        out[i] = (struct property *)((char *)&pl->first + i * pl->entsize);
+    out[n] = NULL;
+    if (out_count) *out_count = n;
+    return out;
+}
+DX_FN(protocol_copyPropertyList2);
+static struct property **d_protocol_copyPropertyList(struct protocol *p, unsigned *out_count) {
+    return d_protocol_copyPropertyList2(p, out_count, 1, 1);
+}
+DX_FN(protocol_copyPropertyList);
+static struct property *d_protocol_getProperty(struct protocol *p, const char *name,
+                                               char required, char instance) {
+    if (!p || !name || !required) return NULL;
+    struct property_list *pl = protocol_properties(p, required, instance);
+    for (uint32_t i = 0; pl && i < pl->count; i++) {
+        struct property *prop = (struct property *)((char *)&pl->first + i * pl->entsize);
+        if (prop->name && !strcmp(prop->name, name)) return prop;
+    }
+    for (uintptr_t i = 0; p->protocols && i < p->protocols->count; i++) {
+        struct property *prop = d_protocol_getProperty(p->protocols->list[i], name, required, instance);
+        if (prop) return prop;
+    }
+    return NULL;
+}
+DX_FN(protocol_getProperty);
+static struct protocol **d_protocol_copyProtocolList(struct protocol *p, unsigned *out_count) {
+    if (out_count) *out_count = 0;
+    if (!p || !p->protocols || !p->protocols->count) return NULL;
+    size_t n = (size_t)p->protocols->count;
+    struct protocol **out = malloc((n + 1) * sizeof(*out));
+    if (!out) return NULL;
+    memcpy(out, p->protocols->list, n * sizeof(*out));
+    out[n] = NULL;
+    if (out_count) *out_count = (unsigned)n;
+    return out;
+}
+DX_FN(protocol_copyProtocolList);
+static struct protocol **d_objc_copyProtocolList(unsigned *out_count) {
+    if (out_count) *out_count = 0;
+    pthread_mutex_lock(&dx_objc_lock);
+    size_t n = protocol_count;
+    if (!n) {
+        pthread_mutex_unlock(&dx_objc_lock);
+        return NULL;
+    }
+    struct protocol **out = malloc((n + 1) * sizeof(*out));
+    if (out) {
+        memcpy(out, protocol_table, n * sizeof(*out));
+        out[n] = NULL;
+        if (out_count) *out_count = (unsigned)n;
+    }
+    pthread_mutex_unlock(&dx_objc_lock);
+    return out;
+}
+DX_FN(objc_copyProtocolList);
 
 /* ---- class pairs ---- */
 static Class d_objc_allocateClassPair(Class super, const char *name, size_t extra) {
@@ -1534,8 +1791,8 @@ DX_EXPORT("_objc_msgSendSuper_stret", dx_objc_msgSendSuper_stret);
 DX_EXPORT("_objc_msgSendSuper2_stret", dx_objc_msgSendSuper2_stret);
 DX_EXPORT("_method_invoke", dx_method_invoke);
 DX_EXPORT("_method_invoke_stret", dx_method_invoke_stret);
-DX_EXPORT("__objc_msgForward", unrecognized);
-DX_EXPORT("__objc_msgForward_stret", unrecognized_stret);
+DX_EXPORT("__objc_msgForward", dx_objc_forward);
+DX_EXPORT("__objc_msgForward_stret", dx_objc_forward_stret);
 
 /* ---- start-up ---- */
 void dx_objc_arc_init(void);
@@ -1565,6 +1822,9 @@ __attribute__((constructor(101))) static void runtime_init(void) {
     SEL_resolveInstanceMethod = sel_intern("resolveInstanceMethod:");
     SEL_resolveClassMethod = sel_intern("resolveClassMethod:");
     SEL_forwardingTargetForSelector = sel_intern("forwardingTargetForSelector:");
+    SEL_methodSignatureForSelector = sel_intern("methodSignatureForSelector:");
+    SEL_forwardInvocation = sel_intern("forwardInvocation:");
+    SEL_doesNotRecognizeSelector = sel_intern("doesNotRecognizeSelector:");
     SEL_respondsToSelector = sel_intern("respondsToSelector:");
     SEL_isKindOfClass = sel_intern("isKindOfClass:");
     SEL_retainCount = sel_intern("retainCount");
@@ -1624,11 +1884,37 @@ static IMP d_imp_implementationWithBlock(id block) {
 }
 DX_FN(imp_implementationWithBlock);
 
-static const char *d_class_getIvarLayout(Class cls) {
-    (void)cls;
-    return NULL;
+static const uint8_t *d_class_getIvarLayout(Class cls) {
+    if (!cls) return NULL;
+    REALIZED(cls);
+    return RW(cls)->ro->ivar_layout;
 }
 DX_FN(class_getIvarLayout);
+
+static const uint8_t *d_class_getWeakIvarLayout(Class cls) {
+    if (!cls) return NULL;
+    REALIZED(cls);
+    return RW(cls)->ro->weak_ivar_layout;
+}
+DX_FN(class_getWeakIvarLayout);
+
+static void d_class_setIvarLayout(Class cls, const uint8_t *layout) {
+    if (!cls) return;
+    REALIZED(cls);
+    struct class_rw *rw = RW(cls);
+    if ((rw->flags & RW_DYNAMIC) && !(rw->flags & RW_REGISTERED))
+        ((struct class_ro *)rw->ro)->ivar_layout = layout;
+}
+DX_FN(class_setIvarLayout);
+
+static void d_class_setWeakIvarLayout(Class cls, const uint8_t *layout) {
+    if (!cls) return;
+    REALIZED(cls);
+    struct class_rw *rw = RW(cls);
+    if ((rw->flags & RW_DYNAMIC) && !(rw->flags & RW_REGISTERED))
+        ((struct class_ro *)rw->ro)->weak_ivar_layout = layout;
+}
+DX_FN(class_setWeakIvarLayout);
 
 static const char **d_objc_copyClassNamesForImage(const char *image, unsigned *out_count) {
     if (out_count) *out_count = 0;
