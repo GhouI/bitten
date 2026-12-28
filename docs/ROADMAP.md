@@ -19,8 +19,10 @@ shaders translated from Metal source ([DECISIONS.md](DECISIONS.md)). It is
 off unless asked for. What is left before it is what programs get:
 
 1. **The rest of compiled libraries.** `tools/metal/air.py` translates the
-   shaders of a `.metallib`, but not its function constants, arrays of
-   textures, argument encoders and SIMD group functions.
+   shaders of a `.metallib`, but not arrays of textures, argument encoders,
+   tessellation, function tables, or functions of four threads together
+   (`quad_*`). A SIMD group has one thread, so `simd_shuffle` has nobody to
+   ask.
 2. **A real card.** It has been run on Mesa's processor driver alone, so
    speed and other drivers' behaviour are not known.
 3. **Presenting** a drawable without copying it through the processor.

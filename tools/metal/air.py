@@ -705,7 +705,7 @@ class Constants:
         for line in re.findall(r'^declare .*$', ll, re.M):
             name = signature(line)[1]
             if '@' + name + '(' in code:
-                code += definition(line, declared) + '\n'
+                code += (definition(line, declared) if name.startswith('air.') else line) + '\n'
         code += '\n'.join(d for n, d in declared.items() if n + '(' in code and not re.search(r'^declare .*%s\(' % re.escape(n), code, re.M)) + '\n' + self.ASKS
         if re.search(r'^declare .*@(?!llvm\.)', code, re.M):
             raise Unsupported('function constants made with ' + re.search(r'^declare .*@(?!llvm\.)([\w.$]+)', code, re.M)[1])
@@ -1015,6 +1015,9 @@ def compile_library(modules, out, clang):
             except llvmir.Unsupported as why:
                 complain(e.name, why)
                 continue
+            except Exception as why:             # a fault of the translator's own: the other functions are still of use
+                complain(e.name, '%s in translate.py: %s' % (type(why).__name__, why))
+                continue
             source.written(out, e.name, code, lines)
             done.append(e)
 
@@ -1022,7 +1025,9 @@ def compile_library(modules, out, clang):
         paths = [os.path.join(out, 'f%d%s' % (i, x)) for x in ('.bc', '.ll', '.gpu.ll')]
         with open(paths[0], 'wb') as f:
             f.write(bitcode)
-        subprocess.run([clang, '-S', '-emit-llvm', '-x', 'ir', paths[0], '-o', paths[1], '-w'], check=True)
+        if subprocess.run([clang, '-S', '-emit-llvm', '-x', 'ir', paths[0], '-o', paths[1], '-w']).returncode:
+            complain('module %d' % i, 'what clang cannot read')
+            continue
         ll, declared = re.sub(r'^ +#dbg_.*\n', '', open(paths[1]).read(), flags=re.M), {}
         nodes = {m[1]: m[2] for m in re.finditer(r'^!(\d+) = (?:distinct )?!\{(.*)\}$', ll, re.M)}
         constants = Constants(ll, i, nodes)
@@ -1039,9 +1044,12 @@ def compile_library(modules, out, clang):
             except Unsupported as why:
                 complain(names, why)
                 continue
-            natives.append(os.path.join(out, 'f%d.set.ll' % i))
-            with open(natives[-1], 'w') as f:
-                f.write(set_up)
+            native = os.path.join(out, 'f%d.set.o' % i)
+            r = subprocess.run([clang, '-O1', '-fPIC', '-w', '-c', '-x', 'ir', '-', '-o', native], input=set_up, capture_output=True, text=True)
+            if r.returncode:
+                complain(names, r.stderr)
+                continue
+            natives.append(native)
             given.append(constants)
         try:                                 # calls within calls, each written out, can come to more than there is time for
             r = subprocess.run([clang] + FLAGS + ['-S', '-emit-llvm', '-x', 'ir', '-', '-o', paths[2]], input=prepared(ll, found, declared),
@@ -1068,5 +1076,5 @@ def compile_library(modules, out, clang):
         ''.join('    {"%s", %s, %d},\n' % (c.names[n][5:], c.names[n], size) for c, n, size in values),
         ''.join('    {"%s", &%s, 1},\n' % (c.flags[g[0]][5:], c.flags[g[0]]) for c in given for g in c.given))
     text += 'void bn_constants_set(void) {\n%s}\n' % ''.join('    %s();\n' % n for c in given for n in c.setters())
-    subprocess.run([clang, '-O1', '-fPIC', '-shared', '-nostdlib', '-w', '-x', 'c', '-', '-x', 'ir', *natives, '-o', os.path.join(out, 'shaders.so')],
+    subprocess.run([clang, '-O1', '-fPIC', '-shared', '-nostdlib', '-w', '-x', 'c', '-', '-x', 'none', *natives, '-o', os.path.join(out, 'shaders.so')],
                    input=text, text=True, check=True)
