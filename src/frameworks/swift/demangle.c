@@ -1783,6 +1783,16 @@ static proto_ref resolve_proto(struct resolver *R, const struct node *n) {
         print_node(&b, n);
         const void *p = find_by_name(sb_take(&b), SW_CTX_PROTOCOL);
         free(b.s);
+        if (!p && n->kids[0]->kind == NK_MODULE) {
+            /* One declared @objc in Swift has no Swift descriptor, only an
+             * Objective-C protocol under the old mangling of its name. */
+            RT(const void *(*)(const char *), getproto, "_objc_getProtocol");
+            const char *module = n->kids[0]->text, *name = n->kids[1]->text;
+            char old[512];
+            if (snprintf(old, sizeof old, "_TtP%zu%s%zu%s_", strlen(module), module, strlen(name), name) < (int)sizeof old)
+                p = getproto ? getproto(old) : NULL;
+            if (p) return (proto_ref)p | PROTO_OBJC;
+        }
         if (!p) rfail(R, n, "no protocol with this name is loaded");
         return (proto_ref)p;
     }

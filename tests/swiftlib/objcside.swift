@@ -13,6 +13,9 @@ final class Owner { var n = 1 }
 
 private var key: UInt8 = 0
 
+@objc protocol Watching { func seen() }
+final class Watcher: Watching { func seen() {} }
+
 @_silgen_name("swl_objcside_all") public func objcSideAll() -> Int {
   var bad = 0
   // associated objects go with their owner
@@ -35,6 +38,9 @@ private var key: UInt8 = 0
     _destroyWeak(slot)
     slot.deallocate()
   }
+  // the type of an @objc protocol declared in Swift, asked for by name
+  if String(describing: (any Watching).self) != "Watching" { bad |= 32 }
+  if (Watcher() as Any) as? any Watching == nil { bad |= 64 }
   // many plain objects: no side state, nothing to clear
   for _ in 0..<10_000 { _ = Owner() }
   return bad
