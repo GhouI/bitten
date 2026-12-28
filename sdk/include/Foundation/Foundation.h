@@ -429,6 +429,8 @@ __attribute__((swift_bridge("Swift.Dictionary")))
 @property (readonly, copy) NSArray<KeyType> *allKeys;
 @property (readonly, copy) NSArray<ObjectType> *allValues;
 - (BOOL)isEqualToDictionary:(NSDictionary<KeyType, ObjectType> *)other;
+- (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile;
+- (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically;
 - (void)enumerateKeysAndObjectsUsingBlock:(void (^)(KeyType key, ObjectType obj, BOOL *stop))block;
 - (NSEnumerator<KeyType> *)keyEnumerator;
 - (NSEnumerator<ObjectType> *)objectEnumerator;
@@ -2048,6 +2050,15 @@ Class NSClassFromString(NSString *name);
 SEL NSSelectorFromString(NSString *name);
 
 /* ---- time zones and formatters (NSFormatters.m) ---- */
+typedef NS_ENUM(NSInteger, NSTimeZoneNameStyle) {
+    NSTimeZoneNameStyleStandard,
+    NSTimeZoneNameStyleShortStandard,
+    NSTimeZoneNameStyleDaylightSaving,
+    NSTimeZoneNameStyleShortDaylightSaving,
+    NSTimeZoneNameStyleGeneric,
+    NSTimeZoneNameStyleShortGeneric
+};
+@class NSLocale;
 __attribute__((swift_bridge("Foundation.TimeZone")))
 @interface NSTimeZone : NSObject <NSCopying>
 + (nullable instancetype)timeZoneWithName:(NSString *)tzName;
@@ -2063,6 +2074,14 @@ __attribute__((swift_bridge("Foundation.TimeZone")))
 - (NSInteger)secondsFromGMTForDate:(NSDate *)aDate;
 - (nullable NSString *)abbreviationForDate:(NSDate *)aDate;
 - (BOOL)isDaylightSavingTimeForDate:(NSDate *)aDate;
+- (NSTimeInterval)daylightSavingTimeOffsetForDate:(NSDate *)aDate;
+- (nullable NSDate *)nextDaylightSavingTimeTransitionAfterDate:(NSDate *)aDate;
+- (nullable NSString *)localizedName:(NSTimeZoneNameStyle)style locale:(nullable NSLocale *)locale;
++ (void)resetSystemTimeZone;
+@property (class, readonly, copy) NSArray<NSString *> *knownTimeZoneNames;
+@property (readonly, getter=isDaylightSavingTime) BOOL daylightSavingTime;
+@property (readonly) NSTimeInterval daylightSavingTimeOffset;
+@property (nullable, readonly, copy) NSDate *nextDaylightSavingTimeTransition;
 @end
 
 NS_SWIFT_NAME(Formatter)

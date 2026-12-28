@@ -512,11 +512,11 @@ $(QUARTZCORE): $(QC_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
 # QuartzCore tests, like the AppKit ones.
 TEST_QC     := $(wildcard tests/quartzcore/*.m)
 TEST_QCBINS := $(if $(HAVE_MACHO),$(patsubst tests/quartzcore/%.m,$(BUILD)/tests/quartzcore/%,$(TEST_QC)))
-$(BUILD)/tests/quartzcore/%: tests/quartzcore/%.m $(QUARTZCORE) $(wildcard sdk/include/*/*.h)
+$(BUILD)/tests/quartzcore/%: tests/quartzcore/%.m $(QUARTZCORE) $(APPKIT) $(wildcard sdk/include/*/*.h)
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) $(FW_CFLAGS) -O1 -c -o $@.o $<
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
-	    -L$(BUILD)/sdk -lSystem $(FOUNDATION) $(QUARTZCORE) -o $@ $@.o
+	    -L$(BUILD)/sdk -lSystem $(FOUNDATION) $(QUARTZCORE) $(APPKIT) -o $@ $@.o
 
 # ---- Swift libraries above Foundation ------------------------------------------
 # Apple's Swift-only libraries that use Foundation's Swift API, so they are

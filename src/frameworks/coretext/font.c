@@ -186,11 +186,23 @@ static struct ct_font *d_CTFontCreateWithName(Ref name, CGFloat size, const CGAf
 }
 DX_FN(CTFontCreateWithName);
 
-/* kCTFontUIFontUser... : all the UI fonts are the system font. */
+/* The UI fonts are the system font in a few sizes and two weights, but for
+ * the user's fixed-pitch one. */
 static struct ct_font *d_CTFontCreateUIFontForLanguage(uint32_t type, CGFloat size, Ref language) {
-    bool mono = type == 1 || type == 2;                 /* user fixed pitch */
-    struct ttf *face = ct_face_for_name(mono ? "Menlo" : ".AppleSystemUIFont");
-    return ct_font_new(face, size > 0 ? size : 13, NULL, konst(mono ? "Menlo-Regular" : ".AppleSystemUIFont"));
+    enum {
+        FIXED_PITCH = 1, EMPHASIZED = 3, SMALL = 4, SMALL_EMPHASIZED = 5, MINI = 6, MINI_EMPHASIZED = 7,
+        UTILITY_TITLE = 17, ALERT_HEADER = 18, DETAIL = 19, DETAIL_EMPHASIZED = 20, SMALL_TOOLBAR = 22, TOOL_TIP = 25,
+    };
+    bool fixed = type == FIXED_PITCH;
+    bool bold = type == EMPHASIZED || type == SMALL_EMPHASIZED || type == MINI_EMPHASIZED || type == ALERT_HEADER ||
+                type == DETAIL_EMPHASIZED;
+    bool mini = type == MINI || type == MINI_EMPHASIZED;
+    bool small = type == SMALL || type == SMALL_EMPHASIZED || type == UTILITY_TITLE || type == DETAIL ||
+                 type == DETAIL_EMPHASIZED || type == SMALL_TOOLBAR || type == TOOL_TIP;
+    struct ttf *face = ct_face_for_name(fixed ? "Menlo" : ".AppleSystemUIFont");
+    if (bold && face) face = ct_face_variant(face, 700, false);
+    return ct_font_new(face, size > 0 ? size : mini ? 9 : small ? 11 : 13, NULL,
+                       bold ? NULL : konst(fixed ? "Menlo-Regular" : ".AppleSystemUIFont"));
 }
 DX_FN(CTFontCreateUIFontForLanguage);
 

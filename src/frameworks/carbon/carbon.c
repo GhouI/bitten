@@ -266,6 +266,9 @@ static CFTypeRef d_TISCopyCurrentKeyboardLayoutInputSource(void) { return copy_u
 DX_FN(TISCopyCurrentKeyboardLayoutInputSource);
 static CFTypeRef d_TISCopyCurrentKeyboardInputSource(void) { return copy_us_source(); }
 DX_FN(TISCopyCurrentKeyboardInputSource);
+/* No input method replaces the keyboard layout. */
+static CFTypeRef d_TISCopyInputMethodKeyboardLayoutOverride(void) { return NULL; }
+DX_FN(TISCopyInputMethodKeyboardLayoutOverride);
 static CFTypeRef d_TISCopyCurrentASCIICapableKeyboardLayoutInputSource(void) { return copy_us_source(); }
 DX_FN(TISCopyCurrentASCIICapableKeyboardLayoutInputSource);
 static CFTypeRef d_TISCopyCurrentASCIICapableKeyboardInputSource(void) { return copy_us_source(); }

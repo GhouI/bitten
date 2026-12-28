@@ -27,6 +27,13 @@ NSString *const NSLocaleGroupingSeparator = @"kCFLocaleGroupingSeparatorKey";
 NSString *const NSLocaleUsesMetricSystem = @"kCFLocaleUsesMetricSystemKey";
 NSString *const NSLocaleMeasurementSystem = @"kCFLocaleMeasurementSystemKey";
 
+NSNotificationName const NSCurrentLocaleDidChangeNotification = @"kCFLocaleCurrentLocaleDidChangeNotification";
+const CFStringRef kCFLocaleCurrentLocaleDidChangeNotification = (CFStringRef)@"kCFLocaleCurrentLocaleDidChangeNotification";
+CFStringRef CFLocaleCopyDisplayNameForPropertyValue(CFLocaleRef locale, CFStringRef key, CFStringRef value) {
+    NSLocale *l = [NSLocale localeWithLocaleIdentifier:(__bridge NSString *)CFLocaleGetIdentifier(locale)];
+    return (__bridge_retained CFStringRef)[l displayNameForKey:(__bridge NSString *)key value:(__bridge NSString *)value];
+}
+
 @implementation NSLocale (Foundation)
 static const char k_locale_ident;
 + (instancetype)localeWithLocaleIdentifier:(NSString *)ident { return [[self alloc] initWithLocaleIdentifier:ident]; }

@@ -11,6 +11,7 @@
 
 extern char **environ;
 
+@class UTType;
 @implementation NSRunningApplication {
   @public
     pid_t _pid;
@@ -122,6 +123,24 @@ extern char **environ;
     return nil;
 }
 - (NSURL *)URLForApplicationToOpenURL:(NSURL *)url { return nil; }
+- (NSURL *)URLForApplicationToOpenContentType:(UTType *)type { return nil; }
+- (NSArray<NSURL *> *)URLsForApplicationsToOpenContentType:(UTType *)type { return @[]; }
+/* Which program opens what is the desktop's to say, not changed from here. */
+static void refuse(void (^completion)(NSError *)) {
+    if (!completion) return;
+    NSError *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3328 /* NSFeatureUnsupportedError */
+                                     userInfo:@{NSLocalizedDescriptionKey : @"The default application can’t be changed."}];
+    dispatch_async(dispatch_get_main_queue(), ^{ completion(error); });
+}
+- (void)setDefaultApplicationAtURL:(NSURL *)app toOpenContentType:(UTType *)type completionHandler:(void (^)(NSError *))completion {
+    refuse(completion);
+}
+- (void)setDefaultApplicationAtURL:(NSURL *)app toOpenURLsWithScheme:(NSString *)scheme completionHandler:(void (^)(NSError *))completion {
+    refuse(completion);
+}
+- (void)setDefaultApplicationAtURL:(NSURL *)app toOpenContentTypeOfFileAtURL:(NSURL *)file completionHandler:(void (^)(NSError *))completion {
+    refuse(completion);
+}
 - (NSArray<NSURL *> *)URLsForApplicationsToOpenURL:(NSURL *)url { return @[]; }
 - (NSString *)fullPathForApplication:(NSString *)appName { return nil; }
 - (NSRunningApplication *)frontmostApplication { return [NSRunningApplication currentApplication]; }

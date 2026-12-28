@@ -150,13 +150,3 @@ static const void *d_SCPreferencesCreate(const void *alloc, const void *name, co
     return NULL;
 }
 DX_FN(SCPreferencesCreate);
-static const void *d_SCDynamicStoreCreate(const void *alloc, const void *name, void *cb, void *ctx) {
-    (void)alloc; (void)name; (void)cb; (void)ctx;
-    return NULL;
-}
-DX_FN(SCDynamicStoreCreate);
-static const void *d_SCDynamicStoreCopyValue(const void *store, const void *key) {
-    (void)store; (void)key;
-    return NULL;
-}
-DX_FN(SCDynamicStoreCopyValue);

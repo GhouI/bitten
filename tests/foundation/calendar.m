@@ -93,6 +93,14 @@ int main(void) {
         CHECK([cal ordinalityOfUnit:0 inUnit:NSCalendarUnitYear forDate:leapMar1] == NSNotFound);
         CHECK([cal ordinalityOfUnit:(NSCalendarUnitDay | NSCalendarUnitMonth) inUnit:NSCalendarUnitYear forDate:leapMar1] == NSNotFound);
     }
+        NSTimeZone *paris = [NSTimeZone timeZoneWithName:@"Europe/Paris"];
+        NSDate *summer = [NSDate dateWithTimeIntervalSince1970:1688169600], *winter = [NSDate dateWithTimeIntervalSince1970:1704067200];
+        CHECK([paris daylightSavingTimeOffsetForDate:summer] == 3600 && [paris daylightSavingTimeOffsetForDate:winter] == 0);
+        CHECK([paris nextDaylightSavingTimeTransitionAfterDate:summer].timeIntervalSince1970 == 1698541200); /* 29 October, 1:00 UTC */
+        CHECK(![[NSTimeZone timeZoneForSecondsFromGMT:0] nextDaylightSavingTimeTransitionAfterDate:summer]);
+        CHECK([[NSTimeZone knownTimeZoneNames] containsObject:@"Europe/Paris"]);
+        CHECK([paris localizedName:NSTimeZoneNameStyleStandard locale:[NSLocale localeWithLocaleIdentifier:@"en_US"]].length);
+
     puts("calendar ok");
     return 0;
 }
