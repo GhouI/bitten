@@ -1009,6 +1009,20 @@ static const char kMainKey;
                                                                             object:self userInfo:nil]];
     [self _post:NSApplicationDidBecomeActiveNotification];
 }
+/* The files named on the command line, which AppKit opens at launch. "-key
+ * value" pairs are defaults, not files. */
+- (NSArray<NSURL *> *)_bn_launchDocuments {
+    NSMutableArray *documents = [NSMutableArray array];
+    NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
+    for (NSUInteger i = 1; i < arguments.count; i++) {
+        if ([arguments[i] hasPrefix:@"-"]) {
+            if (i + 1 < arguments.count && ![arguments[i + 1] hasPrefix:@"-"]) i++;
+        } else if ([NSFileManager.defaultManager fileExistsAtPath:arguments[i]]) {
+            [documents addObject:[NSURL fileURLWithPath:arguments[i]]];
+        }
+    }
+    return documents;
+}
 - (void)finishLaunching {
     if (_launched) return;
     _launched = YES;
@@ -1018,6 +1032,8 @@ static const char kMainKey;
     if ([_delegate respondsToSelector:@selector(applicationWillFinishLaunching:)])
         [_delegate applicationWillFinishLaunching:n];
     [self _post:NSApplicationWillFinishLaunchingNotification];
+    NSArray<NSURL *> *documents = [self _bn_launchDocuments];
+    [self _bn_openURLs:documents];
     n = [NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification object:self userInfo:nil];
     if ([_delegate respondsToSelector:@selector(applicationDidFinishLaunching:)])
         [_delegate applicationDidFinishLaunching:n];
@@ -1026,8 +1042,8 @@ static const char kMainKey;
     if ([sb respondsToSelector:@selector(_bn_layout)])
         ((void (*)(id, SEL))objc_msgSend)(sb, @selector(_bn_layout));
     [self activate];
-    BOOL shouldUntitled = YES;
-    if ([_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)])
+    BOOL shouldUntitled = !documents.count;
+    if (shouldUntitled && [_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)])
         shouldUntitled = ((BOOL (*)(id, SEL, id))objc_msgSend)(_delegate, @selector(applicationShouldOpenUntitledFile:), self);
     if (shouldUntitled && [_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)])
         ((BOOL (*)(id, SEL, id))objc_msgSend)(_delegate, @selector(applicationOpenUntitledFile:), self);
