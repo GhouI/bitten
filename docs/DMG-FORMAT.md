@@ -38,7 +38,7 @@ Regular-file and symlink paths matched in both trees. The one differing symlink 
 
 ## Known gaps
 
-- An APFS-only image exits nonzero with `APFS images are not supported yet`.
+- APFS volumes are read when they are not encrypted.
 - Encrypted or segmented UDIF, legacy resource-fork-only UDIF maps, other partition schemes, and plain HFS are unsupported. UDIF and GPT checksums are currently unchecked. The reader uses the filesystem state on disk without journal replay.
 - HFS+ directory hard links, BSD special files, and an extents overflow tree that needs its own overflow extents return an error. Extraction restores ordinary permission bits. Ownership, special permission bits, ACLs, Finder metadata, ordinary resource forks, and general extended attributes are outside the extraction scope.
 - A destination collision or invalid image can leave entries that were extracted earlier in the run.
