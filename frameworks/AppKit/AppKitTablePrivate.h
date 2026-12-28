@@ -109,6 +109,7 @@ static inline SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKin
 - (id)_bn_valueOf:(NSTableColumn *)c row:(NSInteger)row;
 - (BOOL)_bn_ask:(SEL)q column:(NSTableColumn *)c row:(NSInteger)row otherwise:(BOOL)otherwise;
 - (BOOL)_bn_isSourceList;
+- (CGFloat)_bn_sideInset;
 - (CGFloat)_bn_topOf:(NSInteger)row;
 - (BOOL)_bn_isGroup:(NSInteger)row;
 - (void)_bn_setUp;

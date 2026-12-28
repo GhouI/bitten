@@ -276,8 +276,8 @@ NSString *const NSOutlineViewColumnDidResizeNotification = @"NSOutlineViewColumn
 - (NSRect)frameOfOutlineCellAtRow:(NSInteger)row {
     if (![self _bn_showsOutlineCell:row]) return NSZeroRect;
     NSRect r = [self rectOfRow:row], c = [self rectOfColumn:[self _bn_outlineColumn]];
-    CGFloat x = c.origin.x + [self _bn_indentOf:row];
-    if (self._bn_isSourceList && [self _bn_isGroup:row]) x = NSMaxX(r) - 24;
+    CGFloat side = self._bn_sideInset, x = MAX(c.origin.x, side) + [self _bn_indentOf:row];
+    if (side && [self _bn_isGroup:row]) x = NSMaxX(r) - side - 16;
     return NSMakeRect(x + 2, r.origin.y + floor((r.size.height - 14) / 2), 14, 14);
 }
 - (NSInteger)_bn_outlineColumn {
