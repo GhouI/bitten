@@ -2,9 +2,11 @@
 # Run every built Mach-O test under mrun.
 set -u
 cd "$(dirname "$0")/.."
+# The appkit tests expect the built-in 1440x900 display, not the host's X server.
+export BITTEN_DISPLAY=browser
 B=${BUILD:-build}
 fail=0; n=0
-for t in "$B"/tests/c/* "$B"/tests/objc/* "$B"/tests/foundation/* "$B"/tests/appkit/* "$B"/tests/usernotifications/* "$B"/tests/quartzcore/* "$B"/tests/metal/* "$B"/tests/media/* "$B"/tests/go/* "$B"/tests/swift/* "$B"/tests/swiftlib/*; do
+for t in "$B"/tests/c/* "$B"/tests/cxx/* "$B"/tests/objc/* "$B"/tests/foundation/* "$B"/tests/appkit/* "$B"/tests/usernotifications/* "$B"/tests/quartzcore/* "$B"/tests/metal/* "$B"/tests/media/* "$B"/tests/go/* "$B"/tests/swift/* "$B"/tests/swiftlib/*; do
     case "$t" in *.o|*.lib|*'*') continue;; esac
     [ -x "$t" ] || continue
     n=$((n+1))

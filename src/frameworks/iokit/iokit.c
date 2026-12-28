@@ -342,6 +342,57 @@ DX_FN(IOPSGetProvidingPowerSourceType);
 static double d_IOPSGetTimeRemainingEstimate(void) { return on_ac() ? -2.0 : -1.0; } /* unlimited / unknown */
 DX_FN(IOPSGetTimeRemainingEstimate);
 
+static uint64_t fnv1a_mix(uint64_t h, const void *data, size_t n) {
+    const unsigned char *p = data;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ULL;
+    return h;
+}
+
+static uint64_t limited_power_state(void) { return on_ac() ? 1u : 0u; }
+
+static uint64_t power_sources_fingerprint(void) {
+    uint64_t acc = on_ac() ? 14695981039346656037ULL : (14695981039346656037ULL ^ 1ULL);
+    DIR *d = opendir(power_root());
+    if (!d) return acc;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char dir[512], type[32] = "", v[64] = "";
+        snprintf(dir, sizeof dir, "%s/%s", power_root(), e->d_name);
+        if (!read_line(dir, "type", type, sizeof type)) continue;
+        uint64_t entry = 14695981039346656037ULL;
+        entry = fnv1a_mix(entry, e->d_name, strlen(e->d_name));
+        entry = fnv1a_mix(entry, type, strlen(type));
+        if (!strcmp(type, "Mains")) {
+            if (read_line(dir, "online", v, sizeof v)) entry = fnv1a_mix(entry, v, strlen(v));
+        } else if (!strcmp(type, "Battery")) {
+            if (read_line(dir, "present", v, sizeof v)) entry = fnv1a_mix(entry, v, strlen(v));
+            if (read_line(dir, "capacity", v, sizeof v)) entry = fnv1a_mix(entry, v, strlen(v));
+            if (read_line(dir, "status", v, sizeof v)) entry = fnv1a_mix(entry, v, strlen(v));
+        }
+        acc ^= entry;
+    }
+    closedir(d);
+    return acc;
+}
+
+static void *iops_create_notification(uint64_t (*probe)(void), void (*callback)(void *), void *context) {
+    if (!callback) return NULL;
+    typedef void *(*create_source_fn)(uint64_t (*)(void), void (*)(void *), void *);
+    create_source_fn create = (create_source_fn)dx_global_lookup("__bn_runloop_source_on_change");
+    return create ? create(probe, callback, context) : NULL;
+}
+
+static void *d_IOPSNotificationCreateRunLoopSource(void (*callback)(void *), void *context) {
+    return iops_create_notification(power_sources_fingerprint, callback, context);
+}
+DX_FN(IOPSNotificationCreateRunLoopSource);
+
+static void *d_IOPSCreateLimitedPowerNotification(void (*callback)(void *), void *context) {
+    return iops_create_notification(limited_power_state, callback, context);
+}
+DX_FN(IOPSCreateLimitedPowerNotification);
+
 /* ---- power management assertions ---- */
 
 static uint32_t next_assertion = 1;
@@ -434,11 +485,6 @@ DX_FN(IOConnectCallMethod);
 
 static struct cf_dict *d_IOPSCopyExternalPowerAdapterDetails(void) { return NULL; }
 DX_FN(IOPSCopyExternalPowerAdapterDetails);
-static void *d_IOPSNotificationCreateRunLoopSource(void *cb, void *ctx) {
-    (void)cb; (void)ctx;
-    return NULL;
-}
-DX_FN(IOPSNotificationCreateRunLoopSource);
 
 static void *d_IOHIDEventSystemClientCreate(const void *alloc) { (void)alloc; return NULL; }
 DX_FN(IOHIDEventSystemClientCreate);

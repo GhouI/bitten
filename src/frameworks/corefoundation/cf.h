@@ -34,6 +34,8 @@ enum cf_type {
     CF_SEC_CODE, CF_SEC_TRANSFORM, CF_SEC_ACCESS_CONTROL,
     /* ImageIO (coregraphics/imagesource.c) */
     CF_CG_IMAGE_SOURCE,
+    /* Carbon Pasteboard Manager (carbon/pasteboard.c) */
+    CF_PASTEBOARD,
     CF_READ_STREAM,
     CF_URL_ENUMERATOR,
     CF_TYPE_COUNT

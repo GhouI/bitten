@@ -25,15 +25,28 @@
 #define PTHREAD_PROCESS_PRIVATE 2
 #define PTHREAD_SCOPE_SYSTEM 1
 #define PTHREAD_SCOPE_PROCESS 2
+#define PTHREAD_INHERIT_SCHED 1
+#define PTHREAD_EXPLICIT_SCHED 2
+#define PTHREAD_CANCEL_DISABLE 0x00
+#define PTHREAD_CANCEL_ENABLE 0x01
+#define PTHREAD_CANCEL_ASYNCHRONOUS 0x00
+#define PTHREAD_CANCEL_DEFERRED 0x02
+#define PTHREAD_CANCELED ((void *)1)
 
 __BEGIN_DECLS
 int pthread_create(pthread_t *restrict, const pthread_attr_t *restrict, void *(*)(void *), void *restrict);
 int pthread_join(pthread_t, void **);
 int pthread_detach(pthread_t);
+int pthread_cancel(pthread_t);
+int pthread_setcancelstate(int, int *);
+int pthread_setcanceltype(int, int *);
+void pthread_testcancel(void);
 void pthread_exit(void *) __dead2;
 pthread_t pthread_self(void);
 int pthread_equal(pthread_t, pthread_t);
 int pthread_kill(pthread_t, int);
+int pthread_getschedparam(pthread_t, int *restrict, struct sched_param *restrict);
+int pthread_setschedparam(pthread_t, int, const struct sched_param *);
 int pthread_once(pthread_once_t *, void (*)(void));
 int pthread_main_np(void);
 int pthread_is_threaded_np(void);
@@ -52,6 +65,12 @@ int pthread_attr_getstacksize(const pthread_attr_t *restrict, size_t *restrict);
 int pthread_attr_setstacksize(pthread_attr_t *, size_t);
 int pthread_attr_setguardsize(pthread_attr_t *, size_t);
 int pthread_attr_setscope(pthread_attr_t *, int);
+int pthread_attr_getinheritsched(const pthread_attr_t *restrict, int *restrict);
+int pthread_attr_setinheritsched(pthread_attr_t *, int);
+int pthread_attr_getschedpolicy(const pthread_attr_t *restrict, int *restrict);
+int pthread_attr_setschedpolicy(pthread_attr_t *, int);
+int pthread_attr_getschedparam(const pthread_attr_t *restrict, struct sched_param *restrict);
+int pthread_attr_setschedparam(pthread_attr_t *restrict, const struct sched_param *restrict);
 int pthread_attr_set_qos_class_np(pthread_attr_t *, qos_class_t, int);
 int pthread_set_qos_class_self_np(qos_class_t, int);
 int pthread_mutex_init(pthread_mutex_t *restrict, const pthread_mutexattr_t *restrict);
