@@ -203,6 +203,7 @@ static const char k_laidOut;
              options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | (inside ? NSTrackingAssumeInside : 0)
                owner:owner
             userInfo:nil];
+    objc_setAssociatedObject(a, "BNTrackingData", [NSValue valueWithPointer:data], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [self addTrackingArea:a];
     return (NSInteger)(__bridge void *)a;
 }

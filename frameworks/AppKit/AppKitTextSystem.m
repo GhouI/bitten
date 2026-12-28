@@ -298,7 +298,11 @@ static NSTextInputContext *current_context;
     return self;
 }
 - (NSTextStorage *)textStorage { return _textStorage; }
-- (void)setTextStorage:(NSTextStorage *)s { _textStorage = s; }
+- (void)setTextStorage:(NSTextStorage *)s {
+    _textStorage = s;
+    for (NSTextContainer *c in _containers)
+        if (s) [c.textView _bn_setTextStorage:s];
+}
 /* Moves this layout manager, and with it its text views, to other text. */
 - (void)replaceTextStorage:(NSTextStorage *)s {
     NSLayoutManager *keep = self; /* the storage holds its layout managers */
@@ -529,6 +533,13 @@ static NSTextInputContext *current_context;
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return _selectable; }
 - (NSTextStorage *)textStorage { return _storage; }
+- (void)_bn_setTextStorage:(NSTextStorage *)s {
+    if (s == _storage) return;
+    _storage = s;
+    _marked = NSMakeRange(NSNotFound, 0);
+    _typingUndo = nil;
+    [self _bn_storageEdited];
+}
 /* The text changed, by this view or by the program. */
 - (void)_bn_storageEdited {
     NSUInteger n = _storage.length;

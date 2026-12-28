@@ -103,6 +103,11 @@ int main(void) {
         tv.selectedRange = NSMakeRange(5, 0);
         [lines replaceCharactersInRange:NSMakeRange(2, 3) withString:@""];
         CHECK(tv.selectedRange.location == 2);
+        NSTextStorage *other = [[NSTextStorage alloc] initWithString:@"x"];
+        [lm replaceTextStorage:other];
+        CHECK(tv.textStorage == other && [tv.string isEqualToString:@"x"] && tv.selectedRange.location == 1);
+        [tv insertText:@"y"];
+        CHECK([other.string isEqualToString:@"xy"] && [lines.string isEqualToString:@"ty"] && !lines.layoutManagers.count);
         NSTextView *plain = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
         CHECK([plain.textStorage isKindOfClass:[NSTextStorage class]]);
 
