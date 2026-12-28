@@ -133,7 +133,11 @@ template<class R, int N, class F> BN_FN constexpr vec<R, N> bn_each(F f) {
 }
 
 /* Division by zero has some value on a GPU; on this processor it traps. */
+#ifdef BN_GPU
+template<class V> BN_FN V bn_nonzero(V v) { return v; }
+#else
 template<class V> BN_FN V bn_nonzero(V v) { return v | (V)((v == 0) & 1); }
+#endif
 template<class T, class V> BN_FN V bn_divide(V a, V b) {
     if constexpr (bn_num<T>::integer) return a / bn_nonzero(b);
     else return a / b;
@@ -402,6 +406,38 @@ BN_FN float bn_sinpi(float x) { return __builtin_sinf(x * 3.14159265358979323846
 BN_FN float bn_cospi(float x) { return __builtin_cosf(x * 3.14159265358979323846f); }
 BN_FN float bn_tanpi(float x) { return __builtin_tanf(x * 3.14159265358979323846f); }
 BN_FN float bn_powr(float x, float y) { return __builtin_powf(x, y); }
+#ifdef BN_GPU
+/* A GPU's own is for x above 0 only. */
+BN_FN float bn_pow(float x, float y) {
+    float r = __builtin_powf(__builtin_fabsf(x), y);
+    if (x < 0) r = __builtin_roundevenf(y) != y ? __builtin_nanf("") : __builtin_roundevenf(y * 0.5f) != y * 0.5f ? -r : r;
+    return y == 0 ? 1.0f : r;
+}
+#else
+#define bn_pow __builtin_powf
+#endif
+BN_FN float bn_bits_float(uint i) { float f; __builtin_memcpy(&f, &i, 4); return f; }
+BN_FN uint bn_float_bits(float f) { uint i; __builtin_memcpy(&i, &f, 4); return i; }
+#ifdef BN_GPU
+BN_FN float bn_nextafter(float x, float y) {
+    uint i = bn_float_bits(x);
+    if (x != x || y != y) return x + y;
+    if (x == y) return y;
+    if (x == 0) return bn_bits_float((bn_float_bits(y) & 0x80000000u) | 1);
+    return bn_bits_float((x < y) == (x > 0) ? i + 1 : i - 1);
+}
+BN_FN float bn_frexp(float x, int &e) {
+    uint i = bn_float_bits(x);
+    int low = 0;
+    if (!(i & 0x7f800000u)) i = bn_float_bits(x * 0x1p25f), low = 25;     /* a small number without its leading bit */
+    if (!(i & 0x7fffffffu) || (i & 0x7f800000u) == 0x7f800000u) { e = 0; return x; }
+    e = int(i >> 23 & 255) - 126 - low;
+    return bn_bits_float((i & 0x807fffffu) | 0x3f000000u);
+}
+#else
+#define bn_nextafter __builtin_nextafterf
+BN_FN float bn_frexp(float x, int &e) { return __builtin_frexpf(x, &e); }
+#endif
 BN_FN float bn_fdim(float x, float y) { return x > y ? x - y : 0.0f; }
 
 BN_F1(floor, __builtin_floorf(x), BN_WRAP(__builtin_elementwise_floor(x)))
@@ -419,8 +455,8 @@ BN_F1E(asinh, __builtin_asinhf) BN_F1E(acosh, __builtin_acoshf) BN_F1E(atanh, __
 BN_F1E(exp, __builtin_expf) BN_F1E(exp2, __builtin_exp2f) BN_F1E(exp10, bn_exp10)
 BN_F1E(log, __builtin_logf) BN_F1E(log2, __builtin_log2f) BN_F1E(log10, __builtin_log10f)
 BN_F1E(sinpi, bn_sinpi) BN_F1E(cospi, bn_cospi) BN_F1E(tanpi, bn_tanpi)
-BN_F2E(pow, __builtin_powf) BN_F2E(atan2, __builtin_atan2f) BN_F2E(fmod, __builtin_fmodf)
-BN_F2E(copysign, __builtin_copysignf) BN_F2E(nextafter, __builtin_nextafterf)
+BN_F2E(pow, bn_pow) BN_F2E(atan2, __builtin_atan2f) BN_F2E(fmod, __builtin_fmodf)
+BN_F2E(copysign, __builtin_copysignf) BN_F2E(nextafter, bn_nextafter)
 BN_F2E(powr, bn_powr) BN_F2E(fdim, bn_fdim)
 BN_F2E(fmin, __builtin_fminf) BN_F2E(fmax, __builtin_fmaxf)
 
@@ -440,12 +476,21 @@ template<class T, BN_SCALAR(T, float)> BN_FN constexpr T bn_choose(bool c, T a, 
 template<class T, int N> BN_FN constexpr vec<T, N> bn_choose(vec<bool, N> c, vec<T, N> a, vec<T, N> b) { return BN_EACH(T, N, c[i] ? a[i] : b[i]); }
 
 /* The other one when one is not a number, which programs count on: clamp(NAN, 0, 1) is 0. */
+#ifdef BN_GPU
+template<class T> struct bn_less { static BN_FN T min(T a, T b) { return __builtin_elementwise_min(a, b); } static BN_FN T max(T a, T b) { return __builtin_elementwise_max(a, b); } };
+template<class T, int N> struct bn_less<vec<T, N>> {
+    typedef vec<T, N> V;
+    static BN_FN V min(V a, V b) { return V::bn_make(__builtin_elementwise_min(a.bn_v, b.bn_v)); }
+    static BN_FN V max(V a, V b) { return V::bn_make(__builtin_elementwise_max(a.bn_v, b.bn_v)); }
+};
+#else
 template<class T> struct bn_less { static BN_FN T min(T a, T b) { return a <= b || b != b ? a : b; } static BN_FN T max(T a, T b) { return a >= b || b != b ? a : b; } };
 template<class T, int N> struct bn_less<vec<T, N>> {
     typedef vec<T, N> V;
     static BN_FN V min(V a, V b) { return V::bn_make((a.bn_v <= b.bn_v) | (b.bn_v != b.bn_v) ? a.bn_v : b.bn_v); }
     static BN_FN V max(V a, V b) { return V::bn_make((a.bn_v >= b.bn_v) | (b.bn_v != b.bn_v) ? a.bn_v : b.bn_v); }
 };
+#endif
 BN_FLOATS(BN_FORMULA2, min, bn_less<decltype(x)>::min(x, y))
 BN_FLOATS(BN_FORMULA2, max, bn_less<decltype(x)>::max(x, y))
 BN_INTS(BN_FORMULA2, min, bn_less<decltype(x)>::min(x, y))
@@ -519,7 +564,7 @@ BN_FLOATS(BN_SIGN, , )
     BN_FN T modf(T x, T &whole) { whole = trunc(x); return x - whole; } \
     BN_FN T sincos(T x, T &c) { c = cos(x); return sin(x); }
 BN_FLOATS(BN_REFS, , )
-BN_FN float frexp(float x, int &e) { return __builtin_frexpf(x, &e); }
+BN_FN float frexp(float x, int &e) { return bn_frexp(x, e); }
 template<int N> BN_FN vec<float, N> frexp(vec<float, N> x, vec<int, N> &e) { return BN_EACH(float, N, frexp(x[i], e[i])); }
 BN_FN float ldexp(float x, int e) { return __builtin_ldexpf(x, e); }
 template<int N> BN_FN vec<float, N> ldexp(vec<float, N> x, vec<int, N> e) { return BN_EACH(float, N, ldexp(x[i], e[i])); }
@@ -647,14 +692,25 @@ template<class T, class F> BN_FN T bn_atomic_update(T *p, F f) {
     do n = f(o); while (!__atomic_compare_exchange(p, &o, &n, true, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED));
     return o;
 }
-#define BN_ATOMIC(name, e) \
+#ifdef BN_GPU
+/* The operation itself where a GPU has it. */
+#define BN_ATOMIC(name, e, builtin) \
+    template<class A, class B> BN_FN BN_AT(A) name(A *p, B b, memory_order) { \
+        BN_AT(A) v = b; \
+        if constexpr (bn_num<BN_AT(A)>::integer) return builtin((BN_AT(A) *)&p->bn_a, v, __ATOMIC_RELAXED); \
+        else return bn_atomic_update((BN_AT(A) *)&p->bn_a, [=](BN_AT(A) o) __attribute__((always_inline)) { return BN_AT(A)(e); }); \
+    }
+#else
+#define BN_ATOMIC(name, e, builtin) \
     template<class A, class B> BN_FN BN_AT(A) name(A *p, B b, memory_order) { \
         BN_AT(A) v = b; \
         return bn_atomic_update((BN_AT(A) *)&p->bn_a, [=](BN_AT(A) o) __attribute__((always_inline)) { return BN_AT(A)(e); }); \
     }
-BN_ATOMIC(atomic_fetch_add_explicit, o + v) BN_ATOMIC(atomic_fetch_sub_explicit, o - v)
-BN_ATOMIC(atomic_fetch_min_explicit, v < o ? v : o) BN_ATOMIC(atomic_fetch_max_explicit, o < v ? v : o)
-BN_ATOMIC(atomic_fetch_and_explicit, o &v) BN_ATOMIC(atomic_fetch_or_explicit, o | v) BN_ATOMIC(atomic_fetch_xor_explicit, o ^ v)
+#endif
+BN_ATOMIC(atomic_fetch_add_explicit, o + v, __atomic_fetch_add) BN_ATOMIC(atomic_fetch_sub_explicit, o - v, __atomic_fetch_sub)
+BN_ATOMIC(atomic_fetch_min_explicit, v < o ? v : o, __atomic_fetch_min) BN_ATOMIC(atomic_fetch_max_explicit, o < v ? v : o, __atomic_fetch_max)
+BN_ATOMIC(atomic_fetch_and_explicit, o &v, __atomic_fetch_and) BN_ATOMIC(atomic_fetch_or_explicit, o | v, __atomic_fetch_or)
+BN_ATOMIC(atomic_fetch_xor_explicit, o ^ v, __atomic_fetch_xor)
 
 /* A SIMD group here is one thread. */
 #define BN_SIMD(name) template<class T> BN_FN T name(T v) { return v; }
@@ -803,13 +859,23 @@ template<> struct bn_is_option<gradient3d> { static constexpr bool ok = true; };
 template<> struct bn_is_option<gradientcube> { static constexpr bool ok = true; };
 #define BN_OPT(O) typename bn_if<bn_is_option<O>::ok, int>::type = 0
 
-BN_FN bn_f4 bn_sample(const bn_tex *t, sampler s, bn_f4 at, bn_i4 off, const bn_options &o) {
-    return o.how == 0 ? bn_image_sample(t, s.bn_s, at, off, o.bias, o.min_lod)
-         : o.how == 1 ? bn_image_sample_level(t, s.bn_s, at, off, o.level)
-                      : bn_image_sample_grad(t, s.bn_s, at, off, o.dx, o.dy, o.min_lod);
+/* What the renderer has to be told of a texture: all of its place, or its shape as well. */
+#define BN_SHAPE(type, depth, kind, access) (uint(type) | uint(depth) << 4 | uint(kind) << 5 | (access) << 8)
+#ifdef BN_GPU
+#define BN_THIS bn_shape, bn_t
+#define BN_PASS shape, t
+#else
+#define BN_IMAGE const bn_tex *t
+#define BN_THIS bn_t
+#define BN_PASS t
+#endif
+BN_FN bn_f4 bn_sample(BN_IMAGE, sampler s, bn_f4 at, bn_i4 off, const bn_options &o) {
+    return o.how == 0 ? bn_image_sample(BN_PASS, s.bn_s, at, off, o.bias, o.min_lod)
+         : o.how == 1 ? bn_image_sample_level(BN_PASS, s.bn_s, at, off, o.level)
+                      : bn_image_sample_grad(BN_PASS, s.bn_s, at, off, o.dx, o.dy, o.min_lod);
 }
-BN_FN float bn_compare(const bn_tex *t, sampler s, bn_f4 at, bn_i4 off, float ref, const bn_options &o) {
-    return o.how == 0 ? bn_image_compare(t, s.bn_s, at, off, ref, o.bias, o.min_lod) : bn_image_compare_level(t, s.bn_s, at, off, ref, o.level);
+BN_FN float bn_compare(BN_IMAGE, sampler s, bn_f4 at, bn_i4 off, float ref, const bn_options &o) {
+    return o.how == 0 ? bn_image_compare(BN_PASS, s.bn_s, at, off, ref, o.bias, o.min_lod) : bn_image_compare_level(BN_PASS, s.bn_s, at, off, ref, o.level);
 }
 
 /* One texture class for all shapes: C is the coordinates' type, I the
@@ -818,77 +884,84 @@ BN_FN float bn_compare(const bn_tex *t, sampler s, bn_f4 at, bn_i4 off, float re
 template<class T, access A, class C, class I, class F, bool Array, bool D, int Type> struct bn_texture {
     typedef typename conditional<D, T, vec<T, 4>>::type R;
     const bn_tex *bn_t;
+    static constexpr uint bn_shape = BN_SHAPE(Type, D, bn_num<T>::integer ? T(-1) < T(0) ? 1 : 2 : 0, uint(A));
     static BN_FN R bn_ret(bn_f4 v) { if constexpr (D) return T(v[0]); else return bn_texel<T>(v); }
 
-    BN_FN uint get_width(uint lod = 0) const { return bn_image_size(bn_t, 0, lod); }
-    BN_FN uint get_height(uint lod = 0) const { return bn_image_size(bn_t, 1, lod); }
-    BN_FN uint get_depth(uint lod = 0) const { return bn_image_size(bn_t, 2, lod); }
-    BN_FN uint get_array_size() const { return bn_image_size(bn_t, 3, 0) / (Type == BN_TEX_CUBE_ARRAY ? 6 : 1); }
-    BN_FN uint get_num_mip_levels() const { return bn_image_size(bn_t, 4, 0); }
-    BN_FN uint get_num_samples() const { return bn_image_size(bn_t, 5, 0); }
+    BN_FN uint get_width(uint lod = 0) const { return bn_image_size(BN_THIS, 0, lod); }
+    BN_FN uint get_height(uint lod = 0) const { return bn_image_size(BN_THIS, 1, lod); }
+    BN_FN uint get_depth(uint lod = 0) const { return bn_image_size(BN_THIS, 2, lod); }
+    BN_FN uint get_array_size() const { return bn_image_size(BN_THIS, 3, 0) / (Type == BN_TEX_CUBE_ARRAY ? 6 : 1); }
+    BN_FN uint get_num_mip_levels() const { return bn_image_size(BN_THIS, 4, 0); }
+    BN_FN uint get_num_samples() const { return bn_image_size(BN_THIS, 5, 0); }
     BN_FN void fence() const {}
 
     /* with coordinates alone */
-    BN_FN R sample(sampler s, C c) const { static_assert(!Array, "an array texture's sample takes a layer"); return bn_ret(bn_sample(bn_t, s, bn_at(c, 0), bn_i4{}, bn_options())); }
-    BN_FN R sample(sampler s, C c, F off) const { static_assert(!Array, "layer"); return bn_ret(bn_sample(bn_t, s, bn_at(c, 0), bn_offset(off), bn_options())); }
-    template<class O, BN_OPT(O)> BN_FN R sample(sampler s, C c, O a, F off = F(0)) const { bn_options o; bn_option(o, a); return bn_ret(bn_sample(bn_t, s, bn_at(c, 0), bn_offset(off), o)); }
-    template<class O, class P, BN_OPT(O), BN_OPT(P)> BN_FN R sample(sampler s, C c, O a, P b, F off = F(0)) const { bn_options o; bn_option(o, a); bn_option(o, b); return bn_ret(bn_sample(bn_t, s, bn_at(c, 0), bn_offset(off), o)); }
+    BN_FN R sample(sampler s, C c) const { static_assert(!Array, "an array texture's sample takes a layer"); return bn_ret(bn_sample(BN_THIS, s, bn_at(c, 0), bn_i4{}, bn_options())); }
+    BN_FN R sample(sampler s, C c, F off) const { static_assert(!Array, "layer"); return bn_ret(bn_sample(BN_THIS, s, bn_at(c, 0), bn_offset(off), bn_options())); }
+    template<class O, BN_OPT(O)> BN_FN R sample(sampler s, C c, O a, F off = F(0)) const { bn_options o; bn_option(o, a); return bn_ret(bn_sample(BN_THIS, s, bn_at(c, 0), bn_offset(off), o)); }
+    template<class O, class P, BN_OPT(O), BN_OPT(P)> BN_FN R sample(sampler s, C c, O a, P b, F off = F(0)) const { bn_options o; bn_option(o, a); bn_option(o, b); return bn_ret(bn_sample(BN_THIS, s, bn_at(c, 0), bn_offset(off), o)); }
     /* with a layer */
-    template<class L, typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN R sample(sampler s, C c, L layer) const { return bn_ret(bn_sample(bn_t, s, bn_at(c, float(layer)), bn_i4{}, bn_options())); }
-    template<class L, typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN R sample(sampler s, C c, L layer, F off) const { return bn_ret(bn_sample(bn_t, s, bn_at(c, float(layer)), bn_offset(off), bn_options())); }
-    template<class L, class O, BN_OPT(O), typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN R sample(sampler s, C c, L layer, O a, F off = F(0)) const { bn_options o; bn_option(o, a); return bn_ret(bn_sample(bn_t, s, bn_at(c, float(layer)), bn_offset(off), o)); }
-    template<class L, class O, class P, BN_OPT(O), BN_OPT(P), typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN R sample(sampler s, C c, L layer, O a, P b, F off = F(0)) const { bn_options o; bn_option(o, a); bn_option(o, b); return bn_ret(bn_sample(bn_t, s, bn_at(c, float(layer)), bn_offset(off), o)); }
+    template<class L, typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN R sample(sampler s, C c, L layer) const { return bn_ret(bn_sample(BN_THIS, s, bn_at(c, float(layer)), bn_i4{}, bn_options())); }
+    template<class L, typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN R sample(sampler s, C c, L layer, F off) const { return bn_ret(bn_sample(BN_THIS, s, bn_at(c, float(layer)), bn_offset(off), bn_options())); }
+    template<class L, class O, BN_OPT(O), typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN R sample(sampler s, C c, L layer, O a, F off = F(0)) const { bn_options o; bn_option(o, a); return bn_ret(bn_sample(BN_THIS, s, bn_at(c, float(layer)), bn_offset(off), o)); }
+    template<class L, class O, class P, BN_OPT(O), BN_OPT(P), typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN R sample(sampler s, C c, L layer, O a, P b, F off = F(0)) const { bn_options o; bn_option(o, a); bn_option(o, b); return bn_ret(bn_sample(BN_THIS, s, bn_at(c, float(layer)), bn_offset(off), o)); }
 
     /* depth comparisons */
-    BN_FN T sample_compare(sampler s, C c, float ref) const { static_assert(!Array, "layer"); return T(bn_compare(bn_t, s, bn_at(c, 0), bn_i4{}, ref, bn_options())); }
-    BN_FN T sample_compare(sampler s, C c, float ref, F off) const { static_assert(!Array, "layer"); return T(bn_compare(bn_t, s, bn_at(c, 0), bn_offset(off), ref, bn_options())); }
-    template<class O, BN_OPT(O)> BN_FN T sample_compare(sampler s, C c, float ref, O a, F off = F(0)) const { bn_options o; bn_option(o, a); return T(bn_compare(bn_t, s, bn_at(c, 0), bn_offset(off), ref, o)); }
-    template<class L, typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN T sample_compare(sampler s, C c, L layer, float ref) const { return T(bn_compare(bn_t, s, bn_at(c, float(layer)), bn_i4{}, ref, bn_options())); }
-    template<class L, typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN T sample_compare(sampler s, C c, L layer, float ref, F off) const { return T(bn_compare(bn_t, s, bn_at(c, float(layer)), bn_offset(off), ref, bn_options())); }
-    template<class L, class O, BN_OPT(O), typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN T sample_compare(sampler s, C c, L layer, float ref, O a, F off = F(0)) const { bn_options o; bn_option(o, a); return T(bn_compare(bn_t, s, bn_at(c, float(layer)), bn_offset(off), ref, o)); }
+    BN_FN T sample_compare(sampler s, C c, float ref) const { static_assert(!Array, "layer"); return T(bn_compare(BN_THIS, s, bn_at(c, 0), bn_i4{}, ref, bn_options())); }
+    BN_FN T sample_compare(sampler s, C c, float ref, F off) const { static_assert(!Array, "layer"); return T(bn_compare(BN_THIS, s, bn_at(c, 0), bn_offset(off), ref, bn_options())); }
+    template<class O, BN_OPT(O)> BN_FN T sample_compare(sampler s, C c, float ref, O a, F off = F(0)) const { bn_options o; bn_option(o, a); return T(bn_compare(BN_THIS, s, bn_at(c, 0), bn_offset(off), ref, o)); }
+    template<class L, typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN T sample_compare(sampler s, C c, L layer, float ref) const { return T(bn_compare(BN_THIS, s, bn_at(c, float(layer)), bn_i4{}, ref, bn_options())); }
+    template<class L, typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN T sample_compare(sampler s, C c, L layer, float ref, F off) const { return T(bn_compare(BN_THIS, s, bn_at(c, float(layer)), bn_offset(off), ref, bn_options())); }
+    template<class L, class O, BN_OPT(O), typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN T sample_compare(sampler s, C c, L layer, float ref, O a, F off = F(0)) const { bn_options o; bn_option(o, a); return T(bn_compare(BN_THIS, s, bn_at(c, float(layer)), bn_offset(off), ref, o)); }
 
     /* gathers */
-    BN_FN vec<T, 4> gather(sampler s, C c, F off = F(0), component k = component::x) const { static_assert(!Array, "layer"); return bn_texel<T>(bn_image_gather(bn_t, s.bn_s, bn_at(c, 0), bn_offset(off), uint(k))); }
-    template<class L, typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN vec<T, 4> gather(sampler s, C c, L layer, F off = F(0), component k = component::x) const { return bn_texel<T>(bn_image_gather(bn_t, s.bn_s, bn_at(c, float(layer)), bn_offset(off), uint(k))); }
-    BN_FN vec<T, 4> gather_compare(sampler s, C c, float ref, F off = F(0)) const { static_assert(!Array, "layer"); return bn_texel<T>(bn_image_gather_compare(bn_t, s.bn_s, bn_at(c, 0), bn_offset(off), ref)); }
-    template<class L, typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN vec<T, 4> gather_compare(sampler s, C c, L layer, float ref, F off = F(0)) const { return bn_texel<T>(bn_image_gather_compare(bn_t, s.bn_s, bn_at(c, float(layer)), bn_offset(off), ref)); }
+    BN_FN vec<T, 4> gather(sampler s, C c, F off = F(0), component k = component::x) const { static_assert(!Array, "layer"); return bn_texel<T>(bn_image_gather(BN_THIS, s.bn_s, bn_at(c, 0), bn_offset(off), uint(k))); }
+    template<class L, typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN vec<T, 4> gather(sampler s, C c, L layer, F off = F(0), component k = component::x) const { return bn_texel<T>(bn_image_gather(BN_THIS, s.bn_s, bn_at(c, float(layer)), bn_offset(off), uint(k))); }
+    BN_FN vec<T, 4> gather_compare(sampler s, C c, float ref, F off = F(0)) const { static_assert(!Array, "layer"); return bn_texel<T>(bn_image_gather_compare(BN_THIS, s.bn_s, bn_at(c, 0), bn_offset(off), ref)); }
+    template<class L, typename bn_if<Array && bn_num<L>::ok, int>::type = 0> BN_FN vec<T, 4> gather_compare(sampler s, C c, L layer, float ref, F off = F(0)) const { return bn_texel<T>(bn_image_gather_compare(BN_THIS, s.bn_s, bn_at(c, float(layer)), bn_offset(off), ref)); }
 
-    BN_FN float calculate_clamped_lod(sampler s, C c) const { return bn_image_lod(bn_t, s.bn_s, bn_at(c, 0), 1); }
-    BN_FN float calculate_unclamped_lod(sampler s, C c) const { return bn_image_lod(bn_t, s.bn_s, bn_at(c, 0), 0); }
+    BN_FN float calculate_clamped_lod(sampler s, C c) const { return bn_image_lod(BN_THIS, s.bn_s, bn_at(c, 0), 1); }
+    BN_FN float calculate_unclamped_lod(sampler s, C c) const { return bn_image_lod(BN_THIS, s.bn_s, bn_at(c, 0), 0); }
 
     /* texels by number: (coord, lod), or (coord, layer, lod) */
     static constexpr bool Cube = Type == BN_TEX_CUBE, CubeArray = Type == BN_TEX_CUBE_ARRAY;
     BN_FN R read(I c, uint lod = 0) const {
-        if constexpr (Array) return bn_ret(bn_image_read(bn_t, bn_iat(c, lod), 0));
-        else if constexpr (Cube) return bn_ret(bn_image_read(bn_t, bn_iat(c, lod), 0));
-        else return bn_ret(bn_image_read(bn_t, bn_iat(c, 0), lod));
+        if constexpr (Array) return bn_ret(bn_image_read(BN_THIS, bn_iat(c, lod), 0));
+        else if constexpr (Cube) return bn_ret(bn_image_read(BN_THIS, bn_iat(c, lod), 0));
+        else return bn_ret(bn_image_read(BN_THIS, bn_iat(c, 0), lod));
     }
     BN_FN R read(I c, uint layer, uint lod) const {
-        if constexpr (CubeArray) return bn_ret(bn_image_read(bn_t, bn_iat(c, layer + 6 * lod), 0));
-        else return bn_ret(bn_image_read(bn_t, bn_iat(c, layer), lod));
+        if constexpr (CubeArray) return bn_ret(bn_image_read(BN_THIS, bn_iat(c, layer + 6 * lod), 0));
+        else return bn_ret(bn_image_read(BN_THIS, bn_iat(c, layer), lod));
     }
-    BN_FN R read(I c, uint face, uint layer, uint lod) const { return bn_ret(bn_image_read(bn_t, bn_iat(c, face + 6 * layer), lod)); }
+    BN_FN R read(I c, uint face, uint layer, uint lod) const { return bn_ret(bn_image_read(BN_THIS, bn_iat(c, face + 6 * layer), lod)); }
     BN_FN void write(vec<T, 4> v, I c, uint lod = 0) const {
-        if constexpr (Array || Cube) bn_image_write(bn_t, bn_iat(c, lod), 0, bn_untexel(v));
-        else bn_image_write(bn_t, bn_iat(c, 0), lod, bn_untexel(v));
+        if constexpr (Array || Cube) bn_image_write(BN_THIS, bn_iat(c, lod), 0, bn_untexel(v));
+        else bn_image_write(BN_THIS, bn_iat(c, 0), lod, bn_untexel(v));
     }
     BN_FN void write(vec<T, 4> v, I c, uint layer, uint lod) const {
-        if constexpr (CubeArray) bn_image_write(bn_t, bn_iat(c, layer + 6 * lod), 0, bn_untexel(v));
-        else bn_image_write(bn_t, bn_iat(c, layer), lod, bn_untexel(v));
+        if constexpr (CubeArray) bn_image_write(BN_THIS, bn_iat(c, layer + 6 * lod), 0, bn_untexel(v));
+        else bn_image_write(BN_THIS, bn_iat(c, layer), lod, bn_untexel(v));
     }
 
-#define BN_TEX_ATOMIC(name, f) \
+#ifdef BN_GPU
+#define BN_TEX_ATOMIC(name, f, number) \
+    BN_FN vec<T, 4> name(I c, vec<T, 4> v) const { return vec<T, 4>(T(bn_image_atomic(BN_THIS, bn_iat(c, 0), number, uint(v.x))), T(0), T(0), T(0)); } \
+    BN_FN vec<T, 4> name(I c, uint layer, vec<T, 4> v) const { return vec<T, 4>(T(bn_image_atomic(BN_THIS, bn_iat(c, layer), number, uint(v.x))), T(0), T(0), T(0)); }
+#else
+#define BN_TEX_ATOMIC(name, f, number) \
     BN_FN vec<T, 4> name(I c, vec<T, 4> v) const { return bn_atomic_at(bn_iat(c, 0), [=](_atomic<T> *p) { return f(p, v.x, memory_order_relaxed); }); } \
     BN_FN vec<T, 4> name(I c, uint layer, vec<T, 4> v) const { return bn_atomic_at(bn_iat(c, layer), [=](_atomic<T> *p) { return f(p, v.x, memory_order_relaxed); }); }
     template<class G> BN_FN vec<T, 4> bn_atomic_at(bn_i4 at, G g) const {
-        void *p = bn_image_address(bn_t, at, 0);
+        void *p = bn_image_address(BN_THIS, at, 0);
         return vec<T, 4>(p ? g((_atomic<T> *)p) : T(0), T(0), T(0), T(0));
     }
-    BN_TEX_ATOMIC(atomic_fetch_add, atomic_fetch_add_explicit) BN_TEX_ATOMIC(atomic_fetch_sub, atomic_fetch_sub_explicit)
-    BN_TEX_ATOMIC(atomic_fetch_min, atomic_fetch_min_explicit) BN_TEX_ATOMIC(atomic_fetch_max, atomic_fetch_max_explicit)
-    BN_TEX_ATOMIC(atomic_fetch_and, atomic_fetch_and_explicit) BN_TEX_ATOMIC(atomic_fetch_or, atomic_fetch_or_explicit)
-    BN_TEX_ATOMIC(atomic_fetch_xor, atomic_fetch_xor_explicit) BN_TEX_ATOMIC(atomic_exchange, atomic_exchange_explicit)
-    BN_TEX_ATOMIC(atomic_store_all, atomic_exchange_explicit)
+#endif
+    BN_TEX_ATOMIC(atomic_fetch_add, atomic_fetch_add_explicit, 1) BN_TEX_ATOMIC(atomic_fetch_sub, atomic_fetch_sub_explicit, 2)
+    BN_TEX_ATOMIC(atomic_fetch_min, atomic_fetch_min_explicit, 6) BN_TEX_ATOMIC(atomic_fetch_max, atomic_fetch_max_explicit, 7)
+    BN_TEX_ATOMIC(atomic_fetch_and, atomic_fetch_and_explicit, 3) BN_TEX_ATOMIC(atomic_fetch_or, atomic_fetch_or_explicit, 4)
+    BN_TEX_ATOMIC(atomic_fetch_xor, atomic_fetch_xor_explicit, 5) BN_TEX_ATOMIC(atomic_exchange, atomic_exchange_explicit, 0)
+    BN_TEX_ATOMIC(atomic_store_all, atomic_exchange_explicit, 0)
     BN_FN vec<T, 4> atomic_load(I c) const { return read(c); }
     BN_FN void atomic_store(vec<T, 4> v, I c) const { atomic_exchange(c, v); }
 };
@@ -1008,6 +1081,92 @@ template<class T, int N> struct bn_words<metal::vec<T, N>> {
 };
 template<class T, int N> struct bn_words<metal::packed_vec<T, N>> { static BN_FN metal::packed_vec<T, N> get(const uint32_t *w) { return bn_words<metal::vec<T, N>>::get(w); } };
 template<class T, class U> BN_FN void bn_set(T &field, const U *w) { field = bn_words<T>::get((const uint32_t *)w); }
+#ifdef BN_GPU
+/* A stage input or output, and what the glue calls in and out: the fields of bn_vertex_in and the others. */
+struct bn_port { uint what, index; BN_FN uint operator[](uint i) const { return bn_in_u(what, index, i); } };
+template<uint What> struct bn_ports { BN_FN bn_port operator[](uint i) const { return {What, i}; } };
+#define BN_IN(name, What) __declspec(property(get=bn_get_##name)) uint name; BN_FN uint bn_get_##name() const { return bn_in_u(What, 0, 0); }
+#define BN_INS(name, What) __declspec(property(get=bn_get_##name)) bn_port name; BN_FN bn_port bn_get_##name() const { return {What, 0}; }
+struct bn_inputs {
+    BN_IN(vertex_id, BN_IO_VERTEX_ID) BN_IN(instance_id, BN_IO_INSTANCE_ID) BN_IN(base_vertex, BN_IO_BASE_VERTEX)
+    BN_IN(base_instance, BN_IO_BASE_INSTANCE) BN_IN(front_facing, BN_IO_FRONT_FACING) BN_IN(primitive_id, BN_IO_PRIMITIVE_ID)
+    BN_IN(sample_id, BN_IO_SAMPLE_ID) BN_IN(sample_mask, BN_IO_SAMPLE_MASK) BN_IN(layer, BN_IO_LAYER) BN_IN(viewport, BN_IO_VIEWPORT)
+    BN_IN(index_in_group, BN_IO_INDEX_IN_GROUP)
+    BN_INS(position, BN_IO_POSITION) BN_INS(point_coord, BN_IO_POINT_COORD) BN_INS(barycentric, BN_IO_BARYCENTRIC)
+    BN_INS(in_grid, BN_IO_IN_GRID) BN_INS(in_group, BN_IO_IN_GROUP) BN_INS(group, BN_IO_GROUP) BN_INS(groups, BN_IO_GROUPS)
+    BN_INS(group_size, BN_IO_GROUP_SIZE) BN_INS(grid_size, BN_IO_GRID_SIZE)
+    bn_ports<BN_IO_ATTRIBUTE> attributes;
+    bn_ports<BN_IO_TARGET> color;
+};
+#define BN_OUT(name, type, call, What) __declspec(property(put=bn_put_##name)) type name; BN_FN void bn_put_##name(type v) const { call(What, 0, 0, v); }
+struct bn_outputs {
+    BN_OUT(point_size, float, bn_out_f, BN_IO_POINT_SIZE) BN_OUT(depth, float, bn_out_f, BN_IO_DEPTH) BN_OUT(stencil, uint, bn_out_u, BN_IO_STENCIL)
+    BN_OUT(sample_mask, uint, bn_out_u, BN_IO_SAMPLE_MASK) BN_OUT(layer, uint, bn_out_u, BN_IO_LAYER) BN_OUT(viewport, uint, bn_out_u, BN_IO_VIEWPORT)
+    static constexpr bn_port position = {BN_IO_POSITION, 0}, clip = {BN_IO_CLIP, 0}, second = {BN_IO_SECOND, 0};
+    bn_ports<BN_IO_COLOR> color;
+};
+template<class T> BN_FN T bn_system(bn_port p) {
+    if constexpr (bn_is_vec<T>::ok) {
+        typedef typename T::bn_element E;
+        if constexpr (sizeof(T) / sizeof(E) == 2) return T(E(p[0]), E(p[1]));
+        else return T(E(p[0]), E(p[1]), E(p[2]));
+    } else return T(p[0]);
+}
+/* The part of a stage input at k as a T. */
+template<class T> BN_FN T bn_take(bn_port p, uint k) {
+    if constexpr (bn_num<T>::integer) return T(bn_in_u(p.what, p.index, k));
+    else return T(bn_in_f(p.what, p.index, k));
+}
+template<class T> struct bn_input { static BN_FN T get(bn_port p) { return bn_take<T>(p, 0); } };
+template<class T, int N> struct bn_input<metal::vec<T, N>> {
+    static BN_FN metal::vec<T, N> get(bn_port p) { return metal::bn_each<T, N>([&](int i) __attribute__((always_inline)) { return bn_take<T>(p, uint(i)); }); }
+};
+template<class T, int N> struct bn_input<metal::packed_vec<T, N>> { static BN_FN metal::packed_vec<T, N> get(bn_port p) { return bn_input<metal::vec<T, N>>::get(p); } };
+template<class T> BN_FN void bn_set(T &field, bn_port p) { field = bn_input<T>::get(p); }
+template<class T> BN_FN void bn_give(bn_port p, uint k, T v) {
+    if constexpr (!bn_num<T>::integer) bn_out_f(p.what, p.index, k, float(v));
+    else if constexpr (T(-1) < T(0)) {
+        if (p.what == BN_IO_COLOR) bn_out_i(p.what, p.index, k, uint(v));
+        else bn_out_u(p.what, p.index, k, uint(v));
+    } else bn_out_u(p.what, p.index, k, uint(v));
+}
+template<class T> BN_FN void bn_put(bn_port p, T v) { bn_give(p, 0, v); }
+template<class T, int N> BN_FN void bn_put(bn_port p, metal::vec<T, N> v) {
+    bn_give(p, 0, T(v.x));
+    bn_give(p, 1, T(v.y));
+    if constexpr (N > 2) bn_give(p, 2, T(v.z));
+    if constexpr (N > 3) bn_give(p, 3, T(v.w));
+}
+template<class T, int N> BN_FN void bn_put(bn_port p, metal::packed_vec<T, N> v) { bn_put(p, metal::vec<T, N>(v)); }
+template<class T> BN_FN void bn_put_color(bn_port p, T v) {
+    bn_put(p, v);
+    constexpr int have = bn_type<T>::words;
+    if constexpr (bn_is_vec<T>::ok) {
+        typedef typename T::bn_element E;
+        if constexpr (have < 3) bn_give(p, 2, E(0));
+        if constexpr (have < 4) bn_give(p, 3, E(1));
+    } else {
+        bn_give(p, 1, T(0));
+        bn_give(p, 2, T(0));
+        bn_give(p, 3, T(1));
+    }
+}
+template<class T> BN_FN void bn_put_clip(bn_port p, const T &v) {
+    float f[sizeof(T) / 4];
+    __builtin_memcpy(f, &v, sizeof f);
+    for (uint i = 0; i < sizeof(T) / 4; i++) bn_out_f(p.what, 0, i, f[i]);
+}
+#define BN_THREADGROUP_ARGUMENT(i) bn_threadgroup(i)
+#define BN_CONSTANT(name, ...) extern __VA_ARGS__ name __asm__("bn_c_" #name); extern uchar bn_defined_##name __asm__("bn_c_defined_" #name)
+#define BN_DERIVED(name, ...) extern __VA_ARGS__ name __asm__("bn_c_" #name)
+#define BN_THREADGROUP static __attribute__((section("threadgroup")))
+#else
+template<class T> BN_FN void bn_put_clip(float *p, const T &v) { __builtin_memcpy(p, &v, sizeof v); }
+#define BN_THREADGROUP_ARGUMENT(i) a->threadgroup[i]
+#define BN_CONSTANT(name, ...) static __VA_ARGS__ name; static uchar bn_defined_##name
+#define BN_DERIVED(name, ...) static __VA_ARGS__ name
+#define BN_THREADGROUP static __thread      /* one group runs on one thread */
+template<class T> BN_FN void bn_put(float *w, T v) { bn_put((uint32_t *)w, v); }
 /* A colour output: missing channels read 0, 0, 0, 1. */
 template<class T> BN_FN void bn_put_color(uint32_t *w, T v) {
     constexpr bool integer = bn_type<T>::code >= 29 && bn_type<T>::code < 58;
@@ -1015,6 +1174,7 @@ template<class T> BN_FN void bn_put_color(uint32_t *w, T v) {
     w[3] = integer ? 1u : 0x3f800000u;
     bn_put(w, v);
 }
+#endif
 
 template<class T> constexpr int bn_components = bn_type<T>::words;
 template<class T> constexpr bool bn_integer = bn_type<T>::code >= 29;

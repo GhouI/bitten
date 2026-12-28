@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Compile Metal shading language source for bitten's software Metal device.
+"""Compile Metal shading language source for bitten's Metal device.
 
-    source.py SOURCE OUTDIR CACHEDIR [CLANG] [-DNAME=VALUE...]
+    source.py [--gpu] SOURCE OUTDIR CACHEDIR [CLANG] [-DNAME=VALUE...]
 
 The language is C++14 with address spaces, [[attributes]] and entry points
 marked vertex, fragment and kernel. This reads the source, preprocessed, as
@@ -9,7 +9,11 @@ far as its declarations: it records what the attributes say, takes out what
 C++ does not have, and writes, for each entry point, a function that fills
 its arguments from the bindings and one that describes them (shader_abi.h).
 clang compiles that with metal_stdlib.h, the standard library, into
-OUTDIR/shaders.so. Errors, in terms of the source's own lines, are left in
+OUTDIR/shaders.so.
+
+With --gpu the shaders are for Vulkan: shaders.so only describes them, and
+translate.py makes of each entry point OUTDIR/<name>.spv, with what the
+renderer has to know about it in OUTDIR/<name>.txt. Errors, in terms of the source's own lines, are left in
 OUTDIR/error.txt, and the exit status is 1.
 
 metal_stdlib.h is compiled once for each clang, processor and version of it, into
@@ -28,6 +32,11 @@ FLAGS = ['-std=gnu++17', '-O2', '-fPIC', '-fdeclspec', '-march=native', '-fno-ex
          '-fno-trapping-math', '-ffp-contract=off', '-fno-strict-aliasing', '-fwrapv', '-fno-strict-float-cast-overflow',
          '-ftrivial-auto-var-init=zero', '-fvisibility=hidden', '-fno-stack-protector', '-fmax-type-align=4', '-nostdinc++', '-w',
          '-Wno-c++11-narrowing', '-Wno-error']
+
+# For a GPU: LLVM IR for a machine without particulars, with every call inlined.
+GPU_FLAGS = [f for f in FLAGS if f not in ('-fPIC', '-march=native', '-fvisibility=hidden')] + [
+    '-target', 'spir64-unknown-unknown', '-DBN_GPU=1', '-ffreestanding', '-fno-vectorize', '-fno-slp-vectorize', '-mllvm', '-inline-threshold=100000000', '-mllvm', '-inlinecold-threshold=100000000',
+    '-mllvm', '-inline-cold-callsite-threshold=100000000']
 
 # What the language defines before the source begins, for its #if lines.
 MACROS = '''#define __METAL__ 1
@@ -111,7 +120,7 @@ def run(args, **kw):
     return subprocess.run(args, stdin=subprocess.DEVNULL if 'input' not in kw else None, capture_output=True, text=True, **kw)
 
 
-def precompiled(clang, cache):
+def precompiled(clang, cache, flags):
     """The standard library, compiled: (the file, the key that names it)."""
     version = run([clang, '--version']).stdout
     try:
@@ -119,7 +128,7 @@ def precompiled(clang, cache):
     except OSError:
         cpu = []
     h = hashlib.sha256()
-    for part in [version, ''.join(cpu), ' '.join(FLAGS)] + [open(os.path.join(HERE, f)).read() for f in ('metal_stdlib.h', 'shader_abi.h', 'source.py')]:
+    for part in [version, ''.join(cpu), ' '.join(flags)] + [open(os.path.join(HERE, f)).read() for f in ('metal_stdlib.h', 'shader_abi.h', 'source.py')]:
         h.update(part.encode())
     path = os.path.join(cache, 'stdlib-%s.pch' % h.hexdigest()[:16])
     if not os.path.exists(path):
@@ -134,7 +143,7 @@ def precompiled(clang, cache):
         else:
             os.remove(scratch)
         out = '%s.%d' % (path, os.getpid())
-        r = run([clang] + FLAGS + ['-x', 'c++-header', header, '-o', out])
+        r = run([clang] + flags + ['-x', 'c++-header', header, '-o', out])
         if r.returncode:
             raise SystemExit('source.py: the standard library does not compile:\n' + r.stderr)
         os.rename(out, path)
@@ -419,12 +428,12 @@ class Program:
             self.constants.append(d)
             self.dependent.add(d.name)
             s.blank(a, end)
-            s.text[a] = 'static %s %s; static uchar bn_defined_%s' % (d.type, d.name, d.name)
+            s.text[a] = 'BN_CONSTANT(%s, %s)' % (d.name, d.type)
         elif 'constant' in had and d.value and not d.array and self.uses_constants(d.value):
             self.derived.append((d.name, re.sub(r'is_function_constant_defined\((\w+)\)', r'bool(bn_defined_\1)', d.value)))
             self.dependent.add(d.name)
             s.blank(a, end)
-            s.text[a] = 'static %s %s' % (d.type, d.name)
+            s.text[a] = 'BN_DERIVED(%s, %s)' % (d.name, d.type)
 
     def uses_constants(self, expression):
         return any(w in self.dependent for w in re.findall(r'[A-Za-z_]\w*', expression))
@@ -489,7 +498,7 @@ class Program:
                 if text == 'constant':
                     s.text[i] = '' if previous == 'const' else 'const'
                 elif text == 'threadgroup' and previous in ('{', '}', ';', ')') and self.stored(i):
-                    s.text[i] = 'static __thread'   # one group runs on one thread
+                    s.text[i] = 'BN_THREADGROUP'
                 else:
                     s.text[i] = ''
             elif kind == 'id' and previous in ('.', '->') and SWIZZLE.match(text):
@@ -553,17 +562,29 @@ FRAGMENT_VECTORS = {'position': 'in->position', 'point_coord': 'in->point_coord'
 INTERPOLATION = {'flat': 'BN_FLAT', 'center_no_perspective': 'BN_LINEAR', 'centroid_no_perspective': 'BN_LINEAR',
                  'sample_no_perspective': 'BN_LINEAR'}
 
+GPU_INTERPOLATION = {'flat': 'BN_IO_FLAT', 'center_no_perspective': 'BN_IO_LINEAR', 'centroid_no_perspective': 'BN_IO_CENTROID_LINEAR',
+                     'sample_no_perspective': 'BN_IO_SAMPLE_LINEAR', 'centroid_perspective': 'BN_IO_CENTROID', 'sample_perspective': 'BN_IO_SAMPLE'}
 
-def glue(p):
-    """C++ that describes and calls each entry point."""
+
+def gpu_glue(p):
+    """C++ that runs each entry point on a GPU."""
+    out = ['\n# 1 "bitten-glue"\n']
+    for e in p.entries:
+        out.append('extern "C" __attribute__((used)) void bn_main_%s() {\n%s}\n' % (e[1], ''.join(GpuEntry(p, *e).call)))
+    return ''.join(out)
+
+
+def glue(p, calls=True):
+    """C++ that describes each entry point, and calls it."""
     out = ['\n# 1 "bitten-glue"\n', 'struct bn_glue {\n']
     table = []
     for stage, name, *rest in p.entries:
         e = Entry(p, stage, name, *rest)
         call, describe = ''.join(e.call), ''.join(e.describe)
         out.append('static void describe_%s(bn_shader_desc *d) {\n%s}\n' % (name, describe))
-        out.append('static void call_%s(const bn_args *a, const void *in_, void *out_) {\n%s}\n' % (name, call))
-        table.append('    {"%s", %s, bn_glue::describe_%s, bn_glue::call_%s},\n' % (name, STAGES[stage], name, name))
+        if calls:
+            out.append('static void call_%s(const bn_args *a, const void *in_, void *out_) {\n%s}\n' % (name, call))
+        table.append('    {"%s", %s, bn_glue::describe_%s, %s},\n' % (name, STAGES[stage], name, 'bn_glue::call_' + name if calls else 'nullptr'))
     out.append('};\n#define BN_EXPORT extern "C" __attribute__((visibility("default")))\n')
     out.append('BN_EXPORT const bn_shader_entry bn_shaders[] = {\n%s    {nullptr, 0, nullptr, nullptr}};\n' % ''.join(table))
     out.append('BN_EXPORT const bn_constant bn_constants[] = {\n')
@@ -571,6 +592,9 @@ def glue(p):
         out.append('    {"%s", %s, bn_type<%s>::code, sizeof(%s), &%s, &bn_defined_%s},\n'
                    % (d.name, d.attributes['function_constant'], d.type, d.type, d.name, d.name))
     out.append('    {nullptr, 0, 0, 0, nullptr, nullptr}};\n')
+    names = [n for d in p.constants for n in (d.name, 'bn_defined_' + d.name)] + [n for n, _ in p.derived]
+    out.append('BN_EXPORT const bn_global bn_globals[] = {\n%s    {nullptr, nullptr, 0}};\n' % ''.join(
+        '    {"%s", &%s, sizeof(%s)},\n' % (re.sub('^bn_', '', n) if n.startswith('bn_defined_') else n, n, n) for n in names))
     out.append('BN_EXPORT void bn_constants_set() {\n%s}\n' % ''.join('    %s = %s;\n' % x for x in p.derived))
     return ''.join(out)
 
@@ -586,10 +610,11 @@ class Entry:
 
     def __init__(self, p, stage, name, path, returns, arguments, attributes):
         self.p, self.stage, self.name, self.path = p, stage, name, path
+        self.early = 'early_fragment_tests' in attributes
         self.call, self.describe, self.varyings = [], [], []
         self.taken = {kind: {d.attributes[kind] for d in arguments if kind in d.attributes} for kind in ('buffer', 'texture', 'sampler')}
         self.say('d->stage = %s;' % STAGES[stage])
-        self.do('auto in = (const bn_%s_in *)in_; (void)in;' % stage)
+        self.enter()
         values = [self.argument(d, 'v%d' % n) for n, d in enumerate(arguments)]
         if 'max_total_threads_per_threadgroup' in attributes:
             self.say('d->max_group_threads = %s;' % attributes['max_total_threads_per_threadgroup'])
@@ -599,7 +624,7 @@ class Entry:
         if returns == 'void':
             self.do(invoke + ';')
             return
-        self.do('auto out = (bn_%s_out *)out_; auto r = %s;' % (stage, invoke))
+        self.do('auto r = %s;' % invoke)
         want, fields = scope_type(p, returns, path), p.fields(returns, path)
         self.varyings = []
         output = self.vertex_output if stage == 'vertex' else self.fragment_output
@@ -609,6 +634,11 @@ class Entry:
             output('r', want, whole)
         for f in fields or []:
             output('r.' + f.name, 'decltype(%s::%s)' % (want, f.name), f)
+
+    def enter(self):
+        self.do('auto in = (const bn_%s_in *)in_; (void)in;' % self.stage)
+        if self.stage != 'kernel':
+            self.do('auto out = (bn_%s_out *)out_; (void)out;' % self.stage)
 
     def do(self, line):
         self.call.append('    %s\n' % line)
@@ -647,7 +677,7 @@ class Entry:
         if 'threadgroup' in a:
             self.say('bn_describe_argument<int>(d, "%s", BN_ARG_THREADGROUP, %s, 1, %s, nullptr, 0, sizeof(%s), alignof(%s));'
                      % (d.name, a['threadgroup'], on, want, want))
-            return '(%s(%s *)a->threadgroup[%s])' % (star, want, a['threadgroup'])
+            return '(%s(%s *)BN_THREADGROUP_ARGUMENT(%s))' % (star, want, a['threadgroup'])
         if d.pointer or d.reference:
             i = self.slot('buffer', d)
             if d.array:    # an array of pointers
@@ -693,14 +723,14 @@ class Entry:
         self.say('static const bn_member m_%s[] = {%s};' % (var, ', '.join(rows)))
         return 'm_' + var, str(len(rows))
 
-    def varying(self, t, f):
-        """Lay out a varying after the ones before it; its first word."""
+    def varying(self, side, t, f):
+        """Lay out a varying after the ones before it; where it is."""
         a = f.attributes
         how = next((INTERPOLATION[k] for k in a if k in INTERPOLATION), 'BN_PERSPECTIVE')
         self.say('bn_describe_varying<%s>(d, "%s", %s);' % (t, a.get('user') or f.name, how))
         word = ' + '.join(['0'] + ['bn_components<%s>' % v for v in self.varyings])
         self.varyings.append(t)
-        return word
+        return '%s->varyings + (%s)' % (side, word)
 
     def fragment_field(self, target, t, f):
         a = f.attributes
@@ -714,18 +744,18 @@ class Entry:
             self.do('if (%s) bn_set(%s, in->color[%s]);' % (active(a), target, a['color']))
             self.say('if (%s) d->reads_color |= 1u << (%s);' % (active(a), a['color']))
         elif not any(k in a for k in ('point_size', 'clip_distance')):
-            self.do('bn_set(%s, in->varyings + (%s));' % (target, self.varying(t, f)))
+            self.do('bn_set(%s, %s);' % (target, self.varying('in', t, f)))
 
     def vertex_output(self, value, t, f):
         a, on = f.attributes, active(f.attributes)
         if 'position' in a or value == 'r':
-            self.do('bn_put((uint32_t *)out->position, %s);' % value)
+            self.do('bn_put(out->position, %s);' % value)
             self.say('d->returns_position = 1;')
         elif 'point_size' in a:
             self.do('if (%s) out->point_size = %s;' % (on, value))
             self.say('d->writes_point_size = %s;' % on)
         elif 'clip_distance' in a:
-            self.do('if (%s) __builtin_memcpy(out->clip, &%s, sizeof %s);' % (on, value, value))
+            self.do('if (%s) bn_put_clip(out->clip, %s);' % (on, value))
             self.say('d->clip_count = %s ? sizeof(%s) / 4 : 0;' % (on, t))
         elif 'render_target_array_index' in a:
             self.do('if (%s) out->layer = %s;' % (on, value))
@@ -734,7 +764,7 @@ class Entry:
             self.do('if (%s) out->viewport = %s;' % (on, value))
             self.say('d->writes_viewport = %s;' % on)
         else:
-            self.do('bn_put(out->varyings + (%s), %s);' % (self.varying(t, f), value))
+            self.do('bn_put(%s, %s);' % (self.varying('out', t, f), value))
 
     def fragment_output(self, value, t, f):
         a, on = f.attributes, active(f.attributes)
@@ -751,6 +781,20 @@ class Entry:
         self.say('if (%s) d->color_mask |= 1u << (%s);' % (on, i))
 
 
+class GpuEntry(Entry):
+    """The same, where inputs and outputs are Vulkan's."""
+
+    def enter(self):
+        self.do('const bn_args *a = bn_args_here(); bn_inputs inputs, *in = &inputs; bn_outputs outputs, *out = &outputs; (void)a; (void)in; (void)out;')
+        if self.early:
+            self.do('bn_early_tests();')
+
+    def varying(self, side, t, f):
+        how = next((h for h in GPU_INTERPOLATION if h in f.attributes), None)
+        self.varyings.append(t)
+        return 'bn_port{bn_integer<%s> ? BN_IO_FLAT : %s, %d}' % (t, GPU_INTERPOLATION.get(how, 'BN_IO_VARYING'), len(self.varyings) - 1)
+
+
 def scope_type(p, type_name, path):
     """A type's name as the glue, outside every scope, says it."""
     first = re.match(r'[A-Za-z_]\w*', type_name)
@@ -764,38 +808,67 @@ def scope_type(p, type_name, path):
 
 # ---- putting it together ----
 
-def compile_source(source, out, cache, clang, defines):
+def compile_source(source, out, cache, clang, defines, gpu=False):
     version = 310
-    pch = precompiled(clang, cache)
     text = re.sub(r'^[ \t]*#[ \t]*(?:include|import)[ \t]*[<"](?:metal_\w+|simd/[\w.]+|metal_stdlib|TargetConditionals\.h)[>"][^\n]*',
                   '', source, flags=re.M)
     macros = os.path.join(out, 'macros.h')
     with open(macros, 'w') as f:
         f.write(MACROS % version)
+    if gpu:
+        defines = defines + ['-Dnoinline=always_inline']      # a shader is one function
     r = run([clang, '-E', '-x', 'c++', '-std=c++17', '-nostdinc', '-Wno-everything', '-include', macros] + defines + ['-'],
             input='#line 1 "program_source"\n' + text)
     if r.returncode:
         raise Failed(r.stderr)
     # what precedes the source itself is only the macros' line markers
     program = Program(r.stdout)
+    body = ''.join(program.s.text)
     path = os.path.join(out, 'program.cpp')
-    with open(path, 'w') as f:
-        f.write(''.join(program.s.text) + glue(program))
     so = os.path.join(out, 'shaders.so')
-    r = run([clang] + FLAGS + ['-include-pch', pch, '-x', 'c++', path, '-shared', '-nostdlib', '-o', so])
-    if r.returncode:
-        raise Failed(r.stderr.replace(path, 'program_source'))
+
+    def compiled(path, text, flags, *more):
+        with open(path, 'w') as f:
+            f.write(text)
+        r = run([clang] + flags + ['-include-pch', precompiled(clang, cache, flags), '-x', 'c++', path] + list(more))
+        if r.returncode:
+            raise Failed(r.stderr.replace(path, 'program_source'))
+    if gpu:
+        ir = os.path.join(out, 'program.ll')
+        compiled(path, body + gpu_glue(program), GPU_FLAGS, '-S', '-emit-llvm', '-o', ir)
+        translated(ir, [(e[1], e[0]) for e in program.entries], out)
+    compiled(path, body + glue(program, not gpu), FLAGS, '-shared', '-nostdlib', '-o', so)
     return so
 
 
+def translated(ir, entries, out):
+    """SPIR-V for each (name, stage) of a program in LLVM IR."""
+    import llvmir
+    import translate
+
+    def work():
+        module = llvmir.Module(open(ir).read())
+        for name, stage in entries:
+            try:
+                code, lines = translate.translate(module, 'bn_main_' + name, {'vertex': 1, 'fragment': 2, 'kernel': 3}[stage])
+            except llvmir.Unsupported as e:
+                raise Failed('program_source: error: %s: a GPU has no way to do %s\n' % (name, e))
+            with open(os.path.join(out, name + '.spv'), 'wb') as f:
+                f.write(code)
+            with open(os.path.join(out, name + '.txt'), 'w') as f:
+                f.write(''.join(l + '\n' for l in lines))
+    translate.with_room(work)
+
+
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith('-D')]
+    gpu = '--gpu' in sys.argv
+    args = [a for a in sys.argv[1:] if not a.startswith('-D') and a != '--gpu']
     defines = [a for a in sys.argv[1:] if a.startswith('-D')]
     source, out, cache = args[:3]
     clang = args[3] if len(args) > 3 else os.environ.get('BITTEN_CLANG', 'clang')
     os.makedirs(out, exist_ok=True)
     try:
-        compile_source(open(source, encoding='utf-8', errors='replace').read(), out, cache, clang, defines)
+        compile_source(open(source, encoding='utf-8', errors='replace').read(), out, cache, clang, defines, gpu)
     except Failed as e:
         with open(os.path.join(out, 'error.txt'), 'w') as f:
             f.write(str(e))
