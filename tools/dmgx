@@ -173,26 +173,15 @@ def decode_lzvn(data, size):
     return output
 
 
-class ReverseBits:
-    """Read a little-endian entropy payload backwards, high bits first."""
-
-    def __init__(self, data, padding):
-        require(0 <= padding <= 7 and (not padding or len(data)),
-                "invalid LZFSE bit count")
-        require(not padding or data[-1] >> (8 - padding) == 0,
-                "invalid LZFSE padding")
-        self.data = data
-        self.cursor = len(data) * 8 - padding
-
-    def take(self, count):
-        if not count:
-            return 0
-        end = self.cursor
-        start = end - count
-        require(start >= 0, "truncated LZFSE entropy payload")
-        self.cursor = start
-        value = int.from_bytes(self.data[start // 8:(end + 7) // 8], "little")
-        return (value >> (start % 8)) & ((1 << count) - 1)
+def reversed_payload(data, padding):
+    """An entropy payload is read backwards, high bits first. Returns it after
+    eight zero bytes, so that a 64-bit read ending in it never starts before
+    it, and the bit position reading begins at; below 64 is past its start."""
+    require(0 <= padding <= 7 and (not padding or len(data)),
+            "invalid LZFSE bit count")
+    require(not padding or data[-1] >> (8 - padding) == 0,
+            "invalid LZFSE padding")
+    return bytes(8) + bytes(data), 64 + len(data) * 8 - padding
 
 
 def lzfse_frequencies(data):
@@ -232,15 +221,10 @@ def fse_table(frequencies, states, extra_bits):
                     bits, delta = shift, ((frequency + index) << shift) - states
                 else:
                     bits, delta = shift - 1, (index - split) << (shift - 1)
-                table.append((bits + value_bits, delta, value_bits, base))
+                width = bits + value_bits
+                table.append((width, (1 << width) - 1, delta, value_bits, (1 << value_bits) - 1, base))
         base += 1 << value_bits
     return table
-
-
-def fse_value(bits, table, state):
-    width, delta, value_bits, base = table[state]
-    field = bits.take(width)
-    return delta + (field >> value_bits), base + (field & ((1 << value_bits) - 1))
 
 
 def field(value, shift, width):
@@ -282,32 +266,69 @@ def decode_fse_block(data, pos, magic, output, limit, previous_frequencies):
     literal_payload = checked_slice(data, pos, literal_size)
     match_payload = checked_slice(data, pos + literal_size, match_size)
 
-    literals = bytearray()
+    # Both loops read the bits of one round, 40 for four literals and at most
+    # 54 for a match, from one 64-bit word, and check the position after it.
+    from_bytes = int.from_bytes
+    literals = bytearray(literal_count)
     if literal_count:
-        table = fse_table(frequencies[104:], 1024, [0] * 256)
-        bits = ReverseBits(literal_payload, -literal_bits)
-        for index in range(literal_count):
-            lane = index % 4
-            literal_states[lane], value = fse_value(bits, table, literal_states[lane])
-            literals.append(value)
+        table = [(width, mask, delta, value) for width, mask, delta, _, _, value
+                 in fse_table(frequencies[104:], 1024, [0] * 256)]
+        payload, cursor = reversed_payload(literal_payload, -literal_bits)
+        a, b, c, d = literal_states
+        for index in range(0, literal_count, 4):
+            last = (cursor + 7) >> 3
+            word = from_bytes(payload[last - 8:last], "little")
+            first = top = cursor - (last << 3) + 64
+            width, mask, delta, literals[index] = table[a]
+            top -= width
+            a = delta + (word >> top & mask)
+            width, mask, delta, literals[index + 1] = table[b]
+            top -= width
+            b = delta + (word >> top & mask)
+            width, mask, delta, literals[index + 2] = table[c]
+            top -= width
+            c = delta + (word >> top & mask)
+            width, mask, delta, literals[index + 3] = table[d]
+            top -= width
+            d = delta + (word >> top & mask)
+            cursor -= first - top
+            if cursor < 64:
+                raise ImageError("truncated LZFSE entropy payload")
 
-    tables = (
-        fse_table(frequencies[:20], 64, [0] * 16 + [2, 3, 5, 8]),
-        fse_table(frequencies[20:40], 64, [0] * 16 + [3, 5, 8, 11]),
-        fse_table(frequencies[40:104], 256, [index // 4 for index in range(64)]),
-    )
-    bits = ReverseBits(match_payload, -match_bits)
+    literal_table = fse_table(frequencies[:20], 64, [0] * 16 + [2, 3, 5, 8])
+    match_table = fse_table(frequencies[20:40], 64, [0] * 16 + [3, 5, 8, 11])
+    distance_table = fse_table(frequencies[40:104], 256, [index // 4 for index in range(64)])
+    payload, cursor = reversed_payload(match_payload, -match_bits)
+    a, b, c = match_states
     literal_pos = 0
     distance = 0
     end = len(output) + count
     for _ in range(match_count):
-        match_states[0], literal = fse_value(bits, tables[0], match_states[0])
-        match_states[1], match = fse_value(bits, tables[1], match_states[1])
-        match_states[2], next_distance = fse_value(bits, tables[2], match_states[2])
-        distance = next_distance or distance
-        require(len(output) + literal <= end, "LZFSE literals exceed declared size")
-        output.extend(checked_slice(literals, literal_pos, literal))
-        literal_pos += literal
+        last = (cursor + 7) >> 3
+        word = from_bytes(payload[last - 8:last], "little")
+        first = top = cursor - (last << 3) + 64
+        width, mask, delta, value_bits, value_mask, base = literal_table[a]
+        top -= width
+        bits = word >> top & mask
+        a = delta + (bits >> value_bits)
+        literal = base + (bits & value_mask)
+        width, mask, delta, value_bits, value_mask, base = match_table[b]
+        top -= width
+        bits = word >> top & mask
+        b = delta + (bits >> value_bits)
+        match = base + (bits & value_mask)
+        width, mask, delta, value_bits, value_mask, base = distance_table[c]
+        top -= width
+        bits = word >> top & mask
+        c = delta + (bits >> value_bits)
+        distance = base + (bits & value_mask) or distance
+        cursor -= first - top
+        if cursor < 64:
+            raise ImageError("truncated LZFSE entropy payload")
+        if literal:
+            require(len(output) + literal <= end, "LZFSE literals exceed declared size")
+            output.extend(checked_slice(literals, literal_pos, literal))
+            literal_pos += literal
         copy_match(output, distance, match, end)
     require(len(output) == end and literal_count - literal_pos < 4,
             "LZFSE block output size mismatch")
@@ -474,8 +495,7 @@ class SliceReader:
 
 
 class UDIFReader:
-    CACHE_BYTES = 32 * 1024 * 1024
-    CACHE_CHUNKS = 8
+    CACHE_BYTES = 64 * 1024 * 1024
 
     def __init__(self, reader, trailer):
         self.reader = reader
@@ -577,8 +597,7 @@ class UDIFReader:
             output = decode_lzfse(data, chunk.size)
         else:
             output = decode_standard(codec, data, chunk.size)
-        while (len(self.cache) >= self.CACHE_CHUNKS
-               or self.cache_bytes + chunk.size > self.CACHE_BYTES):
+        while self.cache_bytes + chunk.size > self.CACHE_BYTES:
             _, previous = self.cache.popitem(last=False)
             self.cache_bytes -= len(previous)
         self.cache[chunk] = output
