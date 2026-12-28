@@ -84,8 +84,22 @@ extern void *bn_retain_autorelease(void *object) __asm__("_objc_retainAutoreleas
 /* As in AppKit, setFrame: goes through setFrameOrigin: and setFrameSize:,
  * which subclasses override (calling super). */
 - (void)setFrame:(NSRect)frame {
+    NSRect old = _frame;
+    BOOL within = _settingFrame;
+    _settingFrame = YES;
     if (!NSEqualPoints(frame.origin, _frame.origin)) [self setFrameOrigin:frame.origin];
     if (!NSEqualSizes(frame.size, _frame.size)) [self setFrameSize:frame.size];
+    _settingFrame = within;
+    if (!NSEqualRects(old, _frame)) [self _bn_frameChanged];
+}
+/* Once for a frame set as a whole. */
+- (void)_bn_frameChanged {
+    if (!_settingFrame && self.postsFrameChangedNotifications)
+        [[NSNotificationCenter defaultCenter] postNotificationName:NSViewFrameDidChangeNotification object:self];
+}
+- (void)_bn_boundsChangedFrom:(NSRect)old {
+    if (!NSEqualRects(old, _bounds) && self.postsBoundsChangedNotifications)
+        [[NSNotificationCenter defaultCenter] postNotificationName:NSViewBoundsDidChangeNotification object:self];
 }
 - (void)setFrameOrigin:(NSPoint)origin {
     static const char *debug_class;
@@ -102,6 +116,7 @@ extern void *bn_retain_autorelease(void *object) __asm__("_objc_retainAutoreleas
     _needsDisplay = YES;
     if (moved) [self _bn_invalidateOwnArea];   /* where it is */
     [self _bn_syncLayerGeometry];
+    if (moved) [self _bn_frameChanged];
 }
 /* A backing layer has the view's geometry: its bounds are the view's
  * bounds and its frame, in the superview's coordinates, the view's frame. */
@@ -125,6 +140,7 @@ extern void *bn_retain_autorelease(void *object) __asm__("_objc_retainAutoreleas
     [self _bn_syncLayerGeometry];
     if (!NSEqualSizes(old, size)) [self _bn_setTrackingAreasNeedUpdate];
     if (!NSEqualSizes(old, size) && self.autoresizesSubviews) [self resizeSubviewsWithOldSize:old];
+    if (changed) [self _bn_frameChanged];
 }
 
 /* Autoresizing: each subview's autoresizing mask says which of its left
@@ -169,18 +185,24 @@ static void bn_autoresize_axis(CGFloat delta, BOOL flexLo, BOOL flexLen, BOOL fl
 }
 - (NSRect)bounds { return _bounds; }
 - (void)setBounds:(NSRect)bounds {
+    NSRect old = _bounds;
     _bounds = bounds;
     [self _bn_syncLayerGeometry];
+    [self _bn_boundsChangedFrom:old];
 }
 - (void)setBoundsOrigin:(NSPoint)origin {
+    NSRect old = _bounds;
     _bounds.origin = origin;
     _needsDisplay = YES;
     [self _bn_syncLayerGeometry];
+    [self _bn_boundsChangedFrom:old];
 }
 - (void)setBoundsSize:(NSSize)size {
+    NSRect old = _bounds;
     _bounds.size = size;
     _needsDisplay = YES;
     [self _bn_syncLayerGeometry];
+    [self _bn_boundsChangedFrom:old];
 }
 /* The subviews array is replaced, never changed in place, once handed out:
  * a mutation works on a fresh copy, so reading needs no copy (it is read
