@@ -173,7 +173,8 @@ enum bn_io {
 };
 /* The push constants, in words: the addresses of the vertex or compute
  * function's struct bn_args and of the fragment function's, and what a
- * dispatch is, in threads but for BASE and GROUPS. A draw whose fragment
+ * dispatch is, in threads but for BASE and GROUPS. GROUPS and GRID_SIZE
+ * are 0 when the size is in a buffer. A draw whose fragment
  * function reads its colour targets gives copies of them, as textures. */
 enum bn_push {
     BN_PUSH_ARGS, BN_PUSH_ARGS_HIGH, BN_PUSH_FRAGMENT, BN_PUSH_FRAGMENT_HIGH, BN_PUSH_BASE, BN_PUSH_BASE_Y, BN_PUSH_BASE_Z,

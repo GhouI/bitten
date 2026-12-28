@@ -123,6 +123,10 @@ static NSString *const constants = SOURCE(
     });
 
 static NSString *const groups = SOURCE(
+    kernel void counts(device packed_uint3 *out [[buffer(0)]], uint3 groups [[threadgroups_per_grid]], uint3 grid [[threads_per_grid]],
+                       uint i [[thread_index_in_threadgroup]]) {
+        if (i == 0) { out[0] = groups; out[1] = grid; }
+    }
     template<typename T> T most(threadgroup T &at, T v) { return atomic_fetch_max_explicit((threadgroup _atomic<T> *)&at, v, memory_order_relaxed); }
     struct Holder {
         threadgroup uint (&held)[16];
@@ -298,6 +302,20 @@ int main(int argc, char **argv) {
     [cb commit];
     [cb waitUntilCompleted];
     CHECK(*(uint32_t *)total.contents == 128 && event.signaledValue == 5);
+    for (int how = 0; how < 2; how++) {              /* what the dispatch is, said here and in a buffer */
+        id<MTLBuffer> counts = buffer(24);
+        const uint32_t n[3] = {2, 3, 1}, want[6] = {2, 3, 1, 8, 6, 5};
+        cb = [queue commandBuffer];
+        ce = [cb computeCommandEncoder];
+        [ce setComputePipelineState:pipeline([lib newFunctionWithName:@"counts"])];
+        [ce setBuffer:counts offset:0 atIndex:0];
+        if (how) [ce dispatchThreadgroupsWithIndirectBuffer:[dev newBufferWithBytes:n length:12 options:0] indirectBufferOffset:0 threadsPerThreadgroup:MTLSizeMake(4, 2, 5)];
+        else [ce dispatchThreadgroups:MTLSizeMake(2, 3, 1) threadsPerThreadgroup:MTLSizeMake(4, 2, 5)];
+        [ce endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        CHECK(!memcmp(counts.contents, want, sizeof want));
+    }
 
     /* textures */
     lib = compile(textures, nil);

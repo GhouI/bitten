@@ -830,7 +830,10 @@ def compile_source(source, out, cache, clang, defines, gpu=False):
     def compiled(path, text, flags, *more):
         with open(path, 'w') as f:
             f.write(text)
-        r = run([clang] + flags + ['-include-pch', precompiled(clang, cache, flags), '-x', 'c++', path] + list(more))
+        try:
+            r = run([clang] + flags + ['-include-pch', precompiled(clang, cache, flags), '-x', 'c++', path] + list(more), timeout=600)
+        except subprocess.TimeoutExpired:    # calls within calls, each written out, can come to that
+            raise Failed('program_source: error: this takes too long to compile\n')
         if r.returncode:
             raise Failed(r.stderr.replace(path, 'program_source'))
     if gpu:
@@ -853,11 +856,16 @@ def translated(ir, entries, out):
                 code, lines = translate.translate(module, 'bn_main_' + name, {'vertex': 1, 'fragment': 2, 'kernel': 3}[stage])
             except llvmir.Unsupported as e:
                 raise Failed('program_source: error: %s: a GPU has no way to do %s\n' % (name, e))
-            with open(os.path.join(out, name + '.spv'), 'wb') as f:
-                f.write(code)
-            with open(os.path.join(out, name + '.txt'), 'w') as f:
-                f.write(''.join(l + '\n' for l in lines))
+            written(out, name, code, lines)
     translate.with_room(work)
+
+
+def written(out, name, code, lines):
+    """A shader's SPIR-V, and what the renderer has to know about it, in the library's directory."""
+    with open(os.path.join(out, name + '.spv'), 'wb') as f:
+        f.write(code)
+    with open(os.path.join(out, name + '.txt'), 'w') as f:
+        f.write(''.join(l + '\n' for l in lines))
 
 
 def main():

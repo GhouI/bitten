@@ -143,6 +143,11 @@ int main(int argc, char **argv) {
                                                                                  width:1024 height:640 mipmapped:NO];
     bd.usage = MTLTextureUsageRenderTarget;
     id<MTLTexture> big = [dev newTextureWithDescriptor:bd];
+    id<MTLTexture> wide = [dev newTextureWithDescriptor:bd];     /* white, and as large: a read outside a texture has no certain value */
+    void *ones = malloc(1024 * 640 * 4);
+    memset(ones, 255, 1024 * 640 * 4);
+    [wide replaceRegion:MTLRegionMake2D(0, 0, 1024, 640) mipmapLevel:0 withBytes:ones bytesPerRow:1024 * 4];
+    free(ones);
     Vertex full[6] = {{-1, 1, 0, 0, 1, 1, 1, 0.5f}, {1, 1, 0, 0, 1, 1, 1, 0.5f}, {1, -1, 0, 0, 1, 1, 1, 0.5f},
                       {-1, 1, 0, 0, 1, 1, 1, 0.5f}, {1, -1, 0, 0, 1, 1, 1, 0.5f}, {-1, -1, 0, 0, 1, 1, 1, 0.5f}};
     rp.colorAttachments[0].texture = big;
@@ -153,7 +158,7 @@ int main(int argc, char **argv) {
         enc = [b renderCommandEncoderWithDescriptor:rp];
         [enc setRenderPipelineState:blended];
         [enc setVertexBytes:full length:sizeof full atIndex:0];
-        [enc setFragmentTexture:mask atIndex:0];
+        [enc setFragmentTexture:wide atIndex:0];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
         [enc endEncoding];
         [b commit];

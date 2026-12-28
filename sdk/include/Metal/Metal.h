@@ -206,6 +206,7 @@ static inline MTLRegion MTLRegionMake2D(NSUInteger x, NSUInteger y, NSUInteger w
 - (void *)contents __attribute__((objc_returns_inner_pointer));
 - (void)didModifyRange:(NSRange)range;
 - (nullable id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor offset:(NSUInteger)offset bytesPerRow:(NSUInteger)bpr;
+@property (readonly) uint64_t gpuAddress;
 @end
 
 @protocol MTLTexture <MTLResource>

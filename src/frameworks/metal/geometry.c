@@ -19,14 +19,6 @@
 
 /* ---- pipelines ---- */
 
-void bitten_metal_describe(struct bn_shader *s, const struct bn_shader_entry *entry, uint32_t uses) {
-    memset(s, 0, sizeof *s);
-    s->call = entry->call;
-    s->uses = uses;
-    entry->describe(&s->desc);
-}
-DX_EXPORT("_bitten_metal_describe", bitten_metal_describe);
-
 bool bitten_metal_link(struct bn_pipeline *p, const char **missing) {
     memset(p->from, 0xff, sizeof p->from);
     if (!p->fragment) return true;

@@ -14,21 +14,23 @@ library ([README](../README.md#progress), `tools/library-coverage.py`).
 
 ## Next large piece: Metal on the graphics card
 
-Metal is drawn on the processor. The plan is a translation layer from Metal
-to Vulkan, which reaches the GPU through the Linux driver:
+`BITTEN_METAL=vulkan` draws Metal through the host's Vulkan driver, with
+shaders translated from Metal source ([DECISIONS.md](DECISIONS.md)). It is
+off unless asked for. What is left before it is what programs get:
 
-1. **Device, memory and queues.** `MTLDevice`, buffers, textures and command
-   buffers over a Vulkan device, answering with what the real GPU can do.
-2. **Shaders.** `tools/metal` already reads Metal source and AIR; it has to
-   produce SPIR-V beside today's x86-64 code.
-3. **Render and compute encoders** as Vulkan pipelines, passes and barriers.
-4. **Presenting** a drawable without copying it through the processor.
+1. **The rest of compiled libraries.** `tools/metal/air.py` translates the
+   shaders of a `.metallib`, but not its function constants, arrays of
+   textures, argument encoders and SIMD group functions.
+2. **A real card.** It has been run on Mesa's processor driver alone, so
+   speed and other drivers' behaviour are not known.
+3. **Presenting** a drawable without copying it through the processor.
 
 The processor renderer stays for machines without a GPU, such as CI, where
 the two can also be compared picture by picture. Two answers in
-`frameworks/Metal/MetalDevice.m` go away with it, because they follow one
-program's needs and not macOS: the maker in the device's name, and having no
-device for a program that shares frames between OpenGL and Metal.
+`frameworks/Metal/MetalDevice.m` are to go, because they follow one
+program's needs and not macOS: the maker in the processor renderer's name,
+and having no device for a program that shares frames between OpenGL and
+Metal.
 
 ## Yardstick: beyond binding imports
 

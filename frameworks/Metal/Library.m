@@ -78,7 +78,7 @@ NSError *mtl_error(NSUInteger code, NSString *message) {
 /* ---- functions ---- */
 
 @implementation BNMTLFunction
-- (void)dealloc { free(_shader); }
+- (void)dealloc { bitten_metal_shader_free(_shader); }
 - (NSString *)name { return _name; }
 - (MTLFunctionType)functionType { return _type; }
 - (NSUInteger)options { return 0; }
@@ -151,7 +151,7 @@ NSError *mtl_error(NSUInteger code, NSString *message) {
 - (void)_bn_functionsOf:(BNMTLCode *)code into:(NSMutableDictionary<NSString *, BNMTLFunction *> *)into {
     for (const struct bn_shader_entry *e = bitten_metal_shaders(code->_lib); e && e->name; e++) {
         BNMTLFunction *f = [self _bn_function:e of:code];
-        into[f->_name] = f;
+        if (f) into[f->_name] = f;
     }
 }
 - (BNMTLFunction *)_bn_function:(const struct bn_shader_entry *)e of:(BNMTLCode *)code {
@@ -160,9 +160,8 @@ NSError *mtl_error(NSUInteger code, NSString *message) {
     f->_code = code;
     f->_name = @(e->name);
     f->_type = (MTLFunctionType)e->stage;
-    f->_shader = malloc(sizeof *f->_shader);
-    bitten_metal_describe(f->_shader, e, bitten_metal_uses(code->_lib));
-    return f;
+    f->_shader = bitten_metal_shader(code->_lib, e);
+    return f->_shader ? f : nil;
 }
 - (NSArray<NSString *> *)functionNames { return _functions.allKeys; }
 - (NSString *)installName { return nil; }
@@ -324,6 +323,8 @@ NSError *mtl_error(NSUInteger code, NSString *message) {
     _pipe.vertex = _vertex->_shader;
     _pipe.fragment = _fragment ? _fragment->_shader : NULL;
     _pipe.rasterizes = d.rasterizationEnabled;
+    _pipe.alpha_to_coverage = d.alphaToCoverageEnabled;
+    _pipe.alpha_to_one = d.alphaToOneEnabled;
     const char *missing = NULL;
     if (!bitten_metal_link(&_pipe, &missing)) {
         if (error)
@@ -359,14 +360,22 @@ NSError *mtl_error(NSUInteger code, NSString *message) {
         _pipe.layouts[a.bufferIndex].stride = (uint32_t)l.stride;
         _pipe.layouts[a.bufferIndex].rate = (uint32_t)l.stepRate;
     }
-    return YES;
+    if (!mtl_gpu) return YES;
+    struct bn_vk_formats f = {.depth = (uint32_t)d.depthAttachmentPixelFormat, .stencil = (uint32_t)d.stencilAttachmentPixelFormat, .samples = (uint32_t)d.rasterSampleCount};
+    for (NSUInteger i = 0; i < BN_COLORS; i++) f.color[i] = (uint32_t)d.colorAttachments[i].pixelFormat;
+    char why[256] = "";
+    _vk = bitten_vulkan_render_pipeline(&_pipe, &f, why, sizeof why);
+    if (!_vk && error) *error = mtl_error(MTLLibraryErrorInternal, @(why));
+    return _vk != NULL;
 }
+- (void)dealloc { bitten_vulkan_pipeline_free(_vk); }
 - (NSUInteger)maxTotalThreadsPerThreadgroup { return 1; }
 - (BOOL)threadgroupSizeMatchesTileSize { return NO; }
 - (BOOL)supportIndirectCommandBuffers { return NO; }
 @end
 
 @implementation BNMTLComputePipeline
+- (void)dealloc { bitten_vulkan_pipeline_free(_vk); }
 - (NSUInteger)maxTotalThreadsPerThreadgroup { return _most; }
 - (NSUInteger)threadExecutionWidth { return 1; }
 - (NSUInteger)staticThreadgroupMemoryLength { return 0; }
@@ -427,18 +436,18 @@ NSError *mtl_error(NSUInteger code, NSString *message) {
     if (p) memcpy(p, &v, 8);
 }
 - (void)setBuffer:(id<MTLBuffer>)b offset:(NSUInteger)o atIndex:(NSUInteger)i {
-    [self _bn_set:b ? (uint64_t)(uintptr_t)b.contents + o : 0 at:i];
+    [self _bn_set:b ? b.gpuAddress + o : 0 at:i];
 }
 - (void)setBuffers:(const id<MTLBuffer> *)b offsets:(const NSUInteger *)o withRange:(NSRange)r {
     for (NSUInteger i = 0; i < r.length; i++) [self setBuffer:b[i] offset:o[i] atIndex:r.location + i];
 }
 - (void)setTexture:(id<MTLTexture>)t atIndex:(NSUInteger)i {
-    [self _bn_set:t ? (uint64_t)(uintptr_t)&((BNMTLTexture *)t)->_tex : 0 at:i];
+    [self _bn_set:t ? [(BNMTLTexture *)t gpuResourceID] : 0 at:i];
 }
 - (void)setTextures:(const id<MTLTexture> *)t withRange:(NSRange)r {
     for (NSUInteger i = 0; i < r.length; i++) [self setTexture:t[i] atIndex:r.location + i];
 }
-- (void)setSamplerState:(id<MTLSamplerState>)s atIndex:(NSUInteger)i { [self _bn_set:s ? ((BNMTLSampler *)s)->_word : 0 at:i]; }
+- (void)setSamplerState:(id<MTLSamplerState>)s atIndex:(NSUInteger)i { [self _bn_set:s ? ((BNMTLSampler *)s)->_handle : 0 at:i]; }
 - (void)setSamplerStates:(const id<MTLSamplerState> *)s withRange:(NSRange)r {
     for (NSUInteger i = 0; i < r.length; i++) [self setSamplerState:s[i] atIndex:r.location + i];
 }

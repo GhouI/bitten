@@ -16,6 +16,8 @@ uint64_t bn_metal_hash(uint64_t h, const void *data, size_t n);
 #define BN_METAL_HASH 1469598103934665603ULL
 /* The path of tools/<name>, next to mrun or installed; NULL when missing. */
 const char *bn_metal_tool(const char *name, char *buf, size_t n);
+/* What a library made by tools/metal depends on beside its source. */
+uint64_t bn_metal_tools(void);
 const char *bn_metal_clang(void);
 /* $HOME/Library/Caches/bitten/metal */
 void bn_metal_cache(char *buf, size_t n);

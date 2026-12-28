@@ -1,19 +1,21 @@
-/* The software Metal device: what it says it can do, what it makes, command
- * queues and buffers, events, and drawables, which come from CAMetalLayer
- * and are handed back to it when presented. */
+/* The Metal device: what it says it can do, what it makes, command queues
+ * and buffers, events, and drawables, which come from CAMetalLayer and are
+ * handed back to it when presented. It is the host's graphics card, or the
+ * processor where there is none that serves (vulkan.h, render.h). */
 #include <objc/message.h>
 #include <objc/runtime.h>
 
 #import "BNMetal.h"
 
 int mtl_debug = -1;
+const struct bn_vk_info *mtl_gpu;
 
 @class BNMTLDevice;
 static BNMTLDevice *shared_device;
 
 /* ---- events and fences ---- */
 
-/* Work is finished once encoded, so there is nothing to wait for. */
+/* On the processor work is finished once encoded, and on the card encoders run in order: there is nothing to wait for. */
 @interface BNMTLFence : BNMTLObject <MTLFence>
 @end
 @implementation BNMTLFence
@@ -30,21 +32,56 @@ static BNMTLDevice *shared_device;
 - (dispatch_queue_t)dispatchQueue { return _queue; }
 @end
 
-@interface BNMTLEvent : BNMTLObject <MTLSharedEvent>
+@interface BNMTLEvent : BNMTLObject <MTLSharedEvent> {
+@public
+    struct bn_vk_event *_vk;
+}
 @end
 @implementation BNMTLEvent {
     uint64_t _value;
     NSMutableArray *_waiting;    /* blocks that say whether they are done with */
 }
+- (instancetype)init {
+    if ((self = [super init]) && mtl_gpu) _vk = bitten_vulkan_event();
+    return self;
+}
+- (void)dealloc { bitten_vulkan_event_free(_vk); }
 - (uint64_t)signaledValue {
+    if (_vk) return bitten_vulkan_event_value(_vk);
     @synchronized(self) { return _value; }
 }
 - (void)setSignaledValue:(uint64_t)v {
+    if (_vk) bitten_vulkan_event_set(_vk, v);
     @synchronized(self) {
         _value = v;
+        [self _bn_tell:v];
+    }
+}
+- (BOOL)_bn_tell:(uint64_t)v {
+    @synchronized(self) {
         for (BOOL (^try)(uint64_t) in [_waiting copy])
             if (try(v)) [_waiting removeObject:try];
+        return _waiting.count == 0;
     }
+}
+/* The events with listeners are looked at whenever the card has finished something. */
+static NSMutableSet *listened;
+- (void)_bn_listen {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        listened = [NSMutableSet set];
+        [NSThread detachNewThreadWithBlock:^{
+            for (uint64_t seen = 0;; seen = bitten_vulkan_progress(seen)) {
+                NSArray *all;
+                @synchronized([BNMTLEvent class]) { all = listened.allObjects; }
+                for (BNMTLEvent *e in all)
+                    if ([e _bn_tell:e.signaledValue])
+                        @synchronized([BNMTLEvent class]) { [listened removeObject:e]; }
+            }
+        }];
+    });
+    @synchronized([BNMTLEvent class]) { [listened addObject:self]; }
+    [self _bn_tell:self.signaledValue];
 }
 - (void)notifyListener:(MTLSharedEventListener *)listener atValue:(uint64_t)value block:(MTLSharedEventNotificationBlock)block {
     BOOL (^try)(uint64_t) = ^BOOL(uint64_t now) {
@@ -53,10 +90,11 @@ static BNMTLDevice *shared_device;
         return YES;
     };
     @synchronized(self) {
-        if (try(_value)) return;
+        if (try(self.signaledValue)) return;
         if (!_waiting) _waiting = [NSMutableArray array];
         [_waiting addObject:[try copy]];
     }
+    if (_vk) [self _bn_listen];
 }
 - (BOOL)waitUntilSignaledValue:(uint64_t)value timeoutMS:(uint64_t)ms {
     for (uint64_t i = 0; self.signaledValue < value; i++) {
@@ -72,6 +110,8 @@ static BNMTLDevice *shared_device;
 @public
     MTLRenderPassDescriptor *_pass;
     BOOL _begun;
+    struct bn_vk_commands *_commands;
+    id _owner;
 }
 @end
 @implementation BNMTLParallelEncoder
@@ -81,11 +121,15 @@ static BNMTLDevice *shared_device;
         _pass.depthAttachment.loadAction = _pass.stencilAttachment.loadAction = MTLLoadActionLoad;
     }
     _begun = YES;
-    return [[BNMTLRenderEncoder alloc] initWithBNPass:_pass device:_device];
+    return [[BNMTLRenderEncoder alloc] initWithBNPass:_pass device:_device commands:_commands];
 }
 @end
 
 /* ---- command buffers and queues ---- */
+
+@interface NSObject (BNPresent)
+- (void)_bn_presentAfter:(id)queue;
+@end
 
 @interface BNMTLCommandQueue : NSObject <MTLCommandQueue> {
 @public
@@ -102,9 +146,13 @@ static BNMTLDevice *shared_device;
     MTLCommandBufferStatus _status;
     NSString *_label;
     dispatch_semaphore_t _done;
+    struct bn_vk_commands *_vk;
+    NSMutableArray *_events;       /* kept for as long as it may use them */
+    CFTimeInterval _start, _end;
 }
 @end
 @implementation BNMTLCommandBuffer
+- (void)dealloc { bitten_vulkan_commands_free(_vk); }
 - (instancetype)initWithBNQueue:(BNMTLCommandQueue *)q {
     if ((self = [super init])) {
         _queue = q;
@@ -112,6 +160,7 @@ static BNMTLDevice *shared_device;
         _completed = [NSMutableArray array];
         _drawables = [NSMutableArray array];
         _done = dispatch_semaphore_create(0);
+        if (mtl_gpu) _vk = bitten_vulkan_commands();
     }
     return self;
 }
@@ -122,35 +171,47 @@ static BNMTLDevice *shared_device;
 - (MTLCommandBufferStatus)status {
     @synchronized(self) { return _status; }
 }
-- (NSError *)error { return nil; }
+- (NSError *)error {
+    if (self.status != MTLCommandBufferStatusError) return nil;
+    return [NSError errorWithDomain:@"MTLCommandBufferErrorDomain" code:1 userInfo:@{NSLocalizedDescriptionKey : @"the graphics card failed"}];
+}
 - (NSUInteger)errorOptions { return 0; }
 - (id)logs { return @[]; }
 - (BOOL)retainedReferences { return YES; }
 - (CFTimeInterval)kernelStartTime { return 0; }
 - (CFTimeInterval)kernelEndTime { return 0; }
-- (CFTimeInterval)GPUStartTime { return 0; }
-- (CFTimeInterval)GPUEndTime { return 0; }
+- (CFTimeInterval)GPUStartTime { return _start; }
+- (CFTimeInterval)GPUEndTime { return _end; }
 - (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d {
-    return [[BNMTLRenderEncoder alloc] initWithBNPass:d device:_queue->_device];
+    return [[BNMTLRenderEncoder alloc] initWithBNPass:d device:_queue->_device commands:_vk];
 }
 - (id)parallelRenderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d {
     BNMTLParallelEncoder *e = [BNMTLParallelEncoder new];
     e->_device = _queue->_device;
     e->_pass = [d copy];
+    e->_commands = _vk;
+    e->_owner = self;
+    for (NSUInteger i = 0; i < BN_COLORS + 2; i++) {        /* what one of them leaves the next goes on from */
+        MTLRenderPassAttachmentDescriptor *a = i < BN_COLORS ? (MTLRenderPassAttachmentDescriptor *)e->_pass.colorAttachments[i]
+                                             : i == BN_COLORS ? (MTLRenderPassAttachmentDescriptor *)e->_pass.depthAttachment : e->_pass.stencilAttachment;
+        if (a.storeAction == MTLStoreActionDontCare) a.storeAction = MTLStoreActionStore;
+        else if (a.storeAction == MTLStoreActionMultisampleResolve) a.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+    }
     return e;
 }
 - (id<MTLBlitCommandEncoder>)blitCommandEncoder {
     BNMTLBlitEncoder *e = [BNMTLBlitEncoder new];
     e->_device = _queue->_device;
+    if (_vk) e->_gpu = bitten_vulkan_encoder(_vk, NULL, false);
     return e;
 }
 - (id<MTLBlitCommandEncoder>)blitCommandEncoderWithDescriptor:(id)d { return [self blitCommandEncoder]; }
-- (id<MTLComputeCommandEncoder>)computeCommandEncoder {
-    BNMTLComputeEncoder *e = [BNMTLComputeEncoder new];
+- (id<MTLComputeCommandEncoder>)computeCommandEncoder { return [self computeCommandEncoderWithDispatchType:MTLDispatchTypeSerial]; }
+- (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDispatchType:(MTLDispatchType)t {
+    BNMTLComputeEncoder *e = [[BNMTLComputeEncoder alloc] initWithBNType:t commands:_vk];
     e->_device = _queue->_device;
     return e;
 }
-- (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDispatchType:(MTLDispatchType)t { return [self computeCommandEncoder]; }
 - (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDescriptor:(id)d { return [self computeCommandEncoder]; }
 - (void)presentDrawable:(id<MTLDrawable>)d {
     if (d) [_drawables addObject:d];
@@ -168,21 +229,35 @@ static BNMTLDevice *shared_device;
         if (_status < MTLCommandBufferStatusEnqueued) _status = MTLCommandBufferStatusEnqueued;
     }
 }
-/* The work was done as it was encoded: present, then report. */
+/* On the processor the work was done as it was encoded: present, then report. The card is given it now. */
 - (void)commit {
-    @synchronized(self) { _status = MTLCommandBufferStatusCommitted; }
+    @synchronized(self) {
+        if (_status >= MTLCommandBufferStatusCommitted) return;
+        _status = MTLCommandBufferStatusCommitted;
+    }
+    if (_vk) bitten_vulkan_commit(_vk, (__bridge const void *)_queue);
     for (void (^signal)(void) in _signals) signal();
-    for (id d in _drawables) [d present];
+    for (id d in _drawables) {
+        if (_vk && [d isKindOfClass:objc_getClass("BNMTLDrawable")]) [d _bn_presentAfter:_queue];
+        else [d present];
+    }
     NSArray *scheduled = [_scheduled copy], *completed = [_completed copy];
     dispatch_async(_queue->_completion, ^{
         @synchronized(self) { self->_status = MTLCommandBufferStatusScheduled; }
         for (MTLCommandBufferHandler h in scheduled) h(self);
-        @synchronized(self) { self->_status = MTLCommandBufferStatusCompleted; }
+        self->_start = NSProcessInfo.processInfo.systemUptime;
+        BOOL ok = !self->_vk || bitten_vulkan_wait(self->_vk);
+        self->_end = NSProcessInfo.processInfo.systemUptime;
+        @synchronized(self) { self->_status = ok ? MTLCommandBufferStatusCompleted : MTLCommandBufferStatusError; }
         for (MTLCommandBufferHandler h in completed) h(self);
+        /* what it kept until now is let go, however long the program keeps the buffer */
+        @synchronized(self) { self->_scheduled = self->_completed = self->_drawables = self->_signals = nil; }
         dispatch_semaphore_signal(self->_done);
     });
 }
-- (void)waitUntilScheduled { [self waitUntilCompleted]; }
+- (void)waitUntilScheduled {
+    if (!_vk) [self waitUntilCompleted];
+}
 - (void)waitUntilCompleted {
     if (self.status < MTLCommandBufferStatusCommitted) return;
     dispatch_semaphore_wait(_done, DISPATCH_TIME_FOREVER);
@@ -192,10 +267,21 @@ static BNMTLDevice *shared_device;
 - (void)popDebugGroup {}
 - (void)encodeSignalEvent:(id<MTLEvent>)e value:(uint64_t)v {
     if (![e isKindOfClass:[BNMTLEvent class]]) return;
+    if (_vk) {
+        [self _bn_event:(BNMTLEvent *)e value:v signals:true];
+        return;
+    }
     if (!_signals) _signals = [NSMutableArray array];
     [_signals addObject:^{ ((BNMTLEvent *)e).signaledValue = v; }];
 }
-- (void)encodeWaitForEvent:(id)e value:(uint64_t)v {}
+- (void)encodeWaitForEvent:(id)e value:(uint64_t)v {
+    if (_vk && [e isKindOfClass:[BNMTLEvent class]]) [self _bn_event:e value:v signals:false];
+}
+- (void)_bn_event:(BNMTLEvent *)e value:(uint64_t)v signals:(bool)signals {
+    if (!_events) _events = [NSMutableArray array];
+    [_events addObject:e];
+    bitten_vulkan_encode_event(_vk, e->_vk, v, signals);
+}
 @end
 
 @implementation BNMTLCommandQueue
@@ -210,9 +296,37 @@ static BNMTLDevice *shared_device;
 
 /* ---- drawables ---- */
 
+/* The frames of one layer, on the card: so many at once, whose textures are used again. */
+@interface BNMTLFrames : NSObject {
+@public
+    dispatch_semaphore_t _free;
+    NSMutableArray<BNMTLTexture *> *_textures;
+    CFTimeInterval _last;
+}
+@end
+@implementation BNMTLFrames
+- (instancetype)init {
+    if ((self = [super init])) {
+        _free = dispatch_semaphore_create(3);
+        _textures = [NSMutableArray array];
+    }
+    return self;
+}
+- (BNMTLTexture *)_bn_texture:(MTLTextureDescriptor *)d device:(id<MTLDevice>)device {
+    @synchronized(self) {
+        BNMTLTexture *t = _textures.lastObject;
+        if (t) [_textures removeLastObject];
+        if (t && t.width == d.width && t.height == d.height && t.pixelFormat == d.pixelFormat) return t;
+        [_textures removeAllObjects];
+    }
+    return [[BNMTLTexture alloc] initWithBNDescriptor:d device:device bytes:NULL row:0];
+}
+@end
+
 @interface BNMTLDrawable : NSObject <MTLDrawable> {
 @public
     BNMTLTexture *_texture;
+    BNMTLFrames *_frames;
     __weak id _layer;
     NSUInteger _id;
     CFTimeInterval _presented;
@@ -220,6 +334,11 @@ static BNMTLDevice *shared_device;
 }
 @end
 @implementation BNMTLDrawable
+- (void)dealloc {
+    if (!_frames) return;
+    @synchronized(_frames) { [_frames->_textures addObject:_texture]; }
+    dispatch_semaphore_signal(_frames->_free);
+}
 - (id<MTLTexture>)texture { return _texture; }
 - (id)layer { return _layer; }
 - (NSUInteger)drawableID { return _id; }
@@ -229,15 +348,47 @@ static BNMTLDevice *shared_device;
     if (b) [_handlers addObject:[b copy]];
 }
 /* The layer shows the pixels (QuartzCore turns them into its contents). */
-- (void)present {
+- (void)_bn_show:(const struct bn_mtl_texture *)t {
     id layer = _layer;
-    struct bn_mtl_texture *t = &_texture->_t;
     if (layer && t->data && [layer respondsToSelector:@selector(_bn_presentPixels:width:height:bytesPerRow:format:)])
         ((void (*)(id, SEL, const void *, NSUInteger, NSUInteger, NSUInteger, int))objc_msgSend)(
             layer, @selector(_bn_presentPixels:width:height:bytesPerRow:format:), t->data, (NSUInteger)t->width,
             (NSUInteger)t->height, (NSUInteger)t->bytes_per_row, t->format);
     _presented = CFAbsoluteTimeGetCurrent();
     for (void (^h)(id) in _handlers) h(self);
+    _handlers = nil;
+}
+- (void)present { [self _bn_presentAfter:nil]; }
+/* From the card the pixels are copied to memory first, once what `queue` was given is done. */
+- (void)_bn_presentAfter:(id)queue {
+    if (!mtl_gpu) {
+        [self _bn_show:&_texture->_t];
+        return;
+    }
+    int code = air_format(_texture->_pixelFormat);
+    const uint32_t width = _texture->_tex.width, height = _texture->_tex.height, none[3] = {0, 0, 0}, size[3] = {width, height, 1};
+    uint32_t row = width * bitten_metal_format((uint32_t)_texture->_pixelFormat)->bytes;
+    struct bn_vk_buffer *b = bitten_vulkan_buffer((uint64_t)row * height, true, NULL);
+    struct bn_vk_commands *c = b ? bitten_vulkan_commands() : NULL;
+    if (!c) return;
+    struct bn_vk_encoder *e = bitten_vulkan_encoder(c, NULL, false);
+    bitten_vulkan_copy_bytes(e, _texture->_vk, 0, 0, none, size, b->address, row, 0, 0, true);
+    bitten_vulkan_encoder_end(e);
+    bitten_vulkan_commit(c, (__bridge const void *)queue);
+    static dispatch_once_t once;
+    static dispatch_queue_t shows;
+    dispatch_once(&once, ^{ shows = dispatch_queue_create("bitten.metal.present", DISPATCH_QUEUE_SERIAL); });
+    dispatch_async(shows, ^{
+        const struct bn_mtl_texture t = {b->bytes, (int32_t)width, (int32_t)height, (int32_t)row, code < 0 ? 2 : code};
+        if (bitten_vulkan_wait(c)) [self _bn_show:&t];
+        bitten_vulkan_commands_free(c);
+        bitten_vulkan_buffer_free(b, NULL, NULL);
+        /* no faster than a screen would */
+        BNMTLFrames *f = self->_frames;
+        CFTimeInterval now = NSProcessInfo.processInfo.systemUptime, next = f ? f->_last + 1.0 / 60 : 0;
+        if (next > now) [NSThread sleepForTimeInterval:next - now];
+        if (f) f->_last = MAX(now, next);
+    });
 }
 - (void)presentAtTime:(CFTimeInterval)t { [self present]; }
 - (void)presentAfterMinimumDuration:(CFTimeInterval)t { [self present]; }
@@ -264,7 +415,21 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
                                                                              mipmapped:NO];
     d.usage = MTLTextureUsageRenderTarget;
     BNMTLDrawable *dr = [BNMTLDrawable new];
-    dr->_texture = [[BNMTLTexture alloc] initWithBNDescriptor:d device:device bytes:NULL row:0];
+    if (mtl_gpu) {
+        static const char key;
+        BNMTLFrames *f;
+        @synchronized(layer) {
+            f = objc_getAssociatedObject(layer, &key);
+            if (!f) objc_setAssociatedObject(layer, &key, f = [BNMTLFrames new], OBJC_ASSOCIATION_RETAIN);
+        }
+        d.usage |= MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        if (dispatch_semaphore_wait(f->_free, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC))) return nil;
+        dr->_texture = [f _bn_texture:d device:device];
+        if (dr->_texture) dr->_frames = f;
+        else dispatch_semaphore_signal(f->_free);
+    } else {
+        dr->_texture = [[BNMTLTexture alloc] initWithBNDescriptor:d device:device bytes:NULL row:0];
+    }
     if (!dr->_texture) return nil;
     dr->_texture->_framebufferOnly = YES;
     dr->_layer = layer;
@@ -286,34 +451,36 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
 /* Programs look for a maker in the name: for one it does not know, Blender
  * clears what it has just drawn, and its renders are black. It warns of
  * Intel's. */
-- (NSString *)name { return @"bitten Software Renderer (AMD)"; }
-- (uint64_t)registryID { return 1; }
-- (BOOL)hasUnifiedMemory { return YES; }
-- (BOOL)isLowPower { return NO; }
+- (NSString *)name { return mtl_gpu ? @(mtl_gpu->name) : @"bitten Software Renderer (AMD)"; }
+- (uint64_t)registryID { return mtl_gpu ? mtl_gpu->id : 1; }
+- (BOOL)hasUnifiedMemory { return !mtl_gpu || mtl_gpu->unified; }
+- (BOOL)isLowPower { return mtl_gpu && mtl_gpu->low_power; }
 - (BOOL)isHeadless { return NO; }
 - (BOOL)isRemovable { return NO; }
-- (BOOL)lowPower { return NO; }
+- (BOOL)lowPower { return [self isLowPower]; }
 - (BOOL)headless { return NO; }
 - (BOOL)removable { return NO; }
 - (NSUInteger)location { return 0; }
 - (NSUInteger)locationNumber { return 0; }
 - (uint64_t)peerGroupID { return 0; }
-- (uint64_t)recommendedMaxWorkingSetSize { return 1ULL << 30; }
-- (NSUInteger)maxBufferLength { return 1UL << 30; }
-- (NSUInteger)maxThreadgroupMemoryLength { return 32768; }
-- (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(1024, 1024, 1024); }
+- (uint64_t)recommendedMaxWorkingSetSize { return mtl_gpu ? mtl_gpu->working_set : 1ULL << 30; }
+- (NSUInteger)maxBufferLength { return mtl_gpu ? mtl_gpu->max_buffer : 1UL << 30; }
+- (NSUInteger)maxThreadgroupMemoryLength { return mtl_gpu ? mtl_gpu->max_threadgroup_bytes : 32768; }
+- (MTLSize)maxThreadsPerThreadgroup {
+    return mtl_gpu ? MTLSizeMake(mtl_gpu->max_group[0], mtl_gpu->max_group[1], mtl_gpu->max_group[2]) : MTLSizeMake(1024, 1024, 1024);
+}
 - (NSUInteger)currentAllocatedSize { return 0; }
 - (BOOL)supportsFamily:(MTLGPUFamily)f { return f == MTLGPUFamilyMac1 || f == MTLGPUFamilyMac2 || f == MTLGPUFamilyCommon1 ||
                                                 f == MTLGPUFamilyCommon2 || f == MTLGPUFamilyCommon3; }
 - (BOOL)supportsFeatureSet:(NSUInteger)f { return YES; }
-- (BOOL)supports32BitFloatFiltering { return YES; }
-- (BOOL)supports32BitMSAA { return NO; }
-- (BOOL)supportsBCTextureCompression { return NO; }
+- (BOOL)supports32BitFloatFiltering { return !mtl_gpu || mtl_gpu->float_filter; }
+- (BOOL)supports32BitMSAA { return mtl_gpu && mtl_gpu->float_samples; }
+- (BOOL)supportsBCTextureCompression { return mtl_gpu && mtl_gpu->bc; }
 - (BOOL)supportsQueryTextureLOD { return YES; }
 - (BOOL)supportsPullModelInterpolation { return NO; }
-- (BOOL)supportsTextureSampleCount:(NSUInteger)c { return c == 1 || c == 4; }
+- (BOOL)supportsTextureSampleCount:(NSUInteger)c { return mtl_gpu ? c && !(c & (c - 1)) && (c & mtl_gpu->samples) : c == 1 || c == 4; }
 - (BOOL)areRasterOrderGroupsSupported { return NO; }
-- (BOOL)isDepth24Stencil8PixelFormatSupported { return NO; }
+- (BOOL)isDepth24Stencil8PixelFormatSupported { return mtl_gpu && mtl_gpu->depth24; }
 - (BOOL)supportsShaderBarycentricCoordinates { return YES; }
 - (BOOL)areProgrammableSamplePositionsSupported { return NO; }
 - (MTLArgumentBuffersTier)argumentBuffersSupport { return MTLArgumentBuffersTier2; }
@@ -332,7 +499,7 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
 - (BOOL)shouldMaximizeConcurrentCompilation { return NO; }
 - (void)setShouldMaximizeConcurrentCompilation:(BOOL)b {}
 - (NSUInteger)minimumLinearTextureAlignmentForPixelFormat:(MTLPixelFormat)f { return 16; }
-- (NSUInteger)minimumTextureBufferAlignmentForPixelFormat:(MTLPixelFormat)f { return 16; }
+- (NSUInteger)minimumTextureBufferAlignmentForPixelFormat:(MTLPixelFormat)f { return mtl_gpu ? 256 : 16; }
 
 - (id<MTLCommandQueue>)newCommandQueue {
     BNMTLCommandQueue *q = [BNMTLCommandQueue new];
@@ -343,6 +510,7 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
 - (id<MTLCommandQueue>)newCommandQueueWithMaxCommandBufferCount:(NSUInteger)n { return [self newCommandQueue]; }
 - (id<MTLCommandQueue>)newCommandQueueWithDescriptor:(id)d { return [self newCommandQueue]; }
 - (id<MTLBuffer>)newBufferWithLength:(NSUInteger)n options:(MTLResourceOptions)o {
+    if (mtl_gpu) return n ? [[BNMTLBuffer alloc] initWithBNLength:n mode:(MTLStorageMode)(o >> 4 & 15) bytes:NULL device:self] : nil;
     BNMTLBuffer *b = [BNMTLBuffer new];
     b->_device = self;
     b->_length = n;
@@ -353,11 +521,16 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
 }
 - (id<MTLBuffer>)newBufferWithBytes:(const void *)p length:(NSUInteger)n options:(MTLResourceOptions)o {
     BNMTLBuffer *b = (BNMTLBuffer *)[self newBufferWithLength:n options:o];
-    if (b && p && n) memcpy(b->_bytes, p, n);
+    if (b && p && n && b->_bytes) memcpy(b->_bytes, p, n);
     return b;
 }
 - (id<MTLBuffer>)newBufferWithBytesNoCopy:(void *)p length:(NSUInteger)n options:(MTLResourceOptions)o
                               deallocator:(void (^)(void *, NSUInteger))d {
+    if (mtl_gpu) {
+        BNMTLBuffer *b = p ? [[BNMTLBuffer alloc] initWithBNLength:n mode:(MTLStorageMode)(o >> 4 & 15) bytes:p device:self] : nil;
+        if (b) b->_deallocator = [d copy];
+        return b;
+    }
     BNMTLBuffer *b = [BNMTLBuffer new];
     b->_device = self;
     b->_length = n;
@@ -379,7 +552,14 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
     if (!f || row < width * f->bytes || row > INT32_MAX) return nil;
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:(MTLPixelFormat)format width:width height:height mipmapped:NO];
     d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
-    BNMTLTexture *t = [[BNMTLTexture alloc] initWithBNDescriptor:d device:self bytes:bytes row:row];
+    BNMTLTexture *t;
+    if (mtl_gpu) {                     /* over the whole pages the bytes are in */
+        uintptr_t page = 4096, start = (uintptr_t)bytes & ~(page - 1), end = ((uintptr_t)bytes + row * height + page - 1) & ~(page - 1);
+        BNMTLBuffer *b = [[BNMTLBuffer alloc] initWithBNLength:end - start mode:MTLStorageModeShared bytes:(void *)start device:self];
+        t = b ? [[BNMTLTexture alloc] initWithBNDescriptor:d device:self buffer:b offset:(uintptr_t)bytes - start row:row] : nil;
+    } else {
+        t = [[BNMTLTexture alloc] initWithBNDescriptor:d device:self bytes:bytes row:row];
+    }
     if (t) t->_memoryOwner = owner;
     return t;
 }
@@ -399,6 +579,7 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
              | (uint64_t)d.rAddressMode << BN_SAMP_R_SHIFT | (d.normalizedCoordinates ? 0 : BN_SAMP_PIXEL)
              | (uint64_t)d.compareFunction << BN_SAMP_COMPARE_SHIFT | (uint64_t)d.borderColor << BN_SAMP_BORDER_SHIFT
              | (uint64_t)(taps - 1) << BN_SAMP_ANISO_SHIFT | (uint64_t)(least * 16) << BN_SAMP_LOD_MIN_SHIFT | (uint64_t)(most * 16) << BN_SAMP_LOD_MAX_SHIFT;
+    s->_handle = mtl_gpu ? bitten_vulkan_sampler(s->_word) : s->_word;
     return s;
 }
 - (id<MTLDepthStencilState>)newDepthStencilStateWithDescriptor:(MTLDepthStencilDescriptor *)d {
@@ -426,13 +607,13 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
         return nil;
     }
     char why[512] = "";
-    struct bn_metal_lib *l = bitten_metal_open(data.bytes, data.length, why, sizeof why);
+    struct bn_metal_lib *l = bitten_metal_open(data.bytes, data.length, mtl_gpu != NULL, why, sizeof why);
     if (!l) {
         TRACE("library failed: %s\n", why);
         if (error) *error = mtl_error(MTLLibraryErrorUnsupported, [NSString stringWithFormat:@"cannot compile the Metal library: %s", why]);
         return nil;
     }
-    return [[BNMTLLibrary alloc] initWithBNLibrary:l device:self fromSource:NO];
+    return [[BNMTLLibrary alloc] initWithBNLibrary:l device:self fromSource:mtl_gpu != NULL];
 }
 - (id<MTLLibrary>)newLibraryWithData:(id)data error:(NSError **)error {
     /* NSData; a dispatch_data_t is bridged to it on Apple's systems */
@@ -469,7 +650,7 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
     defines[macros.count] = NULL;
     enum { WHY = 16384 };
     char *why = calloc(WHY, 1);
-    struct bn_metal_lib *l = bitten_metal_compile(text.bytes, text.length, defines, why, WHY);
+    struct bn_metal_lib *l = bitten_metal_compile(text.bytes, text.length, defines, mtl_gpu != NULL, why, WHY);
     const char *dump = getenv("BITTEN_METAL_DUMP");   /* a directory for the sources */
     if (dump) {
         static int n;
@@ -531,7 +712,15 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
     p->_device = self;
     p->_label = d.label;
     p->_function = f;
-    p->_most = d.maxTotalThreadsPerThreadgroup ?: f->_shader->desc.max_group_threads ?: 1024;
+    if (mtl_gpu) {
+        char why[256] = "";
+        p->_vk = bitten_vulkan_compute_pipeline(f->_shader, why, sizeof why);
+        if (!p->_vk) {
+            if (error) *error = mtl_error(MTLLibraryErrorInternal, @(why));
+            return nil;
+        }
+    }
+    p->_most = d.maxTotalThreadsPerThreadgroup ?: f->_shader->desc.max_group_threads ?: mtl_gpu ? mtl_gpu->max_group_threads : 1024;
     if (reflection) {
         MTLComputePipelineReflection *r = [MTLComputePipelineReflection new];
         r->_arguments = [f _bn_arguments];
@@ -576,6 +765,7 @@ id<MTLDevice> MTLCreateSystemDefaultDevice(void) {
     TRACE("MTLCreateSystemDefaultDevice\n");
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        mtl_gpu = bitten_vulkan();
         if (!bitten_metal_shows_opengl()) shared_device = [BNMTLDevice new];
     });
     return shared_device;

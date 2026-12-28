@@ -44,13 +44,13 @@ void bitten_metal_tex_mipmaps(const struct bn_tex *t);
 
 enum { BN_USES_DERIVATIVES = 1, BN_USES_SAMPLES = 2, BN_USES_DISCARD = 4, BN_USES_BARRIER = 8 };
 struct bn_metal_lib;
-struct bn_metal_lib *bitten_metal_compile(const char *source, size_t len, const char *const *defines, char *why, size_t whylen);
+/* `gpu`: for Vulkan. */
+struct bn_metal_lib *bitten_metal_compile(const char *source, size_t len, const char *const *defines, bool gpu, char *why, size_t whylen);
 /* The library again with constants of its own, to be set before use. */
 struct bn_metal_lib *bitten_metal_specialize(struct bn_metal_lib *l, char *why, size_t whylen);
 void bitten_metal_constants_ready(struct bn_metal_lib *l);
 const struct bn_shader_entry *bitten_metal_shaders(struct bn_metal_lib *l);
 const struct bn_constant *bitten_metal_constants(struct bn_metal_lib *l);
-uint32_t bitten_metal_uses(struct bn_metal_lib *l);
 
 /* ---- pipelines ---- */
 
@@ -58,9 +58,14 @@ struct bn_shader {
     bn_shader_call call;
     uint32_t uses;
     struct bn_shader_desc desc;
+    /* for a GPU: SPIR-V, what translate.py says of it, and the values of the library's constants */
+    uint32_t *words, word_count;
+    char *notes;
+    const struct bn_global *globals;
 };
-/* What the shader at `entry` of a library is, once its constants are set. */
-void bitten_metal_describe(struct bn_shader *s, const struct bn_shader_entry *entry, uint32_t uses);
+/* What the shader at `entry` of a library is, once its constants are set. Null when its code is not there. */
+struct bn_shader *bitten_metal_shader(struct bn_metal_lib *l, const struct bn_shader_entry *entry);
+void bitten_metal_shader_free(struct bn_shader *s);
 struct bn_blend {             /* MTLBlendFactor, MTLBlendOperation, MTLColorWriteMask */
     uint8_t enabled, source_rgb, dest_rgb, source_alpha, dest_alpha, op_rgb, op_alpha, mask;
 };
@@ -69,7 +74,7 @@ struct bn_pipeline {
     struct { uint8_t used, format, buffer; uint32_t offset; } attributes[BN_ATTRIBUTES];
     struct { uint8_t step; uint32_t stride, rate; } layouts[BN_BUFFERS];
     struct bn_blend blend[BN_COLORS];
-    uint8_t rasterizes;
+    uint8_t rasterizes, alpha_to_coverage, alpha_to_one;
     /* Each word of the fragment's varyings: the vertex's word, or -1. */
     int16_t from[BN_VARYING_WORDS];
     uint8_t how[BN_VARYING_WORDS];   /* bn_interpolation */

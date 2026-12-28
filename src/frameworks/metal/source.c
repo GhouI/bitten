@@ -18,10 +18,11 @@
 static char tool[PATH_MAX];
 static uint64_t tool_hash;
 static void find_compiler(void) {
-    static const char *const parts[] = {"metal/source.py", "metal/metal_stdlib.h", "metal/shader_abi.h"};
+    static const char *const parts[] = {"metal/source.py", "metal/metal_stdlib.h", "metal/shader_abi.h", "metal/translate.py", "metal/structure.py",
+                                         "metal/spirv.py", "metal/llvmir.py", "metal/air.py"};
     char path[PATH_MAX];
     tool_hash = BN_METAL_HASH;
-    for (int i = 2; i >= 0; i--) {
+    for (int i = sizeof parts / sizeof parts[0] - 1; i >= 0; i--) {
         const char *p = bn_metal_tool(parts[i], path, sizeof path);
         size_t n = 0;
         char *text = p ? bn_metal_read(p, &n) : NULL;
@@ -30,6 +31,11 @@ static void find_compiler(void) {
         free(text);
     }
     snprintf(tool, sizeof tool, "%s", path);
+}
+static pthread_once_t found = PTHREAD_ONCE_INIT;
+uint64_t bn_metal_tools(void) {
+    pthread_once(&found, find_compiler);
+    return tool_hash;
 }
 
 static struct bn_metal_lib *load(const char *so, char *why, size_t whylen) {
@@ -53,9 +59,8 @@ static struct bn_metal_lib *load(const char *so, char *why, size_t whylen) {
 }
 
 /* `defines` are "-DNAME=VALUE" and end with a null. */
-struct bn_metal_lib *bitten_metal_compile(const char *source, size_t len, const char *const *defines, char *why, size_t whylen) {
-    static pthread_once_t once = PTHREAD_ONCE_INIT;
-    pthread_once(&once, find_compiler);
+struct bn_metal_lib *bitten_metal_compile(const char *source, size_t len, const char *const *defines, bool gpu, char *why, size_t whylen) {
+    uint64_t h = bn_metal_tools();
     if (!tool[0]) {
         snprintf(why, whylen, "tools/metal/source.py not found next to mrun or in /usr/local/lib/bitten/tools");
         return NULL;
@@ -63,7 +68,8 @@ struct bn_metal_lib *bitten_metal_compile(const char *source, size_t len, const 
     char root[PATH_MAX], name[80], dir[PATH_MAX + 96], so[PATH_MAX + 128];
     const char *args[256] = {tool, "@input", "@out", root, bn_metal_clang()};
     int n = 5;
-    uint64_t h = bn_metal_hash(tool_hash, source, len);
+    h = bn_metal_hash(h, source, len);
+    if (gpu) args[n++] = "--gpu";
     for (; defines && *defines; defines++) {
         if (n == sizeof args / sizeof args[0] - 1) {
             snprintf(why, whylen, "more than %d preprocessor macros", n - 5);
@@ -73,7 +79,7 @@ struct bn_metal_lib *bitten_metal_compile(const char *source, size_t len, const 
         h = bn_metal_hash(h, *defines, strlen(*defines) + 1);
     }
     bn_metal_cache(root, sizeof root);
-    snprintf(name, sizeof name, "source-%016llx-%zx", (unsigned long long)h, len);
+    snprintf(name, sizeof name, "%s-%016llx-%zx", gpu ? "vulkan" : "source", (unsigned long long)h, len);
     if (!bn_metal_build(dir, sizeof dir, name, "source.metal", source, len, args, why, whylen)) return NULL;
     snprintf(so, sizeof so, "%s/shaders.so", dir);
     struct bn_metal_lib *l = load(so, why, whylen);
@@ -97,7 +103,7 @@ struct bn_metal_lib *bitten_metal_specialize(struct bn_metal_lib *l, char *why, 
     struct bn_metal_lib *copy = NULL;
     if (fd >= 0 && at == n) copy = bn_metal_load(path, why, whylen);
     else snprintf(why, whylen, "cannot copy %s", l->path);
-    if (copy) copy->uses = l->uses;
+    if (copy) copy->uses = l->uses, copy->path = strdup(l->path);
     if (fd >= 0) close(fd), unlink(path);
     free(bytes);
     return copy;
@@ -114,5 +120,28 @@ const struct bn_shader_entry *bitten_metal_shaders(struct bn_metal_lib *l) { ret
 DX_EXPORT("_bitten_metal_shaders", bitten_metal_shaders);
 const struct bn_constant *bitten_metal_constants(struct bn_metal_lib *l) { return dlsym(l->dl, "bn_constants"); }
 DX_EXPORT("_bitten_metal_constants", bitten_metal_constants);
-uint32_t bitten_metal_uses(struct bn_metal_lib *l) { return l->uses; }
-DX_EXPORT("_bitten_metal_uses", bitten_metal_uses);
+
+struct bn_shader *bitten_metal_shader(struct bn_metal_lib *l, const struct bn_shader_entry *entry) {
+    struct bn_shader *s = calloc(1, sizeof *s);
+    if (!s) return NULL;
+    s->call = entry->call;
+    s->uses = l->uses;
+    entry->describe(&s->desc);
+    if (entry->call) return s;
+    char path[PATH_MAX + 256];
+    size_t n = 0, dir = (size_t)(strrchr(l->path, '/') - l->path);
+    snprintf(path, sizeof path, "%.*s/%s.spv", (int)dir, l->path, entry->name);
+    s->words = (uint32_t *)bn_metal_read(path, &n);
+    s->word_count = (uint32_t)(n / 4);
+    snprintf(path, sizeof path, "%.*s/%s.txt", (int)dir, l->path, entry->name);
+    s->notes = bn_metal_read(path, &n);
+    s->globals = dlsym(l->dl, "bn_globals");
+    if (!s->words || !s->notes || !s->globals) return bitten_metal_shader_free(s), NULL;
+    return s;
+}
+DX_EXPORT("_bitten_metal_shader", bitten_metal_shader);
+void bitten_metal_shader_free(struct bn_shader *s) {
+    if (s) free(s->words), free(s->notes);
+    free(s);
+}
+DX_EXPORT("_bitten_metal_shader_free", bitten_metal_shader_free);

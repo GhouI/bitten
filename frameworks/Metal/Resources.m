@@ -21,8 +21,27 @@
 @end
 
 @implementation BNMTLBuffer
+- (instancetype)initWithBNLength:(NSUInteger)n mode:(MTLStorageMode)mode bytes:(void *)bytes device:(id<MTLDevice>)dev {
+    if (!(self = [super init])) return nil;
+    _device = dev;
+    _length = n;
+    _storageMode = mode;
+    _vk = bitten_vulkan_buffer(n, mode != MTLStorageModePrivate, bytes);
+    if (_vk) _bytes = _vk->bytes;
+    return _vk ? self : nil;
+}
+static void release_block(void *context) {
+    void (^b)(void) = (__bridge_transfer void (^)(void))context;
+    b();
+}
 - (void)dealloc {
-    if (_deallocator) _deallocator(_bytes, _length);
+    if (_vk) {
+        void (^d)(void *, NSUInteger) = _deallocator;
+        void *bytes = _bytes;
+        NSUInteger n = _length;
+        void (^then)(void) = d ? [^{ d(bytes, n); } copy] : nil;
+        bitten_vulkan_buffer_free(_vk, then ? release_block : NULL, (__bridge_retained void *)then);
+    } else if (_deallocator) _deallocator(_bytes, _length);
     else free(_bytes);
 }
 - (NSUInteger)length { return _length; }
@@ -30,19 +49,19 @@
 - (void)didModifyRange:(NSRange)r {}
 - (void)addDebugMarker:(NSString *)marker range:(NSRange)range {}
 - (void)removeAllDebugMarkers {}
-- (uint64_t)gpuAddress { return (uint64_t)(uintptr_t)_bytes; }
+- (uint64_t)gpuAddress { return _vk ? _vk->address : (uint64_t)(uintptr_t)_bytes; }
 - (NSUInteger)allocatedSize { return _length; }
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)offset bytesPerRow:(NSUInteger)row {
     if (offset >= _length || row * d.height > _length - offset) return nil;
-    BNMTLTexture *t = [[BNMTLTexture alloc] initWithBNDescriptor:d device:_device bytes:(uint8_t *)_bytes + offset row:row];
+    BNMTLTexture *t = _vk ? [[BNMTLTexture alloc] initWithBNDescriptor:d device:_device buffer:self offset:offset row:row]
+                          : [[BNMTLTexture alloc] initWithBNDescriptor:d device:_device bytes:(uint8_t *)_bytes + offset row:row];
     if (t) t->_buffer = self;
     return t;
 }
 @end
 
 @implementation BNMTLTexture
-- (instancetype)initWithBNDescriptor:(MTLTextureDescriptor *)d device:(id<MTLDevice>)dev bytes:(void *)bytes row:(NSUInteger)row {
-    if (!(self = [super init])) return nil;
+- (void)_bn_take:(MTLTextureDescriptor *)d device:(id<MTLDevice>)dev {
     _device = dev;
     _storageMode = d.storageMode;
     _pixelFormat = d.pixelFormat;
@@ -54,6 +73,38 @@
     _tex.layers = (uint32_t)d.arrayLength;
     _tex.levels = (uint32_t)d.mipmapLevelCount;
     _tex.samples = (uint32_t)d.sampleCount;
+}
+- (instancetype)initWithBNDescriptor:(MTLTextureDescriptor *)d device:(id<MTLDevice>)dev buffer:(BNMTLBuffer *)b offset:(NSUInteger)offset
+                                 row:(NSUInteger)row {
+    if (!(self = [super init])) return nil;
+    [self _bn_take:d device:dev];
+    if (d.textureType == MTLTextureTypeCube || d.textureType == MTLTextureTypeCubeArray) _tex.layers *= 6;
+    if (d.textureType == MTLTextureTypeTextureBuffer && !b) {
+        const struct bn_format *f = bitten_metal_format((uint32_t)d.pixelFormat);
+        b = f ? [[BNMTLBuffer alloc] initWithBNLength:d.width * f->bytes mode:_storageMode bytes:NULL device:dev] : nil;
+    }
+    _buffer = b;
+    _tex.row_bytes[0] = (uint32_t)row;
+    MTLTextureSwizzleChannels w = d.swizzle;
+    struct bn_vk_texture_desc v = {
+        .type = _tex.type, .format = (uint32_t)_pixelFormat, .width = _tex.width, .height = _tex.height, .depth = _tex.depth, .layers = _tex.layers,
+        .levels = _tex.levels, .samples = _tex.samples, .usage = (uint32_t)_usage, .swizzle = {w.red, w.green, w.blue, w.alpha},
+        .buffer = b ? b->_vk : NULL, .offset = offset, .row = (uint32_t)row,
+    };
+    memcpy(_tex.swizzle, v.swizzle, 4);
+    _vk = bitten_vulkan_texture(&v);
+    if (!_vk) {
+        TRACE("no texture of format %lu, type %lu, %lux%lu, usage %lu\n", (unsigned long)_pixelFormat, (unsigned long)d.textureType,
+              (unsigned long)d.width, (unsigned long)d.height, (unsigned long)_usage);
+        return nil;
+    }
+    _allocated = bitten_vulkan_texture_size(_vk);
+    return self;
+}
+- (instancetype)initWithBNDescriptor:(MTLTextureDescriptor *)d device:(id<MTLDevice>)dev bytes:(void *)bytes row:(NSUInteger)row {
+    if (mtl_gpu) return [self initWithBNDescriptor:d device:dev buffer:nil offset:0 row:0];
+    if (!(self = [super init])) return nil;
+    [self _bn_take:d device:dev];
     uint64_t size = bitten_metal_tex_layout(&_tex, (uint32_t)_pixelFormat, (uint32_t)row);
     if (!size) {
         TRACE("no texture of format %lu, type %lu, %lux%lu\n", (unsigned long)_pixelFormat, (unsigned long)d.textureType,
@@ -75,7 +126,11 @@
     _t = (struct bn_mtl_texture){code < 0 ? NULL : _tex.data + _tex.level_offset[0], (int32_t)_tex.width, (int32_t)_tex.height,
                                  (int32_t)_tex.row_bytes[0], code};
 }
-- (void)dealloc { free(_owned); }
+- (void)dealloc {
+    free(_owned);
+    bitten_vulkan_texture_free(_vk);
+}
+- (uint64_t)gpuResourceID { return _vk ? bitten_vulkan_texture_handle(_vk) : (uint64_t)(uintptr_t)&_tex; }
 - (MTLTextureType)textureType { return (MTLTextureType)_tex.type; }
 - (MTLPixelFormat)pixelFormat { return _pixelFormat; }
 - (NSUInteger)width { return _tex.width; }
@@ -104,7 +159,8 @@
 - (void)_bn_copy:(MTLRegion)r level:(NSUInteger)level slice:(NSUInteger)slice bytes:(void *)bytes row:(NSUInteger)row image:(NSUInteger)image out:(int)out {
     const uint32_t at[3] = {(uint32_t)r.origin.x, (uint32_t)r.origin.y, (uint32_t)r.origin.z};
     const uint32_t size[3] = {(uint32_t)r.size.width, (uint32_t)r.size.height, (uint32_t)r.size.depth};
-    bitten_metal_tex_bytes(&_tex, (uint32_t)level, (uint32_t)slice, at, size, bytes, row, image, 0, out);
+    if (_vk) bitten_vulkan_texture_bytes(_vk, (uint32_t)level, (uint32_t)slice, at, size, bytes, row, image, out);
+    else bitten_metal_tex_bytes(&_tex, (uint32_t)level, (uint32_t)slice, at, size, bytes, row, image, 0, out);
 }
 - (void)replaceRegion:(MTLRegion)r mipmapLevel:(NSUInteger)level withBytes:(const void *)bytes bytesPerRow:(NSUInteger)row {
     [self _bn_copy:r level:level slice:0 bytes:(void *)bytes row:row image:0 out:0];
@@ -126,7 +182,16 @@
     BNMTLTexture *v = [BNMTLTexture new];
     const uint8_t swizzle[4] = {w.red, w.green, w.blue, w.alpha};
     v->_tex = _tex;
-    if (!bitten_metal_tex_view(&v->_tex, (uint32_t)format, (uint32_t)type, (uint32_t)levels.location, (uint32_t)levels.length,
+    if (_vk) {
+        v->_vk = bitten_vulkan_texture_view(_vk, (uint32_t)format, (uint32_t)type, (uint32_t)levels.location, (uint32_t)levels.length, (uint32_t)slices.location,
+                                            (uint32_t)slices.length, swizzle);
+        v->_tex.type = (uint32_t)type;
+        v->_tex.width = MAX(_tex.width >> levels.location, 1u), v->_tex.height = MAX(_tex.height >> levels.location, 1u);
+        v->_tex.depth = MAX(_tex.depth >> levels.location, 1u);
+        v->_tex.levels = (uint32_t)levels.length, v->_tex.layers = (uint32_t)slices.length;
+        for (int i = 0; i < 4; i++) v->_tex.swizzle[i] = swizzle[i] < 2 ? swizzle[i] : _tex.swizzle[swizzle[i] - 2];
+    }
+    if (_vk ? !v->_vk : !bitten_metal_tex_view(&v->_tex, (uint32_t)format, (uint32_t)type, (uint32_t)levels.location, (uint32_t)levels.length,
                                (uint32_t)slices.location, (uint32_t)slices.length, swizzle)) {
         TRACE("no view of format %lu as %lu\n", (unsigned long)_pixelFormat, (unsigned long)format);
         return nil;
@@ -138,7 +203,7 @@
     v->_parent = self;
     v->_parentLevel = levels.location;
     v->_parentSlice = slices.location;
-    [v _bn_describe];
+    if (!_vk) [v _bn_describe];
     return v;
 }
 - (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)format textureType:(MTLTextureType)type
@@ -154,5 +219,5 @@
 @end
 
 @implementation BNMTLSampler
-- (uint64_t)gpuResourceID { return _word; }
+- (uint64_t)gpuResourceID { return _handle; }
 @end
