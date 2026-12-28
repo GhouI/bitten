@@ -310,6 +310,14 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_CT_PARAGRAPH_STYLE, generic, "__NSCFCTParagraphStyle");
     cf_class(CF_SEC_CODE, generic, "__NSCFSecCode");
     cf_class(CF_SEC_KEYCHAIN_ITEM, generic, "__NSCFSecKeychainItem");
+    cf_class(CF_SEC_KEY, generic, "__NSCFSecKey");
+    cf_class(CF_SEC_IDENTITY, generic, "__NSCFSecIdentity");
+    cf_class(CF_SEC_KEYCHAIN, generic, "__NSCFSecKeychain");
+    cf_class(CF_SEC_KEYCHAIN_SEARCH, generic, "__NSCFSecKeychainSearch");
+    cf_class(CF_SEC_IDENTITY_SEARCH, generic, "__NSCFSecIdentitySearch");
+    cf_class(CF_SEC_POLICY_SEARCH, generic, "__NSCFSecPolicySearch");
+    cf_class(CF_SEC_ACL, generic, "__NSCFSecACL");
+    cf_class(CF_SEC_TRUSTED_APPLICATION, generic, "__NSCFSecTrustedApplication");
     cf_class(CF_SEC_TRANSFORM, generic, "__NSCFSecTransform");
     cf_class(CF_SEC_ACCESS_CONTROL, generic, "__NSCFSecAccessControl");
     cf_class(CF_SSL_CONTEXT, generic, "__NSCFSSLContext");

@@ -466,11 +466,11 @@ static void security(void) {
     CHECK(kSecClass && kSecKeyAlgorithmRSASignatureDigestPSSSHA256);
     CHECK(SecItemCopyMatching(NULL, &out) == -25300 && !out);
     CHECK(SecItemDelete(NULL) == -25300);
-    CHECK(SecPKCS12Import(data, NULL, &out) == -4 && !out);
+    CHECK(SecPKCS12Import(data, NULL, &out) == -26275 && !out);
     CHECK(SecIdentityCopyCertificate(NULL, &out) == -50 && !out);
     CHECK(SecIdentityCopyPrivateKey(NULL, &out) == -50 && !out);
     CHECK(!SecKeyCreateSignature(NULL, kSecKeyAlgorithmRSASignatureDigestPSSSHA256, data, &error));
-    CHECK(error && CFErrorGetCode(error) == -4);
+    CHECK(error && CFErrorGetCode(error) == -50);
     CFRelease(error);
     description = SecCopyErrorMessageString(-25300, NULL);
     CHECK(description && CFStringGetLength(description) > 0);

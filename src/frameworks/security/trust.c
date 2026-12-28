@@ -407,7 +407,7 @@ static int32_t d_SecCertificateCopyCommonName(const struct sec_certificate *cert
     return 0;
 }
 DX_FN(SecCertificateCopyCommonName);
-static struct cf_string *d_SecCertificateCopySubjectSummary(const struct sec_certificate *cert) {
+struct cf_string *d_SecCertificateCopySubjectSummary(const struct sec_certificate *cert) {
     return subject_field(cert, (const int[]){COMMON_NAME, UNIT, ORGANIZATION, EMAIL}, 4);
 }
 DX_FN(SecCertificateCopySubjectSummary);
@@ -417,3 +417,11 @@ static struct cf_string *d_SecCertificateCopyLongDescription(const void *allocat
     return summary;
 }
 DX_FN(SecCertificateCopyLongDescription);
+
+/* ---- the key of the certificate that was judged ---- */
+
+static struct sec_key *d_SecTrustCopyKey(struct sec_trust *trust) {
+    return is_trust(trust) ? d_SecCertificateCopyKey(d_CFArrayGetValueAtIndex(trust->chain, 0)) : NULL;
+}
+DX_FN(SecTrustCopyKey);
+DX_EXPORT("_SecTrustCopyPublicKey", d_SecTrustCopyKey);
