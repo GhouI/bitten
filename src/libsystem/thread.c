@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <linux/futex.h>
 #include <pthread.h>
+#include <sys/resource.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -29,6 +30,7 @@ static unsigned char key_used[DX_TSD_SLOTS];
 static uint32_t key_gen[DX_TSD_SLOTS];
 static pthread_mutex_t key_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct dx_thread *main_thread;
+#define MAIN_STACK (8UL << 20)
 int dx_rawsys_enable_thread(void);
 
 /* Darwin emits this call for objects in Mach-O's thread-local storage.
@@ -75,6 +77,24 @@ static void thread_cleanup(void *arg) {
 
 static void cleanup_init(void) { pthread_key_create(&cleanup_key, thread_cleanup); }
 
+/* All 8 MB of a Mac program's main stack are mapped from the start, and a
+ * program may protect pages at its far end; Linux maps the stack as it is
+ * used. Touching the far end maps everything in between. The arguments and
+ * environment above the stack count against the limit, so it is raised for
+ * the moment that takes. */
+static void map_main_stack(struct dx_thread *t) {
+    struct rlimit old, more;
+    if (getrlimit(RLIMIT_STACK, &old) != 0) return;
+    more = old;
+    if (old.rlim_cur != RLIM_INFINITY && old.rlim_cur < 2 * MAIN_STACK) {
+        more.rlim_cur = 2 * MAIN_STACK;
+        if ((old.rlim_max != RLIM_INFINITY && old.rlim_max < more.rlim_cur) || setrlimit(RLIMIT_STACK, &more) != 0) return;
+    }
+    t->stack_size = MAIN_STACK;
+    (void)*(volatile char *)((char *)t->stack_hi - MAIN_STACK);
+    setrlimit(RLIMIT_STACK, &old);
+}
+
 static void install(struct dx_thread *t) {
     t->tsd[0] = t;
     t->tsd[1] = &t->d_errno;
@@ -87,6 +107,7 @@ static void install(struct dx_thread *t) {
         if (pthread_attr_getstack(&a, &addr, &size) == 0) {
             t->stack_hi = (char *)addr + size;
             t->stack_size = size;
+            if (t == main_thread) map_main_stack(t);
         }
         pthread_attr_destroy(&a);
     }
@@ -216,6 +237,10 @@ static int d_pthread_attr_setguardsize(struct d_attr *a, size_t n) {
     return dx_errno_to_darwin(pthread_attr_setguardsize(&a->host, n));
 }
 DX_FN(pthread_attr_setguardsize);
+static int d_pthread_attr_getguardsize(struct d_attr *a, size_t *n) {
+    return dx_errno_to_darwin(pthread_attr_getguardsize(&a->host, n));
+}
+DX_FN(pthread_attr_getguardsize);
 /* Darwin's scheduling policies use Mach policy numbers, not Linux SCHED_* values,
  * and Darwin's struct sched_param is 8 bytes (int sched_priority + 4-byte pad). */
 enum {

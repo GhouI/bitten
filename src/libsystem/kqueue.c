@@ -84,7 +84,7 @@ struct d_kevent64 {
 #define NOTE_LINK 0x10
 #define NOTE_RENAME 0x20
 
-enum { TAG_FD = 0, TAG_USER = 1, TAG_TIMER = 2, TAG_PROC = 3, TAG_VNODE = 4, TAG_MACH = 5 };
+enum { TAG_FD = 0, TAG_USER = 1, TAG_TIMER = 2, TAG_PROC = 3, TAG_VNODE = 4, TAG_SIGNAL = 5, TAG_MACH = 6 };
 #define TAG(t, id) (((uint64_t)(t) << 56) | (uint32_t)(id))
 
 struct half { /* one of the read/write filters on a descriptor */
@@ -189,10 +189,54 @@ static void mach_unwatch(struct kq *k, struct aux *a) {
     a->fd = -1;
 }
 
+/* Counters the signal handler adds to, one per watching knote. Their
+ * descriptors are reused but never closed: a handler may be about to write. */
+#define SIGNAL_SLOTS 64
+static struct { int signal, fd; } signal_slots[SIGNAL_SLOTS];
+static pthread_mutex_t signal_lock = PTHREAD_MUTEX_INITIALIZER;
+
+void dx_kqueue_signal(int hsig) {
+    uint64_t one = 1;
+    for (int i = 0; i < SIGNAL_SLOTS; i++)
+        if (__atomic_load_n(&signal_slots[i].signal, __ATOMIC_ACQUIRE) == hsig)
+            (void)!write(signal_slots[i].fd, &one, sizeof one);
+}
+static int signal_slot(int hsig) {
+    int fd = -1;
+    pthread_mutex_lock(&signal_lock);
+    for (int i = 0; i < SIGNAL_SLOTS && fd < 0; i++) {
+        if (signal_slots[i].signal) continue;
+        if (!signal_slots[i].fd) signal_slots[i].fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+        fd = signal_slots[i].fd;
+        if (fd < 0) {
+            signal_slots[i].fd = 0;
+            break;
+        }
+        __atomic_store_n(&signal_slots[i].signal, hsig, __ATOMIC_RELEASE);
+    }
+    pthread_mutex_unlock(&signal_lock);
+    if (fd >= 0) dx_signal_watch(hsig, 1);
+    return fd;
+}
+static void signal_slot_free(struct kq *k, int fd) {
+    uint64_t n;
+    epoll_ctl(k->epfd, EPOLL_CTL_DEL, fd, NULL);
+    pthread_mutex_lock(&signal_lock);
+    for (int i = 0; i < SIGNAL_SLOTS; i++) {
+        if (signal_slots[i].fd != fd) continue;
+        dx_signal_watch(signal_slots[i].signal, 0);
+        __atomic_store_n(&signal_slots[i].signal, 0, __ATOMIC_RELEASE);
+        (void)!read(fd, &n, sizeof n);
+    }
+    pthread_mutex_unlock(&signal_lock);
+}
+
 static void aux_free(struct kq *k, struct aux *a) {
     if (a->kind == EVFILT_MACHPORT) mach_unwatch(k, a);
     else if (a->kind == EVFILT_TIMER || a->kind == EVFILT_PROC) {
         if (a->fd >= 0) close(a->fd);
+    } else if (a->kind == EVFILT_SIGNAL) {
+        if (a->fd >= 0) signal_slot_free(k, a->fd);
     } else if (a->kind == EVFILT_VNODE && k->inofd >= 0 && a->fd >= 0) {
         inotify_rm_watch(k->inofd, a->fd);
     }
@@ -431,6 +475,38 @@ static int apply(struct kq *k, const struct d_kevent64 *c) {
         if (c->flags & EV_ADD) return timer_arm(a, c);
         return 0;
     }
+    case EVFILT_SIGNAL: {
+        /* Seen when it is delivered, handled or not; one the program has
+         * blocked is seen when it unblocks it. */
+        struct aux *a = aux_find(k, EVFILT_SIGNAL, c->ident);
+        if (c->flags & EV_DELETE) {
+            if (!a) return ENOENT;
+            aux_remove(k, a);
+            return 0;
+        }
+        if (!a) {
+            if (!(c->flags & EV_ADD)) return ENOENT;
+            if (!c->ident || c->ident >= 32) return EINVAL;
+            a = aux_new(k, c);
+            int hsig = dx_sig_to_host((int)c->ident);
+            if (hsig > 0 && hsig < 65) {       /* Linux sends no SIGINFO or SIGEMT */
+                a->fd = signal_slot(hsig);
+                if (a->fd < 0) {
+                    aux_remove(k, a);
+                    return ENOMEM;
+                }
+                struct epoll_event ee = {.events = EPOLLIN, .data.u64 = TAG(TAG_SIGNAL, a->id)};
+                epoll_ctl(k->epfd, EPOLL_CTL_ADD, a->fd, &ee);
+            }
+        } else if (c->flags & EV_ADD) {
+            a->flags = c->flags & (EV_ONESHOT | EV_CLEAR | EV_DISPATCH);
+            a->udata = c->udata;
+            a->disabled = 0;
+        }
+        if (c->flags & EV_ENABLE) a->disabled = 0;
+        if (c->flags & EV_DISABLE) a->disabled = 1;
+        return 0;
+    }
     case EVFILT_PROC: {
         struct aux *a = aux_find(k, EVFILT_PROC, c->ident);
         if (c->flags & EV_DELETE) {
@@ -591,14 +667,16 @@ static void translate(struct kq *k, const struct epoll_event *ee) {
         }
         break;
     }
+    case TAG_SIGNAL:
     case TAG_TIMER: {
-        struct aux *a = aux_by_id(k, EVFILT_TIMER, id);
+        int filter = tag == TAG_SIGNAL ? EVFILT_SIGNAL : EVFILT_TIMER;
+        struct aux *a = aux_by_id(k, filter, id);
         if (!a) return;
         uint64_t n = 0;
         if (read(a->fd, &n, sizeof n) != sizeof n || !n) return;
         if (a->disabled) return;
         out.ident = a->ident;
-        out.filter = EVFILT_TIMER;
+        out.filter = (int16_t)filter;
         out.flags = EV_ADD | a->flags;
         out.data = (intptr_t)n;
         out.udata = a->udata;

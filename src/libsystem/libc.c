@@ -57,6 +57,8 @@ static int *d__NSGetArgc(void) { return &d_NXArgc; }
 DX_FN(_NSGetArgc);
 static char ***d__NSGetArgv(void) { return &d_NXArgv; }
 DX_FN(_NSGetArgv);
+static const void *d__NSGetMachExecuteHeader(void) { return dx_image_header(0); }
+DX_FN(_NSGetMachExecuteHeader);
 static const char **d__NSGetProgname(void) { return &d___progname; }
 DX_FN(_NSGetProgname);
 static const char *d_getprogname(void) { return d___progname; }
@@ -169,7 +171,7 @@ static void *d_dlopen(const char *path, int mode) {
     if (there && (mode & D_RTLD_NOLOAD)) {
         img = dx_loaded_image(found);
     } else if (there) {
-        img = dx_load_image(found, 0);
+        img = dx_load_image(found, 0, __builtin_return_address(0));
         if (img) dx_run_initializers();
     }
     pthread_mutex_unlock(&dl_lock);

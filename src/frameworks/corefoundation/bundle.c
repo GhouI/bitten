@@ -210,6 +210,12 @@ static void d_CFPreferencesSetValue(const struct cf_string *key, const void *val
     d_CFPreferencesSetAppValue(key, value, app);
 }
 DX_FN(CFPreferencesSetValue);
+static const void *d_CFPreferencesCopyValue(const struct cf_string *key, const struct cf_string *app,
+                                            const struct cf_string *user, const struct cf_string *host) {
+    (void)user; (void)host;
+    return d_CFPreferencesCopyAppValue(key, app);
+}
+DX_FN(CFPreferencesCopyValue);
 
 static Boolean d_CFPreferencesSynchronize(const struct cf_string *app, const struct cf_string *user,
                                           const struct cf_string *host) {
