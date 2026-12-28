@@ -10,4 +10,5 @@
 #import <AppKit/AppKitDragging.h>
 #import <AppKit/AppKitPanels.h>
 #import <AppKit/AppKitTouchBar.h>
+#import <AppKit/NSOpenGL.h>
 #endif

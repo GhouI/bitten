@@ -37,7 +37,7 @@ RUN make -j"$(nproc)" BUILD=/out && test -f /out/root/System/Library/Frameworks/
 FROM build AS test
 # fonts-dejavu-core, fonts-liberation: open TrueType fonts for CoreText (tests/c/coretext).
 RUN apt-get update && apt-get install -y --no-install-recommends golang-go python3 ca-certificates fonts-dejavu-core \
-    fonts-liberation libopenal1 \
+    fonts-liberation libopenal1 libegl1 libgl1-mesa-dri \
     && rm -rf /var/lib/apt/lists/*
 # the Go tests' go.mod wants Go 1.24, newer than Ubuntu 24.04's golang-go
 ENV GOTOOLCHAIN=go1.24.0
@@ -47,6 +47,8 @@ RUN make -j"$(nproc)" BUILD=/out check && make check-dmgx check-compat
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 zsh procps less ca-certificates libx11-6 libopenal1 \
+        # OpenGL: Mesa, which draws on the CPU where there is no GPU
+        libegl1 libgl1-mesa-dri \
         # Metal: tools/metal-compile.py builds an app's shaders with clang
         # (it reads Apple's AIR) into a shared object on first use
         clang libc6-dev binutils \

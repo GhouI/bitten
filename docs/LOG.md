@@ -8370,3 +8370,20 @@ from the command line; Blender 2.93 from 285 to 1; ScummVM 2.9 to 0.
   program's, so nothing saw a number overflow. They now set both.
 - Tests: `tests/cxx/lib_strings.cpp`, `lib_streams.cpp`, `lib_locale.cpp`,
   compiled on the library's own headers; `tests/c/posix_ext.c` for `errno`.
+
+## OpenGL on the host's EGL
+
+Apps that draw with OpenGL found no framework at all. `src/frameworks/opengl`
+adds the `gl` calls (bound to the host's when the first context is made), CGL
+and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
+`AppKitOpenGL.m` adds `NSOpenGLPixelFormat`, `NSOpenGLContext` and
+`NSOpenGLView`.
+
+- Each context draws into an off-screen EGL surface the size of its view.
+  Flushing makes the frame an image, and the view shows it the next time its
+  window draws.
+- Without `libEGL.so.1` no pixel format matches, as on a Mac whose graphics
+  cannot do what the program asked for.
+- SDL 1.2 sends `NSApplication` `setAppleMenu:`, which no header declares.
+- Tests: `tests/appkit/opengl.m` (both profiles, a frame's pixels in the
+  window's bitmap, resizing, sharing, threads, GLU).
