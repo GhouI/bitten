@@ -197,6 +197,8 @@ def unquoted(name):
 def float_bits(text, width):
     if text.startswith('0xH'):
         return int(text[3:], 16)
+    if text.startswith('0xR'):
+        raise Unsupported('numbers of the type bfloat')
     if text.startswith('0x'):
         value = struct.unpack('<d', int(text[2:], 16).to_bytes(8, 'little'))[0]
     else:

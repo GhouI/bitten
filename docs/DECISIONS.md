@@ -224,7 +224,9 @@ translators are not used. What follows from that:
 - A compiled library (`.metallib`) already holds LLVM IR. `air.py` writes
   Apple's `air.*` functions and each entry point's arguments in LLVM IR too,
   and the same translator takes it from there. A function it cannot translate
-  is left out of the library and named on the error output.
+  is left out of the library and named on the error output. The initializers
+  that Metal's compiler writes for function constants run on the processor,
+  in the library's `bn_constants_set`, and the shader gets their results.
 
 `tests/metal/translate.sh` translates the shaders of the Metal tests and has
 `spirv-val` check them.

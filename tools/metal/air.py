@@ -8,6 +8,7 @@ translate.py make SPIR-V of it, as source.py does with Metal source.
 metal-compile.py --gpu runs it."""
 import os
 import re
+import struct
 import subprocess
 import sys
 
@@ -293,6 +294,28 @@ def atomic(b, name, returns, types):
         b.do('fence seq_cst')
         b.do('ret void')
         return True
+    if parts[2] != 'private' and 'cmpxchg' in parts:           # what was there is returned, and written where the expected value was
+        t, places = returns, ', '.join(types[1:2])
+        old = b.let('extractvalue { %s, i1 } %s, 0' % (t, b.let('cmpxchg %s %%a0, %s %s, %s %%a2 monotonic monotonic' % (
+            types[0], t, b.let('load %s, %s %%a1, align 4' % (t, places)), t))))
+        b.do('store %s %s, %s %%a1, align 4' % (t, old, places))
+        b.do('ret %s %s' % (t, old))
+        return t == 'i32'
+    if parts[2] != 'private' and parts[3] in ('add', 'sub') and returns == 'float':         # no device has to have it: until nobody was between
+        first = b.let('load atomic i32, %s %%a0 monotonic, align 4' % types[0])
+        b.do('br label %again')
+        b.lines.append('again:')
+        b.do('%%seen = phi i32 [ %s, %%entry ], [ %%now, %%again ]' % first)
+        b.do('%was = bitcast i32 %seen to float')
+        b.do('%%sum = f%s float %%was, %%a1' % parts[3])
+        b.do('%to = bitcast float %sum to i32')
+        b.do('%%pair = cmpxchg %s %%a0, i32 %%seen, i32 %%to monotonic monotonic' % types[0])
+        b.do('%now = extractvalue { i32, i1 } %pair, 0')
+        b.do('%done = extractvalue { i32, i1 } %pair, 1')
+        b.do('br i1 %done, label %end, label %again')
+        b.lines.append('end:')
+        b.do('ret float %was')
+        return True
     op, sign, t = parts[3], parts[4] if len(parts) > 5 else '', returns if returns != 'void' else types[1]
     shared = ('atomic ', ' monotonic') if parts[2] != 'private' else ('', '')
     if op == 'load':
@@ -311,6 +334,54 @@ def atomic(b, name, returns, types):
         return False
     b.do('ret i32 %s' % b.let('atomicrmw %s %s %%a0, i32 %%a1 monotonic' % (word, types[0])))
     return True
+
+
+PACKED = {'unorm4x8': (8,) * 4, 'unorm2x16': (16,) * 2, 'unorm2x8': (8,) * 2, 'unorm1x8': (8,), 'unorm1x16': (16,), 'rgb10a2': (10, 10, 10, 2)}
+
+
+def packed(b, op, parts, t, types):
+    """Numbers from 0 or -1 to 1 as whole ones in one word, and back."""
+    kind = parts[0]
+    signed, layout = kind.startswith('snorm'), PACKED.get(parts[1] if kind in ('unorm', 'snorm') else kind.replace('snorm', 'unorm'))
+    if not layout or (signed and 'srgb' in parts):
+        return None
+    floats, word = (types[0], t) if op == 'pack' else (t, types[0])
+    n, e = vec(floats)
+    if n != len(layout) or e not in REALS or vec(word)[0] != 1:
+        return None
+
+    def curve(x, below, line, most):
+        """One of the two ways of sRGB: a line near 0 and a power above."""
+        return b.let('select i1 %s, float %s, float %s' % (b.let('fcmp ole float %s, %s' % (x, below)), line, most))
+
+    f = lambda x: '0x%016X' % struct.unpack('<Q', struct.pack('<d', struct.unpack('<f', struct.pack('<f', x))[0]))[0]
+    at, out = 0, []
+    total = '0'
+    v = b.lanes(floats, '%a0') if op == 'pack' else b.convert(word, 'i32', '%a0')
+    for i, bits in enumerate(layout):
+        most = (1 << bits - signed) - 1
+        srgb = 'srgb' in parts and i < 3
+        if op == 'pack':
+            x = b.convert(e, 'float', v[i])
+            x = b.llvm('minnum', 'float', b.llvm('maxnum', 'float', x, '-1.0' if signed else '0.0'), '1.0')
+            if srgb:
+                power = b.let('fsub float %s, %s' % (b.let('fmul float %s, %s' % (b.llvm('pow', 'float', x, f(1 / 2.4)), f(1.055))), f(.055)))
+                x = curve(x, f(.0031308), b.let('fmul float %s, %s' % (x, f(12.92))), power)
+            x = b.let('fptosi float %s to i32' % b.llvm('rint', 'float', b.let('fmul float %s, %s' % (x, f(most)))))
+            x = b.let('shl i32 %s, %d' % (b.let('and i32 %s, %d' % (x, (1 << bits) - 1)), at))
+            total = b.let('or i32 %s, %s' % (total, x))
+        else:
+            x = b.let('ashr i32 %s, %d' % (b.let('shl i32 %s, %d' % (v, 32 - at - bits)), 32 - bits)) if signed else \
+                b.let('and i32 %s, %d' % (b.let('lshr i32 %s, %d' % (v, at)), most))
+            x = b.let('fdiv float %s, %s' % (b.let('%s i32 %s to float' % ('sitofp' if signed else 'uitofp', x)), f(most)))
+            if signed:
+                x = b.llvm('maxnum', 'float', x, '-1.0')
+            if srgb:
+                power = b.llvm('pow', 'float', b.let('fdiv float %s, %s' % (b.let('fadd float %s, %s' % (x, f(.055))), f(1.055))), f(2.4))
+                x = curve(x, f(.04045), b.let('fdiv float %s, %s' % (x, f(12.92))), power)
+            out.append(b.convert('float', e, x))
+        at += bits
+    return b.convert('i32', word, total) if op == 'pack' else b.gather(e, out)
 
 
 def number(b, op, parts, t, types):
@@ -360,9 +431,50 @@ def number(b, op, parts, t, types):
         return b.llvm('abs', t, a[0], ('i1', 'false')) if signed else a[0]
     if op == 'rotate':
         return b.llvm('fshl', t, a[0], a[0], a[1])
+    if op in ('median3', 'fmedian3'):
+        low, high = b.llvm(least, t, a[0], a[1]), b.llvm(most, t, a[0], a[1])
+        return b.llvm(most, t, low, b.llvm(least, t, high, a[2]))
+    if op == 'abs_diff':
+        return b.let('sub %s %s, %s' % (t, b.llvm(most, t, a[0], a[1]), b.llvm(least, t, a[0], a[1])))
+    if op in ('hadd', 'rhadd'):
+        both, halves = [b.let('%s %s %s, %s' % (o, t, a[0], a[1])) for o in ('and' if op == 'hadd' else 'or', 'xor')]
+        return b.let('%s %s %s, %s' % ('add' if op == 'hadd' else 'sub', t, both, b.let('%s %s %s, %s' % ('ashr' if signed else 'lshr', t, halves, every(t, '1')))))
+    if op == 'mul24':
+        return b.let('mul %s %s, %s' % (t, a[0], a[1]))
+    if op == 'mad24':
+        return b.let('add %s %s, %s' % (t, b.let('mul %s %s, %s' % (t, a[0], a[1])), a[2]))
+    if op == 'mad_hi':
+        high = number(b, 'mul_hi', parts, t, types)
+        return high and b.let('add %s %s, %s' % (t, high, a[2]))
+    if op in ('add_sat', 'sub_sat') and not real:
+        r, truth = b.let('%s %s %s, %s' % (op[:3], t, a[0], a[1])), many(n, 'i1')
+        if not signed:
+            over = b.let('icmp %s %s %s, %s' % ('ult' if op == 'add_sat' else 'ugt', t, r, a[0]))
+            return b.let('select %s %s, %s %s, %s %s' % (truth, over, t, every(t, '-1' if op == 'add_sat' else '0'), t, r))
+        # over when the sign is one that neither the numbers nor their order give
+        x, y = b.let('xor %s %s, %s' % (t, a[0], r)), b.let('xor %s %s, %s' % (t, a[1], r if op == 'add_sat' else a[0]))
+        over = b.let('icmp slt %s %s, %s' % (t, b.let('and %s %s, %s' % (t, x, y)), every(t, '0')))
+        bits = int(e[1:])
+        end = b.let('xor %s %s, %s' % (t, b.let('ashr %s %s, %s' % (t, a[0], every(t, str(bits - 1)))), every(t, str((1 << bits - 1) - 1))))
+        return b.let('select %s %s, %s %s, %s %s' % (truth, over, t, end, t, r))
+    if op in ('extract_bits', 'insert_bits') and types[-1] == 'i32' and not real:
+        bits = int(e[1:])
+        spread = lambda v: b.gather(e, [b.convert('i32', e, v)] * n)
+        off, count = types and spread(a[-2]), spread(a[-1])
+        none = b.let('icmp eq i32 %s, 0' % a[-1])
+        kept = b.let('sub i32 %d, %s' % (bits, a[-1]))
+        kept = spread(b.let('select i1 %s, i32 0, i32 %s' % (none, kept)))
+        if op == 'extract_bits':
+            up = b.let('shl %s %s, %s' % (t, a[0], b.let('sub %s %s, %s' % (t, kept, off))))
+            down = b.let('%s %s %s, %s' % ('ashr' if signed else 'lshr', t, up, kept))
+            return b.let('select i1 %s, %s %s, %s %s' % (none, t, every(t, '0'), t, down))
+        mask = b.let('shl %s %s, %s' % (t, b.let('lshr %s %s, %s' % (t, every(t, '-1'), kept)), off))
+        mask = b.let('select i1 %s, %s %s, %s %s' % (none, t, every(t, '0'), t, mask))
+        old = b.let('and %s %s, %s' % (t, a[0], b.let('xor %s %s, %s' % (t, mask, every(t, '-1')))))
+        return b.let('or %s %s, %s' % (t, old, b.let('and %s %s, %s' % (t, b.let('shl %s %s, %s' % (t, a[1], off)), mask))))
     if op == 'mul_hi' and e == 'i32':
         w, grow = many(n, 'i64'), 'sext' if signed else 'zext'
-        x, y = [b.let('%s %s %s to %s' % (grow, t, v, w)) for v in a]
+        x, y = [b.let('%s %s %s to %s' % (grow, t, v, w)) for v in a[:2]]
         return b.let('trunc %s %s to %s' % (w, b.let('lshr %s %s, %s' % (w, b.let('mul %s %s, %s' % (w, x, y)), every(w, '32'))), t))
     if not real:
         return None
@@ -372,6 +484,13 @@ def number(b, op, parts, t, types):
     if op == 'fwidth':
         x, y = [b.llvm('fabs', t, number(b, by, parts, t, types)) for by in ('dfdx', 'dfdy')]
         return b.let('fadd %s %s, %s' % (t, x, y))
+    if op in ('sinpi', 'cospi'):
+        return b.llvm(op[:3], t, b.let('fmul %s %s, %s' % (t, a[0], every(t, '0xH4248' if e == 'half' else '0x400921FB60000000'))))
+    if op == 'sincos' and types[1].startswith('ptr'):
+        b.do('store %s %s, %s %s, align %d' % (t, b.llvm('cos', t, a[0]), types[1], a[1], 2 if e == 'half' else 4))
+        return b.llvm('sin', t, a[0])
+    if op == 'mad':
+        return b.let('fadd %s %s, %s' % (t, b.let('fmul %s %s, %s' % (t, a[0], a[1])), a[2]))
     if op == 'ldexp':
         f = 'llvm.ldexp.%s.%s' % (suffix(t), suffix(types[1]))
         b.declared['@' + f] = 'declare %s @%s(%s, %s)' % (t, f, t, types[1])
@@ -414,6 +533,22 @@ def number(b, op, parts, t, types):
     return None
 
 
+def one_thread(b, op, parts, t, types):
+    """What a function of a SIMD group comes to: threads_per_simdgroup says that each thread has one of its own."""
+    real = vec(t)[1] in REALS
+    if re.fullmatch(r'simd_(sum|product|min|max|and|or|xor|all|any|broadcast|broadcast_first|prefix_inclusive_(sum|product))', op) and types and types[0] == t:
+        return '%a0'
+    if op == 'simd_prefix_exclusive_sum':
+        return every(t, '0.0' if real else '0')
+    if op == 'simd_prefix_exclusive_product':
+        return every(t, '1.0' if real else '1')
+    if op == 'simd_ballot' and types == ['i1'] and t == 'i64':
+        return b.let('zext i1 %a0 to i64')
+    if op in ('get_simdgroup_size', 'simd_active_threads_mask', 'simd_is_first') and re.fullmatch(r'i\d+', t):
+        return '1'
+    return None
+
+
 def definition(line, declared):
     """What a declared air.* function does, as LLVM IR. One that is not here stays declared, and translate.py takes it or says its name."""
     returns, name, types = signature(line)
@@ -446,8 +581,30 @@ def define(b, name, op, parts, returns, types):
     if op == 'get_read_sampler':
         b.do('ret %s null' % returns)
         return True
+    if op.startswith('fence_texture') or name == 'air.simdgroup.barrier':
+        b.do('fence seq_cst')
+        b.do('ret void')
+        return True
+    if op.startswith('get_null_') or op.startswith('is_null_'):
+        b.do('ret %s' % ('i1 ' + b.let('icmp eq i64 %s, 0' % b.let('ptrtoint %s %%a0 to i64' % types[0])) if op[0] == 'i' else returns + ' null'))
+        return returns == 'i1' or returns.startswith('ptr')
+    if returns != 'void' and (op.startswith('simd_') or op == 'get_simdgroup_size'):
+        v = one_thread(b, op, parts, returns, types)
+        if v:
+            b.do('ret %s %s' % (returns, v))
+        return bool(v)
     if returns == 'void' or not types:
         return False
+    if op in ('pack', 'unpack'):
+        v = packed(b, op, parts, returns, types)
+        if v:
+            b.do('ret %s %s' % (returns, v))
+        return bool(v)
+    if op == 'normalize_function_constant_predicate':
+        real = types[0] in REALS
+        truth = b.let('%s %s %%a0, %s' % ('fcmp une' if real else 'icmp ne', types[0], '0.0' if real else '0'))
+        b.do('ret %s %s' % (returns, b.let('select i1 %s, %s %s, %s %s' % (truth, returns, '1.0' if real else '1', returns, '0.0' if real else '0'))))
+        return True
     v = number(b, op[5:] if op.startswith('fast_') else op, parts, returns, types)
     if v:
         b.do('ret %s %s' % (returns, v))
@@ -472,6 +629,124 @@ def sampler_word(state):
             (state >> 15 & 1) << 13 | compare << 14 | border << 17 | (state >> 20 & 15) << 19 | level(state >> 24 & 0xffff) << 23 | level(state >> 40 & 0xffff) << 31)
 
 
+# ---- function constants ----
+
+HOLDS = r'^@"?([\w.$]+)"? = (?:(?!global |constant ).)*?(?:global|constant) '
+
+
+class Constants:
+    """What a module knows only once a program has given values to its function constants: those, and the globals that its
+    initializers make of them. The initializers become the library's bn_constants_set, and a shader has the results from
+    when its pipeline is made, as source.py has it."""
+
+    def __init__(self, ll, number, nodes):
+        listed = re.search(r'^@llvm\.global_ctors = .*$', ll, re.M)
+        functions = {signature(f)[1]: f for f in re.findall(r'^define .*?^\}\n', ll, re.M | re.S)}
+        self.first = [n for n in re.findall(r'ptr @"?([\w.$]+)"?', listed[0]) if n in functions] if listed else []
+        self.functions, todo = [], list(self.first)
+        while todo:                              # with those that they call
+            n = todo.pop()
+            if n not in self.functions:
+                self.functions.append(n)
+                todo += [x for x in re.findall(r'@"?([\w.$]+)"?', functions[n]) if x in functions]
+        self.code = ''.join(functions[n] for n in self.functions)
+        used = set(re.findall(r'@"?([\w.$]+)"?', self.code))
+        self.types, self.names, self.kept = {}, {}, []
+        known = llvmir.Module('\n'.join(x for x in ll.split('\n') if x[:1] in '%@'))
+        for line in re.findall(r'^@.*$', ll, re.M):
+            m = re.match(HOLDS, line)
+            if not m or m[1].startswith('llvm.'):
+                continue
+            if ' externally_initialized ' in line or (m[1] in used and ' addrspace(2) ' in line and line[:m.end()].endswith('global ')):
+                self.types[m[1]] = known.globals[m[1]].type
+                self.names[m[1]] = 'bn_c_m%d_%d' % (number, len(self.names))
+            elif m[1] in used:
+                self.kept.append(line)
+        self.given = [split(nodes[x.lstrip('!')]) for x in split(''.join(re.findall(r'^!air\.function_constants = !\{(.*)\}', ll, re.M)))]
+        self.given = [(re.search(r'@"?([\w.$]+)"?', g[0])[1], g[1][2:-1], g[2][2:-1], int(g[3].split()[-1]) if len(g) > 3 else 65535) for g in self.given]
+        self.flags = {g[0]: self.names[g[0]] + '_given' for g in self.given}
+        held = dict(re.findall(r'(%\S+) = load [^,]+, ptr addrspace\(2\) @"?([\w.$]+)"?', self.code))
+        for v, to in re.findall(r'store .*? (%\S+), ptr addrspace\(2\) @"?([\w.$]+)"?', self.code):
+            if held.get(v) in self.flags:
+                self.flags.setdefault(to, self.flags[held[v]])
+
+    def __bool__(self):
+        return bool(self.names)
+
+    def renamed(self, text):
+        def asked(m):
+            if m[1] not in self.flags:
+                raise Unsupported('a question about what is no function constant')
+            return '@bn_is_given(ptr addrspace(2) @%s)' % self.flags[m[1]]
+        text = re.sub(r'@air\.is_function_constant_defined\((?:[^@()]|\(\w+\))*@"?([\w.$]+)"?\)', asked, text)
+        return re.sub(r'@"?([\w.$]+)"?', lambda m: '@' + self.names[m[1]] if m[1] in self.names else m[0], text)
+
+    ASKS = ('define internal i1 @bn_is_given(ptr addrspace(2) %p) alwaysinline {\n  %v = load i8, ptr addrspace(2) %p, align 1\n'
+            '  %r = icmp ne i8 %v, 0\n  ret i1 %r\n}\n')
+
+    def shader(self, ll):
+        """The module without the initializers, and with the globals to be given."""
+        for f in re.findall(r'^define .*?^\}\n', ll, re.M | re.S):
+            if signature(f)[1] in self.first:
+                ll = ll.replace(f, '')
+        ll = re.sub(r'^@llvm\.(global_ctors|compiler\.used|used) = .*\n', '', ll, flags=re.M)
+        ll = re.sub(HOLDS + r'.*\n', lambda m: '' if m[1] in self.names else m[0], ll, flags=re.M)
+        ll = re.sub(r'^declare .*@air\.is_function_constant_defined\(.*\n', '', ll, flags=re.M)
+        return self.renamed(ll) + self.outside() + self.ASKS
+
+    def outside(self):
+        return ''.join('@%s = external addrspace(2) constant %s\n' % (self.names[n], spelled(t)) for n, t in self.types.items()) + \
+            ''.join('@%s = external addrspace(2) constant i8\n' % n for n in sorted({self.flags[g[0]] for g in self.given}))
+
+    def native(self, ll):
+        """The initializers for the processor that runs the program."""
+        declared = {}
+        code = self.renamed(self.code + '\n'.join(self.kept) + '\n')
+        for line in re.findall(r'^declare .*$', ll, re.M):
+            name = signature(line)[1]
+            if '@' + name + '(' in code:
+                code += (definition(line, declared) if name.startswith('air.') else line) + '\n'
+        code += '\n'.join(d for n, d in declared.items() if n + '(' in code and not re.search(r'^declare .*%s\(' % re.escape(n), code, re.M)) + '\n' + self.ASKS
+        if re.search(r'^declare .*@(?!llvm\.)', code, re.M):
+            raise Unsupported('function constants made with ' + re.search(r'^declare .*@(?!llvm\.)([\w.$]+)', code, re.M)[1])
+        for n in self.functions:
+            code = re.sub(r'@"?%s"?(?![\w.$])' % re.escape(n), '@%s_%d' % (next(iter(self.names.values())), self.functions.index(n)), code)
+        code = re.sub(r'^define (?:internal )?(.*?)(?: section "[^"]*")', r'define \1', code, flags=re.M)
+        code = re.sub(r',? ![\w.]+ !\d+', '', code)
+        code = re.sub(r'^@.*$', lambda m: re.sub(r', section "[^"]*"', '', m[0]), code, flags=re.M)
+        code += ''.join('@%s = global %s zeroinitializer, align 16\n' % (self.names[n], spelled(t)) for n, t in self.types.items())
+        code += ''.join('@%s = global i8 0\n' % n for n in sorted({self.flags[g[0]] for g in self.given}))
+        code = re.sub(r' ?addrspace\(\d+\)', '', code)
+        code = re.sub(r'(?<=\.)p\d(?=[.(])', 'p0', code)
+        return ''.join(x + '\n' for x in re.findall(r'^(?:%.* = type .*|attributes #.*)$', ll, re.M)) + code
+
+    def setters(self):
+        return ['%s_%d' % (next(iter(self.names.values())), self.functions.index(n)) for n in self.first]
+
+    def value(self, symbol):
+        """In C, a number that one of the globals has."""
+        t = self.types.get(symbol)
+        if not t or t[0] not in ('int', 'float') or t == ('float', 16):
+            raise Unsupported('places that function constants say')
+        kind = 'float' if t[0] == 'float' else {1: 'unsigned char', 8: 'unsigned char', 16: 'unsigned short', 32: 'unsigned', 64: 'unsigned long'}[t[1]]
+        return '*(const %s *)%s' % (kind, self.names[symbol])
+
+
+def spelled(t):
+    """A type of llvmir.py's as LLVM IR has it."""
+    if t[0] == 'int':
+        return 'i%d' % t[1]
+    if t[0] == 'float':
+        return {16: 'half', 32: 'float', 64: 'double'}[t[1]]
+    if t[0] == 'vec':
+        return '<%d x %s>' % (t[1], spelled(t[2]))
+    if t[0] == 'array':
+        return '[%d x %s]' % (t[1], spelled(t[2]))
+    if t[0] == 'struct':
+        return ('<{ %s }>' if t[2] else '{ %s }') % ', '.join(map(spelled, t[1]))
+    raise Unsupported('a function constant that is a pointer')
+
+
 # ---- the entry points ----
 
 SYSTEM = {'thread_position_in_grid': 'IN_GRID', 'thread_position_in_threadgroup': 'IN_GROUP', 'threadgroup_position_in_grid': 'GROUP',
@@ -494,10 +769,14 @@ def data_type(name):
 class Field:
     """One line of the metadata: an argument or a result."""
 
-    def __init__(self, text):
+    def __init__(self, text, nodes):
         self.all = split(text)
+        self.index, self.when = int(self.all[0].split()[-1]) if self.all[0].startswith('i32') else None, None
         self.words = [w[2:-1] if w.startswith('!"') else None for w in self.all]
-        self.index = int(self.all[0].split()[-1]) if self.all[0].startswith('i32') else None
+        if 'air.function_constant' in self.words:            # there only when a constant is true
+            i = self.words.index('air.function_constant')
+            self.when = re.search(r'@"?([\w.$]+)"?', nodes.get(self.all[i + 1].lstrip('!'), ''))[1]
+            del self.all[i:i + 2], self.words[i:i + 2]
         self.tag = next((w[4:] for w in self.words if w and w.startswith('air.')), '')
         self.type, self.name = self.word('air.arg_type_name'), self.word('air.arg_name')
 
@@ -514,13 +793,13 @@ class Field:
         if text.startswith('!'):
             return otherwise
         if not re.fullmatch(r'i32 -?\d+', text):
-            raise Unsupported('places that function constants say')
+            return re.search(r'@"?([\w.$]+)"?', text)[1]
         return int(text.split()[-1])
 
 
 class Entry:
-    def __init__(self, stage, name, parameters, returns, takes, gives, more, declared, structures):
-        self.stage, self.name = stage, name
+    def __init__(self, stage, name, parameters, returns, takes, gives, more, declared, structures, constants):
+        self.stage, self.name, self.constants = stage, name, constants
         self.b, self.about, self.varyings, self.words = Body(declared), [], 0, 0
         self.base = self.b.call('bn_args')
         self.say('d->stage = %d;' % {'vertex': 1, 'fragment': 2, 'kernel': 3}[stage])
@@ -547,12 +826,23 @@ class Entry:
     def say(self, line):
         self.about.append('    %s\n' % line)
 
-    def bound(self, at, t):
-        return self.b.let('load %s, ptr %s, align 8' % (t, self.b.let('getelementptr i8, ptr %s, i64 %d' % (self.base, 8 * at))))
+    def on(self, f):
+        """In C, whether an argument or a result is there."""
+        return '(%s != 0)' % self.constants.value(f.when) if f.when else '1'
+
+    def bound(self, first, at, t):
+        if isinstance(at, str):
+            e = spelled(self.constants.types[at])
+            v = self.b.convert(e, 'i32', self.b.let('load %s, ptr addrspace(2) @%s, align 1' % (e, at)))
+            place = self.b.let('getelementptr i64, ptr %s, i32 %s' % (self.base, self.b.let('add i32 %s, %d' % (v, first))))
+        else:
+            place = self.b.let('getelementptr i8, ptr %s, i64 %d' % (self.base, 8 * (first + at)))
+        return self.b.let('load %s, ptr %s, align 8' % (t, place))
 
     def describe(self, f, kind, index, access=0, shape=0, data=0):
-        self.say('d->args[d->arg_count++] = (struct bn_arg){.name = "%s", .kind = %d, .index = %d, .count = 1, .active = %d, .access = %d, .size = %d, '
-                 '.align = %d, .texture_type = %d, .data_type = %d};' % (f.name, kind, index, 'air.arg_unused' not in f.words, access,
+        index = self.constants.value(index) if isinstance(index, str) else index
+        self.say('d->args[d->arg_count++] = (struct bn_arg){.name = "%s", .kind = %d, .index = %s, .count = 1, .active = %d && %s, .access = %d, .size = %d, '
+                 '.align = %d, .texture_type = %d, .data_type = %d};' % (f.name, kind, index, 'air.arg_unused' not in f.words, self.on(f), access,
                                                                        f.value('air.arg_type_size'), f.value('air.arg_type_align_size', otherwise=4), shape, data))
 
     def taken(self, what, index, t):
@@ -577,32 +867,34 @@ class Entry:
         return self.varyings - 1, how
 
     def argument(self, f, t):
-        tag, at = f.tag, f.value('air.location_index') if f.tag != 'function_constant' else 0
+        tag, at = f.tag, f.value('air.location_index')
+        if isinstance(at, str) and (tag not in ('buffer', 'indirect_buffer', 'texture', 'sampler') or t == 'ptr addrspace(3)'):
+            raise Unsupported('places that function constants say')
         if tag == 'buffer' and t == 'ptr addrspace(3)':
             self.describe(f, 1, at)
             return self.b.call('bn_threadgroup', str(at))
         if tag in ('buffer', 'indirect_buffer'):
             self.describe(f, 0, at, f.has('read_write') is not None)
-            return self.bound(at, t)
+            return self.bound(0, at, t)
         if f.value('air.location_index', 2, 1) != 1:
             raise Unsupported('an array of textures or samplers')
         if tag == 'texture':
             m = re.match(r'(?:texture|depth)(\w+?)(_array)?<(\w+)', f.type) or re.match(r'(?:texture|depth)(\w+?)(_array)?()$', f.type)
             shape = SHAPES.get((m[1] + (m[2] or '')) if m else '', 2)
             self.describe(f, 2, at, 2 if f.has('write') else 1 if f.has('read_write') else 0, shape, data_type(m[3]) if m else 0)
-            return self.bound(BUFFERS + at, t)
+            return self.bound(BUFFERS, at, t)
         if tag == 'sampler':
             self.describe(f, 3, at)
-            return self.bound(BUFFERS + TEXTURES + at, t)
+            return self.bound(BUFFERS + TEXTURES, at, t)
         if tag == 'fragment_input':
             index, how = self.varying(f, t)
             return self.taken(how, index, t)
         if tag == 'vertex_input':
-            self.say('d->attributes[d->attribute_count++] = (struct bn_attribute){"%s", %d, 1, %d};' % (f.name, at, data_type(f.type)))
+            self.say('if (%s) d->attributes[d->attribute_count++] = (struct bn_attribute){"%s", %d, 1, %d};' % (self.on(f), f.name, at, data_type(f.type)))
             return self.taken('ATTRIBUTE', at, t)
         if tag == 'render_target':
             to = f.value('air.render_target')
-            self.say('d->reads_color |= 1u << %d;' % to)
+            self.say('if (%s) d->reads_color |= 1u << %d;' % (self.on(f), to))
             return self.taken('TARGET', to, t)
         if tag == 'render_target_array_index' or tag == 'viewport_array_index':
             return self.taken('LAYER' if tag[0] == 'r' else 'VIEWPORT', 0, t)
@@ -623,6 +915,12 @@ class Entry:
 
     def result(self, f, t, v):
         tag = f.tag
+        if f.when and tag in ('point_size', 'render_target_array_index', 'viewport_array_index'):     # without it, what there is without the result
+            on = self.b.let('icmp ne %s %s, 0' % (spelled(self.constants.types[f.when]), self.b.let(
+                'load %s, ptr addrspace(2) @%s, align 1' % (spelled(self.constants.types[f.when]), f.when))))
+            v = self.b.let('select i1 %s, %s %s, %s %s' % (on, t, v, t, '1.0' if tag == 'point_size' else '0'))
+        elif f.when and tag not in ('vertex_output', 'render_target'):
+            raise Unsupported('a result that a function constant takes away: ' + tag.replace('_', ' '))
         if tag == 'position':
             self.say('d->returns_position = 1;')
             self.put('POSITION', 0, t, v)
@@ -652,7 +950,7 @@ class Entry:
             if f.value('air.render_target', 2):
                 self.put('SECOND', 0, t, v, signed, 4)
             else:
-                self.say('d->color_mask |= 1u << %d;' % to)
+                self.say('if (%s) d->color_mask |= 1u << %d;' % (self.on(f), to))
                 self.put('COLOR', to, t, v, signed, 4)
         else:
             raise Unsupported('a result that is ' + tag.replace('_', ' '))
@@ -663,10 +961,9 @@ class Entry:
 
 # ---- putting it together ----
 
-def entries(ll, declared, complain):
+def entries(ll, nodes, constants, declared, complain):
     """The Entry of each vertex, fragment and kernel function of a module."""
-    nodes = {m[1]: m[2] for m in re.finditer(r'^!(\d+) = (?:distinct )?!\{(.*)\}$', ll, re.M)}
-    fields = lambda ref: [Field(nodes[r.lstrip('!')]) for r in split(nodes.get(ref.lstrip('!'), ''))]
+    fields = lambda ref: [Field(nodes[r.lstrip('!')], nodes) for r in split(nodes.get(ref.lstrip('!'), ''))]
     heads = {h[1]: h for h in map(signature, re.findall(r'^define .*', ll, re.M)) if h}
     structures = dict(re.findall(r'^(%\S+) = type (.*)$', ll, re.M))
     found = []
@@ -683,7 +980,7 @@ def entries(ll, declared, complain):
                     if any(p.startswith('ptr ') and 'byval' in p for p in takes):
                         raise Unsupported('an array of textures or samplers')
                     more = ' '.join(nodes.get(r.lstrip('!'), r) for r in top[3:])
-                    found.append(Entry(stage, name[1], [type_of(p) for p in takes], returns, fields(top[2]), fields(top[1]), more, declared, structures))
+                    found.append(Entry(stage, name[1], [type_of(p) for p in takes], returns, fields(top[2]), fields(top[1]), more, declared, structures, constants))
                 except Unsupported as e:
                     complain(name[1], e)
     return found
@@ -705,7 +1002,7 @@ def prepared(ll, found, declared):
 
 def compile_library(modules, out, clang):
     """SPIR-V and a description for each entry point of the bitcode modules."""
-    done, tables = [], []
+    done, tables, given, natives = [], [], [], []
 
     def complain(name, why):
         sys.stderr.write('metal-compile: %s: a GPU has no way to do %s\n' % (name, why))
@@ -718,6 +1015,9 @@ def compile_library(modules, out, clang):
             except llvmir.Unsupported as why:
                 complain(e.name, why)
                 continue
+            except Exception as why:             # a fault of the translator's own: the other functions are still of use
+                complain(e.name, '%s in translate.py: %s' % (type(why).__name__, why))
+                continue
             source.written(out, e.name, code, lines)
             done.append(e)
 
@@ -725,16 +1025,32 @@ def compile_library(modules, out, clang):
         paths = [os.path.join(out, 'f%d%s' % (i, x)) for x in ('.bc', '.ll', '.gpu.ll')]
         with open(paths[0], 'wb') as f:
             f.write(bitcode)
-        subprocess.run([clang, '-S', '-emit-llvm', '-x', 'ir', paths[0], '-o', paths[1], '-w'], check=True)
-        ll, declared = open(paths[1]).read(), {}
-        found = entries(ll, declared, complain)
-        if re.search(r'^@.* externally_initialized ', ll, re.M):
-            for e in found:
-                complain(e.name, 'function constants of a compiled library')
+        if subprocess.run([clang, '-S', '-emit-llvm', '-x', 'ir', paths[0], '-o', paths[1], '-w']).returncode:
+            complain('module %d' % i, 'what clang cannot read')
             continue
+        ll, declared = re.sub(r'^ +#dbg_.*\n', '', open(paths[1]).read(), flags=re.M), {}
+        nodes = {m[1]: m[2] for m in re.finditer(r'^!(\d+) = (?:distinct )?!\{(.*)\}$', ll, re.M)}
+        constants = Constants(ll, i, nodes)
+        found = entries(ll, nodes, constants, declared, complain)
         if not found:
             continue
         names = ', '.join(e.name for e in found)
+        if constants:
+            try:
+                set_up = constants.native(ll)
+                ll = constants.shader(ll)
+                for e in found:
+                    e.b.lines = [constants.renamed(x) for x in e.b.lines]
+            except Unsupported as why:
+                complain(names, why)
+                continue
+            native = os.path.join(out, 'f%d.set.o' % i)
+            r = subprocess.run([clang, '-O1', '-fPIC', '-w', '-c', '-x', 'ir', '-', '-o', native], input=set_up, capture_output=True, text=True)
+            if r.returncode:
+                complain(names, r.stderr)
+                continue
+            natives.append(native)
+            given.append(constants)
         try:                                 # calls within calls, each written out, can come to more than there is time for
             r = subprocess.run([clang] + FLAGS + ['-S', '-emit-llvm', '-x', 'ir', '-', '-o', paths[2]], input=prepared(ll, found, declared),
                                capture_output=True, text=True, timeout=120)
@@ -746,9 +1062,19 @@ def compile_library(modules, out, clang):
             continue
         translate.with_room(lambda: work(paths[2], found))
     text = '#include "%s"\n' % os.path.join(source.HERE, 'shader_abi.h')
+    values = [(c, n, llvmir.size(t)) for c in given for n, t in c.types.items()]
+    text += ''.join('extern unsigned char %s[];\n' % c.names[n] for c, n, _ in values)
+    text += ''.join('extern unsigned char %s;\n' % c.flags[g[0]] for c in given for g in c.given)
+    text += ''.join('void %s(void);\n' % n for c in given for n in c.setters())
     for e in done:
         text += 'static void describe_%s(struct bn_shader_desc *d) {\n%s}\n' % (e.name, ''.join(e.about))
         tables.append('    {"%s", %d, describe_%s, 0},\n' % (e.name, {'vertex': 1, 'fragment': 2, 'kernel': 3}[e.stage], e.name))
-    text += ('const struct bn_shader_entry bn_shaders[] = {\n%s    {0}};\nconst struct bn_constant bn_constants[] = {{0}};\n'
-             'const struct bn_global bn_globals[] = {{0}};\n' % ''.join(tables))
-    subprocess.run([clang, '-O1', '-fPIC', '-shared', '-nostdlib', '-w', '-x', 'c', '-', '-o', os.path.join(out, 'shaders.so')], input=text, text=True, check=True)
+    text += 'const struct bn_shader_entry bn_shaders[] = {\n%s    {0}};\n' % ''.join(tables)
+    text += 'const struct bn_constant bn_constants[] = {\n%s    {0}};\n' % ''.join(
+        '    {"%s", %d, %d, %d, %s, &%s},\n' % (name, index, data_type(kind), llvmir.size(c.types[n]), c.names[n], c.flags[n]) for c in given for n, kind, name, index in c.given)
+    text += 'const struct bn_global bn_globals[] = {\n%s%s    {0}};\n' % (
+        ''.join('    {"%s", %s, %d},\n' % (c.names[n][5:], c.names[n], size) for c, n, size in values),
+        ''.join('    {"%s", &%s, 1},\n' % (c.flags[g[0]][5:], c.flags[g[0]]) for c in given for g in c.given))
+    text += 'void bn_constants_set(void) {\n%s}\n' % ''.join('    %s();\n' % n for c in given for n in c.setters())
+    subprocess.run([clang, '-O1', '-fPIC', '-shared', '-nostdlib', '-w', '-x', 'c', '-', '-x', 'none', *natives, '-o', os.path.join(out, 'shaders.so')],
+                   input=text, text=True, check=True)
