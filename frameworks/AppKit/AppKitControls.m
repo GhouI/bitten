@@ -5,6 +5,7 @@
 
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#import "AppKitThemedCell.h"
 #include <math.h>
 #include <stdlib.h>
 #import <objc/message.h>
@@ -248,6 +249,7 @@ static NSSize fit(NSSize s, NSSize in) {
     [self performClick:self];
     return YES;
 }
+- (NSButtonType)_bn_buttonType { return _type; }
 - (BOOL)_bn_isCheck { return _type == NSButtonTypeSwitch || _type == NSButtonTypeRadio; }
 - (NSSize)intrinsicContentSize {
     NSSize t = _imagePosition == NSImageOnly ? NSZeroSize : self.attributedTitle.size;
@@ -300,6 +302,9 @@ static NSSize fit(NSSize s, NSSize in) {
             [dash stroke];
         }
         content = NSMakeRect(20, 0, b.size.width - 20, b.size.height);
+    } else if (_bezelStyle == NSBezelStyleDisclosure) {
+        bn_draw_themed_cell(b, BNThemedDisclosure, self.controlSize, _state, self.isEnabled, pressed);
+        return;
     } else if (_bordered) {
         NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:inset(b, 1) xRadius:5 yRadius:5];
         NSColor *fill = _bezelColor ?: (on && _type != NSButtonTypeMomentaryPushIn ? NSColor.controlAccentColor

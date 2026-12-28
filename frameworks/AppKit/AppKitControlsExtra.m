@@ -5,6 +5,7 @@
  * seamlessly without altering ivar layouts. */
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#import "AppKitThemedCell.h"
 #include <math.h>
 
 static id assoc_box(id owner, const void *key, Class boxClass) {
@@ -415,6 +416,9 @@ static const char kPopUpKey;
     }
     [self synchronizeTitleAndSelectedItem];
     return self;
+}
+- (void)drawBezelWithFrame:(NSRect)frame inView:(NSView *)view {
+    if (self.isBordered && !self.isTransparent) [self _bn_drawThemed:self.pullsDown ? BNThemedPullDown : BNThemedPopUp inFrame:frame];
 }
 - (BOOL)pullsDown { return self._bn_pu->pullsDown; }
 - (void)setPullsDown:(BOOL)b {

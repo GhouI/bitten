@@ -7,6 +7,7 @@
 #import "AppKitFieldEditor.h"
 #import <AppKit/AppKitCells.h>
 #import "AppKitNibCoder.h"
+#import "AppKitThemedCell.h"
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -318,6 +319,7 @@ BOOL bn_is_text_color(NSColor *c) {
 @implementation NSActionCell
 @end
 
+static const char kCellKey; /* a control's cell */
 @implementation NSButtonCell
 @synthesize bezelStyle = _bezelStyle, imagePosition = _imagePosition, alternateTitle = _alternateTitle,
             alternateImage = _alternateImage, backgroundColor = _backgroundColor,
@@ -450,8 +452,36 @@ BOOL bn_is_text_color(NSColor *c) {
         if ([alternate isKindOfClass:[NSImage class]]) _alternateImage = alternate;
     }
 }
+/* The button this cell belongs to, which holds the type, state and bezel. */
+- (NSButton *)_bn_button {
+    NSButton *b = (NSButton *)self.controlView;
+    return [b isKindOfClass:[NSButton class]] && objc_getAssociatedObject(b, &kCellKey) == self ? b : nil;
+}
+- (BNThemedCell)_bn_themed {
+    NSButton *b = self._bn_button;
+    NSButtonType type = b ? b._bn_buttonType : self._bn_buttonType;
+    if (type == NSButtonTypeSwitch) return BNThemedCheckBox;
+    if (type == NSButtonTypeRadio) return BNThemedRadio;
+    return (b ? b.bezelStyle : _bezelStyle) == NSBezelStyleDisclosure ? BNThemedDisclosure : BNThemedNone;
+}
+- (BOOL)_bn_drawThemed:(BNThemedCell)what inFrame:(NSRect)frame {
+    NSButton *b = self._bn_button;
+    return bn_draw_themed_cell(frame, what, b ? b.controlSize : self.controlSize, b ? b.state : self.state,
+                               b ? b.isEnabled : self.isEnabled, b ? b.isHighlighted : self.isHighlighted);
+}
+- (BOOL)_bn_isCheck {
+    BNThemedCell what = self._bn_themed;
+    return what == BNThemedCheckBox || what == BNThemedRadio;
+}
+- (NSRect)titleRectForBounds:(NSRect)rect {
+    NSRect r = [super titleRectForBounds:rect];
+    if (!self._bn_isCheck) return r;
+    return NSMakeRect(r.origin.x + 20, r.origin.y, MAX(0, r.size.width - 20), r.size.height);
+}
 - (void)drawBezelWithFrame:(NSRect)frame inView:(NSView *)controlView {
-    if (!self.isBordered || self.isTransparent) return;
+    if (self.isTransparent || self._bn_isCheck) return;
+    if (self._bn_themed == BNThemedDisclosure && [self _bn_drawThemed:BNThemedDisclosure inFrame:frame]) return;
+    if (!self.isBordered) return;
     [(_backgroundColor ?: [NSColor controlColor]) setFill];
     NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame, 0.5, 0.5) xRadius:5 yRadius:5];
     [p fill];
@@ -479,7 +509,8 @@ BOOL bn_is_text_color(NSColor *c) {
 }
 - (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
     NSImage *img = self.state == NSControlStateValueOn && _alternateImage ? _alternateImage : self.image;
-    if (img && _imagePosition != NSNoImage) [self drawImage:img withFrame:[self imageRectForBounds:cellFrame] inView:controlView];
+    if (self._bn_isCheck) [self _bn_drawThemed:self._bn_themed inFrame:cellFrame];
+    else if (img && _imagePosition != NSNoImage) [self drawImage:img withFrame:[self imageRectForBounds:cellFrame] inView:controlView];
     if (self.stringValue.length && _imagePosition != NSImageOnly)
         [self drawTitle:[self _bn_displayString] withFrame:[self titleRectForBounds:cellFrame] inView:controlView];
 }
@@ -592,7 +623,6 @@ BOOL bn_is_text_color(NSColor *c) {
 /* ---- controls and their cells ---- */
 
 @implementation NSControl (BittenCells)
-static const char kCellKey;
 /* The class a control's cell is made from: what the program set for the
  * class (or a superclass), else the usual one for text fields and buttons. */
 + (Class)_bn_defaultCellClass {
