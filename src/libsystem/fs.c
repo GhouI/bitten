@@ -4,6 +4,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <linux/limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
@@ -286,7 +288,7 @@ DX_EXPORT("_fstatat", d_fstatat);
 DX_EXPORT("_fstatat$INODE64", d_fstatat);
 DX_EXPORT("_fstatat64", d_fstatat);
 
-static void statfs_from_host(const struct statfs *h, const char *path, struct d_statfs *d) {
+void dx_statfs_from_host(const struct statfs *h, const char *path, struct d_statfs *d) {
     memset(d, 0, sizeof *d);
     d->f_bsize = h->f_bsize;
     d->f_iosize = h->f_bsize;
@@ -306,7 +308,7 @@ static int d_statfs(const char *path, struct d_statfs *out) {
     PBUF;
     struct statfs st;
     int r = statfs(P(path), &st);
-    if (r == 0) statfs_from_host(&st, "/", out);
+    if (r == 0) dx_statfs_from_host(&st, "/", out);
     return DX_RET(r);
 }
 DX_EXPORT("_statfs", d_statfs);
@@ -316,7 +318,7 @@ DX_EXPORT("_statfs64", d_statfs);
 static int d_fstatfs(int fd, struct d_statfs *out) {
     struct statfs st;
     int r = fstatfs(fd, &st);
-    if (r == 0) statfs_from_host(&st, "/", out);
+    if (r == 0) dx_statfs_from_host(&st, "/", out);
     return DX_RET(r);
 }
 DX_EXPORT("_fstatfs", d_fstatfs);
@@ -739,40 +741,104 @@ DX_EXPORT("_alphasort$INODE64", d_alphasort);
 
 /* ---- extended attributes, misc ------------------------------------------ */
 
-/* Darwin adds (position, options); options bit 0 = XATTR_NOFOLLOW. */
+/* Darwin adds (position, options); options bit 0 = XATTR_NOFOLLOW. Names have
+ * no namespace on a Mac ("com.apple.quarantine"), while Linux lets programs
+ * set only those that start with "user.", so that prefix is added on the way
+ * in and removed from listings, which leave the other namespaces out. */
+#define XATTR_HOST(name)                                                      \
+    char host_name[XATTR_NAME_MAX + 1];                                       \
+    if (!name) { dx_set_errno(14); return -1; } /* EFAULT */                  \
+    if (snprintf(host_name, sizeof host_name, "user.%s", name) >= (int)sizeof host_name) { \
+        dx_set_errno(63); /* ENAMETOOLONG */                                  \
+        return -1;                                                            \
+    }
+/* Only a resource fork may be read or written from the middle. */
+#define XATTR_AT_START(position)                                              \
+    if (position) { dx_set_errno(22); return -1; } /* EINVAL */
+#define XATTR_FLAGS(options) (((options) & 2 ? XATTR_CREATE : 0) | ((options) & 4 ? XATTR_REPLACE : 0))
+
 static ssize_t d_getxattr(const char *path, const char *name, void *value, size_t size,
                           uint32_t position, int options) {
     PBUF;
-    (void)position;
-    return DX_RET((options & 1) ? lgetxattr(P(path), name, value, size)
-                                : getxattr(P(path), name, value, size));
+    XATTR_HOST(name);
+    XATTR_AT_START(position);
+    return DX_RET((options & 1) ? lgetxattr(P(path), host_name, value, size)
+                                : getxattr(P(path), host_name, value, size));
 }
 DX_FN(getxattr);
 static ssize_t d_fgetxattr(int fd, const char *name, void *value, size_t size, uint32_t position,
                            int options) {
-    (void)position; (void)options;
-    return DX_RET(fgetxattr(fd, name, value, size));
+    (void)options;
+    XATTR_HOST(name);
+    XATTR_AT_START(position);
+    return DX_RET(fgetxattr(fd, host_name, value, size));
 }
 DX_FN(fgetxattr);
 static int d_setxattr(const char *path, const char *name, const void *value, size_t size,
                       uint32_t position, int options) {
     PBUF;
-    (void)position;
-    int flags = ((options & 2) ? XATTR_CREATE : 0) | ((options & 4) ? XATTR_REPLACE : 0);
-    return DX_RET((options & 1) ? lsetxattr(P(path), name, value, size, flags)
-                                : setxattr(P(path), name, value, size, flags));
+    XATTR_HOST(name);
+    XATTR_AT_START(position);
+    return DX_RET((options & 1) ? lsetxattr(P(path), host_name, value, size, XATTR_FLAGS(options))
+                                : setxattr(P(path), host_name, value, size, XATTR_FLAGS(options)));
 }
 DX_FN(setxattr);
+static int d_fsetxattr(int fd, const char *name, const void *value, size_t size, uint32_t position,
+                       int options) {
+    XATTR_HOST(name);
+    XATTR_AT_START(position);
+    return DX_RET(fsetxattr(fd, host_name, value, size, XATTR_FLAGS(options)));
+}
+DX_FN(fsetxattr);
+
+static ssize_t list_xattrs(const char *path, int fd, int options, char *list, size_t size) {
+    ssize_t n;
+    char *names = NULL;
+    for (;;) {
+        n = path ? (options & 1 ? llistxattr : listxattr)(path, NULL, 0) : flistxattr(fd, NULL, 0);
+        if (n <= 0) return DX_RET(n);
+        char *grown = realloc(names, (size_t)n);
+        if (!grown) { free(names); dx_set_errno(12); return -1; }
+        names = grown;
+        ssize_t got = path ? (options & 1 ? llistxattr : listxattr)(path, names, (size_t)n)
+                           : flistxattr(fd, names, (size_t)n);
+        if (got >= 0) { n = got; break; }
+        if (errno != ERANGE) { DX_RET(-1); free(names); return -1; }
+    }
+    ssize_t total = 0;
+    for (char *p = names; p < names + n; p += strlen(p) + 1) {
+        if (strncmp(p, "user.", 5)) continue;
+        size_t len = strlen(p + 5) + 1;
+        if (list && size) {
+            if ((size_t)total + len > size) { free(names); dx_set_errno(34); return -1; } /* ERANGE */
+            memcpy(list + total, p + 5, len);
+        }
+        total += (ssize_t)len;
+    }
+    free(names);
+    return total;
+}
 static ssize_t d_listxattr(const char *path, char *list, size_t size, int options) {
     PBUF;
-    return DX_RET((options & 1) ? llistxattr(P(path), list, size) : listxattr(P(path), list, size));
+    return list_xattrs(P(path), -1, options, list, size);
 }
 DX_FN(listxattr);
+static ssize_t d_flistxattr(int fd, char *list, size_t size, int options) {
+    return list_xattrs(NULL, fd, options, list, size);
+}
+DX_FN(flistxattr);
 static int d_removexattr(const char *path, const char *name, int options) {
     PBUF;
-    return DX_RET((options & 1) ? lremovexattr(P(path), name) : removexattr(P(path), name));
+    XATTR_HOST(name);
+    return DX_RET((options & 1) ? lremovexattr(P(path), host_name) : removexattr(P(path), host_name));
 }
 DX_FN(removexattr);
+static int d_fremovexattr(int fd, const char *name, int options) {
+    (void)options;
+    XATTR_HOST(name);
+    return DX_RET(fremovexattr(fd, host_name));
+}
+DX_FN(fremovexattr);
 
 static int d_fsctl(const char *path, unsigned long req, void *data, unsigned opts) {
     (void)path; (void)req; (void)data; (void)opts;
@@ -786,12 +852,6 @@ static int d_getattrlist(const char *path, void *attrs, void *buf, size_t size, 
     return -1;
 }
 DX_FN(getattrlist);
-static int d_clonefile(const char *src, const char *dst, int flags) {
-    (void)src; (void)dst; (void)flags;
-    dx_set_errno(45);
-    return -1;
-}
-DX_FN(clonefile);
 
 static int d_shm_open(const char *name, int flags, int mode) {
     return DX_RET(shm_open(name, dx_open_flags_to_host(flags), mode));
