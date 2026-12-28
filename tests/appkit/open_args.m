@@ -1,7 +1,9 @@
 /* Files named on the command line reach the delegate at launch, before it
- * hears that launching is over; the values of "-key value" do not. */
+ * hears that launching is over; the values of "-key value" do not. A program
+ * that turns NSTreatUnknownArgumentsAsOpen off, as wxWidgets does, gets none. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 @interface Delegate : NSObject <NSApplicationDelegate>
@@ -11,13 +13,20 @@
 }
 - (void)application:(NSApplication *)app openFiles:(NSArray *)files { _files = files; }
 - (BOOL)applicationOpenUntitledFile:(NSApplication *)app {
-    puts("FAIL: an untitled file with a real one open");
+    if (_files.count) puts("FAIL: an untitled file with a real one open");
     return YES;
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
-    BOOL ok = _files.count == 1 && [_files[0] isEqual:NSBundle.mainBundle.executablePath];
+    BOOL off = getenv("OPEN_ARGS_OFF") != NULL;
+    BOOL ok = off ? !_files : _files.count == 1 && [_files[0] isEqual:NSBundle.mainBundle.executablePath];
     if (!ok) printf("FAIL: opened %s\n", _files.description.UTF8String);
-    else puts("open args: ok");
+    else if (!off) {
+        const char *self = NSBundle.mainBundle.executablePath.UTF8String;
+        setenv("OPEN_ARGS_OFF", "1", 1);
+        execl(self, self, self, (char *)0);
+        perror("execl");
+        ok = NO;
+    } else puts("open args: ok");
     fflush(stdout);
     _exit(!ok);
 }
@@ -31,6 +40,8 @@ int main(int argc, char **argv) {
             perror("execl");
             return 1;
         }
+        if (getenv("OPEN_ARGS_OFF"))
+            [NSUserDefaults.standardUserDefaults registerDefaults:@{@"NSTreatUnknownArgumentsAsOpen": @"NO"}];
         static Delegate *delegate;
         delegate = [Delegate new];
         [NSApplication sharedApplication].delegate = delegate;
