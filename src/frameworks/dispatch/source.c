@@ -131,6 +131,7 @@ static void signal_observe(int sig, siginfo_t *info, void *context) {
     uint64_t one = 1;
     ssize_t n;
     do n = write(fd, &one, sizeof one); while (n < 0 && errno == EINTR);
+    if (!(prior.sa_flags & SA_SIGINFO)) dx_kqueue_signal(sig);   /* else the prior handler does */
     errno = saved_errno;
     if (prior.sa_handler == SIG_IGN) return;
     if (prior.sa_handler != SIG_DFL) {
@@ -204,6 +205,7 @@ static void remove_signal_observer(int sig) {
     struct signal_observer *observer = atomic_load_explicit(&signal_observers[sig], memory_order_relaxed);
     if (sigaction(sig, NULL, &action) == 0 && is_observer(&action))
         sigaction(sig, &observer->prior, NULL);
+    dx_signal_watch(sig, 0);
 }
 
 static void source_try_submit(struct dispatch_source *source);

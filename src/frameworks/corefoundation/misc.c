@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <errno.h>
+#include <langinfo.h>
+#include <locale.h>
 #include <pthread.h>
 #include <string.h>
 #include <strings.h>
@@ -13,6 +15,7 @@
 #include "cf.h"
 #include "dx_objc.h"
 #include "locale_ids.h"
+#include "../../../frameworks/Foundation/NSNumberLocales.h"
 
 #define CF_STRING_CONSTANT(name) \
     static const struct cf_string *d_##name; \
@@ -32,6 +35,16 @@ CF_STRING_CONSTANT(kCFLocaleIdentifier);
 CF_STRING_CONSTANT(kCFLocaleLanguageCode);
 CF_STRING_CONSTANT(kCFLocaleCountryCode);
 CF_STRING_CONSTANT(kCFLocaleScriptCode);
+CF_STRING_CONSTANT(kCFLocaleDecimalSeparator);
+CF_STRING_CONSTANT(kCFLocaleGroupingSeparator);
+CF_STRING_CONSTANT(kCFLocaleCurrencySymbol);
+CF_STRING_CONSTANT(kCFLocaleCurrencyCode);
+CF_STRING_CONSTANT(kCFLocaleMeasurementSystem);
+CF_STRING_CONSTANT(kCFLocaleUsesMetricSystem);
+CF_STRING_CONSTANT(kCFLocaleQuotationBeginDelimiterKey);
+CF_STRING_CONSTANT(kCFLocaleQuotationEndDelimiterKey);
+CF_STRING_CONSTANT(kCFLocaleAlternateQuotationBeginDelimiterKey);
+CF_STRING_CONSTANT(kCFLocaleAlternateQuotationEndDelimiterKey);
 CF_STRING_CONSTANT(kCFURLNameKey);
 CF_STRING_CONSTANT(kCFURLLocalizedNameKey);
 CF_STRING_CONSTANT(kCFURLIsDirectoryKey);
@@ -59,6 +72,16 @@ __attribute__((constructor)) static void cf_init_strings(void) {
     d_kCFLocaleLanguageCode = d___CFStringMakeConstantString("kCFLocaleLanguageCodeKey");
     d_kCFLocaleCountryCode = d___CFStringMakeConstantString("kCFLocaleCountryCodeKey");
     d_kCFLocaleScriptCode = d___CFStringMakeConstantString("kCFLocaleScriptCodeKey");
+    d_kCFLocaleDecimalSeparator = d___CFStringMakeConstantString("kCFLocaleDecimalSeparatorKey");
+    d_kCFLocaleGroupingSeparator = d___CFStringMakeConstantString("kCFLocaleGroupingSeparatorKey");
+    d_kCFLocaleCurrencySymbol = d___CFStringMakeConstantString("kCFLocaleCurrencySymbolKey");
+    d_kCFLocaleCurrencyCode = d___CFStringMakeConstantString("currency");
+    d_kCFLocaleMeasurementSystem = d___CFStringMakeConstantString("kCFLocaleMeasurementSystemKey");
+    d_kCFLocaleUsesMetricSystem = d___CFStringMakeConstantString("kCFLocaleUsesMetricSystemKey");
+    d_kCFLocaleQuotationBeginDelimiterKey = d___CFStringMakeConstantString("kCFLocaleQuotationBeginDelimiterKey");
+    d_kCFLocaleQuotationEndDelimiterKey = d___CFStringMakeConstantString("kCFLocaleQuotationEndDelimiterKey");
+    d_kCFLocaleAlternateQuotationBeginDelimiterKey = d___CFStringMakeConstantString("kCFLocaleAlternateQuotationBeginDelimiterKey");
+    d_kCFLocaleAlternateQuotationEndDelimiterKey = d___CFStringMakeConstantString("kCFLocaleAlternateQuotationEndDelimiterKey");
     d_kCFURLNameKey = d___CFStringMakeConstantString("NSURLNameKey");
     d_kCFURLLocalizedNameKey = d___CFStringMakeConstantString("NSURLLocalizedNameKey");
     d_kCFURLIsDirectoryKey = d___CFStringMakeConstantString("NSURLIsDirectoryKey");
@@ -409,6 +432,47 @@ static const struct cf_string *d_CFLocaleGetIdentifier(const struct cf_locale *l
 }
 DX_FN(CFLocaleGetIdentifier);
 
+/* How the locale writes numbers and money; the currency comes from the host's
+ * description of the locale, when that is installed. */
+static const void *locale_convention(const struct cf_locale *locale, const struct cf_string *key) {
+    const char *country = locale->country ? d_CFStringGetCStringPtr(locale->country, CF_UTF8) : NULL;
+    int us = country && (!strcmp(country, "US") || !strcmp(country, "LR") || !strcmp(country, "MM"));
+    if (d_CFEqual(key, d_kCFLocaleMeasurementSystem))
+        return d___CFStringMakeConstantString(us ? "U.S." : country && !strcmp(country, "GB") ? "U.K." : "Metric");
+    if (d_CFEqual(key, d_kCFLocaleUsesMetricSystem)) return us ? d_kCFBooleanFalse : d_kCFBooleanTrue;
+    if (d_CFEqual(key, d_kCFLocaleQuotationBeginDelimiterKey)) return d___CFStringMakeConstantString("\u201c");
+    if (d_CFEqual(key, d_kCFLocaleQuotationEndDelimiterKey)) return d___CFStringMakeConstantString("\u201d");
+    if (d_CFEqual(key, d_kCFLocaleAlternateQuotationBeginDelimiterKey)) return d___CFStringMakeConstantString("\u2018");
+    if (d_CFEqual(key, d_kCFLocaleAlternateQuotationEndDelimiterKey)) return d___CFStringMakeConstantString("\u2019");
+
+    if (d_CFEqual(key, d_kCFLocaleDecimalSeparator) || d_CFEqual(key, d_kCFLocaleGroupingSeparator)) {
+        /* The table NSNumberFormatter uses: this very locale, or another of its language. */
+        const char *id = d_CFStringGetCStringPtr(locale->identifier, CF_UTF8);
+        const NumberLocaleRow *row = NULL;
+        size_t language = id ? strcspn(id, "_-") : 0;
+        for (size_t i = 0; language && i < sizeof number_locale_rows / sizeof *number_locale_rows; i++) {
+            const NumberLocaleRow *r = &number_locale_rows[i];
+            if (!strcmp(r->id, id)) {
+                row = r;
+                break;
+            }
+            if (!row && !strncmp(r->id, id, language) && (!r->id[language] || r->id[language] == '_')) row = r;
+        }
+        if (!row) row = &number_locale_rows[0];
+        return d___CFStringMakeConstantString(d_CFEqual(key, d_kCFLocaleDecimalSeparator) ? row->decimal : row->group);
+    }
+    char name[64], text[16] = "";
+    const char *identifier = d_CFStringGetCStringPtr(locale->identifier, CF_UTF8);
+    snprintf(name, sizeof name, "%s.UTF-8", identifier ? identifier : "");
+    locale_t host = newlocale(LC_ALL_MASK, name, (locale_t)0);
+    if (d_CFEqual(key, d_kCFLocaleCurrencyCode))
+        snprintf(text, sizeof text, "%.3s", host ? nl_langinfo_l(__INT_CURR_SYMBOL, host) : us ? "USD" : "");
+    else if (d_CFEqual(key, d_kCFLocaleCurrencySymbol))
+        snprintf(text, sizeof text, "%s", host ? nl_langinfo_l(__CURRENCY_SYMBOL, host) : us ? "$" : "");
+    if (host) freelocale(host);
+    return *text ? d___CFStringMakeConstantString(text) : NULL;
+}
+
 static const void *d_CFLocaleGetValue(const struct cf_locale *locale, const struct cf_string *key) {
     key = CF_STR(key);
     if (!locale || !cf_is_cf(locale) || d_CFGetTypeID(locale) != CF_LOCALE || !key) return NULL;
@@ -416,7 +480,7 @@ static const void *d_CFLocaleGetValue(const struct cf_locale *locale, const stru
     if (d_CFEqual(key, d_kCFLocaleCountryCode)) return locale->country;
     if (d_CFEqual(key, d_kCFLocaleScriptCode)) return locale->script;
     if (d_CFEqual(key, d_kCFLocaleIdentifier)) return locale->identifier;
-    return NULL;
+    return locale_convention(locale, key);
 }
 DX_FN(CFLocaleGetValue);
 
@@ -584,7 +648,7 @@ static struct cf_url *d_CFURLCreateWithFileSystemPath(const void *allocator,
 }
 DX_FN(CFURLCreateWithFileSystemPath);
 
-static const struct cf_string *d_CFURLGetString(const struct cf_url *url) { return url ? url->string : NULL; }
+const struct cf_string *d_CFURLGetString(const struct cf_url *url) { return url ? url->string : NULL; }
 DX_FN(CFURLGetString);
 
 static const struct cf_url *d_CFURLGetBaseURL(const struct cf_url *url) {

@@ -15,6 +15,11 @@ int plugin_value(void) { return leaf_value() * 6; }
 /* a run path of this library, not of the program */
 int plugin_loads(void) { return dlopen("libhidden.dylib", 2) != 0; }
 int next_which(void) { return ((int (*)(void))dlsym((void *)-1, "which"))(); }
+/* a library that finds its own dependency only along this library's run paths */
+int chained(void) {
+    void *h = dlopen("@loader_path/../chained/libchained.dylib", 2);
+    return h ? ((int (*)(void))dlsym(h, "chained_value"))() : -1;
+}
 int self_leaf(void) { return dlsym((void *)-3, "leaf_value") != 0; }
 """
 MAIN = """
@@ -40,6 +45,7 @@ int main(int argc, char **argv) {
     void *first = dlopen("libplugin.dylib", 2 | 0x100);
     printf("self %d first %d %d\\n", call(h, "self_leaf"), call(first, "which"), dlsym(first, "leaf_value") != 0);
     printf("caller %d program %d\\n", call(h, "plugin_loads"), dlopen("libhidden.dylib", 2 | 0x10) != 0);
+    printf("chained %d\\n", call(h, "chained"));
     printf("system %d %d\\n", dlopen("libz.dylib", 2) != 0, dlopen("/usr/lib/libobjc.A.dylib", 2) != 0);
     void *none = dlopen("libnothing.1.dylib", 2);
     char *why = dlerror();
@@ -69,6 +75,8 @@ def main():
 
         leaf = dylib("leaf", LEAF % 1, "app/lib/libleaf.dylib")
         dylib("hidden", LEAF % 2, "app/private/libhidden.dylib")
+        hidden = tmp / "app/private/libhidden.dylib"
+        dylib("chained", "int which(void); int chained_value(void) { return which(); }\n", "app/chained/libchained.dylib", hidden)
         dylib("plugin", PLUGIN, "app/lib/libplugin.dylib", leaf, "-rpath", "@loader_path/", "-rpath", "@loader_path/../private")
         dylib("other", LEAF % 3, "other/libleaf.dylib")
         dylib("here", LEAF % 4, "cwd/libhere.dylib")
@@ -85,7 +93,7 @@ def main():
             return r.stdout
 
         got = run()
-        expected = ("noload 0\nloaded 1\nplugin 42\nown 100 dependency 7 next 1\nself 1 first 100 0\ncaller 1 program 0\n"
+        expected = ("noload 0\nloaded 1\nplugin 42\nown 100 dependency 7 next 1\nself 1 first 100 0\ncaller 1 program 0\nchained 2\n"
                     "system 1 1\nmissing 0 1\n")
         assert got == expected, got
         cases = [

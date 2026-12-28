@@ -232,7 +232,7 @@ int main(int argc, char **argv, char **envp) {
     dx_libsystem_init(dx_argc, dx_argv, envp);
     dx_commpage_init();
 
-    struct dx_image *img = dx_load_image(image_path, 1);
+    struct dx_image *img = dx_load_image(image_path, 1, NULL);
     if (!img) dx_fatal("cannot load %s", image_path);
 
     if (check) {

@@ -22,6 +22,7 @@
 #include <syslog.h>
 #include <unistd.h>
 #include <wchar.h>
+#include <wctype.h>
 
 #include "darwin_abi.h"
 #include "dx.h"
@@ -211,6 +212,12 @@ static int d_sscanf_l(const char *s, locale_t l, const char *f, ...) {
     return r;
 }
 DX_FN(sscanf_l);
+static int d____toupper_l(int c, locale_t l) { IN_LOCALE(l, int, c < 0 ? c : (int)towupper((wint_t)c)); }
+DX_FN(___toupper_l);
+static int d____tolower_l(int c, locale_t l) { IN_LOCALE(l, int, c < 0 ? c : (int)towlower((wint_t)c)); }
+DX_FN(___tolower_l);
+static int d_strcoll_l(const char *a, const char *b, locale_t l) { IN_LOCALE(l, int, strcoll(a, b)); }
+DX_FN(strcoll_l);
 static struct lconv *d_localeconv_l(locale_t l) { IN_LOCALE(l, struct lconv *, localeconv()); }
 DX_FN(localeconv_l);
 static size_t d_mbrtowc_l(wchar_t *w, const char *s, size_t n, mbstate_t *st, locale_t l) {

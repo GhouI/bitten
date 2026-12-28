@@ -8,6 +8,7 @@
  * and every putc to __swbuf; its flags and descriptor follow the host's. */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -105,6 +106,10 @@ static d_FILE *opened(FILE *host) {
 }
 static d_FILE *d_fopen(const char *path, const char *mode) {
     char buf[PATH_MAX];
+    if (mode[0] != 'r' && dx_is_console(path)) {
+        int fd = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 0);
+        return opened(fd < 0 ? NULL : fdopen(fd, "w"));
+    }
     return opened(fopen(dx_path(path, buf, sizeof buf), mode));
 }
 DX_FN(fopen);
