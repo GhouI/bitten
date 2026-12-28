@@ -512,7 +512,8 @@ static void bn_layer_sublayers(BNBackingLayer *layer, CGContextRef c, BOOL flipp
     BOOL grouped = bn_layers_filter(layer.sublayers, 0);
     if (grouped) CGContextBeginTransparencyLayer(c, NULL);
     for (BNBackingLayer *sub in layer.sublayers) {
-        if ([sub.delegate isKindOfClass:[NSView class]]) continue;
+        /* a subview's backing layer is drawn with the subview */
+        if ([sub.delegate isKindOfClass:[NSView class]] && [(NSView *)sub.delegate layer] == (id)sub) continue;
         CGContextSaveGState(c);
         CGContextConcatCTM(c, [sub _bn_toSuper]);
         [sub _bn_render:c];
@@ -617,8 +618,14 @@ static void profile_add(id view, double ms) {
     BOOL updatesLayer = displaysLayer || (layer && [self wantsUpdateLayer]);
     if (updatesLayer && self.needsDisplay) {
         NSAppearance *before = [NSAppearance _bn_swapDrawingAppearance:self.effectiveAppearance];
-        if (displaysLayer) [(id<CALayerDelegate>)self displayLayer:self.layer];
-        else [self updateLayer];
+        if (displaysLayer) {
+            /* Marked first: a layer may pass this on to the sublayer that
+             * holds its contents, which is displayed when it is painted. */
+            [self.layer setNeedsDisplay];
+            [self.layer displayIfNeeded];
+        } else {
+            [self updateLayer];
+        }
         [NSAppearance _bn_swapDrawingAppearance:before];
     }
     /* The view's alpha and its layer's opacity both fade it and its subviews. */
@@ -633,6 +640,7 @@ static void profile_add(id view, double ms) {
         CGContextSetAlpha(c, alpha);
         CGContextBeginTransparencyLayerWithRect(c, b, NULL);
     }
+    if (layer) [(CALayer *)layer layoutIfNeeded];
     if (layer) {
         /* NSVisualEffectView paints its own translucent material instead of
          * any placeholder layer.backgroundColor set behind it. */
@@ -747,7 +755,20 @@ static void bn_dump_tree(NSView *v, int depth) {
  * change, no image); otherwise *changed is the area whose pixels differ
  * (empty: none), in the window's content coordinates. */
 static const char kShownContentsKey;
+static const char kDrawingKey; /* on a window: it is drawing */
+@interface NSView (BittenInvalidation) /* AppKitCore.m */
+- (void)_bn_invalidateOwnArea;
+@end
 @implementation NSView (BittenContentsDiff)
+/* A layer of this view was given new contents. While the window draws, this
+ * frame shows them. */
+- (void)_bn_layerContentsChanged {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self _bn_layerContentsChanged]; });
+        return;
+    }
+    if (self.window && !objc_getAssociatedObject(self.window, &kDrawingKey)) [self _bn_invalidateOwnArea];
+}
 - (BOOL)_bn_contentsChange:(NSRect *)changed {
     CALayer *layer = self.layer;
     id contents = layer.contents;
@@ -858,7 +879,6 @@ static const char kFullKey;  /* @YES: the next frame repaints everything */
     objc_setAssociatedObject(self, &kFullKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [self _bn_displayPending];
 }
-static const char kDrawingKey;
 - (void)_bn_displayPending {
     if (defer_screen_window(self)) return;
     /* A display asked for while this window draws (a view changing the

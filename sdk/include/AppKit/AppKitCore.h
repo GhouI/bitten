@@ -293,7 +293,8 @@ APPKIT_EXTERN NSApplication *NSApp;
 APPKIT_EXTERN const double NSAppKitVersionNumber;
 APPKIT_EXTERN int NSApplicationMain(int argc, const char *_Nonnull *_Nonnull argv);
 
-@interface NSEvent : NSObject
+@interface NSEvent : NSObject <NSCopying>
+@property (readonly) short subtype;
 @property (readonly) NSEventType type;
 @property (readonly) NSEventModifierFlags modifierFlags;
 @property (readonly) NSTimeInterval timestamp;

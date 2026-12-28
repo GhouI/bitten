@@ -136,6 +136,10 @@ int main(void) {
         CHECK(layered.shown > 0 && layered.drawn == 0);
         [w close];
 
+        NSEvent *moved = [NSEvent mouseEventWithType:NSEventTypeMouseMoved location:NSZeroPoint modifierFlags:0 timestamp:0
+                                        windowNumber:0 context:nil eventNumber:0 clickCount:0 pressure:0];
+        CHECK([moved copy] == moved && moved.subtype == 0);
+
         NSBezierPath *path = [NSBezierPath bezierPath];
         NSPoint points[] = {{0, 0}, {10, 0}, {10, 20}};
         [path appendBezierPathWithPoints:points count:3];

@@ -15,6 +15,8 @@
 
 /* ---- time zones ---- */
 
+CFStringRef CFTimeZoneCopyLocalizedName(const void *zone, CFIndex style, CFLocaleRef locale) CF_RETURNS_RETAINED; /* CFFormatters.m */
+
 typedef struct { int32_t offset; uint8_t dst; uint8_t abbr; } TZType;
 
 @implementation NSTimeZone {
@@ -201,6 +203,47 @@ static NSTimeZone *default_zone;
 - (BOOL)isDaylightSavingTimeForDate:(NSDate *)d {
     const TZType *t = [self _bn_typeAt:d.timeIntervalSince1970];
     return t ? t->dst != 0 : NO;
+}
+- (NSTimeInterval)daylightSavingTimeOffsetForDate:(NSDate *)d {
+    const TZType *t = [self _bn_typeAt:d.timeIntervalSince1970];
+    if (!t || !t->dst) return 0;
+    for (NSDate *at = d; (at = [self nextDaylightSavingTimeTransitionAfterDate:at]);) {
+        const TZType *standard = [self _bn_typeAt:at.timeIntervalSince1970];
+        if (!standard->dst) return t->offset - standard->offset;
+    }
+    return 3600;
+}
+- (NSTimeInterval)daylightSavingTimeOffset { return [self daylightSavingTimeOffsetForDate:[NSDate date]]; }
+- (BOOL)isDaylightSavingTime { return [self isDaylightSavingTimeForDate:[NSDate date]]; }
+- (NSDate *)nextDaylightSavingTimeTransitionAfterDate:(NSDate *)d {
+    int64_t when = (int64_t)__builtin_floor(d.timeIntervalSince1970);
+    for (int i = 0; i < _ntimes; i++) {
+        if (_times[i] <= when) continue;
+        const TZType *before = [self _bn_typeAt:_times[i] - 1], *after = [self _bn_typeAt:_times[i]];
+        if (before->dst != after->dst || before->offset != after->offset)
+            return [NSDate dateWithTimeIntervalSince1970:_times[i]];
+    }
+    return nil;
+}
+- (NSDate *)nextDaylightSavingTimeTransition { return [self nextDaylightSavingTimeTransitionAfterDate:[NSDate date]]; }
+- (NSString *)localizedName:(NSTimeZoneNameStyle)style locale:(NSLocale *)locale {
+    return (__bridge_transfer id)CFTimeZoneCopyLocalizedName((__bridge const void *)self, style,
+                                                             (__bridge CFLocaleRef)(locale ?: [NSLocale currentLocale]));
+}
++ (void)resetSystemTimeZone {} /* the system's zone is read each time */
++ (NSArray<NSString *> *)knownTimeZoneNames {
+    static NSArray *names;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableArray *found = [NSMutableArray arrayWithObject:@"GMT"];
+        NSString *table = [NSString stringWithContentsOfFile:@"/usr/share/zoneinfo/zone.tab" encoding:NSUTF8StringEncoding error:NULL];
+        for (NSString *line in [table componentsSeparatedByString:@"\n"]) {
+            NSArray *columns = [line componentsSeparatedByString:@"\t"];
+            if (![line hasPrefix:@"#"] && columns.count > 2) [found addObject:columns[2]];
+        }
+        names = [found sortedArrayUsingSelector:@selector(compare:)];
+    });
+    return names;
 }
 - (BOOL)isEqual:(id)o { return [o isKindOfClass:[NSTimeZone class]] && [((NSTimeZone *)o).name isEqualToString:_name]; }
 - (NSUInteger)hash { return _name.hash; }

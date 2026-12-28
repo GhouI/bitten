@@ -96,6 +96,8 @@ CFDataRef CGColorSpaceCopyICCData(CGColorSpaceRef space);
           timestamp:(NSTimeInterval)time windowNumber:(NSInteger)number;
 @end
 @implementation NSEvent (BittenToolkit)
+- (short)subtype { return 0; } /* NSEventSubtypeMouseEvent, for what is not one of the kinds above */
+- (id)copyWithZone:(NSZone *)zone { return self; } /* events never change */
 + (NSEvent *)otherEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)flags
                       timestamp:(NSTimeInterval)time windowNumber:(NSInteger)number context:(id)context
                         subtype:(short)subtype data1:(NSInteger)d1 data2:(NSInteger)d2 {

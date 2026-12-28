@@ -43,6 +43,8 @@ enum cf_type {
     CF_CM_BLOCK_BUFFER, CF_CM_SAMPLE_BUFFER, CF_CM_FORMAT, CF_CM_SIMPLE_QUEUE, CF_CM_CLOCK,
     CF_VT_PIXEL_TRANSFER,
     CF_BAG,
+    /* SCDynamicStore, and Network.framework's objects */
+    CF_SC_STORE, CF_NW_OBJECT,
     /* HIServices regions (carbon/hishape.c) */
     CF_HISHAPE,
     /* Functions and shadings (coregraphics/shading.c) */

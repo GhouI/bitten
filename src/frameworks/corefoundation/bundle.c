@@ -93,6 +93,27 @@ static const void *d_CFBundleCopyInfoDictionaryInDirectory(const void *bundleURL
 }
 DX_FN(CFBundleCopyInfoDictionaryInDirectory);
 
+/* The four-character type and creator; false for a directory without any. */
+static Boolean d_CFBundleGetPackageInfoInDirectory(const void *url, uint32_t *type, uint32_t *creator) {
+    const struct cf_dict *info = d_CFBundleCopyInfoDictionaryInDirectory(url);
+    uint32_t codes[2] = {0x424e444c /* BNDL */, 0x3f3f3f3f};
+    static const char *const keys[2] = {"CFBundlePackageType", "CFBundleSignature"};
+    for (int i = 0; info && i < 2; i++) {
+        char text[16];
+        const struct cf_string *v = d_CFDictionaryGetValue(info, d___CFStringMakeConstantString(keys[i]));
+        if (!v || d_CFGetTypeID(v) != CF_STRING || !d_CFStringGetCString(CF_STR(v), text, sizeof text, CF_UTF8) || strlen(text) != 4)
+            continue;
+        codes[i] = 0;
+        for (int k = 0; k < 4; k++) codes[i] = codes[i] << 8 | (uint8_t)text[k];
+    }
+    if (type) *type = info ? codes[0] : 0;
+    if (creator) *creator = info ? codes[1] : 0;
+    if (!info) return 0;
+    d_CFRelease(info);
+    return 1;
+}
+DX_FN(CFBundleGetPackageInfoInDirectory);
+
 static const void *d_CFBundleCopyInfoDictionaryForURL(const void *url) {
     char path[4096];
     if (!url_path(url, path, sizeof path)) return NULL;

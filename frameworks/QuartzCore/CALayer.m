@@ -250,6 +250,20 @@ static void set_cg(CFTypeRef *slot, CFTypeRef value) {
 - (instancetype)presentationLayer { return self; }
 - (instancetype)modelLayer { return self; }
 
+/* New contents are shown without the view being asked to draw: the nearest
+ * view up the layer tree repaints its area. */
+- (void)_bn_storeContents:(id)contents { _contents = contents; }
+- (void)setContents:(id)contents {
+    _contents = contents;
+    for (CALayer *l = self; l; l = l->_superlayer) {
+        id d = l.delegate;
+        SEL changed = NSSelectorFromString(@"_bn_layerContentsChanged");
+        if (![d respondsToSelector:changed]) continue;
+        ((void (*)(id, SEL))objc_msgSend)(d, changed);
+        return;
+    }
+}
+
 - (CGRect)bounds { return _bounds; }
 - (void)setBounds:(CGRect)b {
     BOOL resized = !CGSizeEqualToSize(b.size, _bounds.size);
@@ -1069,7 +1083,7 @@ static double *geometry_field(void *base, const char *type, NSString *field) {
     if (!img) return;
     id contents = (__bridge_transfer id)img;
     dispatch_async(dispatch_get_main_queue(), ^{
-        self.contents = contents;
+        [self _bn_storeContents:contents];
         [self setNeedsDisplay];
         /* The window redraws to show the frame: the nearest view up the
          * layer tree (AppKit sets itself as its backing layer's delegate). */
