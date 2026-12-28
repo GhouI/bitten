@@ -9,6 +9,7 @@ timeout, and writes one directory of evidence per app:
   result.json      everything below in one structured record
   check.txt        mrun --check, unedited
   stdout.txt stderr.txt
+  crash-*          logs a crashing program left in its home
   screenshot.png   the program's windows, when it showed any
 
 and summary.md / summary.json for the whole run. Nothing downloaded is kept
@@ -338,7 +339,7 @@ def launch(app, mrun, program, out, timeout):
         (home / d).mkdir(parents=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BITTEN_", "DISPLAY", "WAYLAND"))}
     env.update(HOME=str(home), TMPDIR=str(home / "tmp"), BITTEN_DISPLAY="browser", BITTEN_DISPLAY_PORT="0",
-               BITTEN_CRASH_REPORT="stderr", BITTEN_AUDIO_NULL="1")
+               BITTEN_CRASH_REPORT="stderr", BITTEN_EXIT_REPORT="1", BITTEN_AUDIO_NULL="1")
     env.update(app.get("env", {}))
     place = {"{home}": str(home), "{app}": str(program.parent.parent), "{repo}": str(ROOT)}
 
@@ -382,6 +383,7 @@ def launch(app, mrun, program, out, timeout):
         status = child.wait()
     first = screens.contents()[0] - start if screens.contents() else None
     screens.close()
+    crash_logs(home, out)
     shutil.rmtree(home, ignore_errors=True)
     windows = [{"title": w["title"], "width": w["width"], "height": w["height"], "colours": colours(w)} for w in shown]
     if shown:
@@ -391,6 +393,15 @@ def launch(app, mrun, program, out, timeout):
               "exit": None if alive or status < 0 else status,
               "signal": signal.Signals(-status).name if status < 0 and not alive else None}
     return result
+
+
+def crash_logs(home, out):
+    """Keep what the program wrote about its own end: a Java machine's
+    hs_err file is in the directory it ran in, others are among the reports."""
+    logs = [*home.glob("hs_err_pid*.log"), *(home / "Library" / "Logs" / "DiagnosticReports").glob("*")]
+    for path in logs:
+        if path.is_file():
+            shutil.copyfile(path, out / f"crash-{path.name}")
 
 
 def stacks(pid, out):
