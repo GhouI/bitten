@@ -28,8 +28,8 @@ No Darling code, headers or binaries were used.
 bitten implements the Darwin interfaces rather than shipping Apple system
 libraries or calling another compatibility layer. It can use host
 facilities for the work behind those interfaces: glibc for system calls,
-libcurl for URLSession, open fonts for CoreText and optionally libX11 for
-display. clang, LLVM's `ld64.lld` and the open-source Swift compiler build
+libcurl for URLSession, open fonts for CoreText, OpenJPEG for JPEG 2000
+images and optionally libX11 for display. clang, LLVM's `ld64.lld` and the open-source Swift compiler build
 bitten's Mach-O libraries; Go also produces test programs. Compiling an
 uncached Metal shader needs Python and a compatible clang at runtime.
 
@@ -204,3 +204,23 @@ library and the renderer are written here; no shader cross-compiler or Metal
 translation layer is used. A shader is an ordinary function on the
 processor, called through the structures in `tools/metal/shader_abi.h`; its
 version is part of the cache key, so raise it with every change there.
+
+### For a graphics card, clang's LLVM IR becomes SPIR-V
+`tools/metal/source.py --gpu` compiles the same C++ to LLVM IR for a machine
+without particulars (`spir64`), and bitten's own translator writes a Vulkan
+SPIR-V module for each shader: `llvmir.py` reads the IR, `structure.py` turns
+its jumps into SPIR-V's nested blocks, and `translate.py` writes the
+instructions with `spirv.py`. LLVM's SPIR-V back end and other shader
+translators are not used. What follows from that:
+
+- A shader is one function: every call is inlined, so recursion is refused.
+- A pointer to a buffer is a 64-bit address. A pointer to a variable is a
+  distance into an array of the variables it may refer to, and one that may
+  be either says which in its top bit.
+- Textures and samplers are places in tables that all shaders share.
+- What the renderer has to know of a shader, such as its inputs and the
+  numbers of its constants, is in a text file beside the module.
+- What a card cannot do fails when the library is compiled, by name.
+
+`tests/metal/translate.sh` translates the shaders of the Metal tests and has
+`spirv-val` check them.

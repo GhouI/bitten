@@ -37,7 +37,7 @@ RUN make -j"$(nproc)" BUILD=/out && test -f /out/root/System/Library/Frameworks/
 FROM build AS test
 # fonts-dejavu-core, fonts-liberation: open TrueType fonts for CoreText (tests/c/coretext).
 RUN apt-get update && apt-get install -y --no-install-recommends golang-go python3 ca-certificates fonts-dejavu-core \
-    fonts-liberation libopenal1 libegl1 libgl1-mesa-dri \
+    fonts-liberation libopenal1 libegl1 libgl1-mesa-dri spirv-tools \
     && rm -rf /var/lib/apt/lists/*
 # the Go tests' go.mod wants Go 1.24, newer than Ubuntu 24.04's golang-go
 ENV GOTOOLCHAIN=go1.24.0
