@@ -4,10 +4,12 @@
 #include <langinfo.h>
 #include <locale.h>
 #include <pthread.h>
+#include <stdbool.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/random.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
@@ -949,6 +951,19 @@ static Boolean path_is_package_ext(const char *name) {
     return 0;
 }
 
+static bool ignores_case(const char *host_path) {
+    struct statfs fs;
+    if (statfs(host_path, &fs)) return false;
+    switch ((uint32_t)fs.f_type) {
+    case 0x4d44:                                           /* FAT */
+    case 0x2011bab0:                                       /* exFAT */
+    case 0x517b: case 0xff534d42: case 0xfe534d42:         /* SMB */
+    case 0x4244: case 0x482b:                              /* HFS, HFS+ */
+        return true;
+    }
+    return false;
+}
+
 static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
                                                  const struct cf_string *key,
                                                  const void **value,
@@ -1038,7 +1053,7 @@ static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
             result = d_CFNumberCreate(NULL, 4 /* kCFNumberSInt64Type */, &bytes);
         }
     } else if (d_CFEqual(key, d_kCFURLVolumeSupportsCaseSensitiveNamesKey)) {
-        result = d_CFRetain(d_kCFBooleanTrue);
+        result = d_CFRetain(ignores_case(host_path) ? d_kCFBooleanFalse : d_kCFBooleanTrue);
     } else {
         handled = 0;
     }

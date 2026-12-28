@@ -48,7 +48,10 @@ static void bookmarks(NSURL *file, NSString *dir) {
     CHECK([[NSURL URLByResolvingAliasFileAtURL:alias options:0 error:NULL].path isEqual:file.path]);
     CHECK([[NSURL URLByResolvingAliasFileAtURL:file options:0 error:NULL].path isEqual:file.path]);
 
+    CHECK(!CFURLCreateBookmarkDataFromFile(NULL, (__bridge CFURLRef)file, NULL)); /* an ordinary file */
+
     CHECK([[NSFileManager defaultManager] removeItemAtURL:file error:NULL]);
+    CHECK(![NSURL URLByResolvingAliasFileAtURL:alias options:0 error:NULL] && ![NSURL URLByResolvingAliasFileAtURL:link options:0 error:NULL]);
     NSError *error = nil;
     CHECK(![NSURL URLByResolvingBookmarkData:(__bridge NSData *)data options:0 relativeToURL:nil bookmarkDataIsStale:NULL error:&error]);
     CHECK(error.code == NSFileReadNoSuchFileError);

@@ -268,10 +268,14 @@ CFDictionaryRef CFPreferencesCopyMultiple(CFArrayRef keys, CFStringRef app, CFSt
 void CFPreferencesSetMultiple(CFDictionaryRef values, CFArrayRef removed, CFStringRef app, CFStringRef user, CFStringRef host) {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     NSString *name = domain_name(app);
-    NSMutableDictionary *domain = [[defaults persistentDomainForName:name] mutableCopy] ?: [NSMutableDictionary dictionary];
-    if (removed) [domain removeObjectsForKeys:(__bridge NSArray *)removed];
-    if (values) [domain addEntriesFromDictionary:(__bridge NSDictionary *)values];
-    [defaults setPersistentDomain:domain forName:name];
+    BOOL own = [name isEqualToString:defaults->_suite];
+    @synchronized(defaults) { /* the whole change, so none made meanwhile is lost */
+        NSMutableDictionary *domain = own ? defaults->_domain : [[defaults persistentDomainForName:name] mutableCopy];
+        if (removed) [domain removeObjectsForKeys:(__bridge NSArray *)removed];
+        if (values) [domain addEntriesFromDictionary:(__bridge NSDictionary *)values];
+        if (!own) [defaults setPersistentDomain:domain forName:name];
+    }
+    if (own) [defaults _changed];
 }
 @end
 
