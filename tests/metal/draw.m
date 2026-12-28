@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 #define SOURCE(...) @"#include <metal_stdlib>\nusing namespace metal;\n" #__VA_ARGS__
@@ -371,6 +372,21 @@ int main(void) {
     faces_and_edges(to);
     blending_and_targets(to);
     mipmaps_and_blits(to);
+    /* threads that draw and end leave nothing behind */
+    __block BOOL drew = YES;
+    for (int i = 0; i < 8; i++) {
+        NSThread *t = [[NSThread alloc] initWithBlock:^{
+            id<MTLRenderPipelineState> p = pipeline(describe(@"box", @"slopes"));
+            draw(pass(to, nil), ^(id<MTLRenderCommandEncoder> e) {
+                [e setRenderPipelineState:p];
+                box(e, -1, -1, 1, 1, 0, 0);
+            });
+            drew = drew && close_to(pixel(to, 30, 30), 0xffff80ff);
+        }];
+        [t start];
+        while (!t.finished) usleep(1000);
+    }
+    CHECK(drew);
     printf("draw ok\n");
     return 0;
 }

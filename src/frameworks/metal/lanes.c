@@ -6,6 +6,7 @@
  * processor passes to the next lane, so that when the first lane runs
  * again every lane has arrived. All of a quad's or group's lanes are on one
  * host thread, so thread-local storage is what they share. */
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -62,16 +63,23 @@ static void lane_main(void) {
     }
 }
 
+static pthread_key_t ending;             /* frees a thread's stacks when it ends */
+static void lanes_free(void *lanes) {
+    struct lanes *l = lanes;
+    munmap(l->stacks, (size_t)l->room * STACK);
+    free(l->sp);
+    free(l->done);
+    free(l);
+    kept = NULL;
+}
+static void make_key(void) { pthread_key_create(&ending, lanes_free); }
+
 static struct lanes *lanes_for(uint32_t count) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, make_key);
     struct lanes *l = kept;
     if (l && l->room >= count) return l;
-    if (l) {
-        munmap(l->stacks, (size_t)l->room * STACK);
-        free(l->sp);
-        free(l->done);
-        free(l);
-        kept = NULL;
-    }
+    if (l) lanes_free(l);
     if (count < 4) count = 4;
     l = aligned_alloc(16, (sizeof *l + 15) & ~(size_t)15);
     if (!l) return NULL;
@@ -89,6 +97,7 @@ static struct lanes *lanes_for(uint32_t count) {
         top -= 6;                         /* the registers bn_switch takes back */
         l->sp[i] = top;
     }
+    pthread_setspecific(ending, l);
     return kept = l;
 }
 
