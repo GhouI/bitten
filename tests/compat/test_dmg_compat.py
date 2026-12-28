@@ -30,7 +30,7 @@ def frame(window, w, h, pixels, title="T", flags=0, part=None):
 
 def viewer():
     screen = compat.Screen.__new__(compat.Screen)
-    screen.windows, screen.lock, screen.first_content = {}, threading.Lock(), None
+    screen.windows, screen.lock, screen.first_content, screen.ended = {}, threading.Lock(), None, False
     return screen
 
 
@@ -71,6 +71,18 @@ class Windows(unittest.TestCase):
         self.assertIsNotNone(screen.first_content)
         self.assertEqual(len(screen.snapshot()), 1)
 
+    def test_handing_over(self):
+        """An updater's display goes away and the application's is watched instead."""
+        screens, updater, program = compat.Screens(), viewer(), viewer()
+        updater.message(frame(1, 4, 4, bytes(range(64)), "Updating"))
+        screens.screens = {b"1": updater, b"2": program}
+        self.assertEqual(len(screens.contents()), 1)
+        updater.ended = True
+        self.assertEqual(screens.snapshot(), [])
+        program.message(frame(1, 4, 4, bytes(range(64)), "Main"))
+        self.assertEqual([w["title"] for w in screens.snapshot()], ["Main"])
+        self.assertEqual(screens.contents(), [updater.first_content, program.first_content])
+
     def test_screenshot(self):
         screen = viewer()
         screen.message(frame(1, 2, 1, b"\x01\x02\x03\xff\xff\xff\xff\x00", flags=1))
@@ -92,6 +104,9 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(compat.verdict({}, {**self.RUN, "windows": [window]}, "")[0], "works")
         self.assertEqual(compat.verdict({}, {**self.RUN, "windows": [{"colours": 1}]}, "")[1], "blank window")
         self.assertEqual(compat.verdict({}, self.RUN, "")[0], "no window")
+        refuses = {"refuses": "needs Metal"}
+        self.assertEqual(compat.verdict(refuses, {**self.RUN, "windows": [window]}, ""), ("refuses", "needs Metal"))
+        self.assertEqual(compat.verdict(refuses, self.RUN, "")[0], "no window")
         crash = {**self.RUN, "windows": [window], "running_at_end": False, "signal": "SIGSEGV"}
         self.assertEqual(compat.verdict({}, crash, ""), ("crash", "SIGSEGV after showing a window"))
 

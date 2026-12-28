@@ -26,8 +26,10 @@ inside the image; may contain wildcards) and kind:
         running when the time is over
   cli   works when it exits with "status" (default 0) and its output matches
         the regular expression "expect"
-and optionally args, env, timeout (seconds), settle (seconds to keep running
-after the first window with content) and stdin.
+and optionally args, env, timeout (seconds), stdin and settle (seconds to keep
+running after the first content of the last display opened). An app whose
+window only says that it cannot run here has "refuses", the reason: it does
+not count as working until someone has seen it work and taken that out.
 """
 import argparse
 import base64
@@ -157,6 +159,7 @@ class Screen:
     def __init__(self, port):
         self.windows = {}
         self.first_content = None
+        self.ended = False
         self.lock = threading.Lock()
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=10)
         key = base64.b64encode(os.urandom(16)).decode()
@@ -187,6 +190,8 @@ class Screen:
                     self.message(data)
         except (OSError, ValueError, struct.error):
             return
+        finally:
+            self.ended = True
 
     def message(self, m):
         kind, window = struct.unpack_from("<BI", m)
@@ -227,6 +232,33 @@ class Screen:
         except OSError:
             pass
         self.sock.close()
+
+
+class Screens:
+    """The displays of a program and of those it starts: an updater hands over
+    to the application it fetched, which has a display of its own."""
+
+    def __init__(self):
+        self.screens = {}
+
+    def follow(self, log):
+        for port in re.findall(rb"windows at http://localhost:(\d+)/", log):
+            if port not in self.screens:
+                try:
+                    self.screens[port] = Screen(int(port))
+                except OSError:
+                    pass  # not listening yet, or gone already
+
+    def contents(self):
+        """When each display first showed something, in order."""
+        return sorted(s.first_content for s in self.screens.values() if s.first_content)
+
+    def snapshot(self):
+        return [w for s in self.screens.values() if not s.ended for w in s.snapshot()]
+
+    def close(self):
+        for s in self.screens.values():
+            s.close()
 
 
 def colours(window, limit=64):
@@ -318,31 +350,24 @@ def launch(app, mrun, program, out, timeout):
     gui = app.get("kind", "gui") == "gui"
     settle = app.get("settle", 10)
     start = time.monotonic()
-    screen, timed_out, best = None, False, []
+    screens, timed_out, best = Screens(), False, []
     (home / "tmp" / "stdin").write_text(app.get("stdin", ""))
     with open(home / "tmp" / "stdin", "rb") as si, open(out / "stdout.txt", "wb") as so, open(out / "stderr.txt", "wb") as se:
         child = subprocess.Popen(command, cwd=home, env=env, stdin=si, stdout=so, stderr=se, start_new_session=True)
         while child.poll() is None:
             now = time.monotonic()
-            if screen is None:
-                port = re.search(rb"windows at http://localhost:(\d+)/", (out / "stderr.txt").read_bytes()[:1 << 20])
-                if port:
-                    try:
-                        screen = Screen(int(port[1]))
-                    except OSError:
-                        screen = None
-            if screen and screen.windows:
-                shown = screen.snapshot()
-                if sum(map(colours, shown)) >= sum(map(colours, best)):
-                    best = shown
-            if gui and screen and screen.first_content and now - screen.first_content > settle:
+            screens.follow((out / "stderr.txt").read_bytes()[:1 << 20])
+            shown = screens.snapshot()
+            if shown and sum(map(colours, shown)) >= sum(map(colours, best)):
+                best = shown
+            if gui and screens.contents() and now - screens.contents()[-1] > settle:
                 break
             if now - start > timeout:
                 timed_out = True
                 break
             time.sleep(0.25)
         alive = child.poll() is None
-        shown = screen.snapshot() if screen and alive else best
+        shown = screens.snapshot() if alive else best
         if alive and timed_out:
             stacks(child.pid, out)
         for s in (signal.SIGTERM, signal.SIGKILL):
@@ -355,9 +380,8 @@ def launch(app, mrun, program, out, timeout):
             except subprocess.TimeoutExpired:
                 continue
         status = child.wait()
-    first = screen.first_content - start if screen and screen.first_content else None
-    if screen:
-        screen.close()
+    first = screens.contents()[0] - start if screens.contents() else None
+    screens.close()
     shutil.rmtree(home, ignore_errors=True)
     windows = [{"title": w["title"], "width": w["width"], "height": w["height"], "colours": colours(w)} for w in shown]
     if shown:
@@ -417,7 +441,7 @@ def verdict(app, run, output):
         how = run["signal"] or f"exit status {run['exit']}"
         return ("crash" if run["signal"] else "exits"), how + (" after showing a window" if content else "")
     if content:
-        return "works", ""
+        return ("refuses", app["refuses"]) if app.get("refuses") else ("works", "")
     return "no window", "blank window" if run["windows"] else "running, nothing on screen"
 
 

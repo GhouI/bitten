@@ -128,6 +128,15 @@ int main(void) {
         b.representedObject = @"thing";
         CHECK([menu indexOfItemWithTag:7] == 1 && [menu indexOfItemWithTag:8] == -1);
         CHECK([menu indexOfItemWithRepresentedObject:@"thing"] == 1);
+        NSMenu *inner = [[NSMenu alloc] initWithTitle:@"inner"];
+        [inner addItemWithTitle:@"c" action:NULL keyEquivalent:@""];
+        b.submenu = inner;
+        NSMenu *copy = [menu copy];
+        [inner removeAllItems];
+        [menu removeItemAtIndex:0];
+        CHECK(copy.numberOfItems == 2 && [copy itemAtIndex:1] != b && [copy itemAtIndex:1].menu == copy);
+        CHECK([copy itemAtIndex:1].submenu.numberOfItems == 1 && [copy itemAtIndex:1].submenu.supermenu == copy);
+        CHECK(b.menu == menu && inner.supermenu == menu);
 
         CHECK(![NSAccessibilityRemoteUIElement isRemoteUIApp]);
         [NSAccessibilityRemoteUIElement setRemoteUIApp:YES];
