@@ -316,7 +316,7 @@ static VkPipeline render_variant(const struct bn_vk_pipeline *p, const struct vk
     };
     VkPipelineMultisampleStateCreateInfo samples = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = (VkSampleCountFlagBits)k->samples,
-        .alphaToCoverageEnable = pipe->alpha_to_coverage && pipe->fragment,
+        .alphaToCoverageEnable = pipe->alpha_to_coverage && pipe->fragment, .alphaToOneEnable = pipe->alpha_to_one && pipe->fragment && vk.alpha_to_one,
     };
     VkPipelineDepthStencilStateCreateInfo depth = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     /* MTLBlendFactor to VkBlendFactor; MTLBlendOperation is VkBlendOp */

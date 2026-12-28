@@ -1898,11 +1898,11 @@ class Shader:
         """A component of one of a compute shader's inputs."""
         key = ('builtin', number)
         if key not in self.io:
-            i = self.b.variable(INPUT, self.b.vector(self.b.int(), 3 if number in (26, 27) else 1))
+            i = self.b.variable(INPUT, self.b.vector(self.b.int(), 3 if number in (24, 26, 27) else 1))
             self.b.decorate(i, 11, number)
             self.io[key] = i
         p = self.io[key]
-        if number in (26, 27):
+        if number in (24, 26, 27):
             p = self.b.make('AccessChain', self.b.pointer(INPUT, self.b.int()), p, self.b.uint(n))
         return self.b.make('Load', self.b.int(), p)
 
@@ -1917,7 +1917,14 @@ class Shader:
                 return group
             nominal = self.b.make('IMul', self.type(I32), group, self.pushed_word(PUSHED['GROUP_SIZE'] + part))
             return self.b.make('IAdd', self.type(I32), nominal, self.builtin(27, part))
-        return self.pushed_word(PUSHED[name] + part)
+        pushed = self.pushed_word(PUSHED[name] + part)
+        if name == 'GROUP_SIZE':
+            return pushed
+        count = self.builtin(24, part)                   # of a dispatch whose size only the card knows, which pushes 0
+        if name == 'GRID_SIZE':
+            count = self.b.make('IMul', self.type(I32), count, self.pushed_word(PUSHED['GROUP_SIZE'] + part))
+        known = self.b.make('INotEqual', self.b.bool(), pushed, self.b.uint(0))
+        return self.b.make('Select', self.type(I32), known, pushed, count)
 
     def call_ddx(self, c, op='DPdx'):
         if self.stage != FRAGMENT:

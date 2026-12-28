@@ -49,7 +49,7 @@ struct vk {
     uint32_t family;
     VkPhysicalDeviceLimits limits;
     VkPhysicalDeviceMemoryProperties memory;
-    bool divisor, zero_divisor, null_descriptor, clamp, lines, wide_points, a8, min_lod, multi_viewport, dual_source, anisotropy, precise, mirror_clamp, barycentric;
+    bool divisor, zero_divisor, null_descriptor, clamp, lines, wide_points, a8, min_lod, multi_viewport, dual_source, alpha_to_one, anisotropy, precise, mirror_clamp, barycentric;
     uint32_t host_alignment;
 
     pthread_mutex_t lock;         /* for all below; one thread may take it again */

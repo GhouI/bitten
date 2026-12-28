@@ -49,7 +49,7 @@ bool bn_vk_extension(const char *name) {
 #define NEED13(X) X(dynamicRendering) X(synchronization2) X(shaderDemoteToHelperInvocation) X(maintenance4)
 /* And what it may have. */
 #define LIKE10(X) \
-    X(samplerAnisotropy) X(depthClamp) X(fillModeNonSolid) X(largePoints) X(multiViewport) X(dualSrcBlend) X(shaderResourceMinLod) \
+    X(samplerAnisotropy) X(depthClamp) X(fillModeNonSolid) X(largePoints) X(multiViewport) X(dualSrcBlend) X(alphaToOne) X(shaderResourceMinLod) \
     X(occlusionQueryPrecise) X(robustBufferAccess) X(textureCompressionBC) X(shaderStorageImageMultisample)
 
 struct features {
@@ -258,6 +258,7 @@ static bool make_device(void) {
     vk.min_lod = f.f10.features.shaderResourceMinLod;
     vk.multi_viewport = f.f10.features.multiViewport;
     vk.dual_source = f.f10.features.dualSrcBlend;
+    vk.alpha_to_one = f.f10.features.alphaToOne;
     vk.anisotropy = f.f10.features.samplerAnisotropy;
     vk.precise = f.f10.features.occlusionQueryPrecise;
     vk.a8 = f.five.maintenance5;
