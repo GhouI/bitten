@@ -8387,3 +8387,18 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - SDL 1.2 sends `NSApplication` `setAppleMenu:`, which no header declares.
 - Tests: `tests/appkit/opengl.m` (both profiles, a frame's pixels in the
   window's bitmap, resizing, sharing, threads, GLU).
+
+## What SDL, Blender and Qt's OpenGL widgets import
+
+- `CVDisplayLink` calls back 60 times a second from a thread with Darwin
+  thread-local storage. Stopping waits for the callback under way, and
+  releasing a running link ends it: ScummVM otherwise drew into a freed
+  window.
+- IOKit: the HID manager and ForceFeedback find no devices; notification
+  ports report the services there are and then stay silent.
+- CoreGraphics: every display mode (one), capture and cursor calls.
+  AudioToolbox: `CAClock` on the host's clock; `AUGraph` fails to
+  initialise, so programs pick another synthesiser.
+- AppKit: the menu, touch, cursor and pasteboard-image selectors those
+  programs send (`AppKitFullScreenApps.m`).
+- Tests: `tests/c/sdl_frameworks.c`, `tests/appkit/fullscreen_apps.m`.
