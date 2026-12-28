@@ -501,6 +501,7 @@ static BOOL standard_identifier(NSString *i) {
     NSAlertStyle _style;
     NSImage *_icon;
     NSMutableArray<NSButton *> *_buttons;
+    BOOL _defaultButton; /* only the OK -layout adds to an alert without buttons */
     NSView *_accessoryView;
     BOOL _showsSuppressionButton, _showsHelp;
     NSButton *_suppressionButton;
@@ -569,6 +570,8 @@ static BOOL standard_identifier(NSString *i) {
     return _window;
 }
 - (NSButton *)addButtonWithTitle:(NSString *)title {
+    if (_defaultButton) [_buttons removeAllObjects];
+    _defaultButton = NO;
     NSButton *b = [NSButton buttonWithTitle:title target:self action:@selector(_bn_buttonPressed:)];
     b.tag = NSAlertFirstButtonReturn + (NSInteger)_buttons.count;
     if (_buttons.count == 0) b.keyEquivalent = @"\r";
@@ -584,7 +587,10 @@ static BOOL standard_identifier(NSString *i) {
 }
 /* Lays out icon, texts, accessory and buttons (right to left) in a panel. */
 - (void)layout {
-    if (!_buttons.count) [self addButtonWithTitle:@"OK"];
+    if (!_buttons.count) {
+        [self addButtonWithTitle:@"OK"];
+        _defaultButton = YES;
+    }
     CGFloat w = 420, pad = 20, y = pad;
     if (!_window) {
         _window = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, w, 160)

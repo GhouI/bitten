@@ -58,6 +58,7 @@ struct dx_image {
     int has_thread;
     uint32_t filetype, flags;
     int bound, inited, visiting;
+    struct dx_image *parent;     /* the image that had it loaded: its run paths count too */
     /* thread-local variables */
     uintptr_t tlv_start;
     size_t tlv_size;
@@ -998,10 +999,13 @@ static int resolve_dylib_path(struct dx_image *from, const char *name, char *out
             free(edir);
             return ok;
         }
-        struct dx_image *srcs[2] = {from, main_image};
-        for (int k = 0; k < 2 && !ok; k++) {
-            struct dx_image *src = srcs[k];
-            if (!src || (k == 1 && src == from)) continue;
+        /* The run paths of the image itself, of those that led to it being
+         * loaded, and of the program. */
+        int program = 0;
+        for (struct dx_image *src = from; !ok && (src || !program); src = src->parent) {
+            if (!src) src = main_image;
+            if (!src) break;
+            if (src == main_image) program = 1;
             char *sdir = dir_of(src->path);
             for (int i = 0; i < src->nrpaths && !ok; i++) {
                 const char *rp = src->rpaths[i];
@@ -1066,7 +1070,7 @@ static struct dx_image *find_loaded(const char *real) {
     return NULL;
 }
 
-static struct dx_image *map_image(const char *path, int is_main) {
+static struct dx_image *map_image(const char *path, int is_main, struct dx_image *parent) {
     char real[PATH_MAX];
     if (!realpath(path, real)) snprintf(real, sizeof real, "%s", path);
     struct dx_image *img = find_loaded(real);
@@ -1092,6 +1096,7 @@ static struct dx_image *map_image(const char *path, int is_main) {
         return NULL;
     }
     img = calloc(1, sizeof *img);
+    img->parent = parent;
     img->path = strdup(real);
     img->filetype = mh.filetype;
     img->flags = mh.flags;
@@ -1267,7 +1272,7 @@ static struct dx_image *map_image(const char *path, int is_main) {
     for (int i = 0; i < img->ndeps; i++) {
         char dpath[PATH_MAX];
         if (resolve_dylib_path(img, img->deps[i].name, dpath)) {
-            img->deps[i].img = map_image(dpath, 0);
+            img->deps[i].img = map_image(dpath, 0, img);
             DX_TRACE("  dep %s -> %s", img->deps[i].name, dpath);
         } else {
             DX_TRACE("  dep %s -> built-in shims", img->deps[i].name);
@@ -1386,9 +1391,10 @@ struct dx_image *dx_loaded_image(const char *path) {
     return find_loaded(realpath(path, real) ? real : path);
 }
 
-struct dx_image *dx_load_image(const char *path, int flags) {
+struct dx_image *dx_load_image(const char *path, int flags, const void *caller) {
     int is_main = flags & 1;
-    struct dx_image *img = map_image(path, is_main);
+    struct dx_image *parent = caller ? (struct dx_image *)dx_image_for_address(caller, NULL, NULL) : NULL;
+    struct dx_image *img = map_image(path, is_main, parent);
     if (!img) return NULL;
     /* Rebase and bind every newly mapped image before running ObjC/Swift
      * fixups so cross-image references (e.g. AppKit categories on Foundation

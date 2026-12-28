@@ -854,7 +854,7 @@ static const char kMainKey;
 /* ---- NSApplication --------------------------------------------------------------- */
 
 @implementation NSApplication {
-    BOOL _running, _active, _launched;
+    BOOL _running, _stopped, _active, _launched;
     NSMenu *_mainMenu;
     NSApplicationActivationPolicy _policy;
     NSAppearance *_appearance;
@@ -951,11 +951,18 @@ static const char kMainKey;
  * main dispatch queue: window server events, timers and Swift's MainActor
  * all arrive there as blocks, and run loop observers see each turn. */
 - (void)run {
+    BOOL outer = _running;
     _running = YES;
+    _stopped = NO;
     [self finishLaunching];
-    [[NSRunLoop mainRunLoop] run];
+    while (!_stopped) [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate distantFuture]];
+    _stopped = NO; /* ends the innermost run only */
+    _running = outer;
 }
-- (void)stop:(id)sender { _running = NO; }
+- (void)stop:(id)sender {
+    if (self.modalWindow) [self stopModal];
+    else _stopped = YES;
+}
 - (void)terminate:(id)sender {
     if ([_delegate respondsToSelector:@selector(applicationShouldTerminate:)] &&
         [_delegate applicationShouldTerminate:self] != NSTerminateNow)

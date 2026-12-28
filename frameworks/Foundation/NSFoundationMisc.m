@@ -30,7 +30,11 @@ static const char k_locale_ident;
     objc_setAssociatedObject(self, &k_locale_ident, [ident copy] ?: @"en_US", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return self;
 }
-- (NSString *)localeIdentifier { return objc_getAssociatedObject(self, &k_locale_ident) ?: @"en_US"; }
+/* A locale CoreFoundation made (CFLocaleCreate) carries its identifier itself. */
+- (NSString *)localeIdentifier {
+    return objc_getAssociatedObject(self, &k_locale_ident)
+        ?: (__bridge NSString *)CFLocaleGetIdentifier((__bridge CFLocaleRef)self) ?: @"en_US";
+}
 static NSString *env_locale(void) {
     const char *l = getenv("LC_ALL");
     if (!l || !*l) l = getenv("LANG");

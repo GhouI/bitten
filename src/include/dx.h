@@ -74,11 +74,14 @@ void dx_set_errno(int darwin_errno);
 /* ---- signals ---------------------------------------------------------- */
 int dx_sig_to_host(int d);
 int dx_sig_from_host(int h);
+void dx_signal_watch(int host_signal, int change);   /* kqueues watching it, even if the program ignores it */
+void dx_kqueue_signal(int host_signal);
 
 /* ---- paths -------------------------------------------------------------
  * Darwin paths that have no meaning on the host are redirected. Returns
  * either `path` itself or `buf`. */
 const char *dx_path(const char *path, char *buf, size_t buflen);
+int dx_is_console(const char *path);
 /* Visit real directory mountpoints in the current mount namespace. A zero
  * visitor result stops enumeration; the path is borrowed for that call. */
 typedef int (*dx_mount_visitor)(const char *path, int hidden, int local, void *context);
@@ -86,7 +89,7 @@ int dx_visit_directory_mounts(dx_mount_visitor visit, void *context);
 
 /* ---- loader ----------------------------------------------------------- */
 struct dx_image;
-struct dx_image *dx_load_image(const char *path, int flags);
+struct dx_image *dx_load_image(const char *path, int flags, const void *caller);
 struct dx_image *dx_loaded_image(const char *path);
 int dx_dlopen_path(const char *name, const void *caller, char *out);    /* out: PATH_MAX bytes */
 void *dx_image_lookup(struct dx_image *img, const char *name);

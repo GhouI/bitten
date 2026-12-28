@@ -43,6 +43,7 @@ the [`progress`](https://github.com/GhouI/bitten/tree/progress) branch).
 | Asset catalogs | AppKit and SwiftUI read named bitmap images from `Assets.car` (the main bundle's and package resource bundles'), including packed atlases and banded deepmap2 bitmaps. Vector renditions are not drawn |
 | launchd | Emulated: `launchctl` bootstrap/bootout/kickstart/print/list work against a job table |
 | Objective-C and C++ exceptions | Runs: throw, catch, rethrow, cleanups, `exception_ptr`, through Mach-O and host frames |
+| C++ standard library | Runs: strings, streams, files, locales, number, money and time parsing, `<regex>` support, `system_error`. Missing: `filesystem`, `pmr`, floating-point `to_chars` |
 | arm64-only binaries | No: x86-64 slices only (universal binaries are fine) |
 | APFS-formatted disk images | Not yet: HFS+ images only |
 

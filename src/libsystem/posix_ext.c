@@ -22,6 +22,7 @@
 #include <syslog.h>
 #include <unistd.h>
 #include <wchar.h>
+#include <wctype.h>
 
 #include "darwin_abi.h"
 #include "dx.h"
@@ -131,6 +132,10 @@ static locale_t locale_or_c(locale_t l) {
         return r_;                                                   \
     } while (0)
 #define STRTO_L(name, type)                                                       \
+    static type d_##name(const char *s, char **end, int base) {                   \
+        KEEP_ERRNO(type, name(s, end, base));                                     \
+    }                                                                             \
+    DX_FN(name);                                                                  \
     static type d_##name##_l(const char *s, char **end, int base, locale_t l) {   \
         (void)l;                                                                  \
         KEEP_ERRNO(type, name(s, end, base));                                     \
@@ -140,6 +145,14 @@ STRTO_L(strtol, long);
 STRTO_L(strtoul, unsigned long);
 STRTO_L(strtoll, long long);
 STRTO_L(strtoull, unsigned long long);
+DX_EXPORT("_strtoimax", d_strtoll);
+DX_EXPORT("_strtoumax", d_strtoull);
+#define STRTO_FLOAT(name, type)                                                   \
+    static type d_##name(const char *s, char **end) { KEEP_ERRNO(type, name(s, end)); } \
+    DX_FN(name)
+STRTO_FLOAT(strtod, double);
+STRTO_FLOAT(strtof, float);
+STRTO_FLOAT(strtold, long double);
 static double strtod_in(const char *s, char **end, locale_t l) { IN_LOCALE(l, double, strtod(s, end)); }
 static float strtof_in(const char *s, char **end, locale_t l) { IN_LOCALE(l, float, strtof(s, end)); }
 static long double strtold_in(const char *s, char **end, locale_t l) { IN_LOCALE(l, long double, strtold(s, end)); }
@@ -199,6 +212,12 @@ static int d_sscanf_l(const char *s, locale_t l, const char *f, ...) {
     return r;
 }
 DX_FN(sscanf_l);
+static int d____toupper_l(int c, locale_t l) { IN_LOCALE(l, int, c < 0 ? c : (int)towupper((wint_t)c)); }
+DX_FN(___toupper_l);
+static int d____tolower_l(int c, locale_t l) { IN_LOCALE(l, int, c < 0 ? c : (int)towlower((wint_t)c)); }
+DX_FN(___tolower_l);
+static int d_strcoll_l(const char *a, const char *b, locale_t l) { IN_LOCALE(l, int, strcoll(a, b)); }
+DX_FN(strcoll_l);
 static struct lconv *d_localeconv_l(locale_t l) { IN_LOCALE(l, struct lconv *, localeconv()); }
 DX_FN(localeconv_l);
 static size_t d_mbrtowc_l(wchar_t *w, const char *s, size_t n, mbstate_t *st, locale_t l) {

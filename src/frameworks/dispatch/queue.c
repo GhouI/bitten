@@ -859,13 +859,16 @@ int dx_dispatch_main_fd(void) {
     return main_fd;
 }
 
-/* Runs everything ready on the main queue; how many tasks that was. */
+/* Runs what was ready on the main queue when it was called; how many tasks
+ * that was. Work queued meanwhile waits for the next call: a run loop source
+ * that signals itself again must not keep the caller's loop from turning. */
 int dx_dispatch_main_drain(void) {
     int ran = 0;
     ensure_scheduler();
     pthread_mutex_lock(&scheduler_lock);
+    uint64_t last = last_order;
     struct dispatch_queue **slot;
-    while ((slot = select_queue(true))) {
+    while ((slot = select_queue(true)) && (*slot)->head->order <= last) {
         run_task(slot);
         ran++;
         pthread_mutex_lock(&scheduler_lock);
@@ -876,6 +879,7 @@ int dx_dispatch_main_drain(void) {
         do result = read(main_fd, &value, sizeof value); while (result < 0 && errno == EINTR);
         main_signaled = false;
     }
+    if (select_queue(true)) notify_main();
     pthread_mutex_unlock(&scheduler_lock);
     return ran;
 }

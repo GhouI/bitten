@@ -8356,3 +8356,17 @@ bindings, geometry and pipeline state.
 - Tests: `tests/metal/read-masks.py` (fixed loads and conservative fallbacks),
   `tests/metal/render.m` and `tests/metal/staged.sh` (change a uniform's
   unused bytes and replay; change a used field or clear colour and redraw).
+
+## libc++: a C++ standard library of bitten's own
+
+`/usr/lib/libc++.1.dylib` is now a Mach-O library built from
+`frameworks/libcxx`, replacing the C string and stream functions in `mrun`.
+It adds wide streams, all the locale facets, `codecvt`, file streams that
+convert encodings, `system_error`, `<regex>` support and array construction.
+OpenSCAD 2021.01 went from 243 missing libc++ imports to 0 and exports an STL
+from the command line; Blender 2.93 from 285 to 1; ScummVM 2.9 to 0.
+
+- `strtol`, `strtod` and their family set the host's `errno` but not the
+  program's, so nothing saw a number overflow. They now set both.
+- Tests: `tests/cxx/lib_strings.cpp`, `lib_streams.cpp`, `lib_locale.cpp`,
+  compiled on the library's own headers; `tests/c/posix_ext.c` for `errno`.

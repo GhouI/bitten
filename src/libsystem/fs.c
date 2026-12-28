@@ -72,10 +72,16 @@ int dx_at_flags_to_host(int d) {
 
 /* ---- open / close / io -------------------------------------------------- */
 
+/* Writing to the console is writing to standard error: the Linux device of
+ * that name belongs to root, and may not exist at all. */
+int dx_is_console(const char *path) { return path && !strcmp(path, "/dev/console") && access(path, W_OK) != 0; }
+
 static int d_open(const char *path, int flags, int mode) {
     PBUF;
     int hf = dx_open_flags_to_host(flags);
-    int fd = open(P(path), hf, mode);
+    int fd = (hf & O_ACCMODE) != O_RDONLY && dx_is_console(path)
+                 ? fcntl(STDERR_FILENO, hf & O_CLOEXEC ? F_DUPFD_CLOEXEC : F_DUPFD, 0)
+                 : open(P(path), hf, mode);
     if (fd >= 0 && (flags & (D_O_SHLOCK | D_O_EXLOCK)))
         flock(fd, (flags & D_O_EXLOCK) ? LOCK_EX : LOCK_SH);
     return DX_RET(fd);

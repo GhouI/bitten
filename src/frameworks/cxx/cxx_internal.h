@@ -30,10 +30,6 @@ static inline bool cxx_str_is_long(const struct cxx_string *s) {
     return (s->u.s.size_tag & 1u) != 0;
 }
 
-static inline char *cxx_str_data(struct cxx_string *s) {
-    return cxx_str_is_long(s) ? s->u.l.data : s->u.s.data;
-}
-
 static inline const char *cxx_str_cdata(const struct cxx_string *s) {
     return cxx_str_is_long(s) ? s->u.l.data : s->u.s.data;
 }
@@ -41,28 +37,6 @@ static inline const char *cxx_str_cdata(const struct cxx_string *s) {
 static inline size_t cxx_str_size(const struct cxx_string *s) {
     return cxx_str_is_long(s) ? (size_t)s->u.l.size : (size_t)(s->u.s.size_tag >> 1);
 }
-
-static inline size_t cxx_str_cap(const struct cxx_string *s) {
-    return cxx_str_is_long(s) ? (size_t)((s->u.l.cap & ~1ULL) - 1) : 22u;
-}
-
-static inline void cxx_str_set_size(struct cxx_string *s, size_t n) {
-    if (cxx_str_is_long(s)) {
-        s->u.l.size = n;
-        s->u.l.data[n] = '\0';
-    } else {
-        s->u.s.size_tag = (uint8_t)(n << 1);
-        s->u.s.data[n] = '\0';
-    }
-}
-
-static inline void cxx_str_init_empty(struct cxx_string *s) {
-    memset(s, 0, sizeof *s);
-}
-
-void dx_cxx_str_grow(struct cxx_string *s, size_t need_cap);
-void dx_cxx_str_init_ptr_len(struct cxx_string *s, const char *p, size_t n);
-void dx_cxx_str_dtor(struct cxx_string *s);
 
 /* ---- Itanium C++ ABI RTTI layouts & vtables (defined in rtti.c) ---- */
 struct dx_type_info {
@@ -122,47 +96,5 @@ bool dx_objc_can_catch(const struct dx_type_info *catches, const struct dx_type_
 _Noreturn void dx_cxx_terminate(void);
 _Noreturn void dx_cxx_throw_bad_alloc(void);
 _Noreturn void dx_cxx_throw_bad_cast(void);
-_Noreturn void dx_cxx_throw_length_error(const char *what);
-_Noreturn void dx_cxx_throw_out_of_range(const char *what);
-_Noreturn void dx_cxx_throw_invalid_argument(const char *what);
-
-/* ---- Darwin libc++ ios_base constants & layouts ---- */
-enum {
-    CXX_IOS_GOODBIT = 0x0u,
-    CXX_IOS_BADBIT  = 0x1u,
-    CXX_IOS_EOFBIT  = 0x2u,
-    CXX_IOS_FAILBIT = 0x4u,
-};
-
-enum {
-    CXX_IOS_BOOLALPHA   = 0x0001u,
-    CXX_IOS_DEC         = 0x0002u,
-    CXX_IOS_FIXED       = 0x0004u,
-    CXX_IOS_HEX         = 0x0008u,
-    CXX_IOS_INTERNAL    = 0x0010u,
-    CXX_IOS_LEFT        = 0x0020u,
-    CXX_IOS_OCT         = 0x0040u,
-    CXX_IOS_RIGHT       = 0x0080u,
-    CXX_IOS_SCIENTIFIC  = 0x0100u,
-    CXX_IOS_SHOWBASE    = 0x0200u,
-    CXX_IOS_SHOWPOINT   = 0x0400u,
-    CXX_IOS_SHOWPOS     = 0x0800u,
-    CXX_IOS_SKIPWS      = 0x1000u,
-    CXX_IOS_UNITBUF     = 0x2000u,
-    CXX_IOS_UPPERCASE   = 0x4000u,
-    CXX_IOS_ADJUSTFIELD = CXX_IOS_LEFT | CXX_IOS_RIGHT | CXX_IOS_INTERNAL,
-    CXX_IOS_BASEFIELD   = CXX_IOS_DEC | CXX_IOS_OCT | CXX_IOS_HEX,
-    CXX_IOS_FLOATFIELD  = CXX_IOS_SCIENTIFIC | CXX_IOS_FIXED,
-};
-
-enum {
-    CXX_IOS_APP       = 0x01u,
-    CXX_IOS_ATE       = 0x02u,
-    CXX_IOS_BINARY    = 0x04u,
-    CXX_IOS_IN        = 0x08u,
-    CXX_IOS_OUT       = 0x10u,
-    CXX_IOS_TRUNC     = 0x20u,
-    CXX_IOS_NOREPLACE = 0x40u,
-};
 
 #endif

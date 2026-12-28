@@ -265,6 +265,44 @@ static CGFloat d_CTFontGetLeading(const struct ct_font *f) { return f ? ct_leadi
 DX_FN(CTFontGetLeading);
 static unsigned d_CTFontGetUnitsPerEm(const struct ct_font *f) { return f ? (unsigned)f->face->units_per_em : 0; }
 DX_FN(CTFontGetUnitsPerEm);
+/* A CGFont here is a CTFont of one point per font unit. */
+static struct ct_font *d_CTFontCopyGraphicsFont(const struct ct_font *f, Ref *attributes) {
+    if (attributes) *attributes = NULL;
+    return f ? ct_font_new(f->face, f->face->units_per_em, NULL, NULL) : NULL;
+}
+DX_FN(CTFontCopyGraphicsFont);
+static struct ct_font *d_CTFontCreateWithGraphicsFont(const struct ct_font *g, CGFloat size, const CGAffineTransform *m, Ref attributes) {
+    return g ? ct_font_new(g->face, size > 0 ? size : 12, m, NULL) : NULL;
+}
+DX_FN(CTFontCreateWithGraphicsFont);
+static struct ct_font *d_CGFontCreateWithFontName(Ref name) {
+    char text[256];
+    if (!name || !CALL(Boolean, CFStringGetCString, (Ref, char *, CFIndex, uint32_t))(name, text, sizeof text, UTF8)) return NULL;
+    struct ttf *face = ct_face_for_name(text);
+    return face ? ct_font_new(face, face->units_per_em, NULL, NULL) : NULL;
+}
+DX_FN(CGFontCreateWithFontName);
+static struct ct_font *d_CGFontRetain(struct ct_font *f) { return cg_retain(f); }
+DX_FN(CGFontRetain);
+static void d_CGFontRelease(struct ct_font *f) { cg_release(f); }
+DX_FN(CGFontRelease);
+static int d_CGFontGetUnitsPerEm(const struct ct_font *f) { return f ? f->face->units_per_em : 0; }
+DX_FN(CGFontGetUnitsPerEm);
+static int d_CGFontGetAscent(const struct ct_font *f) { return f ? f->face->ascent : 0; }
+DX_FN(CGFontGetAscent);
+static int d_CGFontGetDescent(const struct ct_font *f) { return f ? f->face->descent : 0; }
+DX_FN(CGFontGetDescent);
+static size_t d_CGFontGetNumberOfGlyphs(const struct ct_font *f) { return f ? (size_t)f->face->num_glyphs : 0; }
+DX_FN(CGFontGetNumberOfGlyphs);
+static bool d_CGFontGetGlyphAdvances(const struct ct_font *f, const uint16_t *glyphs, size_t n, int *out) {
+    if (!f) return false;
+    for (size_t i = 0; i < n; i++) out[i] = ttf_advance(f->face, glyphs[i]);
+    return true;
+}
+DX_FN(CGFontGetGlyphAdvances);
+static Ref d_CGFontCopyPostScriptName(const struct ct_font *f) { return f ? ct_cfstring(f->face->postscript) : NULL; }
+DX_FN(CGFontCopyPostScriptName);
+
 static CFIndex d_CTFontGetGlyphCount(const struct ct_font *f) { return f ? f->face->num_glyphs : 0; }
 DX_FN(CTFontGetGlyphCount);
 static CGFloat d_CTFontGetCapHeight(const struct ct_font *f) { return f ? f->face->cap_height * ct_scale(f) : 0; }

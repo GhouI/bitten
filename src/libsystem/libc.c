@@ -57,6 +57,8 @@ static int *d__NSGetArgc(void) { return &d_NXArgc; }
 DX_FN(_NSGetArgc);
 static char ***d__NSGetArgv(void) { return &d_NXArgv; }
 DX_FN(_NSGetArgv);
+static const void *d__NSGetMachExecuteHeader(void) { return dx_image_header(0); }
+DX_FN(_NSGetMachExecuteHeader);
 static const char **d__NSGetProgname(void) { return &d___progname; }
 DX_FN(_NSGetProgname);
 static const char *d_getprogname(void) { return d___progname; }
@@ -169,7 +171,7 @@ static void *d_dlopen(const char *path, int mode) {
     if (there && (mode & D_RTLD_NOLOAD)) {
         img = dx_loaded_image(found);
     } else if (there) {
-        img = dx_load_image(found, 0);
+        img = dx_load_image(found, 0, __builtin_return_address(0));
         if (img) dx_run_initializers();
     }
     pthread_mutex_unlock(&dl_lock);
@@ -309,8 +311,6 @@ DX_PASS(strstr); DX_PASS(strdup); DX_PASS(strndup); DX_PASS(strcasecmp); DX_PASS
 DX_PASS(strcasestr); DX_PASS(strspn); DX_PASS(strcspn); DX_PASS(strpbrk); DX_PASS(strtok);
 DX_PASS(strtok_r); DX_PASS(strsep); DX_PASS(strlcpy); DX_PASS(strlcat); DX_PASS(stpcpy);
 DX_PASS(stpncpy); DX_PASS(strcoll); DX_PASS(strxfrm);
-DX_PASS(strtol); DX_PASS(strtoul); DX_PASS(strtoll); DX_PASS(strtoull); DX_PASS(strtod);
-DX_PASS(strtof); DX_PASS(strtold); DX_PASS(strtoimax); DX_PASS(strtoumax);
 DX_PASS(atoi); DX_PASS(atol); DX_PASS(atoll); DX_PASS(atof);
 DX_PASS(bzero); DX_PASS(bcopy); DX_PASS(bcmp); DX_PASS(ffs); DX_PASS(index); DX_PASS(rindex);
 DX_PASS(qsort); DX_PASS(bsearch); DX_PASS(abs); DX_PASS(labs); DX_PASS(llabs); DX_PASS(imaxabs);

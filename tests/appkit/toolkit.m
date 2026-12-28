@@ -3,6 +3,7 @@
 // the older kind, print calls without a printer.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -60,6 +61,14 @@ int PMServerCreatePrinterList(void *server, CFArrayRef *list);
 - (BOOL)outlineView:(NSOutlineView *)v shouldExpandItem:(id)i { self.willExpand++; return YES; }
 @end
 
+@interface Layered : NSView
+@property int shown, drawn;
+@end
+@implementation Layered
+- (void)displayLayer:(id)layer { self.shown++; }
+- (void)drawRect:(NSRect)r { self.drawn++; }
+@end
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -97,6 +106,35 @@ int main(void) {
         alert.buttons[1].hidden = YES;
         [alert layout];
         CHECK(alert.buttons[0].superview && !alert.buttons[1].superview);
+        /* the OK a laid out alert has by itself gives way to the program's buttons */
+        NSAlert *plain = [NSAlert new];
+        [plain layout];
+        CHECK(plain.buttons.count == 1);
+        [plain addButtonWithTitle:@"Fine"];
+        CHECK(plain.buttons.count == 1 && plain.buttons[0].tag == NSAlertFirstButtonReturn);
+
+        /* -stop: ends -run, as often as a program does it */
+        for (int i = 0; i < 2; i++) {
+            __block BOOL ran = NO;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                ran = NSApp.isRunning;
+                [NSApp stop:nil];
+            });
+            [NSApp run];
+            CHECK(ran && !NSApp.isRunning);
+        }
+
+        /* a layer-backed view that implements -displayLayer: shows itself through it */
+        CHECK(dlopen("/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", RTLD_NOW) != NULL);
+        NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 50, 50) styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered defer:NO];
+        Layered *layered = [[Layered alloc] initWithFrame:NSMakeRect(0, 0, 50, 50)];
+        layered.wantsLayer = YES;
+        w.contentView = layered;
+        [w makeKeyAndOrderFront:nil];
+        [w display];
+        CHECK(layered.shown > 0 && layered.drawn == 0);
+        [w close];
 
         NSBezierPath *path = [NSBezierPath bezierPath];
         NSPoint points[] = {{0, 0}, {10, 0}, {10, 20}};

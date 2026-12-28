@@ -301,6 +301,7 @@ uint32_t dx_sigset_from_host(const void *host) {
 }
 
 static struct d_sigaction actions[65];
+static int watched[65];            /* kqueues with an EVFILT_SIGNAL for it */
 static unsigned action_seq[65];
 
 static struct d_sigaction action_read(int hsig) {
@@ -341,6 +342,7 @@ static void host_handler(int hsig, siginfo_t *hi, void *hctx) {
         errno = saved_errno;
         return;
     }
+    if (__atomic_load_n(&watched[hsig], __ATOMIC_ACQUIRE)) dx_kqueue_signal(hsig);
     struct d_sigaction act = action_read(hsig);
     if ((uintptr_t)act.handler == 0 && is_fault(hsig)) {
         /* an unhandled fault: report it, then let the default action run
@@ -435,6 +437,51 @@ static void host_handler(int hsig, siginfo_t *hi, void *hctx) {
     errno = saved_errno;
 }
 
+static int ignored_by_default(int hsig) {
+    return hsig == SIGCHLD || hsig == SIGURG || hsig == SIGWINCH || hsig == SIGCONT || hsig == SIGIO;
+}
+
+/* Give the kernel the host form of a Darwin action. */
+static int install(int hsig, const struct d_sigaction *act) {
+    struct sigaction ha;
+    memset(&ha, 0, sizeof ha);
+    uintptr_t handler = (uintptr_t)act->handler;
+    if (hsig == SIGSYS) {
+        /* keep our handler in place; it forwards real SIGSYS signals */
+        ha.sa_sigaction = host_handler;
+        ha.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
+    } else if (handler == 0 && is_fault(hsig)) {
+        ha.sa_sigaction = host_handler; /* the crash reporter */
+        ha.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    } else if (watched[hsig] && (handler == 1 || (handler == 0 && ignored_by_default(hsig)))) {
+        ha.sa_sigaction = host_handler; /* tells the kqueues, and ignores it */
+        ha.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART | (hsig == SIGCHLD && handler ? SA_NOCLDWAIT : 0);
+    } else if (handler == 0) ha.sa_handler = SIG_DFL;
+    else if (handler == 1) ha.sa_handler = SIG_IGN;
+    else {
+        ha.sa_sigaction = host_handler;
+        ha.sa_flags = SA_SIGINFO;
+    }
+    dx_sigset_to_host(act->mask, &ha.sa_mask);
+    if (act->flags & D_SA_ONSTACK) ha.sa_flags |= SA_ONSTACK;
+    if (act->flags & D_SA_RESTART) ha.sa_flags |= SA_RESTART;
+    if (act->flags & D_SA_RESETHAND) ha.sa_flags |= SA_RESETHAND;
+    if (act->flags & D_SA_NOCLDSTOP) ha.sa_flags |= SA_NOCLDSTOP;
+    if (act->flags & D_SA_NODEFER) ha.sa_flags |= SA_NODEFER;
+    if (act->flags & D_SA_NOCLDWAIT) ha.sa_flags |= SA_NOCLDWAIT;
+    return sigaction(hsig, &ha, NULL);
+}
+
+void dx_signal_watch(int hsig, int change) {
+    struct sigaction now;
+    __atomic_add_fetch(&watched[hsig], change, __ATOMIC_ACQ_REL);
+    /* Dispatch's signal sources have a handler of their own in front, which
+     * tells the kqueues too. */
+    if (sigaction(hsig, NULL, &now) == 0 && (now.sa_flags & SA_SIGINFO) && now.sa_sigaction != host_handler) return;
+    struct d_sigaction act = action_read(hsig);
+    if ((uintptr_t)act.handler <= 1) install(hsig, &act);
+}
+
 static int d_sigaction(int dsig, const struct d_sigaction *nact, struct d_sigaction *oact) {
     int hsig = dx_sig_to_host(dsig);
     if (hsig <= 0 || hsig > 64) {
@@ -443,31 +490,9 @@ static int d_sigaction(int dsig, const struct d_sigaction *nact, struct d_sigact
     }
     struct d_sigaction old = action_read(hsig);
     if (nact) {
-        struct sigaction ha;
-        memset(&ha, 0, sizeof ha);
-        if (hsig == SIGSYS) {
-            /* keep our handler in place; it forwards real SIGSYS signals */
-            ha.sa_sigaction = host_handler;
-            ha.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
-        } else if ((uintptr_t)nact->handler == 0 && is_fault(hsig)) {
-            ha.sa_sigaction = host_handler; /* the crash reporter */
-            ha.sa_flags = SA_SIGINFO | SA_ONSTACK;
-        } else if ((uintptr_t)nact->handler == 0) ha.sa_handler = SIG_DFL;
-        else if ((uintptr_t)nact->handler == 1) ha.sa_handler = SIG_IGN;
-        else {
-            ha.sa_sigaction = host_handler;
-            ha.sa_flags = SA_SIGINFO;
-        }
-        dx_sigset_to_host(nact->mask, &ha.sa_mask);
-        if (nact->flags & D_SA_ONSTACK) ha.sa_flags |= SA_ONSTACK;
-        if (nact->flags & D_SA_RESTART) ha.sa_flags |= SA_RESTART;
-        if (nact->flags & D_SA_RESETHAND) ha.sa_flags |= SA_RESETHAND;
-        if (nact->flags & D_SA_NOCLDSTOP) ha.sa_flags |= SA_NOCLDSTOP;
-        if (nact->flags & D_SA_NODEFER) ha.sa_flags |= SA_NODEFER;
-        if (nact->flags & D_SA_NOCLDWAIT) ha.sa_flags |= SA_NOCLDWAIT;
         /* Publish the Darwin action first: the signal may arrive at once. */
         action_write(hsig, *nact);
-        if (sigaction(hsig, &ha, NULL) < 0) {
+        if (install(hsig, nact) < 0) {
             action_write(hsig, old);
             return DX_RET(-1);
         }
@@ -570,6 +595,7 @@ static int d_sigwait(const uint32_t *s, int *sig) {
     int hsig = 0;
     dx_sigset_to_host(*s, &h);
     int r = sigwait(&h, &hsig);
+    if (r == 0) dx_kqueue_signal(hsig);
     if (r == 0) *sig = dx_sig_from_host(hsig);
     return dx_errno_to_darwin(r);
 }
