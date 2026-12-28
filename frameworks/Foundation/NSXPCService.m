@@ -29,7 +29,10 @@
 #define CONTROL_FD 3
 #define CONTROL_ENV "BITTEN_XPC_SERVICE"
 
-enum { CALL, REPLY, REPLY_DROPPED };
+/* GOODBYE is the last message of a side that closes on purpose; without it
+ * the process has died. */
+enum { CALL, REPLY, REPLY_DROPPED, GOODBYE };
+static void forget_service(pid_t pid);
 struct header {
     uint32_t length, kind;
     uint64_t reply;  /* the reply block's number, 0 for none */
@@ -240,7 +243,7 @@ static id reply_block(BNXPCReply *reply) {
     NSLock *_writing;
     NSMutableDictionary<NSNumber *, BNXPCPending *> *_pending;
     uint64_t _last;
-    BOOL _started, _closed;
+    BOOL _started, _closed, _closing;
 }
 - (instancetype)initWithSocket:(int)fd pid:(pid_t)pid {
     if ((self = [super init])) {
@@ -252,7 +255,10 @@ static id reply_block(BNXPCReply *reply) {
     }
     return self;
 }
-- (void)dealloc { close(_fd); }
+- (void)dealloc {
+    [self close];
+    close(_fd);
+}
 
 - (BOOL)write:(uint32_t)kind reply:(uint64_t)reply data:(NSData *)data {
     if (data.length > UINT32_MAX) return NO;
@@ -386,8 +392,10 @@ static BOOL read_all(int fd, void *into, size_t left) {
 
 - (void)readFor:(NSXPCConnection *)connection {
     struct header h;
-    while (read_all(_fd, &h, sizeof h)) {
+    BOOL goodbye = NO;
+    while (!goodbye && read_all(_fd, &h, sizeof h)) {
         @autoreleasepool {
+            if ((goodbye = h.kind == GOODBYE)) break;
             NSMutableData *data = [NSMutableData dataWithLength:h.length];
             if (!read_all(_fd, data.mutableBytes, h.length)) break;
             if (h.kind != CALL) {
@@ -403,6 +411,7 @@ static BOOL read_all(int fd, void *into, size_t left) {
     shutdown(_fd, SHUT_RDWR);
     NSArray<NSNumber *> *left;
     @synchronized(_pending) {
+        if (!goodbye && !_closing) forget_service(_pid);
         _closed = YES;
         left = [_pending.allKeys sortedArrayUsingSelector:@selector(compare:)];
     }
@@ -436,7 +445,19 @@ static void start_thread(void (^work)(void)) {
     }
     start_thread(^{ [self readFor:connection]; });
 }
-- (void)close { shutdown(_fd, SHUT_RDWR); }
+- (void)close {
+    BOOL first;
+    @synchronized(_pending) {
+        first = !_closing;
+        _closing = YES;
+    }
+    if (first && [_writing tryLock]) {
+        struct header h = {0, GOODBYE, 0};
+        send(_fd, &h, sizeof h, MSG_DONTWAIT);
+        [_writing unlock];
+    }
+    shutdown(_fd, SHUT_RDWR);
+}
 @end
 
 /* ---- the app's side ---- */
@@ -566,10 +587,23 @@ static int receive_descriptor(int control) {
     }
 }
 
-BNXPCChannel *_bn_xpc_connect(NSBundle *service) {
+static NSMutableDictionary<NSString *, BNXPCProcess *> *running_services(void) {
     static NSMutableDictionary<NSString *, BNXPCProcess *> *running;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ running = [NSMutableDictionary dictionary]; });
+    return running;
+}
+/* A process on its way out still takes descriptors for a moment, so the next
+ * connection must not go to it. */
+static void forget_service(pid_t pid) {
+    NSMutableDictionary<NSString *, BNXPCProcess *> *running = running_services();
+    @synchronized(running) {
+        for (NSString *path in running.allKeys) if (running[path]->_pid == pid) [running removeObjectForKey:path];
+    }
+}
+
+BNXPCChannel *_bn_xpc_connect(NSBundle *service) {
+    NSMutableDictionary<NSString *, BNXPCProcess *> *running = running_services();
     @synchronized(running) {
         for (int attempt = 0; attempt < 2; attempt++) {
             BNXPCProcess *p = running[service.bundlePath];
