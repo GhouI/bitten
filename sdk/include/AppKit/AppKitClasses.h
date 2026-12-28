@@ -7,6 +7,10 @@
 @end
 @interface NSSearchField : NSTextField
 @end
+@interface NSTokenField : NSTextField
+@end
+@interface NSTableHeaderView : NSView
+@end
 @interface NSSlider : NSControl
 @end
 @interface NSStepper : NSControl
@@ -40,6 +44,14 @@
 @interface NSUserDefaultsController : NSController
 @end
 @interface NSSearchFieldCell : NSTextFieldCell
+@end
+@interface NSSecureTextFieldCell : NSTextFieldCell
+@end
+@interface NSTokenFieldCell : NSTextFieldCell
+@end
+@interface NSTableHeaderCell : NSTextFieldCell
+@end
+@interface NSStepperCell : NSActionCell
 @end
 @interface NSSliderCell : NSActionCell
 @end

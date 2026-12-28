@@ -4,6 +4,7 @@
  * application life cycle. */
 #include <malloc/malloc.h>
 #import <AppKit/AppKit.h>
+#import "AppKitNibCoder.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <dispatch/dispatch.h>
@@ -117,30 +118,18 @@ static void subviews_changed(void) { __atomic_add_fetch(&subviews_generation, 1,
 }
 - (instancetype)initWithCoder:(NSCoder *)coder {
     NSRect fr = NSZeroRect;
-    if (coder.allowsKeyedCoding && [coder containsValueForKey:@"NSFrame"]) {
-        id f = [coder decodeObjectForKey:@"NSFrame"];
+    if (coder.allowsKeyedCoding) {
+        id f = [coder decodeObjectForKey:@"NSFrame"], size = f ? nil : [coder decodeObjectForKey:@"NSFrameSize"];
         if ([f isKindOfClass:[NSString class]]) fr = NSRectFromString(f);
+        else if ([size isKindOfClass:[NSString class]]) fr.size = NSSizeFromString(size);
     }
-    if (!(self = [self initWithFrame:fr])) return nil;
+    if (!(self = bn_framework_init_frame(self, fr))) return nil;
     if (!coder.allowsKeyedCoding) return self;
     if ([coder containsValueForKey:@"NSMenu"]) {
         id m = [coder decodeObjectForKey:@"NSMenu"];
         if ([m isKindOfClass:[NSMenu class]]) self.menu = m;
     }
-    if ([coder containsValueForKey:@"NSBounds"]) {
-        id b = [coder decodeObjectForKey:@"NSBounds"];
-        if ([b isKindOfClass:[NSString class]]) _bounds = NSRectFromString(b);
-    }
-    if ([coder containsValueForKey:@"NSHidden"]) _hidden = [coder decodeBoolForKey:@"NSHidden"];
-    if ([coder containsValueForKey:@"NSAutoresizingMask"])
-        _autoresizingMask = (NSAutoresizingMaskOptions)[coder decodeIntegerForKey:@"NSAutoresizingMask"];
-    if ([coder containsValueForKey:@"NSSubviews"]) {
-        id subs = [coder decodeObjectForKey:@"NSSubviews"];
-        if ([subs isKindOfClass:[NSArray class]]) {
-            for (id sub in subs)
-                if ([sub isKindOfClass:[NSView class]] && sub != self) [self addSubview:sub];
-        }
-    }
+    bn_nib_decode_view(self, coder);
     return self;
 }
 - (NSRect)frame { return _frame; }
@@ -1260,8 +1249,11 @@ static const struct { unsigned short code; char plain, shifted; } bn_us_keys[] =
         id t = [coder decodeObjectForKey:@"NSTitle"];
         if ([t isKindOfClass:[NSString class]]) title = t;
     }
-    if (!(self = [self initWithTitle:title])) return nil;
+    if (!(self = [super init])) return nil;
+    _title = [title copy];
+    _items = [NSMutableArray array];
     if (!coder.allowsKeyedCoding) return self;
+    if ([coder decodeBoolForKey:@"NSNoAutoenable"]) self.autoenablesItems = NO;
     if ([coder containsValueForKey:@"NSAutoenablesItems"])
         self.autoenablesItems = [coder decodeBoolForKey:@"NSAutoenablesItems"];
     id items = [coder containsValueForKey:@"NSMenuItems"] ? [coder decodeObjectForKey:@"NSMenuItems"] : nil;
@@ -1269,6 +1261,12 @@ static const struct { unsigned short code; char plain, shifted; } bn_us_keys[] =
         for (id item in items)
             if ([item isKindOfClass:[NSMenuItem class]]) [self addItem:item];
     }
+    /* the menus the application knows by their place */
+    id name = [coder decodeObjectForKey:@"NSName"];
+    if ([name isEqual:@"_NSMainMenu"]) NSApp.mainMenu = self;
+    else if ([name isEqual:@"_NSServicesMenu"]) NSApp.servicesMenu = self;
+    else if ([name isEqual:@"_NSWindowsMenu"]) NSApp.windowsMenu = self;
+    else if ([name isEqual:@"_NSHelpMenu"]) NSApp.helpMenu = self;
     return self;
 }
 - (NSArray *)itemArray { return [_items copy]; }
@@ -1445,7 +1443,10 @@ static BOOL bn_item_valid(NSMenuItem *item) {
         id k = [coder containsValueForKey:@"NSKeyEquiv"] ? [coder decodeObjectForKey:@"NSKeyEquiv"] : nil;
         if ([k isKindOfClass:[NSString class]]) ke = k;
     }
-    if (!(self = [self initWithTitle:title action:NULL keyEquivalent:ke])) return nil;
+    if (!(self = [super init])) return nil;
+    _title = [title copy];
+    _keyEquivalent = [ke copy];
+    _mask = NSEventModifierFlagCommand;
     if (!coder.allowsKeyedCoding) return self;
     if ([coder containsValueForKey:@"NSKeyEquivModMask"])
         _mask = (NSEventModifierFlags)[coder decodeIntegerForKey:@"NSKeyEquivModMask"];
@@ -1459,6 +1460,16 @@ static BOOL bn_item_valid(NSMenuItem *item) {
     if ([coder containsValueForKey:@"NSSubmenu"]) {
         id sub = [coder decodeObjectForKey:@"NSSubmenu"];
         if ([sub isKindOfClass:[NSMenu class]]) _submenu = sub;
+    }
+    id image = [coder decodeObjectForKey:@"NSImage"], attributed = [coder decodeObjectForKey:@"NSAttributedTitle"];
+    if ([image isKindOfClass:[NSImage class]]) _image = image;
+    if ([attributed isKindOfClass:[NSAttributedString class]]) _attributedTitle = attributed;
+    _representedObject = [coder decodeObjectForKey:@"NSRepObject"];
+    id action = [coder decodeObjectForKey:@"NSAction"];
+    /* (a pop-up's items name the pop-up's own private action) */
+    if ([action isKindOfClass:[NSString class]] && ![action isEqualToString:@"_popUpItemAction:"]) {
+        _action = NSSelectorFromString(action);
+        _target = [coder decodeObjectForKey:@"NSTarget"];
     }
     return self;
 }

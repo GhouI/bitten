@@ -5,6 +5,7 @@
  * image in a frame. */
 #import <AppKit/AppKit.h>
 #import <AppKit/AppKitCells.h>
+#import "AppKitNibCoder.h"
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -111,9 +112,10 @@ static BOOL bn_cell_can_encode(id obj) {
 }
 
 - (instancetype)initWithCoder:(NSCoder *)coder {
-    if (!(self = [self init])) return nil;
+    if (!(self = bn_framework_init(self))) return nil;
     if (!coder.allowsKeyedCoding) return self;
     if ([coder containsValueForKey:@"NSContents"]) _objectValue = [coder decodeObjectForKey:@"NSContents"];
+    if ([coder containsValueForKey:@"NSCellFlags"]) [self _bn_takeNibFlags:coder];
     if ([coder containsValueForKey:@"NSCellType"]) _type = (NSCellType)[coder decodeIntegerForKey:@"NSCellType"];
     if ([coder containsValueForKey:@"NSFont"]) _font = [coder decodeObjectForKey:@"NSFont"];
     if ([coder containsValueForKey:@"NSAlignment"]) _alignment = (NSTextAlignment)[coder decodeIntegerForKey:@"NSAlignment"];
@@ -138,6 +140,39 @@ static BOOL bn_cell_can_encode(id obj) {
     }
     return self;
 }
+
+/* The two words of flags in a nib. */
+- (void)_bn_takeNibFlags:(NSCoder *)coder {
+    uint32_t f = (uint32_t)[coder decodeIntForKey:@"NSCellFlags"], f2 = (uint32_t)[coder decodeIntForKey:@"NSCellFlags2"];
+    _focusRingType = (NSFocusRingType)(f & 0x3);
+    _wraps = !(f & 0x40);
+    _scrollable = (f & 0x100000) != 0;
+    _selectable = (f & 0x200000) != 0;
+    _bezeled = (f & 0x400000) != 0;
+    _bordered = (f & 0x800000) != 0;
+    _type = (NSCellType)((f >> 26) & 0x3);
+    _editable = (f & 0x10000000) != 0;
+    _enabled = !(f & 0x20000000);
+    _highlighted = (f & 0x40000000) != 0;
+    _state = (f & 0x80000000) ? NSControlStateValueOn : NSControlStateValueOff;
+    _lineBreakMode = (NSLineBreakMode)((f2 >> 9) & 0x7);
+    if (!_wraps && _lineBreakMode < NSLineBreakByClipping) _lineBreakMode = NSLineBreakByClipping;
+    _controlSize = (NSControlSize)((f2 >> 17) & 0x7);
+    _alignment = (NSTextAlignment)((f2 >> 26) & 0x7);
+    id support = [coder decodeObjectForKey:@"NSSupport"];
+    if ([support isKindOfClass:[NSFont class]]) _font = support;
+    if ([_objectValue isKindOfClass:[NSImage class]]) _image = _objectValue;
+    _representedObject = [coder decodeObjectForKey:@"NSRepresentedObject"];
+    id action = [coder decodeObjectForKey:@"NSAction"];
+    if ([action isKindOfClass:[NSString class]]) {
+        _action = NSSelectorFromString(action);
+        _target = [coder decodeObjectForKey:@"NSTarget"];
+    }
+    objc_setAssociatedObject(self, @selector(formatter), [coder decodeObjectForKey:@"NSFormatter"],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)formatter { return objc_getAssociatedObject(self, @selector(formatter)); }
+- (void)setFormatter:(id)f { objc_setAssociatedObject(self, @selector(formatter), f, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 
 - (BOOL)isBordered { return _bordered; }
 - (void)setBordered:(BOOL)flag {
@@ -273,7 +308,11 @@ static BOOL bn_cell_can_encode(id obj) {
 @synthesize bezelStyle = _bezelStyle, imagePosition = _imagePosition, alternateTitle = _alternateTitle,
             alternateImage = _alternateImage, backgroundColor = _backgroundColor,
             imageDimsWhenDisabled = _imageDimsWhenDisabled,
-            showsBorderOnlyWhileMouseInside = _showsBorderOnlyWhileMouseInside;
+            showsBorderOnlyWhileMouseInside = _showsBorderOnlyWhileMouseInside, keyEquivalent = _keyEquivalent,
+            keyEquivalentModifierMask = _keyEquivalentModifierMask;
+- (NSButtonType)_bn_buttonType {
+    return (NSButtonType)[objc_getAssociatedObject(self, @selector(setButtonType:)) integerValue];
+}
 - (instancetype)init {
     if ((self = [super init])) {
         self.alignment = NSTextAlignmentCenter;
@@ -362,7 +401,40 @@ static BOOL bn_cell_can_encode(id obj) {
     if ([coder containsValueForKey:@"NSHighlightsBy"]) self.highlightsBy = (NSUInteger)[coder decodeIntegerForKey:@"NSHighlightsBy"];
     if ([coder containsValueForKey:@"NSShowsStateBy"]) self.showsStateBy = (NSUInteger)[coder decodeIntegerForKey:@"NSShowsStateBy"];
     if ([coder containsValueForKey:@"NSImageScaling"]) self.imageScaling = (NSImageScaling)[coder decodeIntegerForKey:@"NSImageScaling"];
+    if ([coder containsValueForKey:@"NSButtonFlags"]) [self _bn_takeNibButtonFlags:coder];
     return self;
+}
+- (void)_bn_takeNibButtonFlags:(NSCoder *)coder {
+    uint32_t f = (uint32_t)[coder decodeIntForKey:@"NSButtonFlags"], f2 = (uint32_t)[coder decodeIntForKey:@"NSButtonFlags2"];
+    NSInteger type = [coder containsValueForKey:@"NSAuxButtonType"] ? [coder decodeIntegerForKey:@"NSAuxButtonType"]
+                                                                   : NSButtonTypeMomentaryPushIn;
+    [self setButtonType:(NSButtonType)type];
+    self.bordered = (f & 0x00800000) != 0;
+    self.transparent = (f & 0x00008000) != 0;
+    _imageDimsWhenDisabled = !(f & 0x00001000);
+    if (f & 0x00400000) _imagePosition = (f & 0x00080000) ? NSImageOverlaps : NSImageOnly;
+    else if (!(f & 0x00080000)) _imagePosition = NSNoImage;
+    else if (f & 0x00200000) _imagePosition = (f & 0x00100000) ? NSImageLeft : NSImageRight;
+    else _imagePosition = (f & 0x00100000) ? NSImageBelow : NSImageAbove;
+    self.highlightsBy = ((f >> 31) & 1 ? 2 : 0) | ((f >> 27) & 1 ? 1 : 0) | ((f >> 26) & 1 ? 8 : 0) | ((f >> 25) & 1 ? 4 : 0);
+    self.showsStateBy = ((f >> 30) & 1 ? 1 : 0) | ((f >> 29) & 1 ? 8 : 0) | ((f >> 28) & 1 ? 4 : 0);
+    if (![coder containsValueForKey:@"NSBezelStyle"]) _bezelStyle = (NSBezelStyle)((f2 & 0x7) | ((f2 & 0x20) >> 2));
+    _showsBorderOnlyWhileMouseInside = (f2 & 0x10) != 0;
+    static const NSImageScaling scalings[4] = {NSImageScaleNone, NSImageScaleAxesIndependently, NSImageScaleProportionallyDown,
+                                               NSImageScaleProportionallyUpOrDown};
+    self.imageScaling = scalings[(f2 >> 6) & 0x3];
+    _keyEquivalentModifierMask = f2 & 0xffffff00u & (NSEventModifierFlagShift | NSEventModifierFlagControl |
+                                                     NSEventModifierFlagOption | NSEventModifierFlagCommand);
+    id s = [coder decodeObjectForKey:@"NSKeyEquivalent"];
+    if ([s isKindOfClass:[NSString class]]) _keyEquivalent = [s copy];
+    s = [coder decodeObjectForKey:@"NSAlternateContents"];
+    if ([s isKindOfClass:[NSString class]]) _alternateTitle = [s copy];
+    /* (check boxes and radio buttons name their own drawing) */
+    if (type != NSButtonTypeSwitch && type != NSButtonTypeRadio) {
+        id image = [coder decodeObjectForKey:@"NSNormalImage"], alternate = [coder decodeObjectForKey:@"NSAlternateImage"];
+        if ([image isKindOfClass:[NSImage class]]) self.image = image;
+        if ([alternate isKindOfClass:[NSImage class]]) _alternateImage = alternate;
+    }
 }
 - (void)drawBezelWithFrame:(NSRect)frame inView:(NSView *)controlView {
     if (!self.isBordered || self.isTransparent) return;
@@ -450,9 +522,18 @@ static BOOL bn_cell_can_encode(id obj) {
         _bezelStyle = (NSTextFieldBezelStyle)[coder decodeIntegerForKey:@"NSTextFieldBezelStyle"];
     else if ([coder containsValueForKey:@"NSBezelStyle"])
         _bezelStyle = (NSTextFieldBezelStyle)[coder decodeIntegerForKey:@"NSBezelStyle"];
+    else if ([coder containsValueForKey:@"NSTextBezelStyle"])
+        _bezelStyle = (NSTextFieldBezelStyle)[coder decodeIntegerForKey:@"NSTextBezelStyle"];
+    id background = [coder decodeObjectForKey:@"NSBackgroundColor"], text = [coder decodeObjectForKey:@"NSTextColor"];
+    if ([background isKindOfClass:[NSColor class]]) _backgroundColor = background;
+    if ([text isKindOfClass:[NSColor class]]) _textColor = text;
     if ([coder containsValueForKey:@"NSDrawsBackground"]) _drawsBackground = [coder decodeBoolForKey:@"NSDrawsBackground"];
     if ([coder containsValueForKey:@"NSPlaceholderString"])
-        _placeholderString = [[coder decodeObjectForKey:@"NSPlaceholderString"] copy];
+    {
+        id p = [coder decodeObjectForKey:@"NSPlaceholderString"];
+        if ([p isKindOfClass:[NSString class]]) _placeholderString = [p copy];
+        else if ([p isKindOfClass:[NSAttributedString class]]) _placeholderAttributedString = [p copy];
+    }
     if ([coder containsValueForKey:@"NSPlaceholderAttributedString"])
         _placeholderAttributedString = [[coder decodeObjectForKey:@"NSPlaceholderAttributedString"] copy];
     return self;

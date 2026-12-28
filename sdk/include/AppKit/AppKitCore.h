@@ -881,6 +881,15 @@ typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJ
 @property (nullable, strong) id representedObject;
 @end
 
+@interface NSNib : NSObject
+- (nullable instancetype)initWithNibNamed:(NSString *)nibName bundle:(nullable NSBundle *)bundle;
+- (instancetype)initWithNibData:(NSData *)nibData bundle:(nullable NSBundle *)bundle;
+- (BOOL)instantiateWithOwner:(nullable id)owner topLevelObjects:(NSArray *_Nullable *_Nullable)topLevelObjects;
+@end
+@interface NSObject (NSNibAwaking)
+- (void)awakeFromNib;
+@end
+
 @interface NSViewController : NSResponder
 - (instancetype)initWithNibName:(nullable NSString *)nibNameOrNil bundle:(nullable NSBundle *)nibBundleOrNil;
 - (instancetype)init;
