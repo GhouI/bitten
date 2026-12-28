@@ -728,6 +728,12 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @end
 @interface NSWorkspaceOpenConfiguration : NSObject <NSCopying>
 + (instancetype)configuration;
+@property BOOL promptsUserIfNeeded, addsToRecentItems, activates, hides, hidesOthers, forPrinting;
+@property BOOL createsNewApplicationInstance, allowsRunningApplicationSubstitution, requiresUniversalLinks;
+@property (copy) NSArray<NSString *> *arguments;
+@property (copy) NSDictionary<NSString *, NSString *> *environment;
+@property (strong) NSAppleEventDescriptor *appleEvent;
+@property int architecture;
 @end
 @interface NSWorkspace : NSObject
 @property (class, readonly, strong) NSWorkspace *sharedWorkspace;

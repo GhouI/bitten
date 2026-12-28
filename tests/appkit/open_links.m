@@ -28,6 +28,20 @@ int main(void) {
         CHECK([workspace openURL:link]);
         for (int i = 0; i < 500 && access(seen.fileSystemRepresentation, F_OK); i++) usleep(10000);
         CHECK([[NSString stringWithContentsOfFile:seen encoding:NSUTF8StringEncoding error:NULL] isEqual:link.absoluteString]);
+        unlink(seen.fileSystemRepresentation);
+
+        // The way Chromium opens a link, in the background.
+        NSWorkspaceOpenConfiguration *how = [NSWorkspaceOpenConfiguration configuration];
+        CHECK(how.activates && how.addsToRecentItems && !how.hides && !how.arguments.count);
+        how.activates = NO;
+        how.arguments = @[ @"x" ];
+        NSWorkspaceOpenConfiguration *same = [how copy];
+        CHECK(same != how && !same.activates && same.promptsUserIfNeeded && [same.arguments isEqual:how.arguments]);
+        __block BOOL told = NO;
+        [workspace openURL:link configuration:same completionHandler:^(NSRunningApplication *app, NSError *error) { told = app && !error; }];
+        for (int i = 0; i < 500 && (!told || access(seen.fileSystemRepresentation, F_OK)); i++)
+            [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        CHECK(told && !access(seen.fileSystemRepresentation, F_OK));
         unlink(script.fileSystemRepresentation);
         unlink(seen.fileSystemRepresentation);
 

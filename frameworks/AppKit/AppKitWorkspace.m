@@ -66,6 +66,32 @@ extern char **environ;
 
 @implementation NSWorkspaceOpenConfiguration
 + (instancetype)configuration { return [self new]; }
+- (instancetype)init {
+    if ((self = [super init])) {
+        _promptsUserIfNeeded = _addsToRecentItems = _activates = _allowsRunningApplicationSubstitution = YES;
+        _arguments = @[];
+        _environment = @{};
+        _architecture = -1; /* CPU_TYPE_ANY */
+    }
+    return self;
+}
+- (id)copyWithZone:(NSZone *)zone {
+    NSWorkspaceOpenConfiguration *copy = [[self class] new];
+    copy.promptsUserIfNeeded = _promptsUserIfNeeded;
+    copy.addsToRecentItems = _addsToRecentItems;
+    copy.activates = _activates;
+    copy.hides = _hides;
+    copy.hidesOthers = _hidesOthers;
+    copy.forPrinting = _forPrinting;
+    copy.createsNewApplicationInstance = _createsNewApplicationInstance;
+    copy.allowsRunningApplicationSubstitution = _allowsRunningApplicationSubstitution;
+    copy.requiresUniversalLinks = _requiresUniversalLinks;
+    copy.arguments = _arguments;
+    copy.environment = _environment;
+    copy.appleEvent = _appleEvent;
+    copy.architecture = _architecture;
+    return copy;
+}
 @end
 
 @implementation NSWorkspace {
