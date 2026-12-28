@@ -343,6 +343,13 @@ static int d_pthread_create(struct dx_thread **out, struct d_attr *attr, void *(
     if (out) *out = t;
     _Static_assert(sizeof(pthread_t) == sizeof t->host, "pthread_t size");
     int r = pthread_create((pthread_t *)&t->host, ha, trampoline, t);
+    if (r == EPERM && ha) {
+        /* Darwin grants real-time policies to ordinary processes; Linux needs
+         * CAP_SYS_NICE. Start the thread with the creator's scheduling. */
+        pthread_attr_t inherit = *ha;
+        pthread_attr_setinheritsched(&inherit, PTHREAD_INHERIT_SCHED);
+        r = pthread_create((pthread_t *)&t->host, &inherit, trampoline, t);
+    }
     if (r) {
         free(t);
         return dx_errno_to_darwin(r);
@@ -464,7 +471,10 @@ static int d_pthread_setschedparam(struct dx_thread *thread, int policy, const s
     int host_policy = sched_policy_to_host(policy);
     if (host_policy < 0) return dx_errno_to_darwin(EINVAL);
     struct sched_param hp = { .sched_priority = param->sched_priority };
-    return dx_errno_to_darwin(pthread_setschedparam((pthread_t)thread->host, host_policy, &hp));
+    int err = pthread_setschedparam((pthread_t)thread->host, host_policy, &hp);
+    /* An unprivileged Darwin process may raise its own threads; treat the
+     * request as a hint where Linux refuses it. */
+    return err == EPERM ? 0 : dx_errno_to_darwin(err);
 }
 DX_FN(pthread_setschedparam);
 

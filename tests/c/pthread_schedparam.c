@@ -33,6 +33,13 @@ static void *child(void *arg) {
     return NULL;
 }
 
+int usleep(unsigned);
+static int release_rt;
+static void *rt_child(void *arg) {
+    while (!__atomic_load_n(&release_rt, __ATOMIC_ACQUIRE)) usleep(1000);
+    return arg;
+}
+
 int main(void) {
     CHECK(sizeof(struct d_sched_param) == 8);
 
@@ -83,6 +90,16 @@ int main(void) {
     pthread_t t;
     CHECK(pthread_create(&t, &attr, child, NULL) == 0);
     CHECK(pthread_join(t, NULL) == 0);
+
+    /* Real-time scheduling needs no privilege on Darwin. */
+    struct d_sched_param rt = {min_rr, {0}};
+    CHECK(pthread_attr_setschedpolicy(&attr, D_SCHED_RR) == 0);
+    CHECK(pthread_attr_setschedparam(&attr, &rt) == 0);
+    CHECK(pthread_create(&t, &attr, rt_child, NULL) == 0);
+    CHECK(pthread_setschedparam(t, D_SCHED_RR, &rt) == 0);
+    __atomic_store_n(&release_rt, 1, __ATOMIC_RELEASE);
+    CHECK(pthread_join(t, NULL) == 0);
+    CHECK(pthread_attr_getinheritsched(&attr, &inh) == 0 && inh == D_EXPLICIT_SCHED);
     CHECK(pthread_attr_destroy(&attr) == 0);
 
     puts("pthread schedparam ok");
