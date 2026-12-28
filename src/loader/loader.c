@@ -419,6 +419,38 @@ void *dx_image_lookup(struct dx_image *img, const char *name) {
     return r;
 }
 
+/* dlsym on a handle: the image, then the libraries it was linked with,
+ * nearest first. */
+void *dx_handle_lookup(struct dx_image *img, const char *name) {
+    struct dx_image *queue[MAX_IMAGES];
+    int n = 0;
+    queue[n++] = img;
+    for (int i = 0; i < n; i++) {
+        void *r = dx_image_lookup(queue[i], name);
+        if (r) return r;
+        for (int d = 0; d < queue[i]->ndeps; d++) {
+            struct dx_image *dep = queue[i]->deps[d].img;
+            int seen = !dep;
+            for (int k = 0; k < n && !seen; k++) seen = queue[k] == dep;
+            if (!seen && n < MAX_IMAGES) queue[n++] = dep;
+        }
+    }
+    return NULL;
+}
+
+/* RTLD_SELF and RTLD_NEXT: the images loaded from the caller's on, with it
+ * or after it, then what bitten itself provides. */
+void *dx_lookup_from(const void *caller, int skip_caller, const char *name) {
+    const struct dx_image *self = dx_image_for_address(caller, NULL, NULL);
+    int i = 0;
+    while (self && i < nimages && images[i] != self) i++;
+    for (i += self && skip_caller; i < nimages; i++) {
+        void *r = lookup_in_image(images[i], name, 0);
+        if (r) return r;
+    }
+    return dx_registry_lookup(name);
+}
+
 void *dx_global_lookup(const char *name) {
     for (int i = 0; i < nimages; i++) {
         void *r = lookup_in_image(images[i], name, 0);
@@ -967,6 +999,40 @@ static int resolve_dylib_path(struct dx_image *from, const char *name, char *out
     return ok;
 }
 
+/* The first Mach-O file called leaf in a colon-separated list of directories. */
+static int search_dirs(const char *dirs, const char *leaf, char *out) {
+    while (dirs && *dirs) {
+        size_t n = strcspn(dirs, ":");
+        char cand[PATH_MAX];
+        if (n) {
+            snprintf(cand, sizeof cand, "%.*s/%s", (int)n, dirs, leaf);
+            if (try_macho(cand, out)) return 1;
+        }
+        dirs += n + (dirs[n] == ':');
+    }
+    return 0;
+}
+
+/* The file dlopen(name) means, called from the image at caller: 0 if there
+ * is none. As dyld does, $DYLD_LIBRARY_PATH overrides any library's
+ * directory; a bare file name is then looked for along the run paths of the
+ * caller and the program and in the current directory; and what is still
+ * not found is tried in $DYLD_FALLBACK_LIBRARY_PATH. */
+int dx_dlopen_path(const char *name, const void *caller, char *out) {
+    struct dx_image *from = (struct dx_image *)dx_image_for_address(caller, NULL, NULL);
+    if (!from) from = main_image;
+    const char *slash = strrchr(name, '/'), *leaf = slash ? slash + 1 : name;
+    if (!strstr(name, ".framework/") && search_dirs(getenv("DYLD_LIBRARY_PATH"), leaf, out)) return 1;
+    if (!slash && from) {
+        char run_path[PATH_MAX];
+        snprintf(run_path, sizeof run_path, "@rpath/%s", name);
+        if (resolve_dylib_path(from, run_path, out)) return 1;
+    }
+    if (from ? resolve_dylib_path(from, name, out) : try_macho(name, out)) return 1;
+    const char *fallback = getenv("DYLD_FALLBACK_LIBRARY_PATH");
+    return search_dirs(fallback ? fallback : "/usr/local/lib:/usr/lib", leaf, out);
+}
+
 /* ---- mapping ---------------------------------------------------------- */
 
 #define PAGE 4096ULL
@@ -1219,6 +1285,11 @@ static void protect_image(struct dx_image *img) {
         if (s->prot & 4) prot |= PROT_EXEC;
         mprotect((void *)(s->vmaddr + img->slide), PAGE_UP(s->vmsize), prot);
     }
+}
+
+struct dx_image *dx_loaded_image(const char *path) {
+    char real[PATH_MAX];
+    return find_loaded(realpath(path, real) ? real : path);
 }
 
 struct dx_image *dx_load_image(const char *path, int flags) {

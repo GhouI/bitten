@@ -87,7 +87,11 @@ int dx_visit_directory_mounts(dx_mount_visitor visit, void *context);
 /* ---- loader ----------------------------------------------------------- */
 struct dx_image;
 struct dx_image *dx_load_image(const char *path, int flags);
+struct dx_image *dx_loaded_image(const char *path);
+int dx_dlopen_path(const char *name, const void *caller, char *out);    /* out: PATH_MAX bytes */
 void *dx_image_lookup(struct dx_image *img, const char *name);
+void *dx_handle_lookup(struct dx_image *img, const char *name);
+void *dx_lookup_from(const void *caller, int skip_caller, const char *name);
 void *dx_global_lookup(const char *name);
 void dx_run_initializers(void);
 int dx_is_macho_file(const char *path);

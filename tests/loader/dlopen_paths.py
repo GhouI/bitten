@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""dlopen's search for libraries, and what dlsym finds through the handle it returns."""
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+LEAF = "int leaf_value(void) { return 7; }\nint which(void) { return %d; }\n"
+PLUGIN = """
+int leaf_value(void); void *dlopen(const char *, int); void *dlsym(void *, const char *);
+int which(void) { return 100; }
+int plugin_value(void) { return leaf_value() * 6; }
+/* a run path of this library, not of the program */
+int plugin_loads(void) { return dlopen("libhidden.dylib", 2) != 0; }
+int next_which(void) { return ((int (*)(void))dlsym((void *)-1, "which"))(); }
+"""
+MAIN = """
+void *dlopen(const char *, int); void *dlsym(void *, const char *); char *dlerror(void);
+int printf(const char *, ...);
+static int call(void *h, const char *name) {
+    int (*fn)(void) = (int (*)(void))dlsym(h, name);
+    return fn ? fn() : -1;
+}
+int main(int argc, char **argv) {
+    if (argc > 1) {
+        void *h = dlopen(argv[1], 2);
+        printf("%d\\n", h ? call(h, "which") : -2);
+        return 0;
+    }
+    printf("noload %d\\n", dlopen("libplugin.dylib", 2 | 0x10) != 0);
+    void *h = dlopen("libplugin.dylib", 2);
+    if (!h) { printf("%s\\n", dlerror()); return 1; }
+    printf("loaded %d\\n", dlopen("libplugin.dylib", 2 | 0x10) == h);
+    printf("plugin %d\\n", call(h, "plugin_value"));
+    printf("own %d dependency %d next %d\\n", call(h, "which"), call(h, "leaf_value"), call(h, "next_which"));
+    printf("caller %d program %d\\n", call(h, "plugin_loads"), dlopen("libhidden.dylib", 2 | 0x10) != 0);
+    printf("system %d %d\\n", dlopen("libz.dylib", 2) != 0, dlopen("/usr/lib/libobjc.A.dylib", 2) != 0);
+    void *none = dlopen("libnothing.1.dylib", 2);
+    char *why = dlerror();
+    printf("missing %d %d\\n", none != 0, why != 0);
+    return 0;
+}
+"""
+
+
+def main():
+    mrun, cc, ld, sdk = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3], Path(sys.argv[4]).resolve()
+    with tempfile.TemporaryDirectory(prefix="bitten-dlopen-") as tmp:
+        tmp = Path(tmp).resolve()
+
+        def build(name, source, out, *flags):
+            out = tmp / out
+            out.parent.mkdir(parents=True, exist_ok=True)
+            (tmp / f"{name}.c").write_text(source)
+            subprocess.run([cc, "-target", "x86_64-apple-macos11", "-ffreestanding", "-fno-builtin", "-nostdinc",
+                            "-fno-stack-protector", "-c", "-o", tmp / f"{name}.o", tmp / f"{name}.c"], check=True)
+            subprocess.run([ld, "-arch", "x86_64", "-platform_version", "macos", "11.0", "11.0", f"-L{sdk}", "-lSystem",
+                            *flags, "-o", out, tmp / f"{name}.o"], check=True)
+            return out
+
+        def dylib(name, source, out, *flags):
+            return build(name, source, out, "-dylib", "-install_name", f"@rpath/{Path(out).name}", *flags)
+
+        leaf = dylib("leaf", LEAF % 1, "app/lib/libleaf.dylib")
+        dylib("hidden", LEAF % 2, "app/private/libhidden.dylib")
+        dylib("plugin", PLUGIN, "app/lib/libplugin.dylib", leaf, "-rpath", "@loader_path/", "-rpath", "@loader_path/../private")
+        dylib("other", LEAF % 3, "other/libleaf.dylib")
+        dylib("here", LEAF % 4, "cwd/libhere.dylib")
+        app = build("main", MAIN, "app/bin/main", "-e", "_main", "-rpath", "@executable_path/../lib")
+
+        def run(*args, **env):
+            clean = {k: v for k, v in os.environ.items() if not k.startswith("DYLD_")}
+            r = subprocess.run([mrun, app, *args], cwd=tmp / "cwd", env={**clean, **env}, text=True,
+                               capture_output=True, timeout=60)
+            assert r.returncode == 0, r
+            return r.stdout
+
+        got = run()
+        expected = ("noload 0\nloaded 1\nplugin 42\nown 100 dependency 7 next 1\ncaller 1 program 0\n"
+                    "system 1 1\nmissing 0 1\n")
+        assert got == expected, got
+        cases = [
+            (["libleaf.dylib"], {}, "1"),                                              # the program's run path
+            (["@executable_path/../private/libhidden.dylib"], {}, "2"),
+            (["@rpath/libleaf.dylib"], {}, "1"),
+            (["libhere.dylib"], {}, "4"),                                              # the current directory
+            (["libleaf.dylib"], {"DYLD_LIBRARY_PATH": f"/nowhere:{tmp}/other"}, "3"),
+            ([f"{tmp}/app/lib/libleaf.dylib"], {"DYLD_LIBRARY_PATH": f"{tmp}/other"}, "3"),
+            (["libhidden.dylib"], {"DYLD_FALLBACK_LIBRARY_PATH": f"{tmp}/app/private"}, "2"),
+            (["libleaf.dylib"], {"DYLD_FALLBACK_LIBRARY_PATH": f"{tmp}/other"}, "1"),
+            ([f"{tmp}/none/libleaf.dylib"], {}, "-2"),
+        ]
+        for args, env, want in cases:
+            got = run(*args, **env).strip()
+            assert got == want, (args, env, got)
+    print("dlopen search paths: ok")
+
+
+if __name__ == "__main__":
+    main()
