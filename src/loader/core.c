@@ -124,6 +124,13 @@ const char *dx_path(const char *path, char *buf, size_t buflen) {
     }
     /* System commands that are mrun itself (launchctl.c, hdiutil.c). */
     if (dx_own_command(path)) return dx_loader_path();
+    /* The certificates macOS keeps in one file, from where the host does. */
+    if (!strcmp(path, "/etc/ssl/cert.pem") && access(path, F_OK)) {
+        static const char *const bundles[] = {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                                              "/etc/ssl/ca-bundle.pem"};
+        for (size_t i = 0; i < sizeof bundles / sizeof *bundles; i++)
+            if (!access(bundles[i], R_OK)) return bundles[i];
+    }
     if (!root || path[0] != '/') return path;
     /* Only bitten's own read-only system files are redirected, and only
      * when the file really is in the framework root. Anything else,

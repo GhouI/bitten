@@ -457,7 +457,7 @@ static void security(void) {
     CHECK(!SecTrustEvaluateWithError(trust, &error) && error && CFErrorGetCode(error) == -67843);
     CHECK(CFEqual(CFErrorGetDomain(error), kCFErrorDomainOSStatus));
     CFRef description = CFErrorCopyDescription(error);
-    CHECK(string_is(description, "Certificate trust evaluation is not implemented in bitten."));
+    CHECK(string_is(description, "The certificate is not trusted."));
     CFRelease(description);
     CFRelease(error);
     CHECK(!SecTrustEvaluateWithError(trust, NULL));
@@ -514,7 +514,51 @@ static void allocators(void) {
     CFRelease(s);
     CHECK(freed == 2 && let_go == 1);
 }
+CFMutableRef CFBinaryHeapCreate(CFRef, CFIndex, const void *, const void *);
+void CFBinaryHeapAddValue(CFMutableRef, const void *), CFBinaryHeapRemoveMinimumValue(CFMutableRef);
+const void *CFBinaryHeapGetMinimum(CFRef);
+Boolean CFBinaryHeapGetMinimumIfPresent(CFRef, const void **);
+CFIndex CFBinaryHeapGetCount(CFRef), CFDateCompare(CFRef, CFRef, void *);
+void CFArrayApplyFunction(CFRef, CFRange, void (*)(const void *, void *), void *);
+CFRef CFErrorCopyFailureReason(CFRef);
+static CFIndex larger_first(const void *left, const void *right, void *info) {
+    CHECK(info == &freed);
+    return left > right ? -1 : left < right;
+}
+static void add_up(const void *value, void *sum) { *(long *)sum += (long)value; }
+/* A heap in the caller's order, values visited in a range, dates in order. */
+static void ordering(void) {
+    static const int input[] = {5, 1, 9, 3, 9, 7, 2, 8};
+    const struct { CFIndex version; void *retain, *release, *describe; CFIndex (*compare)(const void *, const void *, void *); } order = {0, 0, 0, 0, larger_first};
+    const struct { CFIndex version; void *info, *retain, *release, *describe; } context = {0, &freed, 0, 0, 0};
+    CFMutableRef heap = CFBinaryHeapCreate(NULL, 0, &order, &context);
+    const void *top = NULL;
+    CHECK(heap && !CFBinaryHeapGetMinimumIfPresent(heap, &top));
+    for (int i = 0; i < 8; i++) CFBinaryHeapAddValue(heap, (void *)(long)input[i]);
+    CHECK(CFBinaryHeapGetCount(heap) == 8);
+    static const int sorted[] = {9, 9, 8, 7, 5, 3, 2, 1};
+    for (int i = 0; i < 8; i++) {
+        CHECK(CFBinaryHeapGetMinimumIfPresent(heap, &top) && top == (void *)(long)sorted[i] && CFBinaryHeapGetMinimum(heap) == top);
+        CFBinaryHeapRemoveMinimumValue(heap);
+    }
+    CHECK(!CFBinaryHeapGetCount(heap));
+    CFRelease(heap);
+    const void *numbers[] = {(void *)1, (void *)2, (void *)4, (void *)8};
+    CFRef array = CFArrayCreate(NULL, numbers, 4, NULL);
+    long sum = 0;
+    CFArrayApplyFunction(array, (CFRange){1, 2}, add_up, &sum);
+    CHECK(sum == 6);
+    CFRelease(array);
+    CFRef early = CFDateCreate(NULL, 1), late = CFDateCreate(NULL, 2);
+    CHECK(CFDateCompare(early, late, NULL) == -1 && CFDateCompare(late, early, NULL) == 1 && !CFDateCompare(late, late, NULL));
+    CFRelease(early);
+    CFRelease(late);
+    CFRef error = CFErrorCreate(NULL, kCFErrorDomainPOSIX, 2, NULL);
+    CHECK(error && !CFErrorCopyFailureReason(error));
+    CFRelease(error);
+}
 int main(void) {
+    ordering();
     allocators();
     strings();
     collections();

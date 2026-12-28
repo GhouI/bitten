@@ -783,12 +783,3 @@ static int d_notify_register_file_descriptor(const char *name, int *fd, int flag
 DX_FN(notify_register_file_descriptor);
 static int d_notify_post(const char *name) { (void)name; return 0; }
 DX_FN(notify_post);
-
-/* xpc_date_create_from_current: an opaque date object; callers only pass it
- * back to other XPC calls. */
-static void *d_xpc_date_create_from_current(void) {
-    struct timespec *ts = malloc(sizeof *ts);
-    clock_gettime(CLOCK_REALTIME, ts);
-    return ts;
-}
-DX_FN(xpc_date_create_from_current);

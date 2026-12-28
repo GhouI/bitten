@@ -26,7 +26,7 @@ struct cf_dict *sc_proxy_settings(void); /* proxies.c */
     X(kSCDynamicStorePropNetPrimaryService, "PrimaryService") X(kSCDynamicStorePropNetInterfaces, "Interfaces")        \
     X(kSCPropNetIPv4Router, "Router") X(kSCPropNetIPv6Router, "Router")                                                \
     X(kSCPropNetDNSServerAddresses, "ServerAddresses") X(kSCPropNetDNSSearchDomains, "SearchDomains")                  \
-    X(kSCPropNetDNSDomainName, "DomainName")
+    X(kSCPropNetDNSDomainName, "DomainName") X(kSCDynamicStoreUseSessionKeys, "UseSessionKeys")
 #define DECLARE(name, text) static const struct cf_string *d_##name; DX_EXPORT("_" #name, &d_##name);
 NAMES(DECLARE)
 __attribute__((constructor)) static void init_names(void) {
@@ -187,6 +187,13 @@ static struct store *d_SCDynamicStoreCreate(const void *allocator, const void *n
     return s;
 }
 DX_FN(SCDynamicStoreCreate);
+/* The one option is about keys a session adds, and none can be added. */
+static struct store *d_SCDynamicStoreCreateWithOptions(const void *allocator, const void *name, const void *options,
+                                                       store_callback callback, const struct store_context *context) {
+    (void)options;
+    return d_SCDynamicStoreCreate(allocator, name, callback, context);
+}
+DX_FN(SCDynamicStoreCreateWithOptions);
 static Boolean d_SCDynamicStoreSetNotificationKeys(struct store *s, const struct cf_array *keys, const struct cf_array *patterns) {
     last_error = s ? SC_OK : SC_INVALID_ARGUMENT;
     if (!s) return 0;

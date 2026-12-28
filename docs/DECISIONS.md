@@ -80,9 +80,10 @@ are left alone.
   called. Nothing returns made-up success by default (`BITTEN_STUBS=zero`
   exists for exploration: missing functions and unanswered Objective-C
   messages are named on stderr and return zero).
-- Certificate trust evaluation is not implemented, so it answers "not
-  trusted". The override that accepts everything is opt-in and logs a
-  warning.
+- Certificates are judged by the host's OpenSSL with the machine's roots or
+  the program's own anchors; without OpenSSL 3 the answer is "not
+  trusted". Revocation is not looked up. The override that accepts
+  everything is opt-in and logs a warning.
 - The display back end transports windows drawn by the app through
   bitten's frameworks. It is distinct from the separate terminal viewer.
 

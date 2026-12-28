@@ -159,5 +159,86 @@ typedef NS_ENUM(NSInteger, AVQueuedSampleBufferRenderingStatus) {
 - (void)flushAndRemoveImage;
 @end
 
+/* ---- capture: no cameras (AVCapture.m) ---- */
+
+extern NSString *const AVCaptureDeviceTypeBuiltInWideAngleCamera, *const AVCaptureDeviceTypeExternalUnknown,
+    *const AVCaptureDeviceTypeExternal, *const AVCaptureDeviceTypeContinuityCamera, *const AVCaptureDeviceTypeDeskViewCamera;
+extern NSNotificationName const AVCaptureDeviceWasConnectedNotification, AVCaptureDeviceWasDisconnectedNotification,
+    AVCaptureSessionRuntimeErrorNotification, AVCaptureSessionDidStartRunningNotification,
+    AVCaptureSessionDidStopRunningNotification;
+extern NSString *const AVCaptureSessionErrorKey, *const AVCaptureSessionPresetPhoto, *const AVCaptureSessionPresetHigh,
+    *const AVCaptureSessionPresetMedium, *const AVCaptureSessionPresetLow;
+extern NSString *const AVVideoCodecKey, *const AVVideoWidthKey, *const AVVideoHeightKey, *const AVVideoScalingModeKey,
+    *const AVVideoScalingModeResizeAspectFill, *const AVVideoCodecTypeJPEG;
+enum { AVErrorDeviceNotConnected = -11814 };
+typedef NS_ENUM(NSInteger, AVAuthorizationStatus) {
+    AVAuthorizationStatusNotDetermined, AVAuthorizationStatusRestricted, AVAuthorizationStatusDenied, AVAuthorizationStatusAuthorized,
+};
+typedef NS_ENUM(NSInteger, AVCaptureDevicePosition) {
+    AVCaptureDevicePositionUnspecified, AVCaptureDevicePositionBack, AVCaptureDevicePositionFront,
+};
+typedef NS_ENUM(NSInteger, AVCaptureMicrophoneMode) {
+    AVCaptureMicrophoneModeStandard, AVCaptureMicrophoneModeWideSpectrum, AVCaptureMicrophoneModeVoiceIsolation,
+};
+@interface AVCaptureDevice : NSObject
++ (NSArray<AVCaptureDevice *> *)devices;
++ (NSArray<AVCaptureDevice *> *)devicesWithMediaType:(AVMediaType)type;
++ (nullable AVCaptureDevice *)defaultDeviceWithMediaType:(AVMediaType)type;
++ (nullable AVCaptureDevice *)defaultDeviceWithDeviceType:(NSString *)deviceType
+                                                 mediaType:(nullable AVMediaType)type
+                                                  position:(AVCaptureDevicePosition)position;
++ (nullable AVCaptureDevice *)deviceWithUniqueID:(NSString *)uniqueID;
++ (AVAuthorizationStatus)authorizationStatusForMediaType:(AVMediaType)type;
++ (void)requestAccessForMediaType:(AVMediaType)type completionHandler:(void (^)(BOOL granted))handler;
+/* The effects of Control Center: none is on. */
+@property (class, readonly) AVCaptureMicrophoneMode preferredMicrophoneMode, activeMicrophoneMode;
+@property (class, getter=isCenterStageEnabled) BOOL centerStageEnabled;
+@property (class, readonly, getter=isPortraitEffectEnabled) BOOL portraitEffectEnabled;
+@property (class, readonly, getter=isStudioLightEnabled) BOOL studioLightEnabled;
+@property (class, readonly) BOOL reactionEffectsEnabled;
++ (void)showSystemUserInterface:(NSInteger)interface;
+@end
+@interface AVCaptureDeviceDiscoverySession : NSObject
++ (instancetype)discoverySessionWithDeviceTypes:(NSArray<NSString *> *)types
+                                      mediaType:(nullable AVMediaType)type
+                                       position:(AVCaptureDevicePosition)position;
+@property (readonly) NSArray<AVCaptureDevice *> *devices;
+@end
+@interface AVCaptureInput : NSObject
+@end
+@interface AVCaptureDeviceInput : AVCaptureInput
++ (nullable instancetype)deviceInputWithDevice:(AVCaptureDevice *)device error:(NSError *_Nullable *_Nullable)error;
+- (nullable instancetype)initWithDevice:(AVCaptureDevice *)device error:(NSError *_Nullable *_Nullable)error;
+@end
+@interface AVCaptureOutput : NSObject
+@property (readonly) NSArray *connections;
+- (nullable id)connectionWithMediaType:(AVMediaType)type;
+@end
+@interface AVCaptureVideoDataOutput : AVCaptureOutput
+- (void)setSampleBufferDelegate:(nullable id)delegate queue:(nullable dispatch_queue_t)queue;
+@property (nullable, readonly) id sampleBufferDelegate;
+@property (nullable, readonly) dispatch_queue_t sampleBufferCallbackQueue;
+@property (nullable, copy) NSDictionary<NSString *, id> *videoSettings;
+@property BOOL alwaysDiscardsLateVideoFrames;
+@property (readonly) NSArray<NSNumber *> *availableVideoCVPixelFormatTypes;
+@end
+@interface AVCaptureSession : NSObject
+@property (copy) NSString *sessionPreset;
+@property (readonly) NSArray *inputs;
+@property (readonly) NSArray<AVCaptureOutput *> *outputs;
+@property (readonly, getter=isRunning) BOOL running;
+- (BOOL)canSetSessionPreset:(NSString *)preset;
+- (BOOL)canAddInput:(AVCaptureInput *)input;
+- (void)addInput:(AVCaptureInput *)input;
+- (void)removeInput:(AVCaptureInput *)input;
+- (BOOL)canAddOutput:(AVCaptureOutput *)output;
+- (void)addOutput:(AVCaptureOutput *)output;
+- (void)removeOutput:(AVCaptureOutput *)output;
+- (void)beginConfiguration;
+- (void)commitConfiguration;
+- (void)startRunning;
+- (void)stopRunning;
+@end
+
 #pragma clang assume_nonnull end
 #endif

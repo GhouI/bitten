@@ -10,7 +10,8 @@ CFRef TISCopyCurrentKeyboardLayoutInputSource(void);
 CFRef TISCopyCurrentKeyboardInputSource(void);
 CFRef TISGetInputSourceProperty(CFRef source, CFRef key);
 CFRef TISCreateInputSourceList(CFRef properties, unsigned char all);
-unsigned char LMGetKbdType(void);
+CFRef TISCreateASCIICapableInputSourceList(void);
+unsigned char LMGetKbdType(void), LMGetKbdLast(void);
 OSStatus UCKeyTranslate(const void *layout, unsigned short code, unsigned short action, unsigned int modifiers,
                         unsigned int keyboardType, unsigned int options, unsigned int *deadKeyState,
                         unsigned long maxLength, unsigned long *actualLength, unsigned short *out);
@@ -57,6 +58,7 @@ int main(void) {
     CHECK(kTISNotifySelectedKeyboardInputSourceChanged != NULL && kLSQuarantineTypeKey != NULL);
     CFRef other = TISCopyCurrentKeyboardInputSource();
     CHECK(other == src && CFArrayGetCount(TISCreateInputSourceList(NULL, 0)) == 1);
+    CHECK(CFArrayGetCount(TISCreateASCIICapableInputSourceList()) == 1 && LMGetKbdLast() == LMGetKbdType());
     CFRelease(other);
 
     CFRef data = TISGetInputSourceProperty(src, kTISPropertyUnicodeKeyLayoutData);

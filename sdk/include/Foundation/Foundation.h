@@ -205,6 +205,7 @@ __attribute__((swift_bridge("Swift.String")))
 - (instancetype)initWithCharacters:(const unichar *)characters length:(NSUInteger)length;
 @property (readonly) NSUInteger length;
 - (unichar)characterAtIndex:(NSUInteger)index;
+- (void)getCharacters:(unichar *)buffer;
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range;
 @property (readonly, nullable) const char *UTF8String;
 - (nullable const char *)cStringUsingEncoding:(NSStringEncoding)encoding;
@@ -275,6 +276,7 @@ __attribute__((swift_bridge("Swift.String")))
 @property (readonly) const char *fileSystemRepresentation;
 - (BOOL)getFileSystemRepresentation:(char *)cname maxLength:(NSUInteger)max;
 @property (readonly, copy) NSString *capitalizedString;
+@property (readonly, copy) NSString *localizedLowercaseString, *localizedUppercaseString, *localizedCapitalizedString;
 - (NSString *)stringByTrimmingCharactersInSet:(NSCharacterSet *)set;
 - (NSArray<NSString *> *)componentsSeparatedByCharactersInSet:(NSCharacterSet *)set;
 - (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)set;
@@ -553,6 +555,7 @@ __attribute__((swift_bridge("Foundation.Data")))
 - (BOOL)writeToFile:(NSString *)path options:(NSDataWritingOptions)writeOptionsMask error:(NSError **)errorPtr;
 - (BOOL)writeToURL:(NSURL *)url options:(NSDataWritingOptions)writeOptionsMask error:(NSError **)errorPtr;
 - (NSString *)base64EncodedStringWithOptions:(NSDataBase64EncodingOptions)options;
+- (NSData *)base64EncodedDataWithOptions:(NSDataBase64EncodingOptions)options;
 @end
 @interface NSMutableData : NSData
 + (instancetype)dataWithCapacity:(NSUInteger)capacity;
@@ -934,6 +937,7 @@ __attribute__((swift_bridge("Foundation.Locale")))
 @interface NSLocale : NSObject <NSCopying>
 + (NSLocaleLanguageDirection)characterDirectionForLanguage:(NSString *)isoLangCode;
 + (NSLocaleLanguageDirection)lineDirectionForLanguage:(NSString *)isoLangCode;
++ (NSString *)canonicalLanguageIdentifierFromString:(NSString *)string;
 + (instancetype)localeWithLocaleIdentifier:(NSString *)ident;
 - (instancetype)initWithLocaleIdentifier:(NSString *)string;
 @property (readonly, copy) NSString *localeIdentifier;
@@ -2038,6 +2042,7 @@ extern NSURLResourceKey const NSURLVolumeIsLocalKey NS_SWIFT_NAME(URLResourceKey
 extern NSURLResourceKey const NSURLVolumeIsEjectableKey NS_SWIFT_NAME(URLResourceKey.volumeIsEjectableKey);
 extern NSURLResourceKey const NSURLVolumeIsReadOnlyKey NS_SWIFT_NAME(URLResourceKey.volumeIsReadOnlyKey);
 extern NSURLResourceKey const NSURLVolumeAvailableCapacityKey NS_SWIFT_NAME(URLResourceKey.volumeAvailableCapacityKey);
+extern NSURLResourceKey const NSURLVolumeAvailableCapacityForImportantUsageKey NS_SWIFT_NAME(URLResourceKey.volumeAvailableCapacityForImportantUsageKey);
 extern NSURLResourceKey const NSURLVolumeTotalCapacityKey NS_SWIFT_NAME(URLResourceKey.volumeTotalCapacityKey);
 extern NSURLResourceKey const NSURLVolumeURLKey NS_SWIFT_NAME(URLResourceKey.volumeURLKey);
 extern NSURLResourceKey const NSURLVolumeSupportsCaseSensitiveNamesKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsCaseSensitiveNamesKey);

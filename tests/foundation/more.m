@@ -36,6 +36,8 @@ int main(int argc, char **argv) {
         CHECK(d.length == 11 && memcmp(d.bytes, "hello world", 11) == 0);
         CHECK([[d subdataWithRange:NSMakeRange(6, 5)] isEqualToData:[NSData dataWithBytes:"world" length:5]]);
         NSString *b64 = [d base64EncodedStringWithOptions:0];
+        CHECK([[d base64EncodedDataWithOptions:0] isEqual:[b64 dataUsingEncoding:NSUTF8StringEncoding]]);
+        CHECK([@"aB".localizedUppercaseString isEqual:@"AB"] && [[NSLocale canonicalLanguageIdentifierFromString:@"en_US"] isEqual:@"en-US"]);
         CHECK([b64 isEqualToString:@"aGVsbG8gd29ybGQ="]);
         CHECK([[[NSData alloc] initWithBase64EncodedString:b64 options:0] isEqualToData:d]);
         CHECK([[NSData alloc] initWithBase64EncodedString:@"@@@" options:0] == nil);

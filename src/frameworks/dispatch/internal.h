@@ -24,6 +24,7 @@ enum dispatch_kind {
     DISPATCH_SEMAPHORE,
     DISPATCH_SOURCE,
     DISPATCH_DATA,
+    DISPATCH_XPC,
 };
 
 struct dispatch_object {
@@ -49,6 +50,7 @@ void dispatch_object_retain(void *object);
 void dispatch_object_release(void *object);
 struct dispatch_queue *dispatch_default_queue(void);
 struct dispatch_queue *dispatch_private_queue(const char *label);
+struct dispatch_queue *dispatch_serial_queue(const char *label, struct dispatch_queue *target);
 void dispatch_submit(struct dispatch_queue *queue, void *context, dispatch_function fn);
 void dispatch_submit_batch(struct dispatch_queue *queue, void *context, dispatch_function fn,
                            bool barrier, size_t count);

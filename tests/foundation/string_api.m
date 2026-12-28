@@ -45,6 +45,9 @@ int main(void) {
         char u8Short[6];
         memset(u8Short, 0x5A, sizeof u8Short);
         CHECK(![cafe getCString:u8Short maxLength:5 encoding:NSUTF8StringEncoding]);
+        unichar whole[4] = {0};
+        [cafe getCharacters:whole];
+        CHECK(whole[0] == [cafe characterAtIndex:0] && whole[cafe.length - 1] == 0xe9);
         CHECK(u8Short[5] == 0x5A); /* no buffer overflow past maxLength */
 
         /* ASCII: succeeds for ASCII, fails for non-ASCII. */

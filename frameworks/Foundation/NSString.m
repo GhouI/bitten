@@ -547,6 +547,7 @@ static void check_range(NSString *s, NSRange range, const char *what) {
     if (index >= self.length) BNRaise("NSRangeException", "-[NSString characterAtIndex:]: index %lu out of bounds; string length %lu", index, self.length);
     return CFStringGetCharacterAtIndex(CFS(self), (CFIndex)index);
 }
+- (void)getCharacters:(unichar *)buffer { [self getCharacters:buffer range:NSMakeRange(0, self.length)]; }
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range {
     check_range(self, range, "getCharacters:range:");
     CFStringGetCharacters(CFS(self), CFRangeMake((CFIndex)range.location, (CFIndex)range.length), buffer);

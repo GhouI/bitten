@@ -8457,6 +8457,58 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   graphics card is not supported: since 4.0 its only backend on macOS is
   Metal, with shaders compiled from source and compute passes.
 
+## Electron: Obsidian opens a vault and edits a note
+
+- Run loops of threads other than the main one were not real: what
+  `CFRunLoopAddSource/Timer/Observer` added to them was ignored and `NSRunLoop`
+  ran their work on a separate queue. Chromium's compositor thread waited
+  forever and no page was drawn. Each loop now has a queue that only its
+  thread drains (`dispatch/queue.c`), and its own sources, timers and
+  observers (`CFRunLoop.m`).
+- Frames arrive as IOSurfaces sent between processes over Mach ports and set
+  as a layer's contents. Surfaces live in Mach memory entries; a surface shown
+  by a layer counts as in use (Chromium waits for that before it reuses one);
+  a change anywhere in a layer tree repaints its view; `geometryFlipped` and
+  layer autoresizing work.
+- `kCFAbsoluteTimeIntervalSince1970` was missing on main until #690; without
+  it every JavaScript date was invalid and Node did not start in the page.
+- A duplicated kqueue is the same kqueue (Rust's mio, in Signal), and a forked
+  child has none of its parent's and cannot block on their locks.
+- `SCDynamicStoreCopyValue` gives the default route, DNS servers and proxies;
+  its run loop source calls back on the loop it was added to.
+- CoreFoundation allocators of the program's own, fonts made from data
+  (web fonts), `CFCharacterSet`, `CFNotificationCenter`, SecTask entitlements,
+  a keychain store, spelling, sharing, scrubber and accessibility elements.
+- Limits: sandbox calls succeed and enforce nothing; the keychain store is a
+  file only its user can read, not encrypted; ANGLE's Metal shader library is
+  not understood, so Chromium draws in software.
+- Tests: `tests/foundation/{runloop_threads,electron_system}.m`,
+  `tests/appkit/{electron,layer_surfaces}.m`, `tests/c/{kqueue,sysconfig,cf}.c`.
+
+## Discord updates itself, starts and takes input
+
+- Discord 0.0.429's DMG holds a small native updater; it downloads the real
+  app (Electron 44) and its native modules. Both now run, and the login page
+  takes typing and clicks. Signing in was not tried.
+- Certificates are really judged (`security/trust.c`): `SecTrustEvaluate` and
+  the calls around it check chains, dates, host names and anchors with the
+  host's OpenSSL 3 and its root certificates. Revocation is not looked up;
+  without OpenSSL 3 nothing is trusted. `/etc/ssl/cert.pem` is the host's
+  bundle when the host has none there.
+- `dispatch/xpc.c`: XPC objects, and connections to services that do not
+  exist, which answer with an error as macOS does.
+- StoreKit without a store, AVCaptureDevice without cameras, speech without
+  voices, and screen capture that is declined.
+- `AudioDeviceCreateIOProcID`: a device that calls the program for samples.
+- Keys in Chromium need `LMGetKbdLast` and `-[NSString getCharacters:]`.
+- CoreFoundation: `CFBinaryHeap`, `CFArrayApplyFunction`, `CFDateCompare`.
+- Links: `URLForApplicationToOpenURL:` answered nil, so Electron opened none.
+  It now names `$BITTEN_OPEN`; without that, web and mail links go to
+  `xdg-open` when there is a desktop.
+- Tests: `tests/appkit/open_links.m`,
+  `tests/c/{trust,xpc,audio_ioproc,cf,carbon}.c`,
+  `tests/media/capture_store.m`, `tests/quartzcore/layers.m`.
+
 ## 2026-12-28: Java's windows: muCommander (Swing) and JabRef (JavaFX) open
 
 - Swing draws through `CAOpenGLLayer`, now in QuartzCore, and its Mac look

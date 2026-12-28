@@ -1,7 +1,8 @@
 /* NSWorkspace and NSRunningApplication: this application as the one running
- * app, its own notification centre, and opening URLs and files. Inside the
- * container there is no Finder or browser: opening is reported on stderr
- * and handed to $BITTEN_OPEN (a command given the URL) when that is set. */
+ * app, its own notification centre, and opening URLs and files. There is no
+ * Finder: opening is reported on stderr and handed to $BITTEN_OPEN (a command
+ * given the URL) when that is set. Without it web and mail links go to the
+ * Linux desktop's browser when there is one. */
 #import <AppKit/AppKit.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -65,6 +66,32 @@ extern char **environ;
 
 @implementation NSWorkspaceOpenConfiguration
 + (instancetype)configuration { return [self new]; }
+- (instancetype)init {
+    if ((self = [super init])) {
+        _promptsUserIfNeeded = _addsToRecentItems = _activates = _allowsRunningApplicationSubstitution = YES;
+        _arguments = @[];
+        _environment = @{};
+        _architecture = -1; /* CPU_TYPE_ANY */
+    }
+    return self;
+}
+- (id)copyWithZone:(NSZone *)zone {
+    NSWorkspaceOpenConfiguration *copy = [[self class] new];
+    copy.promptsUserIfNeeded = _promptsUserIfNeeded;
+    copy.addsToRecentItems = _addsToRecentItems;
+    copy.activates = _activates;
+    copy.hides = _hides;
+    copy.hidesOthers = _hidesOthers;
+    copy.forPrinting = _forPrinting;
+    copy.createsNewApplicationInstance = _createsNewApplicationInstance;
+    copy.allowsRunningApplicationSubstitution = _allowsRunningApplicationSubstitution;
+    copy.requiresUniversalLinks = _requiresUniversalLinks;
+    copy.arguments = _arguments;
+    copy.environment = _environment;
+    copy.appleEvent = _appleEvent;
+    copy.architecture = _architecture;
+    return copy;
+}
 @end
 
 @implementation NSWorkspace {
@@ -81,14 +108,32 @@ extern char **environ;
 }
 - (NSNotificationCenter *)notificationCenter { return _center; }
 
-/* Hands a URL to $BITTEN_OPEN, or just reports it. */
+/* What opens a URL or file: $BITTEN_OPEN, or for a web or mail link on a
+ * Linux desktop the desktop's own choice. NULL when nothing does. */
+static NSString *opener_for(NSString *what) {
+    const char *set = getenv("BITTEN_OPEN");
+    NSFileManager *files = [NSFileManager defaultManager];
+    if (set && *set) {
+        NSString *command = @(set);
+        if ([command containsString:@"/"]) return [files isExecutableFileAtPath:command] ? command : nil;
+        for (NSString *directory in [@(getenv("PATH") ?: "") componentsSeparatedByString:@":"]) {
+            NSString *path = [directory stringByAppendingPathComponent:command];
+            if ([files isExecutableFileAtPath:path]) return path;
+        }
+        return nil;
+    }
+    NSString *scheme = [[what componentsSeparatedByString:@":"][0] lowercaseString];
+    if (![@[ @"http", @"https", @"mailto" ] containsObject:scheme] || (!getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY"))) return nil;
+    return [files isExecutableFileAtPath:@"/usr/bin/xdg-open"] ? @"/usr/bin/xdg-open" : nil;
+}
+/* Hands a URL or file to what opens it, or just reports it. */
 - (BOOL)_bn_open:(NSString *)what {
     fprintf(stderr, "bitten: open %s\n", what.UTF8String);
-    const char *cmd = getenv("BITTEN_OPEN");
-    if (!cmd || !*cmd) return YES;
+    NSString *opener = opener_for(what);
+    if (!opener) return !getenv("BITTEN_OPEN") || !*getenv("BITTEN_OPEN");
     pid_t pid;
-    char *argv[] = {(char *)cmd, (char *)what.UTF8String, NULL};
-    return posix_spawnp(&pid, cmd, NULL, NULL, argv, environ) == 0;
+    char *argv[] = {(char *)opener.fileSystemRepresentation, (char *)what.UTF8String, NULL};
+    return posix_spawn(&pid, argv[0], NULL, NULL, argv, environ) == 0;
 }
 - (BOOL)openURL:(NSURL *)url { return url ? [self _bn_open:url.absoluteString] : NO; }
 - (void)openURL:(NSURL *)url configuration:(NSWorkspaceOpenConfiguration *)configuration
@@ -122,7 +167,10 @@ extern char **environ;
     if ([bundleIdentifier isEqualToString:[NSBundle mainBundle].bundleIdentifier]) return [NSBundle mainBundle].bundleURL;
     return nil;
 }
-- (NSURL *)URLForApplicationToOpenURL:(NSURL *)url { return nil; }
+- (NSURL *)URLForApplicationToOpenURL:(NSURL *)url {
+    NSString *opener = opener_for(url.absoluteString);
+    return opener ? [NSURL fileURLWithPath:opener] : nil;
+}
 - (NSURL *)URLForApplicationToOpenContentType:(UTType *)type { return nil; }
 - (NSArray<NSURL *> *)URLsForApplicationsToOpenContentType:(UTType *)type { return @[]; }
 /* Which program opens what is the desktop's to say, not changed from here. */
@@ -141,7 +189,10 @@ static void refuse(void (^completion)(NSError *)) {
 - (void)setDefaultApplicationAtURL:(NSURL *)app toOpenContentTypeOfFileAtURL:(NSURL *)file completionHandler:(void (^)(NSError *))completion {
     refuse(completion);
 }
-- (NSArray<NSURL *> *)URLsForApplicationsToOpenURL:(NSURL *)url { return @[]; }
+- (NSArray<NSURL *> *)URLsForApplicationsToOpenURL:(NSURL *)url {
+    NSURL *app = [self URLForApplicationToOpenURL:url];
+    return app ? @[ app ] : @[];
+}
 - (NSString *)fullPathForApplication:(NSString *)appName { return nil; }
 - (NSRunningApplication *)frontmostApplication { return [NSRunningApplication currentApplication]; }
 - (NSRunningApplication *)menuBarOwningApplication { return [NSRunningApplication currentApplication]; }

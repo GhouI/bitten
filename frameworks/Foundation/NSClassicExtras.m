@@ -46,6 +46,7 @@ static NSString *normalized(NSString *s, int form) {
 - (NSString *)lowercaseStringWithLocale:(NSLocale *)locale { return self.lowercaseString; }
 - (NSString *)uppercaseStringWithLocale:(NSLocale *)locale { return self.uppercaseString; }
 - (NSString *)capitalizedStringWithLocale:(NSLocale *)locale { return self.capitalizedString; }
+- (NSString *)localizedCapitalizedString { return self.capitalizedString; }
 - (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length encoding:(NSStringEncoding)encoding
                        freeWhenDone:(BOOL)freeWhenDone {
     self = [self initWithBytes:bytes length:length encoding:encoding];
@@ -92,6 +93,12 @@ static NSString *normalized(NSString *s, int form) {
 - (void)cancelPerformSelectorsWithTarget:(id)target { [NSObject cancelPreviousPerformRequestsWithTarget:target]; }
 @end
 
+extern CFStringRef CFLocaleCreateCanonicalLanguageIdentifierFromString(CFAllocatorRef allocator, CFStringRef string);
+@implementation NSLocale (BittenCanonical)
++ (NSString *)canonicalLanguageIdentifierFromString:(NSString *)string {
+    return (__bridge_transfer NSString *)CFLocaleCreateCanonicalLanguageIdentifierFromString(NULL, (__bridge CFStringRef)string);
+}
+@end
 extern void *malloc_default_zone(void);
 void *NSDefaultMallocZone(void) { return malloc_default_zone(); }
 

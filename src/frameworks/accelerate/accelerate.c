@@ -236,6 +236,14 @@ static long d_vImageUnpremultiplyData_RGBA8888(const vImage_Buffer *src, const v
 }
 DX_FN(vImageUnpremultiplyData_RGBA8888);
 
+/* How much of red, green and blue go into Y', Cb and Cr. */
+struct argb_to_ycbcr { float r_y, g_y, b_y, r_cb, g_cb, b_cb_r_cr, g_cr, b_cr; };
+static const struct argb_to_ycbcr matrix_709 = {0.2126f, 0.7152f, 0.0722f, -0.1146f, -0.3854f, 0.5f, -0.4542f, -0.0458f};
+static const struct argb_to_ycbcr matrix_601 = {0.299f, 0.587f, 0.114f, -0.168736f, -0.331264f, 0.5f, -0.418688f, -0.081312f};
+static const struct argb_to_ycbcr *const matrix_709_pointer = &matrix_709, *const matrix_601_pointer = &matrix_601;
+DX_EXPORT("_kvImage_ARGBToYpCbCrMatrix_ITU_R_709_2", &matrix_709_pointer);
+DX_EXPORT("_kvImage_ARGBToYpCbCrMatrix_ITU_R_601_4", &matrix_601_pointer);
+
 static long d_vImageBufferFill_ARGB8888(const vImage_Buffer *dst, const uint8_t *color, uint32_t flags) {
     if (!dst || !dst->data || !color) return kvImageNullPointerArgument;
     for (unsigned long y = 0; y < dst->height; y++) {

@@ -147,7 +147,7 @@ int dispatch_exported_class_storage(const char *name, void **storage, void **met
 void *dispatch_object_class(const char *name, const char *super) {
     if (!dx_os_object_class) return NULL;
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-    static struct { const char *name; void *isa; } cache[12];
+    static struct { const char *name; void *isa; } cache[16];
     pthread_mutex_lock(&lock);
     size_t slot = 0;
     while (slot < sizeof cache / sizeof *cache && cache[slot].name &&
@@ -532,6 +532,9 @@ DX_FN(dispatch_queue_create);
 
 struct dispatch_queue *dispatch_private_queue(const char *label) {
     return d_dispatch_queue_create(label, &concurrent_attr);
+}
+struct dispatch_queue *dispatch_serial_queue(const char *label, struct dispatch_queue *target) {
+    return d_dispatch_queue_create_with_target(label, NULL, target);
 }
 
 static const char *d_dispatch_queue_get_label(struct dispatch_queue *queue) {
