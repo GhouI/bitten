@@ -73,6 +73,9 @@ static BOOL anchor_expr(BNLayoutPass *P, NSLayoutAnchor *a, double k, Expr *e) {
         return anchor_expr(P, a->_to, k, e) && anchor_expr(P, a->_from, -k, e);
     }
     id item = a->_item;
+    if (a->_attr == NSLayoutAttributeFirstBaseline || a->_attr == NSLayoutAttributeLastBaseline)
+        for (id in = item; in; in = [in isKindOfClass:[NSView class]] ? [in _bn_baselineViewLast:a->_attr == NSLayoutAttributeLastBaseline] : nil)
+            if ([P _bn_has:in]) item = in;
     if (!item || ![P _bn_has:item]) return NO;
     Vars v = [P _bn_vars:item];
     NSView *view = [item isKindOfClass:[NSView class]] ? item : nil;

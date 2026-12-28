@@ -143,12 +143,45 @@ static NSLayoutConstraint *K(id a, NSLayoutAttribute aa, NSLayoutRelation r, id 
     return k;
 }
 
-/* The arranged views placed one after another along the axis, aligned across it. */
-- (NSArray<NSLayoutConstraint *> *)_bn_generatedConstraints {
-    NSMutableArray *out = [NSMutableArray array];
+- (NSArray<NSView *> *)_bn_placedViews {
     NSMutableArray<NSView *> *views = [NSMutableArray array];
     for (NSView *v in _arranged)
         if (v.superview == self && !(_detachesHiddenViews && v.isHidden)) [views addObject:v];
+    return views;
+}
+- (NSView *)_bn_baselineViewLast:(BOOL)last {
+    NSArray<NSView *> *views = [self _bn_placedViews];
+    return last && _orientation == NSUserInterfaceLayoutOrientationVertical ? views.lastObject : views.firstObject;
+}
+/* The length a view asks for along an axis: by a constraint of its own, for a
+ * stack by what is in it, or by its content. Negative when it asks for none. */
+static CGFloat asked_length(NSView *v, BOOL wide) {
+    NSLayoutAttribute size = wide ? NSLayoutAttributeWidth : NSLayoutAttributeHeight;
+    for (NSLayoutConstraint *k in v.constraints)
+        if (k.isActive && k.firstItem == v && !k.secondItem && k.firstAttribute == size && k.relation == NSLayoutRelationEqual &&
+            k.priority > NSLayoutPriorityDefaultHigh)
+            return k.constant;
+    if (![v isKindOfClass:[NSStackView class]]) return wide ? v.intrinsicContentSize.width : v.intrinsicContentSize.height;
+    NSStackView *stack = (NSStackView *)v;
+    BOOL along = wide == (stack->_orientation == NSUserInterfaceLayoutOrientationHorizontal);
+    NSArray<NSView *> *views = [stack _bn_placedViews];
+    CGFloat length = 0;
+    for (NSView *each in views) {
+        CGFloat l = MAX(0, asked_length(each, wide));
+        length = along ? length + l + (each == views.lastObject ? 0 : [stack customSpacingAfterView:each]) : MAX(length, l);
+    }
+    NSEdgeInsets in = stack->_edgeInsets;
+    return length + (wide ? in.left + in.right : in.top + in.bottom);
+}
+
+/* A constraint of the program's own, or content that would be squeezed, goes
+ * before the alignment. */
+static const NSLayoutPriority kAlign = 700;
+
+/* The arranged views placed one after another along the axis, aligned across it. */
+- (NSArray<NSLayoutConstraint *> *)_bn_generatedConstraints {
+    NSMutableArray *out = [NSMutableArray array];
+    NSArray<NSView *> *views = [self _bn_placedViews];
     BOOL h = _orientation == NSUserInterfaceLayoutOrientationHorizontal;
     NSLayoutAttribute lead = h ? NSLayoutAttributeLeading : NSLayoutAttributeTop;
     NSLayoutAttribute trail = h ? NSLayoutAttributeTrailing : NSLayoutAttributeBottom;
@@ -235,18 +268,28 @@ static NSLayoutConstraint *K(id a, NSLayoutAttribute aa, NSLayoutRelation r, id 
             [out addObject:K(self, trail, 0, views.lastObject, trail, inTrail, NSLayoutPriorityRequired)];
         }
     }
-    /* across it: as large as its largest view needs. A view's hold on its own
-     * size goes before the stack's on it, or a small one could be stretched. */
+    /* across it: held to its largest view, so that it neither stretches nor
+     * squeezes the others, and as loosely as any to one that asks for no size */
+    NSView *largest = nil;
+    CGFloat most = -1;
+    for (NSView *v in views) {
+        CGFloat length = asked_length(v, !h);
+        if (length > most) {
+            most = length;
+            largest = v;
+        } else if (length < 0)
+            [out addObject:K(self, xsize, 0, v, xsize, inXLead + inXTrail, MAX(1, MIN(hugCross, NSLayoutPriorityDefaultLow) - 1))];
+    }
+    if (largest) [out addObject:K(self, xsize, 0, largest, xsize, inXLead + inXTrail, MAX(1, hugCross - 1))];
     for (NSView *v in views) {
         [out addObject:K(v, xlead, NSLayoutRelationGreaterThanOrEqual, self, xlead, inXLead, NSLayoutPriorityRequired)];
         [out addObject:K(self, xtrail, NSLayoutRelationGreaterThanOrEqual, v, xtrail, inXTrail, NSLayoutPriorityRequired)];
-        [out addObject:K(self, xsize, 0, v, xsize, inXLead + inXTrail, MAX(1, hugCross - 1))];
         switch (_alignment) {
         case NSLayoutAttributeTop: case NSLayoutAttributeLeading: case NSLayoutAttributeLeft:
-            [out addObject:K(v, xlead, 0, self, xlead, inXLead, NSLayoutPriorityRequired)];
+            [out addObject:K(v, xlead, 0, self, xlead, inXLead, kAlign)];
             break;
         case NSLayoutAttributeBottom: case NSLayoutAttributeTrailing: case NSLayoutAttributeRight:
-            [out addObject:K(self, xtrail, 0, v, xtrail, inXTrail, NSLayoutPriorityRequired)];
+            [out addObject:K(self, xtrail, 0, v, xtrail, inXTrail, kAlign)];
             break;
         case NSLayoutAttributeFirstBaseline: case NSLayoutAttributeLastBaseline:
             if (v != views[0])
@@ -258,7 +301,7 @@ static NSLayoutConstraint *K(id a, NSLayoutAttribute aa, NSLayoutRelation r, id 
             break;
         default: {
             NSLayoutAttribute center = h ? NSLayoutAttributeCenterY : NSLayoutAttributeCenterX;
-            [out addObject:K(v, center, 0, self, center, (inXLead - inXTrail) / 2, NSLayoutPriorityRequired)];
+            [out addObject:K(v, center, 0, self, center, (inXLead - inXTrail) / 2, kAlign)];
         }
         }
     }
