@@ -41,9 +41,62 @@ static id focused(NSWindow *w) {
     return fr;
 }
 
+@interface NSTextView (Undeclared)
+- (void)moveToEndOfParagraph:(id)sender;
+- (NSBitmapImageRep *)bitmapImageRepForCachingDisplayInRect:(NSRect)r;
+- (void)cacheDisplayInRect:(NSRect)r toBitmapImageRep:(NSBitmapImageRep *)rep;
+@end
+/* In text that wraps, the insertion point, clicks, the selection and the
+ * arrow keys go by the lines as they are drawn. */
+static BOOL marked(NSBitmapImageRep *rep, NSRect r) {
+    for (NSInteger y = (NSInteger)NSMinY(r); y < NSMaxY(r); y++)
+        for (NSInteger x = (NSInteger)NSMinX(r); x < NSMaxX(r); x++) {
+            const unsigned char *p = rep.bitmapData + y * rep.bytesPerRow + x * 4;
+            if (p[0] > 200 && p[1] < 60 && p[2] < 60) return YES;
+        }
+    return NO;
+}
+static void wrapped_lines(void) {
+    NSTextView *t = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 120, 200)];
+    NSLayoutManager *m = t.layoutManager;
+    t.string = @"Several words that take three lines or more here\nand a last one";
+    NSRange first, second;
+    NSRect line = [m lineFragmentRectForGlyphAtIndex:0 effectiveRange:&first];
+    NSRect next = [m lineFragmentRectForGlyphAtIndex:NSMaxRange(first) effectiveRange:&second];
+    CHECK(NSMaxRange(second) < [t.string rangeOfString:@"\n"].location && next.origin.y == NSMaxY(line));
+
+    NSUInteger at = second.location + 2;
+    CGFloat x = [m locationForGlyphAtIndex:at].x;
+    CHECK([t characterIndexForInsertionAtPoint:NSMakePoint(x + 1, NSMidY(next))] == at);
+    CHECK([t characterIndexForInsertionAtPoint:NSMakePoint(119, NSMidY(line))] == NSMaxRange(first) - 1);
+    CHECK([t characterIndexForInsertionAtPoint:NSMakePoint(5, 199)] == t.string.length);
+    NSRect caret = [t firstRectForCharacterRange:NSMakeRange(at, 0) actualRange:NULL];
+    CHECK(caret.origin.x == x && caret.origin.y == next.origin.y && caret.size.height == next.size.height);
+
+    t.selectedRange = NSMakeRange(2, 0);
+    [t moveDown:nil];
+    CHECK(NSLocationInRange(t.selectedRange.location, second));
+    [t moveToEndOfLine:nil];
+    CHECK(t.selectedRange.location == NSMaxRange(second) - 1);
+    [t moveToBeginningOfLine:nil];
+    CHECK(t.selectedRange.location == second.location);
+    [t moveUp:nil];
+    CHECK(t.selectedRange.location == 0);
+    [t moveToEndOfParagraph:nil];
+    CHECK(t.selectedRange.location == [t.string rangeOfString:@"\n"].location);
+
+    t.selectedTextAttributes = @{NSBackgroundColorAttributeName : [NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1]};
+    t.selectedRange = NSMakeRange(second.location, 3);
+    NSBitmapImageRep *rep = [t bitmapImageRepForCachingDisplayInRect:t.bounds];
+    [t cacheDisplayInRect:t.bounds toBitmapImageRep:rep];
+    CHECK(rep.pixelsWide == 120 && marked(rep, NSInsetRect(NSMakeRect(5, next.origin.y, 15, next.size.height), 1, 1)));
+    CHECK(!marked(rep, line));
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        wrapped_lines();
         Client *c = [[Client alloc] initWithFrame:NSZeroRect];
         c.typed = [NSMutableString string];
         c.commands = [NSMutableArray array];

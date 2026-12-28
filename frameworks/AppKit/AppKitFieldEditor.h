@@ -19,6 +19,7 @@ NSAttributedString *bn_dressed(NSAttributedString *own, NSDictionary *otherwise)
 @interface NSTextView (BittenFieldEditor)
 /* Shows a bullet for each character and never copies its text. */
 - (void)_bn_setSecure:(BOOL)secure;
+- (BOOL)_bn_isSecure;
 - (NSRect)_bn_rectForIndex:(NSUInteger)index;
 - (NSSize)_bn_textSize;
 - (void)_bn_detachAsFieldEditor;

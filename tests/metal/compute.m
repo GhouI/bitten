@@ -11,6 +11,7 @@
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 #define SOURCE(...) @"#include <metal_stdlib>\nusing namespace metal;\n" #__VA_ARGS__
 
+static int failed;
 static id<MTLDevice> dev;
 static id<MTLCommandQueue> queue;
 
@@ -163,6 +164,48 @@ static NSString *const textures = SOURCE(
         set.to[1][0] = set.image.sample(set.smooth, float2(0.5)).x;
     });
 
+// Pointers to variables, kept in structures and chosen as the shader runs; and beside pointers to buffers.
+static NSString *const pointers = SOURCE(
+    struct Parts { thread float *parts[4]; thread int *n; };
+    struct Either { thread float *mine; device float *theirs; float get(int which) thread { return which ? *theirs : *mine; } };
+    struct Any { const thread float &a; const thread float &b; device float *c; bool on[3]; };
+    kernel void pointers(device float *out [[buffer(0)]], constant uint2 &from [[buffer(1)]], uint i [[thread_position_in_grid]]) {
+        float a = i, b = 10 + i, c = 20 + i, d = 30 + i;
+        int n = 0;
+        Parts p = {{&a, &b, &c, &d}, &n};
+        for (uint k = 0; k < from.y; k++) { *p.parts[(from.x + k) & 3] += k + 1; *p.n += 1; }
+        Any any = {b, c, out + 8 + i, {true, i > 1, false}};
+        const thread float *const thread *chosen = (const thread float *const thread *)&any;
+        Either e = {&d, out + 8 + i};
+        out[i] = a + b * 2 + c * 3 + d * 4 + n * 1000 + (any.on[from.y & 1] ? *chosen[from.x & 1] * 10000 : 0) + e.get(i & 1);
+    });
+
+// A depth buffer as the pass before left it, read in the ways there are.
+static NSString *const depths = SOURCE(
+    kernel void depths(depth2d<float> d [[texture(0)]], texture2d<float, access::write> fine [[texture(1)]], texture2d<float, access::write> coarse [[texture(2)]],
+                       device float *out [[buffer(0)]], uint2 at [[thread_position_in_grid]]) {
+        constexpr sampler near(filter::nearest);
+        float4 g = d.gather(near, float2(at * 2 + 1) / float2(d.get_width(), d.get_height()));
+        fine.write(float4(g.w), at * 2);
+        coarse.write(float4(max(max(g.x, g.y), max(g.z, g.w))), at);
+        if (all(at == 0)) { out[0] = g.x; out[1] = d.read(uint2(1, 1)); out[2] = d.sample(near, float2(0.5)); out[3] = fine.get_width() * 100 + coarse.get_width(); }
+    });
+
+// Coordinates in texels, of a texture with levels and layers.
+static NSString *const by_texel = SOURCE(
+    constexpr sampler exact(coord::pixel, address::clamp_to_zero, filter::nearest);
+    constexpr sampler edge(coord::pixel, address::clamp_to_edge, filter::nearest);
+    constexpr sampler smooth(coord::pixel, address::clamp_to_edge, filter::linear);
+    kernel void by_texel(texture2d_array<float> t [[texture(0)]], device float *out [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+        if (i < 49) { out[i] = t.sample(exact, float2(i, 3), 1, level(0)).x; return; }
+        out[49] = t.sample(exact, float2(5, 2), 0, level(1)).x;
+        out[50] = t.sample(exact, float2(-1, 2), 0, level(0)).x;
+        out[51] = t.sample(edge, float2(60, 2), 0, level(0)).x;
+        out[52] = t.sample(exact, float2(5, 2), 1, level(0), int2(-2, 4)).x;
+        out[53] = t.sample(smooth, float2(6, 2.5), 1, level(0)).x;
+        out[54] = t.gather(exact, float2(6, 3), 1).w;
+    });
+
 int main(int argc, char **argv) {
     dev = MTLCreateSystemDefaultDevice();
     queue = [dev newCommandQueue];
@@ -211,6 +254,20 @@ int main(int argc, char **argv) {
         CHECK(flip ? o[0] == 10.5 && o[1] == 20.5 && o[2] == 30.5 : o[0] == 1 && o[1] == 2 && o[2] == 3);
     }
     CHECK(![lib newFunctionWithName:@"missing" constantValues:values error:&err] && err);
+
+    lib = compile(pointers, nil);
+    id<MTLBuffer> numbers = buffer(64);
+    for (int i = 0; i < 4; i++) ((float *)numbers.contents)[8 + i] = 100 * (i + 1);
+    run(pipeline([lib newFunctionWithName:@"pointers"]), MTLSizeMake(4, 1, 1), MTLSizeMake(4, 1, 1), ^(id<MTLComputeCommandEncoder> e) {
+        [e setBuffer:numbers offset:0 atIndex:0];
+        [e setBytes:(uint32_t[]){3, 6} length:8 atIndex:1];
+    });
+    for (int i = 0; i < 4; i++) {
+        float v[4] = {i, 10 + i, 20 + i, 30 + i};
+        for (int k = 0; k < 6; k++) v[(3 + k) & 3] += k + 1;
+        float want = v[0] + v[1] * 2 + v[2] * 3 + v[3] * 4 + 6000 + v[2] * 10000 + (i & 1 ? 100 * (i + 1) : v[3]);
+        if (((float *)numbers.contents)[i] != want) failed = printf("FAIL pointers %d: %g, not %g\n", i, ((float *)numbers.contents)[i], want);
+    }
 
     /* threadgroups: 100 threads by 16, so the last group has 4 */
     lib = compile(groups, nil);
@@ -265,7 +322,7 @@ int main(int argc, char **argv) {
     float got[16];
     [to getBytes:got bytesPerRow:32 fromRegion:MTLRegionMake2D(0, 0, 2, 2) mipmapLevel:0];
     CHECK(got[0] == 1 && got[1] == 0 && got[5] == 1 && got[7] == 1);
-    CHECK(fabsf(got[8] - 0.5f) < 1e-3 && fabsf(got[9] - 0.5f) < 1e-3 && fabsf(got[10] - 0.5f) < 1e-3);   /* between all four */
+    CHECK(fabsf(got[8] - 0.5f) < 3e-3 && fabsf(got[9] - 0.5f) < 3e-3 && fabsf(got[10] - 0.5f) < 3e-3);   /* between all four, as near as eight bits are */
     uint16_t deep[2];
     [solid getBytes:deep bytesPerRow:4 bytesPerImage:4 fromRegion:MTLRegionMake3D(0, 0, 1, 2, 1, 1) mipmapLevel:0 slice:0];
     CHECK(deep[0] == 15 && deep[1] == 65005);
@@ -282,7 +339,65 @@ int main(int argc, char **argv) {
     [ae setSamplerState:[dev newSamplerStateWithDescriptor:sd] atIndex:1];
     [ae setBuffer:out offset:32 atIndex:3];
     run(pipeline(set), MTLSizeMake(1, 1, 1), MTLSizeMake(1, 1, 1), ^(id<MTLComputeCommandEncoder> e) { [e setBuffer:args offset:0 atIndex:0]; });
-    CHECK(fabsf(((float *)out.contents)[8] - 0.5f) < 1e-3);
+    CHECK(fabsf(((float *)out.contents)[8] - 0.5f) < 3e-3);
+
+    lib = compile(depths, nil);
+    for (int with_stencil = 0; with_stencil < 2; with_stencil++) {
+        MTLTextureDescriptor *dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:with_stencil ? MTLPixelFormatDepth32Float_Stencil8 : MTLPixelFormatDepth32Float
+                                                                                      width:8 height:8 mipmapped:NO];
+        dd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        dd.storageMode = MTLStorageModePrivate;
+        id<MTLTexture> depth = [dev newTextureWithDescriptor:dd];
+        MTLTextureDescriptor *pd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float width:8 height:8 mipmapped:YES];
+        pd.usage = MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
+        id<MTLTexture> pyramid = [dev newTextureWithDescriptor:pd];
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.depthAttachment.texture = depth;
+        pass.depthAttachment.loadAction = MTLLoadActionClear;
+        pass.depthAttachment.storeAction = MTLStoreActionStore;
+        pass.depthAttachment.clearDepth = 0.25;
+        if (with_stencil) pass.stencilAttachment.texture = depth;
+        id<MTLCommandBuffer> cb = [queue commandBuffer];
+        [[cb renderCommandEncoderWithDescriptor:pass] endEncoding];
+        id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+        [e setComputePipelineState:pipeline([lib newFunctionWithName:@"depths"])];
+        [e setTexture:depth atIndex:0];
+        for (NSUInteger i = 0; i < 2; i++)
+            [e setTexture:[pyramid newTextureViewWithPixelFormat:MTLPixelFormatR32Float textureType:MTLTextureType2D levels:NSMakeRange(i, 1) slices:NSMakeRange(0, 1)] atIndex:1 + i];
+        [e setBuffer:out offset:0 atIndex:0];
+        [e dispatchThreads:MTLSizeMake(4, 4, 1) threadsPerThreadgroup:MTLSizeMake(4, 4, 1)];
+        [e endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        const float *o = out.contents;
+        float level[2][4] = {{0}};
+        for (NSUInteger i = 0; i < 2; i++) [pyramid getBytes:level[i] bytesPerRow:16 fromRegion:MTLRegionMake2D(2, 2, 2, 1) mipmapLevel:i];
+        if (o[0] != 0.25f || o[1] != 0.25f || o[2] != 0.25f || o[3] != 804 || level[0][0] != 0.25f || level[1][0] != 0.25f)
+            failed = printf("FAIL depths %d: %g %g %g %g, %g %g\n", with_stencil, o[0], o[1], o[2], o[3], level[0][0], level[1][0]);
+    }
+
+    lib = compile(by_texel, nil);
+    MTLTextureDescriptor *ld = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float width:49 height:7 mipmapped:YES];
+    ld.textureType = MTLTextureType2DArray;
+    ld.arrayLength = 2;
+    id<MTLTexture> layers = [dev newTextureWithDescriptor:ld];
+    for (NSUInteger l = 0; l < 2; l++)
+        for (NSUInteger a = 0; a < 2; a++) {
+            float f[49 * 7];
+            NSUInteger w = 49 >> l, h = 7 >> l;
+            for (NSUInteger i = 0; i < w * h; i++) f[i] = l * 10000 + a * 1000 + (i / w) * 100 + i % w;
+            [layers replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:l slice:a withBytes:f bytesPerRow:w * 4 bytesPerImage:0];
+        }
+    id<MTLBuffer> taken = buffer(256);
+    run(pipeline([lib newFunctionWithName:@"by_texel"]), MTLSizeMake(50, 1, 1), MTLSizeMake(50, 1, 1), ^(id<MTLComputeCommandEncoder> e) {
+        [e setTexture:layers atIndex:0];
+        [e setBuffer:taken offset:0 atIndex:0];
+    });
+    const float *got_texels = taken.contents, wanted[] = {10205, 0, 248, 1603, 1205.5, 1205};
+    for (int i = 0; i < 55; i++) {
+        float want = i < 49 ? 1300 + i : wanted[i - 49];
+        if (fabsf(got_texels[i] - want) > 0.05f) failed = printf("FAIL texels %d: %g, not %g\n", i, got_texels[i], want);
+    }
 
     /* errors name the program's own lines */
     err = nil;
@@ -292,6 +407,7 @@ int main(int argc, char **argv) {
         printf("FAIL %s\n", err.localizedDescription.UTF8String);
         return 1;
     }
+    if (failed) return 1;
     printf("compute ok\n");
     return 0;
 }
