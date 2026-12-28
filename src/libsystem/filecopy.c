@@ -211,9 +211,14 @@ static int copy_stat(const struct stat *st, int to) {
     return futimens(to, times) < 0 ? fail(errno) : 0;
 }
 
+static bool same_file(const struct stat *a, const struct stat *b) {
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
+}
+
 static int copy_open_files(struct copy_state *s, int from, int to, uint32_t flags) {
-    struct stat st;
-    if (fstat(from, &st) < 0) return fail(errno);
+    struct stat st, target;
+    if (fstat(from, &st) < 0 || fstat(to, &target) < 0) return fail(errno);
+    if (same_file(&st, &target)) return fail(EINVAL); /* truncating it would lose the data */
     if ((flags & COPY_XATTR) && copy_xattrs(s, from, to)) return -1;
     if ((flags & COPY_DATA) && S_ISREG(st.st_mode) && copy_data(s, from, to)) return -1;
     return flags & COPY_STAT ? copy_stat(&st, to) : 0;
@@ -266,8 +271,10 @@ static int clone_file(int from, int todir, const char *to, const struct stat *st
 }
 
 static int copy_one(struct copy_state *s, const char *from, const char *to, uint32_t flags) {
-    struct stat st;
+    struct stat st, existing;
     if ((flags & COPY_NOFOLLOW_SRC ? lstat : stat)(from, &st) < 0) return fail(errno);
+    if ((flags & COPY_NOFOLLOW_DST ? lstat : stat)(to, &existing) == 0 && same_file(&st, &existing))
+        return fail(EINVAL);
     if (S_ISLNK(st.st_mode)) return copy_link(from, to, flags);
     if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) return fail(EOPNOTSUPP);
     if ((flags & COPY_UNLINK) && !S_ISDIR(st.st_mode) && unlink(to) < 0 && errno != ENOENT)
