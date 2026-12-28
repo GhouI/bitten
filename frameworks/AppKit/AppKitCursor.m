@@ -1,5 +1,6 @@
 /* NSCursor. */
 #import <AppKit/AppKit.h>
+#import "AppKitAssociated.h"
 
 @implementation NSCursor {
     NSImage *_image;
@@ -84,5 +85,9 @@ static NSCursor *named(NSString *name) {
     current_cursor = self;
 }
 - (void)pop { [NSCursor pop]; }
+ASSOC_NUMBER(BOOL, isSetOnMouseEntered, setOnMouseEntered, NO, boolValue)
+ASSOC_NUMBER(BOOL, isSetOnMouseExited, setOnMouseExited, NO, boolValue)
+- (void)mouseEntered:(NSEvent *)event { if (self.isSetOnMouseEntered) [self set]; }
+- (void)mouseExited:(NSEvent *)event { if (self.isSetOnMouseExited) [self set]; }
 - (NSString *)description { return [NSString stringWithFormat:@"<NSCursor %@>", _name ?: @"custom"]; }
 @end

@@ -29,6 +29,9 @@ typedef NS_ENUM(NSUInteger, NSCellType) { NSNullCellType = 0, NSTextCellType = 1
 @property (getter=isBezeled) BOOL bezeled;
 @property (getter=isHighlighted) BOOL highlighted;
 @property NSControlStateValue state;
+@property BOOL allowsMixedState;
+@property (readonly) NSInteger nextState;
+- (void)setNextState;
 @property NSInteger tag;
 @property (nullable, weak) id target;
 @property (nullable) SEL action;

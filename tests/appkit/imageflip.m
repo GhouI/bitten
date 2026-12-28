@@ -55,6 +55,22 @@ int main(void) {
         CHECK(!sawFlipped);
         CHECK(ink(px, H / 2 + 2, H) > 0 && ink(px, 0, H / 2 - 2) == 0);
         CGContextRelease(c);
+
+        /* the older call takes no notice of the flipping: programs turn the
+         * context over themselves first */
+        for (int turned = 0; turned < 2; turned++) {
+            c = flipped_context();
+            if (turned) {
+                NSAffineTransform *over = [NSAffineTransform transform];
+                [over scaleXBy:1 yBy:-1];
+                [over translateXBy:0 yBy:-H];
+                [over concat];
+            }
+            [half drawInRect:NSMakeRect(0, 0, W, H) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+            px = CGBitmapContextGetData(c);
+            CHECK((ink(px, H / 2 + 2, H) > 0) == turned && (ink(px, 0, H / 2 - 2) > 0) == !turned);
+            CGContextRelease(c);
+        }
         printf("ok\n");
     }
     return 0;

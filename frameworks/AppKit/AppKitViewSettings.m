@@ -25,13 +25,6 @@ static const char k_alpha, k_tooltip, k_identifier, k_shadow, k_focus, k_postsFr
 }
 - (NSString *)toolTip { return assoc(self, &k_tooltip); }
 - (void)setToolTip:(NSString *)t { set_assoc(self, &k_tooltip, [t copy]); }
-- (NSInteger)addToolTipRect:(NSRect)rect owner:(id)owner userData:(void *)data {
-    (void)rect; (void)owner; (void)data;
-    static NSInteger nextTag = 1;
-    return nextTag++;
-}
-- (void)removeToolTip:(NSInteger)tag { (void)tag; }
-- (void)removeAllToolTips {}
 - (NSUserInterfaceItemIdentifier)identifier { return assoc(self, &k_identifier); }
 - (void)setIdentifier:(NSUserInterfaceItemIdentifier)i { set_assoc(self, &k_identifier, [i copy]); }
 - (NSShadow *)shadow { return assoc(self, &k_shadow); }

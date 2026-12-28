@@ -115,6 +115,8 @@ static NSPrintInfo *shared_info;
 + (NSPrintInfo *)sharedPrintInfo { return shared_info ?: (shared_info = [NSPrintInfo new]); }
 + (void)setSharedPrintInfo:(NSPrintInfo *)info { shared_info = info; }
 + (id)defaultPrinter { return nil; }
+- (BOOL)isSelectionOnly { return [_dictionary[NSPrintSelectionOnly] boolValue]; }
+- (void)setSelectionOnly:(BOOL)flag { _dictionary[NSPrintSelectionOnly] = @(flag); }
 - (instancetype)init { return [self initWithDictionary:@{}]; }
 - (instancetype)initWithDictionary:(NSDictionary *)d {
     if ((self = [super init])) {

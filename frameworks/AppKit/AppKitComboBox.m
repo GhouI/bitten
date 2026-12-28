@@ -155,6 +155,10 @@ static void draw_combo_button(NSRect frame, BOOL flipped, BOOL enabled, BOOL pre
     if (!_button) _button = [[NSButtonCell alloc] initTextCell:@""];
     return _button;
 }
+- (NSArray *)objectValues {
+    NSComboBox *box = (NSComboBox *)self.controlView;
+    return [box isKindOfClass:[NSComboBox class]] ? box.objectValues : @[];
+}
 - (void)drawWithFrame:(NSRect)frame inView:(NSView *)view {
     [super drawWithFrame:frame inView:view];
     draw_combo_button(frame, NSGraphicsContext.currentContext.isFlipped, self.isEnabled, _button.isHighlighted);

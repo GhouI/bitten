@@ -393,6 +393,8 @@ static BOOL bar_visible = YES;
 - (void)setAlternate:(BOOL)a { _alternate = a; }
 - (NSImage *)image { return _image; }
 - (void)setImage:(NSImage *)i { _image = i; }
+/* A menu calls this for an item it takes in or gives up. */
+- (void)setMenu:(NSMenu *)menu { _menu = menu; }
 - (NSString *)toolTip { return _toolTip; }
 - (void)setToolTip:(NSString *)t { _toolTip = [t copy]; }
 - (BOOL)isEnabled { return !_disabled; }
