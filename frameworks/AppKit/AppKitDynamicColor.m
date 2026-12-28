@@ -49,6 +49,7 @@
 - (NSColor *)colorUsingColorSpace:(NSColorSpace *)space { return [self.resolved colorUsingColorSpace:space]; }
 - (NSInteger)type { return 2; } /* NSColorTypeCatalog */
 - (NSColorName)colorNameComponent { return _name; }
+- (NSString *)colorSpaceName { return @"NSNamedColorSpace"; }
 - (NSString *)description {
     if (_base) return [NSString stringWithFormat:@"%@ alpha %g", _base.description, _alpha];
     /* with its value now: two different unnamed colours don't read alike */

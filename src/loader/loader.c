@@ -361,7 +361,7 @@ static void *trie_lookup(struct dx_image *img, const char *name, int depth) {
         if (children >= end) return NULL;
         p = children;
         unsigned n = *p++;
-        int found = 0;
+        const uint8_t *next = NULL;
         for (unsigned i = 0; i < n && p < end; i++) {
             const char *edge = (const char *)p;
             size_t len = strnlen(edge, end - p);
@@ -369,17 +369,17 @@ static void *trie_lookup(struct dx_image *img, const char *name, int depth) {
             p += len + 1;
             if (p >= end) return NULL;
             uint64_t off = read_uleb(&p, end);
-            /* Older ld64 can store an exact-name export under an empty child
-             * edge when a longer export shares that name as a prefix. */
-            if (len ? !strncmp(s, edge, len) : !*s) {
-                if (off >= img->trie_size) return NULL;
-                s += len;
-                p = start + off;
-                found = 1;
-                break;
-            }
+            if (strncmp(s, edge, len)) continue;
+            if (off >= img->trie_size) return NULL;
+            /* Older ld64 can put a name, and longer names it begins, under
+             * an empty edge: taken when no other matches. */
+            next = start + off;
+            if (!len) continue;
+            s += len;
+            break;
         }
-        if (!found) return NULL;
+        if (!next) return NULL;
+        p = next;
     }
     return NULL;
 }
@@ -398,6 +398,20 @@ static void *symtab_lookup(struct dx_image *img, const char *name) {
         if (!strcmp(strs + n->n_strx, name)) return (void *)(n->n_value + img->slide);
     }
     return NULL;
+}
+
+/* Whether the program itself (not a library of its) imports name. */
+bool dx_main_imports(const char *name) {
+    struct dx_image *img = main_image;
+    if (!img || !img->symtab.nsyms) return false;
+    const struct nlist_64 *syms = img_off(img, img->symtab.symoff);
+    const char *strs = img_off(img, img->symtab.stroff);
+    if (!syms || !strs) return false;
+    for (uint32_t i = 0; i < img->symtab.nsyms; i++) {
+        const struct nlist_64 *n = &syms[i];
+        if ((n->n_type & (N_STAB | N_TYPE | N_EXT)) == N_EXT && n->n_strx < img->symtab.strsize && !strcmp(strs + n->n_strx, name)) return true;
+    }
+    return false;
 }
 
 static void *lookup_in_image(struct dx_image *img, const char *name, int depth) {

@@ -495,6 +495,11 @@ static id display_link(id target, SEL sel, id source) {
 
 NSString *const NSApplicationLaunchUserNotificationKey = @"NSApplicationLaunchUserNotificationKey";
 NSString *const NSCalibratedRGBColorSpace = @"NSCalibratedRGBColorSpace";
+NSString *const NSDeviceWhiteColorSpace = @"NSDeviceWhiteColorSpace";
+NSString *const NSDeviceCMYKColorSpace = @"NSDeviceCMYKColorSpace";
+NSString *const NSNamedColorSpace = @"NSNamedColorSpace";
+NSString *const NSPatternColorSpace = @"NSPatternColorSpace";
+NSString *const NSCustomColorSpace = @"NSCustomColorSpace";
 NSString *const NSControlTextDidChangeNotification = @"NSControlTextDidChangeNotification";
 NSString *const NSDocumentTypeDocumentAttribute = @"DocumentType";
 NSString *const NSRTFTextDocumentType = @"NSRTF";

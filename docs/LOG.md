@@ -8402,3 +8402,19 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - AppKit: the menu, touch, cursor and pasteboard-image selectors those
   programs send (`AppKitFullScreenApps.m`).
 - Tests: `tests/c/sdl_frameworks.c`, `tests/appkit/fullscreen_apps.m`.
+
+## Blender 2.93 opens its window; names under empty export-trie edges
+
+- Blender draws with OpenGL and puts the frame on the screen with Metal,
+  through `CVOpenGLTextureCache` and a shader it compiles from source. bitten
+  has neither, and Blender stopped at "newLibraryWithSource failed". A
+  program that imports that cache now gets no Metal device, which sends it
+  down its own path for older Macs: `NSOpenGLView`.
+- The export trie of some libraries (fontconfig, gmp and GLEW, linked by an
+  older ld64) has empty edges leading to nodes with further names below.
+  Only a final empty edge was followed, so OpenSCAD missed
+  `FcPatternGetString` and others from its own libraries.
+- `NSColor` answers `colorSpaceName` and `colorNameComponent`; the colour
+  space names Qt compares with exist.
+- Tests: `tests/metal/opengl_present.m`, `tests/loader/export_trie.py`,
+  `tests/appkit/fullscreen_apps.m`.

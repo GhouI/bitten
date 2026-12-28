@@ -89,3 +89,16 @@ DX_FN(CVMetalTextureIsFlipped);
 /* Textures are not kept after their last release, so nothing is there to drop. */
 static void d_CVMetalTextureCacheFlush(struct cv_texture_cache *cache, uint64_t options) {}
 DX_FN(CVMetalTextureCacheFlush);
+
+/* ---- CVOpenGLTextureCache ----
+ * Not made: OpenGL's textures are the host's, and share no memory with a
+ * pixel buffer. A program importing this gets no Metal device
+ * (MTLCreateSystemDefaultDevice) and shows its frames through OpenGL. */
+static int32_t no_opengl_texture(void) { return -6660; /* kCVReturnError */ }
+DX_EXPORT("_CVOpenGLTextureCacheCreate", no_opengl_texture);
+DX_EXPORT("_CVOpenGLTextureCacheCreateTextureFromImage", no_opengl_texture);
+static long nothing(void) { return 0; }
+DX_EXPORT("_CVOpenGLTextureCacheRelease", nothing);
+DX_EXPORT("_CVOpenGLTextureCacheFlush", nothing);
+DX_EXPORT("_CVOpenGLTextureRelease", nothing);
+DX_EXPORT("_CVOpenGLTextureGetName", nothing);

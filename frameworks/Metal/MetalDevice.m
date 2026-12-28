@@ -1506,10 +1506,21 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
 }
 @end
 
+/* A program that shares frames between OpenGL and Metal (Blender) draws with
+ * OpenGL and uses Metal only to put them on the screen. bitten cannot share
+ * them; with no Metal device such a program shows its frames through OpenGL
+ * alone, as on an older Mac. */
+extern bool bitten_metal_shows_opengl(void);
+
 id<MTLDevice> MTLCreateSystemDefaultDevice(void) {
     TRACE("MTLCreateSystemDefaultDevice\n");
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ shared_device = [BNMTLDevice new]; });
+    dispatch_once(&once, ^{
+        if (!bitten_metal_shows_opengl()) shared_device = [BNMTLDevice new];
+    });
     return shared_device;
 }
-NSArray<id<MTLDevice>> *MTLCopyAllDevices(void) { return @[ MTLCreateSystemDefaultDevice() ]; }
+NSArray<id<MTLDevice>> *MTLCopyAllDevices(void) {
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    return device ? @[ device ] : @[];
+}

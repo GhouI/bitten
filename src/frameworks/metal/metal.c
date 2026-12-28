@@ -11,6 +11,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -193,3 +194,6 @@ void *bitten_metal_entry(struct bn_metal_lib *l, const char *name) {
     return dlsym(l->dl, sym);
 }
 DX_EXPORT("_bitten_metal_entry", bitten_metal_entry);
+
+bool bitten_metal_shows_opengl(void) { return dx_main_imports("_CVOpenGLTextureCacheCreate"); }
+DX_EXPORT("_bitten_metal_shows_opengl", bitten_metal_shows_opengl);

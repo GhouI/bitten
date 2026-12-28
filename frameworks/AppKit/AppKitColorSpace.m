@@ -116,6 +116,11 @@ static const char space_key;
     NSColorSpace *s = objc_getAssociatedObject(self, &space_key);
     return s ? s : [NSColorSpace sRGBColorSpace];
 }
+/* Some of the system's colours are plain ones here: they have no name. */
+- (NSColorName)colorNameComponent { return nil; }
+- (NSString *)colorSpaceName {
+    return self.colorSpace.colorSpaceModel == NSColorSpaceModelGray ? @"NSCalibratedWhiteColorSpace" : @"NSCalibratedRGBColorSpace";
+}
 - (NSColor *)colorUsingColorSpace:(NSColorSpace *)space {
     if (!space) return nil;
     if (space == self.colorSpace) return self;
