@@ -607,13 +607,13 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
         return nil;
     }
     char why[512] = "";
-    struct bn_metal_lib *l = bitten_metal_open(data.bytes, data.length, why, sizeof why);
+    struct bn_metal_lib *l = bitten_metal_open(data.bytes, data.length, mtl_gpu != NULL, why, sizeof why);
     if (!l) {
         TRACE("library failed: %s\n", why);
         if (error) *error = mtl_error(MTLLibraryErrorUnsupported, [NSString stringWithFormat:@"cannot compile the Metal library: %s", why]);
         return nil;
     }
-    return [[BNMTLLibrary alloc] initWithBNLibrary:l device:self fromSource:NO];
+    return [[BNMTLLibrary alloc] initWithBNLibrary:l device:self fromSource:mtl_gpu != NULL];
 }
 - (id<MTLLibrary>)newLibraryWithData:(id)data error:(NSError **)error {
     /* NSData; a dispatch_data_t is bridged to it on Apple's systems */

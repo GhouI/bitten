@@ -24,7 +24,7 @@ NSError *mtl_error(NSUInteger code, NSString *message);
 
 /* ---- libraries compiled from AIR ---- */
 
-extern struct bn_metal_lib *bitten_metal_open(const void *data, size_t len, char *why, size_t whylen);
+extern struct bn_metal_lib *bitten_metal_open(const void *data, size_t len, bool gpu, char *why, size_t whylen);
 extern void bitten_metal_close(struct bn_metal_lib *l);
 extern const char *bitten_metal_manifest(struct bn_metal_lib *l);
 extern void *bitten_metal_entry(struct bn_metal_lib *l, const char *name);

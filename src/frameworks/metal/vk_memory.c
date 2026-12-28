@@ -221,12 +221,14 @@ static void buffer_destroy(void *what) {
     if (b->then) b->then(b->context);
     free(b);
 }
+/* With the lock held, and without looking at what else has finished. */
+void bn_vk_buffer_retire(struct bn_vk_buffer *b) { bn_vk_retire(buffer_destroy, b); }
 void bitten_vulkan_buffer_free(struct bn_vk_buffer *b, void (*then)(void *), void *context) {
     if (!b) return;
     ((struct buffer *)b)->then = then;
     ((struct buffer *)b)->context = context;
     pthread_mutex_lock(&vk.lock);
-    bn_vk_retire(buffer_destroy, b);
+    bn_vk_buffer_retire(b);
     bn_vk_collect();
     pthread_mutex_unlock(&vk.lock);
 }

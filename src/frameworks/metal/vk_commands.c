@@ -75,7 +75,7 @@ static void recorder_done(struct vk_recorder *r) {
             continue;
         }
         *s = x->next;
-        bitten_vulkan_buffer_free(x->b, NULL, NULL);
+        bn_vk_buffer_retire(x->b);
         free(x);
     }
     struct vk_queries **q = &r->queries;

@@ -82,6 +82,7 @@ bool bn_vk_extension(const char *name);
 
 /* Free something once everything recorded or submitted so far is done. With the lock held. */
 void bn_vk_retire(void (*free)(void *), void *what);
+void bn_vk_buffer_retire(struct bn_vk_buffer *b);
 void bn_vk_collect(void);                                /* take in what has finished; with the lock held */
 bool bn_vk_reached(uint64_t value);                      /* waits until the timeline has */
 uint64_t bn_vk_now(void);

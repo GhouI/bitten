@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compile a Metal library (.metallib) for bitten's software Metal device.
 
-    metal-compile.py LIBRARY OUTDIR [CLANG]
+    metal-compile.py LIBRARY OUTDIR [CLANG] [--gpu]
 
 A metallib holds one AIR module per function; AIR is LLVM bitcode, which
 clang compiles for x86-64 as it is. For each function this writes, in
@@ -19,6 +19,8 @@ OUTDIR:
                    arg 2 buffer 0
                    out 0 position
                    out 1 user color float4
+With --gpu the functions are for Vulkan instead, as metal/source.py leaves
+them (metal/air.py).
 Exit status 0 on success; diagnostics on stderr."""
 import os
 import re
@@ -387,9 +389,14 @@ def buffer_masks(ll, name, slots):
 
 
 def main():
-    lib, out = sys.argv[1], sys.argv[2]
-    clang = sys.argv[3] if len(sys.argv) > 3 else os.environ.get('BITTEN_CLANG', 'clang')
+    args = [a for a in sys.argv[1:] if a != '--gpu']
+    lib, out = args[0], args[1]
+    clang = args[2] if len(args) > 2 else os.environ.get('BITTEN_CLANG', 'clang')
     os.makedirs(out, exist_ok=True)
+    if '--gpu' in sys.argv:
+        sys.path.insert(0, os.path.join(HERE, 'metal'))
+        import air
+        return air.compile_library(functions(lib), out, clang)
     manifest = []
     objects = []
     for i, bc in enumerate(functions(lib)):

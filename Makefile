@@ -604,6 +604,7 @@ check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(T
 	BUILD=$(BUILD) tests/run.sh
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/staged.sh)
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/translate.sh)
+	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/vulkan.sh)
 	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS))
 
 # Each builds Mach-O files of its own and runs them.

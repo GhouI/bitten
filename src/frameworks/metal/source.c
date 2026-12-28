@@ -19,7 +19,7 @@ static char tool[PATH_MAX];
 static uint64_t tool_hash;
 static void find_compiler(void) {
     static const char *const parts[] = {"metal/source.py", "metal/metal_stdlib.h", "metal/shader_abi.h", "metal/translate.py", "metal/structure.py",
-                                         "metal/spirv.py", "metal/llvmir.py"};
+                                         "metal/spirv.py", "metal/llvmir.py", "metal/air.py"};
     char path[PATH_MAX];
     tool_hash = BN_METAL_HASH;
     for (int i = sizeof parts / sizeof parts[0] - 1; i >= 0; i--) {
@@ -31,6 +31,11 @@ static void find_compiler(void) {
         free(text);
     }
     snprintf(tool, sizeof tool, "%s", path);
+}
+static pthread_once_t found = PTHREAD_ONCE_INIT;
+uint64_t bn_metal_tools(void) {
+    pthread_once(&found, find_compiler);
+    return tool_hash;
 }
 
 static struct bn_metal_lib *load(const char *so, char *why, size_t whylen) {
@@ -55,8 +60,7 @@ static struct bn_metal_lib *load(const char *so, char *why, size_t whylen) {
 
 /* `defines` are "-DNAME=VALUE" and end with a null. */
 struct bn_metal_lib *bitten_metal_compile(const char *source, size_t len, const char *const *defines, bool gpu, char *why, size_t whylen) {
-    static pthread_once_t once = PTHREAD_ONCE_INIT;
-    pthread_once(&once, find_compiler);
+    uint64_t h = bn_metal_tools();
     if (!tool[0]) {
         snprintf(why, whylen, "tools/metal/source.py not found next to mrun or in /usr/local/lib/bitten/tools");
         return NULL;
@@ -64,7 +68,7 @@ struct bn_metal_lib *bitten_metal_compile(const char *source, size_t len, const 
     char root[PATH_MAX], name[80], dir[PATH_MAX + 96], so[PATH_MAX + 128];
     const char *args[256] = {tool, "@input", "@out", root, bn_metal_clang()};
     int n = 5;
-    uint64_t h = bn_metal_hash(tool_hash, source, len);
+    h = bn_metal_hash(h, source, len);
     if (gpu) args[n++] = "--gpu";
     for (; defines && *defines; defines++) {
         if (n == sizeof args / sizeof args[0] - 1) {

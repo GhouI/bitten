@@ -162,17 +162,22 @@ struct bn_metal_lib *bn_metal_load(const char *so, char *why, size_t whylen) {
     return NULL;
 }
 
-/* A compiled library for the metallib's bytes, or NULL (and a reason). */
-struct bn_metal_lib *bitten_metal_open(const void *data, size_t len, char *why, size_t whylen) {
+/* A compiled library for the metallib's bytes, or NULL (and a reason). For a
+ * graphics card it is as source.c makes them. */
+struct bn_metal_lib *bitten_metal_open(const void *data, size_t len, bool gpu, char *why, size_t whylen) {
     char name[64], dir[PATH_MAX + 64], path[PATH_MAX + 96], toolbuf[PATH_MAX];
     const char *env = getenv("BITTEN_METAL_COMPILER"), *tool = env && *env ? env : bn_metal_tool("metal-compile.py", toolbuf, sizeof toolbuf);
     if (!tool) tool = "metal-compile.py";       /* a library that is in the cache still loads */
-    snprintf(name, sizeof name, "v2-%016llx-%zx", (unsigned long long)bn_metal_hash(BN_METAL_HASH, data, len), len);
-    const char *args[] = {tool, "@input", "@out", bn_metal_clang(), NULL};
+    snprintf(name, sizeof name, "%s-%016llx-%zx", gpu ? "vulkan-air" : "v2", (unsigned long long)bn_metal_hash(gpu ? bn_metal_tools() : BN_METAL_HASH, data, len), len);
+    const char *args[] = {tool, "@input", "@out", bn_metal_clang(), gpu ? "--gpu" : NULL, NULL};
     if (!bn_metal_build(dir, sizeof dir, name, "library.metallib", data, len, args, why, whylen)) return NULL;
     snprintf(path, sizeof path, "%s/shaders.so", dir);
     struct bn_metal_lib *l = bn_metal_load(path, why, whylen);
     if (!l) return NULL;
+    if (gpu) {
+        l->path = strdup(path);
+        return l;
+    }
     snprintf(path, sizeof path, "%s/manifest.txt", dir);
     l->manifest = bn_metal_read(path, NULL);
     return l;

@@ -221,6 +221,33 @@ translators are not used. What follows from that:
 - What the renderer has to know of a shader, such as its inputs and the
   numbers of its constants, is in a text file beside the module.
 - What a card cannot do fails when the library is compiled, by name.
+- A compiled library (`.metallib`) already holds LLVM IR. `air.py` writes
+  Apple's `air.*` functions and each entry point's arguments in LLVM IR too,
+  and the same translator takes it from there. A function it cannot translate
+  is left out of the library and named on the error output.
 
 `tests/metal/translate.sh` translates the shaders of the Metal tests and has
 `spirv-val` check them.
+
+### Metal on a graphics card is the host's Vulkan driver
+Linux reaches a graphics card through Vulkan as macOS does through Metal, so
+`src/frameworks/metal/vk_*.c` gives Metal's work to the host's driver. The
+loader is opened when a program first asks for a Metal device. `vulkan.h` is
+what `frameworks/Metal` calls. `BITTEN_METAL=vulkan` chooses it, or
+`BITTEN_METAL=` and part of a device's name; without a device that can do it
+all, the processor renderer draws. The device answers with what the card can
+do. It needs Vulkan 1.3 with buffer addresses and tables of textures that can
+be changed while in use.
+
+- Images stay in one layout, and one barrier for all memory stands between
+  passes: Metal tracks what depends on what, and programs do not say.
+- All queues share the driver's one queue and one timeline semaphore. Work
+  that waits for an event is held back until what signals it has been sent.
+- Shaders that read their colour target get a copy of it before each draw.
+- A finished frame is read back into memory and drawn in the program's window
+  like any other layer. Showing it without that copy is left to do.
+- Three frames of a layer are under way at most, as on macOS.
+
+`tests/metal/vulkan.sh` runs the Metal tests this way with Khronos's
+validation layer (`BITTEN_VULKAN_VALIDATE=1`). Mesa's driver for the
+processor, lavapipe, is enough for that. Its speed says nothing of a card's.

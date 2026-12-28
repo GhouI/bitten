@@ -853,11 +853,16 @@ def translated(ir, entries, out):
                 code, lines = translate.translate(module, 'bn_main_' + name, {'vertex': 1, 'fragment': 2, 'kernel': 3}[stage])
             except llvmir.Unsupported as e:
                 raise Failed('program_source: error: %s: a GPU has no way to do %s\n' % (name, e))
-            with open(os.path.join(out, name + '.spv'), 'wb') as f:
-                f.write(code)
-            with open(os.path.join(out, name + '.txt'), 'w') as f:
-                f.write(''.join(l + '\n' for l in lines))
+            written(out, name, code, lines)
     translate.with_room(work)
+
+
+def written(out, name, code, lines):
+    """A shader's SPIR-V, and what the renderer has to know about it, in the library's directory."""
+    with open(os.path.join(out, name + '.spv'), 'wb') as f:
+        f.write(code)
+    with open(os.path.join(out, name + '.txt'), 'w') as f:
+        f.write(''.join(l + '\n' for l in lines))
 
 
 def main():
