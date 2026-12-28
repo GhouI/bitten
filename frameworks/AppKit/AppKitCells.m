@@ -754,6 +754,9 @@ PASS(BOOL, usesSingleLineMode, usesSingleLineMode, setUsesSingleLineMode)
         Class set = objc_getAssociatedObject(c, @selector(cellClass));
         if (set) return set;
     }
+    if ([self isSubclassOfClass:[NSSearchField class]]) return [NSSearchFieldCell class];
+    if ([self isSubclassOfClass:[NSSecureTextField class]]) return [NSSecureTextFieldCell class];
+    if ([self isSubclassOfClass:[NSTokenField class]]) return [NSTokenFieldCell class];
     if ([self isSubclassOfClass:[NSTextField class]]) return [NSTextFieldCell class];
     if ([self isSubclassOfClass:[NSPopUpButton class]]) return [NSPopUpButtonCell class];
     if ([self isSubclassOfClass:[NSButton class]]) return [NSButtonCell class];

@@ -53,6 +53,18 @@
 }
 @end
 
+/* Gives no items while it is changing, as wxWidgets' does. */
+@interface BusyDS : NSObject
+@property BOOL busy;
+@end
+@implementation BusyDS
+- (NSInteger)outlineView:(NSOutlineView *)ov numberOfChildrenOfItem:(id)item { return item ? 0 : 2; }
+- (id)outlineView:(NSOutlineView *)ov child:(NSInteger)index ofItem:(id)item {
+    return self.busy ? nil : [NSString stringWithFormat:@"row-%ld", (long)index];
+}
+- (BOOL)outlineView:(NSOutlineView *)ov isItemExpandable:(id)item { return NO; }
+@end
+
 static NSView *pane(CGFloat w, CGFloat h) { return [[NSView alloc] initWithFrame:NSMakeRect(0, 0, w, h)]; }
 
 static NSEvent *mouse(NSEventType t, NSWindow *w, CGFloat x, CGFloat y) {
@@ -279,6 +291,14 @@ int main(void) {
     ((void (*)(id, SEL, id))objc_msgSend)(ov, @selector(expandItem:), @"root");
     CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(ov, @selector(numberOfRows)) == 3 && ov.subviews.count == 3);
     CHECK(((NSInteger (*)(id, SEL, NSInteger))objc_msgSend)(ov, @selector(levelForRow:), 1) == 1);
+    BusyDS *changing = [BusyDS new];
+    changing.busy = YES;
+    NSOutlineView *late = [[NSOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    ((void (*)(id, SEL, id))objc_msgSend)(late, @selector(setDataSource:), changing);
+    ((void (*)(id, SEL))objc_msgSend)(late, @selector(reloadData));
+    CHECK(((NSInteger (*)(id, SEL))objc_msgSend)(late, @selector(numberOfRows)) == 2);
+    changing.busy = NO;
+    CHECK([((id (*)(id, SEL, NSInteger))objc_msgSend)(late, @selector(itemAtRow:), 1) isEqual:@"row-1"]);
 
     /* Tooltip rect & NSControl.formatter basics. */
     NSInteger tipTag = ((NSInteger (*)(id, SEL, NSRect, id, void *))objc_msgSend)(

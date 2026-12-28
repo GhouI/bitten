@@ -631,9 +631,20 @@ static struct ct_desc *d_CTFontDescriptorCreateWithNameAndSize(Ref name, CGFloat
 }
 DX_FN(CTFontDescriptorCreateWithNameAndSize);
 
+/* What the descriptor does not say is asked of the font it stands for. */
+static struct ct_font *d_CTFontCreateWithFontDescriptor(const struct ct_desc *d, CGFloat size, const CGAffineTransform *m);
 static Ref d_CTFontDescriptorCopyAttribute(const struct ct_desc *d, Ref key) {
-    Ref v = d ? d_CFDictionaryGetValue(d->attributes, key) : NULL;
-    return v ? cg_retain(v) : NULL;
+    if (!d || !key) return NULL;
+    Ref v = d_CFDictionaryGetValue(d->attributes, key);
+    if (v) return cg_retain(v);
+    bool names_font = d_CFDictionaryGetValue(d->attributes, d_kCTFontNameAttribute) ||
+                      d_CFDictionaryGetValue(d->attributes, d_kCTFontFamilyNameAttribute) ||
+                      d_CFDictionaryGetValue(d->attributes, d_kCTFontURLAttribute);
+    if (!names_font || d_CFEqual(key, d_kCTFontSizeAttribute)) return NULL;
+    struct ct_font *f = d_CTFontCreateWithFontDescriptor(d, 0, NULL);
+    v = f ? d_CTFontCopyAttribute(f, key) : NULL;
+    if (f) cg_release(f);
+    return v;
 }
 DX_FN(CTFontDescriptorCopyAttribute);
 

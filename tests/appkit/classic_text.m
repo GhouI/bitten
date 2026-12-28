@@ -10,6 +10,9 @@ extern NSString *const NSPlainTextDocumentType, *const NSDocumentTypeDocumentAtt
 - (void)toggleAutomaticDashSubstitution:(id)sender;
 - (BOOL)isAutomaticDashSubstitutionEnabled;
 - (void)insertTabIgnoringFieldEditor:(id)sender;
+- (void)setAlignment:(NSTextAlignment)alignment range:(NSRange)range;
+- (BOOL)sendsWholeSearchString;
+- (void)setSendsWholeSearchString:(BOOL)b;
 @end
 
 int main(void) {
@@ -28,9 +31,20 @@ int main(void) {
         NSError *error = nil;
         CHECK(![text dataFromRange:NSMakeRange(0, 3) documentAttributes:@{NSDocumentTypeDocumentAttribute : @"NSRTF"} error:&error] && error);
 
+        NSMutableAttributedString *lines = [[NSMutableAttributedString alloc] initWithString:@"one\ntwo\n"];
+        [lines setAlignment:NSTextAlignmentCenter range:NSMakeRange(5, 1)];
+        CHECK(![lines attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL]);
+        CHECK([[lines attribute:NSParagraphStyleAttributeName atIndex:4 effectiveRange:NULL] alignment] == NSTextAlignmentCenter);
+
         CHECK([[NSColor.redColor colorWithSystemEffect:3] alphaComponent] == 0.5);
         CHECK([[NSColor.controlAccentColor colorWithSystemEffect:1] isKindOfClass:NSColor.class]);
         CHECK([[[NSColor.whiteColor colorWithSystemEffect:1] colorUsingColorSpace:NSColorSpace.sRGBColorSpace] redComponent] < 1);
+        NSSearchField *search = [[NSSearchField alloc] initWithFrame:NSMakeRect(0, 0, 100, 22)];
+        CHECK([search.cell isKindOfClass:NSSearchFieldCell.class]);
+        [search.cell setSendsWholeSearchString:YES];
+        CHECK([search sendsWholeSearchString]);
+        search.stringValue = @"word";
+        CHECK([[search.cell stringValue] isEqual:@"word"]);
         puts("classic text: ok");
     }
     return 0;
