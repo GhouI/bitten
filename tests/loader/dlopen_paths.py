@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """dlopen's search for libraries, and what dlsym finds through the handle it returns."""
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,7 @@ int plugin_value(void) { return leaf_value() * 6; }
 /* a run path of this library, not of the program */
 int plugin_loads(void) { return dlopen("libhidden.dylib", 2) != 0; }
 int next_which(void) { return ((int (*)(void))dlsym((void *)-1, "which"))(); }
+int self_leaf(void) { return dlsym((void *)-3, "leaf_value") != 0; }
 """
 MAIN = """
 void *dlopen(const char *, int); void *dlsym(void *, const char *); char *dlerror(void);
@@ -28,12 +30,15 @@ int main(int argc, char **argv) {
         printf("%d\\n", h ? call(h, "which") : -2);
         return 0;
     }
+    dlopen("libleaf.dylib", 2);    /* loaded before the plugin that needs it */
     printf("noload %d\\n", dlopen("libplugin.dylib", 2 | 0x10) != 0);
     void *h = dlopen("libplugin.dylib", 2);
     if (!h) { printf("%s\\n", dlerror()); return 1; }
     printf("loaded %d\\n", dlopen("libplugin.dylib", 2 | 0x10) == h);
     printf("plugin %d\\n", call(h, "plugin_value"));
     printf("own %d dependency %d next %d\\n", call(h, "which"), call(h, "leaf_value"), call(h, "next_which"));
+    void *first = dlopen("libplugin.dylib", 2 | 0x100);
+    printf("self %d first %d %d\\n", call(h, "self_leaf"), call(first, "which"), dlsym(first, "leaf_value") != 0);
     printf("caller %d program %d\\n", call(h, "plugin_loads"), dlopen("libhidden.dylib", 2 | 0x10) != 0);
     printf("system %d %d\\n", dlopen("libz.dylib", 2) != 0, dlopen("/usr/lib/libobjc.A.dylib", 2) != 0);
     void *none = dlopen("libnothing.1.dylib", 2);
@@ -67,6 +72,9 @@ def main():
         dylib("plugin", PLUGIN, "app/lib/libplugin.dylib", leaf, "-rpath", "@loader_path/", "-rpath", "@loader_path/../private")
         dylib("other", LEAF % 3, "other/libleaf.dylib")
         dylib("here", LEAF % 4, "cwd/libhere.dylib")
+        arm = tmp / "arm" / "libleaf.dylib"
+        arm.parent.mkdir()
+        arm.write_bytes(struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 6, 0, 0, 0, 0))
         app = build("main", MAIN, "app/bin/main", "-e", "_main", "-rpath", "@executable_path/../lib")
 
         def run(*args, **env):
@@ -77,7 +85,7 @@ def main():
             return r.stdout
 
         got = run()
-        expected = ("noload 0\nloaded 1\nplugin 42\nown 100 dependency 7 next 1\ncaller 1 program 0\n"
+        expected = ("noload 0\nloaded 1\nplugin 42\nown 100 dependency 7 next 1\nself 1 first 100 0\ncaller 1 program 0\n"
                     "system 1 1\nmissing 0 1\n")
         assert got == expected, got
         cases = [
@@ -87,6 +95,7 @@ def main():
             (["libhere.dylib"], {}, "4"),                                              # the current directory
             (["libleaf.dylib"], {"DYLD_LIBRARY_PATH": f"/nowhere:{tmp}/other"}, "3"),
             ([f"{tmp}/app/lib/libleaf.dylib"], {"DYLD_LIBRARY_PATH": f"{tmp}/other"}, "3"),
+            (["libleaf.dylib"], {"DYLD_LIBRARY_PATH": f"{tmp}/arm"}, "1"),              # no x86-64 code there
             (["libhidden.dylib"], {"DYLD_FALLBACK_LIBRARY_PATH": f"{tmp}/app/private"}, "2"),
             (["libleaf.dylib"], {"DYLD_FALLBACK_LIBRARY_PATH": f"{tmp}/other"}, "1"),
             ([f"{tmp}/none/libleaf.dylib"], {}, "-2"),

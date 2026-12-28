@@ -164,6 +164,7 @@ static int system_library(const char *path) {
 static pthread_mutex_t dl_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
 
 #define D_RTLD_NOLOAD 0x10
+#define D_RTLD_FIRST 0x100      /* dlsym looks in the library itself only: the handle's low bit */
 
 static void *d_dlopen(const char *path, int mode) {
     dl_error_set = 0;
@@ -179,7 +180,7 @@ static void *d_dlopen(const char *path, int mode) {
         if (img) dx_run_initializers();
     }
     pthread_mutex_unlock(&dl_lock);
-    if (img) return img;
+    if (img) return (char *)img + ((mode & D_RTLD_FIRST) != 0);
     /* System libraries and frameworks are implemented inside bitten. */
     if (!there && system_library(path)) {
         dx_log(1, "dlopen(%s) -> built-in shims", path);
@@ -202,8 +203,10 @@ static void *d_dlsym(void *handle, const char *symbol) {
     else if (handle == D_RTLD_DEFAULT || handle == D_RTLD_MAIN_ONLY || handle == &shim_handle || !handle)
         r = dx_global_lookup(name);
     else {
-        r = dx_handle_lookup(handle, name);
-        if (!r) r = dx_registry_lookup(name);
+        int first = (uintptr_t)handle & 1;
+        struct dx_image *img = (void *)((char *)handle - first);
+        r = first ? dx_image_lookup(img, name) : dx_handle_lookup(img, name);
+        if (!r && !first) r = dx_registry_lookup(name);
     }
     if (!r) {
         snprintf(dl_error, sizeof dl_error, "dlsym: symbol not found: %s", symbol);

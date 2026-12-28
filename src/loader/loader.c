@@ -421,12 +421,12 @@ void *dx_image_lookup(struct dx_image *img, const char *name) {
 
 /* dlsym on a handle: the image, then the libraries it was linked with,
  * nearest first. */
-void *dx_handle_lookup(struct dx_image *img, const char *name) {
+static void *lookup_in_graph(struct dx_image *img, int skip_first, const char *name) {
     struct dx_image *queue[MAX_IMAGES];
     int n = 0;
     queue[n++] = img;
     for (int i = 0; i < n; i++) {
-        void *r = dx_image_lookup(queue[i], name);
+        void *r = i || !skip_first ? dx_image_lookup(queue[i], name) : NULL;
         if (r) return r;
         for (int d = 0; d < queue[i]->ndeps; d++) {
             struct dx_image *dep = queue[i]->deps[d].img;
@@ -438,10 +438,14 @@ void *dx_handle_lookup(struct dx_image *img, const char *name) {
     return NULL;
 }
 
-/* RTLD_SELF and RTLD_NEXT: the images loaded from the caller's on, with it
- * or after it, then what bitten itself provides. */
+void *dx_handle_lookup(struct dx_image *img, const char *name) { return lookup_in_graph(img, 0, name); }
+
+/* RTLD_SELF and RTLD_NEXT: the caller's image (not for RTLD_NEXT) and its
+ * libraries, the images loaded after it, then what bitten itself provides. */
 void *dx_lookup_from(const void *caller, int skip_caller, const char *name) {
-    const struct dx_image *self = dx_image_for_address(caller, NULL, NULL);
+    struct dx_image *self = (struct dx_image *)dx_image_for_address(caller, NULL, NULL);
+    void *found = self ? lookup_in_graph(self, skip_caller, name) : NULL;
+    if (found) return found;
     int i = 0;
     while (self && i < nimages && images[i] != self) i++;
     for (i += self && skip_caller; i < nimages; i++) {
@@ -935,6 +939,13 @@ static int try_macho(const char *cand, char *out) {
     char buf[PATH_MAX];
     const char *p = dx_path(cand, buf, sizeof buf);
     if (access(p, R_OK) == 0 && dx_is_macho_file(p)) {
+        uint64_t off, size;
+        int fd = open(p, O_RDONLY | O_CLOEXEC), rc = fd < 0 ? -1 : find_slice(fd, &off, &size);
+        if (fd >= 0) close(fd);
+        if (rc) {
+            dx_log(1, "%s: no x86-64 slice", p);
+            return 0;
+        }
         if (!realpath(p, out)) snprintf(out, PATH_MAX, "%s", p);
         return 1;
     }
