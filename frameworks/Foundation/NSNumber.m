@@ -70,6 +70,20 @@ GET(integerValue, NSInteger, kCFNumberNSIntegerType)
     if (is_boolean(self)) return CFBooleanGetValue((__bridge CFBooleanRef)self);
     return CFNumberIsFloatType(CFN(self)) ? self.doubleValue != 0.0 : self.longLongValue != 0;
 }
+/* The number as the type -objCType names. */
+- (void)getValue:(void *)value {
+    long long integer = self.longLongValue;
+    double d = self.doubleValue;
+    float f = self.floatValue;
+    switch (*self.objCType) {
+    case 'c': memcpy(value, &integer, 1); break;
+    case 's': memcpy(value, &integer, 2); break;
+    case 'i': memcpy(value, &integer, 4); break;
+    case 'f': memcpy(value, &f, sizeof f); break;
+    case 'd': memcpy(value, &d, sizeof d); break;
+    default: memcpy(value, &integer, 8); break;
+    }
+}
 - (const char *)objCType {
     if (is_boolean(self)) return "c";
     switch (CFNumberGetType(CFN(self))) {

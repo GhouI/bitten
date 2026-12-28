@@ -2823,6 +2823,7 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #pragma clang assume_nonnull end
 
 #import <Foundation/NSAppleEvent.h>
+#import <Foundation/NSArchiver.h>
 #import <Foundation/NSAppleScript.h>
 #import <Foundation/NSNetService.h>
 #import <Foundation/NSNotificationQueue.h>

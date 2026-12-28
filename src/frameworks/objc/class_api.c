@@ -102,9 +102,15 @@ static size_t d_class_getInstanceSize(Class cls) {
     return (RW(cls)->instance_size + 7) & ~(size_t)7;
 }
 DX_FN(class_getInstanceSize);
-static int d_class_getVersion(Class cls) { (void)cls; return 0; }
+static int d_class_getVersion(Class cls) { return cls && class_realized(cls) ? RW(cls)->version : 0; }
 DX_FN(class_getVersion);
-static void d_class_setVersion(Class cls, int v) { (void)cls; (void)v; }
+static void d_class_setVersion(Class cls, int v) {
+    if (!cls) return;
+    pthread_mutex_lock(&dx_objc_lock);
+    if (!class_realized(cls)) realize_class(cls);
+    RW(cls)->version = v;
+    pthread_mutex_unlock(&dx_objc_lock);
+}
 DX_FN(class_setVersion);
 
 static Method d_class_getInstanceMethod(Class cls, SEL sel) {

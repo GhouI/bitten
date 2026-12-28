@@ -72,6 +72,7 @@ DX_FN(CFAttributedStringCreate);
 
 static struct cf_attributed *copy_of(const struct cf_attributed *src, bool mutable) {
     if (!src) return NULL;
+    if (!mutable && !src->mutable) return (struct cf_attributed *)d_CFRetain(src);
     struct cf_attributed *a = make(src->string, NULL, mutable);
     if (!a) return NULL;
     for (CFIndex i = 0; i < a->length; i++) {

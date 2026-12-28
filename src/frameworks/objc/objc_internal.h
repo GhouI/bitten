@@ -142,6 +142,7 @@ struct class_rw {
     void *(*os_retain)(void *);
     void (*os_release)(void *);
     pthread_t init_thread;
+    int version;
 };
 
 static inline struct class_rw *RW(Class c) {

@@ -85,7 +85,10 @@ static struct cf_data *d_CFDataCreateMutable(const void *allocator, CFIndex capa
 DX_FN(CFDataCreateMutable);
 
 static struct cf_data *d_CFDataCreateCopy(const void *allocator, const struct cf_data *d) {
-    return d ? d_CFDataCreate(allocator, d->bytes, d->length) : NULL;
+    if (!d) return NULL;
+    /* borrowed bytes may change or go */
+    if (!d->mutable && !d->release && d->base.allocator == cf_allocator(allocator)) return (struct cf_data *)d_CFRetain(d);
+    return d_CFDataCreate(allocator, d->bytes, d->length);
 }
 DX_FN(CFDataCreateCopy);
 
