@@ -769,27 +769,6 @@ NSString *NSAccessibilityActionDescription(NSString *action) { return NSAccessib
 
 /* ---- tables, screens and controls ---- */
 
-static const char k_drop_item, k_drop_child, k_drop_row, k_drop_op;
-@implementation NSTableView (BittenDrop)
-- (void)setDropRow:(NSInteger)row dropOperation:(NSUInteger)op {
-    put(self, &k_drop_row, @(row));
-    put(self, &k_drop_op, @(op));
-    self.needsDisplay = YES;
-}
-- (NSInteger)_bn_dropRow { return get(self, &k_drop_row) ? [get(self, &k_drop_row) integerValue] : -1; }
-- (NSUInteger)_bn_dropOperation { return [get(self, &k_drop_op) unsignedIntegerValue]; }
-@end
-@interface NSOutlineView (BittenDropRows)
-- (NSInteger)rowForItem:(id)item;
-@end
-@implementation NSOutlineView (BittenDrop)
-- (void)setDropItem:(id)item dropChildIndex:(NSInteger)index {
-    put(self, &k_drop_item, item);
-    put(self, &k_drop_child, @(index));
-    NSInteger row = item ? [self rowForItem:item] : -1;
-    [self setDropRow:index < 0 ? row : row + 1 + index dropOperation:index < 0 ? 0 : 1]; /* on the item, or above a child */
-}
-@end
 @implementation NSScreen (BittenSafeArea)
 - (NSEdgeInsets)safeAreaInsets { return NSEdgeInsetsMake(0, 0, 0, 0); }
 - (NSRect)auxiliaryTopLeftArea { return NSZeroRect; }

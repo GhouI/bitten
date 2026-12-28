@@ -5,6 +5,7 @@
 #import <AppKit/AppKitCore.h>
 #import <AppKit/AppKitCells.h>
 #import <AppKit/AppKitClasses.h>
+#import <AppKit/AppKitTable.h>
 #import <AppKit/AppKitLayout.h>
 #import <AppKit/AppKitSplit.h>
 #import <AppKit/AppKitDragging.h>
