@@ -305,6 +305,12 @@ static const void *d_LSCopyDefaultApplicationURLForContentType(const void *type,
     return no_application(error);
 }
 DX_FN(LSCopyDefaultApplicationURLForContentType);
+static const void *d_LSCopyApplicationURLsForBundleIdentifier(const void *identifier, struct cf_error **error) {
+    if (error) *error = NULL;
+    const void *app = identifier ? msg(workspace(), "URLForApplicationWithBundleIdentifier:", identifier) : NULL;
+    return app ? retained(msg(dx_objc_lookup_class("NSArray"), "arrayWithObject:", app)) : no_application(error);
+}
+DX_FN(LSCopyApplicationURLsForBundleIdentifier);
 static OSStatus d_LSGetApplicationForInfo(uint32_t type, uint32_t creator, const void *extension, uint32_t roles, void *ref, const void **url) {
     (void)type; (void)creator; (void)extension; (void)roles;
     if (ref) memset(ref, 0, 80);

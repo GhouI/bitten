@@ -653,6 +653,7 @@ static NSUInteger next_window_number = 1;
 @implementation NSWindow {
     NSColor *_backgroundColor;
     BNFrameView *_frameView;
+    BOOL _made; /* initWithContentRect:... is over */
 }
 - (NSView *)_bn_frameView { return _frameView; }
 @synthesize delegate = _delegate;
@@ -673,7 +674,9 @@ static NSUInteger next_window_number = 1;
     }
     if ((self = [super init])) {
         _styleMask = style;
-        _frame = [self frameRectForContentRect:rect];
+        /* Not the instance's own methods: subclasses that override them (Electron's)
+         * use what they only set up when this returns. */
+        _frame = [[self class] frameRectForContentRect:rect styleMask:style];
         _windowNumber = next_window_number++;
         _title = @"";
         _frameView = [[BNFrameView alloc] initWithFrame:NSMakeRect(0, 0, _frame.size.width, _frame.size.height)];
@@ -682,6 +685,7 @@ static NSUInteger next_window_number = 1;
         self.contentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, rect.size.width, rect.size.height)];
         if (!all_windows) all_windows = [NSMutableArray array];
         [all_windows addObject:self];
+        _made = YES;
     }
     return self;
 }
@@ -700,7 +704,7 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
 - (CGFloat)_titleBarHeight {
     CGFloat height = bn_title_bar_height(_styleMask);
     SEL content = @selector(contentRectForFrameRect:);
-    if (!height || class_getMethodImplementation(object_getClass(self), content) == class_getMethodImplementation([NSWindow class], content)) return height;
+    if (!height || !_made || class_getMethodImplementation(object_getClass(self), content) == class_getMethodImplementation([NSWindow class], content)) return height;
     CGFloat above = NSMaxY(_frame) - NSMaxY([self contentRectForFrameRect:_frame]);
     return MAX(0, MIN(above, height));
 }
@@ -736,7 +740,6 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
     if (old.superview == _frameView) [old removeFromSuperview];
     [old _setWindow:nil];
     old.nextResponder = nil;
-    NSRect c = [self contentRectForFrameRect:_frame];
     if (view) {
         /* below anything else in the frame view: views added there draw over it */
         if (view.superview != _frameView) [_frameView addSubview:view positioned:NSWindowBelow relativeTo:nil];
@@ -757,7 +760,7 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
  * bar's strip in a full-size-content window whose toolbar shows items
  * there (the area macOS keeps out of such content's safe area). */
 - (NSRect)_bn_contentViewFrame {
-    NSRect c = [self contentRectForFrameRect:_frame];
+    NSRect c = _made ? [self contentRectForFrameRect:_frame] : self._bn_clientRect;
     CGFloat strip = 0;
     if ((_styleMask & NSWindowStyleMaskTitled) && (_styleMask & NSWindowStyleMaskFullSizeContentView)) {
         NSToolbar *t = self.toolbar;

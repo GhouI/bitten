@@ -156,7 +156,7 @@ static void d_CFDataReplaceBytes(struct cf_data *d, CFRange range, const uint8_t
 }
 DX_FN(CFDataReplaceBytes);
 
-static void d_CFDataAppendBytes(struct cf_data *d, const uint8_t *bytes, CFIndex length) {
+void d_CFDataAppendBytes(struct cf_data *d, const uint8_t *bytes, CFIndex length) {
     if (d) d_CFDataReplaceBytes(d, (CFRange){d->length, 0}, bytes, length);
 }
 DX_FN(CFDataAppendBytes);

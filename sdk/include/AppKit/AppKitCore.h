@@ -88,6 +88,7 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
 - (void)viewDidMoveToSuperview;
 - (void)didAddSubview:(NSView *)view;
 - (void)willRemoveSubview:(NSView *)view;
+- (void)viewWillDraw;
 - (void)viewDidHide;
 - (void)viewDidUnhide;
 - (void)viewWillMoveToWindow:(nullable NSWindow *)window;

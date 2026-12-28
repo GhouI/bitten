@@ -70,7 +70,9 @@
     uintptr_t words[2] = {(uintptr_t)getpid(), (uintptr_t)element};
     return [NSData dataWithBytes:words length:sizeof words];
 }
-+ (void)setRemoteUIApp:(BOOL)remote {}
+static BOOL remote_app;
++ (void)setRemoteUIApp:(BOOL)remote { remote_app = remote; }
++ (BOOL)isRemoteUIApp { return remote_app; }
 + (void)registerRemoteUIProcessIdentifier:(int)pid {}
 + (void)unregisterRemoteUIProcessIdentifier:(int)pid {}
 - (instancetype)initWithRemoteToken:(NSData *)token {

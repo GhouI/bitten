@@ -38,7 +38,19 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, loop_key_destroy
 - (void)_bn_scheduleOn:(dispatch_queue_t)queue;
 @end
 
+/* A message -performSelector:target:argument:order:modes: has still to send. */
+@interface BNLoopMessage : NSObject {
+@public
+    SEL selector;
+    id target, argument;
+    NSUInteger order;
+}
+@end
+@implementation BNLoopMessage
+@end
+
 @implementation NSRunLoop {
+    NSMutableArray<BNLoopMessage *> *_messages; /* in the order to send them; locked by itself */
     dispatch_queue_t _queue;
     BOOL _isMain;
     NSString *_currentMode;
@@ -76,7 +88,10 @@ void _bn_runloop_note_nonsource(void) { [NSRunLoop currentRunLoop]->_nonsources+
 }
 
 - (instancetype)init {
-    if ((self = [super init])) _items = [BNLoopItems new];
+    if ((self = [super init])) {
+        _items = [BNLoopItems new];
+        _messages = [NSMutableArray array];
+    }
     return self;
 }
 - (dispatch_queue_t)_bn_queue { return _queue; }
@@ -93,9 +108,41 @@ void _bn_runloop_note_nonsource(void) { [NSRunLoop currentRunLoop]->_nonsources+
 - (void)performInModes:(NSArray<NSRunLoopMode> *)modes block:(void (^)(void))block { dispatch_async(_queue, block); }
 - (void)performSelector:(SEL)selector target:(id)target argument:(id)arg order:(NSUInteger)order
                   modes:(NSArray<NSRunLoopMode> *)modes {
-    dispatch_async(_queue, ^{
-        ((void (*)(id, SEL, id))objc_msgSend)(target, selector, arg);
-    });
+    BNLoopMessage *message = [BNLoopMessage new];
+    message->selector = selector;
+    message->target = target;
+    message->argument = arg;
+    message->order = order;
+    @synchronized(_messages) {
+        NSUInteger i = _messages.count;
+        while (i && _messages[i - 1]->order > order) i--;
+        [_messages insertObject:message atIndex:i];
+    }
+    dispatch_async(_queue, ^{ [self _bn_sendMessage]; });
+}
+/* One task per message, each sending the first there is: cancelled ones
+ * leave tasks with nothing to do. */
+- (void)_bn_sendMessage {
+    BNLoopMessage *message;
+    @synchronized(_messages) {
+        message = _messages.firstObject;
+        if (message) [_messages removeObjectAtIndex:0];
+    }
+    if (message) ((void (*)(id, SEL, id))objc_msgSend)(message->target, message->selector, message->argument);
+}
+- (void)_bn_cancelMessages:(BOOL (^)(BNLoopMessage *))matches {
+    @synchronized(_messages) {
+        for (NSUInteger i = _messages.count; i-- > 0;)
+            if (matches(_messages[i])) [_messages removeObjectAtIndex:i];
+    }
+}
+- (void)cancelPerformSelector:(SEL)selector target:(id)target argument:(id)arg {
+    [self _bn_cancelMessages:^BOOL(BNLoopMessage *m) {
+        return m->selector == selector && m->target == target && (m->argument == arg || [m->argument isEqual:arg]);
+    }];
+}
+- (void)cancelPerformSelectorsWithTarget:(id)target {
+    [self _bn_cancelMessages:^BOOL(BNLoopMessage *m) { return m->target == target; }];
 }
 
 - (void)_bn_wake { dispatch_async(_queue, ^{ _bn_runloop_note_nonsource(); }); }

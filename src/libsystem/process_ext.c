@@ -215,3 +215,17 @@ static void big_atomic_load(size_t size, const void *from, void *to, int order) 
 DX_EXPORT("___atomic_load", big_atomic_load);
 static void big_atomic_store(size_t size, void *to, const void *from, int order) { locked_copy(to, from, size); }
 DX_EXPORT("___atomic_store", big_atomic_store);
+
+/* A system call into the kernel's security policies. Programs ask AMFI what
+ * dyld would let them do: everything, as for a program without a hardened
+ * runtime. No other policy is here. */
+static int d___sandbox_ms(const char *policy, int call, void *argument) {
+    enum { DYLD_POLICY_SELF = 0x60, UNRESTRICTED = 0x5f };
+    if (policy && !strcmp(policy, "AMFI") && call == DYLD_POLICY_SELF && argument) {
+        *(uint64_t *)argument = UNRESTRICTED;
+        return 0;
+    }
+    errno = ENOSYS;
+    return DX_RET(-1);
+}
+DX_FN(__sandbox_ms);

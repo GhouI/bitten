@@ -87,18 +87,13 @@ static NSString *normalized(NSString *s, int form) {
 - (NSURL *)fileReferenceURL { return self.isFileURL && [self checkResourceIsReachableAndReturnError:NULL] ? self : nil; }
 @end
 
-/* -performSelector:target:argument:order:modes: messages are the target's
- * to cancel here, as delayed ones are. */
-@implementation NSRunLoop (BittenCancel)
-- (void)cancelPerformSelectorsWithTarget:(id)target { [NSObject cancelPreviousPerformRequestsWithTarget:target]; }
-@end
-
 extern CFStringRef CFLocaleCreateCanonicalLanguageIdentifierFromString(CFAllocatorRef allocator, CFStringRef string);
 @implementation NSLocale (BittenCanonical)
 + (NSString *)canonicalLanguageIdentifierFromString:(NSString *)string {
     return (__bridge_transfer NSString *)CFLocaleCreateCanonicalLanguageIdentifierFromString(NULL, (__bridge CFStringRef)string);
 }
 @end
+
 extern void *malloc_default_zone(void);
 void *NSDefaultMallocZone(void) { return malloc_default_zone(); }
 

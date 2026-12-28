@@ -34,7 +34,7 @@ enum cf_type {
     CF_SEC_CODE, CF_SEC_TRANSFORM, CF_SEC_ACCESS_CONTROL, CF_SSL_CONTEXT, CF_SEC_KEYCHAIN_ITEM,
 
     /* ImageIO (coregraphics/imagesource.c) */
-    CF_CG_IMAGE_SOURCE,
+    CF_CG_IMAGE_SOURCE, CF_CG_IMAGE_DESTINATION, CF_CG_CONSUMER,
     /* Carbon Pasteboard Manager (carbon/pasteboard.c) */
     CF_PASTEBOARD,
     CF_READ_STREAM,
@@ -191,6 +191,7 @@ const void *cf_locale_value(const struct cf_string *identifier, const struct cf_
 struct cf_data *d_CFDataCreate(const void *, const uint8_t *, CFIndex);
 const uint8_t *d_CFDataGetBytePtr(const struct cf_data *);
 CFIndex d_CFDataGetLength(const struct cf_data *);
+void d_CFDataAppendBytes(struct cf_data *, const uint8_t *, CFIndex);
 
 struct cf_callbacks {
     CFIndex version;

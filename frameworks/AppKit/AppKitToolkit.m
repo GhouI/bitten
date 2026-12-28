@@ -436,6 +436,30 @@ NSNotificationName const NSComboBoxSelectionIsChangingNotification = @"NSComboBo
 NSNotificationName const NSComboBoxWillPopUpNotification = @"NSComboBoxWillPopUpNotification";
 NSNotificationName const NSComboBoxWillDismissNotification = @"NSComboBoxWillDismissNotification";
 
+@interface NSComboBoxCell : NSTextFieldCell
+@end
+static NSRect combo_button(NSRect frame) {
+    CGFloat w = fmin(18, frame.size.width);
+    return NSMakeRect(NSMaxX(frame) - w - 1, frame.origin.y + 1, w, fmax(0, frame.size.height - 2));
+}
+static void draw_combo_button(NSRect frame, BOOL flipped, BOOL enabled, BOOL pressed) {
+    NSRect r = combo_button(frame);
+    NSColor *fill = enabled ? [NSColor controlAccentColor] : [NSColor quaternaryLabelColor];
+    [(pressed ? [fill blendedColorWithFraction:0.2 ofColor:NSColor.blackColor] ?: fill : fill) setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:r xRadius:4 yRadius:4] fill];
+    CGFloat x = NSMidX(r), y = NSMidY(r), down = flipped ? 1 : -1;
+    NSBezierPath *arrow = [NSBezierPath bezierPath];
+    [arrow moveToPoint:NSMakePoint(x - 3.5, y - down * 1.5)];
+    [arrow lineToPoint:NSMakePoint(x, y + down * 2)];
+    [arrow lineToPoint:NSMakePoint(x + 3.5, y - down * 1.5)];
+    [[NSColor whiteColor] setStroke];
+    arrow.lineWidth = 1.5;
+    [arrow stroke];
+}
+
+@interface NSControl (BittenDefaultCell)
++ (Class)_bn_defaultCellClass;
+@end
 @interface NSComboBox : NSTextField
 @property BOOL usesDataSource, completes, hasVerticalScroller, buttonBordered;
 @property (nullable, weak) id dataSource;
@@ -510,24 +534,14 @@ NSNotificationName const NSComboBoxWillDismissNotification = @"NSComboBoxWillDis
 - (void)noteNumberOfItemsChanged { self.needsDisplay = YES; }
 - (void)scrollItemAtIndexToTop:(NSInteger)i {}
 - (void)scrollItemAtIndexToVisible:(NSInteger)i {}
-- (NSRect)_bn_button {
-    NSRect b = self.bounds;
-    CGFloat w = fmin(18, b.size.width);
-    return NSMakeRect(NSMaxX(b) - w - 1, b.origin.y + 1, w, fmax(0, b.size.height - 2));
++ (Class)_bn_defaultCellClass {
+    Class usual = [super _bn_defaultCellClass];
+    return usual == [NSTextFieldCell class] ? (Class)[NSComboBoxCell class] : usual;
 }
+- (NSRect)_bn_button { return combo_button(self.bounds); }
 - (void)drawRect:(NSRect)dirty {
     [super drawRect:dirty];
-    NSRect r = self._bn_button;
-    [[NSColor controlAccentColor] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:r xRadius:4 yRadius:4] fill];
-    CGFloat x = NSMidX(r), y = NSMidY(r), down = self.isFlipped ? 1 : -1;
-    NSBezierPath *arrow = [NSBezierPath bezierPath];
-    [arrow moveToPoint:NSMakePoint(x - 3.5, y - down * 1.5)];
-    [arrow lineToPoint:NSMakePoint(x, y + down * 2)];
-    [arrow lineToPoint:NSMakePoint(x + 3.5, y - down * 1.5)];
-    [[NSColor whiteColor] setStroke];
-    arrow.lineWidth = 1.5;
-    [arrow stroke];
+    draw_combo_button(self.bounds, self.isFlipped, self.isEnabled, NO);
 }
 - (void)_bn_choose:(NSMenuItem *)item {
     [self selectItemAtIndex:item.tag];
@@ -553,9 +567,24 @@ NSNotificationName const NSComboBoxWillDismissNotification = @"NSComboBoxWillDis
     [center postNotificationName:NSComboBoxWillDismissNotification object:self];
 }
 @end
-@interface NSComboBoxCell : NSTextFieldCell
-@end
-@implementation NSComboBoxCell
+/* Qt draws combo boxes with the cell alone, and presses its button through
+ * the private _buttonCell. */
+@implementation NSComboBoxCell {
+    NSButtonCell *_button;
+}
+- (NSButtonCell *)_buttonCell {
+    if (!_button) _button = [[NSButtonCell alloc] initTextCell:@""];
+    return _button;
+}
+- (void)drawWithFrame:(NSRect)frame inView:(NSView *)view {
+    [super drawWithFrame:frame inView:view];
+    draw_combo_button(frame, NSGraphicsContext.currentContext.isFlipped, self.isEnabled, _button.isHighlighted);
+}
+- (NSRect)drawingRectForBounds:(NSRect)bounds {
+    NSRect r = [super drawingRectForBounds:bounds];
+    r.size.width = fmax(0, r.size.width - combo_button(bounds).size.width);
+    return r;
+}
 @end
 
 /* ---- the font panel and the colour sampler ---- */

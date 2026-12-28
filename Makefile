@@ -210,7 +210,7 @@ $(BUILD)/tests/metal/%: tests/metal/%.m $(METAL) $(wildcard sdk/include/*/*.h)
 # ---- small Objective-C frameworks ----------------------------------------------
 # Each of OBJC_FWS is frameworks/NAME/*.m over Foundation, built into
 # NAME.framework/Versions/A/NAME; tests/media links them all.
-OBJC_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLookUI MediaPlayer AVFoundation StoreKit
+OBJC_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLookUI Quartz MediaPlayer AVFoundation StoreKit
 # What else one links (WebKit's views are AppKit views).
 OBJC_FW_EXTRA_WebKit = $(APPKIT)
 OBJC_FW_EXTRA_QuickLookUI = $(APPKIT)
@@ -218,6 +218,9 @@ OBJC_FW_EXTRA_MediaPlayer = $(APPKIT)
 OBJC_FW_EXTRA_AVFoundation = $(call objc_fw_lib,AVFAudio) $(call objc_fw_lib,QuartzCore)
 # AVFoundation is also how programs link the audio classes.
 OBJC_FW_FLAGS_AVFoundation = -reexport_library $(call objc_fw_lib,AVFAudio)
+# Quartz is an umbrella; of what it covers, the preview panel is here.
+OBJC_FW_EXTRA_Quartz = $(call objc_fw_lib,QuickLookUI)
+OBJC_FW_FLAGS_Quartz = -reexport_library $(call objc_fw_lib,QuickLookUI)
 objc_fw_lib = $(FW_ROOT)/System/Library/Frameworks/$(1).framework/Versions/A/$(1)
 objc_fw_objs = $(patsubst frameworks/$(1)/%.m,$(BUILD)/fw/$(1)/%.o,$(wildcard frameworks/$(1)/*.m))
 OBJC_FW_LIBS := $(if $(HAVE_MACHO),$(foreach f,$(OBJC_FWS),$(call objc_fw_lib,$(f))))
