@@ -4,6 +4,32 @@ bitten runs x86-64 macOS programs as Linux processes, including inside
 Docker. [ARCHITECTURE.md](ARCHITECTURE.md) explains how the layers fit
 together; [NEXT.md](NEXT.md) is the handoff for the next change.
 
+## What bitten is for
+
+One layer that any macOS program is loaded into, not compatibility written
+program by program. Fix what macOS does, never what one program needs: no
+checks of a program's name, and no answers chosen to steer one. The programs
+in `tests/compat/queue.json` are test cases, and progress is counted per
+library ([README](../README.md#progress), `tools/library-coverage.py`).
+
+## Next large piece: Metal on the graphics card
+
+Metal is drawn on the processor. The plan is a translation layer from Metal
+to Vulkan, which reaches the GPU through the Linux driver:
+
+1. **Device, memory and queues.** `MTLDevice`, buffers, textures and command
+   buffers over a Vulkan device, answering with what the real GPU can do.
+2. **Shaders.** `tools/metal` already reads Metal source and AIR; it has to
+   produce SPIR-V beside today's x86-64 code.
+3. **Render and compute encoders** as Vulkan pipelines, passes and barriers.
+4. **Presenting** a drawable without copying it through the processor.
+
+The processor renderer stays for machines without a GPU, such as CI, where
+the two can also be compared picture by picture. Two answers in
+`frameworks/Metal/MetalDevice.m` go away with it, because they follow one
+program's needs and not macOS: the maker in the device's name, and having no
+device for a program that shares frames between OpenGL and Metal.
+
 ## Yardstick: beyond binding imports
 
 At `b034ee1`, `mrun --check` found **zero missing required imports**
@@ -49,7 +75,7 @@ in-flight fixes are not counted as shipped.
 | CoreGraphics, CoreText, ImageIO and asset catalogs | CPU bitmap drawing, paths, gradients, TrueType glyphs, PNG and baseline JPEG; named bitmap and atlas renditions from `Assets.car` | No full text shaping or PDF/SVG catalog rendering |
 | QuartzCore and AppKit | Layer trees, window bitmaps, controls, text, menus, panels and Auto Layout; browser or X11 display and input | Drawing a sublayer works; compositing a view's own backing-layer contents is a separate gap |
 | OpenGL | Legacy and core contexts to 4.1, CGL, GLU, `NSOpenGLContext` and `NSOpenGLView` on the host's EGL | Frames are read back and drawn into the window, so a large view costs a copy per frame; no `CAOpenGLLayer`, and no textures shared with Metal |
-| Metal | Memory-backed buffers and textures, supported AIR vertex/fragment shaders, triangle rasterisation, blending and drawable presentation | Software only; no compute encoder, and no compiling Metal source at run time, which Blender 4 and later depend on. Off-screen rendering and visible presentation are separate milestones |
+| Metal | Memory-backed buffers and textures, AIR and Metal source compiled at run time, vertex, fragment and compute shaders, triangle rasterisation, blending and drawable presentation | Drawn on the processor, not the GPU; no tessellation, ray tracing, mesh shaders or compressed textures. Off-screen rendering and visible presentation are separate milestones |
 | SwiftUI, Combine and Observation | A hosted view graph, layout, controls, state and environment drive real AppKit windows | View coverage, layout fidelity and runtime stability remain incomplete |
 | Other app frameworks | Network connections/listeners over sockets, CryptoKit hashing and keys, Swift Charts marks, AppIntents declarations | Frameworks differ in scope: for example, no Secure Enclave or system service to invoke intents |
 

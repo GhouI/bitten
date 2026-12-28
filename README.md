@@ -17,11 +17,69 @@ in this repository or in the image.
 
 ## Progress
 
-![Target app imports still missing](https://raw.githubusercontent.com/GhouI/bitten/progress/progress.svg)
+![Share of the macOS libraries implemented](docs/progress/coverage.svg)
 
-Redrawn after every change to `main` by `tools/progress-update.sh` (measured
-with `mrun --check` on a local copy of App.dmg; only counts are published, on
-the [`progress`](https://github.com/GhouI/bitten/tree/progress) branch).
+bitten is one layer for every program, not a port of particular ones: a
+Mac program is loaded unmodified and finds the macOS libraries it expects.
+So progress is counted per library. The table takes every function, class
+and constant that the real programs in `tests/compat/queue.json` import from
+macOS, plug-ins and helpers included, and asks how many bitten implements.
+
+<!-- library-coverage:start -->
+**7,546 of the 8,901 macOS functions, classes and constants that 27 real programs import are implemented (84.7%).**
+
+| Library | Implemented | Of those imported |
+| --- | ---: | ---: |
+| libSystem (C library, threads, files, dispatch) | 90.9% | 1,352 / 1,486 |
+| Objective-C runtime | 95.6% | 109 / 114 |
+| C++ runtime and standard library | 99.8% | 803 / 804 |
+| Swift runtime, standard library and overlays | 97.7% | 1,176 / 1,203 |
+| CoreFoundation | 93.2% | 453 / 486 |
+| Foundation | 96.4% | 190 / 197 |
+| AppKit | 93.9% | 703 / 748 |
+| SwiftUI and Combine | 93.4% | 316 / 338 |
+| CoreGraphics, CoreText, ImageIO | 90.2% | 721 / 799 |
+| QuartzCore, CoreImage | 73.8% | 48 / 65 |
+| Metal | 44.8% | 22 / 49 |
+| OpenGL | 99.3% | 147 / 148 |
+| Audio (CoreAudio, AudioToolbox, CoreMIDI, OpenAL) | 88.1% | 179 / 203 |
+| Video (AVFoundation, CoreMedia, CoreVideo, VideoToolbox) | 71.2% | 381 / 535 |
+| Security, CommonCrypto, CryptoKit | 77.6% | 184 / 237 |
+| Networking (CFNetwork, Network, SystemConfiguration) | 91.7% | 167 / 182 |
+| CoreServices and Carbon | 78.4% | 208 / 265 |
+| IOKit | 99.0% | 103 / 104 |
+| WebKit and JavaScriptCore | 70.5% | 12 / 17 |
+| Open-source libraries macOS ships (zlib, ncurses, CUPS, ...) | 18.1% | 71 / 391 |
+| Everything else | 37.9% | 201 / 530 |
+<!-- library-coverage:end -->
+
+How to read it:
+
+- **It is a sample, not all of macOS.** Something no program in the queue
+  imports is not counted, so new programs can add to the right-hand column.
+- **Implemented means there is a definition to bind to**, not that every
+  detail behaves as on a Mac. Importing an Objective-C class counts once,
+  whatever number of its methods work.
+- **A missing import rarely stops a program from opening.** It stops it
+  when, and if, it is called.
+
+`tools/library-coverage.py` measures it (see [Tests](#tests));
+[docs/progress/coverage.csv](docs/progress/coverage.csv) has each library
+on its own.
+
+### What is left
+
+1. **Metal on the graphics card.** Metal is drawn on the processor today, so
+   it is slow: about 1.6 frames a second in Blender 4.2 on four cores. It is
+   to be translated to Vulkan, which reaches the real GPU through Linux's
+   own drivers. OpenGL already uses the host's driver.
+2. **The low rows above:** printing (CUPS), ncurses, parts of video,
+   Security and Accelerate, and frameworks with nothing yet, such as Vision,
+   GameController and CoreBluetooth.
+3. **A JavaScript engine** behind JavaScriptCore and WebKit. Scripts do not
+   run today.
+4. **Behaviour behind the names:** drawing and layout faults, and methods no
+   test has reached.
 
 ## What works today
 
@@ -40,42 +98,36 @@ the [`progress`](https://github.com/GhouI/bitten/tree/progress) branch).
 | CoreGraphics, CoreText, ImageIO | Runs for drawing, paths, gradients, text layout with real font files, PNG and JPEG |
 | Windows on screen | A browser page served by `mrun` (default http://localhost:7681), or X11 windows; both accept mouse and keyboard input |
 | OpenGL | Runs up to 4.1, with CGL, GLU and `NSOpenGLView`, on the Linux machine's own OpenGL (needs `libEGL.so.1`, from Mesa or a GPU driver) |
-| Metal | A software device compiles Metal source and compiled Metal libraries for x86-64, and draws and computes on the CPU. It renders the target app's terminal frames and Blender 4's windows. Missing: tessellation, ray tracing, mesh shaders, compressed textures; multisampled edges are not smoothed |
+| Metal | Runs, on the processor only: shaders from compiled libraries and from source, render and compute passes, textures, drawables. No GPU yet, and no tessellation, ray tracing, mesh shaders, compressed textures or smoothed multisampling |
+| OpenGL | Runs on the host's driver through EGL (the GPU where there is one), legacy and core contexts up to 4.1; each finished frame is copied into the window |
 | Asset catalogs | AppKit and SwiftUI read named bitmap images from `Assets.car` (the main bundle's and package resource bundles'), including packed atlases and banded deepmap2 bitmaps. Vector renditions are not drawn |
 | launchd | Emulated: `launchctl` bootstrap/bootout/kickstart/print/list work against a job table |
 | Objective-C and C++ exceptions | Runs: throw, catch, rethrow, cleanups, `exception_ptr`, through Mach-O and host frames |
-| C++ standard library | Runs: strings, streams, files, locales, number, money and time parsing, `<regex>` support, `system_error`. Missing: `filesystem`, `pmr`, floating-point `to_chars` |
+| C++ standard library | Runs: strings, streams, files, locales, number, money and time parsing, `<regex>` support, `system_error`, `filesystem`. Missing: `pmr`, floating-point `to_chars` |
 | arm64-only binaries | No: x86-64 slices only (universal binaries are fine) |
-| APFS-formatted disk images | Not yet: HFS+ images only |
+| Disk images | HFS+, HFSX and APFS volumes. Not encrypted or segmented images |
 
-### The target app
+### Programs it is checked with
 
-The project's yardstick is a real terminal app shipped as a `.dmg` (called
-`App.dmg`, "the target app", below). Its two programs stand like this:
+`tests/compat/queue.json` lists 30 entries across AppKit, Qt, wxWidgets, SDL,
+OpenGL, Metal, Electron, Java and command-line programs, among them VLC,
+HandBrake, Audacity, Blender, Wireshark, Obsidian and DBeaver. In the last
+full run (2026-12-28) 29 opened a usable window or gave the right output; the
+thirtieth, qBittorrent, could not be downloaded that time and was checked by
+hand. They are test cases: bitten has no code that asks which program is
+running.
 
-| Program in the bundle | What it is | Status |
-| --- | --- | --- |
-| `Contents/Helpers/Server.app/Contents/MacOS/app-server` | The app's server and CLI (Go, cgo, SQLite) | **Runs unmodified.** Server, sessions, terminals, shells, `send`, `capture`, the control API |
-| `Contents/MacOS/App` | The window: SwiftUI + AppKit + Metal | **Runs end to end.** The workspace with live terminal panes (Metal), tabs, splits, the command palette, menus and every Settings page; starts its server through bitten's `launchctl` and connects to it. No missing required imports (80 unbound weak imports) |
+"Opens" is not "every feature works". Known gaps: sign-in pages and plug-ins
+that need JavaScript, printing, and some controls that draw wrongly.
 
-The app's terminal *engine* can also be used on its own, without the
-window. Replace `appcli` with the bundled CLI's name:
+The first yardstick, a terminal app (SwiftUI, AppKit and Metal, with a Go
+server), also runs end to end, with no required import missing. Its engine
+can be used without the window; replace `appcli` with the bundled CLI's name:
 
 ```
 APP_DMG=/path/to/App.dmg APPCLI=appcli docker compose -f examples/mac-terminal/compose.yaml up
 # open http://localhost:7680
 ```
-
-That page is a small viewer belonging to bitten: it shows the screen with
-`appcli capture` and types with `appcli send` (`appcli` stands for the app's
-command-line program), both served by the unmodified macOS binary.
-
-### What is next
-
-The app runs; what remains is mostly speed. A SwiftUI host still rebuilds
-its whole tree when its state changes (a Settings page switch costs
-roughly 0.1-0.3 s of CPU), so incremental re-evaluation is the next large
-step. See [docs/NEXT.md](docs/NEXT.md).
 
 ## Using it
 
@@ -185,6 +237,11 @@ the imports bitten lacks, launches the program with no desktop and writes its
 output, errors, a screenshot and a verdict per app, and a summary that groups
 the failures by cause. `tools/dmg-compat VLC` runs one app;
 `tools/dmg-compat --help` describes the queue format.
+
+`tools/library-coverage.py --out docs/progress --readme README.md` measures the
+libraries again and rewrites the chart and table above, from the same images
+(about 3 GB to download, 10 GB on disk). `--missing` lists what is not there,
+most wanted first, and `--verify` compares the count with what the loader binds.
 
 The tests are real Mach-O programs. C tests are compiled for
 `x86_64-apple-macos` against hand-written declarations and linked with LLVM's
