@@ -15,6 +15,14 @@ extern NSString *const NSPlainTextDocumentType, *const NSDocumentTypeDocumentAtt
 - (void)setSendsWholeSearchString:(BOOL)b;
 @end
 
+@interface Placed : NSView
+@property NSMutableArray *told;
+@end
+@implementation Placed
+- (void)viewWillMoveToSuperview:(NSView *)view { [self.told addObject:view ? @"will" : @"will leave"]; }
+- (void)viewDidMoveToSuperview { [self.told addObject:self.superview ? @"did" : @"did leave"]; }
+@end
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -45,6 +53,22 @@ int main(void) {
         CHECK([search sendsWholeSearchString]);
         search.stringValue = @"word";
         CHECK([[search.cell stringValue] isEqual:@"word"]);
+        /* a text view fills its scroll view, and follows it */
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+        NSTextView *line = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 10)];
+        line.verticallyResizable = YES;
+        line.autoresizingMask = NSViewWidthSizable;
+        scroll.documentView = line;
+        CHECK(line.frame.size.height == scroll.contentView.bounds.size.height);
+        line.string = @"one line";
+        CHECK(line.frame.size.height == scroll.contentView.bounds.size.height);
+        [scroll setFrameSize:NSMakeSize(300, 180)];
+        CHECK(line.frame.size.height == scroll.contentView.bounds.size.height && line.frame.size.height > 150);
+        Placed *placed = [[Placed alloc] initWithFrame:NSZeroRect];
+        placed.told = [NSMutableArray array];
+        [scroll addSubview:placed];
+        [placed removeFromSuperview];
+        CHECK([placed.told isEqual:(@[@"will", @"did", @"will leave", @"did leave"])]);
         puts("classic text: ok");
     }
     return 0;

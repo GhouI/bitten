@@ -572,12 +572,27 @@ static NSTextInputContext *current_context;
     [self scrollRectToVisible:line];
 }
 /* Grows or shrinks to the text when resizable. */
+/* In a scroll view the text is never smaller than what shows of it, so a
+ * click below the last line still lands in it. */
 - (void)sizeToFit {
     NSRect used = [_layoutManager usedRectForTextContainer:_container];
     NSRect f = self.frame;
-    if (_vResizable) f.size.height = MIN(_maxSize.height, MAX(_minSize.height, used.size.height + 2 * _inset.height));
-    if (_hResizable) f.size.width = MIN(_maxSize.width, MAX(_minSize.width, used.size.width + 2 * _inset.width));
+    NSSize least = _minSize;
+    if ([self.superview isKindOfClass:[NSClipView class]]) {
+        NSSize shown = self.superview.bounds.size;
+        least = NSMakeSize(MAX(least.width, shown.width), MAX(least.height, shown.height));
+    }
+    if (_vResizable) f.size.height = MIN(_maxSize.height, MAX(least.height, used.size.height + 2 * _inset.height));
+    if (_hResizable) f.size.width = MIN(_maxSize.width, MAX(least.width, used.size.width + 2 * _inset.width));
     if (!NSEqualRects(f, self.frame)) self.frame = f;
+}
+- (void)resizeWithOldSuperviewSize:(NSSize)old {
+    [super resizeWithOldSuperviewSize:old];
+    if ([self.superview isKindOfClass:[NSClipView class]]) [self sizeToFit];
+}
+- (void)viewDidMoveToSuperview {
+    [super viewDidMoveToSuperview];
+    if ([self.superview isKindOfClass:[NSClipView class]]) [self sizeToFit];
 }
 - (void)setFrame:(NSRect)f {
     [super setFrame:f];
