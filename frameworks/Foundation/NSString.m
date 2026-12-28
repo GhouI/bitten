@@ -181,7 +181,11 @@ static void check_range(NSString *s, NSRange range, const char *what) {
 }
 - (BOOL)canBeConvertedToEncoding:(NSStringEncoding)e { return [self dataUsingEncoding:e] != nil; }
 
-- (id)copyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFStringCreateCopy(NULL, CFS(self)); }
+- (id)copyWithZone:(NSZone *)zone {
+    static Class literal;
+    if (!literal) literal = objc_getClass("__NSCFConstantString");
+    return object_getClass(self) == literal ? self : (__bridge_transfer id)CFStringCreateCopy(NULL, CFS(self));
+}
 - (id)mutableCopyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFStringCreateMutableCopy(NULL, 0, CFS(self)); }
 - (NSString *)description { return self; }
 
@@ -690,5 +694,4 @@ static NSString *strip_trailing_slashes(NSString *s) {
     }
     return count;
 }
-- (id)copyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFStringCreateCopy(NULL, CFS(self)); }
 @end

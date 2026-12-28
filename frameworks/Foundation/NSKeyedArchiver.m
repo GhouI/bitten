@@ -180,10 +180,10 @@ static BOOL is_plain(id o) {
 /* The class an object archives as: the public collection or string
  * class rather than its private concrete one. */
 static Class archive_class(id o) {
-    if ([o isKindOfClass:[NSMutableArray class]] && ![o isKindOfClass:[NSArray class]]) return [NSArray class];
-    if ([o isKindOfClass:[NSArray class]]) return [o isKindOfClass:[NSMutableArray class]] ? [NSMutableArray class] : [NSArray class];
-    if ([o isKindOfClass:[NSDictionary class]]) return [o isKindOfClass:[NSMutableDictionary class]] ? [NSMutableDictionary class] : [NSDictionary class];
-    if ([o isKindOfClass:[NSSet class]]) return [o isKindOfClass:[NSMutableSet class]] ? [NSMutableSet class] : [NSSet class];
+    /* what cannot change is its own copy */
+    if ([o isKindOfClass:[NSArray class]]) return [o copy] == o ? [NSArray class] : [NSMutableArray class];
+    if ([o isKindOfClass:[NSDictionary class]]) return [o copy] == o ? [NSDictionary class] : [NSMutableDictionary class];
+    if ([o isKindOfClass:[NSSet class]]) return [o copy] == o ? [NSSet class] : [NSMutableSet class];
     if ([o isKindOfClass:[NSDate class]]) return [NSDate class];
     if ([o isKindOfClass:[NSURL class]]) return [NSURL class];
     return [o classForCoder];
