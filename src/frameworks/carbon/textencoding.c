@@ -19,7 +19,7 @@ typedef int32_t OSStatus;
 enum {
     noErr = 0, paramErr = -50, memFullErr = -108,
     kTECCorruptConverterErr = -8748, kTECNoConversionPathErr = -8749, kTECPartialCharErr = -8753,
-    kTECUnmappableElementErr = -8754, kTECOutputBufferFullStatus = -8785,
+    kTECUnmappableElementErr = -8754, kTextMalformedInputErr = -8739, kTECOutputBufferFullStatus = -8785,
     kLocalesBufferTooSmallErr = -30001,
 };
 #define BASE(e) ((e) & 0xffff)
@@ -82,8 +82,28 @@ static OSStatus d_TECDisposeConverter(struct converter *c) {
 }
 DX_FN(TECDisposeConverter);
 
+/* Whether bytes CFString would not read are the start of a character that
+ * more input may complete, rather than ones no input can. */
+static bool cut_off(uint32_t encoding, const uint8_t *b, CFIndex n) {
+    if (BASE(encoding) == 0x100) {
+        switch (FORMAT(encoding)) {
+        case 2: { /* UTF-8 */
+            CFIndex whole = b[0] >= 0xc2 && b[0] < 0xe0 ? 2 : b[0] >= 0xe0 && b[0] < 0xf0 ? 3 : b[0] >= 0xf0 && b[0] < 0xf5 ? 4 : 0;
+            for (CFIndex i = 1; i < n; i++)
+                if ((b[i] & 0xc0) != 0x80) return false;
+            return n < whole;
+        }
+        case 0: case 4: case 5: /* UTF-16: half a unit, or the first of a pair */
+            return n == 1 || (b[FORMAT(encoding) == 4 ? 0 : 1] & 0xfc) == 0xd8;
+        default: return n < 4; /* UTF-32 */
+        }
+    }
+    return b[0] > 0x80 && b[0] < 0xff;
+}
+
 /* Converts all of the input, or, when the output has no room for that,
- * nothing. A character cut off at the end of the input is left unread. */
+ * nothing. A character cut off at the end of the input, or bytes there that
+ * are no character, are left unread. */
 static OSStatus d_TECConvertText(struct converter *c, const uint8_t *in, CFIndex in_len, CFIndex *in_read, uint8_t *out,
                                  CFIndex out_len, CFIndex *out_written) {
     if (!c) return kTECCorruptConverterErr;
@@ -95,10 +115,11 @@ static OSStatus d_TECConvertText(struct converter *c, const uint8_t *in, CFIndex
         if ((s = CALL(const void *, CFStringCreateWithBytes, (const void *, const uint8_t *, CFIndex, uint32_t, Boolean))(
                  NULL, in, used, c->in, 0)))
             break;
-    if (!s) return kTECUnmappableElementErr;
+    if (!s) return kTextMalformedInputErr;
+    OSStatus rest = used == in_len ? noErr : cut_off(c->in, in + used, in_len - used) ? kTECPartialCharErr : kTextMalformedInputErr;
     if (!used && in_len) {
         d_CFRelease(s);
-        return in_len < 4 ? kTECPartialCharErr : kTECUnmappableElementErr;
+        return rest;
     }
     if (c->form >= 0) {
         void *m = CALL(void *, CFStringCreateMutableCopy, (const void *, CFIndex, const void *))(NULL, 0, s);
@@ -116,7 +137,7 @@ static OSStatus d_TECConvertText(struct converter *c, const uint8_t *in, CFIndex
     else {
         get(s, (CFRange){0, n}, c->out, 0, 0, out, out_len, out_written);
         *in_read = used;
-        if (used < in_len) status = kTECPartialCharErr;
+        status = rest;
     }
     d_CFRelease(s);
     return status;

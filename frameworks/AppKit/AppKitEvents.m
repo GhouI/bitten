@@ -61,7 +61,12 @@ static const char kTrackingAreaKey, kInsideKey, kTrackingDirtyKey;
 
 @implementation NSEvent (BittenTracking)
 - (NSTrackingArea *)trackingArea { return objc_getAssociatedObject(self, &kTrackingAreaKey); }
-- (void *)userData { return (__bridge void *)self.trackingArea.userInfo; }
+/* A tracking rectangle's pointer from addTrackingRect:owner:userData:, or
+ * a tracking area's userInfo. */
+- (void *)userData {
+    NSValue *data = objc_getAssociatedObject(self.trackingArea, "BNTrackingData");
+    return data ? data.pointerValue : (__bridge void *)self.trackingArea.userInfo;
+}
 - (NSInteger)trackingNumber { return (NSInteger)(__bridge void *)self.trackingArea; }
 @end
 

@@ -381,8 +381,8 @@ static void *d_CFBundleGetDataPointerForName(const void *bundle, const struct cf
 }
 DX_FN(CFBundleGetDataPointerForName);
 
-/* CFBundleVersion as a number: a plain one, or "1.2.3" with an optional
- * stage "d4", "a4", "b4" or "f4" in the layout of a 'vers' resource. */
+/* CFBundleVersion, "1", "1.2" or "1.2.3" with an optional stage "d4", "a4",
+ * "b4" or "f4", in the layout of a 'vers' resource; 0 when it does not fit. */
 static uint32_t d_CFBundleGetVersionNumber(const void *bundle) {
     const void *v = d_CFBundleGetValueForInfoDictionaryKey(bundle, d___CFStringMakeConstantString("CFBundleVersion"));
     char s[64];
@@ -390,7 +390,6 @@ static uint32_t d_CFBundleGetVersionNumber(const void *bundle) {
     char *p;
     unsigned long major = strtoul(s, &p, 10), minor = 0, fix = 0, build = 0xff;
     if (p == s) return 0;
-    if (!*p) return (uint32_t)major;
     if (*p == '.') minor = strtoul(p + 1, &p, 10);
     if (*p == '.') fix = strtoul(p + 1, &p, 10);
     unsigned stage = 0x80;

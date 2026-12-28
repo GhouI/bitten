@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); exit(1); } } while (0)
 #define NEAR(a, b) (fabs((double)(a) - (double)(b)) < 0.01)
@@ -17,6 +18,34 @@ extern CGRect CTLineGetImageBounds(const void *, CGContextRef);
 extern BOOL equal_rects(NSRect a, NSRect b) __asm__("_NSEqualRects");
 extern BOOL equal_points(NSPoint a, NSPoint b) __asm__("_NSEqualPoints");
 extern unsigned CFBundleGetVersionNumber(CFBundleRef);
+
+@interface NSWindow (Tracking)
+- (void)_bn_trackMouse:(NSEvent *)event;
+@end
+@interface NSEvent (Crossing)
+- (void *)userData;
+- (NSInteger)trackingNumber;
+@end
+static void *entered_with;
+static NSInteger entered_number;
+@interface Owner : NSObject
+@end
+@implementation Owner
+- (void)mouseEntered:(NSEvent *)e { entered_with = e.userData; entered_number = e.trackingNumber; }
+- (void)mouseExited:(NSEvent *)e {}
+@end
+static unsigned version_of(NSString *version) {
+    NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"v%d-%@.bundle", getpid(), version]];
+    [[NSFileManager defaultManager] createDirectoryAtPath:[dir stringByAppendingPathComponent:@"Contents"] withIntermediateDirectories:YES
+                                               attributes:nil error:NULL];
+    NSData *plist = [NSPropertyListSerialization dataWithPropertyList:@{@"CFBundleVersion" : version} format:NSPropertyListXMLFormat_v1_0
+                                                              options:0 error:NULL];
+    CHECK([plist writeToFile:[dir stringByAppendingPathComponent:@"Contents/Info.plist"] atomically:YES]);
+    CFBundleRef b = CFBundleCreate(NULL, (__bridge CFURLRef)[NSURL fileURLWithPath:dir]);
+    unsigned n = CFBundleGetVersionNumber(b);
+    [[NSFileManager defaultManager] removeItemAtPath:dir error:NULL];
+    return n;
+}
 
 int main(void) {
     @autoreleasepool {
@@ -47,6 +76,14 @@ int main(void) {
         CHECK(tag && v.trackingAreas.count == 1);
         [v removeTrackingRect:tag];
         CHECK(v.trackingAreas.count == 0);
+
+        int context;
+        Owner *owner = [Owner new];
+        [w.contentView addSubview:v];
+        tag = [v addTrackingRect:v.bounds owner:owner userData:&context assumeInside:NO];
+        [w _bn_trackMouse:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:NSMakePoint(5, 5) modifierFlags:0 timestamp:0
+                                         windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:0 pressure:0]];
+        CHECK(entered_with == &context && entered_number == tag);
 
         NSBezierPath *p = [NSBezierPath bezierPathWithRect:NSMakeRect(0, 0, 10, 10)];
         NSAffineTransform *t = [NSAffineTransform transform];
@@ -80,6 +117,8 @@ int main(void) {
         CHECK([@"apple" localizedCompare:@"Banana"] == NSOrderedAscending && [@"a" localizedCaseInsensitiveCompare:@"A"] == NSOrderedSame);
         CHECK([@"MacVim Help" localizedCaseInsensitiveContainsString:@"vim h"]);
         CHECK([[NSHomeDirectory() stringByAppendingString:@"/x"].stringByAbbreviatingWithTildeInPath isEqual:@"~/x"]);
+        CHECK(version_of(@"2") == 0x020080ff && version_of(@"2.0") == version_of(@"2") && version_of(@"12.3.4b5") == 0x12346005);
+        CHECK(version_of(@"184") == 0 && version_of(@"x") == 0);
         CHECK(CFBundleGetVersionNumber(CFBundleGetMainBundle()) == 0); // a bare program has none
     }
     puts("ok");

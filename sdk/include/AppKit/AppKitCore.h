@@ -2365,6 +2365,7 @@ typedef NS_OPTIONS(NSUInteger, NSTextStorageEditActions) {
 - (NSUInteger)characterIndexForInsertionAtPoint:(NSPoint)point;
 @property (nullable, readonly, strong) NSTextStorage *textStorage;
 - (void)_bn_storageEdited;
+- (void)_bn_setTextStorage:(NSTextStorage *)storage;
 @property (nullable, strong) NSTextContainer *textContainer;
 @property (nullable, readonly, strong) NSLayoutManager *layoutManager;
 @property (copy) NSString *string;

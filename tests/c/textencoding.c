@@ -26,6 +26,8 @@ int main(int argc, char **argv) {
     if (TECDisposeConverter(c) != 0) return 6;
     if (TECCreateConverter(&c, utf8, utf16) != 0) return 7;
     if (TECConvertText(c, "ab\xc3", 3, &read, out, sizeof out, &wrote) != -8753 || read != 2 || wrote != 4) return 8;
+    if (TECConvertText(c, "ab\xff", 3, &read, out, sizeof out, &wrote) != -8739 || read != 2 || wrote != 4) return 17; /* no character */
+    if (TECConvertText(c, "\xe4\xb8", 2, &read, out, sizeof out, &wrote) != -8753 || read || wrote) return 18;
     TECDisposeConverter(c);
     if (TECCreateConverter(&c, 0xeeee, utf8) != -8749 || c) return 9;
 

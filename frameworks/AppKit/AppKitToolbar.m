@@ -228,7 +228,6 @@
     NSMutableArray<NSToolbarItem *> *_items;
     BOOL _visible, _allowsCustomization, _autosaves, _showsBaselineSeparator, _built, _allowsExtensionItems;
     NSToolbarDisplayMode _displayMode;
-    NSToolbarSizeMode _sizeMode;
     NSToolbarItemIdentifier _selected;
     NSSet<NSToolbarItemIdentifier> *_centered;
 }
@@ -242,8 +241,6 @@
 }
 - (instancetype)init { return [self initWithIdentifier:@""]; }
 - (NSToolbarIdentifier)identifier { return _identifier; }
-- (NSToolbarSizeMode)sizeMode { return _sizeMode; }
-- (void)setSizeMode:(NSToolbarSizeMode)m { _sizeMode = m; }
 - (id<NSToolbarDelegate>)delegate { return _delegate; }
 - (void)setDelegate:(id<NSToolbarDelegate>)d {
     _delegate = d;
