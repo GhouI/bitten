@@ -8,6 +8,7 @@
 #include <stdlib.h>
 
 #include "dx.h"
+#include "dx_stdio.h"
 
 static void *bz2_handle;
 static pthread_mutex_t bz2_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -50,13 +51,13 @@ BZ2_SYM(BZ2_bzDecompress, int, (void *strm), (strm), -2);
 BZ2_SYM(BZ2_bzDecompressEnd, int, (void *strm), (strm), -2);
 
 /* High-level FILE* streaming API */
-BZ2_SYM(BZ2_bzReadOpen, void *, (int *bzerror, FILE *f, int verbosity, int small, void *unused, int nUnused),
-        (bzerror, f, verbosity, small, unused, nUnused), NULL);
+BZ2_SYM(BZ2_bzReadOpen, void *, (int *bzerror, void *f, int verbosity, int small, void *unused, int nUnused),
+        (bzerror, dx_file_host(f), verbosity, small, unused, nUnused), NULL);
 BZ2_SYM_VOID(BZ2_bzReadClose, (int *bzerror, void *b), (bzerror, b));
 BZ2_SYM_VOID(BZ2_bzReadGetUnused, (int *bzerror, void *b, void **unused, int *nUnused), (bzerror, b, unused, nUnused));
 BZ2_SYM(BZ2_bzRead, int, (int *bzerror, void *b, void *buf, int len), (bzerror, b, buf, len), 0);
-BZ2_SYM(BZ2_bzWriteOpen, void *, (int *bzerror, FILE *f, int blockSize100k, int verbosity, int workFactor),
-        (bzerror, f, blockSize100k, verbosity, workFactor), NULL);
+BZ2_SYM(BZ2_bzWriteOpen, void *, (int *bzerror, void *f, int blockSize100k, int verbosity, int workFactor),
+        (bzerror, dx_file_host(f), blockSize100k, verbosity, workFactor), NULL);
 BZ2_SYM_VOID(BZ2_bzWrite, (int *bzerror, void *b, void *buf, int len), (bzerror, b, buf, len));
 BZ2_SYM_VOID(BZ2_bzWriteClose, (int *bzerror, void *b, int abandon, unsigned *nbytes_in, unsigned *nbytes_out),
              (bzerror, b, abandon, nbytes_in, nbytes_out));
