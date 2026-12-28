@@ -235,11 +235,15 @@ translators are not used. What follows from that:
 Linux reaches a graphics card through Vulkan as macOS does through Metal, so
 `src/frameworks/metal/vk_*.c` gives Metal's work to the host's driver. The
 loader is opened when a program first asks for a Metal device. `vulkan.h` is
-what `frameworks/Metal` calls. `BITTEN_METAL=vulkan` chooses it, or
-`BITTEN_METAL=` and part of a device's name; without a device that can do it
-all, the processor renderer draws. The device answers with what the card can
-do. It needs Vulkan 1.3 with buffer addresses and tables of textures that can
-be changed while in use.
+what `frameworks/Metal` calls. It draws wherever there is a graphics card that
+can do all it needs: Vulkan 1.3 with buffer addresses and tables of textures
+that can be changed while in use. The device answers with what the card can
+do. Elsewhere the processor renderer draws, also where Vulkan has only a
+driver for the processor, as bitten's own is made for that.
+
+`BITTEN_METAL=software` always chooses the processor renderer, part of a
+device's name chooses that device, and `vulkan` the best one there is, even
+in the processor. `BITTEN_METAL_DEBUG=1` says what each device lacks.
 
 - Images stay in one layout, and one barrier for all memory stands between
   passes: Metal tracks what depends on what, and programs do not say.
@@ -253,3 +257,4 @@ be changed while in use.
 `tests/metal/vulkan.sh` runs the Metal tests this way with Khronos's
 validation layer (`BITTEN_VULKAN_VALIDATE=1`). Mesa's driver for the
 processor, lavapipe, is enough for that. Its speed says nothing of a card's.
+`tests/metal/card.sh` checks and times a real card.

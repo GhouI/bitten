@@ -69,10 +69,11 @@ on its own.
 
 ### What is left
 
-1. **Metal on the graphics card.** Metal is drawn on the processor today, so
-   it is slow: about 1.6 frames a second in Blender 4.2 on four cores. It is
-   to be translated to Vulkan, which reaches the real GPU through Linux's
-   own drivers. OpenGL already uses the host's driver.
+1. **Metal on real graphics cards.** Metal is translated to Vulkan and drawn
+   by the host's own driver, but this has been tried only on Mesa's driver
+   for the processor. `tests/metal/card.sh` checks and times a real card.
+   Without one the processor draws, slowly: about 1.6 frames a second in
+   Blender 4.2 on four cores.
 2. **The low rows above:** printing (CUPS), ncurses, parts of video,
    Security and Accelerate, and frameworks with nothing yet, such as Vision,
    GameController and CoreBluetooth.
@@ -98,7 +99,7 @@ on its own.
 | CoreGraphics, CoreText, ImageIO | Runs for drawing, paths, gradients, text layout with real font files, PNG and JPEG |
 | Windows on screen | A browser page served by `mrun` (default http://localhost:7681), or X11 windows; both accept mouse and keyboard input |
 | OpenGL | Runs up to 4.1, with CGL, GLU and `NSOpenGLView`, on the Linux machine's own OpenGL (needs `libEGL.so.1`, from Mesa or a GPU driver) |
-| Metal | Runs, on the processor only: shaders from compiled libraries and from source, render and compute passes, textures, drawables. No GPU yet, and no tessellation, ray tracing, mesh shaders, compressed textures or smoothed multisampling |
+| Metal | Runs: shaders from compiled libraries and from source, render and compute passes, textures, drawables. Drawn by the host's Vulkan driver where a graphics card can (Vulkan 1.3; not yet tried on a real one), else on the processor, which has no compressed textures or smoothed multisampling. `BITTEN_METAL=software` keeps it on the processor. No tessellation, ray tracing or mesh shaders |
 | OpenGL | Runs on the host's driver through EGL (the GPU where there is one), legacy and core contexts up to 4.1; each finished frame is copied into the window |
 | Asset catalogs | AppKit and SwiftUI read named bitmap images from `Assets.car` (the main bundle's and package resource bundles'), including packed atlases and banded deepmap2 bitmaps. Vector renditions are not drawn |
 | launchd | Emulated: `launchctl` bootstrap/bootout/kickstart/print/list work against a job table |

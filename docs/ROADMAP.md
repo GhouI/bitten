@@ -14,9 +14,8 @@ library ([README](../README.md#progress), `tools/library-coverage.py`).
 
 ## Next large piece: Metal on the graphics card
 
-`BITTEN_METAL=vulkan` draws Metal through the host's Vulkan driver, with
-shaders translated from Metal source ([DECISIONS.md](DECISIONS.md)). It is
-off unless asked for. What is left before it is what programs get:
+Metal draws through the host's Vulkan driver where there is a graphics card
+that can ([DECISIONS.md](DECISIONS.md)). What is left:
 
 1. **The rest of compiled libraries.** `tools/metal/air.py` translates the
    shaders of a `.metallib`, but not arrays of textures, argument encoders,
@@ -24,15 +23,15 @@ off unless asked for. What is left before it is what programs get:
    (`quad_*`). A SIMD group has one thread, so `simd_shuffle` has nobody to
    ask.
 2. **A real card.** It has been run on Mesa's processor driver alone, so
-   speed and other drivers' behaviour are not known.
+   speed and other drivers' behaviour are not known. `tests/metal/card.sh`
+   tells both; `BITTEN_METAL=software` turns the card off.
 3. **Presenting** a drawable without copying it through the processor.
 
 The processor renderer stays for machines without a GPU, such as CI, where
-the two can also be compared picture by picture. Two answers in
-`frameworks/Metal/MetalDevice.m` are to go, because they follow one
-program's needs and not macOS: the maker in the processor renderer's name,
-and having no device for a program that shares frames between OpenGL and
-Metal.
+the two can also be compared picture by picture. Its name has a maker of
+graphics cards in it, as every Mac's device has: programs choose by it. A
+program that shares frames between OpenGL and Metal is given no Metal device,
+until one buffer can be both kinds of texture.
 
 ## Yardstick: beyond binding imports
 
