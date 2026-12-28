@@ -8529,3 +8529,12 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - OpenGL needs the host's libEGL. Without it Java2D stops with "unable to
   initialize any rendering pipeline".
 - Tests: `tests/quartzcore/java_runtime.m`, `tests/c/thread_suspend.c`.
+
+## 2026-12-28: hidden title bars show the whole page
+
+- Electron hides a title bar by answering its own `contentRectForFrameRect:`,
+  the whole frame. The content was laid out that tall, but the display still
+  kept 28 points for an opaque bar, which covered the top of the page:
+  Obsidian's row of tabs could not be reached. The window is now asked, and
+  such a window is shown like one with a full-size content view.
+- Test: `tests/appkit/hidden_title_bar.m`.

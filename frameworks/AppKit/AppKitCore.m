@@ -687,7 +687,15 @@ static NSUInteger next_window_number = 1;
 static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
     return ((style & NSWindowStyleMaskTitled) && !(style & NSWindowStyleMaskFullSizeContentView)) ? 28 : 0;
 }
-- (CGFloat)_titleBarHeight { return bn_title_bar_height(_styleMask); }
+/* A window may say its content fills the frame (Electron's do, to hide the
+ * title bar): then only the buttons lie over it. */
+- (CGFloat)_titleBarHeight {
+    CGFloat height = bn_title_bar_height(_styleMask);
+    SEL content = @selector(contentRectForFrameRect:);
+    if (!height || class_getMethodImplementation(object_getClass(self), content) == class_getMethodImplementation([NSWindow class], content)) return height;
+    CGFloat above = NSMaxY(_frame) - NSMaxY([self contentRectForFrameRect:_frame]);
+    return MAX(0, MIN(above, height));
+}
 + (NSRect)frameRectForContentRect:(NSRect)r styleMask:(NSWindowStyleMask)style {
     r.size.height += bn_title_bar_height(style);
     return r;
@@ -708,7 +716,11 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
     r.size.height = MAX(0, r.size.height - self._bn_toolbarHeight);
     return r;
 }
-- (NSRect)_bn_clientRect { return [[self class] contentRectForFrameRect:_frame styleMask:_styleMask]; }
+- (NSRect)_bn_clientRect {
+    NSRect r = _frame;
+    r.size.height -= self._titleBarHeight;
+    return r;
+}
 - (NSView *)contentView { return _contentView; }
 - (void)setContentView:(NSView *)view {
     NSView *old = _contentView;
