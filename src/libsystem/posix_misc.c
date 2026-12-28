@@ -5,6 +5,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <ctype.h>
 #include <fnmatch.h>
 #include <limits.h>
 #include <malloc.h>
@@ -192,11 +193,19 @@ static void d_uuid_unparse_upper(const uint8_t *u, char *out) { unparse(u, out, 
 DX_FN(uuid_unparse_upper);
 DX_EXPORT("_uuid_unparse", d_uuid_unparse_upper);
 static int d_uuid_parse(const char *s, uint8_t *u) {
-    uint8_t out[16];
-    int end = 0;
-    if (sscanf(s, "%2hhx%2hhx%2hhx%2hhx-%2hhx%2hhx-%2hhx%2hhx-%2hhx%2hhx-%2hhx%2hhx%2hhx%2hhx%2hhx%2hhx%n", out, out + 1,
-               out + 2, out + 3, out + 4, out + 5, out + 6, out + 7, out + 8, out + 9, out + 10, out + 11, out + 12,
-               out + 13, out + 14, out + 15, &end) != 16 || end != 36 || s[36]) return -1;
+    uint8_t out[16] = {0};
+    size_t digits = 0;
+    if (strlen(s) != 36) return -1;
+    for (int i = 0; i < 36; i++) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (s[i] != '-') return -1;
+            continue;
+        }
+        if (!isxdigit((unsigned char)s[i])) return -1;
+        int c = s[i] | 32;
+        out[digits / 2] = (uint8_t)(out[digits / 2] << 4 | (c >= 'a' ? c - 'a' + 10 : c - '0'));
+        digits++;
+    }
     memcpy(u, out, 16);
     return 0;
 }

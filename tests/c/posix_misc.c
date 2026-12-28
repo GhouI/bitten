@@ -18,6 +18,9 @@ FILE *fopen(const char *, const char *);
 int fprintf(FILE *, const char *, ...);
 int fclose(FILE *);
 int getlogin_r(char *, size_t);
+int setpgrp(void);
+int getpgrp(void);
+int getpid(void);
 void *asl_new(uint32_t);
 int asl_set(void *, const char *, const char *);
 const char *asl_get(void *, const char *);
@@ -56,6 +59,9 @@ int main(void) {
     uuid_unparse(id, text);
     CHECK(!uuid_is_null(id) && strlen(text) == 36 && text[14] == '4' && !uuid_parse(text, back) && !memcmp(id, back, 16));
     CHECK(uuid_parse("not-a-uuid", back) == -1);
+    CHECK(uuid_parse("+0112233-4455-6677-8899-AABBCCDDEEFF", back) == -1);
+    CHECK(!uuid_parse("00112233-4455-6677-8899-AABBCCDDEEFF", back) && back[1] == 0x11 && back[15] == 0xff);
+    CHECK(setpgrp() == getpid() && getpgrp() == getpid());
 
     unsigned long size = 0;
     const char *found = getsectiondata(_mh_execute_header, "__TEXT", "__marker", &size);

@@ -60,7 +60,11 @@ DX_FN(getgroups);
 DX_EXPORT("_getgroups$DARWIN_EXTSN", d_getgroups);
 static int d_initgroups(const char *name, int gid) { return DX_RET(initgroups(name, (gid_t)gid)); }
 DX_FN(initgroups);
-static int d_setpgrp(void) { return setpgid(0, 0) ? DX_RET(-1) : getpgrp(); }
+static int d_setpgrp(void) {
+    pid_t pid = getpid();
+    if (getpgrp() != pid) setpgid(pid, pid);
+    return pid;
+}
 DX_FN(setpgrp);
 static int d_setgroups(int n, const gid_t *list) { return DX_RET(setgroups(n, list)); }
 DX_FN(setgroups);
@@ -90,7 +94,9 @@ static char *d_getlogin(void) {
 }
 DX_FN(getlogin);
 static int d_getlogin_r(char *buf, size_t n) {
-    const char *name = d_getlogin();
+    char store[4096];
+    struct passwd pw, *found = NULL;
+    const char *name = !getpwuid_r(getuid(), &pw, store, sizeof store, &found) && found ? pw.pw_name : "root";
     if (strlen(name) >= n) return 34; /* ERANGE */
     strcpy(buf, name);
     return 0;
