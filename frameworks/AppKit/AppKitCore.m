@@ -1018,9 +1018,13 @@ static const char kMainKey;
     [self _post:NSApplicationDidBecomeActiveNotification];
 }
 /* The files named on the command line, which AppKit opens at launch. "-key
- * value" pairs are defaults, not files. */
+ * value" pairs are defaults, not files. A program that reads its own command
+ * line turns this off with NSTreatUnknownArgumentsAsOpen. */
 - (NSArray<NSURL *> *)_bn_launchDocuments {
     NSMutableArray *documents = [NSMutableArray array];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *key = @"NSTreatUnknownArgumentsAsOpen";
+    if ([defaults objectForKey:key] && ![defaults boolForKey:key]) return documents;
     NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
     for (NSUInteger i = 1; i < arguments.count; i++) {
         if ([arguments[i] hasPrefix:@"-"]) {
