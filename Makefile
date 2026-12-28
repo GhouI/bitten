@@ -206,6 +206,10 @@ $(BUILD)/tests/metal/render.metallib: $(wildcard tests/metal/shaders/*.ll) tools
 	@mkdir -p $(dir $@)
 	python3 tools/metal-pack.py $@ $(MACHO_CC) $(wildcard tests/metal/shaders/*.ll)
 $(BUILD)/tests/metal/render: $(BUILD)/tests/metal/render.metallib
+$(BUILD)/tests/metal/compiled.metallib: $(wildcard tests/metal/compiled/*.ll) tools/metal-pack.py
+	@mkdir -p $(dir $@)
+	python3 tools/metal-pack.py $@ $(MACHO_CC) $(wildcard tests/metal/compiled/*.ll)
+$(BUILD)/tests/metal/compiled: $(BUILD)/tests/metal/compiled.metallib
 
 # ---- Objective-C test programs -------------------------------------------------
 # tests/DIR/*.m against the SDK headers in sdk/include, linked with Foundation
