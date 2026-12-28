@@ -678,10 +678,11 @@ __attribute__((swift_bridge("Swift.Set")))
 typedef NSString *NSExceptionName;
 extern NSExceptionName const NSGenericException, NSRangeException, NSInvalidArgumentException,
     NSInternalInconsistencyException, NSMallocException;
+__attribute__((__objc_exception__))
 @interface NSException : NSObject <NSCopying>
-+ (NSException *)exceptionWithName:(NSExceptionName)name reason:(NSString *)reason userInfo:(NSDictionary *)userInfo;
++ (NSException *)exceptionWithName:(NSExceptionName)name reason:(nullable NSString *)reason userInfo:(nullable NSDictionary *)userInfo;
 + (void)raise:(NSExceptionName)name format:(NSString *)format, ... NS_FORMAT_FUNCTION(2, 3) __attribute__((noreturn));
-- (instancetype)initWithName:(NSExceptionName)name reason:(NSString *)reason userInfo:(NSDictionary *)userInfo;
+- (instancetype)initWithName:(NSExceptionName)name reason:(nullable NSString *)reason userInfo:(nullable NSDictionary *)userInfo;
 @property (readonly, copy) NSExceptionName name;
 @property (readonly, copy) NSString *reason;
 @property (nullable, readonly, copy) NSDictionary *userInfo;

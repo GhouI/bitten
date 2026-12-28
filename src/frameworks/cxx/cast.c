@@ -139,3 +139,58 @@ static const void *d_dynamic_cast(const char *object, const struct dx_type_info 
     return NULL;
 }
 DX_EXPORT("___dynamic_cast", d_dynamic_cast);
+
+/* ---- matching a thrown object to a catch clause ---- */
+
+enum { DX_PBASE_QUALIFIERS = 7 }; /* const, volatile, restrict */
+
+static bool is_class_type(const struct dx_type_info *t) {
+    return t->vptr == &dx_cxx_class_typeinfo_vtable[2] || t->vptr == &dx_cxx_si_typeinfo_vtable[2] ||
+           t->vptr == &dx_cxx_vmi_typeinfo_vtable[2];
+}
+
+struct base_query {
+    const struct dx_type_info *base;
+    struct cast_match match;
+};
+static bool visit_base(const struct dx_type_info *t, const char *object, bool public_path, void *arg) {
+    struct base_query *q = arg;
+    if (same_type(t, q->base)) record_match(&q->match, object, public_path);
+    return true;
+}
+
+/* Converts *object from class `from` to its unambiguous public base `to`. */
+static bool to_base(const struct dx_type_info *to, const struct dx_type_info *from, void **object) {
+    if (same_type(to, from)) return true;
+    if (!is_class_type(to) || !is_class_type(from)) return false;
+    /* A null pointer has no vtable to find virtual bases with; it converts
+     * to null, so any base will do. */
+    if (!*object) return true;
+    unsigned budget = DX_CAST_VISIT_BUDGET;
+    struct base_query q = {.base = to};
+    if (!visit_bases(from, *object, true, 0, &budget, visit_base, &q)) return false;
+    if (!q.match.object || q.match.ambiguous || !q.match.is_public) return false;
+    *object = (void *)q.match.object;
+    return true;
+}
+
+bool dx_cxx_can_catch(const struct dx_type_info *catches, const struct dx_type_info *thrown, void **object) {
+    if (catches->vptr == &dx_objc_ehtype_vtable[2]) return dx_objc_can_catch(catches, thrown, object);
+    if (catches->vptr != &dx_cxx_pointer_typeinfo_vtable[2]) return to_base(catches, thrown, object);
+
+    if (thrown->vptr == &dx_cxx_fundamental_typeinfo_vtable[2] && !strcmp((const char *)thrown->name, "Dn")) {
+        *object = NULL;
+        return true;
+    }
+    if (thrown->vptr != &dx_cxx_pointer_typeinfo_vtable[2]) return false;
+    const struct dx_pbase_type_info *to = (const void *)catches, *from = (const void *)thrown;
+    void *pointer = *(void **)*object;
+    if (!same_type(catches, thrown)) {
+        if (from->flags & ~to->flags & DX_PBASE_QUALIFIERS) return false;
+        bool to_void = to->pointee->vptr == &dx_cxx_fundamental_typeinfo_vtable[2] &&
+                       !strcmp((const char *)to->pointee->name, "v");
+        if (!to_void && !to_base(to->pointee, from->pointee, &pointer)) return false;
+    }
+    *object = pointer;
+    return true;
+}

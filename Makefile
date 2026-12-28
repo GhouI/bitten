@@ -64,10 +64,12 @@ $(BUILD)/tests/c/%: tests/c/%.c tests/include/darwin.h | $(BUILD)/sdk/libSystem.
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
 	    -L$(BUILD)/sdk -lSystem -o $@ $@.o
 
+# Without frame pointers, functions get every kind of unwind encoding.
+CXXOPT_exceptions := -O2 -fomit-frame-pointer
 $(BUILD)/tests/cxx/%: tests/cxx/%.cpp | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
-	$(MACHO_CC) -target x86_64-apple-macos11 -x c++ -std=c++17 -O0 -ffreestanding \
-	    -fno-exceptions -fno-stack-protector -c -o $@.o $<
+	$(MACHO_CC) -target x86_64-apple-macos11 -x c++ -std=c++17 $(or $(CXXOPT_$*),-O0) -ffreestanding \
+	    -fexceptions -fno-stack-protector -c -o $@.o $<
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
 	    -L$(BUILD)/sdk -lSystem -o $@ $@.o
 
@@ -736,13 +738,16 @@ check: $(BUILD)/mrun $(FRAMEWORKS) $(METAL_TOOLS) $(TEST_APPKITBINS) $(TEST_UNBI
 	tests/gen-tbd.sh
 	BUILD=$(BUILD) tests/run.sh
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/staged.sh)
-	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) check-export-trie check-dlopen)
+	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) check-export-trie check-dlopen check-classic-relocs)
 
 check-export-trie: $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
 	python3 tests/loader/export_trie.py $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
 
 check-dlopen: $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
 	python3 tests/loader/dlopen_paths.py $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
+
+check-classic-relocs: $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
+	python3 tests/loader/classic_relocs.py $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
 
 check-dmgx:
 	python3 -m unittest discover -s tests/dmgx
@@ -753,7 +758,7 @@ check-compat:
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all clean check check-dmgx check-compat check-export-trie check-dlopen test-bins
+.PHONY: all clean check check-dmgx check-compat check-export-trie check-dlopen check-classic-relocs test-bins
 
 # The display server embeds its page (page.h, generated from page.html).
 $(BUILD)/obj/frameworks/display/display.o: src/frameworks/display/page.h

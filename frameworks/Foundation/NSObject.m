@@ -6,8 +6,8 @@ void BNRaise(const char *name, const char *format, ...) {
     va_start(ap, format);
     vsnprintf(message, sizeof message, format, ap);
     va_end(ap);
-    dprintf(2, "*** Terminating app due to uncaught exception '%s', reason: '%s'\n", name, message);
-    abort();
+    NSString *reason = [NSString stringWithUTF8String:message];
+    @throw [NSException exceptionWithName:[NSString stringWithUTF8String:name] reason:reason userInfo:nil];
 }
 
 NSString *BNDescribe(id object) {

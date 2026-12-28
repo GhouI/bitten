@@ -17,7 +17,7 @@
 
 void dx_cxx_str_grow(struct cxx_string *s, size_t need_cap) {
     if (need_cap > SIZE_MAX - 16)
-        dx_fatal("libc++: basic_string length overflow");
+        dx_cxx_throw_length_error("basic_string");
     size_t cur_cap = cxx_str_cap(s);
     if (need_cap <= cur_cap) return;
     size_t alloc = (need_cap + 1 + 15) & ~(size_t)15;
@@ -68,7 +68,7 @@ DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEED2Ev"
 /* libc++ returns a reference for at(), which crosses the ABI as a pointer. */
 static const char *d_cxx_str_at_const(const struct cxx_string *s, size_t index) {
     if (index >= cxx_str_size(s))
-        dx_fatal("libc++ basic_string::at: index %zu out of range", index);
+        dx_cxx_throw_out_of_range("basic_string");
     return cxx_str_cdata(s) + index;
 }
 DX_EXPORT("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE2atEm", d_cxx_str_at_const);
@@ -136,7 +136,7 @@ DX_EXPORT("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE5rfi
 static int d_string_compare_substr_n(const struct cxx_string *self, size_t pos,
                                      size_t count, const char *other, size_t other_len) {
     size_t length = cxx_str_size(self);
-    if (pos > length) dx_fatal("libc++: basic_string::compare position out of range");
+    if (pos > length) dx_cxx_throw_out_of_range("basic_string");
     if (count > length - pos) count = length - pos;
     size_t prefix = count < other_len ? count : other_len;
     int cmp = prefix ? memcmp(cxx_str_cdata(self) + pos, other, prefix) : 0;
@@ -167,12 +167,12 @@ static bool ptr_overlaps_string(const struct cxx_string *s, const char *p, size_
 
 static struct cxx_string *str_assign_n(struct cxx_string *s, const char *p, size_t n) {
     if (n > cxx_str_cap(s)) {
-        if (n > SIZE_MAX - 16) dx_fatal("libc++: basic_string length overflow");
+        if (n > SIZE_MAX - 16) dx_cxx_throw_length_error("basic_string");
         /* Copy safely before freeing even if p aliases s's buffer. */
         size_t alloc = (n + 1 + 15) & ~(size_t)15;
         if (alloc < 32) alloc = 32;
         char *buf = malloc(alloc);
-        if (!buf) dx_fatal("libc++: basic_string out of memory (%zu bytes)", alloc);
+        if (!buf) dx_cxx_throw_bad_alloc();
         if (n && p) memcpy(buf, p, n);
         buf[n] = '\0';
         if (cxx_str_is_long(s)) free(s->u.l.data);
@@ -191,12 +191,12 @@ static struct cxx_string *str_append_n(struct cxx_string *s, const char *p, size
     if (!n) return s;
     size_t cur = cxx_str_size(s);
     if (n > SIZE_MAX - 16 - cur)
-        dx_fatal("libc++ basic_string::append: result too large");
+        dx_cxx_throw_length_error("basic_string");
     size_t total = cur + n;
     char *tmp = NULL;
     if (ptr_overlaps_string(s, p, n)) {
         tmp = malloc(n);
-        if (!tmp) dx_fatal("libc++ basic_string::append: out of memory");
+        if (!tmp) dx_cxx_throw_bad_alloc();
         memcpy(tmp, p, n);
         p = tmp;
     }
@@ -216,7 +216,7 @@ static struct cxx_string *d_cxx_str_append_fill(struct cxx_string *s, size_t n, 
     if (!n) return s;
     size_t old = cxx_str_size(s);
     if (n > SIZE_MAX - 16 - old)
-        dx_fatal("libc++ basic_string::append: result too large");
+        dx_cxx_throw_length_error("basic_string");
     size_t total = old + n;
     if (total > cxx_str_cap(s)) dx_cxx_str_grow(s, total);
     memset(cxx_str_data(s) + old, (unsigned char)c, n);
@@ -273,7 +273,7 @@ DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE9push
 
 static struct cxx_string *d_cxx_str_erase(struct cxx_string *s, size_t pos, size_t count) {
     size_t cur = cxx_str_size(s);
-    if (pos > cur) dx_fatal("libc++: basic_string::erase position out of range");
+    if (pos > cur) dx_cxx_throw_out_of_range("basic_string");
     size_t avail = cur - pos;
     if (count > avail) count = avail;
     char *dst = cxx_str_data(s);
@@ -295,17 +295,17 @@ DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6assi
 static struct cxx_string *d_cxx_str_replace_n(struct cxx_string *s, size_t pos, size_t n1,
                                               const char *p, size_t n2) {
     size_t cur = cxx_str_size(s);
-    if (pos > cur) dx_fatal("libc++: basic_string::replace position out of range");
+    if (pos > cur) dx_cxx_throw_out_of_range("basic_string");
     size_t avail = cur - pos;
     if (n1 > avail) n1 = avail;
     size_t base_sz = cur - n1;
     if (n2 > SIZE_MAX - 16 - base_sz)
-        dx_fatal("libc++: basic_string::replace length overflow");
+        dx_cxx_throw_length_error("basic_string");
     size_t new_sz = base_sz + n2;
     char *tmp = NULL;
     if (ptr_overlaps_string(s, p, n2)) {
         tmp = malloc(n2);
-        if (!tmp) dx_fatal("libc++: basic_string::replace out of memory");
+        if (!tmp) dx_cxx_throw_bad_alloc();
         memcpy(tmp, p, n2);
         p = tmp;
     }
@@ -321,13 +321,13 @@ static struct cxx_string *d_cxx_str_replace_n(struct cxx_string *s, size_t pos, 
 DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7replaceEmmPKcm", d_cxx_str_replace_n);
 
 static struct cxx_string *d_cxx_str_insert_n(struct cxx_string *s, size_t pos, const char *p, size_t n) {
-    if (pos > cxx_str_size(s)) dx_fatal("libc++: basic_string::insert position out of range");
+    if (pos > cxx_str_size(s)) dx_cxx_throw_out_of_range("basic_string");
     return d_cxx_str_replace_n(s, pos, 0, p, n);
 }
 DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertEmPKcm", d_cxx_str_insert_n);
 
 static struct cxx_string *d_cxx_str_insert_cstr(struct cxx_string *s, size_t pos, const char *p) {
-    if (pos > cxx_str_size(s)) dx_fatal("libc++: basic_string::insert position out of range");
+    if (pos > cxx_str_size(s)) dx_cxx_throw_out_of_range("basic_string");
     return d_cxx_str_insert_n(s, pos, p, p ? strlen(p) : 0);
 }
 DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertEmPKc", d_cxx_str_insert_cstr);
@@ -335,7 +335,7 @@ DX_EXPORT("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6inse
 static void d_cxx_str_grow_by(struct cxx_string *s, size_t old_cap, size_t delta_cap, size_t old_sz,
                               size_t n_copy, size_t n_del, size_t n_add) {
     if (delta_cap > SIZE_MAX - 16 - old_cap)
-        dx_fatal("libc++: basic_string::__grow_by length overflow");
+        dx_cxx_throw_length_error("basic_string");
     size_t need = old_cap + delta_cap;
     size_t new_alloc = need + 1;
     if (new_alloc < 32) new_alloc = 32;
@@ -345,7 +345,7 @@ static void d_cxx_str_grow_by(struct cxx_string *s, size_t old_cap, size_t delta
     }
     new_alloc = (new_alloc + 15u) & ~(size_t)15u;
     char *buf = malloc(new_alloc);
-    if (!buf) dx_fatal("libc++: basic_string::__grow_by out of memory");
+    if (!buf) dx_cxx_throw_bad_alloc();
     const char *old_ptr = cxx_str_cdata(s);
     if (n_copy) memcpy(buf, old_ptr, n_copy);
     size_t sec_cp = old_sz > n_copy + n_del ? old_sz - n_copy - n_del : 0;
@@ -370,7 +370,7 @@ static void d_cxx_str_substr_ctor(struct cxx_string *s, const struct cxx_string 
     (void)alloc;
     cxx_str_init_empty(s);
     size_t cur = cxx_str_size(other);
-    if (pos > cur) dx_fatal("libc++: basic_string substring position out of range");
+    if (pos > cur) dx_cxx_throw_out_of_range("basic_string");
     size_t avail = cur - pos;
     if (n > avail) n = avail;
     str_assign_n(s, cxx_str_cdata(other) + pos, n);
@@ -415,7 +415,7 @@ DX_INTEGER_TO_STRING(y, unsigned long long, "%llu");
         struct cxx_string out;                                           \
         char *buf = NULL;                                                \
         int n = asprintf(&buf, fmt, value);                              \
-        if (n < 0 || !buf) dx_fatal("libc++ to_string: out of memory");  \
+        if (n < 0 || !buf) dx_cxx_throw_bad_alloc();  \
         dx_cxx_str_init_ptr_len(&out, buf, (size_t)n);                   \
         free(buf);                                                       \
         return out;                                                      \
@@ -427,23 +427,28 @@ DX_FLOAT_TO_STRING(d, double, "%f");
 DX_FLOAT_TO_STRING(e, long double, "%Lf");
 #undef DX_FLOAT_TO_STRING
 
-/* ---- Numeric string conversions (stoi..stold) ----
- * Terminate cleanly via dx_fatal on invalid/out-of-range inputs where libc++
- * would throw std::invalid_argument or std::out_of_range. */
+/* ---- Numeric string conversions (stoi..stold) ---- */
+
+static _Noreturn void throw_conversion(void (*throw_it)(const char *), const char *name, const char *why) {
+    char what[64];
+    snprintf(what, sizeof what, "%s: %s", name, why);
+    throw_it(what);
+    __builtin_unreachable();
+}
 
 static void conversion_position(const char *name, const char *start, char *end,
                                 int status, size_t *pos) {
     if (start == end || status == EINVAL)
-        dx_fatal("libc++ %s: invalid numeric string", name);
+        throw_conversion(dx_cxx_throw_invalid_argument, name, "no conversion");
     if (status == ERANGE)
-        dx_fatal("libc++ %s: result out of range", name);
+        throw_conversion(dx_cxx_throw_out_of_range, name, "out of range");
     if (pos) *pos = (size_t)(end - start);
 }
 
 #define FROM_INTEGER(name, type, func, tail)                                                  \
     static type d_cxx_##name(const struct cxx_string *s, size_t *pos, int base) {              \
         if (!s) dx_fatal("libc++ " #name ": null string");                                     \
-        if (base != 0 && (base < 2 || base > 36)) dx_fatal("libc++ " #name ": invalid base");  \
+        if (base != 0 && (base < 2 || base > 36)) dx_cxx_throw_invalid_argument(#name ": no conversion");  \
         const char *start = cxx_str_cdata(s);                                                  \
         char *end = NULL;                                                                      \
         int old_errno = errno;                                                                 \
@@ -466,7 +471,7 @@ static int d_cxx_stoi(const struct cxx_string *s, size_t *pos, int base) {
     size_t used = 0;
     long v = d_cxx_stol(s, &used, base);
     if (v < INT_MIN || v > INT_MAX)
-        dx_fatal("libc++ stoi: result out of range");
+        dx_cxx_throw_out_of_range("stoi: out of range");
     if (pos) *pos = used;
     return (int)v;
 }

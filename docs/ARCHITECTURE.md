@@ -127,9 +127,22 @@ Compiled Cocoa code uses bitten's Objective-C runtime directly:
 - **Blocks** (`blocks.c`): `_Block_copy`, `_Block_release`, `__block`
   variables and the copy/dispose helper protocol.
 
-Not here yet: exceptions (needs an unwinder for Mach-O unwind tables),
-full message forwarding through `NSInvocation`, and tagged pointers (never
-created by this runtime, rejected if seen).
+Not here yet: tagged pointers (never created by this runtime, rejected if
+seen).
+
+## Exceptions (`src/loader/unwind.c`, `src/frameworks/cxx/exception.c`)
+
+Mach-O code describes its stack frames in `__unwind_info` (a 32-bit code per
+function) and `__eh_frame`. On the first throw after an image loads, bitten
+rewrites both as one ordinary DWARF table and registers it with the host's
+unwinder, libgcc. That one unwinder then walks Mach-O and host frames alike,
+so an exception can leave a comparator called by the host's `qsort`.
+
+`exception.c` is the C++ side: `__cxa_throw` and its family, the personality
+routine that reads each function's exception table, and `std::exception_ptr`.
+Objective-C exceptions are C++ exceptions with a type record of their own, so
+`@catch`, `@finally` and `catch` share all of it. An exception nobody
+catches leaves the stack as it was and ends in `std::terminate`.
 
 ## Frameworks as Mach-O (`frameworks/`, `sdk/`)
 

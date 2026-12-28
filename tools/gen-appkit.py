@@ -22,6 +22,8 @@ CLASSES = [
     ("NSTextField", "NSControl"),
     ("NSSecureTextField", "NSTextField"),
     ("NSSearchField", "NSTextField"),
+    ("NSTokenField", "NSTextField"),
+    ("NSTableHeaderView", "NSView"),
     ("NSImageView", "NSControl"),
     ("NSColorWell", "NSControl"),
     ("NSSegmentedControl", "NSControl"),
@@ -53,6 +55,7 @@ CLASSES = [
     ("NSTabViewController", "NSViewController"),
     ("NSTitlebarAccessoryViewController", "NSViewController"),
     ("NSStoryboard", "NSObject"),
+    ("NSNib", "NSObject"),
     ("NSController", "NSObject"),
     ("NSObjectController", "NSController"),
     ("NSUserDefaultsController", "NSController"),
@@ -63,7 +66,12 @@ CLASSES = [
     ("NSButtonCell", "NSActionCell"),
     ("NSPopUpButtonCell", "NSButtonCell"),
     ("NSTextFieldCell", "NSActionCell"),
+    ("NSImageCell", "NSCell"),
     ("NSSearchFieldCell", "NSTextFieldCell"),
+    ("NSSecureTextFieldCell", "NSTextFieldCell"),
+    ("NSTokenFieldCell", "NSTextFieldCell"),
+    ("NSTableHeaderCell", "NSTextFieldCell"),
+    ("NSStepperCell", "NSActionCell"),
     ("NSSliderCell", "NSActionCell"),
     ("NSSegmentedCell", "NSActionCell"),
     ("NSTextTab", "NSObject"),
@@ -125,7 +133,7 @@ CLASSES = [
 
 # Classes whose @interface and @implementation are hand-written
 # (sdk/include/AppKit/*.h, frameworks/AppKit/*.m) because they carry state.
-HANDWRITTEN = {"NSResponder", "NSView", "NSWindow", "NSApplication", "NSEvent",
+HANDWRITTEN = {"NSImageCell", "NSNib", "NSResponder", "NSView", "NSWindow", "NSApplication", "NSEvent",
                "NSColor", "NSFont", "NSScreen", "NSGraphicsContext", "NSMenu",
                "NSMenuItem", "NSControl", "NSAppearance", "NSBezierPath", "NSWorkspace", "NSRunningApplication", "NSWorkspaceOpenConfiguration",
                "NSViewController", "NSWindowController", "NSImage", "NSImageRep", "NSBitmapImageRep",

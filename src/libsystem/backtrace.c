@@ -1,9 +1,8 @@
 /* Read-only x86-64 frame-pointer backtrace diagnostics for Darwin:
- * _Unwind_Backtrace, _Unwind_GetIP, _Unwind_GetIPInfo, _Unwind_GetCFA,
  * backtrace, backtrace_symbols, and backtrace_symbols_fd.
  *
- * This is a diagnostic walker, not a Mach-O exception unwinder: it relies on
- * frame pointers and verifies stack bounds and page residency via mincore so
+ * This is a diagnostic walker; src/loader/unwind.c is the exception
+ * unwinder. It relies on frame pointers and verifies stack bounds and page residency via mincore so
  * frameless functions cannot fault the walker. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -19,22 +18,13 @@
 #include "dx.h"
 
 enum {
-    DX_URC_NO_REASON = 0,
-    DX_URC_END_OF_STACK = 5,
     DX_BACKTRACE_MAX = 512,
-};
-
-struct dx_unwind_context {
-    uintptr_t ip;
-    uintptr_t cfa;
 };
 
 struct dx_stack_frame {
     uintptr_t older;
     uintptr_t return_ip;
 };
-
-typedef int (*dx_unwind_visitor)(struct dx_unwind_context *, void *);
 
 static int readable_frame(uintptr_t addr) {
     static const uintptr_t pg = 4096;
@@ -66,54 +56,6 @@ static int valid_frame_ptr(uintptr_t addr, uintptr_t low, uintptr_t last) {
            (addr % _Alignof(struct dx_stack_frame)) == 0 &&
            readable_frame(addr);
 }
-
-static int d_unwind_backtrace(dx_unwind_visitor visit, void *arg) {
-    if (!visit) return DX_URC_END_OF_STACK;
-    uintptr_t prior = (uintptr_t)__builtin_frame_address(0);
-    struct dx_unwind_context context = {
-        .ip = (uintptr_t)__builtin_return_address(0),
-        .cfa = prior + sizeof(struct dx_stack_frame),
-    };
-    if (!context.ip) return DX_URC_END_OF_STACK;
-    int result = visit(&context, arg);
-    if (result) return result;
-
-    uintptr_t low = 0, last = 0;
-    if (!get_stack_bounds(&low, &last) || !valid_frame_ptr(prior, low, last))
-        return DX_URC_END_OF_STACK;
-
-    uintptr_t frame = ((const struct dx_stack_frame *)prior)->older;
-    for (int depth = 0; depth < DX_BACKTRACE_MAX && frame > prior &&
-                        valid_frame_ptr(frame, low, last);
-         depth++) {
-        const struct dx_stack_frame *fp = (const struct dx_stack_frame *)frame;
-        if (!fp->return_ip) break;
-        context.ip = fp->return_ip;
-        context.cfa = frame + sizeof(struct dx_stack_frame);
-        result = visit(&context, arg);
-        if (result) return result;
-        prior = frame;
-        frame = fp->older;
-    }
-    return DX_URC_END_OF_STACK;
-}
-DX_EXPORT("__Unwind_Backtrace", d_unwind_backtrace);
-
-static uintptr_t d_unwind_get_ip(const struct dx_unwind_context *context) {
-    return context ? context->ip : 0;
-}
-DX_EXPORT("__Unwind_GetIP", d_unwind_get_ip);
-
-static uintptr_t d_unwind_get_ip_info(const struct dx_unwind_context *context, int *ip_before_insn) {
-    if (ip_before_insn) *ip_before_insn = 0;
-    return context ? context->ip : 0;
-}
-DX_EXPORT("__Unwind_GetIPInfo", d_unwind_get_ip_info);
-
-static uintptr_t d_unwind_get_cfa(const struct dx_unwind_context *context) {
-    return context ? context->cfa : 0;
-}
-DX_EXPORT("__Unwind_GetCFA", d_unwind_get_cfa);
 
 static int d_backtrace(void **array, int size) {
     if (!array || size <= 0) return 0;
