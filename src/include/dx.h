@@ -109,6 +109,19 @@ uint32_t dx_image_count(void);
 const char *dx_image_name(uint32_t i);
 const void *dx_image_header(uint32_t i);
 intptr_t dx_image_slide(uint32_t i);
+int dx_image_is_bound(uint32_t i); /* its fixups are applied */
+
+/* ---- exceptions ------------------------------------------------------- */
+void dx_unwind_sync(void); /* before starting an unwind with the host's _Unwind_* */
+/* The C++ exception runtime (src/frameworks/cxx/exception.c), which
+ * Objective-C exceptions are built on. `type` is an Itanium type_info. */
+void *dx_cxa_allocate_exception(size_t size);
+void dx_cxa_throw(void *object, const void *type, void (*destructor)(void *)) __attribute__((noreturn));
+void dx_cxa_rethrow(void) __attribute__((noreturn));
+void *dx_cxa_begin_catch(void *unwind_exception);
+void dx_cxa_end_catch(void);
+/* Called with the Objective-C object when one ends the program. */
+void dx_cxx_set_objc_uncaught(void (*handler)(void *object));
 
 /* Objective-C runtime: a placeholder class (or its metaclass) for a class
  * a program imports but nobody provides. */

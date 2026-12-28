@@ -113,6 +113,19 @@ extern void *dx_cxx_pointer_typeinfo_vtable[8];
 
 extern const struct dx_type_info dx_cxx_ti_exception;
 
+/* ---- exceptions (exception.c, stdexcept.c) ---- */
+extern void *dx_objc_ehtype_vtable[8]; /* marks type records of Objective-C exceptions */
+/* Whether a handler for `catches` takes an exception of type `thrown`. On
+ * success *object, the thrown object, becomes what the handler receives. */
+bool dx_cxx_can_catch(const struct dx_type_info *catches, const struct dx_type_info *thrown, void **object);
+bool dx_objc_can_catch(const struct dx_type_info *catches, const struct dx_type_info *thrown, void **object);
+_Noreturn void dx_cxx_terminate(void);
+_Noreturn void dx_cxx_throw_bad_alloc(void);
+_Noreturn void dx_cxx_throw_bad_cast(void);
+_Noreturn void dx_cxx_throw_length_error(const char *what);
+_Noreturn void dx_cxx_throw_out_of_range(const char *what);
+_Noreturn void dx_cxx_throw_invalid_argument(const char *what);
+
 /* ---- Darwin libc++ ios_base constants & layouts ---- */
 enum {
     CXX_IOS_GOODBIT = 0x0u,

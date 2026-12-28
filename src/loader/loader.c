@@ -1323,6 +1323,7 @@ struct dx_image *dx_load_image(const char *path, int flags) {
 uint32_t dx_image_count(void) { return nimages; }
 const char *dx_image_name(uint32_t i) { return i < (uint32_t)nimages ? images[i]->path : NULL; }
 const void *dx_image_header(uint32_t i) { return i < (uint32_t)nimages ? images[i]->mh : NULL; }
+int dx_image_is_bound(uint32_t i) { return i < (uint32_t)nimages && images[i]->bound >= 3; }
 intptr_t dx_image_slide(uint32_t i) { return i < (uint32_t)nimages ? (intptr_t)images[i]->slide : 0; }
 
 const struct dx_image *dx_image_for_address(const void *addr, const char **name_out,

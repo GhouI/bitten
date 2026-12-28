@@ -42,7 +42,7 @@ the [`progress`](https://github.com/GhouI/bitten/tree/progress) branch).
 | Metal | A software device compiles supported Metal library shaders for x86-64 and rasterises draws on the CPU. It renders the target app's terminal frames |
 | Asset catalogs | AppKit and SwiftUI read named bitmap images from `Assets.car` (the main bundle's and package resource bundles'), including packed atlases and banded deepmap2 bitmaps. Vector renditions are not drawn |
 | launchd | Emulated: `launchctl` bootstrap/bootout/kickstart/print/list work against a job table |
-| Objective-C or C++ exceptions | Not yet: no unwinder for Mach-O unwind tables |
+| Objective-C and C++ exceptions | Runs: throw, catch, rethrow, cleanups, `exception_ptr`, through Mach-O and host frames |
 | arm64-only binaries | No: x86-64 slices only (universal binaries are fine) |
 | APFS-formatted disk images | Not yet: HFS+ images only |
 

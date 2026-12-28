@@ -17,8 +17,25 @@ NSUncaughtExceptionHandler *NSGetUncaughtExceptionHandler(void) {
     return bn_uncaught_handler;
 }
 
-/* Exceptions cannot unwind yet (no unwinder for Mach-O unwind tables), so
- * raising one ends the process with the message macOS would print. */
+/* The runtime calls this once an exception turns out to have no handler,
+ * with the stack that threw it still in place. */
+static void bn_report_uncaught(id exception) {
+    if ([exception isKindOfClass:[NSException class]]) {
+        NSException *e = exception;
+        if (bn_uncaught_handler) bn_uncaught_handler(e);
+        dprintf(2, "*** Terminating app due to uncaught exception '%s', reason: '%s'\n",
+                e.name.UTF8String, e.reason.UTF8String);
+    } else dprintf(2, "*** Terminating app due to uncaught exception of class '%s'\n", object_getClassName(exception));
+}
+static void bn_mutated(id collection) {
+    BNRaise("NSGenericException", "*** Collection <%s: %p> was mutated while being enumerated.",
+            object_getClassName(collection), collection);
+}
+__attribute__((constructor)) static void bn_install_handlers(void) {
+    objc_setUncaughtExceptionHandler(bn_report_uncaught);
+    objc_setEnumerationMutationHandler(bn_mutated);
+}
+
 @implementation NSException
 + (NSException *)exceptionWithName:(NSExceptionName)name reason:(NSString *)reason userInfo:(NSDictionary *)userInfo {
     return [[self alloc] initWithName:name reason:reason userInfo:userInfo];
@@ -26,9 +43,9 @@ NSUncaughtExceptionHandler *NSGetUncaughtExceptionHandler(void) {
 + (void)raise:(NSExceptionName)name format:(NSString *)format, ... {
     va_list ap;
     va_start(ap, format);
-    char *reason = BNFormatUTF8(format, ap);
+    NSString *reason = [[NSString alloc] initWithFormat:format arguments:ap];
     va_end(ap);
-    BNRaise(name.UTF8String, "%s", reason);
+    @throw [self exceptionWithName:name reason:reason userInfo:nil];
 }
 - (instancetype)initWithName:(NSExceptionName)name reason:(NSString *)reason userInfo:(NSDictionary *)userInfo {
     if ((self = [super init])) {
@@ -38,7 +55,7 @@ NSUncaughtExceptionHandler *NSGetUncaughtExceptionHandler(void) {
     }
     return self;
 }
-- (void)raise { BNRaise(_name.UTF8String, "%s", _reason ? _reason.UTF8String : ""); }
+- (void)raise { @throw self; }
 - (id)copyWithZone:(NSZone *)zone { return self; }
 - (NSString *)description { return _reason ?: _name; }
 @end

@@ -64,10 +64,12 @@ $(BUILD)/tests/c/%: tests/c/%.c tests/include/darwin.h | $(BUILD)/sdk/libSystem.
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
 	    -L$(BUILD)/sdk -lSystem -o $@ $@.o
 
+# Without frame pointers, functions get every kind of unwind encoding.
+CXXOPT_exceptions := -O2 -fomit-frame-pointer
 $(BUILD)/tests/cxx/%: tests/cxx/%.cpp | $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
-	$(MACHO_CC) -target x86_64-apple-macos11 -x c++ -std=c++17 -O0 -ffreestanding \
-	    -fno-exceptions -fno-stack-protector -c -o $@.o $<
+	$(MACHO_CC) -target x86_64-apple-macos11 -x c++ -std=c++17 $(or $(CXXOPT_$*),-O0) -ffreestanding \
+	    -fexceptions -fno-stack-protector -c -o $@.o $<
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
 	    -L$(BUILD)/sdk -lSystem -o $@ $@.o
 

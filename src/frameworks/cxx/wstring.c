@@ -6,7 +6,7 @@
 #include <string.h>
 #include <wchar.h>
 
-#include "dx.h"
+#include "cxx_internal.h"
 
 /* Darwin libc++ ABI v1 little-endian layout for basic_string<wchar_t> (24 bytes):
  *   short (byte[0] & 1 == 0): size = byte[0] >> 1 (<= 4), data at offset 4 (5 units incl. NUL)
@@ -41,12 +41,12 @@ static inline void wstr_set_size(union cxx_wstring *s, size_t n) {
 
 static wchar_t *wstr_alloc(size_t requested, size_t *allocation) {
     if (requested > SIZE_MAX / sizeof(wchar_t) - 4)
-        dx_fatal("libc++ basic_string<wchar_t>: length overflow");
+        dx_cxx_throw_length_error("basic_string");
     /* Match libc++ __recommend: round (requested + 1) up to 4-unit (16-byte) boundary, >= 8. */
     size_t alloc = (requested + 1 + 3) & ~(size_t)3;
     if (alloc < 8) alloc = 8;
     wchar_t *buf = malloc(alloc * sizeof *buf);
-    if (!buf) dx_fatal("libc++ basic_string<wchar_t>: allocation failed");
+    if (!buf) dx_cxx_throw_bad_alloc();
     *allocation = alloc;
     return buf;
 }
@@ -117,7 +117,7 @@ static void d_wstr_destroy(union cxx_wstring *s) {
 
 static size_t wstr_ensure_append(union cxx_wstring *s, size_t used, size_t n) {
     if (n > SIZE_MAX / sizeof(wchar_t) - 4 - used)
-        dx_fatal("libc++ basic_string<wchar_t>: length overflow");
+        dx_cxx_throw_length_error("basic_string");
     size_t total = used + n;
     size_t cur_cap = wstr_cap(s);
     if (total > cur_cap) {
@@ -171,7 +171,7 @@ static void d_wstr_resize(union cxx_wstring *s, size_t n, wchar_t ch) {
 
 static union cxx_wstring *d_wstr_erase(union cxx_wstring *s, size_t pos, size_t count) {
     size_t cur = wstr_size(s);
-    if (pos > cur) dx_fatal("libc++ basic_string<wchar_t>::erase: position out of range");
+    if (pos > cur) dx_cxx_throw_out_of_range("basic_string");
     size_t avail = cur - pos;
     if (count > avail) count = avail;
     wchar_t *dst = wstr_data(s);
