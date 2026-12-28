@@ -328,6 +328,38 @@ static void rows_of_a_form(void) {
     }
 }
 
+/* A window takes the size its content's constraints ask for, its top left
+ * corner staying; what only hugs gives way to the window's size. */
+static void window_follows_content(void) {
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 300, 300) styleMask:NSWindowStyleMaskTitled
+                                                backing:NSBackingStoreBuffered defer:NO];
+    NSView *box = auto_view(), *content = w.contentView;
+    [content addSubview:box];
+    NSLayoutConstraint *height = [box.heightAnchor constraintEqualToConstant:80];
+    [NSLayoutConstraint activateConstraints:@[
+        height, [box.widthAnchor constraintGreaterThanOrEqualToConstant:200],
+        [box.topAnchor constraintEqualToAnchor:content.topAnchor constant:10],
+        [box.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:10],
+        [content.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:10],
+        [content.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:10]
+    ]];
+    CGFloat top = NSMaxY(w.frame);
+    [w orderFront:nil];
+    [w display];
+    RECT(content, 0, 0, 300, 100);
+    RECT(box, 10, 10, 280, 80);
+    CHECK(fabs(NSMaxY(w.frame) - top) < 0.6 && fabs(w.frame.origin.x - 100) < 0.6);
+    height.constant = 150;
+    [w display];
+    RECT(content, 0, 0, 300, 170);
+    CHECK(fabs(NSMaxY(w.frame) - top) < 0.6);
+    height.priority = NSLayoutPriorityDefaultLow;
+    [w setContentSize:NSMakeSize(100, 400)];
+    [w display];
+    RECT(content, 0, 0, 220, 400);
+    [w close];
+}
+
 /* A label that wraps is as tall as its text is in the width it is given. */
 static void wrapped_text(void) {
     NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 120, 300)];
@@ -644,6 +676,7 @@ int main(void) {
     wrapped_text();
     sizes_across_a_stack();
     rows_of_a_form();
+    window_follows_content();
     leaving_views();
     scrolled_content();
     boxed_content();
