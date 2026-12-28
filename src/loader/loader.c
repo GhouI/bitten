@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -46,6 +47,7 @@ struct dx_image {
     char *rpaths[MAX_RPATHS];
     int nrpaths;
     struct symtab_command symtab;
+    struct dysymtab_command dysymtab;
     struct dyld_info_command dyld_info;
     int has_dyld_info;
     uint32_t trie_off, trie_size;
@@ -465,6 +467,15 @@ void *dx_global_lookup(const char *name) {
 
 /* Symbols the loader itself provides. */
 static void *loader_symbol(const char *name);
+static void stub_binder(void);
+
+/* What crt1.o and dylib1.o of old toolchains call to reach dyld: name is a
+ * C symbol such as "__dyld_register_func_for_add_image". */
+static int classic_func_lookup(const char *name, void **address) {
+    *address = dx_registry_lookup(name);
+    if (!*address && name[0] == '_') *address = dx_registry_lookup(name + 1);
+    return *address != NULL;
+}
 
 struct cf_string;
 struct cf_string *d___CFStringMakeConstantString(const char *bytes) __attribute__((weak));
@@ -1136,6 +1147,9 @@ static struct dx_image *map_image(const char *path, int is_main) {
         case LC_SYMTAB:
             memcpy(&img->symtab, p, sizeof img->symtab);
             break;
+        case LC_DYSYMTAB:
+            memcpy(&img->dysymtab, p, sizeof img->dysymtab);
+            break;
         case LC_DYLD_INFO:
         case LC_DYLD_INFO_ONLY:
             memcpy(&img->dyld_info, p, sizeof img->dyld_info);
@@ -1262,6 +1276,73 @@ static struct dx_image *map_image(const char *path, int is_main) {
     return img;
 }
 
+/* ---- fixups: before dyld info ----------------------------------------- */
+
+/* Libraries linked for macOS 10.5 or earlier (GCC's runtime among them)
+ * carry relocation entries instead of dyld info: local ones to slide,
+ * external ones to bind, and symbol pointer sections whose entries are
+ * named by the indirect symbol table. */
+static void *classic_symbol(struct dx_image *img, uint32_t index) {
+    const struct nlist_64 *syms = img_off(img, img->symtab.symoff);
+    const char *strs = img_off(img, img->symtab.stroff);
+    if (!syms || !strs || index >= img->symtab.nsyms || syms[index].n_strx >= img->symtab.strsize)
+        dx_fatal("%s: bad symbol %u in a relocation", img->path, index);
+    const struct nlist_64 *n = &syms[index];
+    if ((n->n_type & N_EXT) && (n->n_desc & N_WEAK_DEF)) {
+        /* Weak definitions, and references to them, all mean the first one. */
+        for (int i = 0; i < nimages; i++) {
+            void *first = lookup_in_image(images[i], strs + n->n_strx, 0);
+            if (first) return first;
+        }
+    }
+    if ((n->n_type & N_TYPE) == N_SECT) return (void *)(n->n_value + img->slide);
+    if ((n->n_type & N_TYPE) == N_ABS) return (void *)n->n_value;
+    int64_t ordinal = BIND_SPECIAL_DYLIB_FLAT_LOOKUP;
+    if (img->flags & MH_TWOLEVEL) {
+        ordinal = n->n_desc >> 8;
+        if (ordinal == 0xfe) ordinal = BIND_SPECIAL_DYLIB_FLAT_LOOKUP;
+        else if (ordinal == 0xff) ordinal = BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE;
+    }
+    return resolve(img, ordinal, strs + n->n_strx, (n->n_desc & N_WEAK_REF) != 0);
+}
+
+static void classic_pointers_cb(struct dx_image *img, struct section_64 *s, void *ctx) {
+    const uint32_t *indirect = ctx;
+    uint32_t type = s->flags & SECTION_TYPE;
+    uintptr_t *slots = (void *)(s->addr + img->slide);
+    if (type == S_LAZY_SYMBOL_POINTERS || type == S_NON_LAZY_SYMBOL_POINTERS) {
+        for (uint64_t i = 0; indirect && i < s->size / 8 && s->reserved1 + i < img->dysymtab.nindirectsyms; i++) {
+            uint32_t index = indirect[s->reserved1 + i];
+            if (index == INDIRECT_SYMBOL_LOCAL) slots[i] += img->slide;
+            else if (!(index & INDIRECT_SYMBOL_ABS)) slots[i] = (uintptr_t)classic_symbol(img, index);
+        }
+    } else if (!strncmp(s->segname, "__DATA", 16) && !strncmp(s->sectname, "__dyld", 16) && s->size >= 16) {
+        /* dyld's entry points: the lazy binder and _dyld_func_lookup */
+        slots[0] = (uintptr_t)stub_binder;
+        slots[1] = (uintptr_t)classic_func_lookup;
+    }
+}
+
+static void do_classic(struct dx_image *img) {
+    const struct dysymtab_command *d = &img->dysymtab;
+    /* x86-64 relocation addresses count from the first writable segment. */
+    uintptr_t base = 0;
+    for (int i = 0; i < img->nsegs && !base; i++)
+        if (img->segs[i].prot & 2) base = img->segs[i].vmaddr + img->slide;
+    const struct relocation_info *local = img_off(img, d->locreloff), *external = img_off(img, d->extreloff);
+    for (uint32_t i = 0; local && i < d->nlocrel; i++) {
+        if (local[i].r_length != 3 || local[i].r_type != X86_64_RELOC_UNSIGNED)
+            dx_fatal("%s: unsupported local relocation", img->path);
+        *(uintptr_t *)(base + local[i].r_address) += img->slide;
+    }
+    for (uint32_t i = 0; external && i < d->nextrel; i++) {
+        if (external[i].r_length != 3 || external[i].r_type != X86_64_RELOC_UNSIGNED || external[i].r_pcrel)
+            dx_fatal("%s: unsupported external relocation", img->path);
+        *(uintptr_t *)(base + external[i].r_address) += (uintptr_t)classic_symbol(img, external[i].r_symbolnum);
+    }
+    each_section(img, classic_pointers_cb, d->nindirectsyms ? img_off(img, d->indirectsymoff) : NULL);
+}
+
 static void bind_image_relocs(struct dx_image *img) {
     if (img->bound >= 1) return;
     img->bound = 1;
@@ -1272,6 +1353,8 @@ static void bind_image_relocs(struct dx_image *img) {
         do_bind(img, img->dyld_info.bind_off, img->dyld_info.bind_size, BIND_NORMAL);
         do_bind(img, img->dyld_info.lazy_bind_off, img->dyld_info.lazy_bind_size, BIND_LAZY);
         do_bind(img, img->dyld_info.weak_bind_off, img->dyld_info.weak_bind_size, BIND_WEAK);
+    } else {
+        do_classic(img);
     }
     each_section(img, tlv_scan_cb, NULL);
     each_section(img, tlv_desc_cb, NULL);
@@ -1339,6 +1422,34 @@ const struct dx_image *dx_image_for_address(const void *addr, const char **name_
     }
     return NULL;
 }
+
+/* Where the image holding address keeps its unwind tables, for the unwinder
+ * a program brings along (LLVM's libunwind). */
+struct unwind_sections {
+    const void *mh, *dwarf_section;
+    uintptr_t dwarf_section_length;
+    const void *compact_unwind_section;
+    uintptr_t compact_unwind_section_length;
+};
+static void unwind_sections_cb(struct dx_image *img, struct section_64 *s, void *ctx) {
+    struct unwind_sections *u = ctx;
+    if (strncmp(s->segname, "__TEXT", 16)) return;
+    if (!strncmp(s->sectname, "__eh_frame", 16)) {
+        u->dwarf_section = (void *)(s->addr + img->slide);
+        u->dwarf_section_length = s->size;
+    } else if (!strncmp(s->sectname, "__unwind_info", 16)) {
+        u->compact_unwind_section = (void *)(s->addr + img->slide);
+        u->compact_unwind_section_length = s->size;
+    }
+}
+static bool d__dyld_find_unwind_sections(const void *address, struct unwind_sections *u) {
+    struct dx_image *img = (struct dx_image *)dx_image_for_address(address, NULL, NULL);
+    if (!img) return false;
+    *u = (struct unwind_sections){.mh = img->mh};
+    each_section(img, unwind_sections_cb, u);
+    return true;
+}
+DX_FN(_dyld_find_unwind_sections);
 
 /* BITTEN_PERF_MAP=1: each image's symbols go to /tmp/perf-<pid>.map,
  * where `perf report` looks for code it has no ELF symbols for, so
