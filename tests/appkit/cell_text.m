@@ -25,6 +25,20 @@ int main(void) {
         CHECK(NSEqualSizes(label.fittingSize, plain));
         label.font = [NSFont systemFontOfSize:10]; /* set after the text */
         CHECK(label.fittingSize.height < plain.height);
+
+        /* What is set on a field shows when its cell is drawn by itself. */
+        unsigned char pixels[20 * 20 * 4] = {0};
+        CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+        CGContextRef c = CGBitmapContextCreate(pixels, 20, 20, 8, 80, rgb, kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(rgb);
+        [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:NO]];
+        NSTextField *field = [NSTextField textFieldWithString:@""];
+        field.drawsBackground = YES;
+        field.backgroundColor = [NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1];
+        [(NSCell *)field.cell drawWithFrame:NSMakeRect(0, 0, 20, 20) inView:field];
+        CHECK(pixels[(10 * 20 + 10) * 4] > 250 && pixels[(10 * 20 + 10) * 4 + 1] < 5 && pixels[(10 * 20 + 10) * 4 + 3] == 255);
+        CHECK(pixels[10 * 20 * 4] < 220); /* its border is over its background */
+        CGContextRelease(c);
         printf("cell text ok\n");
     }
     return 0;
