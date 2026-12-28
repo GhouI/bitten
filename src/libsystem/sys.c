@@ -760,8 +760,69 @@ static int d_notify_is_valid_token(int token) { (void)token; return 0; }
 DX_FN(notify_is_valid_token);
 static int d_notify_register_check(const char *name, int *token) { (void)name; *token = 1; return 0; }
 DX_FN(notify_register_check);
-static int d_notify_cancel(int token) { (void)token; return 0; }
+/* A registration by descriptor gets the read end of a pipe. Nothing is ever
+ * posted to it, but its write end stays open while a token uses it, or the
+ * pipe would read as ended. */
+struct notify_pipe { struct notify_pipe *next; int reader, writer, tokens; };
+struct notify_token { struct notify_token *next; int token; struct notify_pipe *pipe; };
+static pthread_mutex_t notify_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct notify_pipe *notify_pipes;
+static struct notify_token *notify_tokens;
+
+static int d_notify_cancel(int token) {
+    pthread_mutex_lock(&notify_lock);
+    for (struct notify_token **t = &notify_tokens; *t; t = &(*t)->next) {
+        if ((*t)->token != token) continue;
+        struct notify_token *old = *t;
+        *t = old->next;
+        if (--old->pipe->tokens == 0) {
+            struct notify_pipe **p = &notify_pipes;
+            while (*p != old->pipe) p = &(*p)->next;
+            *p = old->pipe->next;
+            close(old->pipe->writer);
+            free(old->pipe);
+        }
+        free(old);
+        break;
+    }
+    pthread_mutex_unlock(&notify_lock);
+    return 0;
+}
 DX_FN(notify_cancel);
+static int d_notify_register_file_descriptor(const char *name, int *fd, int flags, int *token) {
+    (void)name;
+    enum { NOTIFY_REUSE = 1, INVALID_FILE = 6, FAILED = 1000000 };
+    static int last = 1;
+    if (!fd || !token) return FAILED;
+    struct notify_token *t = calloc(1, sizeof *t);
+    if (!t) return FAILED;
+    pthread_mutex_lock(&notify_lock);
+    if (flags & NOTIFY_REUSE) {
+        for (t->pipe = notify_pipes; t->pipe && t->pipe->reader != *fd;) t->pipe = t->pipe->next;
+    } else if ((t->pipe = calloc(1, sizeof *t->pipe))) {
+        int ends[2];
+        if (pipe2(ends, O_CLOEXEC) < 0) {
+            free(t->pipe);
+            t->pipe = NULL;
+        } else {
+            *t->pipe = (struct notify_pipe){notify_pipes, ends[0], ends[1], 0};
+            notify_pipes = t->pipe;
+            *fd = ends[0];
+        }
+    }
+    if (!t->pipe) {
+        pthread_mutex_unlock(&notify_lock);
+        free(t);
+        return INVALID_FILE;
+    }
+    t->pipe->tokens++;
+    *token = t->token = ++last;
+    t->next = notify_tokens;
+    notify_tokens = t;
+    pthread_mutex_unlock(&notify_lock);
+    return 0;
+}
+DX_FN(notify_register_file_descriptor);
 static int d_notify_post(const char *name) { (void)name; return 0; }
 DX_FN(notify_post);
 
