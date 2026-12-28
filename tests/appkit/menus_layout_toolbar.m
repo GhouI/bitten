@@ -147,11 +147,70 @@ static void test_table_drag_mask(void) {
     CHECK([view draggingSourceOperationMaskForLocal:NO] == NSDragOperationCopy);
 }
 
+/* An item whose validation asks for a redraw is validated when it is shown,
+ * not again by the drawing that follows. */
+@interface RedrawingItem : NSToolbarItem
+@property int validations;
+@property BOOL off;
+@end
+@implementation RedrawingItem
+- (void)validate {
+    self.validations++;
+    self.view.needsDisplay = YES;
+    self.enabled = !self.off;
+}
+@end
+@interface RedrawingToolbar : NSObject <NSToolbarDelegate>
+@property (strong) RedrawingItem *item;
+@end
+@implementation RedrawingToolbar
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar { return @[ @"redraws" ]; }
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar { return @[ @"redraws" ]; }
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)ident
+    willBeInsertedIntoToolbar:(BOOL)flag {
+    self.item = [[RedrawingItem alloc] initWithItemIdentifier:ident];
+    self.item.view = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 40, 24)];
+    return self.item;
+}
+@end
+static void test_toolbar_validation_settles(void) {
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
+                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView
+                                                backing:NSBackingStoreBuffered defer:NO];
+    RedrawingToolbar *d = [RedrawingToolbar new];
+    NSToolbar *tb = [[NSToolbar alloc] initWithIdentifier:@"settles"];
+    tb.delegate = d;
+    w.toolbar = tb;
+    [w makeKeyAndOrderFront:nil];
+    __block int turns = 0;
+    for (int i = 0; i < 50; i++) dispatch_async(dispatch_get_main_queue(), ^{ turns++; });
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+    CHECK(turns == 50 && d.item.validations >= 1 && d.item.validations < 10);
+
+    /* A change no event brought about reaches the item when the app asks. */
+    int before = d.item.validations;
+    d.item.off = YES;
+    [NSApp setWindowsNeedUpdate:YES];
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    CHECK(d.item.validations > before && d.item.validations < before + 10);
+    CHECK(!d.item.isEnabled && !((NSButton *)d.item.view).isEnabled);
+
+    /* Enabling a control redraws it, and only when that changes it. */
+    NSButton *b = (NSButton *)d.item.view;
+    b.needsDisplay = NO;
+    b.enabled = NO;
+    CHECK(!b.needsDisplay);
+    b.enabled = YES;
+    CHECK(b.needsDisplay);
+    [w close];
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         test_variable_bindings();
         test_toolbar_possible_labels();
+        test_toolbar_validation_settles();
         test_attributed_menu_item();
         test_responder_and_application_menu();
         test_table_drag_mask();

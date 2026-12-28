@@ -555,7 +555,11 @@ static BOOL super_flipped(NSView *v) { return v->_superview ? v->_superview.isFl
 }
 - (NSEventMask)_bn_actionMask { return _actionMask; }
 - (BOOL)isEnabled { return !_disabled; }
-- (void)setEnabled:(BOOL)enabled { _disabled = !enabled; }
+- (void)setEnabled:(BOOL)enabled {
+    if (_disabled == !enabled) return;
+    _disabled = !enabled;
+    self.needsDisplay = YES;
+}
 - (NSString *)stringValue { return _stringValue ?: @""; }
 - (void)setStringValue:(NSString *)s { _stringValue = [s copy]; self.needsDisplay = YES; }
 - (double)doubleValue { return [self.stringValue doubleValue]; }
