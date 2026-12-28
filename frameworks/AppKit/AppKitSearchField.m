@@ -2,9 +2,16 @@
 #import <AppKit/AppKit.h>
 #import "AppKitControlsPrivate.h"
 #import "AppKitAssociated.h"
+#import "AppKitFieldEditor.h"
+#include <math.h>
 
 @interface NSSearchFieldCell (BittenMenu)
 @property (strong) NSMenu *searchMenuTemplate;
+@property (strong) NSButtonCell *searchButtonCell, *cancelButtonCell;
+- (NSRect)searchButtonRectForBounds:(NSRect)r;
+- (NSRect)cancelButtonRectForBounds:(NSRect)r;
+- (NSRect)searchTextRectForBounds:(NSRect)r;
+- (void)_bn_drawButtonsInFrame:(NSRect)frame filled:(BOOL)filled;
 @end
 
 @interface BNSearchFieldState : NSObject {
@@ -47,6 +54,42 @@ SEARCH_STATE
 - (void)setCenteredLook:(BOOL)flag { self.centersPlaceholder = flag; }
 - (NSMenu *)searchMenuTemplate { return [(NSSearchFieldCell *)self.cell searchMenuTemplate]; }
 - (void)setSearchMenuTemplate:(NSMenu *)menu { [(NSSearchFieldCell *)self.cell setSearchMenuTemplate:menu]; }
+
+/* ---- its look: rounded, the text between a magnifier and a cross ---- */
+
+- (NSTextFieldBezelStyle)bezelStyle { return NSTextFieldRoundedBezel; }
+- (NSString *)_bn_shownPlaceholder { return self.placeholderString ?: @"Search"; }
+- (NSSize)intrinsicContentSize {
+    static const CGFloat heights[] = {22, 19, 16, 28};
+    NSControlSize size = self.controlSize;
+    return NSMakeSize(NSViewNoIntrinsicMetric, heights[size <= NSControlSizeLarge ? size : NSControlSizeRegular]);
+}
+- (NSSize)fittingSize {
+    CGFloat w = self.frame.size.width;
+    return NSMakeSize(w > 0 ? w : 100, self.intrinsicContentSize.height);
+}
+- (NSEdgeInsets)_bn_insets {
+    NSRect b = self.bounds, text = [(NSSearchFieldCell *)self.cell searchTextRectForBounds:b];
+    CGFloat line = ceil(self.font.ascender - self.font.descender), above = MAX(0, floor((b.size.height - line) / 2));
+    return NSEdgeInsetsMake(above, NSMinX(text), above, MAX(0, NSMaxX(b) - NSMaxX(text)));
+}
+- (void)drawRect:(NSRect)dirty {
+    [super drawRect:dirty];
+    [(NSSearchFieldCell *)self.cell _bn_drawButtonsInFrame:self.bounds filled:self.stringValue.length > 0];
+}
+- (void)mouseDown:(NSEvent *)event {
+    NSSearchFieldCell *cell = self.cell;
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    if (self.isEnabled && self.stringValue.length && cell.cancelButtonCell &&
+        NSPointInRect(p, [cell cancelButtonRectForBounds:self.bounds])) {
+        self.stringValue = @"";
+        self.needsDisplay = YES;
+        [self sendAction:self.action to:self.target];
+    } else if (self.isEnabled && self.searchMenuTemplate && NSPointInRect(p, [cell searchButtonRectForBounds:self.bounds]))
+        [self.searchMenuTemplate popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSMaxY(self.bounds)) inView:self];
+    else
+        [super mouseDown:event];
+}
 @end
 @implementation NSSearchFieldCell (BittenSearchField)
 - (BNSearchFieldState *)_bn_sf {
@@ -75,4 +118,14 @@ static NSButtonCell *shown(NSButtonCell *cell) { return (id)cell == NSNull.null 
 - (NSRect)searchButtonRectForBounds:(NSRect)r { return NSMakeRect(NSMinX(r) + 4, NSMidY(r) - 8, 16, 16); }
 - (NSRect)cancelButtonRectForBounds:(NSRect)r { return NSMakeRect(NSMaxX(r) - 20, NSMidY(r) - 8, 16, 16); }
 - (NSRect)searchTextRectForBounds:(NSRect)r { return NSMakeRect(NSMinX(r) + 22, NSMinY(r), MAX(NSWidth(r) - 44, 0), NSHeight(r)); }
+- (NSTextFieldBezelStyle)bezelStyle { return NSTextFieldRoundedBezel; }
+- (void)_bn_drawButtonsInFrame:(NSRect)frame filled:(BOOL)filled {
+    [self.searchButtonCell.image _bn_drawTemplateInRect:[self searchButtonRectForBounds:frame] color:NSColor.secondaryLabelColor];
+    if (filled)
+        [self.cancelButtonCell.image _bn_drawTemplateInRect:[self cancelButtonRectForBounds:frame] color:NSColor.secondaryLabelColor];
+}
+- (void)drawWithFrame:(NSRect)frame inView:(NSView *)view {
+    [super drawWithFrame:frame inView:view];
+    [self _bn_drawButtonsInFrame:frame filled:self.stringValue.length > 0];
+}
 @end

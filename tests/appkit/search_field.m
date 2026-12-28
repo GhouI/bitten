@@ -1,0 +1,58 @@
+/* A search field draws a magnifier, and a cross that empties it while it has
+ * text. */
+#import <AppKit/AppKit.h>
+#include <stdio.h>
+
+@interface NSView (Drawn)
+- (NSBitmapImageRep *)bitmapImageRepForCachingDisplayInRect:(NSRect)r;
+- (void)cacheDisplayInRect:(NSRect)r toBitmapImageRep:(NSBitmapImageRep *)rep;
+@end
+
+#define CHECK(x) do { if (!(x)) { printf("FAIL %d: %s\n", __LINE__, #x); failed = 1; } } while (0)
+static int failed;
+
+@interface Target : NSObject
+@property int sent;
+@end
+@implementation Target
+- (void)search:(id)sender { self.sent++; }
+@end
+
+static NSBitmapImageRep *drawn(NSView *v) {
+    NSBitmapImageRep *r = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
+    [v cacheDisplayInRect:v.bounds toBitmapImageRep:r];
+    return r;
+}
+/* Whether anything darker than its background is in the part of a field from x0 to x1. */
+static BOOL inked(NSBitmapImageRep *r, NSInteger x0, NSInteger x1) {
+    for (NSInteger y = 4; y < 18; y++)
+        for (NSInteger x = x0; x < x1; x++)
+            if ([[r colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace].redComponent < 0.7) return YES;
+    return NO;
+}
+
+int main(void) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300) styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered defer:NO];
+        Target *target = [Target new];
+        NSSearchField *field = [[NSSearchField alloc] initWithFrame:NSMakeRect(20, 200, 200, 22)];
+        field.target = target;
+        field.action = @selector(search:);
+        [w.contentView addSubview:field];
+        CHECK(field.intrinsicContentSize.width == NSViewNoIntrinsicMetric);
+        NSBitmapImageRep *r = drawn(field);
+        CHECK(inked(r, 4, 20));
+        CHECK(!inked(r, 180, 196));
+        field.stringValue = @"word";
+        r = drawn(field);
+        CHECK(inked(r, 4, 20) && inked(r, 22, 50) && inked(r, 180, 196));
+        NSEvent *click = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(208, 211) modifierFlags:0
+                                           timestamp:0 windowNumber:w.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+        [field mouseDown:click];
+        CHECK(!field.stringValue.length && target.sent == 1);
+        if (!failed) printf("search field ok\n");
+    }
+    return failed;
+}

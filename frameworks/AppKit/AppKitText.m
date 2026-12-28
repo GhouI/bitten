@@ -465,6 +465,8 @@ static NSSize default_hugging(NSView *v) {
 - (void)setPlaceholderString:(NSString *)s { _placeholder = [s copy]; }
 - (NSAttributedString *)placeholderAttributedString { return _placeholderAttributed; }
 - (void)setPlaceholderAttributedString:(NSAttributedString *)a { _placeholderAttributed = [a copy]; }
+/* What an empty field shows where the program gave it nothing to show. */
+- (NSString *)_bn_shownPlaceholder { return _placeholder; }
 - (CGFloat)preferredMaxLayoutWidth { return _preferredMaxWidth; }
 - (void)setPreferredMaxLayoutWidth:(CGFloat)w { _preferredMaxWidth = w; }
 - (id<NSTextFieldDelegate>)delegate { return _delegate; }
@@ -535,7 +537,7 @@ static NSSize default_hugging(NSView *v) {
 - (void)drawRect:(NSRect)dirty {
     NSRect b = self.bounds;
     NSBezierPath *rounded = nil;
-    if (_bezeled && _bezelStyle == NSTextFieldRoundedBezel) {
+    if (_bezeled && self.bezelStyle == NSTextFieldRoundedBezel) {
         NSRect outline = NSInsetRect(b, 0.5, 0.5);
         if (outline.size.width > 0 && outline.size.height > 0) {
             CGFloat r = MAX(0, MIN(5, MIN(outline.size.width, outline.size.height) / 2));
@@ -560,9 +562,10 @@ static NSSize default_hugging(NSView *v) {
     NSRect r = NSMakeRect(e.left, e.top, b.size.width - e.left - e.right, b.size.height - e.top - e.bottom);
     NSAttributedString *a = self._bn_shownString;
     if (!a.length) {
+        NSString *placeholder = self._bn_shownPlaceholder;
         a = _placeholderAttributed;
-        if (!a && _placeholder)
-            a = [[NSAttributedString alloc] initWithString:_placeholder
+        if (!a && placeholder)
+            a = [[NSAttributedString alloc] initWithString:placeholder
                                                 attributes:@{NSFontAttributeName : self.font,
                                                              NSForegroundColorAttributeName : NSColor.placeholderTextColor}];
     }
