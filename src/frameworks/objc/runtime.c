@@ -458,8 +458,6 @@ int dx_objc_stub_message(Class cls, int meta, SEL sel) {
 
 static void selector_dump(void);
 static id unrecognized(id self, SEL sel) {
-    static _Atomic int dumped;
-    if (!dumped++) selector_dump();
     Class cls = objc_class_of(self);
     int meta = class_realized(cls) && class_is_meta(cls);
     Class named = meta ? (Class)self : cls;
@@ -516,6 +514,9 @@ void dx_objc_forward_frame(const uint64_t *gp, const uint64_t *xmm,
         }
     }
 
+    static _Atomic int dumped;
+    if (!dumped++) selector_dump();
+    if (dx_objc_stub_message(named, meta, sel)) return;
     if (sel != SEL_doesNotRecognizeSelector) {
         IMP dnr = class_lookup_imp(cls, SEL_doesNotRecognizeSelector);
         if (dnr) {
