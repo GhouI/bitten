@@ -164,6 +164,8 @@ void d_CFStringReplace(struct cf_string *, CFRange, const struct cf_string *);
 void d_CFStringAppend(struct cf_string *, const struct cf_string *);
 void d_CFStringSetString(struct cf_string *, const struct cf_string *);
 CFIndex d_CFStringCompare(const struct cf_string *, const struct cf_string *, unsigned long);
+CFIndex d_CFStringCompareWithOptionsAndLocale(const struct cf_string *a, const struct cf_string *b, CFRange range,
+                                              unsigned long options, const void *locale);
 struct cf_string *d_CFStringCreateWithBytes(const void *, const uint8_t *, CFIndex, CFStringEncoding, Boolean);
 
 CFIndex d_CFStringGetMaximumSizeForEncoding(CFIndex, CFStringEncoding);

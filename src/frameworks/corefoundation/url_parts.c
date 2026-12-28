@@ -293,18 +293,23 @@ DX_FN(CFURLCreateCopyAppendingPathExtension);
 
 /* ---- resolving against the base ---------------------------------------------------------------- */
 
-/* RFC 3986, 5.2.4, in place. */
+/* RFC 3986, 5.2.4, in place. A path with no root keeps the ".." it cannot resolve. */
 static void remove_dots(char *path) {
-    char *out = path;
-    for (const char *in = path; *in;) {
-        size_t n = strcspn(in + 1, "/") + 1; /* "/segment" */
-        if (*in != '/') { memmove(out, in, n); out += n; }
-        else if (n == 2 && in[1] == '.') { if (!in[2]) *out++ = '/'; }
-        else if (n == 3 && in[1] == '.' && in[2] == '.') {
-            while (out > path && *--out != '/') {}
-            if (!in[3]) *out++ = '/';
-        } else { memmove(out, in, n); out += n; }
-        in += n;
+    Boolean rooted = *path == '/';
+    char *start = path + rooted, *out = start; /* at the start, or after a slash */
+    for (const char *in = start;;) {
+        size_t n = strcspn(in, "/");
+        Boolean last = !in[n], up = n == 2 && !memcmp(in, "..", 2);
+        Boolean stuck = !rooted && (out == start || (out - start >= 3 && !memcmp(out - 3, "../", 3) && (out - 3 == start || out[-4] == '/')));
+        if (up && !stuck) {
+            if (out > start) out--;
+            while (out > start && out[-1] != '/') out--;
+        } else if (n != 1 || *in != '.') {
+            memmove(out, in, n + !last);
+            out += n + !last;
+        }
+        if (last) break;
+        in += n + 1;
     }
     *out = 0;
 }
@@ -332,8 +337,8 @@ static struct cf_url *d_CFURLCopyAbsoluteURL(const struct cf_url *url) {
         if (made < 0) path = NULL;
         if (path && u.path.n) remove_dots(path);
         struct span query = u.path.n || u.query.at || u.authority.at ? u.query : b.query;
-        if (path && asprintf(&text, "%.*s:%s%.*s%s%s%.*s%s%.*s", (int)b.scheme.n, b.scheme.at ? b.scheme.at : "",
-                             authority.at ? "//" : "", (int)authority.n, authority.at ? authority.at : "", path,
+        if (path && asprintf(&text, "%.*s%s%s%.*s%s%s%.*s%s%.*s", (int)b.scheme.n, b.scheme.at ? b.scheme.at : "",
+                             b.scheme.at ? ":" : "", authority.at ? "//" : "", (int)authority.n, authority.at ? authority.at : "", path,
                              query.at ? "?" : "", (int)query.n, query.at ? query.at : "", u.fragment.at ? "#" : "",
                              (int)u.fragment.n, u.fragment.at ? u.fragment.at : "") < 0) text = NULL;
     }

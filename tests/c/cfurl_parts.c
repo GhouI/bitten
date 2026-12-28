@@ -91,6 +91,13 @@ int main(void) {
         CFRef made = CFURLCreateAbsoluteURLWithBytes(0, (const uint8_t *)joined[i][0], (CFIndex)strlen(joined[i][0]), UTF8, base, 1);
         CHECK(is(CFURLGetString(made), joined[i][1]) && !CFURLGetBaseURL(made));
     }
+    static const char *const rootless[][3] = {
+        {"dir/page", "child", "dir/child"}, {"dir/page", "../x", "x"}, {"page", "../../x/.", "../../x/"}, {"//host/p", "q", "//host/q"},
+    };
+    for (int i = 0; i < 4; i++) {
+        CFRef joint = CFURLCreateWithBytes(0, (const uint8_t *)rootless[i][1], (CFIndex)strlen(rootless[i][1]), UTF8, url(rootless[i][0]));
+        CHECK(is(CFURLGetString(CFURLCopyAbsoluteURL(joint)), rootless[i][2]));
+    }
     CFRef other = CFURLCreateWithBytes(0, (const uint8_t *)"//other.example/d/", 18, UTF8, base);
     CFRef leaf = CFURLCreateWithBytes(0, (const uint8_t *)"leaf", 4, UTF8, other);
     CHECK(is(CFURLCopyScheme(leaf), "https") && is(CFURLCopyHostName(leaf), "other.example"));

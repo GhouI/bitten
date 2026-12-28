@@ -347,8 +347,8 @@ static CFIndex d_CFStringFindAndReplace(struct cf_string *s, const struct cf_str
 }
 DX_FN(CFStringFindAndReplace);
 
-static CFIndex d_CFStringCompareWithOptionsAndLocale(const struct cf_string *a, const struct cf_string *b, CFRange range,
-                                                     unsigned long options, const void *locale) {
+CFIndex d_CFStringCompareWithOptionsAndLocale(const struct cf_string *a, const struct cf_string *b, CFRange range,
+                                              unsigned long options, const void *locale) {
     (void)locale;
     a = CF_STR(a);
     b = CF_STR(b);

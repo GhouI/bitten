@@ -16,6 +16,7 @@ CFRef CFArrayGetValueAtIndex(CFRef, CFIndex);
 unsigned char CFStringGetCString(CFRef, char *, CFIndex, unsigned);
 CFIndex CFStringGetLength(CFRef);
 CFRange CFStringFind(CFRef, CFRef, unsigned long);
+CFIndex CFStringCompare(CFRef, CFRef, unsigned long);
 unsigned char CFStringFindWithOptions(CFRef, CFRef, CFRange, unsigned long, CFRange *);
 CFIndex CFStringFindAndReplace(CFRef, CFRef, CFRef, CFRange, unsigned long);
 CFIndex CFStringCompareWithOptions(CFRef, CFRef, CFRange, unsigned long);
@@ -140,6 +141,8 @@ int main(void) {
     CHECK(CFStringFind(street, s1, 1).location == 0 && CFStringFind(street, s1, 1 | 4).location == 0);
     CFRef odos = str("\xce\x9f\xce\x94\xce\x9f\xce\xa3"), low = str("\xce\xbf\xce\xb4\xce\xbf\xcf\x82");
     CHECK(CFStringFind(odos, low, 1).length == 4);
+    CFRef dotted = str("\xc4\xb0"), i = str("i"), spelled = str("i\xcc\x87");
+    CHECK(CFStringCompare(dotted, i, 1) != 0 && CFStringCompare(dotted, spelled, 1) == 0);
     CFRef accent = str("e\xcc\x81t"), e = str("e");
     CHECK(CFStringFind(accent, e, 128).length == 2);
     m = mut("");

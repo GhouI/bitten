@@ -544,12 +544,19 @@ static uint32_t fold_case(uint32_t cp) {
     return cp >= 'A' && cp <= 'Z' ? cp + 'a' - 'A' : cp;
 }
 
+static Boolean ascii_only(const struct cf_string *s) {
+    for (size_t i = 0; i < (size_t)s->size; i++)
+        if (s->bytes[i] & 0x80) return 0;
+    return 1;
+}
 CFIndex d_CFStringCompare(const struct cf_string *a, const struct cf_string *b, unsigned long options) {
     a = CF_STR(a);
     b = CF_STR(b);
     if (a == b) return 0;
     if (!a || !b) return a ? 1 : -1;
     Boolean insensitive = options & 1;
+    if (insensitive && !(ascii_only(a) && ascii_only(b)))
+        return d_CFStringCompareWithOptionsAndLocale(a, b, (CFRange){0, d_CFStringGetLength(a)}, options, NULL);
     if (insensitive) pthread_once(&case_once, init_case_locale);
     const char *p = a->bytes, *q = b->bytes;
     const char *pe = p + a->size, *qe = q + b->size;

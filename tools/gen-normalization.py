@@ -57,8 +57,8 @@ for c in points:
 print("static const struct { uint32_t first, second, composed; } compositions[] = {")
 rows([f"{{0x{a:x}, 0x{b:x}, 0x{c:x}}}" for a, b, c in sorted(pairs)], 5)
 print("};")
-folds = [(c, chr(c).casefold()) for c in points if c > 0x7F and chr(c).casefold() != chr(c).lower()]
-print("/* Foldings that are not the lowercase character. */")
+folds = [(c, chr(c).casefold()) for c in points if c > 0x7F and (len(chr(c).casefold()) > 1 or chr(c).casefold() != chr(c).lower())]
+print("/* Foldings that are not one lowercase character. */")
 print("static const struct { uint32_t from, to[3]; } case_folds[] = {")
 rows([f"{{0x{c:x}, {{{', '.join(f'0x{ord(x):x}' for x in to)}}}}}" for c, to in folds], 5)
 print("};")
