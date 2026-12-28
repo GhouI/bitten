@@ -110,14 +110,35 @@ enum { kAlphaFirst = 1 << 0, kAlphaStraight = 1 << 1, kLittle32 = 1 << 9 }; /* N
     CGImageRelease(part);
     return self;
 }
-- (instancetype)initWithData:(NSData *)data {
-    CGImageSourceRef src = data ? CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL) : NULL;
-    CGImageRef img = src ? CGImageSourceCreateImageAtIndex(src, 0, NULL) : NULL;
-    if (src) CFRelease(src);
-    if (!img) return nil;
-    self = [self initWithCGImage:img];
-    CGImageRelease(img);
+/* One of the images of a file, as large in points as its resolution makes it. */
+- (instancetype)_initWithSource:(CGImageSourceRef)source index:(size_t)i {
+    CGImageRef image = CGImageSourceCreateImageAtIndex(source, i, NULL);
+    if (!image) return nil;
+    if ((self = [self initWithCGImage:image])) {
+        NSDictionary *properties = (__bridge_transfer NSDictionary *)CGImageSourceCopyPropertiesAtIndex(source, i, NULL);
+        CGFloat across = [properties[(__bridge id)kCGImagePropertyDPIWidth] doubleValue],
+                down = [properties[(__bridge id)kCGImagePropertyDPIHeight] doubleValue];
+        if (across > 0 && down > 0) self.size = NSMakeSize(self.pixelsWide * 72 / across, self.pixelsHigh * 72 / down);
+    }
+    CGImageRelease(image);
     return self;
+}
+- (instancetype)initWithData:(NSData *)data {
+    CGImageSourceRef source = data ? CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL) : NULL;
+    if (!source) return nil;
+    self = [self _initWithSource:source index:0];
+    CFRelease(source);
+    return self;
+}
++ (NSArray<NSImageRep *> *)imageRepsWithData:(NSData *)data {
+    CGImageSourceRef source = data ? CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL) : NULL;
+    NSMutableArray *reps = [NSMutableArray array];
+    for (size_t i = 0, count = source ? CGImageSourceGetCount(source) : 0; i < count; i++) {
+        NSBitmapImageRep *rep = [[self alloc] _initWithSource:source index:i];
+        if (rep) [reps addObject:rep];
+    }
+    if (source) CFRelease(source);
+    return reps;
 }
 + (instancetype)imageRepWithData:(NSData *)data { return [[self alloc] initWithData:data]; }
 - (void)dealloc {
@@ -205,8 +226,34 @@ enum { kAlphaFirst = 1 << 0, kAlphaStraight = 1 << 1, kLittle32 = 1 << 9 }; /* N
     return [NSColor colorWithSRGBRed:fmin(1, v[0] * k) green:fmin(1, v[1] * k) blue:fmin(1, v[2] * k) alpha:a];
 }
 
-/* Only PNG can be written (NSBitmapImageFileTypePNG). */
+/* A TIFF file of several representations, each with the resolution that
+ * makes it its size in points. */
++ (NSData *)TIFFRepresentationOfImageRepsInArray:(NSArray<NSImageRep *> *)reps {
+    NSMutableData *data = [NSMutableData data];
+    CGImageDestinationRef file = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)@"public.tiff", reps.count, NULL);
+    if (!file) return nil;
+    for (NSImageRep *rep in reps) {
+        CGImageRef image = [rep CGImageForProposedRect:NULL context:nil hints:nil];
+        NSSize size = rep.size;
+        BOOL sized = size.width > 0 && size.height > 0;
+        NSDictionary *resolution = sized ? @{
+            (__bridge id)kCGImagePropertyDPIWidth : @(CGImageGetWidth(image) * 72 / size.width),
+            (__bridge id)kCGImagePropertyDPIHeight : @(CGImageGetHeight(image) * 72 / size.height),
+        } : nil;
+        if (image) CGImageDestinationAddImage(file, image, (__bridge CFDictionaryRef)resolution);
+    }
+    BOOL written = CGImageDestinationFinalize(file);
+    CFRelease(file);
+    return written ? data : nil;
+}
++ (NSData *)TIFFRepresentationOfImageRepsInArray:(NSArray<NSImageRep *> *)reps usingCompression:(NSUInteger)compression factor:(float)factor {
+    return [self TIFFRepresentationOfImageRepsInArray:reps];
+}
+- (NSData *)TIFFRepresentation { return [NSBitmapImageRep TIFFRepresentationOfImageRepsInArray:@[ self ]]; }
+- (NSData *)TIFFRepresentationUsingCompression:(NSUInteger)compression factor:(float)factor { return self.TIFFRepresentation; }
+/* PNG (NSBitmapImageFileTypePNG) and TIFF can be written. */
 - (NSData *)representationUsingType:(NSUInteger)type properties:(NSDictionary *)properties {
+    if (type == 0) return self.TIFFRepresentation;
     if (type != 4) return nil;
     size_t w = (size_t)self.pixelsWide, h = (size_t)self.pixelsHigh;
     if (!w || !h) return nil;
