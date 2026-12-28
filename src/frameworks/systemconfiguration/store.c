@@ -101,6 +101,7 @@ static void changed(void *context, const struct net_change *changes, int count) 
         if (i < count) {
             int family = changes[i].family;
             if (family) global[family == AF_INET6] = true;
+            if (!changes[i].interface[0]) continue;
             snprintf(key, sizeof key, "State:/Network/Interface/%s/%s", changes[i].interface,
                      !family ? "Link" : family == AF_INET6 ? "IPv6" : "IPv4");
         } else {
@@ -159,11 +160,11 @@ DX_FN(SCDynamicStoreSetDispatchQueue);
 /* The callbacks come on the main queue, which the main run loop drains; the
  * source itself never fires. */
 static const void *d_SCDynamicStoreCreateRunLoopSource(const void *allocator, struct store *s, CFIndex order) {
-    if (!d_SCDynamicStoreSetDispatchQueue(s, dx_registry_lookup("__dispatch_main_q"))) return NULL;
     const void *(*create)(const void *, CFIndex, void *) =
-        (const void *(*)(const void *, CFIndex, void *))dx_registry_lookup("_CFRunLoopSourceCreate");
+        (const void *(*)(const void *, CFIndex, void *))dx_global_lookup("_CFRunLoopSourceCreate");
+    if (!create || !d_SCDynamicStoreSetDispatchQueue(s, dx_registry_lookup("__dispatch_main_q"))) return NULL;
     void *none[10] = {0};
-    return create ? create(allocator, order, none) : NULL;
+    return create(allocator, order, none);
 }
 DX_FN(SCDynamicStoreCreateRunLoopSource);
 static const void *d_SCDynamicStoreCopyValue(const void *store, const void *key) {

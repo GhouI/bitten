@@ -50,6 +50,11 @@ struct event {
     uint32_t flags;
     uint64_t id;
 };
+struct batch {
+    struct batch *next;
+    struct event *events;
+    size_t count;
+};
 struct stream {
     _Atomic int refs;
     stream_callback callback;
@@ -64,7 +69,12 @@ struct stream {
     _Atomic bool running;
     pthread_t thread;
     int notify, stop;
-    pthread_mutex_t lock; /* the tables below, and reading `notify` */
+    pthread_mutex_t delivering; /* recursive: held around the callback, so batches arrive in order */
+    pthread_mutex_t lock;       /* what follows, and reading `notify` */
+    pthread_cond_t settled;
+    bool watching; /* every directory that was there at the start is watched */
+    struct timespec started;
+    struct batch *batches; /* to deliver, oldest first */
     struct watch *watches;
     size_t watch_count, watch_capacity;
     struct event *events;
@@ -97,6 +107,17 @@ static struct stream *stream_retain(struct stream *s) {
     atomic_fetch_add(&s->refs, 1);
     return s;
 }
+static void free_batch(struct batch *b) {
+    for (size_t i = 0; i < b->count; i++) free(b->events[i].path);
+    free(b->events);
+    free(b);
+}
+static void drop_batches(struct stream *s) {
+    for (struct batch *b; (b = s->batches);) {
+        s->batches = b->next;
+        free_batch(b);
+    }
+}
 static void stream_release(struct stream *s) {
     if (atomic_fetch_sub(&s->refs, 1) != 1) return;
     if (s->context.release && s->context.info) s->context.release(s->context.info);
@@ -106,16 +127,14 @@ static void stream_release(struct stream *s) {
     free(s->watches);
     for (size_t i = 0; i < s->event_count; i++) free(s->events[i].path);
     free(s->events);
+    drop_batches(s);
+    pthread_cond_destroy(&s->settled);
     pthread_mutex_destroy(&s->lock);
+    pthread_mutex_destroy(&s->delivering);
     free(s);
 }
 
 /* ---- delivery ---- */
-struct batch {
-    struct stream *stream;
-    struct event *events;
-    size_t count;
-};
 static void *cf_paths(const struct stream *s, const struct event *events, size_t count) {
     const void **items = calloc(count + 1, sizeof *items);
     if (!items) return NULL;
@@ -133,49 +152,62 @@ static void *cf_paths(const struct stream *s, const struct event *events, size_t
     free(items);
     return array;
 }
-static void deliver(void *arg) {
-    struct batch *b = arg;
-    struct stream *s = b->stream;
-    if (atomic_load(&s->running) && b->count) {
-        const char **paths = calloc(b->count, sizeof *paths);
-        uint32_t *flags = calloc(b->count, sizeof *flags);
-        uint64_t *ids = calloc(b->count, sizeof *ids);
-        void *array = s->flags & USE_CF_TYPES ? cf_paths(s, b->events, b->count) : NULL;
-        if (paths && flags && ids) {
-            for (size_t i = 0; i < b->count; i++) {
-                paths[i] = b->events[i].path;
-                flags[i] = b->events[i].flags;
-                ids[i] = b->events[i].id;
-                if (ids[i]) atomic_store(&s->latest, ids[i]);
-            }
-            s->callback(s, s->context.info, b->count, array ? array : (void *)paths, flags, ids);
+static void deliver_batch(struct stream *s, struct batch *b) {
+    const char **paths = calloc(b->count, sizeof *paths);
+    uint32_t *flags = calloc(b->count, sizeof *flags);
+    uint64_t *ids = calloc(b->count, sizeof *ids);
+    void *array = s->flags & USE_CF_TYPES ? cf_paths(s, b->events, b->count) : NULL;
+    if (paths && flags && ids) {
+        for (size_t i = 0; i < b->count; i++) {
+            paths[i] = b->events[i].path;
+            flags[i] = b->events[i].flags;
+            ids[i] = b->events[i].id;
+            if (ids[i]) atomic_store(&s->latest, ids[i]);
         }
-        if (array) d_CFRelease(array);
-        free(paths);
-        free(flags);
-        free(ids);
+        s->callback(s, s->context.info, b->count, array ? array : (void *)paths, flags, ids);
     }
-    for (size_t i = 0; i < b->count; i++) free(b->events[i].path);
-    free(b->events);
-    free(b);
-    stream_release(s);
+    if (array) d_CFRelease(array);
+    free(paths);
+    free(flags);
+    free(ids);
 }
-/* What was gathered so far, as a batch that owns a reference to the stream. */
-static struct batch *take_batch(struct stream *s) {
+/* Delivers what is batched, waiting for a callback another thread is in. */
+static void deliver_all(struct stream *s) {
+    pthread_mutex_lock(&s->delivering);
+    for (;;) {
+        pthread_mutex_lock(&s->lock);
+        struct batch *b = atomic_load(&s->running) ? s->batches : NULL;
+        if (b) s->batches = b->next;
+        pthread_mutex_unlock(&s->lock);
+        if (!b) break;
+        deliver_batch(s, b);
+        free_batch(b);
+    }
+    pthread_mutex_unlock(&s->delivering);
+}
+static void deliver(void *arg) {
+    deliver_all(arg);
+    stream_release(arg);
+}
+/* Batches what was gathered so far; true when there was something. */
+static bool make_batch(struct stream *s) {
+    pthread_mutex_lock(&s->lock);
     struct batch *b = s->event_count ? malloc(sizeof *b) : NULL;
-    if (!b) return NULL;
-    *b = (struct batch){stream_retain(s), s->events, s->event_count};
-    s->events = NULL;
-    s->event_count = s->event_capacity = 0;
+    if (b) {
+        *b = (struct batch){NULL, s->events, s->event_count};
+        s->events = NULL;
+        s->event_count = s->event_capacity = 0;
+        struct batch **last = &s->batches;
+        while (*last) last = &(*last)->next;
+        *last = b;
+    }
+    pthread_mutex_unlock(&s->lock);
     return b;
 }
 static void send(struct stream *s) {
     void (*async_f)(void *, void *, void (*)(void *)) =
         (void (*)(void *, void *, void (*)(void *)))dx_registry_lookup("_dispatch_async_f");
-    pthread_mutex_lock(&s->lock);
-    struct batch *b = take_batch(s);
-    pthread_mutex_unlock(&s->lock);
-    if (b) async_f(s->queue, b, deliver);
+    if (make_batch(s)) async_f(s->queue, stream_retain(s), deliver);
 }
 
 /* ---- gathering; the stream's lock is held ---- */
@@ -239,20 +271,27 @@ static bool add_watch(struct stream *s, const char *path, bool root) {
     return true;
 }
 
-/* Watches the directories below `path`. With `report`, what is found is new
- * and was perhaps made before its directory was watched. The lock is taken
- * for each directory, so a large tree does not hold up a flush. */
+static bool since_start(const struct stream *s, struct timespec t) {
+    return t.tv_sec > s->started.tv_sec || (t.tv_sec == s->started.tv_sec && t.tv_nsec >= s->started.tv_nsec);
+}
+/* Watches the directories below `path`, which is watched. With `report`, what
+ * is found is new and was perhaps made before its directory was watched.
+ * Without, these are the directories there at the start: one that changed
+ * between the start and its watch is reported as one to scan. The lock is
+ * taken for each directory, so a large tree does not hold up the others. */
 static void add_below(struct stream *s, const char *path, dev_t device, bool report) {
     DIR *dir = atomic_load(&s->running) ? opendir(path) : NULL;
     if (!dir) return;
+    struct stat own;
+    bool missed = !report && !fstat(dirfd(dir), &own) && since_start(s, own.st_mtim);
     for (struct dirent *e; (e = readdir(dir));) {
         char child[PATH_MAX];
         struct stat st;
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        if (!report && e->d_type != DT_DIR && e->d_type != DT_UNKNOWN) continue;
         if ((size_t)snprintf(child, sizeof child, "%s/%s", strcmp(path, "/") ? path : "", e->d_name) >= sizeof child) continue;
         if (lstat(child, &st)) continue;
         bool directory = S_ISDIR(st.st_mode);
+        if (!report && since_start(s, st.st_ctim)) missed = true;
         if (!directory && !report) continue;
         bool enter = directory && st.st_dev == device;
         pthread_mutex_lock(&s->lock);
@@ -264,6 +303,10 @@ static void add_below(struct stream *s, const char *path, dev_t device, bool rep
         if (enter) add_below(s, child, device, report);
     }
     closedir(dir);
+    if (!missed) return;
+    pthread_mutex_lock(&s->lock);
+    add_event(s, path, MUST_SCAN, true);
+    pthread_mutex_unlock(&s->lock);
 }
 
 static void take_event(struct stream *s, const struct inotify_event *e, char *entered) {
@@ -339,7 +382,11 @@ static void *stream_main(void *arg) {
         struct stat st;
         if (!stat(s->roots[i], &st) && S_ISDIR(st.st_mode)) add_below(s, s->roots[i], st.st_dev, false);
     }
-    double due = 0, sent = 0; /* when to send what is gathered; 0 when nothing is */
+    pthread_mutex_lock(&s->lock);
+    s->watching = true;
+    double due = s->event_count ? seconds() : 0, sent = 0; /* when to send what is gathered; 0 when nothing is */
+    pthread_cond_broadcast(&s->settled);
+    pthread_mutex_unlock(&s->lock);
     while (atomic_load(&s->running)) {
         double wait = due ? due - seconds() : 0;
         if (due && wait <= 0) {
@@ -366,7 +413,13 @@ static struct stream *d_FSEventStreamCreate(const void *allocator, stream_callba
     struct stream *s = callback && count ? calloc(1, sizeof *s) : NULL;
     if (!s) return NULL;
     atomic_init(&s->refs, 1);
+    pthread_mutexattr_t recursive;
+    pthread_mutexattr_init(&recursive);
+    pthread_mutexattr_settype(&recursive, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&s->delivering, &recursive);
+    pthread_mutexattr_destroy(&recursive);
     pthread_mutex_init(&s->lock, NULL);
+    pthread_cond_init(&s->settled, NULL);
     s->callback = callback;
     s->since = since;
     s->latency = latency > 0 ? latency : 0;
@@ -419,6 +472,7 @@ static void d_FSEventStreamStop(struct stream *s) {
     s->notify = s->stop = -1;
     while (s->watch_count) drop_watch(s, s->watches);
     while (s->event_count) free(s->events[--s->event_count].path);
+    drop_batches(s);
     pthread_mutex_unlock(&s->lock);
 }
 DX_FN(FSEventStreamStop);
@@ -430,6 +484,8 @@ static Boolean d_FSEventStreamStart(struct stream *s) {
     if (s->notify >= 0 && s->stop >= 0) {
         atomic_store(&s->running, true);
         pthread_mutex_lock(&s->lock);
+        s->watching = false;
+        clock_gettime(CLOCK_REALTIME_COARSE, &s->started); /* the clock of file times */
         for (size_t i = 0; i < s->root_count; i++) add_watch(s, s->roots[i], true);
         if (s->since != SINCE_NOW) add_event(s, s->roots[0], HISTORY_DONE, true);
         pthread_mutex_unlock(&s->lock);
@@ -461,19 +517,27 @@ static void d_FSEventStreamRelease(struct stream *s) {
 }
 DX_FN(FSEventStreamRelease);
 
-/* Calls back on this thread with what happened so far. */
+/* What happened so far, once every directory is watched. */
+static void gather_settled(struct stream *s) {
+    pthread_mutex_lock(&s->lock);
+    while (!s->watching && atomic_load(&s->running)) pthread_cond_wait(&s->settled, &s->lock);
+    pthread_mutex_unlock(&s->lock);
+    gather(s);
+}
+/* Calls back on this thread with what happened so far, or waits until
+ * another one has. */
 static void d_FSEventStreamFlushSync(struct stream *s) {
     if (!s || !atomic_load(&s->running)) return;
-    gather(s);
-    pthread_mutex_lock(&s->lock);
-    struct batch *b = take_batch(s);
-    pthread_mutex_unlock(&s->lock);
-    if (b) deliver(b);
+    stream_retain(s);
+    gather_settled(s);
+    make_batch(s);
+    deliver_all(s);
+    stream_release(s);
 }
 DX_FN(FSEventStreamFlushSync);
 static uint64_t d_FSEventStreamFlushAsync(struct stream *s) {
     if (!s || !atomic_load(&s->running)) return 0;
-    gather(s);
+    gather_settled(s);
     send(s);
     return atomic_load(&last_id);
 }

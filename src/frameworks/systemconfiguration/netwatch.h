@@ -5,7 +5,8 @@
 #include <net/if.h>
 #include <stdbool.h>
 
-/* One change: an interface's addresses of a family, or (family 0) its link. */
+/* One change: an interface's addresses of a family, or (family 0) its link.
+ * The name is empty when the interface was gone before it was known. */
 struct net_change {
     char interface[IF_NAMESIZE];
     int family;

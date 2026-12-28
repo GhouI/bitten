@@ -8,6 +8,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -16,9 +17,27 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static struct net_listener *listeners;
 static bool started;
 
+/* The interfaces' names, which the news of a removed one still needs. */
+static struct known { unsigned index; char name[IF_NAMESIZE]; } *known;
+static int known_count;
+static void learn_name(unsigned index, const char *name) {
+    int i = 0;
+    while (i < known_count && known[i].index != index) i++;
+    if (i == known_count) {
+        struct known *grown = realloc(known, (size_t)(i + 1) * sizeof *known);
+        if (!grown) return;
+        known = grown;
+        known[known_count++].index = index;
+    }
+    snprintf(known[i].name, sizeof known[i].name, "%s", name);
+}
 static int add_change(struct net_change *changes, int count, int max, unsigned index, int family) {
     struct net_change c = {.family = family};
-    if (count == max || !if_indextoname(index, c.interface)) return count;
+    if (count == max) return count;
+    int k = 0;
+    while (k < known_count && known[k].index != index) k++;
+    if (k < known_count) memcpy(c.interface, known[k].name, sizeof c.interface);
+    else if (!if_indextoname(index, c.interface)) c.interface[0] = 0;
     for (int i = 0; i < count; i++)
         if (changes[i].family == family && !strcmp(changes[i].interface, c.interface)) return count;
     changes[count] = c;
@@ -29,6 +48,9 @@ static void *watch_main(void *arg) {
     _Alignas(struct nlmsghdr) char buffer[16384];
     struct net_change changes[64];
     int count = 0;
+    struct if_nameindex *present = if_nameindex();
+    for (struct if_nameindex *i = present; i && i->if_index; i++) learn_name(i->if_index, i->if_name);
+    if (present) if_freenameindex(present);
     for (;;) {
         /* news come in bursts: pass them on once it is quiet */
         struct pollfd p = {.fd = fd, .events = POLLIN};
@@ -47,7 +69,11 @@ static void *watch_main(void *arg) {
                 struct ifaddrmsg *a = NLMSG_DATA(h);
                 count = add_change(changes, count, 64, a->ifa_index, a->ifa_family);
             } else if (h->nlmsg_type == RTM_NEWLINK || h->nlmsg_type == RTM_DELLINK) {
-                count = add_change(changes, count, 64, (unsigned)((struct ifinfomsg *)NLMSG_DATA(h))->ifi_index, 0);
+                struct ifinfomsg *link = NLMSG_DATA(h);
+                int left = (int)IFLA_PAYLOAD(h);
+                for (struct rtattr *a = IFLA_RTA(link); RTA_OK(a, left); a = RTA_NEXT(a, left))
+                    if (a->rta_type == IFLA_IFNAME) learn_name((unsigned)link->ifi_index, RTA_DATA(a));
+                count = add_change(changes, count, 64, (unsigned)link->ifi_index, 0);
             }
         }
     }

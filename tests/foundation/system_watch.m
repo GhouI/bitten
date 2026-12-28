@@ -21,6 +21,7 @@ uint64_t FSEventsGetCurrentEventId(void);
 
 CFTypeRef SCDynamicStoreCreate(CFAllocatorRef, CFStringRef, void (*)(CFTypeRef, CFArrayRef, void *), Context *) CF_RETURNS_RETAINED;
 Boolean SCDynamicStoreSetNotificationKeys(CFTypeRef, CFArrayRef, CFArrayRef);
+CFRunLoopSourceRef SCDynamicStoreCreateRunLoopSource(CFAllocatorRef, CFTypeRef, CFIndex) CF_RETURNS_RETAINED;
 Boolean SCDynamicStoreSetDispatchQueue(CFTypeRef, dispatch_queue_t);
 CFStringRef SCDynamicStoreKeyCreateNetworkInterfaceEntity(CFAllocatorRef, CFStringRef, CFStringRef, CFStringRef) CF_RETURNS_RETAINED;
 extern const CFStringRef kSCDynamicStoreDomainState, kSCCompAnyRegex, kSCEntNetIPv4;
@@ -40,15 +41,16 @@ void nw_release(void *);
 Boolean CFBundleGetPackageInfoInDirectory(CFURLRef, uint32_t *, uint32_t *);
 CFStringRef CFLocaleCopyDisplayNameForPropertyValue(CFLocaleRef, CFStringRef, CFStringRef) CF_RETURNS_RETAINED;
 
-#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
+#define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); exit(1); } } while (0)
 
 static NSMutableDictionary *seen; /* path: flags */
 static int released;
+static BOOL strings;
 static void retained(const void *info) { released++; }
 static void on_events(FSEventStreamRef s, void *info, size_t n, void *paths, const uint32_t *flags, const uint64_t *ids) {
-    CHECK(info == &released);
+    CHECK(!info || info == &released);
     for (size_t i = 0; i < n; i++) {
-        NSString *path = info && flags[i] < 0x100 ? @(((char **)paths)[i]) : ((__bridge NSArray *)paths)[i];
+        NSString *path = strings ? ((__bridge NSArray *)paths)[i] : @(((char **)paths)[i]);
         @synchronized(seen) { seen[path] = @([seen[path] unsignedIntValue] | flags[i]); }
     }
 }
@@ -83,8 +85,27 @@ static void events(NSString *dir) {
     FSEventStreamRelease(s);
     CHECK(released == 1);
 
+    /* a change below the top right after the start, while a wide tree is still being watched */
+    NSString *wide = [dir stringByAppendingPathComponent:@"wide"];
+    for (int i = 0; i < 300; i++)
+        CHECK([fm createDirectoryAtPath:[wide stringByAppendingFormat:@"/%d/in", i] withIntermediateDirectories:YES attributes:nil error:NULL]);
+    for (int round = 0; round < 5; round++) {
+        seen = [NSMutableDictionary dictionary];
+        s = FSEventStreamCreate(NULL, on_events, NULL, (__bridge CFArrayRef)@[ dir ], ~0ull, 0.01, 0);
+        FSEventStreamSetDispatchQueue(s, queue);
+        CHECK(FSEventStreamStart(s));
+        NSString *in = [wide stringByAppendingFormat:@"/%d/in/", round * 70];
+        CHECK([@"x" writeToFile:[in stringByAppendingString:@"new"] atomically:NO encoding:NSUTF8StringEncoding error:NULL]);
+        CHECK(wait_for(in, 0));
+        FSEventStreamInvalidate(s);
+        FSEventStreamRelease(s);
+        dispatch_sync(queue, ^{});
+    }
+    CHECK([fm removeItemAtPath:wide error:NULL]);
+
     /* files, as CF strings, in directories made while watching */
     seen = [NSMutableDictionary dictionary];
+    strings = YES;
     s = FSEventStreamCreate(NULL, on_events, &context, (__bridge CFArrayRef)@[ dir ], ~0ull, 0.05, 1 | 0x10);
     FSEventStreamSetDispatchQueue(s, queue);
     CHECK(FSEventStreamStart(s));
@@ -98,6 +119,16 @@ static void events(NSString *dir) {
     CHECK([fm removeItemAtPath:file error:NULL]);
     FSEventStreamFlushSync(s);
     CHECK(wait_for(file, 0x200));
+
+    /* a synchronous flush covers what waits for the queue */
+    NSString *late = [sub stringByAppendingPathComponent:@"late"];
+    dispatch_suspend(queue);
+    CHECK([@"x" writeToFile:late atomically:NO encoding:NSUTF8StringEncoding error:NULL]);
+    usleep(200000);
+    CHECK(!seen[late]);
+    FSEventStreamFlushSync(s);
+    CHECK([seen[late] unsignedIntValue] & 0x100);
+    dispatch_resume(queue);
     FSEventStreamInvalidate(s);
     FSEventStreamRelease(s);
     CHECK(released == 2);
@@ -111,8 +142,14 @@ static void network(void) {
     CHECK(store && SCDynamicStoreSetNotificationKeys(store, NULL, (__bridge CFArrayRef)@[ (__bridge id)key ]));
     dispatch_queue_t queue = dispatch_queue_create("network", NULL);
     CHECK(SCDynamicStoreSetDispatchQueue(store, queue) && SCDynamicStoreSetDispatchQueue(store, NULL));
+    CFRunLoopSourceRef source = SCDynamicStoreCreateRunLoopSource(NULL, store, 0);
+    CHECK(source && SCDynamicStoreSetDispatchQueue(store, NULL));
+    CFRelease(source);
     CFRelease(key);
+    __strong id object = (__bridge id)store; /* an Objective-C object too */
     CFRelease(store);
+    CHECK([object respondsToSelector:@selector(description)]);
+    object = nil;
 
     dispatch_semaphore_t told = dispatch_semaphore_create(0), over = dispatch_semaphore_create(0);
     void *monitor = nw_path_monitor_create();
@@ -128,6 +165,10 @@ static void network(void) {
         dispatch_semaphore_signal(told);
     });
     nw_path_monitor_set_cancel_handler(monitor, ^{ dispatch_semaphore_signal(over); });
+    @autoreleasepool {
+        NSArray *kept = @[ (__bridge id)monitor ];
+        CHECK(kept.firstObject == (__bridge id)monitor);
+    }
     nw_path_monitor_start(monitor);
     CHECK(!dispatch_semaphore_wait(told, dispatch_time(DISPATCH_TIME_NOW, 5000000000)));
     nw_path_monitor_cancel(monitor);
