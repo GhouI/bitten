@@ -119,7 +119,13 @@ DX_FN(fdopen);
 DX_EXPORT("_fdopen$DARWIN_EXTSN", d_fdopen);
 static d_FILE *d_tmpfile(void) { return opened(tmpfile()); }
 DX_FN(tmpfile);
-static d_FILE *d_popen(const char *command, const char *mode) { return opened(popen(command, mode)); }
+char *dx_shell_command(const char *cmd); /* proc.c */
+static d_FILE *d_popen(const char *command, const char *mode) {
+    char *with_lib = dx_shell_command(command);
+    d_FILE *f = with_lib ? opened(popen(with_lib, mode)) : NULL;
+    free(with_lib);
+    return f;
+}
 DX_FN(popen);
 DX_EXPORT("_popen$DARWIN_EXTSN", d_popen);
 static d_FILE *d_fmemopen(void *buf, size_t n, const char *mode) { return opened(fmemopen(buf, n, mode)); }

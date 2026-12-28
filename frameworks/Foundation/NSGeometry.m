@@ -18,6 +18,15 @@ const NSSize NSZeroSize = {0, 0};
 const NSRect NSZeroRect = {{0, 0}, {0, 0}};
 const NSEdgeInsets NSEdgeInsetsZero = {0, 0, 0, 0};
 
+/* The header has these inline; programs compiled against macOS's headers
+ * import them. */
+BOOL _bn_NSEqualRects(NSRect a, NSRect b) __asm__("_NSEqualRects");
+BOOL _bn_NSEqualRects(NSRect a, NSRect b) { return NSEqualRects(a, b); }
+BOOL _bn_NSEqualSizes(NSSize a, NSSize b) __asm__("_NSEqualSizes");
+BOOL _bn_NSEqualSizes(NSSize a, NSSize b) { return NSEqualSizes(a, b); }
+BOOL _bn_NSEqualPoints(NSPoint a, NSPoint b) __asm__("_NSEqualPoints");
+BOOL _bn_NSEqualPoints(NSPoint a, NSPoint b) { return NSEqualPoints(a, b); }
+
 BOOL NSEdgeInsetsEqual(NSEdgeInsets a, NSEdgeInsets b) {
     return a.top == b.top && a.left == b.left && a.bottom == b.bottom && a.right == b.right;
 }

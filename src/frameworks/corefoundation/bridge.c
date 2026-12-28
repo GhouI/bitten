@@ -186,7 +186,11 @@ static unsigned long cfm_hash(id self, SEL _cmd) { (void)_cmd; return d_CFHash(s
 static char cfm_isEqual(id self, SEL _cmd, id other) {
     (void)_cmd;
     if (self == other) return 1;
-    if (!other || !cf_is_cf(other)) return 0;
+    if (!other) return 0;
+    if (!cf_is_cf(other)) /* a program's NSAttributedString subclass may have equal text */
+        return d_CFGetTypeID(self) == CF_ATTRIBUTED_STRING &&
+               MSG(char, id, SEL, SEL)(other, sel_intern("respondsToSelector:"), sel_intern("isEqualToAttributedString:")) &&
+               MSG(char, id, SEL, id)(other, sel_intern("isEqualToAttributedString:"), self);
     return d_CFEqual(self, other);
 }
 static unsigned long cfm_typeID(id self, SEL _cmd) { (void)_cmd; return d_CFGetTypeID(self); }

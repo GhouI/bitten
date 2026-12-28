@@ -236,23 +236,28 @@ DX_FN(CTLineGetTypographicBounds);
 static double d_CTLineGetTrailingWhitespaceWidth(const struct ct_line *l) { return 0; }
 DX_FN(CTLineGetTrailingWhitespaceWidth);
 
+/* A box growing over the glyphs of runs: x0, y0, x1, y1. */
+#define EMPTY_BOX {INFINITY, INFINITY, -INFINITY, -INFINITY}
+static void add_glyphs(const struct ct_run *r, CFIndex from, CFIndex count, CGFloat box[4]) {
+    CGFloat s = ct_scale(r->font);
+    for (CFIndex k = from; k < from + count; k++) {
+        int b[4];
+        if (!ttf_glyph_box(r->font->face, r->glyphs[k], b)) continue;
+        box[0] = fmin(box[0], r->positions[k].x + b[0] * s);
+        box[1] = fmin(box[1], b[1] * s);
+        box[2] = fmax(box[2], r->positions[k].x + b[2] * s);
+        box[3] = fmax(box[3], b[3] * s);
+    }
+}
+static CGRect box_rect(const CGFloat box[4]) {
+    if (box[0] > box[2]) return (CGRect){{0, 0}, {0, 0}};
+    return (CGRect){{box[0], box[1]}, {box[2] - box[0], box[3] - box[1]}};
+}
 /* The union of the glyph boxes, relative to the line origin. */
 static CGRect glyph_bounds(const struct ct_line *l) {
-    CGFloat x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
-    for (CFIndex i = 0; i < run_count(l); i++) {
-        struct ct_run *r = run_at(l, i);
-        CGFloat s = ct_scale(r->font);
-        for (CFIndex k = 0; k < r->count; k++) {
-            int b[4];
-            if (!ttf_glyph_box(r->font->face, r->glyphs[k], b)) continue;
-            x0 = fmin(x0, r->positions[k].x + b[0] * s);
-            x1 = fmax(x1, r->positions[k].x + b[2] * s);
-            y0 = fmin(y0, b[1] * s);
-            y1 = fmax(y1, b[3] * s);
-        }
-    }
-    if (x0 > x1) return (CGRect){{0, 0}, {0, 0}};
-    return (CGRect){{x0, y0}, {x1 - x0, y1 - y0}};
+    CGFloat box[4] = EMPTY_BOX;
+    for (CFIndex i = 0; i < run_count(l); i++) add_glyphs(run_at(l, i), 0, run_at(l, i)->count, box);
+    return box_rect(box);
 }
 
 enum { BOUNDS_EXCLUDE_LEADING = 1, BOUNDS_EXCLUDE_SHIFTS = 2, BOUNDS_HANGING = 4, BOUNDS_GLYPH_PATH = 8,
@@ -367,6 +372,22 @@ static double d_CTRunGetTypographicBounds(const struct ct_run *r, CFRange range,
     return w;
 }
 DX_FN(CTRunGetTypographicBounds);
+
+static CGRect d_CTRunGetImageBounds(const struct ct_run *r, void *ctx, CFRange range) {
+    CGFloat box[4] = EMPTY_BOX;
+    if (r) {
+        range = span(r, range);
+        add_glyphs(r, range.location, range.length, box);
+    }
+    CGRect bounds = box_rect(box);
+    if (ctx) {
+        CGPoint p = CALL(CGPoint, CGContextGetTextPosition, (void *))(ctx);
+        bounds.origin.x += p.x;
+        bounds.origin.y += p.y;
+    }
+    return bounds;
+}
+DX_FN(CTRunGetImageBounds);
 
 /* ---- drawing ------------------------------------------------------------------------- */
 

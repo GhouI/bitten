@@ -345,6 +345,13 @@ void NSEraseRect(NSRect r) {
     CGPathRelease(_path);
     _path = CGPathCreateMutable();
 }
+- (void)transformUsingAffineTransform:(NSAffineTransform *)t {
+    NSAffineTransformStruct s = t.transformStruct;
+    CGAffineTransform m = {s.m11, s.m12, s.m21, s.m22, s.tX, s.tY};
+    CGMutablePathRef p = CGPathCreateMutableCopyByTransformingPath(_path, &m);
+    CGPathRelease(_path);
+    _path = p;
+}
 - (void)appendBezierPath:(NSBezierPath *)other { CGPathAddPath(_path, NULL, other->_path); }
 - (void)appendBezierPathWithRect:(NSRect)r { CGPathAddRect(_path, NULL, r); }
 - (void)appendBezierPathWithOvalInRect:(NSRect)r { CGPathAddEllipseInRect(_path, NULL, r); }

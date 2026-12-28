@@ -30,6 +30,7 @@ struct gstate {
     CGSize shadow_offset;
     CGFloat shadow_blur, shadow_color[4];
     bool smooth_fonts, subpixel_position, subpixel_quantize;
+    int smoothing_style;
     struct gstate *next;
 };
 
@@ -307,8 +308,9 @@ DX_FN(CGContextSetStrokeColorWithColor);
 
 static void space_color(const struct cg_colorspace *s, const CGFloat *comps, CGFloat *dst) {
     if (!comps) return;
-    if (s && s->model == CG_RGB) set_rgba(dst, comps[0], comps[1], comps[2], comps[3]);
-    else set_rgba(dst, comps[0], comps[0], comps[0], comps[1]);
+    CGFloat c[4];
+    cg_space_to_rgba(s ? s : cg_space_gray(), comps, c);
+    set_rgba(dst, c[0], c[1], c[2], c[3]);
 }
 static void d_CGContextSetFillColorSpace(CGContextRef c, struct cg_colorspace *s) {
     if (!c || !s) return;
@@ -393,6 +395,12 @@ DX_FN(CGContextSetShadow);
 /* Font rendering switches: kept for CoreText. */
 static void d_CGContextSetShouldSmoothFonts(CGContextRef c, bool on) { if (c) c->gs->smooth_fonts = on; }
 DX_FN(CGContextSetShouldSmoothFonts);
+/* How heavily smoothed text is drawn on an LCD. Text is drawn in shades of
+ * gray here, so the style is only kept, with the rest of the state. */
+static void d_CGContextSetFontSmoothingStyle(CGContextRef c, int style) { if (c) c->gs->smoothing_style = style; }
+DX_FN(CGContextSetFontSmoothingStyle);
+static int d_CGContextGetFontSmoothingStyle(CGContextRef c) { return c ? c->gs->smoothing_style : 0; }
+DX_FN(CGContextGetFontSmoothingStyle);
 static void d_CGContextSetAllowsFontSmoothing(CGContextRef c, bool on) {}
 DX_FN(CGContextSetAllowsFontSmoothing);
 static void d_CGContextSetShouldSubpixelPositionFonts(CGContextRef c, bool on) { if (c) c->gs->subpixel_position = on; }

@@ -561,6 +561,23 @@ static void check_range(NSString *s, NSRange range, const char *what) {
     return (NSComparisonResult)CFStringCompare(CFS(self), CFS(other), (mask & NSCaseInsensitiveSearch) ? kCFCompareCaseInsensitive : 0);
 }
 - (NSComparisonResult)caseInsensitiveCompare:(NSString *)other { return [self compare:other options:NSCaseInsensitiveSearch]; }
+/* As a person expects words sorted: letters whatever their case, then
+ * lowercase first between equals. (Accented letters sort by code point.) */
+- (NSComparisonResult)localizedCompare:(NSString *)other {
+    NSComparisonResult r = [self caseInsensitiveCompare:other];
+    return r != NSOrderedSame ? r : (NSComparisonResult)-[self compare:other];
+}
+- (NSComparisonResult)localizedCaseInsensitiveCompare:(NSString *)other { return [self caseInsensitiveCompare:other]; }
+- (BOOL)localizedCaseInsensitiveContainsString:(NSString *)s {
+    return [self rangeOfString:s options:NSCaseInsensitiveSearch].location != NSNotFound;
+}
+- (NSString *)stringByAbbreviatingWithTildeInPath {
+    NSString *home = NSHomeDirectory();
+    if ([self isEqualToString:home]) return @"~";
+    if (home.length > 1 && [self hasPrefix:[home stringByAppendingString:@"/"]])
+        return [@"~" stringByAppendingString:[self substringFromIndex:home.length]];
+    return self;
+}
 - (BOOL)hasPrefix:(NSString *)p { return p && CFStringHasPrefix(CFS(self), CFS(p)); }
 - (BOOL)hasSuffix:(NSString *)s { return s && CFStringHasSuffix(CFS(self), CFS(s)); }
 

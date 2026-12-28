@@ -1,0 +1,152 @@
+/* The Text Encoding Converter and the locale string call, from Apple's
+ * public documentation. A TextEncoding packs a base encoding (bits 0-15),
+ * a variant of it (16-25) and a format (26-29); without the variant it is
+ * a CFStringEncoding, and CFString does the converting. */
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../corefoundation/cf.h"
+
+#define CALL(ret, name, args)                                                  \
+    ((ret(*) args)({                                                           \
+        static void *call_sym_;                                                \
+        if (!call_sym_) call_sym_ = dx_registry_lookup("_" #name);            \
+        call_sym_;                                                             \
+    }))
+
+typedef int32_t OSStatus;
+enum {
+    noErr = 0, paramErr = -50, memFullErr = -108,
+    kTECCorruptConverterErr = -8748, kTECNoConversionPathErr = -8749, kTECPartialCharErr = -8753,
+    kTECUnmappableElementErr = -8754, kTECOutputBufferFullStatus = -8785,
+    kLocalesBufferTooSmallErr = -30001,
+};
+#define BASE(e) ((e) & 0xffff)
+#define VARIANT(e) ((e) >> 16 & 0x3ff)
+#define FORMAT(e) ((e) >> 26 & 0xf)
+#define WITHOUT_VARIANT(e) ((e) & 0xfc00ffffu)
+
+static uint32_t d_CreateTextEncoding(uint32_t base, uint32_t variant, uint32_t format) {
+    return (base & 0xffff) | (variant & 0x3ff) << 16 | (format & 0xf) << 26;
+}
+DX_FN(CreateTextEncoding);
+static uint32_t d_GetTextEncodingBase(uint32_t e) { return BASE(e); }
+DX_FN(GetTextEncodingBase);
+static uint32_t d_GetTextEncodingVariant(uint32_t e) { return VARIANT(e); }
+DX_FN(GetTextEncodingVariant);
+static uint32_t d_GetTextEncodingFormat(uint32_t e) { return FORMAT(e); }
+DX_FN(GetTextEncodingFormat);
+
+/* The normalization form a variant of Unicode stands for, as a
+ * CFStringNormalizationForm; -1 for text left as it is. */
+static int form_of(uint32_t e) {
+    if (BASE(e) < 0x100 || BASE(e) > 0x1ff) return -1;
+    switch (VARIANT(e)) {
+    case 2: case 8: return 0; /* canonical, or HFS+, decomposition: D */
+    case 3: case 9: return 2; /* the composed ones: C */
+    default: return -1;
+    }
+}
+
+/* Whether CFString reads an encoding: U+0000 is zero bytes in all of them. */
+static bool known(uint32_t e) {
+    const void *s = CALL(const void *, CFStringCreateWithBytes, (const void *, const uint8_t *, CFIndex, uint32_t, Boolean))(
+        NULL, (const uint8_t[4]){0}, 4, e, 0);
+    if (s) d_CFRelease(s);
+    return s != NULL;
+}
+
+struct converter {
+    uint32_t in, out; /* as CFStringEncodings */
+    int form;
+};
+static OSStatus d_TECCreateConverter(struct converter **out, uint32_t in_enc, uint32_t out_enc) {
+    if (!out) return paramErr;
+    *out = NULL;
+    int form = form_of(out_enc) == form_of(in_enc) ? -1 : form_of(out_enc);
+    if (!known(WITHOUT_VARIANT(in_enc)) || !known(WITHOUT_VARIANT(out_enc)) ||
+        (form >= 0 && !dx_registry_lookup("_CFStringNormalize")))
+        return kTECNoConversionPathErr;
+    struct converter *c = malloc(sizeof *c);
+    if (!c) return memFullErr;
+    *c = (struct converter){WITHOUT_VARIANT(in_enc), WITHOUT_VARIANT(out_enc), form};
+    *out = c;
+    return noErr;
+}
+DX_FN(TECCreateConverter);
+static OSStatus d_TECDisposeConverter(struct converter *c) {
+    if (!c) return kTECCorruptConverterErr;
+    free(c);
+    return noErr;
+}
+DX_FN(TECDisposeConverter);
+
+/* Converts all of the input, or, when the output has no room for that,
+ * nothing. A character cut off at the end of the input is left unread. */
+static OSStatus d_TECConvertText(struct converter *c, const uint8_t *in, CFIndex in_len, CFIndex *in_read, uint8_t *out,
+                                 CFIndex out_len, CFIndex *out_written) {
+    if (!c) return kTECCorruptConverterErr;
+    if ((!in && in_len) || !out || !in_read || !out_written || in_len < 0) return paramErr;
+    *in_read = *out_written = 0;
+    const void *s = NULL;
+    CFIndex used = in_len;
+    for (; used >= 0 && in_len - used < 4; used--)
+        if ((s = CALL(const void *, CFStringCreateWithBytes, (const void *, const uint8_t *, CFIndex, uint32_t, Boolean))(
+                 NULL, in, used, c->in, 0)))
+            break;
+    if (!s) return kTECUnmappableElementErr;
+    if (!used && in_len) {
+        d_CFRelease(s);
+        return in_len < 4 ? kTECPartialCharErr : kTECUnmappableElementErr;
+    }
+    if (c->form >= 0) {
+        void *m = CALL(void *, CFStringCreateMutableCopy, (const void *, CFIndex, const void *))(NULL, 0, s);
+        d_CFRelease(s);
+        if (!m) return memFullErr;
+        CALL(void, CFStringNormalize, (void *, CFIndex))(m, c->form);
+        s = m;
+    }
+    CFIndex n = CALL(CFIndex, CFStringGetLength, (const void *))(s), need = 0;
+    CFIndex (*get)(const void *, CFRange, uint32_t, uint8_t, Boolean, uint8_t *, CFIndex, CFIndex *) =
+        CALL(CFIndex, CFStringGetBytes, (const void *, CFRange, uint32_t, uint8_t, Boolean, uint8_t *, CFIndex, CFIndex *));
+    OSStatus status = noErr;
+    if (get(s, (CFRange){0, n}, c->out, 0, 0, NULL, 0, &need) != n) status = kTECUnmappableElementErr;
+    else if (need > out_len) status = kTECOutputBufferFullStatus;
+    else {
+        get(s, (CFRange){0, n}, c->out, 0, 0, out, out_len, out_written);
+        *in_read = used;
+        if (used < in_len) status = kTECPartialCharErr;
+    }
+    d_CFRelease(s);
+    return status;
+}
+DX_FN(TECConvertText);
+/* Nothing is held back between calls. */
+static OSStatus d_TECFlushText(struct converter *c, uint8_t *out, CFIndex out_len, CFIndex *out_written) {
+    if (!c) return kTECCorruptConverterErr;
+    if (out_written) *out_written = 0;
+    return noErr;
+}
+DX_FN(TECFlushText);
+
+/* The parts of the user's locale the mask names, as in "en_GB". (NULL is
+ * the user's; no other LocaleRef is handed out.) */
+static OSStatus d_LocaleRefGetPartString(void *locale, uint32_t mask, CFIndex room, char *out) {
+    enum { language = 1, region = 1 << 3 };
+    char id[64] = "";
+    if (locale || !out) return paramErr;
+    const void *cur = CALL(const void *, CFLocaleCopyCurrent, (void))();
+    const void *name = cur ? CALL(const void *, CFLocaleGetIdentifier, (const void *))(cur) : NULL;
+    if (name) d_CFStringGetCString(name, id, sizeof id, 0x08000100);
+    if (cur) d_CFRelease(cur);
+    size_t lang = strcspn(id, "_-");
+    char *place = strrchr(id, '_');
+    char part[64] = "";
+    if (mask & language) snprintf(part, sizeof part, "%.*s", (int)lang, id);
+    if ((mask & region) && place && strlen(place) == 3) strcat(part, (mask & language) ? place : place + 1);
+    if ((CFIndex)strlen(part) >= room) return kLocalesBufferTooSmallErr;
+    strcpy(out, part);
+    return noErr;
+}
+DX_FN(LocaleRefGetPartString);

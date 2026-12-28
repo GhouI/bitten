@@ -196,6 +196,20 @@ static const char k_laidOut;
     if (a) [t addObject:a];
 }
 - (void)removeTrackingArea:(NSTrackingArea *)a { [get(self, &k_tracking) removeObject:a]; }
+/* The older form of a tracking area; its tag is the area's address. */
+- (NSInteger)addTrackingRect:(NSRect)rect owner:(id)owner userData:(void *)data assumeInside:(BOOL)inside {
+    NSTrackingArea *a = [[NSTrackingArea alloc]
+        initWithRect:rect
+             options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | (inside ? NSTrackingAssumeInside : 0)
+               owner:owner
+            userInfo:nil];
+    [self addTrackingArea:a];
+    return (NSInteger)(__bridge void *)a;
+}
+- (void)removeTrackingRect:(NSInteger)tag {
+    for (NSTrackingArea *a in self.trackingAreas)
+        if ((NSInteger)(__bridge void *)a == tag) [self removeTrackingArea:a];
+}
 - (void)addCursorRect:(NSRect)rect cursor:(NSCursor *)cursor {}
 - (void)removeCursorRect:(NSRect)rect cursor:(NSCursor *)cursor {}
 - (void)resetCursorRects {}

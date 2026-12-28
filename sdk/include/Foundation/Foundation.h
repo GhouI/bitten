@@ -234,6 +234,10 @@ __attribute__((swift_bridge("Swift.String")))
               contentsEnd:(nullable NSUInteger *)contentsEndPtr forRange:(NSRange)range;
 - (NSRange)lineRangeForRange:(NSRange)range;
 - (NSRange)paragraphRangeForRange:(NSRange)range;
+- (NSComparisonResult)localizedCompare:(NSString *)string;
+- (NSComparisonResult)localizedCaseInsensitiveCompare:(NSString *)string;
+- (BOOL)localizedCaseInsensitiveContainsString:(NSString *)str;
+- (NSString *)stringByAbbreviatingWithTildeInPath;
 - (NSString *)substringFromIndex:(NSUInteger)from;
 - (NSString *)substringToIndex:(NSUInteger)to;
 - (NSString *)substringWithRange:(NSRange)range;
@@ -404,6 +408,7 @@ __attribute__((swift_bridge("Swift.Array")))
 - (void)replaceObjectAtIndex:(NSUInteger)index withObject:(ObjectType)object;
 - (void)replaceObjectsAtIndexes:(NSIndexSet *)indexes withObjects:(NSArray<ObjectType> *)objects;
 - (void)setObject:(ObjectType)object atIndexedSubscript:(NSUInteger)index;
+- (void)setArray:(NSArray<ObjectType> *)otherArray;
 - (void)sortUsingComparator:(NSComparator)comparator;
 - (void)sortWithOptions:(NSSortOptions)opts usingComparator:(NSComparator)comparator;
 @end

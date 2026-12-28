@@ -49,14 +49,18 @@ static const CGAffineTransform CG_IDENTITY = {1, 0, 0, 1, 0, 0};
 
 /* ---- color spaces, colors, gradients (color.c) ------------------------- */
 
-enum cg_model { CG_GRAY = 0, CG_RGB = 1 };
+enum cg_model { CG_GRAY = 0, CG_RGB = 1, CG_LAB = 3 }; /* CGColorSpaceModel */
 
 struct cg_colorspace {
     struct cf_object base;
     enum cg_model model;
     int components;                   /* without alpha */
     const void *name;                 /* CFString, or NULL for device spaces */
+    CGFloat white[3], range[4];       /* CG_LAB: white point; a and b limits */
 };
+/* Straight sRGB from a space's components and alpha, and back. */
+void cg_space_to_rgba(const struct cg_colorspace *space, const CGFloat *c, CGFloat out[4]);
+void cg_space_from_rgba(const struct cg_colorspace *space, const CGFloat rgba[4], CGFloat *out);
 
 struct cg_color {
     struct cf_object base;

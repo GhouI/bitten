@@ -2031,6 +2031,7 @@ typedef NS_ENUM(NSUInteger, NSToolbarDisplayMode) {
     NSToolbarDisplayModeDefault, NSToolbarDisplayModeIconAndLabel, NSToolbarDisplayModeIconOnly,
     NSToolbarDisplayModeLabelOnly
 };
+typedef NS_ENUM(NSUInteger, NSToolbarSizeMode) { NSToolbarSizeModeDefault, NSToolbarSizeModeRegular, NSToolbarSizeModeSmall };
 typedef NSInteger NSToolbarItemVisibilityPriority NS_TYPED_EXTENSIBLE_ENUM;
 static const NSToolbarItemVisibilityPriority NSToolbarItemVisibilityPriorityStandard = 0;
 static const NSToolbarItemVisibilityPriority NSToolbarItemVisibilityPriorityLow = -1000;
@@ -2281,8 +2282,19 @@ typedef NSString *NSTextInputSourceIdentifier NS_SWIFT_NAME(NSTextInputSourceIde
 @property NSLineBreakMode lineBreakMode;
 @property NSUInteger maximumNumberOfLines;
 @end
+@class NSTextStorage;
+typedef NS_OPTIONS(NSUInteger, NSTextStorageEditActions) {
+    NSTextStorageEditedAttributes = 1 << 0,
+    NSTextStorageEditedCharacters = 1 << 1
+};
 @interface NSLayoutManager : NSObject
-@property (nullable, assign) NSMutableAttributedString *textStorage;
+@property (nullable, assign) NSTextStorage *textStorage;
+- (void)replaceTextStorage:(NSTextStorage *)newTextStorage;
+- (void)processEditingForTextStorage:(NSTextStorage *)textStorage edited:(NSTextStorageEditActions)editMask
+                               range:(NSRange)newCharRange changeInLength:(NSInteger)delta
+                    invalidatedRange:(NSRange)invalidatedCharRange;
+@property (strong) id typesetter;
+@property (nullable, readonly, assign) NSTextView *firstTextView;
 - (CGFloat)defaultBaselineOffsetForFont:(NSFont *)font;
 - (NSUInteger)glyphIndexForCharacterAtIndex:(NSUInteger)charIndex;
 - (NSUInteger)characterIndexForGlyphAtIndex:(NSUInteger)glyphIndex;
@@ -2348,7 +2360,8 @@ typedef NSString *NSTextInputSourceIdentifier NS_SWIFT_NAME(NSTextInputSourceIde
 - (instancetype)initWithFrame:(NSRect)frameRect textContainer:(nullable NSTextContainer *)container;
 + (NSScrollView *)scrollableTextView;
 - (NSUInteger)characterIndexForInsertionAtPoint:(NSPoint)point;
-@property (nullable, readonly, strong) NSMutableAttributedString *textStorage;
+@property (nullable, readonly, strong) NSTextStorage *textStorage;
+- (void)_bn_storageEdited;
 @property (nullable, strong) NSTextContainer *textContainer;
 @property (nullable, readonly, strong) NSLayoutManager *layoutManager;
 @property (copy) NSString *string;
@@ -2498,7 +2511,56 @@ typedef NS_OPTIONS(NSUInteger, NSWritingToolsResultOptions) {
 @property (nullable, readonly, weak) id owner;
 - (void)display;
 @end
+@interface NSMenu (BittenAppMenus)
+- (void)_setMenuName:(NSString *)name;
+- (NSMenuItem *)insertItemWithTitle:(NSString *)string action:(nullable SEL)selector keyEquivalent:(NSString *)charCode
+                            atIndex:(NSInteger)index;
+@end
+@interface NSApplication (BittenAppMenus)
+- (void)_bn_listRecentDocuments:(NSArray<NSURL *> *)urls;
+- (void)addWindowsItem:(NSWindow *)win title:(NSString *)string filename:(BOOL)isFilename;
+- (void)changeWindowsItem:(NSWindow *)win title:(NSString *)string filename:(BOOL)isFilename;
+- (void)removeWindowsItem:(NSWindow *)win;
+- (void)replyToOpenOrPrint:(NSUInteger)reply;
+@end
+@interface NSApplication (BittenOpenURLs)
+- (void)_bn_openURLs:(NSArray<NSURL *> *)urls;
+@end
+@interface NSDocumentController : NSObject
++ (NSDocumentController *)sharedDocumentController;
+@property (readonly, copy) NSArray<NSURL *> *recentDocumentURLs;
+@property (readonly) NSUInteger maximumRecentDocumentCount;
+- (void)noteNewRecentDocumentURL:(NSURL *)url;
+- (IBAction)clearRecentDocuments:(nullable id)sender;
+@end
+@interface NSView (BittenTrackingRects)
+- (NSInteger)addTrackingRect:(NSRect)rect owner:(id)owner userData:(nullable void *)data assumeInside:(BOOL)flag;
+- (void)removeTrackingRect:(NSInteger)tag;
+@end
+@interface NSBezierPath (BittenTransform)
+- (void)transformUsingAffineTransform:(NSAffineTransform *)transform;
+@end
+@interface NSColor (BittenHSB)
+@property (readonly) CGFloat hueComponent, saturationComponent, brightnessComponent;
+- (void)getHue:(nullable CGFloat *)hue saturation:(nullable CGFloat *)saturation brightness:(nullable CGFloat *)brightness
+         alpha:(nullable CGFloat *)alpha;
+@end
+@interface NSToolbar (BittenSizeMode)
+@property NSToolbarSizeMode sizeMode;
+@end
+@protocol NSUserInterfaceItemSearching <NSObject>
+- (void)searchForItemsWithSearchString:(NSString *)searchString resultLimit:(NSInteger)resultLimit
+                    matchedItemHandler:(void (^)(NSArray *items))handleMatchedItems;
+- (NSArray<NSString *> *)localizedTitlesForItem:(id)item;
+@optional
+- (void)performActionForItem:(id)item;
+- (void)showAllHelpTopicsForSearchString:(NSString *)searchString;
+@end
 @interface NSApplication (BittenServices)
+- (void)registerUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler;
+- (void)unregisterUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler;
+- (BOOL)searchString:(NSString *)searchString inUserInterfaceItemString:(NSString *)stringToSearch
+         searchRange:(NSRange)searchRange foundRange:(nullable NSRange *)foundRange;
 @property (nullable, strong) id servicesProvider;
 - (void)registerServicesMenuSendTypes:(NSArray<NSPasteboardType> *)sendTypes returnTypes:(NSArray<NSPasteboardType> *)returnTypes;
 @property (readonly, strong) NSDockTile *dockTile;

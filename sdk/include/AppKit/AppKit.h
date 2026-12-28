@@ -12,4 +12,6 @@
 #import <AppKit/AppKitPanels.h>
 #import <AppKit/AppKitTouchBar.h>
 #import <AppKit/NSOpenGL.h>
+#import <AppKit/AppKitTextStorage.h>
+#import <AppKit/AppKitViewAnimation.h>
 #endif

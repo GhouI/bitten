@@ -5,12 +5,14 @@
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <math.h>
+#include <string.h>
 
 @implementation NSColorSpace {
     NSString *_name;
     CFStringRef _cgName;
     NSInteger _model;
     NSInteger _components;
+    CGColorSpaceRef _lab; /* a Lab space, which has no name to make it from */
 }
 static NSColorSpace *space(NSString *name, CFStringRef cg, NSInteger model, NSInteger n) {
     NSColorSpace *s = [[NSColorSpace alloc] init];
@@ -43,12 +45,19 @@ SPACE(deviceGrayColorSpace, "Device Gray", kCGColorSpaceGenericGrayGamma2_2, NSC
     _cgName = kCGColorSpaceSRGB;
     _model = CGColorSpaceGetModel(cs) == kCGColorSpaceModelMonochrome ? NSColorSpaceModelGray : NSColorSpaceModelRGB;
     _components = _model == NSColorSpaceModelGray ? 1 : 3;
+    if (CGColorSpaceGetModel(cs) == kCGColorSpaceModelLab) {
+        _name = @"Lab";
+        _model = NSColorSpaceModelLAB;
+        _lab = CGColorSpaceRetain(cs);
+    }
     return self;
 }
+- (void)dealloc { CGColorSpaceRelease(_lab); }
 - (NSString *)localizedName { return _name; }
 - (NSColorSpaceModel)colorSpaceModel { return _model; }
 - (NSInteger)numberOfColorComponents { return _components; }
 - (CGColorSpaceRef)CGColorSpace {
+    if (_lab) return _lab;
     static const char key;
     id cached = objc_getAssociatedObject(self, &key);
     if (cached) return (__bridge CGColorSpaceRef)cached;
@@ -85,7 +94,7 @@ static void srgb_to_p3(const CGFloat in[3], CGFloat out[3]) {
     for (int i = 0; i < 3; i++) out[i] = from_linear(m[i][0] * l[0] + m[i][1] * l[1] + m[i][2] * l[2]);
 }
 
-static const char space_key;
+static const char space_key, lab_key; /* lab_key: a Lab colour's own components, as a CGColor */
 
 @implementation NSColor (BittenColorSpace)
 + (NSColor *)colorWithDisplayP3Red:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a {
@@ -97,7 +106,14 @@ static const char space_key;
 }
 + (NSColor *)colorWithColorSpace:(NSColorSpace *)space components:(const CGFloat *)comps count:(NSInteger)n {
     NSColor *c;
-    if (space.colorSpaceModel == NSColorSpaceModelGray || n < 3) {
+    if (space.colorSpaceModel == NSColorSpaceModelLAB && n >= 3) {
+        CGFloat full[4] = {comps[0], comps[1], comps[2], n > 3 ? comps[3] : 1};
+        CGColorRef lab = CGColorCreate(space.CGColorSpace, full);
+        CGColorRef rgb = CGColorCreateCopyByMatchingToColorSpace([NSColorSpace sRGBColorSpace].CGColorSpace, 0, lab, NULL);
+        c = [NSColor colorWithCGColor:rgb];
+        CGColorRelease(rgb);
+        objc_setAssociatedObject(c, &lab_key, (__bridge_transfer id)lab, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (space.colorSpaceModel == NSColorSpaceModelGray || n < 3) {
         c = [NSColor colorWithWhite:n > 0 ? comps[0] : 0 alpha:n > 1 ? comps[1] : 1];
     } else if ([space isP3]) {
         return [self colorWithDisplayP3Red:comps[0] green:comps[1] blue:comps[2] alpha:n > 3 ? comps[3] : 1];
@@ -135,11 +151,22 @@ static const char space_key;
         CGFloat g[2] = {0.2126 * srgb[0] + 0.7152 * srgb[1] + 0.0722 * srgb[2], self.alphaComponent};
         return [NSColor colorWithColorSpace:space components:g count:2];
     }
+    if (space.colorSpaceModel == NSColorSpaceModelLAB) {
+        CGColorRef lab = CGColorCreateCopyByMatchingToColorSpace(space.CGColorSpace, 0, self.CGColor, NULL);
+        NSColor *c = [NSColor colorWithColorSpace:space components:CGColorGetComponents(lab) count:4];
+        CGColorRelease(lab);
+        return c;
+    }
     CGFloat out[4] = {srgb[0], srgb[1], srgb[2], self.alphaComponent};
     return [NSColor colorWithColorSpace:space components:out count:4];
 }
 - (NSInteger)numberOfComponents { return self.colorSpace.numberOfColorComponents + 1; }
 - (void)getComponents:(CGFloat *)components {
+    id lab = objc_getAssociatedObject(self, &lab_key);
+    if (lab) {
+        memcpy(components, CGColorGetComponents((__bridge CGColorRef)lab), 4 * sizeof *components);
+        return;
+    }
     components[0] = self.redComponent;
     components[1] = self.greenComponent;
     components[2] = self.blueComponent;
@@ -150,6 +177,30 @@ static const char space_key;
     if (g) *g = self.greenComponent;
     if (b) *b = self.blueComponent;
     if (a) *a = self.alphaComponent;
+}
+- (void)getHue:(CGFloat *)h saturation:(CGFloat *)s brightness:(CGFloat *)b alpha:(CGFloat *)a {
+    CGFloat r = self.redComponent, g = self.greenComponent, bl = self.blueComponent;
+    CGFloat hi = fmax(r, fmax(g, bl)), d = hi - fmin(r, fmin(g, bl)), hue = 0;
+    if (d > 0) hue = (hi == r ? fmod((g - bl) / d + 6, 6) : hi == g ? (bl - r) / d + 2 : (r - g) / d + 4) / 6;
+    if (h) *h = hue;
+    if (s) *s = hi > 0 ? d / hi : 0;
+    if (b) *b = hi;
+    if (a) *a = self.alphaComponent;
+}
+- (CGFloat)hueComponent {
+    CGFloat h;
+    [self getHue:&h saturation:NULL brightness:NULL alpha:NULL];
+    return h;
+}
+- (CGFloat)saturationComponent {
+    CGFloat s;
+    [self getHue:NULL saturation:&s brightness:NULL alpha:NULL];
+    return s;
+}
+- (CGFloat)brightnessComponent {
+    CGFloat b;
+    [self getHue:NULL saturation:NULL brightness:&b alpha:NULL];
+    return b;
 }
 - (CGFloat)whiteComponent { return 0.2126 * self.redComponent + 0.7152 * self.greenComponent + 0.0722 * self.blueComponent; }
 @end

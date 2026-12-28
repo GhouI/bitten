@@ -62,6 +62,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && chown mac:mac /Applications /Users/mac
 COPY --from=build /out/mrun /usr/local/bin/mrun
 COPY --from=build /out/root /usr/local/lib/bitten/root
+COPY --from=build /out/libbitten-exec.so /usr/local/lib/bitten/libbitten-exec.so
 COPY --from=build /out/tools /usr/local/lib/bitten/tools
 COPY tools/dmgx /usr/local/bin/dmgx
 COPY docker/bitten /usr/local/bin/bitten

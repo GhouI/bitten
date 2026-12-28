@@ -1,9 +1,10 @@
 /* CoreGraphics: color spaces, colors and gradients.
  *
- * Two color models, gray and RGB. Named spaces (sRGB, Display P3, the
+ * Three color models: gray, RGB and CIE L*a*b*. Named spaces (sRGB, Display P3, the
  * linear and extended ones) are RGB or gray spaces that keep their name;
  * colors are not converted between them, which is right for sRGB and close
  * for the rest. */
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -29,7 +30,7 @@ static struct cg_colorspace *space_new(enum cg_model model, const void *name) {
     struct cg_colorspace *s = cf_alloc(NULL, sizeof *s, CF_CG_COLORSPACE, &space_ops);
     if (!s) return NULL;
     s->model = model;
-    s->components = model == CG_RGB ? 3 : 1;
+    s->components = model == CG_GRAY ? 1 : 3;
     s->name = cg_retain(name);
     return s;
 }
@@ -147,13 +148,82 @@ struct cg_colorspace *d_CGColorSpaceCreateWithName(const void *name) {
 }
 DX_FN(CGColorSpaceCreateWithName);
 
+/* NULL for a white point that is not one (Y is 1, X and Z are positive).
+ * Everything is shown in sRGB, whose black is zero, so a black point other
+ * than that has no effect. */
+static struct cg_colorspace *d_CGColorSpaceCreateLab(const CGFloat white[3], const CGFloat black[3], const CGFloat range[4]) {
+    (void)black;
+    if (!white || !(white[0] > 0) || white[1] != 1 || !(white[2] > 0)) return NULL;
+    struct cg_colorspace *s = space_new(CG_LAB, NULL);
+    if (!s) return NULL;
+    static const CGFloat usual[4] = {-100, 100, -100, 100};
+    memcpy(s->white, white, sizeof s->white);
+    memcpy(s->range, range ? range : usual, sizeof s->range);
+    return s;
+}
+DX_FN(CGColorSpaceCreateLab);
+
+static CGFloat clamp(CGFloat v, CGFloat lo, CGFloat hi) { return v < lo ? lo : v > hi ? hi : v; }
+static CGFloat lab_curve(CGFloat t) { return t > 216.0 / 24389 ? cbrt(t) : (24389.0 / 27 * t + 16) / 116; }
+static CGFloat lab_uncurve(CGFloat f) { return f * f * f > 216.0 / 24389 ? f * f * f : (116 * f - 16) * 27 / 24389; }
+
+/* XYZ is scaled from the space's white to sRGB's (D65). */
+static const CGFloat d65[3] = {0.95047, 1, 1.08883};
+static void lab_to_rgb(const struct cg_colorspace *s, const CGFloat *c, CGFloat out[3]) {
+    CGFloat fy = (clamp(c[0], 0, 100) + 16) / 116;
+    CGFloat x = d65[0] * lab_uncurve(fy + clamp(c[1], s->range[0], s->range[1]) / 500), y = lab_uncurve(fy),
+            z = d65[2] * lab_uncurve(fy - clamp(c[2], s->range[2], s->range[3]) / 200);
+    CGFloat l[3] = {3.2404542 * x - 1.5371385 * y - 0.4985314 * z, -0.9692660 * x + 1.8760108 * y + 0.0415560 * z,
+                    0.0556434 * x - 0.2040259 * y + 1.0572252 * z};
+    for (int i = 0; i < 3; i++) {
+        CGFloat v = clamp(l[i], 0, 1);
+        out[i] = v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055;
+    }
+}
+static void rgb_to_lab(const struct cg_colorspace *s, const CGFloat *rgb, CGFloat out[3]) {
+    CGFloat l[3];
+    for (int i = 0; i < 3; i++) {
+        CGFloat v = clamp(rgb[i], 0, 1);
+        l[i] = v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
+    }
+    CGFloat fx = lab_curve((0.4124564 * l[0] + 0.3575761 * l[1] + 0.1804375 * l[2]) / d65[0]),
+            fy = lab_curve(0.2126729 * l[0] + 0.7151522 * l[1] + 0.0721750 * l[2]),
+            fz = lab_curve((0.0193339 * l[0] + 0.1191920 * l[1] + 0.9503041 * l[2]) / d65[2]);
+    out[0] = 116 * fy - 16;
+    out[1] = clamp(500 * (fx - fy), s->range[0], s->range[1]);
+    out[2] = clamp(200 * (fy - fz), s->range[2], s->range[3]);
+}
+
+void cg_space_to_rgba(const struct cg_colorspace *space, const CGFloat *c, CGFloat out[4]) {
+    switch (space->model) {
+    case CG_GRAY: out[0] = out[1] = out[2] = c[0]; break;
+    case CG_RGB: memmove(out, c, 3 * sizeof *out); break;
+    case CG_LAB: {
+        CGFloat alpha = c[3];
+        lab_to_rgb(space, c, out);
+        out[3] = alpha;
+        return;
+    }
+    }
+    out[3] = c[space->components];
+}
+void cg_space_from_rgba(const struct cg_colorspace *space, const CGFloat rgba[4], CGFloat *out) {
+    CGFloat alpha = rgba[3];
+    switch (space->model) {
+    case CG_GRAY: out[0] = 0.2126 * rgba[0] + 0.7152 * rgba[1] + 0.0722 * rgba[2]; break;
+    case CG_RGB: memmove(out, rgba, 3 * sizeof *out); break;
+    case CG_LAB: rgb_to_lab(space, rgba, out); break;
+    }
+    out[space->components] = alpha;
+}
+
 static struct cg_colorspace *d_CGColorSpaceRetain(struct cg_colorspace *s) { return cg_retain(s); }
 DX_FN(CGColorSpaceRetain);
 static void d_CGColorSpaceRelease(struct cg_colorspace *s) { cg_release(s); }
 DX_FN(CGColorSpaceRelease);
 static size_t d_CGColorSpaceGetNumberOfComponents(const struct cg_colorspace *s) { return s ? (size_t)s->components : 0; }
 DX_FN(CGColorSpaceGetNumberOfComponents);
-/* CGColorSpaceModel: monochrome 0, RGB 1. */
+/* CGColorSpaceModel: monochrome 0, RGB 1, Lab 3. */
 static int d_CGColorSpaceGetModel(const struct cg_colorspace *s) { return s ? (int)s->model : -1; }
 DX_FN(CGColorSpaceGetModel);
 static const void *d_CGColorSpaceGetName(const struct cg_colorspace *s) { return s ? s->name : NULL; }
@@ -207,12 +277,7 @@ static struct cg_color *color_new(struct cg_colorspace *space, const CGFloat *c)
 
 void cg_color_rgba(const struct cg_color *color, CGFloat out[4]) {
     if (!color) { out[0] = out[1] = out[2] = 0; out[3] = 1; return; }
-    if (color->space->model == CG_GRAY) {
-        out[0] = out[1] = out[2] = color->c[0];
-        out[3] = color->c[1];
-    } else {
-        for (int i = 0; i < 4; i++) out[i] = color->c[i];
-    }
+    cg_space_to_rgba(color->space, color->c, out);
 }
 
 static struct cg_color *d_CGColorCreate(struct cg_colorspace *space, const CGFloat *components) {
@@ -261,13 +326,10 @@ DX_FN(CGColorCreateCopyWithAlpha);
 static struct cg_color *d_CGColorCreateCopyByMatchingToColorSpace(struct cg_colorspace *space, int intent,
                                                                    const struct cg_color *k, const void *options) {
     if (!space || !k) return NULL;
-    CGFloat rgba[4];
+    CGFloat rgba[4], c[4];
     cg_color_rgba(k, rgba);
-    if (space->model == CG_GRAY) {
-        CGFloat c[] = {0.2126 * rgba[0] + 0.7152 * rgba[1] + 0.0722 * rgba[2], rgba[3]};
-        return color_new(space, c);
-    }
-    return color_new(space, rgba);
+    cg_space_from_rgba(space, rgba, c);
+    return color_new(space, c);
 }
 DX_FN(CGColorCreateCopyByMatchingToColorSpace);
 
@@ -359,13 +421,7 @@ struct cg_gradient *d_CGGradientCreateWithColorComponents(struct cg_colorspace *
     if (!g) return NULL;
     int n = space->components + 1;
     for (int i = 0; i < g->count; i++) {
-        const CGFloat *c = components + i * n;
-        if (space->model == CG_GRAY) {
-            g->rgba[i][0] = g->rgba[i][1] = g->rgba[i][2] = c[0];
-            g->rgba[i][3] = c[1];
-        } else {
-            memcpy(g->rgba[i], c, 4 * sizeof *c);
-        }
+        cg_space_to_rgba(space, components + i * n, g->rgba[i]);
     }
     gradient_default_locations(g, locations);
     return g;

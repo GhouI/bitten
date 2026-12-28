@@ -1338,10 +1338,7 @@ FIXED_COLOR(controlAccentColor, [NSColor colorWithSRGBRed:0 green:0.48 blue:1 al
     }
     /* the menus the application knows by their place */
     id name = [coder decodeObjectForKey:@"NSName"];
-    if ([name isEqual:@"_NSMainMenu"]) NSApp.mainMenu = self;
-    else if ([name isEqual:@"_NSServicesMenu"]) NSApp.servicesMenu = self;
-    else if ([name isEqual:@"_NSWindowsMenu"]) NSApp.windowsMenu = self;
-    else if ([name isEqual:@"_NSHelpMenu"]) NSApp.helpMenu = self;
+    if ([name isKindOfClass:[NSString class]]) [self _setMenuName:name];
     return self;
 }
 - (NSArray *)itemArray { return [_items copy]; }
