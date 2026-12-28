@@ -181,6 +181,23 @@ static const char k_tv_prediction;
     else [self.textStorage removeAttribute:NSForegroundColorAttributeName range:r];
     self.needsDisplay = YES;
 }
+#define TOGGLE(action, get, set) -(void)action:(id)sender { [self set:![self get]]; }
+TOGGLE(toggleContinuousSpellChecking, isContinuousSpellCheckingEnabled, setContinuousSpellCheckingEnabled)
+TOGGLE(toggleGrammarChecking, isGrammarCheckingEnabled, setGrammarCheckingEnabled)
+TOGGLE(toggleSmartInsertDelete, smartInsertDeleteEnabled, setSmartInsertDeleteEnabled)
+TOGGLE(toggleAutomaticDashSubstitution, isAutomaticDashSubstitutionEnabled, setAutomaticDashSubstitutionEnabled)
+TOGGLE(toggleAutomaticQuoteSubstitution, isAutomaticQuoteSubstitutionEnabled, setAutomaticQuoteSubstitutionEnabled)
+TOGGLE(toggleAutomaticTextReplacement, isAutomaticTextReplacementEnabled, setAutomaticTextReplacementEnabled)
+TOGGLE(toggleAutomaticSpellingCorrection, isAutomaticSpellingCorrectionEnabled, setAutomaticSpellingCorrectionEnabled)
+TOGGLE(toggleAutomaticLinkDetection, isAutomaticLinkDetectionEnabled, setAutomaticLinkDetectionEnabled)
+- (void)insertTabIgnoringFieldEditor:(id)sender { [self insertText:@"\t"]; }
+- (void)makeTextWritingDirectionNatural:(id)sender { [self setBaseWritingDirection:-1]; }
+- (void)makeTextWritingDirectionLeftToRight:(id)sender { [self setBaseWritingDirection:0]; }
+- (void)makeTextWritingDirectionRightToLeft:(id)sender { [self setBaseWritingDirection:1]; }
+/* Nothing here checks text. */
+- (void)checkTextInDocument:(id)sender {}
+- (void)checkTextInSelection:(id)sender {}
+- (void)orderFrontSubstitutionsPanel:(id)sender {}
 @end
 
 @implementation NSTextView (BittenWritingTools)

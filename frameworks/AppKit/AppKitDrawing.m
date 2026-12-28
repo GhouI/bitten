@@ -6,6 +6,12 @@
 #include <stdlib.h>
 #import "AppKitDrawingPrivate.h"
 
+@interface NSWindow (BittenBacking)
+- (CGContextRef)_bn_backingContext;
+- (NSRect)_bn_clientRect;
+- (void)_bn_present:(CGContextRef)c rect:(NSRect)dirty full:(BOOL)full;
+@end
+
 CGContextRef bn_visible_ctx;
 CGRect bn_visible;
 
@@ -273,5 +279,84 @@ static void profile_add(id view, double ms) {
     bn_visible = savedVisible;
     self.needsDisplay = NO;
     if (profiling) profile_add(self, now_ms() - t0 - kids);
+}
+static NSMutableArray<NSView *> *focused;
+- (BOOL)canDraw { return self.window.isVisible && !self.isHiddenOrHasHiddenAncestor && self.window._bn_backingContext; }
++ (NSView *)focusView { return focused.lastObject; }
+- (void)lockFocus {
+    if (!focused) focused = [NSMutableArray array];
+    [focused addObject:self];
+    [NSGraphicsContext saveGraphicsState];
+    CGContextRef c = self.window._bn_backingContext;
+    if (!c) return;
+    CGContextSaveGState(c);
+    NSRect inWindow = [self convertRect:self.visibleRect toView:nil];
+    NSPoint origin = [self convertPoint:NSZeroPoint toView:nil];
+    CGContextClipToRect(c, inWindow);
+    CGContextTranslateCTM(c, origin.x, origin.y);
+    if ([self convertPoint:NSMakePoint(0, 1) toView:nil].y < origin.y) CGContextScaleCTM(c, 1, -1);
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:self.isFlipped]];
+}
+- (void)unlockFocus {
+    if (focused.lastObject != self) return;
+    [focused removeLastObject];
+    CGContextRef c = self.window._bn_backingContext;
+    if (c) CGContextRestoreGState(c);
+    [NSGraphicsContext restoreGraphicsState];
+    if (c && !focused.count && self.window.isVisible) [self.window _bn_present:c rect:NSZeroRect full:YES];
+}
+- (void)displayIfNeeded { [self.window displayIfNeeded]; }
+- (void)displayIfNeededIgnoringOpacity { [self.window displayIfNeeded]; }
+- (void)displayIfNeededInRect:(NSRect)r { [self.window displayIfNeeded]; }
+- (void)displayIfNeededInRectIgnoringOpacity:(NSRect)r { [self.window displayIfNeeded]; }
+- (void)displayRect:(NSRect)r {
+    [self setNeedsDisplayInRect:r];
+    [self.window displayIfNeeded];
+}
+- (void)displayRectIgnoringOpacity:(NSRect)r { [self displayRect:r]; }
+- (void)translateRectsNeedingDisplayInRect:(NSRect)r by:(NSSize)delta { [self setNeedsDisplayInRect:r]; }
+- (BOOL)needsToDrawRect:(NSRect)r { return NSIntersectsRect(r, self.visibleRect); }
+- (void)getRectsBeingDrawn:(const NSRect **)rects count:(NSInteger *)count {
+    static const char key;
+    NSMutableData *one = [NSMutableData dataWithLength:sizeof(NSRect)];
+    *(NSRect *)one.mutableBytes = self.visibleRect;
+    objc_setAssociatedObject(self, &key, one, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (rects) *rects = one.bytes;
+    if (count) *count = 1;
+}
+- (BOOL)shouldDrawColor { return YES; }
+- (BOOL)layerUsesCoreImageFilters { return NO; }
+- (void)setLayerUsesCoreImageFilters:(BOOL)flag {}
+- (BOOL)preservesContentDuringLiveResize { return NO; }
+- (NSRect)rectPreservedDuringLiveResize { return NSZeroRect; }
+- (void)getRectsExposedDuringLiveResize:(NSRect[4])rects count:(NSInteger *)count {
+    rects[0] = self.visibleRect;
+    if (count) *count = 1;
+}
+
+- (NSData *)dataWithPDFInsideRect:(NSRect)rect {
+    (void)rect;
+    return [NSData data];
+}
+- (NSData *)dataWithEPSInsideRect:(NSRect)rect {
+    (void)rect;
+    return [NSData data];
+}
+- (NSBitmapImageRep *)bitmapImageRepForCachingDisplayInRect:(NSRect)rect {
+    NSInteger w = rect.size.width > 1 ? (NSInteger)ceil(rect.size.width) : 1;
+    NSInteger h = rect.size.height > 1 ? (NSInteger)ceil(rect.size.height) : 1;
+    return [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
+                                                bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+                                               colorSpaceName:@"NSCalibratedRGBColorSpace"
+                                                  bytesPerRow:w * 4 bitsPerPixel:32];
+}
+- (void)cacheDisplayInRect:(NSRect)rect toBitmapImageRep:(NSBitmapImageRep *)rep {
+    if (!rep) return;
+    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    if (!ctx) return;
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:ctx];
+    [self drawRect:rect];
+    [NSGraphicsContext restoreGraphicsState];
 }
 @end

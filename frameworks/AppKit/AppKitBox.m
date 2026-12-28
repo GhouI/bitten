@@ -1,5 +1,6 @@
 /* NSBox. */
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 #include <math.h>
 #import "AppKitControlsPrivate.h"
 
@@ -133,5 +134,27 @@ static const char kBoxKey;
                                                       xRadius:s->cornerRadius yRadius:s->cornerRadius];
     if (s->fillColor) { [s->fillColor setFill]; [p fill]; }
     if (s->borderWidth > 0 && s->borderColor) { [s->borderColor setStroke]; [p stroke]; }
+}
+static const char title_cell_key, title_font_key;
+- (NSFont *)titleFont { return objc_getAssociatedObject(self, &title_font_key) ?: [NSFont systemFontOfSize:11]; }
+- (void)setTitleFont:(NSFont *)f {
+    objc_setAssociatedObject(self, &title_font_key, f, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    self.needsDisplay = YES;
+}
+- (id)titleCell {
+    NSTextFieldCell *cell = objc_getAssociatedObject(self, &title_cell_key);
+    if (!cell) {
+        cell = [[NSTextFieldCell alloc] initTextCell:self.title ?: @""];
+        objc_setAssociatedObject(self, &title_cell_key, cell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    cell.stringValue = self.title ?: @"";
+    cell.font = self.titleFont;
+    return cell;
+}
+- (void)setFrameFromContentFrame:(NSRect)content {
+    NSSize m = self.contentViewMargins;
+    CGFloat line = self._bn_borderLine;
+    self.frame = NSMakeRect(content.origin.x - m.width - line, content.origin.y - m.height - line,
+                            content.size.width + 2 * (m.width + line), content.size.height + 2 * (m.height + line) + self._bn_titleHeight);
 }
 @end

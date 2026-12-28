@@ -137,6 +137,9 @@ static NSMutableArray<NSPopover *> *shown_popovers;
     if ([d respondsToSelector:@selector(popoverShouldClose:)] && ![d popoverShouldClose:self]) return;
     [self close];
 }
+- (void)showRelativeToToolbarItem:(NSToolbarItem *)item {
+    if (item.view.window) [self showRelativeToRect:item.view.bounds ofView:item.view preferredEdge:NSRectEdgeMinY];
+}
 @end
 
 void bn_popovers_mouse_down(NSWindow *window) {

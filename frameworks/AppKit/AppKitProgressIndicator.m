@@ -88,4 +88,6 @@
     [NSColor.controlAccentColor setFill];
     [[NSBezierPath bezierPathWithRoundedRect:track xRadius:3 yRadius:3] fill];
 }
+- (void)startAnimation { [self startAnimation:nil]; }
+- (void)stopAnimation { [self stopAnimation:nil]; }
 @end

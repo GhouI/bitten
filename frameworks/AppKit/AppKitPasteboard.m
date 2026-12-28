@@ -5,6 +5,15 @@
 #import <AppKit/AppKit.h>
 #include <stdlib.h>
 
+NSString *const NSDragPboard = @"Apple CFPasteboard drag";
+NSString *const NSGeneralPboard = @"Apple CFPasteboard general";
+NSString *const NSFindPboard = @"Apple CFPasteboard find";
+NSString *const NSFontPboard = @"Apple CFPasteboard font";
+NSString *const NSRulerPboard = @"Apple CFPasteboard ruler";
+NSString *const NSPICTPboardType = @"Apple PICT pasteboard type";
+NSString *const NSTIFFPboardType = @"NeXT TIFF v4.0 pasteboard type";
+NSString *const NSURLPboardType = @"Apple URL pasteboard type";
+
 NSPasteboardType const NSPasteboardTypeString = @"public.utf8-plain-text";
 NSPasteboardType const NSPasteboardTypePNG = @"public.png";
 NSPasteboardType const NSPasteboardTypeTIFF = @"public.tiff";
@@ -228,6 +237,16 @@ static NSMutableDictionary<NSPasteboardName, NSPasteboard *> *boards;
     [self _syncIn];
     return [_items.firstObject stringForType:type];
 }
+- (NSUInteger)indexOfPasteboardItem:(NSPasteboardItem *)item { return [self.pasteboardItems indexOfObjectIdenticalTo:item]; }
+- (NSInteger)prepareForNewContentsWithOptions:(NSUInteger)options { return [self clearContents]; }
+- (BOOL)writeFileContents:(NSString *)path {
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    return data && [self setData:data forType:@"NXFileContentsPboardType"];
+}
+- (NSString *)readFileContentsType:(NSPasteboardType)type toFile:(NSString *)path {
+    NSData *data = [self dataForType:type ?: @"NXFileContentsPboardType"];
+    return [data writeToFile:path atomically:YES] ? path : nil;
+}
 @end
 
 /* ---- the types from before uniform type identifiers ---- */
@@ -244,3 +263,23 @@ NSString *const NSVCardPboardType = @"Apple VCard pasteboard type";
 NSString *const NSFilesPromisePboardType = @"Apple files promise pasteboard type";
 NSString *const NSInkTextPboardType = @"NSInkTextPboardType";
 NSString *const NSMultipleTextSelectionPboardType = @"NSMultipleTextSelectionPboardType";
+
+/* A file made only when it is dropped somewhere; nothing outside the app
+ * can take one here, so it only says what it would be. */
+@interface NSFilePromiseProvider : NSObject
+@property (copy) NSString *fileType;
+@property (weak) id delegate;
+@property (strong) id userInfo;
+@end
+
+@implementation NSFilePromiseProvider
+- (instancetype)initWithFileType:(NSString *)type delegate:(id)delegate {
+    if ((self = [super init])) {
+        _fileType = [type copy];
+        _delegate = delegate;
+    }
+    return self;
+}
+- (NSArray *)writableTypesForPasteboard:(NSPasteboard *)p { return @[ @"com.apple.pasteboard.promised-file-content-type" ]; }
+- (id)pasteboardPropertyListForType:(NSString *)type { return _fileType; }
+@end

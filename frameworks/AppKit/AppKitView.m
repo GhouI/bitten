@@ -1,6 +1,6 @@
-/* NSResponder and NSView: the responder chain, the view tree, geometry and
- * coordinates, resizing, and what a view needs redrawn. Drawing is in
- * AppKitDrawing.m. */
+/* NSView: the view tree, frames and bounds, resizing, and what a view needs
+ * redrawn. Conversions between coordinate systems are in AppKitViewGeometry.m,
+ * settings in AppKitViewSettings.m, drawing in AppKitDrawing.m. */
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <stdio.h>
@@ -10,42 +10,11 @@
 #import "AppKitNibCoder.h"
 #import "AppKitInternal.h"
 
-/* ---- NSResponder ---------------------------------------------------------- */
+NSString *const NSViewGlobalFrameDidChangeNotification = @"NSViewGlobalFrameDidChangeNotification";
 
-@implementation NSResponder
-static char responder_menu_key;
-- (NSMenu *)menu { return objc_getAssociatedObject(self, &responder_menu_key); }
-- (void)setMenu:(NSMenu *)menu {
-    objc_setAssociatedObject(self, &responder_menu_key, menu, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-- (void)encodeWithCoder:(NSCoder *)coder {
-    if (!coder.allowsKeyedCoding) return;
-    NSMenu *m = self.menu;
-    if (m) [coder encodeObject:m forKey:@"NSMenu"];
-}
-- (instancetype)initWithCoder:(NSCoder *)coder {
-    if ((self = [super init]) && coder.allowsKeyedCoding) {
-        id m = [coder containsValueForKey:@"NSMenu"] ? [coder decodeObjectForKey:@"NSMenu"] : nil;
-        if ([m isKindOfClass:[NSMenu class]]) self.menu = m;
-    }
-    return self;
-}
-- (BOOL)acceptsFirstResponder { return NO; }
-- (BOOL)becomeFirstResponder { return YES; }
-- (BOOL)resignFirstResponder { return YES; }
-/* Unhandled events travel up the responder chain. */
-- (void)mouseDown:(NSEvent *)event { [self.nextResponder mouseDown:event]; }
-- (void)mouseUp:(NSEvent *)event { [self.nextResponder mouseUp:event]; }
-- (void)mouseDragged:(NSEvent *)event { [self.nextResponder mouseDragged:event]; }
-- (void)mouseMoved:(NSEvent *)event { [self.nextResponder mouseMoved:event]; }
-- (void)rightMouseDown:(NSEvent *)event { [self.nextResponder rightMouseDown:event]; }
-- (void)scrollWheel:(NSEvent *)event { [self.nextResponder scrollWheel:event]; }
-- (void)keyDown:(NSEvent *)event { [self.nextResponder keyDown:event]; }
-- (void)keyUp:(NSEvent *)event { [self.nextResponder keyUp:event]; }
-- (void)flagsChanged:(NSEvent *)event { [self.nextResponder flagsChanged:event]; }
+@interface NSResponder (BittenCoding)
+- (void)encodeWithCoder:(NSCoder *)coder;
 @end
-
-/* ---- NSView ------------------------------------------------------------------ */
 
 void bn_layout_view_freed(NSView *v);
 /* Counts changes to any view's subviews: a caller that checked an order
@@ -55,7 +24,7 @@ static unsigned long subviews_generation;
 unsigned long bn_subviews_generation(void) { return __atomic_load_n(&subviews_generation, __ATOMIC_RELAXED); }
 static void subviews_changed(void) { __atomic_add_fetch(&subviews_generation, 1, __ATOMIC_RELAXED); }
 @implementation NSView
-@dynamic autoresizesSubviews; /* AppKitCompat.m */
+@dynamic autoresizesSubviews; /* AppKitViewSettings.m */
 /* A window or superview going away leaves its views without one (they
  * don't own it, and may outlive it). */
 - (void)_bn_forgetWindow:(NSWindow *)w {

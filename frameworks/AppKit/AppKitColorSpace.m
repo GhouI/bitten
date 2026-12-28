@@ -6,6 +6,15 @@
 #import <objc/runtime.h>
 #include <math.h>
 #include <string.h>
+#import "AppKitAssociated.h"
+
+CFDataRef CGColorSpaceCopyICCData(CGColorSpaceRef space);
+NSString *const NSCalibratedRGBColorSpace = @"NSCalibratedRGBColorSpace";
+NSString *const NSDeviceWhiteColorSpace = @"NSDeviceWhiteColorSpace";
+NSString *const NSDeviceCMYKColorSpace = @"NSDeviceCMYKColorSpace";
+NSString *const NSNamedColorSpace = @"NSNamedColorSpace";
+NSString *const NSPatternColorSpace = @"NSPatternColorSpace";
+NSString *const NSCustomColorSpace = @"NSCustomColorSpace";
 
 @implementation NSColorSpace {
     NSString *_name;
@@ -69,6 +78,25 @@ SPACE(deviceGrayColorSpace, "Device Gray", kCGColorSpaceGenericGrayGamma2_2, NSC
 - (BOOL)isP3 { return _cgName == kCGColorSpaceDisplayP3; }
 - (NSString *)description { return [NSString stringWithFormat:@"%@ colorspace", _name]; }
 - (id)copyWithZone:(NSZone *)zone { return self; }
+static const char k_icc;
++ (NSColorSpace *)genericCMYKColorSpace { return [NSColorSpace sRGBColorSpace]; }
+- (instancetype)initWithICCProfileData:(NSData *)data {
+    /* The profile's own colour space, at offset 16: RGB and grey are kept,
+     * others are not converted here. */
+    if (data.length < 128) return nil;
+    const char *model = (const char *)data.bytes + 16;
+    BOOL grey = !memcmp(model, "GRAY", 4);
+    if (!grey && memcmp(model, "RGB ", 4)) return nil;
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(grey ? kCGColorSpaceGenericGrayGamma2_2 : kCGColorSpaceSRGB);
+    self = [self initWithCGColorSpace:cs];
+    CGColorSpaceRelease(cs);
+    if (self) set_assoc(self, &k_icc, [data copy]);
+    return self;
+}
+- (NSData *)ICCProfileData {
+    NSData *given = assoc(self, &k_icc);
+    return given ?: (__bridge_transfer NSData *)CGColorSpaceCopyICCData(self.CGColorSpace);
+}
 @end
 
 /* Display P3 and sRGB share the transfer curve and white point; only the

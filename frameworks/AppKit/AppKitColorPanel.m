@@ -126,3 +126,14 @@ static NSColorPanel *shared_color_panel;
 - (void)attachColorList:(id)list {}
 - (void)detachColorList:(id)list {}
 @end
+
+/* There is no way to pick a pixel off other windows here: the user's
+ * "cancelled" answer, delivered as AppKit does, after this call returns. */
+@interface NSColorSampler : NSObject
+@end
+
+@implementation NSColorSampler
+- (void)showSamplerWithSelectionHandler:(void (^)(NSColor *))handler {
+    dispatch_async(dispatch_get_main_queue(), ^{ handler(nil); });
+}
+@end

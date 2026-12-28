@@ -240,4 +240,28 @@ static void refuse(void (^completion)(NSError *)) {
 - (BOOL)isVoiceOverEnabled { return NO; }
 - (BOOL)isSwitchControlEnabled { return NO; }
 - (void)noteFileSystemChanged:(NSString *)path {}
+- (BOOL)launchAppWithBundleIdentifier:(NSString *)identifier options:(NSUInteger)options
+       additionalEventParamDescriptor:(id)descriptor launchIdentifier:(NSNumber **)launched {
+    if (launched) *launched = nil;
+    return NO;
+}
+- (BOOL)openFile:(NSString *)path withApplication:(NSString *)application { return [self openFile:path]; }
+/* What was started is not known here, so success has no application either. */
+- (NSRunningApplication *)launchApplicationAtURL:(NSURL *)url options:(NSUInteger)options configuration:(NSDictionary *)configuration
+                                           error:(NSError **)error {
+    if (![self openFile:url.path] && error)
+        *error = [NSError errorWithDomain:NSCocoaErrorDomain code:256 userInfo:url ? @{NSURLErrorKey : url} : nil];
+    return nil;
+}
 @end
+
+NSString *NSFileTypeForHFSTypeCode(uint32_t hfsFileTypeCode) {
+    char s[5] = {
+        (char)((hfsFileTypeCode >> 24) & 0xff),
+        (char)((hfsFileTypeCode >> 16) & 0xff),
+        (char)((hfsFileTypeCode >> 8) & 0xff),
+        (char)(hfsFileTypeCode & 0xff),
+        0,
+    };
+    return [NSString stringWithFormat:@"'%s'", s];
+}

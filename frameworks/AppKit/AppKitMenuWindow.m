@@ -18,7 +18,7 @@
 #include <stdlib.h>
 
 @interface NSMenu (BittenPrepare)
-- (void)_bn_prepareForDisplay; /* AppKitMenuExtras.m: the delegate fills the menu */
+- (void)_bn_prepareForDisplay; /* AppKitMenu.m: the delegate fills the menu */
 @end
 
 static const CGFloat kRowHeight = 22, kSeparatorHeight = 10, kInset = 5;
