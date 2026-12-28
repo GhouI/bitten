@@ -91,7 +91,7 @@ is in the places where the systems differ:
 | kqueue | Emulated on epoll, with eventfd, timerfd, pidfd and inotify behind the user, timer, process and vnode filters |
 | Terminals | `termios` layout and flag bits, tty/pty ioctl request codes |
 | System info | `sysctl` by name and by MIB, `uname`, `sysconf` constants; the system reports itself as macOS 15.0 |
-| Mach | Only what ordinary programs touch: time, task self, `vm_allocate`, `mach_vm_region` |
+| Mach | Ports are Unix socket pairs: the receive right is one end, send rights are descriptors for the other, and rights move between processes as `SCM_RIGHTS`, so no server process is needed. Bootstrap names are abstract sockets. Memory entries are memfds; `EVFILT_MACHPORT` and dispatch Mach sources poll the sockets. No-senders notifications and Mach exceptions are never delivered |
 | libproc | Process listings and details from `/proc` |
 | CoreFoundation | Reference-counted objects and toll-free bridging; run loops, timers, bundle and preference APIs share implementations with Foundation |
 | Security | Certificate and policy objects; no keychain store or certificate trust evaluation. Foundation's URLSession uses the host's libcurl for network transport, including TLS |

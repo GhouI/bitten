@@ -15,6 +15,7 @@
 
 #include "darwin_abi.h"
 #include "dx.h"
+#include "mach.h"
 
 /* ---- mmap ---------------------------------------------------------------- */
 
@@ -42,7 +43,10 @@ static void *d_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t o
     return r;
 }
 DX_FN(mmap);
-static int d_munmap(void *addr, size_t len) { return DX_RET(munmap(addr, len)); }
+static int d_munmap(void *addr, size_t len) {
+    dx_vm_forget((uint64_t)addr, len);
+    return DX_RET(munmap(addr, len));
+}
 DX_FN(munmap);
 static int d_mprotect(void *addr, size_t len, int prot) { return DX_RET(mprotect(addr, len, prot & 7)); }
 DX_FN(mprotect);
@@ -66,7 +70,7 @@ static int d_madvise(void *addr, size_t len, int advice) {
     case 1: h = MADV_RANDOM; break;
     case 2: h = MADV_SEQUENTIAL; break;
     case 3: h = MADV_WILLNEED; break;
-    case 4: h = MADV_DONTNEED; break;
+    case 4: h = MADV_COLD; break; /* Darwin's DONTNEED keeps the contents */
     case 5: h = MADV_FREE; break;
     case 7: h = MADV_DONTNEED; break; /* MADV_FREE_REUSABLE: contents may be dropped */
     default: return 0;                /* FREE_REUSE, CAN_REUSE, ZERO_WIRED_PAGES, PAGEOUT */
@@ -81,7 +85,7 @@ static int d_posix_madvise(void *addr, size_t len, int advice) {
     case 1: h = MADV_RANDOM; break;
     case 2: h = MADV_SEQUENTIAL; break;
     case 3: h = MADV_WILLNEED; break;
-    case 4: h = MADV_DONTNEED; break;
+    case 4: h = MADV_COLD; break;
     default: return 0;
     }
     return madvise(addr, len, h) < 0 ? dx_errno_to_darwin(errno) : 0;
@@ -104,8 +108,6 @@ DX_EXPORT("_vm_page_shift", &d_vm_page_shift);
 DX_EXPORT("_vm_kernel_page_size", &d_vm_page_size);
 static uint32_t d_mach_host_self(void) { return 0x203; }
 DX_FN(mach_host_self);
-static int d_mach_port_deallocate(uint32_t task, uint32_t name) { (void)task; (void)name; return 0; }
-DX_FN(mach_port_deallocate);
 static int d_host_page_size(uint32_t host, uint64_t *size) { (void)host; *size = 4096; return 0; }
 DX_FN(host_page_size);
 static const char *d_mach_error_string(int e) { (void)e; return "(mach error)"; }
@@ -264,74 +266,6 @@ static int d_mach_timebase_info(struct d_timebase *tb) {
     return 0;
 }
 DX_FN(mach_timebase_info);
-
-/* vm_allocate family: anonymous memory. flags bit 0 = VM_FLAGS_ANYWHERE */
-static int d_mach_vm_allocate(uint32_t task, uint64_t *addr, uint64_t size, int flags) {
-    (void)task;
-    void *want = (flags & 1) ? NULL : (void *)*addr;
-    void *r = mmap(want, size, PROT_READ | PROT_WRITE,
-                   MAP_PRIVATE | MAP_ANONYMOUS | ((flags & 1) ? 0 : MAP_FIXED_NOREPLACE), -1, 0);
-    if (r == MAP_FAILED) return 3; /* KERN_NO_SPACE */
-    *addr = (uint64_t)r;
-    return 0;
-}
-DX_FN(mach_vm_allocate);
-DX_EXPORT("_vm_allocate", d_mach_vm_allocate);
-static int d_mach_vm_deallocate(uint32_t task, uint64_t addr, uint64_t size) {
-    (void)task;
-    return munmap((void *)addr, size) ? 1 : 0;
-}
-DX_FN(mach_vm_deallocate);
-DX_EXPORT("_vm_deallocate", d_mach_vm_deallocate);
-static int d_mach_vm_protect(uint32_t task, uint64_t addr, uint64_t size, int setmax, int prot) {
-    (void)task; (void)setmax;
-    return mprotect((void *)addr, size, prot & 7) ? 2 : 0;
-}
-DX_FN(mach_vm_protect);
-DX_EXPORT("_vm_protect", d_mach_vm_protect);
-
-/* mach_vm_region(VM_REGION_BASIC_INFO_64): answered from /proc/self/maps. */
-struct d_vm_region_basic_info_64 {
-    int protection, max_protection;
-    unsigned inheritance;
-    unsigned shared, reserved;
-    uint64_t offset;
-    int behavior;
-    unsigned short user_wired_count;
-} __attribute__((packed));
-
-static int d_mach_vm_region(uint32_t task, uint64_t *address, uint64_t *size, int flavor, void *info,
-                            uint32_t *count, uint32_t *object_name) {
-    (void)task; (void)flavor;
-    FILE *f = fopen("/proc/self/maps", "re");
-    if (!f) return 5; /* KERN_FAILURE */
-    char line[512];
-    int found = 0;
-    while (fgets(line, sizeof line, f)) {
-        unsigned long lo, hi, off;
-        char perms[8];
-        if (sscanf(line, "%lx-%lx %7s %lx", &lo, &hi, perms, &off) != 4) continue;
-        if (hi <= *address) continue;
-        *address = lo;
-        *size = hi - lo;
-        if (info && count && *count >= 9) {
-            struct d_vm_region_basic_info_64 bi = {0};
-            bi.protection = (perms[0] == 'r' ? 1 : 0) | (perms[1] == 'w' ? 2 : 0) | (perms[2] == 'x' ? 4 : 0);
-            bi.max_protection = 7;
-            bi.inheritance = 1;
-            bi.shared = perms[3] == 's';
-            bi.offset = off;
-            memcpy(info, &bi, sizeof bi);
-            *count = 9;
-        }
-        if (object_name) *object_name = 0;
-        found = 1;
-        break;
-    }
-    fclose(f);
-    return found ? 0 : 1; /* KERN_INVALID_ADDRESS */
-}
-DX_FN(mach_vm_region);
 
 /* ---- time ---------------------------------------------------------------- */
 

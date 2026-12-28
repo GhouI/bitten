@@ -24,6 +24,7 @@
 
 #include "darwin_abi.h"
 #include "dx.h"
+#include "mach.h"
 
 struct d_kevent {
     uintptr_t ident;
@@ -33,6 +34,16 @@ struct d_kevent {
     intptr_t data;
     void *udata;
 };
+/* The wider record of kevent64; everything below works on this one. */
+struct d_kevent64 {
+    uintptr_t ident;
+    int16_t filter;
+    uint16_t flags;
+    uint32_t fflags;
+    intptr_t data;
+    void *udata;
+    uint64_t ext[2];
+};
 
 #define EVFILT_READ (-1)
 #define EVFILT_WRITE (-2)
@@ -40,6 +51,7 @@ struct d_kevent {
 #define EVFILT_PROC (-5)
 #define EVFILT_SIGNAL (-6)
 #define EVFILT_TIMER (-7)
+#define EVFILT_MACHPORT (-8)
 #define EVFILT_USER (-10)
 
 #define EV_ADD 0x0001
@@ -72,7 +84,7 @@ struct d_kevent {
 #define NOTE_LINK 0x10
 #define NOTE_RENAME 0x20
 
-enum { TAG_FD = 0, TAG_USER = 1, TAG_TIMER = 2, TAG_PROC = 3, TAG_VNODE = 4 };
+enum { TAG_FD = 0, TAG_USER = 1, TAG_TIMER = 2, TAG_PROC = 3, TAG_VNODE = 4, TAG_MACH = 5 };
 #define TAG(t, id) (((uint64_t)(t) << 56) | (uint32_t)(id))
 
 struct half { /* one of the read/write filters on a descriptor */
@@ -85,16 +97,17 @@ struct fdent {
     uint32_t host_events;
     unsigned in_epoll : 1;
 };
-struct aux { /* user, timer, proc and vnode knotes */
+struct aux { /* user, timer, proc, vnode and Mach port knotes */
     struct aux *next;
     int kind;
     uintptr_t ident;
     uint16_t flags;
     uint32_t fflags;
     void *udata;
-    int fd;        /* timerfd / pidfd / inotify watch descriptor */
+    int fd;        /* timerfd / pidfd / inotify watch descriptor / the port's queue */
     int triggered; /* user events */
     int id;
+    uint64_t ext[2]; /* Mach ports: where to receive the message */
     unsigned disabled : 1;
 };
 struct kq {
@@ -105,7 +118,7 @@ struct kq {
     int nfds;
     struct aux *aux;
     int next_id;
-    struct d_kevent *pending;
+    struct d_kevent64 *pending;
     int npending, cap_pending;
 };
 
@@ -167,8 +180,18 @@ static int d_kqueue(void) {
 }
 DX_FN(kqueue);
 
+/* The port keeps the queue open under another descriptor, so closing ours
+ * would leave the epoll registration behind. */
+static void mach_unwatch(struct kq *k, struct aux *a) {
+    if (a->fd < 0) return;
+    epoll_ctl(k->epfd, EPOLL_CTL_DEL, a->fd, NULL);
+    close(a->fd);
+    a->fd = -1;
+}
+
 static void aux_free(struct kq *k, struct aux *a) {
-    if (a->kind == EVFILT_TIMER || a->kind == EVFILT_PROC) {
+    if (a->kind == EVFILT_MACHPORT) mach_unwatch(k, a);
+    else if (a->kind == EVFILT_TIMER || a->kind == EVFILT_PROC) {
         if (a->fd >= 0) close(a->fd);
     } else if (a->kind == EVFILT_VNODE && k->inofd >= 0 && a->fd >= 0) {
         inotify_rm_watch(k->inofd, a->fd);
@@ -273,7 +296,7 @@ static void aux_remove(struct kq *k, struct aux *a) {
         }
     aux_free(k, a);
 }
-static struct aux *aux_new(struct kq *k, const struct d_kevent *c) {
+static struct aux *aux_new(struct kq *k, const struct d_kevent64 *c) {
     struct aux *a = calloc(1, sizeof *a);
     a->kind = c->filter;
     a->ident = c->ident;
@@ -286,7 +309,14 @@ static struct aux *aux_new(struct kq *k, const struct d_kevent *c) {
     return a;
 }
 
-static int timer_arm(struct aux *a, const struct d_kevent *c) {
+static int mach_sync(struct kq *k, struct aux *a) {
+    struct epoll_event ee = {.events = a->disabled ? 0 : EPOLLIN | (a->flags & EV_CLEAR ? EPOLLET : 0),
+                             .data.u64 = TAG(TAG_MACH, a->id)};
+    if (epoll_ctl(k->epfd, EPOLL_CTL_ADD, a->fd, &ee) == 0) return 0;
+    return errno == EEXIST && epoll_ctl(k->epfd, EPOLL_CTL_MOD, a->fd, &ee) == 0 ? 0 : errno;
+}
+
+static int timer_arm(struct aux *a, const struct d_kevent64 *c) {
     int64_t v = c->data;
     struct timespec ts;
     if (v <= 0) {
@@ -304,7 +334,7 @@ static int timer_arm(struct aux *a, const struct d_kevent *c) {
 }
 
 /* Apply one change. Returns a host errno (0 on success). */
-static int apply(struct kq *k, const struct d_kevent *c) {
+static int apply(struct kq *k, const struct d_kevent64 *c) {
     switch (c->filter) {
     case EVFILT_READ:
     case EVFILT_WRITE: {
@@ -452,12 +482,36 @@ static int apply(struct kq *k, const struct d_kevent *c) {
         a->flags = c->flags & (EV_ONESHOT | EV_CLEAR | EV_DISPATCH);
         return 0;
     }
+    case EVFILT_MACHPORT: {
+        struct aux *a = aux_find(k, EVFILT_MACHPORT, c->ident);
+        if (c->flags & EV_DELETE) {
+            if (!a) return ENOENT;
+            aux_remove(k, a);
+            return 0;
+        }
+        if (!a && !(c->flags & EV_ADD)) return ENOENT;
+        if (c->flags & EV_ADD) {
+            int fd = dx_mach_poll_fd((uint32_t)c->ident);
+            if (fd < 0) return ENOTSUP;
+            if (!a) a = aux_new(k, c);
+            else mach_unwatch(k, a); /* the name may be another port by now */
+            a->fd = fd;
+            a->flags = c->flags & (EV_ONESHOT | EV_CLEAR | EV_DISPATCH);
+            a->udata = c->udata;
+            a->fflags = c->fflags;
+            a->ext[0] = c->ext[0];
+            a->ext[1] = c->ext[1];
+        }
+        if (c->flags & (EV_ADD | EV_ENABLE)) a->disabled = 0;
+        if (c->flags & EV_DISABLE) a->disabled = 1;
+        return mach_sync(k, a);
+    }
     }
     dx_log(1, "kevent: unsupported filter %d", c->filter);
     return EINVAL;
 }
 
-static void push(struct kq *k, const struct d_kevent *ev) {
+static void push(struct kq *k, const struct d_kevent64 *ev) {
     if (k->npending == k->cap_pending) {
         k->cap_pending = k->cap_pending ? k->cap_pending * 2 : 32;
         k->pending = realloc(k->pending, k->cap_pending * sizeof *k->pending);
@@ -474,7 +528,7 @@ static void after_delivery(struct half *h) {
 static void translate(struct kq *k, const struct epoll_event *ee) {
     int tag = (int)(ee->data.u64 >> 56);
     int id = (int)(uint32_t)ee->data.u64;
-    struct d_kevent out;
+    struct d_kevent64 out;
     memset(&out, 0, sizeof out);
     switch (tag) {
     case TAG_FD: {
@@ -553,6 +607,37 @@ static void translate(struct kq *k, const struct epoll_event *ee) {
         else if (a->flags & EV_DISPATCH) a->disabled = 1;
         break;
     }
+    case TAG_MACH: {
+        struct aux *a = aux_by_id(k, EVFILT_MACHPORT, id);
+        if (!a || a->disabled) return;
+        out.ident = a->ident;
+        out.filter = EVFILT_MACHPORT;
+        out.flags = EV_ADD | a->flags;
+        out.udata = a->udata;
+        if (a->fflags & MACH_RCV_MSG) { /* receive here, as the kernel would */
+            int r = dx_mach_msg((void *)a->ext[0], (int)a->fflags | MACH_RCV_TIMEOUT, 0, (uint32_t)a->ext[1],
+                                (uint32_t)a->ident, 0, 0);
+            if (r == MACH_RCV_TIMED_OUT) return; /* someone else took it */
+            const uint32_t *header = (void *)a->ext[0];
+            out.fflags = (uint32_t)r;
+            out.data = a->ext[1] >= 24 ? header[3] : 0; /* msgh_local_port */
+            out.ext[0] = a->ext[0];
+            out.ext[1] = a->ext[1] >= 24 ? header[1] : 0; /* msgh_size */
+        } else {
+            out.data = dx_mach_ready_port((uint32_t)a->ident);
+            if (!out.data) { /* taken already, or the port is gone */
+                if (ee->events & (EPOLLHUP | EPOLLERR)) aux_remove(k, a);
+                return;
+            }
+        }
+        push(k, &out);
+        if (a->flags & EV_ONESHOT) aux_remove(k, a);
+        else if (a->flags & EV_DISPATCH) {
+            a->disabled = 1;
+            mach_sync(k, a);
+        }
+        break;
+    }
     case TAG_PROC: {
         struct aux *a = aux_by_id(k, EVFILT_PROC, id);
         if (!a) return;
@@ -617,7 +702,7 @@ static void translate(struct kq *k, const struct epoll_event *ee) {
     }
 }
 
-static int take_pending(struct kq *k, struct d_kevent *out, int room) {
+static int take_pending(struct kq *k, struct d_kevent64 *out, int room) {
     int n = k->npending < room ? k->npending : room;
     if (n > 0) {
         memcpy(out, k->pending, n * sizeof *out);
@@ -627,7 +712,7 @@ static int take_pending(struct kq *k, struct d_kevent *out, int room) {
     return n;
 }
 
-static int d_kevent(int kqfd, const struct d_kevent *changes, int nchanges, struct d_kevent *events,
+static int wait_events(int kqfd, const struct d_kevent64 *changes, int nchanges, struct d_kevent64 *events,
                     int nevents, const struct timespec *timeout) {
     struct kq *k = kq_get(kqfd);
     if (!k) {
@@ -724,40 +809,32 @@ static int d_kevent(int kqfd, const struct d_kevent *changes, int nchanges, stru
         }
     }
 }
-DX_FN(kevent);
 
-/* kevent64 uses a wider record; convert through the plain form. */
-struct d_kevent64 {
-    uint64_t ident;
-    int16_t filter;
-    uint16_t flags;
-    uint32_t fflags;
-    int64_t data;
-    uint64_t udata;
-    uint64_t ext[2];
-};
-static int d_kevent64(int kqfd, const struct d_kevent64 *changes, int nchanges, struct d_kevent64 *events,
-                      int nevents, unsigned flags, const struct timespec *timeout) {
-    (void)flags;
-    struct d_kevent ch_stack[64], ev_stack[64];
-    struct d_kevent *ch = NULL, *ev = NULL;
+static int d_kevent(int kqfd, const struct d_kevent *changes, int nchanges, struct d_kevent *events, int nevents,
+                    const struct timespec *timeout) {
+    struct d_kevent64 ch_stack[64], ev_stack[64];
+    struct d_kevent64 *ch = NULL, *ev = NULL;
     if (nchanges > 0) ch = nchanges <= 64 ? ch_stack : malloc((size_t)nchanges * sizeof *ch);
     if (nevents > 0) ev = nevents <= 64 ? ev_stack : malloc((size_t)nevents * sizeof *ev);
-    if ((nchanges > 0 && !ch) || (nevents > 0 && !ev)) {
-        if (ch != ch_stack) free(ch);
-        if (ev != ev_stack) free(ev);
-        dx_set_errno(12); /* ENOMEM */
-        return -1;
+    int n = -1;
+    if ((nchanges > 0 && !ch) || (nevents > 0 && !ev)) dx_set_errno(12); /* ENOMEM */
+    else {
+        for (int i = 0; i < nchanges; i++)
+            ch[i] = (struct d_kevent64){changes[i].ident, changes[i].filter, changes[i].flags, changes[i].fflags,
+                                        changes[i].data, changes[i].udata, {0, 0}};
+        n = wait_events(kqfd, ch, nchanges, ev, nevents, timeout);
+        for (int i = 0; i < n; i++)
+            events[i] = (struct d_kevent){ev[i].ident, ev[i].filter, ev[i].flags, ev[i].fflags, ev[i].data, ev[i].udata};
     }
-    for (int i = 0; i < nchanges; i++)
-        ch[i] = (struct d_kevent){changes[i].ident, changes[i].filter, changes[i].flags,
-                                  changes[i].fflags, changes[i].data, (void *)changes[i].udata};
-    int n = d_kevent(kqfd, ch, nchanges, ev, nevents, timeout);
-    for (int i = 0; i < n; i++)
-        events[i] = (struct d_kevent64){ev[i].ident, ev[i].filter, ev[i].flags, ev[i].fflags,
-                                        ev[i].data, (uint64_t)ev[i].udata, {0, 0}};
     if (ch != ch_stack) free(ch);
     if (ev != ev_stack) free(ev);
     return n;
+}
+DX_FN(kevent);
+#define KEVENT_FLAG_IMMEDIATE 0x1
+static int d_kevent64(int kqfd, const struct d_kevent64 *changes, int nchanges, struct d_kevent64 *events,
+                      int nevents, unsigned flags, const struct timespec *timeout) {
+    static const struct timespec now = {0, 0};
+    return wait_events(kqfd, changes, nchanges, events, nevents, flags & KEVENT_FLAG_IMMEDIATE ? &now : timeout);
 }
 DX_FN(kevent64);
