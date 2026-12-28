@@ -94,6 +94,13 @@ void dx_registry_each(void (*cb)(const char *, void *, void *), void *ctx) {
 
 /* ---- paths ------------------------------------------------------------ */
 
+const char *dx_own_command(const char *path) {
+    static const char *const commands[][2] = {
+        {"/bin/launchctl", "--launchctl"}, {"/usr/bin/launchctl", "--launchctl"}, {"/usr/bin/hdiutil", "--hdiutil"}};
+    for (size_t i = 0; i < sizeof commands / sizeof *commands; i++)
+        if (!strcmp(path, commands[i][0])) return access(path, X_OK) ? commands[i][1] : NULL;
+    return NULL;
+}
 const char *dx_path(const char *path, char *buf, size_t buflen) {
     if (!path) return path;
     static const char *root;
@@ -115,9 +122,8 @@ const char *dx_path(const char *path, char *buf, size_t buflen) {
         }
         root_checked = 1;
     }
-    /* There is no launchd: launchctl is mrun itself (see launchctl.c). */
-    if ((!strcmp(path, "/bin/launchctl") || !strcmp(path, "/usr/bin/launchctl")) && access(path, F_OK) != 0)
-        return dx_loader_path();
+    /* System commands that are mrun itself (launchctl.c, hdiutil.c). */
+    if (dx_own_command(path)) return dx_loader_path();
     if (!root || path[0] != '/') return path;
     /* Only bitten's own read-only system files are redirected, and only
      * when the file really is in the framework root. Anything else,
@@ -198,6 +204,8 @@ int main(int argc, char **argv, char **envp) {
 
     extern int dx_launchctl_main(int argc, char **argv);
     if (argc > 1 && !strcmp(argv[1], "--launchctl")) return dx_launchctl_main(argc - 2, argv + 2);
+    extern int dx_hdiutil_main(int argc, char **argv);
+    if (argc > 1 && !strcmp(argv[1], "--hdiutil")) return dx_hdiutil_main(argc - 2, argv + 2);
     const char *base = strrchr(argv[0], '/');
     if (!strcmp(base ? base + 1 : argv[0], "launchctl")) return dx_launchctl_main(argc - 1, argv + 1);
     int check = 0, i = 1;

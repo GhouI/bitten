@@ -442,3 +442,13 @@ internal func _allASCII(_ b: UnsafeBufferPointer<UInt8>) -> Bool {
 internal func _bitten_memcmp(_ a: Builtin.RawPointer, _ b: Builtin.RawPointer, _ n: Int) -> Int32
 @_silgen_name("strlen")
 internal func _bitten_strlen(_ s: Builtin.RawPointer) -> Int
+
+// What programs built with older compilers inlined from String.
+extension _StringGuts {
+  public var _isContiguousASCII: Bool { return !isSmall && isASCII }
+
+  @inline(never) @usableFromInline
+  internal func _slowWithCString<Result>(_ body: (UnsafePointer<Int8>) throws -> Result) rethrows -> Result {
+    return try String(self)._withCStringSlow(body)
+  }
+}

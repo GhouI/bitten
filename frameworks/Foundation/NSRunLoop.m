@@ -80,6 +80,7 @@ static void make_loop_key(void) { pthread_key_create(&loop_key, loop_key_destroy
 - (void)dealloc {
     if (_queue && !_isMain) dispatch_release(_queue);
 }
+- (CFRunLoopRef)getCFRunLoop { return (__bridge CFRunLoopRef)self; }
 - (NSRunLoopMode)currentMode { return _currentMode; }
 - (void)_bn_setCurrentMode:(NSRunLoopMode)mode { _currentMode = [mode copy]; }
 

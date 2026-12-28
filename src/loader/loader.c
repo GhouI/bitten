@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../frameworks/hostlib/hostlib.h"
 #include "dx.h"
 #include "macho.h"
 
@@ -544,6 +545,7 @@ static void *resolve(struct dx_image *img, int64_t ordinal, const char *name, in
      * here), so a system library's missing symbol may live in another
      * loaded system image. */
     if (!r && lib && (!strncmp(lib, "/System/", 8) || !strncmp(lib, "/usr/lib/", 9))) r = dx_global_lookup(name);
+    if (!r) r = dx_host_library_symbol(lib, name);
     if (r) return r;
     if (weak) {
         note_weak_missing(img, lib, name);

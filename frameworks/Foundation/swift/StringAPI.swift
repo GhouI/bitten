@@ -762,3 +762,7 @@ internal func _bitten_cyrillicToLatin(_ s: String) -> String {
 public func _bnNormalize(_ s: UnsafePointer<CChar>, _ form: Int32) -> UnsafeMutablePointer<CChar>? {
   return strdup(_bitten_normalize(String(cString: s), form: Int(form)))
 }
+
+public func NSLog(_ format: String, _ args: CVarArg...) {
+  withVaList(args) { NSLogv(format, $0) }
+}

@@ -2014,13 +2014,34 @@ APPKIT_EXTERN NSTextTabOptionKey const NSTabColumnTerminatorsAttributeName;
 @property (nullable, weak) id<NSGestureRecognizerDelegate> delegate;
 @property BOOL delaysPrimaryMouseButtonEvents;
 - (NSPoint)locationInView:(nullable NSView *)view;
+- (void)_bn_setWindowLocation:(NSPoint)p;
+- (void)_bn_over;
 @end
-@interface NSClickGestureRecognizer : NSGestureRecognizer
+@interface BNPressRecognizer : NSGestureRecognizer {
+  @protected
+    NSUInteger _buttons;
+    NSPoint _start;
+}
+@end
+@interface NSClickGestureRecognizer : BNPressRecognizer
 @property NSInteger numberOfClicksRequired;
 @property NSInteger numberOfTouchesRequired;
 @property NSUInteger buttonMask;
 @end
-@interface NSPressGestureRecognizer : NSGestureRecognizer
+@interface NSPanGestureRecognizer : BNPressRecognizer
+@property NSUInteger buttonMask;
+@property NSInteger numberOfTouchesRequired;
+- (NSPoint)translationInView:(nullable NSView *)view;
+- (void)setTranslation:(NSPoint)translation inView:(nullable NSView *)view;
+- (NSPoint)velocityInView:(nullable NSView *)view;
+@end
+@interface NSMagnificationGestureRecognizer : NSGestureRecognizer
+@property CGFloat magnification;
+@end
+@interface NSRotationGestureRecognizer : NSGestureRecognizer
+@property CGFloat rotation, rotationInDegrees;
+@end
+@interface NSPressGestureRecognizer : BNPressRecognizer
 @property NSTimeInterval minimumPressDuration;
 @property CGFloat allowableMovement;
 @property NSUInteger buttonMask;

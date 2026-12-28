@@ -192,6 +192,8 @@ static void collect_areas(NSView *v, NSPoint p, NSMutableArray *inside) {
 
 /* Drag and drop (AppKitDragging.m) takes the mouse during a drag. */
 extern BOOL bn_dragging_route(NSWindow *w, NSEvent *e);
+/* Gesture recognizers (AppKitGestures.m) may keep an event from its view. */
+extern BOOL bn_gestures_take(NSWindow *w, NSView *target, NSEvent *e);
 
 /* The view a click at `p` goes to: views over the content in the frame
  * view first, then the content view's. */
@@ -238,6 +240,7 @@ void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow);
                 [self makeFirstResponder:v];
                 break;
             }
+        if (bn_gestures_take(self, target, event)) break;
         if (event.type == NSEventTypeLeftMouseDown) [target mouseDown:event];
         else [target rightMouseDown:event];
         break;
@@ -246,6 +249,7 @@ void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow);
     case NSEventTypeRightMouseDragged: {
         [self _bn_trackMouse:event];
         NSView *target = objc_getAssociatedObject(self, &kTrackingKey) ?: self.contentView;
+        if (bn_gestures_take(self, target, event)) break;
         if (event.type == NSEventTypeRightMouseDragged) [target rightMouseDragged:event];
         else [target mouseDragged:event];
         break;
@@ -253,6 +257,8 @@ void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow);
     case NSEventTypeLeftMouseUp:
     case NSEventTypeRightMouseUp: {
         NSView *target = objc_getAssociatedObject(self, &kTrackingKey) ?: self.contentView;
+        /* Taken when the view is to see its press first; this comes back. */
+        if (bn_gestures_take(self, target, event)) break;
         objc_setAssociatedObject(self, &kTrackingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (event.type == NSEventTypeLeftMouseUp) [target mouseUp:event];
         else [target rightMouseUp:event];

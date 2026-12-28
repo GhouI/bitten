@@ -95,3 +95,9 @@ extension Date: _ObjectiveCBridgeable {
     return Date(timeIntervalSinceReferenceDate: source?.timeIntervalSinceReferenceDate ?? 0)
   }
 }
+
+extension Date {
+  public func compare(_ other: Date) -> ComparisonResult {
+    return _time < other._time ? .orderedAscending : _time > other._time ? .orderedDescending : .orderedSame
+  }
+}

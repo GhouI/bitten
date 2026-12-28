@@ -403,6 +403,20 @@ static void *thread_entry(void *arg) {
     return NULL;
 }
 
+int backtrace(void **frames, int size);
+char **backtrace_symbols(void *const *frames, int size);
+NSArray<NSString *> *_bn_call_stack_symbols(NSArray<NSNumber *> *addresses) {
+    NSUInteger n = addresses.count;
+    void **frames = calloc(n + 1, sizeof *frames);
+    for (NSUInteger i = 0; frames && i < n; i++) frames[i] = (void *)addresses[i].unsignedLongValue;
+    char **lines = frames ? backtrace_symbols(frames, (int)n) : NULL;
+    NSMutableArray *all = [NSMutableArray array];
+    for (NSUInteger i = 0; lines && i < n; i++) [all addObject:@(lines[i])];
+    free(lines);
+    free(frames);
+    return all;
+}
+
 @implementation NSThread
 @synthesize name = _name;
 + (void)initialize {
@@ -466,8 +480,14 @@ static void *thread_entry(void *arg) {
     [self currentThread].threadPriority = p;
     return YES;
 }
-+ (NSArray<NSNumber *> *)callStackReturnAddresses { return @[]; }
-+ (NSArray<NSString *> *)callStackSymbols { return @[]; }
++ (NSArray<NSNumber *> *)callStackReturnAddresses {
+    void *frames[128];
+    int n = backtrace(frames, 128);
+    NSMutableArray *all = [NSMutableArray array];
+    for (int i = 0; i < n; i++) [all addObject:@((unsigned long)frames[i])];
+    return all;
+}
++ (NSArray<NSString *> *)callStackSymbols { return _bn_call_stack_symbols(self.callStackReturnAddresses); }
 + (void)detachNewThreadWithBlock:(void (^)(void))block { [[[NSThread alloc] initWithBlock:block] start]; }
 + (void)detachNewThreadSelector:(SEL)selector toTarget:(id)target withObject:(id)argument {
     [[[NSThread alloc] initWithTarget:target selector:selector object:argument] start];
