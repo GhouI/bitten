@@ -147,8 +147,9 @@ static bool properties(VkPhysicalDevice d, VkPhysicalDeviceProperties2 *p) {
 }
 
 /* The best of the devices: a graphics card before one in the processor before the processor itself, which is only for
- * tests, when BITTEN_METAL is "vulkan": bitten has a renderer of its own for that. */
+ * tests, when BITTEN_METAL is "vulkan" or a part of its name: bitten has a renderer of its own for that. */
 static bool choose(const char *how) {
+    const char *named = how && strcmp(how, "vulkan") ? how : NULL;
     VkPhysicalDevice all[16];
     uint32_t n = 16;
     VkResult r = vk.EnumeratePhysicalDevices(vk.instance, &n, all);
@@ -168,7 +169,8 @@ static bool choose(const char *how) {
         else if (!has_queue(all[i], &family)) missing = "a queue for drawing and computing";
         else if (!limits) missing = "tables large enough";
         else if (!features(all[i], &f, &missing)) (void)0;
-        else if (!score && strcmp(how, "vulkan")) missing = "a graphics card";
+        else if (named && !strstr(p.properties.deviceName, named)) missing = "the name asked for";
+        else if (!score && !how) missing = "a graphics card";
         if (talk) fprintf(stderr, "metal: Vulkan device %s: %s%s\n", p.properties.deviceName, missing ? "lacks " : "usable", missing ? missing : "");
         if (missing || score <= best) continue;
         best = score;
@@ -344,8 +346,8 @@ static bool make_tables(void) {
 
 static void start(void) {
     const char *how = getenv("BITTEN_METAL");
-    if (!how) how = "software";
-    if (!strcmp(how, "software")) return;
+    if (how && !*how) how = NULL;
+    if (how && !strcmp(how, "software")) return;
     void *lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
     PFN_vkGetInstanceProcAddr get = lib ? (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr") : NULL;
     if (!get) return;
