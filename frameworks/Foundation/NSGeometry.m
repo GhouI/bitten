@@ -18,6 +18,20 @@ const NSSize NSZeroSize = {0, 0};
 const NSRect NSZeroRect = {{0, 0}, {0, 0}};
 const NSEdgeInsets NSEdgeInsetsZero = {0, 0, 0, 0};
 
+/* Each edge as its option says: inward (0-3), outward (8-11) or to the
+ * nearest pixel (16-19); the sizes (4-6...) go with their edge. */
+static CGFloat aligned(CGFloat v, unsigned long long options, int edge, int size, BOOL low) {
+    if (options >> edge & 1 || options >> size & 1) return low ? ceil(v) : floor(v);
+    if (options >> (edge + 8) & 1 || options >> (size + 8) & 1) return low ? floor(v) : ceil(v);
+    if (options >> (edge + 16) & 1 || options >> (size + 16) & 1) return floor(v + 0.5);
+    return v;
+}
+NSRect NSIntegralRectWithOptions(NSRect r, unsigned long long options) {
+    CGFloat x0 = aligned(NSMinX(r), options, 0, 4, YES), x1 = aligned(NSMaxX(r), options, 2, 4, NO);
+    CGFloat y0 = aligned(NSMinY(r), options, 1, 5, YES), y1 = aligned(NSMaxY(r), options, 3, 5, NO);
+    return NSMakeRect(x0, y0, MAX(0, x1 - x0), MAX(0, y1 - y0));
+}
+
 BOOL NSEdgeInsetsEqual(NSEdgeInsets a, NSEdgeInsets b) {
     return a.top == b.top && a.left == b.left && a.bottom == b.bottom && a.right == b.right;
 }

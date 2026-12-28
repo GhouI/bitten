@@ -12,6 +12,12 @@
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 
 @interface NSString (Classic)
++ (instancetype)stringWithCString:(const char *)c;
++ (instancetype)stringWithCString:(const char *)c length:(NSUInteger)n;
+- (const char *)cString;
+- (const char *)lossyCString;
+- (NSUInteger)cStringLength;
+- (void)getCString:(char *)buffer maxLength:(NSUInteger)max;
 - (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)set options:(NSStringCompareOptions)options;
 - (NSString *)stringByReplacingOccurrencesOfString:(NSString *)t withString:(NSString *)r options:(NSStringCompareOptions)o range:(NSRange)range;
 - (NSComparisonResult)compare:(NSString *)s options:(NSStringCompareOptions)o range:(NSRange)r;
@@ -123,6 +129,13 @@ int main(void) {
         CHECK(note && CFEqual(note, CFSTR("hello")));
         CFRelease(note);
         CFRelease(s);
+        /* C strings without an encoding are Mac Roman. */
+        CHECK([[NSString stringWithCString:"caf\x8e"] isEqualToString:@"caf\u00e9"]);
+        CHECK([[NSString stringWithCString:"window" length:3] isEqualToString:@"win"]);
+        char old[8];
+        [@"caf\u00e9" getCString:old maxLength:7];
+        CHECK(!strcmp(old, "caf\x8e") && !strcmp([@"caf\u00e9" cString], old) && [@"caf\u00e9" cStringLength] == 4);
+        CHECK(!strcmp([@"a\u4e2d" lossyCString], "a?"));
         /* The class methods of NSMutableCharacterSet give sets of the caller's own. */
         NSMutableCharacterSet *own = [NSMutableCharacterSet alphanumericCharacterSet];
         [own addCharactersInString:@"-_"];

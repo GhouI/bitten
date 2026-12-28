@@ -40,6 +40,9 @@ BOOL bn_is_text_color(NSColor *c);
 - (BOOL)textView:(NSTextView *)editor doCommandBySelector:(SEL)command;
 @end
 @interface NSControl (BittenValues)
+/* Writes what the user did to what the control is bound to. */
+- (void)_bn_pushBindings;
+- (BOOL)_bn_updatesContinuously;
 - (void)_bn_storeObject:(id)object string:(NSString *)string;
 @end
 @interface NSSearchField (BittenEditing)

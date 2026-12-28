@@ -8433,33 +8433,6 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   event handlers, which are accepted and not called.
 - Tests: `tests/appkit/hitheme.m`, `tests/appkit/fullscreen_apps.m`.
 
-## Electron: Obsidian opens a vault and edits a note
-
-- Run loops of threads other than the main one were not real: what
-  `CFRunLoopAddSource/Timer/Observer` added to them was ignored and `NSRunLoop`
-  ran their work on a separate queue. Chromium's compositor thread waited
-  forever and no page was drawn. Each loop now has a queue that only its
-  thread drains (`dispatch/queue.c`), and its own sources, timers and
-  observers (`CFRunLoop.m`).
-- Frames arrive as IOSurfaces sent between processes over Mach ports and set
-  as a layer's contents. Surfaces live in Mach memory entries; a surface shown
-  by a layer counts as in use (Chromium waits for that before it reuses one);
-  a change anywhere in a layer tree repaints its view; `geometryFlipped` and
-  layer autoresizing work.
-- `kCFAbsoluteTimeIntervalSince1970` was missing on main until #690; without
-  it every JavaScript date was invalid and Node did not start in the page.
-- A duplicated kqueue is the same kqueue (Rust's mio, in Signal), and a forked
-  child has none of its parent's and cannot block on their locks.
-- `SCDynamicStoreCopyValue` gives the default route, DNS servers and proxies;
-  its run loop source calls back on the loop it was added to.
-- CoreFoundation allocators of the program's own, fonts made from data
-  (web fonts), `CFCharacterSet`, `CFNotificationCenter`, SecTask entitlements,
-  a keychain store, spelling, sharing, scrubber and accessibility elements.
-- Limits: sandbox calls succeed and enforce nothing; the keychain store is a
-  file only its user can read, not encrypted; ANGLE's Metal shader library is
-  not understood, so Chromium draws in software.
-- Tests: `tests/foundation/{runloop_threads,electron_system}.m`,
-  `tests/appkit/{electron,layer_surfaces}.m`, `tests/c/{kqueue,sysconfig,cf}.c`.
 ## 2026-12-28: using OpenSCAD, ScummVM and Blender
 
 - Clicking through the three apps rather than only opening them. OpenSCAD's
@@ -8471,3 +8444,15 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - `NSWindowController` finds its nib in the bundle of its owner's class, so
   windows that belong to a framework (Sparkle's update alert) load.
 - `NSMutableCharacterSet`'s class methods return sets the caller may change.
+
+## 2026-12-28: `std::filesystem`
+
+- `frameworks/libcxx/filesystem.cpp` has every function programs import for
+  `<filesystem>`: path decomposition and iteration, directory iterators and
+  entries, copying, permissions, times, and `filesystem_error`. It takes over
+  the status call that lived with the futures.
+- `timed_mutex`, `recursive_timed_mutex` and the `std::bind` placeholders.
+- Foundation's C string methods from before encodings had names.
+- Blender 4.2.3 stopped on the first of these. It now runs until it says the
+  graphics card is not supported: since 4.0 its only backend on macOS is
+  Metal, with shaders compiled from source and compute passes.

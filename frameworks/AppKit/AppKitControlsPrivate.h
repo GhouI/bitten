@@ -41,6 +41,3 @@
 @interface NSUserDefaultsController (BittenDeclared)
 + (NSUserDefaultsController *)sharedUserDefaultsController;
 @end
-@interface NSObject (BittenDeclaredBinding)
-- (void)bind:(NSString *)binding toObject:(id)observable withKeyPath:(NSString *)keyPath options:(NSDictionary *)options;
-@end
