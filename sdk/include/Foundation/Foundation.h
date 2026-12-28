@@ -771,6 +771,10 @@ typedef NS_OPTIONS(NSUInteger, NSFileManagerItemReplacementOptions) {
     NSFileManagerItemReplacementUsingNewMetadataOnly = 1UL << 0,
     NSFileManagerItemReplacementWithoutDeletingBackupItem = 1UL << 1
 } NS_SWIFT_NAME(FileManager.ItemReplacementOptions);
+typedef NS_OPTIONS(NSUInteger, NSVolumeEnumerationOptions) {
+    NSVolumeEnumerationSkipHiddenVolumes = 1UL << 1,
+    NSVolumeEnumerationProduceFileReferenceURLs = 1UL << 2
+} NS_SWIFT_NAME(FileManager.VolumeEnumerationOptions);
 @interface NSDirectoryEnumerator<ObjectType> : NSEnumerator<ObjectType>
 @property (nullable, readonly, copy) NSDictionary<NSFileAttributeKey, id> *fileAttributes;
 @property (nullable, readonly, copy) NSDictionary<NSFileAttributeKey, id> *directoryAttributes;
@@ -798,6 +802,8 @@ NS_SWIFT_NAME(FileManager)
 - (BOOL)moveItemAtURL:(NSURL *)srcURL toURL:(NSURL *)dstURL error:(NSError **)error;
 - (nullable NSArray<NSURL *> *)contentsOfDirectoryAtURL:(NSURL *)url includingPropertiesForKeys:(nullable NSArray<NSURLResourceKey> *)keys
                                                 options:(NSDirectoryEnumerationOptions)mask error:(NSError **)error;
+- (nullable NSArray<NSURL *> *)mountedVolumeURLsIncludingResourceValuesForKeys:(nullable NSArray<NSURLResourceKey> *)propertyKeys
+                                                                      options:(NSVolumeEnumerationOptions)options;
 @property (class, readonly, strong) NSFileManager *defaultManager;
 @property (readonly, copy) NSString *currentDirectoryPath;
 - (const char *)fileSystemRepresentationWithPath:(NSString *)path;
@@ -840,9 +846,18 @@ NSString *_Nullable NSHomeDirectoryForUser(NSString *_Nullable userName);
 
 /* keys for displayNameForKey:value: (NSLocale.Key in Swift) */
 typedef NSString *NSLocaleKey NS_TYPED_ENUM NS_SWIFT_NAME(NSLocale.Key);
+typedef NS_ENUM(NSUInteger, NSLocaleLanguageDirection) {
+    NSLocaleLanguageDirectionUnknown = 0,
+    NSLocaleLanguageDirectionLeftToRight = 1,
+    NSLocaleLanguageDirectionRightToLeft = 2,
+    NSLocaleLanguageDirectionTopToBottom = 3,
+    NSLocaleLanguageDirectionBottomToTop = 4
+};
 /* Toll-free bridged to CFLocale; here a locale is its identifier. */
 __attribute__((swift_bridge("Foundation.Locale")))
 @interface NSLocale : NSObject <NSCopying>
++ (NSLocaleLanguageDirection)characterDirectionForLanguage:(NSString *)isoLangCode;
++ (NSLocaleLanguageDirection)lineDirectionForLanguage:(NSString *)isoLangCode;
 + (instancetype)localeWithLocaleIdentifier:(NSString *)ident;
 - (instancetype)initWithLocaleIdentifier:(NSString *)string;
 @property (readonly, copy) NSString *localeIdentifier;
@@ -850,6 +865,10 @@ __attribute__((swift_bridge("Foundation.Locale")))
 @property (class, readonly, copy) NSLocale *autoupdatingCurrentLocale;
 @property (class, readonly, copy) NSLocale *systemLocale;
 @property (class, readonly, copy) NSArray<NSString *> *availableLocaleIdentifiers;
+@property (class, readonly, copy) NSArray<NSString *> *ISOLanguageCodes;
+@property (class, readonly, copy) NSArray<NSString *> *ISOCountryCodes;
+@property (class, readonly, copy) NSArray<NSString *> *ISOCurrencyCodes;
+@property (class, readonly, copy) NSArray<NSString *> *commonISOCurrencyCodes;
 @property (class, readonly, copy) NSArray<NSString *> *preferredLanguages;
 @property (nullable, readonly, copy) NSString *languageCode;
 @property (nullable, readonly, copy) NSString *countryCode;
@@ -1009,11 +1028,15 @@ NS_SWIFT_NAME(Bundle)
 - (BOOL)loadAndReturnError:(NSError **)error;
 - (nullable NSString *)pathForResource:(nullable NSString *)name ofType:(nullable NSString *)ext;
 - (nullable NSString *)pathForResource:(nullable NSString *)name ofType:(nullable NSString *)ext inDirectory:(nullable NSString *)subpath;
+- (nullable NSString *)pathForResource:(nullable NSString *)name ofType:(nullable NSString *)ext inDirectory:(nullable NSString *)subpath forLocalization:(nullable NSString *)localizationName;
 - (NSArray<NSString *> *)pathsForResourcesOfType:(nullable NSString *)ext inDirectory:(nullable NSString *)subpath;
 - (nullable NSURL *)URLForResource:(nullable NSString *)name withExtension:(nullable NSString *)ext;
 - (nullable NSURL *)URLForResource:(nullable NSString *)name withExtension:(nullable NSString *)ext subdirectory:(nullable NSString *)subpath;
+- (nullable NSURL *)URLForResource:(nullable NSString *)name withExtension:(nullable NSString *)ext subdirectory:(nullable NSString *)subpath localization:(nullable NSString *)localizationName;
 - (nullable NSArray<NSURL *> *)URLsForResourcesWithExtension:(nullable NSString *)ext subdirectory:(nullable NSString *)subpath
     NS_SWIFT_NAME(urls(forResourcesWithExtension:subdirectory:));
+- (nullable NSArray<NSURL *> *)URLsForResourcesWithExtension:(nullable NSString *)ext subdirectory:(nullable NSString *)subpath localization:(nullable NSString *)localizationName
+    NS_SWIFT_NAME(urls(forResourcesWithExtension:subdirectory:localization:));
 - (NSString *)localizedStringForKey:(NSString *)key value:(nullable NSString *)value table:(nullable NSString *)tableName;
 @end
 #define NSLocalizedString(key, comment) [NSBundle.mainBundle localizedStringForKey:(key) value:@"" table:nil]
@@ -1839,6 +1862,7 @@ extern NSURLResourceKey const NSURLIsDirectoryKey NS_SWIFT_NAME(URLResourceKey.i
 extern NSURLResourceKey const NSURLIsSymbolicLinkKey NS_SWIFT_NAME(URLResourceKey.isSymbolicLinkKey);
 extern NSURLResourceKey const NSURLIsVolumeKey NS_SWIFT_NAME(URLResourceKey.isVolumeKey);
 extern NSURLResourceKey const NSURLIsPackageKey NS_SWIFT_NAME(URLResourceKey.isPackageKey);
+extern NSURLResourceKey const NSURLIsAliasFileKey NS_SWIFT_NAME(URLResourceKey.isAliasFileKey);
 extern NSURLResourceKey const NSURLIsApplicationKey NS_SWIFT_NAME(URLResourceKey.isApplicationKey);
 extern NSURLResourceKey const NSURLIsHiddenKey NS_SWIFT_NAME(URLResourceKey.isHiddenKey);
 extern NSURLResourceKey const NSURLIsReadableKey NS_SWIFT_NAME(URLResourceKey.isReadableKey);
@@ -1861,6 +1885,11 @@ extern NSURLResourceKey const NSURLTypeIdentifierKey NS_SWIFT_NAME(URLResourceKe
 extern NSURLResourceKey const NSURLLinkCountKey NS_SWIFT_NAME(URLResourceKey.linkCountKey);
 extern NSURLResourceKey const NSURLFileSecurityKey NS_SWIFT_NAME(URLResourceKey.fileSecurityKey);
 extern NSURLResourceKey const NSURLQuarantinePropertiesKey NS_SWIFT_NAME(URLResourceKey.quarantinePropertiesKey);
+extern NSURLResourceKey const NSURLVolumeLocalizedNameKey NS_SWIFT_NAME(URLResourceKey.volumeLocalizedNameKey);
+extern NSURLResourceKey const NSURLVolumeNameKey NS_SWIFT_NAME(URLResourceKey.volumeNameKey);
+extern NSURLResourceKey const NSURLVolumeIsLocalKey NS_SWIFT_NAME(URLResourceKey.volumeIsLocalKey);
+extern NSURLResourceKey const NSURLVolumeIsEjectableKey NS_SWIFT_NAME(URLResourceKey.volumeIsEjectableKey);
+extern NSURLResourceKey const NSURLVolumeIsReadOnlyKey NS_SWIFT_NAME(URLResourceKey.volumeIsReadOnlyKey);
 extern NSURLResourceKey const NSURLVolumeAvailableCapacityKey NS_SWIFT_NAME(URLResourceKey.volumeAvailableCapacityKey);
 extern NSURLResourceKey const NSURLVolumeTotalCapacityKey NS_SWIFT_NAME(URLResourceKey.volumeTotalCapacityKey);
 extern NSURLResourceKey const NSURLIsUbiquitousItemKey NS_SWIFT_NAME(URLResourceKey.isUbiquitousItemKey);

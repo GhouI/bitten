@@ -283,11 +283,21 @@ static NSString *file_type(mode_t m) {
         else if ([key isEqualToString:NSURLPathKey]) v = path;
         else if ([key isEqualToString:NSURLIsDirectoryKey]) v = @(dir);
         else if ([key isEqualToString:NSURLIsRegularFileKey]) v = @(S_ISREG(st.st_mode));
-        else if ([key isEqualToString:NSURLIsSymbolicLinkKey]) v = @(S_ISLNK(lst.st_mode));
+        else if ([key isEqualToString:NSURLIsSymbolicLinkKey] || [key isEqualToString:NSURLIsAliasFileKey])
+            v = @(S_ISLNK(lst.st_mode));
         else if ([key isEqualToString:NSURLIsPackageKey]) v = @(package);
         else if ([key isEqualToString:NSURLIsApplicationKey]) v = @(dir && [ext isEqualToString:@"app"]);
         else if ([key isEqualToString:NSURLIsHiddenKey]) v = @([name hasPrefix:@"."]);
-        else if ([key isEqualToString:NSURLIsVolumeKey]) v = @([path isEqualToString:@"/"]);
+        else if ([key isEqualToString:NSURLIsVolumeKey] ||
+                 [key isEqualToString:NSURLVolumeLocalizedNameKey] ||
+                 [key isEqualToString:NSURLVolumeNameKey] ||
+                 [key isEqualToString:NSURLVolumeIsLocalKey] ||
+                 [key isEqualToString:NSURLVolumeIsEjectableKey] ||
+                 [key isEqualToString:NSURLVolumeIsReadOnlyKey]) {
+            CFTypeRef cfv = NULL;
+            if (CFURLCopyResourcePropertyForKey((__bridge CFURLRef)self, (__bridge CFStringRef)key, &cfv, NULL) && cfv)
+                v = (__bridge_transfer id)cfv;
+        }
         else if ([key isEqualToString:NSURLIsReadableKey]) v = @(access(path.fileSystemRepresentation, R_OK) == 0);
         else if ([key isEqualToString:NSURLIsWritableKey]) v = @(access(path.fileSystemRepresentation, W_OK) == 0);
         else if ([key isEqualToString:NSURLIsExecutableKey]) v = @(access(path.fileSystemRepresentation, X_OK) == 0);
@@ -435,6 +445,7 @@ NSString *const NSURLIsDirectoryKey = @"NSURLIsDirectoryKey";
 NSString *const NSURLIsSymbolicLinkKey = @"NSURLIsSymbolicLinkKey";
 NSString *const NSURLIsVolumeKey = @"NSURLIsVolumeKey";
 NSString *const NSURLIsPackageKey = @"NSURLIsPackageKey";
+NSString *const NSURLIsAliasFileKey = @"NSURLIsAliasFileKey";
 NSString *const NSURLIsApplicationKey = @"NSURLIsApplicationKey";
 NSString *const NSURLIsHiddenKey = @"NSURLIsHiddenKey";
 NSString *const NSURLIsReadableKey = @"NSURLIsReadableKey";
@@ -457,6 +468,11 @@ NSString *const NSURLTypeIdentifierKey = @"NSURLTypeIdentifierKey";
 NSString *const NSURLLinkCountKey = @"NSURLLinkCountKey";
 NSString *const NSURLFileSecurityKey = @"NSURLFileSecurityKey";
 NSString *const NSURLQuarantinePropertiesKey = @"NSURLQuarantinePropertiesKey";
+NSString *const NSURLVolumeLocalizedNameKey = @"NSURLVolumeLocalizedNameKey";
+NSString *const NSURLVolumeNameKey = @"NSURLVolumeNameKey";
+NSString *const NSURLVolumeIsLocalKey = @"NSURLVolumeIsLocalKey";
+NSString *const NSURLVolumeIsEjectableKey = @"NSURLVolumeIsEjectableKey";
+NSString *const NSURLVolumeIsReadOnlyKey = @"NSURLVolumeIsReadOnlyKey";
 NSString *const NSURLVolumeAvailableCapacityKey = @"NSURLVolumeAvailableCapacityKey";
 NSString *const NSURLVolumeTotalCapacityKey = @"NSURLVolumeTotalCapacityKey";
 NSString *const NSURLIsUbiquitousItemKey = @"NSURLIsUbiquitousItemKey";

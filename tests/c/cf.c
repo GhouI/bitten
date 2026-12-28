@@ -24,7 +24,7 @@ enum { MAC_ROMAN = 0, UTF16 = 0x100, LATIN1 = 0x201, ASCII = 0x600, UTF8 = 0x080
 extern const CFRef kCFAllocatorDefault, kCFAllocatorSystemDefault, kCFAllocatorMalloc, kCFAllocatorNull;
 extern const CFRef kCFBooleanTrue, kCFBooleanFalse, kCFNull;
 extern const CFRef kCFErrorDomainPOSIX, kCFErrorDomainOSStatus, kCFErrorLocalizedDescriptionKey;
-extern const CFRef kCFLocaleCountryCode, kCFLocaleLanguageCode, kCFLocaleIdentifier;
+extern const CFRef kCFLocaleCountryCode, kCFLocaleLanguageCode, kCFLocaleIdentifier, kCFLocaleScriptCode;
 extern const CFRef kSecClass, kSecKeyAlgorithmRSASignatureDigestPSSSHA256;
 extern const struct callbacks kCFTypeArrayCallBacks, kCFTypeDictionaryValueCallBacks;
 extern const struct key_callbacks kCFTypeDictionaryKeyCallBacks, kCFCopyStringDictionaryKeyCallBacks;
@@ -47,9 +47,14 @@ CFRef CFStringCreateFromExternalRepresentation(CFRef, CFRef, uint32_t);
 CFRef CFStringCreateCopy(CFRef, CFRef), __CFStringMakeConstantString(const char *);
 CFMutableRef CFStringCreateMutableCopy(CFRef, CFIndex, CFRef);
 CFIndex CFStringGetLength(CFRef), CFStringGetMaximumSizeForEncoding(CFIndex, uint32_t);
+uint32_t CFStringGetSystemEncoding(void);
 Boolean CFStringGetCString(CFRef, char *, CFIndex, uint32_t);
 const char *CFStringGetCStringPtr(CFRef, uint32_t);
 void CFStringGetCharacters(CFRef, CFRange, uint16_t *);
+const uint16_t *CFStringGetCharactersPtr(CFRef);
+CFRef CFStringCreateWithCharacters(CFRef, const uint16_t *, CFIndex);
+CFRef CFStringCreateWithCharactersNoCopy(CFRef, const uint16_t *, CFIndex, CFRef);
+CFRef CFStringCreateWithBytesNoCopy(CFRef, const uint8_t *, CFIndex, uint32_t, Boolean, CFRef);
 uint16_t CFStringGetCharacterAtIndex(CFRef, CFIndex);
 CFIndex CFStringCompare(CFRef, CFRef, unsigned long);
 Boolean CFStringHasPrefix(CFRef, CFRef), CFStringHasSuffix(CFRef, CFRef);
@@ -87,8 +92,13 @@ double CFDateGetAbsoluteTime(CFRef), CFAbsoluteTimeGetCurrent(void);
 
 CFRef CFErrorCreate(CFRef, CFRef, CFIndex, CFRef), CFErrorGetDomain(CFRef), CFErrorCopyDescription(CFRef);
 CFIndex CFErrorGetCode(CFRef);
-CFRef CFLocaleCopyCurrent(void), CFLocaleGetValue(CFRef, CFRef);
+CFRef CFLocaleCopyCurrent(void), CFLocaleCreate(CFRef, CFRef), CFLocaleGetSystem(void), CFLocaleGetValue(CFRef, CFRef);
 CFRef CFUUIDCreate(CFRef), CFUUIDCreateString(CFRef, CFRef), CFUUIDCreateFromString(CFRef, CFRef);
+typedef struct { uint8_t bytes[16]; } CFUUIDBytes;
+CFRef CFUUIDCreateFromUUIDBytes(CFRef, CFUUIDBytes);
+CFRef CFUUIDCreateWithBytes(CFRef, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t,
+                            uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t);
+CFUUIDBytes CFUUIDGetUUIDBytes(CFRef);
 CFRef CFURLCreateWithFileSystemPath(CFRef, CFRef, CFIndex, Boolean);
 CFRef CFURLGetString(CFRef), CFURLCopyFileSystemPath(CFRef, CFIndex);
 Boolean CFURLGetFileSystemRepresentation(CFRef, Boolean, uint8_t *, CFIndex);
@@ -112,6 +122,10 @@ static int string_is(CFRef s, const char *text) {
 static void strings(void) {
     const char text[] = "caf\xc3\xa9 \xf0\x9f\x98\x80";
     CFRef s = CFStringCreateWithCString(kCFAllocatorDefault, text, UTF8);
+    CHECK(CFStringGetSystemEncoding() == UTF8);
+    CFRef system_text = CFStringCreateWithCString(NULL, text, CFStringGetSystemEncoding());
+    CHECK(system_text && CFEqual(system_text, s));
+    CFRelease(system_text);
     CHECK(s && CFStringGetLength(s) == 7);
     CHECK(string_is(s, text) && !CFStringGetCStringPtr(s, ASCII));
     char buffer[32];
@@ -121,9 +135,41 @@ static void strings(void) {
     CHECK(CFStringGetMaximumSizeForEncoding(CFStringGetLength(s), UTF8) >= (CFIndex)strlen(text));
 
     uint16_t units[3];
+    CHECK(CFStringGetCharactersPtr(s) == NULL && CFStringGetCharactersPtr(NULL) == NULL);
     CFStringGetCharacters(s, (CFRange){4, 3}, units);
     CHECK(units[0] == ' ' && units[1] == 0xd83d && units[2] == 0xde00);
     CHECK(CFStringGetCharacterAtIndex(s, 3) == 0xe9 && CFStringGetCharacterAtIndex(s, 6) == 0xde00);
+
+    uint16_t codepoints[] = {0xfeff, 0xe9, 0x0000, 0xd83d, 0xde00};
+    CFRef from_chars = CFStringCreateWithCharacters(NULL, codepoints, 5);
+    CHECK(from_chars && CFStringGetLength(from_chars) == 5);
+    codepoints[0] = 'x'; /* copied, independent of caller buffer */
+    uint16_t roundtrip[5];
+    CFStringGetCharacters(from_chars, (CFRange){0, 5}, roundtrip);
+    CHECK(roundtrip[0] == 0xfeff && !memcmp(roundtrip + 1, codepoints + 1, 4 * sizeof(uint16_t)));
+    CFRelease(from_chars);
+
+    CFRef empty_chars = CFStringCreateWithCharacters(NULL, NULL, 0);
+    CHECK(empty_chars && CFStringGetLength(empty_chars) == 0);
+    CFRelease(empty_chars);
+    CHECK(!CFStringCreateWithCharacters(NULL, NULL, 1));
+    CHECK(!CFStringCreateWithCharacters(NULL, codepoints, -1));
+    CHECK(!CFStringCreateWithCharacters(kCFAllocatorNull, codepoints, 1));
+
+    const uint16_t stack_u16[] = {'o', 'k'};
+    CFRef nocopy_null = CFStringCreateWithCharactersNoCopy(NULL, stack_u16, 2, kCFAllocatorNull);
+    CHECK(nocopy_null && string_is(nocopy_null, "ok"));
+    CFRelease(nocopy_null);
+    uint16_t *heap_u16 = malloc(2 * sizeof(uint16_t));
+    heap_u16[0] = 'h'; heap_u16[1] = 'i';
+    CFRef nocopy_owned = CFStringCreateWithCharactersNoCopy(NULL, heap_u16, 2, NULL);
+    CHECK(nocopy_owned && string_is(nocopy_owned, "hi"));
+    CFRelease(nocopy_owned);
+    uint8_t *heap_u8 = malloc(3);
+    memcpy(heap_u8, "abc", 3);
+    CFRef bytes_nocopy = CFStringCreateWithBytesNoCopy(NULL, heap_u8, 3, UTF8, 0, NULL);
+    CHECK(bytes_nocopy && string_is(bytes_nocopy, "abc"));
+    CFRelease(bytes_nocopy);
     CFRef prefix = __CFStringMakeConstantString("caf"), suffix = __CFStringMakeConstantString("\xf0\x9f\x98\x80");
     CHECK(CFStringHasPrefix(s, prefix) && CFStringHasSuffix(s, suffix));
     CHECK(prefix == __CFStringMakeConstantString("caf"));
@@ -281,7 +327,53 @@ static void objects(void) {
     CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleLanguageCode), "pt"));
     CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleCountryCode), "BR"));
     CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleIdentifier), "pt_BR"));
+    CHECK(CFLocaleGetValue(locale, kCFLocaleScriptCode) == NULL);
+    CHECK(CFLocaleGetValue(locale, NULL) == NULL && CFLocaleGetValue(NULL, kCFLocaleScriptCode) == NULL);
     CFRelease(locale);
+
+    CHECK(!setenv("LC_ALL", "sr-Latn-RS", 1));
+    locale = CFLocaleCopyCurrent();
+    CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleLanguageCode), "sr"));
+    CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleScriptCode), "Latn"));
+    CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleCountryCode), "RS"));
+    CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleIdentifier), "sr_Latn_RS"));
+    CFRelease(locale);
+
+    CHECK(!setenv("LC_ALL", "zh-Hans-CN", 1));
+    locale = CFLocaleCopyCurrent();
+    CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleLanguageCode), "zh"));
+    CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleScriptCode), "Hans"));
+    CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleCountryCode), "CN"));
+    CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleIdentifier), "zh_Hans_CN"));
+    CFRelease(locale);
+
+    CHECK(!setenv("LC_ALL", "zh-Hans", 1));
+    locale = CFLocaleCopyCurrent();
+    CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleLanguageCode), "zh"));
+    CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleScriptCode), "Hans"));
+    CHECK(CFLocaleGetValue(locale, kCFLocaleCountryCode) == NULL);
+    CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleIdentifier), "zh_Hans"));
+    CFRelease(locale);
+
+    CHECK(!setenv("LC_ALL", "POSIX", 1));
+    locale = CFLocaleCopyCurrent();
+    CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleIdentifier), "en_US"));
+    CHECK(CFLocaleGetValue(locale, kCFLocaleScriptCode) == NULL);
+    CFRelease(locale);
+
+    locale = CFLocaleCreate(NULL, __CFStringMakeConstantString("en-u-nu-latn"));
+    CHECK(locale && string_is(CFLocaleGetValue(locale, kCFLocaleLanguageCode), "en"));
+    CHECK(CFLocaleGetValue(locale, kCFLocaleScriptCode) == NULL);
+    CHECK(CFLocaleGetValue(locale, kCFLocaleCountryCode) == NULL);
+    CFRelease(locale);
+
+    locale = CFLocaleCreate(NULL, __CFStringMakeConstantString("sr_RS@latin"));
+    CHECK(locale && string_is(CFLocaleGetValue(locale, kCFLocaleScriptCode), "Latn"));
+    CHECK(string_is(CFLocaleGetValue(locale, kCFLocaleCountryCode), "RS"));
+    CFRelease(locale);
+
+    CHECK(CFLocaleCreate(NULL, NULL) == NULL);
+    CHECK(CFLocaleGetSystem() != NULL && string_is(CFLocaleGetValue(CFLocaleGetSystem(), kCFLocaleIdentifier), ""));
 
     CFRef uuid = CFUUIDCreate(NULL), uuid_text = CFUUIDCreateString(NULL, uuid);
     const char *formatted = CFStringGetCStringPtr(uuid_text, ASCII);
@@ -290,6 +382,24 @@ static void objects(void) {
     CHECK(CFEqual(uuid, parsed));
     CFRelease(parsed);
     CFRelease(uuid_text);
+    CFRelease(uuid);
+
+    const CFUUIDBytes raw = {{0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+                              0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff}};
+    uuid = CFUUIDCreateFromUUIDBytes(NULL, raw);
+    CFRef uuid2 = CFUUIDCreateWithBytes(NULL, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+                                        0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff);
+    CHECK(uuid && uuid2 && CFEqual(uuid, uuid2));
+    CFUUIDBytes roundtrip = CFUUIDGetUUIDBytes(uuid);
+    CHECK(memcmp(raw.bytes, roundtrip.bytes, sizeof raw.bytes) == 0);
+    uuid_text = CFUUIDCreateString(NULL, uuid);
+    CHECK(string_is(uuid_text, "00112233-4455-6677-8899-AABBCCDDEEFF"));
+    parsed = CFUUIDCreateFromString(NULL, uuid_text);
+    CHECK(parsed && CFEqual(uuid, parsed));
+    CHECK(!CFUUIDCreateFromUUIDBytes(kCFAllocatorNull, raw));
+    CFRelease(parsed);
+    CFRelease(uuid_text);
+    CFRelease(uuid2);
     CFRelease(uuid);
 
     CFRef path = __CFStringMakeConstantString("/tmp/spaced name#");

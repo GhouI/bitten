@@ -247,6 +247,68 @@ static const void *d_CFBundleCopyResourcesDirectoryURL(const void *bundle) {
 }
 DX_FN(CFBundleCopyResourcesDirectoryURL);
 
+static const void *d_CFBundleCopyResourceURL(const void *bundle, const struct cf_string *name,
+                                             const struct cf_string *type, const struct cf_string *subdir) {
+    if (!bundle || !have_msg()) return NULL;
+    id url = MSGF(id, id, dx_sel, id, id, id)((id)bundle,
+        dx_sel_register("URLForResource:withExtension:subdirectory:"), (id)name, (id)type, (id)subdir);
+    return url ? d_CFRetain(url) : NULL;
+}
+DX_FN(CFBundleCopyResourceURL);
+
+static const void *d_CFBundleCopyResourceURLForLocalization(const void *bundle, const struct cf_string *name,
+                                                            const struct cf_string *type,
+                                                            const struct cf_string *subdir,
+                                                            const struct cf_string *localization) {
+    if (!bundle || !have_msg()) return NULL;
+    id url = MSGF(id, id, dx_sel, id, id, id, id)((id)bundle,
+        dx_sel_register("URLForResource:withExtension:subdirectory:localization:"),
+        (id)name, (id)type, (id)subdir, (id)localization);
+    return url ? d_CFRetain(url) : NULL;
+}
+DX_FN(CFBundleCopyResourceURLForLocalization);
+
+static const void *d_CFBundleCopyResourceURLsOfType(const void *bundle, const struct cf_string *type,
+                                                    const struct cf_string *subdir) {
+    if (!bundle || !have_msg()) return NULL;
+    id urls = MSGF(id, id, dx_sel, id, id)((id)bundle,
+        dx_sel_register("URLsForResourcesWithExtension:subdirectory:"), (id)type, (id)subdir);
+    return urls ? d_CFRetain(urls) : NULL;
+}
+DX_FN(CFBundleCopyResourceURLsOfType);
+
+static const void *d_CFBundleCopyResourceURLsOfTypeForLocalization(const void *bundle,
+                                                                   const struct cf_string *type,
+                                                                   const struct cf_string *subdir,
+                                                                   const struct cf_string *localization) {
+    if (!bundle || !have_msg()) return NULL;
+    id urls = MSGF(id, id, dx_sel, id, id, id)((id)bundle,
+        dx_sel_register("URLsForResourcesWithExtension:subdirectory:localization:"),
+        (id)type, (id)subdir, (id)localization);
+    return urls ? d_CFRetain(urls) : NULL;
+}
+DX_FN(CFBundleCopyResourceURLsOfTypeForLocalization);
+
+static const void *d_CFBundleCopyBuiltInPlugInsURL(const void *bundle) {
+    id url = send0((id)bundle, "builtInPlugInsURL");
+    return url ? d_CFRetain(url) : NULL;
+}
+DX_FN(CFBundleCopyBuiltInPlugInsURL);
+
+static const void *d_CFBundleCopyPrivateFrameworksURL(const void *bundle) {
+    id url = send0((id)bundle, "privateFrameworksURL");
+    return url ? d_CFRetain(url) : NULL;
+}
+DX_FN(CFBundleCopyPrivateFrameworksURL);
+
+static const void *d_CFBundleCopyAuxiliaryExecutableURL(const void *bundle, const struct cf_string *name) {
+    if (!bundle || !name || !have_msg()) return NULL;
+    id url = MSGF(id, id, dx_sel, id)((id)bundle,
+        dx_sel_register("URLForAuxiliaryExecutable:"), (id)name);
+    return url ? d_CFRetain(url) : NULL;
+}
+DX_FN(CFBundleCopyAuxiliaryExecutableURL);
+
 static const void *d_CFBundleCopyExecutableURL(const void *bundle) {
     id u = send0((id)bundle, "executableURL");
     return u ? d_CFRetain(u) : NULL;
