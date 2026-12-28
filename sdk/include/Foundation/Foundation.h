@@ -1792,6 +1792,13 @@ OBJC_ROOT_CLASS
 - (void)invokeWithTarget:(id)target;
 @end
 
+extern NSString *const NSProgressFileOperationKindKey, *const NSProgressFileURLKey, *const NSProgressFileTotalCountKey,
+    *const NSProgressFileCompletedCountKey, *const NSProgressThroughputKey, *const NSProgressEstimatedTimeRemainingKey;
+extern NSString *const NSProgressFileOperationKindDownloading, *const NSProgressFileOperationKindDecompressingAfterDownloading,
+    *const NSProgressFileOperationKindReceiving, *const NSProgressFileOperationKindCopying;
+typedef void (^NSProgressUnpublishingHandler)(void);
+@class NSProgress;
+typedef NSProgressUnpublishingHandler _Nullable (^NSProgressPublishingHandler)(NSProgress *progress);
 @interface NSProgress : NSObject
 + (nullable NSProgress *)currentProgress;
 + (NSProgress *)progressWithTotalUnitCount:(int64_t)unitCount;
@@ -1823,6 +1830,14 @@ OBJC_ROOT_CLASS
 @property (nullable, copy) NSString *kind;
 @property (null_resettable, copy) NSString *localizedDescription;
 @property (null_resettable, copy) NSString *localizedAdditionalDescription;
+@property (nullable, copy) NSString *fileOperationKind;
+@property (nullable, copy) NSURL *fileURL;
+@property (nullable, copy) NSNumber *fileTotalCount, *fileCompletedCount, *throughput, *estimatedTimeRemaining;
+- (void)publish;
+- (void)unpublish;
++ (id)addSubscriberForFileURL:(NSURL *)url withPublishingHandler:(NSProgressPublishingHandler)publishingHandler;
++ (void)removeSubscriber:(id)subscriber;
+@property (readonly, getter=isOld) BOOL old;
 @end
 @protocol NSItemProviderWriting <NSObject>
 @property (class, readonly, copy) NSArray<NSString *> *writableTypeIdentifiersForItemProvider;
