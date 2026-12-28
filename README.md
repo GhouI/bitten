@@ -174,9 +174,8 @@ With a local image built as `bitten`, set `APP_DMG` to your disk image and
 the server and CLI in a container, down to a command typed into bitten's
 terminal viewer. It does not exercise the app's own window.
 
-A GitHub Actions workflow that builds the test and runtime images is in
-`ci/github-actions.yml`; copy it to `.github/workflows/ci.yml` to switch it
-on.
+GitHub Actions builds the test and runtime images on every pull request and on
+`main` (`.github/workflows/ci.yml`).
 
 `tools/dmg-compat` runs real apps: it downloads each `.dmg` listed in
 `tests/compat/queue.json` (checked against its SHA-256), unpacks it, lists
