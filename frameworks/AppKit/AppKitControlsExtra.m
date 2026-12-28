@@ -358,6 +358,11 @@ static const char kPopUpKey;
 - (void)_bn_syncDisplayedTitle:(NSString *)title;
 @end
 
+/* What an item shows: its title, or an attributed one given alone. */
+static NSString *title_of(NSMenuItem *item) {
+    return item.title.length ? item.title : item.attributedTitle.string ?: item.title;
+}
+
 @implementation NSPopUpButtonCell
 - (BNPopUpState *)_bn_pu { return assoc_box(self, &kPopUpKey, [BNPopUpState class]); }
 - (instancetype)initTextCell:(NSString *)title pullsDown:(BOOL)flag {
@@ -465,7 +470,7 @@ static const char kPopUpKey;
 - (NSInteger)numberOfItems { return self._bn_pu->menu.numberOfItems; }
 - (NSArray<NSString *> *)itemTitles {
     NSMutableArray<NSString *> *out = [NSMutableArray array];
-    for (NSMenuItem *it in self.itemArray) [out addObject:it.title ?: @""];
+    for (NSMenuItem *it in self.itemArray) [out addObject:title_of(it) ?: @""];
     return out;
 }
 - (void)addItemWithTitle:(NSString *)title {
@@ -529,11 +534,11 @@ static const char kPopUpKey;
     return (index >= 0 && index < self.numberOfItems) ? self.itemArray[(NSUInteger)index] : nil;
 }
 - (NSString *)itemTitleAtIndex:(NSInteger)index {
-    return [self itemAtIndex:index].title ?: @"";
+    return title_of([self itemAtIndex:index]) ?: @"";
 }
 - (NSMenuItem *)selectedItem { return [self itemAtIndex:self.indexOfSelectedItem]; }
 - (NSMenuItem *)lastItem { return self.itemArray.lastObject; }
-- (NSString *)titleOfSelectedItem { return self.selectedItem.title; }
+- (NSString *)titleOfSelectedItem { return title_of(self.selectedItem); }
 - (NSInteger)selectedTag { return self.selectedItem ? self.selectedItem.tag : -1; }
 - (NSInteger)indexOfItem:(NSMenuItem *)item {
     if (!item) return -1;
@@ -544,7 +549,7 @@ static const char kPopUpKey;
     if (!title) return -1;
     NSArray<NSMenuItem *> *items = self.itemArray;
     for (NSUInteger i = 0; i < items.count; i++)
-        if ([items[i].title isEqualToString:title]) return (NSInteger)i;
+        if ([title_of(items[i]) isEqualToString:title]) return (NSInteger)i;
     return -1;
 }
 - (NSInteger)indexOfItemWithTag:(NSInteger)tag {
@@ -586,16 +591,16 @@ static const char kPopUpKey;
     if (!st->usesItemFromMenu) return;
     NSMenuItem *item = st->pullsDown ? (self.selectedItem ?: [self itemAtIndex:0]) : self.selectedItem;
     if (item) {
-        [super setTitle:item.title ?: @""];
+        [super setTitle:title_of(item) ?: @""];
         if ([self.controlView isKindOfClass:[NSPopUpButton class]])
-            [(NSPopUpButton *)self.controlView _bn_syncDisplayedTitle:item.title ?: @""];
+            [(NSPopUpButton *)self.controlView _bn_syncDisplayedTitle:title_of(item) ?: @""];
     }
 }
 - (NSString *)title {
     if (self.titleOfSelectedItem) return self.titleOfSelectedItem;
     BNPopUpState *st = self._bn_pu;
     if (st->pullsDown && st->usesItemFromMenu && self.numberOfItems > 0)
-        return [self itemAtIndex:0].title ?: [super title];
+        return title_of([self itemAtIndex:0]) ?: [super title];
     return [super title];
 }
 - (void)setTitle:(NSString *)title {
@@ -674,6 +679,16 @@ static const char kPopUpKey;
 - (BOOL)selectItemWithTag:(NSInteger)tag { return [self._bn_popupCell selectItemWithTag:tag]; }
 - (void)synchronizeTitleAndSelectedItem { [self._bn_popupCell synchronizeTitleAndSelectedItem]; }
 - (NSString *)title { return self.titleOfSelectedItem ?: self._bn_popupCell.title ?: [super title]; }
+/* Wide enough for any of its items. */
+- (NSSize)intrinsicContentSize {
+    NSSize s = [super intrinsicContentSize];
+    NSDictionary *attributes = @{NSFontAttributeName : self.font};
+    CGFloat own = self.attributedTitle.size.width, widest = own;
+    if (!self.pullsDown)
+        for (NSMenuItem *item in self.itemArray) widest = MAX(widest, [title_of(item) sizeWithAttributes:attributes].width);
+    s.width += widest - own;
+    return s;
+}
 - (void)setTitle:(NSString *)title {
     [self._bn_popupCell setTitle:title];
     [super setTitle:self.title ?: @""];
@@ -699,38 +714,77 @@ static const char kPopUpKey;
         title = @"Box";
         borderWidth = 1;
         contentViewMargins = NSMakeSize(5, 5);
+        titlePosition = 2; /* at the top */
     }
     return self;
 }
 @end
 static const char kBoxKey;
 
+@interface NSBox (BittenTitleFont)
+@property (strong) NSFont *titleFont;
+@end
 @implementation NSBox (BittenBox)
 - (BNBoxState *)_bn_bx { return assoc_box(self, &kBoxKey, [BNBoxState class]); }
 - (NSString *)title { return self._bn_bx->title; }
-- (void)setTitle:(NSString *)t { self._bn_bx->title = [t copy]; self.needsDisplay = YES; }
+- (void)setTitle:(NSString *)t { self._bn_bx->title = [t copy]; [self _bn_placeContent]; self.needsDisplay = YES; }
 - (NSInteger)titlePosition { return self._bn_bx->titlePosition; }
-- (void)setTitlePosition:(NSInteger)p { self._bn_bx->titlePosition = p; self.needsDisplay = YES; }
+- (void)setTitlePosition:(NSInteger)p { self._bn_bx->titlePosition = p; [self _bn_placeContent]; self.needsDisplay = YES; }
 - (NSInteger)boxType { return self._bn_bx->boxType; }
-- (void)setBoxType:(NSInteger)t { self._bn_bx->boxType = t; self.needsDisplay = YES; }
+- (void)setBoxType:(NSInteger)t { self._bn_bx->boxType = t; [self _bn_placeContent]; self.needsDisplay = YES; }
 - (NSInteger)borderType { return self._bn_bx->borderType; }
-- (void)setBorderType:(NSInteger)t { self._bn_bx->borderType = t; self.needsDisplay = YES; }
+- (void)setBorderType:(NSInteger)t { self._bn_bx->borderType = t; [self _bn_placeContent]; self.needsDisplay = YES; }
 - (NSColor *)borderColor { return self._bn_bx->borderColor ?: [NSColor separatorColor]; }
 - (void)setBorderColor:(NSColor *)c { self._bn_bx->borderColor = c; self.needsDisplay = YES; }
 - (NSColor *)fillColor { return self._bn_bx->fillColor ?: [NSColor clearColor]; }
 - (void)setFillColor:(NSColor *)c { self._bn_bx->fillColor = c; self.needsDisplay = YES; }
 - (CGFloat)borderWidth { return self._bn_bx->borderWidth; }
-- (void)setBorderWidth:(CGFloat)w { self._bn_bx->borderWidth = w; self.needsDisplay = YES; }
+- (void)setBorderWidth:(CGFloat)w { self._bn_bx->borderWidth = w; [self _bn_placeContent]; self.needsDisplay = YES; }
 - (CGFloat)cornerRadius { return self._bn_bx->cornerRadius; }
 - (void)setCornerRadius:(CGFloat)r { self._bn_bx->cornerRadius = r; self.needsDisplay = YES; }
 - (NSSize)contentViewMargins { return self._bn_bx->contentViewMargins; }
-- (void)setContentViewMargins:(NSSize)m { self._bn_bx->contentViewMargins = m; }
+- (void)setContentViewMargins:(NSSize)m { self._bn_bx->contentViewMargins = m; [self _bn_placeContent]; }
 - (BOOL)isTransparent { return self._bn_bx->transparent; }
 - (void)setTransparent:(BOOL)t { self._bn_bx->transparent = t; self.needsDisplay = YES; }
+/* The title of a plain box stands above its frame, or below it. */
+- (NSDictionary *)_bn_titleAttributes {
+    return @{NSFontAttributeName : self.titleFont, NSForegroundColorAttributeName : NSColor.labelColor};
+}
+- (CGFloat)_bn_titleHeight {
+    BNBoxState *s = self._bn_bx;
+    if (s->boxType != 0 || !s->titlePosition || !s->title.length) return 0;
+    return ceil([s->title sizeWithAttributes:self._bn_titleAttributes].height) + 2;
+}
+- (NSRect)_bn_frameRect {
+    NSRect r = self.bounds;
+    CGFloat h = [self _bn_titleHeight];
+    BOOL below = self._bn_bx->titlePosition >= 4;
+    if (below != self.isFlipped) r.origin.y += h;
+    r.size.height -= h;
+    return r;
+}
+- (CGFloat)_bn_borderLine {
+    BNBoxState *s = self._bn_bx;
+    return s->boxType == 0 || s->borderType ? s->borderWidth : 0;
+}
+- (void)_bn_placeContent {
+    BNBoxState *s = self._bn_bx;
+    if (!s->contentView) return;
+    CGFloat line = self._bn_borderLine;
+    NSRect r = [self _bn_frameRect];
+    CGFloat dx = MIN(r.size.width / 2, line + s->contentViewMargins.width),
+            dy = MIN(r.size.height / 2, line + s->contentViewMargins.height);
+    s->contentView.frame = NSInsetRect(r, MAX(0, dx), MAX(0, dy));
+}
+- (void)resizeSubviewsWithOldSize:(NSSize)old {
+    [super resizeSubviewsWithOldSize:old];
+    [self _bn_placeContent];
+}
 - (NSView *)contentView {
     BNBoxState *s = self._bn_bx;
     if (!s->contentView) {
         s->contentView = [[NSView alloc] initWithFrame:self.bounds];
+        [self _bn_placeContent];
         [self addSubview:s->contentView];
     }
     return s->contentView;
@@ -740,7 +794,7 @@ static const char kBoxKey;
     [s->contentView removeFromSuperview];
     s->contentView = v;
     if (v) {
-        v.frame = self.bounds;
+        [self _bn_placeContent];
         [self addSubview:v];
     }
 }
@@ -752,6 +806,21 @@ static const char kBoxKey;
     if (s->boxType == 2 /* NSBoxSeparator */) {
         [[NSColor separatorColor] setFill];
         NSRectFill(b);
+        return;
+    }
+    if ([self _bn_titleHeight] > 0) {
+        NSSize size = [s->title sizeWithAttributes:self._bn_titleAttributes];
+        BOOL below = s->titlePosition >= 4;
+        [s->title drawAtPoint:NSMakePoint(8, below != self.isFlipped ? 0 : NSMaxY(b) - ceil(size.height))
+               withAttributes:self._bn_titleAttributes];
+        b = [self _bn_frameRect];
+    }
+    if (s->boxType == 0 && !s->fillColor && !s->borderColor && b.size.width > 1 && b.size.height > 1) {
+        NSBezierPath *frame = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5) xRadius:5 yRadius:5];
+        [[NSColor.labelColor colorWithAlphaComponent:0.03] setFill];
+        [frame fill];
+        [NSColor.separatorColor setStroke];
+        [frame stroke];
         return;
     }
     NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5)

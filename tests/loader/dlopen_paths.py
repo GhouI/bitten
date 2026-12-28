@@ -108,6 +108,7 @@ def main():
             (["libhidden.dylib"], {"DYLD_FALLBACK_LIBRARY_PATH": f"{tmp}/app/private"}, "2"),
             (["libleaf.dylib"], {"DYLD_FALLBACK_LIBRARY_PATH": f"{tmp}/other"}, "1"),
             ([f"{tmp}/none/libleaf.dylib"], {}, "-2"),
+            (["/usr/lib/java/libz.dylib"], {}, "-2"),  # not a library of the system's
         ]
         for args, env, want in cases:
             got = run(*args, **env).strip()

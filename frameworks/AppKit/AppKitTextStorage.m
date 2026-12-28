@@ -145,7 +145,13 @@ static NSTextStorage *set_up(NSTextStorage *s, NSMutableAttributedString *conten
 }
 @end
 
-/* There to be subclassed and given to a layout manager. Text is laid out
- * by CoreText and never by a typesetter object. */
+/* There to be subclassed and given to a layout manager. The layout manager
+ * lays the text out itself and never asks a typesetter object to. */
+@implementation NSTypesetter
+/* From the bottom of the glyph's line up to its baseline. */
+- (CGFloat)baselineOffsetInLayoutManager:(NSLayoutManager *)m glyphIndex:(NSUInteger)i {
+    return [m lineFragmentRectForGlyphAtIndex:i effectiveRange:NULL].size.height - [m locationForGlyphAtIndex:i].y;
+}
+@end
 @implementation NSATSTypesetter
 @end
