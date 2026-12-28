@@ -96,8 +96,18 @@ static void d__dyld_register_func_for_add_image(void (*fn)(const void *mh, intpt
 DX_FN(_dyld_register_func_for_add_image);
 static void d__dyld_register_func_for_remove_image(void *fn) { (void)fn; }
 DX_FN(_dyld_register_func_for_remove_image);
-/* Reported OS: macOS 15.0 (the lowest release current apps still target). */
-static uint32_t d_dyld_get_program_sdk_version(void) { return 0x000f0000; }
+/* The SDK the program says it was built with (0 when it does not say). Apple's
+ * frameworks keep old behaviour for programs built with old ones. */
+static uint32_t d_dyld_get_program_sdk_version(void) {
+    const struct { uint32_t magic, type[3], ncmds, size, flags, reserved; } *header = dx_image_header(0);
+    const uint32_t *command = (const uint32_t *)(header + 1);
+    for (uint32_t i = 0; header && i < header->ncmds; i++) {
+        if (command[0] == 0x32 /* LC_BUILD_VERSION */) return command[4];
+        if (command[0] == 0x24 /* LC_VERSION_MIN_MACOSX */) return command[3];
+        command = (const uint32_t *)((const char *)command + command[1]);
+    }
+    return 0;
+}
 DX_FN(dyld_get_program_sdk_version);
 static uint32_t d_dyld_get_active_platform(void) { return 1; }
 DX_FN(dyld_get_active_platform);

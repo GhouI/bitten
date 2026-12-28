@@ -258,14 +258,26 @@ static NSError *unsupported(NSURL *url) {
 - (void)removeScriptMessageHandlerForName:(NSString *)name { if (name) [_handlers removeObjectForKey:name]; }
 @end
 
-@implementation WKPreferences
+@implementation WKPreferences {
+    BOOL _extras;
+}
+- (BOOL)_developerExtrasEnabled { return _extras; }
+- (void)_setDeveloperExtrasEnabled:(BOOL)b { _extras = b; }
 - (instancetype)init {
     if ((self = [super init])) _javaScriptEnabled = YES;
     return self;
 }
 @end
 
-@implementation WKWebViewConfiguration
+@implementation WKWebViewConfiguration {
+    NSMutableDictionary *_schemes;
+}
+/* Pages load nothing by themselves here, so a scheme's handler is never asked. */
+- (void)setURLSchemeHandler:(id)handler forURLScheme:(NSString *)scheme {
+    if (!_schemes) _schemes = [NSMutableDictionary dictionary];
+    _schemes[scheme.lowercaseString] = handler;
+}
+- (id)urlSchemeHandlerForURLScheme:(NSString *)scheme { return _schemes[scheme.lowercaseString]; }
 - (instancetype)init {
     if ((self = [super init])) {
         _userContentController = [WKUserContentController new];
@@ -278,6 +290,7 @@ static NSError *unsupported(NSURL *url) {
     c.userContentController = _userContentController;
     c.preferences = _preferences;
     c.applicationNameForUserAgent = _applicationNameForUserAgent;
+    c->_schemes = [_schemes mutableCopy];
     return c;
 }
 @end
@@ -358,6 +371,7 @@ static NSError *unsupported(NSURL *url) {
     return [self _bn_loadURL:url];
 }
 - (WKNavigation *)_bn_loadURL:(NSURL *)url {
+    if (!url) return nil;
     if (url.isFileURL) {
         NSString *s = [NSString stringWithContentsOfFile:url.path encoding:NSUTF8StringEncoding error:NULL];
         if (s) return [self _bn_show:s url:url];
@@ -369,6 +383,14 @@ static NSError *unsupported(NSURL *url) {
 }
 - (void)stopLoading {}
 - (WKNavigation *)reload { return _url ? [self _bn_loadURL:_url] : nil; }
+- (WKNavigation *)reloadFromOrigin { return [self reload]; }
+/* No history is kept: a view shows the last thing it was given. */
+- (BOOL)canGoBack { return NO; }
+- (BOOL)canGoForward { return NO; }
+- (WKNavigation *)goBack { return nil; }
+- (WKNavigation *)goForward { return nil; }
+- (WKNavigation *)goToBackForwardListItem:(id)item { return nil; }
+- (id)backForwardList { return nil; }
 - (void)evaluateJavaScript:(NSString *)script completionHandler:(void (^)(id, NSError *))handler {
     if (!handler) return;
     NSError *e = [NSError errorWithDomain:WKErrorDomain code:WKErrorJavaScriptExceptionOccurred
