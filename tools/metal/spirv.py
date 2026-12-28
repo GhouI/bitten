@@ -29,7 +29,7 @@ OP = {name: int(n) for n, name in (w.split(':') for w in '''
 359:GroupNonUniformBitwiseAnd 360:GroupNonUniformBitwiseOr 361:GroupNonUniformBitwiseXor 365:GroupNonUniformQuadBroadcast
 366:GroupNonUniformQuadSwap 5380:DemoteToHelperInvocation 5381:IsHelperInvocationEXT'''.split())}
 
-GLSL = {'Round': 1, 'RoundEven': 2, 'Trunc': 3, 'FAbs': 4, 'SAbs': 5, 'FSign': 6, 'Floor': 8, 'Ceil': 9, 'Fract': 10, 'Sin': 13, 'Cos': 14,
+GLSL = {'SClamp': 45, 'Round': 1, 'RoundEven': 2, 'Trunc': 3, 'FAbs': 4, 'SAbs': 5, 'FSign': 6, 'Floor': 8, 'Ceil': 9, 'Fract': 10, 'Sin': 13, 'Cos': 14,
         'Tan': 15, 'Asin': 16, 'Acos': 17, 'Atan': 18, 'Sinh': 19, 'Cosh': 20, 'Tanh': 21, 'Asinh': 22, 'Acosh': 23, 'Atanh': 24,
         'Atan2': 25, 'Pow': 26, 'Exp': 27, 'Log': 28, 'Exp2': 29, 'Log2': 30, 'Sqrt': 31, 'InverseSqrt': 32, 'UMin': 38, 'SMin': 39,
         'UMax': 41, 'SMax': 42, 'Fma': 50, 'FrexpStruct': 52, 'Ldexp': 53, 'FindILsb': 73, 'FindSMsb': 74, 'FindUMsb': 75, 'NMin': 79,

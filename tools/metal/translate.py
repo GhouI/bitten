@@ -53,6 +53,8 @@ INTERPOLATED = {  # the varyings, by how they are interpolated: decorations
 FIRST_CONSTANT = 16        # the numbers of specialization constants below it have fixed meanings: BN_SPEC_*
 SPEC = enumerators('BN_SPEC_')
 
+PIXEL, SAMP_MIP_SHIFT, SAMP_S_SHIFT, SAMP_BORDER_SHIFT = 1 << 13, 2, 4, 17        # of a sampler's word: BN_SAMP_*
+
 I1, I8, I16, I32, I64 = [('int', n) for n in (1, 8, 16, 32, 64)]
 F16, F32 = ('float', 16), ('float', 32)
 
@@ -2003,6 +2005,8 @@ class Shader:
         s = c.args[2]
         k = self.known(s)
         if k is not None:
+            if k & PIXEL:                   # the coordinates have been scaled
+                k = k & ~PIXEL | (1 << SAMP_MIP_SHIFT if not k >> SAMP_MIP_SHIFT & 3 and c.info.endswith('_level') else 0)
             if k not in self.samplers:
                 self.samplers[k] = FIRST_CONSTANT + len(self.constants) + len(self.samplers)
                 self.lines.append('sampler %d %x' % (self.samplers[k], k))
@@ -2048,6 +2052,70 @@ class Shader:
         parts = [self.extract(a.type, v, i) for i in range(im.axes)]
         self.b.need('ImageGatherExtended')
         operands.append((16, self.gather(t, parts)))
+
+    def by_texel(self, c):
+        """The sampler of a call, when the shader itself has it and it takes texels for coordinates. Vulkan has such
+        samplers for textures of one level and no layers alone."""
+        k = self.known(c.args[2])
+        return k if k is not None and k & PIXEL else None
+
+    def extent(self, c, im, level):
+        """A texture's size at a level, as whole numbers: its axes, and its layers."""
+        n = im.axes + im.array
+        t = ('vec', n, I32) if n > 1 else I32
+        self.b.need('ImageQuery')
+        r = self.b.make('ImageQuerySizeLod', self.type(t), self.image(c, im)[0], level)
+        return [self.extract(t, r, i) for i in range(n)]
+
+    def whole_level(self, c, im, operands):
+        """The level a sampler of texels takes from: the nearest to the one asked for, or the first."""
+        b, u = self.b, self.type(I32)
+        found = [o for o in operands if o[0] == 2]
+        if not found or found[0][1] == self.scalar(F32, 0):
+            return b.uint(0)
+        b.need('ImageQuery')
+        x = b.math('NMax', self.type(F32), self.add_f(found[0][1], 0x3f000000), self.scalar(F32, 0))
+        return b.math('UMin', u, b.make('ConvertFToU', u, x), b.make('ISub', u, b.make('ImageQueryLevels', u, self.image(c, im)[0]), b.uint(1)))
+
+    def add_f(self, x, constant):
+        return self.b.make('FAdd', self.type(F32), x, self.scalar(F32, constant))
+
+    def scaled(self, c, im, at, operands):
+        """Coordinates in texels as others are."""
+        whole = ('vec', im.axes + im.array, F32) if im.axes + im.array > 1 else F32
+        size = self.extent(c, im, self.whole_level(c, im, operands))
+        f = self.type(F32)
+        parts = [self.b.make('FDiv', f, self.extract(whole, at, i), self.b.make('ConvertUToF', f, size[i])) for i in range(im.axes)]
+        return self.gather(whole, parts + ([self.extract(whole, at, im.axes)] if im.array else []))
+
+    def nearest(self, c, im, at, operands, k):
+        """The one texel that such a sampler takes: exactly, where scaled coordinates could round to the one beside it."""
+        b, u, f = self.b, self.type(I32), self.type(F32)
+        n = im.axes + im.array
+        whole = ('vec', n, F32) if n > 1 else F32
+        level = self.whole_level(c, im, operands)
+        size = self.extent(c, im, level)
+        texel, outside, border = [], None, None
+        by = self.get(c.args[4]) if any(o[0] in (8, 16) for o in operands) else None
+        for i in range(n):
+            x = self.extract(whole, at, i)
+            x = b.make('ConvertFToS', u, b.math('Floor', f, x if i < im.axes else self.add_f(x, 0x3f000000)))
+            if by is not None and i < im.axes:
+                x = self.add(I32, x, self.extract(c.args[4].type, by, i))
+            last = b.make('ISub', u, size[i], b.uint(1))
+            if i < im.axes and k >> SAMP_S_SHIFT + 3 * i & 7 in (4, 5):
+                over = b.make('UGreaterThanEqual', self.type(I1), x, size[i])
+                outside = over if outside is None else b.make('LogicalOr', self.type(I1), outside, over)
+                border = max(border or 0, (k >> SAMP_BORDER_SHIFT & 3) if k >> SAMP_S_SHIFT + 3 * i & 7 == 5 else 0)
+            texel.append(b.math('SClamp', u, x, b.uint(0), last))
+        kind = ('vec', 4, F32)
+        v = self.result(im, b.make('ImageFetch', self.four(im), self.image(c, im)[0], self.gather(('vec', n, I32) if n > 1 else I32, texel), 2, level))
+        if outside is None:
+            return v
+        one = self.scalar(F32, 0x3f800000 if not im.kind else 1)
+        zero = self.scalar(F32, 0)
+        value = b.composite(self.type(kind), *[one if border == 2 or border == 1 and i == 3 else zero for i in range(4)])
+        return b.make('Select', self.type(kind), self.splat(self.like(kind, I1), outside), value, v)
 
     def shifted(self, c, im, at, operands):
         """Sampling takes only constant offsets: another moves the coordinates."""
@@ -2098,6 +2166,11 @@ class Shader:
             bias = [o for o in operands if o[0] == 1]
             operands[:] = [o for o in operands if o[0] not in (1, 128)] + [(2, bias[0][1] if bias else self.scalar(F32, 0))]
             explicit = True
+        k = self.by_texel(c)
+        if k is not None:
+            if compared is None and not k & 3:
+                return self.nearest(c, im, at, operands, k)
+            at = self.scaled(c, im, at, operands)
         at = self.shifted(c, im, at, operands)
         s = self.sampled(c, im, compared is not None)
         how = 'ExplicitLod' if explicit else 'ImplicitLod'
@@ -2146,12 +2219,14 @@ class Shader:
         im, operands = self.shape_of(c), []
         self.moved_by(im, c.args[4], operands, True)
         at = self.at(im, c.args[3])
+        at = self.scaled(c, im, at, []) if self.by_texel(c) is not None else at
         return self.result(im, self.b.make('ImageGather', self.four(im), self.sampled(c, im, False), at, self.get(c.args[5]), *self.operands(operands)))
 
     def call_image_gather_compare(self, c):
         im, operands = self.shape_of(c), []
         self.moved_by(im, c.args[4], operands, True)
         at = self.at(im, c.args[3])
+        at = self.scaled(c, im, at, []) if self.by_texel(c) is not None else at
         return self.b.make('ImageDrefGather', self.four(im), self.sampled(c, im, True), at, self.get(c.args[5]), *self.operands(operands))
 
     def call_image_lod(self, c):
