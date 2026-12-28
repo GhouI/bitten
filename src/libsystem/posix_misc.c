@@ -249,6 +249,13 @@ static void *d_getsectiondata(image_header mh, const char *segname, const char *
     return s ? (void *)(s->addr + header_slide(mh)) : NULL;
 }
 DX_FN(getsectiondata);
+/* Like getsectdata, the unslid address. */
+static char *d_getsectdatafromheader_64(image_header mh, const char *segname, const char *sectname, uint64_t *size) {
+    const struct section_64 *s = d_getsectbynamefromheader_64(mh, segname, sectname);
+    if (size) *size = s ? s->size : 0;
+    return s ? (char *)s->addr : NULL;
+}
+DX_FN(getsectdatafromheader_64);
 static void *d_getsegmentdata(image_header mh, const char *segname, unsigned long *size) {
     if (size) *size = 0;
     EACH_SEGMENT(mh, seg) {

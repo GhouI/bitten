@@ -56,6 +56,19 @@ static void md5_block(uint32_t *h, const uint8_t *p) {
     h[0] += a; h[1] += b; h[2] += c; h[3] += d;
 }
 
+static void md4_block(uint32_t *h, const uint8_t *p) {
+    static const uint8_t shifts[3][4] = {{3,7,11,19}, {3,5,9,13}, {3,9,11,15}}, order[16] = {0,8,4,12,2,10,6,14,1,9,5,13,3,11,7,15};
+    uint32_t w[16], a = h[0], b = h[1], c = h[2], d = h[3];
+    for (unsigned i = 0; i < 16; i++) w[i] = load32(p + 4*i, 1);
+    for (unsigned i = 0; i < 48; i++) {
+        unsigned round = i / 16, j = round == 0 ? i : round == 1 ? i % 4 * 4 + i % 16 / 4 : order[i % 16];
+        uint32_t f = round == 0 ? (b & c) | (~b & d) : round == 1 ? ((b & c) | (b & d) | (c & d)) + 0x5a827999 : (b ^ c ^ d) + 0x6ed9eba1;
+        uint32_t next = rol32(a + f + w[j], shifts[round][i % 4]);
+        a = d; d = c; c = b; b = next;
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+}
+
 static void sha1_block(uint32_t *h, const uint8_t *p) {
     uint32_t w[80], a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
     for (unsigned i = 0; i < 16; i++) w[i] = load32(p + 4*i, 0);
@@ -295,6 +308,7 @@ static void final64(uint8_t *out, size_t size, struct sha512 *c) {
     DIGEST(name, type, iv, update32(c->h, c->count, c->block, p, n, type##_block),  \
            final32(out, len, c->h, c->count, c->block, little, type##_block))
 DIGEST32(CC_MD5, md5, md5_iv, 16, 1);
+DIGEST(CC_MD4, md5, md5_iv, update32(c->h, c->count, c->block, p, n, md4_block), final32(out, 16, c->h, c->count, c->block, 1, md4_block));
 DIGEST32(CC_SHA1, sha1, sha1_iv, 20, 0);
 DIGEST32(CC_SHA224, sha256, sha224_iv, 28, 0);
 DIGEST32(CC_SHA256, sha256, sha256_iv, 32, 0);

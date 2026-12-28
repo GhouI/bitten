@@ -5,6 +5,7 @@
  * codes also differ. */
 #define _GNU_SOURCE
 #include <limits.h>
+#include <locale.h>
 #include <regex.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -173,6 +174,14 @@ static int d_regcomp(struct darwin_regex *out, const char *pattern, int flags) {
     return 0;
 }
 DX_FN(regcomp);
+static int d_regcomp_l(struct darwin_regex *out, const char *pattern, int flags, locale_t l) {
+    locale_t c = l ? 0 : newlocale(LC_ALL_MASK, "C", 0), old = uselocale(l ? l : c);
+    int r = d_regcomp(out, pattern, flags);
+    uselocale(old);
+    if (c) freelocale(c);
+    return r;
+}
+DX_FN(regcomp_l);
 
 static int d_regncomp(struct darwin_regex *out, const char *pattern, size_t len, int flags) {
     if (!out || !pattern) return D_REG_INVARG;

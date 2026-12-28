@@ -328,6 +328,13 @@ static void *d_signal(int dsig, void *handler) {
     return oa.handler;
 }
 DX_FN(signal);
+static int d_siginterrupt(int dsig, int interrupt) {
+    struct d_sigaction act;
+    if (d_sigaction(dsig, NULL, &act) < 0) return -1;
+    act.flags = interrupt ? act.flags & ~D_SA_RESTART : act.flags | D_SA_RESTART;
+    return d_sigaction(dsig, &act, NULL);
+}
+DX_FN(siginterrupt);
 
 static int how_to_host(int how) { return how == 1 ? SIG_BLOCK : how == 2 ? SIG_UNBLOCK : SIG_SETMASK; }
 

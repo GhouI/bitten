@@ -10,6 +10,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/select.h>
@@ -614,6 +615,46 @@ static ssize_t d_sendmsg(int fd, const struct d_msghdr *dm, int flags) {
 DX_FN(sendmsg);
 DX_EXPORT("_sendmsg$NOCANCEL", d_sendmsg);
 
+/* connectx: bind, connect and the first bytes in one call. The interface to
+ * leave by and the flags that delay the connection until those bytes only
+ * save round trips, so the connection is made at once. */
+struct d_endpoints {
+    unsigned interface;
+    const void *from;
+    uint32_t from_length;
+    const void *to;
+    uint32_t to_length;
+};
+static int d_connectx(int fd, const struct d_endpoints *ends, uint32_t association, unsigned flags,
+                      const struct iovec *data, unsigned count, size_t *sent, uint32_t *connection) {
+    (void)flags;
+    if (sent) *sent = 0;
+    if (!ends || !ends->to || association) { dx_set_errno(22); return -1; } /* EINVAL */
+    if (ends->from && ends->from_length && d_bind(fd, ends->from, ends->from_length)) return -1;
+    if (d_connect(fd, ends->to, ends->to_length)) return -1;
+    if (connection) *connection = 1;
+    if (!data || !count) return 0;
+    struct d_msghdr message = {.msg_iov = (struct iovec *)data, .msg_iovlen = (int)count};
+    ssize_t n = d_sendmsg(fd, &message, 0);
+    if (n < 0) return -1;
+    if (sent) *sent = (size_t)n;
+    return 0;
+}
+DX_FN(connectx);
+static int d_disconnectx(int fd, uint32_t association, uint32_t connection) {
+    (void)association; (void)connection;
+    int type = 0;
+    socklen_t size = sizeof type;
+    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size)) return DX_RET(-1);
+    if (type == SOCK_STREAM) return DX_RET(shutdown(fd, SHUT_RDWR));
+    struct sockaddr none = {.sa_family = AF_UNSPEC};
+    struct sockaddr_storage peer;
+    size = sizeof peer;
+    if (getpeername(fd, (struct sockaddr *)&peer, &size)) return DX_RET(-1);
+    return DX_RET(connect(fd, &none, sizeof none));
+}
+DX_FN(disconnectx);
+
 static ssize_t d_recvmsg(int fd, struct d_msghdr *dm, int flags) {
     struct sockaddr_storage ss;
     struct msghdr hm;
@@ -706,6 +747,15 @@ DX_FN(select);
 DX_EXPORT("_select$DARWIN_EXTSN", d_select);
 DX_EXPORT("_select$1050", d_select);
 DX_EXPORT("_select$NOCANCEL", d_select);
+static int d_pselect(int n, fd_set *r, fd_set *w, fd_set *e, const struct timespec *timeout, const uint32_t *mask) {
+    sigset_t host;
+    if (mask) dx_sigset_to_host(*mask, &host);
+    return DX_RET(pselect(n, r, w, e, timeout, mask ? &host : NULL));
+}
+DX_FN(pselect);
+DX_EXPORT("_pselect$DARWIN_EXTSN", d_pselect);
+DX_EXPORT("_pselect$1050", d_pselect);
+DX_EXPORT("_pselect$NOCANCEL", d_pselect);
 
 /* ---- names ----------------------------------------------------------------- */
 

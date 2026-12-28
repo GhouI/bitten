@@ -630,6 +630,18 @@ _Static_assert(offsetof(struct d_rusage_info, flags) == 296, "rusage_info_v4 lay
 _Static_assert(offsetof(struct d_rusage_info, user_ptime) == 304, "rusage_info_v5 layout");
 _Static_assert(sizeof(struct d_rusage_info) == 464, "rusage_info_v6 layout");
 
+/* The kernel's watch over how often a process wakes up. There is none, which
+ * macOS tells as "disabled" with no rate. */
+static int d_proc_get_wakemon_params(int pid, int *rate, int *flags) {
+    enum { WAKEMON_DISABLE = 2 };
+    struct proc_stat s;
+    if (proc_read_stat(pid ? pid : getpid(), &s)) return proc_error(errno, -1);
+    if (rate) *rate = -1;
+    if (flags) *flags = WAKEMON_DISABLE;
+    return 0;
+}
+DX_FN(proc_get_wakemon_params);
+
 static int d_proc_pid_rusage(int pid, int flavor, void *buffer) {
     static const size_t sizes[] = {96, 144, 160, 232, 296, 304, 464};
     if (!buffer || flavor < 0 || (size_t)flavor >= sizeof sizes / sizeof *sizes)

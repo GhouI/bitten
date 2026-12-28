@@ -147,7 +147,7 @@ int dispatch_exported_class_storage(const char *name, void **storage, void **met
 void *dispatch_object_class(const char *name, const char *super) {
     if (!dx_os_object_class) return NULL;
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-    static struct { const char *name; void *isa; } cache[16];
+    static struct { const char *name; void *isa; } cache[32];
     pthread_mutex_lock(&lock);
     size_t slot = 0;
     while (slot < sizeof cache / sizeof *cache && cache[slot].name &&
@@ -751,11 +751,13 @@ static void d_dispatch_assert_queue(struct dispatch_queue *queue) {
     if (!on_queue(queue)) dx_fatal("dispatch: expected to run on %s", queue->label);
 }
 DX_FN(dispatch_assert_queue);
+DX_EXPORT("_dispatch_assert_queue$V2", d_dispatch_assert_queue);
 
 static void d_dispatch_assert_queue_not(struct dispatch_queue *queue) {
     if (on_queue(queue)) dx_fatal("dispatch: unexpectedly running on %s", queue->label);
 }
 DX_FN(dispatch_assert_queue_not);
+DX_EXPORT("_dispatch_assert_queue_not$V2", d_dispatch_assert_queue_not);
 
 static void d_dispatch_async_f(struct dispatch_queue *queue, void *context, dispatch_function fn) {
     dispatch_submit(queue, context, fn);

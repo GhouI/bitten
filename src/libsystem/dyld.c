@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include <limits.h>
 #include <pthread.h>
+#include <stdbool.h>
 #include <string.h>
 
 #include "dx.h"
@@ -114,6 +115,29 @@ static int system_library(const char *path) {
 /* Loading, and running what it loaded, is one thread at a time; an
  * initializer may load more. */
 static pthread_mutex_t dl_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
+
+/* A program that is about to stop its other threads, to walk their stacks or
+ * to fork, holds dyld's lock meanwhile, so that none stops inside dyld. */
+static void dyld_lock(void) { pthread_mutex_lock(&dl_lock); }
+static void dyld_unlock(void) { pthread_mutex_unlock(&dl_lock); }
+DX_EXPORT("__dyld_atfork_prepare", dyld_lock);
+DX_EXPORT("__dyld_atfork_parent", dyld_unlock);
+DX_EXPORT("__dyld_dlopen_atfork_prepare", dyld_lock);
+DX_EXPORT("__dyld_dlopen_atfork_parent", dyld_unlock);
+
+/* On macOS the system's libraries are in dyld's cache and not on disk;
+ * programs ask this before they take a missing file for a missing library. */
+static bool d__dyld_shared_cache_contains_path(const char *path) {
+    char found[PATH_MAX];
+    if (!path || path[0] != '/' || !system_library(path)) return false;
+    if (dx_dlopen_path(path, NULL, found)) return true;
+    if (!strncmp(path, "/usr/lib/", 9)) return !strchr(path + 9, '/') && system_library(path + 9);
+    /* X.framework/Versions/A/X or X.framework/X */
+    const char *leaf = strrchr(path, '/') + 1, *framework = strstr(path, ".framework/");
+    size_t n = strlen(leaf);
+    return framework && (size_t)(framework - path) > n && framework[-(long)n - 1] == '/' && !strncmp(framework - n, leaf, n);
+}
+DX_FN(_dyld_shared_cache_contains_path);
 
 #define D_RTLD_NOLOAD 0x10
 #define D_RTLD_FIRST 0x100      /* dlsym looks in the library itself only: the handle's low bit */

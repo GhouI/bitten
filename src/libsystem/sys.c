@@ -114,8 +114,6 @@ static uint32_t d_mach_host_self(void) { return 0x203; }
 DX_FN(mach_host_self);
 static int d_host_page_size(uint32_t host, uint64_t *size) { (void)host; *size = 4096; return 0; }
 DX_FN(host_page_size);
-static const char *d_mach_error_string(int e) { (void)e; return "(mach error)"; }
-DX_FN(mach_error_string);
 
 static int read_cpu_ticks(uint32_t *out, int max_cpus, uint32_t total[4]) {
     memset(total, 0, 4 * sizeof(uint32_t));

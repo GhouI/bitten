@@ -11,7 +11,7 @@
 
 enum {
     KERN_SUCCESS = 0, KERN_INVALID_ADDRESS = 1, KERN_PROTECTION_FAILURE = 2, KERN_NO_SPACE = 3,
-    KERN_INVALID_ARGUMENT = 4, KERN_FAILURE = 5, KERN_RESOURCE_SHORTAGE = 6, KERN_NOT_IN_SET = 12,
+    KERN_INVALID_ARGUMENT = 4, KERN_FAILURE = 5, KERN_RESOURCE_SHORTAGE = 6, KERN_NO_ACCESS = 8, KERN_NOT_IN_SET = 12,
     KERN_NAME_EXISTS = 13, KERN_INVALID_NAME = 15, KERN_INVALID_TASK = 16, KERN_INVALID_RIGHT = 17,
     KERN_INVALID_VALUE = 18, KERN_INVALID_CAPABILITY = 20, KERN_NOT_SUPPORTED = 46,
 };
@@ -37,6 +37,8 @@ int dx_mach_poll_fd(uint32_t name);
 int dx_mach_death_fd(uint32_t name);
 /* The port with a message waiting: `name`, a member of the set, or 0. */
 uint32_t dx_mach_ready_port(uint32_t name);
+/* mach_port_extract_right for this task. */
+int dx_mach_extract_right(uint32_t name, uint32_t disposition, uint32_t *out, uint32_t *type);
 /* The process behind a task port (this one for mach_task_self), or -1. */
 pid_t dx_mach_task_pid(uint32_t task);
 

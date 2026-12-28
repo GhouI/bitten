@@ -28,6 +28,7 @@ struct stop {
     int tid;
     int count;   /* suspensions not yet resumed; the handler waits on it */
     int stopped; /* the thread is in the handler; suspenders wait on it */
+    int changed; /* the registers were set, or the call it is in is to end: 1, 2 */
     struct registers registers;
     uint8_t vectors[512];
 };
@@ -79,6 +80,28 @@ static void read_context(const ucontext_t *context, struct stop *s) {
     if (context->uc_mcontext.fpregs) memcpy(s->vectors, context->uc_mcontext.fpregs, sizeof s->vectors);
 }
 
+/* What thread_set_state and thread_abort left for the thread. */
+static void write_context(ucontext_t *context, struct stop *s) {
+    greg_t *g = context->uc_mcontext.gregs;
+    const struct registers *r = &s->registers;
+    if (s->changed & 1) {
+        const struct { int at; uint64_t value; } all[] = {
+            {REG_RAX, r->rax}, {REG_RBX, r->rbx}, {REG_RCX, r->rcx}, {REG_RDX, r->rdx}, {REG_RDI, r->rdi}, {REG_RSI, r->rsi},
+            {REG_RBP, r->rbp}, {REG_RSP, r->rsp}, {REG_R8, r->r8}, {REG_R9, r->r9}, {REG_R10, r->r10}, {REG_R11, r->r11},
+            {REG_R12, r->r12}, {REG_R13, r->r13}, {REG_R14, r->r14}, {REG_R15, r->r15}, {REG_RIP, r->rip}, {REG_EFL, r->rflags}};
+        for (size_t i = 0; i < sizeof all / sizeof *all; i++) g[all[i].at] = (greg_t)all[i].value;
+        if (context->uc_mcontext.fpregs) memcpy(context->uc_mcontext.fpregs, s->vectors, 416); /* not the reserved tail */
+    } else if (s->changed & 2) {
+        /* Linux has put the thread back to before the call, to make it again. */
+        const uint8_t *next = (const uint8_t *)g[REG_RIP];
+        if (next[0] == 0x0f && next[1] == 0x05) {
+            g[REG_RIP] += 2;
+            g[REG_RAX] = -EINTR;
+        }
+    }
+    s->changed = 0;
+}
+
 static void stop_handler(int signal, siginfo_t *info, void *context) {
     (void)signal; (void)info;
     int saved = errno;
@@ -96,6 +119,7 @@ static void stop_handler(int signal, siginfo_t *info, void *context) {
                 futex_wait(&s->count, seen, NULL);
                 enter(&old);
             }
+            if (s->changed) write_context(context, s);
             __atomic_store_n(&s->stopped, 0, __ATOMIC_RELEASE);
         }
         leave(&old);
@@ -185,3 +209,33 @@ static int d_thread_get_state(uint32_t thread, int flavor, uint32_t *state, uint
     return KERN_SUCCESS;
 }
 DX_FN(thread_get_state);
+
+/* Another thread's registers, for when it goes on. */
+static int d_thread_set_state(uint32_t thread, int flavor, const uint32_t *state, uint32_t count) {
+    if (!state || (int)thread == self()) return KERN_INVALID_ARGUMENT;
+    bool vectors = flavor == FLOAT_64 || flavor == FLOAT, header = flavor == STATE || flavor == FLOAT;
+    if (!vectors && !header && flavor != STATE_64) return KERN_INVALID_ARGUMENT;
+    uint32_t words = vectors ? 131 : sizeof(struct registers) / 4;
+    if (count < words + (header ? 2 : 0) || (header && state[0] != (uint32_t)(vectors ? FLOAT_64 : STATE_64))) return KERN_INVALID_ARGUMENT;
+    int error = suspend((int)thread);
+    if (error) return error;
+    struct stop *s = find((int)thread);
+    if (header) state += 2;
+    if (vectors) memcpy(s->vectors, state + 2, sizeof s->vectors);
+    else memcpy(&s->registers, state, sizeof s->registers);
+    s->changed |= 1;
+    resume((int)thread);
+    return KERN_SUCCESS;
+}
+DX_FN(thread_set_state);
+/* The system call a thread waits in ends as if interrupted. */
+static int d_thread_abort(uint32_t thread) {
+    if ((int)thread == self()) return KERN_SUCCESS;
+    int error = suspend((int)thread);
+    if (error) return error;
+    find((int)thread)->changed |= 2;
+    resume((int)thread);
+    return KERN_SUCCESS;
+}
+DX_FN(thread_abort);
+DX_EXPORT("_thread_abort_safely", d_thread_abort);

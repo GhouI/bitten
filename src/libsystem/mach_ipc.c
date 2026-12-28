@@ -319,8 +319,7 @@ static int d_mach_port_insert_right(uint32_t task, uint32_t name, uint32_t from,
     return result;
 }
 DX_FN(mach_port_insert_right);
-static int d_mach_port_extract_right(uint32_t task, uint32_t name, uint32_t disposition, uint32_t *out,
-                                     uint32_t *type) {
+int dx_mach_extract_right(uint32_t name, uint32_t disposition, uint32_t *out, uint32_t *type) {
     int result = KERN_SUCCESS;
     if (!dx_mach_in_table(name)) {
         *out = name;
@@ -352,6 +351,9 @@ static int d_mach_port_extract_right(uint32_t task, uint32_t name, uint32_t disp
     } else result = KERN_INVALID_RIGHT;
     pthread_mutex_unlock(&dx_mach_table_lock);
     return result;
+}
+static int d_mach_port_extract_right(uint32_t task, uint32_t name, uint32_t disposition, uint32_t *out, uint32_t *type) {
+    return dx_mach_extract_right(name, disposition, out, type);
 }
 DX_FN(mach_port_extract_right);
 

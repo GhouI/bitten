@@ -116,6 +116,36 @@ static void *bsd_fn[NBSD];
 typedef long (*sys6)(long, long, long, long, long, long);
 typedef long (*sys7)(long, long, long, long, long, long, long);
 
+/* The place of call n in bsd_calls, its function looked up, or -1. */
+static int find_call(unsigned n) {
+    for (size_t i = 0; i < NBSD; i++) {
+        if ((unsigned)bsd_calls[i].nr != n) continue;
+        if (!__atomic_load_n(&bsd_fn[i], __ATOMIC_RELAXED)) {
+            void *fn = dx_registry_lookup(bsd_calls[i].name);
+            if (!fn) return -1;
+            __atomic_store_n(&bsd_fn[i], fn, __ATOMIC_RELAXED);
+        }
+        return (int)i;
+    }
+    return -1;
+}
+
+/* syscall(2): the same calls by number, from C. */
+static long d_syscall(int n, long a1, long a2, long a3, long a4, long a5, long a6, long a7) {
+    if (n == 1) _exit((int)a1);
+    if (n == 2) return DX_RET(fork());
+    if (n == 372) return (long)dx_thread_self()->tid; /* thread_selfid */
+    int i = find_call((unsigned)n);
+    if (i < 0) {
+        dx_log(0, "unsupported Darwin system call: syscall(%d)", n);
+        dx_set_errno(78); /* ENOSYS */
+        return -1;
+    }
+    long r = ((sys7)bsd_fn[i])(a1, a2, a3, a4, a5, a6, a7);
+    return bsd_calls[i].kind == 'i' ? (int)r : r;
+}
+DX_FN(syscall);
+
 static void set_result(greg_t *g, long value, int failed, int derrno) {
     if (failed) {
         g[REG_RAX] = derrno;
@@ -171,14 +201,9 @@ void dx_rawsys_dispatch(void *ucontext) {
             return;
         }
         }
-        for (size_t i = 0; i < NBSD; i++) {
-            if ((unsigned)bsd_calls[i].nr != n) continue;
-            void *fn = __atomic_load_n(&bsd_fn[i], __ATOMIC_RELAXED);
-            if (!fn) {
-                fn = dx_registry_lookup(bsd_calls[i].name);
-                if (!fn) break;
-                __atomic_store_n(&bsd_fn[i], fn, __ATOMIC_RELAXED);
-            }
+        int i = find_call(n);
+        if (i >= 0) {
+            void *fn = bsd_fn[i];
             int saved_d_errno = t->d_errno;
             t->d_errno = 0;
             long r;
