@@ -43,6 +43,8 @@ enum cf_type {
     CF_CM_BLOCK_BUFFER, CF_CM_SAMPLE_BUFFER, CF_CM_FORMAT, CF_CM_SIMPLE_QUEUE, CF_CM_CLOCK,
     CF_VT_PIXEL_TRANSFER,
     CF_BAG,
+    /* HIServices regions (carbon/hishape.c) */
+    CF_HISHAPE,
     CF_TYPE_COUNT
 };
 _Static_assert(CF_TYPE_COUNT <= 96, "CF_TYPE_MAX");
