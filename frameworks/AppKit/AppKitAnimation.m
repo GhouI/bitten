@@ -62,6 +62,9 @@ static NSMutableArray<NSAnimationContext *> *stack(void) {
 
 /* The animator proxy is the object itself: setting a property through it
  * sets the property. */
+@implementation NSLayoutConstraint (BittenAnimator)
+- (instancetype)animator { return self; }
+@end
 @implementation NSView (BittenAnimator)
 - (instancetype)animator { return self; }
 - (NSDictionary *)animations { return objc_getAssociatedObject(self, @selector(animations)) ?: @{}; }

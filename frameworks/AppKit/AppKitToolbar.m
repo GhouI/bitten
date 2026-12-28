@@ -228,6 +228,8 @@
     NSMutableArray<NSToolbarItem *> *_items;
     BOOL _visible, _allowsCustomization, _autosaves, _showsBaselineSeparator, _built, _allowsExtensionItems;
     NSToolbarDisplayMode _displayMode;
+    NSToolbarSizeMode _sizeMode;
+    __weak NSWindow *_window;
     NSToolbarItemIdentifier _selected;
     NSSet<NSToolbarItemIdentifier> *_centered;
 }
@@ -310,9 +312,18 @@ static BOOL standard_identifier(NSString *i) {
         if ([_items[i].itemIdentifier isEqualToString:ident]) [self removeItemAtIndex:i];
 }
 - (BOOL)isVisible { return _visible; }
-- (void)setVisible:(BOOL)v { _visible = v; }
+- (void)_bn_setWindow:(NSWindow *)w { _window = w; }
+- (void)setVisible:(BOOL)v {
+    CGFloat before = _window._bn_toolbarHeight;
+    _visible = v;
+    [_window _bn_toolbarChangedFrom:before];
+}
 - (NSToolbarDisplayMode)displayMode { return _displayMode; }
-- (void)setDisplayMode:(NSToolbarDisplayMode)m { _displayMode = m; }
+- (void)setDisplayMode:(NSToolbarDisplayMode)m {
+    CGFloat before = _window._bn_toolbarHeight;
+    _displayMode = m;
+    [_window _bn_toolbarChangedFrom:before];
+}
 - (BOOL)allowsUserCustomization { return _allowsCustomization; }
 - (void)setAllowsUserCustomization:(BOOL)b { _allowsCustomization = b; }
 - (BOOL)allowsExtensionItems { return _allowsExtensionItems; }
@@ -322,7 +333,16 @@ static BOOL standard_identifier(NSString *i) {
 - (BOOL)showsBaselineSeparator { return _showsBaselineSeparator; }
 - (void)setShowsBaselineSeparator:(BOOL)b { _showsBaselineSeparator = b; }
 - (NSToolbarItemIdentifier)selectedItemIdentifier { return _selected; }
-- (void)setSelectedItemIdentifier:(NSToolbarItemIdentifier)i { _selected = [i copy]; }
+- (void)setSelectedItemIdentifier:(NSToolbarItemIdentifier)i {
+    _selected = [i copy];
+    if (_window.isVisible) [_window _bn_scheduleDisplay];
+}
+- (void)_bn_userSelected:(NSToolbarItemIdentifier)i {
+    id<NSToolbarDelegate> d = _delegate;
+    if ([d respondsToSelector:@selector(toolbarSelectableItemIdentifiers:)] &&
+        [[d toolbarSelectableItemIdentifiers:self] containsObject:i])
+        self.selectedItemIdentifier = i;
+}
 - (NSSet<NSToolbarItemIdentifier> *)centeredItemIdentifiers { return _centered ?: [NSSet set]; }
 - (void)setCenteredItemIdentifiers:(NSSet<NSToolbarItemIdentifier> *)s { _centered = [s copy]; }
 - (NSToolbarItemIdentifier)centeredItemIdentifier { return _centered.anyObject; }
@@ -883,10 +903,25 @@ static BOOL standard_identifier(NSString *i) {
 @interface BNToolbarView : NSView
 @property (weak) NSWindow *owner;
 @end
+static NSString *const kSidebarTracking = @"NSToolbarSidebarTrackingSeparatorItemIdentifier";
+static BOOL is_space(NSToolbarItem *i) {
+    NSString *s = i.itemIdentifier;
+    return [s isEqualToString:NSToolbarFlexibleSpaceItemIdentifier] || [s isEqualToString:NSToolbarSpaceItemIdentifier] ||
+           [s isEqualToString:kSidebarTracking] || [s hasPrefix:@"NSToolbar"];
+}
 @implementation BNToolbarView {
     NSArray<NSToolbarItem *> *_shown;
     NSMutableArray<NSView *> *_views;   /* per item: its view, or NSNull for spaces */
     BOOL _fresh;                        /* new items, not validated yet */
+    NSUInteger _fits;                   /* how many items there is room for; the rest are in _more's menu */
+    NSButton *_more;
+}
+/* In the title bar's strip, or under the title bar on its own. */
+- (BOOL)_bn_inTitleBar { return (self.owner.styleMask & NSWindowStyleMaskFullSizeContentView) != 0; }
+- (NSString *)_bn_labelOf:(NSToolbarItem *)item { return self.owner._bn_toolbarShowsLabels && !is_space(item) ? item.label : @""; }
+- (NSDictionary *)_bn_labelAttributes:(BOOL)enabled {
+    return @{NSFontAttributeName : [NSFont systemFontOfSize:11],
+             NSForegroundColorAttributeName : enabled ? [NSColor labelColor] : [NSColor tertiaryLabelColor]};
 }
 - (BOOL)isFlipped { return YES; }
 /* Items validate when they are first shown and after events, never in
@@ -915,12 +950,6 @@ static BOOL standard_identifier(NSString *i) {
             b.needsDisplay = YES;
         }
     }
-}
-static NSString *const kSidebarTracking = @"NSToolbarSidebarTrackingSeparatorItemIdentifier";
-static BOOL is_space(NSToolbarItem *i) {
-    NSString *s = i.itemIdentifier;
-    return [s isEqualToString:NSToolbarFlexibleSpaceItemIdentifier] || [s isEqualToString:NSToolbarSpaceItemIdentifier] ||
-           [s isEqualToString:kSidebarTracking] || [s hasPrefix:@"NSToolbar"];
 }
 - (NSButton *)_bn_buttonFor:(NSToolbarItem *)item tag:(NSInteger)tag {
     NSButton *b = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 28, 24)];
@@ -977,6 +1006,7 @@ static BOOL is_space(NSToolbarItem *i) {
     NSUInteger index = (NSUInteger)sender.tag >> 8, sub = (NSUInteger)sender.tag & 0xFF;
     if (index >= _shown.count) return;
     NSToolbarItem *item = _shown[index];
+    [self.owner.toolbar _bn_userSelected:item.itemIdentifier];
     if ([item isKindOfClass:[NSToolbarItemGroup class]] && sub != 0xFF) {
         NSToolbarItemGroup *g = (NSToolbarItemGroup *)item;
         NSToolbarItem *s = sub < g.subitems.count ? g.subitems[sub] : nil;
@@ -1010,7 +1040,9 @@ static NSSplitView *find_split(NSView *v, int depth) {
     CGFloat h = self.bounds.size.height, gap = 8;
     /* Widths first, then flexible spaces share the rest. */
     NSUInteger n = _shown.count, flex = 0;
-    CGFloat x = 78, fixed = 0;
+    BOOL inTitle = self._bn_inTitleBar, labels = self.owner._bn_toolbarShowsLabels;
+    CGFloat x = inTitle ? 78 : gap, fixed = 0;
+    if (labels) h -= 16;
     CGFloat *widths = calloc(n ? n : 1, sizeof(CGFloat));
     for (NSUInteger i = 0; i < n; i++) {
         NSToolbarItem *item = _shown[i];
@@ -1029,6 +1061,7 @@ static NSSplitView *find_split(NSView *v, int depth) {
             }
             if (item.minSize.width > s.width) s.width = item.minSize.width;
             if (item.maxSize.width > 0 && s.width > item.maxSize.width) s.width = item.maxSize.width;
+            if (labels) s.width = MAX(s.width, ceil([item.label sizeWithAttributes:[self _bn_labelAttributes:YES]].width) + 4);
             widths[i] = s.width;
             fixed += s.width + gap;
         }
@@ -1038,7 +1071,21 @@ static NSSplitView *find_split(NSView *v, int depth) {
     CGFloat start = x;
     for (NSUInteger i = 0; i < n; i++)
         if ([_shown[i].itemIdentifier isEqualToString:kSidebarTracking] && divider > start) start = divider + gap;
-    CGFloat share = flex ? MAX(0, (self.bounds.size.width - gap - start - fixed) / flex) : 0;
+    CGFloat room = self.bounds.size.width - gap - start, used = 0;
+    for (NSUInteger i = 0; i < n; i++)
+        if (_views[i] == (id)[NSNull null]) used += widths[i];
+    CGFloat share = flex ? MAX(0, (room - fixed - used) / flex) : 0;
+    if (!flex && self.owner.toolbarStyle == NSWindowToolbarStylePreference) x += MAX(0, floor((room - fixed - used) / 2));
+    /* What there is no room for goes to a menu at the end. */
+    _fits = n;
+    if (n && fixed + used > room + gap) {
+        CGFloat at = 0;
+        for (_fits = 0; _fits < n; _fits++) {
+            CGFloat w = widths[_fits] + (_views[_fits] == (id)[NSNull null] ? 0 : gap);
+            if (at + w > room - 24) break;
+            at += w;
+        }
+    }
     for (NSUInteger i = 0; i < n; i++) {
         NSToolbarItem *item = _shown[i];
         NSString *ident = item.itemIdentifier;
@@ -1051,6 +1098,7 @@ static NSSplitView *find_split(NSView *v, int depth) {
             continue;
         }
         id v = _views[i];
+        if (v != [NSNull null]) ((NSView *)v).hidden = i >= _fits;
         if (v == [NSNull null]) {
             x += widths[i];
             continue;
@@ -1059,10 +1107,12 @@ static NSSplitView *find_split(NSView *v, int depth) {
         NSSize s = view.fittingSize;
         if (s.height <= 0) s.height = view.frame.size.height;
         s.height = MIN(MAX(s.height, 16), h - 4);
-        view.frame = NSMakeRect(x, floor((h - s.height) / 2), widths[i], s.height);
+        CGFloat w = labels && s.width > 0 ? MIN(MAX(s.width, item.minSize.width), widths[i]) : widths[i];
+        view.frame = NSMakeRect(x + floor((widths[i] - w) / 2), floor((h - s.height) / 2) + (labels ? 2 : 0), w, s.height);
         x += widths[i] + gap;
     }
     free(widths);
+    [self _bn_placeMore];
     if (_fresh) {
         _fresh = NO;
         [self _bn_validateItems];
@@ -1071,7 +1121,66 @@ static NSSplitView *find_split(NSView *v, int depth) {
         if (_views[i] != (id)[NSNull null]) [self _bn_syncEnabled:i];
     [super layout];
 }
+- (void)_bn_placeMore {
+    if (_fits >= _shown.count) {
+        [_more removeFromSuperview];
+        return;
+    }
+    if (!_more) {
+        _more = [NSButton buttonWithTitle:@"\u00BB" target:self action:@selector(_bn_showMore:)];
+        _more.bordered = NO;
+    }
+    if (_more.superview != self) [self addSubview:_more];
+    _more.frame = NSMakeRect(self.bounds.size.width - 24, floor((self.bounds.size.height - 22) / 2), 20, 22);
+}
+- (void)_bn_showMore:(NSButton *)sender {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+    for (NSUInteger i = _fits; i < _shown.count; i++) {
+        NSToolbarItem *item = _shown[i];
+        if (is_space(item)) continue;
+        NSMenuItem *m = [item.menuFormRepresentation copy];
+        if (!m) {
+            m = [[NSMenuItem alloc] initWithTitle:item.label.length ? item.label : item.title ?: @"" action:@selector(_bn_choseMore:) keyEquivalent:@""];
+            m.target = self;
+            m.representedObject = item;
+        }
+        [menu addItem:m];
+    }
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, sender.bounds.size.height) inView:sender];
+}
+- (void)_bn_choseMore:(NSMenuItem *)sender {
+    NSToolbarItem *item = sender.representedObject;
+    [self.owner.toolbar _bn_userSelected:item.itemIdentifier];
+    [item _bn_perform];
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)m { return ![m.representedObject isKindOfClass:[NSToolbarItem class]] || [m.representedObject isEnabled]; }
+- (void)_bn_drawItems {
+    NSString *selected = self.owner.toolbar.selectedItemIdentifier;
+    for (NSUInteger i = 0; i < MIN(_fits, _shown.count); i++) {
+        NSToolbarItem *item = _shown[i];
+        NSView *v = _views[i];
+        if (v == (id)[NSNull null]) continue;
+        NSString *label = [self _bn_labelOf:item];
+        NSDictionary *attrs = [self _bn_labelAttributes:item.isEnabled || item.view];
+        NSSize ts = label.length ? [label sizeWithAttributes:attrs] : NSZeroSize;
+        CGFloat w = MAX(ts.width + 8, v.frame.size.width + 4);
+        if (selected && [item.itemIdentifier isEqualToString:selected]) {
+            [[[NSColor labelColor] colorWithAlphaComponent:0.08] setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMidX(v.frame) - w / 2, 1, w, self.bounds.size.height - 2) xRadius:5 yRadius:5] fill];
+        }
+        if (label.length) [label drawAtPoint:NSMakePoint(NSMidX(v.frame) - ts.width / 2, self.bounds.size.height - 18) withAttributes:attrs];
+    }
+}
 - (void)drawRect:(NSRect)dirty {
+    if (!self._bn_inTitleBar) {
+        [self.window.backgroundColor setFill];
+        NSRectFill(self.bounds);
+        [[NSColor separatorColor] setFill];
+        if (self.owner.titlebarSeparatorStyle != NSTitlebarSeparatorStyleNone)
+            NSRectFillUsingOperation(NSMakeRect(0, self.bounds.size.height - 1, self.bounds.size.width, 1), NSCompositingOperationSourceOver);
+        [self _bn_drawItems];
+        return;
+    }
     /* The title bar's background over the content (scrolled content goes
      * under it, as under macOS's unified title bar): from the sidebar's
      * divider on, the sidebar keeping its own look. */
@@ -1087,15 +1196,29 @@ static NSSplitView *find_split(NSView *v, int depth) {
 
 @implementation NSWindow (BittenToolbarStrip)
 static const char kToolbarViewKey;
-/* A full-size-content window's toolbar items, drawn in its title bar's
- * strip over the content (as macOS's unified title bar shows them beside
- * the window's buttons); nil when there are none to show. */
+- (BOOL)_bn_toolbarShowsLabels {
+    if (self.styleMask & NSWindowStyleMaskFullSizeContentView) return NO;
+    NSToolbarDisplayMode mode = self.toolbar.displayMode;
+    if (mode == NSToolbarDisplayModeIconOnly) return NO;
+    /* the unified styles show labels only when asked to */
+    return mode != NSToolbarDisplayModeDefault || self.toolbarStyle == NSWindowToolbarStyleExpanded ||
+           self.toolbarStyle == NSWindowToolbarStylePreference;
+}
+/* The room a toolbar takes between the title bar and the content; none in
+ * a full-size-content window, whose title bar holds it. */
+- (CGFloat)_bn_toolbarHeight {
+    NSWindowStyleMask m = self.styleMask;
+    if (!(m & NSWindowStyleMaskTitled) || (m & NSWindowStyleMaskFullSizeContentView) || !self.toolbar.isVisible) return 0;
+    return self._bn_toolbarShowsLabels ? 54 : 38;
+}
+/* The view with the toolbar's items: under the title bar, or in a
+ * full-size-content window in the title bar's strip over the content (as
+ * macOS's unified title bar shows them beside the window's buttons). */
 - (NSView *)_bn_toolbarView {
     NSWindowStyleMask m = self.styleMask;
     NSToolbar *t = self.toolbar;
-    if (!(m & NSWindowStyleMaskTitled) || !(m & NSWindowStyleMaskFullSizeContentView) || !t.isVisible ||
-        !t.visibleItems.count)
-        return nil;
+    BOOL full = (m & NSWindowStyleMaskFullSizeContentView) != 0;
+    if (!(m & NSWindowStyleMaskTitled) || !t.isVisible || (full && !t.visibleItems.count)) return nil;
     BNToolbarView *v = objc_getAssociatedObject(self, &kToolbarViewKey);
     if (!v) {
         v = [[BNToolbarView alloc] initWithFrame:NSZeroRect];
@@ -1103,8 +1226,9 @@ static const char kToolbarViewKey;
         objc_setAssociatedObject(self, &kToolbarViewKey, v, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [v _setWindow:self];
     }
-    NSRect content = [self contentRectForFrameRect:self.frame];
-    NSRect f = NSMakeRect(0, content.size.height - 28, content.size.width, 28);
+    NSRect client = self._bn_clientRect;
+    CGFloat h = full ? 28 : self._bn_toolbarHeight;
+    NSRect f = NSMakeRect(0, client.size.height - h, client.size.width, h);
     if (!NSEqualRects(v.frame, f)) v.frame = f;
     [v layout];
     return v;

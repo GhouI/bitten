@@ -12,10 +12,6 @@
 - (NSInteger)type;
 - (NSImage *)patternImage;
 @end
-@interface NSTabView (BittenElsewhere)
-- (NSArray<NSTabViewItem *> *)tabViewItems;
-- (NSRect)contentRect;
-@end
 
 static id kept(id self, SEL key) { return objc_getAssociatedObject(self, key); }
 static void keep(id self, SEL key, id value) { objc_setAssociatedObject(self, key, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
@@ -171,15 +167,6 @@ ROLE(windowFrameColor, separatorColor)
     if ([name isEqualToString:@"NSWindowsMenu"]) NSApp.windowsMenu = self;
     else if ([name isEqualToString:@"NSServicesMenu"]) NSApp.servicesMenu = self;
 }
-@end
-
-@implementation NSToolbar (BittenClassic)
-- (NSUInteger)sizeMode { return [kept(self, @selector(sizeMode)) unsignedIntegerValue]; }
-- (void)setSizeMode:(NSUInteger)mode { keep(self, @selector(sizeMode), @(mode)); }
-@end
-
-@implementation NSTabView (BittenClassic)
-- (NSTabViewItem *)tabViewItemAtPoint:(NSPoint)p { return nil; }
 @end
 
 @implementation NSSearchFieldCell (BittenClassic)

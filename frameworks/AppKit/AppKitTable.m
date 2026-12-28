@@ -159,6 +159,16 @@ NSNotificationName const NSTableViewColumnDidMoveNotification = @"NSTableViewCol
 }
 @end
 
+@interface NSTableView (BittenBindings)
+- (void)_bn_pushSelection;
+- (void)_bn_pushSorting;
+@end
+@interface NSTableColumn (BittenBindings)
+- (NSString *)_bn_boundPath;
+- (id)_bn_boundValueOf:(id)object;
+- (id)_bn_boundContent;
+@end
+
 @interface NSTableView (BittenHeaderClicks)
 - (void)_bn_headerClicked:(NSInteger)column;
 - (void)_bn_tellColumn:(SEL)table outline:(SEL)outline column:(NSInteger)column;
@@ -431,7 +441,7 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
     NSMutableArray<NSTableColumn *> *_columns;
     NSMutableIndexSet *_selection, *_columnSelection;
     NSInteger _lastSelected, _anchor, _count, _clickedRow, _clickedColumn;
-    BOOL _counted, _tiling, _filling, _awaitingFill;
+    BOOL _loading, _counted, _tiling, _filling, _awaitingFill;
     CGFloat *_tops;                     /* where each row starts, when they differ in height; _count + 1 of them */
     NSMutableDictionary<NSNumber *, NSNumber *> *_measured;     /* automatic row heights */
     NSMutableDictionary<NSNumber *, NSTableRowView *> *_rows;
@@ -451,6 +461,7 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
     NSIndexSet *_dragged;
     NSArray *_draggedItems;
     NSString *_typed;
+    id _bound;                          /* the content it is bound to: an array, or an outline's root node */
     NSTimeInterval _typedAt;
 }
 @synthesize cornerView = _cornerView, allowsColumnReordering = _allowsColumnReordering, allowsColumnResizing = _allowsColumnResizing,
@@ -558,8 +569,18 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
 
 /* What the questions about a row name it by: its number, or an outline's item. */
 - (void *)_bn_key:(NSInteger)row { return (void *)row; }
+- (void)_bn_setBoundContent:(id)content {
+    _bound = content;
+    [self _bn_reload];
+}
+- (id)_bn_boundObject:(NSInteger)row {
+    return [_bound isKindOfClass:[NSArray class]] && row >= 0 && row < (NSInteger)[_bound count] ? _bound[(NSUInteger)row] : nil;
+}
+- (NSArray<NSIndexPath *> *)_bn_selectedPaths { return @[]; }
+- (void)_bn_selectPaths:(NSArray<NSIndexPath *> *)paths {}
 - (NSInteger)_bn_countRows {
     id ds = _dataSource;
+    if (_bound) return [_bound isKindOfClass:[NSArray class]] ? (NSInteger)[_bound count] : 0;
     return [ds respondsToSelector:@selector(numberOfRowsInTableView:)]
                ? ((NSInteger (*)(id, SEL, id))objc_msgSend)(ds, @selector(numberOfRowsInTableView:), self) : 0;
 }
@@ -577,13 +598,17 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
 - (id)_bn_valueOf:(NSTableColumn *)c row:(NSInteger)row {
     id ds = _dataSource;
     SEL q = pick(self, @selector(tableView:objectValueForTableColumn:row:), @selector(outlineView:objectValueForTableColumn:byItem:));
+    id object = _bound ? [self _bn_boundObject:row] : nil;
+    if (object && [c _bn_boundPath]) return [c _bn_boundValueOf:object];
+    if (object && (_nibs.count || ![ds respondsToSelector:q])) return object;
     return [ds respondsToSelector:q] ? ((id (*)(id, SEL, id, id, void *))objc_msgSend)(ds, q, self, c, [self _bn_key:row]) : nil;
 }
 - (void)_bn_setValue:(id)v column:(NSTableColumn *)c row:(NSInteger)row {
     id ds = _dataSource;
     SEL q = pick(self, @selector(tableView:setObjectValue:forTableColumn:row:),
                  @selector(outlineView:setObjectValue:forTableColumn:byItem:));
-    if ([ds respondsToSelector:q]) ((void (*)(id, SEL, id, id, id, void *))objc_msgSend)(ds, q, self, v, c, [self _bn_key:row]);
+    if (_bound && [c _bn_boundPath]) [[self _bn_boundObject:row] setValue:v forKeyPath:[c _bn_boundPath]];
+    else if ([ds respondsToSelector:q]) ((void (*)(id, SEL, id, id, id, void *))objc_msgSend)(ds, q, self, v, c, [self _bn_key:row]);
 }
 - (SEL)_bn_viewQuestion {
     return pick(self, @selector(tableView:viewForTableColumn:row:), @selector(outlineView:viewForTableColumn:item:));
@@ -918,8 +943,10 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
     if (!v) return nil;
     v.translatesAutoresizingMaskIntoConstraints = YES;
     SEL value = pick(self, @selector(tableView:objectValueForTableColumn:row:), @selector(outlineView:objectValueForTableColumn:byItem:));
-    if ([v respondsToSelector:@selector(setObjectValue:)] && [ds respondsToSelector:value]) {
-        [(id)v setObjectValue:[self _bn_valueOf:c row:row]];
+    if ([v respondsToSelector:@selector(setObjectValue:)] && (_bound || [ds respondsToSelector:value])) {
+        /* a table bound to its content gives every cell the row's object */
+        BOOL whole = _bound && [self infoForBinding:@"content"];
+        [(id)v setObjectValue:whole ? [self _bn_boundObject:row] : [self _bn_valueOf:c row:row]];
     }
     return v;
 }
@@ -1066,7 +1093,9 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
     [self _bn_endCellEditing:NO];
     [self _bn_dropRowViews];
     [self _bn_forgetRows];
+    _loading = YES;
     [self _bn_pruneSelection];
+    _loading = NO;
     [self tile];
     if (!self.window) [self _bn_fillRows];
 }
@@ -1242,6 +1271,7 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
     BOOL outline = [self isKindOfClass:[NSOutlineView class]];
     [self _bn_post:outline ? NSOutlineViewSelectionDidChangeNotification : NSTableViewSelectionDidChangeNotification
             method:pick(self, @selector(tableViewSelectionDidChange:), @selector(outlineViewSelectionDidChange:)) info:nil];
+    if (!_loading) [self _bn_pushSelection];
     return YES;
 }
 - (void)selectRowIndexes:(NSIndexSet *)indexes byExtendingSelection:(BOOL)extend {
@@ -1501,6 +1531,7 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
         for (id s in old)
             if (![[s valueForKey:@"key"] isEqual:key]) [now addObject:s];
         self.sortDescriptors = now;
+        [self _bn_pushSorting];
     }
     [self _bn_tellColumn:@selector(tableView:didClickTableColumn:) outline:@selector(outlineView:didClickTableColumn:) column:column];
 }
@@ -1611,7 +1642,7 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
     NSTableColumn *c = _columns[(NSUInteger)column];
     NSCell *cell = [self preparedCellAtColumn:column row:row];
     if (!c.isEditable || ![cell isKindOfClass:[NSTextFieldCell class]] || !cell.isEditable) return NO;
-    if (![_dataSource respondsToSelector:pick(self, @selector(tableView:setObjectValue:forTableColumn:row:),
+    if (!(_bound && [c _bn_boundPath]) && ![_dataSource respondsToSelector:pick(self, @selector(tableView:setObjectValue:forTableColumn:row:),
                                               @selector(outlineView:setObjectValue:forTableColumn:byItem:))])
         return NO;
     return [self _bn_ask:pick(self, @selector(tableView:shouldEditTableColumn:row:), @selector(outlineView:shouldEditTableColumn:item:))
@@ -1944,13 +1975,40 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
 
 /* ---- the tree ---- */
 
+- (id)_bn_boundObject:(NSInteger)row { return [_bound isKindOfClass:[NSTreeNode class]] ? [[self itemAtRow:row] representedObject] : nil; }
+- (NSArray<NSIndexPath *> *)_bn_selectedPaths {
+    NSMutableArray *paths = [NSMutableArray array];
+    for (id item in [self _bn_itemsAt:self.selectedRowIndexes])
+        if ([item isKindOfClass:[NSTreeNode class]]) [paths addObject:[item indexPath]];
+    return paths;
+}
+- (void)_bn_selectPaths:(NSArray<NSIndexPath *> *)paths {
+    if (![_bound isKindOfClass:[NSTreeNode class]]) return;
+    NSMutableIndexSet *rows = [NSMutableIndexSet indexSet];
+    for (NSIndexPath *p in paths) {
+        NSTreeNode *n = [_bound descendantNodeAtIndexPath:p];
+        for (NSTreeNode *up = n.parentNode; up && up != _bound; up = up.parentNode)
+            if (![self isItemExpanded:up]) [self expandItem:up];
+        NSInteger row = [self rowForItem:n];
+        if (row >= 0) [rows addIndex:(NSUInteger)row];
+    }
+    [self selectRowIndexes:rows byExtendingSelection:NO];
+}
+- (void)_bn_setBoundContent:(id)content {
+    BOOL same = content && content == _bound;
+    _bound = content;
+    if (same) [self _bn_relist];    /* what stays keeps its views, and stays open */
+    else [self _bn_reload];
+}
 - (NSInteger)numberOfChildrenOfItem:(id)item {
     id ds = _dataSource;
+    if ([_bound isKindOfClass:[NSTreeNode class]]) return (NSInteger)[(item ?: _bound) childNodes].count;
     SEL q = @selector(outlineView:numberOfChildrenOfItem:);
     return [ds respondsToSelector:q] ? ((NSInteger (*)(id, SEL, id, id))objc_msgSend)(ds, q, self, item) : 0;
 }
 - (id)child:(NSInteger)index ofItem:(id)item {
     id ds = _dataSource;
+    if ([_bound isKindOfClass:[NSTreeNode class]]) return [(item ?: _bound) childNodes][(NSUInteger)index];
     SEL q = @selector(outlineView:child:ofItem:);
     return [ds respondsToSelector:q] ? ((id (*)(id, SEL, id, NSInteger, id))objc_msgSend)(ds, q, self, index, item) : nil;
 }
@@ -1965,6 +2023,7 @@ static SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClas
 }
 - (BOOL)isExpandable:(id)item {
     id ds = _dataSource;
+    if ([_bound isKindOfClass:[NSTreeNode class]]) return ![(item ?: _bound) isLeaf];
     SEL q = @selector(outlineView:isItemExpandable:);
     return [ds respondsToSelector:q] ? ((BOOL (*)(id, SEL, id, id))objc_msgSend)(ds, q, self, item) : [self numberOfChildrenOfItem:item] > 0;
 }

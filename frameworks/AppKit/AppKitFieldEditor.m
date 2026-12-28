@@ -198,6 +198,7 @@ static const char kEditor, kSecureEditor, kEndSends, kClip, kGiven;
 }
 - (void)textDidChange:(NSNotification *)n {
     [self _bn_layOutEditor];
+    if ([self _bn_updatesContinuously]) [self _bn_pushBindings];
     [self _bn_tell:@selector(controlTextDidChange:) name:NSControlTextDidChangeNotification info:nil];
 }
 - (BOOL)textShouldEndEditing:(NSText *)editor {
@@ -221,7 +222,10 @@ static const char kEditor, kSecureEditor, kEndSends, kClip, kGiven;
     NSTextView *e = [self _bn_editor];
     if (!e) return;
     NSInteger movement = [n.userInfo[@"NSTextMovement"] integerValue];
-    if (self.isEditable && [self _bn_isEdited]) [self _bn_takeEdited:e.string];
+    if (self.isEditable && [self _bn_isEdited]) {
+        [self _bn_takeEdited:e.string];
+        [self _bn_pushBindings];
+    }
     [self _bn_tell:@selector(controlTextDidEndEditing:) name:NSControlTextDidEndEditingNotification
               info:@{@"NSTextMovement" : @(movement)}];
     [self _bn_removeEditor];

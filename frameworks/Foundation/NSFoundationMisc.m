@@ -524,6 +524,33 @@ NSString *const NSProgressKindFile = @"NSProgressKindFile";
 - (id)reverseTransformedValue:(id)value;
 @end
 
+@interface BNNegateBoolean : NSValueTransformer
+@end
+@implementation BNNegateBoolean
++ (Class)transformedValueClass { return [NSNumber class]; }
+- (id)transformedValue:(id)value { return @(![value boolValue]); }
+@end
+@interface BNIsNil : NSValueTransformer
+@end
+@implementation BNIsNil
++ (Class)transformedValueClass { return [NSNumber class]; }
++ (BOOL)allowsReverseTransformation { return NO; }
+- (id)transformedValue:(id)value { return @(value == nil); }
+@end
+@interface BNIsNotNil : BNIsNil
+@end
+@implementation BNIsNotNil
+- (id)transformedValue:(id)value { return @(value != nil); }
+@end
+@interface BNUnarchiveFromData : NSValueTransformer
+@end
+@implementation BNUnarchiveFromData
+- (id)transformedValue:(id)value {
+    return [value isKindOfClass:[NSData class]] ? [NSKeyedUnarchiver unarchiveObjectWithData:value] : nil;
+}
+- (id)reverseTransformedValue:(id)value { return value ? [NSKeyedArchiver archivedDataWithRootObject:value] : nil; }
+@end
+
 @implementation NSValueTransformer
 static NSMutableDictionary<NSString *, NSValueTransformer *> *vt_registry;
 + (void)setValueTransformer:(NSValueTransformer *)transformer forName:(NSString *)name {
@@ -536,7 +563,14 @@ static NSMutableDictionary<NSString *, NSValueTransformer *> *vt_registry;
     if (!name) return nil;
     NSValueTransformer *vt = vt_registry[name];
     if (!vt) {
-        Class cls = NSClassFromString(name);
+        Class cls = [name isEqualToString:NSNegateBooleanTransformerName] ? [BNNegateBoolean class]
+                    : [name isEqualToString:NSIsNilTransformerName]       ? [BNIsNil class]
+                    : [name isEqualToString:NSIsNotNilTransformerName]    ? [BNIsNotNil class]
+                    : [name isEqualToString:NSUnarchiveFromDataTransformerName] ||
+                              [name isEqualToString:NSKeyedUnarchiveFromDataTransformerName] ||
+                              [name isEqualToString:NSSecureUnarchiveFromDataTransformerName]
+                        ? [BNUnarchiveFromData class]
+                        : NSClassFromString(name);
         if (cls && [cls isSubclassOfClass:[NSValueTransformer class]]) {
             vt = [[cls alloc] init];
             if (vt) [self setValueTransformer:vt forName:name];
@@ -548,9 +582,9 @@ static NSMutableDictionary<NSString *, NSValueTransformer *> *vt_registry;
     return vt_registry ? vt_registry.allKeys : @[];
 }
 + (Class)transformedValueClass { return [NSObject class]; }
-+ (BOOL)allowsReverseTransformation { return NO; }
++ (BOOL)allowsReverseTransformation { return YES; }
 - (id)transformedValue:(id)value { return value; }
-- (id)reverseTransformedValue:(id)value { return value; }
+- (id)reverseTransformedValue:(id)value { return [self transformedValue:value]; }
 @end
 
 @interface NSFileAccessIntent : NSObject
@@ -783,6 +817,7 @@ static NSMutableDictionary<NSString *, NSValueTransformer *> *vt_registry;
 - (void)invalidate {}
 @end
 
+NSString *const NSUserNotificationDefaultSoundName = @"DefaultSoundName";
 @interface NSUserNotification : NSObject
 @property (copy) NSString *title;
 @property (copy) NSString *subtitle;
@@ -790,6 +825,9 @@ static NSMutableDictionary<NSString *, NSValueTransformer *> *vt_registry;
 @property (copy) NSString *identifier;
 @property (copy) NSDictionary *userInfo;
 @property (copy) NSString *soundName;
+@property BOOL hasActionButton;
+@property (copy) NSString *actionButtonTitle, *otherButtonTitle;
+@property (copy) NSDate *deliveryDate;
 @end
 @implementation NSUserNotification
 @end

@@ -703,6 +703,59 @@ static int glyph(struct pen *p, const struct sym *s) {
         for (int k = 0; k < waves && k < 3; k++) arc(p, 0.44, 0.5, 0.16 + 0.13 * k, -0.75, 0.75, false);
         return 1;
     }
+    if (!strcmp(b, "film")) {
+        box(p, 0.08, 0.18, 0.84, 0.64, 0.06);
+        seg(p, 0.26, 0.18, 0.26, 0.82);
+        seg(p, 0.74, 0.18, 0.74, 0.82);
+        seg(p, 0.26, 0.5, 0.74, 0.5);
+        for (int k = 1; k < 4; k++) {
+            seg(p, 0.08, 0.18 + 0.16 * k, 0.26, 0.18 + 0.16 * k);
+            seg(p, 0.74, 0.18 + 0.16 * k, 0.92, 0.18 + 0.16 * k);
+        }
+        return 1;
+    }
+    if (!strcmp(b, "photo") || !strcmp(b, "photo.stack") || !strcmp(b, "photo.badge.plus")) {
+        BOOL stack = !strcmp(b, "photo.stack");
+        CGFloat top = stack ? 0.34 : 0.2;
+        if (stack) {
+            seg(p, 0.22, 0.1, 0.78, 0.1);
+            seg(p, 0.15, 0.22, 0.85, 0.22);
+        }
+        box(p, 0.08, top, 0.84, 0.84 - top, 0.08);
+        dot(p, 0.3, top + 0.16, 0.06);
+        mv(p, 0.12, 0.76);
+        ln(p, 0.36, 0.56);
+        ln(p, 0.5, 0.68);
+        ln(p, 0.66, 0.48);
+        ln(p, 0.88, 0.7);
+        if (!strcmp(b, "photo.badge.plus")) {
+            seg(p, 0.82, 0.02, 0.82, 0.3);
+            seg(p, 0.68, 0.16, 0.96, 0.16);
+        }
+        return 1;
+    }
+    if (!strcmp(b, "text.viewfinder")) {
+        for (int k = 0; k < 4; k++) {
+            CGFloat x = k & 1 ? 0.9 : 0.1, y = k & 2 ? 0.9 : 0.1, dx = k & 1 ? -0.18 : 0.18, dy = k & 2 ? -0.18 : 0.18;
+            mv(p, x + dx, y);
+            ln(p, x, y);
+            ln(p, x, y + dy);
+        }
+        seg(p, 0.28, 0.36, 0.72, 0.36);
+        seg(p, 0.28, 0.5, 0.72, 0.5);
+        seg(p, 0.28, 0.64, 0.56, 0.64);
+        return 1;
+    }
+    if (!strcmp(b, "slider.horizontal.3")) {
+        const CGFloat at[3] = {0.66, 0.34, 0.58};
+        for (int k = 0; k < 3; k++) {
+            CGFloat y = 0.22 + 0.28 * k;
+            seg(p, 0.1, y, at[k] - 0.08, y);
+            seg(p, at[k] + 0.08, y, 0.9, y);
+            ring(p, at[k], y, 0.08);
+        }
+        return 1;
+    }
     if (!strcmp(b, "eye")) {
         mv(p, 0.06, 0.5);
         CGPathAddQuadCurveToPoint(p->stroke, &p->m, 0.5, 0.1, 0.94, 0.5);

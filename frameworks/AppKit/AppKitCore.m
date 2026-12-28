@@ -696,8 +696,19 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
     r.size.height -= bn_title_bar_height(style);
     return r;
 }
-- (NSRect)frameRectForContentRect:(NSRect)r { return [[self class] frameRectForContentRect:r styleMask:_styleMask]; }
-- (NSRect)contentRectForFrameRect:(NSRect)r { return [[self class] contentRectForFrameRect:r styleMask:_styleMask]; }
+/* A window's own content also leaves room for its toolbar, which stands
+ * between the title bar and the content. What the display shows (below the
+ * title bar it draws) is the client area: the toolbar and the content. */
+- (NSRect)frameRectForContentRect:(NSRect)r {
+    r.size.height += self._bn_toolbarHeight;
+    return [[self class] frameRectForContentRect:r styleMask:_styleMask];
+}
+- (NSRect)contentRectForFrameRect:(NSRect)r {
+    r = [[self class] contentRectForFrameRect:r styleMask:_styleMask];
+    r.size.height = MAX(0, r.size.height - self._bn_toolbarHeight);
+    return r;
+}
+- (NSRect)_bn_clientRect { return [[self class] contentRectForFrameRect:_frame styleMask:_styleMask]; }
 - (NSView *)contentView { return _contentView; }
 - (void)setContentView:(NSView *)view {
     NSView *old = _contentView;

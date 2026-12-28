@@ -388,25 +388,6 @@ static const char kSegmentItems;
     return self;
 }
 @end
-@implementation NSTabView (BittenNibCoding)
-- (instancetype)initWithCoder:(NSCoder *)c {
-    if (!(self = [super initWithCoder:c])) return nil;
-    NSFont *font = decode(c, @"NSFont", [NSFont class]);
-    if (font) self.font = font;
-    self.allowsTruncatedLabels = [c decodeBoolForKey:@"NSAllowTruncatedLabels"];
-    self.drawsBackground = [c decodeBoolForKey:@"NSDrawsBackground"];
-    self.tabViewType = ([c decodeIntForKey:@"NSTvFlags"] & 0x7);
-    /* the selected item's view is a subview of the nib's too: selecting
-     * the item puts it back */
-    for (NSView *v in [self.subviews copy]) [v removeFromSuperview];
-    for (id item in decode(c, @"NSTabViewItems", [NSArray class]))
-        if ([item isKindOfClass:[NSTabViewItem class]]) [self addTabViewItem:item];
-    id selected = [c decodeObjectForKey:@"NSSelectedTabViewItem"];
-    if ([selected isKindOfClass:[NSTabViewItem class]]) [self selectTabViewItem:selected];
-    return self;
-}
-@end
-
 @interface NSStackViewContainer : NSObject {
   @public
     NSArray *views;

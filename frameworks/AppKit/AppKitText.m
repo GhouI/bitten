@@ -277,6 +277,7 @@ static void draw_styled(NSAttributedString *s, NSRect rect) {
 }
 - (void)setAttributedStringValue:(NSAttributedString *)a { self.stringValue = a.string ?: @""; }
 - (BOOL)sendAction:(SEL)action to:(id)target {
+    if (![self isKindOfClass:[NSTextField class]] && ![self isKindOfClass:[NSTableView class]]) [self _bn_pushBindings];
     return action ? [NSApp sendAction:action to:target from:self] : NO;
 }
 - (void)sizeToFit {
