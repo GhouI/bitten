@@ -303,19 +303,19 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
 - (BOOL)supportsFamily:(MTLGPUFamily)f { return f == MTLGPUFamilyMac1 || f == MTLGPUFamilyMac2 || f == MTLGPUFamilyCommon1 ||
                                                 f == MTLGPUFamilyCommon2 || f == MTLGPUFamilyCommon3; }
 - (BOOL)supportsFeatureSet:(NSUInteger)f { return YES; }
-- (BOOL)supports32BitFloatFiltering { return YES; }
+- (BOOL)supports32BitFloatFiltering { return NO; }
 - (BOOL)supports32BitMSAA { return NO; }
 - (BOOL)supportsBCTextureCompression { return NO; }
-- (BOOL)supportsQueryTextureLOD { return YES; }
+- (BOOL)supportsQueryTextureLOD { return NO; }
 - (BOOL)supportsPullModelInterpolation { return NO; }
-- (BOOL)supportsTextureSampleCount:(NSUInteger)c { return c == 1 || c == 2 || c == 4 || c == 8; }
+- (BOOL)supportsTextureSampleCount:(NSUInteger)c { return c == 1; }
 - (BOOL)areRasterOrderGroupsSupported { return NO; }
 - (BOOL)isDepth24Stencil8PixelFormatSupported { return NO; }
-- (BOOL)supportsShaderBarycentricCoordinates { return YES; }
+- (BOOL)supportsShaderBarycentricCoordinates { return NO; }
 - (BOOL)areProgrammableSamplePositionsSupported { return NO; }
-- (MTLArgumentBuffersTier)argumentBuffersSupport { return MTLArgumentBuffersTier2; }
+- (MTLArgumentBuffersTier)argumentBuffersSupport { return MTLArgumentBuffersTier1; }
 - (NSUInteger)maxArgumentBufferSamplerCount { return 1024; }
-- (MTLReadWriteTextureTier)readWriteTextureSupport { return MTLReadWriteTextureTier2; }
+- (MTLReadWriteTextureTier)readWriteTextureSupport { return MTLReadWriteTextureTierNone; }
 - (NSUInteger)sparseTileSizeInBytes { return 0; }
 - (BOOL)supportsCounterSampling:(NSUInteger)point { return NO; }
 - (NSArray *)counterSets { return @[]; }

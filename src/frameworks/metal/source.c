@@ -61,10 +61,14 @@ struct bn_metal_lib *bitten_metal_compile(const char *source, size_t len, const 
         return NULL;
     }
     char root[PATH_MAX], name[80], dir[PATH_MAX + 96], so[PATH_MAX + 128];
-    const char *args[56] = {tool, "@input", "@out", root, bn_metal_clang()};
+    const char *args[256] = {tool, "@input", "@out", root, bn_metal_clang()};
     int n = 5;
     uint64_t h = bn_metal_hash(tool_hash, source, len);
-    for (; defines && *defines && n < 55; defines++) {
+    for (; defines && *defines; defines++) {
+        if (n == sizeof args / sizeof args[0] - 1) {
+            snprintf(why, whylen, "more than %d preprocessor macros", n - 5);
+            return NULL;
+        }
         args[n++] = *defines;
         h = bn_metal_hash(h, *defines, strlen(*defines) + 1);
     }
