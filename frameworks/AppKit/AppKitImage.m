@@ -66,6 +66,7 @@ void bn_draw_symbol(CGContextRef c, const char *name, double x, double y, double
 
 static NSMutableDictionary<NSString *, NSImage *> *named_images;
 
+NSImage *bn_program_icon(void); /* AppKitFileIcons.m */
 @implementation NSImage {
     NSSize _size;
     BOOL _template;
@@ -198,6 +199,7 @@ static NSMutableSet<NSString *> *missing_images;
     if (!name) return nil;
     NSImage *cached = named_images[name];
     if (cached) return cached;
+    if ([name isEqualToString:NSImageNameApplicationIcon]) return NSApp ? NSApp.applicationIconImage : bn_program_icon();
     if ([missing_images containsObject:name]) return nil;
     NSBundle *b = [NSBundle mainBundle];
     NSString *path = nil;
