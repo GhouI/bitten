@@ -61,6 +61,17 @@ static struct dispatch_queue main_queue = {
     .object = DISPATCH_STATIC_OBJECT(DISPATCH_QUEUE), .label = "com.apple.main-thread",
     .qos = 0x21, .autorelease = AUTORELEASE_WORK_ITEM,
 };
+/* The main run loop's own work (timers, sources, performed selectors,
+ * window events). It runs on the main thread like the main queue's blocks,
+ * but is no block of that queue: a run loop started from it still runs more
+ * of it and the main queue's blocks, and one started from a main queue block
+ * runs it too, though never another main queue block. */
+static struct dispatch_queue runloop_queue = {
+    .object = DISPATCH_STATIC_OBJECT(DISPATCH_QUEUE), .label = "com.apple.main-thread",
+    .qos = 0x21, .autorelease = AUTORELEASE_WORK_ITEM, .concurrent = true,
+};
+static struct dispatch_queue *get_runloop_queue(void) { return &runloop_queue; }
+DX_EXPORT("__bn_dispatch_runloop_queue", get_runloop_queue);
 static struct dispatch_queue global_queues[] = {
     { .object = DISPATCH_STATIC_OBJECT(DISPATCH_QUEUE), .label = "com.apple.root.user-interactive-qos",
       .qos = 0x21, .concurrent = true },
@@ -235,6 +246,7 @@ __attribute__((constructor(102))) static void init_queue_classes(void) {
     dispatch_object_class("OS_dispatch_object", NULL);
     dispatch_object_class("OS_dispatch_queue", "OS_dispatch_object");
     main_queue.object.isa = dispatch_object_class("OS_dispatch_queue_main", "OS_dispatch_queue");
+    runloop_queue.object.isa = main_queue.object.isa;
     for (size_t i = 0; i < sizeof global_queues / sizeof *global_queues; ++i)
         global_queues[i].object.isa = dispatch_object_class("OS_dispatch_queue_global", "OS_dispatch_queue");
     concurrent_attr.object.isa = dispatch_object_class("OS_dispatch_queue_attr", "OS_dispatch_object");
@@ -263,7 +275,7 @@ static bool task_can_run(struct dispatch_queue *origin, struct dispatch_task *ta
         if (q->suspended || q->inactive || q->barrier_running || (!q->concurrent && q->running))
             return false;
         if (q->head && q->head->barrier && q->head->order < task->order) return false;
-        if (q == &main_queue) uses_main = true;
+        if (q == &main_queue || q == &runloop_queue) uses_main = true;
     }
     return uses_main == main;
 }
@@ -337,7 +349,9 @@ static void run_task(struct dispatch_queue **slot) {
     scheduler_wake();
     pthread_mutex_unlock(&scheduler_lock);
 
-    current_execution = &run;
+    /* On the main thread with no queue's block running, the main queue is the
+     * current one. */
+    current_execution = run.chain[run.count - 1] == &runloop_queue ? NULL : &run;
     unsigned autorelease = AUTORELEASE_INHERIT;
     for (size_t i = 0; i < run.count && !autorelease; ++i)
         autorelease = run.chain[i]->autorelease;
@@ -845,12 +859,15 @@ int dx_dispatch_main_fd(void) {
     return main_fd;
 }
 
-void dx_dispatch_main_drain(void) {
+/* Runs everything ready on the main queue; how many tasks that was. */
+int dx_dispatch_main_drain(void) {
+    int ran = 0;
     ensure_scheduler();
     pthread_mutex_lock(&scheduler_lock);
     struct dispatch_queue **slot;
     while ((slot = select_queue(true))) {
         run_task(slot);
+        ran++;
         pthread_mutex_lock(&scheduler_lock);
     }
     if (main_signaled) {
@@ -860,7 +877,11 @@ void dx_dispatch_main_drain(void) {
         main_signaled = false;
     }
     pthread_mutex_unlock(&scheduler_lock);
+    return ran;
 }
+/* The same for Foundation's run loop, which reports whether it handled
+ * anything. */
+DX_EXPORT("__bn_dispatch_main_drain", dx_dispatch_main_drain);
 
 static void d__dispatch_main_queue_callback_4CF(void *unused) {
     (void)unused;

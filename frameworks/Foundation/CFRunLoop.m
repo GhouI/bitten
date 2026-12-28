@@ -4,7 +4,7 @@
  * threads' run loops have no sources of their own. Also the CF constants
  * programs import through Foundation (bundle keys, the shared booleans and
  * empty collections' objects). */
-#import <Foundation/Foundation.h>
+#import "FoundationInternal.h"
 #import <objc/runtime.h>
 #include <math.h>
 #include <stdatomic.h>
@@ -195,16 +195,17 @@ void CFRunLoopAddCommonMode(CFRunLoopRef rl, CFRunLoopMode mode) {
         dispatch_source_perform(s);
 }
 
-void CFRunLoopRun(void) { [[NSRunLoop currentRunLoop] run]; }
+void CFRunLoopRun(void) {
+    while ([[NSRunLoop currentRunLoop] _bn_runMode:NSDefaultRunLoopMode until:[NSDate distantFuture] once:NO] !=
+           kCFRunLoopRunStopped) {}
+}
 CFRunLoopRunResult CFRunLoopRunInMode(CFRunLoopMode mode, CFTimeInterval seconds, Boolean returnAfterSourceHandled) {
     NSString *m = (__bridge NSString *)mode ?: NSDefaultRunLoopMode;
-    [[NSRunLoop currentRunLoop] runMode:m beforeDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
-    return returnAfterSourceHandled ? kCFRunLoopRunHandledSource : kCFRunLoopRunTimedOut;
+    NSDate *limit = seconds > 0 ? [NSDate dateWithTimeIntervalSinceNow:seconds] : nil;
+    return [[NSRunLoop currentRunLoop] _bn_runMode:m until:limit once:returnAfterSourceHandled];
 }
-void CFRunLoopStop(CFRunLoopRef rl) {}
-void CFRunLoopWakeUp(CFRunLoopRef rl) {
-    if ((__bridge NSRunLoop *)rl == [NSRunLoop mainRunLoop]) dispatch_async(dispatch_get_main_queue(), ^{});
-}
+void CFRunLoopStop(CFRunLoopRef rl) { [(__bridge NSRunLoop *)rl _bn_stop]; }
+void CFRunLoopWakeUp(CFRunLoopRef rl) { [(__bridge NSRunLoop *)rl _bn_wake]; }
 Boolean CFRunLoopIsWaiting(CFRunLoopRef rl) {
     return NO;
 }
@@ -322,11 +323,12 @@ Boolean CFRunLoopObserverIsValid(CFRunLoopObserverRef observer) {
     if (delta > 315360000.0) return; /* distantFuture (>10 years): wait until rescheduled */
     if (delta < 0) delta = 0;
     uint64_t gen = ++_gen;
-    dispatch_source_t s = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_t s = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _bn_dispatch_runloop_queue());
     uint64_t interval_ns = _interval > 0 ? (uint64_t)(_interval * 1e9) : DISPATCH_TIME_FOREVER;
     dispatch_source_set_timer(s, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delta * 1e9)), interval_ns, 0);
     __weak __NSCFRunLoopTimer *weakSelf = self;
     dispatch_source_set_event_handler(s, ^{
+        _bn_runloop_note_nonsource();
         __NSCFRunLoopTimer *strong = weakSelf;
         if (!strong) return;
         NSRunLoop *loop = [NSRunLoop mainRunLoop];
@@ -509,6 +511,7 @@ static void source_perform(__NSCFRunLoopSource *s) {
         if (!atomic_exchange(&s->_signaled, false)) return;
         fn = s->_perform;
         info = s->_info;
+        _bn_runloop_sources++;
     }
     if (fn) fn(info);
 }
@@ -523,7 +526,10 @@ static void deliver_pending_sources(void) {
 }
 
 static void dispatch_source_perform(__NSCFRunLoopSource *s) {
-    dispatch_async(dispatch_get_main_queue(), ^{ source_perform(s); });
+    dispatch_async(_bn_dispatch_runloop_queue(), ^{
+        _bn_runloop_note_nonsource(); /* source_perform counts what it performs */
+        source_perform(s);
+    });
 }
 
 CFRunLoopSourceRef CFRunLoopSourceCreate(CFAllocatorRef allocator, CFIndex order, CFRunLoopSourceContext *context) {

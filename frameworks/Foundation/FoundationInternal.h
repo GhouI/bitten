@@ -15,6 +15,17 @@ CFStringEncoding BNCFEncoding(NSStringEncoding encoding);
 
 static inline CFStringRef CFS(NSString *s) { return (__bridge CFStringRef)s; }
 
+/* Run loop internals shared by NSRunLoop.m and CFRunLoop.m. The main run
+ * loop's own work goes to a queue beside the main one (dispatch/queue.c). */
+dispatch_queue_t _bn_dispatch_runloop_queue(void);
+extern int _bn_runloop_nonsources, _bn_runloop_sources;
+void _bn_runloop_note_nonsource(void);
+@interface NSRunLoop (BittenRunLoop)
+- (CFRunLoopRunResult)_bn_runMode:(NSRunLoopMode)mode until:(NSDate *)limit once:(BOOL)once;
+- (void)_bn_stop;
+- (void)_bn_wake;
+@end
+
 #include <errno.h>
 void *BNReadFile(const char *path, size_t *length);
 BOOL BNWriteFile(const char *path, const void *bytes, size_t length, BOOL atomically);
