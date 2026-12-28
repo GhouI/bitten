@@ -1,9 +1,9 @@
 /* NSTimeZone, NSFormatter, NSISO8601DateFormatter and NSListFormatter,
  * the Objective-C counterparts of TimeZone, ISO8601FormatStyle and
  * ListFormatStyle (swift/TimeZone.swift, swift/ISO8601FormatStyle.swift and
- * swift/ListFormatStyle.swift), with the same rules: named zones read their transitions from /usr/share/zoneinfo
- * (TZif), the current zone is TZ or /etc/localtime's target; lists are
- * joined the en_US way ("a, b, and c"). */
+ * swift/ListFormatStyle.swift), with the same rules: named zones read their
+ * transitions from /usr/share/zoneinfo (TZif), the current zone is TZ or
+ * /etc/localtime's target; lists are joined the en_US way ("a, b, and c"). */
 #import <Foundation/Foundation.h>
 #include <ctype.h>
 #include <math.h>
