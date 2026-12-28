@@ -38,6 +38,7 @@ static void *(*p_pa_simple_new)(const char *, const char *, int, const char *, c
 static int (*p_pa_simple_write)(void *, const void *, size_t, int *);
 static int (*p_pa_simple_drain)(void *, int *);
 static void (*p_pa_simple_free)(void *);
+static int (*p_pa_simple_read)(void *, void *, size_t, int *);
 
 static bool pa_load(void) {
     pthread_mutex_lock(&pa_lock);
@@ -49,6 +50,7 @@ static bool pa_load(void) {
             p_pa_simple_write = dlsym(pa_lib, "pa_simple_write");
             p_pa_simple_drain = dlsym(pa_lib, "pa_simple_drain");
             p_pa_simple_free = dlsym(pa_lib, "pa_simple_free");
+            p_pa_simple_read = dlsym(pa_lib, "pa_simple_read");
         }
     }
     bool ok = p_pa_simple_new && p_pa_simple_write && p_pa_simple_drain && p_pa_simple_free;
@@ -72,6 +74,7 @@ enum {
 
     kAudioObjectSystemObject = 1,
     kBittenOutputDeviceID    = 2,
+    kBittenInputDeviceID     = 4,
 };
 
 typedef struct {
@@ -149,11 +152,64 @@ static size_t pa_bytes_per_sample(int fmt) {
     return fmt == PA_SAMPLE_S16LE ? 2 : 4;
 }
 
-static void *pa_open_playback(const char *stream_name, const pa_sample_spec *ss) {
+/* Buffers of about 90 ms: PulseAudio's own default is 2 s. */
+typedef struct { uint32_t maxlength, tlength, prebuf, minreq, fragsize; } pa_buffer_attr;
+static void *pa_open(int direction, const char *stream_name, const pa_sample_spec *ss, uint32_t frames) {
     if (getenv("BITTEN_AUDIO_NULL")) return NULL;
     if (!pa_load()) return NULL;
+    const uint32_t frame = ss->channels * (uint32_t)pa_bytes_per_sample(ss->format), any = UINT32_MAX;
+    const pa_buffer_attr attr = {any, ss->rate * 9 / 100 * frame, any, any, frames * frame};
     int err = 0;
-    return p_pa_simple_new(NULL, "Bitten", PA_STREAM_PLAYBACK, NULL, stream_name, ss, NULL, NULL, &err);
+    return p_pa_simple_new(NULL, "Bitten", direction, NULL, stream_name, ss, NULL, &attr, &err);
+}
+static void *pa_open_playback(const char *stream_name, const pa_sample_spec *ss) {
+    return pa_open(PA_STREAM_PLAYBACK, stream_name, ss, 512);
+}
+
+/* Whether the sound server has something to record from. It is asked once,
+ * without opening a stream. BITTEN_AUDIO_NULL=input gives a silent device. */
+struct pa_server_info { const char *user, *host, *version, *name; pa_sample_spec spec; const char *sink, *source; };
+static bool input_present;
+static void got_server_info(void *context, const struct pa_server_info *info, void *done) {
+    (void)context;
+    input_present = info && info->source && *info->source;
+    *(bool *)done = true;
+}
+static void find_input(void) {
+    const char *null = getenv("BITTEN_AUDIO_NULL");
+    if (null) {
+        input_present = !strcmp(null, "input");
+        return;
+    }
+    if (!pa_load() || !p_pa_simple_read) return;
+    void *lib = dlopen("libpulse.so.0", RTLD_LAZY | RTLD_LOCAL);
+    if (!lib) return;
+    void *(*loop_new)(void) = dlsym(lib, "pa_mainloop_new"), *(*loop_api)(void *) = dlsym(lib, "pa_mainloop_get_api");
+    int (*iterate)(void *, int, int *) = dlsym(lib, "pa_mainloop_iterate");
+    void (*loop_free)(void *) = dlsym(lib, "pa_mainloop_free"), (*disconnect)(void *) = dlsym(lib, "pa_context_disconnect");
+    void (*unref)(void *) = dlsym(lib, "pa_context_unref"), (*op_unref)(void *) = dlsym(lib, "pa_operation_unref");
+    void *(*context_new)(void *, const char *) = dlsym(lib, "pa_context_new");
+    int (*connect)(void *, const char *, int, const void *) = dlsym(lib, "pa_context_connect"), (*state)(void *) = dlsym(lib, "pa_context_get_state");
+    void *(*server_info)(void *, void *, void *) = dlsym(lib, "pa_context_get_server_info");
+    if (!loop_new || !loop_api || !iterate || !loop_free || !disconnect || !unref || !op_unref || !context_new || !connect || !state || !server_info) return;
+    void *loop = loop_new(), *context = loop ? context_new(loop_api(loop), "Bitten") : NULL;
+    if (context && connect(context, NULL, 1 /* do not start a server */, NULL) >= 0) {
+        enum { READY = 4, FAILED = 5 };
+        bool done = false;
+        int at;
+        while ((at = state(context)) < READY && iterate(loop, 1, NULL) >= 0) {}
+        void *op = at == READY ? server_info(context, got_server_info, &done) : NULL;
+        while (op && !done && state(context) < FAILED && iterate(loop, 1, NULL) >= 0) {}
+        if (op) op_unref(op);
+        disconnect(context);
+    }
+    if (context) unref(context);
+    if (loop) loop_free(loop);
+}
+static bool have_input(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, find_input);
+    return input_present;
 }
 
 /* ---- CoreAudio HAL (AudioObject*) ----------------------------------------- */
@@ -163,7 +219,8 @@ static uint32_t hal_mute = 0;
 static double hal_rate = 48000.0;
 
 #define OUTPUT_UID "BittenDefaultOutput"
-enum { kBittenOutputStreamID = 3, UnknownProperty = FOURCC('w', 'h', 'o', '?'), BadObject = FOURCC('!', 'o', 'b', 'j') };
+#define INPUT_UID "BittenDefaultInput"
+enum { kBittenOutputStreamID = 3, kBittenInputStreamID = 5, UnknownProperty = FOURCC('w', 'h', 'o', '?'), BadObject = FOURCC('!', 'o', 'b', 'j') };
 typedef struct { double mMinimum, mMaximum; } AudioValueRange;
 
 static AudioStreamBasicDescription hal_format(void) {
@@ -173,13 +230,21 @@ static AudioStreamBasicDescription hal_format(void) {
  * Strings are CF constants, so a caller that releases one does no harm. */
 static int hal_value(uint32_t obj, const AudioObjectPropertyAddress *addr, uint8_t out[64]) {
 #define GIVE(type, ...) do { type v = __VA_ARGS__; memcpy(out, &v, sizeof v); return sizeof v; } while (0)
-    const bool input = addr->mScope == FOURCC('i', 'n', 'p', 't');
+    const bool mic = obj == kBittenInputDeviceID || obj == kBittenInputStreamID;
+    /* the side the device does not have */
+    const bool other = addr->mScope == (mic ? FOURCC('o', 'u', 't', 'p') : FOURCC('i', 'n', 'p', 't'));
+    if (mic && !have_input()) return -1;
     if (obj == kAudioObjectSystemObject) {
         switch (addr->mSelector) {
-        case FOURCC('d', 'O', 'u', 't'): case FOURCC('s', 'O', 'u', 't'): case FOURCC('d', 'e', 'v', '#'): GIVE(uint32_t, kBittenOutputDeviceID);
-        case FOURCC('d', 'I', 'n', ' '): GIVE(uint32_t, 0); /* there is no input device */
+        case FOURCC('d', 'O', 'u', 't'): case FOURCC('s', 'O', 'u', 't'): GIVE(uint32_t, kBittenOutputDeviceID);
+        case FOURCC('d', 'I', 'n', ' '): GIVE(uint32_t, have_input() ? kBittenInputDeviceID : 0);
+        case FOURCC('d', 'e', 'v', '#'): {
+            const uint32_t devices[] = {kBittenOutputDeviceID, kBittenInputDeviceID};
+            memcpy(out, devices, sizeof devices);
+            return have_input() ? 8 : 4;
         }
-    } else if (obj == kBittenOutputDeviceID) {
+        }
+    } else if (obj == kBittenOutputDeviceID || obj == kBittenInputDeviceID) {
         switch (addr->mSelector) {
         case FOURCC('n', 's', 'r', 't'): GIVE(double, hal_rate);
         case FOURCC('n', 's', 'r', '#'): {
@@ -189,24 +254,25 @@ static int hal_value(uint32_t obj, const AudioObjectPropertyAddress *addr, uint8
         }
         case FOURCC('l', 'i', 'v', 'n'): GIVE(uint32_t, 1);
         case FOURCC('g', 'o', 'i', 'n'): case FOURCC('g', 'o', 'n', 'e'): case FOURCC('l', 't', 'n', 'c'): case FOURCC('s', 'a', 'f', 't'): GIVE(uint32_t, 0);
-        case FOURCC('v', 'o', 'l', 'm'): if (input) return -1; GIVE(float, hal_volume);
-        case FOURCC('m', 'u', 't', 'e'): if (input) return -1; GIVE(uint32_t, hal_mute);
+        case FOURCC('v', 'o', 'l', 'm'): if (other || mic) return -1; GIVE(float, hal_volume);
+        case FOURCC('m', 'u', 't', 'e'): if (other || mic) return -1; GIVE(uint32_t, hal_mute);
         case FOURCC('f', 's', 'i', 'z'): GIVE(uint32_t, 512);
         case FOURCC('f', 's', 'z', '#'): GIVE(AudioValueRange, {64, 4096});
         case FOURCC('t', 'r', 'a', 'n'): GIVE(uint32_t, FOURCC('v', 'i', 'r', 't'));
-        case FOURCC('d', 'f', 'l', 't'): case FOURCC('s', 'f', 'l', 't'): GIVE(uint32_t, !input);
-        case FOURCC('s', 't', 'm', '#'): if (input) return 0; GIVE(uint32_t, kBittenOutputStreamID);
+        case FOURCC('d', 'f', 'l', 't'): case FOURCC('s', 'f', 'l', 't'): GIVE(uint32_t, !other);
+        case FOURCC('s', 't', 'm', '#'): if (other) return 0; GIVE(uint32_t, mic ? kBittenInputStreamID : kBittenOutputStreamID);
         case FOURCC('s', 'l', 'a', 'y'):
-            if (input) { memset(out, 0, 8); return 8; }
+            if (other) { memset(out, 0, 8); return 8; }
             GIVE(AudioBufferList, {.mNumberBuffers = 1, .mBuffers = {{.mNumberChannels = 2}}});
-        case FOURCC('l', 'n', 'a', 'm'): GIVE(const void *, d___CFStringMakeConstantString("Default Output"));
+        case FOURCC('l', 'n', 'a', 'm'): GIVE(const void *, mic ? d___CFStringMakeConstantString("Default Input") : d___CFStringMakeConstantString("Default Output"));
         case FOURCC('l', 'm', 'a', 'k'): GIVE(const void *, d___CFStringMakeConstantString("bitten"));
-        case FOURCC('u', 'i', 'd', ' '): case FOURCC('m', 'u', 'i', 'd'): GIVE(const void *, d___CFStringMakeConstantString(OUTPUT_UID));
-        case FOURCC('n', 'a', 'm', 'e'): strcpy((char *)out, "Default Output"); return sizeof "Default Output";
+        case FOURCC('u', 'i', 'd', ' '): case FOURCC('m', 'u', 'i', 'd'): GIVE(const void *, mic ? d___CFStringMakeConstantString(INPUT_UID) : d___CFStringMakeConstantString(OUTPUT_UID));
+        case FOURCC('n', 'a', 'm', 'e'): return 1 + sprintf((char *)out, mic ? "Default Input" : "Default Output");
         }
-    } else if (obj == kBittenOutputStreamID) {
+    } else if (obj == kBittenOutputStreamID || obj == kBittenInputStreamID) {
         switch (addr->mSelector) {
-        case FOURCC('s', 'd', 'i', 'r'): case FOURCC('l', 't', 'n', 'c'): GIVE(uint32_t, 0);
+        case FOURCC('s', 'd', 'i', 'r'): GIVE(uint32_t, mic); /* 1 records */
+        case FOURCC('l', 't', 'n', 'c'): GIVE(uint32_t, 0);
         case FOURCC('s', 'c', 'h', 'n'): GIVE(uint32_t, 1);
         case FOURCC('s', 'f', 'm', 't'): case FOURCC('p', 'f', 't', ' '): GIVE(AudioStreamBasicDescription, hal_format());
         }
@@ -214,7 +280,7 @@ static int hal_value(uint32_t obj, const AudioObjectPropertyAddress *addr, uint8
     return -1;
 #undef GIVE
 }
-static bool hal_object(uint32_t obj) { return obj >= kAudioObjectSystemObject && obj <= kBittenOutputStreamID; }
+static bool hal_object(uint32_t obj) { return obj >= kAudioObjectSystemObject && obj <= (have_input() ? kBittenInputStreamID : kBittenOutputStreamID); }
 
 static uint8_t d_AudioObjectHasProperty(uint32_t obj, const AudioObjectPropertyAddress *addr) {
     uint8_t value[64];
@@ -241,7 +307,8 @@ static int32_t d_AudioObjectGetPropertyData(uint32_t obj, const AudioObjectPrope
     int n = hal_value(obj, addr, value);
     if (n < 0) return hal_object(obj) ? UnknownProperty : BadObject;
     /* Lists and names may be cut short; a single value may not. */
-    if (*io_sz < (uint32_t)n && addr->mSelector != FOURCC('n', 's', 'r', '#') && addr->mSelector != FOURCC('n', 'a', 'm', 'e'))
+    if (*io_sz < (uint32_t)n && addr->mSelector != FOURCC('n', 's', 'r', '#') &&
+        addr->mSelector != FOURCC('d', 'e', 'v', '#') && addr->mSelector != FOURCC('n', 'a', 'm', 'e'))
         return FOURCC('!', 's', 'i', 'z');
     if (*io_sz > (uint32_t)n) *io_sz = (uint32_t)n;
     memcpy(out_data, value, *io_sz);
@@ -257,9 +324,9 @@ static int32_t d_AudioObjectSetPropertyData(uint32_t obj, const AudioObjectPrope
             memcpy(&hal_volume, data, sizeof hal_volume);
         else if (addr->mSelector == FOURCC('m', 'u', 't', 'e') && sz >= sizeof(uint32_t))
             memcpy(&hal_mute, data, sizeof hal_mute);
-        else if (addr->mSelector == FOURCC('n', 's', 'r', 't') && sz >= sizeof(double))
-            memcpy(&hal_rate, data, sizeof hal_rate);
     }
+    if (addr && (obj == kBittenOutputDeviceID || obj == kBittenInputDeviceID) && data && addr->mSelector == FOURCC('n', 's', 'r', 't') && sz >= sizeof(double))
+        memcpy(&hal_rate, data, sizeof hal_rate);
     return 0;
 }
 DX_FN(AudioObjectSetPropertyData);
@@ -310,6 +377,11 @@ struct bitten_audio_unit {
     const struct component *component;
     AudioStreamBasicDescription format;
     AURenderCallbackStruct render_cb;
+    AudioStreamBasicDescription input_format; /* element 1: what is recorded */
+    AURenderCallbackStruct input_cb;
+    uint8_t *recorded; /* interleaved, for AudioUnitRender during input_cb */
+    uint32_t recorded_frames;
+    uint32_t device;
     uint32_t max_frames;
     uint32_t input_enabled;
     uint32_t output_disabled;
@@ -380,6 +452,8 @@ static int32_t d_AudioComponentInstanceNew(void *comp, void **outInst) {
     u->format.mFramesPerPacket = 1;
     u->format.mBytesPerFrame = 8;
     u->format.mBytesPerPacket = 8;
+    u->input_format = u->format;
+    u->device = kBittenOutputDeviceID;
     *outInst = u;
     return 0;
 }
@@ -421,19 +495,20 @@ DX_FN(AudioUnitReset);
 enum { InvalidProperty = -10879, NoConnection = -10876, ReadOnly = -10865, IsRunning = 2001 };
 /* Where a unit keeps a property, and its size; NULL when it has no such property. */
 static void *au_property(struct bitten_audio_unit *u, uint32_t id, uint32_t element, uint32_t *size, bool *writable) {
-    static uint32_t device = kBittenOutputDeviceID, running, elements = 1;
+    static uint32_t running, elements = 1;
     static double latency;
     *writable = true;
     *size = sizeof(uint32_t);
     switch (id) {
-    case kAudioUnitProperty_StreamFormat: *size = sizeof u->format; return &u->format;
-    case kAudioUnitProperty_SampleRate: *size = sizeof(double); return &u->format.mSampleRate;
+    case kAudioUnitProperty_StreamFormat: *size = sizeof u->format; return element ? &u->input_format : &u->format;
+    case kAudioUnitProperty_SampleRate: *size = sizeof(double); return element ? &u->input_format.mSampleRate : &u->format.mSampleRate;
     case kAudioUnitProperty_SetRenderCallback: *size = sizeof u->render_cb; return &u->render_cb;
     case 14: return &u->max_frames;
     case 2003: return element ? &u->input_enabled : &u->output_disabled; /* EnableIO; the output's is kept inverted */
     case 11: *writable = false; return &elements;
     case 12: *writable = false; *size = sizeof latency; return &latency;
-    case 2000: return &device;
+    case 2000: return &u->device;
+    case 2005: *size = sizeof u->input_cb; return &u->input_cb; /* called when there is something recorded */
     case IsRunning: *writable = false; running = u->running; return &running;
     }
     return NULL;
@@ -459,7 +534,7 @@ static int32_t d_AudioUnitSetProperty(void *inst, uint32_t prop_id, uint32_t sco
     void *at = au_property(inst, prop_id, elem, &n, &writable);
     if (!at) return 0; /* a setting this unit has no use for */
     if (!writable) return ReadOnly;
-    if (prop_id == kAudioUnitProperty_SetRenderCallback && !data) {
+    if ((prop_id == kAudioUnitProperty_SetRenderCallback || prop_id == 2005) && !data) {
         memset(at, 0, n);
         return 0;
     }
@@ -470,10 +545,13 @@ static int32_t d_AudioUnitSetProperty(void *inst, uint32_t prop_id, uint32_t sco
         *(uint32_t *)at = !on;
         return 0;
     }
-    if (prop_id == 2000) { /* the one device, or the default */
+    if (prop_id == 2000) {
         uint32_t device;
         memcpy(&device, data, sizeof device);
-        return device == 0 || device == kBittenOutputDeviceID ? 0 : -50;
+        if (!device) device = kBittenOutputDeviceID;
+        if (device != kBittenOutputDeviceID && !(device == kBittenInputDeviceID && have_input())) return -50;
+        *(uint32_t *)at = device;
+        return 0;
     }
     memcpy(at, data, n);
     return 0;
@@ -555,12 +633,38 @@ static void tell_running(struct bitten_audio_unit *u) {
         if (u->listeners[i].property == IsRunning) u->listeners[i].call(u->listeners[i].context, u, IsRunning, 0, 0);
 }
 
-/* Pulls what the unit would play. Element 1 is the input side, which has no device. */
+/* Hands over what was recorded for the input callback that is running. */
+static int32_t give_recorded(struct bitten_audio_unit *u, uint32_t frames, AudioBufferList *data) {
+    if (!u->recorded) return NoConnection;
+    if (frames > u->recorded_frames) return -10874; /* too many frames */
+    const pa_sample_spec ss = asbd_to_pa(&u->input_format);
+    const size_t sample = pa_bytes_per_sample(ss.format), frame = sample * ss.channels;
+    if (!(u->input_format.mFormatFlags & kAudioFormatFlagIsNonInterleaved)) {
+        if (data->mNumberBuffers != 1) return -50;
+        if (!data->mBuffers[0].mData) data->mBuffers[0].mData = u->recorded;
+        else if (data->mBuffers[0].mDataByteSize < frames * frame) return -50;
+        else memcpy(data->mBuffers[0].mData, u->recorded, frames * frame);
+        data->mBuffers[0].mDataByteSize = (uint32_t)(frames * frame);
+        return 0;
+    }
+    if (data->mNumberBuffers != ss.channels) return -50;
+    for (uint32_t c = 0; c < ss.channels; c++) {
+        AudioBuffer *b = &data->mBuffers[c];
+        /* a unit's own buffers come after the interleaved ones */
+        if (!b->mData) b->mData = u->recorded + u->recorded_frames * (frame + c * sample);
+        else if (b->mDataByteSize < frames * sample) return -50;
+        for (uint32_t f = 0; f < frames; f++) memcpy((uint8_t *)b->mData + f * sample, u->recorded + f * frame + c * sample, sample);
+        b->mDataByteSize = (uint32_t)(frames * sample);
+    }
+    return 0;
+}
+/* Pulls what the unit would play, or (element 1) what it has recorded. */
 static int32_t d_AudioUnitRender(void *inst, uint32_t *flags, const AudioTimeStamp *time, uint32_t bus, uint32_t frames, AudioBufferList *data) {
     struct bitten_audio_unit *u = inst;
     uint32_t none = 0;
     if (!u || !time || !data) return -50;
-    if (bus || !u->render_cb.inputProc) return NoConnection;
+    if (bus) return give_recorded(u, frames, data);
+    if (!u->render_cb.inputProc) return NoConnection;
     return u->render_cb.inputProc(u->render_cb.inputProcRefCon, flags ? flags : &none, time, bus, frames, data);
 }
 DX_FN(AudioUnitRender);
@@ -606,7 +710,8 @@ static void scale_sample(void *sample, int format, float volume) {
 static void *audio_unit_thread(void *arg) {
     struct bitten_audio_unit *u = arg;
     pa_sample_spec ss = asbd_to_pa(&u->format);
-    void *pa = pa_open_playback("AudioUnit", &ss);
+    const bool plays = !u->output_disabled, records = u->input_enabled && have_input();
+    void *pa = plays ? pa_open_playback("AudioUnit", &ss) : NULL;
     const uint32_t frames = u->max_frames && u->max_frames < 512 ? u->max_frames : 512; /* no more than was agreed */
     const uint32_t ch = ss.channels;
     const size_t bps = pa_bytes_per_sample(ss.format);
@@ -618,14 +723,21 @@ static void *audio_unit_thread(void *arg) {
     AudioBufferList *abl = calloc(1, sizeof(AudioBufferList) + (nbufs > 1 ? (nbufs - 1) * sizeof(AudioBuffer) : 0));
     uint8_t *raw = calloc(nbufs, per_buf_bytes);
     uint8_t *interleaved = planar ? calloc(1, out_bytes) : NULL;
-    if (!abl || !raw || (planar && !interleaved)) {
-        free(abl); free(raw); free(interleaved);
+    const pa_sample_spec in = asbd_to_pa(&u->input_format);
+    const size_t in_bytes = (size_t)frames * in.channels * pa_bytes_per_sample(in.format);
+    void *mic = records ? pa_open(2 /* record */, "AudioUnit input", &in, frames) : NULL;
+    u->recorded_frames = frames;
+    u->recorded = records ? calloc(2, in_bytes) : NULL;
+    if (!abl || !raw || (planar && !interleaved) || (records && !u->recorded)) {
+        free(abl); free(raw); free(interleaved); free(u->recorded);
+        u->recorded = NULL;
+        if (mic) p_pa_simple_free(mic);
         if (pa) p_pa_simple_free(pa);
         return NULL;
     }
 
     double sample_time = 0.0;
-    useconds_t chunk_us = (useconds_t)((uint64_t)frames * 1000000ULL / (ss.rate ? ss.rate : 48000));
+    useconds_t chunk_us = (useconds_t)((uint64_t)frames * 1000000ULL / (plays ? ss.rate : in.rate));
     if (chunk_us < 1000) chunk_us = 1000;
 
     while (u->running) {
@@ -641,10 +753,23 @@ static void *audio_unit_thread(void *arg) {
         clock_gettime(CLOCK_MONOTONIC, &now);
         AudioTimeStamp ts = {.mSampleTime = sample_time, .mRateScalar = 1, .mFlags = 1 | 2 | 4, /* sample time, host time, rate */
                              .mHostTime = (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec};
-        if (u->render_cb.inputProc) {
+        if (records) {
+            int err = 0;
+            if (mic && p_pa_simple_read(mic, u->recorded, in_bytes, &err) < 0) {
+                p_pa_simple_free(mic);
+                mic = NULL;
+                memset(u->recorded, 0, in_bytes); /* silence from here on */
+            }
+            if (u->input_cb.inputProc) u->input_cb.inputProc(u->input_cb.inputProcRefCon, &flags, &ts, 1, frames, NULL);
+        }
+        if (plays && u->render_cb.inputProc) {
             u->render_cb.inputProc(u->render_cb.inputProcRefCon, &flags, &ts, 0, frames, abl);
         }
         sample_time += frames;
+        if (!plays) {
+            if (!mic) usleep(chunk_us);
+            continue;
+        }
         float volume = unit_volume(u);
         for (size_t i = 0; volume != 1 && i < nbufs * per_buf_bytes / bps; i++) scale_sample(raw + i * bps, ss.format, volume);
 
@@ -675,9 +800,12 @@ static void *audio_unit_thread(void *arg) {
         p_pa_simple_drain(pa, &err);
         p_pa_simple_free(pa);
     }
+    if (mic) p_pa_simple_free(mic);
     free(abl);
     free(raw);
     free(interleaved);
+    free(u->recorded);
+    u->recorded = NULL;
     return NULL;
 }
 
@@ -884,7 +1012,7 @@ static int32_t d_AudioQueueNewOutput(const AudioStreamBasicDescription *fmt, Aud
 }
 DX_FN(AudioQueueNewOutput);
 
-/* There is no input device to record from. */
+/* Queues do not record yet; audio units do. */
 static int32_t d_AudioQueueNewInput(const AudioStreamBasicDescription *fmt, void *cb, void *user_data, void *rl,
                                     void *rl_mode, uint32_t flags, void **out_q) {
     (void)cb; (void)user_data; (void)rl; (void)rl_mode; (void)flags;
