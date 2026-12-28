@@ -8502,5 +8502,9 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - `AudioDeviceCreateIOProcID`: a device that calls the program for samples.
 - Keys in Chromium need `LMGetKbdLast` and `-[NSString getCharacters:]`.
 - CoreFoundation: `CFBinaryHeap`, `CFArrayApplyFunction`, `CFDateCompare`.
-- Tests: `tests/c/{trust,xpc,audio_ioproc,cf,carbon}.c`,
+- Links: `URLForApplicationToOpenURL:` answered nil, so Electron opened none.
+  It now names `$BITTEN_OPEN`; without that, web and mail links go to
+  `xdg-open` when there is a desktop.
+- Tests: `tests/appkit/open_links.m`,
+  `tests/c/{trust,xpc,audio_ioproc,cf,carbon}.c`,
   `tests/media/capture_store.m`, `tests/quartzcore/layers.m`.
