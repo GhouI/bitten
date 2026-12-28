@@ -761,13 +761,23 @@ static int host_locale_mask(int d) {
     if (d & 32) h |= LC_TIME_MASK;
     return h;
 }
+/* NULL is the C locale to these, and LC_GLOBAL_LOCALE names the one
+ * setlocale changes; glibc takes neither everywhere. */
+static locale_t d_duplocale(locale_t l) { return l ? duplocale(l) : newlocale(LC_ALL_MASK, "C", (locale_t)0); }
+DX_FN(duplocale);
+static int d_freelocale(locale_t l) {
+    if (l && l != LC_GLOBAL_LOCALE) freelocale(l);
+    return 0;
+}
+DX_FN(freelocale);
+/* The base stays the caller's: Darwin copies it where glibc takes it over. */
 static locale_t d_newlocale(int mask, const char *name, locale_t base) {
-    locale_t l = newlocale(host_locale_mask(mask), name, base);
-    if (!l) l = newlocale(host_locale_mask(mask), "C", base);
+    locale_t copy = d_duplocale(base), l = newlocale(host_locale_mask(mask), name, copy);
+    if (!l) l = newlocale(host_locale_mask(mask), "C", copy);
     return l;
 }
 DX_FN(newlocale);
-DX_PASS(freelocale); DX_PASS(uselocale); DX_PASS(duplocale);
+DX_PASS(uselocale);
 /* Darwin LC_* categories: ALL 0 COLLATE 1 CTYPE 2 MONETARY 3 NUMERIC 4 TIME 5 MESSAGES 6 */
 extern int dx_mb_cur_max;
 static char *d_setlocale(int cat, const char *name) {
