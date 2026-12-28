@@ -68,6 +68,14 @@ static void *work(void *p) {
         CHECK(CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.06, true) == kCFRunLoopRunTimedOut && w->timed == timed);
         CFRunLoopRemoveSource(w->loop, w->source, kCFRunLoopCommonModes);
         CHECK(w->cancelled == 1);
+        /* what is on no loop any more, or never was, can be invalidated */
+        CFRunLoopRemoveObserver(w->loop, o, kCFRunLoopCommonModes);
+        CFRunLoopObserverInvalidate(o);
+        CHECK(!CFRunLoopObserverIsValid(o));
+        CFRunLoopTimerRef unused = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent(), 1, 0, 0, tick, &tc);
+        CFRunLoopTimerInvalidate(unused);
+        CHECK(!CFRunLoopTimerIsValid(unused));
+        CFRelease(unused);
         CFRelease(o);
         CFRelease(t);
     }

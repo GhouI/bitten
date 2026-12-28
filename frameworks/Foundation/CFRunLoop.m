@@ -331,8 +331,10 @@ void CFRunLoopObserverInvalidate(CFRunLoopObserverRef observer) {
         BNLoopItems *items = [o->_loop _bn_items];
         o->_valid = NO;
         [o->_modes removeAllObjects];
-        [items->_commonObservers removeObjectIdenticalTo:o];
-        [items->_observers removeObjectIdenticalTo:o];
+        if (items) {
+            [items->_commonObservers removeObjectIdenticalTo:o];
+            [items->_observers removeObjectIdenticalTo:o];
+        }
     }
 }
 Boolean CFRunLoopObserverIsValid(CFRunLoopObserverRef observer) {
@@ -470,8 +472,10 @@ void CFRunLoopTimerInvalidate(CFRunLoopTimerRef timer) {
         t->_pending = NO;
         [t->_modes removeAllObjects];
         [t disarm];
-        [items->_commonTimers removeObjectIdenticalTo:t];
-        [items->_timers removeObjectIdenticalTo:t];
+        if (items) {
+            [items->_commonTimers removeObjectIdenticalTo:t];
+            [items->_timers removeObjectIdenticalTo:t];
+        }
     }
 }
 Boolean CFRunLoopTimerIsValid(CFRunLoopTimerRef timer) {
