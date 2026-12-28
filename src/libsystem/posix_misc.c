@@ -8,7 +8,6 @@
 #include <ctype.h>
 #include <fnmatch.h>
 #include <limits.h>
-#include <malloc.h>
 #include <search.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -337,13 +336,3 @@ DX_PASS(tmpnam); DX_PASS(tempnam);
 DX_PASS(ualarm);
 static char *d_ctermid_r(char *buf) { return buf ? strcpy(buf, "/dev/tty") : NULL; }
 DX_FN(ctermid_r);
-
-struct d_malloc_statistics { unsigned blocks_in_use; size_t size_in_use, max_size_in_use, size_allocated; };
-static void d_malloc_zone_statistics(void *zone, struct d_malloc_statistics *out) {
-    (void)zone;
-    struct mallinfo2 m = mallinfo2();
-    out->blocks_in_use = 0; /* glibc keeps no count of live blocks */
-    out->size_in_use = m.uordblks + m.hblkhd;
-    out->max_size_in_use = out->size_allocated = m.arena + m.hblkhd;
-}
-DX_FN(malloc_zone_statistics);
