@@ -349,6 +349,71 @@ static void *d_CFBundleGetFunctionPointerForName(const void *bundle, const struc
 }
 DX_FN(CFBundleGetFunctionPointerForName);
 
+/* The four-character type and creator, from Info.plist or PkgInfo's defaults. */
+static uint32_t four_chars(const void *bundle, const char *key, uint32_t none) {
+    char text[16];
+    const void *v = d_CFBundleGetValueForInfoDictionaryKey(bundle, d___CFStringMakeConstantString(key));
+    if (!v || d_CFGetTypeID(v) != CF_STRING || !d_CFStringGetCString(CF_STR(v), text, sizeof text, CF_UTF8) || strlen(text) != 4)
+        return none;
+    return (uint32_t)(uint8_t)text[0] << 24 | (uint32_t)(uint8_t)text[1] << 16 | (uint32_t)(uint8_t)text[2] << 8 | (uint8_t)text[3];
+}
+static void d_CFBundleGetPackageInfo(const void *bundle, uint32_t *type, uint32_t *creator) {
+    if (type) *type = four_chars(bundle, "CFBundlePackageType", 0x424e444c /* BNDL */);
+    if (creator) *creator = four_chars(bundle, "CFBundleSignature", 0x3f3f3f3f /* unknown */);
+}
+DX_FN(CFBundleGetPackageInfo);
+static Boolean d_CFBundleLoadExecutableAndReturnError(const void *bundle, struct cf_error **error) {
+    if (error) *error = NULL;
+    if (!bundle || !have_msg()) return 0;
+    return MSGF(Boolean, id, dx_sel, void *)((id)bundle, dx_sel_register("loadAndReturnError:"), error);
+}
+DX_FN(CFBundleLoadExecutableAndReturnError);
+static Boolean d_CFBundleLoadExecutable(const void *bundle) { return d_CFBundleLoadExecutableAndReturnError(bundle, NULL); }
+DX_FN(CFBundleLoadExecutable);
+/* There is no Resource Manager, so a bundle has no resource map to open. */
+static int32_t d_CFBundleOpenBundleResourceMap(const void *bundle) { (void)bundle; return -1; }
+DX_FN(CFBundleOpenBundleResourceMap);
+static void d_CFBundleCloseBundleResourceMap(const void *bundle, int32_t map) { (void)bundle; (void)map; }
+DX_FN(CFBundleCloseBundleResourceMap);
+
+const void *cf_locale_value(const struct cf_string *identifier, const struct cf_string *key) {
+    id lcls = cls("NSLocale");
+    if (!lcls || !have_msg()) return NULL;
+    id locale = MSGF(id, id, dx_sel, id)(lcls, dx_sel_register("localeWithLocaleIdentifier:"), (id)identifier);
+    id value = MSGF(id, id, dx_sel, id)(locale, dx_sel_register("objectForKey:"), (id)key);
+    char text[64];
+    if (!value || d_CFGetTypeID(value) != CF_STRING) return value;
+    return d_CFStringGetCString(CF_STR(value), text, sizeof text, CF_UTF8) ? d___CFStringMakeConstantString(text) : value;
+}
+
+/* SystemVersion.plist, as its private reader gives it. */
+#define CF_STRING_CONSTANT(name) \
+    static const struct cf_string *d_##name; \
+    DX_EXPORT("_" #name, &d_##name)
+CF_STRING_CONSTANT(_kCFSystemVersionProductNameKey);
+CF_STRING_CONSTANT(_kCFSystemVersionProductVersionKey);
+CF_STRING_CONSTANT(_kCFSystemVersionProductVersionExtraKey);
+CF_STRING_CONSTANT(_kCFSystemVersionBuildVersionKey);
+__attribute__((constructor)) static void system_version_keys(void) {
+    d__kCFSystemVersionProductNameKey = d___CFStringMakeConstantString("ProductName");
+    d__kCFSystemVersionProductVersionKey = d___CFStringMakeConstantString("ProductVersion");
+    d__kCFSystemVersionProductVersionExtraKey = d___CFStringMakeConstantString("ProductVersionExtra");
+    d__kCFSystemVersionBuildVersionKey = d___CFStringMakeConstantString("ProductBuildVersion");
+}
+static const void *d__CFCopySystemVersionDictionary(void) {
+    int (*get)(const char *, void *, size_t *, void *, size_t) = (int (*)(const char *, void *, size_t *, void *, size_t))dx_registry_lookup("_sysctlbyname");
+    char version[32] = "", build[32] = "";
+    size_t nv = sizeof version, nb = sizeof build;
+    if (!get || get("kern.osproductversion", version, &nv, NULL, 0) || get("kern.osversion", build, &nb, NULL, 0)) return NULL;
+    const void *keys[] = {d__kCFSystemVersionProductNameKey, d__kCFSystemVersionProductVersionKey, d__kCFSystemVersionBuildVersionKey};
+    const void *values[] = {d___CFStringMakeConstantString("macOS"), d___CFStringMakeConstantString(version), d___CFStringMakeConstantString(build)};
+    return d_CFDictionaryCreate(NULL, keys, values, 3, &d_kCFTypeDictionaryKeyCallBacks, &d_kCFTypeDictionaryValueCallBacks);
+}
+DX_FN(_CFCopySystemVersionDictionary);
+/* Only macOS Server had one. */
+static const void *d__CFCopyServerVersionDictionary(void) { return NULL; }
+DX_FN(_CFCopyServerVersionDictionary);
+
 /* ---- character sets ---- */
 
 typedef struct { unsigned long location, length; } NSRange;

@@ -181,24 +181,6 @@ SHARED(URLFragmentAllowedCharacterSet, t_url_query)
     free(chars);
     return parts;
 }
-- (NSString *)capitalizedString {
-    NSUInteger n = self.length;
-    if (!n) return @"";
-    unichar *chars = malloc(n * sizeof(unichar));
-    [self getCharacters:chars range:NSMakeRange(0, n)];
-    BOOL start = YES;
-    for (NSUInteger i = 0; i < n; i++) {
-        unichar c = chars[i];
-        if (is_letter(c)) {
-            if (start && is_lower(c) && c != 0xdf && c != 0xff) chars[i] = c - 32;
-            else if (!start && is_upper(c)) chars[i] = c + 32;
-            start = NO;
-        } else if (c != '\'') start = YES;
-    }
-    NSString *r = [[NSString alloc] initWithCharacters:chars length:n];
-    free(chars);
-    return r;
-}
 - (NSString *)stringByPaddingToLength:(NSUInteger)length withString:(NSString *)pad startingAtIndex:(NSUInteger)index {
     NSUInteger n = self.length;
     if (length <= n) return [self substringToIndex:length];
