@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <langinfo.h>
 #include <locale.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <string.h>
@@ -144,6 +145,41 @@ static double d_CFAbsoluteTimeGetCurrent(void) {
     return (double)now.tv_sec - 978307200.0 + now.tv_nsec / 1e9;
 }
 DX_FN(CFAbsoluteTimeGetCurrent);
+
+/* Calendar arithmetic. Years and months move by the calendar, and a day past
+ * the end of the month they land in stops at its last. The rest is seconds. */
+struct cf_gregorian_units { int32_t years, months, days, hours, minutes; double seconds; };
+/* A CFTimeZone is an NSTimeZone. */
+static double zone_offset(const void *zone, double at) {
+    long (*send)(const void *, dx_sel, const void *) = dx_registry_lookup("_objc_msgSend");
+    if (!zone || !send) return 0;
+    struct cf_date *date = d_CFDateCreate(NULL, at);
+    double offset = (double)send(zone, dx_sel_register("secondsFromGMTForDate:"), date);
+    d_CFRelease(date);
+    return offset;
+}
+static double d_CFAbsoluteTimeAddGregorianUnits(double at, const void *zone, struct cf_gregorian_units u) {
+    double local = at + zone_offset(zone, at), whole = floor(local), fraction = local - whole;
+    if (u.years || u.months || u.days) {
+        time_t t = (time_t)whole + 978307200;
+        struct tm tm;
+        gmtime_r(&t, &tm);
+        static const int lengths[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+        long month = (tm.tm_year + 1900L + u.years) * 12 + tm.tm_mon + u.months, year = month / 12;
+        month %= 12;
+        int last = lengths[month] + (month == 1 && year % 4 == 0 && (year % 100 || year % 400 == 0));
+        tm.tm_year = (int)(year - 1900);
+        tm.tm_mon = (int)month;
+        if (tm.tm_mday > last) tm.tm_mday = last;
+        tm.tm_mday += u.days;
+        local = (double)(timegm(&tm) - 978307200) + fraction;
+        /* The offset that holds at the wall-clock time arrived at. */
+        double guess = local - zone_offset(zone, at);
+        at = local - zone_offset(zone, guess);
+    }
+    return at + u.hours * 3600.0 + u.minutes * 60.0 + u.seconds;
+}
+DX_FN(CFAbsoluteTimeAddGregorianUnits);
 
 static double d_CFDateGetAbsoluteTime(const struct cf_date *d) { return d ? d->time : 0; }
 DX_FN(CFDateGetAbsoluteTime);
@@ -496,9 +532,20 @@ static const void *d_CFLocaleGetValue(const struct cf_locale *locale, const stru
     if (d_CFEqual(key, d_kCFLocaleCountryCode)) return locale->country;
     if (d_CFEqual(key, d_kCFLocaleScriptCode)) return locale->script;
     if (d_CFEqual(key, d_kCFLocaleIdentifier)) return locale->identifier;
-    return locale_convention(locale, key);
+    const void *value = locale_convention(locale, key);
+    return value ? value : cf_locale_value(locale->identifier, key);
 }
 DX_FN(CFLocaleGetValue);
+
+static struct cf_string *d_CFLocaleCreateCanonicalLanguageIdentifierFromString(const void *allocator, const struct cf_string *ident) {
+    const char *raw = d_CFStringGetCStringPtr(CF_STR(ident), CF_UTF8);
+    char language[9], script[5], country[4], out[32];
+    if (!raw) return NULL;
+    if (!locale_parse(raw, language, script, country)) return d_CFStringCreateCopy(allocator, CF_STR(ident));
+    snprintf(out, sizeof out, "%s%s%s%s%s", language, *script ? "-" : "", script, *country ? "-" : "", country);
+    return d_CFStringCreateWithCString(allocator, out, CF_UTF8);
+}
+DX_FN(CFLocaleCreateCanonicalLanguageIdentifierFromString);
 
 struct cf_uuid {
     struct cf_object base;
@@ -602,7 +649,7 @@ static const char *url_scheme_end(const char *p) {
     return *p == ':' ? p : NULL;
 }
 
-static struct cf_url *d_CFURLCreateWithString(const void *allocator, const struct cf_string *string,
+struct cf_url *d_CFURLCreateWithString(const void *allocator, const struct cf_string *string,
                                               const struct cf_url *base) {
     string = CF_STR(string);
     const char *s = d_CFStringGetCStringPtr(string, CF_UTF8);
@@ -647,7 +694,7 @@ static struct cf_url *file_url(const void *allocator, const char *path, Boolean 
     return url;
 }
 
-static struct cf_url *d_CFURLCreateWithFileSystemPath(const void *allocator,
+struct cf_url *d_CFURLCreateWithFileSystemPath(const void *allocator,
                                                       const struct cf_string *path, CFIndex style,
                                                       Boolean dir) {
     path = CF_STR(path);
@@ -667,7 +714,7 @@ DX_FN(CFURLCreateWithFileSystemPath);
 const struct cf_string *d_CFURLGetString(const struct cf_url *url) { return url ? url->string : NULL; }
 DX_FN(CFURLGetString);
 
-static const struct cf_url *d_CFURLGetBaseURL(const struct cf_url *url) {
+const struct cf_url *d_CFURLGetBaseURL(const struct cf_url *url) {
     return url ? url->relative_to : NULL;
 }
 DX_FN(CFURLGetBaseURL);
@@ -732,7 +779,7 @@ DX_FN(CFURLCopyFileSystemPath);
 const double d_kCFCoreFoundationVersionNumber = 2400.0;
 DX_EXPORT("_kCFCoreFoundationVersionNumber", &d_kCFCoreFoundationVersionNumber);
 
-static Boolean d_CFURLGetFileSystemRepresentation(const struct cf_url *url, Boolean resolve,
+Boolean d_CFURLGetFileSystemRepresentation(const struct cf_url *url, Boolean resolve,
                                                   uint8_t *buffer, CFIndex capacity) {
     if (!buffer || capacity <= 0) return 0;
     char *path = url_path(url, resolve);
@@ -1103,11 +1150,6 @@ static struct cf_dict *d_CFURLCopyResourcePropertiesForKeys(const struct cf_url 
     return result;
 }
 DX_FN(CFURLCopyResourcePropertiesForKeys);
-
-static struct cf_url *d_CFURLCopyAbsoluteURL(const struct cf_url *url) {
-    return url ? (struct cf_url *)d_CFRetain(url) : NULL;
-}
-DX_FN(CFURLCopyAbsoluteURL);
 
 static struct cf_string *d_CFURLCopyLastPathComponent(const struct cf_url *url) {
     char *path = url_path(url, 0);

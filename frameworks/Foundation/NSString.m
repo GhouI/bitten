@@ -837,25 +837,28 @@ static BOOL is_blank(unichar c) { return c == ' ' || c == '\t' || c == '\n' || c
     return [[self componentsSeparatedByString:target] componentsJoinedByString:replacement];
 }
 
-static NSString *map_case(NSString *s, int upper) {
-    NSUInteger n = s.length;
-    if (!n) return @"";
-    unichar *chars = malloc(n * sizeof(unichar));
-    [s getCharacters:chars range:NSMakeRange(0, n)];
-    for (NSUInteger i = 0; i < n; i++) {
-        unichar c = chars[i];
-        if (upper) {
-            if ((c >= 'a' && c <= 'z') || (c >= 0xe0 && c <= 0xfe && c != 0xf7)) chars[i] = c - 32;
-        } else {
-            if ((c >= 'A' && c <= 'Z') || (c >= 0xc0 && c <= 0xde && c != 0xd7)) chars[i] = c + 32;
-        }
-    }
-    NSString *r = [[NSString alloc] initWithCharacters:chars length:n];
-    free(chars);
+/* A copy of the string that one of CFMutableString's editing calls changed. */
+static NSString *edited(NSString *s, void (*edit)(CFMutableStringRef, CFLocaleRef)) {
+    CFMutableStringRef m = CFStringCreateMutableCopy(NULL, 0, CFS(s));
+    edit(m, NULL);
+    NSString *r = (__bridge_transfer NSString *)CFStringCreateCopy(NULL, m);
+    CFRelease(m);
     return r;
 }
-- (NSString *)lowercaseString { return map_case(self, 0); }
-- (NSString *)uppercaseString { return map_case(self, 1); }
+static NSString *normalized(NSString *s, CFStringNormalizationForm form) {
+    CFMutableStringRef m = CFStringCreateMutableCopy(NULL, 0, CFS(s));
+    CFStringNormalize(m, form);
+    NSString *r = (__bridge_transfer NSString *)CFStringCreateCopy(NULL, m);
+    CFRelease(m);
+    return r;
+}
+- (NSString *)lowercaseString { return edited(self, CFStringLowercase); }
+- (NSString *)uppercaseString { return edited(self, CFStringUppercase); }
+- (NSString *)capitalizedString { return edited(self, CFStringCapitalize); }
+- (NSString *)decomposedStringWithCanonicalMapping { return normalized(self, kCFStringNormalizationFormD); }
+- (NSString *)precomposedStringWithCanonicalMapping { return normalized(self, kCFStringNormalizationFormC); }
+- (NSString *)decomposedStringWithCompatibilityMapping { return normalized(self, kCFStringNormalizationFormKD); }
+- (NSString *)precomposedStringWithCompatibilityMapping { return normalized(self, kCFStringNormalizationFormKC); }
 
 - (long long)longLongValue { const char *u = self.UTF8String; return u ? strtoll(u, NULL, 10) : 0; }
 - (int)intValue {
@@ -994,3 +997,9 @@ static NSString *strip_trailing_slashes(NSString *s) {
 }
 - (id)copyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFStringCreateCopy(NULL, CFS(self)); }
 @end
+
+/* ---- CFString's formatting, which is NSString's (see format.c) ---------------- */
+
+CFStringRef bitten_CFStringFormat(CFStringRef format, va_list args) {
+    return (__bridge_retained CFStringRef)format_string((__bridge NSString *)format, args, NO);
+}
