@@ -133,7 +133,7 @@ CLASSES = [
 
 # Classes whose @interface and @implementation are hand-written
 # (sdk/include/AppKit/*.h, frameworks/AppKit/*.m) because they carry state.
-HANDWRITTEN = {"NSImageCell", "NSNib", "NSResponder", "NSView", "NSWindow", "NSApplication", "NSEvent",
+HANDWRITTEN = {"NSImageCell", "NSTextTab", "NSNib", "NSResponder", "NSView", "NSWindow", "NSApplication", "NSEvent",
                "NSColor", "NSFont", "NSScreen", "NSGraphicsContext", "NSMenu",
                "NSMenuItem", "NSControl", "NSAppearance", "NSBezierPath", "NSWorkspace", "NSRunningApplication", "NSWorkspaceOpenConfiguration",
                "NSViewController", "NSWindowController", "NSImage", "NSImageRep", "NSBitmapImageRep",

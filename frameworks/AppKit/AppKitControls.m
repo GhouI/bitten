@@ -848,6 +848,62 @@ static NSCursor *named(NSString *name) {
 
 /* ---- paragraph styles ---- */
 
+NSTextTabOptionKey const NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttributeName";
+
+@implementation NSTextTab {
+    NSTextAlignment _alignment;
+    CGFloat _location;
+    NSDictionary *_options;
+}
++ (BOOL)supportsSecureCoding { return YES; }
++ (NSCharacterSet *)columnTerminatorsForLocale:(NSLocale *)locale {
+    NSNumberFormatter *formatter = [NSNumberFormatter new];
+    if (locale) formatter.locale = locale;
+    NSString *point = formatter.decimalSeparator;
+    return [NSCharacterSet characterSetWithCharactersInString:point.length ? point : @"."];
+}
+- (instancetype)initWithTextAlignment:(NSTextAlignment)alignment location:(CGFloat)location options:(NSDictionary *)options {
+    if ((self = [super init])) {
+        _alignment = alignment;
+        _location = location;
+        _options = [options copy] ?: @{};
+    }
+    return self;
+}
+/* A decimal tab is a right-aligned one that ends its column at the decimal point. */
+- (instancetype)initWithType:(NSTextTabType)type location:(CGFloat)location {
+    NSTextAlignment alignment = type == NSLeftTabStopType     ? NSTextAlignmentLeft
+                                : type == NSCenterTabStopType ? NSTextAlignmentCenter
+                                                              : NSTextAlignmentRight;
+    return [self initWithTextAlignment:alignment location:location
+                               options:type == NSDecimalTabStopType
+                                           ? @{NSTabColumnTerminatorsAttributeName : [NSTextTab columnTerminatorsForLocale:nil]}
+                                           : @{}];
+}
+- (instancetype)initWithCoder:(NSCoder *)c {
+    return [self initWithType:(NSTextTabType)[c decodeIntegerForKey:@"NSTabType"] location:[c decodeDoubleForKey:@"NSLocation"]];
+}
+- (void)encodeWithCoder:(NSCoder *)c {
+    [c encodeInteger:(NSInteger)self.tabStopType forKey:@"NSTabType"];
+    [c encodeDouble:_location forKey:@"NSLocation"];
+}
+- (NSTextAlignment)alignment { return _alignment; }
+- (CGFloat)location { return _location; }
+- (NSDictionary *)options { return _options; }
+- (NSTextTabType)tabStopType {
+    if (_alignment == NSTextAlignmentCenter) return NSCenterTabStopType;
+    if (_alignment != NSTextAlignmentRight) return NSLeftTabStopType;
+    return _options[NSTabColumnTerminatorsAttributeName] ? NSDecimalTabStopType : NSRightTabStopType;
+}
+- (id)copyWithZone:(NSZone *)zone { return self; } /* immutable */
+- (BOOL)isEqual:(id)object {
+    if (![object isKindOfClass:NSTextTab.class]) return NO;
+    NSTextTab *tab = object;
+    return tab->_alignment == _alignment && tab->_location == _location && [tab->_options isEqual:_options];
+}
+- (NSUInteger)hash { return (NSUInteger)_location * 31 + (NSUInteger)_alignment; }
+@end
+
 @implementation NSParagraphStyle {
   @protected
     NSTextAlignment _alignment;
@@ -950,6 +1006,18 @@ SET(BOOL, setAllowsDefaultTighteningForTruncation, _allowsDefaultTighteningForTr
 #undef SET
 - (void)setHyphenationFactor:(float)f { _hyphenationFactor = f; }
 - (void)setTabStops:(NSArray *)t { _tabStops = [t copy] ?: @[]; }
+- (void)addTabStop:(NSTextTab *)tab {
+    NSUInteger at = 0;
+    while (at < _tabStops.count && ((NSTextTab *)_tabStops[at]).location <= tab.location) at++;
+    NSMutableArray *stops = [_tabStops mutableCopy];
+    [stops insertObject:tab atIndex:at];
+    _tabStops = [stops copy];
+}
+- (void)removeTabStop:(NSTextTab *)tab {
+    NSMutableArray *stops = [_tabStops mutableCopy];
+    [stops removeObject:tab];
+    _tabStops = [stops copy];
+}
 - (void)setParagraphStyle:(NSParagraphStyle *)p { [self _bn_take:p]; }
 @end
 

@@ -55,8 +55,6 @@
 @end
 @interface NSSegmentedCell : NSActionCell
 @end
-@interface NSTextTab : NSObject
-@end
 @interface NSTextContentManager : NSObject
 @end
 @interface NSTextContentStorage : NSTextContentManager

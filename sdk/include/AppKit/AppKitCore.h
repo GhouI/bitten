@@ -1882,6 +1882,22 @@ typedef NS_ENUM(NSInteger, NSColorWellStyle) {
 - (void)pop;
 @end
 
+typedef NS_ENUM(NSUInteger, NSTextTabType) {
+    NSLeftTabStopType, NSRightTabStopType, NSCenterTabStopType, NSDecimalTabStopType,
+};
+typedef NSString *NSTextTabOptionKey NS_TYPED_ENUM;
+APPKIT_EXTERN NSTextTabOptionKey const NSTabColumnTerminatorsAttributeName;
+@interface NSTextTab : NSObject <NSCopying, NSSecureCoding>
+- (instancetype)initWithTextAlignment:(NSTextAlignment)alignment location:(CGFloat)location
+                              options:(NSDictionary<NSTextTabOptionKey, id> *)options;
+- (instancetype)initWithType:(NSTextTabType)type location:(CGFloat)location;
++ (NSCharacterSet *)columnTerminatorsForLocale:(nullable NSLocale *)locale;
+@property (readonly) NSTextAlignment alignment;
+@property (readonly) NSTextTabType tabStopType;
+@property (readonly) CGFloat location;
+@property (readonly) NSDictionary<NSTextTabOptionKey, id> *options;
+@end
+
 @interface NSParagraphStyle : NSObject <NSCopying, NSMutableCopying>
 @property (class, readonly, copy) NSParagraphStyle *defaultParagraphStyle;
 + (NSWritingDirection)defaultWritingDirectionForLanguage:(nullable NSString *)languageName;
@@ -1904,6 +1920,8 @@ typedef NS_ENUM(NSInteger, NSColorWellStyle) {
 @property (copy) NSArray *tabStops;
 @property BOOL allowsDefaultTighteningForTruncation;
 - (void)setParagraphStyle:(NSParagraphStyle *)obj;
+- (void)addTabStop:(NSTextTab *)tab;
+- (void)removeTabStop:(NSTextTab *)tab;
 @end
 
 @class NSBezierPath;
