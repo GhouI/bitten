@@ -7,11 +7,13 @@
   @public
     NSNotification *_note;
     NSArray<NSRunLoopMode> *_modes;
-    BOOL _idle;
+    BOOL _idle, _common;
 }
 @end
 @implementation BNQueuedNotification
 @end
+
+static NSString *const waiting_queues = @"BNWaitingNotificationQueues";
 
 @implementation NSNotificationQueue {
     NSNotificationCenter *_center;
@@ -48,9 +50,10 @@ static BOOL alike(NSNotification *a, NSNotification *b, NSUInteger mask) {
  * queue before it is posted, and those its observers add wait their turn. */
 - (void)_bn_postInMode:(NSRunLoopMode)mode idle:(BOOL)idle {
     NSMutableArray<BNQueuedNotification *> *now = [NSMutableArray array];
+    BOOL common = _bn_runloop_is_common(NSRunLoop.currentRunLoop, mode);
     for (int wantIdle = 0; wantIdle <= idle; wantIdle++)
         for (BNQueuedNotification *entry in _waiting)
-            if (entry->_idle == wantIdle && [entry->_modes containsObject:mode]) [now addObject:entry];
+            if (entry->_idle == wantIdle && ((common && entry->_common) || [entry->_modes containsObject:mode])) [now addObject:entry];
     for (BNQueuedNotification *entry in now) {
         if ([_waiting indexOfObjectIdenticalTo:entry] == NSNotFound) continue; /* dequeued by an observer */
         [_waiting removeObjectIdenticalTo:entry];
@@ -72,18 +75,22 @@ static BOOL alike(NSNotification *a, NSNotification *b, NSUInteger mask) {
     if (!modes.count) modes = @[ NSDefaultRunLoopMode ];
     NSRunLoop *loop = NSRunLoop.currentRunLoop;
     if (style == NSPostNow) {
-        if (!loop.currentMode || [modes containsObject:loop.currentMode] || [modes containsObject:NSRunLoopCommonModes])
+        NSRunLoopMode mode = loop.currentMode;
+        if (!mode || [modes containsObject:mode] || ([modes containsObject:NSRunLoopCommonModes] && _bn_runloop_is_common(loop, mode)))
             [_center postNotification:notification];
         return;
     }
     BNQueuedNotification *entry = [BNQueuedNotification new];
     entry->_note = notification;
     entry->_idle = style == NSPostWhenIdle;
-    entry->_modes = [modes containsObject:NSRunLoopCommonModes]
-                        ? [modes arrayByAddingObjectsFromArray:@[ NSDefaultRunLoopMode, NSRunLoopCommonModes ]] : [modes copy];
+    entry->_modes = [modes copy];
+    entry->_common = [modes containsObject:NSRunLoopCommonModes];
     [_waiting addObject:entry];
-    if (!NSThread.isMainThread) { /* these run loops have no observers and run every block on their next turn */
-        [loop performInModes:entry->_modes block:^{ [self _bn_postInMode:entry->_modes[0] idle:YES]; }];
+    if (!NSThread.isMainThread) { /* these run loops have no observers, and call _bn_notification_queues_turn */
+        NSMutableDictionary *thread = NSThread.currentThread.threadDictionary;
+        NSMutableArray *queues = thread[waiting_queues];
+        if (!queues) thread[waiting_queues] = queues = [NSMutableArray array];
+        if ([queues indexOfObjectIdenticalTo:self] == NSNotFound) [queues addObject:self];
         return;
     }
     if (!_observer) {
@@ -95,4 +102,13 @@ static BOOL alike(NSNotification *a, NSNotification *b, NSUInteger mask) {
     }
     for (NSRunLoopMode mode in entry->_modes) CFRunLoopAddObserver(CFRunLoopGetMain(), _observer, CFS(mode));
 }
+- (BOOL)_bn_isEmpty { return !_waiting.count; }
 @end
+
+void _bn_notification_queues_turn(NSRunLoopMode mode) {
+    NSMutableArray<NSNotificationQueue *> *queues = NSThread.currentThread.threadDictionary[waiting_queues];
+    for (NSNotificationQueue *queue in [queues copy]) {
+        [queue _bn_postInMode:mode idle:YES];
+        if ([queue _bn_isEmpty]) [queues removeObjectIdenticalTo:queue];
+    }
+}

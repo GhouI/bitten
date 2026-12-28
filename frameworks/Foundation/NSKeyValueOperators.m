@@ -14,7 +14,9 @@ static id operated(NSArray *elements, NSString *name, NSString *path) {
             for (id object in arrays ? value : @[ value ])
                 if (object != NSNull.null) [all addObject:object];
         }
-        return distinct ? [NSSet setWithArray:all].allObjects : all;
+        if (!distinct) return all;
+        NSSet *set = [NSSet setWithArray:all];
+        return [name hasSuffix:@"Sets"] ? (id)set : set.allObjects;
     }
     BOOL least = [name isEqualToString:@"min"], most = [name isEqualToString:@"max"];
     BOOL sum = [name isEqualToString:@"sum"], average = [name isEqualToString:@"avg"];

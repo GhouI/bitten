@@ -472,7 +472,7 @@ static BOOL is_sum(NSExpression *e) {
 - (NSString *)description {
     NSString *(^words)(id) = ^(id e) { return [e description]; };
     NSString *(^side)(NSExpression *) = ^(NSExpression *e) {
-        return is_sum(e) ? [NSString stringWithFormat:@"(%@)", e] : e.description;
+        return is_sum(e) || (e->_type >= NSUnionSetExpressionType && e->_type <= NSMinusSetExpressionType) ? [NSString stringWithFormat:@"(%@)", e] : e.description;
     };
     switch (_type) {
     case NSConstantValueExpressionType: return constant(_value);
@@ -481,9 +481,9 @@ static BOOL is_sum(NSExpression *e) {
     case NSKeyPathExpressionType: return path_in_words(_value);
     case NSAnyKeyExpressionType: return @"ANYKEY";
     case NSAggregateExpressionType: return [NSString stringWithFormat:@"{%@}", joined(_value, words)];
-    case NSUnionSetExpressionType: return [NSString stringWithFormat:@"%@ UNION %@", _arguments[0], _arguments[1]];
-    case NSIntersectSetExpressionType: return [NSString stringWithFormat:@"%@ INTERSECT %@", _arguments[0], _arguments[1]];
-    case NSMinusSetExpressionType: return [NSString stringWithFormat:@"%@ MINUS %@", _arguments[0], _arguments[1]];
+    case NSUnionSetExpressionType: return [NSString stringWithFormat:@"%@ UNION %@", side(_arguments[0]), side(_arguments[1])];
+    case NSIntersectSetExpressionType: return [NSString stringWithFormat:@"%@ INTERSECT %@", side(_arguments[0]), side(_arguments[1])];
+    case NSMinusSetExpressionType: return [NSString stringWithFormat:@"%@ MINUS %@", side(_arguments[0]), side(_arguments[1])];
     case NSSubqueryExpressionType:
         return [NSString stringWithFormat:@"SUBQUERY(%@, $%@, %@)", _operand, _value, _predicate.predicateFormat];
     case NSConditionalExpressionType:

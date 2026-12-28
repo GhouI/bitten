@@ -2,6 +2,7 @@
 #import <Foundation/Foundation.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 
@@ -41,6 +42,14 @@ static void queue_on_this_thread(void) {
     [NSRunLoop.currentRunLoop addTimer:[NSTimer timerWithTimeInterval:0.01 repeats:NO block:^(NSTimer *t) {}] forMode:@"BNTestMode"];
     turn(@"BNTestMode");
     CHECK([seen isEqual:@[ @"modal" ]]);
+    [seen removeAllObjects];
+
+    CFRunLoopAddCommonMode(CFRunLoopGetCurrent(), (__bridge CFStringRef)@"BNCommonMode");
+    [queue enqueueNotification:note(@"common", nil) postingStyle:NSPostASAP coalesceMask:0 forModes:@[ NSRunLoopCommonModes ]];
+    turn(@"BNTestMode");
+    CHECK(!seen.count);
+    turn(@"BNCommonMode");
+    CHECK([seen isEqual:@[ @"common" ]]);
 }
 
 int main(void) {
@@ -49,18 +58,26 @@ int main(void) {
         CHECK(NSNotificationQueue.defaultQueue == NSNotificationQueue.defaultQueue);
         __block NSNotificationQueue *other = nil;
         __block int posted = 0;
+        __block BOOL right = YES;
+        __block NSThread *worker = nil;
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         id token = [NSNotificationCenter.defaultCenter addObserverForName:@"thread" object:nil queue:nil
-                                                               usingBlock:^(NSNotification *n) { posted++; }];
+                                                               usingBlock:^(NSNotification *n) {
+            posted++;
+            right = right && NSThread.currentThread == worker;
+        }];
         [[[NSThread alloc] initWithBlock:^{
+            worker = NSThread.currentThread;
             other = NSNotificationQueue.defaultQueue;
             [other enqueueNotification:note(@"thread", nil) postingStyle:NSPostWhenIdle];
             [other enqueueNotification:note(@"thread", nil) postingStyle:NSPostWhenIdle];
+            usleep(20000);
+            right = posted == 0;
             turn(NSDefaultRunLoopMode);
             dispatch_semaphore_signal(done);
         }] start];
         CHECK(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5000000000)) == 0);
-        CHECK(posted == 1 && other != NSNotificationQueue.defaultQueue);
+        CHECK(posted == 1 && right && other != NSNotificationQueue.defaultQueue);
         [NSNotificationCenter.defaultCenter removeObserver:token];
     }
     puts("notificationqueue ok");

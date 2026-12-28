@@ -44,6 +44,12 @@ static NSMutableSet<NSString *> *common_modes_for(NSRunLoop *loop) {
     return common;
 }
 
+BOOL _bn_runloop_is_common(NSRunLoop *loop, NSString *mode) {
+    @synchronized(loop) {
+        return [common_modes_for(loop) containsObject:mode];
+    }
+}
+
 @interface __NSCFRunLoopObserver : NSObject {
   @public
     CFOptionFlags _activities;

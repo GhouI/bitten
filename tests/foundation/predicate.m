@@ -75,7 +75,7 @@ static void printing(void) {
     NSArray *same = @[
         @"a == 1 AND b != \"x\\\"y\"", @"a == 1 OR (b == 2 AND c == 3)", @"NOT (a == 1 OR b == 2)", @"ANY tags LIKE[c] \"r*\"",
         @"a IN {1, 2}", @"(a + 1) * 2 > c.d", @"#in == nil", @"x[FIRST] == $y.z", @"TRUEPREDICATE",
-        @"SUBQUERY(a, $v, $v > 2).@count > 1", @"a BETWEEN {1, 5}", @"sum(a) == 3",
+        @"SUBQUERY(a, $v, $v > 2).@count > 1", @"a BETWEEN {1, 5}", @"2 IN {1, 2} MINUS ({2} MINUS {2})", @"sum(a) == 3",
     ];
     for (NSString *s in same) {
         if (![printed(s) isEqualToString:s]) printf("%s\n", printed(s).UTF8String);
@@ -118,6 +118,9 @@ static void collections(void) {
     CHECK([[people valueForKeyPath:@"@unionOfObjects.age"] isEqual:(@[ @30, @12, @50 ])]);
     CHECK([[(@[ @"a", @"bcd" ]) valueForKeyPath:@"length"] isEqual:(@[ @1, @3 ])]);
     CHECK([[person valueForKeyPath:@"scores.@max.self"] isEqual:@9]);
+    CHECK([[@{@"all" : @{@"people" : people}} valueForKeyPath:@"all.people.@sum.age"] isEqual:@92]);
+    CHECK([[(@[ [NSSet setWithObject:@1], [NSSet setWithArray:@[ @1, @2 ]] ]) valueForKeyPath:@"@distinctUnionOfSets.self"]
+        isEqual:([NSSet setWithArray:@[ @1, @2 ]])]);
     CHECK([[people valueForKey:@"home"] lastObject] == NSNull.null);
 }
 
