@@ -688,6 +688,16 @@ NSString *const NSCursorAttributeName = @"NSCursor";
 NSString *const NSStrikethroughColorAttributeName = @"NSStrikethroughColor";
 NSString *const NSStrokeWidthAttributeName = @"NSStrokeWidth";
 NSString *const NSDragPboard = @"Apple CFPasteboard drag";
+NSString *const NSGeneralPboard = @"Apple CFPasteboard general";
+NSString *const NSFindPboard = @"Apple CFPasteboard find";
+NSString *const NSFontPboard = @"Apple CFPasteboard font";
+NSString *const NSRulerPboard = @"Apple CFPasteboard ruler";
+NSString *const NSPICTPboardType = @"Apple PICT pasteboard type";
+NSString *const NSKernAttributeName = @"NSKern";
+NSString *const NSFontWeightTrait = @"NSCTFontWeightTrait";
+NSString *const NSFontWidthTrait = @"NSCTFontProportionTrait";
+NSString *const NSFontSlantTrait = @"NSCTFontSlantTrait";
+NSString *const NSPrintSelectionOnly = @"NSPrintSelectionOnly";
 NSString *const NSTIFFPboardType = @"NeXT TIFF v4.0 pasteboard type";
 NSString *const NSURLPboardType = @"Apple URL pasteboard type";
 NSString *const NSPrintAllPages = @"NSPrintAllPages";
@@ -700,6 +710,10 @@ NSString *const NSPrintSavePath = @"NSSavePath";
 NSString *const NSPrintScalingFactor = @"NSScalingFactor";
 NSString *const NSViewGlobalFrameDidChangeNotification = @"NSViewGlobalFrameDidChangeNotification";
 
+NSString *const NSAccessibilityException = @"NSAccessibilityException";
+NSString *const NSAccessibilityErrorCodeExceptionInfo = @"NSAccessibilityErrorCodeExceptionInfo";
+NSString *const NSAccessibilityMenuBarItemRole = @"AXMenuBarItem";
+NSString *const NSAccessibilityPickAction = @"AXPick";
 NSString *const NSAccessibilityBackgroundColorTextAttribute = @"AXBackgroundColor";
 NSString *const NSAccessibilityCellForColumnAndRowParameterizedAttribute = @"AXCellForColumnAndRow";
 NSString *const NSAccessibilityColumnIndexRangeAttribute = @"AXColumnIndexRange";
@@ -760,3 +774,77 @@ NSString *const NSAccessibilityVisibleColumnsAttribute = @"AXVisibleColumns";
 NSString *const NSAccessibilityVisibleNameKey = @"AXVisibleName";
 NSString *const NSAccessibilityVisibleRowsAttribute = @"AXVisibleRows";
 NSString *const NSAccessibilityWindowAttribute = @"AXWindow";
+
+/* The input manager of before NSTextInputContext takes no events. */
+@interface NSInputManager : NSObject
+@end
+@implementation NSInputManager
++ (NSInputManager *)currentInputManager {
+    static NSInputManager *shared;
+    return shared ?: (shared = [self new]);
+}
+- (BOOL)wantsToHandleMouseEvents { return NO; }
+- (BOOL)handleMouseEvent:(NSEvent *)event { return NO; }
+- (BOOL)wantsToInterpretAllKeystrokes { return NO; }
+- (BOOL)wantsToDelayTextChangeNotifications { return NO; }
+- (void)markedTextAbandoned:(id)client {}
+- (void)markedTextSelectionChanged:(NSRange)selection client:(id)client {}
+- (NSString *)localizedInputManagerName { return nil; }
+- (NSString *)language { return nil; }
+@end
+
+/* What the Dock shows of a minimized window; there is no Dock. */
+static const char kMiniImageKey, kMiniTitleKey;
+@implementation NSWindow (BittenMiniwindow)
+- (NSImage *)miniwindowImage { return objc_getAssociatedObject(self, &kMiniImageKey); }
+- (void)setMiniwindowImage:(NSImage *)image { objc_setAssociatedObject(self, &kMiniImageKey, image, OBJC_ASSOCIATION_RETAIN); }
+- (NSString *)miniwindowTitle { return objc_getAssociatedObject(self, &kMiniTitleKey) ?: self.title; }
+- (void)setMiniwindowTitle:(NSString *)title { objc_setAssociatedObject(self, &kMiniTitleKey, title, OBJC_ASSOCIATION_COPY); }
+@end
+
+/* The PostScript graphics states views once had. */
+@implementation NSView (BittenGState)
+- (void)allocateGState {}
+- (void)releaseGState {}
+- (NSInteger)gState { return 0; }
+- (void)setUpGState {}
+- (void)renewGState {}
+@end
+@implementation NSWindow (BittenUserSpace)
+- (CGFloat)userSpaceScaleFactor { return 1; }
+@end
+@implementation NSScreen (BittenUserSpace)
+- (CGFloat)userSpaceScaleFactor { return 1; }
+@end
+extern CFTypeRef CTFontCopyCharacterSet(CTFontRef);
+@implementation NSFont (BittenCovered)
+- (NSCharacterSet *)coveredCharacterSet { return (__bridge_transfer NSCharacterSet *)CTFontCopyCharacterSet((__bridge CTFontRef)self); }
+@end
+
+/* A status item's own view, from before it had a button: shown in place of
+ * the button's contents. */
+static const char kStatusViewKey;
+@implementation NSStatusItem (BittenView)
+- (NSView *)view { return objc_getAssociatedObject(self, &kStatusViewKey); }
+- (void)setView:(NSView *)view {
+    [self.view removeFromSuperview];
+    objc_setAssociatedObject(self, &kStatusViewKey, view, OBJC_ASSOCIATION_RETAIN);
+    if (!view) return;
+    [self.button addSubview:view];
+    if (view.frame.size.width > 0) self.length = view.frame.size.width;
+}
+@end
+
+/* What every event answers, whatever its type; the rest are the answers of a
+ * device without pressure or gestures. */
+@implementation NSEvent (BittenDocumented)
+- (NSGraphicsContext *)context { return nil; }
+- (CGFloat)deltaZ { return 0; }
+- (const void *)eventRef { return NULL; }
+- (NSInteger)stage { return 0; }
+- (CGFloat)stageTransition { return 0; }
+- (NSEventMask)associatedEventsMask { return 0; }
+- (NSInteger)pressureBehavior { return 0; }
++ (BOOL)isSwipeTrackingFromScrollEventsEnabled { return NO; }
+- (NSInteger)_scrollPhase { return 0; }
+@end

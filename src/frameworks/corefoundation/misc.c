@@ -35,6 +35,10 @@ DX_EXPORT("_kCFErrorLocalizedDescriptionKey", &d_kCFErrorLocalizedDescriptionKey
 CF_STRING_CONSTANT(kCFErrorLocalizedFailureReasonKey);
 CF_STRING_CONSTANT(kCFErrorDescriptionKey);
 CF_STRING_CONSTANT(kCFLocaleIdentifier);
+CF_STRING_CONSTANT(kCFLocaleVariantCode);
+CF_STRING_CONSTANT(kCFLocaleCalendarIdentifier);
+CF_STRING_CONSTANT(kCFLocaleCollatorIdentifier);
+CF_STRING_CONSTANT(kCFJapaneseCalendar);
 CF_STRING_CONSTANT(kCFLocaleLanguageCode);
 CF_STRING_CONSTANT(kCFLocaleCountryCode);
 CF_STRING_CONSTANT(kCFLocaleScriptCode);
@@ -76,6 +80,10 @@ __attribute__((constructor)) static void cf_init_strings(void) {
     d_kCFErrorLocalizedDescriptionKey = d___CFStringMakeConstantString("NSLocalizedDescription");
     d_kCFErrorLocalizedFailureReasonKey = d___CFStringMakeConstantString("NSLocalizedFailureReason");
     d_kCFErrorDescriptionKey = d___CFStringMakeConstantString("NSDescription");
+    d_kCFLocaleVariantCode = d___CFStringMakeConstantString("kCFLocaleVariantCodeKey");
+    d_kCFLocaleCalendarIdentifier = d___CFStringMakeConstantString("calendar");
+    d_kCFLocaleCollatorIdentifier = d___CFStringMakeConstantString("kCFLocaleCollatorIdentifierKey");
+    d_kCFJapaneseCalendar = d___CFStringMakeConstantString("japanese");
     d_kCFLocaleIdentifier = d___CFStringMakeConstantString("kCFLocaleIdentifierKey");
     d_kCFLocaleLanguageCode = d___CFStringMakeConstantString("kCFLocaleLanguageCodeKey");
     d_kCFLocaleCountryCode = d___CFStringMakeConstantString("kCFLocaleCountryCodeKey");

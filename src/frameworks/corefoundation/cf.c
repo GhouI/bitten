@@ -100,6 +100,7 @@ struct cf_string *d_CFCopyDescription(const void *object) {
         [CF_ATTRIBUTED_STRING] = "CFAttributedString", [CF_CT_FONT] = "CTFont",
         [CF_CT_DESCRIPTOR] = "CTFontDescriptor", [CF_CT_LINE] = "CTLine", [CF_CT_RUN] = "CTRun",
         [CF_CT_COLLECTION] = "CTFontCollection",
+        [CF_CT_TYPESETTER] = "CTTypesetter", [CF_CT_PARAGRAPH_STYLE] = "CTParagraphStyle",
         [CF_READ_STREAM] = "CFReadStream", [CF_URL_ENUMERATOR] = "CFURLEnumerator", [CF_BAG] = "CFBag",
         [CF_SC_STORE] = "SCDynamicStore", [CF_NW_OBJECT] = "OS_nw_object", [CF_HISHAPE] = "HIShape",
         [CF_PASTEBOARD] = "Pasteboard",

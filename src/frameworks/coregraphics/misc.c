@@ -616,3 +616,25 @@ static int32_t d_CGDisplayRemoveReconfigurationCallback(void *cb, void *userInfo
     return 0;
 }
 DX_FN(CGDisplayRemoveReconfigurationCallback);
+
+/* ---- events and displays a window server would act on ---- */
+static void d_CGEventPostToPSN(const void *process, const struct cg_event *e) { (void)process; (void)e; }
+DX_FN(CGEventPostToPSN);
+static int32_t d_CGEnableEventStateCombining(uint32_t on) { (void)on; return 0; }
+DX_FN(CGEnableEventStateCombining);
+static int32_t d_CGSetLocalEventsFilterDuringSuppressionState(uint32_t filter, uint32_t state) { (void)filter; (void)state; return 0; }
+DX_FN(CGSetLocalEventsFilterDuringSuppressionState);
+static int32_t d_CGSetLocalEventsSuppressionInterval(double seconds) { (void)seconds; return 0; }
+DX_FN(CGSetLocalEventsSuppressionInterval);
+/* The display has the one mode it runs in. */
+static int32_t d_CGConfigureDisplayWithDisplayMode(void *config, uint32_t display, const void *mode, const void *options) {
+    (void)config; (void)display; (void)mode; (void)options;
+    return 0;
+}
+DX_FN(CGConfigureDisplayWithDisplayMode);
+/* Other programs' windows cannot be read. */
+static void *d_CGWindowListCreateImage(CGRect bounds, uint32_t which, uint32_t window, uint32_t options) {
+    (void)bounds; (void)which; (void)window; (void)options;
+    return NULL;
+}
+DX_FN(CGWindowListCreateImage);

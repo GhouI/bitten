@@ -8,6 +8,8 @@
 
 NSFileAttributeKey const NSFileSize = @"NSFileSize";
 NSFileAttributeKey const NSFileType = @"NSFileType";
+NSFileAttributeKey const NSFileHFSCreatorCode = @"NSFileHFSCreatorCode";
+NSFileAttributeKey const NSFileHFSTypeCode = @"NSFileHFSTypeCode";
 NSFileAttributeKey const NSFileModificationDate = @"NSFileModificationDate";
 NSFileAttributeKey const NSFileCreationDate = @"NSFileCreationDate";
 NSFileAttributeKey const NSFilePosixPermissions = @"NSFilePosixPermissions";

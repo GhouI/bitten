@@ -736,3 +736,16 @@ Boolean CFRunLoopContainsSource(CFRunLoopRef rl, CFRunLoopSourceRef source, CFRu
         return [[s->_modes objectForKey:loop] containsObject:m];
     }
 }
+
+Boolean CFRunLoopTimerDoesRepeat(CFRunLoopTimerRef timer) { return CFRunLoopTimerGetInterval(timer) > 0; }
+/* When the first of a mode's timers is due; 0 when it has none. Those added
+ * as NSTimer are dispatch timers and are not counted. */
+CFAbsoluteTime CFRunLoopGetNextTimerFireDate(CFRunLoopRef rl, CFRunLoopMode mode) {
+    NSRunLoop *loop = (__bridge NSRunLoop *)rl;
+    CFAbsoluteTime first = 0;
+    @synchronized(loops_lock()) {
+        for (__NSCFRunLoopTimer *t in [loop _bn_items]->_timers)
+            if (t->_valid && [t->_modes containsObject:(__bridge NSString *)mode] && (!first || t->_fireDate < first)) first = t->_fireDate;
+    }
+    return first;
+}

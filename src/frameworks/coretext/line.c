@@ -106,12 +106,15 @@ static Ref with_font(Ref attributes, struct ct_font *font) {
     return m;
 }
 
-static struct ct_line *layout(Ref attributed) {
+/* A range of the string on one line; its indices are the string's. */
+static struct ct_line *layout_range(Ref attributed, CFRange part) {
     struct source src;
     if (!open_source(attributed, &src)) return NULL;
+    CFIndex all = src.length, first = part.location < 0 ? 0 : part.location > all ? all : part.location;
+    src.length = part.length < all - first ? first + (part.length < 0 ? 0 : part.length) : all;
     struct ct_line *line = cf_alloc(NULL, sizeof *line, CF_CT_LINE, &line_ops);
     if (!line) return NULL;
-    line->range = (CFRange){0, src.length};
+    line->range = (CFRange){first, src.length - first};
     uint16_t *chars = malloc((size_t)(src.length ? src.length : 1) * 2);
     if (!chars) { cg_release(line); return NULL; }
     if (src.length) CALL(void, CFStringGetCharacters, (Ref, CFRange, uint16_t *))(src.string, (CFRange){0, src.length}, chars);
@@ -119,7 +122,7 @@ static struct ct_line *layout(Ref attributed) {
     CFIndex nruns = 0, runcap = 0;
     CGFloat x = 0;
     struct ct_font *deflt = ct_default_font();
-    for (CFIndex i = 0; i < src.length;) {
+    for (CFIndex i = first; i < src.length;) {
         CFRange eff = {i, 1};
         Ref attrs = attrs_at(&src, i, &eff);
         if (eff.length <= 0 || eff.location + eff.length <= i) eff = (CFRange){i, 1};
@@ -203,6 +206,8 @@ static struct ct_line *layout(Ref attributed) {
     free(chars);
     return line;
 }
+
+static struct ct_line *layout(Ref attributed) { return layout_range(attributed, (CFRange){0, INT64_MAX}); }
 
 static struct ct_line *d_CTLineCreateWithAttributedString(Ref attributed) { return layout(attributed); }
 DX_FN(CTLineCreateWithAttributedString);
@@ -611,3 +616,100 @@ static void d_CTLineDraw(const struct ct_line *l, void *ctx) {
     for (CFIndex i = 0; i < run_count(l); i++) draw_run(run_at(l, i), (CFRange){0, 0}, ctx, tm);
 }
 DX_FN(CTLineDraw);
+
+/* ---- typesetters: lines made from parts of a string ---- */
+
+struct ct_typesetter {
+    struct cf_object base;
+    Ref string;
+};
+static void typesetter_destroy(void *o) { cg_release(((struct ct_typesetter *)o)->string); }
+static const struct cf_ops typesetter_ops = {typesetter_destroy, NULL, NULL, NULL};
+static struct ct_typesetter *d_CTTypesetterCreateWithAttributedStringAndOptions(Ref string, Ref options) {
+    struct ct_typesetter *t = string ? cf_alloc(NULL, sizeof *t, CF_CT_TYPESETTER, &typesetter_ops) : NULL;
+    if (t) t->string = CALL(Ref, CFRetain, (Ref))(string);
+    return t;
+}
+DX_FN(CTTypesetterCreateWithAttributedStringAndOptions);
+static struct ct_typesetter *d_CTTypesetterCreateWithAttributedString(Ref string) {
+    return d_CTTypesetterCreateWithAttributedStringAndOptions(string, NULL);
+}
+DX_FN(CTTypesetterCreateWithAttributedString);
+/* An empty range is the rest of the string. */
+static struct ct_line *d_CTTypesetterCreateLine(const struct ct_typesetter *t, CFRange range) {
+    return t ? layout_range(t->string, (CFRange){range.location, range.length ? range.length : INT64_MAX}) : NULL;
+}
+DX_FN(CTTypesetterCreateLine);
+static struct ct_line *d_CTTypesetterCreateLineWithOffset(const struct ct_typesetter *t, CFRange range, double offset) {
+    return d_CTTypesetterCreateLine(t, range);
+}
+DX_FN(CTTypesetterCreateLineWithOffset);
+/* How many characters from start on fit in the width: up to a line end, or,
+ * by words, the last space that fits. */
+static CFIndex suggest_break(const struct ct_typesetter *t, CFIndex start, double width, bool words) {
+    struct ct_line *line = t ? d_CTTypesetterCreateLine(t, (CFRange){start, 0}) : NULL;
+    if (!line) return 0;
+    struct source src;
+    open_source(t->string, &src);
+    CFIndex end = line->range.length, space = 0;
+    bool done = false;
+    for (CFIndex i = 0; i < run_count(line) && !done; i++) {
+        const struct ct_run *r = run_at(line, i);
+        for (CFIndex k = 0; k < r->count && !done; k++) {
+            CFIndex at = r->indices[k] - line->range.location;
+            uint16_t c = 0;
+            CALL(void, CFStringGetCharacters, (Ref, CFRange, uint16_t *))(src.string, (CFRange){r->indices[k], 1}, &c);
+            bool blank = c == ' ' || c == '\t';
+            if (c == '\n' || c == '\r') {
+                end = at + 1;
+                done = true;
+            } else if (!blank && r->positions[k].x + r->advances[k].width > width) {
+                end = words && space ? space : at ? at : 1;
+                done = true;
+            }
+            if (blank) space = at + 1;
+        }
+    }
+    cg_release(line);
+    return end;
+}
+static CFIndex d_CTTypesetterSuggestLineBreak(const struct ct_typesetter *t, CFIndex start, double width) {
+    return suggest_break(t, start, width, true);
+}
+DX_FN(CTTypesetterSuggestLineBreak);
+static CFIndex d_CTTypesetterSuggestClusterBreak(const struct ct_typesetter *t, CFIndex start, double width) {
+    return suggest_break(t, start, width, false);
+}
+DX_FN(CTTypesetterSuggestClusterBreak);
+CF_TYPE_ID(CTTypesetter, CF_CT_TYPESETTER);
+
+/* ---- paragraph styles: settings kept for whoever asks ---- */
+
+struct ct_setting { uint32_t specifier; size_t size; const void *value; };
+enum { STYLE_SPECIFIERS = 19, SETTING_BYTES = 16 };
+struct ct_paragraph_style {
+    struct cf_object base;
+    uint8_t sizes[STYLE_SPECIFIERS], values[STYLE_SPECIFIERS][SETTING_BYTES];
+};
+static const struct cf_ops style_ops = {NULL, NULL, NULL, NULL};
+static struct ct_paragraph_style *d_CTParagraphStyleCreate(const struct ct_setting *settings, size_t count) {
+    struct ct_paragraph_style *s = cf_alloc(NULL, sizeof *s, CF_CT_PARAGRAPH_STYLE, &style_ops);
+    for (size_t i = 0; s && settings && i < count; i++) {
+        if (settings[i].specifier >= STYLE_SPECIFIERS || settings[i].size > SETTING_BYTES || !settings[i].value) continue;
+        s->sizes[settings[i].specifier] = (uint8_t)settings[i].size;
+        memcpy(s->values[settings[i].specifier], settings[i].value, settings[i].size);
+    }
+    return s;
+}
+DX_FN(CTParagraphStyleCreate);
+static const struct ct_paragraph_style *d_CTParagraphStyleCreateCopy(const struct ct_paragraph_style *s) { return s ? cg_retain(s) : NULL; }
+DX_FN(CTParagraphStyleCreateCopy);
+static bool d_CTParagraphStyleGetValueForSpecifier(const struct ct_paragraph_style *s, uint32_t specifier, size_t size, void *out) {
+    if (!s || !out || specifier >= STYLE_SPECIFIERS) return false;
+    memset(out, 0, size);
+    if (s->sizes[specifier] != size) return false;
+    memcpy(out, s->values[specifier], size);
+    return true;
+}
+DX_FN(CTParagraphStyleGetValueForSpecifier);
+CF_TYPE_ID(CTParagraphStyle, CF_CT_PARAGRAPH_STYLE);

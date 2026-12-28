@@ -266,6 +266,21 @@ typedef NS_OPTIONS(unsigned int, CAAutoresizingMask) {
 - (nullable id)nextDrawable;
 @end
 
+typedef struct _CGLContextObject *CGLContextObj;
+typedef struct _CGLPixelFormatObject *CGLPixelFormatObj;
+struct CVTimeStamp;
+@interface CAOpenGLLayer : CALayer
+@property (getter=isAsynchronous) BOOL asynchronous;
+- (CGLPixelFormatObj)copyCGLPixelFormatForDisplayMask:(uint32_t)mask;
+- (void)releaseCGLPixelFormat:(CGLPixelFormatObj)format;
+- (CGLContextObj)copyCGLContextForPixelFormat:(CGLPixelFormatObj)format;
+- (void)releaseCGLContext:(CGLContextObj)context;
+- (BOOL)canDrawInCGLContext:(CGLContextObj)context pixelFormat:(CGLPixelFormatObj)format forLayerTime:(CFTimeInterval)time
+                displayTime:(nullable const struct CVTimeStamp *)stamp;
+- (void)drawInCGLContext:(CGLContextObj)context pixelFormat:(CGLPixelFormatObj)format forLayerTime:(CFTimeInterval)time
+             displayTime:(nullable const struct CVTimeStamp *)stamp;
+@end
+
 @interface CAAnimation : NSObject <CAMediaTiming, CAAction, NSCopying>
 + (instancetype)animation;
 + (nullable id)defaultValueForKey:(NSString *)key;

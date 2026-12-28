@@ -243,3 +243,88 @@ static const struct argb_to_ycbcr matrix_601 = {0.299f, 0.587f, 0.114f, -0.16873
 static const struct argb_to_ycbcr *const matrix_709_pointer = &matrix_709, *const matrix_601_pointer = &matrix_601;
 DX_EXPORT("_kvImage_ARGBToYpCbCrMatrix_ITU_R_709_2", &matrix_709_pointer);
 DX_EXPORT("_kvImage_ARGBToYpCbCrMatrix_ITU_R_601_4", &matrix_601_pointer);
+
+static long d_vImageBufferFill_ARGB8888(const vImage_Buffer *dst, const uint8_t *color, uint32_t flags) {
+    if (!dst || !dst->data || !color) return kvImageNullPointerArgument;
+    for (unsigned long y = 0; y < dst->height; y++) {
+        uint8_t *d = (uint8_t *)dst->data + y * dst->rowBytes;
+        for (unsigned long x = 0; x < dst->width; x++) memcpy(d + x * 4, color, 4);
+    }
+    return kvImageNoError;
+}
+DX_FN(vImageBufferFill_ARGB8888);
+
+static long d_vImageLookupTable_Planar8toPlanarF(const vImage_Buffer *src, const vImage_Buffer *dst, const float *table,
+                                                 uint32_t flags) {
+    if (!src || !dst || !src->data || !dst->data || !table) return kvImageNullPointerArgument;
+    if (src->width < dst->width || src->height < dst->height) return kvImageBufferSizeMismatch;
+    for (unsigned long y = 0; y < dst->height; y++) {
+        const uint8_t *s = (const uint8_t *)src->data + y * src->rowBytes;
+        float *d = (float *)((uint8_t *)dst->data + y * dst->rowBytes);
+        for (unsigned long x = 0; x < dst->width; x++) d[x] = table[s[x]];
+    }
+    return kvImageNoError;
+}
+DX_FN(vImageLookupTable_Planar8toPlanarF);
+
+static uint8_t clamp8(int64_t v) { return v < 0 ? 0 : v > 255 ? 255 : (uint8_t)v; }
+/* Each pixel, a row of four channels, times the matrix. */
+static long d_vImageMatrixMultiply_ARGB8888(const vImage_Buffer *src, const vImage_Buffer *dst, const int16_t *matrix, int32_t divisor,
+                                            const int16_t *before, const int32_t *after, uint32_t flags) {
+    if (!src || !dst || !src->data || !dst->data || !matrix) return kvImageNullPointerArgument;
+    if (src->width < dst->width || src->height < dst->height) return kvImageBufferSizeMismatch;
+    if (!divisor) divisor = 1;
+    for (unsigned long y = 0; y < dst->height; y++) {
+        const uint8_t *s = (const uint8_t *)src->data + y * src->rowBytes;
+        uint8_t *d = (uint8_t *)dst->data + y * dst->rowBytes;
+        for (unsigned long x = 0; x < dst->width; x++, s += 4, d += 4) {
+            int64_t sum[4];
+            for (int out = 0; out < 4; out++) {
+                sum[out] = after ? after[out] : 0;
+                for (int in = 0; in < 4; in++) sum[out] += (int64_t)(s[in] + (before ? before[in] : 0)) * matrix[4 * in + out];
+            }
+            for (int out = 0; out < 4; out++) d[out] = clamp8(sum[out] / divisor);
+        }
+    }
+    return kvImageNoError;
+}
+DX_FN(vImageMatrixMultiply_ARGB8888);
+
+/* The mean over a box around each pixel. Beyond the edges lies the edge's
+ * own pixel, or the background colour (kvImageBackgroundColorFill). */
+static long d_vImageBoxConvolve_ARGB8888(const vImage_Buffer *src, const vImage_Buffer *dst, void *temp, unsigned long left,
+                                         unsigned long top, uint32_t high, uint32_t wide, const uint8_t *background, uint32_t flags) {
+    enum { InvalidKernelSize = -21767, BackgroundFill = 4, GetTempBufferSize = 128 };
+    if (flags & GetTempBufferSize) return 0;
+    if (!src || !dst || !src->data || !dst->data) return kvImageNullPointerArgument;
+    if (!(high & 1) || !(wide & 1)) return InvalidKernelSize;
+    long w = (long)src->width, h = (long)src->height, rx = wide / 2, ry = high / 2;
+    bool fill = flags & BackgroundFill && background;
+    uint32_t *sums = malloc((size_t)(w ? w : 1) * 4 * sizeof *sums); /* of each column's box */
+    if (!sums) return kvImageNullPointerArgument;
+    for (unsigned long y = 0; y < dst->height; y++) {
+        memset(sums, 0, (size_t)w * 4 * sizeof *sums);
+        for (long k = -ry; k <= ry; k++) {
+            long at = (long)(y + top) + k;
+            bool outside = at < 0 || at >= h;
+            const uint8_t *s = (const uint8_t *)src->data + (at < 0 ? 0 : at >= h ? h - 1 : at) * (long)src->rowBytes;
+            for (long i = 0; i < w * 4; i++) sums[i] += outside && fill ? background[i & 3] : s[i];
+        }
+        uint8_t *d = (uint8_t *)dst->data + y * dst->rowBytes;
+        for (int c = 0; c < 4; c++) {
+            uint64_t edge = fill ? (uint64_t)background[c] * high : 0, sum = 0;
+#define COLUMN(x) ((x) < 0 ? fill ? edge : sums[c] : (x) >= w ? fill ? edge : sums[(w - 1) * 4 + c] : sums[(x) * 4 + c])
+            for (long k = -rx; k <= rx; k++) sum += COLUMN((long)left + k);
+            for (unsigned long x = 0; x < dst->width; x++) {
+                long at = (long)(x + left);
+                d[x * 4 + (unsigned)c] = (uint8_t)((sum + (uint64_t)high * wide / 2) / ((uint64_t)high * wide));
+                sum += COLUMN(at + rx + 1);
+                sum -= COLUMN(at - rx);
+            }
+#undef COLUMN
+        }
+    }
+    free(sums);
+    return kvImageNoError;
+}
+DX_FN(vImageBoxConvolve_ARGB8888);

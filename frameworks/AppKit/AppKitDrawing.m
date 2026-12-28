@@ -685,6 +685,8 @@ static void profile_add(id view, double ms) {
         CGContextBeginTransparencyLayerWithRect(c, b, NULL);
     }
     if (layer) [(CALayer *)layer layoutIfNeeded];
+    /* A layer of the program's own class may draw its contents itself. */
+    if (layer && !updatesLayer) [(CALayer *)layer displayIfNeeded];
     if (layer) {
         /* NSVisualEffectView paints its own translucent material instead of
          * any placeholder layer.backgroundColor set behind it. */

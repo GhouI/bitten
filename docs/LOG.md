@@ -8508,3 +8508,24 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Tests: `tests/appkit/open_links.m`,
   `tests/c/{trust,xpc,audio_ioproc,cf,carbon}.c`,
   `tests/media/capture_store.m`, `tests/quartzcore/layers.m`.
+
+## 2026-12-28: Java's windows: muCommander (Swing) and JabRef (JavaFX) open
+
+- Swing draws through `CAOpenGLLayer`, now in QuartzCore, and its Mac look
+  through the private JavaRuntimeSupport, whose controls are drawn by the
+  theme (`frameworks/AppKit/JavaRuntimeSupport.m`).
+- The fonts every Mac has (Lucida Grande and others) are always listed, under
+  their own names; Java gives up when they are missing.
+- JavaFX's WebKit reserves about 100 GB of addresses. Anonymous mappings no
+  longer count against the machine's memory until they are written.
+- `thread_suspend`, `thread_resume` and `thread_get_state` work, through a
+  real-time signal (`src/libsystem/thread_state.c`). WebKit's allocator stops
+  the program when it cannot suspend a thread. `thread_set_state` and
+  suspending a whole task are still not there.
+- `pthread_mach_thread_np` and the stack calls returned 0 for a thread that
+  had been created and had not run yet.
+- CoreText has typesetters and paragraph styles; Foundation has
+  `NSPointerArray`; there are print operations, which find no printer.
+- OpenGL needs the host's libEGL. Without it Java2D stops with "unable to
+  initialize any rendering pipeline".
+- Tests: `tests/quartzcore/java_runtime.m`, `tests/c/thread_suspend.c`.
