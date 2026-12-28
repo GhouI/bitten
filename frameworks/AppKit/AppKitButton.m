@@ -13,6 +13,35 @@ static BOOL is_dark(NSColor *color) {
     return c && 0.3 * c.redComponent + 0.59 * c.greenComponent + 0.11 * c.blueComponent < 0.6;
 }
 static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
+static BOOL is_stacked(NSCellImagePosition p) { return p == NSImageAbove || p == NSImageBelow; }
+/* The image and the title together. */
+static NSSize both(NSSize image, NSSize title, NSCellImagePosition p) {
+    CGFloat gap = image.width && title.width ? 4 : 0, w = MAX(image.width, title.width), h = MAX(image.height, title.height);
+    if (p == NSImageOverlaps) return NSMakeSize(w, h);
+    if (is_stacked(p)) return NSMakeSize(w, image.height + title.height + gap / 2);
+    return NSMakeSize(image.width + title.width + gap, h);
+}
+void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePosition position, BOOL leading, BOOL flipped,
+                      NSRect *imageRect, NSRect *titleRect) {
+    NSSize all = both(image, title, position);
+    CGFloat x = leading ? NSMinX(content) : MAX(NSMinX(content), NSMidX(content) - all.width / 2), y = NSMidY(content) - all.height / 2;
+    NSRect i = NSMakeRect(x, NSMidY(content) - image.height / 2, image.width, image.height);
+    NSRect t = NSMakeRect(x, NSMidY(content) - title.height / 2, title.width, title.height);
+    if (is_stacked(position)) {
+        BOOL first = (position == NSImageAbove) == flipped; /* the image has the lower y */
+        i.origin = NSMakePoint(x + (all.width - image.width) / 2, first ? y : y + all.height - image.height);
+        t.origin = NSMakePoint(x + (all.width - title.width) / 2, first ? y + all.height - title.height : y);
+    } else if (position == NSImageOverlaps) {
+        i.origin.x += (all.width - image.width) / 2;
+        t.origin.x += (all.width - title.width) / 2;
+    } else if (position == NSImageRight || position == NSImageTrailing) {
+        i.origin.x += all.width - image.width;
+    } else {
+        t.origin.x += all.width - title.width;
+    }
+    *imageRect = i;
+    *titleRect = t;
+}
 
 @implementation NSButton {
     NSString *_title, *_alternateTitle, *_keyEquivalent;
@@ -183,7 +212,8 @@ static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
 - (NSSize)intrinsicContentSize {
     NSSize t = _imagePosition == NSImageOnly ? NSZeroSize : self.attributedTitle.size;
     NSSize i = _image && _imagePosition != NSNoImage ? _image.size : NSZeroSize;
-    CGFloat w = t.width + i.width + (t.width && i.width ? 4 : 0), h = MAX(t.height, i.height);
+    NSSize all = both(i, t, _imagePosition);
+    CGFloat w = all.width, h = all.height;
     if (self._bn_isCheck) return NSMakeSize(w + 20, MAX(h, 16));
     if (!_bordered) return NSMakeSize(w + 4, h + 2);
     return NSMakeSize(w + 24, MAX(h + 8, 22));
@@ -285,18 +315,14 @@ static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
             [text addAttributes:own range:range];
         }];
     NSSize ts = _imagePosition == NSImageOnly || !title.length ? NSZeroSize : text.size;
-    CGFloat total = ts.width + is.width + (ts.width && is.width ? 4 : 0);
-    CGFloat x = self._bn_isCheck ? NSMinX(content) : NSMidX(content) - total / 2;
-    if (is.width) {
-        [img _bn_drawTemplateInRect:NSMakeRect(x, NSMidY(content) - is.height / 2, is.width, is.height)
-                              color:_tint ?: fg];
-        x += is.width + 4;
-    }
+    NSRect ir, tr;
+    bn_button_layout(content, is, ts, _imagePosition, self._bn_isCheck, YES, &ir, &tr);
+    if (is.width) [img _bn_drawTemplateInRect:ir color:_tint ?: fg];
     if (ts.width) {
         CGContextRef c = [NSGraphicsContext currentContext].CGContext;
         CGContextSaveGState(c);
         CGContextClipToRect(c, content);
-        [text drawAtPoint:NSMakePoint(x, NSMidY(content) - ts.height / 2)];
+        [text drawAtPoint:tr.origin];
         CGContextRestoreGState(c);
     }
 }

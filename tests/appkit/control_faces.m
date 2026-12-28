@@ -67,6 +67,16 @@ static int blue(int x, int y) { return px[y][x][2] - px[y][x][0] > 100; }
 }
 @end
 
+static int painted;
+@interface Painter : NSButtonCell
+@end
+@implementation Painter
+- (void)drawImage:(NSImage *)image withFrame:(NSRect)frame inView:(NSView *)view {
+    painted++;
+    [super drawImage:image withFrame:frame inView:view];
+}
+@end
+
 static NSEvent *mouse(NSEventType type, CGFloat x, CGFloat y, NSWindow *w) {
     return [NSEvent mouseEventWithType:type location:NSMakePoint(x, y) modifierFlags:0 timestamp:0 windowNumber:w.windowNumber
                                context:nil eventNumber:0 clickCount:1 pressure:1];
@@ -118,6 +128,35 @@ int main(void) {
         int white = 0;
         for (int x = 0; x < W; x++) white += px[H / 2][x][0] > 200;
         CHECK(white > 2 && white < 30);
+
+        /* An image given to the button is drawn by its cell too, on the side
+         * of the title that its position names. */
+        NSImage *mark = [NSImage imageWithSize:NSMakeSize(10, 10) flipped:NO drawingHandler:^BOOL(NSRect r) {
+            [NSColor.blueColor setFill];
+            NSRectFill(r);
+            return YES;
+        }];
+        for (int cells = 0; cells < 2; cells++) {
+            NSButton *b = [[NSButton alloc] initWithFrame:whole];
+            if (cells) b.cell = [[Painter alloc] initTextCell:@""];
+            b.bordered = NO;
+            b.title = @"";
+            b.image = mark;
+            b.imagePosition = NSImageOnly;
+            draw_view(b);
+            CHECK(blue(W / 2, H / 2) && !blue(W / 2 - 8, H / 2));
+            b.title = @"Go";
+            b.imagePosition = NSImageLeft;
+            draw_view(b);
+            int left = 0, right = 0;
+            for (int x = 0; x < W; x++) *(x < W / 2 ? &left : &right) += blue(x, H / 2);
+            CHECK(left >= 9 && !right && dark(W / 2, 2, W, H - 2) > 5);
+            b.imagePosition = NSImageRight;
+            draw_view(b);
+            for (int x = left = right = 0; x < W; x++) *(x < W / 2 ? &left : &right) += blue(x, H / 2);
+            CHECK(!left && right >= 9 && dark(0, 2, W / 2, H - 2) > 5);
+            CHECK(painted == cells * 3);
+        }
 
         NSWindow *w = [[NSWindow alloc] initWithContentRect:whole styleMask:NSWindowStyleMaskBorderless
                                                     backing:NSBackingStoreBuffered defer:NO];

@@ -579,8 +579,29 @@ PASS(NSFont *, font, font, setFont)
 }
 - (NSRect)titleRectForBounds:(NSRect)rect {
     NSRect r = [super titleRectForBounds:rect];
-    if (!self._bn_isCheck) return r;
-    return NSMakeRect(r.origin.x + 20, r.origin.y, MAX(0, r.size.width - 20), r.size.height);
+    if (self._bn_isCheck) return NSMakeRect(r.origin.x + 20, r.origin.y, MAX(0, r.size.width - 20), r.size.height);
+    if (!self._bn_imageShown || !self._bn_showsTitle) return r;
+    NSRect image, title;
+    [self _bn_layOut:rect image:&image title:&title];
+    return NSIntersectionRect(title, r);
+}
+- (NSRect)imageRectForBounds:(NSRect)rect {
+    NSRect image, title;
+    [self _bn_layOut:rect image:&image title:&title];
+    return image;
+}
+- (NSImage *)_bn_imageShown {
+    if (self.imagePosition == NSNoImage) return nil;
+    return self.state == NSControlStateValueOn && _alternateImage ? _alternateImage : self.image;
+}
+- (BOOL)_bn_showsTitle { return self.stringValue.length && self.imagePosition != NSImageOnly; }
+- (void)_bn_layOut:(NSRect)bounds image:(NSRect *)image title:(NSRect *)title {
+    NSRect r = [self drawingRectForBounds:bounds];
+    NSImage *shown = self._bn_imageShown;
+    NSSize s = shown ? shown.size : NSZeroSize, t = self._bn_showsTitle ? self._bn_titleShown.size : NSZeroSize;
+    CGFloat k = MIN(1, MIN(r.size.width / MAX(s.width, 1), r.size.height / MAX(s.height, 1)));
+    NSView *view = self.controlView;
+    bn_button_layout(r, NSMakeSize(s.width * k, s.height * k), t, self.imagePosition, NO, view ? view.isFlipped : YES, image, title);
 }
 /* The push button Return presses, or one that is on: Qt draws its default
  * button so. */
@@ -636,10 +657,10 @@ PASS(NSFont *, font, font, setFont)
     return text;
 }
 - (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
-    NSImage *img = self.state == NSControlStateValueOn && _alternateImage ? _alternateImage : self.image;
+    NSImage *img = self._bn_imageShown;
     if (self._bn_isCheck) [self _bn_drawThemed:self._bn_themed inFrame:cellFrame];
-    else if (img && self.imagePosition != NSNoImage) [self drawImage:img withFrame:[self imageRectForBounds:cellFrame] inView:controlView];
-    if (!self.stringValue.length || self.imagePosition == NSImageOnly) return;
+    else if (img) [self drawImage:img withFrame:[self imageRectForBounds:cellFrame] inView:controlView];
+    if (!self._bn_showsTitle) return;
     NSAttributedString *title = self._bn_titleShown;
     if (self.isBordered && !self._bn_isCheck && self._bn_isAccented && title.length) {
         NSMutableAttributedString *light = [title mutableCopy];

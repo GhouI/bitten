@@ -12,6 +12,11 @@ NSColor *bn_control_edge(void);
 /* What a pop-up button has at its right end, or a pull-down one (single). */
 void bn_draw_menu_arrows(NSRect frame, BOOL single, NSColor *ink);
 
+/* Where a button's image and title go in its content: together in the middle,
+ * or at the left (`leading`), the image on the side its position names. */
+void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePosition position, BOOL leading, BOOL flipped,
+                      NSRect *imageRect, NSRect *titleRect);
+
 @interface NSButton (BittenThemed)
 - (NSButtonType)_bn_buttonType;
 @end
