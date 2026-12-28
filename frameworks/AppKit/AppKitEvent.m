@@ -2,6 +2,33 @@
 #import <AppKit/AppKit.h>
 #include <time.h>
 
+@interface BNOtherEvent : NSEvent {
+  @public
+    short _subtype;
+    NSInteger _data1, _data2;
+}
+@end
+@implementation BNOtherEvent
+- (short)subtype { return _subtype; }
+- (NSInteger)data1 { return _data1; }
+- (NSInteger)data2 { return _data2; }
+@end
+@interface BNCrossingEvent : NSEvent {
+  @public
+    NSInteger _eventNumber, _trackingNumber;
+    void *_userData;
+}
+@end
+@implementation BNCrossingEvent
+- (NSInteger)eventNumber { return _eventNumber; }
+- (NSInteger)trackingNumber { return _trackingNumber; }
+- (void *)userData { return _userData; }
+@end
+@interface NSEvent (BittenBase)
+- (void)_bn_setType:(NSEventType)type location:(NSPoint)location flags:(NSEventModifierFlags)flags
+          timestamp:(NSTimeInterval)time windowNumber:(NSInteger)number;
+@end
+
 @implementation NSEvent {
   @public
     NSEventType _type;
@@ -116,4 +143,104 @@ static const struct { unsigned short code; char plain, shifted; } bn_us_keys[] =
     _dx = dx;
     _dy = dy;
 }
+/* What every event answers, whatever its type; the rest are the answers of a
+ * device without pressure or gestures. */
+- (NSGraphicsContext *)context { return nil; }
+- (CGFloat)deltaZ { return 0; }
+- (const void *)eventRef { return NULL; }
+- (NSInteger)stage { return 0; }
+- (CGFloat)stageTransition { return 0; }
+- (NSEventMask)associatedEventsMask { return 0; }
+- (NSInteger)pressureBehavior { return 0; }
++ (BOOL)isSwipeTrackingFromScrollEventsEnabled { return NO; }
+- (NSInteger)_scrollPhase { return 0; }
+- (id)copyWithZone:(NSZone *)zone { return self; } /* events never change */
++ (NSEvent *)otherEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)flags
+                      timestamp:(NSTimeInterval)time windowNumber:(NSInteger)number context:(id)context
+                        subtype:(short)subtype data1:(NSInteger)d1 data2:(NSInteger)d2 {
+    BNOtherEvent *e = [BNOtherEvent new];
+    [e _bn_setType:type location:location flags:flags timestamp:time windowNumber:number];
+    e->_subtype = subtype;
+    e->_data1 = d1;
+    e->_data2 = d2;
+    return e;
+}
++ (NSEvent *)enterExitEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)flags
+                          timestamp:(NSTimeInterval)time windowNumber:(NSInteger)number context:(id)context
+                        eventNumber:(NSInteger)event trackingNumber:(NSInteger)tracking userData:(void *)data {
+    BNCrossingEvent *e = [BNCrossingEvent new];
+    [e _bn_setType:type location:location flags:flags timestamp:time windowNumber:number];
+    e->_eventNumber = event;
+    e->_trackingNumber = tracking;
+    e->_userData = data;
+    return e;
+}
+- (NSInteger)data1 { return 0; }
+- (NSInteger)data2 { return 0; }
+/* No tablet and no touch surface. */
+- (NSInteger)absoluteX { return 0; }
+- (NSInteger)absoluteY { return 0; }
+- (NSInteger)absoluteZ { return 0; }
+- (NSUInteger)buttonMask { return 0; }
+- (NSPoint)tilt { return NSZeroPoint; }
+- (float)rotation { return 0; }
+- (float)tangentialPressure { return 0; }
+- (id)vendorDefined { return nil; }
+- (NSUInteger)vendorID { return 0; }
+- (NSUInteger)tabletID { return 0; }
+- (NSUInteger)pointingDeviceID { return 0; }
+- (NSUInteger)systemTabletID { return 0; }
+- (NSUInteger)vendorPointingDeviceType { return 0; }
+- (NSUInteger)pointingDeviceSerialNumber { return 0; }
+- (unsigned long long)uniqueID { return 0; }
+- (NSUInteger)capabilityMask { return 0; }
+- (NSInteger)pointingDeviceType { return 0; }
+- (BOOL)isEnteringProximity { return NO; }
+- (NSUInteger)deviceID { return 0; }
+- (NSSet *)touchesMatchingPhase:(NSUInteger)phase inView:(NSView *)view { return [NSSet set]; }
+- (NSSet *)allTouches { return [NSSet set]; }
+static BOOL coalescing = YES;
++ (BOOL)isMouseCoalescingEnabled { return coalescing; }
++ (void)setMouseCoalescingEnabled:(BOOL)enabled { coalescing = enabled; }
+/* Buttons held down now (bit 0 left, bit 1 right), from the events the
+ * display has delivered (AppKitEvents.m). */
+NSUInteger bn_pressed_buttons;
++ (NSUInteger)pressedMouseButtons { return bn_pressed_buttons; }
++ (NSTimeInterval)doubleClickInterval { return 0.4; }
++ (NSTimeInterval)keyRepeatDelay { return 0.5; }
++ (NSTimeInterval)keyRepeatInterval { return 0.05; }
++ (NSEvent *)eventWithCGEvent:(CGEventRef)event { return nil; }
++ (void)startPeriodicEventsAfterDelay:(NSTimeInterval)delay withPeriod:(NSTimeInterval)period {}
++ (void)stopPeriodicEvents {}
+- (CGEventRef)CGEvent { return NULL; }
+- (NSInteger)eventNumber { return 0; }
+- (float)pressure {
+    switch (self.type) {
+    case NSEventTypeLeftMouseDown: case NSEventTypeLeftMouseDragged:
+    case NSEventTypeRightMouseDown: case NSEventTypeRightMouseDragged: return 1;
+    default: return 0;
+    }
+}
+/* Scroll gestures: a wheel here has no phases or momentum. */
+- (NSUInteger)phase { return 0; }
+- (NSUInteger)momentumPhase { return 0; }
+- (BOOL)isDirectionInvertedFromDevice { return NO; }
+/* Tracking loops need events delivered while the caller waits; here the
+ * loop ends at once, as if the mouse had been released. */
+- (void)trackSwipeEventWithOptions:(NSUInteger)options dampenAmountThresholdMin:(CGFloat)minDampenThreshold
+                               max:(CGFloat)maxDampenThreshold
+                      usingHandler:(void (^)(CGFloat, NSUInteger, BOOL, BOOL *))handler {}
+@end
+
+/* The gesture queries: this display reports no trackpad touches. */
+@interface NSTouch : NSObject
+@end
+
+@implementation NSTouch
+- (id)identity { return self; }
+- (NSUInteger)phase { return 0; }
+- (NSPoint)normalizedPosition { return NSZeroPoint; }
+- (BOOL)isResting { return NO; }
+- (id)device { return nil; }
+- (NSSize)deviceSize { return NSZeroSize; }
 @end

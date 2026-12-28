@@ -3,6 +3,9 @@
 #import <objc/runtime.h>
 #import "AppKitFieldEditor.h"
 #import "AppKitNibCoder.h"
+#import "AppKitAssociated.h"
+
+NSString *const NSControlTextDidChangeNotification = @"NSControlTextDidChangeNotification";
 
 @implementation NSControl {
     NSString *_stringValue;
@@ -82,6 +85,11 @@
 - (void)takeIntValueFrom:(id)sender { self.integerValue = [sender intValue]; }
 - (NSFont *)font { return _font ?: [NSFont systemFontOfSize:[NSFont systemFontSize]]; }
 - (void)setFont:(NSFont *)font { _font = font; }
+/* The size the control wants within `size` (its fitting size). */
+- (NSSize)sizeThatFits:(NSSize)size {
+    NSSize s = self.fittingSize;
+    return NSMakeSize(MIN(s.width, size.width), MIN(s.height, size.height));
+}
 @end
 
 /* The cell class set for a control class (cells: AppKitCells.m). */
@@ -91,4 +99,15 @@
 - (void)setContinuous:(BOOL)b {
     objc_setAssociatedObject(self, @selector(isContinuous), @(b), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
+@end
+
+@implementation NSTokenField (BittenControl)
+ASSOC_PROPERTY(NSCharacterSet *, _bn_tokenizing, _bn_setTokenizing, OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+- (NSCharacterSet *)tokenizingCharacterSet { return [self _bn_tokenizing] ?: [[self class] defaultTokenizingCharacterSet]; }
+- (void)setTokenizingCharacterSet:(NSCharacterSet *)s { [self _bn_setTokenizing:s]; }
++ (NSCharacterSet *)defaultTokenizingCharacterSet { return [NSCharacterSet characterSetWithCharactersInString:@","]; }
+ASSOC_PROPERTY(NSNumber *, _bn_delay, _bn_setDelay, OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+- (NSTimeInterval)completionDelay { return [self _bn_delay].doubleValue; }
+- (void)setCompletionDelay:(NSTimeInterval)d { [self _bn_setDelay:@(d)]; }
++ (NSTimeInterval)defaultCompletionDelay { return 0; }
 @end

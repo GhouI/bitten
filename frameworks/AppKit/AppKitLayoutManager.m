@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#import "AppKitAssociated.h"
 
 CFAttributedStringRef bn_ct_string(NSAttributedString *s);
 @interface NSTextView (BittenStorageEdited)
@@ -566,6 +567,8 @@ static void draw_rules(NSDictionary *d, CGFloat x, CGFloat right, CGFloat baseli
     }
     CGContextRestoreGState(c);
 }
+- (NSInteger)typesetterBehavior { return [assoc(self, @selector(typesetterBehavior)) integerValue]; }
+- (void)setTypesetterBehavior:(NSInteger)behavior { set_assoc(self, @selector(typesetterBehavior), @(behavior)); }
 @end
 
 @implementation NSAttributedString (BittenWords)

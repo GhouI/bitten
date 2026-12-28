@@ -3,10 +3,20 @@
  * which have no glyphs here: a symbol image is a small rounded square in
  * the current text colour, at the symbol's size, so layouts keep their
  * shape. */
+#import <objc/runtime.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #import "AppKitImagePrivate.h"
+
+NSString *const NSImageNameCaution = @"NSCaution";
+NSString *const NSImageNameFolder = @"NSFolder";
+NSString *const NSImageNameMultipleDocuments = @"NSMultipleDocuments";
+NSString *const NSImageNameQuickLookTemplate = @"NSQuickLookTemplate";
+NSString *const NSImageNameShareTemplate = @"NSShareTemplate";
+NSString *const NSImageNameStatusAvailable = @"NSStatusAvailable";
+NSString *const NSImageNameStatusPartiallyAvailable = @"NSStatusPartiallyAvailable";
+NSString *const NSImageNameStatusUnavailable = @"NSStatusUnavailable";
 
 int bn_blend_mode_for_operation(NSCompositingOperation op);
 NSImage *bn_asset_catalog_image(NSBundle *bundle, NSString *name);
@@ -551,5 +561,119 @@ static NSMutableSet<NSString *> *missing_images;
         [_reps addObject:[[NSBitmapImageRep alloc] initWithCGImage:img]];
         CGImageRelease(img);
     }
+}
+- (NSImageRep *)bestRepresentationForDevice:(NSDictionary *)device { return self.representations.firstObject; }
+- (BOOL)scalesWhenResized { return YES; }
+- (void)setScalesWhenResized:(BOOL)flag {}
+- (void)compositeToPoint:(NSPoint)p operation:(NSCompositingOperation)op {
+    [self compositeToPoint:p fromRect:NSZeroRect operation:op fraction:1];
+}
+- (void)compositeToPoint:(NSPoint)p operation:(NSCompositingOperation)op fraction:(CGFloat)fraction {
+    [self compositeToPoint:p fromRect:NSZeroRect operation:op fraction:fraction];
+}
+- (void)compositeToPoint:(NSPoint)p fromRect:(NSRect)from operation:(NSCompositingOperation)op {
+    [self compositeToPoint:p fromRect:from operation:op fraction:1];
+}
+/* Unlike drawing, compositing keeps the image upright in a flipped view:
+ * the point is its bottom left as seen. */
+- (void)compositeToPoint:(NSPoint)p fromRect:(NSRect)from operation:(NSCompositingOperation)op fraction:(CGFloat)fraction {
+    NSSize size = NSIsEmptyRect(from) ? self.size : from.size;
+    NSGraphicsContext *context = NSGraphicsContext.currentContext;
+    if (!context.isFlipped) {
+        [self drawInRect:NSMakeRect(p.x, p.y, size.width, size.height) fromRect:from operation:op fraction:fraction];
+        return;
+    }
+    CGContextRef cg = context.CGContext;
+    CGContextSaveGState(cg);
+    CGContextTranslateCTM(cg, p.x, p.y);
+    CGContextScaleCTM(cg, 1, -1);
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:cg flipped:NO];
+    [self drawInRect:NSMakeRect(0, 0, size.width, size.height) fromRect:from operation:op fraction:fraction];
+    [NSGraphicsContext restoreGraphicsState];
+    CGContextRestoreGState(cg);
+}
+- (BOOL)lockFocusIfCanDraw {
+    if (self.size.width <= 0 || self.size.height <= 0) return NO;
+    [self lockFocus];
+    return YES;
+}
+/* There is no icon database: GetIconRef and its kin find no icon either. */
+- (instancetype)initWithIconRef:(void *)icon { return nil; }
+static NSString *image_type(NSPasteboard *board) {
+    return [board availableTypeFromArray:@[NSPasteboardTypePNG, @"public.jpeg", NSPasteboardTypeTIFF]];
+}
++ (BOOL)canInitWithPasteboard:(NSPasteboard *)board { return image_type(board) != nil; }
+- (instancetype)initWithPasteboard:(NSPasteboard *)board {
+    NSString *type = image_type(board);
+    return [self initWithData:type ? [board dataForType:type] : nil];
+}
+- (void)drawInRect:(NSRect)dst fromRect:(NSRect)src operation:(NSCompositingOperation)op fraction:(CGFloat)alpha
+    respectFlipped:(BOOL)respect hints:(NSDictionary *)hints {
+    NSGraphicsContext *g = [NSGraphicsContext currentContext];
+    CGContextRef c = g.CGContext;
+    if (respect && g.isFlipped && c) {
+        /* Upright in a flipped view: flip the image about its own rect. */
+        CGContextSaveGState(c);
+        CGContextTranslateCTM(c, 0, NSMinY(dst) + NSMaxY(dst));
+        CGContextScaleCTM(c, 1, -1);
+        /* y now runs up: say so, or what draws by the context's flippedness
+         * (symbols, drawing handlers) turns upside down */
+        [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:NO]];
+        [self _bn_drawInRect:dst fromRect:src operation:op fraction:alpha];
+        [NSGraphicsContext setCurrentContext:g];
+        CGContextRestoreGState(c);
+        return;
+    }
+    [self _bn_drawInRect:dst fromRect:src operation:op fraction:alpha];
+}
+- (id)layerContentsForContentsScale:(CGFloat)scale {
+    NSRect r = NSMakeRect(0, 0, self.size.width, self.size.height);
+    return (__bridge id)[self CGImageForProposedRect:&r context:nil hints:nil];
+}
+- (CGFloat)recommendedLayerContentsScale:(CGFloat)preferred { return preferred > 0 ? preferred : 1; }
+- (void)lockFocusFlipped:(BOOL)flipped {
+    [self lockFocus];
+    if (!flipped) return;
+    CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+    CGContextTranslateCTM(c, 0, self.size.height);
+    CGContextScaleCTM(c, 1, -1);
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:YES]];
+}
+- (BOOL)drawRepresentation:(NSImageRep *)rep inRect:(NSRect)r { return [rep drawInRect:r]; }
+- (NSData *)TIFFRepresentationUsingCompression:(NSUInteger)compression factor:(float)factor { return self.TIFFRepresentation; }
+- (BOOL)hitTestRect:(NSRect)test withImageDestinationRect:(NSRect)image context:(NSGraphicsContext *)context
+              hints:(NSDictionary *)hints flipped:(BOOL)flipped { return NSIntersectsRect(test, image); }
+- (void)dissolveToPoint:(NSPoint)p fraction:(CGFloat)fraction {
+    [self drawAtPoint:p fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:fraction];
+}
+- (id)delegate { return objc_getAssociatedObject(self, @selector(delegate)); }
+- (void)setDelegate:(id)delegate { objc_setAssociatedObject(self, @selector(delegate), delegate, OBJC_ASSOCIATION_ASSIGN); }
+- (void)setDataRetained:(BOOL)flag {}
+- (BOOL)isDataRetained { return YES; }
+- (void)setCachedSeparately:(BOOL)flag {}
+- (void)setCacheDepthMatchesImageDepth:(BOOL)flag {}
+@end
+
+@interface NSImage (BittenDrawInternal)
+- (void)_bn_drawInRect:(NSRect)dst fromRect:(NSRect)src operation:(NSCompositingOperation)op fraction:(CGFloat)alpha;
+@end
+
+@implementation NSBundle (BittenImage)
+- (NSImage *)imageForResource:(NSImageName)name {
+    NSString *path = [self pathForImageResource:name];
+    if (path) return [[NSImage alloc] initWithContentsOfFile:path];
+    /* then this bundle's asset catalog (framework and package bundles have
+     * their own); only the main bundle's lookups go through imageNamed: */
+    NSImage *image = bn_asset_catalog_image(self, name);
+    return image ?: (self == [NSBundle mainBundle] ? [NSImage imageNamed:name] : nil);
+}
+- (NSString *)pathForImageResource:(NSImageName)name {
+    if (name.pathExtension.length) return [self pathForResource:name ofType:nil];
+    for (NSString *ext in @[ @"png", @"pdf", @"jpg", @"jpeg", @"tiff", @"icns", @"svg" ]) {
+        NSString *p = [self pathForResource:name ofType:ext];
+        if (p) return p;
+    }
+    return nil;
 }
 @end

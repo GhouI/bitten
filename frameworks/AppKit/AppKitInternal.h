@@ -46,4 +46,9 @@ void bn_tree_visibility(NSView *root, BOOL visible);
 - (NSArray<NSView *> *)_bn_viewsFollowingAppearance;
 @end
 
+/* ---- AppKitScreen.m ---- */
+
+/* A rect with its edges on whole pixels of a screen of that scale. */
+NSRect bn_pixel_aligned(NSRect r, CGFloat scale);
+
 #endif

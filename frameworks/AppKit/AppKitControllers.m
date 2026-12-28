@@ -4,6 +4,8 @@
  * that show a controller's view. */
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
+#include <unistd.h>
 
 /* ---- appearance ----
  * A controller's view knows its controller. When the view comes into a
@@ -43,6 +45,8 @@ static const char kStoryboardInfoKey;
 static const char kStoryboardBundleKey;
 static const char kStoryboardPathKey;
 static const char kControllerStoryboardKey;
+
+static const char kPresentingKey, kSheetWindowKey;
 
 @implementation NSViewController {
     NSView *_view;
@@ -136,6 +140,43 @@ static const char kControllerStoryboardKey;
     [_parent->_children removeObjectIdenticalTo:self];
     _parent = nil;
 }
+- (void)presentViewController:(NSViewController *)vc asPopoverRelativeToRect:(NSRect)rect ofView:(NSView *)view
+                preferredEdge:(NSRectEdge)edge behavior:(NSPopoverBehavior)behavior {
+    NSPopover *p = [NSPopover new];
+    p.contentViewController = vc;
+    p.behavior = behavior;
+    [p showRelativeToRect:rect ofView:view preferredEdge:edge];
+}
+- (NSViewController *)presentingViewController { return objc_getAssociatedObject(self, &kPresentingKey); }
+- (void)presentViewControllerAsSheet:(NSViewController *)vc {
+    NSWindow *parent = self.view.window;
+    NSView *v = vc.view;
+    NSSize s = v.fittingSize;
+    if (s.width < 1 || s.height < 1) s = v.frame.size;
+    NSWindow *sheet = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, MAX(s.width, 100), MAX(s.height, 60))
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+    sheet.contentViewController = vc;
+    objc_setAssociatedObject(vc, &kPresentingKey, self, OBJC_ASSOCIATION_ASSIGN);
+    objc_setAssociatedObject(vc, &kSheetWindowKey, sheet, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (parent) [parent beginSheet:sheet completionHandler:nil];
+    else [sheet makeKeyAndOrderFront:nil];
+}
+- (void)presentViewControllerAsModalWindow:(NSViewController *)vc { [self presentViewControllerAsSheet:vc]; }
+- (void)dismissViewController:(NSViewController *)vc {
+    NSWindow *sheet = objc_getAssociatedObject(vc, &kSheetWindowKey);
+    if (sheet) {
+        if (sheet.sheetParent) [sheet.sheetParent endSheet:sheet];
+        [sheet orderOut:nil];
+    }
+    objc_setAssociatedObject(vc, &kSheetWindowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(vc, &kPresentingKey, nil, OBJC_ASSOCIATION_ASSIGN);
+}
+- (void)dismissController:(id)sender {
+    NSViewController *p = self.presentingViewController;
+    if (p) [p dismissViewController:self];
+}
 @end
 
 @implementation NSWindow (NSViewControllerContent)
@@ -179,7 +220,7 @@ static const char kControllerStoryboardKey;
 - (void)setShouldCascadeWindows:(BOOL)cascade { _shouldCascadeWindows = cascade; }
 - (instancetype)initWithWindow:(NSWindow *)window {
     if ((self = [super init])) {
-        _window = window;
+        self.window = window;
         _shouldCascadeWindows = YES;
     }
     return self;
@@ -215,11 +256,16 @@ static const char kControllerStoryboardKey;
     if (!_window) {
         [self windowWillLoad];
         [self loadWindow];
+        if (self.windowFrameAutosaveName.length) [_window setFrameAutosaveName:self.windowFrameAutosaveName];
         if (_window) [self windowDidLoad];
     }
     return _window;
 }
-- (void)setWindow:(NSWindow *)window { _window = window; }
+- (void)setWindow:(NSWindow *)window {
+    if (_window != window && _window.windowController == self) _window.windowController = nil;
+    _window = window;
+    window.windowController = self;
+}
 - (BOOL)isWindowLoaded { return _window != nil; }
 - (id)owner { return _owner ?: self; }
 - (void)setOwner:(id)owner { _owner = owner; }

@@ -1,7 +1,8 @@
-/* The interface between Foundation's URL loading (NSURLSession.m, Darwin
- * side) and the host's HTTP and TLS (src/frameworks/urlsession/http.c,
- * Linux side, over libcurl). Plain C types, laid out alike on both sides.
- * Every call blocks its caller; the callbacks run on the calling thread. */
+/* The interface between Foundation's URL loading (NSURLSessionDataTask.m and
+ * NSURLSessionWebSocketTask.m, Darwin side) and the host's HTTP and TLS
+ * (src/frameworks/urlsession/http.c, Linux side, over libcurl). Plain C
+ * types, laid out alike on both sides. Every call blocks its caller; the
+ * callbacks run on the calling thread. */
 #ifndef BITTEN_BN_HTTP_H
 #define BITTEN_BN_HTTP_H
 #include <stddef.h>

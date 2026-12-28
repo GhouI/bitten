@@ -1,0 +1,86 @@
+/* Shared by the parts of URL loading: NSURLSession.m (the session),
+ * NSURLSessionTask.m (what its tasks have in common), NSURLSessionDataTask.m
+ * and NSURLSessionWebSocketTask.m (the kinds of tasks), NSURLRequest.m,
+ * NSURLResponse.m and NSHTTPCookie.m. */
+#import <Foundation/Foundation.h>
+#include "bn_http.h"
+
+/* The value of a header, or the header itself, its name matched without
+ * regard to case (NSURLRequest.m). */
+NSString *BNHeaderValue(NSDictionary *h, NSString *name);
+NSString *BNHeaderKey(NSDictionary *h, NSString *name);
+
+NSString *BNMIMETypeForExtension(NSString *ext); /* NSURLResponse.m */
+NSError *BNURLError(NSInteger code, NSURL *url, NSString *detail);
+NSURLSessionTaskTransactionMetrics *BNTransactionMetrics(NSURLRequest *req, NSURLResponse *resp, NSDate *start, const bn_http_result *r); /* NSURLSessionTask.m */
+NSString *BNDefaultUserAgent(void); /* NSURLSessionDataTask.m */
+
+@interface NSURLSession () {
+@public
+    NSURLSessionConfiguration *_configuration;
+}
+- (void)_bn_onDelegateQueue:(void (^)(void))block;
+- (void)_bn_taskFinished:(NSURLSessionTask *)task;
+- (id)_bn_delegate;
+@end
+
+typedef void (^BNDataCompletion)(NSData *, NSURLResponse *, NSError *);
+typedef void (^BNDownloadCompletion)(NSURL *, NSURLResponse *, NSError *);
+
+@interface NSURLSessionTask () {
+@public
+    __weak NSURLSession *_session;
+    NSURLSession *_sessionWhileRunning;
+    NSUInteger _identifier;
+    NSURLRequest *_originalRequest, *_currentRequest;
+    NSURLResponse *_response;
+    id<NSURLSessionTaskDelegate> _delegate;
+    NSProgress *_progress;
+    NSString *_taskDescription;
+    NSDate *_earliestBeginDate;
+    int64_t _clientSend, _clientReceive, _sent, _received, _expectedSend, _expectedReceive;
+    NSURLSessionTaskState _state;
+    NSError *_error;
+    float _priority;
+    BOOL _incremental, _started;
+    volatile int _cancelled;
+    NSURL *_uploadFile;
+    NSData *_uploadData;
+    BNDataCompletion _dataCompletion;
+    void (^_streamResponse)(NSURLResponse *);
+    void (^_streamData)(NSData *);
+    void (^_streamFinish)(NSURLResponse *, NSError *);
+    void (^_streamCancel)(void);
+    BNDownloadCompletion _downloadCompletion;
+    NSMutableData *_collected;
+    NSURLSessionTaskMetrics *_metrics;
+}
+- (instancetype)initWithBNSession:(NSURLSession *)s request:(NSURLRequest *)r;
+- (void)_bn_run;
+/* The delegate to ask: the task's own, else the session's. */
+- (id)_bn_delegateFor:(SEL)sel;
+/* The outcome, from a worker thread. */
+- (void)_bn_finishWithData:(NSData *)data location:(NSURL *)location error:(NSError *)error;
+@end
+@interface NSURLSessionWebSocketTask ()
+- (instancetype)initWithBNSession:(NSURLSession *)s request:(NSURLRequest *)r protocols:(NSArray *)protocols;
+@end
+
+@interface NSURLSessionTaskTransactionMetrics () {
+@public
+    NSURLRequest *_request;
+    NSURLResponse *_response;
+    NSDate *_fetchStart, *_lookupStart, *_lookupEnd, *_connectStart, *_tlsStart, *_tlsEnd, *_connectEnd, *_requestStart,
+        *_requestEnd, *_responseStart, *_responseEnd;
+    NSString *_protocolName, *_localAddress, *_remoteAddress;
+    NSNumber *_localPort, *_remotePort, *_tlsVersion, *_tlsCipher;
+    int64_t _headerSent, _bodySent, _headerReceived, _bodyReceived;
+}
+@end
+
+@interface NSURLSessionTaskMetrics () {
+@public
+    NSMutableArray<NSURLSessionTaskTransactionMetrics *> *_transactions;
+    NSUInteger _redirects;
+}
+@end

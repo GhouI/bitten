@@ -103,4 +103,10 @@
     CGGradientRelease(g);
 }
 - (id)copyWithZone:(NSZone *)zone { return self; }
+- (instancetype)initWithColors:(NSArray<NSColor *> *)colors atLocations:(const CGFloat *)locations
+                    colorSpace:(NSColorSpace *)space {
+    NSMutableArray *l = [NSMutableArray array];
+    for (NSUInteger i = 0; i < colors.count; i++) [l addObject:@(locations ? locations[i] : 0)];
+    return [self initWithColors:colors locations:l];
+}
 @end

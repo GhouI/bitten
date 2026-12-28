@@ -325,11 +325,7 @@ DX_FN(abort_report_np);
 
 /* ---- memory (frees and zones: malloc_zones.c) ----------------------------- */
 
-DX_PASS(malloc);
 DX_PASS(calloc);
-DX_PASS(posix_memalign);
-DX_PASS(valloc);
-DX_PASS(aligned_alloc);
 static size_t d_malloc_good_size(size_t n) { return (n + 15) & ~(size_t)15; }
 DX_FN(malloc_good_size);
 /* ---- strings ----------------------------------------------------------- */

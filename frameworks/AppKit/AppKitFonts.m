@@ -9,6 +9,10 @@
 #import <objc/runtime.h>
 #include <math.h>
 
+NSString *const NSFontWeightTrait = @"NSCTFontWeightTrait";
+NSString *const NSFontWidthTrait = @"NSCTFontProportionTrait";
+NSString *const NSFontSlantTrait = @"NSCTFontSlantTrait";
+
 extern Class class_setSuperclass(Class cls, Class super);
 
 static CTFontRef CT(id f) { return (__bridge CTFontRef)f; }
@@ -37,6 +41,8 @@ static NSFont *font(NSString *name, CGFloat size) {
         return f;
     }
 }
+
+extern CFTypeRef CTFontCopyCharacterSet(CTFontRef);
 
 @implementation NSFont
 + (NSFont *)fontWithName:(NSString *)name size:(CGFloat)size { return name ? font(name, size) : nil; }
@@ -167,6 +173,7 @@ static NSFont *font(NSString *name, CGFloat size) {
     if (size <= 0) size = 13.0;
     return (name.length ? [NSFont fontWithName:name size:size] : nil) ?: [NSFont systemFontOfSize:size];
 }
+- (NSCharacterSet *)coveredCharacterSet { return (__bridge_transfer NSCharacterSet *)CTFontCopyCharacterSet((__bridge CTFontRef)self); }
 @end
 
 @implementation NSFontDescriptor
@@ -322,4 +329,15 @@ static NSFont *font(NSString *name, CGFloat size) {
 - (void)orderFrontFontPanel:(id)sender {}
 - (BOOL)isEnabled { return YES; }
 - (void)setEnabled:(BOOL)e {}
+- (NSString *)localizedNameForFamily:(NSString *)family face:(NSString *)face {
+    return face.length ? [NSString stringWithFormat:@"%@ %@", family, face] : family;
+}
+- (void)setSelectedAttributes:(NSDictionary *)attributes isMultiple:(BOOL)multiple {}
+- (NSDictionary *)convertAttributes:(NSDictionary *)attributes {
+    NSFont *font = attributes[NSFontAttributeName];
+    if (!font) return attributes;
+    NSMutableDictionary *converted = [attributes mutableCopy];
+    converted[NSFontAttributeName] = [self convertFont:font];
+    return converted;
+}
 @end

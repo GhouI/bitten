@@ -10,10 +10,22 @@
 void BNRaise(const char *name, const char *format, ...) __attribute__((noreturn, format(printf, 2, 3)));
 /* printf-style formatting with %@ support; returns malloc'd UTF-8. */
 char *BNFormatUTF8(NSString *format, va_list args);
+/* The same as a string. A locale writes numbers with its separators (an
+ * NSLocale's by BNLocaleSeparators; NULL formats as C does). */
+struct BNFormatLocale {
+    char decimal[8], group[8];
+};
+NSString *BNFormatString(NSString *format, va_list args, BOOL mutable);
+NSString *BNFormatStringLocale(NSString *format, va_list args, BOOL mutable, const struct BNFormatLocale *loc);
+const struct BNFormatLocale *BNLocaleSeparators(id locale, struct BNFormatLocale *out);
 NSString *BNDescribe(id object);
 CFStringEncoding BNCFEncoding(NSStringEncoding encoding);
 
 static inline CFStringRef CFS(NSString *s) { return (__bridge CFStringRef)s; }
+
+@interface NSArray (BittenSortDescriptors)
+- (NSArray *)sortedArrayUsingDescriptors:(NSArray *)sortDescriptors;
+@end
 
 /* Run loop internals shared by NSRunLoop.m and CFRunLoop.m. The main run
  * loop's own work goes to a queue beside the main one (dispatch/queue.c). */

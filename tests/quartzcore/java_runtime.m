@@ -72,6 +72,11 @@ int CGLChoosePixelFormat(const unsigned *, CGLPixelFormatObj *, int *);
 void glClearColor(float, float, float, float);
 void glGetIntegerv(unsigned, int *);
 void glClear(unsigned);
+int CGLCreateContext(CGLPixelFormatObj, CGLContextObj, CGLContextObj *);
+int CGLSetCurrentContext(CGLContextObj);
+CGLContextObj CGLGetCurrentContext(void);
+int CGLLockContext(CGLContextObj);
+int CGLUnlockContext(CGLContextObj);
 
 enum { W = 120, H = 120 };
 static unsigned pixels[W * H];
@@ -184,6 +189,9 @@ static int viewport[4];
 @implementation Red
 - (void)drawInCGLContext:(CGLContextObj)context pixelFormat:(CGLPixelFormatObj)format forLayerTime:(CFTimeInterval)time
              displayTime:(const struct CVTimeStamp *)stamp {
+    int into = 0;
+    glGetIntegerv(0x8CA9 - 3, &into); /* GL_DRAW_FRAMEBUFFER_BINDING */
+    CHECK(into);
     glGetIntegerv(0x0BA2, viewport);
     glClearColor(1, 0, 0, self.opaque ? 0 : 1);
     glClear(0x4000);
@@ -214,6 +222,46 @@ static void gl_layer(void) {
     CGContextDrawImage(cg, CGRectMake(0, 0, 40, 30), (__bridge CGImageRef)layer.contents);
     CHECK((pixels[(H - 10) * W + 10] & 0xffffff) == 0xff);
     layer.delegate = nil;
+
+    /* Threads that take turns with a context under its lock. */
+    CGLContextObj shared = NULL;
+    CHECK(!CGLCreateContext(format, NULL, &shared));
+    CGLLockContext(shared);
+    CHECK(!CGLSetCurrentContext(shared));
+    CGLUnlockContext(shared);
+    __block int failed = -1;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{
+        CGLLockContext(shared);
+        failed = CGLSetCurrentContext(shared);
+        CGLUnlockContext(shared);
+        dispatch_semaphore_signal(done);
+    });
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    CHECK(!failed && CGLGetCurrentContext() == shared);
+    CGLLockContext(shared);
+    int most = 0;
+    glGetIntegerv(0x0D33, &most); /* GL_MAX_TEXTURE_SIZE, 0 with no context bound */
+    CHECK(most > 0);
+    CGLUnlockContext(shared);
+
+    /* One left current on a thread that sleeps, used by another. */
+    CGLContextObj left = NULL;
+    CHECK(!CGLCreateContext(format, NULL, &left) && !CGLSetCurrentContext(left));
+    __block int seen = 0;
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{
+        CGLLockContext(left);
+        if (!CGLSetCurrentContext(left)) glGetIntegerv(0x0D33, (int *)&seen);
+        CGLUnlockContext(left);
+        dispatch_async(dispatch_get_main_queue(), ^{ failed = 7; });
+    });
+    for (int i = 0; i < 200 && failed != 7; i++) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    CHECK(failed == 7 && seen > 0 && CGLGetCurrentContext() == left);
+    CHECK(!CGLSetCurrentContext(left));
+    most = 0;
+    glGetIntegerv(0x0D33, &most);
+    CHECK(most > 0);
+    CGLSetCurrentContext(NULL);
 }
 
 int main(void) {

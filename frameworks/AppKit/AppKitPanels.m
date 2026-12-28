@@ -10,7 +10,7 @@
  * or run on its own with a completion handler. */
 #import <AppKit/AppKit.h>
 #import <AppKit/AppKitPanels.h>
-#include <objc/runtime.h>
+#import <objc/message.h>
 
 @implementation NSPanel
 @synthesize floatingPanel = _floatingPanel, becomesKeyOnlyIfNeeded = _becomesKeyOnlyIfNeeded,
@@ -626,6 +626,29 @@ static BOOL is_package(NSString *name) {
     [self center];
     [self makeKeyAndOrderFront:nil];
 }
+- (void)_bn_startAt:(NSString *)directory file:(NSString *)name {
+    if (directory.length) self.directoryURL = [NSURL fileURLWithPath:directory isDirectory:YES];
+    if (name.length) self.nameFieldStringValue = name.lastPathComponent;
+}
+- (NSString *)filename { return self.URL.path; }
+- (NSString *)directory { return self.directoryURL.path; }
+- (void)setDirectory:(NSString *)path { self.directoryURL = path ? [NSURL fileURLWithPath:path isDirectory:YES] : nil; }
+- (NSString *)requiredFileType { return self.allowedFileTypes.firstObject; }
+- (void)setRequiredFileType:(NSString *)type { self.allowedFileTypes = type ? @[ type ] : nil; }
+- (NSInteger)runModalForDirectory:(NSString *)directory file:(NSString *)name {
+    [self _bn_startAt:directory file:name];
+    return [self runModal];
+}
+- (void)_bn_sheetFor:(NSWindow *)window delegate:(id)delegate ended:(SEL)ended context:(void *)info {
+    [self beginSheetModalForWindow:window completionHandler:^(NSModalResponse code) {
+        if (delegate && ended) ((void (*)(id, SEL, id, NSInteger, void *))objc_msgSend)(delegate, ended, self, code, info);
+    }];
+}
+- (void)beginSheetForDirectory:(NSString *)directory file:(NSString *)name modalForWindow:(NSWindow *)window
+                 modalDelegate:(id)delegate didEndSelector:(SEL)ended contextInfo:(void *)info {
+    [self _bn_startAt:directory file:name];
+    [self _bn_sheetFor:window delegate:delegate ended:ended context:info];
+}
 @end
 
 /* ---- the open panel ---- */
@@ -704,5 +727,16 @@ static BOOL is_package(NSString *name) {
 - (void)_bn_prepare {
     _urls = @[];
     [super _bn_prepare];
+}
+- (NSArray<NSString *> *)filenames { return [self.URLs valueForKey:@"path"]; }
+- (NSInteger)runModalForDirectory:(NSString *)directory file:(NSString *)name types:(NSArray *)types {
+    self.allowedFileTypes = types;
+    return [self runModalForDirectory:directory file:name];
+}
+- (NSInteger)runModalForTypes:(NSArray *)types { return [self runModalForDirectory:nil file:nil types:types]; }
+- (void)beginSheetForDirectory:(NSString *)directory file:(NSString *)name types:(NSArray *)types modalForWindow:(NSWindow *)window
+                 modalDelegate:(id)delegate didEndSelector:(SEL)ended contextInfo:(void *)info {
+    self.allowedFileTypes = types;
+    [self beginSheetForDirectory:directory file:name modalForWindow:window modalDelegate:delegate didEndSelector:ended contextInfo:info];
 }
 @end

@@ -4,6 +4,8 @@
 #import <objc/runtime.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
+#import "AppKitAssociated.h"
 
 @interface NSMenuItem (BittenOwner)
 - (void)_bn_setMenu:(NSMenu *)menu;
@@ -11,6 +13,10 @@
 @interface NSMenu (BittenOwner)
 - (void)_bn_setSupermenu:(NSMenu *)menu;
 @end
+
+static void set_weak(id o, const void *k, id v) { objc_setAssociatedObject(o, k, v, OBJC_ASSOCIATION_ASSIGN); }
+static const char k_delegate, k_min_width, k_font, k_selection_mode, k_view, k_subtitle, k_highlighted,
+    k_on_image, k_off_image, k_mixed_image;
 
 @implementation NSMenu {
     NSMutableArray *_items;
@@ -185,6 +191,90 @@ static BOOL bn_item_valid(NSMenuItem *item) {
     if (item.target) ((void (*)(id, SEL, id))objc_msgSend)(item.target, item.action, item);
     else [NSApp sendAction:item.action to:nil from:item];
 }
+- (id<NSMenuDelegate>)delegate { return assoc(self, &k_delegate); }
+- (void)setDelegate:(id<NSMenuDelegate>)d { set_weak(self, &k_delegate, d); }
+- (CGFloat)minimumWidth { return [assoc(self, &k_min_width) doubleValue]; }
+- (void)setMinimumWidth:(CGFloat)w { set_assoc(self, &k_min_width, @(w)); }
+- (NSFont *)font { return assoc(self, &k_font) ?: [NSFont menuFontOfSize:0]; }
+- (void)setFont:(NSFont *)f { set_assoc(self, &k_font, f); }
+- (NSMenuSelectionMode)selectionMode { return [assoc(self, &k_selection_mode) integerValue]; }
+- (void)setSelectionMode:(NSMenuSelectionMode)m { set_assoc(self, &k_selection_mode, @(m)); }
+- (CGFloat)menuBarHeight { return self == [NSApp mainMenu] ? 24 : 0; }
+- (NSSize)size {
+    CGFloat w = self.minimumWidth, h = 8;
+    NSDictionary *attrs = @{NSFontAttributeName : self.font};
+    for (NSMenuItem *i in self.itemArray) {
+        if (i.isHidden) continue;
+        if (i.isSeparatorItem) { h += 10; continue; }
+        NSAttributedString *at = i.attributedTitle;
+        NSSize ts = at ? at.size : [i.title sizeWithAttributes:attrs];
+        h += MAX(22, ceil(ts.height) + 4);
+        w = MAX(w, ts.width + 60);
+    }
+    return NSMakeSize(w, h);
+}
+- (NSInteger)indexOfItemWithTitle:(NSString *)title {
+    NSArray *items = self.itemArray;
+    for (NSUInteger i = 0; i < items.count; i++)
+        if ([[items[i] title] isEqualToString:title]) return (NSInteger)i;
+    return -1;
+}
+- (void)setSubmenu:(NSMenu *)submenu forItem:(NSMenuItem *)item {
+    if (item) item.submenu = submenu;
+}
+/* Lets the delegate fill the menu, as AppKit does before showing it. */
+- (void)_bn_prepareForDisplay {
+    id<NSMenuDelegate> d = self.delegate;
+    if ([d respondsToSelector:@selector(numberOfItemsInMenu:)] &&
+        [d respondsToSelector:@selector(menu:updateItem:atIndex:shouldCancel:)]) {
+        NSInteger n = [d numberOfItemsInMenu:self];
+        while (self.numberOfItems < n) [self addItem:[[NSMenuItem alloc] initWithTitle:@"" action:NULL keyEquivalent:@""]];
+        while (self.numberOfItems > n && n >= 0) [self removeItemAtIndex:self.numberOfItems - 1];
+        for (NSInteger i = 0; i < n; i++)
+            if (![d menu:self updateItem:[self itemAtIndex:i] atIndex:i shouldCancel:NO]) break;
+    }
+    if ([d respondsToSelector:@selector(menuNeedsUpdate:)]) [d menuNeedsUpdate:self];
+    [self update];
+}
+/* Showing menus: AppKitMenuWindow.m. */
+/* Private, and what AppKit itself uses to find the special menus. */
+- (NSString *)_menuName { return assoc(self, @selector(_menuName)); }
+- (NSInteger)indexOfItemWithSubmenu:(NSMenu *)submenu {
+    NSInteger i = 0;
+    for (NSMenuItem *item in self.itemArray) {
+        if (item.submenu == submenu) return i;
+        i++;
+    }
+    return -1;
+}
+- (void)submenuAction:(id)sender {}
+static BOOL bar_visible = YES;
++ (BOOL)menuBarVisible { return bar_visible; }
++ (void)setMenuBarVisible:(BOOL)visible { bar_visible = visible; }
+- (NSInteger)_bn_indexWhere:(BOOL (^)(NSMenuItem *))matches {
+    NSArray<NSMenuItem *> *items = self.itemArray;
+    for (NSUInteger i = 0; i < items.count; i++)
+        if (matches(items[i])) return (NSInteger)i;
+    return -1;
+}
+- (NSInteger)indexOfItemWithTag:(NSInteger)tag { return [self _bn_indexWhere:^BOOL(NSMenuItem *i) { return i.tag == tag; }]; }
+- (NSInteger)indexOfItemWithRepresentedObject:(id)object {
+    return [self _bn_indexWhere:^BOOL(NSMenuItem *i) { return i.representedObject == object || [i.representedObject isEqual:object]; }];
+}
+- (NSInteger)indexOfItemWithTarget:(id)target andAction:(SEL)action {
+    return [self _bn_indexWhere:^BOOL(NSMenuItem *i) { return i.target == target && (!action || i.action == action); }];
+}
+- (void)itemChanged:(NSMenuItem *)item {}
+- (NSMenuItem *)highlightedItem {
+    for (NSMenuItem *i in self.itemArray)
+        if (i.isHighlighted) return i;
+    return nil;
+}
+- (BOOL)allowsContextMenuPlugIns { return NO; }
+- (void)setAllowsContextMenuPlugIns:(BOOL)flag {}
+- (BOOL)showsStateColumn { return YES; }
+- (void)setShowsStateColumn:(BOOL)flag {}
+- (BOOL)isTornOff { return NO; }
 @end
 
 @implementation NSMenuItem {
@@ -306,4 +396,52 @@ static BOOL bn_item_valid(NSMenuItem *item) {
 - (void)setToolTip:(NSString *)t { _toolTip = [t copy]; }
 - (BOOL)isEnabled { return !_disabled; }
 - (void)setEnabled:(BOOL)e { _disabled = !e; }
+- (NSView *)view { return assoc(self, &k_view); }
+- (void)setView:(NSView *)v { set_assoc(self, &k_view, v); }
+- (NSString *)subtitle { return assoc(self, &k_subtitle); }
+- (void)setSubtitle:(NSString *)s { set_assoc(self, &k_subtitle, [s copy]); }
+- (BOOL)isHighlighted { return [assoc(self, &k_highlighted) boolValue]; }
+/* Shortcuts set in System Settings: there are none. */
++ (BOOL)usesUserKeyEquivalents { return NO; }
++ (void)setUsesUserKeyEquivalents:(BOOL)v {}
+- (NSString *)userKeyEquivalent { return @""; }
+- (NSImage *)onStateImage { return assoc(self, &k_on_image); }
+- (void)setOnStateImage:(NSImage *)i { set_assoc(self, &k_on_image, i); }
+- (NSImage *)offStateImage { return assoc(self, &k_off_image); }
+- (void)setOffStateImage:(NSImage *)i { set_assoc(self, &k_off_image, i); }
+- (NSImage *)mixedStateImage { return assoc(self, &k_mixed_image); }
+- (void)setMixedStateImage:(NSImage *)i { set_assoc(self, &k_mixed_image, i); }
+/* The item whose submenu holds this item. */
+- (NSMenuItem *)parentItem {
+    NSMenu *m = self.menu, *sup = m.supermenu;
+    for (NSMenuItem *i in sup.itemArray)
+        if (i.submenu == m) return i;
+    return nil;
+}
+- (BOOL)isHiddenOrHasHiddenAncestor {
+    if (self.isHidden) return YES;
+    for (NSMenuItem *p = self.parentItem; p; p = p.parentItem)
+        if (p.isHidden) return YES;
+    return NO;
+}
++ (instancetype)sectionHeaderWithTitle:(NSString *)title {
+    NSMenuItem *i = [[self alloc] initWithTitle:title action:NULL keyEquivalent:@""];
+    i.enabled = NO;
+    return i;
+}
+- (NSInteger)indentationLevel { return [objc_getAssociatedObject(self, @selector(indentationLevel)) integerValue]; }
+- (void)setIndentationLevel:(NSInteger)level {
+    objc_setAssociatedObject(self, @selector(indentationLevel), @(MAX(0, MIN(level, 15))), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+/* An ampersand marks the letter after it; menus here do not show it. */
+- (void)setTitleWithMnemonic:(NSString *)title { self.title = [title stringByReplacingOccurrencesOfString:@"&" withString:@""]; }
+- (void)setMnemonicLocation:(NSUInteger)location {}
+@end
+
+/* These run, not NSMenuItem's own accessors: the object a copied or decoded
+ * item gets in its instance variable is not seen. */
+static const char k_represented;
+@implementation NSMenuItem (BittenRepresentedObject)
+- (id)representedObject { return assoc(self, &k_represented); }
+- (void)setRepresentedObject:(id)o { set_assoc(self, &k_represented, o); }
 @end

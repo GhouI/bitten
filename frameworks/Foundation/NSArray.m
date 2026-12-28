@@ -293,6 +293,44 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
     [s appendString:n ? @"\n)" : @"\n)"];
     return s;
 }
+- (NSUInteger)indexOfObject:(id)object inRange:(NSRange)range {
+    if (NSMaxRange(range) > self.count) [NSException raise:NSRangeException format:@"-[NSArray indexOfObject:inRange:]: range beyond bounds"];
+    for (NSUInteger i = range.location; i < NSMaxRange(range); i++)
+        if ([self[i] isEqual:object]) return i;
+    return NSNotFound;
+}
+- (void)enumerateObjectsAtIndexes:(NSIndexSet *)indexes options:(NSUInteger)options
+                       usingBlock:(void (^)(id object, NSUInteger index, BOOL *stop))block {
+    [indexes enumerateIndexesWithOptions:options usingBlock:^(NSUInteger i, BOOL *stop) { block(self[i], i, stop); }];
+}
+- (NSUInteger)indexOfObjectAtIndexes:(NSIndexSet *)indexes options:(NSUInteger)options
+                         passingTest:(BOOL (^)(id object, NSUInteger index, BOOL *stop))test {
+    __block NSUInteger found = NSNotFound;
+    [indexes enumerateIndexesWithOptions:options usingBlock:^(NSUInteger i, BOOL *stop) {
+        if (!test(self[i], i, stop)) return;
+        found = i;
+        *stop = YES;
+    }];
+    return found;
+}
+/* options: 0x100 finds the first equal object, 0x200 the last, and 0x400
+ * where the object would go. */
+- (NSUInteger)indexOfObject:(id)object inSortedRange:(NSRange)range options:(NSUInteger)options
+            usingComparator:(NSComparisonResult (^)(id a, id b))compare {
+    if (NSMaxRange(range) > self.count)
+        [NSException raise:NSRangeException format:@"-[NSArray indexOfObject:inSortedRange:options:usingComparator:]: range beyond bounds"];
+    BOOL last = (options & 0x200) != 0, insert = (options & 0x400) != 0;
+    NSUInteger lo = range.location, hi = NSMaxRange(range);
+    while (lo < hi) {
+        NSUInteger mid = lo + (hi - lo) / 2;
+        NSComparisonResult r = compare(self[mid], object);
+        if (r == NSOrderedAscending || (last && r == NSOrderedSame)) lo = mid + 1;
+        else hi = mid;
+    }
+    if (insert) return lo;
+    if (last) return lo > range.location && compare(self[lo - 1], object) == NSOrderedSame ? lo - 1 : NSNotFound;
+    return lo < NSMaxRange(range) && compare(self[lo], object) == NSOrderedSame ? lo : NSNotFound;
+}
 @end
 
 @implementation NSMutableArray (Foundation)
@@ -494,4 +532,15 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
     [self addObjectsFromArray:s];
 }
 - (id)copyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFArrayCreateCopy(NULL, CFA(self)); }
+- (void)sortUsingSelector:(SEL)comparator {
+    [self sortUsingComparator:^NSComparisonResult(id a, id b) {
+        return ((NSComparisonResult (*)(id, SEL, id))objc_msgSend)(a, comparator, b);
+    }];
+}
+- (void)removeObjectsInRange:(NSRange)range {
+    if (NSMaxRange(range) > self.count)
+        [NSException raise:NSRangeException format:@"-[NSMutableArray removeObjectsInRange:]: range %@ extends beyond bounds [0 .. %ld]",
+                                                   NSStringFromRange(range), (long)self.count - 1];
+    for (NSUInteger i = range.length; i--;) [self removeObjectAtIndex:range.location + i];
+}
 @end

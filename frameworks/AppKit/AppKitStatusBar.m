@@ -1,6 +1,7 @@
 /* The status bar: NSStatusBar, NSStatusItem and its button. */
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 
 @interface NSStatusBar (BittenStatusBarLayout)
 - (void)_bn_layout;
@@ -74,6 +75,10 @@
 - (void)rightMouseUp:(NSEvent *)event { [self _bn_handleStatusEvent:event]; }
 @end
 
+/* A status item's own view, from before it had a button: shown in place of
+ * the button's contents. */
+static const char kStatusViewKey;
+
 @implementation NSStatusItem {
     __weak NSStatusBar *_statusBar;
     CGFloat _length;
@@ -139,6 +144,19 @@
 - (void)_bn_buttonClicked:(id)sender {
     (void)sender;
     if (_menu) [self popUpStatusItemMenu:_menu];
+}
+- (NSView *)view { return objc_getAssociatedObject(self, &kStatusViewKey); }
+- (void)setView:(NSView *)view {
+    [self.view removeFromSuperview];
+    objc_setAssociatedObject(self, &kStatusViewKey, view, OBJC_ASSOCIATION_RETAIN);
+    if (!view) return;
+    [self.button addSubview:view];
+    if (view.frame.size.width > 0) self.length = view.frame.size.width;
+}
+- (void)drawStatusBarBackgroundInRect:(NSRect)rect withHighlight:(BOOL)highlighted {
+    if (!highlighted) return;
+    [NSColor.selectedContentBackgroundColor setFill];
+    NSRectFill(rect);
 }
 @end
 

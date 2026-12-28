@@ -26,6 +26,10 @@
     return YES;
 }
 - (CGImageRef)CGImageForProposedRect:(NSRect *)r context:(NSGraphicsContext *)c hints:(NSDictionary *)h { return NULL; }
++ (NSImageRep *)imageRepWithContentsOfFile:(NSString *)path {
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    return data ? [NSBitmapImageRep imageRepWithData:data] : nil;
+}
 @end
 
 /* A bitmap: either a CGImage it was made from, or pixels of its own (8-bit

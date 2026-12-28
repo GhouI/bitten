@@ -1,5 +1,6 @@
 /* NSParagraphStyle, its mutable form and NSTextTab. */
 #import <AppKit/AppKit.h>
+#import "AppKitAssociated.h"
 
 NSTextTabOptionKey const NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttributeName";
 
@@ -156,6 +157,10 @@ GET(BOOL, allowsDefaultTighteningForTruncation, _allowsDefaultTighteningForTrunc
            p->_lineHeightMultiple == _lineHeightMultiple && [p->_tabStops isEqual:_tabStops];
 }
 - (NSUInteger)hash { return (NSUInteger)_alignment * 31 + (NSUInteger)_lineBreakMode; }
+- (float)tighteningFactorForTruncation {
+    NSNumber *n = assoc(self, @selector(tighteningFactorForTruncation));
+    return n ? n.floatValue : 0.05f;
+}
 @end
 
 @implementation NSMutableParagraphStyle
@@ -190,4 +195,5 @@ SET(BOOL, setAllowsDefaultTighteningForTruncation, _allowsDefaultTighteningForTr
     _tabStops = [stops copy];
 }
 - (void)setParagraphStyle:(NSParagraphStyle *)p { [self _bn_take:p]; }
+- (void)setTighteningFactorForTruncation:(float)f { set_assoc(self, @selector(tighteningFactorForTruncation), @(f)); }
 @end

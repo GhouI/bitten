@@ -1,0 +1,148 @@
+/* NSURLRequest and NSMutableURLRequest, and looking up headers by name. */
+#import "NSURLSessionInternal.h"
+
+/* ---- headers ---- */
+
+/* The value of a header, its name matched without regard to case. */
+NSString *BNHeaderValue(NSDictionary *h, NSString *name) {
+    NSString *v = h[name];
+    if (v) return v;
+    for (NSString *k in h)
+        if ([k caseInsensitiveCompare:name] == NSOrderedSame) return h[k];
+    return nil;
+}
+NSString *BNHeaderKey(NSDictionary *h, NSString *name) {
+    for (NSString *k in h)
+        if ([k caseInsensitiveCompare:name] == NSOrderedSame) return k;
+    return nil;
+}
+
+/* ---- requests ---- */
+
+@implementation NSURLRequest {
+@protected
+    NSURL *_URL, *_mainDocumentURL;
+    NSURLRequestCachePolicy _cachePolicy;
+    NSTimeInterval _timeoutInterval;
+    NSURLRequestNetworkServiceType _networkServiceType;
+    NSURLRequestAttribution _attribution;
+    NSString *_HTTPMethod;
+    NSMutableDictionary<NSString *, NSString *> *_headers;
+    NSData *_HTTPBody;
+    BOOL _allowsCellular, _allowsExpensive, _allowsConstrained, _http3, _dnssec, _cookies, _pipelining;
+}
++ (instancetype)requestWithURL:(NSURL *)u { return [[self alloc] initWithURL:u]; }
++ (instancetype)requestWithURL:(NSURL *)u cachePolicy:(NSURLRequestCachePolicy)p timeoutInterval:(NSTimeInterval)t {
+    return [[self alloc] initWithURL:u cachePolicy:p timeoutInterval:t];
+}
+- (instancetype)init { return [self initWithURL:(NSURL *_Nonnull)nil]; }
+- (instancetype)initWithURL:(NSURL *)u { return [self initWithURL:u cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:60]; }
+- (instancetype)initWithURL:(NSURL *)u cachePolicy:(NSURLRequestCachePolicy)p timeoutInterval:(NSTimeInterval)t {
+    if ((self = [super init])) {
+        _URL = [u copy];
+        _cachePolicy = p;
+        _timeoutInterval = t;
+        _HTTPMethod = @"GET";
+        _headers = [NSMutableDictionary dictionary];
+        _allowsCellular = _allowsExpensive = _allowsConstrained = _cookies = YES;
+    }
+    return self;
+}
+- (void)_bn_copyInto:(NSURLRequest *)r {
+    r->_URL = _URL;
+    r->_mainDocumentURL = _mainDocumentURL;
+    r->_cachePolicy = _cachePolicy;
+    r->_timeoutInterval = _timeoutInterval;
+    r->_networkServiceType = _networkServiceType;
+    r->_attribution = _attribution;
+    r->_HTTPMethod = _HTTPMethod;
+    r->_headers = [NSMutableDictionary dictionaryWithDictionary:_headers];
+    r->_HTTPBody = _HTTPBody;
+    r->_allowsCellular = _allowsCellular;
+    r->_allowsExpensive = _allowsExpensive;
+    r->_allowsConstrained = _allowsConstrained;
+    r->_http3 = _http3;
+    r->_dnssec = _dnssec;
+    r->_cookies = _cookies;
+    r->_pipelining = _pipelining;
+}
+- (id)copyWithZone:(NSZone *)zone {
+    if ([self isMemberOfClass:[NSURLRequest class]]) return self;
+    NSURLRequest *r = [[NSURLRequest alloc] initWithURL:_URL];
+    [self _bn_copyInto:r];
+    return r;
+}
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    NSMutableURLRequest *r = [[NSMutableURLRequest alloc] initWithURL:_URL];
+    [self _bn_copyInto:r];
+    return r;
+}
+- (NSURL *)URL { return _URL; }
+- (NSURLRequestCachePolicy)cachePolicy { return _cachePolicy; }
+- (NSTimeInterval)timeoutInterval { return _timeoutInterval; }
+- (NSURL *)mainDocumentURL { return _mainDocumentURL; }
+- (NSURLRequestNetworkServiceType)networkServiceType { return _networkServiceType; }
+- (BOOL)allowsCellularAccess { return _allowsCellular; }
+- (BOOL)allowsExpensiveNetworkAccess { return _allowsExpensive; }
+- (BOOL)allowsConstrainedNetworkAccess { return _allowsConstrained; }
+- (BOOL)assumesHTTP3Capable { return _http3; }
+- (NSURLRequestAttribution)attribution { return _attribution; }
+- (BOOL)requiresDNSSECValidation { return _dnssec; }
+- (NSString *)HTTPMethod { return _HTTPMethod; }
+- (NSDictionary<NSString *, NSString *> *)allHTTPHeaderFields { return _headers.count ? [_headers copy] : nil; }
+- (NSString *)valueForHTTPHeaderField:(NSString *)f { return BNHeaderValue(_headers, f); }
+- (NSData *)HTTPBody { return _HTTPBody; }
+- (BOOL)HTTPShouldHandleCookies { return _cookies; }
+- (BOOL)HTTPShouldUsePipelining { return _pipelining; }
+- (BOOL)isEqual:(id)o {
+    if (![o isKindOfClass:[NSURLRequest class]]) return NO;
+    NSURLRequest *r = o;
+    return (r->_URL == _URL || [r->_URL isEqual:_URL]) && [r->_HTTPMethod isEqual:_HTTPMethod] &&
+           [r->_headers isEqual:_headers] && (r->_HTTPBody == _HTTPBody || [r->_HTTPBody isEqual:_HTTPBody]) &&
+           r->_cachePolicy == _cachePolicy && r->_timeoutInterval == _timeoutInterval;
+}
+- (NSUInteger)hash { return _URL.hash ^ _HTTPMethod.hash; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<%@: %p> { URL: %@ }", [self class], (void *)self, _URL.absoluteString];
+}
+@end
+
+@implementation NSMutableURLRequest
+@dynamic URL, cachePolicy, timeoutInterval, mainDocumentURL, networkServiceType, allowsCellularAccess,
+    allowsExpensiveNetworkAccess, allowsConstrainedNetworkAccess, assumesHTTP3Capable, attribution,
+    requiresDNSSECValidation, HTTPMethod, allHTTPHeaderFields, HTTPBody, HTTPShouldHandleCookies, HTTPShouldUsePipelining;
+- (id)copyWithZone:(NSZone *)zone {
+    NSURLRequest *r = [[NSURLRequest alloc] initWithURL:_URL];
+    [self _bn_copyInto:r];
+    return r;
+}
+- (void)setURL:(NSURL *)u { _URL = [u copy]; }
+- (void)setCachePolicy:(NSURLRequestCachePolicy)p { _cachePolicy = p; }
+- (void)setTimeoutInterval:(NSTimeInterval)t { _timeoutInterval = t; }
+- (void)setMainDocumentURL:(NSURL *)u { _mainDocumentURL = [u copy]; }
+- (void)setNetworkServiceType:(NSURLRequestNetworkServiceType)t { _networkServiceType = t; }
+- (void)setAllowsCellularAccess:(BOOL)b { _allowsCellular = b; }
+- (void)setAllowsExpensiveNetworkAccess:(BOOL)b { _allowsExpensive = b; }
+- (void)setAllowsConstrainedNetworkAccess:(BOOL)b { _allowsConstrained = b; }
+- (void)setAssumesHTTP3Capable:(BOOL)b { _http3 = b; }
+- (void)setAttribution:(NSURLRequestAttribution)a { _attribution = a; }
+- (void)setRequiresDNSSECValidation:(BOOL)b { _dnssec = b; }
+- (void)setHTTPMethod:(NSString *)m { _HTTPMethod = m.length ? [m copy] : @"GET"; }
+- (void)setAllHTTPHeaderFields:(NSDictionary<NSString *, NSString *> *)h {
+    _headers = [NSMutableDictionary dictionary];
+    for (NSString *k in h) [self setValue:h[k] forHTTPHeaderField:k];
+}
+- (void)setValue:(NSString *)v forHTTPHeaderField:(NSString *)f {
+    NSString *k = BNHeaderKey(_headers, f);
+    if (k) [_headers removeObjectForKey:k];
+    if (v) _headers[f] = [v copy];
+}
+- (void)addValue:(NSString *)v forHTTPHeaderField:(NSString *)f {
+    NSString *k = BNHeaderKey(_headers, f);
+    if (k) _headers[k] = [NSString stringWithFormat:@"%@,%@", _headers[k], v];
+    else _headers[f] = [v copy];
+}
+- (void)setHTTPBody:(NSData *)b { _HTTPBody = [b copy]; }
+- (void)setHTTPShouldHandleCookies:(BOOL)b { _cookies = b; }
+- (void)setHTTPShouldUsePipelining:(BOOL)b { _pipelining = b; }
+@end

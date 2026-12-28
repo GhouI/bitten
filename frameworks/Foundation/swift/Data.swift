@@ -1104,8 +1104,8 @@ extension StringProtocol {
     guard let d = data(using: enc) else { throw NSError._bn_error(withDomain: NSCocoaErrorDomain, code: 517, filePath: nil, underlyingPOSIX: 0) }
     try d.write(to: url, options: useAuxiliaryFile ? .atomic : [])
   }
-  public func write(toFile path: String, atomically useAuxiliaryFile: Bool, encoding enc: String.Encoding) throws {
-    try write(to: URL(fileURLWithPath: path), atomically: useAuxiliaryFile, encoding: enc)
+  public func write<T: StringProtocol>(toFile path: T, atomically useAuxiliaryFile: Bool, encoding enc: String.Encoding) throws {
+    try write(to: URL(fileURLWithPath: String(path)), atomically: useAuxiliaryFile, encoding: enc)
   }
 }
 

@@ -1,8 +1,13 @@
 /* NSStepper, NSSlider and NSSwitch. */
 #import <AppKit/AppKit.h>
+#import <objc/message.h>
 #include <math.h>
 #import "AppKitThemedCell.h"
 #import "AppKitControlsPrivate.h"
+
+@interface NSSlider (BittenTickMarks)
+- (NSRect)rectOfTickMarkAtIndex:(NSInteger)index;
+@end
 
 /* ---- NSStepper --------------------------------------------------------------------------- */
 
@@ -180,6 +185,18 @@ static const char kSliderKey;
     [self drawBarInside:bar flipped:fl];
     [self drawKnob];
 }
+- (NSRect)rectOfTickMarkAtIndex:(NSInteger)index { return [(id)self.controlView rectOfTickMarkAtIndex:index]; }
+- (void)drawTickMarks {
+    NSSlider *slider = (id)self.controlView;
+    if (![slider isKindOfClass:[NSSlider class]]) return;
+    [[NSColor tertiaryLabelColor] setFill];
+    for (NSInteger i = 0;; i++) {
+        NSRect r = [slider rectOfTickMarkAtIndex:i];
+        if (NSIsEmptyRect(r)) break;
+        NSRectFill(r);
+    }
+}
+- (NSRect)trackRect { return self.controlView.bounds; }
 @end
 
 @implementation NSSlider (BittenSlider)
@@ -278,6 +295,16 @@ static const char kSliderKey;
         [c drawWithFrame:self.bounds inView:self];
     }
 }
+- (NSRect)rectOfTickMarkAtIndex:(NSInteger)index {
+    NSRect b = self.bounds;
+    NSInteger n = [(id)self respondsToSelector:@selector(numberOfTickMarks)]
+        ? ((NSInteger (*)(id, SEL))objc_msgSend)(self, @selector(numberOfTickMarks)) : 0;
+    if (index < 0 || index >= n) return NSZeroRect;
+    CGFloat inset = 8, at = n > 1 ? (CGFloat)index / (n - 1) : 0.5;
+    if (b.size.width >= b.size.height)
+        return NSMakeRect(b.origin.x + inset + at * (b.size.width - 2 * inset), b.origin.y, 1, 7);
+    return NSMakeRect(b.origin.x, b.origin.y + inset + at * (b.size.height - 2 * inset), 7, 1);
+}
 @end
 
 /* ---- NSSwitch ---------------------------------------------------------------------------- */
@@ -313,5 +340,33 @@ static const char kSwitchKey;
     NSRect knob = NSMakeRect(on ? pill.origin.x + 18 : pill.origin.x + 2, pill.origin.y + 2, 16, 16);
     [[NSColor whiteColor] setFill];
     [[NSBezierPath bezierPathWithOvalInRect:knob] fill];
+}
+@end
+
+@implementation NSStepperCell
+- (instancetype)init {
+    if ((self = [super init])) {
+        _maxValue = 59;
+        _increment = 1;
+        _valueWraps = _autorepeat = YES;
+    }
+    return self;
+}
+- (NSSize)cellSize { return NSMakeSize(19, 27); }
+- (void)drawWithFrame:(NSRect)frame inView:(NSView *)view {
+    NSBezierPath *box = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame, 2.5, 1.5) xRadius:4 yRadius:4];
+    [[NSColor controlColor] setFill];
+    [box fill];
+    [[NSColor separatorColor] setStroke];
+    [box stroke];
+    CGFloat x = NSMidX(frame), y = NSMidY(frame), up = view.isFlipped ? -1 : 1;
+    [[NSColor controlTextColor] setStroke];
+    for (int s = -1; s <= 1; s += 2) {
+        NSBezierPath *arrow = [NSBezierPath bezierPath];
+        [arrow moveToPoint:NSMakePoint(x - 3, y + s * up * 4)];
+        [arrow lineToPoint:NSMakePoint(x, y + s * up * 7)];
+        [arrow lineToPoint:NSMakePoint(x + 3, y + s * up * 4)];
+        [arrow stroke];
+    }
 }
 @end

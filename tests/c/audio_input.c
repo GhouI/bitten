@@ -12,6 +12,7 @@ extern int AudioObjectGetPropertyData(unsigned, const Address *, unsigned, const
 extern void *AudioComponentFindNext(void *, const Description *);
 extern int AudioComponentInstanceNew(void *, void **), AudioComponentInstanceDispose(void *);
 extern int AudioUnitSetProperty(void *, unsigned, unsigned, unsigned, const void *, unsigned);
+extern int AudioUnitGetProperty(void *, unsigned, unsigned, unsigned, void *, unsigned *), AudioUnitUninitialize(void *);
 extern int AudioUnitInitialize(void *), AudioOutputUnitStart(void *), AudioOutputUnitStop(void *);
 extern int AudioUnitRender(void *, unsigned *, const void *, unsigned, unsigned, List *);
 #define CHECK(x) do { if (!(x)) { printf("FAIL %d: %s\n", __LINE__, #x); return 1; } } while (0)
@@ -57,7 +58,22 @@ int main(void) {
     for (int i = 0; i < 200 && calls < 3; i++) usleep(10000);
     CHECK(!AudioOutputUnitStop(unit));
     CHECK(calls >= 3 && !bad);
-    AudioComponentInstanceDispose(unit);
+    /* which channels are left and right, of the unit and of its device */
+    struct { unsigned tag, bitmap, count; struct { unsigned label, flags; float at[3]; } channels[8]; } speakers = {0};
+    size = sizeof speakers;
+    CHECK(!AudioUnitGetProperty(unit, 19, 2, 0, &speakers, &size));
+    CHECK(!speakers.tag && speakers.count == 2 && speakers.channels[0].label == 1 && speakers.channels[1].label == 2);
+    unsigned stereo[2] = {0};
+    a = (Address){'dOut', 'glob', 0};
+    size = sizeof device;
+    CHECK(!AudioObjectGetPropertyData(1, &a, 0, 0, &size, &device));
+    a = (Address){'dch2', 'outp', 0};
+    size = sizeof stereo;
+    CHECK(!AudioObjectGetPropertyData(device, &a, 0, 0, &size, stereo) && stereo[0] == 1 && stereo[1] == 2);
+
+    /* a unit that is gone gives errors */
+    CHECK(!AudioComponentInstanceDispose(unit));
+    CHECK(AudioOutputUnitStop(unit) && AudioUnitUninitialize(unit) && AudioComponentInstanceDispose(unit));
     puts("audio input: ok");
     return 0;
 }

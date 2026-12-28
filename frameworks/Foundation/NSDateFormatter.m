@@ -1,13 +1,9 @@
-/* NSDateFormatter, NSByteCountFormatter, NSDateComponentsFormatter and
- * NSRelativeDateTimeFormatter, in the en_US way (the Gregorian calendar,
- * English names; NSDateFormatter also has other locales' names and style
- * formats, NSDateFormatterLocales.h), as documented for these classes and
- * for Unicode TR35 date patterns. Time zones are NSTimeZone's (NSFormatters.m). */
-#import "FoundationInternal.h"
+/* NSDateFormatter: the Gregorian calendar with English names built in and
+ * other locales' names and style formats from NSDateFormatterLocales.h, as
+ * documented for the class and for Unicode TR35 date patterns. Time zones
+ * are NSTimeZone's (NSFormatters.m). */
+#import "NSDateFormatterInternal.h"
 #include <math.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
 
 static NSString *const kMonths[] = {@"January", @"February", @"March", @"April", @"May", @"June", @"July",
                                     @"August", @"September", @"October", @"November", @"December"};
@@ -50,6 +46,9 @@ static const DateLocaleRow *date_locale_row(NSLocale *locale) {
 }
 /* English names of time zones (generated; sorted by identifier) */
 #include "NSTimeZoneNames.h"
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
 static int tz_row_cmp(const void *key, const void *row) { return strcmp(key, ((const TimeZoneNameRow *)row)->id); }
 static const TimeZoneNameRow *tz_name_row(NSTimeZone *tz) {
     const char *name = tz.name.UTF8String;
@@ -86,15 +85,8 @@ static NSArray *c_names(const char *const *items, int n) {
     return a;
 }
 
-/* broken-down local time for a date in a zone */
-typedef struct {
-    int year, month, day, hour, minute, second, weekday, yday; /* month 1-12, weekday 0 = Sunday */
-    double frac;
-    NSInteger offset;
-} Fields;
-
-static Fields fields_for(NSDate *date, NSTimeZone *tz) {
-    Fields f;
+BNDateFields BNDateFieldsFor(NSDate *date, NSTimeZone *tz) {
+    BNDateFields f;
     NSTimeInterval t = date.timeIntervalSince1970;
     f.offset = [tz secondsFromGMTForDate:date];
     double local = t + (double)f.offset;
@@ -112,13 +104,6 @@ static Fields fields_for(NSDate *date, NSTimeZone *tz) {
     f.yday = tmv.tm_yday;
     f.frac = local - whole;
     return f;
-}
-
-static NSString *pad(long v, int width) {
-    char buf[32];
-    if (v < 0) snprintf(buf, sizeof buf, "-%0*ld", width, -v);
-    else snprintf(buf, sizeof buf, "%0*ld", width, v);
-    return [NSString stringWithUTF8String:buf];
 }
 
 static NSString *gmt_offset(NSInteger off, BOOL colon, BOOL zulu, BOOL with_minutes_always, BOOL seconds) {
@@ -398,7 +383,7 @@ static NSString *skeleton_pattern(const char *const *skeletons, NSDictionary<NSS
     if (!date) return nil;
     if (_relative && !_format && _dateStyle) {
         /* Today / Yesterday / Tomorrow in place of the date */
-        Fields f = fields_for(date, self.timeZone), now = fields_for([NSDate date], self.timeZone);
+        BNDateFields f = BNDateFieldsFor(date, self.timeZone), now = BNDateFieldsFor([NSDate date], self.timeZone);
         struct tm a = {0}, b = {0};
         a.tm_year = f.year - 1900; a.tm_mon = f.month - 1; a.tm_mday = f.day;
         b.tm_year = now.year - 1900; b.tm_mon = now.month - 1; b.tm_mday = now.day;
@@ -414,7 +399,7 @@ static NSString *skeleton_pattern(const char *const *skeletons, NSDictionary<NSS
         }
     }
     NSTimeZone *tz = self.timeZone;
-    Fields f = fields_for(date, tz);
+    BNDateFields f = BNDateFieldsFor(date, tz);
     NSMutableString *out = [NSMutableString string];
     NSString *am = [self _amSymbol], *pm = [self _pmSymbol];
     NSArray *months = self.monthSymbols, *shortMonths = self.shortMonthSymbols;
@@ -422,7 +407,6 @@ static NSString *skeleton_pattern(const char *const *skeletons, NSDictionary<NSS
     NSArray *weekdays = self.weekdaySymbols, *shortWeekdays = self.shortWeekdaySymbols;
     NSArray *aloneWeekdays = self.standaloneWeekdaySymbols, *shortAloneWeekdays = self.shortStandaloneWeekdaySymbols;
     const DateLocaleRow *row = date_locale_row(self.locale);
-    BOOL english = !row;
     /* English zone names (EST, Japan Standard Time, Eastern Time), as CLDR
      * prints them; other languages keep abbreviations and offsets */
     const TimeZoneNameRow *zoneNames = english_locale(self.locale) ? tz_name_row(tz) : NULL;
@@ -445,13 +429,13 @@ static NSString *skeleton_pattern(const char *const *skeletons, NSDictionary<NSS
                 int len = (f.year % 4 == 0 && (f.year % 100 != 0 || f.year % 400 == 0)) ? 366 : 365;
                 if (f.yday + (6 - f.weekday) >= len) year++;
             }
-            [out appendString:n == 2 ? pad(year % 100, 2) : pad(year, n)];
+            [out appendString:n == 2 ? BNPadNumber(year % 100, 2) : BNPadNumber(year, n)];
             break;
         }
         case 'Q': case 'q': {
             int q = (f.month - 1) / 3 + 1;
             static NSString *const names[] = {@"1st quarter", @"2nd quarter", @"3rd quarter", @"4th quarter"};
-            if (n <= 2) [out appendString:pad(q, n)];
+            if (n <= 2) [out appendString:BNPadNumber(q, n)];
             else if (row) [out appendString:@(row->quarters[((l == 'q' ? 3 : 0) + (n == 3 ? 0 : n == 4 ? 1 : 2)) * 4 + q - 1])];
             else if (n == 3) [out appendFormat:@"Q%d", q];
             else if (n == 4) [out appendString:names[q - 1]];
@@ -459,7 +443,7 @@ static NSString *skeleton_pattern(const char *const *skeletons, NSDictionary<NSS
             break;
         }
         case 'M': case 'L':
-            if (n <= 2) [out appendString:pad(f.month, n)];
+            if (n <= 2) [out appendString:BNPadNumber(f.month, n)];
             else if (n == 3) [out appendString:(l == 'L' ? shortAloneMonths : shortMonths)[f.month - 1]];
             else if (n == 4) [out appendString:(l == 'L' ? aloneMonths : months)[f.month - 1]];
             else if (row) [out appendString:@((l == 'L' ? row->narrowAloneMonths : row->narrowMonths)[f.month - 1])];
@@ -468,9 +452,9 @@ static NSString *skeleton_pattern(const char *const *skeletons, NSDictionary<NSS
                 [out appendString:[m substringToIndex:[m rangeOfComposedCharacterSequenceAtIndex:0].length]];
             }
             break;
-        case 'd': [out appendString:pad(f.day, n)]; break;
-        case 'D': [out appendString:pad(f.yday + 1, n)]; break;
-        case 'F': [out appendString:pad((f.day - 1) / 7 + 1, n)]; break;
+        case 'd': [out appendString:BNPadNumber(f.day, n)]; break;
+        case 'D': [out appendString:BNPadNumber(f.yday + 1, n)]; break;
+        case 'F': [out appendString:BNPadNumber((f.day - 1) / 7 + 1, n)]; break;
         case 'w': {
             struct tm jan = {0};
             jan.tm_year = f.year - 1900; jan.tm_mday = 1;
@@ -482,16 +466,16 @@ static NSString *skeleton_pattern(const char *const *skeletons, NSDictionary<NSS
              * week 1 of 1970. */
             int y = f.year, len = (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 366 : 365;
             int week = f.yday + (6 - f.weekday) >= len ? 1 : (f.yday + j1.tm_wday) / 7 + 1;
-            [out appendString:pad(week, n)];
+            [out appendString:BNPadNumber(week, n)];
             break;
         }
         case 'W': {
             int first_wday = (f.weekday - (f.day - 1) % 7 + 7) % 7;
-            [out appendString:pad((f.day - 1 + first_wday) / 7 + 1, n)];
+            [out appendString:BNPadNumber((f.day - 1 + first_wday) / 7 + 1, n)];
             break;
         }
         case 'e': case 'c':
-            if (n <= 2) { [out appendString:pad(f.weekday + 1, n)]; break; }
+            if (n <= 2) { [out appendString:BNPadNumber(f.weekday + 1, n)]; break; }
             /* fall through: names */
         case 'E':
             {
@@ -506,19 +490,19 @@ static NSString *skeleton_pattern(const char *const *skeletons, NSDictionary<NSS
             }
             break;
         case 'a': case 'b': case 'B': [out appendString:f.hour < 12 ? am : pm]; break;
-        case 'h': [out appendString:pad(hour12, n)]; break;
-        case 'H': [out appendString:pad(f.hour, n)]; break;
-        case 'K': [out appendString:pad(f.hour % 12, n)]; break;
-        case 'k': [out appendString:pad(f.hour == 0 ? 24 : f.hour, n)]; break;
-        case 'j': [out appendString:pad(hour12, n)]; break;
-        case 'm': [out appendString:pad(f.minute, n)]; break;
-        case 's': [out appendString:pad(f.second, n)]; break;
+        case 'h': [out appendString:BNPadNumber(hour12, n)]; break;
+        case 'H': [out appendString:BNPadNumber(f.hour, n)]; break;
+        case 'K': [out appendString:BNPadNumber(f.hour % 12, n)]; break;
+        case 'k': [out appendString:BNPadNumber(f.hour == 0 ? 24 : f.hour, n)]; break;
+        case 'j': [out appendString:BNPadNumber(hour12, n)]; break;
+        case 'm': [out appendString:BNPadNumber(f.minute, n)]; break;
+        case 's': [out appendString:BNPadNumber(f.second, n)]; break;
         case 'S': {
             long digits = (long)floor(f.frac * pow(10, n) + 1e-6);
-            [out appendString:pad(digits, n)];
+            [out appendString:BNPadNumber(digits, n)];
             break;
         }
-        case 'A': [out appendString:pad(((f.hour * 60 + f.minute) * 60 + f.second) * 1000 + (long)(f.frac * 1000), n)]; break;
+        case 'A': [out appendString:BNPadNumber(((f.hour * 60 + f.minute) * 60 + f.second) * 1000 + (long)(f.frac * 1000), n)]; break;
         case 'z':
             if (zoneNames) {
                 const char *name = n <= 3 ? (daylight && *zoneNames->shortDaylight ? zoneNames->shortDaylight : zoneNames->shortStandard)
@@ -685,7 +669,7 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
     BOOL lenient = _lenient;
     /* fields the text leaves out come from the default date (else 2000-01-01) */
     if (_defaultDate) {
-        Fields dd = fields_for(_defaultDate, self.timeZone);
+        BNDateFields dd = BNDateFieldsFor(_defaultDate, self.timeZone);
         year = dd.year; month = dd.month; day = dd.day; hour = dd.hour; minute = dd.minute; second = dd.second;
     }
     /* English names are also read in English locales only */
@@ -823,7 +807,7 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
     if (pm == 1 && hour < 12) hour += 12;
     if (pm == 0 && hour == 12) hour = 0;
     if (twoDigitYear) {
-        long startYear = fields_for(self.twoDigitStartDate, [NSTimeZone timeZoneWithName:@"GMT"]).year;
+        long startYear = BNDateFieldsFor(self.twoDigitStartDate, [NSTimeZone timeZoneWithName:@"GMT"]).year;
         long century = startYear - startYear % 100;
         year += century;
         if (year < startYear) year += 100;
@@ -862,370 +846,5 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
     if (obj) *obj = d;
     if (!d && error) *error = @"Invalid date";
     return d != nil;
-}
-@end
-
-/* ---- numbers in words, for the spell-out styles ---- */
-
-static NSString *spell(long v) {
-    static NSString *const ones[] = {@"zero", @"one", @"two", @"three", @"four", @"five", @"six", @"seven", @"eight",
-                                     @"nine", @"ten", @"eleven", @"twelve", @"thirteen", @"fourteen", @"fifteen",
-                                     @"sixteen", @"seventeen", @"eighteen", @"nineteen"};
-    static NSString *const tens[] = {@"", @"", @"twenty", @"thirty", @"forty", @"fifty", @"sixty", @"seventy", @"eighty", @"ninety"};
-    if (v < 0) return [@"minus " stringByAppendingString:spell(-v)];
-    if (v < 20) return ones[v];
-    if (v < 100) return v % 10 ? [NSString stringWithFormat:@"%@-%@", tens[v / 10], ones[v % 10]] : tens[v / 10];
-    if (v < 1000)
-        return v % 100 ? [NSString stringWithFormat:@"%@ hundred %@", ones[v / 100], spell(v % 100)]
-                       : [NSString stringWithFormat:@"%@ hundred", ones[v / 100]];
-    static const long scales[] = {1000000000000L, 1000000000L, 1000000L, 1000L};
-    static NSString *const names[] = {@"trillion", @"billion", @"million", @"thousand"};
-    for (int i = 0; i < 4; i++)
-        if (v >= scales[i])
-            return v % scales[i] ? [NSString stringWithFormat:@"%@ %@ %@", spell(v / scales[i]), names[i], spell(v % scales[i])]
-                                 : [NSString stringWithFormat:@"%@ %@", spell(v / scales[i]), names[i]];
-    return [NSString stringWithFormat:@"%ld", v];
-}
-
-static NSString *grouped(unsigned long long v) {
-    char digits[32], out[48];
-    snprintf(digits, sizeof digits, "%llu", v);
-    size_t n = strlen(digits), k = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (i && (n - i) % 3 == 0) out[k++] = ',';
-        out[k++] = digits[i];
-    }
-    out[k] = 0;
-    return [NSString stringWithUTF8String:out];
-}
-
-/* ---- NSByteCountFormatter ---------------------------------------------------------------- */
-
-@implementation NSByteCountFormatter
-@synthesize allowedUnits = _allowedUnits, countStyle = _countStyle, allowsNonnumericFormatting = _allowsNonnumericFormatting,
-            includesUnit = _includesUnit, includesCount = _includesCount, includesActualByteCount = _includesActualByteCount,
-            adaptive = _adaptive, zeroPadsFractionDigits = _zeroPadsFractionDigits, formattingContext = _formattingContext;
-- (instancetype)init {
-    if ((self = [super init])) {
-        _allowsNonnumericFormatting = YES;
-        _includesUnit = YES;
-        _includesCount = YES;
-        _adaptive = YES;
-    }
-    return self;
-}
-+ (NSString *)stringFromByteCount:(long long)count countStyle:(NSByteCountFormatterCountStyle)style {
-    NSByteCountFormatter *f = [self new];
-    f.countStyle = style;
-    return [f stringFromByteCount:count];
-}
-- (NSString *)stringFromByteCount:(long long)count {
-    static NSString *const units[] = {@"bytes", @"KB", @"MB", @"GB", @"TB", @"PB", @"EB", @"ZB", @"YB"};
-    double base = (_countStyle == NSByteCountFormatterCountStyleMemory || _countStyle == NSByteCountFormatterCountStyleBinary) ? 1024 : 1000;
-    NSByteCountFormatterUnits allowed = _allowedUnits ? _allowedUnits : NSByteCountFormatterUseAll;
-    BOOL ok[9];
-    for (int i = 0; i < 9; i++) ok[i] = i < 8 ? (allowed & (1u << i)) != 0 : (allowed & NSByteCountFormatterUseYBOrHigher) != 0;
-    unsigned long long mag = count < 0 ? (unsigned long long)(-(count + 1)) + 1 : (unsigned long long)count;
-    /* the largest allowed unit the count reaches, else the smallest allowed */
-    int unit = -1;
-    for (int i = 0; i < 9; i++)
-        if (ok[i] && (double)mag >= pow(base, i)) unit = i;
-    if (unit < 0)
-        for (int i = 0; i < 9; i++)
-            if (ok[i]) { unit = i; break; }
-    if (unit < 0) unit = 0;
-    if (count == 0 && _allowsNonnumericFormatting && _includesCount && _includesUnit) {
-        int z = ok[1] ? 1 : unit;
-        return [NSString stringWithFormat:@"Zero %@", z == 0 ? @"bytes" : units[z]];
-    }
-    static const int adaptiveDigits[] = {0, 0, 1, 2, 2, 2, 2, 2, 2};
-    int digits = _adaptive ? adaptiveDigits[unit] : (unit == 0 ? 0 : 1);
-    double value = (double)mag / pow(base, unit);
-    double scale = pow(10, digits);
-    double rounded = round(value * scale) / scale;
-    /* 999.95 KB rounds up into the next unit */
-    if (rounded >= base && unit < 8 && ok[unit + 1]) {
-        unit++;
-        digits = _adaptive ? adaptiveDigits[unit] : 1;
-        value = (double)mag / pow(base, unit);
-        scale = pow(10, digits);
-        rounded = round(value * scale) / scale;
-    }
-    NSString *number;
-    if (unit == 0) {
-        number = grouped(mag);
-    } else {
-        char buf[64];
-        snprintf(buf, sizeof buf, "%.*f", digits, rounded);
-        if (!_zeroPadsFractionDigits && strchr(buf, '.')) {
-            size_t l = strlen(buf);
-            while (l && buf[l - 1] == '0') buf[--l] = 0;
-            if (l && buf[l - 1] == '.') buf[--l] = 0;
-        }
-        char *dot = strchr(buf, '.');
-        unsigned long long whole = strtoull(buf, NULL, 10);
-        number = [grouped(whole) stringByAppendingString:dot ? [NSString stringWithUTF8String:dot] : @""];
-    }
-    if (count < 0) number = [@"-" stringByAppendingString:number];
-    NSString *name = unit == 0 ? (mag == 1 ? @"byte" : @"bytes") : units[unit];
-    NSString *s;
-    if (_includesCount && _includesUnit) s = [NSString stringWithFormat:@"%@ %@", number, name];
-    else if (_includesCount) s = number;
-    else s = name;
-    if (_includesActualByteCount && unit > 0)
-        s = [s stringByAppendingFormat:@" (%@%@ bytes)", count < 0 ? @"-" : @"", grouped(mag)];
-    return s;
-}
-- (NSString *)stringForObjectValue:(id)obj {
-    return [obj respondsToSelector:@selector(longLongValue)] ? [self stringFromByteCount:[obj longLongValue]] : nil;
-}
-- (id)copyWithZone:(NSZone *)zone {
-    NSByteCountFormatter *f = [[self class] new];
-    f.allowedUnits = _allowedUnits;
-    f.countStyle = _countStyle;
-    f.allowsNonnumericFormatting = _allowsNonnumericFormatting;
-    f.includesUnit = _includesUnit;
-    f.includesCount = _includesCount;
-    f.includesActualByteCount = _includesActualByteCount;
-    f.adaptive = _adaptive;
-    f.zeroPadsFractionDigits = _zeroPadsFractionDigits;
-    return f;
-}
-@end
-
-/* ---- NSDateComponentsFormatter -------------------------------------------------------------- */
-
-/* units, largest first: years, months, weeks, days, hours, minutes, seconds */
-static const NSCalendarUnit kUnitFlags[] = {NSCalendarUnitYear, NSCalendarUnitMonth, NSCalendarUnitWeekOfMonth,
-                                            NSCalendarUnitDay, NSCalendarUnitHour, NSCalendarUnitMinute, NSCalendarUnitSecond};
-static const double kUnitSeconds[] = {365 * 86400.0, 30 * 86400.0, 7 * 86400.0, 86400, 3600, 60, 1};
-
-static NSString *unit_name(int u, long v, NSDateComponentsFormatterUnitsStyle style) {
-    static NSString *const full[] = {@"year", @"month", @"week", @"day", @"hour", @"minute", @"second"};
-    static NSString *const shortSingular[] = {@"yr", @"mth", @"wk", @"day", @"hr", @"min", @"sec"};
-    static NSString *const shortPlural[] = {@"yrs", @"mths", @"wks", @"days", @"hr", @"min", @"sec"};
-    static NSString *const abbrev[] = {@"y", @"mo", @"w", @"d", @"h", @"m", @"s"};
-    static NSString *const brief[] = {@"yr", @"mth", @"wk", @"d", @"hr", @"min", @"sec"};
-    BOOL one = v == 1 || v == -1;
-    switch (style) {
-    case NSDateComponentsFormatterUnitsStyleAbbreviated: return abbrev[u];
-    case NSDateComponentsFormatterUnitsStyleBrief: return brief[u];
-    case NSDateComponentsFormatterUnitsStyleShort: return one ? shortSingular[u] : shortPlural[u];
-    default: return one ? full[u] : [full[u] stringByAppendingString:@"s"];
-    }
-}
-
-@implementation NSDateComponentsFormatter
-@synthesize unitsStyle = _unitsStyle, allowedUnits = _allowedUnits, zeroFormattingBehavior = _zeroFormattingBehavior,
-            calendar = _calendar, referenceDate = _referenceDate, allowsFractionalUnits = _allowsFractionalUnits,
-            maximumUnitCount = _maximumUnitCount, collapsesLargestUnit = _collapsesLargestUnit,
-            includesApproximationPhrase = _includesApproximationPhrase,
-            includesTimeRemainingPhrase = _includesTimeRemainingPhrase, formattingContext = _formattingContext;
-- (instancetype)init {
-    if ((self = [super init])) _zeroFormattingBehavior = NSDateComponentsFormatterZeroFormattingBehaviorDefault;
-    return self;
-}
-- (NSString *)stringFromTimeInterval:(NSTimeInterval)ti {
-    if (isnan(ti) || isinf(ti)) return nil;
-    NSCalendarUnit allowed = _allowedUnits;
-    if (!allowed)
-        allowed = NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitWeekOfMonth | NSCalendarUnitDay |
-                  NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond;
-    int use[7], nuse = 0;
-    for (int u = 0; u < 7; u++)
-        if (allowed & kUnitFlags[u]) use[nuse++] = u;
-    if (!nuse) return nil;
-    BOOL neg = ti < 0;
-    double rest = fabs(ti);
-    /* round to the smallest allowed unit */
-    double smallest = kUnitSeconds[use[nuse - 1]];
-    rest = round(rest / smallest) * smallest;
-    long values[7] = {0};
-    for (int i = 0; i < nuse; i++) {
-        double us = kUnitSeconds[use[i]];
-        values[i] = (long)floor(rest / us + 1e-9);
-        rest -= (double)values[i] * us;
-    }
-    NSDateComponentsFormatterUnitsStyle style = _unitsStyle;
-    NSDateComponentsFormatterZeroFormattingBehavior z = _zeroFormattingBehavior;
-    BOOL positional = style == NSDateComponentsFormatterUnitsStylePositional;
-    if (z == NSDateComponentsFormatterZeroFormattingBehaviorDefault)
-        z = positional ? NSDateComponentsFormatterZeroFormattingBehaviorDropLeading : NSDateComponentsFormatterZeroFormattingBehaviorDropAll;
-    /* which units to show */
-    BOOL show[7];
-    int first = -1, last = -1;
-    for (int i = 0; i < nuse; i++) {
-        show[i] = YES;
-        if (values[i]) {
-            if (first < 0) first = i;
-            last = i;
-        }
-    }
-    if (!(z & NSDateComponentsFormatterZeroFormattingBehaviorPad)) {
-        for (int i = 0; i < nuse; i++) {
-            if (values[i]) continue;
-            if ((z & NSDateComponentsFormatterZeroFormattingBehaviorDropLeading) && (first < 0 || i < first)) show[i] = NO;
-            if ((z & NSDateComponentsFormatterZeroFormattingBehaviorDropTrailing) && last >= 0 && i > last) show[i] = NO;
-            if ((z & NSDateComponentsFormatterZeroFormattingBehaviorDropMiddle) && first >= 0 && i > first && i < last) show[i] = NO;
-        }
-        if (positional) /* a clock keeps its minutes and seconds */
-            for (int i = 0; i < nuse; i++)
-                if ((use[i] == 5 || use[i] == 6) && use[nuse - 1] >= 5 && i >= nuse - 2) show[i] = YES;
-    }
-    int nshow = 0;
-    for (int i = 0; i < nuse; i++) nshow += show[i];
-    if (!nshow) show[nuse - 1] = YES; /* all zero: the smallest unit, as 0 */
-    if (_maximumUnitCount > 0) {
-        int kept = 0;
-        for (int i = 0; i < nuse; i++)
-            if (show[i] && (values[i] || positional)) {
-                if (kept >= (int)_maximumUnitCount) show[i] = NO;
-                else kept++;
-            } else if (show[i] && !positional && kept >= (int)_maximumUnitCount) show[i] = NO;
-    }
-    NSMutableString *out = [NSMutableString string];
-    if (positional) {
-        BOOL firstShown = YES;
-        for (int i = 0; i < nuse; i++) {
-            if (!show[i]) continue;
-            int u = use[i];
-            if (u <= 3) { /* days and larger: "1d 2:03:04" */
-                [out appendFormat:@"%ld%@ ", values[i], unit_name(u, values[i], NSDateComponentsFormatterUnitsStyleAbbreviated)];
-                continue;
-            }
-            if (!firstShown || out.length) [out appendString:out.length && ![out hasSuffix:@" "] ? @":" : @""];
-            BOOL padIt = !firstShown || (z & NSDateComponentsFormatterZeroFormattingBehaviorPad) || [out hasSuffix:@" "];
-            [out appendString:padIt ? pad(values[i], 2) : [NSString stringWithFormat:@"%ld", values[i]]];
-            firstShown = NO;
-        }
-        NSString *trimmed = [out stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-        out = [trimmed mutableCopy];
-    } else {
-        NSString *sep = style == NSDateComponentsFormatterUnitsStyleAbbreviated || style == NSDateComponentsFormatterUnitsStyleBrief ? @" " : @", ";
-        NSMutableArray *parts = [NSMutableArray array];
-        for (int i = 0; i < nuse; i++) {
-            if (!show[i]) continue;
-            int u = use[i];
-            long v = values[i];
-            NSString *num = style == NSDateComponentsFormatterUnitsStyleSpellOut ? spell(v) : [NSString stringWithFormat:@"%ld", v];
-            NSString *name = unit_name(u, v, style == NSDateComponentsFormatterUnitsStyleSpellOut ? NSDateComponentsFormatterUnitsStyleFull : style);
-            if (style == NSDateComponentsFormatterUnitsStyleAbbreviated || style == NSDateComponentsFormatterUnitsStyleBrief)
-                [parts addObject:[num stringByAppendingString:name]];
-            else
-                [parts addObject:[NSString stringWithFormat:@"%@ %@", num, name]];
-        }
-        [out appendString:[parts componentsJoinedByString:sep]];
-    }
-    if (neg && ti <= -smallest / 2) [out insertString:@"-" atIndex:0];
-    if (_includesApproximationPhrase) [out insertString:@"About " atIndex:0];
-    if (_includesTimeRemainingPhrase) [out appendString:@" remaining"];
-    return out;
-}
-- (NSString *)stringFromDate:(NSDate *)start toDate:(NSDate *)end {
-    return [self stringFromTimeInterval:[end timeIntervalSinceDate:start]];
-}
-- (NSString *)stringForObjectValue:(id)obj {
-    if ([obj isKindOfClass:[NSNumber class]]) return [self stringFromTimeInterval:[obj doubleValue]];
-    return nil;
-}
-+ (NSString *)localizedStringFromTimeInterval:(NSTimeInterval)ti unitsStyle:(NSDateComponentsFormatterUnitsStyle)style {
-    NSDateComponentsFormatter *f = [self new];
-    f.unitsStyle = style;
-    return [f stringFromTimeInterval:ti];
-}
-- (id)copyWithZone:(NSZone *)zone {
-    NSDateComponentsFormatter *f = [[self class] new];
-    f.unitsStyle = _unitsStyle;
-    f.allowedUnits = _allowedUnits;
-    f.zeroFormattingBehavior = _zeroFormattingBehavior;
-    f.maximumUnitCount = _maximumUnitCount;
-    f.allowsFractionalUnits = _allowsFractionalUnits;
-    f.collapsesLargestUnit = _collapsesLargestUnit;
-    f.includesApproximationPhrase = _includesApproximationPhrase;
-    f.includesTimeRemainingPhrase = _includesTimeRemainingPhrase;
-    return f;
-}
-@end
-
-/* ---- NSRelativeDateTimeFormatter ------------------------------------------------------------------ */
-
-@implementation NSRelativeDateTimeFormatter
-@synthesize dateTimeStyle = _dateTimeStyle, unitsStyle = _unitsStyle, formattingContext = _formattingContext,
-            calendar = _calendar, locale = _locale;
-- (NSString *)_phrase:(long)v unit:(int)u {
-    /* u: 0 years .. 6 seconds */
-    if (_dateTimeStyle == NSRelativeDateTimeFormatterStyleNamed) {
-        static NSString *const last[] = {@"last year", @"last month", @"last week", @"yesterday", nil, nil, nil};
-        static NSString *const next[] = {@"next year", @"next month", @"next week", @"tomorrow", nil, nil, nil};
-        static NSString *const now[] = {@"this year", @"this month", @"this week", @"today", @"this hour", @"this minute", @"now"};
-        if (v == -1 && last[u]) return last[u];
-        if (v == 1 && next[u]) return next[u];
-        if (v == 0) return now[u];
-    }
-    long a = v < 0 ? -v : v;
-    NSString *num, *name;
-    switch (_unitsStyle) {
-    case NSRelativeDateTimeFormatterUnitsStyleAbbreviated: {
-        static NSString *const ab[] = {@"y", @"mo", @"w", @"d", @"h", @"m", @"s"};
-        num = [NSString stringWithFormat:@"%ld%@", a, ab[u]];
-        return v < 0 ? [num stringByAppendingString:@" ago"] : [@"in " stringByAppendingString:num];
-    }
-    case NSRelativeDateTimeFormatterUnitsStyleShort: {
-        static NSString *const sh[] = {@"yr.", @"mo.", @"wk.", @"day", @"hr.", @"min.", @"sec."};
-        name = sh[u];
-        if (u == 3 && a != 1) name = @"days";
-        num = [NSString stringWithFormat:@"%ld", a];
-        break;
-    }
-    case NSRelativeDateTimeFormatterUnitsStyleSpellOut: {
-        static NSString *const fu[] = {@"year", @"month", @"week", @"day", @"hour", @"minute", @"second"};
-        name = a == 1 ? fu[u] : [fu[u] stringByAppendingString:@"s"];
-        num = spell(a);
-        break;
-    }
-    default: {
-        static NSString *const fu[] = {@"year", @"month", @"week", @"day", @"hour", @"minute", @"second"};
-        name = a == 1 ? fu[u] : [fu[u] stringByAppendingString:@"s"];
-        num = [NSString stringWithFormat:@"%ld", a];
-        break;
-    }
-    }
-    return v < 0 ? [NSString stringWithFormat:@"%@ %@ ago", num, name] : [NSString stringWithFormat:@"in %@ %@", num, name];
-}
-- (NSString *)localizedStringFromTimeInterval:(NSTimeInterval)ti {
-    double a = fabs(ti);
-    int u;
-    if (a < 60) u = 6;
-    else if (a < 3600) u = 5;
-    else if (a < 86400) u = 4;
-    else if (a < 7 * 86400) u = 3;
-    else if (a < 30 * 86400) u = 2;
-    else if (a < 365 * 86400) u = 1;
-    else u = 0;
-    long v = (long)(a / kUnitSeconds[u]);
-    return [self _phrase:ti < 0 ? -v : v unit:u];
-}
-- (NSString *)localizedStringForDate:(NSDate *)date relativeToDate:(NSDate *)ref {
-    NSTimeInterval ti = [date timeIntervalSinceDate:ref];
-    if (fabs(ti) >= 86400 && fabs(ti) < 7 * 86400) {
-        /* days count calendar days, as a calendar would */
-        NSTimeZone *tz = [NSTimeZone defaultTimeZone];
-        Fields a = fields_for(date, tz), b = fields_for(ref, tz);
-        struct tm x = {0}, y = {0};
-        x.tm_year = a.year - 1900; x.tm_mon = a.month - 1; x.tm_mday = a.day;
-        y.tm_year = b.year - 1900; y.tm_mon = b.month - 1; y.tm_mday = b.day;
-        long days = (long)((timegm(&x) - timegm(&y)) / 86400);
-        return [self _phrase:days unit:3];
-    }
-    return [self localizedStringFromTimeInterval:ti];
-}
-- (NSString *)stringForObjectValue:(id)obj {
-    return [obj isKindOfClass:[NSDate class]] ? [self localizedStringForDate:obj relativeToDate:[NSDate date]] : nil;
-}
-- (id)copyWithZone:(NSZone *)zone {
-    NSRelativeDateTimeFormatter *f = [[self class] new];
-    f.dateTimeStyle = _dateTimeStyle;
-    f.unitsStyle = _unitsStyle;
-    return f;
 }
 @end
