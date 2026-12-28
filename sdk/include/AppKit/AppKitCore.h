@@ -395,7 +395,7 @@ typedef CGFloat NSFontWidth NS_TYPED_EXTENSIBLE_ENUM;
 typedef NSString *NSFontDescriptorAttributeName NS_TYPED_ENUM;
 typedef NSString *NSFontDescriptorSystemDesign NS_TYPED_ENUM;
 typedef uint32_t NSFontDescriptorSymbolicTraits;
-typedef NSUInteger NSGlyph;
+typedef unsigned int NSGlyph;
 typedef NS_OPTIONS(NSUInteger, NSFontTraitMask) {
     NSItalicFontMask = 0x00000001, NSBoldFontMask = 0x00000002, NSUnboldFontMask = 0x00000004,
     NSNonStandardCharacterSetFontMask = 0x00000008, NSNarrowFontMask = 0x00000010, NSExpandedFontMask = 0x00000020,
@@ -2291,6 +2291,7 @@ typedef NS_OPTIONS(NSUInteger, NSTextStorageEditActions) {
     NSTextStorageEditedCharacters = 1 << 1
 };
 @interface NSLayoutManager : NSObject
+@property BOOL usesScreenFonts, backgroundLayoutEnabled, usesFontLeading, showsInvisibleCharacters, showsControlCharacters;
 @property (nullable, assign) NSTextStorage *textStorage;
 - (void)replaceTextStorage:(NSTextStorage *)newTextStorage;
 - (void)processEditingForTextStorage:(NSTextStorage *)textStorage edited:(NSTextStorageEditActions)editMask
