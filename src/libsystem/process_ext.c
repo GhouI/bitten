@@ -115,8 +115,6 @@ static int d_setiopolicy_np(int type, int scope, int policy) { return 0; }
 DX_FN(setiopolicy_np);
 static int d_getiopolicy_np(int type, int scope) { return 0; }
 DX_FN(getiopolicy_np);
-static int d_initgroups(const char *user, int group) { return DX_RET(initgroups(user, (gid_t)group)); }
-DX_FN(initgroups);
 
 /* msghdr_x: a msghdr and the number of bytes it moved */
 struct message_x {
