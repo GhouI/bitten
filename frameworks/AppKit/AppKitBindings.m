@@ -269,6 +269,8 @@ static void show_value(NSControl *c, BNBinding *b, id v) {
             NSMenuItem *item = [p itemAtIndex:i];
             if (title ? v && [item.title isEqualToString:text_of(v)] : v == item.representedObject || [v isEqual:item.representedObject]) found = i;
         }
+        /* no value at all is the first item's, as HandBrake's "Auto" sample rate */
+        if (found < 0 && !v && title && p.numberOfItems) found = 0;
         [p selectItemAtIndex:found];
     } else if ([name isEqualToString:@"fontBold"]) {
         NSFontManager *m = [NSFontManager sharedFontManager];

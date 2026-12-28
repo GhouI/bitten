@@ -27,6 +27,9 @@
 @end
 static const char kPopUpKey;
 
+@interface NSPopUpButtonCell (BittenArrow)
+@property NSInteger arrowPosition;
+@end
 @interface NSPopUpButton (BittenPopUpSync)
 - (void)_bn_syncDisplayedTitle:(NSString *)title;
 @end
@@ -84,6 +87,8 @@ static NSString *title_of(NSMenuItem *item) {
         st->altersStateOfSelectedItem = [coder decodeBoolForKey:@"NSAltersStateOfSelectedItem"];
     if ([coder containsValueForKey:@"NSPreferredEdge"])
         st->preferredEdge = (NSRectEdge)[coder decodeIntegerForKey:@"NSPreferredEdge"];
+    /* a nib leaves it out for a button without arrows */
+    if ([coder containsValueForKey:@"NSCellFlags"]) self.arrowPosition = [coder decodeIntegerForKey:@"NSArrowPosition"];
     id decodedMenu = [coder containsValueForKey:@"NSMenu"] ? [coder decodeObjectForKey:@"NSMenu"] : nil;
     if ([decodedMenu isKindOfClass:[NSMenu class]]) st->menu = decodedMenu;
     if ([coder containsValueForKey:@"NSSelectedIndex"]) {
@@ -278,6 +283,8 @@ static NSString *title_of(NSMenuItem *item) {
 }
 - (void)setTitle:(NSString *)title {
     if (self.pullsDown) {
+        /* the first item is what a pull-down button shows */
+        if (self._bn_pu->usesItemFromMenu && self.numberOfItems) [self itemAtIndex:0].title = title ?: @"";
         [super setTitle:title ?: @""];
         return;
     }
@@ -356,9 +363,54 @@ ASSOC_NUMBER(NSInteger, arrowPosition, setArrowPosition, 2, integerValue)
 - (BOOL)selectItemWithTag:(NSInteger)tag { return [self._bn_popupCell selectItemWithTag:tag]; }
 - (void)synchronizeTitleAndSelectedItem { [self._bn_popupCell synchronizeTitleAndSelectedItem]; }
 - (NSString *)title { return self.titleOfSelectedItem ?: self._bn_popupCell.title ?: [super title]; }
+/* The item shown: the first one of a pull-down menu, which is its label. */
+- (NSMenuItem *)_bn_shownItem { return self.pullsDown ? [self itemAtIndex:0] : self.selectedItem; }
+- (NSImage *)_bn_shownImage {
+    if (self.imagePosition == NSNoImage && self.image) return nil;
+    return self._bn_shownItem.image ?: self.image;
+}
+- (BOOL)_bn_hasArrow { return self._bn_popupCell.arrowPosition != 0; }
+- (void)drawRect:(NSRect)dirty {
+    if (self.isTransparent) return;
+    NSRect b = self.bounds, face = self.isBordered ? NSInsetRect(b, 1, 1) : b;
+    BOOL arrow = self._bn_hasArrow, enabled = self.isEnabled;
+    NSColor *ink = enabled ? self.contentTintColor ?: NSColor.controlTextColor : NSColor.disabledControlTextColor;
+    CGFloat arrows = arrow ? 16 : 0, margin = self.isBordered ? 8 : 2;
+    if (self.isBordered) {
+        NSBezierPath *bezel = [NSBezierPath bezierPathWithRoundedRect:face xRadius:5 yRadius:5];
+        NSColor *fill = self.bezelColor ?: NSColor.controlColor;
+        [(self.isHighlighted ? [fill blendedColorWithFraction:0.15 ofColor:NSColor.blackColor] : fill) setFill];
+        [bezel fill];
+        [bn_control_edge() setStroke];
+        [bezel stroke];
+    }
+    if (arrow) bn_draw_menu_arrows(face, self.pullsDown, ink);
+    NSRect room = NSMakeRect(NSMinX(face) + margin, face.origin.y, MAX(0, face.size.width - margin - MAX(arrows, margin)), face.size.height);
+    if (room.size.width <= 0) return;
+    NSImage *image = self._bn_shownImage;
+    NSCellImagePosition position = self.imagePosition;
+    NSString *title = position == NSImageOnly && image ? @"" : self.title ?: @"";
+    NSMutableParagraphStyle *line = [NSMutableParagraphStyle new];
+    line.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSAttributedString *text = [[NSAttributedString alloc] initWithString:title attributes:@{
+        NSFontAttributeName : self.font, NSForegroundColorAttributeName : ink, NSParagraphStyleAttributeName : line}];
+    NSAttributedString *own = self._bn_shownItem.attributedTitle;
+    if (own.length && title.length && enabled) text = own;
+    NSSize ts = title.length ? text.size : NSZeroSize, is = image ? image.size : NSZeroSize;
+    if (is.width > room.size.width || is.height > room.size.height) is = fit(is, room.size);
+    CGFloat total = ts.width + is.width + (ts.width && is.width ? 4 : 0), x = NSMinX(room);
+    if (self.alignment == NSTextAlignmentCenter || (!title.length && !arrow)) x += MAX(0, (room.size.width - total) / 2);
+    else if (self.alignment == NSTextAlignmentRight) x += MAX(0, room.size.width - total);
+    if (is.width) {
+        [image _bn_drawTemplateInRect:NSMakeRect(x, NSMidY(room) - is.height / 2, is.width, is.height) color:ink];
+        x += is.width + 4;
+    }
+    if (ts.width) [text drawInRect:NSMakeRect(x, NSMidY(room) - ts.height / 2, NSMaxX(room) - x, ts.height)];
+}
 /* Wide enough for any of its items. */
 - (NSSize)intrinsicContentSize {
     NSSize s = [super intrinsicContentSize];
+    if (self._bn_hasArrow) s.width += 8;
     NSDictionary *attributes = @{NSFontAttributeName : self.font};
     CGFloat own = self.attributedTitle.size.width, widest = own;
     if (!self.pullsDown)

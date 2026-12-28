@@ -3,6 +3,10 @@
 #import "AppKitThemedCell.h"
 #import "AppKitControlsPrivate.h"
 
+static BOOL is_dark(NSColor *color) {
+    NSColor *c = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+    return c && 0.3 * c.redComponent + 0.59 * c.greenComponent + 0.11 * c.blueComponent < 0.6;
+}
 static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
 
 @implementation NSButton {
@@ -194,7 +198,7 @@ static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
         [((on || mixed) ? NSColor.controlAccentColor : NSColor.controlBackgroundColor) setFill];
         [p fill];
         if (!on && !mixed) {
-            [NSColor.separatorColor setStroke];
+            [bn_control_edge() setStroke];
             [p stroke];
         }
         if (on) {
@@ -227,12 +231,15 @@ static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
         return;
     } else if (_bordered) {
         NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:inset(b, 1) xRadius:5 yRadius:5];
-        NSColor *fill = _bezelColor ?: (on && _type != NSButtonTypeMomentaryPushIn ? NSColor.controlAccentColor
-                                                                                    : NSColor.controlColor);
+        /* A button that is on, and the one Return presses. */
+        BOOL accented = (on && _type != NSButtonTypeMomentaryPushIn) ||
+                        (_bezelStyle == NSBezelStylePush && self.isEnabled && [_keyEquivalent isEqualToString:@"\r"]);
+        NSColor *fill = _bezelColor ?: accented ? NSColor.controlAccentColor : NSColor.controlColor;
+        if (!_tint && self.isEnabled && (_bezelColor ? is_dark(_bezelColor) : accented)) fg = NSColor.whiteColor;
         if (pressed) fill = [fill blendedColorWithFraction:0.15 ofColor:NSColor.blackColor];
         [fill setFill];
         [p fill];
-        [NSColor.separatorColor setStroke];
+        [bn_control_edge() setStroke];
         [p stroke];
     } else if (pressed) {
         [[NSColor.labelColor colorWithAlphaComponent:0.1] setFill];
@@ -248,8 +255,15 @@ static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
             is = fit(is, content.size);
     }
     NSString *title = on && _alternateTitle.length ? _alternateTitle : self.title;
-    NSDictionary *attrs = @{NSFontAttributeName : self.font, NSForegroundColorAttributeName : fg};
-    NSSize ts = _imagePosition == NSImageOnly || !title.length ? NSZeroSize : [title sizeWithAttributes:attrs];
+    /* An attributed title brings its own fonts and colours. */
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc]
+        initWithString:title attributes:@{NSFontAttributeName : self.font, NSForegroundColorAttributeName : fg}];
+    if ([title isEqualToString:_attributedTitle.string])
+        [_attributedTitle enumerateAttributesInRange:NSMakeRange(0, title.length) options:0
+                                          usingBlock:^(NSDictionary *own, NSRange range, BOOL *stop) {
+            [text addAttributes:own range:range];
+        }];
+    NSSize ts = _imagePosition == NSImageOnly || !title.length ? NSZeroSize : text.size;
     CGFloat total = ts.width + is.width + (ts.width && is.width ? 4 : 0);
     CGFloat x = self._bn_isCheck ? NSMinX(content) : NSMidX(content) - total / 2;
     if (is.width) {
@@ -261,7 +275,7 @@ static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
         CGContextRef c = [NSGraphicsContext currentContext].CGContext;
         CGContextSaveGState(c);
         CGContextClipToRect(c, content);
-        [title drawAtPoint:NSMakePoint(x, NSMidY(content) - ts.height / 2) withAttributes:attrs];
+        [text drawAtPoint:NSMakePoint(x, NSMidY(content) - ts.height / 2)];
         CGContextRestoreGState(c);
     }
 }
