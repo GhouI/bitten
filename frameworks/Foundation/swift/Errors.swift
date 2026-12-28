@@ -269,3 +269,31 @@ public func _bitten_bridgeNSErrorToValue<T>(_ error: NSError, _ target: UnsafeMu
   target.initialize(to: value as! T)
   return true
 }
+
+// MARK: - Error <-> NSError (the compiler calls these for `as NSError`)
+
+public func _convertErrorToNSError(_ error: Error) -> NSError {
+  if let embedded = error._getEmbeddedNSError() as? NSError { return embedded }
+  if type(of: error) is NSError.Type, let ns = error as? NSError { return ns }
+  let domain: String
+  let code: Int
+  var info: [String: Any] = [:]
+  if let custom = error as? CustomNSError {
+    domain = type(of: custom).errorDomain
+    code = custom.errorCode
+    info = custom.errorUserInfo
+  } else {
+    domain = error._domain
+    code = error._code
+  }
+  if let localized = error as? LocalizedError {
+    if let d = localized.errorDescription { info[NSLocalizedDescriptionKey] = d }
+    if let r = localized.failureReason { info[NSLocalizedFailureReasonErrorKey] = r }
+  }
+  return NSError(domain: domain, code: code, userInfo: info.isEmpty ? nil : info)
+}
+
+public func _convertNSErrorToError(_ error: NSError?) -> Error {
+  if let e = error { return e }
+  return NSError._bn_error(withDomain: "Foundation._GenericObjCError", code: 0, filePath: nil, underlyingPOSIX: 0)
+}
