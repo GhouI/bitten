@@ -87,8 +87,35 @@ static CFTypeRef copy_property(id formatter, CFStringRef key) {
 static void set_property(id formatter, CFStringRef key, CFTypeRef value) {
     NSString *name = (__bridge NSString *)key;
     if ([name isEqualToString:@"infinitySymbol"]) name = @"positiveInfinitySymbol";
+    if ([name isEqualToString:@"perMillSymbol"]) return;     /* no style writes one */
     [formatter setValue:(__bridge id)value forKey:name];
 }
+/* Reads the longest beginning of the range that is a whole number or date,
+ * and tells how much that was; with no range, all of the string. */
+static id parse(NSString *s, CFRange *range, id (^read)(NSString *)) {
+    if (!range) return read(s);
+    if (range->location < 0 || range->length < 0 || (NSUInteger)(range->location + range->length) > s.length) return nil;
+    for (CFIndex n = range->length; n > 0; n--) {
+        NSString *part = [s substringWithRange:NSMakeRange((NSUInteger)range->location, (NSUInteger)n)];
+        id value = [NSCharacterSet.whitespaceAndNewlineCharacterSet characterIsMember:[part characterAtIndex:(NSUInteger)n - 1]]
+                       ? nil : read(part);
+        if (!value) continue;
+        range->length = n;
+        return value;
+    }
+    range->length = 0;
+    return nil;
+}
+
+enum { NUMBER_FORMATTER_TYPE = 200, DATE_FORMATTER_TYPE = 201, TIME_ZONE_TYPE = 202, CALENDAR_TYPE = 203 };
+#define TYPE_ID(class, id)                                 \
+    @implementation class (BittenCFTypeID)                 \
+    - (CFTypeID)_cfTypeID { return id; }                   \
+    @end
+TYPE_ID(NSNumberFormatter, NUMBER_FORMATTER_TYPE)
+TYPE_ID(NSDateFormatter, DATE_FORMATTER_TYPE)
+TYPE_ID(NSTimeZone, TIME_ZONE_TYPE)
+TYPE_ID(NSCalendar, CALENDAR_TYPE)
 
 /* ---- numbers ---- */
 
@@ -98,7 +125,7 @@ CFFormatterRef CFNumberFormatterCreate(CFAllocatorRef allocator, CFLocaleRef loc
     f.numberStyle = (NSNumberFormatterStyle)style;
     return (__bridge_retained CFFormatterRef)f;
 }
-CFTypeID CFNumberFormatterGetTypeID(void) { return 200; }
+CFTypeID CFNumberFormatterGetTypeID(void) { return NUMBER_FORMATTER_TYPE; }
 CFLocaleRef CFNumberFormatterGetLocale(CFFormatterRef f) {
     return (CFLocaleRef)keep((__bridge id)f, ((__bridge NSNumberFormatter *)f).locale);
 }
@@ -133,9 +160,9 @@ CFStringRef CFNumberFormatterCreateStringWithValue(CFAllocatorRef allocator, CFF
 }
 CFNumberRef CFNumberFormatterCreateNumberFromString(CFAllocatorRef allocator, CFFormatterRef f, CFStringRef string,
                                                     CFRange *range, CFOptionFlags options) {
-    NSString *s = (__bridge NSString *)string;
-    if (range) s = [s substringWithRange:NSMakeRange((NSUInteger)range->location, (NSUInteger)range->length)];
-    NSNumber *n = [(__bridge NSNumberFormatter *)f numberFromString:s];
+    NSNumber *n = parse((__bridge NSString *)string, range, ^id(NSString *s) {
+        return [(__bridge NSNumberFormatter *)f numberFromString:s];
+    });
     if (n && (options & 1)) n = @(n.longLongValue);       /* kCFNumberFormatterParseIntegersOnly */
     return (__bridge_retained CFNumberRef)n;
 }
@@ -163,7 +190,7 @@ CFFormatterRef CFDateFormatterCreate(CFAllocatorRef allocator, CFLocaleRef local
     f.timeStyle = (NSDateFormatterStyle)time_style;
     return (__bridge_retained CFFormatterRef)f;
 }
-CFTypeID CFDateFormatterGetTypeID(void) { return 201; }
+CFTypeID CFDateFormatterGetTypeID(void) { return DATE_FORMATTER_TYPE; }
 CFLocaleRef CFDateFormatterGetLocale(CFFormatterRef f) {
     return (CFLocaleRef)keep((__bridge id)f, ((__bridge NSDateFormatter *)f).locale);
 }
@@ -184,9 +211,9 @@ CFStringRef CFDateFormatterCreateStringWithAbsoluteTime(CFAllocatorRef allocator
 }
 CFDateRef CFDateFormatterCreateDateFromString(CFAllocatorRef allocator, CFFormatterRef f, CFStringRef string,
                                               CFRange *range) {
-    NSString *s = (__bridge NSString *)string;
-    if (range) s = [s substringWithRange:NSMakeRange((NSUInteger)range->location, (NSUInteger)range->length)];
-    return (__bridge_retained CFDateRef)[(__bridge NSDateFormatter *)f dateFromString:s];
+    return (__bridge_retained CFDateRef)parse((__bridge NSString *)string, range, ^id(NSString *s) {
+        return [(__bridge NSDateFormatter *)f dateFromString:s];
+    });
 }
 Boolean CFDateFormatterGetAbsoluteTimeFromString(CFFormatterRef f, CFStringRef string, CFRange *range,
                                                  CFAbsoluteTime *at) {
@@ -211,6 +238,8 @@ CFTypeRef CFDateFormatterCopyProperty(CFFormatterRef f, CFStringRef key) {
 
 /* ---- time zones and the calendar ---- */
 
+CFTypeID CFTimeZoneGetTypeID(void) { return TIME_ZONE_TYPE; }
+CFTypeID CFCalendarGetTypeID(void) { return CALENDAR_TYPE; }
 CFZoneRef CFTimeZoneCopySystem(void) { return (__bridge_retained CFZoneRef)NSTimeZone.systemTimeZone; }
 CFZoneRef CFTimeZoneCopyDefault(void) { return (__bridge_retained CFZoneRef)NSTimeZone.defaultTimeZone; }
 void CFTimeZoneSetDefault(CFZoneRef zone) { if (zone) NSTimeZone.defaultTimeZone = (__bridge NSTimeZone *)zone; }

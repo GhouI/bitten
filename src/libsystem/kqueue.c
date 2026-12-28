@@ -15,6 +15,7 @@
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
+#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -84,7 +85,7 @@ struct d_kevent64 {
 #define NOTE_LINK 0x10
 #define NOTE_RENAME 0x20
 
-enum { TAG_FD = 0, TAG_USER = 1, TAG_TIMER = 2, TAG_PROC = 3, TAG_VNODE = 4, TAG_SIGNAL = 5, TAG_MACH = 6 };
+enum { TAG_FD = 0, TAG_USER = 1, TAG_TIMER = 2, TAG_PROC = 3, TAG_VNODE = 4, TAG_SIGNAL = 5, TAG_MACH = 6, TAG_SIGNAL_PENDING = 7 };
 #define TAG(t, id) (((uint64_t)(t) << 56) | (uint32_t)(id))
 
 struct half { /* one of the read/write filters on a descriptor */
@@ -189,45 +190,69 @@ static void mach_unwatch(struct kq *k, struct aux *a) {
     a->fd = -1;
 }
 
-/* Counters the signal handler adds to, one per watching knote. Their
- * descriptors are reused but never closed: a handler may be about to write. */
+/* Each knote on a signal counts in an eventfd that the signal handler writes.
+ * A signal the program has blocked reaches no handler, but Darwin reports it
+ * when it is sent: a signalfd tells that it is pending, and the delivery that
+ * may follow is then not counted again. The eventfds are reused but never
+ * closed, since a handler may be about to write. */
 #define SIGNAL_SLOTS 64
-static struct { int signal, fd; } signal_slots[SIGNAL_SLOTS];
+static struct { int signal, fd, pending; } signal_slots[SIGNAL_SLOTS];
 static pthread_mutex_t signal_lock = PTHREAD_MUTEX_INITIALIZER;
 
-void dx_kqueue_signal(int hsig) {
+static void signal_count(int slot) {
     uint64_t one = 1;
-    for (int i = 0; i < SIGNAL_SLOTS; i++)
-        if (__atomic_load_n(&signal_slots[i].signal, __ATOMIC_ACQUIRE) == hsig)
-            (void)!write(signal_slots[i].fd, &one, sizeof one);
+    (void)!write(signal_slots[slot].fd, &one, sizeof one);
 }
-static int signal_slot(int hsig) {
-    int fd = -1;
+/* From the signal handler, or when sigwait took the signal. */
+void dx_kqueue_signal(int hsig) {
+    for (int i = 0; i < SIGNAL_SLOTS; i++)
+        if (__atomic_load_n(&signal_slots[i].signal, __ATOMIC_ACQUIRE) == hsig &&
+            !__atomic_exchange_n(&signal_slots[i].pending, 0, __ATOMIC_ACQ_REL))
+            signal_count(i);
+}
+/* Report the signal's count, or keep it for when the knote is enabled. */
+static void signal_report(struct kq *k, struct aux *a, int on) {
+    struct epoll_event ee = {.events = EPOLLIN, .data.u64 = TAG(TAG_SIGNAL, a->id)};
+    if (a->fd >= 0) epoll_ctl(k->epfd, on ? EPOLL_CTL_ADD : EPOLL_CTL_DEL, a->fd, &ee);
+}
+static int signal_attach(struct kq *k, struct aux *a, int hsig) {
+    sigset_t set;
+    int slot = -1;
     pthread_mutex_lock(&signal_lock);
-    for (int i = 0; i < SIGNAL_SLOTS && fd < 0; i++) {
-        if (signal_slots[i].signal) continue;
-        if (!signal_slots[i].fd) signal_slots[i].fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-        fd = signal_slots[i].fd;
-        if (fd < 0) {
-            signal_slots[i].fd = 0;
-            break;
-        }
-        __atomic_store_n(&signal_slots[i].signal, hsig, __ATOMIC_RELEASE);
+    for (int i = 0; i < SIGNAL_SLOTS && slot < 0; i++)
+        if (!signal_slots[i].signal) slot = i;
+    if (slot >= 0 && !signal_slots[slot].fd) {
+        int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+        if (fd < 0) slot = -1;
+        else signal_slots[slot].fd = fd;
+    }
+    if (slot >= 0) {
+        signal_slots[slot].pending = 0;
+        __atomic_store_n(&signal_slots[slot].signal, hsig, __ATOMIC_RELEASE);
     }
     pthread_mutex_unlock(&signal_lock);
-    if (fd >= 0) dx_signal_watch(hsig, 1);
-    return fd;
+    if (slot < 0) return -1;
+    a->fd = signal_slots[slot].fd;
+    a->ext[0] = (uint64_t)slot;
+    dx_signal_watch(hsig, 1);
+    signal_report(k, a, 1);
+    sigemptyset(&set);
+    sigaddset(&set, hsig);
+    int pending = signalfd(-1, &set, SFD_CLOEXEC | SFD_NONBLOCK);
+    a->ext[1] = (uint64_t)pending;
+    struct epoll_event ee = {.events = EPOLLIN | EPOLLET, .data.u64 = TAG(TAG_SIGNAL_PENDING, a->id)};
+    if (pending >= 0) epoll_ctl(k->epfd, EPOLL_CTL_ADD, pending, &ee);
+    return 0;
 }
-static void signal_slot_free(struct kq *k, int fd) {
+static void signal_detach(struct kq *k, struct aux *a) {
     uint64_t n;
-    epoll_ctl(k->epfd, EPOLL_CTL_DEL, fd, NULL);
+    int slot = (int)a->ext[0];
+    if ((int)a->ext[1] >= 0) close((int)a->ext[1]);
+    epoll_ctl(k->epfd, EPOLL_CTL_DEL, a->fd, NULL);
     pthread_mutex_lock(&signal_lock);
-    for (int i = 0; i < SIGNAL_SLOTS; i++) {
-        if (signal_slots[i].fd != fd) continue;
-        dx_signal_watch(signal_slots[i].signal, 0);
-        __atomic_store_n(&signal_slots[i].signal, 0, __ATOMIC_RELEASE);
-        (void)!read(fd, &n, sizeof n);
-    }
+    dx_signal_watch(signal_slots[slot].signal, -1);
+    __atomic_store_n(&signal_slots[slot].signal, 0, __ATOMIC_RELEASE);
+    (void)!read(a->fd, &n, sizeof n);
     pthread_mutex_unlock(&signal_lock);
 }
 
@@ -236,7 +261,7 @@ static void aux_free(struct kq *k, struct aux *a) {
     else if (a->kind == EVFILT_TIMER || a->kind == EVFILT_PROC) {
         if (a->fd >= 0) close(a->fd);
     } else if (a->kind == EVFILT_SIGNAL) {
-        if (a->fd >= 0) signal_slot_free(k, a->fd);
+        if (a->fd >= 0) signal_detach(k, a);
     } else if (a->kind == EVFILT_VNODE && k->inofd >= 0 && a->fd >= 0) {
         inotify_rm_watch(k->inofd, a->fd);
     }
@@ -476,8 +501,6 @@ static int apply(struct kq *k, const struct d_kevent64 *c) {
         return 0;
     }
     case EVFILT_SIGNAL: {
-        /* Seen when it is delivered, handled or not; one the program has
-         * blocked is seen when it unblocks it. */
         struct aux *a = aux_find(k, EVFILT_SIGNAL, c->ident);
         if (c->flags & EV_DELETE) {
             if (!a) return ENOENT;
@@ -489,22 +512,18 @@ static int apply(struct kq *k, const struct d_kevent64 *c) {
             if (!c->ident || c->ident >= 32) return EINVAL;
             a = aux_new(k, c);
             int hsig = dx_sig_to_host((int)c->ident);
-            if (hsig > 0 && hsig < 65) {       /* Linux sends no SIGINFO or SIGEMT */
-                a->fd = signal_slot(hsig);
-                if (a->fd < 0) {
-                    aux_remove(k, a);
-                    return ENOMEM;
-                }
-                struct epoll_event ee = {.events = EPOLLIN, .data.u64 = TAG(TAG_SIGNAL, a->id)};
-                epoll_ctl(k->epfd, EPOLL_CTL_ADD, a->fd, &ee);
+            /* (Linux sends no SIGINFO or SIGEMT) */
+            if (hsig > 0 && hsig < 65 && signal_attach(k, a, hsig) < 0) {
+                aux_remove(k, a);
+                return ENOMEM;
             }
         } else if (c->flags & EV_ADD) {
             a->flags = c->flags & (EV_ONESHOT | EV_CLEAR | EV_DISPATCH);
             a->udata = c->udata;
-            a->disabled = 0;
         }
-        if (c->flags & EV_ENABLE) a->disabled = 0;
-        if (c->flags & EV_DISABLE) a->disabled = 1;
+        int off = c->flags & EV_DISABLE ? 1 : c->flags & (EV_ENABLE | EV_ADD) ? 0 : a->disabled;
+        if (off != a->disabled) signal_report(k, a, !off);
+        a->disabled = off;
         return 0;
     }
     case EVFILT_PROC: {
@@ -667,6 +686,11 @@ static void translate(struct kq *k, const struct epoll_event *ee) {
         }
         break;
     }
+    case TAG_SIGNAL_PENDING: {
+        struct aux *a = aux_by_id(k, EVFILT_SIGNAL, id);
+        if (a && !__atomic_exchange_n(&signal_slots[a->ext[0]].pending, 1, __ATOMIC_ACQ_REL)) signal_count((int)a->ext[0]);
+        break;
+    }
     case TAG_SIGNAL:
     case TAG_TIMER: {
         int filter = tag == TAG_SIGNAL ? EVFILT_SIGNAL : EVFILT_TIMER;
@@ -682,7 +706,10 @@ static void translate(struct kq *k, const struct epoll_event *ee) {
         out.udata = a->udata;
         push(k, &out);
         if (a->flags & EV_ONESHOT) aux_remove(k, a);
-        else if (a->flags & EV_DISPATCH) a->disabled = 1;
+        else if (a->flags & EV_DISPATCH) {
+            a->disabled = 1;
+            if (filter == EVFILT_SIGNAL) signal_report(k, a, 0);
+        }
         break;
     }
     case TAG_MACH: {

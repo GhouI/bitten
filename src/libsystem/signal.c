@@ -472,8 +472,12 @@ static int install(int hsig, const struct d_sigaction *act) {
     return sigaction(hsig, &ha, NULL);
 }
 
-void dx_signal_watch(int hsig, int on) {
-    __atomic_add_fetch(&watched[hsig], on ? 1 : -1, __ATOMIC_ACQ_REL);
+void dx_signal_watch(int hsig, int change) {
+    struct sigaction now;
+    __atomic_add_fetch(&watched[hsig], change, __ATOMIC_ACQ_REL);
+    /* Dispatch's signal sources have a handler of their own in front, which
+     * tells the kqueues too. */
+    if (sigaction(hsig, NULL, &now) == 0 && (now.sa_flags & SA_SIGINFO) && now.sa_sigaction != host_handler) return;
     struct d_sigaction act = action_read(hsig);
     if ((uintptr_t)act.handler <= 1) install(hsig, &act);
 }
@@ -591,6 +595,7 @@ static int d_sigwait(const uint32_t *s, int *sig) {
     int hsig = 0;
     dx_sigset_to_host(*s, &h);
     int r = sigwait(&h, &hsig);
+    if (r == 0) dx_kqueue_signal(hsig);
     if (r == 0) *sig = dx_sig_from_host(hsig);
     return dx_errno_to_darwin(r);
 }

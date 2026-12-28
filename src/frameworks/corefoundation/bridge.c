@@ -159,6 +159,14 @@ static SEL SEL_hash, SEL_isEqual;
 unsigned long cf_objc_hash(const void *object) {
     return MSG(unsigned long, id, SEL)((id)object, SEL_hash);
 }
+/* CF types that are Foundation's own objects name theirs (CFFormatters.m);
+ * any other Objective-C object has the generic type. */
+unsigned long cf_objc_type_id(const void *object) {
+    static SEL type_id;
+    if (!type_id) type_id = sel_intern("_cfTypeID");
+    Class cls = ((uintptr_t)object & 1) ? NULL : *(Class const *)object;
+    return cls && class_lookup_imp(cls, type_id) ? MSG(unsigned long, id, SEL)((id)object, type_id) : 1;
+}
 Boolean cf_objc_equal(const void *left, const void *right) {
     /* ask whichever side is a plain Objective-C object */
     const void *asker = cf_is_cf(left) ? right : left, *other = asker == left ? right : left;

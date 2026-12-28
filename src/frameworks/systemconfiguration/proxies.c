@@ -49,7 +49,7 @@ KEY(kCFProxyTypeAutoConfigurationURL, "kCFProxyTypeAutoConfigurationURL")
 KEY(kCFProxyTypeAutoConfigurationJavaScript, "kCFProxyTypeAutoConfigurationJavaScript")
 
 struct table {
-    const void *keys[24], *values[24];
+    const void *keys[32], *values[32];
     int n;
 };
 static void put(struct table *t, const char *key, const void *value) {
@@ -69,7 +69,20 @@ static struct cf_dict *finish(struct table *t) {
     return d;
 }
 
-struct proxy { char host[256]; int port; bool socks; };
+struct proxy { char host[256], user[128], password[128]; int port; bool socks; };
+
+static void decode(char *out, size_t size, const char *s, size_t n) {
+    size_t at = 0;
+    for (size_t i = 0; i < n && at < size - 1; i++) {
+        unsigned c;
+        if (s[i] == '%' && i + 2 < n && isxdigit((unsigned char)s[i + 1]) && isxdigit((unsigned char)s[i + 2])) {
+            sscanf(s + i + 1, "%2x", &c);
+            out[at++] = (char)c;
+            i += 2;
+        } else out[at++] = s[i];
+    }
+    out[at] = 0;
+}
 
 static const char *variable(const char *lower) {
     char upper[32];
@@ -91,9 +104,14 @@ static bool proxy_from(const char *name, struct proxy *p) {
     p->socks = !strncasecmp(v, "socks", 5);
     p->port = p->socks ? 1080 : !strncasecmp(v, "https:", 6) ? 443 : 80;
     if (scheme) v = scheme + 3;
+    p->user[0] = p->password[0] = 0;
     size_t n = strcspn(v, "/");
     for (size_t i = n; i-- > 0;)
         if (v[i] == '@') {
+            const char *colon = memchr(v, ':', i);
+            size_t user = colon ? (size_t)(colon - v) : i;
+            decode(p->user, sizeof p->user, v, user);
+            if (colon) decode(p->password, sizeof p->password, colon + 1, i - user - 1);
             v += i + 1;
             n -= i + 1;
             break;
@@ -118,29 +136,36 @@ static bool proxy_from(const char *name, struct proxy *p) {
     return true;
 }
 
+static void put_proxy(struct table *t, const char *prefix, const struct proxy *p) {
+    char key[32];
+    snprintf(key, sizeof key, "%sEnable", prefix);
+    put(t, key, number(1));
+    snprintf(key, sizeof key, "%sProxy", prefix);
+    put(t, key, string(p->host));
+    snprintf(key, sizeof key, "%sPort", prefix);
+    put(t, key, number(p->port));
+    if (!p->user[0]) return;
+    snprintf(key, sizeof key, "%sUser", prefix);
+    put(t, key, string(p->user));
+    snprintf(key, sizeof key, "%sPassword", prefix);
+    put(t, key, string(p->password));
+}
 static struct cf_dict *settings(void) {
     static const struct { const char *variable, *prefix; } kinds[] = {
-        {"http_proxy", "HTTP"}, {"https_proxy", "HTTPS"}, {"ftp_proxy", "FTP"}, {"all_proxy", "SOCKS"}};
+        {"http_proxy", "HTTP"}, {"https_proxy", "HTTPS"}, {"ftp_proxy", "FTP"}};
     struct table t = {.n = 0};
-    bool have_socks = false;
-    for (int i = 0; i < 4; i++) {
-        struct proxy p;
-        char key[32];
-        const char *prefix = kinds[i].prefix;
-        if (!proxy_from(kinds[i].variable, &p)) continue;
-        if (p.socks) prefix = "SOCKS";
-        else if (i == 3) continue;
-        if (!strcmp(prefix, "SOCKS")) {
-            if (have_socks) continue;
-            have_socks = true;
+    struct proxy all, p, socks = {.port = 0};
+    bool have_all = proxy_from("all_proxy", &all);
+    if (have_all && all.socks) socks = all;
+    for (int i = 0; i < 3; i++) {
+        if (!proxy_from(kinds[i].variable, &p)) {
+            if (!have_all || all.socks) continue;
+            p = all;
         }
-        snprintf(key, sizeof key, "%sEnable", prefix);
-        put(&t, key, number(1));
-        snprintf(key, sizeof key, "%sProxy", prefix);
-        put(&t, key, string(p.host));
-        snprintf(key, sizeof key, "%sPort", prefix);
-        put(&t, key, number(p.port));
+        if (!p.socks) put_proxy(&t, kinds[i].prefix, &p);
+        else if (!socks.port) socks = p;
     }
+    if (socks.port) put_proxy(&t, "SOCKS", &socks);
     const void *hosts[64];
     int count = 0;
     const char *none = variable("no_proxy");
@@ -196,15 +221,16 @@ static struct cf_array *d_CFNetworkCopyProxiesForURL(const struct cf_url *url, c
     const struct {
         bool wanted;
         const struct cf_string *enable, *name, *port, *type;
+        const char *user, *password;
     } kinds[] = {
         {!strcasecmp(text, "http"), d_kSCPropNetProxiesHTTPEnable, d_kSCPropNetProxiesHTTPProxy,
-         d_kSCPropNetProxiesHTTPPort, d_kCFProxyTypeHTTP},
+         d_kSCPropNetProxiesHTTPPort, d_kCFProxyTypeHTTP, "HTTPUser", "HTTPPassword"},
         {!strcasecmp(text, "https"), d_kSCPropNetProxiesHTTPSEnable, d_kSCPropNetProxiesHTTPSProxy,
-         d_kSCPropNetProxiesHTTPSPort, d_kCFProxyTypeHTTPS},
+         d_kSCPropNetProxiesHTTPSPort, d_kCFProxyTypeHTTPS, "HTTPSUser", "HTTPSPassword"},
         {!strcasecmp(text, "ftp"), d_kSCPropNetProxiesFTPEnable, d_kSCPropNetProxiesFTPProxy,
-         d_kSCPropNetProxiesFTPPort, d_kCFProxyTypeFTP},
+         d_kSCPropNetProxiesFTPPort, d_kCFProxyTypeFTP, "FTPUser", "FTPPassword"},
         {true, d_kSCPropNetProxiesSOCKSEnable, d_kSCPropNetProxiesSOCKSProxy, d_kSCPropNetProxiesSOCKSPort,
-         d_kCFProxyTypeSOCKS},
+         d_kCFProxyTypeSOCKS, "SOCKSUser", "SOCKSPassword"},
     };
     const void *found[4];
     int n = 0;
@@ -217,6 +243,10 @@ static struct cf_array *d_CFNetworkCopyProxiesForURL(const struct cf_url *url, c
         put_constant(&t, d_kCFProxyTypeKey, kinds[i].type);
         put_constant(&t, d_kCFProxyHostNameKey, name);
         if (port) put_constant(&t, d_kCFProxyPortNumberKey, port);
+        const void *user = d_CFDictionaryGetValue(set, d___CFStringMakeConstantString(kinds[i].user));
+        const void *password = d_CFDictionaryGetValue(set, d___CFStringMakeConstantString(kinds[i].password));
+        if (user) put_constant(&t, d_kCFProxyUsernameKey, user);
+        if (password) put_constant(&t, d_kCFProxyPasswordKey, password);
         found[n++] = finish(&t);
     }
     if (!n) {

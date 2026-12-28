@@ -19,7 +19,10 @@ Ref CFTimeZoneCreateWithName(CFAllocatorRef, CFStringRef, Boolean), CFCalendarCo
 CFTimeInterval CFTimeZoneGetSecondsFromGMT(Ref, CFAbsoluteTime);
 CFIndex CFCalendarGetFirstWeekday(Ref);
 CFTypeRef CFLocaleGetValue(CFLocaleRef, CFStringRef);
-extern const CFStringRef kCFNumberFormatterMaxFractionDigits, kCFNumberFormatterGroupingSeparator,
+CFTypeID CFGetTypeID(CFTypeRef), CFDateFormatterGetTypeID(void), CFNumberFormatterGetTypeID(void);
+void CFNumberFormatterSetFormat(Ref, CFStringRef);
+CFDateRef CFDateFormatterCreateDateFromString(CFAllocatorRef, Ref, CFStringRef, CFRange *);
+extern const CFStringRef kCFNumberFormatterPerMillSymbol, kCFNumberFormatterMaxFractionDigits, kCFNumberFormatterGroupingSeparator,
     kCFNumberFormatterInfinitySymbol, kCFDateFormatterTimeZone, kCFDateFormatterMonthSymbols, kCFDateFormatterAMSymbol,
     kCFLocaleDecimalSeparator, kCFLocaleGroupingSeparator, kCFLocaleMeasurementSystem;
 
@@ -53,6 +56,27 @@ int main(void) {
     EQ(CFDateFormatterGetFormat(d), @"M/d/yy");
     CFDateFormatterSetFormat(d, (__bridge CFStringRef)@"yyyy-MM-dd HH:mm");
     EQ(CFDateFormatterCreateStringWithAbsoluteTime(NULL, d, when), @"2026-03-05 15:07");
+    CHECK(CFGetTypeID(d) == CFDateFormatterGetTypeID() && CFGetTypeID(n) == CFNumberFormatterGetTypeID());
+    CHECK(CFGetTypeID(d) != CFGetTypeID(n));
+    CFRange range = {1, 6};
+    CHECK([(__bridge NSNumber *)CFNumberFormatterCreateNumberFromString(NULL, n, (__bridge CFStringRef)@"x12 kg", &(CFRange){1, 5}, 0) intValue] == 12);
+    CHECK(CFNumberFormatterCreateNumberFromString(NULL, n, (__bridge CFStringRef)@"x12.5kg", &range, 0) && range.location == 1 && range.length == 4);
+    range = (CFRange){0, 3};
+    CHECK(!CFNumberFormatterCreateNumberFromString(NULL, n, (__bridge CFStringRef)@"abc", &range, 0));
+    CFDateFormatterSetFormat(d, (__bridge CFStringRef)@"yyyy-MM-dd");
+    range = (CFRange){0, 14};
+    CHECK(CFDateFormatterCreateDateFromString(NULL, d, (__bridge CFStringRef)@"2026-03-05 and", &range) && range.length == 10);
+    CFNumberFormatterSetFormat(n, (__bridge CFStringRef)@"0000.00");
+    v = 12;
+    EQ(CFNumberFormatterCreateStringWithValue(NULL, n, kCFNumberDoubleType, &v), @"0012.00");
+    CFNumberFormatterSetFormat(n, (__bridge CFStringRef)@"#,##0.# kg");
+    v = -4321.25;
+    EQ(CFNumberFormatterCreateStringWithValue(NULL, n, kCFNumberDoubleType, &v), @"-4,321.2 kg");
+    CFNumberFormatterSetProperty(n, kCFNumberFormatterPerMillSymbol, (__bridge CFTypeRef)@"o/oo");
+    CFDateFormatterSetProperty(d, kCFDateFormatterMonthSymbols, (__bridge CFTypeRef)[@"a b M d e f g h i j k l" componentsSeparatedByString:@" "]);
+    CFDateFormatterSetFormat(d, (__bridge CFStringRef)@"MMMM");
+    EQ(CFDateFormatterCreateStringWithAbsoluteTime(NULL, d, when), @"M");
+    CFDateFormatterSetProperty(d, kCFDateFormatterMonthSymbols, NULL);
     NSArray *months = (__bridge_transfer NSArray *)CFDateFormatterCopyProperty(d, kCFDateFormatterMonthSymbols);
     CHECK(months.count == 12 && [months[2] isEqual:@"March"]);
     EQ(CFDateFormatterCopyProperty(d, kCFDateFormatterAMSymbol), @"AM");

@@ -74,7 +74,7 @@ void dx_set_errno(int darwin_errno);
 /* ---- signals ---------------------------------------------------------- */
 int dx_sig_to_host(int d);
 int dx_sig_from_host(int h);
-void dx_signal_watch(int host_signal, int on);   /* kqueue: report it even if the program ignores it */
+void dx_signal_watch(int host_signal, int change);   /* kqueues watching it, even if the program ignores it */
 void dx_kqueue_signal(int host_signal);
 
 /* ---- paths -------------------------------------------------------------

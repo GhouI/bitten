@@ -33,12 +33,20 @@ const void *CFStringCreateWithCString(const void *, const char *, unsigned), *CF
 const void *CFNetworkCopyProxiesForURL(const void *, const void *), *CFArrayGetValueAtIndex(const void *, long);
 unsigned char CFEqual(const void *, const void *), CFNumberGetValue(const void *, long, void *);
 extern const void *kSCPropNetProxiesHTTPProxy, *kSCPropNetProxiesHTTPPort, *kSCPropNetProxiesSOCKSProxy;
-extern const void *kCFProxyTypeKey, *kCFProxyTypeHTTP, *kCFProxyTypeNone, *kCFProxyHostNameKey;
+extern const void *kCFProxyTypeKey, *kCFProxyTypeHTTP, *kCFProxyTypeNone, *kCFProxyHostNameKey,
+    *kCFProxyUsernameKey, *kCFProxyPasswordKey, *kSCPropNetProxiesHTTPSProxy;
 
 static int put_count;
 static int put(int c) { (void)c; return ++put_count; }
 static int handled;
 static void on_signal(int n) { handled = n; }
+
+static volatile int source_fired;
+static void on_source(void *context) { (void)context; source_fired++; }
+int sigprocmask(int, const unsigned *, unsigned *), usleep(unsigned);
+extern const char _dispatch_source_type_signal;
+void *dispatch_source_create(const void *, unsigned long, unsigned long, void *), *dispatch_get_global_queue(long, unsigned long);
+void dispatch_source_set_event_handler_f(void *, void (*)(void *)), dispatch_resume(void *), dispatch_source_cancel(void *);
 
 static const void *text(const char *s) { return CFStringCreateWithCString(NULL, s, 0x08000100); }
 static const void *proxy_for(const char *url, const void *settings) {
@@ -116,7 +124,41 @@ int main(void) {
     CHECK(kevent(kq, &ch, 1, NULL, 0, NULL) == 0 && kill(getpid(), 30) == 0);
     CHECK(kevent(kq, NULL, 0, &ev, 1, &zero) == 0);
 
-    setenv("http_proxy", "http://user:pw@proxy.example:3128/", 1);
+    /* disabled: counted, and reported once enabled */
+    ch = (struct kevent){30, -6, 1 | 8, 0, 0, NULL};         /* EV_ADD | EV_DISABLE */
+    CHECK(kevent(kq, &ch, 1, NULL, 0, NULL) == 0 && kill(getpid(), 30) == 0);
+    CHECK(kevent(kq, NULL, 0, &ev, 1, &zero) == 0);
+    ch = (struct kevent){30, -6, 4, 0, 0, NULL};             /* EV_ENABLE */
+    CHECK(kevent(kq, &ch, 1, NULL, 0, NULL) == 0 && kevent(kq, NULL, 0, &ev, 1, &sec) == 1 && ev.data == 1);
+    /* blocked: reported when it is sent, and not again when it is delivered */
+    unsigned set = 1u << 29;
+    handled = 0;
+    signal(30, on_signal);
+    CHECK(sigprocmask(1, &set, NULL) == 0 && kill(getpid(), 30) == 0);
+    CHECK(kevent(kq, NULL, 0, &ev, 1, &sec) == 1 && ev.ident == 30 && ev.data == 1 && handled == 0);
+    CHECK(sigprocmask(2, &set, NULL) == 0 && handled == 30);
+    CHECK(kevent(kq, NULL, 0, &ev, 1, &zero) == 0);
+    CHECK(kill(getpid(), 30) == 0 && kevent(kq, NULL, 0, &ev, 1, &sec) == 1 && ev.data == 1);
+    /* next to a dispatch source for the same signal, and after it is gone */
+    signal(30, (void (*)(int))1);
+    void *source = dispatch_source_create(&_dispatch_source_type_signal, 30, 0, dispatch_get_global_queue(0, 0));
+    dispatch_source_set_event_handler_f(source, on_source);
+    dispatch_resume(source);
+    usleep(50000);
+    ch = (struct kevent){31, -6, 1, 0, 0, NULL};
+    CHECK(kevent(kq, &ch, 1, NULL, 0, NULL) == 0);
+    ch = (struct kevent){30, -6, 2, 0, 0, NULL};
+    CHECK(kevent(kq, &ch, 1, NULL, 0, NULL) == 0);
+    ch = (struct kevent){30, -6, 1, 0, 0, NULL};
+    CHECK(kevent(kq, &ch, 1, NULL, 0, NULL) == 0 && kill(getpid(), 30) == 0);
+    CHECK(kevent(kq, NULL, 0, &ev, 1, &sec) == 1 && ev.ident == 30);
+    for (int i = 0; i < 100 && !source_fired; i++) usleep(10000);
+    CHECK(source_fired == 1);
+    dispatch_source_cancel(source);
+    usleep(50000);
+    CHECK(kill(getpid(), 30) == 0 && kevent(kq, NULL, 0, &ev, 1, &sec) == 1 && ev.ident == 30);
+
+    setenv("http_proxy", "http://user:p%40w@proxy.example:3128/", 1);
     setenv("no_proxy", ".internal.example,localhost", 1);
     unsetenv("all_proxy");
     unsetenv("ALL_PROXY");
@@ -128,7 +170,15 @@ int main(void) {
     const void *proxy = proxy_for("http://www.example/x", settings);
     CHECK(CFEqual(CFDictionaryGetValue(proxy, kCFProxyTypeKey), kCFProxyTypeHTTP));
     CHECK(CFEqual(CFDictionaryGetValue(proxy, kCFProxyHostNameKey), text("proxy.example")));
+    CHECK(CFEqual(CFDictionaryGetValue(proxy, kCFProxyUsernameKey), text("user")));
+    CHECK(CFEqual(CFDictionaryGetValue(proxy, kCFProxyPasswordKey), text("p@w")));
     CHECK(CFEqual(CFDictionaryGetValue(proxy_for("http://a.internal.example/", settings), kCFProxyTypeKey), kCFProxyTypeNone));
+    unsetenv("https_proxy");
+    unsetenv("HTTPS_PROXY");
+    setenv("all_proxy", "http://every.example:8080", 1);     /* for what has no proxy of its own */
+    settings = SCDynamicStoreCopyProxies(NULL);
+    CHECK(CFEqual(CFDictionaryGetValue(settings, kSCPropNetProxiesHTTPSProxy), text("every.example")));
+    CHECK(CFEqual(CFDictionaryGetValue(settings, kSCPropNetProxiesHTTPProxy), text("proxy.example")));
     puts("runtime support ok");
     return 0;
 }

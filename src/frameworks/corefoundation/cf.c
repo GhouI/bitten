@@ -45,10 +45,12 @@ static const void *d_CFAutorelease(const void *object) {
 }
 DX_FN(CFAutorelease);
 
+unsigned long cf_objc_type_id(const void *object);
 CFTypeID d_CFGetTypeID(const void *object) {
     const struct cf_object *o = cf_resolve(object);
     if (!o) return 0;
-    return cf_is_cf(o) ? o->type : 1; /* foreign Objective-C objects report the generic type */
+    if (cf_is_cf(o)) return o->type;
+    return cf_objc_type_id(o);
 }
 DX_FN(CFGetTypeID);
 
