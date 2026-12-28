@@ -94,6 +94,7 @@ static CGFloat default_flatness = 0.6;
     return p;
 }
 + (void)fillRect:(NSRect)r { NSRectFill(r); }
++ (void)clipRect:(NSRect)r { [[self bezierPathWithRect:r] addClip]; }
 + (void)strokeRect:(NSRect)r { [[self bezierPathWithRect:r] stroke]; }
 + (void)strokeLineFromPoint:(NSPoint)a toPoint:(NSPoint)b {
     NSBezierPath *p = [self new];

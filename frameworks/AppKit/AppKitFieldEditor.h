@@ -33,6 +33,14 @@ NSAttributedString *bn_dressed(NSAttributedString *own, NSDictionary *otherwise)
 - (void)_bn_layOutEditor;
 - (void)_bn_showInEditor:(NSString *)string;
 - (BOOL)_bn_isEdited;
+- (BOOL)_bn_beginEditing;
+- (void)_bn_takeEdited:(NSString *)text;
+/* The editor's size in the part of the field that shows it. */
+- (NSSize)_bn_editorSizeIn:(NSSize)shown;
+/* In the field's text area. */
+- (void)_bn_drawText:(NSAttributedString *)text inRect:(NSRect)rect;
+- (NSSize)_bn_sizeInWidth:(CGFloat)width;
+- (BOOL)_bn_wraps;
 /* On a selected row, where text is white. */
 - (void)_bn_setOnSelection:(BOOL)b;
 - (NSColor *)_bn_drawnColor;
