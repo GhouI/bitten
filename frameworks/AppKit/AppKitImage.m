@@ -108,6 +108,21 @@ enum { kAlphaFirst = 1 << 0, kAlphaStraight = 1 << 1, kLittle32 = 1 << 9 }; /* N
     }
     return self;
 }
+/* What has been drawn in rect, in the coordinates of the view (or image)
+ * being drawn. */
+- (instancetype)initWithFocusedViewRect:(NSRect)rect {
+    CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+    CGImageRef all = c ? CGBitmapContextCreateImage(c) : NULL;
+    if (!all) return nil;
+    CGRect r = CGRectIntegral(CGContextConvertRectToDeviceSpace(c, rect));
+    r.origin.y = (CGFloat)CGImageGetHeight(all) - CGRectGetMaxY(r); /* rows count from the top */
+    CGImageRef part = CGImageCreateWithImageInRect(all, r);
+    CGImageRelease(all);
+    if (!part) return nil;
+    if ((self = [self initWithCGImage:part])) self.size = rect.size;
+    CGImageRelease(part);
+    return self;
+}
 - (instancetype)initWithData:(NSData *)data {
     CGImageSourceRef src = data ? CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL) : NULL;
     CGImageRef img = src ? CGImageSourceCreateImageAtIndex(src, 0, NULL) : NULL;

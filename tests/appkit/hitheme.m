@@ -23,6 +23,20 @@ int HIThemeBrushCreateCGColor(short, CGColorRef *);
 int GetThemeMetric(unsigned, int *);
 int HIThemeDrawTextBox(const void *, const CGRect *, struct text *, CGContextRef, unsigned);
 
+int HIThemeGetTrackPartBounds(const struct track *, short, CGRect *);
+unsigned char HIThemeHitTestTrack(const struct track *, const CGPoint *, short *);
+int HIThemeGetGrowBoxBounds(const CGPoint *, const void *, CGRect *);
+int HIThemeDrawGrowBox(const CGPoint *, const void *, CGContextRef, unsigned);
+int HIThemeDrawTab(const CGRect *, const void *, CGContextRef, unsigned, CGRect *);
+int HIThemeDrawMenuItem(const CGRect *, const CGRect *, const void *, CGContextRef, unsigned, CGRect *);
+int HIThemeDrawMenuSeparator(const CGRect *, const CGRect *, const void *, CGContextRef, unsigned);
+int HIThemeDrawWindowFrame(const CGRect *, const void *, CGContextRef, unsigned, CGRect *);
+void *GetMainEventQueue(void);
+unsigned long GetNumEventsInQueue(void *);
+unsigned GetCurrentEventButtonState(void);
+int EnableSecureEventInput(void), DisableSecureEventInput(void);
+unsigned char IsSecureEventInputEnabled(void);
+
 enum { W = 100, H = 40 };
 static unsigned pixels[W * H];
 static CGContextRef cg;
@@ -94,7 +108,49 @@ int main(void) {
         CHECK(HIThemeBrushCreateCGColor(200, &color) && !color);
         int height = 0;
         CHECK(!GetThemeMetric(20, &height) && height == 17 && GetThemeMetric(9999, &height));
-        puts("hitheme: ok");
+    {
+    /* a scroll bar 100 long showing a fifth of its content, half way down it */
+    struct track bar = {.kind = 0, .bounds = CGRectMake(0, 0, 100, 16), .max = 80, .value = 40, .attributes = 1 | 1 << 2, .info = {20}};
+    CGRect thumb, up, down;
+    CHECK(!HIThemeGetTrackPartBounds(&bar, 129, &thumb) && thumb.origin.x == 40 && thumb.size.width == 20);
+    CHECK(!HIThemeGetTrackPartBounds(&bar, 22, &up) && up.origin.x == 0 && up.size.width == 40);
+    CHECK(!HIThemeGetTrackPartBounds(&bar, 23, &down) && down.origin.x == 60 && down.size.width == 40);
+    short hit = 0;
+    CHECK(HIThemeHitTestTrack(&bar, &(CGPoint){50, 8}, &hit) && hit == 129);
+    CHECK(HIThemeHitTestTrack(&bar, &(CGPoint){10, 8}, &hit) && hit == 22);
+    CHECK(HIThemeHitTestTrack(&bar, &(CGPoint){90, 8}, &hit) && hit == 23);
+    CHECK(!HIThemeHitTestTrack(&bar, &(CGPoint){50, 30}, &hit) && hit == 0);
+    bar.attributes |= 2; /* right to left */
+    bar.value = 0;
+    CHECK(!HIThemeGetTrackPartBounds(&bar, 129, &thumb) && thumb.origin.x == 80);
+
+    struct grow { unsigned version, state; unsigned short kind, direction, size; } grow = {0, 1, 0, 0, 0};
+    CGRect box;
+    CHECK(!HIThemeGetGrowBoxBounds(&(CGPoint){20, 10}, &grow, &box) && CGRectEqualToRect(box, CGRectMake(20, 10, 15, 15)));
+    clear();
+    CHECK(!HIThemeDrawGrowBox(&(CGPoint){20, 10}, &grow, cg, 0) && marked(20, 10, 35, 25) && !marked(50, 0, W, H));
+
+#pragma pack(push, 2)
+    struct { unsigned version; unsigned short style, direction; unsigned size, adornment, kind, position; } tab = {.version = 1, .style = 3};
+    struct { unsigned version; unsigned short type, state; } item = {0, 0, 1};
+    struct { unsigned version, state; unsigned short type; unsigned attributes; CGFloat height, width; } window = {.state = 1, .height = 12};
+#pragma pack(pop)
+    CGRect half = CGRectMake(0, 0, 50, H), label, title;
+    clear();
+    CHECK(!HIThemeDrawTab(&half, &tab, cg, 0, &label) && marked(10, 10, 40, 30) && !marked(52, 0, W, H) && CGRectContainsRect(half, label));
+    clear();
+    CHECK(!HIThemeDrawMenuItem(&half, &half, &item, cg, 0, &label) && marked(10, 10, 40, 30));
+    item.state = 0;
+    clear();
+    CHECK(!HIThemeDrawMenuItem(&half, &half, &item, cg, 0, &label) && !marked(0, 0, W, H));
+    CHECK(!HIThemeDrawMenuSeparator(&half, &half, &item, cg, 0) && marked(0, 18, 50, 22) && !marked(0, 0, 50, 15));
+    clear();
+    CGRect content = CGRectMake(0, 20, W, 20);
+    CHECK(!HIThemeDrawWindowFrame(&content, &window, cg, 0, &title) && marked(0, 8, W, 20) && !marked(0, 0, W, 7) && title.size.height == 12);
+    CHECK(!GetNumEventsInQueue(GetMainEventQueue()) && !GetCurrentEventButtonState());
+    CHECK(!EnableSecureEventInput() && IsSecureEventInputEnabled() && !DisableSecureEventInput() && !IsSecureEventInputEnabled());
+}
+    puts("hitheme: ok");
     }
     return 0;
 }

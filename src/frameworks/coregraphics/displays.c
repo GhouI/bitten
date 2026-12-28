@@ -45,6 +45,13 @@ static uint32_t d_CGDisplayIOServicePort(uint32_t display) {
 }
 DX_FN(CGDisplayIOServicePort);
 
+static void *d_CGDisplayCopyColorSpace(uint32_t display) {
+    (void)display;
+    void *(*create)(void) = dx_registry_lookup("_CGColorSpaceCreateDeviceRGB");
+    return create();
+}
+DX_FN(CGDisplayCopyColorSpace);
+
 /* Nothing else draws on the display, so capturing it changes nothing. The
  * pointer is the viewer's: a program can neither move nor hide it here. */
 static int32_t succeed(void) { return 0; }

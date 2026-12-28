@@ -229,3 +229,18 @@ static NSMutableDictionary<NSPasteboardName, NSPasteboard *> *boards;
     return [_items.firstObject stringForType:type];
 }
 @end
+
+/* ---- the types from before uniform type identifiers ---- */
+NSString *const NSRTFPboardType = @"NeXT Rich Text Format v1.0 pasteboard type";
+NSString *const NSRTFDPboardType = @"NeXT RTFD pasteboard type";
+NSString *const NSHTMLPboardType = @"Apple HTML pasteboard type";
+NSString *const NSPDFPboardType = @"Apple PDF pasteboard type";
+NSString *const NSPostScriptPboardType = @"NeXT Encapsulated PostScript v1.2 pasteboard type";
+NSString *const NSTabularTextPboardType = @"NeXT tabular text pasteboard type";
+NSString *const NSFontPboardType = @"NeXT font pasteboard type";
+NSString *const NSRulerPboardType = @"NeXT ruler pasteboard type";
+NSString *const NSColorPboardType = @"NeXT NSColor pasteboard type";
+NSString *const NSVCardPboardType = @"Apple VCard pasteboard type";
+NSString *const NSFilesPromisePboardType = @"Apple files promise pasteboard type";
+NSString *const NSInkTextPboardType = @"NSInkTextPboardType";
+NSString *const NSMultipleTextSelectionPboardType = @"NSMultipleTextSelectionPboardType";
