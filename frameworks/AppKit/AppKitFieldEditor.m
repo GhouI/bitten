@@ -7,6 +7,8 @@
 #include <math.h>
 #import "AppKitFieldEditor.h"
 
+extern void bn_popovers_give_back_key(NSWindow *window); /* AppKitPopover.m */
+
 NSString *bn_bullets(NSUInteger n) { return [@"" stringByPaddingToLength:n withString:@"\u2022" startingAtIndex:0]; }
 
 static const char kEditor, kSecureEditor, kEndSends, kClip, kGiven;
@@ -133,7 +135,10 @@ static const char kEditor, kSecureEditor, kEndSends, kClip, kGiven;
     return YES;
 }
 - (void)selectText:(id)sender {
-    if ([self _bn_editor]) [[self _bn_editor] selectAll:nil];
+    if ([self _bn_editor]) {
+        [[self _bn_editor] selectAll:nil];
+        bn_popovers_give_back_key(self.window);
+    }
     else if (self.window) [self.window makeFirstResponder:self];
 }
 - (void)mouseDown:(NSEvent *)event {

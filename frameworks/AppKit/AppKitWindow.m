@@ -201,6 +201,8 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
     if (!was) bn_tree_visibility(_frameView, YES);
     [self display];
     [self _bn_orderFrontOnDisplay];
+    for (NSWindow *child in self.childWindows)         /* they stay in front of it */
+        if (child.isVisible) [child orderFront:nil];
     if (was) return;
     static const char kShown;
     if (!objc_getAssociatedObject(self, &kShown)) {
