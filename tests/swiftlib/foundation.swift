@@ -377,7 +377,7 @@ struct _PathInner: Codable { var deep = _PathLeaf() }
   if String(describing: NSRange(location: 1, length: 2)) != "{1, 2}" { bad |= 0x80 }
   // IndexPath
   var p: IndexPath = [0, 3]
-  if p.section != 0 || p.item != 3 || p.count != 2 || IndexPath(item: 3, section: 0) != p { bad |= 0x100 }
+  if p[0] != 0 || p[1] != 3 || p.count != 2 || IndexPath(indexes: [0, 3]) != p { bad |= 0x100 }
   p.append(7)
   if p != [0, 3, 7] || p.dropLast() != [0, 3] || !(IndexPath(indexes: [0, 3]) < p) || !([0, 2, 9] < p) { bad |= 0x200 }
   if let data = try? JSONEncoder().encode(p), let back = try? JSONDecoder().decode(IndexPath.self, from: data),

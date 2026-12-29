@@ -4,6 +4,7 @@
 // types; a filename extension or MIME type the table does not know gives a
 // dynamic type ("dyn." + the tag) conforming to the type asked for, as
 // Apple's does.
+@_exported import UniformTypeIdentifiers
 import Foundation
 import UTTypeObjC
 
@@ -109,6 +110,27 @@ public struct UTType: Hashable, Sendable, Codable, CustomStringConvertible, Cust
     if !e.exts.isEmpty { out[.filenameExtension] = e.exts }
     if !e.mimes.isEmpty { out[.mimeType] = e.mimes }
     return out
+  }
+}
+
+extension UTType: _ObjectiveCBridgeable {
+  /// Types the program declared are declared on the other side too.
+  public func _bridgeToObjectiveC() -> UTTypeReference {
+    if let known = UTTypeReference(identifier) { return known }
+    let parent = _UTTable.parents(identifier).first.map { UTType(_id: $0)._bridgeToObjectiveC() }
+    return UTTypeReference.exportedType(withIdentifier: identifier, conformingTo: parent)
+  }
+  public static func _forceBridgeFromObjectiveC(_ x: UTTypeReference, result: inout UTType?) { result = _unconditionallyBridgeFromObjectiveC(x) }
+  public static func _conditionallyBridgeFromObjectiveC(_ x: UTTypeReference, result: inout UTType?) -> Bool {
+    result = _unconditionallyBridgeFromObjectiveC(x)
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: UTTypeReference?) -> UTType {
+    let id = source!.identifier
+    if let known = UTType(id) { return known }
+    /* the nearest of its supertypes: the one with the most above it */
+    let parent = source!.supertypes.max { $0.supertypes.count < $1.supertypes.count }
+    return UTType(exportedAs: id, conformingTo: parent.map { _unconditionallyBridgeFromObjectiveC($0) })
   }
 }
 

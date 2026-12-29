@@ -315,6 +315,7 @@ static BOOL bar_visible = YES;
     c->_separator = _separator;
     c->_alternate = _alternate;
     c->_image = _image;
+    c.badge = self.badge;
     c->_toolTip = [_toolTip copy];
     c->_representedObject = _representedObject;
     c->_submenu = [_submenu copy];

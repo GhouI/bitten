@@ -175,6 +175,11 @@ module QuartzCore [system] {
   export *
 }
 
+module UniformTypeIdentifiers [system] {
+  header "UniformTypeIdentifiers/UniformTypeIdentifiers.h"
+  export *
+}
+
 module AppKit [system] {
   header "AppKit/AppKit.h"
   export *

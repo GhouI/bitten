@@ -251,9 +251,28 @@ enum { kAlphaFirst = 1 << 0, kAlphaStraight = 1 << 1, kLittle32 = 1 << 9 }; /* N
 }
 - (NSData *)TIFFRepresentation { return [NSBitmapImageRep TIFFRepresentationOfImageRepsInArray:@[ self ]]; }
 - (NSData *)TIFFRepresentationUsingCompression:(NSUInteger)compression factor:(float)factor { return self.TIFFRepresentation; }
-/* PNG (NSBitmapImageFileTypePNG) and TIFF can be written. */
+- (NSData *)_bn_jpeg:(NSDictionary *)properties {
+    NSMutableData *data = [NSMutableData data];
+    CGImageRef image = self.CGImage;
+    CGImageDestinationRef file = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)@"public.jpeg", 1, NULL);
+    if (!file) return nil;
+    NSMutableDictionary *how = [NSMutableDictionary dictionary];
+    id quality = properties[NSImageCompressionFactor], behind = properties[NSImageFallbackBackgroundColor];
+    if ([quality isKindOfClass:[NSNumber class]]) how[@"kCGImageDestinationLossyCompressionQuality"] = quality;
+    if ([behind isKindOfClass:[NSColor class]]) how[@"kCGImageDestinationBackgroundColor"] = (__bridge id)[behind CGColor];
+    if (self.size.width > 0 && self.size.height > 0) {
+        how[(__bridge id)kCGImagePropertyDPIWidth] = @(self.pixelsWide * 72 / self.size.width);
+        how[(__bridge id)kCGImagePropertyDPIHeight] = @(self.pixelsHigh * 72 / self.size.height);
+    }
+    if (image) CGImageDestinationAddImage(file, image, (__bridge CFDictionaryRef)how);
+    BOOL written = CGImageDestinationFinalize(file);
+    CFRelease(file);
+    return written ? data : nil;
+}
+/* TIFF (0), JPEG (3) and PNG (4) can be written. */
 - (NSData *)representationUsingType:(NSUInteger)type properties:(NSDictionary *)properties {
     if (type == 0) return self.TIFFRepresentation;
+    if (type == 3) return [self _bn_jpeg:properties];
     if (type != 4) return nil;
     size_t w = (size_t)self.pixelsWide, h = (size_t)self.pixelsHigh;
     if (!w || !h) return nil;
