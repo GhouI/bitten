@@ -166,7 +166,7 @@ $(APPKIT): $(APPKIT_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
 # (frameworks/QuartzCore/swift) is with the Swift libraries above Foundation.
 # MEDIA_FWS are the ones tests/media links.
 MEDIA_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLookUI QuickLookThumbnailing Quartz MediaPlayer AVFoundation StoreKit JavaScriptCore ScriptingBridge \
-             CoreAudioKit CoreML Vision
+             CoreAudioKit CoreML Vision CoreWLAN
 # SERVICE_FWS are the ones tests/services links.
 SERVICE_FWS := LocalAuthentication SecurityInterface
 OBJC_FWS := UserNotifications Metal QuartzCore $(MEDIA_FWS) $(SERVICE_FWS)

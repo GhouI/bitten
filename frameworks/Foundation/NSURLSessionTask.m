@@ -207,6 +207,9 @@ static NSUInteger nextTaskID = 1;
         }
     }
     if (streamCancel) streamCancel();
+    BNProtocolRun *run;
+    @synchronized(self) { run = _protocolRun; }
+    [run interrupt];
     [_progress cancel];
     if (notStarted)
         dispatch_async(dispatch_get_global_queue(0, 0), ^{

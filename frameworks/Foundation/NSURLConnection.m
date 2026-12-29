@@ -1,6 +1,13 @@
 /* NSURLConnection and NSURLDownload, over NSURLSession. A connection tells
  * its delegate on the run loop it was started on, or on a queue. */
-#import "FoundationInternal.h"
+#import "NSURLSessionInternal.h"
+
+/* What a delegate answers a challenge through. */
+@interface BNConnectionChallenge : NSObject <NSURLAuthenticationChallengeSender> {
+@public
+    void (^_answer)(NSURLSessionAuthChallengeDisposition, NSURLCredential *);
+}
+@end
 
 @interface NSURLConnection () <NSURLSessionDataDelegate>
 @end
@@ -39,7 +46,8 @@
     return [[self alloc] initWithRequest:request delegate:delegate];
 }
 + (BOOL)canHandleRequest:(NSURLRequest *)request {
-    return [@[ @"http", @"https", @"file", @"data" ] containsObject:request.URL.scheme.lowercaseString ?: @""];
+    return [@[ @"http", @"https", @"file", @"data" ] containsObject:request.URL.scheme.lowercaseString ?: @""] ||
+           BNRegisteredProtocolHandles(request);
 }
 - (instancetype)initWithRequest:(NSURLRequest *)request delegate:(id)delegate {
     return [self initWithRequest:request delegate:delegate startImmediately:YES];
@@ -98,6 +106,7 @@
     serial.maxConcurrentOperationCount = 1;
     _session = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration defaultSessionConfiguration]
                                              delegate:self delegateQueue:serial];
+    _session->_usesRegisteredProtocols = YES;
     if (![_delegate respondsToSelector:@selector(connection:willSendRequest:redirectResponse:)]) {
         [self _bn_send:_original];
         return;
@@ -126,9 +135,28 @@
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response
         newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))handler {
     [self _bn_tell:^(BOOL cancelled) {
-        if (!cancelled && [self->_delegate respondsToSelector:@selector(connection:willSendRequest:redirectResponse:)])
-            handler([self->_delegate connection:self willSendRequest:request redirectResponse:response]);
-        else handler(cancelled ? nil : request);
+        if (cancelled || ![self->_delegate respondsToSelector:@selector(connection:willSendRequest:redirectResponse:)]) {
+            handler(cancelled ? nil : request);
+            return;
+        }
+        NSURLRequest *next = [self->_delegate connection:self willSendRequest:request redirectResponse:response];
+        /* refused, the redirect is the answer */
+        if (!next && !self->_over && [self->_delegate respondsToSelector:@selector(connection:didReceiveResponse:)])
+            [self->_delegate connection:self didReceiveResponse:response];
+        handler(self->_over ? nil : next);
+    }];
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
+    completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))handler {
+    [self _bn_tell:^(BOOL cancelled) {
+        if (cancelled || ![self->_delegate respondsToSelector:@selector(connection:willSendRequestForAuthenticationChallenge:)]) {
+            handler(cancelled ? NSURLSessionAuthChallengeCancelAuthenticationChallenge : NSURLSessionAuthChallengePerformDefaultHandling, nil);
+            return;
+        }
+        BNConnectionChallenge *sender = [BNConnectionChallenge new];
+        sender->_answer = [handler copy];
+        [self->_delegate connection:self willSendRequestForAuthenticationChallenge:
+            [[NSURLAuthenticationChallenge alloc] initWithAuthenticationChallenge:challenge sender:sender]];
     }];
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response
@@ -162,6 +190,32 @@
         if (error && [delegate respondsToSelector:@selector(connection:didFailWithError:)]) [delegate connection:self didFailWithError:error];
         if (!error && [delegate respondsToSelector:@selector(connectionDidFinishLoading:)]) [delegate connectionDidFinishLoading:self];
     }];
+}
+@end
+
+@implementation BNConnectionChallenge
+- (void)answer:(NSURLSessionAuthChallengeDisposition)disposition with:(NSURLCredential *)credential {
+    void (^answer)(NSURLSessionAuthChallengeDisposition, NSURLCredential *);
+    @synchronized(self) {
+        answer = _answer;
+        _answer = nil;
+    }
+    if (answer) answer(disposition, credential);
+}
+- (void)useCredential:(NSURLCredential *)credential forAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge {
+    [self answer:NSURLSessionAuthChallengeUseCredential with:credential];
+}
+- (void)continueWithoutCredentialForAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge {
+    [self answer:NSURLSessionAuthChallengeUseCredential with:nil];
+}
+- (void)cancelAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge {
+    [self answer:NSURLSessionAuthChallengeCancelAuthenticationChallenge with:nil];
+}
+- (void)performDefaultHandlingForAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge {
+    [self answer:NSURLSessionAuthChallengePerformDefaultHandling with:nil];
+}
+- (void)rejectProtectionSpaceAndContinueWithChallenge:(NSURLAuthenticationChallenge *)challenge {
+    [self answer:NSURLSessionAuthChallengeRejectProtectionSpace with:nil];
 }
 @end
 
@@ -226,7 +280,7 @@
     _created = [files createFileAtPath:_destination contents:nil attributes:nil];
     _file = _created ? [NSFileHandle fileHandleForWritingAtPath:_destination] : nil;
     if (!_file) {
-        [self _bn_fail:[NSError errorWithDomain:NSURLErrorDomain code:-3000 /* NSURLErrorCannotCreateFile */ userInfo:nil]];
+        [self _bn_fail:BNURLError(NSURLErrorCannotCreateFile, _request.URL, nil)];
         return NO;
     }
     if ([_delegate respondsToSelector:@selector(download:didCreateDestination:)]) [_delegate download:self didCreateDestination:_destination];
@@ -251,7 +305,10 @@
 }
 - (void)connection:(NSURLConnection *)connection didReceiveData:(NSData *)data {
     if (!_file) return;
-    [_file writeData:data];
+    if (![_file writeData:data error:NULL]) {
+        [self _bn_fail:BNURLError(NSURLErrorCannotWriteToFile, _request.URL, nil)];
+        return;
+    }
     if ([_delegate respondsToSelector:@selector(download:didReceiveDataOfLength:)]) [_delegate download:self didReceiveDataOfLength:data.length];
 }
 - (void)connectionDidFinishLoading:(NSURLConnection *)connection {

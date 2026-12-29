@@ -102,7 +102,7 @@ static const char *type_name(CFTypeID type) {
         [CF_CT_COLLECTION] = "CTFontCollection",
         [CF_CT_TYPESETTER] = "CTTypesetter", [CF_CT_PARAGRAPH_STYLE] = "CTParagraphStyle",
         [CF_READ_STREAM] = "CFReadStream", [CF_URL_ENUMERATOR] = "CFURLEnumerator", [CF_BAG] = "CFBag",
-        [CF_SC_STORE] = "SCDynamicStore", [CF_NW_OBJECT] = "OS_nw_object", [CF_HISHAPE] = "HIShape",
+        [CF_SC_REACHABILITY] = "SCNetworkReachability", [CF_SC_STORE] = "SCDynamicStore", [CF_NW_OBJECT] = "OS_nw_object", [CF_HISHAPE] = "HIShape",
         [CF_PASTEBOARD] = "Pasteboard",
         [CF_CV_PIXEL_BUFFER] = "CVPixelBuffer", [CF_CV_PIXEL_BUFFER_POOL] = "CVPixelBufferPool",
         [CF_CV_METAL_TEXTURE_CACHE] = "CVMetalTextureCache", [CF_CV_METAL_TEXTURE] = "CVMetalTexture",
