@@ -252,6 +252,66 @@ extension View {
   }
 }
 
+// MARK: - environment objects
+
+/// The type of an ObservableObject as an environment key.
+internal struct _StoreKey<T: ObservableObject>: Hashable {
+  static func == (a: _StoreKey, b: _StoreKey) -> Bool { return true }
+  func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(T.self)) }
+}
+extension EnvironmentValues {
+  internal subscript<T: ObservableObject>(_store key: _StoreKey<T>) -> T? {
+    get { return _values[ObjectIdentifier(T.self)] as? T }
+    set { _values[ObjectIdentifier(T.self)] = newValue }
+  }
+}
+extension ObservableObject {
+  /// Where the environment keeps the object of this type.
+  @usableFromInline internal static var environmentStore: WritableKeyPath<EnvironmentValues, Self?> {
+    return \EnvironmentValues[_store: _StoreKey<Self>()]
+  }
+}
+
+/// An object an ancestor put in the environment with `environmentObject(_:)`.
+/// Frozen, with Apple's storage: programs read `_store` directly.
+@frozen @propertyWrapper
+public struct EnvironmentObject<ObjectType: ObservableObject>: DynamicProperty {
+  @dynamicMemberLookup @frozen
+  public struct Wrapper {
+    internal let root: ObjectType
+    public subscript<Subject>(dynamicMember keyPath: ReferenceWritableKeyPath<ObjectType, Subject>) -> Binding<Subject> {
+      return ObservedObject(wrappedValue: root).projectedValue[dynamicMember: keyPath]
+    }
+  }
+  @usableFromInline internal var _store: ObjectType?
+  @usableFromInline internal var _seed: Int = 0
+
+  public init() {}
+
+  @inlinable public var wrappedValue: ObjectType {
+    guard let store = _store else { error() }
+    return store
+  }
+  public var projectedValue: Wrapper {
+    guard let store = _store else { error() }
+    return Wrapper(root: store)
+  }
+  @usableFromInline internal func error() -> Never {
+    fatalError("No ObservableObject of type \(ObjectType.self) found. A View.environmentObject(_:) for \(ObjectType.self) may be missing as an ancestor of this view.")
+  }
+}
+extension EnvironmentObject: _GraphInstallable {
+  mutating func _install(key: String, inputs: _ViewInputs) {
+    _store = inputs.environment[_store: _StoreKey<ObjectType>()]
+    if let object = _store { _ObservedObjectWatch.watch(object, key: key, inputs: inputs) }
+  }
+}
+extension View {
+  @inlinable public func environmentObject<T: ObservableObject>(_ object: T) -> some View {
+    return environment(T.environmentStore, object)
+  }
+}
+
 // MARK: - more environment values
 
 public enum ColorSchemeContrast: Hashable, CaseIterable, Sendable { case standard, increased }

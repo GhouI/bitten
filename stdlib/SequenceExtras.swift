@@ -260,17 +260,55 @@ public func sequence<T, State>(state: State, next: @escaping (inout State) -> T?
 
 @frozen
 public struct AnySequence<Element> {
-  @usableFromInline internal let _makeIterator: () -> AnyIterator<Element>
+  @usableFromInline internal let _box: _AnySequenceBox<Element>
   @inlinable public init<I: IteratorProtocol>(_ makeUnderlyingIterator: @escaping () -> I) where I.Element == Element {
-    self._makeIterator = { AnyIterator(makeUnderlyingIterator()) }
+    self.init(_ClosureBasedSequence(makeUnderlyingIterator))
   }
-  @inlinable public init<S: Sequence>(_ base: S) where S.Element == Element {
-    self._makeIterator = { AnyIterator(base.makeIterator()) }
-  }
+  @inlinable public init<S: Sequence>(_ base: S) where S.Element == Element { self._box = _SequenceBox(_base: base) }
+  @inlinable internal init(_box: _AnySequenceBox<Element>) { self._box = _box }
 }
 extension AnySequence: Sequence {
   public typealias Iterator = AnyIterator<Element>
-  @inlinable public __consuming func makeIterator() -> Iterator { return _makeIterator() }
+  @inlinable public __consuming func makeIterator() -> Iterator { return _box._makeIterator() }
+  @inlinable public var underestimatedCount: Int { return _box._underestimatedCount }
+  @inlinable public func map<T>(_ transform: (Element) throws -> T) rethrows -> [T] { return try _box._map(transform) }
+  @inlinable public func filter(_ isIncluded: (Element) throws -> Bool) rethrows -> [Element] { return try _box._filter(isIncluded) }
+  @inlinable public func forEach(_ body: (Element) throws -> Void) rethrows { return try _box._forEach(body) }
+}
+
+@usableFromInline
+@frozen
+internal struct _ClosureBasedSequence<Iterator: IteratorProtocol>: Sequence {
+  @usableFromInline internal var _makeUnderlyingIterator: () -> Iterator
+  @inlinable internal init(_ makeUnderlyingIterator: @escaping () -> Iterator) { self._makeUnderlyingIterator = makeUnderlyingIterator }
+  @inlinable internal func makeIterator() -> Iterator { return _makeUnderlyingIterator() }
+}
+
+/// The erased sequence's operations; _SequenceBox implements them over a
+/// concrete one, which may have better ways than the general.
+@_fixed_layout
+@usableFromInline
+internal class _AnySequenceBox<Element> {
+  @inlinable internal init() {}
+  @inlinable deinit {}
+  @inlinable internal func _makeIterator() -> AnyIterator<Element> { Builtin.unreachable() }
+  @inlinable internal var _underestimatedCount: Int { Builtin.unreachable() }
+  @inlinable internal func _map<T>(_ transform: (Element) throws -> T) rethrows -> [T] { Builtin.unreachable() }
+  @inlinable internal func _filter(_ isIncluded: (Element) throws -> Bool) rethrows -> [Element] { Builtin.unreachable() }
+  @inlinable internal func _forEach(_ body: (Element) throws -> Void) rethrows { Builtin.unreachable() }
+}
+
+@_fixed_layout
+@usableFromInline
+internal final class _SequenceBox<S: Sequence>: _AnySequenceBox<S.Element> {
+  @usableFromInline internal var _base: S
+  @inlinable internal init(_base: S) { self._base = _base }
+  @inlinable deinit {}
+  @inlinable internal override func _makeIterator() -> AnyIterator<S.Element> { return AnyIterator(_base.makeIterator()) }
+  @inlinable internal override var _underestimatedCount: Int { return _base.underestimatedCount }
+  @inlinable internal override func _map<T>(_ transform: (S.Element) throws -> T) rethrows -> [T] { return try _base.map(transform) }
+  @inlinable internal override func _filter(_ isIncluded: (S.Element) throws -> Bool) rethrows -> [S.Element] { return try _base.filter(isIncluded) }
+  @inlinable internal override func _forEach(_ body: (S.Element) throws -> Void) rethrows { return try _base.forEach(body) }
 }
 
 // MARK: - tuple comparison (arities 2 through 6, as Apple's library has)

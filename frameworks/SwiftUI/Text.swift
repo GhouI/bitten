@@ -376,6 +376,15 @@ public struct LocalizedStringKey: Equatable, ExpressibleByStringInterpolation, S
       key += "%@"
       arguments.append(String(format: specifier, value._arg))
     }
+    /// An object, as its formatter writes it.
+    public mutating func appendInterpolation<Subject: NSObject>(_ subject: Subject, formatter: Formatter? = nil) {
+      key += "%@"
+      arguments.append(formatter?.string(for: subject) ?? subject.description)
+    }
+    public mutating func appendInterpolation<Subject: ReferenceConvertible>(_ subject: Subject, formatter: Formatter? = nil) {
+      key += "%@"
+      arguments.append(formatter?.string(for: subject._bridgeToObjectiveC()) ?? subject.description)
+    }
     public mutating func appendInterpolation(_ text: Text) {
       key += "%@"
       arguments.append(text._string)
