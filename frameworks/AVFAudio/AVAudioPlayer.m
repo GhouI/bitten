@@ -174,7 +174,7 @@ static BOOL next_frame(BNSound *s, float *out) {
 - (void)end {
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
         [self close];
-        dispatch_async(dispatch_get_main_queue(), ^{ [self->player _bn_over:self->turn]; });
+        [self->player _bn_over:self->turn];
     });
 }
 @end
@@ -276,6 +276,8 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
     _sound->looped = 0;
     pthread_mutex_unlock(&_sound->lock);
 }
+/* It no longer plays, even if the main thread, where the delegate hears of it,
+ * waits for just that. */
 - (void)_bn_over:(NSUInteger)turn {
     OSStatus status;
     @synchronized(self) {
@@ -287,10 +289,14 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
         _sound->looped = 0;
         pthread_mutex_unlock(&_sound->lock);
     }
-    id<AVAudioPlayerDelegate> delegate = self.delegate;
-    if (status && [delegate respondsToSelector:@selector(audioPlayerDecodeErrorDidOccur:error:)])
-        [delegate audioPlayerDecodeErrorDidOccur:self error:[NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil]];
-    if ([delegate respondsToSelector:@selector(audioPlayerDidFinishPlaying:successfully:)]) [delegate audioPlayerDidFinishPlaying:self successfully:!status];
+    __weak AVAudioPlayer *weak = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        AVAudioPlayer *player = weak;
+        id<AVAudioPlayerDelegate> delegate = player.delegate;
+        if (status && [delegate respondsToSelector:@selector(audioPlayerDecodeErrorDidOccur:error:)])
+            [delegate audioPlayerDecodeErrorDidOccur:player error:[NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil]];
+        if ([delegate respondsToSelector:@selector(audioPlayerDidFinishPlaying:successfully:)]) [delegate audioPlayerDidFinishPlaying:player successfully:!status];
+    });
 }
 - (BOOL)isPlaying {
     @synchronized(self) { return _output != nil; }

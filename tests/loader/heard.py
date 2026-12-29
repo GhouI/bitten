@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""What AVPlayer, AVAudioPlayer, an AudioQueue and system sounds play reaches the sound server whole, from the
-first frame to the last, decoded if it was compressed. The server is a library of our own in the place of libpulse-simple,
+"""What AVPlayer, AVAudioPlayer, an AudioQueue, NSSound and system sounds play reaches the sound server whole,
+from the first frame to the last, decoded if it was compressed. The server is a library of our own in the place of libpulse-simple,
 which takes sound in pieces as a device does and writes it to a file."""
 import array
 import os
@@ -78,14 +78,16 @@ def changed(tmp, program):
     return None
 
 
-def told(tmp, program):
-    """What an AVAudioPlayer that is told more does not do to the ramp, frame by frame."""
+def told(tmp, program, *without):
+    """What a player that is told more does not do to the ramp, frame by frame."""
     ramp = range(1, FRAMES + 1)
     ways = {
         "twice": [*ramp, *ramp], "half": [v / 2 for v in ramp], "later": ramp[FRAMES // 2:], "left": ramp, "paused": ramp,
         "slow": [min(v / 2 + 1, FRAMES) for v in range(2 * FRAMES)],
     }
     for way, wanted in ways.items():
+        if way in without:
+            continue
         samples = listen(tmp, program, tmp / "ramp.wav", way)
         left, right = ([v * 32768 for v in samples[side::2]] for side in (0, 1))
         start = next((i for i, v in enumerate(left) if v), 0)
@@ -94,6 +96,11 @@ def told(tmp, program):
         if heard != list(wanted) or any(left[start + len(wanted):]) and way != "paused" or right != ([0] * len(left) if way == "left" else left):
             return f"{way}: {len(heard)} frames of {len(wanted)}"
     return None
+
+
+def sound(tmp, program):
+    """NSSound has neither balance nor speed."""
+    return told(tmp, program, "left", "slow")
 
 
 def mixed(tmp, program):

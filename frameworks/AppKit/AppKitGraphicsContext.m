@@ -203,8 +203,6 @@ void NSRectClipList(const NSRect *rects, NSInteger count) {
     CGContextRef c = current_cg();
     if (c && count > 0) CGContextClipToRects(c, rects, (size_t)count);
 }
-/* The alert sound: there is no audio output. */
-void NSBeep(void) {}
 
 /* ---- transforms ---- */
 
