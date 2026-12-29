@@ -143,6 +143,8 @@ int ca_layout_labels(const void *layout, uint32_t size, uint32_t *labels, int ro
 /* The tag, and the bitmap if that is the tag, of a layout with these labels;
  * false if there is none. */
 bool ca_name_layout(const uint32_t *labels, int count, uint32_t layout[2]);
+/* The bitmap alone; false if it cannot say what the labels do, in their order. */
+bool ca_layout_bitmap(const uint32_t *labels, int count, uint32_t *bitmap);
 void ca_stereo_gains(const void *layout, uint32_t size, uint32_t channels, float (*gains)[2]);
 uint32_t ca_aac_layout(uint32_t channels); /* the tag of AAC's own order */
 

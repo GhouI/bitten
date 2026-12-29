@@ -1,8 +1,10 @@
-/* AudioFile: the packets of a file of sound and what is known of them, from a
- * URL or through a program's own functions. Files are read, not written. */
+/* AudioFile: the packets of a file of sound and what is known of them, at a
+ * URL or through a program's own functions. Files of linear PCM are written
+ * too, and are whole after every write unless the program puts that off. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <stdbool.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -13,17 +15,21 @@
 #include "sound_file.h"
 
 enum {
-    ParamError = -50, MemFull = -108, NotOpen = -38, EndOfFile = -39, PositionError = -40, FileNotFound = -43,
+    ParamError = -50, MemFull = -108, NotOpen = -38, EndOfFile = -39, PositionError = -40, FileNotFound = -43, DiskFull = -34,
     Unspecified = FOURCC('w', 'h', 't', '?'), UnsupportedProperty = FOURCC('p', 't', 'y', '?'), BadSize = FOURCC('!', 's', 'i', 'z'),
     NoPermission = FOURCC('p', 'r', 'm', '?'), NotSupported = FOURCC('o', 'p', '?', '?'), BadPacket = FOURCC('p', 'c', 'k', '?'),
-    ReadPermission = 1,
+    ReadPermission = 1, WritePermission = 2, ReadWritePermission = 3, EraseFile = 1, DontPageAlign = 2,
 };
 typedef int32_t (*read_proc)(void *context, int64_t at, uint32_t bytes, void *to, uint32_t *got);
+typedef int32_t (*write_proc)(void *context, int64_t at, uint32_t bytes, const void *from, uint32_t *done);
 typedef int64_t (*size_proc)(void *context);
+typedef int32_t (*set_size_proc)(void *context, int64_t size);
 struct audio_file {
     struct sound_source source;
     struct sound_file sound;
     int fd; /* of a file that was opened here, or -1 */
+    bool made, page;         /* its header is ours, and has room to change */
+    bool deferred, unsaid;   /* sizes are written at the end, and are not yet */
 };
 
 static int32_t read_descriptor(void *context, int64_t at, uint32_t bytes, void *to, uint32_t *got) {
@@ -34,54 +40,193 @@ static int32_t read_descriptor(void *context, int64_t at, uint32_t bytes, void *
     *got = n > 0 ? (uint32_t)n : 0;
     return n < 0 ? Unspecified : 0;
 }
+static int32_t write_descriptor(void *context, int64_t at, uint32_t bytes, const void *from, uint32_t *done) {
+    const struct audio_file *f = context;
+    ssize_t n;
+    do n = pwrite(f->fd, from, bytes, at);
+    while (n < 0 && errno == EINTR);
+    *done = n > 0 ? (uint32_t)n : 0;
+    return n >= 0 ? 0 : errno == ENOSPC || errno == EDQUOT ? DiskFull : Unspecified;
+}
+static int32_t say_sizes(struct audio_file *f) {
+    int32_t status = f->unsaid ? sound_write_sizes(&f->source, &f->sound) : 0;
+    if (!status) f->unsaid = false;
+    return status;
+}
 int32_t d_AudioFileClose(struct audio_file *f) {
     if (!f) return ParamError;
+    int32_t status = say_sizes(f);
     sound_file_free(&f->sound);
-    if (f->fd >= 0) close(f->fd);
+    if (f->fd >= 0 && close(f->fd) && errno != EINTR && !status) status = errno == ENOSPC || errno == EDQUOT ? DiskFull : Unspecified;
     free(f);
-    return 0;
+    return status;
 }
 DX_FN(AudioFileClose);
+static int32_t d_AudioFileOptimize(struct audio_file *f) { /* the sound is in one piece as it is */
+    return !f ? ParamError : f->source.write ? say_sizes(f) : NoPermission;
+}
+DX_FN(AudioFileOptimize);
 static int32_t opened(struct audio_file *f, struct audio_file **out) {
     int32_t status = sound_file_open(&f->source, &f->sound);
+    if (!status && !f->sound.size_at && f->source.write) { /* a kind of file that is only read */
+        f->source.write = NULL;
+        if (f->fd >= 0) status = NotSupported; /* which was asked for; functions are only there */
+    }
     if (status) d_AudioFileClose(f);
     else *out = f;
     return status;
 }
-int32_t d_AudioFileOpenURL(const void *url, int8_t permissions, uint32_t hint, struct audio_file **out) {
-    (void)hint; /* what is in the file says it better */
+/* The file at a URL, not yet looked into. */
+static int32_t at_url(const void *url, int flags, struct audio_file **out) {
     Boolean (*path_of)(const void *, Boolean, uint8_t *, CFIndex) = dx_registry_lookup("_CFURLGetFileSystemRepresentation");
     char path[4096], mapped[4096];
     struct stat st;
-    if (!out) return ParamError;
-    *out = NULL;
     if (!url || !path_of(url, 1, (uint8_t *)path, sizeof path)) return ParamError;
-    if (permissions != ReadPermission) return NotSupported;
-    int fd = open(dx_path(path, mapped, sizeof mapped), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return errno == ENOENT || errno == ENOTDIR ? FileNotFound : errno == EACCES || errno == EPERM ? NoPermission : Unspecified;
+    int fd = open(dx_path(path, mapped, sizeof mapped), flags | O_CLOEXEC, 0666);
+    if (fd < 0) return errno == ENOENT || errno == ENOTDIR ? FileNotFound : errno == EACCES || errno == EPERM || errno == EROFS || errno == EEXIST ? NoPermission :
+                       errno == ENOSPC || errno == EDQUOT ? DiskFull : Unspecified;
     struct audio_file *f = fstat(fd, &st) || !S_ISREG(st.st_mode) ? NULL : calloc(1, sizeof *f);
     if (!f) {
         close(fd);
         return Unspecified;
     }
     f->fd = fd;
-    f->source = (struct sound_source){read_descriptor, f, st.st_size};
-    return opened(f, out);
+    f->source = (struct sound_source){read_descriptor, f, st.st_size, (flags & O_ACCMODE) == O_RDONLY ? NULL : write_descriptor};
+    *out = f;
+    return 0;
+}
+int32_t d_AudioFileOpenURL(const void *url, int8_t permissions, uint32_t hint, struct audio_file **out) {
+    (void)hint; /* what is in the file says it better */
+    struct audio_file *f;
+    if (!out) return ParamError;
+    *out = NULL;
+    if (permissions < ReadPermission || permissions > ReadWritePermission) return ParamError;
+    int32_t status = at_url(url, permissions == ReadPermission ? O_RDONLY : O_RDWR, &f);
+    return status ? status : opened(f, out);
 }
 DX_FN(AudioFileOpenURL);
-static int32_t d_AudioFileOpenWithCallbacks(void *context, read_proc read, void *write, size_proc size, void *set_size, uint32_t hint,
+static int32_t d_AudioFileOpenWithCallbacks(void *context, read_proc read, write_proc write, size_proc size, set_size_proc set_size, uint32_t hint,
                                             struct audio_file **out) {
-    (void)write; (void)set_size; (void)hint;
+    (void)set_size; (void)hint;
     if (!out) return ParamError;
     *out = NULL;
     if (!read || !size) return ParamError;
     struct audio_file *f = calloc(1, sizeof *f);
     if (!f) return MemFull;
     f->fd = -1;
-    f->source = (struct sound_source){read, context, size(context)};
+    f->source = (struct sound_source){read, context, size(context), write};
     return opened(f, out);
 }
 DX_FN(AudioFileOpenWithCallbacks);
+
+/* ---- writing ------------------------------------------------------------------------- */
+
+static int32_t read_header(void *context, int64_t at, uint32_t bytes, void *to, uint32_t *got) {
+    const struct sound_header *h = context;
+    *got = at < h->size ? (h->size - (uint32_t)at < bytes ? h->size - (uint32_t)at : bytes) : 0;
+    memcpy(to, h->bytes + at, *got);
+    return 0;
+}
+/* Gives a file its header, before the samples it has. What is known of the
+ * file is read from there, as it will be by others. */
+static int32_t put_header(struct audio_file *f, struct sound_header *h) {
+    struct sound_file is;
+    uint32_t done;
+    int32_t status = sound_file_open(&(struct sound_source){read_header, h, h->size, NULL}, &is);
+    if (status) return status;
+    if (f->sound.bytes && is.start != f->sound.start) return NotSupported; /* they would have to move */
+    if ((status = sound_write(&f->source, 0, h->size, h->bytes, &done))) return status;
+    is.bytes = f->sound.bytes;
+    is.packets = is.frames = f->sound.packets;
+    f->sound = is;
+    f->unsaid = true;
+    return f->deferred ? 0 : say_sizes(f);
+}
+static int32_t d_AudioFileCreateWithURL(const void *url, uint32_t type, const AudioStreamBasicDescription *format, uint32_t flags, struct audio_file **out) {
+    struct sound_header h;
+    struct audio_file *f;
+    if (!out) return ParamError;
+    *out = NULL;
+    if (!format) return ParamError;
+    /* nothing is erased for what cannot be written */
+    int32_t status = sound_header_make(&h, type, format, NULL, 0, !(flags & DontPageAlign));
+    if (!status) status = at_url(url, O_RDWR | O_CREAT | (flags & EraseFile ? 0 : O_EXCL), &f);
+    if (status) return status;
+    f->made = true;
+    f->page = !(flags & DontPageAlign);
+    status = ftruncate(f->fd, 0) ? Unspecified : put_header(f, &h);
+    if (status) d_AudioFileClose(f);
+    else *out = f;
+    return status;
+}
+DX_FN(AudioFileCreateWithURL);
+static int32_t d_AudioFileInitializeWithCallbacks(void *context, read_proc read, write_proc write, size_proc size, set_size_proc set_size, uint32_t type,
+                                                  const AudioStreamBasicDescription *format, uint32_t flags, struct audio_file **out) {
+    struct sound_header h;
+    if (!out) return ParamError;
+    *out = NULL;
+    if (!read || !write || !size || !set_size || !format) return ParamError;
+    int32_t status = sound_header_make(&h, type, format, NULL, 0, !(flags & DontPageAlign));
+    if (status) return status;
+    struct audio_file *f = calloc(1, sizeof *f);
+    if (!f) return MemFull;
+    *f = (struct audio_file){.source = {read, context, 0, write}, .fd = -1, .made = true, .page = !(flags & DontPageAlign)};
+    if (!(status = set_size(context, 0))) status = put_header(f, &h);
+    if (status) d_AudioFileClose(f);
+    else *out = f;
+    return status;
+}
+DX_FN(AudioFileInitializeWithCallbacks);
+
+/* Samples over those that are there or right after them; *bytes are those that
+ * were written. */
+static int32_t put(struct audio_file *f, int64_t at, uint32_t *bytes, const void *from) {
+    struct sound_file *s = &f->sound;
+    const uint32_t want = *bytes;
+    *bytes = 0;
+    if (!f->source.write) return NoPermission;
+    if (at < 0 || at > s->bytes) return PositionError;
+    if (at + want > s->bytes) {
+        if (!s->last) return NotSupported; /* what comes after them would be lost */
+        if (!sound_has_room(s, at + want)) return PositionError;
+    }
+    int32_t status = sound_write(&f->source, s->start + at, want, from, bytes), said = 0;
+    if (at + *bytes > s->bytes) {
+        s->bytes = at + *bytes;
+        s->packets = s->frames = s->bytes / s->largest;
+        f->unsaid = true;
+        if (!f->deferred) said = say_sizes(f);
+    }
+    return status ? status : said;
+}
+static int32_t d_AudioFileWriteBytes(struct audio_file *f, Boolean cache, int64_t at, uint32_t *bytes, const void *from) {
+    (void)cache;
+    if (!f || !bytes || !from) return ParamError;
+    return put(f, at, bytes, from);
+}
+DX_FN(AudioFileWriteBytes);
+int32_t d_AudioFileWritePackets(struct audio_file *f, Boolean cache, uint32_t bytes, const struct ca_packet *descriptions, int64_t first, uint32_t *packets,
+                                const void *from) {
+    (void)cache; (void)descriptions; /* packets of PCM are all alike */
+    if (!f || !packets || !from) return ParamError;
+    const uint32_t want = *packets, each = f->sound.largest;
+    *packets = 0;
+    if (!f->source.write) return NoPermission;
+    if (first < 0 || first > f->sound.packets) return BadPacket;
+    if ((uint64_t)want * each > bytes) return ParamError;
+    bytes = want * each;
+    int32_t status = put(f, first * each, &bytes, from);
+    *packets = bytes / each;
+    return status;
+}
+DX_FN(AudioFileWritePackets);
+/* The speakers the channels are for. */
+static int32_t set_layout(struct audio_file *f, const void *layout, uint32_t size) {
+    struct sound_header h;
+    if (!f->made) return NotSupported;
+    int32_t status = sound_header_make(&h, f->sound.type, &f->sound.format, layout, size, f->page);
+    return status ? status : put_header(f, &h);
+}
 
 /* ---- reading ------------------------------------------------------------------------- */
 
@@ -218,6 +363,7 @@ static int32_t property(const struct audio_file *f, uint32_t id, bool make, unio
         *size = sizeof v->item;
         return 0;
     case FOURCC('o', 'p', 't', 'm'): v->number = 1; return 0; /* the sound is in one piece */
+    case FOURCC('d', 's', 'z', 'u'): v->number = f->deferred; return 0;
     case FOURCC('m', 'g', 'i', 'c'): *data = s->cookie; *size = s->cookie_size; return s->cookie ? 0 : UnsupportedProperty;
     case FOURCC('c', 'm', 'a', 'p'): *data = s->layout; *size = sizeof s->layout; return s->layout[0] ? 0 : UnsupportedProperty;
     case FOURCC('b', 'c', 'n', 't'): v->large = s->bytes; break;
@@ -281,7 +427,7 @@ int32_t d_AudioFileGetPropertyInfo(struct audio_file *f, uint32_t id, uint32_t *
     int32_t status = property(f, id, false, &v, &data, &n);
     if (status) return status;
     if (size) *size = n;
-    if (writable) *writable = 0;
+    if (writable) *writable = f->source.write && ((id == FOURCC('c', 'm', 'a', 'p') && f->made) || id == FOURCC('d', 's', 'z', 'u'));
     return 0;
 }
 DX_FN(AudioFileGetPropertyInfo);
@@ -300,12 +446,18 @@ int32_t d_AudioFileGetProperty(struct audio_file *f, uint32_t id, uint32_t *size
 }
 DX_FN(AudioFileGetProperty);
 static int32_t d_AudioFileSetProperty(struct audio_file *f, uint32_t id, uint32_t size, const void *data) {
-    uint32_t track;
+    uint32_t number;
+    double seconds;
     if (!f || !data) return ParamError;
-    if (id != FOURCC('u', 'a', 't', 'k')) return NoPermission; /* the rest is for files that are written */
-    if (size != sizeof track) return BadSize;
-    memcpy(&track, data, sizeof track);
-    return track ? NotSupported : 0;
+    if (id != FOURCC('u', 'a', 't', 'k') && !f->source.write) return NoPermission;
+    if (id == FOURCC('c', 'm', 'a', 'p')) return set_layout(f, data, size);
+    if (id == FOURCC('r', 's', 'r', 'v')) return size == sizeof seconds ? 0 : BadSize; /* tables that PCM does not have */
+    if (id != FOURCC('u', 'a', 't', 'k') && id != FOURCC('d', 's', 'z', 'u')) return UnsupportedProperty;
+    if (size != sizeof number) return BadSize;
+    memcpy(&number, data, sizeof number);
+    if (id == FOURCC('u', 'a', 't', 'k')) return number ? NotSupported : 0;
+    f->deferred = number;
+    return number ? 0 : say_sizes(f);
 }
 DX_FN(AudioFileSetProperty);
 
@@ -342,15 +494,43 @@ static const char *list_of(const struct kind *k, uint32_t id) {
     }
     return NULL;
 }
-/* Types go into types[], in place of which *object is made for the rest;
- * *size is the value's. */
-static int32_t global(uint32_t id, uint32_t given, const void *of, bool make, uint32_t types[KINDS], const void **object, uint32_t *size) {
-    uint32_t type = 0, n = 0;
+/* The linear PCM that a type of file can be made with: how the samples are,
+ * for however many channels at whatever rate. */
+enum { MOST_FORMATS = 12 };
+static uint32_t formats_of(uint32_t type, AudioStreamBasicDescription formats[MOST_FORMATS]) {
+    uint32_t n = 0;
+    for (uint32_t bits = 8; bits <= 64; bits += bits < 32 ? 8 : 32)
+        for (uint32_t kind = 0; kind < 8; kind++) { /* the flags of real, high byte first and signed */
+            AudioStreamBasicDescription f = {44100, kAudioFormatLinearPCM, kind | kAudioFormatFlagIsPacked, bits / 8, 1, bits / 8, 1, bits, 0};
+            if ((kind & kAudioFormatFlagIsFloat && kind & kAudioFormatFlagIsSignedInt) || (bits == 8 && kind & kAudioFormatFlagIsBigEndian) || !sound_can_store(type, &f)) continue;
+            formats[n++] = (AudioStreamBasicDescription){.mFormatID = f.mFormatID, .mFormatFlags = f.mFormatFlags, .mBitsPerChannel = bits};
+        }
+    return n;
+}
+union listed { uint32_t types[KINDS]; AudioStreamBasicDescription formats[MOST_FORMATS]; };
+/* What there is a list of goes into *listed, in place of which *object is made
+ * for the rest; *size is the value's. */
+static int32_t global(uint32_t id, uint32_t given, const void *of, bool make, union listed *listed, const void **object, uint32_t *size) {
+    uint32_t type = 0, n = 0, *types = listed->types;
     *object = NULL;
     *size = sizeof *object;
     if (of && given == sizeof type) memcpy(&type, of, sizeof type);
     switch (id) {
-    case FOURCC('a', 'f', 'w', 'f'): *size = 0; return 0;
+    case FOURCC('a', 'f', 'w', 'f'):
+        for (int i = 0; i < KINDS; i++) if (formats_of(kinds[i].type, (AudioStreamBasicDescription[MOST_FORMATS]){0})) types[n++] = kinds[i].type;
+        break;
+    case FOURCC('f', 'm', 'i', 'd'):
+        for (int i = 0; i < KINDS; i++) if (kinds[i].type == type) types[n++] = type == SoundM4A || type == SoundM4B || type == SoundMPEG4 || type == SoundADTS ? FOURCC('a', 'a', 'c', ' ') : kAudioFormatLinearPCM;
+        if (!n) return SoundTypeUnknown;
+        break;
+    case FOURCC('s', 'd', 'i', 'd'): {
+        uint32_t both[2]; /* a type and a format */
+        if (!of || given != sizeof both) return BadSize;
+        memcpy(both, of, sizeof both);
+        n = both[1] == kAudioFormatLinearPCM ? formats_of(both[0], listed->formats) : 0;
+        *size = n * (uint32_t)sizeof *listed->formats;
+        return n ? 0 : SoundFormatUnknown;
+    }
     case FOURCC('a', 'f', 'r', 'f'):
         for (; n < KINDS; n++) types[n] = kinds[n].type;
         break;
@@ -384,22 +564,24 @@ static int32_t global(uint32_t id, uint32_t given, const void *of, bool make, ui
     return 0;
 }
 static int32_t d_AudioFileGetGlobalInfoSize(uint32_t id, uint32_t given, const void *of, uint32_t *size) {
-    uint32_t types[KINDS], n;
+    union listed listed;
+    uint32_t n;
     const void *object;
-    int32_t status = global(id, given, of, false, types, &object, &n);
+    int32_t status = global(id, given, of, false, &listed, &object, &n);
     if (!status && size) *size = n;
     return status;
 }
 DX_FN(AudioFileGetGlobalInfoSize);
 static int32_t d_AudioFileGetGlobalInfo(uint32_t id, uint32_t given, const void *of, uint32_t *size, void *out) {
-    uint32_t types[KINDS], n;
+    union listed listed;
+    uint32_t n;
     const void *object;
     if (!size || !out) return ParamError;
-    int32_t status = global(id, given, of, false, types, &object, &n);
+    int32_t status = global(id, given, of, false, &listed, &object, &n);
     if (status) return status;
     if (*size < n) return BadSize;
-    global(id, given, of, true, types, &object, &n);
-    memcpy(out, object ? (const void *)&object : types, *size = n);
+    global(id, given, of, true, &listed, &object, &n);
+    memcpy(out, object ? (const void *)&object : &listed, *size = n);
     return 0;
 }
 DX_FN(AudioFileGetGlobalInfo);

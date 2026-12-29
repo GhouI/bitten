@@ -393,10 +393,10 @@ static void refused(NSArray<NSData *> *packets, NSData *cookie, NSData *good) {
     AudioFileClose(file);
 }
 static void kinds(void) {
-    UInt32 types[16], size = 0, writable = 9, type = kAudioFileM4AType;
+    UInt32 types[16], size = 0, writable = 0, type = kAudioFileM4AType;
     CFTypeRef found = NULL;
     CHECK(!AudioFileGetGlobalInfoSize(kAudioFileGlobalInfo_ReadableTypes, 0, NULL, &size) && size == 32 && !AudioFileGetGlobalInfo(kAudioFileGlobalInfo_ReadableTypes, 0, NULL, &size, types));
-    CHECK(types[0] == kAudioFileWAVEType && !AudioFileGetGlobalInfoSize(kAudioFileGlobalInfo_WritableTypes, 0, NULL, &writable) && !writable);
+    CHECK(types[0] == kAudioFileWAVEType && !AudioFileGetGlobalInfoSize(kAudioFileGlobalInfo_WritableTypes, 0, NULL, &writable) && writable);
     size = sizeof found;
     CHECK(!AudioFileGetGlobalInfo(kAudioFileGlobalInfo_AllExtensions, 0, NULL, &size, &found));
     NSArray *all = (__bridge_transfer id)found;
