@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""What AVPlayer plays reaches the sound server whole, from the first frame to
+"""What AVPlayer and AVAudioPlayer play reaches the sound server whole, from the first frame to
 the last, decoded if it was compressed. The server is a library of our own in the place of libpulse-simple,
 which takes sound in pieces as a device does and writes it to a file."""
 import array
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -26,7 +27,7 @@ void *pa_simple_new(const char *server, const char *name, int direction, const c
                     const struct { int format; uint32_t rate; uint8_t channels; } *spec, const void *map, const void *attr, int *error) {
     if (direction != 1) return NULL;
     struct stream *s = calloc(1, sizeof *s);
-    s->file = fopen(getenv("HEARD"), "wb");
+    s->file = fopen(getenv("HEARD"), "ab");
     s->bytes_per_second = spec->rate * spec->channels * 4.0;
     s->began = now();
     return s;
@@ -46,9 +47,10 @@ void pa_simple_free(struct stream *s) { fclose(s->file); free(s); }
 FRAMES = 24000  # half a second
 
 
-def listen(tmp, program, what):
+def listen(tmp, program, *what):
     """The samples that arrive, left and right in turn."""
-    subprocess.run([*program, "heard", what], check=True, timeout=60,
+    (tmp / "heard").unlink(missing_ok=True)
+    subprocess.run([*program, "heard", *what], check=True, timeout=60,
                    env={**{k: v for k, v in os.environ.items() if k != "BITTEN_AUDIO_NULL"}, "LD_LIBRARY_PATH": str(tmp), "HEARD": str(tmp / "heard")})
     return array.array("f", (tmp / "heard").read_bytes())
 
@@ -74,6 +76,37 @@ def changed(tmp, program):
     return None
 
 
+def told(tmp, program):
+    """What an AVAudioPlayer that is told more does not do to the ramp, frame by frame."""
+    ramp = range(1, FRAMES + 1)
+    ways = {
+        "twice": [*ramp, *ramp], "half": [v / 2 for v in ramp], "later": ramp[FRAMES // 2:], "left": ramp, "paused": ramp,
+        "slow": [min(v / 2 + 1, FRAMES) for v in range(2 * FRAMES)],
+    }
+    for way, wanted in ways.items():
+        samples = listen(tmp, program, tmp / "ramp.wav", way)
+        left, right = ([v * 32768 for v in samples[side::2]] for side in (0, 1))
+        start = next((i for i, v in enumerate(left) if v), 0)
+        # while it is paused there is nothing; otherwise all of it comes in one piece
+        heard = [v for v in left if v] if way == "paused" else left[start:start + len(wanted)]
+        if heard != list(wanted) or any(left[start + len(wanted):]) and way != "paused" or right != ([0] * len(left) if way == "left" else left):
+            return f"{way}: {len(heard)} frames of {len(wanted)}"
+    return None
+
+
+def mixed(tmp, program):
+    """Six channels in two: the middle and the sides at half their power, no bass."""
+    level = [1000, 2000, 4000, 8000, 3000, 5000]
+    data = struct.pack("<6h", *level) * 4800
+    form = struct.pack("<HHIIHHHHIH14s", 0xFFFE, 6, 48000, 48000 * 12, 12, 16, 22, 16, 0x3F, 1, bytes.fromhex("000000001000800000aa00389b71"))
+    (tmp / "six.wav").write_bytes(b"RIFF" + struct.pack("<I", 36 + 24 + len(data)) + b"WAVEfmt " + struct.pack("<I", len(form)) + form + b"data" + struct.pack("<I", len(data)) + data)
+    samples = [v * 32768 for v in listen(tmp, program, tmp / "six.wav")]
+    sound = [pair for pair in zip(samples[::2], samples[1::2]) if any(pair)]
+    wanted = [level[0] + (level[2] + level[4]) * 0.5 ** 0.5, level[1] + (level[2] + level[5]) * 0.5 ** 0.5]
+    good = len(sound) == 4800 and all(abs(a - b) < 0.01 for pair in sound for a, b in zip(pair, wanted))
+    return None if good else f"six channels: {len(sound)} frames of {sound[:1]}, not {wanted}"
+
+
 def main():
     mrun = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as folder:
@@ -83,7 +116,7 @@ def main():
         with wave.open(str(tmp / "ramp.wav"), "wb") as file:
             file.setparams((2, 2, 48000, FRAMES, "NONE", ""))
             file.writeframes(array.array("h", [v for i in range(FRAMES) for v in (i + 1, i + 1)]).tobytes())
-        for check, program in (lost, "avfoundation_sound"), (changed, "avfoundation_aac"):
+        for check, program in (lost, "avfoundation_sound"), (changed, "avfoundation_aac"), *((c, "audio_player") for c in (lost, changed, told, mixed)):
             for _ in range(3):  # a machine that stops for a moment makes sound jump
                 wrong = check(tmp, [mrun, mrun.parent / "tests/media" / program])
                 if not wrong:
