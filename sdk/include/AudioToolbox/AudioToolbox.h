@@ -1,7 +1,7 @@
 /* bitten SDK: files of sound (src/frameworks/coreaudio/audio_file.c and
  * ext_audio_file.c), queues that play (audio_queue.c) and system sounds
  * (system_sound.c). WAVE, AIFF, CAF (linear PCM), MPEG-4 (AAC-LC) and ADTS
- * files are read; none are written. */
+ * files are read; WAVE files are written. */
 #ifndef BITTEN_AUDIOTOOLBOX_H
 #define BITTEN_AUDIOTOOLBOX_H
 #include <CoreAudio/CoreAudioTypes.h>
@@ -17,7 +17,9 @@ extern "C" {
 typedef struct OpaqueAudioFileID *AudioFileID;
 typedef UInt32 AudioFileTypeID, AudioFilePropertyID;
 typedef int8_t AudioFilePermissions;
+typedef UInt32 AudioFileFlags;
 enum { kAudioFileReadPermission = 1, kAudioFileWritePermission = 2, kAudioFileReadWritePermission = 3 };
+enum { kAudioFileFlags_EraseFile = 1, kAudioFileFlags_DontPageAlignAudioData = 2 };
 enum {
     kAudioFileWAVEType = 'WAVE', kAudioFileAIFFType = 'AIFF', kAudioFileAIFCType = 'AIFC', kAudioFileCAFType = 'caff', kAudioFileM4AType = 'm4af', kAudioFileM4BType = 'm4bf', kAudioFileMPEG4Type = 'mp4f', kAudioFileAAC_ADTSType = 'adts',
 };
@@ -35,6 +37,7 @@ enum {
     kAudioFilePropertyPacketToByte = 'pkby', kAudioFilePropertyByteToPacket = 'bypk', kAudioFilePropertyInfoDictionary = 'info',
     kAudioFilePropertyPacketTableInfo = 'pnfo', kAudioFilePropertyEstimatedDuration = 'edur', kAudioFilePropertyBitRate = 'brat',
     kAudioFilePropertySourceBitDepth = 'sbtd', kAudioFilePropertyAudioTrackCount = 'atct', kAudioFilePropertyUseAudioTrack = 'uatk',
+    kAudioFilePropertyDeferSizeUpdates = 'dszu', kAudioFilePropertyReserveDuration = 'rsrv',
 };
 #define kAFInfoDictionary_ApproximateDurationInSeconds "approximate duration in seconds"
 typedef struct { AudioStreamBasicDescription mASBD; UInt32 mChannelLayoutTag; } AudioFormatListItem;
@@ -49,7 +52,14 @@ typedef OSStatus (*AudioFile_SetSizeProc)(void *context, int64_t size);
 OSStatus AudioFileOpenURL(CFURLRef url, AudioFilePermissions permissions, AudioFileTypeID hint, AudioFileID _Nullable *_Nonnull out);
 OSStatus AudioFileOpenWithCallbacks(void *_Nullable context, AudioFile_ReadProc read, AudioFile_WriteProc _Nullable write, AudioFile_GetSizeProc size,
                                     AudioFile_SetSizeProc _Nullable setSize, AudioFileTypeID hint, AudioFileID _Nullable *_Nonnull out);
+OSStatus AudioFileCreateWithURL(CFURLRef url, AudioFileTypeID type, const AudioStreamBasicDescription *format, AudioFileFlags flags, AudioFileID _Nullable *_Nonnull out);
+OSStatus AudioFileInitializeWithCallbacks(void *_Nullable context, AudioFile_ReadProc read, AudioFile_WriteProc write, AudioFile_GetSizeProc size, AudioFile_SetSizeProc setSize,
+                                          AudioFileTypeID type, const AudioStreamBasicDescription *format, AudioFileFlags flags, AudioFileID _Nullable *_Nonnull out);
+OSStatus AudioFileOptimize(AudioFileID file);
 OSStatus AudioFileClose(AudioFileID file);
+OSStatus AudioFileWriteBytes(AudioFileID file, Boolean cache, int64_t start, UInt32 *bytes, const void *buffer);
+OSStatus AudioFileWritePackets(AudioFileID file, Boolean cache, UInt32 bytes, const AudioStreamPacketDescription *_Nullable descriptions, int64_t start,
+                               UInt32 *packets, const void *buffer);
 OSStatus AudioFileReadBytes(AudioFileID file, Boolean cache, int64_t start, UInt32 *bytes, void *buffer);
 OSStatus AudioFileReadPacketData(AudioFileID file, Boolean cache, UInt32 *bytes, AudioStreamPacketDescription *_Nullable descriptions, int64_t start,
                                  UInt32 *packets, void *buffer);
@@ -64,7 +74,9 @@ enum {
     kAudioFileGlobalInfo_AllExtensions = 'alxt', kAudioFileGlobalInfo_AllUTIs = 'auti', kAudioFileGlobalInfo_AllMIMETypes = 'amim',
     kAudioFileGlobalInfo_ExtensionsForType = 'fext', kAudioFileGlobalInfo_UTIsForType = 'futi', kAudioFileGlobalInfo_MIMETypesForType = 'fmim',
     kAudioFileGlobalInfo_TypesForExtension = 'text', kAudioFileGlobalInfo_TypesForUTI = 'tuti', kAudioFileGlobalInfo_TypesForMIMEType = 'tmim',
+    kAudioFileGlobalInfo_AvailableFormatIDs = 'fmid', kAudioFileGlobalInfo_AvailableStreamDescriptionsForFormat = 'sdid',
 };
+typedef struct { AudioFileTypeID mFileType; UInt32 mFormatID; } AudioFileTypeAndFormatID;
 OSStatus AudioFileGetGlobalInfoSize(AudioFilePropertyID property, UInt32 specifierSize, const void *_Nullable specifier, UInt32 *size);
 OSStatus AudioFileGetGlobalInfo(AudioFilePropertyID property, UInt32 specifierSize, const void *_Nullable specifier, UInt32 *size, void *out);
 

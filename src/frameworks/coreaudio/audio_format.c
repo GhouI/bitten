@@ -30,8 +30,16 @@ static int layout_labels(uint32_t tag, uint8_t labels[32]) {
         }
     return -1;
 }
+bool ca_layout_bitmap(const uint32_t *labels, int count, uint32_t *bitmap) {
+    *bitmap = 0;
+    for (int i = 0; i < count; i++) {
+        const uint32_t bit = labels[i] - 1;
+        if (bit > 17 || *bitmap >> bit) return false; /* it has no bit, or comes after one that is higher */
+        *bitmap |= 1u << bit;
+    }
+    return count > 0;
+}
 bool ca_name_layout(const uint32_t *labels, int count, uint32_t layout[2]) {
-    uint32_t bitmap = 0;
     for (uint32_t kind = 100; count > 0 && count <= 8 && kind <= 128; kind++) {
         uint8_t has[32];
         int same = 0;
@@ -42,14 +50,11 @@ bool ca_name_layout(const uint32_t *labels, int count, uint32_t layout[2]) {
         layout[1] = 0;
         return true;
     }
-    for (int i = 0; i < count; i++) {
-        const uint32_t bit = labels[i] - 1;
-        if (bit > 17 || bitmap >> bit) return false; /* it has no bit, or comes after one that is higher */
-        bitmap |= 1u << bit;
-    }
+    uint32_t bitmap;
+    if (!ca_layout_bitmap(labels, count, &bitmap)) return false;
     layout[0] = 1 << 16;
     layout[1] = bitmap;
-    return count > 0;
+    return true;
 }
 uint32_t ca_aac_layout(uint32_t channels) {
     static const uint8_t kinds[9] = {0, 100, 101, 114, 116, 120, 124, 0, 127}; /* mono, stereo, MPEG 3.0 B, 4.0 B, 5.0 D, 5.1 D, 7.1 B */

@@ -645,13 +645,15 @@ check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(T
 	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS) check-window-order)
 
 # Each builds Mach-O files of its own and runs them.
-LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries check-heard check-plugins
+LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries check-heard check-sound-files check-plugins
 check-export-trie: SCRIPT := export_trie.py
 check-dlopen: SCRIPT := dlopen_paths.py
 check-classic-relocs: SCRIPT := classic_relocs.py
 check-secure-transport: SCRIPT := secure_transport.py
 check-host-libraries: SCRIPT := host_libraries.py
 check-heard: SCRIPT := heard.py
+check-sound-files: SCRIPT := sound_files.py
+check-sound-files: $(BUILD)/tests/media/sound_written
 check-plugins: SCRIPT := plugins.py
 check-plugins: $(FRAMEWORKS)
 check-heard: $(BUILD)/tests/media/avfoundation_sound $(BUILD)/tests/media/avfoundation_aac $(BUILD)/tests/media/audio_player $(BUILD)/tests/media/audio_queue \

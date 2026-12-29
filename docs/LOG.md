@@ -8921,3 +8921,27 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   types name AIFF, AIFF-C and CAF. Uniform types know their extensions, and
   Swift has `UTType.aiff`. CoreServices' table, which is generated, had missed
   `com.apple.internet-location` too.
+
+## 2026-12-29: AudioFile writes WAVE files (PR: sound-write)
+
+- `AudioFileCreateWithURL`, `AudioFileInitializeWithCallbacks`,
+  `AudioFileWritePackets`, `AudioFileWriteBytes` and `AudioFileOptimize` make
+  WAVE files of linear PCM: 8, 16, 24 and 32-bit integers and 32 and 64-bit
+  floats, for any number of channels. A file opened for writing goes on where it
+  ended. `sound_write.c` makes the start of a file; what AudioFile then knows of
+  it is read back from there by `sound_file.c`.
+- The samples start at 4096, after a `FLLR` chunk as a Mac writes it, unless
+  `kAudioFileFlags_DontPageAlignAudioData` says otherwise. More than two
+  channels, or a layout, make the format extensible; an order of channels that
+  WAVE cannot say is refused.
+- Sizes are said after each write, so a program that dies leaves a file that can
+  be read. `kAudioFilePropertyDeferSizeUpdates` puts it off to the end.
+- A file that is there is erased only when the program says so, and only once
+  its type and format are known to be good. Samples before another chunk can be
+  changed, but there can be no more of them. At 4 GB, which is as much as the
+  sizes can say, writes fail and what is there stays good.
+- Tests: `tests/media/sound_written`; `check-sound-files` has Python's `wave`
+  module decode the files, and ffmpeg where there is one.
+- Known: not compared with a Mac: whether size updates are put off unless the
+  program says so there, and which error a file that exists gives (`prm?` here).
+  The info dictionary and other chunks are not written.

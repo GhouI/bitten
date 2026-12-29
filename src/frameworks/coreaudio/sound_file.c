@@ -52,9 +52,12 @@ static int32_t read_wave(const struct sound_source *in, struct sound_file *f) {
             f->largest = f->format.mBytesPerFrame;
             f->type = SoundWAVE;
             f->tracks = 1;
+            f->size_at = at + 4;
+            f->last = n + (n & 1) >= room;
             return 0;
         }
         if (n > room) return SoundDamaged;
+        if (!memcmp(head, "fact", 4) && n >= 4) f->count_at = at + 8;
         if (!memcmp(head, "fmt ", 4) && n >= 16) {
             uint8_t is[FORMAT] = {0};
             if (!read_all(in, at + 8, n < FORMAT ? (uint32_t)n : FORMAT, is)) return SoundDamaged;
