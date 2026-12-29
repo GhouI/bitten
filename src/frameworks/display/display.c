@@ -497,6 +497,10 @@ static void start_server(void) {
  *   - BITTEN_DISPLAY=auto (or unset when BITTEN_DISPLAY_PORT is not set)
  *     auto-detects a live Wayland compositor ($WAYLAND_DISPLAY), then X11
  *     ($DISPLAY), and otherwise falls back to the browser page. */
+static bool on_x11;
+static bool picks_itself(const char *which) {
+    return (!which || !*which || !strcmp(which, "auto")) && !getenv("BITTEN_DISPLAY_PORT");
+}
 static void start_display(void) {
     event_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     const char *which = getenv("BITTEN_DISPLAY");
@@ -506,16 +510,16 @@ static void start_display(void) {
             dx_log(0, "display: no Wayland compositor at %s; using the browser page",
                    getenv("WAYLAND_DISPLAY") ?: "(WAYLAND_DISPLAY unset)");
         } else if (which && !strcmp(which, "x11")) {
-            if (display_x11_start()) return;
+            if ((on_x11 = display_x11_start())) return;
             dx_log(0, "display: no X11 display at %s; using the browser page",
                    getenv("DISPLAY") ?: "(DISPLAY unset)");
         } else if (which && !strcmp(which, "web")) {
             /* explicit browser page */
-        } else if ((!which || !*which || !strcmp(which, "auto")) && !getenv("BITTEN_DISPLAY_PORT")) {
+        } else if (picks_itself(which)) {
             const char *wl = getenv("WAYLAND_DISPLAY");
             if (wl && *wl && display_wayland_start()) return;
             const char *x11 = getenv("DISPLAY");
-            if (x11 && *x11 && display_x11_start()) return;
+            if (x11 && *x11 && (on_x11 = display_x11_start())) return;
         }
     }
     start_server();
@@ -537,6 +541,26 @@ int bitten_display_listen(int port) {
     return bitten_display_start();
 }
 DX_EXPORT("_bitten_display_listen", bitten_display_listen);
+
+/* The size of the screen windows are shown on: what BITTEN_SCREEN=WxH says,
+ * else the X11 screen's, else 1440x900. Programs place windows by it before
+ * the first one is shown, so it is known without starting the display. */
+void bitten_display_screen(double *width, double *height) {
+    *width = 1440;
+    *height = 900;
+    const char *said = getenv("BITTEN_SCREEN"), *which = getenv("BITTEN_DISPLAY");
+    double w = 0, h = 0;
+    if (said && sscanf(said, "%lfx%lf", &w, &h) == 2 && w > 0 && h > 0) {
+        *width = w;
+        *height = h;
+        return;
+    }
+    const char *wl = getenv("WAYLAND_DISPLAY"), *x11 = getenv("DISPLAY");
+    if (on_x11 || (requested_port < 0 && x11 && *x11 &&
+                   (which && !strcmp(which, "x11") ? true : picks_itself(which) && !(wl && *wl))))
+        display_x11_screen(width, height);
+}
+DX_EXPORT("_bitten_display_screen", bitten_display_screen);
 
 int bitten_display_port(void) { return server_port; }
 DX_EXPORT("_bitten_display_port", bitten_display_port);

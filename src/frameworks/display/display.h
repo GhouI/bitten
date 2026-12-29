@@ -53,6 +53,8 @@ void display_push_event(const struct bitten_display_event *e);
 /* Show the windows as X11 windows on $DISPLAY; false when that is not
  * possible (no libX11, no server), and the browser page is used instead. */
 bool display_x11_start(void);
+/* The size of its screen, before or after it has started. */
+bool display_x11_screen(double *width, double *height);
 /* Readable when the X11 viewer should look at the windows again; -1 when none. */
 extern int display_x11_wake_fd;
 

@@ -438,7 +438,7 @@ PASS(NSFont *, font, font, setFont)
 - (NSSize)cellSizeForBounds:(NSRect)bounds {
     NSButton *b = owner_of(self, [NSButton class]);
     if (!b) return [super cellSizeForBounds:bounds];
-    NSSize s = b.intrinsicContentSize;
+    NSSize s = b.fittingSize;
     return NSMakeSize(ceil(MIN(s.width, bounds.size.width)), ceil(MIN(s.height, bounds.size.height)));
 }
 @synthesize alternateTitle = _alternateTitle,
@@ -632,11 +632,8 @@ PASS(NSFont *, font, font, setFont)
     if (self.isTransparent || self._bn_isCheck) return;
     if (self._bn_themed == BNThemedDisclosure && [self _bn_drawThemed:BNThemedDisclosure inFrame:frame]) return;
     if (!self.isBordered) return;
-    /* A push button's frame leaves room around its bezel, which has one height
-     * for each control size; toolkits place their labels by that. */
-    CGFloat height = self.controlSize == NSControlSizeSmall ? 19 : self.controlSize == NSControlSizeMini ? 16 : 22;
-    if (self.bezelStyle == NSBezelStylePush && frame.size.height > height + 6)
-        frame = NSInsetRect(frame, 6, (frame.size.height - height) / 2);
+    if (self.bezelStyle == NSBezelStylePush)
+        frame = bn_bezel_rect(frame, bn_push_insets(self.controlSize), bn_push_height(self.controlSize), controlView.isFlipped);
     NSColor *face = _backgroundColor ?: self._bn_isAccented ? NSColor.controlAccentColor : NSColor.controlColor;
     if (self.isHighlighted) face = [face blendedColorWithFraction:0.15 ofColor:NSColor.blackColor];
     [face setFill];

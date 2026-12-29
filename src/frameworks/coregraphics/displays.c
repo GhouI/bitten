@@ -1,19 +1,15 @@
 /* CoreGraphics: displays, their modes, capture and cursor calls: what games
- * use to take over the screen. There is one display, in one mode, of the size
- * BITTEN_SCREEN gives. */
-#include <stdio.h>
+ * use to take over the screen. There is one display, in one mode. */
 #include <stdlib.h>
 
 #include "cg.h"
 
+void bitten_display_screen(double *width, double *height); /* display.c */
 static void screen_dims(int *w, int *h) {
-    *w = 1440;
-    *h = 900;
-    const char *env = getenv("BITTEN_SCREEN");
-    if (env) {
-        int a = 0, b = 0;
-        if (sscanf(env, "%dx%d", &a, &b) == 2 && a > 0 && b > 0) { *w = a; *h = b; }
-    }
+    double width, height;
+    bitten_display_screen(&width, &height);
+    *w = (int)width;
+    *h = (int)height;
 }
 
 static uint32_t d_CGMainDisplayID(void) { return 1; }

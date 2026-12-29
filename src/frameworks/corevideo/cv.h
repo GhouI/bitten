@@ -48,6 +48,7 @@ struct cv_format {
     uint8_t align; /* bytes per row are a multiple of this, at least */
 };
 const struct cv_format *cv_format(uint32_t code);
+const struct cv_format *cv_format_at(size_t i); /* NULL past the last */
 
 struct cv_plane {
     uint8_t *base;
@@ -64,6 +65,7 @@ struct cv_pixel_buffer {
     size_t data_size, extended[4]; /* left, right, top, bottom */
     struct cf_dict *attributes;
     void *memory; /* owned storage, or NULL */
+    const void *surface; /* the IOSurface that is the storage instead, or NULL */
     void *pool;
     size_t memory_size;
     void (*release)(void); /* the client's callback, for memory it supplied */
@@ -73,6 +75,13 @@ struct cv_pixel_buffer {
 };
 int32_t d_CVPixelBufferCreate(const void *allocator, size_t width, size_t height, uint32_t code,
                               const struct cf_dict *attributes, struct cv_pixel_buffer **out);
+/* A buffer whose planes the caller fills in. */
+int32_t cv_wrap(const void *allocator, size_t width, size_t height, uint32_t code, const struct cf_dict *attributes,
+                struct cv_pixel_buffer **out);
+/* iosurface.c */
+const void *cv_surface_create(const struct cv_format *, size_t width, size_t height, const struct cv_plane *planes,
+                              const size_t *offsets, size_t size, uint8_t **memory);
+void cv_surface_lock(struct cv_pixel_buffer *, bool on, uint64_t flags);
 static inline struct cv_pixel_buffer *cv_pixel_buffer(const void *object) {
     return object && cf_is_cf(object) && d_CFGetTypeID(object) == CF_CV_PIXEL_BUFFER ? (void *)object : NULL;
 }

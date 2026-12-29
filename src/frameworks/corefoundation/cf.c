@@ -109,6 +109,7 @@ struct cf_string *d_CFCopyDescription(const void *object) {
         [CF_CM_BLOCK_BUFFER] = "CMBlockBuffer", [CF_CM_SAMPLE_BUFFER] = "CMSampleBuffer",
         [CF_CM_FORMAT] = "CMFormatDescription", [CF_CM_SIMPLE_QUEUE] = "CMSimpleQueue",
         [CF_CM_CLOCK] = "CMClock", [CF_VT_PIXEL_TRANSFER] = "VTPixelTransferSession",
+        [CF_VT_PIXEL_ROTATION] = "VTPixelRotationSession",
     };
     char buf[64];
     if (!o) return d_CFStringCreateWithCString(NULL, "(null)", CF_UTF8);
