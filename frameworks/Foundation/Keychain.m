@@ -1,49 +1,21 @@
-/* The keychain: passwords and other items (SecItem*), kept in
- * ~/Library/Keychains/bitten.plist, which only the user can read. Every
- * program run by the user shares it. Items are attribute dictionaries under
- * the four-letter names Security's constants stand for. The data is not
- * encrypted: there is no login password here to encrypt it with. Security's
- * functions (security.c) call these. */
+/* The keychain: passwords and other items (SecItem*), which every program
+ * run by the user shares. Items are attribute dictionaries under the
+ * four-letter names Security's constants stand for, kept as a property
+ * list; the file it is in, and whether that is encrypted, is
+ * src/frameworks/security/store.c's part. Security's functions
+ * (secitem.c, keychain_classic.c) call these. */
 #import <Foundation/Foundation.h>
-#include <fcntl.h>
-#include <stdio.h>
 #include <stdlib.h>
-#include <sys/file.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
-enum { OK = 0, BAD_PARAM = -50, DUPLICATE = -25299, NOT_FOUND = -25300, IO_ERROR = -36 };
+enum { OK = 0, BAD_PARAM = -50, DUPLICATE = -25299, NOT_FOUND = -25300, IO_ERROR = -36, NOT_ALLOWED = -25308, BAD_DATA = -26275 };
 
-static NSString *store(void) { return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Keychains/bitten.plist"]; }
+struct store;
+enum { WRITES = 1, ADDS = 2, ASKS_NOTHING = 4 };
+int32_t bitten_keychain_open(const char *folder, uint32_t flags, struct store **out, CFDataRef *items, CFDataRef *older, Boolean *move);
+int32_t bitten_keychain_write(struct store *store, CFDataRef items);
+void bitten_keychain_close(struct store *store);
 
-/* Runs `work` on the items with other processes shut out, and writes them
- * back when it says so. */
-static int with_items(int (^work)(NSMutableArray<NSMutableDictionary *> *items, BOOL *changed)) {
-    NSString *path = store(), *folder = path.stringByDeletingLastPathComponent;
-    [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL];
-    int lock = open([path stringByAppendingString:@".lock"].fileSystemRepresentation, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    if (lock >= 0) flock(lock, LOCK_EX);
-    NSMutableArray *items = nil;
-    NSData *data = [NSData dataWithContentsOfFile:path];
-    if (data) items = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainers
-                                                                  format:NULL error:NULL];
-    if (![items isKindOfClass:[NSMutableArray class]]) items = [NSMutableArray array];
-    BOOL changed = NO;
-    int result = work(items, &changed);
-    if (changed) {
-        data = [NSPropertyListSerialization dataWithPropertyList:items format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
-        NSString *fresh = [path stringByAppendingFormat:@".%d", getpid()];
-        int fd = open(fresh.fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-        BOOL ok = data && fd >= 0 && write(fd, data.bytes, data.length) == (ssize_t)data.length;
-        if (fd >= 0) close(fd);
-        if (!ok || rename(fresh.fileSystemRepresentation, path.fileSystemRepresentation)) {
-            unlink(fresh.fileSystemRepresentation);
-            result = IO_ERROR;
-        }
-    }
-    if (lock >= 0) close(lock);
-    return result;
-}
+typedef NSMutableArray<NSMutableDictionary *> Items;
 
 /* The query's own switches; everything else is an attribute to match. */
 static BOOL is_attribute(NSString *key) {
@@ -78,6 +50,77 @@ static id answer(NSDictionary *item, NSDictionary *query) {
     return all;
 }
 
+static BOOL is_plain(id value) {
+    return [value isKindOfClass:[NSString class]] || [value isKindOfClass:[NSNumber class]] || [value isKindOfClass:[NSData class]] ||
+           [value isKindOfClass:[NSDate class]];
+}
+/* Whether two items cannot both be there. */
+static BOOL same_item(NSDictionary *a, NSDictionary *b) {
+    NSString *kind = a[@"class"];
+    NSArray *identity = [kind isEqual:@"genp"] ? @[ @"class", @"acct", @"svce", @"agrp" ]
+                      : [kind isEqual:@"inet"] ? @[ @"class", @"acct", @"srvr", @"ptcl", @"port", @"path", @"sdmn", @"atyp", @"agrp" ]
+                      : [kind isEqual:@"keys"] ? @[ @"class", @"klbl", @"atag", @"kcls", @"type", @"agrp" ] : @[ @"class", @"labl", @"v_Data" ];
+    for (NSString *key in identity)
+        if (a[key] != b[key] && ![a[key] isEqual:b[key]]) return NO;
+    return [a[@"sync"] boolValue] == [b[@"sync"] boolValue];
+}
+
+/* ---- the file's items ---- */
+
+static Items *items_from(CFDataRef data) {
+    if (!data || !CFDataGetLength(data)) return [NSMutableArray array];
+    id items = [NSPropertyListSerialization propertyListWithData:(__bridge NSData *)data options:NSPropertyListMutableContainers
+                                                          format:NULL error:NULL];
+    if (![items isKindOfClass:[NSMutableArray class]]) return nil;
+    for (id item in items)
+        if (![item isKindOfClass:[NSMutableDictionary class]]) return nil;
+    return items;
+}
+/* Those of a file in the clear join the encrypted ones: a bitten that knew
+ * only the former may have added to it, or the move was interrupted. Of the
+ * same item the one that was changed last stays. */
+static void merge(Items *items, Items *older) {
+    for (NSMutableDictionary *item in older) {
+        NSUInteger at = [items indexOfObjectPassingTest:^BOOL(NSMutableDictionary *other, NSUInteger i, BOOL *stop) {
+            return (item[@"ref"] && [item[@"ref"] isEqual:other[@"ref"]]) || same_item(item, other);
+        }];
+        if (at == NSNotFound) [items addObject:item];
+        else if (item[@"mdat"] && [items[at][@"mdat"] compare:item[@"mdat"]] == NSOrderedAscending) items[at] = item;
+    }
+}
+/* Runs `work` on the items with other programs shut out, and writes them
+ * back when it says so. */
+static int with_items(NSDictionary *query, uint32_t flags, int (^work)(Items *items, BOOL *changed)) {
+    NSString *folder = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Keychains"];
+    id ui = query[@"u_AuthUI"];
+    BOOL skips = [ui isEqual:@"u_AuthUIS"];
+    if (skips || [ui isEqual:@"u_AuthUIF"] || [query[@"u_NoAuthUI"] boolValue]) flags |= ASKS_NOTHING;
+    if (flags & ADDS) [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL];
+    struct store *store = NULL;
+    CFDataRef data = NULL, more = NULL;
+    Boolean move = NO;
+    int result = bitten_keychain_open(folder.fileSystemRepresentation, flags, &store, &data, &more, &move);
+    if (result) return result == NOT_ALLOWED && skips ? NOT_FOUND : result;
+    Items *items = items_from(data), *older = items_from(more);
+    if (data) CFRelease(data);
+    if (more) CFRelease(more);
+    if (!items || !older) {
+        NSLog(@"The keychain in %@ is damaged. It is left as it is.", folder);
+        bitten_keychain_close(store);
+        return BAD_DATA;
+    }
+    merge(items, older);
+    BOOL changed = NO;
+    result = work(items, &changed);
+    if (changed || move) {
+        NSData *whole = [NSPropertyListSerialization dataWithPropertyList:items format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+        int written = whole ? bitten_keychain_write(store, (__bridge CFDataRef)whole) : IO_ERROR;
+        if (changed && written) result = written; /* a move is tried again next time */
+    }
+    bitten_keychain_close(store);
+    return result;
+}
+
 int32_t _BNSecItemCopyMatching(CFDictionaryRef q, CFTypeRef *result) {
     NSDictionary *query = (__bridge NSDictionary *)q;
     if (result) *result = NULL;
@@ -85,18 +128,18 @@ int32_t _BNSecItemCopyMatching(CFDictionaryRef q, CFTypeRef *result) {
     id limit = query[@"m_Limit"];
     NSUInteger most = [limit isEqual:@"m_LimitAll"] ? NSUIntegerMax : [limit isKindOfClass:[NSNumber class]] ? [limit unsignedIntegerValue] : 1;
     NSMutableArray *found = [NSMutableArray array];
-    __block BOOL any = NO;
-    with_items(^(NSMutableArray<NSMutableDictionary *> *items, BOOL *changed) {
+    int r = with_items(query, 0, ^(Items *items, BOOL *changed) {
+        int any = NOT_FOUND;
         for (NSDictionary *item in items) {
             if (!matches(item, query)) continue;
-            any = YES;
+            any = OK;
             id a = answer(item, query);
             if (a) [found addObject:a];
             if (found.count >= most) break;
         }
-        return OK;
+        return any;
     });
-    if (!any) return NOT_FOUND;
+    if (r) return r;
     if (result && found.count) *result = most == 1 ? (__bridge_retained CFTypeRef)found[0] : (__bridge_retained CFTypeRef)found;
     return OK;
 }
@@ -104,29 +147,17 @@ int32_t _BNSecItemCopyMatching(CFDictionaryRef q, CFTypeRef *result) {
 int32_t _BNSecItemAdd(CFDictionaryRef a, CFTypeRef *result) {
     NSDictionary *given = (__bridge NSDictionary *)a;
     if (result) *result = NULL;
-    NSString *kind = given[@"class"];
-    if (!kind) return BAD_PARAM;
+    if (!given[@"class"]) return BAD_PARAM;
     NSMutableDictionary *item = [NSMutableDictionary dictionary];
-    for (NSString *key in given) {
-        id value = given[key];
-        BOOL plain = [value isKindOfClass:[NSString class]] || [value isKindOfClass:[NSNumber class]] ||
-                     [value isKindOfClass:[NSData class]] || [value isKindOfClass:[NSDate class]];
-        if (plain && (is_attribute(key) || [key isEqualToString:@"v_Data"])) item[key] = value;
-    }
+    for (NSString *key in given)
+        if (is_plain(given[key]) && (is_attribute(key) || [key isEqualToString:@"v_Data"])) item[key] = given[key];
     uint8_t name[16];
     arc4random_buf(name, sizeof name);
     item[@"ref"] = [NSData dataWithBytes:name length:sizeof name];
     item[@"cdat"] = item[@"mdat"] = [NSDate date];
-    int r = with_items(^(NSMutableArray<NSMutableDictionary *> *items, BOOL *changed) {
-        /* What makes an item the same one. */
-        NSArray *identity = [kind isEqual:@"genp"] ? @[ @"class", @"acct", @"svce", @"agrp", @"sync" ]
-                          : [kind isEqual:@"inet"] ? @[ @"class", @"acct", @"srvr", @"ptcl", @"port", @"path", @"sdmn", @"atyp", @"agrp", @"sync" ]
-                          : [kind isEqual:@"keys"] ? @[ @"class", @"klbl", @"atag", @"kcls", @"type", @"agrp" ] : @[ @"class", @"labl", @"v_Data" ];
-        for (NSDictionary *other in items) {
-            BOOL same = YES;
-            for (NSString *key in identity) same = same && (item[key] == other[key] || [item[key] isEqual:other[key]]);
-            if (same) return DUPLICATE;
-        }
+    int r = with_items(given, WRITES | ADDS, ^(Items *items, BOOL *changed) {
+        for (NSDictionary *other in items)
+            if (same_item(item, other)) return DUPLICATE;
         [items addObject:item];
         *changed = YES;
         return OK;
@@ -138,16 +169,18 @@ int32_t _BNSecItemAdd(CFDictionaryRef a, CFTypeRef *result) {
 int32_t _BNSecItemUpdate(CFDictionaryRef q, CFDictionaryRef a) {
     NSDictionary *query = (__bridge NSDictionary *)q, *change = (__bridge NSDictionary *)a;
     if (!query || !change) return BAD_PARAM;
-    return with_items(^(NSMutableArray<NSMutableDictionary *> *items, BOOL *changed) {
+    return with_items(query, WRITES, ^(Items *items, BOOL *changed) {
         int r = NOT_FOUND;
         for (NSMutableDictionary *item in items) {
             if (!matches(item, query)) continue;
             for (NSString *key in change)
-                if (is_attribute(key) || [key isEqualToString:@"v_Data"]) item[key] = change[key];
+                if (is_plain(change[key]) && (is_attribute(key) || [key isEqualToString:@"v_Data"])) item[key] = change[key];
+            for (NSDictionary *other in items)
+                if (other != item && same_item(item, other)) return DUPLICATE; /* and nothing is written */
             item[@"mdat"] = [NSDate date];
-            *changed = YES;
             r = OK;
         }
+        *changed = r == OK;
         return r;
     });
 }
@@ -155,7 +188,7 @@ int32_t _BNSecItemUpdate(CFDictionaryRef q, CFDictionaryRef a) {
 int32_t _BNSecItemDelete(CFDictionaryRef q) {
     NSDictionary *query = (__bridge NSDictionary *)q;
     if (!query) return BAD_PARAM;
-    return with_items(^(NSMutableArray<NSMutableDictionary *> *items, BOOL *changed) {
+    return with_items(query, WRITES, ^(Items *items, BOOL *changed) {
         NSUInteger before = items.count;
         for (NSUInteger i = before; i-- > 0;)
             if (matches(items[i], query)) [items removeObjectAtIndex:i];

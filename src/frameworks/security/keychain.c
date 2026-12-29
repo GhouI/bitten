@@ -6,7 +6,7 @@
 
 #include "keychain.h"
 
-enum { INTERACTION_NOT_ALLOWED = -25308, BUFFER_TOO_SMALL = -25301, WRONG_VERSION = -25310, WRITE_PERMISSION = -61 };
+enum { BUFFER_TOO_SMALL = -25301, WRONG_VERSION = -25310 };
 
 static struct sec_keychain *keychains;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -118,11 +118,23 @@ static int32_t d_SecKeychainCopySettings(const void *keychain, void *settings) {
 DX_FN(SecKeychainCopySettings);
 static int32_t d_SecKeychainGetStatus(const void *keychain, uint32_t *status) {
     if (!status) return SEC_PARAM;
-    if (!sec_target(keychain)->exists) return NO_SUCH_KEYCHAIN;
-    *status = 1 | 2 | 4; /* unlocked, readable, writable */
+    const struct sec_keychain *k = sec_target(keychain);
+    if (!k->exists) return NO_SUCH_KEYCHAIN;
+    *status = (k->login && sec_store_locked() ? 0 : 1) | 2 | 4; /* unlocked, readable, writable */
     return 0;
 }
 DX_FN(SecKeychainGetStatus);
+static int32_t d_SecKeychainSetUserInteractionAllowed(Boolean allowed) {
+    sec_interaction = allowed;
+    return 0;
+}
+DX_FN(SecKeychainSetUserInteractionAllowed);
+static int32_t d_SecKeychainGetUserInteractionAllowed(Boolean *allowed) {
+    if (!allowed) return SEC_PARAM;
+    *allowed = sec_interaction;
+    return 0;
+}
+DX_FN(SecKeychainGetUserInteractionAllowed);
 static int32_t d_SecKeychainGetPath(const void *keychain, uint32_t *length, char *path) {
     if (!length || !path) return SEC_PARAM;
     const char *from = sec_target(keychain)->path;
@@ -133,14 +145,16 @@ static int32_t d_SecKeychainGetPath(const void *keychain, uint32_t *length, char
 }
 DX_FN(SecKeychainGetPath);
 
-/* ---- certificates and keys in them ---- */
+/* ---- what is in them ---- */
 
 int32_t sec_keychain_put(struct sec_keychain *k, const void *object) {
     if (!k->exists) return NO_SUCH_KEYCHAIN;
     int32_t status = 0;
     pthread_mutex_lock(&lock);
-    for (CFIndex i = 0; !status && i < d_CFArrayGetCount(k->objects); i++)
-        if (d_CFEqual(d_CFArrayGetValueAtIndex(k->objects, i), object)) status = DUPLICATE_ITEM;
+    for (CFIndex i = 0; !status && i < d_CFArrayGetCount(k->objects); i++) {
+        const void *other = d_CFArrayGetValueAtIndex(k->objects, i);
+        if (d_CFEqual(other, object) || sec_same_password(other, object)) status = DUPLICATE_ITEM;
+    }
     if (!status) d_CFArrayAppendValue(k->objects, object);
     pthread_mutex_unlock(&lock);
     return status;
@@ -156,6 +170,14 @@ bool sec_keychain_take(const void *object) {
             }
     pthread_mutex_unlock(&lock);
     return taken;
+}
+bool sec_keychain_holds(const void *object) {
+    bool held = false;
+    pthread_mutex_lock(&lock);
+    for (struct sec_keychain *k = keychains; k && !held; k = k->next)
+        for (CFIndex i = 0; !held && i < d_CFArrayGetCount(k->objects); i++) held = d_CFEqual(d_CFArrayGetValueAtIndex(k->objects, i), object);
+    pthread_mutex_unlock(&lock);
+    return held;
 }
 static bool includes(const void *where, const struct sec_keychain *k) {
     if (!where || where == k) return true;

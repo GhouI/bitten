@@ -1,8 +1,7 @@
 /* The older keychain calls, by FourCharCode: passwords for a service or an
  * internet server, and the certificates and keys that other calls find.
- * Passwords added here last as long as the program: they are not written to
- * disk, so an app asks again (or signs in again) next time. Those that
- * SecItemAdd stored are found, changed and deleted where they are. */
+ * The login keychain's passwords are the ones of SecItem calls, in the
+ * same store; those of a keychain that the program made are here. */
 #include <pthread.h>
 #include <string.h>
 
@@ -17,15 +16,14 @@ struct field { uint32_t tag; struct bytes value; };
 struct item {
     struct cf_object base;
     uint32_t class, count;
-    struct field *fields;
-    struct bytes secret;
-    const void *reference; /* of one in Foundation's store */
+    struct field *fields;   /* as they were last read */
+    struct bytes secret;    /* of one outside the store; the store is asked each time */
+    const void *reference;  /* of one in the store */
     struct item *next;
-    bool listed;
 };
 struct wanted { uint32_t count, *tags, *formats; };
 
-static struct item *items;
+static struct item *known; /* those of the store: one object each, as on a Mac */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* ---- items ---- */
@@ -78,38 +76,33 @@ static CFHashCode item_hash(const void *object) {
 static const struct cf_ops item_ops = {.destroy = item_destroy, .equal = item_equal, .hash = item_hash};
 CF_TYPE_ID(SecKeychainItem, CF_SEC_KEYCHAIN_ITEM);
 
-static bool fits(const struct item *i, uint32_t class, const struct attributes *wanted) {
-    if (i->class != class) return false;
-    for (uint32_t k = 0; wanted && k < wanted->count; k++) {
-        const struct attribute *a = &wanted->list[k];
-        const struct bytes *have = field(i, a->tag);
-        if (!have || have->length != a->length || memcmp(have->data, a->data, a->length)) return false;
-    }
-    return true;
-}
-
 /* ---- the same items as SecItem has them: attributes by name ---- */
 
 /* Text there is text here, but codes are numbers here and their four
  * letters there, and a port is a number of either size. */
+static bool is_number(uint32_t tag) { return tag == PORT || tag == 'crtr' || tag == 'type'; }
 static const void *value_of(uint32_t tag, uint32_t length, const void *data) {
     uint32_t number = 0;
     if (length <= 4 && data) memcpy(&number, data, length);
-    if (tag == PORT) return d_CFNumberCreate(NULL, 3 /* 32 bits */, &number);
+    if (is_number(tag)) return d_CFNumberCreate(NULL, 3 /* 32 bits */, &number);
     if (tag == PROTOCOL || tag == AUTHENTICATION) {
         number = __builtin_bswap32(number);
         return d_CFStringCreateWithBytes(NULL, (const uint8_t *)&number, 4, CF_MAC_ROMAN, false);
     }
     static const uint32_t text[] = {ACCOUNT, SERVICE, LABEL, SERVER, DOMAIN, PATH, 'desc', 'icmt'};
     for (size_t i = 0; i < sizeof text / sizeof *text; i++)
-        if (text[i] == tag) return d_CFStringCreateWithBytes(NULL, data, length, CF_UTF8, false);
+        if (text[i] == tag) {
+            const void *string = d_CFStringCreateWithBytes(NULL, length ? data : "", length, CF_UTF8, false);
+            if (string) return string;
+        }
     return d_CFDataCreate(NULL, data, length);
 }
 static void set_value(struct item *i, uint32_t tag, const void *value) {
     if (!value) return;
-    if (tag == PORT) {
-        uint32_t port = 0;
-        if (d_CFNumberGetValue(value, 3, &port)) set_field(i, tag, sizeof port, &port);
+    if (sec_is(value, CF_NUMBER)) {
+        uint32_t number = 0;
+        d_CFNumberGetValue(value, 3, &number);
+        set_field(i, tag, sizeof number, &number);
         return;
     }
     struct cf_data *data = sec_is(value, CF_DATA) ? (struct cf_data *)d_CFRetain(value)
@@ -154,90 +147,131 @@ struct cf_dict *sec_attribute_query(uint32_t class, const struct attributes *wan
     }
     return query;
 }
-const void *sec_password_from(const struct cf_dict *stored) {
-    struct item *i = cf_alloc(NULL, sizeof *i, CF_SEC_KEYCHAIN_ITEM, &item_ops);
-    if (!i) return NULL;
-    static const uint32_t tags[] = {ACCOUNT, SERVICE, LABEL, SERVER, DOMAIN, PATH, PORT, PROTOCOL, AUTHENTICATION, 'desc', 'icmt', 'gena'};
+static const uint32_t tags[] = {ACCOUNT, SERVICE, LABEL, SERVER, DOMAIN, PATH, PORT, PROTOCOL, AUTHENTICATION,
+                                'desc', 'icmt', 'gena', 'crtr', 'type', 'scrp', 'invi', 'nega', 'cusi', 'prot'};
+static void take_attributes(struct item *i, const struct cf_dict *from) {
     char name[5];
-    i->class = d_CFEqual(sec_get(stored, "class"), d___CFStringMakeConstantString("inet")) ? CLASS_INTERNET : CLASS_GENERIC;
-    for (size_t k = 0; k < sizeof tags / sizeof *tags; k++) set_value(i, tags[k], sec_get(stored, name_of(tags[k], name)));
-    const void *secret = sec_get(stored, "v_Data");
-    set(&i->secret, secret ? (uint32_t)d_CFDataGetLength(secret) : 0, secret ? d_CFDataGetBytePtr(secret) : NULL);
-    i->reference = d_CFRetain(sec_get(stored, "v_PersistentRef"));
+    for (size_t k = 0; k < sizeof tags / sizeof *tags; k++) set_value(i, tags[k], sec_get(from, name_of(tags[k], name)));
+}
+static void take_secret(struct item *i, const struct cf_dict *from) {
+    const void *secret = sec_get(from, "v_Data");
+    if (sec_is(secret, CF_DATA)) set(&i->secret, (uint32_t)d_CFDataGetLength(secret), d_CFDataGetBytePtr(secret));
+}
+const void *sec_password_from(const struct cf_dict *from) {
+    const void *reference = sec_get(from, "v_PersistentRef");
+    pthread_mutex_lock(&lock);
+    struct item *i = reference ? known : NULL;
+    while (i && !d_CFEqual(i->reference, reference)) i = i->next;
+    if (i) {
+        for (uint32_t k = 0; k < i->count; k++) wipe(&i->fields[k].value);
+        i->count = 0;
+        d_CFRetain(i);
+    } else if ((i = cf_alloc(NULL, sizeof *i, CF_SEC_KEYCHAIN_ITEM, &item_ops))) {
+        i->class = d_CFEqual(sec_get(from, "class"), d___CFStringMakeConstantString("inet")) ? CLASS_INTERNET : CLASS_GENERIC;
+        if (reference) {
+            i->reference = d_CFRetain(reference);
+            i->next = known;
+            known = (struct item *)d_CFRetain(i);
+        } else take_secret(i, from);
+    }
+    if (i) take_attributes(i, from);
+    pthread_mutex_unlock(&lock);
     return i;
 }
 const void *sec_password_reference(const void *object) {
     return sec_is(object, CF_SEC_KEYCHAIN_ITEM) ? ((const struct item *)object)->reference : NULL;
 }
-struct cf_array *sec_passwords(uint32_t class, const struct attributes *wanted) {
-    struct cf_array *found = d_CFArrayCreateMutable(NULL, 0, &d_kCFTypeArrayCallBacks);
+struct cf_dict *sec_password_attributes(const void *object) {
+    const struct item *i = object;
+    struct cf_dict *all = sec_dict();
+    char name[5];
+    four(i->class, name);
+    sec_set(all, "class", d___CFStringMakeConstantString(name));
     pthread_mutex_lock(&lock);
-    for (const struct item *i = items; i; i = i->next)
-        if (fits(i, class, wanted)) d_CFArrayAppendValue(found, i);
-    pthread_mutex_unlock(&lock);
-    struct cf_dict *query = sec_attribute_query(class, wanted);
-    struct cf_array *stored = sec_items(query, true);
-    for (CFIndex i = 0; i < d_CFArrayGetCount(stored); i++) {
-        const void *item = sec_get(d_CFArrayGetValueAtIndex(stored, i), "v_Ref");
-        if (item) d_CFArrayAppendValue(found, item);
+    for (uint32_t k = 0; k < i->count; k++) {
+        const void *value = value_of(i->fields[k].tag, i->fields[k].value.length, i->fields[k].value.data);
+        sec_set(all, name_of(i->fields[k].tag, name), value);
+        d_CFRelease(value);
     }
-    d_CFRelease(stored);
-    d_CFRelease(query);
-    return found;
+    struct cf_data *secret = d_CFDataCreate(NULL, i->secret.data, i->secret.length);
+    pthread_mutex_unlock(&lock);
+    sec_set(all, "v_Data", secret);
+    d_CFRelease(secret);
+    return all;
+}
+void sec_password_change(const void *object, const struct cf_dict *change) {
+    struct item *i = (struct item *)object;
+    pthread_mutex_lock(&lock);
+    take_attributes(i, change);
+    take_secret(i, change);
+    pthread_mutex_unlock(&lock);
+}
+bool sec_same_password(const void *left, const void *right) {
+    static const uint32_t generic[] = {ACCOUNT, SERVICE, 0}, internet[] = {ACCOUNT, SERVER, DOMAIN, PATH, PORT, PROTOCOL, AUTHENTICATION, 0};
+    const struct item *a = left, *b = right;
+    if (!sec_is(a, CF_SEC_KEYCHAIN_ITEM) || !sec_is(b, CF_SEC_KEYCHAIN_ITEM) || a->class != b->class) return false;
+    for (const uint32_t *tag = a->class == CLASS_INTERNET ? internet : generic; *tag; tag++) {
+        const struct bytes *x = field(a, *tag), *y = field(b, *tag);
+        if (!x != !y || (x && (x->length != y->length || memcmp(x->data, y->data, x->length)))) return false;
+    }
+    return true;
 }
 
 /* ---- finding and adding passwords ---- */
 
-static OSStatus hand_out(const struct bytes *secret, uint32_t *length, void **data) {
-    if (length) *length = secret->length;
+static OSStatus hand_out(const void *secret, uint32_t *length, void **data) {
+    uint32_t size = sec_is(secret, CF_DATA) ? (uint32_t)d_CFDataGetLength(secret) : 0;
+    if (length) *length = size;
     if (!data) return 0;
     struct bytes copy = {0, NULL};
-    if (!set(&copy, secret->length, secret->data)) return SEC_ALLOCATE;
+    if (!set(&copy, size, size ? d_CFDataGetBytePtr(secret) : NULL)) return SEC_ALLOCATE;
     *data = copy.data;
     return 0;
 }
-static OSStatus find(uint32_t class, const struct attributes *wanted, uint32_t *length, void **data, struct item **found) {
+static OSStatus find(const void *where, uint32_t class, const struct attributes *wanted, uint32_t *length, void **data, struct item **found) {
     if (length) *length = 0;
     if (data) *data = NULL;
     if (found) *found = NULL;
-    struct cf_array *all = sec_passwords(class, wanted);
-    const struct item *first = d_CFArrayGetCount(all) ? d_CFArrayGetValueAtIndex(all, 0) : NULL;
-    OSStatus status = SEC_ITEM_NOT_FOUND;
-    if (first) {
-        pthread_mutex_lock(&lock);
-        status = hand_out(&first->secret, length, data);
-        pthread_mutex_unlock(&lock);
-    }
-    if (!status && found) *found = (struct item *)d_CFRetain(first);
+    struct cf_dict *query = sec_attribute_query(class, wanted);
+    sec_set(query, "m_SearchList", where);
+    struct cf_array *all;
+    OSStatus status = sec_items(query, true, &all);
+    const struct cf_dict *first = !status && d_CFArrayGetCount(all) ? d_CFArrayGetValueAtIndex(all, 0) : NULL;
+    if (!status) status = first ? hand_out(sec_get(first, "v_Data"), length, data) : SEC_ITEM_NOT_FOUND;
+    if (!status && found) *found = (struct item *)d_CFRetain(sec_get(first, "v_Ref"));
     d_CFRelease(all);
+    d_CFRelease(query);
     return status;
 }
-static OSStatus add(uint32_t class, const struct attributes *given, const struct attribute *label, uint32_t length, const void *data,
-                    struct item **added) {
+static OSStatus add(const void *keychain, uint32_t class, const struct attributes *given, const struct attribute *label, uint32_t length,
+                    const void *data, struct item **added) {
     if (added) *added = NULL;
     if (length && !data) return SEC_PARAM;
     for (uint32_t k = 0; k < given->count; k++)
         if (given->list[k].length && !given->list[k].data) return SEC_PARAM;
-    struct cf_array *same = sec_passwords(class, given);
-    bool there = d_CFArrayGetCount(same);
-    d_CFRelease(same);
-    if (there) return DUPLICATE_ITEM;
-    struct item *i = cf_alloc(NULL, sizeof *i, CF_SEC_KEYCHAIN_ITEM, &item_ops);
-    if (!i) return SEC_ALLOCATE;
-    i->class = class;
-    bool ok = set(&i->secret, length, data) && set_field(i, LABEL, label->length, label->data);
-    for (uint32_t k = 0; ok && k < given->count; k++) ok = set_field(i, given->list[k].tag, given->list[k].length, given->list[k].data);
-    if (!ok) {
-        d_CFRelease(i);
-        return SEC_ALLOCATE;
+    struct cf_dict *item = sec_attribute_query(class, given);
+    const void *name = value_of(LABEL, label->length, label->data), *reference = NULL, *object = NULL;
+    struct cf_data *secret = d_CFDataCreate(NULL, data, length);
+    sec_set(item, "labl", name);
+    sec_set(item, "v_Data", secret);
+    struct sec_keychain *target = sec_target(keychain);
+    OSStatus status;
+    if (target->login) {
+        sec_set(item, "r_PersistentRef", d_kCFBooleanTrue);
+        status = d_SecItemAdd(item, &reference);
+        sec_set(item, "v_PersistentRef", reference);
+        if (!status && added) object = sec_password_from(item);
+    } else {
+        object = sec_password_from(item);
+        status = object ? sec_keychain_put(target, object) : SEC_ALLOCATE;
     }
-    pthread_mutex_lock(&lock);
-    i->next = items;
-    i->listed = true;
-    items = i;
-    if (added) *added = (struct item *)d_CFRetain(i);
-    pthread_mutex_unlock(&lock);
-    return 0;
+    if (!status && added) *added = (struct item *)d_CFRetain(object);
+    d_CFRelease(object);
+    d_CFRelease(reference);
+    d_CFRelease(secret);
+    d_CFRelease(name);
+    d_CFRelease(item);
+    return status;
 }
 
 /* Nothing given for a service or an account matches any. */
@@ -247,13 +281,13 @@ static OSStatus d_SecKeychainFindGenericPassword(const void *keychains, uint32_t
     struct attributes wanted = {0, list};
     if (service) list[wanted.count++] = (struct attribute){SERVICE, service_length, (void *)service};
     if (account) list[wanted.count++] = (struct attribute){ACCOUNT, account_length, (void *)account};
-    return find(CLASS_GENERIC, &wanted, length, data, found);
+    return find(keychains, CLASS_GENERIC, &wanted, length, data, found);
 }
 DX_FN(SecKeychainFindGenericPassword);
 static OSStatus d_SecKeychainAddGenericPassword(const void *keychain, uint32_t service_length, const char *service, uint32_t account_length,
                                                 const char *account, uint32_t length, const void *data, struct item **added) {
     struct attribute list[] = {{SERVICE, service_length, (void *)service}, {ACCOUNT, account_length, (void *)account}};
-    return add(CLASS_GENERIC, &(struct attributes){2, list}, &list[0], length, data, added);
+    return add(keychain, CLASS_GENERIC, &(struct attributes){2, list}, &list[0], length, data, added);
 }
 DX_FN(SecKeychainAddGenericPassword);
 
@@ -276,13 +310,13 @@ static void put(struct internet *to, uint32_t tag, uint32_t length, const void *
     put(&name, AUTHENTICATION, authentication ? 4 : 0, &name.authentication);
 static OSStatus d_SecKeychainFindInternetPassword(const void *keychains, INTERNET_ARGUMENTS, uint32_t *length, void **data, struct item **found) {
     INTERNET(wanted)
-    return find(CLASS_INTERNET, &wanted.all, length, data, found);
+    return find(keychains, CLASS_INTERNET, &wanted.all, length, data, found);
 }
 DX_FN(SecKeychainFindInternetPassword);
 static OSStatus d_SecKeychainAddInternetPassword(const void *keychain, INTERNET_ARGUMENTS, uint32_t length, const void *data, struct item **added) {
     INTERNET(given)
     if (!server_length || !server) return SEC_PARAM;
-    return add(CLASS_INTERNET, &given.all, &(struct attribute){LABEL, server_length, (void *)server}, length, data, added);
+    return add(keychain, CLASS_INTERNET, &given.all, &(struct attribute){LABEL, server_length, (void *)server}, length, data, added);
 }
 DX_FN(SecKeychainAddInternetPassword);
 
@@ -298,42 +332,46 @@ static bool is_credential(const void *object) { return sec_is(object, CF_SEC_CER
 static struct cf_string **label_of(const void *object) {
     return sec_is(object, CF_SEC_KEY) ? &((struct sec_key *)object)->label : &((struct sec_certificate *)object)->label;
 }
-static OSStatus update(const void *object, const struct attributes *attributes, uint32_t length, const void *data) {
-    struct cf_dict *query = query_for(object), *change = sec_attribute_query(CLASS_GENERIC, attributes);
-    d_CFDictionaryRemoveValue(change, d___CFStringMakeConstantString("class"));
-    struct cf_data *secret = data ? d_CFDataCreate(NULL, data, length) : NULL;
-    sec_set(change, "v_Data", secret);
-    OSStatus status = d_SecItemUpdate(query, change);
-    d_CFRelease(secret);
-    d_CFRelease(change);
+/* A password as it is now, or an error when it is no longer in a keychain. */
+static OSStatus current(const void *object, struct cf_dict **out) {
+    *out = NULL;
+    if (!sec_password_reference(object)) {
+        if (sec_keychain_holds(object)) *out = sec_password_attributes(object);
+        return *out ? 0 : SEC_ITEM_NOT_FOUND;
+    }
+    struct cf_dict *query = query_for(object);
+    struct cf_array *all;
+    OSStatus status = sec_items(query, true, &all); /* which brings `object` up to date */
+    if (!status && !d_CFArrayGetCount(all)) status = SEC_ITEM_NOT_FOUND;
+    if (!status) *out = (struct cf_dict *)d_CFRetain(d_CFArrayGetValueAtIndex(all, 0));
+    d_CFRelease(all);
     d_CFRelease(query);
     return status;
 }
 
 static OSStatus d_SecKeychainItemModifyContent(void *object, const struct attributes *attributes, uint32_t length, const void *data) {
     if (!object || (length && !data)) return object ? SEC_PARAM : INVALID_ITEM;
-    if (is_credential(object)) {
-        if (data) return SEC_PARAM;
-        OSStatus status = update(object, attributes, 0, NULL);
-        for (uint32_t k = 0; !status && attributes && k < attributes->count; k++) {
-            if (attributes->list[k].tag != LABEL) continue;
-            struct cf_string **label = label_of(object);
-            d_CFRelease(*label);
-            *label = (struct cf_string *)value_of(LABEL, attributes->list[k].length, attributes->list[k].data);
-        }
-        return status;
+    bool password = sec_is(object, CF_SEC_KEYCHAIN_ITEM);
+    if (!password && !is_credential(object)) return INVALID_ITEM;
+    if (!password && data) return SEC_PARAM;
+    struct cf_dict *change = sec_attribute_query(CLASS_GENERIC, attributes), *query = NULL;
+    d_CFDictionaryRemoveValue(change, d___CFStringMakeConstantString("class"));
+    struct cf_data *secret = data ? d_CFDataCreate(NULL, data, length) : NULL;
+    sec_set(change, "v_Data", secret);
+    OSStatus status = 0;
+    if (password && !sec_password_reference(object)) {
+        if (sec_keychain_holds(object)) sec_password_change(object, change);
+        else status = SEC_ITEM_NOT_FOUND;
+    } else status = d_SecItemUpdate(query = query_for(object), change);
+    for (uint32_t k = 0; !status && !password && attributes && k < attributes->count; k++) {
+        if (attributes->list[k].tag != LABEL) continue;
+        struct cf_string **label = label_of(object);
+        d_CFRelease(*label);
+        *label = (struct cf_string *)value_of(LABEL, attributes->list[k].length, attributes->list[k].data);
     }
-    if (!sec_is(object, CF_SEC_KEYCHAIN_ITEM)) return INVALID_ITEM;
-    struct item *i = object;
-    OSStatus status = i->reference ? update(object, attributes, length, data) : 0;
-    if (status) return status;
-    pthread_mutex_lock(&lock);
-    bool there = i->listed || i->reference, done = there;
-    for (uint32_t k = 0; done && attributes && k < attributes->count; k++)
-        done = set_field(i, attributes->list[k].tag, attributes->list[k].length, attributes->list[k].data);
-    if (done && data) done = set(&i->secret, length, data);
-    status = done ? 0 : there ? SEC_ALLOCATE : SEC_ITEM_NOT_FOUND;
-    pthread_mutex_unlock(&lock);
+    d_CFRelease(secret);
+    d_CFRelease(change);
+    d_CFRelease(query);
     return status;
 }
 DX_FN(SecKeychainItemModifyContent);
@@ -348,16 +386,7 @@ static OSStatus d_SecKeychainItemDelete(void *object) {
         return status;
     }
     if (!sec_is(object, CF_SEC_KEYCHAIN_ITEM)) return INVALID_ITEM;
-    struct item *i = object;
-    pthread_mutex_lock(&lock);
-    struct item **at = &items;
-    while (*at && *at != i) at = &(*at)->next;
-    bool listed = *at;
-    if (listed) *at = i->next;
-    i->listed = false;
-    pthread_mutex_unlock(&lock);
-    if (listed) d_CFRelease(i);
-    return listed ? 0 : SEC_ITEM_NOT_FOUND;
+    return sec_keychain_take(object) ? 0 : SEC_ITEM_NOT_FOUND;
 }
 DX_FN(SecKeychainItemDelete);
 
@@ -401,21 +430,19 @@ static void copy_attribute(const void *object, struct attribute *a) {
     a->data = copy.data;
 }
 static OSStatus d_SecKeychainItemCopyContent(void *object, uint32_t *class, struct attributes *attributes, uint32_t *length, void **data) {
-    bool password = sec_is(object, CF_SEC_KEYCHAIN_ITEM), certificate = sec_is(object, CF_SEC_CERTIFICATE);
+    bool password = sec_is(object, CF_SEC_KEYCHAIN_ITEM), certificate = sec_is(object, CF_SEC_CERTIFICATE), whole = length || data;
     if (!password && !is_credential(object)) return INVALID_ITEM;
-    const struct item *i = object;
-    if (class) *class = password ? i->class : certificate ? (uint32_t)CLASS_CERTIFICATE
+    struct cf_dict *now = NULL;
+    OSStatus status = password ? current(object, &now) : 0;
+    if (status && (whole || status == SEC_ITEM_NOT_FOUND)) return status; /* attributes are known also when locked */
+    if (class) *class = password ? ((const struct item *)object)->class : certificate ? (uint32_t)CLASS_CERTIFICATE
                       : ((struct sec_key *)object)->private ? CLASS_PRIVATE_KEY : CLASS_PUBLIC_KEY;
-    if (!password && !certificate && (length || data)) return NOT_READABLE; /* keys are exported, not read */
+    if (!password && !certificate && whole) return NOT_READABLE; /* keys are exported, not read */
     pthread_mutex_lock(&lock);
     for (uint32_t k = 0; attributes && k < attributes->count; k++) copy_attribute(object, &attributes->list[k]);
-    OSStatus status = 0;
-    if (length || data) {
-        const struct cf_data *der = certificate ? ((struct sec_certificate *)object)->der : NULL;
-        struct bytes whole = der ? (struct bytes){(uint32_t)d_CFDataGetLength(der), (char *)d_CFDataGetBytePtr(der)} : i->secret;
-        status = hand_out(&whole, length, data);
-    }
     pthread_mutex_unlock(&lock);
+    status = whole ? hand_out(certificate ? ((struct sec_certificate *)object)->der : sec_get(now, "v_Data"), length, data) : 0;
+    d_CFRelease(now);
     return status;
 }
 DX_FN(SecKeychainItemCopyContent);

@@ -113,6 +113,7 @@ on its own.
 | Metal | Runs: shaders from compiled libraries and from source, render and compute passes, textures, drawables. Drawn by the host's Vulkan driver where a graphics card can (Vulkan 1.3; not yet tried on a real one), else on the processor, which has no compressed textures or smoothed multisampling. `BITTEN_METAL=software` keeps it on the processor. No tessellation, ray tracing or mesh shaders |
 | OpenGL | Runs on the host's driver through EGL (the GPU where there is one), legacy and core contexts up to 4.1; each finished frame is copied into the window |
 | Asset catalogs | AppKit and SwiftUI read named bitmap images from `Assets.car` (the main bundle's and package resource bundles'), including packed atlases and banded deepmap2 bitmaps. Vector renditions are not drawn |
+| Saved passwords (keychain) | Runs, by SecItem and the older SecKeychain calls: encrypted with a key that the desktop's Secret Service keeps, or **not encrypted** where there is none, as in the container (see [Saved passwords](#saved-passwords)) |
 | launchd | Emulated: `launchctl` bootstrap/bootout/kickstart/print/list work against a job table |
 | Objective-C and C++ exceptions | Runs: throw, catch, rethrow, cleanups, `exception_ptr`, through Mach-O and host frames |
 | C++ standard library | Runs: strings, streams, files, locales, number, money and time parsing, `<regex>` support, `system_error`, `filesystem`. Missing: `pmr`, floating-point `to_chars` |
@@ -191,6 +192,31 @@ tools/dmgx extract App.dmg outdir            # unpack a disk image
 Outside the container, select X11 explicitly; `DISPLAY` alone does not
 select it. X11 headers are optional at build time and `libX11.so.6` is
 loaded at run time. If X11 cannot open, `mrun` uses the browser page.
+
+### Saved passwords
+
+What programs put into the login keychain is kept in `~/Library/Keychains` of
+the home folder they run with, in a file that only you can read:
+
+- **With a Secret Service** (GNOME Keyring, KWallet) on the session bus and
+  `libdbus-1.so.3` on the machine, the file is `bitten.keychain`, encrypted with
+  AES-256-GCM. The key is an item named "bitten keychain key" in your keyring,
+  never a file. When the keyring is locked, its own window asks for your
+  password; refuse, and the program is told so as on a Mac.
+- **Without one the file is `bitten.plist` and is not encrypted**, and `mrun` says
+  so on standard error when it first saves something. This is so in the container,
+  over most SSH logins and on machines without a desktop. A key in a file beside it
+  would only look like protection, so there is none.
+
+Items saved in the clear are encrypted once a Secret Service is there. After that
+nothing is saved in the clear again: with the service gone, programs are told that
+no keychain is available. If you delete the key, the passwords cannot be read again;
+remove `bitten.keychain` to start anew.
+
+Encryption protects the file on a disk or backup that someone else reads. It does
+not keep programs apart: whatever runs as you while the keyring is unlocked can
+ask it for the key. Copies of the old file that the disk or a backup still has are
+not erased.
 
 ## How it works
 

@@ -9113,6 +9113,40 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Known: a step with neither `opens` nor `closes` is content with any change in its
   window. A program that catches its own crash without a word is not noticed.
 
+## 2026-12-29: Saved passwords are encrypted, and the older calls keep them (PR: keychain-seal)
+
+- The login keychain was `~/Library/Keychains/bitten.plist`, in the clear. With a
+  Secret Service on the session bus it is now `bitten.keychain`, sealed with
+  AES-256-GCM (our own CommonCrypto) under a key that the service keeps. Without one
+  it stays as it was and says so (see DECISIONS.md, and README for users).
+- Passwords added with `SecKeychainAddGenericPassword` and
+  `SecKeychainAddInternetPassword` were gone when the program ended. They are now
+  items of the same store: either family finds, changes and deletes the other's. An
+  item's object is the same one from every call, and reads what is stored now.
+- Passwords for a keychain that the program made went into the login one. They stay
+  in their own, which still lasts as long as the program.
+- The move: the sealed file is written, read back and compared before the old one
+  goes; what an interrupted move or an older bitten leaves beside it is merged, the
+  later change of the same item staying. Files are written whole, synced and renamed
+  under the lock that older versions use too. Without the lock nothing is done.
+- Errors: -25308 when the keyring is locked and may not ask
+  (`kSecUseAuthenticationUIFail`, `SecKeychainSetUserInteractionAllowed`, new), not
+  found for `kSecUseAuthenticationUISkip`, -128 when the user refuses, -25291 without
+  the service, -25293 without the key, -26275 for a damaged file, which was taken for
+  an empty one and overwritten. An update that would make two items the same is
+  -25299; "not synchronized" and nothing said are the same item.
+- GNOME Keyring 46 can crash when a program's first request is `OpenSession` with
+  "plain", so the search comes first; and another program's new key is found a moment
+  before it can be read, so that is tried again.
+- Tests: `tests/foundation/keychain_items`; `check-keychain-store` runs it again and
+  again under a real GNOME Keyring on a bus of its own: the move, an interrupted one,
+  programs that add at once and are killed, locked, refused and accepted in the
+  keyring's window, stopped, key deleted, file damaged. `tests/run.sh` has a home of
+  its own now. KWallet 5 was tried by hand.
+- Known: the keyring is asked at every request, and its window holds up the thread
+  that asks. No access lists: any program of the user's can read every item.
+  `SecKeychainAddCallback` still tells of nothing.
+
 ## 2026-12-29: Opaque pixels are copied and filled in runs (PR: opaque-runs)
 
 - An image's opaque pixels, drawn with whole coverage and alpha 1, are copied
