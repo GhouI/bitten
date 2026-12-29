@@ -232,9 +232,9 @@ static void bn_autoresize_axis(CGFloat delta, BOOL flexLo, BOOL flexLen, BOOL fl
     /* (a view out of the tree but still naming a window isn't drawn) */
     else if (_window && (_window.contentView == self || self == [_window _bn_frameView])) [_window _bn_scheduleDisplay];
 }
+- (NSRect)_bn_ownArea { return [self convertRect:NSInsetRect(self.bounds, -12, -12) toView:nil]; }
 - (void)_bn_invalidateOwnArea {
-    if (!_window || !_superview) return;
-    [_window _bn_invalidateRect:[self convertRect:NSInsetRect(self.bounds, -12, -12) toView:nil]];
+    if (_window && _superview) [_window _bn_invalidateRect:[self _bn_ownArea]];
 }
 - (void)setNeedsDisplayInRect:(NSRect)rect {
     if (_superview && _window && !NSIsEmptyRect(rect)) {
@@ -464,8 +464,17 @@ static __unsafe_unretained NSView *restacked;
     [self viewDidMoveToSuperview];
     s.needsDisplay = YES;
 }
-/* Views draw as part of their window (AppKitWindowDisplay.m). */
-- (void)display { [_window display]; }
+/* Views draw as part of their window (AppKitWindowDisplay.m): now, and what
+ * is behind and in front of this one, but not the rest of the window. */
+- (void)display {
+    if (!_superview || !_window) {
+        [_window display];
+        return;
+    }
+    for (NSView *v = self; v; v = v->_superview) v->_needsDisplay = YES;
+    [_window _bn_markRect:[self _bn_ownArea]];
+    [_window displayIfNeeded];
+}
 - (void)drawRect:(NSRect)dirtyRect {}
 - (void)layout {}
 - (void)viewDidMoveToWindow {}

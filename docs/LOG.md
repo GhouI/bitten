@@ -9052,6 +9052,27 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Known: scaled images still spend most of their time on sampling, large fills on
   coverage. Wayland's copy is as it was.
 
+## 2026-12-29: A view told to display draws itself, and rectangles fill faster (PR: view-display)
+
+- `-[NSView display]` draws the view, what is behind it and what is in front of it,
+  at once. It drew the whole window, so an animated button drew a long text beside
+  it with each step. A window's `display` and that of a view without a superview
+  still draw everything, and what else was waiting to be drawn is drawn along.
+- A path that is one upright rectangle is filled without scanning its outline, and
+  is not kept in the cache of fills. Clips within clips are multiplied only where
+  the outer one is partial. Not a byte differs.
+- DBeaver, idle with its first dialogs up (Xvfb): 63 to 7% of a core. While it lets
+  snow fall, from 20 December to 1 January, 105 to 80%, and the snow moves at the
+  60 frames a second it asks for, not 25.
+- Drawing is not held to the display's refresh, though macOS does that (Technical
+  Note TN2133, "Coalesced Updates"). DBeaver was not drawing too often: its two
+  windows had 25 and 13 frames a second, each at too high a price.
+- Tests: `tests/appkit/view_display`; `tests/c/cgrects` compares rectangles with the
+  same outline scanned, and clips in clips with their product. It passes before the
+  change too.
+- Known: a view that does not clip is still asked to draw for a frame that is
+  beside it, and `drawRect:` gets the view's bounds, not the part to be drawn.
+
 ## 2026-12-29: AIFF, AIFF-C and CAF files are written (PR: aiff-caf-write)
 
 - AudioFile, ExtAudioFile and AVAudioFile make these too, of linear PCM. AIFF:
