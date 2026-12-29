@@ -392,7 +392,7 @@ static BOOL is_package(NSString *name) {
     content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     __block CGFloat top = pad;
     void (^put)(NSView *, CGFloat, CGFloat, CGFloat, CGFloat) = ^(NSView *v, CGFloat x, CGFloat t, CGFloat w, CGFloat h) {
-        v.frame = NSMakeRect(x, H - t - h, w, h);
+        v.frame = [v frameForAlignmentRect:NSMakeRect(x, H - t - h, w, h)];
         [content addSubview:v];
     };
     if (self.message.length) {
@@ -401,9 +401,9 @@ static BOOL is_package(NSString *name) {
         top += 17 + 8;
     }
     NSButton *back = [NSButton buttonWithTitle:@"<" target:self action:@selector(_bn_goBack:)];
-    put(back, pad, top, 28, 22);
+    put(back, pad, top, 28, 20);
     NSButton *up = [NSButton buttonWithTitle:@"Up" target:self action:@selector(_bn_goUp:)];
-    put(up, pad + 32, top, 40, 22);
+    put(up, pad + 32, top, 40, 20);
     _pathLabel = [NSTextField labelWithString:_directoryURL.path ?: @""];
     put(_pathLabel, pad + 80, top + 3, W - 2 * pad - 80, 17);
     top += 22 + 8;
@@ -436,13 +436,13 @@ static BOOL is_package(NSString *name) {
     _okButton.keyEquivalent = @"\r";
     NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancel:)];
     cancel.keyEquivalent = @"\033";
-    _okButton.frame = NSMakeRect(W - pad - 80, pad, 80, 22);
-    cancel.frame = NSMakeRect(W - pad - 168, pad, 80, 22);
+    _okButton.frame = [_okButton frameForAlignmentRect:NSMakeRect(W - pad - 80, pad, 80, 20)];
+    cancel.frame = [cancel frameForAlignmentRect:NSMakeRect(W - pad - 168, pad, 80, 20)];
     [content addSubview:_okButton];
     [content addSubview:cancel];
     if (_canCreateDirectories) {
         NSButton *nf = [NSButton buttonWithTitle:@"New Folder" target:self action:@selector(_bn_newFolder:)];
-        nf.frame = NSMakeRect(pad, pad, 96, 22);
+        nf.frame = [nf frameForAlignmentRect:NSMakeRect(pad, pad, 96, 20)];
         [content addSubview:nf];
     }
     self.contentView = content;

@@ -8,7 +8,9 @@
  * autoresizing mask keeps its frame (moving or stretching with its
  * superview as the mask says); any other view gets its intrinsic size as
  * hugging and compression-resistance constraints at their priorities, and
- * is the one whose frame the solution sets. Stack views add constraints of
+ * is the one whose frame the solution sets. The variables are of frames;
+ * anchors and intrinsic sizes are of alignment rectangles, and differ by the
+ * view's insets. Stack views add constraints of
  * their own for their arranged views. */
 #import <objc/runtime.h>
 #include <math.h>
@@ -79,23 +81,24 @@ static BOOL anchor_expr(BNLayoutPass *P, NSLayoutAnchor *a, double k, Expr *e) {
     if (!item || ![P _bn_has:item]) return NO;
     Vars v = [P _bn_vars:item];
     NSView *view = [item isKindOfClass:[NSView class]] ? item : nil;
+    NSEdgeInsets in = view ? view.alignmentRectInsets : NSEdgeInsetsZero;
     switch (a->_attr) {
-    case NSLayoutAttributeLeft: case NSLayoutAttributeLeading: expr_add(e, v.l, k); break;
-    case NSLayoutAttributeRight: case NSLayoutAttributeTrailing: expr_add(e, v.l, k); expr_add(e, v.w, k); break;
-    case NSLayoutAttributeTop: expr_add(e, v.t, k); break;
-    case NSLayoutAttributeBottom: expr_add(e, v.t, k); expr_add(e, v.h, k); break;
-    case NSLayoutAttributeWidth: expr_add(e, v.w, k); break;
-    case NSLayoutAttributeHeight: expr_add(e, v.h, k); break;
-    case NSLayoutAttributeCenterX: expr_add(e, v.l, k); expr_add(e, v.w, k * 0.5); break;
-    case NSLayoutAttributeCenterY: expr_add(e, v.t, k); expr_add(e, v.h, k * 0.5); break;
+    case NSLayoutAttributeLeft: case NSLayoutAttributeLeading: expr_add(e, v.l, k); e->c += k * in.left; break;
+    case NSLayoutAttributeRight: case NSLayoutAttributeTrailing: expr_add(e, v.l, k); expr_add(e, v.w, k); e->c -= k * in.right; break;
+    case NSLayoutAttributeTop: expr_add(e, v.t, k); e->c += k * in.top; break;
+    case NSLayoutAttributeBottom: expr_add(e, v.t, k); expr_add(e, v.h, k); e->c -= k * in.bottom; break;
+    case NSLayoutAttributeWidth: expr_add(e, v.w, k); e->c -= k * (in.left + in.right); break;
+    case NSLayoutAttributeHeight: expr_add(e, v.h, k); e->c -= k * (in.top + in.bottom); break;
+    case NSLayoutAttributeCenterX: expr_add(e, v.l, k); expr_add(e, v.w, k * 0.5); e->c += k * (in.left - in.right) / 2; break;
+    case NSLayoutAttributeCenterY: expr_add(e, v.t, k); expr_add(e, v.h, k * 0.5); e->c += k * (in.top - in.bottom) / 2; break;
     case NSLayoutAttributeFirstBaseline:
         expr_add(e, v.t, k);
-        e->c += k * (view ? view.firstBaselineOffsetFromTop : 0);
+        e->c += k * (view ? in.top + view.firstBaselineOffsetFromTop : 0);
         break;
     case NSLayoutAttributeLastBaseline:
         expr_add(e, v.t, k);
         expr_add(e, v.h, k);
-        e->c -= k * (view ? view.lastBaselineOffsetFromBottom : 0);
+        e->c -= k * (view ? in.bottom + view.lastBaselineOffsetFromBottom : 0);
         break;
     default: return NO;
     }
@@ -233,13 +236,14 @@ static void intrinsic(BNLayoutPass *P, NSView *v) {
     Vars x = [P _bn_vars:v];
     stay(P, v);
     NSSize s = v.intrinsicContentSize;
+    NSEdgeInsets in = v.alignmentRectInsets;
     if (s.width != NSViewNoIntrinsicMetric && s.width >= 0) {
-        Expr e = {{x.w}, {1}, 1, -s.width};
+        Expr e = {{x.w}, {1}, 1, -(s.width + in.left + in.right)};
         add(P, &e, BN_LE, [v contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationHorizontal]);
         add(P, &e, BN_GE, [v contentCompressionResistancePriorityForOrientation:NSLayoutConstraintOrientationHorizontal]);
     }
     if (s.height != NSViewNoIntrinsicMetric && s.height >= 0) {
-        Expr e = {{x.h}, {1}, 1, -s.height};
+        Expr e = {{x.h}, {1}, 1, -(s.height + in.top + in.bottom)};
         add(P, &e, BN_LE, [v contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationVertical]);
         add(P, &e, BN_GE, [v contentCompressionResistancePriorityForOrientation:NSLayoutConstraintOrientationVertical]);
     }
@@ -560,13 +564,14 @@ static NSSize fitting_size_once(NSView *root, NSSize def, NSSize near, NSLayoutP
                 eq(P, x.w, 1, 0, 0, near.width, hold);
                 eq(P, x.h, 1, 0, 0, near.height, hold);
                 NSSize isz = root.intrinsicContentSize;
+                NSEdgeInsets in = root.alignmentRectInsets;
                 if (isz.width != NSViewNoIntrinsicMetric && isz.width >= 0) {
-                    Expr e = {{x.w}, {1}, 1, -isz.width};
+                    Expr e = {{x.w}, {1}, 1, -(isz.width + in.left + in.right)};
                     add(P, &e, BN_LE, [root contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationHorizontal]);
                     add(P, &e, BN_GE, [root contentCompressionResistancePriorityForOrientation:NSLayoutConstraintOrientationHorizontal]);
                 }
                 if (isz.height != NSViewNoIntrinsicMetric && isz.height >= 0) {
-                    Expr e = {{x.h}, {1}, 1, -isz.height};
+                    Expr e = {{x.h}, {1}, 1, -(isz.height + in.top + in.bottom)};
                     add(P, &e, BN_LE, [root contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationVertical]);
                     add(P, &e, BN_GE, [root contentCompressionResistancePriorityForOrientation:NSLayoutConstraintOrientationVertical]);
                 }

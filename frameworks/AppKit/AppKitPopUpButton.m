@@ -102,7 +102,8 @@ static NSString *title_of(NSMenuItem *item) {
     return self;
 }
 - (void)drawBezelWithFrame:(NSRect)frame inView:(NSView *)view {
-    if (self.isBordered && !self.isTransparent) [self _bn_drawThemed:self.pullsDown ? BNThemedPullDown : BNThemedPopUp inFrame:frame];
+    if (self.isBordered && !self.isTransparent) [self _bn_drawThemed:self.pullsDown ? BNThemedPullDown : BNThemedPopUp 
+                                                    inFrame:bn_bezel_rect(frame, bn_popup_insets(self.controlSize), bn_push_height(self.controlSize), view.isFlipped)];
 }
 - (BOOL)pullsDown { return self._bn_pu->pullsDown; }
 - (void)setPullsDown:(BOOL)b {
@@ -373,7 +374,8 @@ ASSOC_NUMBER(NSInteger, arrowPosition, setArrowPosition, 2, integerValue)
 - (BOOL)_bn_hasArrow { return self._bn_popupCell.arrowPosition != 0; }
 - (void)drawRect:(NSRect)dirty {
     if (self.isTransparent) return;
-    NSRect b = self.bounds, face = self.isBordered ? NSInsetRect(b, 1, 1) : b;
+    NSRect face = self.isBordered ? NSInsetRect(bn_bezel_rect(self.bounds, self.alignmentRectInsets, self.intrinsicContentSize.height,
+                                                              self.isFlipped), 1, 1) : self.bounds;
     BOOL arrow = self._bn_hasArrow, enabled = self.isEnabled;
     NSColor *ink = enabled ? self.contentTintColor ?: NSColor.controlTextColor : NSColor.disabledControlTextColor;
     CGFloat arrows = arrow ? 16 : 0, margin = self.isBordered ? 8 : 2;
@@ -408,6 +410,7 @@ ASSOC_NUMBER(NSInteger, arrowPosition, setArrowPosition, 2, integerValue)
     }
     if (ts.width) [text drawInRect:NSMakeRect(x, NSMidY(room) - ts.height / 2, NSMaxX(room) - x, ts.height)];
 }
+- (NSEdgeInsets)alignmentRectInsets { return self.isBordered ? bn_popup_insets(self.controlSize) : NSEdgeInsetsZero; }
 /* Wide enough for any of its items. */
 - (NSSize)intrinsicContentSize {
     NSDictionary *attributes = @{NSFontAttributeName : self.font};
@@ -420,7 +423,7 @@ ASSOC_NUMBER(NSInteger, arrowPosition, setArrowPosition, 2, integerValue)
     CGFloat w = ceil(text.width) + image.size.width + (text.width && image ? 4 : 0), h = MAX(text.height, image.size.height);
     w += plain ? 4 : 18;
     if (self._bn_hasArrow) w += plain ? 14 : 10;
-    return NSMakeSize(w, plain ? h + 2 : MAX(h + 4, bn_push_height(self.controlSize)));
+    return NSMakeSize(w, plain ? h + 2 : bn_push_height_for(h, self.controlSize));
 }
 - (void)setTitle:(NSString *)title {
     [self._bn_popupCell setTitle:title];
