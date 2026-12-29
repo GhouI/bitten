@@ -1,6 +1,7 @@
-/* AVSampleBufferAudioRenderer plays linear PCM sample buffers at the times
- * they carry, by the timebase of an AVSampleBufferRenderSynchronizer. What
- * is queued is kept as stereo floats; the output's thread takes from them. */
+/* AVSampleBufferAudioRenderer plays sample buffers of sound, linear PCM or
+ * what an AudioConverter decodes, at the times they carry, by the timebase of
+ * an AVSampleBufferRenderSynchronizer. What is queued is kept as stereo
+ * floats; the output's thread takes from them. */
 #import "AVHost.h"
 #include <math.h>
 #include <pthread.h>
@@ -90,7 +91,7 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
     AudioUnit _unit;
     BOOL _playing;
     AudioConverterRef _converter;
-    AudioStreamBasicDescription _source;
+    CMFormatDescriptionRef _source;
     AVQueuedSampleBufferRenderingStatus _status;
     NSError *_error;
     dispatch_source_t _request;
@@ -111,6 +112,7 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
     [self _bn_stop]; /* waits for the output's thread */
     while (_queue->first) drop_first(_queue);
     if (_converter) AudioConverterDispose(_converter);
+    if (_source) CFRelease(_source);
     pthread_mutex_destroy(&_queue->lock);
     free(_queue);
 }
@@ -186,11 +188,12 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
     if (!source || !CMTIME_IS_NUMERIC(start)) return;
     const AudioStreamBasicDescription stereo = {source->mSampleRate, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, 8, 1, 8, 2, 32, 0};
     @synchronized(self) {
-        if (!_converter || memcmp(source, &_source, sizeof _source)) {
+        if (!_converter || !CFEqual(format, _source)) {
             if (_converter) AudioConverterDispose(_converter);
             _converter = NULL;
-            _source = *source;
-            if (AudioConverterNew(source, &stereo, &_converter)) {
+            if (_source) CFRelease(_source);
+            _source = (CMFormatDescriptionRef)CFRetain(format);
+            if (BNNewConverter(format, &stereo, &_converter)) {
                 [self _bn_setStatus:AVQueuedSampleBufferRenderingStatusFailed error:BNError(AVErrorDecoderNotFound, @"Cannot Decode")];
                 return;
             }

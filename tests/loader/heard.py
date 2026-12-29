@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What AVPlayer plays reaches the sound server whole, from the first frame to
-the last. The server is a library of our own in the place of libpulse-simple,
+the last, decoded if it was compressed. The server is a library of our own in the place of libpulse-simple,
 which takes sound in pieces as a device does and writes it to a file."""
 import array
 import os
@@ -46,13 +46,32 @@ void pa_simple_free(struct stream *s) { fclose(s->file); free(s); }
 FRAMES = 24000  # half a second
 
 
+def listen(tmp, program, what):
+    """The samples that arrive, left and right in turn."""
+    subprocess.run([*program, "heard", what], check=True, timeout=60,
+                   env={**{k: v for k, v in os.environ.items() if k != "BITTEN_AUDIO_NULL"}, "LD_LIBRARY_PATH": str(tmp), "HEARD": str(tmp / "heard")})
+    return array.array("f", (tmp / "heard").read_bytes())
+
+
 def lost(tmp, program):
     """Which frames were not heard, or were not in their order."""
-    subprocess.run([*program, "heard", tmp / "ramp.wav"], check=True, timeout=60,
-                   env={**{k: v for k, v in os.environ.items() if k != "BITTEN_AUDIO_NULL"}, "LD_LIBRARY_PATH": str(tmp), "HEARD": str(tmp / "heard")})
-    samples = array.array("f", (tmp / "heard").read_bytes())
+    samples = listen(tmp, program, tmp / "ramp.wav")
     heard = [round(v * 32768) for v in samples[::2] if v > 0]
     return "nothing was heard" if not heard else None if heard == list(range(1, FRAMES + 1)) else f"{len(heard)} frames, {heard[0]} to {heard[-1]}"
+
+
+def changed(tmp, program):
+    """How the sound of an AAC file differs from what was encoded, if it does."""
+    samples = listen(tmp, program, tmp)
+    wave = array.array("f", (tmp / "wave.floats").read_bytes())
+    start = next((i & ~1 for i, v in enumerate(samples) if v), None)
+    if start is None:
+        return "nothing was heard"
+    sound, after = samples[start:start + len(wave)], samples[start + len(wave):]
+    noise = sum((a - b) ** 2 for a, b in zip(sound, wave)) / sum(v * v for v in wave)
+    if len(sound) < len(wave) or noise > 0.001 or any(after):
+        return f"{len(sound) // 2} frames, noise {noise:g} of the sound, {sum(map(bool, after))} samples after it"
+    return None
 
 
 def main():
@@ -64,11 +83,12 @@ def main():
         with wave.open(str(tmp / "ramp.wav"), "wb") as file:
             file.setparams((2, 2, 48000, FRAMES, "NONE", ""))
             file.writeframes(array.array("h", [v for i in range(FRAMES) for v in (i + 1, i + 1)]).tobytes())
-        for _ in range(3):  # a machine that stops for a moment makes sound jump
-            wrong = lost(tmp, [mrun, mrun.parent / "tests/media/avfoundation_sound"])
-            if not wrong:
-                break
-        assert not wrong, wrong
+        for check, program in (lost, "avfoundation_sound"), (changed, "avfoundation_aac"):
+            for _ in range(3):  # a machine that stops for a moment makes sound jump
+                wrong = check(tmp, [mrun, mrun.parent / "tests/media" / program])
+                if not wrong:
+                    break
+            assert not wrong, wrong
     print("heard whole: ok")
 
 

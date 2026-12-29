@@ -132,6 +132,11 @@ extern uint32_t ca_hal_mute;
 extern const struct stereo_layout ca_stereo_layout;
 AudioStreamBasicDescription ca_hal_format(void);
 
+/* audio_format.c: the labels of a channel layout's channels, in order, and
+ * how many; -1 if it is not known or has more than `room`. */
+int ca_layout_labels(const void *layout, uint32_t size, uint32_t *labels, int room);
+uint32_t ca_aac_layout(uint32_t channels); /* the tag of AAC's own order */
+
 /* ducking.c */
 float ca_duck_level(void);
 

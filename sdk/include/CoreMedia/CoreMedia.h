@@ -24,6 +24,8 @@ double CMTimeGetSeconds(CMTime time);
 int32_t CMTimeCompare(CMTime a, CMTime b);
 CMTime CMTimeAdd(CMTime a, CMTime b);
 CMTime CMTimeSubtract(CMTime a, CMTime b);
+CFDictionaryRef CMTimeCopyAsDictionary(CMTime time, CFAllocatorRef allocator);
+CMTime CMTimeMakeFromDictionary(CFDictionaryRef time);
 
 typedef const void *CMClockRef;
 CMClockRef CMClockGetHostTimeClock(void);
@@ -57,6 +59,9 @@ CVImageBufferRef CMSampleBufferGetImageBuffer(CMSampleBufferRef buffer);
 CMTime CMSampleBufferGetOutputPresentationTimeStamp(CMSampleBufferRef buffer);
 CFArrayRef CMSampleBufferGetSampleAttachmentsArray(CMSampleBufferRef buffer, Boolean create);
 extern const CFStringRef kCMSampleAttachmentKey_DisplayImmediately, kCMSampleAttachmentKey_DoNotDisplay;
+void CMSetAttachment(CFTypeRef target, CFStringRef key, CFTypeRef value, uint32_t mode);
+CFTypeRef CMGetAttachment(CFTypeRef target, CFStringRef key, uint32_t *mode);
+extern const CFStringRef kCMSampleBufferAttachmentKey_TrimDurationAtStart, kCMSampleBufferAttachmentKey_TrimDurationAtEnd;
 
 /* the bytes of a sample buffer */
 typedef struct OpaqueCMBlockBuffer *CMBlockBufferRef;
@@ -79,6 +84,8 @@ OSStatus CMAudioFormatDescriptionCreate(CFAllocatorRef allocator, const AudioStr
                                         const void *layout, size_t cookieSize, const void *cookie, CFDictionaryRef extensions,
                                         CMFormatDescriptionRef *out);
 const AudioStreamBasicDescription *CMAudioFormatDescriptionGetStreamBasicDescription(CMFormatDescriptionRef format);
+const void *CMAudioFormatDescriptionGetMagicCookie(CMFormatDescriptionRef format, size_t *size);
+OSStatus CMSampleBufferGetAudioStreamPacketDescriptions(CMSampleBufferRef buffer, size_t size, AudioStreamPacketDescription *out, size_t *needed);
 OSStatus CMAudioSampleBufferCreateWithPacketDescriptions(CFAllocatorRef allocator, CMBlockBufferRef data, Boolean ready,
                                                          OSStatus (*makeReady)(CMSampleBufferRef, void *), void *context,
                                                          CMFormatDescriptionRef format, CFIndex samples, CMTime start,

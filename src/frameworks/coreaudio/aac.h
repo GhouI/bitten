@@ -1,4 +1,4 @@
-/* An AAC-LC encoder, for AudioConverter. */
+/* AAC-LC, encoded (aac.c) and decoded (aac_decode.c), for AudioConverter. */
 #ifndef BITTEN_AAC_H
 #define BITTEN_AAC_H
 #include <stdbool.h>
@@ -19,4 +19,19 @@ void aac_set_bit_rate(struct aac *a, uint32_t bits_per_second);
 size_t aac_encode(struct aac *a, const float *samples, uint8_t *packet);
 /* The two bytes of AudioSpecificConfig. */
 void aac_config(const struct aac *a, uint8_t config[2]);
+
+struct aac_decoder;
+struct aac_decoder *aac_decoder_new(double rate, uint32_t channels);
+void aac_decoder_free(struct aac_decoder *d);
+void aac_decoder_reset(struct aac_decoder *d);
+/* AAC_FRAMES frames of interleaved samples, channels in AAC's order. A packet
+ * that is damaged, or uses what is not here, is false and leaves the decoder
+ * as after a reset. */
+bool aac_decode(struct aac_decoder *d, const uint8_t *packet, size_t size, float *samples);
+
+/* What a magic cookie says: an elementary stream descriptor, or the
+ * AudioSpecificConfig alone. False if it is not of an AAC-LC stream. HE-AAC
+ * has one inside, and gives the rate it has with its upper half. */
+struct aac_stream { uint32_t rate, channels, full_rate; bool parametric; };
+bool aac_read_cookie(const uint8_t *cookie, size_t size, struct aac_stream *out);
 #endif

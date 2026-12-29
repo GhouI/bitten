@@ -211,6 +211,13 @@
     }
     [NSNotificationCenter.defaultCenter postNotificationName:AVPlayerItemDidPlayToEndTimeNotification object:item];
 }
+/* The rest of the item cannot be decoded. */
+- (void)_bn_broke:(AVPlayerItem *)item {
+    if (!item || item != self.currentItem) return;
+    self.rate = 0;
+    [NSNotificationCenter.defaultCenter postNotificationName:AVPlayerItemFailedToPlayToEndTimeNotification object:item
+                                                    userInfo:@{AVPlayerItemFailedToPlayToEndTimeErrorKey : BNDamaged()}];
+}
 /* Plays from a time; the lock is held. */
 - (void)_bn_playFrom:(CMTime)time {
     BNSoundFile *sound = _item.asset._bn_sound;
@@ -224,20 +231,21 @@
     [_renderer stopRequestingMediaData];
     [_renderer flush];
     NSUInteger turn = ++_turn;
-    __block int64_t next = (int64_t)(CMTimeGetSeconds(time) * sound.format.mSampleRate);
+    BNSoundReader *reader = [[BNSoundReader alloc] initWithFile:sound stored:NO from:(int64_t)(CMTimeGetSeconds(time) * sound.format.mSampleRate) to:sound.frames];
     __weak AVPlayer *weak = self;
+    __weak AVPlayerItem *item = _item;
     [_renderer requestMediaDataWhenReadyOnQueue:_feeding usingBlock:^{
         AVPlayer *player = weak;
         if (!player) return;
         @synchronized(player) {
             if (player->_turn != turn) return;
             while (player->_renderer.isReadyForMoreMediaData) {
-                CMSampleBufferRef samples = [sound newSamplesFrom:next count:4096];
+                CMSampleBufferRef samples = [reader newSamples:4096];
                 if (!samples) {
                     [player->_renderer stopRequestingMediaData];
+                    if (!reader || reader.failed) dispatch_async(dispatch_get_main_queue(), ^{ [player _bn_broke:item]; });
                     return;
                 }
-                next += CMSampleBufferGetNumSamples(samples);
                 [player->_renderer enqueueSampleBuffer:samples];
                 CFRelease(samples);
             }

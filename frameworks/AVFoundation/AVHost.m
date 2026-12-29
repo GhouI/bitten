@@ -38,16 +38,34 @@ BOOL BNFormatFromSettings(NSDictionary *settings, const AudioStreamBasicDescript
     return YES;
 }
 
-struct once { const AudioBufferList *list; UInt32 frames; };
-static OSStatus give(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, void **descriptions, void *context) {
+OSStatus BNNewConverter(CMFormatDescriptionRef from, const AudioStreamBasicDescription *to, AudioConverterRef *made) {
+    size_t bytes = 0;
+    const void *cookie = CMAudioFormatDescriptionGetMagicCookie(from, &bytes);
+    OSStatus status = AudioConverterNew(CMAudioFormatDescriptionGetStreamBasicDescription(from), to, made);
+    if (!status && cookie && CMFormatDescriptionGetMediaSubType(from) != kAudioFormatLinearPCM &&
+        (status = AudioConverterSetProperty(*made, 'dmgc', (UInt32)bytes, cookie))) {
+        AudioConverterDispose(*made);
+        *made = NULL;
+    }
+    return status;
+}
+struct once { const AudioBufferList *list; UInt32 frames; AudioStreamPacketDescription *packets; };
+static OSStatus give(AudioConverterRef converter, UInt32 *packets, AudioBufferList *list, AudioStreamPacketDescription **descriptions, void *context) {
     struct once *once = context;
     *packets = once->frames;
+    if (descriptions) *descriptions = once->packets;
     for (UInt32 i = 0; i < list->mNumberBuffers; i++) {
         if (i < once->list->mNumberBuffers) list->mBuffers[i] = once->list->mBuffers[i];
         if (!once->frames) list->mBuffers[i].mDataByteSize = 0;
     }
     once->frames = 0;
     return 0;
+}
+/* Frames that an attachment says are not to be heard. */
+static UInt32 trimmed(CMSampleBufferRef samples, CFStringRef key, double rate) {
+    CFDictionaryRef length = CMGetAttachment(samples, key, NULL);
+    CMTime time = length ? CMTimeMakeFromDictionary(length) : kCMTimeZero;
+    return CMTIME_IS_NUMERIC(time) && time.value > 0 ? (UInt32)(CMTimeGetSeconds(time) * rate + 0.5) : 0;
 }
 static size_t list_size(UInt32 buffers) { return sizeof(AudioBufferList) + (buffers ? buffers - 1 : 0) * sizeof(AudioBuffer); }
 CMSampleBufferRef BNConvertSamples(AudioConverterRef converter, CMSampleBufferRef from, const AudioStreamBasicDescription *to) {
@@ -60,8 +78,11 @@ CMSampleBufferRef BNConvertSamples(AudioConverterRef converter, CMSampleBufferRe
         return NULL;
     }
     const AudioStreamBasicDescription *given = CMAudioFormatDescriptionGetStreamBasicDescription(CMSampleBufferGetFormatDescription(from));
-    struct once once = {in, (UInt32)CMSampleBufferGetNumSamples(from)};
-    UInt32 frames = (UInt32)(once.frames * to->mSampleRate / given->mSampleRate) + 2;
+    struct once once = {in, (UInt32)CMSampleBufferGetNumSamples(from), NULL};
+    size_t described = 0;
+    CMSampleBufferGetAudioStreamPacketDescriptions(from, 0, NULL, &described);
+    if (described) CMSampleBufferGetAudioStreamPacketDescriptions(from, described, once.packets = malloc(described), NULL);
+    UInt32 frames = (UInt32)((double)once.frames * MAX(given->mFramesPerPacket, 1) * to->mSampleRate / given->mSampleRate) + 2;
     UInt32 buffers = to->mFormatFlags & kAudioFormatFlagIsNonInterleaved ? to->mChannelsPerFrame : 1;
     AudioBufferList *out = malloc(list_size(buffers));
     uint8_t *memory = malloc((size_t)frames * to->mBytesPerFrame * buffers);
@@ -71,9 +92,18 @@ CMSampleBufferRef BNConvertSamples(AudioConverterRef converter, CMSampleBufferRe
     CMSampleBufferRef made = NULL;
     CMFormatDescriptionRef format = NULL;
     OSStatus status = AudioConverterFillComplexBuffer(converter, give, &once, &frames, out, NULL);
+    UInt32 early = trimmed(from, kCMSampleBufferAttachmentKey_TrimDurationAtStart, to->mSampleRate);
+    UInt32 late = trimmed(from, kCMSampleBufferAttachmentKey_TrimDurationAtEnd, to->mSampleRate);
+    CMTime start = CMSampleBufferGetPresentationTimeStamp(from);
+    if (early) start = CMTimeAdd(start, CMTimeMakeFromDictionary(CMGetAttachment(from, kCMSampleBufferAttachmentKey_TrimDurationAtStart, NULL)));
+    frames = frames > (uint64_t)early + late ? frames - early - late : 0;
+    for (UInt32 i = 0; i < buffers; i++) {
+        out->mBuffers[i].mData = (uint8_t *)out->mBuffers[i].mData + (size_t)early * to->mBytesPerFrame;
+        out->mBuffers[i].mDataByteSize = frames * to->mBytesPerFrame;
+    }
     if (!status && frames && !CMAudioFormatDescriptionCreate(NULL, to, 0, NULL, 0, NULL, NULL, &format) &&
         !CMAudioSampleBufferCreateWithPacketDescriptions(NULL, NULL, false, NULL, NULL, format, frames,
-                                                         CMSampleBufferGetPresentationTimeStamp(from), NULL, &made)) {
+                                                         start, NULL, &made)) {
         if (CMSampleBufferSetDataBufferFromAudioBufferList(made, NULL, NULL, 0, out)) {
             CFRelease(made);
             made = NULL;
@@ -81,6 +111,7 @@ CMSampleBufferRef BNConvertSamples(AudioConverterRef converter, CMSampleBufferRe
     }
     if (format) CFRelease(format);
     if (block) CFRelease(block);
+    free(once.packets);
     free(memory);
     free(out);
     free(in);
@@ -98,8 +129,10 @@ static uint32_t little(const uint8_t *p, int bytes) {
     NSData *_file;
     size_t _start;
 }
-+ (instancetype)soundFileWithURL:(NSURL *)URL {
-    return URL.isFileURL ? [[self alloc] initWithFile:[NSData dataWithContentsOfURL:URL options:NSDataReadingMappedIfSafe error:NULL]] : nil;
++ (BNSoundFile *)soundFileWithURL:(NSURL *)URL {
+    NSData *file = URL.isFileURL ? [NSData dataWithContentsOfURL:URL options:NSDataReadingMappedIfSafe error:NULL] : nil;
+    if (!file.length) return nil;
+    return [[BNSoundFile alloc] initWithFile:file] ?: [[BNCodedFile alloc] initWithFile:file];
 }
 - (instancetype)initWithFile:(NSData *)file {
     if (!(self = [super init])) return nil;
@@ -127,12 +160,14 @@ static uint32_t little(const uint8_t *p, int bytes) {
     if (!_start || _format.mSampleRate < 1) return nil;
     _file = file;
     _frames = (int64_t)(length / _format.mBytesPerFrame);
+    _bytes = _frames * _format.mBytesPerFrame;
     _duration = CMTimeMake(_frames, (int32_t)_format.mSampleRate);
     return CMAudioFormatDescriptionCreate(NULL, &_format, 0, NULL, 0, NULL, NULL, &_formatDescription) ? nil : self;
 }
 - (void)dealloc {
     if (_formatDescription) CFRelease(_formatDescription);
 }
+- (AudioStreamBasicDescription)plainFormat { return _format; }
 - (CMSampleBufferRef)newSamplesFrom:(int64_t)first count:(int64_t)count {
     if (first < 0 || first >= _frames || count < 1) return NULL;
     if (count > _frames - first) count = _frames - first;
