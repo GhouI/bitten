@@ -97,7 +97,11 @@ enum {
 };
 OSStatus ExtAudioFileOpenURL(CFURLRef url, ExtAudioFileRef _Nullable *_Nonnull out);
 OSStatus ExtAudioFileWrapAudioFileID(AudioFileID file, Boolean forWriting, ExtAudioFileRef _Nullable *_Nonnull out);
+OSStatus ExtAudioFileCreateWithURL(CFURLRef url, AudioFileTypeID type, const AudioStreamBasicDescription *format, const AudioChannelLayout *_Nullable layout,
+                                   UInt32 flags, ExtAudioFileRef _Nullable *_Nonnull out);
 OSStatus ExtAudioFileDispose(ExtAudioFileRef file);
+OSStatus ExtAudioFileWrite(ExtAudioFileRef file, UInt32 frames, const AudioBufferList *data);
+OSStatus ExtAudioFileWriteAsync(ExtAudioFileRef file, UInt32 frames, const AudioBufferList *_Nullable data);
 OSStatus ExtAudioFileRead(ExtAudioFileRef file, UInt32 *frames, AudioBufferList *data);
 OSStatus ExtAudioFileSeek(ExtAudioFileRef file, int64_t frame);
 OSStatus ExtAudioFileTell(ExtAudioFileRef file, int64_t *frame);

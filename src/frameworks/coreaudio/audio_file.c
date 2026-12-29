@@ -142,14 +142,15 @@ static int32_t put_header(struct audio_file *f, struct sound_header *h) {
     f->unsaid = true;
     return f->deferred ? 0 : say_sizes(f);
 }
-static int32_t d_AudioFileCreateWithURL(const void *url, uint32_t type, const AudioStreamBasicDescription *format, uint32_t flags, struct audio_file **out) {
+int32_t ca_sound_create(const void *url, uint32_t type, const AudioStreamBasicDescription *format, const void *layout, uint32_t layout_size, uint32_t flags,
+                        struct audio_file **out) {
     struct sound_header h;
     struct audio_file *f;
     if (!out) return ParamError;
     *out = NULL;
     if (!format) return ParamError;
     /* nothing is erased for what cannot be written */
-    int32_t status = sound_header_make(&h, type, format, NULL, 0, !(flags & DontPageAlign));
+    int32_t status = sound_header_make(&h, type, format, layout, layout_size, !(flags & DontPageAlign));
     if (!status) status = at_url(url, O_RDWR | O_CREAT | (flags & EraseFile ? 0 : O_EXCL), &f);
     if (status) return status;
     f->made = true;
@@ -158,6 +159,9 @@ static int32_t d_AudioFileCreateWithURL(const void *url, uint32_t type, const Au
     if (status) d_AudioFileClose(f);
     else *out = f;
     return status;
+}
+static int32_t d_AudioFileCreateWithURL(const void *url, uint32_t type, const AudioStreamBasicDescription *format, uint32_t flags, struct audio_file **out) {
+    return ca_sound_create(url, type, format, NULL, 0, flags, out);
 }
 DX_FN(AudioFileCreateWithURL);
 static int32_t d_AudioFileInitializeWithCallbacks(void *context, read_proc read, write_proc write, size_proc size, set_size_proc set_size, uint32_t type,
