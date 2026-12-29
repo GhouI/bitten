@@ -446,6 +446,7 @@ static NSString *bn_key_characters(unsigned short code) {
     }
 }
 + (void)_bn_pumpDisplayEvents {
+    BOOL handled = NO;
     /* Events a tracking loop left (or the program posted) go first. */
     while (!bn_tracking) {
         NSEvent *next;
@@ -454,6 +455,7 @@ static NSString *bn_key_characters(unsigned short code) {
             if (next) [pending_events() removeObjectAtIndex:0];
         }
         if (!next) break;
+        handled = YES;
         [NSApp sendEvent:next];
     }
     struct bitten_display_event e;
@@ -465,6 +467,7 @@ static NSString *bn_key_characters(unsigned short code) {
          * last had focused) go to the key window, as all keys do. */
         if (!window && (e.type == 6 || e.type == 7) && NSApp.keyWindow.isVisible) window = NSApp.keyWindow;
         if (!window) continue;
+        handled = YES;
         NSRect content = window._bn_clientRect;
         /* The display's coordinates run down from the content's top-left. */
         NSPoint loc = NSMakePoint(e.x, content.size.height - e.y);
@@ -569,7 +572,9 @@ static NSString *bn_key_characters(unsigned short code) {
         if (bn_tracking) @synchronized(pending_events()) { [pending_events() addObject:event]; }
         else [NSApp sendEvent:event];
     }
-    if (!bn_tracking) [NSApp updateWindows];
+    /* Windows update after events, not each time a loop looks for some: an
+     * update may ask for a redraw, which would bring the next look. */
+    if (handled && !bn_tracking) [NSApp updateWindows];
 }
 
 /* Starts listening once the display is up (after the first window shows). */
