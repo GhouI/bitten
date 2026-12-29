@@ -231,6 +231,15 @@ static void downloads(void) {
     spin(^{ return w.done; });
     CHECK(w.error.code == NSURLErrorCannotCreateFile);
     [[NSFileManager defaultManager] removeItemAtPath:dir error:NULL];
+
+    // a session's download task goes through a protocol too, redirects and all
+    __block NSString *got = nil;
+    [[[NSURLSession sharedSession] downloadTaskWithURL:U(@"test://moved") completionHandler:^(NSURL *file, NSURLResponse *r, NSError *error) {
+        NSString *s = [NSString stringWithContentsOfFile:file.path encoding:NSUTF8StringEncoding error:NULL];
+        got = s ?: @"";
+    }] resume];
+    spin(^{ return (BOOL)(got != nil); });
+    CHECK([got isEqual:@"hello you"]);
 }
 
 static void components(void) {
