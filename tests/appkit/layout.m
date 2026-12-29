@@ -154,7 +154,7 @@ static void hugging(void) {
     picture.translatesAutoresizingMaskIntoConstraints = NO;
     lay_out(@[ @"V:|[picture][field][push]|", @"H:|[picture]|", @"H:|[field]|", @"H:|[push]|" ], 0, NSDictionaryOfVariableBindings(picture, field, push));
     CHECK(fabs(field.frame.size.height - field.intrinsicContentSize.height) < 0.6);
-    CHECK(fabs(push.frame.size.height - push.intrinsicContentSize.height) < 0.6);
+    CHECK(fabs([push alignmentRectForFrame:push.frame].size.height - push.intrinsicContentSize.height) < 0.6);
     CHECK(picture.frame.size.height > 40);
 }
 static CGFloat standard_gap(NSView *one, NSView *other, NSString *format) {
@@ -180,6 +180,41 @@ static void standard_metrics(void) {
     ok.font = menu.font = [NSFont systemFontOfSize:11];
     CHECK(standard_gap(ok, no, across) == 8 && standard_gap(auto_view(), ok, down) == 8);
     CHECK(ok.intrinsicContentSize.height < 20 && menu.intrinsicContentSize.height < 20);
+}
+/* A control's frame has room around what it shows, and constraints are of
+ * what it shows, as other views have it at their edges. */
+static void alignment_rects(void) {
+    const struct { NSControlSize size; CGFloat push, menu; } sizes[] = {
+        {NSControlSizeRegular, 32, 26}, {NSControlSizeSmall, 28, 22}, {NSControlSizeMini, 16, 16}};
+    for (int i = 0; i < 3; i++) {
+        NSButton *push = [NSButton buttonWithTitle:@"OK" target:nil action:NULL];
+        NSPopUpButton *menu = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 80, 20) pullsDown:NO];
+        push.controlSize = menu.controlSize = sizes[i].size;
+        push.font = menu.font = [NSFont systemFontOfSize:i == 0 ? 13 : i == 1 ? 11 : 9];
+        [menu addItemWithTitle:@"One"];
+        [push sizeToFit];
+        [menu sizeToFit];
+        CHECK(push.frame.size.height == sizes[i].push && menu.frame.size.height == sizes[i].menu);
+    }
+    for (int flipped = 0; flipped < 2; flipped++) {
+        NSView *host = flipped ? [[FlippedClip alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)] : [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)];
+        NSButton *ok = [NSButton buttonWithTitle:@"OK" target:nil action:NULL], *no = [NSButton buttonWithTitle:@"No" target:nil action:NULL];
+        NSView *plain = auto_view();
+        ok.translatesAutoresizingMaskIntoConstraints = no.translatesAutoresizingMaskIntoConstraints = NO;
+        for (NSView *v in @[ ok, no, plain ]) [host addSubview:v];
+        NSDictionary *views = NSDictionaryOfVariableBindings(ok, no, plain);
+        for (NSString *f in @[ @"|-20-[ok(80)]-12-[no(ok)]", @"V:|-20-[ok]-10-[plain]|" ])
+            [NSLayoutConstraint activateConstraints:[NSLayoutConstraint constraintsWithVisualFormat:f options:0 metrics:nil views:views]];
+        [no.centerYAnchor constraintEqualToAnchor:ok.centerYAnchor].active = YES;
+        [plain.leadingAnchor constraintEqualToAnchor:ok.leadingAnchor].active = YES;
+        [plain.trailingAnchor constraintEqualToAnchor:no.trailingAnchor].active = YES;
+        [host layoutSubtreeIfNeeded];
+        RECT(ok, 13, flipped ? 15 : 53, 94, 32);
+        RECT(no, 105, flipped ? 15 : 53, 94, 32); /* the frames overlap by two */
+        RECT(plain, 20, flipped ? 50 : 0, 172, 50);
+        NSRect shown = [ok alignmentRectForFrame:ok.frame];
+        CHECK(NSEqualRects(shown, NSMakeRect(20, flipped ? 20 : 60, 80, 20)) && NSEqualRects([ok frameForAlignmentRect:shown], ok.frame));
+    }
 }
 static void visual_format(void) {
     NSView *a = auto_view(), *b = auto_view();
@@ -316,14 +351,15 @@ static void rows_of_a_form(void) {
         NSStackView *column = row.arrangedSubviews[1];
         CGFloat tall = 0;
         for (NSView *b in column.arrangedSubviews) {
-            CHECK(fabs(b.frame.size.height - b.intrinsicContentSize.height) < 0.6);
-            tall += b.frame.size.height;
+            CGFloat h = [b alignmentRectForFrame:b.frame].size.height;
+            CHECK(fabs(h - b.intrinsicContentSize.height) < 0.6);
+            tall += h;
         }
         CHECK(fabs(column.frame.size.height - tall - 2 * column.spacing) < 0.6);
         CHECK(fabs(row.frame.size.height - column.frame.size.height) < 3);
         NSView *first = column.arrangedSubviews[0];
         CGFloat labelLine = NSMaxY([label convertRect:label.bounds toView:host]) - label.firstBaselineOffsetFromTop;
-        CGFloat firstLine = NSMaxY([first convertRect:first.bounds toView:host]) - first.firstBaselineOffsetFromTop;
+        CGFloat firstLine = NSMaxY([first convertRect:first.bounds toView:host]) - first.alignmentRectInsets.top - first.firstBaselineOffsetFromTop;
         CHECK(fabs(labelLine - firstLine) < 0.6);
     }
 }
@@ -672,6 +708,7 @@ int main(void) {
 
     visual_format();
     standard_metrics();
+    alignment_rects();
     hugging();
     wrapped_text();
     sizes_across_a_stack();

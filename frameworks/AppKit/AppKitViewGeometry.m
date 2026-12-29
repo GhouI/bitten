@@ -79,12 +79,12 @@
 - (NSEdgeInsets)alignmentRectInsets { return NSEdgeInsetsMake(0, 0, 0, 0); }
 - (NSRect)alignmentRectForFrame:(NSRect)frame {
     NSEdgeInsets i = self.alignmentRectInsets;
-    return NSMakeRect(frame.origin.x + i.left, frame.origin.y + i.bottom, frame.size.width - i.left - i.right,
+    return NSMakeRect(frame.origin.x + i.left, frame.origin.y + (self.superview.isFlipped ? i.top : i.bottom), frame.size.width - i.left - i.right,
                       frame.size.height - i.top - i.bottom);
 }
 - (NSRect)frameForAlignmentRect:(NSRect)rect {
     NSEdgeInsets i = self.alignmentRectInsets;
-    return NSMakeRect(rect.origin.x - i.left, rect.origin.y - i.bottom, rect.size.width + i.left + i.right,
+    return NSMakeRect(rect.origin.x - i.left, rect.origin.y - (self.superview.isFlipped ? i.top : i.bottom), rect.size.width + i.left + i.right,
                       rect.size.height + i.top + i.bottom);
 }
 - (NSPoint)convertPointToLayer:(NSPoint)p { return p; }

@@ -20,7 +20,7 @@
 
 enum { W = 120, H = 40 };
 static unsigned char px[H][W][4]; /* rows from the top */
-static void draw_view(NSView *v) {
+static void drawn_in(NSView *v, void (^draw)(void)) {
     memset(px, 255, sizeof px);
     CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
     CGContextRef c = CGBitmapContextCreate(px, W, H, 8, W * 4, rgb, kCGImageAlphaPremultipliedLast);
@@ -30,11 +30,12 @@ static void draw_view(NSView *v) {
     }
     [NSGraphicsContext saveGraphicsState];
     [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:v.isFlipped]];
-    [v drawRect:v.bounds];
+    draw();
     [NSGraphicsContext restoreGraphicsState];
     CGContextRelease(c);
     CGColorSpaceRelease(rgb);
 }
+static void draw_view(NSView *v) { drawn_in(v, ^{ [v drawRect:v.bounds]; }); }
 /* Dark pixels in a part of what was drawn. */
 static int dark(int x0, int y0, int x1, int y1) {
     int n = 0;
@@ -116,6 +117,22 @@ int main(void) {
         ok.enabled = NO;
         draw_view(ok);
         CHECK(!blue(10, H / 2));
+
+        /* A push button placed by its frame keeps to the middle of it. */
+        for (int cell = 0; cell < 2; cell++) {
+            NSButton *framed = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, W, 32)];
+            framed.title = @"";
+            framed.keyEquivalent = @"\r";
+            if (cell) {
+                drawn_in(framed, ^{ [framed.cell drawWithFrame:framed.bounds inView:framed]; });
+            } else draw_view(framed);
+            int left = W, right = -1, top = H, bottom = -1;
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++)
+                    if (blue(x, y)) { left = MIN(left, x); right = MAX(right, x); top = MIN(top, y); bottom = MAX(bottom, y); }
+            CHECK(left >= 7 && left <= 9 && right >= W - 10 && right < W - 7);
+            CHECK(bottom - top >= 16 && bottom - top < 20 && top >= 5 && bottom < 32 - 7);
+        }
 
         Slab *slab = [[Slab alloc] initTextCell:@""];
         slab.bezelStyle = NSBezelStyleShadowlessSquare;

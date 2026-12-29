@@ -152,8 +152,8 @@
     if (_showsSuppressionButton) {
         NSButton *s = self.suppressionButton;
         NSSize ss = s.intrinsicContentSize;
-        s.frame = NSMakeRect(left, y, ss.width, ss.height);
         [content addSubview:s];
+        s.frame = [s frameForAlignmentRect:NSMakeRect(left, y, ss.width, ss.height)];
         y += ss.height + 8;
     }
     y = MAX(y, pad + side + 8);
@@ -163,9 +163,10 @@
         if (b.isHidden) continue; /* Qt hides the one it adds for Escape */
         NSSize bs = b.intrinsicContentSize;
         CGFloat bw = MAX(bs.width, 72);
+        bh = bs.height;
         x -= bw;
-        b.frame = NSMakeRect(x, y, bw, bh);
         [content addSubview:b];
+        b.frame = [b frameForAlignmentRect:NSMakeRect(x, y, bw, bh)];
         x -= 8;
     }
     y += bh + pad;
