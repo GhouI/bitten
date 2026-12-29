@@ -123,15 +123,18 @@ struct bitten_audio_unit {
 };
 
 /* pulse.c */
-extern int (*ca_p_pa_simple_write)(void *, const void *, size_t, int *);
-extern int (*ca_p_pa_simple_drain)(void *, int *);
-extern void (*ca_p_pa_simple_free)(void *);
-extern int (*ca_p_pa_simple_read)(void *, void *, size_t, int *);
 pa_sample_spec ca_asbd_to_pa(const AudioStreamBasicDescription *asbd);
 size_t ca_pa_bytes_per_sample(int fmt);
-void *ca_pa_open(int direction, const char *stream_name, const pa_sample_spec *ss, uint32_t frames);
-void *ca_pa_open_playback(const char *stream_name, const pa_sample_spec *ss);
 bool ca_have_input(void);
+/* Playing, in blocks of `most` bytes at the most. */
+struct player;
+struct player *ca_player(const char *stream_name, const pa_sample_spec *ss, size_t most);
+/* 1 when the block was written, 0 if it is not after so long, -1 if there is no server, or not any more.
+ * After 0 it is to be called for the same block again. */
+int ca_play(struct player *p, const void *block, size_t size, int milliseconds);
+bool ca_play_out(struct player *p, int milliseconds); /* whether all was played, or cannot be, after so long; no more blocks come */
+void ca_play_end(struct player *p);                   /* does not wait for anything */
+enum { PLAY_OUT = 500 }; /* milliseconds for what was written when it is stopped: 90 here, and what the speaker takes */
 /* Recording, a block of frames at a time. */
 struct recorder;
 struct recorder *ca_record(const char *stream_name, const pa_sample_spec *ss, uint32_t frames);

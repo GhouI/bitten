@@ -369,7 +369,6 @@ static void *audio_unit_thread(void *arg) {
     struct bitten_audio_unit *u = arg;
     pa_sample_spec ss = ca_asbd_to_pa(&u->format);
     const bool plays = !u->output_disabled, records = u->input_enabled && ca_have_input();
-    void *pa = plays ? ca_pa_open_playback("AudioUnit", &ss) : NULL;
     const uint32_t frames = u->max_frames && u->max_frames < 512 ? u->max_frames : 512; /* no more than was agreed */
     const uint32_t ch = ss.channels;
     const size_t bps = ca_pa_bytes_per_sample(ss.format);
@@ -388,10 +387,10 @@ static void *audio_unit_thread(void *arg) {
     if (!abl || !raw || (planar && !interleaved) || (records && !u->recorded)) {
         free(abl); free(raw); free(interleaved); free(u->recorded);
         u->recorded = NULL;
-        if (pa) ca_p_pa_simple_free(pa);
         return NULL;
     }
 
+    struct player *speaker = plays ? ca_player("AudioUnit", &ss, out_bytes) : NULL;
     struct recorder *mic = records ? ca_record("AudioUnit input", &in, frames) : NULL;
     double sample_time = 0.0;
     useconds_t chunk_us = (useconds_t)((uint64_t)frames * 1000000ULL / (plays ? ss.rate : in.rate));
@@ -444,21 +443,18 @@ static void *audio_unit_thread(void *arg) {
             write_ptr = interleaved;
         }
 
-        if (pa) {
-            int err = 0;
-            if (ca_p_pa_simple_write(pa, write_ptr, out_bytes, &err) < 0) {
-                ca_p_pa_simple_free(pa);
-                pa = NULL;
-            }
-        } else {
-            usleep(chunk_us);
+        int played = 0;
+        while (speaker && !played && u->running) played = ca_play(speaker, write_ptr, out_bytes, 50);
+        if (played < 0) {
+            ca_play_end(speaker);
+            speaker = NULL;
         }
+        if (!speaker) usleep(chunk_us);
     }
 
-    if (pa) {
-        int err = 0;
-        ca_p_pa_simple_drain(pa, &err);
-        ca_p_pa_simple_free(pa);
+    if (speaker) {
+        ca_play_out(speaker, PLAY_OUT);
+        ca_play_end(speaker);
     }
     if (mic) ca_record_end(mic);
     free(abl);

@@ -395,6 +395,9 @@ compare samples there speak for what is heard.
   a rate is not bent to keep it even.
 - Nothing ends a read from PulseAudio while the source is silent. So a thread reads for
   the unit, and stopping leaves it behind; it ends with the next block or the connection.
+- Nothing ends a write either while the sink takes nothing. So a thread writes for units and
+  audio queues, one block at a time, which adds nothing to the delay. Stopping waits for
+  the last 90 ms to be played, as before, but for half a second at the most.
 
 ### PDF files are read, drawn and written by our own code
 CoreGraphics draws PDF pages with the same paths, glyphs, images and layers

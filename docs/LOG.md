@@ -9292,6 +9292,26 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   blocks come together, other decoders differ from each other on made-up packets, so
   they do not settle it. Not compared with a Mac.
 
+## 2026-12-29: A program can stop its sound when the speaker is stuck (PR: stuck-speaker)
+
+- `AudioOutputUnitStop`, `AudioQueueStop`, and with them AVAudioEngine and the players,
+  never returned while the sound server took nothing, as when its sink is suspended: the
+  thread that plays was in a write that nothing ends. They wait for half a second at
+  the most now (see DECISIONS.md).
+- `tests/media/media` failed where a PulseAudio ran, 4 times of 5, since the engine plays for
+  real (#856). The engine was not at fault. A null sink of PulseAudio 16.1 without sound is
+  two seconds ahead with its silence. When a stream asks for less delay it does not take
+  that back, as a sound card's sink does, so the engine was asked for 90 ms of sound and then
+  for nothing. A null sink with `norewinds=1` or that is in use, and a pipe, are in time.
+  The test goes by the clock now, like the others; its limits are the same.
+- `check-heard` failed about 1 time in 10: the last block may be silent, when the engine has
+  been stopped and the speaker is not off yet. It is not counted now. Silence before the
+  end of the sound still is.
+- Tests: `check-pulseaudio` listens to all that `check-heard` does but the microphone, by a
+  real PulseAudio whose speaker is a pipe; both have a speaker that is stuck.
+- Known: what was written before a stuck speaker is stopped is played when it goes on, also
+  if the program plays something else by then.
+
 ## 2026-12-29: AAC that is passed through keeps its gaps and drift (PR: aac-apart)
 
 - Packets that `AVAssetWriter` passes through may leave gaps, and their times may

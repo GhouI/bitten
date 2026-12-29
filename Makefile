@@ -645,19 +645,21 @@ check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(T
 	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS) check-window-order check-x11-pixels)
 
 # Each builds Mach-O files of its own and runs them.
-LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries check-heard check-sound-files check-plugins
+LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries check-heard check-pulseaudio check-sound-files check-plugins
 check-export-trie: SCRIPT := export_trie.py
 check-dlopen: SCRIPT := dlopen_paths.py
 check-classic-relocs: SCRIPT := classic_relocs.py
 check-secure-transport: SCRIPT := secure_transport.py
 check-host-libraries: SCRIPT := host_libraries.py
 check-heard: SCRIPT := heard.py
+# The same by a real PulseAudio; skipped without it.
+check-pulseaudio: SCRIPT := heard_pulseaudio.py
 check-sound-files: SCRIPT := sound_files.py
 check-sound-files: $(BUILD)/tests/media/sound_written $(BUILD)/tests/media/aac_written $(BUILD)/tests/media/asset_writer_aac \
                    $(BUILD)/tests/media/asset_writer_passthrough
 check-plugins: SCRIPT := plugins.py
 check-plugins: $(FRAMEWORKS)
-check-heard: $(BUILD)/tests/media/avfoundation_sound $(BUILD)/tests/media/avfoundation_aac $(BUILD)/tests/media/audio_player $(BUILD)/tests/media/audio_queue \
+check-heard check-pulseaudio: $(BUILD)/tests/media/avfoundation_sound $(BUILD)/tests/media/avfoundation_aac $(BUILD)/tests/media/audio_player $(BUILD)/tests/media/audio_queue \
              $(BUILD)/tests/media/audio_engine $(BUILD)/tests/media/engine_input $(BUILD)/tests/media/system_sound $(BUILD)/tests/media/mp3_files $(BUILD)/tests/appkit/sound
 $(LOADER_CHECKS): $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
 	python3 tests/loader/$(SCRIPT) $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
