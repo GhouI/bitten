@@ -170,12 +170,50 @@ static void late(NSArray<NSData *> *packets, NSData *cookie) {
     refused(movie(packets, cookie, (struct kind){"soun", "mp4a", 0, 0, NULL, 250}), @"m4a");
 }
 
+/* A file whose packets leave a gap, and then so little that it is taken for a
+ * clock's fault: then what is decoded is up to a millisecond behind. */
+enum { GAP = 4776, STEP = 72, BEHIND = 48, UNTIL_GAP = 7 * 1024, UNTIL_STEP = 15 * 1024 };
+static const struct kind apart = {"soun", "mp4a", 1, PRIMING, NULL, 0, GAP, STEP};
+static void parted(NSArray<NSData *> *packets, NSData *cookie) {
+    AVURLAsset *sound = asset(movie(packets, cookie, apart), @"m4a");
+    AVAssetReaderTrackOutput *output;
+    CHECK(sound.playable && CMTimeCompare(sound.duration, CMTimeMake(FRAMES + GAP + STEP, RATE)) == 0);
+    const int64_t second = UNTIL_GAP + GAP, third = UNTIL_STEP + GAP + STEP, end = FRAMES + GAP + STEP;
+    decoded(sound, (CMTimeRange){kCMTimeZero, CMTimeMake(second - 100, RATE)}, 0, UNTIL_GAP, 0);
+    decoded(sound, (CMTimeRange){CMTimeMake(3000, RATE), CMTimeMake(3000, RATE)}, 3000, 3000, 0);
+    decoded(sound, (CMTimeRange){CMTimeMake(UNTIL_GAP + 9, RATE), CMTimeMake(GAP + 1000, RATE)}, second, 1009, GAP);
+    decoded(sound, (CMTimeRange){CMTimeMake(second + 77, RATE), CMTimeMake(4000, RATE)}, second + 77, 4000, GAP);
+    decoded(sound, (CMTimeRange){CMTimeMake(third, RATE), CMTimeMake(5000, RATE)}, third, 5000, GAP + STEP - BEHIND);
+    for (int i = 0; i < 2; i++) { /* packets have their times to the frame, and nothing is lost */
+        AVAssetReader *from = reader(sound, i ? floats() : nil, whole, &output);
+        int64_t frames = 0, last = 0;
+        for (CMSampleBufferRef samples; (samples = [output copyNextSampleBuffer]); CFRelease(samples)) {
+            const int64_t n = CMSampleBufferGetNumSamples(samples) * (i ? 1 : 1024), start = CMSampleBufferGetPresentationTimeStamp(samples).value;
+            const int64_t before = frames - (i ? 0 : PRIMING), late = before < UNTIL_GAP ? 0 : before < UNTIL_STEP ? GAP : GAP + STEP;
+            CHECK(start - before - late == (i && before >= UNTIL_STEP ? -BEHIND : 0));
+            frames += n;
+            last = start + n;
+        }
+        CHECK(from.status == AVAssetReaderStatusCompleted && frames == (i ? FRAMES : (int64_t)packets.count * 1024) && (!i || last == end - BEHIND));
+    }
+    /* packets that all overlap */
+    NSMutableData *file = [movie(packets, cookie, (struct kind){"soun", "mp4a", 1, PRIMING}) mutableCopy];
+    const NSRange table = [file rangeOfData:[NSData dataWithBytes:"stts" length:4] options:0 range:NSMakeRange(0, file.length)];
+    [file replaceBytesInRange:NSMakeRange(table.location + 16, 4) withBytes:number(900).bytes];
+    refused(file, @"m4a");
+}
+
 /* For tests/loader/heard.py, which listens: the file, and what it should sound like. */
-static int heard(NSData *file) {
+static int heard(NSData *file, BOOL gaps) {
     NSString *path = [folder stringByAppendingPathComponent:@"wave.m4a"];
     [file writeToFile:path atomically:NO];
-    NSMutableData *all = [NSMutableData dataWithLength:FRAMES * 8];
-    for (int i = 0; i < 2 * FRAMES; i++) ((float *)all.mutableBytes)[i] = wave(i / 2, i & 1);
+    NSMutableData *all = [NSMutableData dataWithLength:(FRAMES + (gaps ? GAP + STEP - BEHIND : 0)) * 8];
+    float *to = all.mutableBytes;
+    for (int i = 0; i < FRAMES; i++) {
+        if (gaps && i == UNTIL_GAP) to += 2 * GAP;
+        for (int k = 0; gaps && i == UNTIL_STEP && k < 2 * (STEP - BEHIND); k++) *to++ = wave(i - 1, k & 1); /* not silence, which would click */
+        for (int side = 0; side < 2; side++) *to++ = wave(i, side);
+    }
     [all writeToFile:[folder stringByAppendingPathComponent:@"wave.floats"] atomically:NO];
     AVPlayer *player = [AVPlayer playerWithURL:[NSURL fileURLWithPath:path]];
     __block BOOL ended = NO;
@@ -193,9 +231,9 @@ int main(int argc, char **argv) {
         NSArray<NSData *> *packets = encoded(&cookie);
         const struct kind plain = {"soun", "mp4a", 1, PRIMING};
         NSData *file = movie(packets, cookie, plain);
-        if (argc == 3 && !strcmp(argv[1], "heard")) {
+        if (argc >= 3 && !strcmp(argv[1], "heard")) {
             folder = @(argv[2]);
-            return heard(file);
+            return heard(argc == 4 ? movie(packets, cookie, apart) : file, argc == 4);
         }
         setenv("BITTEN_AUDIO_NULL", "1", 1);
         folder = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"bitten-aac-" stringByAppendingString:NSUUID.UUID.UUIDString]];
@@ -214,6 +252,7 @@ int main(int argc, char **argv) {
         playing(sound);
 
         late(packets, cookie);
+        parted(packets, cookie);
 
         /* Without an edit the priming is part of the sound, as in a stream. */
         int64_t all = (int64_t)packets.count * 1024;

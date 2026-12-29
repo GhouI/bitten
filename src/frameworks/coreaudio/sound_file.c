@@ -1,8 +1,8 @@
 /* Finds the sound in WAVE, AIFF and CAF files, in MPEG-4 (.m4a, .mp4) and
  * QuickTime files, and in ADTS streams (.aac). What would come out wrong is
  * not opened at all: HE-AAC that says it is, other codecs, encrypted sound,
- * files in fragments, and edits other than one stretch of the track, which
- * may start late. */
+ * files in fragments, packets that overlap, and edits other than one stretch of
+ * the track, which may start late. */
 #define _GNU_SOURCE
 #include "sound_file.h"
 
@@ -224,6 +224,36 @@ static int32_t read_caf(const struct sound_source *in, struct sound_file *f) {
     return is.start ? take_pcm(in, &is, INT64_MAX, f) : SoundDamaged;
 }
 
+/* ---- when packets are ----------------------------------------------------------- */
+
+/* How many of the breaks come at a packet or before it, or at a time. */
+static int64_t breaks_until(const struct sound_file *f, bool timed, int64_t is) {
+    int64_t low = 0, high = f->broken;
+    while (low < high) {
+        const int64_t middle = low + (high - low) / 2;
+        if ((timed ? f->breaks[middle].at : f->breaks[middle].packet) <= is) low = middle + 1;
+        else high = middle;
+    }
+    return low;
+}
+int64_t sound_time(const struct sound_file *f, int64_t frame) {
+    const int64_t n = breaks_until(f, false, frame / AAC_FRAMES);
+    return n ? f->breaks[n - 1].at + frame - f->breaks[n - 1].packet * AAC_FRAMES : frame;
+}
+int64_t sound_frame(const struct sound_file *f, int64_t time) {
+    const int64_t n = breaks_until(f, true, time), frame = n ? f->breaks[n - 1].packet * AAC_FRAMES + time - f->breaks[n - 1].at : time;
+    return n < f->broken && frame > f->breaks[n].packet * AAC_FRAMES ? f->breaks[n].packet * AAC_FRAMES : frame;
+}
+bool sound_break_at(struct sound_file *f, int64_t packet, int64_t at) {
+    if (!(f->broken & (f->broken - 1))) { /* the room doubles */
+        struct sound_break *more = realloc(f->breaks, (size_t)(f->broken ? 2 * f->broken : 1) * sizeof *more);
+        if (!more) return false;
+        f->breaks = more;
+    }
+    f->breaks[f->broken++] = (struct sound_break){packet, at};
+    return true;
+}
+
 /* ---- MPEG-4 files ------------------------------------------------------------- */
 
 struct span { const uint8_t *at; size_t bytes; };
@@ -322,21 +352,47 @@ static bool gapless(struct span movie, int64_t *lead, int64_t *frames) {
     }
     return false;
 }
+#define MOST_LATE ((double)(1ll << 48)) /* frames */
+/* When each packet is, and how many frames there are of them all: the last may
+ * be cut short. A clock that does not have the rate's frames rounds them, which
+ * is no reason to move a packet. Clocks that drift make packets a little
+ * shorter, but those that overlap more than that are refused. */
+static int32_t find_times(struct span stbl, uint32_t media, struct sound_file *f, int64_t *all) {
+    enum { MISSING = 2 }; /* packets that may have no time, or too little of it */
+    const double rate = f->format.mSampleRate;
+    const int64_t rounding = fmod(media, rate) ? (int64_t)ceil(fmax(rate / media, 1)) : 0;
+    uint64_t runs, ticks = 0, over = 0;
+    int64_t packet = 0, next = 0, overlap = 0;
+    struct span run = entries(BOX(stbl, "stts"), 8, &runs);
+    for (uint64_t i = 0; i < runs; i++) {
+        uint64_t count = big(run.at + 8 * i, 4), each = big(run.at + 8 * i + 4, 4);
+        for (; count && packet < f->packets; count--, packet++, ticks += each) {
+            const double at = (double)ticks * rate / media;
+            if (at > MOST_LATE) return SoundFormatUnknown;
+            const int64_t is = llround(at), last = next - AAC_FRAMES;
+            int64_t place = next < is - rounding ? is - rounding : next > is + rounding ? is + rounding : next;
+            if (place < last) place = last;
+            overlap += next - place - AAC_FRAMES / 100;
+            if (overlap < 0) overlap = 0;
+            if (overlap > MISSING * AAC_FRAMES) return SoundFormatUnknown;
+            if (place != next && !sound_break_at(f, packet, place)) return MemFull;
+            next = place + AAC_FRAMES;
+        }
+        over += count;
+    }
+    if (!runs || packet < f->packets - MISSING || over > 1) return SoundFormatUnknown;
+    const int64_t end = llround((double)ticks * rate / media);
+    *all = packet * AAC_FRAMES;
+    if (end < next - rounding) *all -= next - end < AAC_FRAMES ? next - end : AAC_FRAMES;
+    return *all > 0 ? 0 : SoundFormatUnknown;
+}
 /* The frames of a track that are heard: from f->lead on, f->frames of them,
- * after f->delay of silence. */
-static bool heard(struct span movie, struct span track, struct span stbl, uint32_t media, struct sound_file *f) {
-    const double MOST_LATE = (double)(1ll << 48); /* frames */
-    uint64_t runs, edits;
-    struct span run = entries(BOX(stbl, "stts"), 8, &runs), list = BOX(BOX(track, "edts"), "elst");
+ * after f->delay of silence. There are `all` that can be. */
+static bool heard(struct span movie, struct span track, uint32_t media, int64_t all, struct sound_file *f) {
+    uint64_t edits;
+    struct span list = BOX(BOX(track, "edts"), "elst");
     uint32_t clock = scale_of(BOX(movie, "mvhd"));
-    double lasts = 0, rate = f->format.mSampleRate;
-    if (!f->packets) return true;
-    for (uint64_t i = 0; i < runs; i++) lasts += (double)big(run.at + 8 * i, 4) * (double)big(run.at + 8 * i + 4, 4);
-    int64_t most = f->packets * AAC_FRAMES;
-    lasts = lasts * rate / media;
-    if (!(lasts >= (double)(most - 2 * AAC_FRAMES) && lasts <= (double)(most + AAC_FRAMES))) return false; /* packets that are not one after another */
-    int64_t all = llrint(lasts);
-    if (all > most) all = most;
+    const double rate = f->format.mSampleRate;
     f->lead = 0;
     f->frames = all;
     if (!list.at || (list.bytes >= 8 && !big(list.at + 4, 4))) {
@@ -359,13 +415,17 @@ static bool heard(struct span movie, struct span track, struct span stbl, uint32
     if (edits != 1 || !clock || big(edit.at + 2 * width, 4) != 0x10000) return false;
     uint64_t length = big(edit.at, width), start = big(edit.at + width, width);
     if (start >> (8 * width - 1)) return false; /* silence, not a place in the track */
-    double lead = (double)start * rate / media;
-    if (lead >= (double)all) return false;
-    f->lead = llrint(lead);
+    const double from = (double)start * rate / media;
+    if (from > MOST_LATE || (f->lead = sound_frame(f, llrint(from))) >= all) return false;
     f->frames = all - f->lead;
+    const int64_t first = sound_time(f, f->lead), wait = first > llrint(from) ? first - llrint(from) : 0; /* it starts between two packets */
+    f->delay += wait;
     /* The movie's clock may be too coarse to say where the last frame is. */
-    double tells = (double)length * rate / clock, slack = clock < rate ? rate / clock : 0;
-    if (length && tells < (double)f->frames - slack) f->frames = llrint(tells);
+    double tells = (double)length * rate / clock - (double)wait, slack = clock < rate ? rate / clock : 0;
+    if (length && tells < (double)(sound_time(f, all - 1) + 1 - first) - slack) {
+        const int64_t end = sound_frame(f, first + llrint(tells));
+        f->frames = (end < all ? end : all) - f->lead;
+    }
     return f->frames > 0;
 }
 /* What the stream says of itself; false if there is more to it than AAC-LC. */
@@ -392,8 +452,11 @@ static int32_t read_tracks(struct span movie, int64_t size, struct sound_file *f
     if (!sound.at || !media) return SoundDamaged;
     struct span cookie = descriptor(stbl);
     if (BOX(movie, "mvex").at || !cookie.at || !describe(f, cookie.at, cookie.bytes)) return SoundFormatUnknown;
+    int64_t all;
     int32_t status = find_places(stbl, (uint64_t)size, f);
-    return status ? status : heard(movie, sound, stbl, media, f) ? 0 : SoundFormatUnknown;
+    if (status || !f->packets) return status;
+    if ((status = find_times(stbl, media, f, &all))) return status;
+    return heard(movie, sound, media, all, f) ? 0 : SoundFormatUnknown;
 }
 /* The boxes of the file itself, of which only the one named moov is read. */
 static int32_t read_movie(const struct sound_source *in, struct sound_file *f) {
@@ -481,6 +544,7 @@ static int32_t read_stream(const struct sound_source *in, struct sound_file *f) 
 
 void sound_file_free(struct sound_file *f) {
     free(f->places);
+    free(f->breaks);
     free(f->cookie);
     *f = (struct sound_file){0};
 }
