@@ -54,6 +54,8 @@ enum cf_type {
     CF_FILE_SECURITY, CF_STRING_TOKENIZER,
     CF_CG_PDF_DOCUMENT, CF_CG_PDF_PAGE,
     CF_CG_LAYER, CF_MACH_PORT,
+    /* HIServices accessibility (carbon/ax.c), and CFHost (network/host.c) */
+    CF_AX_ELEMENT, CF_AX_VALUE, CF_AX_MARKER, CF_AX_MARKER_RANGE, CF_AX_OBSERVER, CF_HOST,
     CF_TYPE_COUNT
 };
 _Static_assert(CF_TYPE_COUNT <= 96, "CF_TYPE_MAX");
