@@ -64,9 +64,9 @@ def lost(tmp, program):
     return "nothing was heard" if not heard else None if heard == list(range(1, FRAMES + 1)) else f"{len(heard)} frames, {heard[0]} to {heard[-1]}"
 
 
-def changed(tmp, program):
+def changed(tmp, program, *way):
     """How the sound of an AAC file differs from what was encoded, if it does."""
-    samples = listen(tmp, program, tmp)
+    samples = listen(tmp, program, tmp, *way)
     wave = array.array("f", (tmp / "wave.floats").read_bytes())
     start = next((i & ~1 for i, v in enumerate(samples) if v), None)
     if start is None:
@@ -75,7 +75,14 @@ def changed(tmp, program):
     noise = sum((a - b) ** 2 for a, b in zip(sound, wave)) / sum(v * v for v in wave)
     if len(sound) < len(wave) or noise > 0.001 or any(after):
         return f"{len(sound) // 2} frames, noise {noise:g} of the sound, {sum(map(bool, after))} samples after it"
-    return None
+    silent = sum(not any(sound[i:i + 2]) for i in range(0, len(sound), 2))
+    wanted = sum(not any(wave[i:i + 2]) for i in range(2, len(wave), 2))
+    return None if abs(silent - wanted) < 5 else f"{silent} frames of silence, not {wanted}"
+
+
+def apart(tmp, program):
+    """Packets that leave a gap, and one too short to be heard."""
+    return changed(tmp, program, "apart")
 
 
 def told(tmp, program, *without):
@@ -167,7 +174,7 @@ def main():
             file.setparams((2, 2, 48000, FRAMES, "NONE", ""))
             file.writeframes(array.array("h", [v for i in range(FRAMES) for v in (i + 1, i + 1)]).tobytes())
         checks = {
-            "media/avfoundation_sound": [lost], "media/avfoundation_aac": [changed],
+            "media/avfoundation_sound": [lost], "media/avfoundation_aac": [changed, apart],
             "media/audio_player": [lost, changed, told, mixed, others], "media/audio_queue": [lost, changed, deep, others],
             "media/system_sound": [lost, changed, mixed, alert, others], "appkit/sound": [lost, sound, others],
         }

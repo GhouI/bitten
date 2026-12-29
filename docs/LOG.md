@@ -9092,3 +9092,28 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Known: a gap ends the file, also one that the clocks of a long recording in real
   time add up to. No pictures or second sound beside it, no HE-AAC, no fragments,
   and the tables come last. Not compared with a Mac.
+
+## 2026-12-29: AAC that is passed through keeps its gaps and drift (PR: aac-apart)
+
+- Packets that `AVAssetWriter` passes through may leave gaps, and their times may
+  come from another clock than the sound: both ended the file before, in real
+  time after about half an hour. The packets are the same as before, and the
+  file's `stts` table says when each is (see DECISIONS.md).
+- AVFoundation reads such files, also those of other programs, which were refused:
+  the asset's duration has the gaps in it, packets have their times to the frame,
+  and decoded sound comes in pieces with theirs. A player is silent in a gap.
+  Files whose packets overlap by more than two of them are still refused.
+- Refused by the writer as before (-40): packets that overlap by more than drift
+  and rounding, and a gap of more than 2^31 frames (12 hours at 48 kHz), which many
+  readers take for a negative number.
+- A single time for several packets counts for all of them if it says that each
+  lasts longer than it does.
+- Tests: `asset_writer_passthrough` (`drift N` runs its clocks for N packets),
+  `avfoundation_aac`; `check-sound-files` takes files with gaps and drift apart in
+  Python and, where there is one, has ffmpeg find each packet and the sound at its
+  time; `check-heard` listens to a gap. `asset_writer_passthrough` had expected gaps
+  to be refused.
+- Known: AudioFile, ExtAudioFile, AVAudioPlayer and NSSound give the sound without
+  its gaps. In real time a gap of less than a tenth of a second is made up for by a
+  frame for each packet, and until then what follows is early. Trimmed frames in
+  the middle still end the file. Not compared with a Mac.

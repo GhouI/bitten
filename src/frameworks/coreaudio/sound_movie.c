@@ -77,6 +77,40 @@ static void add_matrix(struct out *o) { /* which leaves pictures as they are */
     static const uint32_t same[9] = {0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000};
     for (int i = 0; i < 9; i++) add_big(o, same[i], 4);
 }
+/* How long each packet lasts: until the next one starts. */
+static void add_times(struct out *o, const struct sound_file *f) {
+    const size_t at = open_full(o, "stts", 0, 0);
+    struct out size = {o->to, o->size};
+    uint32_t runs = 0;
+    int64_t count = 0, each = 0, packet = 0, time = 0;
+    add_zeros(o, 4);
+    for (int64_t i = 0; packet < f->packets; i++) {
+        const bool more = i < f->broken && f->breaks[i].packet < f->packets;
+        const int64_t end = more ? f->breaks[i].packet : f->packets, all = end - packet;
+        const int64_t last = more ? f->breaks[i].at - time - (all - 1) * AAC_FRAMES : AAC_FRAMES;
+        const struct { int64_t count, each; } two[2] = {{all - 1, AAC_FRAMES}, {1, last}};
+        for (int k = 0; k < 2; k++) {
+            if (!two[k].count) continue;
+            if (count && two[k].each != each) {
+                add_big(o, (uint64_t)count, 4);
+                add_big(o, (uint64_t)each, 4);
+                runs++;
+                count = 0;
+            }
+            count += two[k].count;
+            each = two[k].each;
+        }
+        packet = end;
+        if (more) time = f->breaks[i].at;
+    }
+    if (count) {
+        add_big(o, (uint64_t)count, 4);
+        add_big(o, (uint64_t)each, 4);
+        runs++;
+    }
+    add_big(&size, runs, 4);
+    close_box(o, at);
+}
 static void add_samples(struct out *o, const struct sound_file *f) {
     const uint64_t packets = (uint64_t)f->packets, whole = packets / IN_CHUNK, left = packets % IN_CHUNK;
     const uint32_t rate = (uint32_t)f->format.mSampleRate;
@@ -97,13 +131,7 @@ static void add_samples(struct out *o, const struct sound_file *f) {
     close_box(o, entry);
     close_box(o, at);
 
-    at = open_full(o, "stts", 0, 0);
-    add_big(o, packets > 0, 4);
-    if (packets) {
-        add_big(o, packets, 4);
-        add_big(o, AAC_FRAMES, 4);
-    }
-    close_box(o, at);
+    add_times(o, f);
     at = open_full(o, "stsc", 0, 0);
     add_big(o, (whole > 0) + (left > 0), 4);
     for (int i = 0; i < 2; i++) {
@@ -128,7 +156,9 @@ static void add_samples(struct out *o, const struct sound_file *f) {
 /* Times are in frames, of which 32 bits hold a day. */
 static void add_movie(struct out *o, const struct sound_file *f) {
     const uint32_t rate = (uint32_t)f->format.mSampleRate;
-    const uint64_t all = (uint64_t)f->packets * AAC_FRAMES, lead = (uint64_t)f->lead, frames = (uint64_t)f->frames;
+    const int64_t first = sound_time(f, f->lead); /* what is heard, by the packets' times */
+    const uint64_t all = f->packets ? (uint64_t)sound_time(f, f->packets * AAC_FRAMES - 1) + 1 : 0, lead = (uint64_t)first;
+    const uint64_t frames = f->frames ? (uint64_t)(sound_time(f, f->lead + f->frames - 1) + 1 - first) : 0;
     const uint64_t delay = frames ? (uint64_t)f->delay : 0, lasts = delay + frames;
     const bool long_one = all > UINT32_MAX || lasts > UINT32_MAX;
     const int width = long_one ? 8 : 4;

@@ -85,9 +85,14 @@ NAME(AVVideoQualityKey, @"Quality") NAME(AVVideoMaxKeyFrameIntervalKey, @"MaxKey
     int64_t _given; /* frames that the encoder got, in the source's rate */
     /* or of one whose packets are passed through, counted in frames of them: */
     NSData *_cookie;
-    double _rounding;         /* seconds by which their times may be off */
-    int64_t _passed, _origin; /* those there are, and when in the session they start */
+    int64_t _passed;          /* those there are */
     int64_t _first, _last;    /* where what is heard starts and ends, none while _last is 0 */
+    NSMutableData *_breaks;   /* when they are, in frames of the session */
+    int64_t _next;            /* the time right after them */
+    int64_t _untimed;         /* packets since the last time that one had */
+    int64_t _rounding;        /* frames by which a time was off at most */
+    double _behind;           /* how far those of a recording are from the packets, on average */
+    int64_t _overlap;         /* frames that packets were moved back lately */
 }
 + (instancetype)assetWriterWithURL:(NSURL *)URL fileType:(NSString *)type error:(NSError **)error {
     return [[self alloc] initWithURL:URL fileType:type error:error];
@@ -351,27 +356,74 @@ enum { EACH = 1024 /* frames of a packet */, LOW_COMPLEXITY = 2, DAY = 24 * 60 *
     *frames = llround(MAX(-most, MIN(at, most)));
     return YES;
 }
-/* Packets come one right after another in the file, so their times have to say
- * so too, but for rounding and what a recording may be late (see _bn_encode:input:). */
-- (OSStatus)_bn_place:(CMSampleBufferRef)buffer late:(double)late skip:(int64_t)skip {
+/* Where a packet goes whose time is `off` frames from the end of the one before
+ * it. One that is right to the frame is kept so, and one that is rounded is kept
+ * within its rounding, so that nothing adds up however long it takes. Packets
+ * may follow each other a little faster than they last, for the clock that times
+ * them is not the one that made them: up to two in a thousand, and a millisecond
+ * now and then. More is an overlap. */
+- (OSStatus)_bn_move:(int64_t *)by off:(int64_t)off rounding:(int64_t)rounding {
+    const int64_t little = (int64_t)(_format.mSampleRate / 1000);
+    *by = off > rounding + little ? off : off > rounding ? off - rounding : off < -rounding ? off + rounding : 0;
+    *by = MAX(*by, 1 - EACH); /* a packet does not start before the one before it */
+    _overlap = MAX(_overlap - *by - _untimed * EACH / 500, 0);
+    return _overlap > little + _rounding ? kAudioFilePositionError : 0;
+}
+/* The times of a recording are when it was heard of. A tenth of a second is no
+ * gap there, but the packets follow what the times are on average, a frame
+ * each at most, which is more than clocks differ by and not to be heard. */
+- (OSStatus)_bn_follow:(int64_t *)by off:(int64_t)off rounding:(int64_t)rounding {
+    enum { AVERAGE = 256 /* packets */ };
+    const double rate = _format.mSampleRate, most = 0.1 * rate, little = MAX(rate / 200, (double)rounding), change = (double)off - _behind;
+    *by = 0;
+    if (change < -most) return kAudioFilePositionError;
+    if (change > most) {
+        *by = off;
+        _behind = 0;
+        return 0;
+    }
+    _behind += change * MIN((double)_untimed / AVERAGE, 1);
+    if (fabs(_behind) > little) *by = (int64_t)copysign(MIN(fabs(_behind) - little, (double)MIN(_untimed, EACH - 1)), _behind);
+    _behind -= (double)*by;
+    return 0;
+}
+/* When the packets of some samples are: one right after another, as far as
+ * their times agree. The file says where they do not. */
+- (OSStatus)_bn_place:(CMSampleBufferRef)buffer live:(BOOL)live skip:(int64_t)skip {
+    const double rate = _format.mSampleRate;
+    const CFIndex count = CMSampleBufferGetNumSamples(buffer);
     CFIndex times = 0;
-    int64_t at;
-    if (!_passed) _origin = -skip;
+    CMSampleTimingInfo time;
     CMSampleBufferGetSampleTimingInfoArray(buffer, 0, NULL, &times);
-    for (CFIndex i = 0; i < times; i++) {
-        CMSampleTimingInfo time;
-        if (CMSampleBufferGetSampleTimingInfo(buffer, i, &time) || ![self _bn_frames:&at to:time.presentationTimeStamp]) continue;
-        at -= _passed + i * EACH;
-        _rounding = MAX(_rounding, MIN(1.0 / time.presentationTimeStamp.timescale, 0.01));
-        if (!_passed && !i) _origin = at;
-        else if (llabs(at - _origin) > MAX(late, _rounding) * _format.mSampleRate + 1) return kAudioFilePositionError;
+    if (times == 1 && !CMSampleBufferGetSampleTimingInfo(buffer, 0, &time) && CMTIME_IS_NUMERIC(time.duration) &&
+        CMTimeGetSeconds(time.duration) * rate > EACH + MAX(rate / time.duration.timescale, 1)) times = count; /* longer than they are, so there is time between them */
+    for (CFIndex i = 0; i < count; i++, _next += EACH) {
+        const BNBreak *first = _breaks.bytes;
+        int64_t at, by = 0;
+        _untimed++;
+        if (i < times && !CMSampleBufferGetSampleTimingInfo(buffer, i, &time) && [self _bn_frames:&at to:time.presentationTimeStamp]) {
+            const CMTime is = time.presentationTimeStamp;
+            const int64_t rounding = is.value && fmod(is.timescale, rate) ? (int64_t)ceil(MIN(MAX(rate / is.timescale, 1), 0.01 * rate)) + 1 : 0;
+            _rounding = MAX(_rounding, rounding);
+            const OSStatus status = !first ? 0 : live ? [self _bn_follow:&by off:at - _next rounding:rounding] : [self _bn_move:&by off:at - _next rounding:rounding];
+            if (status) return status;
+            _untimed = 0;
+        } else at = -skip;
+        if (first && !by) continue;
+        _next = first ? _next + by : at;
+        const BNBreak one = {_passed / EACH + i, _next};
+        const BNBreak said = {one.packet, one.at - (first ? first->at : 0)};
+        const OSStatus status = first ? AudioFileSetProperty(_sound, 'gaps', sizeof said, &said) : 0;
+        if (status) return status;
+        if (!_breaks) _breaks = [NSMutableData data];
+        [_breaks appendBytes:&one length:sizeof one];
     }
     return 0;
 }
 /* Every packet goes into the file, also those that are not heard since they are
  * before the session or trimmed: a decoder needs some of them, and a packet
  * cannot be cut. The file has one stretch to be heard and maybe silence before
- * it, so a stretch in the middle that is not to be heard is an error. */
+ * it, so packets in the middle that are not to be heard are an error. */
 - (OSStatus)_bn_pass:(CMSampleBufferRef)buffer input:(AVAssetWriterInput *)input {
     const CFIndex count = buffer ? CMSampleBufferGetNumSamples(buffer) : 0;
     CMBlockBufferRef data = buffer ? CMSampleBufferGetDataBuffer(buffer) : NULL;
@@ -385,10 +437,10 @@ enum { EACH = 1024 /* frames of a packet */, LOW_COMPLEXITY = 2, DAY = 24 * 60 *
     if (described ? described != (size_t)count * sizeof(AudioStreamPacketDescription) : count != 1) return ParamError; /* nothing says where they end */
 
     const int64_t skip = BNTrimmedFrames(buffer, kCMSampleBufferAttachmentKey_TrimDurationAtStart, _format.mSampleRate);
-    if ((status = [self _bn_place:buffer late:input.expectsMediaDataInRealTime ? 0.1 : 0 skip:skip])) return status;
-    const int64_t first = MAX(_passed + skip, -_origin);
+    if ((status = [self _bn_place:buffer live:input.expectsMediaDataInRealTime skip:skip])) return status;
+    const int64_t first = MAX(_passed + skip, _last ? 0 : BNFrameAtTime(_breaks, 0));
     const int64_t last = _passed + count * EACH - BNTrimmedFrames(buffer, kCMSampleBufferAttachmentKey_TrimDurationAtEnd, _format.mSampleRate);
-    if (first < last && (_last ? first > _last : _origin + first > DAY * _format.mSampleRate)) return _last ? kAudioFileOperationNotSupportedError : kAudioFilePositionError;
+    if (first < last && (_last ? first > _last : BNTimeOfFrame(_breaks, first) > DAY * _format.mSampleRate)) return _last ? kAudioFileOperationNotSupportedError : kAudioFilePositionError;
 
     AudioStreamPacketDescription *each = calloc((size_t)count, sizeof *each);
     uint8_t *copy = malloc(bytes);
@@ -415,9 +467,10 @@ enum { EACH = 1024 /* frames of a packet */, LOW_COMPLEXITY = 2, DAY = 24 * 60 *
 }
 /* What is heard of the packets, and when. */
 - (OSStatus)_bn_edit {
-    int64_t end, delay = _origin + _first;
-    if (_last && [self _bn_frames:&end to:_end]) _last = MIN(_last, end - _origin);
+    int64_t end;
+    if (_last && [self _bn_frames:&end to:_end]) _last = MIN(_last, BNFrameAtTime(_breaks, end));
     if (_last <= _first) return 0;
+    const int64_t delay = BNTimeOfFrame(_breaks, _first);
     _given = _last - _first;
     if (_first > INT32_MAX || _passed - _last > INT32_MAX) return kAudioFilePositionError;
     const AudioFilePacketTableInfo table = {_given, (SInt32)_first, (SInt32)(_passed - _last)};

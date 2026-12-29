@@ -63,6 +63,7 @@ static void count_frames(struct audio_file *f) {
 static int32_t put_tables(struct audio_file *f, uint32_t *size) {
     const int64_t end = f->sound.start + f->sound.bytes;
     uint32_t done = 0;
+    while (f->sound.broken && f->sound.breaks[f->sound.broken - 1].packet >= f->sound.packets) f->sound.broken--; /* those of packets that are not there */
     uint8_t *tables = sound_movie_tables(&f->sound, size);
     if (!tables) return MemFull;
     int32_t status = sound_write(&f->source, end, *size, tables, &done);
@@ -377,6 +378,16 @@ static int32_t set_delay(struct audio_file *f, int64_t frames) {
     f->unsaid = true;
     return f->deferred ? 0 : say_sizes(f);
 }
+static int32_t set_break(struct audio_file *f, const struct sound_break *b) {
+    enum { MOST = 1 << 27 }; /* so that their size has 32 bits */
+    struct sound_file *s = &f->sound;
+    if (!f->movie) return UnsupportedProperty;
+    if (b->packet < 1 || b->packet < s->packets || (s->broken && b->packet <= s->breaks[s->broken - 1].packet)) return BadPacket;
+    const int64_t before = sound_time(s, (b->packet - 1) * AAC_FRAMES);
+    if (b->at <= before) return ParamError;
+    if (b->at - before > INT32_MAX || s->broken == MOST) return PositionError; /* many readers take a packet's time for a signed number */
+    return sound_break_at(s, b->packet, b->at) ? 0 : MemFull;
+}
 
 /* ---- reading ------------------------------------------------------------------------- */
 
@@ -528,6 +539,7 @@ static int32_t property(const struct audio_file *f, uint32_t id, bool make, unio
     case FOURCC('a', 't', 'c', 't'): v->number = s->tracks; return 0;
     case SoundHasPictures: v->number = s->pictures; return 0;
     case SoundDelay: v->large = s->delay; break;
+    case SoundBreaks: *data = s->breaks; *size = (uint32_t)(s->broken * (int64_t)sizeof *s->breaks); return s->broken ? 0 : UnsupportedProperty;
     case FOURCC('i', 'n', 'f', 'o'):
         *size = sizeof v->object;
         if (make) v->object = info(seconds);
@@ -617,6 +629,12 @@ int32_t d_AudioFileSetProperty(struct audio_file *f, uint32_t id, uint32_t size,
         if (size != sizeof frames) return BadSize;
         memcpy(&frames, data, sizeof frames);
         return set_delay(f, frames);
+    }
+    if (id == SoundBreaks) {
+        struct sound_break one;
+        if (size != sizeof one) return BadSize;
+        memcpy(&one, data, sizeof one);
+        return set_break(f, &one);
     }
     if (id == FOURCC('r', 's', 'r', 'v')) return size == sizeof seconds ? 0 : BadSize; /* tables that PCM does not have, and that go after the sound of the others */
     if (id != FOURCC('u', 'a', 't', 'k') && id != FOURCC('d', 's', 'z', 'u')) return UnsupportedProperty;

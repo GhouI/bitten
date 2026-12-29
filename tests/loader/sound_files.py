@@ -2,8 +2,9 @@
 """The files of sound that tests/media/sound_written makes hold the samples they were given, by decoders that are not ours:
 Python's own for WAVE and AIFF files of integers, and ffmpeg for all of them where it is installed. Those of AAC that
 tests/media/aac_written, asset_writer_aac and asset_writer_passthrough make say
-where their packets are and what is heard of them, and ffmpeg decodes them to the same sound."""
+where their packets are, when, and what is heard of them, and ffmpeg decodes them to the same sound."""
 import array
+import itertools
 import math
 import re
 import shutil
@@ -55,9 +56,16 @@ def boxes(data, start, end, found):
     return found
 
 
-def movie(path, channels, rate, frames, lead, delay):
+def lasting(times, lead, frames):
+    """When the first of some decoded frames is heard, and how long they all take, by the times of their packets."""
+    last = lead + frames - 1
+    first = times[lead // 1024] + lead % 1024
+    return first, times[last // 1024] + last % 1024 + 1 - first
+
+
+def movie(path, channels, rate, frames, lead, delay, times=None):
     """Of the frames that the packets decode to `frames` are heard, after the first `lead`, and after `delay` frames of silence.
-    Returns the sizes of the packets, and all of them."""
+    The packets start at `times`, or one right after another. Returns the sizes of the packets, and all of them."""
     data = path.read_bytes()
     found = boxes(data, 0, len(data), {})
 
@@ -67,7 +75,12 @@ def movie(path, channels, rate, frames, lead, delay):
 
     assert data[8:12] == {".m4a": b"M4A ", ".m4b": b"M4B ", ".mp4": b"mp42"}[path.suffix]
     sizes, offsets, runs = numbers(b"stsz", 12), numbers(b"stco"), numbers(b"stsc")
-    assert numbers(b"stsz", 4)[:2] == (0, len(sizes)) and numbers(b"stts", 4) == (1, len(sizes), 1024)
+    assert numbers(b"stsz", 4)[:2] == (0, len(sizes))
+    entries, *lengths = numbers(b"stts", 4)
+    each = [length for i in range(0, 2 * entries, 2) for length in [lengths[i + 1]] * lengths[i]]
+    starts = [0, *itertools.accumulate(each)]
+    assert len(lengths) == 2 * entries and len(each) == len(sizes) and (times or entries == 1), f"{path.name}: {entries} kinds of length in a row"
+    assert starts[:-1] == (times or [1024 * i for i in range(len(sizes))]) and each[-1] == 1024, f"{path.name}: packets at other times"
     start, end = found[b"mdat"]
     at, packet = start, 0
     for chunk, offset in enumerate(offsets, 1):  # each packet comes right after the one before it
@@ -77,8 +90,9 @@ def movie(path, channels, rate, frames, lead, delay):
         packet += count
     assert packet == len(sizes) and at == end and min(sizes) > 0
     silence = (delay, 0xFFFFFFFF, 0x10000) if delay else ()
-    assert numbers(b"elst", 4) == (2 if delay else 1, *silence, frames, lead, 0x10000) and lead + frames <= len(sizes) * 1024
-    assert numbers(b"mvhd", 12)[:2] == (rate, delay + frames) and numbers(b"tkhd", 20)[0] == delay + frames and numbers(b"mdhd", 12)[:2] == (rate, len(sizes) * 1024)
+    first, lasts = lasting(starts, lead, frames)
+    assert numbers(b"elst", 4) == (2 if delay else 1, *silence, lasts, first, 0x10000) and lead + frames <= len(sizes) * 1024
+    assert numbers(b"mvhd", 12)[:2] == (rate, delay + lasts) and numbers(b"tkhd", 20)[0] == delay + lasts and numbers(b"mdhd", 12)[:2] == (rate, starts[-1])
     entry = found[b"stsd"][0] + 8
     assert data[entry + 4 : entry + 8] == b"mp4a" and struct.unpack_from(">H", data, entry + 24)[0] == channels
     config = data.index(bytes((5, 128, 128, 128, 2)), entry) + 5
@@ -88,14 +102,32 @@ def movie(path, channels, rate, frames, lead, delay):
     return sizes, data[start:end]
 
 
-def same_sound(path, channels, rate, frames, delay, want):
+def at_their_times(path, times, lead, want):
+    """ffmpeg finds the packets of two channels at their times, and with silence where there are none the sound is at its time."""
+    asked = ["ffprobe", "-v", "error", "-show_entries", "packet=pts", "-of", "csv=p=0", path]
+    said = subprocess.run(asked, capture_output=True, check=True, text=True).stdout.replace(",", " ").split()
+    frames = len(want) // 2
+    first, lasts = lasting(times, lead, frames)
+    assert [int(pts) for pts in said] == [time - first for time in times], f"{path.name}: {said}"
+    if all(b - a in range(1000, 1049) for a, b in zip(times, times[1:])):
+        return  # which is too little to put silence there
+    run = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-af", "aresample=async=1:min_hard_comp=0.001", "-f", "f32le", "-"], capture_output=True, check=True)
+    got, whole = array.array("f", run.stdout), array.array("f", bytes(8 * lasts))
+    for start in range(0, frames, 1024):
+        n, at = min(1024, frames - start), lasting(times, lead + start, 1)[0] - first
+        whole[2 * at : 2 * (at + n)] = want[2 * start : 2 * (start + n)]
+    power, wrong = sum(a * a for a in whole), sum((a - b) ** 2 for a, b in zip(whole, got))
+    assert len(got) >= len(whole) and wrong * 10**1.5 < power, f"{path.name}: {10 * math.log10(power / wrong):.1f} dB in its gaps and between them"
+
+
+def same_sound(path, channels, rate, frames, delay, want, lasts=None):
     """ffmpeg gives the channels in the order that WAVE files have, and the silence that fills the last packet."""
     order = {3: (2, 0, 1), 4: (2, 0, 1, 3), 5: (2, 0, 1, 3, 4), 6: (2, 0, 1, 4, 5, 3)}.get(channels, range(channels))
     got = array.array("f", by_ffmpeg(path, "f32le"))
     assert frames <= len(got) // channels < frames + 1024, f"{path.name}: {len(got) // channels} frames"
     asked = ["ffprobe", "-v", "error", "-show_entries", "stream=start_time,duration_ts", "-of", "csv=p=0", path]
-    start, lasts = subprocess.run(asked, capture_output=True, check=True, text=True).stdout.strip().split(",")
-    assert abs(float(start) - delay / rate) < 1e-5 and (delay or int(lasts) == frames), f"{path.name}: {lasts} from {start} on"  # after silence it gives all the packets' frames
+    start, long = subprocess.run(asked, capture_output=True, check=True, text=True).stdout.strip().split(",")
+    assert abs(float(start) - delay / rate) < 1e-5 and (delay or int(long) == (lasts or frames)), f"{path.name}: {long} from {start} on"  # after silence it gives all the packets' frames
     if frames < 2:
         return
     for channel in range(channels):
@@ -111,20 +143,24 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         for test in "sound_written", "aac_written", "asset_writer_aac", "asset_writer_passthrough":
             subprocess.run([mrun, mrun.parent / "tests/media" / test, "write", folder], check=True, timeout=60)
-        for path in sorted(p for p in Path(folder).iterdir() if p.suffix != ".raw"):
+        for path in sorted(p for p in Path(folder).iterdir() if p.suffix not in (".raw", ".times")):
             samples = Path(f"{path}.raw").read_bytes()
             if path.name.startswith("aac"):
                 channels, rate, lead, delay = (int(n or 0) for n in re.fullmatch(r"aac-?\w*-(\d+)-(\d+)(?:-(\d+)-(\d+))?\.\w+", path.name).groups())
                 frames = len(samples) // 4 // channels
-                inside = movie(path, channels, rate, frames, lead or 1024, delay)
-                if path.name.startswith("aac-copy"):
+                beside = Path(f"{path}.times")
+                times = list(array.array("q", beside.read_bytes())) if beside.exists() else None
+                inside = movie(path, channels, rate, frames, lead or 1024, delay, times)
+                if path.name.startswith(("aac-copy", "aac-apart")):
                     copied = path.with_name("aac-writer0-2-48000.m4a")
                     assert inside == movie(copied, 2, 48000, 48000, 1024, 0), f"{path.name}: other packets than in {copied.name}"
                 if not lead:
                     assert len(inside[0]) * 1024 - 1024 - frames < 1024, f"{path.name}: more packets than it needs"
                 count["python"] += 1
                 if other and channels != 8:  # whose speakers it takes for others
-                    same_sound(path, channels, rate, frames, delay, array.array("f", samples))
+                    same_sound(path, channels, rate, frames, delay, array.array("f", samples), times and lasting(times, lead, frames)[1])
+                    if times:
+                        at_their_times(path, times, lead, array.array("f", samples))
                     count["ffmpeg"] += 1
                 continue
             bits, real, order = re.search(r"-(\d+)(f?)(|le|be)\.", path.name).groups()

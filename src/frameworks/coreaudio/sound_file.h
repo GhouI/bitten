@@ -26,6 +26,10 @@ enum {
     SoundAIFF = FOURCC('A', 'I', 'F', 'F'), SoundAIFC = FOURCC('A', 'I', 'F', 'C'), SoundCAF = FOURCC('c', 'a', 'f', 'f'),
 };
 struct sound_place { int64_t offset; uint32_t bytes; };
+/* Packets come one right after another. Where the times of a file say that they
+ * do not, those from `packet` on start at frame `at`, counted from the start of
+ * the first packet. */
+struct sound_break { int64_t packet, at; };
 struct sound_file {
     uint32_t type;
     AudioStreamBasicDescription format;
@@ -35,6 +39,8 @@ struct sound_file {
     uint32_t largest;            /* packet */
     int64_t lead, frames;        /* frames before the first that is heard, and those that are */
     int64_t delay;               /* frames of silence that the file has before them, without packets */
+    struct sound_break *breaks;  /* in order; `lead` and `frames` count what is decoded, without what is between packets */
+    int64_t broken;              /* how many of them */
     uint32_t layout[8];          /* an AudioChannelLayout, all 0 when the file does not say */
     uint8_t *cookie;
     uint32_t cookie_size;
@@ -46,6 +52,12 @@ struct sound_file {
 /* 0, or an error with nothing left to free. */
 int32_t sound_file_open(const struct sound_source *in, struct sound_file *out);
 void sound_file_free(struct sound_file *f);
+/* Of packets of AAC: when a decoded frame is heard, counted from the start of
+ * the first packet, and the first frame that is heard at a time or after it. */
+int64_t sound_time(const struct sound_file *f, int64_t frame);
+int64_t sound_frame(const struct sound_file *f, int64_t time);
+/* One more break, after the others; false without the memory. */
+bool sound_break_at(struct sound_file *f, int64_t packet, int64_t at);
 
 /* sound_write.c: what comes before the samples, of which there are none yet.
  * With `page` they start at SOUND_PAGE. */

@@ -1,6 +1,6 @@
 /* AAC that AVAssetWriter puts into .m4a and .mp4 files as it is: the same
- * packets, heard at their times in the session. What cannot be told in such a
- * file is refused. With `write FOLDER` it only copies the file of
+ * packets, heard at their times in the session, also where these leave gaps or
+ * drift. What cannot be told in such a file is refused. With `write FOLDER` it only copies the file of
  * asset_writer_aac that is there, each copy beside its samples, for
  * tests/loader/sound_files.py to decode. */
 #import <AVFoundation/AVFoundation.h>
@@ -8,6 +8,7 @@
 #include "aac_files.h"
 
 extern CFTypeRef CFAutorelease(CFTypeRef);
+extern OSStatus CMSampleBufferCreateCopyWithNewTiming(CFAllocatorRef, CMSampleBufferRef, CFIndex, const CMSampleTimingInfo *, CMSampleBufferRef *);
 extern OSStatus CMVideoFormatDescriptionCreate(CFAllocatorRef, FourCharCode, int32_t width, int32_t height, CFDictionaryRef, CMFormatDescriptionRef *);
 
 enum { AAC = kAudioFormatMPEG4AAC, FORMAT = kAudioFileUnsupportedDataFormatError, POSITION = kAudioFilePositionError, PARAMETER = -50 };
@@ -249,12 +250,12 @@ static void stops(CMSampleBufferRef next, OSStatus status) {
 static void misplaced(void) {
     const int64_t next = 9 * 1024;
     CMSampleTimingInfo times[3];
-    stops(some(10, 3, at(next + 3)), POSITION); /* which is more than rounding */
-    stops(some(10, 3, at(next + 48000)), POSITION);
-    stops(some(10, 3, at(next - 1024)), POSITION);
+    stops(some(10, 3, at(next - 1024)), POSITION); /* they overlap */
+    stops(some(10, 3, at(next - 100)), POSITION);
+    stops(some(10, 3, CMTimeMake(next * 1000000 / RATE - 3000, 1000000)), POSITION);
     stops(some(10, 3, CMTimeMake(1700000000, 1)), POSITION);
     stops(some(10, 3, (CMTime){INT64_MAX, 1, 1, 0}), POSITION);
-    for (int i = 0; i < 3; i++) times[i] = (CMSampleTimingInfo){at(1024), at(next + i * 1024 + (i == 2) * 500), kCMTimeInvalid};
+    for (int i = 0; i < 3; i++) times[i] = (CMSampleTimingInfo){at(1024), at(next + i * 1024 - (i == 2) * 500), kCMTimeInvalid};
     stops(buffer(described(stereo, cookie), [packets subarrayWithRange:NSMakeRange(10, 3)], times, 3), POSITION);
     CMSampleBufferRef cut = some(10, 3, at(next)); /* frames in the middle that are not to be heard */
     trim(cut, kCMSampleBufferAttachmentKey_TrimDurationAtStart, 100);
@@ -271,6 +272,166 @@ static void misplaced(void) {
     trim(cut, kCMSampleBufferAttachmentKey_TrimDurationAtEnd, 200);
     CHECK([input appendSampleBuffer:cut] && ![input appendSampleBuffer:some(10, 3, at(next))] && why(to) == kAudioFileOperationNotSupportedError);
     packets_are(url, [packets subarrayWithRange:NSMakeRange(0, 10)], 0, 10 * 1024 - 200);
+}
+
+/* ---- packets that are not one right after another ---- */
+
+/* How far the packets are from the times that they should have, at most, from
+ * one of them on. They are those that were given, again and again. */
+static double far(NSURL *url, NSUInteger count, NSUInteger from, double (^when)(NSUInteger)) {
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+    CHECK(asset.tracks.count == 1);
+    AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:NULL];
+    AVAssetReaderTrackOutput *output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:asset.tracks.firstObject outputSettings:nil];
+    NSUInteger i = 0;
+    double most = 0;
+    [reader addOutput:output];
+    CHECK([reader startReading]);
+    for (CMSampleBufferRef samples; (samples = [output copyNextSampleBuffer]); CFRelease(samples)) {
+        AudioStreamPacketDescription each[64];
+        size_t size = 0;
+        char *bytes;
+        const CMTime start = CMSampleBufferGetPresentationTimeStamp(samples);
+        CHECK(!CMSampleBufferGetAudioStreamPacketDescriptions(samples, sizeof each, each, &size) && !CMBlockBufferGetDataPointer(CMSampleBufferGetDataBuffer(samples), 0, NULL, NULL, &bytes));
+        CHECK(start.timescale == RATE);
+        for (NSUInteger k = 0; k < size / sizeof *each; k++, i++) {
+            NSData *want = packets[i % packets.count];
+            CHECK(i < count && each[k].mDataByteSize == want.length && !memcmp(bytes + each[k].mStartOffset, want.bytes, want.length));
+            if (i >= from) most = fmax(most, fabs((double)(start.value + (int64_t)k * 1024) - when(i)));
+        }
+    }
+    CHECK(reader.status == AVAssetReaderStatusCompleted && i == count);
+    return most;
+}
+/* Sound in pieces, each at its time but for a millisecond, and the decoder goes on from one to the next. */
+static void pieces(NSURL *url, int64_t first, int64_t frames, int64_t (^when)(int64_t)) {
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+    AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:NULL];
+    AVAssetReaderTrackOutput *output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:asset.tracks.firstObject outputSettings:@{AVFormatIDKey : @(kAudioFormatLinearPCM), AVLinearPCMIsFloatKey : @YES, AVLinearPCMBitDepthKey : @32}];
+    float *got = malloc((size_t)frames * 8);
+    int64_t had = 0;
+    CHECK(!CMTimeCompare(asset.duration, at(when(first + frames - 1) + 1)));
+    [reader addOutput:output];
+    CHECK([reader startReading]);
+    for (CMSampleBufferRef samples; (samples = [output copyNextSampleBuffer]); CFRelease(samples)) {
+        const int64_t n = CMSampleBufferGetNumSamples(samples), start = CMSampleBufferGetPresentationTimeStamp(samples).value;
+        CHECK(had + n <= frames && llabs(start - when(first + had)) <= RATE / 1000 && llabs(start + n - 1 - when(first + had + n - 1)) <= RATE / 1000);
+        CHECK(!CMBlockBufferCopyDataBytes(CMSampleBufferGetDataBuffer(samples), 0, (size_t)n * 8, got + 2 * had));
+        had += n;
+    }
+    CHECK(reader.status == AVAssetReaderStatusCompleted && had == frames && match(got, frames, first) > 25);
+    free(got);
+}
+static void gaps(void) {
+    /* frames that were left out before some of the packets, counted together */
+    int64_t (^added)(int64_t) = ^(int64_t packet) { return (int64_t)(packet < 5 ? 0 : packet < 6 ? 3 : packet < 12 ? 48003 : packet < 20 ? 48004 : 148004); };
+    int64_t (^start)(int64_t) = ^(int64_t packet) { return packet * 1024 - PRIMING + added(packet); };
+    int64_t (^when)(int64_t) = ^(int64_t frame) { return frame + added((frame + PRIMING) / 1024); };
+    const int32_t scales[] = {RATE, 2 * RATE, 1000000000, 1000000, 600};
+    const double within[] = {0, 0, 2, 2, 81};
+    for (int s = 0; s < 5; s++)
+        for (NSUInteger together = 1; together <= 25; together += 8) { /* a time for each packet of some */
+            NSURL *url = place(s & 1 ? @"mp4" : @"m4a");
+            AVAssetWriterInput *input;
+            AVAssetWriter *to = started(url, described(stereo, cookie), kCMTimeZero, &input);
+            for (NSUInteger i = 0, n; i < packets.count; i += n) {
+                CMSampleTimingInfo times[25];
+                n = MIN(together, packets.count - i);
+                for (NSUInteger k = 0; k < n; k++) times[k] = (CMSampleTimingInfo){at(1024), CMTimeMake(llround((double)start((int64_t)(i + k)) * scales[s] / RATE), scales[s]), kCMTimeInvalid};
+                CMSampleBufferRef samples = buffer(described(stereo, cookie), [packets subarrayWithRange:NSMakeRange(i, n)], times, (CFIndex)n);
+                if (!i) trim(samples, kCMSampleBufferAttachmentKey_TrimDurationAtStart, PRIMING);
+                if (i + n == packets.count) trim(samples, kCMSampleBufferAttachmentKey_TrimDurationAtEnd, all - PRIMING - FRAMES);
+                CHECK([input appendSampleBuffer:samples]);
+            }
+            CHECK(finish(to) == AVAssetWriterStatusCompleted);
+            if (s < 4) packets_are(url, packets, PRIMING, FRAMES); /* the other rounds the priming's time too */
+            const double off = far(url, packets.count, 0, ^(NSUInteger i) { return (double)start((int64_t)i); });
+            if (off > within[s]) printf("%g frames off by a clock of %d\n", off, scales[s]);
+            CHECK(off <= within[s]);
+            if (within[s]) continue;
+            pieces(url, 0, FRAMES, when);
+            for (int i = 0; i < 2; i++) url = copied(url, (CMTimeRange){kCMTimeZero, kCMTimePositiveInfinity}, i ? @"m4a" : @"mp4");
+            CHECK(!far(url, packets.count, 0, ^(NSUInteger i) { return (double)start((int64_t)i); }));
+            pieces(url, 0, FRAMES, when);
+        }
+
+    /* A session that starts or ends in a gap, or a frame around it */
+    const int64_t gap = start(6), before = start(5) + 1024;
+    const struct { int64_t start, end, first, frames; } those[] = {
+        {0, gap - 1000, 0, 5 * 1024}, {0, before, 0, 5 * 1024}, {0, before - 1, 0, 5 * 1024 - 1}, {0, gap, 0, 5 * 1024}, {0, gap + 1, 0, 5 * 1024 + 1},
+        {before, 0, 5 * 1024, FRAMES - 5 * 1024}, {gap - 1000, 0, 5 * 1024, FRAMES - 5 * 1024}, {gap, 0, 5 * 1024, FRAMES - 5 * 1024}, {gap + 7, 0, 5 * 1024 + 7, FRAMES - 5 * 1024 - 7},
+        {before - 5, gap + 5, 5 * 1024 - 5, 10},
+    };
+    for (size_t i = 0; i < sizeof those / sizeof *those; i++) {
+        const int64_t begin = those[i].start;
+        NSURL *url = place(@"m4a");
+        AVAssetWriterInput *input;
+        AVAssetWriter *to = started(url, described(stereo, cookie), at(begin), &input);
+        for (NSUInteger k = 0; k < packets.count; k++) {
+            CMSampleBufferRef samples = some(k, 1, at(start((int64_t)k)));
+            if (!k) trim(samples, kCMSampleBufferAttachmentKey_TrimDurationAtStart, PRIMING);
+            if (k + 1 == packets.count) trim(samples, kCMSampleBufferAttachmentKey_TrimDurationAtEnd, all - PRIMING - FRAMES);
+            CHECK([input appendSampleBuffer:samples]);
+        }
+        if (those[i].end) [to endSessionAtSourceTime:at(those[i].end)];
+        CHECK(finish(to) == AVAssetWriterStatusCompleted);
+        packets_are(url, packets, PRIMING + those[i].first, those[i].frames);
+        pieces(url, those[i].first, those[i].frames, ^(int64_t frame) { return when(frame) - begin; });
+    }
+
+    /* Samples whose only time says that each lasts longer than it does */
+    NSURL *url = place(@"m4a");
+    AVAssetWriterInput *input;
+    AVAssetWriter *to = started(url, described(stereo, cookie), kCMTimeZero, &input);
+    const CMSampleTimingInfo time = {at(1500), kCMTimeZero, kCMTimeInvalid};
+    CHECK([input appendSampleBuffer:buffer(described(stereo, cookie), packets, &time, 1)] && finish(to) == AVAssetWriterStatusCompleted);
+    CHECK(!far(url, packets.count, 0, ^(NSUInteger i) { return (double)i * 1500; }));
+
+    /* A gap is as long as other readers can tell, but no longer */
+    for (int i = 0; i < 2; i++) {
+        to = started(url = place(@"m4a"), described(stereo, cookie), kCMTimeZero, &input);
+        CHECK([input appendSampleBuffer:some(0, 1, kCMTimeZero)]);
+        CHECK([input appendSampleBuffer:some(1, 1, at((int64_t)INT32_MAX + i))] == !i);
+        if (i) CHECK(why(to) == POSITION);
+        else CHECK(finish(to) == AVAssetWriterStatusCompleted);
+        CHECK(!far(url, i ? 1 : 2, 0, ^(NSUInteger k) { return k ? (double)INT32_MAX : 0; }));
+    }
+}
+
+/* Many packets whose times are by another clock than the one that made them,
+ * and off by up to `noise` seconds; how far off they are in the file. */
+static double drifts(double by, int32_t scale, BOOL live, double noise, NSUInteger count, NSUInteger together, NSUInteger from) {
+    NSURL *url = place(@"m4a");
+    AVAssetWriterInput *input;
+    AVAssetWriter *to = started(url, described(stereo, cookie), kCMTimeZero, &input);
+    const double start = 1000;
+    uint32_t random = 1;
+    input.expectsMediaDataInRealTime = live;
+    for (NSUInteger i = 0, n; i < count; i += n) @autoreleasepool {
+        n = MIN(MIN(together, count - i), packets.count - i % packets.count);
+        const double off = noise * ((random = random * 1664525 + 1013904223) / 2147483648.0 - 1);
+        const double seconds = (start + (double)i * 1024) * (1 + by) / RATE + off;
+        if (![input appendSampleBuffer:some(i % packets.count, n, CMTimeMake(llround(seconds * scale), scale))]) {
+            printf("stopped at %lu of %lu with %d\n", (unsigned long)i, (unsigned long)count, (int)why(to));
+            exit(1);
+        }
+    }
+    CHECK(finish(to) == AVAssetWriterStatusCompleted);
+    const double most = far(url, count, from, ^(NSUInteger i) { return (start + (double)i * 1024) * (1 + by); });
+    [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+    return most;
+}
+static void clocks(NSUInteger count) {
+    const struct { double by; int32_t scale; BOOL live; double noise; NSUInteger together, from; double within; } those[] = {
+        {50e-6, RATE, NO, 0, 1, 0, 1}, {-50e-6, RATE, NO, 0, 5, 0, 1}, {200e-6, 1000000000, NO, 0, 3, 0, 4}, {-200e-6, 1000000000, NO, 0, 1, 0, 4},
+        {50e-6, 600, NO, 0, 2, 0, 130}, {-1e-3, 600, NO, 0, 1, 0, 130}, {5e-3, 44100, NO, 0, 1, 0, 10}, {-1.5e-3, 44100, NO, 0, 1, 0, 10},
+        {50e-6, 1000000000, YES, 0, 1, 0, 300}, {-50e-6, 1000000000, YES, 0.02, 1, 3000, 400}, {200e-6, 1000000000, YES, 0.045, 4, 9000, 600}, {-500e-6, 1000, YES, 0.01, 1, 3000, 500},
+    };
+    for (size_t i = 0; i < sizeof those / sizeof *those; i++) {
+        const double off = drifts(those[i].by, those[i].scale, those[i].live, those[i].noise, count, those[i].together, those[i].from);
+        if (count > 20000 || off > those[i].within) printf("%g ppm by a clock of %d%s, noise of %g: %g frames off in %.1f hours\n", those[i].by * 1e6, those[i].scale, those[i].live ? " in real time" : "", those[i].noise, off, (double)count * 1024 / RATE / 3600);
+        CHECK(off <= those[i].within);
+    }
 }
 
 /* ---- what is not AAC-LC, or not whole ---- */
@@ -402,6 +563,36 @@ static void encodes(void) {
     sounds_like(url, 0, 0, FRAMES);
 }
 
+/* A copy whose packets are apart, once by gaps and once by a clock that is slow
+ * at first and then fast, with the times that they have to have beside it: that
+ * of the first is 0. */
+static void leave_apart(AVURLAsset *asset, NSData *samples, BOOL drift) {
+    NSURL *url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:[NSString stringWithFormat:@"aac-apart%d-2-48000-1024-0.m4a", drift]]];
+    AVAssetTrack *track = asset.tracks.firstObject;
+    AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:NULL];
+    AVAssetReaderTrackOutput *output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:nil];
+    NSMutableData *times = [NSMutableData data];
+    AVAssetWriterInput *input;
+    AVAssetWriter *to = started(url, (__bridge CMFormatDescriptionRef)track.formatDescriptions.firstObject, kCMTimeZero, &input);
+    int64_t i = 0;
+    [reader addOutput:output];
+    CHECK([reader startReading]);
+    for (CMSampleBufferRef one; (one = [output copyNextSampleBuffer]); CFRelease(one)) {
+        const CFIndex n = CMSampleBufferGetNumSamples(one);
+        CMSampleTimingInfo each[64];
+        CMSampleBufferRef moved;
+        CHECK(n <= 64);
+        for (CFIndex k = 0; k < n; k++, i++) {
+            const int64_t when = i * 1024 + (drift ? MIN(MAX(i - 1, 0), 30) - 2 * MAX(i - 31, 0) : i < 7 ? 0 : i < 19 ? 24000 : i < 40 ? 24100 : 72100);
+            each[k] = (CMSampleTimingInfo){at(1024), at(when - PRIMING), kCMTimeInvalid};
+            [times appendBytes:&when length:sizeof when];
+        }
+        CHECK(!CMSampleBufferCreateCopyWithNewTiming(NULL, one, n, each, &moved) && [input appendSampleBuffer:moved]);
+        CFRelease(moved);
+    }
+    CHECK(finish(to) == AVAssetWriterStatusCompleted);
+    CHECK([times writeToURL:[url URLByAppendingPathExtension:@"times"] atomically:NO] && [samples writeToURL:[url URLByAppendingPathExtension:@"raw"] atomically:NO]);
+}
 /* Copies of a file, for another decoder: one of all of it, one of a part, and
  * one that starts late. Their names say what is before the sound. */
 static void leave(void) {
@@ -410,6 +601,7 @@ static void leave(void) {
     const struct { NSString *name; int64_t start, end, first, frames; } those[] = {
         {@"aac-copy0-2-48000.mp4", 0, 48000, 0, 48000}, {@"aac-copy1-2-48000-11024-0.m4a", 10000, 40000, 10000, 30000}, {@"aac-copy2-2-48000-1024-7000.mp4", -7000, 48000, 0, 48000},
     };
+    for (int i = 0; i < 2; i++) leave_apart([AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:from] options:nil], samples, i);
     for (int i = 0; i < 3; i++) {
         NSURL *url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:those[i].name]];
         AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:from] options:nil];
@@ -434,6 +626,7 @@ int main(int argc, char **argv) {
             leave();
             return 0;
         }
+        const NSUInteger count = argc == 3 && !strcmp(argv[1], "drift") ? (NSUInteger)atoi(argv[2]) : 12000; /* packets */
         folder = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"bitten-passthrough-" stringByAppendingString:NSUUID.UUID.UUIDString]];
         CHECK([NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL]);
         NSData *how;
@@ -445,6 +638,8 @@ int main(int argc, char **argv) {
         sessions();
         rounded();
         misplaced();
+        gaps();
+        clocks(count);
         malformed();
         refused();
         encodes();

@@ -74,7 +74,7 @@ static NSData *numbers(int count, ...) {
     va_end(list);
     return all;
 }
-struct kind { const char *handler, *entry; uint32_t edits, start; const char *note; uint32_t late; /* milliseconds of nothing first */ };
+struct kind { const char *handler, *entry; uint32_t edits, start; const char *note; uint32_t late; /* milliseconds of nothing first */ uint32_t gap, step; /* frames between packets 7 and 8, and between 15 and 16 */ };
 static NSData *movie(NSArray<NSData *> *packets, NSData *cookie, struct kind kind) {
     NSMutableData *sound = [NSMutableData data], *sizes = [numbers(3, 0, 0, (uint32_t)packets.count) mutableCopy];
     for (NSData *packet in packets) {
@@ -92,7 +92,8 @@ static NSData *movie(NSArray<NSData *> *packets, NSData *cookie, struct kind kin
     ((uint8_t *)entry.mutableBytes)[19] = 16;
     NSData *table = box("stbl", @[
         box("stsd", @[ numbers(2, 0, 1), box(kind.entry, @[ entry, box("esds", @[ number(0), cookie ]) ]) ]),
-        box("stts", @[ numbers(4, 0, 1, (uint32_t)packets.count, 1024) ]),
+        kind.gap ? box("stts", @[ numbers(12, 0, 5, 7, 1024, 1, 1024 + kind.gap, 7, 1024, 1, 1024 + kind.step, (uint32_t)packets.count - 16, 1024) ])
+                 : box("stts", @[ numbers(4, 0, 1, (uint32_t)packets.count, 1024) ]),
         left ? box("stsc", @[ numbers(8, 0, 2, 1, 7, 1, full + 1, left, 1) ]) : box("stsc", @[ numbers(5, 0, 1, 1, 7, 1) ]),
         box("stsz", @[ sizes ]), box("stco", @[ chunks ]),
     ]);
@@ -100,9 +101,10 @@ static NSData *movie(NSArray<NSData *> *packets, NSData *cookie, struct kind kin
     [handler appendBytes:kind.handler length:4];
     [handler appendData:numbers(3, 0, 0, 0)];
     /* the movie's clock ticks in milliseconds */
+    const uint32_t lasts = (FRAMES + kind.gap + kind.step) * (1000 / 8) / (RATE / 8);
     NSMutableData *edits = [numbers(2, 0, kind.edits + (kind.late > 0)) mutableCopy];
     if (kind.late) [edits appendData:numbers(3, kind.late, 0xffffffff, 0x10000)];
-    for (uint32_t i = 0; i < kind.edits; i++) [edits appendData:numbers(3, FRAMES * 1000 / RATE, kind.start, 0x10000)];
+    for (uint32_t i = 0; i < kind.edits; i++) [edits appendData:numbers(3, lasts, kind.start, 0x10000)];
     NSData *track = box("trak", @[ box("edts", @[ box("elst", @[ edits ]) ]),
                                    box("mdia", @[ box("mdhd", @[ numbers(6, 0, 0, 0, RATE, (uint32_t)packets.count * 1024, 0) ]), box("hdlr", @[ handler ]), box("minf", @[ table ]) ]) ]);
     NSMutableData *file = [head mutableCopy];
@@ -111,7 +113,7 @@ static NSData *movie(NSArray<NSData *> *packets, NSData *cookie, struct kind kin
     [name appendBytes:"iTunSMPB" length:8];
     if (kind.note) [note appendBytes:kind.note length:strlen(kind.note)];
     NSData *tags = box("udta", @[ box("meta", @[ number(0), box("ilst", @[ box("----", @[ box("mean", @[ number(0) ]), box("name", @[ name ]), box("data", @[ note ]) ]) ]) ]) ]);
-    [file appendData:box("moov", @[ box("mvhd", @[ numbers(5, 0, 0, 0, 1000, kind.late + FRAMES * 1000 / RATE) ]), track, tags ])];
+    [file appendData:box("moov", @[ box("mvhd", @[ numbers(5, 0, 0, 0, 1000, kind.late + lasts) ]), track, tags ])];
     return file;
 }
 __attribute__((unused)) static NSData *stream(NSArray<NSData *> *packets) {
