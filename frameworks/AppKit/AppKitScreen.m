@@ -1,8 +1,9 @@
-/* NSScreen: one screen, as large as BITTEN_SCREEN says. */
+/* NSScreen: one screen, the display's. */
 #import <AppKit/AppKit.h>
-#include <stdlib.h>
 #include <math.h>
 #import "AppKitInternal.h"
+
+void bitten_display_screen(double *width, double *height); /* src/frameworks/display/display.c */
 
 NSString *const NSDeviceResolution = @"NSDeviceResolution";
 /* A window depth: bits per sample, bits per pixel in the low byte's place,
@@ -11,7 +12,6 @@ enum { BNDepth24RGB = 0x208 };
 typedef int BNWindowDepth;
 
 @implementation NSScreen
-/* One screen; its size comes from BITTEN_SCREEN=WxH (default 1440x900). */
 + (NSScreen *)mainScreen {
     static NSScreen *main;
     static dispatch_once_t once;
@@ -22,16 +22,8 @@ typedef int BNWindowDepth;
 }
 + (NSArray *)screens { return @[ [self mainScreen] ]; }
 - (NSRect)frame {
-    double w = 1440, h = 900;
-    const char *env = getenv("BITTEN_SCREEN");
-    if (env) {
-        char *x;
-        double ew = strtod(env, &x);
-        if (*x == 'x') {
-            double eh = strtod(x + 1, NULL);
-            if (ew > 0 && eh > 0) { w = ew; h = eh; }
-        }
-    }
+    double w, h;
+    bitten_display_screen(&w, &h);
     return NSMakeRect(0, 0, w, h);
 }
 - (NSRect)visibleFrame {

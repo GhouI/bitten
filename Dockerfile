@@ -47,8 +47,8 @@ RUN make -j"$(nproc)" BUILD=/out check && make check-dmgx check-compat
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 zsh procps less ca-certificates libx11-6 libopenal1 \
-        # ICU and expat, which programs link as macOS system libraries
-        libicu76 libexpat1 \
+        # ICU, expat and libffi, which programs link as macOS system libraries
+        libicu76 libexpat1 libffi8 \
         # OpenGL: Mesa, which draws on the CPU where there is no GPU
         libegl1 libgl1-mesa-dri \
         # Vulkan, which Metal can draw through

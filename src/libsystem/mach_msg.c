@@ -207,6 +207,73 @@ void dx_mach_fill_sender(struct wire *w) {
     w->gid = getgid();
 }
 
+/* A send that times out gives the message back: what it copied or made is now
+ * the sender's to move, and out-of-line data is a copy of its own, so the same
+ * message can be sent again after the original is gone. Moved rights and memory
+ * have not left. table_lock held. */
+static uint32_t give_back_right(struct outgoing *o, unsigned right, unsigned *fd, uint32_t name, uint8_t *disposition) {
+    const struct wire_right *w = &o->rights[right];
+    unsigned at = *fd;
+    *fd += w->fds;
+    if (*disposition < COPY_SEND) return name;
+    *disposition = w->type == MOVE_SEND_ONCE ? MOVE_SEND_ONCE : MOVE_SEND;
+    name = dx_mach_enter_right(w, o->fds + at);
+    while (at < *fd) o->fds[at++] = -1;
+    return name;
+}
+static int give_back(struct mach_header *h, struct outgoing *o, uint32_t ndesc) {
+    int result = MACH_SEND_TIMED_OUT;
+    uint8_t remote = h->bits & 0x1f, local = h->bits >> 8 & 0x1f;
+    struct outgoing dest = {0};
+    unsigned fd = 0, next = 0;
+    if (!out_right(&dest, h->remote, remote)) h->remote = give_back_right(&dest, 0, &fd, h->remote, &remote);
+    out_free(&dest);
+    fd = 0;
+    if (local) h->local = give_back_right(o, 0, &fd, h->local, &local);
+    next++;
+    h->bits = (h->bits & ~0x1f1fu) | remote | (uint32_t)local << 8;
+    char *at = (char *)(h + 1) + 4;
+    for (uint32_t i = 0; i < ndesc; i++) {
+        uint8_t type = (uint8_t)at[11];
+        if (type == DESC_PORT) {
+            struct port_descriptor *d = (void *)at;
+            d->name = give_back_right(o, next++, &fd, d->name, &d->disposition);
+            at += sizeof *d;
+            continue;
+        }
+        if (type == DESC_GUARDED) {
+            struct guarded_descriptor *d = (void *)at;
+            d->name = give_back_right(o, next++, &fd, d->name, &d->disposition);
+            at += sizeof *d;
+            continue;
+        }
+        struct ool_descriptor *d = (void *)at;
+        at += sizeof *d;
+        size_t len = type == DESC_OOL_PORTS ? (size_t)d->size * sizeof(uint32_t) : d->size;
+        if (len && !d->deallocate) {
+            void *mem = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (mem == MAP_FAILED) {
+                result |= MACH_MSG_VM_SPACE;
+                for (uint32_t k = 0; type == DESC_OOL_PORTS && k < d->size; k++) fd += o->rights[next++].fds;
+                d->address = d->size = 0;
+                continue;
+            }
+            memcpy(mem, (void *)d->address, len);
+            d->address = (uintptr_t)mem;
+        }
+        d->deallocate = 1;
+        if (type != DESC_OOL_PORTS) continue;
+        uint32_t *names = (void *)d->address;
+        uint8_t given = d->disposition;
+        for (uint32_t k = 0; k < d->size; k++) {
+            given = d->disposition;
+            names[k] = give_back_right(o, next++, &fd, names[k], &given);
+        }
+        d->disposition = given;
+    }
+    return result;
+}
+
 static int send_message(struct mach_header *h, uint32_t size, bool timed, uint32_t timeout) {
     if (size < sizeof *h || (size & 3)) return MACH_SEND_MSG_TOO_SMALL;
     uint32_t remote = h->bits & 0x1f, local = h->bits >> 8 & 0x1f;
@@ -312,7 +379,7 @@ static int send_message(struct mach_header *h, uint32_t size, bool timed, uint32
             }
         }
         if ((remote == MOVE_SEND || remote == MOVE_SEND_ONCE) && dx_mach_find(dest->name) == dest) dx_mach_consume(dest, remote);
-    }
+    } else if (result == MACH_SEND_TIMED_OUT) result = give_back(h, &o, ndesc);
     if (dest) dx_mach_drop(dest);
     pthread_mutex_unlock(&dx_mach_table_lock);
     if (!result)

@@ -28,7 +28,7 @@ inside the image; may contain wildcards) and kind:
   cli   works when it exits with "status" (default 0) and its output matches
         the regular expression "expect"
 and optionally args, env, timeout (seconds), stdin and settle (seconds to keep
-running after the first content of the last display opened). An app whose
+running after the last display or window opened or first showed something). An app whose
 window only says that it cannot run here has "refuses", the reason: it does
 not count as working until someone has seen it work and taken that out.
 """
@@ -160,6 +160,8 @@ class Screen:
     def __init__(self, port):
         self.windows = {}
         self.first_content = None
+        self.changed = time.monotonic()  # when it, or a window on it, opened or first showed something
+        self.filled = set()  # windows that have shown something
         self.ended = False
         self.lock = threading.Lock()
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=10)
@@ -199,6 +201,7 @@ class Screen:
         with self.lock:
             if kind == 2:
                 self.windows.pop(window, None)
+                self.filled.discard(window)
                 return
             x, y, w, h, flags, level, front = struct.unpack_from("<iiIIIiI", m, 5)
             tl = struct.unpack_from("<H", m, 33)[0]
@@ -218,8 +221,12 @@ class Screen:
                 return
             self.windows[window] = {"id": window, "x": x, "y": y, "width": w, "height": h, "flags": flags,
                                     "level": level, "front": front, "title": title, "pixels": pixels}
-            if self.first_content is None and not flags & MINIATURIZED and colours(self.windows[window]) >= 8:
-                self.first_content = time.monotonic()
+            if not old:
+                self.changed = time.monotonic()
+            if window not in self.filled and not flags & MINIATURIZED and colours(self.windows[window]) >= 8:
+                self.filled.add(window)
+                self.changed = time.monotonic()
+                self.first_content = self.first_content or self.changed
 
     def snapshot(self):
         with self.lock:
@@ -253,6 +260,11 @@ class Screens:
     def contents(self):
         """When each display first showed something, in order."""
         return sorted(s.first_content for s in self.screens.values() if s.first_content)
+
+    def settled(self, seconds):
+        """Something has been shown, and no display or window has opened or begun to show for that long."""
+        last = max((s.changed for s in self.screens.values()), default=0)
+        return bool(self.contents()) and time.monotonic() - last > seconds
 
     def snapshot(self):
         return [w for s in self.screens.values() if not s.ended for w in s.snapshot()]
@@ -361,7 +373,7 @@ def launch(app, mrun, program, out, timeout):
             shown = screens.snapshot()
             if shown and sum(map(colours, shown)) >= sum(map(colours, best)):
                 best = shown
-            if gui and screens.contents() and now - screens.contents()[-1] > settle:
+            if gui and screens.settled(settle):
                 break
             if now - start > timeout:
                 timed_out = True

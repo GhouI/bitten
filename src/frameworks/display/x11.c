@@ -524,7 +524,8 @@ static void *viewer(void *arg) {
     return arg;
 }
 
-bool display_x11_start(void) {
+static bool connected;
+static bool connect_server(void) {
     void *lib = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
     if (!lib) {
         dx_log(0, "display: cannot load libX11: %s", dlerror());
@@ -533,7 +534,24 @@ bool display_x11_start(void) {
 #define LOAD(f) if (!(p##f = (__typeof__(&f))dlsym(lib, #f))) return false;
     X_FUNCS(LOAD)
     dpy = pXOpenDisplay(NULL);
-    if (!dpy) return false;
+    return dpy != NULL;
+}
+static void connect_once(void) { connected = connect_server(); }
+static bool display_x11_connect(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, connect_once);
+    return connected;
+}
+
+bool display_x11_screen(double *width, double *height) {
+    if (!display_x11_connect()) return false;
+    *width = DisplayWidth(dpy, DefaultScreen(dpy));
+    *height = DisplayHeight(dpy, DefaultScreen(dpy));
+    return true;
+}
+
+bool display_x11_start(void) {
+    if (!display_x11_connect()) return false;
     void *xext = dlopen("libXext.so.6", RTLD_NOW | RTLD_LOCAL);
     if (xext) {
         pXShmQueryExtension = dlsym(xext, "XShmQueryExtension");
@@ -562,12 +580,6 @@ bool display_x11_start(void) {
     net_wm_state_above = pXInternAtom(dpy, "_NET_WM_STATE_ABOVE", False);
     net_wm_type = pXInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
     net_wm_type_menu = pXInternAtom(dpy, "_NET_WM_WINDOW_TYPE_POPUP_MENU", False);
-    /* AppKit's screen is this one, unless BITTEN_SCREEN says otherwise. */
-    if (!getenv("BITTEN_SCREEN")) {
-        char size[32];
-        snprintf(size, sizeof size, "%dx%d", DisplayWidth(dpy, screen), DisplayHeight(dpy, screen));
-        setenv("BITTEN_SCREEN", size, 0);
-    }
     display_x11_wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     pthread_t t;
     if (display_x11_wake_fd < 0 || pthread_create(&t, NULL, viewer, NULL)) return false;
@@ -582,4 +594,5 @@ bool display_x11_start(void) {
     dx_log(0, "display: built without X11 headers (libx11-dev)");
     return false;
 }
+bool display_x11_screen(double *width, double *height) { return false; }
 #endif

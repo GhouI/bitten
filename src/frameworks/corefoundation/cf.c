@@ -110,6 +110,7 @@ static const char *type_name(CFTypeID type) {
         [CF_CM_FORMAT] = "CMFormatDescription", [CF_CM_SIMPLE_QUEUE] = "CMSimpleQueue",
         [CF_CM_CLOCK] = "CMClock", [CF_VT_PIXEL_TRANSFER] = "VTPixelTransferSession",
         [CF_FILE_SECURITY] = "CFFileSecurity", [CF_STRING_TOKENIZER] = "CFStringTokenizer", [CF_BINARY_HEAP] = "CFBinaryHeap",
+        [CF_VT_PIXEL_ROTATION] = "VTPixelRotationSession",
     };
     return type < sizeof names / sizeof *names ? names[type] : NULL;
 }

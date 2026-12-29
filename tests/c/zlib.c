@@ -584,7 +584,145 @@ static void sync_tests(void) {
     CHECK(inflateEnd(&s) == 0 && inflateSync(&s) == -2);
 }
 
+/* ---- parameters, dictionaries and headers ---- */
+
+typedef struct {
+    int text;
+    unsigned long time;
+    int xflags, os;
+    uint8_t *extra;
+    unsigned extra_len, extra_max;
+    uint8_t *name;
+    unsigned name_max;
+    uint8_t *comment;
+    unsigned comm_max;
+    int hcrc, done;
+} gz_header;
+int deflateParams(z_stream *, int, int), deflateSetDictionary(z_stream *, const uint8_t *, unsigned);
+int deflateSetHeader(z_stream *, gz_header *), inflateGetHeader(z_stream *, gz_header *), inflateValidate(z_stream *, int);
+int deflateCopy(z_stream *, z_stream *), inflateCopy(z_stream *, z_stream *);
+unsigned long zlibCompileFlags(void);
+
+/* One call of deflate or inflate over everything. */
+static int whole(z_stream *s, int (*step)(z_stream *, int), const void *in, size_t inlen, uint8_t *out, size_t room, int flush) {
+    s->next_in = in;
+    s->avail_in = inlen;
+    s->next_out = out;
+    s->avail_out = room;
+    return step(s, flush);
+}
+
+static void stream_option_tests(void) {
+    static uint8_t text[60000], packed[80000], back[60000];
+    uint8_t dict[] = "the quick brown fox jumps over the lazy dog", known[] = "over the lazy dog the quick brown fox";
+    for (unsigned i = 0; i < sizeof text; i++) text[i] = "abcdefghij"[(i * i / 7) % 10];
+    CHECK((zlibCompileFlags() & 255) == 0xa9);
+
+    /* The level changes between two halves: both arrive, the first stored. */
+    z_stream s = {0}, d = {0};
+    CHECK(deflateInit_(&s, 0, zlibVersion(), sizeof s) == OK);
+    CHECK(whole(&s, deflate, text, 30000, packed, 100, NO_FLUSH) == OK);
+    CHECK(deflateParams(&s, 9, 0) == BUF_ERROR); /* no room for what came before */
+    s.next_out = packed + s.total_out;
+    s.avail_out = sizeof packed - s.total_out;
+    CHECK(deflateParams(&s, 9, 0) == OK && s.total_out > 30000);
+    unsigned long half = s.total_out;
+    CHECK(deflateParams(&s, 10, 0) == STREAM_ERROR);
+    CHECK(whole(&s, deflate, text + 30000, 30000, packed + half, sizeof packed - half, FINISH) == END);
+    CHECK(s.total_out - half < 20000);
+    CHECK(inflateInit_(&d, zlibVersion(), sizeof d) == OK);
+    CHECK(whole(&d, inflate, packed, s.total_out, back, sizeof back, FINISH) == END);
+    CHECK(d.total_out == sizeof text && !memcmp(text, back, sizeof text));
+    CHECK(inflateEnd(&d) == OK);
+
+    /* A dictionary: its id is in the header, and matches refer to it. */
+    CHECK(deflateReset(&s) == OK);
+    CHECK(deflateSetDictionary(&s, dict, sizeof dict) == OK && s.adler == adler32(1, dict, sizeof dict));
+    CHECK(whole(&s, deflate, known, sizeof known, packed, sizeof packed, FINISH) == END);
+    CHECK(s.total_out < 30 && deflateSetDictionary(&s, dict, sizeof dict) == STREAM_ERROR);
+    CHECK(packed[1] & 0x20 && s.adler == adler32(1, known, sizeof known));
+    CHECK(inflateInit_(&d, zlibVersion(), sizeof d) == OK);
+    CHECK(whole(&d, inflate, packed, s.total_out, back, sizeof back, NO_FLUSH) == NEED_DICT);
+    CHECK(d.adler == adler32(1, dict, sizeof dict));
+    CHECK(inflateSetDictionary(&d, dict, sizeof dict) == OK && inflate(&d, FINISH) == END);
+    CHECK(d.total_out == sizeof known && !memcmp(back, known, sizeof known));
+    CHECK(inflateEnd(&d) == OK && deflateEnd(&s) == OK);
+    s = d = (z_stream){0};
+    CHECK(deflateInit2_(&s, 6, 8, -15, 8, 0, zlibVersion(), sizeof s) == OK); /* raw: any time */
+    CHECK(deflateSetHeader(&s, &(gz_header){0}) == STREAM_ERROR);
+    CHECK(deflateSetDictionary(&s, dict, sizeof dict) == OK);
+    CHECK(whole(&s, deflate, known, sizeof known, packed, sizeof packed, FINISH) == END);
+    CHECK(inflateInit2_(&d, -15, zlibVersion(), sizeof d) == OK && inflateSetDictionary(&d, dict, sizeof dict) == OK);
+    CHECK(whole(&d, inflate, packed, s.total_out, back, sizeof back, FINISH) == END && !memcmp(back, known, sizeof known));
+    CHECK(inflateEnd(&d) == OK && deflateEnd(&s) == OK);
+
+    /* A gzip header, written a byte at a time and read into short buffers. */
+    s = d = (z_stream){0};
+    uint8_t extra[] = {'A', 'B', 2, 0, 7, 8}, extra_in[4], name_in[40], comment_in[5] = {0};
+    gz_header h = {.text = 1, .time = 0x12345678, .os = 3, .extra = extra, .extra_len = 6, .name = (uint8_t *)"file name.txt",
+                   .comment = (uint8_t *)"a comment", .hcrc = 1};
+    CHECK(deflateInit2_(&s, 6, 8, 31, 8, 0, zlibVersion(), sizeof s) == OK && deflateSetHeader(&s, &h) == OK);
+    CHECK(deflateSetDictionary(&s, dict, sizeof dict) == STREAM_ERROR);
+    CHECK(deflateBound(&s, sizeof known) > sizeof known + 40);
+    s.next_in = known;
+    s.avail_in = sizeof known;
+    int status;
+    do status = output_byte(&s, FINISH, packed, sizeof packed);
+    while (status == OK);
+    CHECK(status == END);
+    unsigned long size = s.total_out;
+    gz_header in = {.extra = extra_in, .extra_max = 4, .name = name_in, .name_max = 40, .comment = comment_in, .comm_max = 5};
+    CHECK(inflateInit2_(&d, 47, zlibVersion(), sizeof d) == OK && inflateGetHeader(&d, &in) == OK && !in.done);
+    CHECK(whole(&d, inflate, packed, size, back, sizeof back, FINISH) == END && !memcmp(back, known, sizeof known));
+    CHECK(in.done == 1 && in.text == 1 && in.time == 0x12345678 && in.os == 3 && in.extra_len == 6 && in.hcrc == 1);
+    CHECK(!memcmp(extra_in, extra, 4) && !strcmp((char *)name_in, "file name.txt") && !memcmp(comment_in, "a com", 5));
+
+    /* A wrong check value is an error, unless told not to look. */
+    packed[size - 6] ^= 1;
+    CHECK(inflateReset(&d) == OK && whole(&d, inflate, packed, size, back, sizeof back, FINISH) == DATA_ERROR);
+    CHECK(inflateReset(&d) == OK && inflateValidate(&d, 0) == OK);
+    CHECK(whole(&d, inflate, packed, size, back, sizeof back, FINISH) == END);
+    packed[size - 6] ^= 1;
+
+    /* A copied stream goes its own way. */
+    z_stream other;
+    CHECK(inflateReset(&d) == OK && whole(&d, inflate, packed, 60, back, sizeof back, NO_FLUSH) == OK);
+    CHECK(inflateCopy(&other, &d) == OK && inflateEnd(&d) == OK);
+    CHECK(whole(&other, inflate, packed + 60, size - 60, other.next_out, 1000, FINISH) == END && !memcmp(back, known, sizeof known));
+    CHECK(inflateEnd(&other) == OK && deflateEnd(&s) == OK);
+}
+
+long gzseek(gz_file, long, int), gztell(gz_file);
+int gzdirect(gz_file), gzrewind(gz_file), gzgetc(gz_file), gzflush(gz_file, int);
+static void gzip_place_tests(void) {
+    char path[64], word[16];
+    snprintf(path, sizeof path, "/tmp/bitten-gzseek-%d.gz", getpid());
+    gz_file f = gzopen(path, "wb");
+    for (int i = 0; i < 20000; i++) {
+        snprintf(word, sizeof word, "%07d\n", i);
+        CHECK(gzwrite(f, word, 8) == 8);
+    }
+    CHECK(gzflush(f, SYNC_FLUSH) == OK && gzflush(f, SYNC_FLUSH) == OK && !gzdirect(f));
+    CHECK(gzseek(f, 0, 0) == -1 && gzseek(f, 4, 1) == 160004 && gztell(f) == 160004); /* four zeros */
+    CHECK(gzputs(f, "end") == 3 && gzclose(f) == OK);
+    f = gzopen(path, "rb");
+    CHECK(!gzdirect(f) && gztell(f) == 0);
+    CHECK(gzseek(f, 8 * 12345, 0) == 8 * 12345 && gzread(f, word, 8) == 8 && !memcmp(word, "0012345\n", 8));
+    CHECK(gzseek(f, -16, 1) == 8 * 12344 && gzgetc(f) == '0' && gztell(f) == 8 * 12344 + 1);
+    CHECK(gzseek(f, 160000, 0) == 160000 && gzread(f, word, 16) == 7 && !memcmp(word, "\0\0\0\0end", 7));
+    CHECK(gzeof(f) && gzseek(f, 0, 2) == -1 && gzseek(f, -1, 0) == -1);
+    CHECK(gzrewind(f) == 0 && !gzeof(f) && gzread(f, word, 8) == 8 && !memcmp(word, "0000000\n", 8));
+    CHECK(gzseek(f, 1000000, 0) == 1000000 && gzgetc(f) == -1 && gzclose(f) == OK); /* past the end */
+    f = gzopen(path, "wbT");
+    CHECK(gzdirect(f) && gzputs(f, "plain") == 5 && gzclose(f) == OK);
+    f = gzopen(path, "rb");
+    CHECK(gzdirect(f) && gzread(f, word, 16) == 5 && gzseek(f, 1, 0) == 1 && gzgetc(f) == 'l' && gzclose(f) == OK);
+    unlink(path);
+}
+
 int main(void) {
+    stream_option_tests();
+    gzip_place_tests();
     sync_tests();
     reference_tests();
     roundtrips();

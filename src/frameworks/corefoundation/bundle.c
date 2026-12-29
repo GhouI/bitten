@@ -424,12 +424,7 @@ static void d_CFPlugInRemoveInstanceForFactory(const void *factory) { (void)fact
 DX_FN(CFPlugInRemoveInstanceForFactory);
 
 static void *d_CFBundleGetFunctionPointerForName(const void *bundle, const struct cf_string *name) {
-    (void)bundle;
-    if (!name) return NULL;
-    char buf[256] = {0};
-    if (!d_CFStringGetCString(CF_STR(name), buf + 1, sizeof buf - 1, CF_UTF8)) return NULL;
-    buf[0] = '_';
-    return dx_registry_lookup(buf);
+    return d_CFBundleGetDataPointerForName(bundle, name);
 }
 DX_FN(CFBundleGetFunctionPointerForName);
 

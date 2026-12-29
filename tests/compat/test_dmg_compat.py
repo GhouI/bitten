@@ -31,6 +31,7 @@ def frame(window, w, h, pixels, title="T", flags=0, part=None):
 def viewer():
     screen = compat.Screen.__new__(compat.Screen)
     screen.windows, screen.lock, screen.first_content, screen.ended = {}, threading.Lock(), None, False
+    screen.changed, screen.filled = compat.time.monotonic(), set()
     return screen
 
 
@@ -82,6 +83,31 @@ class Windows(unittest.TestCase):
         program.message(frame(1, 4, 4, bytes(range(64)), "Main"))
         self.assertEqual([w["title"] for w in screens.snapshot()], ["Main"])
         self.assertEqual(screens.contents(), [updater.first_content, program.first_content])
+
+    def test_settled(self):
+        """A display or window that has only just opened gets its time to show something."""
+        screens, splash, program = compat.Screens(), viewer(), viewer()
+        full, empty = bytes(range(64)), bytes(64)
+        self.assertFalse(screens.settled(0))
+
+        def later():
+            splash.changed -= 60
+            program.changed -= 60
+        screens.screens = {b"1": splash}
+        splash.message(frame(1, 4, 4, full, "Starting"))
+        self.assertFalse(screens.settled(10))
+        later()
+        self.assertTrue(screens.settled(10))
+        program.changed = compat.time.monotonic()
+        screens.screens[b"2"] = program
+        self.assertFalse(screens.settled(10))
+        later()
+        for pixels in (empty, full):
+            program.message(frame(1, 4, 4, pixels, "Main"))
+            self.assertFalse(screens.settled(10))
+            later()
+            program.message(frame(1, 4, 4, pixels, "Main"))
+            self.assertTrue(screens.settled(10))
 
     def test_screenshot(self):
         screen = viewer()

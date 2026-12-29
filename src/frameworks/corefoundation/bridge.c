@@ -328,6 +328,7 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_CM_SIMPLE_QUEUE, generic, "__NSCFCMSimpleQueue");
     cf_class(CF_CM_CLOCK, generic, "__NSCFCMClock");
     cf_class(CF_VT_PIXEL_TRANSFER, generic, "__NSCFVTPixelTransferSession");
+    cf_class(CF_VT_PIXEL_ROTATION, generic, "__NSCFVTPixelRotationSession");
     cf_class(CF_BAG, generic, "__NSCFBag");
     cf_class(CF_SC_STORE, generic, "__NSCFSCDynamicStore");
     cf_class(CF_NW_OBJECT, generic, "OS_nw_object");

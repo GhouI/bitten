@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -46,6 +47,7 @@ static void *curl_sym(const char *name) {
 CURL_SYM(curl_global_init, int, (long flags), (flags), 2);
 CURL_SYM(curl_global_init_mem, int, (long flags, void *m, void *f, void *r, void *s, void *c), (flags, m, f, r, s, c), 2);
 CURL_SYM_VOID(curl_global_cleanup, (void), ());
+CURL_SYM(curl_global_sslset, int, (int id, const char *name, const void ***available), (id, name, available), 3 /* no back ends */);
 CURL_SYM(curl_version, char *, (void), (), "libcurl/0.0.0");
 CURL_SYM(curl_version_info, void *, (int age), (age), NULL);
 CURL_SYM_VOID(curl_free, (void *p), (p));
@@ -158,6 +160,60 @@ CURL_SYM(curl_mime_data, int, (void *part, const char *data, size_t size), (part
 CURL_SYM(curl_mime_filedata, int, (void *part, const char *filename), (part, filename), 2);
 CURL_SYM(curl_mime_filename, int, (void *part, const char *filename), (part, filename), 2);
 CURL_SYM(curl_mime_type, int, (void *part, const char *mimetype), (part, mimetype), 2);
+CURL_SYM(curl_mime_encoder, int, (void *part, const char *encoding), (part, encoding), 2);
+CURL_SYM(curl_mime_headers, int, (void *part, void *headers, int take_ownership), (part, headers, take_ownership), 2);
+CURL_SYM(curl_mime_subparts, int, (void *part, void *subparts), (part, subparts), 2);
+CURL_SYM(curl_mime_data_cb, int, (void *part, int64_t size, void *read, void *seek, void *free, void *arg),
+         (part, size, read, seek, free, arg), 2);
+
+/* The older way to build a form: options and their values up to
+ * CURLFORM_END. They go on to the host as one array, which means the same to
+ * curl as the list; an array in the list is copied into it, as curl refuses
+ * one inside another. */
+struct curl_form { int option; const char *value; };
+static int d_curl_formadd(void **first, void **last, ...) {
+    enum { FORM_ARRAY = 8, FORM_END = 17, FORMADD_MEMORY = 1, FORMADD_DISABLED = 7 };
+    static int (*fn)(void **, void **, ...);
+    if (!fn) fn = (int (*)(void **, void **, ...))curl_sym("curl_formadd");
+    if (!fn) return FORMADD_DISABLED;
+    struct curl_form *all = NULL;
+    size_t count = 0, room = 0;
+    va_list ap;
+    va_start(ap, last);
+    for (int more = 1; more;) {
+        const struct curl_form *array = NULL;
+        do {
+            struct curl_form one = {0};
+            if (array) one = *array++;
+            else if ((one.option = va_arg(ap, int)) != FORM_END) one.value = va_arg(ap, const char *);
+            if (one.option == FORM_ARRAY && !array) {
+                array = (const struct curl_form *)one.value;
+                if (array) continue;
+            }
+            if (count == room) {
+                struct curl_form *bigger = realloc(all, (room = room ? room * 2 : 16) * sizeof *all);
+                if (!bigger) {
+                    free(all);
+                    va_end(ap);
+                    return FORMADD_MEMORY;
+                }
+                all = bigger;
+            }
+            if (one.option == FORM_END && array) break; /* of the array only */
+            all[count++] = one;
+            if (one.option == FORM_END) more = 0;
+        } while (array);
+    }
+    va_end(ap);
+    int result = fn(first, last, FORM_ARRAY, all, FORM_END);
+    free(all);
+    return result;
+}
+DX_FN(curl_formadd);
+CURL_SYM_VOID(curl_formfree, (void *form), (form));
+CURL_SYM(curl_formget, int, (void *form, void *arg, size_t (*append)(void *, const char *, size_t)), (form, arg, append), 2);
+
+CURL_SYM(curl_url_strerror, const char *, (int code), (code), "curl URL error");
 CURL_SYM(curl_url, void *, (void), (), NULL);
 CURL_SYM_VOID(curl_url_cleanup, (void *u), (u));
 CURL_SYM(curl_url_dup, void *, (void *u), (u), NULL);

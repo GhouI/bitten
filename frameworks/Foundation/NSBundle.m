@@ -3,6 +3,7 @@
  * Contents/MacOS/<executable>); flat bundles keep them at the top. The main
  * bundle is the .app around the running executable. */
 #import "FoundationInternal.h"
+#import "NSBundleSystem.h"
 #include <sys/stat.h>
 
 int _NSGetExecutablePath(char *buf, uint32_t *size);
@@ -234,7 +235,8 @@ static BOOL is_ascii_digits(NSString *s) {
         for (NSBundle *b in bundles_by_path.allValues)
             if ([b.bundleIdentifier isEqualToString:identifier]) return b;
     }
-    return nil;
+    NSString *system = bn_system_framework_path(identifier);
+    return system ? [self bundleWithPath:system] : nil;
 }
 + (NSArray<NSBundle *> *)allBundles {
     [self mainBundle];
@@ -252,8 +254,10 @@ static BOOL is_ascii_digits(NSString *s) {
 }
 
 - (instancetype)initWithPath:(NSString *)path {
-    if (!path || !is_dir(path)) return nil;
+    if (!path) return nil;
+    BOOL there = is_dir(path);
     path = path.stringByStandardizingPath;
+    if (!there && !bn_system_framework_info(path)) return nil;
     @synchronized([NSBundle class]) {
         if (!bundles_by_path) bundles_by_path = [NSMutableDictionary dictionary];
         NSBundle *existing = bundles_by_path[path];
@@ -313,7 +317,7 @@ static BOOL is_ascii_digits(NSString *s) {
             if (!data && _resources && _resources != _contents)
                 data = [NSData dataWithContentsOfFile:[_resources stringByAppendingPathComponent:@"Info.plist"]];
             id plist = data ? [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL] : nil;
-            _info = [plist isKindOfClass:[NSDictionary class]] ? plist : @{};
+            _info = [plist isKindOfClass:[NSDictionary class]] ? plist : bn_system_framework_info(_path) ?: @{};
         }
         return _info;
     }

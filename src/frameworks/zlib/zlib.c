@@ -21,6 +21,11 @@ const uint8_t dz_dist_extra[30] = {
 static const char *d_zlibVersion(void) { return DZ_VERSION; }
 DX_FN(zlibVersion);
 
+/* Two bits each for the sizes of uInt, unsigned long, a pointer and z_off_t
+ * (1 for four bytes, 2 for eight); nothing was left out or made slow. */
+static unsigned long d_zlibCompileFlags(void) { return 1 | 2 << 2 | 2 << 4 | 2 << 6; }
+DX_FN(zlibCompileFlags);
+
 static const char *d_zError(int error) {
     switch (error) {
     case Z_NEED_DICT: return "need dictionary";

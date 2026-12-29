@@ -28,6 +28,9 @@ struct inflater {
     uint32_t checksum, header_crc;
     unsigned flags, left, dist, length, extra;
     unsigned nlit, ndist, ncode, index, repeat, repeat_value;
+    int unchecked;      /* inflateValidate(s, 0): the check values are not compared */
+    dz_header *gzip;    /* to be filled in from a gzip header */
+    unsigned stored, string; /* how much of a field so far; 8 the name, 16 the comment */
     unsigned sync; /* bytes of 00 00 FF FF that inflateSync has matched */
     struct tree lit, distances, codes;
     uint8_t lengths[288 + 32];
@@ -95,7 +98,9 @@ static struct inflater *state(dz_stream *s) {
 static int d_inflateReset(dz_stream *s) {
     struct inflater *i = state(s);
     if (!i) return Z_STREAM_ERROR;
+    int unchecked = i->unchecked;
     reset(s, i, i->requested, i->requested_bits);
+    i->unchecked = unchecked;
     return Z_OK;
 }
 DX_FN(inflateReset);
@@ -140,6 +145,36 @@ static int d_inflateSetDictionary(dz_stream *s, const uint8_t *p, unsigned n) {
     return Z_OK;
 }
 DX_FN(inflateSetDictionary);
+
+static int d_inflateValidate(dz_stream *s, int check) {
+    struct inflater *i = state(s);
+    if (!i) return Z_STREAM_ERROR;
+    i->unchecked = !check;
+    return Z_OK;
+}
+DX_FN(inflateValidate);
+
+static int d_inflateGetHeader(dz_stream *s, dz_header *h) {
+    struct inflater *i = state(s);
+    if (!i || !h || (i->requested != GZIP && i->requested != AUTO)) return Z_STREAM_ERROR;
+    h->done = 0;
+    i->gzip = h;
+    return Z_OK;
+}
+DX_FN(inflateGetHeader);
+
+static int d_inflateCopy(dz_stream *to, dz_stream *from) {
+    struct inflater *i = state(from);
+    if (!i || !to) return Z_STREAM_ERROR;
+    struct inflater *copy = from->zalloc(from->opaque, 1, sizeof *copy);
+    if (!copy) return Z_MEM_ERROR;
+    *to = *from;
+    *copy = *i;
+    copy->owner = to;
+    to->state = copy;
+    return Z_OK;
+}
+DX_FN(inflateCopy);
 
 static int need_bits(dz_stream *s, struct inflater *i, unsigned n) {
     while (i->nbits < n) {
@@ -276,6 +311,7 @@ int dz_inflate(dz_stream *s, int flush) {
                 i->phase = I_G_FLAGS;
                 break;
             }
+            if (i->gzip) i->gzip->done = -1; /* not gzip */
             if (i->wrap == GZIP || (((v << 8 | v >> 8) & 65535) % 31))
                 return invalid(s, i, "incorrect header check");
             if ((v & 15) != Z_DEFLATED) return invalid(s, i, "unknown compression method");
@@ -294,14 +330,26 @@ int dz_inflate(dz_stream *s, int flush) {
             if ((v & 255) != Z_DEFLATED || v & 0xe000)
                 return invalid(s, i, "invalid gzip method or flags");
             i->flags = v >> 8;
+            if (i->gzip) {
+                i->gzip->text = i->flags & 1;
+                i->gzip->hcrc = i->flags >> 1 & 1;
+                if (!(i->flags & 4)) i->gzip->extra = NULL;
+                if (!(i->flags & 8)) i->gzip->name = NULL;
+                if (!(i->flags & 16)) i->gzip->comment = NULL;
+            }
             i->phase = I_G_TIME;
             break;
         case I_G_TIME:
             if (!gzip_header(s, i, 32, &v)) goto pause;
+            if (i->gzip) i->gzip->time = v;
             i->phase = I_G_OS;
             break;
         case I_G_OS:
             if (!gzip_header(s, i, 16, &v)) goto pause;
+            if (i->gzip) {
+                i->gzip->xflags = v & 255;
+                i->gzip->os = v >> 8;
+            }
             i->phase = I_G_OPTION;
             break;
         case I_G_OPTION:
@@ -309,23 +357,29 @@ int dz_inflate(dz_stream *s, int flush) {
                 i->flags &= ~4u;
                 i->phase = I_G_XLEN;
             } else if (i->flags & (8 | 16)) {
-                i->flags &= ~(i->flags & 8 ? 8u : 16u);
+                i->string = i->flags & 8 ? 8 : 16;
+                i->flags &= ~i->string;
+                i->stored = 0;
                 i->phase = I_G_STRING;
             } else if (i->flags & 2) {
                 i->flags &= ~2u;
                 i->phase = I_G_HCRC;
             } else {
+                if (i->gzip) i->gzip->done = 1;
                 i->phase = I_BLOCK;
                 boundary = 1;
             }
             break;
         case I_G_XLEN:
             if (!gzip_header(s, i, 16, &i->left)) goto pause;
+            if (i->gzip) i->gzip->extra_len = i->left;
+            i->stored = 0;
             i->phase = I_G_EXTRA;
             break;
         case I_G_EXTRA:
             while (i->left) {
                 if (!gzip_header(s, i, 8, &v)) goto pause;
+                if (i->gzip && i->gzip->extra && i->stored < i->gzip->extra_max) i->gzip->extra[i->stored++] = v;
                 i->left--;
             }
             i->phase = I_G_OPTION;
@@ -333,12 +387,14 @@ int dz_inflate(dz_stream *s, int flush) {
         case I_G_STRING:
             do {
                 if (!gzip_header(s, i, 8, &v)) goto pause;
+                uint8_t *to = !i->gzip ? NULL : i->string == 8 ? i->gzip->name : i->gzip->comment;
+                if (to && i->stored < (i->string == 8 ? i->gzip->name_max : i->gzip->comm_max)) to[i->stored++] = v;
             } while (v);
             i->phase = I_G_OPTION;
             break;
         case I_G_HCRC:
             if (!read_bits(s, i, 16, &v)) goto pause;
-            if (v != (~i->header_crc & 65535)) return invalid(s, i, "gzip header crc mismatch");
+            if (!i->unchecked && v != (~i->header_crc & 65535)) return invalid(s, i, "gzip header crc mismatch");
             i->phase = I_G_OPTION;
             break;
         case I_DICT_ID:
@@ -483,16 +539,16 @@ int dz_inflate(dz_stream *s, int flush) {
         case I_TRAILER:
             if (!read_bits(s, i, 32, &v)) goto pause;
             if (i->wrap == GZIP) {
-                if (v != ~i->checksum) return invalid(s, i, "incorrect gzip data check");
+                if (!i->unchecked && v != ~i->checksum) return invalid(s, i, "incorrect gzip data check");
                 i->phase = I_G_SIZE;
             } else {
-                if (__builtin_bswap32(v) != i->checksum) return invalid(s, i, "incorrect data check");
+                if (!i->unchecked && __builtin_bswap32(v) != i->checksum) return invalid(s, i, "incorrect data check");
                 i->phase = I_DONE;
             }
             break;
         case I_G_SIZE:
             if (!read_bits(s, i, 32, &v)) goto pause;
-            if (v != (uint32_t)s->total_out) return invalid(s, i, "incorrect gzip length check");
+            if (!i->unchecked && v != (uint32_t)s->total_out) return invalid(s, i, "incorrect gzip length check");
             i->phase = I_DONE;
             break;
         case I_DONE:

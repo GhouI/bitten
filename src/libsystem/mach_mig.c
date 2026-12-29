@@ -50,7 +50,7 @@ static void d_mach_msg_destroy(struct mach_header *h) {
                 for (uint32_t k = 0; k < d->size; k++) destroy_right(((uint32_t *)d->address)[k], d->disposition);
                 len *= sizeof(uint32_t);
             }
-            if (d->address && len) munmap((void *)d->address, len);
+            if (d->address && len && d->deallocate) munmap((void *)d->address, len);
         }
         at += 16;
     }

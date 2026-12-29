@@ -1,4 +1,4 @@
-/* QuickDraw's regions (HIToolbox): what is left of QuickDraw for 64-bit
+/* QuickDraw's rectangles and regions (HIToolbox): what is left of QuickDraw for 64-bit
  * programs, which hold a region only by its handle. A region is a mutable
  * HIShape whose edges are whole numbers. */
 #include <math.h>
@@ -17,6 +17,49 @@ static int16_t narrow(double v) { return (int16_t)(v < -32768 ? -32768 : v > 327
 static Rect whole(HIRect r) {
     return (Rect){narrow(r.y), narrow(r.x), narrow(r.y + r.height), narrow(r.x + r.width)};
 }
+
+/* ---- rectangles ---- */
+
+static void d_SetRect(Rect *r, int16_t left, int16_t top, int16_t right, int16_t bottom) {
+    *r = (Rect){top, left, bottom, right};
+}
+DX_FN(SetRect);
+static void d_OffsetRect(Rect *r, int16_t dh, int16_t dv) {
+    *r = (Rect){(int16_t)(r->top + dv), (int16_t)(r->left + dh), (int16_t)(r->bottom + dv), (int16_t)(r->right + dh)};
+}
+DX_FN(OffsetRect);
+static void d_InsetRect(Rect *r, int16_t dh, int16_t dv) {
+    *r = (Rect){(int16_t)(r->top + dv), (int16_t)(r->left + dh), (int16_t)(r->bottom - dv), (int16_t)(r->right - dh)};
+    if (empty(r)) *r = (Rect){0};
+}
+DX_FN(InsetRect);
+static Boolean d_EmptyRect(const Rect *r) { return empty(r); }
+DX_FN(EmptyRect);
+static Boolean d_EqualRect(const Rect *a, const Rect *b) {
+    return a->top == b->top && a->left == b->left && a->bottom == b->bottom && a->right == b->right;
+}
+DX_FN(EqualRect);
+static Boolean d_PtInRect(Point p, const Rect *r) {
+    return p.h >= r->left && p.h < r->right && p.v >= r->top && p.v < r->bottom;
+}
+DX_FN(PtInRect);
+static Boolean d_SectRect(const Rect *a, const Rect *b, Rect *out) {
+    Rect r = {a->top > b->top ? a->top : b->top, a->left > b->left ? a->left : b->left,
+              a->bottom < b->bottom ? a->bottom : b->bottom, a->right < b->right ? a->right : b->right};
+    bool meet = !empty(a) && !empty(b) && !empty(&r);
+    *out = meet ? r : (Rect){0};
+    return meet;
+}
+DX_FN(SectRect);
+static void d_UnionRect(const Rect *a, const Rect *b, Rect *out) {
+    if (empty(a)) *out = *b;
+    else if (empty(b)) *out = *a;
+    else *out = (Rect){a->top < b->top ? a->top : b->top, a->left < b->left ? a->left : b->left,
+                       a->bottom > b->bottom ? a->bottom : b->bottom, a->right > b->right ? a->right : b->right};
+}
+DX_FN(UnionRect);
+
+/* ---- regions ---- */
 
 DX_EXPORT("_NewRgn", d_HIShapeCreateEmpty);
 static void d_DisposeRgn(RgnHandle r) {
