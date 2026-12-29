@@ -19,6 +19,7 @@ CFStringRef JRSUIGetKey(int);
 void JRSUIControlSetValueByKey(void *, CFStringRef, CFTypeRef);
 void JRSUIControlDraw(void *, void *, CGContextRef, CGRect);
 int JRSUIControlGetHitPart(void *, void *, CGRect, CGPoint);
+CTFontRef JRSFontCreateFallbackFontForCharacters(CTFontRef, const UniChar *, CFIndex);
 CGFloat JRSUIControlGetScrollBarOffsetFor(void *, CGRect, CGFloat, CGFloat, CGFloat);
 enum { ButtonPush = 17, ScrollBar = 60, Active = 1, Disabled = 3, Vertical = 2, Proportion = 24, Start = 25 };
 enum { HitAny = 1, HitThumb, HitTrackMin, HitTrackMax };
@@ -147,6 +148,31 @@ static void text(void) {
     CFRelease(setter);
 }
 
+/* What Java does for each character its font has no glyph for: the font that
+ * has it, then the glyphs. Characters after the count are not looked at. */
+static void fallback_fonts(void) {
+    CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)@"Helvetica", 12, NULL);
+    const UniChar check[] = {0x2713, 0xffff, 0xffff}, face[] = {0xd83d, 0xde00, 0xffff}, letter[] = {'a', 0x2713}, none[] = {0xffff};
+    CGGlyph glyphs[2] = {0, 0};
+    CHECK(font && !CTFontGetGlyphsForCharacters(font, check, glyphs, 1) && !CTFontGetGlyphsForCharacters(font, face, glyphs, 2));
+    for (int i = 0; i < 1000; i++) {
+        CTFontRef other = JRSFontCreateFallbackFontForCharacters(font, check, 1);
+        CHECK(other && !CFEqual(other, font) && CTFontGetSize(other) == 12);
+        CHECK(CTFontGetGlyphsForCharacters(other, check, glyphs, 1) && glyphs[0]);
+        CFRelease(other);
+    }
+    CTFontRef other = JRSFontCreateFallbackFontForCharacters(font, face, 2);
+    CHECK(other && CTFontGetGlyphsForCharacters(other, face, glyphs, 2) && glyphs[0]);
+    CFRelease(other);
+    other = JRSFontCreateFallbackFontForCharacters(font, letter, 1);
+    CHECK(other && CFEqual(other, font));
+    CFRelease(other);
+    other = JRSFontCreateFallbackFontForCharacters(font, none, 1);
+    CHECK(other && !CTFontGetGlyphsForCharacters(other, none, glyphs, 1) && !glyphs[0]);
+    CFRelease(other);
+    CFRelease(font);
+}
+
 static void older_calls(void) {
     NSPointerArray *weak = [NSPointerArray weakObjectsPointerArray], *strong = [NSPointerArray strongObjectsPointerArray];
     @autoreleasepool {
@@ -272,6 +298,7 @@ int main(void) {
         controls();
         menus();
         text();
+        fallback_fonts();
         older_calls();
         gl_layer();
         puts("java_runtime ok");
