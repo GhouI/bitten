@@ -196,6 +196,8 @@ class Verdicts(unittest.TestCase):
                 "bitten: fatal: unimplemented Darwin symbol called: _pthread_atfork\n")
         self.assertEqual(compat.errors_in(text), [{"kind": "missing-symbol", "what": "_pthread_atfork"},
                                                   {"kind": "missing-selector", "what": "-[NSWindow foo:]"}])
+        java = 'Exception in thread "main" java.lang.RuntimeException: java.util.ConcurrentModificationException'
+        self.assertEqual(compat.errors_in(java + "\n\tat a.B.c(B.java:1)\n"), [{"kind": "exception", "what": java}])
         self.assertEqual(compat.cause(compat.fatal_line(text)),
                          "objc: -[NSWindow foo:]: unrecognized selector sent to")
 

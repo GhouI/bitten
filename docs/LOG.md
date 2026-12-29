@@ -9027,6 +9027,9 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   the one after it, its main window opens, 3 of 3.
 - The version in the summary is that of the `mrun` that ran, not of the runner.
 - qBittorrent comes from the project's GitHub release: SourceForge answers 403.
+- All 30 entries pass, but muCommander not on every start: now and then two of its
+  threads collide (a Java ConcurrentModificationException) and it stays at its
+  splash window, which counted as working before.
 - Known: a step with neither `opens` nor `closes` is content with any change in its
   window. A program that catches its own crash without a word is not noticed.
 

@@ -123,9 +123,9 @@ on its own.
 `tests/compat/queue.json` lists 30 entries across AppKit, Qt, wxWidgets, SDL,
 OpenGL, Metal, Electron, Java and command-line programs, among them VLC,
 HandBrake, Audacity, Blender, Wireshark, Obsidian and DBeaver. In the last
-full run (2026-12-29) all 30 opened a usable window or gave the right output,
+full runs (2026-12-29) all 30 opened a usable window or gave the right output,
 and 24 of the 25 with windows took a step past the first one (Signal waits for a
-phone).
+phone); in one of the two muCommander stopped at its splash window.
 They are test cases: bitten has no code that asks which program is running.
 
 "Opens" is not "every feature works". Known gaps: sign-in pages and plug-ins

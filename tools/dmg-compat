@@ -85,7 +85,7 @@ ERRORS = [
     ("missing-constant", re.compile(r"object constant (\S+?),? (?:which )?is not implemented")),
     ("missing-selector", re.compile(r"objc: ([+-]\[[^\]]+\]): unrecognized selector")),
     ("exception", re.compile(r"(uncaught Objective-C exception[^\n]*|[^\n]*exceptions? (?:unwinding )?(?:is|are) not implemented[^\n]*|"
-                             r"terminating (?:due to|with) uncaught[^\n]*)")),
+                             r"terminating (?:due to|with) uncaught[^\n]*|Exception in thread \"[^\n]*)")),
     ("missing-library", re.compile(r"((?:cannot load|Library not loaded|image not found)[^\n]*)")),
 ]
 # What a program that crashed leaves in its output, also when its own crash
