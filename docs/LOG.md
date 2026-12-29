@@ -8808,6 +8808,20 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   `currentTime` is what was handed to the device, up to 90 ms before it is
   heard. AVPlayer and AVAssetReader still leave out the channels after two.
 
+## 2026-12-29: Java draws characters its font lacks (PR: java-fallback-font)
+
+- `JRSFontCreateFallbackFontForCharacters` takes a font, characters and their
+  count, and gives the font that has them; Java then asks that font for the
+  glyphs. Ours had a fourth parameter for the glyphs, so it took the count for
+  their address and wrote to address 1. Java calls it for every character that
+  is not in its font: the check mark in a Swing pop-up list ended muCommander.
+  The three arguments were read from the calls in the runtimes of Java 25,
+  JabRef's and DBeaver's; the calls to the other `JRSFont` functions agree with
+  ours.
+- When no font has the character the answer is the font itself, whose glyph is
+  the missing one. What macOS gives then is not known; Java treats both alike.
+- Test: `tests/quartzcore/java_runtime`.
+
 ## 2026-12-29: AudioQueue plays what AudioFile reads (PR: audio-queue-formats)
 
 - A queue plays AAC-LC, and PCM of 8 and 24 bits, big-endian or in 64-bit

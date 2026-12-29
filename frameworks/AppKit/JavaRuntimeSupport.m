@@ -352,14 +352,13 @@ CGRect JRSFontGetBoundingBoxesForGlyphsAndStyle(CTFontRef font, const CGAffineTr
     for (size_t i = 0; boxes && i < count; i++) boxes[i] = CGRectApplyAffineTransform(boxes[i], *transform);
     return CGRectApplyAffineTransform(all, *transform);
 }
-/* A font that has the first character font lacks, and its glyphs. */
-CTFontRef JRSFontCreateFallbackFontForCharacters(CTFontRef font, const UniChar *characters, CGGlyph *glyphs, CFIndex count) {
+/* A font that has the first character font lacks, or font itself. The caller
+ * asks it for the glyphs. */
+CTFontRef JRSFontCreateFallbackFontForCharacters(CTFontRef font, const UniChar *characters, CFIndex count) {
     CFStringRef text = CFStringCreateWithCharacters(NULL, characters, count);
     CTFontRef other = CTFontCreateForString(font, text, CFRangeMake(0, count));
-    CFRelease(text);
-    if (other && CTFontGetGlyphsForCharacters(other, characters, glyphs, count)) return other;
-    if (other) CFRelease(other);
-    return NULL;
+    if (text) CFRelease(text);
+    return other;
 }
 
 /* ---- what it adds to AppKit's classes ---- */
