@@ -246,9 +246,29 @@ static void refuse(void (^completion)(NSError *)) {
     return NO;
 }
 - (BOOL)openFile:(NSString *)path withApplication:(NSString *)application { return [self openFile:path]; }
+/* An application with arguments or an environment to start with is run from
+ * here: what opens files has no way to be told them. */
+static BOOL run_application(NSURL *url, NSDictionary *configuration, NSError **error) {
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSBundle bundleWithURL:url].executableURL;
+    NSArray *arguments = configuration[NSWorkspaceLaunchConfigurationArguments];
+    NSDictionary *more = configuration[NSWorkspaceLaunchConfigurationEnvironment];
+    if ([arguments isKindOfClass:[NSArray class]]) task.arguments = arguments;
+    if ([more isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary *all = [NSProcessInfo.processInfo.environment mutableCopy];
+        [all addEntriesFromDictionary:more];
+        task.environment = all;
+    }
+    return [task launchAndReturnError:error];
+}
 /* What was started is not known here, so success has no application either. */
 - (NSRunningApplication *)launchApplicationAtURL:(NSURL *)url options:(NSUInteger)options configuration:(NSDictionary *)configuration
                                            error:(NSError **)error {
+    if ((configuration[NSWorkspaceLaunchConfigurationArguments] || configuration[NSWorkspaceLaunchConfigurationEnvironment]) &&
+        [NSBundle bundleWithURL:url].executableURL) {
+        run_application(url, configuration, error);
+        return nil;
+    }
     if (![self openFile:url.path] && error)
         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:256 userInfo:url ? @{NSURLErrorKey : url} : nil];
     return nil;

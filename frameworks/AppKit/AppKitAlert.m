@@ -250,3 +250,33 @@ ALERT_SHEET(NSBeginAlertSheet, NSAlertStyleWarning)
 ALERT_SHEET(NSBeginInformationalAlertSheet, NSAlertStyleInformational)
 
 ALERT_SHEET(NSBeginCriticalAlertSheet, NSAlertStyleCritical)
+
+/* A panel the program runs itself. Its buttons stop the modal session with
+ * NSRunAlertPanel's answers; it lives until it is released. */
+static NSMutableDictionary<NSValue *, NSAlert *> *panels;
+@interface NSAlert (BittenClassicPanel)
+- (void)_bn_classicPressed:(NSButton *)sender;
+@end
+@implementation NSAlert (BittenClassicPanel)
+- (void)_bn_classicPressed:(NSButton *)sender { [NSApp stopModalWithCode:sender.tag]; }
+@end
+id NSGetAlertPanel(NSString *title, NSString *format, NSString *first, NSString *second, NSString *third, ...) {
+    va_list args;
+    va_start(args, third);
+    NSAlert *alert = alert_for(NSAlertStyleWarning, title, format, args, first, second, third);
+    va_end(args);
+    for (NSButton *b in alert.buttons) {
+        b.tag = classic_answer(b.tag, second != nil);
+        b.action = @selector(_bn_classicPressed:);
+    }
+    NSWindow *window = alert.window;
+    if (!panels) panels = [NSMutableDictionary dictionary];
+    panels[[NSValue valueWithNonretainedObject:window]] = alert;
+    [window center];
+    return window;
+}
+void NSReleaseAlertPanel(id panel) {
+    if (!panel) return;
+    [panel orderOut:nil];
+    [panels removeObjectForKey:[NSValue valueWithNonretainedObject:panel]];
+}

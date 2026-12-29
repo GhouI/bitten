@@ -4,13 +4,24 @@
 #import <CoreImage/CoreImage.h>
 #import <objc/message.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 CIImageOption const kCIImageColorSpace = @"kCIImageColorSpace";
 CIContextOption const kCIContextCacheIntermediates = @"kCIContextCacheIntermediates",
     kCIContextWorkingColorSpace = @"kCIContextWorkingColorSpace",
+    kCIContextOutputColorSpace = @"output_color_space",
     kCIContextUseSoftwareRenderer = @"kCIContextUseSoftwareRenderer";
+NSString *const kCIAttributeFilterName = @"CIAttributeFilterName", *const kCIAttributeFilterCategories = @"CIAttributeFilterCategories",
+    *const kCIAttributeClass = @"CIAttributeClass", *const kCIAttributeType = @"CIAttributeType",
+    *const kCIAttributeDefault = @"CIAttributeDefault", *const kCIAttributeSliderMin = @"CIAttributeSliderMin",
+    *const kCIAttributeSliderMax = @"CIAttributeSliderMax", *const kCIAttributeTypeScalar = @"CIAttributeTypeScalar";
+NSString *const kCICategoryGenerator = @"CICategoryGenerator", *const kCICategoryColorEffect = @"CICategoryColorEffect",
+    *const kCICategoryColorAdjustment = @"CICategoryColorAdjustment",
+    *const kCICategoryCompositeOperation = @"CICategoryCompositeOperation", *const kCICategoryBuiltIn = @"CICategoryBuiltIn";
+/* The numbers are ours: programs only name them. */
+CIFormat kCIFormatARGB8 = 1, kCIFormatBGRA8 = 2, kCIFormatRGBA8 = 3;
 NSString *const kCIInputImageKey = @"inputImage", *const kCIInputBackgroundImageKey = @"inputBackgroundImage",
     *const kCIInputColorKey = @"inputColor", *const kCIInputIntensityKey = @"inputIntensity",
     *const kCIInputSaturationKey = @"inputSaturation", *const kCIInputBrightnessKey = @"inputBrightness",
@@ -38,6 +49,12 @@ static CGFloat clamp01(CGFloat v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
     if (n >= 4) return [self initWithRed:v[0] green:v[1] blue:v[2] alpha:v[3]];
     if (n == 2) return [self initWithRed:v[0] green:v[0] blue:v[0] alpha:v[1]];
     return [self initWithRed:0 green:0 blue:0 alpha:1];
+}
+/* "r g b" or "r g b a", as -stringRepresentation writes it. */
++ (instancetype)colorWithString:(NSString *)s {
+    double c[4] = {0, 0, 0, 1};
+    sscanf(s.UTF8String ?: "", "%lf %lf %lf %lf", &c[0], &c[1], &c[2], &c[3]);
+    return [self colorWithRed:c[0] green:c[1] blue:c[2] alpha:c[3]];
 }
 - (CGFloat)red { return _c[0]; }
 - (CGFloat)green { return _c[1]; }
@@ -119,6 +136,28 @@ static CGImageRef image_from(Pixels p) CF_RETURNS_RETAINED {
         _color = color ?: [CIColor clearColor];
         _extent = CGRectInfinite;
     }
+    return self;
+}
+static CGBitmapInfo info_of(CIFormat format) {
+    return format == kCIFormatARGB8 ? (CGBitmapInfo)kCGImageAlphaPremultipliedFirst
+           : format == kCIFormatBGRA8 ? kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little
+                                      : (CGBitmapInfo)kCGImageAlphaPremultipliedLast;
+}
++ (instancetype)imageWithBitmapData:(NSData *)data bytesPerRow:(size_t)row size:(CGSize)size format:(CIFormat)format
+                         colorSpace:(CGColorSpaceRef)space {
+    return [[self alloc] initWithBitmapData:data bytesPerRow:row size:size format:format colorSpace:space];
+}
+- (instancetype)initWithBitmapData:(NSData *)data bytesPerRow:(size_t)row size:(CGSize)size format:(CIFormat)format
+                        colorSpace:(CGColorSpaceRef)space {
+    size_t w = size.width > 0 ? (size_t)size.width : 0, h = size.height > 0 ? (size_t)size.height : 0;
+    if (!w || !h || format < 1 || format > 3 || row < w * 4 || data.length < row * (h - 1) + w * 4) return nil;
+    CGColorSpaceRef rgb = space ? CGColorSpaceRetain(space) : CGColorSpaceCreateDeviceRGB();
+    CGDataProviderRef bytes = CGDataProviderCreateWithCFData((__bridge CFDataRef)[data copy]);
+    CGImageRef image = CGImageCreate(w, h, 8, 32, row, rgb, info_of(format), bytes, NULL, false, kCGRenderingIntentDefault);
+    CGDataProviderRelease(bytes);
+    CGColorSpaceRelease(rgb);
+    self = image ? [self initWithCGImage:image] : nil;
+    if (image) CGImageRelease(image);
     return self;
 }
 /* A Metal texture's pixels as they are now (8-bit RGBA or BGRA; other
@@ -236,6 +275,12 @@ static NSDictionary<NSString *, NSNumber *> *filter_kinds(void) {
     return d;
 }
 
+static NSArray<NSString *> *categories_of(FilterKind k) {
+    NSString *own = k == F_CONTROLS ? kCICategoryColorAdjustment : k == F_OVER ? kCICategoryCompositeOperation
+                    : k == F_CONSTANT || k == F_QR ? kCICategoryGenerator : kCICategoryColorEffect;
+    return @[ own, kCICategoryBuiltIn ];
+}
+
 @implementation CIFilter {
     NSString *_name;
     FilterKind _kind;
@@ -257,7 +302,18 @@ static NSDictionary<NSString *, NSNumber *> *filter_kinds(void) {
     return f;
 }
 + (NSArray<NSString *> *)filterNamesInCategory:(NSString *)category {
-    return [filter_kinds().allKeys sortedArrayUsingSelector:@selector(compare:)];
+    return [self filterNamesInCategories:category ? @[ category ] : nil];
+}
+/* Those in all of the categories. */
++ (NSArray<NSString *> *)filterNamesInCategories:(NSArray<NSString *> *)categories {
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSString *name in filter_kinds()) {
+        NSArray *own = categories_of((FilterKind)filter_kinds()[name].intValue);
+        BOOL in = YES;
+        for (NSString *c in categories) in &= [own containsObject:c];
+        if (in) [names addObject:name];
+    }
+    return [names sortedArrayUsingSelector:@selector(compare:)];
 }
 - (NSString *)name { return _name; }
 - (id)copyWithZone:(NSZone *)zone {
@@ -301,7 +357,27 @@ static NSDictionary<NSString *, NSNumber *> *filter_kinds(void) {
     }
 }
 - (NSArray<NSString *> *)outputKeys { return @[kCIOutputImageKey]; }
-- (NSDictionary *)attributes { return @{@"CIAttributeFilterName": _name}; }
+- (NSDictionary *)attributes {
+    NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:@{kCIAttributeFilterName : _name,
+                                                                                kCIAttributeFilterCategories : categories_of(_kind)}];
+    NSDictionary *standard = [CIFilter filterWithName:_name]->_values;
+    NSDictionary *sliders = @{kCIInputIntensityKey : @[ @0, @1 ], kCIInputSaturationKey : @[ @0, @2 ],
+                              kCIInputBrightnessKey : @[ @-1, @1 ], kCIInputContrastKey : @[ @0.25, @4 ]};
+    for (NSString *key in self.inputKeys) {
+        NSMutableDictionary *one = [NSMutableDictionary dictionary];
+        one[kCIAttributeClass] = sliders[key] ? @"NSNumber" : [key isEqualToString:kCIInputColorKey] ? @"CIColor"
+                                 : [key isEqualToString:@"inputMessage"] ? @"NSData"
+                                 : [key isEqualToString:@"inputCorrectionLevel"] ? @"NSString" : @"CIImage";
+        one[kCIAttributeDefault] = standard[key];
+        if (sliders[key]) {
+            one[kCIAttributeType] = kCIAttributeTypeScalar;
+            one[kCIAttributeSliderMin] = sliders[key][0];
+            one[kCIAttributeSliderMax] = sliders[key][1];
+        }
+        all[key] = one;
+    }
+    return all;
+}
 - (void)setValue:(id)value forKey:(NSString *)key {
     if (value) _values[key] = value;
     else [_values removeObjectForKey:key];
@@ -410,9 +486,14 @@ static CGFloat number(id v, CGFloat fallback) { return [v respondsToSelector:@se
 
 @implementation CIContext {
     CGContextRef _cg;
+    CGColorSpaceRef _output;
 }
 + (instancetype)context { return [[self alloc] initWithOptions:nil]; }
 + (instancetype)contextWithOptions:(NSDictionary *)options { return [[self alloc] initWithOptions:options]; }
++ (instancetype)contextWithCGLContext:(void *)context pixelFormat:(void *)format colorSpace:(CGColorSpaceRef)space
+                              options:(NSDictionary *)options {
+    return [[self alloc] initWithOptions:options];
+}
 /* Rendering is on the CPU whatever device is named. */
 + (instancetype)contextWithMTLDevice:(id)device { return [[self alloc] initWithOptions:nil]; }
 + (instancetype)contextWithMTLDevice:(id)device options:(NSDictionary *)options { return [[self alloc] initWithOptions:options]; }
@@ -421,15 +502,46 @@ static CGFloat number(id v, CGFloat fallback) { return [v respondsToSelector:@se
     c->_cg = ctx ? CGContextRetain(ctx) : NULL;
     return c;
 }
-- (instancetype)initWithOptions:(NSDictionary *)options { return [super init]; }
+- (instancetype)initWithOptions:(NSDictionary *)options {
+    if (!(self = [super init])) return nil;
+    CFTypeRef space = (__bridge CFTypeRef)options[kCIContextOutputColorSpace];
+    if (space && CFGetTypeID(space) == CGColorSpaceGetTypeID() && CGColorSpaceGetModel((CGColorSpaceRef)space) == kCGColorSpaceModelRGB)
+        _output = CGColorSpaceRetain((CGColorSpaceRef)space);
+    return self;
+}
 - (instancetype)init { return [self initWithOptions:nil]; }
-- (void)dealloc { if (_cg) CGContextRelease(_cg); }
+- (void)dealloc {
+    if (_cg) CGContextRelease(_cg);
+    if (_output) CGColorSpaceRelease(_output);
+}
 - (CGImageRef)createCGImage:(CIImage *)image fromRect:(CGRect)rect {
     if (!image || CGRectIsInfinite(rect) || CGRectIsEmpty(rect) || CGRectIsNull(rect)) return NULL;
     Pixels p = [image _bn_pixelsIn:rect];
     CGImageRef img = image_from(p);
     free(p.px);
+    CGContextRef ctx = _output ? CGBitmapContextCreate(NULL, p.w, p.h, 8, p.w * 4, _output, kCGImageAlphaPremultipliedLast) : NULL;
+    if (!ctx) return img;
+    CGContextDrawImage(ctx, CGRectMake(0, 0, p.w, p.h), img);
+    CGImageRelease(img);
+    img = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
     return img;
+}
+- (void)render:(CIImage *)image toBitmap:(void *)data rowBytes:(ptrdiff_t)row bounds:(CGRect)bounds format:(CIFormat)format
+    colorSpace:(CGColorSpaceRef)space {
+    if (!image || !data || row <= 0 || format < 1 || format > 3 || CGRectIsInfinite(bounds) || CGRectIsEmpty(bounds)) return;
+    Pixels p = [image _bn_pixelsIn:bounds];
+    CGImageRef img = image_from(p);
+    free(p.px);
+    CGColorSpaceRef rgb = space ? CGColorSpaceRetain(space) : CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(data, p.w, p.h, 8, (size_t)row, rgb, info_of(format));
+    CGColorSpaceRelease(rgb);
+    if (ctx) {
+        CGContextClearRect(ctx, CGRectMake(0, 0, p.w, p.h));
+        CGContextDrawImage(ctx, CGRectMake(0, 0, p.w, p.h), img);
+        CGContextRelease(ctx);
+    }
+    CGImageRelease(img);
 }
 - (void)drawImage:(CIImage *)image inRect:(CGRect)inRect fromRect:(CGRect)fromRect {
     if (!_cg) return;

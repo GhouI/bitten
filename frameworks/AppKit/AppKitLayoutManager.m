@@ -40,8 +40,11 @@ APPKIT_EXTERN NSString *const NSStrikethroughColorAttributeName;
 static BOOL is_newline(unichar c) { return c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029 || c == 0x85; }
 
 /* The room an attachment takes: x and y are its origin from the baseline, up. */
-static NSRect attachment_box(NSTextAttachment *a) {
+static NSRect attachment_box(NSTextAttachment *a, NSTextContainer *c, NSUInteger i) {
     id cell = a.attachmentCell;
+    if ([cell respondsToSelector:@selector(cellFrameForTextContainer:proposedLineFragment:glyphPosition:characterIndex:)])
+        return [cell cellFrameForTextContainer:c proposedLineFragment:NSMakeRect(0, 0, c.size.width, c.size.height)
+                                 glyphPosition:NSZeroPoint characterIndex:i];
     if ([cell respondsToSelector:@selector(cellSize)]) {
         NSRect r = {NSZeroPoint, [cell cellSize]};
         if ([cell respondsToSelector:@selector(cellBaselineOffset)]) r.origin = [cell cellBaselineOffset];
@@ -133,7 +136,7 @@ static NSFont *font_of(NSDictionary *d) { return d[NSFontAttributeName] ?: [NSFo
 
 /* The advance of each character of `text`; a tab's is found when its place
  * on a line is known. */
-static void advances(NSAttributedString *text, CGFloat *adv) {
+static void advances(NSAttributedString *text, CGFloat *adv, NSTextContainer *in, NSUInteger from) {
     CFAttributedStringRef ct = bn_ct_string(text);
     CTLineRef line = CTLineCreateWithAttributedString(ct);
     CFArrayRef runs = CTLineGetGlyphRuns(line);
@@ -151,7 +154,7 @@ static void advances(NSAttributedString *text, CGFloat *adv) {
                   usingBlock:^(NSTextAttachment *a, NSRange r, BOOL *stop) {
                       if (!a) return;
                       for (NSUInteger i = r.location; i < NSMaxRange(r); i++)
-                          adv[i] = [text.string characterAtIndex:i] == 0xFFFC ? attachment_box(a).size.width : 0;
+                          adv[i] = [text.string characterAtIndex:i] == 0xFFFC ? attachment_box(a, in, from + i).size.width : 0;
                   }];
 }
 static CGFloat tab_after(CGFloat x, NSParagraphStyle *style) {
@@ -161,13 +164,13 @@ static CGFloat tab_after(CGFloat x, NSParagraphStyle *style) {
     return (floor((x + 0.01) / every) + 1) * every;
 }
 /* How far the text of a line reaches above and below its baseline. */
-static void line_height(NSAttributedString *text, NSRange r, CGFloat *ascent, CGFloat *descent) {
+static void line_height(NSAttributedString *text, NSRange r, CGFloat *ascent, CGFloat *descent, NSTextContainer *in) {
     __block CGFloat up = 0, down = 0;
     [text enumerateAttributesInRange:r options:0 usingBlock:^(NSDictionary *d, NSRange at, BOOL *stop) {
         NSTextAttachment *a = d[NSAttachmentAttributeName];
         CGFloat above, below;
         if (a) {
-            NSRect box = attachment_box(a);
+            NSRect box = attachment_box(a, in, at.location);
             above = NSMaxY(box);
             below = -NSMinY(box);
         } else {
@@ -194,7 +197,7 @@ static void line_height(NSAttributedString *text, NSRange r, CGFloat *ascent, CG
     NSParagraphStyle *style = [s attribute:NSParagraphStyleAttributeName atIndex:para.location effectiveRange:NULL]
                                   ?: NSParagraphStyle.defaultParagraphStyle;
     CGFloat *adv = calloc(para.length, sizeof *adv);
-    advances([self _bn_text:para], adv);
+    advances([self _bn_text:para], adv, _containers.firstObject, para.location);
     BOOL bounded = width < 1e6;
     CGFloat right = style.tailIndent > 0 ? MIN(width, style.tailIndent) : width + style.tailIndent;
     NSLineBreakMode mode = style.lineBreakMode != NSLineBreakByWordWrapping ? style.lineBreakMode : _forMode;
@@ -226,7 +229,7 @@ static void line_height(NSAttributedString *text, NSRange r, CGFloat *ascent, CG
         line->edge[n] = x;
         line->chars = NSMakeRange(para.location + start, n);
         CGFloat ascent, descent;
-        line_height(s, line->chars, &ascent, &descent);
+        line_height(s, line->chars, &ascent, &descent, _containers.firstObject);
         CGFloat height = ceil(ascent) + ceil(descent), least = style.minimumLineHeight, most = style.maximumLineHeight;
         if (style.lineHeightMultiple > 0) least = MAX(least, height * style.lineHeightMultiple);
         if (height < least) {
@@ -543,7 +546,7 @@ static void draw_rules(NSDictionary *d, CGFloat x, CGFloat right, CGFloat baseli
             NSTextAttachment *a = d[NSAttachmentAttributeName];
             CGFloat y = baseline - down * number(d, NSBaselineOffsetAttributeName);
             if (a) {
-                NSRect box = attachment_box(a);
+                NSRect box = attachment_box(a, self->_containers.firstObject, r.location + at.location);
                 NSRect frame = NSMakeRect(origin.x + edge[at.location] + box.origin.x,
                                           flipped ? y - NSMaxY(box) : y + box.origin.y, box.size.width, box.size.height);
                 id cell = a.attachmentCell;

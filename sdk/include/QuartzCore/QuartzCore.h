@@ -366,6 +366,25 @@ struct CVTimeStamp;
 @property CAFrameRateRange preferredFrameRateRange;
 @end
 
+@class CAMetalDisplayLink;
+@interface CAMetalDisplayLinkUpdate : NSObject
+@property (readonly) id drawable; /* id<CAMetalDrawable> */
+@property (readonly) CFTimeInterval targetTimestamp, targetPresentationTimestamp;
+@end
+@protocol CAMetalDisplayLinkDelegate <NSObject>
+- (void)metalDisplayLink:(CAMetalDisplayLink *)link needsUpdate:(CAMetalDisplayLinkUpdate *)update;
+@end
+@interface CAMetalDisplayLink : NSObject
+- (instancetype)initWithMetalLayer:(CAMetalLayer *)layer;
+@property (nullable, weak) id<CAMetalDisplayLinkDelegate> delegate;
+@property float preferredFrameLatency;
+@property CAFrameRateRange preferredFrameRateRange;
+@property (getter=isPaused) BOOL paused;
+- (void)addToRunLoop:(NSRunLoop *)runloop forMode:(NSRunLoopMode)mode;
+- (void)removeFromRunLoop:(NSRunLoop *)runloop forMode:(NSRunLoopMode)mode;
+- (void)invalidate;
+@end
+
 @interface NSValue (CATransform3DAdditions)
 + (NSValue *)valueWithCATransform3D:(CATransform3D)t;
 @property (readonly) CATransform3D CATransform3DValue;

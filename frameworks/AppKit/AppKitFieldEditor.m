@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 #include <math.h>
 #import "AppKitFieldEditor.h"
+#import "AppKitItemsPrivate.h"
 
 extern void bn_popovers_give_back_key(NSWindow *window); /* AppKitPopover.m */
 
@@ -278,13 +279,18 @@ static const char kEditor, kSecureEditor, kEndSends, kClip, kGiven;
 }
 - (BOOL)textView:(NSTextView *)editor doCommandBySelector:(SEL)command {
     if ([super textView:editor doCommandBySelector:command]) return YES;
-    if (command != @selector(cancelOperation:) || !editor.string.length) return NO;
+    if (command != @selector(cancelOperation:)) return NO;
+    if (!editor.string.length) {
+        bn_search_cancelled(self);
+        return NO;
+    }
     [editor selectAll:nil];
     [editor delete:nil];
     if (self.sendsWholeSearchString) {
         [self validateEditing];
         [self sendAction:self.action to:self.target];
     }
+    bn_search_cancelled(self);
     return YES;
 }
 @end

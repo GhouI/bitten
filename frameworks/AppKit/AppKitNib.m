@@ -53,6 +53,8 @@ enum { NIB_NEW, NIB_DECODING, NIB_DONE };
 - (instancetype)initWithNibCoder:(NSCoder *)coder bundle:(NSBundle *)bundle;
 @end
 
+NSExpression *bn_nib_expression(NSString *name, NSCoder *c); /* AppKitRowTemplate.m */
+
 @implementation BNNibCoder {
     struct nib_ctx _t;
     NSMutableArray *_objects;          /* per object: itself, or NSNull */
@@ -536,6 +538,7 @@ static void set_formatter_values(NSFormatter *f, NSDictionary *attrs) {
         NSData *tiff = [self bytesForKey:@"NSTIFFRepresentation"];
         return tiff ? [[NSImage alloc] initWithData:tiff] : nil;
     }
+    if ([name hasSuffix:@"Expression"] && [name hasPrefix:@"NS"]) return bn_nib_expression(name, self);
     if ([name isEqualToString:@"NSCustomObject"]) return [self decodeCustomObject];
     if ([name isEqualToString:@"NSNibExternalObjectPlaceholder"]) {
         NSString *ident = [self decodeObjectForKey:@"NSExternalObjectPlaceholderIdentifier"];

@@ -284,6 +284,9 @@ struct cg_image *cg_image_from_rgba(const uint8_t *rgba, size_t w, size_t h);
 uint8_t *cg_png_decode(const uint8_t *data, size_t n, size_t *w, size_t *h);
 /* Baseline JPEG files to opaque RGBA (jpeg.c); malloc'd. */
 uint8_t *cg_jpeg_decode(const uint8_t *data, size_t n, size_t *w, size_t *h);
+/* A JPEG file of premultiplied RGBA (jpegwrite.c), or NULL; malloc'd. */
+uint8_t *cg_jpeg_encode(const uint8_t *rgba, size_t w, size_t h, double quality, const double background[3], const double dpi[2],
+                        size_t *length);
 /* JPEG 2000 files (jpeg2000.c); as for PNG. */
 bool cg_is_jpeg2000(const uint8_t *data, size_t n);
 uint8_t *cg_jpeg2000_decode(const uint8_t *data, size_t n, size_t *w, size_t *h);
