@@ -47,6 +47,11 @@ $(BUILD)/obj/%.o: src/%.c $(wildcard src/include/*.h src/frameworks/*/*.h tools/
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -fPIE -c -o $@ $<
 
+# Numerics: sums may be reordered to use vectors, and complex products need
+# no care for infinities.
+$(BUILD)/obj/frameworks/accelerate/blas.o $(BUILD)/obj/frameworks/accelerate/lapack.o $(BUILD)/obj/frameworks/accelerate/vdsp.o: \
+    CFLAGS += -O3 -fcx-fortran-rules -fno-math-errno -fno-trapping-math -fno-signed-zeros -fassociative-math
+
 # The concurrency runtime implements functions with the swiftasync calling
 # convention (async context in r14, guaranteed tail calls), which only
 # clang can emit.

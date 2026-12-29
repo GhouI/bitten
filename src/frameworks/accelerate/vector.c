@@ -45,32 +45,33 @@ static void d_vDSP_ztocD(const DSPDoubleSplitComplex *z, vDSP_Stride ia, double 
     }
 }
 DX_FN(vDSP_ztocD);
-static void d_vDSP_zvmagsD(const DSPDoubleSplitComplex *a, vDSP_Stride ia, double *c, vDSP_Stride ic, vDSP_Length n) {
-    EACH {
-        double r = a->realp[(vDSP_Stride)i * ia], m = a->imagp[(vDSP_Stride)i * ia];
-        C = r * r + m * m;
-    }
-}
-DX_FN(vDSP_zvmagsD);
 
-static void d_vDSP_dotpr(const float *a, vDSP_Stride ia, const float *b, vDSP_Stride ib, float *c, vDSP_Length n) {
-    double sum = 0;
-    EACH sum += (double)A * B;
-    *c = (float)sum;
-}
-DX_FN(vDSP_dotpr);
-static void d_vDSP_vclr(float *c, vDSP_Stride ic, vDSP_Length n) { EACH C = 0; }
-DX_FN(vDSP_vclr);
-static void d_vDSP_vclrD(double *c, vDSP_Stride ic, vDSP_Length n) { EACH C = 0; }
-DX_FN(vDSP_vclrD);
-static void d_vDSP_vsdiv(const float *a, vDSP_Stride ia, const float *b, float *c, vDSP_Stride ic, vDSP_Length n) { EACH C = A / *b; }
-DX_FN(vDSP_vsdiv);
-static void d_vDSP_vsdivD(const double *a, vDSP_Stride ia, const double *b, double *c, vDSP_Stride ic, vDSP_Length n) { EACH C = A / *b; }
-DX_FN(vDSP_vsdivD);
 static void d_vDSP_vdpsp(const double *a, vDSP_Stride ia, float *c, vDSP_Stride ic, vDSP_Length n) { EACH C = (float)A; }
 DX_FN(vDSP_vdpsp);
 static void d_vDSP_vspdp(const float *a, vDSP_Stride ia, double *c, vDSP_Stride ic, vDSP_Length n) { EACH C = A; }
 DX_FN(vDSP_vspdp);
+
+/* Between whole and floating point numbers. The conversions to integers cut
+ * off the fraction, those with an r round to the nearest. */
+#define TO_FLOATING(name, whole, type) \
+    static void d_vDSP_##name(const whole *a, vDSP_Stride ia, type *c, vDSP_Stride ic, vDSP_Length n) { EACH C = (type)A; } \
+    DX_FN(vDSP_##name)
+#define TO_WHOLE(name, type, whole, wide, convert) \
+    static void d_vDSP_##name(const type *a, vDSP_Stride ia, whole *c, vDSP_Stride ic, vDSP_Length n) { EACH C = (whole)(wide)convert(A); } \
+    DX_FN(vDSP_##name)
+#define CONVERSIONS(bits, whole, wide) \
+    TO_FLOATING(vflt##bits, whole, float); \
+    TO_FLOATING(vflt##bits##D, whole, double); \
+    TO_WHOLE(vfix##bits, float, whole, wide, ); \
+    TO_WHOLE(vfix##bits##D, double, whole, wide, ); \
+    TO_WHOLE(vfixr##bits, float, whole, wide, rint); \
+    TO_WHOLE(vfixr##bits##D, double, whole, wide, rint)
+CONVERSIONS(8, int8_t, int32_t);
+CONVERSIONS(16, int16_t, int32_t);
+CONVERSIONS(32, int32_t, int32_t);
+CONVERSIONS(u8, uint8_t, int32_t);
+CONVERSIONS(u16, uint16_t, int32_t);
+CONVERSIONS(u32, uint32_t, int64_t);
 
 /* ---- vForce ---- */
 
