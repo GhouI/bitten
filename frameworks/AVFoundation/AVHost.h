@@ -35,6 +35,11 @@ OSStatus BNNewConverter(CMFormatDescriptionRef from, const AudioStreamBasicDescr
 /* A sample buffer's audio in another format, as a new buffer, without what
  * its attachments say to trim. */
 CMSampleBufferRef _Nullable BNConvertSamples(AudioConverterRef, CMSampleBufferRef, const AudioStreamBasicDescription *) CF_RETURNS_RETAINED;
+/* Frames that one of those attachments says are not to be heard. */
+UInt32 BNTrimmedFrames(CMSampleBufferRef, CFStringRef attachment, double rate);
+extern const void *_Nullable CMAudioFormatDescriptionGetChannelLayout(CMFormatDescriptionRef, size_t *_Nullable size);
+/* AVFAudio's: has a file encode as settings say. */
+extern OSStatus BNSetEncoding(ExtAudioFileRef, NSDictionary<NSString *, id> *settings, UInt32 channels);
 
 /* The sound of a file that can be read (AVSoundFile.m), through AudioFile. */
 @interface BNSoundFile : NSObject

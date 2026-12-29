@@ -48,8 +48,9 @@ static BOOL stored(UInt32 type, AudioStreamBasicDescription *format) {
     format->mBytesPerFrame = format->mBytesPerPacket = format->mChannelsPerFrame * format->mBitsPerChannel / 8;
     return found;
 }
-/* How the settings want it encoded, where there is an encoder. */
-static OSStatus encode(ExtAudioFileRef file, NSDictionary<NSString *, id> *settings, UInt32 channels) {
+/* How the settings want it encoded, where there is an encoder. AVAssetWriter's too. */
+extern OSStatus BNSetEncoding(ExtAudioFileRef file, NSDictionary<NSString *, id> *settings, UInt32 channels);
+OSStatus BNSetEncoding(ExtAudioFileRef file, NSDictionary<NSString *, id> *settings, UInt32 channels) {
     NSNumber *all = settings[AVEncoderBitRateKey], *each = settings[AVEncoderBitRatePerChannelKey], *quality = settings[AVEncoderAudioQualityForVBRKey];
     const BOOL varies = quality && [settings[AVEncoderBitRateStrategyKey] isEqual:AVAudioBitRateStrategy_Variable];
     if (!varies && !all && !each) return 0;
@@ -78,7 +79,7 @@ static OSStatus encode(ExtAudioFileRef file, NSDictionary<NSString *, id> *setti
         break;
     }
     if (!status) status = [self describe:url commonFormat:common interleaved:interleaved channelLayout:asked.channelLayout];
-    if (!status && asked.streamDescription->mFormatID != kAudioFormatLinearPCM) status = encode(_file, settings, asked.channelCount);
+    if (!status && asked.streamDescription->mFormatID != kAudioFormatLinearPCM) status = BNSetEncoding(_file, settings, asked.channelCount);
     if (!status) return self;
     failed(status, error);
     return nil;

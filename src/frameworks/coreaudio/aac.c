@@ -294,13 +294,22 @@ static int elements(uint32_t channels, int kinds[5]) {
 }
 
 size_t aac_encode(struct aac *a, const float *samples, uint8_t *packet) {
+    bool silent = true;
     for (uint32_t ch = 0; ch < a->channels; ch++) {
         struct channel *c = &a->channel[ch];
         float now[LINES], energy[MAX_BANDS];
+        bool nothing = true;
         for (int i = 0; i < LINES; i++) {
             float s = samples[(size_t)i * a->channels + ch];
             now[i] = isfinite(s) ? s < -4 ? -4 : s > 4 ? 4 : s : 0;
+            nothing &= now[i] == 0 && c->before[i] == 0;
         }
+        if (nothing) { /* what follows would come to the same, slowly */
+            memset(c->line, 0, sizeof c->line);
+            memset(c->allowed, 0, sizeof c->allowed);
+            continue;
+        }
+        silent = false;
         transform(c->before, now, c->line);
         memcpy(c->before, now, sizeof now);
         energies(a, c->line, energy);
@@ -313,7 +322,7 @@ size_t aac_encode(struct aac *a, const float *samples, uint8_t *packet) {
     uint32_t overhead = 3 + 7;
     for (int e = 0; e < count; e++) {
         if (kinds[e] == PAIR) {
-            any[e] = pair_bands(a, &a->channel[at], &a->channel[at + 1], sum[e]);
+            any[e] = !silent && pair_bands(a, &a->channel[at], &a->channel[at + 1], sum[e]);
             overhead += 3 + 4 + 1 + 11 + 2 + (any[e] ? (uint32_t)a->used : 0);
             at += 2;
         } else {
@@ -321,12 +330,12 @@ size_t aac_encode(struct aac *a, const float *samples, uint8_t *packet) {
             at++;
         }
     }
-    for (uint32_t ch = 0; ch < a->channels; ch++) fit(a, &a->channel[ch]);
+    for (uint32_t ch = 0; ch < a->channels && !silent; ch++) fit(a, &a->channel[ch]);
 
     int32_t share = (int32_t)((double)a->bit_rate * LINES / a->rate), limit = FRAME_BITS * (int32_t)a->channels;
     int32_t room = share + a->saved / 2;
     if (room > limit) room = limit;
-    int low = -24, high = 255; /* finer than any ear, all silent */
+    int low = -24, high = silent ? low : 255; /* finer than any ear, all silent */
     while (low < high) {
         int middle = low + (high - low) / 2;
         uint32_t n = overhead;
@@ -336,7 +345,10 @@ size_t aac_encode(struct aac *a, const float *samples, uint8_t *packet) {
         if (fits) high = middle;
         else low = middle + 1;
     }
-    for (uint32_t ch = 0; ch < a->channels; ch++) quantize(a, &a->channel[ch], high);
+    for (uint32_t ch = 0; ch < a->channels; ch++) {
+        if (silent) memset(a->channel[ch].book, 0, sizeof a->channel[ch].book);
+        else quantize(a, &a->channel[ch], high);
+    }
 
     struct bits o = {packet, 0};
     int tags[8] = {0};
