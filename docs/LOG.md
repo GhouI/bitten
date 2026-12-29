@@ -9061,9 +9061,9 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - A path that is one upright rectangle is filled without scanning its outline, and
   is not kept in the cache of fills. Clips within clips are multiplied only where
   the outer one is partial. Not a byte differs.
-- DBeaver, idle with its first dialogs up (Xvfb): 63 to 7% of a core. While it lets
-  snow fall, from 20 December to 1 January, 105 to 80%, and the snow moves at the
-  60 frames a second it asks for, not 25.
+- DBeaver, idle with its first dialogs up (Xvfb): from about 60% of a core to 7%.
+  While it lets snow fall, from 20 December to 1 January, from 105-110% to 78-102%,
+  and the snow moves at the 60 frames a second it asks for, not 25.
 - Drawing is not held to the display's refresh, though macOS does that (Technical
   Note TN2133, "Coalesced Updates"). DBeaver was not drawing too often: its two
   windows had 25 and 13 frames a second, each at too high a price.
