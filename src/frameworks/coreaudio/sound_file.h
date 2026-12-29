@@ -1,6 +1,6 @@
 /* What is in a file of sound, for AudioFile (audio_file.c): linear PCM in a
  * WAVE, AIFF, AIFF-C or CAF file, or AAC-LC in an MPEG-4 or QuickTime file or
- * an ADTS stream. WAVE files are written too (sound_write.c). */
+ * an ADTS stream. Those of PCM are written too (sound_write.c). */
 #ifndef BITTEN_SOUND_FILE_H
 #define BITTEN_SOUND_FILE_H
 #include "coreaudio.h"

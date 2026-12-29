@@ -1,7 +1,7 @@
 /* bitten SDK: files of sound (src/frameworks/coreaudio/audio_file.c and
  * ext_audio_file.c), queues that play (audio_queue.c) and system sounds
  * (system_sound.c). WAVE, AIFF, CAF (linear PCM), MPEG-4 (AAC-LC) and ADTS
- * files are read; WAVE files are written. */
+ * files are read; those of linear PCM are written. */
 #ifndef BITTEN_AUDIOTOOLBOX_H
 #define BITTEN_AUDIOTOOLBOX_H
 #include <CoreAudio/CoreAudioTypes.h>
