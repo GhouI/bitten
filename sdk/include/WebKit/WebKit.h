@@ -66,7 +66,27 @@ typedef NS_ENUM(NSInteger, WKNavigationType) {
 @property CGFloat minimumFontSize;
 @end
 
+/* A place for scripts to run apart from the page's own. */
+@interface WKContentWorld : NSObject
+@property (class, readonly) WKContentWorld *pageWorld, *defaultClientWorld;
++ (WKContentWorld *)worldWithName:(NSString *)name;
+@property (nullable, readonly, copy) NSString *name;
+@end
+
+extern NSString *const WKWebsiteDataTypeCookies;
+/* What web sites keep; without an engine they keep nothing. */
+@interface WKWebsiteDataStore : NSObject
++ (WKWebsiteDataStore *)defaultDataStore;
++ (WKWebsiteDataStore *)nonPersistentDataStore;
+@property (class, readonly) NSSet<NSString *> *allWebsiteDataTypes;
+@property (readonly, getter=isPersistent) BOOL persistent;
+- (void)fetchDataRecordsOfTypes:(NSSet<NSString *> *)dataTypes completionHandler:(void (^)(NSArray *records))completionHandler;
+- (void)removeDataOfTypes:(NSSet<NSString *> *)dataTypes forDataRecords:(NSArray *)dataRecords completionHandler:(void (^)(void))completionHandler;
+- (void)removeDataOfTypes:(NSSet<NSString *> *)dataTypes modifiedSince:(NSDate *)date completionHandler:(void (^)(void))completionHandler;
+@end
+
 @interface WKWebViewConfiguration : NSObject <NSCopying>
+@property (null_resettable, strong) WKWebsiteDataStore *websiteDataStore;
 @property (strong) WKUserContentController *userContentController;
 @property (strong) WKPreferences *preferences;
 @property (nullable, copy) NSString *applicationNameForUserAgent;
@@ -131,6 +151,19 @@ typedef NS_ENUM(NSInteger, WKNavigationType) {
 @property (getter=isJavaScriptEnabled) BOOL javaScriptEnabled;
 @property BOOL javaScriptCanOpenWindowsAutomatically;
 @property (getter=arePlugInsEnabled) BOOL plugInsEnabled;
+@end
+
+extern NSString *const WebActionNavigationTypeKey;
+/* A JavaScript object. No script runs, so no program is handed one. */
+@interface WebScriptObject : NSObject
++ (BOOL)throwException:(NSString *)exceptionMessage;
+- (nullable id)callWebScriptMethod:(NSString *)name withArguments:(nullable NSArray *)arguments;
+- (nullable id)evaluateWebScript:(NSString *)script;
+- (void)removeWebScriptKey:(NSString *)name;
+- (NSString *)stringRepresentation;
+- (nullable id)webScriptValueAtIndex:(unsigned)index;
+- (void)setWebScriptValueAtIndex:(unsigned)index value:(nullable id)value;
+- (void)setException:(NSString *)description;
 @end
 
 @class WebView;

@@ -17,6 +17,51 @@ extern NSString *const kCIInputImageKey, *const kCIInputBackgroundImageKey, *con
     *const kCIInputIntensityKey, *const kCIInputSaturationKey, *const kCIInputBrightnessKey,
     *const kCIInputContrastKey, *const kCIOutputImageKey;
 
+extern CIContextOption const kCIContextOutputColorSpace;
+extern NSString *const kCIAttributeClass, *const kCIAttributeDefault, *const kCIAttributeSliderMin, *const kCIAttributeSliderMax,
+    *const kCIAttributeType, *const kCICategoryGenerator;
+typedef int CIFormat;
+extern CIFormat kCIFormatARGB8, kCIFormatRGBA8, kCIFormatBGRA8;
+
+/* Some numbers: a point, a rectangle, a row of a colour matrix. */
+@interface CIVector : NSObject <NSCopying>
++ (instancetype)vectorWithValues:(const CGFloat *)values count:(size_t)count;
++ (instancetype)vectorWithX:(CGFloat)x;
++ (instancetype)vectorWithX:(CGFloat)x Y:(CGFloat)y;
++ (instancetype)vectorWithX:(CGFloat)x Y:(CGFloat)y Z:(CGFloat)z;
++ (instancetype)vectorWithX:(CGFloat)x Y:(CGFloat)y Z:(CGFloat)z W:(CGFloat)w;
++ (instancetype)vectorWithCGPoint:(CGPoint)p;
++ (instancetype)vectorWithCGRect:(CGRect)r;
++ (instancetype)vectorWithCGAffineTransform:(CGAffineTransform)t;
++ (instancetype)vectorWithString:(NSString *)representation;
+- (instancetype)initWithValues:(const CGFloat *)values count:(size_t)count;
+- (instancetype)initWithX:(CGFloat)x;
+- (instancetype)initWithX:(CGFloat)x Y:(CGFloat)y;
+- (instancetype)initWithX:(CGFloat)x Y:(CGFloat)y Z:(CGFloat)z;
+- (instancetype)initWithX:(CGFloat)x Y:(CGFloat)y Z:(CGFloat)z W:(CGFloat)w;
+- (instancetype)initWithCGPoint:(CGPoint)p;
+- (instancetype)initWithCGRect:(CGRect)r;
+- (instancetype)initWithCGAffineTransform:(CGAffineTransform)t;
+- (instancetype)initWithString:(NSString *)representation;
+- (CGFloat)valueAtIndex:(size_t)index;
+@property (readonly) size_t count;
+@property (readonly) CGFloat X, Y, Z, W;
+@property (readonly) CGPoint CGPointValue;
+@property (readonly) CGRect CGRectValue;
+@property (readonly) CGAffineTransform CGAffineTransformValue;
+@property (readonly) NSString *stringRepresentation;
+@end
+
+extern NSString *const CIDetectorTypeFace, *const CIDetectorTypeText;
+extern NSString *const CIDetectorAccuracy, *const CIDetectorAccuracyLow, *const CIDetectorAccuracyHigh;
+@class CIContext, CIImage;
+/* Finds things in pictures; there is no detector here, so none is made. */
+@interface CIDetector : NSObject
++ (nullable CIDetector *)detectorOfType:(NSString *)type context:(nullable CIContext *)context options:(nullable NSDictionary<NSString *, id> *)options;
+- (NSArray *)featuresInImage:(CIImage *)image;
+- (NSArray *)featuresInImage:(CIImage *)image options:(nullable NSDictionary<NSString *, id> *)options;
+@end
+
 @interface CIColor : NSObject <NSCopying>
 + (instancetype)colorWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a;
 + (instancetype)colorWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b;
@@ -39,6 +84,11 @@ extern NSString *const kCIInputImageKey, *const kCIInputBackgroundImageKey, *con
 - (instancetype)initWithCGImage:(CGImageRef)image;
 - (instancetype)initWithCGImage:(CGImageRef)image options:(nullable NSDictionary<CIImageOption, id> *)options;
 - (instancetype)initWithColor:(CIColor *)color;
+/* from premultiplied pixels, the first row the top one */
++ (instancetype)imageWithBitmapData:(NSData *)data bytesPerRow:(size_t)bytesPerRow size:(CGSize)size format:(CIFormat)format
+                         colorSpace:(nullable CGColorSpaceRef)colorSpace;
+- (instancetype)initWithBitmapData:(NSData *)data bytesPerRow:(size_t)bytesPerRow size:(CGSize)size format:(CIFormat)format
+                        colorSpace:(nullable CGColorSpaceRef)colorSpace;
 /* from a Metal texture (id<MTLTexture>), 8-bit RGBA or BGRA */
 + (instancetype)imageWithMTLTexture:(id)texture options:(nullable NSDictionary *)options;
 - (instancetype)initWithMTLTexture:(id)texture options:(nullable NSDictionary *)options;
@@ -55,6 +105,8 @@ extern NSString *const kCIInputImageKey, *const kCIInputBackgroundImageKey, *con
 + (nullable CIFilter *)filterWithName:(NSString *)name;
 + (nullable CIFilter *)filterWithName:(NSString *)name withInputParameters:(nullable NSDictionary<NSString *, id> *)params;
 + (NSArray<NSString *> *)filterNamesInCategory:(nullable NSString *)category;
+/* those in every one of the categories */
++ (NSArray<NSString *> *)filterNamesInCategories:(nullable NSArray<NSString *> *)categories;
 @property (readonly) NSString *name;
 @property (readonly, nullable) CIImage *outputImage;
 @property (readonly) NSArray<NSString *> *inputKeys, *outputKeys;

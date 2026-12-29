@@ -242,13 +242,20 @@ DX_FN(CGDisplayFade);
 static void d_CGRestorePermanentDisplayConfiguration(void) {}
 DX_FN(CGRestorePermanentDisplayConfiguration);
 
-static const void *d_CGDisplayCreateUUIDFromDisplayID(uint32_t d) {
-    (void)d;
-    const void *(*create_fn)(const void *) = dx_registry_lookup("_CFUUIDCreate");
-    return create_fn ? create_fn(NULL) : NULL;
+/* A display keeps its UUID, so programs can remember things about it. */
+static const void *d_CGDisplayCreateUUIDFromDisplayID(uint32_t display) {
+    struct uuid { uint8_t bytes[16]; } id = {"bitten.display."};
+    const void *(*create)(const void *, struct uuid) = dx_registry_lookup("_CFUUIDCreateFromUUIDBytes");
+    id.bytes[15] = (uint8_t)display;
+    return display == 1 ? create(NULL, id) : NULL;
 }
 DX_FN(CGDisplayCreateUUIDFromDisplayID);
-static uint32_t d_CGDisplayGetDisplayIDFromUUID(const void *uuid) { (void)uuid; return 1; }
+static uint32_t d_CGDisplayGetDisplayIDFromUUID(const void *uuid) {
+    const void *own = d_CGDisplayCreateUUIDFromDisplayID(1);
+    bool same = uuid && d_CFEqual(uuid, own);
+    d_CFRelease(own);
+    return same;
+}
 DX_FN(CGDisplayGetDisplayIDFromUUID);
 static int32_t d_CGWarpMouseCursorPosition(CGPoint p) { (void)p; return 0; }
 DX_FN(CGWarpMouseCursorPosition);

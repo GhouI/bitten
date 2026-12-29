@@ -165,7 +165,8 @@ $(APPKIT): $(APPKIT_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
 # NAME.framework/Versions/A/NAME. QuartzCore's Swift overlay
 # (frameworks/QuartzCore/swift) is with the Swift libraries above Foundation.
 # MEDIA_FWS are the ones tests/media links.
-MEDIA_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLookUI QuickLookThumbnailing Quartz MediaPlayer AVFoundation StoreKit JavaScriptCore ScriptingBridge
+MEDIA_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLookUI QuickLookThumbnailing Quartz MediaPlayer AVFoundation StoreKit JavaScriptCore ScriptingBridge \
+             CoreAudioKit CoreML Vision
 OBJC_FWS := UserNotifications Metal QuartzCore $(MEDIA_FWS)
 objc_fw_lib = $(FW_ROOT)/System/Library/Frameworks/$(1).framework/Versions/A/$(1)
 USERNOTIFICATIONS := $(call objc_fw_lib,UserNotifications)
@@ -175,6 +176,7 @@ QUARTZCORE := $(call objc_fw_lib,QuartzCore)
 OBJC_FW_DEPS_Metal := $(wildcard src/frameworks/metal/render.h tools/metal/*.h)
 # What else one links (WebKit's views are AppKit views).
 OBJC_FW_EXTRA_WebKit = $(APPKIT)
+OBJC_FW_EXTRA_CoreAudioKit = $(APPKIT)
 OBJC_FW_EXTRA_QuickLookUI = $(APPKIT)
 OBJC_FW_EXTRA_QuickLookThumbnailing = $(APPKIT)
 OBJC_FW_EXTRA_MediaPlayer = $(APPKIT)
@@ -521,6 +523,7 @@ SWIFT_FW_MACOS_SwiftUI := 14.0
 # AppIntents uses LocalizedStringResource and UTType (macOS 13 and up).
 SWIFT_FW_MACOS_AppIntents := 14.0
 SWIFT_FW_MACOS_Charts := 14.0
+SWIFT_FW_MACOS_VisionKit := 14.0
 # Libraries besides frameworks a Swift framework links (the late Swift ones).
 SWIFT_FW_EXTRA_AppIntents = $(call late_swift_lib,UniformTypeIdentifiers)
 swift_fw_macos  = $(or $(SWIFT_FW_MACOS_$(1)),11.0)
@@ -565,7 +568,7 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 # macOS 14) are hidden from older targets by $ld$hide directives.
 SWLIB_MACOS_14 := appintents attrbehaviour attributed calendar charts \
                   coregraphics darwin formatstyle formatters listformatter \
-                  localized locbehaviour network obsbehaviour packs photosui \
+                  livetext localized locbehaviour network obsbehaviour packs photosui \
                   regressions swiftui swiftuimore swiftuireg uttype \
                   xexistential xml
 SWLIB_MACOS_15 := conc2behaviour langbehaviour
@@ -584,6 +587,7 @@ SWLIB_LIBS_charts := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call
 SWLIB_LIBS_coretext := $(FOUNDATION)
 SWLIB_LIBS_cryptokit := $(FOUNDATION) $(call swift_fw_lib,CryptoKit)
 SWLIB_LIBS_handoff := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Observation)
+SWLIB_LIBS_livetext := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call swift_fw_lib,Accessibility) $(call swift_fw_lib,VisionKit) $(LIBCONCURRENCY)
 SWLIB_LIBS_locobs := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Observation)
 SWLIB_LIBS_network := $(FOUNDATION) $(call swift_fw_lib,Network)
 SWLIB_LIBS_obsbehaviour := $(call overlay_lib,Observation)

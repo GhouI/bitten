@@ -287,11 +287,14 @@ static NSError *unsupported(NSURL *url) {
     if ((self = [super init])) {
         _userContentController = [WKUserContentController new];
         _preferences = [WKPreferences new];
+        _websiteDataStore = WKWebsiteDataStore.defaultDataStore;
     }
     return self;
 }
+- (void)setWebsiteDataStore:(WKWebsiteDataStore *)store { _websiteDataStore = store ?: WKWebsiteDataStore.defaultDataStore; }
 - (id)copyWithZone:(NSZone *)zone {
     WKWebViewConfiguration *c = [WKWebViewConfiguration new];
+    c.websiteDataStore = _websiteDataStore;
     c.userContentController = _userContentController;
     c.preferences = _preferences;
     c.applicationNameForUserAgent = _applicationNameForUserAgent;
