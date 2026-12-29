@@ -159,6 +159,7 @@ static void bind_all(void) {
         if (filter && !strcmp(gl_names[i], "glGetString")) f = shown_glGetString;
         else if (filter && !strcmp(gl_names[i], "glGetStringi")) f = shown_glGetStringi;
         else if (filter && !strcmp(gl_names[i], "glGetIntegerv")) f = shown_glGetIntegerv;
+        f = dx_gl_surfaces_hook(gl_names[i], f);
         if (f) bitten_gl_slots[i] = f;
     }
 }

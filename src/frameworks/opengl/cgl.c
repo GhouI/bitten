@@ -180,8 +180,10 @@ static EGLConfig config_for(const struct format *f) {
 
 /* ---- contexts ---- */
 typedef void presenter(void *info, void *pixels, int width, int height);
+struct group { int refs; }; /* contexts that share textures and buffers */
 struct context {
     int refs;
+    struct group *group;
     struct format *format;
     EGLConfig config;
     EGLContext egl;
@@ -288,11 +290,14 @@ static int d_CGLCreateContext(struct format *f, struct context *share, struct co
         if (!c->egl && f->profile == PROFILE_CORE_3) c->egl = egl.CreateContext(display, c->config, shared, core3);
     }
     c->want_width = c->want_height = 16; /* until it has a view */
-    if (!c->egl || !make_surface(c, 16, 16)) {
+    c->group = share ? share->group : calloc(1, sizeof *c->group);
+    if (!c->group || !c->egl || !make_surface(c, 16, 16)) {
         if (c->egl) egl.DestroyContext(display, c->egl);
+        if (!share) free(c->group);
         free(c);
         return BAD_ALLOC;
     }
+    __atomic_add_fetch(&c->group->refs, 1, __ATOMIC_RELAXED);
     c->format = d_CGLRetainPixelFormat(f);
     pthread_mutexattr_t recursive;
     pthread_mutexattr_init(&recursive);
@@ -325,6 +330,8 @@ static int d_CGLSetCurrentContext(struct context *c) {
 }
 DX_FN(CGLSetCurrentContext);
 static struct context *d_CGLGetCurrentContext(void) { return current; }
+void *dx_gl_current(void) { return current; }
+const void *dx_gl_group(const void *context) { return context ? ((const struct context *)context)->group : NULL; }
 DX_FN(CGLGetCurrentContext);
 
 static struct context *d_CGLRetainContext(struct context *c) {
@@ -334,6 +341,9 @@ static struct context *d_CGLRetainContext(struct context *c) {
 DX_FN(CGLRetainContext);
 void d_CGLReleaseContext(struct context *c) {
     if (!c || __atomic_sub_fetch(&c->refs, 1, __ATOMIC_ACQ_REL)) return;
+    bool last = !__atomic_sub_fetch(&c->group->refs, 1, __ATOMIC_ACQ_REL);
+    dx_gl_surfaces_forget(c, last ? c->group : NULL);
+    if (last) free(c->group);
     egl.DestroyContext(display, c->egl);
     egl.DestroySurface(display, c->surface);
     d_CGLReleasePixelFormat(c->format);
@@ -450,6 +460,7 @@ static void *read_surface(struct context *c) {
 }
 static int d_CGLFlushDrawable(struct context *c) {
     if (!c) return BAD_CONTEXT;
+    if (c == current && !unbound) dx_gl_surfaces_flush();
     if (!c->present) return NO_ERROR;
     struct context *before = d_CGLRetainContext(current);
     bool switched = before != c || unbound, none = !before || unbound;
