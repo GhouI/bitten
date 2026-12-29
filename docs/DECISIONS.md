@@ -270,3 +270,20 @@ and every call that takes one of Darwin's `FILE`s. Names known to differ are
 listed in `hostlib.c` and never bound, so a program that needs one is told its
 name instead of being handed the wrong layout. A host without the library
 costs the program that library, not its start.
+
+### PDF files are read, drawn and written by our own code
+CoreGraphics draws PDF pages with the same paths, glyphs, images and layers
+as anything else, so `pdf_draw.c` turns a page's operators into them. The
+other way round, a context made by `CGPDFContextCreate` hands each drawing
+call to `pdf_paint.c`, which writes it as operators, with the outlines of the
+fonts it used. A page drawn into such a context is copied with its objects,
+not drawn again.
+
+- A damaged file is read by looking for its objects, since most viewers do.
+- Files that need a password open locked. One to be written with a password
+  is refused: we do not encrypt, and an open file would not be what was asked.
+- Annotations are not drawn: that is PDFKit's part.
+- Not covered: JBIG2 images, ICC profiles (the device space nearest to them
+  is used), knockout groups, overprint and transfer functions, and the
+  predefined Chinese, Japanese and Korean character maps that are not Unicode
+  or identity ones.

@@ -86,6 +86,7 @@ static void pattern_done(struct pattern_paint *pp) { cg_release(pp->cell); }
 
 /* Fill a device-space path. */
 void cg_context_fill(CGContextRef c, const struct cg_path *p, bool eo, const struct cg_paint *paint) {
+    if (c->pdf) { pdf_out_shade(c, p, eo, paint); return; }
     struct cg_target t = cg_context_target(c);
     cg_fill_path(&t, p, eo, paint);
 }
@@ -130,6 +131,7 @@ void cg_context_fill_path(void *ctx, const struct cg_path *user_path) {
     struct cg_path *dev = cg_path_new();
     if (!dev) return;
     cg_path_append(dev, user_path, &c->gs->ctm);
+    if (c->pdf) { pdf_out_path(c, dev, PDF_FILL); cg_release(dev); return; }
     struct pattern_paint pp;
     struct cg_paint paint = fill_paint(c, &pp);
     cg_context_fill(c, dev, false, &paint);
@@ -146,8 +148,14 @@ bool cg_context_text_target(void *ctx, struct cg_target *out_t, CGAffineTransfor
     return true;
 }
 
-static void d_CGContextDrawPath(CGContextRef c, int mode) {
+void d_CGContextDrawPath(CGContextRef c, int mode) {
     if (!c) return;
+    if (c->pdf) {
+        pdf_out_path(c, c->path, (mode != MODE_STROKE ? PDF_FILL : 0) | (mode >= MODE_STROKE ? PDF_STROKE : 0) |
+                                     (mode == MODE_EOFILL || mode == MODE_EOFILL_STROKE ? PDF_EVEN_ODD : 0));
+        cg_path_clear(c->path);
+        return;
+    }
     if (mode != MODE_STROKE) {
         struct pattern_paint pp;
         struct cg_paint paint = fill_paint(c, &pp);
@@ -359,6 +367,7 @@ static void draw_gradient(CGContextRef c, struct gradient_paint *gp) {
 
 void d_CGContextDrawLinearGradient(CGContextRef c, const struct cg_gradient *g, CGPoint p0, CGPoint p1, uint32_t options) {
     if (!c || !g) return;
+    if (c->pdf) { pdf_out_gradient(c, g, false, p0, 0, p1, 0, (int)options); return; }
     struct gradient_paint gp = {g, cg_invert(c->gs->ctm), p0, p1, 0, 0, (int)options, false};
     draw_gradient(c, &gp);
 }
@@ -367,6 +376,7 @@ DX_FN(CGContextDrawLinearGradient);
 void d_CGContextDrawRadialGradient(CGContextRef c, const struct cg_gradient *g, CGPoint p0, CGFloat r0,
                                    CGPoint p1, CGFloat r1, uint32_t options) {
     if (!c || !g) return;
+    if (c->pdf) { pdf_out_gradient(c, g, true, p0, r0, p1, r1, (int)options); return; }
     struct gradient_paint gp = {g, cg_invert(c->gs->ctm), p0, p1, r0, r1, (int)options, true};
     draw_gradient(c, &gp);
 }

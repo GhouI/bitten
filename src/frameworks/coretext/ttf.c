@@ -2,7 +2,7 @@
  * formats 4 and 12, loca, glyf with composite glyphs, OS/2, post, name),
  * read from the font file as the OpenType specification lays them out.
  * Outlines become CG paths (quadratic curves), drawn by CoreGraphics.
- * CFF-flavoured OpenType fonts are not read. */
+ * An OpenType font may have its outlines as CFF instead (cff.c). */
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -94,8 +94,9 @@ static void pick_cmap(struct ttf *f) {
     }
 }
 
-/* The face at `index` of the font file mapped at `map`, which it owns. */
-static struct ttf *parse(void *map, size_t size, int index, const char *path) {
+/* The face at `index` of the font file mapped at `map`, which it owns. A bare
+ * one is a document's own, which may leave out its names and characters. */
+static struct ttf *parse(void *map, size_t size, int index, const char *path, bool bare) {
     struct ttf *f = calloc(1, sizeof *f);
     if (!f) { munmap(map, size); return NULL; }
     f->data = map;
@@ -107,7 +108,7 @@ static struct ttf *parse(void *map, size_t size, int index, const char *path) {
         if (!in(f, f->offset, 12)) goto fail;
         tag = u32(f->data + f->offset);
     } else if (index) goto fail;
-    if (tag != 0x00010000 && tag != TAG('t', 'r', 'u', 'e')) goto fail;   /* CFF ('OTTO') is not read */
+    if (tag != 0x00010000 && tag != TAG('t', 'r', 'u', 'e') && tag != TAG('O', 'T', 'T', 'O')) goto fail;
     f->head = table_off(f, TAG('h', 'e', 'a', 'd'), 54);
     f->hhea = table_off(f, TAG('h', 'h', 'e', 'a'), 36);
     f->maxp = table_off(f, TAG('m', 'a', 'x', 'p'), 6);
@@ -118,7 +119,10 @@ static struct ttf *parse(void *map, size_t size, int index, const char *path) {
     f->os2 = table_off(f, TAG('O', 'S', '/', '2'), 68);
     f->post = table_off(f, TAG('p', 'o', 's', 't'), 16);
     f->name = table_off(f, TAG('n', 'a', 'm', 'e'), 6);
-    if (!f->head || !f->hhea || !f->maxp || !f->hmtx || !f->cmap || !f->loca || !f->glyf) goto fail;
+    uint32_t outlines;
+    const uint8_t *cff = tag == TAG('O', 'T', 'T', 'O') ? ttf_table(f, TAG('C', 'F', 'F', ' '), &outlines) : NULL;
+    if (cff) f->cff = cff_open(cff, outlines);
+    if (!f->head || !f->hhea || !f->maxp || !f->hmtx || (!f->cmap && !bare) || (!f->cff && (!f->loca || !f->glyf))) goto fail;
     const uint8_t *h = f->data + f->head, *hh = f->data + f->hhea;
     f->units_per_em = u16(h + 18);
     if (f->units_per_em < 16) goto fail;
@@ -150,8 +154,8 @@ static struct ttf *parse(void *map, size_t size, int index, const char *path) {
         if (u32(p + 4) != 0) f->italic = true;               /* italicAngle */
     }
     if (!f->underline_thickness) f->underline_thickness = f->units_per_em / 20;
-    pick_cmap(f);
-    if (!f->cmap_sub) goto fail;
+    if (f->cmap) pick_cmap(f);
+    if (!f->cmap_sub && !bare) goto fail;
     read_name(f, 1, f->family, sizeof f->family);
     read_name(f, 2, f->style, sizeof f->style);
     read_name(f, 4, f->full, sizeof f->full);
@@ -162,10 +166,11 @@ static struct ttf *parse(void *map, size_t size, int index, const char *path) {
     if (typo[0]) snprintf(f->family, sizeof f->family, "%s", typo);
     read_name(f, 17, typo, sizeof typo);
     if (typo[0]) snprintf(f->style, sizeof f->style, "%.63s", typo);
-    if (!f->family[0]) goto fail;
+    if (!f->family[0] && !bare) goto fail;
     f->path = path ? strdup(path) : NULL;
     return f;
 fail:
+    cff_close(f->cff);
     munmap(f->data, f->size);
     free(f);
     return NULL;
@@ -178,29 +183,40 @@ struct ttf *ttf_open(const char *path, int index) {
     if (fstat(fd, &st) || st.st_size < 12) { close(fd); return NULL; }
     void *map = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
-    return map == MAP_FAILED ? NULL : parse(map, (size_t)st.st_size, index, path);
+    return map == MAP_FAILED ? NULL : parse(map, (size_t)st.st_size, index, path, false);
 }
-struct ttf *ttf_open_data(const void *bytes, size_t size, int index) {
+static struct ttf *open_copy(const void *bytes, size_t size, int index, bool bare) {
     if (!bytes || size < 12) return NULL;
     void *map = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (map == MAP_FAILED) return NULL;
     memcpy(map, bytes, size);
-    return parse(map, size, index, NULL);
+    return parse(map, size, index, NULL, bare);
 }
+struct ttf *ttf_open_data(const void *bytes, size_t size, int index) { return open_copy(bytes, size, index, false); }
+struct ttf *ttf_open_embedded(const void *bytes, size_t size) { return open_copy(bytes, size, 0, true); }
 
 void ttf_close(struct ttf *f) {
     if (!f) return;
+    cff_close(f->cff);
     munmap(f->data, f->size);
     free(f->path);
     free(f);
 }
 
-uint16_t ttf_glyph(const struct ttf *f, uint32_t c) {
-    const uint8_t *t = f->data + f->cmap_sub;
-    if (f->cmap_format == 4) {
-        if (c > 0xffff || !in(f, f->cmap_sub, 14)) return 0;
+/* The glyph by the subtable at `sub`. */
+uint16_t ttf_glyph_in(const struct ttf *f, uint32_t sub, uint32_t c) {
+    if (!sub || !in(f, sub, 10)) return 0;
+    const uint8_t *t = f->data + sub;
+    int format = u16(t);
+    if (format == 0) return c < 256 && in(f, sub, 262) ? t[6 + c] : 0;
+    if (format == 6) {
+        uint32_t first = u16(t + 6), count = u16(t + 8);
+        return c >= first && c - first < count && in(f, (uint64_t)sub + 10 + 2ull * (c - first), 2) ? u16(t + 10 + 2 * (c - first)) : 0;
+    }
+    if (format == 4) {
+        if (c > 0xffff || !in(f, sub, 14)) return 0;
         uint16_t segx2 = u16(t + 6);
-        uint32_t ends = f->cmap_sub + 14, starts = ends + segx2 + 2, deltas = starts + segx2, ranges = deltas + segx2;
+        uint32_t ends = sub + 14, starts = ends + segx2 + 2, deltas = starts + segx2, ranges = deltas + segx2;
         if (!in(f, ends, (uint32_t)segx2 * 4 + 2)) return 0;
         uint16_t lo = 0, hi = segx2 / 2;
         while (lo < hi) {                       /* first segment whose end >= c */
@@ -217,10 +233,10 @@ uint16_t ttf_glyph(const struct ttf *f, uint32_t c) {
         uint16_t g = u16(f->data + at);
         return g ? (uint16_t)(g + delta) : 0;
     }
-    if (f->cmap_format == 12) {
-        if (!in(f, f->cmap_sub, 16)) return 0;
+    if (format == 12) {
+        if (!in(f, sub, 16)) return 0;
         uint32_t n = u32(t + 12), lo = 0, hi = n;
-        if (!in(f, (uint64_t)f->cmap_sub + 16, (uint64_t)n * 12)) return 0;
+        if (!in(f, (uint64_t)sub + 16, (uint64_t)n * 12)) return 0;
         while (lo < hi) {
             uint32_t mid = (lo + hi) / 2;
             const uint8_t *g = t + 16 + 12 * mid;
@@ -228,6 +244,18 @@ uint16_t ttf_glyph(const struct ttf *f, uint32_t c) {
             else if (c > u32(g + 4)) lo = mid + 1;
             else return (uint16_t)(u32(g + 8) + (c - u32(g)));
         }
+    }
+    return 0;
+}
+
+uint16_t ttf_glyph(const struct ttf *f, uint32_t c) { return ttf_glyph_in(f, f->cmap_sub, c); }
+/* The subtable for a platform and encoding, or 0. */
+uint32_t ttf_cmap_for(const struct ttf *f, int platform, int encoding) {
+    if (!f->cmap) return 0;
+    const uint8_t *t = f->data + f->cmap;
+    for (uint16_t i = 0; i < u16(t + 2) && in(f, f->cmap + 4 + 8u * i, 8); i++) {
+        const uint8_t *r = t + 4 + 8 * i;
+        if (u16(r) == platform && u16(r + 2) == encoding && in(f, (uint64_t)f->cmap + u32(r + 4), 10)) return f->cmap + u32(r + 4);
     }
     return 0;
 }
@@ -251,6 +279,12 @@ static bool glyph_range(const struct ttf *f, uint16_t g, uint32_t *off, uint32_t
         a = 2u * u16(f->data + f->loca + 2u * g);
         b = 2u * u16(f->data + f->loca + 2u * g + 2);
     }
+    if (b == a) return false;
+    if (b < a) {                                 /* glyphs in no order: this one ends by the next at the latest, or somewhere after */
+        uint32_t length = 0;
+        ttf_table(f, TAG('g', 'l', 'y', 'f'), &length);
+        b = length;
+    }
     if (b <= a || !in(f, (uint64_t)f->glyf + a, b - a) || b - a < 10) return false;
     *off = f->glyf + a;
     *len = b - a;
@@ -258,6 +292,17 @@ static bool glyph_range(const struct ttf *f, uint16_t g, uint32_t *off, uint32_t
 }
 
 bool ttf_glyph_box(const struct ttf *f, uint16_t g, int box[4]) {
+    if (f->cff) {                                /* only drawing one tells */
+        struct cg_path *p = cg_path_new();
+        ttf_outline(f, g, NULL, p);
+        CGRect r = cg_path_bounds(p, false);
+        bool any = p->count > 0;
+        cg_release(p);
+        if (!any) return false;
+        box[0] = (int)floor(r.origin.x), box[1] = (int)floor(r.origin.y);
+        box[2] = (int)ceil(r.origin.x + r.size.width), box[3] = (int)ceil(r.origin.y + r.size.height);
+        return true;
+    }
     uint32_t off, len;
     if (!glyph_range(f, g, &off, &len)) return false;
     const uint8_t *p = f->data + off;
@@ -399,5 +444,6 @@ static void outline(const struct ttf *f, uint16_t g, const CGAffineTransform *t,
 }
 
 void ttf_outline(const struct ttf *f, uint16_t g, const CGAffineTransform *t, struct cg_path *p) {
-    outline(f, g, t, p, 0);
+    if (f->cff) cff_outline(f->cff, g, t, p);
+    else outline(f, g, t, p, 0);
 }

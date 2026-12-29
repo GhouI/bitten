@@ -272,6 +272,7 @@ static void d_CTFontDrawGlyphs(const struct ct_font *f, const uint16_t *glyphs, 
     if (!f || !ctx || !glyphs || !n) return;
     CGAffineTransform tm = CALL(CGAffineTransform, CGContextGetTextMatrix, (void *))(ctx);
     if (ct_draw_glyphs_cached(f, glyphs, positions, n, ctx, tm, NULL)) return;
+    if (cg_pdf_glyphs(ctx, f->face, cg_concat((CGAffineTransform){f->size, 0, 0, f->size, 0, 0}, f->matrix), glyphs, positions, n, tm)) return;
     struct cg_path *p = cg_path_new();
     if (!p) return;
     CGFloat s = ct_scale(f);
