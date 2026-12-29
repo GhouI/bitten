@@ -2,7 +2,7 @@
 // assistive technology to read when asked.
 import Foundation
 
-@objc public enum AXCustomContentImportance: UInt { case `default` = 0, high = 1 }
+@objc public enum AXCustomContentImportance: UInt, Sendable { case `default` = 0, high = 1 }
 
 @objc(AXCustomContent)
 open class AXCustomContent: NSObject, NSCopying, NSSecureCoding {

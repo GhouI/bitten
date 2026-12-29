@@ -345,4 +345,18 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_HISHAPE, generic, "__NSCFHIShape");
     cf_class(CF_FILE_SECURITY, file_security, "__NSCFFileSecurity");
     cf_class(CF_STRING_TOKENIZER, generic, "__NSCFStringTokenizer");
+    cf_class(CF_DA_SESSION, generic, "__NSCFDASession");
+    cf_class(CF_DA_DISK, generic, "__NSCFDADisk");
+    cf_class(CF_DA_DISSENTER, generic, "__NSCFDADissenter");
+    cf_class(CF_BINARY_HEAP, generic, "__NSCFCFBinaryHeap");
+    cf_class(CF_CG_PDF_DOCUMENT, generic, "__NSCFCGPDFDocument");
+    cf_class(CF_CG_PDF_PAGE, generic, "__NSCFCGPDFPage");
+    cf_class(CF_CG_LAYER, generic, "__NSCFCGLayer");
+    cf_class(CF_MACH_PORT, generic, "__NSCFCFMachPort");
+    cf_class(CF_AX_ELEMENT, generic, "__NSCFAXUIElement");
+    cf_class(CF_AX_VALUE, generic, "__NSCFAXValue");
+    cf_class(CF_AX_MARKER, generic, "__NSCFAXTextMarker");
+    cf_class(CF_AX_MARKER_RANGE, generic, "__NSCFAXTextMarkerRange");
+    cf_class(CF_AX_OBSERVER, generic, "__NSCFAXObserver");
+    cf_class(CF_HOST, generic, "__NSCFCFHost");
 }

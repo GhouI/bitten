@@ -165,8 +165,9 @@ $(APPKIT): $(APPKIT_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
 # NAME.framework/Versions/A/NAME. QuartzCore's Swift overlay
 # (frameworks/QuartzCore/swift) is with the Swift libraries above Foundation.
 # MEDIA_FWS are the ones tests/media links.
-MEDIA_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLookUI QuickLookThumbnailing Quartz MediaPlayer AVFoundation StoreKit JavaScriptCore ScriptingBridge \
-             CoreAudioKit CoreML Vision CoreWLAN
+MEDIA_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLook QuickLookUI QuickLookThumbnailing Quartz MediaPlayer AVFoundation StoreKit JavaScriptCore ScriptingBridge \
+             CoreAudioKit CoreML Vision CoreWLAN OpenDirectory CryptoTokenKit ServiceManagement CoreBluetooth CoreHaptics GameController \
+             ImageCaptureCore IOBluetooth AuthenticationServices SafariServices
 # SERVICE_FWS are the ones tests/services links.
 SERVICE_FWS := LocalAuthentication SecurityInterface
 OBJC_FWS := UserNotifications Metal QuartzCore $(MEDIA_FWS) $(SERVICE_FWS)
@@ -179,8 +180,11 @@ OBJC_FW_DEPS_Metal := $(wildcard src/frameworks/metal/render.h tools/metal/*.h)
 # What else one links (WebKit's views are AppKit views).
 OBJC_FW_EXTRA_WebKit = $(APPKIT)
 OBJC_FW_EXTRA_CoreAudioKit = $(APPKIT)
-OBJC_FW_EXTRA_QuickLookUI = $(APPKIT)
-OBJC_FW_EXTRA_QuickLookThumbnailing = $(APPKIT)
+OBJC_FW_EXTRA_QuickLook = $(APPKIT)
+OBJC_FW_EXTRA_QuickLookUI = $(APPKIT) $(call objc_fw_lib,QuickLook)
+OBJC_FW_EXTRA_QuickLookThumbnailing = $(APPKIT) $(call objc_fw_lib,QuickLook)
+OBJC_FW_DEPS_QuickLookUI = frameworks/QuickLook/QLHost.h
+OBJC_FW_DEPS_QuickLookThumbnailing = frameworks/QuickLook/QLHost.h
 OBJC_FW_EXTRA_MediaPlayer = $(APPKIT)
 OBJC_FW_EXTRA_SecurityInterface = $(APPKIT)
 OBJC_FW_EXTRA_AVFoundation = $(call objc_fw_lib,AVFAudio) $(call objc_fw_lib,QuartzCore)
@@ -449,8 +453,10 @@ $(BUILD)/fw/Foundation/FoundationSwift.o: $(FOUNDATION_SWIFT_SRCS) $(OVERLAY_LIB
 # objects, as Foundation's Swift part is.
 APPKIT_SWIFT_SRCS := $(wildcard frameworks/AppKit/swift/*.swift)
 APPKIT_SWIFT_OBJ  := $(if $(and $(HAVE_SWIFT),$(APPKIT_SWIFT_SRCS)),$(BUILD)/fw/AppKit/AppKitSwift.o)
-APPKIT_SWIFT_LINK  = $(if $(APPKIT_SWIFT_OBJ),$(APPKIT_SWIFT_OBJ) $(LIBSWIFTCORE) $(OVERLAY_LIBS))
-$(BUILD)/fw/AppKit/AppKitSwift.o: $(APPKIT_SWIFT_SRCS) $(FOUNDATION) $(OVERLAY_LIBS) $(wildcard sdk/include/AppKit/*.h) sdk/include/AppKit/AppKitClasses.h $(SDKROOT)/.stamp $(SWIFTRES)/.stamp
+# NSImageView takes symbol effects, so Symbols comes first.
+APPKIT_SYMBOLS     := $(FW_ROOT)/System/Library/Frameworks/Symbols.framework/Versions/A/Symbols
+APPKIT_SWIFT_LINK  = $(if $(APPKIT_SWIFT_OBJ),$(APPKIT_SWIFT_OBJ) $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(APPKIT_SYMBOLS))
+$(BUILD)/fw/AppKit/AppKitSwift.o: $(APPKIT_SWIFT_SRCS) $(FOUNDATION) $(OVERLAY_LIBS) $(APPKIT_SYMBOLS) $(wildcard sdk/include/AppKit/*.h) sdk/include/AppKit/AppKitClasses.h $(SDKROOT)/.stamp $(SWIFTRES)/.stamp
 	@mkdir -p $(dir $@)
 	$(SWIFTC) -module-name AppKit $(call swift_target,$(FOUNDATION_MACOS)) $(SWIFT_SDKFLAGS) \
 	    $(SWIFT_LIBFLAGS) \
@@ -525,20 +531,20 @@ SWIFT_FW_MACOS_Network := 14.0
 # SwiftUI uses CGFloat, which moved into the CoreFoundation overlay in
 # macOS 14 (the target application's own deployment target).
 SWIFT_FW_MACOS_SwiftUI := 14.0
+SWIFT_FW_MACOS_VisionKit := 14.0
 # AppIntents uses LocalizedStringResource and UTType (macOS 13 and up).
 SWIFT_FW_MACOS_AppIntents := 14.0
 SWIFT_FW_MACOS_Charts := 14.0
 # CryptoKit's Secure Enclave keys take an LAContext.
 SWIFT_FW_EXTRA_CryptoKit = $(call objc_fw_lib,LocalAuthentication)
-SWIFT_FW_MACOS_VisionKit := 14.0
 # Libraries besides frameworks a Swift framework links (the late Swift ones).
 SWIFT_FW_EXTRA_AppIntents = $(call late_swift_lib,UniformTypeIdentifiers)
 swift_fw_macos  = $(or $(SWIFT_FW_MACOS_$(1)),11.0)
 swift_fw_target = $(if $(SWIFT_FW_MACOS_$(1)),$(call swift_target,$(SWIFT_FW_MACOS_$(1))),$(SWIFT_TARGET))
 # Combine sits below Foundation (whose Swift overlay adds its publishers and
-# RunLoop's Scheduler conformance), so it is built without Foundation or
-# AppKit.
-SWIFT_FW_BELOW_FOUNDATION := Combine
+# RunLoop's Scheduler conformance), and Symbols below AppKit, so they are
+# built without Foundation or AppKit.
+SWIFT_FW_BELOW_FOUNDATION := Combine Symbols
 swift_fw_base = $(if $(filter $(1),$(SWIFT_FW_BELOW_FOUNDATION)),,$(FOUNDATION) $(APPKIT))
 define swift_framework
 $(call swift_fw_lib,$(1)): $(wildcard frameworks/$(1)/*.swift) $(OVERLAY_LIBS) $(call swift_fw_base,$(1)) $(foreach d,$(SWIFT_FW_DEPS_$(1)),$(call swift_fw_lib,$(d))) $(SWIFT_FW_EXTRA_$(1))
@@ -561,6 +567,12 @@ FRAMEWORKS += $(LIBSWIFTNETWORK)
 $(LIBSWIFTNETWORK): $(call swift_fw_lib,Network)
 	@mkdir -p $(dir $@)
 	$(call macho_dylib,11.0,/usr/lib/swift/libswiftNetwork.dylib) -reexport_library $< -o $@
+# The same for AppKit's.
+LIBSWIFTAPPKIT := $(if $(APPKIT_SWIFT_OBJ),$(FW_ROOT)/usr/lib/swift/libswiftAppKit.dylib)
+FRAMEWORKS += $(LIBSWIFTAPPKIT)
+$(LIBSWIFTAPPKIT): $(APPKIT)
+	@mkdir -p $(dir $@)
+	$(call macho_dylib,11.0,/usr/lib/swift/libswiftAppKit.dylib) -reexport_library $< -o $@
 
 # Tests in ordinary Swift, against that standard library: tests/swiftlib/
 # NAME.swift with a C driver NAME.c (functions exported with @_silgen_name;
@@ -573,7 +585,7 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 # A test can name a later deployment target: symbols that moved between
 # dylibs (errno into _errno, the signal constants into _signal, both in
 # macOS 14) are hidden from older targets by $ld$hide directives.
-SWLIB_MACOS_14 := appintents attrbehaviour attributed calendar charts \
+SWLIB_MACOS_14 := visionkit appintents appkititems attrbehaviour attributed calendar charts \
                   coregraphics darwin formatstyle formatters listformatter \
                   livetext localized locbehaviour network obsbehaviour packs photosui \
                   regressions swiftui swiftuigaps swiftuimore swiftuireg uttype \
@@ -590,6 +602,7 @@ SWLIB_BELOW_FOUNDATION := anyhashable arrays async basics cdecl codable erased \
                           reflection regex regexbehaviour simd strings \
                           tuplecasts xexistential
 SWLIB_LIBS_appintents := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call late_swift_lib,UniformTypeIdentifiers) $(call swift_fw_lib,AppIntents) $(LIBCONCURRENCY)
+SWLIB_LIBS_appkititems := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(APPKIT_SYMBOLS) $(call late_swift_lib,UniformTypeIdentifiers) $(LIBCONCURRENCY)
 SWLIB_LIBS_charts := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call swift_fw_lib,Charts)
 SWLIB_LIBS_coretext := $(FOUNDATION)
 SWLIB_LIBS_cryptokit := $(FOUNDATION) $(call swift_fw_lib,CryptoKit)
@@ -605,6 +618,7 @@ SWLIB_LIBS_swiftui := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuigaps := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuimore := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuireg := $(SWLIB_SWIFTUI)
+SWLIB_LIBS_visionkit := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,VisionKit) $(LIBCONCURRENCY)
 SWLIB_LIBS_uttype := $(FOUNDATION) $(call late_swift_lib,UniformTypeIdentifiers)
 SWLIB_LIBS_webkit := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call objc_fw_lib,WebKit) $(call late_swift_lib,WebKit) $(LIBCONCURRENCY)
 swlib_libs = $(if $(filter $(1),$(SWLIB_BELOW_FOUNDATION)),,$(or $(SWLIB_LIBS_$(1)),$(FOUNDATION) $(FOUNDATION_COMBINE)))
@@ -630,12 +644,16 @@ check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(T
 	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS))
 
 # Each builds Mach-O files of its own and runs them.
-LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries
+LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries check-heard check-plugins
 check-export-trie: SCRIPT := export_trie.py
 check-dlopen: SCRIPT := dlopen_paths.py
 check-classic-relocs: SCRIPT := classic_relocs.py
 check-secure-transport: SCRIPT := secure_transport.py
 check-host-libraries: SCRIPT := host_libraries.py
+check-heard: SCRIPT := heard.py
+check-plugins: SCRIPT := plugins.py
+check-plugins: $(FRAMEWORKS)
+check-heard: $(BUILD)/tests/media/avfoundation_sound
 $(LOADER_CHECKS): $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
 	python3 tests/loader/$(SCRIPT) $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
 

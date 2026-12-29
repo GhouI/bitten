@@ -1,5 +1,6 @@
-/* QuickLookThumbnailing: small pictures of files. Images are read and scaled;
- * any other file has only its icon, as on a Mac without a generator for it. */
+/* QuickLookThumbnailing: small pictures of files. Images are read and scaled,
+ * and QuickLook generators make those of the types they claim; any other file
+ * has only its icon, as on a Mac without a generator for it. */
 #ifndef QUICKLOOKTHUMBNAILING_QUICKLOOKTHUMBNAILING_H
 #define QUICKLOOKTHUMBNAILING_QUICKLOOKTHUMBNAILING_H
 

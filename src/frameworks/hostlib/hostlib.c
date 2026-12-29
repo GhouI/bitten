@@ -14,6 +14,8 @@
  *                 1.1 (cups/cups.h and cups/ppd.h, Apple's own then). Socket
  *                 addresses and streams are Darwin's, so calls with them are
  *                 left out.
+ *   MIT Kerberos  every structure is packed otherwise: only by way of
+ *                 src/frameworks/kerberos
  *
  * On a system without the library a program stops at its first call, by name. */
 #define _GNU_SOURCE
@@ -42,6 +44,9 @@ static struct library libraries[] = {
     {"panel.", {"libpanelw.so.6", "libpanel.so.6"}, "", NULL},
     {"edit.", {"libedit.so.2", "libedit.so.0"}, " rl_instream rl_outstream rl_getc_function el_init ", NULL},
     {"cups.", {"libcups.so.2"}, " ^httpAddr httpGetAddress httpError ppdOpen ^ppdEmit cupsAdminCreateWindowsPPD cupsAdminExportSamba ^_cups ", NULL},
+    {"krb5.", {"libkrb5.so.3"}, " ^ ", NULL},
+    {"gssapi_krb5.", {"libgssapi_krb5.so.2"}, " ^ ", NULL},
+    {"com_err.", {"libcom_err.so.2"}, " ^ ", NULL},
 };
 enum { LIBRARIES = sizeof libraries / sizeof *libraries };
 static void *icu[2]; /* common, internationalization */

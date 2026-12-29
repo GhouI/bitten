@@ -33,6 +33,8 @@ DX_FN(CGDisplayBounds);
  * screen, which is what macOS answers without the screen recording permission. */
 static void *d_CGDisplayCreateImage(uint32_t display) { return NULL; }
 DX_FN(CGDisplayCreateImage);
+static void *d_CGDisplayCreateImageForRect(uint32_t display, CGRect r) { return NULL; }
+DX_FN(CGDisplayCreateImageForRect);
 
 static size_t d_CGDisplayPixelsWide(uint32_t display) {
     (void)display;
@@ -275,6 +277,12 @@ DX_FN(CGConfigureDisplayWithDisplayMode);
 
 /* ---- modes, capture and the cursor ---- */
 
+/* Whether to list also the modes that differ only in pixels a point. */
+static const void *d_kCGDisplayShowDuplicateLowResolutionModes;
+DX_EXPORT("_kCGDisplayShowDuplicateLowResolutionModes", &d_kCGDisplayShowDuplicateLowResolutionModes);
+__attribute__((constructor)) static void mode_keys(void) {
+    d_kCGDisplayShowDuplicateLowResolutionModes = d___CFStringMakeConstantString("kCGDisplayResolution");
+}
 /* Every mode the display has. */
 static struct cf_array *d_CGDisplayCopyAllDisplayModes(uint32_t display, const void *options) {
     (void)options;
@@ -353,3 +361,12 @@ static int32_t d_CGGetDisplaysWithRect(CGRect r, uint32_t max, uint32_t *display
     return matching(r, max, displays, count);
 }
 DX_FN(CGGetDisplaysWithRect);
+
+/* The one graphics device there is, whichever display is asked about. */
+static void *d_CGDirectDisplayCopyCurrentMetalDevice(uint32_t display) {
+    void *(*open)(const char *, int) = dx_registry_lookup("_dlopen");
+    void *(*make)(void) = dx_global_lookup("_MTLCreateSystemDefaultDevice");
+    if (!make && open && open("/System/Library/Frameworks/Metal.framework/Metal", 1)) make = dx_global_lookup("_MTLCreateSystemDefaultDevice");
+    return display == 1 && make ? make() : NULL;
+}
+DX_FN(CGDirectDisplayCopyCurrentMetalDevice);

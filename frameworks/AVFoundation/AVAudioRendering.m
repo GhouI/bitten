@@ -24,6 +24,7 @@ struct queue {
     struct chunk *first, **end;
     double seconds; /* queued */
     double at;      /* the time of the next frame to play, or NAN after a stop */
+    double starts;  /* the rate the timebase is to have from the next output on, or 0 */
     CMTimebaseRef timebase;
     float volume;
     BOOL muted;
@@ -58,6 +59,8 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
     float *to = out->mBuffers[0].mData;
     memset(to, 0, out->mBuffers[0].mDataByteSize);
     pthread_mutex_lock(&q->lock);
+    if (q->starts && q->timebase) CMTimebaseSetRate(q->timebase, q->starts);
+    q->starts = 0;
     double rate = q->timebase ? CMTimebaseGetRate(q->timebase) : 0;
     if (rate <= 0) q->at = NAN;
     else {
@@ -79,10 +82,13 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
 @interface AVSampleBufferAudioRenderer ()
 - (BOOL)_bn_start:(CMTimebaseRef)timebase;
 - (void)_bn_stop;
+- (BOOL)_bn_startAt:(double)rate;
+- (BOOL)_bn_isPlayedOut;
 @end
 @implementation AVSampleBufferAudioRenderer {
     struct queue *_queue;
     AudioUnit _unit;
+    BOOL _playing;
     AudioConverterRef _converter;
     AudioStreamBasicDescription _source;
     AVQueuedSampleBufferRenderingStatus _status;
@@ -129,15 +135,34 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
     if (!(_unit = BNNewUnit())) return NO;
     AudioUnitSetProperty(_unit, BNStreamFormat, BNInputScope, 0, &stereo, sizeof stereo);
     AudioUnitSetProperty(_unit, BNRenderCallback, BNInputScope, 0, &render, sizeof render);
-    return !AudioUnitInitialize(_unit) && !AudioOutputUnitStart(_unit);
+    return _playing = !AudioUnitInitialize(_unit) && !AudioOutputUnitStart(_unit);
+}
+/* Starts the timebase with the next output, so that nothing is skipped while
+ * the output's thread waits for the device; 0 takes that back. */
+- (BOOL)_bn_startAt:(double)rate {
+    if (!_playing) return NO;
+    pthread_mutex_lock(&_queue->lock);
+    _queue->starts = rate;
+    pthread_mutex_unlock(&_queue->lock);
+    return YES;
+}
+/* Whether the output has taken all there is. */
+- (BOOL)_bn_isPlayedOut {
+    BOOL out = YES;
+    pthread_mutex_lock(&_queue->lock);
+    for (struct chunk *c = _queue->first; c && _playing; c = c->next) out = !isnan(_queue->at) && ends(c) <= _queue->at + 0.5 / OUTPUT_RATE;
+    pthread_mutex_unlock(&_queue->lock);
+    return out;
 }
 - (void)_bn_stop {
+    _playing = NO;
     if (_unit) AudioComponentInstanceDispose(_unit);
     _unit = NULL;
     pthread_mutex_lock(&_queue->lock);
     if (_queue->timebase) CFRelease(_queue->timebase);
     _queue->timebase = NULL;
     _queue->at = NAN;
+    _queue->starts = 0;
     pthread_mutex_unlock(&_queue->lock);
 }
 - (float)volume { return _queue->volume; }
@@ -296,18 +321,28 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
         if ([renderer isKindOfClass:AVSampleBufferAudioRenderer.class] && ![renderer hasSufficientMediaDataForReliablePlaybackStart]) return NO;
     return YES;
 }
+/* Runs the timebase from where it stands: with the first output of a renderer
+ * that has one, or else at once. */
+- (void)_bn_begin {
+    for (id renderer in _renderers)
+        if ([renderer isKindOfClass:AVSampleBufferAudioRenderer.class] && [renderer _bn_startAt:_rate]) return;
+    CMTimebaseSetRate(_timebase, _rate);
+}
 - (void)setRate:(float)rate time:(CMTime)time atHostTime:(CMTime)host {
     BOOL changed;
     [self willChangeValueForKey:@"rate"];
     @synchronized(self) {
         changed = _rate != rate;
-        _waiting = !CMTIME_IS_NUMERIC(host) && _delaysRateChangeUntilHasSufficientMediaData && rate != 0 &&
-                   CMTimebaseGetRate(_timebase) == 0 && !self._bn_sufficient;
+        for (id renderer in _renderers)
+            if ([renderer isKindOfClass:AVSampleBufferAudioRenderer.class]) [renderer _bn_startAt:0];
+        double was = CMTimebaseGetRate(_timebase);
+        BOOL timed = CMTIME_IS_NUMERIC(host), begins = !was && rate > 0 && !timed && _delaysRateChangeUntilHasSufficientMediaData;
+        _waiting = begins && !self._bn_sufficient;
         _rate = rate;
-        double now = _waiting ? 0 : rate;
-        if (CMTIME_IS_NUMERIC(time) && CMTIME_IS_NUMERIC(host)) CMTimebaseSetRateAndAnchorTime(_timebase, now, time, host);
-        else if (CMTIME_IS_NUMERIC(time)) CMTimebaseSetRateAndAnchorTime(_timebase, now, time, CMClockGetTime(CMClockGetHostTimeClock()));
+        double now = begins ? 0 : rate;
+        if (CMTIME_IS_NUMERIC(time)) CMTimebaseSetRateAndAnchorTime(_timebase, now, time, timed ? host : CMClockGetTime(CMClockGetHostTimeClock()));
         else CMTimebaseSetRate(_timebase, now);
+        if (begins && !_waiting) [self _bn_begin];
         CMTime at = self.currentTime;
         for (BNTimeObserver *o in _observers) {
             o.last = CMTimeGetSeconds(at);
@@ -324,7 +359,7 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
 }
 /* Looks at the time while there is something to wait for. */
 - (void)_bn_watch {
-    BOOL needed = _waiting || (_observers.count && CMTimebaseGetRate(_timebase));
+    BOOL needed = _waiting || (_observers.count && _rate);
     if (needed == (_ticks != NULL)) return;
     if (!needed) {
         BNStop(&_ticks);
@@ -340,7 +375,7 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
     @synchronized(self) {
         if (_waiting && self._bn_sufficient) {
             _waiting = NO;
-            CMTimebaseSetRate(_timebase, _rate);
+            [self _bn_begin];
         }
         CMTime time = self.currentTime;
         double now = CMTimeGetSeconds(time);
@@ -419,6 +454,7 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
         @synchronized(self) {
             had = [self->_renderers containsObject:renderer];
             [self->_renderers removeObject:renderer];
+            if (had && self->_rate && !self->_waiting && !CMTimebaseGetRate(self->_timebase)) [self _bn_begin];
         }
         if (had) [renderer isKindOfClass:AVSampleBufferAudioRenderer.class] ? [(AVSampleBufferAudioRenderer *)renderer _bn_stop]
                                                                             : [(AVSampleBufferDisplayLayer *)renderer _bn_setTimebase:NULL];

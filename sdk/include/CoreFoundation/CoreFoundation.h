@@ -485,6 +485,26 @@ CFDictionaryRef CFBundleGetInfoDictionary(CFBundleRef);
 CFTypeRef CFBundleGetValueForInfoDictionaryKey(CFBundleRef, CFStringRef key);
 CFBundleRef CFBundleGetBundleWithIdentifier(CFStringRef bundleID);
 void *CFBundleGetFunctionPointerForName(CFBundleRef, CFStringRef functionName);
+void *CFBundleGetDataPointerForName(CFBundleRef, CFStringRef symbolName);
+Boolean CFBundleLoadExecutable(CFBundleRef);
+
+/* Plug-ins: bundles whose Info.plist lists CFPlugInFactories and CFPlugInTypes. */
+typedef struct __CFBundle *CFPlugInRef;
+typedef void *(*CFPlugInFactoryFunction)(CFAllocatorRef allocator, CFUUIDRef typeUUID);
+CFTypeID CFPlugInGetTypeID(void);
+CFPlugInRef CFPlugInCreate(CFAllocatorRef, CFURLRef plugInURL) CF_RETURNS_RETAINED;
+CFBundleRef CFPlugInGetBundle(CFPlugInRef);
+CFPlugInRef CFBundleGetPlugIn(CFBundleRef);
+CFArrayRef CFPlugInFindFactoriesForPlugInType(CFUUIDRef typeUUID) CF_RETURNS_RETAINED;
+CFArrayRef CFPlugInFindFactoriesForPlugInTypeInPlugIn(CFUUIDRef typeUUID, CFPlugInRef) CF_RETURNS_RETAINED;
+void *CFPlugInInstanceCreate(CFAllocatorRef, CFUUIDRef factoryUUID, CFUUIDRef typeUUID);
+Boolean CFPlugInRegisterFactoryFunction(CFUUIDRef factoryUUID, CFPlugInFactoryFunction);
+Boolean CFPlugInRegisterFactoryFunctionByName(CFUUIDRef factoryUUID, CFPlugInRef, CFStringRef functionName);
+Boolean CFPlugInUnregisterFactory(CFUUIDRef factoryUUID);
+Boolean CFPlugInRegisterPlugInType(CFUUIDRef factoryUUID, CFUUIDRef typeUUID);
+Boolean CFPlugInUnregisterPlugInType(CFUUIDRef factoryUUID, CFUUIDRef typeUUID);
+void CFPlugInAddInstanceForFactory(CFUUIDRef factoryUUID);
+void CFPlugInRemoveInstanceForFactory(CFUUIDRef factoryUUID);
 CFDictionaryRef CFBundleCopyInfoDictionaryInDirectory(CFURLRef bundleURL) CF_RETURNS_RETAINED;
 CFDictionaryRef CFBundleCopyInfoDictionaryForURL(CFURLRef url) CF_RETURNS_RETAINED;
 CFArrayRef CFBundleCopyExecutableArchitecturesForURL(CFURLRef url) CF_RETURNS_RETAINED;

@@ -529,9 +529,6 @@ NSString *const NSAccessibilityApplicationShownNotification = @"AXApplicationSho
 
 /* ---- functions ---- */
 
-void NSAccessibilityPostNotification(id element, NSAccessibilityNotificationName notification) {}
-void NSAccessibilityPostNotificationWithUserInfo(id element, NSAccessibilityNotificationName notification,
-                                                 NSDictionary *userInfo) {}
 /* ---- custom accessibility actions ---- */
 
 @implementation NSAccessibilityCustomAction {
@@ -611,6 +608,10 @@ NSString *NSAccessibilityRoleDescription(NSString *role, NSString *subrole) {
         [out appendFormat:@"%C", c];
     }
     return out;
+}
+
+void NSAccessibilityRaiseBadArgumentException(id element, NSString *attribute, id value) {
+    [NSException raise:NSAccessibilityException format:@"Bad argument for the attribute %@ of %@: %@", attribute, element, value];
 }
 
 NSString *NSAccessibilityActionDescription(NSString *action) { return NSAccessibilityRoleDescription(action, nil); }

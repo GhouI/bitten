@@ -7,7 +7,7 @@
 
 int main(void) {
     @autoreleasepool {
-        CHECK(VNDetectBarcodesRequest.supportedSymbologies.count == 0);
+        CHECK(VNDetectBarcodesRequest.supportedSymbologies.count == 0 && [VNDetectBarcodesRequest.supportedRevisions containsIndex:VNDetectBarcodesRequest.currentRevision]);
         __block NSError *heard = nil;
         VNDetectBarcodesRequest *codes = [[VNDetectBarcodesRequest alloc] initWithCompletionHandler:^(VNRequest *r, NSError *e) { heard = r.results ? nil : e; }];
         codes.symbologies = @[VNBarcodeSymbologyQR];
@@ -15,7 +15,7 @@ int main(void) {
         CHECK([copy.symbologies isEqual:@[@"VNBarcodeSymbologyQR"]] && copy.regionOfInterest.size.width == 1 && copy.completionHandler);
         NSError *error = nil;
         VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithData:[NSData data] options:@{}];
-        CHECK(![handler performRequests:@[codes] error:&error] && error.code == VNErrorNotImplemented && [error.domain isEqual:VNErrorDomain] && heard == error);
+        CHECK(![handler performRequests:@[codes] error:&error] && error.code == VNErrorInternalError && [error.domain isEqual:@"com.apple.vis"] && heard == error);
         CHECK([handler performRequests:@[] error:NULL]);
         puts("vision ok");
     }

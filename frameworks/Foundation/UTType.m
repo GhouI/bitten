@@ -4,13 +4,11 @@
  * because every Objective-C program loads Foundation. The table is the
  * Swift library's (tools/gen-uttypes.py); a tag it does not know gives a
  * dynamic type that carries the tag in its name, as there. */
-#import <Foundation/Foundation.h>
-
-@interface UTType : NSObject <NSCopying, NSSecureCoding>
-@property (readonly, copy) NSString *identifier;
-@end
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include "UTTypeTable.h"
+#include "UTTypeDeclarations.h"
+#include <sys/stat.h>
 
 NSString *const UTTagClassFilenameExtension = @"public.filename-extension";
 NSString *const UTTagClassMIMEType = @"public.mime-type";
@@ -23,6 +21,7 @@ const CFStringRef kUTTagClassOSType = (__bridge CFStringRef)@"com.apple.ostype";
 
 enum { PARENTS, EXTENSIONS, MIMES };
 static NSMutableDictionary<NSString *, NSArray *> *table;
+static NSArray<NSString *> *known; /* all identifiers, the preferred one for a tag first */
 static NSArray<NSString *> *words(const char *s) {
     return *s ? [@(s) componentsSeparatedByString:@" "] : @[];
 }
@@ -33,6 +32,15 @@ static NSMutableDictionary<NSString *, NSArray *> *types(void) {
         for (size_t i = 0; i < sizeof ut_table / sizeof *ut_table; i++)
             table[@(ut_table[i].ident)] = @[ words(ut_table[i].parents), words(ut_table[i].exts),
                                              words(ut_table[i].mimes), @(ut_table[i].name), @(ut_table[i].ident) ];
+        NSMutableArray *order = [NSMutableArray array];
+        for (size_t i = 0; i < sizeof ut_table / sizeof *ut_table; i++) [order addObject:@(ut_table[i].ident)];
+        for (NSArray *e in bn_declared_types()) { /* the system's own cannot be declared anew */
+            NSString *key = [e[4] lowercaseString];
+            if (table[key]) continue;
+            table[key] = e;
+            [order addObject:e[4]];
+        }
+        known = order;
     });
     return table;
 }
@@ -72,8 +80,8 @@ static NSArray<NSString *> *identifiers_for_tag(NSString *tagClass, NSString *ta
     NSMutableArray *found = [NSMutableArray array];
     if (which < 0) return found;
     tag = tag.lowercaseString;
-    for (size_t i = 0; i < sizeof ut_table / sizeof *ut_table; i++) { /* in the table's order: the first is preferred */
-        NSString *ident = @(ut_table[i].ident);
+    types();
+    for (NSString *ident in known) {
         if ([entry(ident)[which] containsObject:tag] && (!supertype || conforms(ident, supertype))) [found addObject:ident];
     }
     return found;
@@ -93,6 +101,19 @@ static NSArray<NSString *> *tags_of(NSString *ident, NSString *tagClass) {
     if (e) return e[which];
     NSString *prefix = which == EXTENSIONS ? @"dyn.ext." : @"dyn.mime.";
     return [ident hasPrefix:prefix] ? @[ [ident componentsSeparatedByString:@"."].lastObject ] : nil;
+}
+
+NSString *bn_type_of_file(NSString *path) {
+    struct stat st;
+    if (lstat(path.fileSystemRepresentation, &st)) return nil;
+    if (S_ISLNK(st.st_mode)) return @"public.symlink";
+    NSString *ext = path.pathExtension;
+    if (S_ISDIR(st.st_mode))
+        return [path isEqualToString:@"/"] ? @"public.volume"
+                                           : identifiers_for_tag(UTTagClassFilenameExtension, ext, @"public.directory").firstObject ?: @"public.folder";
+    if (!S_ISREG(st.st_mode)) return @"public.item";
+    if (ext.length) return identifier_for_tag(UTTagClassFilenameExtension, ext, @"public.data");
+    return st.st_mode & 0111 ? @"public.unix-executable" : @"public.data";
 }
 
 /* ---- UTType ---- */
@@ -127,8 +148,7 @@ static UTType *type_for(NSString *ident) { return ident ? [[UTType alloc] _initW
     for (NSString *ident in identifiers_for_tag(tagClass, tag, super_.identifier)) [found addObject:type_for(ident)];
     return found;
 }
-/* Info.plist declarations are not read: the identifier as given, with the
- * parent the program names. */
+/* One that no Info.plist declares is taken as given, with the parent the program names. */
 + (UTType *)exportedTypeWithIdentifier:(NSString *)ident conformingToType:(UTType *)parent {
     NSMutableDictionary *t = types();
     @synchronized(t) {
@@ -144,8 +164,14 @@ static UTType *type_for(NSString *ident) { return ident ? [[UTType alloc] _initW
 - (NSString *)preferredFilenameExtension { return tags_of(_identifier, UTTagClassFilenameExtension).firstObject; }
 - (NSString *)preferredMIMEType { return tags_of(_identifier, UTTagClassMIMEType).firstObject; }
 - (NSString *)localizedDescription { return entry(_identifier)[3]; }
-- (NSNumber *)version { return nil; }
-- (NSURL *)referenceURL { return nil; }
+- (NSNumber *)version {
+    id version = bn_declaration(entry(_identifier))[@"UTTypeVersion"];
+    return version ? @([version integerValue]) : nil;
+}
+- (NSURL *)referenceURL {
+    NSString *url = bn_declaration(entry(_identifier))[@"UTTypeReferenceURL"];
+    return [url isKindOfClass:[NSString class]] ? [NSURL URLWithString:url] : nil;
+}
 - (BOOL)isDynamic { return is_dynamic(_identifier); }
 - (BOOL)isDeclared { return entry(_identifier) != nil; }
 - (BOOL)isPublicType { return [_identifier hasPrefix:@"public."]; }
@@ -172,6 +198,24 @@ static UTType *type_for(NSString *ident) { return ident ? [[UTType alloc] _initW
 - (NSUInteger)hash { return _identifier.lowercaseString.hash; }
 - (NSString *)description { return _identifier; }
 - (id)copyWithZone:(NSZone *)zone { return self; }
+/* For CoreServices' C functions (coreservices.c), whose table is their own:
+ * identifier, parents, extensions, MIME types, name, with a space after each word. */
++ (NSDictionary *)_bnDeclaration:(NSString *)type { return bn_declaration(entry(type)); }
++ (NSURL *)_bnDeclaringBundle:(NSString *)type {
+    NSString *path = bn_declaring_bundle(entry(type));
+    return path ? [NSURL fileURLWithPath:path isDirectory:YES] : nil;
+}
++ (NSArray<NSArray<NSString *> *> *)_bnDeclaredTypes {
+    NSMutableArray *all = [NSMutableArray array];
+    for (NSArray *e in bn_declared_types()) {
+        NSMutableArray *row = [NSMutableArray arrayWithObject:e[4]];
+        for (int which = PARENTS; which <= MIMES; which++)
+            [row addObject:[e[which] count] ? [[e[which] componentsJoinedByString:@" "] stringByAppendingString:@" "] : @""];
+        [row addObject:e[3]];
+        [all addObject:row];
+    }
+    return all;
+}
 + (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:_identifier forKey:@"identifier"]; }
 - (instancetype)initWithCoder:(NSCoder *)c { return [self _initWithIdentifier:[c decodeObjectForKey:@"identifier"]]; }
@@ -206,12 +250,15 @@ CFStringRef UTTypeCopyDescription(CFStringRef type) { return (__bridge_retained 
 CFDictionaryRef UTTypeCopyDeclaration(CFStringRef type) {
     NSArray *e = entry(NSSTR(type));
     if (!e) return NULL;
+    if (bn_declaration(e)) return (__bridge_retained CFDictionaryRef)bn_declaration(e);
     return (__bridge_retained CFDictionaryRef)@{
         @"UTTypeIdentifier" : e[4], @"UTTypeConformsTo" : e[PARENTS], @"UTTypeDescription" : e[3],
         @"UTTypeTagSpecification" : @{(__bridge id)kUTTagClassFilenameExtension : e[EXTENSIONS], (__bridge id)kUTTagClassMIMEType : e[MIMES]}
     };
 }
-CFURLRef UTTypeCopyDeclaringBundleURL(CFStringRef type) { return NULL; }
+CFURLRef UTTypeCopyDeclaringBundleURL(CFStringRef type) {
+    return (__bridge_retained CFURLRef)[UTType _bnDeclaringBundle:NSSTR(type)];
+}
 Boolean UTTypeIsDeclared(CFStringRef type) { return type && entry(NSSTR(type)) != nil; }
 Boolean UTTypeIsDynamic(CFStringRef type) { return type && is_dynamic(NSSTR(type)); }
 

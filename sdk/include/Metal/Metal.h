@@ -655,6 +655,227 @@ NSArray<id<MTLDevice>> *MTLCopyAllDevices(void) __attribute__((ns_returns_retain
 @property (readonly) dispatch_queue_t dispatchQueue;
 @end
 
+/* ---- passes and queues ---- */
+
+typedef NSString *MTLCommonCounterSet NS_TYPED_ENUM;
+typedef NSString *MTLCommonCounter NS_TYPED_ENUM;
+typedef NSString *MTLDeviceNotificationName NS_TYPED_ENUM;
+extern MTLCommonCounterSet const MTLCommonCounterSetTimestamp;
+extern MTLCommonCounter const MTLCommonCounterTimestamp;
+extern MTLDeviceNotificationName const MTLDeviceWasAddedNotification, MTLDeviceRemovalRequestedNotification, MTLDeviceWasRemovedNotification;
+#define MTLCounterDontSample ((NSUInteger) - 1)
+
+@interface MTLComputePassSampleBufferAttachmentDescriptor : NSObject <NSCopying>
+@property (nullable, strong) id sampleBuffer;
+@property NSUInteger startOfEncoderSampleIndex, endOfEncoderSampleIndex;
+@end
+@interface MTLComputePassSampleBufferAttachmentDescriptorArray : NSObject
+- (MTLComputePassSampleBufferAttachmentDescriptor *)objectAtIndexedSubscript:(NSUInteger)index;
+- (void)setObject:(nullable MTLComputePassSampleBufferAttachmentDescriptor *)attachment atIndexedSubscript:(NSUInteger)index;
+@end
+@interface MTLComputePassDescriptor : NSObject <NSCopying>
++ (MTLComputePassDescriptor *)computePassDescriptor;
+@property MTLDispatchType dispatchType;
+@property (readonly) MTLComputePassSampleBufferAttachmentDescriptorArray *sampleBufferAttachments;
+@end
+@interface MTLBlitPassSampleBufferAttachmentDescriptor : NSObject <NSCopying>
+@property (nullable, strong) id sampleBuffer;
+@property NSUInteger startOfEncoderSampleIndex, endOfEncoderSampleIndex;
+@end
+@interface MTLBlitPassSampleBufferAttachmentDescriptorArray : NSObject
+- (MTLBlitPassSampleBufferAttachmentDescriptor *)objectAtIndexedSubscript:(NSUInteger)index;
+- (void)setObject:(nullable MTLBlitPassSampleBufferAttachmentDescriptor *)attachment atIndexedSubscript:(NSUInteger)index;
+@end
+@interface MTLBlitPassDescriptor : NSObject <NSCopying>
++ (MTLBlitPassDescriptor *)blitPassDescriptor;
+@property (readonly) MTLBlitPassSampleBufferAttachmentDescriptorArray *sampleBufferAttachments;
+@end
+@interface MTLCounterSampleBufferDescriptor : NSObject <NSCopying>
+@property (nullable, strong) id counterSet;
+@property (copy) NSString *label;
+@property MTLStorageMode storageMode;
+@property NSUInteger sampleCount;
+@end
+
+@interface MTLLogStateDescriptor : NSObject <NSCopying>
+@property NSInteger level, bufferSize;
+@end
+@interface MTLCommandQueueDescriptor : NSObject <NSCopying>
+@property NSUInteger maxCommandBufferCount;
+@property (nullable, strong) id logState;
+@end
+
+/* ---- what a kernel's stage_in reads ---- */
+
+@interface MTLBufferLayoutDescriptor : NSObject <NSCopying>
+@property NSUInteger stride, stepFunction, stepRate;
+@end
+@interface MTLBufferLayoutDescriptorArray : NSObject
+- (MTLBufferLayoutDescriptor *)objectAtIndexedSubscript:(NSUInteger)index;
+- (void)setObject:(nullable MTLBufferLayoutDescriptor *)layout atIndexedSubscript:(NSUInteger)index;
+@end
+@interface MTLAttributeDescriptor : NSObject <NSCopying>
+@property NSUInteger format, offset, bufferIndex;
+@end
+@interface MTLAttributeDescriptorArray : NSObject
+- (MTLAttributeDescriptor *)objectAtIndexedSubscript:(NSUInteger)index;
+- (void)setObject:(nullable MTLAttributeDescriptor *)attribute atIndexedSubscript:(NSUInteger)index;
+@end
+@interface MTLStageInputOutputDescriptor : NSObject <NSCopying>
++ (MTLStageInputOutputDescriptor *)stageInputOutputDescriptor;
+@property (readonly) MTLBufferLayoutDescriptorArray *layouts;
+@property (readonly) MTLAttributeDescriptorArray *attributes;
+@property NSUInteger indexType, indexBufferIndex;
+- (void)reset;
+@end
+
+/* ---- heaps ---- */
+
+typedef NS_ENUM(NSInteger, MTLHeapType) { MTLHeapTypeAutomatic = 0, MTLHeapTypePlacement = 1, MTLHeapTypeSparse = 2 };
+typedef struct { NSUInteger size, align; } MTLSizeAndAlign;
+@interface MTLHeapDescriptor : NSObject <NSCopying>
+@property NSUInteger size;
+@property MTLStorageMode storageMode;
+@property MTLCPUCacheMode cpuCacheMode;
+@property NSUInteger hazardTrackingMode;
+@property MTLResourceOptions resourceOptions;
+@property MTLHeapType type;
+@end
+/* A budget its buffers and textures are made from. Each has memory of its own
+ * here: resources that alias do not see one another's bytes, so the device
+ * makes no placement heaps. */
+@protocol MTLHeap <NSObject>
+@property (nullable, copy) NSString *label;
+@property (readonly) id<MTLDevice> device;
+@property (readonly) MTLStorageMode storageMode;
+@property (readonly) MTLHeapType type;
+@property (readonly) NSUInteger size, usedSize, currentAllocatedSize;
+- (NSUInteger)maxAvailableSizeWithAlignment:(NSUInteger)alignment;
+- (nullable id<MTLBuffer>)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options;
+- (nullable id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor;
+@end
+@interface NSObject (MTLHeaps)
+- (nullable id<MTLHeap>)newHeapWithDescriptor:(MTLHeapDescriptor *)descriptor;
+- (MTLSizeAndAlign)heapBufferSizeAndAlignWithLength:(NSUInteger)length options:(MTLResourceOptions)options;
+- (MTLSizeAndAlign)heapTextureSizeAndAlignWithDescriptor:(MTLTextureDescriptor *)descriptor;
+@end
+
+/* ---- functions a pipeline links, archives ---- */
+
+@interface MTLFunctionDescriptor : NSObject <NSCopying>
++ (MTLFunctionDescriptor *)functionDescriptor;
+@property (nullable, copy) NSString *name, *specializedName;
+@property (nullable, copy) MTLFunctionConstantValues *constantValues;
+@property NSUInteger options;
+@property (nullable, copy) NSArray *binaryArchives;
+@end
+@interface MTLIntersectionFunctionDescriptor : MTLFunctionDescriptor
+@end
+@interface MTLLinkedFunctions : NSObject <NSCopying>
++ (MTLLinkedFunctions *)linkedFunctions;
+@property (nullable, copy) NSArray<id<MTLFunction>> *functions, *binaryFunctions, *privateFunctions;
+@property (nullable, copy) NSDictionary<NSString *, NSArray<id<MTLFunction>> *> *groups;
+@end
+@interface MTLBinaryArchiveDescriptor : NSObject <NSCopying>
+@property (nullable, copy) NSURL *url;
+@end
+
+/* ---- what this device makes nothing of: commands encoded by the card, tile
+ * shaders, ray tracing. A program describes them, and is told no. ---- */
+
+@interface MTLIndirectCommandBufferDescriptor : NSObject <NSCopying>
+@property NSUInteger commandTypes;
+@property BOOL inheritPipelineState, inheritBuffers, supportRayTracing, supportDynamicAttributeStride;
+@property NSUInteger maxVertexBufferBindCount, maxFragmentBufferBindCount, maxKernelBufferBindCount, maxKernelThreadgroupMemoryBindCount;
+@end
+@interface MTLTileRenderPipelineColorAttachmentDescriptor : NSObject <NSCopying>
+@property MTLPixelFormat pixelFormat;
+@end
+@interface MTLTileRenderPipelineColorAttachmentDescriptorArray : NSObject
+- (MTLTileRenderPipelineColorAttachmentDescriptor *)objectAtIndexedSubscript:(NSUInteger)index;
+- (void)setObject:(nullable MTLTileRenderPipelineColorAttachmentDescriptor *)attachment atIndexedSubscript:(NSUInteger)index;
+@end
+@interface MTLTileRenderPipelineDescriptor : NSObject <NSCopying>
+@property (copy, nullable) NSString *label;
+@property (nullable, strong) id<MTLFunction> tileFunction;
+@property NSUInteger rasterSampleCount, maxTotalThreadsPerThreadgroup, maxCallStackDepth;
+@property (readonly) MTLTileRenderPipelineColorAttachmentDescriptorArray *colorAttachments;
+@property BOOL threadgroupSizeMatchesTileSize, supportAddingBinaryFunctions;
+@property (nullable, copy) NSArray *binaryArchives, *preloadedLibraries;
+@property (nullable, copy) MTLLinkedFunctions *linkedFunctions;
+- (void)reset;
+@end
+
+@interface MTLAccelerationStructureDescriptor : NSObject <NSCopying>
+@property NSUInteger usage;
+@end
+@interface MTLAccelerationStructureGeometryDescriptor : NSObject <NSCopying>
+@property NSUInteger intersectionFunctionTableOffset;
+@property BOOL opaque, allowDuplicateIntersectionFunctionInvocation;
+@property (nullable, copy) NSString *label;
+@property (nullable, strong) id<MTLBuffer> primitiveDataBuffer;
+@property NSUInteger primitiveDataBufferOffset, primitiveDataStride, primitiveDataElementSize;
+@end
+@interface MTLPrimitiveAccelerationStructureDescriptor : MTLAccelerationStructureDescriptor
++ (instancetype)descriptor;
+@property (nullable, strong) NSArray<MTLAccelerationStructureGeometryDescriptor *> *geometryDescriptors;
+@property uint32_t motionStartBorderMode, motionEndBorderMode;
+@property float motionStartTime, motionEndTime;
+@property NSUInteger motionKeyframeCount;
+@end
+@interface MTLInstanceAccelerationStructureDescriptor : MTLAccelerationStructureDescriptor
++ (instancetype)descriptor;
+@property (nullable, strong) id<MTLBuffer> instanceDescriptorBuffer, motionTransformBuffer;
+@property NSUInteger instanceDescriptorBufferOffset, instanceDescriptorStride, instanceCount, instanceDescriptorType;
+@property NSUInteger motionTransformBufferOffset, motionTransformCount;
+@property (nullable, strong) NSArray *instancedAccelerationStructures;
+@end
+@interface MTLMotionKeyframeData : NSObject
++ (instancetype)data;
+@property (nullable, strong) id<MTLBuffer> buffer;
+@property NSUInteger offset;
+@end
+@interface MTLAccelerationStructureTriangleGeometryDescriptor : MTLAccelerationStructureGeometryDescriptor
++ (instancetype)descriptor;
+@property (nullable, strong) id<MTLBuffer> vertexBuffer, indexBuffer, transformationMatrixBuffer;
+@property NSUInteger vertexBufferOffset, vertexStride, vertexFormat, indexBufferOffset, indexType, triangleCount, transformationMatrixBufferOffset;
+@end
+@interface MTLAccelerationStructureBoundingBoxGeometryDescriptor : MTLAccelerationStructureGeometryDescriptor
++ (instancetype)descriptor;
+@property (nullable, strong) id<MTLBuffer> boundingBoxBuffer;
+@property NSUInteger boundingBoxBufferOffset, boundingBoxStride, boundingBoxCount;
+@end
+@interface MTLAccelerationStructureMotionTriangleGeometryDescriptor : MTLAccelerationStructureGeometryDescriptor
++ (instancetype)descriptor;
+@property (copy) NSArray<MTLMotionKeyframeData *> *vertexBuffers;
+@property (nullable, strong) id<MTLBuffer> indexBuffer, transformationMatrixBuffer;
+@property NSUInteger vertexStride, vertexFormat, indexBufferOffset, indexType, triangleCount, transformationMatrixBufferOffset;
+@end
+@interface MTLAccelerationStructureMotionBoundingBoxGeometryDescriptor : MTLAccelerationStructureGeometryDescriptor
++ (instancetype)descriptor;
+@property (copy) NSArray<MTLMotionKeyframeData *> *boundingBoxBuffers;
+@property NSUInteger boundingBoxStride, boundingBoxCount;
+@end
+@interface MTLAccelerationStructureCurveGeometryDescriptor : MTLAccelerationStructureGeometryDescriptor
++ (instancetype)descriptor;
+@property (nullable, strong) id<MTLBuffer> controlPointBuffer, radiusBuffer, indexBuffer;
+@property NSUInteger controlPointBufferOffset, controlPointCount, controlPointStride, controlPointFormat;
+@property NSUInteger radiusBufferOffset, radiusFormat, radiusStride, indexBufferOffset, indexType, segmentCount, segmentControlPointCount;
+@property NSInteger curveType, curveBasis, curveEndCaps;
+@end
+@interface MTLAccelerationStructureMotionCurveGeometryDescriptor : MTLAccelerationStructureGeometryDescriptor
++ (instancetype)descriptor;
+@property (copy) NSArray<MTLMotionKeyframeData *> *controlPointBuffers, *radiusBuffers;
+@property (nullable, strong) id<MTLBuffer> indexBuffer;
+@property NSUInteger controlPointCount, controlPointStride, controlPointFormat;
+@property NSUInteger radiusFormat, radiusStride, indexBufferOffset, indexType, segmentCount, segmentControlPointCount;
+@property NSInteger curveType, curveBasis, curveEndCaps;
+@end
+@interface MTLIntersectionFunctionTableDescriptor : NSObject <NSCopying>
++ (MTLIntersectionFunctionTableDescriptor *)intersectionFunctionTableDescriptor;
+@property NSUInteger functionCount;
+@end
+
 /* ---- captures, which this device does not make ---- */
 
 @interface MTLCaptureDescriptor : NSObject <NSCopying>

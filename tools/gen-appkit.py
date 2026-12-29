@@ -152,7 +152,9 @@ NSAccessibilitySheetCreatedNotification NSAccessibilityUnitsChangedNotification
 NSAccessibilityWindowMovedNotification NSAccessibilityWindowResizedNotification
 NSWindowWillMoveNotification
 NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification NSWorkspaceSessionDidResignActiveNotification
-NSWorkspaceWillPowerOffNotification
+NSWorkspaceWillPowerOffNotification NSWorkspaceDidDeactivateApplicationNotification
+NSScreenColorSpaceDidChangeNotification NSWindowDidChangeScreenProfileNotification NSWindowDidExposeNotification
+NSRuleEditorRowsDidChangeNotification
 NSControlTextDidBeginEditingNotification NSControlTextDidEndEditingNotification
 NSTextDidChangeNotification NSTextDidBeginEditingNotification NSTextDidEndEditingNotification
 NSToolbarWillAddItemNotification NSToolbarDidRemoveItemNotification NSPopoverWillShowNotification
@@ -203,6 +205,12 @@ NSShadowAttributeName NSObliquenessAttributeName NSLigatureAttributeName NSStrik
 """.split()
 
 STRINGS = """
+NSImageCompressionFactor NSImageFallbackBackgroundColor NSImageNameNetwork NSImageNameUserGroup NSCalibratedWhiteColorSpace
+NSWorkspaceLaunchConfigurationArguments NSWorkspaceLaunchConfigurationEnvironment
+NSAccessibilityFocusedUIElementAttribute NSAccessibilityLanguageAttribute NSAccessibilityLayoutAreaRole
+NSDisplayNameBindingOption NSMultipleValuesPlaceholderBindingOption NSNoSelectionPlaceholderBindingOption
+NSNotApplicablePlaceholderBindingOption
+NSVoiceAge NSVoiceGender NSVoiceLocaleIdentifier NSVoiceName NSSpeechPitchBaseProperty
 NSWorkspaceApplicationKey NSValueTransformerBindingOption NSValueTransformerNameBindingOption
 NSContinuouslyUpdatesValueBindingOption NSNullPlaceholderBindingOption
 NSAllowsEditingMultipleValuesSelectionBindingOption NSConditionallySetsEnabledBindingOption
@@ -341,6 +349,20 @@ STRING_VALUES = {
     "NSAboutPanelOptionCredits": "Credits",
     "NSAboutPanelOptionVersion": "Version",
     "NSTextEncodingNameDocumentOption": "TextEncodingName",
+    "NSImageNameNetwork": "NSNetwork",
+    "NSImageNameUserGroup": "NSUserGroup",
+    "NSAccessibilityFocusedUIElementAttribute": "AXFocusedUIElement",
+    "NSAccessibilityLanguageAttribute": "AXLanguage",
+    "NSAccessibilityLayoutAreaRole": "AXLayoutArea",
+    "NSDisplayNameBindingOption": "NSDisplayName",
+    "NSMultipleValuesPlaceholderBindingOption": "NSMultipleValuesPlaceholder",
+    "NSNoSelectionPlaceholderBindingOption": "NSNoSelectionPlaceholder",
+    "NSNotApplicablePlaceholderBindingOption": "NSNotApplicablePlaceholder",
+    "NSVoiceAge": "VoiceAge",
+    "NSVoiceGender": "VoiceGender",
+    "NSVoiceLocaleIdentifier": "VoiceLocaleIdentifier",
+    "NSVoiceName": "VoiceName",
+    "NSSpeechPitchBaseProperty": "pbas",
     "NSTitleBinding": "title",
     "NSHiddenBinding": "hidden",
     "NSMaxValueBinding": "maxValue",

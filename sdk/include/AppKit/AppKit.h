@@ -17,4 +17,7 @@
 #import <AppKit/NSOpenGL.h>
 #import <AppKit/AppKitTextStorage.h>
 #import <AppKit/AppKitViewAnimation.h>
+#import <AppKit/AppKitItems.h>
+#import <AppKit/AppKitRuleEditor.h>
+#import <AppKit/AppKitCollection.h>
 #endif

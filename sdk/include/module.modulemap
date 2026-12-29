@@ -140,6 +140,11 @@ module WebKit [system] {
   export *
 }
 
+module QuickLook [system] {
+  header "QuickLook/QuickLook.h"
+  export *
+}
+
 module QuickLookUI [system] {
   header "QuickLookUI/QuickLookUI.h"
   export *
@@ -167,6 +172,11 @@ module Metal [system] {
 
 module QuartzCore [system] {
   header "QuartzCore/QuartzCore.h"
+  export *
+}
+
+module UniformTypeIdentifiers [system] {
+  header "UniformTypeIdentifiers/UniformTypeIdentifiers.h"
   export *
 }
 

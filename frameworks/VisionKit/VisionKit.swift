@@ -52,6 +52,7 @@ public final class ImageAnalysisOverlayView: NSView {
     public static var dataDetectors: InteractionTypes { return InteractionTypes(rawValue: 4) }
     public static var imageSubject: InteractionTypes { return InteractionTypes(rawValue: 8) }
     public static var visualLookUp: InteractionTypes { return InteractionTypes(rawValue: 16) }
+    public static var automaticTextOnly: InteractionTypes { return InteractionTypes(rawValue: 32) }
   }
   public weak var delegate: (any ImageAnalysisOverlayViewDelegate)?
   public var analysis: ImageAnalysis?
@@ -60,11 +61,17 @@ public final class ImageAnalysisOverlayView: NSView {
   public var activeInteractionTypes: InteractionTypes { return [] }
   public var supplementaryInterfaceContentInsets = NSEdgeInsets()
   public var isSupplementaryInterfaceHidden = false
+  public var selectableItemsHighlighted = false
   public weak var trackingImageView: NSImageView?
   public var hasActiveTextSelection: Bool { return false }
   public var selectedText: String { return "" }
   public var text: String { return "" }
   public func resetSelection() {}
+  public func beginSubjectAnalysisIfNecessary() {}
+  public convenience init(_ delegate: any ImageAnalysisOverlayViewDelegate) {
+    self.init(frame: .zero)
+    self.delegate = delegate
+  }
   /// With nothing to select, the mouse is for the view below.
   public override func hitTest(_ point: NSPoint) -> NSView? { return nil }
 }

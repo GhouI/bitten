@@ -1,23 +1,16 @@
-/* Models, of which none can be loaded: there is nothing here that runs one.
- * Programs that offer machine learning as a choice (browsers do) hear so
- * from the error, and that a CPU is the only device. */
+/* CoreML's models. Nothing here can run one, so loading and compiling fail
+ * and say so; the devices are what a model could be run on, which is the
+ * processor alone. */
 #import <CoreML/CoreML.h>
-#include <dispatch/dispatch.h>
 
-NSString *const MLModelErrorDomain = @"com.apple.CoreML";
+NSErrorDomain const MLModelErrorDomain = @"com.apple.CoreML";
 
-static NSError *cannot(NSURL *url) {
-    NSString *why = [NSString stringWithFormat:@"The model %@ cannot be used: there is nothing here to run models with.", url.lastPathComponent];
-    return [NSError errorWithDomain:MLModelErrorDomain code:MLModelErrorGeneric userInfo:@{NSLocalizedDescriptionKey: why}];
+static NSError *unreadable(NSURL *url) {
+    BOOL there = url.path && [NSFileManager.defaultManager fileExistsAtPath:url.path];
+    NSString *why = there ? @"Models cannot be run on this system." : [NSString stringWithFormat:@"%@ does not exist.", url.path];
+    return [NSError errorWithDomain:MLModelErrorDomain code:there ? MLModelErrorGeneric : MLModelErrorIO userInfo:@{NSLocalizedDescriptionKey : why}];
 }
-static void later(void (^work)(void)) { dispatch_async(dispatch_get_global_queue(0, 0), work); }
-
-@implementation MLCPUComputeDevice
-@end
-@implementation MLGPUComputeDevice
-@end
-@implementation MLNeuralEngineComputeDevice
-@end
+static dispatch_queue_t background(void) { return dispatch_get_global_queue(0, 0); }
 
 @implementation MLModelConfiguration
 - (instancetype)init {
@@ -41,27 +34,35 @@ static void later(void (^work)(void)) { dispatch_async(dispatch_get_global_queue
     return self;
 }
 @end
-
 @implementation MLModel
-+ (NSArray *)availableComputeDevices { return @[[MLCPUComputeDevice new]]; }
 + (instancetype)modelWithContentsOfURL:(NSURL *)url error:(NSError **)error {
-    if (error) *error = cannot(url);
+    return [self modelWithContentsOfURL:url configuration:[MLModelConfiguration new] error:error];
+}
++ (instancetype)modelWithContentsOfURL:(NSURL *)url configuration:(MLModelConfiguration *)c error:(NSError **)error {
+    if (error) *error = unreadable(url);
     return nil;
 }
-+ (instancetype)modelWithContentsOfURL:(NSURL *)url configuration:(MLModelConfiguration *)configuration error:(NSError **)error {
-    return [self modelWithContentsOfURL:url error:error];
-}
-+ (void)loadContentsOfURL:(NSURL *)url configuration:(MLModelConfiguration *)configuration completionHandler:(void (^)(MLModel *, NSError *))handler {
-    later(^{ handler(nil, cannot(url)); });
++ (void)loadContentsOfURL:(NSURL *)url configuration:(MLModelConfiguration *)c completionHandler:(void (^)(MLModel *, NSError *))handler {
+    dispatch_async(background(), ^{ handler(nil, unreadable(url)); });
 }
 + (NSURL *)compileModelAtURL:(NSURL *)url error:(NSError **)error {
-    if (error) *error = cannot(url);
+    if (error) *error = unreadable(url);
     return nil;
 }
-+ (void)compileModelAtURL:(NSURL *)url completionHandler:(void (^)(NSURL *, NSError *))handler { later(^{ handler(nil, cannot(url)); }); }
++ (void)compileModelAtURL:(NSURL *)url completionHandler:(void (^)(NSURL *, NSError *))handler {
+    dispatch_async(background(), ^{ handler(nil, unreadable(url)); });
+}
++ (NSArray *)availableComputeDevices { return @[ [MLCPUComputeDevice new] ]; }
 @end
 @implementation MLComputePlan
-+ (void)loadContentsOfURL:(NSURL *)url configuration:(MLModelConfiguration *)configuration completionHandler:(void (^)(MLComputePlan *, NSError *))handler {
-    later(^{ handler(nil, cannot(url)); });
++ (void)loadContentsOfURL:(NSURL *)url configuration:(MLModelConfiguration *)c completionHandler:(void (^)(MLComputePlan *, NSError *))handler {
+    dispatch_async(background(), ^{ handler(nil, unreadable(url)); });
 }
+@end
+@implementation MLCPUComputeDevice
+@end
+@implementation MLGPUComputeDevice
+@end
+@implementation MLNeuralEngineComputeDevice
+- (NSInteger)totalCoreCount { return 0; }
 @end

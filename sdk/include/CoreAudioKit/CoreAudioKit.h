@@ -1,24 +1,25 @@
-/* CoreAudioKit: views to set an audio unit's parameters with. */
+/* bitten SDK: CoreAudioKit: views made for an audio unit. */
 #ifndef BITTEN_COREAUDIOKIT_H
 #define BITTEN_COREAUDIOKIT_H
 #import <AppKit/AppKit.h>
+#import <CoreAudio/CoreAudioTypes.h>
 
 #pragma clang assume_nonnull begin
 
-typedef struct OpaqueAudioComponentInstance *AudioUnit;
-typedef NS_OPTIONS(NSUInteger, AUGenericViewDisplayFlags) {
-    AUViewTitleDisplayFlag = 1, AUViewPropertiesDisplayFlag = 2, AUViewParametersDisplayFlag = 4,
+typedef struct ComponentInstanceRecord *AudioComponentInstance;
+typedef AudioComponentInstance AudioUnit;
+typedef NS_OPTIONS(UInt32, AUGenericViewDisplayFlags) {
+    AUViewTitleDisplayFlag = 1 << 0, AUViewPropertiesDisplayFlag = 1 << 1, AUViewParametersDisplayFlag = 1 << 2,
 };
-
-/* A row for each of the unit's parameters: its name, a slider, its value. */
 @interface AUGenericView : NSView
-- (instancetype)initWithAudioUnit:(AudioUnit)unit;
-- (instancetype)initWithAudioUnit:(AudioUnit)unit displayFlags:(AUGenericViewDisplayFlags)flags;
 @property (readonly) AudioUnit audioUnit;
-@property BOOL showsExpertParameters;
+@property (nonatomic) BOOL showsExpertParameters;
+- (instancetype)initWithAudioUnit:(AudioUnit)audioUnit;
+- (instancetype)initWithAudioUnit:(AudioUnit)audioUnit displayFlags:(AUGenericViewDisplayFlags)flags;
 @end
-@interface AUPannerView : AUGenericView
-+ (AUPannerView *)AUPannerViewWithAudioUnit:(AudioUnit)unit;
+@interface AUPannerView : NSView
+@property (readonly) AudioUnit audioUnit;
++ (nullable AUPannerView *)AUPannerViewWithAudioUnit:(AudioUnit)audioUnit;
 @end
 
 #pragma clang assume_nonnull end

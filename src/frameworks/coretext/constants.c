@@ -20,6 +20,7 @@ KEY(kCTTypesetterOptionForcedEmbeddingLevel);
 KEY(kCTForegroundColorAttributeName);
 KEY(kCTForegroundColorFromContextAttributeName);
 KEY(kCTKernAttributeName);
+KEY(kCTLanguageAttributeName);
 KEY(kCTParagraphStyleAttributeName);
 KEY(kCTUnderlineStyleAttributeName);
 KEY(kCTUnderlineColorAttributeName);
@@ -76,6 +77,7 @@ Ref ct_ns_color_attribute;
 __attribute__((constructor)) static void ct_keys(void) {
 #define SET(n, v) d_##n = ct_konst(v)
     SET(kCTFontAttributeName, "NSFont");
+    SET(kCTLanguageAttributeName, "NSLanguage");
     SET(kCTForegroundColorAttributeName, "CTForegroundColor");
     SET(kCTForegroundColorFromContextAttributeName, "CTForegroundColorFromContext");
     SET(kCTKernAttributeName, "NSKern");

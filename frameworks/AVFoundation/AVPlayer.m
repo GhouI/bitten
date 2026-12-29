@@ -200,6 +200,11 @@
 }
 - (void)_bn_ended:(AVPlayerItem *)item {
     if (!item || item != self.currentItem || CMTimeCompare(_synchronizer.currentTime, item.duration) < 0) return;
+    if (_rate && _renderer && !_renderer._bn_isPlayedOut) { /* the output takes its sound in pieces */
+        __weak AVPlayer *player = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [player _bn_ended:item]; });
+        return;
+    }
     if (_actionAtItemEnd != AVPlayerActionAtItemEndNone) {
         self.rate = 0;
         [_synchronizer setRate:0 time:item.duration];

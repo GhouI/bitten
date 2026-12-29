@@ -18,9 +18,10 @@ int main(void) {
         CHECK(!AudioComponentInstanceNew(AudioComponentFindNext(NULL, &output), &unit));
         AUGenericView *view = [[AUGenericView alloc] initWithAudioUnit:unit];
         NSUInteger at = [view.subviews indexOfObjectPassingTest:^(NSView *v, NSUInteger i, BOOL *stop) { return [v isKindOfClass:[NSSlider class]]; }];
-        CHECK(view.audioUnit == unit && at != NSNotFound && view.subviews.count == 3);
+        CHECK(view.audioUnit == unit && at != NSNotFound && view.subviews.count == 4);
         NSSlider *slider = (NSSlider *)view.subviews[at];
         NSTextField *name = (NSTextField *)view.subviews[at - 2], *value = (NSTextField *)view.subviews[at - 1];
+        CHECK(((NSTextField *)view.subviews[0]).stringValue.length && at == 3); // the unit's own name first
         CHECK([name.stringValue isEqual:@"volume"] && value.floatValue == 1 && slider.floatValue == 1 && NSContainsRect(view.bounds, slider.frame));
         slider.floatValue = 0.25;
         [slider sendAction:slider.action to:slider.target];

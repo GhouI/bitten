@@ -52,9 +52,15 @@ enum cf_type {
     CF_CG_PATTERN, CF_CG_FUNCTION, CF_CG_SHADING,
     CF_BINARY_HEAP,
     CF_FILE_SECURITY, CF_STRING_TOKENIZER,
+    CF_CG_PDF_DOCUMENT, CF_CG_PDF_PAGE,
+    CF_CG_LAYER, CF_MACH_PORT,
+    /* HIServices accessibility (carbon/ax.c), and CFHost (network/host.c) */
+    CF_AX_ELEMENT, CF_AX_VALUE, CF_AX_MARKER, CF_AX_MARKER_RANGE, CF_AX_OBSERVER, CF_HOST,
     /* Security's keys, identities, keychains, searches and access lists */
     CF_SEC_KEY, CF_SEC_IDENTITY, CF_SEC_KEYCHAIN, CF_SEC_KEYCHAIN_SEARCH, CF_SEC_IDENTITY_SEARCH, CF_SEC_POLICY_SEARCH,
     CF_SEC_ACL, CF_SEC_TRUSTED_APPLICATION,
+    /* DiskArbitration */
+    CF_DA_SESSION, CF_DA_DISK, CF_DA_DISSENTER,
     CF_TYPE_COUNT
 };
 _Static_assert(CF_TYPE_COUNT <= 128, "CF_TYPE_MAX");

@@ -1,53 +1,10 @@
-/* CoreGraphics: the window server's side: window lists, window levels, the
- * session and spaces. There is no window server: the window list is empty and
- * other programs' windows cannot be read. */
+/* CoreGraphics: the window server's side: window levels, the session and
+ * spaces. There is no window server; the program's own windows are in
+ * windowlist.c. */
 #include "cg.h"
 
 struct cf_string *d___CFStringMakeConstantString(const char *bytes);
 typedef const void *CFArrayRef;
-
-#define KEY(name)                                                                \
-    static const void *d_##name;                                                 \
-    DX_EXPORT("_" #name, &d_##name)
-KEY(kCGWindowNumber);
-KEY(kCGWindowStoreType);
-KEY(kCGWindowLayer);
-KEY(kCGWindowBounds);
-KEY(kCGWindowSharingState);
-KEY(kCGWindowAlpha);
-KEY(kCGWindowOwnerPID);
-KEY(kCGWindowMemoryUsage);
-KEY(kCGWindowOwnerName);
-KEY(kCGWindowName);
-KEY(kCGWindowIsOnscreen);
-KEY(kCGWindowBackingLocationVideoMemory);
-
-__attribute__((constructor)) static void window_keys(void) {
-#define SET(n, v) d_##n = d___CFStringMakeConstantString(v)
-    SET(kCGWindowNumber, "kCGWindowNumber");
-    SET(kCGWindowStoreType, "kCGWindowStoreType");
-    SET(kCGWindowLayer, "kCGWindowLayer");
-    SET(kCGWindowBounds, "kCGWindowBounds");
-    SET(kCGWindowSharingState, "kCGWindowSharingState");
-    SET(kCGWindowAlpha, "kCGWindowAlpha");
-    SET(kCGWindowOwnerPID, "kCGWindowOwnerPID");
-    SET(kCGWindowMemoryUsage, "kCGWindowMemoryUsage");
-    SET(kCGWindowOwnerName, "kCGWindowOwnerName");
-    SET(kCGWindowName, "kCGWindowName");
-    SET(kCGWindowIsOnscreen, "kCGWindowIsOnscreen");
-    SET(kCGWindowBackingLocationVideoMemory, "kCGWindowBackingLocationVideoMemory");
-#undef SET
-}
-
-static CFArrayRef d_CGWindowListCopyWindowInfo(uint32_t option, uint32_t relativeTo) {
-    return d_CFArrayCreate(NULL, NULL, 0, dx_registry_lookup("_kCFTypeArrayCallBacks"));
-}
-DX_FN(CGWindowListCopyWindowInfo);
-
-static CFArrayRef d_CGWindowListCreate(uint32_t option, uint32_t relativeTo) {
-    return d_CFArrayCreate(NULL, NULL, 0, NULL);
-}
-DX_FN(CGWindowListCreate);
 
 static int32_t d_CGWindowLevelForKey(int32_t key) {
     switch (key) {
@@ -74,6 +31,19 @@ static struct cf_dict *d_CGSessionCopyCurrentDictionary(void) {
 DX_FN(CGSessionCopyCurrentDictionary);
 static uint32_t d_CGSMainConnectionID(void) { return 1; }
 DX_FN(CGSMainConnectionID);
+DX_EXPORT("__CGSDefaultConnection", d_CGSMainConnectionID);
+/* One of this program's windows, through AppKit; there are no others. */
+static int32_t d_CGSSetWindowAlpha(uint32_t cid, uint32_t wid, float alpha) {
+    void *(*class_named)(const char *) = dx_registry_lookup("_objc_getClass");
+    void *(*selector)(const char *) = dx_registry_lookup("_sel_registerName");
+    void *send = dx_registry_lookup("_objc_msgSend"), *application = class_named("NSApplication");
+    void *app = application ? ((void *(*)(void *, void *))send)(application, selector("sharedApplication")) : NULL;
+    void *window = app ? ((void *(*)(void *, void *, long))send)(app, selector("windowWithWindowNumber:"), wid) : NULL;
+    if (!window) return 1001;                         /* kCGErrorIllegalArgument */
+    ((void (*)(void *, void *, double))send)(window, selector("setAlphaValue:"), alpha);
+    return 0;
+}
+DX_FN(CGSSetWindowAlpha);
 static int32_t d_CGSSetWindowBackgroundBlurRadius(uint32_t cid, uint32_t wid, int radius) {
     (void)cid; (void)wid; (void)radius; return 0;
 }
@@ -150,14 +120,3 @@ static uint32_t d_SLSWindowIteratorGetParentID(const void *it) { (void)it; retur
 DX_FN(SLSWindowIteratorGetParentID);
 static uint32_t d_SLSWindowIteratorGetWindowID(const void *it) { (void)it; return 0; }
 DX_FN(SLSWindowIteratorGetWindowID);
-static CFArrayRef d_CGWindowListCreateDescriptionFromArray(CFArrayRef arr) {
-    (void)arr;
-    return d_CFArrayCreate(NULL, NULL, 0, dx_registry_lookup("_kCFTypeArrayCallBacks"));
-}
-DX_FN(CGWindowListCreateDescriptionFromArray);
-/* Other programs' windows cannot be read. */
-static void *d_CGWindowListCreateImage(CGRect bounds, uint32_t which, uint32_t window, uint32_t options) {
-    (void)bounds; (void)which; (void)window; (void)options;
-    return NULL;
-}
-DX_FN(CGWindowListCreateImage);

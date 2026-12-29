@@ -38,17 +38,58 @@ struct ttf {
     int weight;                     /* usWeightClass, 100..900 */
     bool italic, monospace;
     char family[96], style[64], full[160], postscript[96];
+    struct cff *cff;                /* the outlines, when they are not in glyf */
 };
 
 struct ttf *ttf_open(const char *path, int index);   /* NULL when not a TrueType font */
 struct ttf *ttf_open_data(const void *bytes, size_t size, int index);   /* copies the bytes */
+struct ttf *ttf_open_embedded(const void *bytes, size_t size);   /* and need not have names or a cmap */
 void ttf_close(struct ttf *f);
 uint16_t ttf_glyph(const struct ttf *f, uint32_t codepoint);
+uint32_t ttf_cmap_for(const struct ttf *f, int platform, int encoding);  /* a subtable, for ttf_glyph_in, or 0 */
+uint16_t ttf_glyph_in(const struct ttf *f, uint32_t subtable, uint32_t code);
 int ttf_advance(const struct ttf *f, uint16_t glyph);
 /* The outline in font units, transformed by t (may be NULL), appended to p. */
 void ttf_outline(const struct ttf *f, uint16_t glyph, const CGAffineTransform *t, struct cg_path *p);
 bool ttf_glyph_box(const struct ttf *f, uint16_t glyph, int box[4]);   /* xmin ymin xmax ymax */
 const uint8_t *ttf_table(const struct ttf *f, uint32_t tag, uint32_t *length);
+
+/* ---- CFF (cff.c) and Type 1 (type1.c) fonts ------------------------------
+ * Outlines are in the font's own units; the matrix takes them to an em of 1.
+ * A CFF font only borrows its bytes. */
+
+struct cff *cff_open(const uint8_t *data, size_t size);
+void cff_close(struct cff *f);
+int cff_glyph_count(const struct cff *f);
+bool cff_is_cid(const struct cff *f);
+CGAffineTransform cff_matrix(const struct cff *f);
+uint16_t cff_cid(const struct cff *f, uint16_t glyph);
+uint16_t cff_glyph_for_cid(const struct cff *f, uint32_t cid);
+uint16_t cff_glyph_for_name(const struct cff *f, const char *name);
+uint16_t cff_glyph_for_code(const struct cff *f, int code);
+void cff_outline(const struct cff *f, uint16_t glyph, const CGAffineTransform *t, struct cg_path *path);
+
+/* In a copy of the font's bytes, makes the glyphs whose bit is not set draw
+ * nothing. */
+void cff_blank(const struct cff *f, const uint8_t *used, uint8_t *copy);
+
+struct type1 *type1_open(const uint8_t *data, size_t size);
+void type1_close(struct type1 *f);
+CGAffineTransform type1_matrix(const struct type1 *f);
+int type1_glyph_for_name(const struct type1 *f, const char *name);          /* -1 for none */
+const char *type1_name_for_code(const struct type1 *f, int code);
+double type1_advance(const struct type1 *f, int glyph);
+void type1_outline(const struct type1 *f, int glyph, const CGAffineTransform *t, struct cg_path *path);
+
+/* ---- glyph names (glyph_names.c) --------------------------------------- */
+
+enum ct_encoding { CT_STANDARD_ENCODING, CT_WINDOWS_ENCODING, CT_MAC_ENCODING, CT_SYMBOL_ENCODING };
+const char *ct_encoding_name(enum ct_encoding e, int code);
+const char *ct_standard_name(int code);
+uint32_t ct_name_unicode(const char *name);
+const char *ct_unicode_name(uint32_t c);
+extern const char *cff_standard_strings[391];
+uint16_t ct_glyph_with_name(const struct ttf *f, const char *name);         /* by its post table (cgfont.c) */
 
 /* ---- the fonts on the system (fonts.c) -------------------------------- */
 
