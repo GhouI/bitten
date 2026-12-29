@@ -1671,6 +1671,9 @@ typedef struct {
 @property (class, readonly) BOOL supportsSecureCoding;
 @end
 
+@interface NSAttributedString (Coding) <NSSecureCoding>
+@end
+
 @interface NSIndexPath : NSObject <NSCopying, NSSecureCoding>
 + (instancetype)indexPathWithIndex:(NSUInteger)index;
 + (instancetype)indexPathWithIndexes:(const NSUInteger *_Nullable)indexes length:(NSUInteger)length;
