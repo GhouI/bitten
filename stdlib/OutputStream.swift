@@ -54,6 +54,23 @@ extension String: CustomStringConvertible, LosslessStringConvertible {
   public init(_ description: String) { self = description }
 }
 
+@_silgen_name("bitten_read_line")
+internal func _bitten_read_line(_ length: inout Int) -> UnsafeMutablePointer<UInt8>?
+@_silgen_name("free")
+internal func _bitten_free(_ p: UnsafeMutablePointer<UInt8>)
+
+/// A line of standard input, or nil at its end. The line's end is "\n" or "\r\n".
+public func readLine(strippingNewline: Bool = true) -> String? {
+  var length = 0
+  guard let line = _bitten_read_line(&length) else { return nil }
+  defer { _bitten_free(line) }
+  if strippingNewline && length > 0 && line[length - 1] == 10 {
+    length -= 1
+    if length > 0 && line[length - 1] == 13 { length -= 1 }
+  }
+  return String(decoding: UnsafeBufferPointer(start: line, count: length), as: UTF8.self)
+}
+
 /// Standard output, written with write(2).
 internal struct _Stdout: TextOutputStream {
   internal init() {}

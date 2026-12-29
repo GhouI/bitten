@@ -103,10 +103,11 @@ static sw_executor d_swift_bitten_genericExecutor(void) { return (sw_executor){0
 DX_FN(swift_bitten_genericExecutor);
 
 /* ---- running jobs ------------------------------------------------------------------------------ */
-void sw_run_job(sw_job *job, sw_executor e) {
+static void run_job(sw_job *job, sw_executor e, sw_executor task_executor) {
     sw_task *prev_task = sw_cur_task;
-    sw_executor prev_exec = sw_cur_exec;
+    sw_executor prev_exec = sw_cur_exec, prev_task_exec = sw_cur_task_exec;
     sw_cur_exec = e;
+    sw_cur_task_exec = task_executor;
     if ((job->flags & 0xff) == SW_JOB_KIND_TASK) {
         sw_task *t = (sw_task *)job;
         sw_cur_task = t;
@@ -118,17 +119,18 @@ void sw_run_job(sw_job *job, sw_executor e) {
     }
     sw_cur_task = prev_task;
     sw_cur_exec = prev_exec;
+    sw_cur_task_exec = prev_task_exec;
 }
+void sw_run_job(sw_job *job, sw_executor e) { run_job(job, e, (sw_executor){0, 0}); }
 
 static void d_swift_job_run(sw_job *job, sw_executor e) { sw_run_job(job, e); }
 DX_FN(swift_job_run);
-/* Task executors are not modelled: the job runs as on its serial executor. */
 static void d_swift_job_run_on_task_executor(sw_job *job, sw_executor te) {
-    sw_run_job(job, (sw_executor){0, 0});
+    run_job(job, (sw_executor){0, 0}, te);
 }
 DX_FN(swift_job_run_on_task_executor);
 static void d_swift_job_run_on_serial_and_task_executor(sw_job *job, sw_executor se, sw_executor te) {
-    sw_run_job(job, se);
+    run_job(job, se, te);
 }
 DX_FN(swift_job_run_on_serial_and_task_executor);
 
@@ -266,8 +268,18 @@ static void enqueue_custom(sw_job *job, sw_executor e) {
     fn(job, e.identity, object_type(e.identity), (const void *)(e.impl & ~(uintptr_t)SW_EXEC_KIND_MASK));
 }
 
+static void enqueue_on_task_executor(sw_job *job, sw_executor te) {
+    static enqueue_on_fn fn;
+    if (!fn) fn = swift_helper("__swift_task_enqueueOnTaskExecutor");
+    fn(job, te.identity, object_type(te.identity), (const void *)(te.impl & ~(uintptr_t)SW_EXEC_KIND_MASK));
+}
+
 void sw_enqueue(sw_job *job, sw_executor e) {
-    if (!e.identity) sw_enqueue_global(job);
+    /* Default actors stay on the global queues whatever a task prefers. */
+    sw_executor te = {0, 0};
+    if (!e.identity && (job->flags & 0xff) == SW_JOB_KIND_TASK) te = ((sw_task *)job)->task_executor;
+    if (te.identity) enqueue_on_task_executor(job, te);
+    else if (!e.identity) sw_enqueue_global(job);
     else if (!e.impl) actor_enqueue(e.identity, job);
     else if (sw_executor_is_main(e)) enqueue_main(job);
     else enqueue_custom(job, e);

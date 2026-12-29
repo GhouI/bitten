@@ -146,7 +146,37 @@ internal func taskCreateFlags(priority: TaskPriority?, isChildTask: Bool, copyTa
   return bits
 }
 
+@_silgen_name("swift_task_getCurrentTaskName")
+internal func _currentTaskName() -> UnsafePointer<CChar>?
+
+extension Task where Success == Never, Failure == Never {
+  /// The name the current task was made with.
+  public static var name: String? { return _currentTaskName().map { String(cString: $0) } }
+}
+
 extension Task where Failure == Never {
+  /// A named task, whose work off any actor runs on `taskExecutor`.
+  @discardableResult
+  @_alwaysEmitIntoClient
+  public init(name: String?, executorPreference taskExecutor: (any TaskExecutor)?, priority: TaskPriority? = nil,
+              operation: sending @escaping @isolated(any) () async -> Success) {
+    let flags = taskCreateFlags(priority: priority, isChildTask: false, copyTaskLocals: true,
+                                inheritContext: true, enqueueJob: true,
+                                addPendingGroupTaskUnconditionally: false,
+                                isDiscardingTask: false, isSynchronousStart: false)
+    let executor = Builtin.extractFunctionIsolation(operation)?.unownedExecutor.executor
+    guard let name = name else {
+      let (task, _) = Builtin.createTask(flags: flags, initialSerialExecutor: executor,
+                                         initialTaskExecutorConsuming: taskExecutor, operation: operation)
+      self._task = task
+      return
+    }
+    self._task = name.withCString { bytes in
+      Builtin.createTask(flags: flags, initialSerialExecutor: executor,
+                         initialTaskExecutorConsuming: taskExecutor, taskName: bytes._rawValue, operation: operation).0
+    }
+  }
+
   @discardableResult
   @_alwaysEmitIntoClient
   public init(priority: TaskPriority? = nil,
