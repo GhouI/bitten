@@ -4,9 +4,16 @@
  * bundle is the .app around the running executable. */
 #import "FoundationInternal.h"
 #import "NSBundleSystem.h"
+#include <dlfcn.h>
+#include <limits.h>
+#include <objc/runtime.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 
 int _NSGetExecutablePath(char *buf, uint32_t *size);
+
+NSString *const NSBundleDidLoadNotification = @"NSBundleDidLoadNotification";
+NSString *const NSLoadedClasses = @"NSLoadedClasses";
 
 static NSMutableDictionary<NSString *, NSBundle *> *bundles_by_path;
 
@@ -401,14 +408,97 @@ static BOOL is_ascii_digits(NSString *s) {
     NSString *p = [self pathForAuxiliaryExecutable:name];
     return p ? [NSURL fileURLWithPath:p] : nil;
 }
-- (Class)principalClass {
-    NSString *name = self.infoDictionary[@"NSPrincipalClass"];
-    return name ? NSClassFromString(name) : nil;
+/* ---- code ---- */
+
+/* The file dlopen takes for this bundle's code. macOS's own frameworks have none on disk. */
+- (NSString *)_binary {
+    NSString *path = self.executablePath;
+    if (path || !bn_system_framework_info(_path)) return path;
+    return [_path stringByAppendingPathComponent:_path.lastPathComponent.stringByDeletingPathExtension];
 }
-- (BOOL)load { return YES; }
-- (BOOL)isLoaded { return YES; }
-- (BOOL)loadAndReturnError:(NSError **)error { return YES; }
+/* Two bundles may export the same name, so a bundle's handle finds its own
+ * symbols only. The system's frameworks re-export each other's. */
+- (void *)_handle:(int)mode {
+    NSString *binary = _main ? nil : [self _binary];
+    if (_main) return RTLD_DEFAULT;
+    return binary ? dlopen(binary.fileSystemRepresentation, mode | RTLD_LAZY | (bn_system_framework_info(_path) ? 0 : RTLD_FIRST)) : NULL;
+}
+/* For CFBundleGetFunctionPointerForName, which loads the bundle first. */
+- (void *)_bn_symbol:(const char *)name {
+    if (![self load]) return NULL;
+    void *handle = [self _handle:RTLD_NOLOAD];
+    return handle ? dlsym(handle, name) : NULL;
+}
+- (NSArray<NSNumber *> *)executableArchitectures {
+    NSString *binary = self.executablePath;
+    NSData *head = binary ? [[NSFileHandle fileHandleForReadingAtPath:binary] readDataOfLength:4096] : nil;
+    const uint32_t *words = head.bytes;
+    NSUInteger count = head.length / 4;
+    if (count < 2) return nil;
+    if (words[0] == 0xfeedfacf || words[0] == 0xfeedface) return @[ @(words[1]) ];
+    BOOL wide = words[0] == 0xbfbafeca;
+    if (!wide && words[0] != 0xbebafeca) return nil;
+    NSMutableArray *found = [NSMutableArray array];
+    for (NSUInteger i = 0, at = 2; i < __builtin_bswap32(words[1]) && at < count; i++, at += wide ? 8 : 5)
+        [found addObject:@(__builtin_bswap32(words[at]))];
+    return found;
+}
+- (BOOL)preflightAndReturnError:(NSError **)error {
+    if (error) *error = nil;
+    if (self.isLoaded) return YES;
+    NSString *binary = [self _binary];
+    NSInteger code = !binary ? NSFileNoSuchFileError : 0;
+    if (binary && self.executablePath) {
+        NSArray *kinds = self.executableArchitectures;
+        if (!kinds) code = NSExecutableNotLoadableError;
+        else if (![kinds containsObject:@(NSBundleExecutableArchitectureX86_64)]) code = NSExecutableArchitectureMismatchError;
+    }
+    if (code && error) *error = [self _loadError:code reason:nil];
+    return !code;
+}
+- (NSError *)_loadError:(NSInteger)code reason:(NSString *)reason {
+    NSMutableDictionary *info = [@{NSFilePathErrorKey: self.executablePath ?: _path, @"NSBundlePath": _path} mutableCopy];
+    info[NSLocalizedDescriptionKey] = [NSString stringWithFormat:@"The bundle “%@” couldn’t be loaded%@.", _path.lastPathComponent,
+                                       code == NSFileNoSuchFileError ? @" because its executable couldn’t be located" : @""];
+    if (reason) info[@"NSDebugDescription"] = reason;
+    return [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:info];
+}
+- (BOOL)isLoaded { return _main || [self _handle:RTLD_NOLOAD] != NULL; }
+- (NSArray<NSString *> *)_classNames {
+    NSString *binary = [self _binary];
+    char real[PATH_MAX];
+    unsigned count = 0;
+    const char **names = binary && realpath(binary.fileSystemRepresentation, real) ? objc_copyClassNamesForImage(real, &count) : NULL;
+    NSMutableArray *found = [NSMutableArray array];
+    for (unsigned i = 0; i < count; i++) [found addObject:@(names[i])];
+    free(names);
+    return found;
+}
+- (BOOL)load { return [self loadAndReturnError:NULL]; }
+- (BOOL)loadAndReturnError:(NSError **)error {
+    if (![self preflightAndReturnError:error]) return NO;
+    if (self.isLoaded) return YES;
+    if (![self _handle:0]) {
+        const char *why = dlerror();
+        if (error) *error = [self _loadError:NSExecutableLoadError reason:why ? @(why) : nil];
+        return NO;
+    }
+    [NSNotificationCenter.defaultCenter postNotificationName:NSBundleDidLoadNotification object:self
+                                                    userInfo:@{NSLoadedClasses: [self _classNames]}];
+    return YES;
+}
+/* Code is never unmapped, as on macOS where any Objective-C is in it. */
 - (BOOL)unload { return NO; }
+- (Class)principalClass {
+    if (![self load]) return Nil;
+    NSString *name = self.infoDictionary[@"NSPrincipalClass"];
+    return NSClassFromString(name.length ? name : [self _classNames].firstObject);
+}
+- (Class)classNamed:(NSString *)name {
+    if (![self load]) return Nil;
+    Class found = NSClassFromString(name);
+    return found && ([[self _classNames] containsObject:name] || bn_system_framework_info(_path)) ? found : Nil;
+}
 
 /* ---- resources ---- */
 
@@ -518,7 +608,7 @@ static BOOL is_ascii_digits(NSString *s) {
     if ([s isKindOfClass:[NSString class]]) return s;
     return value.length ? value : key;
 }
-- (NSString *)description { return [NSString stringWithFormat:@"NSBundle <%@>%@", _path, _main ? @" (loaded)" : @""]; }
+- (NSString *)description { return [NSString stringWithFormat:@"NSBundle <%@>%@", _path, self.isLoaded ? @" (loaded)" : @" (not yet loaded)"]; }
 @end
 
 CFArrayRef CFBundleCopyLocalizationsForPreferences(CFArrayRef localizations, CFArrayRef preferences) {

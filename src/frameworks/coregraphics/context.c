@@ -4,8 +4,7 @@
  * filling, stroking, clipping, images, gradients and transparency layers,
  * drawn by the rasterizer in raster.c.
  *
- * Not drawn: shadows (the state is kept, the shadow is not painted) and
- * blend modes other than normal, copy and clear (drawn as normal). Text
+ * Not drawn: shadows (the state is kept, the shadow is not painted). Text
  * state is kept here for CoreText to use. */
 #include <string.h>
 
@@ -13,7 +12,7 @@
 
 /* ---- the object ------------------------------------------------------------------ */
 
-static void gstate_free(struct gstate *g) {
+void cg_gstate_free(struct gstate *g) {
     free(g->dashes);
     cg_mask_release(g->clip);
     cg_release(g->fill_space);
@@ -26,6 +25,7 @@ static void gstate_free(struct gstate *g) {
 
 static void context_destroy(void *o) {
     struct cg_context *c = o;
+    if (c->pdf) pdf_out_close(c), pdf_out_free(c->pdf);
     while (c->layers) {
         struct layer *l = c->layers;
         c->layers = l->next;
@@ -35,7 +35,7 @@ static void context_destroy(void *o) {
     while (c->gs) {
         struct gstate *g = c->gs;
         c->gs = g->next;
-        gstate_free(g);
+        cg_gstate_free(g);
     }
     cg_release(c->path);
     cg_release(c->space);
@@ -44,7 +44,7 @@ static void context_destroy(void *o) {
 }
 static const struct cf_ops context_ops = {context_destroy, NULL, NULL, NULL};
 
-static struct gstate *gstate_new(void) {
+struct gstate *cg_gstate_new(void) {
     struct gstate *g = calloc(1, sizeof *g);
     if (!g) return NULL;
     g->ctm = CG_IDENTITY;
@@ -83,10 +83,10 @@ static struct gstate *gstate_copy(const struct gstate *s) {
     return g;
 }
 
-static struct cg_context *context_new(void) {
+struct cg_context *cg_context_new(void) {
     struct cg_context *c = cf_alloc(NULL, sizeof *c, CF_CG_CONTEXT, &context_ops);
     if (!c) return NULL;
-    c->gs = gstate_new();
+    c->gs = cg_gstate_new();
     c->path = cg_path_new();
     c->target = &c->bitmap;
     if (!c->gs || !c->path) { cg_release(c); return NULL; }
@@ -115,7 +115,7 @@ CGContextRef cg_bitmap_context(void *data, size_t w, size_t h, size_t bpc, size_
     size_t min_row = w * (size_t)f.bytes;
     if (bpr == 0) bpr = (min_row + 15) & ~(size_t)15;
     if (bpr < min_row) return NULL;
-    struct cg_context *c = context_new();
+    struct cg_context *c = cg_context_new();
     if (!c) return NULL;
     if (!data) {
         data = calloc(h ? h : 1, bpr);
@@ -184,14 +184,16 @@ void d_CGContextSaveGState(CGContextRef c) {
     if (!g) return;
     g->next = c->gs;
     c->gs = g;
+    if (c->pdf) pdf_out_saved(c);
 }
 DX_FN(CGContextSaveGState);
 
 void d_CGContextRestoreGState(CGContextRef c) {
     if (!c || !c->gs->next) return;
+    if (c->pdf) pdf_out_restoring(c);
     struct gstate *g = c->gs;
     c->gs = g->next;
-    gstate_free(g);
+    cg_gstate_free(g);
 }
 DX_FN(CGContextRestoreGState);
 
@@ -352,7 +354,7 @@ DX_FN(CGContextGetInterpolationQuality);
 static void d_CGContextSetRenderingIntent(CGContextRef c, int intent) {}
 DX_FN(CGContextSetRenderingIntent);
 
-static void d_CGContextSetLineDash(CGContextRef c, CGFloat phase, const CGFloat *lengths, size_t count) {
+void d_CGContextSetLineDash(CGContextRef c, CGFloat phase, const CGFloat *lengths, size_t count) {
     if (!c) return;
     free(c->gs->dashes);
     c->gs->dashes = NULL;

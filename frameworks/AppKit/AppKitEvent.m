@@ -210,10 +210,8 @@ NSUInteger bn_pressed_buttons;
 + (NSTimeInterval)doubleClickInterval { return 0.4; }
 + (NSTimeInterval)keyRepeatDelay { return 0.5; }
 + (NSTimeInterval)keyRepeatInterval { return 0.05; }
-+ (NSEvent *)eventWithCGEvent:(CGEventRef)event { return nil; }
 + (void)startPeriodicEventsAfterDelay:(NSTimeInterval)delay withPeriod:(NSTimeInterval)period {}
 + (void)stopPeriodicEvents {}
-- (CGEventRef)CGEvent { return NULL; }
 - (NSInteger)eventNumber { return 0; }
 - (float)pressure {
     switch (self.type) {

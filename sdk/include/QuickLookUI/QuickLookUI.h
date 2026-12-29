@@ -1,6 +1,5 @@
-/* QuickLookUI's preview panel: a real (empty) panel. bitten has no
- * QuickLook generators, so the panel shows the current item's title only;
- * data sources and delegates are asked as on macOS. */
+/* QuickLookUI's preview panel. It shows what a QuickLook generator makes of
+ * the current item, and pictures, text and web pages by itself. */
 #ifndef BITTEN_QUICKLOOKUI_H
 #define BITTEN_QUICKLOOKUI_H
 #import <AppKit/AppKit.h>
@@ -11,6 +10,9 @@
 @property (nullable, readonly) NSURL *previewItemURL;
 @optional
 @property (nullable, readonly) NSString *previewItemTitle;
+@end
+
+@interface NSURL (QLPreviewConvenienceAdditions) <QLPreviewItem>
 @end
 
 @class QLPreviewPanel;

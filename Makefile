@@ -165,9 +165,9 @@ $(APPKIT): $(APPKIT_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
 # NAME.framework/Versions/A/NAME. QuartzCore's Swift overlay
 # (frameworks/QuartzCore/swift) is with the Swift libraries above Foundation.
 # MEDIA_FWS are the ones tests/media links.
-MEDIA_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLookUI QuickLookThumbnailing Quartz MediaPlayer AVFoundation StoreKit JavaScriptCore ScriptingBridge CoreWLAN \
-    OpenDirectory CryptoTokenKit ServiceManagement CoreBluetooth CoreHaptics GameController \
-    ImageCaptureCore IOBluetooth AuthenticationServices SafariServices Vision CoreML CoreAudioKit
+MEDIA_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLook QuickLookUI QuickLookThumbnailing Quartz MediaPlayer AVFoundation StoreKit JavaScriptCore ScriptingBridge \
+             CoreAudioKit CoreML Vision CoreWLAN OpenDirectory CryptoTokenKit ServiceManagement CoreBluetooth CoreHaptics GameController \
+             ImageCaptureCore IOBluetooth AuthenticationServices SafariServices
 # SERVICE_FWS are the ones tests/services links.
 SERVICE_FWS := LocalAuthentication SecurityInterface
 OBJC_FWS := UserNotifications Metal QuartzCore $(MEDIA_FWS) $(SERVICE_FWS)
@@ -180,8 +180,11 @@ OBJC_FW_DEPS_Metal := $(wildcard src/frameworks/metal/render.h tools/metal/*.h)
 # What else one links (WebKit's views are AppKit views).
 OBJC_FW_EXTRA_WebKit = $(APPKIT)
 OBJC_FW_EXTRA_CoreAudioKit = $(APPKIT)
-OBJC_FW_EXTRA_QuickLookUI = $(APPKIT)
-OBJC_FW_EXTRA_QuickLookThumbnailing = $(APPKIT)
+OBJC_FW_EXTRA_QuickLook = $(APPKIT)
+OBJC_FW_EXTRA_QuickLookUI = $(APPKIT) $(call objc_fw_lib,QuickLook)
+OBJC_FW_EXTRA_QuickLookThumbnailing = $(APPKIT) $(call objc_fw_lib,QuickLook)
+OBJC_FW_DEPS_QuickLookUI = frameworks/QuickLook/QLHost.h
+OBJC_FW_DEPS_QuickLookThumbnailing = frameworks/QuickLook/QLHost.h
 OBJC_FW_EXTRA_MediaPlayer = $(APPKIT)
 OBJC_FW_EXTRA_SecurityInterface = $(APPKIT)
 OBJC_FW_EXTRA_AVFoundation = $(call objc_fw_lib,AVFAudio) $(call objc_fw_lib,QuartzCore)
@@ -632,12 +635,16 @@ check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(T
 	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS))
 
 # Each builds Mach-O files of its own and runs them.
-LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries
+LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries check-heard check-plugins
 check-export-trie: SCRIPT := export_trie.py
 check-dlopen: SCRIPT := dlopen_paths.py
 check-classic-relocs: SCRIPT := classic_relocs.py
 check-secure-transport: SCRIPT := secure_transport.py
 check-host-libraries: SCRIPT := host_libraries.py
+check-heard: SCRIPT := heard.py
+check-plugins: SCRIPT := plugins.py
+check-plugins: $(FRAMEWORKS)
+check-heard: $(BUILD)/tests/media/avfoundation_sound
 $(LOADER_CHECKS): $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
 	python3 tests/loader/$(SCRIPT) $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
 

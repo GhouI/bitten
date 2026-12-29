@@ -205,7 +205,9 @@ runtime tests in `tests/swift` use builtins without a standard library;
 SwiftUI hosts its view graph in AppKit (`frameworks/SwiftUI/Host.swift`).
 AppKit lays out the view tree and draws it into a CoreGraphics bitmap per
 window (`AppKitDrawing.m` and `AppKitWindowDisplay.m` in
-`frameworks/AppKit`). CoreText draws from host font files; ImageIO reads PNG and JPEG. Named images can also come from
+`frameworks/AppKit`). CoreText draws from host font files; ImageIO reads PNG and JPEG. CoreGraphics
+reads and draws PDF pages, and a context can write a PDF instead of pixels
+(`pdf*.c` in `src/frameworks/coregraphics`). Named images can also come from
 a bundle's `Assets.car`: `AppKitAssets.m` reads bitmap renditions,
 including LZFSE, deepmap2 and atlas slices. It does not draw PDF or SVG
 vector renditions from the catalog.

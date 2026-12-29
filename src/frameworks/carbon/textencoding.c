@@ -171,3 +171,30 @@ static OSStatus d_LocaleRefGetPartString(void *locale, uint32_t mask, CFIndex ro
     return noErr;
 }
 DX_FN(LocaleRefGetPartString);
+
+/* The Script Manager's numbers for a locale's language and region, as far as
+ * they are known here. */
+static OSStatus d_LocaleStringToLangAndRegionCodes(const char *name, int16_t *language, int16_t *region) {
+    static const struct { char name[8]; int16_t code; } languages[] = {
+        {"en", 0}, {"fr", 1}, {"de", 2}, {"it", 3}, {"nl", 4}, {"sv", 5}, {"es", 6}, {"da", 7}, {"pt", 8}, {"no", 9}, {"nb", 9}, {"he", 10}, {"ja", 11},
+        {"ar", 12}, {"fi", 13}, {"el", 14}, {"is", 15}, {"mt", 16}, {"tr", 17}, {"hr", 18}, {"zh_TW", 19}, {"zh", 33}, {"ur", 20}, {"hi", 21}, {"th", 22}, {"ko", 23},
+        {"lt", 24}, {"pl", 25}, {"hu", 26}, {"et", 27}, {"lv", 28}, {"fa", 31}, {"ru", 32}, {"ga", 35}, {"sq", 36}, {"ro", 37}, {"cs", 38}, {"sk", 39}, {"sl", 40},
+        {"sr", 42}, {"mk", 43}, {"bg", 44}, {"uk", 45}};
+    static const struct { char name[8]; int16_t code; } regions[] = {
+        {"en_US", 0}, {"fr_FR", 1}, {"en_GB", 2}, {"de_DE", 3}, {"it_IT", 4}, {"nl_NL", 5}, {"sv_SE", 7}, {"es_ES", 8}, {"da_DK", 9}, {"pt_PT", 10}, {"fr_CA", 11},
+        {"nb_NO", 12}, {"no_NO", 12}, {"he_IL", 13}, {"ja_JP", 14}, {"en_AU", 15}, {"fi_FI", 17}, {"fr_CH", 18}, {"de_CH", 19}, {"el_GR", 20}, {"is_IS", 21}, {"tr_TR", 24},
+        {"lt_LT", 41}, {"pl_PL", 42}, {"hu_HU", 43}, {"et_EE", 44}, {"lv_LV", 45}, {"ru_RU", 49}, {"ko_KR", 51}, {"zh_CN", 52}, {"zh_TW", 53}, {"th_TH", 54}, {"pt_BR", 71}};
+    char id[8] = "", tongue[8] = "";
+    if (!name) return paramErr;
+    snprintf(id, sizeof id, "%.*s", (int)strcspn(name, ".@"), name);
+    if (id[0] && id[1] && id[2] == '-') id[2] = '_';
+    snprintf(tongue, sizeof tongue, "%.*s", (int)strcspn(id, "_"), id);
+    int l = -1, r = -1;
+    for (size_t i = 0; i < sizeof languages / sizeof *languages; i++) if (l < 0 && (!strcmp(languages[i].name, id) || !strcmp(languages[i].name, tongue))) l = languages[i].code;
+    for (size_t i = 0; i < sizeof regions / sizeof *regions; i++) if (!strcmp(regions[i].name, id)) r = regions[i].code;
+    if (l < 0) return paramErr;
+    if (language) *language = (int16_t)l;
+    if (region) *region = (int16_t)r;                  /* -1 for one that is not known, as for a language alone */
+    return noErr;
+}
+DX_FN(LocaleStringToLangAndRegionCodes);

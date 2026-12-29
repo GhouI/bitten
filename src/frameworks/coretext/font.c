@@ -106,6 +106,10 @@ static uint32_t d_CTFontGetSymbolicTraits(const struct ct_font *f) {
            (f->face->monospace ? TRAIT_MONO : 0);
 }
 DX_FN(CTFontGetSymbolicTraits);
+/* The Macintosh encoding that suits the font's characters: Roman (0) unless
+ * it is of symbols (33) alone. */
+static uint32_t d_CTFontGetStringEncoding(const struct ct_font *f) { return f && !ttf_glyph(f->face, 'a') && ttf_glyph(f->face, 0xf061) ? 33 : 0; }
+DX_FN(CTFontGetStringEncoding);
 
 /* A font for the characters in range: the font itself, or a fallback that
  * covers the first character it lacks. */
@@ -272,6 +276,7 @@ static void d_CTFontDrawGlyphs(const struct ct_font *f, const uint16_t *glyphs, 
     if (!f || !ctx || !glyphs || !n) return;
     CGAffineTransform tm = CALL(CGAffineTransform, CGContextGetTextMatrix, (void *))(ctx);
     if (ct_draw_glyphs_cached(f, glyphs, positions, n, ctx, tm, NULL)) return;
+    if (cg_pdf_glyphs(ctx, f->face, cg_concat((CGAffineTransform){f->size, 0, 0, f->size, 0, 0}, f->matrix), glyphs, positions, n, tm)) return;
     struct cg_path *p = cg_path_new();
     if (!p) return;
     CGFloat s = ct_scale(f);

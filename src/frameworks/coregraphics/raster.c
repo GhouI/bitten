@@ -167,6 +167,50 @@ void cg_blit_coverage8(const struct cg_target *t, const uint8_t *cov, size_t cw,
     }
 }
 
+/* The blend modes that need plain colours (the PDF format's, 11.3.5): what
+ * the source s makes of the backdrop b where both are opaque. */
+static CGFloat luminosity(const CGFloat c[3]) { return 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]; }
+static CGFloat saturation(const CGFloat c[3]) { return fmax(c[0], fmax(c[1], c[2])) - fmin(c[0], fmin(c[1], c[2])); }
+static void with_luminosity(const CGFloat c[3], CGFloat l, CGFloat out[3]) {
+    CGFloat by = l - luminosity(c);
+    for (int i = 0; i < 3; i++) out[i] = c[i] + by;
+    CGFloat least = fmin(out[0], fmin(out[1], out[2])), most = fmax(out[0], fmax(out[1], out[2]));
+    for (int i = 0; i < 3; i++) {
+        if (least < 0) out[i] = l + (out[i] - l) * l / (l - least);
+        if (most > 1) out[i] = l + (out[i] - l) * (1 - l) / (most - l);
+    }
+}
+static void with_saturation(const CGFloat c[3], CGFloat s, CGFloat out[3]) {
+    CGFloat least = fmin(c[0], fmin(c[1], c[2])), range = saturation(c);
+    for (int i = 0; i < 3; i++) out[i] = range > 0 ? (c[i] - least) * s / range : 0;
+}
+static CGFloat hard_light(CGFloat b, CGFloat s) { return s <= 0.5 ? 2 * b * s : b + (2 * s - 1) - b * (2 * s - 1); }
+static CGFloat blend_channel(int mode, CGFloat b, CGFloat s) {
+    switch (mode) {
+    case 3: return hard_light(s, b);                                     /* overlay */
+    case 6: return b <= 0 ? 0 : b >= 1 - s ? 1 : b / (1 - s);            /* colour dodge */
+    case 7: return b >= 1 ? 1 : 1 - b >= s ? 0 : 1 - (1 - b) / s;        /* colour burn */
+    case 8: {                                                            /* soft light */
+        if (s <= 0.5) return b - (1 - 2 * s) * b * (1 - b);
+        CGFloat d = b <= 0.25 ? ((16 * b - 12) * b + 4) * b : sqrt(b);
+        return b + (2 * s - 1) * (d - b);
+    }
+    case 9: return hard_light(b, s);
+    case 10: return fabs(b - s);                                         /* difference */
+    default: return b + s - 2 * b * s;                                   /* exclusion */
+    }
+}
+static void blend_colour(int mode, const CGFloat b[3], const CGFloat s[3], CGFloat out[3]) {
+    CGFloat part[3];
+    switch (mode) {
+    case 12: with_saturation(s, saturation(b), part), with_luminosity(part, luminosity(b), out); break;   /* hue */
+    case 13: with_saturation(b, saturation(s), part), with_luminosity(part, luminosity(b), out); break;   /* saturation */
+    case 14: with_luminosity(s, luminosity(b), out); break;                                               /* colour */
+    case 15: with_luminosity(b, luminosity(s), out); break;                                               /* luminosity */
+    default: for (int i = 0; i < 3; i++) out[i] = blend_channel(mode, b[i], s[i]);
+    }
+}
+
 void cg_blend_pixel(const struct cg_target *t, size_t x, size_t row, const CGFloat src[4], CGFloat coverage) {
     if (t->surface->bounded && !cg_surface_holds(t->surface, x, row)) return;
     if (t->clip) {
@@ -199,7 +243,13 @@ void cg_blend_pixel(const struct cg_target *t, size_t x, size_t row, const CGFlo
         CGFloat r[4], sa, da = d[3];
         for (int i = 0; i < 4; i++) s[i] = src[i] * t->alpha;
         sa = s[3];
-        for (int i = 0; i < 4; i++) {
+        if (t->blend == 3 || (t->blend >= 6 && t->blend <= 15)) {
+            CGFloat plain_s[3], plain_d[3], mixed[3];
+            for (int i = 0; i < 3; i++) plain_s[i] = sa > 0 ? s[i] / sa : 0, plain_d[i] = da > 0 ? fmin(d[i] / da, 1) : 0;
+            blend_colour(t->blend, plain_d, plain_s, mixed);
+            for (int i = 0; i < 3; i++) r[i] = s[i] * (1 - da) + d[i] * (1 - sa) + sa * da * mixed[i];
+            r[3] = sa + da - sa * da;
+        } else for (int i = 0; i < 4; i++) {
             CGFloat sc = s[i], dc = d[i];
             switch (t->blend) {
             case 18: r[i] = sc * da; break;                              /* source in */
@@ -221,6 +271,9 @@ void cg_blend_pixel(const struct cg_target *t, size_t x, size_t row, const CGFlo
                 r[i] = (t->blend == 4 ? (a < b ? a : b) : (a > b ? a : b)) + sc * (1 - da) + dc * (1 - sa);
                 break;
             }
+            case 26:                                                     /* plus darker */
+                r[i] = i == 3 ? fmin(sa + da, 1) : fmax(0, fmin(sa + da, 1) - (sa - sc) - (da - dc));
+                break;
             default: r[i] = sc + dc * (1 - sa); break;                   /* others: normal */
             }
         }

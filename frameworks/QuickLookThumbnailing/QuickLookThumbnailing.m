@@ -1,12 +1,13 @@
 /* Thumbnails of files (see the header). */
-#import <ImageIO/ImageIO.h>
 #import <QuickLookThumbnailing/QuickLookThumbnailing.h>
+#import "../QuickLook/QLHost.h"
 
 NSErrorDomain const QLThumbnailErrorDomain = @"QLThumbnailErrorDomain";
 
 @interface QLThumbnailGenerationRequest ()
 @property (readonly) NSURL *bn_url;
 @property BOOL bn_cancelled;
+@property BNQLRequest *bn_work; /* while it runs */
 @end
 @implementation QLThumbnailGenerationRequest
 - (instancetype)initWithFileAtURL:(NSURL *)url size:(CGSize)size scale:(CGFloat)scale
@@ -47,30 +48,13 @@ NSErrorDomain const QLThumbnailErrorDomain = @"QLThumbnailErrorDomain";
 static NSError *failure(QLThumbnailError code, NSURL *url) {
     return [NSError errorWithDomain:QLThumbnailErrorDomain code:code userInfo:url ? @{NSURLErrorKey: url} : nil];
 }
-static CGFloat number(NSDictionary *values, CFStringRef key) { return [values[(__bridge NSString *)key] doubleValue]; }
-
-/* The picture in an image file, no larger than asked for and never enlarged. */
-static CGImageRef copy_picture(QLThumbnailGenerationRequest *request) {
-    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)request.bn_url, NULL);
-    if (!source) return NULL;
-    NSDictionary *values = (__bridge_transfer NSDictionary *)CGImageSourceCopyPropertiesAtIndex(source, 0, NULL);
-    CGFloat width = number(values, kCGImagePropertyPixelWidth), height = number(values, kCGImagePropertyPixelHeight);
-    if (number(values, kCGImagePropertyOrientation) > 4) { /* lies on its side */
-        CGFloat swap = width;
-        width = height;
-        height = swap;
-    }
-    CGImageRef image = NULL;
-    if (width > 0 && height > 0) {
-        CGFloat fit = MIN(1, MIN(request.size.width * request.scale / width, request.size.height * request.scale / height));
-        NSDictionary *options = @{
-            (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
-            (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
-            (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @(MAX(1, (NSInteger)(MAX(width, height) * fit))),
-        };
-        image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
-    }
-    CFRelease(source);
+/* From the generator that claims the file, or the picture in an image file. */
+static CGImageRef copy_picture(QLThumbnailGenerationRequest *request) CF_RETURNS_RETAINED {
+    BNQLRequest *work = [[BNQLRequest alloc] initForPreview:NO ofURL:request.bn_url size:request.size scale:request.scale icon:request.iconMode];
+    request.bn_work = work;
+    if (request.bn_cancelled) [work cancel];
+    CGImageRef image = [work run] ? [work copyPicture] : NULL;
+    request.bn_work = nil;
     return image;
 }
 static CGImageRef copy_icon(QLThumbnailGenerationRequest *request) {
@@ -111,7 +95,7 @@ static CGImageRef copy_icon(QLThumbnailGenerationRequest *request) {
     if (*error) return nil;
     CGImageRef image = type == QLThumbnailRepresentationTypeIcon ? copy_icon(request) : copy_picture(request);
     if (!image) {
-        *error = failure(QLThumbnailErrorGenerationFailed, request.bn_url);
+        *error = failure(request.bn_cancelled ? QLThumbnailErrorRequestCancelled : QLThumbnailErrorGenerationFailed, request.bn_url);
         return nil;
     }
     QLThumbnailRepresentation *made = [[QLThumbnailRepresentation alloc] initWithBNImage:image type:type scale:request.scale];
@@ -145,7 +129,10 @@ static CGImageRef copy_icon(QLThumbnailGenerationRequest *request) {
         }
     });
 }
-- (void)cancelRequest:(QLThumbnailGenerationRequest *)request { request.bn_cancelled = YES; }
+- (void)cancelRequest:(QLThumbnailGenerationRequest *)request {
+    request.bn_cancelled = YES;
+    [request.bn_work cancel];
+}
 - (void)saveBestRepresentationForRequest:(QLThumbnailGenerationRequest *)request toFileAtURL:(NSURL *)url withContentType:(NSString *)type
                        completionHandler:(void (^)(NSError *))handler {
     [self generateBestRepresentationForRequest:request completionHandler:^(QLThumbnailRepresentation *made, NSError *error) {

@@ -4,12 +4,13 @@
 #import <Foundation/Foundation.h>
 
 typedef int OSStatus;
+CFTypeRef CFAutorelease(CFTypeRef);
 
 typedef struct { double top, left, bottom, right; } PMRect;
 typedef struct { double h, v; } PMResolution;
 enum {
     noErr = 0, kPMNoDefaultPrinter = -30872, kPMInvalidPrintSettings = -30875, kPMInvalidPageFormat = -30876,
-    kPMValueOutOfRange = -30877, kPMInvalidPrintSession = -30879, kPMInvalidPrinter = -30880, paramErr = -50,
+    kPMValueOutOfRange = -30877, kPMInvalidPrintSession = -30879, kPMInvalidPrinter = -30880, kPMKeyNotFound = -9589, paramErr = -50,
 };
 enum { kPMPortrait = 1, kPMDestinationPrinter = 1, kPMDuplexNone = 1 };
 
@@ -35,6 +36,7 @@ enum { kPMPortrait = 1, kPMDestinationPrinter = 1, kPMDuplexNone = 1 };
     uint32_t _copies, _first, _last, _rangeFirst, _rangeLast, _duplex;
     Boolean _collate;
     NSString *_job;
+    NSMutableDictionary *_other;          /* what a program sets by a name that is none of these */
 }
 @end
 @implementation __BNPMPrintSettings
@@ -71,6 +73,7 @@ static void reset_settings(__BNPMPrintSettings *s) {
     s->_last = s->_rangeLast = INT32_MAX;
     s->_duplex = kPMDuplexNone;
     s->_collate = true;
+    s->_other = [NSMutableDictionary new];
 }
 #define OBJ(type, p) ((__bridge __BNPM##type *)(p))
 #define GIVE(out, object) (*(out) = (__bridge_retained void *)(object))
@@ -222,6 +225,51 @@ OSStatus PMGetUnadjustedPaperRect(void *format, PMRect *out) {
     return noErr;
 }
 
+OSStatus PMGetUnadjustedPageRect(void *format, PMRect *out) {
+    if (!format) return kPMInvalidPageFormat;
+    if (!out) return paramErr;
+    __BNPMPaper *p = OBJ(PageFormat, format)->_paper;
+    *out = (PMRect){0, 0, p->_height - p->_margins.top - p->_margins.bottom, p->_width - p->_margins.left - p->_margins.right};
+    return noErr;
+}
+
+/* ---- as data, to be read back ---- */
+
+static OSStatus give_data(NSDictionary *what, CFDataRef *out) {
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:what format:NSPropertyListXMLFormat_v1_0 options:0 error:NULL];
+    if (!data) return paramErr;
+    *out = (__bridge_retained CFDataRef)data;
+    return noErr;
+}
+/* The dictionary of a kind that a value of ours was written as; one a Mac
+ * wrote has other keys and is not taken for it. */
+static NSDictionary *read_data(CFDataRef data, NSString *kind) {
+    NSDictionary *d = data ? [NSPropertyListSerialization propertyListWithData:(__bridge NSData *)data options:NSPropertyListImmutable format:NULL error:NULL] : nil;
+    return [d isKindOfClass:[NSDictionary class]] && [d[@"kind"] isEqual:kind] ? d : nil;
+}
+OSStatus PMPageFormatCreateDataRepresentation(void *format, CFDataRef *out, uint32_t how) {
+    if (!format) return kPMInvalidPageFormat;
+    if (!out) return paramErr;
+    __BNPMPaper *p = OBJ(PageFormat, format)->_paper;
+    PMRect m = p->_margins;
+    return give_data(@{
+        @"kind" : @"page format", @"orientation" : @(OBJ(PageFormat, format)->_orientation), @"paper" : p->_ident, @"paper name" : p->_name,
+        @"size" : @[ @(p->_width), @(p->_height) ], @"margins" : @[ @(m.top), @(m.left), @(m.bottom), @(m.right) ]
+    }, out);
+}
+OSStatus PMPageFormatCreateWithDataRepresentation(CFDataRef data, void **out) {
+    if (!out) return paramErr;
+    *out = NULL;
+    NSDictionary *d = read_data(data, @"page format");
+    NSArray<NSNumber *> *size = d[@"size"], *m = d[@"margins"];
+    if (size.count != 2 || m.count != 4) return kPMInvalidPageFormat;
+    PMCreatePageFormat(out);
+    OBJ(PageFormat, *out)->_orientation = [d[@"orientation"] unsignedShortValue];
+    OBJ(PageFormat, *out)->_paper = make_paper(d[@"paper"], d[@"paper name"], size[0].doubleValue, size[1].doubleValue,
+                                               (PMRect){m[0].doubleValue, m[1].doubleValue, m[2].doubleValue, m[3].doubleValue});
+    return noErr;
+}
+
 /* ---- papers ---- */
 
 OSStatus PMPaperCreateCustom(void *printer, CFStringRef ident, CFStringRef name, double width, double height,
@@ -330,6 +378,64 @@ OSStatus PMPrintSettingsGetJobName(void *settings, CFStringRef *name) {
     if (!settings) return kPMInvalidPrintSettings;
     if (!name) return paramErr;
     *name = (__bridge CFStringRef)OBJ(PrintSettings, settings)->_job;
+    return noErr;
+}
+
+OSStatus PMCopyPrintSettings(void *from, void *to) {
+    if (!from || !to) return kPMInvalidPrintSettings;
+    __BNPMPrintSettings *a = OBJ(PrintSettings, from), *b = OBJ(PrintSettings, to);
+    b->_copies = a->_copies, b->_first = a->_first, b->_last = a->_last, b->_rangeFirst = a->_rangeFirst, b->_rangeLast = a->_rangeLast;
+    b->_duplex = a->_duplex, b->_collate = a->_collate, b->_job = a->_job, b->_other = [a->_other mutableCopy];
+    return noErr;
+}
+/* The settings with functions of their own have names too. */
+#define NAMED(X) X("PMCopies", _copies) X("PMFirstPage", _first) X("PMLastPage", _last) X("PMDuplexing", _duplex) X("PMCopyCollate", _collate)
+#define PREFIX @"com.apple.print.PrintSettings."
+OSStatus PMPrintSettingsSetValue(void *settings, CFStringRef key, CFTypeRef value, Boolean locked) {
+    if (!settings) return kPMInvalidPrintSettings;
+    if (!key) return paramErr;
+    __BNPMPrintSettings *s = OBJ(PrintSettings, settings);
+    NSString *name = (__bridge NSString *)key;
+    id v = (__bridge id)value;
+#define X(own, field) if ([name isEqual:PREFIX @own]) { if (![v isKindOfClass:[NSNumber class]]) return paramErr; s->field = (__typeof__(s->field))[v unsignedIntValue]; return noErr; }
+    NAMED(X)
+#undef X
+    s->_other[name] = v;                  /* without a value it is taken away */
+    return noErr;
+}
+OSStatus PMPrintSettingsGetValue(void *settings, CFStringRef key, CFTypeRef *value) { /* not retained */
+    if (value) *value = NULL;
+    if (!settings) return kPMInvalidPrintSettings;
+    if (!key || !value) return paramErr;
+    __BNPMPrintSettings *s = OBJ(PrintSettings, settings);
+    NSString *name = (__bridge NSString *)key;
+#define X(own, field) if ([name isEqual:PREFIX @own]) { *value = CFAutorelease((__bridge_retained CFTypeRef)@(s->field)); return noErr; }
+    NAMED(X)
+#undef X
+    *value = (__bridge CFTypeRef)s->_other[name];
+    return *value ? noErr : kPMKeyNotFound;
+}
+OSStatus PMPrintSettingsCreateDataRepresentation(void *settings, CFDataRef *out, uint32_t how) {
+    if (!settings) return kPMInvalidPrintSettings;
+    if (!out) return paramErr;
+    __BNPMPrintSettings *s = OBJ(PrintSettings, settings);
+    return give_data(@{
+        @"kind" : @"print settings", @"copies" : @(s->_copies), @"first" : @(s->_first), @"last" : @(s->_last), @"range" : @[ @(s->_rangeFirst), @(s->_rangeLast) ],
+        @"duplex" : @(s->_duplex), @"collate" : @(s->_collate), @"job" : s->_job ?: @"", @"other" : s->_other
+    }, out);
+}
+OSStatus PMPrintSettingsCreateWithDataRepresentation(CFDataRef data, void **out) {
+    if (!out) return paramErr;
+    *out = NULL;
+    NSDictionary *d = read_data(data, @"print settings");
+    NSArray<NSNumber *> *range = d[@"range"];
+    if (range.count != 2) return kPMInvalidPrintSettings;
+    PMCreatePrintSettings(out);
+    __BNPMPrintSettings *s = OBJ(PrintSettings, *out);
+    s->_copies = [d[@"copies"] unsignedIntValue], s->_first = [d[@"first"] unsignedIntValue], s->_last = [d[@"last"] unsignedIntValue];
+    s->_rangeFirst = range[0].unsignedIntValue, s->_rangeLast = range[1].unsignedIntValue, s->_duplex = [d[@"duplex"] unsignedIntValue], s->_collate = [d[@"collate"] boolValue];
+    s->_job = [d[@"job"] length] ? d[@"job"] : nil;
+    s->_other = [d[@"other"] mutableCopy];
     return noErr;
 }
 
