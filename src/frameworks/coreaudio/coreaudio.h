@@ -24,8 +24,10 @@ typedef struct {
 enum {
     kAudioFormatLinearPCM       = FOURCC('l', 'p', 'c', 'm'),
     kAudioFormatFlagIsFloat     = 1u << 0,
+    kAudioFormatFlagIsBigEndian = 1u << 1,
     kAudioFormatFlagIsSignedInt = 1u << 2,
     kAudioFormatFlagIsPacked    = 1u << 3,
+    kAudioFormatFlagIsAlignedHigh = 1u << 4,
     kAudioFormatFlagIsNonInterleaved = 1u << 5,
 
     kAudioUnitProperty_StreamFormat      = 8,
@@ -138,6 +140,9 @@ AudioStreamBasicDescription ca_hal_format(void);
 /* audio_format.c: the labels of a channel layout's channels, in order, and
  * how many; -1 if it is not known or has more than `room`. */
 int ca_layout_labels(const void *layout, uint32_t size, uint32_t *labels, int room);
+/* The tag, and the bitmap if that is the tag, of a layout with these labels;
+ * false if there is none. */
+bool ca_name_layout(const uint32_t *labels, int count, uint32_t layout[2]);
 void ca_stereo_gains(const void *layout, uint32_t size, uint32_t channels, float (*gains)[2]);
 uint32_t ca_aac_layout(uint32_t channels); /* the tag of AAC's own order */
 

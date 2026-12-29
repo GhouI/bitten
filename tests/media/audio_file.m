@@ -395,7 +395,7 @@ static void refused(NSArray<NSData *> *packets, NSData *cookie, NSData *good) {
 static void kinds(void) {
     UInt32 types[16], size = 0, writable = 9, type = kAudioFileM4AType;
     CFTypeRef found = NULL;
-    CHECK(!AudioFileGetGlobalInfoSize(kAudioFileGlobalInfo_ReadableTypes, 0, NULL, &size) && size == 20 && !AudioFileGetGlobalInfo(kAudioFileGlobalInfo_ReadableTypes, 0, NULL, &size, types));
+    CHECK(!AudioFileGetGlobalInfoSize(kAudioFileGlobalInfo_ReadableTypes, 0, NULL, &size) && size == 32 && !AudioFileGetGlobalInfo(kAudioFileGlobalInfo_ReadableTypes, 0, NULL, &size, types));
     CHECK(types[0] == kAudioFileWAVEType && !AudioFileGetGlobalInfoSize(kAudioFileGlobalInfo_WritableTypes, 0, NULL, &writable) && !writable);
     size = sizeof found;
     CHECK(!AudioFileGetGlobalInfo(kAudioFileGlobalInfo_AllExtensions, 0, NULL, &size, &found));

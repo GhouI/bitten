@@ -8885,3 +8885,27 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Known: what a Mac does when `play` is sent to a paused sound was not compared;
   here it goes on. No `channelMapping`. `readObjectsForClasses:` of a pasteboard
   knows only strings, URLs and items, so sounds come from `initWithPasteboard:`.
+
+## 2026-12-29: AIFF and CAF files are read (PR: aiff-caf)
+
+- `sound_file.c` finds linear PCM in AIFF, AIFF-C and CAF files, so AudioFile,
+  ExtAudioFile, AVAudioFile, AVAudioPlayer, AVFoundation, NSSound and system
+  sounds all read them.
+- AIFF: signed integers of 8 to 32 bits. AIFF-C: the same (`NONE`, `twos`),
+  low byte first (`sowt`), `raw ` of 8 bits, `in24`, `in32`, `42ni`, `23ni`,
+  and floats (`fl32`, `fl64`, in either case). CAF: signed integers of 8 to 32
+  bits and floats of 32 and 64, in either order. Samples of a size between
+  bytes, or of 24 bits in four bytes, are at the top of their bytes, and the
+  format says so (`kAudioFormatFlagIsAlignedHigh`).
+- Chunks come in any order. A file that was cut off, or whose size was never
+  written, has the frames that are there. Channel layouts are read from both; one
+  that describes each channel becomes the tag or the bitmap that says the same.
+- Checked against ffmpeg's files and decoder.
+- `AVAssetReader` gives samples of 12 or 20 bits as 16 or 24 when it is not told
+  a depth.
+- Test: `tests/media/pcm_files`.
+- Known: compressed sound in these files is refused with `fmt?`, AAC-LC in CAF
+  too, and so are integers of fewer than 8 bits. A CAF packet table that leaves
+  out frames of PCM is not looked at, and markers, loops and texts are not read.
+  Rates are kept as fractions, but sound servers take whole ones. Files are not
+  written.

@@ -1,7 +1,7 @@
-/* Finds the sound in WAVE files, in MPEG-4 (.m4a, .mp4) and QuickTime files,
- * and in ADTS streams (.aac). What would come out wrong is not opened at all:
- * HE-AAC that says it is, other codecs, encrypted sound, files in fragments,
- * and edits other than one stretch of the track. */
+/* Finds the sound in WAVE, AIFF and CAF files, in MPEG-4 (.m4a, .mp4) and
+ * QuickTime files, and in ADTS streams (.aac). What would come out wrong is
+ * not opened at all: HE-AAC that says it is, other codecs, encrypted sound,
+ * files in fragments, and edits other than one stretch of the track. */
 #define _GNU_SOURCE
 #include "sound_file.h"
 
@@ -78,14 +78,146 @@ static int32_t read_wave(const struct sound_source *in, struct sound_file *f) {
     return SoundDamaged;
 }
 
-/* ---- MPEG-4 files ------------------------------------------------------------- */
+/* ---- AIFF and CAF files ------------------------------------------------------- */
 
-struct span { const uint8_t *at; size_t bytes; };
 static uint64_t big(const uint8_t *p, int bytes) {
     uint64_t n = 0;
     while (bytes--) n = n << 8 | *p++;
     return n;
 }
+/* What the chunks of either say, which may come in any order. */
+struct found {
+    bool described;
+    double rate;
+    uint32_t channels, bits, sample, flags; /* `sample` is the bytes one is stored in, its bits at the top */
+    int64_t start, bytes;                   /* of the samples; a start of 0 is none */
+    int64_t layout, layout_bytes;
+};
+/* An AudioChannelLayout as these files have it, by a tag or a bitmap; one that
+ * describes each channel becomes the one that says the same. */
+static void read_layout(const struct sound_source *in, const struct found *is, struct sound_file *f) {
+    enum { UseDescriptions = 0, UseBitmap = 1 << 16, MOST = 18, Head = 12, Each = 20 };
+    uint8_t layout[Head + MOST * Each];
+    uint32_t labels[MOST];
+    if (is->layout_bytes < Head || !read_all(in, is->layout, Head, layout)) return;
+    const uint32_t tag = (uint32_t)big(layout, 4), bitmap = (uint32_t)big(layout + 4, 4), count = (uint32_t)big(layout + 8, 4);
+    if (tag == UseDescriptions) {
+        if (count != is->channels || count > MOST || is->layout_bytes < Head + count * Each || !read_all(in, is->layout, Head + count * Each, layout)) return;
+        for (uint32_t i = 0; i < count; i++) labels[i] = (uint32_t)big(layout + Head + i * Each, 4);
+        ca_name_layout(labels, (int)count, f->layout);
+    } else if ((tag == UseBitmap ? (uint32_t)__builtin_popcount(bitmap) : tag & 0xffff) == is->channels) {
+        f->layout[0] = tag;
+        f->layout[1] = tag == UseBitmap ? bitmap : 0;
+    }
+}
+static int32_t take_pcm(const struct sound_source *in, const struct found *is, int64_t most, struct sound_file *f) {
+    const bool real = is->flags & kAudioFormatFlagIsFloat;
+    if (!is->described || (!is->start && most)) return SoundDamaged;
+    if (!(is->rate >= 1 && is->rate <= INT32_MAX) || !is->channels) return SoundDamaged;
+    if (is->channels > UINT16_MAX || (real ? (is->bits != 32 && is->bits != 64) || is->sample != is->bits / 8
+                                           : is->bits < 8 || is->bits > 8 * is->sample || is->sample > 4)) return SoundFormatUnknown;
+    const uint32_t frame = is->channels * is->sample, whole = is->bits == 8 * is->sample ? kAudioFormatFlagIsPacked : kAudioFormatFlagIsAlignedHigh;
+    f->format = (AudioStreamBasicDescription){is->rate, kAudioFormatLinearPCM, is->flags | whole, frame, 1, frame, is->channels, is->bits, 0};
+    f->start = is->start;
+    f->packets = f->frames = is->bytes / frame < most ? is->bytes / frame : most;
+    f->bytes = f->packets * frame;
+    f->largest = frame;
+    f->tracks = 1;
+    read_layout(in, is, f);
+    return 0;
+}
+/* A number of 80 bits: a sign, 15 bits of exponent, and all 64 of the fraction. */
+static double extended(const uint8_t *p) {
+    const uint32_t head = (uint32_t)big(p, 2);
+    const double size = ldexp((double)big(p + 2, 8), (int)(head & 0x7fff) - 16383 - 63);
+    return head >> 15 ? -size : size;
+}
+static int32_t read_aiff(const struct sound_source *in, struct sound_file *f) {
+    enum { FLOAT = kAudioFormatFlagIsFloat, SIGNED = kAudioFormatFlagIsSignedInt, BIG = kAudioFormatFlagIsBigEndian };
+    static const struct { char name[5]; uint8_t bits; uint32_t flags; } kinds[] = { /* 0 bits are as many as the file says */
+        {"NONE", 0, SIGNED | BIG}, {"twos", 0, SIGNED | BIG}, {"sowt", 0, SIGNED}, {"raw ", 0, 0},
+        {"in24", 24, SIGNED | BIG}, {"in32", 32, SIGNED | BIG}, {"42ni", 24, SIGNED}, {"23ni", 32, SIGNED},
+        {"fl32", 32, FLOAT | BIG}, {"FL32", 32, FLOAT | BIG}, {"fl64", 64, FLOAT | BIG}, {"FL64", 64, FLOAT | BIG},
+    };
+    struct found is = {0};
+    uint8_t head[12], common[22];
+    int64_t frames = 0;
+    if (!read_all(in, 0, sizeof head, head) || memcmp(head, "FORM", 4) || memcmp(head + 8, "AIF", 3) || (head[11] != 'F' && head[11] != 'C')) return SoundTypeUnknown;
+    const bool named = head[11] == 'C';
+    f->type = named ? SoundAIFC : SoundAIFF;
+    for (int64_t at = 12; read_all(in, at, 8, head);) {
+        const int64_t n = (int64_t)big(head + 4, 4), room = in->size - at - 8;
+        if (!memcmp(head, "SSND", 4)) {
+            if (n < 8 || !read_all(in, at + 8, 8, head)) return SoundDamaged;
+            const int64_t skip = (int64_t)big(head, 4);
+            is.start = at + 16 + skip;
+            is.bytes = (n < room ? n : room) - 8 - skip; /* one that was cut off has what is there */
+            if (is.bytes < 0) return SoundDamaged;
+        }
+        if (n > room) break;
+        if (!memcmp(head, "COMM", 4)) {
+            const uint32_t size = named ? 22 : 18;
+            size_t kind = 0;
+            if (n < size || !read_all(in, at + 8, size, common)) return SoundDamaged;
+            while (named && kind < sizeof kinds / sizeof *kinds && memcmp(common + 18, kinds[kind].name, 4)) kind++;
+            if (kind == sizeof kinds / sizeof *kinds) return SoundFormatUnknown;
+            is.described = true;
+            is.channels = (uint32_t)big(common, 2);
+            frames = (int64_t)big(common + 2, 4);
+            is.bits = kinds[kind].bits ? kinds[kind].bits : (uint32_t)big(common + 6, 2);
+            is.sample = (is.bits + 7) / 8;
+            is.flags = kinds[kind].flags;
+            is.rate = extended(common + 8);
+            if (!is.flags && is.bits != 8) return SoundFormatUnknown;
+        } else if (!memcmp(head, "CHAN", 4)) {
+            is.layout = at + 8;
+            is.layout_bytes = n;
+        }
+        at += 8 + n + (n & 1);
+    }
+    return take_pcm(in, &is, frames, f);
+}
+static int32_t read_caf(const struct sound_source *in, struct sound_file *f) {
+    enum { FLOAT = 1, LITTLE = 2 }; /* its own flags */
+    struct found is = {0};
+    uint8_t head[12], format[32];
+    if (!read_all(in, 0, 8, head) || memcmp(head, "caff\0\1", 6)) return SoundTypeUnknown;
+    f->type = SoundCAF;
+    for (int64_t at = 8; read_all(in, at, sizeof head, head);) {
+        const int64_t room = in->size - at - 12;
+        const bool samples = !memcmp(head, "data", 4);
+        int64_t n = (int64_t)big(head + 4, 8);
+        if (samples && (n == -1 || n > room)) n = room; /* one that was never finished, or was cut off */
+        if (n < 0) return SoundDamaged;
+        if (n > room) break;
+        if (samples) { /* after the count of its edits */
+            if (n < 4) return SoundDamaged;
+            is.start = at + 16;
+            is.bytes = n - 4;
+        } else if (!memcmp(head, "desc", 4)) {
+            if (n < (int64_t)sizeof format || !read_all(in, at + 12, sizeof format, format)) return SoundDamaged;
+            const uint64_t rate = big(format, 8);
+            const uint32_t flags = (uint32_t)big(format + 12, 4), packet = (uint32_t)big(format + 16, 4);
+            if (big(format + 8, 4) != kAudioFormatLinearPCM) return SoundFormatUnknown;
+            memcpy(&is.rate, &rate, sizeof rate);
+            is.channels = (uint32_t)big(format + 24, 4);
+            is.bits = (uint32_t)big(format + 28, 4);
+            if (big(format + 20, 4) != 1 || !is.channels || !packet || packet % is.channels) return SoundDamaged;
+            is.described = true;
+            is.sample = packet / is.channels;
+            is.flags = (flags & FLOAT ? kAudioFormatFlagIsFloat : kAudioFormatFlagIsSignedInt) | (flags & LITTLE ? 0 : kAudioFormatFlagIsBigEndian);
+        } else if (!memcmp(head, "chan", 4)) {
+            is.layout = at + 12;
+            is.layout_bytes = n;
+        }
+        at += 12 + n;
+    }
+    return is.start ? take_pcm(in, &is, INT64_MAX, f) : SoundDamaged;
+}
+
+/* ---- MPEG-4 files ------------------------------------------------------------- */
+
+struct span { const uint8_t *at; size_t bytes; };
 /* Takes the next box out of a span; false at its end, or if the box is damaged. */
 static bool next_box(struct span *in, uint32_t *type, struct span *body) {
     if (in->bytes < 8) return false;
@@ -333,7 +465,7 @@ void sound_file_free(struct sound_file *f) {
     *f = (struct sound_file){0};
 }
 int32_t sound_file_open(const struct sound_source *in, struct sound_file *out) {
-    static int32_t (*const kinds[])(const struct sound_source *, struct sound_file *) = {read_wave, read_movie, read_stream};
+    static int32_t (*const kinds[])(const struct sound_source *, struct sound_file *) = {read_wave, read_aiff, read_caf, read_movie, read_stream};
     int32_t status = SoundTypeUnknown;
     for (size_t i = 0; status == SoundTypeUnknown && i < sizeof kinds / sizeof *kinds; i++) {
         *out = (struct sound_file){0};
