@@ -54,6 +54,9 @@ BOOL _bn_runloop_is_common(NSRunLoop *loop, NSString *mode);
 #include <errno.h>
 void *BNReadFile(const char *path, size_t *length);
 BOOL BNWriteFile(const char *path, const void *bytes, size_t length, BOOL atomically);
+/* What Base64 text stands for, or nil if it is not Base64. `padded` asks for
+ * whole groups of four with their '=', as NSData's initializers do. */
+NSData *BNDecodeBase64(NSString *string, BOOL ignoreUnknown, BOOL padded);
 /* Fill *error (if non-NULL) from errno for a failed file operation. */
 void BNSetPOSIXError(NSError **error, NSString *path, BOOL reading);
 /* Starts the watch behind NSSystemTimeZoneDidChangeNotification (NSFormatters.m). */

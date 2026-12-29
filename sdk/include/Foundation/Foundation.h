@@ -559,6 +559,9 @@ __attribute__((swift_bridge("Foundation.Data")))
 - (BOOL)writeToURL:(NSURL *)url options:(NSDataWritingOptions)writeOptionsMask error:(NSError **)errorPtr;
 - (NSString *)base64EncodedStringWithOptions:(NSDataBase64EncodingOptions)options;
 - (NSData *)base64EncodedDataWithOptions:(NSDataBase64EncodingOptions)options;
+/* Deprecated since 10.9, but still there for programs that use them. */
+- (nullable id)initWithBase64Encoding:(NSString *)base64String;
+- (NSString *)base64Encoding;
 @end
 @interface NSMutableData : NSData
 + (instancetype)dataWithCapacity:(NSUInteger)capacity;

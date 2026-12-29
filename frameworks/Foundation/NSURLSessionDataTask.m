@@ -66,7 +66,7 @@ static BOOL data_url(NSURL *url, NSData **body, NSURLResponse **resp) {
     NSData *raw = percent_decode(payload);
     if (b64) {
         NSString *t = [[NSString alloc] initWithData:raw encoding:NSUTF8StringEncoding];
-        raw = t ? [[NSData alloc] initWithBase64EncodedString:t options:NSDataBase64DecodingIgnoreUnknownCharacters] : nil;
+        raw = BNDecodeBase64(t, YES, NO);
         if (!raw) return NO;
     }
     *body = raw;

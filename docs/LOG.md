@@ -8679,3 +8679,17 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   in CALayer and in CAOpenGLLayer.
 - Tests: `tests/quartzcore/display_requests`, and one more part of
   `remote_layers`: a request for a part of a layer still reaches its host.
+
+## 2026-12-29: Base64 as NSData had it before 10.9 (PR: nsdata-base64-encoding)
+
+- ScummVM ended with an uncaught exception once its first dialog was accepted:
+  its copy of Sparkle calls `-[NSData initWithBase64Encoding:]`, which was
+  missing. So do those of OpenSCAD and VLC. It decodes as
+  `initWithBase64EncodedString:options:` does with unknown characters ignored,
+  as Apple documents it. `base64Encoding`, its counterpart, is there too.
+- `initWithBase64EncodedString:options:` returned data for text that was cut
+  off or had no padding, and took line breaks without being asked to ignore
+  them. It returns nil for both now, as `Data(base64Encoded:)` already did.
+  Property lists and `data:` URLs still read data without its padding.
+- Test: `tests/foundation/base64`.
+- Known: `base64EncodedStringWithOptions:` ignores the line length options.
