@@ -48,6 +48,18 @@ class Queue(unittest.TestCase):
                 self.assertIn(app["kind"], ("gui", "cli"))
                 self.assertTrue(app["family"] and app["program"])
                 re.compile(app.get("expect", ""))
+                if app["kind"] == "gui":
+                    self.assertNotEqual("then" in app, "starts_only" in app)
+                for step in app.get("then", []):
+                    self.assertLessEqual({"window"}, set(step))
+                    self.assertLessEqual(set(step), {"window", "size", "maybe", "click", "type", "opens", "closes"})
+                    self.assertNotEqual("click" in step, "type" in step)
+                    self.assertTrue(step["window"] or "size" in step, "many windows have no title")
+                    re.compile(step["window"]), re.compile(step.get("opens", ""))
+                    for c in step.get("type", ""):
+                        self.assertIn(compat.SHIFTED.get(c, c.lower()), compat.KEYS)
+                    if re.fullmatch(step["window"], "Software Update"):
+                        self.assertNotIn("type", step, "Return installs")
 
 
 class Windows(unittest.TestCase):
@@ -122,6 +134,24 @@ class Windows(unittest.TestCase):
         self.assertEqual(row[15:21], b"\x01\x02\x03\x6b\x7a\x8f")
 
 
+    def test_find(self):
+        screens, screen = compat.Screens(), viewer()
+        screens.screens = {b"1": screen}
+        for window, title, flags in ((1, "Main", 0), (2, "", 0), (3, "Main menu", compat.INACTIVE)):
+            screen.message(frame(window, 4, 4, bytes(range(64)), title, flags=flags))
+
+        def found(*args):
+            return [w["id"] for _, w in screens.find(*args)]
+        self.assertEqual(found("Main"), [1])
+        self.assertEqual(found("", [4, 4]), [2])
+        self.assertEqual(found("", [4, None]), [2])
+        self.assertEqual(found("", [5, None]), [])
+        main, = [w for w in screens.snapshot() if w["id"] == 1]
+        self.assertFalse(screens.has_keyboard(main))
+        screen.message(struct.pack("<BI", 2, 2))
+        self.assertTrue(screens.has_keyboard(main))
+
+
 class Verdicts(unittest.TestCase):
     RUN = {"windows": [], "running_at_end": True, "timed_out": True, "signal": None, "exit": None}
 
@@ -136,11 +166,38 @@ class Verdicts(unittest.TestCase):
         crash = {**self.RUN, "windows": [window], "running_at_end": False, "signal": "SIGSEGV"}
         self.assertEqual(compat.verdict({}, crash, ""), ("crash", "SIGSEGV after showing a window"))
 
+    def test_steps(self):
+        run = {**self.RUN, "windows": [{"colours": 40}]}
+        done, stuck, skipped = {"problem": None}, {"problem": "no window 'A'"}, {"problem": None, "skipped": True}
+        self.assertEqual(compat.verdict({}, {**run, "steps": [done]}, ""), ("works", ""))
+        self.assertEqual(compat.verdict({}, {**run, "steps": [done, stuck]}, ""), ("stuck", "step 2: no window 'A'"))
+        self.assertEqual(compat.verdict({"starts_only": "why"}, run, ""), ("works", "started only: why"))
+        self.assertIn("started only", compat.verdict({}, {**run, "steps": [skipped]}, "")[1])
+        self.assertEqual(compat.verdict({}, {**run, "steps": [done], "crash": "reason: 'x'"}, ""),
+                         ("crash", "still running after step 1: reason: 'x'"))
+        ended = {**run, "steps": [stuck], "running_at_end": False}
+        self.assertEqual(compat.verdict({}, {**ended, "signal": "SIGSEGV"}, ""), ("crash", "SIGSEGV after step 1"))
+        self.assertEqual(compat.verdict({}, {**ended, "exit": 1, "crash": "c"}, ""), ("crash", "exit status 1 after step 1"))
+
+    def test_crash_lines(self):
+        for line in ("*** Terminating app due to uncaught exception 'NSRangeException', reason: 'beyond bounds'",
+                     "2026-12-29 VLC[12]: Exception NSInvalidArgumentException, reason: '+[A b]: unrecognized selector'",
+                     "libc++abi: terminating due to uncaught exception of type NSException",
+                     "bitten: crashed: signal 11 (SIGSEGV), code 1, address 0x20, thread 3",
+                     "render-process-gone { reason: 'crashed', exitCode: 11 }"):
+            self.assertTrue(compat.CRASH.search("starting\n" + line + "\nmore\n"), line)
+        for line in ("bitten: display: windows on X11 display :78", "process-gone { reason: 'killed', exitCode: 15 }",
+                     "The promise rejected with the reason:", "Initialized with autoUploadCrashDumps: false",
+                     "bitten: exits with status 0"):
+            self.assertIsNone(compat.CRASH.search(line + "\n"), line)
+
     def test_errors(self):
         text = ("bitten: fatal: objc: -[NSWindow foo:]: unrecognized selector sent to instance 0x5648a0501460\n"
                 "bitten: fatal: unimplemented Darwin symbol called: _pthread_atfork\n")
         self.assertEqual(compat.errors_in(text), [{"kind": "missing-symbol", "what": "_pthread_atfork"},
                                                   {"kind": "missing-selector", "what": "-[NSWindow foo:]"}])
+        java = 'Exception in thread "main" java.lang.RuntimeException: java.util.ConcurrentModificationException'
+        self.assertEqual(compat.errors_in(java + "\n\tat a.B.c(B.java:1)\n"), [{"kind": "exception", "what": java}])
         self.assertEqual(compat.cause(compat.fatal_line(text)),
                          "objc: -[NSWindow foo:]: unrecognized selector sent to")
 
@@ -184,6 +241,84 @@ class Run(unittest.TestCase):
             os.kill(os.getpid(), signal.SIGILL)""", kind="gui")
         self.assertEqual((result["verdict"], result["detail"]), ("crash", "SIGILL"))
         self.assertIn("| unimplemented Darwin symbol called: _a | App |", summary)
+
+    # A program with a display of its own: a notice, and what the test has it do on the input it gets.
+    DISPLAY = """
+        import json, os, signal, socket, struct, time
+        def show(window, title, shade, flags=0):
+            pixels = bytes((shade + i) % 256 for i in range(16 * 8 * 4))
+            head = struct.pack("<BIiiIIIiI", 1, window, 0, 0, 16, 8, flags, 0, 1)
+            data = head + struct.pack("<H", len(title)) + title.encode() + pixels
+            client.sendall(struct.pack(">BBH", 0x82, 126, len(data)) + data)
+        def close(window):
+            client.sendall(struct.pack("<BBBI", 0x82, 5, 2, window))
+        def event():
+            size = f.read(6)[1] & 127
+            return json.loads(f.read(size))
+        server = socket.create_server(("127.0.0.1", 0))
+        print(f"bitten: windows at http://localhost:{server.getsockname()[1]}/", file=sys.stderr, flush=True)
+        client, _ = server.accept()
+        f = client.makefile("rb")
+        while f.readline() != b"\\r\\n":
+            pass
+        client.sendall(b"HTTP/1.1 101 Switching Protocols\\r\\n\\r\\n")
+        show(1, "Notice", 0)
+        """
+    PRESS = {"window": "Notice", "size": [16, 8], "click": [3, -2], "closes": True, "opens": "Main"}
+
+    def step(self, script, *steps, seconds=3):
+        return self.run_with(self.DISPLAY + script, seconds, kind="gui", settle=0.5, then=list(steps))[0]
+
+    def test_step(self):
+        """A press goes to its window and what it opens is waited for; an offer that is not made is passed over."""
+        result = self.step("""
+        got = [event() for _ in range(3)]
+        assert [(e["t"], e["w"], e["x"], e["y"]) for e in got] == [(t, 1, 3, 6) for t in ("move", "down", "up")]
+        close(1)
+        time.sleep(1)
+        show(2, "Main", 9)
+        typed = [event() for _ in range(6)]
+        assert [(e["k"], e["c"], e["m"]) for e in typed[::2]] == [(4, "H", 1 << 17), (34, "i", 0), (36, "\\r", 0)], typed
+        show(2, "Main", 10)
+        time.sleep(60)
+        """, {"window": "Software Update", "maybe": True, "click": [1, 1]}, self.PRESS, {"window": "Main", "type": "Hi\r"})
+        self.assertEqual((result["verdict"], result["detail"]), ("works", ""), result["run"])
+        self.assertEqual([s.get("skipped", False) for s in result["run"]["steps"]], [True, False, False])
+        self.assertEqual([w["title"] for w in result["run"]["windows"]], ["Main"])
+
+    def test_crash_after_step(self):
+        result = self.step("""
+        event()
+        os.kill(os.getpid(), signal.SIGSEGV)
+        """, self.PRESS)
+        self.assertEqual((result["verdict"], result["detail"]), ("crash", "SIGSEGV after step 1"))
+
+    def test_crash_that_keeps_the_process(self):
+        result = self.step("""
+        event()
+        close(1)
+        show(2, "Main", 9)
+        print("*** Terminating app due to uncaught exception 'E', reason: '-[A b]: unrecognized selector'", file=sys.stderr, flush=True)
+        time.sleep(60)
+        """, self.PRESS)
+        self.assertEqual(result["verdict"], "crash")
+        self.assertRegex(result["detail"], "^still running after step 1: .*reason: '-\\[A b\\]")
+        self.assertIn("reason:", result["fatal"])
+
+    def test_step_without_effect(self):
+        result = self.step("time.sleep(60)", self.PRESS, seconds=1.5)
+        self.assertEqual((result["verdict"], result["detail"]), ("stuck", "step 1: did not do what it should"))
+        result = self.step("time.sleep(60)", {**self.PRESS, "size": [16, 9]}, seconds=1.5)
+        self.assertIn("no window 'Notice'", result["detail"])
+
+    def test_keys_only_for_the_window_meant(self):
+        """Keys go to the program's key window: with an update's offer up, Return would install it."""
+        result = self.step("""
+        show(2, "Software Update", 9)
+        while True:
+            print("got", event(), flush=True)
+        """, {"window": "Notice", "type": "\r"})
+        self.assertEqual((result["verdict"], result["detail"]), ("stuck", "step 1: another window has the keyboard"))
 
 
 if __name__ == "__main__":

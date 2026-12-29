@@ -4,13 +4,15 @@
 For each app in the queue (tests/compat/queue.json) this downloads its .dmg,
 verifies the SHA-256, unpacks it with tools/dmgx, lists the imports bitten
 cannot satisfy (mrun --check), launches the program with no desktop and a
-timeout, and writes one directory of evidence per app:
+timeout, goes on past its opening dialog with the input the queue has for it,
+and writes one directory of evidence per app:
 
   result.json      everything below in one structured record
   check.txt        mrun --check, unedited
   stdout.txt stderr.txt
   crash-*          logs a crashing program left in its home
-  screenshot.png   the program's windows, when it showed any
+  opening.png      the program's windows before the first step
+  screenshot.png   the program's windows at the end, when it showed any
 
 and summary.md / summary.json for the whole run. Nothing downloaded is kept
 in the repository: images and unpacked apps live in the cache directory.
@@ -23,14 +25,34 @@ in the repository: images and unpacked apps live in the cache directory.
 
 A queue entry has name, family, url, sha256, program (the executable's path
 inside the image; may contain wildcards) and kind:
-  gui   works when a window with content is up and the program is still
-        running when the time is over
+  gui   works when a window with content is up, every step in "then" did
+        what it should, and the program is still running and has logged no
+        crash (a crash reporter may keep a crashed program's windows up)
   cli   works when it exits with "status" (default 0) and its output matches
         the regular expression "expect"
 and optionally args, env, timeout (seconds), stdin and settle (seconds to keep
 running after the last display or window opened or first showed something). An app whose
 window only says that it cannot run here has "refuses", the reason: it does
 not count as working until someone has seen it work and taken that out.
+
+"then" is a list of steps to take once the first windows have settled, so that
+a gui entry goes past its opening dialog. A step has
+  window        its window's whole title, a regular expression
+  size          [width, height] of its contents, to tell windows apart ("" is a
+                title many share), null for one that varies; a window of
+                another size is not touched
+  maybe         true: skip the step when the window is not there, as an offer
+                that depends on the network may not be
+  click         [x, y] in the window's contents, from the top left, or from the
+                right or bottom edge where negative; or
+  type          text for the keyboard (\\r is Return), which goes out only
+                while no other window can have the keyboard
+and what it should bring about, waited for as long as the launch itself:
+  opens         a window with this title and something in it
+  closes        true: the step's window goes away
+or, with neither, any change in the step's window. A program that has nothing
+to press says why in "starts_only". Never write a step that installs an update
+or signs in.
 """
 import argparse
 import base64
@@ -63,9 +85,19 @@ ERRORS = [
     ("missing-constant", re.compile(r"object constant (\S+?),? (?:which )?is not implemented")),
     ("missing-selector", re.compile(r"objc: ([+-]\[[^\]]+\]): unrecognized selector")),
     ("exception", re.compile(r"(uncaught Objective-C exception[^\n]*|[^\n]*exceptions? (?:unwinding )?(?:is|are) not implemented[^\n]*|"
-                             r"terminating (?:due to|with) uncaught[^\n]*)")),
+                             r"terminating (?:due to|with) uncaught[^\n]*|Exception in thread \"[^\n]*)")),
     ("missing-library", re.compile(r"((?:cannot load|Library not loaded|image not found)[^\n]*)")),
 ]
+# What a program that crashed leaves in its output, also when its own crash
+# reporter (or, for a helper, its parent) lives on.
+CRASH = re.compile(r"^(?:bitten: (?=fatal: |crashed)|(?=.*\buncaught (?:Objective-C )?exception)|(?=.*\bexception\b.*\breason: )|"
+                   r"(?=.*\breason: '(?:crashed|abnormal-exit)'))(.*)", re.M | re.I)
+INACTIVE = 512        # the window flag: another window has the keyboard
+BORDERLESS = 1
+# A US keyboard: each character at its key's code, and those that take shift.
+KEYS = "asdfhgzxcv\0bqweryt123465=97-80]ou[ip\rlj'k;\\,/nm.\t `\x7f\0\x1b"
+SHIFTED = dict(zip('!@#$%^&*()_+{}|:"<>?~', "1234567890-=[]\\;',./`"))
+SHIFT = 1 << 17
 
 
 def log(*parts):
@@ -228,6 +260,21 @@ class Screen:
                 self.changed = time.monotonic()
                 self.first_content = self.first_content or self.changed
 
+    def send(self, **event):
+        text = json.dumps(event).encode()
+        self.sock.sendall(struct.pack(">BBI", 0x81, 0x80 | len(text), 0) + text)
+
+    def click(self, window, x, y):
+        for kind in ("move", "down", "up"):
+            self.send(t=kind, w=window, x=x, y=y, b=0, m=0)
+            time.sleep(0.1)
+
+    def type(self, window, c):
+        plain = SHIFTED.get(c, c.lower())
+        for kind in ("key", "keyup"):
+            self.send(t=kind, w=window, k=KEYS.index(plain), c=c, m=0 if plain == c else SHIFT)
+            time.sleep(0.03)
+
     def snapshot(self):
         with self.lock:
             windows = [dict(w, pixels=bytes(w["pixels"])) for w in self.windows.values()
@@ -261,13 +308,24 @@ class Screens:
         """When each display first showed something, in order."""
         return sorted(s.first_content for s in self.screens.values() if s.first_content)
 
-    def settled(self, seconds):
+    def settled(self, seconds, since=0):
         """Something has been shown, and no display or window has opened or begun to show for that long."""
         last = max((s.changed for s in self.screens.values()), default=0)
-        return bool(self.contents()) and time.monotonic() - last > seconds
+        return bool(self.contents()) and time.monotonic() - max(last, since) > seconds
 
     def snapshot(self):
         return [w for s in self.screens.values() if not s.ended for w in s.snapshot()]
+
+    def find(self, title, size=None):
+        """The windows with this title, each as (screen, window), the frontmost last."""
+        return [(s, w) for s in self.screens.values() if not s.ended for w in s.snapshot()
+                if re.fullmatch(title, w["title"])
+                and all(want in (None, got) for want, got in zip(size or (), (w["width"], w["height"])))]
+
+    def has_keyboard(self, window):
+        """No other window can be the one that keys go to: they are the
+        program's to hand out, whichever window they are sent for."""
+        return all(w["id"] == window["id"] for w in self.snapshot() if not w["flags"] & (BORDERLESS | INACTIVE))
 
     def close(self):
         for s in self.screens.values():
@@ -345,6 +403,59 @@ def check(mrun, program, out):
             "error": None if loaded else text.strip()[-1000:]}
 
 
+class Output:
+    """A running program's output, read as it grows, for signs of a crash."""
+
+    def __init__(self, *paths):
+        self.rest = {open(path, "rb"): b"" for path in paths}
+        self.crash = None
+
+    def read(self):
+        for f, rest in self.rest.items():
+            lines, _, self.rest[f] = (rest + f.read()).rpartition(b"\n")
+            found = CRASH.search(lines.decode(errors="replace"))
+            self.crash = self.crash or found and found[1].strip()[:300]
+        return self.crash
+
+    def close(self):
+        """How long each file is by now: what follows comes of stopping the program."""
+        self.read()
+        lengths = [f.tell() for f in self.rest]
+        for f in self.rest:
+            f.close()
+        return lengths
+
+
+def take(step, screens, watch, settle, timeout):
+    """Take one step; returns what went wrong, if anything did."""
+    if not watch(lambda: screens.find(step["window"], step.get("size")), timeout):
+        return f"no window {step['window']!r}" + (f" of size {step['size']}" if "size" in step else "")
+    screen, window = screens.find(step["window"], step.get("size"))[-1]
+
+    def opened():
+        return {(id(s), w["id"]) for s, w in screens.find(step["opens"]) if colours(w) >= 8} if "opens" in step else set()
+
+    def answered():
+        now = next((w for w in screen.snapshot() if w["id"] == window["id"]), None) if not screen.ended else None
+        if "opens" in step or step.get("closes"):
+            return (not step.get("closes") or not now) and ("opens" not in step or opened() - before)
+        return not now or now["pixels"] != window["pixels"]
+    before = opened()
+    if "type" in step:
+        for c in step["type"]:
+            if not screens.has_keyboard(window):
+                return "another window has the keyboard"
+            screen.type(window["id"], c)
+    else:
+        x, y = step["click"]
+        screen.click(window["id"], x if x >= 0 else window["width"] + x, y if y >= 0 else window["height"] + y)
+    since = time.monotonic()
+    if not watch(answered, timeout):
+        return "did not do what it should"
+    watch(lambda: screens.settled(settle, since), timeout)
+    return None
+
+
 def launch(app, mrun, program, out, timeout):
     home = Path(tempfile.mkdtemp(prefix="home-", dir=out))
     for d in ("tmp", "Library/Preferences", "Library/Application Support", "Library/Caches", "Documents", "Downloads"):
@@ -363,25 +474,53 @@ def launch(app, mrun, program, out, timeout):
     gui = app.get("kind", "gui") == "gui"
     settle = app.get("settle", 10)
     start = time.monotonic()
-    screens, timed_out, best = Screens(), False, []
+    screens, best, steps = Screens(), [], []
     (home / "tmp" / "stdin").write_text(app.get("stdin", ""))
     with open(home / "tmp" / "stdin", "rb") as si, open(out / "stdout.txt", "wb") as so, open(out / "stderr.txt", "wb") as se:
         child = subprocess.Popen(command, cwd=home, env=env, stdin=si, stdout=so, stderr=se, start_new_session=True)
-        while child.poll() is None:
-            now = time.monotonic()
-            screens.follow((out / "stderr.txt").read_bytes()[:1 << 20])
-            shown = screens.snapshot()
-            if shown and sum(map(colours, shown)) >= sum(map(colours, best)):
-                best = shown
-            if gui and screens.settled(settle):
-                break
-            if now - start > timeout:
-                timed_out = True
-                break
-            time.sleep(0.25)
+        output = Output(out / "stdout.txt", out / "stderr.txt")
+
+        def watch(done, seconds):
+            """Follow the program until done(): False if it ends, crashes or takes longer."""
+            nonlocal best
+            until = time.monotonic() + seconds
+            while child.poll() is None and not (output.read() and gui):
+                screens.follow((out / "stderr.txt").read_bytes()[:1 << 20])
+                shown = screens.snapshot()
+                if shown and sum(map(colours, shown)) >= sum(map(colours, best)):
+                    best = shown
+                if done():
+                    return True
+                if time.monotonic() > until:
+                    break
+                time.sleep(0.25)
+            return False
+        settled = watch(lambda: gui and screens.settled(settle), timeout)
+        timed_out = not settled and child.poll() is None and not (gui and output.crash)
+        if gui and screens.contents() and (settled or timed_out):
+            if app.get("then"):
+                screenshot(out / "opening.png", best)
+            for step in app.get("then", []):
+                if step.get("maybe") and not screens.find(step["window"], step.get("size")):
+                    steps.append({**step, "problem": None, "skipped": True})
+                    continue
+                best = []
+                try:
+                    problem = take(step, screens, watch, settle, timeout)
+                except OSError as error:  # its display went away
+                    problem = str(error)
+                steps.append({**step, "problem": problem})
+                if problem or child.poll() is not None or output.crash:
+                    break
+        if gui and output.crash:
+            try:
+                child.wait(3)  # most crashes end the program once they are written down
+            except subprocess.TimeoutExpired:
+                pass
         alive = child.poll() is None
+        lengths = output.close()
         shown = screens.snapshot() if alive else best
-        if alive and timed_out:
+        if alive and (timed_out or steps and steps[-1]["problem"]):
             stacks(child.pid, out)
         for s in (signal.SIGTERM, signal.SIGKILL):
             try:
@@ -402,6 +541,7 @@ def launch(app, mrun, program, out, timeout):
         screenshot(out / "screenshot.png", shown)
     result = {"command": command, "seconds": round(time.monotonic() - start, 1), "running_at_end": alive,
               "timed_out": timed_out, "windows": windows, "first_content_after": first and round(first, 1),
+              "steps": steps, "crash": output.crash if gui else None, "output": lengths,
               "exit": None if alive or status < 0 else status,
               "signal": signal.Signals(-status).name if status < 0 and not alive else None}
     return result
@@ -460,11 +600,20 @@ def verdict(app, run, output):
             return "fails", f"output does not match {app['expect']!r}"
         return "works", ""
     content = any(w["colours"] >= 8 for w in run["windows"])
+    steps = run.get("steps") or []
+    taken = any(not s.get("skipped") for s in steps)
+    when = f" after step {len(steps)}" if taken else " after showing a window" if content else ""
     if not run["running_at_end"]:
         how = run["signal"] or f"exit status {run['exit']}"
-        return ("crash" if run["signal"] else "exits"), how + (" after showing a window" if content else "")
+        return ("crash" if run["signal"] or run.get("crash") else "exits"), how + when
+    if run.get("crash"):
+        return "crash", f"still running{when}: {run['crash']}"
+    if steps and steps[-1]["problem"]:
+        return "stuck", f"step {len(steps)}: {steps[-1]['problem']}"
     if content:
-        return ("refuses", app["refuses"]) if app.get("refuses") else ("works", "")
+        if app.get("refuses"):
+            return "refuses", app["refuses"]
+        return "works", "" if taken else f"started only: {app.get('starts_only', 'no steps in the queue')}"
     return "no window", "blank window" if run["windows"] else "running, nothing on screen"
 
 
@@ -491,10 +640,11 @@ def run_app(app, options):
         result["check"] = check(options.mrun, program, out)
         log(f"{app['name']}: launching ({result['check']['missing_count']} imports missing)")
         result["run"] = launch(app, options.mrun, program, out, options.timeout or app.get("timeout", 60))
-        err = (out / "stderr.txt").read_text(errors="replace")
-        output = (out / "stdout.txt").read_text(errors="replace") + err
+        said, err = ((out / f"{name}.txt").read_bytes()[:length].decode(errors="replace")
+                     for name, length in zip(("stdout", "stderr"), result["run"]["output"]))
+        output = said + err
         result["errors"] = errors_in(output)
-        result["fatal"] = fatal_line(err)
+        result["fatal"] = fatal_line(err) or result["run"]["crash"]
         result["verdict"], result["detail"] = verdict(app, result["run"], output)
     except (RuntimeError, OSError) as error:
         result.update(verdict="not run", detail=str(error), errors=[])
@@ -580,7 +730,7 @@ def main():
         parser.error(f"{options.mrun} is not built (make)")
     options.out, options.cache, options.mrun = (p.resolve() for p in (options.out, options.cache, options.mrun))
     options.out.mkdir(parents=True, exist_ok=True)
-    git = subprocess.run(["git", "-C", str(ROOT), "describe", "--always", "--dirty"], capture_output=True, text=True)
+    git = subprocess.run(["git", "-C", str(options.mrun.parent), "describe", "--always", "--dirty"], capture_output=True, text=True)
     options.revision = git.stdout.strip() or "unknown"
     options.images = threading.Lock()
     with ThreadPoolExecutor(options.jobs) as pool:
