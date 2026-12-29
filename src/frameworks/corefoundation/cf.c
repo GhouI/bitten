@@ -108,7 +108,7 @@ struct cf_string *d_CFCopyDescription(const void *object) {
         [CF_CV_METAL_TEXTURE_CACHE] = "CVMetalTextureCache", [CF_CV_METAL_TEXTURE] = "CVMetalTexture",
         [CF_CM_BLOCK_BUFFER] = "CMBlockBuffer", [CF_CM_SAMPLE_BUFFER] = "CMSampleBuffer",
         [CF_CM_FORMAT] = "CMFormatDescription", [CF_CM_SIMPLE_QUEUE] = "CMSimpleQueue",
-        [CF_CM_CLOCK] = "CMClock", [CF_VT_PIXEL_TRANSFER] = "VTPixelTransferSession",
+        [CF_CM_CLOCK] = "CMClock", [CF_CM_TIMEBASE] = "CMTimebase", [CF_VT_PIXEL_TRANSFER] = "VTPixelTransferSession",
         [CF_VT_PIXEL_ROTATION] = "VTPixelRotationSession",
     };
     char buf[64];

@@ -98,6 +98,27 @@ typedef OSStatus (^AVAudioSourceNodeRenderBlock)(BOOL *isSilence, const AudioTim
 - (void)reset;
 @end
 
+/* ---- settings, and the program's microphone (AVAudioSettings.m) ---- */
+
+extern NSString *const AVFormatIDKey, *const AVSampleRateKey, *const AVNumberOfChannelsKey, *const AVChannelLayoutKey,
+    *const AVLinearPCMBitDepthKey, *const AVLinearPCMIsBigEndianKey, *const AVLinearPCMIsFloatKey, *const AVLinearPCMIsNonInterleaved,
+    *const AVEncoderAudioQualityKey, *const AVEncoderBitRateKey, *const AVEncoderBitDepthHintKey;
+extern NSNotificationName const AVAudioApplicationInputMuteStateChangeNotification;
+extern NSString *const AVAudioApplicationMuteStateKey;
+typedef NS_ENUM(NSInteger, AVAudioApplicationRecordPermission) {
+    AVAudioApplicationRecordPermissionUndetermined = 'undt',
+    AVAudioApplicationRecordPermissionDenied = 'deny',
+    AVAudioApplicationRecordPermissionGranted = 'grnt',
+};
+@interface AVAudioApplication : NSObject
+@property (class, readonly) AVAudioApplication *sharedInstance;
+@property (readonly) AVAudioApplicationRecordPermission recordPermission;
+@property (readonly, getter=isInputMuted) BOOL inputMuted;
++ (void)requestRecordPermissionWithCompletionHandler:(void (^)(BOOL granted))handler;
+- (BOOL)setInputMuted:(BOOL)muted error:(NSError **)error;
+- (BOOL)setInputMuteStateChangeHandler:(BOOL (^_Nullable)(BOOL inputShouldBeMuted))handler error:(NSError **)error;
+@end
+
 /* ---- speech: no voices are installed, so nothing is said (AVSpeech.m) ---- */
 
 typedef NS_ENUM(NSInteger, AVSpeechBoundary) { AVSpeechBoundaryImmediate, AVSpeechBoundaryWord };
