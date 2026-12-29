@@ -8885,3 +8885,16 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Known: what a Mac does when `play` is sent to a paused sound was not compared;
   here it goes on. No `channelMapping`. `readObjectsForClasses:` of a pasteboard
   knows only strings, URLs and items, so sounds come from `initWithPasteboard:`.
+
+## 2026-12-29: Events may be posted from any thread (PR: event-queue-lock)
+
+- `postEvent:atStart:` put its event into the queue without a lock, while the
+  main thread took others out. An insertion and a removal at once left the queue
+  counting an event it did not hold, and the main thread then used whatever was
+  in its place. The queue, and the count of loops that wait for events, are now
+  used under a lock, which is not held while an event is handled.
+- Java's toolkit posts from its own thread to run things on the main one.
+  muCommander crashed at start about once in 80 to 160 starts, with four
+  starting at a time. With the insertion slowed down it crashed 23 times in 24,
+  and with the lock not once in 24.
+- Test: `tests/appkit/event_posting`, which crashes without the lock.

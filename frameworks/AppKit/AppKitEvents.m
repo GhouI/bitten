@@ -397,9 +397,16 @@ void bn_popovers_mouse_down(NSWindow *window); /* AppKitPopover.m */
 }
 
 /* The event queue: events a tracking loop has taken from the display but
- * not asked for yet, and events the program posted; and how many tracking
- * loops are waiting for events. */
-static NSMutableArray<NSEvent *> *bn_pending;
+ * not asked for yet, and events the program posted, from any thread; and how
+ * many tracking loops are waiting for events. The main thread alone takes
+ * events and counts loops. Both are used with the queue locked, so that what
+ * is posted as the last loop ends is seen by one side or the other. */
+static NSMutableArray<NSEvent *> *pending_events(void) {
+    static NSMutableArray *pending;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ pending = [NSMutableArray array]; });
+    return pending;
+}
 static int bn_tracking;
 
 static NSInteger click_count(NSPoint p, NSTimeInterval t) {
@@ -432,15 +439,21 @@ static NSString *bn_key_characters(unsigned short code) {
 /* A modal session delivers its events itself, even one that a timer or
  * source started from inside a tracking loop. Returns the depth to restore. */
 + (int)_bn_setTracking:(int)depth {
-    int was = bn_tracking;
-    bn_tracking = depth;
-    return was;
+    @synchronized(pending_events()) {
+        int was = bn_tracking;
+        bn_tracking = depth;
+        return was;
+    }
 }
 + (void)_bn_pumpDisplayEvents {
     /* Events a tracking loop left (or the program posted) go first. */
-    while (!bn_tracking && bn_pending.count) {
-        NSEvent *next = bn_pending.firstObject;
-        [bn_pending removeObjectAtIndex:0];
+    while (!bn_tracking) {
+        NSEvent *next;
+        @synchronized(pending_events()) {
+            next = pending_events().firstObject;
+            if (next) [pending_events() removeObjectAtIndex:0];
+        }
+        if (!next) break;
         [NSApp sendEvent:next];
     }
     struct bitten_display_event e;
@@ -553,7 +566,7 @@ static NSString *bn_key_characters(unsigned short code) {
         if (!event) continue;
         /* Inside a tracking loop (nextEventMatchingMask:...) events wait in
          * the queue for it rather than being sent. */
-        if (bn_tracking) [bn_pending addObject:event];
+        if (bn_tracking) @synchronized(pending_events()) { [pending_events() addObject:event]; }
         else [NSApp sendEvent:event];
     }
     if (!bn_tracking) [NSApp updateWindows];
@@ -675,37 +688,42 @@ static void bn_tell_live_resize(NSView *v, BOOL start) {
 @implementation NSApplication (BittenEventLoop)
 - (NSEvent *)nextEventMatchingMask:(NSEventMask)mask untilDate:(NSDate *)expiration inMode:(NSRunLoopMode)mode
                            dequeue:(BOOL)dequeue {
-    if (!bn_pending) bn_pending = [NSMutableArray array];
+    NSMutableArray<NSEvent *> *pending = pending_events();
     NSDate *until = expiration ?: [NSDate distantPast];
     NSEvent *found = nil;
     BOOL polled = NO;
-    bn_tracking++;
+    @synchronized(pending) { bn_tracking++; }
     for (;;) {
         [NSApplication _bn_pumpDisplayEvents];
-        for (NSUInteger i = 0; i < bn_pending.count; i++)
-            if (mask & NSEventMaskFromType(bn_pending[i].type)) {
-                found = bn_pending[i];
-                if (dequeue) [bn_pending removeObjectAtIndex:i];
-                break;
-            }
+        @synchronized(pending) {
+            for (NSUInteger i = 0; i < pending.count; i++)
+                if (mask & NSEventMaskFromType(pending[i].type)) {
+                    found = pending[i];
+                    if (dequeue) [pending removeObjectAtIndex:i];
+                    break;
+                }
+        }
         NSTimeInterval left = until.timeIntervalSinceNow;
         if (found || polled) break;
         polled = left <= 0; /* timers and sources get a turn even without waiting */
         [[NSRunLoop currentRunLoop] runMode:mode ?: NSDefaultRunLoopMode
                                  beforeDate:[NSDate dateWithTimeIntervalSinceNow:MIN(MAX(left, 0), 0.01)]];
     }
-    bn_tracking--;
+    BOOL left_over;
+    @synchronized(pending) { left_over = !--bn_tracking && pending.count; }
     if (found && dequeue) [self _bn_setCurrentEvent:found];
-    if (!bn_tracking && bn_pending.count)
+    if (left_over)
         dispatch_async(_bn_dispatch_runloop_queue(), ^{ [NSApplication _bn_pumpDisplayEvents]; });
     return found;
 }
 - (void)postEvent:(NSEvent *)event atStart:(BOOL)atStart {
     if (!event) return;
-    if (!bn_pending) bn_pending = [NSMutableArray array];
-    if (atStart) [bn_pending insertObject:event atIndex:0];
-    else [bn_pending addObject:event];
-    if (!bn_tracking) dispatch_async(_bn_dispatch_runloop_queue(), ^{ [NSApplication _bn_pumpDisplayEvents]; });
+    BOOL tracking;
+    @synchronized(pending_events()) {
+        [pending_events() insertObject:event atIndex:atStart ? 0 : pending_events().count];
+        tracking = bn_tracking > 0;
+    }
+    if (!tracking) dispatch_async(_bn_dispatch_runloop_queue(), ^{ [NSApplication _bn_pumpDisplayEvents]; });
 }
 @end
 
