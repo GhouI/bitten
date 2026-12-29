@@ -58,6 +58,11 @@ struct shared { /* the first page */
     _Atomic int _localUseCount;
     NSMutableDictionary *_values;
 }
+/* A surface without planes answers for plane 0 as a whole. */
+static struct plane *plane_at(IOSurface *s, NSUInteger i) {
+    if (!s->_planeCount && !i) return &s->_whole;
+    return i < s->_planeCount ? &s->_planes[i] : NULL;
+}
 static NSMapTable *surfaces; /* id -> surface, weak */
 static size_t align_up(size_t n, size_t to) { return (n + to - 1) / to * to; }
 /* Fills in the row size when it was left out and gives where the plane ends;
@@ -162,11 +167,11 @@ static BOOL measure(struct plane *p, size_t *end) {
 - (uint32_t)pixelFormat { return _format; }
 - (uint32_t)seed { return _shared->seed; }
 - (NSUInteger)planeCount { return _planeCount; }
-- (NSInteger)widthOfPlaneAtIndex:(NSUInteger)i { return i < _planeCount ? (NSInteger)_planes[i].width : 0; }
-- (NSInteger)heightOfPlaneAtIndex:(NSUInteger)i { return i < _planeCount ? (NSInteger)_planes[i].height : 0; }
-- (NSInteger)bytesPerRowOfPlaneAtIndex:(NSUInteger)i { return i < _planeCount ? (NSInteger)_planes[i].bytesPerRow : 0; }
-- (NSInteger)bytesPerElementOfPlaneAtIndex:(NSUInteger)i { return i < _planeCount ? (NSInteger)_planes[i].bytesPerElement : 0; }
-- (void *)baseAddressOfPlaneAtIndex:(NSUInteger)i { return i < _planeCount ? _base + _planes[i].offset : NULL; }
+- (NSInteger)widthOfPlaneAtIndex:(NSUInteger)i { struct plane *p = plane_at(self, i); return p ? (NSInteger)p->width : 0; }
+- (NSInteger)heightOfPlaneAtIndex:(NSUInteger)i { struct plane *p = plane_at(self, i); return p ? (NSInteger)p->height : 0; }
+- (NSInteger)bytesPerRowOfPlaneAtIndex:(NSUInteger)i { struct plane *p = plane_at(self, i); return p ? (NSInteger)p->bytesPerRow : 0; }
+- (NSInteger)bytesPerElementOfPlaneAtIndex:(NSUInteger)i { struct plane *p = plane_at(self, i); return p ? (NSInteger)p->bytesPerElement : 0; }
+- (void *)baseAddressOfPlaneAtIndex:(NSUInteger)i { struct plane *p = plane_at(self, i); return p ? _base + p->offset : NULL; }
 - (int)lockWithOptions:(uint32_t)options seed:(uint32_t *)seed {
     if (seed) *seed = _shared->seed;
     return 0;
@@ -244,7 +249,7 @@ uint32_t IOSurfaceGetSeed(IOSurfaceRef s) { return s ? SURFACE(s)->_shared->seed
 void *IOSurfaceGetBaseAddress(IOSurfaceRef s) { return s ? SURFACE(s)->_base : NULL; }
 size_t IOSurfaceGetPlaneCount(IOSurfaceRef s) { return s ? SURFACE(s)->_planeCount : 0; }
 #define OF_PLANE(name, field) \
-    size_t IOSurfaceGet##name##OfPlane(IOSurfaceRef s, size_t i) { return s && i < SURFACE(s)->_planeCount ? SURFACE(s)->_planes[i].field : 0; }
+    size_t IOSurfaceGet##name##OfPlane(IOSurfaceRef s, size_t i) { struct plane *p = s ? plane_at(SURFACE(s), i) : NULL; return p ? p->field : 0; }
 OF_PLANE(Width, width)
 OF_PLANE(Height, height)
 OF_PLANE(BytesPerRow, bytesPerRow)
