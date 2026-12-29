@@ -84,7 +84,7 @@ typedef NS_ENUM(NSUInteger, NSURLRequestAttribution) {
 } NS_SWIFT_NAME(NSURLRequest.Attribution);
 
 __attribute__((swift_bridge("Foundation.URLRequest")))
-@interface NSURLRequest : NSObject <NSCopying, NSMutableCopying>
+@interface NSURLRequest : NSObject <NSSecureCoding, NSCopying, NSMutableCopying>
 + (instancetype)requestWithURL:(NSURL *)URL;
 + (instancetype)requestWithURL:(NSURL *)URL cachePolicy:(NSURLRequestCachePolicy)cachePolicy
                timeoutInterval:(NSTimeInterval)timeoutInterval;

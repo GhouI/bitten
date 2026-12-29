@@ -117,6 +117,20 @@ int main(void) {
         CHECK(spin(^{ return (BOOL)(legacy.loaded == 1); }));
         [old stopLoading:nil];
 
+        /* pages that come as data */
+        NSURL *site = [NSURL URLWithString:@"https://example.org/"];
+        [old.mainFrame loadData:[@"<p>Caf\u00e9 &amp; <b>notes</b></p>" dataUsingEncoding:NSUTF8StringEncoding] MIMEType:@"text/html"
+               textEncodingName:@"utf-8" baseURL:site];
+        CHECK([old._bn_text isEqualToString:@"Caf\u00e9 & notes"]);
+        CHECK(spin(^{ return (BOOL)(legacy.loaded == 2); }));
+        NSData *latin = [NSData dataWithBytes:"<i>Caf\xe9</i>" length:11];
+        [old.mainFrame loadData:latin MIMEType:nil textEncodingName:@"iso-8859-1" baseURL:nil];
+        CHECK([old._bn_text isEqualToString:@"Caf\u00e9"]);
+        [old.mainFrame loadData:[@"a < b & <i>c" dataUsingEncoding:NSUTF8StringEncoding] MIMEType:@"text/plain" textEncodingName:nil baseURL:nil];
+        CHECK([old._bn_text isEqualToString:@"a < b & <i>c"]);
+        [web loadData:latin MIMEType:@"text/html" characterEncodingName:@"iso-8859-1" baseURL:site];
+        CHECK([web._bn_text isEqualToString:@"Caf\u00e9"]);
+
         /* preferences, shared by identifier */
         WebPreferences *standard = WebPreferences.standardPreferences;
         CHECK(!standard.identifier && [[WebPreferences alloc] initWithIdentifier:nil] == standard);
@@ -133,6 +147,15 @@ int main(void) {
         CHECK(old.preferences == own);
         own.javaEnabled = YES;
         CHECK(!own.isJavaEnabled);
+        CHECK(standard.autosaves && !own.autosaves);
+        CHECK(own.loadsImagesAutomatically && own.allowsAnimatedImages && own.allowsAnimatedImageLooping);
+        CHECK(!own.userStyleSheetEnabled && !own.userStyleSheetLocation);
+        own.autosaves = own.userStyleSheetEnabled = YES;
+        own.loadsImagesAutomatically = own.allowsAnimatedImages = own.allowsAnimatedImageLooping = NO;
+        own.userStyleSheetLocation = [NSURL fileURLWithPath:@"/tmp/style.css"];
+        CHECK(own.autosaves && own.userStyleSheetEnabled && [own.userStyleSheetLocation.path isEqualToString:@"/tmp/style.css"]);
+        CHECK(!own.loadsImagesAutomatically && !own.allowsAnimatedImages && !own.allowsAnimatedImageLooping);
+        CHECK(standard.loadsImagesAutomatically && !standard.userStyleSheetEnabled);
         [notes.mainFrame loadHTMLString:@"<p>Ink ink</p>" baseURL:nil];
         int plain = ink_of(notes);
         own.standardFontFamily = @"-apple-system-font";

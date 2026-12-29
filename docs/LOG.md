@@ -8737,3 +8737,23 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   channels played, or read as two, are left and right alone, not mixed, as
   with WAVE. There is still no AudioFile, ExtAudioFile, AVAudioFile or
   AVAudioPlayer; NSSound and system sounds are silent.
+
+## 2026-12-29: URL requests can be archived (PR: request-coding)
+
+- HandBrake ended when it checked for updates by itself: its copy of Sparkle
+  hands an NSMutableURLRequest to a downloader service, and requests did not
+  conform to NSCoding. NSURLRequest and NSMutableURLRequest now conform to
+  NSSecureCoding. All they hold is kept, NSURLProtocol's properties too, in
+  keyed archives, NSArchiver's and distributed objects', and over
+  NSXPCConnection.
+- The update window then wanted more of the legacy WebView: WebPreferences'
+  `autosaves`, `loadsImagesAutomatically`, `allowsAnimatedImages`,
+  `allowsAnimatedImageLooping`, `userStyleSheetEnabled` and
+  `userStyleSheetLocation`, which are kept and change nothing, and
+  `-[WebFrame loadData:MIMEType:textEncodingName:baseURL:]`. Both kinds of web
+  view now read data in the encoding they are told, not UTF-8 alone.
+- Tests: `tests/foundation/request_archive` and more of `tests/media/webkit`.
+- Known: macOS does not document the names it archives a request's values
+  under, so a request archived on a Mac comes back with its defaults, and the
+  other way round. NSURLResponse and the other URL loading classes still
+  cannot be archived. A property that cannot be archived raises.
