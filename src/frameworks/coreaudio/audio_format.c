@@ -1,5 +1,6 @@
 /* AudioFormat: channel layouts and what is known of a format. */
 #define _GNU_SOURCE
+#include <math.h>
 #include <stdbool.h>
 #include <string.h>
 
@@ -52,6 +53,26 @@ int ca_layout_labels(const void *layout, uint32_t size, uint32_t *labels, int ro
     for (int i = 0; i < count; i++) labels[i] = known[i];
     return count;
 }
+/* How loud each channel is in the left and in the right when two are to play
+ * them all: the middle and the sides go in at half their power. */
+void ca_stereo_gains(const void *layout, uint32_t size, uint32_t channels, float (*gains)[2]) {
+    enum { L = 1, R, C, Ls = 5, Rs, Lc, Rc, Cs, Lsd, Rsd, Rls = 33, Rrs, Mono = 42 };
+    uint32_t labels[64];
+    const bool named = channels <= 64 && layout && ca_layout_labels(layout, size, labels, 64) == (int)channels;
+    const float half = (float)M_SQRT1_2;
+    for (uint32_t c = 0; c < channels; c++) {
+        const uint32_t label = named ? labels[c] : c < 2 ? c + 1 : 0;
+        float *g = gains[c];
+        g[0] = g[1] = 0;
+        if (channels == 1) g[0] = g[1] = 1;
+        else if (label == L || label == R) g[label == R] = 1;
+        else if (label == C || label == Mono) g[0] = g[1] = half;
+        else if (label == Cs) g[0] = g[1] = 0.5f;
+        else if (label == Ls || label == Lc || label == Lsd || label == Rls) g[0] = half;
+        else if (label == Rs || label == Rc || label == Rsd || label == Rrs) g[1] = half;
+    }
+}
+DX_EXPORT("_bitten_stereo_gains", ca_stereo_gains);
 /* The formats a stream with this cookie can be decoded as, the fullest first. */
 struct list_item { AudioStreamBasicDescription format; uint32_t layout; };
 static uint32_t format_list(uint32_t spec_size, const void *spec, struct list_item list[3], int32_t *error) {
