@@ -52,6 +52,7 @@ pthread_mutex_t display_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 struct window *display_windows;
 uint64_t display_version;                  /* bumped by every change */
+uint32_t display_key;
 int display_x11_wake_fd = -1;
 int display_wayland_wake_fd = -1;
 
@@ -745,6 +746,19 @@ void bitten_display_order_front(uint32_t id) {
     pthread_mutex_unlock(&display_lock);
 }
 DX_EXPORT("_bitten_display_order_front", bitten_display_order_front);
+
+/* Window `id` is the program's key window: the one the host's keyboard
+ * focus belongs on. May come before the window's first frame. */
+void bitten_display_make_key(uint32_t id) {
+    pthread_mutex_lock(&display_lock);
+    if (display_key != id) {
+        display_key = id;
+        ++display_version;
+        display_changed();
+    }
+    pthread_mutex_unlock(&display_lock);
+}
+DX_EXPORT("_bitten_display_make_key", bitten_display_make_key);
 
 /* Take window `id` off the page. */
 void bitten_display_close(uint32_t id) {

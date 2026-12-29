@@ -17,6 +17,7 @@ int bitten_display_present_rect(uint32_t window, const void *pixels, size_t widt
 void bitten_display_close(uint32_t window);
 int bitten_display_set_style(uint32_t window, uint32_t flags, int32_t level);
 void bitten_display_order_front(uint32_t window);
+void bitten_display_make_key(uint32_t window);
 
 /* Hold pending AppKit redraws during a screen-update transaction. */
 static pthread_mutex_t screenUpdateLock = PTHREAD_MUTEX_INITIALIZER;
@@ -476,6 +477,7 @@ static const char kStyleKey;
 }
 /* Raises the window within its level on the display (without focus). */
 - (void)_bn_orderFrontOnDisplay { bitten_display_order_front((uint32_t)self.windowNumber); }
+- (void)_bn_makeKeyOnDisplay { bitten_display_make_key((uint32_t)self.windowNumber); }
 
 /* Redraws on the next turn of the main queue, once per batch of changes. */
 - (void)_bn_scheduleDisplay {

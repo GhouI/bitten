@@ -29,7 +29,7 @@
     F(XDestroyWindow) F(XChangeProperty) F(XSetWMProtocols) F(XSetWMNormalHints) F(XStoreName)          \
     F(XMapRaised) F(XRaiseWindow) F(XResizeWindow) F(XCreateGC) F(XFreeGC) F(XCreateImage) F(XPutImage) \
     F(XPending) F(XNextEvent) F(XFlush) F(XSync) F(XSetErrorHandler) F(XLookupString)                   \
-    F(XTranslateCoordinates) F(XGetSelectionOwner)
+    F(XTranslateCoordinates) F(XGetSelectionOwner) F(XSendEvent)
 #define DECLARE(f) static __typeof__(&f) p##f;
 X_FUNCS(DECLARE)
 
@@ -67,7 +67,7 @@ static Window root;
 static Visual *visual24, *visual32;
 static Colormap colormap32;
 static Atom wm_delete, wm_protocols, net_wm_name, utf8_string, motif_hints, net_wm_state, net_wm_state_above,
-    net_wm_type, net_wm_type_menu, compositor;
+    net_wm_type, net_wm_type_menu, net_wm_user_time, net_active_window, compositor;
 
 struct xwin {
     uint32_t id;
@@ -86,6 +86,10 @@ struct xwin {
     struct xwin *next;
 };
 static struct xwin *xwins;
+static uint32_t key;                       /* the program's key window */
+static bool key_moved;                     /* the X focus has yet to follow it */
+static struct xwin *focused;               /* the window with the X focus, when it is one of these */
+static Time pressed;                       /* when a key or button last went down */
 
 static struct xwin *by_window(Window xw) {
     for (struct xwin *x = xwins; x; x = x->next)
@@ -115,6 +119,7 @@ static void destroy(struct xwin *x) {
     free_image(x);
     if (x->gc) pXFreeGC(dpy, x->gc);
     if (x->xw) pXDestroyWindow(dpy, x->xw);
+    if (focused == x) focused = NULL;
     x->gc = NULL;
     x->xw = 0;
     x->cut_out = false;
@@ -122,6 +127,41 @@ static void destroy(struct xwin *x) {
 
 static bool popup(int32_t level) { return level >= 101; }       /* NSPopUpMenuWindowLevel and up */
 static bool see_through(uint32_t flags) { return (flags & 2) && visual32; }
+
+/* The key window as X can focus it: menus are outside the window manager. */
+static struct xwin *key_window(void) {
+    for (struct xwin *x = xwins; x; x = x->next)
+        if (x->id == key) return x->xw && !popup(x->level) ? x : NULL;
+    return NULL;
+}
+
+/* The X focus goes to the key window once one of these windows has it: the
+ * program's choice of window never takes the focus from other programs. */
+static void focus_key_window(void) {
+    struct xwin *x = key_window();
+    if (!key_moved || !focused || !x) return;
+    key_moved = false;
+    if (x == focused) return;
+    XEvent e = {.xclient = {.type = ClientMessage, .window = x->xw, .message_type = net_active_window, .format = 32}};
+    e.xclient.data.l[0] = 1;                                /* from an application */
+    e.xclient.data.l[1] = (long)pressed;
+    e.xclient.data.l[2] = (long)focused->xw;
+    pXSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &e);
+}
+
+static bool above(const struct xwin *a, const struct xwin *b) {
+    return a->level != b->level ? a->level > b->level : a->front > b->front;
+}
+/* Brings a window to its place in the program's order: X can only put it
+ * on top, so those that belong above it follow, lowest first. */
+static void restack(struct xwin *x) {
+    for (struct xwin *next; x; x = next) {
+        pXRaiseWindow(dpy, x->xw);
+        next = NULL;
+        for (struct xwin *o = xwins; o; o = o->next)
+            if (o->xw && above(o, x) && (!next || above(next, o))) next = o;
+    }
+}
 
 static void create(struct xwin *x, const struct window *w) {
     bool argb = see_through(w->flags);
@@ -131,7 +171,7 @@ static void create(struct xwin *x, const struct window *w) {
     a.background_pixel = argb ? 0 : 0xececec;
     a.override_redirect = popup(w->level);
     a.event_mask = ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | KeyPressMask |
-                   KeyReleaseMask | StructureNotifyMask;
+                   KeyReleaseMask | StructureNotifyMask | FocusChangeMask;
     unsigned int w_px = w->width ? w->width : 1, h_px = w->height ? w->height : 1;
     x->xw = pXCreateWindow(dpy, root, w->x, w->y, w_px, h_px, 0, argb ? 32 : DefaultDepth(dpy, DefaultScreen(dpy)),
                            InputOutput, argb ? visual32 : visual24,
@@ -156,6 +196,11 @@ static void create(struct xwin *x, const struct window *w) {
         }
         if (w->level > 0)
             pXChangeProperty(dpy, x->xw, net_wm_state, XA_ATOM, 32, PropModeReplace, (unsigned char *)&net_wm_state_above, 1);
+    }
+    struct xwin *typed_into = key_window();
+    if (typed_into && typed_into != x) {
+        long never = 0;                                     /* no focus for being new */
+        pXChangeProperty(dpy, x->xw, net_wm_user_time, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&never, 1);
     }
     pXMapRaised(dpy, x->xw);
 }
@@ -314,6 +359,10 @@ static void sync_windows(void) {
     }
     uint64_t since = seen;
     seen = display_version;
+    if (key != display_key) {
+        key = display_key;
+        key_moved = true;
+    }
     size_t nw = 0;
     for (struct window *w = display_windows; w; w = w->next)
         if (w->version > since) nw++;
@@ -393,10 +442,11 @@ static void sync_windows(void) {
             pXChangeProperty(dpy, x->xw, net_wm_name, utf8_string, 8, PropModeReplace, (unsigned char *)x->title,
                              (int)strlen(x->title));
         }
-        if (!fresh && x->front != w->front) pXRaiseWindow(dpy, x->xw);
+        bool moved = fresh || x->front != w->front;
         x->front = w->front;
         x->flags = w->flags;
         x->level = w->level;
+        if (moved) restack(x);
         if (ensure_image(x, w->width, w->height, see_through(w->flags))) {
             bool blended = !see_through(w->flags) || composited();
             if (blended && x->cut_out) {
@@ -412,6 +462,7 @@ static void sync_windows(void) {
         free(snaps[i].patch);
     }
     free(snaps);
+    focus_key_window();
     pXFlush(dpy);
 }
 
@@ -491,9 +542,17 @@ static void handle(XEvent *ev) {
     case Expose:
         if (ev->xexpose.count == 0) put(x);
         return;
+    case FocusIn:
+    case FocusOut:
+        if (ev->xfocus.detail == NotifyPointer || ev->xfocus.mode == NotifyGrab || ev->xfocus.mode == NotifyUngrab) return;
+        if (ev->type == FocusIn) focused = x;
+        else if (focused == x) focused = NULL;
+        focus_key_window();
+        return;
     case ButtonPress:
     case ButtonRelease: {
         unsigned b = ev->xbutton.button;
+        if (ev->type == ButtonPress) pressed = ev->xbutton.time;
         e.x = ev->xbutton.x;
         e.y = ev->xbutton.y;
         e.modifiers = mac_modifiers(ev->xbutton.state);
@@ -522,6 +581,7 @@ static void handle(XEvent *ev) {
     case KeyPress:
     case KeyRelease: {
         unsigned evdev = ev->xkey.keycode - 8;
+        if (ev->type == KeyPress) pressed = ev->xkey.time;
         if (evdev >= 128 || !MAC_KEYS[evdev]) return;
         e.type = ev->type == KeyPress ? EV_KEY_DOWN : EV_KEY_UP;
         e.key_code = MAC_KEYS[evdev] - 1u;
@@ -643,6 +703,8 @@ bool display_x11_start(void) {
     net_wm_state_above = pXInternAtom(dpy, "_NET_WM_STATE_ABOVE", False);
     net_wm_type = pXInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
     net_wm_type_menu = pXInternAtom(dpy, "_NET_WM_WINDOW_TYPE_POPUP_MENU", False);
+    net_wm_user_time = pXInternAtom(dpy, "_NET_WM_USER_TIME", False);
+    net_active_window = pXInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
     char selection[32];
     snprintf(selection, sizeof selection, "_NET_WM_CM_S%d", screen);
     compositor = pXInternAtom(dpy, selection, False);
