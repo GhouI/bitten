@@ -180,7 +180,7 @@ static void begin(AVAudioNode *n, AVAudioFormat *format, const BNMoment *m) {
         n->_bn_channels = channels;
     }
     n->_bn_turn = m->turn;
-    n._bn_rendered = time_of(n->_bn_end, rate, m);
+    if (!n._bn_records) n._bn_rendered = time_of(n->_bn_end, rate, m);
 }
 static void read_node(BNLink *l, UInt32 frames, float *const *to, const BNMoment *m) {
     AVAudioNode *n = l->source;
@@ -192,7 +192,7 @@ static void read_node(BNLink *l, UInt32 frames, float *const *to, const BNMoment
         for (UInt32 c = 0; c < channels; c++) end[c] = held[c] + had;
         AVAudioFormat *format = BNStandard(n._bn_output);
         [n _bn_render:(UInt32)more into:end format:format position:n->_bn_end moment:m];
-        [n._bn_tap take:end frames:(UInt32)more format:format position:n->_bn_end host:host_of(n->_bn_end, n->_bn_rate, m)];
+        if (!n._bn_records) [n._bn_tap take:end frames:(UInt32)more format:format position:n->_bn_end host:host_of(n->_bn_end, n->_bn_rate, m)];
         n->_bn_end += more;
     }
     for (UInt32 c = 0; c < channels; c++) memcpy(to[c], n->_bn_held.channel[c] + (l->next - n->_bn_first), frames * sizeof(float));
@@ -307,6 +307,7 @@ static void mix(AVAudioNode *node, UInt32 frames, AVAudioFormat *as, float *cons
 - (NSTimeInterval)latency { return 0; }
 - (NSTimeInterval)outputPresentationLatency { return HEARD_AFTER; }
 - (void)reset {}
+- (BOOL)_bn_records { return NO; }
 - (void)_bn_attached:(BNGraph *)graph { self._bn_graph = graph; }
 - (void)_bn_engineStopped {}
 - (void)_bn_render:(UInt32)frames into:(float *const *)to format:(AVAudioFormat *)format position:(int64_t)position moment:(const BNMoment *)moment {
@@ -434,20 +435,85 @@ static BOOL valid(AVAudioFormat *f) { return f.sampleRate > 0 && f.channelCount 
 }
 @end
 
+/* The microphone gives its frames on a thread of its own, and a tap has them from there, all of
+ * them. The output, which has a clock of its own and asks for many at once, takes them out of a queue. It
+ * starts to when some are in hand, and with more in hand after they ran out. */
+#define LEAST_IN_HAND 0.04
+#define MOST_IN_HAND 0.2
+#define TOO_MANY 0.3 /* seconds: then the oldest are left out */
 @implementation AVAudioInputNode {
     AVAudioIONodeInputBlock _block;
     BNConverterRef _converter;
+    BNFloats _queue;
+    size_t _queued;
+    BOOL _anew, _flows;
+    double _hand;
+    int64_t _position; /* of the next frame that comes in, */
+    UInt64 _due;       /* and when that would be, if nothing stopped */
+}
+- (instancetype)init {
+    if ((self = [super init])) _hand = LEAST_IN_HAND;
+    return self;
 }
 - (void)dealloc {
     if (_converter) AudioConverterDispose(_converter);
+    BNFloatsFree(&_queue);
 }
 - (NSUInteger)numberOfInputs { return 0; }
 - (NSTimeInterval)presentationLatency { return 0; }
-- (BOOL)_bn_present { return _block && self._bn_graph.manual; }
-- (AVAudioFormat *)_bn_output { return (self._bn_present ? self._bn_format : nil) ?: [[AVAudioFormat alloc] initBNWithNothing]; }
+- (AudioUnit)audioUnit {
+    BNGraph *graph = self._bn_graph;
+    return graph ? graph->microphone : NULL;
+}
+- (BOOL)_bn_records { return !self._bn_graph.manual; }
+- (BOOL)_bn_used { return self._bn_outputs.count || self._bn_tap; }
+- (BOOL)_bn_present { return self._bn_records ? self._bn_graph.heard != nil : _block != nil; }
+- (AVAudioFormat *)_bn_output {
+    BNGraph *graph = self._bn_graph;
+    return (!graph.manual ? graph.heard : _block ? self._bn_format : nil) ?: [[AVAudioFormat alloc] initBNWithNothing];
+}
+- (void)_bn_listenAnew { _anew = YES; }
+- (void)leaveOut:(size_t)frames {
+    for (UInt32 c = 0; c < _queue.channels; c++) memmove(_queue.channel[c], _queue.channel[c] + frames, (_queued - frames) * sizeof(float));
+    _queued -= frames;
+}
+- (void)_bn_record:(float *const *)channel frames:(UInt32)frames format:(AVAudioFormat *)format host:(UInt64)host {
+    const double rate = format.sampleRate;
+    if (_anew) {
+        if (_due && host > _due) _position += llround((double)(host - _due) / 1e9 * rate);
+        _queued = 0;
+        _anew = _flows = NO;
+    }
+    self._bn_rendered = [AVAudioTime timeWithHostTime:host sampleTime:_position atRate:rate];
+    [self._bn_tap take:channel frames:frames format:format position:_position host:host];
+    _position += frames;
+    _due = host + (UInt64)(frames / rate * 1e9);
+    if (!self._bn_outputs.count) return;
+    float *const *to = BNFloatsFor(&_queue, format.channelCount, _queued + frames);
+    for (UInt32 c = 0; c < format.channelCount; c++) memcpy(to[c] + _queued, channel[c], frames * sizeof(float));
+    _queued += frames;
+    if (_queued > (size_t)(TOO_MANY * rate)) [self leaveOut:_queued - (size_t)(_hand * rate)];
+}
+- (void)take:(UInt32)frames into:(float *const *)to format:(AVAudioFormat *)format {
+    if (!_flows) _flows = _queued >= frames + (size_t)(_hand * format.sampleRate);
+    const UInt32 n = _flows ? (UInt32)MIN(frames, _queued) : 0;
+    for (UInt32 c = 0; c < format.channelCount; c++) {
+        if (n) memcpy(to[c], _queue.channel[c], n * sizeof(float));
+        memset(to[c] + n, 0, (frames - n) * sizeof(float));
+    }
+    if (n) [self leaveOut:n];
+    if (!_flows || n == frames) return;
+    _flows = NO;
+    _hand = fmin(_hand * 1.5, MOST_IN_HAND);
+}
+- (void)removeTapOnBus:(AVAudioNodeBus)bus {
+    [super removeTapOnBus:bus];
+    [self._bn_graph listen];
+}
 - (void)installTapOnBus:(AVAudioNodeBus)bus bufferSize:(AVAudioFrameCount)size format:(AVAudioFormat *)format block:(AVAudioNodeTapBlock)block {
     REQUIRE(self._bn_present || !self._bn_engine.running); /* which would never call it */
     [super installTapOnBus:bus bufferSize:size format:format block:block];
+    [self._bn_graph listen];
 }
 - (BOOL)setManualRenderingInputPCMFormat:(AVAudioFormat *)format inputBlock:(AVAudioIONodeInputBlock)block {
     BNGraph *graph = self._bn_graph;
@@ -459,6 +525,10 @@ static BOOL valid(AVAudioFormat *f) { return f.sampleRate > 0 && f.channelCount 
     return YES;
 }
 - (void)_bn_render:(UInt32)frames into:(float *const *)to format:(AVAudioFormat *)format position:(int64_t)position moment:(const BNMoment *)moment {
+    if (self._bn_records) {
+        [self take:frames into:to format:format];
+        return;
+    }
     AVAudioFormat *theirs = self._bn_format;
     const AudioBufferList *given = theirs && _block ? _block(frames) : NULL;
     BNListStorage storage;

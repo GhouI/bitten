@@ -11,15 +11,17 @@ extern void *AudioComponentFindNext(void *, const struct component *);
 extern OSStatus AudioComponentInstanceNew(void *, AudioUnit *), AudioComponentInstanceDispose(AudioUnit);
 extern OSStatus AudioUnitSetProperty(AudioUnit, UInt32 property, UInt32 scope, UInt32 element, const void *, UInt32 size);
 extern OSStatus AudioUnitInitialize(AudioUnit), AudioOutputUnitStart(AudioUnit), AudioOutputUnitStop(AudioUnit);
+extern OSStatus AudioUnitRender(AudioUnit, UInt32 *flags, const AudioTimeStamp *, UInt32 bus, UInt32 frames, AudioBufferList *);
 extern OSStatus AudioObjectGetPropertyData(UInt32 object, const struct address *, UInt32, const void *, UInt32 *size, void *);
 
 NSNotificationName const AVAudioEngineConfigurationChangeNotification = @"AVAudioEngineConfigurationChangeNotification";
 enum { ParamError = -50, FormatNotSupported = -10868, NoInput = -10851, TooManyFrames = -10874, NotStarted = -10875 };
 #define AnyBus ((AVAudioNodeBus)NSNotFound) /* the first of a mixer's that is free */
 
-/* ---- the output --------------------------------------------------------------------------- */
+/* ---- the devices -------------------------------------------------------------------------- */
 
 static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, UInt32 bus, UInt32 frames, AudioBufferList *out);
+static OSStatus record(void *context, UInt32 *flags, const AudioTimeStamp *when, UInt32 bus, UInt32 frames, AudioBufferList *none);
 @implementation BNGraph
 - (instancetype)init {
     if (!(self = [super init])) return nil;
@@ -36,27 +38,84 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
 }
 - (void)dealloc {
     if (unit) AudioComponentInstanceDispose(unit);
+    if (microphone) AudioComponentInstanceDispose(microphone);
     if (converter) AudioConverterDispose(converter);
     BNFloatsFree(&mixed);
+    BNFloatsFree(&recorded);
     pthread_mutex_destroy(&lock);
     dispatch_release(units);
 }
 /* What the device is like. It may be told another rate. */
+static UInt32 device(UInt32 which, double *rate) {
+    const struct address standard = {which, 'glob', 0}, nominal = {'nsrt', 'glob', 0};
+    UInt32 device = 0, size = sizeof device, room = sizeof *rate;
+    if (AudioObjectGetPropertyData(1, &standard, 0, NULL, &size, &device) || AudioObjectGetPropertyData(device, &nominal, 0, NULL, &room, rate)) return 0;
+    return device;
+}
 - (void)ask {
-    const struct address output_device = {'dOut', 'glob', 0}, nominal = {'nsrt', 'glob', 0};
-    UInt32 device = 0, size = sizeof device, room = sizeof(double);
     double rate = 0;
-    AudioObjectGetPropertyData(1, &output_device, 0, NULL, &size, &device);
-    AudioObjectGetPropertyData(device, &nominal, 0, NULL, &room, &rate);
+    device('dOut', &rate);
     if (rate != self.hardware.sampleRate) self.hardware = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate > 0 ? rate : 48000 channels:2];
 }
 - (AVAudioFormat *)format { return self.manual ?: self.hardware; }
-- (void)makeUnit {
+- (void)askMicrophone {
+    double rate = 0;
+    const BOOL there = device('dIn ', &rate) != 0;
+    if (!there || rate != self.heard.sampleRate) self.heard = there ? [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:2] : nil;
+}
+static AudioUnit new_unit(void) {
     const struct component any = {'auou', 'ahal', 'appl', 0, 0};
-    const struct callback render = {play, (__bridge void *)self}; /* the unit goes before the graph does */
     void *component = AudioComponentFindNext(NULL, &any);
-    if (!component || AudioComponentInstanceNew(component, &unit)) unit = NULL;
-    else AudioUnitSetProperty(unit, 23 /* render callback */, 1, 0, &render, sizeof render);
+    AudioUnit made = NULL;
+    return component && !AudioComponentInstanceNew(component, &made) ? made : NULL;
+}
+- (void)makeUnit {
+    const struct callback render = {play, (__bridge void *)self}; /* the unit goes before the graph does */
+    if ((unit = new_unit())) AudioUnitSetProperty(unit, 23 /* render callback */, 1, 0, &render, sizeof render);
+}
+- (void)makeMicrophone {
+    const struct callback taken = {record, (__bridge void *)self};
+    const UInt32 on = 1, off = 0, from = device('dIn ', &(double){0});
+    [self askMicrophone];
+    if (!self.heard || !(microphone = new_unit())) return;
+    AudioUnitSetProperty(microphone, 2003 /* enable */, 2, 0, &off, sizeof off);
+    AudioUnitSetProperty(microphone, 2003, 1, 1, &on, sizeof on);
+    AudioUnitSetProperty(microphone, 2000 /* device */, 0, 0, &from, sizeof from);
+    AudioUnitSetProperty(microphone, 2005 /* input callback */, 0, 0, &taken, sizeof taken);
+}
+/* On the queue, as the next. */
+- (OSStatus)startPlaying {
+    pthread_mutex_lock(&lock);
+    const AudioStreamBasicDescription stereo = {moment.rate, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, 8, 1, 8, 2, 32, 0};
+    const BOOL wanted = self.running && !self.manual && output && unit; /* or it was stopped meanwhile */
+    pthread_mutex_unlock(&lock);
+    if (!wanted || playing) return 0;
+    AudioUnitSetProperty(unit, 8 /* stream format */, 1, 0, &stereo, sizeof stereo);
+    const OSStatus status = AudioUnitInitialize(unit) ?: AudioOutputUnitStart(unit);
+    playing = !status;
+    return status;
+}
+- (OSStatus)listenOrNot {
+    pthread_mutex_lock(&lock);
+    AVAudioFormat *format = self.heard;
+    const BOOL wanted = self.running && !self.manual && microphone && format && input._bn_used;
+    if (wanted && !listening) [input _bn_listenAnew];
+    pthread_mutex_unlock(&lock);
+    if (wanted == listening) return 0;
+    if ((listening = wanted)) {
+        AudioUnitSetProperty(microphone, 8, 2, 1, format.streamDescription, sizeof(AudioStreamBasicDescription));
+        const OSStatus status = AudioUnitInitialize(microphone) ?: AudioOutputUnitStart(microphone);
+        listening = !status;
+        return status;
+    }
+    AudioOutputUnitStop(microphone);
+    return 0;
+}
+- (void)listen {
+    pthread_mutex_lock(&lock);
+    const BOOL may = microphone != NULL;
+    pthread_mutex_unlock(&lock);
+    if (may) dispatch_async(units, ^{ [self listenOrNot]; });
 }
 /* With the lock. */
 - (void)render:(UInt32)frames format:(AVAudioFormat *)format into:(float *const *)to host:(UInt64)host {
@@ -120,6 +179,22 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
     return 0;
 }
 
+static OSStatus record(void *context, UInt32 *flags, const AudioTimeStamp *when, UInt32 bus, UInt32 frames, AudioBufferList *none) {
+    BNGraph *g = (__bridge BNGraph *)context;
+    pthread_mutex_lock(&g->lock);
+    @autoreleasepool {
+        AVAudioFormat *format = g.heard;
+        if (g.running && !g.manual && g->input && format) {
+            BNListStorage storage;
+            float *const *to = BNFloatsFor(&g->recorded, format.channelCount, frames);
+            if (!AudioUnitRender(g->microphone, flags, when, bus, frames, BNList(storage, to, format.channelCount, frames)))
+                [g->input _bn_record:to frames:frames format:format host:when->mHostTime];
+        }
+    }
+    pthread_mutex_unlock(&g->lock);
+    return 0;
+}
+
 /* ---- the engine ------------------------------------------------------------------------------ */
 
 @interface AVAudioEngine ()
@@ -143,15 +218,17 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
     pthread_mutex_lock(&graph->lock);
     graph.running = NO;
     graph->output = nil;
+    graph->input = nil;
     for (AVAudioNode *node in self._bn_nodes) {
         node._bn_inputs = node._bn_outputs = @[];
         [node _bn_attached:nil];
     }
     pthread_mutex_unlock(&graph->lock);
-    /* The unit's thread may be the one we are on: it has to end elsewhere. */
+    /* A unit's thread may be the one we are on: it has to end elsewhere. */
     dispatch_async(graph->units, ^{
         if (graph->unit) AudioComponentInstanceDispose(graph->unit);
-        graph->unit = NULL;
+        if (graph->microphone) AudioComponentInstanceDispose(graph->microphone);
+        graph->unit = graph->microphone = NULL;
     });
 }
 
@@ -181,6 +258,7 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
     node._bn_engine = nil;
     [node _bn_attached:nil];
     pthread_mutex_unlock(&_graph->lock);
+    [_graph listen];
 }
 - (AVAudioOutputNode *)outputNode {
     AVAudioOutputNode *node = self._bn_output;
@@ -190,6 +268,8 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
         [_graph makeUnit];
         [self attachNode:node = [AVAudioOutputNode new]];
         self._bn_output = _graph->output = node;
+        BNGraph *graph = _graph;
+        if (graph.running) dispatch_async(graph->units, ^{ [graph startPlaying]; }); /* it only recorded before */
     }
     pthread_mutex_unlock(&_graph->lock);
     return node;
@@ -199,8 +279,9 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
     if (node) return node;
     pthread_mutex_lock(&_graph->lock);
     if (!(node = self._bn_input)) {
+        [_graph makeMicrophone];
         [self attachNode:node = [AVAudioInputNode new]];
-        self._bn_input = node;
+        self._bn_input = _graph->input = node;
     }
     pthread_mutex_unlock(&_graph->lock);
     return node;
@@ -273,11 +354,13 @@ static BOOL IsFormatSampleRateAndChannelCountValid(AVAudioFormat *f) {
         source._bn_outputs = [source._bn_outputs arrayByAddingObject:made];
     }
     pthread_mutex_unlock(&_graph->lock);
+    [_graph listen];
 }
 - (void)cut:(NSArray<BNLink *> *)links bus:(NSInteger)bus {
     pthread_mutex_lock(&_graph->lock);
     for (BNLink *l in links) if (bus < 0 || l->bus == (AVAudioNodeBus)bus) cut(l);
     pthread_mutex_unlock(&_graph->lock);
+    [_graph listen];
 }
 - (void)disconnectNodeOutput:(AVAudioNode *)node { [self cut:node._bn_outputs bus:-1]; }
 - (void)disconnectNodeOutput:(AVAudioNode *)node bus:(AVAudioNodeBus)bus {
@@ -303,15 +386,17 @@ static BOOL IsFormatSampleRateAndChannelCountValid(AVAudioFormat *f) {
     BNGraph *graph = _graph;
     if (graph.running) return YES;
     AVAudioInputNode *input = self._bn_input;
-    if (input && !input._bn_present && (input._bn_outputs.count || input._bn_tap)) return BNFail(NoInput, @"There is no microphone to record from.", error);
-    AVAudioOutputNode *output = self.outputNode;
+    if (input && !graph.manual) [graph askMicrophone];
+    if (input._bn_used && !input._bn_present) return BNFail(NoInput, @"There is no microphone to record from.", error);
+    /* A program that records, and has not asked for a node that leads to the output, plays nothing. */
+    AVAudioOutputNode *output = input._bn_used && !graph.manual ? self._bn_output : self.outputNode;
     if (graph.manual) {
         graph.running = YES;
         return YES;
     }
     const BOOL within = graph->rendering && pthread_equal(graph->renderer, pthread_self());
     if (!within) dispatch_sync(graph->units, ^{}); /* what was played before comes to its end */
-    if (!graph->unit) return BNFail(NotStarted, @"There is no sound output.", error);
+    if (output && !graph->unit) return BNFail(NotStarted, @"There is no sound output.", error);
     [graph ask];
     pthread_mutex_lock(&graph->lock);
     BNLink *last = output._bn_inputs.firstObject;
@@ -322,11 +407,10 @@ static BOOL IsFormatSampleRateAndChannelCountValid(AVAudioFormat *f) {
     pthread_mutex_unlock(&graph->lock);
     __block OSStatus status = 0;
     dispatch_block_t begin = ^{
-        const AudioStreamBasicDescription stereo = {rate, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, 8, 1, 8, 2, 32, 0};
-        if (!graph.running) return; /* it was stopped meanwhile */
-        AudioUnitSetProperty(graph->unit, 8 /* stream format */, 1, 0, &stereo, sizeof stereo);
-        status = AudioUnitInitialize(graph->unit) ?: AudioOutputUnitStart(graph->unit);
-        if (status) graph.running = NO;
+        status = [graph listenOrNot] ?: [graph startPlaying];
+        if (!status) return;
+        graph.running = NO;
+        [graph listenOrNot];
     };
     if (within) dispatch_async(graph->units, begin);
     else dispatch_sync(graph->units, begin);
@@ -341,7 +425,12 @@ static BOOL IsFormatSampleRateAndChannelCountValid(AVAudioFormat *f) {
     if (over) [graph startAnew];
     pthread_mutex_unlock(&graph->lock);
     if (over) for (AVAudioNode *node in self._bn_nodes) [node _bn_engineStopped];
-    if (was && !graph.manual) dispatch_async(graph->units, ^{ AudioOutputUnitStop(graph->unit); });
+    if (!was || graph.manual) return;
+    dispatch_async(graph->units, ^{
+        if (graph->playing) AudioOutputUnitStop(graph->unit);
+        graph->playing = NO;
+        [graph listenOrNot];
+    });
 }
 - (void)pause { [self halt:NO]; }
 - (void)stop { [self halt:YES]; }
