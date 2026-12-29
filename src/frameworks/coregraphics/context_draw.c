@@ -422,3 +422,13 @@ static void d_CGContextShowGlyphsAtPoint(CGContextRef c, CGFloat x, CGFloat y, c
     show_glyphs(c, glyphs, NULL, n);
 }
 DX_FN(CGContextShowGlyphsAtPoint);
+/* Each where it is told to be, in text space; the text position stays. */
+static void d_CGContextShowGlyphsAtPositions(CGContextRef c, const uint16_t *glyphs, const CGPoint *at, size_t n) {
+    if (!c || !c->gs->font || !glyphs || !at || !n) return;
+    void *(*sized)(const void *, CGFloat, const CGAffineTransform *, const void *) = dx_registry_lookup("_CTFontCreateWithGraphicsFont");
+    void (*draw)(const void *, const uint16_t *, const CGPoint *, size_t, CGContextRef) = dx_registry_lookup("_CTFontDrawGlyphs");
+    void *font = sized(c->gs->font, c->gs->font_size, NULL, NULL);
+    if (font) draw(font, glyphs, at, n, c);
+    cg_release(font);
+}
+DX_FN(CGContextShowGlyphsAtPositions);

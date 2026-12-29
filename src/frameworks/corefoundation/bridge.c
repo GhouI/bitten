@@ -348,4 +348,6 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_BINARY_HEAP, generic, "__NSCFCFBinaryHeap");
     cf_class(CF_CG_PDF_DOCUMENT, generic, "__NSCFCGPDFDocument");
     cf_class(CF_CG_PDF_PAGE, generic, "__NSCFCGPDFPage");
+    cf_class(CF_CG_LAYER, generic, "__NSCFCGLayer");
+    cf_class(CF_MACH_PORT, generic, "__NSCFCFMachPort");
 }

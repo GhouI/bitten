@@ -127,6 +127,32 @@ static struct cg_provider *d_CGDataProviderCreateWithURL(const void *url) {
 }
 DX_FN(CGDataProviderCreateWithURL);
 
+/* CGDataProviderSequentialCallbacks. All of it is read at once. */
+struct sequential {
+    uint32_t version;
+    size_t (*read)(void *info, void *buffer, size_t count);
+    int64_t (*skip)(void *info, int64_t count);
+    void (*rewind)(void *info);
+    void (*release)(void *info);
+};
+static struct cg_provider *d_CGDataProviderCreateSequential(void *info, const struct sequential *calls) {
+    if (!calls || !calls->read) return NULL;
+    size_t length = 0, room = 1 << 16, got;
+    uint8_t *bytes = malloc(room);
+    while (bytes && (got = calls->read(info, bytes + length, room - length))) {
+        length += got;
+        if (length < room) continue;
+        uint8_t *more = realloc(bytes, room *= 2);
+        if (!more) free(bytes);
+        bytes = more;
+    }
+    if (calls->release) calls->release(info);
+    struct cg_provider *p = bytes ? provider_copy(bytes, length) : NULL;
+    free(bytes);
+    return p;
+}
+DX_FN(CGDataProviderCreateSequential);
+
 static CFDataRef d_CGDataProviderCopyData(const struct cg_provider *p) {
     return p ? d_CFDataCreate(NULL, p->bytes, (CFIndex)p->length) : NULL;
 }
@@ -350,6 +376,10 @@ static uint32_t d_CGImageGetBitmapInfo(const struct cg_image *i) { return i ? i-
 DX_FN(CGImageGetBitmapInfo);
 static uint32_t d_CGImageGetAlphaInfo(const struct cg_image *i) { return i ? i->bitmap_info & ALPHA_INFO_MASK : 0; }
 DX_FN(CGImageGetAlphaInfo);
+static uint32_t d_CGImageGetByteOrderInfo(const struct cg_image *i) { return i ? i->bitmap_info & BYTE_ORDER_MASK : 0; }
+DX_FN(CGImageGetByteOrderInfo);
+static uint32_t d_CGImageGetPixelFormatInfo(const struct cg_image *i) { return i ? i->bitmap_info & 0xf0000 : 0; }
+DX_FN(CGImageGetPixelFormatInfo);
 static struct cg_provider *d_CGImageGetDataProvider(const struct cg_image *i) { return i ? i->provider : NULL; }
 DX_FN(CGImageGetDataProvider);
 static bool d_CGImageGetShouldInterpolate(const struct cg_image *i) { return i && i->interpolate; }

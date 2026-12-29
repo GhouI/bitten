@@ -287,3 +287,14 @@ not drawn again.
   is used), knockout groups, overprint and transfer functions, and the
   predefined Chinese, Japanese and Korean character maps that are not Unicode
   or identity ones.
+
+### Event taps and window lists know this program alone
+There is no session of other programs to look at: the display gives each
+program the input for its own windows. That is what event taps
+(`eventtap.c`) see, change or keep, what event sources count, and where
+`CGEventPost` puts an event. A tap is asked on the thread that takes the event
+from the display, since the answer is needed before the event goes on, and only
+once its run loop source has been made. `CGWindowListCopyWindowInfo` and
+`CGWindowListCreateImage` (`windowlist.c`) likewise cover the program's own
+windows, as macOS lets a program see those without asking. The screen itself is
+not shown to it: those calls answer as macOS does without that permission.
