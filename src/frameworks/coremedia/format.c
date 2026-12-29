@@ -76,7 +76,7 @@ enum { kInvalidParameter = -12710, kAllocationFailed = -12711, kValueNotAvailabl
     X(ChromaLocation_Bottom, kCVImageBufferChromaLocation_Bottom) \
     X(ChromaLocation_DV420, kCVImageBufferChromaLocation_DV420)
 
-#define DECLARE(tag, value) static const void *d_##tag; DX_EXPORT("_" #tag, &d_##tag);
+#define DECLARE(tag, value) const void *d_##tag; DX_EXPORT("_" #tag, &d_##tag);
 FORMAT_TAGS(DECLARE)
 #define DECLARE_VIDEO(tag, value) \
     extern const void *d_##value; \
@@ -88,17 +88,13 @@ __attribute__((constructor)) static void format_tags(void) {
 }
 
 enum { MEDIA_VIDEO = 'vide', MEDIA_AUDIO = 'soun' };
-struct asbd { /* AudioStreamBasicDescription */
-    double rate;
-    uint32_t format, flags, packet_bytes, packet_frames, frame_bytes, channels, bits, reserved;
-};
 struct cm_format {
     struct cf_object base;
     struct cv_attachments attachments;
     uint32_t media, subtype;
     int32_t width, height;
     struct cf_dict *extensions;
-    struct asbd audio;
+    struct cm_asbd audio;
     struct cf_data *layout, *cookie;
 };
 
@@ -136,7 +132,7 @@ static int32_t d_CMFormatDescriptionCreate(const void *allocator, uint32_t media
     return 0;
 }
 DX_FN(CMFormatDescriptionCreate);
-static int32_t d_CMVideoFormatDescriptionCreate(const void *allocator, uint32_t codec, int32_t width, int32_t height,
+int32_t d_CMVideoFormatDescriptionCreate(const void *allocator, uint32_t codec, int32_t width, int32_t height,
                                                 const struct cf_dict *extensions, struct cm_format **out) {
     int32_t status = d_CMFormatDescriptionCreate(allocator, MEDIA_VIDEO, codec, extensions, out);
     if (status) return status;
@@ -145,7 +141,7 @@ static int32_t d_CMVideoFormatDescriptionCreate(const void *allocator, uint32_t 
     return 0;
 }
 DX_FN(CMVideoFormatDescriptionCreate);
-static int32_t d_CMAudioFormatDescriptionCreate(const void *allocator, const struct asbd *audio, size_t layout_size,
+static int32_t d_CMAudioFormatDescriptionCreate(const void *allocator, const struct cm_asbd *audio, size_t layout_size,
                                                 const void *layout, size_t cookie_size, const void *cookie,
                                                 const struct cf_dict *extensions, struct cm_format **out) {
     if (!audio) return kInvalidParameter;
@@ -173,7 +169,7 @@ DX_FN(CMFormatDescriptionGetExtension);
 static Boolean d_CMFormatDescriptionEqual(const struct cm_format *a, const struct cm_format *b) { return same(a, b); }
 DX_FN(CMFormatDescriptionEqual);
 
-static const struct asbd *d_CMAudioFormatDescriptionGetStreamBasicDescription(const struct cm_format *f) {
+const struct cm_asbd *d_CMAudioFormatDescriptionGetStreamBasicDescription(const struct cm_format *f) {
     return f && f->media == MEDIA_AUDIO ? &f->audio : NULL;
 }
 DX_FN(CMAudioFormatDescriptionGetStreamBasicDescription);

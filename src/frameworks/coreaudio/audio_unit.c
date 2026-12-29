@@ -243,7 +243,7 @@ DX_FN(AudioUnitGetParameter);
 static float unit_volume(struct bitten_audio_unit *u) {
     float v = 1;
     for (uint32_t i = 0; i < u->param_count; i++) if (u->params[i].id == 14) v = u->params[i].value;
-    return ca_hal_mute ? 0 : v;
+    return ca_hal_mute ? 0 : v * ca_duck_level();
 }
 
 static int32_t d_AudioUnitAddPropertyListener(void *inst, uint32_t property, au_listener call, void *context) {
@@ -345,6 +345,10 @@ static void scale_sample(void *sample, int format, float volume) {
     else *(int32_t *)sample = (int32_t)v;
 }
 
+void ca_scale(void *samples, size_t count, int format, float volume) {
+    for (size_t i = 0; volume != 1 && i < count; i++) scale_sample((uint8_t *)samples + i * ca_pa_bytes_per_sample(format), format, volume);
+}
+
 static void *audio_unit_thread(void *arg) {
     struct bitten_audio_unit *u = arg;
     pa_sample_spec ss = ca_asbd_to_pa(&u->format);
@@ -408,8 +412,7 @@ static void *audio_unit_thread(void *arg) {
             if (!mic) usleep(chunk_us);
             continue;
         }
-        float volume = unit_volume(u);
-        for (size_t i = 0; volume != 1 && i < nbufs * per_buf_bytes / bps; i++) scale_sample(raw + i * bps, ss.format, volume);
+        ca_scale(raw, nbufs * per_buf_bytes / bps, ss.format, unit_volume(u));
 
         const void *write_ptr = raw;
         if (planar) {

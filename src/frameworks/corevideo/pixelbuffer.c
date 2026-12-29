@@ -1,9 +1,8 @@
 /* CoreVideo pixel buffers: images in memory, packed or in planes, with the
  * attachments that say how to show them, and pools that reuse their memory.
  *
- * The memory is ordinary. There is no IOSurface behind a buffer, so
- * CVPixelBufferGetIOSurface returns NULL, as it does on a Mac for a buffer
- * made without kCVPixelBufferIOSurfacePropertiesKey. */
+ * The memory is ordinary, or an IOSurface's when the attributes ask for one
+ * (iosurface.c). */
 #include "cv.h"
 
 #define PIXEL_TAGS(X) \
@@ -258,6 +257,8 @@ const struct cv_format *cv_format(uint32_t code) {
     return NULL;
 }
 
+const struct cv_format *cv_format_at(size_t i) { return i < sizeof formats / sizeof *formats ? &formats[i] : NULL; }
+
 /* ---- pixel buffers ------------------------------------------------------------- */
 
 /* A pool keeps the memory of released buffers for the next ones. */
@@ -286,7 +287,7 @@ static void buffer_destroy(void *object) {
     if (pool) {
         pthread_mutex_lock(&pool->lock);
         pool->outstanding--;
-        if (b->memory_size == pool->spare_size) {
+        if (b->memory && b->memory_size == pool->spare_size) {
             struct spare *spare = b->memory;
             spare->next = pool->spares;
             pool->spares = spare;
@@ -296,6 +297,7 @@ static void buffer_destroy(void *object) {
         d_CFRelease(pool);
     }
     free(b->memory);
+    if (b->surface) d_CFRelease(b->surface);
     if (b->attributes) d_CFRelease(b->attributes);
 }
 static const struct cf_ops buffer_ops = {.destroy = buffer_destroy};
@@ -341,7 +343,10 @@ static int32_t create(const void *allocator, size_t width, size_t height, uint32
     }
 
     void *memory = NULL;
-    if (pool) {
+    uint8_t *shared = NULL; /* a surface may be in use elsewhere after the buffer is gone, so pools do not reuse them */
+    const void *surface = attributes && d_CFDictionaryGetValue(attributes, d_kCVPixelBufferIOSurfacePropertiesKey)
+                              ? cv_surface_create(f, width, height, plane, offsets, size, &shared) : NULL;
+    if (pool && !surface) {
         pthread_mutex_lock(&pool->lock);
         if (pool->spare_size == size && pool->spares) {
             memory = pool->spares;
@@ -350,10 +355,11 @@ static int32_t create(const void *allocator, size_t width, size_t height, uint32
         pool->spare_size = size;
         pthread_mutex_unlock(&pool->lock);
     }
-    if (!memory && posix_memalign(&memory, 64, size)) return kCVReturnAllocationFailed;
+    if (!surface && !memory && posix_memalign(&memory, 64, size)) return kCVReturnAllocationFailed;
     struct cv_pixel_buffer *b = cf_alloc(allocator, sizeof *b, CF_CV_PIXEL_BUFFER, &buffer_ops);
     if (!b) {
         free(memory);
+        if (surface) d_CFRelease(surface);
         return kCVReturnAllocationFailed;
     }
     cv_attachments_init(&b->attachments);
@@ -362,6 +368,8 @@ static int32_t create(const void *allocator, size_t width, size_t height, uint32
     b->code = code;
     b->planes = f->planes;
     b->memory = memory;
+    b->surface = surface;
+    if (surface) memory = shared;
     b->memory_size = b->data_size = size;
     memcpy(b->extended, extended, sizeof extended);
     memset(memory, 0, f->planes ? 64 : 0);
@@ -390,8 +398,8 @@ int32_t d_CVPixelBufferCreate(const void *allocator, size_t width, size_t height
 }
 DX_FN(CVPixelBufferCreate);
 
-static int32_t wrap(const void *allocator, size_t width, size_t height, uint32_t code,
-                    const struct cf_dict *attributes, struct cv_pixel_buffer **out) {
+int32_t cv_wrap(const void *allocator, size_t width, size_t height, uint32_t code,
+                const struct cf_dict *attributes, struct cv_pixel_buffer **out) {
     if (!out) return kCVReturnInvalidArgument;
     *out = NULL;
     if (!width || !height) return kCVReturnInvalidSize;
@@ -411,7 +419,7 @@ static int32_t d_CVPixelBufferCreateWithBytes(const void *allocator, size_t widt
                                               const struct cf_dict *attributes, struct cv_pixel_buffer **out) {
     if (!bytes) return kCVReturnInvalidArgument;
     if (!cv_format(code)) return kCVReturnInvalidPixelFormat;
-    int32_t status = wrap(allocator, width, height, code, attributes, out);
+    int32_t status = cv_wrap(allocator, width, height, code, attributes, out);
     if (status) return status;
     struct cv_pixel_buffer *b = *out;
     b->plane[0] = (struct cv_plane){bytes, width, height, row_bytes};
@@ -430,7 +438,7 @@ static int32_t d_CVPixelBufferCreateWithPlanarBytes(
     void *context, const struct cf_dict *attributes, struct cv_pixel_buffer **out) {
     if (!planes || planes > CV_MAX_PLANES || !bases || !widths || !heights || !rows) return kCVReturnInvalidArgument;
     if (!cv_format(code)) return kCVReturnInvalidPixelFormat;
-    int32_t status = wrap(allocator, width, height, code, attributes, out);
+    int32_t status = cv_wrap(allocator, width, height, code, attributes, out);
     if (status) return status;
     struct cv_pixel_buffer *b = *out;
     b->planes = (uint32_t)planes;
@@ -447,12 +455,16 @@ DX_FN(CVPixelBufferCreateWithPlanarBytes);
 static int32_t d_CVPixelBufferLockBaseAddress(struct cv_pixel_buffer *b, uint64_t flags) {
     if (!b) return kCVReturnInvalidArgument;
     atomic_fetch_add(&b->locks, 1);
+    if (b->surface) cv_surface_lock(b, true, flags);
     return kCVReturnSuccess;
 }
 DX_FN(CVPixelBufferLockBaseAddress);
 static int32_t d_CVPixelBufferUnlockBaseAddress(struct cv_pixel_buffer *b, uint64_t flags) {
     if (!b) return kCVReturnInvalidArgument;
-    if (atomic_fetch_sub(&b->locks, 1) > 0) return kCVReturnSuccess;
+    if (atomic_fetch_sub(&b->locks, 1) > 0) {
+        if (b->surface) cv_surface_lock(b, false, flags);
+        return kCVReturnSuccess;
+    }
     atomic_fetch_add(&b->locks, 1);
     return kCVReturnError; /* it was not locked */
 }
@@ -469,7 +481,7 @@ GET(size_t, GetBytesPerRow, b->plane[0].row_bytes);
 GET(size_t, GetDataSize, b->data_size);
 GET(Boolean, IsPlanar, b->planes != 0);
 GET(size_t, GetPlaneCount, b->planes);
-GET(void *, GetIOSurface, NULL);
+GET(const void *, GetIOSurface, b->surface);
 static struct cf_dict *d_CVPixelBufferCopyCreationAttributes(struct cv_pixel_buffer *b) {
     if (!b) return NULL;
     struct cf_dict *d = cv_mutable_dict();

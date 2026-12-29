@@ -1,6 +1,7 @@
 /* VTPixelTransferSession: copy a picture into another pixel buffer, scaling it
- * and converting between RGB and Y'CbCr formats. This is arithmetic, so it
- * works without the hardware that VideoToolbox's codecs need.
+ * and converting between RGB and Y'CbCr formats; and VTPixelRotationSession,
+ * which turns and mirrors one. This is arithmetic, so it works without the
+ * hardware that VideoToolbox's codecs need.
  *
  * Colours are converted by matrix and range only: primaries and transfer
  * functions pass through, and are carried over as attachments. */
@@ -10,7 +11,7 @@
 
 enum {
     kVTPropertyNotSupportedErr = -12900, kVTParameterErr = -12902, kVTInvalidSessionErr = -12903,
-    kVTAllocationFailedErr = -12904, kVTPixelTransferNotSupportedErr = -12905,
+    kVTAllocationFailedErr = -12904, kVTPixelTransferNotSupportedErr = -12905, kVTPixelRotationNotSupportedErr = -12914,
 };
 #define TRANSFER_TAGS(X) \
     X(kVTPixelTransferPropertyKey_ScalingMode, "ScalingMode") \
@@ -27,7 +28,14 @@ enum {
     X(kVTScalingMode_Letterbox, "Letterbox") \
     X(kVTScalingMode_Trim, "Trim") \
     X(kVTDownsamplingMode_Decimate, "Decimate") \
-    X(kVTDownsamplingMode_Average, "Average")
+    X(kVTDownsamplingMode_Average, "Average") \
+    X(kVTPixelRotationPropertyKey_Rotation, "Rotation") \
+    X(kVTPixelRotationPropertyKey_FlipHorizontalOrientation, "FlipHorizontalOrientation") \
+    X(kVTPixelRotationPropertyKey_FlipVerticalOrientation, "FlipVerticalOrientation") \
+    X(kVTRotation_0, "0") \
+    X(kVTRotation_CW90, "CW90") \
+    X(kVTRotation_180, "180") \
+    X(kVTRotation_CCW90, "CCW90")
 #define DECLARE(tag, value) static const void *d_##tag; DX_EXPORT("_" #tag, &d_##tag);
 TRANSFER_TAGS(DECLARE)
 __attribute__((constructor)) static void transfer_tags(void) {
@@ -43,27 +51,42 @@ struct vt_transfer {
 static void transfer_destroy(void *object) { cv_attachments_destroy(&((struct vt_transfer *)object)->properties); }
 static const struct cf_ops transfer_ops = {.destroy = transfer_destroy};
 CF_TYPE_ID(VTPixelTransferSession, CF_VT_PIXEL_TRANSFER);
+CF_TYPE_ID(VTPixelRotationSession, CF_VT_PIXEL_ROTATION);
 
-static int32_t d_VTPixelTransferSessionCreate(const void *allocator, struct vt_transfer **out) {
+static int32_t new_session(const void *allocator, uint32_t type, struct vt_transfer **out) {
     if (!out) return kVTParameterErr;
-    *out = cf_alloc(allocator, sizeof **out, CF_VT_PIXEL_TRANSFER, &transfer_ops);
+    *out = cf_alloc(allocator, sizeof **out, type, &transfer_ops);
     if (!*out) return kVTAllocationFailedErr;
     cv_attachments_init(&(*out)->properties);
     return 0;
 }
+static int32_t d_VTPixelTransferSessionCreate(const void *allocator, struct vt_transfer **out) {
+    return new_session(allocator, CF_VT_PIXEL_TRANSFER, out);
+}
 DX_FN(VTPixelTransferSessionCreate);
+static int32_t d_VTPixelRotationSessionCreate(const void *allocator, struct vt_transfer **out) {
+    return new_session(allocator, CF_VT_PIXEL_ROTATION, out);
+}
+DX_FN(VTPixelRotationSessionCreate);
 static struct vt_transfer *session(const void *object) {
-    struct vt_transfer *s = object && cf_is_cf(object) && d_CFGetTypeID(object) == CF_VT_PIXEL_TRANSFER ? (void *)object : NULL;
+    CFTypeID type = object && cf_is_cf(object) ? d_CFGetTypeID(object) : 0;
+    struct vt_transfer *s = type == CF_VT_PIXEL_TRANSFER || type == CF_VT_PIXEL_ROTATION ? (void *)object : NULL;
     return s && !s->invalid ? s : NULL;
 }
+static bool rotates(const struct vt_transfer *s) { return d_CFGetTypeID(s) == CF_VT_PIXEL_ROTATION; }
 static void d_VTPixelTransferSessionInvalidate(void *object) {
     struct vt_transfer *s = session(object);
     if (s) s->invalid = true;
 }
 DX_FN(VTPixelTransferSessionInvalidate);
+DX_EXPORT("_VTPixelRotationSessionInvalidate", d_VTPixelTransferSessionInvalidate);
 
 /* The only sessions there are: no codec is available, so no others exist. */
-static bool known(const void *key) {
+static bool known(const struct vt_transfer *s, const void *key) {
+    if (rotates(s))
+        return d_CFEqual(key, d_kVTPixelRotationPropertyKey_Rotation) ||
+               d_CFEqual(key, d_kVTPixelRotationPropertyKey_FlipHorizontalOrientation) ||
+               d_CFEqual(key, d_kVTPixelRotationPropertyKey_FlipVerticalOrientation);
     const void *keys[] = {
         d_kVTPixelTransferPropertyKey_ScalingMode, d_kVTPixelTransferPropertyKey_DestinationCleanAperture,
         d_kVTPixelTransferPropertyKey_DestinationPixelAspectRatio, d_kVTPixelTransferPropertyKey_DownsamplingMode,
@@ -78,7 +101,7 @@ static int32_t d_VTSessionSetProperty(void *object, const void *key, const void 
     struct vt_transfer *s = session(object);
     if (!s) return kVTInvalidSessionErr;
     if (!key) return kVTParameterErr;
-    if (!known(key)) return kVTPropertyNotSupportedErr;
+    if (!known(s, key)) return kVTPropertyNotSupportedErr;
     if (value) cv_attach(&s->properties, key, value, 0);
     else cv_detach(&s->properties, key);
     return 0;
@@ -106,17 +129,25 @@ static int32_t d_VTSessionCopyProperty(void *object, const void *key, const void
     struct vt_transfer *s = session(object);
     if (!s) return kVTInvalidSessionErr;
     if (!key || !out) return kVTParameterErr;
-    if (!known(key)) return kVTPropertyNotSupportedErr;
+    if (!known(s, key)) return kVTPropertyNotSupportedErr;
     *(const void **)out = cv_attachment(&s->properties, key, NULL, true);
     return 0;
 }
 DX_FN(VTSessionCopyProperty);
 static int32_t d_VTSessionCopySupportedPropertyDictionary(void *object, struct cf_dict **out) {
     if (out) *out = NULL;
-    if (!session(object)) return kVTInvalidSessionErr;
+    struct vt_transfer *s = session(object);
+    if (!s) return kVTInvalidSessionErr;
     if (!out) return kVTParameterErr;
     *out = cv_mutable_dict();
     struct cf_dict *nothing = cv_mutable_dict();
+    if (rotates(s)) {
+        cv_put(*out, d_kVTPixelRotationPropertyKey_Rotation, nothing);
+        cv_put(*out, d_kVTPixelRotationPropertyKey_FlipHorizontalOrientation, nothing);
+        cv_put(*out, d_kVTPixelRotationPropertyKey_FlipVerticalOrientation, nothing);
+        d_CFRelease(nothing);
+        return 0;
+    }
     cv_put(*out, d_kVTPixelTransferPropertyKey_ScalingMode, nothing);
     cv_put(*out, d_kVTPixelTransferPropertyKey_DestinationCleanAperture, nothing);
     cv_put(*out, d_kVTPixelTransferPropertyKey_DownsamplingMode, nothing);
@@ -363,7 +394,7 @@ static int32_t transfer(struct view *src, struct view *dst, cv_rect from, cv_rec
 static int32_t d_VTPixelTransferSessionTransferImage(void *object, struct cv_pixel_buffer *from,
                                                      struct cv_pixel_buffer *to) {
     struct vt_transfer *s = session(object);
-    if (!s) return kVTInvalidSessionErr;
+    if (!s || rotates(s)) return kVTInvalidSessionErr;
     if (!(from = cv_pixel_buffer(from)) || !(to = cv_pixel_buffer(to))) return kVTParameterErr;
     struct view src, dst;
     if (!open_view(from, &src) || !open_view(to, &dst)) return kVTPixelTransferNotSupportedErr;
@@ -395,6 +426,44 @@ static int32_t d_VTPixelTransferSessionTransferImage(void *object, struct cv_pix
     return transfer(&src, &dst, source, target, in, out, sampling && d_CFEqual(sampling, d_kVTDownsamplingMode_Average));
 }
 DX_FN(VTPixelTransferSessionTransferImage);
+
+/* ---- turning ----------------------------------------------------------------------------- */
+
+/* The picture is turned first and mirrored then. The formats have to be of one
+ * kind, and the destination of the turned size: nothing is scaled here. */
+static int32_t d_VTPixelRotationSessionRotateImage(void *object, struct cv_pixel_buffer *from, struct cv_pixel_buffer *to) {
+    struct vt_transfer *s = session(object);
+    if (!s || !rotates(s)) return kVTInvalidSessionErr;
+    if (!(from = cv_pixel_buffer(from)) || !(to = cv_pixel_buffer(to))) return kVTParameterErr;
+    struct view src, dst;
+    if (!open_view(from, &src) || !open_view(to, &dst) || src.yuv != dst.yuv) return kVTPixelRotationNotSupportedErr;
+#define TURN(name) cv_attachment(&s->properties, d_kVTPixelRotationPropertyKey_##name, NULL, false)
+    const void *angle = TURN(Rotation), *across = TURN(FlipHorizontalOrientation), *down = TURN(FlipVerticalOrientation);
+    bool clockwise = angle && d_CFEqual(angle, d_kVTRotation_CW90), counter = angle && d_CFEqual(angle, d_kVTRotation_CCW90);
+    bool half = angle && d_CFEqual(angle, d_kVTRotation_180), sideways = clockwise || counter;
+    bool mirror_x = across && d_CFEqual(across, d_kCFBooleanTrue), mirror_y = down && d_CFEqual(down, d_kCFBooleanTrue);
+    size_t width = to->width, height = to->height;
+    if (width != (sideways ? from->height : from->width) || height != (sideways ? from->width : from->height))
+        return kVTPixelRotationNotSupportedErr;
+    size_t group = dst.layout == YUV_PLANES ? (size_t)1 << dst.f->plane[1].yshift : 1;
+    pixel *rows = malloc(width * group * sizeof *rows);
+    if (!rows) return kVTAllocationFailedErr;
+    for (size_t y = 0; y < height; y += group) {
+        size_t count = height - y < group ? height - y : group;
+        for (size_t j = 0; j < count; j++)
+            for (size_t x = 0; x < width; x++) {
+                size_t tx = mirror_x ? width - 1 - x : x, ty = mirror_y ? height - 1 - (y + j) : y + j; /* in the turned picture */
+                size_t sx = clockwise ? ty : counter ? from->width - 1 - ty : half ? from->width - 1 - tx : tx;
+                size_t sy = clockwise ? from->height - 1 - tx : counter ? tx : half ? from->height - 1 - ty : ty;
+                rows[j * width + x] = read_pixel(&src, sx, sy);
+            }
+        write_rows(&dst, y, count, rows);
+    }
+    free(rows);
+    cv_propagate(&from->attachments, &to->attachments);
+    return 0;
+}
+DX_FN(VTPixelRotationSessionRotateImage);
 
 /* ---- a picture for drawing ----------------------------------------------------------- */
 
