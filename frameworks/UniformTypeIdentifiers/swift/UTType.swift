@@ -6,7 +6,6 @@
 // Apple's does.
 @_exported import UniformTypeIdentifiers
 import Foundation
-import UTTypeObjC
 
 public struct UTType: Hashable, Sendable, Codable, CustomStringConvertible, CustomDebugStringConvertible {
   public let identifier: String
@@ -459,21 +458,5 @@ extension NSItemProvider {
   /// The registered type identifiers as types.
   public var registeredContentTypes: [UTType] {
     return registeredTypeIdentifiers.compactMap { UTType($0) }
-  }
-}
-
-// MARK: - bridging
-
-extension UTType: _ObjectiveCBridgeable {
-  public typealias _ObjectiveCType = UTTypeObjC.UTType
-  public func _bridgeToObjectiveC() -> UTTypeObjC.UTType { return UTTypeObjC.UTType(identifier) ?? UTTypeObjC.UTType("public.data")! }
-  public static func _forceBridgeFromObjectiveC(_ source: UTTypeObjC.UTType, result: inout UTType?) { result = UTType(_id: source.identifier) }
-  @discardableResult
-  public static func _conditionallyBridgeFromObjectiveC(_ source: UTTypeObjC.UTType, result: inout UTType?) -> Bool {
-    result = UTType(_id: source.identifier)
-    return true
-  }
-  public static func _unconditionallyBridgeFromObjectiveC(_ source: UTTypeObjC.UTType?) -> UTType {
-    return UTType(_id: source?.identifier ?? "public.data")
   }
 }
