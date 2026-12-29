@@ -46,6 +46,7 @@ enum {
 extern pthread_mutex_t display_lock;
 extern struct window *display_windows;
 extern uint64_t display_version;
+extern uint32_t display_key;               /* the window the program types into; 0 before there is one */
 
 void display_changed(void);                /* with display_lock held */
 void display_push_event(const struct bitten_display_event *e);

@@ -228,8 +228,9 @@ $(BUILD)/tests/metal/compiled: $(BUILD)/tests/metal/compiled.metallib
 # ---- Objective-C test programs -------------------------------------------------
 # tests/DIR/*.m against the SDK headers in sdk/include, linked with Foundation
 # and OBJC_TEST_LIBS_DIR.
-OBJC_TESTS := foundation appkit usernotifications quartzcore metal media services
+OBJC_TESTS := foundation appkit usernotifications quartzcore metal media services display
 OBJC_TEST_LIBS_appkit := $(APPKIT)
+OBJC_TEST_LIBS_display := $(APPKIT)
 OBJC_TEST_LIBS_usernotifications := $(USERNOTIFICATIONS)
 OBJC_TEST_LIBS_quartzcore := $(QUARTZCORE) $(APPKIT)
 OBJC_TEST_LIBS_metal := $(METAL)
@@ -641,7 +642,7 @@ check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(T
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/staged.sh)
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/translate.sh)
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/vulkan.sh)
-	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS))
+	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS) check-window-order)
 
 # Each builds Mach-O files of its own and runs them.
 LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries check-heard check-plugins
@@ -656,6 +657,10 @@ check-plugins: $(FRAMEWORKS)
 check-heard: $(BUILD)/tests/media/avfoundation_sound
 $(LOADER_CHECKS): $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
 	python3 tests/loader/$(SCRIPT) $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
+
+# Needs Xvfb, openbox, xprop, xev and xdotool; skipped without them.
+check-window-order: $(BUILD)/mrun $(BUILD)/tests/display/window_order
+	BUILD=$(BUILD) python3 tests/display/window_order.py
 
 check-dmgx:
 	python3 -m unittest discover -s tests/dmgx

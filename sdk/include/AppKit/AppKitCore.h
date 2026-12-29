@@ -709,6 +709,7 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @property (readonly) BOOL inLiveResize;
 - (void)_post:(NSNotificationName)name;
 - (void)_bn_orderFrontOnDisplay;
+- (void)_bn_makeKeyOnDisplay;
 - (void)_bn_closeDisplay;
 - (void)displayIfNeeded;
 - (nullable CGContextRef)_bn_backingContext;

@@ -38,6 +38,7 @@ static NSUInteger next_window_number = 1;
     NSColor *_backgroundColor;
     BNFrameView *_frameView;
     BOOL _made; /* initWithContentRect:... is over */
+    NSUInteger _front; /* higher than those of windows ordered front before it */
 }
 @dynamic contentViewController; /* AppKitControllers.m */
 - (NSView *)_bn_frameView { return _frameView; }
@@ -213,8 +214,10 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
     BOOL was = _visible;
     _visible = YES;
     if (!was) bn_tree_visibility(_frameView, YES);
+    static NSUInteger fronts;
+    _front = ++fronts;
+    [self _bn_orderFrontOnDisplay]; /* first: the display makes the window with its first frame */
     [self display];
-    [self _bn_orderFrontOnDisplay];
     for (NSWindow *child in self.childWindows)         /* they stay in front of it */
         if (child.isVisible) [child orderFront:nil];
     if (was) return;
@@ -233,6 +236,7 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
         fprintf(stderr, "bitten: window %s made key from", object_getClassName(self));
         bn_debug_callers();
     }
+    if (self.canBecomeKeyWindow) [self _bn_makeKeyOnDisplay];
     [self orderFront:sender];
     if (self.canBecomeKeyWindow) [self _bn_becomeKey]; /* a list of completions, say, leaves the keyboard where it is */
 }
@@ -286,6 +290,7 @@ static const char kMainKey;
     for (NSWindow *w in [bn_all_windows copy])
         if (w != self) [w _bn_resignKey];
     _key = YES;
+    [self _bn_makeKeyOnDisplay];
     [self _bn_sendStyle];
     [self becomeKeyWindow];
     NSNotification *n = [NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:self userInfo:nil];
@@ -298,11 +303,11 @@ static const char kMainKey;
 - (void)_bn_passKeyOn {
     if (!_key) return;
     [self _bn_resignKey];
-    for (NSWindow *w in [bn_all_windows reverseObjectEnumerator])
-        if (w != self && w->_visible && (w->_styleMask & NSWindowStyleMaskTitled) && w.canBecomeKeyWindow) {
-            [w _bn_becomeKey];
-            break;
-        }
+    NSWindow *next = nil;
+    for (NSWindow *w in bn_all_windows)
+        if (w != self && w->_visible && (w->_styleMask & NSWindowStyleMaskTitled) && w.canBecomeKeyWindow &&
+            (!next || w->_front > next->_front)) next = w;
+    [next _bn_becomeKey];
 }
 - (void)orderOut:(id)sender {
     BOOL was = _visible;

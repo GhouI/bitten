@@ -8652,3 +8652,19 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   layer. `tests/metal/card.sh` checks and times a real card.
 - Known: for a device whose name has no maker Blender knows, such as
   "llvmpipe", its renders are black, as in "EEVEE renders" above.
+
+## 2026-12-29: X11 windows keep the program's order (PR: x11-window-order)
+
+- An X window is made with its window's first frame, which may come after that
+  of a window ordered in front of it, and was put on top whatever its place.
+  Mumble's first dialog opened behind its main window. A new window now goes
+  below those the program ordered in front of it.
+- The display is told the key window, and the X focus goes there: a window
+  that shows late does not take it, and one made key gets it when another of
+  the program's windows has it. Other programs keep theirs.
+- When the key window closes, the window last ordered front becomes key, not
+  the one created last.
+- Known: focusing a window by its title bar or the window manager's keys does
+  not make it key. `orderedWindows` still goes by creation, not by order.
+- Test: `tests/display/window_order.py` (`make check-window-order`, in `make
+  check`), with Xvfb and openbox.
