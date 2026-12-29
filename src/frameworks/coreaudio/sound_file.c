@@ -153,6 +153,8 @@ static int32_t read_aiff(const struct sound_source *in, struct sound_file *f) {
         if (!memcmp(head, "SSND", 4)) {
             if (n < 8 || !read_all(in, at + 8, 8, head)) return SoundDamaged;
             const int64_t skip = (int64_t)big(head, 4);
+            f->size_at = at + 4;
+            f->last = n + (n & 1) >= room;
             is.start = at + 16 + skip;
             is.bytes = (n < room ? n : room) - 8 - skip; /* one that was cut off has what is there */
             if (is.bytes < 0) return SoundDamaged;
@@ -166,6 +168,7 @@ static int32_t read_aiff(const struct sound_source *in, struct sound_file *f) {
             if (kind == sizeof kinds / sizeof *kinds) return SoundFormatUnknown;
             is.described = true;
             is.channels = (uint32_t)big(common, 2);
+            f->count_at = at + 10;
             frames = (int64_t)big(common + 2, 4);
             is.bits = kinds[kind].bits ? kinds[kind].bits : (uint32_t)big(common + 6, 2);
             is.sample = (is.bits + 7) / 8;
@@ -195,6 +198,8 @@ static int32_t read_caf(const struct sound_source *in, struct sound_file *f) {
         if (n > room) break;
         if (samples) { /* after the count of its edits */
             if (n < 4) return SoundDamaged;
+            f->size_at = at + 4;
+            f->last = n == room;
             is.start = at + 16;
             is.bytes = n - 4;
         } else if (!memcmp(head, "desc", 4)) {

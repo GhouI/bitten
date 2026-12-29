@@ -41,6 +41,10 @@ static NSData *samples_of(struct shape is, UInt32 frames) {
 static const struct shape shapes[] = {
     {'WAVE', 44100, 1, 8, 0}, {'WAVE', 44100, 2, 16, SIGNED}, {'WAVE', 48000, 1, 24, SIGNED}, {'WAVE', 96000, 2, 24, SIGNED}, {'WAVE', 192000, 2, 32, SIGNED},
     {'WAVE', 48000, 2, 32, FLOAT}, {'WAVE', 22050, 1, 64, FLOAT}, {'WAVE', 48000, 6, 16, SIGNED}, {'WAVE', 48000, 8, 32, FLOAT}, {'WAVE', 8000, 3, 8, 0},
+    {'AIFF', 11025, 1, 8, SIGNED | BIG}, {'AIFF', 44100, 2, 16, SIGNED | BIG}, {'AIFF', 22254.5454, 1, 24, SIGNED | BIG}, {'AIFF', 192000, 6, 32, SIGNED | BIG},
+    {'AIFC', 8000, 3, 8, SIGNED | BIG}, {'AIFC', 44100, 2, 16, SIGNED}, {'AIFC', 48000, 1, 24, SIGNED | BIG}, {'AIFC', 48000, 2, 32, FLOAT | BIG}, {'AIFC', 96000, 1, 64, FLOAT | BIG},
+    {'caff', 22050, 1, 8, SIGNED}, {'caff', 44100, 2, 16, SIGNED}, {'caff', 44100, 1, 16, SIGNED | BIG}, {'caff', 48000, 1, 24, SIGNED}, {'caff', 48000, 2, 24, SIGNED | BIG},
+    {'caff', 11025.25, 6, 32, SIGNED}, {'caff', 48000, 2, 32, FLOAT}, {'caff', 48000, 8, 32, FLOAT | BIG}, {'caff', 96000, 3, 64, FLOAT},
 };
 enum { SHAPES = sizeof shapes / sizeof *shapes };
 
@@ -92,9 +96,56 @@ static void wave_is(NSData *file, struct shape is, NSData *samples, UInt32 start
     }
     CHECK(heard);
 }
+static uint64_t big(const uint8_t *p, int bytes) {
+    uint64_t n = 0;
+    while (bytes--) n = n << 8 | *p++;
+    return n;
+}
+/* AIFF and CAF files, whose layout is `tag` and `bitmap`. */
+static void other_is(NSData *file, struct shape is, NSData *samples, UInt32 start, UInt32 tag, UInt32 bitmap) {
+    const uint8_t *p = file.bytes;
+    const BOOL caf = is.type == 'caff', named = is.type == 'AIFC';
+    const UInt32 length = (UInt32)file.length, frame = is.channels * is.bits / 8, head = caf ? 12 : 8;
+    BOOL described = NO, heard = NO, said = NO, version = NO;
+    if (caf) CHECK(length > 8 && !memcmp(p, "caff\0\1\0\0", 8));
+    else CHECK(length > 12 && !memcmp(p, "FORM", 4) && big(p + 4, 4) == length - 8 && big(p + 8, 4) == is.type);
+    for (UInt32 at = caf ? 8 : 12; at < length;) {
+        CHECK(!heard && length - at >= head);
+        const uint64_t n = big(p + at + 4, (int)head - 4);
+        const uint8_t *in = p + at + head;
+        CHECK(n <= length - at - head);
+        if (!memcmp(p + at, "desc", 4)) {
+            double rate;
+            const uint64_t bits = big(in, 8);
+            memcpy(&rate, &bits, 8);
+            CHECK(caf && at == 8 && n == 32 && rate == is.rate && big(in + 8, 4) == 'lpcm' && big(in + 12, 4) == ((is.flags & FLOAT ? 1 : 0) | (is.flags & BIG ? 0 : 2)));
+            CHECK(big(in + 16, 4) == frame && big(in + 20, 4) == 1 && big(in + 24, 4) == is.channels && big(in + 28, 4) == is.bits);
+            described = YES;
+        } else if (!memcmp(p + at, "COMM", 4)) {
+            CHECK(!caf && n == (named ? 24 : 18) && big(in, 2) == is.channels && big(in + 2, 4) == samples.length / frame && big(in + 6, 2) == is.bits);
+            CHECK(ldexp((double)big(in + 10, 8), (int)big(in + 8, 2) - 16383 - 63) == is.rate);
+            if (named) CHECK(big(in + 18, 4) == (is.flags & FLOAT ? is.bits == 32 ? 'fl32' : 'fl64' : is.flags & BIG ? 'NONE' : 'sowt') && !in[22]);
+            described = YES;
+        } else if (!memcmp(p + at, "FVER", 4)) {
+            CHECK(named && n == 4 && big(in, 4) == 0xa2805140);
+            version = YES;
+        } else if (!memcmp(p + at, caf ? "chan" : "CHAN", 4)) {
+            CHECK(n == 12 && big(in, 4) == tag && big(in + 4, 4) == bitmap && !big(in + 8, 4));
+            said = YES;
+        } else if (!memcmp(p + at, caf ? "data" : "SSND", 4)) {
+            const UInt32 own = caf ? 4 : 8;
+            CHECK(described && !big(in, (int)own) && n == samples.length + own && (!start || at + head + own == start) && !memcmp(in + own, samples.bytes, samples.length));
+            heard = YES;
+        } else CHECK(!memcmp(p + at, caf ? "free" : "FLLR", 4));
+        at += head + n + (caf ? 0 : n & 1);
+        CHECK(at <= length);
+    }
+    CHECK(heard && version == named && said == (tag != 0));
+}
 static void file_is(NSURL *url, struct shape is, NSData *samples, UInt32 start) {
     NSData *file = [NSData dataWithContentsOfURL:url];
-    wave_is(file, is, samples, start, 0);
+    if (is.type == 'WAVE') wave_is(file, is, samples, start, 0);
+    else other_is(file, is, samples, start, is.type == 'caff' && is.channels > 2 ? 0xffff0000 | is.channels : 0, 0);
     AudioFileID reader; /* and as it is read here */
     AudioStreamBasicDescription f = format_of(is), said;
     int64_t bytes;
@@ -159,9 +210,11 @@ static void continues(struct shape is) {
 
     /* What comes after the samples stays there. */
     NSMutableData *longer = [NSMutableData dataWithContentsOfURL:url];
-    [longer appendBytes:"note\2\0\0\0hi" length:10];
-    const uint32_t size = (uint32_t)longer.length - 8;
-    memcpy((uint8_t *)longer.mutableBytes + 4, &size, 4);
+    if (is.type == 'WAVE') [longer appendBytes:"note\2\0\0\0hi" length:10];
+    else if (is.type == 'caff') [longer appendBytes:"note\0\0\0\0\0\0\0\2hi" length:14];
+    else [longer appendBytes:"NOTE\0\0\0\2hi" length:10];
+    const uint32_t size = is.type == 'WAVE' ? (uint32_t)longer.length - 8 : __builtin_bswap32((uint32_t)longer.length - 8);
+    if (is.type != 'caff') memcpy((uint8_t *)longer.mutableBytes + 4, &size, 4);
     CHECK([longer writeToURL:url atomically:NO] && !AudioFileOpenURL((__bridge CFURLRef)url, kAudioFileReadWritePermission, 0, &file));
     n = 10;
     CHECK(AudioFileWritePackets(file, false, n * frame, NULL, 895, &n, from) == kAudioFileOperationNotSupportedError && !n);
@@ -193,6 +246,30 @@ static void layouts(void) {
         const UInt32 mask = status ? 0 : known[j].mask;
         CHECK((mask ? !GET(file, kAudioFilePropertyChannelLayout, got) : GET(file, kAudioFilePropertyChannelLayout, got)) && got[1] == mask && !AudioFileClose(file));
         wave_is([NSData dataWithContentsOfURL:url], is, samples, when == 2 ? 0 : PAGE, mask);
+    }
+}
+
+/* AIFF and CAF files have an order for every one that has a name. */
+static void named_layouts(void) {
+    enum { L = 1, R, C, LFE };
+    static const struct { UInt32 channels, said[18]; int words; UInt32 tag, bitmap; OSStatus status; } known[] = {
+        {2, {101 << 16 | 2}, 3, 101 << 16 | 2, 0, 0}, {6, {124 << 16 | 6}, 3, 124 << 16 | 6, 0, 0}, {4, {1 << 16, 0x33}, 3, 108 << 16 | 4, 0, 0}, {5, {147 << 16 | 5}, 3, 147 << 16 | 5, 0, 0},
+        {3, {0, 0, 3, L, 0, 0, 0, 0, R, 0, 0, 0, 0, LFE}, 18, 1 << 16, 0xb, 0}, {3, {0, 0, 3, L, 0, 0, 0, 0, L, 0, 0, 0, 0, R}, 18, 0, 0, kAudioFileUnsupportedDataFormatError},
+        {2, {121 << 16 | 6}, 3, 0, 0, kAudioFileUnsupportedDataFormatError},
+    };
+    static const UInt32 types[] = {'AIFF', 'AIFC', 'caff'};
+    for (size_t i = 0; i < 3 * sizeof known / sizeof *known; i++) {
+        const size_t j = i / 3;
+        const struct shape is = {types[i % 3], 48000, known[j].channels, 16, SIGNED | BIG};
+        NSData *samples = samples_of(is, 100);
+        NSURL *url = place();
+        AudioFileID file = made(url, is, 0);
+        UInt32 n = 100, got[8] = {0};
+        CHECK(!AudioFileWritePackets(file, false, (UInt32)samples.length, NULL, 0, &n, samples.bytes));
+        CHECK(AudioFileSetProperty(file, kAudioFilePropertyChannelLayout, (UInt32)known[j].words * 4, known[j].said) == known[j].status);
+        const UInt32 tag = known[j].status && is.type == 'caff' && is.channels > 2 ? 0xffff0000 | is.channels : known[j].tag;
+        CHECK((tag ? !GET(file, kAudioFilePropertyChannelLayout, got) : GET(file, kAudioFilePropertyChannelLayout, got)) && got[0] == tag && got[1] == known[j].bitmap && !AudioFileClose(file));
+        other_is([NSData dataWithContentsOfURL:url], is, samples, PAGE, tag, known[j].bitmap);
     }
 }
 
@@ -394,6 +471,11 @@ static void av_settings(void) {
     CHECK(file.fileFormat.streamDescription->mBitsPerChannel == 24 && file.fileFormat.streamDescription->mFormatFlags == (SIGNED | PACKED));
     NSError *error = nil;
     CHECK(![[AVAudioFile alloc] initForWriting:none settings:said error:&error] && error.code == kAudioFileUnsupportedFileTypeError && ![none checkResourceIsReachableAndReturnError:NULL]);
+    NSURL *aif = [place() URLByAppendingPathExtension:@"aif"]; /* two types have it, and one of them holds floats */
+    file = [[AVAudioFile alloc] initForWriting:aif settings:said error:NULL];
+    CHECK(file.fileFormat.streamDescription->mFormatFlags == (SIGNED | BIG | PACKED) && little((const uint8_t *)[NSData dataWithContentsOfURL:aif].bytes + 8, 4) == __builtin_bswap32('AIFF'));
+    file = [[AVAudioFile alloc] initForWriting:aif settings:tap.settings error:NULL];
+    CHECK(file.fileFormat.streamDescription->mFormatFlags == (FLOAT | BIG | PACKED) && little((const uint8_t *)[NSData dataWithContentsOfURL:aif].bytes + 8, 4) == __builtin_bswap32('AIFC'));
     said[AVAudioFileTypeKey] = @(kAudioFileWAVEType);
     CHECK([[AVAudioFile alloc] initForWriting:none settings:said error:NULL] && [none checkResourceIsReachableAndReturnError:NULL]);
     NSData *before = [NSData dataWithContentsOfURL:url];
@@ -465,6 +547,29 @@ static void kept(void) {
     CHECK(AudioFileWritePackets(file, false, 8, NULL, (1u << 30) - PAGE / 4, &n, samples.bytes) == kAudioFilePositionError && !AudioFileClose(file));
 }
 
+/* A CAF file goes on past 4 GB, and one that is not finished has all that is there. */
+static void long_ones(void) {
+    const struct shape is = {'caff', 44100, 2, 16, SIGNED};
+    const AudioStreamBasicDescription f = format_of(is);
+    NSData *samples = samples_of(is, 100);
+    NSMutableData *memory = [NSMutableData dataWithLength:10000];
+    struct held h = {memory.mutableBytes, 0, INT64_MAX, NO};
+    AudioFileID file, reader;
+    UInt32 n = 100, number = 1;
+    int64_t packets;
+    CHECK(!AudioFileInitializeWithCallbacks(&h, lend, take, size_of, set_size, 'caff', &f, 0, &file) && !AudioFileSetProperty(file, kAudioFilePropertyDeferSizeUpdates, 4, &number));
+    memset(h.bytes + PAGE - 12, 0xff, 8);
+    CHECK(!AudioFileWritePackets(file, false, 400, NULL, 0, &n, samples.bytes) && big(h.bytes + PAGE - 12, 8) == UINT64_MAX);
+    CHECK(!AudioFileOpenWithCallbacks(&h, lend, NULL, size_of, NULL, 0, &reader) && !GET(reader, kAudioFilePropertyAudioDataPacketCount, packets) && packets == 100 && !AudioFileClose(reader));
+    h.forgets = YES;
+    for (int i = 0; i < 3; i++) {
+        n = 1u << 29;
+        CHECK(!AudioFileWritePackets(file, false, 1u << 31, NULL, 100 + (int64_t)i * n, &n, samples.bytes) && n == 1u << 29);
+    }
+    h.forgets = NO;
+    CHECK(!AudioFileClose(file) && h.size == PAGE + 400 + (3ll << 31) && big(h.bytes + PAGE - 12, 8) == 404 + (3ull << 31));
+}
+
 /* ---- what is not written ---- */
 
 static OSStatus creates(NSURL *url, UInt32 type, AudioStreamBasicDescription f, AudioFileFlags flags) {
@@ -498,6 +603,11 @@ static void refused(void) {
         if (i == 10) f.mFormatFlags |= FLOAT;
         if (i == 11) f.mSampleRate = 2e9;
         CHECK(creates(url, 'WAVE', f, kAudioFileFlags_EraseFile) == kAudioFileUnsupportedDataFormatError);
+        KEPT();
+    }
+    for (int i = 0; i < 4; i++) { /* a float in AIFF, low bytes first in it and in AIFF-C, samples without a sign in CAF */
+        static const struct shape others[] = {{'AIFF', 44100, 1, 32, FLOAT | BIG}, {'AIFF', 44100, 1, 16, SIGNED}, {'AIFC', 44100, 1, 24, SIGNED}, {'caff', 44100, 1, 8, 0}};
+        CHECK(creates(url, others[i].type, format_of(others[i]), kAudioFileFlags_EraseFile) == kAudioFileUnsupportedDataFormatError);
         KEPT();
     }
     CHECK(creates(url, 'm4af', good, kAudioFileFlags_EraseFile) == kAudioFileUnsupportedFileTypeError && creates(url, 'none', good, kAudioFileFlags_EraseFile) == kAudioFileUnsupportedFileTypeError);
@@ -564,7 +674,7 @@ static void kinds(void) {
 static void leave(void) {
     for (int i = 0; i < SHAPES; i++) {
         const struct shape is = shapes[i];
-        NSString *name = [NSString stringWithFormat:@"%d-%u-%u%s.wav", i, (unsigned)is.channels, (unsigned)is.bits, is.flags & FLOAT ? "f" : ""];
+        NSString *name = [NSString stringWithFormat:@"%d-%u-%u%s%s.%@", i, (unsigned)is.channels, (unsigned)is.bits, is.flags & FLOAT ? "f" : "", is.bits == 8 ? "" : is.flags & BIG ? "be" : "le", extension_of(is.type)];
         NSURL *url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:name]];
         __attribute__((objc_precise_lifetime)) NSData *samples = samples_of(is, 4801), *values = numbers(is, samples);
         if (i % 3 == 0) {
@@ -606,7 +716,9 @@ int main(int argc, char **argv) {
         out_of_order();
         av_settings();
         layouts();
+        named_layouts();
         kept();
+        long_ones();
         refused();
         kinds();
         [NSFileManager.defaultManager removeItemAtPath:folder error:NULL];

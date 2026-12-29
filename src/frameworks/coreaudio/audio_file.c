@@ -506,7 +506,8 @@ static uint32_t formats_of(uint32_t type, AudioStreamBasicDescription formats[MO
     for (uint32_t bits = 8; bits <= 64; bits += bits < 32 ? 8 : 32)
         for (uint32_t kind = 0; kind < 8; kind++) { /* the flags of real, high byte first and signed */
             AudioStreamBasicDescription f = {44100, kAudioFormatLinearPCM, kind | kAudioFormatFlagIsPacked, bits / 8, 1, bits / 8, 1, bits, 0};
-            if ((kind & kAudioFormatFlagIsFloat && kind & kAudioFormatFlagIsSignedInt) || (bits == 8 && kind & kAudioFormatFlagIsBigEndian) || !sound_can_store(type, &f)) continue;
+            if ((kind & kAudioFormatFlagIsFloat && kind & kAudioFormatFlagIsSignedInt) || 
+                (bits == 8 && !(kind & kAudioFormatFlagIsBigEndian) == (type == SoundAIFF || type == SoundAIFC)) /* there is no order, but files say one */ || !sound_can_store(type, &f)) continue;
             formats[n++] = (AudioStreamBasicDescription){.mFormatID = f.mFormatID, .mFormatFlags = f.mFormatFlags, .mBitsPerChannel = bits};
         }
     return n;
