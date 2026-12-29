@@ -8711,6 +8711,25 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   web views load only HTML strings and files. The media types macOS adds to
   the list are left out. Preferences are not kept in the user defaults.
 
+## 2026-12-29: URL requests can be archived (PR: request-coding)
+
+- HandBrake ended when it checked for updates by itself: its copy of Sparkle
+  hands an NSMutableURLRequest to a downloader service, and requests did not
+  conform to NSCoding. NSURLRequest and NSMutableURLRequest now conform to
+  NSSecureCoding. All they hold is kept, NSURLProtocol's properties too, in
+  keyed archives and NSArchiver's, and over NSXPCConnection.
+- The update window then wanted more of the legacy WebView: WebPreferences'
+  `autosaves`, `loadsImagesAutomatically`, `allowsAnimatedImages`,
+  `allowsAnimatedImageLooping`, `userStyleSheetEnabled` and
+  `userStyleSheetLocation`, which are kept and change nothing, and
+  `-[WebFrame loadData:MIMEType:textEncodingName:baseURL:]`. Both kinds of web
+  view now read data in the encoding they are told, not UTF-8 alone.
+- Tests: `tests/foundation/request_archive` and more of `tests/media/webkit`.
+- Known: macOS does not document the names it archives a request's values
+  under, so a request archived on a Mac comes back with its defaults, and the
+  other way round. NSURLResponse and the other URL loading classes still
+  cannot be archived. A property that cannot be archived raises.
+
 ## 2026-12-29: AAC is decoded (PR: aac-decoding)
 
 - `AudioConverterNew` takes AAC-LC and makes linear PCM of it, in any format,
@@ -8766,21 +8785,25 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   the end of the file is the error of the read after them. Apple's
   documentation can be read either way, and this was not compared with a Mac.
 
-## 2026-12-29: URL requests can be archived (PR: request-coding)
+## 2026-12-29: AVAudioFile and AVAudioPlayer (PR: av-audio-player)
 
-- HandBrake ended when it checked for updates by itself: its copy of Sparkle
-  hands an NSMutableURLRequest to a downloader service, and requests did not
-  conform to NSCoding. NSURLRequest and NSMutableURLRequest now conform to
-  NSSecureCoding. All they hold is kept, NSURLProtocol's properties too, in
-  keyed archives and NSArchiver's, and over NSXPCConnection.
-- The update window then wanted more of the legacy WebView: WebPreferences'
-  `autosaves`, `loadsImagesAutomatically`, `allowsAnimatedImages`,
-  `allowsAnimatedImageLooping`, `userStyleSheetEnabled` and
-  `userStyleSheetLocation`, which are kept and change nothing, and
-  `-[WebFrame loadData:MIMEType:textEncodingName:baseURL:]`. Both kinds of web
-  view now read data in the encoding they are told, not UTF-8 alone.
-- Tests: `tests/foundation/request_archive` and more of `tests/media/webkit`.
-- Known: macOS does not document the names it archives a request's values
-  under, so a request archived on a Mac comes back with its defaults, and the
-  other way round. NSURLResponse and the other URL loading classes still
-  cannot be archived. A property that cannot be archived raises.
+- `AVAudioFile` reads the files ExtAudioFile does into buffers of its
+  processing format, from any frame. At the end a read is NO without an error.
+- `AVAudioPlayer` plays them from a URL or from memory: play, pause, stop,
+  another place, loops without a gap, volume with fades, balance, speed,
+  meters, a start at a time of the device's clock, and the delegate's calls,
+  which come once the device has played the last frame. Its output runs at the
+  file's rate, so what is heard at the usual speed is the file's own samples.
+  More than two channels are mixed into two by their names, the middle and the
+  sides 3 dB down.
+- `AVAudioFormat` describes any stream: compressed ones were refused, and 24-bit
+  integers taken for 32-bit ones. It has channel layouts and settings.
+  `AVAudioFramePosition` is an integer in our headers, as on a Mac.
+- Tests: `tests/media/audio_player`, and `check-heard`, where a sound server of
+  our own hears loops, a pause, a seek, balance, volume, half speed and six
+  channels to the sample. Through a real PulseAudio, recorded from its monitor,
+  every frame is the decoded file's, but for up to a block (20 ms) at the start
+  of an idle sink, which `pacat` loses too.
+- Known: another speed changes the pitch. `AVAudioFile` does not write.
+  `currentTime` is what was handed to the device, up to 90 ms before it is
+  heard. AVPlayer and AVAssetReader still leave out the channels after two.

@@ -9,61 +9,6 @@
 
 NSNotificationName const AVAudioEngineConfigurationChangeNotification = @"AVAudioEngineConfigurationChangeNotification";
 
-@implementation AVAudioFormat {
-    AudioStreamBasicDescription _asbd;
-    AVAudioCommonFormat _common;
-    BOOL _interleaved;
-}
-- (instancetype)initStandardFormatWithSampleRate:(double)rate channels:(AVAudioChannelCount)channels {
-    return [self initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:rate channels:channels interleaved:NO];
-}
-- (instancetype)initWithCommonFormat:(AVAudioCommonFormat)format sampleRate:(double)rate
-                            channels:(AVAudioChannelCount)channels interleaved:(BOOL)interleaved {
-    if (rate <= 0 || channels == 0 || format == AVAudioOtherFormat) return nil;
-    if ((self = [super init])) {
-        UInt32 bytes = format == AVAudioPCMFormatFloat64 ? 8 : format == AVAudioPCMFormatInt16 ? 2 : 4;
-        _common = format;
-        _interleaved = interleaved;
-        _asbd.mSampleRate = rate;
-        _asbd.mFormatID = kAudioFormatLinearPCM;
-        _asbd.mFormatFlags = kAudioFormatFlagIsPacked | (format <= AVAudioPCMFormatFloat64 ? kAudioFormatFlagIsFloat
-                                                                                         : kAudioFormatFlagIsSignedInteger) |
-                             (interleaved ? 0 : kAudioFormatFlagIsNonInterleaved);
-        _asbd.mBytesPerFrame = _asbd.mBytesPerPacket = interleaved ? bytes * channels : bytes;
-        _asbd.mFramesPerPacket = 1;
-        _asbd.mChannelsPerFrame = channels;
-        _asbd.mBitsPerChannel = bytes * 8;
-    }
-    return self;
-}
-- (instancetype)initWithStreamDescription:(const AudioStreamBasicDescription *)asbd {
-    if (!asbd || asbd->mFormatID != kAudioFormatLinearPCM) return nil;
-    BOOL f = (asbd->mFormatFlags & kAudioFormatFlagIsFloat) != 0;
-    AVAudioCommonFormat c = f ? (asbd->mBitsPerChannel == 64 ? AVAudioPCMFormatFloat64 : AVAudioPCMFormatFloat32)
-                              : (asbd->mBitsPerChannel == 16 ? AVAudioPCMFormatInt16 : AVAudioPCMFormatInt32);
-    return [self initWithCommonFormat:c sampleRate:asbd->mSampleRate channels:asbd->mChannelsPerFrame
-                          interleaved:!(asbd->mFormatFlags & kAudioFormatFlagIsNonInterleaved)];
-}
-- (id)copyWithZone:(NSZone *)zone { return self; }
-- (double)sampleRate { return _asbd.mSampleRate; }
-- (AVAudioChannelCount)channelCount { return _asbd.mChannelsPerFrame; }
-- (AVAudioCommonFormat)commonFormat { return _common; }
-- (BOOL)isInterleaved { return _interleaved; }
-- (BOOL)isStandard { return _common == AVAudioPCMFormatFloat32 && !_interleaved; }
-- (const AudioStreamBasicDescription *)streamDescription { return &_asbd; }
-- (BOOL)isEqual:(id)o {
-    if (![o isKindOfClass:[AVAudioFormat class]]) return NO;
-    AVAudioFormat *f = o;
-    return f.sampleRate == self.sampleRate && f.channelCount == self.channelCount && f.commonFormat == _common &&
-           f.isInterleaved == _interleaved;
-}
-- (NSUInteger)hash { return (NSUInteger)self.sampleRate ^ self.channelCount; }
-- (NSString *)description {
-    return [NSString stringWithFormat:@"<AVAudioFormat %p: %u ch, %g Hz, %@>", (void *)self, self.channelCount,
-            self.sampleRate, self.isStandard ? @"Float32, deinterleaved" : @"PCM"];
-}
-@end
-
 /* ---- buffers ---- */
 
 @implementation AVAudioBuffer {
@@ -82,7 +27,7 @@ NSNotificationName const AVAudioEngineConfigurationChangeNotification = @"AVAudi
     void **_channels;
 }
 - (instancetype)initWithPCMFormat:(AVAudioFormat *)format frameCapacity:(AVAudioFrameCount)capacity {
-    if (!format) return nil;
+    if (format.streamDescription->mFormatID != kAudioFormatLinearPCM) return nil;
     if ((self = [super init])) {
         _format = format;
         _capacity = capacity;

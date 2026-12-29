@@ -113,7 +113,7 @@ static NSData *movie(NSArray<NSData *> *packets, NSData *cookie, struct kind kin
     [file appendData:box("moov", @[ box("mvhd", @[ numbers(5, 0, 0, 0, 1000, FRAMES * 1000 / RATE) ]), track, tags ])];
     return file;
 }
-static NSData *stream(NSArray<NSData *> *packets) {
+__attribute__((unused)) static NSData *stream(NSArray<NSData *> *packets) {
     NSMutableData *file = [NSMutableData dataWithBytes:"ID3\4\0\0\0\0\0\5tags." length:15];
     for (NSData *packet in packets) {
         size_t n = packet.length + 7;
