@@ -378,7 +378,7 @@ static void rates(void) {
 }
 static void ordered(void) { /* the program's channels, found by name in the file's */
     enum { L = 1, R, C, LFE, Ls, Rs };
-    static const UInt32 theirs[3] = {124 << 16 | 6} /* C L R Ls Rs LFE */, files[3] = {121 << 16 | 6}, wrong[3] = {101 << 16 | 2};
+    static const UInt32 theirs[3] = {124 << 16 | 6} /* C L R Ls Rs LFE */, files[3] = {121 << 16 | 6, 0, 0xffffffff /* which means nothing beside a tag */}, wrong[3] = {101 << 16 | 2};
     static const int from[6] = {1, 2, 0, 5, 3, 4};
     const struct shape is = {'WAVE', 48000, 6, 32, FLOAT};
     const AudioStreamBasicDescription f = format_of(is), floats = plain(48000, 6, 32, YES, YES);

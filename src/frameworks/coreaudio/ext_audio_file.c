@@ -211,10 +211,11 @@ DX_FN(ExtAudioFileOpenURL);
 static int32_t d_ExtAudioFileCreateWithURL(const void *url, uint32_t type, const AudioStreamBasicDescription *format, const void *layout, uint32_t flags,
                                            struct ext_audio_file **out) {
     struct audio_file *file;
-    uint32_t channels = 0;
+    uint32_t tag = 1, channels = 0;
     if (!out) return ParamError;
     *out = NULL;
-    if (layout) memcpy(&channels, (const uint8_t *)layout + 8, sizeof channels); /* that it describes one by one */
+    if (layout) memcpy(&tag, layout, sizeof tag);
+    if (!tag) memcpy(&channels, (const uint8_t *)layout + 8, sizeof channels); /* it describes them one by one */
     if (channels > MOST_CHANNELS) return ParamError;
     int32_t status = ca_sound_create(url, type, format, layout, 12 + 20 * channels, flags, &file);
     if (status) return status;
