@@ -13,6 +13,7 @@ void bn_debug_callers(void);
 /* ---- AppKitWindowDisplay.m ---- */
 
 @interface NSWindow (BittenPartialDisplay)
+- (void)_bn_markRect:(NSRect)r;
 - (void)_bn_invalidateRect:(NSRect)r;
 - (void)_bn_scheduleDisplay;
 @end

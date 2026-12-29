@@ -12,9 +12,17 @@ static void intersect_clip(CGContextRef c, struct cg_mask *m) {
         size_t y0 = m->y0 > o->y0 ? m->y0 : o->y0, y1 = m->y1 < o->y1 ? m->y1 : o->y1;
         for (size_t row = m->y0; row < m->y1; row++) {
             uint8_t *d = m->data + row * m->width;
+            if (row < y0 || row >= y1 || x0 >= x1) {
+                memset(d + m->x0, 0, m->x1 - m->x0);
+                continue;
+            }
             const uint8_t *e = o->data + row * o->width;
-            for (size_t x = m->x0; x < m->x1; x++)
-                d[x] = (row >= y0 && row < y1 && x >= x0 && x < x1) ? (uint8_t)((d[x] * e[x] + 127) / 255) : 0;
+            memset(d + m->x0, 0, x0 - m->x0);
+            memset(d + x1, 0, m->x1 - x1);
+            for (size_t x = x0; x < x1; x++) {
+                x += cg_full_run8(e + x, x1 - x); /* times one */
+                if (x < x1) d[x] = (uint8_t)((d[x] * e[x] + 127) / 255);
+            }
         }
         if (x0 >= x1 || y0 >= y1) x0 = x1 = y0 = y1 = 0;
         m->x0 = x0, m->x1 = x1, m->y0 = y0, m->y1 = y1;

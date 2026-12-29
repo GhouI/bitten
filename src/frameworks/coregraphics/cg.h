@@ -12,6 +12,7 @@
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "../corefoundation/cf.h"
 
@@ -210,6 +211,18 @@ struct cg_mask {
      * data (rows top down). Drawing outside it is clipped away. */
     size_t x0, y0, x1, y1;
 };
+
+/* How many of n coverages, from the first on, are 255. */
+static inline size_t cg_full_run8(const uint8_t *cov, size_t n) {
+    size_t i = 0;
+    uint64_t w;
+    for (; i + 8 <= n; i += 8) {
+        memcpy(&w, cov + i, 8);
+        if (w != ~0ull) break;
+    }
+    while (i < n && cov[i] == 255) i++;
+    return i;
+}
 
 struct cg_mask *cg_mask_new(size_t w, size_t h, uint8_t fill);
 struct cg_mask *cg_mask_new_unset(size_t w, size_t h);

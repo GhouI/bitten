@@ -256,12 +256,14 @@ static const char kScheduledKey;
  * to their union over the previous one, which the backing still holds. */
 static const char kDirtyKey; /* NSValue rect, content coordinates; absent: nothing partial pending */
 static const char kFullKey;  /* @YES: the next frame repaints everything */
+- (void)_bn_markRect:(NSRect)r {
+    if ([objc_getAssociatedObject(self, &kFullKey) boolValue]) return;
+    NSValue *v = objc_getAssociatedObject(self, &kDirtyKey);
+    NSRect u = v ? NSUnionRect(v.rectValue, r) : r;
+    objc_setAssociatedObject(self, &kDirtyKey, [NSValue valueWithRect:u], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 - (void)_bn_invalidateRect:(NSRect)r {
-    if (![objc_getAssociatedObject(self, &kFullKey) boolValue]) {
-        NSValue *v = objc_getAssociatedObject(self, &kDirtyKey);
-        NSRect u = v ? NSUnionRect(v.rectValue, r) : r;
-        objc_setAssociatedObject(self, &kDirtyKey, [NSValue valueWithRect:u], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+    [self _bn_markRect:r];
     [self _bn_queueDisplay];
 }
 
