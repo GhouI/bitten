@@ -1,11 +1,13 @@
 /* AudioConverter between linear PCM formats: sample type and size, byte
  * order, interleaving, channel count and sample rate. Everything passes
- * through 64-bit float, which every sample fits; rates change by linear interpolation. PCM also
+ * through 64-bit float, which every sample fits; rates change by linear
+ * interpolation, or through a filter if the program asks for quality. PCM also
  * becomes AAC-LC (aac.c), and AAC-LC (aac_decode.c) and MPEG audio Layer III
  * (mp3_decode.c) become PCM; other
  * compressed formats are refused when the converter is made. Host-time
  * helpers are here too. */
 #include <math.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -36,6 +38,10 @@ struct converter {
     double at;           /* where the next output frame falls, in input frames from held[0] */
     double *held;        /* input frames not yet used, interleaved, in the input's channels */
     size_t frames, room;
+    double cut;          /* where the filter for the rate ends, of the input's band; 0 without one */
+    size_t reach;        /* input frames on either side that it needs */
+    uint32_t phases;     /* places between two input frames that output frames fall on, if they are few */
+    double *weights;     /* of 2 * reach input frames for each of them, and for one that is none of them */
     size_t skip;         /* of the input frames still to come, not to be used */
     int32_t map[MAX_CHANNELS];
     bool mapped;
@@ -168,6 +174,7 @@ static OSStatus d_AudioConverterDispose(struct converter *c) {
     aac_decoder_free(c->aac);
     mp3_decoder_free(c->mp3);
     free(c->held);
+    free(c->weights);
     free(c);
     return noErr;
 }
@@ -190,6 +197,54 @@ static OSStatus d_AudioConverterReset(struct converter *c) {
 }
 DX_FN(AudioConverterReset);
 
+/* The filter: a sinc under a Kaiser window, which lets through what is below
+ * 91% of the narrower band and leaves less than -100 dB of what is above it. */
+enum { ZEROS = 64, STEPS = 1024 }; /* on each side, and values from one to the next */
+static double filter[ZEROS * STEPS + 2];
+static double bessel(double x) {
+    double sum = 1, term = 1;
+    for (int k = 1; term > sum * 1e-17; k++) sum += term *= x * x / (4.0 * k * k);
+    return sum;
+}
+static void make_filter(void) {
+    const double beta = 10;
+    for (int i = 0; i < ZEROS * STEPS; i++) {
+        const double x = (double)i / STEPS, off = x / ZEROS;
+        filter[i] = (i ? sin(M_PI * x) / (M_PI * x) : 1) * bessel(beta * sqrt(1 - off * off)) / bessel(beta);
+    }
+}
+/* What the input frames count for in a frame that is `part` of the way to the next. */
+static void weigh(const struct converter *c, double part, double *weights) {
+    double all = 0;
+    for (size_t k = 0; k < 2 * c->reach; k++) {
+        const double x = fabs(part + (double)c->reach - 1 - (double)k) * c->cut * STEPS;
+        const size_t n = (size_t)x;
+        weights[k] = n < ZEROS * STEPS ? filter[n] + (filter[n + 1] - filter[n]) * (x - (double)n) : 0;
+        all += weights[k];
+    }
+    for (size_t k = 0; k < 2 * c->reach; k++) weights[k] /= all;
+}
+static bool set_quality(struct converter *c, bool good) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    enum { MOST_PHASES = 640 };
+    c->cut = 0;
+    c->reach = c->phases = 0;
+    free(c->weights);
+    c->weights = NULL;
+    if (!good || c->in.rate == c->out.rate) return true;
+    pthread_once(&once, make_filter);
+    const double cut = 0.955 * (c->out.rate < c->in.rate ? c->out.rate / c->in.rate : 1);
+    c->reach = (size_t)ceil(ZEROS / cut);
+    for (uint32_t n = 1; n <= MOST_PHASES && !c->phases; n++)
+        if (fmod(n * c->in.rate, c->out.rate) == 0) c->phases = n;
+    if (!(c->weights = malloc((c->phases + 1) * 2 * c->reach * sizeof *c->weights))) {
+        c->reach = 0;
+        return false;
+    }
+    c->cut = cut;
+    for (uint32_t n = 0; n < c->phases; n++) weigh(c, (double)n / c->phases, c->weights + n * 2 * c->reach);
+    return true;
+}
 static bool make_room(struct converter *c, size_t frames) {
     size_t need = c->frames + frames;
     if (need > c->room) {
@@ -245,8 +300,40 @@ static void produce(struct converter *c, struct buffer_list *l, size_t frame, do
         if (p) put(p, &c->out, size, from < 0 ? 0 : t == 0 ? a[from] : a[from] + (b[from] - a[from]) * t);
     }
 }
+/* The same through the filter. Before the first frame and after the last there is silence.
+ * What rounding has added to the place over the frames before is taken away again. */
+static void produce_filtered(struct converter *c, struct buffer_list *l, size_t frame) {
+    const double at = c->at;
+    size_t i = (size_t)at;
+    const uint32_t size = sample_size(&c->out), channels = c->in.channels;
+    const double part = at - (double)i, near = rint(part * c->phases);
+    double sums[MAX_CHANNELS], *weights = c->weights + c->phases * 2 * c->reach;
+    if (c->phases && fabs(part * c->phases - near) < 1e-6) {
+        i += near == c->phases;
+        weights = c->weights + (near == c->phases ? 0 : (size_t)near) * 2 * c->reach;
+        c->at = (double)(size_t)at + near / c->phases;
+    } else weigh(c, part, weights);
+    const size_t first = i + 1 < c->reach ? c->reach - 1 - i : 0, last = c->frames + c->reach - 1 - i, end = last < 2 * c->reach ? last : 2 * c->reach; /* of the weights */
+    for (uint32_t ch = 0; ch < channels; ch++) {
+        const double *from = c->held + (i + first + 1 - c->reach) * channels + ch;
+        double a = 0, b = 0; /* two sums, which do not wait for each other */
+        size_t k = first;
+        for (; k + 2 <= end; k += 2, from += 2 * channels) {
+            a += weights[k] * from[0];
+            b += weights[k + 1] * from[channels];
+        }
+        if (k < end) a += weights[k] * *from;
+        sums[ch] = a + b;
+    }
+    for (uint32_t ch = 0; ch < c->out.channels; ch++) {
+        uint8_t *p = place(l, &c->out, size, frame, ch);
+        const int32_t source = source_of(c, ch);
+        if (p) put(p, &c->out, size, source < 0 ? 0 : sums[source]);
+    }
+}
 static void drop_used(struct converter *c) {
     size_t used = (size_t)c->at < c->frames ? (size_t)c->at : c->frames;
+    used = used > c->reach ? used - c->reach : 0;
     memmove(c->held, c->held + used * c->in.channels, (c->frames - used) * c->in.channels * sizeof *c->held);
     c->frames -= used;
     c->at -= (double)used;
@@ -286,8 +373,9 @@ static OSStatus d_AudioConverterFillComplexBuffer(struct converter *c, input_pro
     while (done < want) {
         /* A frame between two input frames needs both, until the input ends. */
         bool between = c->at != floor(c->at);
-        if ((size_t)c->at + (between && !ended) < c->frames) {
-            produce(c, l, done++, c->at);
+        if ((size_t)c->at + (ended ? 0 : c->cut ? c->reach : between) < c->frames) {
+            if (c->cut) produce_filtered(c, l, done++);
+            else produce(c, l, done++, c->at);
             c->at += step;
             continue;
         }
@@ -295,7 +383,7 @@ static OSStatus d_AudioConverterFillComplexBuffer(struct converter *c, input_pro
         drop_used(c);
         in->count = c->in.flags & IsPlanar ? c->in.channels : 1;
         for (uint32_t i = 0; i < in->count; i++) in->buffer[i] = (struct buffer){c->in.flags & IsPlanar ? 1 : c->in.channels, 0, NULL};
-        double ask = ceil(c->at + (double)(want - done) * step - (double)c->frames);
+        double ask = ceil(c->at + (double)(want - done) * step + (double)c->reach - (double)c->frames);
         uint32_t got = ask < 1 ? 1 : ask > 65536 ? 65536 : (uint32_t)ask;
         const size_t held = c->frames;
         if (decodes(c)) {
@@ -420,6 +508,7 @@ static OSStatus set_cookie(struct converter *c, uint32_t size, const void *data)
     c->held = NULL;
     c->room = c->frames = 0;
     c->at = 0;
+    if (c->cut && !set_quality(c, true)) return memFullErr;
     return c->layout_size ? set_layout(c, c->layout_size, c->layout) : noErr;
 }
 static OSStatus d_AudioConverterSetProperty(struct converter *c, uint32_t property, uint32_t size, const void *data) {
@@ -455,9 +544,14 @@ static OSStatus d_AudioConverterSetProperty(struct converter *c, uint32_t proper
     case CODE('c', 'd', 'q', 'u'): case CODE('a', 'c', 'b', 'f'): /* the encoder's effort, and how the rate may vary */
         if (!e) break;
         return noErr;
-    case CODE('s', 'r', 'c', 'q'): case CODE('s', 'r', 'c', 'a'): case CODE('p', 'r', 'i', 'm'): case CODE('p', 'r', 'm', 'm'):
-    case CODE('d', 'i', 't', 'h'):
-        return noErr; /* quality, priming and dither: hints this converter has one answer for */
+    case CODE('s', 'r', 'c', 'q'): /* quality, up to 127 */
+        if (size != 4) return BadPropertySize;
+        return set_quality(e ? e->pcm : c, v >= 96) ? noErr : memFullErr;
+    case CODE('s', 'r', 'c', 'a'):
+        if (size != 4) return BadPropertySize;
+        return set_quality(e ? e->pcm : c, v != CODE('l', 'i', 'n', 'e')) ? noErr : memFullErr;
+    case CODE('p', 'r', 'i', 'm'): case CODE('p', 'r', 'm', 'm'): case CODE('d', 'i', 't', 'h'):
+        return noErr; /* priming and dither: hints this converter has one answer for */
     }
     return PropertyNotSupported;
 }

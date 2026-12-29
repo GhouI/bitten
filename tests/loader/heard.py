@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What AVPlayer, AVAudioPlayer, an AudioQueue, NSSound and system sounds play reaches the sound server whole,
+"""What AVPlayer, AVAudioPlayer, AVAudioEngine, an AudioQueue, NSSound and system sounds play reaches the sound server whole,
 from the first frame to the last, decoded if it was compressed. The server is a library of our own in the place of libpulse-simple,
 which takes sound in pieces as a device does and writes it to a file."""
 import array
@@ -110,6 +110,19 @@ def sound(tmp, program):
     return told(tmp, program, "left", "slow")
 
 
+def engine(tmp, program):
+    """Without a frame missing when the engine is paused, or when nodes come and go while it plays."""
+    wrong = told(tmp, program, "slow")
+    for way in "engine", "changes":
+        samples = listen(tmp, program, tmp / "ramp.wav", way)
+        left, right = ([round(v * 32768, 3) for v in samples[side::2]] for side in (0, 1))
+        start = next((i for i, v in enumerate(left) if v), 0)
+        sound = [v for v in left if v] if way == "engine" else left[start:start + FRAMES]
+        if sound != list(range(1, FRAMES + 1)) or left != right:
+            wrong = wrong or f"{way}: {len(sound)} frames of {FRAMES}"
+    return wrong
+
+
 def mixed(tmp, program):
     """Six channels in two: the middle and the sides at half their power, no bass."""
     level = [1000, 2000, 4000, 8000, 3000, 5000]
@@ -123,16 +136,21 @@ def mixed(tmp, program):
     return None if good else f"six channels: {len(sound)} frames of {sound[:1]}, not {wanted}"
 
 
-def deep(tmp, program):
+def deep(tmp, program, sides=1):
     """Files of 8 and 24 bits, exactly."""
     for width, start, count in (1, 129, 127), (3, 1, FRAMES):
         with wave.open(str(tmp / "deep.wav"), "wb") as file:
             file.setparams((1, width, 48000, count, "NONE", ""))
             file.writeframes(b"".join((start + i).to_bytes(width, "little") for i in range(count)))
-        sound = [v * 2 ** (8 * width - 1) for v in listen(tmp, program, tmp / "deep.wav") if v]
+        sound = [v * 2 ** (8 * width - 1) for v in listen(tmp, program, tmp / "deep.wav")[::sides] if v]
         if sound != list(range(1, count + 1)):
             return f"{8 * width} bits: {len(sound)} frames of {count}, {sound[:3]}"
     return None
+
+
+def deep_in_both(tmp, program):
+    """The same, one channel heard on both sides."""
+    return deep(tmp, program, 2)
 
 
 def others(tmp, program):
@@ -191,6 +209,7 @@ def main():
         checks = {
             "media/avfoundation_sound": [lost, timed], "media/avfoundation_aac": [changed, apart],
             "media/audio_player": [lost, changed, told, mixed, others, layer3], "media/audio_queue": [lost, changed, deep, others, layer3],
+            "media/audio_engine": [lost, changed, engine, mixed, deep_in_both, others, layer3],
             "media/system_sound": [lost, changed, mixed, alert, others, layer3], "appkit/sound": [lost, sound, others, layer3],
         }
         for program, check in ((p, c) for p, all_of in checks.items() for c in all_of):

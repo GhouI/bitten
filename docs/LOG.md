@@ -8808,6 +8808,40 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   `currentTime` is what was handed to the device, up to 90 ms before it is
   heard. AVPlayer and AVAssetReader still leave out the channels after two.
 
+## 2026-12-29: AVAudioEngine is heard (PR: audio-engine)
+
+- The engine called its source nodes by a timer and dropped what they gave. Now
+  the output unit pulls a graph of nodes (see DECISIONS.md): `AVAudioPlayerNode`,
+  `AVAudioSourceNode`, mixers with volume, balance and a level for each way into them, one
+  node to several, and what goes to the output node is heard. Rates and
+  channels are converted where a connection asks for it.
+- Player nodes play buffers of any PCM and files or segments of them, in order
+  or at times by samples or the host's clock, with loops, interruptions and
+  completion handlers of all three kinds; `playAtTime:`, pause and stop, and
+  the times of node and player into each other. `AVAudioTime` is new.
+- Nodes may be attached, connected and cut off while it plays. Once a call that
+  does so, or `pause` or `stop`, has returned, no block is running for what is gone.
+  Pausing the engine loses no frame.
+- Taps give buffers of the size and the format asked for, on a thread of their own.
+- Rendering by hand (`renderOffline:toBuffer:error:` and `manualRenderingBlock`)
+  goes through the same code, and takes its input from a block.
+- AudioConverter has a filter for rates, which `kAudioConverterSampleRateConverterQuality`
+  from high on, or a complexity that is not linear, turns on: a tone of 10 kHz from
+  44.1 to 48 kHz is within -116 dB, which was -12 dB. The engine uses it. Without
+  those properties the converter is as it was.
+- Tests: `tests/media/audio_engine`, sample by sample by hand, and from several
+  threads by the clock; `check-heard` listens to it as to the other players.
+- Known: no effects. `AVAudioUnitReverb`, `EQ`, `TimePitch`, samplers and the like are not
+  there, and a program that uses one ends with a message that names the class;
+  `AVAudioUnit` finds no component. No microphone: the input node has a format without
+  channels, and an engine that is to play or tap it does not start and says why. No
+  voice processing, `AVAudioSinkNode`, `AVAudioEnvironmentNode`, `AVAudioConverter`,
+  MIDI or sequencer. By hand, a tap on an input node that is
+  connected to nothing hears nothing. The device never changes, so
+  `AVAudioEngineConfigurationChangeNotification` is not sent. Not compared with a
+  Mac: how loud one channel is in two, how stereo becomes mono, and what a player does
+  when its engine is stopped (it is paused) are our choice.
+
 ## 2026-12-29: Java draws characters its font lacks (PR: java-fallback-font)
 
 - `JRSFontCreateFallbackFontForCharacters` takes a font, characters and their

@@ -9,7 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct BNUnit *AudioUnit;
 struct component { UInt32 type, subtype, maker, flags, mask; };
 struct address { UInt32 selector, scope, element; };
 struct callback { OSStatus (*call)(void *, UInt32 *, const AudioTimeStamp *, UInt32 bus, UInt32 frames, AudioBufferList *); void *context; };

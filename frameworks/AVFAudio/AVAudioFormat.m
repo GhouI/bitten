@@ -72,6 +72,10 @@ static AudioStreamBasicDescription described(AVAudioCommonFormat format, double 
     }
     return self;
 }
+- (instancetype)initBNWithNothing {
+    if ((self = [super init])) _asbd = (AudioStreamBasicDescription){.mFormatID = kAudioFormatLinearPCM, .mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved, .mFramesPerPacket = 1};
+    return self;
+}
 - (instancetype)initWithSettings:(NSDictionary<NSString *, id> *)settings {
     NSNumber *bits = settings[AVLinearPCMBitDepthKey];
     const BOOL real = [settings[AVLinearPCMIsFloatKey] boolValue], apart = [settings[AVLinearPCMIsNonInterleaved] boolValue];
