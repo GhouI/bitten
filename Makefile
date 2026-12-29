@@ -653,7 +653,7 @@ check-secure-transport: SCRIPT := secure_transport.py
 check-host-libraries: SCRIPT := host_libraries.py
 check-heard: SCRIPT := heard.py
 check-sound-files: SCRIPT := sound_files.py
-check-sound-files: $(BUILD)/tests/media/sound_written
+check-sound-files: $(BUILD)/tests/media/sound_written $(BUILD)/tests/media/aac_written $(BUILD)/tests/media/asset_writer_aac
 check-plugins: SCRIPT := plugins.py
 check-plugins: $(FRAMEWORKS)
 check-heard: $(BUILD)/tests/media/avfoundation_sound $(BUILD)/tests/media/avfoundation_aac $(BUILD)/tests/media/audio_player $(BUILD)/tests/media/audio_queue \

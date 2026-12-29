@@ -5,7 +5,8 @@
 #define KEY(name) NSString *const name = @#name;
 KEY(AVFormatIDKey) KEY(AVSampleRateKey) KEY(AVNumberOfChannelsKey) KEY(AVChannelLayoutKey) KEY(AVLinearPCMBitDepthKey)
 KEY(AVAudioFileTypeKey) KEY(AVLinearPCMIsBigEndianKey) KEY(AVLinearPCMIsFloatKey) KEY(AVLinearPCMIsNonInterleaved) KEY(AVEncoderAudioQualityKey)
-KEY(AVEncoderBitRateKey) KEY(AVEncoderBitDepthHintKey)
+KEY(AVEncoderBitRateKey) KEY(AVEncoderBitDepthHintKey) KEY(AVEncoderBitRatePerChannelKey) KEY(AVEncoderBitRateStrategyKey) KEY(AVEncoderAudioQualityForVBRKey)
+KEY(AVAudioBitRateStrategy_Constant) KEY(AVAudioBitRateStrategy_LongTermAverage) KEY(AVAudioBitRateStrategy_VariableConstrained) KEY(AVAudioBitRateStrategy_Variable)
 KEY(AVAudioApplicationInputMuteStateChangeNotification) KEY(AVAudioApplicationMuteStateKey)
 
 /* Whether the program may record, and whether its user has it muted. On a Mac

@@ -3,6 +3,8 @@
 #import <AVFAudio/AVFAudio.h>
 #include <AudioToolbox/AudioToolbox.h>
 
+extern OSStatus AudioConverterSetProperty(void *converter, UInt32 property, UInt32 size, const void *value);
+
 static BOOL failed(OSStatus status, NSError **error) {
     if (error) *error = [NSError errorWithDomain:@"com.apple.coreaudio.avfaudio" code:status userInfo:nil];
     return NO;
@@ -17,7 +19,7 @@ static BOOL failed(OSStatus status, NSError **error) {
 - (instancetype)initForReading:(NSURL *)url commonFormat:(AVAudioCommonFormat)common interleaved:(BOOL)interleaved error:(NSError **)error {
     if (!(self = [super init])) return nil;
     OSStatus status = ExtAudioFileOpenURL((__bridge CFURLRef)url, &_file);
-    if (!status) status = [self describe:url commonFormat:common interleaved:interleaved];
+    if (!status) status = [self describe:url commonFormat:common interleaved:interleaved channelLayout:nil];
     if (!status) return self;
     failed(status, error);
     return nil;
@@ -35,6 +37,7 @@ static BOOL stored(UInt32 type, AudioStreamBasicDescription *format) {
     UInt32 size = sizeof all;
     BOOL found = NO;
     if (AudioFileGetGlobalInfo(kAudioFileGlobalInfo_AvailableStreamDescriptionsForFormat, sizeof both, &both, &size, all)) return NO;
+    if (format->mFormatID != kAudioFormatLinearPCM) return YES; /* there is one way to encode it */
     for (UInt32 i = 0; i < size / sizeof *all; i++) {
         const UInt32 flags = all[i].mFormatFlags;
         if (all[i].mBitsPerChannel != format->mBitsPerChannel || (flags ^ wanted) & kAudioFormatFlagIsFloat || (found && flags != wanted)) continue;
@@ -44,6 +47,17 @@ static BOOL stored(UInt32 type, AudioStreamBasicDescription *format) {
     format->mFramesPerPacket = 1;
     format->mBytesPerFrame = format->mBytesPerPacket = format->mChannelsPerFrame * format->mBitsPerChannel / 8;
     return found;
+}
+/* How the settings want it encoded, where there is an encoder. AVAssetWriter's too. */
+extern OSStatus BNSetEncoding(ExtAudioFileRef file, NSDictionary<NSString *, id> *settings, UInt32 channels);
+OSStatus BNSetEncoding(ExtAudioFileRef file, NSDictionary<NSString *, id> *settings, UInt32 channels) {
+    NSNumber *all = settings[AVEncoderBitRateKey], *each = settings[AVEncoderBitRatePerChannelKey], *quality = settings[AVEncoderAudioQualityForVBRKey];
+    const BOOL varies = quality && [settings[AVEncoderBitRateStrategyKey] isEqual:AVAudioBitRateStrategy_Variable];
+    if (!varies && !all && !each) return 0;
+    void *converter = NULL;
+    const UInt32 value = varies ? quality.unsignedIntValue : all ? all.unsignedIntValue : each.unsignedIntValue * channels;
+    const OSStatus status = ExtAudioFileGetProperty(file, kExtAudioFileProperty_AudioConverter, &(UInt32){sizeof converter}, &converter);
+    return status ? status : AudioConverterSetProperty(converter, varies ? 'vbrq' : 'brat', sizeof value, &value);
 }
 /* The type goes by the extension, unless the settings say it. */
 - (instancetype)initForWriting:(NSURL *)url settings:(NSDictionary<NSString *, id> *)settings commonFormat:(AVAudioCommonFormat)common interleaved:(BOOL)interleaved
@@ -64,13 +78,15 @@ static BOOL stored(UInt32 type, AudioStreamBasicDescription *format) {
         status = ExtAudioFileCreateWithURL((__bridge CFURLRef)url, types[i], &format, asked.channelLayout.layout, kAudioFileFlags_EraseFile, &_file);
         break;
     }
-    if (!status) status = [self describe:url commonFormat:common interleaved:interleaved];
+    if (!status) status = [self describe:url commonFormat:common interleaved:interleaved channelLayout:asked.channelLayout];
+    if (!status && asked.streamDescription->mFormatID != kAudioFormatLinearPCM) status = BNSetEncoding(_file, settings, asked.channelCount);
     if (!status) return self;
     failed(status, error);
     return nil;
 }
-/* What the file that was opened is, and what its buffers are to be. */
-- (OSStatus)describe:(NSURL *)url commonFormat:(AVAudioCommonFormat)common interleaved:(BOOL)interleaved {
+/* What the file that was opened is, and what its buffers are to be: their
+ * channels are in the order that was asked for, or else in the file's. */
+- (OSStatus)describe:(NSURL *)url commonFormat:(AVAudioCommonFormat)common interleaved:(BOOL)interleaved channelLayout:(AVAudioChannelLayout *)asked {
     AudioStreamBasicDescription format;
     AudioChannelLayout layout;
     UInt32 size = sizeof format, length = sizeof _length, room = sizeof layout;
@@ -80,6 +96,7 @@ static BOOL stored(UInt32 type, AudioStreamBasicDescription *format) {
         AVAudioChannelLayout *named = ExtAudioFileGetProperty(_file, kExtAudioFileProperty_FileChannelLayout, &room, &layout) ? nil : [AVAudioChannelLayout layoutWithLayout:&layout];
         _url = url;
         _fileFormat = [[AVAudioFormat alloc] initWithStreamDescription:&format channelLayout:named];
+        if (named && asked) named = asked;
         _processingFormat = named ? [[AVAudioFormat alloc] initWithCommonFormat:common sampleRate:format.mSampleRate interleaved:interleaved channelLayout:named]
                                   : [[AVAudioFormat alloc] initWithCommonFormat:common sampleRate:format.mSampleRate channels:format.mChannelsPerFrame interleaved:interleaved];
         status = !_processingFormat ? kExtAudioFileError_NonPCMClientFormat

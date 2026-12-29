@@ -457,21 +457,10 @@ static OSStatus d_AudioConverterSetProperty(struct converter *c, uint32_t proper
 }
 DX_FN(AudioConverterSetProperty);
 
-/* An MPEG-4 elementary stream descriptor around the two bytes a decoder
- * needs. */
-static uint32_t cookie(const struct encoder *e, uint8_t *to) {
+static uint32_t cookie(const struct converter *c, uint8_t *to) {
     uint8_t config[2];
-    aac_config(e->aac, config);
-    uint32_t largest = packet_bytes(e->pcm->outer), r = e->bit_rate;
-    const uint8_t all[] = {
-        3, 0x80, 0x80, 0x80, 34, 0, 0, 0,
-        4, 0x80, 0x80, 0x80, 20, 0x40, 0x15, (uint8_t)(largest >> 16), (uint8_t)(largest >> 8), (uint8_t)largest,
-        (uint8_t)(r >> 24), (uint8_t)(r >> 16), (uint8_t)(r >> 8), (uint8_t)r, (uint8_t)(r >> 24), (uint8_t)(r >> 16), (uint8_t)(r >> 8), (uint8_t)r,
-        5, 0x80, 0x80, 0x80, 2, config[0], config[1],
-        6, 0x80, 0x80, 0x80, 1, 2,
-    };
-    memcpy(to, all, sizeof all);
-    return sizeof all;
+    aac_config(c->out.rate, c->out.channels, config);
+    return aac_cookie(config, sizeof config, packet_bytes(c), c->encoder->bit_rate, to);
 }
 /* The rates an encoder takes, as ranges of one. */
 static uint32_t bit_rates(const struct converter *c, double *to) {
@@ -511,7 +500,7 @@ static OSStatus property_value(const struct converter *c, uint32_t property, con
     }
     case CODE('c', 'm', 'g', 'c'):
         if (!e) return PropertyNotSupported;
-        *size = cookie(e, value);
+        *size = cookie(c, value);
         return noErr;
     case CODE('i', 'c', 'l', ' '): case CODE('o', 'c', 'l', ' '):
         if (!c->decoder) return PropertyNotSupported;

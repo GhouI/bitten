@@ -175,7 +175,10 @@ typedef OSStatus (^AVAudioSourceNodeRenderBlock)(BOOL *isSilence, const AudioTim
 
 extern NSString *const AVFormatIDKey, *const AVSampleRateKey, *const AVNumberOfChannelsKey, *const AVChannelLayoutKey,
     *const AVLinearPCMBitDepthKey, *const AVLinearPCMIsBigEndianKey, *const AVLinearPCMIsFloatKey, *const AVLinearPCMIsNonInterleaved,
-    *const AVAudioFileTypeKey, *const AVEncoderAudioQualityKey, *const AVEncoderBitRateKey, *const AVEncoderBitDepthHintKey;
+    *const AVAudioFileTypeKey, *const AVEncoderAudioQualityKey, *const AVEncoderBitRateKey, *const AVEncoderBitDepthHintKey,
+    *const AVEncoderBitRatePerChannelKey, *const AVEncoderBitRateStrategyKey, *const AVEncoderAudioQualityForVBRKey,
+    *const AVAudioBitRateStrategy_Constant, *const AVAudioBitRateStrategy_LongTermAverage, *const AVAudioBitRateStrategy_VariableConstrained,
+    *const AVAudioBitRateStrategy_Variable;
 extern NSNotificationName const AVAudioApplicationInputMuteStateChangeNotification;
 extern NSString *const AVAudioApplicationMuteStateKey;
 typedef NS_ENUM(NSInteger, AVAudioApplicationRecordPermission) {

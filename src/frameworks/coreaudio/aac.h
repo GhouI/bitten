@@ -17,8 +17,13 @@ void aac_set_bit_rate(struct aac *a, uint32_t bits_per_second);
  * silence, and the last needs one more packet after it. Returns its size, at
  * most AAC_PACKET_PER_CHANNEL bytes for each channel. */
 size_t aac_encode(struct aac *a, const float *samples, uint8_t *packet);
-/* The two bytes of AudioSpecificConfig. */
-void aac_config(const struct aac *a, uint8_t config[2]);
+/* The two bytes of AudioSpecificConfig; false if AAC has no such stream. */
+bool aac_config(double rate, uint32_t channels, uint8_t config[2]);
+/* The magic cookie around an AudioSpecificConfig, whose size it returns: an
+ * elementary stream descriptor, with the largest packet and the bits per
+ * second, which are 0 when they are not known. */
+enum { AAC_LONGEST_CONFIG = 90, AAC_AROUND_CONFIG = 37 };
+uint32_t aac_cookie(const uint8_t *config, uint32_t size, uint32_t largest, uint32_t bits_per_second, uint8_t *cookie);
 
 struct aac_decoder;
 struct aac_decoder *aac_decoder_new(double rate, uint32_t channels);

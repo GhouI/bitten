@@ -311,6 +311,22 @@ played. A program that wants it otherwise says so
 (`kAudioFilePropertyDeferSizeUpdates`). For the same reason
 `ExtAudioFileWriteAsync` does not keep anything back.
 
+MPEG-4 files are the exception (`sound_movie.c`). Their tables name every
+packet and come after all of them, so to renew them after each write would cost
+more the longer a recording gets. They are written when the file is closed or
+optimized, and after each write only for a program that turns the same property
+off. A recording whose program dies before that cannot be opened. On a full disk
+the last packets give their room to the tables, since the rest is worth nothing
+without them, and closing says so with an error.
+
+`AVAssetWriter` gives such a file its sounds at their times. An edit list could
+say where there is nothing, but many readers, ours too, take one edit only, so
+gaps are encoded as silence. Times that are only rounded, or a little late in a
+recording, would make clicks: up to a tick of their scale, or a tenth of a
+second where the input expects its data in real time, they are not taken for
+gaps. The distance is reckoned from the session's start, so it cannot add up.
+WAVE files are written as before, one sample after another.
+
 ### PDF files are read, drawn and written by our own code
 CoreGraphics draws PDF pages with the same paths, glyphs, images and layers
 as anything else, so `pdf_draw.c` turns a page's operators into them. The
