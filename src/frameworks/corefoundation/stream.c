@@ -30,10 +30,20 @@ typedef struct {
     int32_t error;
 } cf_stream_error;
 
+/* What the SSL settings of a network stream are called: their own names. */
+#define SSL_KEYS(X) \
+    X(kCFStreamSSLLevel) X(kCFStreamSSLAllowsExpiredCertificates) X(kCFStreamSSLAllowsExpiredRoots) X(kCFStreamSSLAllowsAnyRoot) \
+    X(kCFStreamSSLValidatesCertificateChain) X(kCFStreamSSLPeerName) X(kCFStreamSSLCertificates) X(kCFStreamSSLIsServer)
+#define X(name) static const struct cf_string *d_##name; DX_EXPORT("_" #name, &d_##name);
+SSL_KEYS(X)
+#undef X
 static const struct cf_string *d_kCFStreamPropertyFileCurrentOffset;
 DX_EXPORT("_kCFStreamPropertyFileCurrentOffset", &d_kCFStreamPropertyFileCurrentOffset);
 
 __attribute__((constructor)) static void stream_init_keys(void) {
+#define X(name) d_##name = d___CFStringMakeConstantString(#name);
+    SSL_KEYS(X)
+#undef X
     d_kCFStreamPropertyFileCurrentOffset = d___CFStringMakeConstantString("kCFStreamPropertyFileCurrentOffset");
 }
 

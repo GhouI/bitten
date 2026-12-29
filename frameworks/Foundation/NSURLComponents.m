@@ -1,9 +1,12 @@
-/* NSURLComponents and NSURLQueryItem, the Objective-C counterparts of
- * swift/URLComponents.swift: the parts are kept as they are in the URL. */
+/* NSURLComponents and NSURLQueryItem: a URL string taken apart per RFC 3986.
+ * Each part is kept as it stands in the URL, percent-encoded. */
 #import "FoundationInternal.h"
-#include <ctype.h>
 
-@implementation NSURLQueryItem
+@implementation NSURLQueryItem {
+    NSString *_name, *_value;
+}
++ (instancetype)queryItemWithName:(NSString *)name value:(NSString *)value { return [[self alloc] initWithName:name value:value]; }
+- (instancetype)init { return [self initWithName:@"" value:nil]; }
 - (instancetype)initWithName:(NSString *)name value:(NSString *)value {
     if ((self = [super init])) {
         _name = [name copy];
@@ -11,232 +14,287 @@
     }
     return self;
 }
-+ (instancetype)queryItemWithName:(NSString *)name value:(NSString *)value { return [[self alloc] initWithName:name value:value]; }
+- (NSString *)name { return _name; }
+- (NSString *)value { return _value; }
 - (id)copyWithZone:(NSZone *)zone { return self; }
-- (NSUInteger)hash { return _name.hash ^ _value.hash; }
-- (BOOL)isEqual:(id)other {
-    if (![other isKindOfClass:[NSURLQueryItem class]]) return NO;
-    NSURLQueryItem *o = other;
-    return [_name isEqualToString:o->_name] && (_value == o->_value || [_value isEqualToString:o->_value]);
+- (BOOL)isEqual:(id)o {
+    if (![o isKindOfClass:[NSURLQueryItem class]]) return NO;
+    NSURLQueryItem *i = o;
+    return [i->_name isEqual:_name] && (i->_value == _value || [i->_value isEqual:_value]);
 }
+- (NSUInteger)hash { return _name.hash ^ _value.hash * 31; }
 - (NSString *)description {
-    return [NSString stringWithFormat:@"<NSURLQueryItem %p> {name = %@, value = %@}", (__bridge void *)self, _name, _value];
+    return [NSString stringWithFormat:@"<%@ %p> {name = %@, value = %@}", [self class], (void *)self, _name, _value];
 }
 @end
 
-static NSString *encode(NSString *s, NSCharacterSet *allowed) { return [s stringByAddingPercentEncodingWithAllowedCharacters:allowed]; }
-static NSString *decode(NSString *s) { return s.stringByRemovingPercentEncoding; }
-static NSCharacterSet *without(NSCharacterSet *set, NSString *characters) {
-    NSMutableCharacterSet *less = [set mutableCopy];
-    [less removeCharactersInString:characters];
-    return less;
+enum { SCHEME, USER, PASSWORD, HOST, PORT, PATH, QUERY, FRAGMENT, PARTS };
+
+static BOOL is_hex(unichar c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+static BOOL is_letter(unichar c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+/* Whether a character may stand in a URL; "%" only where it starts an escape. */
+static BOOL is_valid_at(NSString *s, NSUInteger i) {
+    unichar c = [s characterAtIndex:i];
+    if (c == '%') return i + 2 < s.length && is_hex([s characterAtIndex:i + 1]) && is_hex([s characterAtIndex:i + 2]);
+    return c > 0x20 && c < 0x7f && !strchr("\"<>\\^`{|}", c);
 }
-static NSCharacterSet *item_allowed(void) {
-    static NSCharacterSet *set;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ set = without([NSCharacterSet URLQueryAllowedCharacterSet], @"&="); });
-    return set;
+static BOOL is_valid(NSString *s) {
+    for (NSUInteger i = 0; i < s.length; i++)
+        if (!is_valid_at(s, i)) return NO;
+    return YES;
+}
+static NSString *encode_invalid(NSString *s) {
+    NSMutableString *out = [NSMutableString string];
+    for (NSUInteger i = 0; i < s.length;) {
+        NSRange r = [s rangeOfComposedCharacterSequenceAtIndex:i];
+        NSString *c = [s substringWithRange:r];
+        if (r.length == 1 && is_valid_at(s, i)) [out appendString:c];
+        else
+            for (const char *b = c.UTF8String; *b; b++) [out appendFormat:@"%%%02X", (unsigned char)*b];
+        i += r.length;
+    }
+    return out;
+}
+static BOOL is_scheme(NSString *s) {
+    if (!s.length || !is_letter([s characterAtIndex:0])) return NO;
+    for (NSUInteger i = 1; i < s.length; i++) {
+        unichar c = [s characterAtIndex:i];
+        if (!is_letter(c) && !(c >= '0' && c <= '9') && c != '+' && c != '-' && c != '.') return NO;
+    }
+    return YES;
+}
+/* Cuts s at the first (or last) of a character: what follows it, s keeping the rest. */
+static NSString *cut(NSString **s, NSString *at, NSStringCompareOptions options) {
+    NSRange r = [*s rangeOfString:at options:options];
+    if (r.location == NSNotFound) return nil;
+    NSString *after = [*s substringFromIndex:NSMaxRange(r)];
+    *s = [*s substringToIndex:r.location];
+    return after;
 }
 
 @implementation NSURLComponents {
-    NSString *_scheme, *_user, *_password, *_host, *_path, *_query, *_fragment;
-    NSNumber *_port;
-}
-
-/* RFC 3986: scheme ":" "//" authority path "?" query "#" fragment */
-- (BOOL)_bn_parse:(NSString *)string {
-    const char *u = string.UTF8String;
-    for (const char *c = u; c && *c; c++) {
-        unsigned char b = (unsigned char)*c;
-        if (b <= ' ' || b > '~' || strchr("\"<>\\^`{|}", b)) return NO;
-        if (b == '%' && !(isxdigit((unsigned char)c[1]) && isxdigit((unsigned char)c[2]))) return NO;
-    }
-    if (!u) return NO;
-    NSString *rest = string;
-    NSRange at = [rest rangeOfString:@"#"];
-    if (at.location != NSNotFound) {
-        _fragment = [rest substringFromIndex:at.location + 1];
-        rest = [rest substringToIndex:at.location];
-    }
-    at = [rest rangeOfString:@"?"];
-    if (at.location != NSNotFound) {
-        _query = [rest substringFromIndex:at.location + 1];
-        rest = [rest substringToIndex:at.location];
-    }
-    size_t n = isalpha((unsigned char)*u) ? 1 : 0;
-    while (n && n < rest.length && (isalnum((unsigned char)u[n]) || strchr("+-.", u[n]))) n++;
-    if (n && n < rest.length && u[n] == ':') {
-        _scheme = [rest substringToIndex:n];
-        rest = [rest substringFromIndex:n + 1];
-    }
-    if ([rest hasPrefix:@"//"]) {
-        rest = [rest substringFromIndex:2];
-        at = [rest rangeOfString:@"/"];
-        NSString *authority = at.location == NSNotFound ? rest : [rest substringToIndex:at.location];
-        rest = at.location == NSNotFound ? @"" : [rest substringFromIndex:at.location];
-        at = [authority rangeOfString:@"@" options:NSBackwardsSearch];
-        if (at.location != NSNotFound) {
-            _user = [authority substringToIndex:at.location];
-            authority = [authority substringFromIndex:at.location + 1];
-            at = [_user rangeOfString:@":"];
-            if (at.location != NSNotFound) {
-                _password = [_user substringFromIndex:at.location + 1];
-                _user = [_user substringToIndex:at.location];
-            }
-        }
-        at = [authority rangeOfString:@":" options:NSBackwardsSearch];
-        if (at.location != NSNotFound && !([authority hasPrefix:@"["] && [authority rangeOfString:@"]"].location > at.location)) {
-            NSString *port = [authority substringFromIndex:at.location + 1];
-            for (NSUInteger i = 0; i < port.length; i++)
-                if (![port characterAtIndex:i] || [port characterAtIndex:i] < '0' || [port characterAtIndex:i] > '9') return NO;
-            if (port.length) _port = @(port.integerValue);
-            authority = [authority substringToIndex:at.location];
-        }
-        _host = authority;
-    }
-    _path = rest;
-    return YES;
+    NSString *_parts[PARTS];
 }
 - (instancetype)init {
-    if ((self = [super init])) _path = @"";
+    if ((self = [super init])) _parts[PATH] = @"";
     return self;
-}
-- (instancetype)initWithString:(NSString *)string { return [self initWithString:string encodingInvalidCharacters:YES]; }
-- (instancetype)initWithString:(NSString *)string encodingInvalidCharacters:(BOOL)encode {
-    if (!string || !(self = [self init])) return nil;
-    if ([self _bn_parse:string]) return self;
-    NSURL *encoded = encode ? [[NSURL alloc] initWithString:string encodingInvalidCharacters:YES] : nil;
-    _scheme = _user = _password = _host = _query = _fragment = nil;
-    _port = nil;
-    /* a host is not encoded: "exa mple.com" is no URL at all */
-    return encoded && [self _bn_parse:encoded.absoluteString] && ([_host hasPrefix:@"["] || ![_host containsString:@"%"]) ? self : nil;
-}
-- (instancetype)initWithURL:(NSURL *)url resolvingAgainstBaseURL:(BOOL)resolve {
-    return [self initWithString:resolve ? url.absoluteString : url.relativeString];
-}
-+ (instancetype)componentsWithString:(NSString *)string { return [[self alloc] initWithString:string]; }
-+ (instancetype)componentsWithString:(NSString *)string encodingInvalidCharacters:(BOOL)encode {
-    return [[self alloc] initWithString:string encodingInvalidCharacters:encode];
 }
 + (instancetype)componentsWithURL:(NSURL *)url resolvingAgainstBaseURL:(BOOL)resolve {
     return [[self alloc] initWithURL:url resolvingAgainstBaseURL:resolve];
 }
-
-- (NSString *)scheme { return _scheme; }
-- (void)setScheme:(NSString *)scheme {
-    for (NSUInteger i = 0; i < scheme.length; i++) {
-        unichar c = [scheme characterAtIndex:i];
-        if (c >= 128 || !(isalpha(c) || (i && (isdigit(c) || c == '+' || c == '-' || c == '.'))))
-            BNRaise("NSInvalidArgumentException", "-[NSURLComponents setScheme:]: invalid characters in scheme");
++ (instancetype)componentsWithString:(NSString *)s { return [[self alloc] initWithString:s]; }
++ (instancetype)componentsWithString:(NSString *)s encodingInvalidCharacters:(BOOL)encode {
+    return [[self alloc] initWithString:s encodingInvalidCharacters:encode];
+}
+- (instancetype)initWithURL:(NSURL *)url resolvingAgainstBaseURL:(BOOL)resolve {
+    return [self initWithString:resolve ? url.absoluteString : url.relativeString];
+}
+- (instancetype)initWithString:(NSString *)s { return [self initWithString:s encodingInvalidCharacters:YES]; }
+- (instancetype)initWithString:(NSString *)s encodingInvalidCharacters:(BOOL)encode {
+    if (!s || !(self = [self init])) return nil;
+    BOOL valid = is_valid(s);
+    if (!valid && !encode) return nil;
+    NSString *rest = valid ? s : encode_invalid(s);
+    _parts[FRAGMENT] = cut(&rest, @"#", 0);
+    _parts[QUERY] = cut(&rest, @"?", 0);
+    NSRange colon = [rest rangeOfString:@":"];
+    if (colon.location != NSNotFound && is_scheme([rest substringToIndex:colon.location])) {
+        _parts[SCHEME] = [rest substringToIndex:colon.location];
+        rest = [rest substringFromIndex:NSMaxRange(colon)];
     }
-    _scheme = [scheme copy];
-}
-- (NSNumber *)port { return _port; }
-- (void)setPort:(NSNumber *)port {
-    if (port && port.integerValue < 0) BNRaise("NSInvalidArgumentException", "-[NSURLComponents setPort:]: negative port number");
-    _port = [port copy];
-}
-#define PART(member, name, Name, allowed)                                                          \
-    -(NSString *)name { return decode(member); }                                                   \
-    -(void)set##Name:(NSString *)value { member = encode(value, allowed); }                        \
-    -(NSString *)percentEncoded##Name { return member; }                                           \
-    -(void)setPercentEncoded##Name:(NSString *)value { member = [value copy]; }
-PART(_user, user, User, [NSCharacterSet URLUserAllowedCharacterSet])
-PART(_password, password, Password, [NSCharacterSet URLPasswordAllowedCharacterSet])
-PART(_query, query, Query, [NSCharacterSet URLQueryAllowedCharacterSet])
-PART(_fragment, fragment, Fragment, [NSCharacterSet URLFragmentAllowedCharacterSet])
-- (NSString *)path { return decode(_path); }
-- (void)setPath:(NSString *)path { _path = encode(path, [NSCharacterSet URLPathAllowedCharacterSet]) ?: @""; }
-- (NSString *)percentEncodedPath { return _path; }
-- (void)setPercentEncodedPath:(NSString *)path { _path = [path copy] ?: @""; }
-/* An address in brackets stays as it is. */
-- (NSString *)host { return decode(_host); }
-- (void)setHost:(NSString *)host {
-    if ([host hasPrefix:@"["] && [host hasSuffix:@"]"]) _host = [host copy];
-    else _host = encode(host, without([NSCharacterSet URLHostAllowedCharacterSet], @":[]"));
-}
-- (NSString *)percentEncodedHost { return _host; }
-- (void)setPercentEncodedHost:(NSString *)host { _host = [host copy]; }
-- (NSString *)encodedHost { return _host; }
-- (void)setEncodedHost:(NSString *)host { _host = [host copy]; }
-
-- (NSArray<NSURLQueryItem *> *)percentEncodedQueryItems {
-    if (!_query) return nil;
-    NSMutableArray *items = [NSMutableArray array];
-    for (NSString *pair in _query.length ? [_query componentsSeparatedByString:@"&"] : @[]) {
-        NSRange equal = [pair rangeOfString:@"="];
-        [items addObject:equal.location == NSNotFound
-                             ? [NSURLQueryItem queryItemWithName:pair value:nil]
-                             : [NSURLQueryItem queryItemWithName:[pair substringToIndex:equal.location]
-                                                           value:[pair substringFromIndex:equal.location + 1]]];
+    if ([rest hasPrefix:@"//"]) {
+        NSString *authority = [rest substringFromIndex:2];
+        NSRange slash = [authority rangeOfString:@"/"];
+        rest = slash.location == NSNotFound ? @"" : [authority substringFromIndex:slash.location];
+        if (slash.location != NSNotFound) authority = [authority substringToIndex:slash.location];
+        NSString *user = authority, *host = cut(&user, @"@", NSBackwardsSearch);
+        if (host) {
+            _parts[PASSWORD] = cut(&user, @":", 0);
+            _parts[USER] = user;
+        } else {
+            host = authority;
+        }
+        /* an IP literal's own colons are inside its brackets */
+        NSRange close = [host hasPrefix:@"["] ? [host rangeOfString:@"]"] : NSMakeRange(NSNotFound, 0);
+        NSString *tail = close.location == NSNotFound ? host : [host substringFromIndex:NSMaxRange(close)];
+        NSString *port = cut(&tail, @":", NSBackwardsSearch);
+        for (NSUInteger i = 0; i < port.length; i++)
+            if ([port characterAtIndex:i] < '0' || [port characterAtIndex:i] > '9') return nil;
+        if (port.length) _parts[PORT] = port;
+        _parts[HOST] = close.location == NSNotFound ? tail : [[host substringToIndex:NSMaxRange(close)] stringByAppendingString:tail];
+        /* a host is not encoded: "exa mple.com" is no URL at all */
+        if (!valid && [_parts[HOST] rangeOfString:@"%"].location != NSNotFound && [s rangeOfString:_parts[HOST]].location == NSNotFound)
+            return nil;
     }
-    return items;
+    _parts[PATH] = rest;
+    return self;
 }
-- (void)setPercentEncodedQueryItems:(NSArray<NSURLQueryItem *> *)items {
-    NSMutableArray *pairs = [NSMutableArray array];
-    for (NSURLQueryItem *item in items) [pairs addObject:item.value ? [NSString stringWithFormat:@"%@=%@", item.name, item.value] : item.name];
-    _query = items ? [pairs componentsJoinedByString:@"&"] : nil;
+- (id)copyWithZone:(NSZone *)zone {
+    NSURLComponents *c = [NSURLComponents new];
+    for (int i = 0; i < PARTS; i++) c->_parts[i] = _parts[i];
+    return c;
 }
-- (NSArray<NSURLQueryItem *> *)queryItems {
-    NSArray *encoded = self.percentEncodedQueryItems;
-    NSMutableArray *items = encoded ? [NSMutableArray array] : nil;
-    for (NSURLQueryItem *item in encoded)
-        [items addObject:[NSURLQueryItem queryItemWithName:decode(item.name) ?: item.name value:decode(item.value) ?: item.value]];
-    return items;
+- (BOOL)isEqual:(id)o {
+    if (![o isKindOfClass:[NSURLComponents class]]) return NO;
+    NSURLComponents *c = o;
+    for (int i = 0; i < PARTS; i++)
+        if (c->_parts[i] != _parts[i] && ![c->_parts[i] isEqual:_parts[i]]) return NO;
+    return YES;
 }
-- (void)setQueryItems:(NSArray<NSURLQueryItem *> *)items {
-    NSMutableArray *encoded = items ? [NSMutableArray array] : nil;
-    for (NSURLQueryItem *item in items)
-        [encoded addObject:[NSURLQueryItem queryItemWithName:encode(item.name, item_allowed()) value:encode(item.value, item_allowed())]];
-    self.percentEncodedQueryItems = encoded;
+- (NSUInteger)hash {
+    NSUInteger h = 0;
+    for (int i = 0; i < PARTS; i++) h = h * 31 + _parts[i].hash;
+    return h;
+}
+- (NSString *)description {
+    static const char *const names[PARTS] = {"scheme", "user", "password", "host", "port", "path", "query", "fragment"};
+    NSMutableString *s = [NSMutableString stringWithFormat:@"<%@ %p> {", [self class], (void *)self];
+    for (int i = 0; i < PARTS; i++) [s appendFormat:@"%s%s = %@", i ? ", " : "", names[i], _parts[i]];
+    [s appendString:@"}"];
+    return s;
 }
 
-- (NSString *)string {
-    BOOL authority = _host || _user || _password || _port;
-    if (authority ? _path.length && ![_path hasPrefix:@"/"] : [_path hasPrefix:@"//"]) return nil;
+/* The string, and where each part is in it. */
+- (NSString *)_bn_string:(NSRange *)ranges {
+    for (int i = 0; ranges && i < PARTS; i++) ranges[i] = NSMakeRange(NSNotFound, 0);
     NSMutableString *out = [NSMutableString string];
-    if (_scheme) [out appendFormat:@"%@:", _scheme];
-    if (authority) {
-        [out appendString:@"//"];
-        if (_user || _password) [out appendString:_user ?: @""];
-        if (_password) [out appendFormat:@":%@", _password];
-        if (_user || _password) [out appendString:@"@"];
-        if (_host) [out appendString:_host];
-        if (_port) [out appendFormat:@":%@", _port];
+    void (^add)(int) = ^(int part) {
+        if (ranges) ranges[part] = NSMakeRange(out.length, self->_parts[part].length);
+        [out appendString:self->_parts[part]];
+    };
+    if (_parts[SCHEME]) {
+        add(SCHEME);
+        [out appendString:@":"];
     }
-    [out appendString:_path];
-    if (_query) [out appendFormat:@"?%@", _query];
-    if (_fragment) [out appendFormat:@"#%@", _fragment];
+    if (_parts[HOST] || _parts[USER] || _parts[PASSWORD] || _parts[PORT]) {
+        [out appendString:@"//"];
+        if (_parts[USER] || _parts[PASSWORD]) {
+            if (_parts[USER]) add(USER);
+            if (_parts[PASSWORD]) {
+                [out appendString:@":"];
+                add(PASSWORD);
+            }
+            [out appendString:@"@"];
+        }
+        if (_parts[HOST]) add(HOST);
+        if (_parts[PORT]) {
+            [out appendString:@":"];
+            add(PORT);
+        }
+        /* a path after an authority starts with "/" */
+        if (_parts[PATH].length && ![_parts[PATH] hasPrefix:@"/"]) return nil;
+    } else if ([_parts[PATH] hasPrefix:@"//"]) {
+        return nil; /* it would read as an authority */
+    }
+    add(PATH);
+    if (_parts[QUERY]) {
+        [out appendString:@"?"];
+        add(QUERY);
+    }
+    if (_parts[FRAGMENT]) {
+        [out appendString:@"#"];
+        add(FRAGMENT);
+    }
     return out;
 }
+- (NSString *)string { return [self _bn_string:NULL]; }
 - (NSURL *)URL { return [self URLRelativeToURL:nil]; }
 - (NSURL *)URLRelativeToURL:(NSURL *)base {
-    NSString *string = self.string;
-    return string ? [NSURL URLWithString:string relativeToURL:base] : nil;
+    NSString *s = self.string;
+    return s ? [NSURL URLWithString:s relativeToURL:base] : nil;
+}
+- (NSRange)_bn_range:(int)part {
+    NSRange ranges[PARTS];
+    return [self _bn_string:ranges] ? ranges[part] : NSMakeRange(NSNotFound, 0);
+}
+- (NSRange)rangeOfScheme { return [self _bn_range:SCHEME]; }
+- (NSRange)rangeOfUser { return [self _bn_range:USER]; }
+- (NSRange)rangeOfPassword { return [self _bn_range:PASSWORD]; }
+- (NSRange)rangeOfHost { return [self _bn_range:HOST]; }
+- (NSRange)rangeOfPort { return [self _bn_range:PORT]; }
+- (NSRange)rangeOfPath { return [self _bn_range:PATH]; }
+- (NSRange)rangeOfQuery { return [self _bn_range:QUERY]; }
+- (NSRange)rangeOfFragment { return [self _bn_range:FRAGMENT]; }
+
+- (NSString *)scheme { return _parts[SCHEME]; }
+- (void)setScheme:(NSString *)s {
+    if (s && !is_scheme(s)) BNRaise("NSInvalidArgumentException", "*** -[NSURLComponents setScheme:]: invalid characters in scheme");
+    _parts[SCHEME] = [s copy];
+}
+- (NSNumber *)port { return _parts[PORT] ? @(_parts[PORT].longLongValue) : nil; }
+- (void)setPort:(NSNumber *)n {
+    if (n && n.longLongValue < 0) BNRaise("NSInvalidArgumentException", "*** -[NSURLComponents setPort:]: port number cannot be negative");
+    _parts[PORT] = n ? [NSString stringWithFormat:@"%lld", n.longLongValue] : nil;
 }
 
-- (id)copyWithZone:(NSZone *)zone {
-    NSURLComponents *copy = [[self class] new];
-    copy->_scheme = _scheme;
-    copy->_user = _user;
-    copy->_password = _password;
-    copy->_host = _host;
-    copy->_port = _port;
-    copy->_path = _path;
-    copy->_query = _query;
-    copy->_fragment = _fragment;
-    return copy;
+#define DECODED(part, get, set, allowed)                                                                               \
+    -(NSString *)get { return _parts[part].stringByRemovingPercentEncoding; }                                          \
+    -(void)set:(NSString *)s { _parts[part] = [s stringByAddingPercentEncodingWithAllowedCharacters:allowed]; }
+DECODED(USER, user, setUser, [NSCharacterSet URLUserAllowedCharacterSet])
+DECODED(PASSWORD, password, setPassword, [NSCharacterSet URLPasswordAllowedCharacterSet])
+DECODED(QUERY, query, setQuery, [NSCharacterSet URLQueryAllowedCharacterSet])
+DECODED(FRAGMENT, fragment, setFragment, [NSCharacterSet URLFragmentAllowedCharacterSet])
+- (NSString *)path { return _parts[PATH].stringByRemovingPercentEncoding ?: _parts[PATH]; }
+- (void)setPath:(NSString *)s {
+    _parts[PATH] = [s stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLPathAllowedCharacterSet]] ?: @"";
 }
-static BOOL same(id a, id b) { return a == b || [a isEqual:b]; }
-- (BOOL)isEqual:(id)other {
-    if (![other isKindOfClass:[NSURLComponents class]]) return NO;
-    NSURLComponents *o = other;
-    return same(_scheme, o->_scheme) && same(_user, o->_user) && same(_password, o->_password) && same(_host, o->_host) &&
-           same(_port, o->_port) && same(_path, o->_path) && same(_query, o->_query) && same(_fragment, o->_fragment);
+- (NSString *)host { return _parts[HOST].stringByRemovingPercentEncoding; }
+- (void)setHost:(NSString *)s {
+    /* An IP literal keeps its brackets and colons. */
+    if ([s hasPrefix:@"["] && [s hasSuffix:@"]"]) {
+        _parts[HOST] = [s copy];
+        return;
+    }
+    NSMutableCharacterSet *allowed = [[NSCharacterSet URLHostAllowedCharacterSet] mutableCopy];
+    [allowed removeCharactersInString:@":[]"];
+    _parts[HOST] = [s stringByAddingPercentEncodingWithAllowedCharacters:allowed];
 }
-- (NSUInteger)hash { return _scheme.hash ^ _host.hash ^ _path.hash ^ _query.hash; }
-- (NSString *)description {
-    return [NSString stringWithFormat:@"<NSURLComponents %p> {scheme = %@, user = %@, password = %@, host = %@, port = %@, path = %@, query = %@, "
-                                      @"fragment = %@}", (__bridge void *)self, _scheme, _user, _password, _host, _port, _path, _query, _fragment];
+
+static NSString *encoded(NSString *s, const char *method) {
+    if (s && !is_valid(s)) BNRaise("NSInvalidArgumentException", "*** -[NSURLComponents %s]: invalid characters in it", method);
+    return [s copy];
+}
+#define ENCODED(part, get, set)                                                                                        \
+    -(NSString *)get { return _parts[part]; }                                                                          \
+    -(void)set:(NSString *)s { _parts[part] = encoded(s, #set ":"); }
+ENCODED(USER, percentEncodedUser, setPercentEncodedUser)
+ENCODED(PASSWORD, percentEncodedPassword, setPercentEncodedPassword)
+ENCODED(HOST, percentEncodedHost, setPercentEncodedHost)
+ENCODED(HOST, encodedHost, setEncodedHost)
+ENCODED(QUERY, percentEncodedQuery, setPercentEncodedQuery)
+ENCODED(FRAGMENT, percentEncodedFragment, setPercentEncodedFragment)
+- (NSString *)percentEncodedPath { return _parts[PATH]; }
+- (void)setPercentEncodedPath:(NSString *)s { _parts[PATH] = encoded(s, "setPercentEncodedPath:") ?: @""; }
+
+- (NSArray<NSURLQueryItem *> *)_bn_items:(NSString * (^)(NSString *))read {
+    NSString *q = _parts[QUERY];
+    if (!q) return nil;
+    NSMutableArray *items = [NSMutableArray array];
+    if (q.length)
+        for (NSString *pair in [q componentsSeparatedByString:@"&"]) {
+            NSString *name = pair, *value = cut(&name, @"=", 0);
+            [items addObject:[NSURLQueryItem queryItemWithName:read(name) value:value ? read(value) : nil]];
+        }
+    return items;
+}
+- (void)_bn_setItems:(NSArray<NSURLQueryItem *> *)items write:(NSString * (^)(NSString *))write {
+    NSMutableArray *pairs = items ? [NSMutableArray array] : nil;
+    for (NSURLQueryItem *i in items)
+        [pairs addObject:i.value ? [NSString stringWithFormat:@"%@=%@", write(i.name), write((NSString *)i.value)] : write(i.name)];
+    _parts[QUERY] = [pairs componentsJoinedByString:@"&"];
+}
+- (NSArray<NSURLQueryItem *> *)queryItems {
+    return [self _bn_items:^(NSString *s) { return s.stringByRemovingPercentEncoding ?: s; }];
+}
+- (void)setQueryItems:(NSArray<NSURLQueryItem *> *)items {
+    NSMutableCharacterSet *allowed = [[NSCharacterSet URLQueryAllowedCharacterSet] mutableCopy];
+    [allowed removeCharactersInString:@"&="];
+    [self _bn_setItems:items write:^(NSString *s) { return [s stringByAddingPercentEncodingWithAllowedCharacters:allowed]; }];
+}
+- (NSArray<NSURLQueryItem *> *)percentEncodedQueryItems {
+    return [self _bn_items:^(NSString *s) { return s; }];
+}
+- (void)setPercentEncodedQueryItems:(NSArray<NSURLQueryItem *> *)items {
+    [self _bn_setItems:items write:^(NSString *s) { return encoded(s, "setPercentEncodedQueryItems:"); }];
 }
 @end

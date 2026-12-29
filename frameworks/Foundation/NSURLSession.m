@@ -25,7 +25,10 @@ NSString *const NSURLErrorNetworkUnavailableReasonKey = @"NSURLErrorNetworkUnava
 + (NSURLSession *)sharedSession {
     static NSURLSession *s;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ s = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration defaultSessionConfiguration]]; });
+    dispatch_once(&once, ^{
+        s = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration defaultSessionConfiguration]];
+        s->_usesRegisteredProtocols = YES;
+    });
     return s;
 }
 + (NSURLSession *)sessionWithConfiguration:(NSURLSessionConfiguration *)c {

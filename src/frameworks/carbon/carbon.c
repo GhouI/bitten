@@ -1,6 +1,6 @@
 /* Carbon (HIToolbox) and the pieces of CoreServices Mac apps still call:
- * Text Input Sources (TIS), UCKeyTranslate, Carbon Event handlers and
- * hot keys, LMGetKbdType, Launch Services registration and quarantine keys.
+ * Text Input Sources (TIS), UCKeyTranslate, LMGetKbdType, the Process
+ * Manager, Launch Services registration and quarantine keys.
  *
  * Keyboard: one input source, the US keyboard layout. It is a CF
  * dictionary of its properties, so TISGetInputSourceProperty is a lookup
@@ -10,8 +10,6 @@
  * ANSI virtual key codes, unshifted and shifted, with Control, Caps Lock
  * and the function keys.
  *
- * Carbon events: with no window server there are no keyboard or hot-key
- * events, so handlers and hot keys are accepted, kept, and never called.
  * Written from Apple's public documentation and headers' documented
  * values. */
 #include <pthread.h>
@@ -28,7 +26,6 @@ typedef int32_t OSStatus;
 enum {
     noErr = 0,
     paramErr = -50,
-    eventParameterNotFoundErr = -9870,
     kUCKeyActionDown = 0, kUCKeyActionUp = 1, kUCKeyActionAutoKey = 2, kUCKeyActionDisplay = 3,
 };
 
@@ -88,10 +85,6 @@ CF_CONSTANT(kLSQuarantineTypeOtherAttachment);
 CF_CONSTANT(kLSQuarantineOriginURLKey);
 CF_CONSTANT(kLSQuarantineDataURLKey);
 CF_CONSTANT(kAXTrustedCheckOptionPrompt);
-CF_CONSTANT(kLSSharedFileListSessionLoginItems);
-CF_CONSTANT(kLSSharedFileListGlobalLoginItems);
-CF_CONSTANT(kLSSharedFileListItemLast);
-CF_CONSTANT(kLSSharedFileListItemBeforeFirst);
 
 /* Values as Apple's frameworks define them. */
 __attribute__((constructor)) static void carbon_constants(void) {
@@ -113,10 +106,6 @@ __attribute__((constructor)) static void carbon_constants(void) {
     SET(kTISCategoryPaletteInputSource, "TISCategoryPaletteInputSource");
     SET(kTISCategoryInkInputSource, "TISCategoryInkInputSource");
     SET(kTISTypeKeyboardLayout, "TISTypeKeyboardLayout");
-    SET(kLSSharedFileListSessionLoginItems, "com.apple.LSSharedFileList.SessionLoginItems");
-    SET(kLSSharedFileListGlobalLoginItems, "com.apple.LSSharedFileList.GlobalLoginItems");
-    SET(kLSSharedFileListItemLast, "kLSSharedFileListItemLast");
-    SET(kLSSharedFileListItemBeforeFirst, "kLSSharedFileListItemBeforeFirst");
     SET(kTISTypeKeyboardInputMethodWithoutModes, "TISTypeKeyboardInputMethodWithoutModes");
     SET(kTISTypeKeyboardInputMethodModeEnabled, "TISTypeKeyboardInputMethodModeEnabled");
     SET(kTISTypeKeyboardInputMode, "TISTypeKeyboardInputMode");
@@ -316,68 +305,6 @@ static uint32_t d_KBGetLayoutType(int16_t type) {
 }
 DX_FN(KBGetLayoutType);
 
-/* ---- Carbon events and hot keys ------------------------------------------ */
-
-struct event_handler { void *target, *proc, *user; };
-struct hot_key { uint32_t code, modifiers; uint64_t id; };
-
-static int application_target, dispatcher_target;
-
-static void *d_GetApplicationEventTarget(void) { return &application_target; }
-DX_FN(GetApplicationEventTarget);
-static void *d_GetEventDispatcherTarget(void) { return &dispatcher_target; }
-DX_FN(GetEventDispatcherTarget);
-
-static OSStatus d_InstallEventHandler(void *target, void *proc, unsigned long count, const void *types,
-                                      void *user, struct event_handler **out) {
-    if (!target || !proc) return paramErr;
-    struct event_handler *h = calloc(1, sizeof *h);
-    if (!h) return -108;                                  /* memFullErr */
-    h->target = target;
-    h->proc = proc;
-    h->user = user;
-    if (out) *out = h;
-    return noErr;
-}
-DX_FN(InstallEventHandler);
-
-static OSStatus d_RemoveEventHandler(struct event_handler *h) {
-    free(h);
-    return noErr;
-}
-DX_FN(RemoveEventHandler);
-
-/* EventHotKeyID {OSType signature; UInt32 id} travels in one register. */
-static OSStatus d_RegisterEventHotKey(uint32_t code, uint32_t modifiers, uint64_t id, void *target,
-                                      uint32_t options, struct hot_key **out) {
-    struct hot_key *k = calloc(1, sizeof *k);
-    if (!k) return -108;
-    k->code = code;
-    k->modifiers = modifiers;
-    k->id = id;
-    if (out) *out = k;
-    return noErr;
-}
-DX_FN(RegisterEventHotKey);
-
-static OSStatus d_UnregisterEventHotKey(struct hot_key *k) {
-    free(k);
-    return noErr;
-}
-DX_FN(UnregisterEventHotKey);
-
-/* No event ever reaches a handler, so no event has parameters. */
-static OSStatus d_GetEventParameter(void *event, uint32_t name, uint32_t type, uint32_t *actualType,
-                                    unsigned long size, unsigned long *actualSize, void *data) {
-    return eventParameterNotFoundErr;
-}
-DX_FN(GetEventParameter);
-
-static uint32_t d_GetEventClass(void *event) { return 0; }
-DX_FN(GetEventClass);
-static uint32_t d_GetEventKind(void *event) { return 0; }
-DX_FN(GetEventKind);
-
 /* ---- Launch Services ------------------------------------------------------ */
 
 /* Registration is how an app tells Launch Services where it lives; there
@@ -396,139 +323,6 @@ static uint8_t d_AXIsProcessTrustedWithOptions(CFTypeRef options) {
     return 1;
 }
 DX_FN(AXIsProcessTrustedWithOptions);
-
-static int32_t d_AXUIElementPostKeyboardEvent(CFTypeRef application, uint16_t character, uint16_t key, uint8_t down) { return 0; }
-DX_FN(AXUIElementPostKeyboardEvent);
-static CFTypeRef d_AXUIElementCreateSystemWide(void) { return NULL; }
-DX_FN(AXUIElementCreateSystemWide);
-
-static CFTypeRef d_AXUIElementCreateApplication(int32_t pid) {
-    (void)pid;
-    return NULL;
-}
-DX_FN(AXUIElementCreateApplication);
-
-static int32_t d_AXUIElementCopyAttributeValue(CFTypeRef element, CFTypeRef attr, CFTypeRef *value) {
-    (void)element; (void)attr;
-    if (value) *value = NULL;
-    return -25200; /* kAXErrorFailure */
-}
-DX_FN(AXUIElementCopyAttributeValue);
-
-static int32_t d_AXUIElementSetAttributeValue(CFTypeRef element, CFTypeRef attr, CFTypeRef value) {
-    (void)element; (void)attr; (void)value;
-    return -25200;
-}
-DX_FN(AXUIElementSetAttributeValue);
-
-static int32_t d_AXUIElementCopyAttributeNames(CFTypeRef element, CFTypeRef *names) {
-    (void)element;
-    if (names) *names = NULL;
-    return -25200;
-}
-DX_FN(AXUIElementCopyAttributeNames);
-
-static int32_t d_AXUIElementIsAttributeSettable(CFTypeRef element, CFTypeRef attr, uint8_t *settable) {
-    (void)element; (void)attr;
-    if (settable) *settable = 0;
-    return -25200;
-}
-DX_FN(AXUIElementIsAttributeSettable);
-
-static int32_t d_AXUIElementPerformAction(CFTypeRef element, CFTypeRef action) {
-    (void)element; (void)action;
-    return -25200;
-}
-DX_FN(AXUIElementPerformAction);
-
-static int32_t d_AXUIElementSetMessagingTimeout(CFTypeRef element, float timeout) {
-    (void)element; (void)timeout;
-    return 0;
-}
-DX_FN(AXUIElementSetMessagingTimeout);
-
-static int32_t d_AXUIElementGetPid(CFTypeRef element, int32_t *pid) {
-    (void)element;
-    if (pid) *pid = 0;
-    return -25204; /* kAXErrorFailure */
-}
-DX_FN(AXUIElementGetPid);
-
-static int32_t d_AXUIElementGetAttributeValueCount(CFTypeRef element, CFTypeRef attr, long *count) {
-    (void)element; (void)attr;
-    if (count) *count = 0;
-    return -25205; /* kAXErrorAttributeUnsupported */
-}
-DX_FN(AXUIElementGetAttributeValueCount);
-
-static int32_t d_AXUIElementCopyAttributeValues(CFTypeRef element, CFTypeRef attr, long idx, long max, CFTypeRef *values) {
-    (void)element; (void)attr; (void)idx; (void)max;
-    if (values) *values = NULL;
-    return -25205;
-}
-DX_FN(AXUIElementCopyAttributeValues);
-
-static int32_t d_AXUIElementCopyElementAtPosition(CFTypeRef app, float x, float y, CFTypeRef *element) {
-    (void)app; (void)x; (void)y;
-    if (element) *element = NULL;
-    return -25204;
-}
-DX_FN(AXUIElementCopyElementAtPosition);
-
-static int32_t d_AXUIElementCopyMultipleAttributeValues(CFTypeRef element, CFTypeRef attrs, uint32_t opts, CFTypeRef *values) {
-    (void)element; (void)attrs; (void)opts;
-    if (values) *values = NULL;
-    return -25205;
-}
-DX_FN(AXUIElementCopyMultipleAttributeValues);
-
-static unsigned long d_AXUIElementGetTypeID(void) { return 901; }
-DX_FN(AXUIElementGetTypeID);
-static unsigned long d_AXValueGetTypeID(void) { return 902; }
-DX_FN(AXValueGetTypeID);
-static uint32_t d_AXValueGetType(CFTypeRef value) { (void)value; return 0; }
-DX_FN(AXValueGetType);
-static int32_t d_AXObserverCreate(int32_t pid, void *cb, CFTypeRef *out) {
-    (void)pid; (void)cb;
-    if (out) *out = NULL;
-    return -25204;
-}
-DX_FN(AXObserverCreate);
-static int32_t d_AXObserverAddNotification(CFTypeRef obs, CFTypeRef el, CFTypeRef notif, void *refcon) {
-    (void)obs; (void)el; (void)notif; (void)refcon;
-    return 0;
-}
-DX_FN(AXObserverAddNotification);
-static int32_t d_AXObserverRemoveNotification(CFTypeRef obs, CFTypeRef el, CFTypeRef notif) {
-    (void)obs; (void)el; (void)notif;
-    return 0;
-}
-DX_FN(AXObserverRemoveNotification);
-static CFTypeRef d_AXObserverGetRunLoopSource(CFTypeRef obs) { (void)obs; return NULL; }
-DX_FN(AXObserverGetRunLoopSource);
-
-static int32_t d_AddEventTypesToHandler(void *handler, uint32_t n, const void *list) {
-    (void)handler; (void)n; (void)list;
-    return 0;
-}
-DX_FN(AddEventTypesToHandler);
-static int32_t d_RemoveEventTypesFromHandler(void *handler, uint32_t n, const void *list) {
-    (void)handler; (void)n; (void)list;
-    return 0;
-}
-DX_FN(RemoveEventTypesFromHandler);
-
-static uint8_t d_AXValueGetValue(CFTypeRef value, uint32_t type, void *out) {
-    (void)value; (void)type; (void)out;
-    return 0;
-}
-DX_FN(AXValueGetValue);
-
-static CFTypeRef d_AXValueCreate(uint32_t type, const void *value) {
-    (void)type; (void)value;
-    return NULL;
-}
-DX_FN(AXValueCreate);
 
 static uint32_t d_GetCurrentKeyModifiers(void) { return 0; }
 DX_FN(GetCurrentKeyModifiers);
@@ -551,7 +345,8 @@ DX_FN(GetProcessForPID);
 
 static int32_t d_GetProcessPID(const bn_psn_t *psn, int32_t *pid) {
     if (!psn || !pid) return -50;
-    *pid = (int32_t)psn->lowLongOfPSN;
+    if (!psn->highLongOfPSN && !psn->lowLongOfPSN) return -600;
+    *pid = !psn->highLongOfPSN && psn->lowLongOfPSN == 2 /* kCurrentProcess */ ? getpid() : (int32_t)psn->lowLongOfPSN;
     return 0;
 }
 DX_FN(GetProcessPID);
@@ -563,6 +358,45 @@ static int32_t d_GetCurrentProcess(bn_psn_t *psn) {
     return 0;
 }
 DX_FN(GetCurrentProcess);
+
+/* The applications there are: this one. From kNoProcess, {0, 0}, on. */
+static int32_t d_GetNextProcess(bn_psn_t *psn) {
+    if (!psn) return -50;
+    if (!psn->highLongOfPSN && !psn->lowLongOfPSN) return d_GetCurrentProcess(psn);
+    *psn = (bn_psn_t){0, 0};
+    return -600;
+}
+DX_FN(GetNextProcess);
+/* What its bundle says of it. */
+static CFTypeRef d_ProcessInformationCopyDictionary(const bn_psn_t *psn, uint32_t which) {
+    int32_t pid;
+    if (!psn || d_GetProcessPID(psn, &pid) || pid != getpid()) return NULL;
+    void *(*create)(CFTypeRef, long, const void *, const void *) = cf("_CFDictionaryCreateMutable");
+    void (*set)(void *, CFTypeRef, CFTypeRef) = cf("_CFDictionarySetValue");
+    void (*release)(CFTypeRef) = cf("_CFRelease");
+    CFTypeRef (*number)(CFTypeRef, long, const void *) = cf("_CFNumberCreate");
+    CFTypeRef (*path)(CFTypeRef, long) = cf("_CFURLCopyFileSystemPath");
+    CFTypeRef (*url)(CFTypeRef) = cf("_CFBundleCopyBundleURL"), (*program)(CFTypeRef) = cf("_CFBundleCopyExecutableURL");
+    CFTypeRef (*info)(CFTypeRef, CFTypeRef) = cf("_CFBundleGetValueForInfoDictionaryKey");
+    CFTypeRef bundle = ((CFTypeRef (*)(void))cf("_CFBundleGetMainBundle"))();
+    void *d = create(NULL, 0, cf("_kCFTypeDictionaryKeyCallBacks"), cf("_kCFTypeDictionaryValueCallBacks"));
+    CFTypeRef n = number(NULL, 3 /* kCFNumberSInt32Type */, &pid);
+    set(d, cfstr("pid"), n);
+    release(n);
+    static const char *const copied[] = {"CFBundleIdentifier", "CFBundleName", "LSUIElement", "LSBackgroundOnly"};
+    for (size_t i = 0; bundle && i < sizeof copied / sizeof *copied; i++) {
+        CFTypeRef value = info(bundle, cfstr(copied[i]));
+        if (value) set(d, cfstr(copied[i]), value);
+    }
+    CFTypeRef places[] = {bundle ? url(bundle) : NULL, bundle ? program(bundle) : NULL};
+    for (int i = 0; i < 2; i++) {
+        CFTypeRef p = places[i] ? path(places[i], 0) : NULL;
+        if (p) set(d, cfstr(i ? "CFBundleExecutable" : "BundlePath"), p), release(p);
+        if (places[i]) release(places[i]);
+    }
+    return d;
+}
+DX_FN(ProcessInformationCopyDictionary);
 
 static int32_t d_SameProcess(const bn_psn_t *a, const bn_psn_t *b, uint8_t *same) {
     if (!a || !b || !same) return -50;
@@ -620,48 +454,3 @@ static int32_t d_SLPSSetFrontProcessWithOptions(bn_psn_t *psn, uint32_t wid, uin
 }
 DX_EXPORT("__SLPSSetFrontProcessWithOptions", d_SLPSSetFrontProcessWithOptions);
 DX_EXPORT("_SLPSSetFrontProcessWithOptions", d_SLPSSetFrontProcessWithOptions);
-
-/* LaunchServices Shared File List (Login Items) */
-static CFTypeRef d_LSSharedFileListCreate(CFTypeRef alloc, CFTypeRef listType, CFTypeRef opts) {
-    (void)alloc; (void)listType; (void)opts;
-    CFTypeRef (*mk)(CFTypeRef, long, const void *) = cf("_CFArrayCreateMutable");
-    return mk(NULL, 0, dx_registry_lookup("_kCFTypeArrayCallBacks"));
-}
-DX_FN(LSSharedFileListCreate);
-
-static CFTypeRef d_LSSharedFileListCopySnapshot(CFTypeRef list, uint32_t *outSeed) {
-    (void)list;
-    if (outSeed) *outSeed = 1;
-    CFTypeRef (*mk)(CFTypeRef, const void **, long, const void *) = cf("_CFArrayCreate");
-    return mk(NULL, NULL, 0, dx_registry_lookup("_kCFTypeArrayCallBacks"));
-}
-DX_FN(LSSharedFileListCopySnapshot);
-
-static CFTypeRef d_LSSharedFileListInsertItemURL(CFTypeRef list, CFTypeRef insertAfter,
-                                                 CFTypeRef displayName, void *iconRef,
-                                                 CFTypeRef url, CFTypeRef propsToSet,
-                                                 CFTypeRef propsToClear) {
-    (void)list; (void)insertAfter; (void)displayName; (void)iconRef;
-    (void)url; (void)propsToSet; (void)propsToClear;
-    return cfstr("login-item");
-}
-DX_FN(LSSharedFileListInsertItemURL);
-
-static int32_t d_LSSharedFileListItemRemove(CFTypeRef list, CFTypeRef item) {
-    (void)list; (void)item;
-    return 0;
-}
-DX_FN(LSSharedFileListItemRemove);
-
-static CFTypeRef d_LSSharedFileListItemCopyDisplayName(CFTypeRef item) {
-    (void)item;
-    return cfstr("");
-}
-DX_FN(LSSharedFileListItemCopyDisplayName);
-
-static CFTypeRef d_LSSharedFileListItemCopyResolvedURL(CFTypeRef item, uint32_t flags, CFTypeRef *outError) {
-    (void)item; (void)flags;
-    if (outError) *outError = NULL;
-    return NULL;
-}
-DX_FN(LSSharedFileListItemCopyResolvedURL);

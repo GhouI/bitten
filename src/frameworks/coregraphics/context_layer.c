@@ -7,6 +7,7 @@
  * rectangle is discarded, as the documentation allows. */
 static void begin_layer(CGContextRef c, const CGRect *rect) {
     if (!c) return;
+    if (c->pdf) { pdf_out_begin_layer(c); return; }
     struct layer *l = calloc(1, sizeof *l);
     if (!l) return;
     size_t w = c->target->width, h = c->target->height;
@@ -54,14 +55,15 @@ static void begin_layer(CGContextRef c, const CGRect *rect) {
     c->gs->alpha = 1;
     c->gs->blend = CG_BLEND_NORMAL;
 }
-static void d_CGContextBeginTransparencyLayer(CGContextRef c, const void *aux) { begin_layer(c, NULL); }
+void d_CGContextBeginTransparencyLayer(CGContextRef c, const void *aux) { begin_layer(c, NULL); }
 DX_FN(CGContextBeginTransparencyLayer);
 
 static void d_CGContextBeginTransparencyLayerWithRect(CGContextRef c, CGRect r, const void *aux) { begin_layer(c, &r); }
 DX_FN(CGContextBeginTransparencyLayerWithRect);
 
-static void d_CGContextEndTransparencyLayer(CGContextRef c) {
+void d_CGContextEndTransparencyLayer(CGContextRef c) {
     if (!c || !c->layers) return;
+    if (c->pdf) { pdf_out_end_layer(c); return; }
     struct layer *l = c->layers;
     d_CGContextRestoreGState(c);
     c->layers = l->next;

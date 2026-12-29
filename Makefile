@@ -166,8 +166,10 @@ $(APPKIT): $(APPKIT_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
 # (frameworks/QuartzCore/swift) is with the Swift libraries above Foundation.
 # MEDIA_FWS are the ones tests/media links.
 MEDIA_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLook QuickLookUI QuickLookThumbnailing Quartz MediaPlayer AVFoundation StoreKit JavaScriptCore ScriptingBridge \
-             CoreAudioKit CoreML Vision
-OBJC_FWS := UserNotifications Metal QuartzCore $(MEDIA_FWS)
+             CoreAudioKit CoreML Vision CoreWLAN
+# SERVICE_FWS are the ones tests/services links.
+SERVICE_FWS := LocalAuthentication SecurityInterface
+OBJC_FWS := UserNotifications Metal QuartzCore $(MEDIA_FWS) $(SERVICE_FWS)
 objc_fw_lib = $(FW_ROOT)/System/Library/Frameworks/$(1).framework/Versions/A/$(1)
 USERNOTIFICATIONS := $(call objc_fw_lib,UserNotifications)
 METAL := $(call objc_fw_lib,Metal)
@@ -183,6 +185,7 @@ OBJC_FW_EXTRA_QuickLookThumbnailing = $(APPKIT) $(call objc_fw_lib,QuickLook)
 OBJC_FW_DEPS_QuickLookUI = frameworks/QuickLook/QLHost.h
 OBJC_FW_DEPS_QuickLookThumbnailing = frameworks/QuickLook/QLHost.h
 OBJC_FW_EXTRA_MediaPlayer = $(APPKIT)
+OBJC_FW_EXTRA_SecurityInterface = $(APPKIT)
 OBJC_FW_EXTRA_AVFoundation = $(call objc_fw_lib,AVFAudio) $(call objc_fw_lib,QuartzCore)
 # AVFoundation is also how programs link the audio classes.
 OBJC_FW_FLAGS_AVFoundation = -reexport_library $(call objc_fw_lib,AVFAudio)
@@ -224,11 +227,12 @@ $(BUILD)/tests/metal/compiled: $(BUILD)/tests/metal/compiled.metallib
 # ---- Objective-C test programs -------------------------------------------------
 # tests/DIR/*.m against the SDK headers in sdk/include, linked with Foundation
 # and OBJC_TEST_LIBS_DIR.
-OBJC_TESTS := foundation appkit usernotifications quartzcore metal media
+OBJC_TESTS := foundation appkit usernotifications quartzcore metal media services
 OBJC_TEST_LIBS_appkit := $(APPKIT)
 OBJC_TEST_LIBS_usernotifications := $(USERNOTIFICATIONS)
 OBJC_TEST_LIBS_quartzcore := $(QUARTZCORE) $(APPKIT)
 OBJC_TEST_LIBS_metal := $(METAL)
+OBJC_TEST_LIBS_services := $(APPKIT) $(foreach f,$(SERVICE_FWS),$(call objc_fw_lib,$(f)))
 OBJC_TEST_LIBS_media := $(APPKIT) $(QUARTZCORE) $(foreach f,$(MEDIA_FWS),$(call objc_fw_lib,$(f)))
 # Quartz and AVFoundation pass on other frameworks, which the linker looks up.
 OBJC_TEST_FLAGS_media := -syslibroot $(FW_ROOT)
@@ -527,6 +531,8 @@ SWIFT_FW_MACOS_SwiftUI := 14.0
 # AppIntents uses LocalizedStringResource and UTType (macOS 13 and up).
 SWIFT_FW_MACOS_AppIntents := 14.0
 SWIFT_FW_MACOS_Charts := 14.0
+# CryptoKit's Secure Enclave keys take an LAContext.
+SWIFT_FW_EXTRA_CryptoKit = $(call objc_fw_lib,LocalAuthentication)
 SWIFT_FW_MACOS_VisionKit := 14.0
 # Libraries besides frameworks a Swift framework links (the late Swift ones).
 SWIFT_FW_EXTRA_AppIntents = $(call late_swift_lib,UniformTypeIdentifiers)

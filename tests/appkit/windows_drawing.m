@@ -226,6 +226,35 @@ static void test_window_rects_and_legacy_drawing(void) {
     [w close];
 }
 
+/* A window with no initial first responder starts with its content view, if
+ * that takes the keyboard. */
+@interface TypingView : NSView {
+@public
+    int typed;
+}
+@end
+@implementation TypingView
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)keyDown:(NSEvent *)event { typed++; }
+@end
+static void test_first_focus(void) {
+    NSRect r = NSMakeRect(10, 10, 120, 90);
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:r styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    TypingView *whole = [[TypingView alloc] initWithFrame:r];
+    w.contentView = whole;
+    CHECK(w.firstResponder == w);
+    [w makeKeyAndOrderFront:nil];
+    CHECK(w.firstResponder == whole);
+    [w sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:w.windowNumber
+                                   context:nil characters:@"a" charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0]];
+    CHECK(whole->typed == 1);
+    [w makeFirstResponder:nil]; // the program's own choice stays when it is shown again
+    [w orderOut:nil];
+    [w makeKeyAndOrderFront:nil];
+    CHECK(w.firstResponder == w);
+    [w orderOut:nil];
+}
+
 /* A list of completions, shown with makeKeyAndOrderFront: like any window. */
 @interface RefusingPanel : NSPanel
 @end
@@ -255,6 +284,7 @@ int main(void) {
         test_image_recursion_guard();
         test_screen_updates();
         test_key_view_loop();
+        test_first_focus();
         test_windows_that_refuse_key();
         test_window_rects_and_legacy_drawing();
         printf("windows_drawing ok\n");

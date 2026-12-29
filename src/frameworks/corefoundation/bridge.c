@@ -310,6 +310,14 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_CT_PARAGRAPH_STYLE, generic, "__NSCFCTParagraphStyle");
     cf_class(CF_SEC_CODE, generic, "__NSCFSecCode");
     cf_class(CF_SEC_KEYCHAIN_ITEM, generic, "__NSCFSecKeychainItem");
+    cf_class(CF_SEC_KEY, generic, "__NSCFSecKey");
+    cf_class(CF_SEC_IDENTITY, generic, "__NSCFSecIdentity");
+    cf_class(CF_SEC_KEYCHAIN, generic, "__NSCFSecKeychain");
+    cf_class(CF_SEC_KEYCHAIN_SEARCH, generic, "__NSCFSecKeychainSearch");
+    cf_class(CF_SEC_IDENTITY_SEARCH, generic, "__NSCFSecIdentitySearch");
+    cf_class(CF_SEC_POLICY_SEARCH, generic, "__NSCFSecPolicySearch");
+    cf_class(CF_SEC_ACL, generic, "__NSCFSecACL");
+    cf_class(CF_SEC_TRUSTED_APPLICATION, generic, "__NSCFSecTrustedApplication");
     cf_class(CF_SEC_TRANSFORM, generic, "__NSCFSecTransform");
     cf_class(CF_SEC_ACCESS_CONTROL, generic, "__NSCFSecAccessControl");
     cf_class(CF_SSL_CONTEXT, generic, "__NSCFSSLContext");
@@ -332,8 +340,20 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_VT_PIXEL_ROTATION, generic, "__NSCFVTPixelRotationSession");
     cf_class(CF_BAG, generic, "__NSCFBag");
     cf_class(CF_SC_STORE, generic, "__NSCFSCDynamicStore");
+    cf_class(CF_SC_REACHABILITY, generic, "__NSCFSCNetworkReachability");
     cf_class(CF_NW_OBJECT, generic, "OS_nw_object");
     cf_class(CF_HISHAPE, generic, "__NSCFHIShape");
     cf_class(CF_FILE_SECURITY, file_security, "__NSCFFileSecurity");
     cf_class(CF_STRING_TOKENIZER, generic, "__NSCFStringTokenizer");
+    cf_class(CF_BINARY_HEAP, generic, "__NSCFCFBinaryHeap");
+    cf_class(CF_CG_PDF_DOCUMENT, generic, "__NSCFCGPDFDocument");
+    cf_class(CF_CG_PDF_PAGE, generic, "__NSCFCGPDFPage");
+    cf_class(CF_CG_LAYER, generic, "__NSCFCGLayer");
+    cf_class(CF_MACH_PORT, generic, "__NSCFCFMachPort");
+    cf_class(CF_AX_ELEMENT, generic, "__NSCFAXUIElement");
+    cf_class(CF_AX_VALUE, generic, "__NSCFAXValue");
+    cf_class(CF_AX_MARKER, generic, "__NSCFAXTextMarker");
+    cf_class(CF_AX_MARKER_RANGE, generic, "__NSCFAXTextMarkerRange");
+    cf_class(CF_AX_OBSERVER, generic, "__NSCFAXObserver");
+    cf_class(CF_HOST, generic, "__NSCFCFHost");
 }

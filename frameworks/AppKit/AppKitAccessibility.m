@@ -529,9 +529,6 @@ NSString *const NSAccessibilityApplicationShownNotification = @"AXApplicationSho
 
 /* ---- functions ---- */
 
-void NSAccessibilityPostNotification(id element, NSAccessibilityNotificationName notification) {}
-void NSAccessibilityPostNotificationWithUserInfo(id element, NSAccessibilityNotificationName notification,
-                                                 NSDictionary *userInfo) {}
 /* ---- custom accessibility actions ---- */
 
 @implementation NSAccessibilityCustomAction {
