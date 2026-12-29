@@ -8782,9 +8782,31 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   `AVAudioFramePosition` is an integer in our headers, as on a Mac.
 - Tests: `tests/media/audio_player`, and `check-heard`, where a sound server of
   our own hears loops, a pause, a seek, balance, volume, half speed and six
-  channels to the sample. Through a real PulseAudio, recorded from its monitor,
-  every frame is the decoded file's, but for up to a block (20 ms) at the start
-  of an idle sink, which `pacat` loses too.
+  channels to the sample. Through a real PulseAudio every frame of a WAVE file
+  arrives at a pipe sink. A null sink's monitor misses the start, of `pacat`'s
+  sound too, so it is not the place to record from.
 - Known: another speed changes the pitch. `AVAudioFile` does not write.
   `currentTime` is what was handed to the device, up to 90 ms before it is
   heard. AVPlayer and AVAssetReader still leave out the channels after two.
+
+## 2026-12-29: AudioQueue plays what AudioFile reads (PR: audio-queue-formats)
+
+- A queue plays AAC-LC, and PCM of 8 and 24 bits, big-endian or in 64-bit
+  floats, through an AudioConverter. All of it went to the sound server as 16 or
+  32-bit samples before, and was noise. Other formats are refused with `fmt?`.
+  16-bit integers, 32-bit integers and floats still go out as they are.
+- Packets come with descriptions, of the buffer or beside it, and can lose
+  frames at either end (`AudioQueueEnqueueBufferWithParameters`), which leaves
+  out an encoder's silence. A damaged packet is silent and reported
+  (`ConverterError`); the rest plays on.
+- Stopping not at once plays what is queued and then says that the queue does
+  not run; it was dropped before. Stopping at once and `AudioQueueReset` give
+  the buffers back. Pause takes hold within a buffer. After `AudioQueueDispose`
+  no callback is called, so it waits when it is to play the rest.
+- Also new: `AudioQueuePrime`, `AudioQueueGetCurrentTime`, `MagicCookie`.
+- Tests: `tests/media/audio_queue`, and `check-heard` with files of 8, 16 and
+  24 bits, and AAC. Through a real PulseAudio into a pipe sink, every frame of a
+  24-bit file arrives.
+- Known: a start time and the parameters of a buffer are taken and have no
+  effect. Callbacks come on the queue's own thread, not in the run loop asked
+  for. AAC of more than two channels plays left and right alone. No recording.

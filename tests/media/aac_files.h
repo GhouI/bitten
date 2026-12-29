@@ -125,7 +125,7 @@ __attribute__((unused)) static NSData *stream(NSArray<NSData *> *packets) {
 }
 
 /* How well samples match the wave from a frame on, in decibels. */
-static double match(const float *samples, int64_t frames, int64_t first) {
+static inline double match(const float *samples, int64_t frames, int64_t first) {
     double signal = 0, noise = 0;
     for (int64_t i = 0; i < 2 * frames; i++) {
         double s = wave(first + i / 2, i & 1), e = samples[i] - s;

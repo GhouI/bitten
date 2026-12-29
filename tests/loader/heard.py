@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What AVPlayer and AVAudioPlayer play reaches the sound server whole, from the first frame to
+"""What AVPlayer, AVAudioPlayer and an AudioQueue play reaches the sound server whole, from the first frame to
 the last, decoded if it was compressed. The server is a library of our own in the place of libpulse-simple,
 which takes sound in pieces as a device does and writes it to a file."""
 import array
@@ -17,7 +17,7 @@ SERVER = r"""
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
-struct stream { FILE *file; double bytes_per_second, began; uint64_t written; };
+struct stream { FILE *file; int small; double bytes_per_second, began; uint64_t written; };
 static double now(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -28,14 +28,16 @@ void *pa_simple_new(const char *server, const char *name, int direction, const c
     if (direction != 1) return NULL;
     struct stream *s = calloc(1, sizeof *s);
     s->file = fopen(getenv("HEARD"), "ab");
-    s->bytes_per_second = spec->rate * spec->channels * 4.0;
+    s->small = spec->format == 3; /* 16 bits, not floats */
+    s->bytes_per_second = spec->rate * spec->channels * (s->small ? 2.0 : 4.0);
     s->began = now();
     return s;
 }
 /* The device takes 40 ms at a time out of a buffer of 90 ms. */
 int pa_simple_write(struct stream *s, const void *data, size_t size, int *error) {
     const double piece = 0.04, room = 0.09;
-    fwrite(data, 1, size, s->file);
+    for (size_t i = 0; s->small && i < size / 2; i++) fwrite(&(float){((const int16_t *)data)[i] / 32768.0f}, 4, 1, s->file);
+    if (!s->small) fwrite(data, 1, size, s->file);
     s->written += size;
     while (s->written / s->bytes_per_second - (long)((now() - s->began) / piece) * piece > room) usleep(1000);
     return 0;
@@ -107,6 +109,18 @@ def mixed(tmp, program):
     return None if good else f"six channels: {len(sound)} frames of {sound[:1]}, not {wanted}"
 
 
+def deep(tmp, program):
+    """Files of 8 and 24 bits, exactly."""
+    for width, start, count in (1, 129, 127), (3, 1, FRAMES):
+        with wave.open(str(tmp / "deep.wav"), "wb") as file:
+            file.setparams((1, width, 48000, count, "NONE", ""))
+            file.writeframes(b"".join((start + i).to_bytes(width, "little") for i in range(count)))
+        sound = [v * 2 ** (8 * width - 1) for v in listen(tmp, program, tmp / "deep.wav") if v]
+        if sound != list(range(1, count + 1)):
+            return f"{8 * width} bits: {len(sound)} frames of {count}, {sound[:3]}"
+    return None
+
+
 def main():
     mrun = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as folder:
@@ -116,7 +130,7 @@ def main():
         with wave.open(str(tmp / "ramp.wav"), "wb") as file:
             file.setparams((2, 2, 48000, FRAMES, "NONE", ""))
             file.writeframes(array.array("h", [v for i in range(FRAMES) for v in (i + 1, i + 1)]).tobytes())
-        for check, program in (lost, "avfoundation_sound"), (changed, "avfoundation_aac"), *((c, "audio_player") for c in (lost, changed, told, mixed)):
+        for check, program in (lost, "avfoundation_sound"), (changed, "avfoundation_aac"), *((c, "audio_player") for c in (lost, changed, told, mixed)), *((c, "audio_queue") for c in (lost, changed, deep)):
             for _ in range(3):  # a machine that stops for a moment makes sound jump
                 wrong = check(tmp, [mrun, mrun.parent / "tests/media" / program])
                 if not wrong:
