@@ -1,7 +1,8 @@
 /* Finds the sound in WAVE, AIFF and CAF files, in MPEG-4 (.m4a, .mp4) and
  * QuickTime files, and in ADTS streams (.aac). What would come out wrong is
  * not opened at all: HE-AAC that says it is, other codecs, encrypted sound,
- * files in fragments, and edits other than one stretch of the track. */
+ * files in fragments, and edits other than one stretch of the track, which
+ * may start late. */
 #define _GNU_SOURCE
 #include "sound_file.h"
 
@@ -321,8 +322,10 @@ static bool gapless(struct span movie, int64_t *lead, int64_t *frames) {
     }
     return false;
 }
-/* The frames of a track that are heard: from f->lead on, f->frames of them. */
+/* The frames of a track that are heard: from f->lead on, f->frames of them,
+ * after f->delay of silence. */
 static bool heard(struct span movie, struct span track, struct span stbl, uint32_t media, struct sound_file *f) {
+    const double MOST_LATE = (double)(1ll << 48); /* frames */
     uint64_t runs, edits;
     struct span run = entries(BOX(stbl, "stts"), 8, &runs), list = BOX(BOX(track, "edts"), "elst");
     uint32_t clock = scale_of(BOX(movie, "mvhd"));
@@ -346,6 +349,13 @@ static bool heard(struct span movie, struct span track, struct span stbl, uint32
     }
     int width = list.bytes && *list.at ? 8 : 4;
     struct span edit = entries(list, (size_t)(2 * width + 4), &edits);
+    if (edits == 2 && clock && big(edit.at + width, width) == UINT64_MAX >> (64 - 8 * width)) { /* of nothing, until the sound starts */
+        const double late = (double)big(edit.at, width) * rate / clock;
+        if (late > MOST_LATE) return false;
+        f->delay = llrint(late);
+        edit.at += 2 * width + 4;
+        edits = 1;
+    }
     if (edits != 1 || !clock || big(edit.at + 2 * width, 4) != 0x10000) return false;
     uint64_t length = big(edit.at, width), start = big(edit.at + width, width);
     if (start >> (8 * width - 1)) return false; /* silence, not a place in the track */

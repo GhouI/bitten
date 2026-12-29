@@ -520,6 +520,7 @@ static int32_t property(const struct audio_file *f, uint32_t id, bool make, unio
     case FOURCC('s', 'b', 't', 'd'): v->number = s->format.mBitsPerChannel; return v->number ? 0 : UnsupportedProperty;
     case FOURCC('a', 't', 'c', 't'): v->number = s->tracks; return 0;
     case SoundHasPictures: v->number = s->pictures; return 0;
+    case SoundDelay: v->large = s->delay; break;
     case FOURCC('i', 'n', 'f', 'o'):
         *size = sizeof v->object;
         if (make) v->object = info(seconds);

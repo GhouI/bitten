@@ -19,9 +19,12 @@
 - (BOOL)isEnabled { return YES; }
 - (BOOL)isSelfContained { return YES; }
 - (long long)totalSampleDataLength { return __bn_sound.bytes; }
-- (CMTimeRange)timeRange { return (CMTimeRange){kCMTimeZero, __bn_sound.duration}; }
+- (CMTimeRange)timeRange {
+    const CMTime start = CMTimeMake(__bn_sound.delay, self.naturalTimeScale); /* of what there is to hear */
+    return (CMTimeRange){start, CMTimeSubtract(__bn_sound.duration, start)};
+}
 - (int32_t)naturalTimeScale { return (int32_t)__bn_sound.format.mSampleRate; }
-- (float)estimatedDataRate { return __bn_sound.frames ? (float)((double)__bn_sound.bytes * 8 / CMTimeGetSeconds(__bn_sound.duration)) : 0; }
+- (float)estimatedDataRate { return __bn_sound.frames ? (float)((double)__bn_sound.bytes * 8 / CMTimeGetSeconds(self.timeRange.duration)) : 0; }
 - (float)preferredVolume { return 1; }
 - (float)nominalFrameRate { return 0; }
 - (CGSize)naturalSize { return CGSizeMake(0, 0); }
