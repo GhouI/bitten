@@ -57,7 +57,7 @@ static void rw_add_protocols(struct class_rw *rw, struct protocol_list *pl) {
     rw->protocols = realloc(rw->protocols, (rw->nprotocols + pl->count) * sizeof *rw->protocols);
     for (uintptr_t i = 0; i < pl->count; i++) rw->protocols[rw->nprotocols++] = pl->list[i];
 }
-static void rw_add_properties(struct class_rw *rw, struct property_list *pl) {
+void dx_objc_add_properties(struct class_rw *rw, struct property_list *pl) {
     if (!pl) return;
     rw->properties = realloc(rw->properties, (rw->nproperties + 1) * sizeof *rw->properties);
     rw->properties[rw->nproperties++] = pl;
@@ -101,7 +101,7 @@ void dx_objc_attach_category(Class cls, struct category *cat) {
         RW(cls->isa)->methods = cm;
     }
     rw_add_protocols(RW(cls), cat->protocols);
-    rw_add_properties(RW(cls), cat->instance_properties);
+    dx_objc_add_properties(RW(cls), cat->instance_properties);
 }
 
 /* ---- realisation --------------------------------------------------------- */
@@ -172,7 +172,7 @@ void realize_class(Class cls) {
     if (cls->superclass && class_realized(cls->superclass))
         rw->flags |= RW(cls->superclass)->flags & (RW_HAS_CXX_CTOR | RW_HAS_CXX_DTOR);
     rw_add_protocols(rw, ro->base_protocols);
-    rw_add_properties(rw, ro->base_properties);
+    dx_objc_add_properties(rw, ro->base_properties);
 
     /* Publish rw pointer before attaching categories (which look up RW(cls)),
      * keeping RW_REALIZED clear until categories are also attached. */

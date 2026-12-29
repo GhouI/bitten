@@ -754,6 +754,7 @@ __attribute__((swift_bridge("Swift.Set")))
 @end
 
 typedef NSString *NSExceptionName;
+extern NSExceptionName const NSUndefinedKeyException;
 extern NSExceptionName const NSGenericException, NSRangeException, NSInvalidArgumentException,
     NSInternalInconsistencyException, NSMallocException;
 __attribute__((__objc_exception__))
@@ -1006,7 +1007,9 @@ __attribute__((swift_bridge("Foundation.URL")))
 + (instancetype)fileURLWithPath:(NSString *)path;
 + (instancetype)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDirectory;
 - (nullable instancetype)initWithString:(NSString *)string;
+- (nullable instancetype)initWithString:(NSString *)string encodingInvalidCharacters:(BOOL)encodingInvalidCharacters;
 - (instancetype)initFileURLWithPath:(NSString *)path;
+@property (readonly, copy) NSString *relativeString;
 @property (nullable, readonly, copy) NSString *absoluteString;
 @property (nullable, readonly, copy) NSString *scheme;
 @property (nullable, readonly, copy) NSString *host;
@@ -2033,6 +2036,10 @@ extern NSURLResourceKey const NSURLIsVolumeKey NS_SWIFT_NAME(URLResourceKey.isVo
 extern NSURLResourceKey const NSURLIsPackageKey NS_SWIFT_NAME(URLResourceKey.isPackageKey);
 extern NSURLResourceKey const NSURLIsAliasFileKey NS_SWIFT_NAME(URLResourceKey.isAliasFileKey);
 extern NSURLResourceKey const NSURLIsApplicationKey NS_SWIFT_NAME(URLResourceKey.isApplicationKey);
+extern NSURLResourceKey const NSURLHasHiddenExtensionKey NS_SWIFT_NAME(URLResourceKey.hasHiddenExtensionKey);
+extern NSURLResourceKey const NSURLTagNamesKey NS_SWIFT_NAME(URLResourceKey.tagNamesKey);
+extern NSURLResourceKey const NSURLVolumeIdentifierKey NS_SWIFT_NAME(URLResourceKey.volumeIdentifierKey);
+extern NSURLResourceKey const NSURLVolumeIsRemovableKey NS_SWIFT_NAME(URLResourceKey.volumeIsRemovableKey);
 extern NSURLResourceKey const NSURLIsHiddenKey NS_SWIFT_NAME(URLResourceKey.isHiddenKey);
 extern NSURLResourceKey const NSURLIsReadableKey NS_SWIFT_NAME(URLResourceKey.isReadableKey);
 extern NSURLResourceKey const NSURLIsWritableKey NS_SWIFT_NAME(URLResourceKey.isWritableKey);
@@ -2148,6 +2155,7 @@ NS_SWIFT_NAME(Thread)
 @property double threadPriority;
 @property NSUInteger stackSize;
 @end
+extern NSNotificationName const NSSystemTimeZoneDidChangeNotification;
 extern NSNotificationName const NSThreadWillExitNotification;
 extern NSNotificationName const NSWillBecomeMultiThreadedNotification;
 extern NSNotificationName const NSDidBecomeSingleThreadedNotification;
@@ -2833,4 +2841,6 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #import <Foundation/NSXPCConnection.h>
 #import <Foundation/NSConnection.h>
 #import <Foundation/NSURLSession.h>
+#import <Foundation/NSURLComponents.h>
+#import <Foundation/NSURLConnection.h>
 #endif
