@@ -1,7 +1,7 @@
 /* Assets, and the layer of a player.
  *
- * Linear PCM in WAVE, AIFF and CAF files, and AAC-LC in MPEG-4 files and
- * streams, can be read and played. There is no other decoder of sound and none of video: any
+ * Linear PCM in WAVE, AIFF and CAF files, AAC-LC in MPEG-4 files and
+ * streams, and MP3 files can be read and played. There is no other decoder of sound and none of video: any
  * other asset loads its values asynchronously and turns out not to be
  * playable, with AVErrorDecoderNotFound. */
 #import "AVHost.h"
@@ -140,11 +140,12 @@ NSError *BNDamaged(void) {
                                           NSLocalizedDescriptionKey : @"The requested URL was not found on this server."}];
     return BNNoDecoder();
 }
-+ (NSArray *)audiovisualTypes { return @[ AVFileTypeWAVE, AVFileTypeAIFF, AVFileTypeAIFC, AVFileTypeCoreAudioFormat, AVFileTypeAppleM4A, @"public.aac-audio" ]; }
++ (NSArray *)audiovisualTypes { return @[ AVFileTypeWAVE, AVFileTypeAIFF, AVFileTypeAIFC, AVFileTypeCoreAudioFormat, AVFileTypeAppleM4A, @"public.aac-audio", AVFileTypeMPEGLayer3 ]; }
 + (NSArray *)audiovisualMIMETypes {
-    return @[ @"audio/wav", @"audio/wave", @"audio/x-wav", @"audio/vnd.wave", @"audio/aiff", @"audio/x-aiff", @"audio/x-caf", @"audio/mp4", @"audio/x-m4a", @"audio/aac" ];
+    return @[ @"audio/wav", @"audio/wave", @"audio/x-wav", @"audio/vnd.wave", @"audio/aiff", @"audio/x-aiff", @"audio/x-caf", @"audio/mp4", @"audio/x-m4a", @"audio/aac",
+              @"audio/mpeg", @"audio/mp3", @"audio/mpeg3", @"audio/x-mp3", @"audio/x-mpeg" ];
 }
-/* Codecs may be named too: of MPEG-4's, 40.2 is AAC-LC. */
+/* Codecs may be named too: of MPEG-4's, 40.2 is AAC-LC. MP3 has a name of its own. */
 + (BOOL)isPlayableExtendedMIMEType:(NSString *)type {
     NSArray<NSString *> *parts = [type.lowercaseString componentsSeparatedByString:@";"];
     NSCharacterSet *around = [NSCharacterSet characterSetWithCharactersInString:@" \t\"'"];
@@ -154,7 +155,7 @@ NSError *BNDamaged(void) {
         if (![[pair.firstObject stringByTrimmingCharactersInSet:around] isEqualToString:@"codecs"]) continue;
         for (NSString *codec in [pair.lastObject componentsSeparatedByString:@","]) {
             NSString *name = [codec stringByTrimmingCharactersInSet:around];
-            if ([name hasPrefix:@"mp4a"] ? ![name isEqualToString:@"mp4a.40.2"] : ![name isEqualToString:@"1"]) return NO;
+            if ([name hasPrefix:@"mp4a"] ? ![name isEqualToString:@"mp4a.40.2"] : ![@[ @"1", @"mp3" ] containsObject:name]) return NO;
         }
     }
     return YES;

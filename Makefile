@@ -658,7 +658,7 @@ check-sound-files: $(BUILD)/tests/media/sound_written $(BUILD)/tests/media/aac_w
 check-plugins: SCRIPT := plugins.py
 check-plugins: $(FRAMEWORKS)
 check-heard: $(BUILD)/tests/media/avfoundation_sound $(BUILD)/tests/media/avfoundation_aac $(BUILD)/tests/media/audio_player $(BUILD)/tests/media/audio_queue \
-             $(BUILD)/tests/media/system_sound $(BUILD)/tests/appkit/sound
+             $(BUILD)/tests/media/system_sound $(BUILD)/tests/media/mp3_files $(BUILD)/tests/appkit/sound
 $(LOADER_CHECKS): $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
 	python3 tests/loader/$(SCRIPT) $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
 

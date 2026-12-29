@@ -9130,6 +9130,27 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   time add up to. No pictures or second sound beside it, no HE-AAC, no fragments,
   and the tables come last. Not compared with a Mac.
 
+## 2026-12-29: MP3 is decoded (PR: mp3-decode)
+
+- MPEG audio Layer III by a decoder of our own (`coreaudio/mp3_decode.c`) behind
+  AudioConverter: MPEG-1, MPEG-2 and 2.5, so 8 to 48 kHz, mono, stereo, sum and
+  difference and intensity stereo, all block types, fixed, variable and free bit
+  rates. AudioFile reads `.mp3` files, and through them ExtAudioFile, AVAudioFile,
+  AVAudioPlayer, AVAssetReader, AVPlayer, NSSound and system sounds do;
+  AudioQueue plays the packets.
+- ID3v2, ID3v1 and APE tags are passed over. What the encoder's note says it put
+  around the sound is trimmed; without a note nothing is. Damaged packets are
+  silence, a last packet that is cut off is left out, and what is not a packet
+  between two others is skipped.
+- Tests: `tests/c/mp3_decoder` and `tests/media/mp3_files`, whose expected samples
+  are other decoders'; `check-heard` listens to an MP3 file through each player.
+  `tests/c/audio_converter`, `audio_file` and `audio_queue` had expected MP3 to be
+  refused or every compressed file to have a cookie.
+- Known: tags are not given as metadata, there is no encoder, and Layers I and II and
+  MP3 inside WAVE, CAF or MPEG-4 files are refused. Where intensity stereo and short
+  blocks come together, other decoders differ from each other on made-up packets, so
+  they do not settle it. Not compared with a Mac.
+
 ## 2026-12-29: AAC that is passed through keeps its gaps and drift (PR: aac-apart)
 
 - Packets that `AVAssetWriter` passes through may leave gaps, and their times may

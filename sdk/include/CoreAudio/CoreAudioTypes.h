@@ -71,6 +71,7 @@ typedef struct AudioTimeStamp {
 enum {
     kAudioFormatLinearPCM = 0x6c70636d, /* 'lpcm' */
     kAudioFormatMPEG4AAC = 0x61616320,  /* 'aac ' */
+    kAudioFormatMPEGLayer3 = 0x2e6d7033, /* '.mp3' */
     kAudioFormatFlagIsFloat = 1 << 0,
     kAudioFormatFlagIsBigEndian = 1 << 1,
     kAudioFormatFlagIsSignedInteger = 1 << 2,

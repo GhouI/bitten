@@ -60,8 +60,8 @@ static void opened(struct player *p, NSString *path, UInt32 at_once) {
         p->trims = !AudioFileGetProperty(p->file, kAudioFilePropertyPacketTableInfo, &size, &p->table);
         uint8_t cookie[256];
         size = sizeof cookie;
-        CHECK(!AudioFileGetProperty(p->file, kAudioFilePropertyMagicCookieData, &size, cookie));
-        CHECK(!AudioQueueSetProperty(p->queue, kAudioQueueProperty_MagicCookie, cookie, size));
+        const BOOL has = !AudioFileGetProperty(p->file, kAudioFilePropertyMagicCookieData, &size, cookie);
+        CHECK(has == (p->format.mFormatID != kAudioFormatMPEGLayer3) && (!has || !AudioQueueSetProperty(p->queue, kAudioQueueProperty_MagicCookie, cookie, size)));
     }
     CHECK(!AudioQueueAddPropertyListener(p->queue, kAudioQueueProperty_IsRunning, changed, p));
     CHECK(!AudioQueueAddPropertyListener(p->queue, kAudioQueueProperty_ConverterError, changed, p));

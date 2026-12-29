@@ -134,7 +134,9 @@ static UInt32 property(AudioFileID file, AudioFilePropertyID name, UInt32 size, 
     _end = end < file.frames ? MIN(BNFrameAtTime(_breaks, end + file->_zero), file->_last) : file->_last;
     _at = BNFrameAtTime(_breaks, BNTimeOfFrame(_breaks, _at));
     _packet = _at / each;
-    if (each > 1 && _packet) _packet--; /* a packet needs the one before it to come out right */
+    AudioPacketRollDistanceTranslation roll = {_packet, 0}; /* a packet may need others before it to come out right */
+    if (each > 1) property(file->_file, kAudioFilePropertyPacketToRollDistance, sizeof roll, &roll);
+    _packet -= roll.mRollDistance;
     _skip = _at - _packet * each;
     if (stored || each == 1) return self;
     static const UInt32 leftFirst[9] = {0, 100, 101, 113, 115, 117, 121, 0, 126}; /* kAudioChannelLayoutTag_MPEG_5_1_A, and so on */
