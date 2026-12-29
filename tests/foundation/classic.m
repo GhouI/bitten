@@ -95,6 +95,7 @@ int main(void) {
 
         CHECK([UTTypePNG.identifier isEqual:@"public.png"] && [UTTypePNG conformsToType:UTTypeImage]);
         CHECK([[UTType typeWithFilenameExtension:@"JPG"].identifier isEqual:@"public.jpeg"]);
+        CHECK([[UTType typeWithFilenameExtension:@"aif"].identifier isEqual:@"public.aiff-audio"] && [[UTType typeWithFilenameExtension:@"caf"].identifier isEqual:@"com.apple.coreaudio-format"]);
         CHECK([[UTType typeWithMIMEType:@"audio/mpeg"] isEqual:UTTypeMP3] && [UTTypeMP3.preferredFilenameExtension isEqual:@"mp3"]);
         UTType *made = [UTType typeWithFilenameExtension:@"zzq"];
         CHECK(made.isDynamic && [made conformsToType:UTTypeData] && [made.preferredFilenameExtension isEqual:@"zzq"]);
