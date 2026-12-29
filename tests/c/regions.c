@@ -1,4 +1,4 @@
-/* QuickDraw regions: combining, asking, outlines, and walking rectangles. */
+/* QuickDraw rectangles, and regions: combining, asking, outlines, and walking rectangles. */
 #include "darwin.h"
 
 typedef struct { short top, left, bottom, right; } Rect;
@@ -11,6 +11,10 @@ void MoveTo(short, short), LineTo(short, short);
 void UnionRgn(RgnHandle, RgnHandle, RgnHandle), SectRgn(RgnHandle, RgnHandle, RgnHandle), DiffRgn(RgnHandle, RgnHandle, RgnHandle);
 unsigned char EmptyRgn(RgnHandle), EqualRgn(RgnHandle, RgnHandle), PtInRgn(Point, RgnHandle), RectInRgn(const Rect *, RgnHandle);
 Rect *GetRegionBounds(RgnHandle, Rect *);
+void SetRect(Rect *, short, short, short, short), OffsetRect(Rect *, short, short), InsetRect(Rect *, short, short);
+void UnionRect(const Rect *, const Rect *, Rect *);
+unsigned char SectRect(const Rect *, const Rect *, Rect *), EmptyRect(const Rect *), EqualRect(const Rect *, const Rect *);
+unsigned char PtInRect(Point, const Rect *);
 int QDRegionToRects(RgnHandle, int, int (*)(unsigned short, RgnHandle, const Rect *, void *), void *);
 
 struct walk { int begins, rects, ends, area; Rect first; };
@@ -30,7 +34,30 @@ static struct walk walk(RgnHandle r, int direction) {
     return w;
 }
 
+static int is(const Rect *r, int left, int top, int right, int bottom) {
+    return r->left == left && r->top == top && r->right == right && r->bottom == bottom;
+}
+static void rectangles(void) {
+    Rect a, b, c;
+    SetRect(&a, 1, 2, 30, 40);
+    CHECK(is(&a, 1, 2, 30, 40) && !EmptyRect(&a));
+    SetRect(&b, 20, 10, 50, 20);
+    CHECK(SectRect(&a, &b, &c) && is(&c, 20, 10, 30, 20));
+    UnionRect(&a, &b, &c);
+    CHECK(is(&c, 1, 2, 50, 40));
+    CHECK(PtInRect((Point){.v = 2, .h = 1}, &a) && !PtInRect((Point){.v = 40, .h = 1}, &a));
+    OffsetRect(&b, 20, -5);
+    CHECK(is(&b, 40, 5, 70, 15) && !SectRect(&a, &b, &c) && is(&c, 0, 0, 0, 0) && EmptyRect(&c));
+    UnionRect(&c, &a, &c);
+    CHECK(EqualRect(&c, &a) && !EqualRect(&c, &b));
+    InsetRect(&c, 4, 3);
+    CHECK(is(&c, 5, 5, 26, 37));
+    InsetRect(&c, 40, 0);
+    CHECK(is(&c, 0, 0, 0, 0));
+}
+
 int main(void) {
+    rectangles();
     RgnHandle a = NewRgn(), b = NewRgn(), c = NewRgn();
     Rect r;
     CHECK(a && b && c && EmptyRgn(a));
