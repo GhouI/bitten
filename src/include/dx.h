@@ -12,18 +12,20 @@
 struct dx_export {
     const char *name;
     void *addr;
+    const char *source; /* the file that has it */
 };
 #define DX_CAT_(a, b) a##b
 #define DX_CAT(a, b) DX_CAT_(a, b)
 #define DX_EXPORT(sym, target)                                               \
     static const struct dx_export DX_CAT(dx_exp_, __COUNTER__)               \
-        __attribute__((used, section("dx_exports"))) = {sym, (void *)(target)}
+        __attribute__((used, aligned(8), section("dx_exports"))) = {sym, (void *)(target), __FILE__}
 /* Function with an identical ABI on both systems: hand out the host one. */
 #define DX_PASS(fn) DX_EXPORT("_" #fn, fn)
 /* Implementation named d_<fn>, exported as _<fn>. */
 #define DX_FN(fn) DX_EXPORT("_" #fn, d_##fn)
 
 void *dx_registry_lookup(const char *name);
+const struct dx_export *dx_registry_find(const char *name);
 void dx_registry_each(void (*cb)(const char *name, void *addr, void *ctx), void *ctx);
 
 /* ---- logging ---------------------------------------------------------- */

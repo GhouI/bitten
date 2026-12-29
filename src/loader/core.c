@@ -78,14 +78,15 @@ static void registry_init(void) {
     table = t;
 }
 
-void *dx_registry_lookup(const char *name) {
+const struct dx_export *dx_registry_find(const char *name) {
     if (!table) registry_init();
     size_t i = hash_name(name) & (table_size - 1);
-    while (table[i]) {
-        if (!strcmp(table[i]->name, name)) return table[i]->addr;
-        i = (i + 1) & (table_size - 1);
-    }
-    return NULL;
+    while (table[i] && strcmp(table[i]->name, name)) i = (i + 1) & (table_size - 1);
+    return table[i];
+}
+void *dx_registry_lookup(const char *name) {
+    const struct dx_export *found = dx_registry_find(name);
+    return found ? found->addr : NULL;
 }
 
 void dx_registry_each(void (*cb)(const char *, void *, void *), void *ctx) {
