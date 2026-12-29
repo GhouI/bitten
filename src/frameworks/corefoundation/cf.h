@@ -52,9 +52,12 @@ enum cf_type {
     CF_CG_PATTERN, CF_CG_FUNCTION, CF_CG_SHADING,
     CF_BINARY_HEAP,
     CF_FILE_SECURITY, CF_STRING_TOKENIZER,
+    /* Security's keys, identities, keychains, searches and access lists */
+    CF_SEC_KEY, CF_SEC_IDENTITY, CF_SEC_KEYCHAIN, CF_SEC_KEYCHAIN_SEARCH, CF_SEC_IDENTITY_SEARCH, CF_SEC_POLICY_SEARCH,
+    CF_SEC_ACL, CF_SEC_TRUSTED_APPLICATION,
     CF_TYPE_COUNT
 };
-_Static_assert(CF_TYPE_COUNT <= 96, "CF_TYPE_MAX");
+_Static_assert(CF_TYPE_COUNT <= 128, "CF_TYPE_MAX");
 
 struct cf_ops {
     void (*destroy)(void *);
@@ -68,7 +71,7 @@ struct cf_ops {
 struct cf_class_slot {
     void *words[5];
 };
-#define CF_TYPE_MAX 96
+#define CF_TYPE_MAX 128
 extern struct cf_class_slot cf_classes[CF_TYPE_MAX];
 
 struct cf_object {
@@ -219,6 +222,14 @@ struct cf_dict *d_CFDictionaryCreate(const void *, const void **, const void **,
                                     const struct cf_key_callbacks *, const struct cf_callbacks *);
 struct cf_dict *d_CFDictionaryCreateCopy(const void *, const struct cf_dict *);
 const void *d_CFDictionaryGetValue(const struct cf_dict *, const void *);
+
+struct cf_array *d_CFArrayCreateMutable(const void *allocator, CFIndex capacity, const struct cf_callbacks *callbacks);
+void d_CFArrayAppendValue(struct cf_array *a, const void *value);
+void d_CFArrayRemoveValueAtIndex(struct cf_array *a, CFIndex index);
+struct cf_dict *d_CFDictionaryCreateMutableCopy(const void *allocator, CFIndex capacity, const struct cf_dict *d);
+CFIndex d_CFDictionaryGetCount(const struct cf_dict *d);
+void d_CFDictionaryGetKeysAndValues(const struct cf_dict *d, const void **keys, const void **values);
+void d_CFDictionaryRemoveValue(struct cf_dict *d, const void *key);
 
 extern const struct cf_string *d_kCFErrorDomainPOSIX;
 extern const struct cf_string *d_kCFErrorDomainOSStatus;
