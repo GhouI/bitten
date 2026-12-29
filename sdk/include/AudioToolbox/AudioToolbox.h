@@ -1,7 +1,7 @@
 /* bitten SDK: files of sound (src/frameworks/coreaudio/audio_file.c and
  * ext_audio_file.c), queues that play (audio_queue.c) and system sounds
- * (system_sound.c). WAVE, MPEG-4 (AAC-LC) and ADTS files are read; none are
- * written. */
+ * (system_sound.c). WAVE, AIFF, CAF (linear PCM), MPEG-4 (AAC-LC) and ADTS
+ * files are read; none are written. */
 #ifndef BITTEN_AUDIOTOOLBOX_H
 #define BITTEN_AUDIOTOOLBOX_H
 #include <CoreAudio/CoreAudioTypes.h>
@@ -19,7 +19,7 @@ typedef UInt32 AudioFileTypeID, AudioFilePropertyID;
 typedef int8_t AudioFilePermissions;
 enum { kAudioFileReadPermission = 1, kAudioFileWritePermission = 2, kAudioFileReadWritePermission = 3 };
 enum {
-    kAudioFileWAVEType = 'WAVE', kAudioFileM4AType = 'm4af', kAudioFileM4BType = 'm4bf', kAudioFileMPEG4Type = 'mp4f', kAudioFileAAC_ADTSType = 'adts',
+    kAudioFileWAVEType = 'WAVE', kAudioFileAIFFType = 'AIFF', kAudioFileAIFCType = 'AIFC', kAudioFileCAFType = 'caff', kAudioFileM4AType = 'm4af', kAudioFileM4BType = 'm4bf', kAudioFileMPEG4Type = 'mp4f', kAudioFileAAC_ADTSType = 'adts',
 };
 enum {
     kAudioFileUnspecifiedError = 'wht?', kAudioFileUnsupportedFileTypeError = 'typ?', kAudioFileUnsupportedDataFormatError = 'fmt?',

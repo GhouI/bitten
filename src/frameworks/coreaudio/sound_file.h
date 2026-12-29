@@ -1,5 +1,6 @@
 /* What is in a file of sound, for AudioFile (audio_file.c): linear PCM in a
- * WAVE file, or AAC-LC in an MPEG-4 or QuickTime file or an ADTS stream. */
+ * WAVE, AIFF, AIFF-C or CAF file, or AAC-LC in an MPEG-4 or QuickTime file or
+ * an ADTS stream. */
 #ifndef BITTEN_SOUND_FILE_H
 #define BITTEN_SOUND_FILE_H
 #include "coreaudio.h"
@@ -19,6 +20,7 @@ enum {
 
     SoundWAVE = FOURCC('W', 'A', 'V', 'E'), SoundM4A = FOURCC('m', '4', 'a', 'f'), SoundM4B = FOURCC('m', '4', 'b', 'f'),
     SoundMPEG4 = FOURCC('m', 'p', '4', 'f'), SoundADTS = FOURCC('a', 'd', 't', 's'),
+    SoundAIFF = FOURCC('A', 'I', 'F', 'F'), SoundAIFC = FOURCC('A', 'I', 'F', 'C'), SoundCAF = FOURCC('c', 'a', 'f', 'f'),
 };
 struct sound_place { int64_t offset; uint32_t bytes; };
 struct sound_file {
