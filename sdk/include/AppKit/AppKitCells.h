@@ -80,6 +80,7 @@ typedef NS_ENUM(NSUInteger, NSCellType) { NSNullCellType = 0, NSTextCellType = 1
 @end
 
 @interface NSPopUpButtonCell : NSButtonCell
+- (void)performClickWithFrame:(NSRect)frame inView:(NSView *)controlView;
 - (instancetype)initTextCell:(NSString *)title pullsDown:(BOOL)flag;
 @property BOOL pullsDown, autoenablesItems, usesItemFromMenu, altersStateOfSelectedItem;
 @property NSRectEdge preferredEdge;

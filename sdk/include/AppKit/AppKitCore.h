@@ -1858,6 +1858,8 @@ typedef NS_ENUM(NSInteger, NSGestureRecognizerState) {
 - (BOOL)selectItemWithTag:(NSInteger)tag;
 - (void)synchronizeTitleAndSelectedItem;
 @end
+extern NSNotificationName const NSPopUpButtonWillPopUpNotification;
+extern NSNotificationName const NSPopUpButtonCellWillPopUpNotification;
 
 @interface NSProgressIndicator : NSView
 @property double doubleValue;

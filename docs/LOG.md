@@ -9153,6 +9153,21 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Known: a view that does not clip is still asked to draw for a frame that is
   beside it, and `drawRect:` gets the view's bounds, not the part to be drawn.
 
+## 2026-12-29: A pop-up button opens its menu (PR: popup-open)
+
+- A click on an `NSPopUpButton` sent its action at once and showed no menu, so
+  nothing could be chosen. The menu now opens on the press (and with
+  `performClick:`), over the button, or below one that pulls down. A choice selects
+  the item, is written to what the button is bound to, and sends the item's own
+  action or else the button's. `NSPopUpButtonWillPopUpNotification` goes out first.
+- The first item of a pull-down button is its label: it stays, and is not in the menu.
+- A pop-up cell in a table gives the row its value when an item is chosen. It gave
+  the old one as the menu opened.
+- Test: `tests/appkit/popup_menu`. Seen in Transmission, whose sound pop-ups were
+  blank and stayed shut.
+- Known: the menu may be narrower than its button, and an item cannot be chosen by
+  dragging to it with the button held, as in the other menus here.
+
 ## 2026-12-29: AIFF, AIFF-C and CAF files are written (PR: aiff-caf-write)
 
 - AudioFile, ExtAudioFile and AVAudioFile make these too, of linear PCM. AIFF:
