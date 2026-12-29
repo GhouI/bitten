@@ -54,6 +54,9 @@ int main(int argc, char **argv) {
     void *z = dlopen("/usr/lib/libz.1.dylib", 2), *version = dlsym(z, "zlibVersion");
     printf("system's own %d %d\\n", version && version != (void *)zlibVersion, dlsym(z, "only_here") != 0);
     printf("anyone's %d %d\\n", dlsym((void *)-2, "zlibVersion") == (void *)zlibVersion, dlsym((void *)-2, "only_here") != 0);
+    /* names that BLAS libraries and Accelerate share: this library was linked with neither */
+    printf("others' %d %d %d\\n", dlsym(h, "cblas_dgemm") != 0, dlsym(h, "getpid") != 0,
+           dlsym(dlopen("/System/Library/Frameworks/Accelerate.framework/Accelerate", 2), "cblas_dgemm") != 0);
     void *none = dlopen("libnothing.1.dylib", 2);
     char *why = dlerror();
     printf("missing %d %d\\n", none != 0, why != 0);
@@ -101,7 +104,7 @@ def main():
 
         got = run()
         expected = ("noload 0\nloaded 1\nplugin 42\nown 100 dependency 7 next 1\nself 1 first 100 0\ncaller 1 program 0\nchained 2\n"
-                    "system 1 1\nextension 0\nsystem's own 1 0\nanyone's 1 1\nmissing 0 1\n")
+                    "system 1 1\nextension 0\nsystem's own 1 0\nanyone's 1 1\nothers' 0 1 1\nmissing 0 1\n")
         assert got == expected, got
         cases = [
             (["libleaf.dylib"], {}, "1"),                                              # the program's run path
