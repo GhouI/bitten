@@ -203,6 +203,11 @@ module CoreAudio [system] {
   export *
 }
 
+module AudioToolbox [system] {
+  header "AudioToolbox/AudioToolbox.h"
+  export *
+}
+
 module LocalAuthentication [system] {
   header "LocalAuthentication/LocalAuthentication.h"
   export *

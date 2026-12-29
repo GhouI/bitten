@@ -1,0 +1,349 @@
+/* Finds the sound in WAVE files, in MPEG-4 (.m4a, .mp4) and QuickTime files,
+ * and in ADTS streams (.aac). What would come out wrong is not opened at all:
+ * HE-AAC that says it is, other codecs, encrypted sound, files in fragments,
+ * and edits other than one stretch of the track. */
+#define _GNU_SOURCE
+#include "sound_file.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "aac.h"
+
+enum { MemFull = -108 };
+
+int32_t sound_read(const struct sound_source *in, int64_t at, uint32_t bytes, void *to, uint32_t *got) {
+    *got = 0;
+    while (*got < bytes) {
+        uint32_t n = 0;
+        int32_t status = in->read(in->context, at + *got, bytes - *got, (uint8_t *)to + *got, &n);
+        if (status && !n) return status;
+        if (!n) break;
+        *got += n < bytes - *got ? n : bytes - *got;
+    }
+    return 0;
+}
+static bool read_all(const struct sound_source *in, int64_t at, uint32_t bytes, void *to) {
+    uint32_t got;
+    return at >= 0 && at <= in->size && bytes <= in->size - at && !sound_read(in, at, bytes, to, &got) && got == bytes;
+}
+
+/* ---- WAVE files ------------------------------------------------------------------ */
+
+static uint32_t little(const uint8_t *p, int bytes) {
+    uint32_t n = 0;
+    while (bytes--) n = n << 8 | p[bytes];
+    return n;
+}
+static int32_t read_wave(const struct sound_source *in, struct sound_file *f) {
+    enum { INTEGER = 1, FLOAT = 3, EXTENSIBLE = 0xfffe, FORMAT = 40 };
+    uint8_t head[12];
+    int64_t at = 12;
+    bool described = false;
+    if (!read_all(in, 0, sizeof head, head) || memcmp(head, "RIFF", 4) || memcmp(head + 8, "WAVE", 4)) return SoundTypeUnknown;
+    while (read_all(in, at, 8, head)) {
+        int64_t n = little(head + 4, 4), room = in->size - at - 8;
+        if (!memcmp(head, "data", 4)) {
+            if (!described) return SoundDamaged;
+            f->start = at + 8;
+            f->packets = f->frames = (n < room ? n : room) / f->format.mBytesPerFrame; /* one that was never finished says more than there is */
+            f->bytes = f->packets * f->format.mBytesPerFrame;
+            f->largest = f->format.mBytesPerFrame;
+            f->type = SoundWAVE;
+            f->tracks = 1;
+            return 0;
+        }
+        if (n > room) return SoundDamaged;
+        if (!memcmp(head, "fmt ", 4) && n >= 16) {
+            uint8_t is[FORMAT] = {0};
+            if (!read_all(in, at + 8, n < FORMAT ? (uint32_t)n : FORMAT, is)) return SoundDamaged;
+            uint32_t kind = little(is, 2), channels = little(is + 2, 2), rate = little(is + 4, 4), frame = little(is + 12, 2), bits = little(is + 14, 2);
+            if (kind == EXTENSIBLE && n >= 26) {
+                uint32_t where = little(is + 20, 4);
+                kind = little(is + 24, 2);
+                if ((uint32_t)__builtin_popcount(where) == channels) {
+                    f->layout[0] = 1 << 16; /* as a bitmap, which has the same bits */
+                    f->layout[1] = where;
+                }
+            }
+            if ((kind != INTEGER && kind != FLOAT) || !bits || bits % 8 || (kind == FLOAT ? bits != 32 && bits != 64 : bits > 32)) return SoundFormatUnknown;
+            if (!rate || !channels || frame != channels * bits / 8) return SoundDamaged;
+            uint32_t flags = kAudioFormatFlagIsPacked | (kind == FLOAT ? kAudioFormatFlagIsFloat : bits > 8 ? kAudioFormatFlagIsSignedInt : 0);
+            f->format = (AudioStreamBasicDescription){rate, kAudioFormatLinearPCM, flags, frame, 1, frame, channels, bits, 0};
+            described = true;
+        }
+        at += 8 + n + (n & 1);
+    }
+    return SoundDamaged;
+}
+
+/* ---- MPEG-4 files ------------------------------------------------------------- */
+
+struct span { const uint8_t *at; size_t bytes; };
+static uint64_t big(const uint8_t *p, int bytes) {
+    uint64_t n = 0;
+    while (bytes--) n = n << 8 | *p++;
+    return n;
+}
+/* Takes the next box out of a span; false at its end, or if the box is damaged. */
+static bool next_box(struct span *in, uint32_t *type, struct span *body) {
+    if (in->bytes < 8) return false;
+    uint64_t size = big(in->at, 4), head = 8;
+    *type = (uint32_t)big(in->at + 4, 4);
+    if (size == 1) {
+        if (in->bytes < 16) return false;
+        size = big(in->at + 8, 8);
+        head = 16;
+    } else if (!size) size = in->bytes;
+    if (size < head || size > in->bytes) return false;
+    *body = (struct span){in->at + head, size - head};
+    in->at += size;
+    in->bytes -= size;
+    return true;
+}
+#define BOX(in, name) box(in, FOURCC((name)[0], (name)[1], (name)[2], (name)[3]))
+static struct span box(struct span in, uint32_t wanted) {
+    uint32_t type;
+    struct span body;
+    while (next_box(&in, &type, &body)) if (type == wanted) return body;
+    return (struct span){0};
+}
+/* A table's entries after its version, flags and count, if they are all there. */
+static struct span entries(struct span table, size_t each, uint64_t *count) {
+    *count = 0;
+    if (table.bytes < 8 || big(table.at + 4, 4) > (table.bytes - 8) / each) return (struct span){0};
+    *count = big(table.at + 4, 4);
+    return (struct span){table.at + 8, *count * each};
+}
+/* The elementary stream descriptor of a track's only kind of sample. */
+static struct span descriptor(struct span stbl) {
+    struct span kinds = BOX(stbl, "stsd"), entry;
+    uint32_t type;
+    if (kinds.bytes < 8 || big(kinds.at + 4, 4) != 1) return (struct span){0};
+    kinds = (struct span){kinds.at + 8, kinds.bytes - 8};
+    if (!next_box(&kinds, &type, &entry) || type != FOURCC('m', 'p', '4', 'a') || entry.bytes < 28) return (struct span){0};
+    static const uint8_t heads[3] = {28, 44, 64}; /* by QuickTime's version of the entry */
+    uint64_t version = big(entry.at + 8, 2);
+    if (version > 2 || entry.bytes < heads[version]) return (struct span){0};
+    struct span parts = {entry.at + heads[version], entry.bytes - heads[version]}, found = BOX(parts, "esds");
+    if (!found.at) found = BOX(BOX(parts, "wave"), "esds");
+    return found.bytes > 4 ? (struct span){found.at + 4, found.bytes - 4} : (struct span){0};
+}
+/* Where each packet is. */
+static int32_t find_places(struct span stbl, uint64_t size, struct sound_file *f) {
+    uint64_t runs, chunks;
+    struct span wide = BOX(stbl, "co64"), sizes = BOX(stbl, "stsz");
+    int width = wide.at ? 8 : 4;
+    struct span run = entries(BOX(stbl, "stsc"), 12, &runs), chunk = entries(wide.at ? wide : BOX(stbl, "stco"), (size_t)width, &chunks);
+    if (!runs || !chunks || sizes.bytes < 12) return SoundDamaged;
+    uint64_t same = big(sizes.at + 4, 4), all = big(sizes.at + 8, 4), n = 0, at = 0;
+    if (!all || all > (same ? size / same : (sizes.bytes - 12) / 4)) return SoundDamaged;
+    if (!(f->places = malloc(all * sizeof *f->places))) return MemFull;
+    for (uint64_t c = 0; c < chunks && n < all; c++) {
+        while (at + 1 < runs && big(run.at + 12 * (at + 1), 4) <= c + 1) at++;
+        uint64_t offset = big(chunk.at + c * (uint64_t)width, width);
+        for (uint64_t left = big(run.at + 12 * at + 4, 4); left && n < all; left--) {
+            uint32_t bytes = (uint32_t)(same ? same : big(sizes.at + 12 + 4 * n, 4));
+            if (offset > size || bytes > size - offset) return SoundDamaged;
+            f->places[n++] = (struct sound_place){(int64_t)offset, bytes};
+            offset += bytes;
+        }
+    }
+    f->packets = (int64_t)n;
+    return n == all ? 0 : SoundDamaged;
+}
+/* A header's time scale. */
+static uint32_t scale_of(struct span header) {
+    size_t at = header.bytes && *header.at ? 20 : 12;
+    return header.bytes >= at + 4 ? (uint32_t)big(header.at + at, 4) : 0;
+}
+/* iTunes' own note of the frames before the sound and in it, in hexadecimal,
+ * which files without an edit have instead. */
+static bool gapless(struct span movie, int64_t *lead, int64_t *frames) {
+    struct span meta = BOX(BOX(movie, "udta"), "meta"), items, item;
+    if (meta.bytes < 4) return false;
+    items = BOX(((struct span){meta.at + 4, meta.bytes - 4}), "ilst");
+    for (uint32_t type; next_box(&items, &type, &item);) {
+        struct span name = BOX(item, "name"), data = BOX(item, "data");
+        if (type != FOURCC('-', '-', '-', '-') || name.bytes != 12 || memcmp(name.at + 4, "iTunSMPB", 8) || data.bytes < 8) continue;
+        char text[128] = "", *at = text, *end;
+        memcpy(text, data.at + 8, data.bytes - 8 < sizeof text ? data.bytes - 8 : sizeof text - 1);
+        int64_t numbers[4]; /* a zero, the frames before, those after, those between */
+        for (int i = 0; i < 4; i++, at = end) {
+            numbers[i] = strtoll(at, &end, 16);
+            if (end == at) return false;
+        }
+        *lead = numbers[1];
+        *frames = numbers[3];
+        return *lead >= 0 && *frames > 0;
+    }
+    return false;
+}
+/* The frames of a track that are heard: from f->lead on, f->frames of them. */
+static bool heard(struct span movie, struct span track, struct span stbl, uint32_t media, struct sound_file *f) {
+    uint64_t runs, edits;
+    struct span run = entries(BOX(stbl, "stts"), 8, &runs), list = BOX(BOX(track, "edts"), "elst");
+    uint32_t clock = scale_of(BOX(movie, "mvhd"));
+    double lasts = 0, rate = f->format.mSampleRate;
+    for (uint64_t i = 0; i < runs; i++) lasts += (double)big(run.at + 8 * i, 4) * (double)big(run.at + 8 * i + 4, 4);
+    int64_t most = f->packets * AAC_FRAMES;
+    lasts = lasts * rate / media;
+    if (!(lasts >= (double)(most - 2 * AAC_FRAMES) && lasts <= (double)(most + AAC_FRAMES))) return false; /* packets that are not one after another */
+    int64_t all = llrint(lasts);
+    if (all > most) all = most;
+    f->lead = 0;
+    f->frames = all;
+    if (!list.at || (list.bytes >= 8 && !big(list.at + 4, 4))) {
+        int64_t before, sound;
+        if (gapless(movie, &before, &sound) && before < all && sound <= all - before) {
+            f->lead = before;
+            f->frames = sound;
+        }
+        return f->frames > 0;
+    }
+    int width = list.bytes && *list.at ? 8 : 4;
+    struct span edit = entries(list, (size_t)(2 * width + 4), &edits);
+    if (edits != 1 || !clock || big(edit.at + 2 * width, 4) != 0x10000) return false;
+    uint64_t length = big(edit.at, width), start = big(edit.at + width, width);
+    if (start >> (8 * width - 1)) return false; /* silence, not a place in the track */
+    double lead = (double)start * rate / media;
+    if (lead >= (double)all) return false;
+    f->lead = llrint(lead);
+    f->frames = all - f->lead;
+    /* The movie's clock may be too coarse to say where the last frame is. */
+    double tells = (double)length * rate / clock, slack = clock < rate ? rate / clock : 0;
+    if (length && tells < (double)f->frames - slack) f->frames = llrint(tells);
+    return f->frames > 0;
+}
+/* What the stream says of itself; false if there is more to it than AAC-LC. */
+static bool describe(struct sound_file *f, const uint8_t *cookie, size_t bytes) {
+    struct aac_stream stream;
+    if (bytes > UINT16_MAX || !aac_read_cookie(cookie, bytes, &stream) || stream.full_rate || !(f->cookie = malloc(bytes))) return false;
+    memcpy(f->cookie, cookie, f->cookie_size = (uint32_t)bytes);
+    f->format = (AudioStreamBasicDescription){stream.rate, FOURCC('a', 'a', 'c', ' '), 0, 0, AAC_FRAMES, 0, stream.channels, 0, 0};
+    f->layout[0] = ca_aac_layout(stream.channels);
+    return true;
+}
+static int32_t read_tracks(struct span movie, int64_t size, struct sound_file *f) {
+    struct span rest = movie, track, stbl = {0}, sound = {0};
+    uint32_t type, media = 0;
+    while (next_box(&rest, &type, &track)) {
+        struct span inside = type == FOURCC('t', 'r', 'a', 'k') ? BOX(track, "mdia") : (struct span){0}, handler = BOX(inside, "hdlr");
+        uint32_t kind = handler.bytes >= 12 ? (uint32_t)big(handler.at + 8, 4) : 0;
+        if (kind == FOURCC('v', 'i', 'd', 'e')) f->pictures = true;
+        if (kind != FOURCC('s', 'o', 'u', 'n') || f->tracks++) continue;
+        sound = track;
+        media = scale_of(BOX(inside, "mdhd"));
+        stbl = BOX(BOX(inside, "minf"), "stbl");
+    }
+    if (!sound.at || !media) return SoundDamaged;
+    struct span cookie = descriptor(stbl);
+    if (BOX(movie, "mvex").at || !cookie.at || !describe(f, cookie.at, cookie.bytes)) return SoundFormatUnknown;
+    int32_t status = find_places(stbl, (uint64_t)size, f);
+    return status ? status : heard(movie, sound, stbl, media, f) ? 0 : SoundFormatUnknown;
+}
+/* The boxes of the file itself, of which only the one named moov is read. */
+static int32_t read_movie(const struct sound_source *in, struct sound_file *f) {
+    uint8_t head[16];
+    f->type = SoundMPEG4;
+    for (int64_t at = 0; read_all(in, at, 8, head);) {
+        uint32_t type = (uint32_t)big(head + 4, 4);
+        uint64_t size = big(head, 4), room = (uint64_t)(in->size - at), start = 8;
+        if (size == 1) {
+            if (!read_all(in, at, start = 16, head)) break;
+            size = big(head + 8, 8);
+        } else if (!size) size = room;
+        if (type == FOURCC('f', 't', 'y', 'p') && !at && read_all(in, 8, 4, head)) {
+            uint32_t brand = (uint32_t)big(head, 4);
+            f->type = brand == FOURCC('M', '4', 'A', ' ') ? SoundM4A : brand == FOURCC('M', '4', 'B', ' ') ? SoundM4B : SoundMPEG4;
+        } else if (!at && type != FOURCC('m', 'o', 'o', 'v') && type != FOURCC('m', 'd', 'a', 't') && type != FOURCC('w', 'i', 'd', 'e') &&
+                   type != FOURCC('f', 'r', 'e', 'e') && type != FOURCC('s', 'k', 'i', 'p')) return SoundTypeUnknown;
+        if (size < start || size > room) return SoundDamaged;
+        if (type == FOURCC('m', 'o', 'o', 'v')) {
+            if (size > UINT32_MAX) return SoundDamaged;
+            uint8_t *movie = malloc(size);
+            if (!movie) return MemFull;
+            int32_t status = read_all(in, at, (uint32_t)size, movie) ? read_tracks((struct span){movie + start, size - start}, in->size, f) : SoundDamaged;
+            free(movie);
+            return status;
+        }
+        at += (int64_t)size;
+    }
+    return in->size >= 8 ? SoundDamaged : SoundTypeUnknown;
+}
+
+/* ---- streams ------------------------------------------------------------------------ */
+
+/* ADTS: each packet has a header, which says the same in all of them. */
+static int32_t read_stream(const struct sound_source *in, struct sound_file *f) {
+    enum { Buffer = 1 << 16, Header = 9 };
+    int64_t at = 0, have = 0;       /* what is in the buffer: `bytes` from `have` on */
+    uint32_t bytes = 0, kind = 0;
+    size_t room = 0;
+    int32_t status = 0;
+    uint8_t *buffer = malloc(Buffer), tag[10];
+    if (!buffer) return MemFull;
+    if (read_all(in, 0, sizeof tag, tag) && !memcmp(tag, "ID3", 3))
+        at = 10 + ((tag[6] & 127) << 21 | (tag[7] & 127) << 14 | (tag[8] & 127) << 7 | (tag[9] & 127)) + (tag[5] & 16 ? 10 : 0);
+    while (in->size - at >= 7) {
+        if (at < have || at + Header > have + bytes) {
+            have = at;
+            if ((status = sound_read(in, at, Buffer, buffer, &bytes)) || bytes < 7) break;
+        }
+        const uint8_t *h = buffer + (at - have);
+        uint32_t size = (h[3] & 3u) << 11 | (uint32_t)h[4] << 3 | h[5] >> 5, head = h[1] & 1 ? 7 : 9;
+        uint32_t is = (uint32_t)(h[2] >> 6 << 7 | (h[2] >> 2 & 15) << 3 | (h[2] & 1) << 2 | h[3] >> 6);
+        if (h[0] != 0xff || (h[1] & 0xf6) != 0xf0) {
+            if (f->packets && in->size - at == 128 && !memcmp(h, "TAG", 3)) break;
+            status = f->packets ? SoundDamaged : SoundTypeUnknown;
+            break;
+        }
+        if (size <= head || h[6] & 3 || (f->packets && is != kind)) {
+            status = SoundFormatUnknown;
+            break;
+        }
+        if (size > in->size - at) break; /* cut off */
+        if ((size_t)f->packets == room) {
+            struct sound_place *more = realloc(f->places, (room = room * 2 + 256) * sizeof *more);
+            if (!more) {
+                status = MemFull;
+                break;
+            }
+            f->places = more;
+        }
+        f->places[f->packets++] = (struct sound_place){at + head, size - head};
+        kind = is;
+        at += size;
+    }
+    free(buffer);
+    if (status) return status;
+    if (f->packets < 2) return SoundTypeUnknown;
+    const uint8_t rate = kind >> 3 & 15, config[2] = {(uint8_t)(2 << 3 | rate >> 1), (uint8_t)(rate << 7 | (kind & 7) << 3)};
+    const uint8_t cookie[] = {3, 25, 0, 0, 0, 4, 17, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 2, config[0], config[1], 6, 1, 2};
+    f->type = SoundADTS;
+    f->tracks = 1;
+    f->frames = f->packets * AAC_FRAMES;
+    return kind >> 7 == 1 && describe(f, cookie, sizeof cookie) ? 0 : SoundFormatUnknown; /* 1 is Low Complexity */
+}
+
+void sound_file_free(struct sound_file *f) {
+    free(f->places);
+    free(f->cookie);
+    *f = (struct sound_file){0};
+}
+int32_t sound_file_open(const struct sound_source *in, struct sound_file *out) {
+    static int32_t (*const kinds[])(const struct sound_source *, struct sound_file *) = {read_wave, read_movie, read_stream};
+    int32_t status = SoundTypeUnknown;
+    for (size_t i = 0; status == SoundTypeUnknown && i < sizeof kinds / sizeof *kinds; i++) {
+        *out = (struct sound_file){0};
+        if ((status = kinds[i](in, out))) sound_file_free(out);
+    }
+    if (status || !out->places) return status;
+    out->start = out->places[0].offset;
+    for (int64_t i = 0; i < out->packets; i++) {
+        out->bytes += out->places[i].bytes;
+        if (out->places[i].bytes > out->largest) out->largest = out->places[i].bytes;
+    }
+    return 0;
+}
