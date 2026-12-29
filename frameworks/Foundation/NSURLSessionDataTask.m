@@ -243,6 +243,10 @@ static int on_progress(void *ctx, int64_t dt, int64_t dn, int64_t ut, int64_t un
     return 0;
 }
 
+@interface NSURLSessionTask (BNTransfer)
+- (void)_bn_transfer;
+@end
+
 NSString *BNDefaultUserAgent(void) {
     static NSString *ua;
     static dispatch_once_t once;
@@ -266,6 +270,11 @@ NSString *BNDefaultUserAgent(void) {
     _streamFinish = [finish copy];
     _streamCancel = [cancel copy];
 }
+- (void)_bn_run { [self _bn_transfer]; }
+@end
+
+/* Both kinds of task, neither of which is the other's subclass. */
+@implementation NSURLSessionTask (BNTransfer)
 /* Whether to go on to another request, which the delegate may change. */
 - (BOOL)_bn_redirect:(NSHTTPURLResponse *)response to:(NSURLRequest *)next {
     NSURLSession *s = _sessionWhileRunning;
@@ -357,7 +366,7 @@ NSString *BNDefaultUserAgent(void) {
     return redirect;
 }
 /* The transfer, hop by hop. */
-- (void)_bn_run {
+- (void)_bn_transfer {
     NSURLSession *s = _sessionWhileRunning;
     NSURLSessionConfiguration *cfg = s->_configuration;
     BOOL download = [self isKindOfClass:[NSURLSessionDownloadTask class]];
@@ -546,9 +555,7 @@ NSString *BNDefaultUserAgent(void) {
 @end
 
 @implementation NSURLSessionDownloadTask
-- (void)_bn_run {
-    ((void (*)(id, SEL))[NSURLSessionDataTask instanceMethodForSelector:@selector(_bn_run)])(self, @selector(_bn_run));
-}
+- (void)_bn_run { [self _bn_transfer]; }
 - (void)cancelByProducingResumeData:(void (^)(NSData *))completionHandler {
     [self cancel];
     if (completionHandler) {
