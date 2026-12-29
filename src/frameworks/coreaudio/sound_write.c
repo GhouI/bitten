@@ -5,6 +5,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "aac.h"
 #include "sound_file.h"
 
 enum { ParamError = -50, PositionError = -40, FLOAT = kAudioFormatFlagIsFloat, SIGNED = kAudioFormatFlagIsSignedInt, BIG = kAudioFormatFlagIsBigEndian };
@@ -25,6 +26,9 @@ int32_t sound_write(const struct sound_source *to, int64_t at, uint32_t bytes, c
 bool sound_can_store(uint32_t type, const AudioStreamBasicDescription *f) {
     const bool real = f->mFormatFlags & FLOAT, sign = f->mFormatFlags & SIGNED, high_first = f->mFormatFlags & BIG && f->mBitsPerChannel > 8;
     const uint64_t frame = (uint64_t)f->mChannelsPerFrame * (f->mBitsPerChannel / 8);
+    enum { LowComplexity = 2 }; /* which the flags may say */
+    if (sound_is_movie(type)) return f->mFormatID == FOURCC('a', 'a', 'c', ' ') && (!f->mFormatFlags || f->mFormatFlags == LowComplexity) && !f->mBytesPerPacket &&
+                                     (!f->mFramesPerPacket || f->mFramesPerPacket == AAC_FRAMES) && aac_config(f->mSampleRate, f->mChannelsPerFrame, (uint8_t[2]){0});
     if (f->mFormatID != kAudioFormatLinearPCM || !(f->mSampleRate >= 1 && f->mSampleRate <= INT32_MAX) || !f->mChannelsPerFrame || f->mChannelsPerFrame > UINT16_MAX) return false;
     if (f->mFramesPerPacket != 1 || f->mBytesPerFrame != frame || f->mBytesPerPacket != frame) return false;
     if (f->mFormatFlags & kAudioFormatFlagIsNonInterleaved && f->mChannelsPerFrame > 1) return false;
@@ -185,10 +189,30 @@ static int32_t caf_header(struct sound_header *h, const AudioStreamBasicDescript
     add_big(h, 0, 4);
     return 0;
 }
+/* The speakers of a stream of AAC go by how many there are, and so does their
+ * order; a layout may have it otherwise, but no other speakers. */
+static int32_t in_aac(const void *layout, uint32_t size, uint32_t channels) {
+    const uint32_t own[3] = {ca_aac_layout(channels)};
+    uint32_t labels[MOST_LABELS], has[MOST_LABELS];
+    int count;
+    int32_t status = labels_of(layout, size, channels, labels, &count);
+    if (status || count < 2) return status;
+    ca_layout_labels(own, sizeof own, has, MOST_LABELS);
+    for (int i = 0, k; i < count; i++) {
+        for (k = 0; k < count && has[k] != labels[i]; k++) {}
+        if (k == count) return SoundFormatUnknown;
+        has[k] = UINT32_MAX;
+    }
+    return 0;
+}
 int32_t sound_header_make(struct sound_header *h, uint32_t type, const AudioStreamBasicDescription *f, const void *layout, uint32_t layout_size, bool page) {
     *h = (struct sound_header){0};
-    if (type != SoundWAVE && type != SoundAIFF && type != SoundAIFC && type != SoundCAF) return SoundTypeUnknown;
+    if (type != SoundWAVE && type != SoundAIFF && type != SoundAIFC && type != SoundCAF && !sound_is_movie(type)) return SoundTypeUnknown;
     if (!sound_can_store(type, f)) return SoundFormatUnknown;
+    if (sound_is_movie(type)) {
+        sound_movie_header(h, type, page);
+        return in_aac(layout, layout_size, f->mChannelsPerFrame);
+    }
     return type == SoundWAVE ? wave_header(h, f, layout, layout_size, page) : type == SoundCAF ? caf_header(h, f, layout, layout_size, page)
                                                                             : aiff_header(h, type == SoundAIFC, f, layout, layout_size, page);
 }

@@ -1,6 +1,8 @@
 /* AudioFile: the packets of a file of sound and what is known of them, at a
  * URL or through a program's own functions. Files of linear PCM are written
- * too, and are whole after every write unless the program puts that off. */
+ * too, and are whole after every write unless the program puts that off; and
+ * MPEG-4 files of AAC, which are whole when they are closed, as on a Mac,
+ * unless the program wants it otherwise. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -30,6 +32,11 @@ struct audio_file {
     int fd; /* of a file that was opened here, or -1 */
     bool made, page;         /* its header is ours, and has room to change */
     bool deferred, unsaid;   /* sizes are written at the end, and are not yet */
+    set_size_proc set_size;  /* of a program's own file that is made */
+    /* of an MPEG-4 file that is made, whose places grow: */
+    bool movie;
+    int64_t room, reached;   /* for packets, and the end of all that was written */
+    int64_t tail;            /* frames after the last that is heard */
 };
 
 static int32_t read_descriptor(void *context, int64_t at, uint32_t bytes, void *to, uint32_t *got) {
@@ -48,7 +55,45 @@ static int32_t write_descriptor(void *context, int64_t at, uint32_t bytes, const
     *done = n > 0 ? (uint32_t)n : 0;
     return n >= 0 ? 0 : errno == ENOSPC || errno == EDQUOT ? DiskFull : Unspecified;
 }
+/* What is heard of the packets there are. */
+static void count_frames(struct audio_file *f) {
+    const int64_t frames = f->sound.packets * AAC_FRAMES - f->sound.lead - f->tail;
+    f->sound.frames = frames > 0 ? frames : 0;
+}
+static int32_t put_tables(struct audio_file *f, uint32_t *size) {
+    const int64_t end = f->sound.start + f->sound.bytes;
+    uint32_t done = 0;
+    uint8_t *tables = sound_movie_tables(&f->sound, size);
+    if (!tables) return MemFull;
+    int32_t status = sound_write(&f->source, end, *size, tables, &done);
+    if (end + done > f->reached) f->reached = end + done;
+    free(tables);
+    return status;
+}
+/* The tables, after the packets. When there is no more room the last packets
+ * give theirs, for without its tables the file is worth nothing. */
+static int32_t finish_movie(struct audio_file *f) {
+    struct sound_file *s = &f->sound;
+    uint32_t size = 0;
+    int32_t status = put_tables(f, &size), again = status;
+    if (status == MemFull) return status;
+    if (status) {
+        while (s->packets && s->start + s->bytes + size > f->reached) s->bytes -= s->places[--s->packets].bytes;
+        f->tail = 0;
+        count_frames(f);
+        again = put_tables(f, &size);
+    }
+    if (!again) again = sound_movie_write_size(&f->source, s);
+    const int64_t end = s->start + s->bytes + size;
+    if (!again && f->reached > end) {
+        again = f->set_size ? f->set_size(f->source.context, end) : ftruncate(f->fd, end) ? Unspecified : 0;
+        f->reached = end;
+    }
+    if (!again) f->unsaid = false;
+    return status ? status : again;
+}
 static int32_t say_sizes(struct audio_file *f) {
+    if (f->movie) return f->unsaid ? finish_movie(f) : 0;
     int32_t status = f->unsaid ? sound_write_sizes(&f->source, &f->sound) : 0;
     if (!status) f->unsaid = false;
     return status;
@@ -62,7 +107,7 @@ int32_t d_AudioFileClose(struct audio_file *f) {
     return status;
 }
 DX_FN(AudioFileClose);
-static int32_t d_AudioFileOptimize(struct audio_file *f) { /* the sound is in one piece as it is */
+static int32_t d_AudioFileOptimize(struct audio_file *f) { /* the sound is in one piece as it is, and only an MPEG-4 file's tables come after it */
     return !f ? ParamError : f->source.write ? say_sizes(f) : NoPermission;
 }
 DX_FN(AudioFileOptimize);
@@ -142,6 +187,24 @@ static int32_t put_header(struct audio_file *f, struct sound_header *h) {
     f->unsaid = true;
     return f->deferred ? 0 : say_sizes(f);
 }
+/* A file of packets, whose tables are yet to come. */
+static int32_t start_movie(struct audio_file *f, const struct sound_header *h, uint32_t type, const AudioStreamBasicDescription *format) {
+    const uint32_t channels = format->mChannelsPerFrame;
+    uint8_t config[2];
+    struct sound_file *s = &f->sound;
+    *s = (struct sound_file){.type = type, .format = {format->mSampleRate, FOURCC('a', 'a', 'c', ' '), 0, 0, AAC_FRAMES, 0, channels, 0, 0},
+                             .start = h->size, .layout = {ca_aac_layout(channels)}, .tracks = 1, .last = true};
+    if (!(s->cookie = malloc(sizeof config + AAC_AROUND_CONFIG)) || !(s->places = malloc((size_t)(f->room = 256) * sizeof *s->places))) return MemFull;
+    aac_config(format->mSampleRate, channels, config);
+    s->cookie_size = aac_cookie(config, sizeof config, AAC_PACKET_PER_CHANNEL * channels, 0, s->cookie);
+    int32_t status = sound_write(&f->source, 0, h->size, h->bytes, &(uint32_t){0});
+    f->reached = h->size;
+    f->movie = f->deferred = f->unsaid = !status;
+    return status;
+}
+static int32_t start(struct audio_file *f, struct sound_header *h, uint32_t type, const AudioStreamBasicDescription *format) {
+    return sound_is_movie(type) ? start_movie(f, h, type, format) : put_header(f, h);
+}
 int32_t ca_sound_create(const void *url, uint32_t type, const AudioStreamBasicDescription *format, const void *layout, uint32_t layout_size, uint32_t flags,
                         struct audio_file **out) {
     struct sound_header h;
@@ -155,7 +218,7 @@ int32_t ca_sound_create(const void *url, uint32_t type, const AudioStreamBasicDe
     if (status) return status;
     f->made = true;
     f->page = !(flags & DontPageAlign);
-    status = ftruncate(f->fd, 0) ? Unspecified : put_header(f, &h);
+    status = ftruncate(f->fd, 0) ? Unspecified : start(f, &h, type, format);
     if (status) d_AudioFileClose(f);
     else *out = f;
     return status;
@@ -174,8 +237,8 @@ static int32_t d_AudioFileInitializeWithCallbacks(void *context, read_proc read,
     if (status) return status;
     struct audio_file *f = calloc(1, sizeof *f);
     if (!f) return MemFull;
-    *f = (struct audio_file){.source = {read, context, 0, write}, .fd = -1, .made = true, .page = !(flags & DontPageAlign)};
-    if (!(status = set_size(context, 0))) status = put_header(f, &h);
+    *f = (struct audio_file){.source = {read, context, 0, write}, .fd = -1, .made = true, .page = !(flags & DontPageAlign), .set_size = set_size};
+    if (!(status = set_size(context, 0))) status = start(f, &h, type, format);
     if (status) d_AudioFileClose(f);
     else *out = f;
     return status;
@@ -206,13 +269,60 @@ static int32_t put(struct audio_file *f, int64_t at, uint32_t *bytes, const void
 static int32_t d_AudioFileWriteBytes(struct audio_file *f, Boolean cache, int64_t at, uint32_t *bytes, const void *from) {
     (void)cache;
     if (!f || !bytes || !from) return ParamError;
+    if (f->movie) { /* it would not say where a packet ends */
+        *bytes = 0;
+        return NotSupported;
+    }
     return put(f, at, bytes, from);
 }
 DX_FN(AudioFileWriteBytes);
+/* Packets of any size, after those that are there. */
+static int32_t put_packets(struct audio_file *f, uint32_t bytes, const struct ca_packet *descriptions, int64_t first, uint32_t *packets, const uint8_t *from) {
+    enum { MOST = 1 << 28 }; /* the size of the tables has 32 bits */
+    struct sound_file *s = &f->sound;
+    const uint32_t want = *packets;
+    int32_t status = 0, said = 0;
+    *packets = 0;
+    if (first < 0 || first > s->packets) return BadPacket;
+    if (first < s->packets) return NotSupported; /* what comes after it would have to move */
+    if (want && !descriptions) return ParamError;
+    if (want > MOST - s->packets) return PositionError;
+    for (uint32_t i = 0; i < want; i++) {
+        const struct ca_packet *p = &descriptions[i];
+        if (p->start < 0 || p->start > bytes || !p->bytes || p->bytes > bytes - p->start || (p->frames && p->frames != AAC_FRAMES)) return ParamError;
+    }
+    if (first + want > f->room) {
+        const int64_t room = (first + want) * 2;
+        struct sound_place *more = realloc(s->places, (size_t)room * sizeof *more);
+        if (!more) return MemFull;
+        s->places = more;
+        f->room = room;
+    }
+    while (*packets < want && !status) {
+        const struct ca_packet *p = &descriptions[*packets];
+        uint32_t together = p->bytes, n = 1, done;
+        for (; *packets + n < want && p[n].start == p->start + together && p[n].bytes <= UINT32_MAX - together; n++) together += p[n].bytes;
+        const int64_t at = s->start + s->bytes;
+        status = sound_write(&f->source, at, together, from + p->start, &done);
+        if (at + done > f->reached) f->reached = at + done;
+        for (; n-- && p->bytes <= done; done -= p++->bytes, ++*packets) {
+            s->places[s->packets++] = (struct sound_place){s->start + s->bytes, p->bytes};
+            s->bytes += p->bytes;
+            if (p->bytes > s->largest) s->largest = p->bytes;
+        }
+    }
+    count_frames(f);
+    if (want) f->unsaid = true;
+    if (!f->deferred) said = say_sizes(f);
+    if (s->packets < first + *packets) *packets = s->packets > first ? (uint32_t)(s->packets - first) : 0; /* some made room for the tables */
+    return status ? status : said;
+}
 int32_t d_AudioFileWritePackets(struct audio_file *f, Boolean cache, uint32_t bytes, const struct ca_packet *descriptions, int64_t first, uint32_t *packets,
                                 const void *from) {
-    (void)cache; (void)descriptions; /* packets of PCM are all alike */
+    (void)cache;
     if (!f || !packets || !from) return ParamError;
+    if (f->movie) return put_packets(f, bytes, descriptions, first, packets, from);
+    /* packets of PCM are all alike */
     const uint32_t want = *packets, each = f->sound.largest;
     *packets = 0;
     if (!f->source.write) return NoPermission;
@@ -229,7 +339,36 @@ static int32_t set_layout(struct audio_file *f, const void *layout, uint32_t siz
     struct sound_header h;
     if (!f->made) return NotSupported;
     int32_t status = sound_header_make(&h, f->sound.type, &f->sound.format, layout, size, f->page);
-    return status ? status : put_header(f, &h);
+    return status || f->movie ? status : put_header(f, &h);
+}
+/* A decoder's cookie, whole or the configuration that is in it. */
+static int32_t set_cookie(struct audio_file *f, const uint8_t *cookie, uint32_t size) {
+    enum { STREAM = 3 };
+    struct sound_file *s = &f->sound;
+    struct aac_stream is;
+    if (!f->movie) return UnsupportedProperty;
+    if (size > UINT16_MAX || !aac_read_cookie(cookie, size, &is) || is.full_rate || is.rate != s->format.mSampleRate || is.channels != s->format.mChannelsPerFrame) return SoundFormatUnknown;
+    const bool whole = *cookie == STREAM;
+    if (!whole && size > AAC_LONGEST_CONFIG) return SoundFormatUnknown;
+    uint8_t *made = malloc(size + AAC_AROUND_CONFIG);
+    if (!made) return MemFull;
+    if (whole) memcpy(made, cookie, s->cookie_size = size);
+    else s->cookie_size = aac_cookie(cookie, size, AAC_PACKET_PER_CHANNEL * is.channels, 0, made);
+    free(s->cookie);
+    s->cookie = made;
+    return 0;
+}
+/* The frames that the encoder put before the sound and after it, which are
+ * said before the first packet or after the last. */
+struct packet_table { int64_t frames; int32_t before, after; };
+static int32_t set_table(struct audio_file *f, const struct packet_table *t) {
+    const int64_t all = f->sound.packets * AAC_FRAMES;
+    if (!f->movie) return UnsupportedProperty;
+    if (t->frames < 0 || t->before < 0 || t->after < 0 || (all && (t->frames > all || t->frames + t->before + t->after != all))) return ParamError;
+    f->sound.lead = t->before;
+    f->tail = t->after;
+    count_frames(f);
+    return 0;
 }
 
 /* ---- reading ------------------------------------------------------------------------- */
@@ -328,7 +467,6 @@ DX_FN(AudioFileReadBytes);
 
 struct frame_packet { int64_t frame, packet; uint32_t offset; };
 struct byte_packet { int64_t byte, packet; uint32_t offset, estimated; };
-struct packet_table { int64_t frames; int32_t before, after; };
 struct format_item { AudioStreamBasicDescription format; uint32_t layout; };
 union value {
     uint32_t number;
@@ -373,7 +511,8 @@ static int32_t property(const struct audio_file *f, uint32_t id, bool make, unio
     case FOURCC('b', 'c', 'n', 't'): v->large = s->bytes; break;
     case FOURCC('p', 'c', 'n', 't'): v->large = s->packets; break;
     case FOURCC('d', 'o', 'f', 'f'): v->large = s->start; break;
-    case FOURCC('p', 's', 'z', 'e'): case FOURCC('p', 'k', 'u', 'b'): v->number = s->largest; return 0;
+    case FOURCC('p', 's', 'z', 'e'): v->number = s->largest; return 0;
+    case FOURCC('p', 'k', 'u', 'b'): v->number = f->movie ? AAC_PACKET_PER_CHANNEL * s->format.mChannelsPerFrame : s->largest; return 0;
     case FOURCC('e', 'd', 'u', 'r'): v->real = seconds; break;
     case FOURCC('b', 'r', 'a', 't'):
         v->number = seconds > 0 ? (uint32_t)((double)s->bytes * 8 / seconds + 0.5) : 0;
@@ -431,7 +570,8 @@ int32_t d_AudioFileGetPropertyInfo(struct audio_file *f, uint32_t id, uint32_t *
     int32_t status = property(f, id, false, &v, &data, &n);
     if (status) return status;
     if (size) *size = n;
-    if (writable) *writable = f->source.write && ((id == FOURCC('c', 'm', 'a', 'p') && f->made) || id == FOURCC('d', 's', 'z', 'u'));
+    if (writable) *writable = f->source.write && ((id == FOURCC('c', 'm', 'a', 'p') && f->made) || id == FOURCC('d', 's', 'z', 'u') ||
+                                                  (f->movie && (id == FOURCC('m', 'g', 'i', 'c') || id == FOURCC('p', 'n', 'f', 'o'))));
     return 0;
 }
 DX_FN(AudioFileGetPropertyInfo);
@@ -449,13 +589,22 @@ int32_t d_AudioFileGetProperty(struct audio_file *f, uint32_t id, uint32_t *size
     return 0;
 }
 DX_FN(AudioFileGetProperty);
-static int32_t d_AudioFileSetProperty(struct audio_file *f, uint32_t id, uint32_t size, const void *data) {
+int32_t d_AudioFileSetProperty(struct audio_file *f, uint32_t id, uint32_t size, const void *data) {
     uint32_t number;
     double seconds;
+    struct packet_table table;
     if (!f || !data) return ParamError;
     if (id != FOURCC('u', 'a', 't', 'k') && !f->source.write) return NoPermission;
     if (id == FOURCC('c', 'm', 'a', 'p')) return set_layout(f, data, size);
-    if (id == FOURCC('r', 's', 'r', 'v')) return size == sizeof seconds ? 0 : BadSize; /* tables that PCM does not have */
+    if (id == FOURCC('m', 'g', 'i', 'c') || id == FOURCC('p', 'n', 'f', 'o')) {
+        if (id == FOURCC('p', 'n', 'f', 'o') && size != sizeof table) return BadSize;
+        if (id == FOURCC('p', 'n', 'f', 'o')) memcpy(&table, data, sizeof table);
+        const int32_t status = id == FOURCC('m', 'g', 'i', 'c') ? set_cookie(f, data, size) : set_table(f, &table);
+        if (status) return status;
+        f->unsaid = true;
+        return f->deferred ? 0 : say_sizes(f);
+    }
+    if (id == FOURCC('r', 's', 'r', 'v')) return size == sizeof seconds ? 0 : BadSize; /* tables that PCM does not have, and that go after the sound of the others */
     if (id != FOURCC('u', 'a', 't', 'k') && id != FOURCC('d', 's', 'z', 'u')) return UnsupportedProperty;
     if (size != sizeof number) return BadSize;
     memcpy(&number, data, sizeof number);
@@ -498,11 +647,15 @@ static const char *list_of(const struct kind *k, uint32_t id) {
     }
     return NULL;
 }
-/* The linear PCM that a type of file can be made with: how the samples are,
- * for however many channels at whatever rate. */
+/* What a type of file can be made with: how the samples are, for however many
+ * channels at whatever rate. */
 enum { MOST_FORMATS = 12 };
 static uint32_t formats_of(uint32_t type, AudioStreamBasicDescription formats[MOST_FORMATS]) {
     uint32_t n = 0;
+    if (sound_is_movie(type)) {
+        formats[n++] = (AudioStreamBasicDescription){.mFormatID = FOURCC('a', 'a', 'c', ' '), .mFramesPerPacket = AAC_FRAMES};
+        return n;
+    }
     for (uint32_t bits = 8; bits <= 64; bits += bits < 32 ? 8 : 32)
         for (uint32_t kind = 0; kind < 8; kind++) { /* the flags of real, high byte first and signed */
             AudioStreamBasicDescription f = {44100, kAudioFormatLinearPCM, kind | kAudioFormatFlagIsPacked, bits / 8, 1, bits / 8, 1, bits, 0};
@@ -532,7 +685,7 @@ static int32_t global(uint32_t id, uint32_t given, const void *of, bool make, un
         uint32_t both[2]; /* a type and a format */
         if (!of || given != sizeof both) return BadSize;
         memcpy(both, of, sizeof both);
-        n = both[1] == kAudioFormatLinearPCM ? formats_of(both[0], listed->formats) : 0;
+        n = both[1] == (sound_is_movie(both[0]) ? FOURCC('a', 'a', 'c', ' ') : kAudioFormatLinearPCM) ? formats_of(both[0], listed->formats) : 0;
         *size = n * (uint32_t)sizeof *listed->formats;
         return n ? 0 : SoundFormatUnknown;
     }

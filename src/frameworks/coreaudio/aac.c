@@ -378,12 +378,17 @@ void aac_reset(struct aac *a) {
     a->saved = FRAME_BITS * (int32_t)a->channels;
     for (uint32_t ch = 0; ch < a->channels; ch++) memset(a->channel[ch].before, 0, sizeof a->channel[ch].before);
 }
+enum { NONE = sizeof rates / sizeof *rates };
+static uint32_t index_of(double rate, uint32_t channels) {
+    uint32_t index = 0;
+    if (!channels || channels == 7 || channels > MAX_CHANNELS) return NONE;
+    while (index < NONE && rates[index].rate != rate) index++;
+    return index;
+}
 struct aac *aac_new(double rate, uint32_t channels, uint32_t bits_per_second) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
-    if (!channels || channels == 7 || channels > 8) return NULL;
-    uint32_t index = 0;
-    while (index < sizeof rates / sizeof *rates && rates[index].rate != rate) index++;
-    if (index == sizeof rates / sizeof *rates) return NULL;
+    const uint32_t index = index_of(rate, channels);
+    if (index == NONE) return NULL;
     struct aac *a = calloc(1, sizeof *a);
     if (!a) return NULL;
     pthread_once(&once, prepare);
@@ -401,8 +406,21 @@ struct aac *aac_new(double rate, uint32_t channels, uint32_t bits_per_second) {
     return a;
 }
 void aac_free(struct aac *a) { free(a); }
-void aac_config(const struct aac *a, uint8_t config[2]) {
-    uint32_t v = 2u << 11 | a->index << 7 | (a->channels == 8 ? 7 : a->channels) << 3;
+bool aac_config(double rate, uint32_t channels, uint8_t config[2]) {
+    const uint32_t index = index_of(rate, channels), v = 2u << 11 | index << 7 | (channels == 8 ? 7 : channels) << 3;
     config[0] = (uint8_t)(v >> 8);
     config[1] = (uint8_t)v;
+    return index != NONE;
+}
+uint32_t aac_cookie(const uint8_t *config, uint32_t size, uint32_t largest, uint32_t r, uint8_t *cookie) {
+    const uint8_t before[] = {
+        3, 0x80, 0x80, 0x80, (uint8_t)(32 + size), 0, 0, 0,
+        4, 0x80, 0x80, 0x80, (uint8_t)(18 + size), 0x40, 0x15, (uint8_t)(largest >> 16), (uint8_t)(largest >> 8), (uint8_t)largest,
+        (uint8_t)(r >> 24), (uint8_t)(r >> 16), (uint8_t)(r >> 8), (uint8_t)r, (uint8_t)(r >> 24), (uint8_t)(r >> 16), (uint8_t)(r >> 8), (uint8_t)r,
+        5, 0x80, 0x80, 0x80, (uint8_t)size,
+    }, after[] = {6, 0x80, 0x80, 0x80, 1, 2};
+    memcpy(cookie, before, sizeof before);
+    memcpy(cookie + sizeof before, config, size);
+    memcpy(cookie + sizeof before + size, after, sizeof after);
+    return (uint32_t)(sizeof before + size + sizeof after);
 }

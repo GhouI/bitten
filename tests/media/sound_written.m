@@ -610,7 +610,7 @@ static void refused(void) {
         CHECK(creates(url, others[i].type, format_of(others[i]), kAudioFileFlags_EraseFile) == kAudioFileUnsupportedDataFormatError);
         KEPT();
     }
-    CHECK(creates(url, 'm4af', good, kAudioFileFlags_EraseFile) == kAudioFileUnsupportedFileTypeError && creates(url, 'none', good, kAudioFileFlags_EraseFile) == kAudioFileUnsupportedFileTypeError);
+    CHECK(creates(url, 'm4af', good, kAudioFileFlags_EraseFile) == kAudioFileUnsupportedDataFormatError && creates(url, 'none', good, kAudioFileFlags_EraseFile) == kAudioFileUnsupportedFileTypeError);
     KEPT();
     CHECK(creates([NSURL fileURLWithPath:folder], 'WAVE', good, kAudioFileFlags_EraseFile) && creates([NSURL fileURLWithPath:@"/dev/null"], 'WAVE', good, kAudioFileFlags_EraseFile));
     CHECK(creates([url URLByAppendingPathComponent:@"in"], 'WAVE', good, 0) == kAudioFileFileNotFoundError && creates([place() URLByAppendingPathComponent:@"in"], 'WAVE', good, 0) == kAudioFileFileNotFoundError);
@@ -666,7 +666,7 @@ static void kinds(void) {
         CHECK(found);
         free(all);
     }
-    const AudioFileTypeAndFormatID coded = {'m4af', 'aac '};
+    const AudioFileTypeAndFormatID coded = {'WAVE', 'aac '};
     CHECK(AudioFileGetGlobalInfoSize(kAudioFileGlobalInfo_AvailableStreamDescriptionsForFormat, sizeof coded, &coded, &size) == kAudioFileUnsupportedDataFormatError);
 }
 

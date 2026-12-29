@@ -1,6 +1,7 @@
 /* What is in a file of sound, for AudioFile (audio_file.c): linear PCM in a
  * WAVE, AIFF, AIFF-C or CAF file, or AAC-LC in an MPEG-4 or QuickTime file or
- * an ADTS stream. Those of PCM are written too (sound_write.c). */
+ * an ADTS stream. Those of PCM are written too (sound_write.c), and MPEG-4
+ * files (sound_movie.c). */
 #ifndef BITTEN_SOUND_FILE_H
 #define BITTEN_SOUND_FILE_H
 #include "coreaudio.h"
@@ -56,4 +57,11 @@ int32_t sound_write(const struct sound_source *to, int64_t at, uint32_t bytes, c
  * and says how many there are, when they are the last in the file. */
 bool sound_has_room(const struct sound_file *f, int64_t bytes);
 int32_t sound_write_sizes(const struct sound_source *to, const struct sound_file *f);
+
+/* sound_movie.c: MPEG-4 files, whose samples are packets of AAC. The tables go
+ * after them, and are allocated; NULL without the memory. */
+bool sound_is_movie(uint32_t type);
+void sound_movie_header(struct sound_header *h, uint32_t type, bool page);
+uint8_t *sound_movie_tables(const struct sound_file *f, uint32_t *size);
+int32_t sound_movie_write_size(const struct sound_source *to, const struct sound_file *f);
 #endif
