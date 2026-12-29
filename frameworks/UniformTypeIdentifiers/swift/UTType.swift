@@ -227,6 +227,9 @@ internal enum _UTTable {
     _UTEntry("public.audio", ["public.audiovisual-content"], [], ["audio/*"], "audio"),
     _UTEntry("public.mp3", ["public.audio"], ["mp3"], ["audio/mpeg"], "MP3 audio"),
     _UTEntry("com.microsoft.waveform-audio", ["public.audio"], ["wav"], ["audio/wav"], "WAVE audio"),
+    _UTEntry("public.aiff-audio", ["public.audio"], ["aiff", "aif"], ["audio/aiff", "audio/x-aiff"], "AIFF audio"),
+    _UTEntry("public.aifc-audio", ["public.aiff-audio"], ["aifc"], [], "AIFF-C audio"),
+    _UTEntry("com.apple.coreaudio-format", ["public.audio"], ["caf"], ["audio/x-caf"], "CAF audio"),
     _UTEntry("public.movie", ["public.audiovisual-content"], [], ["video/*"], "movie"),
     _UTEntry("public.mpeg-4", ["public.movie"], ["mp4"], ["video/mp4"], "MPEG-4 movie"),
     _UTEntry("com.apple.quicktime-movie", ["public.movie"], ["mov"], ["video/quicktime"], "QuickTime movie"),
@@ -390,6 +393,7 @@ extension UTType {
   public static var audio: UTType { return UTType(_id: "public.audio") }
   public static var mp3: UTType { return UTType(_id: "public.mp3") }
   public static var wav: UTType { return UTType(_id: "com.microsoft.waveform-audio") }
+  public static var aiff: UTType { return UTType(_id: "public.aiff-audio") }
   public static var movie: UTType { return UTType(_id: "public.movie") }
   public static var mpeg4Movie: UTType { return UTType(_id: "public.mpeg-4") }
   public static var quickTimeMovie: UTType { return UTType(_id: "com.apple.quicktime-movie") }

@@ -69,7 +69,7 @@ static void made(NSData *file, NSString *path) {
     CHECK([NSSound canInitWithPasteboard:board] && [[NSSound alloc] initWithPasteboard:board].duration == 0.3);
     [board clearContents];
     CHECK([board writeObjects:@[ sound ]] && [[NSSound alloc] initWithPasteboard:board].duration == 0.3);
-    CHECK([NSSound.soundUnfilteredTypes containsObject:@"com.microsoft.waveform-audio"]);
+    CHECK([NSSound.soundUnfilteredTypes containsObject:@"com.microsoft.waveform-audio"] && [NSSound.soundUnfilteredTypes containsObject:@"public.aiff-audio"]);
 }
 
 static void names(NSData *file, NSString *folder) {
@@ -85,6 +85,10 @@ static void names(NSData *file, NSString *folder) {
     NSSound *sound = [[NSSound alloc] initWithData:file];
     CHECK(![sound setName:@"Ours"] && !sound.name && [sound setName:@"Mine"] && [NSSound soundNamed:@"Mine"] == sound);
     CHECK([sound setName:@"Other"] && ![NSSound soundNamed:@"Mine"] && [NSSound soundNamed:@"Other"] == sound && [sound setName:nil] && ![NSSound soundNamed:@"Other"]);
+    /* An AIFF file, as most that come with programs are: 0.25 s of one channel at 8000 Hz. */
+    NSMutableData *other = [NSMutableData dataWithBytes:"FORM\0\0\x07\376AIFFCOMM\0\0\0\x12\0\1\0\0\x07\xd0\0\x08\x40\x0b\xfa\0\0\0\0\0\0\0SSND\0\0\x07\xd8\0\0\0\0\0\0\0\0" length:54];
+    [other increaseLengthBy:2000];
+    CHECK([other writeToFile:[sounds stringByAppendingPathComponent:@"Theirs.aiff"] atomically:NO] && [NSSound soundNamed:@"Theirs"].duration == 0.25);
     /* The names that every Mac has, though not its files. */
     CHECK([NSSound soundNamed:@"Glass"].duration > 0.1 && [NSSound soundNamed:@"Glass"] == [NSSound soundNamed:@"Glass"]);
 }

@@ -8909,3 +8909,15 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   out frames of PCM is not looked at, and markers, loops and texts are not read.
   Rates are kept as fractions, but sound servers take whole ones. Files are not
   written.
+
+## 2026-12-29: What plays AIFF and CAF files is listened to (PR: aiff-caf-heard)
+
+- `check-heard` plays 16 and 24-bit AIFF, AIFF-C and CAF files of either byte
+  order through AVAudioPlayer, an AudioQueue, NSSound and system sounds, and
+  each frame arrives. Its checks of NSSound and system sounds were written
+  before but never run; they are now, for WAVE, AAC, six channels, the alert,
+  loops, volume, another place and a pause.
+- `NSSound.soundUnfilteredTypes`, `AVURLAsset.audiovisualTypes` and its MIME
+  types name AIFF, AIFF-C and CAF. Uniform types know their extensions, and
+  Swift has `UTType.aiff`. CoreServices' table, which is generated, had missed
+  `com.apple.internet-location` too.
