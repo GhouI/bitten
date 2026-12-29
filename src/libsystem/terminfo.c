@@ -50,6 +50,9 @@ static void after(void) {
     if (speed) d_ospeed = *speed;
 }
 
+/* ncurses has started or changed a terminal by itself. */
+void dx_terminfo_changed(void) { after(); }
+
 #define TERM_FN(ret, name, params, args, missing)                            \
     static ret d_##name params {                                             \
         ret(*fn) params = host(#name);                                       \

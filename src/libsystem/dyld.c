@@ -3,8 +3,10 @@
 #include <limits.h>
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "../frameworks/hostlib/hostlib.h"
 #include "dx.h"
 #include "macho.h"
 
@@ -90,7 +92,20 @@ DX_FN(__isPlatformVersionAtLeast);
 #define D_RTLD_MAIN_ONLY ((void *)-5)
 static __thread char dl_error[512];
 static __thread int dl_error_set;
-static char shim_handle; /* stands for "a library provided by bitten" */
+
+/* Handles of libraries that bitten provides without a file: one for each
+ * path, whose symbols the host's copy may have (hostlib.h). */
+static struct shim { char *path; } shims[256];
+static struct shim *shim_for(const char *path) {
+    for (struct shim *s = shims; s < shims + 255; s++) {
+        if (!s->path) s->path = strdup(path);
+        if (!strcmp(s->path, path)) return s;
+    }
+    return &shims[255]; /* any other */
+}
+static struct shim *is_shim(const void *handle) {
+    return (const struct shim *)handle >= shims && (const struct shim *)handle < shims + 256 ? (struct shim *)handle : NULL;
+}
 
 /* The libraries of /usr/lib a program can name without a directory. Any
  * other bare name nobody has is an error, so that programs which try one
@@ -155,12 +170,13 @@ static void *d_dlopen(const char *path, int mode) {
         img = dx_load_image(found, 0, __builtin_return_address(0));
         if (img) dx_run_initializers();
     }
+    /* System libraries and frameworks are implemented inside bitten. */
+    struct shim *shim = !img && !there && system_library(path) ? shim_for(path) : NULL;
     pthread_mutex_unlock(&dl_lock);
     if (img) return (char *)img + ((mode & D_RTLD_FIRST) != 0);
-    /* System libraries and frameworks are implemented inside bitten. */
-    if (!there && system_library(path)) {
+    if (shim) {
         dx_log(1, "dlopen(%s) -> built-in shims", path);
-        return &shim_handle;
+        return shim;
     }
     snprintf(dl_error, sizeof dl_error, "dlopen(%s): image not found", path);
     dl_error_set = 1;
@@ -176,8 +192,12 @@ static void *d_dlsym(void *handle, const char *symbol) {
     dl_error_set = 0;
     if (handle == D_RTLD_NEXT || handle == D_RTLD_SELF)
         r = dx_lookup_from(__builtin_return_address(0), handle == D_RTLD_NEXT, name);
-    else if (handle == D_RTLD_DEFAULT || handle == D_RTLD_MAIN_ONLY || handle == &shim_handle || !handle)
+    else if (handle == D_RTLD_DEFAULT || handle == D_RTLD_MAIN_ONLY || !handle)
         r = dx_global_lookup(name);
+    else if (is_shim(handle)) {
+        r = dx_global_lookup(name);
+        if (!r && is_shim(handle)->path) r = dx_host_library_symbol(is_shim(handle)->path, name);
+    }
     else {
         int first = (uintptr_t)handle & 1;
         struct dx_image *img = (void *)((char *)handle - first);

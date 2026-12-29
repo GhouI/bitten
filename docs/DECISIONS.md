@@ -258,3 +258,15 @@ in the processor. `BITTEN_METAL_DEBUG=1` says what each device lacks.
 validation layer (`BITTEN_VULKAN_VALIDATE=1`). Mesa's driver for the
 processor, lavapipe, is enough for that. Its speed says nothing of a card's.
 `tests/metal/card.sh` checks and times a real card.
+
+### Open source libraries macOS ships are the host's copy
+ICU, expat, ncurses with panel, libedit and CUPS are the same source on both
+systems, so a program's imports bind straight to the host's library
+(`src/frameworks/hostlib`). That is right only where the structures are the
+same too. Compared by their headers and by what programs do with them, these are not,
+and have a wrapper in between: ncurses' `cchar_t` (the host's carries a colour
+pair more), its mouse masks (64 bits and six per button against 32 and five),
+and every call that takes one of Darwin's `FILE`s. Names known to differ are
+listed in `hostlib.c` and never bound, so a program that needs one is told its
+name instead of being handed the wrong layout. A host without the library
+costs the program that library, not its start.

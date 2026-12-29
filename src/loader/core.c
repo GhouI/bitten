@@ -8,6 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "../frameworks/hostlib/hostlib.h"
 #include "dx.h"
 
 int dx_verbose;
@@ -193,6 +194,8 @@ static void usage(void) {
           "  --check          load and bind only; print dependencies and every\n"
           "                   import bitten cannot satisfy, then exit\n"
           "  --list-exports   print the Darwin symbols bitten implements\n"
+          "  --host-symbols   of the lines \"library symbol\" on standard input,\n"
+          "                   print those the host's own libraries answer\n"
           "\n"
           "environment:\n"
           "  BITTEN_DEBUG=1|2  loader diagnostics\n"
@@ -226,6 +229,11 @@ int main(int argc, char **argv, char **envp) {
         else if (!strcmp(argv[i], "--argv0") && i + 1 < argc) argv0 = argv[++i];
         else if (!strcmp(argv[i], "--list-exports")) {
             dx_registry_each(list_cb, NULL);
+            return 0;
+        } else if (!strcmp(argv[i], "--host-symbols")) {
+            char library[256], symbol[1024];
+            while (scanf("%255s %1023s", library, symbol) == 2)
+                if (dx_host_library_symbol(library, symbol)) printf("%s %s\n", library, symbol);
             return 0;
         } else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
             usage();
