@@ -2,6 +2,8 @@
 #include <dirent.h>
 #include <sys/mount.h>
 #include <pwd.h>
+#include <grp.h>
+#include <pwd.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -18,6 +20,11 @@ NSFileAttributeKey const NSFileCreationDate = @"NSFileCreationDate";
 NSFileAttributeKey const NSFilePosixPermissions = @"NSFilePosixPermissions";
 NSFileAttributeKey const NSFileOwnerAccountID = @"NSFileOwnerAccountID";
 NSFileAttributeKey const NSFileGroupOwnerAccountID = @"NSFileGroupOwnerAccountID";
+NSFileAttributeKey const NSFileOwnerAccountName = @"NSFileOwnerAccountName";
+NSFileAttributeKey const NSFileGroupOwnerAccountName = @"NSFileGroupOwnerAccountName";
+NSFileAttributeKey const NSFileImmutable = @"NSFileImmutable";
+NSFileAttributeKey const NSFileAppendOnly = @"NSFileAppendOnly";
+NSFileAttributeKey const NSFileReferenceCount = @"NSFileReferenceCount";
 NSFileAttributeKey const NSFileSystemSize = @"NSFileSystemSize";
 NSFileAttributeKey const NSFileSystemFreeSize = @"NSFileSystemFreeSize";
 NSFileAttributeKey const NSFileSystemNodes = @"NSFileSystemNodes";
@@ -440,12 +447,20 @@ static const char *FS(NSString *path) { return path.fileSystemRepresentation; }
                    : NSFileTypeUnknown;
     NSTimeInterval m = (NSTimeInterval)st.st_mtimespec.tv_sec + (NSTimeInterval)st.st_mtimespec.tv_nsec / 1e9;
     NSTimeInterval b = (NSTimeInterval)st.st_birthtimespec.tv_sec + (NSTimeInterval)st.st_birthtimespec.tv_nsec / 1e9;
-    return @{NSFileSystemNumber: @((unsigned long long)st.st_dev), NSFileSystemFileNumber: @((unsigned long long)st.st_ino),
+    struct passwd *owner = getpwuid(st.st_uid);
+    struct group *group = getgrgid(st.st_gid);
+    NSMutableDictionary *names = [NSMutableDictionary dictionary];
+    if (owner) names[NSFileOwnerAccountName] = @(owner->pw_name);
+    if (group) names[NSFileGroupOwnerAccountName] = @(group->gr_name);
+    [names addEntriesFromDictionary:
+           @{NSFileSystemNumber: @((unsigned long long)st.st_dev), NSFileSystemFileNumber: @((unsigned long long)st.st_ino),
              NSFileSize: @((unsigned long long)st.st_size), NSFileType: type,
              NSFileModificationDate: [NSDate dateWithTimeIntervalSince1970:m],
              NSFileCreationDate: [NSDate dateWithTimeIntervalSince1970:b],
              NSFilePosixPermissions: @((unsigned)(st.st_mode & 07777)),
-             NSFileOwnerAccountID: @(st.st_uid), NSFileGroupOwnerAccountID: @(st.st_gid)};
+             NSFileReferenceCount: @((unsigned long long)st.st_nlink), NSFileExtensionHidden: @NO,
+             NSFileOwnerAccountID: @(st.st_uid), NSFileGroupOwnerAccountID: @(st.st_gid)}];
+    return names;
 }
 /* Permissions, owner and dates; other attributes have no equivalent here. */
 - (BOOL)setAttributes:(NSDictionary<NSFileAttributeKey, id> *)attributes ofItemAtPath:(NSString *)path

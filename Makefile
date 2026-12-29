@@ -165,8 +165,11 @@ $(APPKIT): $(APPKIT_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
 # NAME.framework/Versions/A/NAME. QuartzCore's Swift overlay
 # (frameworks/QuartzCore/swift) is with the Swift libraries above Foundation.
 # MEDIA_FWS are the ones tests/media links.
-MEDIA_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLookUI QuickLookThumbnailing Quartz MediaPlayer AVFoundation StoreKit JavaScriptCore ScriptingBridge
-OBJC_FWS := UserNotifications Metal QuartzCore $(MEDIA_FWS)
+MEDIA_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLookUI QuickLookThumbnailing Quartz MediaPlayer AVFoundation StoreKit JavaScriptCore ScriptingBridge \
+             CoreAudioKit CoreML Vision CoreWLAN
+# SERVICE_FWS are the ones tests/services links.
+SERVICE_FWS := LocalAuthentication SecurityInterface
+OBJC_FWS := UserNotifications Metal QuartzCore $(MEDIA_FWS) $(SERVICE_FWS)
 objc_fw_lib = $(FW_ROOT)/System/Library/Frameworks/$(1).framework/Versions/A/$(1)
 USERNOTIFICATIONS := $(call objc_fw_lib,UserNotifications)
 METAL := $(call objc_fw_lib,Metal)
@@ -175,9 +178,11 @@ QUARTZCORE := $(call objc_fw_lib,QuartzCore)
 OBJC_FW_DEPS_Metal := $(wildcard src/frameworks/metal/render.h tools/metal/*.h)
 # What else one links (WebKit's views are AppKit views).
 OBJC_FW_EXTRA_WebKit = $(APPKIT)
+OBJC_FW_EXTRA_CoreAudioKit = $(APPKIT)
 OBJC_FW_EXTRA_QuickLookUI = $(APPKIT)
 OBJC_FW_EXTRA_QuickLookThumbnailing = $(APPKIT)
 OBJC_FW_EXTRA_MediaPlayer = $(APPKIT)
+OBJC_FW_EXTRA_SecurityInterface = $(APPKIT)
 OBJC_FW_EXTRA_AVFoundation = $(call objc_fw_lib,AVFAudio) $(call objc_fw_lib,QuartzCore)
 # AVFoundation is also how programs link the audio classes.
 OBJC_FW_FLAGS_AVFoundation = -reexport_library $(call objc_fw_lib,AVFAudio)
@@ -219,11 +224,12 @@ $(BUILD)/tests/metal/compiled: $(BUILD)/tests/metal/compiled.metallib
 # ---- Objective-C test programs -------------------------------------------------
 # tests/DIR/*.m against the SDK headers in sdk/include, linked with Foundation
 # and OBJC_TEST_LIBS_DIR.
-OBJC_TESTS := foundation appkit usernotifications quartzcore metal media
+OBJC_TESTS := foundation appkit usernotifications quartzcore metal media services
 OBJC_TEST_LIBS_appkit := $(APPKIT)
 OBJC_TEST_LIBS_usernotifications := $(USERNOTIFICATIONS)
 OBJC_TEST_LIBS_quartzcore := $(QUARTZCORE) $(APPKIT)
 OBJC_TEST_LIBS_metal := $(METAL)
+OBJC_TEST_LIBS_services := $(APPKIT) $(foreach f,$(SERVICE_FWS),$(call objc_fw_lib,$(f)))
 OBJC_TEST_LIBS_media := $(APPKIT) $(QUARTZCORE) $(foreach f,$(MEDIA_FWS),$(call objc_fw_lib,$(f)))
 # Quartz and AVFoundation pass on other frameworks, which the linker looks up.
 OBJC_TEST_FLAGS_media := -syslibroot $(FW_ROOT)
@@ -458,8 +464,9 @@ $(APPKIT): $(APPKIT_SWIFT_OBJ)
 # built after it (overlays/ is built before): frameworks/NAME/swift/*.swift
 # as module NAME into /usr/lib/swift/libswiftNAME.dylib, for macOS 14 like
 # Foundation. LATE_SWIFT_LIBS_NAME: what else it links.
-LATE_SWIFT := QuartzCore UniformTypeIdentifiers
+LATE_SWIFT := QuartzCore UniformTypeIdentifiers WebKit
 LATE_SWIFT_LIBS_QuartzCore := $(QUARTZCORE)
+LATE_SWIFT_LIBS_WebKit = $(call objc_fw_lib,WebKit) $(APPKIT)
 late_swift_lib = $(FW_ROOT)/usr/lib/swift/libswift$(1).dylib
 LATE_SWIFT_DYLIBS := $(if $(HAVE_SWIFT),$(foreach l,$(LATE_SWIFT),$(call late_swift_lib,$(l))))
 FRAMEWORKS += $(LATE_SWIFT_DYLIBS)
@@ -521,6 +528,9 @@ SWIFT_FW_MACOS_SwiftUI := 14.0
 # AppIntents uses LocalizedStringResource and UTType (macOS 13 and up).
 SWIFT_FW_MACOS_AppIntents := 14.0
 SWIFT_FW_MACOS_Charts := 14.0
+# CryptoKit's Secure Enclave keys take an LAContext.
+SWIFT_FW_EXTRA_CryptoKit = $(call objc_fw_lib,LocalAuthentication)
+SWIFT_FW_MACOS_VisionKit := 14.0
 # Libraries besides frameworks a Swift framework links (the late Swift ones).
 SWIFT_FW_EXTRA_AppIntents = $(call late_swift_lib,UniformTypeIdentifiers)
 swift_fw_macos  = $(or $(SWIFT_FW_MACOS_$(1)),11.0)
@@ -565,7 +575,7 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 # macOS 14) are hidden from older targets by $ld$hide directives.
 SWLIB_MACOS_14 := appintents attrbehaviour attributed calendar charts \
                   coregraphics darwin formatstyle formatters listformatter \
-                  localized locbehaviour network obsbehaviour packs photosui \
+                  livetext localized locbehaviour network obsbehaviour packs photosui \
                   regressions swiftui swiftuigaps swiftuimore swiftuireg uttype \
                   xexistential xml
 SWLIB_MACOS_15 := conc2behaviour langbehaviour
@@ -584,6 +594,7 @@ SWLIB_LIBS_charts := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call
 SWLIB_LIBS_coretext := $(FOUNDATION)
 SWLIB_LIBS_cryptokit := $(FOUNDATION) $(call swift_fw_lib,CryptoKit)
 SWLIB_LIBS_handoff := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Observation)
+SWLIB_LIBS_livetext := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call swift_fw_lib,Accessibility) $(call swift_fw_lib,VisionKit) $(LIBCONCURRENCY)
 SWLIB_LIBS_locobs := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Observation)
 SWLIB_LIBS_network := $(FOUNDATION) $(call swift_fw_lib,Network)
 SWLIB_LIBS_obsbehaviour := $(call overlay_lib,Observation)
@@ -595,6 +606,7 @@ SWLIB_LIBS_swiftuigaps := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuimore := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuireg := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_uttype := $(FOUNDATION) $(call late_swift_lib,UniformTypeIdentifiers)
+SWLIB_LIBS_webkit := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call objc_fw_lib,WebKit) $(call late_swift_lib,WebKit) $(LIBCONCURRENCY)
 swlib_libs = $(if $(filter $(1),$(SWLIB_BELOW_FOUNDATION)),,$(or $(SWLIB_LIBS_$(1)),$(FOUNDATION) $(FOUNDATION_COMBINE)))
 $(BUILD)/tests/swiftlib/%: tests/swiftlib/%.swift tests/swiftlib/%.c $(LIBSWIFTCORE) $(OVERLAY_LIBS) tests/include/darwin.h $$(call swlib_libs,$$*)
 	@mkdir -p $(dir $@)

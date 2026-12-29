@@ -222,6 +222,8 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
     if (!objc_getAssociatedObject(self, &kShown)) {
         objc_setAssociatedObject(self, &kShown, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         NSView *first = self.firstResponder == self ? self.initialFirstResponder : nil;
+        /* With none set, a content view that takes the keyboard. */
+        if (self.firstResponder == self && !first && self.contentView.acceptsFirstResponder) first = self.contentView;
         if (first) [self makeFirstResponder:first];
     }
     [self _bn_occlusionChanged];
@@ -232,7 +234,7 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
         bn_debug_callers();
     }
     [self orderFront:sender];
-    [self _bn_becomeKey];
+    if (self.canBecomeKeyWindow) [self _bn_becomeKey]; /* a list of completions, say, leaves the keyboard where it is */
 }
 /* Key-window changes, as AppKit makes them: the window losing key status
  * hears resignKeyWindow, its delegate's windowDidResignKey: and the
@@ -291,13 +293,13 @@ static const char kMainKey;
     [[NSNotificationCenter defaultCenter] postNotification:n];
     if (self.canBecomeMainWindow) [self _bn_becomeMain];
 }
-/* A key window that goes away passes key status to the frontmost titled
- * window left (the main window, usually). */
+/* A key window that goes away passes key status to the frontmost window
+ * left that takes it (the main window, usually). */
 - (void)_bn_passKeyOn {
     if (!_key) return;
     [self _bn_resignKey];
     for (NSWindow *w in [bn_all_windows reverseObjectEnumerator])
-        if (w != self && w->_visible && (w->_styleMask & NSWindowStyleMaskTitled)) {
+        if (w != self && w->_visible && (w->_styleMask & NSWindowStyleMaskTitled) && w.canBecomeKeyWindow) {
             [w _bn_becomeKey];
             break;
         }

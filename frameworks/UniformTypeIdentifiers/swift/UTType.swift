@@ -299,6 +299,7 @@ extension UTType {
   public static var aliasFile: UTType { return UTType(_id: "com.apple.alias-file") }
   public static var url: UTType { return UTType(_id: "public.url") }
   public static var fileURL: UTType { return UTType(_id: "public.file-url") }
+  public static var internetLocation: UTType { return UTType(_id: "com.apple.internet-location") }
   public static var internetShortcut: UTType { return UTType(_id: "com.microsoft.internet-shortcut") }
   public static var executable: UTType { return UTType(_id: "public.executable") }
   public static var unixExecutable: UTType { return UTType(_id: "public.unix-executable") }
