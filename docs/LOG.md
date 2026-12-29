@@ -9030,3 +9030,28 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   cannot be written over. The tables come after the sound, for `AudioFileOptimize`
   too. The program's format cannot change once frames were given. No AAC in CAF
   files or ADTS streams, no HE-AAC, no texts or pictures. Not compared with a Mac.
+
+## 2026-12-29: AVAssetWriter writes .m4a files (PR: writer-m4a)
+
+- `AVAssetWriter` makes `.m4a` files of one input of sound, encoded as AAC-LC
+  through ExtAudioFile: the rates and channels that has, from linear PCM in any
+  form, with the settings for bits per second that AVAudioFile takes.
+- The file is as long as the session. Samples before its start and after its end
+  are left out to the frame, trimmed ones too, also when the end is said after
+  they were given. Where the times leave a gap there is silence (see
+  DECISIONS.md); a gap of more than a day is an error.
+- A writer that fails keeps what it had encoded as a whole file and says why:
+  `AVErrorDiskFull`, or the CoreAudio error under its own. One that is cancelled,
+  or was given nothing in its session, leaves no file.
+- `canApplyOutputSettings:` is NO for pictures and PCM in `.m4a`, which macOS
+  does not put there, and for AAC of a rate or channels that it does not have.
+  Apple Lossless and samples that are to be passed on as they are still fail
+  when writing starts.
+- The AAC encoder is quick about silence, with the same packets as before: an
+  hour of it takes seconds and not more than a minute.
+- Tests: `tests/media/asset_writer_aac`; `check-sound-files` takes its files apart
+  too, and has ffmpeg decode them where there is one. WAVE files are the same as
+  before to the byte.
+- Known: AAC packets are not passed on as they are. No sound in `.mp4` or `.mov`,
+  no texts or pictures, no fragments, and the tables come last whatever
+  `shouldOptimizeForNetworkUse` says. Not compared with a Mac.

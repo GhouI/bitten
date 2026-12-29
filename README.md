@@ -79,8 +79,8 @@ on its own.
    AVFoundation and NSSound read WAVE, AIFF, CAF, MPEG-4 and AAC files with
    uncompressed sound or AAC-LC, but no other compressed sound (AudioToolbox
    and AVFAudio write the first three, uncompressed only, and AAC-LC into
-   MPEG-4), and nothing decodes video (programs that bring their own decoders
-   are fine), Vision's requests fail, and Bluetooth, game controllers and
+   MPEG-4; AVAssetWriter writes WAVE, and AAC-LC in `.m4a`), and nothing
+   decodes video (programs that bring their own decoders are fine), Vision's requests fail, and Bluetooth, game controllers and
    cameras are never found. Windows, events and
    accessibility are known for the program itself only.
 3. **A JavaScript engine** behind JavaScriptCore and WebKit. Scripts do not

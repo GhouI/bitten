@@ -1,5 +1,5 @@
 /* Tracks, and reading and writing them. What can be written is linear PCM in
- * WAVE files, and AAC-LC can be read too; there are no video codecs. */
+ * WAVE files and AAC-LC in .m4a files; there are no video codecs. */
 #import <CoreMedia/CoreMedia.h>
 #import <Foundation/Foundation.h>
 
@@ -11,7 +11,7 @@ extern AVFileType const AVFileTypeQuickTimeMovie, AVFileTypeMPEG4, AVFileTypeApp
 extern NSString *const AVMediaCharacteristicVisual, *const AVMediaCharacteristicAudible, *const AVMediaCharacteristicLegible;
 extern NSString *const AVVideoCompressionPropertiesKey, *const AVVideoAverageBitRateKey, *const AVVideoQualityKey,
     *const AVVideoMaxKeyFrameIntervalKey, *const AVVideoProfileLevelKey;
-enum { AVErrorFileAlreadyExists = -11823, AVErrorEncoderNotFound = -11834, AVErrorOperationNotAllowed = -11862 };
+enum { AVErrorDiskFull = -11807, AVErrorFileAlreadyExists = -11823, AVErrorEncoderNotFound = -11834, AVErrorOperationNotAllowed = -11862 };
 
 @class AVAsset, AVMetadataItem;
 @interface AVAssetTrack : NSObject <NSCopying>

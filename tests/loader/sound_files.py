@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The files of sound that tests/media/sound_written makes hold the samples they were given, by decoders that are not ours:
 Python's own for WAVE and AIFF files of integers, and ffmpeg for all of them where it is installed. Those of AAC that
-tests/media/aac_written makes say where their packets are and what is heard of them, and ffmpeg decodes them to the same sound."""
+tests/media/aac_written and asset_writer_aac make say where their packets are and what is heard of them, and ffmpeg decodes them to the same sound."""
 import array
 import math
 import re
@@ -103,7 +103,7 @@ def main():
     other = shutil.which("ffmpeg")
     count = {"python": 0, "ffmpeg": 0}
     with tempfile.TemporaryDirectory() as folder:
-        for test in "sound_written", "aac_written":
+        for test in "sound_written", "aac_written", "asset_writer_aac":
             subprocess.run([mrun, mrun.parent / "tests/media" / test, "write", folder], check=True, timeout=60)
         for path in sorted(p for p in Path(folder).iterdir() if p.suffix != ".raw"):
             samples = Path(f"{path}.raw").read_bytes()

@@ -61,8 +61,7 @@ static OSStatus give(AudioConverterRef converter, UInt32 *packets, AudioBufferLi
     once->frames = 0;
     return 0;
 }
-/* Frames that an attachment says are not to be heard. */
-static UInt32 trimmed(CMSampleBufferRef samples, CFStringRef key, double rate) {
+UInt32 BNTrimmedFrames(CMSampleBufferRef samples, CFStringRef key, double rate) {
     CFDictionaryRef length = CMGetAttachment(samples, key, NULL);
     CMTime time = length ? CMTimeMakeFromDictionary(length) : kCMTimeZero;
     return CMTIME_IS_NUMERIC(time) && time.value > 0 ? (UInt32)(CMTimeGetSeconds(time) * rate + 0.5) : 0;
@@ -92,8 +91,8 @@ CMSampleBufferRef BNConvertSamples(AudioConverterRef converter, CMSampleBufferRe
     CMSampleBufferRef made = NULL;
     CMFormatDescriptionRef format = NULL;
     OSStatus status = AudioConverterFillComplexBuffer(converter, give, &once, &frames, out, NULL);
-    UInt32 early = trimmed(from, kCMSampleBufferAttachmentKey_TrimDurationAtStart, to->mSampleRate);
-    UInt32 late = trimmed(from, kCMSampleBufferAttachmentKey_TrimDurationAtEnd, to->mSampleRate);
+    UInt32 early = BNTrimmedFrames(from, kCMSampleBufferAttachmentKey_TrimDurationAtStart, to->mSampleRate);
+    UInt32 late = BNTrimmedFrames(from, kCMSampleBufferAttachmentKey_TrimDurationAtEnd, to->mSampleRate);
     CMTime start = CMSampleBufferGetPresentationTimeStamp(from);
     if (early) start = CMTimeAdd(start, CMTimeMakeFromDictionary(CMGetAttachment(from, kCMSampleBufferAttachmentKey_TrimDurationAtStart, NULL)));
     frames = frames > (uint64_t)early + late ? frames - early - late : 0;
