@@ -1,4 +1,4 @@
-/* AVFAudio: formats, PCM buffers, files that are read and written, players of them, and the
+/* AVFAudio: formats, buffers, converters, files that are read and written, players of them, and the
  * engine, whose player, source and mixer nodes are heard or rendered into buffers. There are
  * no effects, and nothing to record from. */
 #ifndef BITTEN_AVFAUDIO_H
@@ -54,7 +54,8 @@ extern NSNotificationName const AVAudioEngineConfigurationChangeNotification;
 @property (readonly) const AudioStreamBasicDescription *streamDescription;
 @end
 
-@interface AVAudioBuffer : NSObject <NSCopying>
+/* A copy has memory of its own. */
+@interface AVAudioBuffer : NSObject <NSCopying, NSMutableCopying>
 @property (readonly) AVAudioFormat *format;
 @property (readonly) const AudioBufferList *audioBufferList;
 @property (readonly) AudioBufferList *mutableAudioBufferList;
@@ -68,6 +69,65 @@ extern NSNotificationName const AVAudioEngineConfigurationChangeNotification;
 @property (readonly) float *const _Nonnull *_Nullable floatChannelData;
 @property (readonly) int16_t *const _Nonnull *_Nullable int16ChannelData;
 @property (readonly) int32_t *const _Nonnull *_Nullable int32ChannelData;
+@end
+
+/* Packets of a compressed format. */
+@interface AVAudioCompressedBuffer : AVAudioBuffer
+- (instancetype)initWithFormat:(AVAudioFormat *)format packetCapacity:(AVAudioPacketCount)packetCapacity maximumPacketSize:(NSInteger)maximumPacketSize;
+- (instancetype)initWithFormat:(AVAudioFormat *)format packetCapacity:(AVAudioPacketCount)packetCapacity; /* whose packets are all one size */
+@property (readonly) AVAudioPacketCount packetCapacity;
+@property AVAudioPacketCount packetCount;
+@property (readonly) NSInteger maximumPacketSize;
+@property (readonly) void *data;
+@property (readonly) uint32_t byteCapacity;
+@property uint32_t byteLength;
+@property (readonly, nullable) AudioStreamPacketDescription *packetDescriptions;
+@end
+
+/* ---- conversion (AVAudioConverter.m) ---- */
+
+typedef NS_ENUM(NSInteger, AVAudioQuality) {
+    AVAudioQualityMin = 0, AVAudioQualityLow = 0x20, AVAudioQualityMedium = 0x40, AVAudioQualityHigh = 0x60, AVAudioQualityMax = 0x7f,
+};
+typedef NS_ENUM(NSInteger, AVAudioConverterPrimeMethod) {
+    AVAudioConverterPrimeMethod_Pre = 0, AVAudioConverterPrimeMethod_Normal = 1, AVAudioConverterPrimeMethod_None = 2,
+};
+typedef struct AVAudioConverterPrimeInfo { AVAudioFrameCount leadingFrames, trailingFrames; } AVAudioConverterPrimeInfo;
+typedef NS_ENUM(NSInteger, AVAudioConverterInputStatus) {
+    AVAudioConverterInputStatus_HaveData = 0, AVAudioConverterInputStatus_NoDataNow = 1, AVAudioConverterInputStatus_EndOfStream = 2,
+};
+typedef NS_ENUM(NSInteger, AVAudioConverterOutputStatus) {
+    AVAudioConverterOutputStatus_HaveData = 0,
+    AVAudioConverterOutputStatus_InputRanDry = 1, /* the buffer has what could be converted */
+    AVAudioConverterOutputStatus_EndOfStream = 2, /* and the buffer is empty */
+    AVAudioConverterOutputStatus_Error = 3,
+};
+typedef AVAudioBuffer *_Nullable (^AVAudioConverterInputBlock)(AVAudioPacketCount inNumberOfPackets, AVAudioConverterInputStatus *outStatus);
+
+/* PCM into PCM or AAC-LC, and AAC-LC or MP3 into PCM; there is none for other formats. */
+@interface AVAudioConverter : NSObject
+- (nullable instancetype)initFromFormat:(AVAudioFormat *)fromFormat toFormat:(AVAudioFormat *)toFormat;
+- (void)reset; /* after the end of a stream, before the next */
+/* All of a buffer of PCM at once, where the rate stays. */
+- (BOOL)convertToBuffer:(AVAudioPCMBuffer *)outputBuffer fromBuffer:(const AVAudioPCMBuffer *)inputBuffer error:(NSError **)outError;
+- (AVAudioConverterOutputStatus)convertToBuffer:(AVAudioBuffer *)outputBuffer error:(NSError **)outError withInputFromBlock:(AVAudioConverterInputBlock)inputBlock;
+@property (nonatomic, readonly) AVAudioFormat *inputFormat, *outputFormat;
+@property (nonatomic, retain) NSArray<NSNumber *> *channelMap; /* the input channel of each output channel, or -1 */
+@property (nonatomic, retain, nullable) NSData *magicCookie;
+@property (nonatomic) BOOL downmix, dither;
+/* There is one filter for rates, whatever these say. */
+@property (nonatomic) NSInteger sampleRateConverterQuality;
+@property (nonatomic, retain, nullable) NSString *sampleRateConverterAlgorithm;
+@property (nonatomic) AVAudioConverterPrimeMethod primeMethod;
+@property (nonatomic) AVAudioConverterPrimeInfo primeInfo; /* what the converter needs, or its encoder puts in; setting it changes nothing */
+@end
+/* Of a converter to AAC; without an encoder they are 0 or nil. */
+@interface AVAudioConverter (Encoding)
+@property (nonatomic) NSInteger bitRate; /* the nearest there is to what was set */
+@property (nonatomic, retain, nullable) NSString *bitRateStrategy; /* which changes nothing: the rate is held over several packets */
+@property (nonatomic, readonly) NSInteger maximumOutputPacketSize;
+@property (nonatomic, readonly, nullable) NSArray<NSNumber *> *availableEncodeBitRates, *applicableEncodeBitRates;
+@property (nonatomic, readonly, nullable) NSArray<NSNumber *> *availableEncodeSampleRates, *applicableEncodeSampleRates, *availableEncodeChannelLayoutTags;
 @end
 
 /* ---- files and players (AVAudioFile.m, AVAudioPlayer.m) ---- */
@@ -310,7 +370,8 @@ extern NSString *const AVFormatIDKey, *const AVSampleRateKey, *const AVNumberOfC
     *const AVAudioFileTypeKey, *const AVEncoderAudioQualityKey, *const AVEncoderBitRateKey, *const AVEncoderBitDepthHintKey,
     *const AVEncoderBitRatePerChannelKey, *const AVEncoderBitRateStrategyKey, *const AVEncoderAudioQualityForVBRKey,
     *const AVAudioBitRateStrategy_Constant, *const AVAudioBitRateStrategy_LongTermAverage, *const AVAudioBitRateStrategy_VariableConstrained,
-    *const AVAudioBitRateStrategy_Variable;
+    *const AVAudioBitRateStrategy_Variable, *const AVSampleRateConverterAudioQualityKey, *const AVSampleRateConverterAlgorithmKey,
+    *const AVSampleRateConverterAlgorithm_Normal, *const AVSampleRateConverterAlgorithm_Mastering, *const AVSampleRateConverterAlgorithm_MinimumPhase;
 extern NSNotificationName const AVAudioApplicationInputMuteStateChangeNotification;
 extern NSString *const AVAudioApplicationMuteStateKey;
 typedef NS_ENUM(NSInteger, AVAudioApplicationRecordPermission) {

@@ -387,6 +387,8 @@ compare samples there speak for what is heard.
 - A rate is changed by AudioConverter, by a filter and not by interpolation. The
   filter reads 64 frames ahead, and is not the converter's default: programs that do
   not ask for quality get the frames they always got.
+- `AVAudioConverter` always asks for the filter. It gives packets to AudioConverter one
+  by one, as AudioQueue does, so that a damaged one is the only one lost.
 
 ### PDF files are read, drawn and written by our own code
 CoreGraphics draws PDF pages with the same paths, glyphs, images and layers

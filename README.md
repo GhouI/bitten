@@ -80,7 +80,7 @@ on its own.
    uncompressed sound, AAC-LC or MP3, but no other compressed sound (AudioToolbox
    and AVFAudio write the first three, uncompressed only, and AAC-LC into
    MPEG-4; AVAssetWriter writes WAVE, and AAC-LC in `.m4a` and `.mp4`), AVAudioEngine
-   plays without effects and does not record, and nothing
+   plays without effects and does not record, AVAudioConverter has the same formats, and nothing
    decodes video (programs that bring their own decoders are fine), Vision's requests fail, and Bluetooth, game controllers and
    cameras are never found. Windows, events and
    accessibility are known for the program itself only.

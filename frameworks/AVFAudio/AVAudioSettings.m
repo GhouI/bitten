@@ -7,6 +7,8 @@ KEY(AVFormatIDKey) KEY(AVSampleRateKey) KEY(AVNumberOfChannelsKey) KEY(AVChannel
 KEY(AVAudioFileTypeKey) KEY(AVLinearPCMIsBigEndianKey) KEY(AVLinearPCMIsFloatKey) KEY(AVLinearPCMIsNonInterleaved) KEY(AVEncoderAudioQualityKey)
 KEY(AVEncoderBitRateKey) KEY(AVEncoderBitDepthHintKey) KEY(AVEncoderBitRatePerChannelKey) KEY(AVEncoderBitRateStrategyKey) KEY(AVEncoderAudioQualityForVBRKey)
 KEY(AVAudioBitRateStrategy_Constant) KEY(AVAudioBitRateStrategy_LongTermAverage) KEY(AVAudioBitRateStrategy_VariableConstrained) KEY(AVAudioBitRateStrategy_Variable)
+KEY(AVSampleRateConverterAudioQualityKey) KEY(AVSampleRateConverterAlgorithmKey)
+KEY(AVSampleRateConverterAlgorithm_Normal) KEY(AVSampleRateConverterAlgorithm_Mastering) KEY(AVSampleRateConverterAlgorithm_MinimumPhase)
 KEY(AVAudioApplicationInputMuteStateChangeNotification) KEY(AVAudioApplicationMuteStateKey)
 
 /* Whether the program may record, and whether its user has it muted. On a Mac
