@@ -28,11 +28,14 @@ SYMBOLOGY(UPCE)
 @public
     BOOL _cancelled;
 }
++ (NSUInteger)defaultRevision { return 1; }
++ (NSUInteger)currentRevision { return 1; }
++ (NSIndexSet *)supportedRevisions { return [NSIndexSet indexSetWithIndex:1]; }
 - (instancetype)init { return [self initWithCompletionHandler:nil]; }
 - (instancetype)initWithCompletionHandler:(VNRequestCompletionHandler)handler {
     if ((self = [super init])) {
         _completionHandler = [handler copy];
-        _revision = 1;
+        _revision = [[self class] defaultRevision];
     }
     return self;
 }
@@ -59,6 +62,7 @@ SYMBOLOGY(UPCE)
 @end
 @implementation VNDetectBarcodesRequest
 + (NSArray<VNBarcodeSymbology> *)supportedSymbologies { return @[]; }
+- (NSArray<VNBarcodeSymbology> *)supportedSymbologiesAndReturnError:(NSError **)error { return @[]; }
 - (instancetype)initWithCompletionHandler:(VNRequestCompletionHandler)handler {
     if ((self = [super initWithCompletionHandler:handler])) _symbologies = @[];
     return self;

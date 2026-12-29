@@ -9,14 +9,15 @@
 extern "C" {
 #endif
 
-typedef struct CGImageSource *CGImageSourceRef;
-typedef struct CGImageDestination *CGImageDestinationRef;
-/* Where the first row and column of a picture belong, as Exif numbers it. */
+/* Where the first row and column of an image are when it is seen upright, as in EXIF. */
 typedef CF_ENUM(uint32_t, CGImagePropertyOrientation) {
     kCGImagePropertyOrientationUp = 1, kCGImagePropertyOrientationUpMirrored, kCGImagePropertyOrientationDown,
     kCGImagePropertyOrientationDownMirrored, kCGImagePropertyOrientationLeftMirrored, kCGImagePropertyOrientationRight,
     kCGImagePropertyOrientationRightMirrored, kCGImagePropertyOrientationLeft,
 };
+
+typedef struct CGImageSource *CGImageSourceRef;
+typedef struct CGImageDestination *CGImageDestinationRef;
 
 extern const CFStringRef kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight, kCGImagePropertyOrientation;
 extern const CFStringRef kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight;

@@ -13,7 +13,7 @@ typedef NS_ENUM(NSInteger, VNErrorCode) {
     VNErrorOK = 0, VNErrorRequestCancelled, VNErrorInvalidFormat, VNErrorOperationFailed, VNErrorOutOfBoundsError, VNErrorInvalidOption,
     VNErrorIOError, VNErrorMissingOption, VNErrorNotImplemented, VNErrorInternalError,
 };
-typedef NSString *VNBarcodeSymbology;
+typedef NSString *VNBarcodeSymbology NS_TYPED_ENUM;
 extern VNBarcodeSymbology const VNBarcodeSymbologyAztec, VNBarcodeSymbologyCode39, VNBarcodeSymbologyCode39Checksum,
     VNBarcodeSymbologyCode39FullASCII, VNBarcodeSymbologyCode39FullASCIIChecksum, VNBarcodeSymbologyCode93, VNBarcodeSymbologyCode93i,
     VNBarcodeSymbologyCode128, VNBarcodeSymbologyDataMatrix, VNBarcodeSymbologyEAN8, VNBarcodeSymbologyEAN13, VNBarcodeSymbologyI2of5,
@@ -26,6 +26,8 @@ typedef void (^VNRequestCompletionHandler)(VNRequest *request, NSError *_Nullabl
 @property (nullable, readonly, copy) NSArray *results;
 @property (nullable, readonly, copy) VNRequestCompletionHandler completionHandler;
 @property NSUInteger revision;
+@property (class, readonly, copy) NSIndexSet *supportedRevisions;
+@property (class, readonly) NSUInteger defaultRevision, currentRevision;
 - (void)cancel;
 @end
 @interface VNImageBasedRequest : VNRequest
@@ -33,6 +35,7 @@ typedef void (^VNRequestCompletionHandler)(VNRequest *request, NSError *_Nullabl
 @end
 @interface VNDetectBarcodesRequest : VNImageBasedRequest
 @property (class, readonly, copy) NSArray<VNBarcodeSymbology> *supportedSymbologies;
+- (nullable NSArray<VNBarcodeSymbology> *)supportedSymbologiesAndReturnError:(NSError **)error;
 @property (copy) NSArray<VNBarcodeSymbology> *symbologies;
 @end
 @interface VNDetectFaceRectanglesRequest : VNImageBasedRequest

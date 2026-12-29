@@ -1,0 +1,161 @@
+/* Tracks and AVAssetReader. Only sound can be read (see AVHost.m), as it is
+ * in the file or in another linear PCM format. */
+#import "AVHost.h"
+
+@implementation AVAssetTrack
+- (instancetype)initWithAsset:(AVAsset *)asset sound:(BNSoundFile *)sound {
+    if ((self = [super init])) {
+        _asset = asset;
+        __bn_sound = sound;
+    }
+    return self;
+}
+- (id)copyWithZone:(NSZone *)zone { return self; }
+- (int32_t)trackID { return 1; }
+- (NSString *)mediaType { return AVMediaTypeAudio; }
+- (NSArray *)formatDescriptions { return @[ (__bridge id)__bn_sound.formatDescription ]; }
+- (BOOL)isPlayable { return YES; }
+- (BOOL)isDecodable { return YES; }
+- (BOOL)isEnabled { return YES; }
+- (BOOL)isSelfContained { return YES; }
+- (long long)totalSampleDataLength { return __bn_sound.frames * __bn_sound.format.mBytesPerFrame; }
+- (CMTimeRange)timeRange { return (CMTimeRange){kCMTimeZero, __bn_sound.duration}; }
+- (int32_t)naturalTimeScale { return (int32_t)__bn_sound.format.mSampleRate; }
+- (float)estimatedDataRate { return (float)(__bn_sound.format.mSampleRate * __bn_sound.format.mBytesPerFrame * 8); }
+- (float)preferredVolume { return 1; }
+- (float)nominalFrameRate { return 0; }
+- (CGSize)naturalSize { return CGSizeMake(0, 0); }
+- (CGAffineTransform)preferredTransform { return CGAffineTransformMake(1, 0, 0, 1, 0, 0); }
+- (NSString *)languageCode { return nil; }
+- (NSString *)extendedLanguageTag { return nil; }
+- (NSArray *)commonMetadata { return @[]; }
+- (NSArray *)metadata { return @[]; }
+- (BOOL)hasMediaCharacteristic:(NSString *)characteristic { return [characteristic isEqualToString:AVMediaCharacteristicAudible]; }
+@end
+
+@interface AVAssetReaderOutput ()
+@property (weak) AVAssetReader *_bn_reader;
+@property BOOL _bn_added, _bn_done;
+- (NSError *)_bn_startFrom:(CMTime)start to:(CMTime)end;
+@end
+@interface AVAssetReader ()
+- (void)_bn_outputEnded;
+@end
+
+@implementation AVAssetReaderOutput
+@synthesize _bn_reader = _reader, _bn_added = _added, _bn_done = _done;
+- (instancetype)init {
+    if ((self = [super init])) _alwaysCopiesSampleData = YES;
+    return self;
+}
+- (NSString *)mediaType { return AVMediaTypeAudio; }
+- (NSError *)_bn_startFrom:(CMTime)start to:(CMTime)end { return nil; }
+- (CMSampleBufferRef)copyNextSampleBuffer { return NULL; }
+@end
+
+@implementation AVAssetReaderTrackOutput {
+    AudioStreamBasicDescription _format;
+    AudioConverterRef _converter;
+    int64_t _at, _end;
+}
++ (instancetype)assetReaderTrackOutputWithTrack:(AVAssetTrack *)track outputSettings:(NSDictionary *)settings {
+    return [[self alloc] initWithTrack:track outputSettings:settings];
+}
+- (instancetype)initWithTrack:(AVAssetTrack *)track outputSettings:(NSDictionary *)settings {
+    if (!track) [NSException raise:NSInvalidArgumentException format:@"*** -[AVAssetReaderTrackOutput initWithTrack:outputSettings:]: invalid parameter not satisfying: track != nil"];
+    if (!(self = [super init])) return nil;
+    _track = track;
+    _outputSettings = [settings copy];
+    AudioStreamBasicDescription source = track._bn_sound.format;
+    if (settings && !BNFormatFromSettings(settings, &source, &_format))
+        [NSException raise:NSInvalidArgumentException format:@"*** -[AVAssetReaderTrackOutput initWithTrack:outputSettings:]: output settings must be for linear PCM"];
+    return self;
+}
+- (void)dealloc {
+    if (_converter) AudioConverterDispose(_converter);
+}
+- (NSString *)mediaType { return _track.mediaType; }
+- (NSError *)_bn_startFrom:(CMTime)start to:(CMTime)end {
+    BNSoundFile *sound = _track._bn_sound;
+    AudioStreamBasicDescription source = sound.format;
+    if (_outputSettings && AudioConverterNew(&source, &_format, &_converter)) return BNError(AVErrorDecoderNotFound, @"Cannot Decode");
+    _at = CMTIME_IS_NUMERIC(start) ? (int64_t)(CMTimeGetSeconds(start) * source.mSampleRate + 0.5) : 0;
+    _end = CMTIME_IS_NUMERIC(end) ? (int64_t)(CMTimeGetSeconds(end) * source.mSampleRate + 0.5) : sound.frames;
+    if (_at < 0) _at = 0;
+    if (_end > sound.frames) _end = sound.frames;
+    return nil;
+}
+- (CMSampleBufferRef)copyNextSampleBuffer {
+    enum { FRAMES = 8192 };
+    AVAssetReader *reader = self._bn_reader;
+    if (!self._bn_added) [NSException raise:NSInternalInconsistencyException format:@"*** -[AVAssetReaderTrackOutput copyNextSampleBuffer] cannot copy next sample buffer before adding this output to an instance of AVAssetReader (using -addOutput:) and calling -startReading on that asset reader"];
+    @synchronized(self) {
+        if (reader.status != AVAssetReaderStatusReading || self._bn_done) return NULL;
+        CMSampleBufferRef samples = _at < _end ? [_track._bn_sound newSamplesFrom:_at count:MIN(FRAMES, _end - _at)] : NULL;
+        if (!samples) {
+            self._bn_done = YES;
+            [reader _bn_outputEnded];
+            return NULL;
+        }
+        _at += CMSampleBufferGetNumSamples(samples);
+        if (!_converter) return samples;
+        CMSampleBufferRef converted = BNConvertSamples(_converter, samples, &_format);
+        CFRelease(samples);
+        return converted;
+    }
+}
+@end
+
+@implementation AVAssetReader {
+    NSMutableArray<AVAssetReaderOutput *> *_outputs;
+}
++ (instancetype)assetReaderWithAsset:(AVAsset *)asset error:(NSError **)error { return [[self alloc] initWithAsset:asset error:error]; }
+- (instancetype)initWithAsset:(AVAsset *)asset error:(NSError **)error {
+    if (!asset) [NSException raise:NSInvalidArgumentException format:@"*** -[AVAssetReader initWithAsset:error:]: invalid parameter not satisfying: asset != nil"];
+    if (!(self = [super init])) return nil;
+    if (!asset._bn_sound) {
+        if (error) *error = asset._bn_failure;
+        return nil;
+    }
+    _asset = asset;
+    _outputs = [NSMutableArray array];
+    _timeRange = (CMTimeRange){kCMTimeZero, kCMTimePositiveInfinity};
+    return self;
+}
+- (NSArray *)outputs {
+    @synchronized(self) { return [_outputs copy]; }
+}
+- (BOOL)canAddOutput:(AVAssetReaderOutput *)output {
+    if (![output isKindOfClass:AVAssetReaderTrackOutput.class] || output._bn_added || _status != AVAssetReaderStatusUnknown) return NO;
+    return ((AVAssetReaderTrackOutput *)output).track.asset == _asset;
+}
+- (void)addOutput:(AVAssetReaderOutput *)output {
+    if (![self canAddOutput:output]) [NSException raise:NSInvalidArgumentException format:@"*** -[AVAssetReader addOutput:] cannot add this output"];
+    @synchronized(self) { [_outputs addObject:output]; }
+    output._bn_reader = self;
+    output._bn_added = YES;
+}
+- (BOOL)startReading {
+    if (_status != AVAssetReaderStatusUnknown)
+        [NSException raise:NSInternalInconsistencyException format:@"*** -[AVAssetReader startReading] cannot call -startReading more than once"];
+    CMTime end = CMTIME_IS_NUMERIC(_timeRange.duration) ? CMTimeAdd(_timeRange.start, _timeRange.duration) : kCMTimePositiveInfinity;
+    for (AVAssetReaderOutput *output in _outputs)
+        if ((_error = [output _bn_startFrom:_timeRange.start to:end])) {
+            _status = AVAssetReaderStatusFailed;
+            return NO;
+        }
+    _status = AVAssetReaderStatusReading;
+    return YES;
+}
+- (void)_bn_outputEnded {
+    @synchronized(self) {
+        for (AVAssetReaderOutput *output in _outputs) if (!output._bn_done) return;
+        if (_status == AVAssetReaderStatusReading) _status = AVAssetReaderStatusCompleted;
+    }
+}
+- (void)cancelReading {
+    @synchronized(self) {
+        if (_status == AVAssetReaderStatusReading) _status = AVAssetReaderStatusCancelled;
+    }
+}
+@end

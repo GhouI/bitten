@@ -81,6 +81,7 @@ static NSTextField *label(NSString *text, NSRect frame) {
     AudioUnitGetParameter(_audioUnit, identifier, 0, 0, &value);
     CGFloat width = self.frame.size.width;
     NSRect middle = NSMakeRect(NAMES + 8, y + 2, width - NAMES - VALUES - 24, ROW - 4);
+    [self addSubview:label(name, NSMakeRect(8, y + 4, NAMES, ROW - 6))];
     NSControl *control;
     if (info.unit == UNIT_BOOLEAN) {
         NSButton *box = [NSButton checkboxWithTitle:@"" target:self action:@selector(changed:)];
@@ -91,6 +92,7 @@ static NSTextField *label(NSString *text, NSRect frame) {
         slider.minValue = info.minimum;
         slider.maxValue = info.maximum;
         slider.doubleValue = value;
+        slider.continuous = YES;
         slider.target = self;
         slider.action = @selector(changed:);
         control = slider;
@@ -101,7 +103,6 @@ static NSTextField *label(NSString *text, NSRect frame) {
     control.frame = middle;
     control.tag = (NSInteger)identifier;
     control.enabled = (info.flags & WRITABLE) != 0;
-    [self addSubview:label(name, NSMakeRect(8, y + 4, NAMES, ROW - 6))];
     [self addSubview:control];
     return ROW;
 }

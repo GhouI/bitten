@@ -42,6 +42,7 @@ typedef NS_ENUM(NSUInteger, UNNotificationInterruptionLevel) {
 extern NSString *const UNNotificationDefaultActionIdentifier;
 extern NSString *const UNNotificationDismissActionIdentifier;
 extern NSString *const UNErrorDomain;
+extern NSString *const UNNotificationAttachmentOptionsTypeHintKey;
 
 @interface UNNotificationSound : NSObject <NSCopying>
 @property (class, readonly, copy) UNNotificationSound *defaultSound;
@@ -50,7 +51,6 @@ extern NSString *const UNErrorDomain;
 + (instancetype)criticalSoundNamed:(NSString *)name;
 @end
 
-extern NSString *const UNNotificationAttachmentOptionsTypeHintKey;
 @interface UNNotificationAttachment : NSObject <NSCopying>
 @property (readonly, copy) NSString *identifier;
 @property (readonly, copy) NSURL *URL;

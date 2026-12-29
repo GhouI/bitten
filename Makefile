@@ -179,11 +179,11 @@ QUARTZCORE := $(call objc_fw_lib,QuartzCore)
 OBJC_FW_DEPS_Metal := $(wildcard src/frameworks/metal/render.h tools/metal/*.h)
 # What else one links (WebKit's views are AppKit views).
 OBJC_FW_EXTRA_WebKit = $(APPKIT)
+OBJC_FW_EXTRA_CoreAudioKit = $(APPKIT)
 OBJC_FW_EXTRA_QuickLookUI = $(APPKIT)
 OBJC_FW_EXTRA_QuickLookThumbnailing = $(APPKIT)
 OBJC_FW_EXTRA_MediaPlayer = $(APPKIT)
 OBJC_FW_EXTRA_SecurityInterface = $(APPKIT)
-OBJC_FW_EXTRA_CoreAudioKit = $(APPKIT)
 OBJC_FW_EXTRA_AVFoundation = $(call objc_fw_lib,AVFAudio) $(call objc_fw_lib,QuartzCore)
 # AVFoundation is also how programs link the audio classes.
 OBJC_FW_FLAGS_AVFoundation = -reexport_library $(call objc_fw_lib,AVFAudio)
@@ -465,8 +465,9 @@ $(APPKIT): $(APPKIT_SWIFT_OBJ)
 # built after it (overlays/ is built before): frameworks/NAME/swift/*.swift
 # as module NAME into /usr/lib/swift/libswiftNAME.dylib, for macOS 14 like
 # Foundation. LATE_SWIFT_LIBS_NAME: what else it links.
-LATE_SWIFT := QuartzCore UniformTypeIdentifiers
+LATE_SWIFT := QuartzCore UniformTypeIdentifiers WebKit
 LATE_SWIFT_LIBS_QuartzCore := $(QUARTZCORE)
+LATE_SWIFT_LIBS_WebKit = $(call objc_fw_lib,WebKit) $(APPKIT)
 late_swift_lib = $(FW_ROOT)/usr/lib/swift/libswift$(1).dylib
 LATE_SWIFT_DYLIBS := $(if $(HAVE_SWIFT),$(foreach l,$(LATE_SWIFT),$(call late_swift_lib,$(l))))
 FRAMEWORKS += $(LATE_SWIFT_DYLIBS)
@@ -575,7 +576,7 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 # macOS 14) are hidden from older targets by $ld$hide directives.
 SWLIB_MACOS_14 := visionkit appintents attrbehaviour attributed calendar charts \
                   coregraphics darwin formatstyle formatters listformatter \
-                  localized locbehaviour network obsbehaviour packs photosui \
+                  livetext localized locbehaviour network obsbehaviour packs photosui \
                   regressions swiftui swiftuigaps swiftuimore swiftuireg uttype \
                   xexistential xml
 SWLIB_MACOS_15 := conc2behaviour langbehaviour
@@ -594,6 +595,7 @@ SWLIB_LIBS_charts := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call
 SWLIB_LIBS_coretext := $(FOUNDATION)
 SWLIB_LIBS_cryptokit := $(FOUNDATION) $(call swift_fw_lib,CryptoKit)
 SWLIB_LIBS_handoff := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Observation)
+SWLIB_LIBS_livetext := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call swift_fw_lib,Accessibility) $(call swift_fw_lib,VisionKit) $(LIBCONCURRENCY)
 SWLIB_LIBS_locobs := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Observation)
 SWLIB_LIBS_network := $(FOUNDATION) $(call swift_fw_lib,Network)
 SWLIB_LIBS_obsbehaviour := $(call overlay_lib,Observation)
@@ -606,6 +608,7 @@ SWLIB_LIBS_swiftuimore := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuireg := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_visionkit := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,VisionKit) $(LIBCONCURRENCY)
 SWLIB_LIBS_uttype := $(FOUNDATION) $(call late_swift_lib,UniformTypeIdentifiers)
+SWLIB_LIBS_webkit := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call objc_fw_lib,WebKit) $(call late_swift_lib,WebKit) $(LIBCONCURRENCY)
 swlib_libs = $(if $(filter $(1),$(SWLIB_BELOW_FOUNDATION)),,$(or $(SWLIB_LIBS_$(1)),$(FOUNDATION) $(FOUNDATION_COMBINE)))
 $(BUILD)/tests/swiftlib/%: tests/swiftlib/%.swift tests/swiftlib/%.c $(LIBSWIFTCORE) $(OVERLAY_LIBS) tests/include/darwin.h $$(call swlib_libs,$$*)
 	@mkdir -p $(dir $@)

@@ -119,7 +119,7 @@ static void unit_views(void) {
     void *component = AudioComponentFindNext(NULL, output);
     CHECK(component && !AudioComponentInstanceNew(component, &unit));
     AUGenericView *v = [[AUGenericView alloc] initWithAudioUnit:unit];
-    CHECK(v.audioUnit == unit && v.subviews.count == 1 && ((NSTextField *)v.subviews[0]).stringValue.length && v.frame.size.height > 0);
+    CHECK(v.audioUnit == unit && v.subviews.count == 4 && ((NSTextField *)v.subviews[0]).stringValue.length && v.frame.size.height > 0);
     CHECK(![AUPannerView AUPannerViewWithAudioUnit:unit]);
     AudioComponentInstanceDispose(unit);
 }
