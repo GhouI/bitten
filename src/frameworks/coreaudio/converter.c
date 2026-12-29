@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "aac.h"
+#include "audio_file.h"
 #include "coreaudio.h"
 #include "dx.h"
 
@@ -33,6 +34,7 @@ struct converter {
     double at;           /* where the next output frame falls, in input frames from held[0] */
     float *held;         /* input frames not yet used, interleaved, in the input's channels */
     size_t frames, room;
+    size_t skip;         /* of the input frames still to come, not to be used */
     int32_t map[MAX_CHANNELS];
     bool mapped;
     struct converter *outer; /* the converter to AAC this one feeds, which the app knows */
@@ -168,7 +170,7 @@ DX_FN(AudioConverterDispose);
 static OSStatus d_AudioConverterReset(struct converter *c) {
     if (!c) return paramErr;
     c->at = 0;
-    c->frames = 0;
+    c->frames = c->skip = 0;
     if (c->decoder) aac_decoder_reset(c->decoder);
     if (c->encoder) {
         struct encoder *e = c->encoder;
@@ -252,6 +254,14 @@ static void set_sizes(struct buffer_list *l, const struct format *f, size_t fram
     for (uint32_t i = 0; i < l->count; i++) l->buffer[i].bytes = (uint32_t)(frames * f->frame_bytes);
 }
 
+void ca_converter_skip(struct converter *c, uint32_t frames) { c->skip = frames; }
+static void leave_out(struct converter *c, size_t held) {
+    size_t n = c->frames - held < c->skip ? c->frames - held : c->skip;
+    memmove(c->held + held * c->in.channels, c->held + (held + n) * c->in.channels, (c->frames - held - n) * c->in.channels * sizeof *c->held);
+    c->frames -= n;
+    c->skip -= n;
+}
+
 static OSStatus encode(struct converter *c, input_proc more, void *context, uint32_t *packets, struct buffer_list *l, struct packet *descriptions);
 static OSStatus d_AudioConverterFillComplexBuffer(struct converter *c, input_proc more, void *context, uint32_t *packets, struct buffer_list *l,
                                                   void *descriptions) {
@@ -278,6 +288,7 @@ static OSStatus d_AudioConverterFillComplexBuffer(struct converter *c, input_pro
         for (uint32_t i = 0; i < in->count; i++) in->buffer[i] = (struct buffer){c->in.flags & IsPlanar ? 1 : c->in.channels, 0, NULL};
         double ask = ceil(c->at + (double)(want - done) * step - (double)c->frames);
         uint32_t got = ask < 1 ? 1 : ask > 65536 ? 65536 : (uint32_t)ask;
+        const size_t held = c->frames;
         if (c->decoder) {
             struct packet *descriptions = NULL;
             got = (got + AAC_FRAMES - 1) / AAC_FRAMES;
@@ -290,6 +301,7 @@ static OSStatus d_AudioConverterFillComplexBuffer(struct converter *c, input_pro
             if (got > given) got = (uint32_t)given;
             if (got && !hold(c, in, got)) status = memFullErr;
         }
+        if (c->skip) leave_out(c, held);
         if (status || !got) ended = true;
     }
     free(in);

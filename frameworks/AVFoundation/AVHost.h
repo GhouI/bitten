@@ -1,6 +1,7 @@
 /* What AVFoundation's files use of CoreAudio, AudioToolbox and CoreMedia, and
  * of each other. */
 #import <AVFoundation/AVFoundation.h>
+#include <AudioToolbox/AudioToolbox.h>
 
 #pragma clang assume_nonnull begin
 
@@ -35,31 +36,17 @@ OSStatus BNNewConverter(CMFormatDescriptionRef from, const AudioStreamBasicDescr
  * its attachments say to trim. */
 CMSampleBufferRef _Nullable BNConvertSamples(AudioConverterRef, CMSampleBufferRef, const AudioStreamBasicDescription *) CF_RETURNS_RETAINED;
 
-/* The sound of a file that can be read: linear PCM in a WAVE file, or a
- * BNCodedFile. */
-@interface BNSoundFile : NSObject {
-@protected
-    AudioStreamBasicDescription _format;
-    CMFormatDescriptionRef _formatDescription;
-    int64_t _frames;
-    int64_t _bytes;
-    CMTime _duration;
-}
+/* The sound of a file that can be read (AVSoundFile.m), through AudioFile. */
+@interface BNSoundFile : NSObject
 + (nullable BNSoundFile *)soundFileWithURL:(NSURL *)URL;
-- (nullable instancetype)initWithFile:(nullable NSData *)file;
 @property (readonly) AudioStreamBasicDescription format;      /* as it is in the file */
 @property (readonly) AudioStreamBasicDescription plainFormat; /* linear PCM, as a reader gives it */
 @property (readonly) CMFormatDescriptionRef formatDescription;
-@property (readonly) int64_t frames, bytes;
-@property (readonly) CMTime duration;
-/* Samples as they are in the file: frames, or packets. */
-- (nullable CMSampleBufferRef)newSamplesFrom:(int64_t)first count:(int64_t)count CF_RETURNS_RETAINED;
-@end
-/* AAC-LC in an MPEG-4 file or a stream (AVCodedSound.m). */
-@interface BNCodedFile : BNSoundFile
-@property (readonly) int64_t packets;
+@property (readonly) int64_t frames, bytes, packets;
 @property (readonly) int64_t lead; /* frames decoded before the first that is heard */
-- (const uint8_t *)packet:(int64_t)packet bytes:(UInt32 *)bytes;
+@property (readonly) CMTime duration;
+/* Samples as they are in the file: packets, which are frames of linear PCM. */
+- (nullable CMSampleBufferRef)newSamplesFrom:(int64_t)first count:(int64_t)count CF_RETURNS_RETAINED;
 @end
 /* Reads a stretch of a file from one end to the other, for one user. */
 @interface BNSoundReader : NSObject

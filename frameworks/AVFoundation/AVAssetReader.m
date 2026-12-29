@@ -1,4 +1,4 @@
-/* Tracks and AVAssetReader. Only sound can be read (see AVHost.m), as it is
+/* Tracks and AVAssetReader. Only sound can be read (see AVSoundFile.m), as it is
  * in the file or as linear PCM. */
 #import "AVHost.h"
 

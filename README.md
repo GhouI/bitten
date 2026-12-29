@@ -76,8 +76,8 @@ on its own.
    Blender 4.2 on four cores.
 2. **What answers without doing the work.** Some frameworks are here and
    give the answer a Mac gives when it cannot help: AVFoundation and
-   AudioToolbox decode AAC-LC but no other compressed sound, and nothing
-   decodes video (programs that bring their own decoders are fine), Vision's requests fail, and Bluetooth, game
+   AudioToolbox read WAVE, MPEG-4 and AAC files and decode AAC-LC, but no
+   other compressed sound, and nothing decodes video (programs that bring their own decoders are fine), Vision's requests fail, and Bluetooth, game
    controllers and cameras are never found. Windows, events and
    accessibility are known for the program itself only.
 3. **A JavaScript engine** behind JavaScriptCore and WebKit. Scripts do not
