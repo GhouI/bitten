@@ -118,6 +118,11 @@ int main(void) {
     objects(d);
     drawing(d);
     turned(d);
+    /* they are Objective-C objects too, which a program keeps in an NSArray */
+    extern void *objc_msgSend(void), *sel_registerName(const char *);
+    const void *(*send)(Ref, void *) = (void *)objc_msgSend;
+    CHECK(send(d, sel_registerName("retain")) == d && send(CGPDFDocumentGetPage(d, 1), sel_registerName("self")));
+    CGPDFDocumentRelease(d);
     CGPDFDocumentRelease(d);
     sealed(pdf_aes256, sizeof pdf_aes256);
     sealed(pdf_rc4, sizeof pdf_rc4);
