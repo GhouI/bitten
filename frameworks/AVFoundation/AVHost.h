@@ -54,6 +54,9 @@ CMSampleBufferRef _Nullable BNConvertSamples(AudioConverterRef, CMSampleBufferRe
 @interface AVSampleBufferDisplayLayer ()
 - (void)_bn_setTimebase:(nullable CMTimebaseRef)timebase;
 @end
+@interface AVSampleBufferAudioRenderer (BNPlaying)
+- (BOOL)_bn_isPlayedOut;
+@end
 @interface AVPlayerItemOutput ()
 @property (weak) AVPlayerItem *_bn_item;
 @end

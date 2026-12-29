@@ -1,10 +1,6 @@
 /* CoreServices calls Mac programs still make from C: uniform type
- * identifiers, Launch Services lookups, file references, Memory Manager
- * handles, Gestalt, status names, and Carbon's event loop accessors.
- *
- * A file reference is 80 opaque bytes. Here they hold a number for a path in
- * a table that lives as long as the program, so a reference is good for as
- * long as macOS's is: until the process ends. */
+ * identifiers, Launch Services lookups, Memory Manager handles, Gestalt,
+ * status names, and Carbon's event loop accessors. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <limits.h>
@@ -20,15 +16,13 @@
 #include <unistd.h>
 
 #include "../corefoundation/cf.h"
+#include "carbon.h"
 #include "dx_objc.h"
 #include "uttypes.h"
 
-typedef int32_t OSStatus;
-typedef int16_t OSErr;
 typedef void *id;
 enum {
-    noErr = 0, paramErr = -50, memFullErr = -108, nilHandleErr = -109, nsvErr = -35, fnfErr = -43, dirNFErr = -120,
-    errFSRefsDifferent = -1420, gestaltUndefSelectorErr = -5551, noSuchIconErr = -2580,
+    nilHandleErr = -109, gestaltUndefSelectorErr = -5551,
     kLSUnknownErr = -10810, kLSApplicationNotFoundErr = -10814,
 };
 #define COUNT(a) (sizeof(a) / sizeof *(a))
@@ -106,9 +100,32 @@ __attribute__((constructor)) static void type_constants(void) {
 static const char *text(const struct cf_string *s, char *buf, size_t n) {
     return s && d_CFStringGetCString(CF_STR(s), buf, (CFIndex)n, CF_UTF8) ? buf : NULL;
 }
+/* What the application's Info.plists declare, as Foundation reads them; ends with an empty entry. */
+static const struct uttype *declared;
+static void read_declared(void) {
+    static const struct uttype none[1];
+    const struct cf_array *all = msg(dx_objc_lookup_class("UTType"), "_bnDeclaredTypes", NULL);
+    CFIndex n = all ? d_CFArrayGetCount(all) : 0;
+    struct uttype *list = n ? calloc((size_t)n + 1, sizeof *list) : NULL;
+    for (CFIndex i = 0; list && i < n; i++) {
+        const char **field = (const char **)&list[i];
+        for (CFIndex k = 0; k < 5; k++) {
+            char word[1024];
+            field[k] = strdup(text(d_CFArrayGetValueAtIndex(d_CFArrayGetValueAtIndex(all, i), k), word, sizeof word) ? word : "");
+        }
+    }
+    declared = list ? list : none;
+}
+static const struct uttype *declared_types(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, read_declared);
+    return declared;
+}
 static const struct uttype *type_named(const char *id) {
     for (size_t i = 0; id && i < COUNT(uttypes); i++)
         if (!strcasecmp(uttypes[i].id, id)) return &uttypes[i];
+    for (const struct uttype *t = declared_types(); id && t->id; t++)
+        if (!strcasecmp(t->id, id)) return t;
     return NULL;
 }
 static bool has(const char *list, const char *word) {
@@ -185,6 +202,8 @@ static struct cf_array *d_UTTypeCreateAllIdentifiersForTag(const struct cf_strin
     const char *want = text(conforming, to, sizeof to);
     for (size_t i = 0; i < COUNT(uttypes) && n < 16; i++)
         if (has(tags_of(&uttypes[i], c), t) && (!want || conforms(uttypes[i].id, want))) found[n++] = constant(uttypes[i].id);
+    for (const struct uttype *d = declared_types(); d->id && n < 16; d++)
+        if (type_named(d->id) == d && has(tags_of(d, c), t) && (!want || conforms(d->id, want))) found[n++] = constant(d->id);
     if (!n) {
         char made[600];
         snprintf(made, sizeof made, DYNAMIC "%c.%s%s%s", !strcmp(c, "public.filename-extension") ? 'e' : 'm', t,
@@ -212,6 +231,8 @@ static const void *d_UTTypeCopyDeclaration(const struct cf_string *type) {
     char id[256];
     const struct uttype *t = type_named(text(type, id, sizeof id));
     if (!t) return NULL;
+    const void *said = msg(dx_objc_lookup_class("UTType"), "_bnDeclaration:", type);
+    if (said) return d_CFRetain(said);
     const void *classes[] = {d_kUTTagClassFilenameExtension, d_kUTTagClassMIMEType}, *tags[] = {list_of(t->extensions), list_of(t->mimes)};
     const void *spec = d_CFDictionaryCreate(NULL, classes, tags, 2, &d_kCFTypeDictionaryKeyCallBacks, &d_kCFTypeDictionaryValueCallBacks);
     const void *keys[] = {d_kUTTypeIdentifierKey, d_kUTTypeDescriptionKey, d_kUTTypeConformsToKey, d_kUTTypeTagSpecificationKey};
@@ -224,7 +245,10 @@ static const void *d_UTTypeCopyDeclaration(const struct cf_string *type) {
     return made;
 }
 DX_FN(UTTypeCopyDeclaration);
-static const void *d_UTTypeCopyDeclaringBundleURL(const struct cf_string *type) { (void)type; return NULL; }
+static const void *d_UTTypeCopyDeclaringBundleURL(const struct cf_string *type) {
+    const void *url = type ? msg(dx_objc_lookup_class("UTType"), "_bnDeclaringBundle:", type) : NULL;
+    return url ? d_CFRetain(url) : NULL;
+}
 DX_FN(UTTypeCopyDeclaringBundleURL);
 static struct cf_string *d_UTCreateStringForOSType(uint32_t code) {
     uint8_t c[4] = {(uint8_t)(code >> 24), (uint8_t)(code >> 16), (uint8_t)(code >> 8), (uint8_t)code};
@@ -324,230 +348,12 @@ static OSStatus d_LSGetApplicationForInfo(uint32_t type, uint32_t creator, const
 }
 DX_FN(LSGetApplicationForInfo);
 
-/* ---- file references ---- */
-
-struct fs_ref { uint32_t magic, number; uint8_t rest[72]; };
-_Static_assert(sizeof(struct fs_ref) == 80, "FSRef is 80 bytes");
-#define REF_MAGIC 0x42465352u
-
-static pthread_mutex_t paths_lock = PTHREAD_MUTEX_INITIALIZER;
-/* A reference is to a file, not to its name: once another file has the
- * name, or none does, the reference no longer resolves. */
-static struct place { char *path; dev_t device; ino_t inode; } *places;
-static uint32_t place_count;
-
-static OSStatus make_ref(const char *path, struct fs_ref *out) {
-    char full[PATH_MAX];
-    if (!path || !out) return paramErr;
-    /* The file itself must exist, but a link stays a link. */
-    char *copy = strdup(path), *slash = copy ? strrchr(copy, '/') : NULL;
-    struct stat st;
-    OSStatus status = !copy ? memFullErr : lstat(path, &st) ? fnfErr : noErr;
-    if (!status && slash && slash[1] && strcmp(slash + 1, ".") && strcmp(slash + 1, "..")) {
-        *slash = 0;
-        if (!realpath(slash == copy ? "/" : copy, full)) status = dirNFErr;
-        else if (snprintf(full + strlen(full), sizeof full - strlen(full), "%s%s", strcmp(full, "/") ? "/" : "", slash + 1) >= PATH_MAX) status = paramErr;
-    } else if (!status && (!realpath(path, full) || stat(full, &st))) {
-        status = fnfErr;
-    }
-    free(copy);
-    if (status) return status;
-    pthread_mutex_lock(&paths_lock);
-    uint32_t i = 0;
-    while (i < place_count && (places[i].device != st.st_dev || places[i].inode != st.st_ino || strcmp(places[i].path, full))) i++;
-    if (i == place_count) {
-        struct place *more = place_count % 64 ? places : realloc(places, (place_count + 64) * sizeof *places);
-        char *kept = strdup(full);
-        if (more) places = more;
-        if (more && kept) places[place_count++] = (struct place){kept, st.st_dev, st.st_ino};
-        else { free(kept); status = memFullErr; }
-    }
-    pthread_mutex_unlock(&paths_lock);
-    if (!status) *out = (struct fs_ref){REF_MAGIC, i, {0}};
-    return status;
-}
-static const char *path_of(const struct fs_ref *ref) {
-    if (!ref || ref->magic != REF_MAGIC) return NULL;
-    pthread_mutex_lock(&paths_lock);
-    struct place p = ref->number < place_count ? places[ref->number] : (struct place){0};
-    pthread_mutex_unlock(&paths_lock);
-    struct stat st;
-    return p.path && !lstat(p.path, &st) && st.st_dev == p.device && st.st_ino == p.inode ? p.path : NULL;
-}
-static OSStatus d_FSPathMakeRef(const char *path, struct fs_ref *ref, Boolean *dir) {
-    struct stat st;
-    OSStatus status = make_ref(path, ref);
-    if (!status && dir) *dir = !stat(path, &st) && S_ISDIR(st.st_mode);
-    return status;
-}
-DX_FN(FSPathMakeRef);
-static OSStatus d_FSPathMakeRefWithOptions(const char *path, uint32_t options, struct fs_ref *ref, Boolean *dir) {
-    char full[PATH_MAX];
-    /* Links are followed unless option 1 says not to. */
-    return d_FSPathMakeRef(options & 1 || !path || !realpath(path, full) ? path : full, ref, dir);
-}
-DX_FN(FSPathMakeRefWithOptions);
-static OSStatus d_FSRefMakePath(const struct fs_ref *ref, char *out, uint32_t size) {
-    const char *p = path_of(ref);
-    if (!p || !out) return p ? paramErr : fnfErr;
-    if (strlen(p) >= size) return -2110; /* pathTooLongErr */
-    strcpy(out, p);
-    return noErr;
-}
-DX_FN(FSRefMakePath);
-static OSErr d_FSCompareFSRefs(const struct fs_ref *a, const struct fs_ref *b) {
-    const char *x = path_of(a), *y = path_of(b);
-    return !x || !y ? paramErr : strcmp(x, y) ? errFSRefsDifferent : noErr;
-}
-DX_FN(FSCompareFSRefs);
-typedef Boolean (*url_to_path)(const void *, Boolean, uint8_t *, CFIndex);
-typedef const void *(*path_to_url)(const void *, const uint8_t *, CFIndex, Boolean);
-static Boolean d_CFURLGetFSRef(const void *url, struct fs_ref *ref) {
-    char path[PATH_MAX];
-    static url_to_path get;
-    if (!get) get = (url_to_path)dx_registry_lookup("_CFURLGetFileSystemRepresentation");
-    return url && ref && get(url, 1, (uint8_t *)path, sizeof path) && !make_ref(path, ref);
-}
-DX_FN(CFURLGetFSRef);
-static const void *url_for(const char *path) {
-    struct stat st;
-    static path_to_url make;
-    if (!make) make = (path_to_url)dx_registry_lookup("_CFURLCreateFromFileSystemRepresentation");
-    return make(NULL, (const uint8_t *)path, (CFIndex)strlen(path), !stat(path, &st) && S_ISDIR(st.st_mode));
-}
-static const void *d_CFURLCreateFromFSRef(const void *allocator, const struct fs_ref *ref) {
-    (void)allocator;
-    const char *p = path_of(ref);
-    return p ? url_for(p) : NULL;
-}
-DX_FN(CFURLCreateFromFSRef);
-
-#define CODE(a, b, c, d) ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (uint32_t)(d))
-static OSErr d_FSFindFolder(int16_t volume, uint32_t type, Boolean create, struct fs_ref *ref) {
-    static const struct { uint32_t code; const char *home, *shared; } folders[] = {
-        {CODE('p', 'r', 'e', 'f'), "Library/Preferences", "/Library/Preferences"},
-        {CODE('a', 's', 'u', 'p'), "Library/Application Support", "/Library/Application Support"},
-        {CODE('c', 'a', 'c', 'h'), "Library/Caches", "/Library/Caches"},
-        {CODE('d', 'e', 's', 'k'), "Desktop", NULL}, {CODE('s', 'd', 's', 'k'), "Desktop", NULL},
-        {CODE('d', 'o', 'c', 's'), "Documents", NULL}, {CODE('d', 'o', 'w', 'n'), "Downloads", NULL},
-        {CODE(0xb5, 'd', 'o', 'c'), "Music", NULL}, {CODE('p', 'd', 'o', 'c'), "Pictures", NULL}, {CODE('m', 'd', 'o', 'c'), "Movies", NULL},
-        {CODE('c', 'u', 's', 'r'), "", NULL}, {CODE('d', 'l', 'i', 'b'), "Library", "/Library"}, {CODE('l', 'o', 'g', 's'), "Library/Logs", "/Library/Logs"},
-        {CODE('f', 'o', 'n', 't'), "Library/Fonts", "/Library/Fonts"}, {CODE('t', 'r', 's', 'h'), ".Trash", NULL},
-        {CODE('c', 'm', 'p', 'd'), "Library/Audio/Plug-Ins/Components", "/Library/Audio/Plug-Ins/Components"},
-        {CODE('a', 'p', 'p', 's'), "Applications", "/Applications"}, {CODE('t', 'e', 'm', 'p'), NULL, "/tmp"}, {CODE('r', 'o', 'o', 't'), NULL, "/"},
-        {CODE('u', 's', 'r', 's'), NULL, "/Users"}, {CODE('s', 'd', 'a', 't'), NULL, "/Users/Shared"}};
-    for (size_t i = 0; i < COUNT(folders); i++) {
-        if (folders[i].code != type) continue;
-        char path[PATH_MAX];
-        const char *home = getenv("HOME");
-        bool shared = !folders[i].home || (volume != -32763 && volume != -32768 && folders[i].shared); /* user domain, boot disk */
-        if (shared) snprintf(path, sizeof path, "%s", folders[i].shared);
-        else snprintf(path, sizeof path, "%s%s%s", home ? home : "", *folders[i].home ? "/" : "", folders[i].home);
-        if (create)
-            for (char *p = path + 1; *p; p++) {
-                char c = p[1];
-                if (c && c != '/') continue;
-                p[1] = 0;
-                mkdir(path, 0755);
-                p[1] = c;
-                if (!c) break;
-            }
-        return (OSErr)make_ref(path, ref);
-    }
-    return dirNFErr;
-}
-DX_FN(FSFindFolder);
-static OSErr d_FSResolveAliasFile(struct fs_ref *ref, Boolean chains, Boolean *dir, Boolean *aliased) {
-    (void)chains;
-    char full[PATH_MAX];
-    struct stat st;
-    const char *p = path_of(ref);
-    if (dir) *dir = 0;
-    if (aliased) *aliased = 0;
-    if (!p || stat(p, &st) || !realpath(p, full)) return fnfErr;
-    if (dir) *dir = S_ISDIR(st.st_mode);
-    if (aliased) *aliased = strcmp(p, full) != 0;
-    return (OSErr)make_ref(full, ref);
-}
-DX_FN(FSResolveAliasFile);
-/* The volumes are the host's root alone: its details are not kept, only its name and place. */
-static OSErr d_FSGetVolumeInfo(int16_t volume, unsigned long index, int16_t *actual, uint32_t which, void *info, uint16_t *name, struct fs_ref *root) {
-    static const char title[] = "Macintosh HD";
-    if (index > 1 || (!index && volume && volume != -100)) return nsvErr;
-    if (which && info) return paramErr;
-    if (actual) *actual = -100;
-    if (name) {
-        name[0] = sizeof title - 1;
-        for (size_t i = 0; i + 1 < sizeof title; i++) name[i + 1] = (uint16_t)title[i];
-    }
-    return root ? (OSErr)make_ref("/", root) : noErr;
-}
-DX_FN(FSGetVolumeInfo);
-/* No volume's device or abilities are known. */
-static OSStatus d_FSGetVolumeParms(int16_t volume, void *info, size_t size) {
-    if (info) memset(info, 0, size);
-    return volume && volume != -100 ? nsvErr : paramErr;
-}
-DX_FN(FSGetVolumeParms);
-#pragma pack(push, 2)
-struct utc_time { uint16_t high; uint32_t low; uint16_t fraction; }; /* seconds since 1904 */
-struct catalog_info {
-    uint16_t flags;
-    int16_t volume;
-    uint32_t parent, node;
-    uint8_t sharing, privileges, reserved[2];
-    struct utc_time created, modified, changed, accessed, backed_up;
-    uint32_t user, group;
-    uint8_t reserved_access, access;
-    uint16_t mode;
-    void *security;
-    uint8_t finder[32];
-    uint64_t data_size, data_on_disk, resource_size, resource_on_disk;
-    uint32_t valence, encoding;
-};
-#pragma pack(pop)
-_Static_assert(sizeof(struct catalog_info) == 148, "FSCatalogInfo is 148 bytes");
-static struct utc_time utc_time(struct timespec t) {
-    uint64_t s = (uint64_t)t.tv_sec + 2082844800u;
-    return (struct utc_time){(uint16_t)(s >> 32), (uint32_t)s, (uint16_t)((uint64_t)t.tv_nsec * 65536 / 1000000000)};
-}
-/* All that is known, whichever parts are asked for. FSSpecs are not made. */
-static OSErr d_FSGetCatalogInfo(const struct fs_ref *ref, uint32_t which, struct catalog_info *info, uint16_t *name, void *spec, struct fs_ref *parent) {
-    const char *p = path_of(ref);
-    struct stat st;
-    if (!p || lstat(p, &st)) return fnfErr;
-    if (spec) return paramErr;
-    const char *last = strrchr(p, '/');
-    if (name) {
-        const struct cf_string *text = d_CFStringCreateWithCString(NULL, p[1] ? last + 1 : "Macintosh HD", CF_UTF8);
-        CFIndex n = text ? d_CFStringGetLength(text) : 0;
-        if (n > 255) n = 255;
-        name[0] = (uint16_t)n;
-        if (n) d_CFStringGetCharacters(text, (CFRange){0, n}, name + 1);
-        if (text) d_CFRelease(text);
-    }
-    if (which && info) {
-        *info = (struct catalog_info){
-            .flags = S_ISDIR(st.st_mode) ? 0x10 : 0, .volume = -100, .node = (uint32_t)st.st_ino,
-            .created = utc_time(st.st_mtim), .modified = utc_time(st.st_mtim), .changed = utc_time(st.st_ctim), .accessed = utc_time(st.st_atim),
-            .user = st.st_uid, .group = st.st_gid, .mode = (uint16_t)st.st_mode,
-            .data_size = S_ISDIR(st.st_mode) ? 0 : (uint64_t)st.st_size, .data_on_disk = S_ISDIR(st.st_mode) ? 0 : (uint64_t)st.st_blocks * 512};
-        info->access = (uint8_t)(!access(p, R_OK) << 2 | !access(p, W_OK) << 1 | !access(p, X_OK));
-    }
-    if (!parent) return noErr;
-    char up[PATH_MAX];
-    snprintf(up, sizeof up, "%.*s", last == p ? 1 : (int)(last - p), p);
-    return p[1] ? (OSErr)make_ref(up, parent) : noErr;
-}
-DX_FN(FSGetCatalogInfo);
-
 /* ---- Memory Manager ---- */
 
 /* A handle points at a pointer to its block; the size is kept beside it. */
-struct handle { char *block; long size; };
 static __thread OSErr memory_error;
 
-static struct handle *d_NewHandleClear(long size) {
+struct handle *d_NewHandleClear(long size) {
     struct handle *h = size >= 0 ? malloc(sizeof *h) : NULL;
     if (h) *h = (struct handle){calloc(1, (size_t)size + 1), size};
     if (h && !h->block) { free(h); h = NULL; }
@@ -665,16 +471,6 @@ DX_FN(UpTime);
 static void d_InstallDebugAssertOutputHandler(void *handler) { (void)handler; } /* nothing asserts through it */
 DX_FN(InstallDebugAssertOutputHandler);
 
-/* There are no Icon Services icons; callers draw their own or use NSWorkspace's. */
-static OSErr d_GetIconRef(int16_t volume, uint32_t creator, uint32_t type, void **out) {
-    (void)volume; (void)creator; (void)type;
-    if (out) *out = NULL;
-    return noSuchIconErr;
-}
-DX_FN(GetIconRef);
-static OSErr d_ReleaseIconRef(void *icon) { return icon ? noSuchIconErr : paramErr; }
-DX_FN(ReleaseIconRef);
-
 /* ---- Carbon's event loop and full-screen modes ---- */
 
 static uint32_t ui_mode, ui_options;
@@ -705,16 +501,6 @@ static void *main_loop(void) {
 DX_EXPORT("_GetMainEventLoop", main_loop);
 static void *d_GetCFRunLoopFromEventLoop(void *loop) { return loop; }
 DX_FN(GetCFRunLoopFromEventLoop);
-/* Events reach a program through its NSApplication, never through this queue. */
-static void *event_queue(void) {
-    static char queue;
-    return &queue;
-}
-DX_EXPORT("_GetMainEventQueue", event_queue);
-DX_EXPORT("_GetCurrentEventQueue", event_queue);
-static unsigned long d_GetNumEventsInQueue(void *queue) { return 0; }
-DX_FN(GetNumEventsInQueue);
-
 /* No other program reads this one's keys, secure or not. */
 static int secure_input;
 static OSStatus d_EnableSecureEventInput(void) {
@@ -730,17 +516,6 @@ DX_FN(DisableSecureEventInput);
 static Boolean d_IsSecureEventInputEnabled(void) { return __atomic_load_n(&secure_input, __ATOMIC_RELAXED) > 0; }
 DX_FN(IsSecureEventInputEnabled);
 
-/* Apple events reach programs through NSAppleEventManager; a C handler is
- * accepted and not called. */
-static OSErr d_AEInstallEventHandler(uint32_t class, uint32_t id, void *handler, long context, Boolean system) { return handler ? 0 : -50; }
-DX_FN(AEInstallEventHandler);
-static OSErr d_AERemoveEventHandler(uint32_t class, uint32_t id, void *handler, Boolean system) { return 0; }
-DX_FN(AERemoveEventHandler);
-static double d_GetCurrentEventTime(void) { return (double)d_UpTime() / 1e9; }
-DX_FN(GetCurrentEventTime);
-static double d_GetEventTime(void *event) { return event ? d_GetCurrentEventTime() : 0; }
-DX_FN(GetEventTime);
-
 /* ---- URL schemes and the zoom of the accessibility settings ---- */
 
 /* Which application opens a scheme's URLs is the host's to say. */
@@ -748,6 +523,11 @@ static OSStatus d_LSSetDefaultHandlerForURLScheme(const struct cf_string *scheme
     return scheme && bundle ? kLSUnknownErr : paramErr;
 }
 DX_FN(LSSetDefaultHandlerForURLScheme);
+/* So is which opens a type's files. */
+static OSStatus d_LSSetDefaultRoleHandlerForContentType(const struct cf_string *type, uint32_t role, const struct cf_string *bundle) {
+    return type && bundle ? kLSUnknownErr : paramErr;
+}
+DX_FN(LSSetDefaultRoleHandlerForContentType);
 static uint8_t d_UAZoomEnabled(void) { return 0; }
 DX_FN(UAZoomEnabled);
 static OSStatus d_UAZoomChangeFocus(const void *focus, const void *highlight, uint32_t type) { return 0; }
@@ -758,7 +538,7 @@ DX_FN(UAZoomChangeFocus);
 struct item_info { uint32_t flags, type, creator; const void *extension; };
 static OSStatus d_LSCopyItemInfoForRef(const struct fs_ref *ref, uint32_t which, struct item_info *out) {
     enum { WantExtension = 1, PlainFile = 1, Package = 2, Application = 4, Container = 8, Invisible = 0x40 };
-    const char *p = path_of(ref);
+    const char *p = carbon_path_of(ref);
     struct stat st;
     if (!p || stat(p, &st)) return fnfErr;
     if (!out) return paramErr;
@@ -772,7 +552,7 @@ static OSStatus d_LSCopyItemInfoForRef(const struct fs_ref *ref, uint32_t which,
 }
 DX_FN(LSCopyItemInfoForRef);
 static OSStatus d_LSCopyDisplayNameForRef(const struct fs_ref *ref, const void **out) {
-    const char *p = path_of(ref);
+    const char *p = carbon_path_of(ref);
     if (!out) return paramErr;
     *out = NULL;
     if (!p) return fnfErr;
@@ -781,11 +561,6 @@ static OSStatus d_LSCopyDisplayNameForRef(const struct fs_ref *ref, const void *
     return *out ? noErr : memFullErr;
 }
 DX_FN(LSCopyDisplayNameForRef);
-static OSErr d_FSResolveAliasFileWithMountFlags(struct fs_ref *ref, Boolean chains, Boolean *dir, Boolean *aliased, unsigned long flags) {
-    (void)flags;
-    return d_FSResolveAliasFile(ref, chains, dir, aliased);
-}
-DX_FN(FSResolveAliasFileWithMountFlags);
 static OSStatus d_LSOpenURLsWithRole(const void *urls, uint32_t roles, const void *event, const void *params, void *processes, CFIndex limit) {
     (void)roles; (void)event; (void)params;
     if (processes && limit > 0) memset(processes, 0, 8 * (size_t)limit);

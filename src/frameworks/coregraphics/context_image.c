@@ -137,6 +137,7 @@ static bool draw_image_aligned(CGContextRef c, CGRect r, const struct cg_image *
 
 static void draw_image(CGContextRef c, CGRect r, const struct cg_image *img, bool tile) {
     if (!c || !img || r.size.width == 0 || r.size.height == 0) return;
+    if (c->pdf) { pdf_out_image(c, r, img, tile); return; }
     if (!tile && draw_image_aligned(c, r, img)) return;
     struct image_paint ip = {img, cg_invert(c->gs->ctm), r, c->gs->interpolation != 1 && img->interpolate, tile, {0}};
     memcpy(ip.fill, c->gs->fill, sizeof ip.fill);
@@ -149,7 +150,7 @@ static void draw_image(CGContextRef c, CGRect r, const struct cg_image *img, boo
     cg_release(p);
 }
 
-static void d_CGContextDrawImage(CGContextRef c, CGRect r, const struct cg_image *img) { draw_image(c, r, img, false); }
+void d_CGContextDrawImage(CGContextRef c, CGRect r, const struct cg_image *img) { draw_image(c, r, img, false); }
 DX_FN(CGContextDrawImage);
 static void d_CGContextDrawTiledImage(CGContextRef c, CGRect r, const struct cg_image *img) { draw_image(c, r, img, true); }
 DX_FN(CGContextDrawTiledImage);

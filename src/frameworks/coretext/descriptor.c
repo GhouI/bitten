@@ -68,6 +68,22 @@ static struct ct_desc *d_CTFontDescriptorCreateCopyWithAttributes(const struct c
 }
 DX_FN(CTFontDescriptorCreateCopyWithAttributes);
 
+/* The same with some traits set or cleared; NULL when the family has no
+ * such face. */
+static struct ct_font *d_CTFontCreateWithFontDescriptor(const struct ct_desc *d, CGFloat size, const CGAffineTransform *m);
+static struct ct_desc *d_CTFontCopyFontDescriptor(const struct ct_font *f);
+static struct ct_desc *d_CTFontDescriptorCreateCopyWithSymbolicTraits(const struct ct_desc *d, uint32_t value, uint32_t mask) {
+    struct ct_font *f = d ? d_CTFontCreateWithFontDescriptor(d, 0, NULL) : NULL;
+    struct ct_font *g = f ? CALL(struct ct_font *, CTFontCreateCopyWithSymbolicTraits, (Ref, CGFloat, const CGAffineTransform *, uint32_t, uint32_t))
+                                (f, 0, NULL, value, mask) : NULL;
+    uint32_t got = g ? CALL(uint32_t, CTFontGetSymbolicTraits, (Ref))(g) : 0;
+    struct ct_desc *r = g && !((got ^ value) & mask & (TRAIT_BOLD | TRAIT_ITALIC | TRAIT_MONO)) ? d_CTFontCopyFontDescriptor(g) : NULL;
+    if (f) cg_release(f);
+    if (g) cg_release(g);
+    return r;
+}
+DX_FN(CTFontDescriptorCreateCopyWithSymbolicTraits);
+
 /* ---- matching against the installed faces ---- */
 
 static double number_value(Ref n, double fallback) {

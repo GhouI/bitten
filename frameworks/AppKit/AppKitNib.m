@@ -276,35 +276,6 @@ static double ascii_numbers(NSData *d, double out[5]) {
         return [NSValue valueWithRect:NSRectFromString(s)];
     return nil;
 }
-- (id)decodeAttributedString:(BOOL)mutable {
-    NSString *s = [self decodeObjectForKey:@"NSString"];
-    if (![s isKindOfClass:[NSString class]]) s = @"";
-    id attrs = [self decodeObjectForKey:@"NSAttributes"];
-    NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:s];
-    if ([attrs isKindOfClass:[NSDictionary class]]) {
-        [a setAttributes:attrs range:NSMakeRange(0, s.length)];
-    } else if ([attrs isKindOfClass:[NSArray class]]) {
-        /* runs: length and attributes index, as variable-length numbers */
-        NSData *info = [self bytesForKey:@"NSAttributeInfo"];
-        const uint8_t *p = info.bytes, *end = p + info.length;
-        NSUInteger at = 0;
-        while (p < end && at < s.length) {
-            NSUInteger n[2] = {0, 0};
-            for (int k = 0; k < 2; k++)
-                for (unsigned shift = 0; p < end; shift += 7) {
-                    uint8_t b = *p++;
-                    if (shift < 63) n[k] |= (NSUInteger)(b & 0x7f) << shift;
-                    if (!(b & 0x80)) break;
-                }
-            NSUInteger len = MIN(n[0], s.length - at);
-            if (!len) break;
-            if (n[1] < [attrs count] && [attrs[n[1]] isKindOfClass:[NSDictionary class]])
-                [a setAttributes:attrs[n[1]] range:NSMakeRange(at, len)];
-            at += len;
-        }
-    }
-    return mutable ? a : [a copy];
-}
 static void set_formatter_values(NSFormatter *f, NSDictionary *attrs) {
     if (![attrs isKindOfClass:[NSDictionary class]]) return;
     /* a style first: it resets what the others then set */
@@ -523,8 +494,8 @@ static void set_formatter_values(NSFormatter *f, NSDictionary *attrs) {
         NSString *ident = [self decodeObjectForKey:@"NS.identifier"];
         return ident.length ? [NSLocale localeWithLocaleIdentifier:ident] : [NSLocale currentLocale];
     }
-    if ([name isEqualToString:@"NSAttributedString"]) return [self decodeAttributedString:NO];
-    if ([name isEqualToString:@"NSMutableAttributedString"]) return [self decodeAttributedString:YES];
+    if ([name isEqualToString:@"NSAttributedString"]) return [[NSAttributedString alloc] initWithCoder:self];
+    if ([name isEqualToString:@"NSMutableAttributedString"]) return [[NSMutableAttributedString alloc] initWithCoder:self];
     if ([name isEqualToString:@"NSNumberFormatter"]) return [self decodeNumberFormatter];
     if ([name isEqualToString:@"NSDateFormatter"]) return [self decodeDateFormatter];
     if ([name isEqualToString:@"NSSortDescriptor"]) return [self decodeSortDescriptor];

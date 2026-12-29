@@ -152,6 +152,7 @@ struct pb_native_item {
 struct pasteboard {
     struct cf_object base;
     struct cf_string *name;
+    const void *paste_location; /* where a promised file is to go, a CFURL */
     /* AppKit-bridged path (preferred when NSPasteboard is loaded): */
     id native;
     struct pb_native_item *native_items;
@@ -185,6 +186,7 @@ static void destroy_pasteboard(void *object) {
     c_items_free(board->c_snapshot, board->c_snapshot_count);
     d_CFRelease(board->name);
     d_CFRelease(board->native);
+    if (board->paste_location) d_CFRelease(board->paste_location);
 }
 static const struct cf_ops pasteboard_ops = {.destroy = destroy_pasteboard};
 CF_TYPE_ID(Pasteboard, CF_PASTEBOARD);
@@ -637,3 +639,19 @@ static OSStatus d_PasteboardResolvePromises(struct pasteboard *board) {
     return noErr;
 }
 DX_FN(PasteboardResolvePromises);
+
+/* Set by whoever pastes, read by whoever promised the file. */
+static OSStatus d_PasteboardSetPasteLocation(struct pasteboard *board, const void *location) {
+    if (!board || !location) return paramErr;
+    const void *old = board->paste_location;
+    board->paste_location = d_CFRetain(location);
+    if (old) d_CFRelease(old);
+    return noErr;
+}
+DX_FN(PasteboardSetPasteLocation);
+static OSStatus d_PasteboardCopyPasteLocation(struct pasteboard *board, const void **out) {
+    if (!board || !out) return paramErr;
+    *out = board->paste_location ? d_CFRetain(board->paste_location) : NULL;
+    return noErr;
+}
+DX_FN(PasteboardCopyPasteLocation);

@@ -1,13 +1,12 @@
-/* Security: code signing, authorization, transforms, key import and access
- * control. Nothing here is signed and nobody can be authorized:
+/* Security: code signing, authorization, transforms and access control.
+ * Nothing here is signed and nobody can be authorized:
  *   - static code objects exist for a path; their signing information is
  *     empty (no "unique" hash: unsigned code) and they have no designated
  *     requirement (errSecCSUnsigned);
  *   - authorizations are created, but every right they ask for is denied
  *     (errAuthorizationDenied): there is no administrator to ask;
  *   - transform groups can be built and connected; executing them fails
- *     with errSecUnimplemented, as importing keys (SecItemImport) does, so
- *     signature checks fail closed;
+ *     with errSecUnimplemented, so signature checks fail closed;
  *   - access control objects hold their protection class and flags. */
 #include <stdbool.h>
 #include <stdlib.h>
@@ -279,6 +278,15 @@ static OSStatus d_AuthorizationFreeItemSet(struct auth_set *set) {
 }
 DX_FN(AuthorizationFreeItemSet);
 
+/* Starts a tool as root, for whoever holds system.privilege.admin: nobody. */
+static OSStatus d_AuthorizationExecuteWithPrivileges(struct authorization *a, const char *path, uint32_t options, char *const *arguments,
+                                                     void **pipe) {
+    if (pipe) *pipe = NULL;
+    if (!a || a->magic != AUTH_MAGIC) return ERR_AUTH_INVALID_REF;
+    return ERR_AUTH_DENIED;
+}
+DX_FN(AuthorizationExecuteWithPrivileges);
+
 /* The rights database: no rights are defined. */
 static OSStatus d_AuthorizationRightGet(const char *right, struct cf_dict **definition) {
     if (definition) *definition = NULL;
@@ -364,19 +372,7 @@ static const void *d_SecTransformExecute(struct sec_transform *t, struct cf_erro
 }
 DX_FN(SecTransformExecute);
 
-/* ---- keys and access control ---- */
-
-static OSStatus d_SecItemImport(const void *data, const void *filename, int *format, int *type, uint32_t flags,
-                                const void *params, const void *keychain, const void **items) {
-    if (items) *items = NULL;
-    return data ? ERR_UNIMPLEMENTED : ERR_PARAM;
-}
-DX_FN(SecItemImport);
-static OSStatus d_SecItemExport(const void *items, uint32_t format, uint32_t flags, const void *params, const void **out) {
-    if (out) *out = NULL;
-    return ERR_UNIMPLEMENTED;
-}
-DX_FN(SecItemExport);
+/* ---- access control ---- */
 
 struct sec_access_control {
     struct cf_object base;

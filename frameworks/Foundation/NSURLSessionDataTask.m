@@ -113,35 +113,9 @@ static NSDictionary *parse_headers(const char *h, size_t n) {
     return out;
 }
 
-static int on_response(void *ctx, long status, const char *headers, size_t len) {
-    BNTransfer *x = (__bridge BNTransfer *)ctx;
+/* A final response has come: tells the task, and asks its delegate about it. */
+static int accept_response(BNTransfer *x, NSURLResponse *resp) {
     NSURLSessionTask *task = x->task;
-    NSURL *url = task->_currentRequest.URL;
-    NSString *scheme = url.scheme.lowercaseString;
-    NSURLResponse *resp;
-    if ([scheme isEqual:@"http"] || [scheme isEqual:@"https"]) {
-        NSDictionary *h = parse_headers(headers, len);
-        x->httpResponse = [[NSHTTPURLResponse alloc] initWithURL:url statusCode:status HTTPVersion:@"HTTP/1.1" headerFields:h];
-        resp = x->httpResponse;
-        BOOL redirect = (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) &&
-                        BNHeaderValue(h, @"Location");
-        if (redirect) {
-            x->redirecting = YES;
-            return 0;
-        }
-    } else if ([scheme isEqual:@"data"]) {
-        @synchronized(task) { resp = task->_response; }
-    } else {
-        NSString *path = url.path;
-        BOOL dir = NO;
-        long long size = -1;
-        if (url.isFileURL && [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dir] && !dir) {
-            NSDictionary *a = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL];
-            size = [a[NSFileSize] longLongValue];
-        }
-        resp = [[NSURLResponse alloc] initWithURL:url MIMEType:BNMIMETypeForExtension(url.pathExtension)
-                            expectedContentLength:(NSInteger)size textEncodingName:nil];
-    }
     x->redirecting = NO;
     x->response = resp;
     @synchronized(task) { task->_response = resp; }
@@ -175,6 +149,38 @@ static int on_response(void *ctx, long status, const char *headers, size_t len) 
         }
     }
     return task->_cancelled ? 1 : 0;
+}
+
+static int on_response(void *ctx, long status, const char *headers, size_t len) {
+    BNTransfer *x = (__bridge BNTransfer *)ctx;
+    NSURLSessionTask *task = x->task;
+    NSURL *url = task->_currentRequest.URL;
+    NSString *scheme = url.scheme.lowercaseString;
+    NSURLResponse *resp;
+    if ([scheme isEqual:@"http"] || [scheme isEqual:@"https"]) {
+        NSDictionary *h = parse_headers(headers, len);
+        x->httpResponse = [[NSHTTPURLResponse alloc] initWithURL:url statusCode:status HTTPVersion:@"HTTP/1.1" headerFields:h];
+        resp = x->httpResponse;
+        BOOL redirect = (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) &&
+                        BNHeaderValue(h, @"Location");
+        if (redirect) {
+            x->redirecting = YES;
+            return 0;
+        }
+    } else if ([scheme isEqual:@"data"]) {
+        @synchronized(task) { resp = task->_response; }
+    } else {
+        NSString *path = url.path;
+        BOOL dir = NO;
+        long long size = -1;
+        if (url.isFileURL && [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dir] && !dir) {
+            NSDictionary *a = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL];
+            size = [a[NSFileSize] longLongValue];
+        }
+        resp = [[NSURLResponse alloc] initWithURL:url MIMEType:BNMIMETypeForExtension(url.pathExtension)
+                            expectedContentLength:(NSInteger)size textEncodingName:nil];
+    }
+    return accept_response(x, resp);
 }
 
 static int on_data(void *ctx, const void *bytes, size_t n) {
@@ -213,6 +219,11 @@ static int on_data(void *ctx, const void *bytes, size_t n) {
     return 0;
 }
 
+static NSString *temporary_path(void) {
+    return [NSTemporaryDirectory() stringByAppendingPathComponent:
+                                       [NSString stringWithFormat:@"CFNetworkDownload_%@.tmp", [NSUUID UUID].UUIDString]];
+}
+
 static int on_progress(void *ctx, int64_t dt, int64_t dn, int64_t ut, int64_t un) {
     BNTransfer *x = (__bridge BNTransfer *)ctx;
     NSURLSessionTask *task = x->task;
@@ -231,6 +242,10 @@ static int on_progress(void *ctx, int64_t dt, int64_t dn, int64_t ut, int64_t un
     }
     return 0;
 }
+
+@interface NSURLSessionTask (BNTransfer)
+- (void)_bn_transfer;
+@end
 
 NSString *BNDefaultUserAgent(void) {
     static NSString *ua;
@@ -255,8 +270,103 @@ NSString *BNDefaultUserAgent(void) {
     _streamFinish = [finish copy];
     _streamCancel = [cancel copy];
 }
+- (void)_bn_run { [self _bn_transfer]; }
+@end
+
+/* Both kinds of task, neither of which is the other's subclass. */
+@implementation NSURLSessionTask (BNTransfer)
+/* Whether to go on to another request, which the delegate may change. */
+- (BOOL)_bn_redirect:(NSHTTPURLResponse *)response to:(NSURLRequest *)next {
+    NSURLSession *s = _sessionWhileRunning;
+    NSURLRequest *chosen = next;
+    id d = _dataCompletion || _downloadCompletion ? nil
+                                                  : [self _bn_delegateFor:@selector(URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:)];
+    if (d) {
+        __block NSURLRequest *answer = nil;
+        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+        [s _bn_onDelegateQueue:^{
+            [d URLSession:s task:self willPerformHTTPRedirection:response newRequest:next
+                completionHandler:^(NSURLRequest *q) {
+                    answer = q;
+                    dispatch_semaphore_signal(sem);
+                }];
+        }];
+        dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+        dispatch_release(sem);
+        chosen = answer;
+    }
+    if (!chosen) {
+        /* the redirect response is the answer */
+        @synchronized(self) { _response = response; }
+        return NO;
+    }
+    _metrics->_redirects++;
+    _currentRequest = [chosen copy];
+    _received = 0;
+    if (_collected) [_collected setLength:0];
+    return YES;
+}
+/* What a program's own protocol says, taken as a transfer's callbacks would
+ * be; the request it redirects to, if it does. */
+- (NSURLRequest *)_bn_loadWith:(Class)c transfer:(BNTransfer *)x error:(NSError **)error {
+    NSURL *url = _currentRequest.URL;
+    BNProtocolRun *run = [[BNProtocolRun alloc] initWithClass:c task:self];
+    @synchronized(self) { _protocolRun = run; }
+    [run start];
+    NSURLRequest *redirect = nil;
+    NSError *failed = nil; /* outlives the loop's pools, as *error would not */
+    for (BOOL done = NO; !done;) @autoreleasepool {
+        BNProtocolEvent *e = _cancelled ? nil : [run nextWithin:_currentRequest.timeoutInterval];
+        if (_cancelled || x->cancelled) {
+            failed = BNURLError(NSURLErrorCancelled, url, nil);
+            break;
+        }
+        if (!e) continue;
+        switch (e->kind) {
+        case BNProtocolResponse:
+            if ([e->response isKindOfClass:[NSHTTPURLResponse class]]) x->httpResponse = (NSHTTPURLResponse *)e->response;
+            accept_response(x, e->response);
+            break;
+        case BNProtocolData: on_data((__bridge void *)x, [e->object bytes], [e->object length]); break;
+        case BNProtocolRedirected:
+            x->httpResponse = (NSHTTPURLResponse *)e->response;
+            redirect = e->object;
+            done = YES;
+            break;
+        case BNProtocolChallenged: {
+            NSURLAuthenticationChallenge *challenge = e->object;
+            NSURLSession *s = x->session;
+            id d = [self _bn_delegateFor:@selector(URLSession:task:didReceiveChallenge:completionHandler:)];
+            if (!d) {
+                [run answer:challenge disposition:NSURLSessionAuthChallengePerformDefaultHandling credential:nil];
+                break;
+            }
+            [s _bn_onDelegateQueue:^{
+                [d URLSession:s task:self didReceiveChallenge:challenge
+                    completionHandler:^(NSURLSessionAuthChallengeDisposition disposition, NSURLCredential *credential) {
+                        [run answer:challenge disposition:disposition credential:credential];
+                    }];
+            }];
+            break;
+        }
+        case BNProtocolFinished: done = YES; break;
+        case BNProtocolFailed:
+            failed = e->object ?: BNURLError(NSURLErrorUnknown, url, nil);
+            done = YES;
+            break;
+        case BNProtocolTimedOut:
+            failed = BNURLError(NSURLErrorTimedOut, url, nil);
+            done = YES;
+            break;
+        }
+    }
+    @synchronized(self) { _protocolRun = nil; }
+    [run stop];
+    *error = failed;
+    return redirect;
+}
 /* The transfer, hop by hop. */
-- (void)_bn_run {
+- (void)_bn_transfer {
     NSURLSession *s = _sessionWhileRunning;
     NSURLSessionConfiguration *cfg = s->_configuration;
     BOOL download = [self isKindOfClass:[NSURLSessionDownloadTask class]];
@@ -280,6 +390,27 @@ NSString *BNDefaultUserAgent(void) {
             error = BNURLError(url ? NSURLErrorUnsupportedURL : NSURLErrorBadURL, url, nil);
             break;
         }
+        Class protocol = BNProtocolClassFor(s, self);
+        if (protocol) {
+            BNTransfer *x = [BNTransfer new];
+            x->task = self;
+            x->session = s;
+            x->collect = _dataCompletion != nil;
+            x->toFile = download;
+            if (x->collect && !_collected) _collected = [NSMutableData data];
+            if (download) {
+                if (!tmpPath) tmpPath = temporary_path();
+                x->file = fopen(tmpPath.fileSystemRepresentation, "wb");
+                if (!x->file) {
+                    error = BNURLError(NSURLErrorCannotCreateFile, url, nil);
+                    break;
+                }
+            }
+            NSURLRequest *next = [self _bn_loadWith:protocol transfer:x error:&error];
+            if (x->file) fclose(x->file);
+            if (!next || ![self _bn_redirect:x->httpResponse to:next]) break;
+            continue;
+        }
         /* data: URLs, here */
         NSData *inline_body;
         NSURLResponse *inline_resp;
@@ -295,8 +426,7 @@ NSString *BNDefaultUserAgent(void) {
             x->collect = _dataCompletion != nil;
             x->toFile = download;
             if (download) {
-                tmpPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                                                      [NSString stringWithFormat:@"CFNetworkDownload_%@.tmp", [NSUUID UUID].UUIDString]];
+                tmpPath = temporary_path();
                 x->file = fopen(tmpPath.fileSystemRepresentation, "wb");
             }
             if (x->collect) _collected = [NSMutableData data];
@@ -354,9 +484,7 @@ NSString *BNDefaultUserAgent(void) {
         x->toFile = download;
         if (x->collect && !_collected) _collected = [NSMutableData data];
         if (download) {
-            if (!tmpPath)
-                tmpPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                                                      [NSString stringWithFormat:@"CFNetworkDownload_%@.tmp", [NSUUID UUID].UUIDString]];
+            if (!tmpPath) tmpPath = temporary_path();
             x->file = fopen(tmpPath.fileSystemRepresentation, "wb");
             if (!x->file) {
                 free(hv);
@@ -412,32 +540,7 @@ NSString *BNDefaultUserAgent(void) {
         }
         if (![next.host isEqual:url.host]) [nr setValue:nil forHTTPHeaderField:@"Authorization"];
         [nr setValue:nil forHTTPHeaderField:@"Cookie"];
-        NSURLRequest *chosen = nr;
-        id d = _dataCompletion || _downloadCompletion ? nil
-                                                      : [self _bn_delegateFor:@selector(URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:)];
-        if (d) {
-            __block NSURLRequest *answer = nil;
-            dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-            [s _bn_onDelegateQueue:^{
-                [d URLSession:s task:self willPerformHTTPRedirection:redirectResponse newRequest:nr
-                    completionHandler:^(NSURLRequest *q) {
-                        answer = q;
-                        dispatch_semaphore_signal(sem);
-                    }];
-            }];
-            dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
-            dispatch_release(sem);
-            chosen = answer;
-        }
-        if (!chosen) {
-            /* the redirect response is the answer */
-            @synchronized(self) { _response = redirectResponse; }
-            break;
-        }
-        _metrics->_redirects++;
-        _currentRequest = [chosen copy];
-        _received = 0;
-        if (_collected) [_collected setLength:0];
+        if (![self _bn_redirect:redirectResponse to:nr]) break;
     }
     if (error && tmpPath) {
         [[NSFileManager defaultManager] removeItemAtPath:tmpPath error:NULL];
@@ -452,9 +555,7 @@ NSString *BNDefaultUserAgent(void) {
 @end
 
 @implementation NSURLSessionDownloadTask
-- (void)_bn_run {
-    ((void (*)(id, SEL))[NSURLSessionDataTask instanceMethodForSelector:@selector(_bn_run)])(self, @selector(_bn_run));
-}
+- (void)_bn_run { [self _bn_transfer]; }
 - (void)cancelByProducingResumeData:(void (^)(NSData *))completionHandler {
     [self cancel];
     if (completionHandler) {

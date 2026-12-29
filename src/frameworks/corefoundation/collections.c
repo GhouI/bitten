@@ -97,7 +97,7 @@ struct cf_array *d_CFArrayCreate(const void *allocator, const void **values, CFI
 }
 DX_FN(CFArrayCreate);
 
-static struct cf_array *d_CFArrayCreateMutable(const void *allocator, CFIndex capacity,
+struct cf_array *d_CFArrayCreateMutable(const void *allocator, CFIndex capacity,
                                                 const struct cf_callbacks *callbacks) {
     return array_create(allocator, capacity, callbacks, 1);
 }
@@ -177,7 +177,7 @@ static void d_CFArrayExchangeValuesAtIndices(struct cf_array *a, CFIndex first, 
 }
 DX_FN(CFArrayExchangeValuesAtIndices);
 
-static void d_CFArrayAppendValue(struct cf_array *a, const void *value) {
+void d_CFArrayAppendValue(struct cf_array *a, const void *value) {
     if (a) d_CFArrayInsertValueAtIndex(a, a->count, value);
 }
 DX_FN(CFArrayAppendValue);
@@ -199,7 +199,7 @@ static void d_CFArraySetValueAtIndex(struct cf_array *a, CFIndex index, const vo
 }
 DX_FN(CFArraySetValueAtIndex);
 
-static void d_CFArrayRemoveValueAtIndex(struct cf_array *a, CFIndex index) {
+void d_CFArrayRemoveValueAtIndex(struct cf_array *a, CFIndex index) {
     if (!a || !a->mutable || index < 0 || index >= a->count) return;
     const void *old = a->values[index];
     a->count--;
@@ -404,13 +404,13 @@ struct cf_dict *d_CFDictionaryCreateCopy(const void *allocator, const struct cf_
 }
 DX_FN(CFDictionaryCreateCopy);
 
-static struct cf_dict *d_CFDictionaryCreateMutableCopy(const void *allocator, CFIndex capacity,
+struct cf_dict *d_CFDictionaryCreateMutableCopy(const void *allocator, CFIndex capacity,
                                                          const struct cf_dict *d) {
     return dict_copy(allocator, capacity, CF_STR(d), 1);
 }
 DX_FN(CFDictionaryCreateMutableCopy);
 
-static CFIndex d_CFDictionaryGetCount(const struct cf_dict *d) {
+CFIndex d_CFDictionaryGetCount(const struct cf_dict *d) {
     d = CF_STR(d);
     return d ? d->count : 0;
 }
@@ -437,7 +437,7 @@ static Boolean d_CFDictionaryContainsKey(const struct cf_dict *d, const void *ke
 }
 DX_FN(CFDictionaryContainsKey);
 
-static void d_CFDictionaryGetKeysAndValues(const struct cf_dict *d, const void **keys, const void **values) {
+void d_CFDictionaryGetKeysAndValues(const struct cf_dict *d, const void **keys, const void **values) {
     d = CF_STR(d);
     if (!d) return;
     for (CFIndex i = 0; i < d->count; i++) {
@@ -474,7 +474,7 @@ static void d_CFDictionaryReplaceValue(struct cf_dict *d, const void *key, const
 }
 DX_FN(CFDictionaryReplaceValue);
 
-static void d_CFDictionaryRemoveValue(struct cf_dict *d, const void *key) {
+void d_CFDictionaryRemoveValue(struct cf_dict *d, const void *key) {
     if (!d || !d->mutable) return;
     CFIndex i = dict_find(d, key);
     if (i < 0) return;

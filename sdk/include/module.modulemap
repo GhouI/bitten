@@ -105,6 +105,11 @@ module CoreGraphics [system] {
   export *
 }
 
+module ImageIO [system] {
+  header "ImageIO/ImageIO.h"
+  export *
+}
+
 module CoreText [system] {
   header "CoreText/CoreText.h"
   export *
@@ -132,6 +137,11 @@ module ScreenCaptureKit [system] {
 
 module WebKit [system] {
   header "WebKit/WebKit.h"
+  export *
+}
+
+module QuickLook [system] {
+  header "QuickLook/QuickLook.h"
   export *
 }
 

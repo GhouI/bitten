@@ -223,8 +223,22 @@ internal enum _UTTable {
     _UTEntry("public.vcard", ["public.text"], ["vcf"], ["text/vcard"], "vCard"),
   ]
 
-  // Types programs declare at run time, after the table.
-  nonisolated(unsafe) static var declared: [String: _UTEntry] = [:]
+  // Types the program's Info.plist declares, as Foundation reads them
+  // (UTTypeDeclarations.m), and those it declares at run time.
+  static let fromInfo: [_UTEntry] = {
+    let reader = NSSelectorFromString("_bnDeclaredTypes")
+    guard let cls = NSClassFromString("UTType") as? NSObject.Type, cls.responds(to: reader),
+          let rows = cls.perform(reader)?.takeUnretainedValue() as? [[String]] else { return [] }
+    let words = { (s: String) in s.split(separator: " ").map(String.init) }
+    var seen = Set(entries.map { $0.id.lowercased() })
+    return rows.filter { seen.insert($0[0].lowercased()).inserted }
+      .map { _UTEntry($0[0], words($0[1]), words($0[2]), words($0[3]), $0[4]) }
+  }()
+  nonisolated(unsafe) static var declared: [String: _UTEntry] = {
+    var d: [String: _UTEntry] = [:]
+    for e in fromInfo { d[e.id.lowercased()] = e }
+    return d
+  }()
   static let lock = NSRecursiveLock()
 
   static let byID: [String: _UTEntry] = {
@@ -234,12 +248,12 @@ internal enum _UTTable {
   }()
   static let byExtension: [String: [_UTEntry]] = {
     var d: [String: [_UTEntry]] = [:]
-    for e in entries { for x in e.exts { d[x, default: []].append(e) } }
+    for e in entries + fromInfo { for x in e.exts { d[x, default: []].append(e) } }
     return d
   }()
   static let byMIME: [String: [_UTEntry]] = {
     var d: [String: [_UTEntry]] = [:]
-    for e in entries { for m in e.mimes where !m.hasSuffix("/*") { d[m, default: []].append(e) } }
+    for e in entries + fromInfo { for m in e.mimes where !m.hasSuffix("/*") { d[m, default: []].append(e) } }
     return d
   }()
 
@@ -299,6 +313,7 @@ extension UTType {
   public static var aliasFile: UTType { return UTType(_id: "com.apple.alias-file") }
   public static var url: UTType { return UTType(_id: "public.url") }
   public static var fileURL: UTType { return UTType(_id: "public.file-url") }
+  public static var internetLocation: UTType { return UTType(_id: "com.apple.internet-location") }
   public static var internetShortcut: UTType { return UTType(_id: "com.microsoft.internet-shortcut") }
   public static var executable: UTType { return UTType(_id: "public.executable") }
   public static var unixExecutable: UTType { return UTType(_id: "public.unix-executable") }

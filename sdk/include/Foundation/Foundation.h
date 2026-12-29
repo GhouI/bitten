@@ -613,6 +613,8 @@ enum {
     NSFileReadUnknownError = 256, NSFileReadInapplicableStringEncodingError = 261,
     NSFileWriteUnknownError = 512, NSFileWriteNoPermissionError = 513, NSFileWriteFileExistsError = 516,
     NSFileWriteUnsupportedSchemeError = 518,
+    NSExecutableNotLoadableError = 3584, NSExecutableArchitectureMismatchError = 3585, NSExecutableRuntimeMismatchError = 3586,
+    NSExecutableLoadError = 3587, NSExecutableLinkError = 3588,
     NSPropertyListReadCorruptError = 3840
 };
 __attribute__((swift_bridge("Swift.Error")))
@@ -1114,6 +1116,8 @@ NS_SWIFT_NAME(PropertyListSerialization)
     NS_SWIFT_NAME(propertyList(from:options:format:));
 @end
 
+extern NSString *const NSBundleDidLoadNotification, *const NSLoadedClasses;
+enum { NSBundleExecutableArchitectureX86_64 = 0x01000007, NSBundleExecutableArchitectureARM64 = 0x0100000c };
 NS_SWIFT_NAME(Bundle)
 @interface NSBundle : NSObject
 @property (class, readonly, strong) NSBundle *mainBundle;
@@ -1154,6 +1158,9 @@ NS_SWIFT_NAME(Bundle)
 @property (readonly, getter=isLoaded) BOOL loaded;
 - (BOOL)unload;
 - (BOOL)loadAndReturnError:(NSError **)error;
+- (BOOL)preflightAndReturnError:(NSError **)error;
+@property (nullable, readonly, copy) NSArray<NSNumber *> *executableArchitectures;
+- (nullable Class)classNamed:(NSString *)className;
 - (nullable NSString *)pathForResource:(nullable NSString *)name ofType:(nullable NSString *)ext;
 - (nullable NSString *)pathForResource:(nullable NSString *)name ofType:(nullable NSString *)ext inDirectory:(nullable NSString *)subpath;
 - (nullable NSString *)pathForResource:(nullable NSString *)name ofType:(nullable NSString *)ext inDirectory:(nullable NSString *)subpath forLocalization:(nullable NSString *)localizationName;
@@ -1669,6 +1676,9 @@ typedef struct {
 @end
 @protocol NSSecureCoding <NSCoding>
 @property (class, readonly) BOOL supportsSecureCoding;
+@end
+
+@interface NSAttributedString (Coding) <NSSecureCoding>
 @end
 
 @interface NSIndexPath : NSObject <NSCopying, NSSecureCoding>
@@ -2858,4 +2868,6 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #import <Foundation/NSURLSession.h>
 #import <Foundation/NSURLComponents.h>
 #import <Foundation/NSURLConnection.h>
+#import <Foundation/NSURLProtocol.h>
+#import <Foundation/NSUserNotification.h>
 #endif

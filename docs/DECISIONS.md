@@ -270,3 +270,63 @@ and every call that takes one of Darwin's `FILE`s. Names known to differ are
 listed in `hostlib.c` and never bound, so a program that needs one is told its
 name instead of being handed the wrong layout. A host without the library
 costs the program that library, not its start.
+
+### PDF files are read, drawn and written by our own code
+CoreGraphics draws PDF pages with the same paths, glyphs, images and layers
+as anything else, so `pdf_draw.c` turns a page's operators into them. The
+other way round, a context made by `CGPDFContextCreate` hands each drawing
+call to `pdf_paint.c`, which writes it as operators, with the outlines of the
+fonts it used. A page drawn into such a context is copied with its objects,
+not drawn again.
+
+- A damaged file is read by looking for its objects, since most viewers do.
+- Files that need a password open locked. One to be written with a password
+  is refused: we do not encrypt, and an open file would not be what was asked.
+- Annotations are not drawn: that is PDFKit's part.
+- Not covered: JBIG2 images, ICC profiles (the device space nearest to them
+  is used), knockout groups, overprint and transfer functions, and the
+  predefined Chinese, Japanese and Korean character maps that are not Unicode
+  or identity ones.
+
+### Event taps and window lists know this program alone
+There is no session of other programs to look at: the display gives each
+program the input for its own windows. That is what event taps
+(`eventtap.c`) see, change or keep, what event sources count, and where
+`CGEventPost` puts an event. A tap is asked on the thread that takes the event
+from the display, since the answer is needed before the event goes on, and only
+once its run loop source has been made. `CGWindowListCopyWindowInfo` and
+`CGWindowListCreateImage` (`windowlist.c`) likewise cover the program's own
+windows, as macOS lets a program see those without asking. The screen itself is
+not shown to it: those calls answer as macOS does without that permission.
+
+### Carbon's services work within the program
+There is one program to a session here, so what macOS passes between programs
+reaches the caller's own process and no other:
+- Apple events (`aedesc.c`) are real records and lists. One sent to the
+  program itself runs the C handler it installed; to any other process it is
+  `procNotFound`. NSAppleEventManager keeps its own handlers.
+- Carbon events (`events.c`) are made, queued and handled, but typing and
+  clicking go to NSApplication. The exception is a registered hot key: it
+  fires, and is used up, when typed in one of the program's own windows.
+- Accessibility (`ax.c`, `AppKitAXBridge.m`) answers for the program's own
+  windows and views, and says `kAXErrorCannotComplete` for others.
+- Shared file lists are property lists under the user's Library. Nothing
+  starts the login items at login.
+- Aliases, print settings and page formats are kept as data of our own form.
+  What a Mac wrote is refused, not misread.
+
+### QuickLook generators run inside the program
+macOS runs `.qlgenerator` plug-ins in a process of its own, so one that
+crashes costs only its thumbnail. Here they are loaded into the program that
+asks (`frameworks/QuickLook`): there is no QuickLook service to keep running,
+and a program's own generators are the ones that matter to it. The price is
+that a generator that crashes takes the program down with it.
+
+Generators come from the application's `Contents/Library/QuickLook`, then
+`~/Library/QuickLook` and `/Library/QuickLook`. The one whose claimed type is
+nearest to the file's makes the thumbnail or preview; pictures, and in the
+preview panel text and web pages, need none.
+
+The types an application declares in its Info.plist, and those of the plug-ins
+inside it, are known while it runs. macOS knows those of every installed
+application; there is no such register here.

@@ -27,6 +27,7 @@ static void intersect_clip(CGContextRef c, struct cg_mask *m) {
  * current clip: clearing the whole canvas for each clip (views clip to
  * their bounds as they draw) was a large share of drawing. */
 static void clip_to_path(CGContextRef c, const struct cg_path *p, bool eo) {
+    if (c->pdf) { pdf_out_clip(c, p, eo); return; }
     struct cg_mask *m = cg_mask_new_unset(c->target->width, c->target->height);
     if (!m) return;
     struct cg_polys polys = {0};
@@ -42,13 +43,13 @@ static void clip_to_path(CGContextRef c, const struct cg_path *p, bool eo) {
     intersect_clip(c, m);
 }
 
-static void d_CGContextClip(CGContextRef c) {
+void d_CGContextClip(CGContextRef c) {
     if (!c) return;
     clip_to_path(c, c->path, false);
     cg_path_clear(c->path);
 }
 DX_FN(CGContextClip);
-static void d_CGContextEOClip(CGContextRef c) {
+void d_CGContextEOClip(CGContextRef c) {
     if (!c) return;
     clip_to_path(c, c->path, true);
     cg_path_clear(c->path);
@@ -74,8 +75,9 @@ static void d_CGContextClipToRects(CGContextRef c, const CGRect *r, size_t n) {
 DX_FN(CGContextClipToRects);
 
 /* The image's alpha (or luminance when opaque / mask coverage) over rect becomes the clip. */
-static void d_CGContextClipToMask(CGContextRef c, CGRect r, const struct cg_image *img) {
+void d_CGContextClipToMask(CGContextRef c, CGRect r, const struct cg_image *img) {
     if (!c || !img) return;
+    if (c->pdf) { pdf_out_clip_mask(c, r, img); return; }
     size_t w = c->target->width, h = c->target->height;
     struct cg_mask *m = cg_mask_new(w, h, 0);
     if (!m) return;
@@ -128,6 +130,7 @@ DX_FN(CGContextClipToMask);
 
 static CGRect d_CGContextGetClipBoundingBox(CGContextRef c) {
     if (!c) return (CGRect){{INFINITY, INFINITY}, {0, 0}};
+    if (c->pdf) return cg_rect_apply(c->gs->pdf.clip, cg_invert(c->gs->ctm));
     size_t w = c->target->width, h = c->target->height;
     CGRect dev = {{0, 0}, {(CGFloat)w, (CGFloat)h}};
     if (c->gs->clip) {

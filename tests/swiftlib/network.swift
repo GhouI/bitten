@@ -115,3 +115,103 @@ func waitFor(_ s: DispatchSemaphore) -> Bool { return s.wait(timeout: .now() + .
   monitor.cancel()
   return bad
 }
+
+// A WebSocket server and client of our own: text and binary messages, a ping
+// answered by itself, a long message, one read in parts, closing with a code.
+@_silgen_name("swl_network_websocket") public func webSocket() -> Int {
+  var bad = 0
+  let q = DispatchQueue(label: "test.websocket")
+  func parameters(_ o: NWProtocolWebSocket.Options) -> NWParameters {
+    let p = NWParameters.tcp
+    p.acceptLocalOnly = true
+    p.defaultProtocolStack.applicationProtocols.insert(o, at: 0)
+    return p
+  }
+  let serving = NWProtocolWebSocket.Options(.version13)
+  serving.autoReplyPing = true
+  serving.setClientRequestHandler(q) { protocols, headers in
+    if protocols != ["chat"] { return .init(status: .reject, subprotocol: nil) }
+    return .init(status: .accept, subprotocol: "chat")
+  }
+  guard let listener = try? NWListener(using: parameters(serving), on: .any) else { return 1 }
+  let ready = DispatchSemaphore(value: 0), closed = DispatchSemaphore(value: 0)
+  listener.stateUpdateHandler = { if $0 == .ready { ready.signal() } }
+  var closeCode: NWProtocolWebSocket.CloseCode?, reason = Data()
+  listener.newConnectionHandler = { conn in
+    conn.start(queue: q)
+    func next() {
+      conn.receiveMessage { data, context, complete, error in
+        guard error == nil, complete, let m = context?.protocolMetadata.first as? NWProtocolWebSocket.Metadata else { return }
+        if m.opcode == .close {
+          closeCode = m.closeCode
+          reason = data ?? Data()
+          closed.signal()
+          return
+        }
+        if m.opcode == .ping { bad |= 2 }     // answered without us
+        conn.send(content: data, contentContext: .init(identifier: "echo", metadata: [NWProtocolWebSocket.Metadata(opcode: m.opcode)]),
+                  completion: .idempotent)
+        next()
+      }
+    }
+    next()
+  }
+  listener.start(queue: q)
+  if !waitFor(ready) { return 4 }
+  let port = listener.port!.rawValue
+
+  // without the protocol the server wants, no connection
+  let refused = NWConnection(host: "127.0.0.1", port: .init(rawValue: port)!, using: parameters(NWProtocolWebSocket.Options()))
+  let failed = DispatchSemaphore(value: 0)
+  refused.stateUpdateHandler = { if case .failed = $0 { failed.signal() } }
+  refused.start(queue: q)
+  if !waitFor(failed) { bad |= 8 }
+
+  let asking = NWProtocolWebSocket.Options()
+  asking.setSubprotocols(["chat"])
+  let client = NWConnection(to: .url(URL(string: "ws://127.0.0.1:\(port)/a?b")!), using: parameters(asking))
+  client.stateUpdateHandler = { if $0 == .ready { ready.signal() } }
+  client.start(queue: q)
+  if !waitFor(ready) { return bad | 16 }
+  let got = DispatchSemaphore(value: 0)
+  func exchange(_ opcode: NWProtocolWebSocket.Opcode, _ data: Data) -> Bool {
+    client.send(content: data, contentContext: .init(identifier: "m", metadata: [NWProtocolWebSocket.Metadata(opcode: opcode)]),
+                completion: .contentProcessed { if $0 != nil { bad |= 32 } })
+    var same = false
+    client.receiveMessage { d, context, complete, _ in
+      let m = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+      same = d == data && complete && m?.opcode == opcode
+      got.signal()
+    }
+    return waitFor(got) && same
+  }
+  if !exchange(.text, "h\u{e9}llo".data(using: .utf8)!) { bad |= 64 }
+  if !exchange(.binary, Data([0, 255, 128])) || !exchange(.binary, Data(repeating: 7, count: 300)) { bad |= 128 }
+  if !exchange(.binary, Data(repeating: 9, count: 200_000)) { bad |= 256 }
+
+  let ping = NWProtocolWebSocket.Metadata(opcode: .ping), pong = DispatchSemaphore(value: 0)
+  ping.setPongHandler(q) { if $0 == nil { pong.signal() } }
+  client.send(content: "p".data(using: .utf8), contentContext: .init(identifier: "ping", metadata: [ping]), completion: .idempotent)
+  if !exchange(.text, "after".data(using: .utf8)!) || !waitFor(pong) { bad |= 512 }
+
+  // in two fragments, and read in two parts
+  let text = NWConnection.ContentContext(identifier: "t", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
+  client.send(content: "abc".data(using: .utf8), contentContext: text, isComplete: false, completion: .idempotent)
+  client.send(content: "def".data(using: .utf8), contentContext: text, isComplete: true, completion: .idempotent)
+  var parts: [String] = []
+  for _ in 0..<2 {
+    client.receive(minimumIncompleteLength: 1, maximumLength: 4) { d, _, complete, _ in
+      parts.append(String(data: d ?? Data(), encoding: .utf8)! + (complete ? "." : ""))
+      got.signal()
+    }
+  }
+  if !waitFor(got) || !waitFor(got) || parts != ["abcd", "ef."] { bad |= 1024 }
+
+  let bye = NWProtocolWebSocket.Metadata(opcode: .close)
+  bye.closeCode = .privateCode(4001)
+  client.send(content: "bye".data(using: .utf8), contentContext: .init(identifier: "c", metadata: [bye]), completion: .idempotent)
+  if !waitFor(closed) || closeCode != .privateCode(4001) || String(data: reason, encoding: .utf8) != "bye" { bad |= 2048 }
+  client.cancel()
+  listener.cancel()
+  return bad
+}
