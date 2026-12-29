@@ -14,10 +14,13 @@
 - (NSUInteger)hazardTrackingMode { return 2; } /* tracked: work is done in order */
 - (MTLResourceOptions)resourceOptions { return _storageMode << 4; }
 - (NSUInteger)allocatedSize { return 0; }
-- (id)heap { return nil; }
+- (id)heap { return [_share heap]; }
 - (NSUInteger)heapOffset { return 0; }
-- (BOOL)isAliasable { return NO; }
-- (void)makeAliasable {}
+- (BOOL)isAliasable { return _aliasable; }
+- (void)makeAliasable {
+    _aliasable = _share != nil;
+    [_share giveBack];
+}
 @end
 
 @implementation BNMTLBuffer
