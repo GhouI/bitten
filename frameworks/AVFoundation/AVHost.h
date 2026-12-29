@@ -41,18 +41,26 @@ extern const void *_Nullable CMAudioFormatDescriptionGetChannelLayout(CMFormatDe
 /* AVFAudio's: has a file encode as settings say. */
 extern OSStatus BNSetEncoding(ExtAudioFileRef, NSDictionary<NSString *, id> *settings, UInt32 channels);
 
+/* Packets come one right after another, but where their times say otherwise:
+ * those from `packet` on start at frame `at`. The first of a list of these is
+ * packet 0. AudioFile has the others in its own property 'gaps', where the first
+ * packet is at 0. */
+typedef struct { int64_t packet, at; } BNBreak;
+enum { BNPacketFrames = 1024 };
+/* When a decoded frame is heard, and the first that is heard at a time or after it. */
+int64_t BNTimeOfFrame(NSData *breaks, int64_t frame);
+int64_t BNFrameAtTime(NSData *breaks, int64_t time);
+
 /* The sound of a file that can be read (AVSoundFile.m), through AudioFile. */
 @interface BNSoundFile : NSObject
 + (nullable BNSoundFile *)soundFileWithURL:(NSURL *)URL;
 @property (readonly) AudioStreamBasicDescription format;      /* as it is in the file */
 @property (readonly) AudioStreamBasicDescription plainFormat; /* linear PCM, as a reader gives it */
 @property (readonly) CMFormatDescriptionRef formatDescription;
-@property (readonly) int64_t frames, bytes, packets;
-@property (readonly) int64_t lead;  /* frames decoded before the first that is heard */
-@property (readonly) int64_t delay; /* frames without any sound at the start, which `frames` counts too */
+@property (readonly) int64_t bytes, packets;
+@property (readonly) int64_t frames; /* from the start to the end, also those without any sound */
+@property (readonly) int64_t delay;  /* those at the start */
 @property (readonly) CMTime duration;
-/* Samples as they are in the file: packets, which are frames of linear PCM. */
-- (nullable CMSampleBufferRef)newSamplesFrom:(int64_t)first count:(int64_t)count CF_RETURNS_RETAINED;
 @end
 /* Reads a stretch of a file from one end to the other, for one user. */
 @interface BNSoundReader : NSObject

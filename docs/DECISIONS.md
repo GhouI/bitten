@@ -330,10 +330,29 @@ WAVE files are written as before, one sample after another.
 Packets that are passed through have nothing to encode silence with, and cannot
 be cut. All of them go into the file, and its edit says what is heard: from the
 session's start to its end, without what is trimmed, after an empty edit if the
-sound starts later. What one stretch of sound cannot say is an error: a gap,
-packets that overlap, or trimmed frames in the middle. The packets before it
-stay as a file. Filling the gap would put packets there that nobody gave, and
-closing it would move all that follows.
+sound starts later. What the file cannot say is an error: packets that overlap,
+or trimmed frames in the middle. The packets before it stay as a file.
+
+Where such packets leave a gap, or their clock drifts from the one that times
+them, the file says so by how long a packet lasts (`stts`), which is what other
+readers go by. Filling the gap would put packets there that nobody gave, and
+closing it would move all that follows. How closely times are followed depends
+on what they are:
+
+- Times in the file's own frames are kept to the frame.
+- Rounded ones are kept within their rounding, and a packet moves only as far as
+  that asks for, so that rounding does not become a gap at each packet.
+- In a recording in real time they say when a packet arrived. There the packets
+  follow the average of about 256, to 5 milliseconds and by a frame for each
+  packet at most. That is quicker than clocks drift. A tenth of a second at once
+  is a gap.
+
+An overlap is told from drift by its size: two frames in a thousand, and a
+millisecond over that. What is decoded from such a file follows the times to a
+millisecond, a frame at a time, and the player holds the last sample over a hole
+of less than that, since silence there would click. AudioFile and what is
+built on it have packets without times, and so give the sound without its gaps,
+as they do without the silence before it.
 
 ### PDF files are read, drawn and written by our own code
 CoreGraphics draws PDF pages with the same paths, glyphs, images and layers

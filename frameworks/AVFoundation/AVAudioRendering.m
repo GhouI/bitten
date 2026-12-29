@@ -19,12 +19,15 @@ NAME(AVSampleBufferAudioRendererFlushTimeKey)
 enum { OUTPUT_RATE = 48000 };
 #define ENOUGH 1.0 /* seconds queued that need no more */
 #define ADRIFT 0.1 /* seconds the sound may be off its time before it jumps */
+#define SHORT 0.001 /* seconds between two chunks that are bridged: silence would click */
 struct chunk { struct chunk *next; double start, rate; UInt32 frames; float samples[]; };
 struct queue {
     pthread_mutex_t lock;
     struct chunk *first, **end;
     double seconds; /* queued */
     double at;      /* the time of the next frame to play, or NAN after a stop */
+    double ended;   /* when the last chunk that was heard did, and its last frame */
+    float held[2];
     double starts;  /* the rate the timebase is to have from the next output on, or 0 */
     CMTimebaseRef timebase;
     float volume;
@@ -33,6 +36,8 @@ struct queue {
 static double ends(const struct chunk *c) { return c->start + c->frames / c->rate; }
 static void drop_first(struct queue *q) {
     struct chunk *c = q->first;
+    q->ended = ends(c);
+    memcpy(q->held, c->samples + 2 * (c->frames - 1), sizeof q->held);
     q->first = c->next;
     if (!q->first) q->end = &q->first;
     q->seconds -= c->frames / c->rate;
@@ -52,6 +57,9 @@ static void next_frame(struct queue *q, double step, float *left, float *right) 
         else if (c->next && fabs(c->next->start - ends(c)) < close) b = c->next->samples;
         *left = a[0] + (b[0] - a[0]) * part;
         *right = a[1] + (b[1] - a[1]) * part;
+    } else if (c && c->start - q->ended < SHORT && q->at >= q->ended - close) {
+        *left = q->held[0];
+        *right = q->held[1];
     }
     q->at += step;
 }
