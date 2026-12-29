@@ -9056,6 +9056,18 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   no texts or pictures, no fragments, and the tables come last whatever
   `shouldOptimizeForNetworkUse` says. Not compared with a Mac.
 
+## 2026-12-29: MPEG-4 files whose sound starts late are read (PR: late-sound)
+
+- A track may have an edit of nothing before the one that is heard, as macOS
+  writes for sound that starts after its session. Such files were refused; now
+  AVFoundation counts the silence in the asset's duration, `timeRange` of the
+  track starts after it, and samples from a reader and the player have their
+  time in the file. Reading PCM gives no samples for the silence, only later times.
+- AudioFile, ExtAudioFile and what is built on them (AVAudioFile, AVAudioPlayer,
+  NSSound) open these files too, and have the sound without the silence before it.
+- Files with more edits than that, or with nothing else, are still refused.
+- Test: `tests/media/avfoundation_aac`. Not compared with a Mac.
+
 ## 2026-12-29: Views that host a layer aren't asked to draw (PR: hosted-layers)
 
 - A view given a layer before `wantsLayer` is set hosts it, as in AppKit: the
