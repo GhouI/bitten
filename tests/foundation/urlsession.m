@@ -240,6 +240,19 @@ int main(void) {
     }] resume];
     dispatch_semaphore_wait(dlDone, DISPATCH_TIME_FOREVER);
     CHECK([dl isEqual:@"hello world"]);
+    /* and redirected ones */
+    w.refuseRedirect = NO;
+    w.downloaded = nil;
+    [[ds downloadTaskWithURL:U(@"/redirect")] resume];
+    [w wait];
+    CHECK(w.redirects == 2 && !w.completedError && [w.downloaded isEqual:@"hello world"]);
+    dl = nil;
+    [[s downloadTaskWithURL:U(@"/relative/redirect") completionHandler:^(NSURL *loc, NSURLResponse *resp, NSError *err) {
+        dl = [NSString stringWithContentsOfFile:loc.path encoding:NSUTF8StringEncoding error:NULL];
+        dispatch_semaphore_signal(dlDone);
+    }] resume];
+    dispatch_semaphore_wait(dlDone, DISPATCH_TIME_FOREVER);
+    CHECK([dl isEqual:@"hello world"]);
 
     /* cancelling, before and during */
     NSURLSessionDataTask *never = [ds dataTaskWithURL:U(@"/hello")];
