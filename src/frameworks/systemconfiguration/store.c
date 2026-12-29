@@ -13,8 +13,7 @@
 
 #include "../corefoundation/cf.h"
 #include "netwatch.h"
-
-struct cf_dict *sc_proxy_settings(void); /* proxies.c */
+#include "sc.h"
 
 #define NAMES(X)                                                                                                       \
     X(kSCDynamicStoreDomainState, "State:") X(kSCDynamicStoreDomainSetup, "Setup:") X(kSCCompAnyRegex, "[^/]+")        \
@@ -34,8 +33,8 @@ __attribute__((constructor)) static void init_names(void) {
     NAMES(INIT)
 }
 
-enum { SC_OK = 0, SC_FAILED = 1001, SC_INVALID_ARGUMENT = 1002, SC_NO_KEY = 1004 };
 static __thread int last_error;
+void sc_set_error(int code) { last_error = code; }
 static int d_SCError(void) { return last_error; }
 DX_FN(SCError);
 static const char *d_SCErrorString(int code) {
@@ -58,17 +57,10 @@ static const void *result(const void *value) {
 }
 
 typedef void (*store_callback)(const void *store, const struct cf_array *changed, void *info);
-struct store_context {
-    CFIndex version;
-    void *info;
-    const void *(*retain)(const void *);
-    void (*release)(const void *);
-    struct cf_string *(*describe)(const void *);
-};
 struct store {
     struct cf_object base;
     store_callback callback;
-    struct store_context context;
+    struct sc_context context;
     pthread_mutex_t lock;
     struct cf_array *keys, *patterns;
     void *queue;
@@ -172,7 +164,7 @@ static void changed(void *context, const struct net_change *changes, int count) 
 }
 
 static struct store *d_SCDynamicStoreCreate(const void *allocator, const void *name, store_callback callback,
-                                            const struct store_context *context) {
+                                            const struct sc_context *context) {
     (void)name;
     struct store *s = cf_alloc(allocator, sizeof *s, CF_SC_STORE, &store_ops);
     last_error = s ? SC_OK : SC_FAILED;
@@ -189,7 +181,7 @@ static struct store *d_SCDynamicStoreCreate(const void *allocator, const void *n
 DX_FN(SCDynamicStoreCreate);
 /* The one option is about keys a session adds, and none can be added. */
 static struct store *d_SCDynamicStoreCreateWithOptions(const void *allocator, const void *name, const void *options,
-                                                       store_callback callback, const struct store_context *context) {
+                                                       store_callback callback, const struct sc_context *context) {
     (void)options;
     return d_SCDynamicStoreCreate(allocator, name, callback, context);
 }
@@ -291,6 +283,11 @@ static struct cf_dict *default_route(bool v6) {
     const struct cf_string *keys[] = {d_kSCDynamicStorePropNetPrimaryInterface, d_kSCPropNetIPv4Router};
     const void *values[] = {string(best), *router ? string(router) : NULL};
     return dictionary(keys, values, *router ? 2 : 1);
+}
+bool sc_has_default_route(bool v6) {
+    struct cf_dict *route = default_route(v6);
+    if (route) d_CFRelease(route);
+    return route;
 }
 static struct cf_dict *name_servers(void) {
     char line[1024], *save;

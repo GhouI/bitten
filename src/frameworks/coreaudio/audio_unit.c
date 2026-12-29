@@ -129,6 +129,20 @@ static int32_t d_AudioUnitReset(void *inst, uint32_t scope, uint32_t elem) {
 }
 DX_FN(AudioUnitReset);
 
+/* The one parameter of an output unit, its volume. */
+enum { VOLUME = 14, LINEAR_GAIN = 13, ParameterList = 3, ParameterInfo = 4 };
+struct parameter_info {
+    char name[52];
+    const void *unit_name;
+    uint32_t clump;
+    const void *long_name;
+    uint32_t unit;
+    float least, most, initial;
+    uint32_t flags; /* readable, writable */
+};
+static struct parameter_info volume_info = {"volume", NULL, 0, NULL, LINEAR_GAIN, 0, 1, 1, 3u << 30};
+static uint32_t parameters[] = {VOLUME};
+
 enum { InvalidProperty = -10879, NoConnection = -10876, ReadOnly = -10865, ChannelLayout = 19, IsRunning = 2001 };
 /* Where a unit keeps a property, and its size; NULL when it has no such property. */
 static void *au_property(struct bitten_audio_unit *u, uint32_t id, uint32_t element, uint32_t *size, bool *writable) {
@@ -140,6 +154,8 @@ static void *au_property(struct bitten_audio_unit *u, uint32_t id, uint32_t elem
     case kAudioUnitProperty_StreamFormat: *size = sizeof u->format; return element ? &u->input_format : &u->format;
     case kAudioUnitProperty_SampleRate: *size = sizeof(double); return element ? &u->input_format.mSampleRate : &u->format.mSampleRate;
     case kAudioUnitProperty_SetRenderCallback: *size = sizeof u->render_cb; return &u->render_cb;
+    case ParameterList: *writable = false; return parameters;
+    case ParameterInfo: *writable = false; *size = sizeof volume_info; return element == VOLUME ? &volume_info : NULL;
     case 14: return &u->max_frames;
     case 2003: return element ? &u->input_enabled : &u->output_disabled; /* EnableIO; the output's is kept inverted */
     case 11: *writable = false; return &elements;

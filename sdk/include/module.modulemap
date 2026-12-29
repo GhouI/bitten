@@ -105,6 +105,11 @@ module CoreGraphics [system] {
   export *
 }
 
+module ImageIO [system] {
+  header "ImageIO/ImageIO.h"
+  export *
+}
+
 module CoreText [system] {
   header "CoreText/CoreText.h"
   export *

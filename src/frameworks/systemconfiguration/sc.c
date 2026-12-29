@@ -41,7 +41,7 @@ static struct cf_string *d_SCDynamicStoreCopyConsoleUser(const void *store, uint
 }
 DX_FN(SCDynamicStoreCopyConsoleUser);
 
-/* ---- SCNetworkReachability, SCNetworkInterface, SCNetworkService ---- */
+/* ---- SCNetworkInterface, SCNetworkService ---- */
 
 #define SC_CONST(name)                                                           \
     static const struct cf_string *d_##name;                                     \
@@ -60,58 +60,6 @@ __attribute__((constructor)) static void sc_init_constants(void) {
     d_kSCNetworkInterfaceTypeWWAN = d___CFStringMakeConstantString("WWAN");
     d_kSCPropNetEthernetMediaSubType = d___CFStringMakeConstantString("MediaSubType");
 }
-
-struct sc_reachability {
-    struct cf_object base;
-    uint32_t flags;
-};
-static const struct cf_ops sc_reach_ops = {NULL, NULL, NULL, NULL};
-
-static struct sc_reachability *d_SCNetworkReachabilityCreateWithAddress(const void *alloc, const void *addr) {
-    (void)addr;
-    struct sc_reachability *r = cf_alloc(alloc, sizeof *r, CF_CG_EVENT, &sc_reach_ops);
-    if (r) r->flags = 2; /* kSCNetworkReachabilityFlagsReachable */
-    return r;
-}
-DX_FN(SCNetworkReachabilityCreateWithAddress);
-
-static struct sc_reachability *d_SCNetworkReachabilityCreateWithName(const void *alloc, const char *name) {
-    (void)name;
-    struct sc_reachability *r = cf_alloc(alloc, sizeof *r, CF_CG_EVENT, &sc_reach_ops);
-    if (r) r->flags = 2;
-    return r;
-}
-DX_FN(SCNetworkReachabilityCreateWithName);
-
-static Boolean d_SCNetworkReachabilityGetFlags(const struct sc_reachability *r, uint32_t *flags) {
-    if (flags) *flags = r ? r->flags : 2;
-    return 1;
-}
-DX_FN(SCNetworkReachabilityGetFlags);
-
-static Boolean d_SCNetworkReachabilitySetCallback(struct sc_reachability *r, void *cb, void *ctx) {
-    (void)r; (void)cb; (void)ctx;
-    return 1;
-}
-DX_FN(SCNetworkReachabilitySetCallback);
-
-static Boolean d_SCNetworkReachabilitySetDispatchQueue(struct sc_reachability *r, void *q) {
-    (void)r; (void)q;
-    return 1;
-}
-DX_FN(SCNetworkReachabilitySetDispatchQueue);
-
-static Boolean d_SCNetworkReachabilityScheduleWithRunLoop(struct sc_reachability *r, void *rl, const void *mode) {
-    (void)r; (void)rl; (void)mode;
-    return 1;
-}
-DX_FN(SCNetworkReachabilityScheduleWithRunLoop);
-
-static Boolean d_SCNetworkReachabilityUnscheduleFromRunLoop(struct sc_reachability *r, void *rl, const void *mode) {
-    (void)r; (void)rl; (void)mode;
-    return 1;
-}
-DX_FN(SCNetworkReachabilityUnscheduleFromRunLoop);
 
 static struct cf_array *d_SCNetworkInterfaceCopyAll(void) {
     return d_CFArrayCreate(NULL, NULL, 0, &d_kCFTypeArrayCallBacks);
