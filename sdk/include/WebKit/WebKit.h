@@ -169,6 +169,12 @@ extern NSString *const WKWebsiteDataTypeCookies;
 @property (getter=isJavaScriptEnabled) BOOL javaScriptEnabled;
 @property BOOL javaScriptCanOpenWindowsAutomatically;
 @property (getter=arePlugInsEnabled) BOOL plugInsEnabled;
+/* These are kept but change nothing: pages show no images and no styles,
+ * and preferences are not saved. */
+@property BOOL autosaves; /* YES for the standard ones only */
+@property BOOL loadsImagesAutomatically, allowsAnimatedImages, allowsAnimatedImageLooping;
+@property BOOL userStyleSheetEnabled;
+@property (nullable, strong) NSURL *userStyleSheetLocation;
 @end
 
 extern NSString *const WebActionNavigationTypeKey;
@@ -189,6 +195,8 @@ extern NSString *const WebActionNavigationTypeKey;
 @property (readonly, weak) WebView *webView;
 @property (nullable, readonly, strong) WebFrame *parentFrame; /* nil: a view has its main frame only */
 - (void)loadHTMLString:(NSString *)string baseURL:(nullable NSURL *)URL;
+- (void)loadData:(NSData *)data MIMEType:(nullable NSString *)MIMEType textEncodingName:(nullable NSString *)encodingName
+         baseURL:(nullable NSURL *)URL;
 - (void)loadRequest:(NSURLRequest *)request;
 - (void)stopLoading;
 - (void)reload;

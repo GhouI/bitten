@@ -4,6 +4,10 @@
 #include <dispatch/dispatch.h>
 #include <stdlib.h>
 
+extern CFStringEncoding CFStringConvertIANACharSetNameToEncoding(CFStringRef);
+extern unsigned long CFStringConvertEncodingToNSStringEncoding(CFStringEncoding);
+enum { NO_ENCODING = 0xffffffff }; /* kCFStringEncodingInvalidId */
+
 NSString *const WKErrorDomain = @"WKErrorDomain";
 
 /* ---- HTML to text ---- */
@@ -115,6 +119,18 @@ static NSString *html_title(NSString *html) {
     NSRange b = find(html, @"</title>", NSMaxRange(a), html.length - NSMaxRange(a), NSCaseInsensitiveSearch);
     if (b.location == NSNotFound) return nil;
     return bn_html_text([html substringWithRange:NSMakeRange(NSMaxRange(a), b.location - NSMaxRange(a))]);
+}
+
+/* A page that came as data, as HTML; without a type it is taken for HTML. */
+static NSString *html_of(NSData *data, NSString *mime, NSString *encodingName) {
+    CFStringEncoding named = encodingName.length ? CFStringConvertIANACharSetNameToEncoding((__bridge CFStringRef)encodingName)
+                                                 : NO_ENCODING;
+    NSString *s = named == NO_ENCODING ? nil
+                : [[NSString alloc] initWithData:data encoding:CFStringConvertEncodingToNSStringEncoding(named)];
+    if (!s) s = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
+    if (!mime || [mime containsString:@"html"]) return s;
+    return [[s stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"]
+        stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"];
 }
 
 /* Text in a view's bounds from the top, wrapped at words, with CoreText. */
@@ -367,10 +383,7 @@ static NSError *unsupported(NSURL *url) {
 }
 - (WKNavigation *)loadHTMLString:(NSString *)string baseURL:(NSURL *)baseURL { return [self _bn_show:string url:baseURL]; }
 - (WKNavigation *)loadData:(NSData *)data MIMEType:(NSString *)mime characterEncodingName:(NSString *)enc baseURL:(NSURL *)baseURL {
-    NSString *s = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
-    if (![mime containsString:@"html"]) s = [[s stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"]
-                                              stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"];
-    return [self _bn_show:s url:baseURL];
+    return [self _bn_show:html_of(data, mime, enc) url:baseURL];
 }
 - (WKNavigation *)loadRequest:(NSURLRequest *)request {
     NSURL *url = [(id)request URL];
@@ -424,13 +437,16 @@ static NSError *unsupported(NSURL *url) {
 + (WebPreferences *)standardPreferences {
     static WebPreferences *p;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ p = [[WebPreferences alloc] initWithBNIdentifier:nil]; });
+    dispatch_once(&once, ^{
+        p = [[WebPreferences alloc] initWithBNIdentifier:nil];
+        p.autosaves = YES;
+    });
     return p;
 }
 - (instancetype)initWithBNIdentifier:(NSString *)identifier {
     if ((self = [super init])) {
         _identifier = [identifier copy];
-        _javaScriptEnabled = YES;
+        _javaScriptEnabled = _loadsImagesAutomatically = _allowsAnimatedImages = _allowsAnimatedImageLooping = YES;
         _standardFontFamily = @"Times";
         _defaultFontSize = 16;
     }
@@ -463,6 +479,9 @@ static NSError *unsupported(NSURL *url) {
 
 @implementation WebFrame
 - (void)loadHTMLString:(NSString *)string baseURL:(NSURL *)URL { [self.webView _bn_show:string]; }
+- (void)loadData:(NSData *)data MIMEType:(NSString *)mime textEncodingName:(NSString *)encodingName baseURL:(NSURL *)URL {
+    [self.webView _bn_show:html_of(data, mime, encodingName)];
+}
 - (void)loadRequest:(NSURLRequest *)request {
     NSURL *url = [(id)request URL];
     NSString *s = url.isFileURL ? [NSString stringWithContentsOfFile:url.path encoding:NSUTF8StringEncoding error:NULL] : nil;

@@ -1,4 +1,5 @@
-/* NSURLRequest and NSMutableURLRequest, and looking up headers by name. */
+/* NSURLRequest and NSMutableURLRequest, archiving them, and looking up headers
+ * by name. */
 #import "NSURLSessionInternal.h"
 
 /* ---- headers ---- */
@@ -107,6 +108,78 @@ NSString *BNHeaderKey(NSDictionary *h, NSString *name) {
 - (NSUInteger)hash { return _URL.hash ^ _HTTPMethod.hash; }
 - (NSString *)description {
     return [NSString stringWithFormat:@"<%@: %p> { URL: %@ }", [self class], (void *)self, _URL.absoluteString];
+}
+
+/* ---- archiving ---- */
+
+/* Everything a request holds, NSURLProtocol's properties too, as macOS does.
+ * A keyed coder gets each value under its name, another the whole dictionary.
+ * The names are swift-corelibs-foundation's where it has one, not those of
+ * macOS, which are not documented. */
+- (NSDictionary<NSString *, id> *)_bn_codedValues {
+    NSMutableDictionary<NSString *, id> *d = [NSMutableDictionary dictionaryWithDictionary:@{
+        @"NS._cachePolicy" : @(_cachePolicy),
+        @"NS._timeoutInterval" : @(_timeoutInterval),
+        @"NS._networkServiceType" : @(_networkServiceType),
+        @"NS.httpMethod" : _HTTPMethod,
+        @"NS.attribution" : @(_attribution),
+        @"NS.allowsCellularAccess" : @(_allowsCellular),
+        @"NS.allowsExpensiveNetworkAccess" : @(_allowsExpensive),
+        @"NS.allowsConstrainedNetworkAccess" : @(_allowsConstrained),
+        @"NS.assumesHTTP3Capable" : @(_http3),
+        @"NS.requiresDNSSECValidation" : @(_dnssec),
+        @"NS.httpShouldHandleCookies" : @(_cookies),
+        @"NS.httpShouldUsePipelining" : @(_pipelining),
+    }];
+    if (_URL) d[@"NS.url"] = _URL;
+    if (_mainDocumentURL) d[@"NS.mainDocumentURL"] = _mainDocumentURL;
+    if (_headers.count) d[@"NS._allHTTPHeaderFields"] = [_headers copy];
+    if (_HTTPBody) d[@"NS.httpBody"] = _HTTPBody;
+    if (_protocolProperties.count) d[@"NS.protocolProperties"] = [_protocolProperties copy];
+    return d;
+}
++ (BOOL)supportsSecureCoding { return YES; }
+- (void)encodeWithCoder:(NSCoder *)coder {
+    NSDictionary<NSString *, id> *values = [self _bn_codedValues];
+    if (!coder.allowsKeyedCoding) {
+        [coder encodeObject:values];
+        return;
+    }
+    for (NSString *key in values) [coder encodeObject:values[key] forKey:key];
+}
+/* What is missing, or not of its class, stays as it is in a new request. */
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    BOOL keyed = coder.allowsKeyedCoding;
+    id all = keyed ? nil : [coder decodeObject];
+    if (![all isKindOfClass:[NSDictionary class]]) all = nil;
+    id (^value)(NSString *, Class) = ^id(NSString *key, Class c) {
+        id v = keyed ? [coder decodeObjectOfClass:c forKey:key] : all[key];
+        return [v isKindOfClass:c] ? v : nil;
+    };
+    if (!(self = [self initWithURL:value(@"NS.url", [NSURL class])])) return nil;
+    NSNumber *n;
+    Class number = [NSNumber class];
+    if ((n = value(@"NS._cachePolicy", number))) _cachePolicy = n.unsignedIntegerValue;
+    if ((n = value(@"NS._timeoutInterval", number))) _timeoutInterval = n.doubleValue;
+    if ((n = value(@"NS._networkServiceType", number))) _networkServiceType = n.unsignedIntegerValue;
+    if ((n = value(@"NS.attribution", number))) _attribution = n.unsignedIntegerValue;
+    if ((n = value(@"NS.allowsCellularAccess", number))) _allowsCellular = n.boolValue;
+    if ((n = value(@"NS.allowsExpensiveNetworkAccess", number))) _allowsExpensive = n.boolValue;
+    if ((n = value(@"NS.allowsConstrainedNetworkAccess", number))) _allowsConstrained = n.boolValue;
+    if ((n = value(@"NS.assumesHTTP3Capable", number))) _http3 = n.boolValue;
+    if ((n = value(@"NS.requiresDNSSECValidation", number))) _dnssec = n.boolValue;
+    if ((n = value(@"NS.httpShouldHandleCookies", number))) _cookies = n.boolValue;
+    if ((n = value(@"NS.httpShouldUsePipelining", number))) _pipelining = n.boolValue;
+    NSString *method = value(@"NS.httpMethod", [NSString class]);
+    if (method.length) _HTTPMethod = [method copy];
+    _mainDocumentURL = value(@"NS.mainDocumentURL", [NSURL class]);
+    _HTTPBody = [value(@"NS.httpBody", [NSData class]) copy];
+    NSDictionary *headers = value(@"NS._allHTTPHeaderFields", [NSDictionary class]);
+    for (id k in headers)
+        if ([k isKindOfClass:[NSString class]] && [headers[k] isKindOfClass:[NSString class]]) _headers[k] = headers[k];
+    NSDictionary *properties = value(@"NS.protocolProperties", [NSDictionary class]);
+    if (properties.count) _protocolProperties = [NSMutableDictionary dictionaryWithDictionary:properties];
+    return self;
 }
 @end
 
