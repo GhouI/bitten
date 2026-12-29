@@ -64,10 +64,23 @@ typedef struct {
 @property (readonly) id<MTLDevice> device;
 @end
 
+/* What a resource has of a heap (Heaps.m). */
+@class BNMTLHeapShare;
+@interface NSObject (BNMTLHeapShare)
+- (id<MTLHeap>)heap;
+- (void)giveBack;
+@end
+id<MTLHeap> _Nullable mtl_heap(MTLHeapDescriptor *d, id<MTLDevice> device) __attribute__((ns_returns_retained));
+MTLSizeAndAlign mtl_heap_buffer(NSUInteger length);
+MTLSizeAndAlign mtl_heap_texture(MTLTextureDescriptor *d, id<MTLDevice> device);
+
 @interface BNMTLResource : BNMTLObject <MTLResource> {
 @public
     MTLStorageMode _storageMode;
+    id _share;
+    BOOL _aliasable;
 }
+- (NSUInteger)allocatedSize;
 @end
 
 @interface BNMTLBuffer : BNMTLResource <MTLBuffer> {

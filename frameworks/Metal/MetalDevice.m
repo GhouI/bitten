@@ -212,7 +212,9 @@ static NSMutableSet *listened;
     e->_device = _queue->_device;
     return e;
 }
-- (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDescriptor:(id)d { return [self computeCommandEncoder]; }
+- (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDescriptor:(MTLComputePassDescriptor *)d {
+    return [self computeCommandEncoderWithDispatchType:d.dispatchType];
+}
 - (void)presentDrawable:(id<MTLDrawable>)d {
     if (d) [_drawables addObject:d];
 }
@@ -708,6 +710,11 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
             *error = mtl_error(MTLLibraryErrorUnsupported, f ? @"compute functions of a compiled library are not supported" : @"no compute function");
         return nil;
     }
+    MTLLinkedFunctions *linked = d.linkedFunctions;
+    if (linked.functions.count || linked.binaryFunctions.count || linked.privateFunctions.count) {
+        if (error) *error = mtl_error(MTLLibraryErrorUnsupported, @"function pointers are not supported by this device");
+        return nil;
+    }
     BNMTLComputePipeline *p = [BNMTLComputePipeline new];
     p->_device = self;
     p->_label = d.label;
@@ -749,10 +756,29 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
     id p = [self newComputePipelineStateWithDescriptor:d options:o reflection:&r error:&e];
     h(p, r, e);
 }
-- (id)newBinaryArchiveWithDescriptor:(id)d error:(NSError **)error {
-    if (error) *error = mtl_error(MTLLibraryErrorUnsupported, @"binary archives are not supported");
+- (id<MTLHeap>)newHeapWithDescriptor:(MTLHeapDescriptor *)d { return mtl_heap(d, self); }
+- (MTLSizeAndAlign)heapBufferSizeAndAlignWithLength:(NSUInteger)n options:(MTLResourceOptions)o { return mtl_heap_buffer(n); }
+- (MTLSizeAndAlign)heapTextureSizeAndAlignWithDescriptor:(MTLTextureDescriptor *)d { return mtl_heap_texture(d, self); }
+
+/* ---- what it does not make ---- */
+
+static id refuse(NSError **error, NSString *what) {
+    if (error) *error = mtl_error(MTLLibraryErrorUnsupported, [what stringByAppendingString:@" not supported by this device"]);
     return nil;
 }
+- (id)newBinaryArchiveWithDescriptor:(MTLBinaryArchiveDescriptor *)d error:(NSError **)error { return refuse(error, @"binary archives are"); }
+- (id)newCounterSampleBufferWithDescriptor:(MTLCounterSampleBufferDescriptor *)d error:(NSError **)error { return refuse(error, @"counters are"); }
+- (id)newLogStateWithDescriptor:(MTLLogStateDescriptor *)d error:(NSError **)error { return refuse(error, @"logging from shaders is"); }
+- (id)newRenderPipelineStateWithTileDescriptor:(MTLTileRenderPipelineDescriptor *)d options:(MTLPipelineOption)o reflection:(id *)reflection
+                                         error:(NSError **)error {
+    if (reflection) *reflection = nil;
+    return refuse(error, @"tile shaders are");
+}
+- (id)newIndirectCommandBufferWithDescriptor:(MTLIndirectCommandBufferDescriptor *)d maxCommandCount:(NSUInteger)n options:(MTLResourceOptions)o {
+    return nil;
+}
+- (id)newAccelerationStructureWithDescriptor:(MTLAccelerationStructureDescriptor *)d { return nil; }
+- (id)newAccelerationStructureWithSize:(NSUInteger)n { return nil; }
 @end
 
 /* A program that shares frames between OpenGL and Metal (Blender) draws with

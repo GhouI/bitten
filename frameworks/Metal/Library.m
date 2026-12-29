@@ -221,6 +221,13 @@ NSError *mtl_error(NSUInteger code, NSString *message) {
         if (!strcmp(e->name, name.UTF8String)) return [self _bn_function:e of:code];
     return nil;
 }
+- (id<MTLFunction>)newFunctionWithDescriptor:(MTLFunctionDescriptor *)d error:(NSError **)error {
+    return [self newFunctionWithName:d.name constantValues:d.constantValues error:error];
+}
+- (id<MTLFunction>)newIntersectionFunctionWithDescriptor:(MTLIntersectionFunctionDescriptor *)d error:(NSError **)error {
+    if (error) *error = mtl_error(MTLLibraryErrorUnsupported, @"ray tracing is not supported by this device");
+    return nil;
+}
 - (void)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)values
           completionHandler:(void (^)(id<MTLFunction>, NSError *))handler {
     NSError *e = nil;
