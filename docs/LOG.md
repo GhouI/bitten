@@ -8842,6 +8842,30 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   Mac: how loud one channel is in two, how stereo becomes mono, and what a player does
   when its engine is stopped (it is paused) are our choice.
 
+## 2026-12-29: AVAudioConverter (PR: av-audio-converter)
+
+- `AVAudioConverter` and `AVAudioCompressedBuffer` are new, over the AudioConverter that
+  everything else uses: PCM into any other PCM (kind, order, rate, channels), PCM into
+  AAC-LC, and AAC-LC and MP3 into PCM. For other formats there is no converter (nil).
+- The input block may give any amount, have nothing for now, or be at the end. What is
+  not used up of a buffer is kept for the next call, in a copy, since the program may
+  fill its buffer again. The end stays the end until `reset`. A damaged packet is an
+  error, with what came before it in the buffer, and the next call goes on after it.
+- AudioConverter itself learned what that needed, so C programs have it too: how it
+  starts (`kAudioConverterPrimeMethod`: with what comes before, as before, or without
+  waiting) and what a change of rate needs around a frame (`kAudioConverterPrimeInfo`),
+  mixing into fewer channels, noise for fewer bits, the order of the channels from the
+  layouts of both sides for PCM too, the map that is in force, and an encoder's sampling
+  rates and layout. An encoder tells the bit rate it uses instead of the one it was asked for.
+- `copy` of a PCM buffer is another buffer; it was the same one.
+- Tests: `tests/media/audio_converter`: all sixteen-bit values through all kinds, rates
+  in random pieces, priming, statuses, channels, AAC and MP3.
+- Known: one filter for all qualities and algorithms, so minimum phase is linear phase.
+  `primeInfo` can be read and not set, and `bitRateStrategy` is only remembered. After
+  the end a part of a buffer comes with `HaveData` and nothing with `EndOfStream`, as
+  the header says. An input buffer without frames counts as nothing for now, and one
+  given together with `EndOfStream` is not looked at: our choice. Not compared with a Mac.
+
 ## 2026-12-29: Java draws characters its font lacks (PR: java-fallback-font)
 
 - `JRSFontCreateFallbackFontForCharacters` takes a font, characters and their
