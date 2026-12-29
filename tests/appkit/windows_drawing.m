@@ -226,12 +226,36 @@ static void test_window_rects_and_legacy_drawing(void) {
     [w close];
 }
 
+/* A list of completions, shown with makeKeyAndOrderFront: like any window. */
+@interface RefusingPanel : NSPanel
+@end
+@implementation RefusingPanel
+- (BOOL)canBecomeKeyWindow { return NO; }
+@end
+static void test_windows_that_refuse_key(void) {
+    NSRect r = NSMakeRect(10, 10, 80, 60);
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:r styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    [w makeKeyAndOrderFront:nil];
+    NSPanel *list = [[RefusingPanel alloc] initWithContentRect:r styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    [list makeKeyAndOrderFront:nil];
+    CHECK(list.isVisible && !list.isKeyWindow && w.isKeyWindow);
+    [list makeKeyWindow];
+    CHECK(!list.isKeyWindow && w.isKeyWindow);
+    NSPanel *other = [[NSPanel alloc] initWithContentRect:r styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    [other makeKeyAndOrderFront:nil];
+    CHECK(other.isKeyWindow && !w.isKeyWindow);
+    [other orderOut:nil]; // passes over the list
+    CHECK(w.isKeyWindow);
+    for (NSWindow *each in @[ list, w ]) [each orderOut:nil];
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         test_image_recursion_guard();
         test_screen_updates();
         test_key_view_loop();
+        test_windows_that_refuse_key();
         test_window_rects_and_legacy_drawing();
         printf("windows_drawing ok\n");
     }
