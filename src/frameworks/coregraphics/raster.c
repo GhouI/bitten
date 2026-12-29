@@ -80,18 +80,6 @@ static inline uint8_t over8(unsigned s, unsigned d, unsigned alpha) {
     return v > 255 ? 255 : (uint8_t)v;
 }
 
-/* How many of n coverages, from the first on, are 255. */
-static inline size_t full_run8(const uint8_t *cov, size_t n) {
-    size_t i = 0;
-    uint64_t w;
-    for (; i + 8 <= n; i += 8) {
-        memcpy(&w, cov + i, 8);
-        if (w != ~0ull) break;
-    }
-    while (i < n && cov[i] == 255) i++;
-    return i;
-}
-
 /* Copies n opaque RGBA pixels into a 4-byte colour format; the byte a
  * format without alpha does not use stays as it is. */
 static void copy_opaque8(const struct cg_format *f, uint8_t *d, const uint8_t *p, size_t n) {
@@ -130,7 +118,7 @@ bool cg_composite_row8(const struct cg_target *t, const struct cg_surface *layer
     for (size_t x = x0; x < x1; x++) {
         const uint8_t *p = src + x * 4;
         if (!p[3]) continue;
-        if (whole && cov && x >= full) full = x + full_run8(cov + x, x1 - x);
+        if (whole && cov && x >= full) full = x + cg_full_run8(cov + x, x1 - x);
         if (x < full) {
             uint8_t *q = dst + x * 4;
             if (p[3] == 255) {
@@ -530,12 +518,104 @@ static void scan(const struct cg_polys *polys, size_t width, size_t height, bool
     free(edges);
 }
 
+/* ---- rectangles ------------------------------------------------------------------- */
+
+/* A single axis-aligned rectangle: what most fills and the clips of views are. */
+static bool rect_of(const struct cg_polys *polys, CGFloat *l, CGFloat *r, CGFloat *b, CGFloat *t) {
+    if (polys->count != 1) return false;
+    const struct cg_poly *p = &polys->poly[0];
+    int n = p->count;
+    if (n == 5 && p->pt[4].x == p->pt[0].x && p->pt[4].y == p->pt[0].y) n = 4;
+    if (n != 4) return false;
+    for (int k = 0; k < 4; k++) {
+        CGPoint a = p->pt[k], c = p->pt[(k + 1) % 4];
+        if (!isfinite(a.x) || !isfinite(a.y)) return false;
+        if (a.x != c.x && a.y != c.y) return false;   /* not axis-aligned */
+        if (a.x == c.x && a.y == c.y) return false;   /* a repeated point */
+    }
+    /* alternate horizontal and vertical sides */
+    bool h0 = p->pt[0].y == p->pt[1].y;
+    for (int k = 1; k < 4; k++) if ((p->pt[k].y == p->pt[(k + 1) % 4].y) == ((k & 1) ? h0 : !h0)) return false;
+    *l = *r = p->pt[0].x, *b = *t = p->pt[0].y;
+    for (int k = 1; k < 4; k++) {
+        if (p->pt[k].x < *l) *l = p->pt[k].x;
+        if (p->pt[k].x > *r) *r = p->pt[k].x;
+        if (p->pt[k].y < *b) *b = p->pt[k].y;
+        if (p->pt[k].y > *t) *t = p->pt[k].y;
+    }
+    return *l < *r && *b < *t;
+}
+
+/* Scanned as scan() would: every sample of a row crosses the same two
+ * vertical edges, so a row's coverage depends only on how many of its
+ * samples fall inside, and is summed in the same order scan() sums it. */
+struct rect_scan {
+    long r0, r1, c0, c1;          /* the rows and columns to visit; none: r0 == r1 */
+    CGFloat ya, yb, xa, xb;       /* the edges, in rows from the top and columns from c0 */
+    int samples;
+    bool aa, made[SUBSAMPLES + 1];
+    float *rows;                  /* coverage for n samples inside */
+};
+/* False when the polygons are not one rectangle; else the caller frees rows. */
+static bool rect_scan_start(struct rect_scan *q, const struct cg_polys *polys, size_t width, size_t height, bool aa,
+                            size_t lr0, size_t lr1, size_t lc0, size_t lc1) {
+    CGFloat left, right, bottom, top;
+    if (!rect_of(polys, &left, &right, &bottom, &top)) return false;
+    *q = (struct rect_scan){.aa = aa, .samples = aa ? SUBSAMPLES : 1};
+    q->ya = (CGFloat)height - top, q->yb = (CGFloat)height - bottom;
+    long r0 = (long)floor(q->ya), r1 = (long)ceil(q->yb);
+    if (r0 < (long)lr0) r0 = (long)lr0;
+    if (r1 > (long)lr1) r1 = (long)lr1;
+    if (r1 > (long)height) r1 = (long)height;
+    long c0 = (long)floor(left) - 1, c1 = (long)ceil(right) + 1;
+    if (c0 < (long)lc0) c0 = (long)lc0;
+    if (c1 > (long)lc1) c1 = (long)lc1;
+    if (c1 > (long)width) c1 = (long)width;
+    if (r0 >= r1 || c0 >= c1) return true;
+    CGFloat span = (CGFloat)(c1 - c0);
+    q->xa = left - c0, q->xb = right - c0;
+    if (q->xa < 0) q->xa = 0;
+    if (q->xb > span) q->xb = span;
+    if (q->xb <= q->xa) return true;
+    q->rows = calloc((size_t)(q->samples + 1) * (size_t)(c1 - c0 + 1), sizeof *q->rows);
+    if (!q->rows) return false;
+    q->r0 = r0, q->r1 = r1, q->c0 = c0, q->c1 = c1;
+    return true;
+}
+/* The coverage of a row, and how many of its samples are inside (0: NULL). */
+static const float *rect_scan_row(struct rect_scan *q, long row, int *inside) {
+    int n = 0;
+    for (int s = 0; s < q->samples; s++) {
+        CGFloat sy = row + (s + 0.5) / q->samples;
+        if (sy >= q->ya && sy < q->yb) n++;
+    }
+    *inside = n;
+    if (!n) return NULL;
+    size_t span = (size_t)(q->c1 - q->c0);
+    float *cov = q->rows + (size_t)n * (span + 1), weight = 1.0f / q->samples;
+    if (q->made[n]) return cov;
+    q->made[n] = true;
+    for (int s = 0; s < n; s++) {
+        if (!q->aa) {
+            long ia = (long)ceil(q->xa - 0.5), ib = (long)ceil(q->xb - 0.5);
+            for (long k = ia; k < ib; k++) cov[k] += weight;
+            continue;
+        }
+        long ia = (long)floor(q->xa), ib = (long)floor(q->xb);
+        if (ia == ib) { cov[ia] += (float)(q->xb - q->xa) * weight; continue; }
+        cov[ia] += (float)(ia + 1 - q->xa) * weight;
+        for (long k = ia + 1; k < ib; k++) cov[k] += weight;
+        if (ib < (long)span) cov[ib] += (float)(q->xb - ib) * weight;
+    }
+    return cov;
+}
+
 /* ---- filling --------------------------------------------------------------------- */
 
 /* How many of n pixels, from the first on, the shape and the clip (if any)
  * cover fully. */
 static inline size_t solid_run(const float *cov, const uint8_t *clip, size_t n) {
-    if (clip) n = full_run8(clip, n);
+    if (clip) n = cg_full_run8(clip, n);
     size_t i = 0;
     for (; i + 8 <= n; i += 8) {
         int part = 0;
@@ -554,7 +634,11 @@ static void fill_solid8(uint8_t *d, const uint8_t px[4], size_t n) {
     memcpy(d, w, n * 4);
 }
 
-struct fill_ctx { const struct cg_target *t; const struct cg_paint *paint; };
+struct fill_ctx {
+    const struct cg_target *t;
+    const struct cg_paint *paint;
+    size_t full0, full1;          /* columns the caller knows the shape covers fully */
+};
 
 static void fill_row(void *arg, size_t row, size_t x0, size_t x1, const float *cov) {
     struct fill_ctx *c = arg;
@@ -611,7 +695,13 @@ static void fill_row(void *arg, size_t row, size_t x0, size_t x1, const float *c
         if (k <= 0) continue;
         if (k > 1) k = 1;
         if (solid && k >= 1 && (!clip || clip[x] == 255)) {
-            size_t n = solid_run(cov + (x - x0), clip ? clip + x : NULL, x1 - x);
+            size_t n;
+            if (x >= c->full0 && x < c->full1) {
+                n = (x1 < c->full1 ? x1 : c->full1) - x;
+                if (clip) n = cg_full_run8(clip + x, n);
+            } else {
+                n = solid_run(cov + (x - x0), clip ? clip + x : NULL, x1 - x);
+            }
             fill_solid8(line + x * 4, px, n);
             x += n - 1;
             continue;
@@ -648,7 +738,7 @@ static void fill_row(void *arg, size_t row, size_t x0, size_t x1, const float *c
 
 void cg_fill_polys(const struct cg_target *t, const struct cg_polys *polys, bool even_odd, const struct cg_paint *paint) {
     if (!t->surface || !t->surface->data) return;
-    struct fill_ctx c = {t, paint};
+    struct fill_ctx c = {.t = t, .paint = paint};
     size_t w = t->surface->width, h = t->surface->height;
     size_t lr0 = 0, lr1 = h, lc0 = 0, lc1 = w;
     if (t->surface->bounded) {
@@ -665,6 +755,22 @@ void cg_fill_polys(const struct cg_target *t, const struct cg_polys *polys, bool
     }
     if (lc0 >= lc1 || lr0 >= lr1) return;
     scan(polys, w, h, even_odd, t->antialias, lr0, lr1, lc0, lc1, fill_row, &c);
+}
+
+/* Fills a rectangle row by row, or says that it is none. */
+static bool fill_rect(const struct cg_polys *polys, struct fill_ctx *c, size_t lr0, size_t lr1, size_t lc0, size_t lc1) {
+    struct rect_scan q;
+    if (!rect_scan_start(&q, polys, c->t->surface->width, c->t->surface->height, c->t->antialias, lr0, lr1, lc0, lc1)) return false;
+    for (long row = q.r0; row < q.r1; row++) {
+        int n;
+        const float *cov = rect_scan_row(&q, row, &n);
+        /* between the columns with its edges, every sample is inside */
+        c->full0 = n == q.samples ? (size_t)q.c0 + (size_t)ceil(q.xa) : 0;
+        c->full1 = n == q.samples ? (size_t)q.c0 + (size_t)floor(q.xb) : 0;
+        if (cov) fill_row(c, (size_t)row, (size_t)q.c0, (size_t)q.c1, cov);
+    }
+    free(q.rows);
+    return true;
 }
 
 /* ---- the fill cache --------------------------------------------------------------
@@ -785,7 +891,15 @@ void cg_fill_path(const struct cg_target *t, const struct cg_path *p, bool even_
         if (t->clip->x1 < lc1) lc1 = t->clip->x1;
     }
     if (lc0 >= lc1 || lr0 >= lr1) return;
-    struct fill_ctx c = {t, paint};
+    struct fill_ctx c = {.t = t, .paint = paint};
+    struct cg_polys polys = {0};
+    if (p->count <= 6) {
+        cg_flatten(p, 0.2, &polys);
+        bool rect = fill_rect(&polys, &c, lr0, lr1, lc0, lc1);
+        cg_polys_free(&polys);
+        if (rect) return;
+        polys = (struct cg_polys){0};
+    }
     uint64_t hash = path_hash(p, even_odd, t->antialias, w, h);
     struct fill_entry *hit = NULL;
     pthread_mutex_lock(&fill_lock);
@@ -803,7 +917,6 @@ void cg_fill_path(const struct cg_target *t, const struct cg_path *p, bool even_
         return;
     }
 
-    struct cg_polys polys = {0};
     cg_flatten(p, 0.2, &polys);
     /* the rows and columns scan() would visit over the whole surface */
     CGFloat minx = INFINITY, maxx = -INFINITY, miny = INFINITY, maxy = -INFINITY;
@@ -889,72 +1002,20 @@ static void mask_row(void *arg, size_t row, size_t x0, size_t x1, const float *c
     if (row + 1 > m->y1) m->y1 = row + 1;
 }
 
-/* A single axis-aligned rectangle (what views clip to), scanned as scan()
- * would: every sample of a row crosses the same two vertical edges, so a
- * row's coverage depends only on how many of its samples fall inside, and
- * is summed in the same order scan() sums it. */
-static bool rect_of(const struct cg_polys *polys, CGFloat *l, CGFloat *r, CGFloat *b, CGFloat *t) {
-    if (polys->count != 1) return false;
-    const struct cg_poly *p = &polys->poly[0];
-    int n = p->count;
-    if (n == 5 && p->pt[4].x == p->pt[0].x && p->pt[4].y == p->pt[0].y) n = 4;
-    if (n != 4) return false;
-    for (int k = 0; k < 4; k++) {
-        CGPoint a = p->pt[k], c = p->pt[(k + 1) % 4];
-        if (!isfinite(a.x) || !isfinite(a.y)) return false;
-        if (a.x != c.x && a.y != c.y) return false;   /* not axis-aligned */
-        if (a.x == c.x && a.y == c.y) return false;   /* a repeated point */
-    }
-    /* alternate horizontal and vertical sides */
-    bool h0 = p->pt[0].y == p->pt[1].y;
-    for (int k = 1; k < 4; k++) if ((p->pt[k].y == p->pt[(k + 1) % 4].y) == ((k & 1) ? h0 : !h0)) return false;
-    *l = *r = p->pt[0].x, *b = *t = p->pt[0].y;
-    for (int k = 1; k < 4; k++) {
-        if (p->pt[k].x < *l) *l = p->pt[k].x;
-        if (p->pt[k].x > *r) *r = p->pt[k].x;
-        if (p->pt[k].y < *b) *b = p->pt[k].y;
-        if (p->pt[k].y > *t) *t = p->pt[k].y;
-    }
-    return *l < *r && *b < *t;
-}
-
+/* Views clip to rectangles: rows alike are copied. */
 static bool mask_rect(struct cg_mask *m, const struct cg_polys *polys, bool aa, size_t lr0, size_t lr1, size_t lc0, size_t lc1) {
-    CGFloat left, right, bottom, top;
-    if (!rect_of(polys, &left, &right, &bottom, &top)) return false;
-    size_t width = m->width, height = m->height;
-    CGFloat ya = (CGFloat)height - top, yb = (CGFloat)height - bottom;   /* pixel rows */
-    long r0 = (long)floor(ya), r1 = (long)ceil(yb);
-    if (r0 < (long)lr0) r0 = (long)lr0;
-    if (r1 > (long)lr1) r1 = (long)lr1;
-    if (r1 > (long)height) r1 = (long)height;
-    long c0 = (long)floor(left) - 1, c1 = (long)ceil(right) + 1;
-    if (c0 < (long)lc0) c0 = (long)lc0;
-    if (c1 > (long)lc1) c1 = (long)lc1;
-    if (c1 > (long)width) c1 = (long)width;
-    if (r0 >= r1 || c0 >= c1) return true;
-    size_t span = (size_t)(c1 - c0);
-    CGFloat xa = left - c0, xb = right - c0;
-    if (xa < 0) xa = 0;
-    if (xb > (CGFloat)span) xb = (CGFloat)span;
-    if (xb <= xa) return true;
-    int samples = aa ? SUBSAMPLES : 1;
-    float weight = 1.0f / samples;
-    float *rows = calloc((size_t)(samples + 1) * (span + 1), sizeof *rows);   /* coverage for n samples inside */
-    if (!rows) return false;
-    bool made[SUBSAMPLES + 2] = {false};
-    long done[SUBSAMPLES + 2];
-    size_t first_x[SUBSAMPLES + 2], last_x[SUBSAMPLES + 2];
-    for (int i = 0; i < SUBSAMPLES + 2; i++) done[i] = -1;
+    struct rect_scan q;
+    if (!rect_scan_start(&q, polys, m->width, m->height, aa, lr0, lr1, lc0, lc1)) return false;
+    size_t c0 = (size_t)q.c0, c1 = (size_t)q.c1, span = c1 - c0;
+    long done[SUBSAMPLES + 1];
+    size_t first_x[SUBSAMPLES + 1], last_x[SUBSAMPLES + 1];
+    for (int i = 0; i <= SUBSAMPLES; i++) done[i] = -1;
     struct mask_ctx c = {m};
-    for (long row = r0; row < r1; row++) {
-        int n = 0;
-        for (int s = 0; s < samples; s++) {
-            CGFloat sy = row + (s + 0.5) / samples;
-            if (sy >= ya && sy < yb) n++;
-        }
-        if (!n) continue;
-        float *cov = rows + (size_t)n * (span + 1);
-        if (made[n] && done[n] >= 0) {
+    for (long row = q.r0; row < q.r1; row++) {
+        int n;
+        const float *cov = rect_scan_row(&q, row, &n);
+        if (!cov) continue;
+        if (done[n] >= 0) {
             /* the same row as one already written: copied */
             memcpy(m->data + (size_t)row * m->width + c0, m->data + (size_t)done[n] * m->width + c0, span);
             size_t first = first_x[n], last = last_x[n];
@@ -967,32 +1028,17 @@ static bool mask_rect(struct cg_mask *m, const struct cg_polys *polys, bool aa, 
             }
             continue;
         }
-        if (!made[n]) {
-            made[n] = true;
-            for (int s = 0; s < n; s++) {
-                if (!aa) {
-                    long ia = (long)ceil(xa - 0.5), ib = (long)ceil(xb - 0.5);
-                    for (long k = ia; k < ib; k++) cov[k] += weight;
-                    continue;
-                }
-                long ia = (long)floor(xa), ib = (long)floor(xb);
-                if (ia == ib) { cov[ia] += (float)(xb - xa) * weight; continue; }
-                cov[ia] += (float)(ia + 1 - xa) * weight;
-                for (long k = ia + 1; k < ib; k++) cov[k] += weight;
-                if (ib < (long)span) cov[ib] += (float)(xb - ib) * weight;
-            }
-        }
-        mask_row(&c, (size_t)row, (size_t)c0, (size_t)c1, cov);
+        mask_row(&c, (size_t)row, c0, c1, cov);
         /* remember the row and the columns it wrote (they are the nonzero ones) */
         done[n] = row;
         const uint8_t *line = m->data + (size_t)row * m->width;
-        size_t first = (size_t)c1, last = (size_t)c0;
-        for (size_t x = (size_t)c0; x < (size_t)c1; x++)
-            if (line[x]) { if (first == (size_t)c1) first = x; last = x; }
-        first_x[n] = first, last_x[n] = first == (size_t)c1 ? 0 : last;
-        if (first == (size_t)c1) first_x[n] = 1, last_x[n] = 0;   /* (none: first > last) */
+        size_t first = c1, last = c0;
+        for (size_t x = c0; x < c1; x++)
+            if (line[x]) { if (first == c1) first = x; last = x; }
+        first_x[n] = first, last_x[n] = first == c1 ? 0 : last;
+        if (first == c1) first_x[n] = 1, last_x[n] = 0;   /* (none: first > last) */
     }
-    free(rows);
+    free(q.rows);
     return true;
 }
 
