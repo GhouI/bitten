@@ -1,4 +1,4 @@
-/* AVFoundation says honestly that it cannot play, and shows uncompressed frames. */
+/* AVFoundation says honestly that it cannot play a movie, and shows uncompressed frames. */
 #import <AVFoundation/AVFoundation.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -105,6 +105,22 @@ static void display(void) {
     __block BOOL flushed = NO;
     [layer.sampleBufferRenderer flushWithRemovalOfDisplayedImage:YES completionHandler:^{ flushed = YES; }];
     CHECK(flushed && !layer.contents);
+
+    /* By a timebase of its own, a frame waits until that gets there. */
+    CMTimebaseRef control;
+    CMSampleBufferRef third = frame(30, CMTimeMake(5, 1), NO);
+    CHECK(!CMTimebaseCreateWithSourceClock(NULL, CMClockGetHostTimeClock(), &control));
+    layer.controlTimebase = control;
+    CHECK(layer.timebase == control && layer.readyForMoreMediaData);
+    [layer enqueueSampleBuffer:third];
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
+    CHECK(!layer.contents);
+    CMTimebaseSetTime(control, CMTimeMake(5, 1));
+    CHECK(until(^{ return (BOOL)(blue_of(layer) == 30); }));
+    layer.controlTimebase = NULL;
+    [layer flushAndRemoveImage];
+    CFRelease(control);
+    CFRelease(third);
 
     CMSampleBufferRef compressed;
     CHECK(CMSampleBufferCreateReady(NULL, NULL, NULL, 0, 0, NULL, 0, NULL, &compressed) == 0);
