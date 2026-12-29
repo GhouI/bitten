@@ -26,31 +26,31 @@ and constant that the real programs in `tests/compat/queue.json` import from
 macOS, plug-ins and helpers included, and asks how many bitten implements.
 
 <!-- library-coverage:start -->
-**7,546 of the 8,901 macOS functions, classes and constants that 27 real programs import are implemented (84.7%).**
+**8,938 of the 8,973 macOS functions, classes and constants that 28 real programs import are implemented (99.6%).**
 
 | Library | Implemented | Of those imported |
 | --- | ---: | ---: |
-| libSystem (C library, threads, files, dispatch) | 90.9% | 1,352 / 1,486 |
-| Objective-C runtime | 95.6% | 109 / 114 |
-| C++ runtime and standard library | 99.8% | 803 / 804 |
-| Swift runtime, standard library and overlays | 97.7% | 1,176 / 1,203 |
-| CoreFoundation | 93.2% | 453 / 486 |
-| Foundation | 96.4% | 190 / 197 |
-| AppKit | 93.9% | 703 / 748 |
-| SwiftUI and Combine | 93.4% | 316 / 338 |
-| CoreGraphics, CoreText, ImageIO | 90.2% | 721 / 799 |
-| QuartzCore, CoreImage | 73.8% | 48 / 65 |
-| Metal | 44.8% | 22 / 49 |
+| libSystem (C library, threads, files, dispatch) | 99.6% | 1,484 / 1,489 |
+| Objective-C runtime | 100% | 118 / 118 |
+| C++ runtime and standard library | 100% | 824 / 824 |
+| Swift runtime, standard library and overlays | 100% | 1,203 / 1,203 |
+| CoreFoundation | 100% | 489 / 489 |
+| Foundation | 100% | 197 / 197 |
+| AppKit | 98.7% | 761 / 771 |
+| SwiftUI and Combine | 100% | 338 / 338 |
+| CoreGraphics, CoreText, ImageIO | 99.0% | 794 / 802 |
+| QuartzCore, CoreImage | 100% | 66 / 66 |
+| Metal | 97.9% | 48 / 49 |
 | OpenGL | 99.3% | 147 / 148 |
-| Audio (CoreAudio, AudioToolbox, CoreMIDI, OpenAL) | 88.1% | 179 / 203 |
-| Video (AVFoundation, CoreMedia, CoreVideo, VideoToolbox) | 71.2% | 381 / 535 |
-| Security, CommonCrypto, CryptoKit | 77.6% | 184 / 237 |
-| Networking (CFNetwork, Network, SystemConfiguration) | 91.7% | 167 / 182 |
-| CoreServices and Carbon | 78.4% | 208 / 265 |
-| IOKit | 99.0% | 103 / 104 |
-| WebKit and JavaScriptCore | 70.5% | 12 / 17 |
-| Open-source libraries macOS ships (zlib, ncurses, CUPS, ...) | 18.1% | 71 / 391 |
-| Everything else | 37.9% | 201 / 530 |
+| Audio (CoreAudio, AudioToolbox, CoreMIDI, OpenAL) | 100% | 203 / 203 |
+| Video (AVFoundation, CoreMedia, CoreVideo, VideoToolbox) | 100% | 536 / 536 |
+| Security, CommonCrypto, CryptoKit | 100% | 237 / 237 |
+| Networking (CFNetwork, Network, SystemConfiguration) | 100% | 188 / 188 |
+| CoreServices and Carbon | 99.6% | 269 / 270 |
+| IOKit | 100% | 104 / 104 |
+| WebKit and JavaScriptCore | 85.0% | 17 / 20 |
+| Open-source libraries macOS ships (zlib, ncurses, CUPS, ...) | 100% | 391 / 391 |
+| Everything else | 98.8% | 524 / 530 |
 <!-- library-coverage:end -->
 
 How to read it:
@@ -74,13 +74,20 @@ on its own.
    for the processor. `tests/metal/card.sh` checks and times a real card.
    Without one the processor draws, slowly: about 1.6 frames a second in
    Blender 4.2 on four cores.
-2. **The low rows above:** printing (CUPS), ncurses, parts of video,
-   Security and Accelerate, and frameworks with nothing yet, such as Vision,
-   GameController and CoreBluetooth.
+2. **What answers without doing the work.** Some frameworks are here and
+   give the answer a Mac gives when it cannot help: AVFoundation and
+   VideoToolbox decode no compressed sound or video (programs that bring
+   their own decoders are fine), Vision's requests fail, and Bluetooth, game
+   controllers and cameras are never found. Windows, events and
+   accessibility are known for the program itself only.
 3. **A JavaScript engine** behind JavaScriptCore and WebKit. Scripts do not
    run today.
 4. **Behaviour behind the names:** drawing and layout faults, and methods no
-   test has reached.
+   test has reached. With nearly every name above in place, this is now most
+   of the work.
+5. **The names still missing** are mostly private window server calls, Sun
+   RPC, neural networks on the graphics card, JavaScript, and classes newer
+   than the macOS 15 that bitten reports.
 
 ## What works today
 
@@ -113,13 +120,12 @@ on its own.
 `tests/compat/queue.json` lists 30 entries across AppKit, Qt, wxWidgets, SDL,
 OpenGL, Metal, Electron, Java and command-line programs, among them VLC,
 HandBrake, Audacity, Blender, Wireshark, Obsidian and DBeaver. In the last
-full run (2026-12-28) 29 opened a usable window or gave the right output; the
-thirtieth, qBittorrent, could not be downloaded that time and was checked by
-hand. They are test cases: bitten has no code that asks which program is
-running.
+full run (2026-12-29) all 30 opened a usable window or gave the right output.
+They are test cases: bitten has no code that asks which program is running.
 
 "Opens" is not "every feature works". Known gaps: sign-in pages and plug-ins
-that need JavaScript, printing, and some controls that draw wrongly.
+that need JavaScript, printing (never tried on a real printer), and some
+controls that draw wrongly.
 
 The first yardstick, a terminal app (SwiftUI, AppKit and Metal, with a Go
 server), also runs end to end, with no required import missing. Its engine
