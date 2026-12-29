@@ -1,7 +1,7 @@
 /* Assets, and the layer of a player.
  *
- * Linear PCM in WAVE files, and AAC-LC in MPEG-4 files and streams, can be
- * read and played. There is no other decoder of sound and none of video: any
+ * Linear PCM in WAVE, AIFF and CAF files, and AAC-LC in MPEG-4 files and
+ * streams, can be read and played. There is no other decoder of sound and none of video: any
  * other asset loads its values asynchronously and turns out not to be
  * playable, with AVErrorDecoderNotFound. */
 #import "AVHost.h"
@@ -140,9 +140,9 @@ NSError *BNDamaged(void) {
                                           NSLocalizedDescriptionKey : @"The requested URL was not found on this server."}];
     return BNNoDecoder();
 }
-+ (NSArray *)audiovisualTypes { return @[ AVFileTypeWAVE, AVFileTypeAppleM4A, @"public.aac-audio" ]; }
++ (NSArray *)audiovisualTypes { return @[ AVFileTypeWAVE, AVFileTypeAIFF, AVFileTypeAIFC, AVFileTypeCoreAudioFormat, AVFileTypeAppleM4A, @"public.aac-audio" ]; }
 + (NSArray *)audiovisualMIMETypes {
-    return @[ @"audio/wav", @"audio/wave", @"audio/x-wav", @"audio/vnd.wave", @"audio/mp4", @"audio/x-m4a", @"audio/aac" ];
+    return @[ @"audio/wav", @"audio/wave", @"audio/x-wav", @"audio/vnd.wave", @"audio/aiff", @"audio/x-aiff", @"audio/x-caf", @"audio/mp4", @"audio/x-m4a", @"audio/aac" ];
 }
 /* Codecs may be named too: of MPEG-4's, 40.2 is AAC-LC. */
 + (BOOL)isPlayableExtendedMIMEType:(NSString *)type {

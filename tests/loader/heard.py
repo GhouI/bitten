@@ -128,6 +128,28 @@ def deep(tmp, program):
     return None
 
 
+def others(tmp, program):
+    """AIFF and CAF files, high byte first and low byte first, exactly."""
+    def chunk(name, data, size):
+        return name + len(data).to_bytes(size, "big") + data
+    for kind, width, order in ("AIFF", 3, "big"), ("AIFC", 2, "little"), ("caff", 3, "little"), ("caff", 2, "big"):
+        data = b"".join(i.to_bytes(width, order) * 2 for i in range(1, FRAMES + 1))
+        if kind == "caff":
+            form = struct.pack(">d4s5I", 48000, b"lpcm", 2 if order == "little" else 0, 2 * width, 1, 2, 8 * width)
+            made = b"caff\0\1\0\0" + chunk(b"desc", form, 8) + chunk(b"data", bytes(4) + data, 8)
+        else:
+            form = struct.pack(">HIHHQ", 2, FRAMES, 8 * width, 16383 + 15, 48000 << 48) + (b"sowt\0\0" if kind == "AIFC" else b"")
+            made = chunk(b"FORM", kind.encode() + chunk(b"COMM", form, 4) + chunk(b"SSND", bytes(8) + data, 4), 4)
+        file = tmp / {"AIFF": "ramp.aiff", "AIFC": "ramp.aifc", "caff": "ramp.caf"}[kind]
+        file.write_bytes(made)
+        samples = listen(tmp, program, file)
+        for side in 0, 1:
+            heard = [v * 2 ** (8 * width - 1) for v in samples[side::2] if v]
+            if heard != list(range(1, FRAMES + 1)):
+                return f"{kind}, {8 * width} bits: {len(heard)} frames of {FRAMES}, {heard[:3]}"
+    return None
+
+
 def alert(tmp, program):
     """The alert, which is a sound of our own: a quarter of a second that is not too loud and ends in silence."""
     sound = listen(tmp, program)[::2]
@@ -144,12 +166,17 @@ def main():
         with wave.open(str(tmp / "ramp.wav"), "wb") as file:
             file.setparams((2, 2, 48000, FRAMES, "NONE", ""))
             file.writeframes(array.array("h", [v for i in range(FRAMES) for v in (i + 1, i + 1)]).tobytes())
-        for check, program in (lost, "avfoundation_sound"), (changed, "avfoundation_aac"), *((c, "audio_player") for c in (lost, changed, told, mixed)), *((c, "audio_queue") for c in (lost, changed, deep)):
+        checks = {
+            "media/avfoundation_sound": [lost], "media/avfoundation_aac": [changed],
+            "media/audio_player": [lost, changed, told, mixed, others], "media/audio_queue": [lost, changed, deep, others],
+            "media/system_sound": [lost, changed, mixed, alert, others], "appkit/sound": [lost, sound, others],
+        }
+        for program, check in ((p, c) for p, all_of in checks.items() for c in all_of):
             for _ in range(3):  # a machine that stops for a moment makes sound jump
-                wrong = check(tmp, [mrun, mrun.parent / "tests/media" / program])
+                wrong = check(tmp, [mrun, mrun.parent / "tests" / program])
                 if not wrong:
                     break
-            assert not wrong, wrong
+            assert not wrong, f"{program}: {wrong}"
     print("heard whole: ok")
 
 

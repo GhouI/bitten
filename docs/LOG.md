@@ -8886,6 +8886,19 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   here it goes on. No `channelMapping`. `readObjectsForClasses:` of a pasteboard
   knows only strings, URLs and items, so sounds come from `initWithPasteboard:`.
 
+## 2026-12-29: Events may be posted from any thread (PR: event-queue-lock)
+
+- `postEvent:atStart:` put its event into the queue without a lock, while the
+  main thread took others out. An insertion and a removal at once left the queue
+  counting an event it did not hold, and the main thread then used whatever was
+  in its place. The queue, and the count of loops that wait for events, are now
+  used under a lock, which is not held while an event is handled.
+- Java's toolkit posts from its own thread to run things on the main one.
+  muCommander crashed at start about once in 80 to 160 starts, with four
+  starting at a time. With the insertion slowed down it crashed 23 times in 24,
+  and with the lock not once in 24.
+- Test: `tests/appkit/event_posting`, which crashes without the lock.
+
 ## 2026-12-29: AIFF and CAF files are read (PR: aiff-caf)
 
 - `sound_file.c` finds linear PCM in AIFF, AIFF-C and CAF files, so AudioFile,
@@ -8910,15 +8923,14 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   Rates are kept as fractions, but sound servers take whole ones. Files are not
   written.
 
-## 2026-12-29: Events may be posted from any thread (PR: event-queue-lock)
+## 2026-12-29: What plays AIFF and CAF files is listened to (PR: aiff-caf-heard)
 
-- `postEvent:atStart:` put its event into the queue without a lock, while the
-  main thread took others out. An insertion and a removal at once left the queue
-  counting an event it did not hold, and the main thread then used whatever was
-  in its place. The queue, and the count of loops that wait for events, are now
-  used under a lock, which is not held while an event is handled.
-- Java's toolkit posts from its own thread to run things on the main one.
-  muCommander crashed at start about once in 80 to 160 starts, with four
-  starting at a time. With the insertion slowed down it crashed 23 times in 24,
-  and with the lock not once in 24.
-- Test: `tests/appkit/event_posting`, which crashes without the lock.
+- `check-heard` plays 16 and 24-bit AIFF, AIFF-C and CAF files of either byte
+  order through AVAudioPlayer, an AudioQueue, NSSound and system sounds, and
+  each frame arrives. Its checks of NSSound and system sounds were written
+  before but never run; they are now, for WAVE, AAC, six channels, the alert,
+  loops, volume, another place and a pause.
+- `NSSound.soundUnfilteredTypes`, `AVURLAsset.audiovisualTypes` and its MIME
+  types name AIFF, AIFF-C and CAF. Uniform types know their extensions, and
+  Swift has `UTType.aiff`. CoreServices' table, which is generated, had missed
+  `com.apple.internet-location` too.

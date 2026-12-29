@@ -20,8 +20,8 @@ static AVAudioPlayer *new_player(NSData *data, NSURL *url) {
     });
     return data ? [[player alloc] initWithData:data error:NULL] : [[player alloc] initWithContentsOfURL:url error:NULL];
 }
-/* Whether a Mac takes this for sound, though nothing here can decode it: AIFF,
- * CAF, MP3, FLAC, AU, RF64, and what WAVE and MPEG-4 files may have in them. */
+/* Whether a Mac takes this for sound, though nothing here can decode it: MP3,
+ * FLAC, AU, RF64, and what WAVE, AIFF, CAF and MPEG-4 files may have in them. */
 static BOOL is_sound(NSData *data) {
     const uint8_t *b = data.bytes;
     if (data.length < 12) return NO;
@@ -168,7 +168,9 @@ static NSMutableDictionary<NSString *, NSSound *> *named; /* with the class lock
 
 /* ---- pasteboards and archives ---- */
 
-+ (NSArray<NSString *> *)soundUnfilteredTypes { return @[ @"com.microsoft.waveform-audio", @"com.apple.m4a-audio", @"public.mpeg-4-audio", @"public.aac-audio" ]; }
++ (NSArray<NSString *> *)soundUnfilteredTypes {
+    return @[ @"com.microsoft.waveform-audio", @"public.aiff-audio", @"public.aifc-audio", @"com.apple.coreaudio-format", @"com.apple.m4a-audio", @"public.mpeg-4-audio", @"public.aac-audio" ];
+}
 + (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)board { return [@[ NSPasteboardTypeSound ] arrayByAddingObjectsFromArray:self.soundUnfilteredTypes]; }
 + (BOOL)canInitWithPasteboard:(NSPasteboard *)board { return [board availableTypeFromArray:[self readableTypesForPasteboard:board]] != nil; }
 - (instancetype)initWithPasteboard:(NSPasteboard *)board {
