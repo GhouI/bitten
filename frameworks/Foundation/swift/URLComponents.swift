@@ -276,3 +276,58 @@ public struct URLComponents: Hashable, Equatable, Sendable, CustomStringConverti
 
   public var description: String { return string ?? "" }
 }
+
+// MARK: - bridging
+
+extension URLQueryItem: _ObjectiveCBridgeable {
+  public typealias _ObjectiveCType = NSURLQueryItem
+  public func _bridgeToObjectiveC() -> NSURLQueryItem { return NSURLQueryItem(name: name, value: value) }
+  public static func _forceBridgeFromObjectiveC(_ source: NSURLQueryItem, result: inout URLQueryItem?) {
+    result = URLQueryItem(name: source.name, value: source.value)
+  }
+  @discardableResult
+  public static func _conditionallyBridgeFromObjectiveC(_ source: NSURLQueryItem, result: inout URLQueryItem?) -> Bool {
+    result = URLQueryItem(name: source.name, value: source.value)
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSURLQueryItem?) -> URLQueryItem {
+    return source.map { URLQueryItem(name: $0.name, value: $0.value) } ?? URLQueryItem(name: "", value: nil)
+  }
+}
+
+extension URLComponents: _ObjectiveCBridgeable {
+  public typealias _ObjectiveCType = NSURLComponents
+  public func _bridgeToObjectiveC() -> NSURLComponents {
+    let c = NSURLComponents()
+    c.scheme = _scheme
+    c.percentEncodedUser = _user
+    c.percentEncodedPassword = _password
+    c.percentEncodedHost = _host
+    c.port = _port.map { NSNumber(value: $0) }
+    c.percentEncodedPath = _path
+    c.percentEncodedQuery = _query
+    c.percentEncodedFragment = _fragment
+    return c
+  }
+  internal init(_bridged c: NSURLComponents) {
+    _scheme = c.scheme
+    _user = c.percentEncodedUser
+    _password = c.percentEncodedPassword
+    _host = c.percentEncodedHost
+    _port = c.port?.intValue
+    _path = c.percentEncodedPath ?? ""
+    _query = c.percentEncodedQuery
+    _fragment = c.percentEncodedFragment
+  }
+  public static func _forceBridgeFromObjectiveC(_ source: NSURLComponents, result: inout URLComponents?) {
+    result = URLComponents(_bridged: source)
+  }
+  @discardableResult
+  public static func _conditionallyBridgeFromObjectiveC(_ source: NSURLComponents, result: inout URLComponents?) -> Bool {
+    result = URLComponents(_bridged: source)
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSURLComponents?) -> URLComponents {
+    return source.map { URLComponents(_bridged: $0) } ?? URLComponents()
+  }
+}

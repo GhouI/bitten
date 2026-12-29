@@ -254,7 +254,7 @@ SIZE_PROP(resizeIncrements, setResizeIncrements, "resizeIncrements", NSMakeSize(
 - (BOOL)canBecomeKeyWindow { return (self.styleMask & NSWindowStyleMaskTitled) != 0 || self.styleMask == 0; }
 /* A sheet takes key but leaves main with its parent (which stays active). */
 - (BOOL)canBecomeMainWindow { return self.canBecomeKeyWindow && !self.isSheet; }
-- (void)makeKeyWindow { [self makeKeyAndOrderFront:nil]; }
+- (void)makeKeyWindow { if (self.canBecomeKeyWindow) [self makeKeyAndOrderFront:nil]; }
 - (void)becomeKeyWindow {}
 - (void)resignKeyWindow {}
 - (void)orderFrontRegardless { [self orderFront:nil]; }

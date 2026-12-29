@@ -89,6 +89,12 @@ func _connect(_ endpoint: NWEndpoint, datagram: Bool, parameters: NWParameters) 
       p = ai.pointee.ai_next
     }
     return .failure(last)
+  case .url(let url):
+    guard let host = url.host else { return .failure(.posix(.EINVAL)) }
+    let scheme = url.scheme?.lowercased()
+    let port = url.port ?? (scheme == "wss" || scheme == "https" ? 443 : 80)
+    guard let p = UInt16(exactly: port) else { return .failure(.posix(.EINVAL)) }
+    return _connect(.hostPort(host: .init(host), port: .init(integerLiteral: p)), datagram: datagram, parameters: parameters)
   default:
     return .failure(.posix(.EAFNOSUPPORT))
   }
@@ -151,7 +157,7 @@ public final class NWConnection: CustomDebugStringConvertible {
     case idempotent
   }
 
-  public final class ContentContext {
+  public class ContentContext {
     public let identifier: String
     public let expirationMilliseconds: UInt64
     public let relativePriority: Double
@@ -233,6 +239,8 @@ public final class NWConnection: CustomDebugStringConvertible {
   public var pathUpdateHandler: ((NWPath) -> Void)?
 
   var socket: _Socket?
+  var webSocket: _WebSocket?
+  var pending: (ContentContext, [UInt8])?   // a message partly given out
   let reads = DispatchQueue(label: "Network.NWConnection.reads")
   let writes = DispatchQueue(label: "Network.NWConnection.writes")
   var connectStarted = DispatchTime.now()
@@ -280,7 +288,12 @@ public final class NWConnection: CustomDebugStringConvertible {
   public func start(queue: DispatchQueue) {
     guard self.queue == nil else { return }
     self.queue = queue
-    if socket != nil { setState(.ready); return }       // accepted
+    if socket != nil {       // accepted
+      if parameters.webSocketOptions == nil { setState(.ready); return }
+      setState(.preparing)
+      reads.async { self.openWebSocket(client: false) }
+      return
+    }
     if parameters.wantsTLS {
       setState(.preparing)
       setState(.failed(.tls(-9810)))                    // errSSLInternal: no TLS here
@@ -293,7 +306,7 @@ public final class NWConnection: CustomDebugStringConvertible {
       case .success(let fd):
         self.socket = _Socket(fd)
         self.connectDuration = TimeInterval(DispatchTime.now().uptimeNanoseconds - self.connectStarted.uptimeNanoseconds) / 1e9
-        self.setState(.ready)
+        self.openWebSocket(client: true)
       case .failure(let e):
         self.setState(.failed(e))
       }
@@ -327,7 +340,10 @@ public final class NWConnection: CustomDebugStringConvertible {
     let bytes = content.map { Array($0) } ?? []
     writes.async {
       var error: NWError? = nil
-      if let fd = self.socket?.fd, fd >= 0 {
+      if let ws = self.webSocket {
+        error = ws.send(bytes, contentContext.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata,
+                        complete: isComplete)
+      } else if let fd = self.socket?.fd, fd >= 0 {
         var off = 0
         while off < bytes.count {
           let n = bytes.withUnsafeBytes { Darwin.send(fd, $0.baseAddress! + off, bytes.count - off, _MSG_NOSIGNAL) }
@@ -353,6 +369,10 @@ public final class NWConnection: CustomDebugStringConvertible {
   public func receive(minimumIncompleteLength: Int, maximumLength: Int,
                       completion: @escaping (Data?, ContentContext?, Bool, NWError?) -> Void) {
     reads.async {
+      if let ws = self.webSocket {
+        self.receiveWebSocket(ws, maximum: Swift.max(maximumLength, 1), completion: completion)
+        return
+      }
       var got = [UInt8]()
       var complete = false
       var error: NWError? = nil
@@ -381,7 +401,8 @@ public final class NWConnection: CustomDebugStringConvertible {
   }
 
   public func receiveMessage(completion: @escaping (Data?, ContentContext?, Bool, NWError?) -> Void) {
-    receive(minimumIncompleteLength: 1, maximumLength: 65536, completion: completion)
+    // A WebSocket message comes whole, however long.
+    receive(minimumIncompleteLength: 1, maximumLength: parameters.webSocketOptions == nil ? 65536 : Int.max, completion: completion)
   }
 
   public func metadata(definition: NWProtocolDefinition) -> NWProtocolMetadata? {

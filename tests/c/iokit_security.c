@@ -189,7 +189,7 @@ int main(void) {
     CHECK(AuthorizationRightGet("com.example.right", &def) == -60005 && def == NULL);
     CHECK(AuthorizationFree(auth, 0) == 0);
 
-    /* transforms fail closed; keys don't import */
+    /* transforms fail closed; text is not data to import */
     Ref err = NULL;
     Ref digest = SecDigestTransformCreate(kSecDigestSHA1, 0, &err);
     Ref group = SecTransformCreateGroupTransform();
@@ -198,7 +198,7 @@ int main(void) {
                                         kSecTransformInputAttributeName, group, &err) == group);
     CHECK(SecTransformExecute(group, &err) == NULL && err && CFErrorGetCode(err) == -4);
     Ref items = (Ref)1;
-    CHECK(SecItemImport(S("key"), NULL, NULL, NULL, 0, NULL, NULL, &items) == -4 && items == NULL);
+    CHECK(SecItemImport(S("key"), NULL, NULL, NULL, 0, NULL, NULL, &items) == -50 && items == NULL);
     Ref ac_obj = SecAccessControlCreateWithFlags(NULL, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, 0, NULL);
     CHECK(ac_obj != NULL);
     char cku[8];

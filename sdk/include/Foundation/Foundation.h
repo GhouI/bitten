@@ -825,10 +825,25 @@ NS_SWIFT_NAME(ProcessInfo)
 
 typedef NSString *NSFileAttributeKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(FileAttributeKey);
 extern NSFileAttributeKey const NSFileSize, NSFileType, NSFileModificationDate, NSFileCreationDate,
-    NSFilePosixPermissions, NSFileOwnerAccountID, NSFileGroupOwnerAccountID;
+    NSFilePosixPermissions, NSFileOwnerAccountID, NSFileGroupOwnerAccountID, NSFileOwnerAccountName,
+    NSFileGroupOwnerAccountName, NSFileImmutable, NSFileAppendOnly, NSFileReferenceCount;
 /* attributesOfFileSystemForPath: */
 extern NSFileAttributeKey const NSFileSystemSize, NSFileSystemFreeSize, NSFileSystemNodes, NSFileSystemFreeNodes,
     NSFileSystemNumber, NSFileSystemFileNumber;
+@interface NSDictionary (NSFileAttributes)
+@property (readonly) unsigned long long fileSize;
+@property (readonly) NSUInteger filePosixPermissions, fileSystemFileNumber;
+@property (readonly) NSInteger fileSystemNumber;
+@property (readonly) unsigned fileHFSCreatorCode, fileHFSTypeCode;
+@property (readonly) BOOL fileExtensionHidden, fileIsImmutable, fileIsAppendOnly;
+- (nullable NSString *)fileType;
+- (nullable NSString *)fileOwnerAccountName;
+- (nullable NSString *)fileGroupOwnerAccountName;
+- (nullable NSNumber *)fileOwnerAccountID;
+- (nullable NSNumber *)fileGroupOwnerAccountID;
+- (nullable NSDate *)fileModificationDate;
+- (nullable NSDate *)fileCreationDate;
+@end
 typedef NSString *NSFileAttributeType NS_TYPED_ENUM NS_SWIFT_NAME(FileAttributeType);
 extern NSFileAttributeType const NSFileTypeRegular, NSFileTypeDirectory, NSFileTypeSymbolicLink,
     NSFileTypeUnknown, NSFileTypeSocket, NSFileTypeCharacterSpecial, NSFileTypeBlockSpecial;
@@ -1654,6 +1669,9 @@ typedef struct {
 @end
 @protocol NSSecureCoding <NSCoding>
 @property (class, readonly) BOOL supportsSecureCoding;
+@end
+
+@interface NSAttributedString (Coding) <NSSecureCoding>
 @end
 
 @interface NSIndexPath : NSObject <NSCopying, NSSecureCoding>
@@ -2843,4 +2861,6 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #import <Foundation/NSURLSession.h>
 #import <Foundation/NSURLComponents.h>
 #import <Foundation/NSURLConnection.h>
+#import <Foundation/NSURLProtocol.h>
+#import <Foundation/NSUserNotification.h>
 #endif

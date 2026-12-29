@@ -9,6 +9,13 @@
 extern "C" {
 #endif
 
+/* Where the first row and column of an image are when it is seen upright, as in EXIF. */
+typedef CF_ENUM(uint32_t, CGImagePropertyOrientation) {
+    kCGImagePropertyOrientationUp = 1, kCGImagePropertyOrientationUpMirrored, kCGImagePropertyOrientationDown,
+    kCGImagePropertyOrientationDownMirrored, kCGImagePropertyOrientationLeftMirrored, kCGImagePropertyOrientationRight,
+    kCGImagePropertyOrientationRightMirrored, kCGImagePropertyOrientationLeft,
+};
+
 typedef struct CGImageSource *CGImageSourceRef;
 typedef struct CGImageDestination *CGImageDestinationRef;
 

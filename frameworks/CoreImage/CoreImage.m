@@ -11,6 +11,11 @@ CIImageOption const kCIImageColorSpace = @"kCIImageColorSpace";
 CIContextOption const kCIContextCacheIntermediates = @"kCIContextCacheIntermediates",
     kCIContextWorkingColorSpace = @"kCIContextWorkingColorSpace",
     kCIContextUseSoftwareRenderer = @"kCIContextUseSoftwareRenderer";
+CIContextOption const kCIContextOutputColorSpace = @"kCIContextOutputColorSpace";
+NSString *const kCIAttributeClass = @"CIAttributeClass", *const kCIAttributeDefault = @"CIAttributeDefault",
+    *const kCIAttributeSliderMin = @"CIAttributeSliderMin", *const kCIAttributeSliderMax = @"CIAttributeSliderMax",
+    *const kCIAttributeType = @"CIAttributeType", *const kCICategoryGenerator = @"CICategoryGenerator";
+CIFormat kCIFormatARGB8 = 265, kCIFormatRGBA8 = 266, kCIFormatBGRA8 = 264;
 NSString *const kCIInputImageKey = @"inputImage", *const kCIInputBackgroundImageKey = @"inputBackgroundImage",
     *const kCIInputColorKey = @"inputColor", *const kCIInputIntensityKey = @"inputIntensity",
     *const kCIInputSaturationKey = @"inputSaturation", *const kCIInputBrightnessKey = @"inputBrightness",
@@ -119,6 +124,28 @@ static CGImageRef image_from(Pixels p) CF_RETURNS_RETAINED {
         _color = color ?: [CIColor clearColor];
         _extent = CGRectInfinite;
     }
+    return self;
+}
++ (instancetype)imageWithBitmapData:(NSData *)data bytesPerRow:(size_t)stride size:(CGSize)size format:(CIFormat)format
+                         colorSpace:(CGColorSpaceRef)space {
+    return [[self alloc] initWithBitmapData:data bytesPerRow:stride size:size format:format colorSpace:space];
+}
+- (instancetype)initWithBitmapData:(NSData *)data bytesPerRow:(size_t)stride size:(CGSize)size format:(CIFormat)format
+                        colorSpace:(CGColorSpaceRef)space {
+    size_t w = size.width > 0 ? (size_t)size.width : 0, h = size.height > 0 ? (size_t)size.height : 0;
+    /* where red, green, blue and alpha are */
+    const int *at = format == kCIFormatARGB8 ? (const int[]){1, 2, 3, 0} : format == kCIFormatRGBA8 ? (const int[]){0, 1, 2, 3}
+                  : format == kCIFormatBGRA8 ? (const int[]){2, 1, 0, 3} : NULL;
+    if (!at || !w || !h || stride < w * 4 || data.length / stride < h) return [self initWithBNImage:NULL extent:CGRectZero];
+    Pixels p = {malloc(w * h * 4), w, h, CGRectMake(0, 0, w, h)};
+    const uint8_t *from = data.bytes;
+    for (size_t y = 0; y < h; y++)
+        for (size_t x = 0; x < w; x++)
+            for (int c = 0; c < 4; c++) p.px[(y * w + x) * 4 + (size_t)c] = from[y * stride + x * 4 + (size_t)at[c]];
+    CGImageRef image = image_from(p);
+    free(p.px);
+    self = [self initWithBNImage:image extent:p.rect];
+    CGImageRelease(image);
     return self;
 }
 /* A Metal texture's pixels as they are now (8-bit RGBA or BGRA; other
@@ -236,6 +263,13 @@ static NSDictionary<NSString *, NSNumber *> *filter_kinds(void) {
     return d;
 }
 
+/* The names of Apple's categories. All here work on still pictures and video alike. */
+static NSArray<NSString *> *categories_of(FilterKind kind) {
+    NSString *of = kind == F_CONSTANT || kind == F_QR ? kCICategoryGenerator : kind == F_CONTROLS ? @"CICategoryColorAdjustment"
+                 : kind == F_OVER ? @"CICategoryCompositeOperation" : @"CICategoryColorEffect";
+    return @[of, @"CICategoryStillImage", @"CICategoryVideo", @"CICategoryBuiltIn"];
+}
+
 @implementation CIFilter {
     NSString *_name;
     FilterKind _kind;
@@ -257,7 +291,16 @@ static NSDictionary<NSString *, NSNumber *> *filter_kinds(void) {
     return f;
 }
 + (NSArray<NSString *> *)filterNamesInCategory:(NSString *)category {
-    return [filter_kinds().allKeys sortedArrayUsingSelector:@selector(compare:)];
+    return [self filterNamesInCategories:category ? @[category] : nil];
+}
++ (NSArray<NSString *> *)filterNamesInCategories:(NSArray<NSString *> *)categories {
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSString *name in [filter_kinds().allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        BOOL in_all = YES;
+        for (NSString *category in categories) in_all = in_all && [categories_of((FilterKind)filter_kinds()[name].intValue) containsObject:category];
+        if (in_all) [names addObject:name];
+    }
+    return names;
 }
 - (NSString *)name { return _name; }
 - (id)copyWithZone:(NSZone *)zone {
@@ -301,7 +344,23 @@ static NSDictionary<NSString *, NSNumber *> *filter_kinds(void) {
     }
 }
 - (NSArray<NSString *> *)outputKeys { return @[kCIOutputImageKey]; }
-- (NSDictionary *)attributes { return @{@"CIAttributeFilterName": _name}; }
+- (NSDictionary *)attributes {
+    NSMutableDictionary *all = [@{@"CIAttributeFilterName": _name, @"CIAttributeFilterCategories": categories_of(_kind)} mutableCopy];
+    CIFilter *fresh = [CIFilter filterWithName:_name];
+    for (NSString *key in self.inputKeys) {
+        id value = fresh->_values[key];
+        NSMutableDictionary *one = [NSMutableDictionary dictionary];
+        if (value) one[kCIAttributeDefault] = value;
+        if ([value isKindOfClass:[NSNumber class]]) {
+            one[kCIAttributeClass] = @"NSNumber";
+            one[kCIAttributeType] = @"CIAttributeTypeScalar";
+            one[kCIAttributeSliderMin] = [key isEqualToString:kCIInputBrightnessKey] ? @-1 : [key isEqualToString:kCIInputContrastKey] ? @0.25 : @0;
+            one[kCIAttributeSliderMax] = [key isEqualToString:kCIInputSaturationKey] ? @2 : [key isEqualToString:kCIInputContrastKey] ? @4 : @1;
+        } else one[kCIAttributeClass] = [key hasSuffix:@"Image"] ? @"CIImage" : [key hasSuffix:@"Color"] ? @"CIColor" : [key hasSuffix:@"Message"] ? @"NSData" : @"NSString";
+        all[key] = one;
+    }
+    return all;
+}
 - (void)setValue:(id)value forKey:(NSString *)key {
     if (value) _values[key] = value;
     else [_values removeObjectForKey:key];
