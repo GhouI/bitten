@@ -52,7 +52,7 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
      * and say so when they go (-dealloc clears them) */
     __unsafe_unretained NSView *_superview;
     __unsafe_unretained NSWindow *_window;
-    BOOL _needsDisplay, _hidden, _wantsLayer, _settingFrame;
+    BOOL _needsDisplay, _hidden, _wantsLayer, _settingFrame, _hostsLayer;
     NSAutoresizingMaskOptions _autoresizingMask;
 }
 - (instancetype)initWithFrame:(NSRect)frame;

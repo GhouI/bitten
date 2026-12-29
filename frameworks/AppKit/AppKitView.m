@@ -269,8 +269,13 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
 }
 - (BOOL)wantsLayer { return _wantsLayer; }
 - (void)setWantsLayer:(BOOL)flag {
+    BOOL changed = _wantsLayer != flag;
     _wantsLayer = flag;
-    if (flag && !self.layer) self.layer = [self makeBackingLayer];
+    if (flag && !self.layer) {
+        _hostsLayer = NO;
+        self.layer = [self makeBackingLayer];
+    }
+    if (changed && _hostsLayer) [self _bn_invalidateOwnArea]; /* the layer shows and drawRect: does not, or again */
 }
 /* Backing layers come from QuartzCore, looked up at run time so AppKit
  * does not link it. */
@@ -283,15 +288,27 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     return l;
 }
 - (CALayer *)layer { return objc_getAssociatedObject(self, @selector(layer)); }
+/* As in AppKit, a view given a layer before it wants one hosts it: the layer
+ * is the program's. Given in the other order it is one more backing layer. */
 - (void)setLayer:(CALayer *)layer {
+    if (!_wantsLayer) _hostsLayer = layer != nil;
     objc_setAssociatedObject(self, @selector(layer), layer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (layer) [(id)layer setValue:self forKey:@"delegate"];
     [self _bn_syncLayerGeometry];
 }
 - (BOOL)wantsUpdateLayer { return NO; }
 - (void)updateLayer {}
+/* Unless the program says: never without a layer and for a hosted one, during
+ * resizes for a backing layer. */
 - (NSViewLayerContentsRedrawPolicy)layerContentsRedrawPolicy {
-    return [objc_getAssociatedObject(self, @selector(layerContentsRedrawPolicy)) integerValue];
+    NSNumber *set = objc_getAssociatedObject(self, @selector(layerContentsRedrawPolicy));
+    if (set) return set.integerValue;
+    return _wantsLayer && !_hostsLayer ? NSViewLayerContentsRedrawDuringViewResize : NSViewLayerContentsRedrawNever;
+}
+/* Whether drawRect: has a part in what the view shows. A hosted layer's
+ * contents are left alone, so what changes in its tree asks the view nothing. */
+- (BOOL)_bn_drawsItself {
+    return !(_wantsLayer && _hostsLayer && self.layer) || self.layerContentsRedrawPolicy != NSViewLayerContentsRedrawNever;
 }
 - (void)setLayerContentsRedrawPolicy:(NSViewLayerContentsRedrawPolicy)p {
     objc_setAssociatedObject(self, @selector(layerContentsRedrawPolicy), @(p), OBJC_ASSOCIATION_RETAIN_NONATOMIC);

@@ -153,7 +153,7 @@ static void profile_add(id view, double ms) {
  * directly, so this does nothing then. */
 - (void)drawLayer:(CALayer *)layer inContext:(CGContextRef)ctx {
     if (!ctx || ctx == bn_visible_ctx) return;
-    if ([self wantsUpdateLayer] || [self respondsToSelector:@selector(displayLayer:)]) return;
+    if (![self _bn_drawsItself] || [self wantsUpdateLayer] || [self respondsToSelector:@selector(displayLayer:)]) return;
     NSGraphicsContext *previous = [NSGraphicsContext currentContext];
     [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:ctx flipped:self.isFlipped]];
     NSAppearance *drawingBefore = [NSAppearance _bn_swapDrawingAppearance:self.effectiveAppearance];
@@ -249,7 +249,7 @@ static void profile_add(id view, double ms) {
     NSAppearance *drawingBefore = [NSAppearance _bn_swapDrawingAppearance:self.effectiveAppearance];
     size_t depth = bitten_cg_gstate_depth(c);
     /* An empty view is never asked to draw; VLC hides buttons by giving them no width. */
-    if (!updatesLayer && !NSIsEmptyRect(b) && ![self _bn_surfaceIsCurrent]) {
+    if (!updatesLayer && [self _bn_drawsItself] && !NSIsEmptyRect(b) && ![self _bn_surfaceIsCurrent]) {
         if ([self isKindOfClass:[NSOpenGLView class]]) [(NSOpenGLView *)self _bn_lockContext];
         [self drawRect:b];
     }

@@ -9004,3 +9004,21 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Known: 24 and 32-bit integers with the low byte first are not written to
   AIFF-C, and samples without a sign neither to it nor to AIFF. Markers, loops
   and texts are not written.
+
+## 2026-12-29: Views that host a layer aren't asked to draw (PR: hosted-layers)
+
+- A view given a layer before `wantsLayer` is set hosts it, as in AppKit: the
+  layer is the program's, and `drawRect:` is not called for it. It used to be
+  called each time anything in the layer's tree changed. Java's views take the
+  call for the window being uncovered and draw their OpenGL layer again, which
+  changed the tree again: muCommander and JabRef used two cores and more at rest.
+- `layerContentsRedrawPolicy` has AppKit's defaults: never for a hosted layer or
+  none, during view resizes for one AppKit made. A view that hosts a layer and
+  has another policy goes on drawing. So does a view given its layer after
+  `wantsLayer`, which is layer-backed.
+- A visible view shows its layer when it starts to host it.
+- Test: `tests/appkit/hosted_layers`.
+- Known: views that draw are still asked for every frame that touches them, not
+  only when they need display, so one that changes a layer of its own from
+  `drawRect:` without hosting it can still loop. The policy `never` does not stop
+  a layer-backed view from drawing.
