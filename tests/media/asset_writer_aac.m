@@ -359,12 +359,10 @@ static void refused(void) {
     BOOL raised = NO;
     @try { [to addInput:[AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:nil]]; } @catch (NSException *e) { raised = [e.name isEqualToString:NSInvalidArgumentException]; }
     CHECK(raised && !to.inputs.count);
-    /* What a Mac has an encoder for, or takes as it is, fails when it starts. */
+    /* What a Mac has an encoder for fails when it starts. */
     AVAssetWriterInput *input;
-    for (int i = 0; i < 2; i++) {
-        to = writer(url, i ? @{AVFormatIDKey : @((UInt32)'alac'), AVSampleRateKey : @44100, AVNumberOfChannelsKey : @2} : nil, &input);
-        CHECK(![to startWriting] && to.status == AVAssetWriterStatusFailed && to.error.code == AVErrorEncoderNotFound && !there(url));
-    }
+    to = writer(url, @{AVFormatIDKey : @((UInt32)'alac'), AVSampleRateKey : @44100, AVNumberOfChannelsKey : @2}, &input);
+    CHECK(![to startWriting] && to.status == AVAssetWriterStatusFailed && to.error.code == AVErrorEncoderNotFound && !there(url));
     /* Speakers that AAC does not have */
     const AudioChannelLayout quad = {.mChannelLayoutTag = 108 << 16 | 4};
     NSMutableDictionary *four = [settings(44100, 4) mutableCopy];

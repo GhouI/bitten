@@ -129,13 +129,14 @@ static void add_samples(struct out *o, const struct sound_file *f) {
 static void add_movie(struct out *o, const struct sound_file *f) {
     const uint32_t rate = (uint32_t)f->format.mSampleRate;
     const uint64_t all = (uint64_t)f->packets * AAC_FRAMES, lead = (uint64_t)f->lead, frames = (uint64_t)f->frames;
-    const bool long_one = all > UINT32_MAX;
+    const uint64_t delay = frames ? (uint64_t)f->delay : 0, lasts = delay + frames;
+    const bool long_one = all > UINT32_MAX || lasts > UINT32_MAX;
     const int width = long_one ? 8 : 4;
     const size_t movie = open_box(o, "moov");
     size_t at = open_full(o, "mvhd", long_one, 0);
     add_zeros(o, 2 * (size_t)width);
     add_big(o, rate, 4);
-    add_big(o, frames, width);
+    add_big(o, lasts, width);
     add_big(o, 0x10000, 4); /* the speed, and how loud */
     add_big(o, 0x100, 2);
     add_zeros(o, 10);
@@ -149,17 +150,22 @@ static void add_movie(struct out *o, const struct sound_file *f) {
     add_zeros(o, 2 * (size_t)width);
     add_big(o, 1, 4);
     add_zeros(o, 4);
-    add_big(o, frames, width);
+    add_big(o, lasts, width);
     add_zeros(o, 12);
     add_big(o, 0x100, 2);
     add_zeros(o, 2);
     add_matrix(o);
     add_zeros(o, 8);
     close_box(o, at);
-    if (frames && frames < all) { /* what is heard of it */
+    if (delay || (frames && frames < all)) { /* what is heard of it, and when */
         const size_t edits = open_box(o, "edts");
         at = open_full(o, "elst", long_one, 0);
-        add_big(o, 1, 4);
+        add_big(o, delay ? 2 : 1, 4);
+        if (delay) {
+            add_big(o, delay, width);
+            add_big(o, UINT64_MAX, width); /* nothing */
+            add_big(o, 0x10000, 4);
+        }
         add_big(o, frames, width);
         add_big(o, lead, width);
         add_big(o, 0x10000, 4);

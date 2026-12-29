@@ -1,6 +1,7 @@
-/* AVAssetWriter: linear PCM into WAVE files, and AAC-LC into .m4a files through
- * ExtAudioFile. Everything else that macOS writes needs an encoder that is not
- * here, and fails to start as it does on a Mac without one. */
+/* AVAssetWriter: linear PCM into WAVE files, and AAC-LC into .m4a and .mp4
+ * files, encoded by ExtAudioFile or passed through AudioFile packet by packet.
+ * Everything else that macOS writes needs an encoder that is not here, and
+ * fails to start as it does on a Mac without one. */
 #import "AVHost.h"
 #include <math.h>
 #include <stdio.h>
@@ -36,6 +37,11 @@ NAME(AVVideoQualityKey, @"Quality") NAME(AVVideoMaxKeyFrameIntervalKey, @"MaxKey
 }
 - (instancetype)initWithMediaType:(NSString *)type outputSettings:(NSDictionary *)settings sourceFormatHint:(CMFormatDescriptionRef)hint {
     if (!type) [NSException raise:NSInvalidArgumentException format:@"*** -[AVAssetWriterInput initWithMediaType:outputSettings:sourceFormatHint:]: invalid parameter not satisfying: mediaType != nil"];
+    if (hint) {
+        const FourCharCode is = __builtin_bswap32(CMFormatDescriptionGetMediaType(hint));
+        if (![type isEqualToString:[[NSString alloc] initWithBytes:&is length:sizeof is encoding:NSMacOSRomanStringEncoding]])
+            [NSException raise:NSInvalidArgumentException format:@"*** -[AVAssetWriterInput initWithMediaType:outputSettings:sourceFormatHint:] The source format hint is not of media type %@", type];
+    }
     if ((self = [super init])) {
         _mediaType = [type copy];
         _outputSettings = [settings copy];
@@ -73,10 +79,15 @@ NAME(AVVideoQualityKey, @"Quality") NAME(AVVideoMaxKeyFrameIntervalKey, @"MaxKey
     CMTime _start, _end;
     AudioStreamBasicDescription _source, _format;
     AudioConverterRef _converter;
-    /* of an .m4a file: */
+    /* of an MPEG-4 file: */
     AudioFileID _sound;
     ExtAudioFileRef _encoder;
     int64_t _given; /* frames that the encoder got, in the source's rate */
+    /* or of one whose packets are passed through, counted in frames of them: */
+    NSData *_cookie;
+    double _rounding;         /* seconds by which their times may be off */
+    int64_t _passed, _origin; /* those there are, and when in the session they start */
+    int64_t _first, _last;    /* where what is heard starts and ends, none while _last is 0 */
 }
 + (instancetype)assetWriterWithURL:(NSURL *)URL fileType:(NSString *)type error:(NSError **)error {
     return [[self alloc] initWithURL:URL fileType:type error:error];
@@ -102,6 +113,10 @@ NAME(AVVideoQualityKey, @"Quality") NAME(AVVideoMaxKeyFrameIntervalKey, @"MaxKey
 - (NSArray *)inputs {
     @synchronized(self) { return [_inputs copy]; }
 }
+/* The files that hold AAC, as AudioFile calls them, or 0. */
+static AudioFileTypeID movie(NSString *type) {
+    return [type isEqualToString:AVFileTypeAppleM4A] ? kAudioFileM4AType : [type isEqualToString:AVFileTypeMPEG4] ? kAudioFileMPEG4Type : 0;
+}
 /* The AAC that settings ask for, if it can be encoded. */
 static AVAudioFormat *encoded(NSDictionary *settings) {
     const AudioStreamBasicDescription any = {44100, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, 4, 1, 4, 1, 32, 0};
@@ -115,19 +130,23 @@ static AVAudioFormat *encoded(NSDictionary *settings) {
     AudioStreamBasicDescription format, any = {44100, kAudioFormatLinearPCM, 0, 4, 1, 4, 2, 16, 0};
     if ([_outputFileType isEqualToString:AVFileTypeWAVE])
         return [type isEqualToString:AVMediaTypeAudio] && (!settings || BNFormatFromSettings(settings, &any, &format));
-    if ([_outputFileType isEqualToString:AVFileTypeAppleM4A]) {
+    if (movie(_outputFileType)) {
         const UInt32 kind = [settings[AVFormatIDKey] unsignedIntValue];
-        if (![type isEqualToString:AVMediaTypeAudio]) return NO;
-        if (kind == kAudioFormatLinearPCM || kind == kAudioFormatMPEG4AAC) return encoded(settings) != nil;
+        const BOOL sound = [type isEqualToString:AVMediaTypeAudio];
+        if (!sound && [_outputFileType isEqualToString:AVFileTypeAppleM4A]) return NO;
+        if (sound && (kind == kAudioFormatLinearPCM || kind == kAudioFormatMPEG4AAC)) return encoded(settings) != nil;
     }
     return [type isEqualToString:AVMediaTypeAudio] || [type isEqualToString:AVMediaTypeVideo]; /* whether there is an encoder shows later */
 }
 - (BOOL)canAddInput:(AVAssetWriterInput *)input {
     if (_status != AVAssetWriterStatusUnknown || !input || input._bn_writer) return NO;
     if (_inputs.count && ([_outputFileType isEqualToString:AVFileTypeWAVE] || [_outputFileType isEqualToString:AVFileTypeAppleM4A])) return NO; /* it holds one sound */
+    if (movie(_outputFileType) && !input.outputSettings && (!input.sourceFormatHint || CMFormatDescriptionGetMediaSubType(input.sourceFormatHint) == kAudioFormatLinearPCM)) return NO;
     return [self canApplyOutputSettings:input.outputSettings forMediaType:input.mediaType];
 }
 - (void)addInput:(AVAssetWriterInput *)input {
+    if (input && movie(_outputFileType) && !input.outputSettings && !input.sourceFormatHint)
+        [NSException raise:NSInvalidArgumentException format:@"*** -[AVAssetWriter addInput:] In order to perform passthrough to file type %@, please provide a format hint in the AVAssetWriterInput initializer", _outputFileType];
     if (![self canAddInput:input]) [NSException raise:NSInvalidArgumentException format:@"*** -[AVAssetWriter addInput:] cannot add this input"];
     @synchronized(self) { [_inputs addObject:input]; }
     input._bn_writer = self;
@@ -168,26 +187,30 @@ static void put(uint8_t **p, uint32_t value, int bytes) {
 - (BOOL)startWriting {
     if (_status != AVAssetWriterStatusUnknown) [NSException raise:NSInternalInconsistencyException format:@"*** -[AVAssetWriter startWriting] cannot call method when status is %ld", (long)_status];
     if ([NSFileManager.defaultManager fileExistsAtPath:_outputURL.path]) return [self _bn_fail:BNError(AVErrorFileAlreadyExists, @"Cannot Save")];
-    if ([_outputFileType isEqualToString:AVFileTypeAppleM4A]) return [self _bn_startSound];
+    if (movie(_outputFileType) && _inputs.count == 1 && [_inputs.firstObject.mediaType isEqualToString:AVMediaTypeAudio]) return [self _bn_startSound];
     if (![_outputFileType isEqualToString:AVFileTypeWAVE]) return [self _bn_fail:BNError(AVErrorEncoderNotFound, @"Cannot Encode")];
     if (!(_file = fopen(_outputURL.fileSystemRepresentation, "wb"))) return [self _bn_fail:BNError(AVErrorUnknown, @"The operation could not be completed")];
     _status = AVAssetWriterStatusWriting;
     return YES;
 }
 
-/* ---- .m4a files ---- */
+/* ---- .m4a and .mp4 files ---- */
 
+enum { EACH = 1024 /* frames of a packet */, LOW_COMPLEXITY = 2, DAY = 24 * 60 * 60, ParamError = -50 };
 - (BOOL)_bn_startSound {
     NSDictionary *settings = _inputs.firstObject.outputSettings;
-    AVAudioFormat *format = encoded(settings);
-    if (!format) return [self _bn_fail:BNError(AVErrorEncoderNotFound, @"Cannot Encode")];
-    OSStatus status = AudioFileCreateWithURL((__bridge CFURLRef)_outputURL, 'm4af', format.streamDescription, 0, &_sound);
+    CMFormatDescriptionRef hint = _inputs.firstObject.sourceFormatHint;
+    AVAudioFormat *format = settings ? encoded(settings) : nil;
+    const AudioStreamBasicDescription *coded = settings ? format.streamDescription : CMAudioFormatDescriptionGetStreamBasicDescription(hint);
+    if (!coded) return [self _bn_fail:BNError(AVErrorEncoderNotFound, @"Cannot Encode")];
+    OSStatus status = AudioFileCreateWithURL((__bridge CFURLRef)_outputURL, movie(_outputFileType), coded, 0, &_sound);
     if (status) return [self _bn_failWith:status];
     if (format.channelLayout) {
         NSData *layout = settings[AVChannelLayoutKey];
         status = AudioFileSetProperty(_sound, kAudioFilePropertyChannelLayout, (UInt32)layout.length, layout.bytes);
     }
-    if (!status) status = ExtAudioFileWrapAudioFileID(_sound, true, &_encoder);
+    if (!settings) status = AudioFileGetProperty(_sound, kAudioFilePropertyDataFormat, &(UInt32){sizeof _format}, &_format) ?: [self _bn_know:hint];
+    else if (!status) status = ExtAudioFileWrapAudioFileID(_sound, true, &_encoder);
     if (status) {
         [self _bn_closeSound];
         return [self _bn_failWith:status];
@@ -195,13 +218,13 @@ static void put(uint8_t **p, uint32_t value, int bytes) {
     _status = AVAssetWriterStatusWriting;
     return YES;
 }
-/* The last packets and the tables, which make a file of what was encoded, also
+/* The last packets and the tables, which make a file of what there is, also
  * when that is not all. Without any sound there is none. */
 - (OSStatus)_bn_closeSound {
-    OSStatus status = _encoder ? ExtAudioFileDispose(_encoder) : 0;
+    OSStatus status = _encoder ? ExtAudioFileDispose(_encoder) : [self _bn_edit];
     AudioStreamBasicDescription format;
     AudioFilePacketTableInfo table;
-    if (_given && CMTIME_IS_NUMERIC(_start) && CMTIME_IS_NUMERIC(_end) &&
+    if (_encoder && _given && CMTIME_IS_NUMERIC(_start) && CMTIME_IS_NUMERIC(_end) &&
         !AudioFileGetProperty(_sound, kAudioFilePropertyDataFormat, &(UInt32){sizeof format}, &format) &&
         !AudioFileGetProperty(_sound, kAudioFilePropertyPacketTableInfo, &(UInt32){sizeof table}, &table)) {
         const int64_t over = table.mNumberValidFrames - llround(CMTimeGetSeconds(CMTimeSubtract(_end, _start)) * format.mSampleRate);
@@ -275,7 +298,6 @@ static void put(uint8_t **p, uint32_t value, int bytes) {
     int64_t skip = BNTrimmedFrames(buffer, kCMSampleBufferAttachmentKey_TrimDurationAtStart, rate);
     int64_t frames = CMSampleBufferGetNumSamples(buffer) - skip - BNTrimmedFrames(buffer, kCMSampleBufferAttachmentKey_TrimDurationAtEnd, rate);
     int64_t gap = 0;
-    enum { DAY = 24 * 60 * 60 };
     if (CMTIME_IS_NUMERIC(when) && CMTIME_IS_NUMERIC(_start)) {
         const double little = input.expectsMediaDataInRealTime ? 0.1 : MIN(1.0 / when.timescale, 0.01);
         gap = llround(CMTimeGetSeconds(CMTimeSubtract(when, _start)) * rate) + skip - _given;
@@ -303,6 +325,104 @@ static void put(uint8_t **p, uint32_t value, int bytes) {
     }
     free(list);
     return status;
+}
+
+/* ---- AAC as it is ---- */
+
+/* What is said of packets has to be what the file says of them all: one stream
+ * of AAC-LC. Encoders' notes in the cookie may differ, and the first is kept. */
+- (OSStatus)_bn_know:(CMFormatDescriptionRef)description {
+    const AudioStreamBasicDescription *is = description ? CMAudioFormatDescriptionGetStreamBasicDescription(description) : NULL;
+    size_t size = 0;
+    const void *cookie = is ? CMAudioFormatDescriptionGetMagicCookie(description, &size) : NULL;
+    if (!is || is->mFormatID != _format.mFormatID || is->mSampleRate != _format.mSampleRate || is->mChannelsPerFrame != _format.mChannelsPerFrame || is->mBytesPerPacket ||
+        (is->mFramesPerPacket && is->mFramesPerPacket != EACH) || (is->mFormatFlags && is->mFormatFlags != LOW_COMPLEXITY)) return kAudioFileUnsupportedDataFormatError;
+    if (!cookie || !size || (size == _cookie.length && !memcmp(cookie, _cookie.bytes, size))) return 0;
+    const OSStatus status = AudioFileSetProperty(_sound, kAudioFilePropertyMagicCookieData, (UInt32)size, cookie);
+    if (status) return status;
+    if (_cookie) return AudioFileSetProperty(_sound, kAudioFilePropertyMagicCookieData, (UInt32)_cookie.length, _cookie.bytes);
+    _cookie = [NSData dataWithBytes:cookie length:size];
+    return 0;
+}
+/* Frames from the session's start to a time, if both say when they are. */
+- (BOOL)_bn_frames:(int64_t *)frames to:(CMTime)time {
+    if (!CMTIME_IS_NUMERIC(time) || !CMTIME_IS_NUMERIC(_start)) return NO;
+    const double at = CMTimeGetSeconds(CMTimeSubtract(time, _start)) * _format.mSampleRate, most = (double)(1ll << 52);
+    *frames = llround(MAX(-most, MIN(at, most)));
+    return YES;
+}
+/* Packets come one right after another in the file, so their times have to say
+ * so too, but for rounding and what a recording may be late (see _bn_encode:input:). */
+- (OSStatus)_bn_place:(CMSampleBufferRef)buffer late:(double)late skip:(int64_t)skip {
+    CFIndex times = 0;
+    int64_t at;
+    if (!_passed) _origin = -skip;
+    CMSampleBufferGetSampleTimingInfoArray(buffer, 0, NULL, &times);
+    for (CFIndex i = 0; i < times; i++) {
+        CMSampleTimingInfo time;
+        if (CMSampleBufferGetSampleTimingInfo(buffer, i, &time) || ![self _bn_frames:&at to:time.presentationTimeStamp]) continue;
+        at -= _passed + i * EACH;
+        _rounding = MAX(_rounding, MIN(1.0 / time.presentationTimeStamp.timescale, 0.01));
+        if (!_passed && !i) _origin = at;
+        else if (llabs(at - _origin) > MAX(late, _rounding) * _format.mSampleRate + 1) return kAudioFilePositionError;
+    }
+    return 0;
+}
+/* Every packet goes into the file, also those that are not heard since they are
+ * before the session or trimmed: a decoder needs some of them, and a packet
+ * cannot be cut. The file has one stretch to be heard and maybe silence before
+ * it, so a stretch in the middle that is not to be heard is an error. */
+- (OSStatus)_bn_pass:(CMSampleBufferRef)buffer input:(AVAssetWriterInput *)input {
+    const CFIndex count = buffer ? CMSampleBufferGetNumSamples(buffer) : 0;
+    CMBlockBufferRef data = buffer ? CMSampleBufferGetDataBuffer(buffer) : NULL;
+    const size_t bytes = data ? CMBlockBufferGetDataLength(data) : 0;
+    size_t described = 0;
+    if (!count) return buffer ? 0 : ParamError;
+    OSStatus status = [self _bn_know:CMSampleBufferGetFormatDescription(buffer)];
+    if (status) return status;
+    if (!CMSampleBufferDataIsReady(buffer) || !bytes || bytes > UINT32_MAX) return ParamError;
+    CMSampleBufferGetAudioStreamPacketDescriptions(buffer, 0, NULL, &described);
+    if (described ? described != (size_t)count * sizeof(AudioStreamPacketDescription) : count != 1) return ParamError; /* nothing says where they end */
+
+    const int64_t skip = BNTrimmedFrames(buffer, kCMSampleBufferAttachmentKey_TrimDurationAtStart, _format.mSampleRate);
+    if ((status = [self _bn_place:buffer late:input.expectsMediaDataInRealTime ? 0.1 : 0 skip:skip])) return status;
+    const int64_t first = MAX(_passed + skip, -_origin);
+    const int64_t last = _passed + count * EACH - BNTrimmedFrames(buffer, kCMSampleBufferAttachmentKey_TrimDurationAtEnd, _format.mSampleRate);
+    if (first < last && (_last ? first > _last : _origin + first > DAY * _format.mSampleRate)) return _last ? kAudioFileOperationNotSupportedError : kAudioFilePositionError;
+
+    AudioStreamPacketDescription *each = calloc((size_t)count, sizeof *each);
+    uint8_t *copy = malloc(bytes);
+    if (described) status = CMSampleBufferGetAudioStreamPacketDescriptions(buffer, described, each, NULL);
+    else each->mDataByteSize = (UInt32)bytes;
+    if (!status) status = CMBlockBufferCopyDataBytes(data, 0, bytes, copy);
+    for (CFIndex i = 0; !status && i < count; i++) {
+        const uint8_t *packet = copy + each[i].mStartOffset;
+        if (!each[i].mDataByteSize || each[i].mStartOffset + each[i].mDataByteSize > (int64_t)bytes) status = ParamError;
+        else if (each[i].mDataByteSize > 1 && packet[0] == 0xff && (packet[1] & 0xf6) == 0xf0) status = kAudioFileUnsupportedDataFormatError; /* a piece of an ADTS stream */
+    }
+    if (!status) {
+        UInt32 written = (UInt32)count;
+        status = AudioFileWritePackets(_sound, false, (UInt32)bytes, each, _passed / EACH, &written, copy);
+        _passed += (int64_t)written * EACH;
+        if (first < MIN(last, _passed)) {
+            if (!_last) _first = first;
+            _last = MIN(last, _passed);
+        }
+    }
+    free(copy);
+    free(each);
+    return status;
+}
+/* What is heard of the packets, and when. */
+- (OSStatus)_bn_edit {
+    int64_t end, delay = _origin + _first;
+    if (_last && [self _bn_frames:&end to:_end]) _last = MIN(_last, end - _origin);
+    if (_last <= _first) return 0;
+    _given = _last - _first;
+    if (_first > INT32_MAX || _passed - _last > INT32_MAX) return kAudioFilePositionError;
+    const AudioFilePacketTableInfo table = {_given, (SInt32)_first, (SInt32)(_passed - _last)};
+    const OSStatus status = AudioFileSetProperty(_sound, kAudioFilePropertyPacketTableInfo, sizeof table, &table);
+    return status || !delay ? status : AudioFileSetProperty(_sound, 'late', sizeof delay, &delay);
 }
 
 /* ---- */
@@ -334,7 +454,7 @@ static void put(uint8_t **p, uint32_t value, int bytes) {
         if (!_session) [NSException raise:NSInternalInconsistencyException format:@"*** -[AVAssetWriterInput appendSampleBuffer:] Cannot append sample buffer: Must start a session (using -[AVAssetWriter startSessionAtSourceTime:) first"];
         CMTime when = CMSampleBufferGetPresentationTimeStamp(buffer);
         if (_sound) {
-            const OSStatus status = CMTIME_IS_NUMERIC(_end) && CMTimeCompare(when, _end) >= 0 ? 0 : [self _bn_encode:buffer input:input];
+            const OSStatus status = CMTIME_IS_NUMERIC(_end) && CMTimeCompare(when, _end) >= 0 ? 0 : _encoder ? [self _bn_encode:buffer input:input] : [self _bn_pass:buffer input:input];
             if (!status) return YES;
             [self _bn_closeSound];
             return [self _bn_failWith:status];

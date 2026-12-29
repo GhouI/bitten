@@ -76,6 +76,8 @@ CMBlockBufferRef CMSampleBufferGetDataBuffer(CMSampleBufferRef buffer);
 CMFormatDescriptionRef CMSampleBufferGetFormatDescription(CMSampleBufferRef buffer);
 CFIndex CMSampleBufferGetNumSamples(CMSampleBufferRef buffer);
 CMTime CMSampleBufferGetPresentationTimeStamp(CMSampleBufferRef buffer);
+OSStatus CMSampleBufferGetSampleTimingInfo(CMSampleBufferRef buffer, CFIndex sample, CMSampleTimingInfo *out);
+OSStatus CMSampleBufferGetSampleTimingInfoArray(CMSampleBufferRef buffer, CFIndex capacity, CMSampleTimingInfo *out, CFIndex *needed);
 Boolean CMSampleBufferDataIsReady(CMSampleBufferRef buffer);
 OSStatus CMSampleBufferSetDataReady(CMSampleBufferRef buffer);
 

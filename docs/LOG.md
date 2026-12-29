@@ -9067,3 +9067,28 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   NSSound) open these files too, and have the sound without the silence before it.
 - Files with more edits than that, or with nothing else, are still refused.
 - Test: `tests/media/avfoundation_aac`. Not compared with a Mac.
+
+## 2026-12-29: AVAssetWriter passes AAC through (PR: aac-passthrough)
+
+- An input without output settings puts the AAC-LC packets that it is given into
+  an `.m4a` or `.mp4` file as they are, through AudioFile. As on macOS the format
+  has to be known before, from `sourceFormatHint`: `addInput:` raises without it,
+  and for PCM. Until now such an input was taken and failed when writing started.
+- `.mp4` files of sound alone are encoded as `.m4a` files are.
+- All packets are kept, and the file's edit says what is heard: the session, less
+  what the samples' attachments trim. Sound that starts after the session has an
+  empty edit before it, which AudioFile writes for AVFoundation alone.
+- Refused, with the CoreAudio error under `AVErrorUnknown`: HE-AAC and what else
+  is not AAC-LC in packets of 1024 frames, another rate, number of channels or
+  stream than the hint's, and pieces of an ADTS stream (`fmt?`); packets whose sizes
+  are missing, zero or more than there is (-50); times that leave a gap or
+  overlap by more than rounding, or a tenth of a second in real time (-40); trimmed
+  frames in the middle (`op??`). What came before is a file.
+- On a full disk, when the last packets make room for the tables, what was not to
+  be heard at the end still is not.
+- Tests: `tests/media/asset_writer_passthrough`; `check-sound-files` compares its
+  copies with their source packet by packet, and by ffmpeg where there is one.
+  `asset_writer_aac` had expected an input without settings or hint to be taken.
+- Known: a gap ends the file, also one that the clocks of a long recording in real
+  time add up to. No pictures or second sound beside it, no HE-AAC, no fragments,
+  and the tables come last. Not compared with a Mac.
