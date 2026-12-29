@@ -79,7 +79,8 @@ on its own.
    AVFoundation and NSSound read WAVE, AIFF, CAF, MPEG-4, AAC and MP3 files with
    uncompressed sound, AAC-LC or MP3, but no other compressed sound (AudioToolbox
    and AVFAudio write the first three, uncompressed only, and AAC-LC into
-   MPEG-4; AVAssetWriter writes WAVE, and AAC-LC in `.m4a` and `.mp4`), and nothing
+   MPEG-4; AVAssetWriter writes WAVE, and AAC-LC in `.m4a` and `.mp4`), AVAudioEngine
+   plays and records without effects, AVAudioConverter has the same formats, and nothing
    decodes video (programs that bring their own decoders are fine), Vision's requests fail, and Bluetooth, game controllers and
    cameras are never found. Windows, events and
    accessibility are known for the program itself only.

@@ -366,6 +366,36 @@ of less than that, since silence there would click. AudioFile and what is
 built on it have packets without times, and so give the sound without its gaps,
 as they do without the silence before it.
 
+### AVAudioEngine's nodes are pulled, by the unit that plays or by hand
+The output asks the nodes that lead to it for floats, a quantum at a time
+(`AVFAudio/AVAudioNode.m`), on the thread of the same output unit that everything else
+plays through. Rendering by hand asks the same way, so the tests that
+compare samples there speak for what is heard.
+
+- One lock is held while a quantum is rendered and while connections change. That
+  is what makes a node that was cut off safe to free. What a program asks for often
+  (whether it runs, formats, times, volumes, everything about a player) never
+  takes it, since a block that is rendering may itself be waiting for the thread
+  that asks.
+- Each node counts its frames on the engine's timeline, also one that was
+  attached late, so that two players told the same time start together.
+- A node that several others read keeps what one has had and another has not:
+  they may read at different rates.
+- The output unit runs at the rate of what is connected to the output, and the sound
+  server converts it if it has to. A mixer that was given no format takes the
+  output's, so sound is converted once at the most.
+- A rate is changed by AudioConverter, by a filter and not by interpolation. The
+  filter reads 64 frames ahead, and is not the converter's default: programs that do
+  not ask for quality get the frames they always got.
+- `AVAudioConverter` always asks for the filter. It gives packets to AudioConverter one
+  by one, as AudioQueue does, so that a damaged one is the only one lost.
+- The microphone is a second output unit with only its input on, on a thread of its own.
+  A tap has the frames from there, all of them. The output has another clock, so between
+  the two is a queue: it is let run full to 0.3 s and then loses its oldest frames, and
+  a rate is not bent to keep it even.
+- Nothing ends a read from PulseAudio while the source is silent. So a thread reads for
+  the unit, and stopping leaves it behind; it ends with the next block or the connection.
+
 ### PDF files are read, drawn and written by our own code
 CoreGraphics draws PDF pages with the same paths, glyphs, images and layers
 as anything else, so `pdf_draw.c` turns a page's operators into them. The

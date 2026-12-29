@@ -377,7 +377,7 @@ size_t aac_encode(struct aac *a, const float *samples, uint8_t *packet) {
 
 /* ---- making one ---- */
 
-void aac_set_bit_rate(struct aac *a, uint32_t bits_per_second) {
+uint32_t aac_set_bit_rate(struct aac *a, uint32_t bits_per_second) {
     uint32_t most = (uint32_t)((uint64_t)FRAME_BITS * a->rate / LINES), each = bits_per_second / a->channels;
     if (each < 8000) each = 8000;
     if (each > most) each = most;
@@ -385,6 +385,7 @@ void aac_set_bit_rate(struct aac *a, uint32_t bits_per_second) {
     float cutoff = fminf(4000 + (float)each * 0.2f, 20000);
     a->used = 1;
     while (a->used < a->bands && a->band[a->used] * (float)a->rate / (2 * LINES) < cutoff) a->used++;
+    return a->bit_rate;
 }
 void aac_reset(struct aac *a) {
     a->saved = FRAME_BITS * (int32_t)a->channels;

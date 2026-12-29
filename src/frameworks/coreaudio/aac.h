@@ -11,7 +11,8 @@ struct aac;
 struct aac *aac_new(double rate, uint32_t channels, uint32_t bits_per_second);
 void aac_free(struct aac *a);
 void aac_reset(struct aac *a);
-void aac_set_bit_rate(struct aac *a, uint32_t bits_per_second);
+/* The nearest that there is, which it returns. */
+uint32_t aac_set_bit_rate(struct aac *a, uint32_t bits_per_second);
 /* Encode AAC_FRAMES frames of interleaved samples (-1 to 1), channels in
  * AAC's order. The packet decodes to the frames before these: the first is
  * silence, and the last needs one more packet after it. Returns its size, at

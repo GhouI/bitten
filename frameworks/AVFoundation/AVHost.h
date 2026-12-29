@@ -7,7 +7,6 @@
 
 typedef struct { OSStatus (*_Nullable call)(void *, UInt32 *, const AudioTimeStamp *, UInt32 bus, UInt32 frames, AudioBufferList *_Nullable); void *_Nullable context; } BNRender;
 typedef struct { UInt32 type, subtype, maker, flags, mask; } BNComponent;
-typedef struct BNUnit *AudioUnit;
 typedef struct { UInt32 selector, scope, element; } BNAddress;
 extern void *_Nullable AudioComponentFindNext(void *_Nullable, const BNComponent *);
 extern OSStatus AudioComponentInstanceNew(void *, AudioUnit _Nullable *_Nonnull), AudioComponentInstanceDispose(AudioUnit);

@@ -8808,6 +8808,86 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   `currentTime` is what was handed to the device, up to 90 ms before it is
   heard. AVPlayer and AVAssetReader still leave out the channels after two.
 
+## 2026-12-29: AVAudioEngine is heard (PR: audio-engine)
+
+- The engine called its source nodes by a timer and dropped what they gave. Now
+  the output unit pulls a graph of nodes (see DECISIONS.md): `AVAudioPlayerNode`,
+  `AVAudioSourceNode`, mixers with volume, balance and a level for each way into them, one
+  node to several, and what goes to the output node is heard. Rates and
+  channels are converted where a connection asks for it.
+- Player nodes play buffers of any PCM and files or segments of them, in order
+  or at times by samples or the host's clock, with loops, interruptions and
+  completion handlers of all three kinds; `playAtTime:`, pause and stop, and
+  the times of node and player into each other. `AVAudioTime` is new.
+- Nodes may be attached, connected and cut off while it plays. Once a call that
+  does so, or `pause` or `stop`, has returned, no block is running for what is gone.
+  Pausing the engine loses no frame.
+- Taps give buffers of the size and the format asked for, on a thread of their own.
+- Rendering by hand (`renderOffline:toBuffer:error:` and `manualRenderingBlock`)
+  goes through the same code, and takes its input from a block.
+- AudioConverter has a filter for rates, which `kAudioConverterSampleRateConverterQuality`
+  from high on, or a complexity that is not linear, turns on: a tone of 10 kHz from
+  44.1 to 48 kHz is within -116 dB, which was -12 dB. The engine uses it. Without
+  those properties the converter is as it was.
+- Tests: `tests/media/audio_engine`, sample by sample by hand, and from several
+  threads by the clock; `check-heard` listens to it as to the other players.
+- Known: no effects. `AVAudioUnitReverb`, `EQ`, `TimePitch`, samplers and the like are not
+  there, and a program that uses one ends with a message that names the class;
+  `AVAudioUnit` finds no component. No microphone: the input node has a format without
+  channels, and an engine that is to play or tap it does not start and says why. No
+  voice processing, `AVAudioSinkNode`, `AVAudioEnvironmentNode`, `AVAudioConverter`,
+  MIDI or sequencer. By hand, a tap on an input node that is
+  connected to nothing hears nothing. The device never changes, so
+  `AVAudioEngineConfigurationChangeNotification` is not sent. Not compared with a
+  Mac: how loud one channel is in two, how stereo becomes mono, and what a player does
+  when its engine is stopped (it is paused) are our choice.
+
+## 2026-12-29: AVAudioConverter (PR: av-audio-converter)
+
+- `AVAudioConverter` and `AVAudioCompressedBuffer` are new, over the AudioConverter that
+  everything else uses: PCM into any other PCM (kind, order, rate, channels), PCM into
+  AAC-LC, and AAC-LC and MP3 into PCM. For other formats there is no converter (nil).
+- The input block may give any amount, have nothing for now, or be at the end. What is
+  not used up of a buffer is kept for the next call, in a copy, since the program may
+  fill its buffer again. The end stays the end until `reset`. A damaged packet is an
+  error, with what came before it in the buffer, and the next call goes on after it.
+- AudioConverter itself learned what that needed, so C programs have it too: how it
+  starts (`kAudioConverterPrimeMethod`: with what comes before, as before, or without
+  waiting) and what a change of rate needs around a frame (`kAudioConverterPrimeInfo`),
+  mixing into fewer channels, noise for fewer bits, the order of the channels from the
+  layouts of both sides for PCM too, the map that is in force, and an encoder's sampling
+  rates and layout. An encoder tells the bit rate it uses instead of the one it was asked for.
+- `copy` of a PCM buffer is another buffer; it was the same one.
+- Tests: `tests/media/audio_converter`: all sixteen-bit values through all kinds, rates
+  in random pieces, priming, statuses, channels, AAC and MP3.
+- Known: one filter for all qualities and algorithms, so minimum phase is linear phase.
+  `primeInfo` can be read and not set, and `bitRateStrategy` is only remembered. After
+  the end a part of a buffer comes with `HaveData` and nothing with `EndOfStream`, as
+  the header says. An input buffer without frames counts as nothing for now, and one
+  given together with `EndOfStream` is not looked at: our choice. Not compared with a Mac.
+
+## 2026-12-29: AVAudioEngine records (PR: engine-microphone)
+
+- `inputNode` gives what the default microphone hears, over the output unit's input side,
+  which `AVCaptureSession` uses too: to taps, to other nodes, or both. Its
+  format is the device's rate in stereo. The microphone is only open while the engine
+  runs and the node is connected or has a tap. An engine that only records opens no output.
+- Without a microphone the format has no rate and no channels, and `start` fails when the
+  node is used. If the source goes away, there is silence from then on.
+- `recordPermission`, `authorizationStatusForMediaType:` and their requests tell what the
+  sound server says: denied after it refused, and a request asks it. They always said yes.
+- An output unit that records can be stopped while the source gives nothing; it hung.
+  The time it tells its input callback is that of the first frame, not of the last.
+- A node's volume and pan may be set by one thread while another connects it.
+- Tests: `tests/media/engine_input` and `check-heard`: a tap and the way to the speaker frame by
+  frame, a source that stops, one that goes away, a server that refuses, no source.
+- Known: when the speaker's clock is slower than the microphone's, 0.26 s are lost each
+  time that 0.3 s have piled up; when it is faster, there is a short silence. A tap loses
+  nothing. The default microphone when the node is made is the one that stays.
+  No voice processing and no `AVAudioSinkNode`. Before a program recorded or asked, the
+  permission is "granted", never "undetermined". A server that refuses is seen as silence by an engine
+  that did not ask. `AudioQueueNewInput` still finds no device. Not compared with a Mac.
+
 ## 2026-12-29: Java draws characters its font lacks (PR: java-fallback-font)
 
 - `JRSFontCreateFallbackFontForCharacters` takes a font, characters and their

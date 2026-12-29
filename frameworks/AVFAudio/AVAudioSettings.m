@@ -1,5 +1,6 @@
 /* The keys of audio settings dictionaries, and AVAudioApplication. */
 #import <AVFAudio/AVFAudio.h>
+#include <stdbool.h>
 #include <string.h>
 
 #define KEY(name) NSString *const name = @#name;
@@ -7,9 +8,13 @@ KEY(AVFormatIDKey) KEY(AVSampleRateKey) KEY(AVNumberOfChannelsKey) KEY(AVChannel
 KEY(AVAudioFileTypeKey) KEY(AVLinearPCMIsBigEndianKey) KEY(AVLinearPCMIsFloatKey) KEY(AVLinearPCMIsNonInterleaved) KEY(AVEncoderAudioQualityKey)
 KEY(AVEncoderBitRateKey) KEY(AVEncoderBitDepthHintKey) KEY(AVEncoderBitRatePerChannelKey) KEY(AVEncoderBitRateStrategyKey) KEY(AVEncoderAudioQualityForVBRKey)
 KEY(AVAudioBitRateStrategy_Constant) KEY(AVAudioBitRateStrategy_LongTermAverage) KEY(AVAudioBitRateStrategy_VariableConstrained) KEY(AVAudioBitRateStrategy_Variable)
+KEY(AVSampleRateConverterAudioQualityKey) KEY(AVSampleRateConverterAlgorithmKey)
+KEY(AVSampleRateConverterAlgorithm_Normal) KEY(AVSampleRateConverterAlgorithm_Mastering) KEY(AVSampleRateConverterAlgorithm_MinimumPhase)
 KEY(AVAudioApplicationInputMuteStateChangeNotification) KEY(AVAudioApplicationMuteStateKey)
 
-/* Whether the program may record, and whether its user has it muted. On a Mac
+extern bool bitten_may_record(bool try);
+
+/* Whether the program may record, which is the sound server's to say, and whether its user has it muted. On a Mac
  * the program itself stops what it sends; the state is only told around. */
 @implementation AVAudioApplication {
     BOOL _muted;
@@ -21,9 +26,9 @@ KEY(AVAudioApplicationInputMuteStateChangeNotification) KEY(AVAudioApplicationMu
     dispatch_once(&once, ^{ shared = [[self alloc] init]; });
     return shared;
 }
-- (AVAudioApplicationRecordPermission)recordPermission { return AVAudioApplicationRecordPermissionGranted; }
+- (AVAudioApplicationRecordPermission)recordPermission { return bitten_may_record(false) ? AVAudioApplicationRecordPermissionGranted : AVAudioApplicationRecordPermissionDenied; }
 + (void)requestRecordPermissionWithCompletionHandler:(void (^)(BOOL))handler {
-    dispatch_async(dispatch_get_global_queue(0, 0), ^{ handler(YES); });
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{ handler(bitten_may_record(true)); });
 }
 - (BOOL)isInputMuted {
     @synchronized(self) { return _muted; }
