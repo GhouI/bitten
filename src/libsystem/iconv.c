@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <iconv.h>
+#include <langinfo.h>
 #include <string.h>
 #include <strings.h>
 
@@ -54,5 +55,8 @@ static void d_libiconv_set_relocation_prefix(const char *original, const char *c
     (void)current;
 }
 DX_FN(libiconv_set_relocation_prefix);
+/* The encoding of the current locale, as the C library names it. */
+static const char *d_locale_charset(void) { return nl_langinfo(CODESET); }
+DX_FN(locale_charset);
 static int libiconv_version = 0x010b;
 DX_EXPORT("__libiconv_version", &libiconv_version);

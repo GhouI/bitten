@@ -23,6 +23,8 @@ struct gzfile {
     int fd, file_eof, past_eof, seen_member, error, host_error;
     struct mode mode;
     enum input_mode input_mode;
+    off_t start;        /* where the gzip data begins in the file */
+    uint64_t skip;      /* a seek forward, done by the next operation */
     char message[160];
     dz_stream stream;
     uint8_t input[GZ_BUFFER], output[GZ_BUFFER];
@@ -75,6 +77,7 @@ static struct gzfile *open_fd(int fd, const struct mode *m) {
         return NULL;
     }
     if (m->access == 'a') lseek(fd, 0, SEEK_END);
+    f->start = lseek(fd, 0, SEEK_CUR);
     return f;
 }
 
@@ -191,9 +194,25 @@ static void consume(struct gzfile *f, void *out, unsigned n) {
     f->pos += n;
 }
 
+static int skip_input(struct gzfile *f) {
+    while (f->skip) {
+        if (!f->have && load_output(f) <= 0) {
+            f->skip = 0;
+            return f->error ? -1 : 0;
+        }
+        unsigned n = f->skip < f->have ? (unsigned)f->skip : f->have;
+        f->next += n;
+        f->have -= n;
+        f->pos += n;
+        f->skip -= n;
+    }
+    return 0;
+}
+
 static int d_gzread(struct gzfile *f, void *out, unsigned len) {
     if (!f || f->mode.access != 'r') return -1;
     if (len > INT_MAX || (!out && len)) return gz_fail(f, Z_STREAM_ERROR, "invalid gzip read length");
+    if (skip_input(f)) return -1;
     unsigned done = 0;
     while (done < len) {
         int got = f->have ? 1 : load_output(f);
@@ -207,7 +226,7 @@ static int d_gzread(struct gzfile *f, void *out, unsigned len) {
 DX_FN(gzread);
 
 static char *d_gzgets(struct gzfile *f, char *out, int len) {
-    if (!f || f->mode.access != 'r' || !out || len < 1) return NULL;
+    if (!f || f->mode.access != 'r' || !out || len < 1 || skip_input(f)) return NULL;
     unsigned done = 0;
     while (done < (unsigned)len - 1) {
         if (!f->have && load_output(f) <= 0) break;
@@ -252,10 +271,27 @@ static int write_gzip(struct gzfile *f, const uint8_t *data, unsigned size, int 
         s->next_out = f->output;
         s->avail_out = sizeof f->output;
         int status = dz_deflate(s, flush);
-        if (status != Z_OK && status != Z_STREAM_END) return gz_fail(f, status, s->msg);
+        /* Z_BUF_ERROR: a flush when there is nothing new to flush. */
+        if (status != Z_OK && status != Z_STREAM_END && status != Z_BUF_ERROR) return gz_fail(f, status, s->msg);
         if (write_all(f, f->output, sizeof f->output - s->avail_out)) return -1;
         if (status == Z_STREAM_END) return 0;
-    } while (s->avail_in || flush == Z_FINISH);
+    } while (s->avail_in || !s->avail_out || flush == Z_FINISH);
+    return 0;
+}
+
+static int put(struct gzfile *f, const void *p, unsigned len) {
+    return f->mode.direct ? write_all(f, p, len) : write_gzip(f, p, len, Z_NO_FLUSH);
+}
+
+/* A seek past the end of what is written leaves zeros. */
+static int skip_output(struct gzfile *f) {
+    static const uint8_t zeros[GZ_BUFFER];
+    while (f->skip) {
+        unsigned n = f->skip < sizeof zeros ? (unsigned)f->skip : sizeof zeros;
+        if (put(f, zeros, n)) return -1;
+        f->pos += n;
+        f->skip -= n;
+    }
     return 0;
 }
 
@@ -265,8 +301,7 @@ static int d_gzwrite(struct gzfile *f, const void *p, unsigned len) {
         gz_fail(f, Z_STREAM_ERROR, "invalid gzip write length");
         return 0;
     }
-    int status = f->mode.direct ? write_all(f, p, len) : write_gzip(f, p, len, Z_NO_FLUSH);
-    if (status) return 0;
+    if (skip_output(f) || put(f, p, len)) return 0;
     f->pos += len;
     return len;
 }
@@ -279,6 +314,82 @@ static int d_gzputs(struct gzfile *f, const char *str) {
     return d_gzwrite(f, str, len) == (int)len ? (int)len : -1;
 }
 DX_FN(gzputs);
+
+/* ---- places in the file ---- */
+
+static int d_gzrewind(struct gzfile *f) {
+    if (!f || f->mode.access != 'r' || (f->error && f->error != Z_BUF_ERROR)) return -1;
+    if (lseek(f->fd, f->start, SEEK_SET) < 0) return -1;
+    if (f->stream.state) dz_inflate_end(&f->stream);
+    f->have = f->stream.avail_in = 0;
+    f->pos = f->skip = 0;
+    f->file_eof = f->past_eof = f->seen_member = f->error = 0;
+    f->input_mode = LOOK;
+    return 0;
+}
+DX_FN(gzrewind);
+
+/* Going back means decoding from the start again, which writing cannot. */
+static long d_gzseek(struct gzfile *f, long offset, int whence) {
+    if (!f || (f->error && f->error != Z_BUF_ERROR) || (whence != SEEK_SET && whence != SEEK_CUR)) return -1;
+    uint64_t at = f->pos + f->skip;
+    if (whence == SEEK_CUR && __builtin_add_overflow((long)at, offset, &offset)) return -1;
+    if (offset < 0) return -1;
+    if ((uint64_t)offset < f->pos && (f->mode.access != 'r' || d_gzrewind(f))) return -1;
+    f->skip = (uint64_t)offset - f->pos;
+    f->past_eof = 0;
+    return offset;
+}
+DX_FN(gzseek);
+DX_EXPORT("_gzseek64", d_gzseek);
+static long d_gztell(struct gzfile *f) { return f ? (long)(f->pos + f->skip) : -1; }
+DX_FN(gztell);
+DX_EXPORT("_gztell64", d_gztell);
+/* How far into the file itself, not counting what is read ahead. */
+static long d_gzoffset(struct gzfile *f) {
+    long at = f ? lseek(f->fd, 0, SEEK_CUR) : -1;
+    return at < 0 ? -1 : f->mode.access == 'r' ? at - (long)f->stream.avail_in : at;
+}
+DX_FN(gzoffset);
+DX_EXPORT("_gzoffset64", d_gzoffset);
+
+/* Whether the file is read or written as it is, without compression. */
+static int d_gzdirect(struct gzfile *f) {
+    if (!f) return 0;
+    if (f->mode.access != 'r') return f->mode.direct;
+    if (f->input_mode == LOOK && !f->have && !f->seen_member) {
+        int ended = f->past_eof;
+        load_output(f);
+        f->past_eof = ended; /* only looked */
+    }
+    return !f->seen_member;
+}
+DX_FN(gzdirect);
+
+static int d_gzgetc(struct gzfile *f) {
+    uint8_t c;
+    return d_gzread(f, &c, 1) == 1 ? c : -1;
+}
+DX_FN(gzgetc);
+DX_EXPORT("_gzgetc_", d_gzgetc);
+static int d_gzputc(struct gzfile *f, int c) {
+    uint8_t byte = (uint8_t)c;
+    return d_gzwrite(f, &byte, 1) == 1 ? byte : -1;
+}
+DX_FN(gzputc);
+static int d_gzflush(struct gzfile *f, int flush) {
+    if (!f || f->mode.access == 'r' || flush < 0 || flush > Z_FINISH) return Z_STREAM_ERROR;
+    if (f->error) return f->error;
+    if (skip_output(f) || (!f->mode.direct && write_gzip(f, NULL, 0, flush))) return f->error;
+    if (flush == Z_FINISH && f->stream.state) dz_deflate_end(&f->stream); /* what follows is another member */
+    return Z_OK;
+}
+DX_FN(gzflush);
+/* Our buffers have their size; asking for another is allowed until one is used. */
+static int d_gzbuffer(struct gzfile *f, unsigned size) {
+    return !f || f->pos || f->have || f->stream.state || size > UINT_MAX / 2 ? -1 : 0;
+}
+DX_FN(gzbuffer);
 
 static int d_gzeof(struct gzfile *f) { return f && f->mode.access == 'r' && f->past_eof; }
 DX_FN(gzeof);
@@ -297,7 +408,7 @@ static int d_gzclose(struct gzfile *f) {
     if (f->mode.access == 'r') {
         if (s->state) dz_inflate_end(s);
     } else if (!f->mode.direct) {
-        if (!f->error) write_gzip(f, NULL, 0, Z_FINISH);
+        if (!f->error && !skip_output(f)) write_gzip(f, NULL, 0, Z_FINISH);
         if (s->state) dz_deflate_end(s);
     }
     int status = f->error;
