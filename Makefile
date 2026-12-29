@@ -460,8 +460,9 @@ $(APPKIT): $(APPKIT_SWIFT_OBJ)
 # built after it (overlays/ is built before): frameworks/NAME/swift/*.swift
 # as module NAME into /usr/lib/swift/libswiftNAME.dylib, for macOS 14 like
 # Foundation. LATE_SWIFT_LIBS_NAME: what else it links.
-LATE_SWIFT := QuartzCore UniformTypeIdentifiers
+LATE_SWIFT := QuartzCore UniformTypeIdentifiers WebKit
 LATE_SWIFT_LIBS_QuartzCore := $(QUARTZCORE)
+LATE_SWIFT_LIBS_WebKit = $(call objc_fw_lib,WebKit) $(APPKIT)
 late_swift_lib = $(FW_ROOT)/usr/lib/swift/libswift$(1).dylib
 LATE_SWIFT_DYLIBS := $(if $(HAVE_SWIFT),$(foreach l,$(LATE_SWIFT),$(call late_swift_lib,$(l))))
 FRAMEWORKS += $(LATE_SWIFT_DYLIBS)
@@ -569,13 +570,13 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 SWLIB_MACOS_14 := appintents attrbehaviour attributed calendar charts \
                   coregraphics darwin formatstyle formatters listformatter \
                   livetext localized locbehaviour network obsbehaviour packs photosui \
-                  regressions swiftui swiftuimore swiftuireg uttype \
+                  regressions swiftui swiftuigaps swiftuimore swiftuireg uttype \
                   xexistential xml
 SWLIB_MACOS_15 := conc2behaviour langbehaviour
 swlib_macos = $(or $(if $(filter $(1),$(SWLIB_MACOS_14)),14.0),$(if $(filter $(1),$(SWLIB_MACOS_15)),15.0),11.0)
 # Besides the overlays a test links Foundation and Combine, or nothing more
 # when it is about what lies below them, or what SWLIB_LIBS_NAME says.
-SWLIB_BELOW_FOUNDATION := anyhashable arrays async basics cdecl codable \
+SWLIB_BELOW_FOUNDATION := anyhashable arrays async basics cdecl codable erased \
                           collections concbehaviour coregraphics darwin \
                           describe dictionaries dispatch executors failures \
                           floats hashing keypaths multipayload numerics \
@@ -595,9 +596,11 @@ SWLIB_LIBS_photosui := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(PHOTOSUI)
 SWLIB_LIBS_smallswift := $(FOUNDATION) $(call swift_fw_lib,CryptoKit) $(call swift_fw_lib,Accessibility) $(call swift_fw_lib,Symbols)
 SWLIB_SWIFTUI := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call overlay_lib,Observation)
 SWLIB_LIBS_swiftui := $(SWLIB_SWIFTUI)
+SWLIB_LIBS_swiftuigaps := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuimore := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuireg := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_uttype := $(FOUNDATION) $(call late_swift_lib,UniformTypeIdentifiers)
+SWLIB_LIBS_webkit := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call objc_fw_lib,WebKit) $(call late_swift_lib,WebKit) $(LIBCONCURRENCY)
 swlib_libs = $(if $(filter $(1),$(SWLIB_BELOW_FOUNDATION)),,$(or $(SWLIB_LIBS_$(1)),$(FOUNDATION) $(FOUNDATION_COMBINE)))
 $(BUILD)/tests/swiftlib/%: tests/swiftlib/%.swift tests/swiftlib/%.c $(LIBSWIFTCORE) $(OVERLAY_LIBS) tests/include/darwin.h $$(call swlib_libs,$$*)
 	@mkdir -p $(dir $@)

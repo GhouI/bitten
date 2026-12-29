@@ -165,17 +165,42 @@ internal final class _CollectionBox<S: Collection>: _AnyCollectionBox<S.Element>
   }
 }
 
+/// An erased iterator. The compiled layout of these types is public: programs
+/// make the boxes themselves, from code inlined into them.
 @frozen
 public struct AnyIterator<Element> {
-  @usableFromInline internal let _next: () -> Element?
-  @inlinable public init(_ body: @escaping () -> Element?) { self._next = body }
-  @inlinable public init<I: IteratorProtocol>(_ base: I) where I.Element == Element {
-    var b = base
-    self._next = { b.next() }
-  }
+  @usableFromInline internal let _box: _AnyIteratorBoxBase<Element>
+  @inlinable public init<I: IteratorProtocol>(_ base: I) where I.Element == Element { self._box = _IteratorBox(base) }
+  @inlinable public init(_ body: @escaping () -> Element?) { self._box = _IteratorBox(_ClosureBasedIterator(body)) }
+  @inlinable internal init(_box: _AnyIteratorBoxBase<Element>) { self._box = _box }
 }
 extension AnyIterator: IteratorProtocol, Sequence {
-  @inlinable public func next() -> Element? { return _next() }
+  @inlinable public func next() -> Element? { return _box.next() }
+}
+
+@usableFromInline
+@frozen
+internal struct _ClosureBasedIterator<Element>: IteratorProtocol {
+  @usableFromInline internal let _body: () -> Element?
+  @inlinable internal init(_ body: @escaping () -> Element?) { self._body = body }
+  @inlinable internal func next() -> Element? { return _body() }
+}
+
+@_fixed_layout
+@usableFromInline
+internal class _AnyIteratorBoxBase<Element>: IteratorProtocol {
+  @inlinable internal init() {}
+  @inlinable deinit {}
+  @inlinable internal func next() -> Element? { Builtin.unreachable() }
+}
+
+@_fixed_layout
+@usableFromInline
+internal final class _IteratorBox<Base: IteratorProtocol>: _AnyIteratorBoxBase<Base.Element> {
+  @usableFromInline internal var _base: Base
+  @inlinable internal init(_ base: Base) { self._base = base }
+  @inlinable deinit {}
+  @inlinable internal override func next() -> Base.Element? { return _base.next() }
 }
 
 @frozen

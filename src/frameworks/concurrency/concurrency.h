@@ -146,6 +146,9 @@ struct sw_task {
     uint8_t base_priority;
     uint8_t max_priority;
     sw_executor executor;         /* where the task runs, set by swift_job_run */
+    sw_executor task_executor;    /* preferred to the generic executor, or none */
+    int owns_task_executor;
+    char *name;
     sw_task *parent;              /* structured children: async let, groups */
     sw_task *first_child;
     sw_task *next_sibling;
@@ -182,6 +185,7 @@ enum {
 /* ---- task.c --------------------------------------------------------------- */
 extern __thread sw_task *sw_cur_task;
 extern __thread sw_executor sw_cur_exec;
+extern __thread sw_executor sw_cur_task_exec; /* the task executor running us, or none */
 sw_task *sw_task_create_with(size_t flags, sw_option *options, const sw_metadata *result_type,
                              const void *afp, void *closure, void *async_let);
 void sw_task_add_child(sw_task *parent, sw_task *child);

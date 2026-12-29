@@ -1,6 +1,8 @@
 /* NSUserActivity: handoff and indexing state, not published. */
 #import "FoundationInternal.h"
 
+NSString *const NSUserActivityTypeBrowsingWeb = @"NSUserActivityTypeBrowsingWeb";
+
 @implementation NSUserActivity {
     NSString *_activityType, *_title, *_persistentIdentifier;
     NSMutableDictionary *_userInfo;

@@ -186,6 +186,11 @@ internal func _bitten_genericExecutor() -> Builtin.Executor
   executor.enqueue(ExecutorJob(unownedJob))
 }
 
+@_silgen_name("_swift_task_enqueueOnTaskExecutor")
+@usableFromInline internal func _enqueueOnTaskExecutor<E: TaskExecutor>(job unownedJob: UnownedJob, executor: E) {
+  executor.enqueue(ExecutorJob(unownedJob))
+}
+
 @_silgen_name("_task_serialExecutor_checkIsolated")
 @usableFromInline internal func _task_serialExecutor_checkIsolated<E: SerialExecutor>(executor: E) {
   executor.checkIsolated()

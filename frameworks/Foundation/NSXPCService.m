@@ -14,6 +14,7 @@
  * that sends its arguments back when called, or word that it never will be
  * when it is released uncalled. */
 #import "NSXPCInternal.h"
+#include <stdio.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <objc/runtime.h>
@@ -639,4 +640,12 @@ void _bn_xpc_serve(void (^accept)(BNXPCChannel *)) {
         }
         _exit(0);
     });
+}
+
+/* The main function of an app extension. macOS starts one for the program
+ * that hosts it and hands it a connection; nothing here does, and by hand an
+ * extension does not run on macOS either. */
+int NSExtensionMain(int argc, char *argv[]) {
+    fprintf(stderr, "%s: an extension cannot be run directly\n", argc > 0 ? argv[0] : "NSExtensionMain");
+    return 1;
 }

@@ -103,6 +103,7 @@ void *dx_image_lookup(struct dx_image *img, const char *name);
 void *dx_handle_lookup(struct dx_image *img, const char *name);
 void *dx_lookup_from(const void *caller, int skip_caller, const char *name);
 void *dx_global_lookup(const char *name);
+void *dx_system_lookup(const char *name);
 void dx_run_initializers(void);
 int dx_is_macho_file(const char *path);
 const char *dx_loader_path(void);

@@ -34,6 +34,8 @@ struct message {
 int mach_msg(void *, int, unsigned, unsigned, unsigned, unsigned, unsigned);
 void *IOSurfaceCreate(CFDictionaryRef), *IOSurfaceLookupFromMachPort(unsigned), *IOSurfaceGetBaseAddress(void *), *IOSurfaceLookup(unsigned);
 unsigned IOSurfaceCreateMachPort(void *), IOSurfaceGetID(void *), IOSurfaceGetPixelFormat(void *), IOSurfaceGetSeed(void *);
+size_t IOSurfaceGetPlaneCount(void *), IOSurfaceGetWidthOfPlane(void *, size_t), IOSurfaceGetBytesPerRowOfPlane(void *, size_t);
+void *IOSurfaceGetBaseAddressOfPlane(void *, size_t);
 size_t IOSurfaceGetWidth(void *), IOSurfaceGetHeight(void *), IOSurfaceGetBytesPerRow(void *);
 int IOSurfaceLock(void *, unsigned, unsigned *), IOSurfaceUnlock(void *, unsigned, unsigned *);
 void IOSurfaceIncrementUseCount(void *), IOSurfaceDecrementUseCount(void *);
@@ -71,6 +73,9 @@ static void surfaces(const char *program) {
     void *s = IOSurfaceLookupFromMachPort(m.name);
     CHECK(s && IOSurfaceGetWidth(s) == 33 && IOSurfaceGetHeight(s) == 7 && IOSurfaceGetPixelFormat(s) == 'BGRA');
     uint32_t *pixels = IOSurfaceGetBaseAddress(s);
+    CHECK(IOSurfaceGetPlaneCount(s) == 0 && IOSurfaceGetBaseAddressOfPlane(s, 0) == pixels && !IOSurfaceGetBaseAddressOfPlane(s, 1));
+    CHECK(IOSurfaceGetWidthOfPlane(s, 0) == 33 && IOSurfaceGetBytesPerRowOfPlane(s, 0) == IOSurfaceGetBytesPerRow(s));
+    CHECK(IOSurfaceGetBytesPerRowOfPlane(s, 1) == 0);
     CHECK(pixels[0] == 0x11223344 && pixels[6 * IOSurfaceGetBytesPerRow(s) / 4 + 32] == IOSurfaceGetID(s));
     CHECK(IOSurfaceIsInUse(s) && IOSurfaceGetSeed(s) > 1);
     void *again = IOSurfaceLookupFromMachPort(m.name), *by_id = IOSurfaceLookup(IOSurfaceGetID(s));

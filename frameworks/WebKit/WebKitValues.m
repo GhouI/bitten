@@ -5,6 +5,10 @@
 NSString *const WKWebsiteDataTypeCookies = @"WKWebsiteDataTypeCookies";
 NSString *const WebActionNavigationTypeKey = @"WebActionNavigationTypeKey";
 
+@implementation WKFrameInfo
+- (id)copyWithZone:(NSZone *)zone { return self; }
+@end
+
 @implementation WKContentWorld
 static WKContentWorld *named(NSString *key, NSString *name) {
     static NSMutableDictionary<NSString *, WKContentWorld *> *worlds;

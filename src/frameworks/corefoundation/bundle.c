@@ -411,6 +411,18 @@ static const void *d_CFBundleGetBundleWithIdentifier(const struct cf_string *bun
 }
 DX_FN(CFBundleGetBundleWithIdentifier);
 
+static const void *d_CFBundleGetAllBundles(void) {
+    id bcls = cls("NSBundle"), list = bcls && have_msg() ? send0(bcls, "allBundles") : NULL;
+    return list ? MSGF(id, id, dx_sel, id)(list, dx_sel_register("arrayByAddingObjectsFromArray:"), send0(bcls, "allFrameworks")) : NULL;
+}
+DX_FN(CFBundleGetAllBundles);
+/* A plug-in is unloaded when the last instance its factories made is gone.
+ * None is ever unloaded here, so there is nothing to count. */
+static void d_CFPlugInAddInstanceForFactory(const void *factory) { (void)factory; }
+DX_FN(CFPlugInAddInstanceForFactory);
+static void d_CFPlugInRemoveInstanceForFactory(const void *factory) { (void)factory; }
+DX_FN(CFPlugInRemoveInstanceForFactory);
+
 static void *d_CFBundleGetFunctionPointerForName(const void *bundle, const struct cf_string *name) {
     return d_CFBundleGetDataPointerForName(bundle, name);
 }

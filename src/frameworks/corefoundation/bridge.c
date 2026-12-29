@@ -232,6 +232,7 @@ PUBLIC_CLASS(NSLocale);
 PUBLIC_CLASS(NSURL);
 PUBLIC_CLASS(NSAttributedString);
 PUBLIC_CLASS(NSMutableAttributedString);
+PUBLIC_CLASS(NSFileSecurity);
 
 static Class public_class(Class storage, Class meta, Class super, const char *name) {
     Class c = make_class(storage, meta, super, name, 0);
@@ -258,6 +259,7 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     Class value = PUB(NSValue, root), number = PUB(NSNumber, value);
     Class date = PUB(NSDate, root), error = PUB(NSError, root), null = PUB(NSNull, root);
     Class locale = PUB(NSLocale, root), url = PUB(NSURL, root);
+    Class file_security = PUB(NSFileSecurity, root);
     Class attr = PUB(NSAttributedString, root), mattr = PUB(NSMutableAttributedString, attr);
 #undef PUB
     Class generic = public_class(calloc(1, sizeof(struct objc_class)), calloc(1, sizeof(struct objc_class)),
@@ -331,4 +333,6 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_SC_STORE, generic, "__NSCFSCDynamicStore");
     cf_class(CF_NW_OBJECT, generic, "OS_nw_object");
     cf_class(CF_HISHAPE, generic, "__NSCFHIShape");
+    cf_class(CF_FILE_SECURITY, file_security, "__NSCFFileSecurity");
+    cf_class(CF_STRING_TOKENIZER, generic, "__NSCFStringTokenizer");
 }

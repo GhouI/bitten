@@ -66,6 +66,14 @@ typedef NS_ENUM(NSInteger, WKNavigationType) {
 @property CGFloat minimumFontSize;
 @end
 
+@class WKWebView;
+/* The frame a page's request or message comes from; no page here has any. */
+@interface WKFrameInfo : NSObject <NSCopying>
+@property (readonly, getter=isMainFrame) BOOL mainFrame;
+@property (readonly, copy) NSURLRequest *request;
+@property (nullable, readonly, weak) WKWebView *webView;
+@end
+
 /* A place for scripts to run apart from the page's own. */
 @interface WKContentWorld : NSObject
 @property (class, readonly) WKContentWorld *pageWorld, *defaultClientWorld;
@@ -138,6 +146,11 @@ extern NSString *const WKWebsiteDataTypeCookies;
 - (nullable WKNavigation *)reload;
 - (void)evaluateJavaScript:(NSString *)javaScriptString
          completionHandler:(void (^_Nullable)(_Nullable id, NSError *_Nullable error))completionHandler;
+- (void)evaluateJavaScript:(NSString *)javaScriptString inFrame:(nullable WKFrameInfo *)frame inContentWorld:(WKContentWorld *)contentWorld
+         completionHandler:(void (^_Nullable)(_Nullable id, NSError *_Nullable error))completionHandler NS_REFINED_FOR_SWIFT;
+- (void)callAsyncJavaScript:(NSString *)functionBody arguments:(nullable NSDictionary<NSString *, id> *)arguments
+                    inFrame:(nullable WKFrameInfo *)frame inContentWorld:(WKContentWorld *)contentWorld
+          completionHandler:(void (^_Nullable)(_Nullable id, NSError *_Nullable error))completionHandler NS_REFINED_FOR_SWIFT;
 /* The text the view shows, for tests and accessibility. */
 @property (readonly, copy) NSString *_bn_text;
 @end

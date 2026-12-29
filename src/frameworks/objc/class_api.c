@@ -471,3 +471,33 @@ static Class d_objc_initializeClassPair(Class super, const char *name, Class cls
     return cls;
 }
 DX_FN(objc_initializeClassPair);
+
+/* A class as the compiler writes them, but which no image lists: the Swift
+ * runtime makes generic classes so, and hands them over here. */
+static Class d_objc_readClassPair(Class cls, const void *image_info) {
+    (void)image_info;
+    if (!cls) return NULL;
+    pthread_mutex_lock(&dx_objc_lock);
+    const char *name = class_name(cls);
+    Class there = name ? dx_objc_class_table_get(name) : NULL;
+    if (there && there != cls) cls = NULL;
+    else {
+        if (name && !there) dx_objc_class_table_put(name, cls);
+        realize_class(cls);
+    }
+    pthread_mutex_unlock(&dx_objc_lock);
+    return cls;
+}
+DX_FN(objc_readClassPair);
+/* A reference to a class whose metadata Swift has yet to make has its low
+ * bit set, and leads to the function that makes it. */
+static Class d_objc_loadClassref(Class *reference) {
+    struct stub { uintptr_t isa; Class (*initializer)(void *stub, void *unused); };
+    uintptr_t there = __atomic_load_n((uintptr_t *)reference, __ATOMIC_ACQUIRE);
+    if (!(there & 1)) return (Class)there;
+    struct stub *stub = (struct stub *)(there & ~(uintptr_t)1);
+    Class made = stub->initializer(stub, NULL);
+    __atomic_store_n((uintptr_t *)reference, (uintptr_t)made, __ATOMIC_RELEASE);
+    return made;
+}
+DX_FN(objc_loadClassref);

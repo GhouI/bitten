@@ -405,6 +405,14 @@ static NSError *unsupported(NSURL *url) {
                                  userInfo:@{NSLocalizedDescriptionKey: @"No JavaScript engine in bitten's WebKit"}];
     dispatch_async(dispatch_get_main_queue(), ^{ handler(nil, e); });
 }
+- (void)evaluateJavaScript:(NSString *)script inFrame:(WKFrameInfo *)frame inContentWorld:(WKContentWorld *)world
+         completionHandler:(void (^)(id, NSError *))handler {
+    [self evaluateJavaScript:script completionHandler:handler];
+}
+- (void)callAsyncJavaScript:(NSString *)body arguments:(NSDictionary *)arguments inFrame:(WKFrameInfo *)frame
+             inContentWorld:(WKContentWorld *)world completionHandler:(void (^)(id, NSError *))handler {
+    [self evaluateJavaScript:body completionHandler:handler];
+}
 - (void)drawRect:(NSRect)dirty { draw_text(_text, self.bounds, YES, _drawsBackground); }
 @end
 

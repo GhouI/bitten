@@ -195,7 +195,7 @@ static void *d_dlsym(void *handle, const char *symbol) {
     else if (handle == D_RTLD_DEFAULT || handle == D_RTLD_MAIN_ONLY || !handle)
         r = dx_global_lookup(name);
     else if (is_shim(handle)) {
-        r = dx_global_lookup(name);
+        r = dx_system_lookup(name);
         if (!r && is_shim(handle)->path) r = dx_host_library_symbol(is_shim(handle)->path, name);
     }
     else {

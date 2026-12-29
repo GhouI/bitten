@@ -52,24 +52,23 @@ static void d_objc_setProperty_atomic_copy(id self, SEL _cmd, id value, ptrdiff_
 DX_FN(objc_setProperty_atomic_copy);
 static void d_objc_setProperty_nonatomic_copy(id self, SEL _cmd, id value, ptrdiff_t offset) { (void)_cmd; set_property(self, offset, value, 0, 1); }
 DX_FN(objc_setProperty_nonatomic_copy);
+/* Both ends of a copy are locked, always in the same order. */
+static void lock_pair(const void *dest, const void *src, int (*with)(pthread_mutex_t *)) {
+    pthread_mutex_t *a = prop_lock((void *)src), *b = prop_lock((void *)dest);
+    with(a < b ? a : b);
+    if (a != b) with(a < b ? b : a);
+}
 static void d_objc_copyStruct(void *dest, const void *src, ptrdiff_t size, char atomic, char strong) {
     (void)strong;
-    if (atomic) {
-        pthread_mutex_t *l1 = prop_lock((void *)src), *l2 = prop_lock(dest);
-        if (l1 == l2) {
-            pthread_mutex_lock(l1);
-            memmove(dest, src, (size_t)size);
-            pthread_mutex_unlock(l1);
-        } else {
-            if (l1 > l2) { pthread_mutex_t *tmp = l1; l1 = l2; l2 = tmp; }
-            pthread_mutex_lock(l1);
-            pthread_mutex_lock(l2);
-            memmove(dest, src, (size_t)size);
-            pthread_mutex_unlock(l2);
-            pthread_mutex_unlock(l1);
-        }
-        return;
-    }
+    if (atomic) lock_pair(dest, src, pthread_mutex_lock);
     memmove(dest, src, (size_t)size);
+    if (atomic) lock_pair(dest, src, pthread_mutex_unlock);
 }
 DX_FN(objc_copyStruct);
+/* A C++ object is copied by its own code. */
+static void d_objc_copyCppObjectAtomic(void *dest, const void *src, void (*copy)(void *, const void *)) {
+    lock_pair(dest, src, pthread_mutex_lock);
+    copy(dest, src);
+    lock_pair(dest, src, pthread_mutex_unlock);
+}
+DX_FN(objc_copyCppObjectAtomic);
