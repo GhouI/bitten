@@ -166,6 +166,18 @@ void *dx_global_lookup(const char *name) {
     return dx_registry_lookup(name);
 }
 
+/* What a system library has: the program's own libraries may define the same
+ * names, and never stand in for it. */
+void *dx_system_lookup(const char *name) {
+    for (int i = 0; i < dx_ldr_nimages; i++) {
+        const char *id = dx_ldr_images[i]->install_name;
+        if (!id || (strncmp(id, "/System/", 8) && strncmp(id, "/usr/lib/", 9))) continue;
+        void *r = dx_ldr_lookup_in_image(dx_ldr_images[i], name, 0);
+        if (r) return r;
+    }
+    return dx_registry_lookup(name);
+}
+
 /* Symbols the loader itself provides. */
 static void *loader_symbol(const char *name);
 
@@ -228,7 +240,7 @@ void *dx_ldr_resolve(struct dx_image *img, int64_t ordinal, const char *name, in
      * bind NSUserDefaults to CoreFoundation, which Foundation implements
      * here), so a system library's missing symbol may live in another
      * loaded system image. */
-    if (!r && lib && (!strncmp(lib, "/System/", 8) || !strncmp(lib, "/usr/lib/", 9))) r = dx_global_lookup(name);
+    if (!r && lib && (!strncmp(lib, "/System/", 8) || !strncmp(lib, "/usr/lib/", 9))) r = dx_system_lookup(name);
     if (!r) r = dx_host_library_symbol(lib, name);
     if (r) return r;
     if (weak) {
