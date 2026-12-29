@@ -28,6 +28,7 @@ int bitten_display_present(uint32_t window, const void *pixels, size_t width, si
 /* AppKitDrawing.m: draws a view and what is below it. */
 @interface NSView (BittenDrawingPrivate)
 - (void)_bn_drawIn:(CGContextRef)c parentFlipped:(BOOL)parentFlipped;
+- (BOOL)_bn_drawsItself; /* AppKitView.m */
 @end
 
 /* BITTEN_DRAW_PROFILE: how long each class of view takes to draw, in ms. */
