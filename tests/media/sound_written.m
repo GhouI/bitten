@@ -1,4 +1,4 @@
-/* Files of noise that AudioFile makes: the samples are the ones that were
+/* Files of noise that AudioFile, ExtAudioFile and AVAudioFile make: the samples are the ones that were
  * written, the file is whole after every write, and what cannot be written
  * leaves alone what was there. With `write FOLDER` it only makes files, each
  * beside its samples, for tests/loader/sound_files.py to decode. */
@@ -196,6 +196,218 @@ static void layouts(void) {
     }
 }
 
+/* ---- from other samples, through ExtAudioFile and AVAudioFile ---- */
+
+/* The samples of a file as numbers that hold each of them exactly. */
+static NSData *numbers(struct shape is, NSData *samples) {
+    const UInt32 size = is.bits / 8, count = (UInt32)samples.length / size;
+    NSMutableData *all = [NSMutableData dataWithLength:count * 8];
+    const uint8_t *p = samples.bytes;
+    double *to = all.mutableBytes;
+    for (UInt32 i = 0; i < count; i++, p += size) {
+        uint64_t v = 0;
+        for (UInt32 b = 0; b < size; b++) v |= (uint64_t)p[is.flags & BIG ? size - 1 - b : b] << 8 * b;
+        if (is.flags & FLOAT && is.bits == 64) memcpy(&to[i], &v, 8);
+        else if (is.flags & FLOAT) {
+            float f;
+            memcpy(&f, &v, 4);
+            to[i] = f;
+        } else to[i] = (int32_t)(((uint32_t)v << (32 - is.bits)) ^ (is.flags & SIGNED ? 0 : 0x80000000)) / 2147483648.0;
+    }
+    return all;
+}
+/* Buffers for frames of a format, filled from numbers; to be freed. */
+static AudioBufferList *buffers(AudioStreamBasicDescription f, const double *from, UInt32 frames) {
+    const BOOL apart = f.mFormatFlags & kAudioFormatFlagIsNonInterleaved;
+    const UInt32 count = apart ? f.mChannelsPerFrame : 1, wide = apart ? 1 : f.mChannelsPerFrame;
+    AudioBufferList *list = calloc(1, sizeof *list + count * sizeof(AudioBuffer) + (size_t)frames * f.mChannelsPerFrame * 8);
+    uint8_t *at = (uint8_t *)&list->mBuffers[count];
+    list->mNumberBuffers = count;
+    for (UInt32 b = 0; b < count; b++) {
+        list->mBuffers[b] = (AudioBuffer){wide, frames * f.mBytesPerFrame, at};
+        for (UInt32 i = 0; i < frames * wide; i++, at += f.mBitsPerChannel / 8) {
+            const double v = apart ? from[i * f.mChannelsPerFrame + b] : from[i];
+            const float small = (float)v;
+            const int32_t whole = (int32_t)(v * 2147483648.0);
+            memcpy(at, f.mFormatFlags & FLOAT ? f.mBitsPerChannel == 64 ? (const void *)&v : &small : &whole, f.mBitsPerChannel / 8);
+        }
+    }
+    return list;
+}
+static AudioStreamBasicDescription plain(double rate, UInt32 channels, UInt32 bits, BOOL real, BOOL apart) {
+    const UInt32 frame = bits / 8 * (apart ? 1 : channels);
+    return (AudioStreamBasicDescription){rate, kAudioFormatLinearPCM, (real ? FLOAT : SIGNED) | PACKED | (apart ? kAudioFormatFlagIsNonInterleaved : 0), frame, 1, frame, channels, bits, 0};
+}
+static OSStatus client(ExtAudioFileRef file, AudioStreamBasicDescription f) { return ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientDataFormat, sizeof f, &f); }
+static int64_t told(ExtAudioFileRef file) {
+    int64_t at = -1, length = -2;
+    UInt32 size = sizeof length;
+    CHECK(!ExtAudioFileTell(file, &at) && !ExtAudioFileGetProperty(file, kExtAudioFileProperty_FileLengthFrames, &size, &length) && at == length);
+    return at;
+}
+static void in_pieces(ExtAudioFileRef file, AudioStreamBasicDescription f, const double *from, UInt32 frames, UInt32 most) {
+    for (UInt32 at = 0, n; at < frames; at += n) {
+        n = MIN(frames - at, 1 + noise() % most);
+        AudioBufferList *list = buffers(f, from + at * f.mChannelsPerFrame, n);
+        CHECK(!(noise() & 1 ? ExtAudioFileWrite : ExtAudioFileWriteAsync)(file, n, list));
+        free(list);
+    }
+}
+static void converted(struct shape is) {
+    enum { COUNT = 20011 };
+    const AudioStreamBasicDescription f = format_of(is);
+    NSData *samples = samples_of(is, COUNT), *values = numbers(is, samples);
+    const BOOL real = is.flags & FLOAT;
+    for (int i = 0; i < 6; i++) {
+        AudioStreamBasicDescription from = plain(is.rate, is.channels, i < 2 ? 64 : 32, i < 4, i & 1);
+        if ((i >= 2 && is.bits == 64) || (i / 2 == 1 && !real && is.bits == 32) || (i / 2 == 2 && real)) continue; /* which cannot hold them */
+        NSURL *url = place();
+        ExtAudioFileRef file;
+        CHECK(!ExtAudioFileCreateWithURL((__bridge CFURLRef)url, is.type, &f, NULL, 0, &file) && !client(file, from) && !told(file) && !ExtAudioFileWriteAsync(file, 0, NULL));
+        in_pieces(file, from, values.bytes, COUNT / 2, i ? 3000 : 20000);
+        CHECK(told(file) == COUNT / 2);
+        file_is(url, is, [samples subdataWithRange:NSMakeRange(0, COUNT / 2 * f.mBytesPerFrame)], PAGE);
+        from = plain(is.rate, is.channels, 64, YES, !(i & 1)); /* another in the middle */
+        CHECK(!client(file, from));
+        in_pieces(file, from, (const double *)values.bytes + COUNT / 2 * is.channels, COUNT - COUNT / 2, 3000);
+        CHECK(told(file) == COUNT && !ExtAudioFileDispose(file));
+        file_is(url, is, samples, PAGE);
+    }
+    NSURL *url = place(); /* as it is */
+    ExtAudioFileRef file;
+    AudioBufferList list = {1, {{is.channels, (UInt32)samples.length, (void *)samples.bytes}}};
+    CHECK(!ExtAudioFileCreateWithURL((__bridge CFURLRef)url, is.type, &f, NULL, 0, &file) && !ExtAudioFileWrite(file, COUNT, &list) && told(file) == COUNT && !ExtAudioFileDispose(file));
+    file_is(url, is, samples, PAGE);
+}
+/* Another rate: a line stays one across the pieces, to its end. */
+static void rates(void) {
+    enum { COUNT = 9001 };
+    static const double to[] = {16000, 48000, 11025, 44100, 4000};
+    double *line = malloc(COUNT * 8);
+    for (int i = 0; i < COUNT; i++) line[i] = i / 16384.0;
+    for (int i = 0; i < 5; i++) {
+        const AudioStreamBasicDescription from = plain(8000, 1, 64, YES, NO), f = plain(to[i], 1, 64, YES, NO);
+        NSURL *url = place();
+        ExtAudioFileRef file;
+        CHECK(!ExtAudioFileCreateWithURL((__bridge CFURLRef)url, 'WAVE', &f, NULL, 0, &file) && !client(file, from));
+        in_pieces(file, from, line, COUNT, i & 1 ? 700 : 9);
+        CHECK(!ExtAudioFileDispose(file));
+        NSData *made = [NSData dataWithContentsOfURL:url];
+        const UInt32 frames = (UInt32)ceil(COUNT * to[i] / 8000 - 1e-6);
+        CHECK(made.length == PAGE + frames * 8);
+        for (UInt32 k = 0; k < frames; k++) CHECK(fabs(((const double *)((const uint8_t *)made.bytes + PAGE))[k] - MIN(k * 8000 / to[i], COUNT - 1) / 16384) < 1e-9);
+    }
+    free(line);
+}
+static void ordered(void) { /* the program's channels, found by name in the file's */
+    enum { L = 1, R, C, LFE, Ls, Rs };
+    static const UInt32 theirs[3] = {124 << 16 | 6} /* C L R Ls Rs LFE */, files[3] = {121 << 16 | 6}, wrong[3] = {101 << 16 | 2};
+    static const int from[6] = {1, 2, 0, 5, 3, 4};
+    const struct shape is = {'WAVE', 48000, 6, 32, FLOAT};
+    const AudioStreamBasicDescription f = format_of(is), floats = plain(48000, 6, 32, YES, YES);
+    NSData *samples = samples_of(is, 500), *values = numbers(is, samples);
+    NSMutableData *moved = [samples mutableCopy];
+    for (int i = 0; i < 500 * 6; i++) ((uint32_t *)moved.mutableBytes)[i] = ((const uint32_t *)samples.bytes)[i / 6 * 6 + from[i % 6]];
+    NSURL *url = place();
+    ExtAudioFileRef file;
+    CHECK(!ExtAudioFileCreateWithURL((__bridge CFURLRef)url, 'WAVE', &f, (const AudioChannelLayout *)files, 0, &file) && !client(file, floats));
+    CHECK(ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientChannelLayout, 12, wrong) == kExtAudioFileError_InvalidChannelMap);
+    CHECK(!ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientChannelLayout, 12, theirs));
+    in_pieces(file, floats, values.bytes, 500, 100);
+    CHECK(!ExtAudioFileDispose(file));
+    wave_is([NSData dataWithContentsOfURL:url], is, moved, PAGE, 0x3f);
+    NSData *before = [NSData dataWithContentsOfURL:url]; /* an order that the file cannot say does not cost what is there */
+    CHECK(ExtAudioFileCreateWithURL((__bridge CFURLRef)url, 'WAVE', &f, (const AudioChannelLayout *)theirs, kAudioFileFlags_EraseFile, &file) == kAudioFileUnsupportedDataFormatError && !file);
+    CHECK([[NSData dataWithContentsOfURL:url] isEqual:before]);
+}
+static void out_of_order(void) {
+    const struct shape is = {'WAVE', 44100, 2, 16, SIGNED};
+    const AudioStreamBasicDescription coded = {.mSampleRate = 44100, .mFormatID = kAudioFormatMPEG4AAC, .mFramesPerPacket = 1024, .mChannelsPerFrame = 2};
+    NSData *samples = samples_of(is, 200);
+    NSURL *url = place();
+    ExtAudioFileRef writer;
+    AudioFileID file = made(url, is, 0);
+    const AudioBufferList *none = NULL;
+    UInt32 n = 100;
+    CHECK(!AudioFileWritePackets(file, false, 400, NULL, 0, &n, samples.bytes) && !ExtAudioFileWrapAudioFileID(file, true, &writer) && told(writer) == 100);
+    AudioBufferList list = {1, {{2, 400, (uint8_t *)samples.bytes + 400}}};
+    CHECK(ExtAudioFileRead(writer, &n, &list) == kExtAudioFileError_InvalidOperationOrder && !n && ExtAudioFileSeek(writer, 0) == kExtAudioFileError_InvalidOperationOrder);
+    CHECK(client(writer, coded) == kExtAudioFileError_NonPCMClientFormat && ExtAudioFileWrite(writer, 101, &list) == -50 && ExtAudioFileWrite(writer, 1, none) == -50);
+    list.mNumberBuffers = 2;
+    CHECK(ExtAudioFileWrite(writer, 100, &list) == -50 && told(writer) == 100);
+    list.mNumberBuffers = 1;
+    CHECK(!ExtAudioFileWrite(writer, 100, &list) && !ExtAudioFileDispose(writer) && !AudioFileClose(file)); /* it was still ours */
+    file_is(url, is, samples, PAGE);
+    CHECK(!ExtAudioFileOpenURL((__bridge CFURLRef)url, &writer) && ExtAudioFileWrite(writer, 100, &list) == kExtAudioFileError_InvalidOperationOrder && !ExtAudioFileDispose(writer));
+}
+static AVAudioPCMBuffer *buffer_of(AVAudioFormat *format, const double *from, UInt32 frames) {
+    AVAudioPCMBuffer *made = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frames + 7];
+    AudioBufferList *list = buffers(*format.streamDescription, from, frames);
+    made.frameLength = frames;
+    for (UInt32 b = 0; b < list->mNumberBuffers; b++) memcpy(made.mutableAudioBufferList->mBuffers[b].mData, list->mBuffers[b].mData, list->mBuffers[b].mDataByteSize);
+    free(list);
+    return made;
+}
+static NSString *extension_of(UInt32 type) { return type == 'WAVE' ? @"wav" : type == 'caff' ? @"caf" : type == 'AIFF' ? @"aiff" : @"aifc"; }
+static NSDictionary *settings_of(struct shape is) {
+    return @{AVFormatIDKey : @(kAudioFormatLinearPCM), AVSampleRateKey : @(is.rate), AVNumberOfChannelsKey : @(is.channels), AVLinearPCMBitDepthKey : @(is.bits),
+             AVLinearPCMIsFloatKey : @((is.flags & FLOAT) != 0), AVLinearPCMIsBigEndianKey : @((is.flags & BIG) != 0), AVLinearPCMIsNonInterleaved : @NO};
+}
+static void av(struct shape is) {
+    enum { COUNT = 4000 };
+    __attribute__((objc_precise_lifetime)) NSData *samples = samples_of(is, COUNT), *held = numbers(is, samples);
+    const double *values = held.bytes;
+    for (int i = 0; i < 4; i++) {
+        const AVAudioCommonFormat common = i & 1 ? AVAudioPCMFormatFloat64 : is.flags & FLOAT || is.bits < 32 ? AVAudioPCMFormatFloat32 : AVAudioPCMFormatInt32;
+        if (common == AVAudioPCMFormatFloat32 && is.bits == 64) continue;
+        NSURL *url = [place() URLByAppendingPathExtension:extension_of(is.type)];
+        CHECK([[NSMutableData dataWithLength:100000] writeToURL:url atomically:NO]); /* which it writes over */
+        NSError *error = nil;
+        AVAudioFile *file = [[AVAudioFile alloc] initForWriting:url settings:settings_of(is) commonFormat:common interleaved:i / 2 error:&error];
+        const AudioStreamBasicDescription f = format_of(is);
+        if (!file) printf("%s\n", error.description.UTF8String);
+        CHECK(file && !error && file.isOpen && !file.length && !memcmp(file.fileFormat.streamDescription, &f, sizeof f) && file.processingFormat.commonFormat == common && file.processingFormat.interleaved == i / 2);
+        CHECK([file writeFromBuffer:buffer_of(file.processingFormat, values, 1500) error:&error] && file.length == 1500 && file.framePosition == 1500);
+        CHECK([file writeFromBuffer:buffer_of(file.processingFormat, values, 0) error:&error] && file.length == 1500);
+        file_is(url, is, [samples subdataWithRange:NSMakeRange(0, 1500 * f.mBytesPerFrame)], PAGE);
+        AVAudioFormat *other = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16 sampleRate:is.rate channels:is.channels interleaved:NO];
+        CHECK(![file writeFromBuffer:buffer_of(other, values, 10) error:&error] && error.code == -50 && file.length == 1500);
+        CHECK([file writeFromBuffer:buffer_of(file.processingFormat, values + 1500 * is.channels, COUNT - 1500) error:NULL] && file.length == COUNT);
+        if (i & 1) [file close];
+        CHECK(file.isOpen == !(i & 1));
+        file = nil;
+        file_is(url, is, samples, PAGE);
+        AVAudioFile *reader = [[AVAudioFile alloc] initForReading:url commonFormat:common interleaved:i / 2 error:NULL];
+        AVAudioPCMBuffer *back = [[AVAudioPCMBuffer alloc] initWithPCMFormat:reader.processingFormat frameCapacity:COUNT], *want = buffer_of(reader.processingFormat, values, COUNT);
+        CHECK([reader readIntoBuffer:back error:NULL] && back.frameLength == COUNT && ![reader writeFromBuffer:back error:&error] && error.code == kExtAudioFileError_InvalidOperationOrder);
+        for (UInt32 b = 0; b < back.audioBufferList->mNumberBuffers; b++)
+            CHECK(!memcmp(back.audioBufferList->mBuffers[b].mData, want.audioBufferList->mBuffers[b].mData, back.audioBufferList->mBuffers[b].mDataByteSize));
+    }
+}
+static void av_settings(void) {
+    AVAudioFormat *tap = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000 channels:2]; /* its channels are apart, as in no file */
+    NSURL *url = [place() URLByAppendingPathExtension:@"WAV"], *none = [place() URLByAppendingPathExtension:@"sound"];
+    AVAudioFile *file = [[AVAudioFile alloc] initForWriting:url settings:tap.settings error:NULL];
+    CHECK(file.fileFormat.commonFormat == AVAudioPCMFormatFloat32 && file.fileFormat.interleaved && [file.processingFormat isEqual:tap]);
+    NSMutableDictionary *said = [settings_of((struct shape){'WAVE', 44100, 2, 24, SIGNED | BIG}) mutableCopy];
+    file = [[AVAudioFile alloc] initForWriting:url settings:said error:NULL]; /* WAVE has them in its own order */
+    CHECK(file.fileFormat.streamDescription->mBitsPerChannel == 24 && file.fileFormat.streamDescription->mFormatFlags == (SIGNED | PACKED));
+    NSError *error = nil;
+    CHECK(![[AVAudioFile alloc] initForWriting:none settings:said error:&error] && error.code == kAudioFileUnsupportedFileTypeError && ![none checkResourceIsReachableAndReturnError:NULL]);
+    said[AVAudioFileTypeKey] = @(kAudioFileWAVEType);
+    CHECK([[AVAudioFile alloc] initForWriting:none settings:said error:NULL] && [none checkResourceIsReachableAndReturnError:NULL]);
+    NSData *before = [NSData dataWithContentsOfURL:url];
+    [said removeObjectForKey:AVAudioFileTypeKey];
+    for (int i = 0; i < 4; i++) {
+        NSMutableDictionary *bad = [said mutableCopy];
+        if (i == 0) bad[AVFormatIDKey] = @(kAudioFormatMPEG4AAC);
+        if (i == 1) bad[AVLinearPCMBitDepthKey] = @12;
+        if (i == 2) [bad removeObjectForKey:AVSampleRateKey];
+        CHECK(![[AVAudioFile alloc] initForWriting:url settings:bad commonFormat:i == 3 ? AVAudioOtherFormat : AVAudioPCMFormatFloat32 interleaved:NO error:&error] && error.code == kAudioFileUnsupportedDataFormatError);
+        CHECK([[NSData dataWithContentsOfURL:url] isEqual:before]);
+    }
+}
+
 /* ---- files that are the program's own ---- */
 
 struct held { uint8_t *bytes; int64_t size, room; BOOL forgets; };
@@ -354,10 +566,21 @@ static void leave(void) {
         const struct shape is = shapes[i];
         NSString *name = [NSString stringWithFormat:@"%d-%u-%u%s.wav", i, (unsigned)is.channels, (unsigned)is.bits, is.flags & FLOAT ? "f" : ""];
         NSURL *url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:name]];
-        NSData *samples = samples_of(is, 4801);
-        AudioFileID file = made(url, is, i & 1 ? kAudioFileFlags_DontPageAlignAudioData : 0);
-        UInt32 n = 4801;
-        CHECK(!AudioFileWritePackets(file, false, (UInt32)samples.length, NULL, 0, &n, samples.bytes) && !AudioFileClose(file));
+        __attribute__((objc_precise_lifetime)) NSData *samples = samples_of(is, 4801), *values = numbers(is, samples);
+        if (i % 3 == 0) {
+            AudioFileID file = made(url, is, i & 1 ? kAudioFileFlags_DontPageAlignAudioData : 0);
+            UInt32 n = 4801;
+            CHECK(!AudioFileWritePackets(file, false, (UInt32)samples.length, NULL, 0, &n, samples.bytes) && !AudioFileClose(file));
+        } else if (i % 3 == 1) {
+            const AudioStreamBasicDescription f = format_of(is), doubles = plain(is.rate, is.channels, 64, YES, YES);
+            ExtAudioFileRef file;
+            CHECK(!ExtAudioFileCreateWithURL((__bridge CFURLRef)url, is.type, &f, NULL, 0, &file) && !client(file, doubles));
+            in_pieces(file, doubles, values.bytes, 4801, 1000);
+            CHECK(!ExtAudioFileDispose(file));
+        } else {
+            AVAudioFile *file = [[AVAudioFile alloc] initForWriting:url settings:settings_of(is) commonFormat:AVAudioPCMFormatFloat64 interleaved:NO error:NULL];
+            CHECK([file writeFromBuffer:buffer_of(file.processingFormat, values.bytes, 4801) error:NULL]);
+        }
         CHECK([samples writeToURL:[url URLByAppendingPathExtension:@"raw"] atomically:NO]);
     }
 }
@@ -375,7 +598,13 @@ int main(int argc, char **argv) {
             writes(shapes[i], 0);
             writes(shapes[i], kAudioFileFlags_DontPageAlignAudioData);
             continues(shapes[i]);
+            converted(shapes[i]);
+            av(shapes[i]);
         }
+        rates();
+        ordered();
+        out_of_order();
+        av_settings();
         layouts();
         kept();
         refused();

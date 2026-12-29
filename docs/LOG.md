@@ -8958,3 +8958,23 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Known: not compared with a Mac: whether size updates are put off unless the
   program says so there, and which error a file that exists gives (`prm?` here).
   The info dictionary and other chunks are not written.
+
+## 2026-12-29: ExtAudioFile and AVAudioFile write (PR: ext-write)
+
+- `ExtAudioFileCreateWithURL`, `ExtAudioFileWrite`, `ExtAudioFileWriteAsync` and
+  `ExtAudioFileWrapAudioFileID` for writing: samples in the program's format,
+  channels and rate become the file's. A channel layout of the program's finds
+  its channels in the file's by name. What is given in pieces comes out as if it
+  were given at once.
+- `AVAudioFile` has `initForWriting:settings:`, with a common format too, and
+  `writeFromBuffer:`. The type goes by the extension or `AVAudioFileTypeKey`.
+  Settings of a format whose channels are apart, as an engine's are, make a file
+  that has them together. A file that is there is written over, but not for
+  settings that make none.
+- `AudioConverter` waits when its input fails: before, it took that for the end
+  and made up the frame between the last sample and one that was still to come.
+  Samples pass through 64-bit floats and not 32, so integers of 32 bits and
+  floats of 64 come out as they went in, when files are read too.
+- Known: `ExtAudioFileWriteAsync` writes at once, on the program's thread. Rates
+  still change by a straight line between samples. AAC cannot be written to
+  files.

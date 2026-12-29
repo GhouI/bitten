@@ -1,4 +1,4 @@
-/* AVFAudio: formats, PCM buffers, files that are read and players of them. The
+/* AVFAudio: formats, PCM buffers, files that are read and written, and players of them. The
  * engine is without an audio device: it starts and pulls its source nodes in
  * real time, and the samples go nowhere. */
 #ifndef BITTEN_AVFAUDIO_H
@@ -75,8 +75,13 @@ extern NSNotificationName const AVAudioEngineConfigurationChangeNotification;
 @interface AVAudioFile : NSObject
 - (nullable instancetype)initForReading:(NSURL *)fileURL error:(NSError **)outError;
 - (nullable instancetype)initForReading:(NSURL *)fileURL commonFormat:(AVAudioCommonFormat)format interleaved:(BOOL)interleaved error:(NSError **)outError;
+/* Over the file that is there, if there is one. */
+- (nullable instancetype)initForWriting:(NSURL *)fileURL settings:(NSDictionary<NSString *, id> *)settings error:(NSError **)outError;
+- (nullable instancetype)initForWriting:(NSURL *)fileURL settings:(NSDictionary<NSString *, id> *)settings commonFormat:(AVAudioCommonFormat)format
+                            interleaved:(BOOL)interleaved error:(NSError **)outError;
 - (BOOL)readIntoBuffer:(AVAudioPCMBuffer *)buffer error:(NSError **)outError;
 - (BOOL)readIntoBuffer:(AVAudioPCMBuffer *)buffer frameCount:(AVAudioFrameCount)frames error:(NSError **)outError;
+- (BOOL)writeFromBuffer:(const AVAudioPCMBuffer *)buffer error:(NSError **)outError;
 - (void)close;
 @property (readonly, getter=isOpen) BOOL open;
 @property (readonly) NSURL *url;
@@ -170,7 +175,7 @@ typedef OSStatus (^AVAudioSourceNodeRenderBlock)(BOOL *isSilence, const AudioTim
 
 extern NSString *const AVFormatIDKey, *const AVSampleRateKey, *const AVNumberOfChannelsKey, *const AVChannelLayoutKey,
     *const AVLinearPCMBitDepthKey, *const AVLinearPCMIsBigEndianKey, *const AVLinearPCMIsFloatKey, *const AVLinearPCMIsNonInterleaved,
-    *const AVEncoderAudioQualityKey, *const AVEncoderBitRateKey, *const AVEncoderBitDepthHintKey;
+    *const AVAudioFileTypeKey, *const AVEncoderAudioQualityKey, *const AVEncoderBitRateKey, *const AVEncoderBitDepthHintKey;
 extern NSNotificationName const AVAudioApplicationInputMuteStateChangeNotification;
 extern NSString *const AVAudioApplicationMuteStateKey;
 typedef NS_ENUM(NSInteger, AVAudioApplicationRecordPermission) {

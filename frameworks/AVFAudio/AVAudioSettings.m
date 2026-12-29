@@ -4,7 +4,7 @@
 
 #define KEY(name) NSString *const name = @#name;
 KEY(AVFormatIDKey) KEY(AVSampleRateKey) KEY(AVNumberOfChannelsKey) KEY(AVChannelLayoutKey) KEY(AVLinearPCMBitDepthKey)
-KEY(AVLinearPCMIsBigEndianKey) KEY(AVLinearPCMIsFloatKey) KEY(AVLinearPCMIsNonInterleaved) KEY(AVEncoderAudioQualityKey)
+KEY(AVAudioFileTypeKey) KEY(AVLinearPCMIsBigEndianKey) KEY(AVLinearPCMIsFloatKey) KEY(AVLinearPCMIsNonInterleaved) KEY(AVEncoderAudioQualityKey)
 KEY(AVEncoderBitRateKey) KEY(AVEncoderBitDepthHintKey)
 KEY(AVAudioApplicationInputMuteStateChangeNotification) KEY(AVAudioApplicationMuteStateKey)
 
