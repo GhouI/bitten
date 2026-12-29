@@ -268,7 +268,7 @@ static void put_big(struct writer *w, const Datum *key, const Datum *value) {
     }
     while (more || sent < value->size) {
         size_t space = (size_t)FREE(p) - 8, left = value->size - sent, part = space < left ? space : left;
-        if (part && space == value->size) part--;
+        if (part && part == space && !sent && part == left) part--; /* so that some space is free where a value ends with its key */
         bool last = part == left;
         place(p, (char *)value->at + sent, part, last ? END_OF_KEY_AND_VALUE : END_OF_KEY);
         sent += part;
@@ -312,6 +312,7 @@ static int write_file(struct dbm *d) {
     uint64_t maps = most_pages(d, buckets) / BITS + 1;
     if (maps >= POINTS) w->error = D_EFBIG;
     for (uint64_t i = 0; i < maps && !w->error; i++) w->h.bitmaps[i] = take(w);
+    if (!w->error && ftruncate(d->fd, 0)) w->error = dx_errno_to_darwin(errno); /* a page nothing is written to has to be empty */
 
     for (uint32_t i = d->count; i; i--) { /* backwards, so that a bucket's chain is in order */
         if (!d->records[i].key.at) continue;

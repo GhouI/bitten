@@ -19,6 +19,10 @@ int32_t AudioUnitGetProperty(AudioUnit, uint32_t, uint32_t, uint32_t, void *, ui
 int32_t AudioUnitGetParameter(AudioUnit, uint32_t, uint32_t, uint32_t, float *);
 int32_t AudioUnitSetParameter(AudioUnit, uint32_t, uint32_t, uint32_t, float, uint32_t);
 
+@interface NSSlider ()
+@property double minValue, maxValue;
+@end
+
 static const CGFloat kRow = 26, kWidth = 480, kName = 160, kValue = 70, kMargin = 10;
 
 @implementation AUGenericView {
