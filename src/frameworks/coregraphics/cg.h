@@ -250,6 +250,33 @@ void cg_write_pixel(struct cg_surface *s, size_t x, size_t row, const CGFloat in
 void cg_fill_path(const struct cg_target *t, const struct cg_path *p, bool even_odd, const struct cg_paint *paint);
 void cg_blend_pixel(const struct cg_target *t, size_t x, size_t row, const CGFloat premul[4], CGFloat coverage);
 bool cg_composite_row8(const struct cg_target *t, const struct cg_surface *layer, size_t row, size_t x0, size_t x1);
+/* n pixels of 4 bytes, the first and third of each swapped: RGBA to BGRA
+ * and back. In eights, which the compiler turns into vectors. */
+static inline void cg_swap_rb8(uint8_t *d, const uint8_t *p, size_t n) {
+    uint32_t w[8];
+    for (; n >= 8; n -= 8, d += 32, p += 32) {
+        __builtin_memcpy(w, p, 32);
+        for (int i = 0; i < 8; i++) w[i] = (w[i] & 0xFF00FF00u) | (w[i] >> 16 & 0xFFu) | (w[i] & 0xFFu) << 16;
+        __builtin_memcpy(d, w, 32);
+    }
+    for (; n; n--, d += 4, p += 4) {
+        const uint8_t r = p[0], g = p[1], b = p[2], a = p[3];
+        d[0] = b, d[1] = g, d[2] = r, d[3] = a;
+    }
+}
+/* How many of the n RGBA pixels at p, from the first on, are opaque. */
+static inline size_t cg_opaque_run8(const uint8_t *p, size_t n) {
+    size_t i = 0;
+    uint32_t w[8];
+    for (; i + 8 <= n; i += 8) {
+        uint32_t all = 0xFFFFFFFFu;
+        __builtin_memcpy(w, p + i * 4, 32);
+        for (int k = 0; k < 8; k++) all &= w[k];
+        if (all >> 24 != 255) break;
+    }
+    while (i < n && p[i * 4 + 3] == 255) i++;
+    return i;
+}
 void cg_blit_coverage8(const struct cg_target *t, const uint8_t *cov, size_t cw, size_t ch, int dst_x, int dst_row,
                        const CGFloat rgba[4]);
 struct ttf;

@@ -8,6 +8,7 @@
  * virtual key codes; Super is Command, Alt is Option. */
 #include "display.h"
 #include "dx.h"
+#include "../coregraphics/cg.h"
 
 #if __has_include(<X11/Xlib.h>)
 #include <X11/Xatom.h>
@@ -271,6 +272,7 @@ static void cut_out(struct xwin *x) {
         for (uint32_t at = 0; at < x->width;) {
             while (at < x->width && row[at] >> 24 < 128) at++;
             uint32_t from = at;
+            at += (uint32_t)cg_opaque_run8((const uint8_t *)(row + at), x->width - at);
             while (at < x->width && row[at] >> 24 >= 128) at++;
             if (at == from) continue;
             if (n == room) {
@@ -312,6 +314,12 @@ static void paint_rect(struct xwin *x, const uint8_t *patch, bool argb, bool ble
         for (uint32_t col = 0; col < rw; col++) {
             const uint8_t *p = src + col * 4;
             uint32_t a = p[3], r, g, b;
+            if (a == 255) {                       /* opaque: its own colour, however it is blended */
+                size_t n = cg_opaque_run8(p, rw - col);
+                cg_swap_rb8((uint8_t *)(out + col), p, n);
+                col += (uint32_t)n - 1;
+                continue;
+            }
             if (argb && !blended) {
                 r = p[0]; g = p[1]; b = p[2];     /* the edges, and what is cut away */
             } else if (argb) {

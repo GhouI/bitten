@@ -71,6 +71,38 @@ static inline void blend_normal8(const struct cg_format *f, uint8_t *p, const CG
     if (f->a >= 0) p[f->a] = to8(sa + p[f->a] * inv);
 }
 
+/* What blend_normal8 makes of a premultiplied 8-bit colour s over d where k
+ * is 1, in whole numbers. The exact sum is never halfway between two values
+ * (255 is odd), so both round alike; it passes 255 where s is more than its
+ * alpha. */
+static inline uint8_t over8(unsigned s, unsigned d, unsigned alpha) {
+    unsigned v = s + (d * (255 - alpha) + 127) / 255;
+    return v > 255 ? 255 : (uint8_t)v;
+}
+
+/* How many of n coverages, from the first on, are 255. */
+static inline size_t full_run8(const uint8_t *cov, size_t n) {
+    size_t i = 0;
+    uint64_t w;
+    for (; i + 8 <= n; i += 8) {
+        memcpy(&w, cov + i, 8);
+        if (w != ~0ull) break;
+    }
+    while (i < n && cov[i] == 255) i++;
+    return i;
+}
+
+/* Copies n opaque RGBA pixels into a 4-byte colour format; the byte a
+ * format without alpha does not use stays as it is. */
+static void copy_opaque8(const struct cg_format *f, uint8_t *d, const uint8_t *p, size_t n) {
+    if (f->a == 3 && f->r == 2 && f->b == 0) { cg_swap_rb8(d, p, n); return; }
+    if (f->a == 3 && f->r == 0 && f->b == 2) { memcpy(d, p, n * 4); return; }
+    for (; n; n--, d += 4, p += 4) {
+        d[f->r] = p[0], d[f->g] = p[1], d[f->b] = p[2];
+        if (f->a >= 0) d[f->a] = 255;
+    }
+}
+
 /* Composites columns [x0, x1) of row `row` of a premultiplied RGBA8
  * layer surface onto the target, source over: the sums cg_blend_pixel
  * does, without its per-pixel reads and checks. False when the target is
@@ -93,9 +125,26 @@ bool cg_composite_row8(const struct cg_target *t, const struct cg_surface *layer
     const uint8_t *src = layer->data + row * layer->row_bytes;
     uint8_t *dst = d->data + row * d->row_bytes;
     const uint8_t *cov = m ? m->data + row * m->width : NULL;
+    const bool whole = t->alpha == 1;
+    size_t full = whole && !cov ? x1 : x0;   /* columns [x, full) are wholly covered */
     for (size_t x = x0; x < x1; x++) {
         const uint8_t *p = src + x * 4;
         if (!p[3]) continue;
+        if (whole && cov && x >= full) full = x + full_run8(cov + x, x1 - x);
+        if (x < full) {
+            uint8_t *q = dst + x * 4;
+            if (p[3] == 255) {
+                size_t n = cg_opaque_run8(p, full - x);
+                copy_opaque8(f, q, p, n);
+                x += n - 1;
+                continue;
+            }
+            q[f->r] = over8(p[0], q[f->r], p[3]);
+            q[f->g] = over8(p[1], q[f->g], p[3]);
+            q[f->b] = over8(p[2], q[f->b], p[3]);
+            if (f->a >= 0) q[f->a] = over8(p[3], q[f->a], p[3]);
+            continue;
+        }
         CGFloat k = t->alpha;
         if (cov) {
             if (!cov[x]) continue;
@@ -483,6 +532,28 @@ static void scan(const struct cg_polys *polys, size_t width, size_t height, bool
 
 /* ---- filling --------------------------------------------------------------------- */
 
+/* How many of n pixels, from the first on, the shape and the clip (if any)
+ * cover fully. */
+static inline size_t solid_run(const float *cov, const uint8_t *clip, size_t n) {
+    if (clip) n = full_run8(clip, n);
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        int part = 0;
+        for (int k = 0; k < 8; k++) part |= !(cov[i + k] >= 1);
+        if (part) break;
+    }
+    while (i < n && cov[i] >= 1) i++;
+    return i;
+}
+
+/* n pixels of the same 4 bytes. */
+static void fill_solid8(uint8_t *d, const uint8_t px[4], size_t n) {
+    uint32_t w[8];
+    for (int i = 0; i < 8; i++) memcpy(&w[i], px, 4);
+    for (; n >= 8; n -= 8, d += 32) memcpy(d, w, 32);
+    memcpy(d, w, n * 4);
+}
+
 struct fill_ctx { const struct cg_target *t; const struct cg_paint *paint; };
 
 static void fill_row(void *arg, size_t row, size_t x0, size_t x1, const float *cov) {
@@ -540,7 +611,9 @@ static void fill_row(void *arg, size_t row, size_t x0, size_t x1, const float *c
         if (k <= 0) continue;
         if (k > 1) k = 1;
         if (solid && k >= 1 && (!clip || clip[x] == 255)) {
-            memcpy(line + x * 4, px, 4);
+            size_t n = solid_run(cov + (x - x0), clip ? clip + x : NULL, x1 - x);
+            fill_solid8(line + x * 4, px, n);
+            x += n - 1;
             continue;
         }
         if (direct) {

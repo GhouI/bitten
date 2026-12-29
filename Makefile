@@ -642,7 +642,7 @@ check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(T
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/staged.sh)
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/translate.sh)
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/vulkan.sh)
-	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS) check-window-order)
+	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS) check-window-order check-x11-pixels)
 
 # Each builds Mach-O files of its own and runs them.
 LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries check-heard check-sound-files check-plugins
@@ -665,6 +665,8 @@ $(LOADER_CHECKS): $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
 # Needs Xvfb, openbox, xprop, xev and xdotool; skipped without them.
 check-window-order: $(BUILD)/mrun $(BUILD)/tests/display/window_order
 	BUILD=$(BUILD) python3 tests/display/window_order.py
+check-x11-pixels: $(BUILD)/mrun $(BUILD)/tests/display/x11_pixels
+	BUILD=$(BUILD) python3 tests/display/x11_pixels.py
 
 check-dmgx:
 	python3 -m unittest discover -s tests/dmgx
