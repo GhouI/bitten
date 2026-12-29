@@ -169,6 +169,14 @@ static void d_CFArrayInsertValueAtIndex(struct cf_array *a, CFIndex index, const
 }
 DX_FN(CFArrayInsertValueAtIndex);
 
+static void d_CFArrayExchangeValuesAtIndices(struct cf_array *a, CFIndex first, CFIndex second) {
+    if (!a || !a->mutable || first < 0 || second < 0 || first >= a->count || second >= a->count) return;
+    const void *value = a->values[first];
+    a->values[first] = a->values[second];
+    a->values[second] = value;
+}
+DX_FN(CFArrayExchangeValuesAtIndices);
+
 static void d_CFArrayAppendValue(struct cf_array *a, const void *value) {
     if (a) d_CFArrayInsertValueAtIndex(a, a->count, value);
 }
@@ -545,6 +553,15 @@ static void d_CFSetGetValues(const struct cf_dict *set, const void **values) {
     d_CFDictionaryGetKeysAndValues(set, values, NULL);
 }
 DX_FN(CFSetGetValues);
+static void d_CFSetApplyFunction(const struct cf_dict *set, void (*apply)(const void *, void *), void *context) {
+    CFIndex count = d_CFDictionaryGetCount(set);
+    const void **values = count > 0 && apply ? malloc((size_t)count * sizeof *values) : NULL;
+    if (!values) return;
+    d_CFDictionaryGetKeysAndValues(set, values, NULL);
+    for (CFIndex i = 0; i < count; i++) apply(values[i], context);
+    free(values);
+}
+DX_FN(CFSetApplyFunction);
 
 /* The shared empty collections the compiler references for `@[]` and `@{}`
  * literals. The symbols are `id` variables pointing at the objects: clang

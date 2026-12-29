@@ -1,6 +1,7 @@
 #import "FoundationInternal.h"
 
 NSExceptionName const NSGenericException = @"NSGenericException";
+NSExceptionName const NSUndefinedKeyException = @"NSUnknownKeyException";
 NSExceptionName const NSRangeException = @"NSRangeException";
 NSExceptionName const NSInvalidArgumentException = @"NSInvalidArgumentException";
 NSExceptionName const NSInternalInconsistencyException = @"NSInternalInconsistencyException";

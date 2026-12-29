@@ -19,6 +19,9 @@ struct cf_url *cf_file_url(const void *allocator, const char *path, Boolean dir,
 char *cf_url_path(const struct cf_url *url, Boolean resolve);
 struct cf_url *d_CFURLCreateFromFileSystemRepresentation(const void *allocator, const uint8_t *buf, CFIndex bufLen, Boolean isDirectory);
 
+/* file_security.c */
+const void *cf_file_security(uint32_t owner, uint32_t group, uint16_t mode);
+
 /* constants.c */
 extern const struct cf_string *d_kCFErrorDescriptionKey,
     *d_kCFErrorLocalizedFailureReasonKey,
@@ -36,6 +39,7 @@ extern const struct cf_string *d_kCFErrorDescriptionKey,
     *d_kCFLocaleQuotationEndDelimiterKey,
     *d_kCFLocaleScriptCode,
     *d_kCFLocaleUsesMetricSystem,
+    *d_kCFURLFileSecurityKey,
     *d_kCFURLIsAliasFileKey,
     *d_kCFURLIsDirectoryKey,
     *d_kCFURLIsHiddenKey,
@@ -48,6 +52,7 @@ extern const struct cf_string *d_kCFErrorDescriptionKey,
     *d_kCFURLVolumeAvailableCapacityKey,
     *d_kCFURLVolumeIsEjectableKey,
     *d_kCFURLVolumeIsLocalKey,
+    *d_kCFURLVolumeIsRemovableKey,
     *d_kCFURLVolumeIsReadOnlyKey,
     *d_kCFURLVolumeLocalizedNameKey,
     *d_kCFURLVolumeNameKey,

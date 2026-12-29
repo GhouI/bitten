@@ -2,10 +2,12 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 #include "dx_objc.h"
@@ -126,6 +128,21 @@ static bool ignores_case(const char *host_path) {
     return false;
 }
 
+/* Whether the disk under a file is one with removable media: the kernel says
+ * so of the whole disk, which a partition is a directory of. */
+static bool on_removable_disk(dev_t device) {
+    char path[96], answer = '0';
+    for (int up = 0; up < 2; up++) {
+        snprintf(path, sizeof path, "/sys/dev/block/%u:%u/%sremovable", major(device), minor(device), up ? "../" : "");
+        FILE *f = fopen(path, "re");
+        if (!f) continue;
+        answer = (char)getc(f);
+        fclose(f);
+        break;
+    }
+    return answer == '1';
+}
+
 static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
                                                  const struct cf_string *key,
                                                  const void **value,
@@ -214,6 +231,10 @@ static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
             int64_t bytes = (int64_t)((total ? vfs.f_blocks : vfs.f_bavail) * vfs.f_frsize);
             result = d_CFNumberCreate(NULL, 4 /* kCFNumberSInt64Type */, &bytes);
         }
+    } else if (d_CFEqual(key, d_kCFURLVolumeIsRemovableKey)) {
+        result = d_CFRetain(on_removable_disk(st.st_dev) ? d_kCFBooleanTrue : d_kCFBooleanFalse);
+    } else if (d_CFEqual(key, d_kCFURLFileSecurityKey)) {
+        result = cf_file_security(lst.st_uid, lst.st_gid, (uint16_t)lst.st_mode);
     } else if (d_CFEqual(key, d_kCFURLVolumeSupportsCaseSensitiveNamesKey)) {
         result = d_CFRetain(ignores_case(host_path) ? d_kCFBooleanFalse : d_kCFBooleanTrue);
     } else {

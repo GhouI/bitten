@@ -315,6 +315,9 @@ public struct URL: Equatable, Hashable, Sendable {
   public mutating func appendPathComponent(_ component: String, isDirectory: Bool) {
     self = appendingPathComponent(component, isDirectory: isDirectory)
   }
+  public mutating func append<S: StringProtocol>(component: S, directoryHint: DirectoryHint = .inferFromPath) {
+    self = appending(component: component, directoryHint: directoryHint)
+  }
   public mutating func append<S: StringProtocol>(path: S, directoryHint: DirectoryHint = .inferFromPath) {
     self = appending(path: path, directoryHint: directoryHint)
   }

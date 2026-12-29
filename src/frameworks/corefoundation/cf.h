@@ -51,6 +51,7 @@ enum cf_type {
     /* CoreGraphics' patterns, functions and shadings */
     CF_CG_PATTERN, CF_CG_FUNCTION, CF_CG_SHADING,
     CF_BINARY_HEAP,
+    CF_FILE_SECURITY, CF_STRING_TOKENIZER,
     CF_TYPE_COUNT
 };
 _Static_assert(CF_TYPE_COUNT <= 96, "CF_TYPE_MAX");

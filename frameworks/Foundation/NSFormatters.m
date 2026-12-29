@@ -6,6 +6,8 @@
  * /etc/localtime's target; lists are joined the en_US way ("a, b, and c"). */
 #import <Foundation/Foundation.h>
 #include <ctype.h>
+#include <fcntl.h>
+#include <sys/fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +20,27 @@
 CFStringRef CFTimeZoneCopyLocalizedName(const void *zone, CFIndex style, CFLocaleRef locale) CF_RETURNS_RETAINED; /* CFFormatters.m */
 
 typedef struct { int32_t offset; uint8_t dst; uint8_t abbr; } TZType;
+
+/* Told when the system's zone changes: /etc/localtime, a link to the zone's
+ * file, is then replaced. Watched once something waits for it. */
+NSNotificationName const NSSystemTimeZoneDidChangeNotification = @"NSSystemTimeZoneDidChangeNotification";
+void _bn_watch_time_zone(void) {
+    static dispatch_source_t watch;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        int fd = open("/etc", O_EVTONLY | O_CLOEXEC);
+        if (fd < 0) return;
+        __block NSString *zone = [NSTimeZone systemTimeZone].name;
+        watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)fd, DISPATCH_VNODE_WRITE, dispatch_get_main_queue());
+        dispatch_source_set_event_handler(watch, ^{
+            NSString *now = [NSTimeZone systemTimeZone].name;
+            if ([now isEqualToString:zone]) return;
+            zone = now;
+            [[NSNotificationCenter defaultCenter] postNotificationName:NSSystemTimeZoneDidChangeNotification object:nil];
+        });
+        dispatch_resume(watch);
+    });
+}
 
 @implementation NSTimeZone {
     NSString *_name;

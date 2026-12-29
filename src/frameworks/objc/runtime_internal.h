@@ -48,6 +48,7 @@ Class dx_objc_class_table_get(const char *name);
 extern struct pending_category *dx_objc_pending_categories;
 void dx_objc_attach_category(Class cls, struct category *cat);
 void dx_objc_register_class(Class cls);
+void dx_objc_add_properties(struct class_rw *rw, struct property_list *pl);
 
 /* lookup.c */
 extern struct empty_cache dx_objc_empty_cache_storage;
