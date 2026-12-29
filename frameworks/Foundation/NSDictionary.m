@@ -209,7 +209,24 @@ static id freeze(id self, CFMutableDictionaryRef table) {
     [s appendString:@"\n}"];
     return s;
 }
+/* What attributesOfItemAtPath:error: gives, by name; 0, NO or nil for what
+ * is not there. */
 - (unsigned long long)fileSize { return [self[NSFileSize] unsignedLongLongValue]; }
+- (NSString *)fileType { return self[NSFileType]; }
+- (NSDate *)fileModificationDate { return self[NSFileModificationDate]; }
+- (NSDate *)fileCreationDate { return self[NSFileCreationDate]; }
+- (NSUInteger)filePosixPermissions { return [self[NSFilePosixPermissions] unsignedIntegerValue]; }
+- (NSNumber *)fileOwnerAccountID { return self[NSFileOwnerAccountID]; }
+- (NSNumber *)fileGroupOwnerAccountID { return self[NSFileGroupOwnerAccountID]; }
+- (NSString *)fileOwnerAccountName { return self[NSFileOwnerAccountName]; }
+- (NSString *)fileGroupOwnerAccountName { return self[NSFileGroupOwnerAccountName]; }
+- (NSInteger)fileSystemNumber { return [self[NSFileSystemNumber] integerValue]; }
+- (NSUInteger)fileSystemFileNumber { return [self[NSFileSystemFileNumber] unsignedIntegerValue]; }
+- (BOOL)fileExtensionHidden { return [self[@"NSFileExtensionHidden"] boolValue]; }
+- (BOOL)fileIsImmutable { return [self[NSFileImmutable] boolValue]; }
+- (BOOL)fileIsAppendOnly { return [self[NSFileAppendOnly] boolValue]; }
+- (unsigned)fileHFSCreatorCode { return [self[@"NSFileHFSCreatorCode"] unsignedIntValue]; }
+- (unsigned)fileHFSTypeCode { return [self[@"NSFileHFSTypeCode"] unsignedIntValue]; }
 @end
 
 @implementation NSMutableDictionary (Foundation)

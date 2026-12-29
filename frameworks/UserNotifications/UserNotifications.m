@@ -10,9 +10,16 @@
 #include <dispatch/dispatch.h>
 #include <stdio.h>
 
+/* Foundation has it, for Swift's UniformTypeIdentifiers as well. */
+@interface UTType : NSObject
++ (UTType *)typeWithFilenameExtension:(NSString *)extension;
+@property (readonly) NSString *identifier;
+@end
+
 NSString *const UNNotificationDefaultActionIdentifier = @"com.apple.UNNotificationDefaultActionIdentifier";
 NSString *const UNNotificationDismissActionIdentifier = @"com.apple.UNNotificationDismissActionIdentifier";
 NSString *const UNErrorDomain = @"UNErrorDomain";
+NSString *const UNNotificationAttachmentOptionsTypeHintKey = @"UNNotificationAttachmentOptionsTypeHintKey";
 
 static dispatch_queue_t background(void) { return dispatch_get_global_queue(0, 0); }
 
@@ -43,7 +50,9 @@ static dispatch_queue_t background(void) { return dispatch_get_global_queue(0, 0
     UNNotificationAttachment *a = [self new];
     a->_identifier = identifier.length ? [identifier copy] : [[NSUUID UUID] UUIDString];
     a->_URL = [URL copy];
-    a->_type = @"public.data";
+    /* what the program says it is, or else what its name does */
+    NSString *hint = options[UNNotificationAttachmentOptionsTypeHintKey];
+    a->_type = [hint copy] ?: [UTType typeWithFilenameExtension:URL.pathExtension].identifier ?: @"public.data";
     return a;
 }
 - (id)copyWithZone:(NSZone *)zone { return self; }
@@ -187,6 +196,9 @@ static dispatch_queue_t background(void) { return dispatch_get_global_queue(0, 0
 
 @implementation UNNotificationResponse
 - (id)copyWithZone:(NSZone *)zone { return self; }
+@end
+/* The answer to an action that asks for text; nobody is asked here. */
+@implementation UNTextInputNotificationResponse
 @end
 
 @implementation UNNotificationAction

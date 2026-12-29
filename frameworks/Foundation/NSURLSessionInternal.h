@@ -3,7 +3,9 @@
  * and NSURLSessionWebSocketTask.m (the kinds of tasks), NSURLRequest.m,
  * NSURLResponse.m and NSHTTPCookie.m. */
 #import <Foundation/Foundation.h>
+#import "FoundationInternal.h"
 #include "bn_http.h"
+#include <objc/runtime.h>
 
 /* The value of a header, or the header itself, its name matched without
  * regard to case (NSURLRequest.m). */
@@ -18,10 +20,42 @@ NSString *BNDefaultUserAgent(void); /* NSURLSessionDataTask.m */
 @interface NSURLSession () {
 @public
     NSURLSessionConfiguration *_configuration;
+    BOOL _usesRegisteredProtocols; /* as the shared session and NSURLConnection do */
 }
 - (void)_bn_onDelegateQueue:(void (^)(void))block;
 - (void)_bn_taskFinished:(NSURLSessionTask *)task;
 - (id)_bn_delegate;
+@end
+
+/* A program's own protocol loading a task's request (NSURLProtocol.m). */
+typedef enum {
+    BNProtocolResponse, BNProtocolData, BNProtocolRedirected, BNProtocolChallenged, BNProtocolFinished, BNProtocolFailed,
+    BNProtocolTimedOut
+} BNProtocolEventKind;
+@interface BNProtocolEvent : NSObject {
+@public
+    BNProtocolEventKind kind;
+    id object;
+    NSURLResponse *response;
+}
+@end
+@interface BNProtocolRun : NSObject <NSURLProtocolClient>
+- (instancetype)initWithClass:(Class)c task:(NSURLSessionTask *)task;
+- (void)start;
+- (void)stop;
+- (void)interrupt;
+/* The next thing the protocol said; nil once interrupted. */
+- (BNProtocolEvent *)nextWithin:(NSTimeInterval)seconds;
+- (void)answer:(NSURLAuthenticationChallenge *)challenge disposition:(NSURLSessionAuthChallengeDisposition)disposition
+    credential:(NSURLCredential *)credential;
+@end
+Class BNProtocolClassFor(NSURLSession *session, NSURLSessionTask *task);
+BOOL BNRegisteredProtocolHandles(NSURLRequest *request);
+@interface NSURLRequest (BNProtocolProperties)
+- (id)_bn_protocolProperty:(NSString *)key;
+@end
+@interface NSMutableURLRequest (BNProtocolProperties)
+- (void)_bn_setProtocolProperty:(id)value forKey:(NSString *)key;
 @end
 
 typedef void (^BNDataCompletion)(NSData *, NSURLResponse *, NSError *);
@@ -44,6 +78,7 @@ typedef void (^BNDownloadCompletion)(NSURL *, NSURLResponse *, NSError *);
     float _priority;
     BOOL _incremental, _started;
     volatile int _cancelled;
+    BNProtocolRun *_protocolRun;
     NSURL *_uploadFile;
     NSData *_uploadData;
     BNDataCompletion _dataCompletion;

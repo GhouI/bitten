@@ -99,15 +99,14 @@ static bool glyph_name(const struct ttf *f, unsigned glyph, char out[256]) {
     }
     return false;
 }
-static uint16_t d_CGFontGetGlyphWithGlyphName(const struct ct_font *f, Ref name) {
-    char want[256];
-    if (!f || !name || !CALL(Boolean, CFStringGetCString, (Ref, char *, CFIndex, uint32_t))(name, want, sizeof want, UTF8)) return 0;
+uint16_t ct_glyph_with_name(const struct ttf *f, const char *want) {
+    if (f->cff && !cff_is_cid(f->cff)) return cff_glyph_for_name(f->cff, want);
     uint32_t length = 0;
-    const uint8_t *t = ttf_table(f->face, 'p' << 24 | 'o' << 16 | 's' << 8 | 't', &length);
+    const uint8_t *t = ttf_table(f, 'p' << 24 | 'o' << 16 | 's' << 8 | 't', &length);
     if (!t || length < 32) return 0;
     unsigned mac = 0;
     while (mac < 258 && strcmp(mac_names[mac], want)) mac++;
-    if (t[1] == 1) return mac < 258 && mac < (unsigned)f->face->num_glyphs ? (uint16_t)mac : 0;
+    if (t[1] == 1) return mac < 258 && mac < (unsigned)f->num_glyphs ? (uint16_t)mac : 0;
     if (t[1] != 2 || length < 34) return 0;
     unsigned count = (unsigned)(t[32] << 8 | t[33]), index = 258;
     if (34 + 2 * count > length) return 0;
@@ -121,6 +120,11 @@ static uint16_t d_CGFontGetGlyphWithGlyphName(const struct ct_font *f, Ref name)
     for (unsigned g = 0; g < count; g++)
         if ((unsigned)(t[34 + 2 * g] << 8 | t[35 + 2 * g]) == index) return (uint16_t)g;
     return 0;
+}
+static uint16_t d_CGFontGetGlyphWithGlyphName(const struct ct_font *f, Ref name) {
+    char want[256];
+    if (!f || !name || !CALL(Boolean, CFStringGetCString, (Ref, char *, CFIndex, uint32_t))(name, want, sizeof want, UTF8)) return 0;
+    return ct_glyph_with_name(f->face, want);
 }
 DX_FN(CGFontGetGlyphWithGlyphName);
 DX_EXPORT("_CTFontGetGlyphWithName", d_CGFontGetGlyphWithGlyphName);

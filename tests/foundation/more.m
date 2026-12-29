@@ -122,6 +122,11 @@ int main(int argc, char **argv) {
         CHECK([back isEqualToString:@"línea uno\nline two\n"]);
         NSDictionary *attrs = [fm attributesOfItemAtPath:file error:&err];
         CHECK([attrs[NSFileSize] intValue] == 20 && [attrs[NSFileType] isEqualToString:NSFileTypeRegular]);
+        CHECK(attrs.fileSize == 20 && [attrs.fileType isEqualToString:NSFileTypeRegular] && attrs.fileOwnerAccountID.unsignedIntValue == getuid());
+        CHECK(attrs.fileOwnerAccountName.length && attrs.fileGroupOwnerAccountName.length && attrs.fileSystemFileNumber != 0);
+        CHECK([attrs.fileModificationDate isEqual:attrs[NSFileModificationDate]] && attrs.fileCreationDate);
+        CHECK((attrs.filePosixPermissions & 0600) == 0600 && !attrs.fileIsImmutable && !attrs.fileIsAppendOnly && !attrs.fileExtensionHidden);
+        CHECK(!@{}.fileType && !@{}.fileSize && !@{}.fileOwnerAccountID);
         CHECK([fm copyItemAtPath:[dir stringByAppendingPathComponent:@"a"] toPath:[dir stringByAppendingPathComponent:@"copy"] error:&err]);
         CHECK([[fm subpathsOfDirectoryAtPath:dir error:&err] isEqualToArray:@[@"a", @"a/b", @"a/note.txt", @"copy", @"copy/b", @"copy/note.txt"]]);
         CHECK([fm moveItemAtPath:[dir stringByAppendingPathComponent:@"copy/note.txt"] toPath:[dir stringByAppendingPathComponent:@"moved.txt"] error:&err]);

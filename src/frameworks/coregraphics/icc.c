@@ -148,6 +148,19 @@ static struct cg_colorspace *d_CGColorSpaceCreateWithICCData(const struct cf_dat
 DX_FN(CGColorSpaceCreateWithICCData);
 DX_EXPORT("_CGColorSpaceCreateWithICCProfile", d_CGColorSpaceCreateWithICCData);
 
+/* The profile's space if it has as many components as the caller counts, or
+ * the alternate one. */
+static struct cg_colorspace *d_CGColorSpaceCreateICCBased(size_t components, const CGFloat *range, const struct cg_provider *profile,
+                                                          struct cg_colorspace *alternate) {
+    struct cf_data *data = profile ? d_CFDataCreate(NULL, profile->bytes, (CFIndex)profile->length) : NULL;
+    struct cg_colorspace *s = data ? d_CGColorSpaceCreateWithICCData(data) : NULL;
+    cg_release(data);
+    if (s && (size_t)s->components == components) return s;
+    cg_release(s);
+    return alternate && (size_t)alternate->components == components ? cg_retain(alternate) : NULL;
+}
+DX_FN(CGColorSpaceCreateICCBased);
+
 /* What recreates the space: its name, or its profile. */
 static const void *d_CGColorSpaceCopyPropertyList(const struct cg_colorspace *s) {
     if (!s) return NULL;

@@ -1,57 +1,56 @@
-/* CAMetalDisplayLink: a display link that brings the Metal layer's next
- * drawable with each tick, for its delegate to draw into. */
-#import "CALayerInternal.h"
+/* CAMetalDisplayLink: a display link that has each frame's drawable ready. */
+#import <QuartzCore/QuartzCore.h>
 
-@implementation CAMetalDisplayLinkUpdate {
-  @package
-    id _drawable;
-    CFTimeInterval _target, _shown;
+@interface CAMetalDisplayLinkUpdate ()
+- (instancetype)initWithDrawable:(id)drawable target:(CFTimeInterval)target presentation:(CFTimeInterval)presentation;
+@end
+@implementation CAMetalDisplayLinkUpdate
+- (instancetype)initWithDrawable:(id)drawable target:(CFTimeInterval)target presentation:(CFTimeInterval)presentation {
+    if ((self = [super init])) {
+        _drawable = drawable;
+        _targetTimestamp = target;
+        _targetPresentationTimestamp = presentation;
+    }
+    return self;
 }
-- (id)drawable { return _drawable; }
-- (CFTimeInterval)targetTimestamp { return _target; }
-- (CFTimeInterval)targetPresentationTimestamp { return _shown; }
 @end
 
 @implementation CAMetalDisplayLink {
     CAMetalLayer *_layer;
-    CADisplayLink *_link;
-    __weak id<CAMetalDisplayLinkDelegate> _delegate;
+    CADisplayLink *_ticks;
+    id _running; /* itself, while a run loop has it */
 }
-@synthesize preferredFrameLatency = _preferredFrameLatency;
 - (instancetype)initWithMetalLayer:(CAMetalLayer *)layer {
-    if (!(self = [super init])) return nil;
-    _layer = layer;
-    _preferredFrameLatency = 2;
-    _link = [CADisplayLink _bn_displayLinkWithTarget:self selector:@selector(_bn_tick:)];
+    if ((self = [super init])) {
+        _layer = layer;
+        _preferredFrameLatency = 2;
+        _ticks = [CADisplayLink _bn_displayLinkWithTarget:self selector:@selector(_bn_tick:)];
+    }
     return self;
 }
-- (id<CAMetalDisplayLinkDelegate>)delegate { return _delegate; }
-- (void)setDelegate:(id<CAMetalDisplayLinkDelegate>)d { _delegate = d; }
-- (BOOL)isPaused { return _link.isPaused; }
-- (void)setPaused:(BOOL)b { _link.paused = b; }
-- (CAFrameRateRange)preferredFrameRateRange { return _link.preferredFrameRateRange; }
-- (void)setPreferredFrameRateRange:(CAFrameRateRange)r { _link.preferredFrameRateRange = r; }
-- (void)addToRunLoop:(NSRunLoop *)loop forMode:(NSRunLoopMode)mode {
-    [_link addToRunLoop:loop forMode:mode];
-    /* the run loop keeps the link, as macOS's does, until it is invalidated */
-    objc_setAssociatedObject(_link, @selector(addToRunLoop:forMode:), self, OBJC_ASSOCIATION_RETAIN);
+/* A frame passes when every drawable is still in use. */
+- (void)_bn_tick:(CADisplayLink *)ticks {
+    id<CAMetalDisplayLinkDelegate> delegate = self.delegate;
+    id drawable = delegate ? [_layer nextDrawable] : nil;
+    if (!drawable) return;
+    CFTimeInterval target = _ticks.targetTimestamp, frames = _preferredFrameLatency > 1 ? _preferredFrameLatency - 1 : 0;
+    [delegate metalDisplayLink:self needsUpdate:[[CAMetalDisplayLinkUpdate alloc] initWithDrawable:drawable target:target
+                                                                                      presentation:target + frames * _ticks.duration]];
 }
-- (void)removeFromRunLoop:(NSRunLoop *)loop forMode:(NSRunLoopMode)mode {
-    [_link removeFromRunLoop:loop forMode:mode];
-    objc_setAssociatedObject(_link, @selector(addToRunLoop:forMode:), nil, OBJC_ASSOCIATION_RETAIN);
+- (void)addToRunLoop:(NSRunLoop *)runloop forMode:(NSRunLoopMode)mode {
+    _running = self;
+    [_ticks addToRunLoop:runloop forMode:mode];
+}
+- (void)removeFromRunLoop:(NSRunLoop *)runloop forMode:(NSRunLoopMode)mode {
+    [_ticks removeFromRunLoop:runloop forMode:mode];
+    _running = nil;
 }
 - (void)invalidate {
-    [_link invalidate];
-    objc_setAssociatedObject(_link, @selector(addToRunLoop:forMode:), nil, OBJC_ASSOCIATION_RETAIN);
+    [_ticks invalidate];
+    _running = nil;
 }
-- (void)_bn_tick:(CADisplayLink *)link {
-    id<CAMetalDisplayLinkDelegate> d = _delegate;
-    id drawable = d ? [_layer nextDrawable] : nil;
-    if (!drawable) return;
-    CAMetalDisplayLinkUpdate *u = [CAMetalDisplayLinkUpdate new];
-    u->_drawable = drawable;
-    u->_target = link.targetTimestamp;
-    u->_shown = link.timestamp + link.duration * MAX(1, _preferredFrameLatency);
-    [d metalDisplayLink:self needsUpdate:u];
-}
+- (BOOL)isPaused { return _ticks.isPaused; }
+- (void)setPaused:(BOOL)paused { _ticks.paused = paused; }
+- (CAFrameRateRange)preferredFrameRateRange { return _ticks.preferredFrameRateRange; }
+- (void)setPreferredFrameRateRange:(CAFrameRateRange)range { _ticks.preferredFrameRateRange = range; }
 @end

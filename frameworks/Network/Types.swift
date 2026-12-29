@@ -516,6 +516,9 @@ public final class NWParameters: CustomDebugStringConvertible {
   public func copy() -> NWParameters {
     let p = datagram ? NWParameters(dtls: wantsTLS ? NWProtocolTLS.Options() : nil)
                      : NWParameters(tls: wantsTLS ? NWProtocolTLS.Options() : nil)
+    p.defaultProtocolStack.applicationProtocols = defaultProtocolStack.applicationProtocols
+    p.defaultProtocolStack.transportProtocol = defaultProtocolStack.transportProtocol
+    p.defaultProtocolStack.internetProtocol = defaultProtocolStack.internetProtocol
     p.requiredLocalEndpoint = requiredLocalEndpoint
     p.requiredInterface = requiredInterface
     p.allowLocalEndpointReuse = allowLocalEndpointReuse
@@ -526,6 +529,10 @@ public final class NWParameters: CustomDebugStringConvertible {
   public var debugDescription: String { return datagram ? "udp" : (wantsTLS ? "tls" : "tcp") }
 
   var tcpOptions: NWProtocolTCP.Options? { return defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options }
+
+  var webSocketOptions: NWProtocolWebSocket.Options? {
+    return defaultProtocolStack.applicationProtocols.lazy.compactMap { $0 as? NWProtocolWebSocket.Options }.first
+  }
 
   var ipVersion: NWProtocolIP.Options.Version {
     return (defaultProtocolStack.internetProtocol as? NWProtocolIP.Options)?.version ?? .any

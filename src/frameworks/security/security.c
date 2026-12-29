@@ -65,6 +65,27 @@
     X(kSecUseKeychain, "u_Keychain") \
     X(kSecValueRef, "v_Ref") \
     X(kSecValuePersistentRef, "v_PersistentRef") \
+    X(kSecAttrSubject, "subj") \
+    X(kSecAttrIssuer, "issr") \
+    X(kSecAttrSerialNumber, "slnr") \
+    X(kSecAttrSubjectKeyID, "skid") \
+    X(kSecAttrPublicKeyHash, "pkhh") \
+    X(kSecAttrEffectiveKeySize, "esiz") \
+    X(kSecAttrCanDerive, "drve") \
+    X(kSecAttrCanVerify, "vrfy") \
+    X(kSecMatchPolicy, "m_Policy") \
+    X(kSecMatchTrustedOnly, "m_TrustedOnly") \
+    X(kSecUseAuthenticationContext, "u_AuthCtx") \
+    X(kSecUseAuthenticationUIAllow, "u_AuthUIA") \
+    X(kSecUseOperationPrompt, "u_OpPrompt") \
+    X(kSecPolicyClient, "SecPolicyClient") \
+    X(kSecImportExportKeychain, "keychain") \
+    X(kSecImportToMemoryOnly, "memory") \
+    X(kSecImportItemLabel, "label") \
+    X(kSecImportItemKeyID, "keyid") \
+    X(kSecImportItemTrust, "trust") \
+    X(kSecImportItemCertChain, "chain") \
+    X(kSecImportItemIdentity, "identity") \
     X(kSecAttrProtocolFTPProxy, "ftpx") \
     X(kSecAttrProtocolHTTPProxy, "htpx") \
     X(kSecAttrProtocolHTTPSProxy, "htsx") \
@@ -105,6 +126,7 @@ __attribute__((constructor)) static void security_constants_init(void) {
 static void certificate_destroy(void *object) {
     struct sec_certificate *cert = object;
     d_CFRelease(cert->der);
+    d_CFRelease(cert->label);
 }
 static Boolean certificate_equal(const void *left, const void *right) {
     const struct sec_certificate *a = left, *b = right;
@@ -187,10 +209,11 @@ static struct sec_policy *d_SecPolicyCreateBasicX509(void) {
 DX_FN(SecPolicyCreateBasicX509);
 static struct cf_dict *d_SecPolicyCopyProperties(const struct sec_policy *policy) {
     if (!policy) return NULL;
-    const void *keys[] = {d_kSecPolicyOid, d_kSecPolicyName};
-    const void *values[] = {policy->basic ? d_kSecPolicyAppleX509Basic : d_kSecPolicyAppleSSL, policy->hostname};
-    return d_CFDictionaryCreate(NULL, keys, values, policy->hostname ? 2 : 1, &d_kCFTypeDictionaryKeyCallBacks,
-                                &d_kCFTypeDictionaryValueCallBacks);
+    struct cf_dict *properties = sec_dict();
+    d_CFDictionarySetValue(properties, d_kSecPolicyOid, policy->basic ? d_kSecPolicyAppleX509Basic : d_kSecPolicyAppleSSL);
+    if (policy->hostname) d_CFDictionarySetValue(properties, d_kSecPolicyName, policy->hostname);
+    if (!policy->basic && !policy->server) d_CFDictionarySetValue(properties, d_kSecPolicyClient, d_kCFBooleanTrue);
+    return properties;
 }
 DX_FN(SecPolicyCopyProperties);
 
@@ -224,66 +247,12 @@ void security_error(struct cf_error **out, CFIndex code, const char *message) {
     d_CFRelease(info);
 }
 
-/* The keychain is Foundation's (Keychain.m); a program without Foundation
- * has an empty one. */
-static int32_t d_SecItemCopyMatching(const struct cf_dict *query, const void **out) {
-    int32_t (*find)(const struct cf_dict *, const void **) = dx_global_lookup("__BNSecItemCopyMatching");
-    if (find && query) return find(query, out);
-    if (out) *out = NULL;
-    return SEC_ITEM_NOT_FOUND;
-}
-DX_FN(SecItemCopyMatching);
-static int32_t d_SecItemDelete(const struct cf_dict *query) {
-    int32_t (*delete)(const struct cf_dict *) = dx_global_lookup("__BNSecItemDelete");
-    return delete && query ? delete(query) : SEC_ITEM_NOT_FOUND;
-}
-DX_FN(SecItemDelete);
-static int32_t d_SecItemAdd(const struct cf_dict *item, const void **result) {
-    int32_t (*add)(const struct cf_dict *, const void **) = dx_global_lookup("__BNSecItemAdd");
-    if (add && item) return add(item, result);
-    if (result) *result = NULL;
-    return SEC_UNIMPLEMENTED;
-}
-DX_FN(SecItemAdd);
-static int32_t d_SecItemUpdate(const struct cf_dict *query, const struct cf_dict *change) {
-    int32_t (*update)(const struct cf_dict *, const struct cf_dict *) = dx_global_lookup("__BNSecItemUpdate");
-    return update && query ? update(query, change) : SEC_ITEM_NOT_FOUND;
-}
-DX_FN(SecItemUpdate);
-
 static int32_t d_SecRequirementCopyString(const void *req, uint32_t flags, const struct cf_string **text) {
     (void)req; (void)flags;
     if (text) *text = d___CFStringMakeConstantString("");
     return 0;
 }
 DX_FN(SecRequirementCopyString);
-
-static int32_t d_SecPKCS12Import(const struct cf_data *data, const struct cf_dict *options,
-                                 struct cf_array **out) {
-    if (out) *out = NULL;
-    return SEC_UNIMPLEMENTED;
-}
-DX_FN(SecPKCS12Import);
-
-static int32_t d_SecIdentityCopyCertificate(const void *identity, struct sec_certificate **out) {
-    if (out) *out = NULL;
-    return SEC_PARAM;
-}
-DX_FN(SecIdentityCopyCertificate);
-
-static int32_t d_SecIdentityCopyPrivateKey(const void *identity, void **out) {
-    if (out) *out = NULL;
-    return SEC_PARAM;
-}
-DX_FN(SecIdentityCopyPrivateKey);
-
-static struct cf_data *d_SecKeyCreateSignature(const void *key, const struct cf_string *algorithm,
-                                               const struct cf_data *data, struct cf_error **error) {
-    algorithm = CF_STR(algorithm);
-    security_error(error, SEC_UNIMPLEMENTED, "Key signatures are not implemented in bitten.");
-    return NULL;
-}
-DX_FN(SecKeyCreateSignature);
 
 static struct cf_string *d_SecCopyErrorMessageString(int32_t status, void *reserved) {
     const char *message;

@@ -597,7 +597,9 @@ static void draw_run(const struct ct_run *r, CFRange range, void *ctx, CGAffineT
         if (r->color) CALL(void, CGContextSetFillColorWithColor, (void *, Ref))(ctx, r->color);
         else CALL(void, CGContextSetRGBFillColor, (void *, CGFloat, CGFloat, CGFloat, CGFloat))(ctx, 0, 0, 0, 1);
     }
-    cg_context_fill_path(ctx, p);
+    CGAffineTransform em = cg_concat((CGAffineTransform){r->font->size, 0, 0, r->font->size, 0, 0}, r->font->matrix);
+    if (!cg_pdf_glyphs(ctx, r->font->face, em, r->glyphs + range.location, r->positions + range.location, (size_t)range.length, tm))
+        cg_context_fill_path(ctx, p);
     CALL(void, CGContextRestoreGState, (void *))(ctx);
     cg_release(p);
 }

@@ -368,7 +368,7 @@ struct CVTimeStamp;
 
 @class CAMetalDisplayLink;
 @interface CAMetalDisplayLinkUpdate : NSObject
-@property (readonly) id drawable; /* id<CAMetalDrawable> */
+@property (readonly) id drawable; /* an id<CAMetalDrawable> */
 @property (readonly) CFTimeInterval targetTimestamp, targetPresentationTimestamp;
 @end
 @protocol CAMetalDisplayLinkDelegate <NSObject>

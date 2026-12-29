@@ -56,10 +56,35 @@ NSString *const NSURLAuthenticationMethodClientCertificate = @"NSURLAuthenticati
 - (id)serverTrust { return nil; }
 @end
 
-@implementation NSURLAuthenticationChallenge
-- (NSURLProtectionSpace *)protectionSpace { return nil; }
-- (NSURLCredential *)proposedCredential { return nil; }
-- (NSInteger)previousFailureCount { return 0; }
-- (NSURLResponse *)failureResponse { return nil; }
-- (NSError *)error { return nil; }
+@implementation NSURLAuthenticationChallenge {
+    NSURLProtectionSpace *_space;
+    NSURLCredential *_proposed;
+    NSInteger _failures;
+    NSURLResponse *_failureResponse;
+    NSError *_error;
+    id<NSURLAuthenticationChallengeSender> _sender;
+}
+- (instancetype)initWithProtectionSpace:(NSURLProtectionSpace *)space proposedCredential:(NSURLCredential *)credential
+                   previousFailureCount:(NSInteger)count failureResponse:(NSURLResponse *)response error:(NSError *)error
+                                 sender:(id<NSURLAuthenticationChallengeSender>)sender {
+    if ((self = [super init])) {
+        _space = space;
+        _proposed = credential;
+        _failures = count;
+        _failureResponse = response;
+        _error = error;
+        _sender = sender;
+    }
+    return self;
+}
+- (instancetype)initWithAuthenticationChallenge:(NSURLAuthenticationChallenge *)c sender:(id<NSURLAuthenticationChallengeSender>)sender {
+    return [self initWithProtectionSpace:c.protectionSpace proposedCredential:c.proposedCredential
+                    previousFailureCount:c.previousFailureCount failureResponse:c.failureResponse error:c.error sender:sender];
+}
+- (NSURLProtectionSpace *)protectionSpace { return _space; }
+- (NSURLCredential *)proposedCredential { return _proposed; }
+- (NSInteger)previousFailureCount { return _failures; }
+- (NSURLResponse *)failureResponse { return _failureResponse; }
+- (NSError *)error { return _error; }
+- (id<NSURLAuthenticationChallengeSender>)sender { return _sender; }
 @end

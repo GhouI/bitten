@@ -12,36 +12,19 @@
 typedef NSString *CIImageOption NS_TYPED_ENUM;
 typedef NSString *CIContextOption NS_TYPED_ENUM;
 extern CIImageOption const kCIImageColorSpace;
-extern CIContextOption const kCIContextCacheIntermediates, kCIContextWorkingColorSpace, kCIContextOutputColorSpace,
-    kCIContextUseSoftwareRenderer;
-/* what a filter's attributes say of it and of each input */
-extern NSString *const kCIAttributeFilterName, *const kCIAttributeFilterCategories, *const kCIAttributeClass, *const kCIAttributeType,
-    *const kCIAttributeDefault, *const kCIAttributeSliderMin, *const kCIAttributeSliderMax, *const kCIAttributeTypeScalar;
-extern NSString *const kCICategoryGenerator, *const kCICategoryColorEffect, *const kCICategoryColorAdjustment,
-    *const kCICategoryCompositeOperation, *const kCICategoryBuiltIn;
-/* the byte orders of pixels in memory */
-typedef int CIFormat;
-extern CIFormat kCIFormatARGB8, kCIFormatBGRA8, kCIFormatRGBA8;
+extern CIContextOption const kCIContextCacheIntermediates, kCIContextWorkingColorSpace, kCIContextUseSoftwareRenderer;
 extern NSString *const kCIInputImageKey, *const kCIInputBackgroundImageKey, *const kCIInputColorKey,
     *const kCIInputIntensityKey, *const kCIInputSaturationKey, *const kCIInputBrightnessKey,
     *const kCIInputContrastKey, *const kCIOutputImageKey;
 
-@interface CIColor : NSObject <NSCopying>
-+ (instancetype)colorWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a;
-+ (instancetype)colorWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b;
-+ (instancetype)colorWithCGColor:(CGColorRef)c;
-+ (instancetype)colorWithString:(NSString *)representation;
-- (instancetype)initWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a;
-- (instancetype)initWithCGColor:(CGColorRef)c;
-/* AppKit's: from an NSColor */
-- (nullable instancetype)initWithColor:(id)color;
-@property (readonly) CGFloat red, green, blue, alpha;
-@property (readonly) size_t numberOfComponents;
-@property (readonly) NSString *stringRepresentation;
-@property (class, readonly) CIColor *blackColor, *whiteColor, *clearColor, *grayColor, *redColor, *greenColor, *blueColor;
-@end
+extern CIContextOption const kCIContextOutputColorSpace;
+extern NSString *const kCIAttributeClass, *const kCIAttributeDefault, *const kCIAttributeSliderMin, *const kCIAttributeSliderMax,
+    *const kCIAttributeType, *const kCICategoryGenerator;
+typedef int CIFormat;
+extern CIFormat kCIFormatARGB8, kCIFormatRGBA8, kCIFormatBGRA8;
 
-@interface CIVector : NSObject <NSCopying, NSSecureCoding>
+/* Some numbers: a point, a rectangle, a row of a colour matrix. */
+@interface CIVector : NSObject <NSCopying>
 + (instancetype)vectorWithValues:(const CGFloat *)values count:(size_t)count;
 + (instancetype)vectorWithX:(CGFloat)x;
 + (instancetype)vectorWithX:(CGFloat)x Y:(CGFloat)y;
@@ -51,7 +34,7 @@ extern NSString *const kCIInputImageKey, *const kCIInputBackgroundImageKey, *con
 + (instancetype)vectorWithCGRect:(CGRect)r;
 + (instancetype)vectorWithCGAffineTransform:(CGAffineTransform)t;
 + (instancetype)vectorWithString:(NSString *)representation;
-- (instancetype)initWithValues:(nullable const CGFloat *)values count:(size_t)count;
+- (instancetype)initWithValues:(const CGFloat *)values count:(size_t)count;
 - (instancetype)initWithX:(CGFloat)x;
 - (instancetype)initWithX:(CGFloat)x Y:(CGFloat)y;
 - (instancetype)initWithX:(CGFloat)x Y:(CGFloat)y Z:(CGFloat)z;
@@ -69,6 +52,30 @@ extern NSString *const kCIInputImageKey, *const kCIInputBackgroundImageKey, *con
 @property (readonly) NSString *stringRepresentation;
 @end
 
+extern NSString *const CIDetectorTypeFace, *const CIDetectorTypeText;
+extern NSString *const CIDetectorAccuracy, *const CIDetectorAccuracyLow, *const CIDetectorAccuracyHigh;
+@class CIContext, CIImage;
+/* Finds things in pictures; there is no detector here, so none is made. */
+@interface CIDetector : NSObject
++ (nullable CIDetector *)detectorOfType:(NSString *)type context:(nullable CIContext *)context options:(nullable NSDictionary<NSString *, id> *)options;
+- (NSArray *)featuresInImage:(CIImage *)image;
+- (NSArray *)featuresInImage:(CIImage *)image options:(nullable NSDictionary<NSString *, id> *)options;
+@end
+
+@interface CIColor : NSObject <NSCopying>
++ (instancetype)colorWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a;
++ (instancetype)colorWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b;
++ (instancetype)colorWithCGColor:(CGColorRef)c;
+- (instancetype)initWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a;
+- (instancetype)initWithCGColor:(CGColorRef)c;
+/* AppKit's: from an NSColor */
+- (nullable instancetype)initWithColor:(id)color;
+@property (readonly) CGFloat red, green, blue, alpha;
+@property (readonly) size_t numberOfComponents;
+@property (readonly) NSString *stringRepresentation;
+@property (class, readonly) CIColor *blackColor, *whiteColor, *clearColor, *grayColor, *redColor, *greenColor, *blueColor;
+@end
+
 @interface CIImage : NSObject <NSCopying>
 + (instancetype)imageWithCGImage:(CGImageRef)image;
 + (instancetype)imageWithCGImage:(CGImageRef)image options:(nullable NSDictionary<CIImageOption, id> *)options;
@@ -77,7 +84,7 @@ extern NSString *const kCIInputImageKey, *const kCIInputBackgroundImageKey, *con
 - (instancetype)initWithCGImage:(CGImageRef)image;
 - (instancetype)initWithCGImage:(CGImageRef)image options:(nullable NSDictionary<CIImageOption, id> *)options;
 - (instancetype)initWithColor:(CIColor *)color;
-/* premultiplied pixels in memory, rows top to bottom */
+/* from premultiplied pixels, the first row the top one */
 + (instancetype)imageWithBitmapData:(NSData *)data bytesPerRow:(size_t)bytesPerRow size:(CGSize)size format:(CIFormat)format
                          colorSpace:(nullable CGColorSpaceRef)colorSpace;
 - (instancetype)initWithBitmapData:(NSData *)data bytesPerRow:(size_t)bytesPerRow size:(CGSize)size format:(CIFormat)format
@@ -98,6 +105,7 @@ extern NSString *const kCIInputImageKey, *const kCIInputBackgroundImageKey, *con
 + (nullable CIFilter *)filterWithName:(NSString *)name;
 + (nullable CIFilter *)filterWithName:(NSString *)name withInputParameters:(nullable NSDictionary<NSString *, id> *)params;
 + (NSArray<NSString *> *)filterNamesInCategory:(nullable NSString *)category;
+/* those in every one of the categories */
 + (NSArray<NSString *> *)filterNamesInCategories:(nullable NSArray<NSString *> *)categories;
 @property (readonly) NSString *name;
 @property (readonly, nullable) CIImage *outputImage;
@@ -116,25 +124,11 @@ extern NSString *const kCIInputImageKey, *const kCIInputBackgroundImageKey, *con
 + (instancetype)context;
 + (instancetype)contextWithOptions:(nullable NSDictionary<CIContextOption, id> *)options;
 + (instancetype)contextWithCGContext:(CGContextRef)ctx options:(nullable NSDictionary<CIContextOption, id> *)options;
-/* a CGLContextObj and CGLPixelFormatObj; rendering stays on the CPU */
-+ (instancetype)contextWithCGLContext:(nullable void *)context pixelFormat:(nullable void *)format
-                           colorSpace:(nullable CGColorSpaceRef)space options:(nullable NSDictionary<CIContextOption, id> *)options;
 + (instancetype)contextWithMTLDevice:(id)device;
 + (instancetype)contextWithMTLDevice:(id)device options:(nullable NSDictionary<CIContextOption, id> *)options;
 - (instancetype)initWithOptions:(nullable NSDictionary<CIContextOption, id> *)options;
 - (nullable CGImageRef)createCGImage:(CIImage *)image fromRect:(CGRect)rect CF_RETURNS_RETAINED;
 - (void)drawImage:(CIImage *)image inRect:(CGRect)inRect fromRect:(CGRect)fromRect;
-- (void)render:(CIImage *)image toBitmap:(void *)data rowBytes:(ptrdiff_t)rowBytes bounds:(CGRect)bounds format:(CIFormat)format
-    colorSpace:(nullable CGColorSpaceRef)colorSpace;
-@end
-
-extern NSString *const CIDetectorTypeFace, *const CIDetectorTypeText, *const CIDetectorAccuracy, *const CIDetectorAccuracyLow,
-    *const CIDetectorAccuracyHigh;
-@interface CIDetector : NSObject
-+ (nullable CIDetector *)detectorOfType:(NSString *)type context:(nullable CIContext *)context
-                                options:(nullable NSDictionary<NSString *, id> *)options;
-- (NSArray *)featuresInImage:(CIImage *)image;
-- (NSArray *)featuresInImage:(CIImage *)image options:(nullable NSDictionary<NSString *, id> *)options;
 @end
 
 #pragma clang assume_nonnull end

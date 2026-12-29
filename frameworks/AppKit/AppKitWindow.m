@@ -222,6 +222,8 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
     if (!objc_getAssociatedObject(self, &kShown)) {
         objc_setAssociatedObject(self, &kShown, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         NSView *first = self.firstResponder == self ? self.initialFirstResponder : nil;
+        /* With none set, a content view that takes the keyboard. */
+        if (self.firstResponder == self && !first && self.contentView.acceptsFirstResponder) first = self.contentView;
         if (first) [self makeFirstResponder:first];
     }
     [self _bn_occlusionChanged];

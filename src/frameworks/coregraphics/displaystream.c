@@ -26,6 +26,19 @@ static void *d_CGDisplayStreamCreateWithDispatchQueue(uint32_t display, size_t w
     return NULL;
 }
 DX_FN(CGDisplayStreamCreateWithDispatchQueue);
+static void *d_CGDisplayStreamCreate(uint32_t display, size_t width, size_t height, int32_t format, const void *properties,
+                                     const void *handler) {
+    return NULL;
+}
+DX_FN(CGDisplayStreamCreate);
+static void *d_CGDisplayStreamGetRunLoopSource(void *stream) { return NULL; }
+DX_FN(CGDisplayStreamGetRunLoopSource);
+/* What changed in a frame; without a stream there is no frame to ask about. */
+static const void *d_CGDisplayStreamUpdateGetRects(const void *update, int32_t which, size_t *count) {
+    if (count) *count = 0;
+    return NULL;
+}
+DX_FN(CGDisplayStreamUpdateGetRects);
 static int32_t d_CGDisplayStreamStart(void *stream) { return 1001; /* kCGErrorIllegalArgument */ }
 DX_FN(CGDisplayStreamStart);
 static int32_t d_CGDisplayStreamStop(void *stream) { return 1001; }

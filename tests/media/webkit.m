@@ -98,6 +98,16 @@ int main(void) {
         CHECK([old._bn_text isEqualToString:@"Hello\nthere"]);
         CHECK(spin(^{ return (BOOL)(legacy.loaded == 1); }));
         [old stopLoading:nil];
+
+        CHECK(WKContentWorld.pageWorld == WKContentWorld.pageWorld && WKContentWorld.pageWorld != WKContentWorld.defaultClientWorld);
+        CHECK(!WKContentWorld.pageWorld.name && [WKContentWorld worldWithName:@"mine"] == [WKContentWorld worldWithName:@"mine"]);
+        CHECK([[WKContentWorld worldWithName:@"mine"].name isEqualToString:@"mine"]);
+        CHECK(config.websiteDataStore == WKWebsiteDataStore.defaultDataStore && config.websiteDataStore.persistent);
+        config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+        CHECK(!config.websiteDataStore.persistent && ((WKWebViewConfiguration *)[config copy]).websiteDataStore == config.websiteDataStore);
+        __block NSArray *kept = nil;
+        [config.websiteDataStore fetchDataRecordsOfTypes:WKWebsiteDataStore.allWebsiteDataTypes completionHandler:^(NSArray *records) { kept = records; }];
+        CHECK(!kept && spin(^{ return (BOOL)(kept != nil); }) && kept.count == 0);
     }
     printf("webkit ok\n");
     return 0;

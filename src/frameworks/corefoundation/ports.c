@@ -1,19 +1,8 @@
-/* CFMachPort and CFMessagePort. No other process is reachable through a
+/* CFMessagePort (CFMachPort is in coregraphics/eventtap.c). No other process is reachable through a
  * message port. */
 #define _GNU_SOURCE
 
 #include "cf_internal.h"
-
-static void d_CFMachPortInvalidate(void *port) { (void)port; }
-DX_FN(CFMachPortInvalidate);
-static Boolean d_CFMachPortIsValid(void *port) { return port != NULL; }
-DX_FN(CFMachPortIsValid);
-static void *d_CFMachPortCreateRunLoopSource(const void *allocator, void *port, CFIndex order) {
-    if (!port) return NULL;
-    void *(*fn)(const void *, CFIndex, void *) = (void *(*)(const void *, CFIndex, void *))dx_global_lookup("_CFRunLoopSourceCreate");
-    return fn ? fn(allocator, order, NULL) : NULL;
-}
-DX_FN(CFMachPortCreateRunLoopSource);
 
 static void *d_CFMessagePortCreateLocal(const void *allocator, const struct cf_string *name,
                                         void *callout, void *context, Boolean *shouldFreeInfo) {
@@ -29,7 +18,9 @@ static void *d_CFMessagePortCreateRemote(const void *allocator, const struct cf_
 }
 DX_FN(CFMessagePortCreateRemote);
 static void *d_CFMessagePortCreateRunLoopSource(const void *allocator, void *local, CFIndex order) {
-    return d_CFMachPortCreateRunLoopSource(allocator, local, order);
+    if (!local) return NULL;
+    void *(*create)(const void *, CFIndex, void *) = dx_global_lookup("_CFRunLoopSourceCreate");
+    return create ? create(allocator, order, NULL) : NULL;
 }
 DX_FN(CFMessagePortCreateRunLoopSource);
 static void d_CFMessagePortInvalidate(void *ms) { (void)ms; }

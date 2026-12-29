@@ -29,6 +29,7 @@ NSString *BNHeaderKey(NSDictionary *h, NSString *name) {
     NSString *_HTTPMethod;
     NSMutableDictionary<NSString *, NSString *> *_headers;
     NSData *_HTTPBody;
+    NSMutableDictionary<NSString *, id> *_protocolProperties;
     BOOL _allowsCellular, _allowsExpensive, _allowsConstrained, _http3, _dnssec, _cookies, _pipelining;
 }
 + (instancetype)requestWithURL:(NSURL *)u { return [[self alloc] initWithURL:u]; }
@@ -58,6 +59,7 @@ NSString *BNHeaderKey(NSDictionary *h, NSString *name) {
     r->_HTTPMethod = _HTTPMethod;
     r->_headers = [NSMutableDictionary dictionaryWithDictionary:_headers];
     r->_HTTPBody = _HTTPBody;
+    if (_protocolProperties) r->_protocolProperties = [NSMutableDictionary dictionaryWithDictionary:_protocolProperties];
     r->_allowsCellular = _allowsCellular;
     r->_allowsExpensive = _allowsExpensive;
     r->_allowsConstrained = _allowsConstrained;
@@ -94,6 +96,7 @@ NSString *BNHeaderKey(NSDictionary *h, NSString *name) {
 - (NSData *)HTTPBody { return _HTTPBody; }
 - (BOOL)HTTPShouldHandleCookies { return _cookies; }
 - (BOOL)HTTPShouldUsePipelining { return _pipelining; }
+- (id)_bn_protocolProperty:(NSString *)key { return _protocolProperties[key]; }
 - (BOOL)isEqual:(id)o {
     if (![o isKindOfClass:[NSURLRequest class]]) return NO;
     NSURLRequest *r = o;
@@ -145,4 +148,9 @@ NSString *BNHeaderKey(NSDictionary *h, NSString *name) {
 - (void)setHTTPBody:(NSData *)b { _HTTPBody = [b copy]; }
 - (void)setHTTPShouldHandleCookies:(BOOL)b { _cookies = b; }
 - (void)setHTTPShouldUsePipelining:(BOOL)b { _pipelining = b; }
+- (void)_bn_setProtocolProperty:(id)value forKey:(NSString *)key {
+    if (!_protocolProperties) _protocolProperties = [NSMutableDictionary dictionary];
+    if (value) _protocolProperties[key] = value;
+    else [_protocolProperties removeObjectForKey:key];
+}
 @end

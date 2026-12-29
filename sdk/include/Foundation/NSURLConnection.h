@@ -9,6 +9,9 @@
 @protocol NSURLConnectionDelegate <NSObject>
 @optional
 - (void)connection:(NSURLConnection *)connection didFailWithError:(NSError *)error;
+- (BOOL)connectionShouldUseCredentialStorage:(NSURLConnection *)connection;
+- (void)connection:(NSURLConnection *)connection
+    willSendRequestForAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge;
 @end
 @protocol NSURLConnectionDataDelegate <NSURLConnectionDelegate>
 @optional

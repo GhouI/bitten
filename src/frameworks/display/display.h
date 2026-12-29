@@ -49,6 +49,9 @@ extern uint64_t display_version;
 
 void display_changed(void);                /* with display_lock held */
 void display_push_event(const struct bitten_display_event *e);
+/* Event taps and event sources (coregraphics/eventtap.c) see each event
+ * first; false when a tap keeps it. */
+bool cg_event_arrives(struct bitten_display_event *e);
 
 /* Show the windows as X11 windows on $DISPLAY; false when that is not
  * possible (no libX11, no server), and the browser page is used instead. */
