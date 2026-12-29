@@ -108,7 +108,7 @@ static const char *type_name(CFTypeID type) {
         [CF_CV_METAL_TEXTURE_CACHE] = "CVMetalTextureCache", [CF_CV_METAL_TEXTURE] = "CVMetalTexture",
         [CF_CM_BLOCK_BUFFER] = "CMBlockBuffer", [CF_CM_SAMPLE_BUFFER] = "CMSampleBuffer",
         [CF_CM_FORMAT] = "CMFormatDescription", [CF_CM_SIMPLE_QUEUE] = "CMSimpleQueue",
-        [CF_CM_CLOCK] = "CMClock", [CF_VT_PIXEL_TRANSFER] = "VTPixelTransferSession",
+        [CF_CM_CLOCK] = "CMClock", [CF_CM_TIMEBASE] = "CMTimebase", [CF_VT_PIXEL_TRANSFER] = "VTPixelTransferSession",
         [CF_FILE_SECURITY] = "CFFileSecurity", [CF_STRING_TOKENIZER] = "CFStringTokenizer", [CF_BINARY_HEAP] = "CFBinaryHeap",
         [CF_VT_PIXEL_ROTATION] = "VTPixelRotationSession",
     };

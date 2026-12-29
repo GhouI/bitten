@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """End-to-end tests for native Wayland and X11 MIT-SHM display backends."""
 import array
+import ctypes
+import ctypes.util
 import mmap
 import os
 import shutil
@@ -75,13 +77,35 @@ int main(void) {
 }
 """
 
+# A see-through window: clear on the left, half red in the middle, blue on the right.
+CLEAR_C = r"""
+#include "darwin.h"
 
-def compile_probe(tmpdir):
-    src = os.path.join(tmpdir, "probe.c")
-    obj = os.path.join(tmpdir, "probe.o")
-    exe = os.path.join(tmpdir, "probe")
+int usleep(unsigned int);
+int bitten_display_set_style(uint32_t id, uint32_t flags, int32_t level);
+int bitten_display_present(uint32_t id, const void *pixels, size_t w, size_t h,
+                           size_t row_bytes, uint32_t info, double x, double y, const char *title);
+
+int main(void) {
+    static uint32_t px[30 * 30];
+    for (int i = 0; i < 30 * 30; i++) px[i] = i % 30 < 10 ? 0 : i % 30 < 20 ? 0xc0c00000 : 0xff0000ff;
+    if (bitten_display_present(1, px, 30, 30, 30 * 4, 2 | 0x2000, 40, 50, "") != 0) return 2;
+    bitten_display_set_style(1, 1 | 2, 101);
+    for (int i = 0; i < 40; i++) {
+        bitten_display_present(1, px, 30, 30, 30 * 4, 2 | 0x2000, 40, 50, "");
+        usleep(50000);
+    }
+    return 0;
+}
+"""
+
+
+def compile_probe(tmpdir, name="probe", source=PROBE_C):
+    src = os.path.join(tmpdir, f"{name}.c")
+    obj = os.path.join(tmpdir, f"{name}.o")
+    exe = os.path.join(tmpdir, name)
     with open(src, "w") as f:
-        f.write(PROBE_C)
+        f.write(source)
     subprocess.check_call([
         "clang", "-target", "x86_64-apple-macos11", "-O1", "-ffreestanding",
         "-fno-builtin", "-nostdinc", f"-I{ROOT}/tests/include",
@@ -327,6 +351,54 @@ class TestNativeDisplayBackends(unittest.TestCase):
             xvfb.wait(timeout=3)
         self.assertEqual(res.returncode, 0, f"stderr={res.stderr}\nstdout={res.stdout}")
         self.assertIn("windows on X11 display :97 (MIT-SHM)", res.stderr)
+
+    @unittest.skipUnless(shutil.which("Xvfb") and ctypes.util.find_library("X11"), "Xvfb not installed")
+    def test_x11_see_through(self):
+        """Clear pixels show what is behind, with nothing to blend them; a compositor gets the whole window."""
+        x = ctypes.CDLL(ctypes.util.find_library("X11"))
+        window, pointer = ctypes.c_ulong, ctypes.c_void_p
+        for name, result, args in [
+            ("XOpenDisplay", pointer, [ctypes.c_char_p]), ("XDefaultRootWindow", window, [pointer]),
+            ("XSetWindowBackground", ctypes.c_int, [pointer, window, ctypes.c_ulong]), ("XClearWindow", ctypes.c_int, [pointer, window]),
+            ("XInternAtom", ctypes.c_ulong, [pointer, ctypes.c_char_p, ctypes.c_int]),
+            ("XCreateSimpleWindow", window, [pointer, window] + [ctypes.c_int] * 2 + [ctypes.c_uint] * 3 + [ctypes.c_ulong] * 2),
+            ("XSetSelectionOwner", ctypes.c_int, [pointer, ctypes.c_ulong, window, ctypes.c_ulong]),
+            ("XSync", ctypes.c_int, [pointer, ctypes.c_int]), ("XCloseDisplay", ctypes.c_int, [pointer]),
+            ("XGetImage", pointer, [pointer, window] + [ctypes.c_int] * 2 + [ctypes.c_uint] * 2 + [ctypes.c_ulong, ctypes.c_int]),
+            ("XGetPixel", ctypes.c_ulong, [pointer, ctypes.c_int, ctypes.c_int]),
+        ]:
+            getattr(x, name).restype, getattr(x, name).argtypes = result, args
+        probe = compile_probe(self.tmpdir, "clear", CLEAR_C)
+        disp = ":98"
+        xvfb = subprocess.Popen(["Xvfb", disp, "-screen", "0", "320x240x24"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            time.sleep(0.4)
+            dpy = x.XOpenDisplay(disp.encode())
+            self.assertTrue(dpy)
+            root = x.XDefaultRootWindow(dpy)
+            x.XSetWindowBackground(dpy, root, 0x00FF00)
+            x.XClearWindow(dpy, root)
+            env = {k: v for k, v in os.environ.items() if k not in ("BITTEN_DISPLAY", "BITTEN_DISPLAY_PORT", "WAYLAND_DISPLAY")}
+            env["DISPLAY"] = disp
+
+            def pixels():
+                x.XSync(dpy, 0)
+                run = subprocess.Popen([MRUN, probe], env=env, stderr=subprocess.DEVNULL)
+                try:
+                    time.sleep(1.2)
+                    image = x.XGetImage(dpy, root, 40, 50, 30, 30, 0xFFFFFFFF, 2)
+                    return [x.XGetPixel(image, at, 15) & 0xFFFFFF for at in (5, 15, 25)]
+                finally:
+                    run.wait(timeout=10)
+
+            self.assertEqual(pixels(), [0x00FF00, 0xFF0000, 0x0000FF])
+            owner = x.XCreateSimpleWindow(dpy, root, 0, 0, 1, 1, 0, 0, 0)
+            x.XSetSelectionOwner(dpy, x.XInternAtom(dpy, b"_NET_WM_CM_S0", 0), owner, 0)
+            self.assertEqual(pixels(), [0x000000, 0xC00000, 0x0000FF])
+            x.XCloseDisplay(dpy)
+        finally:
+            xvfb.terminate()
+            xvfb.wait(timeout=3)
 
 
 if __name__ == "__main__":
