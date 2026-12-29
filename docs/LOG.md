@@ -8978,3 +8978,18 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Known: `ExtAudioFileWriteAsync` writes at once, on the program's thread. Rates
   still change by a straight line between samples. AAC cannot be written to
   files.
+
+## 2026-12-29: AIFF, AIFF-C and CAF files are written (PR: aiff-caf-write)
+
+- AudioFile, ExtAudioFile and AVAudioFile make these too, of linear PCM. AIFF:
+  integers of 8 to 32 bits. AIFF-C: the same, 16 bits with the low byte first
+  (`sowt`), and floats of 32 and 64. CAF: all of them in either order, at any
+  rate, and past 4 GB. The samples start at 4096 as in WAVE files.
+- `AVAudioFile` makes an `.aif` file of floats as AIFF-C, which can hold them, and
+  gives samples the order that a type has.
+- Layouts of channels are written by their tag or bitmap. A CAF file of more than
+  two channels has to have one, so without it says that it is not known.
+- `check-sound-files` has Python's `aifc` module decode AIFF files too.
+- Known: 24 and 32-bit integers with the low byte first are not written to
+  AIFF-C, and samples without a sign neither to it nor to AIFF. Markers, loops
+  and texts are not written.

@@ -302,6 +302,15 @@ that, and AVFoundation reads files through both.
   picture, and a player would not say so. AudioFile, which is asked for the
   sound alone, reads it.
 
+### A file of sound is whole while it is written
+`coreaudio/sound_write.c` makes the start of a file, and AudioFile learns what
+it has made by reading that with `sound_file.c`, so there is one idea of each
+format. After each write the sizes in the file are brought up to date: two or
+three small writes more, and a recording whose program dies can still be
+played. A program that wants it otherwise says so
+(`kAudioFilePropertyDeferSizeUpdates`). For the same reason
+`ExtAudioFileWriteAsync` does not keep anything back.
+
 ### PDF files are read, drawn and written by our own code
 CoreGraphics draws PDF pages with the same paths, glyphs, images and layers
 as anything else, so `pdf_draw.c` turns a page's operators into them. The
