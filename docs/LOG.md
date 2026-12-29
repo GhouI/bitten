@@ -8829,3 +8829,23 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Known: a start time and the parameters of a buffer are taken and have no
   effect. Callbacks come on the queue's own thread, not in the run loop asked
   for. AAC of more than two channels plays left and right alone. No recording.
+
+## 2026-12-29: System sounds are heard (PR: system-sounds)
+
+- `AudioServicesCreateSystemSoundID` decodes a file ExtAudioFile reads, of up to
+  30 seconds as on a Mac, and playing it goes through an output unit at the
+  file's rate, any number of times at once. Before, no sound was made, and it
+  was over at once.
+- What was added with `AudioServicesAddSystemSoundCompletion` is called once the
+  device has played the last frame, unless it was removed by then. Also new: the
+  calls that take a block, which is called on a queue of its own whether
+  anything was played or not, and the two properties, which change nothing.
+  Disposing of a sound stops it, and its functions are not called after that.
+- The user's alert (`kSystemSoundID_UserPreferredAlert`) is a quarter of a second
+  of our own making: there are no sound files of Apple's here.
+- `ca_stereo_gains` mixes any channels into two; AVAudioPlayer's own mix is gone.
+- Tests: `tests/media/system_sound`, and `check-heard` for WAVE, AAC, six channels
+  and the alert. Through a real PulseAudio into a pipe sink, every frame of 16
+  and 24-bit files arrives.
+- Known: a sound ends with the program, even if it is to outlive it
+  (`kAudioServicesPropertyCompletePlaybackIfAppDies`). No AIFF or CAF.

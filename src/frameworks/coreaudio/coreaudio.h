@@ -138,6 +138,7 @@ AudioStreamBasicDescription ca_hal_format(void);
 /* audio_format.c: the labels of a channel layout's channels, in order, and
  * how many; -1 if it is not known or has more than `room`. */
 int ca_layout_labels(const void *layout, uint32_t size, uint32_t *labels, int room);
+void ca_stereo_gains(const void *layout, uint32_t size, uint32_t channels, float (*gains)[2]);
 uint32_t ca_aac_layout(uint32_t channels); /* the tag of AAC's own order */
 
 /* ducking.c */

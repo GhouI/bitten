@@ -4,7 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-extern OSStatus AudioFormatGetPropertyInfo(UInt32, UInt32, const void *, UInt32 *), AudioFormatGetProperty(UInt32, UInt32, const void *, UInt32 *, void *);
 enum { UseDescriptions = 0, UseBitmap = 1 << 16 };
 
 @implementation AVAudioChannelLayout {
@@ -28,21 +27,6 @@ enum { UseDescriptions = 0, UseBitmap = 1 << 16 };
     const AudioChannelLayout *l = self.layout;
     return l->mChannelLayoutTag == UseDescriptions ? l->mNumberChannelDescriptions
            : l->mChannelLayoutTag == UseBitmap ? (AVAudioChannelCount)__builtin_popcount(l->mChannelBitmap) : l->mChannelLayoutTag & 0xffff;
-}
-- (NSArray<NSNumber *> *)_bn_labels {
-    const AudioChannelLayout *l = self.layout;
-    NSMutableData *described = [_layout mutableCopy];
-    const UInt32 tag = l->mChannelLayoutTag, property = tag == UseBitmap ? 'cmpb' : 'cmpl', *of = tag == UseBitmap ? &l->mChannelBitmap : &tag;
-    UInt32 size = 0;
-    if (tag != UseDescriptions) {
-        if (AudioFormatGetPropertyInfo(property, sizeof *of, of, &size)) return nil;
-        described.length = size;
-        if (AudioFormatGetProperty(property, sizeof *of, of, &size, described.mutableBytes)) return nil;
-    }
-    const AudioChannelLayout *all = described.bytes;
-    NSMutableArray *labels = [NSMutableArray array];
-    for (UInt32 i = 0; i < all->mNumberChannelDescriptions; i++) [labels addObject:@(all->mChannelDescriptions[i].mChannelLabel)];
-    return labels;
 }
 - (BOOL)isEqual:(id)other { return [other isKindOfClass:AVAudioChannelLayout.class] && [_layout isEqual:((AVAudioChannelLayout *)other)->_layout]; }
 - (NSUInteger)hash { return _layout.hash; }

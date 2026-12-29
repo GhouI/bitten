@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""What AVPlayer, AVAudioPlayer and an AudioQueue play reaches the sound server whole, from the first frame to
-the last, decoded if it was compressed. The server is a library of our own in the place of libpulse-simple,
+"""What AVPlayer, AVAudioPlayer, an AudioQueue and system sounds play reaches the sound server whole, from the
+first frame to the last, decoded if it was compressed. The server is a library of our own in the place of libpulse-simple,
 which takes sound in pieces as a device does and writes it to a file."""
 import array
 import os
@@ -119,6 +119,13 @@ def deep(tmp, program):
         if sound != list(range(1, count + 1)):
             return f"{8 * width} bits: {len(sound)} frames of {count}, {sound[:3]}"
     return None
+
+
+def alert(tmp, program):
+    """The alert, which is a sound of our own: a quarter of a second that is not too loud and ends in silence."""
+    sound = listen(tmp, program)[::2]
+    loud, count = max(map(abs, sound)), sum(map(bool, sound))
+    return None if 0.05 < loud < 0.5 and 11000 < count <= 12000 and not any(sound[-100:]) else f"alert: {count} samples, up to {loud}"
 
 
 def main():

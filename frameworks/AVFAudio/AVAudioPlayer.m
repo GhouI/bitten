@@ -19,10 +19,7 @@ extern OSStatus AudioUnitSetProperty(AudioUnit, UInt32 property, UInt32 scope, U
 extern OSStatus AudioUnitInitialize(AudioUnit), AudioOutputUnitStart(AudioUnit);
 extern OSStatus AudioObjectGetPropertyData(UInt32 object, const struct address *, UInt32, const void *, UInt32 *size, void *);
 extern UInt64 AudioGetCurrentHostTime(void);
-
-@interface AVAudioChannelLayout ()
-- (NSArray<NSNumber *> *)_bn_labels;
-@end
+extern void bitten_stereo_gains(const AudioChannelLayout *, UInt32 size, UInt32 channels, float (*gains)[2]);
 
 enum { HELD = 1024, SILENT = -160 };
 struct meter { float peak; double squares; };
@@ -58,22 +55,6 @@ static OSStatus lend(void *context, int64_t at, UInt32 asked, void *to, UInt32 *
     return 0;
 }
 static int64_t size_of(void *context) { return (int64_t)((__bridge BNSound *)context)->data.length; }
-/* Every channel into two: the middle and the sides go in at half their power. */
-static void mix(BNSound *s) {
-    enum { L = 1, R, C, LFE, Ls, Rs, Lc, Rc, Cs, Lsd, Rsd, Rls = 33, Rrs, Mono = 42 };
-    NSArray<NSNumber *> *labels = s->format.channelLayout._bn_labels;
-    const float half = (float)M_SQRT1_2;
-    for (UInt32 c = 0; c < s->channels; c++) {
-        const int label = labels.count == s->channels ? labels[c].intValue : c < 2 ? (int)c + 1 : 0;
-        float *g = s->gains[c];
-        if (s->channels == 1) g[0] = g[1] = 1;
-        else if (label == L || label == R) g[label == R] = 1;
-        else if (label == C || label == Mono) g[0] = g[1] = half;
-        else if (label == Cs) g[0] = g[1] = 0.5f;
-        else if (label == Ls || label == Lc || label == Lsd || label == Rls) g[0] = half;
-        else if (label == Rs || label == Rc || label == Rsd || label == Rrs) g[1] = half;
-    }
-}
 @implementation BNSound
 - (OSStatus)open:(NSURL *)url {
     pthread_mutex_init(&lock, NULL);
@@ -94,7 +75,7 @@ static void mix(BNSound *s) {
     held = malloc((HELD + 1) * channels * sizeof *held);
     gains = calloc(channels, sizeof *gains);
     meters = calloc(channels, sizeof *meters);
-    mix(self);
+    bitten_stereo_gains(named ? &layout : NULL, room, channels, gains);
     const AudioStreamBasicDescription plain = {f.mSampleRate, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, channels * 4, 1, channels * 4, channels, 32, 0};
     return ExtAudioFileSetProperty(reader, kExtAudioFileProperty_ClientDataFormat, sizeof plain, &plain);
 }

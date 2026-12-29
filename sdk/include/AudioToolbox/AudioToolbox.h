@@ -1,6 +1,7 @@
 /* bitten SDK: files of sound (src/frameworks/coreaudio/audio_file.c and
- * ext_audio_file.c) and queues that play (audio_queue.c). WAVE, MPEG-4 (AAC-LC)
- * and ADTS files are read; none are written. */
+ * ext_audio_file.c), queues that play (audio_queue.c) and system sounds
+ * (system_sound.c). WAVE, MPEG-4 (AAC-LC) and ADTS files are read; none are
+ * written. */
 #ifndef BITTEN_AUDIOTOOLBOX_H
 #define BITTEN_AUDIOTOOLBOX_H
 #include <CoreAudio/CoreAudioTypes.h>
@@ -144,6 +145,29 @@ OSStatus AudioQueueGetProperty(AudioQueueRef queue, AudioQueuePropertyID propert
 OSStatus AudioQueueSetProperty(AudioQueueRef queue, AudioQueuePropertyID property, const void *value, UInt32 size);
 OSStatus AudioQueueAddPropertyListener(AudioQueueRef queue, AudioQueuePropertyID property, AudioQueuePropertyListenerProc listener, void *_Nullable context);
 OSStatus AudioQueueRemovePropertyListener(AudioQueueRef queue, AudioQueuePropertyID property, AudioQueuePropertyListenerProc listener, void *_Nullable context);
+
+/* ---- system sounds ---- */
+
+typedef UInt32 SystemSoundID, AudioServicesPropertyID;
+typedef void (*AudioServicesSystemSoundCompletionProc)(SystemSoundID sound, void *_Nullable context);
+enum { kSystemSoundID_UserPreferredAlert = 0x1000, kSystemSoundID_FlashScreen = 0xffe, kSystemSoundID_Vibrate = 0xfff, kUserPreferredAlert = kSystemSoundID_UserPreferredAlert };
+enum { kAudioServicesPropertyIsUISound = 'isui', kAudioServicesPropertyCompletePlaybackIfAppDies = 'ifdi' };
+enum {
+    kAudioServicesNoError = 0, kAudioServicesUnsupportedPropertyError = 'pty?', kAudioServicesBadPropertySizeError = '!siz', kAudioServicesBadSpecifierSizeError = '!spc',
+    kAudioServicesSystemSoundUnspecifiedError = -1500, kAudioServicesSystemSoundClientTimedOutError = -1501, kAudioServicesSystemSoundExceededMaximumDurationError = -1502,
+};
+OSStatus AudioServicesCreateSystemSoundID(CFURLRef url, SystemSoundID *out);
+OSStatus AudioServicesDisposeSystemSoundID(SystemSoundID sound);
+void AudioServicesPlaySystemSound(SystemSoundID sound);
+void AudioServicesPlayAlertSound(SystemSoundID sound);
+void AudioServicesPlaySystemSoundWithCompletion(SystemSoundID sound, void (^_Nullable completion)(void));
+void AudioServicesPlayAlertSoundWithCompletion(SystemSoundID sound, void (^_Nullable completion)(void));
+OSStatus AudioServicesAddSystemSoundCompletion(SystemSoundID sound, CFRunLoopRef _Nullable loop, CFStringRef _Nullable mode,
+                                               AudioServicesSystemSoundCompletionProc completion, void *_Nullable context);
+void AudioServicesRemoveSystemSoundCompletion(SystemSoundID sound);
+OSStatus AudioServicesGetPropertyInfo(AudioServicesPropertyID property, UInt32 specifierSize, const void *_Nullable specifier, UInt32 *_Nullable size, Boolean *_Nullable writable);
+OSStatus AudioServicesGetProperty(AudioServicesPropertyID property, UInt32 specifierSize, const void *_Nullable specifier, UInt32 *size, void *_Nullable out);
+OSStatus AudioServicesSetProperty(AudioServicesPropertyID property, UInt32 specifierSize, const void *_Nullable specifier, UInt32 size, const void *value);
 
 #ifdef __cplusplus
 }
