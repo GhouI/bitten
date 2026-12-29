@@ -1,6 +1,6 @@
 /* AVFAudio: formats, buffers, converters, files that are read and written, players of them, and the
- * engine, whose player, source and mixer nodes are heard or rendered into buffers. There are
- * no effects, and nothing to record from. */
+ * engine, whose player, source and mixer nodes are heard or rendered into buffers, and which
+ * records. There are no effects. */
 #ifndef BITTEN_AVFAUDIO_H
 #define BITTEN_AVFAUDIO_H
 #import <Foundation/Foundation.h>
@@ -262,8 +262,9 @@ typedef void (^AVAudioNodeTapBlock)(AVAudioPCMBuffer *buffer, AVAudioTime *when)
 @interface AVAudioOutputNode : AVAudioIONode
 @end
 typedef const AudioBufferList *_Nullable (^AVAudioIONodeInputBlock)(AVAudioFrameCount inNumberOfFrames);
-/* No microphone: its format has no channels, and an engine that is to play what it records
- * does not start. Rendered by hand, an engine takes its input from the block. */
+/* The host's microphone, which records while the engine runs and this is connected or has a tap. Without
+ * one its format has no channels, and an engine that is to use it does not start. If the sound server does not
+ * let the program record, it is silent. Rendered by hand, an engine takes its input from the block. */
 @interface AVAudioInputNode : AVAudioIONode <AVAudioMixing>
 - (BOOL)setManualRenderingInputPCMFormat:(AVAudioFormat *)format inputBlock:(AVAudioIONodeInputBlock)block;
 @end

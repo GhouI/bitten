@@ -11,6 +11,7 @@ enum {
     PA_SAMPLE_FLOAT32LE = 5,
     PA_SAMPLE_S32LE     = 7,
     PA_STREAM_PLAYBACK  = 1,
+    PA_STREAM_RECORD    = 2,
 };
 
 typedef struct {
@@ -115,7 +116,7 @@ struct bitten_audio_unit {
     struct { uint32_t property; au_listener call; void *context; } listeners[8];
     uint32_t listener_count;
     bool initialized;
-    volatile bool running;
+    _Atomic bool running;
     pthread_t thread;
     bool thread_started;
     struct bitten_audio_unit *next;
@@ -131,6 +132,12 @@ size_t ca_pa_bytes_per_sample(int fmt);
 void *ca_pa_open(int direction, const char *stream_name, const pa_sample_spec *ss, uint32_t frames);
 void *ca_pa_open_playback(const char *stream_name, const pa_sample_spec *ss);
 bool ca_have_input(void);
+/* Recording, a block of frames at a time. */
+struct recorder;
+struct recorder *ca_record(const char *stream_name, const pa_sample_spec *ss, uint32_t frames);
+/* 1 with the next block, 0 if there is none after so long, -1 if there will be no more. */
+int ca_record_read(struct recorder *r, void *block, int milliseconds);
+void ca_record_end(struct recorder *r); /* does not wait for anything */
 
 /* hal.c */
 extern uint32_t ca_hal_mute;

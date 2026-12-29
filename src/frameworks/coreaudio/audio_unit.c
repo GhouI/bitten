@@ -383,17 +383,16 @@ static void *audio_unit_thread(void *arg) {
     uint8_t *interleaved = planar ? calloc(1, out_bytes) : NULL;
     const pa_sample_spec in = ca_asbd_to_pa(&u->input_format);
     const size_t in_bytes = (size_t)frames * in.channels * ca_pa_bytes_per_sample(in.format);
-    void *mic = records ? ca_pa_open(2 /* record */, "AudioUnit input", &in, frames) : NULL;
     u->recorded_frames = frames;
     u->recorded = records ? calloc(2, in_bytes) : NULL;
     if (!abl || !raw || (planar && !interleaved) || (records && !u->recorded)) {
         free(abl); free(raw); free(interleaved); free(u->recorded);
         u->recorded = NULL;
-        if (mic) ca_p_pa_simple_free(mic);
         if (pa) ca_p_pa_simple_free(pa);
         return NULL;
     }
 
+    struct recorder *mic = records ? ca_record("AudioUnit input", &in, frames) : NULL;
     double sample_time = 0.0;
     useconds_t chunk_us = (useconds_t)((uint64_t)frames * 1000000ULL / (plays ? ss.rate : in.rate));
     if (chunk_us < 1000) chunk_us = 1000;
@@ -407,18 +406,22 @@ static void *audio_unit_thread(void *arg) {
             memset(abl->mBuffers[b].mData, 0, per_buf_bytes);
         }
         uint32_t flags = 0;
+        int got = 0;
+        while (mic && !got && u->running) got = ca_record_read(mic, u->recorded, 50);
+        if (!u->running) break;
+        if (mic && got < 0) {
+            ca_record_end(mic);
+            mic = NULL;
+            memset(u->recorded, 0, in_bytes); /* silence from here on */
+        }
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
         AudioTimeStamp ts = {.mSampleTime = sample_time, .mRateScalar = 1, .mFlags = 1 | 2 | 4, /* sample time, host time, rate */
                              .mHostTime = (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec};
-        if (records) {
-            int err = 0;
-            if (mic && ca_p_pa_simple_read(mic, u->recorded, in_bytes, &err) < 0) {
-                ca_p_pa_simple_free(mic);
-                mic = NULL;
-                memset(u->recorded, 0, in_bytes); /* silence from here on */
-            }
-            if (u->input_cb.inputProc) u->input_cb.inputProc(u->input_cb.inputProcRefCon, &flags, &ts, 1, frames, NULL);
+        if (records && u->input_cb.inputProc) {
+            AudioTimeStamp then = ts; /* when its first frame came in */
+            then.mHostTime -= (uint64_t)(frames * 1e9 / in.rate);
+            u->input_cb.inputProc(u->input_cb.inputProcRefCon, &flags, &then, 1, frames, NULL);
         }
         if (plays && u->render_cb.inputProc) {
             u->render_cb.inputProc(u->render_cb.inputProcRefCon, &flags, &ts, 0, frames, abl);
@@ -457,7 +460,7 @@ static void *audio_unit_thread(void *arg) {
         ca_p_pa_simple_drain(pa, &err);
         ca_p_pa_simple_free(pa);
     }
-    if (mic) ca_p_pa_simple_free(mic);
+    if (mic) ca_record_end(mic);
     free(abl);
     free(raw);
     free(interleaved);

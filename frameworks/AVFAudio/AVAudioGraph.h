@@ -75,6 +75,7 @@ typedef uint8_t BNListStorage[sizeof(AudioBufferList) + 64 * sizeof(AudioBuffer)
 @property (atomic, strong) AVAudioTime *_bn_rendered;
 @property (atomic, strong) BNTap *_bn_tap;
 - (AVAudioFormat *)_bn_output;
+- (BOOL)_bn_records; /* its sound comes from a device, whether or not it is asked for */
 /* Fills all of it. `position` is the first frame's, on the node's own timeline. */
 - (void)_bn_render:(UInt32)frames into:(float *const *)to format:(AVAudioFormat *)format position:(int64_t)position moment:(const BNMoment *)moment;
 - (void)_bn_attached:(BNGraph *)graph;
@@ -87,25 +88,32 @@ typedef uint8_t BNListStorage[sizeof(AudioBufferList) + 64 * sizeof(AudioBuffer)
 - (instancetype)initBNWithNothing; /* the format of a device that is not there */
 @end
 @interface AVAudioInputNode ()
-@property (readonly) BOOL _bn_present;
+@property (readonly) BOOL _bn_present, _bn_used;
+- (void)_bn_listenAnew;
+/* What the microphone gave, which `host` is the first frame's time of. */
+- (void)_bn_record:(float *const *)channel frames:(UInt32)frames format:(AVAudioFormat *)format host:(UInt64)host;
 @end
 
 @interface BNGraph : NSObject {
 @package
     pthread_mutex_t lock; /* a block of the program that is rendering may change the graph */
     AVAudioOutputNode *output;
+    AVAudioInputNode *input;
     BNMoment moment;
-    AudioUnit unit;
-    dispatch_queue_t units; /* where the output unit is started and stopped */
+    AudioUnit unit, microphone; /* there from when their nodes are */
+    dispatch_queue_t units;     /* where they are started and stopped, */
+    BOOL playing, listening;    /* and what they do, as it knows */
     BOOL rendering, starved;
     AVAudioFrameCount most;
     pthread_t renderer;
-    BNFloats mixed;
+    BNFloats mixed, recorded;
     BNConverterRef converter; /* to what is rendered by hand */
 }
 @property (atomic) BOOL running;
 @property (atomic, strong) AVAudioFormat *hardware, *manual; /* what the output is, if it is not rendered by hand */
+@property (atomic, strong) AVAudioFormat *heard;             /* what the microphone gives, if there is one */
 - (AVAudioFormat *)format;
+- (void)listen; /* or not, after something that may change whether the input is used */
 @end
 @interface AVAudioMixingDestination ()
 - (instancetype)initBNWithLink:(BNLink *)link;

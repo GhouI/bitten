@@ -71,9 +71,12 @@ static BOOL device_property(UInt32 object, UInt32 selector, void *out, UInt32 si
 + (AVCaptureDevice *)deviceWithUniqueID:(NSString *)uniqueID {
     return [self._bn_microphone.uniqueID isEqualToString:uniqueID] ? self._bn_microphone : nil;
 }
-+ (AVAuthorizationStatus)authorizationStatusForMediaType:(NSString *)type { return AVAuthorizationStatusAuthorized; }
+extern bool bitten_may_record(bool try);
++ (AVAuthorizationStatus)authorizationStatusForMediaType:(NSString *)type {
+    return [type isEqualToString:AVMediaTypeAudio] && !bitten_may_record(false) ? AVAuthorizationStatusDenied : AVAuthorizationStatusAuthorized;
+}
 + (void)requestAccessForMediaType:(NSString *)type completionHandler:(void (^)(BOOL granted))handler {
-    dispatch_async(dispatch_get_global_queue(0, 0), ^{ handler(YES); });
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{ handler(![type isEqualToString:AVMediaTypeAudio] || bitten_may_record(true)); });
 }
 - (NSString *)deviceType { return AVCaptureDeviceTypeMicrophone; }
 - (AVCaptureDevicePosition)position { return AVCaptureDevicePositionUnspecified; }

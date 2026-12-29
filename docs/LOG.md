@@ -8866,6 +8866,28 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   the header says. An input buffer without frames counts as nothing for now, and one
   given together with `EndOfStream` is not looked at: our choice. Not compared with a Mac.
 
+## 2026-12-29: AVAudioEngine records (PR: engine-microphone)
+
+- `inputNode` gives what the default microphone hears, over the output unit's input side,
+  which `AVCaptureSession` uses too: to taps, to other nodes, or both. Its
+  format is the device's rate in stereo. The microphone is only open while the engine
+  runs and the node is connected or has a tap. An engine that only records opens no output.
+- Without a microphone the format has no rate and no channels, and `start` fails when the
+  node is used. If the source goes away, there is silence from then on.
+- `recordPermission`, `authorizationStatusForMediaType:` and their requests tell what the
+  sound server says: denied after it refused, and a request asks it. They always said yes.
+- An output unit that records can be stopped while the source gives nothing; it hung.
+  The time it tells its input callback is that of the first frame, not of the last.
+- A node's volume and pan may be set by one thread while another connects it.
+- Tests: `tests/media/engine_input` and `check-heard`: a tap and the way to the speaker frame by
+  frame, a source that stops, one that goes away, a server that refuses, no source.
+- Known: when the speaker's clock is slower than the microphone's, 0.26 s are lost each
+  time that 0.3 s have piled up; when it is faster, there is a short silence. A tap loses
+  nothing. The default microphone when the node is made is the one that stays.
+  No voice processing and no `AVAudioSinkNode`. Before a program recorded or asked, the
+  permission is "granted", never "undetermined". A server that refuses is seen as silence by an engine
+  that did not ask. `AudioQueueNewInput` still finds no device. Not compared with a Mac.
+
 ## 2026-12-29: Java draws characters its font lacks (PR: java-fallback-font)
 
 - `JRSFontCreateFallbackFontForCharacters` takes a font, characters and their
