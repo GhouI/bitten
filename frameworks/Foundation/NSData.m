@@ -107,6 +107,44 @@ BOOL BNWriteFile(const char *path, const void *bytes, size_t length, BOOL atomic
 
 static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
+NSData *BNDecodeBase64(NSString *string, BOOL ignoreUnknown, BOOL padded) {
+    NSData *text = [string dataUsingEncoding:NSUTF8StringEncoding];
+    if (!text) return nil;
+    const uint8_t *in = text.bytes;
+    size_t n = text.length, len = 0, digits = 0, pad = 0;
+    uint8_t *out = malloc(n / 4 * 3 + 4);
+    if (!out) return nil;
+    uint32_t acc = 0;
+    int bits = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t c = in[i];
+        uint32_t v;
+        if (c >= 'A' && c <= 'Z') v = c - 'A';
+        else if (c >= 'a' && c <= 'z') v = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') v = c - '0' + 52;
+        else if (c == '+') v = 62;
+        else if (c == '/') v = 63;
+        else if (c == '=') { pad++; continue; }
+        else if (ignoreUnknown) continue;
+        else { free(out); return nil; }
+        if (pad) { free(out); return nil; }
+        digits++;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out[len++] = (uint8_t)(acc >> bits);
+        }
+    }
+    if (padded && (pad > 2 || (digits + pad) % 4)) { free(out); return nil; }
+    return [NSData dataWithBytesNoCopy:out length:len freeWhenDone:YES];
+}
+
+static id make_base64(id self, NSString *string, BOOL ignoreUnknown) {
+    NSData *data = BNDecodeBase64(string, ignoreUnknown, YES);
+    return data ? make_data(self, data.bytes, data.length) : nil;
+}
+
 @implementation NSData (Foundation)
 + (instancetype)data { return [[self alloc] init]; }
 + (instancetype)dataWithBytes:(const void *)bytes length:(NSUInteger)length { return [[self alloc] initWithBytes:bytes length:length]; }
@@ -182,37 +220,9 @@ static void *map_file(const char *path, size_t *length) {
     return nil;
 }
 - (instancetype)initWithBase64EncodedString:(NSString *)string options:(NSDataBase64DecodingOptions)options {
-    const char *in = string.UTF8String;
-    if (!in) return nil;
-    size_t n = strlen(in);
-    uint8_t *out = malloc(n / 4 * 3 + 4);
-    if (!out) return nil;
-    size_t len = 0;
-    uint32_t acc = 0;
-    int bits = 0, pad = 0;
-    for (size_t i = 0; i < n; i++) {
-        char c = in[i];
-        int v;
-        if (c >= 'A' && c <= 'Z') v = c - 'A';
-        else if (c >= 'a' && c <= 'z') v = c - 'a' + 26;
-        else if (c >= '0' && c <= '9') v = c - '0' + 52;
-        else if (c == '+') v = 62;
-        else if (c == '/') v = 63;
-        else if (c == '=') { pad++; continue; }
-        else if ((options & NSDataBase64DecodingIgnoreUnknownCharacters) || c == '\n' || c == '\r') continue;
-        else { free(out); return nil; }
-        if (pad) { free(out); return nil; }
-        acc = (acc << 6) | (uint32_t)v;
-        bits += 6;
-        if (bits >= 8) {
-            bits -= 8;
-            out[len++] = (uint8_t)(acc >> bits);
-        }
-    }
-    id result = make_data(self, out, len);
-    free(out);
-    return result;
+    return make_base64(self, string, (options & NSDataBase64DecodingIgnoreUnknownCharacters) != 0);
 }
+- (id)initWithBase64Encoding:(NSString *)string { return make_base64(self, string, YES); }
 
 - (NSUInteger)length { return (NSUInteger)CFDataGetLength(CFDT(self)); }
 - (const void *)bytes { return CFDataGetBytePtr(CFDT(self)); }
@@ -293,6 +303,7 @@ static void *map_file(const char *path, size_t *length) {
     free(out);
     return s;
 }
+- (NSString *)base64Encoding { return [self base64EncodedStringWithOptions:0]; }
 - (id)copyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFDataCreateCopy(NULL, CFDT(self)); }
 - (id)mutableCopyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFDataCreateMutableCopy(NULL, 0, CFDT(self)); }
 - (NSString *)description {

@@ -205,9 +205,7 @@ static NSString *text_until_tag(xml *x) {
 static id xml_value(xml *x, int depth);
 
 static NSData *base64(NSString *s) {
-    NSString *compact = [[s componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
-        componentsJoinedByString:@""];
-    return [[NSData alloc] initWithBase64EncodedString:compact options:NSDataBase64DecodingIgnoreUnknownCharacters];
+    return BNDecodeBase64(s, YES, NO);
 }
 
 static id xml_value(xml *x, int depth) {
