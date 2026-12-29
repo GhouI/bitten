@@ -8849,3 +8849,25 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   and 24-bit files arrives.
 - Known: a sound ends with the program, even if it is to outlive it
   (`kAudioServicesPropertyCompletePlaybackIfAppDies`). No AIFF or CAF.
+
+## 2026-12-29: NSSound plays (PR: nssound)
+
+- `NSSound` plays what AVAudioPlayer does, from a file, a URL, data or a
+  pasteboard: pause, resume, loops, volume, another place, duration. Playing
+  said YES before and was over at once, without a sound. AVFAudio is loaded with
+  the first sound, not with AppKit.
+- The delegate hears of the end when the last frame was played, and with NO when
+  the sound is stopped, as Apple's header has it. A sound that is let go of
+  stops; one with a name is kept.
+- `soundNamed:` looks where a Mac does: names that were given, the main bundle,
+  then the `Library/Sounds` folders. It is nil when there is nothing, where any
+  name gave a sound before. The 14 names that come with macOS are always there:
+  without a file they are the alert of our own, which `NSBeep` plays too.
+- AIFF, CAF, MP3 and others that a Mac plays still make an `NSSound`, whose
+  `play` is NO. What is no sound at all makes none.
+- An `AVAudioPlayer` no longer says that it plays when it has come to its end
+  and the main thread is busy waiting for that.
+- Tests: `tests/appkit/sound`, and NSSound in `check-heard`.
+- Known: what a Mac does when `play` is sent to a paused sound was not compared;
+  here it goes on. No `channelMapping`. `readObjectsForClasses:` of a pasteboard
+  knows only strings, URLs and items, so sounds come from `initWithPasteboard:`.

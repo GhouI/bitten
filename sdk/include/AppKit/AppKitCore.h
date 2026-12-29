@@ -1766,6 +1766,7 @@ typedef NS_OPTIONS(NSUInteger, NSGradientDrawingOptions) {
     NSGradientDrawsBeforeStartingLocation = 1 << 0, NSGradientDrawsAfterEndingLocation = 1 << 1
 };
 typedef NSString *NSSoundName NS_SWIFT_NAME(NSSound.Name);
+typedef NSString *NSSoundPlaybackDeviceIdentifier NS_SWIFT_NAME(NSSound.PlaybackDeviceIdentifier);
 typedef NS_ENUM(NSInteger, NSHapticFeedbackPattern) {
     NSHapticFeedbackPatternGeneric = 0, NSHapticFeedbackPatternAlignment, NSHapticFeedbackPatternLevelChange
 };
@@ -2024,22 +2025,32 @@ APPKIT_EXTERN NSTextTabOptionKey const NSTabColumnTerminatorsAttributeName;
 @optional
 - (void)sound:(NSSound *)sound didFinishPlaying:(BOOL)flag;
 @end
-@interface NSSound : NSObject <NSCopying>
+/* AppKitSound.m: files that AVAudioPlayer plays. */
+@interface NSSound : NSObject <NSCopying, NSSecureCoding, NSPasteboardReading, NSPasteboardWriting>
 + (nullable instancetype)soundNamed:(NSSoundName)name;
 - (nullable instancetype)initWithContentsOfURL:(NSURL *)url byReference:(BOOL)byRef;
 - (nullable instancetype)initWithContentsOfFile:(NSString *)path byReference:(BOOL)byRef;
+- (nullable instancetype)initWithData:(NSData *)data;
 @property (nullable, readonly, copy) NSSoundName name;
 - (BOOL)setName:(nullable NSSoundName)string;
+@property (class, readonly, copy) NSArray<NSString *> *soundUnfilteredTypes;
++ (BOOL)canInitWithPasteboard:(NSPasteboard *)pasteboard;
+- (nullable instancetype)initWithPasteboard:(NSPasteboard *)pasteboard;
+- (void)writeToPasteboard:(NSPasteboard *)pasteboard;
 - (BOOL)play;
 - (BOOL)stop;
 - (BOOL)pause;
 - (BOOL)resume;
 @property (readonly, getter=isPlaying) BOOL playing;
-@property float volume;
-@property BOOL loops;
+@property (nonatomic) float volume;
+@property (nonatomic) BOOL loops;
 @property (readonly) NSTimeInterval duration;
 @property NSTimeInterval currentTime;
+@property (nullable, copy) NSSoundPlaybackDeviceIdentifier playbackDeviceIdentifier;
 @property (nullable, weak) id<NSSoundDelegate> delegate;
+@end
+@interface NSBundle (NSBundleSoundExtensions)
+- (nullable NSString *)pathForSoundResource:(NSSoundName)name;
 @end
 
 @protocol NSHapticFeedbackPerformer <NSObject>

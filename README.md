@@ -75,9 +75,9 @@ on its own.
    Without one the processor draws, slowly: about 1.6 frames a second in
    Blender 4.2 on four cores.
 2. **What answers without doing the work.** Some frameworks are here and
-   give the answer a Mac gives when it cannot help: AudioToolbox
-   and AVFoundation, with its AVAudioFile and AVAudioPlayer, read WAVE, MPEG-4
-   and AAC files and decode AAC-LC, but no other compressed sound, and nothing
+   give the answer a Mac gives when it cannot help: AudioToolbox,
+   AVFoundation and NSSound read WAVE, MPEG-4 and AAC files and decode AAC-LC,
+   but not AIFF, CAF or other compressed sound, and nothing
    decodes video (programs that bring their own decoders are fine), Vision's requests fail, and Bluetooth, game
    controllers and cameras are never found. Windows, events and
    accessibility are known for the program itself only.

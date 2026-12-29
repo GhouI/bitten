@@ -48,7 +48,7 @@ extension NSGradient {
 }
 
 extension NSSound {
-  /// The system alert sound (silent here).
+  /// The system alert sound.
   public static func beep() {
     NSBeep()
   }
