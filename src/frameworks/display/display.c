@@ -762,8 +762,7 @@ void bitten_display_close(uint32_t id) {
 }
 DX_EXPORT("_bitten_display_close", bitten_display_close);
 
-/* The next input event, if any: 1 with *out filled, 0 when none waits. */
-int bitten_display_next_event(struct bitten_display_event *out) {
+static int take_event(struct bitten_display_event *out) {
     pthread_mutex_lock(&display_lock);
     int got = q_count > 0;
     if (got) {
@@ -776,6 +775,11 @@ int bitten_display_next_event(struct bitten_display_event *out) {
     }
     pthread_mutex_unlock(&display_lock);
     return got;
+}
+/* The next input event, if any: 1 with *out filled, 0 when none waits. */
+int bitten_display_next_event(struct bitten_display_event *out) {
+    while (take_event(out)) if (cg_event_arrives(out)) return 1;
+    return 0;
 }
 DX_EXPORT("_bitten_display_next_event", bitten_display_next_event);
 

@@ -314,7 +314,10 @@ static uint32_t d_IONotificationPortGetMachPort(struct notification_port *p) { r
 DX_FN(IONotificationPortGetMachPort);
 static void *d_IONotificationPortGetRunLoopSource(struct notification_port *p) {
     if (p && !p->source)
-        p->source = CF_CALL(CFMachPortCreateRunLoopSource, void *(*)(const void *, void *, CFIndex))(NULL, p, 0);
+    {
+        void *(*create)(const void *, CFIndex, void *) = dx_global_lookup("_CFRunLoopSourceCreate");
+        p->source = create ? create(NULL, 0, NULL) : NULL;
+    }
     return p ? p->source : NULL;
 }
 DX_FN(IONotificationPortGetRunLoopSource);
