@@ -8668,3 +8668,14 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   not make it key. `orderedWindows` still goes by creation, not by order.
 - Test: `tests/display/window_order.py` (`make check-window-order`, in `make
   check`), with Xvfb and openbox.
+
+## 2026-12-29: a layer class that relays its display requests (PR: layer-display-requests)
+
+- qBittorrent ended with a segmentation fault once its first dialog was
+  accepted. Since #822 `-[CALayer setNeedsDisplayInRect:]` called
+  `setNeedsDisplay` through the class. Qt's container layer sends
+  `setNeedsDisplay` on to `setNeedsDisplayInRect:` and that to its superclass,
+  so the two never returned. Each now does its work without calling the other,
+  in CALayer and in CAOpenGLLayer.
+- Tests: `tests/quartzcore/display_requests`, and one more part of
+  `remote_layers`: a request for a part of a layer still reaches its host.
