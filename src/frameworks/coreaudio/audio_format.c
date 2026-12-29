@@ -6,6 +6,7 @@
 
 #include "aac.h"
 #include "coreaudio.h"
+#include "mp3.h"
 
 enum { UseDescriptions = 0, FormatUnsupportedProperty = FOURCC('p', 'r', 'o', 'p'),
        FormatBadSize = FOURCC('!', 's', 'i', 'z'), FormatUnknown = FOURCC('!', 'f', 'm', 't') };
@@ -149,6 +150,11 @@ static uint32_t format_value(uint32_t property, uint32_t spec_size, const void *
         if (f.mFormatID == FOURCC('a', 'a', 'c', ' ') && (!spec || !spec_size || aac_read_cookie(spec, spec_size, &s))) {
             if (!spec || !spec_size) s = (struct aac_stream){.rate = (uint32_t)f.mSampleRate, .channels = f.mChannelsPerFrame};
             f = (AudioStreamBasicDescription){s.rate, f.mFormatID, 0, 0, AAC_FRAMES, 0, s.channels, 0, 0};
+            memcpy(out, &f, sizeof f);
+            return sizeof f;
+        }
+        if (f.mFormatID == FOURCC('.', 'm', 'p', '3') && mp3_frames(f.mSampleRate) && f.mChannelsPerFrame - 1 < 2) {
+            f = (AudioStreamBasicDescription){f.mSampleRate, f.mFormatID, 0, 0, mp3_frames(f.mSampleRate), 0, f.mChannelsPerFrame, 0, 0};
             memcpy(out, &f, sizeof f);
             return sizeof f;
         }

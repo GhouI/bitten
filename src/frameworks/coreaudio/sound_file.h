@@ -1,6 +1,6 @@
 /* What is in a file of sound, for AudioFile (audio_file.c): linear PCM in a
- * WAVE, AIFF, AIFF-C or CAF file, or AAC-LC in an MPEG-4 or QuickTime file or
- * an ADTS stream. Those of PCM are written too (sound_write.c), and MPEG-4
+ * WAVE, AIFF, AIFF-C or CAF file, AAC-LC in an MPEG-4 or QuickTime file or
+ * an ADTS stream, or MPEG audio Layer III. Those of PCM are written too (sound_write.c), and MPEG-4
  * files (sound_movie.c). */
 #ifndef BITTEN_SOUND_FILE_H
 #define BITTEN_SOUND_FILE_H
@@ -24,6 +24,7 @@ enum {
     SoundWAVE = FOURCC('W', 'A', 'V', 'E'), SoundM4A = FOURCC('m', '4', 'a', 'f'), SoundM4B = FOURCC('m', '4', 'b', 'f'),
     SoundMPEG4 = FOURCC('m', 'p', '4', 'f'), SoundADTS = FOURCC('a', 'd', 't', 's'),
     SoundAIFF = FOURCC('A', 'I', 'F', 'F'), SoundAIFC = FOURCC('A', 'I', 'F', 'C'), SoundCAF = FOURCC('c', 'a', 'f', 'f'),
+    SoundMP3 = FOURCC('M', 'P', 'G', '3'),
 };
 struct sound_place { int64_t offset; uint32_t bytes; };
 /* Packets come one right after another. Where the times of a file say that they
@@ -41,6 +42,7 @@ struct sound_file {
     int64_t delay;               /* frames of silence that the file has before them, without packets */
     struct sound_break *breaks;  /* in order; `lead` and `frames` count what is decoded, without what is between packets */
     int64_t broken;              /* how many of them */
+    uint32_t reach, described;   /* of packets that go on from those before: from how many bytes, without so many that only describe each; 0 if they do not */
     uint32_t layout[8];          /* an AudioChannelLayout, all 0 when the file does not say */
     uint8_t *cookie;
     uint32_t cookie_size;
@@ -52,6 +54,8 @@ struct sound_file {
 /* 0, or an error with nothing left to free. */
 int32_t sound_file_open(const struct sound_source *in, struct sound_file *out);
 void sound_file_free(struct sound_file *f);
+/* How many packets before one have to be decoded for it to come out right. */
+int64_t sound_roll(const struct sound_file *f, int64_t packet);
 /* Of packets of AAC: when a decoded frame is heard, counted from the start of
  * the first packet, and the first frame that is heard at a time or after it. */
 int64_t sound_time(const struct sound_file *f, int64_t frame);

@@ -1,5 +1,5 @@
 /* Finds the sound in WAVE, AIFF and CAF files, in MPEG-4 (.m4a, .mp4) and
- * QuickTime files, and in ADTS streams (.aac). What would come out wrong is
+ * QuickTime files, and in streams of ADTS (.aac) and Layer III (.mp3). What would come out wrong is
  * not opened at all: HE-AAC that says it is, other codecs, encrypted sound,
  * files in fragments, packets that overlap, and edits other than one stretch of
  * the track, which may start late. */
@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "aac.h"
+#include "mp3.h"
 
 enum { MemFull = -108 };
 
@@ -490,6 +491,21 @@ static int32_t read_movie(const struct sound_source *in, struct sound_file *f) {
 
 /* ---- streams ------------------------------------------------------------------------ */
 
+/* How long the tag is that starts with these bytes, or 0 if it is none. */
+static int64_t tag_size(const uint8_t tag[10]) {
+    if (memcmp(tag, "ID3", 3)) return 0;
+    return 10 + ((tag[6] & 127) << 21 | (tag[7] & 127) << 14 | (tag[8] & 127) << 7 | (tag[9] & 127)) + (tag[5] & 16 ? 10 : 0);
+}
+/* One more packet, after the others; false without the memory. */
+static bool add_place(struct sound_file *f, size_t *room, int64_t at, uint32_t bytes) {
+    if ((size_t)f->packets == *room) {
+        struct sound_place *more = realloc(f->places, (*room = *room * 2 + 256) * sizeof *more);
+        if (!more) return false;
+        f->places = more;
+    }
+    f->places[f->packets++] = (struct sound_place){at, bytes};
+    return true;
+}
 /* ADTS: each packet has a header, which says the same in all of them. */
 static int32_t read_stream(const struct sound_source *in, struct sound_file *f) {
     enum { Buffer = 1 << 16, Header = 9 };
@@ -499,8 +515,7 @@ static int32_t read_stream(const struct sound_source *in, struct sound_file *f) 
     int32_t status = 0;
     uint8_t *buffer = malloc(Buffer), tag[10];
     if (!buffer) return MemFull;
-    if (read_all(in, 0, sizeof tag, tag) && !memcmp(tag, "ID3", 3))
-        at = 10 + ((tag[6] & 127) << 21 | (tag[7] & 127) << 14 | (tag[8] & 127) << 7 | (tag[9] & 127)) + (tag[5] & 16 ? 10 : 0);
+    if (read_all(in, 0, sizeof tag, tag)) at = tag_size(tag);
     while (in->size - at >= 7) {
         if (at < have || at + Header > have + bytes) {
             have = at;
@@ -519,15 +534,10 @@ static int32_t read_stream(const struct sound_source *in, struct sound_file *f) 
             break;
         }
         if (size > in->size - at) break; /* cut off */
-        if ((size_t)f->packets == room) {
-            struct sound_place *more = realloc(f->places, (room = room * 2 + 256) * sizeof *more);
-            if (!more) {
-                status = MemFull;
-                break;
-            }
-            f->places = more;
+        if (!add_place(f, &room, at + head, size - head)) {
+            status = MemFull;
+            break;
         }
-        f->places[f->packets++] = (struct sound_place){at + head, size - head};
         kind = is;
         at += size;
     }
@@ -542,6 +552,136 @@ static int32_t read_stream(const struct sound_source *in, struct sound_file *f) 
     return kind >> 7 == 1 && describe(f, cookie, sizeof cookie) ? 0 : SoundFormatUnknown; /* 1 is Low Complexity */
 }
 
+/* ---- Layer III --------------------------------------------------------------------- */
+
+/* A file whose bytes are looked at in order, more or less. */
+struct view { const struct sound_source *in; int64_t from; uint32_t bytes; int32_t status; uint8_t *data; };
+enum { VIEW = 1 << 16 };
+static const uint8_t *look(struct view *v, int64_t at, uint32_t bytes) {
+    if (at < 0 || bytes > v->in->size - at) return NULL;
+    if (at < v->from || at + bytes > v->from + v->bytes) {
+        const int32_t status = sound_read(v->in, v->from = at, VIEW, v->data, &v->bytes);
+        if (status) v->status = status;
+        if (status) v->bytes = 0;
+    }
+    return at + bytes <= v->from + v->bytes ? v->data + (at - v->from) : NULL;
+}
+/* What the packets of a stream have in common. Those that do not say their
+ * size are all of one, but for the padding. */
+struct stream { struct mp3_header is; uint32_t unsaid; };
+static uint32_t packet_at(struct view *v, const struct stream *s, int64_t at, struct mp3_header *h) {
+    const uint8_t *bytes = look(v, at, MP3_HEADER);
+    if (!bytes || !mp3_read_header(bytes, h) || (s->is.rate && (h->rate != s->is.rate || h->old != s->is.old))) return 0;
+    return h->size ? h->size : s->unsaid ? s->unsaid + h->padded : 0;
+}
+/* Whether so many packets of one kind follow each other here, or as many as
+ * there are to the end. Other bytes may look like the start of one. */
+static bool is_stream(struct view *v, struct stream s, int64_t at, int count) {
+    struct mp3_header h;
+    for (int i = 0; i < count; i++) {
+        const uint8_t *next;
+        const uint32_t size = packet_at(v, &s, at, &h);
+        if (!size) return i && (at == v->in->size || ((next = look(v, at, 3)) && (!memcmp(next, "TAG", 3) || !memcmp(next, "APE", 3) || !memcmp(next, "ID3", 3))));
+        if (s.is.rate && h.channels != s.is.channels) return false;
+        s.is = h;
+        at += size;
+    }
+    return true;
+}
+/* The same, for a stream whose packets may not say their size. */
+static bool starts(struct view *v, struct stream *s, int64_t at, int count) {
+    enum { SURE = 4, LARGEST = 4096 };
+    const uint8_t *bytes = look(v, at, MP3_HEADER);
+    struct stream is = *s;
+    if (!bytes || *bytes != 0xff || !mp3_read_header(bytes, &is.is) || (s->is.rate && (is.is.rate != s->is.rate || is.is.old != s->is.old))) return false;
+    if (!is.is.size && !s->is.rate)
+        for (uint32_t size = is.is.start; size < LARGEST; size++) {
+            struct mp3_header next;
+            if (!(bytes = look(v, at + size, MP3_HEADER))) break;
+            if (*bytes != 0xff || !mp3_read_header(bytes, &next) || next.size) continue;
+            is.unsaid = size - is.is.padded;
+            if (is_stream(v, is, at, SURE)) break;
+            is.unsaid = 0;
+        }
+    if (!is_stream(v, is, at, count)) return false;
+    if (!s->is.rate) *s = is;
+    return true;
+}
+/* The first packet may be there only to say what the others are, and how much
+ * silence the encoder put around the sound. False if it is one of sound. */
+static bool read_note(const uint8_t *packet, uint32_t size, const struct mp3_header *h, struct sound_file *f, int64_t *count, int64_t *after) {
+    enum { DECODER = 529 }; /* frames that a decoder is late by, which are not in the encoder's number */
+    const uint32_t at = h->start - (h->checked ? 2 : 0);
+    if (size >= 40 && !memcmp(packet + 36, "VBRI", 4)) return true;
+    if (size < at + 8 || (memcmp(packet + at, "Xing", 4) && memcmp(packet + at, "Info", 4))) return false;
+    const uint32_t has = (uint32_t)big(packet + at + 4, 4), encoder = at + 8 + (has & 1 ? 4 : 0) + (has & 2 ? 4 : 0) + (has & 4 ? 100 : 0) + (has & 8 ? 4 : 0);
+    if (has & 1 && size >= at + 12) *count = (int64_t)big(packet + at + 8, 4);
+    if (size < encoder + 24 || (memcmp(packet + encoder, "LAME", 4) && memcmp(packet + encoder, "Lav", 3))) return true;
+    const uint32_t silence = (uint32_t)big(packet + encoder + 21, 3);
+    f->lead = (silence >> 12) + DECODER;
+    *after = (int64_t)(silence & 0xfff) - DECODER;
+    return true;
+}
+/* Packets one after another, with tags before them, after them or between them
+ * and, in a file that was damaged, anything else. */
+static int32_t read_layer3(const struct sound_source *in, struct sound_file *f) {
+    enum { FIRST = 2, AGAIN = 4, CUT = 2 * MP3_LARGEST };
+    struct view v = {.in = in, .data = malloc(VIEW)};
+    struct stream s = {0};
+    struct mp3_header h;
+    size_t room = 0;
+    int64_t at = 0, tagged = 0, count = 0, after = 0;
+    bool goes_on = false, noted = false, full = false;
+    if (!v.data) return MemFull;
+    while (at < in->size && !v.status && !full) {
+        const uint8_t *bytes = look(&v, at, 10);
+        const int64_t tag = bytes && (goes_on || !s.is.rate) ? tag_size(bytes) : 0;
+        if (tag) {
+            at += tag;
+            if (!s.is.rate) tagged = at;
+            goes_on = s.is.rate;
+            continue;
+        }
+        if (!goes_on && !starts(&v, &s, at, !s.is.rate && at == tagged ? FIRST : AGAIN)) {
+            if (!s.is.rate && at - tagged >= (tagged ? VIEW : CUT)) break;
+            at++;
+            continue;
+        }
+        const uint32_t size = packet_at(&v, &s, at, &h);
+        goes_on = size;
+        if (!size) continue;
+        if (size > in->size - at) break; /* cut off */
+        if (!f->packets && !noted && (bytes = look(&v, at, size)) && read_note(bytes, size, &h, f, &count, &after)) noted = true;
+        else full = !add_place(f, &room, at, size);
+        at += size;
+    }
+    free(v.data);
+    if (full || v.status) return full ? MemFull : v.status;
+    if (!f->packets) return SoundTypeUnknown;
+    const int64_t each = s.is.frames, all = f->packets * each;
+    /* What was cut off had the silence at the end in it. */
+    const int64_t heard = (count > f->packets ? count : f->packets) * each - f->lead - after;
+    if (f->lead >= all) f->lead = 0;
+    f->type = SoundMP3;
+    f->tracks = 1;
+    f->format = (AudioStreamBasicDescription){s.is.rate, FOURCC('.', 'm', 'p', '3'), 0, 0, s.is.frames, 0, s.is.channels, 0, 0};
+    f->layout[0] = ca_aac_layout(s.is.channels);
+    f->frames = heard > 0 && heard < all - f->lead ? heard : all - f->lead;
+    f->reach = s.is.reach;
+    f->described = MP3_HEADER + 2 + (s.is.old ? 32 : 17);
+    return 0;
+}
+
+int64_t sound_roll(const struct sound_file *f, int64_t packet) {
+    if (f->format.mFramesPerPacket < 2) return 0;
+    if (!f->reach) return packet > 0; /* a packet of AAC needs the one before it to come out right */
+    /* Layer III's filters remember more than half a packet of MPEG-1; and the
+     * sound of the first that they need may start in others before it. */
+    int64_t first = packet - (f->format.mFramesPerPacket == MP3_FRAMES ? 1 : 2);
+    for (int64_t missing = f->reach; first > 0 && missing > 0; missing -= f->places[first].bytes > f->described ? f->places[first].bytes - f->described : 0) first--;
+    return packet - (first > 0 ? first : 0);
+}
+
 void sound_file_free(struct sound_file *f) {
     free(f->places);
     free(f->breaks);
@@ -549,7 +689,7 @@ void sound_file_free(struct sound_file *f) {
     *f = (struct sound_file){0};
 }
 int32_t sound_file_open(const struct sound_source *in, struct sound_file *out) {
-    static int32_t (*const kinds[])(const struct sound_source *, struct sound_file *) = {read_wave, read_aiff, read_caf, read_movie, read_stream};
+    static int32_t (*const kinds[])(const struct sound_source *, struct sound_file *) = {read_wave, read_aiff, read_caf, read_movie, read_stream, read_layer3};
     int32_t status = SoundTypeUnknown;
     for (size_t i = 0; status == SoundTypeUnknown && i < sizeof kinds / sizeof *kinds; i++) {
         *out = (struct sound_file){0};

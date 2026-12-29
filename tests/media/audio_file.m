@@ -395,18 +395,21 @@ static void refused(NSArray<NSData *> *packets, NSData *cookie, NSData *good) {
 static void kinds(void) {
     UInt32 types[16], size = 0, writable = 0, type = kAudioFileM4AType;
     CFTypeRef found = NULL;
-    CHECK(!AudioFileGetGlobalInfoSize(kAudioFileGlobalInfo_ReadableTypes, 0, NULL, &size) && size == 32 && !AudioFileGetGlobalInfo(kAudioFileGlobalInfo_ReadableTypes, 0, NULL, &size, types));
+    CHECK(!AudioFileGetGlobalInfoSize(kAudioFileGlobalInfo_ReadableTypes, 0, NULL, &size) && size == 36 && !AudioFileGetGlobalInfo(kAudioFileGlobalInfo_ReadableTypes, 0, NULL, &size, types));
     CHECK(types[0] == kAudioFileWAVEType && !AudioFileGetGlobalInfoSize(kAudioFileGlobalInfo_WritableTypes, 0, NULL, &writable) && writable);
     size = sizeof found;
     CHECK(!AudioFileGetGlobalInfo(kAudioFileGlobalInfo_AllExtensions, 0, NULL, &size, &found));
     NSArray *all = (__bridge_transfer id)found;
-    CHECK([all containsObject:@"wav"] && [all containsObject:@"m4a"] && [all containsObject:@"aac"] && ![all containsObject:@"mp3"]);
+    CHECK([all containsObject:@"wav"] && [all containsObject:@"m4a"] && [all containsObject:@"aac"] && [all containsObject:@"mp3"] && ![all containsObject:@"ogg"]);
     CHECK(!AudioFileGetGlobalInfo(kAudioFileGlobalInfo_ExtensionsForType, 4, &type, &size, &found) && [(__bridge_transfer NSArray *)found isEqual:@[ @"m4a" ]]);
     CHECK(!AudioFileGetGlobalInfo(kAudioFileGlobalInfo_FileTypeName, 4, &type, &size, &found) && [(__bridge_transfer NSString *)found length]);
     CFStringRef name = (__bridge CFStringRef)@"M4A";
     size = sizeof types;
     CHECK(!AudioFileGetGlobalInfo(kAudioFileGlobalInfo_TypesForExtension, sizeof name, &name, &size, types) && size == 4 && types[0] == kAudioFileM4AType);
     name = (__bridge CFStringRef)@"mp3";
+    size = sizeof types;
+    CHECK(!AudioFileGetGlobalInfo(kAudioFileGlobalInfo_TypesForExtension, sizeof name, &name, &size, types) && size == 4 && types[0] == kAudioFileMP3Type);
+    name = (__bridge CFStringRef)@"ogg";
     size = sizeof types;
     CHECK(!AudioFileGetGlobalInfo(kAudioFileGlobalInfo_TypesForExtension, sizeof name, &name, &size, types) && !size);
 }

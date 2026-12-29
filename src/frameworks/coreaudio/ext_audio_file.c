@@ -61,7 +61,9 @@ static void seek(struct ext_audio_file *e, int64_t frame) {
     e->failed = 0;
     e->packet = (frame + e->lead) / each;
     if (!e->converter) return;
-    if (each > 1 && e->packet) e->packet--; /* a packet needs the one before it to come out right */
+    struct { int64_t packet, before; } roll = {e->packet, 0}; /* a packet may need others before it to come out right */
+    d_AudioFileGetProperty(e->file, FOURCC('p', 'k', 'r', 'l'), &(uint32_t){sizeof roll}, &roll);
+    e->packet -= roll.before;
     CALL(AudioConverterReset, (struct converter *))(e->converter);
     ca_converter_skip(e->converter, (uint32_t)(frame + e->lead - e->packet * each));
 }
