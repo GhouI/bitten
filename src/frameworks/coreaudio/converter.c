@@ -1,6 +1,6 @@
 /* AudioConverter between linear PCM formats: sample type and size, byte
  * order, interleaving, channel count and sample rate. Everything passes
- * through 32-bit float; rates change by linear interpolation. PCM also
+ * through 64-bit float, which every sample fits; rates change by linear interpolation. PCM also
  * becomes AAC-LC (aac.c) and AAC-LC becomes PCM (aac_decode.c); other
  * compressed formats are refused when the converter is made. Host-time
  * helpers are here too. */
@@ -32,7 +32,7 @@ typedef OSStatus (*input_proc)(struct converter *, uint32_t *packets, struct buf
 struct converter {
     struct format in, out;
     double at;           /* where the next output frame falls, in input frames from held[0] */
-    float *held;         /* input frames not yet used, interleaved, in the input's channels */
+    double *held;        /* input frames not yet used, interleaved, in the input's channels */
     size_t frames, room;
     size_t skip;         /* of the input frames still to come, not to be used */
     int32_t map[MAX_CHANNELS];
@@ -64,11 +64,11 @@ static bool pcm(const struct format *f) {
 }
 static uint32_t sample_size(const struct format *f) { return f->frame_bytes / (f->flags & IsPlanar ? 1 : f->channels); }
 
-static float get(const uint8_t *p, const struct format *f, uint32_t size) {
+static double get(const uint8_t *p, const struct format *f, uint32_t size) {
     uint64_t v = 0;
     for (uint32_t i = 0; i < size; i++) v |= (uint64_t)p[f->flags & IsBigEndian ? size - 1 - i : i] << 8 * i;
     if (f->flags & IsFloat) {
-        if (size == 8) { double d; memcpy(&d, &v, 8); return (float)d; }
+        if (size == 8) { double d; memcpy(&d, &v, 8); return d; }
         uint32_t w = (uint32_t)v;
         float r;
         memcpy(&r, &w, 4);
@@ -77,15 +77,15 @@ static float get(const uint8_t *p, const struct format *f, uint32_t size) {
     /* Move the sample to the top of 32 bits. */
     uint32_t w = (uint32_t)v << (f->flags & IsAlignedHigh ? 32 - 8 * size : 32 - f->bits);
     if (!(f->flags & IsSigned)) w ^= 0x80000000u;
-    return (float)((double)(int32_t)w / 2147483648.0);
+    return (int32_t)w / 2147483648.0;
 }
-static void put(uint8_t *p, const struct format *f, uint32_t size, float s) {
+static void put(uint8_t *p, const struct format *f, uint32_t size, double s) {
     uint64_t v = 0;
     if (f->flags & IsFloat && size == 8) {
-        double d = s;
-        memcpy(&v, &d, 8);
+        memcpy(&v, &s, 8);
     } else if (f->flags & IsFloat) {
-        memcpy(&v, &s, 4);
+        const float r = (float)s;
+        memcpy(&v, &r, 4);
     } else {
         double top = ldexp(1, (int)f->bits - 1), scaled = isnan(s) ? 0 : rint(s * top);
         int64_t n = scaled >= top ? (int64_t)top - 1 : scaled < -top ? -(int64_t)top : (int64_t)scaled;
@@ -187,7 +187,7 @@ DX_FN(AudioConverterReset);
 static bool make_room(struct converter *c, size_t frames) {
     size_t need = c->frames + frames;
     if (need > c->room) {
-        float *more = realloc(c->held, need * c->in.channels * sizeof *more);
+        double *more = realloc(c->held, need * c->in.channels * sizeof *more);
         if (!more) return false;
         c->held = more;
         c->room = need;
@@ -204,7 +204,10 @@ static OSStatus decode(struct converter *c, const struct buffer_list *l, uint32_
     for (uint32_t i = 0; i < packets; i++) {
         struct packet p = descriptions ? descriptions[i] : (struct packet){0, 0, bytes};
         if (p.start < 0 || p.start > bytes || p.bytes > bytes - p.start) return paramErr;
-        if (!aac_decode(c->decoder, data + p.start, p.bytes, c->held + c->frames * c->in.channels)) return BadData;
+        double *to = c->held + c->frames * c->in.channels;
+        float *floats = (float *)to; /* which grow where they are, the last one first */
+        if (!aac_decode(c->decoder, data + p.start, p.bytes, floats)) return BadData;
+        for (size_t s = (size_t)AAC_FRAMES * c->in.channels; s--;) to[s] = floats[s];
         c->frames += AAC_FRAMES;
     }
     return noErr;
@@ -227,8 +230,8 @@ static int32_t source_of(const struct converter *c, uint32_t channel) {
 }
 static void produce(struct converter *c, struct buffer_list *l, size_t frame, double at) {
     size_t i = (size_t)at;
-    float t = (float)(at - (double)i);
-    const float *a = c->held + i * c->in.channels, *b = i + 1 < c->frames ? a + c->in.channels : a;
+    const double t = at - (double)i;
+    const double *a = c->held + i * c->in.channels, *b = i + 1 < c->frames ? a + c->in.channels : a;
     uint32_t size = sample_size(&c->out);
     for (uint32_t ch = 0; ch < c->out.channels; ch++) {
         uint8_t *p = place(l, &c->out, size, frame, ch);
@@ -271,7 +274,7 @@ static OSStatus d_AudioConverterFillComplexBuffer(struct converter *c, input_pro
     if (want > room) want = room;
     double step = c->in.rate / c->out.rate;
     OSStatus status = noErr;
-    bool ended = false;
+    bool ended = false, waits = false; /* there is no more, or none for now */
     struct buffer_list *in = calloc(1, sizeof *in + MAX_CHANNELS * sizeof(struct buffer));
     if (!in) return memFullErr;
     while (done < want) {
@@ -282,7 +285,7 @@ static OSStatus d_AudioConverterFillComplexBuffer(struct converter *c, input_pro
             c->at += step;
             continue;
         }
-        if (ended) break;
+        if (ended || waits) break;
         drop_used(c);
         in->count = c->in.flags & IsPlanar ? c->in.channels : 1;
         for (uint32_t i = 0; i < in->count; i++) in->buffer[i] = (struct buffer){c->in.flags & IsPlanar ? 1 : c->in.channels, 0, NULL};
@@ -302,7 +305,8 @@ static OSStatus d_AudioConverterFillComplexBuffer(struct converter *c, input_pro
             if (got && !hold(c, in, got)) status = memFullErr;
         }
         if (c->skip) leave_out(c, held);
-        if (status || !got) ended = true;
+        waits = status;
+        ended = !status && !got;
     }
     free(in);
     drop_used(c);

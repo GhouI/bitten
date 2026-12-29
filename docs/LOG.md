@@ -8945,3 +8945,62 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   types name AIFF, AIFF-C and CAF. Uniform types know their extensions, and
   Swift has `UTType.aiff`. CoreServices' table, which is generated, had missed
   `com.apple.internet-location` too.
+
+## 2026-12-29: AudioFile writes WAVE files (PR: sound-write)
+
+- `AudioFileCreateWithURL`, `AudioFileInitializeWithCallbacks`,
+  `AudioFileWritePackets`, `AudioFileWriteBytes` and `AudioFileOptimize` make
+  WAVE files of linear PCM: 8, 16, 24 and 32-bit integers and 32 and 64-bit
+  floats, for any number of channels. A file opened for writing goes on where it
+  ended. `sound_write.c` makes the start of a file; what AudioFile then knows of
+  it is read back from there by `sound_file.c`.
+- The samples start at 4096, after a `FLLR` chunk as a Mac writes it, unless
+  `kAudioFileFlags_DontPageAlignAudioData` says otherwise. More than two
+  channels, or a layout, make the format extensible; an order of channels that
+  WAVE cannot say is refused.
+- Sizes are said after each write, so a program that dies leaves a file that can
+  be read. `kAudioFilePropertyDeferSizeUpdates` puts it off to the end.
+- A file that is there is erased only when the program says so, and only once
+  its type and format are known to be good. Samples before another chunk can be
+  changed, but there can be no more of them. At 4 GB, which is as much as the
+  sizes can say, writes fail and what is there stays good.
+- Tests: `tests/media/sound_written`; `check-sound-files` has Python's `wave`
+  module decode the files, and ffmpeg where there is one.
+- Known: not compared with a Mac: whether size updates are put off unless the
+  program says so there, and which error a file that exists gives (`prm?` here).
+  The info dictionary and other chunks are not written.
+
+## 2026-12-29: ExtAudioFile and AVAudioFile write (PR: ext-write)
+
+- `ExtAudioFileCreateWithURL`, `ExtAudioFileWrite`, `ExtAudioFileWriteAsync` and
+  `ExtAudioFileWrapAudioFileID` for writing: samples in the program's format,
+  channels and rate become the file's. A channel layout of the program's finds
+  its channels in the file's by name. What is given in pieces comes out as if it
+  were given at once.
+- `AVAudioFile` has `initForWriting:settings:`, with a common format too, and
+  `writeFromBuffer:`. The type goes by the extension or `AVAudioFileTypeKey`.
+  Settings of a format whose channels are apart, as an engine's are, make a file
+  that has them together. A file that is there is written over, but not for
+  settings that make none.
+- `AudioConverter` waits when its input fails: before, it took that for the end
+  and made up the frame between the last sample and one that was still to come.
+  Samples pass through 64-bit floats and not 32, so integers of 32 bits and
+  floats of 64 come out as they went in, when files are read too.
+- Known: `ExtAudioFileWriteAsync` writes at once, on the program's thread. Rates
+  still change by a straight line between samples. AAC cannot be written to
+  files.
+
+## 2026-12-29: AIFF, AIFF-C and CAF files are written (PR: aiff-caf-write)
+
+- AudioFile, ExtAudioFile and AVAudioFile make these too, of linear PCM. AIFF:
+  integers of 8 to 32 bits. AIFF-C: the same, 16 bits with the low byte first
+  (`sowt`), and floats of 32 and 64. CAF: all of them in either order, at any
+  rate, and past 4 GB. The samples start at 4096 as in WAVE files.
+- `AVAudioFile` makes an `.aif` file of floats as AIFF-C, which can hold them, and
+  gives samples the order that a type has.
+- Layouts of channels are written by their tag or bitmap. A CAF file of more than
+  two channels has to have one, so without it says that it is not known.
+- `check-sound-files` has Python's `aifc` module decode AIFF files too.
+- Known: 24 and 32-bit integers with the low byte first are not written to
+  AIFF-C, and samples without a sign neither to it nor to AIFF. Markers, loops
+  and texts are not written.

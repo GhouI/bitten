@@ -1,6 +1,6 @@
 /* What is in a file of sound, for AudioFile (audio_file.c): linear PCM in a
  * WAVE, AIFF, AIFF-C or CAF file, or AAC-LC in an MPEG-4 or QuickTime file or
- * an ADTS stream. */
+ * an ADTS stream. Those of PCM are written too (sound_write.c). */
 #ifndef BITTEN_SOUND_FILE_H
 #define BITTEN_SOUND_FILE_H
 #include "coreaudio.h"
@@ -10,6 +10,7 @@ struct sound_source {
     int32_t (*read)(void *context, int64_t at, uint32_t bytes, void *to, uint32_t *got);
     void *context;
     int64_t size;
+    int32_t (*write)(void *context, int64_t at, uint32_t bytes, const void *from, uint32_t *done); /* NULL for what is only read */
 };
 int32_t sound_read(const struct sound_source *in, int64_t at, uint32_t bytes, void *to, uint32_t *got);
 
@@ -17,6 +18,7 @@ enum {
     SoundTypeUnknown = FOURCC('t', 'y', 'p', '?'),   /* no kind of file that is known here */
     SoundFormatUnknown = FOURCC('f', 'm', 't', '?'), /* one that is, with what cannot be decoded */
     SoundDamaged = FOURCC('d', 't', 'a', '?'),
+    SoundUnspecified = FOURCC('w', 'h', 't', '?'),
 
     SoundWAVE = FOURCC('W', 'A', 'V', 'E'), SoundM4A = FOURCC('m', '4', 'a', 'f'), SoundM4B = FOURCC('m', '4', 'b', 'f'),
     SoundMPEG4 = FOURCC('m', 'p', '4', 'f'), SoundADTS = FOURCC('a', 'd', 't', 's'),
@@ -36,8 +38,22 @@ struct sound_file {
     uint32_t cookie_size;
     uint32_t tracks;             /* of sound; the first is the one that is read */
     bool pictures;               /* there is a track of them besides */
+    int64_t size_at, count_at;   /* where the file says how long the samples are, and how many frames; 0 if it does not */
+    bool last;                   /* nothing comes after the samples, so there can be more */
 };
 /* 0, or an error with nothing left to free. */
 int32_t sound_file_open(const struct sound_source *in, struct sound_file *out);
 void sound_file_free(struct sound_file *f);
+
+/* sound_write.c: what comes before the samples, of which there are none yet.
+ * With `page` they start at SOUND_PAGE. */
+enum { SOUND_PAGE = 4096 };
+struct sound_header { uint8_t bytes[SOUND_PAGE]; uint32_t size; };
+bool sound_can_store(uint32_t type, const AudioStreamBasicDescription *f);
+int32_t sound_header_make(struct sound_header *h, uint32_t type, const AudioStreamBasicDescription *f, const void *layout, uint32_t layout_size, bool page);
+int32_t sound_write(const struct sound_source *to, int64_t at, uint32_t bytes, const void *from, uint32_t *done);
+/* Whether the file's sizes can say that there are so many bytes of samples;
+ * and says how many there are, when they are the last in the file. */
+bool sound_has_room(const struct sound_file *f, int64_t bytes);
+int32_t sound_write_sizes(const struct sound_source *to, const struct sound_file *f);
 #endif
