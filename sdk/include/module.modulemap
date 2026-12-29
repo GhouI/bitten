@@ -175,6 +175,11 @@ module QuartzCore [system] {
   export *
 }
 
+module UniformTypeIdentifiers [system] {
+  header "UniformTypeIdentifiers/UniformTypeIdentifiers.h"
+  export *
+}
+
 module AppKit [system] {
   header "AppKit/AppKit.h"
   export *
@@ -200,12 +205,6 @@ module CoreAudio [system] {
 
 module LocalAuthentication [system] {
   header "LocalAuthentication/LocalAuthentication.h"
-  export *
-}
-
-// The Objective-C class, for the Swift structure of the same name to bridge to.
-module UTTypeObjC [system] {
-  header "UniformTypeIdentifiers/UTTypeObjC.h"
   export *
 }
 

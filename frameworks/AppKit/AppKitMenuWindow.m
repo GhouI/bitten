@@ -11,6 +11,7 @@
  * used, which is what programs act on. */
 
 #import <AppKit/AppKit.h>
+#import "AppKitItemsPrivate.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <math.h>
@@ -199,7 +200,8 @@ static void bn_dump_view_tree(NSView *v, int depth) {
         h += menu_row_height(i, font);
         CGFloat tw = [menu_title(i, font, NSColor.labelColor, NO) size].width;
         CGFloat kw = [key_label(i) sizeWithAttributes:text_attrs(font, NSColor.labelColor)].width;
-        w = MAX(w, 24 + (i.image ? 22 : 0) + tw + (kw > 0 ? kw + 28 : 0) + (i.submenu ? 28 : 0) + 16);
+        CGFloat bw = bn_menu_badge_width(i);
+        w = MAX(w, 24 + (i.image ? 22 : 0) + tw + (bw > 0 ? bw + 16 : 0) + (kw > 0 ? kw + 28 : 0) + (i.submenu ? 28 : 0) + 16);
     }
     return NSMakeSize(ceil(MAX(w, 120)), ceil(h));
 }
@@ -270,11 +272,14 @@ static void bn_dump_view_tree(NSView *v, int depth) {
         CGFloat drawY = i.attributedTitle ? r.origin.y + MAX(0, (r.size.height - titleStr.size.height) / 2) : textY;
         [titleStr drawAtPoint:NSMakePoint(x, drawY)];
         NSString *right = i.submenu ? @"›" : key_label(i);
+        CGFloat badgeRight = NSMaxX(r) - 10;
         if (right.length) {
             NSSize s = [right sizeWithAttributes:attrs];
+            badgeRight -= s.width + 8;
             NSDictionary *dim = text_attrs(font, lit ? NSColor.whiteColor : NSColor.secondaryLabelColor);
             [right drawAtPoint:NSMakePoint(NSMaxX(r) - 10 - s.width, textY) withAttributes:dim];
         }
+        bn_menu_badge_draw(i, badgeRight, r, color);
     }
 }
 - (void)highlight:(NSInteger)row {

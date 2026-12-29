@@ -389,6 +389,9 @@ static NSMutableArray *modal_stack;
         [_delegate applicationDidBecomeActive:[NSNotification notificationWithName:NSApplicationDidBecomeActiveNotification
                                                                             object:self userInfo:nil]];
     [self _post:NSApplicationDidBecomeActiveNotification];
+    [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidActivateApplicationNotification
+                                                                  object:NSWorkspace.sharedWorkspace
+                                                                userInfo:@{NSWorkspaceApplicationKey : [NSRunningApplication currentApplication]}];
 }
 /* The files named on the command line, which AppKit opens at launch. "-key
  * value" pairs are defaults, not files. A program that reads its own command

@@ -95,7 +95,14 @@
 - (id )fileWrapper { return _fileWrapper; }
 - (void)setFileWrapper:(id )w { _fileWrapper = w; }
 - (id)attachmentCell { return _attachmentCell; }
-- (void)setAttachmentCell:(id)c { _attachmentCell = c; }
+- (void)setAttachmentCell:(id)c {
+    _attachmentCell = c;
+    if ([c respondsToSelector:@selector(setAttachment:)]) [c setAttachment:self];
+}
+- (void)dealloc {
+    if ([_attachmentCell respondsToSelector:@selector(setAttachment:)] && [_attachmentCell attachment] == self)
+        [_attachmentCell setAttachment:nil];
+}
 @end
 
 @implementation NSTextRange {

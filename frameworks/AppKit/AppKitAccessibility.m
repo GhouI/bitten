@@ -610,6 +610,10 @@ NSString *NSAccessibilityRoleDescription(NSString *role, NSString *subrole) {
     return out;
 }
 
+void NSAccessibilityRaiseBadArgumentException(id element, NSString *attribute, id value) {
+    [NSException raise:NSAccessibilityException format:@"Bad argument for the attribute %@ of %@: %@", attribute, element, value];
+}
+
 NSString *NSAccessibilityActionDescription(NSString *action) { return NSAccessibilityRoleDescription(action, nil); }
 
 @implementation NSApplication (BittenAccessibility)

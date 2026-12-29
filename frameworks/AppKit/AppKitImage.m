@@ -249,6 +249,8 @@ static NSMutableSet<NSString *> *missing_images;
                 @"NSPreferencesGeneral" : @"gearshape",
                 @"NSAdvanced" : @"slider.horizontal.3",
                 @"NSUserAccounts" : @"person.2",
+                @"NSUserGroup" : @"person.2",
+                @"NSNetwork" : @"globe",
                 @"NSGoBackTemplate" : @"chevron.left",
                 @"NSGoForwardTemplate" : @"chevron.right",
                 @"NSGoLeftTemplate" : @"chevron.left",

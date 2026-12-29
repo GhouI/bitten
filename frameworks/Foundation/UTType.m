@@ -4,11 +4,7 @@
  * because every Objective-C program loads Foundation. The table is the
  * Swift library's (tools/gen-uttypes.py); a tag it does not know gives a
  * dynamic type that carries the tag in its name, as there. */
-#import <Foundation/Foundation.h>
-
-@interface UTType : NSObject <NSCopying, NSSecureCoding>
-@property (readonly, copy) NSString *identifier;
-@end
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include "UTTypeTable.h"
 #include "UTTypeDeclarations.h"

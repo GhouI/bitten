@@ -43,17 +43,6 @@ public struct IndexPath: Hashable, Sendable, RandomAccessCollection, MutableColl
   public func appending(_ other: [Int]) -> IndexPath { var p = self; p.append(other); return p }
   public func dropLast() -> IndexPath { return IndexPath(indexes: storage.dropLast()) }
 
-  /// The first and second indexes, as table and collection views use them.
-  public var section: Int {
-    get { precondition(count == 2, "Invalid index path for use with UITableView or NSCollectionView"); return storage[0] }
-    set { precondition(count == 2, "Invalid index path for use with UITableView or NSCollectionView"); storage[0] = newValue }
-  }
-  public var item: Int {
-    get { precondition(count == 2, "Invalid index path for use with UITableView or NSCollectionView"); return storage[1] }
-    set { precondition(count == 2, "Invalid index path for use with UITableView or NSCollectionView"); storage[1] = newValue }
-  }
-  public init(item: Int, section: Int) { storage = [section, item] }
-
   /// Element by element; a path that is a prefix of another comes first.
   public func compare(_ other: IndexPath) -> ComparisonResult {
     for (a, b) in zip(storage, other.storage) where a != b { return a < b ? .orderedAscending : .orderedDescending }

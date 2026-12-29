@@ -63,6 +63,25 @@ static NSString *base_name(NSString *name) {
     if (v == [NSNull null]) v = nil;
     return transformer ? [transformer transformedValue:v] : v;
 }
+/* What to show for no value: a controller may have nothing selected, or
+ * things that differ, and an object may not have the property. */
+- (id)placeholder {
+    id o = observed, own = options[@"NSNullPlaceholder"];
+    if (![path hasPrefix:@"selection."] || ![o respondsToSelector:@selector(selectedObjects)]) return own;
+    NSString *key = [path substringFromIndex:10];
+    NSArray *selected = [o selectedObjects];
+    if (!selected.count) return options[@"NSNoSelectionPlaceholder"] ?: own;
+    @try {
+        id first = [selected[0] valueForKeyPath:key];
+        for (id other in selected) {
+            id v = [other valueForKeyPath:key];
+            if (v != first && ![v isEqual:first]) return options[@"NSMultipleValuesPlaceholder"] ?: own;
+        }
+    } @catch (NSException *e) {
+        return options[@"NSNotApplicablePlaceholder"] ?: own;
+    }
+    return own;
+}
 - (void)show {
     id o = owner;
     if (!o || busy) return;
@@ -161,7 +180,7 @@ static void show_items(id menu, NSDictionary<NSString *, BNBinding *> *all) {
     if (v) {
         [self setValue:v forKey:name];
     } else if ([name isEqualToString:@"title"]) {
-        [(id)self setTitle:b->options[@"NSNullPlaceholder"] ?: @""];
+        [(id)self setTitle:[b placeholder] ?: @""];
     } else {
         id setter = [NSString stringWithFormat:@"set%@%@:", [name substringToIndex:1].uppercaseString, [name substringFromIndex:1]];
         SEL set = NSSelectorFromString(setter);
@@ -227,7 +246,7 @@ static void show_value(NSControl *c, BNBinding *b, id v) {
     } else if ([c isKindOfClass:[NSButton class]] && ![c isKindOfClass:[NSPopUpButton class]]) {
         ((NSButton *)c).state = [v respondsToSelector:@selector(integerValue)] ? [v integerValue] : NSControlStateValueOff;
     } else if ([c isKindOfClass:[NSTextField class]]) {
-        NSString *none = b->options[@"NSNullPlaceholder"];
+        NSString *none = [b placeholder];
         if (!v && [none isKindOfClass:[NSString class]]) ((NSTextField *)c).placeholderString = none;
         c.objectValue = v ?: @"";
     } else if ([c isKindOfClass:[NSTextField class]] || [v isKindOfClass:[NSString class]]) {
