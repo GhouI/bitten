@@ -9008,6 +9008,25 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   `drawRect:` without hosting it can still loop. The policy `never` does not stop
   a layer-backed view from drawing.
 
+## 2026-12-29: Opaque pixels are copied and filled in runs (PR: opaque-runs)
+
+- An image's opaque pixels, drawn with whole coverage and alpha 1, are copied
+  in runs; partly clear ones are blended in whole numbers. Opaque fills write runs
+  of the colour. The frames for viewers and the X11 copy treat opaque runs alike,
+  and cutting a see-through window out skips over them.
+- Not a byte differs from before: colours brighter than their alpha still stop at
+  255, and the unused byte of a bitmap without alpha is left as it is. Pixels with
+  part of a clip, of a shape or of a group's alpha are blended as before.
+- CMake, a letter typed: 21.0 to 7.8 ms of processor, 14.9 to 8.3 ms until it
+  shows. Wireshark, a resize: 51.4 to 33.8 ms of processor, 51.9 to 44.7 ms until
+  it is done, the first change as late as before (Xvfb, five runs each).
+- Tests: `tests/c/cgopaque` against sums in fractions, and
+  `tests/display/x11_pixels.py` (`make check-x11-pixels`, in `make check`) reads
+  opaque, cut out and blended windows back from the X server. Both pass before the
+  change too.
+- Known: scaled images still spend most of their time on sampling, large fills on
+  coverage. Wayland's copy is as it was.
+
 ## 2026-12-29: AIFF, AIFF-C and CAF files are written (PR: aiff-caf-write)
 
 - AudioFile, ExtAudioFile and AVAudioFile make these too, of linear PCM. AIFF:

@@ -210,12 +210,7 @@ static void convert_in(struct cg_image *img, const uint8_t *src, size_t row_byte
                 continue;
             }
             if (!straight && ir == 2 && ig == 1 && ib == 0 && ia == 3) {   /* BGRA: swap R and B */
-                for (size_t x = 0; x < img->width; x++) {
-                    uint32_t w;
-                    memcpy(&w, p + x * 4, 4);
-                    w = (w & 0xFF00FF00u) | ((w >> 16) & 0xFFu) | ((w & 0xFFu) << 16);
-                    memcpy(d + x * 4, &w, 4);
-                }
+                cg_swap_rb8(d, p, img->width);
                 continue;
             }
             for (size_t x = 0; x < img->width; x++, p += 4, d += 4) {
