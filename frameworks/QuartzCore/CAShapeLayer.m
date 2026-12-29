@@ -1,5 +1,6 @@
 /* CAShapeLayer: a stroked and filled path. */
 #import "CALayerInternal.h"
+#include <math.h>
 
 @implementation CAShapeLayer {
     CGPathRef _path;
@@ -30,11 +31,23 @@
     CGPathRef copy = p ? CGPathCreateCopy(p) : NULL;
     ca_set_retained((CFTypeRef *)&_path, copy);
     if (copy) CFRelease(copy);
+    [self setNeedsDisplay];
 }
 - (CGColorRef)fillColor { return _fillColor; }
-- (void)setFillColor:(CGColorRef)c { ca_set_retained((CFTypeRef *)&_fillColor, c); }
+- (void)setFillColor:(CGColorRef)c {
+    ca_set_retained((CFTypeRef *)&_fillColor, c);
+    [self setNeedsDisplay];
+}
 - (CGColorRef)strokeColor { return _strokeColor; }
-- (void)setStrokeColor:(CGColorRef)c { ca_set_retained((CFTypeRef *)&_strokeColor, c); }
+- (void)setStrokeColor:(CGColorRef)c {
+    ca_set_retained((CFTypeRef *)&_strokeColor, c);
+    [self setNeedsDisplay];
+}
+- (CGRect)_bn_drawnRect {
+    if (!_path) return self.bounds;
+    CGFloat stroke = _strokeColor ? _lineWidth * fmax(1, _miterLimit) / 2 : 0;
+    return CGRectUnion(self.bounds, CGRectInset(CGPathGetBoundingBox(_path), -stroke, -stroke));
+}
 - (void)drawInContext:(CGContextRef)ctx {
     [super drawInContext:ctx];
     if (!_path) return;
