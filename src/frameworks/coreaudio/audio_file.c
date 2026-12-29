@@ -317,6 +317,9 @@ static const struct kind { uint32_t type; const char *name, *extensions, *identi
     {SoundM4B, "Apple MPEG-4 AudioBooks", "m4b", "com.apple.protected-mpeg-4-audio-b", "audio/x-m4b"},
     {SoundMPEG4, "MPEG-4 Audio", "mp4 mpg4", "public.mpeg-4 public.mpeg-4-audio", "audio/mp4 video/mp4"},
     {SoundADTS, "AAC ADTS", "aac adts", "public.aac-audio", "audio/aac audio/aacp audio/x-aac"},
+    {SoundAIFF, "AIFF", "aif aiff", "public.aiff-audio", "audio/aiff audio/x-aiff"},
+    {SoundAIFC, "AIFC", "aifc aif aiff", "public.aifc-audio", "audio/aiff audio/x-aiff"},
+    {SoundCAF, "CAF", "caf", "com.apple.coreaudio-format", "audio/x-caf"},
 };
 enum { KINDS = sizeof kinds / sizeof *kinds };
 /* The words of a list, added to an array; or whether a string is one of them. */

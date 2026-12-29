@@ -28,7 +28,7 @@ BOOL BNFormatFromSettings(NSDictionary *settings, const AudioStreamBasicDescript
     double rate = settings[AVSampleRateKey] ? [settings[AVSampleRateKey] doubleValue] : source->mSampleRate;
     UInt32 channels = settings[AVNumberOfChannelsKey] ? [settings[AVNumberOfChannelsKey] unsignedIntValue] : source->mChannelsPerFrame;
     BOOL is_float = real ? real.boolValue : !bits && source->mFormatFlags & kAudioFormatFlagIsFloat;
-    UInt32 depth = bits ? bits.unsignedIntValue : real || source->mFormatID != kAudioFormatLinearPCM ? (is_float ? 32 : 16) : source->mBitsPerChannel;
+    UInt32 depth = bits ? bits.unsignedIntValue : real || source->mFormatID != kAudioFormatLinearPCM ? (is_float ? 32 : 16) : (source->mBitsPerChannel + 7) / 8 * 8;
     BOOL apart = [settings[AVLinearPCMIsNonInterleaved] boolValue];
     if (rate <= 0 || !channels || depth % 8 || depth > (is_float ? 64 : 32) || depth < (is_float ? 32 : 8)) return NO;
     UInt32 frame = depth / 8 * (apart ? 1 : channels);

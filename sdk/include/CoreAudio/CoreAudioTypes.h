@@ -75,6 +75,7 @@ enum {
     kAudioFormatFlagIsBigEndian = 1 << 1,
     kAudioFormatFlagIsSignedInteger = 1 << 2,
     kAudioFormatFlagIsPacked = 1 << 3,
+    kAudioFormatFlagIsAlignedHigh = 1 << 4,
     kAudioFormatFlagIsNonInterleaved = 1 << 5,
 };
 enum { kAudioTimeStampSampleTimeValid = 1 << 0, kAudioTimeStampHostTimeValid = 1 << 1 };
