@@ -3,7 +3,7 @@
  * the layer's own drawing (-drawInContext: or its delegate), sublayers in
  * zPosition order under masksToBounds, then the border. Transforms apply
  * their affine part; shadows, filters and masks are kept but not drawn. */
-#import "CALayerInternal.h"
+#import "CALayerTree.h"
 #include <math.h>
 #include <string.h>
 
@@ -30,6 +30,7 @@ static BOOL is_surface(id contents) {
     NSMutableDictionary<NSString *, CAAnimation *> *_animations;
     NSMutableArray<NSString *> *_animationOrder;
     BOOL _needsDisplay, _needsLayout;
+    __weak CAContext *_context; /* whose layer this is */
 }
 @synthesize zPosition = _zPosition, anchorPointZ = _anchorPointZ, hidden = _hidden, doubleSided = _doubleSided,
             geometryFlipped = _geometryFlipped, mask = _mask, masksToBounds = _masksToBounds,
@@ -154,7 +155,11 @@ static void autoresize(CGFloat old, CGFloat new, unsigned mask, CGFloat *origin,
     [self _bn_changed];
 }
 - (CGPoint)anchorPoint { return _anchorPoint; }
-- (void)setAnchorPoint:(CGPoint)p { _anchorPoint = p; }
+- (void)setAnchorPoint:(CGPoint)p {
+    if (CGPointEqualToPoint(p, _anchorPoint)) return;
+    _anchorPoint = p;
+    [self _bn_changed];
+}
 - (CATransform3D)transform { return _transform; }
 - (void)setTransform:(CATransform3D)t {
     if (CATransform3DEqualToTransform(t, _transform)) return;
@@ -188,19 +193,55 @@ static void autoresize(CGFloat old, CGFloat new, unsigned mask, CGFloat *origin,
 - (void)setContentsChanged { [self _bn_changed]; } /* the same surface, drawn anew */
 
 /* What the layer shows changed: the view whose layers it is among repaints
- * its area, as a commit to the window server would bring it to the screen. */
+ * its area, or its context sends them to its hosts, as a commit to the window
+ * server would bring it to the screen. */
 - (void)_bn_changed {
     for (CALayer *l = self; l; l = l->_superlayer) {
+        if (l->_context) {
+            [l->_context _bn_layersChanged];
+            return;
+        }
         id<CALayerDelegate> view = l.delegate;
         if (![view respondsToSelector:@selector(_bn_layersChanged)]) continue;
         [(id)view _bn_layersChanged];
         return;
     }
 }
+- (void)_bn_setContext:(CAContext *)context { _context = context; }
+- (CAContext *)_bn_context { return _context; }
+
+#define CHANGES(type, setter, ivar)   \
+    -(void)setter : (type)value {     \
+        if (value == ivar) return;    \
+        ivar = value;                 \
+        [self _bn_changed];           \
+    }
+CHANGES(CGFloat, setZPosition, _zPosition)
+CHANGES(BOOL, setGeometryFlipped, _geometryFlipped)
+CHANGES(BOOL, setMasksToBounds, _masksToBounds)
+CHANGES(CGFloat, setCornerRadius, _cornerRadius)
+CHANGES(CGFloat, setBorderWidth, _borderWidth)
+CHANGES(CGFloat, setContentsScale, _contentsScale)
+CHANGES(id, setCompositingFilter, _compositingFilter)
+#undef CHANGES
+- (void)setContentsGravity:(CALayerContentsGravity)gravity {
+    if ([gravity isEqualToString:_contentsGravity]) return;
+    _contentsGravity = [gravity copy];
+    [self _bn_changed];
+}
+- (void)setContentsRect:(CGRect)r {
+    if (CGRectEqualToRect(r, _contentsRect)) return;
+    _contentsRect = r;
+    [self _bn_changed];
+}
 - (CATransform3D)sublayerTransform { return _sublayerTransform; }
-- (void)setSublayerTransform:(CATransform3D)t { _sublayerTransform = t; }
+- (void)setSublayerTransform:(CATransform3D)t {
+    if (CATransform3DEqualToTransform(t, _sublayerTransform)) return;
+    _sublayerTransform = t;
+    [self _bn_changed];
+}
 - (CGAffineTransform)affineTransform { return CATransform3DGetAffineTransform(_transform); }
-- (void)setAffineTransform:(CGAffineTransform)m { _transform = CATransform3DMakeAffineTransform(m); }
+- (void)setAffineTransform:(CGAffineTransform)m { self.transform = CATransform3DMakeAffineTransform(m); }
 
 /* The frame: the bounds through the transform about the anchor point. */
 - (CGRect)frame {
@@ -235,7 +276,11 @@ static void autoresize(CGFloat old, CGFloat new, unsigned mask, CGFloat *origin,
     if (!same) [self _bn_changed];
 }
 - (CGColorRef)borderColor { return _borderColor; }
-- (void)setBorderColor:(CGColorRef)c { ca_set_retained((CFTypeRef *)&_borderColor, c); }
+- (void)setBorderColor:(CGColorRef)c {
+    BOOL same = CGColorEqualToColor(c, _borderColor);
+    ca_set_retained((CFTypeRef *)&_borderColor, c);
+    if (!same) [self _bn_changed];
+}
 - (CGColorRef)shadowColor { return _shadowColor; }
 - (void)setShadowColor:(CGColorRef)c { ca_set_retained((CFTypeRef *)&_shadowColor, c); }
 - (CGPathRef)shadowPath { return _shadowPath; }
@@ -290,10 +335,11 @@ static void autoresize(CGFloat old, CGFloat new, unsigned mask, CGFloat *origin,
 /* ---- coordinates ---- */
 
 /* From this layer's coordinates to its superlayer's. */
-- (CGAffineTransform)_bn_toSuper {
+- (CGAffineTransform)_bn_toSuper { return [self _bn_toSuperFlipped:_geometryFlipped]; }
+- (CGAffineTransform)_bn_toSuperFlipped:(BOOL)flipped {
     CGAffineTransform t = CGAffineTransformMakeTranslation(-_bounds.origin.x - _anchorPoint.x * _bounds.size.width,
                                                            -_bounds.origin.y - _anchorPoint.y * _bounds.size.height);
-    if (_geometryFlipped) /* its own coordinates run down from its top */
+    if (flipped) /* its own coordinates run down from its top */
         t = CGAffineTransformConcat(t, CGAffineTransformMake(1, 0, 0, -1, 0, (1 - 2 * _anchorPoint.y) * _bounds.size.height));
     t = CGAffineTransformConcat(t, CATransform3DGetAffineTransform(_transform));
     t = CGAffineTransformConcat(t, CGAffineTransformMakeTranslation(_position.x, _position.y));
@@ -347,8 +393,13 @@ static void autoresize(CGFloat old, CGFloat new, unsigned mask, CGFloat *origin,
 
 /* ---- display and layout ---- */
 
-- (void)setNeedsDisplay { _needsDisplay = YES; }
-- (void)setNeedsDisplayInRect:(CGRect)r { _needsDisplay = YES; }
+- (void)setNeedsDisplay {
+    _needsDisplay = YES;
+    CALayer *root = self;
+    while (root->_superlayer) root = root->_superlayer;
+    [root->_context _bn_layersChanged]; /* a view asks its window itself */
+}
+- (void)setNeedsDisplayInRect:(CGRect)r { [self setNeedsDisplay]; }
 - (BOOL)needsDisplay { return _needsDisplay; }
 - (void)displayIfNeeded { if (_needsDisplay) [self display]; }
 - (void)display {
@@ -360,6 +411,7 @@ static void autoresize(CGFloat old, CGFloat new, unsigned mask, CGFloat *origin,
     id<CALayerDelegate> d = self.delegate;
     if ([d respondsToSelector:@selector(drawLayer:inContext:)]) [d drawLayer:self inContext:ctx];
 }
+- (CGRect)_bn_drawnRect { return _bounds; }
 - (CGSize)preferredFrameSize { return _bounds.size; }
 - (void)setNeedsLayout { _needsLayout = YES; }
 - (BOOL)needsLayout { return _needsLayout; }
@@ -482,7 +534,17 @@ static CGImageRef surface_image(id contents) {
     if (!contents) return;
     CGImageRef surface = surface_image(contents);
     if (!surface && CFGetTypeID((__bridge CFTypeRef)contents) != CGImageGetTypeID()) return;
-    CGImageRef img = surface ?: (__bridge CGImageRef)contents;
+    CGImageRef img = surface ?: (__bridge CGImageRef)contents, part = NULL;
+    if (!CGRectEqualToRect(_contentsRect, CGRectMake(0, 0, 1, 1))) {
+        size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
+        CGRect p = CGRectMake(_contentsRect.origin.x * w, _contentsRect.origin.y * h, _contentsRect.size.width * w, _contentsRect.size.height * h);
+        if (!self.contentsAreFlipped) p.origin.y = h - CGRectGetMaxY(p); /* an image's rows run down */
+        img = part = CGImageCreateWithImageInRect(img, p);
+        if (!part) {
+            CGImageRelease(surface);
+            return;
+        }
+    }
     CGFloat k = _contentsScale > 0 ? _contentsScale : 1;
     CGRect r = gravity_rect(_contentsGravity, b, CGSizeMake(CGImageGetWidth(img) / k, CGImageGetHeight(img) / k));
     /* Backing-aligned, as Core Animation puts contents on the display's
@@ -505,19 +567,23 @@ static CGImageRef surface_image(id contents) {
     }
     CGContextDrawImage(ctx, r, img);
     CGContextRestoreGState(ctx);
+    CGImageRelease(part);
     CGImageRelease(surface);
 }
 
-/* The blend mode a compositingFilter names: a Core Animation filter name
+/* What a compositingFilter goes by, and the blend mode that names: a Core Animation filter name
  * ("multiplyBlendMode", "destOut", "plusL", ...), a Core Image one
  * ("CIMultiplyBlendMode", "CISourceOutCompositing", ...), or an object with
  * such a name (CIFilter's name, CAFilter's type). -1 for none or unknown. */
-static int blend_for_filter(id f) {
-    if (!f) return -1;
+NSString *bn_filter_name(id f) {
     NSString *n = [f isKindOfClass:[NSString class]] ? f : nil;
     if (!n && [f respondsToSelector:@selector(type)]) n = [f performSelector:@selector(type)];
     if (!n && [f respondsToSelector:@selector(name)]) n = [f performSelector:@selector(name)];
-    if (![n isKindOfClass:[NSString class]] || !n.length) return -1;
+    return [n isKindOfClass:[NSString class]] && n.length ? n : nil;
+}
+static int blend_for_filter(id f) {
+    NSString *n = bn_filter_name(f);
+    if (!n) return -1;
     if ([n hasPrefix:@"CI"]) n = [n substringFromIndex:2];
     for (NSString *suffix in @[ @"BlendMode", @"Compositing" ])
         if ([n hasSuffix:suffix] && n.length > suffix.length) n = [n substringToIndex:n.length - suffix.length];

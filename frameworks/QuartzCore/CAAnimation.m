@@ -267,14 +267,16 @@ static NSMutableArray<BNTransaction *> *stack(void) {
     return (__bridge NSMutableArray *)p;
 }
 
-/* The innermost transaction, begun implicitly if none is open; on the main
- * thread an implicit one is committed on the next main-queue turn. */
+/* The innermost transaction, begun implicitly if none is open, and then
+ * committed on the next turn of the thread's run loop. A thread that runs none
+ * has to flush. */
 static BNTransaction *current(void) {
     NSMutableArray *s = stack();
     if (!s.count) {
         [CATransaction begin];
         if ([NSThread isMainThread])
             dispatch_async(dispatch_get_main_queue(), ^{ [CATransaction flush]; });
+        else [[NSRunLoop currentRunLoop] performBlock:^{ [CATransaction flush]; }];
     }
     return s.lastObject;
 }
