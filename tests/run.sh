@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 export BITTEN_DISPLAY=browser
 # Nothing is saved among the user's own files, or in their keyring, and no
 # browser opens on their desktop: tests/foundation/more opens a page.
-export HOME=$(mktemp -d) DBUS_SESSION_BUS_ADDRESS=disabled:
+export HOME=$(mktemp -d) DBUS_SESSION_BUS_ADDRESS=disabled: BROWSER=true
 unset DISPLAY WAYLAND_DISPLAY
 trap 'rm -rf "$HOME"' EXIT
 B=${BUILD:-build}
