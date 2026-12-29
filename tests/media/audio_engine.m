@@ -487,8 +487,8 @@ static void running(void) {
     CHECK([engine.outputNode outputFormatForBus:0].sampleRate > 0 && engine.outputNode.audioUnit);
     [player scheduleBuffer:ramp(44100, 2, 4410, 1) completionHandler:^{ order = order * 10 + 1; }];
     [player scheduleBuffer:ramp(44100, 2, 4410, 1) completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack completionHandler:^(AVAudioPlayerNodeCompletionCallbackType type) {
+        done = (int)(-began.timeIntervalSinceNow * 1000); /* before what is waited for */
         order = order * 10 + 2;
-        done = (int)(-began.timeIntervalSinceNow * 1000);
         [player stop]; /* which must not wait for this */
     }];
     [player play];
