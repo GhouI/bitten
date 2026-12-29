@@ -1,7 +1,8 @@
-/* JPEG decoding: baseline and extended sequential Huffman DCT (SOF0/SOF1),
- * 8-bit samples, grey or YCbCr with any chroma subsampling, restart
- * intervals, Adobe APP14 RGB. Progressive (SOF2), arithmetic and lossless
- * files are not decoded. The result is opaque RGBA, rows top to bottom. */
+/* JPEG decoding: baseline, extended sequential and progressive Huffman DCT
+ * (SOF0 to SOF2), 8-bit samples, grey, YCbCr, RGB, CMYK or YCCK with any
+ * chroma subsampling, restart intervals. Arithmetic and lossless files are
+ * not decoded. The coefficients of all scans are gathered first and made into
+ * samples at the end. */
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -19,6 +20,7 @@ struct comp {
     int id, h, v, tq, td, ta;
     int bw, bh;                /* blocks across and down (padded to the MCU) */
     uint8_t *pixels;           /* bw*8 x bh*8 samples */
+    int16_t (*coef)[64];       /* bw x bh blocks, not yet multiplied by the table */
     int dc;
 };
 
@@ -29,7 +31,9 @@ struct jpeg {
     struct huff dc[4], ac[4];
     struct comp c[4];
     int nc, w, h, hmax, vmax, restart;
-    bool adobe_rgb, ok;
+    int transform;             /* Adobe's: 0 as stored, 1 YCbCr, 2 YCCK; -1 when not told */
+    bool progressive, ok;
+    int from, to, high, low, run;   /* a progressive scan's coefficients and bits; blocks left without any */
     /* bit reader */
     uint32_t bitbuf;
     int bitcnt;
@@ -128,31 +132,87 @@ static void idct(const int *in, uint8_t *out, int stride) {
         }
 }
 
-static void block(struct jpeg *j, struct comp *c, int bx, int by) {
-    int coef[64] = {0};
+static void sequential(struct jpeg *j, struct comp *c, int16_t *coef) {
     int t = decode(j, &j->dc[c->td]);
     if (t > 15) { j->ok = false; return; }
-    int diff = t ? extend(bits(j, t), t) : 0;
-    c->dc += diff;
-    coef[0] = c->dc * j->q[c->tq][0];
-    for (int k = 1; k < 64 && j->ok;) {
+    c->dc += t ? extend(bits(j, t), t) : 0;
+    coef[0] = (int16_t)c->dc;
+    for (int k = 1; k < 64 && j->ok; k++) {
         int rs = decode(j, &j->ac[c->ta]), r = rs >> 4, s = rs & 15;
-        if (!s) {
-            if (r != 15) break;                       /* end of block */
-            k += 16;
-            continue;
-        }
+        if (!s && r != 15) break;                     /* end of block */
         k += r;
-        if (k > 63) break;
-        coef[zigzag[k]] = extend(bits(j, s), s) * j->q[c->tq][k];
+        if (!s || k > 63) continue;
+        coef[zigzag[k]] = (int16_t)extend(bits(j, s), s);
+    }
+}
+
+/* Coefficients whose first bits an earlier scan gave get one more. */
+static void refine(struct jpeg *j, struct comp *c, int16_t *coef) {
+    int16_t one = (int16_t)(1 << j->low);
+    int k = j->from;
+    while (!j->run && k <= j->to && j->ok) {
+        int rs = decode(j, &j->ac[c->ta]), r = rs >> 4, s = rs & 15, fresh = 0;
+        if (s) fresh = bit(j) ? one : -one;
+        else if (r < 15) { j->run = (1 << r) + (r ? bits(j, r) : 0); break; }
+        for (; k <= j->to; k++) {                     /* pass r empty places, refining the others */
+            int16_t *at = &coef[zigzag[k]];
+            if (*at) { if (bit(j) && !(*at & one)) *at = (int16_t)(*at + (*at > 0 ? one : -one)); }
+            else if (r-- == 0) break;
+        }
+        if (fresh && k <= j->to) coef[zigzag[k]] = (int16_t)fresh;
         k++;
     }
-    idct(coef, c->pixels + (size_t)by * 8 * (size_t)(c->bw * 8) + (size_t)bx * 8, c->bw * 8);
+    if (!j->run) return;
+    for (; k <= j->to; k++) {
+        int16_t *at = &coef[zigzag[k]];
+        if (*at && bit(j) && !(*at & one)) *at = (int16_t)(*at + (*at > 0 ? one : -one));
+    }
+    j->run--;
+}
+static void progressive(struct jpeg *j, struct comp *c, int16_t *coef) {
+    if (!j->from) {
+        if (j->high) { if (bit(j)) coef[0] = (int16_t)(coef[0] | 1 << j->low); return; }
+        int t = decode(j, &j->dc[c->td]);
+        if (t > 15) { j->ok = false; return; }
+        c->dc += t ? extend(bits(j, t), t) : 0;
+        coef[0] = (int16_t)(c->dc * (1 << j->low));
+        return;
+    }
+    if (j->high) { refine(j, c, coef); return; }
+    if (j->run) { j->run--; return; }
+    for (int k = j->from; k <= j->to && j->ok; k++) {
+        int rs = decode(j, &j->ac[c->ta]), r = rs >> 4, s = rs & 15;
+        if (!s && r < 15) { j->run = (1 << r) - 1 + (r ? bits(j, r) : 0); break; }
+        k += r;
+        if (s && k <= 63) coef[zigzag[k]] = (int16_t)(extend(bits(j, s), s) * (1 << j->low));
+    }
+}
+
+static void block(struct jpeg *j, struct comp *c, int bx, int by) {
+    int16_t *coef = c->coef[(size_t)by * (size_t)c->bw + (size_t)bx];
+    if (j->progressive) progressive(j, c, coef);
+    else sequential(j, c, coef);
+}
+static bool make_samples(struct jpeg *j) {
+    for (int i = 0; i < j->nc; i++) {
+        struct comp *c = &j->c[i];
+        c->pixels = malloc((size_t)c->bw * 8 * (size_t)c->bh * 8);
+        if (!c->pixels) return false;
+        for (int by = 0; by < c->bh; by++)
+            for (int bx = 0; bx < c->bw; bx++) {
+                const int16_t *coef = c->coef[(size_t)by * (size_t)c->bw + (size_t)bx];
+                int full[64];
+                for (int k = 0; k < 64; k++) full[zigzag[k]] = coef[zigzag[k]] * j->q[c->tq][k];
+                idct(full, c->pixels + (size_t)by * 8 * (size_t)(c->bw * 8) + (size_t)bx * 8, c->bw * 8);
+            }
+    }
+    return true;
 }
 
 static void reset(struct jpeg *j) {
     j->bitcnt = 0;
     j->marker = false;
+    j->run = 0;
     for (int i = 0; i < j->nc; i++) j->c[i].dc = 0;
     /* skip to just past the RSTn marker */
     while (j->pos + 1 < j->n && !(j->d[j->pos] == 0xff && j->d[j->pos + 1] >= 0xd0 && j->d[j->pos + 1] <= 0xd7)) j->pos++;
@@ -178,7 +238,11 @@ static bool scan(struct jpeg *j) {
         order[i]->td = td;
         order[i]->ta = ta;
     }
-    j->pos = hdr_end;                                  /* skip Ss, Se, Ah/Al */
+    j->from = j->d[j->pos], j->to = j->d[j->pos + 1], j->high = j->d[j->pos + 2] >> 4, j->low = j->d[j->pos + 2] & 15;
+    if (j->progressive && (j->to > 63 || j->from > j->to || j->low > 13 || (j->from && ns > 1) || (!j->from && j->to))) return false;
+    j->pos = hdr_end;
+    j->run = 0;
+    for (int i = 0; i < j->nc; i++) j->c[i].dc = 0;
     int mcux = (j->w + 8 * j->hmax - 1) / (8 * j->hmax), mcuy = (j->h + 8 * j->vmax - 1) / (8 * j->vmax);
     j->bitcnt = 0;
     j->marker = false;
@@ -214,7 +278,9 @@ static bool scan(struct jpeg *j) {
 
 static uint8_t clamp8(double v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : lround(v)); }
 
-uint8_t *cg_jpeg_decode(const uint8_t *data, size_t n, size_t *out_w, size_t *out_h) {
+/* The samples of each pixel, YCbCr brought to RGB and YCCK to CMYK, else as
+ * the file has them; *adobe tells of Adobe's marker, whose CMYK is inverted. */
+static uint8_t *read_samples(const uint8_t *data, size_t n, size_t *out_w, size_t *out_h, int *parts, bool *adobe) {
     if (!data || n < 4 || data[0] != 0xff || data[1] != 0xd8) return NULL;
     struct jpeg *j = calloc(1, sizeof *j);
     if (!j) return NULL;
@@ -222,6 +288,8 @@ uint8_t *cg_jpeg_decode(const uint8_t *data, size_t n, size_t *out_w, size_t *ou
     j->n = n;
     j->pos = 2;
     j->ok = true;
+    j->transform = -1;
+    *adobe = false;
     bool frame = false, scanned = false;
     while (j->ok && j->pos + 4 <= n) {
         if (data[j->pos] != 0xff) { j->pos++; continue; }
@@ -232,14 +300,14 @@ uint8_t *cg_jpeg_decode(const uint8_t *data, size_t n, size_t *out_w, size_t *ou
         size_t start = j->pos;
         int len = u16(j);
         if (len < 2 || start + (size_t)len > n) break;
-        if (m == 0xc0 || m == 0xc1) {                  /* SOF0, SOF1 */
+        if (m >= 0xc0 && m <= 0xc2 && !frame) {        /* SOF0 to SOF2 */
+            j->progressive = m == 0xc2;
             if (len < 8 || data[j->pos] != 8) { j->ok = false; break; }
             j->h = data[j->pos + 1] << 8 | data[j->pos + 2];
             j->w = data[j->pos + 3] << 8 | data[j->pos + 4];
             j->nc = data[j->pos + 5];
-            if ((j->nc != 1 && j->nc != 3) || len < 8 + j->nc * 3) { j->ok = false; break; }
+            if ((j->nc != 1 && j->nc != 3 && j->nc != 4) || len < 8 + j->nc * 3) { j->ok = false; break; }
             j->hmax = j->vmax = 0;
-            for (int i = 0; i < 4; i++) { free(j->c[i].pixels); j->c[i].pixels = NULL; }
             for (int i = 0; i < j->nc; i++) {
                 const uint8_t *p = data + j->pos + 6 + i * 3;
                 j->c[i].id = p[0];
@@ -249,18 +317,18 @@ uint8_t *cg_jpeg_decode(const uint8_t *data, size_t n, size_t *out_w, size_t *ou
                 if (j->c[i].h > j->hmax) j->hmax = j->c[i].h;
                 if (j->c[i].v > j->vmax) j->vmax = j->c[i].v;
             }
-            if (!j->w || !j->h || j->w > 16384 || j->h > 16384) { j->ok = false; break; }
+            if (!j->w || !j->h || (uint64_t)j->w * (uint64_t)j->h > 1u << 28) { j->ok = false; break; }
             int mcux = (j->w + 8 * j->hmax - 1) / (8 * j->hmax), mcuy = (j->h + 8 * j->vmax - 1) / (8 * j->vmax);
             for (int i = 0; i < j->nc; i++) {
                 struct comp *c = &j->c[i];
                 c->bw = mcux * c->h;
                 c->bh = mcuy * c->v;
-                c->pixels = calloc((size_t)c->bw * 8 * (size_t)c->bh * 8, 1);
-                if (!c->pixels) { j->ok = false; break; }
+                c->coef = calloc((size_t)c->bw * (size_t)c->bh, sizeof *c->coef);
+                if (!c->coef) { j->ok = false; break; }
             }
             frame = true;
-        } else if (m >= 0xc2 && m <= 0xcf && m != 0xc4 && m != 0xc8 && m != 0xcc) {
-            j->ok = false;                             /* progressive, lossless, arithmetic */
+        } else if (m >= 0xc0 && m <= 0xcf && m != 0xc4 && m != 0xc8 && m != 0xcc) {
+            j->ok = false;                             /* lossless, arithmetic, or a second frame */
             break;
         } else if (m == 0xc4) {                        /* DHT */
             size_t end = start + (size_t)len;
@@ -293,7 +361,8 @@ uint8_t *cg_jpeg_decode(const uint8_t *data, size_t n, size_t *out_w, size_t *ou
             if (len < 4) { j->ok = false; break; }
             j->restart = data[j->pos] << 8 | data[j->pos + 1];
         } else if (m == 0xee && len >= 14 && !memcmp(data + j->pos, "Adobe", 5)) {
-            j->adobe_rgb = data[j->pos + 11] == 0;     /* transform 0: RGB */
+            j->transform = data[j->pos + 11];
+            *adobe = true;
         } else if (m == 0xda) {                        /* SOS */
             if (!frame) { j->ok = false; break; }
             j->pos = start;
@@ -302,36 +371,48 @@ uint8_t *cg_jpeg_decode(const uint8_t *data, size_t n, size_t *out_w, size_t *ou
         }
         j->pos = start + (size_t)len;
     }
-    uint8_t *rgba = NULL;
-    if (j->ok && frame && scanned) {
-        rgba = malloc((size_t)j->w * (size_t)j->h * 4);
-        if (rgba) {
-            for (int y = 0; y < j->h; y++)
-                for (int x = 0; x < j->w; x++) {
-                    double s[3];
-                    for (int i = 0; i < j->nc; i++) {
-                        struct comp *c = &j->c[i];
-                        int sx = x * c->h / j->hmax, sy = y * c->v / j->vmax;
-                        s[i] = c->pixels[(size_t)sy * (size_t)(c->bw * 8) + (size_t)sx];
-                    }
-                    uint8_t *p = rgba + ((size_t)y * (size_t)j->w + (size_t)x) * 4;
-                    if (j->nc == 1) {
-                        p[0] = p[1] = p[2] = (uint8_t)s[0];
-                    } else if (j->adobe_rgb) {
-                        p[0] = (uint8_t)s[0]; p[1] = (uint8_t)s[1]; p[2] = (uint8_t)s[2];
-                    } else {
-                        double Y = s[0], cb = s[1] - 128, cr = s[2] - 128;
-                        p[0] = clamp8(Y + 1.402 * cr);
-                        p[1] = clamp8(Y - 0.344136 * cb - 0.714136 * cr);
-                        p[2] = clamp8(Y + 1.772 * cb);
-                    }
-                    p[3] = 255;
-                }
-            *out_w = (size_t)j->w;
-            *out_h = (size_t)j->h;
+    uint8_t *out = NULL;
+    if (frame && scanned && make_samples(j)) out = malloc((size_t)j->w * (size_t)j->h * (size_t)j->nc);
+    bool named_rgb = j->c[0].id == 'R' && j->c[1].id == 'G' && j->c[2].id == 'B';
+    bool ycc = j->nc == 3 ? j->transform != 0 && !(j->transform < 0 && named_rgb) : j->nc == 4 && j->transform == 2;
+    for (int y = 0; out && y < j->h; y++)
+        for (int x = 0; x < j->w; x++) {
+            uint8_t *p = out + ((size_t)y * (size_t)j->w + (size_t)x) * (size_t)j->nc;
+            for (int i = 0; i < j->nc; i++) {
+                const struct comp *c = &j->c[i];
+                p[i] = c->pixels[(size_t)(y * c->v / j->vmax) * (size_t)(c->bw * 8) + (size_t)(x * c->h / j->hmax)];
+            }
+            if (!ycc) continue;
+            double Y = p[0], cb = p[1] - 128, cr = p[2] - 128;
+            p[0] = clamp8(Y + 1.402 * cr);
+            p[1] = clamp8(Y - 0.344136 * cb - 0.714136 * cr);
+            p[2] = clamp8(Y + 1.772 * cb);
+            if (j->nc == 4) for (int k = 0; k < 3; k++) p[k] = 255 - p[k];
         }
-    }
-    for (int i = 0; i < 4; i++) free(j->c[i].pixels);
+    *out_w = (size_t)j->w;
+    *out_h = (size_t)j->h;
+    *parts = j->nc;
+    for (int i = 0; i < 4; i++) free(j->c[i].pixels), free(j->c[i].coef);
     free(j);
+    return out;
+}
+uint8_t *cg_jpeg_samples(const uint8_t *data, size_t n, size_t *w, size_t *h, int *parts) {
+    bool adobe;
+    return read_samples(data, n, w, h, parts, &adobe);
+}
+uint8_t *cg_jpeg_decode(const uint8_t *data, size_t n, size_t *w, size_t *h) {
+    int parts;
+    bool adobe;
+    uint8_t *samples = read_samples(data, n, w, h, &parts, &adobe), *rgba = samples ? malloc(*w * *h * 4) : NULL;
+    for (size_t i = 0; rgba && i < *w * *h; i++) {
+        const uint8_t *s = samples + i * (size_t)parts;
+        uint8_t *p = rgba + i * 4;
+        for (int k = 0; k < 3; k++) {
+            if (parts == 4) p[k] = (uint8_t)((adobe ? s[k] * s[3] : (255 - s[k]) * (255 - s[3])) / 255);
+            else p[k] = s[parts == 1 ? 0 : k];
+        }
+        p[3] = 255;
+    }
+    free(samples);
     return rgba;
 }

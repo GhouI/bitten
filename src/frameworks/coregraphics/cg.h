@@ -252,6 +252,10 @@ void cg_blend_pixel(const struct cg_target *t, size_t x, size_t row, const CGFlo
 bool cg_composite_row8(const struct cg_target *t, const struct cg_surface *layer, size_t row, size_t x0, size_t x1);
 void cg_blit_coverage8(const struct cg_target *t, const uint8_t *cov, size_t cw, size_t ch, int dst_x, int dst_row,
                        const CGFloat rgba[4]);
+struct ttf;
+/* Glyphs as text, if the context writes a PDF file and can hold the face;
+ * em takes an em of 1 to text space. */
+bool cg_pdf_glyphs(void *ctx, const struct ttf *face, CGAffineTransform em, const uint16_t *glyphs, const CGPoint *at, size_t n, CGAffineTransform tm);
 void cg_context_fill_path(void *ctx, const struct cg_path *user_path);
 bool cg_context_text_target(void *ctx, struct cg_target *out_t, CGAffineTransform *out_ctm, CGFloat out_fill[4]);
 
@@ -282,8 +286,10 @@ struct cg_image *cg_image_from_surface(const struct cg_surface *s, struct cg_col
 struct cg_image *cg_image_from_rgba(const uint8_t *rgba, size_t w, size_t h);
 /* PNG files to premultiplied RGBA, rows top to bottom (png.c); malloc'd. */
 uint8_t *cg_png_decode(const uint8_t *data, size_t n, size_t *w, size_t *h);
-/* Baseline JPEG files to opaque RGBA (jpeg.c); malloc'd. */
+/* JPEG files to opaque RGBA (jpeg.c), or to their own 1, 3 or 4 samples a
+ * pixel (grey, RGB, CMYK as stored); malloc'd. */
 uint8_t *cg_jpeg_decode(const uint8_t *data, size_t n, size_t *w, size_t *h);
+uint8_t *cg_jpeg_samples(const uint8_t *data, size_t n, size_t *w, size_t *h, int *parts);
 /* JPEG 2000 files (jpeg2000.c); as for PNG. */
 bool cg_is_jpeg2000(const uint8_t *data, size_t n);
 uint8_t *cg_jpeg2000_decode(const uint8_t *data, size_t n, size_t *w, size_t *h);

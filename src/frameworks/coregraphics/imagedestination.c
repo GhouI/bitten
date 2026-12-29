@@ -71,7 +71,7 @@ DX_FN(CGDataConsumerRetain);
 static void d_CGDataConsumerRelease(struct cg_consumer *c) { if (c) d_CFRelease(c); }
 DX_FN(CGDataConsumerRelease);
 
-static bool put(struct cg_consumer *c, const uint8_t *bytes, size_t n) {
+bool cg_consumer_put(struct cg_consumer *c, const uint8_t *bytes, size_t n) {
     if (c->data) return d_CFDataAppendBytes(c->data, bytes, (CFIndex)n), true;
     if (c->file) return fwrite(bytes, 1, n, c->file) == n && !fflush(c->file);
     while (n) {
@@ -223,7 +223,7 @@ static bool d_CGImageDestinationFinalize(struct cg_destination *d) {
     d->finished = true;
     size_t n = 0;
     uint8_t *bytes = d->tiff ? cg_tiff_encode(d->images, (const double(*)[2])d->dpi, d->count, &n) : png(d->images[0], &n);
-    bool written = bytes && put(d->to, bytes, n);
+    bool written = bytes && cg_consumer_put(d->to, bytes, n);
     free(bytes);
     return written;
 }

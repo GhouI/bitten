@@ -1,5 +1,5 @@
 /* JPEG through ImageIO: 4:4:4 and 4:2:0 colour, grey with sizes that are
- * not multiples of 8; progressive files are recognised but not decoded. */
+ * not multiples of 8, and a progressive file. */
 #include "darwin.h"
 #include "jpeg_samples.h"
 
@@ -44,8 +44,10 @@ int main(void) {
     CHECK(p && w == 17 && h == 9);
     CHECK(p[0] == p[1] && p[1] == p[2]);                           /* grey */
     CHECK(close_to(p + (7 * 17 + 14) * 4, 250, 250, 250));
-    Ref prog = CGImageSourceCreateWithData(CFDataCreate(0, jpeg_progressive, sizeof jpeg_progressive), 0);
-    CHECK(CGImageSourceGetCount(prog) == 0);
+    p = decode(jpeg_progressive, sizeof jpeg_progressive, &w, &h);
+    CHECK(p && w == 16 && h == 16);
+    CHECK(close_to(p + (4 * 16 + 4) * 4, 255, 0, 0) && close_to(p + (4 * 16 + 11) * 4, 0, 0, 255));
+    CHECK(close_to(p + (11 * 16 + 4) * 4, 0, 200, 0) && close_to(p + (11 * 16 + 11) * 4, 250, 250, 250));
     puts("jpeg ok");
     return 0;
 }
