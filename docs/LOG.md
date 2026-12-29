@@ -8899,6 +8899,17 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   and with the lock not once in 24.
 - Test: `tests/appkit/event_posting`, which crashes without the lock.
 
+## 2026-12-29: Windows update after events only (PR: update-windows-after-events)
+
+- `updateWindows`, which also validates toolbars, runs when the application
+  has handled events, in the run loop and in modal sessions, and when
+  `setWindowsNeedUpdate:` asks. It ran each time a modal session looked for
+  events, found or not. A program whose validation asks for a redraw then drew
+  and validated without end: Transmission's first dialog took 107 to 112% of a
+  processor while idle, and now 1%.
+- Windows still post `NSWindowDidUpdateNotification` after each frame they draw.
+- Test: `tests/appkit/window_updates`.
+
 ## 2026-12-29: AIFF and CAF files are read (PR: aiff-caf)
 
 - `sound_file.c` finds linear PCM in AIFF, AIFF-C and CAF files, so AudioFile,
