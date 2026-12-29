@@ -43,6 +43,9 @@ int main(void) {
     CGContextScaleCTM(c, 2, 2);
     Ref layer = CGLayerCreateWithContext(c, (CGSize){10, 10}, NULL);
     CHECK(layer && CGLayerGetSize(layer).width == 10);
+    extern void *objc_msgSend(void), *sel_registerName(const char *);
+    const void *(*send)(Ref, void *) = (void *)objc_msgSend;
+    CHECK(send(layer, sel_registerName("self")) == layer);      /* an Objective-C object too */
     CGContextRef in = CGLayerGetContext(layer);
     CGContextSetRGBFillColor(in, 1, 0, 0, 1);
     CGContextFillRect(in, R(0, 0, 5, 5));
