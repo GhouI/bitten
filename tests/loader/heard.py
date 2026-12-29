@@ -157,6 +157,20 @@ def others(tmp, program):
     return None
 
 
+def layer3(tmp, program, most=1e-6):
+    """An MP3 file, as ExtAudioFile decodes it, without the silence that the encoder and the decoder put around it."""
+    samples, wanted = listen(tmp, program, tmp / "tone.mp3"), array.array("f", (tmp / "tone.floats").read_bytes())
+    start = next((i & ~1 for i, v in enumerate(samples) if v), 0) - next(i & ~1 for i, v in enumerate(wanted) if v)
+    sound, after = samples[max(start, 0):max(start, 0) + len(wanted)], samples[max(start, 0) + len(wanted):]
+    off = max((abs(a - b) for a, b in zip(sound, wanted)), default=1)
+    return None if start >= 0 and len(sound) == len(wanted) and off < most and not any(after) else f"MP3: {len(sound) // 2} frames from {start // 2}, up to {off:g} off, {sum(map(bool, after))} samples after it"
+
+
+def timed(tmp, program):
+    """The same by a player that goes by a clock, and so may be between two samples."""
+    return layer3(tmp, program, 0.02)
+
+
 def alert(tmp, program):
     """The alert, which is a sound of our own: a quarter of a second that is not too loud and ends in silence."""
     sound = listen(tmp, program)[::2]
@@ -173,10 +187,11 @@ def main():
         with wave.open(str(tmp / "ramp.wav"), "wb") as file:
             file.setparams((2, 2, 48000, FRAMES, "NONE", ""))
             file.writeframes(array.array("h", [v for i in range(FRAMES) for v in (i + 1, i + 1)]).tobytes())
+        subprocess.run([mrun, mrun.parent / "tests/media/mp3_files", "write", tmp], check=True, timeout=60)
         checks = {
-            "media/avfoundation_sound": [lost], "media/avfoundation_aac": [changed, apart],
-            "media/audio_player": [lost, changed, told, mixed, others], "media/audio_queue": [lost, changed, deep, others],
-            "media/system_sound": [lost, changed, mixed, alert, others], "appkit/sound": [lost, sound, others],
+            "media/avfoundation_sound": [lost, timed], "media/avfoundation_aac": [changed, apart],
+            "media/audio_player": [lost, changed, told, mixed, others, layer3], "media/audio_queue": [lost, changed, deep, others, layer3],
+            "media/system_sound": [lost, changed, mixed, alert, others, layer3], "appkit/sound": [lost, sound, others, layer3],
         }
         for program, check in ((p, c) for p, all_of in checks.items() for c in all_of):
             for _ in range(3):  # a machine that stops for a moment makes sound jump

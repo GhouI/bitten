@@ -9,6 +9,7 @@
 
 #include "audio_file.h"
 #include "coreaudio.h"
+#include "mp3.h"
 
 typedef struct {
     uint32_t mAudioDataBytesCapacity;
@@ -147,7 +148,7 @@ static int32_t choose_format(struct bitten_audio_queue *q, const AudioStreamBasi
     q->format = *f;
     if (!f->mChannelsPerFrame || (pcm && apart && f->mChannelsPerFrame > 1)) return UnsupportedFormat;
     q->format.mFormatFlags &= ~(uint32_t)kAudioFormatFlagIsNonInterleaved;
-    if (!q->format.mFramesPerPacket) q->format.mFramesPerPacket = pcm ? 1 : 1024;
+    if (!q->format.mFramesPerPacket) q->format.mFramesPerPacket = pcm ? 1 : f->mFormatID == FOURCC('.', 'm', 'p', '3') ? mp3_frames(f->mSampleRate) : 1024;
     q->played = q->format;
     if (pcm && !(f->mFormatFlags & 2 /* big-endian */) && f->mChannelsPerFrame <= 8 && f->mBytesPerFrame == f->mChannelsPerFrame * bits / 8 &&
         (real ? bits == 32 : (bits == 16 || bits == 32) && f->mFormatFlags & kAudioFormatFlagIsSignedInt)) return 0;

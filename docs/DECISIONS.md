@@ -301,6 +301,18 @@ that, and AVFoundation reads files through both.
 - AVFoundation refuses a file with a video track as a whole: there would be no
   picture, and a player would not say so. AudioFile, which is asked for the
   sound alone, reads it.
+- `coreaudio/mp3_decode.c` decodes MPEG audio Layer III, all of it but
+  checksums, which are skipped. Its Huffman codes were not taken from another
+  decoder's source: they were found by giving two decoders frames made by hand
+  and seeing what each code came out as, and both gave the same complete codes.
+- Sound in a packet of MP3 that is damaged, or that goes on from packets that are
+  not there, is silence and no error, so that a file plays on after it. A packet
+  that is not a whole one of the stream's rate is an error, as in AAC.
+- An MP3 file has no table of its packets, so `sound_file.c` walks through all of
+  it when it is opened. It trims the encoder's delay and padding when the
+  encoder's note (LAME's) tells them, and nothing otherwise. A place in the middle
+  is decoded from as many packets before it as it needs to come out bit for bit as in
+  a pass from the start; `kAudioFilePropertyPacketToRollDistance` tells how many.
 
 ### A file of sound is whole while it is written
 `coreaudio/sound_write.c` makes the start of a file, and AudioFile learns what

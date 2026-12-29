@@ -21,7 +21,7 @@ typedef UInt32 AudioFileFlags;
 enum { kAudioFileReadPermission = 1, kAudioFileWritePermission = 2, kAudioFileReadWritePermission = 3 };
 enum { kAudioFileFlags_EraseFile = 1, kAudioFileFlags_DontPageAlignAudioData = 2 };
 enum {
-    kAudioFileWAVEType = 'WAVE', kAudioFileAIFFType = 'AIFF', kAudioFileAIFCType = 'AIFC', kAudioFileCAFType = 'caff', kAudioFileM4AType = 'm4af', kAudioFileM4BType = 'm4bf', kAudioFileMPEG4Type = 'mp4f', kAudioFileAAC_ADTSType = 'adts',
+    kAudioFileWAVEType = 'WAVE', kAudioFileAIFFType = 'AIFF', kAudioFileAIFCType = 'AIFC', kAudioFileCAFType = 'caff', kAudioFileM4AType = 'm4af', kAudioFileM4BType = 'm4bf', kAudioFileMPEG4Type = 'mp4f', kAudioFileAAC_ADTSType = 'adts', kAudioFileMP3Type = 'MPG3',
 };
 enum {
     kAudioFileUnspecifiedError = 'wht?', kAudioFileUnsupportedFileTypeError = 'typ?', kAudioFileUnsupportedDataFormatError = 'fmt?',
@@ -34,7 +34,7 @@ enum {
     kAudioFilePropertyMagicCookieData = 'mgic', kAudioFilePropertyChannelLayout = 'cmap', kAudioFilePropertyAudioDataByteCount = 'bcnt',
     kAudioFilePropertyAudioDataPacketCount = 'pcnt', kAudioFilePropertyMaximumPacketSize = 'psze', kAudioFilePropertyPacketSizeUpperBound = 'pkub',
     kAudioFilePropertyDataOffset = 'doff', kAudioFilePropertyPacketToFrame = 'pkfr', kAudioFilePropertyFrameToPacket = 'frpk',
-    kAudioFilePropertyPacketToByte = 'pkby', kAudioFilePropertyByteToPacket = 'bypk', kAudioFilePropertyInfoDictionary = 'info',
+    kAudioFilePropertyPacketToByte = 'pkby', kAudioFilePropertyByteToPacket = 'bypk', kAudioFilePropertyPacketToRollDistance = 'pkrl', kAudioFilePropertyInfoDictionary = 'info',
     kAudioFilePropertyPacketTableInfo = 'pnfo', kAudioFilePropertyEstimatedDuration = 'edur', kAudioFilePropertyBitRate = 'brat',
     kAudioFilePropertySourceBitDepth = 'sbtd', kAudioFilePropertyAudioTrackCount = 'atct', kAudioFilePropertyUseAudioTrack = 'uatk',
     kAudioFilePropertyDeferSizeUpdates = 'dszu', kAudioFilePropertyReserveDuration = 'rsrv',
@@ -42,6 +42,7 @@ enum {
 #define kAFInfoDictionary_ApproximateDurationInSeconds "approximate duration in seconds"
 typedef struct { AudioStreamBasicDescription mASBD; UInt32 mChannelLayoutTag; } AudioFormatListItem;
 typedef struct { int64_t mFrame, mPacket; UInt32 mFrameOffsetInPacket; } AudioFramePacketTranslation;
+typedef struct { int64_t mPacket, mRollDistance; } AudioPacketRollDistanceTranslation;
 typedef struct { int64_t mByte, mPacket; UInt32 mByteOffsetInPacket, mFlags; } AudioBytePacketTranslation;
 typedef struct { int64_t mNumberValidFrames; int32_t mPrimingFrames, mRemainderFrames; } AudioFilePacketTableInfo;
 

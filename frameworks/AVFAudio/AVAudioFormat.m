@@ -82,7 +82,7 @@ static AudioStreamBasicDescription described(AVAudioCommonFormat format, double 
                          ([settings[AVLinearPCMIsBigEndianKey] boolValue] ? kAudioFormatFlagIsBigEndian : 0) | (apart ? kAudioFormatFlagIsNonInterleaved : 0);
         f.mFramesPerPacket = 1;
         f.mBytesPerFrame = f.mBytesPerPacket = f.mBitsPerChannel / 8 * (apart ? 1 : f.mChannelsPerFrame);
-    } else if (f.mFormatID == kAudioFormatMPEG4AAC) f.mFramesPerPacket = 1024;
+    } else if (f.mFormatID == kAudioFormatMPEG4AAC || f.mFormatID == kAudioFormatMPEGLayer3) f.mFramesPerPacket = f.mFormatID == kAudioFormatMPEG4AAC ? 1024 : f.mSampleRate < 32000 ? 576 : 1152;
     else return nil;
     NSData *layout = settings[AVChannelLayoutKey];
     return [self initWithStreamDescription:&f channelLayout:layout.length >= sizeof(AudioChannelLayout) ? [AVAudioChannelLayout layoutWithLayout:layout.bytes] : nil];

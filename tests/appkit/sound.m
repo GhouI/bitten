@@ -69,7 +69,7 @@ static void made(NSData *file, NSString *path) {
     CHECK([NSSound canInitWithPasteboard:board] && [[NSSound alloc] initWithPasteboard:board].duration == 0.3);
     [board clearContents];
     CHECK([board writeObjects:@[ sound ]] && [[NSSound alloc] initWithPasteboard:board].duration == 0.3);
-    CHECK([NSSound.soundUnfilteredTypes containsObject:@"com.microsoft.waveform-audio"] && [NSSound.soundUnfilteredTypes containsObject:@"public.aiff-audio"]);
+    CHECK([NSSound.soundUnfilteredTypes containsObject:@"com.microsoft.waveform-audio"] && [NSSound.soundUnfilteredTypes containsObject:@"public.aiff-audio"] && [NSSound.soundUnfilteredTypes containsObject:@"public.mp3"]);
 }
 
 static void names(NSData *file, NSString *folder) {

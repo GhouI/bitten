@@ -484,6 +484,7 @@ DX_FN(AudioFileReadBytes);
 /* ---- what is known of the sound ---------------------------------------------------------- */
 
 struct frame_packet { int64_t frame, packet; uint32_t offset; };
+struct roll { int64_t packet, before; };
 struct byte_packet { int64_t byte, packet; uint32_t offset, estimated; };
 struct format_item { AudioStreamBasicDescription format; uint32_t layout; };
 union value {
@@ -496,6 +497,7 @@ union value {
     struct packet_table table;
     struct frame_packet frame;
     struct byte_packet byte;
+    struct roll roll;
 };
 static const void *info(double seconds) {
     char text[32];
@@ -558,6 +560,11 @@ static int32_t property(const struct audio_file *f, uint32_t id, bool make, unio
         if (v->frame.frame < 0) return ParamError;
         v->frame.packet = v->frame.frame / each;
         v->frame.offset = (uint32_t)(v->frame.frame % each);
+        return 0;
+    case FOURCC('p', 'k', 'r', 'l'):
+        *size = sizeof v->roll;
+        if (v->roll.packet < 0 || v->roll.packet > s->packets) return BadPacket;
+        v->roll.before = sound_roll(s, v->roll.packet);
         return 0;
     case FOURCC('p', 'k', 'b', 'y'): {
         int64_t at = 0, packet = v->byte.packet;
@@ -654,6 +661,7 @@ static const struct kind { uint32_t type; const char *name, *extensions, *identi
     {SoundM4B, "Apple MPEG-4 AudioBooks", "m4b", "com.apple.protected-mpeg-4-audio-b", "audio/x-m4b"},
     {SoundMPEG4, "MPEG-4 Audio", "mp4 mpg4", "public.mpeg-4 public.mpeg-4-audio", "audio/mp4 video/mp4"},
     {SoundADTS, "AAC ADTS", "aac adts", "public.aac-audio", "audio/aac audio/aacp audio/x-aac"},
+    {SoundMP3, "MPEG Layer 3", "mp3 mpga", "public.mp3", "audio/mpeg audio/mp3 audio/mpeg3 audio/x-mp3 audio/x-mpeg audio/x-mpeg3 audio/mpg audio/x-mpg"},
     {SoundAIFF, "AIFF", "aif aiff", "public.aiff-audio", "audio/aiff audio/x-aiff"},
     {SoundAIFC, "AIFC", "aifc aif aiff", "public.aifc-audio", "audio/aiff audio/x-aiff"},
     {SoundCAF, "CAF", "caf", "com.apple.coreaudio-format", "audio/x-caf"},
@@ -710,7 +718,7 @@ static int32_t global(uint32_t id, uint32_t given, const void *of, bool make, un
         for (int i = 0; i < KINDS; i++) if (formats_of(kinds[i].type, (AudioStreamBasicDescription[MOST_FORMATS]){0})) types[n++] = kinds[i].type;
         break;
     case FOURCC('f', 'm', 'i', 'd'):
-        for (int i = 0; i < KINDS; i++) if (kinds[i].type == type) types[n++] = type == SoundM4A || type == SoundM4B || type == SoundMPEG4 || type == SoundADTS ? FOURCC('a', 'a', 'c', ' ') : kAudioFormatLinearPCM;
+        for (int i = 0; i < KINDS; i++) if (kinds[i].type == type) types[n++] = type == SoundM4A || type == SoundM4B || type == SoundMPEG4 || type == SoundADTS ? FOURCC('a', 'a', 'c', ' ') : type == SoundMP3 ? FOURCC('.', 'm', 'p', '3') : kAudioFormatLinearPCM;
         if (!n) return SoundTypeUnknown;
         break;
     case FOURCC('s', 'd', 'i', 'd'): {

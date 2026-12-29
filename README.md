@@ -76,8 +76,8 @@ on its own.
    Blender 4.2 on four cores.
 2. **What answers without doing the work.** Some frameworks are here and
    give the answer a Mac gives when it cannot help: AudioToolbox,
-   AVFoundation and NSSound read WAVE, AIFF, CAF, MPEG-4 and AAC files with
-   uncompressed sound or AAC-LC, but no other compressed sound (AudioToolbox
+   AVFoundation and NSSound read WAVE, AIFF, CAF, MPEG-4, AAC and MP3 files with
+   uncompressed sound, AAC-LC or MP3, but no other compressed sound (AudioToolbox
    and AVFAudio write the first three, uncompressed only, and AAC-LC into
    MPEG-4; AVAssetWriter writes WAVE, and AAC-LC in `.m4a` and `.mp4`), and nothing
    decodes video (programs that bring their own decoders are fine), Vision's requests fail, and Bluetooth, game controllers and
