@@ -32,6 +32,8 @@ static const CGFloat kRowHeight = 22, kSeparatorHeight = 10, kInset = 5;
 @property (strong) NSMutableArray<NSWindow *> *windows;
 @property (strong) id monitor;
 @property (strong) NSMenu *root;
+@property BOOL labelled; /* the root's first item is a button's label, and not shown */
+@property (copy) void (^chosen)(NSMenuItem *item);
 - (void)closeChosen:(NSMenuItem *)item;
 - (void)openSubmenuOf:(NSMenuItem *)item from:(BNMenuView *)view row:(NSRect)row;
 - (void)closeAfter:(NSWindow *)window;
@@ -118,8 +120,9 @@ static void validate(NSMenu *menu) {
  * add shows no line with nothing under it). */
 static NSArray<NSMenuItem *> *bn_shown_items(NSMenu *menu) {
     NSMutableArray<NSMenuItem *> *a = [NSMutableArray array];
+    NSMenuItem *label = current_session.labelled && menu == current_session.root ? menu.itemArray.firstObject : nil;
     for (NSMenuItem *i in menu.itemArray) {
-        if (i.isHidden) continue;
+        if (i.isHidden || i == label) continue;
         if ([i respondsToSelector:@selector(isAlternate)] &&
             ((BOOL (*)(id, SEL))objc_msgSend)(i, @selector(isAlternate)))
             continue;
@@ -435,6 +438,7 @@ static void bn_dump_view_tree(NSView *v, int depth) {
         fprintf(stderr, "bitten: menu item '%s' chosen: action %s target %s, index %ld in %s\n", item.title.UTF8String ?: "",
                 item.action ? sel_getName(item.action) : "none", item.target ? object_getClassName(item.target) : "nil",
                 (long)index, menu ? "its menu" : "no menu");
+    if (self.chosen) self.chosen(item);
     if (index >= 0) [menu performActionForItemAtIndex:index];
     (void)keep;
 }
@@ -444,12 +448,19 @@ static void bn_dump_view_tree(NSView *v, int depth) {
 /* Shows the menu with `item` (or its top) at `location` in `view` (or on
  * the screen when there is no view). */
 - (BOOL)popUpMenuPositioningItem:(NSMenuItem *)item atLocation:(NSPoint)location inView:(NSView *)view {
+    [self _bn_popUpPositioningItem:item atLocation:location inView:view withoutLabel:NO chosen:nil];
+    return NO;
+}
+- (void)_bn_popUpPositioningItem:(NSMenuItem *)item atLocation:(NSPoint)location inView:(NSView *)view
+                    withoutLabel:(BOOL)labelled chosen:(void (^)(NSMenuItem *))chosen {
     [current_session closeChosen:nil];
     NSPoint p = location;
     if (view.window) p = [view.window convertPointToScreen:[view convertPoint:location toView:nil]];
     BNMenuSession *s = [BNMenuSession new];
     s.windows = [NSMutableArray array];
     s.root = self;
+    s.labelled = labelled;
+    s.chosen = chosen;
     current_session = s;
     if (item) {
         /* the item's row goes where the menu was asked to put it */
@@ -477,7 +488,6 @@ static void bn_dump_view_tree(NSView *v, int depth) {
         [session closeChosen:nil];
         return nil;
     }];
-    return NO;
 }
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view {
     NSPoint p = [view convertPoint:event.locationInWindow fromView:nil];

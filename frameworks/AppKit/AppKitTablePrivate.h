@@ -95,6 +95,7 @@ void bn_layout_tree(NSView *root);
 static inline SEL pick(NSTableView *t, SEL table, SEL outline) { return [t isKindOfClass:[NSOutlineView class]] ? outline : table; }
 
 @interface NSTableView (BittenParts)
+- (void)_bn_popUpCellChose:(NSPopUpButtonCell *)cell;
 - (void)_bn_endCellEditing:(BOOL)keep;
 - (BOOL)_bn_select:(NSIndexSet *)set;
 - (void)_bn_styleRow:(NSTableRowView *)rv row:(NSInteger)row;

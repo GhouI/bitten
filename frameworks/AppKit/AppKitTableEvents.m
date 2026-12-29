@@ -170,8 +170,6 @@
     if (popup) {
         if ([cell respondsToSelector:@selector(performClickWithFrame:inView:)])
             ((void (*)(id, SEL, NSRect, id))objc_msgSend)(cell, @selector(performClickWithFrame:inView:), frame, self);
-        [self _bn_setValue:@([(NSPopUpButtonCell *)cell indexOfSelectedItem]) column:c row:row];
-        self.needsDisplay = YES;
         return YES;
     }
     NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp untilDate:[NSDate distantFuture] inMode:NSEventTrackingRunLoopMode
@@ -183,6 +181,12 @@
     if (cell.action) [NSApp sendAction:cell.action to:cell.target from:self];
     self.needsDisplay = YES;
     return YES;
+}
+/* An item of the clicked cell's menu was chosen. */
+- (void)_bn_popUpCellChose:(NSPopUpButtonCell *)cell {
+    if (_clickedRow < 0 || _clickedRow >= self.numberOfRows || _clickedColumn < 0 || _clickedColumn >= (NSInteger)_columns.count) return;
+    [self _bn_setValue:@(cell.indexOfSelectedItem) column:_columns[(NSUInteger)_clickedColumn] row:_clickedRow];
+    self.needsDisplay = YES;
 }
 - (BOOL)_bn_ask:(SEL)q cell:(NSCell *)cell column:(NSTableColumn *)c row:(NSInteger)row {
     id d = _delegate;

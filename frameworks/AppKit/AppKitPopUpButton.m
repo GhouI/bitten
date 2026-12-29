@@ -4,6 +4,12 @@
 #import "AppKitThemedCell.h"
 #import "AppKitControlsPrivate.h"
 #import "AppKitAssociated.h"
+#import "AppKitFieldEditor.h"
+#import "AppKitItemsPrivate.h"
+#import "AppKitTablePrivate.h"
+
+NSNotificationName const NSPopUpButtonWillPopUpNotification = @"NSPopUpButtonWillPopUpNotification";
+NSNotificationName const NSPopUpButtonCellWillPopUpNotification = @"NSPopUpButtonCellWillPopUpNotification";
 
 @interface BNPopUpState : NSObject {
   @public
@@ -269,7 +275,7 @@ static NSString *title_of(NSMenuItem *item) {
 - (void)synchronizeTitleAndSelectedItem {
     BNPopUpState *st = self._bn_pu;
     if (!st->usesItemFromMenu) return;
-    NSMenuItem *item = st->pullsDown ? (self.selectedItem ?: [self itemAtIndex:0]) : self.selectedItem;
+    NSMenuItem *item = st->pullsDown ? [self itemAtIndex:0] : self.selectedItem;
     if (item) {
         [super setTitle:title_of(item) ?: @""];
         if ([self.controlView isKindOfClass:[NSPopUpButton class]])
@@ -277,11 +283,9 @@ static NSString *title_of(NSMenuItem *item) {
     }
 }
 - (NSString *)title {
-    if (self.titleOfSelectedItem) return self.titleOfSelectedItem;
     BNPopUpState *st = self._bn_pu;
-    if (st->pullsDown && st->usesItemFromMenu && self.numberOfItems > 0)
-        return title_of([self itemAtIndex:0]) ?: [super title];
-    return [super title];
+    if (st->pullsDown && !st->usesItemFromMenu) return [super title];
+    return title_of(st->pullsDown ? [self itemAtIndex:0] : self.selectedItem) ?: [super title];
 }
 - (void)setTitle:(NSString *)title {
     if (self.pullsDown) {
@@ -303,8 +307,36 @@ static NSString *title_of(NSMenuItem *item) {
     }
 }
 ASSOC_NUMBER(NSInteger, arrowPosition, setArrowPosition, 2, integerValue)
+/* The menu opens over the button, the selected item on top of it, or below
+ * a button that pulls down. */
 - (void)performClickWithFrame:(NSRect)frame inView:(NSView *)view {
-    [self.menu popUpMenuPositioningItem:self.selectedItem atLocation:frame.origin inView:view];
+    BNPopUpState *st = self._bn_pu;
+    BOOL pulls = st->pullsDown;
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center postNotificationName:NSPopUpButtonCellWillPopUpNotification object:self];
+    if ([view isKindOfClass:[NSPopUpButton class]]) [center postNotificationName:NSPopUpButtonWillPopUpNotification object:view];
+    if (!st->autoenablesItems) self.menu.autoenablesItems = NO;
+    NSPoint at = frame.origin;
+    if (pulls && view.isFlipped) at.y = NSMaxY(frame);
+    [self.menu _bn_popUpPositioningItem:pulls ? nil : self.selectedItem atLocation:at inView:view
+                           withoutLabel:pulls && st->usesItemFromMenu
+                                 chosen:^(NSMenuItem *item) { [self _bn_chose:item inView:view]; }];
+}
+- (void)performClick:(id)sender {
+    if (self.isEnabled && self.controlView) [self performClickWithFrame:self.controlView.bounds inView:self.controlView];
+}
+/* The user chose an item, whose own action, if it has one, goes out next
+ * instead of the button's. */
+- (void)_bn_chose:(NSMenuItem *)item inView:(NSView *)view {
+    if ([self indexOfItem:item] >= 0) [self selectItem:item];
+    if ([view isKindOfClass:[NSTableView class]]) [(NSTableView *)view _bn_popUpCellChose:self];
+    if ([view isKindOfClass:[NSPopUpButton class]]) {
+        NSPopUpButton *button = (NSPopUpButton *)view;
+        if (item.action) [button _bn_pushBindings];
+        else [button sendAction:button.action to:button.target];
+    } else if (!item.action && self.action) {
+        [NSApp sendAction:self.action to:self.target from:view];
+    }
 }
 @end
 
@@ -364,7 +396,12 @@ ASSOC_NUMBER(NSInteger, arrowPosition, setArrowPosition, 2, integerValue)
 - (void)selectItemWithTitle:(NSString *)title { [self._bn_popupCell selectItemWithTitle:title]; }
 - (BOOL)selectItemWithTag:(NSInteger)tag { return [self._bn_popupCell selectItemWithTag:tag]; }
 - (void)synchronizeTitleAndSelectedItem { [self._bn_popupCell synchronizeTitleAndSelectedItem]; }
-- (NSString *)title { return self.titleOfSelectedItem ?: self._bn_popupCell.title ?: [super title]; }
+- (NSString *)title { return self._bn_popupCell.title ?: [super title]; }
+- (void)performClick:(id)sender {
+    if (self.isEnabled) [self._bn_popupCell performClickWithFrame:self.bounds inView:self];
+}
+- (void)mouseDown:(NSEvent *)event { [self performClick:nil]; }
+- (void)mouseUp:(NSEvent *)event {}
 /* The item shown: the first one of a pull-down menu, which is its label. */
 - (NSMenuItem *)_bn_shownItem { return self.pullsDown ? [self itemAtIndex:0] : self.selectedItem; }
 - (NSImage *)_bn_shownImage {
