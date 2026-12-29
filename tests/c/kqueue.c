@@ -55,6 +55,24 @@ int main(void) {
     CHECK(ev[0].ident == 42 && ev[0].filter == EVFILT_USER && ev[0].udata == (void *)0x1234);
     CHECK(kevent(kq, NULL, 0, ev, 4, &zero) == 0); /* EV_CLEAR reset it */
 
+    /* adding it again triggers it and changes its udata, but its flags stay as first registered */
+    for (int i = 0; i < 3; i++) {
+        unsigned short extra = i == 1 ? EV_ONESHOT : 0;
+        ch = (struct kevent){42, EVFILT_USER, EV_ADD | extra, NOTE_TRIGGER, 0, (void *)(0x2000L + i)};
+        CHECK(kevent(kq, &ch, 1, NULL, 0, NULL) == 0);
+        CHECK(kevent(kq, NULL, 0, ev, 4, &sec) == 1);
+        CHECK(ev[0].ident == 42 && ev[0].udata == (void *)(0x2000L + i));
+        CHECK((ev[0].flags & (EV_CLEAR | EV_ONESHOT)) == EV_CLEAR);
+        CHECK(kevent(kq, NULL, 0, ev, 4, &zero) == 0);
+    }
+    ch = (struct kevent){43, EVFILT_USER, EV_ADD, 0, 0, NULL};
+    CHECK(kevent(kq, &ch, 1, NULL, 0, NULL) == 0);
+    ch = (struct kevent){43, EVFILT_USER, EV_ADD | EV_CLEAR, NOTE_TRIGGER, 0, NULL};
+    CHECK(kevent(kq, &ch, 1, NULL, 0, NULL) == 0);
+    for (int i = 0; i < 2; i++) CHECK(kevent(kq, NULL, 0, ev, 4, &sec) == 1 && ev[0].ident == 43);
+    ch = (struct kevent){43, EVFILT_USER, EV_DELETE, 0, 0, NULL};
+    CHECK(kevent(kq, &ch, 1, NULL, 0, NULL) == 0 && kevent(kq, NULL, 0, ev, 4, &zero) == 0);
+
     /* deleting an unknown event reports ENOENT */
     ch = (struct kevent){77, EVFILT_USER, EV_DELETE, 0, 0, NULL};
     CHECK(kevent(kq, &ch, 1, NULL, 0, NULL) == -1 && errno == ENOENT);

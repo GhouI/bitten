@@ -502,8 +502,7 @@ static int apply(struct kq *k, const struct d_kevent64 *c) {
             if (!(c->flags & EV_ADD)) return ENOENT;
             a = aux_new(k, c);
         } else if (c->flags & EV_ADD) {
-            a->flags = c->flags & (EV_ONESHOT | EV_CLEAR | EV_DISPATCH);
-            a->udata = c->udata;
+            a->udata = c->udata; /* the flags stay as first registered, as in XNU's kevent_register */
         }
         if (c->flags & EV_ENABLE) a->disabled = 0;
         if (c->flags & EV_DISABLE) a->disabled = 1;
