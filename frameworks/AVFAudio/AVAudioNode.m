@@ -282,7 +282,7 @@ static void mix(AVAudioNode *node, UInt32 frames, AVAudioFormat *as, float *cons
 /* ---- nodes ----------------------------------------------------------------------------------- */
 
 @implementation AVAudioNode {
-    float _volume, _pan;
+    _Atomic float _volume, _pan; /* another thread may be connecting it */
 }
 - (instancetype)init {
     if ((self = [super init])) {
@@ -380,18 +380,21 @@ static BOOL valid(AVAudioFormat *f) { return f.sampleRate > 0 && f.channelCount 
 @end
 
 @implementation AVAudioMixerNode {
+    _Atomic float _output;
     float _applied; /* the volume, up to the frame `_next` */
     int64_t _next;
 }
 - (instancetype)init {
     if ((self = [super init])) {
-        _outputVolume = 1;
+        _output = 1;
         _next = -1;
     }
     return self;
 }
 /* Until it is told otherwise it makes what the engine is to give, so that nothing is converted twice. */
 - (AVAudioFormat *)_bn_output { return self._bn_format ?: BNStandard(self._bn_graph.format) ?: [super _bn_output]; }
+- (float)outputVolume { return _output; }
+- (void)setOutputVolume:(float)volume { _output = volume; }
 - (AVAudioNodeBus)nextAvailableInputBus {
     NSMutableIndexSet *used = [NSMutableIndexSet indexSet];
     for (BNLink *l in self._bn_inputs) [used addIndex:l->bus];
@@ -405,7 +408,7 @@ static BOOL valid(AVAudioFormat *f) { return f.sampleRate > 0 && f.channelCount 
     return most;
 }
 - (void)_bn_render:(UInt32)frames into:(float *const *)to format:(AVAudioFormat *)format position:(int64_t)position moment:(const BNMoment *)moment {
-    const float is = _outputVolume, was = position == _next ? _applied : is;
+    const float is = _output, was = position == _next ? _applied : is;
     mix(self, frames, format, to, YES, moment);
     for (UInt32 c = 0; (is != 1 || was != 1) && c < format.channelCount; c++)
         for (UInt32 k = 0; k < frames; k++) to[c][k] *= was == is ? is : was + (is - was) * (float)(k + 1) / (float)frames;

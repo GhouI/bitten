@@ -389,6 +389,12 @@ compare samples there speak for what is heard.
   not ask for quality get the frames they always got.
 - `AVAudioConverter` always asks for the filter. It gives packets to AudioConverter one
   by one, as AudioQueue does, so that a damaged one is the only one lost.
+- The microphone is a second output unit with only its input on, on a thread of its own.
+  A tap has the frames from there, all of them. The output has another clock, so between
+  the two is a queue: it is let run full to 0.3 s and then loses its oldest frames, and
+  a rate is not bent to keep it even.
+- Nothing ends a read from PulseAudio while the source is silent. So a thread reads for
+  the unit, and stopping leaves it behind; it ends with the next block or the connection.
 
 ### PDF files are read, drawn and written by our own code
 CoreGraphics draws PDF pages with the same paths, glyphs, images and layers
