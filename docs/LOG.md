@@ -9142,7 +9142,7 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   again under a real GNOME Keyring on a bus of its own: the move, an interrupted one,
   programs that add at once and are killed, locked, refused and accepted in the
   keyring's window, stopped, key deleted, file damaged. `tests/run.sh` has a home of
-  its own now. KWallet 5 was tried by hand.
+  its own and no display now. KWallet 5 was tried by hand.
 - Known: the keyring is asked at every request, and its window holds up the thread
   that asks. No access lists: any program of the user's can read every item.
   `SecKeychainAddCallback` still tells of nothing.
