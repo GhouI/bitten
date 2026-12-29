@@ -141,7 +141,33 @@ static void *lookup_in_graph(struct dx_image *img, int skip_first, const char *n
     return NULL;
 }
 
-void *dx_handle_lookup(struct dx_image *img, const char *name) { return lookup_in_graph(img, 0, name); }
+/* Frameworks whose names other libraries have as well: a program that finds
+ * cblas_dgemm or glFlush through a handle asks what that library can do. */
+static const struct { const char *source, *names[2]; } named_alike[] = {
+    {"/accelerate/", {"/Accelerate.framework/", "/vecLib.framework/"}}, {"/opengl/", {"/OpenGL.framework/", "/GLUT.framework/"}}};
+static bool links(struct dx_image *img, const char *library) {
+    struct dx_image *queue[MAX_IMAGES];
+    int n = 0;
+    queue[n++] = img;
+    for (int i = 0; i < n; i++)
+        for (int d = 0; d < queue[i]->ndeps; d++) {
+            const struct dep *dep = &queue[i]->deps[d];
+            if (dep->name && strstr(dep->name, library)) return true;
+            int seen = !dep->img;
+            for (int k = 0; k < n && !seen; k++) seen = queue[k] == dep->img;
+            if (!seen && n < MAX_IMAGES) queue[n++] = dep->img;
+        }
+    return false;
+}
+void *dx_handle_lookup(struct dx_image *img, const char *name) {
+    void *found = lookup_in_graph(img, 0, name);
+    if (found) return found;
+    const struct dx_export *e = dx_registry_find(name);
+    if (!e) return NULL;
+    for (size_t i = 0; i < sizeof named_alike / sizeof *named_alike; i++)
+        if (strstr(e->source, named_alike[i].source) && !links(img, named_alike[i].names[0]) && !links(img, named_alike[i].names[1])) return NULL;
+    return e->addr;
+}
 
 /* RTLD_SELF and RTLD_NEXT: the caller's image (not for RTLD_NEXT) and its
  * libraries, the images loaded after it, then what bitten itself provides. */

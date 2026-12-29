@@ -861,12 +861,6 @@ static int d_fsctl(const char *path, unsigned long req, void *data, unsigned opt
     return -1;
 }
 DX_FN(fsctl);
-static int d_getattrlist(const char *path, void *attrs, void *buf, size_t size, unsigned opts) {
-    (void)path; (void)attrs; (void)buf; (void)size; (void)opts;
-    dx_set_errno(45);
-    return -1;
-}
-DX_FN(getattrlist);
 
 static int d_shm_open(const char *name, int flags, int mode) {
     return DX_RET(shm_open(name, dx_open_flags_to_host(flags), mode));
