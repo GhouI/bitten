@@ -1,7 +1,7 @@
 /* ExtAudioFile: an AudioFile read from one end to the other, or from any
  * frame, in the format the program wants, or written from one end to the
- * other in the format it has. Positions are in the file's own frames, from the
- * first that is heard. */
+ * other in the format it has, encoded if that is AAC. Positions are in the
+ * file's own frames, from the first that is heard. */
 #define _GNU_SOURCE
 #include <math.h>
 #include <stdbool.h>
@@ -15,7 +15,7 @@ enum {
     ParamError = -50, MemFull = -108, EndOfFile = -39,
     InvalidProperty = -66561, InvalidPropertySize = -66562, NonPCMClientFormat = -66563, InvalidChannelMap = -66564,
     InvalidOperationOrder = -66565, InvalidSeek = -66568,
-    NoPermission = FOURCC('p', 'r', 'm', '?'), NoMoreNow = FOURCC('w', 'a', 'i', 't'),
+    NoPermission = FOURCC('p', 'r', 'm', '?'), NotSupported = FOURCC('o', 'p', '?', '?'), NoMoreNow = FOURCC('w', 'a', 'i', 't'),
     ClientFormat = FOURCC('c', 'f', 'm', 't'), ClientLayout = FOURCC('c', 'c', 'l', 'o'), FileLayout = FOURCC('f', 'c', 'l', 'o'),
     ConverterConfig = FOURCC('a', 'c', 'c', 'f'), BufferBytes = FOURCC('i', 'o', 'b', 's'),
     MOST_PACKETS = 64, MOST_CHANNELS = 64, LARGEST_LAYOUT = 12 + 20 * MOST_CHANNELS,
@@ -31,9 +31,10 @@ struct ext_audio_file {
     int64_t from, given;         /* the frame last sought, and frames of the program's since */
     int64_t packet;              /* the next one the converter gets, or that is written */
     bool writes, over;           /* over when the converter is to give what it has left */
+    bool encodes;                /* into packets of more frames than one */
     const AudioBuffer *lent;     /* what the program is writing: frames of it that were taken, and those left */
     uint32_t taken, left;
-    int32_t failed;              /* until the next seek */
+    int32_t failed;              /* until the next seek; for good when packets are missing */
     uint8_t *buffer;
     uint32_t room;
     struct ca_packet descriptions[MOST_PACKETS];
@@ -49,9 +50,9 @@ static void drop_converter(struct ext_audio_file *e) {
 }
 
 static int64_t position(const struct ext_audio_file *e) {
-    if (e->writes) return e->packet;
+    if (e->writes && !e->encodes) return e->packet;
     int64_t at = e->from + llrint((double)e->given * e->in.mSampleRate / e->out.mSampleRate);
-    return at < e->frames ? at : e->frames;
+    return at < e->frames || e->writes ? at : e->frames;
 }
 static void seek(struct ext_audio_file *e, int64_t frame) {
     const uint32_t each = e->in.mFramesPerPacket;
@@ -81,7 +82,7 @@ static int32_t feed(struct converter *c, uint32_t *packets, AudioBufferList *lis
 }
 static uint32_t largest_packet(const struct ext_audio_file *e) {
     uint32_t most = 0;
-    d_AudioFileGetProperty(e->file, FOURCC('p', 's', 'z', 'e'), &(uint32_t){sizeof most}, &most);
+    d_AudioFileGetProperty(e->file, e->writes ? FOURCC('p', 'k', 'u', 'b') : FOURCC('p', 's', 'z', 'e'), &(uint32_t){sizeof most}, &most);
     return most;
 }
 static int32_t set_room(struct ext_audio_file *e, uint32_t bytes) {
@@ -109,33 +110,52 @@ static int32_t lend(struct converter *c, uint32_t *packets, AudioBufferList *lis
     e->left -= *packets;
     return 0;
 }
-static int32_t store(struct ext_audio_file *e, const void *data, uint32_t frames) {
-    uint32_t n = frames;
-    int32_t status = d_AudioFileWritePackets(e->file, 0, frames * e->in.mBytesPerFrame, NULL, e->packet, &n, data);
+static int32_t store(struct ext_audio_file *e, const void *data, uint32_t bytes, uint32_t packets) {
+    uint32_t n = packets;
+    int32_t status = d_AudioFileWritePackets(e->file, 0, bytes, e->descriptions, e->packet, &n, data);
     e->packet += n;
     return status;
 }
-/* What the converter makes of all it can get, but no more than `most` frames. */
+/* What the converter makes of all it can get, but no more than `most` packets. */
 static int32_t convert(struct ext_audio_file *e, int64_t most) {
-    const uint32_t room = e->room / e->in.mBytesPerFrame;
+    const uint32_t room = e->encodes ? MOST_PACKETS : e->room / e->in.mBytesPerFrame;
     int32_t status = 0, stored = 0;
     while (most > 0 && !status && !stored) {
         uint32_t n = most < room ? (uint32_t)most : room;
-        AudioBufferList list = {1, {{e->in.mChannelsPerFrame, n * e->in.mBytesPerFrame, e->buffer}}};
+        AudioBufferList list = {1, {{e->in.mChannelsPerFrame, e->encodes ? e->room : n * e->in.mBytesPerFrame, e->buffer}}};
         status = CALL(AudioConverterFillComplexBuffer, (struct converter *, input_proc, void *, uint32_t *, AudioBufferList *, void *))(
-            e->converter, lend, e, &n, &list, NULL);
-        if (n) stored = store(e, e->buffer, n);
+            e->converter, lend, e, &n, &list, e->encodes ? e->descriptions : NULL);
+        if (n) stored = store(e, e->buffer, list.mBuffers[0].mDataByteSize, n);
         else if (!status) break;
         most -= n;
     }
     return stored ? stored : status == NoMoreNow ? 0 : status;
+}
+/* The last packets, and what a decoder needs to know of all of them: the
+ * stream, and which frames are not the program's but the encoder's. */
+static int32_t finish_packets(struct ext_audio_file *e, int64_t frames) {
+    uint8_t cookie[128];
+    uint32_t size = sizeof cookie, prime[2] = {0}; /* frames before the sound and after it */
+    int32_t status = e->failed;
+    if (!e->given) return 0;
+    if (!status) status = convert(e, INT64_MAX);
+    int32_t said = CALL(AudioConverterGetProperty, (struct converter *, uint32_t, uint32_t *, void *))(e->converter, FOURCC('c', 'm', 'g', 'c'), &size, cookie);
+    if (!said) said = d_AudioFileSetProperty(e->file, FOURCC('m', 'g', 'i', 'c'), size, cookie);
+    if (!said) said = CALL(AudioConverterGetProperty, (struct converter *, uint32_t, uint32_t *, void *))(e->converter, FOURCC('p', 'r', 'i', 'm'), &(uint32_t){sizeof prime}, prime);
+    int64_t left = e->packet * e->in.mFramesPerPacket - prime[0];
+    if (left > 0 && !said) {
+        if (frames > left) frames = left; /* there was no room for them all */
+        const struct packet_table table = {frames, (int32_t)prime[0], (int32_t)(left - frames)};
+        said = d_AudioFileSetProperty(e->file, FOURCC('p', 'n', 'f', 'o'), sizeof table, &table);
+    }
+    return status ? status : said;
 }
 /* A rate that changes leaves frames between the last two that were given. */
 static int32_t finish(struct ext_audio_file *e) {
     if (!e->writes || !e->converter) return 0;
     const int64_t all = (int64_t)ceil((double)e->given * e->in.mSampleRate / e->out.mSampleRate - 1e-6);
     e->over = true;
-    int32_t status = convert(e, all - (e->packet - e->from));
+    int32_t status = e->encodes ? finish_packets(e, all) : convert(e, all - (e->packet - e->from));
     e->over = false;
     return status;
 }
@@ -143,17 +163,20 @@ static int32_t d_ExtAudioFileWrite(struct ext_audio_file *e, uint32_t frames, co
     if (!e || (!data && frames)) return ParamError;
     if (!e->writes) return InvalidOperationOrder;
     if (!frames) return 0;
+    if (e->encodes && !e->converter) return InvalidOperationOrder; /* it has to say what it has first */
+    if (e->failed) return e->failed;
     const uint32_t count = e->out.mFormatFlags & kAudioFormatFlagIsNonInterleaved ? e->out.mChannelsPerFrame : 1;
     if (data->mNumberBuffers != count) return ParamError;
     for (uint32_t i = 0; i < count; i++)
         if (!data->mBuffers[i].mData || data->mBuffers[i].mDataByteSize < (uint64_t)frames * e->out.mBytesPerFrame) return ParamError;
-    if (!e->converter) return store(e, data->mBuffers[0].mData, frames);
+    if (!e->converter) return store(e, data->mBuffers[0].mData, frames * e->in.mBytesPerFrame, frames);
     e->lent = data->mBuffers;
     e->taken = 0;
     e->left = frames;
     e->given += frames;
     int32_t status = convert(e, INT64_MAX);
     e->left = 0;
+    if (e->encodes) e->failed = status;
     return status;
 }
 DX_FN(ExtAudioFileWrite);
@@ -185,13 +208,15 @@ static int32_t d_ExtAudioFileWrapAudioFileID(struct audio_file *file, Boolean wr
     d_AudioFileGetProperty(file, FOURCC('d', 'f', 'm', 't'), &(uint32_t){sizeof e->in}, &e->in);
     d_AudioFileGetProperty(file, FOURCC('p', 'c', 'n', 't'), &(uint32_t){sizeof e->packets}, &e->packets);
     e->out = e->in;
+    e->encodes = writing && e->in.mFormatID != kAudioFormatLinearPCM;
     e->frames = e->packets * e->in.mFramesPerPacket;
     if (!d_AudioFileGetProperty(file, FOURCC('p', 'n', 'f', 'o'), &(uint32_t){sizeof table}, &table)) {
         e->lead = table.before;
         e->frames = table.frames;
     }
     if (writing) e->from = e->packet = e->packets; /* after what is there */
-    int32_t status = set_room(e, 32768);
+    /* An encoder cannot go on after another's packets. */
+    int32_t status = e->encodes && e->packets ? NotSupported : set_room(e, 32768);
     if (status) d_ExtAudioFileDispose(e);
     else *out = e;
     return status;
@@ -220,7 +245,11 @@ static int32_t d_ExtAudioFileCreateWithURL(const void *url, uint32_t type, const
     int32_t status = ca_sound_create(url, type, format, layout, 12 + 20 * channels, flags, &file);
     if (status) return status;
     if ((status = d_ExtAudioFileWrapAudioFileID(file, 1, out))) d_AudioFileClose(file);
-    else (*out)->owned = true;
+    else {
+        (*out)->owned = true;
+        /* AAC has an order of its own: the one that is asked for is the program's. */
+        if (layout && (*out)->encodes) memcpy((*out)->layout, layout, (*out)->layout_size = 12 + 20 * channels);
+    }
     return status;
 }
 DX_FN(ExtAudioFileCreateWithURL);
@@ -298,6 +327,7 @@ static int32_t set_client(struct ext_audio_file *e, const AudioStreamBasicDescri
     const int64_t at = position(e);
     struct converter *made = NULL;
     if (to->mFormatID != kAudioFormatLinearPCM) return NonPCMClientFormat;
+    if (e->encodes && e->given) return InvalidOperationOrder; /* its frames are in the encoder */
     if (memcmp(to, &e->in, offsetof(AudioStreamBasicDescription, mReserved))) {
         int32_t status = CALL(AudioConverterNew, (const void *, const void *, struct converter **))(e->writes ? to : &e->in, e->writes ? &e->in : to, &made);
         if (status) return status;
@@ -306,7 +336,7 @@ static int32_t set_client(struct ext_audio_file *e, const AudioStreamBasicDescri
     drop_converter(e);
     e->converter = made;
     e->out = *to;
-    e->layout_size = 0;
+    if (!e->encodes || (e->layout_size && map_channels(e))) e->layout_size = 0;
     if (!e->writes) seek(e, at);
     else {
         e->from = e->packet;
@@ -333,7 +363,7 @@ static int32_t d_ExtAudioFileSetProperty(struct ext_audio_file *e, uint32_t id, 
         if (size != sizeof bytes) return InvalidPropertySize;
         memcpy(&bytes, data, sizeof bytes);
         return set_room(e, bytes);
-    case ConverterConfig: return 0; /* nothing here goes by the converter's settings */
+    case ConverterConfig: return 0; /* what is set on the converter is in force at once */
     }
     return InvalidProperty;
 }
@@ -354,7 +384,7 @@ static int32_t ext_property(struct ext_audio_file *e, uint32_t id, union ext_val
         *data = e->layout;
         *size = e->layout_size;
         return 0;
-    case FOURCC('#', 'f', 'r', 'm'): v->large = e->writes ? e->packet : e->frames; *size = sizeof v->large; return 0;
+    case FOURCC('#', 'f', 'r', 'm'): v->large = e->writes ? position(e) : e->frames; *size = sizeof v->large; return 0;
     case FOURCC('f', 'm', 'p', 's'): v->number = largest_packet(e); return 0;
     case FOURCC('c', 'm', 'p', 's'): v->number = e->out.mBytesPerPacket; return 0;
     case BufferBytes: v->number = e->room; *writable = true; return 0;

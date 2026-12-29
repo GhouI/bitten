@@ -17,6 +17,7 @@ int32_t d_AudioFileReadPacketData(struct audio_file *f, Boolean cache, uint32_t 
 int32_t d_AudioFileWritePackets(struct audio_file *f, Boolean cache, uint32_t bytes, const struct ca_packet *descriptions, int64_t first, uint32_t *packets, const void *from);
 int32_t d_AudioFileGetPropertyInfo(struct audio_file *f, uint32_t id, uint32_t *size, uint32_t *writable);
 int32_t d_AudioFileGetProperty(struct audio_file *f, uint32_t id, uint32_t *size, void *out);
+int32_t d_AudioFileSetProperty(struct audio_file *f, uint32_t id, uint32_t size, const void *data);
 
 /* converter.c: frames of the input still to come that are left out. */
 struct converter;

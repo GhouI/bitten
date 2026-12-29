@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """The files of sound that tests/media/sound_written makes hold the samples they were given, by decoders that are not ours:
-Python's own for WAVE and AIFF files of integers, and ffmpeg for all of them where it is installed."""
+Python's own for WAVE and AIFF files of integers, and ffmpeg for all of them where it is installed. Those of AAC that
+tests/media/aac_written makes say where their packets are and what is heard of them, and ffmpeg decodes them to the same sound."""
+import array
+import math
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -26,8 +30,7 @@ def by_python(path, order):
         return samples
 
 
-def by_ffmpeg(path, bits, real, order):
-    form = f"{'f' if real else 's' if order or path.suffix != '.wav' else 'u'}{bits}{order}"
+def by_ffmpeg(path, form):
     run = subprocess.run(["ffmpeg", "-v", "warning", "-i", path, "-c:a", f"pcm_{form}", "-f", form, "-"], capture_output=True, check=True)
     usual = "Guessed Channel Layout", "Estimating duration from bitrate"  # which it says of its own files too
     said = [line for line in run.stderr.decode().splitlines() if not any(u in line for u in usual)]
@@ -35,20 +38,91 @@ def by_ffmpeg(path, bits, real, order):
     return run.stdout
 
 
+# ---- MPEG-4 files of AAC ----
+
+INSIDE = {b"moov", b"trak", b"edts", b"mdia", b"minf", b"dinf", b"stbl"}
+
+
+def boxes(data, start, end, found):
+    while start < end:
+        size, name = struct.unpack_from(">I4s", data, start)
+        assert 8 <= size <= end - start and name not in found, f"{name} of {size} bytes at {start}"
+        found[name] = start + 8, start + size
+        if name in INSIDE:
+            boxes(data, start + 8, start + size, found)
+        start += size
+    return found
+
+
+def movie(path, channels, rate, frames):
+    data = path.read_bytes()
+    found = boxes(data, 0, len(data), {})
+
+    def numbers(name, skip=8, form="I"):
+        at, end = found[name]
+        return struct.unpack_from(f">{(end - at - skip) // struct.calcsize(form)}{form}", data, at + skip)
+
+    assert data[8:12] == {".m4a": b"M4A ", ".m4b": b"M4B ", ".mp4": b"mp42"}[path.suffix]
+    sizes, offsets, runs = numbers(b"stsz", 12), numbers(b"stco"), numbers(b"stsc")
+    assert numbers(b"stsz", 4)[:2] == (0, len(sizes)) and numbers(b"stts", 4) == (1, len(sizes), 1024)
+    start, end = found[b"mdat"]
+    at, packet = start, 0
+    for chunk, offset in enumerate(offsets, 1):  # each packet comes right after the one before it
+        assert offset == at
+        count = [runs[i + 1] for i in range(0, len(runs), 3) if runs[i] <= chunk][-1]
+        at += sum(sizes[packet : packet + count])
+        packet += count
+    assert packet == len(sizes) and at == end and min(sizes) > 0
+    assert numbers(b"elst", 4) == (1, frames, 1024, 0x10000) and 0 <= len(sizes) * 1024 - 1024 - frames < 1024
+    assert numbers(b"mvhd", 12)[:2] == (rate, frames) and numbers(b"mdhd", 12)[:2] == (rate, len(sizes) * 1024)
+    entry = found[b"stsd"][0] + 8
+    assert data[entry + 4 : entry + 8] == b"mp4a" and struct.unpack_from(">H", data, entry + 24)[0] == channels
+    config = data.index(bytes((5, 128, 128, 128, 2)), entry) + 5
+    kind = struct.unpack_from(">H", data, config)[0]
+    rates = 96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350
+    assert kind >> 11 == 2 and rates[kind >> 7 & 15] == rate and kind >> 3 & 15 == min(channels, 7)
+
+
+def same_sound(path, channels, frames, want):
+    """ffmpeg gives the channels in the order that WAVE files have, and the silence that fills the last packet."""
+    order = {3: (2, 0, 1), 4: (2, 0, 1, 3), 5: (2, 0, 1, 3, 4), 6: (2, 0, 1, 4, 5, 3)}.get(channels, range(channels))
+    got = array.array("f", by_ffmpeg(path, "f32le"))
+    assert frames <= len(got) // channels < frames + 1024, f"{path.name}: {len(got) // channels} frames"
+    asked = ["ffprobe", "-v", "error", "-show_entries", "stream=duration_ts", "-of", "csv=p=0", path]
+    assert int(subprocess.run(asked, capture_output=True, check=True).stdout) == frames, path.name
+    if frames < 2:
+        return
+    for channel in range(channels):
+        w, g = want[channel::channels], got[order[channel] :: channels]
+        power, wrong = sum(a * a for a in w), sum((a - b) ** 2 for a, b in zip(w, g))
+        assert wrong * 10**1.5 < power, f"{path.name}, channel {channel}: {10 * math.log10(power / wrong):.1f} dB"
+
+
 def main():
     mrun = Path(sys.argv[1]).resolve()
     other = shutil.which("ffmpeg")
     count = {"python": 0, "ffmpeg": 0}
     with tempfile.TemporaryDirectory() as folder:
-        subprocess.run([mrun, mrun.parent / "tests/media/sound_written", "write", folder], check=True, timeout=60)
+        for test in "sound_written", "aac_written":
+            subprocess.run([mrun, mrun.parent / "tests/media" / test, "write", folder], check=True, timeout=60)
         for path in sorted(p for p in Path(folder).iterdir() if p.suffix != ".raw"):
-            bits, real, order = re.search(r"-(\d+)(f?)(|le|be)\.", path.name).groups()
             samples = Path(f"{path}.raw").read_bytes()
+            if path.name.startswith("aac"):
+                channels, rate = map(int, re.search(r"-(\d+)-(\d+)\.", path.name).groups())
+                frames = len(samples) // 4 // channels
+                movie(path, channels, rate, frames)
+                count["python"] += 1
+                if other and channels != 8:  # whose speakers it takes for others
+                    same_sound(path, channels, frames, array.array("f", samples))
+                    count["ffmpeg"] += 1
+                continue
+            bits, real, order = re.search(r"-(\d+)(f?)(|le|be)\.", path.name).groups()
             if not real and (path.suffix == ".wav" or aifc and path.suffix != ".caf"):
                 assert by_python(path, order) == samples, f"{path.name}: other samples by Python's decoder"
                 count["python"] += 1
             if other:
-                assert by_ffmpeg(path, int(bits), real, order) == samples, f"{path.name}: other samples by ffmpeg"
+                form = f"{'f' if real else 's' if order or path.suffix != '.wav' else 'u'}{bits}{order}"
+                assert by_ffmpeg(path, form) == samples, f"{path.name}: other samples by ffmpeg"
                 count["ffmpeg"] += 1
     assert count["python"], "nothing was written"
     print(f"sound files: ok ({count['python']} by Python, {count['ffmpeg']} by ffmpeg)")

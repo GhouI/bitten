@@ -8993,3 +8993,29 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Known: 24 and 32-bit integers with the low byte first are not written to
   AIFF-C, and samples without a sign neither to it nor to AIFF. Markers, loops
   and texts are not written.
+
+## 2026-12-29: AAC is written to MPEG-4 files (PR: m4a-write)
+
+- AudioFile, ExtAudioFile and AVAudioFile make `.m4a`, `.m4b` and `.mp4` files of
+  AAC-LC, with the encoder that AudioConverter has: 8 to 96 kHz, one to six
+  channels or eight. `sound_movie.c` writes the file.
+- AudioFile takes packets with their descriptions, one after another, a magic
+  cookie, and a packet table that says which frames are the encoder's own.
+  Without a cookie the file describes the stream by its format.
+- ExtAudioFile encodes what the program gives in its own format, rate and order
+  of channels, and says in an edit list which frames were given, so a reader
+  gets as many as were written. A layout with AAC's speakers in another order is
+  taken as the program's.
+- AVAudioFile has the settings for bits per second, in all or for each channel,
+  and for the quality of a variable rate.
+- The tables are written in the end (see DECISIONS.md). Files past 4 GB and past
+  the frames that 32 bits count have wider numbers.
+- An MPEG-4 file without any packets can be opened: it is one of no length.
+- Tests: `tests/media/aac_written`; `check-sound-files` takes the files apart in
+  Python, and has ffmpeg decode them where there is one. `sound_written` asked
+  for PCM in `.m4a` and for AAC there as things that no file has: the first is
+  now refused for its format and not its type, and the second is asked of WAVE.
+- Known: files that are there cannot be changed or made longer, and packets
+  cannot be written over. The tables come after the sound, for `AudioFileOptimize`
+  too. The program's format cannot change once frames were given. No AAC in CAF
+  files or ADTS streams, no HE-AAC, no texts or pictures. Not compared with a Mac.

@@ -276,9 +276,10 @@ static int32_t find_places(struct span stbl, uint64_t size, struct sound_file *f
     struct span wide = BOX(stbl, "co64"), sizes = BOX(stbl, "stsz");
     int width = wide.at ? 8 : 4;
     struct span run = entries(BOX(stbl, "stsc"), 12, &runs), chunk = entries(wide.at ? wide : BOX(stbl, "stco"), (size_t)width, &chunks);
-    if (!runs || !chunks || sizes.bytes < 12) return SoundDamaged;
+    if (sizes.bytes < 12) return SoundDamaged;
     uint64_t same = big(sizes.at + 4, 4), all = big(sizes.at + 8, 4), n = 0, at = 0;
-    if (!all || all > (same ? size / same : (sizes.bytes - 12) / 4)) return SoundDamaged;
+    if (!all && !same) return (f->places = malloc(sizeof *f->places)) ? 0 : MemFull; /* a file that nothing was written to */
+    if (!runs || !chunks || !all || all > (same ? size / same : (sizes.bytes - 12) / 4)) return SoundDamaged;
     if (!(f->places = malloc(all * sizeof *f->places))) return MemFull;
     for (uint64_t c = 0; c < chunks && n < all; c++) {
         while (at + 1 < runs && big(run.at + 12 * (at + 1), 4) <= c + 1) at++;
@@ -326,6 +327,7 @@ static bool heard(struct span movie, struct span track, struct span stbl, uint32
     struct span run = entries(BOX(stbl, "stts"), 8, &runs), list = BOX(BOX(track, "edts"), "elst");
     uint32_t clock = scale_of(BOX(movie, "mvhd"));
     double lasts = 0, rate = f->format.mSampleRate;
+    if (!f->packets) return true;
     for (uint64_t i = 0; i < runs; i++) lasts += (double)big(run.at + 8 * i, 4) * (double)big(run.at + 8 * i + 4, 4);
     int64_t most = f->packets * AAC_FRAMES;
     lasts = lasts * rate / media;
@@ -479,7 +481,7 @@ int32_t sound_file_open(const struct sound_source *in, struct sound_file *out) {
         *out = (struct sound_file){0};
         if ((status = kinds[i](in, out))) sound_file_free(out);
     }
-    if (status || !out->places) return status;
+    if (status || !out->packets || !out->places) return status;
     out->start = out->places[0].offset;
     for (int64_t i = 0; i < out->packets; i++) {
         out->bytes += out->places[i].bytes;
