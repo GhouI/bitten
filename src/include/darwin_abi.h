@@ -85,6 +85,9 @@ struct d_dirent { /* $INODE64 layout */
 #define D_AT_SYMLINK_FOLLOW 0x40
 #define D_AT_REMOVEDIR 0x80
 
+int d_mbr_uid_to_uuid(uint32_t uid, uint8_t *uuid);
+int d_mbr_gid_to_uuid(uint32_t gid, uint8_t *uuid);
+
 int dx_open_flags_to_host(int d);
 int dx_open_flags_from_host(int h);
 int dx_at_fd(int d);

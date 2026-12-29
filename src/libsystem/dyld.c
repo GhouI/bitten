@@ -202,7 +202,6 @@ static void *d_dlsym(void *handle, const char *symbol) {
         int first = (uintptr_t)handle & 1;
         struct dx_image *img = (void *)((char *)handle - first);
         r = first ? dx_image_lookup(img, name) : dx_handle_lookup(img, name);
-        if (!r && !first) r = dx_registry_lookup(name);
     }
     if (!r) {
         snprintf(dl_error, sizeof dl_error, "dlsym: symbol not found: %s", symbol);
