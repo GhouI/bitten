@@ -1,6 +1,6 @@
-/* AVFAudio's engine without an audio device: an engine starts and pulls
- * its source nodes in real time, and the samples go nowhere. Formats and
- * PCM buffers are real (deinterleaved float32 by default). */
+/* AVFAudio: formats, PCM buffers, files that are read and players of them. The
+ * engine is without an audio device: it starts and pulls its source nodes in
+ * real time, and the samples go nowhere. */
 #ifndef BITTEN_AVFAUDIO_H
 #define BITTEN_AVFAUDIO_H
 #import <Foundation/Foundation.h>
@@ -12,7 +12,7 @@ typedef uint32_t AVAudioFrameCount;
 typedef uint32_t AVAudioPacketCount;
 typedef uint32_t AVAudioChannelCount;
 typedef NSUInteger AVAudioNodeBus;
-typedef double AVAudioFramePosition;
+typedef int64_t AVAudioFramePosition;
 
 typedef NS_ENUM(NSUInteger, AVAudioCommonFormat) {
     AVAudioOtherFormat = 0,
@@ -24,11 +24,28 @@ typedef NS_ENUM(NSUInteger, AVAudioCommonFormat) {
 
 extern NSNotificationName const AVAudioEngineConfigurationChangeNotification;
 
+@interface AVAudioChannelLayout : NSObject
++ (nullable instancetype)layoutWithLayoutTag:(AudioChannelLayoutTag)tag;
++ (instancetype)layoutWithLayout:(const AudioChannelLayout *)layout;
+- (nullable instancetype)initWithLayoutTag:(AudioChannelLayoutTag)tag;
+- (instancetype)initWithLayout:(const AudioChannelLayout *)layout;
+@property (readonly) AudioChannelLayoutTag layoutTag;
+@property (readonly) const AudioChannelLayout *layout;
+@property (readonly) AVAudioChannelCount channelCount;
+@end
+
 @interface AVAudioFormat : NSObject <NSCopying>
 - (nullable instancetype)initStandardFormatWithSampleRate:(double)sampleRate channels:(AVAudioChannelCount)channels;
 - (nullable instancetype)initWithCommonFormat:(AVAudioCommonFormat)format sampleRate:(double)sampleRate
                                      channels:(AVAudioChannelCount)channels interleaved:(BOOL)interleaved;
 - (nullable instancetype)initWithStreamDescription:(const AudioStreamBasicDescription *)asbd;
+- (nullable instancetype)initWithStreamDescription:(const AudioStreamBasicDescription *)asbd channelLayout:(nullable AVAudioChannelLayout *)layout;
+- (nullable instancetype)initStandardFormatWithSampleRate:(double)sampleRate channelLayout:(AVAudioChannelLayout *)layout;
+- (nullable instancetype)initWithCommonFormat:(AVAudioCommonFormat)format sampleRate:(double)sampleRate interleaved:(BOOL)interleaved
+                                channelLayout:(AVAudioChannelLayout *)layout;
+- (nullable instancetype)initWithSettings:(NSDictionary<NSString *, id> *)settings;
+@property (readonly) NSDictionary<NSString *, id> *settings;
+@property (nullable, readonly) AVAudioChannelLayout *channelLayout;
 @property (readonly) double sampleRate;
 @property (readonly) AVAudioChannelCount channelCount;
 @property (readonly) AVAudioCommonFormat commonFormat;
@@ -51,6 +68,57 @@ extern NSNotificationName const AVAudioEngineConfigurationChangeNotification;
 @property (readonly) float *const _Nonnull *_Nullable floatChannelData;
 @property (readonly) int16_t *const _Nonnull *_Nullable int16ChannelData;
 @property (readonly) int32_t *const _Nonnull *_Nullable int32ChannelData;
+@end
+
+/* ---- files and players (AVAudioFile.m, AVAudioPlayer.m) ---- */
+
+@interface AVAudioFile : NSObject
+- (nullable instancetype)initForReading:(NSURL *)fileURL error:(NSError **)outError;
+- (nullable instancetype)initForReading:(NSURL *)fileURL commonFormat:(AVAudioCommonFormat)format interleaved:(BOOL)interleaved error:(NSError **)outError;
+- (BOOL)readIntoBuffer:(AVAudioPCMBuffer *)buffer error:(NSError **)outError;
+- (BOOL)readIntoBuffer:(AVAudioPCMBuffer *)buffer frameCount:(AVAudioFrameCount)frames error:(NSError **)outError;
+- (void)close;
+@property (readonly, getter=isOpen) BOOL open;
+@property (readonly) NSURL *url;
+@property (readonly) AVAudioFormat *fileFormat, *processingFormat;
+@property (readonly) AVAudioFramePosition length;
+@property AVAudioFramePosition framePosition;
+@end
+
+@class AVAudioPlayer;
+@protocol AVAudioPlayerDelegate <NSObject>
+@optional
+- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag;
+- (void)audioPlayerDecodeErrorDidOccur:(AVAudioPlayer *)player error:(nullable NSError *)error;
+@end
+@interface AVAudioPlayer : NSObject
+- (nullable instancetype)initWithContentsOfURL:(NSURL *)url error:(NSError **)outError;
+- (nullable instancetype)initWithData:(NSData *)data error:(NSError **)outError;
+- (nullable instancetype)initWithContentsOfURL:(NSURL *)url fileTypeHint:(nullable NSString *)utiString error:(NSError **)outError;
+- (nullable instancetype)initWithData:(NSData *)data fileTypeHint:(nullable NSString *)utiString error:(NSError **)outError;
+- (BOOL)prepareToPlay;
+- (BOOL)play;
+- (BOOL)playAtTime:(NSTimeInterval)time;
+- (void)pause;
+- (void)stop;
+@property (readonly, getter=isPlaying) BOOL playing;
+@property (readonly) NSUInteger numberOfChannels;
+@property (readonly) NSTimeInterval duration, deviceCurrentTime;
+@property (nullable, copy, nonatomic) NSString *currentDevice;
+@property (nullable, weak) id<AVAudioPlayerDelegate> delegate;
+@property (nullable, readonly) NSURL *url;
+@property (nullable, readonly) NSData *data;
+@property (nonatomic) float pan, volume, rate;
+- (void)setVolume:(float)volume fadeDuration:(NSTimeInterval)duration;
+@property (nonatomic) BOOL enableRate;
+@property (nonatomic) NSTimeInterval currentTime;
+@property (nonatomic) NSInteger numberOfLoops;
+@property (readonly) NSDictionary<NSString *, id> *settings;
+@property (readonly) AVAudioFormat *format;
+@property (getter=isMeteringEnabled) BOOL meteringEnabled;
+- (void)updateMeters;
+- (float)peakPowerForChannel:(NSUInteger)channel;
+- (float)averagePowerForChannel:(NSUInteger)channel;
 @end
 
 @class AVAudioEngine;

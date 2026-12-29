@@ -41,6 +41,17 @@ typedef struct AudioStreamPacketDescription {
     UInt32 mDataByteSize;
 } AudioStreamPacketDescription;
 
+typedef UInt32 AudioChannelLayoutTag;
+typedef struct AudioChannelDescription {
+    UInt32 mChannelLabel, mChannelFlags;
+    Float32 mCoordinates[3];
+} AudioChannelDescription;
+typedef struct AudioChannelLayout {
+    AudioChannelLayoutTag mChannelLayoutTag;
+    UInt32 mChannelBitmap, mNumberChannelDescriptions;
+    AudioChannelDescription mChannelDescriptions[1];
+} AudioChannelLayout;
+
 typedef struct SMPTETime {
     SInt16 mSubframes, mSubframeDivisor;
     UInt32 mCounter, mType, mFlags;

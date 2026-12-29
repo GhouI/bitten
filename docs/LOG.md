@@ -8765,3 +8765,26 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   the last packets are fewer than asked for they come without an error, and
   the end of the file is the error of the read after them. Apple's
   documentation can be read either way, and this was not compared with a Mac.
+
+## 2026-12-29: AVAudioFile and AVAudioPlayer (PR: av-audio-player)
+
+- `AVAudioFile` reads the files ExtAudioFile does into buffers of its
+  processing format, from any frame. At the end a read is NO without an error.
+- `AVAudioPlayer` plays them from a URL or from memory: play, pause, stop,
+  another place, loops without a gap, volume with fades, balance, speed,
+  meters, a start at a time of the device's clock, and the delegate's calls,
+  which come once the device has played the last frame. Its output runs at the
+  file's rate, so what is heard at the usual speed is the file's own samples.
+  More than two channels are mixed into two by their names, the middle and the
+  sides 3 dB down.
+- `AVAudioFormat` describes any stream: compressed ones were refused, and 24-bit
+  integers taken for 32-bit ones. It has channel layouts and settings.
+  `AVAudioFramePosition` is an integer in our headers, as on a Mac.
+- Tests: `tests/media/audio_player`, and `check-heard`, where a sound server of
+  our own hears loops, a pause, a seek, balance, volume, half speed and six
+  channels to the sample. Through a real PulseAudio, recorded from its monitor,
+  every frame is the decoded file's, but for up to a block (20 ms) at the start
+  of an idle sink, which `pacat` loses too.
+- Known: another speed changes the pitch. `AVAudioFile` does not write.
+  `currentTime` is what was handed to the device, up to 90 ms before it is
+  heard. AVPlayer and AVAssetReader still leave out the channels after two.
