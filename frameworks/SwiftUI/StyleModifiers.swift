@@ -27,6 +27,11 @@ extension EnvironmentValues {
     get { return self[_ForegroundStyleKey.self] }
     set { self[_ForegroundStyleKey.self] = newValue }
   }
+  /// The foreground style, when it is a colour.
+  public var foregroundColor: Color? {
+    get { return _foregroundStyle?.storage.color }
+    set { _foregroundStyle = newValue.map { AnyShapeStyle($0) } }
+  }
   internal var _backgroundStyle: AnyShapeStyle? {
     get { return self[_BackgroundStyleKey.self] }
     set { self[_BackgroundStyleKey.self] = newValue }
@@ -40,7 +45,7 @@ extension EnvironmentValues {
     set { self[_TintKey.self] = newValue }
   }
   public var tintColor: Color? {
-    get { return nil }
+    get { return tint?.storage.color }
     set { tint = newValue.map { AnyShapeStyle($0) } }
   }
   public var imageScale: Image.Scale {

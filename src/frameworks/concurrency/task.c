@@ -8,6 +8,7 @@
 
 __thread sw_task *sw_cur_task;
 __thread sw_executor sw_cur_exec;
+__thread sw_executor sw_cur_task_exec;
 
 static size_t align_up(size_t n, size_t a) { return (n + a - 1) & ~(a - 1); }
 static const sw_vwt *vwt_of(const sw_metadata *m) { return ((const sw_vwt *const *)m)[-1]; }
@@ -164,6 +165,8 @@ static void task_destroy(void *obj) {
     if ((st & SW_TS_COMPLETE) && !(st & SW_TS_ERROR) && t->result_type)
         vwt_of(t->result_type)->destroy(t->result, t->result_type);
     if (t->error) sw_unknown_release(t->error);
+    if (t->owns_task_executor) sw_unknown_release(t->task_executor.identity);
+    free(t->name);
     free_locals(t->locals);
     while (t->slab) {
         struct sw_slab *s = t->slab;
@@ -291,7 +294,9 @@ static void copy_locals(sw_task *to) {
 
 sw_task *sw_task_create_with(size_t flags, sw_option *options, const sw_metadata *result_type,
                              const void *afp, void *closure, void *async_let) {
-    sw_executor initial = {0, 0};
+    sw_executor initial = {0, 0}, preferred = {0, 0};
+    int owns_preferred = 0;
+    const char *name = NULL;
     struct sw_group *group = NULL;
     for (sw_option *o = options; o; o = o->parent) {
         switch (o->flags & 0xff) {
@@ -302,8 +307,17 @@ sw_task *sw_task_create_with(size_t flags, sw_option *options, const sw_metadata
         case SW_OPT_GROUP:
             group = o->payload[0];
             break;
+        case SW_OPT_TASK_EXECUTOR_UNOWNED:
+        case SW_OPT_TASK_EXECUTOR_OWNED:
+            preferred.identity = o->payload[0];
+            preferred.impl = (uintptr_t)o->payload[1];
+            owns_preferred = preferred.identity && (o->flags & 0xff) == SW_OPT_TASK_EXECUTOR_OWNED;
+            break;
+        case SW_OPT_TASK_NAME:
+            name = o->payload[0];
+            break;
         default:
-            break; /* task executors, names: not modelled */
+            break;
         }
     }
 
@@ -370,7 +384,12 @@ sw_task *sw_task_create_with(size_t flags, sw_option *options, const sw_metadata
     if ((flags & SW_TCF_CHILD) && sw_cur_task) {
         t->parent = sw_cur_task;
         sw_task_add_child(sw_cur_task, t);
+        /* structured children keep to their parent's, which outlives them */
+        if (!preferred.identity) preferred = sw_cur_task->task_executor;
     }
+    t->task_executor = preferred;
+    t->owns_task_executor = owns_preferred;
+    if (name) t->name = strdup(name);
     if (flags & SW_TCF_COPY_LOCALS) copy_locals(t);
     if (group) {
         t->group = group;
@@ -463,6 +482,8 @@ DX_EXPORT("_swift_task_future_wait_throwing", swift_task_future_wait_throwing);
 /* ---- current task, priorities -------------------------------------------------------------- */
 static sw_task *d_swift_task_getCurrent(void) { return sw_cur_task; }
 DX_FN(swift_task_getCurrent);
+static const char *d_swift_task_getCurrentTaskName(void) { return sw_cur_task ? sw_cur_task->name : NULL; }
+DX_FN(swift_task_getCurrentTaskName);
 
 static size_t d_swift_task_currentPriority(sw_task *t) { return t ? t->max_priority : 0; }
 DX_FN(swift_task_currentPriority);
@@ -692,8 +713,11 @@ DX_FN(swift_bitten_resumeLater);
  * here if we are already there, else enqueue the task there and suspend. */
 SW_ASYNC void swift_task_switch(sw_actx *ctx SW_ACTX, sw_resume_fn resume, void *identity,
                                 uintptr_t impl) {
-    if (identity == sw_cur_exec.identity) return resume(ctx);
     sw_task *t = sw_cur_task;
+    /* Off any actor, a task that prefers a task executor belongs on that. */
+    if (identity == sw_cur_exec.identity &&
+        (identity || !t || t->task_executor.identity == sw_cur_task_exec.identity))
+        return resume(ctx);
     t->job.run = (void *)resume;
     t->resume_context = ctx;
     sw_enqueue(&t->job, (sw_executor){identity, impl});

@@ -454,11 +454,14 @@ extension ShapeStyle where Self == HierarchicalShapeStyle {
 internal class AnyShapeStyleBox: @unchecked Sendable {
   func apply(to shape: inout _ShapeStyle_Shape) {}
   func isEqual(to other: AnyShapeStyleBox) -> Bool { return self === other }
+  /// The style, when it is a colour.
+  var color: Color? { return nil }
 }
 final class _ShapeStyleBox<S: ShapeStyle>: AnyShapeStyleBox, @unchecked Sendable {
   let style: S
   init(_ s: S) { style = s }
   override func apply(to shape: inout _ShapeStyle_Shape) { style._apply(to: &shape) }
+  override var color: Color? { return style as? Color }
   /// The same style: equal (Equatable styles: colours, hierarchical
   /// styles...) or identical bytes, of the same type.
   override func isEqual(to other: AnyShapeStyleBox) -> Bool {

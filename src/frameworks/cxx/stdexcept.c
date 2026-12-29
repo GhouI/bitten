@@ -165,6 +165,7 @@ static _Noreturn void throw_simple(void **vtable, const struct dx_si_type_info *
 }
 
 void dx_cxx_throw_bad_alloc(void) { throw_simple(vt_bad_alloc, &ti_bad_alloc); }
+DX_EXPORT("__ZSt17__throw_bad_allocv", dx_cxx_throw_bad_alloc);
 void dx_cxx_throw_bad_cast(void) { throw_simple(vt_bad_cast, &ti_bad_cast); }
 DX_EXPORT("___cxa_bad_cast", dx_cxx_throw_bad_cast);
 static void d_bad_typeid(void) { throw_simple(vt_bad_typeid, &ti_bad_typeid); }
