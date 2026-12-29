@@ -243,9 +243,11 @@ GitHub Actions builds the test and runtime images on every pull request and on
 
 `tools/dmg-compat` runs real apps: it downloads each `.dmg` listed in
 `tests/compat/queue.json` (checked against its SHA-256), unpacks it, lists
-the imports bitten lacks, launches the program with no desktop and writes its
-output, errors, a screenshot and a verdict per app, and a summary that groups
-the failures by cause. `tools/dmg-compat VLC` runs one app;
+the imports bitten lacks, launches the program with no desktop, goes on past
+its opening dialog with the clicks and typing the queue has for it, and writes
+its output, errors, screenshots and a verdict per app, and a summary that groups
+the failures by cause. A crash counts also when the program's own crash reporter
+keeps its windows up. `tools/dmg-compat VLC` runs one app;
 `tools/dmg-compat --help` describes the queue format.
 
 `tools/library-coverage.py --out docs/progress --readme README.md` measures the

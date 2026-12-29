@@ -9008,6 +9008,28 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   `drawRect:` without hosting it can still loop. The policy `never` does not stop
   a layer-backed view from drawing.
 
+## 2026-12-29: The app runner goes past the opening dialog (PR: harness-steps)
+
+- `tools/dmg-compat` counted a program as working once a window had content and
+  stayed up. qBittorrent and ScummVM did that and crashed on the first click. A
+  queue entry now has its next steps in `then`: a click or typing for a window
+  known by its title (and size), and the window that should open or close for it.
+  They are test data; the runner knows no program. A `gui` entry without steps
+  says why (`starts_only`: Signal waits for a phone).
+- A crash is also one that the output tells of ("uncaught exception", "reason:",
+  bitten's own report) while the process lives on, as VLC's does. What comes after
+  the runner has begun to stop the program does not count.
+- Input goes in over the browser display's own protocol. Keys belong to the
+  program's key window whatever window they are sent for, so they are held back
+  while any other window could have the keyboard: Return would install an update
+  that is on offer. No step installs one or signs in.
+- On the build before #828 qBittorrent ends in "SIGSEGV after step 1", 3 of 3; on
+  the one after it, its main window opens, 3 of 3.
+- The version in the summary is that of the `mrun` that ran, not of the runner.
+- qBittorrent comes from the project's GitHub release: SourceForge answers 403.
+- Known: a step with neither `opens` nor `closes` is content with any change in its
+  window. A program that catches its own crash without a word is not noticed.
+
 ## 2026-12-29: Opaque pixels are copied and filled in runs (PR: opaque-runs)
 
 - An image's opaque pixels, drawn with whole coverage and alpha 1, are copied
