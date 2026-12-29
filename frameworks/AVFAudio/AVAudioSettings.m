@@ -1,0 +1,49 @@
+/* The keys of audio settings dictionaries, and AVAudioApplication. */
+#import <AVFAudio/AVFAudio.h>
+#include <string.h>
+
+#define KEY(name) NSString *const name = @#name;
+KEY(AVFormatIDKey) KEY(AVSampleRateKey) KEY(AVNumberOfChannelsKey) KEY(AVChannelLayoutKey) KEY(AVLinearPCMBitDepthKey)
+KEY(AVLinearPCMIsBigEndianKey) KEY(AVLinearPCMIsFloatKey) KEY(AVLinearPCMIsNonInterleaved) KEY(AVEncoderAudioQualityKey)
+KEY(AVEncoderBitRateKey) KEY(AVEncoderBitDepthHintKey)
+KEY(AVAudioApplicationInputMuteStateChangeNotification) KEY(AVAudioApplicationMuteStateKey)
+
+/* Whether the program may record, and whether its user has it muted. On a Mac
+ * the program itself stops what it sends; the state is only told around. */
+@implementation AVAudioApplication {
+    BOOL _muted;
+    BOOL (^_handler)(BOOL);
+}
++ (AVAudioApplication *)sharedInstance {
+    static AVAudioApplication *shared;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ shared = [[self alloc] init]; });
+    return shared;
+}
+- (AVAudioApplicationRecordPermission)recordPermission { return AVAudioApplicationRecordPermissionGranted; }
++ (void)requestRecordPermissionWithCompletionHandler:(void (^)(BOOL))handler {
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{ handler(YES); });
+}
+- (BOOL)isInputMuted {
+    @synchronized(self) { return _muted; }
+}
+- (BOOL)setInputMuteStateChangeHandler:(BOOL (^)(BOOL))handler error:(NSError **)error {
+    @synchronized(self) { _handler = [handler copy]; }
+    return YES;
+}
+- (BOOL)setInputMuted:(BOOL)muted error:(NSError **)error {
+    BOOL (^handler)(BOOL);
+    @synchronized(self) {
+        if (_muted == muted) return YES;
+        handler = _handler;
+    }
+    if (handler && !handler(muted)) { /* the program could not */
+        if (error) *error = [NSError errorWithDomain:NSOSStatusErrorDomain code:-50 userInfo:nil];
+        return NO;
+    }
+    @synchronized(self) { _muted = muted; }
+    [NSNotificationCenter.defaultCenter postNotificationName:AVAudioApplicationInputMuteStateChangeNotification object:self
+                                                    userInfo:@{AVAudioApplicationMuteStateKey : @(muted)}];
+    return YES;
+}
+@end
