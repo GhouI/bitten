@@ -210,7 +210,7 @@ NSWorkspaceLaunchConfigurationArguments NSWorkspaceLaunchConfigurationEnvironmen
 NSAccessibilityFocusedUIElementAttribute NSAccessibilityLanguageAttribute NSAccessibilityLayoutAreaRole
 NSDisplayNameBindingOption NSMultipleValuesPlaceholderBindingOption NSNoSelectionPlaceholderBindingOption
 NSNotApplicablePlaceholderBindingOption
-NSVoiceAge NSVoiceGender NSVoiceLocaleIdentifier NSVoiceName
+NSVoiceAge NSVoiceGender NSVoiceLocaleIdentifier NSVoiceName NSSpeechPitchBaseProperty
 NSWorkspaceApplicationKey NSValueTransformerBindingOption NSValueTransformerNameBindingOption
 NSContinuouslyUpdatesValueBindingOption NSNullPlaceholderBindingOption
 NSAllowsEditingMultipleValuesSelectionBindingOption NSConditionallySetsEnabledBindingOption
@@ -362,6 +362,7 @@ STRING_VALUES = {
     "NSVoiceGender": "VoiceGender",
     "NSVoiceLocaleIdentifier": "VoiceLocaleIdentifier",
     "NSVoiceName": "VoiceName",
+    "NSSpeechPitchBaseProperty": "pbas",
     "NSTitleBinding": "title",
     "NSHiddenBinding": "hidden",
     "NSMaxValueBinding": "maxValue",

@@ -175,6 +175,7 @@ APPKIT_EXTERN NSString *const NSVoiceAge;
 APPKIT_EXTERN NSString *const NSVoiceGender;
 APPKIT_EXTERN NSString *const NSVoiceLocaleIdentifier;
 APPKIT_EXTERN NSString *const NSVoiceName;
+APPKIT_EXTERN NSString *const NSSpeechPitchBaseProperty;
 APPKIT_EXTERN NSString *const NSWorkspaceApplicationKey;
 APPKIT_EXTERN NSString *const NSValueTransformerBindingOption;
 APPKIT_EXTERN NSString *const NSValueTransformerNameBindingOption;

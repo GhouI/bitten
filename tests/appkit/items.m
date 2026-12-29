@@ -8,6 +8,10 @@
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 
+@interface NSObject (Speech)
+- (BOOL)setObject:(id)value forProperty:(NSString *)property error:(NSError **)error;
+@end
+
 @interface NSWorkspace (Classic)
 - (id)launchApplicationAtURL:(NSURL *)url options:(NSUInteger)options configuration:(NSDictionary *)c error:(NSError **)e;
 @end
@@ -179,6 +183,10 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 100 && ![files fileExistsAtPath:out]; i++) [NSThread sleepForTimeInterval:0.05];
         CHECK([[NSString stringWithContentsOfFile:out encoding:NSUTF8StringEncoding error:NULL] isEqual:@"--dock red\n"]);
         [files removeItemAtPath:app error:NULL];
+
+        /* with no voices, there is no pitch to change */
+        CHECK([NSSpeechPitchBaseProperty isEqual:@"pbas"]);
+        CHECK(![[NSClassFromString(@"NSSpeechSynthesizer") new] setObject:@50 forProperty:NSSpeechPitchBaseProperty error:NULL]);
     }
     puts("items ok");
     return 0;
