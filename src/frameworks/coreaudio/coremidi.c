@@ -8,6 +8,8 @@
 #include <string.h>
 
 #include "../corefoundation/cf.h"
+#include "dx_objc.h"
+#include "midi.h"
 
 typedef int32_t OSStatus;
 typedef uint32_t MIDIRef;
@@ -16,10 +18,6 @@ enum {
     InvalidClient = -10830, InvalidPort = -10831, WrongEndpointType = -10832, NoConnection = -10833, UnknownEndpoint = -10834,
     UnknownProperty = -10835, ObjectNotFound = -10842,
 };
-#pragma pack(push, 4)
-struct packet { uint64_t time; uint16_t length; uint8_t data[256]; };
-struct packet_list { uint32_t count; struct packet packet[1]; };
-#pragma pack(pop)
 typedef void (*read_proc)(const struct packet_list *, void *context, void *connection);
 /* Told to clients: 1 the setup changed, 2 an object was added, 3 removed. */
 struct notice { int32_t id; uint32_t size; MIDIRef parent; int32_t parent_type; MIDIRef child; int32_t child_type; };
@@ -31,6 +29,8 @@ struct object {
     MIDIRef client;
     read_proc read;
     void *context;
+    struct dx_block *receive; /* instead of read, with lists of this protocol */
+    int protocol;
     int32_t unique;
     struct cf_dict *properties;
     notify_proc notify; /* a client's, called on this run loop */
@@ -101,7 +101,7 @@ static OSStatus create(enum kind kind, MIDIRef client, const struct cf_string *n
         objects = more;
         struct cf_dict *p = d_CFDictionaryCreateMutable(NULL, 0, &d_kCFTypeDictionaryKeyCallBacks, &d_kCFTypeDictionaryValueCallBacks);
         if (name) d_CFDictionarySetValue(p, d_kMIDIPropertyName, name);
-        objects[object_count] = (struct object){kind, client, read, context, (int32_t)object_count + 1000, p, NULL, NULL};
+        objects[object_count] = (struct object){.kind = kind, .client = client, .read = read, .context = context, .unique = (int32_t)object_count + 1000, .properties = p};
         *out = ++object_count;
         if (kind >= SOURCE) changed(*out, kind, true);
     } else if (!status) {
@@ -124,11 +124,13 @@ static OSStatus dispose(MIDIRef ref, enum kind a, enum kind b, OSStatus missing)
             if (each == o) continue;
             enum kind was = each->kind;
             d_CFRelease(each->properties);
+            if (each->receive) dx_block_release(each->receive);
             *each = (struct object){0};
             if (was >= SOURCE) changed(i + 1, was, false);
         }
         enum kind was = o->kind;
         d_CFRelease(o->properties);
+        if (o->receive) dx_block_release(o->receive);
         if (o->loop) d_CFRelease(o->loop);
         *o = (struct object){0};
         if (was >= SOURCE) changed(ref, was, false);
@@ -167,6 +169,33 @@ static OSStatus d_MIDIDestinationCreate(MIDIRef c, const struct cf_string *name,
     return create(DESTINATION, c, name, read, context, out);
 }
 DX_FN(MIDIDestinationCreate);
+/* The ones that speak a protocol take event lists, in a block. */
+static OSStatus create_with(enum kind kind, MIDIRef c, const struct cf_string *name, int32_t protocol, MIDIRef *out, const void *block) {
+    if ((protocol != MIDI_1_UP && protocol != MIDI_2_0) || (kind != SOURCE && !block)) return paramErr;
+    void *copy = block ? dx_block_copy(block) : NULL;
+    OSStatus status = create(kind, c, name, NULL, NULL, out);
+    if (status) {
+        if (copy) dx_block_release(copy);
+        return status;
+    }
+    pthread_mutex_lock(&lock);
+    objects[*out - 1].receive = copy;
+    objects[*out - 1].protocol = protocol;
+    pthread_mutex_unlock(&lock);
+    return status;
+}
+static OSStatus d_MIDIInputPortCreateWithProtocol(MIDIRef c, const struct cf_string *name, int32_t protocol, MIDIRef *out, const void *block) {
+    return create_with(INPUT, c, name, protocol, out, block);
+}
+DX_FN(MIDIInputPortCreateWithProtocol);
+static OSStatus d_MIDIDestinationCreateWithProtocol(MIDIRef c, const struct cf_string *name, int32_t protocol, MIDIRef *out, const void *block) {
+    return create_with(DESTINATION, c, name, protocol, out, block);
+}
+DX_FN(MIDIDestinationCreateWithProtocol);
+static OSStatus d_MIDISourceCreateWithProtocol(MIDIRef c, const struct cf_string *name, int32_t protocol, MIDIRef *out) {
+    return create_with(SOURCE, c, name, protocol, out, NULL);
+}
+DX_FN(MIDISourceCreateWithProtocol);
 static OSStatus d_MIDIEndpointDispose(MIDIRef e) { return dispose(e, SOURCE, DESTINATION, UnknownEndpoint); }
 DX_FN(MIDIEndpointDispose);
 
@@ -346,21 +375,49 @@ static struct packet *d_MIDIPacketListAdd(struct packet_list *list, unsigned lon
 }
 DX_FN(MIDIPacketListAdd);
 
-static OSStatus d_MIDISend(MIDIRef port, MIDIRef destination, const struct packet_list *list) {
-    if (!list) return paramErr;
+/* Who a message goes to, as it was while the lock was held. */
+struct reader { read_proc read; struct dx_block *receive; int protocol; void *context, *connection; };
+static struct reader reader_of(const struct object *o, void *connection) {
+    return (struct reader){o->read, o->receive ? dx_block_copy(o->receive) : NULL, o->protocol, o->context, connection};
+}
+/* A list of bytes or of events, each reader's as it takes them. */
+static OSStatus deliver(struct reader *to, size_t n, const struct packet_list *bytes, const struct event_list *events) {
+    OSStatus status = noErr;
+    for (size_t i = 0; i < n; i++) {
+        struct packet_list *b = NULL;
+        struct event_list *e = NULL;
+        if (to[i].receive) {
+            const struct event_list *list = events;
+            if (!events || events->protocol != to[i].protocol) {
+                if (events) b = midi_bytes_of(events);
+                list = e = events && !b ? NULL : midi_events_of(events ? b : bytes, to[i].protocol);
+            }
+            if (!list) status = memFullErr;
+            else if (list->count) to[i].receive->invoke(to[i].receive, list, to[i].connection);
+            dx_block_release(to[i].receive);
+        } else if (to[i].read) {
+            const struct packet_list *list = bytes ? bytes : (b = midi_bytes_of(events));
+            if (!list) status = memFullErr;
+            else if (list->count || bytes) to[i].read(list, to[i].context, to[i].connection);
+        }
+        free(b);
+        free(e);
+    }
+    return status;
+}
+static OSStatus transmit(MIDIRef port, MIDIRef destination, const struct packet_list *bytes, const struct event_list *events) {
+    if (!bytes && !events) return paramErr;
+    struct reader to = {0};
     pthread_mutex_lock(&lock);
     struct object *o = object(destination, DESTINATION);
     OSStatus status = !object(port, OUTPUT) ? InvalidPort : o ? noErr : object(destination, SOURCE) ? WrongEndpointType : UnknownEndpoint;
-    read_proc read = status ? NULL : o->read;
-    void *context = status ? NULL : o->context;
+    if (!status) to = reader_of(o, NULL);
     pthread_mutex_unlock(&lock);
-    if (read) read(list, context, NULL);
-    return status;
+    return status ? status : deliver(&to, 1, bytes, events);
 }
-DX_FN(MIDISend);
-static OSStatus d_MIDIReceived(MIDIRef source, const struct packet_list *list) {
-    if (!list) return paramErr;
-    struct reader { read_proc read; void *context, *connection; } *to;
+static OSStatus received(MIDIRef source, const struct packet_list *bytes, const struct event_list *events) {
+    if (!bytes && !events) return paramErr;
+    struct reader *to;
     size_t n = 0;
     pthread_mutex_lock(&lock);
     bool known = object(source, SOURCE);
@@ -370,19 +427,20 @@ static OSStatus d_MIDIReceived(MIDIRef source, const struct packet_list *list) {
         return memFullErr;
     }
     for (size_t c = 0; known && c < connection_count; c++)
-        if (connections[c].source == source) {
-            struct object *port = &objects[connections[c].port - 1];
-            to[n].read = port->read;
-            to[n].context = port->context;
-            to[n++].connection = connections[c].context;
-        }
+        if (connections[c].source == source) to[n++] = reader_of(&objects[connections[c].port - 1], connections[c].context);
     pthread_mutex_unlock(&lock);
-    for (size_t i = 0; i < n; i++)
-        if (to[i].read) to[i].read(list, to[i].context, to[i].connection);
+    OSStatus status = deliver(to, n, bytes, events);
     free(to);
-    return known ? noErr : UnknownEndpoint;
+    return known ? status : UnknownEndpoint;
 }
+static OSStatus d_MIDISend(MIDIRef port, MIDIRef destination, const struct packet_list *list) { return transmit(port, destination, list, NULL); }
+DX_FN(MIDISend);
+static OSStatus d_MIDISendEventList(MIDIRef port, MIDIRef destination, const struct event_list *list) { return transmit(port, destination, NULL, list); }
+DX_FN(MIDISendEventList);
+static OSStatus d_MIDIReceived(MIDIRef source, const struct packet_list *list) { return received(source, list, NULL); }
 DX_FN(MIDIReceived);
+static OSStatus d_MIDIReceivedEventList(MIDIRef source, const struct event_list *list) { return received(source, NULL, list); }
+DX_FN(MIDIReceivedEventList);
 static OSStatus d_MIDIFlushOutput(MIDIRef destination) { (void)destination; return noErr; } /* nothing waits to be sent */
 DX_FN(MIDIFlushOutput);
 static OSStatus d_MIDIRestart(void) { return noErr; }

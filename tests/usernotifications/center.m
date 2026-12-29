@@ -101,6 +101,9 @@ int main(void) {
     CHECK(wait_for(s) && ndelivered == 1);
     [c getPendingNotificationRequestsWithCompletionHandler:^(NSArray *r) { npending = r.count; dispatch_semaphore_signal(s); }];
     CHECK(wait_for(s) && npending == 0);
+    UNNotificationAttachment *a = [UNNotificationAttachment attachmentWithIdentifier:@"x" URL:[NSURL fileURLWithPath:@"/tmp/x"]
+        options:@{UNNotificationAttachmentOptionsTypeHintKey : @"public.png"} error:NULL];
+    CHECK([a.type isEqual:@"public.png"]);
     puts("usernotifications ok");
     return 0;
 }

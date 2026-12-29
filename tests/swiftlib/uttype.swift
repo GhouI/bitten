@@ -53,5 +53,8 @@ import UniformTypeIdentifiers
     if !box.done || box.url == nil { bad |= 0x40 }
     _ = progress.fractionCompleted
   } else { bad |= 0x80 }
+  if UTType("com.apple.internet-location") != .internetLocation { bad |= 0x100 }
+  let object = UTType.png as AnyObject
+  if String(describing: type(of: object)) != "UTType" || (object as? UTType) != .png { bad |= 0x200 }
   return bad
 }

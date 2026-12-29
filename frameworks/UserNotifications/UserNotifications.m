@@ -13,6 +13,7 @@
 NSString *const UNNotificationDefaultActionIdentifier = @"com.apple.UNNotificationDefaultActionIdentifier";
 NSString *const UNNotificationDismissActionIdentifier = @"com.apple.UNNotificationDismissActionIdentifier";
 NSString *const UNErrorDomain = @"UNErrorDomain";
+NSString *const UNNotificationAttachmentOptionsTypeHintKey = @"UNNotificationAttachmentOptionsTypeHintKey";
 
 static dispatch_queue_t background(void) { return dispatch_get_global_queue(0, 0); }
 
@@ -43,7 +44,7 @@ static dispatch_queue_t background(void) { return dispatch_get_global_queue(0, 0
     UNNotificationAttachment *a = [self new];
     a->_identifier = identifier.length ? [identifier copy] : [[NSUUID UUID] UUIDString];
     a->_URL = [URL copy];
-    a->_type = @"public.data";
+    a->_type = [options[UNNotificationAttachmentOptionsTypeHintKey] copy] ?: @"public.data";
     return a;
 }
 - (id)copyWithZone:(NSZone *)zone { return self; }
@@ -187,6 +188,8 @@ static dispatch_queue_t background(void) { return dispatch_get_global_queue(0, 0
 
 @implementation UNNotificationResponse
 - (id)copyWithZone:(NSZone *)zone { return self; }
+@end
+@implementation UNTextInputNotificationResponse /* what the user typed; nobody answers here */
 @end
 
 @implementation UNNotificationAction

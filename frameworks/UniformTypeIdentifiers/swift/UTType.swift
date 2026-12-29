@@ -5,6 +5,7 @@
 // dynamic type ("dyn." + the tag) conforming to the type asked for, as
 // Apple's does.
 import Foundation
+import UTTypeObjC
 
 public struct UTType: Hashable, Sendable, Codable, CustomStringConvertible, CustomDebugStringConvertible {
   public let identifier: String
@@ -143,6 +144,7 @@ internal enum _UTTable {
     _UTEntry("com.apple.alias-file", ["public.data"], [], [], "alias"),
     _UTEntry("public.url", ["public.data"], [], [], "URL"),
     _UTEntry("public.file-url", ["public.url"], [], [], "file URL"),
+    _UTEntry("com.apple.internet-location", ["public.data"], ["inetloc"], [], "Internet location"),
     _UTEntry("com.microsoft.internet-shortcut", ["public.url", "public.data"], ["url"], [], "Internet shortcut"),
     _UTEntry("com.apple.web-internet-location", ["public.data"], ["webloc"], [], "Web internet location"),
     // executables and applications
@@ -299,6 +301,7 @@ extension UTType {
   public static var aliasFile: UTType { return UTType(_id: "com.apple.alias-file") }
   public static var url: UTType { return UTType(_id: "public.url") }
   public static var fileURL: UTType { return UTType(_id: "public.file-url") }
+  public static var internetLocation: UTType { return UTType(_id: "com.apple.internet-location") }
   public static var internetShortcut: UTType { return UTType(_id: "com.microsoft.internet-shortcut") }
   public static var executable: UTType { return UTType(_id: "public.executable") }
   public static var unixExecutable: UTType { return UTType(_id: "public.unix-executable") }
@@ -420,5 +423,21 @@ extension NSItemProvider {
   /// The registered type identifiers as types.
   public var registeredContentTypes: [UTType] {
     return registeredTypeIdentifiers.compactMap { UTType($0) }
+  }
+}
+
+// MARK: - bridging
+
+extension UTType: _ObjectiveCBridgeable {
+  public typealias _ObjectiveCType = UTTypeObjC.UTType
+  public func _bridgeToObjectiveC() -> UTTypeObjC.UTType { return UTTypeObjC.UTType(identifier) ?? UTTypeObjC.UTType("public.data")! }
+  public static func _forceBridgeFromObjectiveC(_ source: UTTypeObjC.UTType, result: inout UTType?) { result = UTType(_id: source.identifier) }
+  @discardableResult
+  public static func _conditionallyBridgeFromObjectiveC(_ source: UTTypeObjC.UTType, result: inout UTType?) -> Bool {
+    result = UTType(_id: source.identifier)
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: UTTypeObjC.UTType?) -> UTType {
+    return UTType(_id: source?.identifier ?? "public.data")
   }
 }

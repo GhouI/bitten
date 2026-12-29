@@ -11,6 +11,12 @@ extern "C" {
 
 typedef struct CGImageSource *CGImageSourceRef;
 typedef struct CGImageDestination *CGImageDestinationRef;
+/* Where the first row and column of a picture belong, as Exif numbers it. */
+typedef CF_ENUM(uint32_t, CGImagePropertyOrientation) {
+    kCGImagePropertyOrientationUp = 1, kCGImagePropertyOrientationUpMirrored, kCGImagePropertyOrientationDown,
+    kCGImagePropertyOrientationDownMirrored, kCGImagePropertyOrientationLeftMirrored, kCGImagePropertyOrientationRight,
+    kCGImagePropertyOrientationRightMirrored, kCGImagePropertyOrientationLeft,
+};
 
 extern const CFStringRef kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight, kCGImagePropertyOrientation;
 extern const CFStringRef kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight;

@@ -105,6 +105,11 @@ module CoreGraphics [system] {
   export *
 }
 
+module ImageIO [system] {
+  header "ImageIO/ImageIO.h"
+  export *
+}
+
 module CoreText [system] {
   header "CoreText/CoreText.h"
   export *
@@ -190,6 +195,12 @@ module CoreAudio [system] {
 
 module LocalAuthentication [system] {
   header "LocalAuthentication/LocalAuthentication.h"
+  export *
+}
+
+// The Objective-C class, for the Swift structure of the same name to bridge to.
+module UTTypeObjC [system] {
+  header "UniformTypeIdentifiers/UTTypeObjC.h"
   export *
 }
 

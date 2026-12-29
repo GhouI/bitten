@@ -50,6 +50,7 @@ extern NSString *const UNErrorDomain;
 + (instancetype)criticalSoundNamed:(NSString *)name;
 @end
 
+extern NSString *const UNNotificationAttachmentOptionsTypeHintKey;
 @interface UNNotificationAttachment : NSObject <NSCopying>
 @property (readonly, copy) NSString *identifier;
 @property (readonly, copy) NSURL *URL;
@@ -113,6 +114,9 @@ extern NSString *const UNErrorDomain;
 @interface UNNotificationResponse : NSObject <NSCopying>
 @property (readonly, copy) UNNotification *notification;
 @property (readonly, copy) NSString *actionIdentifier;
+@end
+@interface UNTextInputNotificationResponse : UNNotificationResponse
+@property (readonly, copy) NSString *userText;
 @end
 
 @interface UNNotificationAction : NSObject <NSCopying>
