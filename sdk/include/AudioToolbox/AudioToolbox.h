@@ -1,6 +1,6 @@
 /* bitten SDK: files of sound (src/frameworks/coreaudio/audio_file.c and
- * ext_audio_file.c). WAVE, MPEG-4 (AAC-LC) and ADTS files are read; none are
- * written. */
+ * ext_audio_file.c) and queues that play (audio_queue.c). WAVE, MPEG-4 (AAC-LC)
+ * and ADTS files are read; none are written. */
 #ifndef BITTEN_AUDIOTOOLBOX_H
 #define BITTEN_AUDIOTOOLBOX_H
 #include <CoreAudio/CoreAudioTypes.h>
@@ -91,6 +91,59 @@ OSStatus ExtAudioFileTell(ExtAudioFileRef file, int64_t *frame);
 OSStatus ExtAudioFileGetPropertyInfo(ExtAudioFileRef file, ExtAudioFilePropertyID property, UInt32 *_Nullable size, Boolean *_Nullable writable);
 OSStatus ExtAudioFileGetProperty(ExtAudioFileRef file, ExtAudioFilePropertyID property, UInt32 *size, void *out);
 OSStatus ExtAudioFileSetProperty(ExtAudioFileRef file, ExtAudioFilePropertyID property, UInt32 size, const void *value);
+
+/* ---- AudioQueue ---- */
+
+typedef struct OpaqueAudioQueue *AudioQueueRef;
+typedef struct OpaqueAudioQueueTimeline *AudioQueueTimelineRef;
+typedef UInt32 AudioQueuePropertyID, AudioQueueParameterID;
+typedef float AudioQueueParameterValue;
+typedef struct { AudioQueueParameterID mID; AudioQueueParameterValue mValue; } AudioQueueParameterEvent;
+typedef struct AudioQueueBuffer {
+    const UInt32 mAudioDataBytesCapacity;
+    void *const mAudioData;
+    UInt32 mAudioDataByteSize;
+    void *_Nullable mUserData;
+    const UInt32 mPacketDescriptionCapacity;
+    AudioStreamPacketDescription *const _Nullable mPacketDescriptions;
+    UInt32 mPacketDescriptionCount;
+} AudioQueueBuffer, *AudioQueueBufferRef;
+enum {
+    kAudioQueueErr_BufferEmpty = -66686, kAudioQueueErr_InvalidProperty = -66684, kAudioQueueErr_InvalidPropertySize = -66683,
+    kAudioQueueErr_InvalidDevice = -66680, kAudioQueueErr_InvalidRunState = -66678, kAudioQueueErr_EnqueueDuringReset = -66632,
+};
+enum {
+    kAudioQueueProperty_IsRunning = 'aqrn', kAudioQueueProperty_CurrentDevice = 'aqcd', kAudioQueueProperty_MagicCookie = 'aqmc',
+    kAudioQueueProperty_StreamDescription = 'aqft', kAudioQueueProperty_ChannelLayout = 'aqcl', kAudioQueueProperty_EnableLevelMetering = 'aqme',
+    kAudioQueueProperty_ConverterError = 'qcve', kAudioQueueDeviceProperty_SampleRate = 'aqsr', kAudioQueueDeviceProperty_NumberChannels = 'aqdc',
+};
+enum { kAudioQueueParam_Volume = 1 };
+typedef void (*AudioQueueOutputCallback)(void *_Nullable context, AudioQueueRef queue, AudioQueueBufferRef buffer);
+typedef void (*AudioQueuePropertyListenerProc)(void *_Nullable context, AudioQueueRef queue, AudioQueuePropertyID property);
+OSStatus AudioQueueNewOutput(const AudioStreamBasicDescription *format, AudioQueueOutputCallback callback, void *_Nullable context, CFRunLoopRef _Nullable loop,
+                             CFStringRef _Nullable mode, UInt32 flags, AudioQueueRef _Nullable *_Nonnull out);
+OSStatus AudioQueueDispose(AudioQueueRef queue, Boolean immediate);
+OSStatus AudioQueueAllocateBuffer(AudioQueueRef queue, UInt32 bytes, AudioQueueBufferRef _Nullable *_Nonnull out);
+OSStatus AudioQueueAllocateBufferWithPacketDescriptions(AudioQueueRef queue, UInt32 bytes, UInt32 packets, AudioQueueBufferRef _Nullable *_Nonnull out);
+OSStatus AudioQueueFreeBuffer(AudioQueueRef queue, AudioQueueBufferRef buffer);
+OSStatus AudioQueueEnqueueBuffer(AudioQueueRef queue, AudioQueueBufferRef buffer, UInt32 packets, const AudioStreamPacketDescription *_Nullable descriptions);
+OSStatus AudioQueueEnqueueBufferWithParameters(AudioQueueRef queue, AudioQueueBufferRef buffer, UInt32 packets, const AudioStreamPacketDescription *_Nullable descriptions,
+                                               UInt32 trimAtStart, UInt32 trimAtEnd, UInt32 parameters, const AudioQueueParameterEvent *_Nullable values,
+                                               const AudioTimeStamp *_Nullable start, AudioTimeStamp *_Nullable actualStart);
+OSStatus AudioQueuePrime(AudioQueueRef queue, UInt32 frames, UInt32 *_Nullable prepared);
+OSStatus AudioQueueStart(AudioQueueRef queue, const AudioTimeStamp *_Nullable start);
+OSStatus AudioQueuePause(AudioQueueRef queue);
+OSStatus AudioQueueFlush(AudioQueueRef queue);
+OSStatus AudioQueueReset(AudioQueueRef queue);
+OSStatus AudioQueueStop(AudioQueueRef queue, Boolean immediate);
+OSStatus AudioQueueGetCurrentTime(AudioQueueRef queue, AudioQueueTimelineRef _Nullable timeline, AudioTimeStamp *_Nullable time, Boolean *_Nullable discontinuity);
+OSStatus AudioQueueSetParameter(AudioQueueRef queue, AudioQueueParameterID parameter, AudioQueueParameterValue value);
+OSStatus AudioQueueGetParameter(AudioQueueRef queue, AudioQueueParameterID parameter, AudioQueueParameterValue *value);
+OSStatus AudioQueueGetPropertySize(AudioQueueRef queue, AudioQueuePropertyID property, UInt32 *size);
+OSStatus AudioQueueGetProperty(AudioQueueRef queue, AudioQueuePropertyID property, void *out, UInt32 *size);
+OSStatus AudioQueueSetProperty(AudioQueueRef queue, AudioQueuePropertyID property, const void *value, UInt32 size);
+OSStatus AudioQueueAddPropertyListener(AudioQueueRef queue, AudioQueuePropertyID property, AudioQueuePropertyListenerProc listener, void *_Nullable context);
+OSStatus AudioQueueRemovePropertyListener(AudioQueueRef queue, AudioQueuePropertyID property, AudioQueuePropertyListenerProc listener, void *_Nullable context);
 
 #ifdef __cplusplus
 }
