@@ -1,10 +1,14 @@
-/* AVFoundation without media decoders. Assets can be made and asked about,
- * and say that they are not playable; a player item for one fails with
- * AVErrorDecoderNotFound, as on a Mac for a format it has no decoder for.
- * AVSampleBufferDisplayLayer shows uncompressed frames. */
+/* AVFoundation without media decoders. Linear PCM in WAVE files can be read
+ * and played; other assets say that they are not playable, and a player item
+ * for one fails with AVErrorDecoderNotFound, as on a Mac for a format it has
+ * no decoder for. AVSampleBufferDisplayLayer shows uncompressed frames. */
 #ifndef BITTEN_AVFOUNDATION_H
 #define BITTEN_AVFOUNDATION_H
 #import <AVFAudio/AVFAudio.h>
+#import <AVFoundation/AVAssetIO.h>
+#import <AVFoundation/AVMetadata.h>
+#import <AVFoundation/AVPlayerItemOutput.h>
+#import <AVFoundation/AVSampleBufferRendering.h>
 #include <CoreMedia/CoreMedia.h>
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
@@ -32,6 +36,13 @@ typedef NS_ENUM(NSInteger, AVKeyValueStatus) {
     AVKeyValueStatusCancelled,
 };
 
+@interface NSValue (AVFoundation)
++ (NSValue *)valueWithCMTime:(CMTime)time;
++ (NSValue *)valueWithCMTimeRange:(CMTimeRange)range;
+@property (readonly) CMTime CMTimeValue;
+@property (readonly) CMTimeRange CMTimeRangeValue;
+@end
+
 @class AVAssetTrack;
 @interface AVAsset : NSObject <NSCopying>
 + (instancetype)assetWithURL:(NSURL *)URL;
@@ -45,6 +56,8 @@ typedef NS_ENUM(NSInteger, AVKeyValueStatus) {
 @property (readonly, getter=isReadable) BOOL readable;
 @property (readonly, getter=isComposable) BOOL composable;
 @property (readonly) BOOL hasProtectedContent, providesPreciseDurationAndTiming;
+- (NSArray *)metadataForFormat:(NSString *)format;
+- (nullable id)mediaSelectionGroupForMediaCharacteristic:(NSString *)characteristic;
 - (nullable AVAssetTrack *)trackWithTrackID:(int32_t)trackID;
 - (NSArray<AVAssetTrack *> *)tracksWithMediaType:(AVMediaType)mediaType;
 - (NSArray<AVAssetTrack *> *)tracksWithMediaCharacteristic:(NSString *)characteristic;
@@ -62,6 +75,10 @@ typedef NS_ENUM(NSInteger, AVKeyValueStatus) {
 @property (readonly, copy) NSURL *URL;
 @end
 
+@interface AVPlayerItemTrack : NSObject
+@property (nullable, readonly) AVAssetTrack *assetTrack;
+@property (getter=isEnabled) BOOL enabled;
+@end
 typedef NS_ENUM(NSInteger, AVPlayerItemStatus) {
     AVPlayerItemStatusUnknown, AVPlayerItemStatusReadyToPlay, AVPlayerItemStatusFailed,
 };
@@ -85,6 +102,10 @@ typedef NS_ENUM(NSInteger, AVPlayerItemStatus) {
 - (CMTime)currentTime;
 - (void)seekToTime:(CMTime)time completionHandler:(nullable void (^)(BOOL finished))handler;
 - (void)cancelPendingSeeks;
+- (void)addOutput:(AVPlayerItemOutput *)output;
+- (void)removeOutput:(AVPlayerItemOutput *)output;
+@property (readonly) NSArray<AVPlayerItemOutput *> *outputs;
+@property (nullable, readonly) CMTimebaseRef timebase;
 @end
 
 typedef NS_ENUM(NSInteger, AVPlayerStatus) { AVPlayerStatusUnknown, AVPlayerStatusReadyToPlay, AVPlayerStatusFailed };
@@ -107,6 +128,7 @@ typedef NS_ENUM(NSInteger, AVPlayerActionAtItemEnd) {
 @property (readonly) AVPlayerTimeControlStatus timeControlStatus;
 @property AVPlayerActionAtItemEnd actionAtItemEnd;
 @property BOOL automaticallyWaitsToMinimizeStalling, preventsDisplaySleepDuringVideoPlayback, allowsExternalPlayback;
+@property (nullable, copy) NSString *audioOutputDeviceUniqueID;
 @property (nullable, readonly) AVPlayerItem *currentItem;
 - (void)replaceCurrentItemWithPlayerItem:(nullable AVPlayerItem *)item;
 - (void)play;
@@ -132,21 +154,11 @@ typedef NS_ENUM(NSInteger, AVPlayerActionAtItemEnd) {
 @property (readonly) CGRect videoRect;
 @end
 
-typedef NS_ENUM(NSInteger, AVQueuedSampleBufferRenderingStatus) {
-    AVQueuedSampleBufferRenderingStatusUnknown, AVQueuedSampleBufferRenderingStatusRendering,
-    AVQueuedSampleBufferRenderingStatusFailed,
-};
-@protocol AVQueuedSampleBufferRendering <NSObject>
-- (void)enqueueSampleBuffer:(CMSampleBufferRef)sampleBuffer;
-- (void)flush;
-@property (readonly, getter=isReadyForMoreMediaData) BOOL readyForMoreMediaData;
-- (void)requestMediaDataWhenReadyOnQueue:(dispatch_queue_t)queue usingBlock:(void (^)(void))block;
-- (void)stopRequestingMediaData;
-@end
 @interface AVSampleBufferVideoRenderer : NSObject <AVQueuedSampleBufferRendering>
 @property (readonly) AVQueuedSampleBufferRenderingStatus status;
 @property (nullable, readonly) NSError *error;
 @property (readonly) BOOL requiresFlushToResumeDecoding;
+@property (readonly) CMTimebaseRef timebase;
 - (void)flushWithRemovalOfDisplayedImage:(BOOL)remove completionHandler:(nullable void (^)(void))handler;
 @end
 @interface AVSampleBufferDisplayLayer : CALayer <AVQueuedSampleBufferRendering>
@@ -156,89 +168,11 @@ typedef NS_ENUM(NSInteger, AVQueuedSampleBufferRenderingStatus) {
 @property (readonly) BOOL requiresFlushToResumeDecoding;
 @property BOOL preventsCapture, preventsDisplaySleepDuringVideoPlayback;
 @property (readonly) AVSampleBufferVideoRenderer *sampleBufferRenderer;
+@property (readonly) CMTimebaseRef timebase;
+@property (nullable, retain) __attribute__((NSObject)) CMTimebaseRef controlTimebase; /* frames go by the host clock without one */
 - (void)flushAndRemoveImage;
 @end
 
-/* ---- capture: no cameras (AVCapture.m) ---- */
-
-extern NSString *const AVCaptureDeviceTypeBuiltInWideAngleCamera, *const AVCaptureDeviceTypeExternalUnknown,
-    *const AVCaptureDeviceTypeExternal, *const AVCaptureDeviceTypeContinuityCamera, *const AVCaptureDeviceTypeDeskViewCamera;
-extern NSNotificationName const AVCaptureDeviceWasConnectedNotification, AVCaptureDeviceWasDisconnectedNotification,
-    AVCaptureSessionRuntimeErrorNotification, AVCaptureSessionDidStartRunningNotification,
-    AVCaptureSessionDidStopRunningNotification;
-extern NSString *const AVCaptureSessionErrorKey, *const AVCaptureSessionPresetPhoto, *const AVCaptureSessionPresetHigh,
-    *const AVCaptureSessionPresetMedium, *const AVCaptureSessionPresetLow;
-extern NSString *const AVVideoCodecKey, *const AVVideoWidthKey, *const AVVideoHeightKey, *const AVVideoScalingModeKey,
-    *const AVVideoScalingModeResizeAspectFill, *const AVVideoCodecTypeJPEG;
-enum { AVErrorDeviceNotConnected = -11814 };
-typedef NS_ENUM(NSInteger, AVAuthorizationStatus) {
-    AVAuthorizationStatusNotDetermined, AVAuthorizationStatusRestricted, AVAuthorizationStatusDenied, AVAuthorizationStatusAuthorized,
-};
-typedef NS_ENUM(NSInteger, AVCaptureDevicePosition) {
-    AVCaptureDevicePositionUnspecified, AVCaptureDevicePositionBack, AVCaptureDevicePositionFront,
-};
-typedef NS_ENUM(NSInteger, AVCaptureMicrophoneMode) {
-    AVCaptureMicrophoneModeStandard, AVCaptureMicrophoneModeWideSpectrum, AVCaptureMicrophoneModeVoiceIsolation,
-};
-@interface AVCaptureDevice : NSObject
-+ (NSArray<AVCaptureDevice *> *)devices;
-+ (NSArray<AVCaptureDevice *> *)devicesWithMediaType:(AVMediaType)type;
-+ (nullable AVCaptureDevice *)defaultDeviceWithMediaType:(AVMediaType)type;
-+ (nullable AVCaptureDevice *)defaultDeviceWithDeviceType:(NSString *)deviceType
-                                                 mediaType:(nullable AVMediaType)type
-                                                  position:(AVCaptureDevicePosition)position;
-+ (nullable AVCaptureDevice *)deviceWithUniqueID:(NSString *)uniqueID;
-+ (AVAuthorizationStatus)authorizationStatusForMediaType:(AVMediaType)type;
-+ (void)requestAccessForMediaType:(AVMediaType)type completionHandler:(void (^)(BOOL granted))handler;
-/* The effects of Control Center: none is on. */
-@property (class, readonly) AVCaptureMicrophoneMode preferredMicrophoneMode, activeMicrophoneMode;
-@property (class, getter=isCenterStageEnabled) BOOL centerStageEnabled;
-@property (class, readonly, getter=isPortraitEffectEnabled) BOOL portraitEffectEnabled;
-@property (class, readonly, getter=isStudioLightEnabled) BOOL studioLightEnabled;
-@property (class, readonly) BOOL reactionEffectsEnabled;
-+ (void)showSystemUserInterface:(NSInteger)interface;
-@end
-@interface AVCaptureDeviceDiscoverySession : NSObject
-+ (instancetype)discoverySessionWithDeviceTypes:(NSArray<NSString *> *)types
-                                      mediaType:(nullable AVMediaType)type
-                                       position:(AVCaptureDevicePosition)position;
-@property (readonly) NSArray<AVCaptureDevice *> *devices;
-@end
-@interface AVCaptureInput : NSObject
-@end
-@interface AVCaptureDeviceInput : AVCaptureInput
-+ (nullable instancetype)deviceInputWithDevice:(AVCaptureDevice *)device error:(NSError *_Nullable *_Nullable)error;
-- (nullable instancetype)initWithDevice:(AVCaptureDevice *)device error:(NSError *_Nullable *_Nullable)error;
-@end
-@interface AVCaptureOutput : NSObject
-@property (readonly) NSArray *connections;
-- (nullable id)connectionWithMediaType:(AVMediaType)type;
-@end
-@interface AVCaptureVideoDataOutput : AVCaptureOutput
-- (void)setSampleBufferDelegate:(nullable id)delegate queue:(nullable dispatch_queue_t)queue;
-@property (nullable, readonly) id sampleBufferDelegate;
-@property (nullable, readonly) dispatch_queue_t sampleBufferCallbackQueue;
-@property (nullable, copy) NSDictionary<NSString *, id> *videoSettings;
-@property BOOL alwaysDiscardsLateVideoFrames;
-@property (readonly) NSArray<NSNumber *> *availableVideoCVPixelFormatTypes;
-@end
-@interface AVCaptureSession : NSObject
-@property (copy) NSString *sessionPreset;
-@property (readonly) NSArray *inputs;
-@property (readonly) NSArray<AVCaptureOutput *> *outputs;
-@property (readonly, getter=isRunning) BOOL running;
-- (BOOL)canSetSessionPreset:(NSString *)preset;
-- (BOOL)canAddInput:(AVCaptureInput *)input;
-- (void)addInput:(AVCaptureInput *)input;
-- (void)removeInput:(AVCaptureInput *)input;
-- (BOOL)canAddOutput:(AVCaptureOutput *)output;
-- (void)addOutput:(AVCaptureOutput *)output;
-- (void)removeOutput:(AVCaptureOutput *)output;
-- (void)beginConfiguration;
-- (void)commitConfiguration;
-- (void)startRunning;
-- (void)stopRunning;
-@end
-
 #pragma clang assume_nonnull end
+#import <AVFoundation/AVCapture.h>
 #endif

@@ -29,7 +29,7 @@
     F(XDestroyWindow) F(XChangeProperty) F(XSetWMProtocols) F(XSetWMNormalHints) F(XStoreName)          \
     F(XMapRaised) F(XRaiseWindow) F(XResizeWindow) F(XCreateGC) F(XFreeGC) F(XCreateImage) F(XPutImage) \
     F(XPending) F(XNextEvent) F(XFlush) F(XSync) F(XSetErrorHandler) F(XLookupString)                   \
-    F(XTranslateCoordinates)
+    F(XTranslateCoordinates) F(XGetSelectionOwner)
 #define DECLARE(f) static __typeof__(&f) p##f;
 X_FUNCS(DECLARE)
 
@@ -48,6 +48,11 @@ static XImage *(*pXShmCreateImage)(Display *, Visual *, unsigned int, int, char 
 static Status (*pXShmAttach)(Display *, BittenXShmSegmentInfo *);
 static Status (*pXShmDetach)(Display *, BittenXShmSegmentInfo *);
 static Status (*pXShmPutImage)(Display *, Drawable, GC, XImage *, int, int, int, int, unsigned int, unsigned int, Bool);
+/* The SHAPE extension, likewise. */
+static Bool (*pXShapeQueryExtension)(Display *, int *, int *);
+static void (*pXShapeCombineRectangles)(Display *, Window, int, int, int, XRectangle *, int, int, int);
+static void (*pXShapeCombineMask)(Display *, Window, int, int, int, Pixmap, int);
+static bool xshape_available;
 static bool xshm_available;
 static bool xshm_error_seen;
 
@@ -62,7 +67,7 @@ static Window root;
 static Visual *visual24, *visual32;
 static Colormap colormap32;
 static Atom wm_delete, wm_protocols, net_wm_name, utf8_string, motif_hints, net_wm_state, net_wm_state_above,
-    net_wm_type, net_wm_type_menu;
+    net_wm_type, net_wm_type_menu, compositor;
 
 struct xwin {
     uint32_t id;
@@ -75,6 +80,7 @@ struct xwin {
     uint32_t width, height;                /* the last frame's size */
     uint32_t flags, front;
     int32_t level;
+    bool cut_out;                          /* shaped, for want of a compositor */
     int x, y;                              /* where the window is on the screen, as last known */
     char title[256];
     struct xwin *next;
@@ -111,6 +117,7 @@ static void destroy(struct xwin *x) {
     if (x->xw) pXDestroyWindow(dpy, x->xw);
     x->gc = NULL;
     x->xw = 0;
+    x->cut_out = false;
 }
 
 static bool popup(int32_t level) { return level >= 101; }       /* NSPopUpMenuWindowLevel and up */
@@ -205,9 +212,51 @@ static bool ensure_image(struct xwin *x, uint32_t w, uint32_t h, bool argb) {
     return true;
 }
 
+/* Without a compositor the server ignores alpha, and what should be clear is
+ * black. So the window is given the shape of what is at least half opaque. */
+static void cut_out(struct xwin *x) {
+    enum { BOUNDING = 0, SET = 0, SORTED = 3 };
+    uint32_t stride = (uint32_t)(x->image->bytes_per_line / 4), last = 0;
+    const uint32_t *base = (const uint32_t *)x->image->data;
+    XRectangle *rects = NULL;
+    size_t n = 0, room = 0, row_start = 0;
+    for (uint32_t y = 0; y < x->height; y++) {
+        const uint32_t *row = base + (size_t)y * stride;
+        size_t start = n;
+        for (uint32_t at = 0; at < x->width;) {
+            while (at < x->width && row[at] >> 24 < 128) at++;
+            uint32_t from = at;
+            while (at < x->width && row[at] >> 24 >= 128) at++;
+            if (at == from) continue;
+            if (n == room) {
+                XRectangle *more = realloc(rects, (room = room ? room * 2 : 64) * sizeof *rects);
+                if (!more) {
+                    free(rects);
+                    return;
+                }
+                rects = more;
+            }
+            rects[n++] = (XRectangle){(short)from, (short)y, (unsigned short)(at - from), 1};
+        }
+        /* a row like the one above makes that one's rectangles taller */
+        bool same = y && n > start && n - start == start - row_start && last == y - 1;
+        for (size_t i = 0; same && i < n - start; i++)
+            same = rects[row_start + i].x == rects[start + i].x && rects[row_start + i].width == rects[start + i].width;
+        if (same) {
+            for (size_t i = row_start; i < start; i++) rects[i].height++;
+            n = start;
+        } else row_start = start;
+        last = y;
+    }
+    pXShapeCombineRectangles(dpy, x->xw, BOUNDING, 0, 0, rects, (int)n, SET, SORTED);
+    free(rects);
+    x->cut_out = true;
+}
+static bool composited(void) { return !xshape_available || pXGetSelectionOwner(dpy, compositor); }
+
 /* Convert only the dirty rect (rx, ry, rw, rh) of the RGBA patch into the XImage.
  * `patch` holds `rw * rh * 4` bytes tightly packed for that rect. */
-static void paint_rect(struct xwin *x, const uint8_t *patch, bool argb,
+static void paint_rect(struct xwin *x, const uint8_t *patch, bool argb, bool blended,
                        uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh) {
     if (!x->image || !patch || !rw || !rh) return;
     uint32_t stride = (uint32_t)(x->image->bytes_per_line / 4);
@@ -218,7 +267,9 @@ static void paint_rect(struct xwin *x, const uint8_t *patch, bool argb,
         for (uint32_t col = 0; col < rw; col++) {
             const uint8_t *p = src + col * 4;
             uint32_t a = p[3], r, g, b;
-            if (argb) {
+            if (argb && !blended) {
+                r = p[0]; g = p[1]; b = p[2];     /* the edges, and what is cut away */
+            } else if (argb) {
                 r = p[0] * a / 255; g = p[1] * a / 255; b = p[2] * a / 255;
             } else {
                 r = (p[0] * a + 0xec * (255 - a)) / 255;
@@ -347,8 +398,14 @@ static void sync_windows(void) {
         x->flags = w->flags;
         x->level = w->level;
         if (ensure_image(x, w->width, w->height, see_through(w->flags))) {
-            paint_rect(x, snaps[i].patch, see_through(w->flags),
+            bool blended = !see_through(w->flags) || composited();
+            if (blended && x->cut_out) {
+                pXShapeCombineMask(dpy, x->xw, 0, 0, 0, None, 0);
+                x->cut_out = false;
+            }
+            paint_rect(x, snaps[i].patch, see_through(w->flags), blended,
                        snaps[i].rx, snaps[i].ry, snaps[i].rw, snaps[i].rh);
+            if (!blended) cut_out(x);
             x->painted_version = w->version;
             put_rect(x, snaps[i].rx, snaps[i].ry, snaps[i].rw, snaps[i].rh);
         }
@@ -562,6 +619,12 @@ bool display_x11_start(void) {
         if (pXShmQueryExtension && pXShmCreateImage && pXShmAttach && pXShmDetach && pXShmPutImage &&
             pXShmQueryExtension(dpy))
             xshm_available = true;
+        pXShapeQueryExtension = dlsym(xext, "XShapeQueryExtension");
+        pXShapeCombineRectangles = dlsym(xext, "XShapeCombineRectangles");
+        pXShapeCombineMask = dlsym(xext, "XShapeCombineMask");
+        int events, errors;
+        xshape_available = pXShapeQueryExtension && pXShapeCombineRectangles && pXShapeCombineMask &&
+                           pXShapeQueryExtension(dpy, &events, &errors);
     }
     int screen = DefaultScreen(dpy);
     root = RootWindow(dpy, screen);
@@ -580,6 +643,9 @@ bool display_x11_start(void) {
     net_wm_state_above = pXInternAtom(dpy, "_NET_WM_STATE_ABOVE", False);
     net_wm_type = pXInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
     net_wm_type_menu = pXInternAtom(dpy, "_NET_WM_WINDOW_TYPE_POPUP_MENU", False);
+    char selection[32];
+    snprintf(selection, sizeof selection, "_NET_WM_CM_S%d", screen);
+    compositor = pXInternAtom(dpy, selection, False);
     display_x11_wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     pthread_t t;
     if (display_x11_wake_fd < 0 || pthread_create(&t, NULL, viewer, NULL)) return false;

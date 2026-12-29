@@ -218,7 +218,7 @@ NSNotificationName const AVAudioEngineConfigurationChangeNotification = @"AVAudi
     [s addObject:_output];
     return s;
 }
-- (BOOL)isRunning { return _timer != nil; }
+- (BOOL)isRunning { return _timer != NULL; }
 - (void)attachNode:(AVAudioNode *)node {
     if (!node) return;
     [_nodes addObject:node];
@@ -274,7 +274,8 @@ static double now_seconds(void) {
 - (void)stop {
     if (!_timer) return;
     dispatch_source_cancel(_timer);
-    _timer = nil;
+    dispatch_release(_timer);
+    _timer = NULL;
 }
 - (void)reset {}
 @end
