@@ -100,9 +100,32 @@ __attribute__((constructor)) static void type_constants(void) {
 static const char *text(const struct cf_string *s, char *buf, size_t n) {
     return s && d_CFStringGetCString(CF_STR(s), buf, (CFIndex)n, CF_UTF8) ? buf : NULL;
 }
+/* What the application's Info.plists declare, as Foundation reads them; ends with an empty entry. */
+static const struct uttype *declared;
+static void read_declared(void) {
+    static const struct uttype none[1];
+    const struct cf_array *all = msg(dx_objc_lookup_class("UTType"), "_bnDeclaredTypes", NULL);
+    CFIndex n = all ? d_CFArrayGetCount(all) : 0;
+    struct uttype *list = n ? calloc((size_t)n + 1, sizeof *list) : NULL;
+    for (CFIndex i = 0; list && i < n; i++) {
+        const char **field = (const char **)&list[i];
+        for (CFIndex k = 0; k < 5; k++) {
+            char word[1024];
+            field[k] = strdup(text(d_CFArrayGetValueAtIndex(d_CFArrayGetValueAtIndex(all, i), k), word, sizeof word) ? word : "");
+        }
+    }
+    declared = list ? list : none;
+}
+static const struct uttype *declared_types(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, read_declared);
+    return declared;
+}
 static const struct uttype *type_named(const char *id) {
     for (size_t i = 0; id && i < COUNT(uttypes); i++)
         if (!strcasecmp(uttypes[i].id, id)) return &uttypes[i];
+    for (const struct uttype *t = declared_types(); id && t->id; t++)
+        if (!strcasecmp(t->id, id)) return t;
     return NULL;
 }
 static bool has(const char *list, const char *word) {
@@ -179,6 +202,8 @@ static struct cf_array *d_UTTypeCreateAllIdentifiersForTag(const struct cf_strin
     const char *want = text(conforming, to, sizeof to);
     for (size_t i = 0; i < COUNT(uttypes) && n < 16; i++)
         if (has(tags_of(&uttypes[i], c), t) && (!want || conforms(uttypes[i].id, want))) found[n++] = constant(uttypes[i].id);
+    for (const struct uttype *d = declared_types(); d->id && n < 16; d++)
+        if (type_named(d->id) == d && has(tags_of(d, c), t) && (!want || conforms(d->id, want))) found[n++] = constant(d->id);
     if (!n) {
         char made[600];
         snprintf(made, sizeof made, DYNAMIC "%c.%s%s%s", !strcmp(c, "public.filename-extension") ? 'e' : 'm', t,
@@ -206,6 +231,8 @@ static const void *d_UTTypeCopyDeclaration(const struct cf_string *type) {
     char id[256];
     const struct uttype *t = type_named(text(type, id, sizeof id));
     if (!t) return NULL;
+    const void *said = msg(dx_objc_lookup_class("UTType"), "_bnDeclaration:", type);
+    if (said) return d_CFRetain(said);
     const void *classes[] = {d_kUTTagClassFilenameExtension, d_kUTTagClassMIMEType}, *tags[] = {list_of(t->extensions), list_of(t->mimes)};
     const void *spec = d_CFDictionaryCreate(NULL, classes, tags, 2, &d_kCFTypeDictionaryKeyCallBacks, &d_kCFTypeDictionaryValueCallBacks);
     const void *keys[] = {d_kUTTypeIdentifierKey, d_kUTTypeDescriptionKey, d_kUTTypeConformsToKey, d_kUTTypeTagSpecificationKey};
@@ -218,7 +245,10 @@ static const void *d_UTTypeCopyDeclaration(const struct cf_string *type) {
     return made;
 }
 DX_FN(UTTypeCopyDeclaration);
-static const void *d_UTTypeCopyDeclaringBundleURL(const struct cf_string *type) { (void)type; return NULL; }
+static const void *d_UTTypeCopyDeclaringBundleURL(const struct cf_string *type) {
+    const void *url = type ? msg(dx_objc_lookup_class("UTType"), "_bnDeclaringBundle:", type) : NULL;
+    return url ? d_CFRetain(url) : NULL;
+}
 DX_FN(UTTypeCopyDeclaringBundleURL);
 static struct cf_string *d_UTCreateStringForOSType(uint32_t code) {
     uint8_t c[4] = {(uint8_t)(code >> 24), (uint8_t)(code >> 16), (uint8_t)(code >> 8), (uint8_t)code};

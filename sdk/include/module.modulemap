@@ -140,6 +140,11 @@ module WebKit [system] {
   export *
 }
 
+module QuickLook [system] {
+  header "QuickLook/QuickLook.h"
+  export *
+}
+
 module QuickLookUI [system] {
   header "QuickLookUI/QuickLookUI.h"
   export *

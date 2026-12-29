@@ -231,7 +231,20 @@ static void names(void) {
     [NSNotificationCenter.defaultCenter removeObserver:token];
 }
 
-int main(void) {
+/* For tests/loader/heard.py, which listens. */
+static int heard(NSString *path) {
+    AVPlayer *player = [AVPlayer playerWithURL:[NSURL fileURLWithPath:path]];
+    __block BOOL ended = NO;
+    [NSNotificationCenter.defaultCenter addObserverForName:AVPlayerItemDidPlayToEndTimeNotification object:player.currentItem queue:nil
+                                                usingBlock:^(NSNotification *n) { ended = YES; }];
+    [player play];
+    BOOL good = until(^{ return ended; });
+    [player replaceCurrentItemWithPlayerItem:nil];
+    return !good;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "heard")) @autoreleasepool { return heard(@(argv[2])); }
     setenv("BITTEN_AUDIO_NULL", "1", 1);
     @autoreleasepool {
         NSURL *url = written();

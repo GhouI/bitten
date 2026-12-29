@@ -67,6 +67,7 @@ void *object_getIndexedIvars(id obj);
 
 const char *class_getName(Class cls);
 const char *class_getImageName(Class cls);
+const char **objc_copyClassNamesForImage(const char *image, unsigned int *outCount);
 Class class_getSuperclass(Class cls);
 BOOL class_isMetaClass(Class cls);
 int class_getVersion(Class cls);
