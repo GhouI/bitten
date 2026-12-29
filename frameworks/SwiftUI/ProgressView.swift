@@ -4,18 +4,34 @@ import CoreGraphics
 
 public struct ProgressView<Label: View, CurrentValueLabel: View>: View {
   let fraction: Double?
+  let label: Label?
+  internal init(fraction: Double?, label: Label? = nil) {
+    self.fraction = fraction
+    self.label = label
+  }
   public typealias Body = Never
   public var body: Never { return fatalError("ProgressView has no body") }
   nonisolated public static func _makeView(view: _GraphValue<ProgressView>, inputs: _ViewInputs) -> _ViewOutputs {
-    return _ViewOutputs(_ProgressNode(fraction: view.value.fraction, environment: inputs.environment))
+    let v = view.value
+    let progress = _ProgressNode(fraction: v.fraction, environment: inputs.environment)
+    guard let label = v.label, !inputs.environment._labelsHidden else { return _ViewOutputs(progress) }
+    // The label is over a bar, and under a spinner.
+    let text = _makeNode(label, inputs: inputs.named("label"))
+    let bar = v.fraction != nil
+    return _ViewOutputs(_StackNode(axis: .vertical, alignment: bar ? .leading : .center, spacing: 4, environment: inputs.environment,
+                                   children: bar ? [text, progress] : [progress, text]))
   }
 }
 extension ProgressView where CurrentValueLabel == EmptyView {
-  public init() where Label == EmptyView { fraction = nil }
+  public init() where Label == EmptyView { self.init(fraction: nil) }
+  public init(@ViewBuilder label: () -> Label) { self.init(fraction: nil, label: label()) }
+  public init(_ titleKey: LocalizedStringKey) where Label == Text { self.init(fraction: nil, label: Text(titleKey)) }
+  @_disfavoredOverload
+  public init<S: StringProtocol>(_ title: S) where Label == Text { self.init(fraction: nil, label: Text(title)) }
 }
 extension ProgressView {
   public init<V: BinaryFloatingPoint>(value: V?, total: V = 1.0) where Label == EmptyView, CurrentValueLabel == EmptyView {
-    fraction = value.map { total > 0 ? Double($0 / total) : 0 }
+    self.init(fraction: value.map { total > 0 ? Double($0 / total) : 0 })
   }
 }
 internal final class _ProgressNode: _ViewNode {

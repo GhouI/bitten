@@ -42,6 +42,13 @@ extension ForEach where Content: View {
     self.init(data: data, id: { $0[keyPath: id] }, content: content)
   }
 }
+extension ForEach {
+  /// Under the name it has as an extension from another module, which Apple's is.
+  @_silgen_name("$s7SwiftUI7ForEachVAAE6create_2id7contentACyxq_q0_Gx_s7KeyPathCy7ElementQzq_Gq0_AKctFZ")
+  public static func create(_ data: Data, id: KeyPath<Data.Element, ID>, content: @escaping (Data.Element) -> Content) -> ForEach {
+    return ForEach(data: data, id: { $0[keyPath: id] }, content: content)
+  }
+}
 extension ForEach where Data == Range<Int>, ID == Int, Content: View {
   public init(_ data: Range<Int>, @ViewBuilder content: @escaping (Int) -> Content) {
     self.init(data: data, id: { $0 }, content: content)
@@ -79,6 +86,9 @@ public struct Section<Parent, Content, Footer> {
     self.content = content
     self.footer = footer
     self.isExpanded = isExpanded
+  }
+  public static func create(isExpanded: Binding<Bool>?, content: Content, header: Parent, footer: Footer) -> Section {
+    return Section(header: header, content: content, footer: footer, isExpanded: isExpanded)
   }
 }
 extension Section: View where Parent: View, Content: View, Footer: View {

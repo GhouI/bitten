@@ -29,6 +29,9 @@ static int call(void *h, const char *name) {
     int (*fn)(void) = (int (*)(void))dlsym(h, name);
     return fn ? fn() : -1;
 }
+/* a name libz has too, and one it has not */
+const char *zlibVersion(void) { return "the program's"; }
+int only_here(void) { return 1; }
 int main(int argc, char **argv) {
     if (argc > 1) {
         void *h = dlopen(argv[1], 2);
@@ -48,6 +51,9 @@ int main(int argc, char **argv) {
     printf("chained %d\\n", call(h, "chained"));
     printf("system %d %d\\n", dlopen("libz.dylib", 2) != 0, dlopen("/usr/lib/libobjc.A.dylib", 2) != 0);
     printf("extension %d\\n", dlopen("/System/Library/Java/Extensions/libx.dylib", 2) != 0);
+    void *z = dlopen("/usr/lib/libz.1.dylib", 2), *version = dlsym(z, "zlibVersion");
+    printf("system's own %d %d\\n", version && version != (void *)zlibVersion, dlsym(z, "only_here") != 0);
+    printf("anyone's %d %d\\n", dlsym((void *)-2, "zlibVersion") == (void *)zlibVersion, dlsym((void *)-2, "only_here") != 0);
     void *none = dlopen("libnothing.1.dylib", 2);
     char *why = dlerror();
     printf("missing %d %d\\n", none != 0, why != 0);
@@ -95,7 +101,7 @@ def main():
 
         got = run()
         expected = ("noload 0\nloaded 1\nplugin 42\nown 100 dependency 7 next 1\nself 1 first 100 0\ncaller 1 program 0\nchained 2\n"
-                    "system 1 1\nextension 0\nmissing 0 1\n")
+                    "system 1 1\nextension 0\nsystem's own 1 0\nanyone's 1 1\nmissing 0 1\n")
         assert got == expected, got
         cases = [
             (["libleaf.dylib"], {}, "1"),                                              # the program's run path

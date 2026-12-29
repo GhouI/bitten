@@ -48,12 +48,18 @@ CF_STRING_CONSTANT(kCFURLVolumeLocalizedNameKey);
 CF_STRING_CONSTANT(kCFURLVolumeNameKey);
 CF_STRING_CONSTANT(kCFURLVolumeIsLocalKey);
 CF_STRING_CONSTANT(kCFURLVolumeIsEjectableKey);
+CF_STRING_CONSTANT(kCFURLVolumeIsRemovableKey);
+CF_STRING_CONSTANT(kCFURLFileSecurityKey);
 CF_STRING_CONSTANT(kCFURLVolumeIsReadOnlyKey);
 CF_STRING_CONSTANT(kCFURLVolumeURLKey);
 CF_STRING_CONSTANT(kCFURLVolumeTotalCapacityKey);
 CF_STRING_CONSTANT(kCFURLVolumeAvailableCapacityKey);
 CF_STRING_CONSTANT(kCFURLVolumeSupportsCaseSensitiveNamesKey);
 CF_STRING_CONSTANT(kCFURLQuarantinePropertiesKey);
+
+#define SECURITY_LEVELS(X) X(None) X(SSLv2) X(SSLv3) X(TLSv1) X(NegotiatedSSL)
+#define LEVEL_CONSTANT(name) CF_STRING_CONSTANT(kCFStreamSocketSecurityLevel##name);
+SECURITY_LEVELS(LEVEL_CONSTANT)
 
 __attribute__((constructor)) static void cf_init_strings(void) {
     d_kCFErrorDomainPOSIX = d___CFStringMakeConstantString("NSPOSIXErrorDomain");
@@ -94,12 +100,17 @@ __attribute__((constructor)) static void cf_init_strings(void) {
     d_kCFURLVolumeNameKey = d___CFStringMakeConstantString("NSURLVolumeNameKey");
     d_kCFURLVolumeIsLocalKey = d___CFStringMakeConstantString("NSURLVolumeIsLocalKey");
     d_kCFURLVolumeIsEjectableKey = d___CFStringMakeConstantString("NSURLVolumeIsEjectableKey");
+    d_kCFURLVolumeIsRemovableKey = d___CFStringMakeConstantString("NSURLVolumeIsRemovableKey");
+    d_kCFURLFileSecurityKey = d___CFStringMakeConstantString("NSURLFileSecurityKey");
     d_kCFURLVolumeIsReadOnlyKey = d___CFStringMakeConstantString("NSURLVolumeIsReadOnlyKey");
     d_kCFURLVolumeURLKey = d___CFStringMakeConstantString("NSURLVolumeURLKey");
     d_kCFURLVolumeTotalCapacityKey = d___CFStringMakeConstantString("NSURLVolumeTotalCapacityKey");
     d_kCFURLVolumeAvailableCapacityKey = d___CFStringMakeConstantString("NSURLVolumeAvailableCapacityKey");
     d_kCFURLVolumeSupportsCaseSensitiveNamesKey = d___CFStringMakeConstantString("NSURLVolumeSupportsCaseSensitiveNamesKey");
     d_kCFURLQuarantinePropertiesKey = d___CFStringMakeConstantString("NSURLQuarantinePropertiesKey");
+#define LEVEL_VALUE(name) \
+    d_kCFStreamSocketSecurityLevel##name = d___CFStringMakeConstantString("kCFStreamSocketSecurityLevel" #name);
+    SECURITY_LEVELS(LEVEL_VALUE)
 }
 
 const double d_kCFCoreFoundationVersionNumber = 2400.0;

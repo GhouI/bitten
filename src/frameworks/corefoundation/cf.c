@@ -44,6 +44,9 @@ static const void *d_CFAutorelease(const void *object) {
     return object ? dx_objc_autorelease((void *)object) : NULL;
 }
 DX_FN(CFAutorelease);
+/* For the garbage collector, which left macOS in 10.12. */
+static const void *d_CFMakeCollectable(const void *object) { return object; }
+DX_FN(CFMakeCollectable);
 
 unsigned long cf_objc_type_id(const void *object);
 CFTypeID d_CFGetTypeID(const void *object) {
@@ -82,10 +85,7 @@ CFHashCode d_CFHash(const void *object) {
 }
 DX_FN(CFHash);
 
-struct cf_string *d_CFCopyDescription(const void *object) {
-    const struct cf_object *o = cf_resolve(object);
-    if (o && !cf_is_cf(o)) return d_CFStringCreateWithCString(NULL, "<Objective-C object>", CF_UTF8);
-    if (o && o->ops && o->ops->describe) return o->ops->describe(o);
+static const char *type_name(CFTypeID type) {
     static const char *const names[] = {
         [CF_ALLOCATOR] = "CFAllocator", [CF_BOOLEAN] = "CFBoolean", [CF_NULL] = "CFNull",
         [CF_NUMBER] = "CFNumber", [CF_DATA] = "CFData", [CF_STRING] = "CFString",
@@ -109,11 +109,24 @@ struct cf_string *d_CFCopyDescription(const void *object) {
         [CF_CM_BLOCK_BUFFER] = "CMBlockBuffer", [CF_CM_SAMPLE_BUFFER] = "CMSampleBuffer",
         [CF_CM_FORMAT] = "CMFormatDescription", [CF_CM_SIMPLE_QUEUE] = "CMSimpleQueue",
         [CF_CM_CLOCK] = "CMClock", [CF_CM_TIMEBASE] = "CMTimebase", [CF_VT_PIXEL_TRANSFER] = "VTPixelTransferSession",
+        [CF_FILE_SECURITY] = "CFFileSecurity", [CF_STRING_TOKENIZER] = "CFStringTokenizer", [CF_BINARY_HEAP] = "CFBinaryHeap",
         [CF_VT_PIXEL_ROTATION] = "VTPixelRotationSession",
     };
+    return type < sizeof names / sizeof *names ? names[type] : NULL;
+}
+static struct cf_string *d_CFCopyTypeIDDescription(CFTypeID type) {
+    const char *name = type_name(type);
+    return name ? d_CFStringCreateWithCString(NULL, name, CF_UTF8) : NULL;
+}
+DX_FN(CFCopyTypeIDDescription);
+
+struct cf_string *d_CFCopyDescription(const void *object) {
+    const struct cf_object *o = cf_resolve(object);
+    if (o && !cf_is_cf(o)) return d_CFStringCreateWithCString(NULL, "<Objective-C object>", CF_UTF8);
+    if (o && o->ops && o->ops->describe) return o->ops->describe(o);
     char buf[64];
     if (!o) return d_CFStringCreateWithCString(NULL, "(null)", CF_UTF8);
-    const char *name = o->type < sizeof names / sizeof *names ? names[o->type] : NULL;
+    const char *name = type_name(o->type);
     snprintf(buf, sizeof buf, "<%s %p>", name ? name : "CFType", object);
     return d_CFStringCreateWithCString(NULL, buf, CF_UTF8);
 }
@@ -129,11 +142,14 @@ DX_FN(CFShow);
 
 static struct cf_object system_allocator = CF_STATIC(CF_ALLOCATOR, NULL);
 static struct cf_object malloc_allocator = CF_STATIC(CF_ALLOCATOR, NULL);
+static struct cf_object malloc_zone_allocator = CF_STATIC(CF_ALLOCATOR, NULL);
 static struct cf_object null_allocator = CF_STATIC(CF_ALLOCATOR, NULL);
 static struct cf_object use_context = CF_STATIC(CF_ALLOCATOR, NULL);
 static const void *d_kCFAllocatorDefault;
 const void *d_kCFAllocatorSystemDefault = &system_allocator;
 static const void *d_kCFAllocatorMalloc = &malloc_allocator;
+static const void *d_kCFAllocatorMallocZone = &malloc_zone_allocator;
+DX_EXPORT("_kCFAllocatorMallocZone", &d_kCFAllocatorMallocZone);
 const void *d_kCFAllocatorNull = &null_allocator;
 DX_EXPORT("_kCFAllocatorDefault", &d_kCFAllocatorDefault);
 DX_EXPORT("_kCFAllocatorSystemDefault", &d_kCFAllocatorSystemDefault);

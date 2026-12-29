@@ -118,6 +118,70 @@ public struct _TaskValueModifier<Value: Equatable>: ViewModifier {
   public typealias Body = Never
 }
 
+/// The task a modifier starts.
+private func _startTask(_ name: String, on executor: (any TaskExecutor)?, priority: TaskPriority,
+                        _ action: @escaping @isolated(any) () async -> Void) -> Task<Void, Never> {
+  nonisolated(unsafe) let action = action
+  return Task(name: name, executorPreference: executor, priority: priority, operation: action)
+}
+
+/// `task(name:executorPreference:priority:_:)`.
+public struct _TaskModifier2: ViewModifier {
+  let name: String
+  let executorPreference: (any TaskExecutor)?
+  let priority: TaskPriority
+  let action: @isolated(any) () async -> Void
+  public init(name: String, executorPreference: (any TaskExecutor)?, priority: TaskPriority,
+              action: __owned @escaping @isolated(any) () async -> Void) {
+    self.name = name
+    self.executorPreference = executorPreference
+    self.priority = priority
+    self.action = action
+  }
+  public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                               body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+    let m = modifier.value
+    let box = inputs.base.context.store(inputs.base.path + "#task") { _TaskBox() }
+    inputs.base.context.lifecycle(inputs.base.path + "#task-life", appear: {
+      box.task = _startTask(m.name, on: m.executorPreference, priority: m.priority, m.action)
+    }, disappear: { box.reset() })
+    return body(_Graph(), inputs)
+  }
+  public func body(content: Content) -> Never { fatalError("no body") }
+  public typealias Body = Never
+}
+
+/// `task(id:name:executorPreference:priority:_:)`: started again when `id` changes.
+public struct _TaskValueModifier2<ID: Equatable>: ViewModifier {
+  let id: ID
+  let name: String
+  let executorPreference: (any TaskExecutor)?
+  let priority: TaskPriority
+  let action: @isolated(any) () async -> Void
+  public init(id: ID, name: String, executorPreference: (any TaskExecutor)?, priority: TaskPriority,
+              action: __owned @escaping @isolated(any) () async -> Void) {
+    self.id = id
+    self.name = name
+    self.executorPreference = executorPreference
+    self.priority = priority
+    self.action = action
+  }
+  public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                               body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+    let m = modifier.value
+    let box = inputs.base.context.store(inputs.base.path + "#taskv") { _TaskBox() }
+    if (box.value as? ID) != m.id || box.task == nil {
+      box.task?.cancel()
+      box.value = m.id
+      box.task = _startTask(m.name, on: m.executorPreference, priority: m.priority, m.action)
+    }
+    inputs.base.context.lifecycle(inputs.base.path + "#taskv-life", appear: nil, disappear: { box.reset() })
+    return body(_Graph(), inputs)
+  }
+  public func body(content: Content) -> Never { fatalError("no body") }
+  public typealias Body = Never
+}
+
 /// The old `onChange(of:perform:)`.
 @frozen
 public struct _ValueActionModifier<Value: Equatable>: ViewModifier {

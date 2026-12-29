@@ -23,6 +23,14 @@ extension Error {
   public func _getEmbeddedNSError() -> AnyObject? { return nil }
 }
 
+/// An error with a whole number for its raw value has that as its code.
+extension Error where Self: RawRepresentable, Self.RawValue: FixedWidthInteger {
+  public var _code: Int {
+    if Self.RawValue.isSigned { return Int(rawValue) }
+    return Int(bitPattern: UInt(rawValue))
+  }
+}
+
 public func _getDefaultErrorCode<T: Error>(_ error: T) -> Int {
   let kind = unsafeBitCast(T.self as Any.Type, to: UnsafeRawPointer.self).load(as: Int.self)
   if kind == 0x201 || kind == 0x202 {   // an enum (or Optional)

@@ -51,6 +51,78 @@ DX_FN(property_getName);
 static const char *d_property_getAttributes(struct property *p) { return p ? p->attributes : NULL; }
 DX_FN(property_getAttributes);
 
+/* An attribute is a letter, or a longer name in quotes, and its value. They
+ * are in one string: T@"NSString",C,N,V_name */
+struct attribute { const char *name, *value; };
+static struct attribute *d_property_copyAttributeList(struct property *p, unsigned *count) {
+    if (count) *count = 0;
+    if (!p || !p->attributes || !*p->attributes) return NULL;
+    size_t most = 1, length = strlen(p->attributes);
+    for (const char *s = p->attributes; *s; s++) most += *s == ',';
+    /* the list, and after it the text: a name and a value need two ends */
+    struct attribute *list = malloc((most + 1) * sizeof *list + length + 2 * most);
+    if (!list) return NULL;
+    char *text = (char *)(list + most + 1);
+    unsigned n = 0;
+    for (const char *s = p->attributes; *s;) {
+        const char *end = s + 1, *name = s;
+        size_t size = 1;
+        if (*s == ',') { s++; continue; }
+        if (*s == '"' && (end = strchr(s + 1, '"'))) {
+            name = s + 1;
+            size = (size_t)(end++ - name);
+        } else end = s + 1;
+        list[n].name = text;
+        text = (char *)mempcpy(text, name, size) + 1;
+        text[-1] = 0;
+        s = strchrnul(end, ',');
+        list[n++].value = text;
+        text = (char *)mempcpy(text, end, (size_t)(s - end)) + 1;
+        text[-1] = 0;
+    }
+    list[n] = (struct attribute){0};
+    if (count) *count = n;
+    return list;
+}
+DX_FN(property_copyAttributeList);
+static char *d_property_copyAttributeValue(struct property *p, const char *name) {
+    struct attribute *list = d_property_copyAttributeList(p, NULL);
+    char *value = NULL;
+    for (struct attribute *a = list; a && a->name && !value; a++)
+        if (name && !strcmp(a->name, name)) value = strdup(a->value);
+    free(list);
+    return value;
+}
+DX_FN(property_copyAttributeValue);
+static char d_class_addProperty(Class cls, const char *name, const struct attribute *attributes, unsigned count) {
+    if (!cls || !name) return 0;
+    size_t size = 1;
+    for (unsigned i = 0; i < count; i++) size += strlen(attributes[i].name) + strlen(attributes[i].value) + 3;
+    char *text = malloc(size), *at = text;
+    struct property_list *added = calloc(1, sizeof *added);
+    if (!text || !added) { free(text); free(added); return 0; }
+    *at = 0;
+    for (unsigned i = 0; i < count; i++) {
+        const char *quote = strlen(attributes[i].name) > 1 ? "\"" : "";
+        at += sprintf(at, "%s%s%s%s%s", i ? "," : "", quote, attributes[i].name, quote, attributes[i].value);
+    }
+    pthread_mutex_lock(&dx_objc_lock);
+    REALIZED(cls);
+    struct class_rw *rw = RW(cls);
+    int exists = 0;
+    for (int k = 0; k < rw->nproperties && !exists; k++)
+        for (uint32_t i = 0; i < rw->properties[k]->count && !exists; i++)
+            exists = !strcmp(((struct property *)((char *)&rw->properties[k]->first + i * rw->properties[k]->entsize))->name, name);
+    if (!exists) {
+        *added = (struct property_list){sizeof(struct property), 1, {strdup(name), text}};
+        dx_objc_add_properties(rw, added);
+    }
+    pthread_mutex_unlock(&dx_objc_lock);
+    if (exists) { free(text); free(added); }
+    return !exists;
+}
+DX_FN(class_addProperty);
+
 static int protocol_conforms(struct protocol *p, struct protocol *other) {
     if (!p || !other) return 0;
     if (p == other || !strcmp(p->name, other->name)) return 1;

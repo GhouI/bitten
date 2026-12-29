@@ -16,6 +16,7 @@ const CFStringRef kCFBundleInfoDictionaryVersionKey = (__bridge CFStringRef)@"CF
 const CFStringRef kCFBundleExecutableKey = (__bridge CFStringRef)@"CFBundleExecutable";
 const CFStringRef kCFBundleIdentifierKey = (__bridge CFStringRef)@"CFBundleIdentifier";
 const CFStringRef kCFBundleVersionKey = (__bridge CFStringRef)@"CFBundleVersion";
+const CFStringRef _kCFBundleNumericVersionKey = (__bridge CFStringRef)@"CFBundleNumericVersion";
 const CFStringRef kCFBundleDevelopmentRegionKey = (__bridge CFStringRef)@"CFBundleDevelopmentRegion";
 const CFStringRef kCFBundleNameKey = (__bridge CFStringRef)@"CFBundleName";
 const CFStringRef kCFBundleLocalizationsKey = (__bridge CFStringRef)@"CFBundleLocalizations";
@@ -66,7 +67,7 @@ static NSMutableSet<NSString *> *common_modes_for(NSRunLoop *loop) {
 @interface __NSCFRunLoopTimer : NSObject {
   @public
     CFAbsoluteTime _fireDate;
-    CFTimeInterval _interval;
+    CFTimeInterval _interval, _tolerance;
     BOOL _valid;
     BOOL _scheduled;
     BOOL _pending;
@@ -465,6 +466,13 @@ void CFRunLoopTimerSetNextFireDate(CFRunLoopTimerRef timer, CFAbsoluteTime fireD
 }
 CFTimeInterval CFRunLoopTimerGetInterval(CFRunLoopTimerRef timer) {
     return timer ? ((__bridge __NSCFRunLoopTimer *)timer)->_interval : 0;
+}
+/* How late a timer may be. None is made late on purpose, so it is only kept. */
+CFTimeInterval CFRunLoopTimerGetTolerance(CFRunLoopTimerRef timer) {
+    return timer ? ((__bridge __NSCFRunLoopTimer *)timer)->_tolerance : 0;
+}
+void CFRunLoopTimerSetTolerance(CFRunLoopTimerRef timer, CFTimeInterval tolerance) {
+    if (timer) ((__bridge __NSCFRunLoopTimer *)timer)->_tolerance = tolerance > 0 ? tolerance : 0;
 }
 void CFRunLoopTimerInvalidate(CFRunLoopTimerRef timer) {
     if (!timer) return;
