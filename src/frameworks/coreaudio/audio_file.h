@@ -5,9 +5,10 @@
 
 struct audio_file;
 struct ca_packet { int64_t start; uint32_t frames, bytes; };
-/* A property of our own, for AVFoundation: whether there is a track of
- * pictures beside the sound. */
-enum { SoundHasPictures = FOURCC('v', 'i', 'd', 'e') };
+/* Properties of our own, for AVFoundation: whether there is a track of
+ * pictures beside the sound, and the frames (of 64 bits) after which the sound
+ * starts, which nothing else here counts. */
+enum { SoundHasPictures = FOURCC('v', 'i', 'd', 'e'), SoundDelay = FOURCC('l', 'a', 't', 'e') };
 int32_t d_AudioFileOpenURL(const void *url, int8_t permissions, uint32_t hint, struct audio_file **out);
 int32_t d_AudioFileClose(struct audio_file *f);
 /* AudioFileCreateWithURL with the layout of the channels, which may be NULL. */

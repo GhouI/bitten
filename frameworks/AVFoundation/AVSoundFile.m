@@ -22,6 +22,8 @@ static UInt32 property(AudioFileID file, AudioFilePropertyID name, UInt32 size, 
         _frames = table.mNumberValidFrames;
         _lead = table.mPrimingFrames;
     }
+    property(_file, 'late', sizeof _delay, &_delay);
+    _frames += _delay;
     _duration = CMTimeMake(_frames, (int32_t)_format.mSampleRate);
     AudioFileGetPropertyInfo(_file, kAudioFilePropertyMagicCookieData, &cookieSize, NULL);
     NSMutableData *cookie = [NSMutableData dataWithLength:cookieSize];
@@ -53,7 +55,7 @@ static UInt32 property(AudioFileID file, AudioFilePropertyID name, UInt32 size, 
         !CMBlockBufferCreateWithMemoryBlock(NULL, NULL, bytes, NULL, NULL, 0, bytes, kCMBlockBufferAssureMemoryNowFlag, &block)) {
         CMBlockBufferReplaceDataBytes(data, block, 0, bytes);
         CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, block, _formatDescription, packets,
-                                                             CMTimeMake(first * _format.mFramesPerPacket - _lead, (int32_t)_format.mSampleRate), each, &made);
+                                                             CMTimeMake(_delay + first * _format.mFramesPerPacket - _lead, (int32_t)_format.mSampleRate), each, &made);
         CFRelease(block);
     }
     free(data);
@@ -74,11 +76,12 @@ static UInt32 property(AudioFileID file, AudioFilePropertyID name, UInt32 size, 
     const AudioStreamBasicDescription plain = file.plainFormat;
     const UInt32 each = file.format.mFramesPerPacket, channels = plain.mChannelsPerFrame;
     _file = file;
-    _at = first < 0 ? 0 : first;
+    const int64_t before = file.lead - file.delay;
+    _at = MAX(first, file.delay);
     _end = end > file.frames ? file.frames : end;
-    _packet = (_at + file.lead) / each;
+    _packet = (_at + before) / each;
     if (each > 1 && _packet) _packet--; /* a packet needs the one before it to come out right */
-    _skip = _at + file.lead - _packet * each;
+    _skip = _at + before - _packet * each;
     if (stored || each == 1) return self;
     static const UInt32 leftFirst[9] = {0, 100, 101, 113, 115, 117, 121, 0, 126}; /* kAudioChannelLayoutTag_MPEG_5_1_A, and so on */
     const UInt32 layout[8] = {leftFirst[channels] << 16 | channels};
@@ -86,7 +89,7 @@ static UInt32 property(AudioFileID file, AudioFilePropertyID name, UInt32 size, 
         ExtAudioFileSetProperty(_decoder, kExtAudioFileProperty_ClientDataFormat, sizeof plain, &plain) ||
         ExtAudioFileSetProperty(_decoder, kExtAudioFileProperty_ClientChannelLayout, sizeof layout, layout) ||
         CMAudioFormatDescriptionCreate(NULL, &plain, sizeof layout, layout, 0, NULL, NULL, &_plain)) return nil;
-    if (_at < _end) ExtAudioFileSeek(_decoder, _at);
+    if (_at < _end) ExtAudioFileSeek(_decoder, _at - file.delay);
     return self;
 }
 - (void)dealloc {

@@ -34,6 +34,7 @@ struct sound_file {
     struct sound_place *places;  /* of each packet; NULL when they follow each other, all of one size */
     uint32_t largest;            /* packet */
     int64_t lead, frames;        /* frames before the first that is heard, and those that are */
+    int64_t delay;               /* frames of silence that the file has before them, without packets */
     uint32_t layout[8];          /* an AudioChannelLayout, all 0 when the file does not say */
     uint8_t *cookie;
     uint32_t cookie_size;

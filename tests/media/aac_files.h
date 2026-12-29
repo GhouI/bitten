@@ -74,7 +74,7 @@ static NSData *numbers(int count, ...) {
     va_end(list);
     return all;
 }
-struct kind { const char *handler, *entry; uint32_t edits, start; const char *note; };
+struct kind { const char *handler, *entry; uint32_t edits, start; const char *note; uint32_t late; /* milliseconds of nothing first */ };
 static NSData *movie(NSArray<NSData *> *packets, NSData *cookie, struct kind kind) {
     NSMutableData *sound = [NSMutableData data], *sizes = [numbers(3, 0, 0, (uint32_t)packets.count) mutableCopy];
     for (NSData *packet in packets) {
@@ -100,7 +100,8 @@ static NSData *movie(NSArray<NSData *> *packets, NSData *cookie, struct kind kin
     [handler appendBytes:kind.handler length:4];
     [handler appendData:numbers(3, 0, 0, 0)];
     /* the movie's clock ticks in milliseconds */
-    NSMutableData *edits = [numbers(2, 0, kind.edits) mutableCopy];
+    NSMutableData *edits = [numbers(2, 0, kind.edits + (kind.late > 0)) mutableCopy];
+    if (kind.late) [edits appendData:numbers(3, kind.late, 0xffffffff, 0x10000)];
     for (uint32_t i = 0; i < kind.edits; i++) [edits appendData:numbers(3, FRAMES * 1000 / RATE, kind.start, 0x10000)];
     NSData *track = box("trak", @[ box("edts", @[ box("elst", @[ edits ]) ]),
                                    box("mdia", @[ box("mdhd", @[ numbers(6, 0, 0, 0, RATE, (uint32_t)packets.count * 1024, 0) ]), box("hdlr", @[ handler ]), box("minf", @[ table ]) ]) ]);
@@ -110,7 +111,7 @@ static NSData *movie(NSArray<NSData *> *packets, NSData *cookie, struct kind kin
     [name appendBytes:"iTunSMPB" length:8];
     if (kind.note) [note appendBytes:kind.note length:strlen(kind.note)];
     NSData *tags = box("udta", @[ box("meta", @[ number(0), box("ilst", @[ box("----", @[ box("mean", @[ number(0) ]), box("name", @[ name ]), box("data", @[ note ]) ]) ]) ]) ]);
-    [file appendData:box("moov", @[ box("mvhd", @[ numbers(5, 0, 0, 0, 1000, FRAMES * 1000 / RATE) ]), track, tags ])];
+    [file appendData:box("moov", @[ box("mvhd", @[ numbers(5, 0, 0, 0, 1000, kind.late + FRAMES * 1000 / RATE) ]), track, tags ])];
     return file;
 }
 __attribute__((unused)) static NSData *stream(NSArray<NSData *> *packets) {

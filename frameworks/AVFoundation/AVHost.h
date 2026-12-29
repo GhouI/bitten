@@ -48,7 +48,8 @@ extern OSStatus BNSetEncoding(ExtAudioFileRef, NSDictionary<NSString *, id> *set
 @property (readonly) AudioStreamBasicDescription plainFormat; /* linear PCM, as a reader gives it */
 @property (readonly) CMFormatDescriptionRef formatDescription;
 @property (readonly) int64_t frames, bytes, packets;
-@property (readonly) int64_t lead; /* frames decoded before the first that is heard */
+@property (readonly) int64_t lead;  /* frames decoded before the first that is heard */
+@property (readonly) int64_t delay; /* frames without any sound at the start, which `frames` counts too */
 @property (readonly) CMTime duration;
 /* Samples as they are in the file: packets, which are frames of linear PCM. */
 - (nullable CMSampleBufferRef)newSamplesFrom:(int64_t)first count:(int64_t)count CF_RETURNS_RETAINED;

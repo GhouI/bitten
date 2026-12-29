@@ -51,12 +51,12 @@ static void decoded(AVAsset *asset, CMTimeRange range, int64_t first, int64_t fr
     CHECK(quality > 30);
 }
 /* The packets themselves, and what is said to be left out of them. */
-static void stored(AVAsset *asset, NSArray<NSData *> *packets, NSData *cookie) {
+static void stored(AVAsset *asset, NSArray<NSData *> *packets, NSData *cookie, CMTime first) {
     AVAssetReaderTrackOutput *output;
     AVAssetReader *from = reader(asset, nil, whole, &output);
     CMSampleBufferRef samples;
     NSUInteger count = 0;
-    CMTime heard = kCMTimeZero;
+    CMTime heard = first;
     extern CMTime CMSampleBufferGetOutputDuration(CMSampleBufferRef);
     while ((samples = [output copyNextSampleBuffer])) {
         CMFormatDescriptionRef format = CMSampleBufferGetFormatDescription(samples);
@@ -78,7 +78,7 @@ static void stored(AVAsset *asset, NSArray<NSData *> *packets, NSData *cookie) {
         }
         CFRelease(samples);
     }
-    CHECK(from.status == AVAssetReaderStatusCompleted && count == packets.count && CMTimeCompare(heard, CMTimeMake(1, 2)) == 0);
+    CHECK(from.status == AVAssetReaderStatusCompleted && count == packets.count && CMTimeCompare(CMTimeSubtract(heard, first), CMTimeMake(1, 2)) == 0);
 }
 static void refused(NSData *file, NSString *extension) {
     AVURLAsset *made = asset(file, extension);
@@ -138,6 +138,38 @@ static void playing(AVAsset *sound) {
     [synchronizer setRate:0];
 }
 
+/* A file whose sound starts a quarter of a second late, as another edit says. */
+static void late(NSArray<NSData *> *packets, NSData *cookie) {
+    enum { LATE = 12000 };
+    const struct kind kind = {"soun", "mp4a", 1, PRIMING, NULL, 250};
+    AVURLAsset *sound = asset(movie(packets, cookie, kind), @"m4a");
+    AVAssetTrack *track = sound.tracks.firstObject;
+    CHECK(sound.playable && CMTimeCompare(sound.duration, CMTimeMake(3, 4)) == 0);
+    CHECK(CMTimeCompare(track.timeRange.start, CMTimeMake(1, 4)) == 0 && CMTimeCompare(track.timeRange.duration, CMTimeMake(1, 2)) == 0);
+    CHECK(fabs(track.estimatedDataRate - (double)track.totalSampleDataLength * 16) < 1);
+    decoded(sound, whole, LATE, FRAMES, LATE);
+    decoded(sound, (CMTimeRange){CMTimeMake(3000, RATE), CMTimeMake(LATE, RATE)}, LATE, 3000, LATE);
+    decoded(sound, (CMTimeRange){CMTimeMake(20001, RATE), CMTimeMake(4000, RATE)}, 20001, 4000, LATE);
+    stored(sound, packets, cookie, CMTimeMake(1, 4));
+    for (int i = 0; i < 2; i++) { /* nothing yet */
+        AVAssetReaderTrackOutput *output;
+        AVAssetReader *from = reader(sound, i ? floats() : nil, (CMTimeRange){CMTimeMake(100, RATE), CMTimeMake(LATE - 100, RATE)}, &output);
+        CHECK(![output copyNextSampleBuffer] && from.status == AVAssetReaderStatusCompleted);
+    }
+    AVPlayer *player = [AVPlayer playerWithPlayerItem:[AVPlayerItem playerItemWithAsset:sound]];
+    __block BOOL ended = NO;
+    id token = [NSNotificationCenter.defaultCenter addObserverForName:AVPlayerItemDidPlayToEndTimeNotification object:player.currentItem queue:nil
+                                                           usingBlock:^(NSNotification *n) { ended = YES; }];
+    NSDate *start = [NSDate date];
+    [player play];
+    CHECK(until(^{ return ended; }) && -start.timeIntervalSinceNow > 0.7 && CMTimeCompare(player.currentTime, CMTimeMake(3, 4)) == 0);
+    [NSNotificationCenter.defaultCenter removeObserver:token];
+    /* silence in the middle, or nothing else */
+    refused(movie(packets, cookie, (struct kind){"soun", "mp4a", 2, PRIMING, NULL, 250}), @"m4a");
+    refused(movie(packets, cookie, (struct kind){"soun", "mp4a", 1, 0xffffffff, NULL, 250}), @"m4a");
+    refused(movie(packets, cookie, (struct kind){"soun", "mp4a", 0, 0, NULL, 250}), @"m4a");
+}
+
 /* For tests/loader/heard.py, which listens: the file, and what it should sound like. */
 static int heard(NSData *file) {
     NSString *path = [folder stringByAppendingPathComponent:@"wave.m4a"];
@@ -178,8 +210,10 @@ int main(int argc, char **argv) {
         CHECK(fabs(track.estimatedDataRate - (double)bytes * 16) < 1);
         decoded(sound, whole, 0, FRAMES, 0);
         for (int64_t first = 1; first < FRAMES; first += 5003) decoded(sound, (CMTimeRange){CMTimeMake(first, RATE), CMTimeMake(4000, RATE)}, first, MIN(4000, FRAMES - first), 0);
-        stored(sound, packets, cookie);
+        stored(sound, packets, cookie, kCMTimeZero);
         playing(sound);
+
+        late(packets, cookie);
 
         /* Without an edit the priming is part of the sound, as in a stream. */
         int64_t all = (int64_t)packets.count * 1024;
