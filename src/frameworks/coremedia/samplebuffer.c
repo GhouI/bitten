@@ -3,12 +3,6 @@
  * attachments that CoreMedia's buffers and CoreVideo's carry alike. */
 #include "cm.h"
 
-enum {
-    kAllocationFailed = -12730, kParameterMissing = -12731, kAlreadyHasData = -12732, kNotReady = -12733,
-    kIndexOutOfRange = -12734, kNoSizes = -12735, kNoTimes = -12736, kArrayTooSmall = -12737,
-    kInvalidEntryCount = -12738, kCannotSubdivide = -12739, kInvalidMediaFormat = -12743, kInvalidated = -12744,
-    kDataFailed = -16750,
-};
 #define SAMPLE_TAGS(X) \
     X(kCMSampleAttachmentKey_NotSync, "NotSync") \
     X(kCMSampleAttachmentKey_PartialSync, "PartialSync") \
@@ -41,22 +35,6 @@ __attribute__((constructor)) static void sample_tags(void) {
     SAMPLE_TAGS(INITIALIZE)
 }
 
-struct cm_sample {
-    struct cf_object base;
-    struct cv_attachments attachments;
-    const void *data;
-    struct cv_pixel_buffer *image;
-    struct cm_format *format;
-    CFIndex samples, times, sizes;
-    cm_timing *timing;
-    size_t *size;
-    struct cf_array *sample_attachments;
-    int32_t (*make_ready)(struct cm_sample *, void *);
-    void *make_ready_context;
-    bool ready, invalid;
-    int32_t failure;
-    cm_time output_time;
-};
 static void sample_destroy(void *object) {
     struct cm_sample *s = object;
     if (s->data) d_CFRelease(s->data);
@@ -80,7 +58,7 @@ static int32_t make(const void *allocator, const void *data, struct cv_pixel_buf
         return kInvalidEntryCount;
     if ((times && !timing) || (sizes && !size)) return kParameterMissing;
     struct cm_sample *s = cf_alloc(allocator, sizeof *s, CF_CM_SAMPLE_BUFFER, &sample_ops);
-    if (!s) return kAllocationFailed;
+    if (!s) return kSampleAllocationFailed;
     cv_attachments_init(&s->attachments);
     s->data = data ? d_CFRetain(data) : NULL;
     s->image = image ? (void *)d_CFRetain(image) : NULL;
@@ -99,10 +77,10 @@ static int32_t make(const void *allocator, const void *data, struct cv_pixel_buf
     return 0;
 failed:
     d_CFRelease(s);
-    return kAllocationFailed;
+    return kSampleAllocationFailed;
 }
 
-static int32_t d_CMSampleBufferCreate(const void *allocator, const void *data, Boolean ready,
+int32_t d_CMSampleBufferCreate(const void *allocator, const void *data, Boolean ready,
                                       int32_t (*make_ready)(struct cm_sample *, void *), void *context,
                                       struct cm_format *format, CFIndex samples, CFIndex times,
                                       const cm_timing *timing, CFIndex sizes, const size_t *size,
@@ -184,7 +162,7 @@ DX_FN(CMSampleBufferCreateCopyWithNewTiming);
 
 /* ---- contents --------------------------------------------------------------------- */
 
-static int32_t d_CMSampleBufferSetDataBuffer(struct cm_sample *s, const void *data) {
+int32_t d_CMSampleBufferSetDataBuffer(struct cm_sample *s, const void *data) {
     if (!s || !data) return kParameterMissing;
     if (s->data || s->image) return kAlreadyHasData;
     s->data = d_CFRetain(data);
@@ -233,7 +211,7 @@ DX_FN(CMSampleBufferInvalidate);
 
 /* ---- sizes and times ------------------------------------------------------------------ */
 
-static size_t d_CMSampleBufferGetSampleSize(struct cm_sample *s, CFIndex i) {
+size_t d_CMSampleBufferGetSampleSize(struct cm_sample *s, CFIndex i) {
     return s && i >= 0 && i < s->samples && s->sizes ? s->size[s->sizes == 1 ? 0 : i] : 0;
 }
 DX_FN(CMSampleBufferGetSampleSize);
@@ -305,7 +283,7 @@ DX_FN(CMSampleBufferGetPresentationTimeStamp);
 static cm_time d_CMSampleBufferGetDecodeTimeStamp(struct cm_sample *s) { return earliest(s, true); }
 DX_FN(CMSampleBufferGetDecodeTimeStamp);
 static cm_time d_CMSampleBufferGetOutputPresentationTimeStamp(struct cm_sample *s) {
-    return s && (s->output_time.flags & 1) ? s->output_time : earliest(s, false);
+    return s ? cm_output_presentation_time(s) : d_kCMTimeInvalid;
 }
 DX_FN(CMSampleBufferGetOutputPresentationTimeStamp);
 static int32_t d_CMSampleBufferSetOutputPresentationTimeStamp(struct cm_sample *s, cm_time t) {

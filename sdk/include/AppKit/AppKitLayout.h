@@ -140,6 +140,9 @@ APPKIT_EXTERN NSDictionary<NSString *, id> *_NSDictionaryOfVariableBindings(NSSt
 @property (readonly) NSSize intrinsicContentSize;
 - (void)invalidateIntrinsicContentSize;
 @property (readonly) NSSize fittingSize;
+@property (readonly) NSEdgeInsets alignmentRectInsets;
+- (NSRect)alignmentRectForFrame:(NSRect)frame;
+- (NSRect)frameForAlignmentRect:(NSRect)rect;
 @property BOOL needsLayout;
 - (void)layoutSubtreeIfNeeded;
 /* bitten: runs -layout in this subtree where needed, without solving the

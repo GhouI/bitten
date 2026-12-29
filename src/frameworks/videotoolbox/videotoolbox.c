@@ -110,6 +110,19 @@ enum {
     X(kVTPropertyReadWriteStatusKey, "PropertyReadWriteStatus") \
     X(kVTPropertySupportedValueMinimumKey, "PropertySupportedValueMinimum") \
     X(kVTPropertySupportedValueMaximumKey, "PropertySupportedValueMaximum") \
+    X(kVTVideoEncoderSpecification_EnableLowLatencyRateControl, "EnableLowLatencyRateControl") \
+    X(kVTCompressionPropertyKey_BaseLayerFrameRateFraction, "BaseLayerFrameRateFraction") \
+    X(kVTCompressionPropertyKey_CalculateMeanSquaredError, "CalculateMeanSquaredError") \
+    X(kVTCompressionPropertyKey_MoreFramesBeforeStart, "MoreFramesBeforeStart") \
+    X(kVTCompressionPropertyKey_MoreFramesAfterEnd, "MoreFramesAfterEnd") \
+    X(kVTCompressionPropertyKey_OutputBitDepth, "OutputBitDepth") \
+    X(kVTCompressionPropertyKey_PixelTransferProperties, "PixelTransferProperties") \
+    X(kVTEncodeFrameOptionKey_BaseFrameQP, "BaseFrameQP") \
+    X(kVTProfileLevel_H264_Baseline_1_3, "H264_Baseline_1_3") \
+    X(kVTSampleAttachmentKey_QualityMetrics, "QualityMetrics") \
+    X(kVTSampleAttachmentQualityMetricsKey_LumaMeanSquaredError, "LumaMeanSquaredError") \
+    X(kVTSampleAttachmentQualityMetricsKey_ChromaBlueMeanSquaredError, "ChromaBlueMeanSquaredError") \
+    X(kVTSampleAttachmentQualityMetricsKey_ChromaRedMeanSquaredError, "ChromaRedMeanSquaredError") \
     X(kVTHDRMetadataInsertionMode_None, "None") \
     X(kVTHDRMetadataInsertionMode_Auto, "Auto")
 

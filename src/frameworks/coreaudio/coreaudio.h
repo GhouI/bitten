@@ -132,7 +132,11 @@ extern uint32_t ca_hal_mute;
 extern const struct stereo_layout ca_stereo_layout;
 AudioStreamBasicDescription ca_hal_format(void);
 
+/* ducking.c */
+float ca_duck_level(void);
+
 /* audio_unit.c */
+void ca_scale(void *samples, size_t count, int format, float volume);
 void *d_AudioComponentFindNext(void *after, const AudioComponentDescription *desc);
 int32_t d_AudioComponentInstanceNew(void *comp, void **outInst);
 int32_t d_AudioComponentInstanceDispose(void *inst);

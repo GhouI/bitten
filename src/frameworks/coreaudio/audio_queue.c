@@ -65,7 +65,16 @@ static void *audio_queue_thread(void *arg) {
         if (buf && buf->mAudioData && buf->mAudioDataByteSize > 0) {
             if (pa) {
                 int err = 0;
-                if (ca_p_pa_simple_write(pa, buf->mAudioData, buf->mAudioDataByteSize, &err) < 0) {
+                /* The program's buffer stays as it is. */
+                const float volume = ca_hal_mute ? 0 : q->volume * ca_duck_level();
+                void *quieter = volume != 1 ? malloc(buf->mAudioDataByteSize) : NULL;
+                if (quieter) {
+                    memcpy(quieter, buf->mAudioData, buf->mAudioDataByteSize);
+                    ca_scale(quieter, buf->mAudioDataByteSize / ca_pa_bytes_per_sample(ss.format), ss.format, volume);
+                }
+                const int wrote = ca_p_pa_simple_write(pa, quieter ? quieter : buf->mAudioData, buf->mAudioDataByteSize, &err);
+                free(quieter);
+                if (wrote < 0) {
                     ca_p_pa_simple_free(pa);
                     pa = NULL;
                 }

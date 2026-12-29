@@ -1,6 +1,7 @@
 /* NSButton: push buttons, check boxes, radio buttons and the other kinds. */
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#include <math.h>
 #import "AppKitThemedCell.h"
 #import "AppKitControlsPrivate.h"
 
@@ -10,6 +11,32 @@
 
 CGFloat bn_push_height(NSControlSize size) {
     return size == NSControlSizeSmall ? 17 : size == NSControlSizeMini ? 14 : size == NSControlSizeLarge ? 28 : 20;
+}
+CGFloat bn_push_height_for(CGFloat content, NSControlSize size) {
+    CGFloat usual = bn_push_height(size);
+    return content > usual - 2 ? content + 4 : usual;
+}
+/* As Interface Builder writes them: a regular button's frame is 32 high, a
+ * small one's 28, a mini one's 16; pop-up buttons have 26, 22 and 16. */
+NSEdgeInsets bn_push_insets(NSControlSize size) {
+    return size == NSControlSizeSmall ? NSEdgeInsetsMake(4, 6, 7, 6)
+           : size == NSControlSizeMini ? NSEdgeInsetsMake(0, 2, 2, 2) : NSEdgeInsetsMake(5, 7, 7, 7);
+}
+NSEdgeInsets bn_popup_insets(NSControlSize size) {
+    return size == NSControlSizeSmall ? NSEdgeInsetsMake(1, 3, 4, 5)
+           : size == NSControlSizeMini ? NSEdgeInsetsMake(0, 2, 2, 2) : NSEdgeInsetsMake(2, 3, 4, 4);
+}
+NSRect bn_bezel_rect(NSRect b, NSEdgeInsets in, CGFloat height, BOOL flipped) {
+    CGFloat room = b.size.height - height, around = in.top + in.bottom;
+    if (room > 0 && around > 0) {
+        b.origin.y += round(room * (flipped ? in.top : in.bottom) / around);
+        b.size.height = height;
+    }
+    if (b.size.width > in.left + in.right + 8) {
+        b.origin.x += in.left;
+        b.size.width -= in.left + in.right;
+    }
+    return b;
 }
 
 static BOOL is_dark(NSColor *color) {
@@ -231,12 +258,21 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
     NSSize i = _image && _imagePosition != NSNoImage ? _image.size : NSZeroSize;
     NSSize all = both(i, t, _imagePosition);
     CGFloat w = all.width, h = all.height;
-    if (self._bn_isCheck) return NSMakeSize(w + 20, MAX(h, self.controlSize == NSControlSizeRegular ? 16 : 14));
+    NSEdgeInsets in = self.alignmentRectInsets;
+    if (self._bn_isCheck) return NSMakeSize(w + 20 - in.left, MAX(h, self.controlSize == NSControlSizeRegular ? 16 : 14));
     if (!_bordered) return NSMakeSize(w + 4, h + 2);
-    if (_bezelStyle == NSBezelStylePush) return NSMakeSize(w + 24, MAX(h + 4, bn_push_height(self.controlSize)));
+    if (_bezelStyle == NSBezelStylePush) return NSMakeSize(w + 24, bn_push_height_for(h, self.controlSize));
     return NSMakeSize(w + 24, MAX(h + 8, 22));
 }
-- (NSSize)fittingSize { return self.intrinsicContentSize; }
+- (NSEdgeInsets)alignmentRectInsets {
+    if (self._bn_isCheck) return self.controlSize == NSControlSizeRegular ? NSEdgeInsetsMake(1, 2, 1, 0) : NSEdgeInsetsZero;
+    return _bordered && _bezelStyle == NSBezelStylePush ? bn_push_insets(self.controlSize) : NSEdgeInsetsZero;
+}
+- (NSSize)fittingSize { return [self frameForAlignmentRect:(NSRect){NSZeroPoint, self.intrinsicContentSize}].size; }
+- (NSRect)_bn_bezelRect {
+    if (!_bordered || _bezelStyle != NSBezelStylePush) return self.bounds;
+    return bn_bezel_rect(self.bounds, bn_push_insets(self.controlSize), self.intrinsicContentSize.height, self.isFlipped);
+}
 /* A cell of the program's own class that draws some part itself. */
 - (NSButtonCell *)_bn_drawingCell {
     NSButtonCell *cell = [self _bn_existingCell];
@@ -299,7 +335,8 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
         bn_draw_themed_cell(b, BNThemedDisclosure, self.controlSize, _state, self.isEnabled, pressed);
         return;
     } else if (_bordered) {
-        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:inset(b, 1) xRadius:5 yRadius:5];
+        content = self._bn_bezelRect;
+        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:inset(content, 1) xRadius:5 yRadius:5];
         /* A button that is on, and the one Return presses. */
         BOOL accented = (on && _type != NSButtonTypeMomentaryPushIn) ||
                         (_bezelStyle == NSBezelStylePush && self.isEnabled && [_keyEquivalent isEqualToString:@"\r"]);

@@ -11,6 +11,14 @@ BOOL bn_draw_themed_cell(NSRect frame, BNThemedCell what, NSControlSize size, NS
 NSColor *bn_control_edge(void);
 /* How tall layout has a push button or a pop-up button of a control size. */
 CGFloat bn_push_height(NSControlSize size);
+/* The same, but taller when what is in it would not fit. */
+CGFloat bn_push_height_for(CGFloat content, NSControlSize size);
+/* The room a push button's frame, or a pop-up button's, has around the bezel. */
+NSEdgeInsets bn_push_insets(NSControlSize size);
+NSEdgeInsets bn_popup_insets(NSControlSize size);
+/* Where the bezel is in a control: as tall as `height`, however tall the
+ * frame, and with the room above and below shared as the insets share it. */
+NSRect bn_bezel_rect(NSRect bounds, NSEdgeInsets insets, CGFloat height, BOOL flipped);
 /* What a pop-up button has at its right end, or a pull-down one (single). */
 void bn_draw_menu_arrows(NSRect frame, BOOL single, NSColor *ink);
 

@@ -2,7 +2,7 @@
  * another empties it, without locks. */
 #include "cm.h"
 
-enum { kAllocationFailed = -12770, kParameterMissing = -12771, kOutOfRange = -12772, kFull = -12773 };
+enum { kQueueAllocationFailed = -12770, kQueueParameterMissing = -12771, kOutOfRange = -12772, kFull = -12773 };
 struct cm_queue {
     struct cf_object base;
     int32_t capacity;
@@ -14,15 +14,15 @@ static const struct cf_ops queue_ops = {.destroy = queue_destroy};
 CF_TYPE_ID(CMSimpleQueue, CF_CM_SIMPLE_QUEUE);
 
 static int32_t d_CMSimpleQueueCreate(const void *allocator, int32_t capacity, struct cm_queue **out) {
-    if (!out) return kParameterMissing;
+    if (!out) return kQueueParameterMissing;
     *out = NULL;
     if (capacity <= 0) return kOutOfRange;
     struct cm_queue *q = cf_alloc(allocator, sizeof *q, CF_CM_SIMPLE_QUEUE, &queue_ops);
-    if (!q) return kAllocationFailed;
+    if (!q) return kQueueAllocationFailed;
     q->capacity = capacity;
     if (!(q->ring = calloc((size_t)capacity, sizeof *q->ring))) {
         d_CFRelease(q);
-        return kAllocationFailed;
+        return kQueueAllocationFailed;
     }
     *out = q;
     return 0;
@@ -35,7 +35,7 @@ DX_FN(CMSimpleQueueGetCount);
 static int32_t d_CMSimpleQueueGetCapacity(struct cm_queue *q) { return q ? q->capacity : 0; }
 DX_FN(CMSimpleQueueGetCapacity);
 static int32_t d_CMSimpleQueueEnqueue(struct cm_queue *q, const void *element) {
-    if (!q || !element) return kParameterMissing;
+    if (!q || !element) return kQueueParameterMissing;
     uint64_t tail = q->tail;
     if (d_CMSimpleQueueGetCount(q) >= q->capacity) return kFull;
     q->ring[tail % (uint64_t)q->capacity] = element;
@@ -54,7 +54,7 @@ static const void *d_CMSimpleQueueDequeue(struct cm_queue *q) {
 }
 DX_FN(CMSimpleQueueDequeue);
 static int32_t d_CMSimpleQueueReset(struct cm_queue *q) {
-    if (!q) return kParameterMissing;
+    if (!q) return kQueueParameterMissing;
     __atomic_store_n(&q->head, q->tail, __ATOMIC_RELEASE);
     return 0;
 }
