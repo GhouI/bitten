@@ -624,12 +624,14 @@ check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(T
 	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS))
 
 # Each builds Mach-O files of its own and runs them.
-LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries
+LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries check-heard
 check-export-trie: SCRIPT := export_trie.py
 check-dlopen: SCRIPT := dlopen_paths.py
 check-classic-relocs: SCRIPT := classic_relocs.py
 check-secure-transport: SCRIPT := secure_transport.py
 check-host-libraries: SCRIPT := host_libraries.py
+check-heard: SCRIPT := heard.py
+check-heard: $(BUILD)/tests/media/avfoundation_sound
 $(LOADER_CHECKS): $(BUILD)/mrun $(BUILD)/sdk/libSystem.tbd
 	python3 tests/loader/$(SCRIPT) $(BUILD)/mrun "$(MACHO_CC)" "$(MACHO_LD)" $(BUILD)/sdk
 
