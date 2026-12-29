@@ -8990,6 +8990,24 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   still change by a straight line between samples. AAC cannot be written to
   files.
 
+## 2026-12-29: Views that host a layer aren't asked to draw (PR: hosted-layers)
+
+- A view given a layer before `wantsLayer` is set hosts it, as in AppKit: the
+  layer is the program's, and `drawRect:` is not called for it. It used to be
+  called each time anything in the layer's tree changed. Java's views take the
+  call for the window being uncovered and draw their OpenGL layer again, which
+  changed the tree again: muCommander and JabRef used two cores and more at rest.
+- `layerContentsRedrawPolicy` has AppKit's defaults: never for a hosted layer or
+  none, during view resizes for one AppKit made. A view that hosts a layer and
+  has another policy goes on drawing. So does a view given its layer after
+  `wantsLayer`, which is layer-backed.
+- A visible view shows its layer when it starts to host it.
+- Test: `tests/appkit/hosted_layers`.
+- Known: views that draw are still asked for every frame that touches them, not
+  only when they need display, so one that changes a layer of its own from
+  `drawRect:` without hosting it can still loop. The policy `never` does not stop
+  a layer-backed view from drawing.
+
 ## 2026-12-29: AIFF, AIFF-C and CAF files are written (PR: aiff-caf-write)
 
 - AudioFile, ExtAudioFile and AVAudioFile make these too, of linear PCM. AIFF:
@@ -9068,20 +9086,27 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Files with more edits than that, or with nothing else, are still refused.
 - Test: `tests/media/avfoundation_aac`. Not compared with a Mac.
 
-## 2026-12-29: Views that host a layer aren't asked to draw (PR: hosted-layers)
+## 2026-12-29: AVAssetWriter passes AAC through (PR: aac-passthrough)
 
-- A view given a layer before `wantsLayer` is set hosts it, as in AppKit: the
-  layer is the program's, and `drawRect:` is not called for it. It used to be
-  called each time anything in the layer's tree changed. Java's views take the
-  call for the window being uncovered and draw their OpenGL layer again, which
-  changed the tree again: muCommander and JabRef used two cores and more at rest.
-- `layerContentsRedrawPolicy` has AppKit's defaults: never for a hosted layer or
-  none, during view resizes for one AppKit made. A view that hosts a layer and
-  has another policy goes on drawing. So does a view given its layer after
-  `wantsLayer`, which is layer-backed.
-- A visible view shows its layer when it starts to host it.
-- Test: `tests/appkit/hosted_layers`.
-- Known: views that draw are still asked for every frame that touches them, not
-  only when they need display, so one that changes a layer of its own from
-  `drawRect:` without hosting it can still loop. The policy `never` does not stop
-  a layer-backed view from drawing.
+- An input without output settings puts the AAC-LC packets that it is given into
+  an `.m4a` or `.mp4` file as they are, through AudioFile. As on macOS the format
+  has to be known before, from `sourceFormatHint`: `addInput:` raises without it,
+  and for PCM. Until now such an input was taken and failed when writing started.
+- `.mp4` files of sound alone are encoded as `.m4a` files are.
+- All packets are kept, and the file's edit says what is heard: the session, less
+  what the samples' attachments trim. Sound that starts after the session has an
+  empty edit before it, which AudioFile writes for AVFoundation alone.
+- Refused, with the CoreAudio error under `AVErrorUnknown`: HE-AAC and what else
+  is not AAC-LC in packets of 1024 frames, another rate, number of channels or
+  stream than the hint's, and pieces of an ADTS stream (`fmt?`); packets whose sizes
+  are missing, zero or more than there is (-50); times that leave a gap or
+  overlap by more than rounding, or a tenth of a second in real time (-40); trimmed
+  frames in the middle (`op??`). What came before is a file.
+- On a full disk, when the last packets make room for the tables, what was not to
+  be heard at the end still is not.
+- Tests: `tests/media/asset_writer_passthrough`; `check-sound-files` compares its
+  copies with their source packet by packet, and by ffmpeg where there is one.
+  `asset_writer_aac` had expected an input without settings or hint to be taken.
+- Known: a gap ends the file, also one that the clocks of a long recording in real
+  time add up to. No pictures or second sound beside it, no HE-AAC, no fragments,
+  and the tables come last. Not compared with a Mac.
