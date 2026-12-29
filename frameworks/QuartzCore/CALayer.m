@@ -393,13 +393,15 @@ CHANGES(id, setCompositingFilter, _compositingFilter)
 
 /* ---- display and layout ---- */
 
-- (void)setNeedsDisplay {
-    _needsDisplay = YES;
-    CALayer *root = self;
-    while (root->_superlayer) root = root->_superlayer;
-    [root->_context _bn_layersChanged]; /* a view asks its window itself */
+static void ask_for_display(CALayer *l) {
+    l->_needsDisplay = YES;
+    while (l->_superlayer) l = l->_superlayer;
+    [l->_context _bn_layersChanged]; /* a view asks its window itself */
 }
-- (void)setNeedsDisplayInRect:(CGRect)r { [self setNeedsDisplay]; }
+/* Neither calls the other: a subclass may send either one on to the other
+ * and then to super, as Qt's container layer does. */
+- (void)setNeedsDisplay { ask_for_display(self); }
+- (void)setNeedsDisplayInRect:(CGRect)r { ask_for_display(self); }
 - (BOOL)needsDisplay { return _needsDisplay; }
 - (void)displayIfNeeded { if (_needsDisplay) [self display]; }
 - (void)display {

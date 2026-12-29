@@ -165,7 +165,10 @@ static void take_frame(void *info, void *pixels, int width, int height) {
     [super setNeedsDisplay];
     [self _bn_changed];
 }
-- (void)setNeedsDisplayInRect:(CGRect)r { [self setNeedsDisplay]; }
+- (void)setNeedsDisplayInRect:(CGRect)r {
+    [super setNeedsDisplayInRect:r];
+    [self _bn_changed];
+}
 - (void)setBounds:(CGRect)bounds {
     CGSize size = self.bounds.size;
     [super setBounds:bounds];

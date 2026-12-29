@@ -49,10 +49,11 @@ static void *frame(size_t w, size_t h, uint32_t top, uint32_t bottom) {
 /* ---- the process with the context --------------------------------------------- */
 
 @interface Painter : NSObject <CALayerDelegate>
+@property BOOL red;
 @end
 @implementation Painter
 - (void)drawLayer:(CALayer *)layer inContext:(CGContextRef)ctx { /* the lower half, where Y is small or, flipped, large */
-    CGContextSetRGBFillColor(ctx, 0, 1, 1, 1);
+    CGContextSetRGBFillColor(ctx, self.red, !self.red, !self.red, 1);
     CGContextFillRect(ctx, CGRectMake(0, 0, 10, 5));
 }
 @end
@@ -238,6 +239,21 @@ int main(int argc, char **argv) {
         SOON(at(5, 2) == RED && at(5, 7) == GREEN);
         square.position = CGPointMake(20, 0);
         SOON(at(25, 2) == RED && at(5, 2) != RED);
+
+        /* drawn again when asked, for all of it or a part */
+        CALayer *drawn = add(mine, 40, 0, 10, 10);
+        Painter *painter = [Painter new];
+        drawn.delegate = painter;
+        [drawn setNeedsDisplay];
+        SOON(at(45, 2) == CYAN);
+        turn(0.1);
+        painter.red = YES;
+        [drawn setNeedsDisplayInRect:CGRectMake(0, 0, 10, 5)];
+        SOON(at(45, 2) == RED);
+        turn(0.1);
+        painter.red = NO;
+        [drawn setNeedsDisplay];
+        SOON(at(45, 2) == CYAN);
     }
     puts("quartzcore remote_layers ok");
     return 0;
