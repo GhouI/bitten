@@ -65,7 +65,7 @@ APPKIT_EXTERN void NSReleaseAlertPanel(_Null_unspecified id panel);
 APPKIT_EXTERN void NSAccessibilityRaiseBadArgumentException(id _Nullable element, NSString *_Nullable attribute, id _Nullable value);
 
 /* The puff of smoke; Swift sees a struct, so not NS_ENUM. */
-typedef enum : NSUInteger { NSAnimationEffectDisappearingItemDefault = 0, NSAnimationEffectPoof = 10 } NSAnimationEffect;
+typedef enum NSAnimationEffect : NSUInteger { NSAnimationEffectDisappearingItemDefault = 0, NSAnimationEffectPoof = 10 } NSAnimationEffect;
 /* A size of zero is the usual one. didEnd is -animationEffectDidEnd:(void *)context. */
 APPKIT_EXTERN void NSShowAnimationEffect(NSAnimationEffect effect, NSPoint center, NSSize size, _Nullable id delegate, _Nullable SEL didEnd, void *_Nullable context);
 
