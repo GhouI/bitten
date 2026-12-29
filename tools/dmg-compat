@@ -28,7 +28,7 @@ inside the image; may contain wildcards) and kind:
   cli   works when it exits with "status" (default 0) and its output matches
         the regular expression "expect"
 and optionally args, env, timeout (seconds), stdin and settle (seconds to keep
-running after the first content of the last display opened). An app whose
+running after the last display opened or first showed something). An app whose
 window only says that it cannot run here has "refuses", the reason: it does
 not count as working until someone has seen it work and taken that out.
 """
@@ -160,6 +160,7 @@ class Screen:
     def __init__(self, port):
         self.windows = {}
         self.first_content = None
+        self.opened = time.monotonic()
         self.ended = False
         self.lock = threading.Lock()
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=10)
@@ -253,6 +254,11 @@ class Screens:
     def contents(self):
         """When each display first showed something, in order."""
         return sorted(s.first_content for s in self.screens.values() if s.first_content)
+
+    def settled(self, seconds):
+        """Something is on a screen, and none has opened or begun to show for that long."""
+        last = max((s.first_content or s.opened for s in self.screens.values()), default=0)
+        return bool(self.contents()) and time.monotonic() - last > seconds
 
     def snapshot(self):
         return [w for s in self.screens.values() if not s.ended for w in s.snapshot()]
@@ -361,7 +367,7 @@ def launch(app, mrun, program, out, timeout):
             shown = screens.snapshot()
             if shown and sum(map(colours, shown)) >= sum(map(colours, best)):
                 best = shown
-            if gui and screens.contents() and now - screens.contents()[-1] > settle:
+            if gui and screens.settled(settle):
                 break
             if now - start > timeout:
                 timed_out = True
