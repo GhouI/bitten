@@ -1,5 +1,5 @@
 /* Tracks and AVAssetReader. Only sound can be read (see AVHost.m), as it is
- * in the file or in another linear PCM format. */
+ * in the file or as linear PCM. */
 #import "AVHost.h"
 
 @implementation AVAssetTrack
@@ -18,10 +18,10 @@
 - (BOOL)isDecodable { return YES; }
 - (BOOL)isEnabled { return YES; }
 - (BOOL)isSelfContained { return YES; }
-- (long long)totalSampleDataLength { return __bn_sound.frames * __bn_sound.format.mBytesPerFrame; }
+- (long long)totalSampleDataLength { return __bn_sound.bytes; }
 - (CMTimeRange)timeRange { return (CMTimeRange){kCMTimeZero, __bn_sound.duration}; }
 - (int32_t)naturalTimeScale { return (int32_t)__bn_sound.format.mSampleRate; }
-- (float)estimatedDataRate { return (float)(__bn_sound.format.mSampleRate * __bn_sound.format.mBytesPerFrame * 8); }
+- (float)estimatedDataRate { return __bn_sound.frames ? (float)((double)__bn_sound.bytes * 8 / CMTimeGetSeconds(__bn_sound.duration)) : 0; }
 - (float)preferredVolume { return 1; }
 - (float)nominalFrameRate { return 0; }
 - (CGSize)naturalSize { return CGSizeMake(0, 0); }
@@ -40,6 +40,7 @@
 @end
 @interface AVAssetReader ()
 - (void)_bn_outputEnded;
+- (void)_bn_outputFailed;
 @end
 
 @implementation AVAssetReaderOutput
@@ -56,7 +57,7 @@
 @implementation AVAssetReaderTrackOutput {
     AudioStreamBasicDescription _format;
     AudioConverterRef _converter;
-    int64_t _at, _end;
+    BNSoundReader *_reading;
 }
 + (instancetype)assetReaderTrackOutputWithTrack:(AVAssetTrack *)track outputSettings:(NSDictionary *)settings {
     return [[self alloc] initWithTrack:track outputSettings:settings];
@@ -77,13 +78,12 @@
 - (NSString *)mediaType { return _track.mediaType; }
 - (NSError *)_bn_startFrom:(CMTime)start to:(CMTime)end {
     BNSoundFile *sound = _track._bn_sound;
-    AudioStreamBasicDescription source = sound.format;
-    if (_outputSettings && AudioConverterNew(&source, &_format, &_converter)) return BNError(AVErrorDecoderNotFound, @"Cannot Decode");
-    _at = CMTIME_IS_NUMERIC(start) ? (int64_t)(CMTimeGetSeconds(start) * source.mSampleRate + 0.5) : 0;
-    _end = CMTIME_IS_NUMERIC(end) ? (int64_t)(CMTimeGetSeconds(end) * source.mSampleRate + 0.5) : sound.frames;
-    if (_at < 0) _at = 0;
-    if (_end > sound.frames) _end = sound.frames;
-    return nil;
+    AudioStreamBasicDescription source = sound.plainFormat;
+    if (_outputSettings && AudioConverterNew(&source, &_format, &_converter)) return BNNoDecoder();
+    int64_t from = CMTIME_IS_NUMERIC(start) ? (int64_t)(CMTimeGetSeconds(start) * source.mSampleRate + 0.5) : 0;
+    int64_t to = CMTIME_IS_NUMERIC(end) ? (int64_t)(CMTimeGetSeconds(end) * source.mSampleRate + 0.5) : sound.frames;
+    _reading = [[BNSoundReader alloc] initWithFile:sound stored:!_outputSettings from:from to:to];
+    return _reading ? nil : BNNoDecoder();
 }
 - (CMSampleBufferRef)copyNextSampleBuffer {
     enum { FRAMES = 8192 };
@@ -91,13 +91,13 @@
     if (!self._bn_added) [NSException raise:NSInternalInconsistencyException format:@"*** -[AVAssetReaderTrackOutput copyNextSampleBuffer] cannot copy next sample buffer before adding this output to an instance of AVAssetReader (using -addOutput:) and calling -startReading on that asset reader"];
     @synchronized(self) {
         if (reader.status != AVAssetReaderStatusReading || self._bn_done) return NULL;
-        CMSampleBufferRef samples = _at < _end ? [_track._bn_sound newSamplesFrom:_at count:MIN(FRAMES, _end - _at)] : NULL;
+        CMSampleBufferRef samples = [_reading newSamples:FRAMES];
         if (!samples) {
             self._bn_done = YES;
-            [reader _bn_outputEnded];
+            if (_reading.failed) [reader _bn_outputFailed];
+            else [reader _bn_outputEnded];
             return NULL;
         }
-        _at += CMSampleBufferGetNumSamples(samples);
         if (!_converter) return samples;
         CMSampleBufferRef converted = BNConvertSamples(_converter, samples, &_format);
         CFRelease(samples);
@@ -151,6 +151,13 @@
     @synchronized(self) {
         for (AVAssetReaderOutput *output in _outputs) if (!output._bn_done) return;
         if (_status == AVAssetReaderStatusReading) _status = AVAssetReaderStatusCompleted;
+    }
+}
+- (void)_bn_outputFailed {
+    @synchronized(self) {
+        if (_status != AVAssetReaderStatusReading) return;
+        _error = BNDamaged();
+        _status = AVAssetReaderStatusFailed;
     }
 }
 - (void)cancelReading {

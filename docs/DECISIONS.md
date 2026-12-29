@@ -284,6 +284,21 @@ event lists) works in full. Disks and accounts are the host's own, read from
 `/sys`, `/proc` and the C library; Kerberos is the host's MIT library, behind
 wrappers because macOS packs its structures to two bytes.
 
+### Compressed sound is decoded by our own code
+`coreaudio/aac_decode.c` decodes AAC-LC, beside the encoder that was already
+here and from the same tables of the standard. FFmpeg's libraries on the host
+would have covered more formats at once, but with licences of their own and
+versions that differ between distributions, and the program would lose its
+sound where they are missing. As on macOS there is one decoder, which
+AudioConverter has, and AVFoundation reads files through it.
+
+- What is not decoded fully is not opened: HE-AAC that says so, frames of 960
+  samples, coupling channels, channels described by a program config element.
+  HE-AAC that does not say so plays without its upper half, as in any LC
+  decoder.
+- A file with a video track is refused as a whole, though its sound could be
+  read: there would be no picture, and a player would not say so.
+
 ### PDF files are read, drawn and written by our own code
 CoreGraphics draws PDF pages with the same paths, glyphs, images and layers
 as anything else, so `pdf_draw.c` turns a page's operators into them. The

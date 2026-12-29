@@ -1,5 +1,5 @@
-/* Tracks, and reading and writing them. What can be read and written is
- * linear PCM in WAVE files; there are no video codecs. */
+/* Tracks, and reading and writing them. What can be written is linear PCM in
+ * WAVE files, and AAC-LC can be read too; there are no video codecs. */
 #import <CoreMedia/CoreMedia.h>
 #import <Foundation/Foundation.h>
 

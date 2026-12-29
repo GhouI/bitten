@@ -111,8 +111,8 @@ int main(void) {
     int silent[2] = {-1, 0};
     CHECK(!AudioConverterSetProperty(c, 'chmp', sizeof silent, silent));
     AudioConverterDispose(c);
-    struct format aac = {.rate = 44100, .id = 'aac ', .channels = 2};
-    CHECK(AudioConverterNew(&aac, &out, &c) == 'fmt?');
+    struct format mp3 = {.rate = 44100, .id = '.mp3', .channels = 2};
+    CHECK(AudioConverterNew(&mp3, &out, &c) == 'fmt?');
 
     /* the output device: two channels out, none in */
     uint32_t device = 0, size = 4;

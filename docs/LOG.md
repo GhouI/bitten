@@ -8710,3 +8710,30 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Known: release notes at an `https:` address stay behind their spinner, since
   web views load only HTML strings and files. The media types macOS adds to
   the list are left out. Preferences are not kept in the user defaults.
+
+## 2026-12-29: AAC is decoded (PR: aac-decoding)
+
+- `AudioConverterNew` takes AAC-LC and makes linear PCM of it, in any format,
+  rate and order of channels it already wrote. The input callback's packet
+  descriptions, `kAudioConverterDecompressionMagicCookie`, and the input and
+  output channel layouts work. A damaged packet is `kAudioCodecBadDataError`.
+  `AudioFormatGetProperty` answers format info and the format list for AAC
+  cookies, and tells HE-AAC by them.
+- AVFoundation reads AAC-LC in `.m4a`, `.mp4` and `.mov` files without video,
+  and in ADTS streams: assets and tracks, `AVAssetReader` decoded or packet by
+  packet, and AVPlayer. An edit, or iTunes' `iTunSMPB` tag, takes the
+  encoder's silence off. `AVSampleBufferAudioRenderer` plays compressed sample
+  buffers, and conversion leaves out what the trim attachments say to.
+- Compared with ffmpeg's decoder on generated tones, clicks and noise, at 11
+  rates, from two encoders: the same to a float's rounding (135 dB), but for
+  substituted noise, which is made up and has the same energy. An unmodified
+  ffmpeg 7.1 for macOS decodes stereo and 5.1 through `aac_at` to the same
+  16-bit samples as Linux's own.
+- Tests: `tests/c/aac_decoder`, `tests/media/avfoundation_aac`, and more of
+  `check-heard`. `tests/c/audio_converter` asks for MP3 where it asked for AAC
+  to be refused.
+- Known: no MP3, Apple Lossless, AC-3, Opus or HE-AAC; no fragmented files or
+  more than one edit; of several sound tracks the first. More than two
+  channels played, or read as two, are left and right alone, not mixed, as
+  with WAVE. There is still no AudioFile, ExtAudioFile, AVAudioFile or
+  AVAudioPlayer; NSSound and system sounds are silent.

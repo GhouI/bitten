@@ -22,23 +22,51 @@ AudioUnit _Nullable BNNewUnit(void);
 typedef struct OpaqueAudioConverter *AudioConverterRef;
 extern OSStatus AudioConverterNew(const AudioStreamBasicDescription *, const AudioStreamBasicDescription *, AudioConverterRef _Nullable *_Nonnull);
 extern OSStatus AudioConverterDispose(AudioConverterRef);
-typedef OSStatus (*BNInput)(AudioConverterRef, UInt32 *packets, AudioBufferList *, void *_Nullable *_Nullable, void *_Nullable context);
+extern OSStatus AudioConverterSetProperty(AudioConverterRef, UInt32 property, UInt32 size, const void *);
+typedef OSStatus (*BNInput)(AudioConverterRef, UInt32 *packets, AudioBufferList *, AudioStreamPacketDescription *_Nullable *_Nullable, void *_Nullable context);
 extern OSStatus AudioConverterFillComplexBuffer(AudioConverterRef, BNInput, void *_Nullable, UInt32 *packets, AudioBufferList *, void *_Nullable);
 
 /* Linear PCM that an output's settings ask for, where they leave things out
  * as in the source; NO for anything else. */
 BOOL BNFormatFromSettings(NSDictionary *_Nullable settings, const AudioStreamBasicDescription *source, AudioStreamBasicDescription *out);
-/* A sample buffer's audio in another format, as a new buffer. */
+/* A converter from what is described, decoding if it is compressed. */
+OSStatus BNNewConverter(CMFormatDescriptionRef from, const AudioStreamBasicDescription *to, AudioConverterRef _Nullable *_Nonnull made);
+/* A sample buffer's audio in another format, as a new buffer, without what
+ * its attachments say to trim. */
 CMSampleBufferRef _Nullable BNConvertSamples(AudioConverterRef, CMSampleBufferRef, const AudioStreamBasicDescription *) CF_RETURNS_RETAINED;
 
-/* The sound of a file that can be read: linear PCM in a WAVE file. */
-@interface BNSoundFile : NSObject
-+ (nullable instancetype)soundFileWithURL:(NSURL *)URL;
-@property (readonly) AudioStreamBasicDescription format;
+/* The sound of a file that can be read: linear PCM in a WAVE file, or a
+ * BNCodedFile. */
+@interface BNSoundFile : NSObject {
+@protected
+    AudioStreamBasicDescription _format;
+    CMFormatDescriptionRef _formatDescription;
+    int64_t _frames;
+    int64_t _bytes;
+    CMTime _duration;
+}
++ (nullable BNSoundFile *)soundFileWithURL:(NSURL *)URL;
+- (nullable instancetype)initWithFile:(nullable NSData *)file;
+@property (readonly) AudioStreamBasicDescription format;      /* as it is in the file */
+@property (readonly) AudioStreamBasicDescription plainFormat; /* linear PCM, as a reader gives it */
 @property (readonly) CMFormatDescriptionRef formatDescription;
-@property (readonly) int64_t frames;
+@property (readonly) int64_t frames, bytes;
 @property (readonly) CMTime duration;
+/* Samples as they are in the file: frames, or packets. */
 - (nullable CMSampleBufferRef)newSamplesFrom:(int64_t)first count:(int64_t)count CF_RETURNS_RETAINED;
+@end
+/* AAC-LC in an MPEG-4 file or a stream (AVCodedSound.m). */
+@interface BNCodedFile : BNSoundFile
+@property (readonly) int64_t packets;
+@property (readonly) int64_t lead; /* frames decoded before the first that is heard */
+- (const uint8_t *)packet:(int64_t)packet bytes:(UInt32 *)bytes;
+@end
+/* Reads a stretch of a file from one end to the other, for one user. */
+@interface BNSoundReader : NSObject
+- (nullable instancetype)initWithFile:(BNSoundFile *)file stored:(BOOL)stored from:(int64_t)first to:(int64_t)end;
+/* About this many more frames; NULL at the end, or after a failure. */
+- (nullable CMSampleBufferRef)newSamples:(int64_t)count CF_RETURNS_RETAINED;
+@property (readonly) BOOL failed;
 @end
 @interface AVAsset ()
 - (nullable NSError *)_bn_failure;
@@ -61,8 +89,9 @@ CMSampleBufferRef _Nullable BNConvertSamples(AudioConverterRef, CMSampleBufferRe
 @property (weak) AVPlayerItem *_bn_item;
 @end
 
-/* No decoder is there for this. */
+/* No decoder is there for this, or it found the data damaged. */
 NSError *BNNoDecoder(void);
+NSError *BNDamaged(void);
 NSString *BNContentsGravity(NSString *_Nullable videoGravity);
 /* Calls the block on the queue, again and again while there is room, until it is cancelled. */
 /* Dispatch's objects are counted by hand here. */

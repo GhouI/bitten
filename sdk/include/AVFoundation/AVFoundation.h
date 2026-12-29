@@ -1,7 +1,7 @@
-/* AVFoundation without media decoders. Linear PCM in WAVE files can be read
- * and played; other assets say that they are not playable, and a player item
- * for one fails with AVErrorDecoderNotFound, as on a Mac for a format it has
- * no decoder for. AVSampleBufferDisplayLayer shows uncompressed frames. */
+/* AVFoundation with one decoder, for AAC-LC. It and linear PCM in WAVE files
+ * can be read and played; other assets say that they are not playable, and a
+ * player item for one fails with AVErrorDecoderNotFound, as on a Mac for a
+ * format it has no decoder for. AVSampleBufferDisplayLayer shows uncompressed frames. */
 #ifndef BITTEN_AVFOUNDATION_H
 #define BITTEN_AVFOUNDATION_H
 #import <AVFAudio/AVFAudio.h>
@@ -29,7 +29,7 @@ extern NSNotificationName const AVPlayerItemDidPlayToEndTimeNotification, AVPlay
     AVSampleBufferDisplayLayerFailedToDecodeNotification;
 extern NSString *const AVPlayerItemFailedToPlayToEndTimeErrorKey,
     *const AVSampleBufferDisplayLayerFailedToDecodeNotificationErrorKey;
-enum { AVErrorUnknown = -11800, AVErrorFileFormatNotRecognized = -11828, AVErrorDecoderNotFound = -11833 };
+enum { AVErrorUnknown = -11800, AVErrorDecodeFailed = -11821, AVErrorFileFormatNotRecognized = -11828, AVErrorDecoderNotFound = -11833 };
 
 typedef NS_ENUM(NSInteger, AVKeyValueStatus) {
     AVKeyValueStatusUnknown, AVKeyValueStatusLoading, AVKeyValueStatusLoaded, AVKeyValueStatusFailed,

@@ -1,8 +1,9 @@
 /* Assets, and the layer of a player.
  *
- * There are no audio or video decoders, so only linear PCM in WAVE files can
- * be read or played. Any other asset loads its values asynchronously and
- * turns out not to be playable, with AVErrorDecoderNotFound. */
+ * Linear PCM in WAVE files, and AAC-LC in MPEG-4 files and streams, can be
+ * read and played. There is no other decoder of sound and none of video: any
+ * other asset loads its values asynchronously and turns out not to be
+ * playable, with AVErrorDecoderNotFound. */
 #import "AVHost.h"
 
 #define STRING(name, value) NSString *const name = value
@@ -34,6 +35,12 @@ NSError *BNNoDecoder(void) {
     return [NSError errorWithDomain:AVFoundationErrorDomain code:AVErrorDecoderNotFound
                            userInfo:@{NSLocalizedDescriptionKey : @"Cannot Decode",
                                       NSLocalizedFailureReasonErrorKey : @"The decoder required for this media cannot be found."}];
+}
+
+NSError *BNDamaged(void) {
+    return [NSError errorWithDomain:AVFoundationErrorDomain code:AVErrorDecodeFailed
+                           userInfo:@{NSLocalizedDescriptionKey : @"Cannot Decode",
+                                      NSLocalizedFailureReasonErrorKey : @"The media data could not be decoded. It may be damaged."}];
 }
 
 /* ---- assets ------------------------------------------------------------------ */
@@ -133,11 +140,24 @@ NSError *BNNoDecoder(void) {
                                           NSLocalizedDescriptionKey : @"The requested URL was not found on this server."}];
     return BNNoDecoder();
 }
-+ (NSArray *)audiovisualTypes { return @[ AVFileTypeWAVE ]; }
-+ (NSArray *)audiovisualMIMETypes { return @[ @"audio/wav", @"audio/wave", @"audio/x-wav", @"audio/vnd.wave" ]; }
++ (NSArray *)audiovisualTypes { return @[ AVFileTypeWAVE, AVFileTypeAppleM4A, @"public.aac-audio" ]; }
++ (NSArray *)audiovisualMIMETypes {
+    return @[ @"audio/wav", @"audio/wave", @"audio/x-wav", @"audio/vnd.wave", @"audio/mp4", @"audio/x-m4a", @"audio/aac" ];
+}
+/* Codecs may be named too: of MPEG-4's, 40.2 is AAC-LC. */
 + (BOOL)isPlayableExtendedMIMEType:(NSString *)type {
-    NSString *plain = [[type componentsSeparatedByString:@";"].firstObject lowercaseString];
-    return [self.audiovisualMIMETypes containsObject:plain];
+    NSArray<NSString *> *parts = [type.lowercaseString componentsSeparatedByString:@";"];
+    NSCharacterSet *around = [NSCharacterSet characterSetWithCharactersInString:@" \t\"'"];
+    if (![self.audiovisualMIMETypes containsObject:[parts.firstObject stringByTrimmingCharactersInSet:around]]) return NO;
+    for (NSString *part in [parts subarrayWithRange:NSMakeRange(1, parts.count - 1)]) {
+        NSArray<NSString *> *pair = [part componentsSeparatedByString:@"="];
+        if (![[pair.firstObject stringByTrimmingCharactersInSet:around] isEqualToString:@"codecs"]) continue;
+        for (NSString *codec in [pair.lastObject componentsSeparatedByString:@","]) {
+            NSString *name = [codec stringByTrimmingCharactersInSet:around];
+            if ([name hasPrefix:@"mp4a"] ? ![name isEqualToString:@"mp4a.40.2"] : ![name isEqualToString:@"1"]) return NO;
+        }
+    }
+    return YES;
 }
 - (NSString *)description { return [NSString stringWithFormat:@"<%@: %p, URL = %@>", self.class, self, _URL]; }
 @end

@@ -35,6 +35,12 @@ typedef struct AudioStreamBasicDescription {
     UInt32 mReserved;
 } AudioStreamBasicDescription;
 
+typedef struct AudioStreamPacketDescription {
+    int64_t mStartOffset;
+    UInt32 mVariableFramesInPacket;
+    UInt32 mDataByteSize;
+} AudioStreamPacketDescription;
+
 typedef struct SMPTETime {
     SInt16 mSubframes, mSubframeDivisor;
     UInt32 mCounter, mType, mFlags;
@@ -53,6 +59,7 @@ typedef struct AudioTimeStamp {
 
 enum {
     kAudioFormatLinearPCM = 0x6c70636d, /* 'lpcm' */
+    kAudioFormatMPEG4AAC = 0x61616320,  /* 'aac ' */
     kAudioFormatFlagIsFloat = 1 << 0,
     kAudioFormatFlagIsBigEndian = 1 << 1,
     kAudioFormatFlagIsSignedInteger = 1 << 2,
