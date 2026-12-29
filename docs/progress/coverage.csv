@@ -3,7 +3,7 @@ AVFAudio,18,18
 AVFoundation,164,164
 Accelerate,101,101
 Accessibility,4,4
-AppKit,761,771
+AppKit,740,750
 ApplicationServices,236,237
 AudioToolbox,62,62
 AudioUnit,20,20
@@ -16,8 +16,8 @@ CoreAudio,25,25
 CoreAudioKit,2,2
 CoreBluetooth,10,10
 CoreDisplay,1,1
-CoreFoundation,489,489
-CoreGraphics,390,397
+CoreFoundation,488,488
+CoreGraphics,388,395
 CoreHaptics,9,9
 CoreImage,20,20
 CoreLocation,3,3
@@ -25,7 +25,7 @@ CoreMIDI,35,35
 CoreML,9,9
 CoreMedia,82,82
 CoreMediaIO,1,1
-CoreServices,173,174
+CoreServices,171,172
 CoreText,136,136
 CoreVideo,129,129
 CoreWLAN,3,3
@@ -42,7 +42,7 @@ IOSurface,40,40
 ImageCaptureCore,8,8
 ImageIO,24,24
 JavaRuntimeSupport,29,29
-JavaScriptCore,4,7
+JavaScriptCore,4,4
 Kerberos,40,40
 LocalAuthentication,1,1
 MediaAccessibility,11,11
@@ -90,7 +90,7 @@ libexpat,11,11
 libffi,6,6
 libiconv,5,5
 libncurses,175,175
-libobjc,118,118
+libobjc,114,114
 libpanel,14,14
 libpcap,38,38
 libresolv,8,8

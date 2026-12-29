@@ -26,19 +26,19 @@ and constant that the real programs in `tests/compat/queue.json` import from
 macOS, plug-ins and helpers included, and asks how many bitten implements.
 
 <!-- library-coverage:start -->
-**8,938 of the 8,973 macOS functions, classes and constants that 28 real programs import are implemented (99.6%).**
+**8,908 of the 8,940 macOS functions, classes and constants that 28 real programs import are implemented (99.6%).**
 
 | Library | Implemented | Of those imported |
 | --- | ---: | ---: |
 | libSystem (C library, threads, files, dispatch) | 99.6% | 1,484 / 1,489 |
-| Objective-C runtime | 100% | 118 / 118 |
+| Objective-C runtime | 100% | 114 / 114 |
 | C++ runtime and standard library | 100% | 824 / 824 |
 | Swift runtime, standard library and overlays | 100% | 1,203 / 1,203 |
-| CoreFoundation | 100% | 489 / 489 |
+| CoreFoundation | 100% | 488 / 488 |
 | Foundation | 100% | 197 / 197 |
-| AppKit | 98.7% | 761 / 771 |
+| AppKit | 98.6% | 740 / 750 |
 | SwiftUI and Combine | 100% | 338 / 338 |
-| CoreGraphics, CoreText, ImageIO | 99.0% | 794 / 802 |
+| CoreGraphics, CoreText, ImageIO | 99.0% | 792 / 800 |
 | QuartzCore, CoreImage | 100% | 66 / 66 |
 | Metal | 97.9% | 48 / 49 |
 | OpenGL | 99.3% | 147 / 148 |
@@ -46,9 +46,9 @@ macOS, plug-ins and helpers included, and asks how many bitten implements.
 | Video (AVFoundation, CoreMedia, CoreVideo, VideoToolbox) | 100% | 536 / 536 |
 | Security, CommonCrypto, CryptoKit | 100% | 237 / 237 |
 | Networking (CFNetwork, Network, SystemConfiguration) | 100% | 188 / 188 |
-| CoreServices and Carbon | 99.6% | 269 / 270 |
+| CoreServices and Carbon | 99.6% | 267 / 268 |
 | IOKit | 100% | 104 / 104 |
-| WebKit and JavaScriptCore | 85.0% | 17 / 20 |
+| WebKit and JavaScriptCore | 100% | 17 / 17 |
 | Open-source libraries macOS ships (zlib, ncurses, CUPS, ...) | 100% | 391 / 391 |
 | Everything else | 98.8% | 524 / 530 |
 <!-- library-coverage:end -->
@@ -86,8 +86,8 @@ on its own.
    test has reached. With nearly every name above in place, this is now most
    of the work.
 5. **The names still missing** are mostly private window server calls, Sun
-   RPC, neural networks on the graphics card, JavaScript, and classes newer
-   than the macOS 15 that bitten reports.
+   RPC, neural networks on the graphics card, and classes newer than the
+   macOS 15 that bitten reports.
 
 ## What works today
 
