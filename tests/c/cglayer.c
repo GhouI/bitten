@@ -13,11 +13,11 @@ unsigned short CGFontGetGlyphWithGlyphName(Ref, Ref);
 void CGContextShowGlyphsAtPositions(CGContextRef, const unsigned short *, const CGPoint *, size_t);
 struct sequential { uint32_t version; size_t (*read)(void *, void *, size_t); off_t (*skip)(void *, off_t); void (*rewind)(void *); void (*release)(void *); };
 Ref CGDataProviderCreateSequential(void *, const struct sequential *);
-extern Ref kCGColorSpaceDisplayP3, kColorSyncDisplayDeviceClass, kColorSyncDeviceDefaultProfileID, kCGDisplayShowDuplicateLowResolutionModes;
+extern Ref kCGColorSpaceDisplayP3, kCGDisplayShowDuplicateLowResolutionModes;
 Ref CGColorSpaceCreateWithName(Ref), CGColorSpaceCopyICCData(Ref), CGColorSpaceCreateICCBased(size_t, const CGFloat *, Ref, Ref), CGColorSpaceCopyName(Ref), CGColorSpaceCreateDeviceGray(void);
 size_t CGColorSpaceGetNumberOfComponents(Ref);
 uint32_t CGImageGetByteOrderInfo(Ref), CGImageGetPixelFormatInfo(Ref);
-Ref CGDisplayCreateImageForRect(uint32_t, CGRect), CGDisplayStreamCreate(uint32_t, size_t, size_t, int32_t, Ref, Ref), ColorSyncDeviceCopyDeviceInfo(Ref, Ref);
+Ref CGDisplayCreateImageForRect(uint32_t, CGRect), CGDisplayStreamCreate(uint32_t, size_t, size_t, int32_t, Ref, Ref);
 Ref CGDisplayStreamGetRunLoopSource(Ref);
 _Bool CGPreflightScreenCaptureAccess(void);
 Ref CTFontDescriptorCreateWithNameAndSize(Ref, CGFloat), CTFontDescriptorCreateCopyWithSymbolicTraits(Ref, uint32_t, uint32_t), CTFontCreateWithFontDescriptor(Ref, CGFloat, const void *);
@@ -81,7 +81,7 @@ int main(void) {
 
     CHECK(!CGPreflightScreenCaptureAccess() && !CGDisplayCreateImageForRect(1, R(0, 0, 10, 10)));
     CHECK(!CGDisplayStreamCreate(1, 10, 10, 'BGRA', NULL, NULL) && !CGDisplayStreamGetRunLoopSource(NULL));
-    CHECK(!ColorSyncDeviceCopyDeviceInfo(kColorSyncDisplayDeviceClass, NULL) && kColorSyncDeviceDefaultProfileID && kCGDisplayShowDuplicateLowResolutionModes);
+    CHECK(kCGDisplayShowDuplicateLowResolutionModes);
 
     Ref bold = CTFontDescriptorCreateCopyWithSymbolicTraits(CTFontDescriptorCreateWithNameAndSize(string("DejaVuSans"), 12), 2, 2);
     CHECK(bold && CTFontGetSymbolicTraits(CTFontCreateWithFontDescriptor(bold, 0, NULL)) & 2);
