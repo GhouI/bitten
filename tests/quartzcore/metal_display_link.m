@@ -2,6 +2,7 @@
 // it is paused or once it is invalid.
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
+#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -23,7 +24,9 @@ static void run(double seconds) { [NSRunLoop.currentRunLoop runUntilDate:[NSDate
 int main(void) {
     @autoreleasepool {
         CAMetalLayer *layer = [CAMetalLayer layer];
-        layer.device = MTLCreateSystemDefaultDevice();
+        void *metal = dlopen("/System/Library/Frameworks/Metal.framework/Metal", RTLD_LAZY);
+        id (*device)(void) __attribute__((ns_returns_retained)) = dlsym(metal, "MTLCreateSystemDefaultDevice");
+        layer.device = device ? device() : nil;
         layer.drawableSize = CGSizeMake(32, 16);
         CHECK(layer.device);
         Drawer *drawer = [Drawer new];

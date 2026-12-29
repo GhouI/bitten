@@ -15,34 +15,21 @@
 }
 @end
 
-/* What the timer holds, so that the link itself can go. */
-@interface BNMetalTick : NSObject
-@property (weak) CAMetalDisplayLink *link;
-@end
-@interface CAMetalDisplayLink ()
-- (void)_bn_tick;
-@end
-@implementation BNMetalTick
-- (void)tick:(CADisplayLink *)link { [self.link _bn_tick]; }
-@end
-
 @implementation CAMetalDisplayLink {
     CAMetalLayer *_layer;
     CADisplayLink *_ticks;
+    id _running; /* itself, while a run loop has it */
 }
 - (instancetype)initWithMetalLayer:(CAMetalLayer *)layer {
     if ((self = [super init])) {
-        BNMetalTick *tick = [BNMetalTick new];
-        tick.link = self;
         _layer = layer;
         _preferredFrameLatency = 2;
-        _ticks = [CADisplayLink _bn_displayLinkWithTarget:tick selector:@selector(tick:)];
+        _ticks = [CADisplayLink _bn_displayLinkWithTarget:self selector:@selector(_bn_tick:)];
     }
     return self;
 }
-- (void)dealloc { [_ticks invalidate]; }
 /* A frame passes when every drawable is still in use. */
-- (void)_bn_tick {
+- (void)_bn_tick:(CADisplayLink *)ticks {
     id<CAMetalDisplayLinkDelegate> delegate = self.delegate;
     id drawable = delegate ? [_layer nextDrawable] : nil;
     if (!drawable) return;
@@ -50,9 +37,18 @@
     [delegate metalDisplayLink:self needsUpdate:[[CAMetalDisplayLinkUpdate alloc] initWithDrawable:drawable target:target
                                                                                       presentation:target + frames * _ticks.duration]];
 }
-- (void)addToRunLoop:(NSRunLoop *)runloop forMode:(NSRunLoopMode)mode { [_ticks addToRunLoop:runloop forMode:mode]; }
-- (void)removeFromRunLoop:(NSRunLoop *)runloop forMode:(NSRunLoopMode)mode { [_ticks removeFromRunLoop:runloop forMode:mode]; }
-- (void)invalidate { [_ticks invalidate]; }
+- (void)addToRunLoop:(NSRunLoop *)runloop forMode:(NSRunLoopMode)mode {
+    _running = self;
+    [_ticks addToRunLoop:runloop forMode:mode];
+}
+- (void)removeFromRunLoop:(NSRunLoop *)runloop forMode:(NSRunLoopMode)mode {
+    [_ticks removeFromRunLoop:runloop forMode:mode];
+    _running = nil;
+}
+- (void)invalidate {
+    [_ticks invalidate];
+    _running = nil;
+}
 - (BOOL)isPaused { return _ticks.isPaused; }
 - (void)setPaused:(BOOL)paused { _ticks.paused = paused; }
 - (CAFrameRateRange)preferredFrameRateRange { return _ticks.preferredFrameRateRange; }
