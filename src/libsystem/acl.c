@@ -277,9 +277,9 @@ static int compose(const uint8_t *prefix, uint32_t id, uint8_t *uuid) {
     for (int i = 0; i < 4; i++) uuid[12 + i] = (uint8_t)(id >> (24 - 8 * i));
     return 0;
 }
-static int d_mbr_uid_to_uuid(uint32_t uid, uint8_t *uuid) { return compose(user_prefix, uid, uuid); }
+int d_mbr_uid_to_uuid(uint32_t uid, uint8_t *uuid) { return compose(user_prefix, uid, uuid); }
 DX_FN(mbr_uid_to_uuid);
-static int d_mbr_gid_to_uuid(uint32_t gid, uint8_t *uuid) { return compose(group_prefix, gid, uuid); }
+int d_mbr_gid_to_uuid(uint32_t gid, uint8_t *uuid) { return compose(group_prefix, gid, uuid); }
 DX_FN(mbr_gid_to_uuid);
 static int d_mbr_uuid_to_id(const uint8_t *uuid, uint32_t *id, int *type) {
     if (!uuid || !id || !type) return 5; /* EIO */
