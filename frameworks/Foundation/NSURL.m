@@ -1,3 +1,4 @@
+#import "UTTypeDeclarations.h"
 #import "FoundationInternal.h"
 #include <ctype.h>
 #include <errno.h>
@@ -364,6 +365,8 @@ static NSString *file_type(mode_t m) {
         else if ([key isEqualToString:NSURLHasHiddenExtensionKey]) v = @NO;
         else if ([key isEqualToString:NSURLVolumeIdentifierKey]) v = [NSData dataWithBytes:&st.st_dev length:sizeof st.st_dev];
         else if ([key isEqualToString:NSURLTagNamesKey]) v = tags_of(path);
+        else if ([key isEqualToString:NSURLTypeIdentifierKey]) v = bn_type_of_file(path);
+        else if ([key isEqualToString:NSURLContentTypeKey]) v = [NSClassFromString(@"UTType") performSelector:@selector(typeWithIdentifier:) withObject:bn_type_of_file(path)];
         if (v) out[key] = v;
     }
     return out;

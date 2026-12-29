@@ -270,3 +270,19 @@ and every call that takes one of Darwin's `FILE`s. Names known to differ are
 listed in `hostlib.c` and never bound, so a program that needs one is told its
 name instead of being handed the wrong layout. A host without the library
 costs the program that library, not its start.
+
+### QuickLook generators run inside the program
+macOS runs `.qlgenerator` plug-ins in a process of its own, so one that
+crashes costs only its thumbnail. Here they are loaded into the program that
+asks (`frameworks/QuickLook`): there is no QuickLook service to keep running,
+and a program's own generators are the ones that matter to it. The price is
+that a generator that crashes takes the program down with it.
+
+Generators come from the application's `Contents/Library/QuickLook`, then
+`~/Library/QuickLook` and `/Library/QuickLook`. The one whose claimed type is
+nearest to the file's makes the thumbnail or preview; pictures, and in the
+preview panel text and web pages, need none.
+
+The types an application declares in its Info.plist, and those of the plug-ins
+inside it, are known while it runs. macOS knows those of every installed
+application; there is no such register here.

@@ -374,8 +374,9 @@ static const void *d_CFBundleGetValueForInfoDictionaryKey(const void *bundle, co
 DX_FN(CFBundleGetValueForInfoDictionaryKey);
 
 static void *d_CFBundleGetDataPointerForName(const void *bundle, const struct cf_string *name) {
-    char buf[256];
+    char buf[1024];
     if (!name || !d_CFStringGetCString(CF_STR(name), buf, sizeof buf, CF_UTF8)) return NULL;
+    if (bundle && have_msg()) return MSGF(void *, id, dx_sel, const char *)((id)bundle, dx_sel_register("_bn_symbol:"), buf);
     void *(*find)(void *, const char *) = dx_registry_lookup("_dlsym");
     return find ? find((void *)-2 /* RTLD_DEFAULT */, buf) : NULL;
 }
@@ -416,12 +417,6 @@ static const void *d_CFBundleGetAllBundles(void) {
     return list ? MSGF(id, id, dx_sel, id)(list, dx_sel_register("arrayByAddingObjectsFromArray:"), send0(bcls, "allFrameworks")) : NULL;
 }
 DX_FN(CFBundleGetAllBundles);
-/* A plug-in is unloaded when the last instance its factories made is gone.
- * None is ever unloaded here, so there is nothing to count. */
-static void d_CFPlugInAddInstanceForFactory(const void *factory) { (void)factory; }
-DX_FN(CFPlugInAddInstanceForFactory);
-static void d_CFPlugInRemoveInstanceForFactory(const void *factory) { (void)factory; }
-DX_FN(CFPlugInRemoveInstanceForFactory);
 
 static void *d_CFBundleGetFunctionPointerForName(const void *bundle, const struct cf_string *name) {
     return d_CFBundleGetDataPointerForName(bundle, name);
