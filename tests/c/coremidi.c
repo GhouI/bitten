@@ -20,6 +20,14 @@ int MIDIObjectGetStringProperty(uint32_t, Ref, Ref *), MIDIObjectGetIntegerPrope
 int MIDIObjectFindByUniqueID(int, uint32_t *, int *);
 struct packet *MIDIPacketListInit(struct list *);
 struct packet *MIDIPacketListAdd(struct list *, unsigned long, struct packet *, uint64_t, unsigned long, const uint8_t *);
+#pragma pack(push, 4)
+struct events { int protocol; uint32_t count; uint64_t time; uint32_t n, words[64]; };
+#pragma pack(pop)
+void *MIDIEventListInit(struct events *, int);
+void *MIDIEventListAdd(struct events *, unsigned long, void *, uint64_t, unsigned long, const uint32_t *);
+typedef void (^receiver)(const struct events *, void *);
+int MIDIInputPortCreateWithProtocol(uint32_t, Ref, int, uint32_t *, receiver), MIDISendEventList(uint32_t, uint32_t, const struct events *);
+int MIDIDestinationCreateWithProtocol(uint32_t, Ref, int, uint32_t *, receiver);
 extern Ref kMIDIPropertyName, kMIDIPropertyUniqueID;
 
 static struct { int calls, bytes; void *context, *connection; } heard;
@@ -51,6 +59,40 @@ static void run_loop(void) {
     void *lib = dlopen("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", 2);
     int (*run)(Ref, double, unsigned char) = dlsym(lib, "CFRunLoopRunInMode");
     run(*(Ref *)dlsym(lib, "kCFRunLoopDefaultMode"), 0.05, 0);
+}
+
+/* Events in the Universal MIDI Packet, and each side given what it speaks. */
+static uint8_t got_bytes[64];
+static unsigned got_length;
+static struct events got;
+static void keep(const struct list *l, void *context, void *connection) {
+    got_length = l->packet[0].length;
+    memcpy(got_bytes, l->packet[0].data, got_length);
+}
+static void protocols(uint32_t client, uint32_t out, uint32_t source, uint32_t old) {
+    struct events e;
+    void *at = MIDIEventListInit(&e, 2);
+    uint32_t note[2] = {0x40903c00, 0xffff0000}, bend[2] = {0x40e10000, 0x80000000};
+    CHECK(at && (at = MIDIEventListAdd(&e, sizeof e, at, 7, 2, note)) && (at = MIDIEventListAdd(&e, sizeof e, at, 7, 2, bend)));
+    CHECK(e.protocol == 2 && e.count == 1 && e.n == 4 && e.time == 7 && !MIDIEventListAdd(&e, 32, at, 7, 2, note));
+    uint32_t bytes, two;
+    receiver take = ^(const struct events *l, void *connection) { got = *l; };
+    CHECK(!MIDIDestinationCreate(client, str("bytes"), keep, 0, &bytes) && !MIDIDestinationCreateWithProtocol(client, str("two"), 2, &two, take));
+    CHECK(!MIDISendEventList(out, bytes, &e) && got_length == 6 && !memcmp(got_bytes, "\x90\x3c\x7f\xe1\x00\x40", 6));
+    CHECK(!MIDISendEventList(out, two, &e) && got.n == 4 && got.words[1] == 0xffff0000);
+    CHECK(MIDISendEventList(out, 999, &e) == -10834 && MIDISendEventList(out, two, 0) == -50);
+    /* a source of bytes, to a port that wants words: full and middle values stay so */
+    uint32_t port;
+    CHECK(MIDIInputPortCreateWithProtocol(client, str("words"), 3, &port, take) == -50);
+    CHECK(!MIDIInputPortCreateWithProtocol(client, str("words"), 2, &port, take) && !MIDIPortConnectSource(port, source, 0));
+    struct list l;
+    CHECK(MIDIPacketListAdd(&l, sizeof l, MIDIPacketListInit(&l), 0, 6, (const uint8_t *)"\x90\x3c\x7f\xe1\x00\x40"));
+    CHECK(!MIDIReceived(source, &l) && got.protocol == 2 && got.n == 4 && !memcmp(got.words, e.words, 16));
+    /* system exclusive, in parts of six */
+    CHECK(MIDIPacketListAdd(&l, sizeof l, MIDIPacketListInit(&l), 0, 9, (const uint8_t *)"\xf0\1\2\3\4\5\6\7\xf7"));
+    CHECK(!MIDIReceived(source, &l) && got.n == 4 && got.words[0] == 0x30160102 && got.words[1] == 0x03040506 && got.words[2] == 0x30310700);
+    got.protocol = 1;
+    CHECK(!MIDISendEventList(out, bytes, &got) && got_length == 9 && !memcmp(got_bytes, "\xf0\1\2\3\4\5\6\7\xf7", 9));
 }
 
 int main(void) {
@@ -101,6 +143,7 @@ int main(void) {
     CHECK(told.removed == 1 && told.setup == 2);
     CHECK(!MIDIClientDispose(other));
 
+    protocols(client, out, source, destination);
     CHECK(!MIDIClientDispose(client) && !MIDIGetNumberOfSources() && MIDIReceived(source, &room.l) == -10834);
     puts("coremidi: ok");
     return 0;

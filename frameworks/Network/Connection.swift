@@ -163,7 +163,8 @@ public final class NWConnection: CustomDebugStringConvertible {
     public let relativePriority: Double
     public let isFinal: Bool
     public let antecedent: ContentContext?
-    public let protocolMetadata: [NWProtocolMetadata]
+    let metadata: [NWProtocolMetadata]
+    public var protocolMetadata: [NWProtocolMetadata] { return metadata }
 
     public init(identifier: String, expiration: UInt64 = 0, priority: Double = 0.5, isFinal: Bool = false,
                 antecedent: ContentContext? = nil, metadata: [NWProtocolMetadata]? = []) {
@@ -172,7 +173,7 @@ public final class NWConnection: CustomDebugStringConvertible {
       relativePriority = priority
       self.isFinal = isFinal
       self.antecedent = antecedent
-      protocolMetadata = metadata ?? []
+      self.metadata = metadata ?? []
     }
 
     public static let defaultMessage = ContentContext(identifier: "default")

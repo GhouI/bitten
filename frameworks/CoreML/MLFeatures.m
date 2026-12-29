@@ -110,6 +110,13 @@ static size_t width_of(MLMultiArrayDataType type) { return (size_t)(type & 0xfff
 - (NSNumber *)objectForKeyedSubscript:(NSArray<NSNumber *> *)key { return [self _numberAt:[self _atKey:key]]; }
 - (void)setObject:(NSNumber *)n atIndexedSubscript:(NSInteger)index { [self _set:n at:[self _atPosition:index]]; }
 - (void)setObject:(NSNumber *)n forKeyedSubscript:(NSArray<NSNumber *> *)key { [self _set:n at:[self _atKey:key]]; }
+- (BOOL)isEqual:(id)other {
+    if (![other isKindOfClass:[MLMultiArray class]] || ![[other shape] isEqual:_shape] || [other dataType] != _dataType) return NO;
+    for (NSInteger i = 0; i < _count; i++)
+        if (![self[i] isEqual:other[i]]) return NO;
+    return YES;
+}
+- (NSUInteger)hash { return _shape.hash; }
 @end
 
 @implementation MLFeatureValue {
@@ -125,7 +132,7 @@ static size_t width_of(MLMultiArrayDataType type) { return (size_t)(type & 0xfff
 + (instancetype)featureValueWithDouble:(double)value { return [self _type:MLFeatureTypeDouble value:@(value)]; }
 + (instancetype)featureValueWithString:(NSString *)value { return [self _type:MLFeatureTypeString value:[value copy]]; }
 + (instancetype)featureValueWithMultiArray:(MLMultiArray *)value { return [self _type:MLFeatureTypeMultiArray value:value]; }
-+ (instancetype)featureValueWithPixelBuffer:(CFTypeRef)value { return [self _type:MLFeatureTypeImage value:(__bridge id)value]; }
++ (instancetype)featureValueWithPixelBuffer:(CVPixelBufferRef)value { return [self _type:MLFeatureTypeImage value:(__bridge id)value]; }
 + (instancetype)undefinedFeatureValueWithType:(MLFeatureType)type { return [self _type:type value:nil]; }
 + (instancetype)featureValueWithDictionary:(NSDictionary *)value error:(NSError **)error {
     /* keys of one kind, integers or strings */
@@ -145,12 +152,9 @@ static size_t width_of(MLMultiArrayDataType type) { return (size_t)(type & 0xfff
 - (NSString *)stringValue { return [self _valueOf:MLFeatureTypeString] ?: @""; }
 - (MLMultiArray *)multiArrayValue { return [self _valueOf:MLFeatureTypeMultiArray]; }
 - (NSDictionary *)dictionaryValue { return [self _valueOf:MLFeatureTypeDictionary] ?: @{}; }
-- (CFTypeRef)imageBufferValue { return (__bridge CFTypeRef)[self _valueOf:MLFeatureTypeImage]; }
+- (CVPixelBufferRef)imageBufferValue { return (__bridge CVPixelBufferRef)[self _valueOf:MLFeatureTypeImage]; }
 - (id)copyWithZone:(NSZone *)zone { return self; }
-- (BOOL)isEqual:(id)other {
-    if (![other isKindOfClass:[MLFeatureValue class]]) return NO;
-    MLFeatureValue *v = other;
-    return v->_type == _type && (v->_value == _value || [v->_value isEqual:_value]);
-}
+- (BOOL)isEqualToFeatureValue:(MLFeatureValue *)v { return v->_type == _type && (v->_value == _value || [v->_value isEqual:_value]); }
+- (BOOL)isEqual:(id)other { return [other isKindOfClass:[MLFeatureValue class]] && [self isEqualToFeatureValue:other]; }
 - (NSUInteger)hash { return [_value hash] ^ (NSUInteger)_type; }
 @end

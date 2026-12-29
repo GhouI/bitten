@@ -271,6 +271,19 @@ listed in `hostlib.c` and never bound, so a program that needs one is told its
 name instead of being handed the wrong layout. A host without the library
 costs the program that library, not its start.
 
+### Devices and services that are not here say so as a Mac does
+
+Programs look for Bluetooth, game controllers, cameras, smart cards, passkeys,
+Vision's models and the like. Each of these frameworks has its real classes,
+and answers what macOS answers on a Mac without the thing: a manager tells its
+delegate that it is unsupported, a browser ends its search with nothing found,
+a request fails with the framework's own error. None pretends to have looked:
+a barcode request fails rather than finding no codes. What is only data
+(haptic patterns, CoreML's arrays, a controller a program makes itself, MIDI
+event lists) works in full. Disks and accounts are the host's own, read from
+`/sys`, `/proc` and the C library; Kerberos is the host's MIT library, behind
+wrappers because macOS packs its structures to two bytes.
+
 ### PDF files are read, drawn and written by our own code
 CoreGraphics draws PDF pages with the same paths, glyphs, images and layers
 as anything else, so `pdf_draw.c` turns a page's operators into them. The

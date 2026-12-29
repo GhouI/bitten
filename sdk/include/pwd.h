@@ -17,6 +17,8 @@ struct passwd {
 __BEGIN_DECLS
 struct passwd *getpwuid(uid_t);
 struct passwd *getpwnam(const char *);
+struct passwd *getpwent(void);
+void setpwent(void), endpwent(void);
 int getpwuid_r(uid_t, struct passwd *, char *, size_t, struct passwd **);
 int getpwnam_r(const char *, struct passwd *, char *, size_t, struct passwd **);
 __END_DECLS

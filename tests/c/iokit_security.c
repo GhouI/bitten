@@ -35,6 +35,7 @@ io_object_t IOIteratorNext(io_object_t);
 int IOObjectRelease(io_object_t);
 int IORegistryEntryGetChildIterator(io_object_t, const char *, io_object_t *);
 Ref IORegistryEntryCreateCFProperty(io_object_t, Ref, Ref, unsigned int);
+int IORegistryEntryGetPath(io_object_t, const char *, char *);
 io_object_t IORegistryEntryFromPath(unsigned int, const char *);
 Ref IOPSCopyPowerSourcesInfo(void);
 Ref IOPSCopyPowerSourcesList(Ref);
@@ -82,6 +83,8 @@ int main(void) {
     io_object_t pe = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"));
     CHECK(pe != 0);
     CHECK(IORegistryEntryFromPath(kIOMainPortDefault, "IOService:/") == pe);
+    char path[512];
+    CHECK(!IORegistryEntryGetPath(pe, "IOService", path) && !strcmp(path, "IOService:/") && IORegistryEntryGetPath(0, "IOService", path));
     Ref uuid = IORegistryEntryCreateCFProperty(pe, S("IOPlatformUUID"), NULL, 0);
     CHECK(uuid && CFGetTypeID(uuid) == CFStringGetTypeID());
     char buf[64];

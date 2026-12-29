@@ -59,6 +59,8 @@ enum cf_type {
     /* Security's keys, identities, keychains, searches and access lists */
     CF_SEC_KEY, CF_SEC_IDENTITY, CF_SEC_KEYCHAIN, CF_SEC_KEYCHAIN_SEARCH, CF_SEC_IDENTITY_SEARCH, CF_SEC_POLICY_SEARCH,
     CF_SEC_ACL, CF_SEC_TRUSTED_APPLICATION,
+    /* DiskArbitration */
+    CF_DA_SESSION, CF_DA_DISK, CF_DA_DISSENTER,
     CF_TYPE_COUNT
 };
 _Static_assert(CF_TYPE_COUNT <= 128, "CF_TYPE_MAX");

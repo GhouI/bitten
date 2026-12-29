@@ -203,6 +203,12 @@ module LocalAuthentication [system] {
   export *
 }
 
+// The Objective-C class, for the Swift structure of the same name to bridge to.
+module UTTypeObjC [system] {
+  header "UniformTypeIdentifiers/UTTypeObjC.h"
+  export *
+}
+
 module Security [system] {
   header "Security/SecProtocolObject.h"
   header "Security/SecProtocolTypes.h"

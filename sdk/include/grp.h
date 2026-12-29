@@ -11,6 +11,8 @@ struct group {
 __BEGIN_DECLS
 struct group *getgrgid(gid_t);
 struct group *getgrnam(const char *);
+struct group *getgrent(void);
+void setgrent(void), endgrent(void);
 int getgrgid_r(gid_t, struct group *, char *, size_t, struct group **);
 int getgrnam_r(const char *, struct group *, char *, size_t, struct group **);
 __END_DECLS

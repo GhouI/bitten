@@ -104,6 +104,7 @@ static const char *type_name(CFTypeID type) {
         [CF_READ_STREAM] = "CFReadStream", [CF_URL_ENUMERATOR] = "CFURLEnumerator", [CF_BAG] = "CFBag",
         [CF_SC_REACHABILITY] = "SCNetworkReachability", [CF_SC_STORE] = "SCDynamicStore", [CF_NW_OBJECT] = "OS_nw_object", [CF_HISHAPE] = "HIShape",
         [CF_PASTEBOARD] = "Pasteboard",
+        [CF_DA_SESSION] = "DASession", [CF_DA_DISK] = "DADisk", [CF_DA_DISSENTER] = "DADissenter",
         [CF_CG_PDF_DOCUMENT] = "CGPDFDocument", [CF_CG_PDF_PAGE] = "CGPDFPage",
         [CF_CG_LAYER] = "CGLayer", [CF_MACH_PORT] = "CFMachPort",
         [CF_AX_ELEMENT] = "AXUIElement", [CF_AX_VALUE] = "AXValue", [CF_AX_MARKER] = "AXTextMarker", [CF_AX_MARKER_RANGE] = "AXTextMarkerRange", [CF_AX_OBSERVER] = "AXObserver", [CF_HOST] = "CFHost",

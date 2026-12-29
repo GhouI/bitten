@@ -166,7 +166,8 @@ $(APPKIT): $(APPKIT_OBJS) $(FOUNDATION) | $(BUILD)/sdk/libSystem.tbd
 # (frameworks/QuartzCore/swift) is with the Swift libraries above Foundation.
 # MEDIA_FWS are the ones tests/media links.
 MEDIA_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLook QuickLookUI QuickLookThumbnailing Quartz MediaPlayer AVFoundation StoreKit JavaScriptCore ScriptingBridge \
-             CoreAudioKit CoreML Vision CoreWLAN
+             CoreAudioKit CoreML Vision CoreWLAN OpenDirectory CryptoTokenKit ServiceManagement CoreBluetooth CoreHaptics GameController \
+             ImageCaptureCore IOBluetooth AuthenticationServices SafariServices
 # SERVICE_FWS are the ones tests/services links.
 SERVICE_FWS := LocalAuthentication SecurityInterface
 OBJC_FWS := UserNotifications Metal QuartzCore $(MEDIA_FWS) $(SERVICE_FWS)
@@ -528,12 +529,12 @@ SWIFT_FW_MACOS_Network := 14.0
 # SwiftUI uses CGFloat, which moved into the CoreFoundation overlay in
 # macOS 14 (the target application's own deployment target).
 SWIFT_FW_MACOS_SwiftUI := 14.0
+SWIFT_FW_MACOS_VisionKit := 14.0
 # AppIntents uses LocalizedStringResource and UTType (macOS 13 and up).
 SWIFT_FW_MACOS_AppIntents := 14.0
 SWIFT_FW_MACOS_Charts := 14.0
 # CryptoKit's Secure Enclave keys take an LAContext.
 SWIFT_FW_EXTRA_CryptoKit = $(call objc_fw_lib,LocalAuthentication)
-SWIFT_FW_MACOS_VisionKit := 14.0
 # Libraries besides frameworks a Swift framework links (the late Swift ones).
 SWIFT_FW_EXTRA_AppIntents = $(call late_swift_lib,UniformTypeIdentifiers)
 swift_fw_macos  = $(or $(SWIFT_FW_MACOS_$(1)),11.0)
@@ -576,7 +577,7 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 # A test can name a later deployment target: symbols that moved between
 # dylibs (errno into _errno, the signal constants into _signal, both in
 # macOS 14) are hidden from older targets by $ld$hide directives.
-SWLIB_MACOS_14 := appintents attrbehaviour attributed calendar charts \
+SWLIB_MACOS_14 := visionkit appintents attrbehaviour attributed calendar charts \
                   coregraphics darwin formatstyle formatters listformatter \
                   livetext localized locbehaviour network obsbehaviour packs photosui \
                   regressions swiftui swiftuigaps swiftuimore swiftuireg uttype \
@@ -608,6 +609,7 @@ SWLIB_LIBS_swiftui := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuigaps := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuimore := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuireg := $(SWLIB_SWIFTUI)
+SWLIB_LIBS_visionkit := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,VisionKit) $(LIBCONCURRENCY)
 SWLIB_LIBS_uttype := $(FOUNDATION) $(call late_swift_lib,UniformTypeIdentifiers)
 SWLIB_LIBS_webkit := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call objc_fw_lib,WebKit) $(call late_swift_lib,WebKit) $(LIBCONCURRENCY)
 swlib_libs = $(if $(filter $(1),$(SWLIB_BELOW_FOUNDATION)),,$(or $(SWLIB_LIBS_$(1)),$(FOUNDATION) $(FOUNDATION_COMBINE)))
