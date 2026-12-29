@@ -290,14 +290,17 @@ here and from the same tables of the standard. FFmpeg's libraries on the host
 would have covered more formats at once, but with licences of their own and
 versions that differ between distributions, and the program would lose its
 sound where they are missing. As on macOS there is one decoder, which
-AudioConverter has, and AVFoundation reads files through it.
+AudioConverter has. Files are found their way around in one place too,
+`coreaudio/sound_file.c`, below AudioFile; ExtAudioFile decodes on top of
+that, and AVFoundation reads files through both.
 
 - What is not decoded fully is not opened: HE-AAC that says so, frames of 960
   samples, coupling channels, channels described by a program config element.
   HE-AAC that does not say so plays without its upper half, as in any LC
   decoder.
-- A file with a video track is refused as a whole, though its sound could be
-  read: there would be no picture, and a player would not say so.
+- AVFoundation refuses a file with a video track as a whole: there would be no
+  picture, and a player would not say so. AudioFile, which is asked for the
+  sound alone, reads it.
 
 ### PDF files are read, drawn and written by our own code
 CoreGraphics draws PDF pages with the same paths, glyphs, images and layers

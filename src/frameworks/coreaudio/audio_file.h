@@ -1,0 +1,20 @@
+/* AudioFile (audio_file.c), for ExtAudioFile. */
+#ifndef BITTEN_AUDIO_FILE_H
+#define BITTEN_AUDIO_FILE_H
+#include "coreaudio.h"
+
+struct audio_file;
+struct ca_packet { int64_t start; uint32_t frames, bytes; };
+/* A property of our own, for AVFoundation: whether there is a track of
+ * pictures beside the sound. */
+enum { SoundHasPictures = FOURCC('v', 'i', 'd', 'e') };
+int32_t d_AudioFileOpenURL(const void *url, int8_t permissions, uint32_t hint, struct audio_file **out);
+int32_t d_AudioFileClose(struct audio_file *f);
+int32_t d_AudioFileReadPacketData(struct audio_file *f, Boolean cache, uint32_t *bytes, struct ca_packet *descriptions, int64_t first, uint32_t *packets, void *to);
+int32_t d_AudioFileGetPropertyInfo(struct audio_file *f, uint32_t id, uint32_t *size, uint32_t *writable);
+int32_t d_AudioFileGetProperty(struct audio_file *f, uint32_t id, uint32_t *size, void *out);
+
+/* converter.c: frames of the input still to come that are left out. */
+struct converter;
+void ca_converter_skip(struct converter *c, uint32_t frames);
+#endif

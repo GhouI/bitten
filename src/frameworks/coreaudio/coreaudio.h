@@ -2,6 +2,8 @@
  * audio_format.c, audio_unit.c, audio_queue.c and system_sound.c. */
 #ifndef BITTEN_COREAUDIO_H
 #define BITTEN_COREAUDIO_H
+#include <stdbool.h>
+
 #include "../corefoundation/cf.h"
 
 enum {
@@ -23,6 +25,7 @@ enum {
     kAudioFormatLinearPCM       = FOURCC('l', 'p', 'c', 'm'),
     kAudioFormatFlagIsFloat     = 1u << 0,
     kAudioFormatFlagIsSignedInt = 1u << 2,
+    kAudioFormatFlagIsPacked    = 1u << 3,
     kAudioFormatFlagIsNonInterleaved = 1u << 5,
 
     kAudioUnitProperty_StreamFormat      = 8,

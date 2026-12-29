@@ -8738,14 +8738,41 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   with WAVE. There is still no AudioFile, ExtAudioFile, AVAudioFile or
   AVAudioPlayer; NSSound and system sounds are silent.
 
+## 2026-12-29: AudioFile and ExtAudioFile (PR: audio-files)
+
+- AudioFile reads WAVE files, AAC-LC in MPEG-4 and QuickTime files, and ADTS
+  streams, from a URL or through the program's own functions: packets with
+  their descriptions, bytes, and the properties of the format, cookie, channel
+  layout, packet table, sizes, duration and places in the file. What it is told
+  the type is does not matter; the file says. `AudioFileGetGlobalInfo` names
+  the types there are.
+- ExtAudioFile reads any of them from any frame, in the file's own format as it
+  is, or in another: sample type, order in memory, channels by a layout's
+  names, and rate. Positions are the file's frames without the encoder's
+  silence. A damaged packet is an error after the sound before it, until the
+  next seek.
+- AVFoundation's own readers of these files are gone; it goes through the same
+  ones. The packets a converter's caller seeks past are left out before the
+  rate changes (`ca_converter_skip`), so a seek lands on the frame asked for.
+- Sound at any place in a file is the same to the bit as when it is read from
+  the start. Whole files, with one to six channels, match ffmpeg's decoder to
+  136 dB. 100,000 damaged files read under sanitizers without a fault.
+- Test: `tests/media/audio_file`; `tests/media/aac_files.h` has what makes the
+  files, which was in `avfoundation_aac`.
+- Known: files are not written (`AudioFileCreateWithURL`, `ExtAudioFileWrite`
+  and the like are missing). No AIFF, CAF, MP3 or RF64; the information
+  dictionary has the duration alone; of several sound tracks the first. When
+  the last packets are fewer than asked for they come without an error, and
+  the end of the file is the error of the read after them. Apple's
+  documentation can be read either way, and this was not compared with a Mac.
+
 ## 2026-12-29: URL requests can be archived (PR: request-coding)
 
 - HandBrake ended when it checked for updates by itself: its copy of Sparkle
   hands an NSMutableURLRequest to a downloader service, and requests did not
   conform to NSCoding. NSURLRequest and NSMutableURLRequest now conform to
   NSSecureCoding. All they hold is kept, NSURLProtocol's properties too, in
-  keyed archives, NSArchiver's and distributed objects', and over
-  NSXPCConnection.
+  keyed archives and NSArchiver's, and over NSXPCConnection.
 - The update window then wanted more of the legacy WebView: WebPreferences'
   `autosaves`, `loadsImagesAutomatically`, `allowsAnimatedImages`,
   `allowsAnimatedImageLooping`, `userStyleSheetEnabled` and

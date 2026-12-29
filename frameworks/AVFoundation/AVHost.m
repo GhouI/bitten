@@ -1,4 +1,4 @@
-/* Audio units, conversion and WAVE files for the rest of AVFoundation. */
+/* Audio units and conversion for the rest of AVFoundation. */
 #import "AVHost.h"
 #include <stdlib.h>
 #include <string.h>
@@ -117,67 +117,3 @@ CMSampleBufferRef BNConvertSamples(AudioConverterRef converter, CMSampleBufferRe
     free(in);
     return made;
 }
-
-/* ---- WAVE files ----------------------------------------------------------------- */
-
-static uint32_t little(const uint8_t *p, int bytes) {
-    uint32_t n = 0;
-    while (bytes--) n = n << 8 | p[bytes];
-    return n;
-}
-@implementation BNSoundFile {
-    NSData *_file;
-    size_t _start;
-}
-+ (BNSoundFile *)soundFileWithURL:(NSURL *)URL {
-    NSData *file = URL.isFileURL ? [NSData dataWithContentsOfURL:URL options:NSDataReadingMappedIfSafe error:NULL] : nil;
-    if (!file.length) return nil;
-    return [[BNSoundFile alloc] initWithFile:file] ?: [[BNCodedFile alloc] initWithFile:file];
-}
-- (instancetype)initWithFile:(NSData *)file {
-    if (!(self = [super init])) return nil;
-    const uint8_t *p = file.bytes;
-    size_t size = file.length, at = 12, length = 0;
-    if (size < 12 || memcmp(p, "RIFF", 4) || memcmp(p + 8, "WAVE", 4)) return nil;
-    while (at + 8 <= size && !_start) {
-        size_t n = little(p + at + 4, 4), room = size - at - 8;
-        const uint8_t *chunk = p + at + 8;
-        if (!memcmp(p + at, "data", 4)) {
-            _start = at + 8;
-            length = n < room ? n : room; /* one that was never finished says more than there is */
-        } else if (n > room) return nil;
-        else if (!memcmp(p + at, "fmt ", 4) && n >= 16) {
-            enum { INTEGER = 1, FLOAT = 3, EXTENSIBLE = 0xfffe };
-            uint32_t kind = little(chunk, 2), channels = little(chunk + 2, 2), frame = little(chunk + 12, 2), bits = little(chunk + 14, 2);
-            if (kind == EXTENSIBLE && n >= 26) kind = little(chunk + 24, 2);
-            if ((kind != INTEGER && kind != FLOAT) || !channels || bits % 8 || !bits || frame != channels * bits / 8) return nil;
-            if (kind == FLOAT ? bits != 32 && bits != 64 : bits > 32) return nil;
-            UInt32 flags = kAudioFormatFlagIsPacked | (kind == FLOAT ? kAudioFormatFlagIsFloat : bits > 8 ? kAudioFormatFlagIsSignedInteger : 0);
-            _format = (AudioStreamBasicDescription){little(chunk + 4, 4), kAudioFormatLinearPCM, flags, frame, 1, frame, channels, bits, 0};
-        }
-        at += 8 + n + (n & 1);
-    }
-    if (!_start || _format.mSampleRate < 1) return nil;
-    _file = file;
-    _frames = (int64_t)(length / _format.mBytesPerFrame);
-    _bytes = _frames * _format.mBytesPerFrame;
-    _duration = CMTimeMake(_frames, (int32_t)_format.mSampleRate);
-    return CMAudioFormatDescriptionCreate(NULL, &_format, 0, NULL, 0, NULL, NULL, &_formatDescription) ? nil : self;
-}
-- (void)dealloc {
-    if (_formatDescription) CFRelease(_formatDescription);
-}
-- (AudioStreamBasicDescription)plainFormat { return _format; }
-- (CMSampleBufferRef)newSamplesFrom:(int64_t)first count:(int64_t)count {
-    if (first < 0 || first >= _frames || count < 1) return NULL;
-    if (count > _frames - first) count = _frames - first;
-    CMBlockBufferRef block = NULL;
-    CMSampleBufferRef made = NULL;
-    size_t bytes = (size_t)count * _format.mBytesPerFrame;
-    if (CMBlockBufferCreateWithMemoryBlock(NULL, NULL, bytes, NULL, NULL, 0, bytes, kCMBlockBufferAssureMemoryNowFlag, &block)) return NULL;
-    CMBlockBufferReplaceDataBytes((const uint8_t *)_file.bytes + _start + (size_t)first * _format.mBytesPerFrame, block, 0, bytes);
-    CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, block, _formatDescription, count, CMTimeMake(first, (int32_t)_format.mSampleRate), NULL, &made);
-    CFRelease(block);
-    return made;
-}
-@end
