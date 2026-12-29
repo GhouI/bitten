@@ -78,8 +78,8 @@ static int32_t finish_movie(struct audio_file *f) {
     int32_t status = put_tables(f, &size), again = status;
     if (status == MemFull) return status;
     if (status) {
-        while (s->packets && s->start + s->bytes + size > f->reached) s->bytes -= s->places[--s->packets].bytes;
-        f->tail = 0;
+        for (; s->packets && s->start + s->bytes + size > f->reached; f->tail -= AAC_FRAMES) s->bytes -= s->places[--s->packets].bytes;
+        if (f->tail < 0) f->tail = 0;
         count_frames(f);
         again = put_tables(f, &size);
     }
@@ -370,6 +370,13 @@ static int32_t set_table(struct audio_file *f, const struct packet_table *t) {
     count_frames(f);
     return 0;
 }
+static int32_t set_delay(struct audio_file *f, int64_t frames) {
+    if (!f->movie) return UnsupportedProperty;
+    if (frames < 0) return ParamError;
+    f->sound.delay = frames;
+    f->unsaid = true;
+    return f->deferred ? 0 : say_sizes(f);
+}
 
 /* ---- reading ------------------------------------------------------------------------- */
 
@@ -593,6 +600,7 @@ DX_FN(AudioFileGetProperty);
 int32_t d_AudioFileSetProperty(struct audio_file *f, uint32_t id, uint32_t size, const void *data) {
     uint32_t number;
     double seconds;
+    int64_t frames;
     struct packet_table table;
     if (!f || !data) return ParamError;
     if (id != FOURCC('u', 'a', 't', 'k') && !f->source.write) return NoPermission;
@@ -604,6 +612,11 @@ int32_t d_AudioFileSetProperty(struct audio_file *f, uint32_t id, uint32_t size,
         if (status) return status;
         f->unsaid = true;
         return f->deferred ? 0 : say_sizes(f);
+    }
+    if (id == SoundDelay) {
+        if (size != sizeof frames) return BadSize;
+        memcpy(&frames, data, sizeof frames);
+        return set_delay(f, frames);
     }
     if (id == FOURCC('r', 's', 'r', 'v')) return size == sizeof seconds ? 0 : BadSize; /* tables that PCM does not have, and that go after the sound of the others */
     if (id != FOURCC('u', 'a', 't', 'k') && id != FOURCC('d', 's', 'z', 'u')) return UnsupportedProperty;

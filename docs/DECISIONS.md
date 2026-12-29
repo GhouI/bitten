@@ -320,12 +320,20 @@ the last packets give their room to the tables, since the rest is worth nothing
 without them, and closing says so with an error.
 
 `AVAssetWriter` gives such a file its sounds at their times. An edit list could
-say where there is nothing, but many readers, ours too, take one edit only, so
-gaps are encoded as silence. Times that are only rounded, or a little late in a
+say where there is nothing, but many readers, ours too, take one stretch of
+sound only, so gaps are encoded as silence. Times that are only rounded, or a little late in a
 recording, would make clicks: up to a tick of their scale, or a tenth of a
 second where the input expects its data in real time, they are not taken for
 gaps. The distance is reckoned from the session's start, so it cannot add up.
 WAVE files are written as before, one sample after another.
+
+Packets that are passed through have nothing to encode silence with, and cannot
+be cut. All of them go into the file, and its edit says what is heard: from the
+session's start to its end, without what is trimmed, after an empty edit if the
+sound starts later. What one stretch of sound cannot say is an error: a gap,
+packets that overlap, or trimmed frames in the middle. The packets before it
+stay as a file. Filling the gap would put packets there that nobody gave, and
+closing it would move all that follows.
 
 ### PDF files are read, drawn and written by our own code
 CoreGraphics draws PDF pages with the same paths, glyphs, images and layers

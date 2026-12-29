@@ -1,5 +1,6 @@
 /* Tracks, and reading and writing them. What can be written is linear PCM in
- * WAVE files and AAC-LC in .m4a files; there are no video codecs. */
+ * WAVE files and AAC-LC in .m4a and .mp4 files, encoded or as it is appended;
+ * there are no video codecs. */
 #import <CoreMedia/CoreMedia.h>
 #import <Foundation/Foundation.h>
 

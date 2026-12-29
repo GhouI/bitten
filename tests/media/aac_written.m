@@ -365,6 +365,24 @@ static void raw(void) {
         packets_are(&h, packets, count, PRIMING, FRAMES);
     }
 
+    /* What is not to be heard at the end stays so when the last packets have made room. */
+    const AudioFilePacketTableInfo most = {5000, PRIMING, (int32_t)(all - 5000 - PRIMING)};
+    AudioStreamPacketDescription each[64];
+    NSMutableData *together = [NSMutableData data];
+    for (NSUInteger i = 0; i < packets.count; i++) {
+        each[i] = (AudioStreamPacketDescription){(int64_t)together.length, 0, (UInt32)packets[i].length};
+        [together appendData:packets[i]];
+    }
+    struct held full = {memory.mutableBytes, 0, PAGE + (int64_t)together.length + 100, NO};
+    AudioFileID cut;
+    UInt32 those = (UInt32)count;
+    int64_t left = 0;
+    CHECK(!AudioFileInitializeWithCallbacks(&full, lend, take, size_of, set_size, 'm4af', &f, 0, &cut));
+    CHECK(!AudioFileWritePackets(cut, false, (UInt32)together.length, each, 0, &those, together.bytes) && those == count);
+    CHECK(!AudioFileSetProperty(cut, kAudioFilePropertyPacketTableInfo, sizeof most, &most) && AudioFileClose(cut) == -1234);
+    CHECK(!AudioFileOpenWithCallbacks(&full, lend, NULL, size_of, NULL, 0, &cut) && !GET(cut, kAudioFilePropertyAudioDataPacketCount, left) && !AudioFileClose(cut) && left < count);
+    packets_are(&full, packets, left, PRIMING, 5000);
+
     /* Refused, and the file goes on. */
     struct held h = {memory.mutableBytes, 0, 1 << 20, NO};
     AudioFileID file;
