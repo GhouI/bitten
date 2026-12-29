@@ -8693,3 +8693,20 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   Property lists and `data:` URLs still read data without its padding.
 - Test: `tests/foundation/base64`.
 - Known: `base64EncodedStringWithOptions:` ignores the line length options.
+
+## 2026-12-29: what an updater asks of the legacy WebView (PR: webview-mime-types)
+
+- VLC ended on its second start once its question about update checks was
+  accepted: `+[WebView MIMETypesShownAsHTML]` was missing, which its copy of
+  Sparkle calls as it opens the update window. That window then sets
+  `preferencesIdentifier`, `standardFontFamily`, `defaultFontSize` and
+  `javaEnabled`, and asks a frame for its `parentFrame`. They were missing too.
+- The MIME types are WebKit's own list for macOS, can be replaced, and are
+  what `canShowMIMETypeAsHTML:` goes by. Loading does not look at them yet.
+- `WebPreferences` with the same identifier are the same object, and the
+  standard ones have none. The legacy WebView draws in their font, Times at 16
+  unless set; it was Helvetica at 13.
+- Test: more of `tests/media/webkit`.
+- Known: release notes at an `https:` address stay behind their spinner, since
+  web views load only HTML strings and files. The media types macOS adds to
+  the list are left out. Preferences are not kept in the user defaults.

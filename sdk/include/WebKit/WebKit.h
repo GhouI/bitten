@@ -158,9 +158,14 @@ extern NSString *const WKWebsiteDataTypeCookies;
 /* ---- the legacy WebView ---- */
 
 @interface WebPreferences : NSObject
-+ (WebPreferences *)standardPreferences;
++ (WebPreferences *)standardPreferences; /* the ones whose identifier is nil */
+/* The preferences in use under this identifier, or new ones. */
 - (instancetype)initWithIdentifier:(nullable NSString *)identifier;
-@property (readonly, copy) NSString *identifier;
+@property (nullable, readonly, copy) NSString *identifier;
+/* The font of text that names none: Times at 16 at first. */
+@property (copy) NSString *standardFontFamily;
+@property int defaultFontSize;
+@property (getter=isJavaEnabled) BOOL javaEnabled; /* does nothing and stays NO, as in WebKit */
 @property (getter=isJavaScriptEnabled) BOOL javaScriptEnabled;
 @property BOOL javaScriptCanOpenWindowsAutomatically;
 @property (getter=arePlugInsEnabled) BOOL plugInsEnabled;
@@ -182,6 +187,7 @@ extern NSString *const WebActionNavigationTypeKey;
 @class WebView;
 @interface WebFrame : NSObject
 @property (readonly, weak) WebView *webView;
+@property (nullable, readonly, strong) WebFrame *parentFrame; /* nil: a view has its main frame only */
 - (void)loadHTMLString:(NSString *)string baseURL:(nullable NSURL *)URL;
 - (void)loadRequest:(NSURLRequest *)request;
 - (void)stopLoading;
@@ -189,10 +195,16 @@ extern NSString *const WebActionNavigationTypeKey;
 @end
 
 @interface WebView : NSView
+/* The MIME types web views take for HTML, for the whole program. A program
+ * adds its own by setting the built-in ones and more. A type ending in "/"
+ * stands for all that begin with it. */
+@property (class, copy) NSArray<NSString *> *MIMETypesShownAsHTML;
++ (BOOL)canShowMIMETypeAsHTML:(nullable NSString *)MIMEType;
 - (instancetype)initWithFrame:(NSRect)frame frameName:(nullable NSString *)frameName groupName:(nullable NSString *)groupName;
 @property (readonly, strong) WebFrame *mainFrame;
 @property (nullable, weak) id frameLoadDelegate, policyDelegate, UIDelegate, resourceLoadDelegate;
 @property (null_resettable, strong) WebPreferences *preferences;
+@property (nullable, copy) NSString *preferencesIdentifier; /* setting it takes the preferences of that name */
 @property BOOL drawsBackground;
 - (void)stopLoading:(nullable id)sender;
 @property (readonly, copy) NSString *_bn_text;

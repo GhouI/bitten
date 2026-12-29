@@ -118,7 +118,7 @@ static NSString *html_title(NSString *html) {
 }
 
 /* Text in a view's bounds from the top, wrapped at words, with CoreText. */
-static void draw_text(NSString *text, NSRect bounds, BOOL flipped, BOOL background) {
+static void draw_text(NSString *text, CTFontRef font, NSRect bounds, BOOL flipped, BOOL background) {
     CGContextRef ctx = [NSGraphicsContext currentContext].CGContext;
     if (!ctx) return;
     if (background) {
@@ -126,7 +126,6 @@ static void draw_text(NSString *text, NSRect bounds, BOOL flipped, BOOL backgrou
         CGContextFillRect(ctx, bounds);
     }
     if (!text.length) return;
-    CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)@"Helvetica", 13, NULL);
     CGColorRef black = CGColorCreateGenericGray(0.1, 1);
     NSDictionary *attrs = @{(__bridge id)kCTFontAttributeName: (__bridge id)font,
                             (__bridge id)kCTForegroundColorAttributeName: (__bridge id)black};
@@ -171,7 +170,6 @@ static void draw_text(NSString *text, NSRect bounds, BOOL flipped, BOOL backgrou
     }
     CGContextRestoreGState(ctx);
     CGColorRelease(black);
-    CFRelease(font);
 }
 
 static NSError *unsupported(NSURL *url) {
@@ -413,7 +411,11 @@ static NSError *unsupported(NSURL *url) {
              inContentWorld:(WKContentWorld *)world completionHandler:(void (^)(id, NSError *))handler {
     [self evaluateJavaScript:body completionHandler:handler];
 }
-- (void)drawRect:(NSRect)dirty { draw_text(_text, self.bounds, YES, _drawsBackground); }
+- (void)drawRect:(NSRect)dirty {
+    CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)@"Helvetica", 13, NULL);
+    draw_text(_text, font, self.bounds, YES, _drawsBackground);
+    CFRelease(font);
+}
 @end
 
 /* ---- the legacy WebView ---- */
@@ -422,17 +424,32 @@ static NSError *unsupported(NSURL *url) {
 + (WebPreferences *)standardPreferences {
     static WebPreferences *p;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ p = [[WebPreferences alloc] initWithIdentifier:@"WebPreferences"]; });
+    dispatch_once(&once, ^{ p = [[WebPreferences alloc] initWithBNIdentifier:nil]; });
     return p;
 }
-- (instancetype)initWithIdentifier:(NSString *)identifier {
+- (instancetype)initWithBNIdentifier:(NSString *)identifier {
     if ((self = [super init])) {
-        _identifier = [identifier copy] ?: @"";
+        _identifier = [identifier copy];
         _javaScriptEnabled = YES;
+        _standardFontFamily = @"Times";
+        _defaultFontSize = 16;
     }
     return self;
 }
-- (instancetype)init { return [self initWithIdentifier:nil]; }
+- (instancetype)initWithIdentifier:(NSString *)identifier {
+    if (!identifier) return [WebPreferences standardPreferences];
+    static NSMapTable<NSString *, WebPreferences *> *inUse;
+    @synchronized([WebPreferences class]) {
+        if (!inUse) inUse = [NSMapTable strongToWeakObjectsMapTable];
+        WebPreferences *known = [inUse objectForKey:identifier];
+        if (known) return known;
+        if ((self = [self initWithBNIdentifier:identifier])) [inUse setObject:self forKey:_identifier];
+    }
+    return self;
+}
+- (instancetype)init { return [self initWithIdentifier:[NSUUID UUID].UUIDString]; }
+- (BOOL)isJavaEnabled { return NO; }
+- (void)setJavaEnabled:(BOOL)enabled {}
 @end
 
 @interface WebFrame ()
@@ -454,7 +471,25 @@ static NSError *unsupported(NSURL *url) {
 }
 - (void)stopLoading {}
 - (void)reload {}
+- (WebFrame *)parentFrame { return nil; }
 @end
+
+/* WebKit's own list on macOS, less the media types it takes from AVFoundation:
+ * a view here plays none. */
+static NSOrderedSet<NSString *> *html_types;
+static NSOrderedSet<NSString *> *types_shown_as_html(void) {
+    if (!html_types)
+        html_types = [NSOrderedSet orderedSetWithArray:@[
+            @"text/html", @"text/xml", @"text/xsl", @"text/plain", @"text/", @"application/xml",
+            @"application/xhtml+xml", @"application/vnd.wap.xhtml+xml", @"application/rss+xml",
+            @"application/atom+xml", @"application/json", @"image/svg+xml", @"multipart/x-mixed-replace",
+            @"application/x-webarchive", @"application/ecmascript", @"application/javascript",
+            @"application/x-ecmascript", @"application/x-javascript", @"text/ecmascript", @"text/javascript",
+            @"text/javascript1.0", @"text/javascript1.1", @"text/javascript1.2", @"text/javascript1.3",
+            @"text/javascript1.4", @"text/javascript1.5", @"text/jscript", @"text/livescript",
+            @"text/x-ecmascript", @"text/x-javascript"]];
+    return html_types;
+}
 
 @implementation WebView {
     WebFrame *_frame;
@@ -463,6 +498,17 @@ static NSError *unsupported(NSURL *url) {
 }
 @synthesize frameLoadDelegate = _frameLoadDelegate, policyDelegate = _policyDelegate, UIDelegate = _UIDelegate,
             resourceLoadDelegate = _resourceLoadDelegate, drawsBackground = _drawsBackground;
++ (NSArray<NSString *> *)MIMETypesShownAsHTML { return types_shown_as_html().array; }
++ (void)setMIMETypesShownAsHTML:(NSArray<NSString *> *)types {
+    html_types = [NSOrderedSet orderedSetWithArray:types ?: @[]];
+}
++ (BOOL)canShowMIMETypeAsHTML:(NSString *)type {
+    if (!type) return NO;
+    NSOrderedSet *shown = types_shown_as_html();
+    if ([shown containsObject:type]) return YES;
+    NSRange slash = [type rangeOfString:@"/"];
+    return slash.location != NSNotFound && [shown containsObject:[type substringToIndex:NSMaxRange(slash)]];
+}
 - (instancetype)initWithFrame:(NSRect)frame frameName:(NSString *)frameName groupName:(NSString *)groupName {
     if ((self = [super initWithFrame:frame])) {
         _frame = [WebFrame new];
@@ -475,7 +521,14 @@ static NSError *unsupported(NSURL *url) {
 - (instancetype)initWithFrame:(NSRect)frame { return [self initWithFrame:frame frameName:nil groupName:nil]; }
 - (WebFrame *)mainFrame { return _frame; }
 - (WebPreferences *)preferences { return _prefs ?: [WebPreferences standardPreferences]; }
-- (void)setPreferences:(WebPreferences *)p { _prefs = p; }
+- (void)setPreferences:(WebPreferences *)p {
+    _prefs = p;
+    [self setNeedsDisplay:YES];
+}
+- (NSString *)preferencesIdentifier { return self.preferences.identifier; }
+- (void)setPreferencesIdentifier:(NSString *)identifier {
+    self.preferences = [[WebPreferences alloc] initWithIdentifier:identifier];
+}
 - (NSString *)_bn_text { return _text; }
 - (void)_setDrawsBackground:(BOOL)d { _drawsBackground = d; }
 - (BOOL)isFlipped { return YES; }
@@ -501,5 +554,13 @@ static NSError *unsupported(NSURL *url) {
             ((void (*)(id, SEL, id, id, id))[d methodForSelector:sel])(d, sel, self, e, frame);
     });
 }
-- (void)drawRect:(NSRect)dirty { draw_text(_text, self.bounds, YES, _drawsBackground); }
+- (void)drawRect:(NSRect)dirty {
+    WebPreferences *prefs = self.preferences;
+    CGFloat size = prefs.defaultFontSize;
+    /* CSS's names for the system's font */
+    CTFontRef font = [prefs.standardFontFamily hasPrefix:@"-apple-system"] ? CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, NULL)
+                     : CTFontCreateWithName((__bridge CFStringRef)prefs.standardFontFamily, size, NULL);
+    draw_text(_text, font, self.bounds, YES, _drawsBackground);
+    CFRelease(font);
+}
 @end

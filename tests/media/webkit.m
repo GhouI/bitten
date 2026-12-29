@@ -25,8 +25,26 @@ static BOOL spin(BOOL (^done)(void)) {
 @property int loaded;
 @end
 @implementation Legacy
-- (void)webView:(WebView *)v didFinishLoadForFrame:(WebFrame *)f { self.loaded++; }
+- (void)webView:(WebView *)v didFinishLoadForFrame:(WebFrame *)f {
+    if (!f.parentFrame) self.loaded++;
+}
 @end
+
+static int ink_of(NSView *view) {
+    int w = (int)view.bounds.size.width, h = (int)view.bounds.size.height, ink = 0;
+    uint8_t *px = calloc((size_t)(w * h), 4);
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGContextRef cg = CGBitmapContextCreate(px, (size_t)w, (size_t)h, 8, (size_t)w * 4, rgb, kCGImageAlphaPremultipliedLast);
+    CGContextTranslateCTM(cg, 0, h);
+    CGContextScaleCTM(cg, 1, -1);
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:cg flipped:YES]];
+    [view drawRect:view.bounds];
+    for (int i = 0; i < w * h; i++) if (px[i * 4] < 128) ink++;
+    CGContextRelease(cg);
+    CGColorSpaceRelease(rgb);
+    free(px);
+    return ink;
+}
 
 int main(void) {
     @autoreleasepool {
@@ -98,6 +116,60 @@ int main(void) {
         CHECK([old._bn_text isEqualToString:@"Hello\nthere"]);
         CHECK(spin(^{ return (BOOL)(legacy.loaded == 1); }));
         [old stopLoading:nil];
+
+        /* preferences, shared by identifier */
+        WebPreferences *standard = WebPreferences.standardPreferences;
+        CHECK(!standard.identifier && [[WebPreferences alloc] initWithIdentifier:nil] == standard);
+        CHECK([standard.standardFontFamily isEqualToString:@"Times"] && standard.defaultFontSize == 16);
+        WebView *notes = [[WebView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+        CHECK(notes.preferences == standard && !notes.preferencesIdentifier);
+        notes.preferencesIdentifier = @"org.example.updater";
+        WebPreferences *own = notes.preferences;
+        CHECK(own != standard && [own.identifier isEqualToString:@"org.example.updater"]);
+        CHECK([notes.preferencesIdentifier isEqualToString:@"org.example.updater"]);
+        CHECK([[WebPreferences alloc] initWithIdentifier:@"org.example.updater"] == own);
+        CHECK([WebPreferences new] != [WebPreferences new]);
+        old.preferencesIdentifier = @"org.example.updater";
+        CHECK(old.preferences == own);
+        own.javaEnabled = YES;
+        CHECK(!own.isJavaEnabled);
+        [notes.mainFrame loadHTMLString:@"<p>Ink ink</p>" baseURL:nil];
+        int plain = ink_of(notes);
+        own.standardFontFamily = @"-apple-system-font";
+        own.defaultFontSize = 40;
+        CHECK([own.standardFontFamily isEqualToString:@"-apple-system-font"] && own.defaultFontSize == 40);
+        CHECK(standard.defaultFontSize == 16);
+        CHECK(plain > 30 && ink_of(notes) > 2 * plain);
+        notes.preferencesIdentifier = nil;
+        CHECK(notes.preferences == standard && ink_of(notes) == plain);
+
+        /* the types a WebView takes for HTML */
+        NSArray<NSString *> *types = WebView.MIMETypesShownAsHTML;
+        for (NSString *type in @[@"text/html", @"text/plain", @"text/xml", @"application/xhtml+xml", @"application/xml",
+                                 @"application/json", @"text/javascript", @"image/svg+xml"])
+            CHECK([types containsObject:type] && [WebView canShowMIMETypeAsHTML:type]);
+        CHECK([NSSet setWithArray:types].count == types.count);
+        CHECK(![types containsObject:@"image/png"] && ![types containsObject:@"application/pdf"]);
+        CHECK([WebView canShowMIMETypeAsHTML:@"text/x-unheard-of"]);
+        CHECK(![WebView canShowMIMETypeAsHTML:@"application/pdf"] && ![WebView canShowMIMETypeAsHTML:@"image/png"]);
+        CHECK(![WebView canShowMIMETypeAsHTML:@"text"] && ![WebView canShowMIMETypeAsHTML:@""]);
+        CHECK(![WebView canShowMIMETypeAsHTML:nil]);
+        /* a program adds its own to the built-in ones, */
+        NSMutableArray *more = [[types arrayByAddingObject:@"application/x-notes"] mutableCopy];
+        CHECK(![WebView canShowMIMETypeAsHTML:@"application/x-notes"]);
+        WebView.MIMETypesShownAsHTML = more;
+        [more addObject:@"application/x-later"];
+        CHECK([WebView.MIMETypesShownAsHTML containsObject:@"application/x-notes"]);
+        CHECK(WebView.MIMETypesShownAsHTML.count == types.count + 1);
+        CHECK([WebView canShowMIMETypeAsHTML:@"application/x-notes"] && [WebView canShowMIMETypeAsHTML:@"text/html"]);
+        /* or replaces them */
+        WebView.MIMETypesShownAsHTML = @[@"text/html", @"application/x-notes", @"text/html"];
+        CHECK(WebView.MIMETypesShownAsHTML.count == 2);
+        CHECK([WebView.MIMETypesShownAsHTML containsObject:@"text/html"]);
+        CHECK([WebView.MIMETypesShownAsHTML containsObject:@"application/x-notes"]);
+        CHECK(![WebView canShowMIMETypeAsHTML:@"text/plain"] && ![WebView canShowMIMETypeAsHTML:@"application/xml"]);
+        WebView.MIMETypesShownAsHTML = types;
+        CHECK([[NSSet setWithArray:WebView.MIMETypesShownAsHTML] isEqualToSet:[NSSet setWithArray:types]]);
 
         CHECK(WKContentWorld.pageWorld == WKContentWorld.pageWorld && WKContentWorld.pageWorld != WKContentWorld.defaultClientWorld);
         CHECK(!WKContentWorld.pageWorld.name && [WKContentWorld worldWithName:@"mine"] == [WKContentWorld worldWithName:@"mine"]);
