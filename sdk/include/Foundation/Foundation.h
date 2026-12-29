@@ -2843,4 +2843,6 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #import <Foundation/NSURLSession.h>
 #import <Foundation/NSURLComponents.h>
 #import <Foundation/NSURLConnection.h>
+#import <Foundation/NSURLProtocol.h>
+#import <Foundation/NSUserNotification.h>
 #endif

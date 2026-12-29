@@ -339,6 +339,7 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_VT_PIXEL_ROTATION, generic, "__NSCFVTPixelRotationSession");
     cf_class(CF_BAG, generic, "__NSCFBag");
     cf_class(CF_SC_STORE, generic, "__NSCFSCDynamicStore");
+    cf_class(CF_SC_REACHABILITY, generic, "__NSCFSCNetworkReachability");
     cf_class(CF_NW_OBJECT, generic, "OS_nw_object");
     cf_class(CF_HISHAPE, generic, "__NSCFHIShape");
     cf_class(CF_FILE_SECURITY, file_security, "__NSCFFileSecurity");
