@@ -106,6 +106,7 @@ static const char *type_name(CFTypeID type) {
         [CF_PASTEBOARD] = "Pasteboard",
         [CF_CG_PDF_DOCUMENT] = "CGPDFDocument", [CF_CG_PDF_PAGE] = "CGPDFPage",
         [CF_CG_LAYER] = "CGLayer", [CF_MACH_PORT] = "CFMachPort",
+        [CF_AX_ELEMENT] = "AXUIElement", [CF_AX_VALUE] = "AXValue", [CF_AX_MARKER] = "AXTextMarker", [CF_AX_MARKER_RANGE] = "AXTextMarkerRange", [CF_AX_OBSERVER] = "AXObserver", [CF_HOST] = "CFHost",
         [CF_CV_PIXEL_BUFFER] = "CVPixelBuffer", [CF_CV_PIXEL_BUFFER_POOL] = "CVPixelBufferPool",
         [CF_CV_METAL_TEXTURE_CACHE] = "CVMetalTextureCache", [CF_CV_METAL_TEXTURE] = "CVMetalTexture",
         [CF_CM_BLOCK_BUFFER] = "CMBlockBuffer", [CF_CM_SAMPLE_BUFFER] = "CMSampleBuffer",

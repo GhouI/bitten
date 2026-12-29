@@ -298,3 +298,19 @@ once its run loop source has been made. `CGWindowListCopyWindowInfo` and
 `CGWindowListCreateImage` (`windowlist.c`) likewise cover the program's own
 windows, as macOS lets a program see those without asking. The screen itself is
 not shown to it: those calls answer as macOS does without that permission.
+
+### Carbon's services work within the program
+There is one program to a session here, so what macOS passes between programs
+reaches the caller's own process and no other:
+- Apple events (`aedesc.c`) are real records and lists. One sent to the
+  program itself runs the C handler it installed; to any other process it is
+  `procNotFound`. NSAppleEventManager keeps its own handlers.
+- Carbon events (`events.c`) are made, queued and handled, but typing and
+  clicking go to NSApplication. The exception is a registered hot key: it
+  fires, and is used up, when typed in one of the program's own windows.
+- Accessibility (`ax.c`, `AppKitAXBridge.m`) answers for the program's own
+  windows and views, and says `kAXErrorCannotComplete` for others.
+- Shared file lists are property lists under the user's Library. Nothing
+  starts the login items at login.
+- Aliases, print settings and page formats are kept as data of our own form.
+  What a Mac wrote is refused, not misread.

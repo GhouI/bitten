@@ -257,6 +257,7 @@ static struct cg_event *through_taps(struct cg_event *e, bool *changed) {
     return e;
 }
 
+bool carbon_hot_key(uint32_t code, uint64_t flags, bool down);   /* carbon/events.c */
 /* An event the display has for AppKit: false when it goes no further. */
 bool cg_event_arrives(struct bitten_display_event *d) {
     if (d->type < EV_MOUSE_DOWN || d->type > EV_KEY_UP) return true;       /* a window's own business */
@@ -267,6 +268,7 @@ bool cg_event_arrives(struct bitten_display_event *d) {
     if (!e) return false;
     remember(e);
     bool goes = !changed || to_display(e, d);
+    if ((e->type == CG_KEY_DOWN || e->type == CG_KEY_UP) && carbon_hot_key((uint32_t)e->integers[CG_FIELD_KEYCODE], e->flags, e->type == CG_KEY_DOWN)) goes = false;
     cg_release(e);
     return goes;
 }
