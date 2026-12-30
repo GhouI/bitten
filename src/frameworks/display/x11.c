@@ -2,7 +2,7 @@
  * $DISPLAY, drawn from the frames AppKit presents, with mouse, scroll and
  * keyboard input sent back as the browser page sends it. Chosen with
  * BITTEN_DISPLAY=x11. libX11 is loaded at run time, so mrun does not need
- * it unless this is used; the decision is in docs/DECISIONS.md.
+ * it unless this is used.
  *
  * Keys are mapped by position (as the page maps KeyboardEvent.code) to Mac
  * virtual key codes; Super is Command, Alt is Option. */

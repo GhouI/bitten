@@ -2,7 +2,7 @@
 
 bitten runs x86-64 macOS programs as Linux processes, including inside
 Docker. [ARCHITECTURE.md](ARCHITECTURE.md) explains how the layers fit
-together; [NEXT.md](NEXT.md) is the handoff for the next change.
+together.
 
 ## What bitten is for
 
@@ -15,7 +15,7 @@ library ([README](../README.md#progress), `tools/library-coverage.py`).
 ## Next large piece: Metal on the graphics card
 
 Metal draws through the host's Vulkan driver where there is a graphics card
-that can ([DECISIONS.md](DECISIONS.md)). What is left:
+that can. What is left:
 
 1. **The rest of compiled libraries.** `tools/metal/air.py` translates the
    shaders of a `.metallib`, but not arrays of textures, argument encoders,
@@ -62,7 +62,7 @@ in-flight fixes are not counted as shipped.
 4. **Reduce the wait for an interactive terminal and check drawing
    fidelity.** Profile the wait for the shell to attach separately from
    painting its first frame. All settings pages opened in the later
-   `b034ee1` check ([LOG.md](LOG.md)); verify that their controls, previews
+   `b034ee1` check; verify that their controls, previews
    and labels actually draw and respond, not just that the page opens.
 
 ## Layers on main
@@ -96,6 +96,5 @@ frame reached the user's window.
   than requiring an explicit `mrun` invocation.
 - arm64-only binaries remain out of scope without a CPU translator.
 
-Each small change gets a branch, a pull request and an entry in
-[LOG.md](LOG.md). Move a support claim when a test or an observed run
+Each small change gets a branch and a pull request. Move a support claim when a test or an observed run
 demonstrates it. Nothing proprietary enters the repository.
