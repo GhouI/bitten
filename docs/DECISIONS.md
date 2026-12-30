@@ -480,6 +480,36 @@ loaded when it is there, like libpulse, and is not a dependency.
 - A program is known by its executable's digest, as unsigned code is on a Mac, so an
   updated one has to ask the user again.
 
+### Scroll bars overlay the content unless the user says otherwise
+Apple's page for `+[NSScroller preferredScrollerStyle]` gives the rule: the
+user's "Show scroll bars" setting decides, and on "Automatically based on
+mouse or trackpad" the pointing devices that are connected do. A Mac with a
+trackpad shows overlay bars, one with a plain mouse legacy bars that take
+their room from the content.
+
+bitten follows the setting (`AppleShowScrollBars`: `Always` is legacy,
+`WhenScrolling` and `Automatic` are overlay), also when it changes while a
+program runs: every scroll view takes the new style, and then
+`NSPreferredScrollerStyleDidChangeNotification` goes out. A program can be
+started with `-AppleShowScrollBars Always` to see its other layout.
+
+Without the setting it is overlay, whatever is plugged in, because:
+
+- The display does not say which device a scroll came from, and with the
+  browser display the pointer may be on another computer.
+- Events say `hasPreciseScrollingDeltas`, as a trackpad's do. Legacy bars
+  would tell the program of another device than its events do.
+- A preview should look the same on every machine, and in CI. A Mac's
+  built-in display comes with a trackpad, so this is what most users see.
+
+The cost: someone who uses a mouse on a Mac sees bars all the time, and a
+layout narrower by 15 points, which here takes the setting to see.
+
+As documented, a scroll view keeps legacy bars when a scroller's class does not
+say it is `compatibleWithOverlayScrollers`; a program that draws its own bars
+has only those. Apple gives no numbers for how long an overlay bar stays (0.7 s
+here), how it fades (0.25 s) or how slim it is: those are ours.
+
 ### Carbon's services work within the program
 There is one program to a session here, so what macOS passes between programs
 reaches the caller's own process and no other:
