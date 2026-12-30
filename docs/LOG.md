@@ -9383,3 +9383,14 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   SwiftUI views are missing. Metal on a graphics card was only run with a software
   driver. The negative sign of a flipped view's backing points is known from
   Flutter's source only. Not compared with a Mac.
+
+## 2026-12-30: AVPlayer starts on a sample and does not repeat itself (PR: sound-start)
+
+- The first sound was taken from the time a moment after the clock had started,
+  so between two samples: everything after it was interpolated, and a busy
+  processor lost the start. It is the time at which the clock starts.
+- The output is given sound 90 ms before it is heard. The renderer allowed 100 ms
+  in both directions, so a speaker that took its first sound quickly made it jump back
+  10 ms later and play a tenth of a second twice. Ahead, the 90 ms now come on top.
+- `check-heard` wants MP3 by AVPlayer exact, as it does by the other players (it
+  allowed 0.02, for half a sample).

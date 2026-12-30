@@ -19,6 +19,7 @@ NAME(AVSampleBufferAudioRendererFlushTimeKey)
 enum { OUTPUT_RATE = 48000 };
 #define ENOUGH 1.0 /* seconds queued that need no more */
 #define ADRIFT 0.1 /* seconds the sound may be off its time before it jumps */
+#define AHEAD 0.09 /* seconds the output takes before they are heard: the buffer in pulse.c */
 #define SHORT 0.001 /* seconds between two chunks that are bridged: silence would click */
 struct chunk { struct chunk *next; double start, rate; UInt32 frames; float samples[]; };
 struct queue {
@@ -68,13 +69,16 @@ static OSStatus play(void *context, UInt32 *flags, const AudioTimeStamp *when, U
     float *to = out->mBuffers[0].mData;
     memset(to, 0, out->mBuffers[0].mDataByteSize);
     pthread_mutex_lock(&q->lock);
-    if (q->starts && q->timebase) CMTimebaseSetRate(q->timebase, q->starts);
+    if (q->starts && q->timebase) { /* from the first frame, however long it takes until the clock is read below */
+        q->at = CMTimeGetSeconds(CMTimebaseGetTime(q->timebase));
+        CMTimebaseSetRate(q->timebase, q->starts);
+    }
     q->starts = 0;
     double rate = q->timebase ? CMTimebaseGetRate(q->timebase) : 0;
     if (rate <= 0) q->at = NAN;
     else {
-        double now = CMTimeGetSeconds(CMTimebaseGetTime(q->timebase));
-        if (isnan(q->at) || fabs(q->at - now) > ADRIFT * fmax(rate, 1)) q->at = now;
+        double now = CMTimeGetSeconds(CMTimebaseGetTime(q->timebase)), faster = fmax(rate, 1);
+        if (isnan(q->at) || q->at < now - ADRIFT * faster || q->at > now + (AHEAD + ADRIFT) * faster) q->at = now;
         float volume = q->muted ? 0 : q->volume;
         for (UInt32 i = 0; i < frames; i++) {
             next_frame(q, rate / OUTPUT_RATE, &to[2 * i], &to[2 * i + 1]);
