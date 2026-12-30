@@ -5,6 +5,7 @@
  * responder; close and resize requests act like the title bar's controls. */
 #import <AppKit/AppKit.h>
 #import "AppKitInternal.h"
+#import "AppKitMenuBar.h"
 #import "AppKitFieldEditor.h"
 #import <objc/message.h>
 
@@ -474,6 +475,20 @@ static NSString *bn_key_characters(unsigned short code) {
     }
     struct bitten_display_event e;
     while (bitten_display_next_event(&e) == 1) {
+        if (e.type == 14) {
+            if (e.button) [NSApp activate];
+            else [NSApp deactivate];
+            continue;
+        }
+        if (e.type == 15) {
+            bn_close_bar_menu();
+            bn_menu_bar_changed();
+            continue;
+        }
+        if (e.type == 16) {
+            bn_menu_bar_enter(e.button);
+            continue;
+        }
         NSWindow *window = nil;
         for (NSWindow *w in [NSApp windows])
             if ((uint32_t)w.windowNumber == e.window) window = w;
@@ -481,6 +496,10 @@ static NSString *bn_key_characters(unsigned short code) {
          * last had focused) go to the key window, as all keys do. */
         if (!window && (e.type == 6 || e.type == 7) && NSApp.keyWindow.isVisible) window = NSApp.keyWindow;
         if (!window) continue;
+        if (e.type == 17) {
+            bn_cancel_bar_window(window);
+            continue;
+        }
         handled = YES;
         NSRect content = window._bn_clientRect;
         /* The display's coordinates run down from the content's top-left. */
@@ -581,6 +600,7 @@ static NSString *bn_key_characters(unsigned short code) {
             continue;
         }
         if (!event) continue;
+        if (bn_menu_bar_event(event, window)) continue;
         /* Inside a tracking loop (nextEventMatchingMask:...) events wait in
          * the queue for it rather than being sent. */
         if (bn_tracking) @synchronized(pending_events()) { [pending_events() addObject:event]; }

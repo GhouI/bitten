@@ -41,6 +41,7 @@ enum {
     EV_MOUSE_DOWN = 1, EV_MOUSE_UP = 2, EV_MOUSE_MOVED = 3, EV_MOUSE_DRAGGED = 4, EV_SCROLL = 5,
     EV_KEY_DOWN = 6, EV_KEY_UP = 7, EV_CLOSE = 8, EV_RESIZE = 9, EV_MOVE = 10,
     EV_MINIATURIZE = 11, EV_ZOOM = 12, EV_DEMINIATURIZE = 13,   /* the title bar's buttons, the dock's chips */
+    EV_ACTIVATION = 14, EV_WORKAREA = 15, EV_BAR_EDGE = 16, EV_MENU_CANCEL = 17,
 };
 
 extern pthread_mutex_t display_lock;
@@ -50,6 +51,7 @@ extern uint32_t display_key;               /* the window the program types into;
 
 void display_changed(void);                /* with display_lock held */
 void display_push_event(const struct bitten_display_event *e);
+int display_press_timeout(int timeout_ms);
 /* Event taps and event sources (coregraphics/eventtap.c) see each event
  * first; false when a tap keeps it. */
 bool cg_event_arrives(struct bitten_display_event *e);
@@ -59,6 +61,7 @@ bool cg_event_arrives(struct bitten_display_event *e);
 bool display_x11_start(void);
 /* The size of its screen, before or after it has started. */
 bool display_x11_screen(double *width, double *height);
+bool display_x11_workarea(double *rect);
 /* Readable when the X11 viewer should look at the windows again; -1 when none. */
 extern int display_x11_wake_fd;
 

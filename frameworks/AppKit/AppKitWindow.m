@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <malloc/malloc.h>
 #import "AppKitInternal.h"
+#import "AppKitMenuBar.h"
 
 void bitten_display_move(uint32_t window, double x, double y);
 
@@ -88,6 +89,7 @@ static NSUInteger next_window_number = 1;
  * except for a 28-point title bar on titled windows without a full-size
  * content view. */
 static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
+    if (style & NSWindowStyleMaskFullScreen) return 0;
     return ((style & NSWindowStyleMaskTitled) && !(style & NSWindowStyleMaskFullSizeContentView)) ? 28 : 0;
 }
 /* A window may say its content fills the frame (Electron's do, to hide the
@@ -143,6 +145,7 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
 - (void)setTitle:(NSString *)t { _title = [t copy]; }
 - (NSWindowStyleMask)styleMask { return _styleMask; }
 - (void)setStyleMask:(NSWindowStyleMask)m {
+    if ((_styleMask ^ m) & NSWindowStyleMaskFullScreen) bn_menu_bar_changed();
     _styleMask = m;
     _frameView.frame = NSMakeRect(0, 0, _frame.size.width, _frame.size.height);
     [self _bn_layoutTitleBar];
@@ -171,7 +174,7 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
 }
 /* A titled window's top edge stays on the screen, below the menu bar. */
 - (NSRect)_bn_constrained:(NSRect)frame {
-    BOOL titled = _styleMask & NSWindowStyleMaskTitled && !(_styleMask & (1 << 14) /* full screen */) && !self.sheetParent;
+    BOOL titled = _styleMask & NSWindowStyleMaskTitled && !(_styleMask & NSWindowStyleMaskFullScreen) && !self.sheetParent;
     return titled ? [self constrainFrameRect:frame toScreen:self.screen] : frame;
 }
 - (void)setFrame:(NSRect)frame display:(BOOL)flag {
@@ -195,14 +198,15 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
                                                                      object:self userInfo:nil]];
         [self _post:NSWindowDidResizeNotification];
     }
-    if (moved) bitten_display_move((uint32_t)self.windowNumber, frame.origin.x, NSMaxY([NSScreen mainScreen].frame) - NSMaxY(frame));
+    if (moved) bitten_display_move((uint32_t)self.windowNumber, frame.origin.x, NSMaxY([NSScreen mainScreen].frame) -
+                                   NSMaxY(bn_desktop_area(NULL) ? self._bn_clientRect : frame));
     if (moved) [self _bn_tell:NSWindowDidMoveNotification delegate:@selector(windowDidMove:)];
     if (flag) [self display];
 }
 /* The constraints of a window's content that go before the window's own size
  * set it, now and as they change; its top left corner stays. */
 - (BOOL)_bn_followsContent {
-    return _made && !(_styleMask & (1 << 14) /* full screen */) && _frame.size.width > 0 && _frame.size.height > 0;
+    return _made && !(_styleMask & NSWindowStyleMaskFullScreen) && _frame.size.width > 0 && _frame.size.height > 0;
 }
 - (void)_bn_contentWantsClientSize:(NSSize)size {
     NSSize now = _frameView.frame.size;
@@ -292,6 +296,7 @@ static const char kMainKey;
 - (void)makeMainWindow { if (self.canBecomeMainWindow && _visible) [self _bn_becomeMain]; }
 /* Whether the window can be seen changed: its occlusion state did. */
 - (void)_bn_occlusionChanged {
+    if (_styleMask & NSWindowStyleMaskFullScreen) bn_menu_bar_changed();
     [self _bn_tell:NSWindowDidChangeOcclusionStateNotification delegate:@selector(windowDidChangeOcclusionState:)];
     [NSApp _bn_occlusionChanged];
 }

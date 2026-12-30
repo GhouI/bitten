@@ -30,7 +30,9 @@
     F(XDestroyWindow) F(XChangeProperty) F(XSetWMProtocols) F(XSetWMNormalHints) F(XStoreName)          \
     F(XMapRaised) F(XRaiseWindow) F(XResizeWindow) F(XMoveWindow) F(XCreateGC) F(XFreeGC) F(XCreateImage) F(XPutImage) \
     F(XPending) F(XNextEvent) F(XFlush) F(XSync) F(XSetErrorHandler) F(XLookupString)                   \
-    F(XTranslateCoordinates) F(XGetSelectionOwner) F(XSendEvent)
+    F(XTranslateCoordinates) F(XGetSelectionOwner) F(XSendEvent) F(XSetSelectionOwner)                   \
+    F(XGetWindowProperty) F(XSelectInput) F(XFree) F(XGrabPointer) F(XUngrabPointer)                    \
+    F(XGrabKeyboard) F(XUngrabKeyboard)
 #define DECLARE(f) static __typeof__(&f) p##f;
 X_FUNCS(DECLARE)
 
@@ -68,7 +70,69 @@ static Window root;
 static Visual *visual24, *visual32;
 static Colormap colormap32;
 static Atom wm_delete, wm_protocols, net_wm_name, utf8_string, motif_hints, net_wm_state, net_wm_state_above,
-    net_wm_type, net_wm_type_menu, net_wm_user_time, net_active_window, compositor;
+    net_wm_type, net_wm_type_menu, net_wm_user_time, net_active_window, compositor,
+    workarea, desktop, bar_owner, dock;
+
+enum { MENU_BAR = 2048, TRACKING_MENU = 4096, STATUS_ONLY = 8192 };
+static pthread_mutex_t geometry_lock = PTHREAD_MUTEX_INITIALIZER;
+static int screen_width, screen_height;
+static double usable[4];
+
+typedef struct {
+    Atom name;
+    Bool primary, automatic;
+    int outputs, x, y, width, height, mm_width, mm_height;
+    XID *ids;
+} Monitor;
+static Monitor *(*get_monitors)(Display *, Window, Bool, int *);
+static void (*free_monitors)(Monitor *);
+
+static bool cardinals(Atom property, long offset, long count, unsigned long *out) {
+    Atom type;
+    int bits;
+    unsigned long n, rest;
+    unsigned char *data = NULL;
+    bool ok = pXGetWindowProperty(dpy, root, property, offset, count, False, XA_CARDINAL,
+                                  &type, &bits, &n, &rest, &data) == Success &&
+              type == XA_CARDINAL && bits == 32 && n == (unsigned long)count;
+    if (ok) memcpy(out, data, n * sizeof *out);
+    if (data) pXFree(data);
+    return ok;
+}
+
+static void geometry(int width, int height) {
+    unsigned long index = 0, area[4];
+    int left = 0, top = 0, right = width, bottom = height;
+    cardinals(desktop, 0, 1, &index);
+    if (index < 65536 && cardinals(workarea, index * 4, 4, area) &&
+        area[2] && area[3] && area[0] + area[2] <= (unsigned)width && area[1] + area[3] <= (unsigned)height) {
+        left = area[0]; top = area[1];
+        right = left + area[2]; bottom = top + area[3];
+    }
+    if (get_monitors && free_monitors) {
+        int n = 0;
+        Monitor *monitors = get_monitors(dpy, root, True, &n);
+        if (monitors && n > 1) {
+            Monitor *m = monitors;
+            for (int i = 1; i < n; i++) if (monitors[i].primary) m = &monitors[i];
+            if (m->x < right && m->y < bottom && m->x + m->width > left && m->y + m->height > top) {
+                if (left < m->x) left = m->x;
+                if (top < m->y) top = m->y;
+                if (right > m->x + m->width) right = m->x + m->width;
+                if (bottom > m->y + m->height) bottom = m->y + m->height;
+            }
+        }
+        if (monitors) free_monitors(monitors);
+    }
+    double rect[] = {left, height - bottom, right - left, bottom - top};
+    pthread_mutex_lock(&geometry_lock);
+    bool changed = screen_width && (screen_width != width || screen_height != height || memcmp(usable, rect, sizeof rect));
+    screen_width = width;
+    screen_height = height;
+    memcpy(usable, rect, sizeof rect);
+    pthread_mutex_unlock(&geometry_lock);
+    if (changed) display_push_event(&(struct bitten_display_event){.type = EV_WORKAREA});
+}
 
 struct xwin {
     uint32_t id;
@@ -131,6 +195,10 @@ static void destroy(struct xwin *x) {
 
 static bool popup(int32_t level) { return level >= 101; }       /* NSPopUpMenuWindowLevel and up */
 static bool see_through(uint32_t flags) { return (flags & 2) && visual32; }
+static bool same_surface(const struct xwin *x, const struct window *w) {
+    return see_through(x->flags) == see_through(w->flags) && popup(x->level) == popup(w->level) &&
+           !((x->flags ^ w->flags) & (1 | MENU_BAR | STATUS_ONLY));
+}
 
 /* The key window as X can focus it: menus are outside the window manager. */
 static struct xwin *key_window(void) {
@@ -173,9 +241,10 @@ static void create(struct xwin *x, const struct window *w) {
     a.colormap = argb ? colormap32 : DefaultColormap(dpy, DefaultScreen(dpy));
     a.border_pixel = 0;
     a.background_pixel = argb ? 0 : 0xececec;
-    a.override_redirect = popup(w->level);
+    a.override_redirect = popup(w->level) || (w->flags & MENU_BAR);
     a.event_mask = ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | KeyPressMask |
                    KeyReleaseMask | StructureNotifyMask | FocusChangeMask;
+    if (w->flags & MENU_BAR) a.event_mask |= EnterWindowMask | LeaveWindowMask;
     unsigned int w_px = w->width ? w->width : 1, h_px = w->height ? w->height : 1;
     x->xw = pXCreateWindow(dpy, root, w->x, w->y, w_px, h_px, 0, argb ? 32 : DefaultDepth(dpy, DefaultScreen(dpy)),
                            InputOutput, argb ? visual32 : visual24,
@@ -193,7 +262,10 @@ static void create(struct xwin *x, const struct window *w) {
     XSizeHints hints = {.flags = USPosition | PPosition | PWinGravity, .x = w->x, .y = w->y, .win_gravity = StaticGravity};
     pXSetWMNormalHints(dpy, x->xw, &hints);
     pXChangeProperty(dpy, x->xw, XA_WM_CLASS, XA_STRING, 8, PropModeReplace, (const unsigned char *)"bitten\0Bitten", 14);
-    if (popup(w->level)) {
+    if (w->flags & MENU_BAR) {
+        pXChangeProperty(dpy, x->xw, net_wm_type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&dock, 1);
+        if (!(w->flags & STATUS_ONLY)) pXSetSelectionOwner(dpy, bar_owner, x->xw, CurrentTime);
+    } else if (popup(w->level)) {
         pXChangeProperty(dpy, x->xw, net_wm_type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&net_wm_type_menu, 1);
     } else {
         if (w->flags & 1) {
@@ -369,6 +441,39 @@ static void put(struct xwin *x) {
     put_rect(x, 0, 0, x->width, x->height);
 }
 
+static Window grabbed, attempted;
+
+static void release_menu(void) {
+    if (!grabbed) return;
+    pXUngrabPointer(dpy, CurrentTime);
+    pXUngrabKeyboard(dpy, CurrentTime);
+    grabbed = None;
+}
+
+static void cancel_menu(struct xwin *menu) {
+    release_menu();
+    if (menu) display_push_event(&(struct bitten_display_event){.type = EV_MENU_CANCEL, .window = menu->id});
+}
+
+static void grab_menu(struct xwin *menu) {
+    Window next = menu ? menu->xw : None;
+    if (attempted == next) return;
+    release_menu();
+    attempted = next;
+    if (!menu) return;
+    if (pXGrabPointer(dpy, next, True, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+                      GrabModeAsync, GrabModeAsync, None, None, CurrentTime) != GrabSuccess) {
+        cancel_menu(menu);
+        return;
+    }
+    if (pXGrabKeyboard(dpy, next, True, GrabModeAsync, GrabModeAsync, CurrentTime) != GrabSuccess) {
+        pXUngrabPointer(dpy, CurrentTime);
+        cancel_menu(menu);
+        return;
+    }
+    grabbed = next;
+}
+
 /* Bring the X windows up to date with the display's windows, copying and
  * blitting only the damaged sub-rect whenever possible. */
 static void sync_windows(void) {
@@ -409,9 +514,7 @@ static void sync_windows(void) {
                     uint64_t xver = 0;
                     for (struct xwin *xw = xwins; xw; xw = xw->next) {
                         if (xw->id == w->id && xw->image && xw->width == w->width && xw->height == w->height &&
-                            see_through(xw->flags) == see_through(w->flags) &&
-                            popup(xw->level) == popup(w->level) &&
-                            (xw->flags & 1) == (w->flags & 1)) {
+                            same_surface(xw, w)) {
                             xver = xw->painted_version;
                             break;
                         }
@@ -460,9 +563,7 @@ static void sync_windows(void) {
             x->next = xwins;
             xwins = x;
         }
-        if (x->xw && (see_through(x->flags) != see_through(w->flags) || popup(x->level) != popup(w->level) ||
-                      (x->flags & 1) != (w->flags & 1)))
-            destroy(x);
+        if (x->xw && !same_surface(x, w)) destroy(x);
         bool fresh = !x->xw;
         unsigned int w_px = w->width ? w->width : 1, h_px = w->height ? w->height : 1;
         if (fresh) create(x, w);
@@ -493,6 +594,10 @@ static void sync_windows(void) {
         free(snaps[i].patch);
     }
     free(snaps);
+    struct xwin *menu = NULL;
+    for (struct xwin *x = xwins; x; x = x->next)
+        if (x->flags & TRACKING_MENU) menu = x;
+    grab_menu(menu);
     focus_key_window();
     pXFlush(dpy);
 }
@@ -565,19 +670,42 @@ static void key_characters(XKeyEvent *k, uint32_t code, char *out) {
     else if ((sym & 0xff000000) == 0x01000000) utf8((uint32_t)(sym & 0xffffff), out);
 }
 
+static void activation(bool active) {
+    display_push_event(&(struct bitten_display_event){.type = EV_ACTIVATION, .button = active});
+}
+
 static void handle(XEvent *ev) {
+    if (ev->xany.window == root) {
+        if (ev->type == ConfigureNotify) geometry(ev->xconfigure.width, ev->xconfigure.height);
+        if (ev->type == PropertyNotify && (ev->xproperty.atom == workarea || ev->xproperty.atom == desktop))
+            geometry(screen_width, screen_height);
+        return;
+    }
     struct xwin *x = by_window(ev->xany.window);
     if (!x) return;
     struct bitten_display_event e = {.window = x->id};
     switch (ev->type) {
+    case SelectionClear:
+        if (ev->xselectionclear.selection == bar_owner) activation(false);
+        return;
+    case EnterNotify:
+    case LeaveNotify:
+        if ((x->flags & MENU_BAR) && ev->xcrossing.mode == NotifyNormal)
+            display_push_event(&(struct bitten_display_event){.type = EV_BAR_EDGE, .button = ev->type == EnterNotify});
+        return;
     case Expose:
         if (ev->xexpose.count == 0) put(x);
         return;
     case FocusIn:
     case FocusOut:
         if (ev->xfocus.detail == NotifyPointer || ev->xfocus.mode == NotifyGrab || ev->xfocus.mode == NotifyUngrab) return;
-        if (ev->type == FocusIn) focused = x;
-        else if (focused == x) focused = NULL;
+        if (ev->type == FocusIn) {
+            focused = x;
+            activation(true);
+        } else if (focused == x) {
+            focused = NULL;
+            activation(false);
+        }
         focus_key_window();
         return;
     case ButtonPress:
@@ -629,6 +757,7 @@ static void handle(XEvent *ev) {
         e.type = EV_CLOSE;
         break;
     case ConfigureNotify: {
+        if (x->flags & (MENU_BAR | TRACKING_MENU)) return;
         if (ev->xconfigure.width != (int)x->width || ev->xconfigure.height != (int)x->height) {
             struct bitten_display_event r = e;
             r.type = EV_RESIZE;
@@ -659,13 +788,15 @@ static void *viewer(void *arg) {
     struct pollfd fds[2] = {{ConnectionNumber(dpy), POLLIN, 0}, {display_x11_wake_fd, POLLIN, 0}};
     for (;;) {
         sync_windows();
-        while (pXPending(dpy)) {
+        for (int i = 0; i < 256 && pXPending(dpy); i++) {
             XEvent ev;
             pXNextEvent(dpy, &ev);
             handle(&ev);
         }
+        int timeout = grabbed ? display_press_timeout(2000) : -1;
+        if (timeout == 0) cancel_menu(by_window(grabbed));
         pXFlush(dpy);
-        if (poll(fds, 2, -1) < 0) continue;
+        if (pXPending(dpy) || poll(fds, 2, timeout) < 0) continue;
         if (fds[1].revents & POLLIN) {
             uint64_t drain;
             (void)!read(display_x11_wake_fd, &drain, sizeof drain);
@@ -684,7 +815,23 @@ static bool connect_server(void) {
 #define LOAD(f) if (!(p##f = (__typeof__(&f))dlsym(lib, #f))) return false;
     X_FUNCS(LOAD)
     dpy = pXOpenDisplay(NULL);
-    return dpy != NULL;
+    if (!dpy) return false;
+    int screen = DefaultScreen(dpy);
+    root = RootWindow(dpy, screen);
+    desktop = pXInternAtom(dpy, "_NET_CURRENT_DESKTOP", False);
+    workarea = pXInternAtom(dpy, "_NET_WORKAREA", False);
+    pXSelectInput(dpy, root, PropertyChangeMask | StructureNotifyMask);
+    void *randr = dlopen("libXrandr.so.2", RTLD_NOW | RTLD_LOCAL);
+    if (randr) {
+        Status (*version)(Display *, int *, int *) = dlsym(randr, "XRRQueryVersion");
+        int major, minor;
+        if (version && version(dpy, &major, &minor) && (major > 1 || (major == 1 && minor >= 5))) {
+            get_monitors = dlsym(randr, "XRRGetMonitors");
+            free_monitors = dlsym(randr, "XRRFreeMonitors");
+        }
+    }
+    geometry(DisplayWidth(dpy, screen), DisplayHeight(dpy, screen));
+    return true;
 }
 static void connect_once(void) { connected = connect_server(); }
 static bool display_x11_connect(void) {
@@ -695,8 +842,18 @@ static bool display_x11_connect(void) {
 
 bool display_x11_screen(double *width, double *height) {
     if (!display_x11_connect()) return false;
-    *width = DisplayWidth(dpy, DefaultScreen(dpy));
-    *height = DisplayHeight(dpy, DefaultScreen(dpy));
+    pthread_mutex_lock(&geometry_lock);
+    *width = screen_width;
+    *height = screen_height;
+    pthread_mutex_unlock(&geometry_lock);
+    return true;
+}
+
+bool display_x11_workarea(double *rect) {
+    if (!display_x11_connect()) return false;
+    pthread_mutex_lock(&geometry_lock);
+    memcpy(rect, usable, sizeof usable);
+    pthread_mutex_unlock(&geometry_lock);
     return true;
 }
 
@@ -720,7 +877,6 @@ bool display_x11_start(void) {
                            pXShapeQueryExtension(dpy, &events, &errors);
     }
     int screen = DefaultScreen(dpy);
-    root = RootWindow(dpy, screen);
     visual24 = DefaultVisual(dpy, screen);
     XVisualInfo vi;
     if (pXMatchVisualInfo(dpy, screen, 32, TrueColor, &vi)) {
@@ -736,6 +892,8 @@ bool display_x11_start(void) {
     net_wm_state_above = pXInternAtom(dpy, "_NET_WM_STATE_ABOVE", False);
     net_wm_type = pXInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
     net_wm_type_menu = pXInternAtom(dpy, "_NET_WM_WINDOW_TYPE_POPUP_MENU", False);
+    dock = pXInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DOCK", False);
+    bar_owner = pXInternAtom(dpy, "_BITTEN_MAIN_MENU", False);
     net_wm_user_time = pXInternAtom(dpy, "_NET_WM_USER_TIME", False);
     net_active_window = pXInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
     char selection[32];
@@ -756,4 +914,5 @@ bool display_x11_start(void) {
     return false;
 }
 bool display_x11_screen(double *width, double *height) { return false; }
+bool display_x11_workarea(double *rect) { return false; }
 #endif

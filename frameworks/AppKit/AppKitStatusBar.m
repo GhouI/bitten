@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import "AppKitMenuBar.h"
 
 @interface NSStatusBar (BittenStatusBarLayout)
 - (void)_bn_layout;
@@ -9,6 +10,7 @@
 
 @interface NSStatusItem (BittenStatusItemInternal)
 - (void)_bn_buttonClicked:(id)sender;
+- (void)popUpStatusItemMenu:(NSMenu *)menu;
 @end
 
 @implementation NSStatusBarButton {
@@ -62,7 +64,7 @@
     NSStatusItem *item = _bn_item;
     if (item && item.menu) {
         if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown)
-            [item.menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, 0) inView:self];
+            [item popUpStatusItemMenu:item.menu];
         return;
     }
     if (self.action && [self _bn_shouldFireForType:event.type]) {
@@ -139,7 +141,9 @@ static const char kStatusViewKey;
 - (NSStatusItemAutosaveName)autosaveName { return _autosaveName; }
 - (void)setAutosaveName:(NSStatusItemAutosaveName)n { _autosaveName = [n copy]; }
 - (void)popUpStatusItemMenu:(NSMenu *)menu {
-    if (menu) [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, 0) inView:_button];
+    if ([_button.superview isKindOfClass:BNMenuBarView.class])
+        [menu _bn_openFromBar:_button.superview at:_button.frame.origin];
+    else if (menu) [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, 0) inView:_button];
 }
 - (void)_bn_buttonClicked:(id)sender {
     (void)sender;
@@ -174,7 +178,12 @@ static const char kStatusViewKey;
     return bar;
 }
 - (void)_bn_layout {
-    if (!NSApp || !NSApp.isRunning) return;
+    if (!NSApp) return;
+    if (bn_desktop_area(NULL)) {
+        bn_menu_bar_layout(_items);
+        return;
+    }
+    if (!NSApp.isRunning) return;
     NSMutableArray<NSStatusItem *> *vis = [NSMutableArray array];
     for (NSStatusItem *it in _items)
         if (it.isVisible && it.button) [vis addObject:it];
@@ -225,5 +234,5 @@ static const char kStatusViewKey;
     [self _bn_layout];
 }
 - (BOOL)isVertical { return NO; }
-- (CGFloat)thickness { return 22; }
+- (CGFloat)thickness { return 25; }
 @end
