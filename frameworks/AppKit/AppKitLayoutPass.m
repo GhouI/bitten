@@ -197,11 +197,12 @@ static void autoresizing(BNLayoutPass *P, NSView *v) {
     }
 }
 
-/* A scroll view places its clip view itself, whatever the clip view says. */
+/* A scroll view places its clip view and scrollers itself, whatever they say. */
 static BOOL keeps_frame(NSView *v) {
     if (v.translatesAutoresizingMaskIntoConstraints) return YES;
-    NSView *s = v.superview;
-    return [v isKindOfClass:[NSClipView class]] && [s isKindOfClass:[NSScrollView class]] && ((NSScrollView *)s).contentView == v;
+    if (![v.superview isKindOfClass:[NSScrollView class]]) return NO;
+    NSScrollView *s = (NSScrollView *)v.superview;
+    return v == s.contentView || v == s.verticalScroller || v == s.horizontalScroller;
 }
 
 /* The weakest wish: stay where it is in its superview, so an unconstrained

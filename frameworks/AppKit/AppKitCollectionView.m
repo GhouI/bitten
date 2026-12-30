@@ -4,6 +4,7 @@
 #import <AppKit/AppKit.h>
 #include <math.h>
 #import "AppKitCollectionPrivate.h"
+#import "AppKitScrollPrivate.h"
 
 @interface NSCollectionViewItem ()
 - (void)_bn_belongTo:(NSCollectionView *)view;
@@ -95,6 +96,7 @@ static NSIndexSet *items_in(id<NSFastEnumeration> paths, NSUInteger section) {
     NSMutableDictionary<NSArray *, NSView *> *_extras;             /* by kind and path */
     NSMapTable *_identifiers;                                      /* what each item or view was made as */
     NSMutableSet<NSIndexPath *> *_selection;
+    NSSize _laidOutFor;                                            /* what showed of it then */
     BOOL _selectable, _allowsEmpty, _allowsMultiple, _prepared, _busy;
     BNCollectionChanges *_changes;
     NSIndexPath *_pressed, *_anchor;
@@ -277,17 +279,31 @@ static NSString *of_kind(NSString *kind, NSString *identifier) { return [NSStrin
     if (_prepared || !_layout || _busy) return;
     _busy = _prepared = YES;
     (void)self._bn_counts;
+    NSSize shown = _clip.bounds.size;
+    [self _bn_layOut];
+    /* The scrollers may have come or gone with the new size. */
+    if (_clip && !NSEqualSizes(shown, _clip.bounds.size)) [self _bn_layOut];
+    _busy = NO;
+}
+- (NSSize)_bn_neededSize {
+    NSSize s = _prepared ? _layout.collectionViewContentSize : self.frame.size;
+    return NSMakeSize(s.width <= _laidOutFor.width ? 0 : s.width, s.height <= _laidOutFor.height ? 0 : s.height);
+}
+- (void)_bn_layOut {
     /* The layout fills what is shown; then the view is as large as that takes. */
+    _laidOutFor = NSZeroSize;
+    [_clip _bn_measureDocument:YES];
     if (_clip) [super setFrameSize:_clip.bounds.size];
     [_layout prepareLayout];
+    [_clip _bn_measureDocument:NO];
     if (_clip) {
         NSSize content = _layout.collectionViewContentSize, shown = _clip.bounds.size;
+        _laidOutFor = shown;
         [super setFrameSize:NSMakeSize(MAX(content.width, shown.width), MAX(content.height, shown.height))];
         NSRect now = [_clip constrainBoundsRect:_clip.bounds];
         if (!NSEqualPoints(now.origin, _clip.bounds.origin)) [_clip scrollToPoint:now.origin];
         [self.enclosingScrollView reflectScrolledClipView:_clip];
     }
-    _busy = NO;
 }
 static void apply(NSCollectionViewLayoutAttributes *a, NSView *view, id element) {
     view.frame = a.frame;

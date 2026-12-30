@@ -1,10 +1,11 @@
-/* NSScrollView, NSClipView and NSScroller. The clip view's bounds origin
- * is the scroll position; the scroll view tiles the clip view inside its
- * insets and scrolls it with the wheel. Scrollers are overlay style and
- * report the knob position and proportion. */
+/* NSScrollView and NSClipView. The clip view's bounds origin is the scroll
+ * position; the scroll view tiles the clip view and the scrollers
+ * (AppKitScroller.m) inside its insets, and scrolls with the wheel, the
+ * scrollers and the keyboard. */
 
 #import <AppKit/AppKit.h>
 #import "AppKitAssociated.h"
+#import "AppKitScrollPrivate.h"
 #include <math.h>
 
 @interface NSResponder (BittenCoding)
@@ -16,170 +17,13 @@
 - (void)_bn_clipChanged:(BOOL)resized;
 @end
 
-@implementation NSScroller {
-    double _value;
-    CGFloat _knobProportion;
-    NSScrollerStyle _style;
-    NSScrollerKnobStyle _knobStyle;
-    NSScrollerPart _hitPart;
-}
-+ (CGFloat)scrollerWidthForControlSize:(NSControlSize)size scrollerStyle:(NSScrollerStyle)style {
-    BOOL small = size == NSControlSizeSmall || size == NSControlSizeMini;
-    return style == NSScrollerStyleOverlay ? (small ? 14 : 16) : (small ? 11 : 15);
-}
-+ (NSScrollerStyle)preferredScrollerStyle { return NSScrollerStyleOverlay; }
-+ (BOOL)isCompatibleWithOverlayScrollers { return YES; }
-- (double)doubleValue { return _value; }
-- (void)setDoubleValue:(double)v {
-    _value = v > 1 ? 1 : v > 0 ? v : 0;
-    self.needsDisplay = YES;
-}
-- (float)floatValue { return (float)_value; }
-- (void)setFloatValue:(float)v { self.doubleValue = v; }
-- (CGFloat)knobProportion { return _knobProportion; }
-- (void)setKnobProportion:(CGFloat)p {
-    _knobProportion = p > 1 ? 1 : p > 0 ? p : 0;
-    self.needsDisplay = YES;
-}
-- (NSScrollerStyle)scrollerStyle { return _style; }
-- (void)setScrollerStyle:(NSScrollerStyle)s {
-    _style = s;
-    self.needsDisplay = YES;
-}
-- (NSScrollerKnobStyle)knobStyle { return _knobStyle; }
-- (void)setKnobStyle:(NSScrollerKnobStyle)s {
-    _knobStyle = s;
-    self.needsDisplay = YES;
-}
-- (void)encodeWithCoder:(NSCoder *)coder {
-    [super encodeWithCoder:coder];
-    if (!coder.allowsKeyedCoding) return;
-    [coder encodeDouble:_value forKey:@"NSValue"];
-    [coder encodeDouble:_knobProportion forKey:@"NSPercent"];
-    [coder encodeInteger:(NSInteger)_style forKey:@"NSScrollerStyle"];
-    [coder encodeInteger:(NSInteger)_knobStyle forKey:@"NSScrollerKnobStyle"];
-}
-- (instancetype)initWithCoder:(NSCoder *)coder {
-    if (!(self = [super initWithCoder:coder])) return nil;
-    if (!coder.allowsKeyedCoding) return self;
-    if ([coder containsValueForKey:@"NSValue"]) self.doubleValue = [coder decodeDoubleForKey:@"NSValue"];
-    if ([coder containsValueForKey:@"NSPercent"]) _knobProportion = [coder decodeDoubleForKey:@"NSPercent"];
-    if ([coder containsValueForKey:@"NSScrollerStyle"])
-        _style = (NSScrollerStyle)[coder decodeIntegerForKey:@"NSScrollerStyle"];
-    if ([coder containsValueForKey:@"NSScrollerKnobStyle"])
-        _knobStyle = (NSScrollerKnobStyle)[coder decodeIntegerForKey:@"NSScrollerKnobStyle"];
-    return self;
-}
-+ (CGFloat)scrollerWidth { return [self scrollerWidthForControlSize:NSControlSizeRegular]; }
-+ (CGFloat)scrollerWidthForControlSize:(NSControlSize)size {
-    return [self scrollerWidthForControlSize:size scrollerStyle:NSScrollerStyleLegacy];
-}
-/* The value grows downwards and to the right. */
-- (BOOL)isFlipped { return YES; }
-- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
-- (BOOL)_bn_vertical { return self.bounds.size.height >= self.bounds.size.width; }
-- (NSScrollerPart)hitPart { return _hitPart; }
-/* Scrollers have had no arrows since OS X 10.7: it is the knob that needs room. */
-- (NSUsableScrollerParts)usableParts {
-    NSSize s = self.bounds.size;
-    return MAX(s.width, s.height) >= 2 * MIN(s.width, s.height) + 4 ? NSAllScrollerParts : NSNoScrollerParts;
-}
-- (void)checkSpaceForParts { self.needsDisplay = YES; }
-- (void)setFrameSize:(NSSize)size {
-    [super setFrameSize:size];
-    [self checkSpaceForParts];
-}
-- (NSRect)rectForPart:(NSScrollerPart)part {
-    NSRect b = self.bounds;
-    BOOL vertical = self._bn_vertical;
-    CGFloat length = vertical ? b.size.height : b.size.width, knob = MIN(length, MAX(20, length * _knobProportion));
-    CGFloat at = (length - knob) * _value, from, to;
-    if (part == NSScrollerKnobSlot) return b;
-    if (self.usableParts == NSNoScrollerParts) return NSZeroRect;
-    switch (part) {
-    case NSScrollerKnob: from = at, to = at + knob; break;
-    case NSScrollerDecrementPage: from = 0, to = at; break;
-    case NSScrollerIncrementPage: from = at + knob, to = length; break;
-    default: return NSZeroRect;
-    }
-    if (to <= from) return NSZeroRect;
-    return vertical ? NSMakeRect(0, from, b.size.width, to - from) : NSMakeRect(from, 0, to - from, b.size.height);
-}
-- (NSScrollerPart)testPart:(NSPoint)point {
-    NSPoint p = [self convertPoint:point fromView:nil];
-    static const NSScrollerPart parts[] = {NSScrollerKnob, NSScrollerDecrementPage, NSScrollerIncrementPage, NSScrollerKnobSlot};
-    for (size_t i = 0; i < sizeof parts / sizeof *parts; i++)
-        if (NSMouseInRect(p, [self rectForPart:parts[i]], YES)) return parts[i];
-    return NSScrollerNoPart;
-}
-
-- (void)drawKnobSlotInRect:(NSRect)rect highlight:(BOOL)highlight {
-    [[[NSColor labelColor] colorWithAlphaComponent:0.06] setFill];
-    NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
-}
-- (void)drawKnob {
-    NSRect r = [self rectForPart:NSScrollerKnob];
-    if (NSIsEmptyRect(r)) return;
-    CGFloat across = self._bn_vertical ? r.size.width : r.size.height, side = MAX(2, floor(across / 4));
-    r = self._bn_vertical ? NSInsetRect(r, side, 2) : NSInsetRect(r, 2, side);
-    CGFloat radius = MIN(r.size.width, r.size.height) / 2;
-    NSColor *color = _knobStyle == NSScrollerKnobStyleLight ? NSColor.whiteColor
-                     : _knobStyle == NSScrollerKnobStyleDark ? NSColor.blackColor : NSColor.labelColor;
-    [[color colorWithAlphaComponent:_hitPart == NSScrollerKnob ? 0.6 : 0.4] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius] fill];
-}
-- (void)drawRect:(NSRect)dirty {
-    if (_style == NSScrollerStyleLegacy) [self drawKnobSlotInRect:[self rectForPart:NSScrollerKnobSlot] highlight:NO];
-    if (self.enabled && _knobProportion < 1) [self drawKnob];
-}
-
-- (void)_bn_hit:(NSScrollerPart)part {
-    _hitPart = part;
-    [self sendAction:self.action to:self.target];
-}
-- (void)trackKnob:(NSEvent *)event {
-    BOOL vertical = self._bn_vertical;
-    NSRect knob = [self rectForPart:NSScrollerKnob], slot = self.bounds;
-    CGFloat room = vertical ? slot.size.height - knob.size.height : slot.size.width - knob.size.width;
-    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    CGFloat held = vertical ? p.y - knob.origin.y : p.x - knob.origin.x;
-    _hitPart = NSScrollerKnob;
-    self.needsDisplay = YES;
-    while (event && event.type != NSEventTypeLeftMouseUp) {
-        event = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged untilDate:NSDate.distantFuture
-                                      inMode:NSEventTrackingRunLoopMode dequeue:YES];
-        p = [self convertPoint:event.locationInWindow fromView:nil];
-        double value = room > 0 ? ((vertical ? p.y : p.x) - held) / room : 0, old = _value;
-        self.doubleValue = value;
-        if (_value != old) [self _bn_hit:NSScrollerKnob];
-    }
-}
-/* A page for the press, and more while the button is held outside the knob. */
-- (void)mouseDown:(NSEvent *)event {
-    if (!self.enabled) return;
-    NSPoint at = event.locationInWindow;
-    NSScrollerPart part = [self testPart:at];
-    if (part == NSScrollerKnob) [self trackKnob:event];
-    NSTimeInterval wait = 0.5;
-    while (part == NSScrollerDecrementPage || part == NSScrollerIncrementPage) {
-        if ([self testPart:at] == part) [self _bn_hit:part];
-        event = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged
-                                   untilDate:[NSDate dateWithTimeIntervalSinceNow:wait] inMode:NSEventTrackingRunLoopMode dequeue:YES];
-        if (event.type == NSEventTypeLeftMouseUp) break;
-        if (event) at = event.locationInWindow;
-        wait = 0.1;
-    }
-    _hitPart = NSScrollerNoPart;
-    self.needsDisplay = YES;
-}
-@end
-
 @implementation NSClipView {
     BOOL _drawsBackground;
     NSColor *_backgroundColor;
     NSEdgeInsets _contentInsets;
-    BOOL _autoInsets;
+    BOOL _autoInsets, _measuring;
 }
+- (void)_bn_measureDocument:(BOOL)measuring { _measuring = measuring; }
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     _drawsBackground = YES;
@@ -255,6 +99,14 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
     proposed.origin.y = MAX(NSMinY(doc), MIN(proposed.origin.y, NSMaxY(doc) - proposed.size.height));
     return proposed;
 }
+/* A document of another size may no longer reach where the view is, and the
+ * scrollers follow it. */
+- (void)_bn_subviewFrameChanged:(NSView *)view {
+    if (_measuring || view != self.documentView) return;
+    NSRect b = [self constrainBoundsRect:self.bounds];
+    if (!NSEqualPoints(b.origin, self.bounds.origin)) [self scrollToPoint:b.origin];
+    else if ([self.superview isKindOfClass:[NSScrollView class]]) [(NSScrollView *)self.superview reflectScrolledClipView:self];
+}
 - (void)scrollToPoint:(NSPoint)p {
     NSRect b = self.bounds;
     b.origin = p;
@@ -283,26 +135,35 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
     NSClipView *_clip;
     NSScroller *_vScroller, *_hScroller;
     NSClipView *_headerClip;            /* a table's header, over the clip view */
+    NSView *_corner;                    /* a table's, between its header and the scroller */
     BOOL _hasV, _hasH, _autohides;
+    BOOL _showsV, _showsH;              /* there is a scroller there now */
+    BOOL _crosses;                      /* overlay scrollers that would meet in the corner */
+    BOOL _tiling, _presented, _held;
     NSBorderType _borderType;
-    NSScrollerStyle _style;
+    NSScrollerStyle _asked, _style;     /* the style wanted, and the one the scrollers can do */
     NSScrollerKnobStyle _knobStyle;
     NSEdgeInsets _scrollerInsets;
     NSScrollElasticity _vElastic, _hElastic;
     BOOL _predominant, _allowsMagnification, _scrollsDynamically;
     BOOL _adjusted;                     /* the top inset is the title bar's */
-    CGFloat _magnification, _lineScroll, _pageScroll;
+    CGFloat _magnification, _vLine, _hLine, _vPage, _hPage;
+}
+static NSHashTable<NSScrollView *> *scroll_views;
+NSArray<NSScrollView *> *bn_scroll_views(void) {
+    @synchronized([NSScrollView class]) { return scroll_views.allObjects ?: @[]; }
 }
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     _clip = [[NSClipView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
     [self addSubview:_clip];
-    _vScroller = [[NSScroller alloc] initWithFrame:NSZeroRect];
-    _hScroller = [[NSScroller alloc] initWithFrame:NSZeroRect];
-    _style = NSScrollerStyleOverlay;
+    _asked = _style = NSScroller.preferredScrollerStyle;
+    @synchronized([NSScrollView class]) {
+        if (!scroll_views) scroll_views = [NSHashTable weakObjectsHashTable];
+        [scroll_views addObject:self];
+    }
     _magnification = 1;
-    _lineScroll = 10;
-    _pageScroll = 10;
+    _vLine = _hLine = _vPage = _hPage = 10;
     _predominant = YES;
     _scrollsDynamically = YES;
     return self;
@@ -337,9 +198,12 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
     if ([coder containsValueForKey:@"NSScrollerStyle"])
         self.scrollerStyle = (NSScrollerStyle)[coder decodeIntegerForKey:@"NSScrollerStyle"];
     id vs = [coder containsValueForKey:@"NSVScroller"] ? [coder decodeObjectForKey:@"NSVScroller"] : nil;
-    if ([vs isKindOfClass:[NSScroller class]]) _vScroller = vs;
+    if ([vs isKindOfClass:[NSScroller class]]) [self _bn_adopt:vs vertical:YES];
+    else if (_hasV) self.hasVerticalScroller = YES;
     id hs = [coder containsValueForKey:@"NSHScroller"] ? [coder decodeObjectForKey:@"NSHScroller"] : nil;
-    if ([hs isKindOfClass:[NSScroller class]]) _hScroller = hs;
+    if ([hs isKindOfClass:[NSScroller class]]) [self _bn_adopt:hs vertical:NO];
+    else if (_hasH) self.hasHorizontalScroller = YES;
+    _vScroller.hidden = _hScroller.hidden = NO; /* as they were when archived; now it is for this view to say */
     id cv = [coder containsValueForKey:@"NSContentView"] ? [coder decodeObjectForKey:@"NSContentView"] : nil;
     if ([cv isKindOfClass:[NSClipView class]]) {
         self.contentView = cv;
@@ -369,7 +233,7 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
     _clip = clip;
     if (clip) {
         clip.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        [self addSubview:clip];
+        [self addSubview:clip positioned:NSWindowBelow relativeTo:nil];
         if (!clip.documentView && doc) clip.documentView = doc;
     }
     [self tile];
@@ -389,7 +253,10 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
 - (BOOL)automaticallyAdjustsContentInsets { return _clip.automaticallyAdjustsContentInsets; }
 - (void)setAutomaticallyAdjustsContentInsets:(BOOL)b { _clip.automaticallyAdjustsContentInsets = b; }
 - (NSEdgeInsets)scrollerInsets { return _scrollerInsets; }
-- (void)setScrollerInsets:(NSEdgeInsets)e { _scrollerInsets = e; }
+- (void)setScrollerInsets:(NSEdgeInsets)e {
+    _scrollerInsets = e;
+    [self tile];
+}
 - (BOOL)drawsBackground { return _clip.drawsBackground; }
 - (void)setDrawsBackground:(BOOL)b { _clip.drawsBackground = b; }
 - (NSColor *)backgroundColor { return _clip.backgroundColor; }
@@ -399,21 +266,52 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
     _borderType = t;
     [self tile];
 }
+/* A scroller is made when it is first wanted, or is the program's own. */
+- (void)_bn_adopt:(NSScroller *)s vertical:(BOOL)vertical {
+    NSScroller *old = vertical ? _vScroller : _hScroller;
+    if (old != s) [old removeFromSuperview];
+    if (vertical) _vScroller = s;
+    else _hScroller = s;
+    s.target = self;
+    s.action = @selector(_bn_scrolled:);
+    s.autoresizingMask = NSViewNotSizable;
+    [_vScroller _bn_fadeWith:_hScroller];
+    [_hScroller _bn_fadeWith:_vScroller];
+    [self _bn_takeStyle:_asked];
+}
+static NSScroller *new_scroller(BOOL vertical) {
+    return [[NSScroller alloc] initWithFrame:vertical ? NSMakeRect(0, 0, 15, 100) : NSMakeRect(0, 0, 100, 15)];
+}
 - (BOOL)hasVerticalScroller { return _hasV; }
-- (void)setHasVerticalScroller:(BOOL)b { _hasV = b; }
+- (void)setHasVerticalScroller:(BOOL)b {
+    _hasV = b;
+    if (b && !_vScroller) [self _bn_adopt:new_scroller(YES) vertical:YES];
+    else [self _bn_takeStyle:_asked];
+}
 - (BOOL)hasHorizontalScroller { return _hasH; }
-- (void)setHasHorizontalScroller:(BOOL)b { _hasH = b; }
-- (NSScroller *)verticalScroller { return _hasV ? _vScroller : nil; }
-- (void)setVerticalScroller:(NSScroller *)s { _vScroller = s; }
-- (NSScroller *)horizontalScroller { return _hasH ? _hScroller : nil; }
-- (void)setHorizontalScroller:(NSScroller *)s { _hScroller = s; }
+- (void)setHasHorizontalScroller:(BOOL)b {
+    _hasH = b;
+    if (b && !_hScroller) [self _bn_adopt:new_scroller(NO) vertical:NO];
+    else [self _bn_takeStyle:_asked];
+}
+- (NSScroller *)verticalScroller { return _vScroller; }
+- (void)setVerticalScroller:(NSScroller *)s { [self _bn_adopt:s vertical:YES]; }
+- (NSScroller *)horizontalScroller { return _hScroller; }
+- (void)setHorizontalScroller:(NSScroller *)s { [self _bn_adopt:s vertical:NO]; }
 - (BOOL)autohidesScrollers { return _autohides; }
-- (void)setAutohidesScrollers:(BOOL)b { _autohides = b; }
+- (void)setAutohidesScrollers:(BOOL)b {
+    _autohides = b;
+    [self tile];
+}
 - (NSScrollerStyle)scrollerStyle { return _style; }
-- (void)setScrollerStyle:(NSScrollerStyle)s {
-    _style = s;
-    _vScroller.scrollerStyle = s;
-    _hScroller.scrollerStyle = s;
+- (void)setScrollerStyle:(NSScrollerStyle)s { [self _bn_takeStyle:s]; }
+/* A scroller that is not made for overlaying keeps its room. */
+static BOOL overlays(BOOL has, NSScroller *s) { return !has || !s || [[s class] isCompatibleWithOverlayScrollers]; }
+- (void)_bn_takeStyle:(NSScrollerStyle)s {
+    _asked = s;
+    _style = s == NSScrollerStyleOverlay && overlays(_hasV, _vScroller) && overlays(_hasH, _hScroller) ? s : NSScrollerStyleLegacy;
+    _vScroller.scrollerStyle = _hScroller.scrollerStyle = _style;
+    _vScroller.knobStyle = _hScroller.knobStyle = _knobStyle;
     [self tile];
 }
 - (NSScrollerKnobStyle)scrollerKnobStyle { return _knobStyle; }
@@ -424,12 +322,12 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
 }
 - (BOOL)scrollsDynamically { return _scrollsDynamically; }
 - (void)setScrollsDynamically:(BOOL)b { _scrollsDynamically = b; }
-- (CGFloat)pageScroll { return _pageScroll; }
-- (void)setPageScroll:(CGFloat)p { _pageScroll = p; }
-- (CGFloat)verticalPageScroll { return _pageScroll; }
-- (void)setVerticalPageScroll:(CGFloat)p { _pageScroll = p; }
-- (CGFloat)horizontalPageScroll { return _pageScroll; }
-- (void)setHorizontalPageScroll:(CGFloat)p { _pageScroll = p; }
+- (CGFloat)pageScroll { return _vPage; }
+- (void)setPageScroll:(CGFloat)p { _vPage = _hPage = p; }
+- (CGFloat)verticalPageScroll { return _vPage; }
+- (void)setVerticalPageScroll:(CGFloat)p { _vPage = p; }
+- (CGFloat)horizontalPageScroll { return _hPage; }
+- (void)setHorizontalPageScroll:(CGFloat)p { _hPage = p; }
 - (NSScrollElasticity)verticalScrollElasticity { return _vElastic; }
 - (void)setVerticalScrollElasticity:(NSScrollElasticity)e { _vElastic = e; }
 - (NSScrollElasticity)horizontalScrollElasticity { return _hElastic; }
@@ -440,14 +338,25 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
 - (void)setAllowsMagnification:(BOOL)b { _allowsMagnification = b; }
 - (CGFloat)magnification { return _magnification; }
 - (void)setMagnification:(CGFloat)m { _magnification = m; }
-- (CGFloat)lineScroll { return _lineScroll; }
-- (void)setLineScroll:(CGFloat)l { _lineScroll = l; }
-- (CGFloat)verticalLineScroll { return _lineScroll; }
-- (void)setVerticalLineScroll:(CGFloat)l { _lineScroll = l; }
-- (CGFloat)horizontalLineScroll { return _lineScroll; }
-- (void)setHorizontalLineScroll:(CGFloat)l { _lineScroll = l; }
+- (CGFloat)lineScroll { return _vLine; }
+- (void)setLineScroll:(CGFloat)l { _vLine = _hLine = l; }
+- (CGFloat)verticalLineScroll { return _vLine; }
+- (void)setVerticalLineScroll:(CGFloat)l { _vLine = l; }
+- (CGFloat)horizontalLineScroll { return _hLine; }
+- (void)setHorizontalLineScroll:(CGFloat)l { _hLine = l; }
 - (BOOL)isFlipped { return NO; }
-- (void)flashScrollers {}
+- (void)flashScrollers {
+    if (_showsV) [_vScroller _bn_reveal];
+    if (_showsH) [_hScroller _bn_reveal];
+}
+/* A scroll view shows its overlay scrollers for a moment when it is first seen,
+ * to say that there is more. */
+- (void)viewWillDraw {
+    [super viewWillDraw];
+    if (_presented || !self.window.isVisible) return;
+    _presented = YES;
+    [self flashScrollers];
+}
 /* In a window whose content goes on under the title bar, a scroll view that
  * reaches up there keeps its content below the bar. */
 - (CGFloat)_bn_underTitleBar {
@@ -468,6 +377,7 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
 }
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
+    _presented = NO;
     [self tile];
 }
 - (void)layout {
@@ -476,19 +386,60 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
     [self _bn_adjustInsets];
     if (_clip.contentInsets.top != top) [self tile];
 }
-- (void)tile {
-    [self _bn_adjustInsets];
-    NSRect b = self.bounds;
+static CGFloat width_of(NSScroller *s) {
+    return [[s class] scrollerWidthForControlSize:s.controlSize scrollerStyle:s.scrollerStyle];
+}
+- (NSRect)_bn_room {
     CGFloat border = _borderType == NSNoBorder ? 0 : 1;
     NSEdgeInsets e = _clip.contentInsets;
-    /* overlay scrollers take no room */
-    CGFloat sw = _style == NSScrollerStyleOverlay ? 0 : [NSScroller scrollerWidthForControlSize:NSControlSizeRegular scrollerStyle:_style];
-    NSRect r = NSMakeRect(border + e.left, border + e.bottom + (_hasH ? sw : 0),
-                          b.size.width - 2 * border - e.left - e.right - (_hasV ? sw : 0),
-                          b.size.height - 2 * border - e.top - e.bottom - (_hasH ? sw : 0));
-    r.size.width = MAX(0, r.size.width);
-    r.size.height = MAX(0, r.size.height);
+    NSSize b = self.bounds.size;
+    return NSMakeRect(border + e.left, border + e.bottom, MAX(0, b.width - 2 * border - e.left - e.right),
+                      MAX(0, b.height - 2 * border - e.top - e.bottom));
+}
+- (NSView *)_bn_header {
     NSView *doc = _clip.documentView, *header = [doc isKindOfClass:[NSTableView class]] ? ((NSTableView *)doc).headerView : nil;
+    return header.frame.size.height > 0 ? header : nil;
+}
+/* Which scrollers there are. A legacy one that hides itself is there when the
+ * document is larger than the room, some of which the other may take. */
+- (void)_bn_wantsVertical:(BOOL *)v horizontal:(BOOL *)h {
+    *v = _hasV && _vScroller;
+    *h = _hasH && _hScroller;
+    if (!_autohides || _style == NSScrollerStyleOverlay) return;
+    NSSize need = [_clip.documentView _bn_neededSize], room = self._bn_room.size;
+    room.height -= self._bn_header.frame.size.height;
+    CGFloat w = *v ? width_of(_vScroller) : 0, t = *h ? width_of(_hScroller) : 0;
+    BOOL tall = need.height > room.height + 0.01, wide = need.width > room.width + 0.01;
+    if (tall && *v) wide = need.width > room.width - w + 0.01;
+    if (wide && *h) tall = need.height > room.height - t + 0.01;
+    if (tall && *v) wide = need.width > room.width - w + 0.01;
+    *v = *v && tall;
+    *h = *h && wide;
+}
+- (BOOL)_bn_scrollersCross {
+    NSSize doc = _clip.documentRect.size, vis = _clip.bounds.size;
+    return _style == NSScrollerStyleOverlay && _showsV && _showsH && doc.height > vis.height && doc.width > vis.width;
+}
+- (void)_bn_place:(NSView *)view shown:(BOOL)shown frame:(NSRect)frame {
+    if (!shown) {
+        if (view.superview == self) [view removeFromSuperview];
+        return;
+    }
+    if (view.superview != self) [self addSubview:view];
+    view.frame = frame;
+}
+- (void)_bn_tileParts {
+    BOOL legacy = _style == NSScrollerStyleLegacy;
+    BOOL left = self.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft;
+    CGFloat w = _showsV ? width_of(_vScroller) : 0, t = _showsH ? width_of(_hScroller) : 0;
+    NSRect room = self._bn_room, r = room;
+    if (legacy) {
+        r.size.width = MAX(0, r.size.width - w);
+        r.size.height = MAX(0, r.size.height - t);
+        if (left) r.origin.x += w;
+        r.origin.y += t;
+    }
+    NSView *header = self._bn_header;
     CGFloat headerHeight = MIN(header.frame.size.height, r.size.height);
     if (header && headerHeight > 0) {
         if (!_headerClip) {
@@ -496,7 +447,7 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
             _headerClip.drawsBackground = NO;
         }
         if (_headerClip.documentView != header) _headerClip.documentView = header;
-        if (_headerClip.superview != self) [self addSubview:_headerClip];
+        if (_headerClip.superview != self) [self addSubview:_headerClip positioned:NSWindowAbove relativeTo:_clip];
         r.size.height -= headerHeight;
         _headerClip.frame = NSMakeRect(r.origin.x, NSMaxY(r), r.size.width, headerHeight);
     } else {
@@ -504,7 +455,42 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
         _headerClip = nil;
     }
     _clip.frame = r;
+    /* Beside the content or over its edge, with a corner between the two. */
+    CGFloat x = left ? NSMinX(room) : NSMaxX(room) - w;
+    NSEdgeInsets e = _scrollerInsets;
+    CGFloat corner = _crosses = self._bn_scrollersCross;
+    NSRect v = NSMakeRect(x + (left ? e.left : -e.right), r.origin.y + corner * t + e.bottom, w,
+                          MAX(0, r.size.height - corner * t - e.top - e.bottom));
+    NSRect h = NSMakeRect(r.origin.x + (left ? corner * w : 0) + e.left, room.origin.y + e.bottom,
+                          MAX(0, r.size.width - corner * w - e.left - e.right), t);
+    _vScroller.userInterfaceLayoutDirection = self.userInterfaceLayoutDirection;
+    [self _bn_place:_vScroller shown:_showsV frame:v];
+    [self _bn_place:_hScroller shown:_showsH frame:h];
+    NSView *doc = _clip.documentView, *between = header ? ((NSTableView *)doc).cornerView : nil;
+    if (_corner != between) [self _bn_place:_corner shown:NO frame:NSZeroRect];
+    _corner = between;
+    [self _bn_place:between shown:legacy && _showsV frame:NSMakeRect(x, NSMaxY(r), w, headerHeight)];
+}
+/* A document may take another size in the room it gets (text wraps again), so
+ * this looks once more. A scroller that came does not go in the same round:
+ * a document that fits only without it would have it come and go for ever. */
+- (void)tile {
+    if (_tiling) return;
+    _tiling = YES;
+    [self _bn_adjustInsets];
+    [self _bn_wantsVertical:&_showsV horizontal:&_showsH];
+    [self _bn_tileParts];
+    for (int i = 0; i < 2; i++) {
+        BOOL v, h;
+        [self _bn_wantsVertical:&v horizontal:&h];
+        if ((!v || _showsV) && (!h || _showsH)) break;
+        _showsV |= v;
+        _showsH |= h;
+        [self _bn_tileParts];
+    }
     [self reflectScrolledClipView:_clip];
+    _tiling = NO;
+    if (_borderType != NSNoBorder || (_showsV && _showsH)) self.needsDisplay = YES;
 }
 - (void)setFrame:(NSRect)frame {
     [super setFrame:frame];
@@ -516,20 +502,82 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
 }
 - (void)reflectScrolledClipView:(NSClipView *)clip {
     if (clip != _clip) return;
+    BOOL v, h;
+    [self _bn_wantsVertical:&v horizontal:&h];
+    if (!_tiling && (v != _showsV || h != _showsH || _crosses != self._bn_scrollersCross)) {
+        [self tile];
+        return;
+    }
     [_headerClip scrollToPoint:NSMakePoint(clip.bounds.origin.x, 0)];
     NSRect doc = clip.documentRect, vis = clip.bounds;
     CGFloat dh = doc.size.height - vis.size.height, dw = doc.size.width - vis.size.width;
     _vScroller.knobProportion = doc.size.height > 0 ? MIN(1, vis.size.height / doc.size.height) : 1;
     _hScroller.knobProportion = doc.size.width > 0 ? MIN(1, vis.size.width / doc.size.width) : 1;
-    double v = dh > 0 ? (vis.origin.y - doc.origin.y) / dh : 0;
-    _vScroller.doubleValue = clip.isFlipped ? v : 1 - v;
+    _vScroller.enabled = dh > 0;
+    _hScroller.enabled = dw > 0;
+    double at = dh > 0 ? (vis.origin.y - doc.origin.y) / dh : 0;
+    _vScroller.doubleValue = dh > 0 && !clip.isFlipped ? 1 - at : at;
     _hScroller.doubleValue = dw > 0 ? (vis.origin.x - doc.origin.x) / dw : 0;
+}
+
+/* ---- the user scrolls ---- */
+
+- (void)_bn_tell:(NSNotificationName)name { [NSNotificationCenter.defaultCenter postNotificationName:name object:self]; }
+- (void)_bn_scrollByUser:(NSPoint)to {
+    if (!_held) [self _bn_tell:NSScrollViewWillStartLiveScrollNotification];
+    [_clip scrollToPoint:to];
+    [self flashScrollers];
+    [self _bn_tell:NSScrollViewDidLiveScrollNotification];
+    if (!_held) [self _bn_tell:NSScrollViewDidEndLiveScrollNotification];
+}
+- (void)_bn_scrollTo:(NSScroller *)s {
+    NSRect vis = _clip.bounds, doc = _clip.documentRect;
+    NSPoint to = vis.origin;
+    if (s == _vScroller) {
+        double v = _clip.isFlipped ? s.doubleValue : 1 - s.doubleValue;
+        to.y = doc.origin.y + v * (doc.size.height - vis.size.height);
+    } else {
+        to.x = doc.origin.x + s.doubleValue * (doc.size.width - vis.size.width);
+    }
+    [self _bn_scrollByUser:to];
+}
+- (void)_bn_knobHeld:(BOOL)held {
+    if (held) [self _bn_tell:NSScrollViewWillStartLiveScrollNotification];
+    _held = held;
+    if (held) return;
+    if (!_scrollsDynamically) {
+        _held = YES;
+        [self _bn_scrollTo:_vScroller.hitPart == NSScrollerKnob ? _vScroller : _hScroller];
+        _held = NO;
+    }
+    [self _bn_tell:NSScrollViewDidEndLiveScrollNotification];
+}
+/* What a page moves by: all that shows, but for what is kept in sight. */
+- (void)_bn_scrollVertically:(BOOL)vertical by:(int)pages lines:(int)lines {
+    NSRect vis = _clip.bounds;
+    CGFloat shown = vertical ? vis.size.height : vis.size.width, line = vertical ? _vLine : _hLine;
+    CGFloat by = pages * MAX(MIN(line, shown), shown - (vertical ? _vPage : _hPage)) + lines * line;
+    if (vertical) vis.origin.y += _clip.isFlipped ? by : -by;
+    else vis.origin.x += by;
+    [self _bn_scrollByUser:vis.origin];
+}
+/* A scroller's action. */
+- (void)_bn_scrolled:(NSScroller *)s {
+    BOOL vertical = s == _vScroller;
+    switch (s.hitPart) {
+    case NSScrollerDecrementPage: [self _bn_scrollVertically:vertical by:-1 lines:0]; break;
+    case NSScrollerIncrementPage: [self _bn_scrollVertically:vertical by:1 lines:0]; break;
+    case NSScrollerDecrementLine: [self _bn_scrollVertically:vertical by:0 lines:-1]; break;
+    case NSScrollerIncrementLine: [self _bn_scrollVertically:vertical by:0 lines:1]; break;
+    default:
+        if (!_held || _scrollsDynamically) [self _bn_scrollTo:s];
+    }
 }
 - (void)scrollWheel:(NSEvent *)event {
     CGFloat dx = event.scrollingDeltaX, dy = event.scrollingDeltaY;
     if (!event.hasPreciseScrollingDeltas) {
-        dx *= _lineScroll;
-        dy *= _lineScroll;
+        dx *= _hLine;
+        dy *= _vLine;
     }
     if (_predominant) {
         if (fabs(dx) > fabs(dy)) dy = 0;
@@ -544,12 +592,48 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
     /* Positive deltaY scrolls content down, revealing what is above. */
     o.x -= dx;
     o.y += _clip.isFlipped ? -dy : dy;
-    [[NSNotificationCenter defaultCenter] postNotificationName:NSScrollViewWillStartLiveScrollNotification object:self];
-    [_clip scrollToPoint:o];
-    [[NSNotificationCenter defaultCenter] postNotificationName:NSScrollViewDidLiveScrollNotification object:self];
-    [[NSNotificationCenter defaultCenter] postNotificationName:NSScrollViewDidEndLiveScrollNotification object:self];
+    [self _bn_scrollByUser:o];
+}
+/* The keyboard's commands, from a document that leaves them to this view. One
+ * that shows whole leaves them to what is around it. */
+- (BOOL)_bn_scrollsVertically { return _clip.documentRect.size.height > _clip.bounds.size.height; }
+- (void)_bn_command:(SEL)command page:(int)pages line:(int)lines {
+    if (self._bn_scrollsVertically) [self _bn_scrollVertically:YES by:pages lines:lines];
+    else [self.nextResponder doCommandBySelector:command];
+}
+- (void)_bn_command:(SEL)command end:(BOOL)end {
+    if (!self._bn_scrollsVertically) {
+        [self.nextResponder doCommandBySelector:command];
+        return;
+    }
+    NSRect doc = _clip.documentRect;
+    [self _bn_scrollByUser:NSMakePoint(_clip.bounds.origin.x, end == _clip.isFlipped ? NSMaxY(doc) : NSMinY(doc))];
+}
+- (void)scrollPageUp:(id)sender { [self _bn_command:_cmd page:-1 line:0]; }
+- (void)scrollPageDown:(id)sender { [self _bn_command:_cmd page:1 line:0]; }
+- (void)pageUp:(id)sender { [self _bn_command:_cmd page:-1 line:0]; }
+- (void)pageDown:(id)sender { [self _bn_command:_cmd page:1 line:0]; }
+- (void)scrollLineUp:(id)sender { [self _bn_command:_cmd page:0 line:-1]; }
+- (void)scrollLineDown:(id)sender { [self _bn_command:_cmd page:0 line:1]; }
+- (void)scrollToBeginningOfDocument:(id)sender { [self _bn_command:_cmd end:NO]; }
+- (void)scrollToEndOfDocument:(id)sender { [self _bn_command:_cmd end:YES]; }
+- (void)keyDown:(NSEvent *)event {
+    const NSEventModifierFlags others = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption;
+    NSString *s = event.charactersIgnoringModifiers;
+    unichar c = s.length == 1 && !(event.modifierFlags & others) && self._bn_scrollsVertically ? [s characterAtIndex:0] : 0;
+    switch (c) {
+    case NSPageUpFunctionKey: [self scrollPageUp:nil]; break;
+    case NSPageDownFunctionKey: [self scrollPageDown:nil]; break;
+    case NSHomeFunctionKey: [self scrollToBeginningOfDocument:nil]; break;
+    case NSEndFunctionKey: [self scrollToEndOfDocument:nil]; break;
+    default: [super keyDown:event];
+    }
 }
 - (void)drawRect:(NSRect)dirty {
+    if (_showsV && _showsH && _style == NSScrollerStyleLegacy) {
+        NSRect v = _vScroller.frame, h = _hScroller.frame;
+        [_vScroller drawKnobSlotInRect:NSMakeRect(v.origin.x, h.origin.y, v.size.width, h.size.height) highlight:NO];
+    }
     if (_borderType == NSNoBorder) return;
     [NSColor.separatorColor setFill];
     NSFrameRect(self.bounds);

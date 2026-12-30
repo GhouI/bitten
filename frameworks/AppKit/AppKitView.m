@@ -9,6 +9,7 @@
 #import "AppKitFieldEditor.h"
 #import "AppKitNibCoder.h"
 #import "AppKitInternal.h"
+#import "AppKitScrollPrivate.h"
 
 NSString *const NSViewGlobalFrameDidChangeNotification = @"NSViewGlobalFrameDidChangeNotification";
 
@@ -94,9 +95,13 @@ extern void *bn_retain_autorelease(void *object) __asm__("_objc_retainAutoreleas
 }
 /* Once for a frame set as a whole. */
 - (void)_bn_frameChanged {
-    if (!_settingFrame && self.postsFrameChangedNotifications)
+    if (_settingFrame) return;
+    [_superview _bn_subviewFrameChanged:self];
+    if (self.postsFrameChangedNotifications)
         [[NSNotificationCenter defaultCenter] postNotificationName:NSViewFrameDidChangeNotification object:self];
 }
+- (void)_bn_subviewFrameChanged:(NSView *)view {} /* a clip view's document (AppKitScroll.m) */
+- (NSSize)_bn_neededSize { return _frame.size; }
 - (void)_bn_boundsChangedFrom:(NSRect)old {
     if (!NSEqualRects(old, _bounds) && self.postsBoundsChangedNotifications)
         [[NSNotificationCenter defaultCenter] postNotificationName:NSViewBoundsDidChangeNotification object:self];
