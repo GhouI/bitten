@@ -181,6 +181,7 @@ static int ask_custom_weak(id obj, SEL sel) {
 }
 
 extern int dx_objc_weak_custom_rr;
+void cf_weakly_referenced(void *object);   /* corefoundation/cf.c */
 static id store_weak(id *location, id obj) {
     /* Query custom weak permission outside weak_lock so custom
      * -allowsWeakReference / +initialize cannot deadlock on weak_lock. */
@@ -188,6 +189,7 @@ static id store_weak(id *location, id obj) {
         int allowed = ask_custom_weak(obj, SEL_allowsWeakReference);
         if (allowed == 0) obj = NULL;
     }
+    if (obj) cf_weakly_referenced(obj);
     pthread_mutex_lock(&weak_lock);
     id old = *location;
     if (old) weak_unregister(old, location);

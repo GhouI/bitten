@@ -437,3 +437,14 @@ static const struct cf_number *d_kCFNumberNaN = &not_a_number, *d_kCFNumberPosit
 DX_EXPORT("_kCFNumberNaN", &d_kCFNumberNaN);
 DX_EXPORT("_kCFNumberPositiveInfinity", &d_kCFNumberPositiveInfinity);
 DX_EXPORT("_kCFNumberNegativeInfinity", &d_kCFNumberNegativeInfinity);
+
+/* Numbers and dates are not objects in memory on a Mac but, nearly always,
+ * values in the pointer itself, so a weak reference to one never
+ * goes away (Flutter keeps its views in a table with weak number keys). Here
+ * they are allocated: one that is weakly referenced is kept for good. */
+void cf_weakly_referenced(void *object) {
+    if (!cf_is_cf(object) || cf_is_constant(object)) return;
+    struct cf_object *o = object;
+    if (o->type != CF_NUMBER && o->type != CF_DATE) return;
+    atomic_store_explicit(&o->refs, LONG_MAX, memory_order_relaxed);
+}
