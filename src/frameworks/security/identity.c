@@ -102,14 +102,17 @@ static int32_t next(struct search *s, CFTypeID type, int32_t end, const void **o
 
 static int32_t d_SecKeychainSearchCreateFromAttributes(const void *where, uint32_t class, const struct attributes *wanted, struct search **out) {
     if (!out) return SEC_PARAM;
-    if (class == CLASS_GENERIC || class == CLASS_INTERNET) return begin(CF_SEC_KEYCHAIN_SEARCH, sec_passwords(class, wanted), out);
     struct cf_dict *query = sec_attribute_query(class, wanted);
     sec_set(query, "m_SearchList", where);
-    struct cf_array *items = sec_items(query, true), *found = d_CFArrayCreateMutable(NULL, 0, &d_kCFTypeArrayCallBacks);
+    struct cf_array *items, *found = d_CFArrayCreateMutable(NULL, 0, &d_kCFTypeArrayCallBacks);
+    int32_t status = sec_items(query, true, &items);
     for (CFIndex i = 0; i < d_CFArrayGetCount(items); i++) d_CFArrayAppendValue(found, sec_get(d_CFArrayGetValueAtIndex(items, i), "v_Ref"));
     d_CFRelease(items);
     d_CFRelease(query);
-    return begin(CF_SEC_KEYCHAIN_SEARCH, found, out);
+    if (!status) return begin(CF_SEC_KEYCHAIN_SEARCH, found, out);
+    d_CFRelease(found);
+    *out = NULL;
+    return status;
 }
 DX_FN(SecKeychainSearchCreateFromAttributes);
 static int32_t d_SecKeychainSearchCopyNext(struct search *s, const void **item) { return next(s, CF_SEC_KEYCHAIN_SEARCH, SEC_ITEM_NOT_FOUND, item); }

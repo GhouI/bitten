@@ -1,7 +1,7 @@
 #include <stdbool.h>
 #include <string.h>
 
-#include "sec.h"
+#include "store.h"
 
 #define SECURITY_CONSTANTS(X) \
     X(kSecClass, "class") \
@@ -264,6 +264,12 @@ static struct cf_string *d_SecCopyErrorMessageString(int32_t status, void *reser
     case SEC_ALLOCATE: message = "Unable to allocate memory."; break;
     case SEC_ITEM_NOT_FOUND: message = "The item could not be found."; break;
     case SEC_NOT_TRUSTED: message = "The certificate was not trusted."; break;
+    case INTERACTION_NOT_ALLOWED: message = "User interaction is not allowed."; break;
+    case USER_CANCELED: message = "User canceled the operation."; break;
+    case NOT_AVAILABLE: message = "No keychain is available. You may need to restart your computer."; break;
+    case AUTHENTICATION_FAILED: message = "The user name or passphrase you entered is not correct."; break;
+    case DECODE_FAILED: message = "Unable to decode the provided data."; break;
+    case -25299: message = "The specified item already exists in the keychain."; break;
     default:
         snprintf(unknown, sizeof unknown, "Security error %d.", status);
         message = unknown;

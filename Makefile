@@ -645,7 +645,7 @@ check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(T
 	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS) check-window-order check-x11-pixels)
 
 # Each builds Mach-O files of its own and runs them.
-LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries check-heard check-sound-files check-plugins
+LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries check-heard check-sound-files check-plugins check-keychain-store
 check-export-trie: SCRIPT := export_trie.py
 check-dlopen: SCRIPT := dlopen_paths.py
 check-classic-relocs: SCRIPT := classic_relocs.py
@@ -655,6 +655,8 @@ check-heard: SCRIPT := heard.py
 check-sound-files: SCRIPT := sound_files.py
 check-sound-files: $(BUILD)/tests/media/sound_written $(BUILD)/tests/media/aac_written $(BUILD)/tests/media/asset_writer_aac \
                    $(BUILD)/tests/media/asset_writer_passthrough
+check-keychain-store: SCRIPT := keychain_store.py
+check-keychain-store: $(BUILD)/tests/foundation/keychain_items
 check-plugins: SCRIPT := plugins.py
 check-plugins: $(FRAMEWORKS)
 check-heard: $(BUILD)/tests/media/avfoundation_sound $(BUILD)/tests/media/avfoundation_aac $(BUILD)/tests/media/audio_player $(BUILD)/tests/media/audio_queue \
