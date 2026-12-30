@@ -88,7 +88,9 @@ size_t ca_pa_bytes_per_sample(int fmt) {
     return fmt == PA_SAMPLE_S16LE ? 2 : 4;
 }
 
-enum { CONTEXT_READY = 4, STREAM_READY = 2, NO_AUTOSPAWN = 1, ADJUST_LATENCY = 0x2000, ACCESS_DENIED = 1, ENDING_US = 500000, ASKING_US = 5000000 };
+/* AS_SIMPLE: what libpulse-simple asks for, its latency for all of the way and its timing kept up to date. Without the
+ * second, a real server was seen to take the first sound sooner, and AVPlayer to jump more often under load. */
+enum { CONTEXT_READY = 4, STREAM_READY = 2, NO_AUTOSPAWN = 1, AS_SIMPLE = 0x200a, ACCESS_DENIED = 1, ENDING_US = 500000, ASKING_US = 5000000 };
 struct ca_stream {
     void *loop, *context, *stream, *timer;
     bool paused, finishing, cancelled, expired, done;
@@ -185,8 +187,8 @@ bool ca_connect(struct ca_stream *s, int direction, const char *name, const pa_s
         pa.stream_set_state_callback(s->stream, wake, s);
         if (record) pa.stream_set_read_callback(s->stream, requested, s);
         else pa.stream_set_write_callback(s->stream, requested, s);
-        int status = record ? pa.stream_connect_record(s->stream, NULL, &attr, ADJUST_LATENCY)
-                            : pa.stream_connect_playback(s->stream, NULL, &attr, ADJUST_LATENCY, NULL, NULL);
+        int status = record ? pa.stream_connect_record(s->stream, NULL, &attr, AS_SIMPLE)
+                            : pa.stream_connect_playback(s->stream, NULL, &attr, AS_SIMPLE, NULL, NULL);
         if (status >= 0) {
             while (connected(s) && pa.stream_get_state(s->stream) < STREAM_READY) pa.threaded_mainloop_wait(s->loop);
             ok = ready(s);
