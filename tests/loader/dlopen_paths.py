@@ -90,6 +90,8 @@ def main():
         dylib("plugin", PLUGIN, "app/lib/libplugin.dylib", leaf, "-rpath", "@loader_path/", "-rpath", "@loader_path/../private")
         dylib("other", LEAF % 3, "other/libleaf.dylib")
         dylib("here", LEAF % 4, "cwd/libhere.dylib")
+        dylib("part", LEAF % 5, "app/lib/Part.framework/Versions/A/Part")
+        (tmp / "app/lib/Part.framework/Part").symlink_to("Versions/A/Part")
         arm = tmp / "arm" / "libleaf.dylib"
         arm.parent.mkdir()
         arm.write_bytes(struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 6, 0, 0, 0, 0))
@@ -110,6 +112,7 @@ def main():
             (["libleaf.dylib"], {}, "1"),                                              # the program's run path
             (["@executable_path/../private/libhidden.dylib"], {}, "2"),
             (["@rpath/libleaf.dylib"], {}, "1"),
+            (["Part.framework/Part"], {}, "5"),                                        # a relative path along the run paths
             (["libhere.dylib"], {}, "4"),                                              # the current directory
             (["libleaf.dylib"], {"DYLD_LIBRARY_PATH": f"/nowhere:{tmp}/other"}, "3"),
             ([f"{tmp}/app/lib/libleaf.dylib"], {"DYLD_LIBRARY_PATH": f"{tmp}/other"}, "3"),

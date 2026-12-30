@@ -126,8 +126,8 @@ static int search_dirs(const char *dirs, const char *leaf, char *out) {
 /* The file dlopen(name) means, called from the image at caller: 0 if there
  * is none. As dyld does, $DYLD_LIBRARY_PATH overrides any library's
  * directory; a bare file name is then looked for along the run paths of the
- * caller and the program and in the current directory; and what is still
- * not found is tried in $DYLD_FALLBACK_LIBRARY_PATH. */
+ * caller and the program and in the current directory, a relative path the
+ * other way round; and what is still not found is tried in $DYLD_FALLBACK_LIBRARY_PATH. */
 int dx_dlopen_path(const char *name, const void *caller, char *out) {
     struct dx_image *from = (struct dx_image *)dx_image_for_address(caller, NULL, NULL);
     if (!from) from = dx_ldr_main_image;
@@ -139,6 +139,11 @@ int dx_dlopen_path(const char *name, const void *caller, char *out) {
         if (dx_ldr_resolve_dylib_path(from, run_path, out)) return 1;
     }
     if (from ? dx_ldr_resolve_dylib_path(from, name, out) : try_macho(name, out)) return 1;
+    if (slash && from && *name != '/' && *name != '@') {     /* X.framework/X, as programs name their own */
+        char run_path[PATH_MAX];
+        snprintf(run_path, sizeof run_path, "@rpath/%s", name);
+        if (dx_ldr_resolve_dylib_path(from, run_path, out)) return 1;
+    }
     const char *fallback = getenv("DYLD_FALLBACK_LIBRARY_PATH");
     return search_dirs(fallback ? fallback : "/usr/local/lib:/usr/lib", leaf, out);
 }
