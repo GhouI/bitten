@@ -63,12 +63,14 @@ typedef void (^ASWebAuthenticationSessionCompletionHandler)(NSURL *_Nullable cal
 extern NSErrorDomain const ASAuthorizationErrorDomain;
 typedef NS_ENUM(NSInteger, ASAuthorizationError) {
     ASAuthorizationErrorUnknown = 1000, ASAuthorizationErrorCanceled, ASAuthorizationErrorInvalidResponse, ASAuthorizationErrorNotHandled,
-    ASAuthorizationErrorFailed,
+    ASAuthorizationErrorFailed, ASAuthorizationErrorNotInteractive,
 };
 typedef NSString *ASAuthorizationPublicKeyCredentialUserVerificationPreference, *ASAuthorizationPublicKeyCredentialAttestationKind;
 extern ASAuthorizationPublicKeyCredentialUserVerificationPreference const ASAuthorizationPublicKeyCredentialUserVerificationPreferencePreferred,
     ASAuthorizationPublicKeyCredentialUserVerificationPreferenceRequired, ASAuthorizationPublicKeyCredentialUserVerificationPreferenceDiscouraged;
-extern ASAuthorizationPublicKeyCredentialAttestationKind const ASAuthorizationPublicKeyCredentialAttestationKindNone;
+extern ASAuthorizationPublicKeyCredentialAttestationKind const ASAuthorizationPublicKeyCredentialAttestationKindNone,
+    ASAuthorizationPublicKeyCredentialAttestationKindDirect, ASAuthorizationPublicKeyCredentialAttestationKindEnterprise,
+    ASAuthorizationPublicKeyCredentialAttestationKindIndirect;
 
 @protocol ASAuthorizationProvider <NSObject>
 @end
@@ -181,6 +183,121 @@ typedef NS_ENUM(NSInteger, ASAuthorizationWebBrowserPublicKeyCredentialManagerAu
 - (void)requestAuthorizationForPublicKeyCredentials:
     (void (^)(ASAuthorizationWebBrowserPublicKeyCredentialManagerAuthorizationState authorizationState))completionHandler;
 - (void)platformCredentialsForRelyingParty:(NSString *)relyingParty completionHandler:(void (^)(NSArray *credentials))completionHandler;
+@end
+
+/* ---- physical security keys ---- */
+
+typedef NSString *ASAuthorizationPublicKeyCredentialResidentKeyPreference, *ASAuthorizationSecurityKeyPublicKeyCredentialDescriptorTransport;
+typedef NSInteger ASCOSEAlgorithmIdentifier;
+extern ASAuthorizationPublicKeyCredentialResidentKeyPreference const ASAuthorizationPublicKeyCredentialResidentKeyPreferenceDiscouraged,
+    ASAuthorizationPublicKeyCredentialResidentKeyPreferencePreferred, ASAuthorizationPublicKeyCredentialResidentKeyPreferenceRequired;
+extern ASAuthorizationSecurityKeyPublicKeyCredentialDescriptorTransport const ASAuthorizationSecurityKeyPublicKeyCredentialDescriptorTransportUSB,
+    ASAuthorizationSecurityKeyPublicKeyCredentialDescriptorTransportNFC, ASAuthorizationSecurityKeyPublicKeyCredentialDescriptorTransportBluetooth;
+extern NSArray<ASAuthorizationSecurityKeyPublicKeyCredentialDescriptorTransport> *ASAuthorizationAllSupportedPublicKeyCredentialDescriptorTransports(void);
+@interface ASAuthorizationPublicKeyCredentialParameters : NSObject <NSSecureCoding, NSCopying>
+- (instancetype)initWithAlgorithm:(ASCOSEAlgorithmIdentifier)algorithm;
+@property (readonly) ASCOSEAlgorithmIdentifier algorithm;
+@end
+@interface ASAuthorizationSecurityKeyPublicKeyCredentialDescriptor : NSObject <NSCopying>
+- (instancetype)initWithCredentialID:(NSData *)credentialID transports:(NSArray<ASAuthorizationSecurityKeyPublicKeyCredentialDescriptorTransport> *)transports;
+@property (copy) NSData *credentialID;
+@property (copy) NSArray<ASAuthorizationSecurityKeyPublicKeyCredentialDescriptorTransport> *transports;
+@end
+@interface ASAuthorizationSecurityKeyPublicKeyCredentialRegistrationRequest : ASAuthorizationRequest
+@property (copy) NSData *challenge, *userID;
+@property (copy) NSString *name;
+@property (nullable, copy) NSString *displayName;
+@property (readonly) NSString *relyingPartyIdentifier;
+@property (copy) ASAuthorizationPublicKeyCredentialUserVerificationPreference userVerificationPreference;
+@property (copy) ASAuthorizationPublicKeyCredentialAttestationKind attestationPreference;
+@property (copy) NSArray<ASAuthorizationPublicKeyCredentialParameters *> *credentialParameters;
+@property (copy) NSArray<ASAuthorizationSecurityKeyPublicKeyCredentialDescriptor *> *excludedCredentials;
+@property (copy) ASAuthorizationPublicKeyCredentialResidentKeyPreference residentKeyPreference;
+@end
+@interface ASAuthorizationSecurityKeyPublicKeyCredentialAssertionRequest : ASAuthorizationRequest
+@property (copy) NSData *challenge;
+@property (readonly) NSString *relyingPartyIdentifier;
+@property (copy) ASAuthorizationPublicKeyCredentialUserVerificationPreference userVerificationPreference;
+@property (copy) NSArray<ASAuthorizationSecurityKeyPublicKeyCredentialDescriptor *> *allowedCredentials;
+@property (nullable, copy) NSString *appID;
+@end
+@interface ASAuthorizationSecurityKeyPublicKeyCredentialProvider : NSObject <ASAuthorizationProvider>
+- (instancetype)initWithRelyingPartyIdentifier:(NSString *)identifier;
+@property (readonly) NSString *relyingPartyIdentifier;
+- (ASAuthorizationSecurityKeyPublicKeyCredentialRegistrationRequest *)createCredentialRegistrationRequestWithChallenge:(NSData *)challenge
+                                                             displayName:(NSString *)displayName name:(NSString *)name userID:(NSData *)userID;
+- (ASAuthorizationSecurityKeyPublicKeyCredentialAssertionRequest *)createCredentialAssertionRequestWithChallenge:(NSData *)challenge;
+@end
+@interface ASAuthorizationSecurityKeyPublicKeyCredentialRegistration : NSObject <ASAuthorizationCredential>
+@property (readonly) NSData *credentialID, *rawClientDataJSON;
+@property (nullable, readonly) NSData *rawAttestationObject;
+@property (readonly) NSArray<ASAuthorizationSecurityKeyPublicKeyCredentialDescriptorTransport> *transports;
+@end
+@interface ASAuthorizationSecurityKeyPublicKeyCredentialAssertion : NSObject <ASAuthorizationCredential>
+@property (readonly) NSData *credentialID, *rawClientDataJSON, *rawAuthenticatorData, *signature, *userID;
+@property (readonly) BOOL appID;
+@end
+
+/* ---- single sign-on, Sign in with Apple, saved passwords ---- */
+
+typedef NSString *ASAuthorizationOpenIDOperation, *ASAuthorizationScope;
+extern ASAuthorizationOpenIDOperation const ASAuthorizationOperationImplicit, ASAuthorizationOperationLogin, ASAuthorizationOperationRefresh,
+    ASAuthorizationOperationLogout;
+extern ASAuthorizationScope const ASAuthorizationScopeFullName, ASAuthorizationScopeEmail;
+@interface ASAuthorizationOpenIDRequest : ASAuthorizationRequest
+@property (nullable, copy) NSArray<ASAuthorizationScope> *requestedScopes;
+@property (nullable, copy) NSString *state, *nonce;
+@property (copy) ASAuthorizationOpenIDOperation requestedOperation;
+@end
+@interface ASAuthorizationSingleSignOnRequest : ASAuthorizationOpenIDRequest
+@property (copy) NSArray<NSURLQueryItem *> *authorizationOptions;
+@property (getter=isUserInterfaceEnabled) BOOL userInterfaceEnabled;
+@end
+@interface ASAuthorizationSingleSignOnProvider : NSObject <ASAuthorizationProvider>
++ (instancetype)authorizationProviderWithIdentityProviderURL:(NSURL *)url;
+- (ASAuthorizationSingleSignOnRequest *)createRequest;
+@property (readonly) NSURL *url;
+@property (readonly) BOOL canPerformAuthorization;
+@end
+@interface ASAuthorizationSingleSignOnCredential : NSObject <ASAuthorizationCredential, NSCopying, NSSecureCoding>
+@property (nullable, readonly) NSString *state;
+@property (nullable, readonly) NSData *accessToken, *identityToken;
+@property (readonly) NSArray<ASAuthorizationScope> *authorizedScopes;
+@property (nullable, readonly) NSHTTPURLResponse *authenticatedResponse;
+@property (readonly) NSArray *privateKeys;
+@end
+@interface ASAuthorizationAppleIDRequest : ASAuthorizationOpenIDRequest
+@property (nullable, copy) NSString *user;
+@end
+typedef NS_ENUM(NSInteger, ASAuthorizationAppleIDProviderCredentialState) {
+    ASAuthorizationAppleIDProviderCredentialRevoked, ASAuthorizationAppleIDProviderCredentialAuthorized,
+    ASAuthorizationAppleIDProviderCredentialNotFound, ASAuthorizationAppleIDProviderCredentialTransferred,
+};
+extern NSNotificationName const ASAuthorizationAppleIDProviderCredentialRevokedNotification;
+@interface ASAuthorizationAppleIDProvider : NSObject <ASAuthorizationProvider>
+- (ASAuthorizationAppleIDRequest *)createRequest;
+- (void)getCredentialStateForUserID:(NSString *)userID
+                         completion:(void (^)(ASAuthorizationAppleIDProviderCredentialState credentialState, NSError *_Nullable error))completion;
+@end
+@class NSPersonNameComponents;
+typedef NS_ENUM(NSInteger, ASUserDetectionStatus) { ASUserDetectionStatusUnsupported, ASUserDetectionStatusUnknown, ASUserDetectionStatusLikelyReal };
+@interface ASAuthorizationAppleIDCredential : NSObject <ASAuthorizationCredential, NSCopying, NSSecureCoding>
+@property (readonly) NSString *user;
+@property (nullable, readonly) NSString *state, *email;
+@property (readonly) NSArray<ASAuthorizationScope> *authorizedScopes;
+@property (nullable, readonly) NSData *authorizationCode, *identityToken;
+@property (nullable, readonly) NSPersonNameComponents *fullName;
+@property (readonly) ASUserDetectionStatus realUserStatus;
+@end
+@interface ASAuthorizationPasswordRequest : ASAuthorizationRequest
+@end
+@interface ASAuthorizationPasswordProvider : NSObject <ASAuthorizationProvider>
+- (ASAuthorizationPasswordRequest *)createRequest;
+@end
+@interface ASPasswordCredential : NSObject <ASAuthorizationCredential, NSCopying, NSSecureCoding>
++ (instancetype)credentialWithUser:(NSString *)user password:(NSString *)password;
+- (instancetype)initWithUser:(NSString *)user password:(NSString *)password;
+@property (readonly) NSString *user, *password;
 @end
 
 #pragma clang assume_nonnull end
