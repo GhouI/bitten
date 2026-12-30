@@ -175,7 +175,8 @@ static NSPoint local_point(NSView *v, NSPoint p) {
 - (void)keyDown:(NSEvent *)e { [_panel _bn_listKey:e]; }
 @end
 
-/* The panel's content: unflipped, with clicks in the list sent to it. */
+/* The panel's content: unflipped, with clicks in the list sent to it, and
+ * those on its scrollers left to them. */
 @interface BNPanelContent : NSView
 @property (weak) NSScrollView *scroll;
 @property (weak) BNFileList *list;
@@ -185,7 +186,7 @@ static NSPoint local_point(NSView *v, NSPoint p) {
     NSView *hit = [super hitTest:point];
     if (!hit || !_scroll) return hit;
     NSPoint local = NSMakePoint(point.x - self.frame.origin.x, point.y - self.frame.origin.y);
-    if (NSPointInRect(local, _scroll.frame)) return _list;
+    if (NSPointInRect(local, _scroll.frame) && ![hit isKindOfClass:[NSScroller class]]) return _list;
     return hit;
 }
 @end

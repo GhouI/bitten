@@ -126,11 +126,20 @@ static void eq(BNLayoutPass *P, int a, double ka, int b, double kb, double c, NS
     add(P, &e, BN_EQ, p);
 }
 
+/* The bounds that constraints on a view's subviews go by. Scrolling is a change
+ * of a clip view's bounds origin: a document pinned to the clip view's edges is
+ * there when it is not scrolled, and moves when it is. */
+static NSRect layout_bounds(NSView *v) {
+    NSRect b = v.bounds;
+    if ([v isKindOfClass:[NSClipView class]]) b.origin = NSZeroPoint;
+    return b;
+}
+
 /* A view keeping its frame (and its autoresizing mask) relative to its superview. */
 static void autoresizing(BNLayoutPass *P, NSView *v) {
     NSView *s = v.superview;
     Vars me = [P _bn_vars:v], sup = [P _bn_vars:s];
-    NSRect f = v.frame, sb = s.bounds;
+    NSRect f = v.frame, sb = layout_bounds(s);
     NSEdgeInsets in;
     if ([s _bn_getInsets:&in ofSubview:v]) {
         eq(P, me.l, 1, sup.l, -1, in.left, NSLayoutPriorityRequired);
@@ -210,7 +219,7 @@ static BOOL keeps_frame(NSView *v) {
 static void stay(BNLayoutPass *P, NSView *v) {
     Vars x = [P _bn_vars:v];
     NSView *s = v.superview;
-    NSRect f = v == P->_root || !s ? v.bounds : v.frame, sb = s.bounds;
+    NSRect f = v == P->_root || !s ? v.bounds : v.frame, sb = layout_bounds(s);
     if (v == P->_root || !s) f.origin = sb.origin = NSZeroPoint;
     else if (!s.isFlipped) f.origin.y = sb.origin.y + sb.size.height - (f.origin.y - sb.origin.y) - f.size.height;
     Vars sup = v == P->_root || !s ? x : [P _bn_vars:s];
@@ -321,7 +330,7 @@ static void place(BNLayoutPass *P, NSView *v) {
             double w = fmax(0, bn_solver_value(P->_s, me.w)), h = fmax(0, bn_solver_value(P->_s, me.h));
             double sl = bn_solver_value(P->_s, sup.l), st = bn_solver_value(P->_s, sup.t);
             double sh = bn_solver_value(P->_s, sup.h);
-            NSRect sb = v.bounds;
+            NSRect sb = layout_bounds(v);
             double x = l - sl + sb.origin.x;
             double y = v.isFlipped ? t - st + sb.origin.y : (st + sh) - (t + h) + sb.origin.y;
             NSRect f = NSMakeRect(round(x * 2) / 2, round(y * 2) / 2, round(w * 2) / 2, round(h * 2) / 2);

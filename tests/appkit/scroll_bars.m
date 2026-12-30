@@ -304,6 +304,34 @@ static void across(void) {
     CHECK(s.contentView.bounds.origin.x == 500 && fabs(s.horizontalScroller.doubleValue - 500 / 600.0) < 0.001);
 }
 
+/* A document held to the clip view by constraints scrolls too. */
+static void pinned(void) {
+    for (int up = 0; up < 2; up++) {
+        Stripes *doc = stripes(10, 10);
+        doc.upsideDown = up;
+        doc.translatesAutoresizingMaskIntoConstraints = NO;
+        NSScrollView *s = put(doc, NO, NO, NSScrollerStyleOverlay);
+        NSClipView *clip = s.contentView;
+        [NSLayoutConstraint activateConstraints:@[
+            [doc.topAnchor constraintEqualToAnchor:clip.topAnchor], [doc.leadingAnchor constraintEqualToAnchor:clip.leadingAnchor],
+            [doc.trailingAnchor constraintEqualToAnchor:clip.trailingAnchor], [doc.heightAnchor constraintEqualToConstant:600]
+        ]];
+        [w.contentView layoutSubtreeIfNeeded];
+        RECT(doc, 0, up ? -450 : 0, 200, 600);
+        CGFloat top = at(s), way = up ? -1 : 1;
+        CHECK(top == 0);
+        wheel(s, 0, -48);
+        doc.needsLayout = s.needsLayout = YES;
+        [w.contentView setNeedsUpdateConstraints:YES];
+        [w.contentView layoutSubtreeIfNeeded];
+        CHECK(at(s) == 48 * way && in_step(s));
+        RECT(doc, 0, up ? -450 : 0, 200, 600);
+        drag(s.verticalScroller, 8, NSMidY([s.verticalScroller rectForPart:NSScrollerKnob]), 0, 1000);
+        [w.contentView layoutSubtreeIfNeeded];
+        CHECK(at(s) == 450 * way && in_step(s));
+    }
+}
+
 static void own_scrollers(void) {
     NSScrollView *s = put(stripes(200, 600), NO, NO, NSScrollerStyleOverlay);
     NSScroller *first = s.verticalScroller;
@@ -440,6 +468,7 @@ int main(void) {
             moving(NSScrollerStyleOverlay, up);
         }
         across();
+        pinned();
         own_scrollers();
         views(NSScrollerStyleLegacy);
         views(NSScrollerStyleOverlay);
