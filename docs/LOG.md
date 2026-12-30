@@ -9593,6 +9593,6 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - A connection that is not from loopback needs the token even if it says
   `Host: localhost`. A container cannot tell where a connection is from, so its
   image turns that part off (`BITTEN_DISPLAY_FORWARDED`).
-- Known: another page can still show this one in a frame, without being able to
-  read it or type in it.
+- No page can show this one in a frame, where the user's own clicks and keys, meant
+  for the other page, would have reached the program.
 - Test: `tests/c/display_access.c`.

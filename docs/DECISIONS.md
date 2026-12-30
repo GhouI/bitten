@@ -151,7 +151,9 @@ with each other, since a container's may be published as another. A client
 that is no browser can say any `Host`, so a connection that is not from
 loopback needs the token whatever it says. In a container every connection
 comes from outside, and the image says so with `BITTEN_DISPLAY_FORWARDED`;
-there the `127.0.0.1:` in `-p` is what keeps the network out.
+there the `127.0.0.1:` in `-p` is what keeps the network out. The page
+refuses to be shown in a frame, where another page could have the user's
+own clicks and keys land in it.
 
 Direct `mrun` uses the browser unless `BITTEN_DISPLAY=x11` requests the
 X11 back end. In contrast, `docker/bitten` defaults to X11 when given a

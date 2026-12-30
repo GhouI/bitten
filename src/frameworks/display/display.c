@@ -489,10 +489,11 @@ static void *connection(void *arg) {
     } else if (status && display_header(req, "Sec-WebSocket-Key", key, sizeof key) == 1) {
         serve_websocket(fd, key);
     } else if (status && !strncmp(req, "GET ", 4)) {
-        char head[200];
+        char head[320];
         int hl = snprintf(head, sizeof head,
                           "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %zu\r\n"
-                          "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n", strlen(DISPLAY_PAGE));
+                          "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n"
+                          "Content-Security-Policy: frame-ancestors 'none'\r\nConnection: close\r\n\r\n", strlen(DISPLAY_PAGE));
         if (send_all(fd, head, (size_t)hl)) send_all(fd, DISPLAY_PAGE, strlen(DISPLAY_PAGE));
     }
     free(req);

@@ -17,9 +17,9 @@ enum { LOOPBACK = 0x0100007f };
 static int port;
 static unsigned int from = LOOPBACK; /* the address the server is reached at, and seen from */
 
-/* The status a request is answered with. */
-static int ask(const char *path, const char *host, const char *more) {
-    static char request[80000], reply[64];
+/* What a request is answered with, as far as there is room for it. */
+static const char *answer(const char *path, const char *host, const char *more, long room) {
+    static char request[80000], reply[1024];
     struct address a = {16, 2, (unsigned short)((port >> 8) | (port << 8)), from, {0}};
     int fd = socket(2, 1, 0);
     CHECK(fd >= 0 && !connect(fd, &a, 16));
@@ -27,10 +27,15 @@ static int ask(const char *path, const char *host, const char *more) {
                            host ? "\r\n" : "", more);
     CHECK(send(fd, request, (unsigned long)n, 0) == n);
     long got = 0, k;
-    while (got < 12 && (k = recv(fd, reply + got, (unsigned long)(12 - got), 0)) > 0) got += k;
+    while (got < room && (k = recv(fd, reply + got, (unsigned long)(room - got), 0)) > 0) got += k;
     close(fd);
     reply[got] = 0;
-    return got == 12 && !memcmp(reply, "HTTP/1.1 ", 9) ? atoi(reply + 9) : 0;
+    return reply;
+}
+/* Only the status. */
+static int ask(const char *path, const char *host, const char *more) {
+    const char *reply = answer(path, host, more, 12);
+    return strlen(reply) == 12 && !memcmp(reply, "HTTP/1.1 ", 9) ? atoi(reply + 9) : 0;
 }
 #define UPGRADE "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
 static int open_socket(const char *host, const char *origin) {
@@ -57,6 +62,11 @@ static void run(int is_public, int forwarded) {
     CHECK(ask("/", here, "") == 200 && ask("/", "localhost", "") == 200 && ask("/", "LocalHost:8000", "") == 200);
     CHECK(ask("/", "127.0.0.1:9000", "") == 200 && ask("/", "[::1]:9000", "") == 200);
     CHECK(open_socket(here, NULL) == 101);
+
+    /* no page may show this one in a frame, where the user's clicks would reach it */
+    const char *head = answer("/", here, "", 1000), *body = strstr(head, "\r\n\r\n");
+    const char *deny = strstr(head, "\r\nX-Frame-Options: DENY\r\n"), *none = strstr(head, "\r\nContent-Security-Policy: frame-ancestors 'none'\r\n");
+    CHECK(body && deny && deny < body && none && none < body && !memcmp(body + 4, "<!", 2));
 
     /* a page: its own windows, and no other page */
     char own[60];
