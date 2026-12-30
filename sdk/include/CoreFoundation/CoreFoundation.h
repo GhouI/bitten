@@ -198,6 +198,25 @@ void CFStringAppendFormatAndArguments(CFMutableStringRef, CFDictionaryRef option
 CFStringRef CFStringCreateWithSubstring(CFAllocatorRef, CFStringRef, CFRange) CF_RETURNS_RETAINED;
 CFRange CFStringFind(CFStringRef, CFStringRef, CFOptionFlags);
 Boolean CFStringFindWithOptions(CFStringRef, CFStringRef, CFRange, CFOptionFlags, CFRange *);
+Boolean CFStringFindWithOptionsAndLocale(CFStringRef, CFStringRef, CFRange, CFOptionFlags, CFLocaleRef, CFRange *);
+CFComparisonResult CFStringCompareWithOptionsAndLocale(CFStringRef, CFStringRef, CFRange, CFOptionFlags, CFLocaleRef);
+void CFStringFold(CFMutableStringRef, CFOptionFlags, CFLocaleRef);
+CFStringEncoding CFStringGetSmallestEncoding(CFStringRef);
+CFStringRef CFStringGetNameOfEncoding(CFStringEncoding);
+const CFStringEncoding *CFStringGetListOfAvailableEncodings(void);
+unsigned long CFStringConvertEncodingToNSStringEncoding(CFStringEncoding);
+CFStringEncoding CFStringConvertNSStringEncodingToEncoding(unsigned long);
+CFStringEncoding CFStringConvertIANACharSetNameToEncoding(CFStringRef);
+CFStringRef CFStringConvertEncodingToIANACharSetName(CFStringEncoding);
+enum { kCFStringEncodingInvalidId = 0xffffffffU };
+CFStringRef CFURLCreateStringByAddingPercentEscapes(CFAllocatorRef, CFStringRef, CFStringRef leaveUnescaped, CFStringRef escapeToo, CFStringEncoding) CF_RETURNS_RETAINED;
+CFStringRef CFURLCreateStringByReplacingPercentEscapesUsingEncoding(CFAllocatorRef, CFStringRef, CFStringRef leaveEscaped, CFStringEncoding) CF_RETURNS_RETAINED;
+Boolean CFStringTransform(CFMutableStringRef, CFRange *, CFStringRef, Boolean);
+extern const CFStringRef kCFStringTransformStripCombiningMarks, kCFStringTransformToLatin, kCFStringTransformFullwidthHalfwidth,
+    kCFStringTransformLatinKatakana, kCFStringTransformLatinHiragana, kCFStringTransformHiraganaKatakana,
+    kCFStringTransformMandarinLatin, kCFStringTransformLatinHangul, kCFStringTransformLatinArabic, kCFStringTransformLatinHebrew,
+    kCFStringTransformLatinThai, kCFStringTransformLatinCyrillic, kCFStringTransformLatinGreek, kCFStringTransformToXMLHex,
+    kCFStringTransformToUnicodeName, kCFStringTransformStripDiacritics;
 CFIndex CFStringFindAndReplace(CFMutableStringRef, CFStringRef, CFStringRef, CFRange, CFOptionFlags);
 void CFStringInsert(CFMutableStringRef, CFIndex, CFStringRef);
 void CFStringTrimWhitespace(CFMutableStringRef);

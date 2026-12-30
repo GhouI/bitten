@@ -184,6 +184,8 @@ uint16_t d_CFStringGetCharacterAtIndex(const struct cf_string *, CFIndex);
 struct cf_string *d_CFStringCreateWithCharacters(const void *, const uint16_t *, CFIndex);
 struct cf_string *d_CFStringCreateMutable(const void *, CFIndex);
 struct cf_string *d_CFStringCreateMutableCopy(const void *, CFIndex, const struct cf_string *);
+void d_CFStringFold(struct cf_string *, unsigned long options, const void *locale);
+void d_CFStringAppendCharacters(struct cf_string *, const uint16_t *units, CFIndex count);
 void d_CFStringReplace(struct cf_string *, CFRange, const struct cf_string *);
 void d_CFStringAppend(struct cf_string *, const struct cf_string *);
 void d_CFStringSetString(struct cf_string *, const struct cf_string *);

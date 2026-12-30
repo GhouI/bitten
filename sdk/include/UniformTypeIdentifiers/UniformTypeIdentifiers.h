@@ -33,4 +33,9 @@ __attribute__((swift_name("UTTypeReference")))
 - (BOOL)isSupertypeOfType:(UTType *)type;
 @end
 
+@interface NSString (UTAdditions)
+- (NSString *)stringByAppendingPathComponent:(NSString *)partialName conformingToType:(UTType *)contentType;
+- (NSString *)stringByAppendingPathExtensionForType:(UTType *)contentType;
+@end
+
 #pragma clang assume_nonnull end

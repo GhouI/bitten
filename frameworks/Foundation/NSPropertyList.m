@@ -2,6 +2,7 @@
  * Bundles' Info.plist files and preferences are property lists. Formats are
  * the documented ones; the parsers are written here. */
 #import "FoundationInternal.h"
+#include <ctype.h>
 
 /* ---- binary ---------------------------------------------------------------------- */
 
@@ -515,6 +516,28 @@ static NSData *bplist_write(id plist) {
     return out;
 }
 
+static BOOL looks_like_xml(const char *b, size_t n) {
+    size_t i = n >= 3 && !memcmp(b, "\xef\xbb\xbf", 3) ? 3 : 0;
+    while (i < n && isspace((unsigned char)b[i])) i++;
+    return i + 1 < n && b[i] == '<' && (b[i + 1] == '?' || b[i + 1] == '!' || (n - i >= 6 && !memcmp(b + i, "<plist", 6)));
+}
+
+/* The list with every array and dictionary in it mutable, and the strings
+ * and data too if `leaves`. */
+static id editable(id v, BOOL leaves) {
+    if ([v isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary *d = [NSMutableDictionary dictionaryWithCapacity:[v count]];
+        for (id key in v) d[key] = editable(v[key], leaves);
+        return d;
+    }
+    if ([v isKindOfClass:[NSArray class]]) {
+        NSMutableArray *a = [NSMutableArray arrayWithCapacity:[v count]];
+        for (id item in v) [a addObject:editable(item, leaves)];
+        return a;
+    }
+    return leaves && ([v isKindOfClass:[NSString class]] || [v isKindOfClass:[NSData class]]) ? [v mutableCopy] : v;
+}
+
 @implementation NSPropertyListSerialization
 + (id)propertyListWithData:(NSData *)data options:(NSPropertyListReadOptions)opt
                     format:(NSPropertyListFormat *)format error:(NSError **)error {
@@ -527,6 +550,7 @@ static NSData *bplist_write(id plist) {
         f = NSPropertyListBinaryFormat_v1_0;
     } else {
         v = parse_xml((const char *)b, n);
+        if (!v && !looks_like_xml((const char *)b, n) && (v = BNOpenStepPropertyList(data))) f = NSPropertyListOpenStepFormat;
     }
     if (!v) {
         if (error)
@@ -535,11 +559,8 @@ static NSData *bplist_write(id plist) {
         return nil;
     }
     if (format) *format = f;
-    if (opt & (NSPropertyListMutableContainers | NSPropertyListMutableContainersAndLeaves)) {
-        if ([v isKindOfClass:[NSDictionary class]]) v = [v mutableCopy];
-        else if ([v isKindOfClass:[NSArray class]]) v = [v mutableCopy];
-    }
-    return v;
+    return opt & (NSPropertyListMutableContainers | NSPropertyListMutableContainersAndLeaves)
+               ? editable(v, (opt & NSPropertyListMutableContainersAndLeaves) != 0) : v;
 }
 + (NSData *)dataWithPropertyList:(id)plist format:(NSPropertyListFormat)format
                          options:(NSPropertyListWriteOptions)opt error:(NSError **)error {
@@ -547,6 +568,10 @@ static NSData *bplist_write(id plist) {
         NSData *d = bplist_write(plist);
         if (!d && error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3851 userInfo:nil];
         return d;
+    }
+    if (format != NSPropertyListXMLFormat_v1_0) { /* the old format is only read */
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3851 userInfo:nil];
+        return nil;
     }
     NSMutableString *out = [NSMutableString stringWithString:
         @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"

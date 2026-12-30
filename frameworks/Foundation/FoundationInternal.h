@@ -18,8 +18,15 @@ struct BNFormatLocale {
 NSString *BNFormatString(NSString *format, va_list args, BOOL mutable);
 NSString *BNFormatStringLocale(NSString *format, va_list args, BOOL mutable, const struct BNFormatLocale *loc);
 const struct BNFormatLocale *BNLocaleSeparators(id locale, struct BNFormatLocale *out);
+/* Whether a format asks only for the arguments another stands for. */
+BOOL BNFormatMatches(NSString *format, NSString *valid);
+/* An old text property list or .strings file; nil if it is not one. */
+id BNOpenStepPropertyList(NSData *data);
 NSString *BNDescribe(id object);
 CFStringEncoding BNCFEncoding(NSStringEncoding encoding);
+/* All of the string, with the nearest ASCII or '?' for what the encoding has
+ * no form of (NSStringEncodings.m). */
+NSData *BNLossyData(NSString *string, NSStringEncoding encoding);
 
 static inline CFStringRef CFS(NSString *s) { return (__bridge CFStringRef)s; }
 

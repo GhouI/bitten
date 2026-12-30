@@ -89,6 +89,12 @@ are left alone.
   good otherwise. When the chain fails for another reason, as an expired
   certificate does, nobody asks, so a program that makes an exception for that
   reason lets a revoked certificate through too.
+- Text converts between the encodings the host's iconv knows, and two written
+  here (NeXTSTEP's and non-lossy ASCII). A number that names no encoding, or
+  one that is not converted (Symbol, HZ, Greek Mac OS), converts nothing. It had
+  been taken for UTF-8.
+- Transforms between scripts are the host ICU's. Without ICU marks can still be
+  stripped, and every other transform says it failed.
 - The display back end transports windows drawn by the app through
   bitten's frameworks. It is distinct from the separate terminal viewer.
 

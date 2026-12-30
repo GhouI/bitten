@@ -9466,3 +9466,15 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   go on under what is above it. Accessory views beside a scroller do not make a
   scroll view fall back to legacy bars. SwiftUI's `scrollTo` does nothing.
   `-autoscroll:` does nothing. Not compared with a Mac.
+
+## 2026-12-30: Small gaps in Foundation (PR: foundation-gaps)
+
+- Strings: every encoding iconv has, in Objective-C, CoreFoundation and Swift;
+  lossy and partial conversion; the encoding of a file or some data recognized;
+  transforms; comparing and searching by number, accent, width and regular
+  expression; completing paths; formats checked before use.
+- Property lists in OpenStep's text format are read everywhere, and by one parser
+  with `.strings` files. A list asked for as mutable is mutable all the way down;
+  only its outermost container had been.
+- Known: which encoding some data is in is judged by rules of our own, so short or
+  mixed text can be judged otherwise than on a Mac.

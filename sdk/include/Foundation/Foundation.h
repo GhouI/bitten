@@ -420,6 +420,7 @@ __attribute__((swift_bridge("Swift.Array")))
 - (void)sortUsingComparator:(NSComparator)comparator;
 - (void)sortWithOptions:(NSSortOptions)opts usingComparator:(NSComparator)comparator;
 - (void)exchangeObjectAtIndex:(NSUInteger)a withObjectAtIndex:(NSUInteger)b;
+- (void)sortUsingSelector:(SEL)comparator;
 - (void)sortUsingFunction:(NSInteger (*)(ObjectType, ObjectType, void *_Nullable))compare context:(nullable void *)context;
 @end
 
@@ -614,6 +615,7 @@ extern NSErrorDomain const NSURLErrorDomain;
 extern NSString *const NSURLErrorFailingURLErrorKey, *const NSURLErrorFailingURLStringErrorKey;
 extern NSString *const NSLocalizedDescriptionKey, *const NSLocalizedFailureReasonErrorKey,
     *const NSUnderlyingErrorKey, *const NSFilePathErrorKey;
+extern NSString *const NSDebugDescriptionErrorKey;
 extern NSString *const NSURLErrorKey, *const NSLocalizedRecoverySuggestionErrorKey,
     *const NSLocalizedRecoveryOptionsErrorKey, *const NSRecoveryAttempterErrorKey, *const NSHelpAnchorErrorKey,
     *const NSMultipleUnderlyingErrorsKey, *const NSStringEncodingErrorKey, *const NSLocalizedFailureErrorKey;
@@ -3125,4 +3127,5 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #import <Foundation/NSURLConnection.h>
 #import <Foundation/NSURLProtocol.h>
 #import <Foundation/NSUserNotification.h>
+#import <Foundation/NSStringEncodings.h>
 #endif

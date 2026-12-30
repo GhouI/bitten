@@ -53,6 +53,7 @@ NSString *const NSOSStatusErrorDomain = @"NSOSStatusErrorDomain";
 NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
 NSString *const NSLocalizedFailureReasonErrorKey = @"NSLocalizedFailureReason";
 NSString *const NSUnderlyingErrorKey = @"NSUnderlyingError";
+NSString *const NSDebugDescriptionErrorKey = @"NSDebugDescription";
 NSString *const NSFilePathErrorKey = @"NSFilePath";
 NSString *const NSURLErrorKey = @"NSURL";
 NSString *const NSLocalizedRecoverySuggestionErrorKey = @"NSLocalizedRecoverySuggestion";

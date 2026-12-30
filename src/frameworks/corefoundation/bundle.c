@@ -504,15 +504,44 @@ DX_FN(CFCharacterSetCreateWithCharactersInRange);
 
 /* ---- encodings ---- */
 
+/* The name first in its group is the one an encoding is given. */
 static const struct { const char *name; uint32_t cf, ns; } encodings[] = {
-    {"utf-8", 0x08000100, 4},       {"utf8", 0x08000100, 4},       {"us-ascii", 0x0600, 1},
-    {"ascii", 0x0600, 1},           {"iso-8859-1", 0x0201, 5},     {"latin1", 0x0201, 5},
-    {"utf-16", 0x0100, 10},         {"utf-16be", 0x10000100, 0x90000100}, {"utf-16le", 0x14000100, 0x94000100},
-    {"utf-32", 0x0c000100, 0x8c000100}, {"utf-32be", 0x18000100, 0x98000100}, {"utf-32le", 0x1c000100, 0x9c000100},
-    {"macintosh", 0, 30},           {"x-mac-roman", 0, 30},        {"windows-1252", 0x0500, 12},
-    {"cp1252", 0x0500, 12},         {"windows-1251", 0x0502, 11},  {"windows-1250", 0x0501, 15},
-    {"iso-8859-2", 0x0202, 9},      {"shift_jis", 0x0a01, 8},      {"euc-jp", 0x0920, 3},
-    {"iso-2022-jp", 0x0820, 21},    {NULL, 0, 0},
+    {"utf-8", 0x8000100, 0x4}, {"utf8", 0x8000100, 0x4}, {"us-ascii", 0x600, 0x1}, {"ascii", 0x600, 0x1},
+    {"iso-ir-6", 0x600, 0x1}, {"ansi_x3.4-1968", 0x600, 0x1}, {"iso-8859-1", 0x201, 0x5}, {"latin1", 0x201, 0x5},
+    {"iso_8859-1", 0x201, 0x5}, {"l1", 0x201, 0x5}, {"utf-16", 0x100, 0xa}, {"iso-10646-ucs-2", 0x100, 0xa},
+    {"unicode", 0x100, 0xa}, {"utf-16be", 0x10000100, 0x90000100}, {"utf-16le", 0x14000100, 0x94000100},
+    {"utf-32", 0xc000100, 0x8c000100}, {"utf-32be", 0x18000100, 0x98000100}, {"utf-32le", 0x1c000100, 0x9c000100},
+    {"macintosh", 0x0, 0x1e}, {"x-mac-roman", 0x0, 0x1e}, {"mac", 0x0, 0x1e}, {"windows-1252", 0x500, 0xc},
+    {"cp1252", 0x500, 0xc}, {"windows-1251", 0x502, 0xb}, {"cp1251", 0x502, 0xb}, {"windows-1250", 0x501, 0xf},
+    {"cp1250", 0x501, 0xf}, {"windows-1253", 0x503, 0xd}, {"cp1253", 0x503, 0xd}, {"windows-1254", 0x504, 0xe},
+    {"cp1254", 0x504, 0xe}, {"windows-1255", 0x505, 0x80000505}, {"cp1255", 0x505, 0x80000505},
+    {"windows-1256", 0x506, 0x80000506}, {"cp1256", 0x506, 0x80000506}, {"windows-1257", 0x507, 0x80000507},
+    {"cp1257", 0x507, 0x80000507}, {"windows-1258", 0x508, 0x80000508}, {"cp1258", 0x508, 0x80000508},
+    {"iso-8859-2", 0x202, 0x9}, {"latin2", 0x202, 0x9}, {"iso_8859-2", 0x202, 0x9}, {"iso-8859-3", 0x203, 0x80000203},
+    {"iso_8859-3", 0x203, 0x80000203}, {"iso-8859-4", 0x204, 0x80000204}, {"iso_8859-4", 0x204, 0x80000204},
+    {"iso-8859-5", 0x205, 0x80000205}, {"iso_8859-5", 0x205, 0x80000205}, {"iso-8859-6", 0x206, 0x80000206},
+    {"iso_8859-6", 0x206, 0x80000206}, {"iso-8859-7", 0x207, 0x80000207}, {"iso_8859-7", 0x207, 0x80000207},
+    {"iso-8859-8", 0x208, 0x80000208}, {"iso_8859-8", 0x208, 0x80000208}, {"iso-8859-9", 0x209, 0x80000209},
+    {"iso_8859-9", 0x209, 0x80000209}, {"iso-8859-10", 0x20a, 0x8000020a}, {"iso_8859-10", 0x20a, 0x8000020a},
+    {"iso-8859-11", 0x20b, 0x8000020b}, {"iso_8859-11", 0x20b, 0x8000020b}, {"iso-8859-13", 0x20d, 0x8000020d},
+    {"iso_8859-13", 0x20d, 0x8000020d}, {"iso-8859-14", 0x20e, 0x8000020e}, {"iso_8859-14", 0x20e, 0x8000020e},
+    {"iso-8859-15", 0x20f, 0x8000020f}, {"iso_8859-15", 0x20f, 0x8000020f}, {"iso-8859-16", 0x210, 0x80000210},
+    {"iso_8859-16", 0x210, 0x80000210}, {"shift_jis", 0xa01, 0x8}, {"shift-jis", 0xa01, 0x8}, {"sjis", 0xa01, 0x8},
+    {"x-sjis", 0xa01, 0x8}, {"cp932", 0x420, 0x80000420}, {"windows-31j", 0x420, 0x80000420}, {"euc-jp", 0x920, 0x3},
+    {"x-euc-jp", 0x920, 0x3}, {"iso-2022-jp", 0x820, 0x15}, {"euc-kr", 0x940, 0x80000940},
+    {"ks_c_5601-1987", 0x940, 0x80000940}, {"cp949", 0x422, 0x80000422}, {"windows-949", 0x422, 0x80000422},
+    {"gb2312", 0x930, 0x80000930}, {"euc-cn", 0x930, 0x80000930}, {"gbk", 0x631, 0x80000631},
+    {"cp936", 0x421, 0x80000421}, {"windows-936", 0x421, 0x80000421}, {"gb18030", 0x632, 0x80000632},
+    {"big5", 0xa03, 0x80000a03}, {"x-x-big5", 0xa03, 0x80000a03}, {"cp950", 0x423, 0x80000423},
+    {"koi8-r", 0xa02, 0x80000a02}, {"koi8-u", 0xa08, 0x80000a08}, {"cp437", 0x400, 0x80000400},
+    {"ibm437", 0x400, 0x80000400}, {"cp850", 0x410, 0x80000410}, {"ibm850", 0x410, 0x80000410},
+    {"cp852", 0x411, 0x80000411}, {"ibm852", 0x411, 0x80000411}, {"cp855", 0x413, 0x80000413},
+    {"ibm855", 0x413, 0x80000413}, {"cp857", 0x414, 0x80000414}, {"ibm857", 0x414, 0x80000414},
+    {"cp866", 0x419, 0x80000419}, {"ibm866", 0x419, 0x80000419}, {"windows-874", 0x41d, 0x8000041d},
+    {"cp874", 0x41d, 0x8000041d}, {"x-mac-cyrillic", 0x7, 0x80000007}, {"x-mac-centraleurroman", 0x1d, 0x8000001d},
+    {"x-mac-ce", 0x1d, 0x8000001d}, {"x-nextstep", 0xb01, 0x2},
+    {"", 0xbff, 7}, /* non-lossy ASCII has no registered name */
+    {NULL, 0, 0},
 };
 
 static uint32_t d_CFStringConvertIANACharSetNameToEncoding(const struct cf_string *name) {
@@ -521,14 +550,14 @@ static uint32_t d_CFStringConvertIANACharSetNameToEncoding(const struct cf_strin
     get_cstring g = (get_cstring)dx_registry_lookup("_CFStringGetCString");
     if (!name || !g || !g(name, buf, sizeof buf, CF_UTF8)) return 0xffffffff;
     for (int i = 0; encodings[i].name; i++)
-        if (!strcasecmp(buf, encodings[i].name)) return encodings[i].cf;
+        if (*buf && !strcasecmp(buf, encodings[i].name)) return encodings[i].cf;
     return 0xffffffff;                                          /* kCFStringEncodingInvalidId */
 }
 DX_FN(CFStringConvertIANACharSetNameToEncoding);
 
 static const struct cf_string *d_CFStringConvertEncodingToIANACharSetName(uint32_t enc) {
     for (int i = 0; encodings[i].name; i++)
-        if (encodings[i].cf == enc) return d___CFStringMakeConstantString(encodings[i].name);
+        if (encodings[i].cf == enc && *encodings[i].name) return d___CFStringMakeConstantString(encodings[i].name);
     return NULL;
 }
 DX_FN(CFStringConvertEncodingToIANACharSetName);
