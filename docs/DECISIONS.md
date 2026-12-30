@@ -144,10 +144,20 @@ on Wayland this uses Xwayland, not a native Wayland client. Xlib headers
 enable the back end at build time. Only selecting it loads `libX11.so.6`;
 if it cannot start, `mrun` falls back to the browser.
 
-### The X11 menu bar belongs to the active application
-The browser page draws the windows it receives. It has no desktop menu
-bar to reuse. Keep its status panel and use the same AppKit menu objects,
-validation, actions and popup drawing on both back ends. On X11 the bar
+### The menu bar belongs to the active application
+AppKit draws the same menu bar, status buttons and popup windows on the
+browser page and X11. A page connects to one program's display server;
+it can show many windows, not several independent applications. It sends
+its viewport size in CSS pixels on connection and resize. Fit menus to
+that rectangle without moving the application's virtual screen origin
+when a laptop browser resizes. Viewers share one layout; the latest
+viewport wins. Older protocol clients that never send a viewport retain
+the separate status panel. While a menu is open, a transparent layer
+catches outside clicks without changing the keyboard target. Command
+shortcuts use the browser's Meta key; desktop shortcuts intercepted by
+the OS or browser never reach the page.
+
+On X11 the bar
 and its menus are undecorated, outside the window manager's placement
 rules. They must not take the key window away from the action's target.
 Grab the pointer and keyboard only while tracking an open bar menu.

@@ -1,5 +1,7 @@
 import ctypes
 import os
+import re
+import runpy
 import signal
 import shutil
 import subprocess
@@ -9,6 +11,67 @@ import unittest
 from pathlib import Path
 
 BUILD = Path(__file__).resolve().parents[2] / os.environ.get("BUILD", "build")
+
+
+class BrowserMenuBar(unittest.TestCase):
+    def test_viewport(self):
+        def stuck(*_):
+            raise TimeoutError("waiting for a browser event")
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, stuck))
+        self.addCleanup(signal.alarm, 0)
+        signal.alarm(15)
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("BITTEN_")}
+        env.update(HOME=home.name, BITTEN_DISPLAY="browser", BITTEN_DISPLAY_PORT="0")
+        app = subprocess.Popen([BUILD / "mrun", BUILD / "tests/display/menu_bar"], env=env, text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(app.stderr.close)
+        self.addCleanup(app.stdout.close)
+        self.addCleanup(app.wait)
+        self.addCleanup(app.kill)
+        for line in app.stderr:
+            port = re.search(r"windows at http://localhost:(\d+)/", line)
+            if port:
+                break
+        else:
+            self.fail("no browser display")
+        viewer = runpy.run_path(str(Path(__file__).resolve().parents[2] / "tools/dmg-compat"))
+        screen = viewer["Screen"](int(port[1]))
+        self.addCleanup(screen.close)
+
+        def surface(flag, width=None, height=None):
+            while app.poll() is None:
+                for w in screen.snapshot():
+                    if (w["flags"] & flag and (width is None or w["width"] == width)
+                            and (height is None or w["height"] == height)):
+                        return w
+                time.sleep(.03)
+            self.fail("application quit")
+
+        screen.send(t="viewport", cw=710, ch=360)
+        bar = surface(2048, 710)
+        self.assertEqual((bar["x"], bar["y"], bar["height"]), (0, 0, 25))
+        self.assertEqual(len(screen.snapshot()), 2)
+        screen.click(bar["id"], 675, 11)
+        self.assertEqual(app.stdout.readline().strip(), "open Status")
+        menu = surface(4096)
+        self.assertEqual((menu["x"] + menu["width"], menu["y"]), (710, 25))
+        screen.click(menu["id"], 35, 15)
+        self.assertEqual(app.stdout.readline().strip(), "choice Status 5 Probe")
+        screen.send(t="viewport", cw=500, ch=220)
+        bar = surface(2048, 500)
+        screen.click(bar["id"], 25, 11)
+        self.assertEqual(app.stdout.readline().strip(), "open App")
+        for _ in range(2):
+            screen.send(t="key", w=bar["id"], k=124, c="\uf703")
+        self.assertEqual(app.stdout.readline().strip(), "open File")
+        self.assertEqual(app.stdout.readline().strip(), "open Edit")
+        menu = surface(4096, height=195)
+        self.assertEqual(menu["y"], 25)
+        screen.send(t="cancelMenu", w=menu["id"])
+        screen.click(bar["id"], 25, 11)
+        self.assertEqual(app.stdout.readline().strip(), "open App")
 
 
 @unittest.skipUnless(all(shutil.which(tool) for tool in ("Xvfb", "xdotool", "xprop")), "requires X11 tools")

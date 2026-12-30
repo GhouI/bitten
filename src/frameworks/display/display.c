@@ -22,7 +22,7 @@
  *     rest of the window is as the last frame left it
  * page to server, text messages, one JSON object each:
  *   {"t":"down"|"up"|"move"|"drag"|"scroll"|"key"|"keyup"|"close"|"resize"|
- *        "miniaturize"|"zoom"|"deminiaturize",
+ *        "miniaturize"|"zoom"|"deminiaturize"|"viewport"|"edge"|"cancelMenu",
  *    "w":window, "x":..., "y":..., "b":button, "m":modifier flags,
  *    "k":virtual key code, "c":"characters", "dx":..., "dy":..., "cw":..., "ch":...}
  * Integers are little-endian. */
@@ -765,7 +765,8 @@ DX_EXPORT("_bitten_display_move", bitten_display_move);
  * dock instead), 256 behind-window material (an NSVisualEffectView blending
  * behind the window: the page blurs what shows through a transparent
  * window), 512 inactive (neither key nor main: grey title-bar buttons),
- * 1024 dark appearance (those greys darker);
+ * 1024 dark appearance (those greys darker), 2048 menu bar, 4096 tracked
+ * menu, 8192 status-only strip;
  * level is
  * the NSWindow level, which orders windows before focus does. May come
  * before the window's first frame. */
