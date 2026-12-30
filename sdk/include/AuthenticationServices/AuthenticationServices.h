@@ -5,6 +5,61 @@
 
 #pragma clang assume_nonnull begin
 
+/* ---- web authentication sessions ---- */
+
+extern NSErrorDomain const ASWebAuthenticationSessionErrorDomain;
+typedef NS_ENUM(NSInteger, ASWebAuthenticationSessionErrorCode) {
+    ASWebAuthenticationSessionErrorCodeCanceledLogin = 1, ASWebAuthenticationSessionErrorCodePresentationContextNotProvided,
+    ASWebAuthenticationSessionErrorCodePresentationContextInvalid,
+};
+typedef void (^ASWebAuthenticationSessionCompletionHandler)(NSURL *_Nullable callbackURL, NSError *_Nullable error);
+@interface ASWebAuthenticationSessionCallback : NSObject <NSSecureCoding>
++ (instancetype)callbackWithCustomScheme:(NSString *)customScheme;
++ (instancetype)callbackWithHTTPSHost:(NSString *)host path:(NSString *)path;
+- (BOOL)matchesURL:(NSURL *)url;
+@end
+@interface ASWebAuthenticationSession : NSObject
+- (instancetype)initWithURL:(NSURL *)URL callback:(ASWebAuthenticationSessionCallback *)callback
+          completionHandler:(ASWebAuthenticationSessionCompletionHandler)completionHandler;
+- (instancetype)initWithURL:(NSURL *)URL callbackURLScheme:(nullable NSString *)callbackURLScheme
+          completionHandler:(ASWebAuthenticationSessionCompletionHandler)completionHandler;
+@property (nullable, weak) id presentationContextProvider;
+@property BOOL prefersEphemeralWebBrowserSession;
+@property (nullable, copy) NSDictionary<NSString *, NSString *> *additionalHeaderFields;
+@property (readonly) BOOL canStart;
+- (BOOL)start;
+- (void)cancel;
+@end
+
+@class ASWebAuthenticationSessionRequest;
+@protocol ASWebAuthenticationSessionRequestDelegate <NSObject>
+@optional
+- (void)authenticationSessionRequest:(ASWebAuthenticationSessionRequest *)request didCompleteWithCallbackURL:(NSURL *)callbackURL;
+- (void)authenticationSessionRequest:(ASWebAuthenticationSessionRequest *)request didCancelWithError:(NSError *)error;
+@end
+@interface ASWebAuthenticationSessionRequest : NSObject <NSSecureCoding, NSCopying>
+@property (readonly) NSUUID *UUID;
+@property (readonly) NSURL *URL;
+@property (nullable, readonly) NSString *callbackURLScheme;
+@property (nullable, readonly) ASWebAuthenticationSessionCallback *callback;
+@property (nullable, readonly) NSDictionary<NSString *, NSString *> *additionalHeaderFields;
+@property (readonly) BOOL shouldUseEphemeralSession;
+@property (nullable, weak) id<ASWebAuthenticationSessionRequestDelegate> delegate;
+- (void)completeWithCallbackURL:(NSURL *)url;
+- (void)cancelWithError:(NSError *)error;
+@end
+@protocol ASWebAuthenticationSessionWebBrowserSessionHandling <NSObject>
+- (void)beginHandlingWebAuthenticationSessionRequest:(ASWebAuthenticationSessionRequest *)request;
+- (void)cancelWebAuthenticationSessionRequest:(ASWebAuthenticationSessionRequest *)request;
+@end
+@interface ASWebAuthenticationSessionWebBrowserSessionManager : NSObject
+@property (class, readonly) ASWebAuthenticationSessionWebBrowserSessionManager *sharedManager;
+@property (nullable, strong) id<ASWebAuthenticationSessionWebBrowserSessionHandling> sessionHandler;
+@property (readonly) BOOL wasLaunchedByAuthenticationServices;
+@end
+
+/* ---- passkeys ---- */
+
 extern NSErrorDomain const ASAuthorizationErrorDomain;
 typedef NS_ENUM(NSInteger, ASAuthorizationError) {
     ASAuthorizationErrorUnknown = 1000, ASAuthorizationErrorCanceled, ASAuthorizationErrorInvalidResponse, ASAuthorizationErrorNotHandled,

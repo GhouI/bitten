@@ -584,6 +584,10 @@ DX_FN(sched_get_priority_max);
 static void d_pthread_yield_np(void) { sched_yield(); }
 DX_FN(pthread_yield_np);
 DX_PASS(sched_yield);
+static int d_pthread_getconcurrency(void) { return pthread_getconcurrency(); }
+DX_FN(pthread_getconcurrency);
+static int d_pthread_setconcurrency(int level) { return dx_errno_to_darwin(pthread_setconcurrency(level)); }
+DX_FN(pthread_setconcurrency);
 static int d_pthread_is_threaded_np(void) { return 1; }
 DX_FN(pthread_is_threaded_np);
 
