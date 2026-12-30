@@ -441,6 +441,39 @@ static void put(struct xwin *x) {
     put_rect(x, 0, 0, x->width, x->height);
 }
 
+static Window grabbed, attempted;
+
+static void release_menu(void) {
+    if (!grabbed) return;
+    pXUngrabPointer(dpy, CurrentTime);
+    pXUngrabKeyboard(dpy, CurrentTime);
+    grabbed = None;
+}
+
+static void cancel_menu(struct xwin *menu) {
+    release_menu();
+    if (menu) display_push_event(&(struct bitten_display_event){.type = EV_MENU_CANCEL, .window = menu->id});
+}
+
+static void grab_menu(struct xwin *menu) {
+    Window next = menu ? menu->xw : None;
+    if (attempted == next) return;
+    release_menu();
+    attempted = next;
+    if (!menu) return;
+    if (pXGrabPointer(dpy, next, True, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+                      GrabModeAsync, GrabModeAsync, None, None, CurrentTime) != GrabSuccess) {
+        cancel_menu(menu);
+        return;
+    }
+    if (pXGrabKeyboard(dpy, next, True, GrabModeAsync, GrabModeAsync, CurrentTime) != GrabSuccess) {
+        pXUngrabPointer(dpy, CurrentTime);
+        cancel_menu(menu);
+        return;
+    }
+    grabbed = next;
+}
+
 /* Bring the X windows up to date with the display's windows, copying and
  * blitting only the damaged sub-rect whenever possible. */
 static void sync_windows(void) {
@@ -561,22 +594,10 @@ static void sync_windows(void) {
         free(snaps[i].patch);
     }
     free(snaps);
-    static Window grab;
-    Window menu = None;
+    struct xwin *menu = NULL;
     for (struct xwin *x = xwins; x; x = x->next)
-        if (x->flags & TRACKING_MENU) menu = x->xw;
-    if (menu != grab) {
-        if (grab) {
-            pXUngrabPointer(dpy, CurrentTime);
-            pXUngrabKeyboard(dpy, CurrentTime);
-        }
-        grab = menu;
-        if (menu) {
-            pXGrabPointer(dpy, menu, True, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
-                          GrabModeAsync, GrabModeAsync, None, None, CurrentTime);
-            pXGrabKeyboard(dpy, menu, True, GrabModeAsync, GrabModeAsync, CurrentTime);
-        }
-    }
+        if (x->flags & TRACKING_MENU) menu = x;
+    grab_menu(menu);
     focus_key_window();
     pXFlush(dpy);
 }
@@ -767,13 +788,15 @@ static void *viewer(void *arg) {
     struct pollfd fds[2] = {{ConnectionNumber(dpy), POLLIN, 0}, {display_x11_wake_fd, POLLIN, 0}};
     for (;;) {
         sync_windows();
-        while (pXPending(dpy)) {
+        for (int i = 0; i < 256 && pXPending(dpy); i++) {
             XEvent ev;
             pXNextEvent(dpy, &ev);
             handle(&ev);
         }
+        int timeout = grabbed ? display_press_timeout(2000) : -1;
+        if (timeout == 0) cancel_menu(by_window(grabbed));
         pXFlush(dpy);
-        if (poll(fds, 2, -1) < 0) continue;
+        if (pXPending(dpy) || poll(fds, 2, timeout) < 0) continue;
         if (fds[1].revents & POLLIN) {
             uint64_t drain;
             (void)!read(display_x11_wake_fd, &drain, sizeof drain);

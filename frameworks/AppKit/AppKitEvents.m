@@ -496,6 +496,10 @@ static NSString *bn_key_characters(unsigned short code) {
          * last had focused) go to the key window, as all keys do. */
         if (!window && (e.type == 6 || e.type == 7) && NSApp.keyWindow.isVisible) window = NSApp.keyWindow;
         if (!window) continue;
+        if (e.type == 17) {
+            bn_cancel_bar_window(window);
+            continue;
+        }
         handled = YES;
         NSRect content = window._bn_clientRect;
         /* The display's coordinates run down from the content's top-left. */

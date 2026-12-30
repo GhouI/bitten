@@ -563,6 +563,10 @@ void bn_close_bar_menu(void) {
     if (current_session.bar) [current_session closeChosen:nil];
 }
 
+void bn_cancel_bar_window(NSWindow *window) {
+    if ([current_session.windows containsObject:window]) bn_close_bar_menu();
+}
+
 void bn_menu_changed(NSMenu *menu) {
     if (menu == NSApp.mainMenu) bn_menu_bar_changed();
     BNMenuSession *s = current_session;

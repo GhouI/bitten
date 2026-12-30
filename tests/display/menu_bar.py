@@ -1,3 +1,4 @@
+import ctypes
 import os
 import signal
 import shutil
@@ -13,8 +14,9 @@ BUILD = Path(__file__).resolve().parents[2] / os.environ.get("BUILD", "build")
 @unittest.skipUnless(all(shutil.which(tool) for tool in ("Xvfb", "xdotool", "xprop")), "requires X11 tools")
 class MenuBar(unittest.TestCase):
     def spawn(self, *args):
-        p = subprocess.Popen(args, env=self.env, stdout=subprocess.PIPE, text=True,
+        p = subprocess.Popen(args, env=self.env, stdout=subprocess.PIPE, stdin=subprocess.PIPE, text=True,
                              stderr=subprocess.DEVNULL if args[0] == "Xvfb" else None)
+        self.addCleanup(p.stdin.close)
         self.addCleanup(p.stdout.close)
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)
@@ -106,6 +108,50 @@ class MenuBar(unittest.TestCase):
         self.x("key", "u")
         self.expect("frame 12 20 600 295 25")
         self.assertNotEqual(self.bar((12, 20, 600, 25)), strip)
+
+    def second_client(self):
+        self.lib = ctypes.CDLL("libX11.so.6")
+        self.lib.XOpenDisplay.restype = ctypes.c_void_p
+        self.client = ctypes.c_void_p(self.lib.XOpenDisplay(self.env["DISPLAY"].encode()))
+        self.assertTrue(self.client)
+        self.addCleanup(self.lib.XCloseDisplay, self.client)
+        self.lib.XDefaultRootWindow.restype = ctypes.c_ulong
+        self.root = ctypes.c_ulong(self.lib.XDefaultRootWindow(self.client))
+
+    def grabs(self):
+        pointer = self.lib.XGrabPointer(self.client, self.root, 0, 0, 1, 1, 0, 0, 0)
+        keyboard = self.lib.XGrabKeyboard(self.client, self.root, 0, 1, 1, 0)
+        self.lib.XUngrabPointer(self.client, 0)
+        self.lib.XUngrabKeyboard(self.client, 0)
+        self.lib.XSync(self.client, 0)
+        return pointer, keyboard
+
+    def test_stalled_submenu(self):
+        self.second_client()
+        self.x("key", "b", "mousemove", 40, 30, "click", 1, "key", "Down", "Down", "Right")
+        self.expect("frame 12 20 600 295 25")
+        self.expect("open App")
+        self.expect("open More")
+        self.assertEqual(self.grabs(), (1, 1))
+        time.sleep(2.5)
+        self.assertEqual(self.grabs(), (0, 0))
+        self.app.stdin.write("\n")
+        self.app.stdin.flush()
+        self.x("key", "n")
+        self.expect("frame 12 20 600 295 25")
+        self.x("mousemove", 40, 30, "click", 1, "key", "Down", "Return")
+        self.expect("open App")
+        self.expect("choice App 1 Probe")
+
+    def test_keyboard_unavailable(self):
+        self.second_client()
+        self.assertEqual(self.lib.XGrabKeyboard(self.client, self.root, 0, 1, 1, 0), 0)
+        self.x("mousemove", 40, 30, "click", 1)
+        self.expect("open App")
+        time.sleep(.2)
+        self.assertEqual(self.grabs(), (0, 0))
+        self.x("key", "n")
+        self.expect("frame 12 20 600 295 25")
 
     def test_layout(self):
         self.workarea(40)

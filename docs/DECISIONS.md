@@ -151,6 +151,11 @@ validation, actions and popup drawing on both back ends. On X11 the bar
 and its menus are undecorated, outside the window manager's placement
 rules. They must not take the key window away from the action's target.
 Grab the pointer and keyboard only while tracking an open bar menu.
+If either grab fails, cancel the menu and release any partial grab. If
+AppKit stops taking events for two seconds after a press, the X11 viewer
+releases both grabs independently and queues a cancellation for that
+menu, without replaying input. A process stopped by `SIGSTOP` cannot
+run even its viewer thread; resume it or terminate it from outside.
 
 X focus changes hand the bar over. An X selection (`_BITTEN_MAIN_MENU`)
 also lets an application without a focused window yield to the next one.

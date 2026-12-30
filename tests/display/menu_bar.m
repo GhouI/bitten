@@ -5,6 +5,7 @@
 @interface Probe : NSView <NSMenuDelegate>
 @property BOOL insertWhileOpen;
 @property (strong) NSMenu *saved;
+@property BOOL blockSubmenu;
 @end
 
 static NSMenu *submenu(NSMenu *menu, NSString *name) {
@@ -34,6 +35,10 @@ static NSMenu *submenu(NSMenu *menu, NSString *name) {
     }
     printf("open %s\n", menu.title.UTF8String);
     fflush(stdout);
+    if (self.blockSubmenu && [menu.title isEqual:@"More"]) {
+        self.blockSubmenu = NO;
+        getchar();
+    }
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item { return item.tag != 2; }
 - (void)keyDown:(NSEvent *)event {
@@ -48,6 +53,7 @@ static NSMenu *submenu(NSMenu *menu, NSString *name) {
     case 'm': self.insertWhileOpen = YES; break;
     case 't': self.saved = NSApp.mainMenu; NSApp.mainMenu = nil; break;
     case 'u': NSApp.mainMenu = self.saved; break;
+    case 'b': self.blockSubmenu = YES; break;
     }
     NSRect f = NSScreen.mainScreen.visibleFrame;
     printf("frame %.0f %.0f %.0f %.0f %.0f\n", f.origin.x, f.origin.y, f.size.width, f.size.height,

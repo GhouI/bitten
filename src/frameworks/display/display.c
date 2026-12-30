@@ -38,6 +38,7 @@
 #include <string.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "dx.h"
@@ -85,9 +86,27 @@ static struct window *find_or_add(uint32_t id) {
 static struct bitten_display_event queue[QUEUE];
 static size_t q_head, q_count;
 static int event_fd = -1;
+static int64_t pending_press;
+
+static int64_t now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+int display_press_timeout(int timeout_ms) {
+    pthread_mutex_lock(&display_lock);
+    int64_t since = pending_press;
+    pthread_mutex_unlock(&display_lock);
+    if (!since) return -1;
+    int64_t left = since + timeout_ms - now_ms();
+    return left > 0 ? (int)left : 0;
+}
 
 void display_push_event(const struct bitten_display_event *e) {
     pthread_mutex_lock(&display_lock);
+    if (!pending_press && (e->type == EV_MOUSE_DOWN || e->type == EV_KEY_DOWN || e->type == EV_SCROLL))
+        pending_press = now_ms();
     if (q_count == QUEUE) {                /* drop the oldest */
         q_head = (q_head + 1) % QUEUE;
         q_count--;
@@ -811,6 +830,7 @@ DX_EXPORT("_bitten_display_close", bitten_display_close);
 static int take_event(struct bitten_display_event *out) {
     pthread_mutex_lock(&display_lock);
     int got = q_count > 0;
+    if (pending_press) pending_press = got ? now_ms() : 0;
     if (got) {
         *out = queue[q_head];
         q_head = (q_head + 1) % QUEUE;

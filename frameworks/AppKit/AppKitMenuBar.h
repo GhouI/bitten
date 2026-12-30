@@ -11,6 +11,7 @@ BOOL bn_menu_bar_requested(void);
 BOOL bn_menu_bar_visible(void);
 void bn_menu_changed(NSMenu *menu);
 void bn_close_bar_menu(void);
+void bn_cancel_bar_window(NSWindow *window);
 
 @interface NSMenu (BittenBar)
 - (void)itemChanged:(NSMenuItem *)item;
