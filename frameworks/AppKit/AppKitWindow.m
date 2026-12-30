@@ -140,6 +140,7 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
 - (void)setStyleMask:(NSWindowStyleMask)m {
     _styleMask = m;
     _frameView.frame = NSMakeRect(0, 0, _frame.size.width, _frame.size.height);
+    [self _bn_layoutTitleBar];
     _contentView.frame = [self _bn_contentViewFrame];
 }
 /* Where the content view goes: all the content rect, but below the title
@@ -174,6 +175,7 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
     _frame = frame;
     NSRect c = [self contentRectForFrameRect:frame];
     _frameView.frame = NSMakeRect(0, 0, frame.size.width, frame.size.height);
+    [self _bn_layoutTitleBar];
     _contentView.frame = [self _bn_contentViewFrame];
     if (resized) {
         [_contentView layoutSubtreeIfNeeded]; /* who hears of it looks at frames */

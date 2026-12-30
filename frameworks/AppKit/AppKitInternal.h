@@ -42,6 +42,13 @@ void bn_tree_visibility(NSView *root, BOOL visible);
 
 /* ---- AppKitAppearance.m ---- */
 
+@interface NSWindow (BittenTitleBarViews)
+- (NSView *)_bn_frameView;
+- (void)_bn_layoutTitleBar;
+- (BOOL)_bn_hidesWindowButton:(NSWindowButton)b;
+- (void)_bn_sendStyle;
+- (uint32_t)_bn_styleFlags;
+@end
 @interface NSWindow (BittenAppearanceChange)
 - (void)_bn_appearanceChanged;
 - (NSArray<NSView *> *)_bn_viewsFollowingAppearance;

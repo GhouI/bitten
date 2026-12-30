@@ -96,6 +96,34 @@ static void set_key(NSButtonCell *cell, NSString *key) {
 /* What the Dock shows of a minimized window; there is no Dock. */
 static const char kMiniImageKey, kMiniTitleKey;
 
+/* The display draws the title bar and its buttons, and takes the clicks on
+ * them: these views say where they are, and hold what a program adds. */
+@interface BNTitleBarButton : NSButton
+@end
+@interface BNTitleBarContainer : NSView
+@end
+@interface BNTitleBar : BNTitleBarContainer
+@end
+@implementation BNTitleBarContainer
+- (NSView *)hitTest:(NSPoint)point {
+    NSView *hit = [super hitTest:point];
+    return [hit isKindOfClass:[BNTitleBarContainer class]] || [hit isKindOfClass:[BNTitleBarButton class]] ? nil : hit;
+}
+@end
+@implementation BNTitleBar
+@end
+@implementation BNTitleBarButton
+- (void)drawRect:(NSRect)rect {}
+- (void)setHidden:(BOOL)hidden {
+    [super setHidden:hidden];
+    [self.window _bn_sendStyle];
+}
+@end
+@implementation BNTitleBarContainer (Hiding)
+- (void)viewDidHide { [super viewDidHide]; [self.window _bn_sendStyle]; }
+- (void)viewDidUnhide { [super viewDidUnhide]; [self.window _bn_sendStyle]; }
+@end
+
 @implementation NSWindow (BittenWindowState)
 /* Legacy drawing selectors retained for ABI compatibility with macOS apps. */
 - (void)useOptimizedDrawing:(BOOL)flag { (void)flag; }
@@ -313,12 +341,43 @@ SIZE_PROP(resizeIncrements, setResizeIncrements, "resizeIncrements", NSMakeSize(
          * 20 points apart from 10 points in, centred in the 28-point title
          * bar (frames in title bar coordinates, origin bottom left). */
         CGFloat x = b <= NSWindowZoomButton ? 9 + 20 * (CGFloat)b : 0;
-        button = [[NSButton alloc] initWithFrame:NSMakeRect(x, 6, 14, 16)];
+        button = [[BNTitleBarButton alloc] initWithFrame:NSMakeRect(x, 6, 14, 16)];
         button.bordered = NO;
         button.title = @"";
+        button.target = self;
+        button.action = b == NSWindowCloseButton         ? @selector(performClose:)
+                        : b == NSWindowMiniaturizeButton ? @selector(performMiniaturize:)
+                        : b == NSWindowZoomButton        ? @selector(performZoom:)
+                                                         : NULL;
         set(self, k, button);
+        [[self _bn_titleBar] addSubview:button];
     }
     return button;
+}
+/* The view the title bar's buttons are in, made when a program first asks for
+ * one. It stands in a view as wide as the window, at the top of the frame
+ * view, which programs move or hide for a title bar of their own. */
+- (NSView *)_bn_titleBar {
+    NSView *bar = get(self, @"titleBar");
+    if (!bar) {
+        NSView *container = [[BNTitleBarContainer alloc] initWithFrame:NSZeroRect];
+        bar = [[BNTitleBar alloc] initWithFrame:NSZeroRect];
+        bar.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [container addSubview:bar];
+        set(self, @"titleBar", bar);
+        [self._bn_frameView addSubview:container];
+        [self _bn_layoutTitleBar];
+    }
+    return bar;
+}
+- (void)_bn_layoutTitleBar {
+    NSView *container = [get(self, @"titleBar") superview];
+    NSSize size = self._bn_frameView.frame.size;
+    container.frame = NSMakeRect(0, size.height - 28, size.width, 28);
+}
+/* Whether a program has hidden one of the buttons, or all with what they are in. */
+- (BOOL)_bn_hidesWindowButton:(NSWindowButton)b {
+    return [get(self, [NSString stringWithFormat:@"button%lu", (unsigned long)b]) isHiddenOrHasHiddenAncestor];
 }
 /* A title-bar button made on its own (for a custom title bar). */
 + (NSButton *)standardWindowButton:(NSWindowButton)b forStyleMask:(NSWindowStyleMask)styleMask {

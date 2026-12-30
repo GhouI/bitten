@@ -456,8 +456,8 @@ static const char kStyleKey;
     if (!self.isOpaque || bgAlpha < 1) flags |= 2;
     /* which of the title bar's controls the window has */
     BOOL titled = (self.styleMask & NSWindowStyleMaskTitled) != 0;
-    if (titled && (self.styleMask & NSWindowStyleMaskResizable)) flags |= 16 | 64;
-    if (titled && (self.styleMask & NSWindowStyleMaskMiniaturizable)) flags |= 32;
+    if (titled && (self.styleMask & NSWindowStyleMaskResizable)) flags |= [self _bn_hidesWindowButton:NSWindowZoomButton] ? 64 : 16 | 64;
+    if (titled && (self.styleMask & NSWindowStyleMaskMiniaturizable) && ![self _bn_hidesWindowButton:NSWindowMiniaturizeButton]) flags |= 32;
     if (self.isMiniaturized) flags |= 128;
     if ((flags & 2) && [self _bn_hasBehindWindowMaterial]) flags |= 256;
     /* neither key nor main: the title bar's buttons show grey */
