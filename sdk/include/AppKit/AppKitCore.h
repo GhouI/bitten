@@ -330,6 +330,7 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM NS_SWIFT_NAME(NSApplicatio
 - (void)unhideAllApplications:(nullable id)sender;
 - (void)deactivate;
 - (void)yieldActivationToApplication:(id)application;
+- (void)yieldActivationToApplicationWithBundleIdentifier:(NSString *)bundleIdentifier;
 - (void)orderFrontStandardAboutPanel:(nullable id)sender;
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary<NSAboutPanelOptionKey, id> *)optionsDictionary;
 - (void)orderFrontCharacterPalette:(nullable id)sender;
@@ -825,6 +826,9 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @property (readonly, getter=isFinishedLaunching) BOOL finishedLaunching;
 @property (readonly) NSApplicationActivationPolicy activationPolicy;
 @property (nullable, readonly, copy) NSDate *launchDate;
+@property (readonly) NSInteger executableArchitecture;
+@property (readonly) BOOL ownsMenuBar;
++ (void)terminateAutomaticallyTerminableApplications;
 - (BOOL)activateWithOptions:(NSUInteger)options;
 - (BOOL)activateFromApplication:(NSRunningApplication *)application options:(NSUInteger)options;
 - (BOOL)hide;
@@ -841,6 +845,13 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @property (strong) NSAppleEventDescriptor *appleEvent;
 @property int architecture;
 @end
+typedef NS_OPTIONS(NSUInteger, NSWorkspaceLaunchOptions) {
+    NSWorkspaceLaunchAndPrint = 0x2, NSWorkspaceLaunchWithErrorPresentation = 0x40, NSWorkspaceLaunchInhibitingBackgroundOnly = 0x80,
+    NSWorkspaceLaunchWithoutAddingToRecents = 0x100, NSWorkspaceLaunchWithoutActivation = 0x200, NSWorkspaceLaunchAsync = 0x10000,
+    NSWorkspaceLaunchNewInstance = 0x80000, NSWorkspaceLaunchAndHide = 0x100000, NSWorkspaceLaunchAndHideOthers = 0x200000,
+    NSWorkspaceLaunchDefault = NSWorkspaceLaunchAsync,
+};
+@class UTType;
 @interface NSWorkspace : NSObject
 @property (class, readonly, strong) NSWorkspace *sharedWorkspace;
 @property (readonly, strong) NSNotificationCenter *notificationCenter;
@@ -858,7 +869,58 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 - (nullable NSURL *)URLForApplicationWithBundleIdentifier:(NSString *)bundleIdentifier;
 - (nullable NSURL *)URLForApplicationToOpenURL:(NSURL *)url;
 - (NSArray<NSURL *> *)URLsForApplicationsToOpenURL:(NSURL *)url;
+- (NSArray<NSURL *> *)URLsForApplicationsWithBundleIdentifier:(NSString *)bundleIdentifier;
+- (nullable NSURL *)URLForApplicationToOpenContentType:(UTType *)contentType;
+- (NSArray<NSURL *> *)URLsForApplicationsToOpenContentType:(UTType *)contentType;
+- (void)setDefaultApplicationAtURL:(NSURL *)applicationURL toOpenContentType:(UTType *)contentType
+                 completionHandler:(void (^_Nullable)(NSError *_Nullable error))completionHandler;
+- (void)setDefaultApplicationAtURL:(NSURL *)applicationURL toOpenURLsWithScheme:(NSString *)urlScheme
+                 completionHandler:(void (^_Nullable)(NSError *_Nullable error))completionHandler;
+- (void)setDefaultApplicationAtURL:(NSURL *)applicationURL toOpenContentTypeOfFileAtURL:(NSURL *)url
+                 completionHandler:(void (^_Nullable)(NSError *_Nullable error))completionHandler;
+- (void)setDefaultApplicationAtURL:(NSURL *)applicationURL toOpenFileAtURL:(NSURL *)url
+                 completionHandler:(void (^_Nullable)(NSError *_Nullable error))completionHandler;
 - (nullable NSString *)fullPathForApplication:(NSString *)appName;
+- (nullable NSString *)absolutePathForAppBundleWithIdentifier:(NSString *)bundleIdentifier;
+- (BOOL)launchApplication:(NSString *)appName;
+- (BOOL)launchApplication:(NSString *)appName showIcon:(BOOL)showIcon autolaunch:(BOOL)autolaunch;
+- (nullable NSRunningApplication *)launchApplicationAtURL:(NSURL *)url options:(NSWorkspaceLaunchOptions)options
+                                            configuration:(NSDictionary<NSString *, id> *)configuration error:(NSError **)error;
+- (nullable NSRunningApplication *)openURL:(NSURL *)url options:(NSWorkspaceLaunchOptions)options
+                             configuration:(NSDictionary<NSString *, id> *)configuration error:(NSError **)error;
+- (nullable NSRunningApplication *)openURLs:(NSArray<NSURL *> *)urls withApplicationAtURL:(NSURL *)applicationURL options:(NSWorkspaceLaunchOptions)options
+                              configuration:(NSDictionary<NSString *, id> *)configuration error:(NSError **)error;
+- (BOOL)openURLs:(NSArray<NSURL *> *)urls withAppBundleIdentifier:(nullable NSString *)bundleIdentifier options:(NSWorkspaceLaunchOptions)options
+    additionalEventParamDescriptor:(nullable NSAppleEventDescriptor *)descriptor launchIdentifiers:(NSArray<NSNumber *> *_Nullable *_Nullable)identifiers;
+- (BOOL)launchAppWithBundleIdentifier:(NSString *)bundleIdentifier options:(NSWorkspaceLaunchOptions)options
+       additionalEventParamDescriptor:(nullable NSAppleEventDescriptor *)descriptor launchIdentifier:(NSNumber *_Nullable *_Nullable)identifier;
+- (BOOL)openFile:(NSString *)fullPath withApplication:(nullable NSString *)appName;
+- (BOOL)openFile:(NSString *)fullPath withApplication:(nullable NSString *)appName andDeactivate:(BOOL)flag;
+- (BOOL)openTempFile:(NSString *)fullPath;
+@property (nullable, readonly) NSDictionary *activeApplication;
+@property (readonly) NSArray<NSDictionary *> *launchedApplications;
+- (void)hideOtherApplications;
+- (NSInteger)extendPowerOffBy:(NSInteger)requested;
+- (nullable NSURL *)desktopImageURLForScreen:(NSScreen *)screen;
+- (nullable NSDictionary<NSString *, id> *)desktopImageOptionsForScreen:(NSScreen *)screen;
+- (BOOL)setDesktopImageURL:(NSURL *)url forScreen:(NSScreen *)screen options:(NSDictionary<NSString *, id> *)options error:(NSError **)error;
+- (nullable NSArray<NSString *> *)mountedLocalVolumePaths;
+- (nullable NSArray<NSString *> *)mountedRemovableMedia;
+- (BOOL)getFileSystemInfoForPath:(NSString *)fullPath isRemovable:(BOOL *_Nullable)removableFlag isWritable:(BOOL *_Nullable)writableFlag
+                   isUnmountable:(BOOL *_Nullable)unmountableFlag description:(NSString *_Nullable *_Nullable)description
+                            type:(NSString *_Nullable *_Nullable)fileSystemType;
+- (BOOL)unmountAndEjectDeviceAtURL:(NSURL *)url error:(NSError **)error;
+- (BOOL)unmountAndEjectDeviceAtPath:(NSString *)path;
+- (nullable NSString *)typeOfFile:(NSString *)absoluteFilePath error:(NSError **)error;
+- (nullable NSString *)localizedDescriptionForType:(NSString *)typeName;
+- (nullable NSString *)preferredFilenameExtensionForType:(NSString *)typeName;
+- (BOOL)filenameExtension:(NSString *)filenameExtension isValidForType:(NSString *)typeName;
+- (BOOL)type:(NSString *)firstTypeName conformsToType:(NSString *)secondTypeName;
+- (BOOL)getInfoForFile:(NSString *)fullPath application:(NSString *_Nullable *_Nullable)appName type:(NSString *_Nullable *_Nullable)type;
+- (void)duplicateURLs:(NSArray<NSURL *> *)URLs
+    completionHandler:(void (^_Nullable)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *_Nullable error))handler;
+- (BOOL)performFileOperation:(NSString *)operation source:(NSString *)source destination:(NSString *)destination files:(NSArray *)files
+                         tag:(NSInteger *_Nullable)tag;
 @property (nullable, readonly, strong) NSRunningApplication *frontmostApplication;
 @property (nullable, readonly, strong) NSRunningApplication *menuBarOwningApplication;
 @property (readonly, copy) NSArray<NSRunningApplication *> *runningApplications;

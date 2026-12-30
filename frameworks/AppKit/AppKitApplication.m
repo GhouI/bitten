@@ -7,6 +7,7 @@
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
+#import "AppKitApplications.h"
 #import "AppKitInternal.h"
 #import "AppKitMenuBar.h"
 
@@ -86,7 +87,9 @@ NSImage *bn_program_icon(void); /* AppKitFileIcons.m */
 }
 - (void)hideOtherApplications:(id)sender {}
 - (void)unhideAllApplications:(id)sender { [self unhide:sender]; }
+/* Nor does this do anything on a Mac until the other asks to be active. */
 - (void)yieldActivationToApplication:(id)application {}
+- (void)yieldActivationToApplicationWithBundleIdentifier:(NSString *)identifier {}
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)options {
     NSDictionary *info = [NSBundle mainBundle].infoDictionary;
     NSString *name = options[@"ApplicationName"] ?: info[@"CFBundleName"] ?: [NSProcessInfo processInfo].processName;
@@ -501,6 +504,8 @@ static NSMutableArray *modal_stack;
     [self _post:NSApplicationWillFinishLaunchingNotification];
     NSArray<NSURL *> *documents = [self _bn_launchDocuments];
     [self _bn_openURLs:documents];
+    NSArray<NSURL *> *sent = bn_launch_urls();
+    bn_receive_urls(sent);
     BOOL restored = [self _bn_restoreWindows];
     n = [NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification object:self userInfo:nil];
     if ([_delegate respondsToSelector:@selector(applicationDidFinishLaunching:)])
@@ -510,7 +515,7 @@ static NSMutableArray *modal_stack;
     if ([sb respondsToSelector:@selector(_bn_layout)])
         ((void (*)(id, SEL))objc_msgSend)(sb, @selector(_bn_layout));
     [self activate];
-    BOOL shouldUntitled = !documents.count && !restored;
+    BOOL shouldUntitled = !documents.count && !sent.count && !restored;
     if (shouldUntitled && [_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)])
         shouldUntitled = ((BOOL (*)(id, SEL, id))objc_msgSend)(_delegate, @selector(applicationShouldOpenUntitledFile:), self);
     if (shouldUntitled && [_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)])

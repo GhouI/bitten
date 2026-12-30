@@ -5,6 +5,8 @@
 
 #pragma clang assume_nonnull begin
 
+extern NSString *const UTTagClassFilenameExtension, *const UTTagClassMIMEType;
+
 __attribute__((swift_name("UTTypeReference")))
 @interface UTType : NSObject <NSCopying, NSSecureCoding>
 + (nullable instancetype)typeWithIdentifier:(NSString *)identifier NS_SWIFT_NAME(init(_:));
