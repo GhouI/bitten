@@ -13,6 +13,7 @@ static int failures;
 #include <unistd.h>
 
 extern char **environ;
+void NSSetUncaughtExceptionHandler(void (*handler)(NSException *exception));
 static void leave(NSException *e) { _exit(e.name.length == 22 ? 5 : 6); }
 
 int main(int argc, char **argv) {
