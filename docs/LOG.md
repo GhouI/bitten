@@ -9398,6 +9398,17 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   driver. The negative sign of a flipped view's backing points is known from
   Flutter's source only. Not compared with a Mac.
 
+## 2026-12-30: AVPlayer starts on a sample and does not repeat itself (PR: sound-start)
+
+- The first sound was taken from the time a moment after the clock had started,
+  so between two samples: everything after it was interpolated, and a busy
+  processor lost the start. It is the time at which the clock starts.
+- The output is given sound 90 ms before it is heard. The renderer allowed 100 ms
+  in both directions, so a speaker that took its first sound quickly made it jump back
+  10 ms later and play a tenth of a second twice. Ahead, the 90 ms now come on top.
+- `check-heard` wants MP3 by AVPlayer exact, as it does by the other players (it
+  allowed 0.02, for half a sample).
+
 ## 2026-12-30: More families that stopped programs (PR: first-launch-2)
 
 - Files and system: every documented file and volume property, one implementation
@@ -9409,8 +9420,7 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Mach: rights made in another process through its task port, and no-senders
   notifications.
 - Security: revocation by OCSP and CRL for programs that ask for it, which had been
-  accepted and ignored;
-  missing issuers are fetched; trust settings; certificates of the user's own from
+  accepted and ignored; missing issuers are fetched; trust settings; certificates of the user's own from
   the file `SSL_CERT_FILE` names; access lists of passwords and private keys.
 - AuthenticationServices: web sign-in, security keys, single sign-on, Sign in with
   Apple and saved passwords, answered as on a Mac that has none of them set up.
