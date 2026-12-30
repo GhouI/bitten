@@ -36,14 +36,6 @@ enum { HitAny = 1, HitThumb, HitTrackMin, HitTrackMax };
 @interface NSStatusItem (Older)
 @property (strong) NSView *view;
 @end
-@interface NSPointerArray : NSObject
-+ (NSPointerArray *)weakObjectsPointerArray;
-+ (NSPointerArray *)strongObjectsPointerArray;
-- (void)addPointer:(void *)pointer;
-- (void *)pointerAtIndex:(NSUInteger)i;
-@property (readonly) NSUInteger count;
-@property (readonly, copy) NSArray *allObjects;
-@end
 @interface NSPrintOperation : NSObject
 + (NSPrintOperation *)printOperationWithView:(NSView *)view;
 @property (copy) NSObject *printInfo;
