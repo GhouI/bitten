@@ -9529,6 +9529,28 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Apple events and object specifiers written as text (`AEBuildAppleEvent`,
   `CreateObjSpecifier`). Apple's page on that text was not to be found, so it follows
   the known notation.
+- `NSLinguisticTagger` and `NSOrthography`: words, sentences, paragraphs, scripts and
+  languages. Detected text can be a postal address (American, Canadian, British) or a
+  flight, and a text checking result of any kind can be made.
+- Attributed strings from Markdown in Objective-C, tables too, over the parser Swift's
+  `AttributedString` has. A block is an `NSPresentationIntent` and inline styles are a
+  number, where an `NSAttributedString` made in Swift held Swift values before.
+- People's names for Objective-C (`NSPersonNameComponents` and its formatter).
+- `NSMachPort`, `NSPortMessage` and `NSMachBootstrapServer`. A port gets its Mach right
+  only when somebody needs it, since most keep a run loop alive and no more.
+- An item provider gives an item as the class the handler names. It gave the bytes.
+- The transformer named `NSSecureUnarchiveFromData` unpacked any class; now only listed
+  ones.
+- Undo's own information and counts, converting `NSMeasurement`, an operation queue's
+  progress, the type of an XPC argument. `auditToken` of an XPC connection is not in
+  Apple's documentation; programs that check their callers read it all the same.
+- Why a program closes on an exception is written before the program's own handler runs,
+  which may end the process.
+- Known: `NSLinguisticTagger` has no model of any language, so it does not offer lexical
+  classes, names or lemmas; asked all the same, it calls each word some other word.
+- Known: no program here hosts app extensions, so there is `NSExtensionItem`, which is
+  only data, and no `NSExtensionContext`. `NSBundleResourceRequest` is not of macOS.
+  Socket and message ports (`NSSocketPort`, `NSMessagePort`) are missing.
 - Known: there is no AppleScript, so OSAKit has no language, and it, `NSAppleScript` and
   `NSUserAppleScriptTask` say that the component cannot be opened. An alert of
   `CFUserNotification` is shown by the program itself and goes when that ends.
