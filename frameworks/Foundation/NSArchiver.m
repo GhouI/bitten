@@ -143,6 +143,13 @@ static BOOL is_public(Class c, Class plain, Class mutable) { return c == plain |
     [self decodeValueOfObjCType:"{_NSRect={_NSPoint=ff}{_NSSize=ff}}" at:v];
     return NSMakeRect(v[0], v[1], v[2], v[3]);
 }
+/* With a key, as the text NSStringFromPoint and the others make. */
+- (void)encodePoint:(NSPoint)p forKey:(NSString *)key { [self encodeObject:NSStringFromPoint(p) forKey:key]; }
+- (void)encodeSize:(NSSize)s forKey:(NSString *)key { [self encodeObject:NSStringFromSize(s) forKey:key]; }
+- (void)encodeRect:(NSRect)r forKey:(NSString *)key { [self encodeObject:NSStringFromRect(r) forKey:key]; }
+- (NSPoint)decodePointForKey:(NSString *)key { return NSPointFromString([self decodeObjectOfClass:[NSString class] forKey:key]); }
+- (NSSize)decodeSizeForKey:(NSString *)key { return NSSizeFromString([self decodeObjectOfClass:[NSString class] forKey:key]); }
+- (NSRect)decodeRectForKey:(NSString *)key { return NSRectFromString([self decodeObjectOfClass:[NSString class] forKey:key]); }
 - (NSInteger)versionForClassName:(NSString *)name { return NSNotFound; }
 @end
 

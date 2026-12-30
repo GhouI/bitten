@@ -448,6 +448,12 @@ __attribute__((swift_bridge("Swift.Dictionary")))
 - (NSArray<KeyType> *)keysSortedByValueUsingSelector:(SEL)comparator;
 - (NSArray<KeyType> *)keysSortedByValueUsingComparator:(NSComparator NS_NOESCAPE)cmptr;
 - (NSArray<KeyType> *)keysSortedByValueWithOptions:(NSSortOptions)opts usingComparator:(NSComparator NS_NOESCAPE)cmptr;
++ (nullable instancetype)dictionaryWithContentsOfFile:(NSString *)path;
++ (nullable instancetype)dictionaryWithContentsOfURL:(NSURL *)url;
++ (nullable instancetype)dictionaryWithContentsOfURL:(NSURL *)url error:(NSError **)error;
+- (nullable instancetype)initWithContentsOfFile:(NSString *)path;
+- (nullable instancetype)initWithContentsOfURL:(NSURL *)url;
+- (nullable instancetype)initWithContentsOfURL:(NSURL *)url error:(NSError **)error;
 @end
 
 @interface NSMutableDictionary<KeyType, ObjectType> : NSDictionary<KeyType, ObjectType>
@@ -659,6 +665,8 @@ __attribute__((swift_bridge("Swift.Set")))
 - (BOOL)intersectsSet:(NSSet<ObjectType> *)other;
 - (void)enumerateObjectsUsingBlock:(void (^)(ObjectType obj, BOOL *stop))block;
 - (NSSet<ObjectType> *)setByAddingObject:(ObjectType)object;
+- (NSSet<ObjectType> *)setByAddingObjectsFromSet:(NSSet<ObjectType> *)other;
+- (NSSet<ObjectType> *)setByAddingObjectsFromArray:(NSArray<ObjectType> *)other;
 @end
 @interface NSMutableSet<ObjectType> : NSSet<ObjectType>
 + (instancetype)setWithCapacity:(NSUInteger)capacity;

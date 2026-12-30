@@ -226,7 +226,7 @@ BOOL_PROP(allowsToolTipsWhenApplicationIsInactive, setAllowsToolTipsWhenApplicat
 BOOL_PROP(ignoresMouseEvents, setIgnoresMouseEvents, "ignoresMouseEvents", NO)
 BOOL_PROP(acceptsMouseMovedEvents, setAcceptsMouseMovedEvents, "acceptsMouseMovedEvents", NO)
 BOOL_PROP(isExcludedFromWindowsMenu, setExcludedFromWindowsMenu, "excludedFromWindowsMenu", NO)
-BOOL_PROP(isRestorable, setRestorable, "restorable", YES)
+BOOL_PROP(isRestorable, setRestorable, "restorable", (self.styleMask & NSWindowStyleMaskTitled) != 0)
 BOOL_PROP(isDocumentEdited, setDocumentEdited, "documentEdited", NO)
 BOOL_PROP(preventsApplicationTerminationWhenModal, setPreventsApplicationTerminationWhenModal,
           "preventsApplicationTerminationWhenModal", YES)
@@ -555,8 +555,6 @@ static const char k_borders, k_file;
     self.title = path.lastPathComponent ?: @"";
 }
 - (BOOL)setWindowFrameAutosaveName:(NSString *)name { return [self setFrameAutosaveName:name]; }
-/* Windows are not restored at launch: what would restore one is only kept. */
-ASSOC_PROPERTY(Class, restorationClass, setRestorationClass, OBJC_ASSOCIATION_ASSIGN)
 /* This program's windows, front to back: it sees no others. */
 + (NSArray<NSNumber *> *)windowNumbersWithOptions:(NSUInteger)options {
     NSMutableArray *numbers = [NSMutableArray array];

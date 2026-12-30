@@ -149,12 +149,23 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
 - (void)windowDidChangeScreen:(NSNotification *)notification;
 - (void)windowDidChangeBackingProperties:(NSNotification *)notification;
 - (void)windowDidChangeOcclusionState:(NSNotification *)notification;
+- (void)window:(NSWindow *)window willEncodeRestorableState:(NSCoder *)state;
+- (void)window:(NSWindow *)window didDecodeRestorableState:(NSCoder *)state;
 - (nullable id)windowWillReturnFieldEditor:(NSWindow *)sender toObject:(nullable id)client;
 - (nullable NSUndoManager *)windowWillReturnUndoManager:(NSWindow *)window;
 @end
 @protocol NSWindowRestoration <NSObject>
 + (void)restoreWindowWithIdentifier:(NSString *)identifier state:(NSCoder *)state
                   completionHandler:(void (^)(NSWindow *_Nullable, NSError *_Nullable))completionHandler;
+@end
+@interface NSResponder (NSRestorableState)
+@property (class, readonly, copy) NSArray<NSString *> *restorableStateKeyPaths;
++ (NSArray<Class> *)allowedClassesForRestorableStateKeyPath:(NSString *)keyPath;
+- (void)encodeRestorableStateWithCoder:(NSCoder *)coder NS_SWIFT_NAME(encodeRestorableState(with:));
+- (void)encodeRestorableStateWithCoder:(NSCoder *)coder backgroundQueue:(NSOperationQueue *)queue
+    NS_SWIFT_NAME(encodeRestorableState(with:backgroundQueue:));
+- (void)restoreStateWithCoder:(NSCoder *)coder NS_SWIFT_NAME(restoreState(with:));
+- (void)invalidateRestorableState;
 @end
 @protocol NSValidatedUserInterfaceItem
 @property (nullable, readonly) SEL action;
@@ -216,6 +227,9 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
 - (void)applicationWillFinishLaunching:(NSNotification *)notification;
 - (void)applicationDidFinishLaunching:(NSNotification *)notification;
 - (void)applicationWillTerminate:(NSNotification *)notification;
+- (void)application:(NSApplication *)app willEncodeRestorableState:(NSCoder *)coder;
+- (void)application:(NSApplication *)app didDecodeRestorableState:(NSCoder *)coder;
+- (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app;
 - (void)applicationWillBecomeActive:(NSNotification *)notification;
 - (void)applicationDidBecomeActive:(NSNotification *)notification;
 - (void)applicationWillResignActive:(NSNotification *)notification;
@@ -657,6 +671,7 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @property BOOL acceptsMouseMovedEvents;
 @property (getter=isExcludedFromWindowsMenu) BOOL excludedFromWindowsMenu;
 @property (getter=isRestorable) BOOL restorable;
+@property (nullable) Class<NSWindowRestoration> restorationClass;
 @property (getter=isDocumentEdited) BOOL documentEdited;
 @property (nullable, copy) NSURL *representedURL;
 @property (nullable, copy) NSUserInterfaceItemIdentifier identifier;
@@ -2744,6 +2759,12 @@ typedef NS_OPTIONS(NSUInteger, NSWritingToolsResultOptions) {
 - (void)changeWindowsItem:(NSWindow *)win title:(NSString *)string filename:(BOOL)isFilename;
 - (void)removeWindowsItem:(NSWindow *)win;
 - (void)replyToOpenOrPrint:(NSUInteger)reply;
+@end
+@interface NSApplication (NSRestorableState)
+- (BOOL)restoreWindowWithIdentifier:(NSUserInterfaceItemIdentifier)identifier state:(NSCoder *)state
+                  completionHandler:(void (^)(NSWindow *_Nullable, NSError *_Nullable))completionHandler;
+- (void)_bn_saveWindows;
+- (BOOL)_bn_restoreWindows;
 @end
 @interface NSApplication (BittenOpenURLs)
 - (void)_bn_openURLs:(NSArray<NSURL *> *)urls;

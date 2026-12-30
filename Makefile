@@ -34,6 +34,13 @@ macho_program = $(MACHO_LD) -arch x86_64 -platform_version macos $(1) $(1) -e _m
 
 all: $(BUILD)/mrun $(BUILD)/libbitten-exec.so
 
+# The version, for programs that read it from its file.
+SYSTEM_VERSION := $(FW_ROOT)/System/Library/CoreServices/SystemVersion.plist
+$(SYSTEM_VERSION): src/libsystem/sys.c tools/gen-system-version.sh
+	@mkdir -p $(dir $@)
+	sh tools/gen-system-version.sh $< > $@.tmp && mv $@.tmp $@
+FRAMEWORKS += $(SYSTEM_VERSION)
+
 # Loaded into the Linux programs that apps start, so that they can start
 # macOS programs.
 $(BUILD)/libbitten-exec.so: src/preload/exec.c
