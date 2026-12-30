@@ -19,6 +19,8 @@ extern int _dispatch_get_main_queue_port_4CF(void);
 @interface NSApplication (BittenDisplayPump)
 + (void)_bn_pumpDisplayEvents;
 + (int)_bn_setTracking:(int)depth;
+- (void)_bn_tell:(NSNotificationName)name delegate:(SEL)sel;
+- (void)_bn_terminateNow;
 @end
 
 static const char app_props;
@@ -55,24 +57,27 @@ NSImage *bn_program_icon(void); /* AppKitFileIcons.m */
 }
 - (BOOL)isHidden { return [props(self)[@"hidden"] boolValue]; }
 - (void)hide:(id)sender {
-    [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationWillHideNotification object:self];
+    if (self.isHidden) return;
+    [self _bn_tell:NSApplicationWillHideNotification delegate:@selector(applicationWillHide:)];
     props(self)[@"hidden"] = @YES;
     for (NSWindow *w in self.windows)
         if (w.isVisible) {
             [w orderOut:nil];
             props(self)[[NSString stringWithFormat:@"hid%ld", (long)w.windowNumber]] = @YES;
         }
-    [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidHideNotification object:self];
+    [self deactivate];
+    [self _bn_tell:NSApplicationDidHideNotification delegate:@selector(applicationDidHide:)];
 }
 - (void)unhideWithoutActivation {
     if (!self.isHidden) return;
+    [self _bn_tell:NSApplicationWillUnhideNotification delegate:@selector(applicationWillUnhide:)];
     props(self)[@"hidden"] = @NO;
     for (NSWindow *w in self.windows) {
         NSString *k = [NSString stringWithFormat:@"hid%ld", (long)w.windowNumber];
         if ([props(self)[k] boolValue]) [w orderFront:nil];
         [props(self) removeObjectForKey:k];
     }
-    [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidUnhideNotification object:self];
+    [self _bn_tell:NSApplicationDidUnhideNotification delegate:@selector(applicationDidUnhide:)];
 }
 - (void)unhide:(id)sender {
     [self unhideWithoutActivation];
@@ -80,7 +85,6 @@ NSImage *bn_program_icon(void); /* AppKitFileIcons.m */
 }
 - (void)hideOtherApplications:(id)sender {}
 - (void)unhideAllApplications:(id)sender { [self unhide:sender]; }
-- (void)deactivate {}
 - (void)yieldActivationToApplication:(id)application {}
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)options {
     NSDictionary *info = [NSBundle mainBundle].infoDictionary;
@@ -166,20 +170,40 @@ static NSMutableArray *modal_stack;
 - (NSApplicationPresentationOptions)presentationOptions { return [props(self)[@"presentation"] unsignedIntegerValue]; }
 - (void)setPresentationOptions:(NSApplicationPresentationOptions)o { props(self)[@"presentation"] = @(o); }
 - (NSApplicationPresentationOptions)currentSystemPresentationOptions { return self.presentationOptions; }
-- (NSApplicationOcclusionState)occlusionState { return NSApplicationOcclusionStateVisible; }
+/* Whether any window can be seen. A change is announced on a later turn, as
+ * the window server does: windows shown and hidden together are one. */
+- (NSApplicationOcclusionState)occlusionState {
+    for (NSWindow *w in self.windows)
+        if (w.occlusionState & NSWindowOcclusionStateVisible) return NSApplicationOcclusionStateVisible;
+    return 0;
+}
+- (void)_bn_occlusionChanged {
+    static BOOL queued;
+    static NSApplicationOcclusionState told;
+    if (queued) return;
+    queued = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        queued = NO;
+        NSApplicationOcclusionState now = self.occlusionState;
+        if (now == told) return;
+        told = now;
+        [self _bn_tell:NSApplicationDidChangeOcclusionStateNotification delegate:@selector(applicationDidChangeOcclusionState:)];
+    });
+}
 - (NSUserInterfaceLayoutDirection)userInterfaceLayoutDirection { return NSUserInterfaceLayoutDirectionLeftToRight; }
 - (void)disableRelaunchOnLogin {}
 - (void)enableRelaunchOnLogin {}
 - (BOOL)isAutomaticCustomizeTouchBarMenuItemEnabled { return NO; }
 - (void)setAutomaticCustomizeTouchBarMenuItemEnabled:(BOOL)e {}
 - (void)replyToApplicationShouldTerminate:(BOOL)shouldTerminate {
-    if (shouldTerminate) exit(0);
+    if (shouldTerminate) [self _bn_terminateNow];
 }
 /* After events, and when setWindowsNeedUpdate: asks: each visible window
  * updates and its toolbar validates its items. Timers and drawing alone do
  * not bring it about, as on macOS. */
 - (void)updateWindows {
     updating_windows = YES;
+    [self _bn_tell:NSApplicationWillUpdateNotification delegate:@selector(applicationWillUpdate:)];
     for (NSWindow *w in self.windows) {
         if (!w.isVisible) continue;
         [w _bn_tell:NSWindowDidUpdateNotification delegate:@selector(windowDidUpdate:)];
@@ -187,6 +211,7 @@ static NSMutableArray *modal_stack;
         if ([toolbar respondsToSelector:@selector(_bn_validateItems)])
             ((void (*)(id, SEL))objc_msgSend)(toolbar, @selector(_bn_validateItems));
     }
+    [self _bn_tell:NSApplicationDidUpdateNotification delegate:@selector(applicationDidUpdate:)];
     updating_windows = NO;
 }
 - (void)setWindowsNeedUpdate:(BOOL)needUpdate {
@@ -314,7 +339,7 @@ static NSMutableArray *modal_stack;
 @end
 
 @implementation NSApplication {
-    BOOL _running, _stopped, _active, _launched;
+    BOOL _running, _stopped, _active, _announcedActive, _launched;
     NSMenu *_mainMenu;
     NSApplicationActivationPolicy _policy;
     NSAppearance *_appearance;
@@ -375,6 +400,12 @@ static NSMutableArray *modal_stack;
 - (void)_post:(NSNotificationName)name {
     [[NSNotificationCenter defaultCenter] postNotificationName:name object:self];
 }
+/* Tells the delegate (when it has `sel`) and posts `name`. */
+- (void)_bn_tell:(NSNotificationName)name delegate:(SEL)sel {
+    NSNotification *n = [NSNotification notificationWithName:name object:self userInfo:nil];
+    if ([_delegate respondsToSelector:sel]) ((void (*)(id, SEL, id))objc_msgSend)(_delegate, sel, n);
+    [[NSNotificationCenter defaultCenter] postNotification:n];
+}
 - (void)activateIgnoringOtherApps:(BOOL)flag { [self activate]; }
 - (void)activate {
     if (_active) return;
@@ -383,12 +414,25 @@ static NSMutableArray *modal_stack;
      * building itself when it asks must not hear of it yet. */
     dispatch_async(dispatch_get_main_queue(), ^{ [self _bn_announceActivation]; });
 }
+- (void)deactivate {
+    if (!_active) return;
+    _active = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ [self _bn_announceActivation]; });
+}
+/* What was asked for last counts: a change taken back is not announced. */
 - (void)_bn_announceActivation {
-    [self _post:NSApplicationWillBecomeActiveNotification];
-    if ([_delegate respondsToSelector:@selector(applicationDidBecomeActive:)])
-        [_delegate applicationDidBecomeActive:[NSNotification notificationWithName:NSApplicationDidBecomeActiveNotification
-                                                                            object:self userInfo:nil]];
-    [self _post:NSApplicationDidBecomeActiveNotification];
+    if (_active == _announcedActive) return;
+    _announcedActive = _active;
+    if (!_active) {
+        [self _bn_tell:NSApplicationWillResignActiveNotification delegate:@selector(applicationWillResignActive:)];
+        [self _bn_tell:NSApplicationDidResignActiveNotification delegate:@selector(applicationDidResignActive:)];
+        [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidDeactivateApplicationNotification
+                                                                      object:NSWorkspace.sharedWorkspace
+                                                                    userInfo:@{NSWorkspaceApplicationKey : [NSRunningApplication currentApplication]}];
+        return;
+    }
+    [self _bn_tell:NSApplicationWillBecomeActiveNotification delegate:@selector(applicationWillBecomeActive:)];
+    [self _bn_tell:NSApplicationDidBecomeActiveNotification delegate:@selector(applicationDidBecomeActive:)];
     [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidActivateApplicationNotification
                                                                   object:NSWorkspace.sharedWorkspace
                                                                 userInfo:@{NSWorkspaceApplicationKey : [NSRunningApplication currentApplication]}];
@@ -455,11 +499,11 @@ static NSMutableArray *modal_stack;
 - (void)terminate:(id)sender {
     if ([_delegate respondsToSelector:@selector(applicationShouldTerminate:)] &&
         [_delegate applicationShouldTerminate:self] != NSTerminateNow)
-        return;
-    if ([_delegate respondsToSelector:@selector(applicationWillTerminate:)])
-        [_delegate applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification
-                                                                          object:self userInfo:nil]];
-    [self _post:NSApplicationWillTerminateNotification];
+        return; /* later, replyToApplicationShouldTerminate: decides */
+    [self _bn_terminateNow];
+}
+- (void)_bn_terminateNow {
+    [self _bn_tell:NSApplicationWillTerminateNotification delegate:@selector(applicationWillTerminate:)];
     exit(0);
 }
 - (void *)beginModalSessionForWindow:(NSWindow *)window {

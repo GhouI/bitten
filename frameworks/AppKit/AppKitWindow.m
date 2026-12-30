@@ -31,6 +31,9 @@ static NSUInteger next_window_number = 1;
  * the content (window.contentView.superview). */
 @interface BNFrameView : NSView
 @end
+@interface NSApplication (BittenOcclusion)
+- (void)_bn_occlusionChanged;
+@end
 @implementation BNFrameView
 @end
 
@@ -277,6 +280,7 @@ static const char kMainKey;
 /* Whether the window can be seen changed: its occlusion state did. */
 - (void)_bn_occlusionChanged {
     [self _bn_tell:NSWindowDidChangeOcclusionStateNotification delegate:@selector(windowDidChangeOcclusionState:)];
+    [NSApp _bn_occlusionChanged];
 }
 - (void)_bn_resignKey {
     if (!_key) return;
