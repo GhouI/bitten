@@ -119,7 +119,7 @@ struct bitten_audio_unit {
     _Atomic bool running;
     struct ca_stream *speaker, *microphone;
     pthread_t thread;
-    bool thread_started;
+    bool thread_started, disposed;
     struct bitten_audio_unit *next;
 };
 
