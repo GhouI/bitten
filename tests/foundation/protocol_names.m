@@ -23,6 +23,9 @@ int main(void) {
         CHECK(NSProtocolFromString(nil) == NULL);
         CHECK(NSProtocolFromString(@"") == NULL);
         CHECK(NSProtocolFromString(@"BNNonexistentProtocolName") == NULL);
+        /* documented protocols are there once their framework is */
+        CHECK(NSProtocolFromString(@"NSURLSessionDownloadDelegate") != NULL);
+        CHECK(NSProtocolFromString(@"NSToolbarItemValidation") == NULL);
     }
     puts("protocol_names ok");
     return 0;

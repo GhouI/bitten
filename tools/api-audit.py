@@ -38,6 +38,7 @@ import re
 import struct
 import subprocess
 import sys
+import threading
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SITE = "https://developer.apple.com/tutorials/data"
@@ -74,15 +75,16 @@ class Docs:
         """A page as it was published, from the cache or the site; None if there is none."""
         file = self.folder / (re.sub(r"[^\w.-]", "_", path)[:180] + ".json")
         if not file.exists():
-            done = subprocess.run(["curl", "-sSL", "--retry", "3", "-w", "\n%{http_code}", "--",
+            part = file.with_suffix(f".{threading.get_ident()}")
+            done = subprocess.run(["curl", "-sSL", "--retry", "5", "--retry-all-errors", "-o", part, "-w", "%{http_code}", "--",
                                    f"{SITE}/{path}"], capture_output=True)
-            text, _, code = done.stdout.rpartition(b"\n")
+            code = done.stdout
             # A few pages are refused. Many refusals mean that the site wants us to stop.
             self.refused += code == b"403"
             if done.returncode or code not in (b"200", b"404", b"403") or self.refused > 40:
                 raise SystemExit(f"api-audit: cannot read {SITE}/{path}: {code.decode()} {done.stderr.decode()[-200:]}")
-            part = file.with_suffix(".part")
-            part.write_bytes(text if code == b"200" else b"null")
+            if code != b"200":
+                part.write_bytes(b"null")
             part.rename(file)
         return json.loads(file.read_bytes())
 
