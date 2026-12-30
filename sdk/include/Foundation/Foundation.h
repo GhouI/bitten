@@ -2123,6 +2123,10 @@ extern NSExceptionName const NSInvalidArchiveOperationException, NSInvalidUnarch
 - (nullable instancetype)initForReadingFromData:(NSData *)data error:(NSError **)error;
 - (instancetype)initForReadingWithData:(NSData *)data;
 @property (nullable, weak) id<NSKeyedUnarchiverDelegate> delegate;
++ (void)setClass:(nullable Class)cls forClassName:(NSString *)codedName;
+- (void)setClass:(nullable Class)cls forClassName:(NSString *)codedName;
++ (nullable Class)classForClassName:(NSString *)codedName;
+- (nullable Class)classForClassName:(NSString *)codedName;
 @property (readwrite) BOOL requiresSecureCoding;
 @property (readwrite) NSDecodingFailurePolicy decodingFailurePolicy;
 - (void)finishDecoding;

@@ -114,6 +114,11 @@ extension NSCoder {
     let object: Any? = decodeObject(of: cls as AnyClass, forKey: key)
     return object as? DecodedObjectType
   }
+
+  public func decodeObject(of classes: [AnyClass]?, forKey key: String) -> Any? {
+    let list: Set<AnyHashable>? = classes.map { NSSet(array: $0) as! Set<AnyHashable> }
+    return decodeObject(ofClasses: list, forKey: key)
+  }
 }
 
 @_silgen_name("$s10Foundation22kCFStringEncodingASCIIs6UInt32Vvg")

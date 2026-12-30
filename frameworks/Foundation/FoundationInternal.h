@@ -72,6 +72,9 @@ BOOL BNWriteFile(const char *path, const void *bytes, size_t length, BOOL atomic
 /* What Base64 text stands for, or nil if it is not Base64. `padded` asks for
  * whole groups of four with their '=', as NSData's initializers do. */
 NSData *BNDecodeBase64(NSString *string, BOOL ignoreUnknown, BOOL padded);
+/* What a class of ours allows inside itself with secure coding: what its own
+ * decoding allows, and the classes of these names that are loaded. */
+NSSet<Class> *BNClassesToDecode(NSCoder *coder, NSArray<NSString *> *names);
 /* Fill *error (if non-NULL) from errno for a failed file operation. */
 void BNSetPOSIXError(NSError **error, NSString *path, BOOL reading);
 /* The same for NSSystemClockDidChangeNotification and NSCalendarDayChangedNotification. */

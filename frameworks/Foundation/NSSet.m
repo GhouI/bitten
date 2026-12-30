@@ -191,6 +191,7 @@ static id make_set(id self, const id __unsafe_unretained objects[], NSUInteger c
     return self;
 }
 - (void)dealloc { if (_counts) CFRelease(_counts); }
++ (BOOL)supportsSecureCoding { return YES; }
 - (instancetype)initWithCoder:(NSCoder *)coder {
     self = [self initWithCapacity:0];
     NSArray *objects = [coder decodeObjectForKey:@"BNObjects"], *counts = [coder decodeObjectForKey:@"BNCounts"];
