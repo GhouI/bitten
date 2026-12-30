@@ -69,6 +69,15 @@ func plbehaviourCases() -> [String] {
   dec(String.self, head + "<real>1.5</real></plist>")
   dec(Int.self, head + "<date>2020-01-01T00:00:00Z</date></plist>")
   dec(Int.self, head + "<data>AA==</data></plist>")
+  let largest = "<plist version=\"1.0\"><array><integer>18446744073709551615</integer></array></plist>"
+  for binary in [false, true] {
+    dec([UInt64].self, largest, binary: binary)
+    dec([Int64].self, largest, binary: binary)
+  }
+  for format in [PropertyListSerialization.PropertyListFormat.xml, .binary] {
+    let coder = PropertyListEncoder(); coder.outputFormat = format
+    out.append("largest \((try? PropertyListDecoder().decode([UInt64].self, from: coder.encode([UInt64.max]))) == [UInt64.max])")
+  }
   return out
 }
 struct AnyEnc: Encodable { let f: (Encoder) throws -> Void; init<T: Encodable>(_ v: T) { f = v.encode }; func encode(to encoder: Encoder) throws { try f(encoder) } }
@@ -104,6 +113,12 @@ let expected_plbehaviour: [String] = [
   "typeMismatch String [] Expected to decode String but found a real number instead.",
   "typeMismatch Int [] Expected to decode Int but found a date instead.",
   "typeMismatch Int [] Expected to decode Int but found a data value instead.",
+  "ok [18446744073709551615]",
+  "dataCorrupted [Index 0] Parsed property list number <18446744073709551615> does not fit in Int64.",
+  "ok [18446744073709551615]",
+  "dataCorrupted [Index 0] Parsed property list number <18446744073709551615> does not fit in Int64.",
+  "largest true",
+  "largest true",
 ]
 
 

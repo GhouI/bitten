@@ -33,6 +33,45 @@ static id make_date(NSTimeInterval reference) { return (__bridge_transfer id)CFD
 - (NSDate *)earlierDate:(NSDate *)other { return [self compare:other] == NSOrderedDescending ? other : self; }
 - (NSDate *)laterDate:(NSDate *)other { return [self compare:other] == NSOrderedAscending ? other : self; }
 - (BOOL)isEqualToDate:(NSDate *)other { return other && [self compare:other] == NSOrderedSame; }
++ (NSDate *)now { return [self date]; }
++ (instancetype)dateWithTimeInterval:(NSTimeInterval)s sinceDate:(NSDate *)date {
+    return [[self alloc] initWithTimeInterval:s sinceDate:date];
+}
+- (instancetype)initWithTimeInterval:(NSTimeInterval)s sinceDate:(NSDate *)date {
+    return [self initWithTimeIntervalSinceReferenceDate:date.timeIntervalSinceReferenceDate + s];
+}
+/* "2001-03-24 10:45:32 +0600", as -description writes it. */
++ (id)dateWithString:(NSString *)s { return [[self alloc] initWithString:s]; }
+- (instancetype)initWithString:(NSString *)s {
+    int year, month, day, hour, minute, second, zone, used = 0;
+    char sign;
+    if (sscanf(s.UTF8String ?: "", "%d-%d-%d %d:%d:%d %c%4d%n", &year, &month, &day, &hour, &minute, &second, &sign, &zone, &used) != 8 ||
+        (sign != '+' && sign != '-') || used != (int)strlen(s.UTF8String))
+        return nil;
+    struct tm tm = {.tm_year = year - 1900, .tm_mon = month - 1, .tm_mday = day, .tm_hour = hour, .tm_min = minute, .tm_sec = second};
+    long east = (zone / 100 * 60 + zone % 100) * 60L;
+    return [self initWithTimeIntervalSince1970:(double)timegm(&tm) - (sign == '-' ? -east : east)];
+}
+/* English only ("tomorrow at 5pm"). */
++ (id)dateWithNaturalLanguageString:(NSString *)s { return [self dateWithNaturalLanguageString:s locale:nil]; }
++ (id)dateWithNaturalLanguageString:(NSString *)s locale:(id)locale {
+    return s ? BNFindDate(s, NSMakeRange(0, s.length), NULL) : nil;
+}
+- (NSString *)descriptionWithLocale:(id)locale {
+    if (![locale isKindOfClass:[NSLocale class]]) return self.description;
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = locale;
+    f.dateStyle = f.timeStyle = NSDateFormatterFullStyle;
+    return [f stringFromDate:self];
+}
+- (NSString *)descriptionWithCalendarFormat:(NSString *)format timeZone:(NSTimeZone *)zone locale:(id)locale {
+    if (!format) return self.description;
+    NSDateFormatter *f = [NSDateFormatter new];
+    if (zone) f.timeZone = zone;
+    f.locale = [locale isKindOfClass:[NSLocale class]] ? locale : [NSLocale localeWithLocaleIdentifier:@"en_US"];
+    f.dateFormat = BNDateFormatFromCalendarFormat(format);
+    return [f stringFromDate:self];
+}
 - (id)copyWithZone:(NSZone *)zone { return self; }
 - (NSString *)description {
     time_t t = (time_t)self.timeIntervalSince1970;
@@ -47,12 +86,14 @@ static id make_date(NSTimeInterval reference) { return (__bridge_transfer id)CFD
 NSString *const NSCocoaErrorDomain = @"NSCocoaErrorDomain";
 NSString *const NSURLErrorDomain = @"NSURLErrorDomain";
 NSString *const NSURLErrorFailingURLErrorKey = @"NSErrorFailingURLKey";
+NSString *const NSURLErrorFailingURLPeerTrustErrorKey = @"NSURLErrorFailingURLPeerTrustErrorKey";
 NSString *const NSURLErrorFailingURLStringErrorKey = @"NSErrorFailingURLStringKey";
 NSString *const NSPOSIXErrorDomain = @"NSPOSIXErrorDomain";
 NSString *const NSOSStatusErrorDomain = @"NSOSStatusErrorDomain";
 NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
 NSString *const NSLocalizedFailureReasonErrorKey = @"NSLocalizedFailureReason";
 NSString *const NSUnderlyingErrorKey = @"NSUnderlyingError";
+NSString *const NSDebugDescriptionErrorKey = @"NSDebugDescription";
 NSString *const NSFilePathErrorKey = @"NSFilePath";
 NSString *const NSURLErrorKey = @"NSURL";
 NSString *const NSLocalizedRecoverySuggestionErrorKey = @"NSLocalizedRecoverySuggestion";
@@ -60,6 +101,8 @@ NSString *const NSLocalizedRecoveryOptionsErrorKey = @"NSLocalizedRecoveryOption
 NSString *const NSRecoveryAttempterErrorKey = @"NSRecoveryAttempter";
 NSString *const NSHelpAnchorErrorKey = @"NSHelpAnchor";
 NSString *const NSMultipleUnderlyingErrorsKey = @"NSMultipleUnderlyingErrorsKey";
+NSString *const NSDetailedErrorsKey = @"NSDetailedErrors";
+NSString *const NSMachErrorDomain = @"NSMachErrorDomain";
 NSString *const NSStringEncodingErrorKey = @"NSStringEncodingErrorKey";
 NSString *const NSLocalizedFailureErrorKey = @"NSLocalizedFailure";
 
@@ -117,19 +160,46 @@ static NSString *system_error_message(NSError *e) {
     }
     return nil;
 }
+/* What the error says itself, or else what its domain's provider says of it. */
+static id told(NSError *e, NSString *key) {
+    id value = e.userInfo[key];
+    if (value) return value;
+    id (^provider)(NSError *, NSString *) = [NSError userInfoValueProviderForDomain:e.domain];
+    return provider ? provider(e, key) : nil;
+}
+static NSMutableDictionary *providers;
++ (void)setUserInfoValueProviderForDomain:(NSErrorDomain)domain provider:(id (^)(NSError *, NSString *))provider {
+    @synchronized([NSError class]) {
+        if (!providers) providers = [NSMutableDictionary dictionary];
+        providers[domain] = [provider copy];
+    }
+}
++ (id (^)(NSError *, NSString *))userInfoValueProviderForDomain:(NSErrorDomain)domain {
+    @synchronized([NSError class]) { return providers[domain]; }
+}
 - (NSString *)localizedDescription {
-    NSString *d = self.userInfo[NSLocalizedDescriptionKey];
+    NSString *d = told(self, NSLocalizedDescriptionKey);
     if (d) return d;
+    NSString *failure = told(self, NSLocalizedFailureErrorKey), *reason = told(self, NSLocalizedFailureReasonErrorKey);
+    if (failure) return reason ? [NSString stringWithFormat:@"%@ %@", failure, reason] : failure;
     if ([self.domain isEqualToString:NSPOSIXErrorDomain]) return [NSString stringWithUTF8String:strerror((int)self.code)];
     NSString *system = system_error_message(self);
     if (system) return system;
+    if (reason) return [NSString stringWithFormat:@"The operation couldn’t be completed. %@", reason];
     return [NSString stringWithFormat:@"The operation couldn’t be completed. (%@ error %ld.)", self.domain, (long)self.code];
 }
-- (NSString *)localizedFailureReason { return self.userInfo[NSLocalizedFailureReasonErrorKey]; }
-- (NSString *)localizedRecoverySuggestion { return self.userInfo[NSLocalizedRecoverySuggestionErrorKey]; }
-- (NSArray<NSString *> *)localizedRecoveryOptions { return self.userInfo[@"NSLocalizedRecoveryOptions"]; }
-- (id)recoveryAttempter { return self.userInfo[@"NSRecoveryAttempter"]; }
-- (NSString *)helpAnchor { return self.userInfo[@"NSHelpAnchor"]; }
+- (NSString *)localizedFailureReason { return told(self, NSLocalizedFailureReasonErrorKey); }
+- (NSString *)localizedRecoverySuggestion { return told(self, NSLocalizedRecoverySuggestionErrorKey); }
+- (NSArray<NSString *> *)localizedRecoveryOptions { return told(self, NSLocalizedRecoveryOptionsErrorKey); }
+- (id)recoveryAttempter { return told(self, NSRecoveryAttempterErrorKey); }
+- (NSString *)helpAnchor { return told(self, NSHelpAnchorErrorKey); }
+- (NSArray<NSError *> *)underlyingErrors {
+    NSMutableArray *all = [NSMutableArray array];
+    id one = self.userInfo[NSUnderlyingErrorKey], many = self.userInfo[NSMultipleUnderlyingErrorsKey];
+    if ([one isKindOfClass:[NSError class]]) [all addObject:one];
+    if ([many isKindOfClass:[NSArray class]]) [all addObjectsFromArray:many];
+    return all;
+}
 - (id)copyWithZone:(NSZone *)zone { return self; }
 - (NSString *)description {
     return [NSString stringWithFormat:@"Error Domain=%@ Code=%ld \"%@\"", self.domain, (long)self.code, self.localizedDescription];

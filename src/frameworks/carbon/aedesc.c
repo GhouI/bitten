@@ -6,27 +6,19 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "carbon.h"
+#include "aedesc.h"
 
 enum {
     procNotFound = -600, errAECoercionFail = -1700, errAEDescNotFound = -1701,
     errAEWrongDataType = -1703, errAENotAEDesc = -1704, errAEEventNotHandled = -1708, errAEUnknownAddressType = -1716,
     errAEHandlerNotFound = -1717, errAEIllegalIndex = -1719,
 };
-#define FOUR(s) CODE((uint8_t)(s)[0], (uint8_t)(s)[1], (uint8_t)(s)[2], (uint8_t)(s)[3])
 #define TYPE_NULL FOUR("null")
 #define ANY FOUR("****")
 #define LIST FOUR("list")
 #define RECORD FOUR("reco")
 #define EVENT FOUR("aevt")
 
-struct ae_data;
-#pragma pack(push, 2)
-struct ae_desc {
-    uint32_t type;
-    struct ae_data *data;
-};
-#pragma pack(pop)
 _Static_assert(sizeof(struct ae_desc) == 12, "AEDesc");
 struct item { uint32_t key; bool attribute; struct ae_desc desc; };          /* an attribute is an event's own: who, what, which */
 struct ae_data {
@@ -35,11 +27,11 @@ struct ae_data {
     uint8_t bytes[];
 };
 
-static void d_AEInitializeDesc(struct ae_desc *desc) { *desc = (struct ae_desc){TYPE_NULL, NULL}; }
+void d_AEInitializeDesc(struct ae_desc *desc) { *desc = (struct ae_desc){TYPE_NULL, NULL}; }
 DX_FN(AEInitializeDesc);
 static bool holds_items(uint32_t type) { return type == LIST || type == RECORD || type == EVENT; }
 
-static OSErr d_AECreateDesc(uint32_t type, const void *bytes, CFIndex size, struct ae_desc *out) {
+OSErr d_AECreateDesc(uint32_t type, const void *bytes, CFIndex size, struct ae_desc *out) {
     if (!out || size < 0 || (size && !bytes)) return paramErr;
     struct ae_data *data = NULL;
     if (type != TYPE_NULL) {
@@ -53,7 +45,7 @@ static OSErr d_AECreateDesc(uint32_t type, const void *bytes, CFIndex size, stru
 DX_FN(AECreateDesc);
 DX_EXPORT("_AECreateDescFromExternalPtr", d_AECreateDesc);
 
-static OSErr d_AEDisposeDesc(struct ae_desc *desc) {
+OSErr d_AEDisposeDesc(struct ae_desc *desc) {
     if (!desc) return paramErr;
     for (CFIndex i = 0; desc->data && i < desc->data->count; i++) d_AEDisposeDesc(&desc->data->items[i].desc);
     if (desc->data) free(desc->data->items);
@@ -64,7 +56,7 @@ static OSErr d_AEDisposeDesc(struct ae_desc *desc) {
 DX_FN(AEDisposeDesc);
 
 static OSErr add_item(struct ae_desc *to, uint32_t key, bool attribute, const struct ae_desc *desc);
-static OSErr d_AEDuplicateDesc(const struct ae_desc *desc, struct ae_desc *out) {
+OSErr d_AEDuplicateDesc(const struct ae_desc *desc, struct ae_desc *out) {
     if (!desc || !out) return paramErr;
     const struct ae_data *d = desc->data;
     struct ae_desc made;
@@ -147,6 +139,13 @@ static OSErr convert(const struct ae_desc *desc, uint32_t wanted, struct ae_desc
     }
     const uint8_t *p = desc->data ? desc->data->bytes : NULL;
     CFIndex n = d_AEGetDescDataSize(desc);
+    if (wanted == RECORD ? !holds_items(desc->type) && desc->data && desc->data->count
+                         : desc->type == RECORD && wanted != LIST && encoding_of(wanted) == ~0u && !kind_of(wanted)) {
+        /* a record can go by any type, as an object specifier does, and back */
+        OSErr error = d_AEDuplicateDesc(desc, out);
+        if (!error) out->type = wanted;
+        return error;
+    }
     if (wanted == LIST) {                                   /* a list of it alone */
         struct ae_desc list;
         OSErr error = d_AECreateDesc(LIST, NULL, 0, &list);
@@ -186,7 +185,7 @@ static OSErr convert(const struct ae_desc *desc, uint32_t wanted, struct ae_desc
     d_CFRelease(s);
     return error;
 }
-static OSErr d_AECoerceDesc(const struct ae_desc *desc, uint32_t wanted, struct ae_desc *out) {
+OSErr d_AECoerceDesc(const struct ae_desc *desc, uint32_t wanted, struct ae_desc *out) {
     if (!desc || !out) return paramErr;
     struct ae_desc made;
     OSErr error = convert(desc, wanted, &made);
@@ -235,7 +234,7 @@ DX_FN(AECreateList);
 static OSErr d_AECountItems(const struct ae_desc *list, long *count) {
     if (!list || !count) return paramErr;
     *count = 0;
-    if (!holds_items(list->type) || !list->data) return errAEWrongDataType;
+    if (!list->data || !(holds_items(list->type) || list->data->count)) return errAEWrongDataType;
     for (CFIndex i = 0; i < list->data->count; i++) *count += !list->data->items[i].attribute;
     return noErr;
 }
@@ -246,7 +245,7 @@ static OSErr put_keyed(struct ae_desc *in, uint32_t key, bool attribute, const s
     if (!in->data || (in->type != EVENT && (attribute || in->type != RECORD))) return errAEWrongDataType;
     return put_item(in, find(in, key, attribute), key, attribute, desc);
 }
-static OSErr d_AEPutParamDesc(struct ae_desc *event, uint32_t key, const struct ae_desc *desc) { return put_keyed(event, key, false, desc); }
+OSErr d_AEPutParamDesc(struct ae_desc *event, uint32_t key, const struct ae_desc *desc) { return put_keyed(event, key, false, desc); }
 DX_FN(AEPutParamDesc);
 DX_EXPORT("_AEPutKeyDesc", d_AEPutParamDesc);
 static OSErr d_AEPutAttributeDesc(struct ae_desc *event, uint32_t key, const struct ae_desc *desc) { return put_keyed(event, key, true, desc); }
@@ -257,7 +256,7 @@ static OSErr put_bytes(struct ae_desc *in, uint32_t key, bool attribute, uint32_
     if (!error) error = put_keyed(in, key, attribute, &made), d_AEDisposeDesc(&made);
     return error;
 }
-static OSErr d_AEPutParamPtr(struct ae_desc *event, uint32_t key, uint32_t type, const void *bytes, CFIndex size) { return put_bytes(event, key, false, type, bytes, size); }
+OSErr d_AEPutParamPtr(struct ae_desc *event, uint32_t key, uint32_t type, const void *bytes, CFIndex size) { return put_bytes(event, key, false, type, bytes, size); }
 DX_FN(AEPutParamPtr);
 DX_EXPORT("_AEPutKeyPtr", d_AEPutParamPtr);
 static OSErr d_AEPutAttributePtr(struct ae_desc *event, uint32_t key, uint32_t type, const void *bytes, CFIndex size) { return put_bytes(event, key, true, type, bytes, size); }
@@ -276,7 +275,7 @@ DX_EXPORT("_AEDeleteKeyDesc", d_AEDeleteParam);
 static OSErr get_desc(const struct ae_desc *in, uint32_t key, bool attribute, uint32_t wanted, struct ae_desc *out) {
     if (out) d_AEInitializeDesc(out);
     if (!in || !out) return paramErr;
-    if (!in->data || !holds_items(in->type)) return errAENotAEDesc;
+    if (!in->data || !(holds_items(in->type) || in->data->count)) return errAENotAEDesc;
     CFIndex at = find(in, key, attribute);
     return at < in->data->count ? d_AECoerceDesc(&in->data->items[at].desc, wanted, out) : errAEDescNotFound;
 }
@@ -307,7 +306,7 @@ DX_FN(AEGetAttributePtr);
 
 /* By place, from 1. */
 static OSErr nth(const struct ae_desc *list, long index, const struct item **out) {
-    if (!list || !list->data || !holds_items(list->type)) return errAEWrongDataType;
+    if (!list || !list->data || !(holds_items(list->type) || list->data->count)) return errAEWrongDataType;
     for (CFIndex i = 0; i < list->data->count; i++)
         if (!list->data->items[i].attribute && --index == 0) { *out = &list->data->items[i]; return noErr; }
     return errAEDescNotFound;
@@ -327,7 +326,7 @@ static OSErr d_AEGetNthPtr(const struct ae_desc *list, long index, uint32_t want
 }
 DX_FN(AEGetNthPtr);
 /* Place 0, or one past the last, is at the end. */
-static OSErr d_AEPutDesc(struct ae_desc *list, long index, const struct ae_desc *desc) {
+OSErr d_AEPutDesc(struct ae_desc *list, long index, const struct ae_desc *desc) {
     if (!list || !desc) return paramErr;
     if (!list->data || list->type != LIST) return errAEWrongDataType;
     if (index < 0 || index > list->data->count + 1) return errAEIllegalIndex;
@@ -342,7 +341,7 @@ static OSErr d_AEPutPtr(struct ae_desc *list, long index, uint32_t type, const v
 }
 DX_FN(AEPutPtr);
 
-static OSErr d_AECreateAppleEvent(uint32_t class, uint32_t id, const struct ae_desc *target, int16_t return_id, int32_t transaction, struct ae_desc *out) {
+OSErr d_AECreateAppleEvent(uint32_t class, uint32_t id, const struct ae_desc *target, int16_t return_id, int32_t transaction, struct ae_desc *out) {
     static int16_t last;
     if (!out) return paramErr;
     struct ae_desc event;

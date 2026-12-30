@@ -14,6 +14,8 @@ typedef struct {
 } CFFileDescriptorContext;
 enum { READ = 1, WRITE = 2 };
 
+enum { FILE_DESCRIPTOR_TYPE = 209 };
+
 @interface __NSCFFileDescriptor : NSObject {
   @public
     int _fd;
@@ -76,7 +78,9 @@ static void drop(dispatch_source_t *source) {
     _context.info = NULL;
 }
 - (void)dealloc { [self _bn_invalidate]; }
+- (CFTypeID)_cfTypeID { return FILE_DESCRIPTOR_TYPE; }
 @end
+CFTypeID CFFileDescriptorGetTypeID(void) { return FILE_DESCRIPTOR_TYPE; }
 #define F(ref) ((__bridge __NSCFFileDescriptor *)(ref))
 
 CFFileDescriptorRef CFFileDescriptorCreate(CFAllocatorRef allocator, int fd, Boolean closeOnInvalidate,

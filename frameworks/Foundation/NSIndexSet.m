@@ -157,22 +157,30 @@ static void check(NSRange r) {
     [self enumerateIndexesInRange:NSMakeRange(0, NSNotFound) options:options usingBlock:block];
 }
 - (void)enumerateIndexesUsingBlock:(void (^)(NSUInteger idx, BOOL *stop))block { [self enumerateIndexesWithOptions:0 usingBlock:block]; }
-- (NSUInteger)indexPassingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))test {
+- (NSUInteger)indexInRange:(NSRange)range options:(NSEnumerationOptions)options passingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))test {
     __block NSUInteger found = NSNotFound;
-    [self enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
+    [self enumerateIndexesInRange:range options:options usingBlock:^(NSUInteger i, BOOL *stop) {
         if (!test(i, stop)) return;
         found = i;
         *stop = YES;
     }];
     return found;
 }
-- (NSIndexSet *)indexesPassingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))test {
+- (NSUInteger)indexWithOptions:(NSEnumerationOptions)options passingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))test {
+    return [self indexInRange:NSMakeRange(0, NSNotFound) options:options passingTest:test];
+}
+- (NSUInteger)indexPassingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))test { return [self indexWithOptions:0 passingTest:test]; }
+- (NSIndexSet *)indexesInRange:(NSRange)range options:(NSEnumerationOptions)options passingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))test {
     NSIndexSet *found = [NSIndexSet indexSet];
-    [self enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
+    [self enumerateIndexesInRange:range options:options usingBlock:^(NSUInteger i, BOOL *stop) {
         if (test(i, stop)) [found _bn_add:NSMakeRange(i, 1)];
     }];
     return found;
 }
+- (NSIndexSet *)indexesWithOptions:(NSEnumerationOptions)options passingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))test {
+    return [self indexesInRange:NSMakeRange(0, NSNotFound) options:options passingTest:test];
+}
+- (NSIndexSet *)indexesPassingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))test { return [self indexesWithOptions:0 passingTest:test]; }
 
 - (id)copyWithZone:(NSZone *)zone { return [[NSIndexSet alloc] initWithIndexSet:self]; }
 - (id)mutableCopyWithZone:(NSZone *)zone { return [[NSMutableIndexSet alloc] initWithIndexSet:self]; }

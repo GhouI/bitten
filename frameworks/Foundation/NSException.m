@@ -19,15 +19,17 @@ NSUncaughtExceptionHandler *NSGetUncaughtExceptionHandler(void) {
 }
 
 /* The runtime calls this once an exception turns out to have no handler,
- * with the stack that threw it still in place. */
+ * with the stack that threw it still in place. The reason is written before
+ * the program's own handler has its turn: one that reports crashes may end
+ * the process, and nothing would say why it closed. */
 static void bn_report_uncaught(id exception) {
     if ([exception isKindOfClass:[NSException class]]) {
         NSException *e = exception;
-        if (bn_uncaught_handler) bn_uncaught_handler(e);
         dprintf(2, "*** Terminating app due to uncaught exception '%s', reason: '%s'\n",
                 e.name.UTF8String, e.reason.UTF8String);
         dprintf(2, "*** First throw call stack:\n");
         for (NSString *line in e.callStackSymbols) dprintf(2, "%s\n", line.UTF8String);
+        if (bn_uncaught_handler) bn_uncaught_handler(e);
     } else dprintf(2, "*** Terminating app due to uncaught exception of class '%s'\n", object_getClassName(exception));
 }
 static void bn_mutated(id collection) {

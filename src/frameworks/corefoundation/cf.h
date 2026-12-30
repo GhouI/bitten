@@ -157,6 +157,12 @@ int cf_is_constant(const void *object);
 const void *cf_resolve(const void *object);
 #define CF_STR(x) ((__typeof__(x))cf_resolve(x))
 struct cf_string *cf_string_from_constant(const void *constant);
+/* A program's own kind of NSArray, NSDictionary or NSSet: what it holds now as
+ * a collection of ours, kept by the autorelease pool; and a message to it with
+ * up to two words. */
+const void *cf_objc_collection(const void *object);
+void cf_objc_send(const void *object, const char *selector, const void *first, const void *second);
+int cf_objc_responds(const void *object, const char *selector);
 
 const void *d_CFRetain(const void *object);
 void d_CFRelease(const void *object);
@@ -184,12 +190,17 @@ uint16_t d_CFStringGetCharacterAtIndex(const struct cf_string *, CFIndex);
 struct cf_string *d_CFStringCreateWithCharacters(const void *, const uint16_t *, CFIndex);
 struct cf_string *d_CFStringCreateMutable(const void *, CFIndex);
 struct cf_string *d_CFStringCreateMutableCopy(const void *, CFIndex, const struct cf_string *);
+void d_CFStringFold(struct cf_string *, unsigned long options, const void *locale);
+void d_CFStringAppendCharacters(struct cf_string *, const uint16_t *units, CFIndex count);
 void d_CFStringReplace(struct cf_string *, CFRange, const struct cf_string *);
 void d_CFStringAppend(struct cf_string *, const struct cf_string *);
 void d_CFStringSetString(struct cf_string *, const struct cf_string *);
 CFIndex d_CFStringCompare(const struct cf_string *, const struct cf_string *, unsigned long);
 CFIndex d_CFStringCompareWithOptionsAndLocale(const struct cf_string *a, const struct cf_string *b, CFRange range,
                                               unsigned long options, const void *locale);
+Boolean d_CFStringFindWithOptions(const struct cf_string *s, const struct cf_string *pin, CFRange range, unsigned long options, CFRange *found);
+CFRange d_CFStringGetRangeOfComposedCharactersAtIndex(const struct cf_string *s, CFIndex index);
+Boolean d_CFCharacterSetIsLongCharacterMember(const void *set, uint32_t character);
 struct cf_string *d_CFStringCreateWithBytes(const void *, const uint8_t *, CFIndex, CFStringEncoding, Boolean);
 
 CFIndex d_CFStringGetMaximumSizeForEncoding(CFIndex, CFStringEncoding);

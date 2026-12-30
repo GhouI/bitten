@@ -46,6 +46,14 @@ CFDataRef CFPropertyListCreateData(CFAllocatorRef a, CFTypeRef plist, CFIndex fo
     give_error(error, d ? nil : e);
     return GIVE(CFDataRef, d);
 }
+/* How many bytes went out, or 0. The stream is open already. */
+CFIndex CFPropertyListWrite(CFTypeRef plist, CFWriteStreamRef stream, CFIndex format, CFOptionFlags options, CFErrorRef *error) {
+    NSError *e = nil;
+    NSInteger n = [NSPropertyListSerialization writePropertyList:(__bridge id)plist toStream:OBJ(NSOutputStream, stream)
+                                                          format:(NSPropertyListFormat)format options:options error:&e];
+    give_error(error, n ? nil : e);
+    return n;
+}
 CFDataRef CFPropertyListCreateXMLData(CFAllocatorRef a, CFTypeRef plist) {
     return CFPropertyListCreateData(a, plist, NSPropertyListXMLFormat_v1_0, 0, NULL);
 }

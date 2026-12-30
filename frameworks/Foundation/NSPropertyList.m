@@ -2,56 +2,35 @@
  * Bundles' Info.plist files and preferences are property lists. Formats are
  * the documented ones; the parsers are written here. */
 #import "FoundationInternal.h"
+#import "NSBinaryListReader.h"
+#include <ctype.h>
 
 /* ---- binary ---------------------------------------------------------------------- */
 
+/* A list being read: each object is made once, however many times it is
+ * referred to, and one that holds itself is refused. */
 typedef struct {
-    const uint8_t *bytes;
-    size_t length;
-    unsigned offset_size, ref_size;
-    uint64_t count, top, table;
+    struct binary_list at;
+    CFTypeRef *made;
+    uint8_t *begun;
 } bplist;
-
-static uint64_t be_uint(const uint8_t *p, unsigned n) {
-    uint64_t v = 0;
-    for (unsigned i = 0; i < n; i++) v = v << 8 | p[i];
-    return v;
-}
 
 static id bplist_object(bplist *b, uint64_t ref, int depth);
 
-/* The length that follows a marker whose low nibble is 0xF: an int object. */
-static BOOL bplist_count(bplist *b, const uint8_t **p, uint64_t *count) {
-    uint8_t m = **p;
-    *count = m & 0x0F;
-    (*p)++;
-    if (*count != 0x0F) return YES;
-    if (*p >= b->bytes + b->length || (**p & 0xF0) != 0x10) return NO;
-    unsigned n = 1u << (**p & 0x0F);
-    *count = be_uint(*p + 1, n);
-    *p += 1 + n;
-    return YES;
-}
-
-static id bplist_object(bplist *b, uint64_t ref, int depth) {
-    if (ref >= b->count || depth > 512) return nil;
-    uint64_t off = be_uint(b->bytes + b->table + ref * b->offset_size, b->offset_size);
-    if (off >= b->length) return nil;
-    const uint8_t *p = b->bytes + off;
-    uint8_t marker = *p;
-    switch (marker >> 4) {
+static id bplist_make(bplist *b, const struct binary_item *item, int depth) {
+    const uint8_t *p = item->data;
+    const uint64_t n = item->count;
+    switch (item->kind) {
     case 0x0:
-        if (marker == 0x08) return @NO;
-        if (marker == 0x09) return @YES;
+        if (item->low == 0x08) return @NO;
+        if (item->low == 0x09) return @YES;
         return [NSNull null];
     case 0x1: {
-        unsigned n = 1u << (marker & 0x0F);
-        uint64_t v = be_uint(p + 1, n > 8 ? 8 : n);
+        uint64_t v = n > 8 ? binary_list_number(p + n - 8, 8) : binary_list_number(p, n); /* (16 bytes: an unsigned one of 8) */
         return n == 8 ? [NSNumber numberWithLongLong:(long long)v] : [NSNumber numberWithUnsignedLongLong:v];
     }
     case 0x2: {
-        unsigned n = 1u << (marker & 0x0F);
-        uint64_t v = be_uint(p + 1, n);
+        uint64_t v = binary_list_number(p, n);
         if (n == 4) {
             uint32_t w = (uint32_t)v;
             float f;
@@ -63,52 +42,37 @@ static id bplist_object(bplist *b, uint64_t ref, int depth) {
         return [NSNumber numberWithDouble:d];
     }
     case 0x3: {
-        uint64_t v = be_uint(p + 1, 8);
+        uint64_t v = binary_list_number(p, 8);
         double d;
         memcpy(&d, &v, 8);
         return [NSDate dateWithTimeIntervalSinceReferenceDate:d];
     }
-
-    case 0x4: {
-        uint64_t n;
-        if (!bplist_count(b, &p, &n) || p + n > b->bytes + b->length) return nil;
-        return [NSData dataWithBytes:p length:n];
-    }
-    case 0x5: {
-        uint64_t n;
-        if (!bplist_count(b, &p, &n) || p + n > b->bytes + b->length) return nil;
-        return [[NSString alloc] initWithBytes:p length:n encoding:NSASCIIStringEncoding];
-    }
+    case 0x4: return [NSData dataWithBytes:p length:n];
+    case 0x5: return [[NSString alloc] initWithBytes:p length:n encoding:NSASCIIStringEncoding];
     case 0x6: {
-        uint64_t n;
-        if (!bplist_count(b, &p, &n) || p + 2 * n > b->bytes + b->length) return nil;
         unichar *u = malloc(n * sizeof(unichar) + 1);
-        for (uint64_t i = 0; i < n; i++) u[i] = (unichar)be_uint(p + 2 * i, 2);
+        if (!u) return nil;
+        for (uint64_t i = 0; i < n; i++) u[i] = (unichar)binary_list_number(p + 2 * i, 2);
         NSString *s = [[NSString alloc] initWithCharacters:u length:n];
         free(u);
         return s;
     }
-    case 0x8:
-        return @{@"CF$UID" : [NSNumber numberWithUnsignedLongLong:be_uint(p + 1, (marker & 0x0F) + 1)]};
+    case 0x8: return @{@"CF$UID" : [NSNumber numberWithUnsignedLongLong:binary_list_number(p, n)]};
     case 0xA:
     case 0xC: {
-        uint64_t n;
-        if (!bplist_count(b, &p, &n) || p + n * b->ref_size > b->bytes + b->length) return nil;
         NSMutableArray *a = [NSMutableArray arrayWithCapacity:n];
         for (uint64_t i = 0; i < n; i++) {
-            id o = bplist_object(b, be_uint(p + i * b->ref_size, b->ref_size), depth + 1);
+            id o = bplist_object(b, binary_list_member(&b->at, item, i), depth + 1);
             if (!o) return nil;
             [a addObject:o];
         }
-        return (marker >> 4) == 0xC ? [NSSet setWithArray:a] : a;
+        return item->kind == 0xC ? [NSSet setWithArray:a] : a;
     }
     case 0xD: {
-        uint64_t n;
-        if (!bplist_count(b, &p, &n) || p + 2 * n * b->ref_size > b->bytes + b->length) return nil;
         NSMutableDictionary *d = [NSMutableDictionary dictionaryWithCapacity:n];
         for (uint64_t i = 0; i < n; i++) {
-            id k = bplist_object(b, be_uint(p + i * b->ref_size, b->ref_size), depth + 1);
-            id v = bplist_object(b, be_uint(p + (n + i) * b->ref_size, b->ref_size), depth + 1);
+            id k = bplist_object(b, binary_list_member(&b->at, item, i), depth + 1);
+            id v = bplist_object(b, binary_list_member(&b->at, item, n + i), depth + 1);
             if (!k || !v) return nil;
             [d setObject:v forKey:k];
         }
@@ -117,13 +81,27 @@ static id bplist_object(bplist *b, uint64_t ref, int depth) {
     }
     return nil;
 }
+static id bplist_object(bplist *b, uint64_t ref, int depth) {
+    struct binary_item item;
+    if (depth > 512 || ref >= b->at.count) return nil;
+    if (b->begun[ref]) return (__bridge id)b->made[ref]; /* nil while it is being made */
+    b->begun[ref] = 1;
+    id made = binary_list_item(&b->at, ref, &item) ? bplist_make(b, &item, depth) : nil;
+    b->made[ref] = (__bridge_retained CFTypeRef)made;
+    return made;
+}
 
 static id parse_binary(const uint8_t *bytes, size_t length) {
-    if (length < 8 + 32 || memcmp(bytes, "bplist00", 8)) return nil;
-    const uint8_t *t = bytes + length - 32;
-    bplist b = {bytes, length, t[6], t[7], be_uint(t + 8, 8), be_uint(t + 16, 8), be_uint(t + 24, 8)};
-    if (!b.offset_size || !b.ref_size || b.table + b.count * b.offset_size > length) return nil;
-    return bplist_object(&b, b.top, 0);
+    bplist b;
+    if (!binary_list_open(&b.at, bytes, length)) return nil;
+    b.made = calloc(b.at.count, sizeof *b.made);
+    b.begun = calloc(b.at.count, 1);
+    id top = b.made && b.begun ? bplist_object(&b, b.at.top, 0) : nil;
+    for (uint64_t i = 0; b.made && i < b.at.count; i++)
+        if (b.made[i]) CFRelease(b.made[i]);
+    free(b.made);
+    free(b.begun);
+    return top;
 }
 
 /* ---- XML --------------------------------------------------------------------------- */
@@ -245,7 +223,14 @@ static id xml_value(xml *x, int depth) {
     NSString *t = empty ? @"" : text_until_tag(x);
     if (!empty && !close_tag(x, name, len)) return nil;
     if (IS("string")) return t;
-    if (IS("integer")) return [NSNumber numberWithLongLong:strtoll(t.UTF8String, NULL, 10)];
+    if (IS("integer")) {
+        const char *digits = t.UTF8String;
+        while (isspace((unsigned char)*digits)) digits++;
+        const char *first = digits + (*digits == '-' || *digits == '+');
+        int base = first[0] == '0' && (first[1] | 32) == 'x' ? 16 : 10;
+        return *digits == '-' ? [NSNumber numberWithLongLong:strtoll(digits, NULL, base)]
+                              : [NSNumber numberWithUnsignedLongLong:strtoull(digits, NULL, base)];
+    }
     if (IS("real")) return [NSNumber numberWithDouble:strtod(t.UTF8String, NULL)];
     if (IS("data")) return base64(t);
     if (IS("date")) {
@@ -299,12 +284,12 @@ static BOOL xml_write(NSMutableString *out, id v, int indent) {
         [out appendString:@"</string>\n"];
     } else if ([v isKindOfClass:[NSNumber class]]) {
         const char *type = [v objCType];
-        if (v == (id)kCFBooleanTrue || v == (id)kCFBooleanFalse || !strcmp(type, "c") || !strcmp(type, "B"))
+        if (v == (id)kCFBooleanTrue || v == (id)kCFBooleanFalse)
             [out appendFormat:@"%@<%@/>\n", pad, [v boolValue] ? @"true" : @"false"];
         else if (!strcmp(type, "f") || !strcmp(type, "d"))
             [out appendFormat:@"%@<real>%.17g</real>\n", pad, [v doubleValue]];
         else
-            [out appendFormat:@"%@<integer>%lld</integer>\n", pad, [v longLongValue]];
+            [out appendFormat:@"%@<integer>%@</integer>\n", pad, [v stringValue]];
     } else if ([v isKindOfClass:[NSData class]]) {
         [out appendFormat:@"%@<data>%@</data>\n", pad, [v base64EncodedStringWithOptions:0]];
     } else if ([v isKindOfClass:[NSDate class]]) {
@@ -350,10 +335,7 @@ typedef struct {
 } bp_writer;
 
 static BOOL bp_is_bool(id v) {
-    if (v == (id)kCFBooleanTrue || v == (id)kCFBooleanFalse) return YES;
-    if (![v isKindOfClass:[NSNumber class]]) return NO;
-    const char *t = [v objCType];
-    return !strcmp(t, "c") || !strcmp(t, "B");
+    return v == (id)kCFBooleanTrue || v == (id)kCFBooleanFalse;
 }
 static BOOL bp_is_real(id v) {
     const char *t = [v objCType];
@@ -487,7 +469,14 @@ static NSData *bplist_write(id plist) {
                 [out appendBytes:&m length:1];
                 bp_be(out, bits, 8);
             } else {
-                bp_int(out, [v longLongValue]);
+                if (*[v objCType] == 'Q') {
+                    uint8_t m = 0x14;
+                    [out appendBytes:&m length:1];
+                    bp_be(out, 0, 8);
+                    bp_be(out, [v unsignedLongLongValue], 8);
+                } else {
+                    bp_int(out, [v longLongValue]);
+                }
             }
         } else if ([v isKindOfClass:[NSDate class]]) {
             double dv = [v timeIntervalSinceReferenceDate];
@@ -515,7 +504,58 @@ static NSData *bplist_write(id plist) {
     return out;
 }
 
+static BOOL looks_like_xml(const char *b, size_t n) {
+    size_t i = n >= 3 && !memcmp(b, "\xef\xbb\xbf", 3) ? 3 : 0;
+    while (i < n && isspace((unsigned char)b[i])) i++;
+    return i + 1 < n && b[i] == '<' && (b[i + 1] == '?' || b[i + 1] == '!' || (n - i >= 6 && !memcmp(b + i, "<plist", 6)));
+}
+
+/* The list with every array and dictionary in it mutable, and the strings
+ * and data too if `leaves`. */
+static id editable(id v, BOOL leaves) {
+    if ([v isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary *d = [NSMutableDictionary dictionaryWithCapacity:[v count]];
+        for (id key in v) d[key] = editable(v[key], leaves);
+        return d;
+    }
+    if ([v isKindOfClass:[NSArray class]]) {
+        NSMutableArray *a = [NSMutableArray arrayWithCapacity:[v count]];
+        for (id item in v) [a addObject:editable(item, leaves)];
+        return a;
+    }
+    return leaves && ([v isKindOfClass:[NSString class]] || [v isKindOfClass:[NSData class]]) ? [v mutableCopy] : v;
+}
+
 @implementation NSPropertyListSerialization
+/* How many bytes went out, or 0. */
++ (NSInteger)writePropertyList:(id)plist toStream:(NSOutputStream *)stream format:(NSPropertyListFormat)format
+                       options:(NSPropertyListWriteOptions)opt error:(NSError **)error {
+    NSData *data = [self dataWithPropertyList:plist format:format options:opt error:error];
+    if (!data) return 0;
+    for (NSUInteger done = 0; done < data.length;) {
+        NSInteger n = [stream write:(const uint8_t *)data.bytes + done maxLength:data.length - done];
+        if (n <= 0) {
+            if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListWriteStreamError
+                                                userInfo:stream.streamError ? @{NSUnderlyingErrorKey : stream.streamError} : nil];
+            return 0;
+        }
+        done += (NSUInteger)n;
+    }
+    return (NSInteger)data.length;
+}
++ (id)propertyListWithStream:(NSInputStream *)stream options:(NSPropertyListReadOptions)opt format:(NSPropertyListFormat *)format
+                       error:(NSError **)error {
+    NSMutableData *data = [NSMutableData data];
+    uint8_t part[16384];
+    NSInteger n;
+    while ((n = [stream read:part maxLength:sizeof part]) > 0) [data appendBytes:part length:(NSUInteger)n];
+    if (n < 0) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListReadStreamError
+                                            userInfo:stream.streamError ? @{NSUnderlyingErrorKey : stream.streamError} : nil];
+        return nil;
+    }
+    return [self propertyListWithData:data options:opt format:format error:error];
+}
 + (id)propertyListWithData:(NSData *)data options:(NSPropertyListReadOptions)opt
                     format:(NSPropertyListFormat *)format error:(NSError **)error {
     const uint8_t *b = data.bytes;
@@ -527,6 +567,7 @@ static NSData *bplist_write(id plist) {
         f = NSPropertyListBinaryFormat_v1_0;
     } else {
         v = parse_xml((const char *)b, n);
+        if (!v && !looks_like_xml((const char *)b, n) && (v = BNOpenStepPropertyList(data))) f = NSPropertyListOpenStepFormat;
     }
     if (!v) {
         if (error)
@@ -535,18 +576,19 @@ static NSData *bplist_write(id plist) {
         return nil;
     }
     if (format) *format = f;
-    if (opt & (NSPropertyListMutableContainers | NSPropertyListMutableContainersAndLeaves)) {
-        if ([v isKindOfClass:[NSDictionary class]]) v = [v mutableCopy];
-        else if ([v isKindOfClass:[NSArray class]]) v = [v mutableCopy];
-    }
-    return v;
+    return opt & (NSPropertyListMutableContainers | NSPropertyListMutableContainersAndLeaves)
+               ? editable(v, (opt & NSPropertyListMutableContainersAndLeaves) != 0) : v;
 }
 + (NSData *)dataWithPropertyList:(id)plist format:(NSPropertyListFormat)format
                          options:(NSPropertyListWriteOptions)opt error:(NSError **)error {
     if (format == NSPropertyListBinaryFormat_v1_0) {
         NSData *d = bplist_write(plist);
-        if (!d && error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3851 userInfo:nil];
+        if (!d && error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListWriteInvalidError userInfo:nil];
         return d;
+    }
+    if (format != NSPropertyListXMLFormat_v1_0) { /* the old format is only read */
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListWriteInvalidError userInfo:nil];
+        return nil;
     }
     NSMutableString *out = [NSMutableString stringWithString:
         @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -554,7 +596,7 @@ static NSData *bplist_write(id plist) {
         @"<plist version=\"1.0\">\n"];
     if (!xml_write(out, plist, 0)) {
         if (error)
-            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3851 userInfo:nil];
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListWriteInvalidError userInfo:nil];
         return nil;
     }
     [out appendString:@"</plist>\n"];

@@ -14,8 +14,21 @@
 
 @implementation NSObject (NSCoderMethods)
 - (Class)classForCoder { return [self class]; }
+- (Class)classForKeyedArchiver { return self.classForCoder; }
+- (id)replacementObjectForKeyedArchiver:(NSKeyedArchiver *)archiver { return self; }
++ (NSArray<NSString *> *)classFallbacksForKeyedArchiver { return @[]; }
++ (Class)classForKeyedUnarchiver { return self; }
 - (id)awakeAfterUsingCoder:(NSCoder *)coder { return self; }
 @end
+
+static BOOL all_of(NSArray *list, NSSet<Class> *classes) {
+    for (id o in list) {
+        BOOL one = !classes;
+        for (Class c in classes) one |= [o isKindOfClass:c];
+        if (!one) return NO;
+    }
+    return YES;
+}
 
 @implementation NSCoder
 - (BOOL)allowsKeyedCoding { return NO; }
@@ -81,6 +94,61 @@
 }
 - (void)failWithError:(NSError *)error {}
 - (NSError *)error { return nil; }
+- (NSSet<Class> *)allowedClasses { return nil; }
+- (id)decodeArrayOfObjectsOfClasses:(NSSet<Class> *)classes forKey:(NSString *)key {
+    id list = [self decodeObjectForKey:key];
+    return [list isKindOfClass:[NSArray class]] && all_of(list, classes) ? list : nil;
+}
+- (id)decodeDictionaryWithKeysOfClasses:(NSSet<Class> *)keys objectsOfClasses:(NSSet<Class> *)objects forKey:(NSString *)key {
+    id found = [self decodeObjectForKey:key];
+    return [found isKindOfClass:[NSDictionary class]] && all_of([found allKeys], keys) && all_of([found allValues], objects) ? found : nil;
+}
+- (const uint8_t *)decodeBytesForKey:(NSString *)key minimumLength:(NSUInteger)least {
+    NSUInteger length = 0;
+    const uint8_t *found = [self decodeBytesForKey:key returnedLength:&length];
+    if (found && length >= least) return found;
+    [self failWithError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSCoderReadCorruptError
+                                        userInfo:@{NSDebugDescriptionErrorKey : [NSString stringWithFormat:@"%lu bytes for %@ where %lu are needed", length, key, least]}]];
+    return NULL;
+}
+- (void *)decodeBytesWithMinimumLength:(NSUInteger)least {
+    NSUInteger length = 0;
+    void *found = [self decodeBytesWithReturnedLength:&length];
+    if (found && length >= least) return found;
+    [self failWithError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSCoderReadCorruptError userInfo:nil]];
+    return NULL;
+}
+- (void)encodePropertyList:(id)list { [self encodeObject:list]; }
+- (id)decodePropertyList { return [self decodeObject]; }
+- (id)decodePropertyListForKey:(NSString *)key {
+    id list = [self decodeObjectForKey:key];
+    return list && [NSPropertyListSerialization propertyList:list isValidForFormat:NSPropertyListBinaryFormat_v1_0] ? list : nil;
+}
+/* An error, where the same call without "TopLevel" would raise. */
+static id top_level(NSCoder *coder, NSError **error, id (^decode)(void)) {
+    id found = nil;
+    NSError *why = nil;
+    @try {
+        found = decode();
+        why = coder.error;
+    } @catch (NSException *e) {
+        why = [NSError errorWithDomain:NSCocoaErrorDomain code:NSCoderReadCorruptError userInfo:@{NSDebugDescriptionErrorKey : e.reason ?: e.name}];
+    }
+    if (error) *error = why;
+    return why ? nil : found;
+}
+- (id)decodeTopLevelObjectForKey:(NSString *)key error:(NSError **)error {
+    return top_level(self, error, ^{ return [self decodeObjectForKey:key]; });
+}
+- (id)decodeTopLevelObjectOfClass:(Class)cls forKey:(NSString *)key error:(NSError **)error {
+    return top_level(self, error, ^{ return [self decodeObjectOfClass:cls forKey:key]; });
+}
+- (id)decodeTopLevelObjectOfClasses:(NSSet<Class> *)classes forKey:(NSString *)key error:(NSError **)error {
+    return top_level(self, error, ^{ return [self decodeObjectOfClasses:classes forKey:key]; });
+}
+- (id)decodeTopLevelObjectAndReturnError:(NSError **)error {
+    return top_level(self, error, ^{ return self.allowsKeyedCoding ? [self decodeObjectForKey:NSKeyedArchiveRootObjectKey] : [self decodeObject]; });
+}
 - (NSDecodingFailurePolicy)decodingFailurePolicy { return NSDecodingFailurePolicySetErrorAndReturn; }
 @end
 
@@ -131,8 +199,11 @@ static BOOL is_plain(id o) {
     NSMutableDictionary *_seen;     /* by address, so */
     NSMutableArray *_kept;          /* what it names must stay alive */
     NSMutableDictionary *_classUIDs;
+    NSMutableDictionary<NSString *, NSString *> *_classNames; /* what this archive calls classes, by their own names */
+    NSMutableArray *_conditional; /* [where, key, object], decided when all is encoded */
     NSMutableDictionary *_top;
     NSData *_encoded;
+    NSMutableData *_output;
     BOOL _secure;
     NSPropertyListFormat _format;
     __weak id<NSKeyedArchiverDelegate> _delegate;
@@ -157,9 +228,29 @@ static BOOL is_plain(id o) {
     _top = [NSMutableDictionary dictionary];
     _current = _top;
     _secure = secure;
-    _format = NSPropertyListXMLFormat_v1_0;
+    _format = NSPropertyListBinaryFormat_v1_0;
+    _conditional = [NSMutableArray array];
     return self;
 }
+- (instancetype)initForWritingWithMutableData:(NSMutableData *)data {
+    if ((self = [self initRequiringSecureCoding:NO])) _output = data;
+    return self;
+}
+static NSMutableDictionary<NSString *, NSString *> *every_class_name;
++ (void)setClassName:(NSString *)name forClass:(Class)cls {
+    @synchronized([NSKeyedArchiver class]) {
+        if (!every_class_name) every_class_name = [NSMutableDictionary dictionary];
+        every_class_name[NSStringFromClass(cls)] = [name copy];
+    }
+}
++ (NSString *)classNameForClass:(Class)cls {
+    @synchronized([NSKeyedArchiver class]) { return every_class_name[NSStringFromClass(cls)]; }
+}
+- (void)setClassName:(NSString *)name forClass:(Class)cls {
+    if (!_classNames) _classNames = [NSMutableDictionary dictionary];
+    _classNames[NSStringFromClass(cls)] = [name copy];
+}
+- (NSString *)classNameForClass:(Class)cls { return _classNames[NSStringFromClass(cls)]; }
 - (instancetype)init { return [self initRequiringSecureCoding:NO]; }
 - (BOOL)allowsKeyedCoding { return YES; }
 - (BOOL)requiresSecureCoding { return _secure; }
@@ -173,23 +264,42 @@ static BOOL is_plain(id o) {
     NSNumber *n = _classUIDs[name];
     if (n) return n.unsignedIntegerValue;
     NSMutableArray *chain = [NSMutableArray array];
-    for (Class c = cls; c; c = class_getSuperclass(c)) [chain addObject:NSStringFromClass(c)];
-    [_objects addObject:@{@"$classname" : name, @"$classes" : chain}];
+    for (Class c = cls; c; c = class_getSuperclass(c))
+        [chain addObject:[self classNameForClass:c] ?: [NSKeyedArchiver classNameForClass:c] ?: NSStringFromClass(c)];
+    NSMutableDictionary *entry = [@{@"$classname" : chain[0], @"$classes" : chain} mutableCopy];
+    NSArray *fallbacks = [cls classFallbacksForKeyedArchiver];
+    if (fallbacks.count) entry[@"$classhints"] = fallbacks;
+    [_objects addObject:entry];
     _classUIDs[name] = @(_objects.count - 1);
     return _objects.count - 1;
 }
 - (NSUInteger)_bn_encode:(id)object {
     if (!object) return 0;
-    id<NSKeyedArchiverDelegate> d = _delegate;
-    if ([d respondsToSelector:@selector(archiver:willEncodeObject:)]) object = [d archiver:self willEncodeObject:object];
-    if (!object) return 0;
-    NSValue *ident = [NSValue valueWithNonretainedObject:object];
-    NSNumber *seen = _seen[ident];
+    id original = object;
+    NSValue *asked = [NSValue valueWithNonretainedObject:original];
+    NSNumber *seen = _seen[asked];
     if (seen) return seen.unsignedIntegerValue;
+    [_kept addObject:original];
+    if (![object isKindOfClass:[NSProxy class]]) object = [object replacementObjectForKeyedArchiver:self];
+    id<NSKeyedArchiverDelegate> d = _delegate;
+    if (object && [d respondsToSelector:@selector(archiver:willEncodeObject:)]) object = [d archiver:self willEncodeObject:object];
+    if (object != original && [d respondsToSelector:@selector(archiver:willReplaceObject:withObject:)])
+        [d archiver:self willReplaceObject:original withObject:object];
+    if (!object) {
+        _seen[asked] = @0;
+        return 0;
+    }
+    NSValue *ident = [NSValue valueWithNonretainedObject:object];
+    if ((seen = _seen[ident])) {
+        _seen[asked] = seen;
+        return seen.unsignedIntegerValue;
+    }
     [_kept addObject:object];
+    _seen[asked] = @(_objects.count);
     if (is_plain(object)) {
         [_objects addObject:object];
         _seen[ident] = @(_objects.count - 1);
+        if ([d respondsToSelector:@selector(archiver:didEncodeObject:)]) [d archiver:self didEncodeObject:object];
         return _objects.count - 1;
     }
     NSUInteger index = _objects.count;
@@ -198,7 +308,7 @@ static BOOL is_plain(id o) {
     _seen[ident] = @(index);
     NSMutableDictionary *saved = _current;
     _current = dict;
-    if ([object isKindOfClass:[NSArray class]] || [object isKindOfClass:[NSSet class]]) {
+    if ([object isKindOfClass:[NSArray class]] || ([object isKindOfClass:[NSSet class]] && ![object isKindOfClass:[NSCountedSet class]])) {
         NSMutableArray *refs = [NSMutableArray array];
         for (id o in object) [refs addObject:uid([self _bn_encode:o])];
         dict[@"NS.objects"] = refs;
@@ -213,8 +323,9 @@ static BOOL is_plain(id o) {
     } else if ([object isKindOfClass:[NSDate class]]) {
         dict[@"NS.time"] = @([object timeIntervalSinceReferenceDate]);
     } else if ([object isKindOfClass:[NSURL class]]) {
-        dict[@"NS.base"] = uid(0);
-        dict[@"NS.relative"] = uid([self _bn_encode:[object absoluteString]]);
+        NSURL *base = [object baseURL];
+        dict[@"NS.base"] = uid(base ? [self _bn_encode:base] : 0);
+        dict[@"NS.relative"] = uid([self _bn_encode:[object relativeString]]);
     } else if ([object respondsToSelector:@selector(encodeWithCoder:)]) {
         [object encodeWithCoder:self];
     } else {
@@ -222,13 +333,20 @@ static BOOL is_plain(id o) {
         [NSException raise:NSInvalidArchiveOperationException
                     format:@"*** -[NSKeyedArchiver encodeObject:]: %@ does not conform to NSCoding", [object class]];
     }
-    dict[@"$class"] = uid([self _bn_classUID:[object classForCoder]]);
+    dict[@"$class"] = uid([self _bn_classUID:[object isKindOfClass:[NSProxy class]] ? [object classForCoder] : [object classForKeyedArchiver]]);
     _current = saved;
+    if ([d respondsToSelector:@selector(archiver:didEncodeObject:)]) [d archiver:self didEncodeObject:object];
     return index;
 }
 - (void)encodeObject:(id)object forKey:(NSString *)key {
     if (!key) return;
     _current[key] = uid([self _bn_encode:object]);
+}
+/* Only a reference to what is encoded anyway: nothing if nobody else encodes it. */
+- (void)encodeConditionalObject:(id)object forKey:(NSString *)key {
+    if (!key) return;
+    _current[key] = uid(0);
+    if (object) [_conditional addObject:@[ _current, key, object ]];
 }
 - (void)encodeBool:(BOOL)v forKey:(NSString *)key { _current[key] = @(v); }
 - (void)encodeInt:(int)v forKey:(NSString *)key { _current[key] = @(v); }
@@ -242,9 +360,12 @@ static BOOL is_plain(id o) {
 }
 - (void)finishEncoding {
     if (_encoded) return;
+    id<NSKeyedArchiverDelegate> d = _delegate;
+    if ([d respondsToSelector:@selector(archiverWillFinish:)]) [d archiverWillFinish:self];
+    for (NSArray *one in _conditional) one[0][one[1]] = uid([_seen[[NSValue valueWithNonretainedObject:one[2]]] unsignedIntegerValue]);
     NSDictionary *plist = @{@"$archiver" : @"NSKeyedArchiver", @"$version" : @100000, @"$top" : _top, @"$objects" : _objects};
     _encoded = [NSPropertyListSerialization dataWithPropertyList:plist format:_format options:0 error:NULL];
-    id<NSKeyedArchiverDelegate> d = _delegate;
+    if (_encoded) [_output setData:_encoded];
     if ([d respondsToSelector:@selector(archiverDidFinish:)]) [d archiverDidFinish:self];
 }
 - (NSData *)encodedData {
@@ -290,24 +411,6 @@ static NSMutableDictionary<NSString *, Class> *bn_unarchiver_global_classes;
 - (Class)classForClassName:(NSString *)codedName {
     return codedName ? _classMap[codedName] : nil;
 }
-- (id)decodeTopLevelObjectForKey:(NSString *)key error:(NSError **)error {
-    id obj = [self decodeObjectForKey:key];
-    if (error) *error = _error;
-    return obj;
-}
-- (id)decodeTopLevelObjectOfClass:(Class)cls forKey:(NSString *)key error:(NSError **)error {
-    id obj = [self decodeObjectOfClass:cls forKey:key];
-    if (error) *error = _error;
-    return obj;
-}
-- (id)decodeTopLevelObjectOfClasses:(NSSet<Class> *)classes forKey:(NSString *)key error:(NSError **)error {
-    id obj = [self decodeObjectOfClasses:classes forKey:key];
-    if (error) *error = _error;
-    return obj;
-}
-- (id)decodeTopLevelObjectAndReturnError:(NSError **)error {
-    return [self decodeTopLevelObjectForKey:NSKeyedArchiveRootObjectKey error:error];
-}
 + (id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error {
     return [self unarchivedObjectOfClasses:cls ? [NSSet setWithObject:cls] : nil fromData:data error:error];
 }
@@ -321,6 +424,21 @@ static NSMutableDictionary<NSString *, Class> *bn_unarchiver_global_classes;
 }
 + (id)unarchivedArrayOfObjectsOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error {
     return [self unarchivedObjectOfClasses:[NSSet setWithObjects:[NSArray class], cls, nil] fromData:data error:error];
+}
++ (id)unarchivedArrayOfObjectsOfClasses:(NSSet<Class> *)classes fromData:(NSData *)data error:(NSError **)error {
+    id list = [self unarchivedObjectOfClass:[NSArray class] fromData:data error:error];
+    if (!list || all_of(list, classes)) return list;
+    if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSCoderReadCorruptError userInfo:nil];
+    return nil;
+}
++ (id)unarchivedDictionaryWithKeysOfClasses:(NSSet<Class> *)keys objectsOfClasses:(NSSet<Class> *)objects fromData:(NSData *)data error:(NSError **)error {
+    NSDictionary *found = [self unarchivedObjectOfClass:[NSDictionary class] fromData:data error:error];
+    if (!found || (all_of(found.allKeys, keys) && all_of(found.allValues, objects))) return found;
+    if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSCoderReadCorruptError userInfo:nil];
+    return nil;
+}
++ (id)unarchivedDictionaryWithKeysOfClass:(Class)key objectsOfClass:(Class)object fromData:(NSData *)data error:(NSError **)error {
+    return [self unarchivedDictionaryWithKeysOfClasses:[NSSet setWithObject:key] objectsOfClasses:[NSSet setWithObject:object] fromData:data error:error];
 }
 + (id)unarchiveObjectWithData:(NSData *)data { return [self unarchivedObjectOfClasses:nil fromData:data error:NULL]; }
 + (id)unarchiveTopLevelObjectWithData:(NSData *)data error:(NSError **)error {
@@ -366,6 +484,9 @@ static NSMutableDictionary<NSString *, Class> *bn_unarchiver_global_classes;
     NSString *name = cls[@"$classname"];
     id<NSKeyedUnarchiverDelegate> d = _delegate;
     Class c = (name ? _classMap[name] : nil) ?: (name ? bn_unarchiver_global_classes[name] : nil) ?: NSClassFromString(name);
+    for (NSString *hint in cls[@"$classhints"])
+        if (!c) c = NSClassFromString(hint);
+    c = [c classForKeyedUnarchiver];
     if (!c && [d respondsToSelector:@selector(unarchiver:cannotDecodeObjectOfClassName:originalClasses:)])
         c = [d unarchiver:self cannotDecodeObjectOfClassName:name originalClasses:cls[@"$classes"]];
     id result = nil;

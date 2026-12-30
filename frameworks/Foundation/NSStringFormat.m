@@ -118,6 +118,39 @@ static int spec_kind(const struct fmt_spec *sp) {
     }
 }
 
+/* The kinds of the arguments a format takes, by position; -1 for a format
+ * that is broken off. */
+static int argument_kinds(NSString *format, int kinds[64]) {
+    int seq = 0, count = 0;
+    for (int i = 0; i < 64; i++) kinds[i] = -1;
+    for (const char *p = strchr(format.UTF8String ?: "", '%'); p; p = strchr(p, '%')) {
+        if (p[1] == '%') { p += 2; continue; }
+        struct fmt_spec sp;
+        p = parse_spec(p + 1, &sp);
+        if (!sp.type) return -1;
+        int at[3], kind[3], n = 0;
+        if (sp.width_star) { at[n] = sp.width_pos ? sp.width_pos : ++seq; kind[n++] = ARG_INT; }
+        if (sp.prec_star) { at[n] = sp.prec_pos ? sp.prec_pos : ++seq; kind[n++] = ARG_INT; }
+        at[n] = sp.pos ? sp.pos : ++seq;
+        kind[n++] = sp.type == '@' ? ARG_PTR + 1 : strchr("sSpn", sp.type) ? ARG_PTR + 2 : spec_kind(&sp);
+        for (int i = 0; i < n; i++) {
+            if (at[i] > 64) return -1;
+            kinds[at[i] - 1] = kind[i];
+            if (at[i] > count) count = at[i];
+        }
+    }
+    return count;
+}
+/* Whether `format` takes no argument but those `valid` stands for, each as
+ * the same kind of value. */
+BOOL BNFormatMatches(NSString *format, NSString *valid) {
+    int a[64], b[64], n = argument_kinds(format, a), m = argument_kinds(valid, b);
+    if (n < 0 || m < 0 || n > m) return NO;
+    for (int i = 0; i < n; i++)
+        if (a[i] >= 0 && a[i] != b[i]) return NO;
+    return YES;
+}
+
 static char *format_utf8(NSString *format, va_list args, const struct BNFormatLocale *loc);
 char *BNFormatUTF8(NSString *format, va_list args) { return format_utf8(format, args, NULL); }
 
@@ -390,6 +423,13 @@ void NSLogv(NSString *format, va_list args) {
     dprintf(2, "%s.%03ld %s[%d] %s%s", stamp, ts.tv_nsec / 1000000, getprogname(), getpid(), utf8,
             len && utf8[len - 1] == '\n' ? "" : "\n");
     free(utf8);
+}
+/* The level is syslog's; the log here has one. */
+void CFLog(CFOptionFlags level, CFStringRef format, ...) {
+    va_list args;
+    va_start(args, format);
+    NSLogv((__bridge NSString *)format, args);
+    va_end(args);
 }
 void NSLog(NSString *format, ...) {
     va_list ap;

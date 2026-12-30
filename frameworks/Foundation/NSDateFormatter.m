@@ -162,7 +162,46 @@ static void set_symbols(NSMutableDictionary *__strong *all, NSString *name, NSAr
     if (!*all) *all = [NSMutableDictionary dictionary];
     (*all)[name] = [value copy];
 }
+static NSDateFormatterBehavior default_behavior = NSDateFormatterBehavior10_4;
+
+NSString *BNDateFormatFromCalendarFormat(NSString *format) {
+    static const struct { char from; const char *to; } fields[] = {
+        {'a', "EEE"}, {'A', "EEEE"}, {'b', "MMM"}, {'B', "MMMM"}, {'c', "EEE MMM dd HH:mm:ss zzz y"}, {'d', "dd"}, {'e', "d"}, {'F', "SSS"},
+        {'H', "HH"}, {'I', "hh"}, {'j', "DDD"}, {'m', "MM"}, {'M', "mm"}, {'p', "a"}, {'S', "ss"}, {'w', "e"}, {'x', "EEE MMM dd y"},
+        {'X', "HH:mm:ss zzz"}, {'y', "yy"}, {'Y', "yyyy"}, {'z', "ZZZ"}, {'Z', "zzz"},
+    };
+    NSMutableString *out = [NSMutableString string];
+    NSUInteger n = format.length;
+    BOOL quoted = NO;
+    for (NSUInteger i = 0; i < n; i++) {
+        unichar c = [format characterAtIndex:i], next = i + 1 < n ? [format characterAtIndex:i + 1] : 0;
+        const char *field = NULL;
+        if (c == '%' && next && next != '%') {
+            /* "%1d": without the leading zero */
+            BOOL bare = next == '1' && i + 2 < n;
+            if (bare) next = [format characterAtIndex:++i + 1];
+            for (size_t k = 0; k < sizeof fields / sizeof *fields; k++) if (fields[k].from == next) field = fields[k].to;
+            if (field && bare && strlen(field) == 2 && field[0] == field[1]) field++;
+        }
+        if (field) {
+            if (quoted) [out appendString:@"'"];
+            quoted = NO;
+            [out appendFormat:@"%s", field];
+            i++;
+            continue;
+        }
+        if (c == '%' && next == '%') i++;
+        BOOL letter = (c | 32) >= 'a' && (c | 32) <= 'z' && c < 128;
+        if (letter != quoted && (letter || c != ' ')) { [out appendString:@"'"]; quoted = letter; }
+        [out appendString:c == '\'' ? @"''" : [NSString stringWithCharacters:&c length:1]];
+    }
+    if (quoted) [out appendString:@"'"];
+    return out;
+}
+
 @implementation NSDateFormatter {
+    BOOL _naturalLanguage, _calendarDates;
+    NSDate *_gregorianStart;
     NSString *_format;     /* explicit, or nil for the styles' */
     NSDateFormatterStyle _dateStyle, _timeStyle;
     NSLocale *_locale;
@@ -197,6 +236,11 @@ static void set_symbols(NSMutableDictionary *__strong *all, NSString *name, NSAr
     f->_symbols = [_symbols mutableCopy];
     f->_am = _am;
     f->_pm = _pm;
+    f->_context = _context;
+    f->_behavior = _behavior;
+    f->_naturalLanguage = _naturalLanguage;
+    f->_calendarDates = _calendarDates;
+    f->_gregorianStart = _gregorianStart;
     return f;
 }
 
@@ -212,6 +256,11 @@ static void set_symbols(NSMutableDictionary *__strong *all, NSString *name, NSAr
 }
 - (NSString *)dateFormat { return _format ?: [self _styleFormat]; }
 - (void)setDateFormat:(NSString *)format { _format = [format copy]; }
+/* The format to go by: an old one ("%m/%d/%y") in today's terms. */
+- (NSString *)_pattern {
+    BOOL old = self.formatterBehavior == NSDateFormatterBehavior10_0 && [_format rangeOfString:@"%"].length;
+    return old ? BNDateFormatFromCalendarFormat(_format) : self.dateFormat;
+}
 - (NSDateFormatterStyle)dateStyle { return _dateStyle; }
 - (void)setDateStyle:(NSDateFormatterStyle)s { _dateStyle = s; _format = nil; }
 - (NSDateFormatterStyle)timeStyle { return _timeStyle; }
@@ -263,10 +312,23 @@ static void set_symbols(NSMutableDictionary *__strong *all, NSString *name, NSAr
 - (void)setPMSymbol:(NSString *)s { _pm = [s copy] ?: @"PM"; }
 - (NSFormattingContext)formattingContext { return _context; }
 - (void)setFormattingContext:(NSFormattingContext)c { _context = c; }
-- (NSDateFormatterBehavior)formatterBehavior { return NSDateFormatterBehavior10_4; }
+- (id)initWithDateFormat:(NSString *)format allowNaturalLanguage:(BOOL)flag {
+    if ((self = [self init])) {
+        _behavior = NSDateFormatterBehavior10_0;
+        _naturalLanguage = flag;
+        self.dateFormat = format;
+    }
+    return self;
+}
+- (BOOL)allowsNaturalLanguage { return _naturalLanguage; }
++ (NSDateFormatterBehavior)defaultFormatterBehavior { return default_behavior; }
++ (void)setDefaultFormatterBehavior:(NSDateFormatterBehavior)b { default_behavior = b ?: NSDateFormatterBehavior10_4; }
+- (NSDate *)gregorianStartDate { return _gregorianStart ?: [NSDate dateWithTimeIntervalSince1970:-12219292800.0]; } /* 15 October 1582 */
+- (void)setGregorianStartDate:(NSDate *)d { _gregorianStart = [d copy]; }
+- (NSDateFormatterBehavior)formatterBehavior { return _behavior ?: default_behavior; }
 - (void)setFormatterBehavior:(NSDateFormatterBehavior)b { _behavior = b; }
-- (BOOL)generatesCalendarDates { return NO; }
-- (void)setGeneratesCalendarDates:(BOOL)v {}
+- (BOOL)generatesCalendarDates { return _calendarDates; }
+- (void)setGeneratesCalendarDates:(BOOL)v { _calendarDates = v; }
 - (NSArray<NSString *> *)monthSymbols { if (_symbols[@"monthSymbols"]) return _symbols[@"monthSymbols"]; const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->months, 12) : array_of(kMonths, 12); }
 - (NSArray<NSString *> *)shortMonthSymbols { if (_symbols[@"shortMonthSymbols"]) return _symbols[@"shortMonthSymbols"]; const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->shortMonths, 12) : array_of(kShortMonths, 12); }
 - (NSArray<NSString *> *)standaloneMonthSymbols { if (_symbols[@"standaloneMonthSymbols"]) return _symbols[@"standaloneMonthSymbols"]; const DateLocaleRow *r = date_locale_row(self.locale); return r ? c_names(r->standaloneMonths, 12) : array_of(kMonths, 12); }
@@ -411,7 +473,7 @@ static NSString *skeleton_pattern(const char *const *skeletons, NSDictionary<NSS
      * prints them; other languages keep abbreviations and offsets */
     const TimeZoneNameRow *zoneNames = english_locale(self.locale) ? tz_name_row(tz) : NULL;
     BOOL daylight = zoneNames && [tz isDaylightSavingTimeForDate:date];
-    each_token(self.dateFormat, ^(unichar l, int n, NSString *lit) {
+    each_token([self _pattern], ^(unichar l, int n, NSString *lit) {
         if (!l) {
             [out appendString:lit];
             return;
@@ -681,7 +743,7 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
         arrayByAddingObjectsFromArray:self.shortWeekdaySymbols] arrayByAddingObjectsFromArray:self.shortStandaloneWeekdaySymbols];
     /* numeric fields followed directly by another numeric field take only their width */
     NSMutableArray *tokens = [NSMutableArray array];
-    each_token(self.dateFormat, ^(unichar l, int n, NSString *lit) {
+    each_token([self _pattern], ^(unichar l, int n, NSString *lit) {
         [tokens addObject:@[ @(l), @(n), lit ?: @"" ]];
     });
     NSString *numeric = @"yYuMLdDhHkKmsSwWFeQqc";
@@ -843,6 +905,7 @@ static BOOL read_zone(NSString *s, NSUInteger *pos, NSInteger *offset, NSTimeZon
 }
 - (BOOL)getObjectValue:(id _Nullable *)obj forString:(NSString *)string errorDescription:(NSString **)error {
     NSDate *d = [self dateFromString:string];
+    if (!d && _naturalLanguage && string) d = BNFindDate(string, NSMakeRange(0, string.length), NULL);
     if (obj) *obj = d;
     if (!d && error) *error = @"Invalid date";
     return d != nil;

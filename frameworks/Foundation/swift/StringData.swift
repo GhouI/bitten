@@ -10,16 +10,16 @@ extension StringProtocol {
   public func data(using encoding: String.Encoding, allowLossyConversion: Bool = false) -> Data? {
     switch encoding {
     case .utf8: return Data(String(self).utf8)
-    case .ascii, .nonLossyASCII:
+    case .ascii where !allowLossyConversion:
       var out: [UInt8] = []
       for s in unicodeScalars {
-        if s.value < 128 { out.append(UInt8(s.value)) } else if allowLossyConversion { out.append(63) } else { return nil }
+        if s.value < 128 { out.append(UInt8(s.value)) } else { return nil }
       }
       return Data(out)
-    case .isoLatin1:
+    case .isoLatin1 where !allowLossyConversion:
       var out: [UInt8] = []
       for s in unicodeScalars {
-        if s.value < 256 { out.append(UInt8(s.value)) } else if allowLossyConversion { out.append(63) } else { return nil }
+        if s.value < 256 { out.append(UInt8(s.value)) } else { return nil }
       }
       return Data(out)
     case .utf16, .utf16LittleEndian, .utf16BigEndian:
@@ -30,7 +30,7 @@ extension StringProtocol {
       }
       return Data(out)
     default:
-      return Data(String(self).utf8)
+      return (String(self) as NSString).data(usingEncoding: encoding.rawValue, allowLossyConversion: allowLossyConversion)
     }
   }
 
@@ -78,7 +78,9 @@ extension String {
       }
       self = String(decoding: units, as: UTF16.self)
     default:
-      self = String(decoding: b, as: UTF8.self)
+      guard let s = b.withUnsafeBytes({ NSString(bytes: $0.baseAddress ?? UnsafeRawPointer(bitPattern: 1)!, length: b.count, encoding: encoding.rawValue) })
+      else { return nil }
+      self = s as String
     }
   }
 

@@ -9481,3 +9481,105 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - It cannot see names built at run time, code inside archives, or anything
   that is there but behaves wrongly.
 - Test: `make check-app-scan`, a made-up program in both forms of fixups.
+
+## 2026-12-30: Small gaps in Foundation (PR: foundation-gaps)
+
+- Strings: every encoding iconv has, in Objective-C, CoreFoundation and Swift;
+  lossy and partial conversion; the encoding of a file or some data recognized;
+  transforms; comparing and searching by number, accent, width and regular
+  expression; completing paths; formats checked before use.
+- Property lists in OpenStep's text format are read everywhere, and by one parser
+  with `.strings` files. A list asked for as mutable is mutable all the way down;
+  only its outermost container had been.
+- Numbers: `NSDecimalNumberHandler` and the exceptions decimal arithmetic raises;
+  decimals exact to 38 digits; `NSNumberFormatter` with both its behaviours, the old
+  formats of `setFormat:` included; a formatter's copy has all of its settings.
+- Whole numbers past the largest signed one keep their digits in `NSNumber`,
+  CoreFoundation, JSON, both kinds of property list and Swift's coders. They had
+  turned negative or been rounded.
+- Dates: `NSDateInterval` and its formatter; `%` formats of before Mac OS X 10.4;
+  dates found in text by `NSDataDetector` and `+dateWithNaturalLanguageString:`; more
+  of `NSDateComponentsFormatter`; the notifications of a new day and of a clock that
+  was set.
+- URLs keep what they are relative to, in Objective-C, Swift, archives and property
+  lists, and what is made of them keeps it too. A file URL asks the disk whether it
+  names a directory, unless it is told. A Swift property list now holds a URL as a
+  Mac's does, not as a string.
+- Files: `NSFileWrapper`; a file manager's delegate, relationships, unmounting, type
+  and creator codes; copies keep the date of the last change; app group folders,
+  made for a program that is entitled to them. `NSProgress` can be current, and takes
+  in what is made meanwhile.
+- Collections: what is left of arrays, dictionaries, sets and ordered sets;
+  `NSCountedSet`; the difference between two ordered collections, and moves in it.
+  What they hold is printed as on a Mac: indented, and quoted unless it is only
+  letters and digits. `NSHashTable`, `NSMapTable` and `NSPointerArray` take pointers
+  that are not objects, and functions of the program's own, from C too.
+- Archives: keyed archives are binary unless told otherwise, as on a Mac. Classes can
+  go by other names, objects by stand-ins, and an object referred to only
+  conditionally stays out if nothing else holds it. Errors know what is under them,
+  and ask their domain's provider for what they do not say.
+- Data: compressed with all four algorithms (LZMA is the host's liblzma), and LZFSE
+  data now gets smaller, as LZVN blocks: it had been stored as it was. Data that may
+  be discarded, and a cache that then forgets it.
+- Observing: a key that depends on others changes with them; members of a list or set
+  that come and go are told of one by one, also through `mutableArrayValueForKey:`
+  and its like. Setting a number to nil by its key raises, unless the class says
+  otherwise: it had become 0.
+- A program's own kind of array, dictionary or set can be given to CoreFoundation,
+  which asks it for what it holds. It had been read as if it were one of ours.
+- Messages to a chosen thread; an invocation as an operation or from a timer; memory
+  zones.
+- Character sets cover all of Unicode, in Objective-C, C and Swift. They had held
+  the first plane and guessed at it: a set of one emoji matched halves of others, and
+  capital letters ended with Latin-1. The ready-made sets are the general categories
+  Apple names, from the host's ICU; strings and scanners go by whole characters.
+- `CFUserNotification` whole: fields, check boxes, menus, updates, run loop sources. A
+  note and a caution had each other's style.
+- CoreFoundation: every match of a string, character clusters, XML entities, where a
+  URL's parts are in its bytes, attributes over a range, access lists and owners' UUIDs
+  in `CFFileSecurity`, property lists to and from streams.
+- Scripting: objects have class descriptions, from the app's scripting definition or
+  older script suites, which `NSScriptSuiteRegistry` holds. Scripts a user supplies run
+  when they are shell scripts or programs (`NSUserUnixTask`).
+- Apple events and object specifiers written as text (`AEBuildAppleEvent`,
+  `CreateObjSpecifier`). Apple's page on that text was not to be found, so it follows
+  the known notation.
+- `NSLinguisticTagger` and `NSOrthography`: words, sentences, paragraphs, scripts and
+  languages. Detected text can be a postal address (American, Canadian, British) or a
+  flight, and a text checking result of any kind can be made.
+- Attributed strings from Markdown in Objective-C, tables too, over the parser Swift's
+  `AttributedString` has. A block is an `NSPresentationIntent` and inline styles are a
+  number, where an `NSAttributedString` made in Swift held Swift values before.
+- People's names for Objective-C (`NSPersonNameComponents` and its formatter).
+- `NSMachPort`, `NSPortMessage` and `NSMachBootstrapServer`. A port gets its Mach right
+  only when somebody needs it, since most keep a run loop alive and no more.
+- An item provider gives an item as the class the handler names. It gave the bytes.
+- The transformer named `NSSecureUnarchiveFromData` gave back an object of any class; now
+  the outermost object is of a listed class or there is none. Known: it checks only that
+  object, once it is made. Objects within it can be of any class, and an unlisted one's
+  `initWithCoder:` has run by the time it is refused. That is so of `NSKeyedUnarchiver`'s
+  class checks in general.
+- A damaged binary property list could have the reader read or write past its ends (a
+  number of 32 KB, a string of 2^63 characters) or never finish (lists named twice over at
+  every level). Its arithmetic is now in `NSBinaryListReader.h`, which compares every
+  length with what is left; `tests/foundation/plist_damaged.c` tries it natively under the
+  sanitizers.
+- Undo's own information and counts, converting `NSMeasurement`, an operation queue's
+  progress, the type of an XPC argument. `auditToken` of an XPC connection is not in
+  Apple's documentation; programs that check their callers read it all the same.
+- Why a program closes on an exception is written before the program's own handler runs,
+  which may end the process.
+- Known: `NSLinguisticTagger` has no model of any language, so it does not offer lexical
+  classes, names or lemmas; asked all the same, it calls each word some other word.
+- Known: no program here hosts app extensions, so there is `NSExtensionItem`, which is
+  only data, and no `NSExtensionContext`. `NSBundleResourceRequest` is not of macOS.
+  Socket and message ports (`NSSocketPort`, `NSMessagePort`) are missing.
+- Known: there is no AppleScript, so OSAKit has no language, and it, `NSAppleScript` and
+  `NSUserAppleScriptTask` say that the component cannot be opened. An alert of
+  `CFUserNotification` is shown by the program itself and goes when that ends.
+- Known: there is no iCloud and no file provider, so a file manager answers as it
+  does for a user who is signed in to none. `NSFileWrapper`'s serialized form is our
+  own, since Apple's is not described; it refuses data made on a Mac. A counted set's archive is ours too.
+- Known: dates in text are read in English only. Which encoding some data is in is
+  judged by rules of our own, so short or mixed text can be judged otherwise than on
+  a Mac.

@@ -7,6 +7,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/timerfd.h>
 #include <sys/mman.h>
 #include <sys/sysinfo.h>
 #include <sys/time.h>
@@ -779,6 +780,19 @@ DX_FN(notify_post);
 /* No notification is ever posted to this process (notify_post goes
  * nowhere), so the handler is kept and never called. */
 static int next_token = 100;
+/* A descriptor that is readable once the clock is set (read it to wait for
+ * the next time), for NSSystemClockDidChangeNotification. */
+static int d_bn_clock_watch(void) {
+    int fd = timerfd_create(CLOCK_REALTIME, TFD_CLOEXEC | TFD_NONBLOCK);
+    struct itimerspec never = {.it_value.tv_sec = INT64_MAX / 1000000000};
+    if (fd >= 0 && timerfd_settime(fd, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &never, NULL) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+DX_FN(bn_clock_watch);
+
 static uint32_t d_notify_register_dispatch(const char *name, int *token, void *queue, void *handler) {
     if (!name || !token) return 1000000;                  /* NOTIFY_STATUS_FAILED */
     *token = __atomic_fetch_add(&next_token, 1, __ATOMIC_RELAXED);

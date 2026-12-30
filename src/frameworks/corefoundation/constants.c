@@ -203,10 +203,6 @@ __attribute__((constructor)) static void cf_init_strings(void) {
 const double d_kCFCoreFoundationVersionNumber = 2400.0;
 DX_EXPORT("_kCFCoreFoundationVersionNumber", &d_kCFCoreFoundationVersionNumber);
 
-static const uint32_t cf_available_encodings[] = {0x08000100u /* UTF-8 */, 0x0600u /* ASCII */, 0x0501u /* Latin1 */, 0xffffffffu};
-static const uint32_t *d_CFStringGetListOfAvailableEncodings(void) { return cf_available_encodings; }
-DX_FN(CFStringGetListOfAvailableEncodings);
-
 const int32_t d_kCFStreamErrorDomainSOCKS = 5, d_kCFStreamErrorDomainSSL = 3;
 DX_EXPORT("_kCFStreamErrorDomainSOCKS", &d_kCFStreamErrorDomainSOCKS);
 DX_EXPORT("_kCFStreamErrorDomainSSL", &d_kCFStreamErrorDomainSSL);

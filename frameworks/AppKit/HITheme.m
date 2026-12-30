@@ -1,5 +1,4 @@
-/* HITheme (Carbon's theme drawing) and CFUserNotification alerts, with
- * AppKit's colours, fonts and panels. wxWidgets, Qt and other toolkits draw
+/* HITheme (Carbon's theme drawing), with AppKit's colours and fonts. wxWidgets, Qt and other toolkits draw
  * their own controls through these. A normal orientation means the context
  * has its origin at the top left, an inverted one that it does not. */
 #import <AppKit/AppKit.h>
@@ -681,44 +680,6 @@ OSStatus HIThemeDrawTextBox(CFTypeRef string, const CGRect *bounds, TextInfo *in
     r.size.height = height;
     draw(cg, orientation, ^{ [(__bridge NSString *)string drawInRect:r withAttributes:look]; });
     return noErr;
-}
-
-/* ---- CFUserNotification alerts ---- */
-
-/* Blocks until a button is pressed. Response flags: 0 default, 1 alternate, 2 other. */
-SInt32 CFUserNotificationDisplayAlert(CFTimeInterval timeout, CFOptionFlags flags, CFURLRef icon, CFURLRef sound, CFURLRef strings,
-                                      CFStringRef header, CFStringRef message, CFStringRef button, CFStringRef alternate, CFStringRef other,
-                                      CFOptionFlags *response) {
-    __block CFOptionFlags answer = 3; /* cancelled: nobody answered */
-    NSString *title = (__bridge NSString *)header, *text = (__bridge NSString *)message;
-    NSArray *names = @[ (__bridge NSString *)button ?: @"OK", (__bridge NSString *)alternate ?: @"", (__bridge NSString *)other ?: @"" ];
-    void (^ask)(void) = ^{
-        [NSApplication sharedApplication];
-        NSAlert *alert = [NSAlert new];
-        alert.messageText = title ?: @"";
-        alert.informativeText = text ?: @"";
-        alert.alertStyle = (flags & 3) == 0 ? NSAlertStyleCritical : (flags & 3) == 2 ? NSAlertStyleInformational : NSAlertStyleWarning;
-        int choice[3], shown = 0;
-        for (int i = 0; i < 3; i++)
-            if ([names[i] length]) {
-                [alert addButtonWithTitle:names[i]];
-                choice[shown++] = i;
-            }
-        /* Time is up once the alert is the one being run: a dialog opened over it is left alone until it closes. */
-        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
-        NSTimer *expiry = timeout > 0 ? [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *t) {
-            if (deadline.timeIntervalSinceNow <= 0 && NSApp.modalWindow == alert.window) [NSApp abortModal];
-        }] : nil;
-        if (expiry) [[NSRunLoop mainRunLoop] addTimer:expiry forMode:NSRunLoopCommonModes];
-        NSInteger picked = [alert runModal] - NSAlertFirstButtonReturn;
-        [expiry invalidate];
-        [alert.window orderOut:nil];
-        if (picked >= 0 && picked < shown) answer = (CFOptionFlags)choice[picked];
-    };
-    if ([NSThread isMainThread]) ask();
-    else dispatch_sync(dispatch_get_main_queue(), ask);
-    if (response) *response = answer;
-    return 0;
 }
 
 /* ---- the mouse ---- */

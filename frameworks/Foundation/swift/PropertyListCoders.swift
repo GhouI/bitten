@@ -92,7 +92,7 @@ internal func _plistXML(_ root: Any) -> [UInt8] {
     case .boolean:
       put((v as! NSNumber).boolValue ? "<true/>\n" : "<false/>\n")
     case .integer:
-      put("<integer>\((v as! NSNumber).int64Value)</integer>\n")
+      put("<integer>\((v as! NSNumber).stringValue)</integer>\n")
     case .real:
       let n = v as! NSNumber
       put("<real>\(real(n.doubleValue))</real>\n")
@@ -182,7 +182,6 @@ private final class _PlistEncoder: Encoder {
     case let v as Float: return NSNumber(value: v)
     case let v as Date: return v as NSDate
     case let v as Data: return v as NSData
-    case let v as URL: return v.absoluteString as NSString
     default:
       let e = _PlistEncoder(userInfo: userInfo, path: path)
       try value.encode(to: e)
@@ -358,7 +357,7 @@ private final class _PlistDecoder: Decoder {
   }
   /// A number that does not fit the type asked for.
   func doesNotFit<T>(_ n: NSNumber, _ t: T.Type) -> DecodingError {
-    let text = _plistKind(n) == .real ? "\(n.doubleValue)" : "\(n.int64Value)"
+    let text = _plistKind(n) == .real ? "\(n.doubleValue)" : n.stringValue
     let parsed = _plistKind(n) == .integer || fromXML
     return .dataCorrupted(.init(codingPath: codingPath,
       debugDescription: "\(parsed ? "Parsed property list" : "Property list") number <\(text)> does not fit in \(t)."))
@@ -367,7 +366,9 @@ private final class _PlistDecoder: Decoder {
     guard let n = value as? NSNumber else { throw mismatch(t) }
     switch _plistKind(n) {
     case .integer:
-      guard let x = I(exactly: n.int64Value) else { throw doesNotFit(n, t) }
+      /* only a number no signed type holds has the unsigned type */
+      let unsigned = n.objCType.pointee == 0x51
+      guard let x = unsigned ? I(exactly: n.uint64Value) : I(exactly: n.int64Value) else { throw doesNotFit(n, t) }
       return x
     case .real:
       let d = n.doubleValue
@@ -413,6 +414,7 @@ private final class _PlistDecoder: Decoder {
       guard let d = value as? Data else { throw mismatch(type) }
       return d as! T
     case is URL.Type:
+      /* a string is how bitten itself used to write one */
       if let s = value as? String {
         guard let u = URL(string: s) else { throw mismatch(type) }
         return u as! T

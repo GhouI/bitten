@@ -44,6 +44,8 @@ NSNotificationName const NSUndoManagerDidCloseUndoGroupNotification = @"NSUndoMa
   @public
     NSMutableArray<_BNUndoAction *> *_actions;
     NSString *_name;
+    BOOL _discardable;
+    NSMutableDictionary<NSUndoManagerUserInfoKey, id> *_info;
 }
 @end
 @implementation _BNUndoGroup
@@ -192,6 +194,30 @@ NSNotificationName const NSUndoManagerDidCloseUndoGroupNotification = @"NSUndoMa
     else [_undo lastObject]->_name = [name copy];
 }
 
+- (_BNUndoGroup *)_bn_named { return _open ?: _undo.lastObject; }
+- (void)setActionIsDiscardable:(BOOL)discardable {
+    _BNUndoGroup *g = [self _bn_named];
+    if (g) g->_discardable = discardable;
+}
+- (BOOL)undoActionIsDiscardable { return _undo.lastObject && _undo.lastObject->_discardable; }
+- (BOOL)redoActionIsDiscardable { return _redo.lastObject && _redo.lastObject->_discardable; }
+- (void)setActionUserInfoValue:(id)value forKey:(NSUndoManagerUserInfoKey)key {
+    _BNUndoGroup *g = [self _bn_named];
+    if (!g || !key) return;
+    if (!g->_info) g->_info = [NSMutableDictionary dictionary];
+    g->_info[key] = value;
+}
+- (id)undoActionUserInfoValueForKey:(NSUndoManagerUserInfoKey)key {
+    _BNUndoGroup *g = _open && !_undoing && !_redoing ? _open : _undo.lastObject;
+    return g && key ? g->_info[key] : nil;
+}
+- (id)redoActionUserInfoValueForKey:(NSUndoManagerUserInfoKey)key {
+    _BNUndoGroup *g = _redo.lastObject;
+    return g && key ? g->_info[key] : nil;
+}
+- (NSUInteger)undoCount { return _undo.count + (_open && _open->_actions.count && !_undoing && !_redoing); }
+- (NSUInteger)redoCount { return _redo.count; }
+
 /* Runs the last group's actions in reverse; what they register while
  * undoing becomes one redo group (and the other way round). */
 - (void)_run:(NSMutableArray<_BNUndoGroup *> *)from undoing:(BOOL)undoing {
@@ -204,6 +230,8 @@ NSNotificationName const NSUndoManagerDidCloseUndoGroupNotification = @"NSUndoMa
     else _redoing = YES;
     _open = [_BNUndoGroup new];
     _open->_name = g->_name;
+    _open->_discardable = g->_discardable;
+    _open->_info = [g->_info mutableCopy];
     _level = 1;
     for (_BNUndoAction *a in g->_actions.reverseObjectEnumerator) [a perform];
     _BNUndoGroup *made = _open;
@@ -244,12 +272,12 @@ static void remove_actions_for_target(_BNUndoGroup *group, id target) {
 }
 - (NSString *)undoActionName { return _undo.lastObject->_name ?: @""; }
 - (NSString *)redoActionName { return _redo.lastObject->_name ?: @""; }
-- (NSString *)undoMenuItemTitle {
-    NSString *n = self.undoActionName;
-    return n.length ? [@"Undo " stringByAppendingString:n] : @"Undo";
+- (NSString *)undoMenuTitleForUndoActionName:(NSString *)name {
+    return name.length ? [@"Undo " stringByAppendingString:name] : @"Undo";
 }
-- (NSString *)redoMenuItemTitle {
-    NSString *n = self.redoActionName;
-    return n.length ? [@"Redo " stringByAppendingString:n] : @"Redo";
+- (NSString *)redoMenuTitleForUndoActionName:(NSString *)name {
+    return name.length ? [@"Redo " stringByAppendingString:name] : @"Redo";
 }
+- (NSString *)undoMenuItemTitle { return [self undoMenuTitleForUndoActionName:self.undoActionName]; }
+- (NSString *)redoMenuItemTitle { return [self redoMenuTitleForUndoActionName:self.redoActionName]; }
 @end

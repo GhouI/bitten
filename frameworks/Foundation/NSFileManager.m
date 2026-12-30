@@ -1,15 +1,29 @@
 #import "FoundationInternal.h"
 #include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <limits.h>
+#include <objc/message.h>
 #include <sys/mount.h>
 #include <pwd.h>
 #include <grp.h>
 #include <pwd.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
-NSString *const NSFileExtensionHidden = @"NSFileExtensionHidden";
-NSString *const NSFileBusy = @"NSFileBusy";
+NSFileAttributeKey const NSFileExtensionHidden = @"NSFileExtensionHidden";
+NSFileAttributeKey const NSFileBusy = @"NSFileBusy";
+/* Every protection is written and read as asked, and none is applied: a Mac,
+ * too, leaves a file's contents to the encryption of its disk. */
+NSFileAttributeKey const NSFileProtectionKey = @"NSFileProtectionKey";
+NSString *const NSFileProtectionNone = @"NSFileProtectionNone";
+NSString *const NSFileProtectionComplete = @"NSFileProtectionComplete";
+NSString *const NSFileProtectionCompleteUnlessOpen = @"NSFileProtectionCompleteUnlessOpen";
+NSString *const NSFileProtectionCompleteUntilFirstUserAuthentication = @"NSFileProtectionCompleteUntilFirstUserAuthentication";
+NSString *const NSFileProtectionCompleteWhenUserInactive = @"NSFileProtectionCompleteWhenUserInactive";
+NSNotificationName const NSUbiquityIdentityDidChangeNotification = @"NSUbiquityIdentityDidChangeNotification";
 
 NSFileAttributeKey const NSFileSize = @"NSFileSize";
 NSFileAttributeKey const NSFileType = @"NSFileType";
@@ -55,6 +69,34 @@ void BNSetPOSIXError(NSError **error, NSString *path, BOOL reading) {
 }
 
 static const char *FS(NSString *path) { return path.fileSystemRepresentation; }
+static void keep_dates(NSString *copy, const struct stat *st) {
+    struct timeval tv[2] = {{st->st_atimespec.tv_sec, (suseconds_t)(st->st_atimespec.tv_nsec / 1000)},
+                            {st->st_mtimespec.tv_sec, (suseconds_t)(st->st_mtimespec.tv_nsec / 1000)}};
+    utimes(FS(copy), tv);
+}
+/* A file's type and creator, four characters each, begin its Finder information. */
+static BOOL finder_info(NSString *path, uint8_t info[32]) {
+    memset(info, 0, 32);
+    return getxattr(FS(path), "com.apple.FinderInfo", info, 32, 0, XATTR_NOFOLLOW) > 0;
+}
+static OSType four(const uint8_t *b) { return (OSType)b[0] << 24 | (OSType)b[1] << 16 | (OSType)b[2] << 8 | b[3]; }
+NSString *NSFileTypeForHFSTypeCode(OSType code) {
+    char text[4] = {(char)(code >> 24), (char)(code >> 16), (char)(code >> 8), (char)code};
+    if (!code) return @"''";
+    return [NSString stringWithFormat:@"'%@'", [[NSString alloc] initWithBytes:text length:4 encoding:NSMacOSRomanStringEncoding]];
+}
+OSType NSHFSTypeCodeFromFileType(NSString *type) {
+    NSData *d = [type dataUsingEncoding:NSMacOSRomanStringEncoding];
+    const uint8_t *b = d.bytes;
+    return d.length == 6 && b[0] == '\'' && b[5] == '\'' ? four(b + 1) : 0;
+}
+NSString *NSHFSTypeOfFile(NSString *path) {
+    uint8_t info[32];
+    struct stat st;
+    if (!path || stat(FS(path), &st)) return nil;
+    finder_info(path, info);
+    return NSFileTypeForHFSTypeCode(four(info));
+}
 
 /* Walks a directory tree depth-first without following symbolic links. */
 @implementation NSDirectoryEnumerator {
@@ -142,7 +184,9 @@ static const char *FS(NSString *path) { return path.fileSystemRepresentation; }
 }
 @end
 
-@implementation NSFileManager
+@implementation NSFileManager {
+    __unsafe_unretained id<NSFileManagerDelegate> _delegate;
+}
 - (NSString *)pathContentOfSymbolicLinkAtPath:(NSString *)path { return [self destinationOfSymbolicLinkAtPath:path error:NULL]; }
 - (NSDictionary *)fileAttributesAtPath:(NSString *)path traverseLink:(BOOL)follow {
     return [self attributesOfItemAtPath:follow ? path.stringByResolvingSymlinksInPath : path error:NULL];
@@ -298,69 +342,127 @@ static const char *FS(NSString *path) { return path.fileSystemRepresentation; }
     default: return a.st_rdev == b.st_rdev;
     }
 }
-- (BOOL)removeItemAtPath:(NSString *)path error:(NSError **)error {
+/* What a delegate is asked before each item, and after each error. */
+enum operation { REMOVING, COPYING, MOVING, LINKING };
+- (id<NSFileManagerDelegate>)delegate { return _delegate; }
+- (void)setDelegate:(id<NSFileManagerDelegate>)delegate { _delegate = delegate; }
+- (BOOL)_bn_may:(enum operation)op from:(NSString *)from to:(NSString *)to {
+    id d = _delegate;
+    if (!d || !from) return YES;
+    const struct { SEL url, path; } asks[] = {
+        {@selector(fileManager:shouldRemoveItemAtURL:), @selector(fileManager:shouldRemoveItemAtPath:)},
+        {@selector(fileManager:shouldCopyItemAtURL:toURL:), @selector(fileManager:shouldCopyItemAtPath:toPath:)},
+        {@selector(fileManager:shouldMoveItemAtURL:toURL:), @selector(fileManager:shouldMoveItemAtPath:toPath:)},
+        {@selector(fileManager:shouldLinkItemAtURL:toURL:), @selector(fileManager:shouldLinkItemAtPath:toPath:)}};
+    BOOL urls = [d respondsToSelector:asks[op].url];
+    if (!urls && ![d respondsToSelector:asks[op].path]) return YES;
+    SEL ask = urls ? asks[op].url : asks[op].path;
+    id a = urls ? [NSURL fileURLWithPath:from] : from, b = !to ? nil : urls ? [NSURL fileURLWithPath:to] : to;
+    if (op == REMOVING) return ((BOOL (*)(id, SEL, id, id))objc_msgSend)(d, ask, self, a);
+    return ((BOOL (*)(id, SEL, id, id, id))objc_msgSend)(d, ask, self, a, b);
+}
+- (BOOL)_bn_goOn:(NSError *)e after:(enum operation)op from:(NSString *)from to:(NSString *)to {
+    id d = _delegate;
+    if (!d || !from) return NO;
+    const struct { SEL url, path; } asks[] = {
+        {@selector(fileManager:shouldProceedAfterError:removingItemAtURL:), @selector(fileManager:shouldProceedAfterError:removingItemAtPath:)},
+        {@selector(fileManager:shouldProceedAfterError:copyingItemAtURL:toURL:), @selector(fileManager:shouldProceedAfterError:copyingItemAtPath:toPath:)},
+        {@selector(fileManager:shouldProceedAfterError:movingItemAtURL:toURL:), @selector(fileManager:shouldProceedAfterError:movingItemAtPath:toPath:)},
+        {@selector(fileManager:shouldProceedAfterError:linkingItemAtURL:toURL:), @selector(fileManager:shouldProceedAfterError:linkingItemAtPath:toPath:)}};
+    BOOL urls = [d respondsToSelector:asks[op].url];
+    if (!urls && ![d respondsToSelector:asks[op].path]) return NO;
+    SEL ask = urls ? asks[op].url : asks[op].path;
+    id a = urls ? [NSURL fileURLWithPath:from] : from, b = !to ? nil : urls ? [NSURL fileURLWithPath:to] : to;
+    if (op == REMOVING) return ((BOOL (*)(id, SEL, id, id, id))objc_msgSend)(d, ask, self, e, a);
+    return ((BOOL (*)(id, SEL, id, id, id, id))objc_msgSend)(d, ask, self, e, a, b);
+}
+/* An item inside a directory is asked about, and its error told, on its own:
+ * a stop there stops the whole. */
+enum outcome { FAILED, DONE, STOPPED };
+- (enum outcome)_bn_do:(enum operation)op from:(NSString *)from to:(NSString *)to error:(NSError **)error {
+    if (![self _bn_may:op from:from to:to]) return DONE;
+    NSError *e = nil;
+    enum outcome out = op == REMOVING ? [self _bn_remove:from error:&e] : op == COPYING ? [self _bn_copy:from to:to error:&e]
+                     : op == MOVING ? [self _bn_move:from to:to error:&e] : [self _bn_link:from to:to error:&e];
+    if (out == DONE || (out == FAILED && [self _bn_goOn:e after:op from:from to:to])) return DONE;
+    if (error) *error = e;
+    return STOPPED;
+}
+- (BOOL)removeItemAtPath:(NSString *)path error:(NSError **)error { return [self _bn_do:REMOVING from:path to:nil error:error] == DONE; }
+- (BOOL)copyItemAtPath:(NSString *)source toPath:(NSString *)destination error:(NSError **)error {
+    return [self _bn_do:COPYING from:source to:destination error:error] == DONE;
+}
+- (BOOL)moveItemAtPath:(NSString *)source toPath:(NSString *)destination error:(NSError **)error {
+    return [self _bn_do:MOVING from:source to:destination error:error] == DONE;
+}
+- (BOOL)linkItemAtPath:(NSString *)source toPath:(NSString *)destination error:(NSError **)error {
+    return [self _bn_do:LINKING from:source to:destination error:error] == DONE;
+}
+- (enum outcome)_bn_remove:(NSString *)path error:(NSError **)error {
     struct stat st;
     if (!path || lstat(FS(path), &st) != 0) {
         if (!path) errno = ENOENT;
         BNSetPOSIXError(error, path, NO);
-        return NO;
+        return FAILED;
     }
     if (S_ISDIR(st.st_mode)) {
         for (NSString *name in [self contentsOfDirectoryAtPath:path error:NULL])
-            if (![self removeItemAtPath:[path stringByAppendingPathComponent:name] error:error]) return NO;
-        if (rmdir(FS(path)) != 0) { BNSetPOSIXError(error, path, NO); return NO; }
-        return YES;
+            if ([self _bn_do:REMOVING from:[path stringByAppendingPathComponent:name] to:nil error:error] != DONE) return STOPPED;
+        if (rmdir(FS(path)) != 0) { BNSetPOSIXError(error, path, NO); return FAILED; }
+        return DONE;
     }
-    if (unlink(FS(path)) != 0) { BNSetPOSIXError(error, path, NO); return NO; }
-    return YES;
+    if (unlink(FS(path)) != 0) { BNSetPOSIXError(error, path, NO); return FAILED; }
+    return DONE;
 }
-- (BOOL)copyItemAtPath:(NSString *)source toPath:(NSString *)destination error:(NSError **)error {
+- (enum outcome)_bn_copy:(NSString *)source to:(NSString *)destination error:(NSError **)error {
     struct stat st;
     if (!source || !destination || lstat(FS(source), &st) != 0) {
         if (!source || !destination) errno = ENOENT;
         BNSetPOSIXError(error, source, YES);
-        return NO;
+        return FAILED;
     }
     if (lstat(FS(destination), &(struct stat){0}) == 0) {
         errno = EEXIST;
         BNSetPOSIXError(error, destination, NO);
-        return NO;
+        return FAILED;
     }
     if (S_ISDIR(st.st_mode)) {
-        if (mkdir(FS(destination), st.st_mode & 07777) != 0) { BNSetPOSIXError(error, destination, NO); return NO; }
+        if (mkdir(FS(destination), st.st_mode & 07777) != 0) { BNSetPOSIXError(error, destination, NO); return FAILED; }
         for (NSString *name in [self contentsOfDirectoryAtPath:source error:NULL])
-            if (![self copyItemAtPath:[source stringByAppendingPathComponent:name]
-                               toPath:[destination stringByAppendingPathComponent:name] error:error]) return NO;
-        return YES;
+            if ([self _bn_do:COPYING from:[source stringByAppendingPathComponent:name]
+                          to:[destination stringByAppendingPathComponent:name] error:error] != DONE) return STOPPED;
+        keep_dates(destination, &st);
+        return DONE;
     }
     if (S_ISLNK(st.st_mode)) {
         char target[4096];
         ssize_t n = readlink(FS(source), target, sizeof target - 1);
-        if (n < 0) { BNSetPOSIXError(error, source, YES); return NO; }
+        if (n < 0) { BNSetPOSIXError(error, source, YES); return FAILED; }
         target[n] = 0;
-        if (symlink(target, FS(destination)) != 0) { BNSetPOSIXError(error, destination, NO); return NO; }
-        return YES;
+        if (symlink(target, FS(destination)) != 0) { BNSetPOSIXError(error, destination, NO); return FAILED; }
+        return DONE;
     }
     size_t length = 0;
     void *bytes = BNReadFile(FS(source), &length);
-    if (!bytes) { BNSetPOSIXError(error, source, YES); return NO; }
+    if (!bytes) { BNSetPOSIXError(error, source, YES); return FAILED; }
     BOOL ok = BNWriteFile(FS(destination), bytes, length, NO);
     free(bytes);
-    if (!ok) { BNSetPOSIXError(error, destination, NO); return NO; }
+    if (!ok) { BNSetPOSIXError(error, destination, NO); return FAILED; }
     chmod(FS(destination), st.st_mode & 07777);
-    return YES;
+    keep_dates(destination, &st);
+    return DONE;
 }
-- (BOOL)moveItemAtPath:(NSString *)source toPath:(NSString *)destination error:(NSError **)error {
-    if (!source || !destination) { errno = ENOENT; BNSetPOSIXError(error, source, NO); return NO; }
+- (enum outcome)_bn_move:(NSString *)source to:(NSString *)destination error:(NSError **)error {
+    if (!source || !destination) { errno = ENOENT; BNSetPOSIXError(error, source, NO); return FAILED; }
     if (lstat(FS(destination), &(struct stat){0}) == 0) {
         errno = EEXIST;
         BNSetPOSIXError(error, destination, NO);
-        return NO;
+        return FAILED;
     }
-    if (rename(FS(source), FS(destination)) == 0) return YES;
+    if (rename(FS(source), FS(destination)) == 0) return DONE;
     /* across file systems: copy, then remove */
-    if (![self copyItemAtPath:source toPath:destination error:error]) return NO;
-    return [self removeItemAtPath:source error:error];
+    enum outcome copied = [self _bn_copy:source to:destination error:error];
+    return copied == DONE ? [self _bn_remove:source error:error] : copied;
 }
 - (BOOL)createSymbolicLinkAtPath:(NSString *)path withDestinationPath:(NSString *)destination error:(NSError **)error {
     if (path && destination && symlink(FS(destination), FS(path)) == 0) return YES;
@@ -372,10 +474,20 @@ static const char *FS(NSString *path) { return path.fileSystemRepresentation; }
     NSString *target = destURL.isFileURL ? destURL.path : destURL.absoluteString;
     return [self createSymbolicLinkAtPath:url.path withDestinationPath:target error:error];
 }
-- (BOOL)linkItemAtPath:(NSString *)srcPath toPath:(NSString *)dstPath error:(NSError **)error {
-    if (srcPath && dstPath && link(FS(srcPath), FS(dstPath)) == 0) return YES;
-    BNSetPOSIXError(error, dstPath, NO);
-    return NO;
+/* A directory is made anew, and the files in it linked. */
+- (enum outcome)_bn_link:(NSString *)source to:(NSString *)destination error:(NSError **)error {
+    struct stat st;
+    if (!source || !destination) errno = ENOENT;
+    else if (lstat(FS(source), &st) == 0 && S_ISDIR(st.st_mode)) {
+        if (mkdir(FS(destination), st.st_mode & 07777) == 0) {
+            for (NSString *name in [self contentsOfDirectoryAtPath:source error:NULL])
+                if ([self _bn_do:LINKING from:[source stringByAppendingPathComponent:name]
+                              to:[destination stringByAppendingPathComponent:name] error:error] != DONE) return STOPPED;
+            return DONE;
+        }
+    } else if (link(FS(source), FS(destination)) == 0) return DONE;
+    BNSetPOSIXError(error, destination, NO);
+    return FAILED;
 }
 - (BOOL)linkItemAtURL:(NSURL *)srcURL toURL:(NSURL *)dstURL error:(NSError **)error {
     return [self linkItemAtPath:srcURL.path toPath:dstURL.path error:error];
@@ -460,9 +572,13 @@ static const char *FS(NSString *path) { return path.fileSystemRepresentation; }
              NSFilePosixPermissions: @((unsigned)(st.st_mode & 07777)),
              NSFileReferenceCount: @((unsigned long long)st.st_nlink), NSFileExtensionHidden: @NO,
              NSFileOwnerAccountID: @(st.st_uid), NSFileGroupOwnerAccountID: @(st.st_gid)}];
+    uint8_t info[32];
+    finder_info(path, info);
+    names[NSFileHFSTypeCode] = @(four(info));
+    names[NSFileHFSCreatorCode] = @(four(info + 4));
     return names;
 }
-/* Permissions, owner and dates; other attributes have no equivalent here. */
+/* Permissions, owner, date of change, type and creator; others have no equivalent here. */
 - (BOOL)setAttributes:(NSDictionary<NSFileAttributeKey, id> *)attributes ofItemAtPath:(NSString *)path
                 error:(NSError **)error {
     const char *p = FS(path);
@@ -489,6 +605,21 @@ static const char *FS(NSString *path) { return path.fileSystemRepresentation; }
             return NO;
         }
     }
+    NSNumber *type = attributes[NSFileHFSTypeCode], *creator = attributes[NSFileHFSCreatorCode];
+    if (type || creator) {
+        uint8_t info[32];
+        finder_info(path, info);
+        for (int i = 0; i < 4; i++) {
+            if (type) info[i] = (uint8_t)(type.unsignedIntValue >> (24 - 8 * i));
+            if (creator) info[4 + i] = (uint8_t)(creator.unsignedIntValue >> (24 - 8 * i));
+        }
+        static const uint8_t none[32];
+        int failed = memcmp(info, none, 32) ? setxattr(p, "com.apple.FinderInfo", info, 32, 0, 0) : (removexattr(p, "com.apple.FinderInfo", 0), 0);
+        if (failed) {
+            BNSetPOSIXError(error, path, NO);
+            return NO;
+        }
+    }
     return YES;
 }
 /* The name to show for a file: its last component, without the extension
@@ -500,6 +631,120 @@ static const char *FS(NSString *path) { return path.fileSystemRepresentation; }
 }
 - (NSURL *)temporaryDirectory { return [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]; }
 - (NSURL *)homeDirectoryForCurrentUser { return [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES]; }
+- (NSURL *)homeDirectoryForUser:(NSString *)name {
+    NSString *home = NSHomeDirectoryForUser(name);
+    return home.length ? [NSURL fileURLWithPath:home isDirectory:YES] : nil;
+}
+/* A program that is entitled to the group finds its directory made; any other
+ * is told where it would be, as on a Mac. */
+extern void *SecTaskCreateFromSelf(CFAllocatorRef);
+extern CFTypeRef SecTaskCopyValueForEntitlement(void *, CFStringRef, CFErrorRef *);
+- (NSURL *)containerURLForSecurityApplicationGroupIdentifier:(NSString *)group {
+    if (!group.length) return nil;
+    NSString *groups = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Group Containers"];
+    NSURL *url = [[NSURL fileURLWithPath:groups isDirectory:YES] URLByAppendingPathComponent:group isDirectory:YES];
+    void *me = SecTaskCreateFromSelf(NULL);
+    id mine = (__bridge_transfer id)SecTaskCopyValueForEntitlement(me, CFSTR("com.apple.security.application-groups"), NULL);
+    CFRelease(me);
+    if ([mine isKindOfClass:[NSArray class]] && [mine containsObject:group])
+        for (NSString *name in @[ @"Library/Application Support", @"Library/Caches", @"Library/Preferences" ])
+            [self createDirectoryAtURL:[url URLByAppendingPathComponent:name isDirectory:YES] withIntermediateDirectories:YES attributes:nil error:NULL];
+    return url;
+}
+- (BOOL)getRelationship:(NSURLRelationship *)relationship ofDirectoryAtURL:(NSURL *)directory toItemAtURL:(NSURL *)item error:(NSError **)error {
+    char a[PATH_MAX], b[PATH_MAX];
+    for (int i = 0; i < 2; i++) {
+        NSURL *url = i ? item : directory;
+        if (url.isFileURL && realpath(FS(url.path), i ? b : a)) continue;
+        if (!url.isFileURL) errno = EINVAL;
+        BNSetPOSIXError(error, url.path, YES);
+        return NO;
+    }
+    size_t n = strcmp(a, "/") ? strlen(a) : 0;
+    NSURLRelationship found = !strcmp(a, b) ? NSURLRelationshipSame : !strncmp(a, b, n) && b[n] == '/' ? NSURLRelationshipContains : NSURLRelationshipOther;
+    if (relationship) *relationship = found;
+    return YES;
+}
+/* With no domain given, any in which the item could be. */
+- (BOOL)getRelationship:(NSURLRelationship *)relationship ofDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domain
+            toItemAtURL:(NSURL *)item error:(NSError **)error {
+    if (![item checkResourceIsReachableAndReturnError:error]) return NO;
+    NSURLRelationship found = NSURLRelationshipOther;
+    for (NSURL *url in [self URLsForDirectory:directory inDomains:domain ?: NSUserDomainMask | NSLocalDomainMask | NSSystemDomainMask])
+        if ([self getRelationship:&found ofDirectoryAtURL:url toItemAtURL:item error:NULL] && found != NSURLRelationshipOther) break;
+    if (relationship) *relationship = found;
+    return YES;
+}
+
+/* Nobody is signed in to iCloud here: there is no identity and no container,
+ * no item is kept in it, and what needs one says that it is not available. */
+- (id)ubiquityIdentityToken { return nil; }
+- (NSURL *)URLForUbiquityContainerIdentifier:(NSString *)identifier { return nil; }
+- (BOOL)isUbiquitousItemAtURL:(NSURL *)url { return NO; }
+static BOOL no_cloud(NSURL *url, NSError **error) {
+    if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSUbiquitousFileUnavailableError userInfo:url ? @{NSURLErrorKey : url} : nil];
+    return NO;
+}
+- (BOOL)setUbiquitous:(BOOL)flag itemAtURL:(NSURL *)url destinationURL:(NSURL *)destination error:(NSError **)error { return no_cloud(url, error); }
+- (BOOL)startDownloadingUbiquitousItemAtURL:(NSURL *)url error:(NSError **)error { return no_cloud(url, error); }
+- (BOOL)evictUbiquitousItemAtURL:(NSURL *)url error:(NSError **)error { return no_cloud(url, error); }
+- (NSURL *)URLForPublishingUbiquitousItemAtURL:(NSURL *)url expirationDate:(NSDate **)date error:(NSError **)error {
+    no_cloud(url, error);
+    return nil;
+}
+/* No file provider runs here, so an item has none of their services. */
+- (void)getFileProviderServicesForItemAtURL:(NSURL *)url completionHandler:(void (^)(NSDictionary *, NSError *))handler {
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{
+        NSError *error = nil;
+        BOOL there = [url checkResourceIsReachableAndReturnError:&error];
+        handler(there ? @{} : nil, error);
+    });
+}
+
+/* Through DiskArbitration, which this program may not have loaded. */
+static NSError *unmount_error(NSURL *url, int32_t status) {
+    BOOL busy = (uint32_t)status == 0xF8DA0002 || status == (0xC000 | EBUSY);
+    return [NSError errorWithDomain:NSCocoaErrorDomain code:busy ? NSFileManagerUnmountBusyError : NSFileManagerUnmountUnknownError userInfo:@{NSURLErrorKey : url}];
+}
+typedef void (^unmounted)(void *disk, int32_t status);
+static int32_t (*dissenter_status)(void *);
+static void disk_done(void *disk, void *dissenter, void *context) {
+    unmounted next = (__bridge_transfer unmounted)context;
+    next(disk, dissenter ? dissenter_status(dissenter) : 0);
+}
+- (void)unmountVolumeAtURL:(NSURL *)url options:(NSFileManagerUnmountOptions)options completionHandler:(void (^)(NSError *))handler {
+    void *da = dlopen("/System/Library/Frameworks/DiskArbitration.framework/DiskArbitration", RTLD_LAZY);
+    void *(*session_create)(CFAllocatorRef) = dlsym(da, "DASessionCreate");
+    void (*set_queue)(void *, dispatch_queue_t) = dlsym(da, "DASessionSetDispatchQueue");
+    void *(*disk_at)(CFAllocatorRef, void *, CFURLRef) = dlsym(da, "DADiskCreateFromVolumePath");
+    void *(*whole_disk)(void *) = dlsym(da, "DADiskCopyWholeDisk");
+    void (*unmount)(void *, uint32_t, void (*)(void *, void *, void *), void *) = dlsym(da, "DADiskUnmount");
+    void (*eject)(void *, uint32_t, void (*)(void *, void *, void *), void *) = dlsym(da, "DADiskEject");
+    dissenter_status = dlsym(da, "DADissenterGetStatus");
+    void *session = session_create ? session_create(NULL) : NULL;
+    void *disk = session && url.isFileURL ? disk_at(NULL, session, (__bridge CFURLRef)url) : NULL;
+    if (!disk) {
+        if (session) CFRelease(session);
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{ handler(unmount_error(url, 0)); });
+        return;
+    }
+    set_queue(session, dispatch_get_global_queue(0, 0));
+    BOOL all = (options & NSFileManagerUnmountAllPartitionsAndEjectDisk) != 0;
+    void *whole = all ? whole_disk(disk) : NULL;
+    if (whole) {
+        CFRelease(disk);
+        disk = whole;
+    }
+    void (^finish)(int32_t) = ^(int32_t status) {
+        handler(status ? unmount_error(url, status) : nil);
+        CFRelease(disk);
+        CFRelease(session);
+    };
+    unmount(disk, all ? 1 /* the whole disk */ : 0, disk_done, (__bridge_retained void *)[^(void *d, int32_t status) {
+        if (status || !all) finish(status);
+        else eject(disk, 0, disk_done, (__bridge_retained void *)[^(void *e, int32_t ejected) { finish(ejected); } copy]);
+    } copy]);
+}
 - (NSArray<NSURL *> *)URLsForDirectory:(NSSearchPathDirectory)directory inDomains:(NSSearchPathDomainMask)domainMask {
     NSMutableArray *out = [NSMutableArray array];
     for (NSString *p in NSSearchPathForDirectoriesInDomains(directory, domainMask, YES))

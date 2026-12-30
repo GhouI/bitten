@@ -570,7 +570,7 @@ extension NSAttributedString {
       let length = attrStr._string[i..<j].utf16.count
       if !run.attributes.isEmpty {
         var attrs: [NSAttributedString.Key: Any] = [:]
-        for (k, v) in run.attributes { attrs[NSAttributedString.Key(rawValue: k)] = v.base }
+        for (k, v) in run.attributes { attrs[NSAttributedString.Key(rawValue: k)] = _attributeObject(v.base) }
         m.setAttributes(attrs, range: NSRange(location: location, length: length))
       }
       location += length
@@ -597,7 +597,9 @@ extension AttributedString {
       let text = s.substring(with: NSRange(location: location, length: end - location))
       var dict: _Attributes = [:]
       for (k, v) in attrs {
-        if let h = v as? AnyHashable { dict[k.rawValue] = h } else { dict[k.rawValue] = AnyHashable(ObjectIdentifier(v as AnyObject)) }
+        if let value = _attributeValue(k.rawValue, v) {
+          dict[k.rawValue] = value
+        } else if let h = v as? AnyHashable { dict[k.rawValue] = h } else { dict[k.rawValue] = AnyHashable(ObjectIdentifier(v as AnyObject)) }
       }
       runs.append(_Run(count: text.count, attributes: dict))
       offset += text.count
@@ -606,4 +608,71 @@ extension AttributedString {
     _runs = runs
     _coalesce()
   }
+}
+
+@_silgen_name("_bn_presentation_intent")
+private func _bnPresentationIntent(_ kind: Int, _ identity: Int, _ number: Int, _ hint: NSString?, _ alignments: NSArray?,
+                                   _ parent: NSPresentationIntent?) -> NSPresentationIntent
+
+/// An attribute's value as the object an NSAttributedString has for it: what
+/// is an option set here is a number there, and blocks are objects.
+private func _attributeObject(_ value: Any) -> Any {
+  if let i = value as? InlinePresentationIntent { return NSNumber(value: i.rawValue) }
+  guard let p = value as? PresentationIntent else { return value }
+  var made: NSPresentationIntent? = nil
+  for c in p.components.reversed() {
+    var number = 0, hint: NSString? = nil, alignments: NSArray? = nil
+    let kind: Int
+    switch c.kind {
+    case .paragraph: kind = 0
+    case .header(let level): kind = 1; number = level
+    case .orderedList: kind = 2
+    case .unorderedList: kind = 3
+    case .listItem(let ordinal): kind = 4; number = ordinal
+    case .codeBlock(let h): kind = 5; hint = h.map { $0 as NSString }
+    case .blockQuote: kind = 6
+    case .thematicBreak: kind = 7
+    case .table(let columns):
+      kind = 8
+      number = columns.count
+      alignments = columns.map { NSNumber(value: $0.alignment.rawValue) } as NSArray
+    case .tableHeaderRow: kind = 9
+    case .tableRow(let row): kind = 10; number = row
+    case .tableCell(let column): kind = 11; number = column
+    }
+    made = _bnPresentationIntent(kind, c.identity, number, hint, alignments, made)
+  }
+  return made ?? value
+}
+/// And the other way round, for the attributes that differ.
+private func _attributeValue(_ name: String, _ object: Any) -> AnyHashable? {
+  if name == "NSInlinePresentationIntent", let n = object as? NSNumber {
+    return AnyHashable(InlinePresentationIntent(rawValue: n.uintValue))
+  }
+  guard name == "NSPresentationIntent", let first = object as? NSPresentationIntent else { return nil }
+  var types: [PresentationIntent.IntentType] = []
+  var at: NSPresentationIntent? = first
+  while let i = at {
+    let kind: PresentationIntent.Kind
+    switch i.intentKind.rawValue {
+    case 1: kind = .header(level: i.headerLevel)
+    case 2: kind = .orderedList
+    case 3: kind = .unorderedList
+    case 4: kind = .listItem(ordinal: i.ordinal)
+    case 5: kind = .codeBlock(languageHint: i.languageHint)
+    case 6: kind = .blockQuote
+    case 7: kind = .thematicBreak
+    case 8:
+      kind = .table(columns: (i.columnAlignments ?? []).map { n in
+        PresentationIntent.TableColumn(alignment: PresentationIntent.TableColumn.Alignment(rawValue: n.intValue) ?? .left)
+      })
+    case 9: kind = .tableHeaderRow
+    case 10: kind = .tableRow(rowIndex: i.row)
+    case 11: kind = .tableCell(columnIndex: i.column)
+    default: kind = .paragraph
+    }
+    types.append(PresentationIntent.IntentType(kind: kind, identity: i.identity))
+    at = i.parent
+  }
+  return AnyHashable(PresentationIntent(types: types))
 }

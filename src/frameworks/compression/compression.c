@@ -1,3 +1,4 @@
+#include <dlfcn.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6,7 +7,7 @@
 #include "lzfse.h"
 
 enum { COMPRESSION_LZ4 = 0x100, COMPRESSION_LZ4_RAW = 0x101, COMPRESSION_ZLIB = 0x205, COMPRESSION_LZFSE = 0x801,
-       COMPRESSION_LZVN = 0x900 };
+       COMPRESSION_LZVN = 0x900, COMPRESSION_LZMA = 0x306 };
 enum { CMP_ERROR = -1, CMP_OK, CMP_END };
 enum { CMP_ENCODE, CMP_DECODE, CMP_FINALIZE = 1 };
 
@@ -271,12 +272,40 @@ static size_t zlib_buffer(int operation, uint8_t *out, size_t cap, const uint8_t
     return 0;
 }
 
+/* The host's liblzma: an .xz file at level 6. */
+static size_t lzma_buffer(int operation, uint8_t *out, size_t cap, const uint8_t *in, size_t size) {
+    struct { /* lzma_stream */
+        const uint8_t *next_in;
+        size_t avail_in;
+        uint64_t total_in;
+        uint8_t *next_out;
+        size_t avail_out;
+        uint64_t total_out;
+        void *reserved[11];
+    } s = {.next_in = in, .avail_in = size, .next_out = out, .avail_out = cap};
+    _Static_assert(sizeof s == 136, "lzma_stream");
+    void *library = dlopen("liblzma.so.5", RTLD_LAZY | RTLD_LOCAL);
+    if (!library) return 0;
+    int (*encoder)(void *, uint32_t, int) = dlsym(library, "lzma_easy_encoder");
+    int (*decoder)(void *, uint64_t, uint32_t) = dlsym(library, "lzma_stream_decoder");
+    int (*code)(void *, int) = dlsym(library, "lzma_code");
+    void (*end)(void *) = dlsym(library, "lzma_end");
+    if (!encoder || !decoder || !code || !end) return 0;
+    if (operation == CMP_ENCODE ? encoder(&s, 6, 4 /* LZMA_CHECK_CRC64 */) : decoder(&s, UINT64_MAX, 0)) return 0;
+    int status;
+    do status = code(&s, 3 /* LZMA_FINISH */); while (status == 0 && s.avail_out);
+    size_t total = s.total_out;
+    end(&s);
+    return status == 1 /* LZMA_STREAM_END */ || (operation == CMP_DECODE && !s.avail_out) ? total : 0;
+}
+
 static size_t d_compression_encode_buffer(uint8_t *out, size_t cap, const uint8_t *in, size_t size,
                                          void *scratch, int algorithm) {
     (void)scratch;
     if (!out || !cap || (!in && size)) return 0;
     switch (algorithm) {
     case COMPRESSION_ZLIB: return zlib_buffer(CMP_ENCODE, out, cap, in, size);
+    case COMPRESSION_LZMA: return lzma_buffer(CMP_ENCODE, out, cap, in, size);
     case COMPRESSION_LZ4: return encode_lz4_frame(out, cap, in, size);
     case COMPRESSION_LZFSE: case COMPRESSION_LZVN: return bn_lzfse_encode(out, cap, in, size);
     case COMPRESSION_LZ4_RAW: return encode_lz4(out, cap, in, size);
@@ -291,6 +320,7 @@ static size_t d_compression_decode_buffer(uint8_t *out, size_t cap, const uint8_
     if (!out || !cap || (!in && size)) return 0;
     switch (algorithm) {
     case COMPRESSION_ZLIB: return zlib_buffer(CMP_DECODE, out, cap, in, size);
+    case COMPRESSION_LZMA: return lzma_buffer(CMP_DECODE, out, cap, in, size);
     case COMPRESSION_LZ4: return decode_lz4_frame(out, cap, in, size);
     case COMPRESSION_LZFSE: case COMPRESSION_LZVN: {
         /* a buffer too small gets the beginning, as with the others */

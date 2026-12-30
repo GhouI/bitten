@@ -1,5 +1,6 @@
 #import "FoundationInternal.h"
 #include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -250,6 +251,12 @@ static void *map_file(const char *path, size_t *length) {
 - (instancetype)initWithBase64EncodedString:(NSString *)string options:(NSDataBase64DecodingOptions)options {
     return make_base64(self, string, (options & NSDataBase64DecodingIgnoreUnknownCharacters) != 0);
 }
+- (instancetype)initWithBase64EncodedData:(NSData *)data options:(NSDataBase64DecodingOptions)options {
+    NSString *s = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+    return [self initWithBase64EncodedString:s options:options];
+}
++ (id)dataWithContentsOfMappedFile:(NSString *)path { return [self dataWithContentsOfFile:path]; }
+- (id)initWithContentsOfMappedFile:(NSString *)path { return [self initWithContentsOfFile:path]; }
 - (id)initWithBase64Encoding:(NSString *)string { return make_base64(self, string, YES); }
 
 - (NSUInteger)length { return (NSUInteger)CFDataGetLength(CFDT(self)); }
@@ -257,6 +264,12 @@ static void *map_file(const char *path, size_t *length) {
 - (void)getBytes:(void *)buffer length:(NSUInteger)length {
     NSUInteger n = self.length;
     memcpy(buffer, self.bytes, length < n ? length : n);
+}
+- (void)getBytes:(void *)buffer { [self getBytes:buffer length:self.length]; }
+/* The bytes are all in one piece here. */
+- (void)enumerateByteRangesUsingBlock:(void (^)(const void *, NSRange, BOOL *))block {
+    BOOL stop = NO;
+    if (self.length) block(self.bytes, NSMakeRange(0, self.length), &stop);
 }
 - (void)getBytes:(void *)buffer range:(NSRange)range {
     NSUInteger len = self.length;
@@ -365,6 +378,19 @@ static void *map_file(const char *path, size_t *length) {
     if (range.location + range.length > len) self.length = range.location + range.length;
     if (range.length) memmove((char *)self.mutableBytes + range.location, bytes, range.length);
 }
+- (void)replaceBytesInRange:(NSRange)range withBytes:(const void *)bytes length:(NSUInteger)length {
+    NSUInteger old = self.length;
+    if (range.location > old || range.length > old - range.location)
+        BNRaise("NSRangeException", "-[NSMutableData replaceBytesInRange:withBytes:length:]: range {%lu, %lu} exceeds data length %lu", range.location, range.length, old);
+    if (length > NSUIntegerMax - (old - range.length)) BNRaise("NSRangeException", "-[NSMutableData replaceBytesInRange:withBytes:length:]: too long");
+    NSUInteger tail = old - NSMaxRange(range);
+    NSData *new = [NSData dataWithBytes:bytes length:length]; /* they may be this data's own */
+    if (length > range.length) self.length = old + (length - range.length);
+    char *p = (char *)self.mutableBytes + range.location;
+    if (tail) memmove(p + length, p + range.length, tail);
+    if (length) memcpy(p, new.bytes, length);
+    if (length < range.length) self.length = old - (range.length - length);
+}
 - (void)resetBytesInRange:(NSRange)range {
     if (range.length > NSUIntegerMax - range.location) BNRaise("NSRangeException", "-[NSMutableData resetBytesInRange:]: range overflow");
     if (range.location + range.length > self.length) self.length = range.location + range.length;
@@ -376,3 +402,168 @@ static void *map_file(const char *path, size_t *length) {
 }
 - (id)copyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFDataCreateCopy(NULL, CFDT(self)); }
 @end
+
+/* ---- compression ---- */
+
+static NSData *squeezed(NSData *data, NSDataCompressionAlgorithm algorithm, BOOL back, NSError **error) {
+    static size_t (*run[2])(uint8_t *, size_t, const uint8_t *, size_t, void *, int);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *library = dlopen("/usr/lib/libcompression.dylib", RTLD_LAZY);
+        if (library) run[0] = dlsym(library, "compression_encode_buffer"), run[1] = dlsym(library, "compression_decode_buffer");
+    });
+    static const int kinds[] = {0x801, 0x100, 0x306, 0x205}; /* LZFSE, LZ4, LZMA, zlib */
+    NSUInteger n = data.length;
+    uint8_t *out = NULL;
+    size_t got = 0;
+    if (run[back] && algorithm >= 0 && algorithm < 4)
+        /* What fills the buffer may have been cut short, so try a bigger one. */
+        for (size_t room = n + n / 8 + 4096;; room *= 2) {
+            free(out);
+            if (!(out = malloc(room))) break;
+            got = run[back](out, room, data.bytes ?: "", n, NULL, kinds[algorithm]);
+            if (got < room && (got || back || room > 2 * n + 65536)) break;
+        }
+    if (got) return [NSData dataWithBytesNoCopy:out length:got freeWhenDone:YES];
+    free(out);
+    /* Nothing came out: right if nothing is what went in. */
+    if (back && n && [squeezed([NSData data], algorithm, NO, NULL) isEqualToData:data]) return [NSData data];
+    if (error)
+        *error = [NSError errorWithDomain:NSCocoaErrorDomain code:back ? NSDecompressionFailedError : NSCompressionFailedError userInfo:nil];
+    return nil;
+}
+@implementation NSData (NSDataCompression)
+- (instancetype)compressedDataUsingAlgorithm:(NSDataCompressionAlgorithm)algorithm error:(NSError **)error { return (id)squeezed(self, algorithm, NO, error); }
+- (instancetype)decompressedDataUsingAlgorithm:(NSDataCompressionAlgorithm)algorithm error:(NSError **)error { return (id)squeezed(self, algorithm, YES, error); }
+@end
+@implementation NSMutableData (NSMutableDataCompression)
+- (BOOL)compressUsingAlgorithm:(NSDataCompressionAlgorithm)algorithm error:(NSError **)error {
+    NSData *made = squeezed(self, algorithm, NO, error);
+    if (made) [self setData:made];
+    return made != nil;
+}
+- (BOOL)decompressUsingAlgorithm:(NSDataCompressionAlgorithm)algorithm error:(NSError **)error {
+    NSData *made = squeezed(self, algorithm, YES, error);
+    if (made) [self setData:made];
+    return made != nil;
+}
+@end
+
+const NSDataDeallocator NSDataDeallocatorVM = ^(void *bytes, NSUInteger length) { munmap(bytes, length); };
+const NSDataDeallocator NSDataDeallocatorUnmap = ^(void *bytes, NSUInteger length) { munmap(bytes, length); };
+const NSDataDeallocator NSDataDeallocatorFree = ^(void *bytes, NSUInteger length) { free(bytes); };
+const NSDataDeallocator NSDataDeallocatorNone = ^(void *bytes, NSUInteger length) {};
+
+/* ---- data that may be discarded ---- */
+
+@implementation NSPurgeableData {
+    NSMutableData *_bytes;
+    NSInteger _users;
+    BOOL _discarded;
+}
+- (instancetype)initWithBytes:(const void *)bytes length:(NSUInteger)length {
+    _bytes = [[NSMutableData alloc] initWithBytes:bytes length:length];
+    _users = 1;
+    return self;
+}
+- (instancetype)init { return [self initWithBytes:NULL length:0]; }
+- (instancetype)initWithData:(NSData *)data { return [self initWithBytes:data.bytes length:data.length]; }
+- (instancetype)initWithCapacity:(NSUInteger)capacity { return [self init]; }
+- (instancetype)initWithLength:(NSUInteger)length {
+    self = [self init];
+    _bytes.length = length;
+    return self;
+}
+- (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length deallocator:(void (^)(void *, NSUInteger))deallocator {
+    self = [self initWithBytes:bytes length:length];
+    if (deallocator) deallocator(bytes, length);
+    return self;
+}
+- (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length freeWhenDone:(BOOL)b {
+    return [self initWithBytesNoCopy:bytes length:length deallocator:b ? free_bytes : (void (^)(void *, NSUInteger))nil];
+}
+- (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length { return [self initWithBytesNoCopy:bytes length:length freeWhenDone:YES]; }
+- (instancetype)initWithContentsOfFile:(NSString *)path { return [self initWithContentsOfFile:path options:0 error:NULL]; }
+- (instancetype)initWithContentsOfFile:(NSString *)path options:(NSDataReadingOptions)options error:(NSError **)error {
+    NSData *read = [NSData dataWithContentsOfFile:path options:options error:error];
+    return read ? [self initWithData:read] : nil;
+}
+- (instancetype)initWithBase64EncodedString:(NSString *)string options:(NSDataBase64DecodingOptions)options {
+    NSData *read = [[NSData alloc] initWithBase64EncodedString:string options:options];
+    return read ? [self initWithData:read] : nil;
+}
+- (NSMutableData *)_bn_bytes {
+    @synchronized(self) {
+        if (_users <= 0) [NSException raise:NSInternalInconsistencyException format:@"NSPurgeableData: its bytes are used outside beginContentAccess and endContentAccess"];
+    }
+    return _bytes;
+}
+- (NSUInteger)length { return _bytes.length; }
+- (const void *)bytes { return self._bn_bytes.bytes; }
+- (void *)mutableBytes { return self._bn_bytes.mutableBytes; }
+- (void)setLength:(NSUInteger)length { self._bn_bytes.length = length; }
+- (void)appendBytes:(const void *)bytes length:(NSUInteger)length { [self._bn_bytes appendBytes:bytes length:length]; }
+- (void)increaseLengthBy:(NSUInteger)extra { [self._bn_bytes increaseLengthBy:extra]; }
+- (id)copyWithZone:(NSZone *)zone { return [[NSData alloc] initWithData:self]; }
+- (id)mutableCopyWithZone:(NSZone *)zone { return [[NSMutableData alloc] initWithData:self]; }
+- (BOOL)beginContentAccess {
+    @synchronized(self) {
+        if (_discarded) return NO;
+        _users++;
+        return YES;
+    }
+}
+- (void)endContentAccess {
+    @synchronized(self) {
+        if (_users <= 0) [NSException raise:NSInternalInconsistencyException format:@"-[NSPurgeableData endContentAccess]: more ends than beginnings"];
+        _users--;
+    }
+}
+- (void)discardContentIfPossible {
+    @synchronized(self) {
+        if (_users > 0 || _discarded) return;
+        _discarded = YES;
+        _bytes = [NSMutableData data];
+    }
+}
+- (BOOL)isContentDiscarded { @synchronized(self) { return _discarded; } }
+@end
+
+/* In use for as long as this stands in for it. */
+@interface BNContentAccess : NSProxy {
+  @public
+    id _content;
+}
+@end
+@implementation BNContentAccess
+- (id)forwardingTargetForSelector:(SEL)selector { return _content; }
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)selector { return [_content methodSignatureForSelector:selector]; }
+- (void)forwardInvocation:(NSInvocation *)call { [call invokeWithTarget:_content]; }
+- (BOOL)isEqual:(id)other { return [_content isEqual:other]; }
+- (NSUInteger)hash { return [_content hash]; }
+- (NSString *)description { return [_content description]; }
+- (void)dealloc { [_content endContentAccess]; }
+@end
+@implementation NSObject (NSDiscardableContentProxy)
+- (id)autoContentAccessingProxy {
+    if (![self conformsToProtocol:@protocol(NSDiscardableContent)] || ![(id<NSDiscardableContent>)self beginContentAccess]) return nil;
+    BNContentAccess *proxy = [BNContentAccess alloc];
+    proxy->_content = self;
+    return proxy;
+}
+@end
+
+/* ---- memory by the page ---- */
+
+NSUInteger NSPageSize(void) { return (NSUInteger)getpagesize(); }
+NSUInteger NSLogPageSize(void) { return (NSUInteger)__builtin_ctzl(NSPageSize()); }
+NSUInteger NSRoundUpToMultipleOfPageSize(NSUInteger bytes) { return (bytes + NSPageSize() - 1) & ~(NSPageSize() - 1); }
+NSUInteger NSRoundDownToMultipleOfPageSize(NSUInteger bytes) { return bytes & ~(NSPageSize() - 1); }
+void *NSAllocateMemoryPages(NSUInteger bytes) {
+    void *p = mmap(NULL, NSRoundUpToMultipleOfPageSize(bytes), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (p == MAP_FAILED) BNRaise("NSInvalidArgumentException", "NSAllocateMemoryPages(%lu) failed", bytes);
+    return p;
+}
+void NSDeallocateMemoryPages(void *p, NSUInteger bytes) { munmap(p, NSRoundUpToMultipleOfPageSize(bytes)); }
+void NSCopyMemoryPages(const void *source, void *destination, NSUInteger bytes) { memmove(destination, source, bytes); }
+NSUInteger NSRealMemoryAvailable(void) { return NSProcessInfo.processInfo.physicalMemory; }

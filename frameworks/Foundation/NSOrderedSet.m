@@ -4,9 +4,6 @@
 #include <stdarg.h>
 
 @interface NSArray (BittenElsewhere)
-- (NSArray *)objectsAtIndexes:(NSIndexSet *)indexes;
-- (void)enumerateObjectsWithOptions:(NSUInteger)options usingBlock:(void (^)(id, NSUInteger, BOOL *))block;
-- (NSIndexSet *)indexesOfObjectsPassingTest:(BOOL (^)(id, NSUInteger, BOOL *))test;
 - (NSArray *)filteredArrayUsingPredicate:(id)predicate;
 @end
 
@@ -106,6 +103,37 @@ static NSArray *listed(id first, va_list rest) {
     return [NSOrderedSet orderedSetWithArray:[_items filteredArrayUsingPredicate:predicate]];
 }
 
++ (instancetype)orderedSetWithSet:(NSSet *)set copyItems:(BOOL)copy { return [[self alloc] initWithSet:set copyItems:copy]; }
++ (instancetype)orderedSetWithOrderedSet:(NSOrderedSet *)set range:(NSRange)range copyItems:(BOOL)copy {
+    return [[self alloc] initWithOrderedSet:set range:range copyItems:copy];
+}
+- (instancetype)initWithOrderedSet:(NSOrderedSet *)set range:(NSRange)range copyItems:(BOOL)copy {
+    return [self initWithArray:[set.array subarrayWithRange:range] copyItems:copy];
+}
+- (instancetype)initWithArray:(NSArray *)array range:(NSRange)range copyItems:(BOOL)copy {
+    return [self initWithArray:[array subarrayWithRange:range] copyItems:copy];
+}
+- (void)enumerateObjectsAtIndexes:(NSIndexSet *)indexes options:(NSEnumerationOptions)options usingBlock:(void (^)(id, NSUInteger, BOOL *))block {
+    [self.array enumerateObjectsAtIndexes:indexes options:options usingBlock:block];
+}
+- (NSUInteger)indexOfObjectWithOptions:(NSEnumerationOptions)options passingTest:(BOOL (^)(id, NSUInteger, BOOL *))test {
+    return [_items indexOfObjectWithOptions:options passingTest:test];
+}
+- (NSUInteger)indexOfObjectAtIndexes:(NSIndexSet *)indexes options:(NSEnumerationOptions)options passingTest:(BOOL (^)(id, NSUInteger, BOOL *))test {
+    return [_items indexOfObjectAtIndexes:indexes options:options passingTest:test];
+}
+- (NSIndexSet *)indexesOfObjectsWithOptions:(NSEnumerationOptions)options passingTest:(BOOL (^)(id, NSUInteger, BOOL *))test {
+    return [_items indexesOfObjectsWithOptions:options passingTest:test];
+}
+- (NSIndexSet *)indexesOfObjectsAtIndexes:(NSIndexSet *)indexes options:(NSEnumerationOptions)options passingTest:(BOOL (^)(id, NSUInteger, BOOL *))test {
+    return [_items indexesOfObjectsAtIndexes:indexes options:options passingTest:test];
+}
+- (NSUInteger)indexOfObject:(id)object inSortedRange:(NSRange)range options:(NSBinarySearchingOptions)options usingComparator:(NSComparator)compare {
+    return [_items indexOfObject:object inSortedRange:range options:options usingComparator:compare];
+}
+- (NSArray *)sortedArrayWithOptions:(NSSortOptions)options usingComparator:(NSComparator)compare { return [_items sortedArrayWithOptions:options usingComparator:compare]; }
+- (NSString *)descriptionWithLocale:(id)locale { return [_items descriptionWithLocale:locale]; }
+- (NSString *)descriptionWithLocale:(id)locale indent:(NSUInteger)level { return [_items descriptionWithLocale:locale indent:level]; }
 - (BOOL)intersectsOrderedSet:(NSOrderedSet *)other { return [self intersectsSet:other->_members]; }
 - (BOOL)intersectsSet:(NSSet *)set { return set && [_members intersectsSet:set]; }
 - (BOOL)isSubsetOfSet:(NSSet *)set { return [_members isSubsetOfSet:set]; }
@@ -172,6 +200,25 @@ static NSArray *listed(id first, va_list rest) {
     if (at != NSNotFound && at != index) return;
     [self removeObjectAtIndex:index];
     [self insertObject:object atIndex:index];
+}
+- (void)replaceObjectsAtIndexes:(NSIndexSet *)indexes withObjects:(NSArray *)objects {
+    if (indexes.count != objects.count)
+        [NSException raise:NSInvalidArgumentException format:@"-[NSMutableOrderedSet replaceObjectsAtIndexes:withObjects:]: %lu objects for %lu indexes",
+                                                             objects.count, indexes.count];
+    __block NSUInteger i = 0;
+    [indexes enumerateIndexesUsingBlock:^(NSUInteger at, BOOL *stop) { [self replaceObjectAtIndex:at withObject:objects[i++]]; }];
+}
+- (void)replaceObjectsInRange:(NSRange)range withObjects:(const id[])objects count:(NSUInteger)count {
+    NSArray *new = [NSArray arrayWithObjects:objects count:count];
+    [self removeObjectsInRange:range];
+    NSUInteger at = range.location;
+    for (id o in new)
+        if (![self containsObject:o]) [self insertObject:o atIndex:at++];
+}
+- (void)sortWithOptions:(NSSortOptions)options usingComparator:(NSComparator)compare { [_items sortWithOptions:options usingComparator:compare]; }
+- (void)sortRange:(NSRange)range options:(NSSortOptions)options usingComparator:(NSComparator)compare {
+    NSArray *part = [[_items subarrayWithRange:range] sortedArrayWithOptions:options usingComparator:compare];
+    for (NSUInteger i = 0; i < part.count; i++) [_items replaceObjectAtIndex:range.location + i withObject:part[i]];
 }
 - (void)setObject:(id)object atIndex:(NSUInteger)index {
     if (index == _items.count) [self addObject:object];
