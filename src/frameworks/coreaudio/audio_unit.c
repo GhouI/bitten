@@ -369,7 +369,6 @@ static void *audio_unit_thread(void *arg) {
     struct bitten_audio_unit *u = arg;
     pa_sample_spec ss = ca_asbd_to_pa(&u->format);
     const bool plays = !u->output_disabled, records = u->input_enabled && ca_have_input();
-    void *pa = plays ? ca_pa_open_playback("AudioUnit", &ss) : NULL;
     const uint32_t frames = u->max_frames && u->max_frames < 512 ? u->max_frames : 512; /* no more than was agreed */
     const uint32_t ch = ss.channels;
     const size_t bps = ca_pa_bytes_per_sample(ss.format);
@@ -388,11 +387,17 @@ static void *audio_unit_thread(void *arg) {
     if (!abl || !raw || (planar && !interleaved) || (records && !u->recorded)) {
         free(abl); free(raw); free(interleaved); free(u->recorded);
         u->recorded = NULL;
-        if (pa) ca_p_pa_simple_free(pa);
         return NULL;
     }
 
-    struct recorder *mic = records ? ca_record("AudioUnit input", &in, frames) : NULL;
+    struct ca_stream *speaker = plays ? ca_stream_new() : NULL;
+    struct ca_stream *microphone = records ? ca_stream_new() : NULL;
+    pthread_mutex_lock(&units_lock);
+    u->speaker = speaker;
+    u->microphone = microphone;
+    pthread_mutex_unlock(&units_lock);
+    bool output = u->running && ca_connect(speaker, PA_STREAM_PLAYBACK, "AudioUnit", &ss, frames);
+    bool input = u->running && ca_connect(microphone, PA_STREAM_RECORD, "AudioUnit input", &in, frames);
     double sample_time = 0.0;
     useconds_t chunk_us = (useconds_t)((uint64_t)frames * 1000000ULL / (plays ? ss.rate : in.rate));
     if (chunk_us < 1000) chunk_us = 1000;
@@ -406,14 +411,11 @@ static void *audio_unit_thread(void *arg) {
             memset(abl->mBuffers[b].mData, 0, per_buf_bytes);
         }
         uint32_t flags = 0;
-        int got = 0;
-        while (mic && !got && u->running) got = ca_record_read(mic, u->recorded, 50);
-        if (!u->running) break;
-        if (mic && got < 0) {
-            ca_record_end(mic);
-            mic = NULL;
+        if (input && !ca_read(microphone, u->recorded, in_bytes)) {
+            input = false;
             memset(u->recorded, 0, in_bytes); /* silence from here on */
         }
+        if (!u->running) break;
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
         AudioTimeStamp ts = {.mSampleTime = sample_time, .mRateScalar = 1, .mFlags = 1 | 2 | 4, /* sample time, host time, rate */
@@ -428,7 +430,7 @@ static void *audio_unit_thread(void *arg) {
         }
         sample_time += frames;
         if (!plays) {
-            if (!mic) usleep(chunk_us);
+            if (!input) usleep(chunk_us);
             continue;
         }
         ca_scale(raw, nbufs * per_buf_bytes / bps, ss.format, unit_volume(u));
@@ -444,23 +446,16 @@ static void *audio_unit_thread(void *arg) {
             write_ptr = interleaved;
         }
 
-        if (pa) {
-            int err = 0;
-            if (ca_p_pa_simple_write(pa, write_ptr, out_bytes, &err) < 0) {
-                ca_p_pa_simple_free(pa);
-                pa = NULL;
-            }
-        } else {
-            usleep(chunk_us);
-        }
+        if (output) output = ca_write(speaker, write_ptr, out_bytes);
+        else usleep(chunk_us);
     }
 
-    if (pa) {
-        int err = 0;
-        ca_p_pa_simple_drain(pa, &err);
-        ca_p_pa_simple_free(pa);
-    }
-    if (mic) ca_record_end(mic);
+    if (output) ca_drain(speaker);
+    pthread_mutex_lock(&units_lock);
+    u->speaker = u->microphone = NULL;
+    pthread_mutex_unlock(&units_lock);
+    ca_close(speaker);
+    ca_close(microphone);
     free(abl);
     free(raw);
     free(interleaved);
@@ -489,7 +484,11 @@ int32_t d_AudioOutputUnitStop(void *inst) {
     if (!u) return 0;
     if (!unit_exists(u)) return BadInstance;
     if (u->running || u->thread_started) {
+        pthread_mutex_lock(&units_lock);
         u->running = false;
+        ca_finish(u->speaker, false);
+        ca_finish(u->microphone, true);
+        pthread_mutex_unlock(&units_lock);
         if (u->thread_started) {
             if (pthread_equal(u->thread, pthread_self())) pthread_detach(u->thread); /* stopped from its own render callback */
             else pthread_join(u->thread, NULL);

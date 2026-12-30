@@ -41,6 +41,7 @@ struct bitten_audio_queue {
     float volume;
     pthread_mutex_t lock;
     pthread_cond_t cond;
+    struct ca_stream *speaker;
     struct aq_node *head, *tail;
     bool running, paused;
     bool stopping; /* now */
@@ -176,8 +177,14 @@ static void free_queue(struct bitten_audio_queue *q) {
 }
 /* Gives the program its buffers back without playing them. What it queues
  * while that lasts is refused. */
-static void give_back(struct bitten_audio_queue *q) {
+static void give_back(struct bitten_audio_queue *q, bool reset) {
     pthread_mutex_lock(&q->lock);
+    if (reset) {
+        q->turn++;
+        ca_finish(q->speaker, true);
+        reset_converter(q);
+        pthread_cond_broadcast(&q->cond);
+    }
     struct aq_node *n = q->head;
     q->head = q->tail = NULL;
     q->resetting++;
@@ -193,7 +200,7 @@ static void give_back(struct bitten_audio_queue *q) {
     pthread_mutex_unlock(&q->lock);
 }
 /* Plays frames in pieces of 10 ms, until something else is asked for. */
-static void put_out(struct bitten_audio_queue *q, void **pa, const pa_sample_spec *ss, uint8_t *samples, uint32_t frames, uint32_t turn) {
+static bool put_out(struct bitten_audio_queue *q, bool *output, const pa_sample_spec *ss, uint8_t *samples, uint32_t frames, uint32_t turn) {
     const uint32_t frame = q->played.mBytesPerFrame, piece = ss->rate / 100 ? ss->rate / 100 : 1;
     for (uint32_t at = 0, n; at < frames; at += n) {
         n = frames - at < piece ? frames - at : piece;
@@ -202,29 +209,51 @@ static void put_out(struct bitten_audio_queue *q, void **pa, const pa_sample_spe
         const bool on = !q->stopping && q->turn == turn;
         const float volume = ca_hal_mute ? 0 : q->volume * ca_duck_level();
         pthread_mutex_unlock(&q->lock);
-        if (!on) return;
-        int err = 0;
+        if (!on) break;
         ca_scale(samples + (size_t)at * frame, (size_t)n * ss->channels, ss->format, volume);
-        if (*pa && ca_p_pa_simple_write(*pa, samples + (size_t)at * frame, (size_t)n * frame, &err) < 0) {
-            ca_p_pa_simple_free(*pa);
-            *pa = NULL;
-        }
-        if (!*pa) usleep((useconds_t)(n * 1000000ull / ss->rate));
+        const bool failed = *output && !ca_write(q->speaker, samples + (size_t)at * frame, (size_t)n * frame);
+        if (failed) *output = false;
+        if (!*output && !failed) usleep((useconds_t)(n * 1000000ull / ss->rate));
         pthread_mutex_lock(&q->lock);
-        q->frames += n;
+        const bool stalled = failed && q->draining;
+        if (!failed && q->turn == turn) q->frames += n;
         pthread_mutex_unlock(&q->lock);
+        if (stalled) return false;
     }
+    return true;
 }
 /* Plays what is queued until the queue is stopped. */
 static void play(struct bitten_audio_queue *q) {
     const pa_sample_spec ss = ca_asbd_to_pa(&q->played);
-    void *pa = ca_pa_open_playback("AudioQueue", &ss);
-
     pthread_mutex_lock(&q->lock);
+    bool output = false, opened = false;
+    uint32_t turn = q->turn;
     for (;;) {
-        while (!q->stopping && (q->paused || (!q->head && !q->draining))) pthread_cond_wait(&q->cond, &q->lock);
+        if (turn != q->turn) {
+            struct ca_stream *old = q->speaker;
+            q->speaker = NULL;
+            pthread_mutex_unlock(&q->lock);
+            ca_close(old);
+            pthread_mutex_lock(&q->lock);
+            turn = q->turn;
+            opened = output = false;
+        }
+        if (q->stopping) break;
+        if (q->paused || (!q->head && !q->draining)) {
+            pthread_cond_wait(&q->cond, &q->lock);
+            continue;
+        }
         struct aq_node *n = q->head;
-        if (q->stopping || !n) break;
+        if (!n) break;
+        if (!opened) {
+            q->speaker = ca_stream_new();
+            if (q->draining) ca_finish(q->speaker, false);
+            pthread_mutex_unlock(&q->lock);
+            output = ca_connect(q->speaker, PA_STREAM_PLAYBACK, "AudioQueue", &ss, 512);
+            opened = true;
+            pthread_mutex_lock(&q->lock);
+            continue;
+        }
         q->head = n->next;
         if (!q->head) q->tail = NULL;
         if (!n->buf) {
@@ -232,30 +261,33 @@ static void play(struct bitten_audio_queue *q) {
             free(n);
             continue;
         }
-        const uint32_t turn = q->turn;
         uint32_t frames;
         int32_t error = 0;
         uint8_t *samples = render(q, n, &frames, &error);
         if (error) q->converter_error = (uint32_t)error;
         pthread_mutex_unlock(&q->lock);
         if (error) aq_changed(q, kAudioQueueProperty_ConverterError);
-        put_out(q, &pa, &ss, samples, frames, turn);
+        const bool more = put_out(q, &output, &ss, samples, frames, turn);
         free(samples);
         if (q->cb) q->cb(q->user_data, q, n->buf);
         free(n);
         pthread_mutex_lock(&q->lock);
+        if (!more) break;
     }
+    struct ca_stream *speaker = q->speaker;
+    const bool drain = output && !q->stopping;
     pthread_mutex_unlock(&q->lock);
-    if (!pa) return;
-    int err = 0;
-    ca_p_pa_simple_drain(pa, &err);
-    ca_p_pa_simple_free(pa);
+    if (drain) ca_drain(speaker);
+    pthread_mutex_lock(&q->lock);
+    q->speaker = NULL;
+    pthread_mutex_unlock(&q->lock);
+    ca_close(speaker);
 }
 static void *audio_queue_thread(void *arg) {
     struct bitten_audio_queue *q = arg;
     for (bool again = true; again;) {
         play(q);
-        give_back(q);
+        give_back(q, false);
         /* Who stops it at once says so; the end of what was queued is told
          * here, while the queue cannot go away yet. */
         pthread_mutex_lock(&q->lock);
@@ -392,7 +424,14 @@ static void join(struct bitten_audio_queue *q) {
     pthread_mutex_lock(&q->lock);
     const bool mine = q->thread_started && !pthread_equal(q->thread, pthread_self());
     const pthread_t thread = q->thread;
-    if (mine) q->thread_started = false;
+    if (mine) {
+        q->thread_started = false;
+        if (q->paused) {
+            q->paused = false;
+            ca_pause(q->speaker, false);
+            pthread_cond_signal(&q->cond);
+        }
+    }
     pthread_mutex_unlock(&q->lock);
     if (!mine) return;
     pthread_join(thread, NULL);
@@ -409,6 +448,7 @@ static int32_t d_AudioQueueStart(void *aq, const void *start_time) {
     pthread_mutex_unlock(&q->lock);
     if (ending) join(q);
     pthread_mutex_lock(&q->lock);
+    if (q->paused) ca_pause(q->speaker, false);
     q->paused = false;
     const bool started = !q->running;
     if (started) q->frames = 0;
@@ -441,7 +481,10 @@ static int32_t d_AudioQueuePause(void *aq) {
     struct bitten_audio_queue *q = aq;
     if (!q) return -50;
     pthread_mutex_lock(&q->lock);
-    q->paused = true;
+    if (q->thread_started) {
+        q->paused = true;
+        ca_pause(q->speaker, true);
+    }
     pthread_mutex_unlock(&q->lock);
     return 0;
 }
@@ -461,11 +504,12 @@ static int32_t d_AudioQueueStop(void *aq, uint8_t immediate) {
         if (q->thread_started) q->stopping = true;
         q->running = q->paused = false;
     }
+    ca_finish(q->speaker, now);
     pthread_cond_broadcast(&q->cond);
     pthread_mutex_unlock(&q->lock);
     if (now) {
         join(q);
-        give_back(q);
+        give_back(q, false);
     }
     if (stopped) aq_changed(q, kAudioQueueProperty_IsRunning);
     return 0;
@@ -484,12 +528,7 @@ DX_FN(AudioQueueFlush);
 static int32_t d_AudioQueueReset(void *aq) {
     struct bitten_audio_queue *q = aq;
     if (!q) return -50;
-    pthread_mutex_lock(&q->lock);
-    q->turn++;
-    reset_converter(q);
-    pthread_cond_broadcast(&q->cond);
-    pthread_mutex_unlock(&q->lock);
-    give_back(q);
+    give_back(q, true);
     return 0;
 }
 DX_FN(AudioQueueReset);
@@ -505,7 +544,7 @@ static int32_t d_AudioQueueDispose(void *aq, uint8_t immediate) {
     const bool later = q->disposed = q->thread_started;
     pthread_mutex_unlock(&q->lock);
     if (!later) {
-        give_back(q);
+        give_back(q, false);
         free_queue(q);
     }
     return 0;

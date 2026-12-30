@@ -48,10 +48,22 @@ class PulseAudio:
     def listen(self, run, stuck):
         if stuck:
             self.tell("suspend-sink", "speaker", "1")
+        done = threading.Event()
+        def resume():
+            while not done.wait(0.01):
+                if stuck.exists():
+                    self.tell("suspend-sink", "speaker", "0")
+                    return
+        if stuck and stuck is not True:
+            waiter = threading.Thread(target=resume)
+            waiter.start()
         self.pieces = []
         try:
             run(self.env)
         finally:
+            if stuck and stuck is not True:
+                done.set()
+                waiter.join()
             if stuck:
                 self.tell("suspend-sink", "speaker", "0")
         time.sleep(0.5)  # what is in the pipe and before it
@@ -67,6 +79,7 @@ if __name__ == "__main__":
         heard.server = PulseAudio()
         del heard.CHECKS["media/engine_input"]  # its microphone is heard.py's own
         queue = heard.CHECKS["media/audio_queue"]
+        queue.remove(heard.failed)
         queue[queue.index(heard.deep)] = heard.deep_in_both  # PulseAudio plays one channel on both sides
         heard.main()
     else:

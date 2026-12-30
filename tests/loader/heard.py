@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What AVPlayer, AVAudioPlayer, AVAudioEngine, an AudioQueue, NSSound and system sounds play reaches the sound server whole,
 from the first frame to the last, decoded if it was compressed, and what a microphone says reaches the engine. The server is a library of
-our own in the place of libpulse-simple and of what is used of libpulse, which takes and gives sound in pieces as a device does."""
+our own in the place of libpulse, which takes and gives sound in pieces as a device does."""
 import array
 import os
 import struct
@@ -11,92 +11,17 @@ import tempfile
 import wave
 from pathlib import Path
 
-SERVER = r"""
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
-#include <unistd.h>
-struct stream { FILE *file; int small, records; double bytes_per_second, began; uint64_t written; };
-static const char *way(void) { return getenv("MICROPHONE") ? getenv("MICROPHONE") : ""; }
-static double now(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return t.tv_sec + t.tv_nsec / 1e9;
-}
-void *pa_simple_new(const char *server, const char *name, int direction, const char *device, const char *stream,
-                    const struct { int format; uint32_t rate; uint8_t channels; } *spec, const void *map, const void *attr, int *error) {
-    if (direction == 2 && !strcmp(way(), "refused")) {
-        *error = 1;
-        return NULL;
-    }
-    struct stream *s = calloc(1, sizeof *s);
-    s->records = direction == 2;
-    s->file = s->records ? NULL : fopen(getenv("HEARD"), "ab");
-    s->small = spec->format == 3; /* 16 bits, not floats */
-    s->bytes_per_second = spec->rate * spec->channels * (s->small ? 2.0 : 4.0);
-    s->began = now();
-    return s;
-}
-/* The device takes 40 ms at a time out of a buffer of 90 ms, or nothing if it is stuck. */
-int pa_simple_write(struct stream *s, const void *data, size_t size, int *error) {
-    const double piece = 0.04, room = 0.09;
-    while (getenv("STUCK") && s->written / s->bytes_per_second > room) pause();
-    for (size_t i = 0; s->small && i < size / 2; i++) fwrite(&(float){((const int16_t *)data)[i] / 32768.0f}, 4, 1, s->file);
-    if (!s->small) fwrite(data, 1, size, s->file);
-    s->written += size;
-    while (s->written / s->bytes_per_second - (long)((now() - s->began) / piece) * piece > room) usleep(1000);
-    return 0;
-}
-/* The microphone says 1, 2, 3 on the left, and the same below zero on the right, of 2^24. It gives 10 ms at a time,
- * and after a second it is stuck or gone if it is to be. */
-int pa_simple_read(struct stream *s, void *data, size_t size, int *error) {
-    const double piece = 0.01;
-    if (s->written / s->bytes_per_second >= (strcmp(way(), "stuck") ? 1 : 0.2)) {
-        if (!strcmp(way(), "gone")) return -1;
-        while (!strcmp(way(), "stuck")) pause();
-    }
-    for (size_t i = 0; i < size / 4; i++) ((float *)data)[i] = (float)((s->written / 8 + i / 2 + 1) * (i & 1 ? -1.0 : 1.0) / (1 << 24));
-    s->written += size;
-    while (s->written / s->bytes_per_second > (long)((now() - s->began) / piece) * piece) usleep(1000);
-    return 0;
-}
-int pa_simple_drain(void *s, int *error) { return 0; }
-void pa_simple_free(struct stream *s) {
-    if (s->file) fclose(s->file);
-    free(s);
-}
-/* Of libpulse, whether there is a microphone. */
-struct info { const char *user, *host, *version, *name; struct { int format; uint32_t rate; uint8_t channels; } spec; const char *sink, *source; };
-void *pa_mainloop_new(void) { return calloc(1, 1); }
-void *pa_mainloop_get_api(void *loop) { return loop; }
-int pa_mainloop_iterate(void *loop, int block, int *result) { return 0; }
-void pa_mainloop_free(void *loop) { free(loop); }
-void *pa_context_new(void *api, const char *name) { return calloc(1, 1); }
-int pa_context_connect(void *context, const char *server, int flags, const void *spawn) { return 0; }
-int pa_context_get_state(void *context) { return 4; }
-void *pa_context_get_server_info(void *context, void (*got)(void *, const struct info *, void *), void *data) {
-    got(context, &(struct info){.sink = "speaker", .source = *way() ? "microphone" : NULL}, data);
-    return calloc(1, 1);
-}
-void pa_operation_unref(void *operation) { free(operation); }
-void pa_context_disconnect(void *context) {}
-void pa_context_unref(void *context) { free(context); }
-"""
 FRAMES = 24000  # half a second
 
 
 class Pretender:
-    """The server above."""
+    """The server in pulse.c."""
     name = "a server of our own"
 
     def start(self, tmp):
         self.heard = tmp / "heard"
         self.env = {"LD_LIBRARY_PATH": str(tmp), "HEARD": str(self.heard)}
-        (tmp / "server.c").write_text(SERVER)
-        for library in "libpulse-simple.so.0", "libpulse.so.0":
-            subprocess.run(["cc", "-shared", "-fPIC", "-w", "-o", tmp / library, tmp / "server.c"], check=True)
+        subprocess.run(["cc", "-shared", "-fPIC", "-pthread", "-o", tmp / "libpulse.so.0", Path(__file__).with_name("pulse.c")], check=True)
 
     def listen(self, run, stuck):
         self.heard.unlink(missing_ok=True)
@@ -276,6 +201,23 @@ def stuck(tmp, program):
     listen(tmp, program, tmp / "ramp.wav", "stuck", stuck=True)
 
 
+def interrupted(tmp, program):
+    """Only the second, negative buffer may reach the speaker once it resumes."""
+    listen(tmp, program, tmp / "ramp.wav", "dispose", stuck=True)
+    for way in "restart", "starting", "reset":
+        resume = tmp / "resume"
+        resume.unlink(missing_ok=True)
+        sound = listen(tmp, program, resume, way, stuck=resume, RESUME=str(resume))
+        if [x for x in sound if x] != [-7968 / 32768] * 48000:
+            return f"{way}: {sum(x > 0 for x in sound)} old samples, {sum(x < 0 for x in sound)} new"
+
+
+def failed(tmp, program):
+    """A server that never answers, goes away, or never acknowledges the drain."""
+    for way, flag in (("opening", "NO_REPLY"), ("gone", "GONE"), ("drain", "NO_DRAIN")):
+        listen(tmp, program, tmp / "ramp.wav", way, **{flag: "1"})
+
+
 def alert(tmp, program):
     """The alert, which is a sound of our own: a quarter of a second that is not too loud and ends in silence."""
     sound = listen(tmp, program)[::2]
@@ -285,7 +227,7 @@ def alert(tmp, program):
 
 CHECKS = {
     "media/avfoundation_sound": [lost, timed], "media/avfoundation_aac": [changed, apart],
-    "media/audio_player": [lost, changed, told, mixed, others, layer3], "media/audio_queue": [lost, changed, deep, others, layer3, stuck],
+    "media/audio_player": [lost, changed, told, mixed, others, layer3], "media/audio_queue": [lost, changed, deep, others, layer3, stuck, interrupted, failed],
     "media/audio_engine": [lost, changed, engine, mixed, deep_in_both, others, layer3, stuck],
     "media/engine_input": [microphone],
     "media/system_sound": [lost, changed, mixed, alert, others, layer3], "appkit/sound": [lost, sound, others, layer3],
