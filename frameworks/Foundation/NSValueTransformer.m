@@ -48,7 +48,8 @@ NSValueTransformerName const NSSecureUnarchiveFromDataTransformerName = @"NSSecu
 - (id)reverseTransformedValue:(id)value { return value ? [NSKeyedArchiver archivedDataWithRootObject:value] : nil; }
 @end
 
-/* Only the classes a program lists come out of the data, and go in. */
+/* What comes out of the data, and goes in, is of a class the program lists;
+ * what is inside it is not checked. */
 @interface NSSecureUnarchiveFromDataTransformer : NSValueTransformer
 @property (class, readonly, copy) NSArray<Class> *allowedTopLevelClasses;
 @end

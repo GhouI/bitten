@@ -2,57 +2,35 @@
  * Bundles' Info.plist files and preferences are property lists. Formats are
  * the documented ones; the parsers are written here. */
 #import "FoundationInternal.h"
+#import "NSBinaryListReader.h"
 #include <ctype.h>
 
 /* ---- binary ---------------------------------------------------------------------- */
 
+/* A list being read: each object is made once, however many times it is
+ * referred to, and one that holds itself is refused. */
 typedef struct {
-    const uint8_t *bytes;
-    size_t length;
-    unsigned offset_size, ref_size;
-    uint64_t count, top, table;
+    struct binary_list at;
+    CFTypeRef *made;
+    uint8_t *begun;
 } bplist;
-
-static uint64_t be_uint(const uint8_t *p, unsigned n) {
-    uint64_t v = 0;
-    for (unsigned i = 0; i < n; i++) v = v << 8 | p[i];
-    return v;
-}
 
 static id bplist_object(bplist *b, uint64_t ref, int depth);
 
-/* The length that follows a marker whose low nibble is 0xF: an int object. */
-static BOOL bplist_count(bplist *b, const uint8_t **p, uint64_t *count) {
-    uint8_t m = **p;
-    *count = m & 0x0F;
-    (*p)++;
-    if (*count != 0x0F) return YES;
-    if (*p >= b->bytes + b->length || (**p & 0xF0) != 0x10) return NO;
-    unsigned n = 1u << (**p & 0x0F);
-    *count = be_uint(*p + 1, n);
-    *p += 1 + n;
-    return YES;
-}
-
-static id bplist_object(bplist *b, uint64_t ref, int depth) {
-    if (ref >= b->count || depth > 512) return nil;
-    uint64_t off = be_uint(b->bytes + b->table + ref * b->offset_size, b->offset_size);
-    if (off >= b->length) return nil;
-    const uint8_t *p = b->bytes + off;
-    uint8_t marker = *p;
-    switch (marker >> 4) {
+static id bplist_make(bplist *b, const struct binary_item *item, int depth) {
+    const uint8_t *p = item->data;
+    const uint64_t n = item->count;
+    switch (item->kind) {
     case 0x0:
-        if (marker == 0x08) return @NO;
-        if (marker == 0x09) return @YES;
+        if (item->low == 0x08) return @NO;
+        if (item->low == 0x09) return @YES;
         return [NSNull null];
     case 0x1: {
-        unsigned n = 1u << (marker & 0x0F);
-        uint64_t v = n > 8 ? be_uint(p + 1 + n - 8, 8) : be_uint(p + 1, n); /* (16 bytes: an unsigned one of 8) */
+        uint64_t v = n > 8 ? binary_list_number(p + n - 8, 8) : binary_list_number(p, n); /* (16 bytes: an unsigned one of 8) */
         return n == 8 ? [NSNumber numberWithLongLong:(long long)v] : [NSNumber numberWithUnsignedLongLong:v];
     }
     case 0x2: {
-        unsigned n = 1u << (marker & 0x0F);
-        uint64_t v = be_uint(p + 1, n);
+        uint64_t v = binary_list_number(p, n);
         if (n == 4) {
             uint32_t w = (uint32_t)v;
             float f;
@@ -64,52 +42,37 @@ static id bplist_object(bplist *b, uint64_t ref, int depth) {
         return [NSNumber numberWithDouble:d];
     }
     case 0x3: {
-        uint64_t v = be_uint(p + 1, 8);
+        uint64_t v = binary_list_number(p, 8);
         double d;
         memcpy(&d, &v, 8);
         return [NSDate dateWithTimeIntervalSinceReferenceDate:d];
     }
-
-    case 0x4: {
-        uint64_t n;
-        if (!bplist_count(b, &p, &n) || p + n > b->bytes + b->length) return nil;
-        return [NSData dataWithBytes:p length:n];
-    }
-    case 0x5: {
-        uint64_t n;
-        if (!bplist_count(b, &p, &n) || p + n > b->bytes + b->length) return nil;
-        return [[NSString alloc] initWithBytes:p length:n encoding:NSASCIIStringEncoding];
-    }
+    case 0x4: return [NSData dataWithBytes:p length:n];
+    case 0x5: return [[NSString alloc] initWithBytes:p length:n encoding:NSASCIIStringEncoding];
     case 0x6: {
-        uint64_t n;
-        if (!bplist_count(b, &p, &n) || p + 2 * n > b->bytes + b->length) return nil;
         unichar *u = malloc(n * sizeof(unichar) + 1);
-        for (uint64_t i = 0; i < n; i++) u[i] = (unichar)be_uint(p + 2 * i, 2);
+        if (!u) return nil;
+        for (uint64_t i = 0; i < n; i++) u[i] = (unichar)binary_list_number(p + 2 * i, 2);
         NSString *s = [[NSString alloc] initWithCharacters:u length:n];
         free(u);
         return s;
     }
-    case 0x8:
-        return @{@"CF$UID" : [NSNumber numberWithUnsignedLongLong:be_uint(p + 1, (marker & 0x0F) + 1)]};
+    case 0x8: return @{@"CF$UID" : [NSNumber numberWithUnsignedLongLong:binary_list_number(p, n)]};
     case 0xA:
     case 0xC: {
-        uint64_t n;
-        if (!bplist_count(b, &p, &n) || p + n * b->ref_size > b->bytes + b->length) return nil;
         NSMutableArray *a = [NSMutableArray arrayWithCapacity:n];
         for (uint64_t i = 0; i < n; i++) {
-            id o = bplist_object(b, be_uint(p + i * b->ref_size, b->ref_size), depth + 1);
+            id o = bplist_object(b, binary_list_member(&b->at, item, i), depth + 1);
             if (!o) return nil;
             [a addObject:o];
         }
-        return (marker >> 4) == 0xC ? [NSSet setWithArray:a] : a;
+        return item->kind == 0xC ? [NSSet setWithArray:a] : a;
     }
     case 0xD: {
-        uint64_t n;
-        if (!bplist_count(b, &p, &n) || p + 2 * n * b->ref_size > b->bytes + b->length) return nil;
         NSMutableDictionary *d = [NSMutableDictionary dictionaryWithCapacity:n];
         for (uint64_t i = 0; i < n; i++) {
-            id k = bplist_object(b, be_uint(p + i * b->ref_size, b->ref_size), depth + 1);
-            id v = bplist_object(b, be_uint(p + (n + i) * b->ref_size, b->ref_size), depth + 1);
+            id k = bplist_object(b, binary_list_member(&b->at, item, i), depth + 1);
+            id v = bplist_object(b, binary_list_member(&b->at, item, n + i), depth + 1);
             if (!k || !v) return nil;
             [d setObject:v forKey:k];
         }
@@ -118,13 +81,27 @@ static id bplist_object(bplist *b, uint64_t ref, int depth) {
     }
     return nil;
 }
+static id bplist_object(bplist *b, uint64_t ref, int depth) {
+    struct binary_item item;
+    if (depth > 512 || ref >= b->at.count) return nil;
+    if (b->begun[ref]) return (__bridge id)b->made[ref]; /* nil while it is being made */
+    b->begun[ref] = 1;
+    id made = binary_list_item(&b->at, ref, &item) ? bplist_make(b, &item, depth) : nil;
+    b->made[ref] = (__bridge_retained CFTypeRef)made;
+    return made;
+}
 
 static id parse_binary(const uint8_t *bytes, size_t length) {
-    if (length < 8 + 32 || memcmp(bytes, "bplist00", 8)) return nil;
-    const uint8_t *t = bytes + length - 32;
-    bplist b = {bytes, length, t[6], t[7], be_uint(t + 8, 8), be_uint(t + 16, 8), be_uint(t + 24, 8)};
-    if (!b.offset_size || !b.ref_size || b.table + b.count * b.offset_size > length) return nil;
-    return bplist_object(&b, b.top, 0);
+    bplist b;
+    if (!binary_list_open(&b.at, bytes, length)) return nil;
+    b.made = calloc(b.at.count, sizeof *b.made);
+    b.begun = calloc(b.at.count, 1);
+    id top = b.made && b.begun ? bplist_object(&b, b.at.top, 0) : nil;
+    for (uint64_t i = 0; b.made && i < b.at.count; i++)
+        if (b.made[i]) CFRelease(b.made[i]);
+    free(b.made);
+    free(b.begun);
+    return top;
 }
 
 /* ---- XML --------------------------------------------------------------------------- */

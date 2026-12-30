@@ -9554,8 +9554,16 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - `NSMachPort`, `NSPortMessage` and `NSMachBootstrapServer`. A port gets its Mach right
   only when somebody needs it, since most keep a run loop alive and no more.
 - An item provider gives an item as the class the handler names. It gave the bytes.
-- The transformer named `NSSecureUnarchiveFromData` unpacked any class; now only listed
-  ones.
+- The transformer named `NSSecureUnarchiveFromData` gave back an object of any class; now
+  the outermost object is of a listed class or there is none. Known: it checks only that
+  object, once it is made. Objects within it can be of any class, and an unlisted one's
+  `initWithCoder:` has run by the time it is refused. That is so of `NSKeyedUnarchiver`'s
+  class checks in general.
+- A damaged binary property list could have the reader read or write past its ends (a
+  number of 32 KB, a string of 2^63 characters) or never finish (lists named twice over at
+  every level). Its arithmetic is now in `NSBinaryListReader.h`, which compares every
+  length with what is left; `tests/foundation/plist_damaged.c` tries it natively under the
+  sanitizers.
 - Undo's own information and counts, converting `NSMeasurement`, an operation queue's
   progress, the type of an XPC argument. `auditToken` of an XPC connection is not in
   Apple's documentation; programs that check their callers read it all the same.
