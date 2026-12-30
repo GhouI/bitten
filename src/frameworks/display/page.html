@@ -1,5 +1,6 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>bitten</title>
+<html><head><meta charset="utf-8"><link rel="icon" href="data:,">
+<title>bitten</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   html, body { margin: 0; height: 100%; background: #6b7a8f; overflow: hidden;
@@ -249,7 +250,7 @@ function frame(buf) {
   if (!focused && !(flags & 1)) focus(id);
 }
 function connect() {
-  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws" + location.search);
   ws.binaryType = "arraybuffer";
   ws.onopen = () => { status.textContent = "connected"; viewport(); };
   ws.onmessage = (m) => { if (typeof m.data !== "string") frame(m.data); };
