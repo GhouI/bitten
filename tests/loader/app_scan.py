@@ -44,11 +44,17 @@ __attribute__((noinline)) static id newer(id date) {
     if (__isPlatformVersionAtLeast(1, 26, 0, 0)) return [date noSuchNewMethod];
     return 0;
 }
-int main(void) {
+id either(id other, int which);
+__asm__(".section __TEXT,__objc_methname,cstring_literals\nLcount: .asciz \"count\"\n"
+        ".section __DATA,__objc_selrefs,literal_pointers,no_dead_strip\n.p2align 3\nLcount_ref: .quad Lcount\n"
+        ".text\n_either:\n testl %esi, %esi\n je 1f\n movq _OBJC_CLASS_$_NSDate@GOTPCREL(%rip), %rdi\n jmp 2f\n"
+        "1: movq Lcount_ref(%rip), %rsi\n2: jmp _objc_msgSend\n");
+int main(int argc, char **argv) {
     id date = [NSDate date];
     later(date);
     optional(date);
     newer(date);
+    either(date, argc);
     [NSDate noSuchClassMethod];
     [NSDate objectEnumerator];
     [[NSDate alloc] initNoSuchWay:NoSuchConstant];

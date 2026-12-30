@@ -351,7 +351,11 @@ class ObjC:
 
 
 LOAD = re.compile(rb"[\x48\x4c][\x8b\x8d][\x05\x0d\x15\x1d\x25\x2d\x35\x3d]|\x48\x83\x3d|[\xe8\xe9]|\xff[\x15\x25]|\xff[\xd0-\xd7]", re.S)
-TO_RDI = re.compile(rb"[\x48\x4c]\x89[\xc7\xcf\xd7\xdf\xe7\xef\xf7]", re.S)
+A_JUMP = rb"\xeb.|\xe9.{3}[\0\xff]"                      # after one, what a register holds is not known
+TO_RDI = re.compile(rb"[\x48\x4c]\x89[\xc7\xcf\xd7\xdf\xe7\xef\xf7]|[\x48\x49][\x8b\x8d][\x38-\x3c\x3e\x3f\x78-\x7f\xb8-\xbf]|"
+                    rb"\x48\x8d\x3d|\x31\xff|" + A_JUMP, re.S)
+TO_RSI = re.compile(rb"[\x48\x4c]\x89[\xc6\xce\xd6\xde\xe6\xee\xfe]|[\x48\x49][\x8b\x8d][\x30-\x34\x36\x37\x70-\x77\xb0-\xb7]|"
+                    rb"\x48\x8d\x35|\x31\xf6|" + A_JUMP, re.S)
 C_TEST = re.compile(rb"\xbf\x01\0\0\0.{0,8}?\xbe([" + re.escape(NEWER) + rb"])\0\0\0|\xbe([" + re.escape(NEWER) +
                     rb"])\0\0\0.{0,8}?\xbf\x01\0\0\0", re.S)
 SWIFT_TEST = re.compile(rb"\xbf[\x1a\x1b]\0\0\0.{0,10}?(?:\x31\xf6|\x31\xd2|\xbe.\0\0\0).{0,10}?\xe8", re.S)
@@ -445,12 +449,12 @@ class Code:
         at = bisect.bisect_right(starts, va) - 1
         return starts[at] if at >= 0 else 0
 
-    def moves(self, start, end):
-        """The last register copied to rdi between two addresses: where, and whether it was rax."""
+    def moves(self, start, end, change=TO_RDI):
+        """The last change of a register between two addresses: where, and whether it was rax copied to rdi."""
         for addr, body in self.sections:
             if addr <= start < addr + len(body):
                 last = None
-                for last in TO_RDI.finditer(body, start - addr, end - addr):
+                for last in change.finditer(body, start - addr, end - addr):
                     pass
                 if last:
                     return addr + last.start(), last[0] == b"\x48\x89\xc7"
@@ -501,7 +505,7 @@ class Code:
                 else:
                     self.uses[":" + name].append((f, late or name in asked))
                     if register == RSI:
-                        selector = name
+                        selector = (name, at)
                     if register == RSI or name not in self.sent and register != "test" and self.passed(at, register):
                         self.sent.add(name)
                 if register != "call":
@@ -522,7 +526,8 @@ class Code:
                     result = (to[0], "a")
                 elif called in SAME:
                     result = to
-                elif selector and called in ("", "_objc_msgSend"):
+                elif selector and called in ("", "_objc_msgSend") and not self.moves(selector[1] + 7, at, TO_RSI)[0]:
+                    selector = selector[0]
                     if to[1] != "a" or selector.startswith("init"):
                         self.typed[to[0], "+" if to[1] == "+" else "-", selector].add((f, late or selector in asked))
                     if selector in ("alloc", "allocWithZone:"):
