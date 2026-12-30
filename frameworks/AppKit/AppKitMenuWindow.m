@@ -97,20 +97,6 @@ static NSString *key_label(NSMenuItem *item) {
 - (NSString *)_bn_keyEquivalentLabel { return key_label(self); }
 @end
 
-/* Enables each item whose action has someone to send it to (and who
- * agrees, through validateMenuItem:), as AppKit's menu update does. */
-static void validate(NSMenu *menu) {
-    if (!menu.autoenablesItems) return;
-    for (NSMenuItem *item in menu.itemArray) {
-        if (!item.action || item.submenu) continue;
-        id target = [NSApp targetForAction:item.action to:item.target from:item];
-        BOOL enabled = target != nil;
-        if (enabled && [target respondsToSelector:@selector(validateMenuItem:)])
-            enabled = ((BOOL(*)(id, SEL, id))objc_msgSend)(target, @selector(validateMenuItem:), item);
-        item.enabled = enabled;
-    }
-}
-
 @interface BNMenuView : NSView
 @property NSInteger highlighted;
 @end
@@ -364,7 +350,7 @@ static void bn_dump_view_tree(NSView *v, int depth) {
     [menu _bn_prepareForDisplay];
     id<NSMenuDelegate> d = menu.delegate;
     if ([d respondsToSelector:@selector(menuWillOpen:)]) [d menuWillOpen:menu];
-    validate(menu);
+    [menu update];
     NSSize size = [BNMenuView sizeForMenu:menu];
     NSRect screen = [NSScreen mainScreen].visibleFrame;
     NSRect f = NSMakeRect(topLeft.x, topLeft.y - size.height, size.width, size.height);

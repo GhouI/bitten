@@ -21,6 +21,7 @@ static const char k_delegate, k_min_width, k_font, k_selection_mode, k_view, k_s
 @implementation NSMenu {
     NSMutableArray *_items;
     __weak NSMenu *_supermenu;
+    BOOL _manual;
 }
 /* Items know their menu, and submenus the menu holding them. */
 - (void)_bn_takeSubview:(NSMenuItem *)item {
@@ -140,9 +141,8 @@ static const char k_delegate, k_min_width, k_font, k_selection_mode, k_view, k_s
 }
 - (NSMenu *)supermenu { return _supermenu; }
 - (void)setSupermenu:(NSMenu *)m { _supermenu = m; }
-- (BOOL)autoenablesItems { return YES; }
-- (void)setAutoenablesItems:(BOOL)a {}
-- (void)update {}
+- (BOOL)autoenablesItems { return !_manual; }
+- (void)setAutoenablesItems:(BOOL)a { _manual = !a; }
 static const NSEventModifierFlags bn_shortcut_mask = NSEventModifierFlagCommand | NSEventModifierFlagShift |
                                                      NSEventModifierFlagOption | NSEventModifierFlagControl;
 /* As menus auto-enable their items (AppKit validates them before a key
@@ -161,20 +161,27 @@ static BOOL bn_item_valid(NSMenuItem *item) {
     if ([t respondsToSelector:v]) return ((BOOL (*)(id, SEL, id))objc_msgSend)(t, v, item);
     return YES;
 }
+- (void)update {
+    if (!self.autoenablesItems) return;
+    for (NSMenuItem *item in self.itemArray)
+        if (item.action && !item.submenu && !item.isSeparatorItem)
+            item.enabled = bn_item_valid(item);
+}
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
     if (event.type != NSEventTypeKeyDown) return NO;
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
     NSEventModifierFlags mods = event.modifierFlags & bn_shortcut_mask;
     for (NSMenuItem *item in [_items copy]) {
         if (item.submenu && [item.submenu performKeyEquivalent:event]) return YES;
-        if (!item.keyEquivalent.length || !item.isEnabled) continue;
+        if (!item.keyEquivalent.length || (!item.isEnabled && !self.autoenablesItems)) continue;
         if (item.isHidden && !item.allowsKeyEquivalentWhenHidden) continue;
         NSString *want = item.keyEquivalent;
         NSEventModifierFlags wantMods = item.keyEquivalentModifierMask & bn_shortcut_mask;
         /* An uppercase key equivalent implies shift. */
         if (![want.lowercaseString isEqualToString:want]) wantMods |= NSEventModifierFlagShift;
         if ([want.lowercaseString isEqualToString:key] && wantMods == mods) {
-            if (!bn_item_valid(item)) continue;
+            if (self.autoenablesItems) item.enabled = bn_item_valid(item);
+            if (!item.isEnabled || !item.action) continue;
             [self performActionForItemAtIndex:[self indexOfItem:item]];
             return YES;
         }
@@ -234,7 +241,6 @@ static BOOL bn_item_valid(NSMenuItem *item) {
             if (![d menu:self updateItem:[self itemAtIndex:i] atIndex:i shouldCancel:NO]) break;
     }
     if ([d respondsToSelector:@selector(menuNeedsUpdate:)]) [d menuNeedsUpdate:self];
-    [self update];
 }
 /* Showing menus: AppKitMenuWindow.m. */
 /* Private, and what AppKit itself uses to find the special menus. */
