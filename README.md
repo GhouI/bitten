@@ -1,4 +1,6 @@
-# bitten
+<p align="center">
+  <img src="docs/images/header.jpg" alt="bitten: run macOS applications natively on Linux. An experimental compatibility layer, no virtual machine required." width="100%">
+</p>
 
 Run macOS programs from a `.dmg` inside an ordinary Docker container on Linux.
 
