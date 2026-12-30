@@ -17,16 +17,27 @@ NSString *const NSProgressKindFile = @"NSProgressKindFile";
     int64_t _pendingInParent;
     NSMutableArray<NSProgress *> *_children;
 }
-+ (NSProgress *)currentProgress { return nil; }
+/* The progress that is current on this thread, last: the first one made while
+ * it is becomes its child, with the units that were set aside for it. */
+static NSMutableArray<NSMutableArray *> *currents(void) {
+    NSMutableDictionary *mine = [NSThread currentThread].threadDictionary;
+    NSMutableArray *all = mine[@"NSCurrentProgress"];
+    return all ?: (mine[@"NSCurrentProgress"] = [NSMutableArray array]);
+}
++ (NSProgress *)currentProgress { return currents().lastObject[0]; }
 + (NSProgress *)progressWithTotalUnitCount:(int64_t)count {
+    NSProgress *p = [[self alloc] initWithParent:[NSProgress currentProgress] userInfo:nil];
+    p.totalUnitCount = count;
+    return p;
+}
++ (NSProgress *)discreteProgressWithTotalUnitCount:(int64_t)count {
     NSProgress *p = [[self alloc] initWithParent:nil userInfo:nil];
     p.totalUnitCount = count;
     return p;
 }
-+ (NSProgress *)discreteProgressWithTotalUnitCount:(int64_t)count { return [self progressWithTotalUnitCount:count]; }
 + (NSProgress *)progressWithTotalUnitCount:(int64_t)count parent:(NSProgress *)parent
                           pendingUnitCount:(int64_t)pending {
-    NSProgress *p = [self progressWithTotalUnitCount:count];
+    NSProgress *p = [self discreteProgressWithTotalUnitCount:count];
     [parent addChild:p withPendingUnitCount:pending];
     return p;
 }
@@ -36,6 +47,16 @@ NSString *const NSProgressKindFile = @"NSProgressKindFile";
     _userInfo = userInfo ? [userInfo mutableCopy] : [NSMutableDictionary dictionary];
     _cancellable = YES;
     _children = [NSMutableArray array];
+    if (parent) {
+        NSMutableArray *current = currents().lastObject;
+        if (current[0] != parent)
+            [NSException raise:NSInvalidArgumentException format:@"-[NSProgress initWithParent:userInfo:]: the parent is not the current progress"];
+        if (current.count == 2) {
+            int64_t units = [current[1] longLongValue];
+            [current removeLastObject]; /* they are given once */
+            [parent addChild:self withPendingUnitCount:units];
+        }
+    }
     return self;
 }
 - (void)addChild:(NSProgress *)child withPendingUnitCount:(int64_t)pending {
@@ -162,8 +183,22 @@ USER_INFO(estimatedTimeRemaining, setEstimatedTimeRemaining, NSProgressEstimated
     return _total > 0 ? [NSString stringWithFormat:@"%lld of %lld", _completed, _total] : @"";
 }
 - (void)setLocalizedAdditionalDescription:(NSString *)s { _localizedAdditionalDescription = [s copy]; }
-- (void)becomeCurrentWithPendingUnitCount:(int64_t)unitCount {}
-- (void)resignCurrent {}
+- (void)becomeCurrentWithPendingUnitCount:(int64_t)unitCount { [currents() addObject:[NSMutableArray arrayWithObjects:self, @(unitCount), nil]]; }
+/* Units that no child took are done now. */
+- (void)resignCurrent {
+    NSMutableArray *current = currents().lastObject;
+    if (!current || current[0] != self) [NSException raise:NSInternalInconsistencyException format:@"-[NSProgress resignCurrent]: %@ is not the current progress", self];
+    [currents() removeLastObject];
+    if (current.count == 2) self.completedUnitCount = _completed + [current[1] longLongValue];
+}
+- (void)performAsCurrentWithPendingUnitCount:(int64_t)unitCount usingBlock:(void (NS_NOESCAPE ^)(void))work {
+    [self becomeCurrentWithPendingUnitCount:unitCount];
+    @try {
+        work();
+    } @finally {
+        [self resignCurrent];
+    }
+}
 - (NSString *)description {
     return [NSString stringWithFormat:@"<NSProgress %p> Fraction completed: %.4f / Completed: %lld of %lld", self,
                                       self.fractionCompleted, _completed, _total];
@@ -179,4 +214,6 @@ NSString *const NSProgressEstimatedTimeRemainingKey = @"NSProgressEstimatedTimeR
 NSString *const NSProgressFileOperationKindDownloading = @"NSProgressFileOperationKindDownloading";
 NSString *const NSProgressFileOperationKindDecompressingAfterDownloading = @"NSProgressFileOperationKindDecompressingAfterDownloading";
 NSString *const NSProgressFileOperationKindReceiving = @"NSProgressFileOperationKindReceiving";
+NSString *const NSProgressFileOperationKindUploading = @"NSProgressFileOperationKindUploading";
+NSString *const NSProgressFileOperationKindDuplicating = @"NSProgressFileOperationKindDuplicating";
 NSString *const NSProgressFileOperationKindCopying = @"NSProgressFileOperationKindCopying";

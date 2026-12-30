@@ -182,7 +182,6 @@ private final class _PlistEncoder: Encoder {
     case let v as Float: return NSNumber(value: v)
     case let v as Date: return v as NSDate
     case let v as Data: return v as NSData
-    case let v as URL: return v.absoluteString as NSString
     default:
       let e = _PlistEncoder(userInfo: userInfo, path: path)
       try value.encode(to: e)
@@ -415,6 +414,7 @@ private final class _PlistDecoder: Decoder {
       guard let d = value as? Data else { throw mismatch(type) }
       return d as! T
     case is URL.Type:
+      /* a string is how bitten itself used to write one */
       if let s = value as? String {
         guard let u = URL(string: s) else { throw mismatch(type) }
         return u as! T

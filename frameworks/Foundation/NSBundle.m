@@ -583,6 +583,15 @@ static BOOL is_ascii_digits(NSString *s) {
     if ([s isKindOfClass:[NSString class]]) return s;
     return value.length ? value : key;
 }
+- (NSString *)localizedStringForKey:(NSString *)key value:(NSString *)value table:(NSString *)table localizations:(NSArray<NSString *> *)localizations {
+    if (!key) return value ?: @"";
+    for (NSString *name in [NSBundle preferredLocalizationsFromArray:self.localizations forPreferences:localizations]) {
+        NSString *path = [self pathForResource:table.length ? table : @"Localizable" ofType:@"strings" inDirectory:nil forLocalization:name];
+        NSString *s = path ? [NSDictionary dictionaryWithContentsOfFile:path][key] : nil;
+        if ([s isKindOfClass:[NSString class]]) return s;
+    }
+    return value.length ? value : key;
+}
 - (NSString *)description { return [NSString stringWithFormat:@"NSBundle <%@>%@", _path, self.isLoaded ? @" (loaded)" : @" (not yet loaded)"]; }
 @end
 

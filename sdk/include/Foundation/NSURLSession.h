@@ -238,7 +238,8 @@ NS_SWIFT_NAME(URLCredential)
 @property (readonly) NSURLCredentialPersistence persistence;
 @end
 
-extern NSString *const NSURLProtectionSpaceHTTP, *const NSURLProtectionSpaceHTTPS;
+extern NSString *const NSURLProtectionSpaceHTTP, *const NSURLProtectionSpaceHTTPS, *const NSURLProtectionSpaceFTP,
+    *const NSURLProtectionSpaceHTTPProxy, *const NSURLProtectionSpaceHTTPSProxy, *const NSURLProtectionSpaceFTPProxy, *const NSURLProtectionSpaceSOCKSProxy;
 extern NSString *const NSURLAuthenticationMethodDefault, *const NSURLAuthenticationMethodHTTPBasic,
     *const NSURLAuthenticationMethodHTTPDigest, *const NSURLAuthenticationMethodServerTrust,
     *const NSURLAuthenticationMethodClientCertificate, *const NSURLAuthenticationMethodHTMLForm,

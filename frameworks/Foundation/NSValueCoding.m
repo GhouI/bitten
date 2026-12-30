@@ -69,8 +69,8 @@ PUBLIC_CLASS(Data)
 + (BOOL)supportsSecureCoding { return YES; }
 - (Class)classForCoder { return [NSURL class]; }
 - (void)encodeWithCoder:(NSCoder *)coder {
-    put(coder, nil, @"NS.base");
-    put(coder, self.absoluteString, @"NS.relative");
+    put(coder, self.baseURL, @"NS.base");
+    put(coder, self.relativeString, @"NS.relative");
 }
 - (instancetype)initWithCoder:(NSCoder *)coder {
     NSURL *base = get(coder, [NSURL class], @"NS.base");

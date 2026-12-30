@@ -116,11 +116,11 @@ public struct URL: Equatable, Hashable, Sendable {
       self.init(string: string)
       return
     }
-    guard let u = NSURL(string: string, relativeTo: base) else { return nil }
+    guard let checked = URL._checked(string, encoding: true), let u = NSURL(string: checked, relativeTo: base._url as URL) else { return nil }
     self = u as URL
   }
   public init(fileURLWithPath path: __shared String) {
-    _url = NSURL(fileURLWithPath: URL._absolutePath(path))
+    _url = NSURL(fileURLWithPath: URL._expandingTilde(path))
   }
   public init(for directory: NSSearchPathDirectory, in domain: NSSearchPathDomainMask,
               appropriateFor url: URL? = nil, create shouldCreate: Bool = false) throws {
@@ -128,40 +128,42 @@ public struct URL: Equatable, Hashable, Sendable {
     self = ns
   }
   public init(fileURLWithPath path: __shared String, isDirectory: Bool) {
-    var p = URL._absolutePath(path)
-    if isDirectory && !p.hasSuffix("/") { p += "/" }
-    _url = NSURL(fileURLWithPath: p)
+    _url = NSURL(fileURLWithPath: URL._expandingTilde(path), isDirectory: isDirectory)
   }
   public init(fileURLWithPath path: __shared String, relativeTo base: __shared URL?) {
-    if path.hasPrefix("/") || base == nil {
-      self.init(fileURLWithPath: path)
-    } else {
-      self.init(fileURLWithPath: base!.path + "/" + path)
-    }
+    _url = NSURL(fileURLWithPath: URL._expandingTilde(path), relativeTo: base)
+  }
+  public init(fileURLWithPath path: __shared String, isDirectory: Bool, relativeTo base: __shared URL?) {
+    _url = NSURL(fileURLWithPath: URL._expandingTilde(path), isDirectory: isDirectory, relativeTo: base)
   }
   public init(filePath path: String, directoryHint: DirectoryHint = .inferFromPath, relativeTo base: URL? = nil) {
-    var full = path
-    if !path.hasPrefix("/"), let b = base { full = b.path + "/" + path }
+    var p = path
     switch directoryHint {
-    case .isDirectory: self.init(fileURLWithPath: full, isDirectory: true)
+    case .isDirectory: self.init(fileURLWithPath: p, isDirectory: true, relativeTo: base)
     case .notDirectory:
       // (a trailing slash is dropped: the hint says it is no directory)
-      while full.count > 1 && full.hasSuffix("/") { full.removeLast() }
-      self.init(fileURLWithPath: full, isDirectory: false)
-    case .checkFileSystem: self.init(fileURLWithPath: full, isDirectory: URL._isDirectoryOnDisk(full))
-    case .inferFromPath: self.init(fileURLWithPath: full, isDirectory: full.hasSuffix("/"))
+      while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
+      self.init(fileURLWithPath: p, isDirectory: false, relativeTo: base)
+    case .checkFileSystem: self.init(fileURLWithPath: p, relativeTo: base)
+    case .inferFromPath: self.init(fileURLWithPath: p, isDirectory: p.hasSuffix("/"), relativeTo: base)
     }
   }
-  public init?(fileURLWithFileSystemRepresentation path: UnsafePointer<Int8>, isDirectory: Bool, relativeTo base: URL?) {
-    self.init(fileURLWithPath: String(cString: path), relativeTo: base)
+  public init(fileURLWithFileSystemRepresentation path: UnsafePointer<Int8>, isDirectory: Bool, relativeTo base: __shared URL?) {
+    self.init(fileURLWithPath: String(cString: path), isDirectory: isDirectory, relativeTo: base)
+  }
+  public init?(dataRepresentation: __shared Data, relativeTo base: __shared URL?, isAbsolute: Bool = false) {
+    guard !dataRepresentation.isEmpty else { return nil }
+    _url = isAbsolute ? NSURL(absoluteURLWithDataRepresentation: dataRepresentation, relativeTo: base)
+                      : NSURL(dataRepresentation: dataRepresentation, relativeTo: base)
   }
 
   // ---- reading ------------------------------------------------------------------
 
   public var absoluteString: String { return _url.absoluteString ?? "" }
-  public var absoluteURL: URL { return self }
-  public var baseURL: URL? { return nil }
-  public var relativeString: String { return absoluteString }
+  public var absoluteURL: URL { return _url.absoluteURL ?? self }
+  public var baseURL: URL? { return _url.baseURL }
+  public var relativeString: String { return _url.relativeString }
+  public var dataRepresentation: Data { return _url.dataRepresentation }
   public var scheme: String? { return _url.scheme }
   public var host: String? { return _url.host }
   public func host(percentEncoded: Bool = true) -> String? {
@@ -185,7 +187,7 @@ public struct URL: Equatable, Hashable, Sendable {
     return percentEncoded ? _url.fragment : _url.fragment.map { URL._percentDecode($0) }
   }
   public var isFileURL: Bool { return _url.isFileURL }
-  public var hasDirectoryPath: Bool { return absoluteString.hasSuffix("/") }
+  public var hasDirectoryPath: Bool { return _url.hasDirectoryPath }
 
   /// The path, percent-decoded, without a trailing slash (except "/").
   public var path: String {
@@ -199,7 +201,8 @@ public struct URL: Equatable, Hashable, Sendable {
     let encoded = URLComponents(url: self, resolvingAgainstBaseURL: true)?.percentEncodedPath ?? (_url.path ?? "")
     return percentEncoded ? encoded : URL._percentDecode(encoded)
   }
-  public var relativePath: String { return path }
+  /// The path without its base's.
+  public var relativePath: String { return _url.relativePath ?? "" }
   /// The last component, decoded (an escaped "/" in it stays part of it).
   public var lastPathComponent: String {
     var p = path(percentEncoded: true)
@@ -224,8 +227,16 @@ public struct URL: Equatable, Hashable, Sendable {
 
   // ---- deriving -----------------------------------------------------------------------
 
+  /// The parts of its own string. What is made of them keeps the base.
+  private var _own: URLComponents? { return URLComponents(url: self, resolvingAgainstBaseURL: false) }
+  private func _made(_ c: URLComponents) -> URL { return c.url(relativeTo: baseURL) ?? self }
   /// The URL with another (decoded) path, a directory's with a trailing slash.
   private func _withPath(_ newPath: String, directory: Bool) -> URL {
+    if baseURL != nil {
+      guard var c = _own else { return self }
+      c.path = directory && !newPath.hasSuffix("/") ? newPath + "/" : newPath
+      return _made(c)
+    }
     if isFileURL { return URL(fileURLWithPath: newPath, isDirectory: directory) }
     guard var c = URLComponents(url: self, resolvingAgainstBaseURL: true) else { return self }
     var p = newPath
@@ -235,11 +246,13 @@ public struct URL: Equatable, Hashable, Sendable {
     return c.url ?? self
   }
   public func appendingPathComponent(_ component: String) -> URL {
-    return appendingPathComponent(component, isDirectory: component.hasSuffix("/"))
+    if component.hasSuffix("/") { return appendingPathComponent(component, isDirectory: true) }
+    let made = appendingPathComponent(component, isDirectory: false)
+    return isFileURL && URL._isDirectoryOnDisk(made.path) ? appendingPathComponent(component, isDirectory: true) : made
   }
   public func appendingPathComponent(_ component: String, isDirectory: Bool) -> URL {
-    var base = path
-    if !base.hasSuffix("/") { base += "/" }
+    var base = relativePath
+    if !base.hasSuffix("/") && !(base.isEmpty && baseURL != nil) { base += "/" }
     var c = component
     while c.hasPrefix("/") { c = String(c.dropFirst()) }
     return _withPath(base + c, directory: isDirectory)
@@ -257,13 +270,13 @@ public struct URL: Equatable, Hashable, Sendable {
   /// One component, as it is: a "/" in it is escaped (%2F), not a separator.
   public func appending<S: StringProtocol>(component: S, directoryHint: DirectoryHint = .inferFromPath) -> URL {
     let comp = String(component)
-    guard var c = URLComponents(url: self, resolvingAgainstBaseURL: true) else { return self }
+    guard var c = _own else { return self }
     var allowed = CharacterSet.urlPathAllowed
     allowed.remove(charactersIn: "/;")
     let encoded = comp.addingPercentEncoding(withAllowedCharacters: allowed) ?? comp
     var p = c.percentEncodedPath
-    if !p.hasSuffix("/") { p += "/" }
-    if p == "/" && c.host == nil && !isFileURL && c.scheme == nil { p = "" }
+    if !p.hasSuffix("/") && !(p.isEmpty && baseURL != nil) { p += "/" }
+    if p == "/" && baseURL == nil && c.host == nil && !isFileURL && c.scheme == nil { p = "" }
     let directory: Bool
     switch directoryHint {
     case .isDirectory: directory = true
@@ -271,7 +284,7 @@ public struct URL: Equatable, Hashable, Sendable {
     default: directory = false
     }
     c.percentEncodedPath = p + encoded + (directory ? "/" : "")
-    return c.url ?? self
+    return _made(c)
   }
   /// Each component appended in turn (a "/" inside one is part of it).
   public func appending<S: StringProtocol>(components: S..., directoryHint: DirectoryHint = .inferFromPath) -> URL {
@@ -288,19 +301,21 @@ public struct URL: Equatable, Hashable, Sendable {
   }
   /// The URL with these items added to its query.
   public func appending(queryItems: [URLQueryItem]) -> URL {
-    guard var c = URLComponents(url: self, resolvingAgainstBaseURL: true) else { return self }
+    guard var c = _own else { return self }
     c.queryItems = (c.queryItems ?? []) + queryItems
-    return c.url ?? self
+    return _made(c)
   }
   public mutating func append(queryItems: [URLQueryItem]) { self = appending(queryItems: queryItems) }
   public func appendingPathExtension(_ pathExtension: String) -> URL {
     if pathExtension.isEmpty { return self }
-    let p = path
+    let p = relativePath
     if p.isEmpty { return self }   // nothing to add it to
     return _withPath(p + "." + pathExtension, directory: hasDirectoryPath && p != "/")
   }
   public func deletingLastPathComponent() -> URL {
-    let p = path
+    let p = relativePath
+    if baseURL != nil && (p.isEmpty || p == ".") { return _withPath("../", directory: true) }
+    if baseURL != nil && (p == ".." || p.hasSuffix("/..")) { return _withPath(p + "/../", directory: true) }
     if p.isEmpty && !isFileURL && host != nil { return self }
     guard let slash = p.lastIndex(of: "/") else { return _withPath("./", directory: true) }
     let parent = slash == p.startIndex ? "/" : String(p[..<slash]) + "/"
@@ -309,7 +324,7 @@ public struct URL: Equatable, Hashable, Sendable {
   public func deletingPathExtension() -> URL {
     let ext = pathExtension
     if ext.isEmpty { return self }
-    return _withPath(String(path.dropLast(ext.count + 1)), directory: hasDirectoryPath)
+    return _withPath(String(relativePath.dropLast(ext.count + 1)), directory: hasDirectoryPath)
   }
   public mutating func appendPathComponent(_ component: String) { self = appendingPathComponent(component) }
   public mutating func appendPathComponent(_ component: String, isDirectory: Bool) {
@@ -331,6 +346,7 @@ public struct URL: Equatable, Hashable, Sendable {
   /// A file URL's path made standard, "//" collapsed too.
   public var standardizedFileURL: URL { return isFileURL ? _standardized(collapsingSlashes: true) : self }
   private func _standardized(collapsingSlashes: Bool) -> URL {
+    if baseURL != nil && !relativePath.hasPrefix("/") { return _url.standardized ?? self }
     var out: [Substring] = []
     var directory = hasDirectoryPath
     let parts = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
@@ -392,15 +408,18 @@ public struct URL: Equatable, Hashable, Sendable {
 
   // ---- equality --------------------------------------------------------------------------------
 
-  public static func == (lhs: URL, rhs: URL) -> Bool { return lhs.absoluteString == rhs.absoluteString }
-  public func hash(into hasher: inout Hasher) { hasher.combine(absoluteString) }
+  public static func == (lhs: URL, rhs: URL) -> Bool {
+    return lhs.relativeString == rhs.relativeString && lhs.baseURL == rhs.baseURL
+  }
+  public func hash(into hasher: inout Hasher) {
+    hasher.combine(relativeString)
+    hasher.combine(baseURL)
+  }
 
   // ---- helpers -----------------------------------------------------------------------------------
 
-  static func _absolutePath(_ path: String) -> String {
-    if path.hasPrefix("/") { return path }
-    if path.hasPrefix("~") { return _home() + String(path.dropFirst()) }
-    return currentDirectory.path + "/" + path
+  static func _expandingTilde(_ path: String) -> String {
+    return path == "~" || path.hasPrefix("~/") ? _home() + String(path.dropFirst()) : path
   }
   static func _isDirectoryOnDisk(_ path: String) -> Bool {
     var isDir: ObjCBool = false
@@ -483,11 +502,15 @@ extension URL: Codable {
   }
   public func encode(to encoder: any Encoder) throws {
     var c = encoder.container(keyedBy: CodingKeys.self)
-    try c.encode(absoluteString, forKey: .relative)
+    try c.encodeIfPresent(baseURL, forKey: .base)
+    try c.encode(relativeString, forKey: .relative)
   }
 }
 
 extension URL: CustomStringConvertible, CustomDebugStringConvertible {
-  public var description: String { return absoluteString }
-  public var debugDescription: String { return absoluteString }
+  public var description: String {
+    guard let base = baseURL else { return relativeString }
+    return "\(relativeString) -- \(base)"
+  }
+  public var debugDescription: String { return description }
 }

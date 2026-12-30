@@ -313,7 +313,7 @@ static void remove_dots(char *path) {
     }
     *out = 0;
 }
-static struct cf_url *d_CFURLCopyAbsoluteURL(const struct cf_url *url) {
+struct cf_url *d_CFURLCopyAbsoluteURL(const struct cf_url *url) {
     const struct cf_url *parent = url ? d_CFURLGetBaseURL(url) : NULL;
     if (!parent) return url ? (struct cf_url *)d_CFRetain(url) : NULL;
     struct cf_url *base = d_CFURLCopyAbsoluteURL(parent), *r = NULL;

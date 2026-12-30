@@ -570,6 +570,9 @@ __attribute__((swift_bridge("Foundation.Data")))
 - (NSData *)base64EncodedDataWithOptions:(NSDataBase64EncodingOptions)options;
 /* Deprecated since 10.9, but still there for programs that use them. */
 - (nullable id)initWithBase64Encoding:(NSString *)base64String;
+- (nullable instancetype)initWithBase64EncodedData:(NSData *)base64Data options:(NSDataBase64DecodingOptions)options;
++ (nullable id)dataWithContentsOfMappedFile:(NSString *)path __attribute__((swift_private));
+- (nullable id)initWithContentsOfMappedFile:(NSString *)path __attribute__((swift_private));
 - (NSString *)base64Encoding;
 @end
 @interface NSMutableData : NSData
@@ -625,7 +628,7 @@ __attribute__((swift_bridge("Foundation.Date")))
 typedef NSString *NSErrorDomain;
 extern NSString *const NSCocoaErrorDomain, *const NSPOSIXErrorDomain, *const NSOSStatusErrorDomain;
 extern NSErrorDomain const NSURLErrorDomain;
-extern NSString *const NSURLErrorFailingURLErrorKey, *const NSURLErrorFailingURLStringErrorKey;
+extern NSString *const NSURLErrorFailingURLErrorKey, *const NSURLErrorFailingURLStringErrorKey, *const NSURLErrorFailingURLPeerTrustErrorKey;
 extern NSString *const NSLocalizedDescriptionKey, *const NSLocalizedFailureReasonErrorKey,
     *const NSUnderlyingErrorKey, *const NSFilePathErrorKey;
 extern NSString *const NSDebugDescriptionErrorKey;
@@ -637,6 +640,11 @@ enum {
     NSFileReadUnknownError = 256, NSFileReadInapplicableStringEncodingError = 261,
     NSFileWriteUnknownError = 512, NSFileWriteNoPermissionError = 513, NSFileWriteFileExistsError = 516,
     NSFileWriteUnsupportedSchemeError = 518,
+    NSFileManagerUnmountUnknownError = 768,
+    NSFileManagerUnmountBusyError = 769,
+    NSUbiquitousFileUnavailableError = 4353,
+    NSUbiquitousFileNotUploadedDueToQuotaError = 4354,
+    NSUbiquitousFileUbiquityServerNotAvailable = 4355,
     NSExecutableNotLoadableError = 3584, NSExecutableArchitectureMismatchError = 3585, NSExecutableRuntimeMismatchError = 3586,
     NSExecutableLoadError = 3587, NSExecutableLinkError = 3588,
     NSPropertyListReadCorruptError = 3840
@@ -859,7 +867,8 @@ NS_SWIFT_NAME(ProcessInfo)
 typedef NSString *NSFileAttributeKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(FileAttributeKey);
 extern NSFileAttributeKey const NSFileSize, NSFileType, NSFileModificationDate, NSFileCreationDate,
     NSFilePosixPermissions, NSFileOwnerAccountID, NSFileGroupOwnerAccountID, NSFileOwnerAccountName,
-    NSFileGroupOwnerAccountName, NSFileImmutable, NSFileAppendOnly, NSFileReferenceCount;
+    NSFileGroupOwnerAccountName, NSFileImmutable, NSFileAppendOnly, NSFileReferenceCount, NSFileProtectionKey,
+    NSFileHFSTypeCode, NSFileHFSCreatorCode, NSFileExtensionHidden, NSFileBusy;
 /* attributesOfFileSystemForPath: */
 extern NSFileAttributeKey const NSFileSystemSize, NSFileSystemFreeSize, NSFileSystemNodes, NSFileSystemFreeNodes,
     NSFileSystemNumber, NSFileSystemFileNumber;
@@ -918,8 +927,49 @@ typedef NS_OPTIONS(NSUInteger, NSVolumeEnumerationOptions) {
 @end
 
 typedef NSString *NSURLResourceKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(URLResourceKey);
+typedef NS_ENUM(NSInteger, NSURLRelationship) { NSURLRelationshipContains, NSURLRelationshipSame, NSURLRelationshipOther } NS_SWIFT_NAME(FileManager.URLRelationship);
+typedef NS_OPTIONS(NSUInteger, NSFileManagerUnmountOptions) {
+    NSFileManagerUnmountAllPartitionsAndEjectDisk = 1UL << 0,
+    NSFileManagerUnmountWithoutUI = 1UL << 1
+} NS_SWIFT_NAME(FileManager.UnmountOptions);
+@class NSFileManager;
+NS_SWIFT_NAME(FileManagerDelegate)
+@protocol NSFileManagerDelegate <NSObject>
+@optional
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldCopyItemAtPath:(NSString *)srcPath toPath:(NSString *)dstPath;
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldCopyItemAtURL:(NSURL *)srcURL toURL:(NSURL *)dstURL;
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldProceedAfterError:(NSError *)error copyingItemAtPath:(NSString *)srcPath toPath:(NSString *)dstPath;
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldProceedAfterError:(NSError *)error copyingItemAtURL:(NSURL *)srcURL toURL:(NSURL *)dstURL;
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldMoveItemAtPath:(NSString *)srcPath toPath:(NSString *)dstPath;
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldMoveItemAtURL:(NSURL *)srcURL toURL:(NSURL *)dstURL;
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldProceedAfterError:(NSError *)error movingItemAtPath:(NSString *)srcPath toPath:(NSString *)dstPath;
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldProceedAfterError:(NSError *)error movingItemAtURL:(NSURL *)srcURL toURL:(NSURL *)dstURL;
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldLinkItemAtPath:(NSString *)srcPath toPath:(NSString *)dstPath;
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldLinkItemAtURL:(NSURL *)srcURL toURL:(NSURL *)dstURL;
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldProceedAfterError:(NSError *)error linkingItemAtPath:(NSString *)srcPath toPath:(NSString *)dstPath;
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldProceedAfterError:(NSError *)error linkingItemAtURL:(NSURL *)srcURL toURL:(NSURL *)dstURL;
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldRemoveItemAtPath:(NSString *)path;
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldRemoveItemAtURL:(NSURL *)URL;
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldProceedAfterError:(NSError *)error removingItemAtPath:(NSString *)path;
+- (BOOL)fileManager:(NSFileManager *)fileManager shouldProceedAfterError:(NSError *)error removingItemAtURL:(NSURL *)URL;
+@end
 NS_SWIFT_NAME(FileManager)
 @interface NSFileManager : NSObject
+@property (nullable, assign) id<NSFileManagerDelegate> delegate;
+- (nullable NSURL *)containerURLForSecurityApplicationGroupIdentifier:(NSString *)groupIdentifier;
+- (nullable NSURL *)homeDirectoryForUser:(NSString *)userName;
+- (BOOL)getRelationship:(NSURLRelationship *)outRelationship ofDirectoryAtURL:(NSURL *)directoryURL toItemAtURL:(NSURL *)otherURL error:(NSError **)error;
+- (BOOL)getRelationship:(NSURLRelationship *)outRelationship ofDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domainMask
+            toItemAtURL:(NSURL *)url error:(NSError **)error;
+- (void)unmountVolumeAtURL:(NSURL *)url options:(NSFileManagerUnmountOptions)mask completionHandler:(void (^)(NSError *_Nullable errorOrNil))completionHandler;
+@property (nullable, readonly, copy) id<NSObject, NSCopying> ubiquityIdentityToken;
+- (nullable NSURL *)URLForUbiquityContainerIdentifier:(nullable NSString *)containerIdentifier;
+- (BOOL)isUbiquitousItemAtURL:(NSURL *)url;
+- (BOOL)setUbiquitous:(BOOL)flag itemAtURL:(NSURL *)url destinationURL:(NSURL *)destinationURL error:(NSError **)error;
+- (BOOL)startDownloadingUbiquitousItemAtURL:(NSURL *)url error:(NSError **)error;
+- (BOOL)evictUbiquitousItemAtURL:(NSURL *)url error:(NSError **)error;
+- (nullable NSURL *)URLForPublishingUbiquitousItemAtURL:(NSURL *)url expirationDate:(NSDate *_Nullable *_Nullable)outDate error:(NSError **)error;
+- (void)getFileProviderServicesForItemAtURL:(NSURL *)url completionHandler:(void (^)(NSDictionary<NSString *, id> *_Nullable services, NSError *_Nullable error))completionHandler;
 - (nullable NSDirectoryEnumerator<NSString *> *)enumeratorAtPath:(NSString *)path;
 - (nullable NSDirectoryEnumerator<NSURL *> *)enumeratorAtURL:(NSURL *)url
                                   includingPropertiesForKeys:(nullable NSArray<NSURLResourceKey> *)keys
@@ -1063,6 +1113,9 @@ extern NSLocaleKey const NSLocaleQuotationEndDelimiterKey;
 extern NSLocaleKey const NSLocaleAlternateQuotationBeginDelimiterKey;
 extern NSLocaleKey const NSLocaleAlternateQuotationEndDelimiterKey;
 
+extern NSString *const NSURLFileScheme;
+extern NSString *const NSFileProtectionNone, *const NSFileProtectionComplete, *const NSFileProtectionCompleteUnlessOpen,
+    *const NSFileProtectionCompleteUntilFirstUserAuthentication, *const NSFileProtectionCompleteWhenUserInactive;
 @class NSURL;
 typedef NS_OPTIONS(NSUInteger, NSURLBookmarkCreationOptions) {
     NSURLBookmarkCreationMinimalBookmark = 1UL << 9,
@@ -1087,6 +1140,24 @@ __attribute__((swift_bridge("Foundation.URL")))
 - (nullable instancetype)initWithString:(NSString *)string;
 - (nullable instancetype)initWithString:(NSString *)string encodingInvalidCharacters:(BOOL)encodingInvalidCharacters;
 - (instancetype)initFileURLWithPath:(NSString *)path;
+- (nullable instancetype)initWithScheme:(NSString *)scheme host:(nullable NSString *)host path:(NSString *)path __attribute__((swift_private));
++ (NSURL *)fileURLWithPath:(NSString *)path relativeToURL:(nullable NSURL *)baseURL;
++ (NSURL *)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir relativeToURL:(nullable NSURL *)baseURL;
+- (instancetype)initFileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir;
+- (instancetype)initFileURLWithPath:(NSString *)path relativeToURL:(nullable NSURL *)baseURL;
+- (instancetype)initFileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir relativeToURL:(nullable NSURL *)baseURL;
++ (NSURL *)URLWithDataRepresentation:(NSData *)data relativeToURL:(nullable NSURL *)baseURL;
++ (NSURL *)absoluteURLWithDataRepresentation:(NSData *)data relativeToURL:(nullable NSURL *)baseURL;
+- (instancetype)initWithDataRepresentation:(NSData *)data relativeToURL:(nullable NSURL *)baseURL;
+- (instancetype)initAbsoluteURLWithDataRepresentation:(NSData *)data relativeToURL:(nullable NSURL *)baseURL;
+@property (readonly, copy) NSData *dataRepresentation;
+@property (nullable, readonly, copy) NSURL *baseURL NS_SWIFT_NAME(baseURL);
+@property (nullable, readonly, copy) NSURL *absoluteURL NS_SWIFT_NAME(absoluteURL);
+@property (nullable, readonly, copy) NSURL *standardizedURL;
+@property (nullable, readonly, copy) NSString *relativePath;
+@property (nullable, readonly, copy) NSString *resourceSpecifier;
+@property (nullable, readonly, copy) NSString *parameterString;
+@property (readonly) BOOL hasDirectoryPath;
 @property (readonly, copy) NSString *relativeString;
 @property (nullable, readonly, copy) NSString *absoluteString;
 @property (nullable, readonly, copy) NSString *scheme;
@@ -1125,6 +1196,7 @@ __attribute__((swift_bridge("Foundation.URL")))
                                       relativeToURL:(nullable NSURL *)relativeURL
                                 bookmarkDataIsStale:(nullable BOOL *)isStale error:(NSError **)error;
 + (nullable NSData *)bookmarkDataWithContentsOfURL:(NSURL *)bookmarkFileURL error:(NSError **)error;
++ (nullable NSDictionary<NSString *, id> *)resourceValuesForKeys:(NSArray<NSString *> *)keys fromBookmarkData:(NSData *)bookmarkData;
 + (BOOL)writeBookmarkData:(NSData *)bookmarkData toURL:(NSURL *)bookmarkFileURL options:(NSUInteger)options error:(NSError **)error;
 - (BOOL)setResourceValue:(nullable id)value forKey:(NSString *)key error:(NSError **)error;
 - (BOOL)setResourceValues:(NSDictionary<NSString *, id> *)keyedValues error:(NSError **)error;
@@ -1242,6 +1314,7 @@ NS_SWIFT_NAME(Bundle)
 - (nullable NSArray<NSURL *> *)URLsForResourcesWithExtension:(nullable NSString *)ext subdirectory:(nullable NSString *)subpath localization:(nullable NSString *)localizationName
     NS_SWIFT_NAME(urls(forResourcesWithExtension:subdirectory:localization:));
 - (NSString *)localizedStringForKey:(NSString *)key value:(nullable NSString *)value table:(nullable NSString *)tableName;
+- (NSString *)localizedStringForKey:(NSString *)key value:(nullable NSString *)value table:(nullable NSString *)tableName localizations:(NSArray<NSString *> *)localizations;
 + (nullable NSString *)pathForResource:(nullable NSString *)name ofType:(nullable NSString *)ext inDirectory:(NSString *)bundlePath;
 + (NSArray<NSString *> *)pathsForResourcesOfType:(nullable NSString *)ext inDirectory:(NSString *)bundlePath;
 + (nullable NSURL *)URLForResource:(nullable NSString *)name withExtension:(nullable NSString *)ext subdirectory:(nullable NSString *)subpath inBundleWithURL:(NSURL *)bundleURL;
@@ -2073,7 +2146,8 @@ OBJC_ROOT_CLASS
 extern NSString *const NSProgressFileOperationKindKey, *const NSProgressFileURLKey, *const NSProgressFileTotalCountKey,
     *const NSProgressFileCompletedCountKey, *const NSProgressThroughputKey, *const NSProgressEstimatedTimeRemainingKey;
 extern NSString *const NSProgressFileOperationKindDownloading, *const NSProgressFileOperationKindDecompressingAfterDownloading,
-    *const NSProgressFileOperationKindReceiving, *const NSProgressFileOperationKindCopying;
+    *const NSProgressFileOperationKindReceiving, *const NSProgressFileOperationKindCopying,
+    *const NSProgressFileOperationKindUploading, *const NSProgressFileOperationKindDuplicating;
 typedef void (^NSProgressUnpublishingHandler)(void);
 @class NSProgress;
 typedef NSProgressUnpublishingHandler _Nullable (^NSProgressPublishingHandler)(NSProgress *progress);
@@ -2088,6 +2162,7 @@ typedef NSProgressUnpublishingHandler _Nullable (^NSProgressPublishingHandler)(N
 - (void)addChild:(NSProgress *)child withPendingUnitCount:(int64_t)inUnitCount;
 - (void)becomeCurrentWithPendingUnitCount:(int64_t)unitCount;
 - (void)resignCurrent;
+- (void)performAsCurrentWithPendingUnitCount:(int64_t)unitCount usingBlock:(void (NS_NOESCAPE ^)(void))work;
 @property int64_t totalUnitCount;
 @property int64_t completedUnitCount;
 @property (readonly) double fractionCompleted;
@@ -3214,4 +3289,12 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #import <Foundation/NSUserNotification.h>
 #import <Foundation/NSStringEncodings.h>
 #import <Foundation/NSDateInterval.h>
+#import <Foundation/NSFileWrapper.h>
+
+#pragma clang assume_nonnull begin
+extern NSNotificationName const NSUbiquityIdentityDidChangeNotification;
+NSString *_Null_unspecified NSFileTypeForHFSTypeCode(OSType hfsFileTypeCode);
+OSType NSHFSTypeCodeFromFileType(NSString *_Null_unspecified fileTypeString);
+NSString *_Null_unspecified NSHFSTypeOfFile(NSString *_Null_unspecified fullFilePath);
+#pragma clang assume_nonnull end
 #endif

@@ -213,8 +213,9 @@ static BOOL is_plain(id o) {
     } else if ([object isKindOfClass:[NSDate class]]) {
         dict[@"NS.time"] = @([object timeIntervalSinceReferenceDate]);
     } else if ([object isKindOfClass:[NSURL class]]) {
-        dict[@"NS.base"] = uid(0);
-        dict[@"NS.relative"] = uid([self _bn_encode:[object absoluteString]]);
+        NSURL *base = [object baseURL];
+        dict[@"NS.base"] = uid(base ? [self _bn_encode:base] : 0);
+        dict[@"NS.relative"] = uid([self _bn_encode:[object relativeString]]);
     } else if ([object respondsToSelector:@selector(encodeWithCoder:)]) {
         [object encodeWithCoder:self];
     } else {

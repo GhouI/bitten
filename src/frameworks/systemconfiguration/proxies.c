@@ -203,10 +203,14 @@ static bool matches(const char *pattern, const char *host) {
 
 struct cf_url;
 const struct cf_string *d_CFURLGetString(const struct cf_url *url);
+struct cf_url *d_CFURLCopyAbsoluteURL(const struct cf_url *url);
 static struct cf_array *d_CFNetworkCopyProxiesForURL(const struct cf_url *url, const struct cf_dict *set) {
     char text[1024] = "", host[256] = "";
-    const struct cf_string *s = url ? CF_STR(d_CFURLGetString(url)) : NULL;
-    if (s) d_CFStringGetCString(s, text, sizeof text, CF_UTF8);
+    struct cf_url *absolute = d_CFURLCopyAbsoluteURL(url);
+    if (absolute) {
+        d_CFStringGetCString(CF_STR(d_CFURLGetString(absolute)), text, sizeof text, CF_UTF8);
+        d_CFRelease(absolute);
+    }
     char *after = strstr(text, "://");
     if (after) {
         char *start = after + 3, *at = strpbrk(start, "@/");

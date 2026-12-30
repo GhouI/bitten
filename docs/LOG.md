@@ -9486,6 +9486,17 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   dates found in text by `NSDataDetector` and `+dateWithNaturalLanguageString:`; more
   of `NSDateComponentsFormatter`; the notifications of a new day and of a clock that
   was set.
+- URLs keep what they are relative to, in Objective-C, Swift, archives and property
+  lists, and what is made of them keeps it too. A file URL asks the disk whether it
+  names a directory, unless it is told. A Swift property list now holds a URL as a
+  Mac's does, not as a string.
+- Files: `NSFileWrapper`; a file manager's delegate, relationships, unmounting, type
+  and creator codes; copies keep the date of the last change; app group folders,
+  made for a program that is entitled to them. `NSProgress` can be current, and takes
+  in what is made meanwhile.
+- Known: there is no iCloud and no file provider, so a file manager answers as it
+  does for a user who is signed in to none. `NSFileWrapper`'s serialized form is our
+  own, since Apple's is not described; it refuses data made on a Mac.
 - Known: dates in text are read in English only. Which encoding some data is in is
   judged by rules of our own, so short or mixed text can be judged otherwise than on
   a Mac.

@@ -110,7 +110,7 @@ static void new_day(void) {
     NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:6];
     while (!told && limit.timeIntervalSinceNow > 0)
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]];
-    CHECK(told == 1 && time(NULL) >= now + 2);
+    CHECK(told == 1 && [NSDate date].timeIntervalSince1970 >= now + 2);
     [NSNotificationCenter.defaultCenter removeObserver:token];
     NSTimeZone.defaultTimeZone = before;
 }

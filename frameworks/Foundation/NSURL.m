@@ -11,6 +11,8 @@
 
 extern uint32_t dyld_get_program_sdk_version(void);
 
+NSString *const NSURLFileScheme = @"file";
+
 /* Components of a parsed URL (strong references: the pieces are fresh
  * substrings that nothing else keeps alive). */
 @interface BNURLParts : NSObject {
@@ -107,23 +109,25 @@ static BNURLParts *parse(NSString *url) {
     return p;
 }
 
+/* RFC 3986, 5.2.4. A path with no root keeps the ".." it cannot resolve. */
 static NSString *remove_dot_segments(NSString *path) {
     NSMutableArray<NSString *> *out = [NSMutableArray array];
     NSArray<NSString *> *parts = [path componentsSeparatedByString:@"/"];
+    BOOL rooted = [path hasPrefix:@"/"];
     for (NSUInteger i = 0; i < parts.count; i++) {
         NSString *p = parts[i];
-        BOOL last = i + 1 == parts.count;
-        if ([p isEqualToString:@"."]) {
-            if (last) [out addObject:@""];
-        } else if ([p isEqualToString:@".."]) {
-            if (out.count > 1) [out removeLastObject];
-            if (last) [out addObject:@""];
-        } else {
+        BOOL last = i + 1 == parts.count, up = [p isEqualToString:@".."];
+        if (up && !rooted && (!out.count || [out.lastObject isEqualToString:@".."])) up = NO;
+        if (up) {
+            if (out.count > rooted) [out removeLastObject];
+        } else if (![p isEqualToString:@"."]) {
             [out addObject:p];
+            continue;
         }
+        if (last) [out addObject:@""];
     }
     NSString *joined = [out componentsJoinedByString:@"/"];
-    return [path hasPrefix:@"/"] && ![joined hasPrefix:@"/"] ? [@"/" stringByAppendingString:joined] : joined;
+    return rooted && ![joined hasPrefix:@"/"] ? [@"/" stringByAppendingString:joined] : joined;
 }
 
 static BOOL has_scheme(NSString *s) {
@@ -136,50 +140,72 @@ static BOOL has_scheme(NSString *s) {
     return NO;
 }
 
-/* RFC 3986 section 5.2: resolve a reference against an absolute base URL. */
-static NSString *resolve_reference(NSString *ref, NSString *base) {
-    if (!base.length || has_scheme(ref)) return ref;
-    NSRange hash = [base rangeOfString:@"#"];
-    if (hash.location != NSNotFound) base = [base substringToIndex:hash.location];
-    if (!ref.length) return base;
-    if ([ref hasPrefix:@"#"]) return [base stringByAppendingString:ref];
-    NSRange q = [base rangeOfString:@"?"];
-    NSString *noQuery = q.location == NSNotFound ? base : [base substringToIndex:q.location];
-    if ([ref hasPrefix:@"?"]) return [noQuery stringByAppendingString:ref];
-    NSRange colon = [noQuery rangeOfString:@":"];
-    NSString *scheme = [noQuery substringToIndex:colon.location + 1], *rest = [noQuery substringFromIndex:colon.location + 1];
-    if ([ref hasPrefix:@"//"]) return [scheme stringByAppendingString:ref];
-    NSString *authority = @"", *path = rest;
-    if ([rest hasPrefix:@"//"]) {
-        NSRange slash = [rest rangeOfString:@"/" options:0 range:NSMakeRange(2, rest.length - 2)];
-        authority = slash.location == NSNotFound ? rest : [rest substringToIndex:slash.location];
-        path = slash.location == NSNotFound ? @"" : [rest substringFromIndex:slash.location];
-    }
-    NSString *tail = @"", *refPath = ref;
-    NSRange cut = [ref rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"?#"]];
-    if (cut.location != NSNotFound) {
-        tail = [ref substringFromIndex:cut.location];
-        refPath = [ref substringToIndex:cut.location];
-    }
-    if (![refPath hasPrefix:@"/"]) {
-        NSRange last = [path rangeOfString:@"/" options:NSBackwardsSearch];
-        NSString *dir = last.location == NSNotFound ? (authority.length ? @"/" : @"") : [path substringToIndex:last.location + 1];
-        refPath = [dir stringByAppendingString:refPath];
-    }
-    return [NSString stringWithFormat:@"%@%@%@%@", scheme, authority, remove_dot_segments(refPath), tail];
+static NSURL *make(NSString *string, NSURL *base) {
+    return (__bridge_transfer id)CFURLCreateWithString(NULL, (__bridge CFStringRef)string, (__bridge CFURLRef)base);
 }
 
+/* A URL's own string, which its base completes, cut before and after its path. */
+struct pieces { NSString *head, *path, *tail; };
+static struct pieces pieces_of(NSURL *url) {
+    NSString *s = url.relativeString;
+    NSUInteger from = has_scheme(s) ? NSMaxRange([s rangeOfString:@":"]) : 0;
+    NSRange tail = [s rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"?#"]];
+    NSUInteger end = tail.location == NSNotFound ? s.length : tail.location;
+    if (end - from >= 2 && [[s substringWithRange:NSMakeRange(from, 2)] isEqualToString:@"//"]) {
+        NSRange slash = [s rangeOfString:@"/" options:0 range:NSMakeRange(from + 2, end - from - 2)];
+        from = slash.location == NSNotFound ? end : slash.location;
+    }
+    return (struct pieces){[s substringToIndex:from], [s substringWithRange:NSMakeRange(from, end - from)], [s substringFromIndex:end]};
+}
+static BOOL is_directory_path(NSURL *url) { return [pieces_of(url).path hasSuffix:@"/"]; }
+/* In a path with neither scheme nor root before it, a ":" would end a scheme. */
+static NSString *encoded(NSString *path, BOOL alone) {
+    NSString *e = percent_encode_path(path);
+    return alone ? [e stringByReplacingOccurrencesOfString:@":" withString:@"%3A"] : e;
+}
+static NSURL *with_encoded_path(NSURL *url, NSString *path) {
+    struct pieces p = pieces_of(url);
+    return make([NSString stringWithFormat:@"%@%@%@", p.head, path, p.tail], url.baseURL);
+}
 static NSURL *with_path(NSURL *url, NSString *path) {
-    NSString *s = url.absoluteString, *tail = @"";
-    NSRange cut = [s rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"?#"]];
-    if (cut.location != NSNotFound) tail = [s substringFromIndex:cut.location];
-    if (url.isFileURL) return [NSURL URLWithString:[[@"file://" stringByAppendingString:percent_encode_path(path)] stringByAppendingString:tail]];
-    NSString *head = [s substringToIndex:cut.location == NSNotFound ? s.length : cut.location];
-    NSRange start = [head rangeOfString:@"://"];
-    NSUInteger from = start.location == NSNotFound ? [head rangeOfString:@":"].location + 1 : start.location + 3;
-    NSRange slash = [head rangeOfString:@"/" options:0 range:NSMakeRange(from, head.length - from)];
-    NSString *prefix = slash.location == NSNotFound ? head : [head substringToIndex:slash.location];
-    return [NSURL URLWithString:[NSString stringWithFormat:@"%@%@%@", prefix, percent_encode_path(path), tail]];
+    return with_encoded_path(url, encoded(path, !pieces_of(url).head.length && ![path hasPrefix:@"/"]));
+}
+static BOOL directory_at(NSString *path) {
+    struct stat st;
+    return path.length && stat(path.fileSystemRepresentation, &st) == 0 && S_ISDIR(st.st_mode);
+}
+/* A relative path is kept as it is, with the directory it starts from as the base. */
+enum { LOOK = -1 }; /* the disk tells whether it is a directory */
+static NSURL *file_url(NSString *path, int directory, NSURL *base) {
+    BOOL rooted = [path hasPrefix:@"/"];
+    if (rooted) base = nil;
+    else if (!base) base = file_url([NSFileManager defaultManager].currentDirectoryPath ?: @"/", YES, nil);
+    if (!path.length) path = @"./";
+    if (directory == LOOK && ![path hasSuffix:@"/"])
+        directory = directory_at(rooted ? path : base.isFileURL ? [base.path stringByAppendingPathComponent:path] : nil);
+    NSString *s = encoded(path, !rooted);
+    if (rooted) s = [@"file://" stringByAppendingString:s];
+    if (directory && ![s hasSuffix:@"/"]) s = [s stringByAppendingString:@"/"];
+    return make(s, base);
+}
+/* Programs built with macOS 14's SDK or later get characters no URL may hold
+ * percent-encoded; for older ones they make the string invalid. */
+static BOOL encodes_invalid(void) { return dyld_get_program_sdk_version() >= 0x000e0000; }
+/* The string as a URL may hold it; nil when it is invalid. */
+static NSString *checked(NSString *string, BOOL encode) {
+    const char *u = string.UTF8String;
+    NSMutableString *out = nil;
+    for (const char *c = u; c && *c; c++) {
+        unsigned char b = *c;
+        if (!encode) {
+            if (b <= ' ') return nil;
+            continue;
+        }
+        BOOL invalid = b <= ' ' || b > '~' || strchr("\"<>\\^`{|}", b) || (b == '%' && !(isxdigit((unsigned char)c[1]) && isxdigit((unsigned char)c[2])));
+        if (invalid && !out) out = [[NSMutableString alloc] initWithBytes:u length:c - u encoding:NSASCIIStringEncoding];
+        if (out) [out appendFormat:invalid ? @"%%%02X" : @"%c", b];
+    }
+    return out ?: string;
 }
 
 @implementation NSURL (Foundation)
@@ -187,21 +213,52 @@ static NSURL *with_path(NSURL *url, NSString *path) {
     return [[self alloc] initWithString:string relativeToURL:base];
 }
 - (instancetype)initWithString:(NSString *)string relativeToURL:(NSURL *)base {
-    if (!string) return nil;
     if (!base) return [self initWithString:string];
-    for (const char *c = string.UTF8String; c && *c; c++)
-        if ((unsigned char)*c <= ' ') return nil;
-    return [self initWithString:resolve_reference(string, base.absoluteString)];
+    NSString *s = checked(string, encodes_invalid());
+    return s ? (id)make(s, base) : nil;
+}
+/* "https", "example.com", "/index.html"; "file", nil, "/tmp/a". */
+- (instancetype)initWithScheme:(NSString *)scheme host:(NSString *)host path:(NSString *)path {
+    return (id)make([NSString stringWithFormat:@"%@://%@%@", scheme, host ?: @"", percent_encode_path(path)], nil);
+}
++ (NSURL *)URLWithDataRepresentation:(NSData *)data relativeToURL:(NSURL *)base {
+    return [[self alloc] initWithDataRepresentation:data relativeToURL:base];
+}
++ (NSURL *)absoluteURLWithDataRepresentation:(NSData *)data relativeToURL:(NSURL *)base {
+    return [[self alloc] initAbsoluteURLWithDataRepresentation:data relativeToURL:base];
+}
+- (instancetype)initWithDataRepresentation:(NSData *)data relativeToURL:(NSURL *)base {
+    NSString *s = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+    return s ? (id)make(s, base) : nil;
+}
+- (instancetype)initAbsoluteURLWithDataRepresentation:(NSData *)data relativeToURL:(NSURL *)base {
+    return (id)[self initWithDataRepresentation:data relativeToURL:base].absoluteURL;
+}
+- (NSData *)dataRepresentation { return [self.relativeString dataUsingEncoding:NSUTF8StringEncoding]; }
++ (NSURL *)fileURLWithPath:(NSString *)path relativeToURL:(NSURL *)base {
+    return [[self alloc] initFileURLWithPath:path relativeToURL:base];
+}
++ (NSURL *)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDirectory relativeToURL:(NSURL *)base {
+    return [[self alloc] initFileURLWithPath:path isDirectory:isDirectory relativeToURL:base];
+}
+- (instancetype)initFileURLWithPath:(NSString *)path relativeToURL:(NSURL *)base {
+    if (!path) BNRaise("NSInvalidArgumentException", "-[NSURL initFileURLWithPath:relativeToURL:]: nil string parameter");
+    return (id)file_url(path, LOOK, base);
+}
+- (instancetype)initFileURLWithPath:(NSString *)path isDirectory:(BOOL)isDirectory relativeToURL:(NSURL *)base {
+    if (!path) BNRaise("NSInvalidArgumentException", "-[NSURL initFileURLWithPath:isDirectory:relativeToURL:]: nil string parameter");
+    return (id)file_url(path, isDirectory, base);
+}
+- (instancetype)initFileURLWithPath:(NSString *)path isDirectory:(BOOL)isDirectory {
+    if (!path) BNRaise("NSInvalidArgumentException", "-[NSURL initFileURLWithPath:isDirectory:]: nil string parameter");
+    return (id)file_url(path, isDirectory, nil);
 }
 + (instancetype)fileURLWithFileSystemRepresentation:(const char *)path isDirectory:(BOOL)isDir relativeToURL:(NSURL *)base {
     return [[self alloc] initFileURLWithFileSystemRepresentation:path isDirectory:isDir relativeToURL:base];
 }
 - (instancetype)initFileURLWithFileSystemRepresentation:(const char *)path isDirectory:(BOOL)isDir relativeToURL:(NSURL *)base {
     NSString *p = path ? [NSString stringWithUTF8String:path] : nil;
-    if (!p) return nil;
-    if (![p hasPrefix:@"/"] && base.isFileURL) p = [base.path stringByAppendingPathComponent:p];
-    if (isDir && ![p hasSuffix:@"/"]) p = [p stringByAppendingString:@"/"];
-    return [self initFileURLWithPath:p];
+    return p ? (id)file_url(p, isDir, base) : nil;
 }
 - (const char *)fileSystemRepresentation {
     if (!self.isFileURL) return NULL;
@@ -216,26 +273,36 @@ static NSURL *with_path(NSURL *url, NSString *path) {
     return YES;
 }
 - (NSURL *)URLByAppendingPathComponent:(NSString *)component isDirectory:(BOOL)isDirectory {
-    NSURL *url = [self URLByAppendingPathComponent:component];
-    if (!isDirectory || [url.absoluteString hasSuffix:@"/"]) return url;
-    return with_path(url, [url.path stringByAppendingString:@"/"]);
+    struct pieces p = pieces_of(self);
+    BOOL joined = [p.path hasSuffix:@"/"] || [component hasPrefix:@"/"] || !(p.head.length || p.path.length);
+    NSString *path = [NSString stringWithFormat:@"%@%@%@", p.path, joined ? @"" : @"/", encoded(component, !(p.head.length || p.path.length))];
+    if (isDirectory && ![path hasSuffix:@"/"]) path = [path stringByAppendingString:@"/"];
+    return with_encoded_path(self, path);
+}
+/* The disk tells whether a file URL now names a directory. */
+- (NSURL *)URLByAppendingPathComponent:(NSString *)component {
+    NSURL *url = [self URLByAppendingPathComponent:component isDirectory:NO];
+    return url.isFileURL && !is_directory_path(url) && directory_at(url.path) ? [self URLByAppendingPathComponent:component isDirectory:YES] : url;
 }
 - (NSURL *)URLByAppendingPathExtension:(NSString *)extension {
-    NSString *p = self.path;
+    NSString *p = self.relativePath;
     if (!p.length || [p isEqualToString:@"/"]) return self;
-    NSString *dir = [self.absoluteString hasSuffix:@"/"] ? @"/" : @"";
-    return with_path(self, [[p stringByAppendingPathExtension:extension] stringByAppendingString:dir]);
+    return with_path(self, [[p stringByAppendingPathExtension:extension] stringByAppendingString:is_directory_path(self) ? @"/" : @""]);
 }
 - (NSURL *)URLByDeletingPathExtension {
-    NSString *p = self.path;
-    if (!p.length) return self;
-    NSString *dir = [self.absoluteString hasSuffix:@"/"] && p.length > 1 ? @"/" : @"";
-    return with_path(self, [p.stringByDeletingPathExtension stringByAppendingString:dir]);
+    NSString *p = self.relativePath;
+    if (!p.length || !p.pathExtension.length) return self;
+    return with_path(self, [p.stringByDeletingPathExtension stringByAppendingString:is_directory_path(self) ? @"/" : @""]);
+}
+- (NSURL *)standardizedURL {
+    struct pieces p = pieces_of(self);
+    if (has_scheme(p.head) && ![p.head containsString:@"//"] && ![p.path hasPrefix:@"/"]) return nil; /* mailto:somebody */
+    return with_encoded_path(self, remove_dot_segments(p.path));
 }
 - (NSURL *)URLByStandardizingPath {
     if (!self.isFileURL) return self;
     NSString *dir = [self.absoluteString hasSuffix:@"/"] && self.path.length > 1 ? @"/" : @"";
-    return with_path(self, [self.path.stringByStandardizingPath stringByAppendingString:dir]);
+    return with_path(self.absoluteURL, [self.path.stringByStandardizingPath stringByAppendingString:dir]);
 }
 - (NSURL *)URLByResolvingSymlinksInPath {
     if (!self.isFileURL) return self;
@@ -244,7 +311,7 @@ static NSURL *with_path(NSURL *url, NSString *path) {
     NSString *p = [NSString stringWithUTF8String:resolved];
     if ([p hasPrefix:@"/private/"] && ![self.path hasPrefix:@"/private/"]) p = [p substringFromIndex:8];
     NSString *dir = [self.absoluteString hasSuffix:@"/"] && p.length > 1 ? @"/" : @"";
-    return with_path(self, [p stringByAppendingString:dir]);
+    return with_path(self.absoluteURL, [p stringByAppendingString:dir]);
 }
 + (instancetype)URLWithString:(NSString *)string { return [[self alloc] initWithString:string]; }
 + (instancetype)URLWithString:(NSString *)string encodingInvalidCharacters:(BOOL)encode {
@@ -252,52 +319,42 @@ static NSURL *with_path(NSURL *url, NSString *path) {
 }
 + (instancetype)fileURLWithPath:(NSString *)path { return [[self alloc] initFileURLWithPath:path]; }
 + (instancetype)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDirectory {
-    if (isDirectory && ![path hasSuffix:@"/"]) path = [path stringByAppendingString:@"/"];
-    return [[self alloc] initFileURLWithPath:path];
+    return [[self alloc] initFileURLWithPath:path isDirectory:isDirectory];
 }
-/* Programs built with macOS 14's SDK or later get characters no URL may hold
- * percent-encoded; for older ones they make the string invalid. */
-- (instancetype)initWithString:(NSString *)string {
-    return [self initWithString:string encodingInvalidCharacters:dyld_get_program_sdk_version() >= 0x000e0000];
-}
+- (instancetype)initWithString:(NSString *)string { return [self initWithString:string encodingInvalidCharacters:encodes_invalid()]; }
 - (instancetype)initWithString:(NSString *)string encodingInvalidCharacters:(BOOL)encode {
-    if (!string.length) return nil;
-    /* spaces and control characters make a string invalid as a URL */
-    const char *u = string.UTF8String;
-    NSMutableString *encoded = nil;
-    if (encode) {
-        for (const char *c = u; c && *c; c++) {
-            unsigned char b = *c;
-            BOOL invalid = b <= ' ' || b > '~' || strchr("\"<>\\^`{|}", b) || (b == '%' && !(isxdigit((unsigned char)c[1]) && isxdigit((unsigned char)c[2])));
-            if (invalid && !encoded) encoded = [[NSMutableString alloc] initWithBytes:u length:c - u encoding:NSASCIIStringEncoding];
-            if (encoded) [encoded appendFormat:invalid ? @"%%%02X" : @"%c", b];
-        }
-    } else {
-        for (const char *c = u; c && *c; c++)
-            if ((unsigned char)*c <= ' ') return nil;
-    }
-    return (__bridge_transfer id)CFURLCreateWithString(NULL, (__bridge CFStringRef)(encoded ?: string), NULL);
+    NSString *s = string.length ? checked(string, encode) : nil;
+    return s ? (id)make(s, nil) : nil;
 }
 - (instancetype)initFileURLWithPath:(NSString *)path {
     if (!path) BNRaise("NSInvalidArgumentException", "-[NSURL initFileURLWithPath:]: nil string parameter");
-    if (![path hasPrefix:@"/"]) {
-        NSString *cwd = [NSFileManager defaultManager].currentDirectoryPath ?: @"/";
-        path = [cwd stringByAppendingPathComponent:path];
-    }
-    NSString *s = [@"file://" stringByAppendingString:percent_encode_path(path)];
-    return (__bridge_transfer id)CFURLCreateWithString(NULL, (__bridge CFStringRef)s, NULL);
+    return (id)file_url(path, LOOK, nil);
 }
-- (NSString *)absoluteString { return (__bridge NSString *)CFURLGetString((__bridge CFURLRef)self); }
+- (NSURL *)baseURL { return (__bridge NSURL *)CFURLGetBaseURL((__bridge CFURLRef)self); }
+- (NSURL *)absoluteURL { return self.baseURL ? (__bridge_transfer NSURL *)CFURLCopyAbsoluteURL((__bridge CFURLRef)self) : self; }
+- (NSString *)absoluteString { return self.absoluteURL.relativeString; }
+- (NSString *)relativeString { return (__bridge NSString *)CFURLGetString((__bridge CFURLRef)self); }
+/* Everything after the scheme; only the path of a URL that names no host. */
+- (NSString *)resourceSpecifier {
+    NSString *s = self.relativeString;
+    if (!has_scheme(s)) return s;
+    s = [s substringFromIndex:NSMaxRange([s rangeOfString:@":"])];
+    return [s hasPrefix:@"///"] ? [s substringFromIndex:2] : s;
+}
+/* Always nil since macOS 10.15: ";..." belongs to the path. */
+- (NSString *)parameterString { return nil; }
 - (NSString *)scheme { return parse(self.absoluteString)->scheme; }
 - (NSString *)host { return parse(self.absoluteString)->host; }
 - (NSNumber *)port { BNURLParts *p = parse(self.absoluteString); return p->port >= 0 ? @(p->port) : nil; }
-- (NSString *)query { return parse(self.absoluteString)->query; }
-- (NSString *)fragment { return parse(self.absoluteString)->fragment; }
-- (NSString *)path {
-    NSString *path = parse(self.absoluteString)->path;
+- (NSString *)query { return parse(self.relativeString)->query; }
+- (NSString *)fragment { return parse(self.relativeString)->fragment; }
+static NSString *path_in(NSString *string) {
+    NSString *path = parse(string)->path;
     while (path.length > 1 && [path hasSuffix:@"/"]) path = [path substringToIndex:path.length - 1];
     return path;
 }
+- (NSString *)path { return path_in(self.absoluteString); }
+- (NSString *)relativePath { return path_in(self.relativeString); }
 - (NSString *)user { NSString *u = parse(self.absoluteString)->user; return u ? percent_decode(u) : nil; }
 - (NSString *)password { return parse(self.absoluteString)->password; }
 - (BOOL)isFileURL { return [self.scheme caseInsensitiveCompare:@"file"] == NSOrderedSame; }
@@ -333,6 +390,11 @@ static NSString *const kBookmarkPrefix = @"bitten-bookmark:";
     return [[self alloc] initByResolvingBookmarkData:data options:options relativeToURL:relativeURL
                                  bookmarkDataIsStale:isStale error:error];
 }
+/* A bookmark holds where its file is and no values of it, so they are read there. */
++ (NSDictionary<NSString *, id> *)resourceValuesForKeys:(NSArray<NSString *> *)keys fromBookmarkData:(NSData *)data {
+    NSURL *url = [self URLByResolvingBookmarkData:data options:NSURLBookmarkResolutionWithoutUI relativeToURL:nil bookmarkDataIsStale:NULL error:NULL];
+    return [url resourceValuesForKeys:keys error:NULL];
+}
 /* Bookmark files hold a bookmark's data. Finder's own are unknown here, and a
  * symbolic link counts as one. */
 + (BOOL)writeBookmarkData:(NSData *)data toURL:(NSURL *)url options:(NSUInteger)options error:(NSError **)error {
@@ -364,33 +426,26 @@ static NSString *const kBookmarkPrefix = @"bitten-bookmark:";
 - (NSString *)lastPathComponent { return self.path.lastPathComponent; }
 - (NSString *)pathExtension { return self.path.pathExtension; }
 - (NSArray<NSString *> *)pathComponents { return self.path.pathComponents; }
-- (NSURL *)URLByAppendingPathComponent:(NSString *)component {
-    NSString *s = self.absoluteString, *tail = @"";
-    NSRange cut = [s rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"?#"]];
-    if (cut.location != NSNotFound) {
-        tail = [s substringFromIndex:cut.location];
-        s = [s substringToIndex:cut.location];
-    }
-    if (![s hasSuffix:@"/"]) s = [s stringByAppendingString:@"/"];
-    return [NSURL URLWithString:[[s stringByAppendingString:percent_encode_path(component)] stringByAppendingString:tail]];
-}
 - (NSURL *)URLByDeletingLastPathComponent {
-    NSString *s = self.absoluteString;
-    NSRange cut = [s rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"?#"]];
-    if (cut.location != NSNotFound) s = [s substringToIndex:cut.location];
-    while (s.length > 1 && [s hasSuffix:@"/"]) s = [s substringToIndex:s.length - 1];
-    NSRange slash = [s rangeOfString:@"/" options:NSBackwardsSearch];
-    NSRange authority = [s rangeOfString:@"://"];
-    if (slash.location == NSNotFound || (authority.location != NSNotFound && slash.location < authority.location + 3)) return self;
-    return [NSURL URLWithString:[s substringToIndex:slash.location + 1]];
+    struct pieces p = pieces_of(self);
+    NSString *path = p.path;
+    while ([path hasSuffix:@"/"] || [path isEqualToString:@"."] || [path hasSuffix:@"/."]) path = [path substringToIndex:path.length - 1];
+    if (!path.length && (p.head.length || [p.path hasPrefix:@"/"])) return self; /* at the root */
+    NSRange slash = [path rangeOfString:@"/" options:NSBackwardsSearch];
+    NSString *last = slash.location == NSNotFound ? path : [path substringFromIndex:slash.location + 1];
+    if (!path.length) path = @"../";
+    else if ([last isEqualToString:@".."]) path = [path stringByAppendingString:@"/../"];
+    else path = slash.location == NSNotFound ? @"./" : [path substringToIndex:slash.location + 1];
+    return make([p.head stringByAppendingString:path], self.baseURL);
 }
 - (id)copyWithZone:(NSZone *)zone { return self; }
-- (NSString *)description { return self.absoluteString; }
+- (NSString *)description {
+    return self.baseURL ? [NSString stringWithFormat:@"%@ -- %@", self.relativeString, self.baseURL] : self.relativeString;
+}
 + (NSURL *)fileURLWithPathComponents:(NSArray<NSString *> *)parts {
     return parts.count ? [NSURL fileURLWithPath:[NSString pathWithComponents:parts]] : nil;
 }
-- (NSString *)relativeString { return self.absoluteString; }
-- (BOOL)hasDirectoryPath { return [self.absoluteString hasSuffix:@"/"]; }
+- (BOOL)hasDirectoryPath { return CFURLHasDirectoryPath((__bridge CFURLRef)self); }
 /* File-reference URLs (file:///.file/id=...) are never made here. */
 - (BOOL)isFileReferenceURL { return NO; }
 - (NSURL *)filePathURL { return self.isFileURL ? self : nil; }

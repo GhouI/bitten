@@ -250,6 +250,12 @@ static void *map_file(const char *path, size_t *length) {
 - (instancetype)initWithBase64EncodedString:(NSString *)string options:(NSDataBase64DecodingOptions)options {
     return make_base64(self, string, (options & NSDataBase64DecodingIgnoreUnknownCharacters) != 0);
 }
+- (instancetype)initWithBase64EncodedData:(NSData *)data options:(NSDataBase64DecodingOptions)options {
+    NSString *s = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+    return [self initWithBase64EncodedString:s options:options];
+}
++ (id)dataWithContentsOfMappedFile:(NSString *)path { return [self dataWithContentsOfFile:path]; }
+- (id)initWithContentsOfMappedFile:(NSString *)path { return [self initWithContentsOfFile:path]; }
 - (id)initWithBase64Encoding:(NSString *)string { return make_base64(self, string, YES); }
 
 - (NSUInteger)length { return (NSUInteger)CFDataGetLength(CFDT(self)); }

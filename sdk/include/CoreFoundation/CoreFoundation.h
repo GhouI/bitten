@@ -339,6 +339,8 @@ CFURLRef CFURLCreateWithFileSystemPath(CFAllocatorRef, CFStringRef, CFIndex path
 CFURLRef CFURLCreateFromFileSystemRepresentation(CFAllocatorRef, const uint8_t *, CFIndex, Boolean) CF_RETURNS_RETAINED;
 CFStringRef CFURLGetString(CFURLRef);
 CFURLRef CFURLGetBaseURL(CFURLRef);
+CFURLRef CFURLCopyAbsoluteURL(CFURLRef) CF_RETURNS_RETAINED;
+Boolean CFURLHasDirectoryPath(CFURLRef);
 CFStringRef CFURLCopyFileSystemPath(CFURLRef, CFIndex pathStyle) CF_RETURNS_RETAINED;
 Boolean CFURLGetFileSystemRepresentation(CFURLRef, Boolean resolveAgainstBase, uint8_t *buffer, CFIndex maxBufLen);
 Boolean CFURLCopyResourcePropertyForKey(CFURLRef, CFStringRef key, void *propertyValueTypeRefPtr, CFErrorRef *error);
