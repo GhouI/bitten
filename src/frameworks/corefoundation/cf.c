@@ -109,7 +109,7 @@ static const char *type_name(CFTypeID type) {
         [CF_CG_LAYER] = "CGLayer", [CF_MACH_PORT] = "CFMachPort",
         [CF_AX_ELEMENT] = "AXUIElement", [CF_AX_VALUE] = "AXValue", [CF_AX_MARKER] = "AXTextMarker", [CF_AX_MARKER_RANGE] = "AXTextMarkerRange", [CF_AX_OBSERVER] = "AXObserver", [CF_HOST] = "CFHost",
         [CF_CV_PIXEL_BUFFER] = "CVPixelBuffer", [CF_CV_PIXEL_BUFFER_POOL] = "CVPixelBufferPool",
-        [CF_CV_METAL_TEXTURE_CACHE] = "CVMetalTextureCache", [CF_CV_METAL_TEXTURE] = "CVMetalTexture",
+        [CF_CV_METAL_TEXTURE_CACHE] = "CVMetalTextureCache", [CF_CV_METAL_TEXTURE] = "CVMetalTexture", [CF_CV_DISPLAY_LINK] = "CVDisplayLink",
         [CF_CM_BLOCK_BUFFER] = "CMBlockBuffer", [CF_CM_SAMPLE_BUFFER] = "CMSampleBuffer",
         [CF_CM_FORMAT] = "CMFormatDescription", [CF_CM_SIMPLE_QUEUE] = "CMSimpleQueue",
         [CF_CM_CLOCK] = "CMClock", [CF_CM_TIMEBASE] = "CMTimebase", [CF_VT_PIXEL_TRANSFER] = "VTPixelTransferSession",

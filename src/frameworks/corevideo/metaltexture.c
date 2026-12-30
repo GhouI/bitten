@@ -86,6 +86,19 @@ static void *d_CVMetalTextureGetTexture(struct cv_texture *t) { return t ? t->te
 DX_FN(CVMetalTextureGetTexture);
 static Boolean d_CVMetalTextureIsFlipped(struct cv_texture *t) { return t != NULL; }
 DX_FN(CVMetalTextureIsFlipped);
+/* The clean part's corners, of a texture whose first row is the top. */
+static void d_CVMetalTextureGetCleanTexCoords(struct cv_texture *t, float lower_left[2], float lower_right[2],
+                                              float upper_right[2], float upper_left[2]) {
+    if (!t) return;
+    cv_rect r = cv_clean_rect(t->image);
+    const double w = (double)t->image->width, h = (double)t->image->height;
+    const float left = (float)(r.x / w), right = (float)((r.x + r.width) / w), top = (float)(r.y / h), bottom = (float)((r.y + r.height) / h);
+    lower_left[0] = upper_left[0] = left;
+    lower_right[0] = upper_right[0] = right;
+    lower_left[1] = lower_right[1] = bottom;
+    upper_left[1] = upper_right[1] = top;
+}
+DX_FN(CVMetalTextureGetCleanTexCoords);
 /* Textures are not kept after their last release, so nothing is there to drop. */
 static void d_CVMetalTextureCacheFlush(struct cv_texture_cache *cache, uint64_t options) {}
 DX_FN(CVMetalTextureCacheFlush);

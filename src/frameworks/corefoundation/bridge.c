@@ -330,6 +330,7 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_CV_PIXEL_BUFFER_POOL, generic, "__NSCFCVPixelBufferPool");
     cf_class(CF_CV_METAL_TEXTURE_CACHE, generic, "__NSCFCVMetalTextureCache");
     cf_class(CF_CV_METAL_TEXTURE, generic, "__NSCFCVMetalTexture");
+    cf_class(CF_CV_DISPLAY_LINK, generic, "__NSCFCVDisplayLink");
     cf_class(CF_CM_BLOCK_BUFFER, generic, "__NSCFCMBlockBuffer");
     cf_class(CF_CM_SAMPLE_BUFFER, generic, "__NSCFCMSampleBuffer");
     cf_class(CF_CM_FORMAT, generic, "__NSCFCMFormatDescription");
