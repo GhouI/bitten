@@ -200,6 +200,7 @@ APPKIT_EXTERN NSString *const NSToolbarCloudSharingItemIdentifier;
 APPKIT_EXTERN NSString *const NSToolbarInspectorTrackingSeparatorItemIdentifier;
 APPKIT_EXTERN NSString *const NSToolbarToggleInspectorItemIdentifier;
 APPKIT_EXTERN NSString *const NSPasteboardURLReadingFileURLsOnlyKey;
+APPKIT_EXTERN NSString *const NSPasteboardURLReadingContentsConformToTypesKey;
 APPKIT_EXTERN NSString *const NSFilenamesPboardType;
 APPKIT_EXTERN NSString *const NSStringPboardType;
 APPKIT_EXTERN NSString *const NSImageHintInterpolation;

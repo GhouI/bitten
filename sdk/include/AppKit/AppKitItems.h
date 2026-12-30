@@ -69,5 +69,47 @@ typedef enum NSAnimationEffect : NSUInteger { NSAnimationEffectDisappearingItemD
 /* A size of zero is the usual one. didEnd is -animationEffectDidEnd:(void *)context. */
 APPKIT_EXTERN void NSShowAnimationEffect(NSAnimationEffect effect, NSPoint center, NSSize size, _Nullable id delegate, _Nullable SEL didEnd, void *_Nullable context);
 
+/* A file that is made only when it is dropped: a drag carries the promise of
+ * it, and what receives the drag has the provider's delegate write it. Within
+ * this program only. */
+@class NSFilePromiseProvider;
+@protocol NSFilePromiseProviderDelegate <NSObject>
+- (NSString *)filePromiseProvider:(NSFilePromiseProvider *)filePromiseProvider fileNameForType:(NSString *)fileType;
+- (void)filePromiseProvider:(NSFilePromiseProvider *)filePromiseProvider writePromiseToURL:(NSURL *)url
+          completionHandler:(void (^)(NSError *_Nullable errorOrNil))completionHandler;
+@optional
+- (NSOperationQueue *)operationQueueForFilePromiseProvider:(NSFilePromiseProvider *)filePromiseProvider;
+@end
+@interface NSFilePromiseProvider : NSObject <NSPasteboardWriting>
+- (instancetype)initWithFileType:(NSString *)fileType delegate:(id<NSFilePromiseProviderDelegate>)delegate;
+@property (copy) NSString *fileType;
+@property (nullable, weak) id<NSFilePromiseProviderDelegate> delegate;
+@property (nullable, strong) id userInfo;
+@end
+@interface NSFilePromiseReceiver : NSObject <NSPasteboardReading>
+@property (class, readonly, copy) NSArray<NSString *> *readableDraggedTypes;
+@property (readonly, copy) NSArray<NSString *> *fileTypes;
+@property (readonly, copy) NSArray<NSString *> *fileNames; /* known once the files are asked for */
+- (void)receivePromisedFilesAtDestination:(NSURL *)destinationDir options:(NSDictionary *)options operationQueue:(NSOperationQueue *)operationQueue
+                                   reader:(void (^)(NSURL *fileURL, NSError *_Nullable errorOrNil))reader;
+@end
+
+@interface NSWindow (BittenWindowMore)
+@property NSSize minFullScreenContentSize, maxFullScreenContentSize;
+@property (readonly, getter=isResizable) BOOL resizable;
+@property (readonly, getter=isMiniaturizable) BOOL miniaturizable;
+@property (readonly, getter=isZoomable) BOOL zoomable;
+@property (readonly, getter=isFloatingPanel) BOOL floatingPanel;
+@property (readonly, getter=isModalPanel) BOOL modalPanel;
+@property (readonly) BOOL hasCloseBox, hasTitleBar;
+- (void)setIsMiniaturized:(BOOL)flag;
+- (void)setIsZoomed:(BOOL)flag;
++ (void)removeFrameUsingName:(NSString *)name;
+- (void)insertTitlebarAccessoryViewController:(NSTitlebarAccessoryViewController *)childViewController atIndex:(NSInteger)index;
+- (void)trackEventsMatchingMask:(NSEventMask)mask timeout:(NSTimeInterval)timeout mode:(NSRunLoopMode)mode
+                        handler:(void (^)(NSEvent *_Nullable event, BOOL *stop))trackingHandler;
+@property (null_resettable, weak) NSObject<NSAppearanceCustomization> *appearanceSource;
+@end
+
 #pragma clang assume_nonnull end
 #endif
