@@ -586,6 +586,7 @@ __attribute__((swift_bridge("Foundation.Data")))
 - (void)appendData:(NSData *)other;
 - (void)increaseLengthBy:(NSUInteger)extra;
 - (void)replaceBytesInRange:(NSRange)range withBytes:(const void *)bytes;
+- (void)replaceBytesInRange:(NSRange)range withBytes:(nullable const void *)replacementBytes length:(NSUInteger)replacementLength;
 - (void)resetBytesInRange:(NSRange)range;
 - (void)setData:(NSData *)data;
 @end
@@ -634,7 +635,7 @@ extern NSString *const NSLocalizedDescriptionKey, *const NSLocalizedFailureReaso
 extern NSString *const NSDebugDescriptionErrorKey;
 extern NSString *const NSURLErrorKey, *const NSLocalizedRecoverySuggestionErrorKey,
     *const NSLocalizedRecoveryOptionsErrorKey, *const NSRecoveryAttempterErrorKey, *const NSHelpAnchorErrorKey,
-    *const NSMultipleUnderlyingErrorsKey, *const NSStringEncodingErrorKey, *const NSLocalizedFailureErrorKey;
+    *const NSMultipleUnderlyingErrorsKey, *const NSDetailedErrorsKey, *const NSMachErrorDomain, *const NSStringEncodingErrorKey, *const NSLocalizedFailureErrorKey;
 enum {
     NSFileNoSuchFileError = 4, NSFileReadCorruptFileError = 259, NSFileReadNoSuchFileError = 260, NSFileReadUnsupportedSchemeError = 262, NSFileReadNoPermissionError = 257,
     NSFileReadUnknownError = 256, NSFileReadInapplicableStringEncodingError = 261,
@@ -647,7 +648,7 @@ enum {
     NSUbiquitousFileUbiquityServerNotAvailable = 4355,
     NSExecutableNotLoadableError = 3584, NSExecutableArchitectureMismatchError = 3585, NSExecutableRuntimeMismatchError = 3586,
     NSExecutableLoadError = 3587, NSExecutableLinkError = 3588,
-    NSPropertyListReadCorruptError = 3840
+    NSPropertyListReadCorruptError = 3840, NSCoderReadCorruptError = 4864, NSCoderValueNotFoundError = 4865, NSCoderInvalidValueError = 4866
 };
 __attribute__((swift_bridge("Swift.Error")))
 @interface NSError : NSObject <NSCopying>
@@ -662,6 +663,10 @@ __attribute__((swift_bridge("Swift.Error")))
 @property (nullable, readonly, copy) NSArray<NSString *> *localizedRecoveryOptions;
 @property (nullable, readonly, strong) id recoveryAttempter;
 @property (nullable, readonly, copy) NSString *helpAnchor;
+@property (readonly, copy) NSArray<NSError *> *underlyingErrors;
++ (void)setUserInfoValueProviderForDomain:(NSErrorDomain)errorDomain
+                                 provider:(id _Nullable (^_Nullable)(NSError *error, NSString *userInfoKey))provider;
++ (id _Nullable (^_Nullable)(NSError *error, NSString *userInfoKey))userInfoValueProviderForDomain:(NSErrorDomain)errorDomain;
 @end
 @interface NSError (BittenSwift)
 + (NSError *)_bn_errorWithDomain:(NSString *)domain code:(NSInteger)code
@@ -1514,10 +1519,18 @@ typedef NS_OPTIONS(NSUInteger, NSPointerFunctionsOptions) {
 };
 typedef NSPointerFunctionsOptions NSHashTableOptions;
 typedef NSPointerFunctionsOptions NSMapTableOptions;
-@interface NSPointerFunctions : NSObject
+/* How a table or pointer array keeps, compares and describes its pointers.
+ * A function that is NULL does what the options say. */
+@interface NSPointerFunctions : NSObject <NSCopying>
 + (NSPointerFunctions *)pointerFunctionsWithOptions:(NSPointerFunctionsOptions)options;
 - (instancetype)initWithOptions:(NSPointerFunctionsOptions)options;
 @property (readonly) BOOL usesWeakReadAndWriteBarriers;
+@property (nullable) NSUInteger (*hashFunction)(const void *item, NSUInteger (*_Nullable size)(const void *item));
+@property (nullable) BOOL (*isEqualFunction)(const void *item1, const void *item2, NSUInteger (*_Nullable size)(const void *item));
+@property (nullable) NSUInteger (*sizeFunction)(const void *item);
+@property (nullable) NSString *_Nullable (*descriptionFunction)(const void *item);
+@property (nullable) void (*relinquishFunction)(const void *item, NSUInteger (*_Nullable size)(const void *item));
+@property (nullable) void *_Nonnull (*acquireFunction)(const void *src, NSUInteger (*_Nullable size)(const void *item), BOOL shouldCopy);
 @end
 @interface NSHashTable<ObjectType> : NSObject <NSCopying, NSFastEnumeration>
 - (instancetype)initWithOptions:(NSPointerFunctionsOptions)options capacity:(NSUInteger)initialCapacity;
@@ -1992,11 +2005,33 @@ typedef NS_ENUM(NSInteger, NSDecodingFailurePolicy) {
 - (nullable const uint8_t *)decodeBytesForKey:(NSString *)key returnedLength:(nullable NSUInteger *)lengthp;
 - (void)failWithError:(NSError *)error;
 @property (nullable, readonly, copy) NSError *error;
+@property (nullable, readonly, copy) NSSet<Class> *allowedClasses;
+- (nullable NSArray *)decodeArrayOfObjectsOfClasses:(NSSet<Class> *)classes forKey:(NSString *)key;
+- (nullable NSDictionary *)decodeDictionaryWithKeysOfClasses:(NSSet<Class> *)keyClasses objectsOfClasses:(NSSet<Class> *)objectClasses
+                                                      forKey:(NSString *)key;
+- (nullable const uint8_t *)decodeBytesForKey:(NSString *)key minimumLength:(NSUInteger)length;
+- (nullable void *)decodeBytesWithMinimumLength:(NSUInteger)length;
+- (void)encodePropertyList:(id)propertyList;
+- (nullable id)decodePropertyList;
+- (nullable id)decodePropertyListForKey:(NSString *)key;
+- (nullable id)decodeTopLevelObjectAndReturnError:(NSError **)error;
+- (nullable id)decodeTopLevelObjectForKey:(NSString *)key error:(NSError **)error;
+- (nullable id)decodeTopLevelObjectOfClass:(Class)cls forKey:(NSString *)key error:(NSError **)error;
+- (nullable id)decodeTopLevelObjectOfClasses:(nullable NSSet<Class> *)classes forKey:(NSString *)key error:(NSError **)error;
 @property (readonly) NSDecodingFailurePolicy decodingFailurePolicy;
 @end
 @interface NSObject (NSCoderMethods)
 @property (readonly) Class classForCoder;
 - (nullable id)awakeAfterUsingCoder:(NSCoder *)coder;
+@end
+@class NSKeyedArchiver;
+@interface NSObject (NSKeyedArchiverObjectSubstitution)
+@property (nullable, readonly) Class classForKeyedArchiver;
+- (nullable id)replacementObjectForKeyedArchiver:(NSKeyedArchiver *)archiver;
++ (NSArray<NSString *> *)classFallbacksForKeyedArchiver;
+@end
+@interface NSObject (NSKeyedUnarchiverObjectSubstitution)
++ (Class)classForKeyedUnarchiver;
 @end
 
 extern NSString *const NSKeyedArchiveRootObjectKey;
@@ -2005,6 +2040,9 @@ extern NSExceptionName const NSInvalidArchiveOperationException, NSInvalidUnarch
 @protocol NSKeyedArchiverDelegate <NSObject>
 @optional
 - (nullable id)archiver:(NSKeyedArchiver *)archiver willEncodeObject:(id)object;
+- (void)archiver:(NSKeyedArchiver *)archiver didEncodeObject:(nullable id)object;
+- (void)archiver:(NSKeyedArchiver *)archiver willReplaceObject:(nullable id)object withObject:(nullable id)newObject;
+- (void)archiverWillFinish:(NSKeyedArchiver *)archiver;
 - (void)archiverDidFinish:(NSKeyedArchiver *)archiver;
 @end
 @protocol NSKeyedUnarchiverDelegate <NSObject>
@@ -2019,6 +2057,11 @@ extern NSExceptionName const NSInvalidArchiveOperationException, NSInvalidUnarch
 + (NSData *)archivedDataWithRootObject:(id)rootObject;
 + (BOOL)archiveRootObject:(id)rootObject toFile:(NSString *)path;
 - (instancetype)initRequiringSecureCoding:(BOOL)requiresSecureCoding;
+- (instancetype)initForWritingWithMutableData:(NSMutableData *)data;
++ (void)setClassName:(nullable NSString *)codedName forClass:(Class)cls;
+- (void)setClassName:(nullable NSString *)codedName forClass:(Class)cls;
++ (nullable NSString *)classNameForClass:(Class)cls;
+- (nullable NSString *)classNameForClass:(Class)cls;
 @property (nullable, weak) id<NSKeyedArchiverDelegate> delegate;
 @property NSPropertyListFormat outputFormat;
 @property (readwrite) BOOL requiresSecureCoding;
@@ -2029,6 +2072,11 @@ extern NSExceptionName const NSInvalidArchiveOperationException, NSInvalidUnarch
 + (nullable id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error;
 + (nullable id)unarchivedObjectOfClasses:(nullable NSSet<Class> *)classes fromData:(NSData *)data error:(NSError **)error;
 + (nullable id)unarchivedArrayOfObjectsOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error;
++ (nullable NSArray *)unarchivedArrayOfObjectsOfClasses:(NSSet<Class> *)classes fromData:(NSData *)data error:(NSError **)error;
++ (nullable NSDictionary *)unarchivedDictionaryWithKeysOfClass:(Class)keyCls objectsOfClass:(Class)valueCls fromData:(NSData *)data
+                                                         error:(NSError **)error;
++ (nullable NSDictionary *)unarchivedDictionaryWithKeysOfClasses:(NSSet<Class> *)keyClasses objectsOfClasses:(NSSet<Class> *)valueClasses
+                                                        fromData:(NSData *)data error:(NSError **)error;
 + (nullable id)unarchiveObjectWithData:(NSData *)data;
 + (nullable id)unarchiveTopLevelObjectWithData:(NSData *)data error:(NSError **)error;
 + (nullable id)unarchiveObjectWithFile:(NSString *)path;
@@ -3289,6 +3337,8 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #import <Foundation/NSUserNotification.h>
 #import <Foundation/NSStringEncodings.h>
 #import <Foundation/NSDateInterval.h>
+#import <Foundation/NSCollections.h>
+#import <Foundation/NSMemory.h>
 #import <Foundation/NSFileWrapper.h>
 
 #pragma clang assume_nonnull begin

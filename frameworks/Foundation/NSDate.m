@@ -101,6 +101,8 @@ NSString *const NSLocalizedRecoveryOptionsErrorKey = @"NSLocalizedRecoveryOption
 NSString *const NSRecoveryAttempterErrorKey = @"NSRecoveryAttempter";
 NSString *const NSHelpAnchorErrorKey = @"NSHelpAnchor";
 NSString *const NSMultipleUnderlyingErrorsKey = @"NSMultipleUnderlyingErrorsKey";
+NSString *const NSDetailedErrorsKey = @"NSDetailedErrors";
+NSString *const NSMachErrorDomain = @"NSMachErrorDomain";
 NSString *const NSStringEncodingErrorKey = @"NSStringEncodingErrorKey";
 NSString *const NSLocalizedFailureErrorKey = @"NSLocalizedFailure";
 
@@ -158,19 +160,46 @@ static NSString *system_error_message(NSError *e) {
     }
     return nil;
 }
+/* What the error says itself, or else what its domain's provider says of it. */
+static id told(NSError *e, NSString *key) {
+    id value = e.userInfo[key];
+    if (value) return value;
+    id (^provider)(NSError *, NSString *) = [NSError userInfoValueProviderForDomain:e.domain];
+    return provider ? provider(e, key) : nil;
+}
+static NSMutableDictionary *providers;
++ (void)setUserInfoValueProviderForDomain:(NSErrorDomain)domain provider:(id (^)(NSError *, NSString *))provider {
+    @synchronized([NSError class]) {
+        if (!providers) providers = [NSMutableDictionary dictionary];
+        providers[domain] = [provider copy];
+    }
+}
++ (id (^)(NSError *, NSString *))userInfoValueProviderForDomain:(NSErrorDomain)domain {
+    @synchronized([NSError class]) { return providers[domain]; }
+}
 - (NSString *)localizedDescription {
-    NSString *d = self.userInfo[NSLocalizedDescriptionKey];
+    NSString *d = told(self, NSLocalizedDescriptionKey);
     if (d) return d;
+    NSString *failure = told(self, NSLocalizedFailureErrorKey), *reason = told(self, NSLocalizedFailureReasonErrorKey);
+    if (failure) return reason ? [NSString stringWithFormat:@"%@ %@", failure, reason] : failure;
     if ([self.domain isEqualToString:NSPOSIXErrorDomain]) return [NSString stringWithUTF8String:strerror((int)self.code)];
     NSString *system = system_error_message(self);
     if (system) return system;
+    if (reason) return [NSString stringWithFormat:@"The operation couldn’t be completed. %@", reason];
     return [NSString stringWithFormat:@"The operation couldn’t be completed. (%@ error %ld.)", self.domain, (long)self.code];
 }
-- (NSString *)localizedFailureReason { return self.userInfo[NSLocalizedFailureReasonErrorKey]; }
-- (NSString *)localizedRecoverySuggestion { return self.userInfo[NSLocalizedRecoverySuggestionErrorKey]; }
-- (NSArray<NSString *> *)localizedRecoveryOptions { return self.userInfo[@"NSLocalizedRecoveryOptions"]; }
-- (id)recoveryAttempter { return self.userInfo[@"NSRecoveryAttempter"]; }
-- (NSString *)helpAnchor { return self.userInfo[@"NSHelpAnchor"]; }
+- (NSString *)localizedFailureReason { return told(self, NSLocalizedFailureReasonErrorKey); }
+- (NSString *)localizedRecoverySuggestion { return told(self, NSLocalizedRecoverySuggestionErrorKey); }
+- (NSArray<NSString *> *)localizedRecoveryOptions { return told(self, NSLocalizedRecoveryOptionsErrorKey); }
+- (id)recoveryAttempter { return told(self, NSRecoveryAttempterErrorKey); }
+- (NSString *)helpAnchor { return told(self, NSHelpAnchorErrorKey); }
+- (NSArray<NSError *> *)underlyingErrors {
+    NSMutableArray *all = [NSMutableArray array];
+    id one = self.userInfo[NSUnderlyingErrorKey], many = self.userInfo[NSMultipleUnderlyingErrorsKey];
+    if ([one isKindOfClass:[NSError class]]) [all addObject:one];
+    if ([many isKindOfClass:[NSArray class]]) [all addObjectsFromArray:many];
+    return all;
+}
 - (id)copyWithZone:(NSZone *)zone { return self; }
 - (NSString *)description {
     return [NSString stringWithFormat:@"Error Domain=%@ Code=%ld \"%@\"", self.domain, (long)self.code, self.localizedDescription];

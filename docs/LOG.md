@@ -9494,9 +9494,21 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   and creator codes; copies keep the date of the last change; app group folders,
   made for a program that is entitled to them. `NSProgress` can be current, and takes
   in what is made meanwhile.
+- Collections: what is left of arrays, dictionaries, sets and ordered sets;
+  `NSCountedSet`; the difference between two ordered collections, and moves in it.
+  What they hold is printed as on a Mac: indented, and quoted unless it is only
+  letters and digits. `NSHashTable`, `NSMapTable` and `NSPointerArray` take pointers
+  that are not objects, and functions of the program's own, from C too.
+- Archives: keyed archives are binary unless told otherwise, as on a Mac. Classes can
+  go by other names, objects by stand-ins, and an object referred to only
+  conditionally stays out if nothing else holds it. Errors know what is under them,
+  and ask their domain's provider for what they do not say.
+- Data: compressed with all four algorithms (LZMA is the host's liblzma), and LZFSE
+  data now gets smaller, as LZVN blocks: it had been stored as it was. Data that may
+  be discarded, and a cache that then forgets it.
 - Known: there is no iCloud and no file provider, so a file manager answers as it
   does for a user who is signed in to none. `NSFileWrapper`'s serialized form is our
-  own, since Apple's is not described; it refuses data made on a Mac.
+  own, since Apple's is not described; it refuses data made on a Mac. A counted set's archive is ours too.
 - Known: dates in text are read in English only. Which encoding some data is in is
   judged by rules of our own, so short or mixed text can be judged otherwise than on
   a Mac.

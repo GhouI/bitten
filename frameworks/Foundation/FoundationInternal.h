@@ -27,6 +27,10 @@ NSString *BNDateFormatFromCalendarFormat(NSString *format);
 /* The first date written in the range, and where (NSDateReading.m). */
 NSDate *BNFindDate(NSString *text, NSRange range, NSRange *found);
 NSString *BNDescribe(id object);
+/* How a collection writes what it holds: a collection deeper in, other things
+ * by their descriptions, quoted unless they are letters and digits only. */
+void BNDescribeItem(NSMutableString *out, id item, id locale, NSUInteger level);
+void BNDescribeList(NSMutableString *out, NSArray *items, id locale, NSUInteger level);
 CFStringEncoding BNCFEncoding(NSStringEncoding encoding);
 /* All of the string, with the nearest ASCII or '?' for what the encoding has
  * no form of (NSStringEncodings.m). */
