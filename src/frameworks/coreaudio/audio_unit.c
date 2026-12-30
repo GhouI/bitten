@@ -444,7 +444,7 @@ static void *audio_unit_thread(void *arg) {
         }
 
         int played = 0;
-        while (speaker && !played && u->running) played = ca_play(speaker, write_ptr, out_bytes, 50);
+        if (speaker) do played = ca_play(speaker, write_ptr, out_bytes, 50); while (!played && u->running);
         if (played < 0) {
             ca_play_end(speaker);
             speaker = NULL;

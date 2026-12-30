@@ -126,10 +126,10 @@ struct bitten_audio_unit {
 pa_sample_spec ca_asbd_to_pa(const AudioStreamBasicDescription *asbd);
 size_t ca_pa_bytes_per_sample(int fmt);
 bool ca_have_input(void);
-/* Playing, in blocks of `most` bytes at the most. */
+/* Playing, in blocks of `most` bytes at the most; NULL without a sound server. */
 struct player;
 struct player *ca_player(const char *stream_name, const pa_sample_spec *ss, size_t most);
-/* 1 when the block was written, 0 if it is not after so long, -1 if there is no server, or not any more.
+/* 1 when the block was written, 0 if it is not after so long, -1 if there is no server any more.
  * After 0 it is to be called for the same block again. */
 int ca_play(struct player *p, const void *block, size_t size, int milliseconds);
 bool ca_play_out(struct player *p, int milliseconds); /* whether all was played, or cannot be, after so long; no more blocks come */

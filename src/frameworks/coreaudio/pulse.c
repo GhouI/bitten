@@ -178,8 +178,7 @@ static struct timespec after(int milliseconds) {
 
 struct player {
     struct shared shared;
-    const char *name;
-    pa_sample_spec spec;
+    void *stream;
     size_t size;           /* of the block, until it is written */
     bool given;            /* a block whose end the caller has not seen */
     bool ended, failed;    /* by whoever plays; by the server */
@@ -189,26 +188,23 @@ struct player {
 static void *play(void *arg) {
     struct player *p = arg;
     int error = 0;
-    void *stream = open_stream(PA_STREAM_PLAYBACK, p->name, &p->spec, 0);
     pthread_mutex_lock(&p->shared.lock);
-    p->failed = !stream;
     while (!p->failed && (p->size || !p->ended)) {
         if (!p->size) {
             pthread_cond_wait(&p->shared.cond, &p->shared.lock);
             continue;
         }
         pthread_mutex_unlock(&p->shared.lock);
-        const bool good = p_pa_simple_write(stream, p->block, p->size, &error) >= 0;
+        const bool good = p_pa_simple_write(p->stream, p->block, p->size, &error) >= 0;
         pthread_mutex_lock(&p->shared.lock);
         if (good) p->size = 0;
         else p->failed = true;
         pthread_cond_broadcast(&p->shared.cond);
     }
     const bool rest = !p->failed;
-    pthread_cond_broadcast(&p->shared.cond);
     pthread_mutex_unlock(&p->shared.lock);
-    if (rest) p_pa_simple_drain(stream, &error);
-    if (stream) p_pa_simple_free(stream);
+    if (rest) p_pa_simple_drain(p->stream, &error);
+    p_pa_simple_free(p->stream);
     pthread_mutex_lock(&p->shared.lock);
     p->over = true;
     pthread_cond_broadcast(&p->shared.cond);
@@ -216,11 +212,12 @@ static void *play(void *arg) {
     return NULL;
 }
 struct player *ca_player(const char *name, const pa_sample_spec *ss, size_t most) {
-    struct player *p = calloc(1, sizeof *p + most);
-    if (!p) return NULL;
-    p->name = name;
-    p->spec = *ss;
-    return share(&p->shared, play) ? p : NULL;
+    void *stream = open_stream(PA_STREAM_PLAYBACK, name, ss, 0);
+    struct player *p = stream ? calloc(1, sizeof *p + most) : NULL;
+    if (p) p->stream = stream;
+    if (p && share(&p->shared, play)) return p;
+    if (stream) p_pa_simple_free(stream);
+    return NULL;
 }
 int ca_play(struct player *p, const void *block, size_t size, int milliseconds) {
     const struct timespec until = after(milliseconds);
