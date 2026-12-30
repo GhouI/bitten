@@ -9456,6 +9456,10 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - SwiftUI's ScrollView, List and Form have the same scrollers;
   `scrollIndicators`, `showsIndicators`, `scrollIndicatorsFlash` and
   `contentMargins(for: .scrollIndicators)` do what they say.
+- Constraints between a document and its clip view hold for the document at rest.
+  The layout pass had moved a pinned document along with the scroll, so it never
+  moved on the screen (VLC's preferences).
+- A press on the scroller of the open panel's list is the scroller's, not the row's.
 - Tests: `appkit/scroll_bars` (with SCROLL_BARS_PICTURES set to a folder it leaves
   pictures) and `swiftlib/scrollbars`.
 - Known: content insets still shrink the clip view instead of letting the content
