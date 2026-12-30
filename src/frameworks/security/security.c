@@ -1,6 +1,7 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include "revocation.h"
 #include "store.h"
 
 #define SECURITY_CONSTANTS(X) \
@@ -53,7 +54,9 @@
     X(kSecMatchCaseInsensitive, "m_CaseInsensitive") \
     X(kSecPolicyAppleSSL, "1.2.840.113635.100.1.3") \
     X(kSecPolicyAppleX509Basic, "1.2.840.113635.100.1.2") \
+    X(kSecPolicyAppleRevocation, "1.2.840.113635.100.1.21") \
     X(kSecPolicyOid, "SecPolicyOid") \
+    X(kSecPolicyRevocationFlags, "SecPolicyRevocationFlags") \
     X(kSecPolicyName, "SecPolicyName") \
     X(kSecPrivateKeyAttrs, "private") \
     X(kSecPublicKeyAttrs, "public") \
@@ -179,7 +182,8 @@ static void policy_destroy(void *object) {
 }
 static Boolean policy_equal(const void *left, const void *right) {
     const struct sec_policy *a = left, *b = right;
-    return a->server == b->server && a->basic == b->basic && d_CFEqual(a->hostname, b->hostname);
+    return a->server == b->server && a->basic == b->basic && a->revocation == b->revocation &&
+           a->revocation_flags == b->revocation_flags && d_CFEqual(a->hostname, b->hostname);
 }
 static CFHashCode policy_hash(const void *object) {
     const struct sec_policy *policy = object;
@@ -207,10 +211,44 @@ static struct sec_policy *d_SecPolicyCreateBasicX509(void) {
     return policy;
 }
 DX_FN(SecPolicyCreateBasicX509);
+static struct sec_policy *d_SecPolicyCreateRevocation(uint64_t flags) {
+    if (!flags) return NULL;
+    struct sec_policy *policy = d_SecPolicyCreateBasicX509();
+    if (policy) {
+        policy->revocation = true;
+        policy->revocation_flags = flags;
+    }
+    return policy;
+}
+DX_FN(SecPolicyCreateRevocation);
+/* The policies there are here, by identifier. */
+static struct sec_policy *d_SecPolicyCreateWithProperties(const void *identifier, const struct cf_dict *properties) {
+    if (!identifier) return NULL;
+    if (d_CFEqual(identifier, d_kSecPolicyAppleSSL)) {
+        const void *client = properties ? d_CFDictionaryGetValue(properties, d_kSecPolicyClient) : NULL;
+        return d_SecPolicyCreateSSL(client != d_kCFBooleanTrue, properties ? d_CFDictionaryGetValue(properties, d_kSecPolicyName) : NULL);
+    }
+    if (d_CFEqual(identifier, d_kSecPolicyAppleX509Basic)) return d_SecPolicyCreateBasicX509();
+    if (d_CFEqual(identifier, d_kSecPolicyAppleRevocation)) {
+        const void *number = properties ? d_CFDictionaryGetValue(properties, d_kSecPolicyRevocationFlags) : NULL;
+        int64_t flags = REVOCATION_ANY;
+        if (number) d_CFNumberGetValue(number, 4 /* kCFNumberSInt64Type */, &flags);
+        return d_SecPolicyCreateRevocation((uint64_t)flags);
+    }
+    return NULL;
+}
+DX_FN(SecPolicyCreateWithProperties);
 static struct cf_dict *d_SecPolicyCopyProperties(const struct sec_policy *policy) {
     if (!policy) return NULL;
     struct cf_dict *properties = sec_dict();
-    d_CFDictionarySetValue(properties, d_kSecPolicyOid, policy->basic ? d_kSecPolicyAppleX509Basic : d_kSecPolicyAppleSSL);
+    d_CFDictionarySetValue(properties, d_kSecPolicyOid, policy->revocation ? d_kSecPolicyAppleRevocation
+                                                        : policy->basic    ? d_kSecPolicyAppleX509Basic
+                                                                           : d_kSecPolicyAppleSSL);
+    if (policy->revocation) {
+        const void *flags = d_CFNumberCreate(NULL, 4 /* kCFNumberSInt64Type */, &policy->revocation_flags);
+        d_CFDictionarySetValue(properties, d_kSecPolicyRevocationFlags, flags);
+        d_CFRelease(flags);
+    }
     if (policy->hostname) d_CFDictionarySetValue(properties, d_kSecPolicyName, policy->hostname);
     if (!policy->basic && !policy->server) d_CFDictionarySetValue(properties, d_kSecPolicyClient, d_kCFBooleanTrue);
     return properties;
@@ -268,6 +306,8 @@ static struct cf_string *d_SecCopyErrorMessageString(int32_t status, void *reser
     case USER_CANCELED: message = "User canceled the operation."; break;
     case NOT_AVAILABLE: message = "No keychain is available. You may need to restart your computer."; break;
     case AUTHENTICATION_FAILED: message = "The user name or passphrase you entered is not correct."; break;
+    case SEC_REVOKED: message = "The certificate was revoked."; break;
+    case SEC_REVOCATION_INCOMPLETE: message = "An incomplete certificate revocation check occurred."; break;
     case DECODE_FAILED: message = "Unable to decode the provided data."; break;
     case -25299: message = "The specified item already exists in the keychain."; break;
     default:

@@ -10,6 +10,7 @@ enum {
     SEC_UNIMPLEMENTED = -4, SEC_PARAM = -50, SEC_ALLOCATE = -108,
     SEC_ITEM_NOT_FOUND = -25300, SEC_NOT_TRUSTED = -67843,
     SEC_HOST_MISMATCH = -67602, SEC_EXPIRED = -67818, SEC_NOT_YET_VALID = -67819,
+    SEC_REVOKED = -67820, SEC_REVOCATION_INCOMPLETE = -67635,
 };
 
 struct sec_certificate {
@@ -21,6 +22,8 @@ struct sec_policy {
     struct cf_object base;
     struct cf_string *hostname;
     Boolean server, basic; /* basic: X.509 rules only, no name check */
+    Boolean revocation;    /* basic, and what revocation.h's flags ask */
+    uint64_t revocation_flags;
 };
 struct sec_certificate *d_SecCertificateCreateWithData(const void *allocator, const struct cf_data *data);
 struct sec_policy *d_SecPolicyCreateSSL(Boolean server, const struct cf_string *hostname);
