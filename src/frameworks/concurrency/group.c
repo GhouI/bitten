@@ -179,11 +179,18 @@ static void consumed(struct sw_group *g, sw_task *child) {
 }
 
 void sw_group_child_completed(struct sw_group *g, sw_task *child) {
+    if (discarding(g) && (atomic_load(&child->status) & SW_TS_ERROR)) {
+        /* The group ends at the first error, noted before the others throw
+         * that they were cancelled. While the child counts as pending the
+         * group can't go away. */
+        pthread_mutex_lock(&g->lock);
+        int first = !g->first_error;
+        if (first) g->first_error = sw_unknown_retain(child->error);
+        pthread_mutex_unlock(&g->lock);
+        if (first) cancel_children(g);
+    }
     pthread_mutex_lock(&g->lock);
     if (discarding(g)) {
-        if (atomic_load(&child->status) & SW_TS_ERROR) {
-            if (!g->first_error) g->first_error = sw_unknown_retain(child->error);
-        }
         g->pending--;
         sw_task *w = NULL;
         void *error = NULL;
@@ -278,6 +285,7 @@ SW_ASYNC void swift_taskGroup_waitAll(void *result, sw_actx *caller SW_ACTX, str
                                       void *body_error, sw_throw_resume_fn resume,
                                       sw_actx *call_ctx) {
     sw_task *self = sw_cur_task;
+    if (body_error) body_error = sw_unknown_retain(body_error); /* lent to us, thrown as the caller's own */
     pthread_mutex_lock(&g->lock);
     sw_task *drained = g->ready_head;
     g->ready_head = g->ready_tail = NULL;

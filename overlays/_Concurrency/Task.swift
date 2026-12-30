@@ -240,6 +240,119 @@ extension Task where Failure == any Error {
   }
 }
 
+// ---- tasks that begin at once -------------------------------------------------------------
+
+/// Runs a task that is not queued yet on this thread, up to where it first
+/// has to wait. The caller is on the executor, if there is one.
+@_silgen_name("swift_task_immediate")
+@usableFromInline
+internal func _startTaskImmediately(_ task: Builtin.NativeObject, targetExecutor: Builtin.Executor?)
+
+@_silgen_name("swift_task_isCurrentExecutorWithFlags")
+@usableFromInline
+internal func _taskIsCurrentExecutor(executor: Builtin.Executor, flags: UInt64) -> Bool
+
+extension Task where Failure == Never {
+  @discardableResult
+  @_alwaysEmitIntoClient
+  public static func immediate(name: String? = nil, priority: TaskPriority? = nil,
+                               executorPreference taskExecutor: consuming (any TaskExecutor)? = nil,
+                               @_implicitSelfCapture @_inheritActorContext(always)
+                               operation: sending @escaping @isolated(any) () async -> Success) -> Task<Success, Never> {
+    let executor = Builtin.extractFunctionIsolation(operation)?.unownedExecutor.executor
+    let here = executor == nil || _taskIsCurrentExecutor(executor: executor!, flags: 0)
+    let flags = taskCreateFlags(priority: priority, isChildTask: false, copyTaskLocals: true, inheritContext: true,
+                                enqueueJob: !here, addPendingGroupTaskUnconditionally: false,
+                                isDiscardingTask: false, isSynchronousStart: true)
+    let task: Builtin.NativeObject
+    if let name {
+      task = name.withCString { bytes in
+        Builtin.createTask(flags: flags, initialSerialExecutor: executor, initialTaskExecutorConsuming: taskExecutor,
+                           taskName: bytes._rawValue, operation: operation).0
+      }
+    } else {
+      task = Builtin.createTask(flags: flags, initialSerialExecutor: executor, initialTaskExecutorConsuming: taskExecutor,
+                                operation: operation).0
+    }
+    if here { _startTaskImmediately(task, targetExecutor: executor) }
+    return Task(task)
+  }
+  @discardableResult
+  @_alwaysEmitIntoClient
+  public static func immediateDetached(name: String? = nil, priority: TaskPriority? = nil,
+                               executorPreference taskExecutor: consuming (any TaskExecutor)? = nil,
+                               @_implicitSelfCapture @_inheritActorContext(always)
+                               operation: sending @escaping @isolated(any) () async -> Success) -> Task<Success, Never> {
+    let executor = Builtin.extractFunctionIsolation(operation)?.unownedExecutor.executor
+    let here = executor == nil || _taskIsCurrentExecutor(executor: executor!, flags: 0)
+    let flags = taskCreateFlags(priority: priority, isChildTask: false, copyTaskLocals: false, inheritContext: false,
+                                enqueueJob: !here, addPendingGroupTaskUnconditionally: false,
+                                isDiscardingTask: false, isSynchronousStart: true)
+    let task: Builtin.NativeObject
+    if let name {
+      task = name.withCString { bytes in
+        Builtin.createTask(flags: flags, initialSerialExecutor: executor, initialTaskExecutorConsuming: taskExecutor,
+                           taskName: bytes._rawValue, operation: operation).0
+      }
+    } else {
+      task = Builtin.createTask(flags: flags, initialSerialExecutor: executor, initialTaskExecutorConsuming: taskExecutor,
+                                operation: operation).0
+    }
+    if here { _startTaskImmediately(task, targetExecutor: executor) }
+    return Task(task)
+  }
+}
+extension Task where Failure == any Error {
+  @discardableResult
+  @_alwaysEmitIntoClient
+  public static func immediate(name: String? = nil, priority: TaskPriority? = nil,
+                               executorPreference taskExecutor: consuming (any TaskExecutor)? = nil,
+                               @_implicitSelfCapture @_inheritActorContext(always)
+                               operation: sending @escaping @isolated(any) () async throws -> Success) -> Task<Success, any Error> {
+    let executor = Builtin.extractFunctionIsolation(operation)?.unownedExecutor.executor
+    let here = executor == nil || _taskIsCurrentExecutor(executor: executor!, flags: 0)
+    let flags = taskCreateFlags(priority: priority, isChildTask: false, copyTaskLocals: true, inheritContext: true,
+                                enqueueJob: !here, addPendingGroupTaskUnconditionally: false,
+                                isDiscardingTask: false, isSynchronousStart: true)
+    let task: Builtin.NativeObject
+    if let name {
+      task = name.withCString { bytes in
+        Builtin.createTask(flags: flags, initialSerialExecutor: executor, initialTaskExecutorConsuming: taskExecutor,
+                           taskName: bytes._rawValue, operation: operation).0
+      }
+    } else {
+      task = Builtin.createTask(flags: flags, initialSerialExecutor: executor, initialTaskExecutorConsuming: taskExecutor,
+                                operation: operation).0
+    }
+    if here { _startTaskImmediately(task, targetExecutor: executor) }
+    return Task(task)
+  }
+  @discardableResult
+  @_alwaysEmitIntoClient
+  public static func immediateDetached(name: String? = nil, priority: TaskPriority? = nil,
+                               executorPreference taskExecutor: consuming (any TaskExecutor)? = nil,
+                               @_implicitSelfCapture @_inheritActorContext(always)
+                               operation: sending @escaping @isolated(any) () async throws -> Success) -> Task<Success, any Error> {
+    let executor = Builtin.extractFunctionIsolation(operation)?.unownedExecutor.executor
+    let here = executor == nil || _taskIsCurrentExecutor(executor: executor!, flags: 0)
+    let flags = taskCreateFlags(priority: priority, isChildTask: false, copyTaskLocals: false, inheritContext: false,
+                                enqueueJob: !here, addPendingGroupTaskUnconditionally: false,
+                                isDiscardingTask: false, isSynchronousStart: true)
+    let task: Builtin.NativeObject
+    if let name {
+      task = name.withCString { bytes in
+        Builtin.createTask(flags: flags, initialSerialExecutor: executor, initialTaskExecutorConsuming: taskExecutor,
+                           taskName: bytes._rawValue, operation: operation).0
+      }
+    } else {
+      task = Builtin.createTask(flags: flags, initialSerialExecutor: executor, initialTaskExecutorConsuming: taskExecutor,
+                                operation: operation).0
+    }
+    if here { _startTaskImmediately(task, targetExecutor: executor) }
+    return Task(task)
+  }
+}
+
 // ---- yielding and cancellation -----------------------------------------------------------
 
 extension Task where Success == Never, Failure == Never {
@@ -276,6 +389,47 @@ public func withTaskCancellationHandler<T>(
 ) async rethrows -> T {
   let record = _taskAddCancellationHandler(handler: handler)
   defer { _taskRemoveCancellationHandler(record: record) }
+  return try await operation()
+}
+
+@_unsafeInheritExecutor // from before functions took the isolation of their caller
+@_silgen_name("$ss27withTaskCancellationHandler9operation8onCancelxxyYaKXE_yyYbXEtYaKlF")
+public func _unsafeInheritExecutor_withTaskCancellationHandler<T>(
+  operation: () async throws -> T, onCancel handler: @Sendable () -> Void
+) async rethrows -> T {
+  let record = _taskAddCancellationHandler(handler: handler)
+  defer { _taskRemoveCancellationHandler(record: record) }
+  return try await operation()
+}
+
+// ---- raising a task's priority -----------------------------------------------------------
+
+extension Task {
+  public func escalatePriority(to newPriority: TaskPriority) { _taskEscalate(_task, newPriority: newPriority.rawValue) }
+}
+extension UnsafeCurrentTask {
+  public func escalatePriority(to newPriority: TaskPriority) { _taskEscalate(_task, newPriority: newPriority.rawValue) }
+}
+
+@_silgen_name("swift_task_escalate")
+@discardableResult
+internal func _taskEscalate(_ task: Builtin.NativeObject, newPriority: UInt8) -> UInt8
+@_silgen_name("swift_task_addPriorityEscalationHandler")
+@usableFromInline
+internal func _taskAddPriorityEscalationHandler(handler: (UInt8, UInt8) -> Void) -> UnsafeRawPointer
+@_silgen_name("swift_task_removePriorityEscalationHandler")
+@usableFromInline
+internal func _taskRemovePriorityEscalationHandler(record: UnsafeRawPointer)
+
+/// Calls the handler with the old and new priority each time the task's is
+/// raised while `operation` runs.
+public func withTaskPriorityEscalationHandler<T, E>(
+  operation: () async throws(E) -> T,
+  onPriorityEscalated handler: @Sendable (TaskPriority, TaskPriority) -> Void,
+  isolation: isolated (any Actor)? = #isolation
+) async throws(E) -> T {
+  let record = _taskAddPriorityEscalationHandler { handler(TaskPriority(rawValue: $0), TaskPriority(rawValue: $1)) }
+  defer { _taskRemovePriorityEscalationHandler(record: record) }
   return try await operation()
 }
 

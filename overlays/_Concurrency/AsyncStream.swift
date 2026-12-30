@@ -252,7 +252,7 @@ public struct AsyncStream<Element> {
     build(Continuation(_storage: storage))
   }
 
-  public init(unfolding produce: @escaping @Sendable () async -> Element?,
+  public init(unfolding produce: @escaping () async -> Element?,
               onCancel: (@Sendable () -> Void)? = nil) {
     self._storage = nil
     if let onCancel {
@@ -308,6 +308,17 @@ extension AsyncStream.Continuation.YieldResult: Sendable where Element: Sendable
 extension AsyncStream.Continuation {
   @discardableResult
   public func yield() -> AsyncStream<Element>.Continuation.YieldResult where Element == Void { return yield(()) }
+  @discardableResult
+  public func yield(with result: __shared sending Result<Element, Never>) -> YieldResult {
+    switch result { case .success(let value): return yield(value) }
+  }
+}
+extension AsyncStream.Continuation: Hashable {
+  public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(_storage)) }
+  public var hashValue: Int { return _hashValue(for: self) }
+  public static func == (a: AsyncStream<Element>.Continuation, b: AsyncStream<Element>.Continuation) -> Bool {
+    return a._storage === b._storage
+  }
 }
 
 // MARK: - AsyncThrowingStream
@@ -342,16 +353,6 @@ public struct AsyncThrowingStream<Element, Failure: Error> {
       case .enqueued(let n): return .enqueued(remaining: n)
       case .dropped(let e): return .dropped(e)
       case .terminated: return .terminated
-      }
-    }
-
-    @discardableResult
-    public func yield(with result: Result<Element, Failure>) -> YieldResult {
-      switch result {
-      case .success(let v): return yield(v)
-      case .failure(let e):
-        finish(throwing: e)
-        return .terminated
       }
     }
 
@@ -426,3 +427,25 @@ extension AsyncThrowingStream: AsyncSequence {
 }
 
 extension AsyncThrowingStream: @unchecked Sendable where Element: Sendable {}
+
+extension AsyncThrowingStream.Continuation {
+  @discardableResult
+  public func yield(with result: __shared sending Result<Element, Failure>) -> YieldResult where Failure == Error {
+    switch result {
+    case .success(let value): return yield(value)
+    case .failure(let error):
+      finish(throwing: error)
+      return .terminated
+    }
+  }
+  @discardableResult
+  public func yield() -> YieldResult where Element == Void { return yield(()) }
+}
+extension AsyncThrowingStream.Continuation: Hashable {
+  public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(_storage)) }
+  public var hashValue: Int { return _hashValue(for: self) }
+  public static func == (a: AsyncThrowingStream<Element, Failure>.Continuation,
+                         b: AsyncThrowingStream<Element, Failure>.Continuation) -> Bool {
+    return a._storage === b._storage
+  }
+}

@@ -1,5 +1,6 @@
 /* Tasks: creation, the task allocator, futures, cancellation, continuations,
  * task-local values and executor switching. See concurrency.h. */
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -145,9 +146,12 @@ struct sw_cancel_record {
     void *fn;      /* SW_CALL void (*)(void *ctx SW_SELF) */
     void *ctx;
     struct sw_group *group; /* a group owned by the task instead of a handler */
+    int escalation;         /* called when the priority rises instead */
+    _Atomic int running;    /* calls under way: the record and what it names must stay */
 };
 
 typedef SW_CALL void (*sw_handler_fn)(void *ctx SW_SELF);
+typedef SW_CALL void (*sw_escalation_fn)(uint8_t from, uint8_t to, void *ctx SW_SELF);
 
 static void free_locals(struct sw_local *l) {
     while (l) {
@@ -202,6 +206,7 @@ static SW_ASYNC void task_start_discarding(sw_actx *ctx SW_ACTX) {
 }
 
 static void task_finish(sw_task *t, void *error);
+static uint8_t escalate(sw_task *t, uint8_t to);
 
 /* The resume function of every task's initial context: the task's
  * function has returned, with its error (if any) in r13. */
@@ -444,6 +449,8 @@ void sw_task_remove_child(sw_task *parent, sw_task *child) {
 SW_ASYNC void swift_task_future_wait(void *result, sw_actx *caller SW_ACTX, sw_task *task,
                                      sw_resume_fn resume, sw_actx *call_ctx) {
     sw_task *self = sw_cur_task;
+    /* what is waited for matters as much as who waits */
+    if (self->max_priority > task->max_priority) escalate(task, self->max_priority);
     task_lock(task);
     if (atomic_load(&task->status) & SW_TS_COMPLETE) {
         task_unlock(task);
@@ -463,6 +470,8 @@ DX_EXPORT("_swift_task_future_wait", swift_task_future_wait);
 SW_ASYNC void swift_task_future_wait_throwing(void *result, sw_actx *caller SW_ACTX, sw_task *task,
                                               sw_throw_resume_fn resume, sw_actx *call_ctx) {
     sw_task *self = sw_cur_task;
+    /* what is waited for matters as much as who waits */
+    if (self->max_priority > task->max_priority) escalate(task, self->max_priority);
     task_lock(task);
     if (atomic_load(&task->status) & SW_TS_COMPLETE) {
         task_unlock(task);
@@ -493,69 +502,85 @@ static size_t d_swift_task_getJobFlags(sw_task *t) { return t->job.flags; }
 DX_FN(swift_task_getJobFlags);
 static uint64_t d_swift_task_getJobTaskId(sw_job *j) { return j->id; }
 DX_FN(swift_task_getJobTaskId);
-static size_t d_swift_task_escalate(sw_task *t, size_t prio) {
-    if (prio > t->max_priority) t->max_priority = (uint8_t)prio;
-    return t->max_priority;
-}
-DX_FN(swift_task_escalate);
 
 /* ---- cancellation -------------------------------------------------------------------------- */
+/* What a task's cancellation or escalation goes on to, held so that it can
+ * be called without the task's lock. */
+struct sw_followers {
+    struct sw_cancel_record **recs;
+    sw_task **kids;
+    size_t nrecs, nkids;
+};
+
+static struct sw_followers follow(sw_task *t, int escalation, uint32_t skip) {
+    struct sw_followers f = {0};
+    task_lock(t);
+    for (struct sw_cancel_record *r = t->records; r; r = r->next) f.nrecs += r->escalation == escalation;
+    for (sw_task *c = t->first_child; c; c = c->next_sibling) f.nkids++;
+    f.recs = malloc((f.nrecs + 1) * sizeof *f.recs);
+    f.kids = malloc((f.nkids + 1) * sizeof *f.kids);
+    if (!f.recs || !f.kids) sw_concurrency_fatal("out of memory");
+    f.nrecs = f.nkids = 0;
+    for (struct sw_cancel_record *r = t->records; r; r = r->next) {
+        if (r->escalation != escalation) continue;
+        atomic_fetch_add(&r->running, 1);
+        f.recs[f.nrecs++] = r;
+    }
+    for (sw_task *c = t->first_child; c; c = c->next_sibling) {
+        if (atomic_load(&c->status) & skip) continue;
+        if (c->async_let) atomic_fetch_add(&c->cancel_pins, 1);
+        else sw_retain((sw_heap_object *)c);
+        f.kids[f.nkids++] = c;
+    }
+    task_unlock(t);
+    return f;
+}
+static void kid_done(sw_task *c) {
+    if (c->async_let) atomic_fetch_sub(&c->cancel_pins, 1);
+    else sw_release((sw_heap_object *)c);
+}
+
 void sw_task_cancel(sw_task *t) {
     uint32_t old = atomic_fetch_or(&t->status, SW_TS_CANCELLED);
     if (old & (SW_TS_CANCELLED | SW_TS_COMPLETE)) return;
-    struct {
-        struct sw_group *group;
-        void *fn;
-        void *ctx;
-    } recs_stack[32], *recs = recs_stack;
-    size_t nrecs = 0, cap_recs = 32;
-    sw_task *kids_stack[32], **kids = kids_stack;
-    size_t nkids = 0, cap_kids = 32;
-
-    task_lock(t);
-    for (struct sw_cancel_record *r = t->records; r; r = r->next) {
-        if (nrecs == cap_recs) {
-            size_t nc = cap_recs * 2;
-            void *p = recs == recs_stack ? malloc(nc * sizeof *recs) : realloc(recs, nc * sizeof *recs);
-            if (!p) break;
-            if (recs == recs_stack) memcpy(p, recs_stack, nrecs * sizeof *recs);
-            recs = p;
-            cap_recs = nc;
-        }
-        recs[nrecs].group = r->group;
-        recs[nrecs].fn = r->fn;
-        recs[nrecs].ctx = r->ctx;
-        nrecs++;
+    struct sw_followers f = follow(t, 0, SW_TS_CANCELLED | SW_TS_COMPLETE);
+    for (size_t i = 0; i < f.nrecs; i++) {
+        struct sw_cancel_record *r = f.recs[i];
+        if (r->group) sw_group_cancel(r->group);
+        else ((sw_handler_fn)r->fn)(r->ctx);
+        atomic_fetch_sub(&r->running, 1);
     }
-    for (sw_task *c = t->first_child; c; c = c->next_sibling) {
-        if (atomic_load(&c->status) & (SW_TS_CANCELLED | SW_TS_COMPLETE)) continue;
-        if (nkids == cap_kids) {
-            size_t nc = cap_kids * 2;
-            void *p = kids == kids_stack ? malloc(nc * sizeof *kids) : realloc(kids, nc * sizeof *kids);
-            if (!p) break;
-            if (kids == kids_stack) memcpy(p, kids_stack, nkids * sizeof *kids);
-            kids = p;
-            cap_kids = nc;
-        }
-        if (c->async_let) atomic_fetch_add(&c->cancel_pins, 1);
-        else sw_retain((sw_heap_object *)c);
-        kids[nkids++] = c;
+    for (size_t i = 0; i < f.nkids; i++) {
+        sw_task_cancel(f.kids[i]);
+        kid_done(f.kids[i]);
     }
-    task_unlock(t);
-
-    for (size_t i = 0; i < nrecs; i++) {
-        if (recs[i].group) sw_group_cancel(recs[i].group);
-        else ((sw_handler_fn)recs[i].fn)(recs[i].ctx);
-    }
-    for (size_t i = 0; i < nkids; i++) {
-        int al = kids[i]->async_let;
-        sw_task_cancel(kids[i]);
-        if (al) atomic_fetch_sub(&kids[i]->cancel_pins, 1);
-        else sw_release((sw_heap_object *)kids[i]);
-    }
-    if (recs != recs_stack) free(recs);
-    if (kids != kids_stack) free(kids);
+    free(f.recs);
+    free(f.kids);
 }
+
+/* Raises a task's priority, and its children's. */
+static uint8_t escalate(sw_task *t, uint8_t to) {
+    task_lock(t);
+    uint8_t from = t->max_priority;
+    if (to > from) t->max_priority = to;
+    task_unlock(t);
+    if (to <= from || (atomic_load(&t->status) & SW_TS_COMPLETE)) return from > to ? from : to;
+    struct sw_followers f = follow(t, 1, SW_TS_COMPLETE);
+    for (size_t i = 0; i < f.nrecs; i++) {
+        struct sw_cancel_record *r = f.recs[i];
+        ((sw_escalation_fn)r->fn)(from, to, r->ctx);
+        atomic_fetch_sub(&r->running, 1);
+    }
+    for (size_t i = 0; i < f.nkids; i++) {
+        escalate(f.kids[i], to);
+        kid_done(f.kids[i]);
+    }
+    free(f.recs);
+    free(f.kids);
+    return to;
+}
+static size_t d_swift_task_escalate(sw_task *t, uint8_t prio) { return escalate(t, prio); }
+DX_FN(swift_task_escalate);
 
 static void d_swift_task_cancel(sw_task *t) { sw_task_cancel(t); }
 DX_FN(swift_task_cancel);
@@ -564,12 +589,15 @@ static bool d_swift_task_isCancelled(sw_task *t) {
     return t && (atomic_load(&t->status) & SW_TS_CANCELLED) != 0;
 }
 DX_FN(swift_task_isCancelled);
+/* The flag asks to look past cancellation shields; no task has one. */
+static bool d_swift_task_isCancelledWithFlags(sw_task *t, uint64_t flags) { return d_swift_task_isCancelled(t); }
+DX_FN(swift_task_isCancelledWithFlags);
 
 static struct sw_cancel_record *add_record(sw_task *t, struct sw_cancel_record *r) {
     r->task = t;
     if (!t) return r;
     task_lock(t);
-    if (atomic_load(&t->status) & SW_TS_CANCELLED) {
+    if (!r->escalation && (atomic_load(&t->status) & SW_TS_CANCELLED)) {
         task_unlock(t);
         if (r->group) sw_group_cancel(r->group);
         else ((sw_handler_fn)r->fn)(r->ctx);
@@ -593,6 +621,8 @@ static void remove_record(struct sw_cancel_record *r) {
             }
         }
         task_unlock(t);
+        /* what it names goes away with the caller's frame */
+        while (atomic_load(&r->running)) sched_yield();
     }
     free(r);
 }
@@ -617,12 +647,15 @@ void *sw_task_add_group_record(struct sw_group *g) {
 }
 void sw_task_remove_group_record(void *record) { remove_record(record); }
 
-/* Priority escalation is not modelled: handlers are never called. */
-static void *d_swift_task_addPriorityEscalationHandler(void *fn, void *ctx) {
-    return calloc(1, sizeof(struct sw_cancel_record));
+static struct sw_cancel_record *d_swift_task_addPriorityEscalationHandler(void *fn, void *ctx) {
+    struct sw_cancel_record *r = calloc(1, sizeof *r);
+    r->fn = fn;
+    r->ctx = ctx;
+    r->escalation = 1;
+    return add_record(sw_cur_task, r);
 }
 DX_FN(swift_task_addPriorityEscalationHandler);
-static void d_swift_task_removePriorityEscalationHandler(void *r) { free(r); }
+static void d_swift_task_removePriorityEscalationHandler(struct sw_cancel_record *r) { remove_record(r); }
 DX_FN(swift_task_removePriorityEscalationHandler);
 
 /* ---- continuations --------------------------------------------------------------------------
@@ -688,6 +721,8 @@ static _Atomic(sw_task *) *d_swift_bitten_continuationCellCreate(sw_task *t) {
     return cell;
 }
 DX_FN(swift_bitten_continuationCellCreate);
+static bool d_swift_bitten_continuationCellIsFull(_Atomic(sw_task *) *cell) { return atomic_load(cell) != NULL; }
+DX_FN(swift_bitten_continuationCellIsFull);
 static sw_task *d_swift_bitten_continuationCellTake(_Atomic(sw_task *) *cell) {
     sw_task *t = atomic_exchange(cell, NULL);
     if (!t)
@@ -696,12 +731,7 @@ static sw_task *d_swift_bitten_continuationCellTake(_Atomic(sw_task *) *cell) {
     return t;
 }
 DX_FN(swift_bitten_continuationCellTake);
-static void d_swift_bitten_continuationCellDestroy(_Atomic(sw_task *) *cell) {
-    if (atomic_load(cell))
-        fprintf(stderr, "SWIFT TASK CONTINUATION MISUSE: leaked its continuation without resuming it. "
-                        "This may cause tasks waiting on it to remain suspended forever.\n");
-    free(cell);
-}
+static void d_swift_bitten_continuationCellDestroy(_Atomic(sw_task *) *cell) { free(cell); }
 DX_FN(swift_bitten_continuationCellDestroy);
 
 static void resume_later(void *t) { continuation_resume(t); }
@@ -763,3 +793,9 @@ DX_FN(swift_task_localValueGet);
 
 static void d_swift_task_localsCopyTo(sw_task *target) { copy_locals(target); }
 DX_FN(swift_task_localsCopyTo);
+
+/* ---- async frames --------------------------------------------------------------------------------
+ * Compiled code ORs the address of this symbol into the frame pointer it
+ * saves in an async function, to mark the frame for backtraces, and clears
+ * bit 60 again when it returns. So the address is the bit itself. */
+DX_EXPORT("_swift_async_extendedFramePointerFlags", (uintptr_t)1 << 60);
