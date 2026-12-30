@@ -14,6 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "cpuinfo.h"
 #include "darwin_abi.h"
 #include "dx.h"
 #include "mach.h"
@@ -576,22 +577,15 @@ static int sysctl_by_name(const char *name, void *oldp, size_t *oldlenp) {
     if (!strcmp(name, "sysctl.proc_translated")) return out_int(oldp, oldlenp, 0, 4);
     if (!strcmp(name, "sysctl.proc_native")) return out_int(oldp, oldlenp, 1, 4);
     if (!strncmp(name, "hw.optional.", 12)) {
-        const char *f = name + 12;
-        int v = 0;
-        if (!strcmp(f, "floatingpoint") || !strcmp(f, "mmx") || !strcmp(f, "sse") || !strcmp(f, "sse2") ||
-            !strcmp(f, "x86_64"))
-            v = 1;
-        else if (!strcmp(f, "sse3")) v = __builtin_cpu_supports("sse3");
-        else if (!strcmp(f, "supplementalsse3")) v = __builtin_cpu_supports("ssse3");
-        else if (!strcmp(f, "sse4_1")) v = __builtin_cpu_supports("sse4.1");
-        else if (!strcmp(f, "sse4_2")) v = __builtin_cpu_supports("sse4.2");
-        else if (!strcmp(f, "avx1_0")) v = __builtin_cpu_supports("avx");
-        else if (!strcmp(f, "avx2_0")) v = __builtin_cpu_supports("avx2");
-        else if (!strcmp(f, "aes")) v = __builtin_cpu_supports("aes");
-        else if (!strcmp(f, "bmi1")) v = __builtin_cpu_supports("bmi");
-        else if (!strcmp(f, "bmi2")) v = __builtin_cpu_supports("bmi2");
-        else if (!strcmp(f, "fma")) v = __builtin_cpu_supports("fma");
-        return out_int(oldp, oldlenp, v != 0, 4);
+        int v = dx_cpu_optional(name + 12);
+        if (v >= 0) return out_int(oldp, oldlenp, v, 4);
+    }
+    if (!strncmp(name, "machdep.cpu.", 12)) {
+        const char *text = dx_cpu_string(name + 12);
+        int64_t v;
+        size_t size;
+        if (text) return out_str(oldp, oldlenp, text);
+        if (dx_cpu_number(name + 12, &v, &size)) return out_int(oldp, oldlenp, v, size);
     }
     dx_log(1, "sysctlbyname: unknown name %s", name);
     dx_set_errno(2);

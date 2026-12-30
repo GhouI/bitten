@@ -109,3 +109,59 @@ int dx_visit_directory_mounts(dx_mount_visitor visit, void *context) {
     fclose(table);
     return 0;
 }
+
+/* ---- getfsent(3): the file systems a machine is told of in /etc/fstab ---- */
+
+struct darwin_fstab {
+    char *fs_spec, *fs_file, *fs_vfstype, *fs_mntops, *fs_type;
+    int fs_freq, fs_passno;
+};
+static struct { FILE *file; char *line; size_t size; struct darwin_fstab entry; } fstab;
+
+static int d_setfsent(void) {
+    if (fstab.file) {
+        rewind(fstab.file);
+        return 1;
+    }
+    char mapped[4096];
+    fstab.file = fopen(dx_path("/etc/fstab", mapped, sizeof mapped), "re");
+    return fstab.file != NULL;
+}
+DX_FN(setfsent);
+static void d_endfsent(void) {
+    if (fstab.file) fclose(fstab.file);
+    fstab.file = NULL;
+}
+DX_FN(endfsent);
+static struct darwin_fstab *d_getfsent(void) {
+    if (!fstab.file && !d_setfsent()) return NULL;
+    while (getline(&fstab.line, &fstab.size, fstab.file) >= 0) {
+        char *at = fstab.line, *field[6] = {0};
+        int n = 0;
+        while (n < 6 && (field[n] = next_field(&at))) n++;
+        if (n < 4 || field[0][0] == '#') continue;
+        for (int i = 0; i < 2; i++) unescape_mount_field(field[i]);
+        struct darwin_fstab *e = &fstab.entry;
+        *e = (struct darwin_fstab){field[0], field[1], field[2], field[3], NULL, n > 4 ? atoi(field[4]) : 0, n > 5 ? atoi(field[5]) : 0};
+        /* rw, rq, ro, sw or xx, from the options */
+        static char kinds[][3] = {"rw", "rq", "ro", "sw", "xx"};
+        char *options = strdup(field[3]), *save = NULL;
+        for (char *o = options ? strtok_r(options, ",", &save) : NULL; o && !e->fs_type; o = strtok_r(NULL, ",", &save))
+            for (size_t k = 0; k < sizeof kinds / sizeof *kinds; k++) if (!strcmp(o, kinds[k])) e->fs_type = kinds[k];
+        free(options);
+        if (!e->fs_type) e->fs_type = !strcmp(field[2], "swap") ? kinds[3] : kinds[0];
+        if (strcmp(e->fs_type, "xx")) return e;
+    }
+    return NULL;
+}
+DX_FN(getfsent);
+static struct darwin_fstab *find_fs(const char *name, bool by_file) {
+    if (!name || !d_setfsent()) return NULL;
+    struct darwin_fstab *e;
+    while ((e = d_getfsent())) if (!strcmp(by_file ? e->fs_file : e->fs_spec, name)) return e;
+    return NULL;
+}
+static struct darwin_fstab *d_getfsspec(const char *spec) { return find_fs(spec, false); }
+DX_FN(getfsspec);
+static struct darwin_fstab *d_getfsfile(const char *file) { return find_fs(file, true); }
+DX_FN(getfsfile);
