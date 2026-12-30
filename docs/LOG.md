@@ -9350,3 +9350,36 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   its gaps. In real time a gap of less than a tenth of a second is made up for by a
   frame for each packet, and until then what follows is early. Trimmed frames in
   the middle still end the file. Not compared with a Mac.
+
+## 2026-12-30: Families that stopped programs at launch (PR: first-launch)
+
+- Eighteen of twenty programs nobody had tried here closed at launch. What stopped
+  them was completed by the family it belongs to, not by the name that was missing:
+  - Loader: a program that links only CoreFoundation gets what Foundation has of it,
+    once, under dyld's lock, before its own libraries start; a name that does not
+    exist loads nothing. Relative library paths are looked for along run paths, and
+    Swift names macOS has moved are found for programs that name the old library.
+  - Foundation and CoreFoundation: calendars, time zones, character sets, bundles,
+    bags, bit vectors, trees, sorting, dates; numbers and dates last once something
+    refers to them weakly; processes are known by their Mac program; protocols are
+    found by name. `-allObjects` works on an array, because Electron's open
+    source sends it to one (`shell/browser/ui/file_dialog_mac.mm`) and works on a Mac.
+  - Dispatch: I/O channels, and data objects that are NSData.
+  - AppKit: promised pasteboard data and files, menu item and window members, title
+    bar buttons in views of their own, controllers in the responder chain, documents
+    that know their windows, and an application that tells when it is active, hidden
+    or can be seen.
+  - CoreText's font manager; CoreVideo's display links and colour spaces; Metal
+    textures over an IOSurface and more shader arithmetic; WebKit's settings and
+    stores (there is no web engine); FinderSync; StoreKit for a machine without a store.
+  - libc: the file system table and what sysctl says of the processor.
+- `tools/api-audit.py` reads programs, says which names they use and bitten lacks, and
+  ranks them by how many programs do; `mrun --list-objc` lists bitten's side.
+- Tests: `check-provider-loading`, `check-corefoundation-alone`,
+  `check-moved-swift-names`, `check-dlopen`, and one or more for each family in
+  `tests/`. LocalSend received a file and sent one, to a script on the same machine.
+- Known: every calendar counts as the Gregorian one. A run loop in an empty mode
+  times out where a Mac says it finished. CoreVideo's OpenGL calls and StoreKit's
+  SwiftUI views are missing. Metal on a graphics card was only run with a software
+  driver. The negative sign of a flipped view's backing points is known from
+  Flutter's source only. Not compared with a Mac.

@@ -5,14 +5,24 @@
 #include <stdarg.h>
 
 #include "cf.h"
+#include "dx_objc.h"
 
 static struct cf_string *(*format_string)(const struct cf_string *format, va_list args);
 static pthread_once_t once = PTHREAD_ONCE_INIT;
+static void load_foundation(void) {
+    void *(*load)(const char *, int) = dx_registry_lookup("_dlopen");
+    load("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", 2);
+}
+void *cf_foundation_class(const char *name) {
+    void *c = dx_objc_lookup_class(name);
+    if (c) return c;
+    load_foundation();
+    return dx_objc_lookup_class(name);
+}
 void *cf_foundation_function(const char *name) {
     void *f = dx_global_lookup(name);
     if (f) return f;
-    void *(*load)(const char *, int) = dx_registry_lookup("_dlopen");
-    load("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", 2);
+    load_foundation();
     f = dx_global_lookup(name);
     if (!f) dx_fatal("%s needs Foundation.framework", name);
     return f;

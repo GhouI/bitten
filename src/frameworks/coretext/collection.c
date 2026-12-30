@@ -129,13 +129,6 @@ static Ref d_CTFontManagerCreateFontDescriptorsFromURL(Ref url) {
 }
 DX_FN(CTFontManagerCreateFontDescriptorsFromURL);
 
-static bool d_CTFontManagerRegisterFontsForURL(Ref url, uint32_t scope, Ref *error) {
-    Ref a = d_CTFontManagerCreateFontDescriptorsFromURL(url);
-    if (a) cg_release(a);
-    return a != NULL;
-}
-DX_FN(CTFontManagerRegisterFontsForURL);
-
 /* A font that lives in memory only (a web font). Its face stays: fonts made
  * from the descriptor point at it. */
 static struct ct_desc *d_CTFontManagerCreateFontDescriptorFromData(Ref data) {

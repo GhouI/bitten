@@ -116,6 +116,11 @@ typedef NS_ENUM(NSInteger, AVCaptureMicrophoneMode) {
 @property BOOL alwaysDiscardsLateVideoFrames;
 @property (readonly) NSArray<NSNumber *> *availableVideoCVPixelFormatTypes;
 @end
+@protocol AVCaptureVideoDataOutputSampleBufferDelegate <NSObject>
+@optional
+- (void)captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer fromConnection:(AVCaptureConnection *)connection;
+- (void)captureOutput:(AVCaptureOutput *)output didDropSampleBuffer:(CMSampleBufferRef)sampleBuffer fromConnection:(AVCaptureConnection *)connection;
+@end
 @protocol AVCaptureAudioDataOutputSampleBufferDelegate <NSObject>
 @optional
 - (void)captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)buffer fromConnection:(AVCaptureConnection *)connection;

@@ -125,6 +125,46 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
 - (void)windowDidResize:(NSNotification *)notification;
 - (void)windowDidBecomeKey:(NSNotification *)notification;
 - (void)windowDidResignKey:(NSNotification *)notification;
+- (void)windowDidBecomeMain:(NSNotification *)notification;
+- (void)windowDidResignMain:(NSNotification *)notification;
+- (NSSize)windowWillResize:(NSWindow *)sender toSize:(NSSize)frameSize;
+- (void)windowWillStartLiveResize:(NSNotification *)notification;
+- (void)windowDidEndLiveResize:(NSNotification *)notification;
+- (void)windowWillMove:(NSNotification *)notification;
+- (void)windowDidMove:(NSNotification *)notification;
+- (void)windowWillMiniaturize:(NSNotification *)notification;
+- (void)windowDidMiniaturize:(NSNotification *)notification;
+- (void)windowDidDeminiaturize:(NSNotification *)notification;
+- (NSRect)windowWillUseStandardFrame:(NSWindow *)window defaultFrame:(NSRect)newFrame;
+- (BOOL)windowShouldZoom:(NSWindow *)window toFrame:(NSRect)newFrame;
+- (NSRect)window:(NSWindow *)window willPositionSheet:(NSWindow *)sheet usingRect:(NSRect)rect;
+- (void)windowWillBeginSheet:(NSNotification *)notification;
+- (void)windowDidEndSheet:(NSNotification *)notification;
+- (void)windowWillEnterFullScreen:(NSNotification *)notification;
+- (void)windowDidEnterFullScreen:(NSNotification *)notification;
+- (void)windowWillExitFullScreen:(NSNotification *)notification;
+- (void)windowDidExitFullScreen:(NSNotification *)notification;
+- (void)windowDidExpose:(NSNotification *)notification;
+- (void)windowDidUpdate:(NSNotification *)notification;
+- (void)windowDidChangeScreen:(NSNotification *)notification;
+- (void)windowDidChangeBackingProperties:(NSNotification *)notification;
+- (void)windowDidChangeOcclusionState:(NSNotification *)notification;
+- (nullable id)windowWillReturnFieldEditor:(NSWindow *)sender toObject:(nullable id)client;
+- (nullable NSUndoManager *)windowWillReturnUndoManager:(NSWindow *)window;
+@end
+@protocol NSWindowRestoration <NSObject>
++ (void)restoreWindowWithIdentifier:(NSString *)identifier state:(NSCoder *)state
+                  completionHandler:(void (^)(NSWindow *_Nullable, NSError *_Nullable))completionHandler;
+@end
+@protocol NSValidatedUserInterfaceItem
+@property (nullable, readonly) SEL action;
+@property (readonly) NSInteger tag;
+@end
+@class NSPasteboard, NSPasteboardItem;
+@protocol NSPasteboardItemDataProvider <NSObject>
+- (void)pasteboard:(nullable NSPasteboard *)pasteboard item:(NSPasteboardItem *)item provideDataForType:(NSString *)type;
+@optional
+- (void)pasteboardFinishedWithDataProvider:(NSPasteboard *)pasteboard;
 @end
 
 @interface NSWindow : NSResponder {
@@ -176,8 +216,17 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
 - (void)applicationWillFinishLaunching:(NSNotification *)notification;
 - (void)applicationDidFinishLaunching:(NSNotification *)notification;
 - (void)applicationWillTerminate:(NSNotification *)notification;
+- (void)applicationWillBecomeActive:(NSNotification *)notification;
 - (void)applicationDidBecomeActive:(NSNotification *)notification;
+- (void)applicationWillResignActive:(NSNotification *)notification;
 - (void)applicationDidResignActive:(NSNotification *)notification;
+- (void)applicationWillHide:(NSNotification *)notification;
+- (void)applicationDidHide:(NSNotification *)notification;
+- (void)applicationWillUnhide:(NSNotification *)notification;
+- (void)applicationDidUnhide:(NSNotification *)notification;
+- (void)applicationWillUpdate:(NSNotification *)notification;
+- (void)applicationDidUpdate:(NSNotification *)notification;
+- (void)applicationDidChangeOcclusionState:(NSNotification *)notification;
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender;
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender;
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag;
@@ -460,6 +509,9 @@ typedef NS_OPTIONS(NSUInteger, NSFontTraitMask) {
 - (NSRect)boundingRectForCGGlyph:(CGGlyph)glyph;
 - (void)set;
 @end
+APPKIT_EXTERN NSFontDescriptorAttributeName const NSFontFamilyAttribute, NSFontFaceAttribute, NSFontSizeAttribute, NSFontVisibleNameAttribute,
+    NSFontMatrixAttribute, NSFontCharacterSetAttribute, NSFontVariationAttribute, NSFontFeatureSettingsAttribute;
+APPKIT_EXTERN NSString *const NSFontFeatureTypeIdentifierKey, *const NSFontFeatureSelectorIdentifierKey;
 /* Toll-free bridged to CTFontDescriptor. */
 @interface NSFontDescriptor : NSObject <NSCopying>
 + (NSFontDescriptor *)fontDescriptorWithFontAttributes:(nullable NSDictionary<NSFontDescriptorAttributeName, id> *)attributes;
@@ -475,6 +527,13 @@ typedef NS_OPTIONS(NSUInteger, NSFontTraitMask) {
 - (NSFontDescriptor *)fontDescriptorWithFamily:(NSString *)newFamily;
 - (NSFontDescriptor *)fontDescriptorWithSymbolicTraits:(NSFontDescriptorSymbolicTraits)symbolicTraits;
 - (nullable NSFontDescriptor *)fontDescriptorWithDesign:(NSFontDescriptorSystemDesign)design;
+/* The installed fonts that match, where the keys given must match exactly. */
+- (NSArray<NSFontDescriptor *> *)matchingFontDescriptorsWithMandatoryKeys:(nullable NSSet<NSFontDescriptorAttributeName> *)mandatoryKeys;
+- (nullable NSFontDescriptor *)matchingFontDescriptorWithMandatoryKeys:(nullable NSSet<NSFontDescriptorAttributeName> *)mandatoryKeys;
+- (NSFontDescriptor *)fontDescriptorWithFace:(NSString *)newFace;
+- (NSFontDescriptor *)fontDescriptorWithMatrix:(NSAffineTransform *)matrix;
+@property (nullable, readonly, copy) NSAffineTransform *matrix;
+@property (readonly) BOOL requiresFontAssetRequest;
 @end
 @interface NSFontManager : NSObject
 @property (class, readonly, strong) NSFontManager *sharedFontManager;
@@ -891,6 +950,7 @@ typedef NS_ENUM(NSInteger, NSMenuSelectionMode) {
 @property CGFloat minimumWidth;
 @property (null_resettable, strong) NSFont *font;
 @property NSMenuSelectionMode selectionMode;
+@property (copy) NSArray<NSMenuItem *> *selectedItems;
 @property (readonly) CGFloat menuBarHeight;
 @property (readonly) NSSize size;
 - (NSInteger)indexOfItemWithTitle:(NSString *)title;
@@ -922,6 +982,9 @@ typedef NS_ENUM(NSInteger, NSMenuSelectionMode) {
 @property (readonly, getter=isHighlighted) BOOL highlighted;
 @property (readonly, getter=isHiddenOrHasHiddenAncestor) BOOL hiddenOrHasHiddenAncestor;
 @property (nullable, readonly, weak) NSMenuItem *parentItem;
+@property (nullable, copy) NSString *identifier;
+@property (readonly, getter=isSectionHeader) BOOL sectionHeader;
+@property BOOL allowsAutomaticKeyEquivalentLocalization, allowsAutomaticKeyEquivalentMirroring;
 @end
 
 @interface NSNib : NSObject
@@ -973,6 +1036,11 @@ typedef NS_ENUM(NSInteger, NSMenuSelectionMode) {
 @property (readonly, getter=isWindowLoaded) BOOL windowLoaded;
 @property (nullable, assign) id owner;
 @property BOOL shouldCascadeWindows;
+@property (nullable, weak) id document;
+@property BOOL shouldCloseDocument;
+- (void)setDocumentEdited:(BOOL)edited;
+- (void)synchronizeWindowTitleWithDocumentName;
+- (NSString *)windowTitleForDocumentDisplayName:(NSString *)displayName;
 - (void)loadWindow;
 - (void)windowWillLoad;
 - (void)windowDidLoad;
@@ -1173,9 +1241,15 @@ typedef NSString *NSPasteboardReadingOptionKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT
 - (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)pasteboard;
 - (nullable id)pasteboardPropertyListForType:(NSPasteboardType)type;
 @end
+/* How a type's data is handed to -initWithPasteboardPropertyList:ofType:. */
+typedef NS_OPTIONS(NSUInteger, NSPasteboardReadingOptions) {
+    NSPasteboardReadingAsData = 0, NSPasteboardReadingAsString = 1 << 0,
+    NSPasteboardReadingAsPropertyList = 1 << 1, NSPasteboardReadingAsKeyedArchive = 1 << 2
+};
 @protocol NSPasteboardReading <NSObject>
 + (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)pasteboard;
 @optional
++ (NSPasteboardReadingOptions)readingOptionsForType:(NSPasteboardType)type pasteboard:(NSPasteboard *)pasteboard;
 - (nullable id)initWithPasteboardPropertyList:(id)propertyList ofType:(NSPasteboardType)type;
 @end
 
@@ -1188,6 +1262,14 @@ typedef NSString *NSPasteboardReadingOptionKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT
 - (nullable NSData *)dataForType:(NSPasteboardType)type;
 - (nullable NSString *)stringForType:(NSPasteboardType)type;
 - (nullable id)propertyListForType:(NSPasteboardType)type;
+/* Data of these types is asked for when something reads it. */
+- (BOOL)setDataProvider:(id<NSPasteboardItemDataProvider>)dataProvider forTypes:(NSArray<NSPasteboardType> *)types;
+@end
+/* What an owner given with declared types answers. */
+@protocol NSPasteboardTypeOwner <NSObject>
+- (void)pasteboard:(NSPasteboard *)sender provideDataForType:(NSPasteboardType)type;
+@optional
+- (void)pasteboardChangedOwner:(NSPasteboard *)sender;
 @end
 
 @interface NSPasteboard : NSObject

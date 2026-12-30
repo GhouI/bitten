@@ -84,3 +84,16 @@ static const void *d_CFErrorCopyFailureReason(const struct cf_error *e) {
     return reason ? d_CFRetain(reason) : NULL;
 }
 DX_FN(CFErrorCopyFailureReason);
+static const void *d_CFErrorCopyRecoverySuggestion(const struct cf_error *e) {
+    const void *text = e ? d_CFDictionaryGetValue(e->info, d_kCFErrorLocalizedRecoverySuggestionKey) : NULL;
+    return text ? d_CFRetain(text) : NULL;
+}
+DX_FN(CFErrorCopyRecoverySuggestion);
+static struct cf_error *d_CFErrorCreateWithUserInfoKeysAndValues(const void *allocator, const struct cf_string *domain, CFIndex code,
+                                                                 const void **keys, const void **values, CFIndex count) {
+    struct cf_dict *info = d_CFDictionaryCreate(allocator, keys, values, count, &d_kCFTypeDictionaryKeyCallBacks, &d_kCFTypeDictionaryValueCallBacks);
+    struct cf_error *e = d_CFErrorCreate(allocator, domain, code, info);
+    d_CFRelease(info);
+    return e;
+}
+DX_FN(CFErrorCreateWithUserInfoKeysAndValues);

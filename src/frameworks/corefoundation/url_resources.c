@@ -248,8 +248,8 @@ static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
         return 1;
     }
 
-    /* Delegate any remaining NSURL resource keys to Foundation when loaded. */
-    dx_class nsurl = dx_objc_lookup_class("NSURL");
+    /* Delegate any remaining NSURL resource keys to Foundation. */
+    dx_class nsurl = cf_foundation_class("NSURL");
     Boolean (*responds)(dx_class, dx_sel) =
         (Boolean (*)(dx_class, dx_sel))dx_registry_lookup("_class_respondsToSelector");
     void (*msg)(void) = (void (*)(void))dx_registry_lookup("_objc_msgSend");

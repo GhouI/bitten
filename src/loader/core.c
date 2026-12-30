@@ -188,13 +188,15 @@ static void dep_cb(const char *image, const char *dep, int macho, void *ctx) {
 }
 
 static void usage(void) {
-    fputs("usage: mrun [--check] [--list-exports] [--argv0 NAME] <mach-o executable> [args...]\n"
+    fputs("usage: mrun [--check] [--list-exports] [--list-objc] [--argv0 NAME] <mach-o executable> [args...]\n"
           "\n"
           "Runs an x86-64 macOS (Mach-O) executable on Linux without a VM.\n"
           "\n"
           "  --check          load and bind only; print dependencies and every\n"
           "                   import bitten cannot satisfy, then exit\n"
           "  --list-exports   print the Darwin symbols bitten implements\n"
+          "  --list-objc      print the Objective-C classes and protocols of bitten's\n"
+          "                   own libraries, with their methods\n"
           "  --host-symbols   of the lines \"library symbol\" on standard input,\n"
           "                   print those the host's own libraries answer\n"
           "\n"
@@ -223,7 +225,7 @@ int main(int argc, char **argv, char **envp) {
     if (argc > 1 && !strcmp(argv[1], "--hdiutil")) return dx_hdiutil_main(argc - 2, argv + 2);
     const char *base = strrchr(argv[0], '/');
     if (!strcmp(base ? base + 1 : argv[0], "launchctl")) return dx_launchctl_main(argc - 1, argv + 1);
-    int check = 0, i = 1;
+    int check = 0, list_objc = 0, i = 1;
     const char *argv0 = NULL;
     for (; i < argc; i++) {
         if (!strcmp(argv[i], "--check")) check = 1;
@@ -231,6 +233,8 @@ int main(int argc, char **argv, char **envp) {
         else if (!strcmp(argv[i], "--list-exports")) {
             dx_registry_each(list_cb, NULL);
             return 0;
+        } else if (!strcmp(argv[i], "--list-objc")) {
+            list_objc = 1;
         } else if (!strcmp(argv[i], "--host-symbols")) {
             char library[256], symbol[1024];
             while (scanf("%255s %1023s", library, symbol) == 2)
@@ -244,10 +248,11 @@ int main(int argc, char **argv, char **envp) {
             break;
         } else break;
     }
-    if (i >= argc) {
+    if (i >= argc && !list_objc) {
         usage();
         return 2;
     }
+    if (list_objc) i = 0;
 
     dx_thread_attach();
     dx_commpage_init(argv);
@@ -259,6 +264,9 @@ int main(int argc, char **argv, char **envp) {
     dx_signal_init();
     dx_rawsys_init();
     dx_libsystem_init(dx_argc, dx_argv, envp);
+
+    extern int dx_objc_list_main(void);
+    if (list_objc) return dx_objc_list_main();
 
     struct dx_image *img = dx_load_image(image_path, 1, NULL);
     if (!img) dx_fatal("cannot load %s", image_path);

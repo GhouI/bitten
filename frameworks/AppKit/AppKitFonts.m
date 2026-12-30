@@ -9,6 +9,17 @@
 #import <objc/runtime.h>
 #include <math.h>
 
+/* The names CoreText has for the same things. */
+NSString *const NSFontFamilyAttribute = @"NSFontFamilyAttribute";
+NSString *const NSFontFaceAttribute = @"NSFontFaceAttribute";
+NSString *const NSFontSizeAttribute = @"NSFontSizeAttribute";
+NSString *const NSFontVisibleNameAttribute = @"NSFontVisibleNameAttribute";
+NSString *const NSFontMatrixAttribute = @"NSCTFontMatrixAttribute";
+NSString *const NSFontCharacterSetAttribute = @"NSCTFontCharacterSetAttribute";
+NSString *const NSFontVariationAttribute = @"NSCTFontVariationAttribute";
+NSString *const NSFontFeatureSettingsAttribute = @"NSCTFontFeatureSettingsAttribute";
+NSString *const NSFontFeatureTypeIdentifierKey = @"CTFeatureTypeIdentifier";
+NSString *const NSFontFeatureSelectorIdentifierKey = @"CTFeatureSelectorIdentifier";
 NSString *const NSFontWeightTrait = @"NSCTFontWeightTrait";
 NSString *const NSFontWidthTrait = @"NSCTFontProportionTrait";
 NSString *const NSFontSlantTrait = @"NSCTFontSlantTrait";
@@ -211,6 +222,28 @@ extern CFTypeRef CTFontCopyCharacterSet(CTFontRef);
     t[(__bridge NSString *)kCTFontSymbolicTrait] = @(traits);
     return [self fontDescriptorByAddingAttributes:@{(__bridge NSString *)kCTFontTraitsAttribute : t}];
 }
+- (NSArray<NSFontDescriptor *> *)matchingFontDescriptorsWithMandatoryKeys:(NSSet<NSFontDescriptorAttributeName> *)keys {
+    NSArray *all = (__bridge_transfer NSArray *)CTFontDescriptorCreateMatchingFontDescriptors(CTD(self), (__bridge CFSetRef)keys) ?: @[];
+    /* the closest of a kind stands in for others, but not in what must match */
+    return [all filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSFontDescriptor *d, NSDictionary *b) {
+        for (NSString *key in keys) {
+            id wanted = self.fontAttributes[key];
+            if (wanted && ![[d objectForKey:key] isEqual:wanted]) return NO;
+        }
+        return YES;
+    }]];
+}
+- (NSFontDescriptor *)matchingFontDescriptorWithMandatoryKeys:(NSSet<NSFontDescriptorAttributeName> *)keys {
+    return [self matchingFontDescriptorsWithMandatoryKeys:keys].firstObject;
+}
+- (NSFontDescriptor *)fontDescriptorWithFace:(NSString *)face {
+    return [self fontDescriptorByAddingAttributes:@{(__bridge NSString *)kCTFontStyleNameAttribute : face}];
+}
+- (NSFontDescriptor *)fontDescriptorWithMatrix:(NSAffineTransform *)matrix {
+    return [self fontDescriptorByAddingAttributes:@{NSFontMatrixAttribute : matrix}];
+}
+- (NSAffineTransform *)matrix { return [self objectForKey:NSFontMatrixAttribute]; }
+- (BOOL)requiresFontAssetRequest { return NO; } /* no font is fetched when it is wanted */
 - (NSFontDescriptor *)fontDescriptorWithDesign:(NSFontDescriptorSystemDesign)design { return self; }
 - (id)copyWithZone:(NSZone *)zone { return self; }
 + (BOOL)supportsSecureCoding { return YES; }

@@ -112,7 +112,6 @@ extension String {
     self = s
   }
 
-  @_alwaysEmitIntoClient
   public init?(validatingUTF8 cString: UnsafePointer<CChar>) {
     self.init(validatingCString: cString)
   }

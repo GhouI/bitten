@@ -141,7 +141,8 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
     if (g) return g;
     g = [BNKVCGetter new];
     NSString *cap = key.length ? [[[key substringToIndex:1] uppercaseString] stringByAppendingString:[key substringFromIndex:1]] : key;
-    for (NSString *name in @[ key, [@"is" stringByAppendingString:cap], [@"get" stringByAppendingString:cap] ]) {
+    for (NSString *name in @[ [@"get" stringByAppendingString:cap], key, [@"is" stringByAppendingString:cap],
+                              [@"_get" stringByAppendingString:cap], [@"_" stringByAppendingString:key] ]) {
         SEL sel = NSSelectorFromString(name);
         if (!class_respondsToSelector(cls, sel)) continue;
         const char *types = method_getTypeEncoding(class_getInstanceMethod(cls, sel));

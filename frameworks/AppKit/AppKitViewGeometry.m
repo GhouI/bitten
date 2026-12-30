@@ -26,17 +26,21 @@
     return NSMakeRect(MIN(a.x, b.x), MIN(a.y, b.y), fabs(b.x - a.x), fabs(b.y - a.y));
 }
 - (CGFloat)_bn_scale { return self.window ? self.window.backingScaleFactor : 1; }
-- (NSPoint)convertPointToBacking:(NSPoint)p { CGFloat s = self._bn_scale; return NSMakePoint(p.x * s, p.y * s); }
-- (NSPoint)convertPointFromBacking:(NSPoint)p { CGFloat s = self._bn_scale; return NSMakePoint(p.x / s, p.y / s); }
+/* The backing store's y runs up, so a flipped view's is negative there. */
+- (CGFloat)_bn_scaleY { return self.isFlipped ? -self._bn_scale : self._bn_scale; }
+- (NSPoint)convertPointToBacking:(NSPoint)p { return NSMakePoint(p.x * self._bn_scale, p.y * self._bn_scaleY); }
+- (NSPoint)convertPointFromBacking:(NSPoint)p { return NSMakePoint(p.x / self._bn_scale, p.y / self._bn_scaleY); }
 - (NSSize)convertSizeToBacking:(NSSize)z { CGFloat s = self._bn_scale; return NSMakeSize(z.width * s, z.height * s); }
 - (NSSize)convertSizeFromBacking:(NSSize)z { CGFloat s = self._bn_scale; return NSMakeSize(z.width / s, z.height / s); }
 - (NSRect)convertRectToBacking:(NSRect)r {
-    CGFloat s = self._bn_scale;
-    return NSMakeRect(r.origin.x * s, r.origin.y * s, r.size.width * s, r.size.height * s);
+    NSSize size = [self convertSizeToBacking:r.size];
+    CGFloat y = r.origin.y * self._bn_scaleY;
+    return NSMakeRect(r.origin.x * self._bn_scale, self.isFlipped ? y - size.height : y, size.width, size.height);
 }
 - (NSRect)convertRectFromBacking:(NSRect)r {
-    CGFloat s = self._bn_scale;
-    return NSMakeRect(r.origin.x / s, r.origin.y / s, r.size.width / s, r.size.height / s);
+    NSSize size = [self convertSizeFromBacking:r.size];
+    CGFloat y = r.origin.y / self._bn_scaleY;
+    return NSMakeRect(r.origin.x / self._bn_scale, self.isFlipped ? y - size.height : y, size.width, size.height);
 }
 - (NSRect)backingAlignedRect:(NSRect)r options:(NSAlignmentOptions)options {
     NSRect b = [self convertRectToBacking:r];

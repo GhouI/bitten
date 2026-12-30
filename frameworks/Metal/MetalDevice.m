@@ -544,16 +544,32 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d {
     return [[BNMTLTexture alloc] initWithBNDescriptor:d device:self bytes:NULL row:0];
 }
+/* The texture's texels are the surface's own memory. */
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d iosurface:(id)s plane:(NSUInteger)p {
-    return [self newTextureWithDescriptor:d];
+    extern size_t IOSurfaceGetPlaneCount(void *), IOSurfaceGetWidthOfPlane(void *, size_t), IOSurfaceGetHeightOfPlane(void *, size_t),
+        IOSurfaceGetBytesPerRowOfPlane(void *, size_t);
+    extern void *IOSurfaceGetBaseAddressOfPlane(void *, size_t);
+    void *surface = (__bridge void *)s;
+    if (!s || !d || d.textureType != MTLTextureType2D || d.mipmapLevelCount != 1 || p >= MAX(IOSurfaceGetPlaneCount(surface), 1)) return nil;
+    if (d.width > IOSurfaceGetWidthOfPlane(surface, p) || d.height > IOSurfaceGetHeightOfPlane(surface, p)) return nil;
+    BNMTLTexture *t = [self _bn_newTexture:d bytes:IOSurfaceGetBaseAddressOfPlane(surface, p) bytesPerRow:IOSurfaceGetBytesPerRowOfPlane(surface, p) owner:s];
+    if (t) {
+        t->_surface = s;
+        t->_surfacePlane = p;
+    }
+    return t;
 }
 /* A texture over memory that `owner` keeps alive, for CoreVideo. The name makes the result owned (+1). */
 - (id<MTLTexture>)_newTextureWithPixelFormat:(NSUInteger)format width:(NSUInteger)width height:(NSUInteger)height
                                           bytes:(void *)bytes bytesPerRow:(NSUInteger)row owner:(id)owner {
-    const struct bn_format *f = bitten_metal_format((uint32_t)format);
-    if (!f || row < width * f->bytes || row > INT32_MAX) return nil;
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:(MTLPixelFormat)format width:width height:height mipmapped:NO];
     d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
+    return [self _bn_newTexture:d bytes:bytes bytesPerRow:row owner:owner];
+}
+- (BNMTLTexture *)_bn_newTexture:(MTLTextureDescriptor *)d bytes:(void *)bytes bytesPerRow:(NSUInteger)row owner:(id)owner {
+    const struct bn_format *f = bitten_metal_format((uint32_t)d.pixelFormat);
+    if (!f || !bytes || row < d.width * f->bytes || row > INT32_MAX) return nil;
+    NSUInteger height = d.height;
     BNMTLTexture *t;
     if (mtl_gpu) {                     /* over the whole pages the bytes are in */
         uintptr_t page = 4096, start = (uintptr_t)bytes & ~(page - 1), end = ((uintptr_t)bytes + row * height + page - 1) & ~(page - 1);
@@ -618,9 +634,8 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
     return [[BNMTLLibrary alloc] initWithBNLibrary:l device:self fromSource:mtl_gpu != NULL];
 }
 - (id<MTLLibrary>)newLibraryWithData:(id)data error:(NSError **)error {
-    /* NSData; a dispatch_data_t is bridged to it on Apple's systems */
-    NSData *d = [data isKindOfClass:[NSData class]] ? data : nil;
-    return [self _bn_libraryWithData:d error:error];
+    /* a dispatch_data_t, which is an NSData too */
+    return [self _bn_libraryWithData:[data isKindOfClass:[NSData class]] ? data : nil error:error];
 }
 - (id<MTLLibrary>)newLibraryWithFile:(NSString *)path error:(NSError **)error {
     TRACE("newLibraryWithFile %s\n", path.UTF8String);

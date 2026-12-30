@@ -1,6 +1,7 @@
 #include <string.h>
 
 #include "cf.h"
+#include "dx_objc.h"
 
 struct cf_data {
     struct cf_object base;
@@ -26,6 +27,15 @@ static CFHashCode data_hash(const void *object) {
 }
 static const struct cf_ops data_ops = {.destroy = data_destroy, .equal = data_equal, .hash = data_hash};
 CF_TYPE_ID(CFData, CF_DATA);
+
+/* A program's own NSData, or a dispatch data object: its methods say. */
+static const void *ask(const struct cf_data *d, const char *what) {
+    static const void *(*send)(const void *, dx_sel);
+    if (!send) send = dx_registry_lookup("_objc_msgSend");
+    return send ? send(d, dx_sel_register(what)) : NULL;
+}
+static const uint8_t *bytes_of(const struct cf_data *d) { return cf_is_cf(d) ? d->bytes : ask(d, "bytes"); }
+static CFIndex length_of(const struct cf_data *d) { return cf_is_cf(d) ? d->length : (CFIndex)ask(d, "length"); }
 
 static struct cf_data *data_create(const void *allocator, CFIndex capacity, Boolean mutable) {
     if (capacity < 0) return NULL;
@@ -87,33 +97,34 @@ DX_FN(CFDataCreateMutable);
 static struct cf_data *d_CFDataCreateCopy(const void *allocator, const struct cf_data *d) {
     if (!d) return NULL;
     /* borrowed bytes may change or go */
-    if (!d->mutable && !d->release && d->base.allocator == cf_allocator(allocator)) return (struct cf_data *)d_CFRetain(d);
-    return d_CFDataCreate(allocator, d->bytes, d->length);
+    if (cf_is_cf(d) && !d->mutable && !d->release && d->base.allocator == cf_allocator(allocator)) return (struct cf_data *)d_CFRetain(d);
+    return d_CFDataCreate(allocator, bytes_of(d), length_of(d));
 }
 DX_FN(CFDataCreateCopy);
 
 static struct cf_data *d_CFDataCreateMutableCopy(const void *allocator, CFIndex capacity,
                                                 const struct cf_data *d) {
     if (!d || capacity < 0) return NULL;
-    struct cf_data *copy = data_create(allocator, capacity > d->length ? capacity : d->length, 1);
+    CFIndex length = length_of(d);
+    struct cf_data *copy = data_create(allocator, capacity > length ? capacity : length, 1);
     if (copy) {
-        if (d->length) memcpy(copy->bytes, d->bytes, d->length);
-        copy->length = d->length;
+        if (length) memcpy(copy->bytes, bytes_of(d), length);
+        copy->length = length;
     }
     return copy;
 }
 DX_FN(CFDataCreateMutableCopy);
 
-const uint8_t *d_CFDataGetBytePtr(const struct cf_data *d) { return d ? d->bytes : NULL; }
+const uint8_t *d_CFDataGetBytePtr(const struct cf_data *d) { return d ? bytes_of(d) : NULL; }
 DX_FN(CFDataGetBytePtr);
-CFIndex d_CFDataGetLength(const struct cf_data *d) { return d ? d->length : 0; }
+CFIndex d_CFDataGetLength(const struct cf_data *d) { return d ? length_of(d) : 0; }
 DX_FN(CFDataGetLength);
-static uint8_t *d_CFDataGetMutableBytePtr(struct cf_data *d) { return d && d->mutable ? d->bytes : NULL; }
+static uint8_t *d_CFDataGetMutableBytePtr(struct cf_data *d) { return d && cf_is_cf(d) && d->mutable ? d->bytes : NULL; }
 DX_FN(CFDataGetMutableBytePtr);
 
 static void d_CFDataGetBytes(const struct cf_data *d, CFRange range, uint8_t *buffer) {
-    if (d && buffer && range.length && cf_range_valid(range, d->length))
-        memcpy(buffer, d->bytes + range.location, range.length);
+    if (d && buffer && range.length && cf_range_valid(range, length_of(d)))
+        memcpy(buffer, bytes_of(d) + range.location, range.length);
 }
 DX_FN(CFDataGetBytes);
 

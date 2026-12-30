@@ -486,6 +486,10 @@ def number(b, op, parts, t, types):
         return b.let('fadd %s %s, %s' % (t, x, y))
     if op in ('sinpi', 'cospi'):
         return b.llvm(op[:3], t, b.let('fmul %s %s, %s' % (t, a[0], every(t, '0xH4248' if e == 'half' else '0x400921FB60000000'))))
+    if op == 'tanpi':
+        return b.let('fdiv %s %s, %s' % (t, *[number(b, by, parts, t, types) for by in ('sinpi', 'cospi')]))
+    if op == 'fdim':
+        return b.llvm('maxnum', t, b.let('fsub %s %s, %s' % (t, a[0], a[1])), every(t, '0.0'))
     if op == 'sincos' and types[1].startswith('ptr'):
         b.do('store %s %s, %s %s, align %d' % (t, b.llvm('cos', t, a[0]), types[1], a[1], 2 if e == 'half' else 4))
         return b.llvm('sin', t, a[0])

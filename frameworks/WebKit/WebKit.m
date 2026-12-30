@@ -196,10 +196,20 @@ static NSError *unsupported(NSURL *url) {
 
 /* ---- WKWebView and its parts ---- */
 
+@interface NSView (BittenCache)
+- (NSBitmapImageRep *)bitmapImageRepForCachingDisplayInRect:(NSRect)rect;
+- (void)cacheDisplayInRect:(NSRect)rect toBitmapImageRep:(NSBitmapImageRep *)rep;
+@end
+
 @implementation WKUserScript
 - (instancetype)initWithSource:(NSString *)source injectionTime:(WKUserScriptInjectionTime)time forMainFrameOnly:(BOOL)main {
     if ((self = [super init])) { _source = [source copy]; _injectionTime = time; _forMainFrameOnly = main; }
     return self;
+}
+/* (every world's scripts are kept alike: none runs) */
+- (instancetype)initWithSource:(NSString *)source injectionTime:(WKUserScriptInjectionTime)time forMainFrameOnly:(BOOL)main
+                inContentWorld:(WKContentWorld *)world {
+    return [self initWithSource:source injectionTime:time forMainFrameOnly:main];
 }
 - (id)copyWithZone:(NSZone *)zone { return self; }
 @end
@@ -254,74 +264,69 @@ static NSError *unsupported(NSURL *url) {
 }
 @end
 
-@implementation WKUserContentController {
-    NSMutableArray<WKUserScript *> *_scripts;
-    NSMutableArray<WKContentRuleList *> *_rules;
-    NSMutableDictionary<NSString *, id> *_handlers;
-}
-- (instancetype)init {
-    if ((self = [super init])) {
-        _scripts = [NSMutableArray array];
-        _rules = [NSMutableArray array];
-        _handlers = [NSMutableDictionary dictionary];
-    }
-    return self;
-}
-- (NSArray<WKUserScript *> *)userScripts { return [_scripts copy]; }
-- (void)addUserScript:(WKUserScript *)s { if (s) [_scripts addObject:s]; }
-- (void)removeAllUserScripts { [_scripts removeAllObjects]; }
-- (void)addContentRuleList:(WKContentRuleList *)l { if (l) [_rules addObject:l]; }
-- (void)removeContentRuleList:(WKContentRuleList *)l { [_rules removeObject:l]; }
-- (void)removeAllContentRuleLists { [_rules removeAllObjects]; }
-- (void)addScriptMessageHandler:(id<WKScriptMessageHandler>)h name:(NSString *)name { if (h && name) _handlers[name] = h; }
-- (void)removeScriptMessageHandlerForName:(NSString *)name { if (name) [_handlers removeObjectForKey:name]; }
-@end
-
-@implementation WKPreferences {
-    BOOL _extras;
-}
-- (BOOL)_developerExtrasEnabled { return _extras; }
-- (void)_setDeveloperExtrasEnabled:(BOOL)b { _extras = b; }
-- (instancetype)init {
-    if ((self = [super init])) _javaScriptEnabled = YES;
-    return self;
-}
-@end
-
-@implementation WKWebViewConfiguration {
-    NSMutableDictionary *_schemes;
-}
-/* Pages load nothing by themselves here, so a scheme's handler is never asked. */
-- (void)setURLSchemeHandler:(id)handler forURLScheme:(NSString *)scheme {
-    if (!_schemes) _schemes = [NSMutableDictionary dictionary];
-    _schemes[scheme.lowercaseString] = handler;
-}
-- (id)urlSchemeHandlerForURLScheme:(NSString *)scheme { return _schemes[scheme.lowercaseString]; }
-- (instancetype)init {
-    if ((self = [super init])) {
-        _userContentController = [WKUserContentController new];
-        _preferences = [WKPreferences new];
-        _websiteDataStore = WKWebsiteDataStore.defaultDataStore;
-    }
-    return self;
-}
-- (void)setWebsiteDataStore:(WKWebsiteDataStore *)store { _websiteDataStore = store ?: WKWebsiteDataStore.defaultDataStore; }
-- (id)copyWithZone:(NSZone *)zone {
-    WKWebViewConfiguration *c = [WKWebViewConfiguration new];
-    c.websiteDataStore = _websiteDataStore;
-    c.userContentController = _userContentController;
-    c.preferences = _preferences;
-    c.applicationNameForUserAgent = _applicationNameForUserAgent;
-    c->_schemes = [_schemes mutableCopy];
-    return c;
-}
-@end
-
 @implementation WKNavigation
 @end
 @implementation WKNavigationAction
 - (NSURLRequest *)request { return nil; }
 - (WKNavigationType)navigationType { return WKNavigationTypeOther; }
+@end
+
+@implementation WKBackForwardListItem
+- (instancetype)initWithBNURL:(NSURL *)url title:(NSString *)title {
+    if ((self = [super init])) {
+        _URL = _initialURL = [url copy];
+        _title = [title copy];
+    }
+    return self;
+}
+@end
+@interface WKBackForwardList ()
+- (void)_bn_show:(NSURL *)url title:(NSString *)title;
+@end
+@implementation WKBackForwardList
+- (void)_bn_show:(NSURL *)url title:(NSString *)title {
+    _currentItem = [[WKBackForwardListItem alloc] initWithBNURL:url ?: [NSURL URLWithString:@"about:blank"] title:title];
+}
+- (NSArray *)backList { return @[]; }
+- (NSArray *)forwardList { return @[]; }
+- (WKBackForwardListItem *)itemAtIndex:(NSInteger)index { return index ? nil : _currentItem; }
+@end
+
+@implementation WKSnapshotConfiguration
+- (instancetype)init {
+    if ((self = [super init])) {
+        _rect = CGRectNull;
+        _afterScreenUpdates = YES;
+    }
+    return self;
+}
+- (id)copyWithZone:(NSZone *)zone {
+    WKSnapshotConfiguration *c = [WKSnapshotConfiguration new];
+    c.rect = _rect;
+    c.snapshotWidth = _snapshotWidth;
+    c.afterScreenUpdates = _afterScreenUpdates;
+    return c;
+}
+@end
+@implementation WKFindConfiguration
+- (instancetype)init {
+    if ((self = [super init])) _wraps = YES;
+    return self;
+}
+- (id)copyWithZone:(NSZone *)zone {
+    WKFindConfiguration *c = [WKFindConfiguration new];
+    c.backwards = _backwards;
+    c.caseSensitive = _caseSensitive;
+    c.wraps = _wraps;
+    return c;
+}
+@end
+@implementation WKFindResult
+- (instancetype)initWithBNMatch:(BOOL)found {
+    if ((self = [super init])) _matchFound = found;
+    return self;
+}
+- (id)copyWithZone:(NSZone *)zone { return self; }
 @end
 
 @interface WKWebView ()
@@ -333,6 +338,10 @@ static NSError *unsupported(NSURL *url) {
     NSString *_text, *_title;
     NSURL *_url;
     BOOL _drawsBackground;
+    CGFloat _magnification, _pageZoom;
+    NSColor *_underPage;
+    NSRange _found;
+    WKBackForwardList *_list;
 }
 @synthesize navigationDelegate = _navigationDelegate, UIDelegate = _UIDelegate, customUserAgent = _customUserAgent,
             allowsBackForwardNavigationGestures = _allowsBackForwardNavigationGestures,
@@ -341,7 +350,10 @@ static NSError *unsupported(NSURL *url) {
     if ((self = [super initWithFrame:frame])) {
         _config = [configuration copy] ?: [WKWebViewConfiguration new];
         _text = @"";
-        _drawsBackground = YES;
+        _drawsBackground = [[_config valueForKey:@"_drawsBackground"] boolValue];
+        _magnification = _pageZoom = 1;
+        _allowsLinkPreview = YES;
+        _list = [WKBackForwardList new];
     }
     return self;
 }
@@ -361,6 +373,8 @@ static NSError *unsupported(NSURL *url) {
     _text = bn_html_text(html);
     _title = html_title(html);
     _url = url;
+    _found = NSMakeRange(0, 0);
+    [_list _bn_show:url title:_title];
     [self setNeedsDisplay:YES];
     WKNavigation *nav = [WKNavigation new];
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -400,6 +414,59 @@ static NSError *unsupported(NSURL *url) {
 - (WKNavigation *)loadFileURL:(NSURL *)url allowingReadAccessToURL:(NSURL *)readAccessURL {
     return [self _bn_loadURL:url];
 }
++ (BOOL)handlesURLScheme:(NSString *)scheme {
+    return [@[@"http", @"https", @"ws", @"wss", @"ftp", @"file", @"about", @"blob", @"data", @"javascript"] containsObject:scheme.lowercaseString];
+}
+- (WKNavigation *)loadFileRequest:(NSURLRequest *)request allowingReadAccessToURL:(NSURL *)readAccessURL { return [self _bn_loadURL:request.URL]; }
+- (WKNavigation *)loadSimulatedRequest:(NSURLRequest *)request responseHTMLString:(NSString *)string { return [self _bn_show:string url:request.URL]; }
+- (WKNavigation *)loadSimulatedRequest:(NSURLRequest *)request response:(NSURLResponse *)response responseData:(NSData *)data {
+    return [self _bn_show:html_of(data, response.MIMEType, response.textEncodingName) url:request.URL];
+}
+- (CGFloat)magnification { return _magnification; }
+- (void)setMagnification:(CGFloat)magnification {
+    _magnification = MAX(1, MIN(magnification, 3));
+    [self setNeedsDisplay:YES];
+}
+- (void)setMagnification:(CGFloat)magnification centeredAtPoint:(CGPoint)point { self.magnification = magnification; }
+- (CGFloat)pageZoom { return _pageZoom; }
+- (void)setPageZoom:(CGFloat)zoom {
+    _pageZoom = zoom;
+    [self setNeedsDisplay:YES];
+}
+- (NSColor *)underPageBackgroundColor { return _underPage ?: NSColor.whiteColor; }
+- (void)setUnderPageBackgroundColor:(NSColor *)color { _underPage = [color copy]; }
+- (BOOL)hasOnlySecureContent { return [_url.scheme.lowercaseString isEqualToString:@"https"]; }
+- (WKFullscreenState)fullscreenState { return WKFullscreenStateNotInFullscreen; }
+- (void)reload:(id)sender { [self reload]; }
+- (void)reloadFromOrigin:(id)sender { [self reloadFromOrigin]; }
+- (void)stopLoading:(id)sender { [self stopLoading]; }
+- (void)goBack:(id)sender { [self goBack]; }
+- (void)goForward:(id)sender { [self goForward]; }
+- (void)takeSnapshotWithConfiguration:(WKSnapshotConfiguration *)configuration completionHandler:(void (^)(NSImage *, NSError *))handler {
+    CGRect seen = !configuration || CGRectIsNull(configuration.rect) ? self.bounds : configuration.rect;
+    const CGFloat wide = configuration.snapshotWidth ? configuration.snapshotWidth.doubleValue : seen.size.width;
+    NSImage *image = nil;
+    if (seen.size.width >= 1 && seen.size.height >= 1 && wide >= 1) {
+        NSBitmapImageRep *rep = [self bitmapImageRepForCachingDisplayInRect:seen];
+        [self cacheDisplayInRect:seen toBitmapImageRep:rep];
+        image = [[NSImage alloc] initWithSize:NSMakeSize(wide, seen.size.height * wide / seen.size.width)];
+        [image addRepresentation:rep];
+    }
+    NSError *error = image ? nil : [NSError errorWithDomain:WKErrorDomain code:WKErrorUnknown userInfo:nil];
+    dispatch_async(dispatch_get_main_queue(), ^{ handler(image, error); });
+}
+/* From after what was found last, or before it when going backwards. */
+- (void)findString:(NSString *)string withConfiguration:(WKFindConfiguration *)configuration completionHandler:(void (^)(WKFindResult *))handler {
+    configuration = configuration ?: [WKFindConfiguration new];
+    NSStringCompareOptions options = (configuration.caseSensitive ? 0 : NSCaseInsensitiveSearch) | (configuration.backwards ? NSBackwardsSearch : 0);
+    NSRange rest = configuration.backwards ? NSMakeRange(0, _found.length ? _found.location : _text.length)
+                                           : NSMakeRange(NSMaxRange(_found), _text.length - NSMaxRange(_found));
+    NSRange at = [_text rangeOfString:string options:options range:rest];
+    if (!at.length && configuration.wraps) at = [_text rangeOfString:string options:options];
+    if (at.length) _found = at;
+    WKFindResult *result = [[WKFindResult alloc] initWithBNMatch:at.length > 0];
+    dispatch_async(dispatch_get_main_queue(), ^{ handler(result); });
+}
 - (void)stopLoading {}
 - (WKNavigation *)reload { return _url ? [self _bn_loadURL:_url] : nil; }
 - (WKNavigation *)reloadFromOrigin { return [self reload]; }
@@ -409,7 +476,7 @@ static NSError *unsupported(NSURL *url) {
 - (WKNavigation *)goBack { return nil; }
 - (WKNavigation *)goForward { return nil; }
 - (WKNavigation *)goToBackForwardListItem:(id)item { return nil; }
-- (id)backForwardList { return nil; }
+- (WKBackForwardList *)backForwardList { return _list; }
 - (void)evaluateJavaScript:(NSString *)script completionHandler:(void (^)(id, NSError *))handler {
     if (!handler) return;
     NSError *e = [NSError errorWithDomain:WKErrorDomain code:WKErrorJavaScriptExceptionOccurred
@@ -425,7 +492,7 @@ static NSError *unsupported(NSURL *url) {
     [self evaluateJavaScript:body completionHandler:handler];
 }
 - (void)drawRect:(NSRect)dirty {
-    CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)@"Helvetica", 13, NULL);
+    CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)@"Helvetica", 13 * _magnification * _pageZoom, NULL);
     draw_text(_text, font, self.bounds, YES, _drawsBackground);
     CFRelease(font);
 }

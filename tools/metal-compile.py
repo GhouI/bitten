@@ -98,10 +98,43 @@ def llvm_suffix(t):
 
 
 def splat(t, scalar_value):
+    """The value in each lane, as an operand without its type."""
     n, e = vec(t)
     if n == 1:
         return scalar_value
     return '<' + ', '.join('%s %s' % (e, scalar_value) for _ in range(n)) + '>'
+
+
+# The C library's functions, for one float at a time.
+LIBM = {f: f + 'f' for f in ('tan', 'asin', 'acos', 'atan', 'atan2', 'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh', 'nextafter')}
+
+
+def by_lane(t, function, count):
+    """A body that gives each lane of count arguments to a C function of floats."""
+    n, e = vec(t)
+    lines, whole = [], 'poison'
+    for i in range(n):
+        given = []
+        for a in range(count):
+            x = '%%a%d' % a
+            if n > 1:
+                lines.append('%%x%d_%d = extractelement %s %s, i32 %d' % (a, i, t, x, i))
+                x = '%%x%d_%d' % (a, i)
+            if e == 'half':
+                lines.append('%%w%d_%d = fpext half %s to float' % (a, i, x))
+                x = '%%w%d_%d' % (a, i)
+            given.append('float ' + x)
+        lines.append('%%r%d = call float @%s(%s)' % (i, function, ', '.join(given)))
+        r = '%%r%d' % i
+        if e == 'half':
+            lines.append('%%h%d = fptrunc float %s to half' % (i, r))
+            r = '%%h%d' % i
+        if n == 1:
+            whole = r
+        else:
+            lines.append('%%v%d = insertelement %s %s, %s %s, i32 %d' % (i, t, whole, e, r, i))
+            whole = '%%v%d' % i
+    return ''.join('  %s\n' % x for x in lines + ['ret %s %s' % (t, whole)])
 
 
 def define_intrinsic(decl):
@@ -137,8 +170,8 @@ def define_intrinsic(decl):
         body = ('  %%d = fsub %s %%a1, %%a0\n  %%p = fmul %s %%d, %%a2\n  %%r = fadd %s %%a0, %%p\n  ret %s %%r\n'
                 % (rt, rt, rt, rt))
     elif op == 'saturate':
-        body = ('  %%m = call %s @llvm.maxnum.%s(%s %%a0, %s)\n  %%r = call %s @llvm.minnum.%s(%s %%m, %s)\n  ret %s %%r\n'
-                % (rt, sfx, rt, splat(rt, '0.0'), rt, sfx, rt, splat(rt, '1.0'), rt))
+        body = ('  %%m = call %s @llvm.maxnum.%s(%s %%a0, %s %s)\n  %%r = call %s @llvm.minnum.%s(%s %%m, %s %s)\n  ret %s %%r\n'
+                % (rt, sfx, rt, rt, splat(rt, '0.0'), rt, sfx, rt, rt, splat(rt, '1.0'), rt))
     elif op == 'dot':
         t = ptypes[0]
         n, e = vec(t)
@@ -213,7 +246,16 @@ def define_intrinsic(decl):
                 '  %%v = load <4 x float>, ptr %%buf, align 16\n%s'
                 '  %%r0 = insertvalue %s poison, %s %s, 0\n  %%r = insertvalue %s %%r0, i8 0, 1\n  ret %s %%r\n'
                 % (conv, rt, vtype, val, rt, rt))
+    elif op in LIBM and rt == ptypes[0]:
+        body = by_lane(rt, LIBM[op], len(ptypes))
     if body is None:
+        # The rest of the arithmetic is defined for graphics cards, some of it with functions only they have.
+        sys.path.insert(1, os.path.join(HERE, 'metal'))
+        import air
+        needs = {}
+        text = air.definition(decl, needs)
+        if text.startswith('define') and '@bn_' not in text and all(n.startswith('@llvm.') for n in needs):
+            return text + '\n'
         sys.stderr.write('metal-compile: no definition for %s\n' % name)
         return None
     return head + body + '}\n'
@@ -224,7 +266,7 @@ declare i32 @bn_tex_height(ptr addrspace(1))
 declare i32 @bn_tex_width(ptr addrspace(1))
 declare void @bn_tex_read(ptr addrspace(1), i32, i32, ptr)
 declare void @bn_tex_sample(ptr addrspace(1), ptr addrspace(2), float, float, ptr)
-'''
+''' + ''.join('declare float @%s(%s) memory(none)\n' % (f, 'float, float' if op in ('atan2', 'nextafter') else 'float') for op, f in LIBM.items())
 
 
 # ---- the metadata ----
@@ -446,7 +488,7 @@ def main():
         objects.append(o)
     rt = os.path.join(HERE, 'metal-runtime.c')
     so = os.path.join(out, 'shaders.so')
-    subprocess.run([clang, '-O2', '-fPIC', '-shared', '-o', so, rt] + objects, check=True)
+    subprocess.run([clang, '-O2', '-fPIC', '-shared', '-o', so, rt] + objects + ['-lm'], check=True)
     open(os.path.join(out, 'manifest.txt'), 'w').write('\n'.join(manifest) + '\n')
 
 

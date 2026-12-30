@@ -31,6 +31,9 @@ static NSUInteger next_window_number = 1;
  * the content (window.contentView.superview). */
 @interface BNFrameView : NSView
 @end
+@interface NSApplication (BittenOcclusion)
+- (void)_bn_occlusionChanged;
+@end
 @implementation BNFrameView
 @end
 
@@ -140,6 +143,7 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
 - (void)setStyleMask:(NSWindowStyleMask)m {
     _styleMask = m;
     _frameView.frame = NSMakeRect(0, 0, _frame.size.width, _frame.size.height);
+    [self _bn_layoutTitleBar];
     _contentView.frame = [self _bn_contentViewFrame];
 }
 /* Where the content view goes: all the content rect, but below the title
@@ -174,6 +178,7 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
     _frame = frame;
     NSRect c = [self contentRectForFrameRect:frame];
     _frameView.frame = NSMakeRect(0, 0, frame.size.width, frame.size.height);
+    [self _bn_layoutTitleBar];
     _contentView.frame = [self _bn_contentViewFrame];
     if (resized) {
         [_contentView layoutSubtreeIfNeeded]; /* who hears of it looks at frames */
@@ -275,6 +280,7 @@ static const char kMainKey;
 /* Whether the window can be seen changed: its occlusion state did. */
 - (void)_bn_occlusionChanged {
     [self _bn_tell:NSWindowDidChangeOcclusionStateNotification delegate:@selector(windowDidChangeOcclusionState:)];
+    [NSApp _bn_occlusionChanged];
 }
 - (void)_bn_resignKey {
     if (!_key) return;

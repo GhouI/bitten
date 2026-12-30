@@ -23,6 +23,8 @@ int main(void) {
         CHECK(NSProtocolFromString(nil) == NULL);
         CHECK(NSProtocolFromString(@"") == NULL);
         CHECK(NSProtocolFromString(@"BNNonexistentProtocolName") == NULL);
+        /* one nothing here was compiled with */
+        CHECK(NSProtocolFromString(@"NSItemProviderReading") != NULL);
     }
     puts("protocol_names ok");
     return 0;

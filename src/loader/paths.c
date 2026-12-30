@@ -55,6 +55,13 @@ static int try_framework(const char *name, char *out) {
     return 0;
 }
 
+/* macOS 10.14.4+ dyld redirects bundled @rpath/libswift*.dylib ABI-compat
+ * shims (excluding libswiftCompatibility*.dylib) to the OS Swift runtime
+ * and frameworks rather than loading stale copies embedded in apps. */
+bool dx_ldr_is_system_swift(const char *name) {
+    return !strncmp(name, "@rpath/libswift", 15) && strncmp(name, "@rpath/libswiftCompatibility", 28);
+}
+
 /* Find the Mach-O file for an install name; 0 if none (shim-provided). */
 int dx_ldr_resolve_dylib_path(struct dx_image *from, const char *name, char *out) {
     char cand[PATH_MAX], tmp[PATH_MAX];
@@ -66,10 +73,7 @@ int dx_ldr_resolve_dylib_path(struct dx_image *from, const char *name, char *out
     } else if (expand(name, "@executable_path", edir, cand)) {
         ok = try_macho(cand, out);
     } else if (!strncmp(name, "@rpath", 6)) {
-        /* macOS 10.14.4+ dyld redirects bundled @rpath/libswift*.dylib ABI-compat
-         * shims (excluding libswiftCompatibility*.dylib) to the OS Swift runtime
-         * and frameworks rather than loading stale copies embedded in apps. */
-        if (!strncmp(name, "@rpath/libswift", 15) && strncmp(name, "@rpath/libswiftCompatibility", 28)) {
+        if (dx_ldr_is_system_swift(name)) {
             const char *base = name + 7;
             if (!strcmp(base, "libswiftFoundation.dylib")) {
                 ok = try_macho("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", out);
@@ -126,8 +130,8 @@ static int search_dirs(const char *dirs, const char *leaf, char *out) {
 /* The file dlopen(name) means, called from the image at caller: 0 if there
  * is none. As dyld does, $DYLD_LIBRARY_PATH overrides any library's
  * directory; a bare file name is then looked for along the run paths of the
- * caller and the program and in the current directory; and what is still
- * not found is tried in $DYLD_FALLBACK_LIBRARY_PATH. */
+ * caller and the program and in the current directory, a relative path the
+ * other way round; and what is still not found is tried in $DYLD_FALLBACK_LIBRARY_PATH. */
 int dx_dlopen_path(const char *name, const void *caller, char *out) {
     struct dx_image *from = (struct dx_image *)dx_image_for_address(caller, NULL, NULL);
     if (!from) from = dx_ldr_main_image;
@@ -139,6 +143,11 @@ int dx_dlopen_path(const char *name, const void *caller, char *out) {
         if (dx_ldr_resolve_dylib_path(from, run_path, out)) return 1;
     }
     if (from ? dx_ldr_resolve_dylib_path(from, name, out) : try_macho(name, out)) return 1;
+    if (slash && from && *name != '/' && *name != '@') {     /* X.framework/X, as programs name their own */
+        char run_path[PATH_MAX];
+        snprintf(run_path, sizeof run_path, "@rpath/%s", name);
+        if (dx_ldr_resolve_dylib_path(from, run_path, out)) return 1;
+    }
     const char *fallback = getenv("DYLD_FALLBACK_LIBRARY_PATH");
     return search_dirs(fallback ? fallback : "/usr/local/lib:/usr/lib", leaf, out);
 }

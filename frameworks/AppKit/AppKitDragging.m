@@ -201,6 +201,7 @@ static const char table_remote_drag_mask;
 - (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)pb { return @[NSPasteboardTypeString]; }
 - (id)pasteboardPropertyListForType:(NSPasteboardType)type { return self; }
 + (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)pb { return @[NSPasteboardTypeString]; }
++ (NSPasteboardReadingOptions)readingOptionsForType:(NSPasteboardType)type pasteboard:(NSPasteboard *)pb { return NSPasteboardReadingAsString; }
 - (id)initWithPasteboardPropertyList:(id)plist ofType:(NSPasteboardType)type {
     return [plist isKindOfClass:[NSString class]] ? [self initWithString:plist] : nil;
 }
@@ -214,6 +215,7 @@ static const char table_remote_drag_mask;
 + (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)pb {
     return @[NSPasteboardTypeFileURL, NSPasteboardTypeURL];
 }
++ (NSPasteboardReadingOptions)readingOptionsForType:(NSPasteboardType)type pasteboard:(NSPasteboard *)pb { return NSPasteboardReadingAsString; }
 - (id)initWithPasteboardPropertyList:(id)plist ofType:(NSPasteboardType)type {
     return [plist isKindOfClass:[NSString class]] ? [self initWithString:plist] : nil;
 }

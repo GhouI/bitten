@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include <string.h>
 
 #include "cf.h"
@@ -17,6 +18,8 @@ static const void *copy_string(const void *allocator, const void *value) {
 #define COPY_STRING_CALLBACKS {{0, copy_string, release_cf, d_CFCopyDescription, d_CFEqual}, d_CFHash}
 static const struct cf_key_callbacks d_kCFCopyStringDictionaryKeyCallBacks = COPY_STRING_CALLBACKS;
 static const struct cf_key_callbacks d_kCFCopyStringSetCallBacks = COPY_STRING_CALLBACKS;
+static const struct cf_key_callbacks d_kCFTypeBagCallBacks = {TYPE_CALLBACKS, d_CFHash};
+static const struct cf_key_callbacks d_kCFCopyStringBagCallBacks = COPY_STRING_CALLBACKS;
 
 DX_EXPORT("_kCFTypeArrayCallBacks", &d_kCFTypeArrayCallBacks);
 DX_EXPORT("_kCFTypeDictionaryValueCallBacks", &d_kCFTypeDictionaryValueCallBacks);
@@ -24,6 +27,8 @@ DX_EXPORT("_kCFTypeDictionaryKeyCallBacks", &d_kCFTypeDictionaryKeyCallBacks);
 DX_EXPORT("_kCFCopyStringDictionaryKeyCallBacks", &d_kCFCopyStringDictionaryKeyCallBacks);
 DX_EXPORT("_kCFTypeSetCallBacks", &d_kCFTypeSetCallBacks);
 DX_EXPORT("_kCFCopyStringSetCallBacks", &d_kCFCopyStringSetCallBacks);
+DX_EXPORT("_kCFTypeBagCallBacks", &d_kCFTypeBagCallBacks);
+DX_EXPORT("_kCFCopyStringBagCallBacks", &d_kCFCopyStringBagCallBacks);
 
 static const void *hold(const struct cf_callbacks *cb, const void *allocator, const void *value) {
     return cb->retain ? cb->retain(allocator, value) : value;
@@ -213,6 +218,68 @@ static void d_CFArrayRemoveAllValues(struct cf_array *a) {
         while (a->count) d_CFArrayRemoveValueAtIndex(a, a->count - 1);
 }
 DX_FN(CFArrayRemoveAllValues);
+
+/* The first or last place of a value in a range, or -1. */
+static CFIndex array_find(const struct cf_array *a, CFRange range, const void *value, int step) {
+    a = CF_STR(a);
+    if (!a || !cf_range_valid(range, a->count)) return -1;
+    for (CFIndex i = step > 0 ? 0 : range.length - 1; i >= 0 && i < range.length; i += step)
+        if (matches(&a->callbacks, a->values[range.location + i], value)) return range.location + i;
+    return -1;
+}
+static CFIndex d_CFArrayGetFirstIndexOfValue(const struct cf_array *a, CFRange range, const void *value) { return array_find(a, range, value, 1); }
+DX_FN(CFArrayGetFirstIndexOfValue);
+static CFIndex d_CFArrayGetLastIndexOfValue(const struct cf_array *a, CFRange range, const void *value) { return array_find(a, range, value, -1); }
+DX_FN(CFArrayGetLastIndexOfValue);
+static CFIndex d_CFArrayGetCountOfValue(const struct cf_array *a, CFRange range, const void *value) {
+    a = CF_STR(a);
+    CFIndex n = 0;
+    if (!a || !cf_range_valid(range, a->count)) return 0;
+    for (CFIndex i = 0; i < range.length; i++) n += matches(&a->callbacks, a->values[range.location + i], value);
+    return n;
+}
+DX_FN(CFArrayGetCountOfValue);
+
+typedef CFIndex (*comparator)(const void *, const void *, void *);
+/* Where the value is in a sorted range, or where it would go. */
+static CFIndex d_CFArrayBSearchValues(const struct cf_array *a, CFRange range, const void *value, comparator compare, void *context) {
+    a = CF_STR(a);
+    if (!a || !compare || !cf_range_valid(range, a->count)) return 0;
+    CFIndex low = range.location, high = range.location + range.length;
+    while (low < high) {
+        CFIndex middle = low + (high - low) / 2, order = compare(a->values[middle], value, context);
+        if (!order) return middle;
+        if (order < 0) low = middle + 1;
+        else high = middle;
+    }
+    return low;
+}
+DX_FN(CFArrayBSearchValues);
+struct sorting { comparator compare; void *context; };
+static int sort_values(const void *left, const void *right, void *context) {
+    const struct sorting *by = context;
+    CFIndex order = by->compare(*(const void *const *)left, *(const void *const *)right, by->context);
+    return (order > 0) - (order < 0);
+}
+static void d_CFArraySortValues(struct cf_array *a, CFRange range, comparator compare, void *context) {
+    if (!a || !a->mutable || !compare || !cf_range_valid(range, a->count) || range.length < 2) return;
+    struct sorting by = {compare, context};
+    qsort_r(a->values + range.location, (size_t)range.length, sizeof *a->values, sort_values, &by);
+}
+DX_FN(CFArraySortValues);
+static void d_CFArrayReplaceValues(struct cf_array *a, CFRange range, const void **values, CFIndex count) {
+    if (!a || !a->mutable || count < 0 || (count && !values) || !cf_range_valid(range, a->count)) return;
+    CFIndex after = a->count - range.location - range.length;
+    const void **old = malloc((size_t)range.length * sizeof *old + 1);
+    if (!old || !array_reserve(a, a->count - range.length + count)) { free(old); return; }
+    memcpy(old, a->values + range.location, (size_t)range.length * sizeof *old);
+    memmove(a->values + range.location + count, a->values + range.location + range.length, (size_t)after * sizeof *old);
+    for (CFIndex i = 0; i < count; i++) a->values[range.location + i] = hold(&a->callbacks, a->base.allocator, values[i]);
+    a->count = range.location + count + after;
+    for (CFIndex i = 0; i < range.length; i++) drop(&a->callbacks, a->base.allocator, old[i]);
+    free(old);
+}
+DX_FN(CFArrayReplaceValues);
 
 /* Dictionaries and sets keep their entries in a compact array (cheap to
  * enumerate and copy) plus, once they grow past a handful of entries, an
@@ -563,6 +630,117 @@ static void d_CFSetApplyFunction(const struct cf_dict *set, void (*apply)(const 
 }
 DX_FN(CFSetApplyFunction);
 
+static struct cf_dict *d_CFSetCreateMutableCopy(const void *allocator, CFIndex capacity, const struct cf_dict *set) {
+    return dict_copy(allocator, capacity, set, 1);
+}
+DX_FN(CFSetCreateMutableCopy);
+static Boolean d_CFSetGetValueIfPresent(const struct cf_dict *set, const void *value, const void **out) {
+    CFIndex i = set ? dict_find(set, value) : -1;
+    if (i >= 0 && out) *out = set->entries[i].key;
+    return i >= 0;
+}
+DX_FN(CFSetGetValueIfPresent);
+/* The value takes the place of the equal one. Its hash is the same. */
+static void replace_key(struct cf_dict *d, CFIndex i, const void *key) {
+    const void *held = hold(&d->keys.value, d->base.allocator, key), *old = d->entries[i].key;
+    d->entries[i].key = held;
+    drop(&d->keys.value, d->base.allocator, old);
+}
+static void d_CFSetReplaceValue(struct cf_dict *set, const void *value) {
+    CFIndex i = set && set->mutable ? dict_find(set, value) : -1;
+    if (i >= 0) replace_key(set, i, value);
+}
+DX_FN(CFSetReplaceValue);
+static void d_CFSetSetValue(struct cf_dict *set, const void *value) {
+    if (!set || !set->mutable) return;
+    if (dict_find(set, value) >= 0) d_CFSetReplaceValue(set, value);
+    else dict_insert(set, -1, value, NULL);
+}
+DX_FN(CFSetSetValue);
+static CFIndex d_CFDictionaryGetCountOfKey(const struct cf_dict *d, const void *key) { return d_CFDictionaryContainsKey(d, key); }
+DX_FN(CFDictionaryGetCountOfKey);
+DX_EXPORT("_CFSetGetCountOfValue", d_CFDictionaryGetCountOfKey);
+static CFIndex d_CFDictionaryGetCountOfValue(const struct cf_dict *d, const void *value) {
+    d = CF_STR(d);
+    CFIndex n = 0;
+    for (CFIndex i = 0; d && i < d->count; i++) n += matches(&d->values, d->entries[i].value, value);
+    return n;
+}
+DX_FN(CFDictionaryGetCountOfValue);
+static Boolean d_CFDictionaryContainsValue(const struct cf_dict *d, const void *value) { return d_CFDictionaryGetCountOfValue(d, value) > 0; }
+DX_FN(CFDictionaryContainsValue);
+
+/* ---- CFBag: a set that counts ---------------------------------------------
+ * Each distinct value is an entry whose value is how often it is in. */
+
+#define TIMES(entry) ((uintptr_t)(entry).value)
+static struct cf_dict *d_CFBagCreateMutable(const void *allocator, CFIndex capacity, const struct cf_key_callbacks *callbacks) {
+    return dict_create(allocator, capacity, CF_BAG, callbacks, NULL, 1);
+}
+DX_FN(CFBagCreateMutable);
+static void d_CFBagAddValue(struct cf_dict *bag, const void *value) {
+    if (!bag || !bag->mutable) return;
+    CFIndex i = dict_find(bag, value);
+    if (i >= 0) bag->entries[i].value = (const void *)(TIMES(bag->entries[i]) + 1);
+    else dict_insert(bag, -1, value, (const void *)1);
+}
+DX_FN(CFBagAddValue);
+static struct cf_dict *d_CFBagCreate(const void *allocator, const void **values, CFIndex count, const struct cf_key_callbacks *callbacks) {
+    if (count && !values) return NULL;
+    struct cf_dict *bag = d_CFBagCreateMutable(allocator, count, callbacks);
+    if (!bag) return NULL;
+    for (CFIndex i = 0; i < count; i++) d_CFBagAddValue(bag, values[i]);
+    bag->mutable = 0;
+    return bag;
+}
+DX_FN(CFBagCreate);
+static struct cf_dict *d_CFBagCreateCopy(const void *allocator, const struct cf_dict *bag) { return dict_copy(allocator, 0, bag, 0); }
+DX_FN(CFBagCreateCopy);
+DX_EXPORT("_CFBagCreateMutableCopy", d_CFSetCreateMutableCopy);
+DX_EXPORT("_CFBagContainsValue", d_CFDictionaryContainsKey);
+DX_EXPORT("_CFBagGetValue", d_CFSetGetValue);
+DX_EXPORT("_CFBagGetValueIfPresent", d_CFSetGetValueIfPresent);
+DX_EXPORT("_CFBagReplaceValue", d_CFSetReplaceValue);
+DX_EXPORT("_CFBagRemoveAllValues", d_CFDictionaryRemoveAllValues);
+static CFIndex d_CFBagGetCount(const struct cf_dict *bag) {
+    CFIndex n = 0;
+    for (CFIndex i = 0; bag && i < bag->count; i++) n += (CFIndex)TIMES(bag->entries[i]);
+    return n;
+}
+DX_FN(CFBagGetCount);
+static CFIndex d_CFBagGetCountOfValue(const struct cf_dict *bag, const void *value) {
+    CFIndex i = bag ? dict_find(bag, value) : -1;
+    return i >= 0 ? (CFIndex)TIMES(bag->entries[i]) : 0;
+}
+DX_FN(CFBagGetCountOfValue);
+static void d_CFBagGetValues(const struct cf_dict *bag, const void **values) {
+    for (CFIndex i = 0; bag && values && i < bag->count; i++)
+        for (uintptr_t k = 0; k < TIMES(bag->entries[i]); k++) *values++ = bag->entries[i].key;
+}
+DX_FN(CFBagGetValues);
+static void d_CFBagApplyFunction(const struct cf_dict *bag, void (*apply)(const void *, void *), void *context) {
+    CFIndex count = d_CFBagGetCount(bag);
+    const void **values = count > 0 && apply ? malloc((size_t)count * sizeof *values) : NULL;
+    if (!values) return;
+    d_CFBagGetValues(bag, values);
+    for (CFIndex i = 0; i < count; i++) apply(values[i], context);
+    free(values);
+}
+DX_FN(CFBagApplyFunction);
+static void d_CFBagRemoveValue(struct cf_dict *bag, const void *value) {
+    CFIndex i = bag && bag->mutable ? dict_find(bag, value) : -1;
+    if (i < 0) return;
+    if (TIMES(bag->entries[i]) > 1) bag->entries[i].value = (const void *)(TIMES(bag->entries[i]) - 1);
+    else d_CFDictionaryRemoveValue(bag, value);
+}
+DX_FN(CFBagRemoveValue);
+static void d_CFBagSetValue(struct cf_dict *bag, const void *value) {
+    if (!bag || !bag->mutable) return;
+    if (dict_find(bag, value) >= 0) d_CFSetReplaceValue(bag, value);
+    else d_CFBagAddValue(bag, value);
+}
+DX_FN(CFBagSetValue);
+
 /* The shared empty collections the compiler references for `@[]` and `@{}`
  * literals. The symbols are `id` variables pointing at the objects: clang
  * loads them, it does not take their address. */
@@ -655,3 +833,43 @@ static void d_CFBinaryHeapRemoveMinimumValue(struct cf_heap *h) {
     if (h->callbacks.release) h->callbacks.release(h->base.allocator, least);
 }
 DX_FN(CFBinaryHeapRemoveMinimumValue);
+static struct cf_heap *d_CFBinaryHeapCreateCopy(const void *allocator, CFIndex capacity, const struct cf_heap *from) {
+    struct heap_context context = {0, from ? from->info : NULL};
+    struct cf_heap *h = from ? d_CFBinaryHeapCreate(allocator, capacity, &from->callbacks, &context) : NULL;
+    for (CFIndex i = 0; h && i < from->count; i++) d_CFBinaryHeapAddValue(h, from->values[i]);
+    return h;
+}
+DX_FN(CFBinaryHeapCreateCopy);
+static CFIndex d_CFBinaryHeapGetCountOfValue(const struct cf_heap *h, const void *value) {
+    CFIndex n = 0;
+    for (CFIndex i = 0; i < h->count; i++)
+        n += h->callbacks.compare ? !h->callbacks.compare(h->values[i], value, h->info) : h->values[i] == value;
+    return n;
+}
+DX_FN(CFBinaryHeapGetCountOfValue);
+static Boolean d_CFBinaryHeapContainsValue(const struct cf_heap *h, const void *value) { return d_CFBinaryHeapGetCountOfValue(h, value) > 0; }
+DX_FN(CFBinaryHeapContainsValue);
+static int heap_order(const void *left, const void *right, void *context) {
+    const void *a = *(const void *const *)left, *b = *(const void *const *)right;
+    return heap_before(context, b, a) - heap_before(context, a, b);
+}
+/* From the least to the greatest. */
+static void d_CFBinaryHeapGetValues(struct cf_heap *h, const void **values) {
+    if (!h->count || !values) return;
+    memcpy(values, h->values, (size_t)h->count * sizeof *values);
+    qsort_r(values, (size_t)h->count, sizeof *values, heap_order, h);
+}
+DX_FN(CFBinaryHeapGetValues);
+static void d_CFBinaryHeapApplyFunction(struct cf_heap *h, void (*apply)(const void *, void *), void *context) {
+    CFIndex count = h->count;
+    const void **values = count && apply ? malloc((size_t)count * sizeof *values) : NULL;
+    if (!values) return;
+    d_CFBinaryHeapGetValues(h, values);
+    for (CFIndex i = 0; i < count; i++) apply(values[i], context);
+    free(values);
+}
+DX_FN(CFBinaryHeapApplyFunction);
+static CFIndex compare_strings(const void *left, const void *right, void *info) { return d_CFStringCompare(left, right, 0); }
+static const struct heap_callbacks d_kCFStringBinaryHeapCallBacks = {
+    0, retain_cf, release_cf, (const void *(*)(const void *))d_CFCopyDescription, compare_strings};
+DX_EXPORT("_kCFStringBinaryHeapCallBacks", &d_kCFStringBinaryHeapCallBacks);

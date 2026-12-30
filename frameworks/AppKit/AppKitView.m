@@ -327,6 +327,12 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
 - (void)setAutoresizingMask:(NSAutoresizingMaskOptions)m { _autoresizingMask = m; }
 - (BOOL)isFlipped { return NO; }
 
+/* A view's controller comes next in the responder chain, then what is above the view. */
+- (NSResponder *)_bn_responderAbove { return [super nextResponder]; }
+- (NSResponder *)nextResponder { return bn_view_controller(self) ?: [super nextResponder]; }
+- (void)setNextResponder:(NSResponder *)next {
+    if (!next || next != bn_view_controller(self)) [super setNextResponder:next];
+}
 - (void)_setWindow:(NSWindow *)window {
     if (window == _window) return;
     /* The first responder leaving its window hands first responder status
@@ -459,6 +465,7 @@ static __unsafe_unretained NSView *restacked;
     subviews_changed();
     s->_subviews = rest;
     _superview = nil;
+    self.nextResponder = nil;
     if (self != restacked) bn_layout_view_removed(self, s);
     [self _setWindow:nil];
     [self viewDidMoveToSuperview];

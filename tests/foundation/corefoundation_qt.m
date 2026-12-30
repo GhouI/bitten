@@ -12,7 +12,6 @@
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 
-#define CFSTR(s) ((__bridge CFStringRef)@s)
 CFDataRef CFPropertyListCreateData(CFAllocatorRef a, CFTypeRef p, CFIndex format, CFOptionFlags o, CFErrorRef *e);
 CFTypeRef CFPropertyListCreateWithData(CFAllocatorRef a, CFDataRef d, CFOptionFlags o, CFIndex *format, CFErrorRef *e);
 

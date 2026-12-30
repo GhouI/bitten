@@ -127,6 +127,47 @@ SHARED(URLFragmentAllowedCharacterSet, t_url_query)
     return [other isKindOfClass:[NSCharacterSet class]] && ((NSCharacterSet *)other)->_beyond == _beyond &&
            !memcmp(((NSCharacterSet *)other)->_bits, _bits, sizeof _bits);
 }
+- (NSUInteger)hash {
+    NSUInteger h = _beyond;
+    for (int i = 0; i < 8192; i += 8) h = h * 31 + *(const uint64_t *)(_bits + i);
+    return h;
+}
+/* 8192 bytes for the first plane, then for each other plane with members its
+ * number and its own 8192. */
+- (NSData *)bitmapRepresentation {
+    NSMutableData *data = [NSMutableData dataWithBytes:_bits length:sizeof _bits];
+    if (!_beyond) return data;
+    uint8_t plane[8193];
+    memset(plane, 0xff, sizeof plane);
+    for (plane[0] = 1; plane[0] <= 16; plane[0]++) [data appendBytes:plane length:sizeof plane];
+    return data;
+}
++ (NSCharacterSet *)characterSetWithBitmapRepresentation:(NSData *)data {
+    NSCharacterSet *s = [self new];
+    const uint8_t *bytes = data.bytes;
+    memcpy(s->_bits, bytes, MIN(data.length, sizeof s->_bits));
+    for (NSUInteger at = 8192 + 1; at + 8192 <= data.length; at += 8193)
+        for (NSUInteger i = 0; i < 8192; i++) s->_beyond |= bytes[at + i] != 0;
+    return s;
+}
++ (NSCharacterSet *)characterSetWithContentsOfFile:(NSString *)path {
+    NSData *data = [path.pathExtension isEqualToString:@"bitmap"] ? [NSData dataWithContentsOfFile:path] : nil;
+    return data ? [self characterSetWithBitmapRepresentation:data] : nil;
+}
+- (BOOL)hasMemberInPlane:(uint8_t)plane {
+    if (plane) return plane <= 16 && _beyond;
+    for (int i = 0; i < 8192; i++) if (_bits[i]) return YES;
+    return NO;
+}
+- (BOOL)isSupersetOfSet:(NSCharacterSet *)other {
+    for (int i = 0; i < 8192; i++) if (other->_bits[i] & ~_bits[i]) return NO;
+    return _beyond || !other->_beyond;
+}
++ (BOOL)supportsSecureCoding { return YES; }
+- (void)encodeWithCoder:(NSCoder *)coder { [coder encodeObject:self.bitmapRepresentation forKey:@"NSCharacterSetData"]; }
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    return (id)[[self class] characterSetWithBitmapRepresentation:[coder decodeObjectOfClass:[NSData class] forKey:@"NSCharacterSetData"]];
+}
 @end
 
 @implementation NSMutableCharacterSet

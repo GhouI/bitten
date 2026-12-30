@@ -85,6 +85,7 @@ IMP class_getMethodImplementation(Class cls, SEL sel);
 IMP class_getMethodImplementation_stret(Class cls, SEL sel);
 BOOL class_respondsToSelector(Class cls, SEL sel);
 Method *class_copyMethodList(Class cls, unsigned int *count);
+Class class_setSuperclass(Class cls, Class newSuper);   /* deprecated */
 BOOL class_conformsToProtocol(Class cls, Protocol *protocol);
 Protocol *__unsafe_unretained *class_copyProtocolList(Class cls, unsigned int *count);
 objc_property_t class_getProperty(Class cls, const char *name);

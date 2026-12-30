@@ -6,7 +6,6 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-#define CFSTR(s) ((__bridge CFStringRef)@s)
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL services_clients.m:%d: %s\n", __LINE__, #c); exit(1); } } while (0)
 typedef int AXError;

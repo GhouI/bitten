@@ -1,10 +1,37 @@
 #import "FoundationInternal.h"
+#include <dispatch/dispatch.h>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 
 static inline CFDataRef CFDT(NSData *d) { return (__bridge CFDataRef)d; }
 static inline CFMutableDataRef CFMDT(NSData *d) { return (__bridge CFMutableDataRef)d; }
+
+/* A dispatch data object is an NSData too. Its class keeps the methods of
+ * dispatch objects (their retain and release) and takes the others from here. */
+const void *bitten_dispatch_data_bytes(dispatch_data_t data);
+static NSUInteger dispatch_length(id self, SEL _cmd) { return dispatch_data_get_size((__bridge dispatch_data_t)self); }
+static const void *dispatch_bytes(id self, SEL _cmd) { return bitten_dispatch_data_bytes((__bridge dispatch_data_t)self); }
+static id same(id self, SEL _cmd, NSZone *zone) { return self; }
+__attribute__((constructor)) static void bridge_dispatch_data(void) {
+    Class c = objc_getClass("OS_dispatch_data"), data = objc_getClass("NSData"), root = objc_getClass("NSObject");
+    if (!c || !data) return;
+    for (Class from = class_getSuperclass(c); from && from != root; from = class_getSuperclass(from)) {
+        unsigned count;
+        Method *all = class_copyMethodList(from, &count);
+        for (unsigned i = 0; i < count; i++)
+            class_addMethod(c, method_getName(all[i]), method_getImplementation(all[i]), method_getTypeEncoding(all[i]));
+        free(all);
+    }
+    class_addMethod(c, @selector(length), (IMP)dispatch_length, "Q16@0:8");
+    class_addMethod(c, @selector(bytes), (IMP)dispatch_bytes, "r^v16@0:8");
+    class_addMethod(c, @selector(copyWithZone:), (IMP)same, "@24@0:8^v16");
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    class_setSuperclass(c, data);
+#pragma clang diagnostic pop
+}
+
 static BOOL wants_mutable(id self) { return [self isKindOfClass:[NSMutableData class]]; }
 
 static id make_data(id self, const void *bytes, NSUInteger length) {
@@ -146,6 +173,7 @@ static id make_base64(id self, NSString *string, BOOL ignoreUnknown) {
 }
 
 @implementation NSData (Foundation)
+- (CFTypeID)_cfTypeID { return CFDataGetTypeID(); }
 + (instancetype)data { return [[self alloc] init]; }
 + (instancetype)dataWithBytes:(const void *)bytes length:(NSUInteger)length { return [[self alloc] initWithBytes:bytes length:length]; }
 + (instancetype)dataWithData:(NSData *)data { return [[self alloc] initWithData:data]; }

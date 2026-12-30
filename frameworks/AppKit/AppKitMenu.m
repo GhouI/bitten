@@ -275,10 +275,22 @@ static BOOL bar_visible = YES;
 - (BOOL)showsStateColumn { return YES; }
 - (void)setShowsStateColumn:(BOOL)flag {}
 - (BOOL)isTornOff { return NO; }
+- (BOOL)isAttached { return self.supermenu != nil; }
+- (NSMenu *)attachedMenu { return self.highlightedItem.submenu; }
+- (void)sizeToFit {}
+ASSOC_NUMBER(NSInteger, presentationStyle, setPresentationStyle, 0, integerValue)
+ASSOC_NUMBER(NSUserInterfaceLayoutDirection, userInterfaceLayoutDirection, setUserInterfaceLayoutDirection, NSApp.userInterfaceLayoutDirection, integerValue)
+/* The items that are on. */
+- (NSArray<NSMenuItem *> *)selectedItems {
+    return [_items filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSMenuItem *i, NSDictionary *b) { return i.state == NSControlStateValueOn; }]];
+}
+- (void)setSelectedItems:(NSArray<NSMenuItem *> *)selected {
+    for (NSMenuItem *item in _items) item.state = [selected containsObject:item] ? NSControlStateValueOn : NSControlStateValueOff;
+}
 @end
 
 @implementation NSMenuItem {
-    BOOL _disabled, _hidden, _separator, _alternate;
+    BOOL _disabled, _hidden, _separator, _alternate, _header;
     __weak NSMenu *_menu;
     NSEventModifierFlags _mask;
     NSInteger _state;
@@ -314,6 +326,8 @@ static BOOL bar_visible = YES;
     c->_hidden = _hidden;
     c->_separator = _separator;
     c->_alternate = _alternate;
+    c->_header = _header;
+    c.identifier = self.identifier;
     c->_image = _image;
     c.badge = self.badge;
     c->_toolTip = [_toolTip copy];
@@ -335,6 +349,7 @@ static BOOL bar_visible = YES;
     if (_toolTip) [coder encodeObject:_toolTip forKey:@"NSToolTip"];
     if (_submenu) [coder encodeObject:_submenu forKey:@"NSSubmenu"];
     if (_representedObject) [coder encodeObject:_representedObject forKey:@"NSRepObject"];
+    if (self.identifier) [coder encodeObject:self.identifier forKey:@"NSUserInterfaceItemIdentifier"];
 }
 - (instancetype)initWithCoder:(NSCoder *)coder {
     NSString *title = @"";
@@ -367,6 +382,7 @@ static BOOL bar_visible = YES;
     if ([image isKindOfClass:[NSImage class]]) _image = image;
     if ([attributed isKindOfClass:[NSAttributedString class]]) _attributedTitle = attributed;
     _representedObject = [coder decodeObjectForKey:@"NSRepObject"];
+    self.identifier = [coder decodeObjectForKey:@"NSUserInterfaceItemIdentifier"];
     id action = [coder decodeObjectForKey:@"NSAction"];
     /* (a pop-up's items name the pop-up's own private action) */
     if ([action isKindOfClass:[NSString class]] && ![action isEqualToString:@"_popUpItemAction:"]) {
@@ -431,8 +447,16 @@ static BOOL bar_visible = YES;
 + (instancetype)sectionHeaderWithTitle:(NSString *)title {
     NSMenuItem *i = [[self alloc] initWithTitle:title action:NULL keyEquivalent:@""];
     i.enabled = NO;
+    i->_header = YES;
     return i;
 }
+- (BOOL)isSectionHeader { return _header; }
+ASSOC_PROPERTY(NSUserInterfaceItemIdentifier, identifier, setIdentifier, OBJC_ASSOCIATION_COPY_NONATOMIC)
+/* Shortcuts are not changed for the keyboard in use, whatever these say. */
+ASSOC_NUMBER(BOOL, allowsAutomaticKeyEquivalentLocalization, setAllowsAutomaticKeyEquivalentLocalization, YES, boolValue)
+ASSOC_NUMBER(BOOL, allowsAutomaticKeyEquivalentMirroring, setAllowsAutomaticKeyEquivalentMirroring, YES, boolValue)
+- (NSString *)mnemonic { return @""; }
+- (NSUInteger)mnemonicLocation { return NSNotFound; }
 - (NSInteger)indentationLevel { return [objc_getAssociatedObject(self, @selector(indentationLevel)) integerValue]; }
 - (void)setIndentationLevel:(NSInteger)level {
     objc_setAssociatedObject(self, @selector(indentationLevel), @(MAX(0, MIN(level, 15))), OBJC_ASSOCIATION_RETAIN_NONATOMIC);

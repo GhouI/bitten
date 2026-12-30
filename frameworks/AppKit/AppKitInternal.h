@@ -32,6 +32,10 @@ void bn_debug_callers(void);
 /* ---- AppKitControllers.m ---- */
 
 void bn_view_visibility(NSView *view, BOOL visible);
+NSViewController *bn_view_controller(NSView *view);
+@interface NSView (BittenResponders)
+- (NSResponder *)_bn_responderAbove;
+@end
 void bn_tree_visibility(NSView *root, BOOL visible);
 
 /* ---- AppKitEvents.m ---- */
@@ -42,6 +46,13 @@ void bn_tree_visibility(NSView *root, BOOL visible);
 
 /* ---- AppKitAppearance.m ---- */
 
+@interface NSWindow (BittenTitleBarViews)
+- (NSView *)_bn_frameView;
+- (void)_bn_layoutTitleBar;
+- (BOOL)_bn_hidesWindowButton:(NSWindowButton)b;
+- (void)_bn_sendStyle;
+- (uint32_t)_bn_styleFlags;
+@end
 @interface NSWindow (BittenAppearanceChange)
 - (void)_bn_appearanceChanged;
 - (NSArray<NSView *> *)_bn_viewsFollowingAppearance;

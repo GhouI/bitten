@@ -369,6 +369,22 @@ static int cast_to_existential_metatype(sw_opaque *dest, sw_opaque *src, const s
 /* ---- Optional ---------------------------------------------------------------------------- */
 static const sw_metadata *optional_payload(const sw_metadata *m) { return ((const sw_metadata *const *)m)[2]; }
 
+/* NSNull, as which nil travels among Objective-C objects. */
+static const void *d__bitten_null(void) {
+    static const void *const *null;
+    if (!null) null = dx_registry_lookup("_kCFNull");
+    return null ? *null : NULL;
+}
+DX_FN(_bitten_null);
+static int is_null_class(const sw_metadata *m) {
+    if (sw_kind(m) == SW_KIND_OBJC_CLASS_WRAPPER) m = ((const sw_metadata *const *)m)[1];
+    return m == dx_global_lookup("_OBJC_CLASS_$_NSNull");
+}
+static int holds_null(sw_opaque *src, const sw_metadata *type) {
+    void *scratch = NULL;
+    if (sw_kind(type) == SW_KIND_EXISTENTIAL && !open_existential(src, type, &src, &type, &scratch)) return 0;
+    return is_class_like(type) && *(void **)src && *(void **)src == d__bitten_null();
+}
 static int cast_to_optional(sw_opaque *dest, sw_opaque *src, const sw_metadata *type, const sw_metadata *target) {
     const sw_metadata *payload = optional_payload(target);
     const sw_vwt *pw = sw_vwt_of(payload);
@@ -380,7 +396,11 @@ static int cast_to_optional(sw_opaque *dest, sw_opaque *src, const sw_metadata *
         }
         type = sp; /* the payload is at the start of the Optional */
     }
-    if (!cast(dest, src, type, payload)) return 0;
+    if (!cast(dest, src, type, payload)) {
+        if (!holds_null(src, type)) return 0;
+        pw->storeEnumTagSinglePayload(dest, 1, 1, payload);
+        return 1;
+    }
     pw->storeEnumTagSinglePayload(dest, 0, 1, payload);
     return 1;
 }
@@ -570,7 +590,12 @@ static int cast(sw_opaque *dest, sw_opaque *src, const sw_metadata *type, const 
     if (sk == SW_KIND_OPTIONAL) {
         /* Unwrap a non-nil Optional and try its payload. */
         const sw_metadata *sp = optional_payload(type);
-        if (sw_vwt_of(sp)->getEnumTagSinglePayload(src, 1, sp) != 0) return 0;
+        if (sw_vwt_of(sp)->getEnumTagSinglePayload(src, 1, sp) != 0) {
+            const void *null = d__bitten_null();     /* what nil becomes among objects */
+            if (!null || !is_class_like(target) || sw_kind(sp) == SW_KIND_OPTIONAL || !is_null_class(target)) return 0;
+            *(void **)dest = sw_unknown_retain((void *)null);
+            return 1;
+        }
         return cast(dest, src, sp, target);
     }
     return 0;

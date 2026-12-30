@@ -109,12 +109,13 @@ static const char *type_name(CFTypeID type) {
         [CF_CG_LAYER] = "CGLayer", [CF_MACH_PORT] = "CFMachPort",
         [CF_AX_ELEMENT] = "AXUIElement", [CF_AX_VALUE] = "AXValue", [CF_AX_MARKER] = "AXTextMarker", [CF_AX_MARKER_RANGE] = "AXTextMarkerRange", [CF_AX_OBSERVER] = "AXObserver", [CF_HOST] = "CFHost",
         [CF_CV_PIXEL_BUFFER] = "CVPixelBuffer", [CF_CV_PIXEL_BUFFER_POOL] = "CVPixelBufferPool",
-        [CF_CV_METAL_TEXTURE_CACHE] = "CVMetalTextureCache", [CF_CV_METAL_TEXTURE] = "CVMetalTexture",
+        [CF_CV_METAL_TEXTURE_CACHE] = "CVMetalTextureCache", [CF_CV_METAL_TEXTURE] = "CVMetalTexture", [CF_CV_DISPLAY_LINK] = "CVDisplayLink",
         [CF_CM_BLOCK_BUFFER] = "CMBlockBuffer", [CF_CM_SAMPLE_BUFFER] = "CMSampleBuffer",
         [CF_CM_FORMAT] = "CMFormatDescription", [CF_CM_SIMPLE_QUEUE] = "CMSimpleQueue",
         [CF_CM_CLOCK] = "CMClock", [CF_CM_TIMEBASE] = "CMTimebase", [CF_VT_PIXEL_TRANSFER] = "VTPixelTransferSession",
         [CF_FILE_SECURITY] = "CFFileSecurity", [CF_STRING_TOKENIZER] = "CFStringTokenizer", [CF_BINARY_HEAP] = "CFBinaryHeap",
         [CF_VT_PIXEL_ROTATION] = "VTPixelRotationSession",
+        [CF_BIT_VECTOR] = "CFBitVector", [CF_TREE] = "CFTree",
     };
     return type < sizeof names / sizeof *names ? names[type] : NULL;
 }
@@ -205,7 +206,9 @@ static void d_CFAllocatorGetContext(const void *allocator, struct allocator_cont
 }
 DX_FN(CFAllocatorGetContext);
 
+static const void *d_CFAllocatorGetDefault(void);
 static void *d_CFAllocatorAllocate(const void *allocator, CFIndex size, unsigned long hint) {
+    if (!allocator) allocator = d_CFAllocatorGetDefault();
     const struct allocator_context *c = custom(allocator);
     if (allocator == d_kCFAllocatorNull || size <= 0) return NULL;
     return !c ? malloc((size_t)size) : c->allocate ? c->allocate(size, hint, c->info) : NULL;
@@ -213,6 +216,7 @@ static void *d_CFAllocatorAllocate(const void *allocator, CFIndex size, unsigned
 DX_FN(CFAllocatorAllocate);
 
 void d_CFAllocatorDeallocate(const void *allocator, void *ptr) {
+    if (!allocator) allocator = d_CFAllocatorGetDefault();
     const struct allocator_context *c = custom(allocator);
     if (allocator == d_kCFAllocatorNull || !ptr) return;
     if (!c) free(ptr);
@@ -221,6 +225,7 @@ void d_CFAllocatorDeallocate(const void *allocator, void *ptr) {
 DX_FN(CFAllocatorDeallocate);
 
 static void *d_CFAllocatorReallocate(const void *allocator, void *ptr, CFIndex size, unsigned long hint) {
+    if (!allocator) allocator = d_CFAllocatorGetDefault();
     const struct allocator_context *c = custom(allocator);
     if (!ptr) return d_CFAllocatorAllocate(allocator, size, hint);
     if (size <= 0) {
@@ -237,8 +242,45 @@ static CFIndex d_CFAllocatorGetPreferredSizeForSize(const void *allocator, CFInd
 }
 DX_FN(CFAllocatorGetPreferredSizeForSize);
 
-static const void *d_CFAllocatorGetDefault(void) { return d_kCFAllocatorSystemDefault; }
+/* The typed calls name the kind of memory for malloc's own bookkeeping. */
+static void *d_CFAllocatorAllocateBytes(const void *allocator, CFIndex size, unsigned long hint) { return d_CFAllocatorAllocate(allocator, size, hint); }
+DX_FN(CFAllocatorAllocateBytes);
+static void *d_CFAllocatorReallocateBytes(const void *allocator, void *ptr, CFIndex size, unsigned long hint) {
+    return d_CFAllocatorReallocate(allocator, ptr, size, hint);
+}
+DX_FN(CFAllocatorReallocateBytes);
+static void *d_CFAllocatorAllocateTyped(const void *allocator, CFIndex size, uint64_t type, unsigned long hint) {
+    return d_CFAllocatorAllocate(allocator, size, hint);
+}
+DX_FN(CFAllocatorAllocateTyped);
+static void *d_CFAllocatorReallocateTyped(const void *allocator, void *ptr, CFIndex size, uint64_t type, unsigned long hint) {
+    return d_CFAllocatorReallocate(allocator, ptr, size, hint);
+}
+DX_FN(CFAllocatorReallocateTyped);
+
+/* An allocator over a malloc zone. */
+static void *zone_call(const char *name, void *zone, void *ptr, size_t size) {
+    void *(*call)(void *, void *, size_t) = (void *(*)(void *, void *, size_t))dx_registry_lookup(name);
+    return ptr ? call(zone, ptr, size) : ((void *(*)(void *, size_t))call)(zone, size);
+}
+static void *zone_allocate(CFIndex size, unsigned long hint, void *zone) { return zone_call("_malloc_zone_malloc", zone, NULL, (size_t)size); }
+static void *zone_reallocate(void *ptr, CFIndex size, unsigned long hint, void *zone) { return zone_call("_malloc_zone_realloc", zone, ptr, (size_t)size); }
+static void zone_deallocate(void *ptr, void *zone) { zone_call("_malloc_zone_free", zone, ptr, 0); }
+static const void *d_CFAllocatorCreateWithZone(const void *allocator, void *zone) {
+    struct allocator_context context = {.info = zone, .allocate = zone_allocate, .reallocate = zone_reallocate, .deallocate = zone_deallocate};
+    return d_CFAllocatorCreate(allocator, &context);
+}
+DX_FN(CFAllocatorCreateWithZone);
+
+/* Each thread has a default of its own. The object is kept for good: what
+ * the thread made with it may outlive the setting. */
+static _Thread_local const void *default_allocator;
+static const void *d_CFAllocatorGetDefault(void) { return default_allocator ? default_allocator : d_kCFAllocatorSystemDefault; }
 DX_FN(CFAllocatorGetDefault);
+static void d_CFAllocatorSetDefault(const void *allocator) {
+    if (allocator && d_CFGetTypeID(allocator) == CF_ALLOCATOR) default_allocator = d_CFRetain(allocator);
+}
+DX_FN(CFAllocatorSetDefault);
 
 static const void *d_CFGetAllocator(const struct cf_object *object) {
     return cf_allocator(object ? object->allocator : NULL);
@@ -387,3 +429,22 @@ static CFIndex d_CFNumberCompare(const struct cf_number *a, const struct cf_numb
     return (a->value > b->value) - (a->value < b->value);
 }
 DX_FN(CFNumberCompare);
+
+static struct cf_number not_a_number = {CF_STATIC(CF_NUMBER, &number_ops), 6, NAN}, positive_infinity = {CF_STATIC(CF_NUMBER, &number_ops), 6, INFINITY},
+                        negative_infinity = {CF_STATIC(CF_NUMBER, &number_ops), 6, -INFINITY};
+static const struct cf_number *d_kCFNumberNaN = &not_a_number, *d_kCFNumberPositiveInfinity = &positive_infinity,
+                              *d_kCFNumberNegativeInfinity = &negative_infinity;
+DX_EXPORT("_kCFNumberNaN", &d_kCFNumberNaN);
+DX_EXPORT("_kCFNumberPositiveInfinity", &d_kCFNumberPositiveInfinity);
+DX_EXPORT("_kCFNumberNegativeInfinity", &d_kCFNumberNegativeInfinity);
+
+/* Numbers and dates are not objects in memory on a Mac but, nearly always,
+ * values in the pointer itself, so a weak reference to one never
+ * goes away (Flutter keeps its views in a table with weak number keys). Here
+ * they are allocated: one that is weakly referenced is kept for good. */
+void cf_weakly_referenced(void *object) {
+    if (!cf_is_cf(object) || cf_is_constant(object)) return;
+    struct cf_object *o = object;
+    if (o->type != CF_NUMBER && o->type != CF_DATE) return;
+    atomic_store_explicit(&o->refs, LONG_MAX, memory_order_relaxed);
+}

@@ -38,8 +38,30 @@ public final class __SwiftValue {
 public func _bridgeAnythingToObjectiveC<T>(_ x: T) -> AnyObject {
   if let b = x as? any _ObjectiveCBridgeable { return _bridgeOpened(b) }
   if T.self is AnyClass || type(of: x as Any) is AnyClass { return unsafeBitCast(x as Any as! AnyObject?, to: AnyObject.self) }
+  if let object = _openExistential(x as Any, do: _bridgeOptional) { return object }
   return __SwiftValue(x)
 }
+
+/// An Optional travels as its payload, and nil as NSNull. The nil of an
+/// Optional in an Optional is another one than its payload's, and is boxed.
+internal protocol _OptionalToObjectiveC { var _object: AnyObject { get } }
+extension Optional: _OptionalToObjectiveC {
+  internal var _object: AnyObject {
+    if case .some(let value) = self { return _bridgeAnythingToObjectiveC(value) }
+    if !(Wrapped.self is any _OptionalToObjectiveC.Type), let null = _bitten_null() {
+      return Unmanaged<AnyObject>.fromOpaque(null).takeUnretainedValue()
+    }
+    return __SwiftValue(self as Any)
+  }
+}
+private func _bridgeOptional<T>(_ x: T) -> AnyObject? {
+  if T.self == Any.self { return _openExistential(unsafeBitCast(x, to: Any.self), do: _bridgeOptional) }
+  guard let type = T.self as? any _OptionalToObjectiveC.Type else { return nil }
+  func open<B: _OptionalToObjectiveC>(_ type: B.Type) -> AnyObject { return unsafeBitCast(x, to: B.self)._object }
+  return open(type)
+}
+@_silgen_name("_bitten_null")
+private func _bitten_null() -> UnsafeRawPointer?
 private func _bridgeOpened<B: _ObjectiveCBridgeable>(_ b: B) -> AnyObject { return b._bridgeToObjectiveC() }
 
 /// An `id` coming in from Objective-C, as Any (unboxing boxed Swift values).
@@ -88,12 +110,5 @@ public func _bitten_bridgeFromObjectiveCConditional<T>(_ object: AnyObject, _ ta
 }
 
 extension Optional {
-  public func _bridgeToObjectiveC() -> AnyObject {
-    switch self {
-    case .some(let value):
-      return _bridgeAnythingToObjectiveC(value)
-    case .none:
-      return __SwiftValue(self as Any)
-    }
-  }
+  public func _bridgeToObjectiveC() -> AnyObject { return _object }
 }

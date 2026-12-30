@@ -137,6 +137,22 @@ int main(int argc, char **argv) {
     pixel(copy, 0, 0, p);
     CHECK(p[2] > 230);
 
+    /* functions of numbers that only Metal's library has */
+    pd.fragmentFunction = [lib newFunctionWithName:@"math_fragment"];
+    pd.colorAttachments[0].blendingEnabled = NO;
+    id<MTLRenderPipelineState> math = [dev newRenderPipelineStateWithDescriptor:pd error:&err];
+    CHECK(math);
+    id<MTLCommandBuffer> cb4 = [q commandBuffer];
+    enc = [cb4 renderCommandEncoderWithDescriptor:rp];
+    [enc setRenderPipelineState:math];
+    [enc setVertexBytes:over length:sizeof over atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb4 commit];
+    [cb4 waitUntilCompleted];
+    pixel(target, 14, 1, p);
+    CHECK(near(p[2], 200) && near(p[1], 128) && near(p[0], 223) && p[3] == 255);
+
     /* how long a window-sized pass takes: a clear and two blended
      * triangles over every pixel (reported, not checked) */
     MTLTextureDescriptor *bd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm

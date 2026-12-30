@@ -6,7 +6,6 @@
 #include <string.h>
 
 #ifndef CFSTR
-#define CFSTR(s) ((__bridge CFStringRef)@s)
 #endif
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)

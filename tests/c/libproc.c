@@ -156,11 +156,51 @@ static void sysctls(pid_t self, int argc, char **argv) {
     CHECK(!sysctl(mib, 3, NULL, &size, NULL, 0) && size >= 648 && size % 648 == 0);
 }
 
+int execv(const char *, char *const *);
+int usleep(unsigned), strncmp(const char *, const char *, size_t);
+char *realpath(const char *, char *), *strrchr(const char *, int);
+
+/* A process is known by the program it runs, to itself and to others. */
+static void program_names(char **argv, const char *mine) {
+    char real[4096], path[4096], name[64], *slash;
+    CHECK(realpath(argv[0], real) && !strcmp(mine, real) && (slash = strrchr(real, '/')));
+    int length = proc_name(getpid(), name, sizeof name);
+    CHECK(length == (int)strlen(name) && length && !strncmp(name, slash + 1, length));
+    pid_t child = fork();
+    CHECK(child >= 0);
+    if (!child) {
+        char *const args[] = {(char *)"another name", (char *)"wait here", NULL};
+        execv(real, args);
+        _exit(1);
+    }
+    char args[8192];
+    size_t size;
+    int mib[] = {1, 49, child}, found = 0;
+    for (int i = 0; i < 500 && !found; i++) { /* until it has become the program */
+        usleep(10000);
+        size = sizeof args;
+        found = !sysctl(mib, 3, args, &size, NULL, 0) && read_int(args) == 2;
+    }
+    int same = proc_pidpath(child, path, sizeof path) == (int)strlen(real) && !strcmp(path, real);
+    int named = proc_name(child, path, sizeof path) == length && !strcmp(path, name);
+    const char *arg = args + 4 + strlen(args + 4) + 1;
+    int given = !strcmp(args + 4, real) && !strcmp(arg, "another name") && !strcmp(arg + strlen(arg) + 1, "wait here");
+    int status;
+    kill(child, 9);
+    CHECK(waitpid(child, &status, 0) == child);
+    CHECK(found && same && named && given);
+    CHECK(!proc_pidpath(getpid(), path, 3) && errno == 12);
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "wait here")) {
+        sleep(20);
+        return 0;
+    }
     pid_t self = getpid();
     char path[4096], cwd[4096];
     CHECK(proc_pidpath(self, path, sizeof path) > 0 && path[0] == '/');
-    CHECK(proc_name(self, path, sizeof path) > 0);
+    program_names(argv, path);
     CHECK(!proc_pidpath(-1, path, sizeof path) && errno == 3);
     struct shortbsdinfo small;
     CHECK(proc_pidinfo(self, PROC_PIDT_SHORTBSDINFO, 0, &small, sizeof small) == sizeof small);

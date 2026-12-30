@@ -73,6 +73,9 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
 }
 
 @implementation NSArray (Foundation)
+/* As a set answers it. Not in Apple's documentation, but Electron's save dialog
+ * (shell/browser/ui/file_dialog_mac.mm) sends it to an array and works on a Mac. */
+- (NSArray *)allObjects { return [self copy]; }
 + (instancetype)array { return [[self alloc] init]; }
 + (instancetype)arrayWithObject:(id)object { return [[self alloc] initWithObjects:&object count:1]; }
 + (instancetype)arrayWithObjects:(const id[])objects count:(NSUInteger)count {

@@ -133,12 +133,12 @@ static pthread_mutex_t dl_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
 
 /* A program that is about to stop its other threads, to walk their stacks or
  * to fork, holds dyld's lock meanwhile, so that none stops inside dyld. */
-static void dyld_lock(void) { pthread_mutex_lock(&dl_lock); }
-static void dyld_unlock(void) { pthread_mutex_unlock(&dl_lock); }
-DX_EXPORT("__dyld_atfork_prepare", dyld_lock);
-DX_EXPORT("__dyld_atfork_parent", dyld_unlock);
-DX_EXPORT("__dyld_dlopen_atfork_prepare", dyld_lock);
-DX_EXPORT("__dyld_dlopen_atfork_parent", dyld_unlock);
+void dx_dyld_lock(void) { pthread_mutex_lock(&dl_lock); }
+void dx_dyld_unlock(void) { pthread_mutex_unlock(&dl_lock); }
+DX_EXPORT("__dyld_atfork_prepare", dx_dyld_lock);
+DX_EXPORT("__dyld_atfork_parent", dx_dyld_unlock);
+DX_EXPORT("__dyld_dlopen_atfork_prepare", dx_dyld_lock);
+DX_EXPORT("__dyld_dlopen_atfork_parent", dx_dyld_unlock);
 
 /* On macOS the system's libraries are in dyld's cache and not on disk;
  * programs ask this before they take a missing file for a missing library. */
@@ -192,10 +192,12 @@ static void *d_dlsym(void *handle, const char *symbol) {
     dl_error_set = 0;
     if (handle == D_RTLD_NEXT || handle == D_RTLD_SELF)
         r = dx_lookup_from(__builtin_return_address(0), handle == D_RTLD_NEXT, name);
-    else if (handle == D_RTLD_DEFAULT || handle == D_RTLD_MAIN_ONLY || !handle)
+    else if (handle == D_RTLD_DEFAULT || handle == D_RTLD_MAIN_ONLY || !handle) {
         r = dx_global_lookup(name);
-    else if (is_shim(handle)) {
+        if (!r && dx_main_image()) r = dx_handle_lookup(dx_main_image(), name);
+    } else if (is_shim(handle)) {
         r = dx_system_lookup(name);
+        if (!r && is_shim(handle)->path) r = dx_provider_lookup(is_shim(handle)->path, name);
         if (!r && is_shim(handle)->path) r = dx_host_library_symbol(is_shim(handle)->path, name);
     }
     else {
@@ -203,6 +205,7 @@ static void *d_dlsym(void *handle, const char *symbol) {
         struct dx_image *img = (void *)((char *)handle - first);
         r = first ? dx_image_lookup(img, name) : dx_handle_lookup(img, name);
     }
+    if (r) dx_provider_wait();
     if (!r) {
         snprintf(dl_error, sizeof dl_error, "dlsym: symbol not found: %s", symbol);
         dl_error_set = 1;

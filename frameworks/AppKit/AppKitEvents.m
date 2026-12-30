@@ -339,16 +339,25 @@ void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow);
 
 void bn_popovers_mouse_down(NSWindow *window); /* AppKitPopover.m */
 @implementation NSApplication (BittenEvents)
-/* The first object along the key window's responder chain (then the
- * window, its delegate, the application and its delegate) that handles
- * `action`. */
+/* What handles `action` in a window: the first object along the responder
+ * chain from its first responder, its delegate, or its document. */
+static id window_target(NSWindow *window, SEL action) {
+    for (NSResponder *r = window.firstResponder ?: window; r; r = r.nextResponder)
+        if ([r respondsToSelector:action]) return r;
+    if ([window respondsToSelector:action]) return window;
+    if ([window.delegate respondsToSelector:action]) return window.delegate;
+    id document = window.windowController.document;
+    return [document respondsToSelector:action] ? document : nil;
+}
+/* In the key window, then the main window, then the application and its
+ * delegate. */
 - (id)targetForAction:(SEL)action to:(id)target from:(id)sender {
     if (target) return [target respondsToSelector:action] ? target : nil;
-    NSWindow *key = self.keyWindow;
-    for (NSResponder *r = key.firstResponder; r; r = r.nextResponder)
-        if ([r respondsToSelector:action]) return r;
-    if (key && [key respondsToSelector:action]) return key;
-    if ([key.delegate respondsToSelector:action]) return key.delegate;
+    if (!action) return nil;
+    NSWindow *key = self.keyWindow, *main = self.mainWindow;
+    id found = key ? window_target(key, action) : nil;
+    if (!found && main && main != key) found = window_target(main, action);
+    if (found) return found;
     if ([self respondsToSelector:action]) return self;
     if ([self.delegate respondsToSelector:action]) return self.delegate;
     return nil;

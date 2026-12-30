@@ -635,6 +635,12 @@ static NSString *image_type(NSPasteboard *board) {
     NSString *type = image_type(board);
     return [self initWithData:type ? [board dataForType:type] : nil];
 }
++ (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)board { return @[NSPasteboardTypePNG, @"public.jpeg", NSPasteboardTypeTIFF]; }
+- (instancetype)initWithPasteboardPropertyList:(id)list ofType:(NSPasteboardType)type {
+    return [self initWithData:[list isKindOfClass:NSData.class] ? list : nil];
+}
+- (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)board { return @[NSPasteboardTypeTIFF]; }
+- (id)pasteboardPropertyListForType:(NSPasteboardType)type { return self.TIFFRepresentation; }
 - (void)drawInRect:(NSRect)dst fromRect:(NSRect)src operation:(NSCompositingOperation)op fraction:(CGFloat)alpha
     respectFlipped:(BOOL)respect hints:(NSDictionary *)hints {
     [self _bn_drawInRect:dst fromRect:src operation:op fraction:alpha upright:respect];
