@@ -124,8 +124,9 @@ int main(void) {
         const uint8_t *four = [u decodeBytesForKey:@"b" minimumLength:4];
         CHECK(four && !memcmp(four, "abcd", 4) && !u.error);
         SAME([u decodePropertyListForKey:@"list"], @{@"x" : @[ @1 ]});
-        CHECK(![u decodeArrayOfObjectsOfClasses:strings forKey:@"mixed"]);
         SAME(([u decodeArrayOfObjectsOfClasses:[NSSet setWithObjects:[NSString class], [NSNumber class], nil] forKey:@"mixed"]), @[ @"s", @2 ]);
+        CHECK(![u decodeArrayOfObjectsOfClasses:strings forKey:@"mixed"] && u.error.code == NSCoderReadCorruptError);
+        u = [[NSKeyedUnarchiver alloc] initForReadingFromData:a.encodedData error:NULL]; /* one that failed reads no more */
         CHECK(![u decodeBytesForKey:@"b" minimumLength:5] && u.error.code == NSCoderReadCorruptError);
     }
     if (!failures) puts("keyed archives ok");

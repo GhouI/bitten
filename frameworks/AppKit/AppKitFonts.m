@@ -251,7 +251,8 @@ extern CFTypeRef CTFontCopyCharacterSet(CTFontRef);
     [coder encodeObject:self.fontAttributes ?: @{} forKey:@"NSAttributes"];
 }
 - (instancetype)initWithCoder:(NSCoder *)coder {
-    NSDictionary *attrs = [coder decodeObjectForKey:@"NSAttributes"];
+    NSSet *classes = [NSSet setWithObjects:[NSDictionary class], [NSFontDescriptor class], [NSCharacterSet class], [NSValue class], nil];
+    NSDictionary *attrs = [coder decodeObjectOfClasses:classes forKey:@"NSAttributes"];
     return [NSFontDescriptor fontDescriptorWithFontAttributes:[attrs isKindOfClass:[NSDictionary class]] ? attrs : @{}];
 }
 @end

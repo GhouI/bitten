@@ -50,6 +50,11 @@ static const char *objc_class_name(const void *cls) {
     if (!getname) getname = (const char *(*)(const void *))rt("_class_getName");
     return getname && cls ? getname(cls) : NULL;
 }
+static int objc_is_metaclass(const void *cls) {
+    static signed char (*ismeta)(const void *);
+    if (!ismeta) ismeta = (signed char (*)(const void *))rt("_class_isMetaClass");
+    return ismeta && ismeta(cls);
+}
 
 /* Descriptors of imported C types are emitted by every module that uses
  * them ("non-unique"), so they are matched by qualified name. */
@@ -314,7 +319,8 @@ static const sw_witness_table *find(const sw_metadata *type, const sw_protocol_d
         if (!d) {
             /* An Objective-C class: conformances declared in Swift for it. */
             if ((wt = try_list(candidates((uintptr_t)cls, KEY_CLASS), NULL, m, proto))) return wt;
-            const char *name = objc_class_name(cls);
+            /* A metaclass has its class's name, but its one instance is the class. */
+            const char *name = objc_is_metaclass(cls) ? NULL : objc_class_name(cls);
             if (name && (wt = try_list(candidates(sw_hash_bytes(name, strlen(name)), KEY_NAME), name, m, proto)))
                 return wt;
         }

@@ -13,7 +13,8 @@ static void put(NSCoder *coder, id object, NSString *key) {
     else [coder encodeObject:object];
 }
 static id get(NSCoder *coder, Class class, NSString *key) {
-    id object = coder.allowsKeyedCoding ? [coder decodeObjectForKey:key] : [coder decodeObject];
+    id object = coder.allowsKeyedCoding ? [coder decodeObjectOfClasses:BNClassesToDecode(coder, @[ NSStringFromClass(class) ]) forKey:key]
+                                        : [coder decodeObject];
     return !object || [object isKindOfClass:class] ? object : nil;
 }
 static void need_keys(NSCoder *coder, id object) {
@@ -136,6 +137,7 @@ enum { POINT = 1, SIZE = 2, RECT = 3, RANGE = 4, INSETS = 12 };
 @end
 
 @implementation NSNumber (NSSecureCoding)
++ (BOOL)supportsSecureCoding { return YES; }
 - (Class)classForCoder { return [NSNumber class]; }
 - (void)encodeWithCoder:(NSCoder *)coder {
     need_keys(coder, self);
@@ -153,6 +155,7 @@ enum { POINT = 1, SIZE = 2, RECT = 3, RANGE = 4, INSETS = 12 };
 
 enum { LITTLE_ENDIAN_FIRST = 1, BIG_ENDIAN_FIRST = 2 }; /* NSHostByteOrder */
 @implementation NSDecimalNumber (NSSecureCoding)
++ (BOOL)supportsSecureCoding { return YES; }
 - (Class)classForCoder { return [NSDecimalNumber class]; }
 - (void)encodeWithCoder:(NSCoder *)coder {
     need_keys(coder, self);
@@ -393,6 +396,7 @@ static const struct { NSCalendarUnit unit; const char *key; } date_units[] = {
 }
 @end
 @implementation NSHTTPURLResponse (NSSecureCoding)
++ (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)coder {
     [super encodeWithCoder:coder];
     [coder encodeInteger:self.statusCode forKey:@"NS.statusCode"];

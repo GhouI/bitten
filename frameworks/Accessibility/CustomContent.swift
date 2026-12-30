@@ -41,8 +41,8 @@ open class AXCustomContent: NSObject, NSCopying, NSSecureCoding {
     coder.encode(Int(importance.rawValue), forKey: "importance")
   }
   @objc(initWithCoder:) public required init?(coder: NSCoder) {
-    guard let label = coder.decodeObject(forKey: "label") as? NSAttributedString,
-          let value = coder.decodeObject(forKey: "value") as? NSAttributedString else { return nil }
+    guard let label = coder.decodeObject(of: NSAttributedString.self, forKey: "label") as? NSAttributedString,
+          let value = coder.decodeObject(of: NSAttributedString.self, forKey: "value") as? NSAttributedString else { return nil }
     attributedLabel = label
     attributedValue = value
     importance = AXCustomContentImportance(rawValue: UInt(coder.decodeInteger(forKey: "importance"))) ?? .default
