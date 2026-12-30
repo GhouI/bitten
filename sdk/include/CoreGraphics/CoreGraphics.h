@@ -8,5 +8,6 @@
 #include <CoreGraphics/CGImage.h>
 #include <CoreGraphics/CGContext.h>
 #include <CoreGraphics/CGPattern.h>
+#include <CoreGraphics/CGPDFDocument.h>
 #include <CoreGraphics/CGWindow.h>
 #endif

@@ -1,7 +1,7 @@
 /* TIFF files, of one image or several: strips and tiles, chunky or planar,
  * samples of 1 to 16 bits; grey, RGB, palette and CMYK; uncompressed, LZW,
  * deflate, PackBits and JPEG. An image decodes to premultiplied RGBA, rows
- * top to bottom. Written uncompressed. */
+ * top to bottom. Written as they are, or packed with LZW or PackBits. */
 #include <stdlib.h>
 #include <string.h>
 
@@ -301,21 +301,100 @@ fail:
     return NULL;
 }
 
+/* The number of the scheme an image is packed with, or 0. */
+int cg_tiff_compression(const uint8_t *data, size_t n, size_t i) {
+    struct tiff t;
+    const size_t dir = open_tiff(&t, data, n) ? directory(&t, i) : 0;
+    return dir ? (int)number(&t, dir, 259, 1) : 0;
+}
+
 /* ---- encoding ---- */
 
-/* Images one after another, each its directory, its values and its pixels:
- * premultiplied RGBA. dpi: 0 where an image has no resolution. */
-uint8_t *cg_tiff_encode(struct cg_image *const *images, const double (*dpi)[2], size_t count, size_t *length) {
-    enum { FIELDS = 14, HEAD = 2 + 12 * FIELDS + 4, VALUES = 8 + 16 };
-    size_t total = 8;
-    for (size_t i = 0; i < count; i++) {
-        const size_t w = images[i]->width, h = images[i]->height;
-        if (!images[i]->rgba || !w || !h || w > 0x7fffffff / 4 / h) return NULL;
-        total += HEAD + VALUES + w * h * 4;
+/* Codes of 9 to 12 bits, the highest bit first. */
+struct packer { uint8_t *out; size_t at; uint32_t held; int bits; };
+static void put_code(struct packer *p, unsigned code, int width) {
+    p->held = p->held << width | code;
+    for (p->bits += width; p->bits >= 8; p->bits -= 8) p->out[p->at++] = (uint8_t)(p->held >> (p->bits - 8));
+}
+static size_t pack_lzw(const uint8_t *in, size_t n, uint8_t *out) {
+    enum { CLEAR = 256, END = 257, FIRST = 258, FULL = 4094, SLOTS = 1 << 13 };
+    struct { uint32_t key; uint16_t code; } *table = calloc(SLOTS, sizeof *table); /* key: a code and the byte after it, + 1 */
+    if (!table) return 0;
+    struct packer p = {.out = out};
+    int width = 9;
+    unsigned next = FIRST, code = in[0];
+    put_code(&p, CLEAR, width);
+    for (size_t i = 1; i <= n; i++) {
+        uint32_t key = 0, slot = 0;
+        if (i < n) {
+            key = (code << 8 | in[i]) + 1;
+            for (slot = key * 2654435761u >> 19; table[slot].key && table[slot].key != key;) slot = (slot + 1) % SLOTS;
+            if (table[slot].key) { code = table[slot].code; continue; }
+        }
+        put_code(&p, code, width);
+        if (i < n) {
+            table[slot].key = key;
+            table[slot].code = (uint16_t)next;
+            code = in[i];
+        }
+        if (++next == FULL) {
+            put_code(&p, CLEAR, width);
+            memset(table, 0, SLOTS * sizeof *table);
+            next = FIRST;
+            width = 9;
+        } else if (next == 1u << width) {
+            width++;
+        }
     }
-    if (!count || total > 0x7fffffff) return NULL;
-    uint8_t *out = calloc(1, total);
-    if (!out) return NULL;
+    put_code(&p, END, width);
+    if (p.bits) put_code(&p, 0, 8 - p.bits);
+    free(table);
+    return p.at;
+}
+/* Runs of one byte, and of different ones, no longer than a row. */
+static size_t pack_runs(const uint8_t *in, size_t n, size_t row, uint8_t *out) {
+    size_t done = 0;
+    for (size_t top = 0; top < n; top += row)
+        for (size_t at = top; at < top + row;) {
+            size_t same = 1, most = top + row - at < 128 ? top + row - at : 128, other = 0;
+            while (same < most && in[at + same] == in[at]) same++;
+            if (same > 1) {
+                out[done++] = (uint8_t)(257 - same);
+                out[done++] = in[at];
+                at += same;
+                continue;
+            }
+            while (other < most && (at + other + 1 >= top + row || in[at + other] != in[at + other + 1])) other++;
+            out[done++] = (uint8_t)(other - 1);
+            memcpy(out + done, in + at, other);
+            done += other;
+            at += other;
+        }
+    return done;
+}
+
+/* Images one after another, each its directory, its values and its pixels:
+ * premultiplied RGBA. dpi: 0 where an image has no resolution. compression:
+ * 5 (LZW), 32773 (PackBits), or as they are. */
+uint8_t *cg_tiff_encode(struct cg_image *const *images, const double (*dpi)[2], const int *compression, size_t count, size_t *length) {
+    enum { FIELDS = 14, HEAD = 2 + 12 * FIELDS + 4, VALUES = 8 + 16 };
+    struct { uint8_t *bytes; size_t size; } *packed = calloc(count ? count : 1, sizeof *packed);
+    uint8_t *out = NULL;
+    size_t total = 8;
+    for (size_t i = 0; packed && i < count; i++) {
+        const size_t w = images[i]->width, h = images[i]->height;
+        if (!images[i]->rgba || !w || !h || w > 0x7fffffff / 4 / h) goto done;
+        packed[i].size = w * h * 4;
+        if (compression[i] == 5 || compression[i] == 32773) {
+            if (!(packed[i].bytes = malloc(w * h * 8 + 64))) goto done;
+            packed[i].size = compression[i] == 5 ? pack_lzw(images[i]->rgba, w * h * 4, packed[i].bytes)
+                                                 : pack_runs(images[i]->rgba, w * h * 4, w * 4, packed[i].bytes);
+            if (!packed[i].size) goto done;
+        }
+        packed[i].size += packed[i].size & 1; /* the next directory starts on an even byte */
+        total += HEAD + VALUES + packed[i].size;
+    }
+    if (!packed || !count || total > 0x7fffffff || !(out = calloc(1, total))) goto done;
 #define PUT16(at, v) do { const uint16_t v16 = (uint16_t)(v); memcpy(out + (at), &v16, 2); } while (0)
 #define PUT32(at, v) do { const uint32_t v32 = (uint32_t)(v); memcpy(out + (at), &v32, 4); } while (0)
     memcpy(out, "II*\0", 4);
@@ -324,8 +403,8 @@ uint8_t *cg_tiff_encode(struct cg_image *const *images, const double (*dpi)[2], 
         const size_t w = images[i]->width, h = images[i]->height, values = at + HEAD, pixels = values + VALUES;
         const uint32_t x = (uint32_t)((dpi[i][0] > 0 ? dpi[i][0] : 72) * 1000 + 0.5), y = (uint32_t)((dpi[i][1] > 0 ? dpi[i][1] : 72) * 1000 + 0.5);
         const struct { uint32_t tag, type, count, value; } fields[FIELDS] = {
-            {256, 4, 1, (uint32_t)w}, {257, 4, 1, (uint32_t)h}, {258, 3, 4, (uint32_t)values}, {259, 3, 1, 1}, {262, 3, 1, 2},
-            {273, 4, 1, (uint32_t)pixels}, {274, 3, 1, 1}, {277, 3, 1, 4}, {278, 4, 1, (uint32_t)h}, {279, 4, 1, (uint32_t)(w * h * 4)},
+            {256, 4, 1, (uint32_t)w}, {257, 4, 1, (uint32_t)h}, {258, 3, 4, (uint32_t)values}, {259, 3, 1, packed[i].bytes ? (uint32_t)compression[i] : 1}, {262, 3, 1, 2},
+            {273, 4, 1, (uint32_t)pixels}, {274, 3, 1, 1}, {277, 3, 1, 4}, {278, 4, 1, (uint32_t)h}, {279, 4, 1, (uint32_t)packed[i].size},
             {282, 5, 1, (uint32_t)values + 8}, {283, 5, 1, (uint32_t)values + 16}, {296, 3, 1, 2}, {338, 3, 1, 1},
         };
         PUT32(link, at);
@@ -343,11 +422,14 @@ uint8_t *cg_tiff_encode(struct cg_image *const *images, const double (*dpi)[2], 
         PUT32(values + 12, 1000);
         PUT32(values + 16, y);
         PUT32(values + 20, 1000);
-        memcpy(out + pixels, images[i]->rgba, w * h * 4);
-        at = pixels + w * h * 4;
+        memcpy(out + pixels, packed[i].bytes ? packed[i].bytes : images[i]->rgba, packed[i].size);
+        at = pixels + packed[i].size;
     }
 #undef PUT16
 #undef PUT32
     *length = total;
+done:
+    for (size_t i = 0; packed && i < count; i++) free(packed[i].bytes);
+    free(packed);
     return out;
 }

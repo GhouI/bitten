@@ -428,6 +428,3 @@ static const char kJavaMenuKey, kJavaMenuDelegateKey;
 @implementation NSApplication (JavaRuntimeSupport)
 - (void)showHelp:(id)sender {}
 @end
-@implementation NSRunningApplication (JavaRuntimeSupport)
-- (NSInteger)executableArchitecture { return 0x01000007; /* NSBundleExecutableArchitectureX86_64 */ }
-@end

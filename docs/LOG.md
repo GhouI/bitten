@@ -9622,3 +9622,43 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   a binary property list of under 200 bytes never finished. Each is copied once.
 - Tests: `tests/foundation/secure_unarchive.m`, `tests/foundation/plist_damaged.m`,
   `tests/swiftlib/classlists.swift`.
+
+## 2026-12-30: AppKit's pictures, colours, and opening apps and files (PR: appkit-small)
+
+- `NSWorkspace` finds applications: those a program brings with it (login items, helpers),
+  the one it is inside of, and those in the Applications folders. They are found by name,
+  identifier, file type and link type, from what their `Info.plist` says they open, and
+  Launch Services' functions answer from the same place.
+- An application it finds is started as a process of its own, with an
+  `NSRunningApplication`, the launch and quit notifications, and the files and links it was
+  given. Until now a program heard that an application had opened when none had. One that
+  is not there is now an error, and so is a file that nothing opens.
+- A link or file the program itself takes comes back to it. `$BITTEN_OPEN` still gets
+  every link and file when it is set, and web and mail links still go to the desktop's browser.
+- An application that already runs can't be told of new files, so another is started with
+  them; a Mac would hand them to the first. There is no Finder, no desktop picture, no
+  disk to eject and no default application to set: these answer nothing or an error.
+- A program sees every application of this user's that bitten runs, not only what it
+  started. Two that start each other unless the other runs would otherwise never have
+  stopped. Applications that answer each other's links end at the ninth in a row.
+- A link to an application starts it only from an Applications folder or the program's own
+  bundle (see `docs/DECISIONS.md`).
+- Several programs can use the browser page: one that finds port 7681 taken takes a
+  free port and prints its address.
+- GIF files are read with every frame, and image views play them. Bitmaps take 1 to 16-bit,
+  floating-point, planar and CMYK samples, and TIFF is written packed. PDF pictures are drawn
+  by the PDF engine: 76 of 134 found in local apps had come out blank. EPS pictures give
+  their size and data, but nothing here runs PostScript to draw them. Bitmaps are saved as
+  TIFF, PNG or JPEG only.
+- 54 of the images AppKit names are drawn, by us. Gradients, colours from hue and grey colour
+  spaces are complete. `getComponents:` wrote four numbers for a grey, where there is room for two.
+- SwiftBar crashed because `SortOrder` was not frozen: programs pass the case itself, and
+  we read it as an address. Cyberduck crashed because an attributed string's initialiser
+  returned another object than `+alloc` had: its Java bridge keeps the first. `+alloc` now
+  sends `+allocWithZone:`, too, for every class.
+- Writing a binary property list compared each value with all before it, so an archive of
+  10,000 strings took 20 seconds. It takes a tenth of one.
+- An archive nested deeper than the stack goes is refused. It used to crash the program. A list
+  under two keys is held to the classes each key allows.
+- Tests: `tests/appkit/workspace_apps.m`, `gif_frames.m`, `image_reps.m`, `tiff_images.m`,
+  `named_images.m`, `path_and_hue.m`, `tests/foundation/secure_unarchive.m`.

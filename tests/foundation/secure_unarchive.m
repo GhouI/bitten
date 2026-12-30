@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #include <stdio.h>
+#include <unistd.h>
 
 static int failures;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); failures++; } } while (0)
@@ -230,6 +231,31 @@ int main(void) {
             CHECK([again classForCoder] == mutable);
             SAME(read_as([NSSet setWithObject:class_getSuperclass(mutable)], archived(text)), text);
         }
+
+        // a list named by two keys is held to what each key allows
+        a = [[NSKeyedArchiver alloc] initRequiringSecureCoding:NO];
+        NSURL *held = [NSURL URLWithString:@"https://example.org/"];
+        NSArray *shared = @[ @[ held ] ];
+        [a encodeObject:shared forKey:@"wide"];
+        [a encodeObject:shared forKey:@"narrow"];
+        [a encodeObject:shared forKey:@"again"];
+        NSSet *wide = [NSSet setWithObjects:[NSArray class], [NSURL class], nil], *narrow = [NSSet setWithObject:[NSArray class]];
+        u = [[NSKeyedUnarchiver alloc] initForReadingFromData:a.encodedData error:NULL];
+        SAME([u decodeObjectOfClasses:wide forKey:@"wide"], shared);
+        SAME([u decodeObjectOfClasses:wide forKey:@"again"], shared);
+        CHECK(!u.error && ![u decodeObjectOfClasses:narrow forKey:@"narrow"] && u.error);
+
+        // one nested deeper than the stack goes is refused, on any thread
+        NSMutableArray *nested = [NSMutableArray arrayWithObjects:@"$null", @{@"$classname" : @"NSArray"}, nil];
+        for (NSUInteger i = 0; i < 200000; i++)
+            [nested addObject:@{@"$class" : @{@"CF$UID" : @1}, @"NS.objects" : @[ @{@"CF$UID" : @(i + 3)} ]}];
+        [nested addObject:@"end"];
+        NSData *deep = [NSPropertyListSerialization dataWithPropertyList:@{@"$archiver" : @"NSKeyedArchiver", @"$top" : @{@"root" : @{@"CF$UID" : @2}},
+                                                                           @"$objects" : nested} format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+        REFUSED(read_as(narrow, deep));
+        NSThread *thread = [[NSThread alloc] initWithBlock:^{ @autoreleasepool { REFUSED(read_as(narrow, deep)); } }];
+        [thread start];
+        while (!thread.finished) usleep(1000);
 
         // archives that are not what they should be
         for (id top in @[ @"top", @[], @{@"root" : @{@"CF$UID" : @1}} ])

@@ -331,7 +331,7 @@ static BOOL xml_write(NSMutableString *out, id v, int indent) {
 
 typedef struct {
     NSMutableArray *objects;          /* by number */
-    NSMutableDictionary *unique;      /* value key -> number */
+    NSArray<NSMutableDictionary *> *unique; /* for each kind of value, value -> number */
 } bp_writer;
 
 static BOOL bp_is_bool(id v) {
@@ -341,27 +341,29 @@ static BOOL bp_is_real(id v) {
     const char *t = [v objCType];
     return !strcmp(t, "d") || !strcmp(t, "f");
 }
-/* The key equal values share (nil: containers, which are never shared). */
 static BOOL bp_is_uid(id v) {
     if (![v isKindOfClass:[NSDictionary class]] || [v count] != 1) return NO;
     id n = [v objectForKey:@"CF$UID"];
     return [n isKindOfClass:[NSNumber class]];
 }
-static id bp_key(id v) {
-    if (bp_is_uid(v)) return @[ @"u", [v objectForKey:@"CF$UID"] ];
-    if ([v isKindOfClass:[NSString class]]) return @[ @"s", v ];
-    if (bp_is_bool(v)) return @[ @"b", @([v boolValue]) ];
-    if ([v isKindOfClass:[NSNumber class]]) return @[ bp_is_real(v) ? @"r" : @"i", v ];
-    if ([v isKindOfClass:[NSDate class]]) return @[ @"d", @([v timeIntervalSinceReferenceDate]) ];
-    if ([v isKindOfClass:[NSData class]]) return @[ @"x", v ];
+/* What equal values of a kind share (nil: containers, which are never shared). */
+static id bp_key(id v, int *kind) {
+    if (bp_is_uid(v)) return *kind = 0, [v objectForKey:@"CF$UID"];
+    if ([v isKindOfClass:[NSString class]]) return *kind = 1, v;
+    if (bp_is_bool(v)) return *kind = 2, @([v boolValue]);
+    if ([v isKindOfClass:[NSNumber class]]) return *kind = bp_is_real(v) ? 3 : 4, v;
+    if ([v isKindOfClass:[NSDate class]]) return *kind = 5, @([v timeIntervalSinceReferenceDate]);
+    if ([v isKindOfClass:[NSData class]]) return *kind = 6, v;
     return nil;
 }
 static NSInteger bp_number(bp_writer *w, id v) {
-    id key = bp_key(v);
+    int kind;
+    id key = bp_key(v, &kind);
     if (key) {
-        NSNumber *n = w->unique[key];
+        NSMutableDictionary *unique = w->unique[(NSUInteger)kind];
+        NSNumber *n = unique[key];
         if (n) return n.integerValue;
-        w->unique[key] = @(w->objects.count);
+        unique[key] = @(w->objects.count);
     }
     [w->objects addObject:v];
     return (NSInteger)w->objects.count - 1;
@@ -394,7 +396,8 @@ static BOOL bp_collect(bp_writer *w, id v, NSInteger number, NSMutableDictionary
             if (!bp_collect(w, a[i], [er[i] integerValue], refs, depth + 1)) return NO;
         return YES;
     }
-    return bp_key(v) != nil;
+    int kind;
+    return bp_key(v, &kind) != nil;
 }
 static void bp_be(NSMutableData *d, uint64_t v, int size) {
     uint8_t b[8];
@@ -418,7 +421,9 @@ static void bp_marker(NSMutableData *d, uint8_t kind, NSUInteger count) {
     }
 }
 static NSData *bplist_write(id plist) {
-    bp_writer w = {[NSMutableArray array], [NSMutableDictionary dictionary]};
+    NSMutableArray *unique = [NSMutableArray array];
+    for (int kind = 0; kind < 7; kind++) [unique addObject:[NSMutableDictionary dictionary]];
+    bp_writer w = {[NSMutableArray array], unique};
     bp_number(&w, plist);
     NSMutableDictionary *containerRefs = [NSMutableDictionary dictionary];   /* object number -> member numbers */
     if (!bp_collect(&w, plist, 0, containerRefs, 0)) return nil;

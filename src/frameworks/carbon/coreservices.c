@@ -33,6 +33,11 @@ static const void *msg(const void *target, const char *sel, const void *arg) {
     if (!send) send = (const void *(*)(const void *, dx_sel, const void *))dx_registry_lookup("_objc_msgSend");
     return send && target ? send(target, dx_sel_register(sel), arg) : NULL;
 }
+static const void *msg_roles(const void *target, const char *sel, const void *arg, uint32_t roles) {
+    static const void *(*send)(const void *, dx_sel, const void *, uint32_t);
+    if (!send) send = (const void *(*)(const void *, dx_sel, const void *, uint32_t))dx_registry_lookup("_objc_msgSend");
+    return send && target ? send(target, dx_sel_register(sel), arg, roles) : NULL;
+}
 static const void *workspace(void) { return msg(dx_objc_lookup_class("NSWorkspace"), "sharedWorkspace", NULL); }
 
 /* ---- uniform type identifiers ---- */
@@ -280,33 +285,59 @@ static OSStatus d_LSGetExtensionInfo(unsigned long n, const uint16_t *name, unsi
 }
 DX_FN(LSGetExtensionInfo);
 
+/* The applications there are, and what each opens, are NSWorkspace's to say. */
 static const void *retained(const void *object) { return object ? d_CFRetain(object) : NULL; }
-static const void *application_for(const void *url) { return retained(msg(workspace(), "URLForApplicationToOpenURL:", url)); }
-static OSStatus d_LSOpenCFURLRef(const void *url, const void **launched) {
-    if (launched) *launched = NULL;
-    if (!url) return paramErr;
-    if (!(uint8_t)(uintptr_t)msg(workspace(), "openURL:", url)) return kLSApplicationNotFoundErr;
-    if (launched) *launched = application_for(url);
-    return noErr;
+static const void *first_of(const void *all) { return all && d_CFArrayGetCount(all) ? d_CFRetain(d_CFArrayGetValueAtIndex(all, 0)) : NULL; }
+static const void *some_of(const void *all) { return all && d_CFArrayGetCount(all) ? d_CFRetain(all) : NULL; }
+static const void *applications_for(const void *url, uint32_t roles) { return url ? msg_roles(workspace(), "_bn_applicationsForURL:roles:", url, roles) : NULL; }
+static const void *applications_for_type(const void *type, uint32_t roles) {
+    return type ? msg_roles(workspace(), "_bn_applicationsForType:roles:", type, roles) : NULL;
 }
-DX_FN(LSOpenCFURLRef);
+enum { AllRoles = 0xffffffff };
+static const void *application_for(const void *url) { return first_of(applications_for(url, AllRoles)); }
 struct launch_spec {
     const void *app, *items;
     const void *params;
     uint32_t flags;
     void *async;
 };
+/* The flags are NSWorkspaceLaunchOptions' own. */
 static OSStatus d_LSOpenFromURLSpec(const struct launch_spec *spec, const void **launched) {
+    typedef const void *(*open_one)(const void *, dx_sel, const void *, unsigned long, const void *, void *);
+    typedef const void *(*open_with)(const void *, dx_sel, const void *, const void *, unsigned long, const void *, void *);
+    void *send = dx_registry_lookup("_objc_msgSend");
     if (launched) *launched = NULL;
-    if (!spec) return paramErr;
-    CFIndex n = spec->items ? d_CFArrayGetCount(spec->items) : 0;
-    if (!n) return spec->app ? d_LSOpenCFURLRef(spec->app, launched) : paramErr;
-    if (spec->app) return kLSApplicationNotFoundErr; /* the opener picks the application; none can be chosen for it */
-    OSStatus status = noErr;
-    for (CFIndex i = 0; i < n && !status; i++) status = d_LSOpenCFURLRef(d_CFArrayGetValueAtIndex(spec->items, i), NULL);
-    return status;
+    CFIndex n = spec && spec->items ? d_CFArrayGetCount(spec->items) : 0;
+    if (!spec || (!n && !spec->app)) return paramErr;
+    const void *running = NULL;
+    if (!workspace()) return kLSApplicationNotFoundErr;
+    if (spec->app)
+        running = ((open_with)send)(workspace(), dx_sel_register("openURLs:withApplicationAtURL:options:configuration:error:"),
+                                    spec->items, spec->app, spec->flags, NULL, NULL);
+    for (CFIndex i = 0; !spec->app && i < n; i++) {
+        running = ((open_one)send)(workspace(), dx_sel_register("openURL:options:configuration:error:"), d_CFArrayGetValueAtIndex(spec->items, i),
+                                   spec->flags, NULL, NULL);
+        if (!running) break;
+    }
+    if (!running) return kLSApplicationNotFoundErr;
+    if (launched) {
+        const void *url = spec->app ? NULL : d_CFArrayGetValueAtIndex(spec->items, 0);
+        *launched = spec->app ? retained(spec->app) : application_for(url);
+        const void *extension = url && !*launched ? msg(url, "pathExtension", NULL) : NULL;
+        if (extension && d_CFEqual(extension, constant("app"))) *launched = d_CFRetain(url);
+    }
+    return noErr;
 }
 DX_FN(LSOpenFromURLSpec);
+static OSStatus d_LSOpenCFURLRef(const void *url, const void **launched) {
+    if (launched) *launched = NULL;
+    if (!url) return paramErr;
+    struct launch_spec spec = {.items = d_CFArrayCreate(NULL, &url, 1, &d_kCFTypeArrayCallBacks)};
+    OSStatus status = d_LSOpenFromURLSpec(&spec, launched);
+    d_CFRelease(spec.items);
+    return status;
+}
+DX_FN(LSOpenCFURLRef);
 static const void *no_application(struct cf_error **error) {
     if (error) *error = (struct cf_error *)msg(dx_objc_lookup_class("NSError"), "alloc", NULL);
     if (error && *error) {
@@ -316,50 +347,98 @@ static const void *no_application(struct cf_error **error) {
     }
     return NULL;
 }
-static const void *d_LSCopyDefaultApplicationURLForURL(const void *url, uint32_t roles, struct cf_error **error) {
-    (void)roles;
+static const void *found_or(const void *found, struct cf_error **error) {
     if (error) *error = NULL;
-    const void *app = url ? application_for(url) : NULL;
-    return app ? app : no_application(error);
+    return found ? found : no_application(error);
+}
+static const void *d_LSCopyDefaultApplicationURLForURL(const void *url, uint32_t roles, struct cf_error **error) {
+    return found_or(first_of(applications_for(url, roles)), error);
 }
 DX_FN(LSCopyDefaultApplicationURLForURL);
-/* The host's associations are by file, not by type, so no application claims one. */
 static const void *d_LSCopyDefaultApplicationURLForContentType(const void *type, uint32_t roles, struct cf_error **error) {
-    (void)type; (void)roles;
-    return no_application(error);
+    return found_or(first_of(applications_for_type(type, roles)), error);
 }
 DX_FN(LSCopyDefaultApplicationURLForContentType);
-static OSStatus d_LSCopyApplicationForMIMEType(const void *mime, uint32_t roles, const void **out) {
-    (void)roles;
-    if (out) *out = NULL;
-    return mime && out ? kLSApplicationNotFoundErr : paramErr;
-}
-DX_FN(LSCopyApplicationForMIMEType);
-/* The host knows the one it would open the URL with. */
-static const void *d_LSCopyApplicationURLsForURL(const void *url, uint32_t roles) {
-    (void)roles;
-    const void *app = url ? msg(workspace(), "URLForApplicationToOpenURL:", url) : NULL;
-    return app ? d_CFArrayCreate(NULL, &app, 1, &d_kCFTypeArrayCallBacks) : NULL;
-}
+static const void *d_LSCopyApplicationURLsForURL(const void *url, uint32_t roles) { return some_of(applications_for(url, roles)); }
 DX_FN(LSCopyApplicationURLsForURL);
 static const void *d_LSCopyApplicationURLsForBundleIdentifier(const void *identifier, struct cf_error **error) {
-    if (error) *error = NULL;
-    const void *app = identifier ? msg(workspace(), "URLForApplicationWithBundleIdentifier:", identifier) : NULL;
-    return app ? retained(msg(dx_objc_lookup_class("NSArray"), "arrayWithObject:", app)) : no_application(error);
+    return found_or(identifier ? some_of(msg(workspace(), "URLsForApplicationsWithBundleIdentifier:", identifier)) : NULL, error);
 }
 DX_FN(LSCopyApplicationURLsForBundleIdentifier);
-/* No application is registered for a scheme, and none can be made the default. */
-static const void *d_LSCopyDefaultHandlerForURLScheme(const void *scheme) { (void)scheme; return NULL; }
+static const void *handlers_for_type(const void *type, uint32_t roles) {
+    return type ? msg_roles(workspace(), "_bn_identifiersForType:roles:", type, roles) : NULL;
+}
+static const void *handlers_for_scheme(const void *scheme) { return scheme ? msg(workspace(), "_bn_identifiersForScheme:", scheme) : NULL; }
+static const void *d_LSCopyDefaultHandlerForURLScheme(const void *scheme) { return first_of(handlers_for_scheme(scheme)); }
 DX_FN(LSCopyDefaultHandlerForURLScheme);
-static const void *d_LSCopyAllHandlersForURLScheme(const void *scheme) { (void)scheme; return NULL; }
+static const void *d_LSCopyAllHandlersForURLScheme(const void *scheme) { return some_of(handlers_for_scheme(scheme)); }
 DX_FN(LSCopyAllHandlersForURLScheme);
-static OSStatus d_LSGetApplicationForInfo(uint32_t type, uint32_t creator, const void *extension, uint32_t roles, void *ref, const void **url) {
-    (void)type; (void)creator; (void)extension; (void)roles;
-    if (ref) memset(ref, 0, 80);
+static const void *d_LSCopyDefaultRoleHandlerForContentType(const void *type, uint32_t roles) { return first_of(handlers_for_type(type, roles)); }
+DX_FN(LSCopyDefaultRoleHandlerForContentType);
+static const void *d_LSCopyAllRoleHandlersForContentType(const void *type, uint32_t roles) { return some_of(handlers_for_type(type, roles)); }
+DX_FN(LSCopyAllRoleHandlersForContentType);
+
+/* Gives an application found, which is let go, as a file reference and a URL. */
+static OSStatus give_application(const void *app, struct fs_ref *ref, const void **url) {
+    Boolean (*to_ref)(const void *, struct fs_ref *) = dx_registry_lookup("_CFURLGetFSRef");
+    if (ref) memset(ref, 0, sizeof *ref);
     if (url) *url = NULL;
-    return kLSApplicationNotFoundErr;
+    if (!app) return kLSApplicationNotFoundErr;
+    if (ref && to_ref) to_ref(app, ref);
+    if (url) *url = app;
+    else d_CFRelease(app);
+    return noErr;
+}
+static const void *type_for_tag(const void *class, const void *tag) {
+    return tag ? d_UTTypeCreatePreferredIdentifierForTag(class, tag, NULL) : NULL;
+}
+static OSStatus d_LSCopyApplicationForMIMEType(const void *mime, uint32_t roles, const void **out) {
+    if (out) *out = NULL;
+    if (!mime || !out) return paramErr;
+    const void *type = type_for_tag(d_kUTTagClassMIMEType, mime);
+    OSStatus status = give_application(first_of(applications_for_type(type, roles)), NULL, out);
+    if (type) d_CFRelease(type);
+    return status;
+}
+DX_FN(LSCopyApplicationForMIMEType);
+/* Files here have no type or creator codes, so only the extension counts. */
+static OSStatus d_LSGetApplicationForInfo(uint32_t code, uint32_t creator, const void *extension, uint32_t roles, struct fs_ref *ref, const void **url) {
+    (void)code; (void)creator;
+    const void *type = type_for_tag(d_kUTTagClassFilenameExtension, extension);
+    OSStatus status = give_application(first_of(applications_for_type(type, roles)), ref, url);
+    if (type) d_CFRelease(type);
+    return status;
 }
 DX_FN(LSGetApplicationForInfo);
+static OSStatus d_LSGetApplicationForURL(const void *item, uint32_t roles, struct fs_ref *ref, const void **url) {
+    return item ? give_application(first_of(applications_for(item, roles)), ref, url) : paramErr;
+}
+DX_FN(LSGetApplicationForURL);
+static OSStatus d_LSFindApplicationForInfo(uint32_t creator, const void *identifier, const void *name, struct fs_ref *ref, const void **url) {
+    (void)creator;
+    const void *app = identifier ? msg(workspace(), "URLForApplicationWithBundleIdentifier:", identifier) : NULL;
+    if (!app && name) app = msg(workspace(), "_bn_applicationNamed:", name);
+    return give_application(retained(app), ref, url);
+}
+DX_FN(LSFindApplicationForInfo);
+static OSStatus d_LSCanURLAcceptURL(const void *item, const void *target, uint32_t roles, uint32_t flags, Boolean *accepts) {
+    typedef Boolean (*asks)(const void *, dx_sel, const void *, const void *, uint32_t);
+    (void)flags;
+    if (!item || !target || !accepts) return paramErr;
+    asks ask = (asks)dx_registry_lookup("_objc_msgSend");
+    *accepts = workspace() && ask(workspace(), dx_sel_register("_bn_application:opensURL:roles:"), target, item, roles);
+    return noErr;
+}
+DX_FN(LSCanURLAcceptURL);
+static OSStatus d_LSCopyKindStringForTypeInfo(uint32_t code, uint32_t creator, const void *extension, const void **out) {
+    (void)code; (void)creator;
+    if (!out) return paramErr;
+    const void *type = type_for_tag(d_kUTTagClassFilenameExtension, extension);
+    *out = type ? d_UTTypeCopyDescription(type) : NULL;
+    if (type) d_CFRelease(type);
+    return *out ? noErr : kLSApplicationNotFoundErr;
+}
+DX_FN(LSCopyKindStringForTypeInfo);
 
 /* ---- Memory Manager ---- */
 
@@ -639,6 +718,30 @@ static OSStatus d_LSCopyItemAttributes(const struct fs_ref *ref, uint32_t roles,
     return noErr;
 }
 DX_FN(LSCopyItemAttributes);
+static OSStatus copied_value(const void *url, const char *key, const void **out) {
+    if (!url || !out) return paramErr;
+    *out = resource_value(url, key);
+    return *out ? noErr : fnfErr;
+}
+static OSStatus d_LSCopyDisplayNameForURL(const void *url, const void **out) { return copied_value(url, "_kCFURLLocalizedNameKey", out); }
+DX_FN(LSCopyDisplayNameForURL);
+static OSStatus d_LSCopyKindStringForURL(const void *url, const void **out) { return copied_value(url, "_kCFURLLocalizedTypeDescriptionKey", out); }
+DX_FN(LSCopyKindStringForURL);
+static OSStatus d_LSCopyKindStringForRef(const struct fs_ref *ref, const void **out) {
+    const void *url = carbon_path_of(ref) ? url_of_ref(ref) : NULL;
+    OSStatus status = url ? copied_value(url, "_kCFURLLocalizedTypeDescriptionKey", out) : fnfErr;
+    if (url) d_CFRelease(url);
+    return status;
+}
+DX_FN(LSCopyKindStringForRef);
+static OSStatus d_LSGetApplicationForItem(const struct fs_ref *item, uint32_t roles, struct fs_ref *ref, const void **app) {
+    const void *url = carbon_path_of(item) ? url_of_ref(item) : NULL;
+    if (!url) return fnfErr;
+    OSStatus status = d_LSGetApplicationForURL(url, roles, ref, app);
+    d_CFRelease(url);
+    return status;
+}
+DX_FN(LSGetApplicationForItem);
 struct ref_launch_spec {
     const struct fs_ref *app;
     unsigned long count;

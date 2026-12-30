@@ -15,29 +15,24 @@ static BOOL is_cf(id s) {
     if (!concrete) concrete = objc_getClass("__NSCFAttributedString");
     return [s isKindOfClass:concrete];
 }
-/* A program's subclass; the two public classes only ever stand for the
- * concrete one, between +alloc and the initialiser. */
-static BOOL is_subclass(id s) {
-    Class c = object_getClass(s);
-    return c != [NSAttributedString class] && c != [NSMutableAttributedString class] && !is_cf(s);
-}
+/* A program's subclass; +alloc on the two public classes gives the
+ * concrete one. */
+static BOOL is_subclass(id s) { return !is_cf(s); }
+extern CFAttributedStringRef _bn_attributed_allocate(Boolean mutable) CF_RETURNS_RETAINED;
+extern void _bn_attributed_fill(CFAttributedStringRef string, CFAttributedStringRef from);
 static void abstract(id self, SEL sel) {
     [NSException raise:NSInvalidArgumentException format:@"-%s only defined for abstract class.  Define -[%s %s]!",
                                                          sel_getName(sel), object_getClassName(self), sel_getName(sel)];
 }
-static BOOL wants_mutable(id self) { return [self isKindOfClass:[NSMutableAttributedString class]]; }
 
-/* Wraps a +1 CF attributed string as the result of an initialiser. Both
- * classes share one concrete class; a mutable request gets a mutable CF
- * object. */
+/* Gives the object +alloc made the contents of a +1 CF attributed string.
+ * It stays the same object, as on a Mac: bridges from other languages
+ * (Rococoa) keep and release what +alloc returned. */
 static id adopt(id self, CFAttributedStringRef a) {
     if (!a) return nil;
-    if (wants_mutable(self)) {
-        CFMutableAttributedStringRef m = CFAttributedStringCreateMutableCopy(NULL, 0, a);
-        CFRelease(a);
-        return (__bridge_transfer id)m;
-    }
-    return (__bridge_transfer id)a;
+    _bn_attributed_fill(CF(self), a);
+    CFRelease(a);
+    return self;
 }
 static void check(id s, NSRange r, const char *what) {
     if (NSMaxRange(r) > [s length])
@@ -77,6 +72,12 @@ static void change_runs(NSMutableAttributedString *s, NSRange range, void (NS_NO
 }
 
 @implementation NSAttributedString (Foundation)
++ (instancetype)allocWithZone:(NSZone *)zone {
+    BOOL fixed = self == [NSAttributedString class];
+    if (!fixed && self != [NSMutableAttributedString class] && self != objc_getClass("__NSCFAttributedString"))
+        return [super allocWithZone:zone];
+    return (__bridge_transfer id)_bn_attributed_allocate(!fixed);
+}
 - (instancetype)init {
     if (is_subclass(self)) return [super init];
     return [self initWithString:@""];

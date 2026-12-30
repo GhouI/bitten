@@ -143,6 +143,7 @@ struct cg_destination {
     struct cg_consumer *to;
     struct cg_image **images;
     double (*dpi)[2];
+    int *compression; /* of each image of a TIFF file */
     size_t count, room;
     double quality, background[3]; /* of a JPEG file */
     bool tiff, jpeg, finished;
@@ -153,6 +154,7 @@ static void destination_destroy(void *object) {
     for (size_t i = 0; i < d->count; i++) cg_release(d->images[i]);
     free(d->images);
     free(d->dpi);
+    free(d->compression);
 }
 static const struct cf_ops destination_ops = {.destroy = destination_destroy};
 CF_TYPE_ID(CGImageDestination, CF_CG_IMAGE_DESTINATION);
@@ -182,7 +184,8 @@ static struct cg_destination *destination(struct cg_consumer *to, const struct c
     for (int i = 0; i < 3; i++) d->background[i] = 1;
     d->images = calloc(count, sizeof *d->images);
     d->dpi = calloc(count, sizeof *d->dpi);
-    d->room = d->images && d->dpi ? count : 0;
+    d->compression = calloc(count, sizeof *d->compression);
+    d->room = d->images && d->dpi && d->compression ? count : 0;
     return d;
 }
 static struct cg_destination *d_CGImageDestinationCreateWithDataConsumer(struct cg_consumer *to, const struct cf_string *type,
@@ -217,13 +220,17 @@ static void d_CGImageDestinationSetProperties(struct cg_destination *d, const vo
     }
 }
 DX_FN(CGImageDestinationSetProperties);
-extern const struct cf_string *d_kCGImagePropertyDPIWidth, *d_kCGImagePropertyDPIHeight;
+extern const struct cf_string *d_kCGImagePropertyDPIWidth, *d_kCGImagePropertyDPIHeight, *d_kCGImagePropertyTIFFDictionary,
+    *d_kCGImagePropertyTIFFCompression;
 static void d_CGImageDestinationAddImage(struct cg_destination *d, struct cg_image *image, const void *properties) {
     if (!d || !image || d->count == d->room) return;
     const void *across = properties ? d_CFDictionaryGetValue(properties, d_kCGImagePropertyDPIWidth) : NULL,
                *down = properties ? d_CFDictionaryGetValue(properties, d_kCGImagePropertyDPIHeight) : NULL;
     if (across) d_CFNumberGetValue(across, 13 /* double */, &d->dpi[d->count][0]);
     if (down) d_CFNumberGetValue(down, 13, &d->dpi[d->count][1]);
+    const void *tiff = properties ? d_CFDictionaryGetValue(properties, d_kCGImagePropertyTIFFDictionary) : NULL,
+               *compression = tiff ? d_CFDictionaryGetValue(tiff, d_kCGImagePropertyTIFFCompression) : NULL;
+    if (compression) d_CFNumberGetValue(compression, 3 /* int */, &d->compression[d->count]);
     d_CGImageDestinationSetProperties(d, properties);
     d->images[d->count++] = cg_retain(image);
 }
@@ -240,7 +247,7 @@ static bool d_CGImageDestinationFinalize(struct cg_destination *d) {
     if (!d || d->finished || !d->count || !d->images[0]->rgba) return false;
     d->finished = true;
     size_t n = 0;
-    uint8_t *bytes = d->tiff ? cg_tiff_encode(d->images, (const double(*)[2])d->dpi, d->count, &n)
+    uint8_t *bytes = d->tiff ? cg_tiff_encode(d->images, (const double(*)[2])d->dpi, d->compression, d->count, &n)
                      : d->jpeg ? cg_jpeg_encode(d->images[0]->rgba, d->images[0]->width, d->images[0]->height, d->quality,
                                                 d->background, d->dpi[0], &n)
                                : png(d->images[0], &n);
