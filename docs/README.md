@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="images/docs-header.jpg" alt="bitten: run macOS apps on Linux without a virtual machine. Experimental compatibility layer, open source." width="100%">
+  <img src="images/header.jpg" alt="bitten: run macOS apps on Linux without a virtual machine. Experimental compatibility layer, open source." width="100%">
 </p>
 
 # Documentation
