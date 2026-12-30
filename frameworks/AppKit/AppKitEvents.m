@@ -313,10 +313,13 @@ void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow);
  * offers it as a key equivalent (Escape to a Cancel button, Return to the
  * default button, SwiftUI's .cancelAction / .defaultAction), as AppKit's
  * keyboard interface does; Escape and Return a text view turns into
- * cancelOperation: / insertNewline: that nothing takes go the same way. */
+ * cancelOperation: / insertNewline: that nothing takes go the same way. A
+ * shortcut is then the menu's: a view may have taken it at first, only to
+ * pass it on later. */
 @implementation NSWindow (BittenKeyFallback)
 - (void)keyDown:(NSEvent *)event {
     if ([self performKeyEquivalent:event]) return;
+    if (event.modifierFlags & NSEventModifierFlagCommand && [NSApp.mainMenu performKeyEquivalent:event]) return;
     [self.nextResponder keyDown:event];
 }
 - (void)doCommandBySelector:(SEL)sel {

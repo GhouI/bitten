@@ -9401,11 +9401,12 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   Apple and saved passwords, answered as on a Mac that has none of them set up.
 - AppKit: focus rings, scroller parts, window restoration, the save panel's name
   field and its question before a file is replaced; windows move when the program
-  moves them, below the menu bar; layers that ask to be displayed are drawn.
+  moves them, below the menu bar; layers that ask to be displayed are drawn; a
+  shortcut that a view took and passes on later reaches the menu.
 - CoreGraphics' shadows; CoreText's variable fonts; Launch Services by file
   reference; a file's metadata; locale identifiers; log signposts and locks in Swift.
-- Firefox, LibreOffice, Sublime Text, draw.io and Visual Studio Code did their main
-  job, quit, and did it again after a restart.
+- Firefox, LibreOffice, LocalSend, Sublime Text, draw.io and Visual Studio Code did
+  their main job, quit, and did it again after a restart.
 - Known: scroll views show no scroll bars. No offer to reopen windows after a crash.
   CFF2 fonts do not vary, and an adjusted variable font is drawn as shapes in a PDF.
   Linux schedules all quality-of-service classes alike. No program is found for a

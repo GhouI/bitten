@@ -204,7 +204,7 @@ static const char kStatusViewKey;
         _barPanel.level = NSStatusWindowLevel;
         _barPanel.backgroundColor = [NSColor colorWithRed:0.93 green:0.93 blue:0.94 alpha:1.0];
     } else {
-        [_barPanel setFrame:[_barPanel frameRectForContentRect:frame] display:NO];
+        [_barPanel setFrame:[_barPanel constrainFrameRect:[_barPanel frameRectForContentRect:frame] toScreen:nil] display:NO];
     }
     NSView *cv = _barPanel.contentView;
     for (NSView *sub in [cv.subviews copy]) [sub removeFromSuperview];
