@@ -375,6 +375,17 @@ static NSMutableArray *modal_stack;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSApp = [[self alloc] init];
+        if (bn_desktop_area(NULL)) {
+            NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main Menu"];
+            NSString *name = NSProcessInfo.processInfo.processName;
+            NSMenu *app = [[NSMenu alloc] initWithTitle:name];
+            [app addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
+            [app addItem:NSMenuItem.separatorItem];
+            [app addItemWithTitle:[@"Quit " stringByAppendingString:name] action:@selector(terminate:) keyEquivalent:@"q"];
+            [main addItemWithTitle:name action:NULL keyEquivalent:@""].submenu = app;
+            NSApp->_mainMenu = main;
+            props(NSApp)[@"defaultMenu"] = main;
+        }
         CFRunLoopAddCommonMode(CFRunLoopGetMain(), (__bridge CFRunLoopMode)NSModalPanelRunLoopMode);
         CFRunLoopAddCommonMode(CFRunLoopGetMain(), (__bridge CFRunLoopMode)NSEventTrackingRunLoopMode);
     });
@@ -392,7 +403,25 @@ static NSMutableArray *modal_stack;
     return nil;
 }
 - (NSMenu *)mainMenu { return _mainMenu; }
-- (void)setMainMenu:(NSMenu *)m { _mainMenu = m; bn_menu_bar_changed(); }
+- (BOOL)_bn_hasMainMenu {
+    return _mainMenu.numberOfItems > (_mainMenu == props(self)[@"defaultMenu"] ? 1 : 0);
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    SEL action = item.action;
+    if (action == @selector(hide:)) return !self.isHidden;
+    if (action == @selector(unhide:)) return self.isHidden;
+    if (action == @selector(miniaturizeAll:)) {
+        for (NSWindow *w in self.windows)
+            if (w.isVisible && (w.styleMask & NSWindowStyleMaskMiniaturizable)) return YES;
+        return NO;
+    }
+    return action && [self respondsToSelector:action];
+}
+- (void)setMainMenu:(NSMenu *)m {
+    if (m != _mainMenu) [props(self) removeObjectForKey:@"defaultMenu"];
+    _mainMenu = m;
+    bn_menu_bar_changed();
+}
 /* NSApplication's NSResponder menu is the application's main menu, not a
  * separate contextual menu. Forward through the public accessors. */
 - (NSMenu *)menu { return self.mainMenu; }

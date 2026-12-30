@@ -1,10 +1,15 @@
 #import "AppKitMenuBar.h"
 #import "AppKitInternal.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 @interface NSStatusBar (BittenBar)
 - (void)_bn_layout;
+@end
+
+@interface NSApplication (BittenBar)
+- (BOOL)_bn_hasMainMenu;
 @end
 
 @interface BNMenuBarWindow : NSWindow
@@ -50,7 +55,9 @@ void bn_menu_bar_changed(void) {
 static NSString *label(NSMenuItem *item, BOOL first) {
     if (first) {
         NSBundle *app = NSBundle.mainBundle;
-        NSString *name = [app objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: [app objectForInfoDictionaryKey:@"CFBundleName"];
+        NSString *name = [app objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+        if (!name.length) name = [app objectForInfoDictionaryKey:@"CFBundleName"];
+        if (!name.length) name = NSProcessInfo.processInfo.processName;
         if (name.length) return name;
     }
     return item.title.length ? item.title : item.submenu.title;
@@ -58,6 +65,14 @@ static NSString *label(NSMenuItem *item, BOOL first) {
 
 static NSFont *font(BOOL first) {
     return first ? [NSFont boldSystemFontOfSize:14] : [NSFont menuBarFontOfSize:14];
+}
+
+static CGFloat statusWidth(NSStatusItem *status, CGFloat h) {
+    if (status.length > 0) return status.length;
+    if (status.length != NSVariableStatusItemLength) return h;
+    NSStatusBarButton *button = status.button;
+    CGFloat text = [button.title sizeWithAttributes:@{NSFontAttributeName: button.font ?: font(NO)}].width;
+    return MAX(h, ceil(text + (button.image ? 20 : 0)) + 12);
 }
 
 @implementation BNMenuBarView {
@@ -70,14 +85,7 @@ static NSFont *font(BOOL first) {
     for (NSStatusItem *status in statuses) {
         if (!status.isVisible) continue;
         NSStatusBarButton *button = status.button;
-        CGFloat w = status.length;
-        if (w <= 0) {
-            w = h;
-            if (status.length == NSVariableStatusItemLength) {
-                CGFloat text = [button.title sizeWithAttributes:@{NSFontAttributeName: button.font ?: font(NO)}].width;
-                w = MAX(h, ceil(text + (button.image ? 20 : 0)) + 12);
-            }
-        }
+        CGFloat w = statusWidth(status, h);
         end -= w;
         button.frame = NSMakeRect(end, 0, w, h);
         [self addSubview:button];
@@ -86,6 +94,10 @@ static NSFont *font(BOOL first) {
     _frames = [NSMutableArray array];
     CGFloat x = 8;
     if (show) for (NSMenuItem *item in NSApp.mainMenu.itemArray) {
+        if (getenv("BITTEN_MENU_DEBUG"))
+            fprintf(stderr, "bitten: main menu '%s' submenu '%s' %p attributed '%s'%s%s\n", item.title.UTF8String ?: "",
+                    item.submenu.title.UTF8String ?: "", (__bridge void *)item.submenu, item.attributedTitle.string.UTF8String ?: "",
+                    item.isHidden ? " hidden" : "", item.isEnabled ? "" : " disabled");
         if (item.isHidden || item.isSeparatorItem || !item.submenu) continue;
         BOOL first = !_items.count;
         NSString *text = label(item, first);
@@ -150,19 +162,20 @@ static NSFont *font(BOOL first) {
 @end
 
 void bn_menu_bar_layout(NSArray<NSStatusItem *> *items) {
-    BOOL menus = NSApp.isActive && NSApp.mainMenu.numberOfItems > 0;
-    BOOL status = NO;
-    for (NSStatusItem *item in items) if (item.isVisible) status = YES;
+    BOOL menus = [NSApp _bn_hasMainMenu];
     NSRect area;
     CGFloat h = NSStatusBar.systemStatusBar.thickness;
-    if ((!menus && !status) || !bn_menu_bar_visible() || !bn_desktop_area(&area) || NSHeight(area) <= h) {
+    CGFloat width = 0;
+    for (NSStatusItem *item in items) if (item.isVisible) width += statusWidth(item, h);
+    if ((menus ? !NSApp.isActive : !width) || !bn_menu_bar_visible() || !bn_desktop_area(&area) || NSHeight(area) <= h) {
         if (bar.visible) {
             [((BNMenuBarView *)bar.contentView).selected.submenu cancelTracking];
             [bar orderOut:nil];
         }
         return;
     }
-    NSRect frame = NSMakeRect(NSMinX(area), NSMaxY(area) - h, NSWidth(area), h);
+    width = menus ? NSWidth(area) : MIN(width + 16, NSWidth(area));
+    NSRect frame = NSMakeRect(NSMaxX(area) - width, NSMaxY(area) - h, width, h);
     if (!bar) {
         bar = [[BNMenuBarWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless
                                                   backing:NSBackingStoreBuffered defer:NO];
