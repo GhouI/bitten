@@ -4,6 +4,7 @@
  * the current text colour, at the symbol's size, so layouts keep their
  * shape. */
 #import <objc/runtime.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +15,10 @@ NSImage *bn_asset_catalog_image(NSBundle *bundle, NSString *name);
 BOOL bn_asset_catalog_has(NSBundle *bundle, NSString *name);
 void bn_draw_symbol(CGContextRef c, const char *name, double x, double y, double w, double h, double r,
                     double g, double b, double a, int flipped);
+
+@interface NSImage (BittenReps)
+- (instancetype)initWithBNReps:(NSArray<NSImageRep *> *)reps;
+@end
 
 @implementation NSImageSymbolConfiguration {
   @public
@@ -100,11 +105,15 @@ NSImage *bn_system_image(NSString *name); /* AppKitNamedImages.m */
 - (void)setFlipped:(BOOL)f {}
 - (void)recache {}
 /* The representation to show so many pixels wide: the smallest that has
- * them, or else the largest. */
+ * them, or else the largest. One without pixels has as many as it needs. */
+static NSInteger pixels_of(NSImageRep *rep) {
+    if ([rep isKindOfClass:[NSEPSImageRep class]]) return -1; /* it cannot be drawn */
+    return rep.pixelsWide == NSImageRepMatchesDevice ? NSIntegerMax : rep.pixelsWide;
+}
 - (NSImageRep *)_bn_representationForPixels:(CGFloat)wide {
     NSImageRep *best = _reps.firstObject;
     for (NSImageRep *rep in _reps) {
-        NSInteger has = best.pixelsWide, offers = rep.pixelsWide;
+        NSInteger has = pixels_of(best), offers = pixels_of(rep);
         if (has < wide ? offers > has : offers >= wide && offers < has) best = rep;
     }
     return best;
@@ -146,13 +155,22 @@ NSImage *bn_system_image(NSString *name); /* AppKitNamedImages.m */
 - (instancetype)initWithData:(NSData *)data {
     if (data.length >= 8 && memcmp(data.bytes, "icns", 4) == 0) return bn_icns_image(self, data);
     if (data.length >= 5 && memcmp(data.bytes, "%PDF-", 5) == 0) return bn_pdf_image(self, data);
-    NSArray<NSImageRep *> *reps = [NSBitmapImageRep imageRepsWithData:data];
+    return [self initWithBNReps:bn_image_reps(data, nil)];
+}
+- (instancetype)initWithBNReps:(NSArray<NSImageRep *> *)reps {
     if (!reps.count) return nil;
     if ((self = [self initWithSize:reps[0].size])) [self addRepresentations:reps];
     return self;
 }
-- (instancetype)initWithContentsOfFile:(NSString *)file { return [self initWithData:[NSData dataWithContentsOfFile:file]]; }
-- (instancetype)initWithContentsOfURL:(NSURL *)url { return [self initWithData:(url.isFileURL ? [NSData dataWithContentsOfFile:url.path] : nil)]; }
+/* A file no class knows by its bytes may be one's by its name. */
+- (instancetype)initWithContentsOfFile:(NSString *)file {
+    NSData *data = file ? [NSData dataWithContentsOfFile:file] : nil;
+    NSString *name = file.pathExtension;
+    Class c = data && name.length && ![NSImageRep imageRepClassForData:data] ? [NSImageRep imageRepClassForFileType:name] : Nil;
+    if (c && ![NSImageRep.registeredImageRepClasses[0] isEqual:c]) return [self initWithBNReps:bn_image_reps(data, file)];
+    return [self initWithData:data];
+}
+- (instancetype)initWithContentsOfURL:(NSURL *)url { return [self initWithContentsOfFile:url.isFileURL ? url.path : nil]; }
 - (instancetype)initByReferencingFile:(NSString *)file { return [self initWithContentsOfFile:file]; }
 - (instancetype)initByReferencingURL:(NSURL *)url { return [self initWithContentsOfURL:url]; }
 
@@ -302,7 +320,7 @@ static BOOL is_symbol_name(NSString *name) {
     NSRect whole = {NSZeroPoint, _size};
     NSImageRep *best = [self bestRepresentationForRect:proposed ? *proposed : whole context:context hints:hints];
     CGImageRef made = [best CGImageForProposedRect:proposed context:context hints:hints];
-    if (made) return made;
+    if (made || best) return made;
     size_t w = (size_t)(_size.width > 0 ? _size.width : 1), h = (size_t)(_size.height > 0 ? _size.height : 1);
     if (getenv("BITTEN_IMAGE_DEBUG"))
         fprintf(stderr, "bitten: image %p (%s) rendered %zux%zu, %lu reps\n", (__bridge void *)self,
@@ -341,7 +359,17 @@ static BOOL is_symbol_name(NSString *name) {
     CGContextRef c = gc.CGContext;
     if (!c) return;
     if (_reps.count) {
-        CGImageRef img = [[self bestRepresentationForRect:rect context:gc hints:nil] CGImageForProposedRect:NULL context:nil hints:nil];
+        NSImageRep *best = [self bestRepresentationForRect:rect context:gc hints:nil];
+        const BOOL bitmap = [best isKindOfClass:[NSBitmapImageRep class]];
+        CGImageRef img = bitmap ? [best CGImageForProposedRect:NULL context:nil hints:nil] : NULL;
+        if (!bitmap) { /* drawn as one, with the context's opacity and blending */
+            CGContextSaveGState(c);
+            CGContextClipToRect(c, rect);
+            CGContextBeginTransparencyLayerWithRect(c, rect, NULL);
+            [best drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+            CGContextEndTransparencyLayer(c);
+            CGContextRestoreGState(c);
+        }
         if (img) {
             if (gc.isFlipped) {
                 CGContextSaveGState(c);
@@ -427,6 +455,14 @@ static BOOL is_symbol_name(NSString *name) {
     }
     if (c && !NSIsEmptyRect(src) && _size.width > 0 && _size.height > 0 &&
         !(src.origin.x == 0 && src.origin.y == 0 && src.size.width == _size.width && src.size.height == _size.height)) {
+        NSImageRep *best = [self bestRepresentationForRect:dst context:gc hints:nil];
+        if (best && ![best isKindOfClass:[NSBitmapImageRep class]]) {
+            const CGFloat across = best.size.width / _size.width, up = best.size.height / _size.height;
+            [best drawInRect:dst fromRect:NSMakeRect(src.origin.x * across, src.origin.y * up, src.size.width * across, src.size.height * up)
+                   operation:op fraction:alpha respectFlipped:YES hints:nil];
+            CGContextRestoreGState(c);
+            return;
+        }
         CGImageRef full = [self CGImageForProposedRect:NULL context:gc hints:nil];
         if (full) {
             CGFloat pw = (CGFloat)CGImageGetWidth(full), ph = (CGFloat)CGImageGetHeight(full);
@@ -517,7 +553,8 @@ static BOOL is_symbol_name(NSString *name) {
 /* There is no icon database: GetIconRef and its kin find no icon either. */
 - (instancetype)initWithIconRef:(void *)icon { return nil; }
 static NSString *image_type(NSPasteboard *board) {
-    return [board availableTypeFromArray:@[NSPasteboardTypePNG, @"public.jpeg", NSPasteboardTypeTIFF]];
+    return [board availableTypeFromArray:[@[ NSPasteboardTypePNG, @"public.jpeg", NSPasteboardTypeTIFF ]
+                                             arrayByAddingObjectsFromArray:[NSImage imageUnfilteredPasteboardTypes]]];
 }
 + (BOOL)canInitWithPasteboard:(NSPasteboard *)board { return image_type(board) != nil; }
 - (instancetype)initWithPasteboard:(NSPasteboard *)board {
@@ -556,6 +593,9 @@ static NSString *image_type(NSPasteboard *board) {
 }
 - (id)layerContentsForContentsScale:(CGFloat)scale {
     NSRect r = NSMakeRect(0, 0, self.size.width, self.size.height);
+    NSImageRep *best = [self _bn_representationForPixels:r.size.width * scale];
+    if (best && ![best isKindOfClass:[NSBitmapImageRep class]] && scale > 0)
+        return (__bridge id)[best _bn_imageWide:(size_t)ceil(r.size.width * scale) high:(size_t)ceil(r.size.height * scale) of:(NSRect){NSZeroPoint, best.size}];
     return (__bridge id)[self CGImageForProposedRect:&r context:nil hints:nil];
 }
 - (CGFloat)recommendedLayerContentsScale:(CGFloat)preferred { return preferred > 0 ? preferred : 1; }
@@ -578,6 +618,7 @@ static NSString *image_type(NSPasteboard *board) {
 - (void)setDelegate:(id)delegate { objc_setAssociatedObject(self, @selector(delegate), delegate, OBJC_ASSOCIATION_ASSIGN); }
 - (void)setDataRetained:(BOOL)flag {}
 - (BOOL)isDataRetained { return YES; }
+- (void)cancelIncrementalLoad {} /* a picture is read all at once */
 - (void)setCachedSeparately:(BOOL)flag {}
 - (void)setCacheDepthMatchesImageDepth:(BOOL)flag {}
 @end

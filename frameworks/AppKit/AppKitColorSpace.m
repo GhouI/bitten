@@ -7,6 +7,7 @@
 #include <math.h>
 #include <string.h>
 #import "AppKitAssociated.h"
+#import "AppKitImagePrivate.h"
 
 CFDataRef CGColorSpaceCopyICCData(CGColorSpaceRef space);
 NSString *const NSCalibratedRGBColorSpace = @"NSCalibratedRGBColorSpace";
@@ -59,8 +60,23 @@ SPACE(deviceGrayColorSpace, "Device Gray", kCGColorSpaceGenericGrayGamma2_2, NSC
         _model = NSColorSpaceModelLAB;
         _lab = CGColorSpaceRetain(cs);
     }
+    CFStringRef name = CGColorSpaceGetName(cs);
+    if (name && CFEqual(name, kCGColorSpaceDisplayP3)) {
+        _name = @"Display P3";
+        _cgName = kCGColorSpaceDisplayP3;
+    } else if (name && CFEqual(name, kCGColorSpaceSRGB)) {
+        _name = @"sRGB IEC61966-2.1";
+    }
     return self;
 }
+- (BOOL)isEqual:(id)other {
+    if (self == other) return YES;
+    if (![other isKindOfClass:[NSColorSpace class]]) return NO;
+    NSColorSpace *o = other;
+    if (_lab || o->_lab) return _lab == o->_lab;
+    return _model == o->_model && CFEqual(_cgName, o->_cgName) && [_name isEqualToString:o->_name];
+}
+- (NSUInteger)hash { return (NSUInteger)_model * 31 + _name.hash; }
 - (void)dealloc { CGColorSpaceRelease(_lab); }
 - (NSString *)localizedName { return _name; }
 - (NSColorSpaceModel)colorSpaceModel { return _model; }
@@ -120,6 +136,18 @@ static void srgb_to_p3(const CGFloat in[3], CGFloat out[3]) {
                                    {0.0170827, 0.0723974, 0.9105199}};
     double l[3] = {to_linear(in[0]), to_linear(in[1]), to_linear(in[2])};
     for (int i = 0; i < 3; i++) out[i] = from_linear(m[i][0] * l[0] + m[i][1] * l[1] + m[i][2] * l[2]);
+}
+
+/* Spaces here are sRGB, Display P3 or grey; a Lab one's colours CoreGraphics converts. */
+BOOL bn_space_converts(NSColorSpace *space) { return space.colorSpaceModel == NSColorSpaceModelGray || space.colorSpaceModel == NSColorSpaceModelRGB; }
+void bn_space_to_srgb(NSColorSpace *space, const CGFloat *in, CGFloat out[3]) {
+    if (space.isP3) p3_to_srgb(in, out);
+    else for (int k = 0; k < 3; k++) out[k] = in[space.colorSpaceModel == NSColorSpaceModelGray ? 0 : k];
+}
+void bn_space_from_srgb(NSColorSpace *space, const CGFloat in[3], CGFloat *out) {
+    if (space.isP3) srgb_to_p3(in, out);
+    else if (space.colorSpaceModel == NSColorSpaceModelGray) out[0] = 0.2126 * in[0] + 0.7152 * in[1] + 0.0722 * in[2];
+    else for (int k = 0; k < 3; k++) out[k] = in[k];
 }
 
 static const char space_key, lab_key; /* lab_key: a Lab colour's own components, as a CGColor */

@@ -473,7 +473,10 @@ typedef NS_ENUM(NSInteger, NSColorSpaceModel) {
 @property (readonly) NSInteger numberOfColorComponents;
 @property (nullable, readonly, copy) NSString *localizedName;
 - (BOOL)isP3;
+@property (class, strong, readonly) NSColorSpace *genericCMYKColorSpace;
 @end
+/* The rest are in AppKitClasses.h. */
+APPKIT_EXTERN NSString *const NSCalibratedRGBColorSpace, *const NSDeviceWhiteColorSpace, *const NSDeviceCMYKColorSpace;
 
 typedef CGFloat NSFontWidth NS_TYPED_EXTENSIBLE_ENUM;
 typedef NSString *NSFontDescriptorAttributeName NS_TYPED_ENUM;
@@ -1100,36 +1103,141 @@ typedef NS_ENUM(NSInteger, NSImageSymbolScale) {
     NSImageSymbolScaleSmall = 1, NSImageSymbolScaleMedium = 2, NSImageSymbolScaleLarge = 3
 } NS_SWIFT_NAME(NSImage.SymbolScale);
 
-@interface NSImageRep : NSObject <NSCopying>
+/* What pixelsWide, pixelsHigh and bitsPerSample are of a picture that has as many as it is drawn with. */
+enum { NSImageRepMatchesDevice = 0 };
+typedef NS_ENUM(NSInteger, NSImageRepLoadStatus) {
+    NSImageRepLoadStatusUnknownType = -1, NSImageRepLoadStatusReadingHeader = -2, NSImageRepLoadStatusWillNeedAllData = -3,
+    NSImageRepLoadStatusInvalidData = -4, NSImageRepLoadStatusUnexpectedEOF = -5, NSImageRepLoadStatusCompleted = -6
+} NS_SWIFT_NAME(NSBitmapImageRep.LoadStatus);
+typedef NS_ENUM(NSUInteger, NSTIFFCompression) {
+    NSTIFFCompressionNone = 1, NSTIFFCompressionCCITTFAX3 = 3, NSTIFFCompressionCCITTFAX4 = 4, NSTIFFCompressionLZW = 5,
+    NSTIFFCompressionJPEG = 6, NSTIFFCompressionNEXT = 32766, NSTIFFCompressionPackBits = 32773, NSTIFFCompressionOldJPEG = 32865
+} NS_SWIFT_NAME(NSBitmapImageRep.TIFFCompression);
+typedef NS_ENUM(NSInteger, NSColorRenderingIntent) {
+    NSColorRenderingIntentDefault, NSColorRenderingIntentAbsoluteColorimetric, NSColorRenderingIntentRelativeColorimetric,
+    NSColorRenderingIntentPerceptual, NSColorRenderingIntentSaturation
+};
+
+/* AppKitImageRep.m, with the PDF, EPS, CoreImage and custom ones. */
+@interface NSImageRep : NSObject <NSCopying, NSCoding>
 @property NSSize size;
-@property NSInteger pixelsWide, pixelsHigh;
+@property NSInteger pixelsWide, pixelsHigh, bitsPerSample;
 @property (getter=hasAlpha) BOOL alpha;
+@property (getter=isOpaque) BOOL opaque;
+@property (copy) NSString *colorSpaceName;
+@property NSInteger layoutDirection;
 - (BOOL)draw;
+- (BOOL)drawAtPoint:(NSPoint)point;
 - (BOOL)drawInRect:(NSRect)rect;
+- (BOOL)drawInRect:(NSRect)dstSpacePortionRect fromRect:(NSRect)srcSpacePortionRect operation:(NSCompositingOperation)op
+          fraction:(CGFloat)requestedAlpha respectFlipped:(BOOL)respectContextIsFlipped hints:(nullable NSDictionary *)hints;
 - (nullable CGImageRef)CGImageForProposedRect:(nullable NSRect *)proposedDestRect context:(nullable NSGraphicsContext *)context
                                          hints:(nullable NSDictionary *)hints;
+@property (class, readonly, copy) NSArray<Class> *registeredImageRepClasses;
++ (void)registerImageRepClass:(Class)imageRepClass;
++ (void)unregisterImageRepClass:(Class)imageRepClass;
++ (nullable Class)imageRepClassForType:(NSString *)type;
++ (nullable Class)imageRepClassForFileType:(NSString *)type;
++ (nullable Class)imageRepClassForPasteboardType:(NSString *)type;
++ (nullable Class)imageRepClassForData:(NSData *)data;
++ (BOOL)canInitWithData:(NSData *)data;
++ (BOOL)canInitWithPasteboard:(NSPasteboard *)pasteboard;
+@property (class, readonly, copy) NSArray<NSString *> *imageTypes, *imageUnfilteredTypes;
++ (NSArray<NSString *> *)imageFileTypes;
++ (NSArray<NSString *> *)imageUnfilteredFileTypes;
++ (NSArray<NSString *> *)imagePasteboardTypes;
++ (NSArray<NSString *> *)imageUnfilteredPasteboardTypes;
++ (nullable NSArray<NSImageRep *> *)imageRepsWithContentsOfFile:(NSString *)filename;
++ (nullable __kindof NSImageRep *)imageRepWithContentsOfFile:(NSString *)filename;
++ (nullable NSArray<NSImageRep *> *)imageRepsWithContentsOfURL:(NSURL *)url;
++ (nullable __kindof NSImageRep *)imageRepWithContentsOfURL:(NSURL *)url;
++ (nullable NSArray<NSImageRep *> *)imageRepsWithPasteboard:(NSPasteboard *)pasteboard;
++ (nullable __kindof NSImageRep *)imageRepWithPasteboard:(NSPasteboard *)pasteboard;
 @end
 
-@interface NSBitmapImageRep : NSImageRep
+@interface NSPDFImageRep : NSImageRep
++ (nullable instancetype)imageRepWithData:(NSData *)pdfData;
+- (nullable instancetype)initWithData:(NSData *)pdfData;
+@property (readonly, retain) NSData *PDFRepresentation;
+@property (readonly) NSRect bounds;
+@property NSInteger currentPage;
+@property (readonly) NSInteger pageCount;
+@end
+
+@interface NSEPSImageRep : NSImageRep
++ (nullable instancetype)imageRepWithData:(NSData *)epsData;
+- (nullable instancetype)initWithData:(NSData *)epsData;
+- (void)prepareGState;
+@property (readonly, copy) NSData *EPSRepresentation;
+@property (readonly) NSRect boundingBox;
+@end
+
+@class CIImage;
+@interface NSCIImageRep : NSImageRep
++ (instancetype)imageRepWithCIImage:(CIImage *)image;
+- (instancetype)initWithCIImage:(CIImage *)image;
+@property (readonly, strong) CIImage *CIImage;
+@end
+
+@interface NSCustomImageRep : NSImageRep
+- (instancetype)initWithSize:(NSSize)size flipped:(BOOL)drawingHandlerShouldBeCalledWithFlippedContext
+              drawingHandler:(BOOL (^)(NSRect dstRect))drawingHandler;
+- (instancetype)initWithDrawSelector:(SEL)selector delegate:(id)delegate;
+@property (nullable, readonly, copy) BOOL (^drawingHandler)(NSRect dstRect);
+@property (nullable, readonly) SEL drawSelector;
+@property (nullable, readonly, weak) id delegate;
+@end
+
+@interface NSBitmapImageRep : NSImageRep <NSSecureCoding>
 - (instancetype)initWithCGImage:(CGImageRef)cgImage;
+- (nullable instancetype)initWithCIImage:(CIImage *)ciImage;
 - (nullable instancetype)initWithData:(NSData *)data;
+- (nullable instancetype)initWithFocusedViewRect:(NSRect)rect;
+- (instancetype)initForIncrementalLoad;
+- (NSInteger)incrementalLoadFromData:(NSData *)data complete:(BOOL)complete;
 + (nullable instancetype)imageRepWithData:(NSData *)data;
 + (NSArray<NSImageRep *> *)imageRepsWithData:(NSData *)data;
-+ (nullable NSData *)TIFFRepresentationOfImageRepsInArray:(NSArray<NSImageRep *> *)array;
-- (nullable NSData *)TIFFRepresentation;
 - (nullable instancetype)initWithBitmapDataPlanes:(unsigned char *_Nullable *_Nullable)planes pixelsWide:(NSInteger)width
                                        pixelsHigh:(NSInteger)height bitsPerSample:(NSInteger)bps
                                   samplesPerPixel:(NSInteger)spp hasAlpha:(BOOL)alpha isPlanar:(BOOL)isPlanar
                                    colorSpaceName:(NSString *)colorSpaceName bytesPerRow:(NSInteger)rBytes
                                      bitsPerPixel:(NSInteger)pBits;
+- (nullable instancetype)initWithBitmapDataPlanes:(unsigned char *_Nullable *_Nullable)planes pixelsWide:(NSInteger)width
+                                       pixelsHigh:(NSInteger)height bitsPerSample:(NSInteger)bps
+                                  samplesPerPixel:(NSInteger)spp hasAlpha:(BOOL)alpha isPlanar:(BOOL)isPlanar
+                                   colorSpaceName:(NSString *)colorSpaceName bitmapFormat:(NSUInteger)bitmapFormat
+                                      bytesPerRow:(NSInteger)rBytes bitsPerPixel:(NSInteger)pBits;
 @property (nullable, readonly) CGImageRef CGImage;
 @property (nullable, readonly) unsigned char *bitmapData;
-@property (readonly) NSInteger bitsPerSample, samplesPerPixel, bitsPerPixel, bytesPerRow, bytesPerPlane, numberOfPlanes;
+@property (readonly) NSInteger samplesPerPixel, bitsPerPixel, bytesPerRow, bytesPerPlane, numberOfPlanes;
+@property (readonly) NSUInteger bitmapFormat;
 @property (readonly, getter=isPlanar) BOOL planar;
-@property (readonly) NSString *colorSpaceName;
 - (void)getBitmapDataPlanes:(unsigned char *_Nullable *_Nonnull)data;
 - (nullable NSColor *)colorAtX:(NSInteger)x y:(NSInteger)y;
+- (void)setColor:(NSColor *)color atX:(NSInteger)x y:(NSInteger)y;
+- (void)getPixel:(NSUInteger[_Nonnull])p atX:(NSInteger)x y:(NSInteger)y;
+- (void)setPixel:(NSUInteger[_Nonnull])p atX:(NSInteger)x y:(NSInteger)y;
+- (void)colorizeByMappingGray:(CGFloat)midPoint toColor:(nullable NSColor *)midPointColor blackMapping:(nullable NSColor *)shadowColor
+                 whiteMapping:(nullable NSColor *)lightColor;
+@property (readonly, strong) NSColorSpace *colorSpace;
+- (nullable NSBitmapImageRep *)bitmapImageRepByConvertingToColorSpace:(NSColorSpace *)targetSpace
+                                                      renderingIntent:(NSColorRenderingIntent)renderingIntent;
+- (nullable NSBitmapImageRep *)bitmapImageRepByRetaggingWithColorSpace:(NSColorSpace *)newSpace;
+- (nullable id)valueForProperty:(NSString *)property;
+- (void)setProperty:(NSString *)property withValue:(nullable id)value;
++ (void)getTIFFCompressionTypes:(const NSTIFFCompression *_Nullable *_Nonnull)list count:(NSInteger *)numTypes;
++ (nullable NSString *)localizedNameForTIFFCompressionType:(NSTIFFCompression)compression;
+- (BOOL)canBeCompressedUsing:(NSTIFFCompression)compression;
+- (void)getCompression:(nullable NSTIFFCompression *)compression factor:(nullable float *)factor;
+- (void)setCompression:(NSTIFFCompression)compression factor:(float)factor;
+- (nullable NSData *)TIFFRepresentation;
+- (nullable NSData *)TIFFRepresentationUsingCompression:(NSTIFFCompression)comp factor:(float)factor;
++ (nullable NSData *)TIFFRepresentationOfImageRepsInArray:(NSArray<NSImageRep *> *)array;
++ (nullable NSData *)TIFFRepresentationOfImageRepsInArray:(NSArray<NSImageRep *> *)array usingCompression:(NSTIFFCompression)comp
+                                                   factor:(float)factor;
 - (nullable NSData *)representationUsingType:(NSUInteger)storageType properties:(NSDictionary *)properties;
++ (nullable NSData *)representationOfImageRepsInArray:(NSArray<NSImageRep *> *)imageReps usingType:(NSUInteger)storageType
+                                           properties:(NSDictionary *)properties;
 - (CGBitmapInfo)_bn_bitmapInfo;
 @end
 
@@ -1320,6 +1428,17 @@ APPKIT_EXTERN NSImageName const NSImageNameTouchBarVolumeUpTemplate;
 - (nullable NSImageRep *)bestRepresentationForRect:(NSRect)rect context:(nullable NSGraphicsContext *)referenceContext
                                              hints:(nullable NSDictionary *)hints;
 - (NSImage *)imageWithLocale:(nullable id)locale;
+- (void)cancelIncrementalLoad;
++ (BOOL)canInitWithPasteboard:(NSPasteboard *)pasteboard;
+- (nullable instancetype)initWithPasteboard:(NSPasteboard *)pasteboard;
+- (nullable id)layerContentsForContentsScale:(CGFloat)layerContentsScale;
+@end
+@interface NSImage (NSImageTypes)
+@property (class, readonly, copy) NSArray<NSString *> *imageTypes, *imageUnfilteredTypes;
++ (NSArray<NSString *> *)imageFileTypes;
++ (NSArray<NSString *> *)imageUnfilteredFileTypes;
++ (NSArray<NSString *> *)imagePasteboardTypes;
++ (NSArray<NSString *> *)imageUnfilteredPasteboardTypes;
 @end
 
 @interface NSBundle (NSBundleImageExtension)

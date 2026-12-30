@@ -42,6 +42,7 @@
 @interface NSTextLayoutManager : NSObject
 @end
 
+APPKIT_EXTERN NSNotificationName const NSImageRepRegistryDidChangeNotification;
 APPKIT_EXTERN NSNotificationName const NSAccessibilityCreatedNotification;
 APPKIT_EXTERN NSNotificationName const NSAccessibilityDrawerCreatedNotification;
 APPKIT_EXTERN NSNotificationName const NSAccessibilityHelpTagCreatedNotification;
@@ -160,6 +161,21 @@ APPKIT_EXTERN NSAttributedStringKey const NSObliquenessAttributeName;
 APPKIT_EXTERN NSAttributedStringKey const NSLigatureAttributeName;
 APPKIT_EXTERN NSAttributedStringKey const NSStrikethroughStyleAttributeName;
 APPKIT_EXTERN NSAttributedStringKey const NSUnderlineColorAttributeName;
+APPKIT_EXTERN NSString *const NSImageCompressionMethod;
+APPKIT_EXTERN NSString *const NSImageDitherTransparency;
+APPKIT_EXTERN NSString *const NSImageRGBColorTable;
+APPKIT_EXTERN NSString *const NSImageInterlaced;
+APPKIT_EXTERN NSString *const NSImageColorSyncProfileData;
+APPKIT_EXTERN NSString *const NSImageGamma;
+APPKIT_EXTERN NSString *const NSImageFrameCount;
+APPKIT_EXTERN NSString *const NSImageCurrentFrame;
+APPKIT_EXTERN NSString *const NSImageCurrentFrameDuration;
+APPKIT_EXTERN NSString *const NSImageLoopCount;
+APPKIT_EXTERN NSString *const NSImageProgressive;
+APPKIT_EXTERN NSString *const NSImageEXIFData;
+APPKIT_EXTERN NSString *const NSImageIPTCData;
+APPKIT_EXTERN NSString *const NSCalibratedBlackColorSpace;
+APPKIT_EXTERN NSString *const NSDeviceBlackColorSpace;
 APPKIT_EXTERN NSString *const NSImageCompressionFactor;
 APPKIT_EXTERN NSString *const NSImageFallbackBackgroundColor;
 APPKIT_EXTERN NSString *const NSImageNameNetwork;

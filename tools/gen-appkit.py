@@ -142,6 +142,7 @@ HANDWRITTEN |= {"NSTableView", "NSOutlineView", "NSTableColumn", "NSTableCellVie
                 "NSController", "NSObjectController", "NSTabView", "NSTabViewItem", "NSTokenField"}
 
 NOTIFICATIONS = """
+NSImageRepRegistryDidChangeNotification
 NSAccessibilityCreatedNotification NSAccessibilityDrawerCreatedNotification
 NSAccessibilityHelpTagCreatedNotification NSAccessibilityResizedNotification
 NSAccessibilityRowCollapsedNotification
@@ -207,6 +208,9 @@ NSShadowAttributeName NSObliquenessAttributeName NSLigatureAttributeName NSStrik
 """.split()
 
 STRINGS = """
+NSImageCompressionMethod NSImageDitherTransparency NSImageRGBColorTable NSImageInterlaced NSImageColorSyncProfileData NSImageGamma
+NSImageFrameCount NSImageCurrentFrame NSImageCurrentFrameDuration NSImageLoopCount NSImageProgressive NSImageEXIFData NSImageIPTCData
+NSCalibratedBlackColorSpace NSDeviceBlackColorSpace
 NSImageCompressionFactor NSImageFallbackBackgroundColor NSImageNameNetwork NSImageNameUserGroup NSCalibratedWhiteColorSpace
 NSWorkspaceLaunchConfigurationArguments NSWorkspaceLaunchConfigurationEnvironment
 NSAccessibilityFocusedUIElementAttribute NSAccessibilityLanguageAttribute NSAccessibilityLayoutAreaRole

@@ -21,11 +21,17 @@ typedef struct CGImageDestination *CGImageDestinationRef;
 
 extern const CFStringRef kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight, kCGImagePropertyOrientation;
 extern const CFStringRef kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight;
+extern const CFStringRef kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFCompression;
+extern const CFStringRef kCGImagePropertyGIFDictionary, kCGImagePropertyGIFDelayTime, kCGImagePropertyGIFUnclampedDelayTime,
+    kCGImagePropertyGIFLoopCount, kCGImagePropertyGIFHasGlobalColorMap;
 extern const CFStringRef kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceCreateThumbnailWithTransform;
 extern const CFStringRef kCGImageSourceThumbnailMaxPixelSize;
 
 CGImageSourceRef CGImageSourceCreateWithURL(CFURLRef url, CFDictionaryRef options);
 CGImageSourceRef CGImageSourceCreateWithData(CFDataRef data, CFDictionaryRef options);
+CFArrayRef CGImageSourceCopyTypeIdentifiers(void);
+CFStringRef CGImageSourceGetType(CGImageSourceRef source);
+CFDictionaryRef CGImageSourceCopyProperties(CGImageSourceRef source, CFDictionaryRef options);
 size_t CGImageSourceGetCount(CGImageSourceRef source);
 CGImageRef CGImageSourceCreateImageAtIndex(CGImageSourceRef source, size_t index, CFDictionaryRef options);
 CFDictionaryRef CGImageSourceCopyPropertiesAtIndex(CGImageSourceRef source, size_t index, CFDictionaryRef options);
