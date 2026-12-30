@@ -171,8 +171,8 @@ def layer3(tmp, program, most=1e-6):
 
 
 def timed(tmp, program):
-    """The same by a player that goes by a clock, and so may be between two samples."""
-    return layer3(tmp, program, 0.02)
+    """The same by a player that goes by a clock, which starts with the first sample."""
+    return layer3(tmp, program)
 
 
 def microphone(tmp, program):
