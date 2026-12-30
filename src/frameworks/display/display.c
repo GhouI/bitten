@@ -285,6 +285,7 @@ static void handle_input(const char *json) {
         {"\"drag\"", EV_MOUSE_DRAGGED}, {"\"scroll\"", EV_SCROLL}, {"\"key\"", EV_KEY_DOWN},
         {"\"keyup\"", EV_KEY_UP}, {"\"close\"", EV_CLOSE}, {"\"resize\"", EV_RESIZE},
         {"\"miniaturize\"", EV_MINIATURIZE}, {"\"zoom\"", EV_ZOOM}, {"\"deminiaturize\"", EV_DEMINIATURIZE},
+        {"\"viewport\"", EV_WORKAREA}, {"\"edge\"", EV_BAR_EDGE}, {"\"cancelMenu\"", EV_MENU_CANCEL},
     };
     const char *t = strstr(json, "\"t\":");
     if (!t) return;

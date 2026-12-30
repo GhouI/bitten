@@ -24,6 +24,18 @@
 
 static BNMenuBarWindow *bar;
 static BOOL pointerInside;
+static NSSize viewport;
+
+void bn_menu_viewport(CGFloat width, CGFloat height) {
+    if (width > 0 && width <= 16384 && height > 0 && height <= 16384)
+        viewport = NSMakeSize(width, height);
+}
+
+BOOL bn_menu_area(NSRect *area) {
+    if (!viewport.width) return bn_desktop_area(area);
+    if (area) *area = NSMakeRect(0, NSMaxY(NSScreen.mainScreen.frame) - viewport.height, viewport.width, viewport.height);
+    return YES;
+}
 
 BOOL bn_desktop_area(NSRect *area) {
     double r[4];
@@ -55,7 +67,7 @@ void bn_menu_bar_enter(BOOL entered) {
 
 void bn_menu_bar_changed(void) {
     static BOOL pending;
-    if (pending || !NSApp || !bn_desktop_area(NULL)) return;
+    if (pending || !NSApp || !bn_menu_area(NULL)) return;
     pending = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
         pending = NO;
@@ -178,7 +190,7 @@ void bn_menu_bar_layout(NSArray<NSStatusItem *> *items) {
     CGFloat h = NSStatusBar.systemStatusBar.thickness;
     CGFloat width = 0;
     for (NSStatusItem *item in items) if (item.isVisible) width += statusWidth(item, h);
-    if ((menus ? !NSApp.isActive : !width) || !available() || !bn_desktop_area(&area) || NSHeight(area) <= h) {
+    if ((menus ? !NSApp.isActive : !width) || !available() || !bn_menu_area(&area) || NSHeight(area) <= h) {
         if (bar.visible) {
             bn_close_bar_menu();
             pointerInside = NO;

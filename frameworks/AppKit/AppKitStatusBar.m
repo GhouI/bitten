@@ -179,7 +179,8 @@ static const char kStatusViewKey;
 }
 - (void)_bn_layout {
     if (!NSApp) return;
-    if (bn_desktop_area(NULL)) {
+    if (bn_menu_area(NULL)) {
+        if (_barPanel.visible) [_barPanel orderOut:nil];
         bn_menu_bar_layout(_items);
         return;
     }

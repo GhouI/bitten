@@ -5,6 +5,9 @@
   html, body { margin: 0; height: 100%; background: #6b7a8f; overflow: hidden;
     font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
   #status { position: fixed; right: 10px; bottom: 8px; color: #fff; opacity: .75; font-size: 12px; }
+  #tracking { position: fixed; inset: 0; z-index: 2100000000; }
+  .win.menuBar { z-index: 2100000001 !important; }
+  .win.menu { z-index: 2100000002 !important; }
   .win { position: absolute; border-radius: 10px; overflow: hidden; background: #ececec;
     box-shadow: 0 12px 40px rgba(0,0,0,.35), 0 0 0 1px rgba(0,0,0,.25); }
   .bar { height: 28px; display: flex; align-items: center; justify-content: center; position: relative;
@@ -44,13 +47,45 @@
     box-shadow: 0 2px 8px rgba(0,0,0,.25); cursor: pointer; max-width: 200px; white-space: nowrap; overflow: hidden;
     text-overflow: ellipsis; }
 </style></head>
-<body><div id="status">connecting...</div><div id="dock"></div>
+<body><div id="status">connecting...</div><div id="dock"></div><div id="tracking" hidden></div>
 <script>
 "use strict";
 // bitten's display: every window of the Mac program, drawn from the
 // frames mrun sends, with mouse and keyboard input sent back.
 const wins = new Map(); let focused = 0; let z = 1; let ws;
 const status = document.getElementById("status");
+const MENU_BAR = 2048, TRACKING_MENU = 4096;
+const shield = document.getElementById("tracking");
+let menuBar = 0, tracking = 0, inset = 0;
+function cancelMenu() { if (tracking) send({t: "cancelMenu", w: tracking}); }
+shield.onpointerdown = cancelMenu;
+shield.oncontextmenu = e => e.preventDefault();
+addEventListener("blur", cancelMenu);
+function position(w) {
+  const top = w.flags & (MENU_BAR | TRACKING_MENU) ? 0 : inset;
+  const title = w.flags & 5 ? 0 : 29;
+  const left = Math.max(0, Math.min(w.x, innerWidth - w.canvas.width));
+  const y = Math.max(top, Math.min(w.y, innerHeight - w.canvas.height - title));
+  w.el.style.left = left + "px"; w.el.style.top = y + "px";
+}
+function menus() {
+  menuBar = tracking = 0;
+  for (const [id, w] of wins) {
+    if (w.flags & MENU_BAR) menuBar = id;
+    if (w.flags & TRACKING_MENU) tracking = id;
+  }
+  shield.hidden = !tracking;
+  const height = menuBar ? wins.get(menuBar).canvas.height : 0;
+  if (height !== inset) {
+    inset = height;
+    for (const w of wins.values()) position(w);
+  }
+}
+function viewport() {
+  send({t: "viewport", cw: innerWidth, ch: innerHeight});
+  for (const w of wins.values()) position(w);
+}
+addEventListener("resize", viewport);
 const KEYS = {KeyA:0,KeyS:1,KeyD:2,KeyF:3,KeyH:4,KeyG:5,KeyZ:6,KeyX:7,KeyC:8,KeyV:9,KeyB:11,KeyQ:12,
   KeyW:13,KeyE:14,KeyR:15,KeyY:16,KeyT:17,Digit1:18,Digit2:19,Digit3:20,Digit4:21,Digit6:22,Digit5:23,
   Equal:24,Digit9:25,Digit7:26,Minus:27,Digit8:28,Digit0:29,BracketRight:30,KeyO:31,KeyU:32,BracketLeft:33,
@@ -128,13 +163,18 @@ function makeWindow(id) {
     if (e.target.classList.contains("dot")) return;
     focus(id); w.moved = true;
     const sx = e.clientX - el.offsetLeft, sy = e.clientY - el.offsetTop;
-    const move = (m) => { el.style.left = (m.clientX - sx) + "px"; el.style.top = (m.clientY - sy) + "px"; };
+    const move = (m) => { w.x = m.clientX - sx; w.y = Math.max(inset, m.clientY - sy);
+      el.style.left = w.x + "px"; el.style.top = w.y + "px"; };
     const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
     addEventListener("pointermove", move); addEventListener("pointerup", up);
   };
   const at = (e) => { const r = canvas.getBoundingClientRect();
     return {x: (e.clientX - r.left) * canvas.width / r.width, y: (e.clientY - r.top) * canvas.height / r.height}; };
-  canvas.onpointerdown = (e) => { focus(id); canvas.focus(); canvas.setPointerCapture(e.pointerId);
+  canvas.onpointerenter = () => { if (w.flags & MENU_BAR) send({t: "edge", b: 1}); };
+  canvas.onpointerleave = () => { if (w.flags & MENU_BAR) send({t: "edge", b: 0}); };
+  canvas.onpointerdown = (e) => {
+    if (!(w.flags & (MENU_BAR | TRACKING_MENU))) { focus(id); canvas.focus(); }
+    canvas.setPointerCapture(e.pointerId);
     w.buttons |= 1 << e.button; const p = at(e); send({t: "down", w: id, x: p.x, y: p.y, b: e.button, m: mods(e)}); e.preventDefault(); };
   canvas.onpointerup = (e) => { w.buttons &= ~(1 << e.button); const p = at(e);
     send({t: "up", w: id, x: p.x, y: p.y, b: e.button, m: mods(e)}); };
@@ -148,11 +188,12 @@ function makeWindow(id) {
   wins.set(id, w); return w;
 }
 function key(e, type) {
-  if (!focused) return;
+  const target = focused || menuBar;
+  if (!target) return;
   const code = KEYS[e.code]; if (code === undefined) return;
   let c = SPECIAL[e.code] || (e.key.length === 1 ? e.key : "");
   if (e.ctrlKey && c.length === 1 && /[a-z]/i.test(c)) c = String.fromCharCode(c.toLowerCase().charCodeAt(0) - 96);
-  send({t: type, w: focused, k: code, c, m: mods(e)});
+  send({t: type, w: target, k: code, c, m: mods(e)});
   if (!(e.key === "F5" || (e.ctrlKey && e.key === "r"))) e.preventDefault();
 }
 addEventListener("keydown", (e) => key(e, "key"));
@@ -161,6 +202,7 @@ function frame(buf) {
   const v = new DataView(buf); const type = v.getUint8(0), id = v.getUint32(1, true);
   if (type === 2) {
     const w = wins.get(id); if (w) { miniaturized(id, w, false); w.el.remove(); wins.delete(id); }
+    if (w && (w.flags & (MENU_BAR | TRACKING_MENU))) menus();
     if (focused === id) refocus();
     return;
   }
@@ -181,18 +223,15 @@ function frame(buf) {
     w.el.classList.toggle("material", !!(flags & 256));
     w.el.classList.toggle("inactive", !!(flags & 512));
     w.el.classList.toggle("dark", !!(flags & 1024));
+    w.el.classList.toggle("menuBar", !!(flags & MENU_BAR));
+    w.el.classList.toggle("menu", !!(flags & TRACKING_MENU));
   }
   // Ordered front by the program: up within its level, without focus.
   if (front !== w.front) { w.front = front; w.seq = ++z; }
   w.level = level; restack(w);
   // Where the program put it, kept inside the page: a window placed for a
   // taller screen than this viewport still shows its title bar.
-  if (!w.moved) {
-    const bar = (flags & 5) ? 0 : 28;
-    const left = Math.max(0, Math.min(x, innerWidth - Math.min(width, innerWidth)));
-    const top = Math.max(0, Math.min(y, innerHeight - Math.min(height + bar, innerHeight)));
-    w.el.style.left = left + "px"; w.el.style.top = top + "px";
-  }
+  if (!w.moved) { w.x = x; w.y = y; }
   w.title.textContent = title; if (!(flags & 1) && title) document.title = title;
   if (w.chip) w.chip.textContent = title || "Window";
   if (type === 3) {
@@ -205,14 +244,20 @@ function frame(buf) {
     if (w.canvas.width !== width || w.canvas.height !== height) { w.canvas.width = width; w.canvas.height = height; }
     if (width && height) w.ctx.putImageData(new ImageData(new Uint8ClampedArray(buf, 35 + tl, width * height * 4), width, height), 0, 0);
   }
+  if (!w.moved) position(w);
+  if (flags & (MENU_BAR | TRACKING_MENU)) menus();
   if (!focused && !(flags & 1)) focus(id);
 }
 function connect() {
   ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
   ws.binaryType = "arraybuffer";
-  ws.onopen = () => { status.textContent = "connected"; };
+  ws.onopen = () => { status.textContent = "connected"; viewport(); };
   ws.onmessage = (m) => { if (typeof m.data !== "string") frame(m.data); };
-  ws.onclose = () => { status.textContent = "disconnected; retrying"; setTimeout(connect, 1000); };
+  ws.onclose = () => {
+    for (const [id, w] of wins) if (w.flags & (MENU_BAR | TRACKING_MENU)) { w.el.remove(); wins.delete(id); }
+    menus();
+    status.textContent = "disconnected; retrying"; setTimeout(connect, 1000);
+  };
 }
 connect();
 </script></body></html>

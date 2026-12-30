@@ -410,7 +410,10 @@ static void bn_dump_view_tree(NSView *v, int depth) {
 - (void)layout:(BNMenuView *)v topLeft:(NSPoint)topLeft {
     NSMenu *menu = v.menu;
     NSSize size = [BNMenuView sizeForMenu:menu];
-    NSRect screen = [NSScreen mainScreen].visibleFrame;
+    NSRect screen;
+    if (self.bar && bn_menu_area(&screen))
+        screen.size.height = MAX(0, NSHeight(screen) - NSHeight(self.bar.window.frame));
+    else screen = NSScreen.mainScreen.visibleFrame;
     CGFloat extent = size.height;
     size.height = MIN(size.height, screen.size.height);
     size.width = MIN(size.width, screen.size.width);
