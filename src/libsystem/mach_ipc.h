@@ -101,7 +101,24 @@ struct outgoing {
     unsigned nrights, nfds, cap;
 };
 
+/* A mach_port_* call for another process to carry out, and its answer. */
+enum task_op {
+    CALL_ALLOCATE, CALL_CONSTRUCT, CALL_MOD_REFS, CALL_DEALLOCATE, CALL_DESTROY, CALL_DESTRUCT, CALL_INSERT_RIGHT, CALL_EXTRACT_RIGHT,
+    CALL_TYPE, CALL_GET_REFS, CALL_INSERT_MEMBER, CALL_EXTRACT_MEMBER, CALL_MOVE_MEMBER, CALL_GET_ATTRIBUTES, CALL_SET_ATTRIBUTES,
+    CALL_SET_CONTEXT, CALL_GET_CONTEXT,
+};
+struct task_call {
+    uint32_t op, name, arg, count;
+    int32_t delta, result;
+    uint64_t wide;
+    uint32_t info[16];
+    struct wire_right right;
+};
+
 /* mach_ipc.c */
+/* Carries out a call from another task here. The right in it is taken, its
+ * descriptors with it (-1 is left in their place); one asked for is put in o. */
+void dx_mach_serve_call(struct task_call *call, int *fds, struct outgoing *o);
 extern pthread_mutex_t dx_mach_table_lock;
 bool dx_mach_in_table(uint32_t name);
 struct port *dx_mach_find(uint32_t name);
@@ -120,7 +137,16 @@ int dx_mach_notify_through(int sfd, int32_t id, uint32_t value);
 int dx_mach_mod_refs(uint32_t name, uint32_t right, int delta);
 int d_mach_port_deallocate(uint32_t task, uint32_t name);
 
+/* mach_remote.c */
+/* The descriptor this task's port carries, or -1. table_lock held. */
+int dx_mach_task_service(void);
+/* Has the task answer; a right in the call goes with it (o, or NULL), and one
+ * in the answer comes with call->right.fds descriptors. */
+int dx_mach_ask_task(uint32_t task, struct task_call *call, struct outgoing *o, int fds[2]);
+
 /* mach_msg.c */
+int dx_mach_out_right(struct outgoing *o, uint32_t name, uint32_t disposition);
+void dx_mach_out_free(struct outgoing *o);
 void dx_mach_consume(struct port *p, uint32_t disposition);
 int dx_mach_transmit(int sfd, struct wire *w, struct outgoing *o, struct iovec *data, int ndata, size_t bytes, bool timed, uint32_t timeout);
 void dx_mach_fill_sender(struct wire *w);

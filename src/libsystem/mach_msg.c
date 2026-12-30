@@ -37,7 +37,7 @@ static bool out_reserve(struct outgoing *o, unsigned more) {
     o->cap = cap;
     return true;
 }
-static void out_free(struct outgoing *o) {
+void dx_mach_out_free(struct outgoing *o) {
     for (unsigned i = 0; i < o->nfds; i++) close(o->fds[i]);
     free(o->fds);
     free(o->rights);
@@ -51,7 +51,7 @@ static void out_fd(struct outgoing *o, struct wire_right *w, int fd) {
 }
 
 /* Describe the right `disposition` takes from `name`. table_lock held. */
-static int out_right(struct outgoing *o, uint32_t name, uint32_t disposition) {
+int dx_mach_out_right(struct outgoing *o, uint32_t name, uint32_t disposition) {
     if (!out_reserve(o, 1)) return MACH_SEND_NO_BUFFER;
     struct wire_right *w = &o->rights[o->nrights];
     memset(w, 0, sizeof *w);
@@ -69,6 +69,8 @@ static int out_right(struct outgoing *o, uint32_t name, uint32_t disposition) {
                   : name == BOOTSTRAP_NAME ? PORT_NULL_OBJECT : PORT_THREAD;
         w->a = getpid();
         w->b = name;
+        int service = name == TASK_SELF ? dx_mach_task_service() : -1;
+        if (service >= 0) out_fd(o, w, service);
         o->nrights++;
         return 0;
     }
@@ -226,8 +228,8 @@ static int give_back(struct mach_header *h, struct outgoing *o, uint32_t ndesc) 
     uint8_t remote = h->bits & 0x1f, local = h->bits >> 8 & 0x1f;
     struct outgoing dest = {0};
     unsigned fd = 0, next = 0;
-    if (!out_right(&dest, h->remote, remote)) h->remote = give_back_right(&dest, 0, &fd, h->remote, &remote);
-    out_free(&dest);
+    if (!dx_mach_out_right(&dest, h->remote, remote)) h->remote = give_back_right(&dest, 0, &fd, h->remote, &remote);
+    dx_mach_out_free(&dest);
     fd = 0;
     if (local) h->local = give_back_right(o, 0, &fd, h->local, &local);
     next++;
@@ -310,7 +312,7 @@ static int send_message(struct mach_header *h, uint32_t size, bool timed, uint32
     }
     w.via = remote == MOVE_SEND_ONCE || remote == MAKE_SEND_ONCE ? MOVE_SEND_ONCE : MOVE_SEND;
     if (!result) {
-        result = local ? out_right(&o, h->local, local) : out_right(&o, 0, COPY_SEND);
+        result = local ? dx_mach_out_right(&o, h->local, local) : dx_mach_out_right(&o, 0, COPY_SEND);
         if (result) result = MACH_SEND_INVALID_REPLY;
         if (local) taken[ntaken++] = (struct taken){h->local, (uint8_t)local};
     }
@@ -322,12 +324,12 @@ static int send_message(struct mach_header *h, uint32_t size, bool timed, uint32
         if (type != DESC_PORT && at + 16 > end) { result = MACH_SEND_MSG_TOO_SMALL; break; }
         if (type == DESC_PORT) {
             struct port_descriptor *d = (void *)at;
-            result = out_right(&o, d->name, d->disposition);
+            result = dx_mach_out_right(&o, d->name, d->disposition);
             taken[ntaken++] = (struct taken){d->name, d->disposition};
             at += sizeof *d;
         } else if (type == DESC_GUARDED) {
             struct guarded_descriptor *d = (void *)at;
-            result = out_right(&o, d->name, d->disposition);
+            result = dx_mach_out_right(&o, d->name, d->disposition);
             taken[ntaken++] = (struct taken){d->name, d->disposition};
             at += sizeof *d;
         } else if (type == DESC_OOL || type == DESC_OOL_VOLATILE) {
@@ -346,7 +348,7 @@ static int send_message(struct mach_header *h, uint32_t size, bool timed, uint32
         } else if (type == DESC_OOL_PORTS) {
             struct ool_descriptor *d = (void *)at;
             const uint32_t *names = (void *)d->address;
-            for (uint32_t k = 0; k < d->size && !result; k++) result = out_right(&o, names[k], d->disposition);
+            for (uint32_t k = 0; k < d->size && !result; k++) result = dx_mach_out_right(&o, names[k], d->disposition);
             if (drops) {
                 drops[ndrops].address = d->address;
                 drops[ndrops].size = d->size;
@@ -389,7 +391,7 @@ static int send_message(struct mach_header *h, uint32_t size, bool timed, uint32
             dx_vm_forget(drops[i].address, len);
             munmap((void *)drops[i].address, len);
         }
-    out_free(&o);
+    dx_mach_out_free(&o);
     free(drops);
     free(data);
     if (taken != few) free(taken);
@@ -404,7 +406,10 @@ uint32_t dx_mach_enter_right(const struct wire_right *w, int *fds) {
     if (!w->type) return w->dead ? ~0u : 0;
     if (w->kind != PORT_QUEUE) {
         bool ours = w->a == (uint64_t)getpid();
-        if (w->kind == PORT_TASK && ours) return TASK_SELF;
+        if (w->kind == PORT_TASK && ours) {
+            if (w->fds) close(fds[0]);
+            return TASK_SELF;
+        }
         if (w->kind == PORT_THREAD && ours) return (uint32_t)w->b;
         if (w->kind == PORT_HOST) return HOST_SELF;
         if (w->kind == PORT_NULL_OBJECT) return BOOTSTRAP_NAME;

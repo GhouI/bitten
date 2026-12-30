@@ -436,6 +436,9 @@ static int32_t d_SetApplicationIsDaemon(unsigned char daemon) { return 0; }
 DX_FN(SetApplicationIsDaemon);
 static int32_t d_CGSSetDenyWindowServerConnections(unsigned char deny) { return 0; }
 DX_FN(CGSSetDenyWindowServerConnections);
+/* A process that has shown no window has no connection to close. */
+static void d_CGSShutdownServerConnections(void) {}
+DX_FN(CGSShutdownServerConnections);
 static void d__LSSetApplicationLaunchServicesServerConnectionStatus(uint64_t flags, const void *allow) {}
 DX_FN(_LSSetApplicationLaunchServicesServerConnectionStatus);
 static void d__CSCheckFixDisable(void) {}

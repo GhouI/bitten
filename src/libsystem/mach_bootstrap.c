@@ -107,6 +107,7 @@ static bool add_watch(struct watch *w, uint32_t events) { /* watch_lock held */
 static int d_mach_port_request_notification(uint32_t task, uint32_t name, int id, uint32_t sync, uint32_t notify,
                                             uint32_t disposition, uint32_t *previous) {
     if (previous) *previous = 0;
+    if (task != TASK_SELF) return KERN_NOT_SUPPORTED;
     if (id != NOTIFY_DEAD_NAME) return KERN_SUCCESS; /* see the top of the file */
     pthread_mutex_lock(&watch_lock);
     for (struct watch *w = watches, *next; w; w = next) { /* a new request replaces the old one */

@@ -159,9 +159,19 @@ void dx_mach_check_dead(struct port *p) {
 
 /* ---- naming rights ------------------------------------------------------------------ */
 
+static int ask(uint32_t task, struct task_call *c) { /* a call that no right goes with */
+    int fds[2];
+    return dx_mach_ask_task(task, c, NULL, fds);
+}
 int d_mach_port_allocate(uint32_t task, uint32_t right, uint32_t *name) {
     if (!name || (right != RIGHT_RECEIVE && right != RIGHT_PORT_SET && right != RIGHT_DEAD_NAME))
         return KERN_INVALID_VALUE;
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_ALLOCATE, .arg = right};
+        int r = ask(task, &c);
+        if (!r) *name = c.name;
+        return r;
+    }
     pthread_mutex_lock(&dx_mach_table_lock);
     struct port *p = dx_mach_add_port(right == RIGHT_PORT_SET ? PORT_SET : PORT_QUEUE);
     bool ok = p != NULL;
@@ -185,6 +195,12 @@ struct port_options { uint32_t flags, qlimit; uint64_t reserved[2]; };
 #define MPO_QLIMIT 0x2
 #define MPO_INSERT_SEND_RIGHT 0x10
 static int d_mach_port_construct(uint32_t task, const struct port_options *o, uint64_t context, uint32_t *name) {
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_CONSTRUCT, .wide = context, .arg = o ? o->flags : 0, .count = o ? o->qlimit : 0};
+        int r = ask(task, &c);
+        if (!r) *name = c.name;
+        return r;
+    }
     int r = d_mach_port_allocate(task, RIGHT_RECEIVE, name);
     if (r) return r;
     pthread_mutex_lock(&dx_mach_table_lock);
@@ -274,10 +290,18 @@ int dx_mach_mod_refs(uint32_t name, uint32_t right, int delta) {
     return result;
 }
 static int d_mach_port_mod_refs(uint32_t task, uint32_t name, uint32_t right, int delta) {
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_MOD_REFS, .name = name, .arg = right, .delta = delta};
+        return ask(task, &c);
+    }
     return dx_mach_mod_refs(name, right, delta);
 }
 DX_FN(mach_port_mod_refs);
 int d_mach_port_deallocate(uint32_t task, uint32_t name) {
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_DEALLOCATE, .name = name};
+        return ask(task, &c);
+    }
     if (!dx_mach_in_table(name)) return name ? KERN_SUCCESS : KERN_INVALID_NAME;
     pthread_mutex_lock(&dx_mach_table_lock);
     struct port *p = dx_mach_find(name);
@@ -288,6 +312,10 @@ int d_mach_port_deallocate(uint32_t task, uint32_t name) {
 }
 DX_FN(mach_port_deallocate);
 static int d_mach_port_destroy(uint32_t task, uint32_t name) {
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_DESTROY, .name = name};
+        return ask(task, &c);
+    }
     if (!dx_mach_in_table(name)) return name ? KERN_SUCCESS : KERN_INVALID_NAME;
     pthread_mutex_lock(&dx_mach_table_lock);
     struct port *p = dx_mach_find(name);
@@ -301,12 +329,37 @@ static int d_mach_port_destroy(uint32_t task, uint32_t name) {
 }
 DX_FN(mach_port_destroy);
 static int d_mach_port_destruct(uint32_t task, uint32_t name, int send_delta, uint64_t guard) {
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_DESTRUCT, .name = name, .delta = send_delta};
+        return ask(task, &c);
+    }
     if (send_delta) dx_mach_mod_refs(name, RIGHT_SEND, send_delta);
     return dx_mach_mod_refs(name, RIGHT_RECEIVE, -1);
 }
 DX_FN(mach_port_destruct);
 
+static int insert_there(uint32_t task, uint32_t name, uint32_t from, uint32_t disposition) {
+    struct task_call c = {.op = CALL_INSERT_RIGHT, .name = name};
+    struct outgoing o = {0};
+    int fds[2];
+    pthread_mutex_lock(&dx_mach_table_lock);
+    int result = dx_mach_out_right(&o, from, disposition) || !o.rights[0].type ? KERN_INVALID_CAPABILITY : KERN_SUCCESS;
+    pthread_mutex_unlock(&dx_mach_table_lock);
+    if (!result) {
+        c.right = o.rights[0];
+        result = dx_mach_ask_task(task, &c, &o, fds);
+    }
+    if (!result) {
+        pthread_mutex_lock(&dx_mach_table_lock);
+        struct port *p = dx_mach_find(from);
+        if (p) dx_mach_consume(p, disposition);
+        pthread_mutex_unlock(&dx_mach_table_lock);
+    }
+    dx_mach_out_free(&o);
+    return result;
+}
 static int d_mach_port_insert_right(uint32_t task, uint32_t name, uint32_t from, uint32_t disposition) {
+    if (task != TASK_SELF) return insert_there(task, name, from, disposition);
     int result = KERN_SUCCESS;
     pthread_mutex_lock(&dx_mach_table_lock);
     struct port *p = dx_mach_find(name);
@@ -353,11 +406,27 @@ int dx_mach_extract_right(uint32_t name, uint32_t disposition, uint32_t *out, ui
     return result;
 }
 static int d_mach_port_extract_right(uint32_t task, uint32_t name, uint32_t disposition, uint32_t *out, uint32_t *type) {
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_EXTRACT_RIGHT, .name = name, .arg = disposition};
+        int fds[2], r = dx_mach_ask_task(task, &c, NULL, fds);
+        if (r) return r;
+        pthread_mutex_lock(&dx_mach_table_lock);
+        *out = dx_mach_enter_right(&c.right, fds);
+        pthread_mutex_unlock(&dx_mach_table_lock);
+        *type = c.right.type;
+        return *out ? KERN_SUCCESS : KERN_RESOURCE_SHORTAGE;
+    }
     return dx_mach_extract_right(name, disposition, out, type);
 }
 DX_FN(mach_port_extract_right);
 
 static int d_mach_port_type(uint32_t task, uint32_t name, uint32_t *type) {
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_TYPE, .name = name};
+        int r = ask(task, &c);
+        if (!r) *type = c.arg;
+        return r;
+    }
     if (!dx_mach_in_table(name)) {
         *type = name ? TYPE_OF(RIGHT_SEND) : 0;
         return name ? KERN_SUCCESS : KERN_INVALID_NAME;
@@ -376,6 +445,12 @@ static int d_mach_port_type(uint32_t task, uint32_t name, uint32_t *type) {
 }
 DX_FN(mach_port_type);
 static int d_mach_port_get_refs(uint32_t task, uint32_t name, uint32_t right, uint32_t *refs) {
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_GET_REFS, .name = name, .arg = right};
+        int r = ask(task, &c);
+        if (!r) *refs = c.count;
+        return r;
+    }
     uint32_t type = 0;
     int r = d_mach_port_type(task, name, &type);
     if (r) return r;
@@ -407,11 +482,27 @@ static int set_member(uint32_t name, uint32_t set, bool add) {
     pthread_mutex_unlock(&dx_mach_table_lock);
     return result;
 }
-static int d_mach_port_insert_member(uint32_t task, uint32_t name, uint32_t set) { return set_member(name, set, true); }
+static int d_mach_port_insert_member(uint32_t task, uint32_t name, uint32_t set) {
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_INSERT_MEMBER, .name = name, .arg = set};
+        return ask(task, &c);
+    }
+    return set_member(name, set, true);
+}
 DX_FN(mach_port_insert_member);
-static int d_mach_port_extract_member(uint32_t task, uint32_t name, uint32_t set) { return set_member(name, set, false); }
+static int d_mach_port_extract_member(uint32_t task, uint32_t name, uint32_t set) {
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_EXTRACT_MEMBER, .name = name, .arg = set};
+        return ask(task, &c);
+    }
+    return set_member(name, set, false);
+}
 DX_FN(mach_port_extract_member);
 static int d_mach_port_move_member(uint32_t task, uint32_t name, uint32_t after) {
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_MOVE_MEMBER, .name = name, .arg = after};
+        return ask(task, &c);
+    }
     pthread_mutex_lock(&dx_mach_table_lock);
     struct port *p = dx_mach_find(name);
     for (uint32_t i = 1; p && p->receive && i < table_size; i++)
@@ -430,6 +521,12 @@ struct port_status {
     uint32_t flags;
 };
 static int d_mach_port_get_attributes(uint32_t task, uint32_t name, int flavor, uint32_t *info, uint32_t *count) {
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_GET_ATTRIBUTES, .name = name, .arg = (uint32_t)flavor, .count = *count < 16 ? *count : 16};
+        int r = ask(task, &c);
+        if (!r) memcpy(info, c.info, (*count = c.count) * sizeof *info);
+        return r;
+    }
     pthread_mutex_lock(&dx_mach_table_lock);
     struct port *p = dx_mach_find(name);
     int result = !p ? KERN_INVALID_NAME : !p->receive ? KERN_INVALID_RIGHT : KERN_SUCCESS;
@@ -448,6 +545,11 @@ static int d_mach_port_get_attributes(uint32_t task, uint32_t name, int flavor, 
 }
 DX_FN(mach_port_get_attributes);
 static int d_mach_port_set_attributes(uint32_t task, uint32_t name, int flavor, const uint32_t *info, uint32_t count) {
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_SET_ATTRIBUTES, .name = name, .arg = (uint32_t)flavor, .count = count < 16 ? count : 16};
+        memcpy(c.info, info, c.count * sizeof *info);
+        return ask(task, &c);
+    }
     pthread_mutex_lock(&dx_mach_table_lock);
     struct port *p = dx_mach_find(name);
     if (p && flavor == 1 && count >= 1) p->qlimit = info[0];
@@ -456,6 +558,10 @@ static int d_mach_port_set_attributes(uint32_t task, uint32_t name, int flavor, 
 }
 DX_FN(mach_port_set_attributes);
 static int d_mach_port_set_context(uint32_t task, uint32_t name, uint64_t context) {
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_SET_CONTEXT, .name = name, .wide = context};
+        return ask(task, &c);
+    }
     pthread_mutex_lock(&dx_mach_table_lock);
     struct port *p = dx_mach_find(name);
     if (p) p->context = context;
@@ -464,6 +570,12 @@ static int d_mach_port_set_context(uint32_t task, uint32_t name, uint64_t contex
 }
 DX_FN(mach_port_set_context);
 static int d_mach_port_get_context(uint32_t task, uint32_t name, uint64_t *context) {
+    if (task != TASK_SELF) {
+        struct task_call c = {.op = CALL_GET_CONTEXT, .name = name};
+        int r = ask(task, &c);
+        if (!r) *context = c.wide;
+        return r;
+    }
     pthread_mutex_lock(&dx_mach_table_lock);
     struct port *p = dx_mach_find(name);
     if (p) *context = p->context;
@@ -482,6 +594,7 @@ static int d_mach_port_unguard(uint32_t task, uint32_t name, uint64_t guard) {
 DX_FN(mach_port_unguard);
 static int d_mach_port_peek(uint32_t task, uint32_t name, uint32_t trailer, uint32_t *seqno, uint32_t *size,
                             int32_t *id, void *info, uint32_t *count) {
+    if (task != TASK_SELF) return KERN_NOT_SUPPORTED;
     struct port *p = dx_mach_hold_receiver(name);
     if (!p) return KERN_INVALID_NAME;
     struct wire w;
@@ -497,6 +610,61 @@ static int d_mach_port_peek(uint32_t task, uint32_t name, uint32_t trailer, uint
     return result;
 }
 DX_FN(mach_port_peek);
+
+/* ---- for another task (mach_remote.c) -------------------------------------------------- */
+
+/* Naming a right anew is not supported here either. */
+static int insert_from(struct task_call *c, int *fds) {
+    int result = KERN_SUCCESS;
+    pthread_mutex_lock(&dx_mach_table_lock);
+    struct port *p = dx_mach_find(c->name);
+    if (!p) result = KERN_NO_SPACE;
+    else if (c->right.kind != PORT_QUEUE || c->right.type != MOVE_SEND || dx_mach_find_id(c->right.id) != p) result = KERN_NAME_EXISTS;
+    else {
+        dx_mach_enter_right(&c->right, fds);
+        fds[0] = -1;
+    }
+    pthread_mutex_unlock(&dx_mach_table_lock);
+    return result;
+}
+static int extract_for(struct task_call *c, struct outgoing *o) {
+    int result = KERN_INVALID_RIGHT;
+    pthread_mutex_lock(&dx_mach_table_lock);
+    struct port *p = dx_mach_find(c->name);
+    if (!p && (!c->name || dx_mach_in_table(c->name))) result = KERN_INVALID_NAME;
+    else if (!dx_mach_out_right(o, c->name, c->arg) && o->rights[0].type) {
+        c->right = o->rights[0];
+        if (p) dx_mach_consume(p, c->arg);
+        result = KERN_SUCCESS;
+    }
+    pthread_mutex_unlock(&dx_mach_table_lock);
+    return result;
+}
+void dx_mach_serve_call(struct task_call *c, int *fds, struct outgoing *o) {
+    struct port_options options = {.flags = c->arg, .qlimit = c->count};
+    int r = KERN_INVALID_ARGUMENT;
+    switch ((enum task_op)c->op) {
+    case CALL_ALLOCATE: r = d_mach_port_allocate(TASK_SELF, c->arg, &c->name); break;
+    case CALL_CONSTRUCT: r = d_mach_port_construct(TASK_SELF, &options, c->wide, &c->name); break;
+    case CALL_MOD_REFS: r = d_mach_port_mod_refs(TASK_SELF, c->name, c->arg, c->delta); break;
+    case CALL_DEALLOCATE: r = d_mach_port_deallocate(TASK_SELF, c->name); break;
+    case CALL_DESTROY: r = d_mach_port_destroy(TASK_SELF, c->name); break;
+    case CALL_DESTRUCT: r = d_mach_port_destruct(TASK_SELF, c->name, c->delta, 0); break;
+    case CALL_INSERT_RIGHT: r = insert_from(c, fds); break;
+    case CALL_EXTRACT_RIGHT: r = extract_for(c, o); break;
+    case CALL_TYPE: r = d_mach_port_type(TASK_SELF, c->name, &c->arg); break;
+    case CALL_GET_REFS: r = d_mach_port_get_refs(TASK_SELF, c->name, c->arg, &c->count); break;
+    case CALL_INSERT_MEMBER: r = d_mach_port_insert_member(TASK_SELF, c->name, c->arg); break;
+    case CALL_EXTRACT_MEMBER: r = d_mach_port_extract_member(TASK_SELF, c->name, c->arg); break;
+    case CALL_MOVE_MEMBER: r = d_mach_port_move_member(TASK_SELF, c->name, c->arg); break;
+    case CALL_GET_ATTRIBUTES: r = d_mach_port_get_attributes(TASK_SELF, c->name, (int)c->arg, c->info, &c->count); break;
+    case CALL_SET_ATTRIBUTES: r = d_mach_port_set_attributes(TASK_SELF, c->name, (int)c->arg, c->info, c->count); break;
+    case CALL_SET_CONTEXT: r = d_mach_port_set_context(TASK_SELF, c->name, c->wide); break;
+    case CALL_GET_CONTEXT: r = d_mach_port_get_context(TASK_SELF, c->name, &c->wide); break;
+    }
+    if (c->op != CALL_EXTRACT_RIGHT || r) memset(&c->right, 0, sizeof c->right);
+    c->result = r;
+}
 
 /* ---- for kqueue, dispatch and kernel objects ------------------------------------------ */
 
