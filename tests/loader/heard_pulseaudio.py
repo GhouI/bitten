@@ -45,23 +45,23 @@ class PulseAudio:
                 due = max(due, time.monotonic() - 0.05) + len(piece) / 384000
                 time.sleep(max(0, due - time.monotonic()))
 
-    def listen(self, run, stuck):
+    def listen(self, run, stuck, resume):
         if stuck:
             self.tell("suspend-sink", "speaker", "1")
         done = threading.Event()
-        def resume():
+        def resume_when_ready():
             while not done.wait(0.01):
-                if stuck.exists():
+                if resume.exists():
                     self.tell("suspend-sink", "speaker", "0")
                     return
-        if stuck and stuck is not True:
-            waiter = threading.Thread(target=resume)
+        if resume:
+            waiter = threading.Thread(target=resume_when_ready)
             waiter.start()
         self.pieces = []
         try:
             run(self.env)
         finally:
-            if stuck and stuck is not True:
+            if resume:
                 done.set()
                 waiter.join()
             if stuck:

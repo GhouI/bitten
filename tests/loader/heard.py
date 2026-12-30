@@ -23,9 +23,9 @@ class Pretender:
         self.env = {"LD_LIBRARY_PATH": str(tmp), "HEARD": str(self.heard)}
         subprocess.run(["cc", "-shared", "-fPIC", "-pthread", "-o", tmp / "libpulse.so.0", Path(__file__).with_name("pulse.c")], check=True)
 
-    def listen(self, run, stuck):
+    def listen(self, run, stuck, resume):
         self.heard.unlink(missing_ok=True)
-        run({**self.env, **({"STUCK": "1"} if stuck else {})})
+        run({**self.env, **({"STUCK": "1"} if stuck else {}), **({"RESUME": str(resume)} if resume else {})})
         return self.heard.read_bytes() if self.heard.exists() else b""
 
     def stop(self):
@@ -35,10 +35,12 @@ class Pretender:
 server = Pretender()
 
 
-def listen(tmp, program, *what, stuck=False, **more):
+def listen(tmp, program, *what, stuck=False, resume=None, **more):
     """The samples that arrive, left and right in turn."""
     env = {k: v for k, v in os.environ.items() if k != "BITTEN_AUDIO_NULL"}
-    return array.array("f", server.listen(lambda way: subprocess.run([*program, "heard", *what], check=True, timeout=60, env={**env, **way, **more}), stuck))
+    if resume:
+        resume.unlink(missing_ok=True)
+    return array.array("f", server.listen(lambda way: subprocess.run([*program, "heard", *what], check=True, timeout=60, env={**env, **way, **more}), stuck, resume))
 
 
 def lost(tmp, program):
@@ -206,16 +208,24 @@ def interrupted(tmp, program):
     listen(tmp, program, tmp / "ramp.wav", "dispose", stuck=True)
     for way in "restart", "starting", "reset":
         resume = tmp / "resume"
-        resume.unlink(missing_ok=True)
-        sound = listen(tmp, program, resume, way, stuck=resume, RESUME=str(resume))
+        sound = listen(tmp, program, resume, way, stuck=True, resume=resume)
         if [x for x in sound if x] != [-7968 / 32768] * 48000:
             return f"{way}: {sum(x > 0 for x in sound)} old samples, {sum(x < 0 for x in sound)} new"
+
+
+def restart(tmp, program):
+    """Pause, restart, stop and restart the engine before the sink resumes."""
+    sound = listen(tmp, program, tmp / "ramp.wav", "restart", stuck=True, resume=tmp / "ramp.wav.resume")
+    if [x for x in sound if x] != [-0.25] * 48000:
+        return f"engine restart: {sum(x > 0 for x in sound)} old samples, {sum(x < 0 for x in sound)} new"
 
 
 def failed(tmp, program):
     """A server that never answers, goes away, or never acknowledges the drain."""
     for way, flag in (("opening", "NO_REPLY"), ("gone", "GONE"), ("drain", "NO_DRAIN")):
-        listen(tmp, program, tmp / "ramp.wav", way, **{flag: "1"})
+        sound = listen(tmp, program, tmp / "ramp.wav", way, **{flag: "1"})
+        if len(sound) != {"opening": 0, "gone": 8640, "drain": 48000}[way]:
+            return f"{way}: {len(sound)} samples"
 
 
 def alert(tmp, program):
@@ -228,7 +238,7 @@ def alert(tmp, program):
 CHECKS = {
     "media/avfoundation_sound": [lost, timed], "media/avfoundation_aac": [changed, apart],
     "media/audio_player": [lost, changed, told, mixed, others, layer3], "media/audio_queue": [lost, changed, deep, others, layer3, stuck, interrupted, failed],
-    "media/audio_engine": [lost, changed, engine, mixed, deep_in_both, others, layer3, stuck],
+    "media/audio_engine": [lost, changed, engine, mixed, deep_in_both, others, layer3, stuck, restart],
     "media/engine_input": [microphone],
     "media/system_sound": [lost, changed, mixed, alert, others, layer3], "appkit/sound": [lost, sound, others, layer3],
 }
