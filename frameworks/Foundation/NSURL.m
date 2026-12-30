@@ -59,36 +59,6 @@ static NSString *percent_encode_path(NSString *path) {
     return out;
 }
 
-/* Finder's tags: a property list of names in an extended attribute, each with
- * its colour's number on a line of its own. */
-static const char *const kTags = "com.apple.metadata:_kMDItemUserTags";
-static NSArray<NSString *> *tags_of(NSString *path) {
-    ssize_t n = getxattr(path.fileSystemRepresentation, kTags, NULL, 0, 0, 0);
-    NSMutableData *data = n > 0 ? [NSMutableData dataWithLength:(NSUInteger)n] : nil;
-    if (!data || getxattr(path.fileSystemRepresentation, kTags, data.mutableBytes, data.length, 0, 0) != n) return nil;
-    NSArray *stored = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
-    if (![stored isKindOfClass:[NSArray class]]) return nil;
-    NSMutableArray *names = [NSMutableArray array];
-    for (NSString *tag in stored) [names addObject:[tag componentsSeparatedByString:@"\n"].firstObject];
-    return names;
-}
-static BOOL set_tags(NSString *path, NSArray<NSString *> *names) {
-    if (![names isKindOfClass:[NSArray class]] || !names.count)
-        return removexattr(path.fileSystemRepresentation, kTags, 0) == 0 || errno == ENOATTR;
-    NSData *data = [NSPropertyListSerialization dataWithPropertyList:names format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
-    return data && setxattr(path.fileSystemRepresentation, kTags, data.bytes, data.length, 0, 0) == 0;
-}
-Boolean CFFileSecurityGetOwner(const void *security, uid_t *owner), CFFileSecurityGetGroup(const void *security, gid_t *group);
-Boolean CFFileSecurityGetMode(const void *security, mode_t *mode);
-static BOOL set_security(NSString *path, const void *security) {
-    uid_t owner = (uid_t)-1;
-    gid_t group = (gid_t)-1;
-    mode_t mode;
-    BOOL owned = CFFileSecurityGetOwner(security, &owner), grouped = CFFileSecurityGetGroup(security, &group);
-    if ((owned || grouped) && lchown(path.fileSystemRepresentation, owner, group)) return NO;
-    return !CFFileSecurityGetMode(security, &mode) || chmod(path.fileSystemRepresentation, mode & 07777) == 0;
-}
-
 /* Split an absolute URL string into its components. */
 static BNURLParts *parse(NSString *url) {
     BNURLParts *p = [BNURLParts new];
@@ -212,26 +182,6 @@ static NSURL *with_path(NSURL *url, NSString *path) {
     return [NSURL URLWithString:[NSString stringWithFormat:@"%@%@%@", prefix, percent_encode_path(path), tail]];
 }
 
-NSString *const NSURLFileResourceTypeNamedPipe = @"NSURLFileResourceTypeNamedPipe";
-NSString *const NSURLFileResourceTypeCharacterSpecial = @"NSURLFileResourceTypeCharacterSpecial";
-NSString *const NSURLFileResourceTypeDirectory = @"NSURLFileResourceTypeDirectory";
-NSString *const NSURLFileResourceTypeBlockSpecial = @"NSURLFileResourceTypeBlockSpecial";
-NSString *const NSURLFileResourceTypeRegular = @"NSURLFileResourceTypeRegular";
-NSString *const NSURLFileResourceTypeSymbolicLink = @"NSURLFileResourceTypeSymbolicLink";
-NSString *const NSURLFileResourceTypeSocket = @"NSURLFileResourceTypeSocket";
-NSString *const NSURLFileResourceTypeUnknown = @"NSURLFileResourceTypeUnknown";
-
-static NSString *file_type(mode_t m) {
-    if (S_ISDIR(m)) return NSURLFileResourceTypeDirectory;
-    if (S_ISREG(m)) return NSURLFileResourceTypeRegular;
-    if (S_ISLNK(m)) return NSURLFileResourceTypeSymbolicLink;
-    if (S_ISFIFO(m)) return NSURLFileResourceTypeNamedPipe;
-    if (S_ISCHR(m)) return NSURLFileResourceTypeCharacterSpecial;
-    if (S_ISBLK(m)) return NSURLFileResourceTypeBlockSpecial;
-    if (S_ISSOCK(m)) return NSURLFileResourceTypeSocket;
-    return NSURLFileResourceTypeUnknown;
-}
-
 @implementation NSURL (Foundation)
 + (instancetype)URLWithString:(NSString *)string relativeToURL:(NSURL *)base {
     return [[self alloc] initWithString:string relativeToURL:base];
@@ -296,86 +246,6 @@ static NSString *file_type(mode_t m) {
     NSString *dir = [self.absoluteString hasSuffix:@"/"] && p.length > 1 ? @"/" : @"";
     return with_path(self, [p stringByAppendingString:dir]);
 }
-- (NSDictionary<NSString *, id> *)resourceValuesForKeys:(NSArray<NSString *> *)keys error:(NSError **)error {
-    if (!self.isFileURL) {
-        if (error)
-            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnsupportedSchemeError
-                                     userInfo:@{NSURLErrorKey : self}];
-        return nil;
-    }
-    NSString *path = self.path;
-    struct stat st, lst;
-    if (lstat(path.fileSystemRepresentation, &lst) != 0) {
-        BNSetPOSIXError(error, path, YES);
-        return nil;
-    }
-    if (stat(path.fileSystemRepresentation, &st) != 0) st = lst;
-    NSString *name = path.lastPathComponent, *ext = path.pathExtension.lowercaseString;
-    BOOL dir = S_ISDIR(st.st_mode);
-    BOOL package = dir && [@[ @"app", @"bundle", @"framework", @"plugin", @"kext", @"xpc", @"appex" ] containsObject:ext];
-    NSMutableDictionary *out = [NSMutableDictionary dictionary];
-    for (NSString *key in keys) {
-        id v = nil;
-        if ([key isEqualToString:NSURLNameKey] || [key isEqualToString:NSURLLocalizedNameKey]) v = name;
-        else if ([key isEqualToString:NSURLPathKey]) v = path;
-        else if ([key isEqualToString:NSURLIsDirectoryKey]) v = @(dir);
-        else if ([key isEqualToString:NSURLIsRegularFileKey]) v = @(S_ISREG(st.st_mode));
-        else if ([key isEqualToString:NSURLIsSymbolicLinkKey] || [key isEqualToString:NSURLIsAliasFileKey])
-            v = @(S_ISLNK(lst.st_mode));
-        else if ([key isEqualToString:NSURLIsPackageKey]) v = @(package);
-        else if ([key isEqualToString:NSURLIsApplicationKey]) v = @(dir && [ext isEqualToString:@"app"]);
-        else if ([key isEqualToString:NSURLIsHiddenKey]) v = @([name hasPrefix:@"."]);
-        else if ([key isEqualToString:NSURLIsVolumeKey] ||
-                 [key isEqualToString:NSURLVolumeLocalizedNameKey] ||
-                 [key isEqualToString:NSURLVolumeNameKey] ||
-                 [key isEqualToString:NSURLVolumeIsLocalKey] ||
-                 [key isEqualToString:NSURLVolumeIsEjectableKey] ||
-                 [key isEqualToString:NSURLVolumeIsReadOnlyKey] ||
-                 [key isEqualToString:NSURLVolumeIsRemovableKey] ||
-                 [key isEqualToString:NSURLFileSecurityKey] ||
-                 [key isEqualToString:NSURLVolumeURLKey] ||
-                 [key isEqualToString:NSURLVolumeTotalCapacityKey] ||
-                 [key isEqualToString:NSURLVolumeAvailableCapacityKey] ||
-                 [key isEqualToString:NSURLVolumeSupportsCaseSensitiveNamesKey]) {
-            CFTypeRef cfv = NULL;
-            if (CFURLCopyResourcePropertyForKey((__bridge CFURLRef)self, (__bridge CFStringRef)key, &cfv, NULL) && cfv)
-                v = (__bridge_transfer id)cfv;
-        }
-        else if ([key isEqualToString:NSURLVolumeAvailableCapacityForImportantUsageKey])
-            v = [self resourceValuesForKeys:@[ NSURLVolumeAvailableCapacityKey ] error:NULL][NSURLVolumeAvailableCapacityKey];
-        else if ([key isEqualToString:NSURLIsReadableKey]) v = @(access(path.fileSystemRepresentation, R_OK) == 0);
-        else if ([key isEqualToString:NSURLIsWritableKey]) v = @(access(path.fileSystemRepresentation, W_OK) == 0);
-        else if ([key isEqualToString:NSURLIsExecutableKey]) v = @(access(path.fileSystemRepresentation, X_OK) == 0);
-        else if ([key isEqualToString:NSURLFileSizeKey] || [key isEqualToString:NSURLTotalFileSizeKey])
-            v = dir ? nil : @((unsigned long long)st.st_size);
-        else if ([key isEqualToString:NSURLFileAllocatedSizeKey] || [key isEqualToString:NSURLTotalFileAllocatedSizeKey])
-            v = dir ? nil : @((unsigned long long)st.st_blocks * 512);
-        else if ([key isEqualToString:NSURLContentModificationDateKey])
-            v = [NSDate dateWithTimeIntervalSince1970:st.st_mtimespec.tv_sec + st.st_mtimespec.tv_nsec / 1e9];
-        else if ([key isEqualToString:NSURLAttributeModificationDateKey])
-            v = [NSDate dateWithTimeIntervalSince1970:st.st_ctimespec.tv_sec + st.st_ctimespec.tv_nsec / 1e9];
-        else if ([key isEqualToString:NSURLContentAccessDateKey])
-            v = [NSDate dateWithTimeIntervalSince1970:st.st_atimespec.tv_sec + st.st_atimespec.tv_nsec / 1e9];
-        else if ([key isEqualToString:NSURLCreationDateKey])
-            v = [NSDate dateWithTimeIntervalSince1970:st.st_birthtimespec.tv_sec + st.st_birthtimespec.tv_nsec / 1e9];
-        else if ([key isEqualToString:NSURLLinkCountKey]) v = @((unsigned long)st.st_nlink);
-        else if ([key isEqualToString:NSURLFileResourceTypeKey]) v = file_type(lst.st_mode);
-        else if ([key isEqualToString:NSURLParentDirectoryURLKey]) v = self.URLByDeletingLastPathComponent;
-        else if ([key isEqualToString:NSURLIsExcludedFromBackupKey] || [key isEqualToString:NSURLIsUbiquitousItemKey]) v = @NO;
-        else if ([key isEqualToString:NSURLHasHiddenExtensionKey]) v = @NO;
-        else if ([key isEqualToString:NSURLVolumeIdentifierKey]) v = [NSData dataWithBytes:&st.st_dev length:sizeof st.st_dev];
-        else if ([key isEqualToString:NSURLTagNamesKey]) v = tags_of(path);
-        else if ([key isEqualToString:NSURLTypeIdentifierKey]) v = bn_type_of_file(path);
-        else if ([key isEqualToString:NSURLContentTypeKey]) v = [NSClassFromString(@"UTType") performSelector:@selector(typeWithIdentifier:) withObject:bn_type_of_file(path)];
-        if (v) out[key] = v;
-    }
-    return out;
-}
-- (BOOL)getResourceValue:(id *)value forKey:(NSString *)key error:(NSError **)error {
-    NSDictionary *values = [self resourceValuesForKeys:@[ key ] error:error];
-    if (value) *value = values[key];
-    return values != nil;
-}
 + (instancetype)URLWithString:(NSString *)string { return [[self alloc] initWithString:string]; }
 + (instancetype)URLWithString:(NSString *)string encodingInvalidCharacters:(BOOL)encode {
     return [[self alloc] initWithString:string encodingInvalidCharacters:encode];
@@ -438,39 +308,6 @@ static NSString *file_type(mode_t m) {
         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:code
                                  userInfo:@{NSURLErrorKey : self, NSFilePathErrorKey : self.path ?: @""}];
     }
-    return NO;
-}
-/* Two dates, tags, and the owner and mode have a place in a Linux file system. The other values (backup
- * exclusion, quarantine, hidden) are accepted and not recorded. */
-- (BOOL)setResourceValue:(id)value forKey:(NSURLResourceKey)key error:(NSError **)error {
-    return [self setResourceValues:value ? @{key : value} : @{} error:error];
-}
-- (BOOL)setResourceValues:(NSDictionary<NSURLResourceKey, id> *)keyedValues error:(NSError **)error {
-    if (error) *error = nil;
-    NSDate *read = keyedValues[NSURLContentAccessDateKey], *written = keyedValues[NSURLContentModificationDateKey];
-    id tags = keyedValues[NSURLTagNamesKey], security = keyedValues[NSURLFileSecurityKey];
-    if (!read && !written && !tags && !security) return YES;
-    if (![self checkResourceIsReachableAndReturnError:error]) return NO;
-    NSString *path = self.path;
-    if ((tags && !set_tags(path, tags)) || (security && !set_security(path, (__bridge const void *)security))) {
-        BNSetPOSIXError(error, path, NO);
-        return NO;
-    }
-    if (!read && !written) return YES;
-    struct stat st;
-    if (stat(path.fileSystemRepresentation, &st) == 0) {
-        struct timeval times[2] = {{st.st_atimespec.tv_sec, (int)(st.st_atimespec.tv_nsec / 1000)},
-                                   {st.st_mtimespec.tv_sec, (int)(st.st_mtimespec.tv_nsec / 1000)}};
-        for (int i = 0; i < 2; i++) {
-            NSDate *date = i ? written : read;
-            if (!date) continue;
-            double t = date.timeIntervalSince1970, whole = __builtin_floor(t);
-            times[i].tv_sec = (time_t)whole;
-            times[i].tv_usec = (int)((t - whole) * 1e6);
-        }
-        if (utimes(path.fileSystemRepresentation, times) == 0) return YES;
-    }
-    BNSetPOSIXError(error, path, NO);
     return NO;
 }
 /* Bookmarks: the file's absolute URL; resolving it needs the file to exist. */
@@ -554,61 +391,12 @@ static NSString *const kBookmarkPrefix = @"bitten-bookmark:";
 }
 - (NSString *)relativeString { return self.absoluteString; }
 - (BOOL)hasDirectoryPath { return [self.absoluteString hasSuffix:@"/"]; }
-- (void)removeCachedResourceValueForKey:(NSString *)key {}
 /* File-reference URLs (file:///.file/id=...) are never made here. */
 - (BOOL)isFileReferenceURL { return NO; }
 - (NSURL *)filePathURL { return self.isFileURL ? self : nil; }
 - (NSURL *)fileReferenceURL { return self.isFileURL && [self checkResourceIsReachableAndReturnError:NULL] ? self : nil; }
 @end
 
-/* URL resource keys: their values are their names. */
-NSString *const NSURLNameKey = @"NSURLNameKey";
-NSString *const NSURLLocalizedNameKey = @"NSURLLocalizedNameKey";
-NSString *const NSURLIsRegularFileKey = @"NSURLIsRegularFileKey";
-NSString *const NSURLIsDirectoryKey = @"NSURLIsDirectoryKey";
-NSString *const NSURLIsSymbolicLinkKey = @"NSURLIsSymbolicLinkKey";
-NSString *const NSURLIsVolumeKey = @"NSURLIsVolumeKey";
-NSString *const NSURLIsPackageKey = @"NSURLIsPackageKey";
-NSString *const NSURLIsAliasFileKey = @"NSURLIsAliasFileKey";
-NSString *const NSURLIsApplicationKey = @"NSURLIsApplicationKey";
-NSString *const NSURLHasHiddenExtensionKey = @"NSURLHasHiddenExtensionKey";
-NSString *const NSURLTagNamesKey = @"NSURLTagNamesKey";
-NSString *const NSURLVolumeIdentifierKey = @"NSURLVolumeIdentifierKey";
-NSString *const NSURLVolumeIsRemovableKey = @"NSURLVolumeIsRemovableKey";
-NSString *const NSURLIsHiddenKey = @"NSURLIsHiddenKey";
-NSString *const NSURLIsReadableKey = @"NSURLIsReadableKey";
-NSString *const NSURLIsWritableKey = @"NSURLIsWritableKey";
-NSString *const NSURLIsExecutableKey = @"NSURLIsExecutableKey";
-NSString *const NSURLCreationDateKey = @"NSURLCreationDateKey";
-NSString *const NSURLContentAccessDateKey = @"NSURLContentAccessDateKey";
-NSString *const NSURLContentModificationDateKey = @"NSURLContentModificationDateKey";
-NSString *const NSURLAttributeModificationDateKey = @"NSURLAttributeModificationDateKey";
-NSString *const NSURLFileSizeKey = @"NSURLFileSizeKey";
-NSString *const NSURLFileAllocatedSizeKey = @"NSURLFileAllocatedSizeKey";
-NSString *const NSURLTotalFileSizeKey = @"NSURLTotalFileSizeKey";
-NSString *const NSURLTotalFileAllocatedSizeKey = @"NSURLTotalFileAllocatedSizeKey";
-NSString *const NSURLContentTypeKey = @"NSURLContentTypeKey";
-NSString *const NSURLIsExcludedFromBackupKey = @"NSURLIsExcludedFromBackupKey";
-NSString *const NSURLPathKey = @"NSURLPathKey";
-NSString *const NSURLParentDirectoryURLKey = @"NSURLParentDirectoryURLKey";
-NSString *const NSURLFileResourceTypeKey = @"NSURLFileResourceTypeKey";
-NSString *const NSURLTypeIdentifierKey = @"NSURLTypeIdentifierKey";
-NSString *const NSURLLinkCountKey = @"NSURLLinkCountKey";
-NSString *const NSURLFileSecurityKey = @"NSURLFileSecurityKey";
-NSString *const NSURLQuarantinePropertiesKey = @"NSURLQuarantinePropertiesKey";
-NSString *const NSURLVolumeLocalizedNameKey = @"NSURLVolumeLocalizedNameKey";
-NSString *const NSURLVolumeNameKey = @"NSURLVolumeNameKey";
-NSString *const NSURLVolumeIsLocalKey = @"NSURLVolumeIsLocalKey";
-NSString *const NSURLVolumeIsEjectableKey = @"NSURLVolumeIsEjectableKey";
-NSString *const NSURLVolumeIsReadOnlyKey = @"NSURLVolumeIsReadOnlyKey";
-NSString *const NSURLVolumeAvailableCapacityKey = @"NSURLVolumeAvailableCapacityKey";
-NSString *const NSURLVolumeAvailableCapacityForImportantUsageKey = @"NSURLVolumeAvailableCapacityForImportantUsageKey";
-NSString *const NSURLVolumeTotalCapacityKey = @"NSURLVolumeTotalCapacityKey";
-NSString *const NSURLVolumeURLKey = @"NSURLVolumeURLKey";
-NSString *const NSURLVolumeSupportsCaseSensitiveNamesKey = @"NSURLVolumeSupportsCaseSensitiveNamesKey";
-NSString *const NSURLIsUbiquitousItemKey = @"NSURLIsUbiquitousItemKey";
-NSString *const NSURLFileProtectionKey = @"NSURLFileProtectionKey";
-NSString *const NSURLAddedToDirectoryDateKey = @"NSURLAddedToDirectoryDateKey";
 
 /* ---- CoreFoundation's names for bookmarks and settable values ---- */
 static void hand_over(NSError *e, CFErrorRef *error) {

@@ -324,6 +324,29 @@ extern const CFStringRef kCFURLNameKey, kCFURLLocalizedNameKey, kCFURLIsDirector
     kCFURLVolumeIsLocalKey, kCFURLVolumeIsEjectableKey, kCFURLVolumeIsReadOnlyKey, kCFURLVolumeURLKey,
     kCFURLVolumeTotalCapacityKey, kCFURLVolumeAvailableCapacityKey, kCFURLVolumeSupportsCaseSensitiveNamesKey,
     kCFURLQuarantinePropertiesKey;
+extern const CFStringRef kCFURLApplicationIsScriptableKey, kCFURLCanonicalPathKey, kCFURLCustomIconKey, kCFURLDirectoryEntryCountKey,
+    kCFURLDocumentIdentifierKey, kCFURLEffectiveIconKey, kCFURLFileContentIdentifierKey, kCFURLFileIdentifierKey,
+    kCFURLFileResourceIdentifierKey, kCFURLGenerationIdentifierKey, kCFURLIsMountTriggerKey, kCFURLIsPurgeableKey,
+    kCFURLIsSparseKey, kCFURLIsSystemImmutableKey, kCFURLIsUserImmutableKey, kCFURLKeysOfUnsetValuesKey, kCFURLLabelColorKey,
+    kCFURLLabelNumberKey, kCFURLLocalizedLabelKey, kCFURLLocalizedTypeDescriptionKey, kCFURLMayHaveExtendedAttributesKey,
+    kCFURLMayShareFileContentKey, kCFURLPreferredIOBlockSizeKey, kCFURLVolumeAvailableCapacityForOpportunisticUsageKey,
+    kCFURLVolumeCreationDateKey, kCFURLVolumeIsAutomountedKey, kCFURLVolumeIsBrowsableKey, kCFURLVolumeIsEncryptedKey,
+    kCFURLVolumeIsInternalKey, kCFURLVolumeIsJournalingKey, kCFURLVolumeIsRootFileSystemKey,
+    kCFURLVolumeLocalizedFormatDescriptionKey, kCFURLVolumeMaximumFileSizeKey, kCFURLVolumeMountFromLocationKey,
+    kCFURLVolumeResourceCountKey, kCFURLVolumeSubtypeKey, kCFURLVolumeSupportsAccessPermissionsKey,
+    kCFURLVolumeSupportsAdvisoryFileLockingKey, kCFURLVolumeSupportsCasePreservedNamesKey, kCFURLVolumeSupportsCompressionKey,
+    kCFURLVolumeSupportsExclusiveRenamingKey, kCFURLVolumeSupportsExtendedSecurityKey, kCFURLVolumeSupportsFileCloningKey,
+    kCFURLVolumeSupportsFileProtectionKey, kCFURLVolumeSupportsHardLinksKey, kCFURLVolumeSupportsImmutableFilesKey,
+    kCFURLVolumeSupportsJournalingKey, kCFURLVolumeSupportsPersistentIDsKey, kCFURLVolumeSupportsRenamingKey,
+    kCFURLVolumeSupportsRootDirectoryDatesKey, kCFURLVolumeSupportsSparseFilesKey, kCFURLVolumeSupportsSwapRenamingKey,
+    kCFURLVolumeSupportsSymbolicLinksKey, kCFURLVolumeSupportsVolumeSizesKey, kCFURLVolumeSupportsZeroRunsKey,
+    kCFURLVolumeTypeNameKey, kCFURLVolumeURLForRemountingKey, kCFURLVolumeUUIDStringKey, kCFURLUbiquitousItemDownloadingErrorKey,
+    kCFURLUbiquitousItemDownloadingStatusKey, kCFURLUbiquitousItemHasUnresolvedConflictsKey,
+    kCFURLUbiquitousItemIsDownloadingKey, kCFURLUbiquitousItemIsExcludedFromSyncKey, kCFURLUbiquitousItemIsUploadedKey,
+    kCFURLUbiquitousItemIsUploadingKey, kCFURLUbiquitousItemUploadingErrorKey, kCFURLUbiquitousItemContainerDisplayNameKey,
+    kCFURLUbiquitousItemDownloadRequestedKey, kCFURLUbiquitousItemIsSharedKey,
+    kCFURLUbiquitousSharedItemCurrentUserPermissionsKey, kCFURLUbiquitousSharedItemCurrentUserRoleKey,
+    kCFURLUbiquitousSharedItemMostRecentEditorNameComponentsKey, kCFURLUbiquitousSharedItemOwnerNameComponentsKey;
 
 CFTypeID CFURLEnumeratorGetTypeID(void);
 CFURLEnumeratorRef CFURLEnumeratorCreateForMountedVolumes(CFAllocatorRef, CFURLEnumeratorOptions, CFArrayRef) CF_RETURNS_RETAINED;

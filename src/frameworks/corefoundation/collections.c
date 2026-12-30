@@ -112,7 +112,7 @@ struct cf_array *d_CFArrayCreateCopy(const void *allocator, const struct cf_arra
     a = CF_STR(a);
     if (!a) return NULL;
     /* what cannot change needs no second one */
-    if (!a->mutable && a->base.allocator == cf_allocator(allocator)) return (struct cf_array *)d_CFRetain(a);
+    if (!a->mutable && cf_allocator(a->base.allocator) == cf_allocator(allocator)) return (struct cf_array *)d_CFRetain(a);
     return d_CFArrayCreate(allocator, a->values, a->count, &a->callbacks);
 }
 DX_FN(CFArrayCreateCopy);
@@ -453,7 +453,7 @@ DX_FN(CFDictionaryCreateMutable);
 static struct cf_dict *dict_copy(const void *allocator, CFIndex capacity, const struct cf_dict *d,
                                  Boolean mutable) {
     if (!d || capacity < 0) return NULL;
-    if (!mutable && !d->mutable && d->base.allocator == cf_allocator(allocator)) return (struct cf_dict *)d_CFRetain(d);
+    if (!mutable && !d->mutable && cf_allocator(d->base.allocator) == cf_allocator(allocator)) return (struct cf_dict *)d_CFRetain(d);
     struct cf_dict *copy = dict_create(allocator, d->count > capacity ? d->count : capacity,
                                        d->base.type, &d->keys, &d->values, mutable);
     if (!copy) return NULL;

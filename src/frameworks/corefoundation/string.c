@@ -277,7 +277,7 @@ DX_FN(CFStringCreateWithCString);
 struct cf_string *d_CFStringCreateCopy(const void *allocator, const struct cf_string *s) {
     s = CF_STR(s);
     if (!s || allocator == d_kCFAllocatorNull) return NULL;
-    if (!s->mutable && s->base.allocator == cf_allocator(allocator)) {
+    if (!s->mutable && cf_allocator(s->base.allocator) == cf_allocator(allocator)) {
         d_CFRetain(s);
         return (struct cf_string *)s;
     }

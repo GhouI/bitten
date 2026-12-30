@@ -59,6 +59,6 @@ extern const struct cf_string *d_kCFErrorDescriptionKey,
     *d_kCFURLVolumeNameKey,
     *d_kCFURLVolumeSupportsCaseSensitiveNamesKey,
     *d_kCFURLVolumeTotalCapacityKey,
-    *d_kCFURLVolumeURLKey;
+    *d_kCFURLVolumeURLKey, *d_kCFURLVolumeIsInternalKey;
 
 #endif

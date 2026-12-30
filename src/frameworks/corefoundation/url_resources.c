@@ -8,6 +8,7 @@
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
 #include <sys/sysmacros.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include "dx_objc.h"
@@ -143,6 +144,22 @@ static bool on_removable_disk(dev_t device) {
     return answer == '1';
 }
 
+/* Whether that disk is inside the machine: 1, 0 when it is on USB, FireWire or
+ * a card reader, -1 when there is no disk to ask about. */
+static int on_internal_disk(dev_t device) {
+    char path[64], where[PATH_MAX];
+    snprintf(path, sizeof path, "/sys/dev/block/%u:%u", major(device), minor(device));
+    if (!realpath(path, where) || strstr(where, "/devices/virtual/")) return -1;
+    return !strstr(where, "/usb") && !strstr(where, "/firewire") && !strstr(where, "/mmc_host/");
+}
+
+/* Finder's flags of a file: hidden, and shown without its extension. */
+enum { FINDER_EXTENSION_HIDDEN = 0x0010, FINDER_INVISIBLE = 0x4000 };
+static unsigned finder_flags(const char *host_path) {
+    uint8_t info[32];
+    return getxattr(host_path, "user.com.apple.FinderInfo", info, sizeof info) < 10 ? 0 : (unsigned)info[8] << 8 | info[9];
+}
+
 static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
                                                  const struct cf_string *key,
                                                  const void **value,
@@ -181,7 +198,9 @@ static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
     const void *result = NULL;
 
     if (d_CFEqual(key, d_kCFURLNameKey) || d_CFEqual(key, d_kCFURLLocalizedNameKey)) {
-        result = d_CFStringCreateWithCString(NULL, basename, CF_UTF8);
+        const char *dot = strrchr(basename, '.');
+        bool shorter = d_CFEqual(key, d_kCFURLLocalizedNameKey) && dot && dot != basename && finder_flags(host_path) & FINDER_EXTENSION_HIDDEN;
+        result = d_CFStringCreateWithBytes(NULL, (const uint8_t *)basename, shorter ? dot - basename : (CFIndex)strlen(basename), CF_UTF8, 0);
     } else if (d_CFEqual(key, d_kCFURLIsDirectoryKey)) {
         result = d_CFRetain(S_ISDIR(st.st_mode) ? d_kCFBooleanTrue : d_kCFBooleanFalse);
     } else if (d_CFEqual(key, d_kCFURLIsRegularFileKey)) {
@@ -192,7 +211,7 @@ static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
         Boolean pkg = S_ISDIR(st.st_mode) && path_is_package_ext(basename);
         result = d_CFRetain(pkg ? d_kCFBooleanTrue : d_kCFBooleanFalse);
     } else if (d_CFEqual(key, d_kCFURLIsHiddenKey)) {
-        result = d_CFRetain(basename[0] == '.' ? d_kCFBooleanTrue : d_kCFBooleanFalse);
+        result = d_CFRetain(basename[0] == '.' || finder_flags(host_path) & FINDER_INVISIBLE ? d_kCFBooleanTrue : d_kCFBooleanFalse);
     } else if (d_CFEqual(key, d_kCFURLVolumeLocalizedNameKey) || d_CFEqual(key, d_kCFURLVolumeNameKey) ||
                d_CFEqual(key, d_kCFURLVolumeIsLocalKey) || d_CFEqual(key, d_kCFURLVolumeIsEjectableKey) ||
                d_CFEqual(key, d_kCFURLVolumeIsReadOnlyKey) || d_CFEqual(key, d_kCFURLIsVolumeKey) ||
@@ -233,6 +252,9 @@ static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
         }
     } else if (d_CFEqual(key, d_kCFURLVolumeIsRemovableKey)) {
         result = d_CFRetain(on_removable_disk(st.st_dev) ? d_kCFBooleanTrue : d_kCFBooleanFalse);
+    } else if (d_CFEqual(key, d_kCFURLVolumeIsInternalKey)) {
+        int internal = on_internal_disk(st.st_dev);
+        if (internal >= 0) result = d_CFRetain(internal ? d_kCFBooleanTrue : d_kCFBooleanFalse);
     } else if (d_CFEqual(key, d_kCFURLFileSecurityKey)) {
         result = cf_file_security(lst.st_uid, lst.st_gid, (uint16_t)lst.st_mode);
     } else if (d_CFEqual(key, d_kCFURLVolumeSupportsCaseSensitiveNamesKey)) {
@@ -244,7 +266,7 @@ static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
     free(path);
     if (handled) {
         if (value) *value = result;
-        else d_CFRelease(result);
+        else if (result) d_CFRelease(result);
         return 1;
     }
 

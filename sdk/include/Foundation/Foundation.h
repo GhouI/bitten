@@ -890,6 +890,10 @@ typedef NS_OPTIONS(NSUInteger, NSVolumeEnumerationOptions) {
 - (void)skipDescendants;
 - (void)skipDescendents;
 @end
+/* A file's owner, group and mode: CFFileSecurity. */
+@interface NSFileSecurity : NSObject <NSCopying>
+@end
+
 typedef NSString *NSURLResourceKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(URLResourceKey);
 NS_SWIFT_NAME(FileManager)
 @interface NSFileManager : NSObject
@@ -1075,6 +1079,11 @@ __attribute__((swift_bridge("Foundation.URL")))
 + (BOOL)writeBookmarkData:(NSData *)bookmarkData toURL:(NSURL *)bookmarkFileURL options:(NSUInteger)options error:(NSError **)error;
 - (BOOL)setResourceValue:(nullable id)value forKey:(NSString *)key error:(NSError **)error;
 - (BOOL)setResourceValues:(NSDictionary<NSString *, id> *)keyedValues error:(NSError **)error;
+- (void)removeCachedResourceValueForKey:(NSString *)key;
+- (void)removeAllCachedResourceValues;
+- (void)setTemporaryResourceValue:(nullable id)value forKey:(NSString *)key;
+- (BOOL)getPromisedItemResourceValue:(out id _Nullable *_Nonnull)value forKey:(NSString *)key error:(NSError **)error;
+- (nullable NSDictionary<NSString *, id> *)promisedItemResourceValuesForKeys:(NSArray<NSString *> *)keys error:(NSError **)error;
 - (BOOL)startAccessingSecurityScopedResource;
 - (void)stopAccessingSecurityScopedResource;
 @end
@@ -1695,6 +1704,28 @@ typedef struct {
 
 @interface NSCharacterSet (Coding) <NSSecureCoding>
 @end
+@interface NSString (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSData (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSDate (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSURL (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSValue (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSArray (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSSet (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSDictionary (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSOrderedSet (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSNull (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSException (NSSecureCoding) <NSSecureCoding>
+@end
 @interface NSAttributedString (Coding) <NSSecureCoding>
 @end
 
@@ -2116,9 +2147,103 @@ extern NSURLResourceKey const NSURLVolumeSupportsCaseSensitiveNamesKey NS_SWIFT_
 extern NSURLResourceKey const NSURLIsUbiquitousItemKey NS_SWIFT_NAME(URLResourceKey.isUbiquitousItemKey);
 extern NSURLResourceKey const NSURLFileProtectionKey NS_SWIFT_NAME(URLResourceKey.fileProtectionKey);
 extern NSURLResourceKey const NSURLAddedToDirectoryDateKey NS_SWIFT_NAME(URLResourceKey.addedToDirectoryDateKey);
-extern NSString *const NSURLFileResourceTypeNamedPipe, *const NSURLFileResourceTypeCharacterSpecial,
-    *const NSURLFileResourceTypeDirectory, *const NSURLFileResourceTypeBlockSpecial, *const NSURLFileResourceTypeRegular,
-    *const NSURLFileResourceTypeSymbolicLink, *const NSURLFileResourceTypeSocket, *const NSURLFileResourceTypeUnknown;
+extern NSURLResourceKey const NSURLApplicationIsScriptableKey NS_SWIFT_NAME(URLResourceKey.applicationIsScriptableKey);
+extern NSURLResourceKey const NSURLCanonicalPathKey NS_SWIFT_NAME(URLResourceKey.canonicalPathKey);
+extern NSURLResourceKey const NSURLCustomIconKey NS_SWIFT_NAME(URLResourceKey.customIconKey);
+extern NSURLResourceKey const NSURLDirectoryEntryCountKey NS_SWIFT_NAME(URLResourceKey.directoryEntryCountKey);
+extern NSURLResourceKey const NSURLDocumentIdentifierKey NS_SWIFT_NAME(URLResourceKey.documentIdentifierKey);
+extern NSURLResourceKey const NSURLEffectiveIconKey NS_SWIFT_NAME(URLResourceKey.effectiveIconKey);
+extern NSURLResourceKey const NSURLFileContentIdentifierKey NS_SWIFT_NAME(URLResourceKey.fileContentIdentifierKey);
+extern NSURLResourceKey const NSURLFileIdentifierKey NS_SWIFT_NAME(URLResourceKey.fileIdentifierKey);
+extern NSURLResourceKey const NSURLFileResourceIdentifierKey NS_SWIFT_NAME(URLResourceKey.fileResourceIdentifierKey);
+extern NSURLResourceKey const NSURLGenerationIdentifierKey NS_SWIFT_NAME(URLResourceKey.generationIdentifierKey);
+extern NSURLResourceKey const NSURLIsMountTriggerKey NS_SWIFT_NAME(URLResourceKey.isMountTriggerKey);
+extern NSURLResourceKey const NSURLIsPurgeableKey NS_SWIFT_NAME(URLResourceKey.isPurgeableKey);
+extern NSURLResourceKey const NSURLIsSparseKey NS_SWIFT_NAME(URLResourceKey.isSparseKey);
+extern NSURLResourceKey const NSURLIsSystemImmutableKey NS_SWIFT_NAME(URLResourceKey.isSystemImmutableKey);
+extern NSURLResourceKey const NSURLIsUserImmutableKey NS_SWIFT_NAME(URLResourceKey.isUserImmutableKey);
+extern NSURLResourceKey const NSURLKeysOfUnsetValuesKey NS_SWIFT_NAME(URLResourceKey.keysOfUnsetValuesKey);
+extern NSURLResourceKey const NSURLLabelColorKey NS_SWIFT_NAME(URLResourceKey.labelColorKey);
+extern NSURLResourceKey const NSURLLabelNumberKey NS_SWIFT_NAME(URLResourceKey.labelNumberKey);
+extern NSURLResourceKey const NSURLLocalizedLabelKey NS_SWIFT_NAME(URLResourceKey.localizedLabelKey);
+extern NSURLResourceKey const NSURLLocalizedTypeDescriptionKey NS_SWIFT_NAME(URLResourceKey.localizedTypeDescriptionKey);
+extern NSURLResourceKey const NSURLMayHaveExtendedAttributesKey NS_SWIFT_NAME(URLResourceKey.mayHaveExtendedAttributesKey);
+extern NSURLResourceKey const NSURLMayShareFileContentKey NS_SWIFT_NAME(URLResourceKey.mayShareFileContentKey);
+extern NSURLResourceKey const NSURLPreferredIOBlockSizeKey NS_SWIFT_NAME(URLResourceKey.preferredIOBlockSizeKey);
+extern NSURLResourceKey const NSURLVolumeAvailableCapacityForOpportunisticUsageKey NS_SWIFT_NAME(URLResourceKey.volumeAvailableCapacityForOpportunisticUsageKey);
+extern NSURLResourceKey const NSURLVolumeCreationDateKey NS_SWIFT_NAME(URLResourceKey.volumeCreationDateKey);
+extern NSURLResourceKey const NSURLVolumeIsAutomountedKey NS_SWIFT_NAME(URLResourceKey.volumeIsAutomountedKey);
+extern NSURLResourceKey const NSURLVolumeIsBrowsableKey NS_SWIFT_NAME(URLResourceKey.volumeIsBrowsableKey);
+extern NSURLResourceKey const NSURLVolumeIsEncryptedKey NS_SWIFT_NAME(URLResourceKey.volumeIsEncryptedKey);
+extern NSURLResourceKey const NSURLVolumeIsInternalKey NS_SWIFT_NAME(URLResourceKey.volumeIsInternalKey);
+extern NSURLResourceKey const NSURLVolumeIsJournalingKey NS_SWIFT_NAME(URLResourceKey.volumeIsJournalingKey);
+extern NSURLResourceKey const NSURLVolumeIsRootFileSystemKey NS_SWIFT_NAME(URLResourceKey.volumeIsRootFileSystemKey);
+extern NSURLResourceKey const NSURLVolumeLocalizedFormatDescriptionKey NS_SWIFT_NAME(URLResourceKey.volumeLocalizedFormatDescriptionKey);
+extern NSURLResourceKey const NSURLVolumeMaximumFileSizeKey NS_SWIFT_NAME(URLResourceKey.volumeMaximumFileSizeKey);
+extern NSURLResourceKey const NSURLVolumeMountFromLocationKey NS_SWIFT_NAME(URLResourceKey.volumeMountFromLocationKey);
+extern NSURLResourceKey const NSURLVolumeResourceCountKey NS_SWIFT_NAME(URLResourceKey.volumeResourceCountKey);
+extern NSURLResourceKey const NSURLVolumeSubtypeKey NS_SWIFT_NAME(URLResourceKey.volumeSubtypeKey);
+extern NSURLResourceKey const NSURLVolumeSupportsAccessPermissionsKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsAccessPermissionsKey);
+extern NSURLResourceKey const NSURLVolumeSupportsAdvisoryFileLockingKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsAdvisoryFileLockingKey);
+extern NSURLResourceKey const NSURLVolumeSupportsCasePreservedNamesKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsCasePreservedNamesKey);
+extern NSURLResourceKey const NSURLVolumeSupportsCompressionKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsCompressionKey);
+extern NSURLResourceKey const NSURLVolumeSupportsExclusiveRenamingKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsExclusiveRenamingKey);
+extern NSURLResourceKey const NSURLVolumeSupportsExtendedSecurityKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsExtendedSecurityKey);
+extern NSURLResourceKey const NSURLVolumeSupportsFileCloningKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsFileCloningKey);
+extern NSURLResourceKey const NSURLVolumeSupportsFileProtectionKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsFileProtectionKey);
+extern NSURLResourceKey const NSURLVolumeSupportsHardLinksKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsHardLinksKey);
+extern NSURLResourceKey const NSURLVolumeSupportsImmutableFilesKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsImmutableFilesKey);
+extern NSURLResourceKey const NSURLVolumeSupportsJournalingKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsJournalingKey);
+extern NSURLResourceKey const NSURLVolumeSupportsPersistentIDsKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsPersistentIDsKey);
+extern NSURLResourceKey const NSURLVolumeSupportsRenamingKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsRenamingKey);
+extern NSURLResourceKey const NSURLVolumeSupportsRootDirectoryDatesKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsRootDirectoryDatesKey);
+extern NSURLResourceKey const NSURLVolumeSupportsSparseFilesKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsSparseFilesKey);
+extern NSURLResourceKey const NSURLVolumeSupportsSwapRenamingKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsSwapRenamingKey);
+extern NSURLResourceKey const NSURLVolumeSupportsSymbolicLinksKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsSymbolicLinksKey);
+extern NSURLResourceKey const NSURLVolumeSupportsVolumeSizesKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsVolumeSizesKey);
+extern NSURLResourceKey const NSURLVolumeSupportsZeroRunsKey NS_SWIFT_NAME(URLResourceKey.volumeSupportsZeroRunsKey);
+extern NSURLResourceKey const NSURLVolumeTypeNameKey NS_SWIFT_NAME(URLResourceKey.volumeTypeNameKey);
+extern NSURLResourceKey const NSURLVolumeURLForRemountingKey NS_SWIFT_NAME(URLResourceKey.volumeURLForRemountingKey);
+extern NSURLResourceKey const NSURLVolumeUUIDStringKey NS_SWIFT_NAME(URLResourceKey.volumeUUIDStringKey);
+extern NSURLResourceKey const NSURLUbiquitousItemContainerDisplayNameKey NS_SWIFT_NAME(URLResourceKey.ubiquitousItemContainerDisplayNameKey);
+extern NSURLResourceKey const NSURLUbiquitousItemDownloadRequestedKey NS_SWIFT_NAME(URLResourceKey.ubiquitousItemDownloadRequestedKey);
+extern NSURLResourceKey const NSURLUbiquitousItemDownloadingErrorKey NS_SWIFT_NAME(URLResourceKey.ubiquitousItemDownloadingErrorKey);
+extern NSURLResourceKey const NSURLUbiquitousItemDownloadingStatusKey NS_SWIFT_NAME(URLResourceKey.ubiquitousItemDownloadingStatusKey);
+extern NSURLResourceKey const NSURLUbiquitousItemHasUnresolvedConflictsKey NS_SWIFT_NAME(URLResourceKey.ubiquitousItemHasUnresolvedConflictsKey);
+extern NSURLResourceKey const NSURLUbiquitousItemIsDownloadingKey NS_SWIFT_NAME(URLResourceKey.ubiquitousItemIsDownloadingKey);
+extern NSURLResourceKey const NSURLUbiquitousItemIsExcludedFromSyncKey NS_SWIFT_NAME(URLResourceKey.ubiquitousItemIsExcludedFromSyncKey);
+extern NSURLResourceKey const NSURLUbiquitousItemIsSharedKey NS_SWIFT_NAME(URLResourceKey.ubiquitousItemIsSharedKey);
+extern NSURLResourceKey const NSURLUbiquitousItemIsUploadedKey NS_SWIFT_NAME(URLResourceKey.ubiquitousItemIsUploadedKey);
+extern NSURLResourceKey const NSURLUbiquitousItemIsUploadingKey NS_SWIFT_NAME(URLResourceKey.ubiquitousItemIsUploadingKey);
+extern NSURLResourceKey const NSURLUbiquitousItemUploadingErrorKey NS_SWIFT_NAME(URLResourceKey.ubiquitousItemUploadingErrorKey);
+extern NSURLResourceKey const NSURLUbiquitousSharedItemCurrentUserPermissionsKey NS_SWIFT_NAME(URLResourceKey.ubiquitousSharedItemCurrentUserPermissionsKey);
+extern NSURLResourceKey const NSURLUbiquitousSharedItemCurrentUserRoleKey NS_SWIFT_NAME(URLResourceKey.ubiquitousSharedItemCurrentUserRoleKey);
+extern NSURLResourceKey const NSURLUbiquitousSharedItemMostRecentEditorNameComponentsKey NS_SWIFT_NAME(URLResourceKey.ubiquitousSharedItemMostRecentEditorNameComponentsKey);
+extern NSURLResourceKey const NSURLUbiquitousSharedItemOwnerNameComponentsKey NS_SWIFT_NAME(URLResourceKey.ubiquitousSharedItemOwnerNameComponentsKey);
+typedef NSString *NSURLFileResourceType NS_TYPED_ENUM NS_SWIFT_NAME(URLFileResourceType);
+extern NSURLFileResourceType const NSURLFileResourceTypeNamedPipe NS_SWIFT_NAME(namedPipe);
+extern NSURLFileResourceType const NSURLFileResourceTypeCharacterSpecial NS_SWIFT_NAME(characterSpecial);
+extern NSURLFileResourceType const NSURLFileResourceTypeDirectory NS_SWIFT_NAME(directory);
+extern NSURLFileResourceType const NSURLFileResourceTypeBlockSpecial NS_SWIFT_NAME(blockSpecial);
+extern NSURLFileResourceType const NSURLFileResourceTypeRegular NS_SWIFT_NAME(regular);
+extern NSURLFileResourceType const NSURLFileResourceTypeSymbolicLink NS_SWIFT_NAME(symbolicLink);
+extern NSURLFileResourceType const NSURLFileResourceTypeSocket NS_SWIFT_NAME(socket);
+extern NSURLFileResourceType const NSURLFileResourceTypeUnknown NS_SWIFT_NAME(unknown);
+typedef NSString *NSURLFileProtectionType NS_TYPED_ENUM NS_SWIFT_NAME(URLFileProtection);
+extern NSURLFileProtectionType const NSURLFileProtectionNone NS_SWIFT_NAME(none);
+extern NSURLFileProtectionType const NSURLFileProtectionComplete NS_SWIFT_NAME(complete);
+extern NSURLFileProtectionType const NSURLFileProtectionCompleteUnlessOpen NS_SWIFT_NAME(completeUnlessOpen);
+extern NSURLFileProtectionType const NSURLFileProtectionCompleteUntilFirstUserAuthentication NS_SWIFT_NAME(completeUntilFirstUserAuthentication);
+typedef NSString *NSURLUbiquitousItemDownloadingStatus NS_TYPED_ENUM NS_SWIFT_NAME(URLUbiquitousItemDownloadingStatus);
+extern NSURLUbiquitousItemDownloadingStatus const NSURLUbiquitousItemDownloadingStatusNotDownloaded NS_SWIFT_NAME(notDownloaded);
+extern NSURLUbiquitousItemDownloadingStatus const NSURLUbiquitousItemDownloadingStatusDownloaded NS_SWIFT_NAME(downloaded);
+extern NSURLUbiquitousItemDownloadingStatus const NSURLUbiquitousItemDownloadingStatusCurrent NS_SWIFT_NAME(current);
+typedef NSString *NSURLUbiquitousSharedItemRole NS_TYPED_ENUM NS_SWIFT_NAME(URLUbiquitousSharedItemRole);
+extern NSURLUbiquitousSharedItemRole const NSURLUbiquitousSharedItemRoleOwner NS_SWIFT_NAME(owner);
+extern NSURLUbiquitousSharedItemRole const NSURLUbiquitousSharedItemRoleParticipant NS_SWIFT_NAME(participant);
+typedef NSString *NSURLUbiquitousSharedItemPermissions NS_TYPED_ENUM NS_SWIFT_NAME(URLUbiquitousSharedItemPermissions);
+extern NSURLUbiquitousSharedItemPermissions const NSURLUbiquitousSharedItemPermissionsReadOnly NS_SWIFT_NAME(readOnly);
+extern NSURLUbiquitousSharedItemPermissions const NSURLUbiquitousSharedItemPermissionsReadWrite NS_SWIFT_NAME(readWrite);
 
 NS_SWIFT_NAME(Host)
 @interface NSHost : NSObject
@@ -2695,6 +2820,21 @@ typedef NS_OPTIONS(NSUInteger, NSMatchingFlags) {
 - (NSString *)stringByReplacingMatchesInString:(NSString *)string options:(NSMatchingOptions)options range:(NSRange)range withTemplate:(NSString *)templ;
 - (NSUInteger)replaceMatchesInString:(NSMutableString *)string options:(NSMatchingOptions)options range:(NSRange)range withTemplate:(NSString *)templ;
 - (NSString *)replacementStringForResult:(NSTextCheckingResult *)result inString:(NSString *)string offset:(NSInteger)offset template:(NSString *)templ;
+@end
+/* Archiving (NSValueCoding.m). */
+@interface NSUUID (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSLocale (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSTimeZone (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSCalendar (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSDateComponents (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSRegularExpression (NSSecureCoding) <NSSecureCoding>
+@end
+@interface NSNotification (NSCoding) <NSCoding>
 @end
 
 @interface NSDataDetector : NSRegularExpression

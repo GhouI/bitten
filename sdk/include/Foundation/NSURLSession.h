@@ -143,6 +143,8 @@ NS_SWIFT_NAME(URLResponse)
 @property (nullable, readonly, copy) NSString *textEncodingName;
 @property (nullable, readonly, copy) NSString *suggestedFilename;
 @end
+@interface NSURLResponse (NSSecureCoding) <NSSecureCoding>
+@end
 
 NS_SWIFT_NAME(HTTPURLResponse)
 @interface NSHTTPURLResponse : NSURLResponse

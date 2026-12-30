@@ -30,6 +30,8 @@ struct statfs {
 #define MNT_RDONLY 0x00000001
 #define MNT_NOSUID 0x00000008
 #define MNT_LOCAL 0x00001000
+#define MNT_DONTBROWSE 0x00100000
+#define MNT_AUTOMOUNTED 0x00400000
 __BEGIN_DECLS
 int statfs(const char *, struct statfs *) __DARWIN_INODE64(statfs);
 int fstatfs(int, struct statfs *) __DARWIN_INODE64(fstatfs);
