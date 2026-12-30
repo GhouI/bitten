@@ -218,7 +218,7 @@ These are environment variables; in a container, pass them with `-e`.
 | `BITTEN_OPEN=COMMAND` | Is given the links and files that programs open |
 | `BITTEN_METAL=software` | Keeps Metal on the processor; `vulkan` or part of a device's name picks a device; `BITTEN_METAL_DEBUG=1` says what each lacks |
 | `BITTEN_DEBUG=1` or `2` | Loader diagnostics |
-| `BITTEN_CRASH_REPORT=stderr` | Prints a backtrace on a fatal error |
+| `BITTEN_CRASH_REPORT=stderr` | Prints crash reports instead of writing them to `~/Library/Logs/DiagnosticReports`; `0` turns them off |
 | `BITTEN_STUBS=zero` | For exploring only: a missing function returns 0 instead of stopping the program |
 | `BITTEN_INSECURE_TRUST=1` | **Unsafe:** accepts every certificate without checking it |
 
