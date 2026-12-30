@@ -41,6 +41,7 @@ FROM build AS test
 RUN apt-get update && apt-get install -y --no-install-recommends golang-go python3 ca-certificates fonts-dejavu-core \
     fonts-liberation libopenal1 libegl1 libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers vulkan-validationlayers spirv-tools \
     xvfb openbox x11-utils xdotool dbus gnome-keyring gcr \
+    libcups2t64 libsqlite3-0 libxml2 libxslt1.1 \
     && rm -rf /var/lib/apt/lists/*
 # the Go tests' go.mod wants Go 1.24, newer than Ubuntu 24.04's golang-go
 ENV GOTOOLCHAIN=go1.24.0
@@ -50,8 +51,8 @@ RUN make -j"$(nproc)" BUILD=/out check && make check-dmgx check-compat
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 zsh procps less ca-certificates libx11-6 libopenal1 \
-        # ICU, expat and libffi, which programs link as macOS system libraries
-        libicu76 libexpat1 libffi8 \
+        # what programs link as macOS system libraries (src/frameworks/hostlib)
+        libicu76 libexpat1 libffi8 libcups2t64 libedit2 libncursesw6 libsqlite3-0 libxml2 libxslt1.1 \
         # OpenGL: Mesa, which draws on the CPU where there is no GPU
         libegl1 libgl1-mesa-dri \
         # Vulkan, which Metal can draw through

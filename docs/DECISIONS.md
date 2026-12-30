@@ -260,7 +260,7 @@ processor, lavapipe, is enough for that. Its speed says nothing of a card's.
 `tests/metal/card.sh` checks and times a real card.
 
 ### Open source libraries macOS ships are the host's copy
-ICU, expat, ncurses with panel, libedit and CUPS are the same source on both
+ICU, expat, ncurses with panel, libedit, CUPS, libxml2, libxslt and SQLite are the same source on both
 systems, so a program's imports bind straight to the host's library
 (`src/frameworks/hostlib`). That is right only where the structures are the
 same too. Compared by their headers and by what programs do with them, these are not,
