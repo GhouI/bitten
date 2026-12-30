@@ -3,6 +3,8 @@
 #import <AppKit/AppKit.h>
 
 BOOL bn_is_application(NSURL *url); /* a bundle with a program in it */
+/* Whether a link alone may start it: it is in an Applications folder or in this program's own bundle. */
+BOOL bn_link_may_start(NSURL *app);
 NSArray<NSURL *> *bn_applications_with_identifier(NSString *identifier);
 NSURL *bn_application_named(NSString *name); /* a path, or a name with or without .app */
 NSArray<NSURL *> *bn_applications_for_type(NSString *type, uint32_t roles);

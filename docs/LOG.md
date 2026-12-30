@@ -9638,6 +9638,11 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - An application that already runs can't be told of new files, so another is started with
   them; a Mac would hand them to the first. There is no Finder, no desktop picture, no
   disk to eject and no default application to set: these answer nothing or an error.
+- A program sees every application of this user's that bitten runs, not only what it
+  started. Two that start each other unless the other runs would otherwise never have
+  stopped. Applications that answer each other's links end at the ninth in a row.
+- A link to an application starts it only from an Applications folder or the program's own
+  bundle (see `docs/DECISIONS.md`).
 - Several programs can use the browser page: one that finds port 7681 taken takes a
   free port and prints its address.
 - GIF files are read with every frame, and image views play them. Bitmaps take 1 to 16-bit,

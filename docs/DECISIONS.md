@@ -358,6 +358,22 @@ that is started gets the URLs meant for it in its environment, as no process her
 delivers Apple events to another. The Linux desktop's own programs are not
 listed, but for the opener that web and mail links go to.
 
+The running applications are this user's processes that this loader runs, whoever
+started them, read from `/proc`. A menu bar application and its login helper
+each start the other unless it runs, so one that saw only what it started itself
+would go on for ever. A link always starts a new process, so two applications that
+answer links with links have no such end: the ninth in a row is refused.
+
+### A link starts only installed applications
+
+`openURL:` with a file link to an application starts it only from an Applications
+folder or from the program's own bundle, going by where symbolic links lead. Any other is refused, and either way a line says so. Programs
+hand the links of documents and web pages to `openURL:`. On a Mac, Gatekeeper asks
+before a downloaded application first runs; nothing asks here, so one click could
+have run whatever lay in a downloads folder. The calls that name an application to
+start (`openApplicationAtURL:`, `launchApplication:` and the like) start it from anywhere,
+as there it is the program's own choice.
+
 ### Compressed sound is decoded by our own code
 `coreaudio/aac_decode.c` decodes AAC-LC, beside the encoder that was already
 here and from the same tables of the standard. FFmpeg's libraries on the host

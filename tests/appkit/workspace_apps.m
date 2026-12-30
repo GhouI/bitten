@@ -1,7 +1,8 @@
 // The applications a program can find: in the Applications folders, brought
 // along inside it, and the one it is inside of; what each opens; and starting
 // them for real, with their files and links. This program runs again as an
-// application of its own to receive what the first sends it.
+// application of its own to receive what the first sends it, and as two that
+// would start each other without end.
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <signal.h>
@@ -76,12 +77,78 @@ static NSDictionary *kind(NSArray *types, NSString *role, NSString *rank) {
     if (![[workspace URLForApplicationWithBundleIdentifier:@"test.bitten.child"] isEqual:me]) [_said addObject:@"not itself"];
     if (![[workspace fullPathForApplication:@"Around"].lastPathComponent isEqual:@"Around.app"]) [_said addObject:@"nothing around"];
     if (![(__bridge_transfer NSString *)LSCopyDefaultHandlerForURLScheme(CFSTR("bn-child")) isEqual:@"test.bitten.child"]) [_said addObject:@"no scheme"];
+    /* a link starts what it brought along, but not what it is inside of */
+    if (![workspace openURL:[me URLByAppendingPathComponent:@"Contents/Library/LoginItems/Inside.app"]]) [_said addObject:@"its own refused"];
+    if ([workspace openURL:me.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent])
+        [_said addObject:@"started from a link"];
     _asked = YES;
     if (![workspace openURL:[NSURL URLWithString:@"bn-child:again"]]) [_said addObject:@"refused"];
 }
 - (void)finish {
     [[_said componentsJoinedByString:@"\n"] writeToFile:@(getenv("BN_OUT")) atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     [NSApp terminate:nil];
+}
+@end
+
+/* ---- as one of two that start each other ---- */
+
+unsigned alarm(unsigned);
+enum { Most = 20, Seconds = 25 }; /* processes and time, whatever goes wrong: a failure must not fill the machine */
+static int lines(void) { return (int)[text(@(getenv("BN_LOG"))) componentsSeparatedByString:@"\n"].count - 1; }
+static void note(NSString *what) {
+    FILE *log = fopen(getenv("BN_LOG"), "a");
+    if (!log) exit(1);
+    fprintf(log, "%s\n", what.UTF8String);
+    fclose(log);
+}
+static void limit(void) {
+    alarm(Seconds);
+    if (!getenv("BN_LOG") || lines() >= Most) exit(1);
+}
+static BOOL noted(NSString *what) { return [text(@(getenv("BN_LOG"))) containsString:what]; }
+
+/* A menu bar application and its login helper: each starts the other unless it runs. */
+@interface Partner : NSObject <NSApplicationDelegate>
+@end
+@implementation Partner
+- (void)applicationDidFinishLaunching:(NSNotification *)n {
+    BOOL helper = [[NSBundle mainBundle].bundleIdentifier isEqual:@"test.bitten.helper"];
+    NSString *me = helper ? @"helper" : @"main", *other = helper ? @"test.bitten.main" : @"test.bitten.helper";
+    note([me stringByAppendingString:@" runs"]);
+    NSRunningApplication *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:other].firstObject;
+    NSURL *url = [workspace URLForApplicationWithBundleIdentifier:other];
+    if (!url) note(@"the other was not found");
+    if (!running) [workspace launchApplicationAtURL:url options:0 configuration:@{} error:NULL];
+    if (!helper) { /* until the helper has seen it */
+        waited(^{ return noted(@"helper sees"); });
+        exit(0);
+    }
+    /* the one that runs is what starting it again gives, and its end is told */
+    NSRunningApplication *again = [workspace launchApplicationAtURL:url options:0 configuration:@{} error:NULL];
+    __block BOOL told = NO;
+    [workspace.notificationCenter addObserverForName:NSWorkspaceDidTerminateApplicationNotification object:nil queue:nil usingBlock:^(NSNotification *end) {
+        told = told || [end.userInfo[NSWorkspaceApplicationKey] isEqual:running];
+    }];
+    BOOL right = running && running.processIdentifier == getppid() && !running.terminated && running.launchDate.timeIntervalSinceNow < 0 && [again isEqual:running];
+    note(right ? @"helper sees main" : @"helper sees something else");
+    note(waited(^{ return told; }) && running.terminated ? @"main ended" : @"main's end was not told");
+    exit(0);
+}
+@end
+
+/* Two that answer each other's links with a link. */
+@interface Echo : NSObject <NSApplicationDelegate>
+@end
+@implementation Echo
+- (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls {
+    note(urls[0].scheme);
+    NSString *other = [urls[0].scheme isEqual:@"bn-ping"] ? @"bn-pong:x" : @"bn-ping:x";
+    NSError *error = nil;
+    if (![workspace openURL:[NSURL URLWithString:other] options:0 configuration:@{} error:&error]) note(error ? @"refused" : @"no error");
+}
+- (void)applicationDidFinishLaunching:(NSNotification *)n {
+    waited(^{ return (BOOL)(noted(@"refused") || noted(@"no error")); });
+    exit(0);
 }
 @end
 
@@ -141,6 +208,12 @@ static void test_finding(void) {
     SAME((__bridge_transfer id)said, @"note.txt");
 }
 
+/* How many of this test's run: there may be others on the machine. */
+static NSUInteger ours(void) {
+    NSUInteger n = 0;
+    for (NSRunningApplication *app in workspace.runningApplications) n += [app.bundleURL.path hasPrefix:folder];
+    return n;
+}
 static void test_starting(void) {
     NSString *out = [folder stringByAppendingPathComponent:@"out"];
     NSURL *app = application([folder stringByAppendingPathComponent:@"Slow.app"], @{@"CFBundleIdentifier" : @"test.bitten.slow", @"CFBundleName" : @"Slow One"},
@@ -161,19 +234,19 @@ static void test_starting(void) {
     SAME(running.bundleIdentifier, @"test.bitten.slow");
     SAME(running.localizedName, @"Slow One");
     SAME(running.bundleURL, app);
-    CHECK(!running.terminated && running.launchDate && !running.active && workspace.runningApplications.count == 2);
+    CHECK(!running.terminated && running.launchDate && !running.active && ours() == 1);
     SAME([NSRunningApplication runningApplicationsWithBundleIdentifier:@"test.bitten.slow"], @[ running ]);
     SAME([NSRunningApplication runningApplicationWithProcessIdentifier:running.processIdentifier], running);
     SAME([NSRunningApplication runningApplicationWithProcessIdentifier:1], nil);
-    CHECK(workspace.launchedApplications.count == 2 && [workspace.activeApplication[@"NSApplicationProcessIdentifier"] intValue] == getpid());
+    CHECK(workspace.launchedApplications.count >= 2 && [workspace.activeApplication[@"NSApplicationProcessIdentifier"] intValue] == getpid());
 
     /* asked for again, it is the same one; or another when that is asked for */
-    CHECK([workspace launchApplication:app.path] && workspace.runningApplications.count == 2);
+    CHECK([workspace launchApplication:app.path] && ours() == 1);
     NSError *error = nil;
     NSRunningApplication *second = [workspace launchApplicationAtURL:app options:NSWorkspaceLaunchNewInstance configuration:@{} error:&error];
-    CHECK(second && !error && ![second isEqual:running] && workspace.runningApplications.count == 3);
+    CHECK(second && !error && ![second isEqual:running] && ours() == 2);
     CHECK([running terminate] && [second forceTerminate]);
-    CHECK(waited(^{ return (BOOL)(running.terminated && second.terminated); }) && workspace.runningApplications.count == 1);
+    CHECK(waited(^{ return (BOOL)(running.terminated && second.terminated); }) && ours() == 0);
     CHECK(![running terminate]);
     NSArray *will = @[ NSWorkspaceWillLaunchApplicationNotification, @"test.bitten.slow" ], *did = @[ NSWorkspaceDidLaunchApplicationNotification, @"test.bitten.slow" ];
     NSArray *ended = @[ NSWorkspaceDidTerminateApplicationNotification, @"test.bitten.slow" ];
@@ -188,16 +261,54 @@ static void test_starting(void) {
     [workspace openApplicationAtURL:gone configuration:how completionHandler:^(NSRunningApplication *made, NSError *e) { told = made ? nil : e; }];
     CHECK(waited(^{ return (BOOL)(told != nil); }));
     CHECK(LSOpenCFURLRef((__bridge CFURLRef)gone, NULL) == NotFound);
+
+    /* a link starts what is in an Applications folder, and not what is elsewhere, whatever its path looks like */
+    NSString *own = [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"], *alias = [own stringByAppendingPathComponent:@"Alias.app"];
+    CHECK([files removeItemAtPath:out error:NULL] && [files createSymbolicLinkAtPath:alias withDestinationPath:app.path error:NULL]);
+    NSString *around = [NSString stringWithFormat:@"file://%@/../Slow.app", own];
+    for (NSURL *url in @[ app, [NSURL fileURLWithPath:alias], [NSURL URLWithString:around] ]) {
+        error = nil;
+        CHECK(![workspace openURL:url] && ![workspace openURL:url options:0 configuration:@{} error:&error] && error);
+        CHECK(LSOpenCFURLRef((__bridge CFURLRef)url, NULL) == NotFound && ![workspace openFile:url.path]);
+    }
+    CHECK(ours() == 0 && ![files fileExistsAtPath:out] && [files removeItemAtPath:alias error:NULL]);
+    CHECK([workspace openURL:[NSURL fileURLWithPath:[own stringByAppendingPathComponent:@"Bn Reader.app"]]]);
+}
+
+/* A copy of this program as an application. */
+static NSURL *itself(NSString *path, NSDictionary *more) {
+    NSURL *app = application(path, more, @"");
+    NSString *run = [path stringByAppendingPathComponent:@"Contents/MacOS/run"];
+    CHECK([files removeItemAtPath:run error:NULL] && [files copyItemAtPath:[NSBundle mainBundle].executablePath toPath:run error:NULL]);
+    return app;
+}
+static void test_each_other(void) {
+    NSString *own = [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"], *log = [folder stringByAppendingPathComponent:@"log"];
+    setenv("BN_LOG", log.fileSystemRepresentation, 1);
+    NSURL *main = itself([own stringByAppendingPathComponent:@"Bn Main.app"], @{@"CFBundleIdentifier" : @"test.bitten.main"});
+    itself([main.path stringByAppendingPathComponent:@"Contents/Library/LoginItems/Helper.app"], @{@"CFBundleIdentifier" : @"test.bitten.helper", @"LSUIElement" : @YES});
+    CHECK([@"" writeToFile:log atomically:YES encoding:NSUTF8StringEncoding error:NULL] && [workspace launchApplication:main.path]);
+    waited(^{ return (BOOL)(noted(@"main ended") || noted(@"not told") || lines() >= Most); });
+    SAME(text(log), @"main runs\nhelper runs\nhelper sees main\nmain ended\n");
+
+    for (NSString *name in @[ @"ping", @"pong" ])
+        itself([own stringByAppendingFormat:@"/Bn %@.app", name], @{
+            @"CFBundleIdentifier" : [@"test.bitten." stringByAppendingString:name],
+            @"CFBundleURLTypes" : @[ @{@"CFBundleURLSchemes" : @[ [@"bn-" stringByAppendingString:name] ]} ],
+        });
+    CHECK([@"" writeToFile:log atomically:YES encoding:NSUTF8StringEncoding error:NULL] && [workspace openURL:[NSURL URLWithString:@"bn-ping:x"]]);
+    waited(^{ return (BOOL)(noted(@"refused") || noted(@"no error") || lines() >= Most); });
+    NSString *turn = @"bn-ping\nbn-pong\n";
+    SAME(text(log), ([NSString stringWithFormat:@"%@%@%@%@refused\n", turn, turn, turn, turn]));
+    CHECK(waited(^{ return (BOOL)(ours() == 0); }));
 }
 
 static void test_sending(void) {
     NSString *out = [folder stringByAppendingPathComponent:@"child"], *around = [folder stringByAppendingPathComponent:@"Around.app"];
     application(around, @{@"CFBundleIdentifier" : @"test.bitten.around"}, @"exit 0\n");
     NSString *path = [around stringByAppendingPathComponent:@"Contents/Library/LoginItems/Child.app"];
-    NSURL *app = application(path, @{@"CFBundleIdentifier" : @"test.bitten.child", @"CFBundleURLTypes" : @[ @{@"CFBundleURLSchemes" : @[ @"bn-child" ]} ]}, @"");
+    NSURL *app = itself(path, @{@"CFBundleIdentifier" : @"test.bitten.child", @"CFBundleURLTypes" : @[ @{@"CFBundleURLSchemes" : @[ @"bn-child" ]} ]});
     application([path stringByAppendingPathComponent:@"Contents/Library/LoginItems/Inside.app"], @{@"CFBundleIdentifier" : @"test.bitten.inside"}, @"exit 0\n");
-    NSString *run = [path stringByAppendingPathComponent:@"Contents/MacOS/run"];
-    CHECK([files removeItemAtPath:run error:NULL] && [files copyItemAtPath:[NSBundle mainBundle].executablePath toPath:run error:NULL]);
     setenv("BN_OUT", out.fileSystemRepresentation, 1);
     NSURL *note = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:@"note.txt"]], *link = [NSURL URLWithString:@"bn-child:first?a=b%20c"];
     NSString *want = @"launch bn-child:first?a=b%20c\nlaunch note.txt\nlater bn-child:again";
@@ -258,8 +369,11 @@ int main(void) {
         files = [NSFileManager defaultManager];
         workspace = [NSWorkspace sharedWorkspace];
         [NSApplication sharedApplication];
-        if ([[NSBundle mainBundle].bundleIdentifier isEqual:@"test.bitten.child"]) {
-            Child *child = [Child new];
+        Class role = @{@"test.bitten.child" : [Child class], @"test.bitten.main" : [Partner class], @"test.bitten.helper" : [Partner class],
+                       @"test.bitten.ping" : [Echo class], @"test.bitten.pong" : [Echo class]}[[NSBundle mainBundle].bundleIdentifier ?: @""];
+        if (role) {
+            if (role != [Child class]) limit();
+            id<NSApplicationDelegate> child = [role new];
             NSApp.delegate = child;
             [NSApp run];
             return 0;
@@ -272,6 +386,7 @@ int main(void) {
         test_finding();
         test_starting();
         test_sending();
+        test_each_other();
         test_files();
         [files removeItemAtPath:folder error:NULL];
         puts("workspace apps ok");

@@ -1,10 +1,14 @@
 /* The applications a program can find and start, and NSRunningApplication.
  * There is no database of them: they are those a program brings with it, the
  * ones it is inside of itself, and those in the Applications folders, read
- * when asked for. This program knows
- * itself and those it has started; URLs for a new one go in its environment. */
+ * when asked for. Those that run are this one, those it has started, and this
+ * user's other processes that this loader runs. URLs for a new one go in its
+ * environment. */
+#include <limits.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -26,6 +30,20 @@ BOOL bn_is_application(NSURL *url) {
     NSURL *program = [NSBundle bundleWithURL:url].executableURL;
     return program && access(program.fileSystemRepresentation, X_OK) == 0;
 }
+static NSArray<NSString *> *applications_folders(void) {
+    return @[ @"/Applications", @"/Applications/Utilities", [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"],
+              @"/System/Applications", @"/System/Applications/Utilities" ];
+}
+BOOL bn_link_may_start(NSURL *app) {
+    char real[PATH_MAX], within[PATH_MAX];
+    if (!realpath(app.fileSystemRepresentation, real)) return NO;
+    for (NSString *folder in [applications_folders() arrayByAddingObject:own().path.length && bn_is_application(own()) ? own().path : @"/Applications"]) {
+        if (!realpath(folder.fileSystemRepresentation, within)) continue;
+        size_t n = strlen(within);
+        if (!strncmp(real, within, n) && (real[n] == '/' || !real[n])) return YES;
+    }
+    return NO;
+}
 static NSArray<NSURL *> *applications(void) {
     NSMutableArray<NSURL *> *all = [NSMutableArray array];
     NSString *me = own().path;
@@ -35,8 +53,7 @@ static NSArray<NSURL *> *applications(void) {
     NSMutableArray<NSString *> *folders = [NSMutableArray array];
     for (NSString *within in @[ @"Contents/Library/LoginItems", @"Contents/Helpers", @"Contents/Applications", @"Contents/Resources", @"Contents/MacOS" ])
         [folders addObject:[me stringByAppendingPathComponent:within]];
-    [folders addObjectsFromArray:@[ @"/Applications", @"/Applications/Utilities", [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"],
-                                    @"/System/Applications", @"/System/Applications/Utilities" ]];
+    [folders addObjectsFromArray:applications_folders()];
     for (NSString *folder in folders)
         for (NSString *name in [[[NSFileManager defaultManager] contentsOfDirectoryAtPath:folder error:NULL] sortedArrayUsingSelector:@selector(compare:)]) {
             NSURL *url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:name]];
@@ -140,12 +157,28 @@ BOOL bn_application_opens(NSURL *app, NSURL *url, uint32_t roles) {
 
 /* ---- those that run ---- */
 
+/* <libproc.h> */
+enum { PROC_UID_ONLY = 4, PROC_PIDTBSDINFO = 3 };
+struct proc_bsdinfo {
+    uint32_t pbi_flags, pbi_status, pbi_xstatus, pbi_pid, pbi_ppid, pbi_uid, pbi_gid, pbi_ruid, pbi_rgid, pbi_svuid, pbi_svgid, rfu_1;
+    char pbi_comm[16], pbi_name[32];
+    uint32_t pbi_nfiles, pbi_pgid, pbi_pjobc, e_tdev, e_tpgid;
+    int32_t pbi_nice;
+    uint64_t pbi_start_tvsec, pbi_start_tvusec;
+};
+int proc_listpids(uint32_t type, uint32_t which, void *buffer, int size), proc_pidpath(int pid, void *buffer, uint32_t size);
+int proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int size);
+
 @interface NSRunningApplication ()
++ (instancetype)_bn_applicationAt:(NSURL *)url;
+- (void)_bn_watch:(pid_t)pid;
 - (void)_bn_ended;
 @end
 @implementation NSRunningApplication {
     pid_t _pid;
-    NSURL *_url;   /* of one this program started */
+    NSURL *_url;   /* of any but this program */
+    NSString *_program; /* of one that something else started */
+    dispatch_source_t _end;
     NSTask *_task;
     NSDate *_launched;
     BOOL _ended;
@@ -156,8 +189,63 @@ static NSMutableArray<NSRunningApplication *> *started(void) {
     dispatch_once(&once, ^{ all = [NSMutableArray array]; });
     return all;
 }
+/* What the process runs, a Mac program's own path when this loader runs it. */
+static NSString *program_of(pid_t pid) {
+    char path[4096]; /* PROC_PIDPATHINFO_MAXSIZE */
+    return proc_pidpath(pid, path, sizeof path) > 0 ? [NSString stringWithUTF8String:path] : nil;
+}
+/* The application a program is the main one of. */
+static NSURL *application_of(NSString *program) {
+    NSString *folder = program.stringByDeletingLastPathComponent, *contents = folder.stringByDeletingLastPathComponent;
+    if (![folder.lastPathComponent isEqualToString:@"MacOS"] || ![contents.lastPathComponent isEqualToString:@"Contents"]) return nil;
+    NSURL *app = [NSURL fileURLWithPath:contents.stringByDeletingLastPathComponent];
+    return bn_is_application(app) && same_file([NSBundle bundleWithURL:app].executableURL, [NSURL fileURLWithPath:program]) ? app : nil;
+}
+/* This user's others, whoever started them, by process number. A process that
+ * its own program started is a part of that one: it may not even be an
+ * application yet, between fork and exec. */
+static NSArray<NSRunningApplication *> *others(NSArray<NSRunningApplication *> *known) {
+    static NSMutableDictionary<NSNumber *, NSRunningApplication *> *seen;
+    if (!seen) seen = [NSMutableDictionary dictionary];
+    NSMutableDictionary *now = [NSMutableDictionary dictionary];
+    NSSet *listed = [NSSet setWithArray:[known valueForKey:@"processIdentifier"]];
+    NSMutableData *pids = [NSMutableData dataWithLength:(NSUInteger)MAX(proc_listpids(PROC_UID_ONLY, geteuid(), NULL, 0), 0) + 256];
+    int count = proc_listpids(PROC_UID_ONLY, geteuid(), pids.mutableBytes, (int)pids.length) / (int)sizeof(pid_t);
+    for (int i = 0; i < count; i++) {
+        pid_t pid = ((const pid_t *)pids.bytes)[i];
+        NSString *program = [listed containsObject:@(pid)] ? nil : program_of(pid);
+        NSURL *app = program ? application_of(program) : nil;
+        struct proc_bsdinfo info;
+        if (!app || proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof info) != sizeof info || [program_of((pid_t)info.pbi_ppid) isEqualToString:program]) continue;
+        NSRunningApplication *one = seen[@(pid)];
+        if (!one || ![one->_program isEqualToString:program]) {
+            one = [NSRunningApplication _bn_applicationAt:app];
+            one->_program = program;
+            one->_launched = [NSDate dateWithTimeIntervalSince1970:(double)info.pbi_start_tvsec + (double)info.pbi_start_tvusec / 1e6];
+            [one _bn_watch:pid];
+        }
+        now[@(pid)] = one;
+    }
+    for (NSNumber *pid in seen) {
+        NSRunningApplication *gone = seen[pid];
+        if (now[pid] != gone) dispatch_async(dispatch_get_main_queue(), ^{ [gone _bn_ended]; });
+    }
+    seen = now;
+    return [now.allValues sortedArrayUsingComparator:^(NSRunningApplication *a, NSRunningApplication *b) { return [a->_launched compare:b->_launched]; }];
+}
 NSArray<NSRunningApplication *> *bn_running_applications(void) {
-    @synchronized(started()) { return [@[ [NSRunningApplication currentApplication] ] arrayByAddingObjectsFromArray:started()]; }
+    @synchronized(started()) {
+        NSArray *known = [@[ [NSRunningApplication currentApplication] ] arrayByAddingObjectsFromArray:started()];
+        return [known arrayByAddingObjectsFromArray:others(known)];
+    }
+}
+- (void)_bn_watch:(pid_t)pid {
+    _pid = pid;
+    __weak NSRunningApplication *app = self;
+    _end = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pid, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
+    if (!_end) return;
+    dispatch_source_set_event_handler(_end, ^{ [app _bn_ended]; });
+    dispatch_resume(_end);
 }
 + (instancetype)currentApplication {
     static NSRunningApplication *current;
@@ -197,7 +285,7 @@ NSArray<NSRunningApplication *> *bn_running_applications(void) {
 - (NSImage *)icon { return self.bundleURL.path ? [[NSWorkspace sharedWorkspace] iconForFile:self.bundleURL.path] : nil; }
 - (BOOL)isActive { return !_url && [NSApp isActive]; }
 - (BOOL)isHidden { return !_url && [NSApp isHidden]; }
-- (BOOL)isTerminated { return _ended; }
+- (BOOL)isTerminated { return _ended || (_program && ![program_of(_pid) isEqualToString:_program]); }
 - (BOOL)isFinishedLaunching { return YES; }
 - (BOOL)ownsMenuBar { return !_url; }
 - (NSApplicationActivationPolicy)activationPolicy {
@@ -226,12 +314,12 @@ NSArray<NSRunningApplication *> *bn_running_applications(void) {
     return YES;
 }
 - (BOOL)terminate {
-    if (_url) return !_ended && kill(_pid, SIGTERM) == 0;
+    if (_url) return !self.terminated && kill(_pid, SIGTERM) == 0;
     [NSApp terminate:nil];
     return YES;
 }
 - (BOOL)forceTerminate {
-    if (_url) return !_ended && kill(_pid, SIGKILL) == 0;
+    if (_url) return !self.terminated && kill(_pid, SIGKILL) == 0;
     exit(0);
 }
 
@@ -253,6 +341,8 @@ NSArray<NSRunningApplication *> *bn_running_applications(void) {
     [workspace didChangeValueForKey:@"runningApplications"];
     [self _bn_post:NSWorkspaceDidTerminateApplicationNotification];
     _task = nil;
+    if (_end) dispatch_source_cancel(_end);
+    _end = nil;
 }
 /* A new one, not in the list until it runs. */
 + (instancetype)_bn_applicationAt:(NSURL *)url {
@@ -304,6 +394,7 @@ void bn_receive_urls(NSArray<NSURL *> *urls) {
     [manager _bn_dispatchEvent:event];
 }
 #define LAUNCH_URLS "BITTEN_LAUNCH_URLS"
+#define LAUNCH_LINKS "BITTEN_LAUNCH_LINKS"
 NSArray<NSURL *> *bn_launch_urls(void) {
     const char *given = getenv(LAUNCH_URLS);
     NSMutableArray *urls = [NSMutableArray array];
@@ -329,13 +420,24 @@ NSRunningApplication *bn_launch(NSURL *app, NSArray<NSURL *> *urls, NSWorkspaceO
                                      userInfo:app ? @{NSURLErrorKey : app} : nil];
         return nil;
     }
-    /* What runs already cannot be told of URLs from here: another takes them. */
+    /* What runs already cannot be told of URLs from here: another takes them.
+     * So two that send each other links would never end, but for a limit. */
+    enum { LinksInARow = 8 };
+    int links = MAX(atoi(getenv(LAUNCH_LINKS) ?: "0"), 0) + (urls.count != 0);
+    if (urls.count && links > LinksInARow) {
+        fprintf(stderr, "bitten: not opened, as %d programs in a row were started to open something for the last: %s\n", LinksInARow, urls[0].absoluteString.UTF8String);
+        if (error)
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnknownError
+                                     userInfo:@{NSURLErrorKey : urls[0], NSLocalizedDescriptionKey : @"Too many applications opened one another."}];
+        return nil;
+    }
     if (!how.createsNewApplicationInstance && !urls.count)
         for (NSRunningApplication *running in bn_running_applications())
             if (!running.terminated && same_file(running.bundleURL, app)) return running;
     NSMutableDictionary *environment = [NSProcessInfo.processInfo.environment mutableCopy];
     [environment addEntriesFromDictionary:how.environment ?: @{}];
     environment[@LAUNCH_URLS] = urls.count ? [[urls valueForKey:@"absoluteString"] componentsJoinedByString:@"\n"] : nil;
+    environment[@LAUNCH_LINKS] = links ? @(links).stringValue : nil;
     NSRunningApplication *made = [NSRunningApplication _bn_applicationAt:app];
     return [made _bn_startWithArguments:how.arguments environment:environment error:error] ? made : nil;
 }

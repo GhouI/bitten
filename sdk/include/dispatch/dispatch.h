@@ -81,6 +81,9 @@ extern const struct dispatch_source_type_s _dispatch_source_type_write;
 #define DISPATCH_SOURCE_TYPE_WRITE (&_dispatch_source_type_write)
 extern const struct dispatch_source_type_s _dispatch_source_type_vnode;
 #define DISPATCH_SOURCE_TYPE_VNODE (&_dispatch_source_type_vnode)
+extern const struct dispatch_source_type_s _dispatch_source_type_proc;
+#define DISPATCH_SOURCE_TYPE_PROC (&_dispatch_source_type_proc)
+#define DISPATCH_PROC_EXIT 0x80000000U
 #define DISPATCH_VNODE_WRITE 0x2
 dispatch_source_t dispatch_source_create(dispatch_source_type_t type, uintptr_t handle, unsigned long mask,
                                          dispatch_queue_t queue);

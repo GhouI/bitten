@@ -95,7 +95,13 @@ static NSError *not_opened(NSURL *url) {
  * when it is no Mac program. A web link nothing opens is still shown to whoever
  * reads stderr, which is all a machine without a desktop has. */
 static NSRunningApplication *open_url(NSURL *url, NSString *what, NSWorkspaceOpenConfiguration *how, NSError **error) {
-    if (bn_is_application(url)) return bn_launch(url, nil, how, error);
+    if (bn_is_application(url)) {
+        BOOL may = bn_link_may_start(url);
+        fprintf(stderr, may ? "bitten: open %s\n" : "bitten: not opened, as a link starts only what is in an Applications folder or in this program: %s\n", what.UTF8String);
+        if (may) return bn_launch(url, nil, how, error);
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadNoPermissionError userInfo:@{NSURLErrorKey : url}];
+        return nil;
+    }
     if (!url || (url.isFileURL && ![[NSFileManager defaultManager] fileExistsAtPath:url.path])) {
         if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:url ? @{NSURLErrorKey : url} : nil];
         return nil;
