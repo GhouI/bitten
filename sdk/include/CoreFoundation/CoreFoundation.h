@@ -32,6 +32,9 @@ static inline CFRange CFRangeMake(CFIndex loc, CFIndex len) {
 }
 
 typedef const void *CFTypeRef;
+#ifndef CFSTR
+#define CFSTR(text) ((CFStringRef)__builtin___CFStringMakeConstantString("" text ""))
+#endif
 typedef const struct CF_BRIDGED(id) __CFAllocator *CFAllocatorRef;
 typedef const struct CF_BRIDGED(NSString) __CFString *CFStringRef;
 typedef struct CF_BRIDGED_MUTABLE(NSMutableString) __CFString *CFMutableStringRef;
@@ -132,6 +135,7 @@ typedef enum {
 } CFNumberType;
 
 extern const CFAllocatorRef kCFAllocatorDefault;
+extern const CFAllocatorRef kCFAllocatorSystemDefault;
 extern const CFAllocatorRef kCFAllocatorMalloc;
 extern const CFAllocatorRef kCFAllocatorNull;
 extern const CFBooleanRef kCFBooleanTrue, kCFBooleanFalse;

@@ -727,6 +727,11 @@ __attribute__((swift_bridge("Swift.Set")))
 @end
 
 @interface NSCharacterSet : NSObject <NSCopying, NSMutableCopying>
++ (NSCharacterSet *)characterSetWithBitmapRepresentation:(NSData *)data;
++ (nullable NSCharacterSet *)characterSetWithContentsOfFile:(NSString *)fName;
+@property (readonly, copy) NSData *bitmapRepresentation;
+- (BOOL)hasMemberInPlane:(uint8_t)thePlane;
+- (BOOL)isSupersetOfSet:(NSCharacterSet *)theOtherSet;
 @property (class, readonly, copy) NSCharacterSet *whitespaceCharacterSet NS_SWIFT_NAME(whitespaces);
 @property (class, readonly, copy) NSCharacterSet *whitespaceAndNewlineCharacterSet NS_SWIFT_NAME(whitespacesAndNewlines);
 @property (class, readonly, copy) NSCharacterSet *newlineCharacterSet NS_SWIFT_NAME(newlines);
@@ -1141,6 +1146,9 @@ NS_SWIFT_NAME(Bundle)
 @property (nullable, readonly, copy) NSString *privateFrameworksPath;
 @property (nullable, readonly, copy) NSURL *privateFrameworksURL;
 @property (nullable, readonly, copy) NSString *sharedFrameworksPath;
+@property (nullable, readonly, copy) NSURL *sharedFrameworksURL;
+@property (nullable, readonly, copy) NSString *sharedSupportPath;
+@property (nullable, readonly, copy) NSURL *sharedSupportURL;
 @property (nullable, readonly, copy) NSString *builtInPlugInsPath;
 @property (nullable, readonly, copy) NSURL *builtInPlugInsURL;
 @property (nullable, readonly, copy) NSURL *appStoreReceiptURL;
@@ -1176,6 +1184,10 @@ NS_SWIFT_NAME(Bundle)
 - (nullable NSArray<NSURL *> *)URLsForResourcesWithExtension:(nullable NSString *)ext subdirectory:(nullable NSString *)subpath localization:(nullable NSString *)localizationName
     NS_SWIFT_NAME(urls(forResourcesWithExtension:subdirectory:localization:));
 - (NSString *)localizedStringForKey:(NSString *)key value:(nullable NSString *)value table:(nullable NSString *)tableName;
++ (nullable NSString *)pathForResource:(nullable NSString *)name ofType:(nullable NSString *)ext inDirectory:(NSString *)bundlePath;
++ (NSArray<NSString *> *)pathsForResourcesOfType:(nullable NSString *)ext inDirectory:(NSString *)bundlePath;
++ (nullable NSURL *)URLForResource:(nullable NSString *)name withExtension:(nullable NSString *)ext subdirectory:(nullable NSString *)subpath inBundleWithURL:(NSURL *)bundleURL;
++ (nullable NSArray<NSURL *> *)URLsForResourcesWithExtension:(nullable NSString *)ext subdirectory:(nullable NSString *)subpath inBundleWithURL:(NSURL *)bundleURL;
 @end
 #define NSLocalizedString(key, comment) [NSBundle.mainBundle localizedStringForKey:(key) value:@"" table:nil]
 
@@ -1681,6 +1693,8 @@ typedef struct {
 @property (class, readonly) BOOL supportsSecureCoding;
 @end
 
+@interface NSCharacterSet (Coding) <NSSecureCoding>
+@end
 @interface NSAttributedString (Coding) <NSSecureCoding>
 @end
 
@@ -2239,6 +2253,12 @@ __attribute__((swift_bridge("Foundation.TimeZone")))
 @property (readonly, getter=isDaylightSavingTime) BOOL daylightSavingTime;
 @property (readonly) NSTimeInterval daylightSavingTimeOffset;
 @property (nullable, readonly, copy) NSDate *nextDaylightSavingTimeTransition;
++ (nullable instancetype)timeZoneWithName:(NSString *)tzName data:(nullable NSData *)aData;
+- (nullable instancetype)initWithName:(NSString *)tzName data:(nullable NSData *)aData;
+@property (readonly, copy) NSData *data;
+@property (class, copy) NSDictionary<NSString *, NSString *> *abbreviationDictionary;
+@property (class, readonly, copy) NSString *timeZoneDataVersion;
+- (BOOL)isEqualToTimeZone:(NSTimeZone *)aTimeZone;
 @end
 
 NS_SWIFT_NAME(Formatter)
@@ -2329,19 +2349,29 @@ typedef NS_OPTIONS(NSUInteger, NSCalendarUnit) {
     NSCalendarUnitDay = 1UL << 4, NSCalendarUnitHour = 1UL << 5, NSCalendarUnitMinute = 1UL << 6,
     NSCalendarUnitSecond = 1UL << 7, NSCalendarUnitWeekday = 1UL << 9, NSCalendarUnitWeekdayOrdinal = 1UL << 10,
     NSCalendarUnitQuarter = 1UL << 11, NSCalendarUnitWeekOfMonth = 1UL << 12, NSCalendarUnitWeekOfYear = 1UL << 13,
-    NSCalendarUnitYearForWeekOfYear = 1UL << 14, NSCalendarUnitNanosecond = 1UL << 15,
+    NSCalendarUnitYearForWeekOfYear = 1UL << 14, NSCalendarUnitNanosecond = 1UL << 15, NSCalendarUnitDayOfYear = 1UL << 16,
     NSCalendarUnitCalendar = 1UL << 20, NSCalendarUnitTimeZone = 1UL << 21,
 };
 
+enum : NSInteger { NSDateComponentUndefined = NSIntegerMax, NSUndefinedDateComponent = NSDateComponentUndefined };
+typedef NS_OPTIONS(NSUInteger, NSCalendarOptions) {
+    NSCalendarWrapComponents = 1UL << 0, NSCalendarMatchStrictly = 1UL << 1, NSCalendarSearchBackwards = 1UL << 2,
+    NSCalendarMatchPreviousTimePreservingSmallerUnits = 1UL << 8, NSCalendarMatchNextTimePreservingSmallerUnits = 1UL << 9,
+    NSCalendarMatchNextTime = 1UL << 10, NSCalendarMatchFirst = 1UL << 12, NSCalendarMatchLast = 1UL << 13,
+};
+
+@class NSCalendar;
 @interface NSDateComponents : NSObject <NSCopying>
 @property (nullable, copy) NSCalendar *calendar;
 @property (nullable, copy) NSTimeZone *timeZone;
 @property NSInteger era, year, month, day, hour, minute, second, nanosecond;
-@property NSInteger weekday, weekdayOrdinal, quarter, weekOfMonth, weekOfYear, yearForWeekOfYear;
+@property NSInteger weekday, weekdayOrdinal, quarter, weekOfMonth, weekOfYear, yearForWeekOfYear, dayOfYear;
 @property BOOL leapMonth;
 @property (nullable, readonly, copy) NSDate *date;
 - (NSInteger)valueForComponent:(NSCalendarUnit)unit;
 - (void)setValue:(NSInteger)value forComponent:(NSCalendarUnit)unit;
+@property (readonly, getter=isValidDate) BOOL validDate;
+- (BOOL)isValidDateInCalendar:(NSCalendar *)calendar;
 @end
 
 @interface NSCalendar : NSObject <NSCopying>
@@ -2358,11 +2388,42 @@ typedef NS_OPTIONS(NSUInteger, NSCalendarUnit) {
 - (NSInteger)component:(NSCalendarUnit)unit fromDate:(NSDate *)date;
 - (NSUInteger)ordinalityOfUnit:(NSCalendarUnit)smaller inUnit:(NSCalendarUnit)larger forDate:(NSDate *)date;
 - (nullable NSDate *)dateFromComponents:(NSDateComponents *)comps;
-- (NSDateComponents *)components:(NSCalendarUnit)unitFlags fromDate:(NSDate *)startDate toDate:(NSDate *)endDate options:(NSUInteger)opts;
-- (nullable NSDate *)dateByAddingComponents:(NSDateComponents *)comps toDate:(NSDate *)date options:(NSUInteger)opts;
+- (NSDateComponents *)components:(NSCalendarUnit)unitFlags fromDate:(NSDate *)startDate toDate:(NSDate *)endDate options:(NSCalendarOptions)opts;
+- (nullable NSDate *)dateByAddingComponents:(NSDateComponents *)comps toDate:(NSDate *)date options:(NSCalendarOptions)opts;
 - (NSDate *)startOfDayForDate:(NSDate *)date;
 - (BOOL)isDate:(NSDate *)date1 inSameDayAsDate:(NSDate *)date2;
 - (BOOL)isDateInToday:(NSDate *)date;
+- (BOOL)isDateInYesterday:(NSDate *)date;
+- (BOOL)isDateInTomorrow:(NSDate *)date;
+- (BOOL)isDateInWeekend:(NSDate *)date;
+- (BOOL)isDate:(NSDate *)date1 equalToDate:(NSDate *)date2 toUnitGranularity:(NSCalendarUnit)unit;
+- (NSComparisonResult)compareDate:(NSDate *)date1 toDate:(NSDate *)date2 toUnitGranularity:(NSCalendarUnit)unit;
+- (BOOL)date:(NSDate *)date matchesComponents:(NSDateComponents *)components;
+- (NSRange)minimumRangeOfUnit:(NSCalendarUnit)unit;
+- (NSRange)maximumRangeOfUnit:(NSCalendarUnit)unit;
+- (NSRange)rangeOfUnit:(NSCalendarUnit)smaller inUnit:(NSCalendarUnit)larger forDate:(NSDate *)date;
+- (BOOL)rangeOfUnit:(NSCalendarUnit)unit startDate:(NSDate *_Nullable *_Nullable)datep interval:(nullable NSTimeInterval *)tip forDate:(NSDate *)date;
+- (NSDateComponents *)components:(NSCalendarUnit)unitFlags fromDateComponents:(NSDateComponents *)startingDateComp toDateComponents:(NSDateComponents *)resultDateComp options:(NSCalendarOptions)options;
+- (NSDateComponents *)componentsInTimeZone:(NSTimeZone *)timezone fromDate:(NSDate *)date;
+- (nullable NSDate *)dateByAddingUnit:(NSCalendarUnit)unit value:(NSInteger)value toDate:(NSDate *)date options:(NSCalendarOptions)options;
+- (nullable NSDate *)dateBySettingUnit:(NSCalendarUnit)unit value:(NSInteger)v ofDate:(NSDate *)date options:(NSCalendarOptions)opts;
+- (nullable NSDate *)dateBySettingHour:(NSInteger)h minute:(NSInteger)m second:(NSInteger)s ofDate:(NSDate *)date options:(NSCalendarOptions)opts;
+- (nullable NSDate *)dateWithEra:(NSInteger)eraValue year:(NSInteger)yearValue month:(NSInteger)monthValue day:(NSInteger)dayValue hour:(NSInteger)hourValue minute:(NSInteger)minuteValue second:(NSInteger)secondValue nanosecond:(NSInteger)nanosecondValue;
+- (nullable NSDate *)dateWithEra:(NSInteger)eraValue yearForWeekOfYear:(NSInteger)yearValue weekOfYear:(NSInteger)weekValue weekday:(NSInteger)weekdayValue hour:(NSInteger)hourValue minute:(NSInteger)minuteValue second:(NSInteger)secondValue nanosecond:(NSInteger)nanosecondValue;
+- (void)getEra:(nullable NSInteger *)eraValuePointer year:(nullable NSInteger *)yearValuePointer month:(nullable NSInteger *)monthValuePointer day:(nullable NSInteger *)dayValuePointer fromDate:(NSDate *)date;
+- (void)getEra:(nullable NSInteger *)eraValuePointer yearForWeekOfYear:(nullable NSInteger *)yearValuePointer weekOfYear:(nullable NSInteger *)weekValuePointer weekday:(nullable NSInteger *)weekdayValuePointer fromDate:(NSDate *)date;
+- (void)getHour:(nullable NSInteger *)hourValuePointer minute:(nullable NSInteger *)minuteValuePointer second:(nullable NSInteger *)secondValuePointer nanosecond:(nullable NSInteger *)nanosecondValuePointer fromDate:(NSDate *)date;
+- (void)enumerateDatesStartingAfterDate:(NSDate *)start matchingComponents:(NSDateComponents *)comps options:(NSCalendarOptions)opts usingBlock:(void (^)(NSDate *_Nullable date, BOOL exactMatch, BOOL *stop))block;
+- (nullable NSDate *)nextDateAfterDate:(NSDate *)date matchingComponents:(NSDateComponents *)comps options:(NSCalendarOptions)options;
+- (nullable NSDate *)nextDateAfterDate:(NSDate *)date matchingUnit:(NSCalendarUnit)unit value:(NSInteger)value options:(NSCalendarOptions)options;
+- (nullable NSDate *)nextDateAfterDate:(NSDate *)date matchingHour:(NSInteger)hourValue minute:(NSInteger)minuteValue second:(NSInteger)secondValue options:(NSCalendarOptions)options;
+- (BOOL)rangeOfWeekendStartDate:(NSDate *_Nullable *_Nullable)datep interval:(nullable NSTimeInterval *)tip containingDate:(NSDate *)date;
+- (BOOL)nextWeekendStartDate:(NSDate *_Nullable *_Nullable)datep interval:(nullable NSTimeInterval *)tip options:(NSCalendarOptions)options afterDate:(NSDate *)date;
+@property (readonly, copy) NSArray<NSString *> *eraSymbols, *longEraSymbols, *monthSymbols, *shortMonthSymbols, *veryShortMonthSymbols,
+    *standaloneMonthSymbols, *shortStandaloneMonthSymbols, *veryShortStandaloneMonthSymbols, *weekdaySymbols, *shortWeekdaySymbols,
+    *veryShortWeekdaySymbols, *standaloneWeekdaySymbols, *shortStandaloneWeekdaySymbols, *veryShortStandaloneWeekdaySymbols,
+    *quarterSymbols, *shortQuarterSymbols, *standaloneQuarterSymbols, *shortStandaloneQuarterSymbols;
+@property (readonly, copy) NSString *AMSymbol, *PMSymbol;
 @end
 
 typedef NS_ENUM(NSUInteger, NSNumberFormatterStyle) {

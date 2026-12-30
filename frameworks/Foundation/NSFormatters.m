@@ -53,6 +53,7 @@ void _bn_watch_time_zone(void) {
     int _ntypes;
     char *_abbrs;
     int _nabbrs;
+    NSData *_data;
 }
 
 static NSString *gmt_name(NSInteger off) {
@@ -96,23 +97,18 @@ static BOOL parse_offset(NSString *s, NSInteger *out) {
 
 - (BOOL)_bn_load:(NSString *)name {
     if ([name containsString:@".."] || [name hasPrefix:@"/"]) return NO;
-    NSString *path = [@"/usr/share/zoneinfo/" stringByAppendingString:name];
-    FILE *f = fopen(path.UTF8String, "rb");
-    if (!f) return NO;
-    uint8_t *b = NULL;
-    size_t n = 0, cap = 0;
-    for (;;) {
-        if (n == cap) { cap = cap ? cap * 2 : 8192; b = realloc(b, cap); }
-        size_t got = fread(b + n, 1, cap - n, f);
-        if (!got) break;
-        n += got;
-    }
-    fclose(f);
+    return [self _bn_read:[NSData dataWithContentsOfFile:[@"/usr/share/zoneinfo/" stringByAppendingString:name]]];
+}
+/* A time zone file's contents. */
+- (BOOL)_bn_read:(NSData *)data {
+    const uint8_t *b = data.bytes;
+    size_t n = data.length;
 #define BE32(i) ((int32_t)((uint32_t)b[i] << 24 | (uint32_t)b[(i) + 1] << 16 | (uint32_t)b[(i) + 2] << 8 | b[(i) + 3]))
-    if (n < 44 || memcmp(b, "TZif", 4)) { free(b); return NO; }
+    if (n < 44 || memcmp(b, "TZif", 4)) return NO;
     int isutc = BE32(20), isstd = BE32(24), leap = BE32(28), timecnt = BE32(32), typecnt = BE32(36), charcnt = BE32(40);
     size_t need = 44 + (size_t)timecnt * 5 + (size_t)typecnt * 6 + (size_t)charcnt + (size_t)leap * 8 + isstd + isutc;
-    if (n < need || typecnt <= 0) { free(b); return NO; }
+    if (n < need || typecnt <= 0) return NO;
+    _data = [data copy];
     size_t p = 44;
     _ntimes = timecnt;
     _times = calloc(timecnt ? timecnt : 1, sizeof *_times);
@@ -134,7 +130,6 @@ static BOOL parse_offset(NSString *s, NSInteger *out) {
     memcpy(_abbrs, b + p, charcnt);
     _abbrs[charcnt] = 0;
 #undef BE32
-    free(b);
     return YES;
 }
 
@@ -165,12 +160,61 @@ static BOOL parse_offset(NSString *s, NSInteger *out) {
     z->_name = gmt_name(seconds);
     return z;
 }
+- (instancetype)initWithName:(NSString *)name data:(NSData *)data {
+    if (!data) return [self initWithName:name];
+    if (!name || !(self = [super init]) || ![self _bn_read:data]) return nil;
+    _name = [name copy];
+    return self;
+}
++ (instancetype)timeZoneWithName:(NSString *)name data:(NSData *)data { return [[self alloc] initWithName:name data:data]; }
+/* A zone that is only an offset has a file of one kind of time. */
+- (NSData *)data {
+    if (_data) return _data;
+    const char *text = [self abbreviationForDate:[NSDate date]].UTF8String;
+    uint8_t file[44 + 6] = "TZif";
+    uint32_t length = (uint32_t)strlen(text) + 1, offset = (uint32_t)_offset;
+    file[39] = 1, file[43] = (uint8_t)length;
+    for (int i = 0; i < 4; i++) file[44 + i] = (uint8_t)(offset >> (24 - 8 * i));
+    NSMutableData *data = [NSMutableData dataWithBytes:file length:sizeof file];
+    [data appendBytes:text length:length];
+    return data;
+}
+- (BOOL)isEqualToTimeZone:(NSTimeZone *)other { return [_name isEqualToString:other.name] && (!_data || [_data isEqual:other.data]); }
+
+static NSDictionary<NSString *, NSString *> *abbreviations;
++ (NSDictionary<NSString *, NSString *> *)abbreviationDictionary {
+    @synchronized([NSTimeZone class]) {
+        if (!abbreviations) abbreviations = @{
+            @"ADT": @"America/Halifax", @"AKDT": @"America/Juneau", @"AKST": @"America/Juneau", @"ART": @"America/Argentina/Buenos_Aires",
+            @"AST": @"America/Halifax", @"BDT": @"Asia/Dhaka", @"BRST": @"America/Sao_Paulo", @"BRT": @"America/Sao_Paulo", @"BST": @"Europe/London",
+            @"CAT": @"Africa/Harare", @"CDT": @"America/Chicago", @"CEST": @"Europe/Paris", @"CET": @"Europe/Paris", @"CLST": @"America/Santiago",
+            @"CLT": @"America/Santiago", @"COT": @"America/Bogota", @"CST": @"America/Chicago", @"EAT": @"Africa/Addis_Ababa", @"EDT": @"America/New_York",
+            @"EEST": @"Europe/Athens", @"EET": @"Europe/Athens", @"EST": @"America/New_York", @"GMT": @"GMT", @"GST": @"Asia/Dubai",
+            @"HKT": @"Asia/Hong_Kong", @"HST": @"Pacific/Honolulu", @"ICT": @"Asia/Bangkok", @"IRST": @"Asia/Tehran", @"IST": @"Asia/Kolkata",
+            @"JST": @"Asia/Tokyo", @"KST": @"Asia/Seoul", @"MDT": @"America/Denver", @"MSD": @"Europe/Moscow", @"MSK": @"Europe/Moscow",
+            @"MST": @"America/Denver", @"NDT": @"America/St_Johns", @"NST": @"America/St_Johns", @"NZDT": @"Pacific/Auckland", @"NZST": @"Pacific/Auckland",
+            @"PDT": @"America/Los_Angeles", @"PET": @"America/Lima", @"PHT": @"Asia/Manila", @"PKT": @"Asia/Karachi", @"PST": @"America/Los_Angeles",
+            @"SGT": @"Asia/Singapore", @"TRST": @"Europe/Istanbul", @"TRT": @"Europe/Istanbul", @"UTC": @"UTC", @"WAT": @"Africa/Lagos",
+            @"WEST": @"Europe/Lisbon", @"WET": @"Europe/Lisbon", @"WIT": @"Asia/Jakarta"};
+        return abbreviations;
+    }
+}
++ (void)setAbbreviationDictionary:(NSDictionary<NSString *, NSString *> *)names {
+    @synchronized([NSTimeZone class]) { abbreviations = [names copy]; }
+}
+/* An abbreviation, or an offset written "GMT+3". */
 + (instancetype)timeZoneWithAbbreviation:(NSString *)a {
-    NSDictionary *map = @{@"GMT": @"GMT", @"UTC": @"UTC", @"EST": @"America/New_York", @"EDT": @"America/New_York",
-                          @"CST": @"America/Chicago", @"PST": @"America/Los_Angeles", @"PDT": @"America/Los_Angeles",
-                          @"CET": @"Europe/Paris", @"BST": @"Europe/London", @"JST": @"Asia/Tokyo"};
-    NSString *name = map[a.uppercaseString];
-    return name ? [self timeZoneWithName:name] : nil;
+    NSString *name = [self abbreviationDictionary][a] ?: [self abbreviationDictionary][a.uppercaseString];
+    NSInteger offset;
+    return name ? [self timeZoneWithName:name] : a && parse_offset(a, &offset) ? [self timeZoneForSecondsFromGMT:offset] : nil;
+}
+/* The release of the zone files the host has. */
++ (NSString *)timeZoneDataVersion {
+    NSString *text = [NSString stringWithContentsOfFile:@"/usr/share/zoneinfo/+VERSION" encoding:NSUTF8StringEncoding error:NULL];
+    if (!text) text = [[NSString stringWithContentsOfFile:@"/usr/share/zoneinfo/tzdata.zi" encoding:NSUTF8StringEncoding error:NULL]
+                          componentsSeparatedByString:@"\n"].firstObject;
+    NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    return [[text stringByTrimmingCharactersInSet:space] componentsSeparatedByCharactersInSet:space].lastObject ?: @"";
 }
 
 static NSTimeZone *default_zone;

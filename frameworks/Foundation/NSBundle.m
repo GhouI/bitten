@@ -311,6 +311,9 @@ static BOOL is_ascii_digits(NSString *s) {
 - (NSString *)privateFrameworksPath { return [_contents stringByAppendingPathComponent:@"Frameworks"]; }
 - (NSURL *)privateFrameworksURL { return [NSURL fileURLWithPath:self.privateFrameworksPath isDirectory:YES]; }
 - (NSString *)sharedFrameworksPath { return [_contents stringByAppendingPathComponent:@"SharedFrameworks"]; }
+- (NSURL *)sharedFrameworksURL { return [NSURL fileURLWithPath:self.sharedFrameworksPath isDirectory:YES]; }
+- (NSString *)sharedSupportPath { return [_contents stringByAppendingPathComponent:@"SharedSupport"]; }
+- (NSURL *)sharedSupportURL { return [NSURL fileURLWithPath:self.sharedSupportPath isDirectory:YES]; }
 - (NSString *)builtInPlugInsPath { return [_contents stringByAppendingPathComponent:@"PlugIns"]; }
 - (NSURL *)builtInPlugInsURL { return [NSURL fileURLWithPath:self.builtInPlugInsPath isDirectory:YES]; }
 - (NSURL *)appStoreReceiptURL {
@@ -554,6 +557,36 @@ static BOOL is_ascii_digits(NSString *s) {
 }
 - (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext inDirectory:(NSString *)subpath {
     return [self pathForResource:name ofType:ext inDirectory:subpath forLocalization:nil];
+}
+/* In a directory that need not be a bundle's: a name found there, or in the
+ * language folders beside it. */
++ (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext inDirectory:(NSString *)directory {
+    NSString *file = ext.length ? [name stringByAppendingPathExtension:ext] : name;
+    if (!file.length || !directory) return nil;
+    NSString *path = [directory stringByAppendingPathComponent:file];
+    if (exists(path)) return path;
+    for (NSString *language in [NSBundle mainBundle].preferredLocalizations) {
+        path = [[directory stringByAppendingPathComponent:[language stringByAppendingPathExtension:@"lproj"]] stringByAppendingPathComponent:file];
+        if (exists(path)) return path;
+    }
+    return nil;
+}
++ (NSArray<NSString *> *)pathsForResourcesOfType:(NSString *)ext inDirectory:(NSString *)directory {
+    NSMutableArray<NSString *> *found = [NSMutableArray array];
+    for (NSString *file in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:directory error:NULL])
+        if (!ext.length || [file.pathExtension isEqualToString:ext]) [found addObject:[directory stringByAppendingPathComponent:file]];
+    return found;
+}
++ (NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext subdirectory:(NSString *)subpath inBundleWithURL:(NSURL *)url {
+    return [[NSBundle bundleWithURL:url] URLForResource:name withExtension:ext subdirectory:subpath];
+}
++ (NSArray<NSURL *> *)URLsForResourcesWithExtension:(NSString *)ext subdirectory:(NSString *)subpath inBundleWithURL:(NSURL *)url {
+    return [[NSBundle bundleWithURL:url] URLsForResourcesWithExtension:ext subdirectory:subpath];
+}
+/* There is no AppleScript to load classes from. */
+- (void)loadAppleScriptObjectiveCScripts {}
+- (NSAttributedString *)localizedAttributedStringForKey:(NSString *)key value:(NSString *)value table:(NSString *)table {
+    return [[NSAttributedString alloc] initWithString:[self localizedStringForKey:key value:value table:table]];
 }
 - (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext {
     return [self pathForResource:name ofType:ext inDirectory:nil forLocalization:nil];
