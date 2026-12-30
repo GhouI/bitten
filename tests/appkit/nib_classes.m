@@ -30,14 +30,18 @@
 }
 @end
 
-@interface Owner : NSObject
+@interface Owner : NSObject <NSSplitViewDelegate>
 @property (strong) NSView *root;
 @property (strong) GaugeView *gauge;
 @property (strong) NSTextField *field;
 @property (strong) NSStepper *stepper;
 @property (strong) NSTableView *table;
+@property (strong) NSSplitView *split;
 @end
 @implementation Owner
+- (BOOL)splitView:(NSSplitView *)s shouldAdjustSizeOfSubview:(NSView *)v {
+    return v != s.arrangedSubviews.firstObject;
+}
 @end
 
 static NSMutableArray *objects;
@@ -95,6 +99,15 @@ int main(void) {
         NSDictionary *table = add(@"NSTableView", @{
             @"NSFrame" : put(@"{{0, 40}, {200, 60}}"), @"NSRowHeight" : @24.0, @"NSTableColumns" : array(@[ column ]),
         });
+        NSString *key = @"NSSplitView Subview Frames Nib Split";
+        [[NSUserDefaults standardUserDefaults] setObject:@[ @"0, 0, 80, 100, NO, NO", @"81, 0, 419, 100, NO, NO" ] forKey:key];
+        NSDictionary *split = add(@"NSSplitView", @{
+            @"NSFrameSize" : put(@"{200, 100}"), @"NSIsVertical" : @YES, @"NSDividerStyle" : @(NSSplitViewDividerStyleThin),
+            @"NSAutosaveName" : put(@"Nib Split"), @"NSSubviews" : array(@[
+                add(@"NSView", @{@"NSFrameSize" : put(@"{60, 100}")}),
+                add(@"NSView", @{@"NSFrameSize" : put(@"{139, 100}")}),
+            ]),
+        });
 
         objects[gaugeIndex] = @{
             @"$class" : (add(@"NSClassSwapper", @{}), classes[@"NSClassSwapper"]),
@@ -103,13 +116,14 @@ int main(void) {
         };
         objects[rootIndex] = @{
             @"$class" : classes[@"NSView"], @"NSFrameSize" : put(@"{200, 120}"),
-            @"NSSubviews" : array(@[ uid(gaugeIndex), field, stepper, table ]),
+            @"NSSubviews" : array(@[ uid(gaugeIndex), field, stepper, table, split ]),
             @"NSViewLayoutGuides" : array(@[ guide ]), @"NSViewConstraints" : array(@[ pin ]),
         };
         NSDictionary *root = uid(rootIndex), *gauge = uid(gaugeIndex);
         NSArray *connections = @[
             outlet(owner, @"root", root), outlet(owner, @"gauge", gauge), outlet(owner, @"field", field),
             outlet(owner, @"stepper", stepper), outlet(owner, @"table", table),
+            outlet(owner, @"split", split), outlet(split, @"delegate", owner),
             add(@"NSIBHelpConnector", @{@"NSDestination" : field, @"NSFile" : put(@"NSToolTipHelpKey"), @"NSMarker" : put(@"Your name")}),
             add(@"NSIBUserDefinedRuntimeAttributesConnector", @{
                 @"NSObject" : gauge, @"NSKeyPaths" : array(@[ put(@"caption"), put(@"limit") ]),
@@ -154,10 +168,17 @@ int main(void) {
         CHECK(columns.count == 1 && SEND(double, o.table, rowHeight) == 24);
         CHECK([SEND(id, columns[0], identifier) isEqual:@"size"] && [SEND(id, columns[0], title) isEqual:@"Size"]);
         CHECK(SEND(double, columns[0], width) == 64);
+        CHECK(o.split.delegate == o && [o.split.autosaveName isEqual:@"Nib Split"]);
+        [o.split setFrameSize:NSMakeSize(450, 100)];
+        CHECK(o.split.arrangedSubviews[0].frame.size.width == 80);
+        CHECK(o.split.arrangedSubviews[1].frame.size.width == 369);
 
         /* Each instantiation makes its own objects. */
         Owner *again = [Owner new];
         CHECK([nib instantiateWithOwner:again topLevelObjects:NULL] && again.gauge && again.gauge != o.gauge);
+        [again.split layoutSubtreeIfNeeded];
+        CHECK(again.split.arrangedSubviews[0].frame.size.width == 80);
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:key];
         printf("nib_classes ok\n");
     }
     return 0;

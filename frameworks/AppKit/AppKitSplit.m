@@ -10,6 +10,7 @@
  * it rearranges them, and the layout pass solves again for what is inside
  * them (bn_layout_note_rearranged). */
 #import "AppKitLayoutPrivate.h"
+#import "AppKitNibCoder.h"
 #import <AppKit/AppKitSplit.h>
 #include <math.h>
 #include <objc/runtime.h>
@@ -65,6 +66,17 @@ extern void bn_layout_note_rearranged(void);
         _expanded = [NSMapTable weakToStrongObjectsMapTable];
         _contents = [NSMapTable weakToStrongObjectsMapTable];
         _drag = -1;
+    }
+    return self;
+}
+- (instancetype)initWithCoder:(NSCoder *)c {
+    if (!(self = [super initWithCoder:c])) return nil;
+    self.vertical = [c decodeBoolForKey:@"NSIsVertical"];
+    if ([c containsValueForKey:@"NSDividerStyle"]) self.dividerStyle = [c decodeIntegerForKey:@"NSDividerStyle"];
+    NSString *name = [c decodeObjectForKey:@"NSAutosaveName"];
+    if ([name isKindOfClass:[NSString class]] && name.length) {
+        _autosaveName = [name copy];
+        [self _bn_setNeedsFit];
     }
     return self;
 }
