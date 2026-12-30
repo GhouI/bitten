@@ -972,6 +972,11 @@ __attribute__((swift_bridge("Foundation.Locale")))
 + (NSLocaleLanguageDirection)characterDirectionForLanguage:(NSString *)isoLangCode;
 + (NSLocaleLanguageDirection)lineDirectionForLanguage:(NSString *)isoLangCode;
 + (NSString *)canonicalLanguageIdentifierFromString:(NSString *)string;
++ (NSString *)canonicalLocaleIdentifierFromString:(NSString *)string;
++ (NSDictionary<NSString *, NSString *> *)componentsFromLocaleIdentifier:(NSString *)string;
++ (NSString *)localeIdentifierFromComponents:(NSDictionary<NSString *, NSString *> *)dict;
++ (nullable NSString *)localeIdentifierFromWindowsLocaleCode:(uint32_t)lcid;
++ (uint32_t)windowsLocaleCodeFromLocaleIdentifier:(NSString *)localeIdentifier;
 + (instancetype)localeWithLocaleIdentifier:(NSString *)ident;
 - (instancetype)initWithLocaleIdentifier:(NSString *)string;
 @property (readonly, copy) NSString *localeIdentifier;
@@ -987,6 +992,22 @@ __attribute__((swift_bridge("Foundation.Locale")))
 @property (nullable, readonly, copy) NSString *languageCode;
 @property (nullable, readonly, copy) NSString *countryCode;
 @property (nullable, readonly, copy) NSString *scriptCode;
+@property (nullable, readonly, copy) NSString *variantCode;
+@property (nullable, readonly, copy) NSString *regionCode;
+@property (readonly, copy) NSString *languageIdentifier;
+@property (readonly, copy) NSCharacterSet *exemplarCharacterSet;
+@property (readonly, copy) NSString *calendarIdentifier;
+@property (nullable, readonly, copy) NSString *collationIdentifier;
+@property (readonly, copy) NSString *collatorIdentifier;
+@property (readonly) BOOL usesMetricSystem;
+@property (readonly, copy) NSString *decimalSeparator;
+@property (readonly, copy) NSString *groupingSeparator;
+@property (nullable, readonly, copy) NSString *currencyCode;
+@property (readonly, copy) NSString *currencySymbol;
+@property (readonly, copy) NSString *quotationBeginDelimiter;
+@property (readonly, copy) NSString *quotationEndDelimiter;
+@property (readonly, copy) NSString *alternateQuotationBeginDelimiter;
+@property (readonly, copy) NSString *alternateQuotationEndDelimiter;
 - (nullable NSString *)localizedStringForLocaleIdentifier:(NSString *)localeIdentifier;
 - (nullable NSString *)localizedStringForLanguageCode:(NSString *)languageCode;
 - (nullable NSString *)localizedStringForCountryCode:(NSString *)countryCode;
@@ -1013,6 +1034,11 @@ extern NSLocaleKey const NSLocaleDecimalSeparator;
 extern NSLocaleKey const NSLocaleGroupingSeparator;
 extern NSLocaleKey const NSLocaleUsesMetricSystem;
 extern NSLocaleKey const NSLocaleMeasurementSystem;
+extern NSLocaleKey const NSLocaleExemplarCharacterSet;
+extern NSLocaleKey const NSLocaleQuotationBeginDelimiterKey;
+extern NSLocaleKey const NSLocaleQuotationEndDelimiterKey;
+extern NSLocaleKey const NSLocaleAlternateQuotationBeginDelimiterKey;
+extern NSLocaleKey const NSLocaleAlternateQuotationEndDelimiterKey;
 
 @class NSURL;
 typedef NS_OPTIONS(NSUInteger, NSURLBookmarkCreationOptions) {

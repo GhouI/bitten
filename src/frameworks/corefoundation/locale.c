@@ -14,7 +14,9 @@
 struct cf_locale {
     struct cf_object base;
     struct cf_string *language, *country, *script, *identifier;
+    struct cf_dict *values; /* what was asked of it, which lives as long as it does */
 };
+static pthread_mutex_t values_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void locale_destroy(void *object) {
     struct cf_locale *locale = object;
@@ -22,6 +24,7 @@ static void locale_destroy(void *object) {
     d_CFRelease(locale->country);
     d_CFRelease(locale->script);
     d_CFRelease(locale->identifier);
+    d_CFRelease(locale->values);
 }
 static Boolean locale_equal(const void *left, const void *right) {
     const struct cf_locale *a = left, *b = right;
@@ -47,7 +50,7 @@ static int locale_all_digit(const char *s, size_t n) {
 }
 
 /* Parse a BCP-47 or POSIX locale identifier into normalized language, script, and region. */
-static int locale_parse(const char *raw, char language[9], char script[5], char country[4]) {
+static int locale_parse(const char *raw, char language[9], char script[5], char country[4], const char **rest) {
     language[0] = '\0';
     script[0] = '\0';
     country[0] = '\0';
@@ -63,25 +66,27 @@ static int locale_parse(const char *raw, char language[9], char script[5], char 
 
     const char *p = raw + n;
     while (*p == '_' || *p == '-') {
-        p++;
-        size_t len = strcspn(p, "_-.@");
+        const char *tag = p + 1;
+        size_t len = strcspn(tag, "_-.@");
         if (len == 0 || len == 1) break; /* empty subtag or BCP-47 extension singleton (-u-, -x-, -t-) */
-        if (!script[0] && !country[0] && len == 4 && locale_all_alpha(p, len)) {
-            script[0] = (char)toupper((unsigned char)p[0]);
-            for (size_t i = 1; i < 4; i++) script[i] = (char)tolower((unsigned char)p[i]);
+        if (!script[0] && !country[0] && len == 4 && locale_all_alpha(tag, len)) {
+            script[0] = (char)toupper((unsigned char)tag[0]);
+            for (size_t i = 1; i < 4; i++) script[i] = (char)tolower((unsigned char)tag[i]);
             script[4] = '\0';
-        } else if (!country[0] && len == 2 && locale_all_alpha(p, len)) {
-            country[0] = (char)toupper((unsigned char)p[0]);
-            country[1] = (char)toupper((unsigned char)p[1]);
+        } else if (!country[0] && len == 2 && locale_all_alpha(tag, len)) {
+            country[0] = (char)toupper((unsigned char)tag[0]);
+            country[1] = (char)toupper((unsigned char)tag[1]);
             country[2] = '\0';
-        } else if (!country[0] && len == 3 && locale_all_digit(p, len)) {
-            memcpy(country, p, 3);
+        } else if (!country[0] && len == 3 && locale_all_digit(tag, len)) {
+            memcpy(country, tag, 3);
             country[3] = '\0';
         } else {
             break;
         }
-        p += len;
+        p = tag + len;
     }
+
+    if (rest) *rest = p;
 
     /* POSIX script modifiers such as sr_RS@latin or sr_RS@cyrillic. */
     if (!script[0]) {
@@ -97,8 +102,8 @@ static int locale_parse(const char *raw, char language[9], char script[5], char 
 }
 
 static struct cf_locale *locale_build(const void *allocator, const char *language,
-                                      const char *script, const char *country) {
-    char identifier[32];
+                                      const char *script, const char *country, const char *rest) {
+    char identifier[256];
     if (*language && *script && *country)
         snprintf(identifier, sizeof identifier, "%s_%s_%s", language, script, country);
     else if (*language && *script)
@@ -107,6 +112,16 @@ static struct cf_locale *locale_build(const void *allocator, const char *languag
         snprintf(identifier, sizeof identifier, "%s_%s", language, country);
     else
         snprintf(identifier, sizeof identifier, "%s", language);
+    /* what follows: a variant, and keywords ("en_US_POSIX@calendar=japanese") */
+    size_t at = strlen(identifier);
+    const char *keywords = rest ? strchr(rest, '@') : NULL;
+    size_t variant = rest ? strcspn(rest, ".@") : 0;
+    if (variant > 1 && rest[0] == '_' && variant < 64) {
+        if (!*country && rest[1] != '_') identifier[at++] = '_';
+        for (size_t i = 0; i < variant; i++) identifier[at++] = (char)toupper((unsigned char)rest[i]);
+        identifier[at] = '\0';
+    }
+    if (keywords && strchr(keywords, '=')) snprintf(identifier + at, sizeof identifier - at, "%s", keywords);
 
     struct cf_locale *locale = cf_alloc(allocator, sizeof *locale, CF_LOCALE, &locale_ops);
     if (!locale) return NULL;
@@ -125,7 +140,7 @@ static struct cf_locale *locale_build(const void *allocator, const char *languag
 static pthread_once_t system_locale_once = PTHREAD_ONCE_INIT;
 static struct cf_locale *system_locale;
 static void init_system_locale(void) {
-    system_locale = locale_build(NULL, "", "", "");
+    system_locale = locale_build(NULL, "", "", "", NULL);
     if (system_locale)
         atomic_store_explicit(&system_locale->base.refs, LONG_MAX, memory_order_relaxed);
 }
@@ -142,23 +157,27 @@ static struct cf_locale *d_CFLocaleCreate(const void *allocator, const struct cf
     const char *raw = d_CFStringGetCStringPtr(ident, CF_UTF8);
     if (!raw) return NULL;
     char language[9], script[5], country[4];
-    if (!locale_parse(raw, language, script, country))
-        return locale_build(allocator, "", "", "");
-    return locale_build(allocator, language, script, country);
+    const char *rest = NULL;
+    if (!locale_parse(raw, language, script, country, &rest))
+        return locale_build(allocator, "", "", "", NULL);
+    return locale_build(allocator, language, script, country, rest);
 }
 DX_FN(CFLocaleCreate);
+/* A locale never changes. */
+static const void *d_CFLocaleCreateCopy(const void *allocator, const struct cf_locale *locale) { return d_CFRetain(locale); }
+DX_FN(CFLocaleCreateCopy);
 
 static struct cf_locale *d_CFLocaleCopyCurrent(void) {
     const char *env = getenv("LC_ALL");
     if (!env || !*env) env = getenv("LC_MESSAGES");
     if (!env || !*env) env = getenv("LANG");
     char language[9], script[5], country[4];
-    if (!locale_parse(env, language, script, country)) {
+    if (!locale_parse(env, language, script, country, NULL)) {
         memcpy(language, "en", 3);
         script[0] = '\0';
         memcpy(country, "US", 3);
     }
-    return locale_build(NULL, language, script, country);
+    return locale_build(NULL, language, script, country, NULL);
 }
 DX_FN(CFLocaleCopyCurrent);
 
@@ -230,8 +249,9 @@ static const struct cf_string *d_CFLocaleGetIdentifier(const struct cf_locale *l
 }
 DX_FN(CFLocaleGetIdentifier);
 
-/* How the locale writes numbers and money; the currency comes from the host's
- * description of the locale, when that is installed. */
+/* How the locale writes numbers and money for a program without Foundation;
+ * the currency comes from the host's description of the locale, when that is
+ * installed. */
 static const void *locale_convention(const struct cf_locale *locale, const struct cf_string *key) {
     const char *country = locale->country ? d_CFStringGetCStringPtr(locale->country, CF_UTF8) : NULL;
     int us = country && (!strcmp(country, "US") || !strcmp(country, "LR") || !strcmp(country, "MM"));
@@ -278,8 +298,20 @@ static const void *d_CFLocaleGetValue(const struct cf_locale *locale, const stru
     if (d_CFEqual(key, d_kCFLocaleCountryCode)) return locale->country;
     if (d_CFEqual(key, d_kCFLocaleScriptCode)) return locale->script;
     if (d_CFEqual(key, d_kCFLocaleIdentifier)) return locale->identifier;
-    const void *value = locale_convention(locale, key);
-    return value ? value : cf_locale_value(locale->identifier, key);
+    struct cf_locale *keeper = (struct cf_locale *)locale;
+    pthread_mutex_lock(&values_lock);
+    const void *value = locale->values ? d_CFDictionaryGetValue(locale->values, key) : NULL;
+    pthread_mutex_unlock(&values_lock);
+    if (value) return value;
+    value = cf_locale_value(locale->identifier, key);
+    if (!value) return locale_convention(locale, key);
+    pthread_mutex_lock(&values_lock);
+    if (!keeper->values)
+        keeper->values = d_CFDictionaryCreateMutable(NULL, 0, &d_kCFTypeDictionaryKeyCallBacks, &d_kCFTypeDictionaryValueCallBacks);
+    if (!d_CFDictionaryGetValue(keeper->values, key)) d_CFDictionarySetValue(keeper->values, key, value);
+    value = d_CFDictionaryGetValue(keeper->values, key);
+    pthread_mutex_unlock(&values_lock);
+    return value;
 }
 DX_FN(CFLocaleGetValue);
 
@@ -287,7 +319,7 @@ static struct cf_string *d_CFLocaleCreateCanonicalLanguageIdentifierFromString(c
     const char *raw = d_CFStringGetCStringPtr(CF_STR(ident), CF_UTF8);
     char language[9], script[5], country[4], out[32];
     if (!raw) return NULL;
-    if (!locale_parse(raw, language, script, country)) return d_CFStringCreateCopy(allocator, CF_STR(ident));
+    if (!locale_parse(raw, language, script, country, NULL)) return d_CFStringCreateCopy(allocator, CF_STR(ident));
     snprintf(out, sizeof out, "%s%s%s%s%s", language, *script ? "-" : "", script, *country ? "-" : "", country);
     return d_CFStringCreateWithCString(allocator, out, CF_UTF8);
 }
