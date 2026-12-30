@@ -543,23 +543,31 @@ int bitten_display_listen(int port) {
 }
 DX_EXPORT("_bitten_display_listen", bitten_display_listen);
 
+static bool use_x11_geometry(void) {
+    const char *which = getenv("BITTEN_DISPLAY"), *wl = getenv("WAYLAND_DISPLAY"), *x11 = getenv("DISPLAY");
+    return on_x11 || (requested_port < 0 && x11 && *x11 &&
+           (which && !strcmp(which, "x11") ? true : picks_itself(which) && !(wl && *wl)));
+}
+
+int bitten_display_workarea(double *rect) {
+    return use_x11_geometry() && display_x11_workarea(rect);
+}
+DX_EXPORT("_bitten_display_workarea", bitten_display_workarea);
+
 /* The size of the screen windows are shown on: what BITTEN_SCREEN=WxH says,
  * else the X11 screen's, else 1440x900. Programs place windows by it before
  * the first one is shown, so it is known without starting the display. */
 void bitten_display_screen(double *width, double *height) {
     *width = 1440;
     *height = 900;
-    const char *said = getenv("BITTEN_SCREEN"), *which = getenv("BITTEN_DISPLAY");
+    const char *said = getenv("BITTEN_SCREEN");
     double w = 0, h = 0;
     if (said && sscanf(said, "%lfx%lf", &w, &h) == 2 && w > 0 && h > 0) {
         *width = w;
         *height = h;
         return;
     }
-    const char *wl = getenv("WAYLAND_DISPLAY"), *x11 = getenv("DISPLAY");
-    if (on_x11 || (requested_port < 0 && x11 && *x11 &&
-                   (which && !strcmp(which, "x11") ? true : picks_itself(which) && !(wl && *wl))))
-        display_x11_screen(width, height);
+    if (use_x11_geometry()) display_x11_screen(width, height);
 }
 DX_EXPORT("_bitten_display_screen", bitten_display_screen);
 

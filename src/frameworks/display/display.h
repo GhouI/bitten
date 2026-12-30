@@ -41,6 +41,7 @@ enum {
     EV_MOUSE_DOWN = 1, EV_MOUSE_UP = 2, EV_MOUSE_MOVED = 3, EV_MOUSE_DRAGGED = 4, EV_SCROLL = 5,
     EV_KEY_DOWN = 6, EV_KEY_UP = 7, EV_CLOSE = 8, EV_RESIZE = 9, EV_MOVE = 10,
     EV_MINIATURIZE = 11, EV_ZOOM = 12, EV_DEMINIATURIZE = 13,   /* the title bar's buttons, the dock's chips */
+    EV_ACTIVATION = 14, EV_WORKAREA = 15,
 };
 
 extern pthread_mutex_t display_lock;
@@ -59,6 +60,7 @@ bool cg_event_arrives(struct bitten_display_event *e);
 bool display_x11_start(void);
 /* The size of its screen, before or after it has started. */
 bool display_x11_screen(double *width, double *height);
+bool display_x11_workarea(double *rect);
 /* Readable when the X11 viewer should look at the windows again; -1 when none. */
 extern int display_x11_wake_fd;
 
