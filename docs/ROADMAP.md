@@ -15,7 +15,7 @@ library ([README](../README.md#progress), `tools/library-coverage.py`).
 ## Next large piece: Metal on the graphics card
 
 Metal draws through the host's Vulkan driver where there is a graphics card
-that can ([DECISIONS.md](DECISIONS.md)). What is left:
+that can ([decisions](decisions/graphics.md)). What is left:
 
 1. **The rest of compiled libraries.** `tools/metal/air.py` translates the
    shaders of a `.metallib`, but not arrays of textures, argument encoders,

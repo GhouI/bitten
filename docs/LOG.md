@@ -9466,3 +9466,12 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   go on under what is above it. Accessory views beside a scroller do not make a
   scroll view fall back to legacy bars. SwiftUI's `scrollTo` does nothing.
   `-autoscroll:` does nothing. Not compared with a Mac.
+
+## 2026-12-30: Shorter decisions, by topic (PR: short-decisions)
+
+- `docs/DECISIONS.md` had grown to 543 lines. It is now a list of six files in
+  `docs/decisions/`, one for each area, with every entry cut to what was chosen,
+  why, and what it costs.
+- Dropped: how things were found, who wrote which part, the project's earlier
+  names, and detail that the code and this log have. The old text is in git
+  (e41787b5).

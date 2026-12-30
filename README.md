@@ -312,7 +312,7 @@ linker.
 - [docs/NEXT.md](docs/NEXT.md): current state and exactly what to do next
 - [docs/ROADMAP.md](docs/ROADMAP.md): the layers still to build, in order
 - [docs/TARGET-APP.md](docs/TARGET-APP.md): what the target app imports, what is covered, what remains
-- [docs/DECISIONS.md](docs/DECISIONS.md): choices made, and approaches that were dropped
+- [docs/DECISIONS.md](docs/DECISIONS.md): choices made and why, by topic
 - [docs/DMG-FORMAT.md](docs/DMG-FORMAT.md): disk-image support
 - [docs/LOG.md](docs/LOG.md): running work log
 
