@@ -241,7 +241,8 @@ NS_SWIFT_NAME(URLCredential)
 extern NSString *const NSURLProtectionSpaceHTTP, *const NSURLProtectionSpaceHTTPS;
 extern NSString *const NSURLAuthenticationMethodDefault, *const NSURLAuthenticationMethodHTTPBasic,
     *const NSURLAuthenticationMethodHTTPDigest, *const NSURLAuthenticationMethodServerTrust,
-    *const NSURLAuthenticationMethodClientCertificate;
+    *const NSURLAuthenticationMethodClientCertificate, *const NSURLAuthenticationMethodHTMLForm,
+    *const NSURLAuthenticationMethodNTLM, *const NSURLAuthenticationMethodNegotiate;
 NS_SWIFT_NAME(URLProtectionSpace)
 @interface NSURLProtectionSpace : NSObject <NSCopying>
 - (instancetype)initWithHost:(NSString *)host port:(NSInteger)port protocol:(nullable NSString *)protocol

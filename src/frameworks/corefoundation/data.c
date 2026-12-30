@@ -89,7 +89,7 @@ static struct cf_data *d_CFDataCreateWithBytesNoCopy(const void *allocator, cons
 }
 DX_FN(CFDataCreateWithBytesNoCopy);
 
-static struct cf_data *d_CFDataCreateMutable(const void *allocator, CFIndex capacity) {
+struct cf_data *d_CFDataCreateMutable(const void *allocator, CFIndex capacity) {
     return data_create(allocator, capacity, 1);
 }
 DX_FN(CFDataCreateMutable);

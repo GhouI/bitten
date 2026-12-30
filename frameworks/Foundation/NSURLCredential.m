@@ -7,6 +7,9 @@ NSString *const NSURLAuthenticationMethodHTTPBasic = @"NSURLAuthenticationMethod
 NSString *const NSURLAuthenticationMethodHTTPDigest = @"NSURLAuthenticationMethodHTTPDigest";
 NSString *const NSURLAuthenticationMethodServerTrust = @"NSURLAuthenticationMethodServerTrust";
 NSString *const NSURLAuthenticationMethodClientCertificate = @"NSURLAuthenticationMethodClientCertificate";
+NSString *const NSURLAuthenticationMethodHTMLForm = @"NSURLAuthenticationMethodHTMLForm";
+NSString *const NSURLAuthenticationMethodNTLM = @"NSURLAuthenticationMethodNTLM";
+NSString *const NSURLAuthenticationMethodNegotiate = @"NSURLAuthenticationMethodNegotiate";
 
 @implementation NSURLCredential {
     NSString *_user, *_password;

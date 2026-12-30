@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <string.h>
 
+#include "access.h"
 #include "keychain.h"
 
 typedef int32_t OSStatus;
@@ -148,7 +149,7 @@ struct cf_dict *sec_attribute_query(uint32_t class, const struct attributes *wan
     return query;
 }
 static const uint32_t tags[] = {ACCOUNT, SERVICE, LABEL, SERVER, DOMAIN, PATH, PORT, PROTOCOL, AUTHENTICATION,
-                                'desc', 'icmt', 'gena', 'crtr', 'type', 'scrp', 'invi', 'nega', 'cusi', 'prot'};
+                                'desc', 'icmt', 'gena', 'crtr', 'type', 'scrp', 'invi', 'nega', 'cusi', 'prot', 'acls'};
 static void take_attributes(struct item *i, const struct cf_dict *from) {
     char name[5];
     for (size_t k = 0; k < sizeof tags / sizeof *tags; k++) set_value(i, tags[k], sec_get(from, name_of(tags[k], name)));
@@ -237,6 +238,7 @@ static OSStatus find(const void *where, uint32_t class, const struct attributes 
     struct cf_array *all;
     OSStatus status = sec_items(query, true, &all);
     const struct cf_dict *first = !status && d_CFArrayGetCount(all) ? d_CFArrayGetValueAtIndex(all, 0) : NULL;
+    if (!status && first && (length || data)) status = sec_item_allows(first, NULL, "ACLAuthorizationDecrypt");
     if (!status) status = first ? hand_out(sec_get(first, "v_Data"), length, data) : SEC_ITEM_NOT_FOUND;
     if (!status && found) *found = (struct item *)d_CFRetain(sec_get(first, "v_Ref"));
     d_CFRelease(all);
@@ -349,6 +351,24 @@ static OSStatus current(const void *object, struct cf_dict **out) {
     return status;
 }
 
+int32_t sec_item_now(const void *object, struct cf_dict **out) {
+    if (!is_credential(object)) return current(object, out);
+    struct cf_dict *query = query_for(object);
+    struct cf_array *all;
+    int32_t status = sec_found_by(query, &all);
+    if (!status && !d_CFArrayGetCount(all)) status = SEC_ITEM_NOT_FOUND;
+    *out = status ? NULL : (struct cf_dict *)d_CFRetain(d_CFArrayGetValueAtIndex(all, 0));
+    d_CFRelease(all);
+    d_CFRelease(query);
+    return status;
+}
+int32_t sec_item_change(const void *object, const struct cf_dict *change) {
+    struct cf_dict *query = query_for(object);
+    int32_t status = d_SecItemUpdate(query, change);
+    d_CFRelease(query);
+    return status;
+}
+
 static OSStatus d_SecKeychainItemModifyContent(void *object, const struct attributes *attributes, uint32_t length, const void *data) {
     if (!object || (length && !data)) return object ? SEC_PARAM : INVALID_ITEM;
     bool password = sec_is(object, CF_SEC_KEYCHAIN_ITEM);
@@ -434,7 +454,11 @@ static OSStatus d_SecKeychainItemCopyContent(void *object, uint32_t *class, stru
     if (!password && !is_credential(object)) return INVALID_ITEM;
     struct cf_dict *now = NULL;
     OSStatus status = password ? current(object, &now) : 0;
-    if (status && (whole || status == SEC_ITEM_NOT_FOUND)) return status; /* attributes are known also when locked */
+    if (!status && password && whole) status = sec_item_allows(now, NULL, "ACLAuthorizationDecrypt");
+    if (status && (whole || status == SEC_ITEM_NOT_FOUND)) { /* attributes are known also when locked */
+        d_CFRelease(now);
+        return status;
+    }
     if (class) *class = password ? ((const struct item *)object)->class : certificate ? (uint32_t)CLASS_CERTIFICATE
                       : ((struct sec_key *)object)->private ? CLASS_PRIVATE_KEY : CLASS_PUBLIC_KEY;
     if (!password && !certificate && whole) return NOT_READABLE; /* keys are exported, not read */

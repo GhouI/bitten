@@ -96,6 +96,9 @@
     X(kSecAttrService, "svce") \
     X(kSecAttrLabel, "labl") \
     X(kSecAttrAccessGroup, "agrp") \
+    X(kSecAttrAccess, "acls") \
+    X(kSecAttrCreator, "crtr") \
+    X(kSecAttrType, "type") \
     X(kSecAttrApplicationTag, "atag") \
     X(kSecValueData, "v_Data") \
     X(kSecImportExportPassphrase, "passphrase") \

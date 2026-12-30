@@ -95,7 +95,7 @@ SECURITY_LEVELS(LEVEL_CONSTANT)
 URL_NAMES(URL_CONSTANT)
 /* Constants that are their own names. */
 #define OWN_NAMES(X) \
-    X(kCFSocketCommandKey) X(kCFSocketErrorKey) X(kCFSocketNameKey) X(kCFSocketRegisterCommand) \
+    X(kCFErrorDomainCFNetwork) X(kCFSocketCommandKey) X(kCFSocketErrorKey) X(kCFSocketNameKey) X(kCFSocketRegisterCommand) \
     X(kCFSocketResultKey) X(kCFSocketRetrieveCommand) X(kCFSocketValueKey) X(kCFStreamPropertyAppendToFile) X(kCFStreamPropertyDataWritten) \
     X(kCFStreamPropertySOCKSPassword) X(kCFStreamPropertySOCKSProxy) \
     X(kCFStreamPropertySOCKSUser) X(kCFStreamPropertySOCKSVersion) X(kCFStreamPropertyShouldCloseNativeSocket) \

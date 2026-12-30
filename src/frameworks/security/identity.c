@@ -170,6 +170,3 @@ static void d_cssmPerror(const char *how, int32_t error) {
     else fprintf(stderr, "%s\n", message);
 }
 DX_FN(cssmPerror);
-/* The types of access lists' parts; keychains here have no access lists. */
-CF_TYPE_ID(SecACL, CF_SEC_ACL);
-CF_TYPE_ID(SecTrustedApplication, CF_SEC_TRUSTED_APPLICATION);

@@ -43,7 +43,12 @@ void sec_password_change(const void *object, const struct cf_dict *change);
 bool sec_same_password(const void *a, const void *b);            /* they cannot both be in a keychain */
 struct cf_dict *sec_attribute_query(uint32_t class, const struct attributes *wanted);
 
-/* secitem.c: the items that fit, whole, with the object each is under
+int32_t sec_item_now(const void *object, struct cf_dict **out);  /* as it is in its keychain */
+int32_t sec_item_change(const void *object, const struct cf_dict *change);
+
+/* secitem.c: the items a query finds, by the object it names too */
+int32_t sec_found_by(const struct cf_dict *query, struct cf_array **out);
+/* The items that fit, whole, with the object each is under
  * "v_Ref" when `objects`. `all` is an array also when there is an error. */
 int32_t sec_items(const struct cf_dict *query, bool objects, struct cf_array **all);
 int32_t d_SecItemAdd(const struct cf_dict *item, const void **result);

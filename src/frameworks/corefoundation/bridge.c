@@ -319,6 +319,7 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_SEC_KEYCHAIN_SEARCH, generic, "__NSCFSecKeychainSearch");
     cf_class(CF_SEC_IDENTITY_SEARCH, generic, "__NSCFSecIdentitySearch");
     cf_class(CF_SEC_POLICY_SEARCH, generic, "__NSCFSecPolicySearch");
+    cf_class(CF_SEC_ACCESS, generic, "__NSCFSecAccess");
     cf_class(CF_SEC_ACL, generic, "__NSCFSecACL");
     cf_class(CF_SEC_TRUSTED_APPLICATION, generic, "__NSCFSecTrustedApplication");
     cf_class(CF_SEC_TRANSFORM, generic, "__NSCFSecTransform");
