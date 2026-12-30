@@ -49,6 +49,14 @@ SPACE(genericGamma22GrayColorSpace, "Generic Gray Gamma 2.2", kCGColorSpaceGener
 SPACE(extendedGenericGamma22GrayColorSpace, "Extended Gray", kCGColorSpaceGenericGrayGamma2_2,
       NSColorSpaceModelGray, 1)
 SPACE(deviceGrayColorSpace, "Device Gray", kCGColorSpaceGenericGrayGamma2_2, NSColorSpaceModelGray, 1)
+SPACE(genericGrayColorSpace, "Generic Gray", kCGColorSpaceGenericGray, NSColorSpaceModelGray, 1)
++ (NSArray<NSColorSpace *> *)availableColorSpacesWithModel:(NSColorSpaceModel)model {
+    NSMutableArray *all = [NSMutableArray array];
+    for (NSColorSpace *s in @[ self.sRGBColorSpace, self.displayP3ColorSpace, self.genericRGBColorSpace,
+                               self.genericGrayColorSpace, self.genericGamma22GrayColorSpace ])
+        if (model == NSColorSpaceModelUnknown || s->_model == model) [all addObject:s];
+    return all;
+}
 - (instancetype)initWithCGColorSpace:(CGColorSpaceRef)cs {
     self = [super init];
     _name = @"Color space";

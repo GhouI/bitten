@@ -128,6 +128,17 @@ extern NSString *const CIDetectorAccuracy, *const CIDetectorAccuracyLow, *const 
 + (instancetype)contextWithMTLDevice:(id)device options:(nullable NSDictionary<CIContextOption, id> *)options;
 - (instancetype)initWithOptions:(nullable NSDictionary<CIContextOption, id> *)options;
 - (nullable CGImageRef)createCGImage:(CIImage *)image fromRect:(CGRect)rect CF_RETURNS_RETAINED;
+- (nullable NSData *)JPEGRepresentationOfImage:(CIImage *)image colorSpace:(CGColorSpaceRef)colorSpace options:(NSDictionary *)options;
+- (nullable NSData *)PNGRepresentationOfImage:(CIImage *)image format:(CIFormat)format colorSpace:(CGColorSpaceRef)colorSpace
+                                      options:(NSDictionary *)options;
+- (nullable NSData *)TIFFRepresentationOfImage:(CIImage *)image format:(CIFormat)format colorSpace:(CGColorSpaceRef)colorSpace
+                                       options:(NSDictionary *)options;
+- (BOOL)writeJPEGRepresentationOfImage:(CIImage *)image toURL:(NSURL *)url colorSpace:(CGColorSpaceRef)colorSpace
+                               options:(NSDictionary *)options error:(NSError **)errorPtr;
+- (BOOL)writePNGRepresentationOfImage:(CIImage *)image toURL:(NSURL *)url format:(CIFormat)format colorSpace:(CGColorSpaceRef)colorSpace
+                              options:(NSDictionary *)options error:(NSError **)errorPtr;
+- (BOOL)writeTIFFRepresentationOfImage:(CIImage *)image toURL:(NSURL *)url format:(CIFormat)format colorSpace:(CGColorSpaceRef)colorSpace
+                               options:(NSDictionary *)options error:(NSError **)errorPtr;
 - (void)drawImage:(CIImage *)image inRect:(CGRect)inRect fromRect:(CGRect)fromRect;
 @end
 

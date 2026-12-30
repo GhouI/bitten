@@ -473,10 +473,13 @@ typedef NS_ENUM(NSInteger, NSColorSpaceModel) {
 @property (readonly) NSInteger numberOfColorComponents;
 @property (nullable, readonly, copy) NSString *localizedName;
 - (BOOL)isP3;
-@property (class, strong, readonly) NSColorSpace *genericCMYKColorSpace;
+@property (class, strong, readonly) NSColorSpace *genericCMYKColorSpace, *genericGrayColorSpace;
++ (NSArray<NSColorSpace *> *)availableColorSpacesWithModel:(NSColorSpaceModel)model;
 @end
 /* The rest are in AppKitClasses.h. */
 APPKIT_EXTERN NSString *const NSCalibratedRGBColorSpace, *const NSDeviceWhiteColorSpace, *const NSDeviceCMYKColorSpace;
+APPKIT_EXTERN void NSRectFillListWithColorsUsingOperation(const NSRect *rects, NSColor *_Nonnull const *_Nonnull colors, NSInteger num,
+                                                         NSCompositingOperation op);
 
 typedef CGFloat NSFontWidth NS_TYPED_EXTENSIBLE_ENUM;
 typedef NSString *NSFontDescriptorAttributeName NS_TYPED_ENUM;
@@ -2355,6 +2358,12 @@ APPKIT_EXTERN NSTextTabOptionKey const NSTabColumnTerminatorsAttributeName;
 - (void)drawInRect:(NSRect)rect angle:(CGFloat)angle;
 - (void)drawInBezierPath:(NSBezierPath *)path angle:(CGFloat)angle;
 - (void)drawInRect:(NSRect)rect relativeCenterPosition:(NSPoint)relativeCenterPosition;
+- (void)drawInBezierPath:(NSBezierPath *)path relativeCenterPosition:(NSPoint)relativeCenterPosition;
+- (void)drawFromCenter:(NSPoint)startCenter radius:(CGFloat)startRadius toCenter:(NSPoint)endCenter radius:(CGFloat)endRadius
+               options:(NSGradientDrawingOptions)options;
+- (nullable instancetype)initWithColors:(NSArray<NSColor *> *)colorArray atLocations:(nullable const CGFloat *)locations
+                             colorSpace:(NSColorSpace *)colorSpace;
+@property (readonly, strong) NSColorSpace *colorSpace;
 @end
 
 @class NSSound;

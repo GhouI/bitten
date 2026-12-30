@@ -244,6 +244,12 @@ static void check_core_image(void) {
     CHECK(NSEqualSizes(r.size, NSMakeSize(7, 8)) && r.pixelsWide == 7 && r.CIImage == red);
     CHECK(is(drawn(NO, 7, 8, 6, 7, ^{ [r draw]; }), 1, 0, 0, 1, 0));
     NSBitmapImageRep *pixels = [[NSBitmapImageRep alloc] initWithCIImage:red];
+    CIContext *context = [NSClassFromString(@"CIContext") contextWithOptions:nil];
+    CGColorSpaceRef srgb = NSColorSpace.sRGBColorSpace.CGColorSpace;
+    CHECK(is([[NSBitmapImageRep imageRepWithData:[context JPEGRepresentationOfImage:red colorSpace:srgb options:@{}]] colorAtX:3 y:3], 1, 0, 0, 1, .02));
+    CHECK(is([[NSBitmapImageRep imageRepWithData:[context PNGRepresentationOfImage:red format:266 colorSpace:srgb options:@{}]] colorAtX:3 y:3], 1, 0, 0, 1, 0));
+    NSError *error = nil;
+    CHECK(![context writeJPEGRepresentationOfImage:red toURL:[NSURL fileURLWithPath:@"/no/such/place.jpg"] colorSpace:srgb options:@{} error:&error] && error);
     CHECK(pixels.pixelsWide == 7 && pixels.pixelsHigh == 8 && is([pixels colorAtX:0 y:0], 1, 0, 0, 1, 0));
 }
 
@@ -324,6 +330,36 @@ static void check_registry(void) {
     CHECK(![[NSImage alloc] initWithContentsOfFile:path]);
 }
 
+static void check_gradients(void) {
+    NSColor *red = rgb(1, 0, 0, 1), *blue = rgb(0, 0, 1, 1);
+    NSGradient *g = [[NSGradient alloc] initWithStartingColor:red endingColor:blue];
+    CHECK([g.colorSpace isEqual:NSColorSpace.genericRGBColorSpace]);
+    void (^across)(void) = ^{ [g drawInRect:NSMakeRect(0, 0, 40, 20) angle:45]; }; /* from the lowest left corner to the highest right */
+    CHECK(is(drawn(NO, 40, 20, 0, 19, across), 1, 0, 0, 1, .04) && is(drawn(NO, 40, 20, 39, 0, across), 0, 0, 1, 1, .04));
+    CHECK(is(drawn(NO, 40, 20, 19, 9, across), .5, 0, .5, 1, .04));
+    void (^round)(void) = ^{ [g drawInBezierPath:[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(0, 0, 40, 40)] relativeCenterPosition:NSMakePoint(0, 0)]; };
+    CHECK(is(drawn(NO, 40, 40, 20, 20, round), 1, 0, 0, 1, .05) && is(drawn(NO, 40, 40, 1, 1, round), 0, 0, 0, 0, 0));
+    void (^ring)(void) = ^{ [g drawFromCenter:NSMakePoint(20, 20) radius:5 toCenter:NSMakePoint(20, 20) radius:15 options:0]; };
+    CHECK(is(drawn(NO, 40, 40, 20, 20, ring), 0, 0, 0, 0, 0) && is(drawn(NO, 40, 40, 30, 20, ring), .5, 0, .5, 1, .08) && is(drawn(NO, 40, 40, 38, 20, ring), 0, 0, 0, 0, 0));
+    void (^filled)(void) = ^{ [g drawFromCenter:NSMakePoint(20, 20) radius:5 toCenter:NSMakePoint(20, 20) radius:15
+                                        options:NSGradientDrawsBeforeStartingLocation | NSGradientDrawsAfterEndingLocation]; };
+    CHECK(is(drawn(NO, 40, 40, 20, 20, filled), 1, 0, 0, 1, 0) && is(drawn(NO, 40, 40, 39, 20, filled), 0, 0, 1, 1, 0));
+    NSColorSpace *grey = NSColorSpace.genericGrayColorSpace;
+    g = [[NSGradient alloc] initWithColors:@[ red, NSColor.blackColor, NSColor.whiteColor ] atLocations:NULL colorSpace:grey];
+    NSColor *c;
+    CGFloat at;
+    [g getColor:&c location:&at atIndex:1];
+    CHECK(g.colorSpace == grey && at == 0.5 && is([g interpolatedColorAtLocation:0], .2126, .2126, .2126, 1, .003));
+    CHECK([[NSColorSpace availableColorSpacesWithModel:NSColorSpaceModelGray] containsObject:grey] &&
+          ![[NSColorSpace availableColorSpacesWithModel:NSColorSpaceModelRGB] containsObject:grey] && ![NSColorSpace availableColorSpacesWithModel:NSColorSpaceModelCMYK].count);
+    void (^list)(void) = ^{
+        [rgb(1, 1, 1, 1) setFill];
+        NSRectFill(NSMakeRect(0, 0, 4, 4));
+        NSRectFillListWithColorsUsingOperation((NSRect[]){{{0, 0}, {2, 4}}, {{2, 0}, {2, 4}}}, (NSColor *[]){rgb(1, 0, 0, .5), blue}, 2, NSCompositingOperationSourceOver);
+    };
+    CHECK(is(drawn(NO, 4, 4, 0, 0, list), 1, .5, .5, 1, .01) && is(drawn(NO, 4, 4, 3, 0, list), 0, 0, 1, 1, 0));
+}
+
 int main(void) {
     @autoreleasepool {
         check_layouts();
@@ -334,6 +370,7 @@ int main(void) {
         check_core_image();
         check_custom();
         check_registry();
+        check_gradients();
         printf("image reps ok\n");
     }
     return 0;

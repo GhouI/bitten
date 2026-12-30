@@ -7,6 +7,7 @@
 @implementation NSGradient {
     NSArray<NSColor *> *_colors;
     NSArray<NSNumber *> *_locations;
+    NSColorSpace *_space;
 }
 - (instancetype)initWithStartingColor:(NSColor *)a endingColor:(NSColor *)b {
     return [self initWithColors:@[ a, b ]];
@@ -75,7 +76,9 @@
 - (void)drawInRect:(NSRect)rect angle:(CGFloat)angle {
     CGContextRef c = [NSGraphicsContext currentContext].CGContext;
     if (!c) return;
-    double r = angle * M_PI / 180, dx = cos(r) * rect.size.width / 2, dy = sin(r) * rect.size.height / 2;
+    /* From corner to corner: as far as the rectangle reaches that way. */
+    double r = angle * M_PI / 180, reach = (fabs(cos(r)) * rect.size.width + fabs(sin(r)) * rect.size.height) / 2,
+           dx = cos(r) * reach, dy = sin(r) * reach;
     NSPoint m = NSMakePoint(NSMidX(rect), NSMidY(rect));
     CGContextSaveGState(c);
     CGContextClipToRect(c, rect);
@@ -103,10 +106,30 @@
     CGGradientRelease(g);
 }
 - (id)copyWithZone:(NSZone *)zone { return self; }
+- (void)drawInBezierPath:(NSBezierPath *)path relativeCenterPosition:(NSPoint)p {
+    CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+    if (!c) return;
+    CGContextSaveGState(c);
+    [path addClip];
+    [self drawInRect:path.bounds relativeCenterPosition:p];
+    CGContextRestoreGState(c);
+}
+- (void)drawFromCenter:(NSPoint)from radius:(CGFloat)start toCenter:(NSPoint)to radius:(CGFloat)end options:(NSGradientDrawingOptions)options {
+    CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+    if (!c) return;
+    CGGradientRef g = [self _bn_cg];
+    CGContextDrawRadialGradient(c, g, from, start, to, end, (CGGradientDrawingOptions)options);
+    CGGradientRelease(g);
+}
 - (instancetype)initWithColors:(NSArray<NSColor *> *)colors atLocations:(const CGFloat *)locations
                     colorSpace:(NSColorSpace *)space {
-    NSMutableArray *l = [NSMutableArray array];
-    for (NSUInteger i = 0; i < colors.count; i++) [l addObject:@(locations ? locations[i] : 0)];
-    return [self initWithColors:colors locations:l];
+    NSMutableArray *l = [NSMutableArray array], *own = [NSMutableArray array];
+    for (NSUInteger i = 0; i < colors.count; i++) {
+        [l addObject:@(locations ? locations[i] : colors.count > 1 ? (double)i / (colors.count - 1) : 0)];
+        [own addObject:(space ? [colors[i] colorUsingColorSpace:space] : nil) ?: colors[i]];
+    }
+    if ((self = [self initWithColors:own locations:l])) _space = space;
+    return self;
 }
+- (NSColorSpace *)colorSpace { return _space ?: [NSColorSpace genericRGBColorSpace]; }
 @end

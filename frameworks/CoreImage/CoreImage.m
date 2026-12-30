@@ -2,6 +2,7 @@
  * CGImage, placed at its extent's origin) or a solid colour with an
  * infinite extent; filters compute their output when asked for it. */
 #import <CoreImage/CoreImage.h>
+#import <ImageIO/ImageIO.h>
 #import <objc/message.h>
 #include <math.h>
 #include <stdlib.h>
@@ -496,5 +497,39 @@ static CGFloat number(id v, CGFloat fallback) { return [v respondsToSelector:@se
     if (!img) return;
     CGContextDrawImage(_cg, inRect, img);
     CGImageRelease(img);
+}
+/* ---- files ---- */
+
+static NSData *file_of(CGImageRef image, NSString *type, NSDictionary *options) {
+    NSMutableData *data = [NSMutableData data];
+    CGImageDestinationRef to = image ? CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)type, 1, NULL) : NULL;
+    if (to) CGImageDestinationAddImage(to, image, (__bridge CFDictionaryRef)options);
+    BOOL written = to && CGImageDestinationFinalize(to);
+    if (to) CFRelease(to);
+    CGImageRelease(image);
+    return written ? data : nil;
+}
+- (NSData *)JPEGRepresentationOfImage:(CIImage *)image colorSpace:(CGColorSpaceRef)space options:(NSDictionary *)options {
+    return file_of([self createCGImage:image fromRect:image.extent], @"public.jpeg", options);
+}
+- (NSData *)TIFFRepresentationOfImage:(CIImage *)image format:(CIFormat)format colorSpace:(CGColorSpaceRef)space options:(NSDictionary *)options {
+    return file_of([self createCGImage:image fromRect:image.extent], @"public.tiff", options);
+}
+- (NSData *)PNGRepresentationOfImage:(CIImage *)image format:(CIFormat)format colorSpace:(CGColorSpaceRef)space options:(NSDictionary *)options {
+    return file_of([self createCGImage:image fromRect:image.extent], @"public.png", options);
+}
+static BOOL put(NSData *data, NSURL *url, NSError **error) {
+    if (data) return [data writeToURL:url options:NSDataWritingAtomic error:error];
+    if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:url ? @{NSURLErrorKey : url} : nil];
+    return NO;
+}
+- (BOOL)writeJPEGRepresentationOfImage:(CIImage *)image toURL:(NSURL *)url colorSpace:(CGColorSpaceRef)space options:(NSDictionary *)options error:(NSError **)error {
+    return put([self JPEGRepresentationOfImage:image colorSpace:space options:options], url, error);
+}
+- (BOOL)writeTIFFRepresentationOfImage:(CIImage *)image toURL:(NSURL *)url format:(CIFormat)format colorSpace:(CGColorSpaceRef)space options:(NSDictionary *)options error:(NSError **)error {
+    return put([self TIFFRepresentationOfImage:image format:format colorSpace:space options:options], url, error);
+}
+- (BOOL)writePNGRepresentationOfImage:(CIImage *)image toURL:(NSURL *)url format:(CIFormat)format colorSpace:(CGColorSpaceRef)space options:(NSDictionary *)options error:(NSError **)error {
+    return put([self PNGRepresentationOfImage:image format:format colorSpace:space options:options], url, error);
 }
 @end
