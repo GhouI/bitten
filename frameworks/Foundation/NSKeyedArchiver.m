@@ -93,6 +93,7 @@ static BOOL is_uid(id o, NSUInteger *n) {
     return NO;
 }
 static BOOL is_plain(id o) {
+    if ([o isKindOfClass:[NSDecimalNumber class]]) return NO; /* a number would lose digits */
     return [o isKindOfClass:[NSString class]] || [o isKindOfClass:[NSNumber class]] || [o isKindOfClass:[NSData class]];
 }
 
@@ -177,17 +178,6 @@ static BOOL is_plain(id o) {
     _classUIDs[name] = @(_objects.count - 1);
     return _objects.count - 1;
 }
-/* The class an object archives as: the public collection or string
- * class rather than its private concrete one. */
-static Class archive_class(id o) {
-    /* what cannot change is its own copy */
-    if ([o isKindOfClass:[NSArray class]]) return [o copy] == o ? [NSArray class] : [NSMutableArray class];
-    if ([o isKindOfClass:[NSDictionary class]]) return [o copy] == o ? [NSDictionary class] : [NSMutableDictionary class];
-    if ([o isKindOfClass:[NSSet class]]) return [o copy] == o ? [NSSet class] : [NSMutableSet class];
-    if ([o isKindOfClass:[NSDate class]]) return [NSDate class];
-    if ([o isKindOfClass:[NSURL class]]) return [NSURL class];
-    return [o classForCoder];
-}
 - (NSUInteger)_bn_encode:(id)object {
     if (!object) return 0;
     id<NSKeyedArchiverDelegate> d = _delegate;
@@ -232,7 +222,7 @@ static Class archive_class(id o) {
         [NSException raise:NSInvalidArchiveOperationException
                     format:@"*** -[NSKeyedArchiver encodeObject:]: %@ does not conform to NSCoding", [object class]];
     }
-    dict[@"$class"] = uid([self _bn_classUID:archive_class(object)]);
+    dict[@"$class"] = uid([self _bn_classUID:[object classForCoder]]);
     _current = saved;
     return index;
 }
@@ -263,6 +253,13 @@ static Class archive_class(id o) {
 }
 @end
 
+/* Stands for an object that did not decode; an archived NSNull is a value. */
+static id nothing(void) {
+    static id marker;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ marker = [NSObject new]; });
+    return marker;
+}
 @implementation NSKeyedUnarchiver {
     NSArray *_objects;
     NSDictionary *_current;
@@ -359,7 +356,7 @@ static NSMutableDictionary<NSString *, Class> *bn_unarchiver_global_classes;
 - (id)_bn_object:(NSUInteger)index {
     if (index == 0 || index >= _objects.count) return nil;
     id done = _decoded[@(index)];
-    if (done) return done == [NSNull null] ? nil : done;
+    if (done) return done == nothing() ? nil : done;
     id raw = _objects[index];
     if (is_plain(raw) && ![raw isKindOfClass:[NSDictionary class]]) return raw;
     if (![raw isKindOfClass:[NSDictionary class]]) return nil;
@@ -409,13 +406,13 @@ static NSMutableDictionary<NSString *, Class> *bn_unarchiver_global_classes;
     } else if ([name isEqualToString:@"NSMutableData"]) {
         result = [raw[@"NS.data"] mutableCopy];
     } else if (c && [c instancesRespondToSelector:@selector(initWithCoder:)]) {
-        _decoded[@(index)] = [NSNull null];  /* cycles decode as nil */
+        _decoded[@(index)] = nothing();  /* cycles decode as nil */
         result = [[c alloc] initWithCoder:self];
         if ([result respondsToSelector:@selector(awakeAfterUsingCoder:)]) result = [result awakeAfterUsingCoder:self];
     }
     _current = saved;
     if ([d respondsToSelector:@selector(unarchiver:didDecodeObject:)]) result = [d unarchiver:self didDecodeObject:result];
-    _decoded[@(index)] = result ?: [NSNull null];
+    _decoded[@(index)] = result ?: nothing();
     return result;
 }
 - (id)decodeObjectForKey:(NSString *)key {

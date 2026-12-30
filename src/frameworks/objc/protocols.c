@@ -169,10 +169,11 @@ static char d_class_conformsToProtocol(Class cls, struct protocol *p) {
         }
     /* Classes bitten makes at run time (NSString's toll-free-bridged
      * __NSCFString and the like) carry no protocol lists. For a class that
-     * declares none, conforming means implementing the protocol's required
-     * methods, so `NSString as NSCopying` holds. */
+     * declares none (what a category adds aside), conforming means
+     * implementing the protocol's required methods, so `NSString as
+     * NSCopying` holds. */
     char ok = 0;
-    if (RW(cls)->nprotocols == 0 && (p->instance_methods || p->class_methods) && cls->isa) {
+    if (!RW(cls)->ro->base_protocols && (p->instance_methods || p->class_methods) && cls->isa) {
         if (!class_realized(cls->isa)) realize_class(cls->isa);
         ok = implements_all(cls, p->instance_methods) && implements_all(cls->isa, p->class_methods);
     }

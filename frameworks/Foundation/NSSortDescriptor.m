@@ -1,7 +1,7 @@
 /* NSSortDescriptor. */
 #import "FoundationInternal.h"
 
-@interface NSSortDescriptor : NSObject <NSCopying>
+@interface NSSortDescriptor : NSObject <NSCopying, NSSecureCoding>
 @property (readonly, copy) NSString *key;
 @property (readonly) BOOL ascending;
 @property (readonly) SEL selector;
@@ -57,6 +57,17 @@
 - (SEL)selector { return _selector; }
 - (NSComparator)comparator { return _comparator; }
 - (void)allowEvaluation {}
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if (_comparator) [NSException raise:NSInvalidArgumentException format:@"*** a sort descriptor with a comparator cannot be archived"];
+    [coder encodeObject:_key forKey:@"NSKey"];
+    [coder encodeBool:_ascending forKey:@"NSAscending"];
+    [coder encodeObject:NSStringFromSelector(_selector) forKey:@"NSSelector"];
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    NSString *selector = [coder decodeObjectForKey:@"NSSelector"];
+    return [self initWithKey:[coder decodeObjectForKey:@"NSKey"] ascending:[coder decodeBoolForKey:@"NSAscending"]
+                    selector:selector ? NSSelectorFromString(selector) : NULL];
+}
 - (id)reversedSortDescriptor {
     if (_comparator) return [[NSSortDescriptor alloc] initWithKey:_key ascending:!_ascending comparator:_comparator];
     return [[NSSortDescriptor alloc] initWithKey:_key ascending:!_ascending selector:_selector];
