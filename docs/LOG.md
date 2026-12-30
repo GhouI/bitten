@@ -9582,6 +9582,19 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   judged by rules of our own, so short or mixed text can be judged otherwise than on
   a Mac.
 
+## 2026-12-30: Who may open the display's page (PR: display-origin)
+
+- The browser page's server took a WebSocket from any page open in the user's
+  browser, which could then see a program's windows and type in them. It now
+  refuses another page's `Origin`, and any `Host` but localhost unless the
+  address has the token printed at the start.
+- A connection that is not from loopback needs the token even if it says
+  `Host: localhost`. A container cannot tell where a connection is from, so its
+  image turns that part off (`BITTEN_DISPLAY_FORWARDED`).
+- No page can show this one in a frame, where the user's own clicks and keys, meant
+  for the other page, would have reached the program.
+- Test: `tests/c/display_access.c`.
+
 ## 2026-12-30: Classes are checked before objects are made (PR: secure-unarchive)
 
 - An archive names the class of every object in it, and `NSKeyedUnarchiver` made the
