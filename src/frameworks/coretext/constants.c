@@ -70,6 +70,11 @@ KEY(kCTFontVariationAxisMinimumValueKey);
 KEY(kCTFontVariationAxisMaximumValueKey);
 KEY(kCTFontVariationAxisDefaultValueKey);
 KEY(kCTFontVariationAxisNameKey);
+KEY(kCTFontVariationAxisHiddenKey);
+KEY(kCGFontVariationAxisName);
+KEY(kCGFontVariationAxisMinValue);
+KEY(kCGFontVariationAxisMaxValue);
+KEY(kCGFontVariationAxisDefaultValue);
 Ref ct_ns_color_attribute;
 
 /* The string values of Apple's frameworks; NSFontAttributeName is the same
@@ -130,6 +135,11 @@ __attribute__((constructor)) static void ct_keys(void) {
     SET(kCTFontVariationAxisMaximumValueKey, "NSCTVariationAxisMaximumValue");
     SET(kCTFontVariationAxisDefaultValueKey, "NSCTVariationAxisDefaultValue");
     SET(kCTFontVariationAxisNameKey, "NSCTVariationAxisName");
+    SET(kCTFontVariationAxisHiddenKey, "NSCTVariationAxisHidden");
+    SET(kCGFontVariationAxisName, "kCGFontVariationAxisName");
+    SET(kCGFontVariationAxisMinValue, "kCGFontVariationAxisMinValue");
+    SET(kCGFontVariationAxisMaxValue, "kCGFontVariationAxisMaxValue");
+    SET(kCGFontVariationAxisDefaultValue, "kCGFontVariationAxisDefaultValue");
 #undef SET
     ct_ns_color_attribute = ct_konst("NSColor");
 }

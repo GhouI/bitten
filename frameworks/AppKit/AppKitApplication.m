@@ -166,6 +166,7 @@ static NSMutableArray *modal_stack;
 }
 - (void)stopModal { [self stopModalWithCode:NSModalResponseStop]; }
 - (void)abortModal { [self stopModalWithCode:NSModalResponseAbort]; }
+- (BOOL)_isRunningModal { return modal_running; } /* Gecko asks */
 - (NSWindow *)modalWindow { return modal_running ? modal_window : nil; }
 - (NSApplicationPresentationOptions)presentationOptions { return [props(self)[@"presentation"] unsignedIntegerValue]; }
 - (void)setPresentationOptions:(NSApplicationPresentationOptions)o { props(self)[@"presentation"] = @(o); }

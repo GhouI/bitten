@@ -80,10 +80,14 @@ static struct ct_font *d_CTFontCreateUIFontForLanguage(uint32_t type, CGFloat si
 }
 DX_FN(CTFontCreateUIFontForLanguage);
 
+/* The face at the place on its axes that a descriptor gives. */
+static struct ttf *described(struct ttf *face, const struct ct_desc *d) {
+    return d ? ct_face_varied(face, d_CFDictionaryGetValue(d->attributes, d_kCTFontVariationAttribute), false) : face;
+}
 static struct ct_font *d_CTFontCreateCopyWithAttributes(const struct ct_font *f, CGFloat size,
                                                         const CGAffineTransform *matrix, Ref descriptor) {
     if (!f) return NULL;
-    return ct_font_new(f->face, size > 0 ? size : f->size, matrix ? matrix : &f->matrix, f->requested_name);
+    return ct_font_new(described(f->face, descriptor), size > 0 ? size : f->size, matrix ? matrix : &f->matrix, f->requested_name);
 }
 DX_FN(CTFontCreateCopyWithAttributes);
 
@@ -154,7 +158,7 @@ static struct ct_font *d_CTFontCopyGraphicsFont(const struct ct_font *f, Ref *at
 }
 DX_FN(CTFontCopyGraphicsFont);
 static struct ct_font *d_CTFontCreateWithGraphicsFont(const struct ct_font *g, CGFloat size, const CGAffineTransform *m, Ref attributes) {
-    return g ? ct_font_new(g->face, size > 0 ? size : 12, m, NULL) : NULL;
+    return g ? ct_font_new(described(g->face, attributes), size > 0 ? size : 12, m, NULL) : NULL;
 }
 DX_FN(CTFontCreateWithGraphicsFont);
 static struct ct_font *d_CGFontCreateWithFontName(Ref name) {
@@ -448,6 +452,8 @@ Ref d_CTFontCopyAttribute(const struct ct_font *f, Ref key) {
     if (d_CFEqual(key, d_kCTFontSizeAttribute)) return ct_number(f->size);
     if (d_CFEqual(key, d_kCTFontTraitsAttribute)) return d_CTFontCopyTraits(f);
     if (d_CFEqual(key, d_kCTFontURLAttribute)) return f->face->path ? url_for(f->face->path) : NULL;
+    if (d_CFEqual(key, d_kCTFontVariationAttribute)) return ct_variation(f->face, false);
+    if (d_CFEqual(key, d_kCTFontVariationAxesAttribute)) return ct_variation_axes(f->face, false);
     if (d_CFEqual(key, d_kCTFontFormatAttribute)) return ct_number(3); /* kCTFontFormatTrueType */
     return NULL;
 }
@@ -460,11 +466,75 @@ static Ref d_CTFontCopyTable(const struct ct_font *f, uint32_t tag, uint32_t opt
 }
 DX_FN(CTFontCopyTable);
 
-/* No variable fonts here. */
-static Ref d_CTFontCopyVariation(const struct ct_font *f) { return NULL; }
+/* ---- variable fonts ---- */
+
+Ref ct_tag_number(uint32_t tag) {
+    int64_t v = tag;
+    return CALL(Ref, CFNumberCreate, (Ref, CFIndex, const void *))(NULL, 4 /* kCFNumberSInt64Type */, &v);
+}
+static Ref axis_key(const struct ttf_axis *a, bool names) { return names ? ct_cfstring(a->name) : ct_tag_number(a->tag); }
+struct ttf *ct_face_varied(struct ttf *face, Ref values, bool names) {
+    int n = face && values ? ttf_axis_count(face) : 0;
+    if (!n) return face;
+    double at[n];
+    for (int i = 0; i < n; i++) {
+        struct ttf_axis a;
+        ttf_axis(face, i, &a);
+        at[i] = ttf_axis_value(face, i);
+        Ref key = axis_key(&a, names), v = d_CFDictionaryGetValue(values, key);
+        if (v) CALL(Boolean, CFNumberGetValue, (Ref, CFIndex, void *))(v, 13 /* double */, &at[i]);
+        cg_release(key);
+    }
+    return ttf_varied(face, at);
+}
+Ref ct_variation(const struct ttf *face, bool names) {
+    int n = ttf_axis_count(face);
+    if (!n) return NULL;
+    const void *keys[n], *values[n];
+    for (int i = 0; i < n; i++) {
+        struct ttf_axis a;
+        ttf_axis(face, i, &a);
+        keys[i] = axis_key(&a, names);
+        values[i] = ct_number(ttf_axis_value(face, i));
+    }
+    Ref d = ct_make_dict(keys, values, n);
+    for (int i = 0; i < n; i++) cg_release(keys[i]), cg_release(values[i]);
+    return d;
+}
+Ref ct_variation_axes(const struct ttf *face, bool names) {
+    int n = ttf_axis_count(face);
+    if (!n) return NULL;
+    const void *axes[n];
+    for (int i = 0; i < n; i++) {
+        struct ttf_axis a;
+        ttf_axis(face, i, &a);
+        const void *ct_keys[] = {d_kCTFontVariationAxisNameKey, d_kCTFontVariationAxisMinimumValueKey, d_kCTFontVariationAxisMaximumValueKey,
+                                 d_kCTFontVariationAxisDefaultValueKey, d_kCTFontVariationAxisIdentifierKey, d_kCTFontVariationAxisHiddenKey};
+        const void *cg_keys[] = {d_kCGFontVariationAxisName, d_kCGFontVariationAxisMinValue, d_kCGFontVariationAxisMaxValue,
+                                 d_kCGFontVariationAxisDefaultValue};
+        const void *values[] = {ct_cfstring(a.name), ct_number(a.least), ct_number(a.most), ct_number(a.normal), ct_tag_number(a.tag), ct_number(1)};
+        axes[i] = ct_make_dict(names ? cg_keys : ct_keys, values, names ? 4 : a.hidden ? 6 : 5);
+        for (int k = 0; k < 6; k++) cg_release(values[k]);
+    }
+    Ref list = ct_make_array(axes, n);
+    for (int i = 0; i < n; i++) cg_release(axes[i]);
+    return list;
+}
+static Ref d_CTFontCopyVariation(const struct ct_font *f) { return f ? ct_variation(f->face, false) : NULL; }
 DX_FN(CTFontCopyVariation);
-static Ref d_CTFontCopyVariationAxes(const struct ct_font *f) { return NULL; }
+static Ref d_CTFontCopyVariationAxes(const struct ct_font *f) { return f ? ct_variation_axes(f->face, false) : NULL; }
 DX_FN(CTFontCopyVariationAxes);
+static Ref d_CGFontCopyVariations(const struct ct_font *f) { return f ? ct_variation(f->face, true) : NULL; }
+DX_FN(CGFontCopyVariations);
+static Ref d_CGFontCopyVariationAxes(const struct ct_font *f) { return f ? ct_variation_axes(f->face, true) : NULL; }
+DX_FN(CGFontCopyVariationAxes);
+static struct ct_font *d_CGFontCreateCopyWithVariations(const struct ct_font *f, Ref variations) {
+    return f ? ct_font_new(ct_face_varied(f->face, variations, true), f->size, &f->matrix, NULL) : NULL;
+}
+DX_FN(CGFontCreateCopyWithVariations);
+/* Text here is set without any of a font's features. */
+static Ref d_CTFontCopyFeatures(const struct ct_font *f) { return NULL; }
+DX_FN(CTFontCopyFeatures);
 CF_TYPE_ID(CTFont, CF_CT_FONT);
 
 /* ---- names in a language, tables, and one family's fonts ------------------------------ */
@@ -492,7 +562,7 @@ static struct ct_font *d_CTFontCreateForStringWithLanguage(const struct ct_font 
     return d_CTFontCreateForString(f, string, range);
 }
 DX_FN(CTFontCreateForStringWithLanguage);
-static Ref d_CTFontCopyVariationAxesInternal(const struct ct_font *f) { return NULL; }
+static Ref d_CTFontCopyVariationAxesInternal(const struct ct_font *f) { return d_CTFontCopyVariationAxes(f); }
 DX_FN(CTFontCopyVariationAxesInternal);
 /* The array holds the tags themselves, not numbers. */
 Ref ct_table_tags(const struct ttf *face) {

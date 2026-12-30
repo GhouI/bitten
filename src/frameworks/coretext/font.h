@@ -29,6 +29,12 @@ Ref d_CTFontCopyFullName(const struct ct_font *f);
 Ref ct_number(double v);
 Ref ct_make_dict(const void **keys, const void **values, CFIndex n);
 Ref ct_make_array(const void **values, CFIndex n);
+Ref ct_tag_number(uint32_t tag);
+/* The face with the axes in a dictionary, by CoreText's identifiers or
+ * CoreGraphics's names, at its values, and that dictionary for a face. */
+struct ttf *ct_face_varied(struct ttf *face, Ref values, bool names);
+Ref ct_variation(const struct ttf *face, bool names);
+Ref ct_variation_axes(const struct ttf *face, bool names);
 Ref d_CTFontCopyTraits(const struct ct_font *f);
 Ref d_CTFontCopyAttribute(const struct ct_font *f, Ref key);
 
@@ -46,6 +52,10 @@ Ref ct_apple_stand_in(const struct ct_desc *d);
 Ref d_CTFontDescriptorCreateMatchingFontDescriptors(const struct ct_desc *d, Ref mandatory);
 
 /* the keys in constants.c */
+extern const void *d_kCTFontVariationAxesAttribute, *d_kCTFontVariationAttribute, *d_kCTFontVariationAxisIdentifierKey,
+    *d_kCTFontVariationAxisMinimumValueKey, *d_kCTFontVariationAxisMaximumValueKey, *d_kCTFontVariationAxisDefaultValueKey,
+    *d_kCTFontVariationAxisNameKey, *d_kCTFontVariationAxisHiddenKey, *d_kCGFontVariationAxisName, *d_kCGFontVariationAxisMinValue,
+    *d_kCGFontVariationAxisMaxValue, *d_kCGFontVariationAxisDefaultValue;
 extern const void *d_kCTFontManagerRegisteredFontsChangedNotification, *d_kCTFontDisplayNameAttribute,
     *d_kCTFontFamilyNameAttribute,
     *d_kCTFontFamilyNameKey,

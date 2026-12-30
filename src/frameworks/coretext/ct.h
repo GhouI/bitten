@@ -39,6 +39,9 @@ struct ttf {
     bool italic, monospace;
     char family[96], style[64], full[160], postscript[96];
     struct cff *cff;                /* the outlines, when they are not in glyf */
+    /* of a variable font away from its default design (variation.c): */
+    struct ttf *base;               /* the face at the default */
+    const double *design, *places;  /* the value on each axis, and it from -1 to 1 */
 };
 
 struct ttf *ttf_open(const char *path, int index);   /* NULL when not a TrueType font */
@@ -55,6 +58,20 @@ int ttf_advance(const struct ttf *f, uint16_t glyph);
 void ttf_outline(const struct ttf *f, uint16_t glyph, const CGAffineTransform *t, struct cg_path *p);
 bool ttf_glyph_box(const struct ttf *f, uint16_t glyph, int box[4]);   /* xmin ymin xmax ymax */
 const uint8_t *ttf_table(const struct ttf *f, uint32_t tag, uint32_t *length);
+void ttf_name(const struct ttf *f, int id, char *out, size_t size);      /* from its name table */
+
+/* ---- variable fonts (variation.c) -------------------------------------- */
+
+struct ttf_axis { uint32_t tag; double least, normal, most; bool hidden; char name[64]; };
+int ttf_axis_count(const struct ttf *f);             /* 0 for a font that does not vary */
+bool ttf_axis(const struct ttf *f, int i, struct ttf_axis *axis);
+double ttf_axis_value(const struct ttf *f, int i);
+struct ttf *ttf_varied(struct ttf *f, const double *values);     /* the face at these values, one for each axis */
+/* How far each point of a glyph, and the four after them that say where it
+ * starts and ends, are from the default design. A composite glyph's points
+ * are its parts, and it has no contours. */
+bool ttf_glyph_moves(const struct ttf *f, uint16_t glyph, int points, const uint8_t *ends, int contours, const double *xs, const double *ys,
+                     double *dx, double *dy);
 
 /* ---- CFF (cff.c) and Type 1 (type1.c) fonts ------------------------------
  * Outlines are in the font's own units; the matrix takes them to an em of 1.
