@@ -111,6 +111,17 @@ static unsigned long d_CFStringTokenizerGoToTokenAtIndex(struct tokenizer *t, CF
 }
 DX_FN(CFStringTokenizerGoToTokenAtIndex);
 
+/* The script a character belongs to, as ISO 15924 writes it. */
+static Boolean bitten_script_code(uint32_t character, char code[5]) {
+    int error = 0;
+    int script = ICU(int, "uscript_getScript", (int32_t, int *), (int32_t)character, &error);
+    const char *name = error > 0 ? NULL : ICU(const char *, "uscript_getShortName", (int), script);
+    if (!name || strlen(name) != 4) return 0;
+    memcpy(code, name, 5);
+    return 1;
+}
+DX_EXPORT("_bitten_script_code", bitten_script_code);
+
 /* ---- languages ----
  * A script that one language is written in decides by itself. Languages in
  * Latin letters are told apart by their commonest short words, and only when

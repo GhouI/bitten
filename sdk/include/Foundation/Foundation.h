@@ -3392,6 +3392,7 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #import <Foundation/NSDateInterval.h>
 #import <Foundation/NSCollections.h>
 #import <Foundation/NSMemory.h>
+#import <Foundation/NSLinguisticTagger.h>
 #import <Foundation/NSZone.h>
 #import <Foundation/NSFileWrapper.h>
 
