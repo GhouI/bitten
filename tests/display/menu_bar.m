@@ -2,11 +2,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-@interface NSMenu (Visibility)
-+ (void)setMenuBarVisible:(BOOL)visible;
-@end
-
 @interface Probe : NSView <NSMenuDelegate>
+@property BOOL insertWhileOpen;
 @end
 
 static NSMenu *submenu(NSMenu *menu, NSString *name) {
@@ -28,6 +25,12 @@ static NSMenu *submenu(NSMenu *menu, NSString *name) {
     item.tag = tag;
 }
 - (void)menuWillOpen:(NSMenu *)menu {
+    if (self.insertWhileOpen) {
+        self.insertWhileOpen = NO;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self add:menu tag:70];
+        });
+    }
     printf("open %s\n", menu.title.UTF8String);
     fflush(stdout);
 }
@@ -40,6 +43,7 @@ static NSMenu *submenu(NSMenu *menu, NSString *name) {
     case 'p': NSApp.presentationOptions = NSApplicationPresentationHideMenuBar; break;
     case 'n': NSApp.presentationOptions = 0; break;
     case 'r': [NSApp.mainMenu itemAtIndex:1].hidden = YES; break;
+    case 'm': self.insertWhileOpen = YES; break;
     }
     NSRect f = NSScreen.mainScreen.visibleFrame;
     printf("frame %.0f %.0f %.0f %.0f %.0f\n", f.origin.x, f.origin.y, f.size.width, f.size.height,

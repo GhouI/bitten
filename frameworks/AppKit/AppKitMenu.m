@@ -28,15 +28,16 @@ static const char k_delegate, k_min_width, k_font, k_selection_mode, k_view, k_s
 - (void)_bn_takeSubview:(NSMenuItem *)item {
     [item _bn_setMenu:self];
     [item.submenu _bn_setSupermenu:self];
-    if (self == NSApp.mainMenu) bn_menu_bar_changed();
+    bn_menu_changed(self);
 }
 - (void)_bn_release:(NSMenuItem *)item {
     if (item.menu == self) [item _bn_setMenu:nil];
     if (item.submenu.supermenu == self) [item.submenu _bn_setSupermenu:nil];
-    if (self == NSApp.mainMenu) bn_menu_bar_changed();
+    bn_menu_changed(self);
 }
 - (void)_bn_setSupermenu:(NSMenu *)menu { _supermenu = menu; }
 @synthesize title = _title;
+- (NSString *)title { return _title; }
 - (void)setTitle:(NSString *)title {
     _title = [title copy];
     if (_supermenu && _supermenu == NSApp.mainMenu) bn_menu_bar_changed();
@@ -279,7 +280,7 @@ static BOOL bar_visible = YES;
     return [self _bn_indexWhere:^BOOL(NSMenuItem *i) { return i.target == target && (!action || i.action == action); }];
 }
 - (void)itemChanged:(NSMenuItem *)item {
-    if (self == NSApp.mainMenu) bn_menu_bar_changed();
+    bn_menu_changed(self);
 }
 - (NSMenuItem *)highlightedItem {
     for (NSMenuItem *i in self.itemArray)
@@ -408,7 +409,17 @@ ASSOC_NUMBER(NSUserInterfaceLayoutDirection, userInterfaceLayoutDirection, setUs
     return self;
 }
 - (NSMenu *)menu { return _menu; }
-- (void)setTitle:(NSString *)title { _title = [title copy]; [_menu itemChanged:self]; }
+- (NSString *)title { return _title; }
+- (NSAttributedString *)attributedTitle { return _attributedTitle; }
+- (NSString *)keyEquivalent { return _keyEquivalent; }
+- (NSMenu *)submenu { return _submenu; }
+- (void)setTitle:(NSString *)title {
+    if ([_title isEqualToString:title]) return;
+    _title = [title copy];
+    [_menu itemChanged:self];
+}
+- (void)setAttributedTitle:(NSAttributedString *)title { _attributedTitle = [title copy]; [_menu itemChanged:self]; }
+- (void)setKeyEquivalent:(NSString *)key { _keyEquivalent = [key copy]; [_menu itemChanged:self]; }
 - (void)_bn_setMenu:(NSMenu *)menu { _menu = menu; }
 - (void)setSubmenu:(NSMenu *)submenu {
     if (_submenu.supermenu == _menu) [_submenu _bn_setSupermenu:nil];
@@ -417,23 +428,27 @@ ASSOC_NUMBER(NSUserInterfaceLayoutDirection, userInterfaceLayoutDirection, setUs
     [_menu itemChanged:self];
 }
 - (NSEventModifierFlags)keyEquivalentModifierMask { return _mask; }
-- (void)setKeyEquivalentModifierMask:(NSEventModifierFlags)m { _mask = m; }
+- (void)setKeyEquivalentModifierMask:(NSEventModifierFlags)m { _mask = m; [_menu itemChanged:self]; }
 - (BOOL)hasSubmenu { return _submenu != nil; }
 - (BOOL)isSeparatorItem { return _separator; }
 - (NSInteger)state { return _state; }
-- (void)setState:(NSInteger)s { _state = s; }
+- (void)setState:(NSInteger)s { if (s != _state) { _state = s; [_menu itemChanged:self]; } }
 - (BOOL)isHidden { return _hidden; }
-- (void)setHidden:(BOOL)h { _hidden = h; [_menu itemChanged:self]; }
+- (void)setHidden:(BOOL)h { if (h != _hidden) { _hidden = h; [_menu itemChanged:self]; } }
 - (BOOL)isAlternate { return _alternate; }
-- (void)setAlternate:(BOOL)a { _alternate = a; }
+- (void)setAlternate:(BOOL)a { _alternate = a; [_menu itemChanged:self]; }
 - (NSImage *)image { return _image; }
-- (void)setImage:(NSImage *)i { _image = i; }
+- (void)setImage:(NSImage *)i { _image = i; [_menu itemChanged:self]; }
 /* A menu calls this for an item it takes in or gives up. */
 - (void)setMenu:(NSMenu *)menu { _menu = menu; }
 - (NSString *)toolTip { return _toolTip; }
 - (void)setToolTip:(NSString *)t { _toolTip = [t copy]; }
 - (BOOL)isEnabled { return !_disabled; }
-- (void)setEnabled:(BOOL)e { _disabled = !e; [_menu itemChanged:self]; }
+- (void)setEnabled:(BOOL)e {
+    if (_disabled == !e) return;
+    _disabled = !e;
+    [_menu itemChanged:self];
+}
 - (NSView *)view { return assoc(self, &k_view); }
 - (void)setView:(NSView *)v { set_assoc(self, &k_view, v); }
 - (NSString *)subtitle { return assoc(self, &k_subtitle); }

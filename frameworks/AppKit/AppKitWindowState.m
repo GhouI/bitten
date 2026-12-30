@@ -336,16 +336,16 @@ SIZE_PROP(resizeIncrements, setResizeIncrements, "resizeIncrements", NSMakeSize(
 }
 - (void)performZoom:(id)sender { [self zoom:sender]; }
 - (void)toggleFullScreen:(id)sender {
-    BOOL exit = (self.styleMask & (1 << 14)) != 0;
+    BOOL exit = (self.styleMask & NSWindowStyleMaskFullScreen) != 0;
     [self _bn_tell:exit ? NSWindowWillExitFullScreenNotification : NSWindowWillEnterFullScreenNotification
           delegate:exit ? @selector(windowWillExitFullScreen:) : @selector(windowWillEnterFullScreen:)];
     if (exit) {
-        self.styleMask &= ~(1 << 14);
+        self.styleMask &= ~NSWindowStyleMaskFullScreen;
         NSValue *saved = get(self, @"beforeFullScreen");
         if (saved) [self setFrame:saved.rectValue display:YES];
     } else {
         set(self, @"beforeFullScreen", [NSValue valueWithRect:self.frame]);
-        self.styleMask |= 1 << 14;
+        self.styleMask |= NSWindowStyleMaskFullScreen;
         [self setFrame:self.screen.frame display:YES];
     }
     [self _bn_tell:exit ? NSWindowDidExitFullScreenNotification : NSWindowDidEnterFullScreenNotification

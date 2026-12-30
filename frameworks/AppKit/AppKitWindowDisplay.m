@@ -459,8 +459,7 @@ static const char kStyleKey;
 /* The window's look as the display takes it (see bitten_display_set_style). */
 - (uint32_t)_bn_styleFlags {
     uint32_t flags = 0;
-    if (!(self.styleMask & NSWindowStyleMaskTitled)) flags |= 1;
-    else if (self.styleMask & (1 << 14)) flags |= 1;
+    if (!(self.styleMask & NSWindowStyleMaskTitled) || (self.styleMask & NSWindowStyleMaskFullScreen)) flags |= 1;
     else if (!self._titleBarHeight) flags |= 4; /* the content reaches under the title bar */
     if (self.titleVisibility == NSWindowTitleHidden) flags |= 8;
     CGFloat bgAlpha = self.backgroundColor ? self.backgroundColor.alphaComponent : 1;

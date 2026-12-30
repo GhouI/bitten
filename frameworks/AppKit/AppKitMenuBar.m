@@ -38,7 +38,7 @@ BOOL bn_menu_bar_visible(void) {
     if (![NSMenu menuBarVisible] || (NSApp.presentationOptions & (NSApplicationPresentationHideMenuBar |
         NSApplicationPresentationAutoHideMenuBar | NSApplicationPresentationFullScreen))) return NO;
     for (NSWindow *w in bn_all_windows)
-        if (w.isVisible && (w.styleMask & (1 << 14))) return NO;
+        if (w.isVisible && (w.styleMask & NSWindowStyleMaskFullScreen)) return NO;
     return YES;
 }
 
@@ -108,7 +108,7 @@ static CGFloat statusWidth(NSStatusItem *status, CGFloat h) {
         [_frames addObject:[NSValue valueWithRect:NSMakeRect(x, 0, w, h)]];
         x += w;
     }
-    if (self.selected && ![_items containsObject:self.selected]) [self.selected.submenu cancelTracking];
+    if (self.selected && (![_items containsObject:self.selected] || !self.selected.enabled)) bn_close_bar_menu();
     self.needsDisplay = YES;
 }
 - (void)drawRect:(NSRect)dirty {
@@ -169,7 +169,7 @@ void bn_menu_bar_layout(NSArray<NSStatusItem *> *items) {
     for (NSStatusItem *item in items) if (item.isVisible) width += statusWidth(item, h);
     if ((menus ? !NSApp.isActive : !width) || !bn_menu_bar_visible() || !bn_desktop_area(&area) || NSHeight(area) <= h) {
         if (bar.visible) {
-            [((BNMenuBarView *)bar.contentView).selected.submenu cancelTracking];
+            bn_close_bar_menu();
             [bar orderOut:nil];
         }
         return;

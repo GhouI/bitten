@@ -6,9 +6,10 @@ void bn_menu_bar_changed(void);
 void bn_menu_bar_layout(NSArray<NSStatusItem *> *items);
 BOOL bn_menu_bar_event(NSEvent *event);
 BOOL bn_menu_bar_visible(void);
+void bn_menu_changed(NSMenu *menu);
+void bn_close_bar_menu(void);
 
 @interface NSMenu (BittenBar)
-+ (BOOL)menuBarVisible;
 - (void)itemChanged:(NSMenuItem *)item;
 - (void)_bn_openFromBar:(NSView *)bar at:(NSPoint)point;
 @end

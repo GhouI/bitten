@@ -86,6 +86,14 @@ class MenuBar(unittest.TestCase):
         self.expect("open Edit")
         self.expect("choice App 1 Probe")
 
+    def test_live_update(self):
+        self.x("key", "m")
+        self.expect("frame 12 20 600 295 25")
+        self.x("mousemove", 40, 30, "click", 1)
+        self.expect("open App")
+        self.x("mousemove", 65, 137, "click", 1)
+        self.expect("choice App 70 Probe")
+
     def test_layout(self):
         self.workarea(40)
         self.bar((12, 40, 600, 25))
