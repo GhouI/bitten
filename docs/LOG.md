@@ -9466,3 +9466,18 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   go on under what is above it. Accessory views beside a scroller do not make a
   scroll view fall back to legacy bars. SwiftUI's `scrollTo` does nothing.
   `-autoscroll:` does nothing. Not compared with a Mac.
+
+## 2026-12-30: What programs need, read from their files (PR: app-scan)
+
+- `tools/app-scan.py scan FOLDER` reads every Mach-O file of an unpacked
+  program without running it and lists what it asks macOS for that this build
+  of bitten lacks: imports, Swift names, Objective-C methods, and methods sent
+  to one class of macOS by name that another class would have hidden. Weak
+  imports, methods asked for with `respondsToSelector:` and code only for a
+  macOS newer than 15 are told apart. `rank` counts programs per name.
+- It reads what the loader binds. `tools/library-coverage.py` reads the symbol
+  table, from which many shipped programs have stripped their Swift names, so
+  its count misses those.
+- It cannot see names built at run time, code inside archives, or anything
+  that is there but behaves wrongly.
+- Test: `make check-app-scan`, a made-up program in both forms of fixups.

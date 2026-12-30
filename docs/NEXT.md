@@ -125,6 +125,8 @@ on macOS.
 
 ## Finding problems
 
+- `tools/app-scan.py scan FOLDER` lists the imports and methods an unpacked
+  program uses that bitten lacks, without running it.
 - `tools/selector-audit.py PROGRAM DUMP` lists the selectors a program
   sends that no loaded class implements (run it with
   `BITTEN_ALLOC_STATS=600 BITTEN_SELECTOR_DUMP=path`, then `kill -USR1`).
