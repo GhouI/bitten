@@ -349,6 +349,15 @@ event lists) works in full. Disks and accounts are the host's own, read from
 `/sys`, `/proc` and the C library; Kerberos is the host's MIT library, behind
 wrappers because macOS packs its structures to two bytes.
 
+### Applications are looked up where they are, not in a database
+
+macOS keeps a database of every application it has seen. bitten has none: it reads
+the `Info.plist` of the applications a program brings with it, of the one it is
+inside of, and of those in the Applications folders, each time it is asked. One
+that is started gets the URLs meant for it in its environment, as no process here
+delivers Apple events to another. The Linux desktop's own programs are not
+listed, but for the opener that web and mail links go to.
+
 ### Compressed sound is decoded by our own code
 `coreaudio/aac_decode.c` decodes AAC-LC, beside the encoder that was already
 here and from the same tables of the standard. FFmpeg's libraries on the host
