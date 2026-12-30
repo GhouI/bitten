@@ -41,6 +41,7 @@ enum {
     X(kSecCodeInfoMainExecutable, "main-executable") \
     X(kSecCodeInfoPList, "info-plist") \
     X(kSecCodeInfoFlags, "flags") \
+    X(kSecCodeInfoStatus, "status") \
     X(kSecAttrAccessible, "pdmn") \
     X(kSecAttrAccessibleWhenUnlocked, "ak") \
     X(kSecAttrAccessibleAfterFirstUnlock, "ck") \

@@ -5,7 +5,9 @@
 
 void bitten_display_screen(double *width, double *height); /* src/frameworks/display/display.c */
 
-NSString *const NSDeviceResolution = @"NSDeviceResolution";
+NSDeviceDescriptionKey const NSDeviceResolution = @"NSDeviceResolution", NSDeviceSize = @"NSDeviceSize",
+    NSDeviceColorSpaceName = @"NSDeviceColorSpaceName", NSDeviceBitsPerSample = @"NSDeviceBitsPerSample",
+    NSDeviceIsScreen = @"NSDeviceIsScreen", NSDeviceIsPrinter = @"NSDeviceIsPrinter";
 /* A window depth: bits per sample, bits per pixel in the low byte's place,
  * and the colour model above them. 0x208 is 24-bit RGB. */
 enum { BNDepth24RGB = 0x208 };
@@ -36,11 +38,11 @@ typedef int BNWindowDepth;
 - (NSDictionary *)deviceDescription {
     return @{
         @"NSScreenNumber": @1,
-        @"NSDeviceSize": [NSValue valueWithSize:self.frame.size],
-        @"NSDeviceResolution": [NSValue valueWithSize:NSMakeSize(72, 72)],
-        @"NSDeviceBitsPerSample": @8,
-        @"NSDeviceColorSpaceName": @"NSCalibratedRGBColorSpace",
-        @"NSDeviceIsScreen": @"YES",
+        NSDeviceSize: [NSValue valueWithSize:self.frame.size],
+        NSDeviceResolution: [NSValue valueWithSize:NSMakeSize(72, 72)],
+        NSDeviceBitsPerSample: @8,
+        NSDeviceColorSpaceName: @"NSCalibratedRGBColorSpace",
+        NSDeviceIsScreen: @"YES",
     };
 }
 + (NSScreen *)deepestScreen { return [self mainScreen]; }

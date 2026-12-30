@@ -54,6 +54,8 @@ struct dx_thread {
     uint64_t tid;
     uint32_t tsd_gen[DX_TSD_SLOTS];
     struct dx_thread *next, *prev; /* the running threads (thread.c) */
+    unsigned qos;                  /* its quality of service class, 0 when never set */
+    int qos_relative;
 };
 struct dx_thread *dx_thread_self(void);
 struct dx_thread *dx_thread_attach(void); /* create + install block for calling thread */

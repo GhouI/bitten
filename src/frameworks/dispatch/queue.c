@@ -388,7 +388,12 @@ static void run_task(struct dispatch_queue **slot) {
         pool_pop = __atomic_load_n(&pop_fn, __ATOMIC_RELAXED);
     }
     void *pool = pool_push && pool_pop ? pool_push() : NULL;
+    struct dx_thread *self = dx_thread_self();
+    unsigned qos = 0, own = self->qos;
+    for (size_t i = 0; i < run.count && !qos; ++i) qos = run.chain[i]->qos;
+    if (!last->loop) self->qos = qos;
     task->fn(task->context);
+    if (!last->loop) self->qos = own;
     if (pool_push && pool_pop) pool_pop(pool);
     current_execution = run.previous;
 

@@ -359,6 +359,22 @@ static int d_mach_vm_write(uint32_t task, uint64_t address, uint64_t data, uint3
 }
 DX_FN(mach_vm_write);
 DX_EXPORT("_vm_write", d_mach_vm_write);
+static int d_mach_vm_copy(uint32_t task, uint64_t source, uint64_t size, uint64_t dest) {
+    pid_t pid = dx_mach_task_pid(task);
+    if (pid < 0) return KERN_INVALID_ARGUMENT;
+    if (pid != getpid()) {
+        uint64_t copy;
+        uint32_t count;
+        int error = d_mach_vm_read(task, source, size, &copy, &count);
+        if (error) return error;
+        error = d_mach_vm_write(task, dest, copy, count);
+        munmap((void *)copy, size ? size : 1);
+        return error;
+    }
+    return d_mach_vm_read_overwrite(task, source, size, dest, NULL);
+}
+DX_FN(mach_vm_copy);
+DX_EXPORT("_vm_copy", d_mach_vm_copy);
 /* Purgeable memory: nothing is ever taken back. */
 static int d_mach_vm_purgable_control(uint32_t task, uint64_t address, int control, int *state) {
     if (control == 1 && state) *state = 0; /* VM_PURGABLE_GET_STATE: nonvolatile */

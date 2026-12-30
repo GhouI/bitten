@@ -571,7 +571,11 @@ APPKIT_EXTERN NSString *const NSFontFeatureTypeIdentifierKey, *const NSFontFeatu
 @property (getter=isEnabled) BOOL enabled;
 @end
 
+typedef NSString *NSDeviceDescriptionKey NS_TYPED_ENUM;
+APPKIT_EXTERN NSDeviceDescriptionKey const NSDeviceResolution, NSDeviceSize, NSDeviceColorSpaceName, NSDeviceBitsPerSample,
+    NSDeviceIsScreen, NSDeviceIsPrinter;
 @interface NSScreen : NSObject
+@property (readonly, copy) NSDictionary<NSDeviceDescriptionKey, id> *deviceDescription;
 @property (class, readonly, nullable, strong) NSScreen *mainScreen;
 @property (class, readonly, copy) NSArray<NSScreen *> *screens;
 @property (readonly) NSRect frame;
