@@ -292,6 +292,10 @@ libraries again and rewrites the chart and table above, from the same images
 (about 3 GB to download, 10 GB on disk). `--missing` lists what is not there,
 most wanted first, and `--verify` compares the count with what the loader binds.
 
+`tools/app-scan.py scan FOLDER` lists what one unpacked program asks for that
+bitten lacks, methods included, without running it, and `rank` counts many such
+lists together.
+
 The tests are real Mach-O programs. C tests are compiled for
 `x86_64-apple-macos` against hand-written declarations and linked with LLVM's
 `ld64.lld` against a stub libSystem generated from bitten's own symbol list,

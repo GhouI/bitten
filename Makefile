@@ -660,10 +660,12 @@ check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(T
 	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS) check-window-order check-x11-pixels check-x11-moves)
 
 # Each builds Mach-O files of its own and runs them.
-LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-certificate-revocation check-host-libraries check-heard check-pulseaudio check-sound-files check-plugins check-keychain-store check-corefoundation-alone check-provider-loading check-moved-swift-names
+LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-certificate-revocation check-host-libraries check-heard check-pulseaudio check-sound-files check-plugins check-keychain-store check-corefoundation-alone check-provider-loading check-moved-swift-names check-app-scan
 check-export-trie: SCRIPT := export_trie.py
 check-dlopen: SCRIPT := dlopen_paths.py
 check-moved-swift-names: SCRIPT := moved_swift_names.py
+check-app-scan: SCRIPT := app_scan.py
+check-app-scan: $(FOUNDATION)
 check-classic-relocs: SCRIPT := classic_relocs.py
 check-secure-transport: SCRIPT := secure_transport.py
 check-certificate-revocation: SCRIPT := certificate_revocation.py
