@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """What programs ask macOS for that bitten does not have, read from their files.
 
-    tools/app-scan.py scan FOLDER [--mrun build/mrun] [--out FILE.json]
+    tools/app-scan.py scan FOLDER [--facts FILE.gz] [--mrun build/mrun] [--out FILE.json]
+    tools/app-scan.py scan FILE.gz [--mrun build/mrun] [--out FILE.json]
     tools/app-scan.py rank FILE.json...
 
 Nothing is run. scan reads the x86-64 half of every Mach-O file under FOLDER
-(an unpacked disk image or a .app) and lists, against this build of bitten:
+(an unpacked disk image or a .app) and lists, against this build of bitten,
+what follows. --facts keeps what the program asks for, so that a later build of
+bitten can be compared without the program:
 
   imports    functions, constants, classes and Swift names no library of
              bitten defines
@@ -40,6 +43,7 @@ import argparse
 import bisect
 import collections
 import concurrent.futures
+import gzip
 import importlib.machinery
 import importlib.util
 import json
@@ -581,13 +585,13 @@ def read(path):
     image = Image(d)
     objc = ObjC(image)
     code = Code(image, objc)
-    imports, defined = image.symbols()
+    imports, _ = image.symbols()
 
     def how(name):
         uses = code.uses.get(name, ())
         return [bool(uses) and all(apart for _, apart in uses), any(f in code.reached for f, _ in uses)]
     return {
-        "libraries": image.libraries, "mentions": mentions(image) if len(d) < 1 << 24 else set(), "main": image.kind == 2, "defined": defined,
+        "libraries": image.libraries, "mentions": mentions(image) if len(d) < 1 << 24 else set(), "main": image.kind == 2, 
         "imports": [(n, l, w, *how(n if not n.startswith(META) else CLASS + n[len(META):])) for n, l, w in imports],
         "named": named(image, imports), "methods": set(objc.methods), "declared": objc.declared | objc.properties,
         "sent": [(s, s in code.sent, *how(":" + s)) for s in code.selectors],
@@ -672,20 +676,20 @@ def system(library):
                         re.fullmatch(r"@rpath/libswift\w+\.dylib", library))
 
 
-def merge(table, key, flags):
+def merge(table, key, flags, file):
     """Weak, asked and newer hold only if they hold in every file; launch and start if in any."""
-    old = table.get(key)
-    table[key] = [old[0] and flags[0], old[1] and flags[1], old[2] or flags[2], old[3] or flags[3], old[4] + 1] if old \
-        else [*map(bool, flags), 1]
+    old = table.setdefault(key, [True, True, False, False, []])
+    table[key] = [old[0] and bool(flags[0]), old[1] and bool(flags[1]), old[2] or flags[2], old[3] or flags[3],
+                  sorted({*old[4], file})]
 
 
-def scan(root, bitten, jobs):
+def facts(root, tool, jobs):
+    """All a comparison needs to know about the program under root, whatever bitten can do."""
     root = pathlib.Path(root)
-    paths = sorted(bitten.tool.machos(root))
     main = program(root)
     files, failed = {}, []
     with concurrent.futures.ProcessPoolExecutor(jobs) as pool:
-        waiting = {pool.submit(read, p): p for p in paths}
+        waiting = {pool.submit(read, p): p for p in sorted(tool.machos(root))}
         for done in concurrent.futures.as_completed(waiting):
             try:
                 found = done.result()
@@ -707,39 +711,40 @@ def scan(root, bitten, jobs):
                     todo += names.get(library.rsplit("/", 1)[-1], [])[:1]
             for name in files[p]["mentions"] & names.keys():
                 todo += [q for q in names[name] if not files[q]["main"]][:1]
-    methods = set().union(*(f["methods"] for f in files.values()))
-    declared = set().union(*(f["declared"] for f in files.values()))
-    defined = set().union(*(f["defined"] for f in files.values()))
-    wanted = {(bitten.tool.library_name(l), n) for f in files.values() for n, l, *_ in f["imports"] if system(l)}
-    empty = {n: bitten.hollow[n] for _, n in wanted if n in bitten.hollow}
+    return {"main": str(main.relative_to(root.resolve())) if main else None, "failed": failed,
+            "methods": sorted(set().union(*(f["methods"] for f in files.values()))),
+            "declared": sorted(set().union(*(f["declared"] for f in files.values()))),
+            "files": [{"name": p.name, "launch": p in launch, "sent": f["sent"], "typed": f["typed"], "named": sorted(f["named"]),
+                       "imports": [(n, tool.library_name(l), *how) for n, l, *how in f["imports"] if system(l)]}
+                      for p, f in sorted(files.items())]}
+
+
+def compare(known, bitten):
+    """What bitten lacks of the facts about one program."""
+    methods, declared = set(known["methods"]), {*known["declared"], *bitten.protocols}
+    wanted = {(library, name) for f in known["files"] for name, library, *_ in f["imports"]}
     host = bitten.tool.host_symbols(bitten.mrun, wanted)
-    imports, selectors, typed, by_name, loose = {}, {}, {}, {}, set()
-    for p, f in files.items():
-        early = p in launch
+    imports, selectors, typed, by_name = {}, {}, {}, {}
+    for f in known["files"]:
+        file, launch = f["name"], f["launch"]
         for name, library, weak, apart, start in f["imports"]:
-            if name in bitten.symbols or name.startswith("__swift_FORCE_LOAD_$"):
-                continue
-            if not system(library):
-                if library is None and name not in defined:
-                    loose.add(name)
-                continue
-            short = bitten.tool.library_name(library)
-            if (short, name) not in host:
+            if name not in bitten.symbols and not name.startswith("__swift_FORCE_LOAD_$") and (library, name) not in host:
                 name = name.replace(META, CLASS, 1) if name.startswith(META) else name
-                merge(imports, f"{short}\t{name}", (weak, apart, early, start and early))
+                merge(imports, f"{library}\t{name}", (weak, apart, launch, start and launch), file)
         for selector, sent, apart, start in f["sent"]:
             if selector not in bitten.selectors and selector not in methods:
-                only = selector in declared or selector in bitten.protocols
-                merge(selectors, selector, (only or not sent, apart, early, start and early))
-        for selector in f["named"] - bitten.selectors - methods - declared - bitten.protocols:
-            merge(by_name, selector, (False, False, early, False))
+                merge(selectors, selector, (selector in declared or not sent, apart, launch, start and launch), file)
+        for selector in f["named"]:
+            if selector not in bitten.selectors and selector not in methods and selector not in declared:
+                merge(by_name, selector, (False, False, launch, False), file)
         for cls, how, selector, apart, start in f["typed"]:
             if cls in bitten.classes and selector not in methods and not bitten.responds(cls, how, selector):
-                merge(typed, f"{how}[{cls} {selector}]", (False, apart, early, start and early))
-    return {"files": len(files), "launch_files": len(launch), "main": str(main.relative_to(root.resolve())) if main else None,
-            "failed": failed, "columns": ["weak (selectors: only declared or named)", "asked or newer", "launch", "start", "files"],
-            "wanted": len(wanted), "sent": len({s for f in files.values() for s, *_ in f["sent"]}),
-            "imports": imports, "selectors": selectors, "typed": typed, "named": by_name, "hollow": empty, "unresolved": sorted(loose)}
+                merge(typed, f"{how}[{cls} {selector}]", (False, apart, launch, start and launch), file)
+    return {"main": known["main"], "failed": known["failed"], "files": len(known["files"]),
+            "columns": ["weak (selectors: only declared or named)", "asked or newer", "launch", "start", "files"],
+            "wanted": len(wanted), "sent": len({s for f in known["files"] for s, *_ in f["sent"]}),
+            "hollow": {n: bitten.hollow[n] for _, n in sorted(wanted) if n in bitten.hollow},
+            "imports": imports, "selectors": selectors, "typed": typed, "named": by_name}
 
 
 def rank(paths):
@@ -766,7 +771,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="what", required=True)
     s = sub.add_parser("scan")
-    s.add_argument("folder", type=pathlib.Path)
+    s.add_argument("source", type=pathlib.Path)
+    s.add_argument("--facts", type=pathlib.Path)
     s.add_argument("--mrun", default=HERE.parent / "build" / "mrun", type=pathlib.Path)
     s.add_argument("--out", type=pathlib.Path)
     s.add_argument("--jobs", type=int)
@@ -775,7 +781,13 @@ def main():
     o = p.parse_args()
     if o.what == "rank":
         return rank(o.files)
-    found = json.dumps(scan(o.folder, Bitten(o.mrun), o.jobs), indent=0, sort_keys=True)
+    if o.source.is_dir():
+        known = facts(o.source, coverage(), o.jobs)
+        if o.facts:
+            o.facts.write_bytes(gzip.compress(json.dumps(known).encode()))
+    else:
+        known = json.loads(gzip.decompress(o.source.read_bytes()))
+    found = json.dumps(compare(known, Bitten(o.mrun)), indent=0, sort_keys=True)
     if o.out:
         o.out.write_text(found)
     else:

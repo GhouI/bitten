@@ -86,9 +86,12 @@ def main():
                             "-w", "-c", "-o", f"{source}.o", source], check=True)
             subprocess.run([*ld, "-arch", "x86_64", "-platform_version", "macos", "12.0", "12.0", fixups, "-e", "_main", "-o", program,
                             f"{source}.o", Path(folder, "Foundation.tbd"), "-L", sdk, "-lSystem"], check=True)
-            out = Path(folder, "found.json")
-            subprocess.run([sys.executable, tool, "scan", Path(folder, "app"), "--mrun", mrun, "--out", out], check=True)
+            out, again, facts = (Path(folder, name) for name in ("found.json", "again.json", "facts.gz"))
+            subprocess.run([sys.executable, tool, "scan", Path(folder, "app"), "--facts", facts, "--mrun", mrun, "--out", out], check=True)
+            subprocess.run([sys.executable, tool, "scan", facts, "--mrun", mrun, "--out", again], check=True)
             found = json.loads(out.read_text())
+            if json.loads(again.read_text()) != found:
+                sys.exit(f"app_scan {fixups}: the kept facts give another answer")
             ranked = subprocess.run([sys.executable, tool, "rank", out], check=True, capture_output=True, text=True).stdout
         weak, apart, start = (lambda v: v[0]), (lambda v: v[1]), (lambda v: v[3])
         expect = {
