@@ -91,6 +91,24 @@ static struct cf_attributed *d_CFAttributedStringCreateMutableCopy(Ref alloc, CF
 }
 DX_FN(CFAttributedStringCreateMutableCopy);
 
+/* NSAttributedString's +alloc makes the object itself, empty, and its
+ * initialisers fill it with another's contents. */
+static struct cf_attributed *allocate(Boolean mutable) { return make(NULL, NULL, mutable); }
+DX_EXPORT("__bn_attributed_allocate", allocate);
+static void fill(struct cf_attributed *a, const struct cf_attributed *from) {
+    struct cf_attributed *c = make(from->string, NULL, true);
+    if (!c) return;
+    for (CFIndex i = 0; i < c->length; i++) {
+        d_CFRelease(c->attrs[i]);
+        c->attrs[i] = d_CFRetain(from->attrs[i]);
+    }
+    struct cf_attributed old = *a;
+    a->string = c->string, a->length = c->length, a->attrs = c->attrs;
+    c->string = old.string, c->length = old.length, c->attrs = old.attrs;
+    d_CFRelease(c);
+}
+DX_EXPORT("__bn_attributed_fill", fill);
+
 static Ref d_CFAttributedStringGetString(const struct cf_attributed *a) { return a ? a->string : NULL; }
 DX_FN(CFAttributedStringGetString);
 static CFIndex d_CFAttributedStringGetLength(const struct cf_attributed *a) { return a ? a->length : 0; }
