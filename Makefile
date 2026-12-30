@@ -413,13 +413,15 @@ overlay_lib = $(FW_ROOT)/usr/lib/swift/libswift$(1).dylib
 overlay_deps = $(foreach d,$(OVERLAY_DEPS_$(1)),$(call overlay_lib,$(d)))
 
 .SECONDEXPANSION:
-$(FW_ROOT)/usr/lib/swift/libswift%.dylib: $$(wildcard overlays/%/*.swift overlays/%/swiftc.flags) $$(call overlay_deps,$$*) $(LIBSWIFTCORE) $(SDKROOT)/.stamp $(SWIFTRES)/.stamp
+# DispatchQueue is a Combine Scheduler, so Dispatch comes after Combine.
+OVERLAY_FWS_Dispatch := $(FW_ROOT)/System/Library/Frameworks/Combine.framework/Versions/A/Combine
+$(FW_ROOT)/usr/lib/swift/libswift%.dylib: $$(wildcard overlays/%/*.swift overlays/%/swiftc.flags) $$(call overlay_deps,$$*) $$(OVERLAY_FWS_$$*) $(LIBSWIFTCORE) $(SDKROOT)/.stamp $(SWIFTRES)/.stamp
 	@mkdir -p $(dir $@) $(BUILD)/overlays
 	$(SWIFTC) -module-name $* -module-link-name swift$* $(call overlay_target,$*) $(SWIFT_SDKFLAGS) \
 	    $(shell cat overlays/$*/swiftc.flags 2>/dev/null) $(SWIFT_LIBFLAGS) \
 	    -emit-module -emit-module-path $(SWIFT_MODDIR)/$*.swiftmodule \
 	    -c -o $(BUILD)/overlays/$*.o $(wildcard overlays/$*/*.swift)
-	$(call macho_dylib,$(call overlay_macos,$*),/usr/lib/swift/libswift$*.dylib) $(LIBSWIFTCORE) $(call overlay_deps,$*) -o $@ $(BUILD)/overlays/$*.o
+	$(call macho_dylib,$(call overlay_macos,$*),/usr/lib/swift/libswift$*.dylib) $(LIBSWIFTCORE) $(call overlay_deps,$*) $(OVERLAY_FWS_$*) -o $@ $(BUILD)/overlays/$*.o
 
 # ---- CoreGraphics.framework ---------------------------------------------------
 # CoreGraphics' C API is in the loader's export registry; on current macOS
@@ -560,8 +562,10 @@ swift_fw_target = $(if $(SWIFT_FW_MACOS_$(1)),$(call swift_target,$(SWIFT_FW_MAC
 # built without Foundation or AppKit.
 SWIFT_FW_BELOW_FOUNDATION := Combine Symbols
 swift_fw_base = $(if $(filter $(1),$(SWIFT_FW_BELOW_FOUNDATION)),,$(FOUNDATION) $(APPKIT))
+# Combine sits below Dispatch's overlay too (see OVERLAY_FWS_Dispatch).
+swift_fw_overlays = $(if $(filter $(1),Combine),$(filter-out $(call overlay_lib,Dispatch),$(OVERLAY_LIBS)),$(OVERLAY_LIBS))
 define swift_framework
-$(call swift_fw_lib,$(1)): $(wildcard frameworks/$(1)/*.swift) $(OVERLAY_LIBS) $(call swift_fw_base,$(1)) $(foreach d,$(SWIFT_FW_DEPS_$(1)),$(call swift_fw_lib,$(d))) $(SWIFT_FW_EXTRA_$(1))
+$(call swift_fw_lib,$(1)): $(wildcard frameworks/$(1)/*.swift) $(call swift_fw_overlays,$(1)) $(call swift_fw_base,$(1)) $(foreach d,$(SWIFT_FW_DEPS_$(1)),$(call swift_fw_lib,$(d))) $(SWIFT_FW_EXTRA_$(1))
 	@mkdir -p $$(dir $$@) $(BUILD)/swiftfw
 	$(SWIFTC) -module-name $(1) $(call swift_fw_target,$(1)) -sdk $(SDKROOT) -resource-dir $(SWIFTRES) -I $(SWIFT_MODDIR) \
 	    -Xfrontend -disable-implicit-string-processing-module-import \
@@ -569,7 +573,7 @@ $(call swift_fw_lib,$(1)): $(wildcard frameworks/$(1)/*.swift) $(OVERLAY_LIBS) $
 	    -emit-module -emit-module-path $(SWIFT_MODDIR)/$(1).swiftmodule \
 	    -c -o $(BUILD)/swiftfw/$(1).o $(wildcard frameworks/$(1)/*.swift)
 	@touch $(BUILD)/swiftfw/$(1).o
-	$(call macho_dylib,$(call swift_fw_macos,$(1)),/System/Library/Frameworks/$(1).framework/Versions/A/$(1)) $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(call swift_fw_base,$(1)) \
+	$(call macho_dylib,$(call swift_fw_macos,$(1)),/System/Library/Frameworks/$(1).framework/Versions/A/$(1)) $(LIBSWIFTCORE) $(call swift_fw_overlays,$(1)) $(call swift_fw_base,$(1)) \
 	    $(foreach d,$(SWIFT_FW_DEPS_$(1)),$(call swift_fw_lib,$(d))) $(SWIFT_FW_EXTRA_$(1)) -o $$@ $(BUILD)/swiftfw/$(1).o
 endef
 $(foreach f,$(SWIFT_FWS),$(eval $(call swift_framework,$(f))))

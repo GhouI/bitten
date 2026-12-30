@@ -9,7 +9,7 @@ final class _ThrottleSubscription<Downstream: Subscriber, Context: Scheduler>: S
     case completion(Subscribers.Completion<Failure>)
   }
 
-  private let mutex = _CombineMutex()
+  private let mutex = _CombineLock()
   private var downstream: Downstream?
   private var upstream: Subscription?
   private var events: [Event] = []

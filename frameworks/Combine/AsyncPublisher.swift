@@ -1,7 +1,5 @@
 // `values`: a publisher as an async sequence.
 
-import Dispatch
-
 /// A publisher's values, one at a time, as an AsyncSequence.
 public struct AsyncPublisher<P: Publisher>: AsyncSequence where P.Failure == Never {
   public typealias Element = P.Output
@@ -27,7 +25,7 @@ public struct AsyncThrowingPublisher<P: Publisher>: AsyncSequence {
 
 /// The subscription behind `values`: asks for one value at a time.
 final class _AsyncValues<Output, Failure: Error>: @unchecked Sendable {
-  private let lock = _ValuesLock()
+  private let lock = _CombineLock()
   private var subscription: Subscription?
   private var ready: [Result<Output?, Failure>] = []
   private var waiting: CheckedContinuation<Result<Output?, Failure>, Never>?
@@ -120,13 +118,6 @@ final class _AsyncValues<Output, Failure: Error>: @unchecked Sendable {
       }
     }
   }
-}
-
-/// A lock for the async bridge (a dispatch semaphore of one).
-final class _ValuesLock {
-  private let s = DispatchSemaphore(value: 1)
-  func lock() { s.wait() }
-  func unlock() { s.signal() }
 }
 
 extension Publisher where Failure == Never {

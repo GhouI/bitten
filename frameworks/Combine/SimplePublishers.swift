@@ -1,4 +1,4 @@
-// Empty, Fail, Deferred, Future and sequences.
+// Empty, Fail, Deferred and Future.
 
 public struct Empty<Output, Failure: Error>: Publisher, Equatable {
   public let completeImmediately: Bool
@@ -7,7 +7,7 @@ public struct Empty<Output, Failure: Error>: Publisher, Equatable {
     self.completeImmediately = completeImmediately
   }
   public func receive<S: Subscriber>(subscriber: S) where Output == S.Input, Failure == S.Failure {
-    subscriber.receive(subscription: _MultiSubscription())
+    subscriber.receive(subscription: Subscriptions.empty)
     if completeImmediately { subscriber.receive(completion: .finished) }
   }
   public static func == (lhs: Empty, rhs: Empty) -> Bool { return lhs.completeImmediately == rhs.completeImmediately }
@@ -18,7 +18,7 @@ public struct Fail<Output, Failure: Error>: Publisher {
   public init(error: Failure) { self.error = error }
   public init(outputType: Output.Type, failure: Failure) { error = failure }
   public func receive<S: Subscriber>(subscriber: S) where Output == S.Input, Failure == S.Failure {
-    subscriber.receive(subscription: _MultiSubscription())
+    subscriber.receive(subscription: Subscriptions.empty)
     subscriber.receive(completion: .failure(error))
   }
 }
@@ -85,22 +85,5 @@ public final class Future<Output, Failure: Error>: Publisher {
   }
 }
 
-extension Publishers {
-  public struct Sequence<Elements: Swift.Sequence, Failure: Error>: Publisher {
-    public typealias Output = Elements.Element
-    public let sequence: Elements
-    public init(sequence: Elements) { self.sequence = sequence }
-    public func receive<S: Subscriber>(subscriber: S) where Failure == S.Failure, Output == S.Input {
-      let sub = _MultiSubscription()
-      subscriber.receive(subscription: sub)
-      for e in sequence {
-        if sub.cancelled { return }
-        _ = subscriber.receive(e)
-      }
-      if !sub.cancelled { subscriber.receive(completion: .finished) }
-    }
-  }
-}
-extension Sequence {
-  public var publisher: Publishers.Sequence<Self, Never> { return Publishers.Sequence(sequence: self) }
-}
+// Equal when their parts are.
+extension Fail: Equatable where Failure: Equatable {}

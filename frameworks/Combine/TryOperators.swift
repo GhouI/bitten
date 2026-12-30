@@ -260,15 +260,16 @@ extension Publishers {
       self.handler = handler
     }
     public func receive<S: Subscriber>(subscriber: S) where S.Input == Output, S.Failure == Error {
+      let chain = _Chain<Output, Error, S>(subscriber)
       let h = handler
-      upstream
-        .mapError { $0 as Error }
-        .catch { (e: Error) -> AnyPublisher<Output, Error> in
-          do { return try h(e as! Upstream.Failure).mapError { $0 as Error }.eraseToAnyPublisher() } catch {
-            return Fail(error: error).eraseToAnyPublisher()
-          }
+      subscriber.receive(subscription: chain)
+      chain.attach(upstream) { c in
+        switch c {
+        case .finished: chain.finish(.finished)
+        case .failure(let e):
+          do { chain.attach(try h(e)) { chain.finish($0._erased) } } catch { chain.finish(.failure(error)) }
         }
-        .receive(subscriber: subscriber)
+      }
     }
   }
 }
