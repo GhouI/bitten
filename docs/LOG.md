@@ -9599,6 +9599,11 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - `initForReadingWithData:`, `unarchiveObjectWithData:` and
   `unarchiveTopLevelObjectWithData:error:` go without secure coding, as on a Mac. It
   can't be turned off once asked for, nor by an object that is being decoded.
+- A class in Swift goes to Objective-C as the class object. It had gone as a boxed value,
+  so the lists of classes Swift programs give arrived empty, which had meant that
+  anything was allowed. A class object no longer passes for an instance of its class
+  either, and `decodeObject(of:forKey:)` takes a list of classes.
 - Asking for mutable containers copied a container once for every place that names it, so
   a binary property list of under 200 bytes never finished. Each is copied once.
-- Tests: `tests/foundation/secure_unarchive.m`, `tests/foundation/plist_damaged.m`.
+- Tests: `tests/foundation/secure_unarchive.m`, `tests/foundation/plist_damaged.m`,
+  `tests/swiftlib/classlists.swift`.

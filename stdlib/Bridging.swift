@@ -34,13 +34,18 @@ public final class __SwiftValue {
 }
 
 /// `T` as an Objective-C object: bridged when T is bridgeable, itself when
-/// it is a class instance, boxed otherwise.
+/// it is a class instance, a class as its class object, boxed otherwise.
 public func _bridgeAnythingToObjectiveC<T>(_ x: T) -> AnyObject {
   if let b = x as? any _ObjectiveCBridgeable { return _bridgeOpened(b) }
   if T.self is AnyClass || type(of: x as Any) is AnyClass { return unsafeBitCast(x as Any as! AnyObject?, to: AnyObject.self) }
+  if let type = x as Any as? AnyClass, let object = _bitten_classObject(unsafeBitCast(type, to: UnsafeRawPointer.self)) {
+    return Unmanaged<AnyObject>.fromOpaque(object).takeUnretainedValue()
+  }
   if let object = _openExistential(x as Any, do: _bridgeOptional) { return object }
   return __SwiftValue(x)
 }
+@_silgen_name("swift_getObjCClassFromMetadata")
+private func _bitten_classObject(_ type: UnsafeRawPointer) -> UnsafeRawPointer?
 
 /// An Optional travels as its payload, and nil as NSNull. The nil of an
 /// Optional in an Optional is another one than its payload's, and is boxed.
