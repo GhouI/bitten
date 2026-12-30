@@ -39,7 +39,19 @@ Then open http://localhost:7681. The first build downloads a Swift compiler and
 takes a while. Keep `127.0.0.1:` in `-p`: it keeps other machines on your
 network away from the app.
 
-You can also [run it without Docker](docs/GUIDE.md#running-without-docker).
+To open the page from another machine, leave that out (without Docker, set
+`BITTEN_DISPLAY_PUBLIC=1`) and use the address with `?token=...` that bitten
+prints. Do this only on a network you trust: with Docker, a program there can
+then get in without the token.
+
+Without Docker, you need gcc, make, clang, lld, Python 3 and a Swift toolchain
+(the [Dockerfile](Dockerfile) lists the Ubuntu packages):
+
+```
+make
+tools/dmgx extract /path/to/App.dmg out
+build/mrun out/App.app/Contents/MacOS/App
+```
 
 ## How it works
 
@@ -53,12 +65,14 @@ them in your browser. [ARCHITECTURE.md](docs/ARCHITECTURE.md) has the details.
 - It does not replace a last check on a real Mac. Fonts and other details differ.
 - bitten is not a sandbox. Run apps you don't trust in Docker, not directly on
   your computer.
+- Passwords that apps save are **not encrypted** in the container, or anywhere
+  else without a desktop keyring.
 - bitten does not include macOS, Apple's SDK or any app. You bring your own app,
   and need the right to run it.
 
 ## More
 
-[Guide](docs/GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md)
+[Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md)
 
 **An app fails?** [Open an issue](https://github.com/GhouI/bitten/issues) with
 its name, version and download link, what you did, and what the terminal

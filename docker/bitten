@@ -22,13 +22,25 @@ Commands:
   check NAME           print every import of NAME that is not implemented
   help                 this text
 
-Environment:
+Environment (pass with docker run -e NAME=value):
   BITTEN_DMG    path of the image inside the container (default: the first
                 *.dmg under /dmg)
   BITTEN_APP    which .app to use when the image holds several
   BITTEN_DEBUG  1 or 2 for loader diagnostics
   DISPLAY       an X server for the app's windows (they go to the browser
                 page on port 7681 without one)
+  BITTEN_APPEARANCE=dark      show programs the dark appearance
+  BITTEN_SCREEN=WxH           screen size programs are told (default: the X11
+                              screen's, or 1440x900)
+  BITTEN_FONT_PATH=DIRS       font directories to use instead of the usual ones
+  BITTEN_CLIPBOARD=FILE       keep the clipboard's text in step with this file
+  BITTEN_OPEN=COMMAND         command given the links and files programs open
+  BITTEN_METAL=software       keep Metal on the processor; vulkan or part of a
+                              device's name picks a device
+  BITTEN_METAL_DEBUG=1        say what each Metal device lacks
+  BITTEN_CRASH_REPORT=stderr  print crash reports instead of saving them (0: off)
+  BITTEN_STUBS=zero           exploring only: missing functions return 0
+  BITTEN_INSECURE_TRUST=1     UNSAFE: accept every certificate unchecked
 USAGE
 }
 

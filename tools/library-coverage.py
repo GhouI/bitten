@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """How much of each macOS library bitten implements, as real programs see it.
 
-    tools/library-coverage.py --mrun build/mrun [--cache DIR] [--out DIR] [--guide docs/GUIDE.md]
+    tools/library-coverage.py --mrun build/mrun [--cache DIR] [--out docs/progress]
     tools/library-coverage.py --verify ...      also compare with `mrun --check`
 
 There is no public list of everything macOS exports that this repository may
@@ -17,8 +17,8 @@ upper bound on "done". No program is named and nothing from an image is
 written out: only counts.
 
 Run tools/dmg-compat first, or let this download the images (about 3 GB).
-Writes coverage.csv and coverage.svg in --out and, with --guide, the table
-between the `library-coverage` marks. Standard-library Python plus llvm-nm and llvm-otool."""
+Prints the table and, with --out, writes coverage.csv and coverage.svg there.
+Standard-library Python plus llvm-nm and llvm-otool."""
 import argparse
 import collections
 import concurrent.futures
@@ -35,11 +35,10 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-MARKS = ("<!-- library-coverage:start -->", "<!-- library-coverage:end -->")
 SYSTEM = ("/usr/lib/", "/System/Library/")
 MACHO = (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf")
 
-# Rows of the guide's table: a name and the libraries in it. Every library not
+# Rows of the printed table: a name and the libraries in it. Every library not
 # named here goes in the last row, so nothing imported is left out.
 GROUPS = [
     ("libSystem (C library, threads, files, dispatch)", ["libSystem*", "libdispatch", "libpthread", "libc", "libm"]),
@@ -187,7 +186,7 @@ def verify(mrun, module, apps, bound, nm, otool):
 
 
 def draw(out, count):
-    """The ring in the guide: the same numbers, by area."""
+    """The chart: the same numbers as a ring, by area."""
     sys.path.insert(0, str(ROOT / "tools"))
     import progress
     totals, missing = dict.fromkeys(progress.AREA_NAMES, 0), dict.fromkeys(progress.AREA_NAMES, 0)
@@ -219,7 +218,6 @@ def main():
     p.add_argument("--mrun", default=ROOT / "build" / "mrun", type=pathlib.Path)
     p.add_argument("--cache", default=pathlib.Path.home() / ".cache" / "bitten-compat", type=pathlib.Path)
     p.add_argument("--out", type=pathlib.Path)
-    p.add_argument("--guide", type=pathlib.Path)
     p.add_argument("--verify", action="store_true")
     p.add_argument("--missing", action="store_true", help="list what is missing, most wanted first")
     o = p.parse_args()
@@ -282,10 +280,6 @@ def main():
             w.writerow(["library", "implemented", "imported"])
             w.writerows((name, *c) for name, c in sorted(library_count.items()))
         draw(o.out, count)
-    if o.guide:
-        old = o.guide.read_text()
-        start, end = old.index(MARKS[0]) + len(MARKS[0]), old.index(MARKS[1])
-        o.guide.write_text(old[:start] + "\n" + text + "\n" + old[end:])
 
 
 if __name__ == "__main__":
