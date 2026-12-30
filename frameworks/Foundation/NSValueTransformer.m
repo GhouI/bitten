@@ -48,6 +48,32 @@ NSValueTransformerName const NSSecureUnarchiveFromDataTransformerName = @"NSSecu
 - (id)reverseTransformedValue:(id)value { return value ? [NSKeyedArchiver archivedDataWithRootObject:value] : nil; }
 @end
 
+/* Only the classes a program lists come out of the data, and go in. */
+@interface NSSecureUnarchiveFromDataTransformer : NSValueTransformer
+@property (class, readonly, copy) NSArray<Class> *allowedTopLevelClasses;
+@end
+@implementation NSSecureUnarchiveFromDataTransformer
++ (Class)transformedValueClass { return nil; }
++ (NSArray<Class> *)allowedTopLevelClasses {
+    Class one = [self transformedValueClass];
+    return one ? @[ one ] : @[ [NSArray class], [NSDictionary class], [NSSet class], [NSString class], [NSNumber class], [NSDate class],
+                               [NSData class], [NSURL class], [NSUUID class], [NSNull class] ];
+}
+- (id)transformedValue:(id)value {
+    if (![value isKindOfClass:[NSData class]]) return nil;
+    return [NSKeyedUnarchiver unarchivedObjectOfClasses:[NSSet setWithArray:[[self class] allowedTopLevelClasses]] fromData:value error:NULL];
+}
+- (id)reverseTransformedValue:(id)value {
+    if (!value) return nil;
+    NSArray<Class> *allowed = [[self class] allowedTopLevelClasses];
+    BOOL known = NO;
+    for (Class cls in allowed) known = known || [value isKindOfClass:cls];
+    if (!known)
+        [NSException raise:NSInvalidArgumentException format:@"Object of class %@ is not among allowed top level class list %@", [value class], allowed];
+    return [NSKeyedArchiver archivedDataWithRootObject:value requiringSecureCoding:YES error:NULL];
+}
+@end
+
 @implementation NSValueTransformer
 static NSMutableDictionary<NSString *, NSValueTransformer *> *vt_registry;
 + (void)setValueTransformer:(NSValueTransformer *)transformer forName:(NSString *)name {
@@ -64,9 +90,9 @@ static NSMutableDictionary<NSString *, NSValueTransformer *> *vt_registry;
                     : [name isEqualToString:NSIsNilTransformerName]       ? [BNIsNil class]
                     : [name isEqualToString:NSIsNotNilTransformerName]    ? [BNIsNotNil class]
                     : [name isEqualToString:NSUnarchiveFromDataTransformerName] ||
-                              [name isEqualToString:NSKeyedUnarchiveFromDataTransformerName] ||
-                              [name isEqualToString:NSSecureUnarchiveFromDataTransformerName]
+                              [name isEqualToString:NSKeyedUnarchiveFromDataTransformerName]
                         ? [BNUnarchiveFromData class]
+                    : [name isEqualToString:NSSecureUnarchiveFromDataTransformerName] ? [NSSecureUnarchiveFromDataTransformer class]
                         : NSClassFromString(name);
         if (cls && [cls isSubclassOfClass:[NSValueTransformer class]]) {
             vt = [[cls alloc] init];

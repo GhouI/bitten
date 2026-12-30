@@ -245,6 +245,16 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
     dispatch_group_t _all;
     NSQualityOfService _qos;
     __weak NSOperation *_lastBarrier;
+    NSProgress *_progress;
+}
+/* Counts the operations that finish, once the program has said how many
+ * there will be. */
+- (NSProgress *)progress {
+    pthread_mutex_lock(&_mutex);
+    if (!_progress) _progress = [NSProgress discreteProgressWithTotalUnitCount:0];
+    NSProgress *p = _progress;
+    pthread_mutex_unlock(&_mutex);
+    return p;
 }
 
 + (NSOperationQueue *)mainQueue {
@@ -301,6 +311,7 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
     [_ops removeObject:op];
     [_started removeObject:key];
     _running--;
+    if (_progress.totalUnitCount > 0) _progress.completedUnitCount++;
     pthread_mutex_unlock(&_mutex);
     dispatch_group_leave(_all);
     [self _bn_schedule];

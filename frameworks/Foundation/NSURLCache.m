@@ -4,14 +4,23 @@
 @implementation NSCachedURLResponse {
     NSURLResponse *_response;
     NSData *_data;
+    NSDictionary *_userInfo;
+    NSUInteger _policy;
 }
 - (instancetype)initWithResponse:(NSURLResponse *)r data:(NSData *)d {
+    return [self initWithResponse:r data:d userInfo:nil storagePolicy:NSURLCacheStorageAllowed];
+}
+- (instancetype)initWithResponse:(NSURLResponse *)r data:(NSData *)d userInfo:(NSDictionary *)userInfo storagePolicy:(NSUInteger)policy {
     if ((self = [super init])) {
         _response = r;
         _data = [d copy];
+        _userInfo = [userInfo copy];
+        _policy = policy;
     }
     return self;
 }
+- (NSDictionary *)userInfo { return _userInfo; }
+- (NSUInteger)storagePolicy { return _policy; }
 - (NSURLResponse *)response { return _response; }
 - (NSData *)data { return _data; }
 @end

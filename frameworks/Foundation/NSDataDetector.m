@@ -1,10 +1,38 @@
-/* NSDataDetector: links, mail addresses and phone numbers, by regular
- * expressions, and dates in English (NSDateReading.m). */
+/* NSDataDetector: links, mail addresses, phone numbers, postal addresses
+ * and flights, by regular expressions, and dates in English
+ * (NSDateReading.m). A street address counts only with its town and a state
+ * or postal code that could be American, Canadian or British. */
 #import "FoundationInternal.h"
 
 @implementation NSDataDetector {
     NSTextCheckingTypes _types;
-    NSRegularExpression *_links, *_emails, *_phones;
+    NSRegularExpression *_links, *_emails, *_phones, *_addresses, *_flights;
+}
+#define STREET                                                                                                              \
+    @"(\\d{1,6}[A-Za-z]?(?:[ \\t]+[NSEW]\\.?)?(?:[ \\t]+[\\p{Lu}\\d][\\p{L}\\d'.-]*){1,4}?[ \\t]+"                                      \
+    @"(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Place|Pl|Square|Sq|Way|Parkway|Pkwy|"       \
+    @"Terrace|Highway|Hwy|Circle|Cir|Loop|Close|Crescent|Gardens|Row|Broadway)\\b\\.?(?:[ \\t]+(?:NE|NW|SE|SW|[NSEW])\\b)?"    \
+    @"(?:,?[ \\t]+(?:Suite|Ste|Apt|Unit|Floor)\\.?[ \\t]*[\\w-]+|,?[ \\t]+#[ \\t]*[\\w-]+)?)"
+#define TOWN @"(\\p{Lu}[\\p{L}'.-]*(?:[ \\t]\\p{Lu}[\\p{L}'.-]*){0,3}?)"
+#define STATES                                                                                                              \
+    @"A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY]|"   \
+    @"AB|BC|MB|N[BLSTU]|ON|PE|QC|SK|YT"
+#define COUNTRY @"(?:[,\\s]\\s*(USA|U\\.S\\.A\\.|United States(?: of America)?|Canada|United Kingdom|UK|England|Scotland|Wales)\\b)?"
+
+/* The names airlines' codes stand for, both of which a flight is written
+ * with. */
+static NSDictionary<NSString *, NSString *> *airlines(void) {
+    static NSDictionary *names;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        names = @{@"AA" : @"American Airlines", @"AC" : @"Air Canada", @"AF" : @"Air France", @"AS" : @"Alaska Airlines",
+                  @"BA" : @"British Airways", @"B6" : @"JetBlue", @"CX" : @"Cathay Pacific", @"DL" : @"Delta", @"EK" : @"Emirates",
+                  @"FR" : @"Ryanair", @"IB" : @"Iberia", @"JL" : @"Japan Airlines", @"KL" : @"KLM", @"LH" : @"Lufthansa",
+                  @"LX" : @"Swiss", @"NH" : @"All Nippon Airways", @"QF" : @"Qantas", @"QR" : @"Qatar Airways",
+                  @"SQ" : @"Singapore Airlines", @"TK" : @"Turkish Airlines", @"UA" : @"United", @"U2" : @"easyJet",
+                  @"VS" : @"Virgin Atlantic", @"WN" : @"Southwest"};
+    });
+    return names;
 }
 + (instancetype)dataDetectorWithTypes:(NSTextCheckingTypes)types error:(NSError **)error {
     return [[self alloc] initWithTypes:types error:error];
@@ -30,7 +58,23 @@
         _phones = [[NSRegularExpression alloc]
             initWithPattern:@"(?<![\\w+])(?:\\+\\d{1,3}[ .-]?)?(?:\\(\\d{2,4}\\)[ .-]?|\\d{2,4}[ .-])\\d{3,4}[ .-]?\\d{3,4}(?!\\w)"
                     options:0 error:NULL];
+    if (types & NSTextCheckingTypeAddress)
+        _addresses = [[NSRegularExpression alloc]
+            initWithPattern:@"(?<![\\w.])" STREET @"[ \\t]*[,\\n]\\s*" TOWN @"(?:[,\\s]\\s*(" STATES @")\\b(?:\\s+(\\d{5}(?:-\\d{4})?|"
+                            @"[A-Z]\\d[A-Z] ?\\d[A-Z]\\d)\\b)?|[,\\s]\\s*([A-Z]{1,2}\\d[A-Z\\d]? ?\\d[A-Z]{2})\\b)" COUNTRY
+                    options:0 error:NULL];
+    if (types & NSTextCheckingTypeTransitInformation) {
+        NSArray *names = [[airlines().allValues sortedArrayUsingSelector:@selector(compare:)].reverseObjectEnumerator allObjects];
+        _flights = [[NSRegularExpression alloc]
+            initWithPattern:[NSString stringWithFormat:@"\\b(?:(%@)(?: Airlines| Air Lines)?(?: [Ff]light)?(?: #| )|(?:[Ff]light )?(%@) ?)(\\d{1,4})\\b",
+                                      [names componentsJoinedByString:@"|"], [airlines().allKeys componentsJoinedByString:@"|"]]
+                    options:0 error:NULL];
+    }
     return self;
+}
+static NSString *part(NSString *string, NSTextCheckingResult *m, NSUInteger group) {
+    NSRange r = [m rangeAtIndex:group];
+    return r.location == NSNotFound || !r.length ? nil : [string substringWithRange:r];
 }
 - (NSTextCheckingTypes)checkingTypes { return _types; }
 
@@ -69,6 +113,22 @@ static NSRange trim_link(NSString *s, NSRange r) {
     for (NSTextCheckingResult *m in [_phones matchesInString:string options:0 range:range])
         [found addObject:[NSTextCheckingResult phoneNumberCheckingResultWithRange:m.range
                                                                       phoneNumber:[string substringWithRange:m.range]]];
+    for (NSTextCheckingResult *m in [_addresses matchesInString:string options:0 range:range]) {
+        NSMutableDictionary *parts = [NSMutableDictionary dictionary];
+        parts[NSTextCheckingStreetKey] = part(string, m, 1);
+        parts[NSTextCheckingCityKey] = part(string, m, 2);
+        parts[NSTextCheckingStateKey] = part(string, m, 3);
+        parts[NSTextCheckingZIPKey] = part(string, m, 4) ?: part(string, m, 5);
+        parts[NSTextCheckingCountryKey] = part(string, m, 6);
+        [found addObject:[NSTextCheckingResult addressCheckingResultWithRange:m.range components:parts]];
+    }
+    for (NSTextCheckingResult *m in [_flights matchesInString:string options:0 range:range]) {
+        NSString *code = part(string, m, 2);
+        [found addObject:[NSTextCheckingResult
+                             transitInformationCheckingResultWithRange:m.range
+                                                            components:@{NSTextCheckingAirlineKey : part(string, m, 1) ?: airlines()[code],
+                                                                         NSTextCheckingFlightKey : part(string, m, 3)}]];
+    }
     if (_types & NSTextCheckingTypeDate) {
         NSRange rest = range, r;
         NSDate *date;

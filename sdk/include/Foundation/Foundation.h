@@ -1515,12 +1515,14 @@ __attribute__((availability(swift, unavailable)))
 @end
 extern NSExceptionName const NSInvocationOperationVoidResultException, NSInvocationOperationCancelledException;
 #define NSOperationQueueDefaultMaxConcurrentOperationCount (-1)
+@class NSProgress;
 NS_SWIFT_NAME(OperationQueue)
 @interface NSOperationQueue : NSObject
 - (void)addOperation:(NSOperation *)op;
 - (void)addOperations:(NSArray<NSOperation *> *)ops waitUntilFinished:(BOOL)wait;
 - (void)addOperationWithBlock:(void (^)(void))block;
 - (void)addBarrierBlock:(void (^)(void))barrier;
+@property (readonly, strong) NSProgress *progress;
 @property NSInteger maxConcurrentOperationCount;
 @property (getter=isSuspended) BOOL suspended;
 @property (nullable, copy) NSString *name;
@@ -1677,6 +1679,7 @@ extern NSNotificationName const NSUndoManagerCheckpointNotification, NSUndoManag
     NSUndoManagerWillRedoChangeNotification, NSUndoManagerDidUndoChangeNotification,
     NSUndoManagerDidRedoChangeNotification, NSUndoManagerDidOpenUndoGroupNotification,
     NSUndoManagerWillCloseUndoGroupNotification, NSUndoManagerDidCloseUndoGroupNotification;
+typedef NSString *NSUndoManagerUserInfoKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(UndoManager.UserInfoKey);
 NS_SWIFT_NAME(UndoManager)
 @interface NSUndoManager : NSObject
 - (void)beginUndoGrouping;
@@ -1705,6 +1708,16 @@ NS_SWIFT_NAME(UndoManager)
 @property (readonly, copy) NSString *redoActionName;
 @property (readonly, copy) NSString *undoMenuItemTitle;
 @property (readonly, copy) NSString *redoMenuItemTitle;
+- (NSString *)undoMenuTitleForUndoActionName:(NSString *)actionName;
+- (NSString *)redoMenuTitleForUndoActionName:(NSString *)actionName;
+- (void)setActionIsDiscardable:(BOOL)discardable;
+@property (readonly) BOOL undoActionIsDiscardable;
+@property (readonly) BOOL redoActionIsDiscardable;
+- (void)setActionUserInfoValue:(nullable id)info forKey:(NSUndoManagerUserInfoKey)key;
+- (nullable id)undoActionUserInfoValueForKey:(NSUndoManagerUserInfoKey)key;
+- (nullable id)redoActionUserInfoValueForKey:(NSUndoManagerUserInfoKey)key;
+@property (readonly) NSUInteger undoCount;
+@property (readonly) NSUInteger redoCount;
 @end
 
 
@@ -2277,6 +2290,15 @@ typedef NSProgressUnpublishingHandler _Nullable (^NSProgressPublishingHandler)(N
 + (nullable instancetype)objectWithItemProviderData:(NSData *)data typeIdentifier:(NSString *)typeIdentifier
                                               error:(NSError **)outError;
 @end
+extern NSString *const NSItemProviderErrorDomain;
+typedef NS_ENUM(NSInteger, NSItemProviderErrorCode) {
+    NSItemProviderUnknownError = -1, NSItemProviderItemUnavailableError = -1000,
+    NSItemProviderUnexpectedValueClassError = -1100, NSItemProviderUnavailableCoercionError = -1200
+} NS_SWIFT_NAME(NSItemProvider.ErrorCode);
+extern NSString *const NSItemProviderPreferredImageSizeKey;
+typedef void (^NSItemProviderCompletionHandler)(id _Nullable item, NSError *_Null_unspecified error);
+typedef void (^NSItemProviderLoadHandler)(NSItemProviderCompletionHandler _Null_unspecified completionHandler,
+                                          Class _Null_unspecified expectedValueClass, NSDictionary *_Null_unspecified options);
 @interface NSItemProvider : NSObject <NSCopying>
 - (instancetype)init;
 - (instancetype)initWithObject:(id<NSItemProviderWriting>)object;
@@ -2309,6 +2331,23 @@ typedef NSProgressUnpublishingHandler _Nullable (^NSProgressPublishingHandler)(N
 - (void)loadItemForTypeIdentifier:(NSString *)typeIdentifier options:(nullable NSDictionary *)options
                 completionHandler:(void (^_Nullable)(id _Nullable item, NSError *_Null_unspecified error))completionHandler;
 @property (nullable, copy) NSString *suggestedName;
+- (void)registerItemForTypeIdentifier:(NSString *)typeIdentifier loadHandler:(NSItemProviderLoadHandler)loadHandler;
+- (void)registerObjectOfClass:(Class<NSItemProviderWriting>)aClass visibility:(NSItemProviderRepresentationVisibility)visibility
+                  loadHandler:(NSProgress *_Nullable (^)(void (^completionHandler)(id<NSItemProviderWriting> _Nullable object,
+                                                                                   NSError *_Nullable error)))loadHandler;
+- (NSArray<NSString *> *)registeredTypeIdentifiersWithFileOptions:(NSItemProviderFileOptions)fileOptions;
+@property (nullable, copy) NSItemProviderLoadHandler previewImageHandler;
+- (void)loadPreviewImageWithOptions:(NSDictionary *)options completionHandler:(NSItemProviderCompletionHandler)completionHandler;
+@end
+
+/* What an app hands an extension, or gets back from it. */
+extern NSString *const NSExtensionItemAttributedTitleKey, *const NSExtensionItemAttributedContentTextKey,
+    *const NSExtensionItemAttachmentsKey;
+@interface NSExtensionItem : NSObject <NSCopying, NSSecureCoding>
+@property (nullable, copy) NSAttributedString *attributedTitle;
+@property (nullable, copy) NSAttributedString *attributedContentText;
+@property (nullable, copy) NSArray<NSItemProvider *> *attachments;
+@property (nullable, copy) NSDictionary *userInfo;
 @end
 
 @interface NSObject (NSDelayedPerforming)
@@ -2607,6 +2646,7 @@ extern NSNotificationName const NSDidBecomeSingleThreadedNotification;
 - (instancetype)initWithUUIDString:(NSString *)string;
 - (instancetype)initWithUUIDBytes:(const unsigned char *)bytes;
 - (void)getUUIDBytes:(unsigned char *)bytes;
+- (NSComparisonResult)compare:(NSUUID *)otherUUID;
 @property (readonly, copy) NSString *UUIDString;
 @end
 
@@ -3078,6 +3118,15 @@ typedef NS_OPTIONS(uint64_t, NSTextCheckingType) {
     NSTextCheckingTypeTransitInformation = 1ULL << 12,
 } NS_SWIFT_NAME(NSTextCheckingResult.CheckingType);
 typedef uint64_t NSTextCheckingTypes;
+enum : NSTextCheckingTypes {
+    NSTextCheckingAllSystemTypes = 0xffffffffULL,
+    NSTextCheckingAllCustomTypes = 0xffffffffULL << 32,
+    NSTextCheckingAllTypes = NSTextCheckingAllSystemTypes | NSTextCheckingAllCustomTypes
+};
+typedef NSString *NSTextCheckingKey NS_TYPED_EXTENSIBLE_ENUM;
+extern NSTextCheckingKey const NSTextCheckingNameKey, NSTextCheckingJobTitleKey, NSTextCheckingOrganizationKey, NSTextCheckingStreetKey,
+    NSTextCheckingCityKey, NSTextCheckingStateKey, NSTextCheckingZIPKey, NSTextCheckingCountryKey, NSTextCheckingPhoneKey,
+    NSTextCheckingAirlineKey, NSTextCheckingFlightKey;
 typedef NS_OPTIONS(NSUInteger, NSRegularExpressionOptions) {
     NSRegularExpressionCaseInsensitive = 1 << 0, NSRegularExpressionAllowCommentsAndWhitespace = 1 << 1,
     NSRegularExpressionIgnoreMetacharacters = 1 << 2, NSRegularExpressionDotMatchesLineSeparators = 1 << 3,
@@ -3092,7 +3141,7 @@ typedef NS_OPTIONS(NSUInteger, NSMatchingFlags) {
     NSMatchingProgress = 1 << 0, NSMatchingCompleted = 1 << 1, NSMatchingHitEnd = 1 << 2,
     NSMatchingRequiredEnd = 1 << 3, NSMatchingInternalError = 1 << 4,
 } NS_SWIFT_NAME(NSRegularExpression.MatchingFlags);
-@class NSRegularExpression;
+@class NSRegularExpression, NSOrthography;
 @interface NSTextCheckingResult : NSObject <NSCopying>
 @property (readonly) NSTextCheckingType resultType;
 @property (readonly) NSRange range;
@@ -3108,12 +3157,29 @@ typedef NS_OPTIONS(NSUInteger, NSMatchingFlags) {
 @property (readonly) NSTimeInterval duration;
 @property (nullable, readonly, copy) NSString *replacementString;
 @property (nullable, readonly, copy) NSArray<NSString *> *alternativeStrings;
-@property (nullable, readonly, copy) NSDictionary<NSString *, NSString *> *addressComponents;
-@property (nullable, readonly, copy) NSDictionary<NSString *, NSString *> *components;
+@property (nullable, readonly, copy) NSDictionary<NSTextCheckingKey, NSString *> *addressComponents;
+@property (nullable, readonly, copy) NSDictionary<NSTextCheckingKey, NSString *> *components;
+@property (nullable, readonly, copy) NSOrthography *orthography;
+@property (nullable, readonly, copy) NSArray<NSDictionary<NSString *, id> *> *grammarDetails;
 + (NSTextCheckingResult *)regularExpressionCheckingResultWithRanges:(NSRangePointer)ranges count:(NSUInteger)count regularExpression:(NSRegularExpression *)regularExpression;
 + (NSTextCheckingResult *)dateCheckingResultWithRange:(NSRange)range date:(NSDate *)date;
 + (NSTextCheckingResult *)linkCheckingResultWithRange:(NSRange)range URL:(NSURL *)url;
 + (NSTextCheckingResult *)phoneNumberCheckingResultWithRange:(NSRange)range phoneNumber:(NSString *)phoneNumber;
++ (NSTextCheckingResult *)dateCheckingResultWithRange:(NSRange)range date:(NSDate *)date timeZone:(nullable NSTimeZone *)timeZone
+                                             duration:(NSTimeInterval)duration;
++ (NSTextCheckingResult *)addressCheckingResultWithRange:(NSRange)range
+                                              components:(NSDictionary<NSTextCheckingKey, NSString *> *)components;
++ (NSTextCheckingResult *)transitInformationCheckingResultWithRange:(NSRange)range
+                                                         components:(NSDictionary<NSTextCheckingKey, NSString *> *)components;
++ (NSTextCheckingResult *)orthographyCheckingResultWithRange:(NSRange)range orthography:(NSOrthography *)orthography;
++ (NSTextCheckingResult *)spellCheckingResultWithRange:(NSRange)range;
++ (NSTextCheckingResult *)grammarCheckingResultWithRange:(NSRange)range details:(NSArray<NSDictionary<NSString *, id> *> *)details;
++ (NSTextCheckingResult *)quoteCheckingResultWithRange:(NSRange)range replacementString:(NSString *)replacementString;
++ (NSTextCheckingResult *)dashCheckingResultWithRange:(NSRange)range replacementString:(NSString *)replacementString;
++ (NSTextCheckingResult *)replacementCheckingResultWithRange:(NSRange)range replacementString:(NSString *)replacementString;
++ (NSTextCheckingResult *)correctionCheckingResultWithRange:(NSRange)range replacementString:(NSString *)replacementString;
++ (NSTextCheckingResult *)correctionCheckingResultWithRange:(NSRange)range replacementString:(NSString *)replacementString
+                                         alternativeStrings:(NSArray<NSString *> *)alternativeStrings;
 @end
 
 @interface NSRegularExpression : NSObject <NSCopying>
