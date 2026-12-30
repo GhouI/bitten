@@ -323,7 +323,21 @@ static NSTimeZone *default_zone;
 
 @implementation NSFormatter
 - (NSString *)stringForObjectValue:(id)obj { return nil; }
+- (NSString *)editingStringForObjectValue:(id)obj { return [self stringForObjectValue:obj]; }
+- (NSAttributedString *)attributedStringForObjectValue:(id)obj withDefaultAttributes:(NSDictionary *)attributes { return nil; }
+- (BOOL)getObjectValue:(id *)obj forString:(NSString *)string errorDescription:(NSString **)error { return NO; }
+- (BOOL)isPartialStringValid:(NSString *)partial newEditingString:(NSString **)replacement errorDescription:(NSString **)error { return YES; }
+- (BOOL)isPartialStringValid:(NSString **)partial proposedSelectedRange:(NSRange *)selected originalString:(NSString *)original
+       originalSelectedRange:(NSRange)originalRange errorDescription:(NSString **)error {
+    __autoreleasing NSString *replacement = nil;
+    if ([self isPartialStringValid:*partial newEditingString:&replacement errorDescription:error]) return YES;
+    *partial = replacement;
+    if (replacement && selected) *selected = NSMakeRange(replacement.length, 0);
+    return NO;
+}
 - (id)copyWithZone:(NSZone *)zone { return self; }
+- (void)encodeWithCoder:(NSCoder *)coder {}
+- (instancetype)initWithCoder:(NSCoder *)coder { return [self init]; }
 @end
 
 @implementation NSISO8601DateFormatter {

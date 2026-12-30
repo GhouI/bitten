@@ -215,6 +215,26 @@ static void round_digits(Digits *d, int frac, NSNumberFormatterRoundingMode mode
     }
 }
 
+/* The multiple of `step` next to a value, as `mode` rounds. */
+static NSString *plain_text(const Digits *d) {
+    NSMutableString *s = [NSMutableString stringWithString:@"0"];
+    for (int i = 0; i < d->point; i++) [s appendFormat:@"%c", i < d->n ? d->digits[i] : '0'];
+    [s appendString:@"."];
+    for (int i = d->point; i < 0; i++) [s appendString:@"0"];
+    for (int i = MAX(d->point, 0); i < d->n; i++) [s appendFormat:@"%c", d->digits[i]];
+    [s appendString:@"0"];
+    return s;
+}
+static Digits rounded_to(Digits d, NSNumber *step, NSNumberFormatterRoundingMode mode, BOOL negative) {
+    NSDecimal value = [NSDecimalNumber decimalNumberWithString:plain_text(&d)].decimalValue, by = step.decimalValue, steps, out;
+    if (NSDecimalDivide(&steps, &value, &by, NSRoundPlain) > NSCalculationLossOfPrecision) return d;
+    Digits q = exact_digits(NSDecimalString(&steps, nil), 0);
+    round_digits(&q, 0, mode, negative);
+    NSDecimal whole = [NSDecimalNumber decimalNumberWithString:plain_text(&q)].decimalValue;
+    if (NSDecimalMultiply(&out, &whole, &by, NSRoundPlain) > NSCalculationLossOfPrecision) return d;
+    return exact_digits(NSDecimalString(&out, nil), 0);
+}
+
 /* ---- English words ---- */
 
 static const char *ones_words[] = {"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
@@ -256,6 +276,94 @@ static NSString *spell_integer(unsigned long long n) {
     return s;
 }
 
+/* A format like "#,##0.00 kg" taken apart (Unicode TR 35's number patterns). */
+struct number_pattern {
+    NSInteger minInt, minFrac, maxFrac, group, group2, minSig, maxSig, minExponent, width;
+    BOOL exponent, exponentPlus, grouped;
+    int scale;
+    double increment;
+    unichar pad;
+    NSNumberFormatterPadPosition padPosition;
+};
+/* Reads text up to the digits (or the end), quotes kept, a "*x" taken out. */
+static NSString *pattern_text(NSString *s, NSUInteger *at, BOOL before, struct number_pattern *p) {
+    NSMutableString *out = [NSMutableString string];
+    NSUInteger i = *at, n = s.length;
+    BOOL quoted = NO, first = YES;
+    while (i < n) {
+        unichar c = [s characterAtIndex:i];
+        if (c == '\'') quoted = !quoted;
+        else if (!quoted && before && (c == '#' || c == '@' || c == '.' || c == ',' || (c >= '0' && c <= '9'))) break;
+        else if (!quoted && c == '*' && i + 1 < n) {
+            p->pad = [s characterAtIndex:i + 1];
+            p->padPosition = before ? (first ? NSNumberFormatterPadBeforePrefix : NSNumberFormatterPadAfterPrefix)
+                                    : (first ? NSNumberFormatterPadBeforeSuffix : NSNumberFormatterPadAfterSuffix);
+            i += 2;
+            continue;
+        } else if (!quoted && c == '%') p->scale = 100;
+        else if (!quoted && c == 0x2030) p->scale = 1000;
+        first = NO;
+        [out appendFormat:@"%C", c];
+        i++;
+    }
+    *at = i;
+    return out;
+}
+/* NO when there are no digits in it. */
+static BOOL parse_pattern(NSString *s, struct number_pattern *p, NSString **prefix, NSString **suffix) {
+    memset(p, 0, sizeof *p);
+    p->scale = 1;
+    NSUInteger i = 0, n = s.length, comma = NSNotFound, comma2 = NSNotFound, whole = 0, start;
+    *prefix = pattern_text(s, &i, YES, p);
+    start = i;
+    BOOL point = NO;
+    NSMutableString *increment = [NSMutableString string];
+    NSInteger sigOptional = 0;
+    for (; i < n; i++) {
+        unichar c = [s characterAtIndex:i];
+        if (c == ',' && !point) { comma2 = comma; comma = whole; continue; }
+        if (c == '.' && !point) { point = YES; [increment appendString:@"."]; continue; }
+        if (c != '#' && c != '@' && !(c >= '0' && c <= '9')) break;
+        if (c == '@') p->minSig++;
+        else if (p->minSig) sigOptional++;
+        if (point) {
+            p->maxFrac++;
+            if (c != '#') p->minFrac = p->maxFrac;
+        } else {
+            whole++;
+            if (c >= '0' && c <= '9') p->minInt++;
+        }
+        [increment appendFormat:@"%C", c >= '0' && c <= '9' ? c : (unichar)'0'];
+    }
+    if (i == start) return NO;
+    if (p->minSig) p->maxSig = p->minSig + sigOptional;
+    if (comma != NSNotFound) {
+        p->grouped = YES;
+        p->group = (NSInteger)(whole - comma);
+        if (comma2 != NSNotFound && comma - comma2 != whole - comma) p->group2 = (NSInteger)(comma - comma2);
+    }
+    p->increment = increment.doubleValue;
+    if (i + 1 < n && [s characterAtIndex:i] == 'E') {
+        NSUInteger k = i + 1;
+        BOOL plus = [s characterAtIndex:k] == '+';
+        k += plus;
+        NSUInteger zeros = k;
+        while (k < n && [s characterAtIndex:k] == '0') k++;
+        if (k > zeros) {
+            p->exponent = YES;
+            p->exponentPlus = plus;
+            p->minExponent = (NSInteger)(k - zeros);
+            i = k;
+        }
+    }
+    *suffix = pattern_text(s, &i, NO, p);
+    p->width = p->pad ? (NSInteger)n - 2 : 0;
+    return YES;
+}
+
+enum { POSITIVE_VALUES, NEGATIVE_VALUES, ZERO, NIL, NOT_A_NUMBER, PLUS_INFINITY, MINUS_INFINITY, ATTRIBUTES };
+static NSNumberFormatterBehavior default_behavior = NSNumberFormatterBehavior10_4;
+
 @implementation NSNumberFormatter {
     NSNumberFormatterStyle _style;
     NSLocale *_locale;
@@ -264,11 +372,23 @@ static NSString *spell_integer(unsigned long long n) {
     BOOL _minIntSet, _maxIntSet, _minFracSet, _maxFracSet, _groupingSet;
     NSNumberFormatterRoundingMode _rounding;
     NSNumber *_multiplier, *_minimum, *_maximum;
-    NSString *_exactDigits; /* the number being formatted, as written, when exact */
     NSString *_decimalSep, *_groupingSep, *_currencySymbol, *_currencyCode, *_intlCurrencySymbol, *_percentSymbol;
     NSString *_minusSign, *_plusSign, *_zeroSymbol, *_nilSymbol, *_nanSymbol, *_positiveInfinity, *_negativeInfinity;
     NSString *_positivePrefix, *_positiveSuffix, *_negativePrefix, *_negativeSuffix, *_positiveFormat, *_negativeFormat;
-    NSString *_exponentSymbol, *_paddingCharacter;
+    NSString *_exponentSymbol, *_paddingCharacter, *_perMillSymbol, *_currencyDecimalSep, *_currencyGroupingSep;
+    NSInteger _secondaryGrouping, _minGrouping, _minExponent;
+    BOOL _exponentPattern, _exponentPlus, _localizesFormat, _validatesPartial;
+    NSNumber *_increment;
+    NSNumberFormatterPadPosition _padPosition;
+    NSNumberFormatterBehavior _behavior;
+    NSFormattingContext _context;
+    NSDecimalNumberHandler *_roundingBehavior;
+    /* The text around the digits in the formats that were set, as written
+     * there: positive prefix and suffix, negative ones. */
+    NSString *_patternAffixes[4];
+    int _patternScale; /* 100 for a percent sign, 1000 per mille, 1 without; 0 with no format */
+    NSDictionary *_attributes[ATTRIBUTES];
+    NSAttributedString *_attributedZero, *_attributedNil, *_attributedNaN;
 }
 
 - (instancetype)init {
@@ -284,34 +404,27 @@ static NSString *spell_integer(unsigned long long n) {
     return self;
 }
 - (id)copyWithZone:(NSZone *)zone {
-    NSNumberFormatter *c = [[NSNumberFormatter alloc] init];
-    c.locale = _locale;
-    c.numberStyle = _style;
-    if (_minIntSet) c.minimumIntegerDigits = (NSUInteger)_minInt;
-    if (_maxIntSet) c.maximumIntegerDigits = (NSUInteger)_maxInt;
-    if (_minFracSet) c.minimumFractionDigits = (NSUInteger)_minFrac;
-    if (_maxFracSet) c.maximumFractionDigits = (NSUInteger)_maxFrac;
-    if (_groupingSet) c.usesGroupingSeparator = _usesGrouping;
-    c.roundingMode = _rounding;
-    c.multiplier = _multiplier;
-    c.usesSignificantDigits = _usesSignificant;
-    c.minimumSignificantDigits = _minSig;
-    c.maximumSignificantDigits = _maxSig;
-    c.currencyCode = _currencyCode;
-    c.currencySymbol = _currencySymbol;
-    c.positivePrefix = _positivePrefix;
-    c.positiveSuffix = _positiveSuffix;
-    c.negativePrefix = _negativePrefix;
-    c.negativeSuffix = _negativeSuffix;
-    c.decimalSeparator = _decimalSep;
-    c.groupingSeparator = _groupingSep;
-    c.zeroSymbol = _zeroSymbol;
-    c.nilSymbol = _nilSymbol;
-    c.minimum = _minimum;
-    c.maximum = _maximum;
-    c.allowsFloats = _allowsFloats;
-    c.lenient = _lenient;
-    c.generatesDecimalNumbers = _generatesDecimal;
+    NSNumberFormatter *c = [[[self class] alloc] init];
+    c->_style = _style; c->_locale = _locale;
+    c->_minInt = _minInt; c->_maxInt = _maxInt; c->_minFrac = _minFrac; c->_maxFrac = _maxFrac; c->_minSig = _minSig; c->_maxSig = _maxSig;
+    c->_groupingSize = _groupingSize; c->_formatWidth = _formatWidth; c->_usesGrouping = _usesGrouping; c->_usesSignificant = _usesSignificant;
+    c->_allowsFloats = _allowsFloats; c->_lenient = _lenient; c->_generatesDecimal = _generatesDecimal; c->_alwaysShowsDecimal = _alwaysShowsDecimal;
+    c->_minIntSet = _minIntSet; c->_maxIntSet = _maxIntSet; c->_minFracSet = _minFracSet; c->_maxFracSet = _maxFracSet; c->_groupingSet = _groupingSet;
+    c->_rounding = _rounding; c->_multiplier = _multiplier; c->_minimum = _minimum; c->_maximum = _maximum;
+    c->_decimalSep = _decimalSep; c->_groupingSep = _groupingSep; c->_currencySymbol = _currencySymbol; c->_currencyCode = _currencyCode;
+    c->_intlCurrencySymbol = _intlCurrencySymbol; c->_percentSymbol = _percentSymbol; c->_minusSign = _minusSign; c->_plusSign = _plusSign;
+    c->_zeroSymbol = _zeroSymbol; c->_nilSymbol = _nilSymbol; c->_nanSymbol = _nanSymbol; c->_positiveInfinity = _positiveInfinity;
+    c->_negativeInfinity = _negativeInfinity; c->_positivePrefix = _positivePrefix; c->_positiveSuffix = _positiveSuffix;
+    c->_negativePrefix = _negativePrefix; c->_negativeSuffix = _negativeSuffix; c->_positiveFormat = _positiveFormat;
+    c->_negativeFormat = _negativeFormat; c->_exponentSymbol = _exponentSymbol; c->_paddingCharacter = _paddingCharacter;
+    c->_perMillSymbol = _perMillSymbol; c->_currencyDecimalSep = _currencyDecimalSep; c->_currencyGroupingSep = _currencyGroupingSep;
+    c->_secondaryGrouping = _secondaryGrouping; c->_minGrouping = _minGrouping; c->_minExponent = _minExponent;
+    c->_exponentPattern = _exponentPattern; c->_exponentPlus = _exponentPlus; c->_localizesFormat = _localizesFormat;
+    c->_validatesPartial = _validatesPartial; c->_increment = _increment; c->_padPosition = _padPosition; c->_behavior = _behavior;
+    c->_context = _context; c->_roundingBehavior = _roundingBehavior; c->_patternScale = _patternScale;
+    for (int i = 0; i < 4; i++) c->_patternAffixes[i] = _patternAffixes[i];
+    for (int i = 0; i < ATTRIBUTES; i++) c->_attributes[i] = _attributes[i];
+    c->_attributedZero = _attributedZero; c->_attributedNil = _attributedNil; c->_attributedNaN = _attributedNaN;
     return c;
 }
 
@@ -342,6 +455,16 @@ static NSString *spell_integer(unsigned long long n) {
     _style = s;
     /* a style sets the digit counts and grouping it comes with */
     _minFracSet = _maxFracSet = _groupingSet = NO;
+    if (_patternScale) [self _forgetFormat];
+}
+/* Back to what the style says. */
+- (void)_forgetFormat {
+    _patternScale = 0;
+    _positiveFormat = _negativeFormat = nil;
+    for (int i = 0; i < 4; i++) _patternAffixes[i] = nil;
+    _minIntSet = _exponentPattern = _exponentPlus = NO;
+    _groupingSize = 3;
+    _secondaryGrouping = _minExponent = 0;
 }
 - (NSLocale *)locale { return _locale; }
 - (void)setLocale:(NSLocale *)l { _locale = l ?: [NSLocale currentLocale]; }
@@ -385,13 +508,19 @@ static NSString *spell_integer(unsigned long long n) {
 - (void)setUsesGroupingSeparator:(BOOL)b { _usesGrouping = b; _groupingSet = YES; }
 - (NSUInteger)groupingSize { return (NSUInteger)_groupingSize; }
 - (void)setGroupingSize:(NSUInteger)n { _groupingSize = (NSInteger)n; }
-- (NSUInteger)secondaryGroupingSize { return 0; }
-- (void)setSecondaryGroupingSize:(NSUInteger)n {}
+- (NSUInteger)secondaryGroupingSize { return (NSUInteger)_secondaryGrouping; }
+- (void)setSecondaryGroupingSize:(NSUInteger)n { _secondaryGrouping = (NSInteger)n; }
+- (NSInteger)minimumGroupingDigits { return _minGrouping ?: MAX(self._row->minGrouping, 1); }
+- (void)setMinimumGroupingDigits:(NSInteger)n { _minGrouping = n; }
 - (NSNumberFormatterRoundingMode)roundingMode { return _rounding; }
 - (void)setRoundingMode:(NSNumberFormatterRoundingMode)m { _rounding = m; }
-- (NSNumber *)roundingIncrement { return @0; }
-- (void)setRoundingIncrement:(NSNumber *)n {}
-- (NSNumber *)multiplier { return _multiplier ?: (_style == NSNumberFormatterPercentStyle ? @100 : nil); }
+- (NSNumber *)roundingIncrement { return _increment ?: @0; }
+- (void)setRoundingIncrement:(NSNumber *)n { _increment = [n copy]; }
+- (NSNumber *)multiplier {
+    if (_multiplier) return _multiplier;
+    int scale = _patternScale ?: _style == NSNumberFormatterPercentStyle ? 100 : 1;
+    return scale > 1 ? @(scale) : nil;
+}
 - (void)setMultiplier:(NSNumber *)m { _multiplier = m; }
 - (BOOL)usesSignificantDigits { return _usesSignificant; }
 - (void)setUsesSignificantDigits:(BOOL)b { _usesSignificant = b; }
@@ -418,12 +547,12 @@ static NSString *spell_integer(unsigned long long n) {
 
 - (NSString *)decimalSeparator { return _decimalSep ?: @(self._row->decimal); }
 - (void)setDecimalSeparator:(NSString *)s { _decimalSep = [s copy]; }
-- (NSString *)currencyDecimalSeparator { return self.decimalSeparator; }
-- (void)setCurrencyDecimalSeparator:(NSString *)s { self.decimalSeparator = s; }
+- (NSString *)currencyDecimalSeparator { return _currencyDecimalSep ?: self.decimalSeparator; }
+- (void)setCurrencyDecimalSeparator:(NSString *)s { _currencyDecimalSep = [s copy]; }
 - (NSString *)groupingSeparator { return _groupingSep ?: @(self._row->group); }
 - (void)setGroupingSeparator:(NSString *)s { _groupingSep = [s copy]; }
-- (NSString *)currencyGroupingSeparator { return self.groupingSeparator; }
-- (void)setCurrencyGroupingSeparator:(NSString *)s { self.groupingSeparator = s; }
+- (NSString *)currencyGroupingSeparator { return _currencyGroupingSep ?: self.groupingSeparator; }
+- (void)setCurrencyGroupingSeparator:(NSString *)s { _currencyGroupingSep = [s copy]; }
 - (NSString *)currencyCode { return _currencyCode ?: @(self._currency->code); }
 - (void)setCurrencyCode:(NSString *)c { _currencyCode = [c copy]; }
 - (NSString *)currencySymbol {
@@ -454,7 +583,8 @@ static NSString *spell_integer(unsigned long long n) {
 - (void)setInternationalCurrencySymbol:(NSString *)s { _intlCurrencySymbol = [s copy]; }
 - (NSString *)percentSymbol { return _percentSymbol ?: @"%"; }
 - (void)setPercentSymbol:(NSString *)s { _percentSymbol = [s copy]; }
-- (NSString *)perMillSymbol { return @"‰"; }
+- (NSString *)perMillSymbol { return _perMillSymbol ?: @"‰"; }
+- (void)setPerMillSymbol:(NSString *)s { _perMillSymbol = [s copy]; }
 - (NSString *)minusSign { return _minusSign ?: @(self._row->minus); }
 - (void)setMinusSign:(NSString *)s { _minusSign = [s copy]; }
 - (NSString *)plusSign { return _plusSign ?: @"+"; }
@@ -471,53 +601,130 @@ static NSString *spell_integer(unsigned long long n) {
 - (void)setPositiveInfinitySymbol:(NSString *)s { _positiveInfinity = [s copy]; }
 - (NSString *)negativeInfinitySymbol { return _negativeInfinity ?: @"-∞"; }
 - (void)setNegativeInfinitySymbol:(NSString *)s { _negativeInfinity = [s copy]; }
-- (NSString *)positiveFormat { return _positiveFormat ?: @"#"; }
-/* "#,##0.00 kg": the digits' counts and grouping, and the text around them.
- * A percent sign multiplies by a hundred. */
-- (void)setPositiveFormat:(NSString *)s {
-    _positiveFormat = [s copy];
-    NSRange split = [s rangeOfString:@";"];
-    NSString *negative = split.location == NSNotFound ? nil : [s substringFromIndex:NSMaxRange(split)];
-    if (negative) s = [s substringToIndex:split.location];
-    NSCharacterSet *digits = [NSCharacterSet characterSetWithCharactersInString:@"#0,.@"];
-    NSRange (^digitsIn)(NSString *) = ^(NSString *part) {
-        NSUInteger from = 0, to = part.length;
-        while (from < to && ![digits characterIsMember:[part characterAtIndex:from]]) from++;
-        while (to > from && ![digits characterIsMember:[part characterAtIndex:to - 1]]) to--;
-        return NSMakeRange(from, to - from);
-    };
-    NSRange number = digitsIn(s);
-    NSUInteger from = number.location, to = NSMaxRange(number);
-    if (from == to || [s isEqualToString:@"#"]) return;
-    NSString *core = [s substringWithRange:NSMakeRange(from, to - from)];
-    NSUInteger point = [core rangeOfString:@"."].location;
-    NSString *whole = point == NSNotFound ? core : [core substringToIndex:point];
-    NSString *fraction = point == NSNotFound ? @"" : [core substringFromIndex:point + 1];
-    NSUInteger comma = [whole rangeOfString:@"," options:NSBackwardsSearch].location;
-    self.usesGroupingSeparator = comma != NSNotFound;
-    if (comma != NSNotFound) self.groupingSize = whole.length - comma - 1;
-    self.minimumIntegerDigits = [whole componentsSeparatedByString:@"0"].count - 1;
-    self.minimumFractionDigits = [fraction componentsSeparatedByString:@"0"].count - 1;
-    self.maximumFractionDigits = fraction.length;
-    NSString *(^affix)(NSString *) = ^(NSString *a) {
-        a = [a stringByReplacingOccurrencesOfString:@"¤¤" withString:self.currencyCode];
-        a = [a stringByReplacingOccurrencesOfString:@"¤" withString:self.currencySymbol];
-        a = [a stringByReplacingOccurrencesOfString:@"%" withString:self.percentSymbol];
-        return [a stringByReplacingOccurrencesOfString:@"'" withString:@""];
-    };
-    NSString *before = [s substringToIndex:from], *after = [s substringFromIndex:to];
-    self.multiplier = [before rangeOfString:@"%"].length || [after rangeOfString:@"%"].length ? @100 : nil;
-    self.positivePrefix = affix(before);
-    self.positiveSuffix = self.negativeSuffix = affix(after);
-    self.negativePrefix = [self.minusSign stringByAppendingString:affix(before)];
-    /* Of a negative pattern ("0.00;(0.00)") only the text around the digits counts. */
-    NSRange other = digitsIn(negative ?: @"");
-    if (!other.length) return;
-    self.negativePrefix = affix([negative substringToIndex:other.location]);
-    self.negativeSuffix = affix([negative substringFromIndex:NSMaxRange(other)]);
+/* ---- formats ---- */
+
+/* The digits' part of a format: "#,##0.00". */
+- (NSString *)_digitsFormat {
+    if (_usesSignificant) {
+        NSString *must = [@"" stringByPaddingToLength:(NSUInteger)MAX(_minSig, 1) withString:@"@" startingAtIndex:0];
+        return [must stringByPaddingToLength:(NSUInteger)MAX(_maxSig, _minSig) withString:@"#" startingAtIndex:0];
+    }
+    if (_style == NSNumberFormatterNoStyle && !_patternScale && !_minIntSet && !_maxFracSet && !_groupingSet) return @"#";
+    if (_style == NSNumberFormatterScientificStyle && !_patternScale) return @"#E0";
+    NSMutableString *whole = [[@"" stringByPaddingToLength:self.minimumIntegerDigits withString:@"0" startingAtIndex:0] mutableCopy];
+    BOOL grouped = self.usesGroupingSeparator && _groupingSize > 0;
+    NSUInteger first = (NSUInteger)_groupingSize, second = (NSUInteger)(_secondaryGrouping ?: _groupingSize);
+    NSUInteger least = grouped ? first + (_secondaryGrouping ? second : 0) + 1 : 1;
+    while (whole.length < least) [whole insertString:@"#" atIndex:0];
+    if (grouped)
+        for (NSUInteger i = first; i < least; i += second + 1) [whole insertString:@"," atIndex:whole.length - i];
+    NSUInteger must = self.minimumFractionDigits, may = MIN(self.maximumFractionDigits, (NSUInteger)340);
+    if (may || _alwaysShowsDecimal) [whole appendString:@"."];
+    [whole appendString:[[@"" stringByPaddingToLength:must withString:@"0" startingAtIndex:0] stringByPaddingToLength:MAX(may, must) withString:@"#"
+                                                                                                      startingAtIndex:0]];
+    if (_exponentPattern)
+        [whole appendFormat:@"E%s%@", _exponentPlus ? "+" : "", [@"" stringByPaddingToLength:(NSUInteger)_minExponent withString:@"0" startingAtIndex:0]];
+    return whole;
 }
-- (NSString *)negativeFormat { return _negativeFormat ?: @"-#"; }
-- (void)setNegativeFormat:(NSString *)s { _negativeFormat = [s copy]; }
+- (NSString *)_styleFormat:(BOOL)negative {
+    const NumberLocaleRow *row = self._row;
+    NSString *around = negative ? @"-#" : @"#";
+    switch (_style) {
+    case NSNumberFormatterPercentStyle: around = negative ? [@"-" stringByAppendingString:@(row->percent)] : @(row->percent); break;
+    case NSNumberFormatterCurrencyStyle: around = @(negative ? row->currencyNegative : row->currency); break;
+    case NSNumberFormatterCurrencyAccountingStyle:
+        around = negative ? [NSString stringWithFormat:@"(%@)", @(row->currency)] : @(row->currency);
+        break;
+    case NSNumberFormatterCurrencyISOCodeStyle:
+        around = [@(negative ? row->currencyNegative : row->currency) stringByReplacingOccurrencesOfString:@"¤" withString:@"¤¤"];
+        break;
+    default: break;
+    }
+    return [around stringByReplacingOccurrencesOfString:@"#" withString:[self _digitsFormat]];
+}
+- (NSString *)positiveFormat { return _positiveFormat ?: [self _styleFormat:NO]; }
+/* "#,##0.00 kg": the digits' counts and grouping, and the text around them. */
+- (void)setPositiveFormat:(NSString *)s {
+    NSUInteger split = [s rangeOfString:@";"].location;
+    NSString *negative = split == NSNotFound ? nil : [s substringFromIndex:split + 1];
+    if (negative) s = [s substringToIndex:split];
+    struct number_pattern p;
+    NSString *before = nil, *after = nil;
+    if (!s.length) {
+        [self _forgetFormat];
+        return;
+    }
+    if (!parse_pattern(s, &p, &before, &after)) return;
+    _positiveFormat = [s copy];
+    _patternScale = p.scale;
+    _patternAffixes[0] = before;
+    _patternAffixes[1] = after;
+    _positivePrefix = _positiveSuffix = _negativePrefix = _negativeSuffix = nil;
+    _usesGrouping = p.grouped;
+    _groupingSet = _minIntSet = _minFracSet = _maxFracSet = YES;
+    if (p.grouped) _groupingSize = p.group;
+    _secondaryGrouping = p.group2;
+    _minInt = p.minInt;
+    _minFrac = p.minFrac;
+    _maxFrac = p.maxFrac;
+    _usesSignificant = p.minSig > 0;
+    if (p.minSig) { _minSig = p.minSig; _maxSig = p.maxSig; }
+    _exponentPattern = p.exponent;
+    _exponentPlus = p.exponentPlus;
+    _minExponent = p.minExponent;
+    if (p.increment > 0) _increment = @(p.increment);
+    if (p.pad) {
+        _paddingCharacter = [NSString stringWithFormat:@"%C", p.pad];
+        _padPosition = p.padPosition;
+        _formatWidth = p.width;
+    }
+    if (negative) self.negativeFormat = negative;
+}
+- (NSString *)negativeFormat {
+    return _negativeFormat ?: _positiveFormat ? [@"-" stringByAppendingString:_positiveFormat] : [self _styleFormat:YES];
+}
+/* Only the text around its digits counts: they are the positive format's. */
+- (void)setNegativeFormat:(NSString *)s {
+    struct number_pattern p;
+    NSString *before = nil, *after = nil;
+    if (s.length && !parse_pattern(s, &p, &before, &after)) return;
+    _negativeFormat = s.length ? [s copy] : nil;
+    _patternAffixes[2] = before;
+    _patternAffixes[3] = after;
+    _negativePrefix = _negativeSuffix = nil;
+}
+/* "positive", "positive;negative" or "positive;zero;negative". */
+- (NSString *)format {
+    NSString *zero = _zeroSymbol ?: [self stringFromNumber:@0];
+    return [NSString stringWithFormat:@"%@;%@;%@", self.positiveFormat, zero, self.negativeFormat];
+}
+- (void)setFormat:(NSString *)s {
+    NSArray<NSString *> *parts = [s componentsSeparatedByString:@";"];
+    [self _forgetFormat];
+    self.positiveFormat = parts[0];
+    self.negativeFormat = parts.count > 1 ? parts.lastObject : nil;
+    self.zeroSymbol = parts.count > 2 ? [parts[1] stringByReplacingOccurrencesOfString:@"'" withString:@""] : nil;
+}
+/* A format's text with its signs written out: ¤ the currency's symbol, ¤¤ its
+ * code; what is in quotes stays as it is and '' is a quote. */
+- (NSString *)_written:(NSString *)text {
+    NSMutableString *out = [NSMutableString string];
+    BOOL quoted = NO;
+    for (NSUInteger i = 0, n = text.length; i < n; i++) {
+        unichar c = [text characterAtIndex:i], next = i + 1 < n ? [text characterAtIndex:i + 1] : 0;
+        if (c == '\'' && next == '\'') { [out appendString:@"'"]; i++; }
+        else if (c == '\'') quoted = !quoted;
+        else if (quoted) [out appendFormat:@"%C", c];
+        else if (c == 0xa4 && next == 0xa4) { [out appendString:self.internationalCurrencySymbol]; i++; }
+        else if (c == 0xa4) [out appendString:self.currencySymbol];
+        else if (c == '%') [out appendString:self.percentSymbol];
+        else if (c == 0x2030) [out appendString:self.perMillSymbol];
+        else if (c == '-') [out appendString:self.minusSign];
+        else if (c == '+') [out appendString:self.plusSign];
+        else [out appendFormat:@"%C", c];
+    }
+    return out;
+}
 
 /* The text around the digits for a sign: [prefix, suffix]. */
 - (NSArray<NSString *> *)_affixesNegative:(BOOL)neg { return [self _affixesNegative:neg spaced:NO]; }
@@ -555,6 +762,15 @@ static NSString *spell_integer(unsigned long long n) {
         if (neg) pre = minus;
         break;
     }
+    if (_patternScale) {
+        pre = [self _written:_patternAffixes[0]];
+        suf = [self _written:_patternAffixes[1]];
+        if (neg) pre = [minus stringByAppendingString:pre];
+    }
+    if (neg && _patternAffixes[2]) {
+        pre = [self _written:_patternAffixes[2]];
+        suf = [self _written:_patternAffixes[3]];
+    }
     if (neg) {
         if (_negativePrefix) pre = _negativePrefix;
         if (_negativeSuffix) suf = _negativeSuffix;
@@ -576,8 +792,9 @@ static NSString *spell_integer(unsigned long long n) {
 /* ---- formatting ---- */
 
 /* The digits of |v| laid out: integer part (grouped), separator, fraction. */
-- (NSString *)_body:(double)v negative:(BOOL)neg {
-    Digits d = _exactDigits ? exact_digits(_exactDigits, v) : shortest_digits(v);
+- (NSString *)_body:(double)v exact:(NSString *)exact negative:(BOOL)neg {
+    Digits d = exact ? exact_digits(exact, v) : shortest_digits(v);
+    if (_increment.doubleValue > 0) d = rounded_to(d, _increment, _rounding, neg);
     NSInteger minFrac = (NSInteger)self.minimumFractionDigits, maxFrac = MAX((NSInteger)self.maximumFractionDigits, minFrac);
     if (_usesSignificant) {
         int sigFrac = (int)_maxSig - d.point;
@@ -596,10 +813,9 @@ static NSString *spell_integer(unsigned long long n) {
     if (intPart.length > self.maximumIntegerDigits)
         [intPart deleteCharactersInRange:NSMakeRange(0, intPart.length - self.maximumIntegerDigits)];
     /* a locale with minimum grouping digits 2 leaves "1000" whole */
-    if (self.usesGroupingSeparator && _groupingSize > 0 &&
-        (self._row->minGrouping < 2 || (NSInteger)intPart.length >= _groupingSize + 2)) {
-        NSString *g = self.groupingSeparator;
-        for (NSInteger i = (NSInteger)intPart.length - _groupingSize; i > 0; i -= _groupingSize)
+    if (self.usesGroupingSeparator && _groupingSize > 0 && (NSInteger)intPart.length >= _groupingSize + self.minimumGroupingDigits) {
+        NSString *g = [self _isCurrency] ? self.currencyGroupingSeparator : self.groupingSeparator;
+        for (NSInteger i = (NSInteger)intPart.length - _groupingSize; i > 0; i -= _secondaryGrouping > 0 ? _secondaryGrouping : _groupingSize)
             [intPart insertString:g atIndex:(NSUInteger)i];
     }
     /* fraction */
@@ -615,23 +831,24 @@ static NSString *spell_integer(unsigned long long n) {
     return intPart;
 }
 - (NSString *)_scientific:(double)v negative:(BOOL)neg {
-    if (v == 0) return @"0E0";
     /* the value's own shortest digits, the point moved after the first
      * (dividing by a power of ten first turns 0.0049 into 4.8999...) */
     Digits d = shortest_digits(v);
-    int exp10 = d.point - 1;
+    int exp10 = v == 0 ? 0 : d.point - 1;
     d.point = 1;
-    if (_maxFracSet) round_digits(&d, (int)_maxFrac, _rounding, neg);
+    if (_usesSignificant) round_digits(&d, (int)_maxSig - 1, _rounding, neg);
+    else if (_maxFracSet) round_digits(&d, (int)_maxFrac, _rounding, neg);
     if (d.point > 1) {   /* rounded up to 10 */
         exp10++;
         d.point = 1;
     }
+    while (d.n > 1 && d.digits[d.n - 1] == '0') d.n--;
+    int least = _usesSignificant ? (int)_minSig - 1 : _minFracSet ? (int)_minFrac : 0;
     NSMutableString *s = [NSMutableString stringWithFormat:@"%c", d.digits[0]];
-    if (d.n > 1) {
-        [s appendString:self.decimalSeparator];
-        for (int i = 1; i < d.n; i++) [s appendFormat:@"%c", d.digits[i]];
-    }
-    [s appendFormat:@"%@%d", self.exponentSymbol, exp10];
+    if (d.n > 1 || least > 0 || _alwaysShowsDecimal) [s appendString:self.decimalSeparator];
+    for (int i = 1; i < d.n || i <= least; i++) [s appendFormat:@"%c", i < d.n ? d.digits[i] : '0'];
+    [s appendFormat:@"%@%@%0*d", self.exponentSymbol, exp10 < 0 ? self.minusSign : _exponentPlus ? self.plusSign : @"", (int)MAX(_minExponent, 1),
+                    abs(exp10)];
     return s;
 }
 - (NSString *)_spelled:(double)v {
@@ -663,11 +880,18 @@ static NSString *spell_integer(unsigned long long n) {
 
 - (NSString *)stringFromNumber:(NSNumber *)number {
     if (!number) return _nilSymbol;
-    double v = number.doubleValue;
-    /* a decimal number's own digits, which a double would round */
-    _exactDigits = [number isKindOfClass:[NSDecimalNumber class]] && !self.multiplier ? number.description : nil;
-    if (isnan(v)) return self.notANumberSymbol;
+    if (isnan(number.doubleValue)) return self.notANumberSymbol;
     NSNumber *mult = self.multiplier;
+    if (_roundingBehavior && isfinite(number.doubleValue))
+        number = [[NSDecimalNumber decimalNumberWithDecimal:number.decimalValue] decimalNumberByRoundingAccordingToBehavior:_roundingBehavior];
+    double v = number.doubleValue;
+    /* the own digits of a decimal number or a large whole one, which a double would round */
+    NSString *exact = nil;
+    if ([number isKindOfClass:[NSDecimalNumber class]] || !CFNumberIsFloatType((__bridge CFNumberRef)number)) {
+        NSDecimal product, a = number.decimalValue, b = mult ? mult.decimalValue : a;
+        if (!mult) exact = number.stringValue;
+        else if (!NSDecimalMultiply(&product, &a, &b, NSRoundPlain)) exact = NSDecimalString(&product, nil);
+    }
     if (mult) v *= mult.doubleValue;
     if (isinf(v)) return v > 0 ? self.positiveInfinitySymbol : self.negativeInfinitySymbol;
     if (v == 0 && _zeroSymbol) return _zeroSymbol;
@@ -678,7 +902,7 @@ static NSString *spell_integer(unsigned long long n) {
     case NSNumberFormatterScientificStyle: body = [self _scientific:a negative:neg]; break;
     case NSNumberFormatterSpellOutStyle: body = [self _spelled:a]; break;
     case NSNumberFormatterOrdinalStyle: body = [self _ordinal:a]; break;
-    default: body = [self _body:a negative:neg]; break;
+    default: body = _exponentPattern ? [self _scientific:a negative:neg] : [self _body:a exact:exact negative:neg]; break;
     }
     if (_style == NSNumberFormatterSpellOutStyle) return neg ? [@"minus " stringByAppendingString:body] : body;
     if (_style == NSNumberFormatterOrdinalStyle) return neg ? [self.minusSign stringByAppendingString:body] : body;
@@ -696,11 +920,14 @@ static NSString *spell_integer(unsigned long long n) {
     if (_formatWidth > 0 && (NSInteger)out.length < _formatWidth) {
         NSMutableString *pad = [NSMutableString string];
         while ((NSInteger)(pad.length + out.length) < _formatWidth) [pad appendString:self.paddingCharacter];
-        out = [pad stringByAppendingString:out];
+        NSUInteger at = _padPosition == NSNumberFormatterPadBeforePrefix ? 0 : _padPosition == NSNumberFormatterPadAfterPrefix ? [aff[0] length]
+                      : _padPosition == NSNumberFormatterPadBeforeSuffix ? out.length - [aff[1] length] : out.length;
+        out = [NSString stringWithFormat:@"%@%@%@", [out substringToIndex:at], pad, [out substringFromIndex:at]];
     }
     return out;
 }
 - (NSString *)stringForObjectValue:(id)obj {
+    if (!obj) return _nilSymbol;
     if ([obj isKindOfClass:[NSNumber class]]) return [self stringFromNumber:obj];
     return nil;
 }
@@ -717,7 +944,12 @@ static NSString *spell_integer(unsigned long long n) {
     NSMutableString *s = [string mutableCopy];
     if (_lenient)
         [s setString:[s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]];
-    if (_zeroSymbol && [s isEqualToString:_zeroSymbol]) return @0;
+    if (_zeroSymbol && [s isEqualToString:_zeroSymbol]) return _generatesDecimal ? NSDecimalNumber.zero : @0;
+    if ([s isEqualToString:self.notANumberSymbol]) return NSDecimalNumber.notANumber;
+    if (_allowsFloats && !_generatesDecimal) {
+        if ([s isEqualToString:self.positiveInfinitySymbol]) return @(INFINITY);
+        if ([s isEqualToString:self.negativeInfinitySymbol]) return @(-INFINITY);
+    }
     if (_style == NSNumberFormatterSpellOutStyle || _style == NSNumberFormatterOrdinalStyle) {
         if (_style == NSNumberFormatterOrdinalStyle) {
             for (NSString *suf in @[ @"st", @"nd", @"rd", @"th" ])
@@ -747,38 +979,137 @@ static NSString *spell_integer(unsigned long long n) {
         [s setString:[s stringByReplacingOccurrencesOfString:self.percentSymbol withString:@""]];
         [s setString:[s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]];
     }
-    NSString *g = self.groupingSeparator;
-    if (g.length) [s setString:[s stringByReplacingOccurrencesOfString:g withString:@""]];
-    NSString *dsep = self.decimalSeparator;
+    NSString *g = [self _isCurrency] ? self.currencyGroupingSeparator : self.groupingSeparator;
+    if (g.length && (_lenient || self.usesGroupingSeparator)) [s setString:[s stringByReplacingOccurrencesOfString:g withString:@""]];
+    NSString *dsep = [self _isCurrency] ? self.currencyDecimalSeparator : self.decimalSeparator;
     if (dsep.length && ![dsep isEqualToString:@"."]) {
         if ([s rangeOfString:@"."].location != NSNotFound) return nil;
         [s setString:[s stringByReplacingOccurrencesOfString:dsep withString:@"."]];
     }
-    if (_style == NSNumberFormatterScientificStyle)
+    BOOL exponents = _style == NSNumberFormatterScientificStyle || _exponentPattern || _lenient;
+    if (exponents)
         [s setString:[s stringByReplacingOccurrencesOfString:self.exponentSymbol withString:@"e"]];
     const char *c = s.UTF8String;
     if (!c || !*c) return nil;
     for (const char *p = c; *p; p++)
-        if (!((*p >= '0' && *p <= '9') || *p == '.' || ((*p == 'e' || *p == '-' || *p == '+') &&
-                                                          _style == NSNumberFormatterScientificStyle)))
+        if (!((*p >= '0' && *p <= '9') || *p == '.' || ((*p == 'e' || *p == '-' || *p == '+') && exponents)))
             return nil;
     char *end = NULL;
     double v = strtod(c, &end);
     if (!end || *end) return nil;
-    if (neg) v = -v;
     NSNumber *mult = self.multiplier;
-    if (mult && mult.doubleValue != 0) v /= mult.doubleValue;
+    if (mult.doubleValue == 0) mult = nil;
+    /* decimals and long whole numbers keep the digits a double would round */
+    NSDecimalNumber *exact = nil;
+    if (_generatesDecimal || (!mult && !strpbrk(c, ".e"))) {
+        NSDecimal value = [NSDecimalNumber decimalNumberWithString:neg ? [@"-" stringByAppendingString:s] : s].decimalValue, by, quotient;
+        if (mult) {
+            by = mult.decimalValue;
+            if (NSDecimalDivide(&quotient, &value, &by, NSRoundPlain) <= NSCalculationLossOfPrecision) value = quotient;
+        }
+        exact = [NSDecimalNumber decimalNumberWithDecimal:value];
+    }
+    if (neg) v = -v;
+    if (mult) v /= mult.doubleValue;
     if (!_allowsFloats && v != floor(v)) return nil;
     if (_minimum && v < _minimum.doubleValue) return nil;
     if (_maximum && v > _maximum.doubleValue) return nil;
-    if (_generatesDecimal) return [NSDecimalNumber decimalNumberWithString:[NSString stringWithFormat:@"%.17g", v]];
-    if (v == floor(v) && fabs(v) < 9.2e18) return @((long long)v);
+    if (_generatesDecimal) return exact;
+    if (v == floor(v) && fabs(v) < 9.2e18) return exact ? @(exact.longLongValue) : @((long long)v);
     return @(v);
 }
+static NSString *const invalid_number = @"Formatting error.";
 - (BOOL)getObjectValue:(id *)obj forString:(NSString *)string errorDescription:(NSString **)error {
     NSNumber *n = [self numberFromString:string];
     if (obj) *obj = n;
-    if (!n && error) *error = @"Invalid number";
+    if (!n && error) *error = invalid_number;
     return n != nil;
+}
+/* The longest number at the start of the range, whose length is set to its;
+ * with no range the string must be a number and nothing else. */
+- (BOOL)getObjectValue:(id *)obj forString:(NSString *)string range:(NSRange *)range error:(NSError **)error {
+    NSNumber *n = nil;
+    if (!range) {
+        n = [self numberFromString:string];
+    } else {
+        NSUInteger start = MIN(range->location, string.length), length = MIN(range->length, string.length - start);
+        for (; length > 0 && !(n = [self numberFromString:[string substringWithRange:NSMakeRange(start, length)]]); length--) {}
+        if (n) *range = NSMakeRange(start, length);
+    }
+    if (n && obj) *obj = n;
+    if (!n && error)
+        *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFormattingError userInfo:string ? @{@"NSInvalidValue" : string} : nil];
+    return n != nil;
+}
+
+/* ---- typing ---- */
+
+- (BOOL)isPartialStringValidationEnabled { return _validatesPartial; }
+- (void)setPartialStringValidationEnabled:(BOOL)b { _validatesPartial = b; }
+/* Whether what is typed so far has only characters a number here may have. */
+- (BOOL)isPartialStringValid:(NSString *)partial newEditingString:(NSString **)replacement errorDescription:(NSString **)error {
+    if (!_validatesPartial) return YES;
+    NSMutableString *all = [NSMutableString stringWithString:@"0123456789"];
+    for (NSString *s in @[ self.minusSign, self.plusSign, self.groupingSeparator, _allowsFloats ? self.decimalSeparator : @"",
+                           _allowsFloats && (_style == NSNumberFormatterScientificStyle || _exponentPattern) ? self.exponentSymbol : @"",
+                           self.positivePrefix, self.positiveSuffix, self.negativePrefix, self.negativeSuffix, _zeroSymbol ?: @"" ])
+        [all appendString:s];
+    NSCharacterSet *others = [NSCharacterSet characterSetWithCharactersInString:all].invertedSet;
+    if ([partial rangeOfCharacterFromSet:others].location == NSNotFound) return YES;
+    if (replacement) *replacement = nil;
+    if (error) *error = invalid_number;
+    return NO;
+}
+
+/* ---- behaviour, and the ways of before Mac OS X 10.4 ---- */
+
++ (NSNumberFormatterBehavior)defaultFormatterBehavior { return default_behavior; }
++ (void)setDefaultFormatterBehavior:(NSNumberFormatterBehavior)b { default_behavior = b ?: NSNumberFormatterBehavior10_4; }
+- (NSNumberFormatterBehavior)formatterBehavior { return _behavior ?: default_behavior; }
+- (void)setFormatterBehavior:(NSNumberFormatterBehavior)b { _behavior = b; }
+- (NSFormattingContext)formattingContext { return _context; }
+- (void)setFormattingContext:(NSFormattingContext)c { _context = c; }
+- (NSNumberFormatterPadPosition)paddingPosition { return _padPosition; }
+- (void)setPaddingPosition:(NSNumberFormatterPadPosition)p { _padPosition = p; }
+- (BOOL)hasThousandSeparators { return self.usesGroupingSeparator; }
+- (void)setHasThousandSeparators:(BOOL)b { self.usesGroupingSeparator = b; }
+- (NSString *)thousandSeparator { return self.groupingSeparator; }
+- (void)setThousandSeparator:(NSString *)s { self.groupingSeparator = s; }
+- (BOOL)localizesFormat { return _localizesFormat; }
+- (void)setLocalizesFormat:(BOOL)b { _localizesFormat = b; }
+- (NSDecimalNumberHandler *)roundingBehavior { return _roundingBehavior ?: NSDecimalNumberHandler.defaultDecimalNumberHandler; }
+- (void)setRoundingBehavior:(NSDecimalNumberHandler *)b { _roundingBehavior = b; }
+
+/* ---- attributed text ---- */
+
+#define TEXT_ATTRIBUTES(Name, which)                                                                                 \
+    - (NSDictionary *)textAttributesFor##Name { return _attributes[which]; }                                         \
+    - (void)setTextAttributesFor##Name:(NSDictionary *)a { _attributes[which] = [a copy]; }
+TEXT_ATTRIBUTES(PositiveValues, POSITIVE_VALUES)
+TEXT_ATTRIBUTES(NegativeValues, NEGATIVE_VALUES)
+TEXT_ATTRIBUTES(Zero, ZERO)
+TEXT_ATTRIBUTES(Nil, NIL)
+TEXT_ATTRIBUTES(NotANumber, NOT_A_NUMBER)
+TEXT_ATTRIBUTES(PositiveInfinity, PLUS_INFINITY)
+TEXT_ATTRIBUTES(NegativeInfinity, MINUS_INFINITY)
+#define ATTRIBUTED(Name, ivar, text)                                                                                 \
+    - (NSAttributedString *)attributedStringFor##Name { return ivar ?: [[NSAttributedString alloc] initWithString:text]; } \
+    - (void)setAttributedStringFor##Name:(NSAttributedString *)s { ivar = [s copy]; }
+ATTRIBUTED(Zero, _attributedZero, [self stringFromNumber:@0])
+ATTRIBUTED(Nil, _attributedNil, self.nilSymbol)
+ATTRIBUTED(NotANumber, _attributedNaN, self.notANumberSymbol)
+- (NSAttributedString *)attributedStringForObjectValue:(id)obj withDefaultAttributes:(NSDictionary *)defaults {
+    if (obj && ![obj isKindOfClass:[NSNumber class]]) return nil;
+    double v = [obj doubleValue];
+    int kind = !obj ? NIL : isnan(v) ? NOT_A_NUMBER : isinf(v) ? (v > 0 ? PLUS_INFINITY : MINUS_INFINITY) : v == 0 ? ZERO
+             : v < 0 ? NEGATIVE_VALUES : POSITIVE_VALUES;
+    NSAttributedString *set = kind == ZERO ? _attributedZero : kind == NIL ? _attributedNil : kind == NOT_A_NUMBER ? _attributedNaN : nil;
+    NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:defaults ?: @{}];
+    [all addEntriesFromDictionary:_attributes[kind] ?: @{}];
+    if (!set) return [[NSAttributedString alloc] initWithString:[self stringForObjectValue:obj] ?: @"" attributes:all];
+    NSMutableAttributedString *out = [[NSMutableAttributedString alloc] initWithString:set.string attributes:all];
+    [set enumerateAttributesInRange:NSMakeRange(0, set.length) options:0
+                         usingBlock:^(NSDictionary *a, NSRange r, BOOL *stop) { [out addAttributes:a range:r]; }];
+    return out;
 }
 @end

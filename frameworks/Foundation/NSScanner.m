@@ -5,6 +5,7 @@
  * where it was. */
 
 #import "FoundationInternal.h"
+#include <ctype.h>
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
@@ -18,7 +19,11 @@
 }
 
 + (instancetype)scannerWithString:(NSString *)string { return [[self alloc] initWithString:string]; }
-+ (id)localizedScannerWithString:(NSString *)string { return [self scannerWithString:string]; }
++ (id)localizedScannerWithString:(NSString *)string {
+    NSScanner *s = [self scannerWithString:string];
+    s.locale = NSLocale.currentLocale;
+    return s;
+}
 - (instancetype)initWithString:(NSString *)string {
     if ((self = [super init])) _string = [string copy] ?: @"";
     return self;
@@ -56,6 +61,11 @@
 
 /* ---- numbers ---- */
 
+- (NSString *)_point {
+    NSString *s = [_locale isKindOfClass:[NSDictionary class]] ? _locale[@"NSDecimalSeparator"]
+                : [_locale isKindOfClass:[NSLocale class]] ? [_locale objectForKey:NSLocaleDecimalSeparator] : nil;
+    return s.length ? s : @".";
+}
 /* The longest number text at i: [sign] digits [. digits] [e [sign] digits]
  * (only digits when `integer`). */
 - (NSUInteger)_numberEnd:(NSUInteger)i integer:(BOOL)integer {
@@ -65,7 +75,7 @@
     NSUInteger digits = 0;
     while (j < n && (c = [_string characterAtIndex:j]) >= '0' && c <= '9') { j++; digits++; }
     if (!integer) {
-        NSString *dec = @".";
+        NSString *dec = [self _point];
         if (j < n && [_string characterAtIndex:j] == [dec characterAtIndex:0]) {
             NSUInteger k = j + 1, frac = 0;
             while (k < n && (c = [_string characterAtIndex:k]) >= '0' && c <= '9') { k++; frac++; }
@@ -83,7 +93,7 @@
 - (BOOL)_scanText:(NSString **)text integer:(BOOL)integer {
     NSUInteger i = [self _skipped], end = [self _numberEnd:i integer:integer];
     if (end == i) return NO;
-    *text = [_string substringWithRange:NSMakeRange(i, end - i)];
+    *text = [[_string substringWithRange:NSMakeRange(i, end - i)] stringByReplacingOccurrencesOfString:[self _point] withString:@"."];
     _location = end;
     return YES;
 }
@@ -128,9 +138,9 @@
     return YES;
 }
 - (BOOL)scanDecimal:(NSDecimal *)result {
-    double d;
-    if (![self scanDouble:&d]) return NO;
-    if (result) *result = [[NSDecimalNumber alloc] initWithDouble:d].decimalValue;
+    NSString *t;
+    if (![self _scanText:&t integer:NO]) return NO;
+    if (result) *result = [[NSDecimalNumber alloc] initWithString:t].decimalValue;
     return YES;
 }
 /* Hexadecimal, with or without 0x. */
@@ -156,10 +166,25 @@
     if (result) *result = (unsigned)v;
     return YES;
 }
+/* C's "0x1.8p3", the 0x not required. */
 - (BOOL)scanHexDouble:(double *)result {
-    unsigned long long v;
-    if (![self scanHexLongLong:&v]) return NO;
-    if (result) *result = (double)v;
+    NSString *rest = [_string substringFromIndex:[self _skipped]];
+    const char *s = rest.UTF8String, *p = s + (*s == '-' || *s == '+');
+    BOOL prefix = p[0] == '0' && (p[1] | 32) == 'x';
+    NSString *whole = prefix ? rest : [NSString stringWithFormat:@"%.*s0x%s", (int)(p - s), s, p];
+    if (!isxdigit((unsigned char)p[prefix ? 2 : 0]) && p[prefix ? 2 : 0] != '.') return NO;
+    char *end;
+    s = whole.UTF8String;
+    double v = strtod(s, &end);
+    if (end == s || (size_t)(end - s) <= (size_t)(*s == '-' || *s == '+') + 1) return NO;
+    if (result) *result = v;
+    _location = [self _skipped] + (NSUInteger)(end - s) - (prefix ? 0 : 2);
+    return YES;
+}
+- (BOOL)scanHexFloat:(float *)result {
+    double v;
+    if (![self scanHexDouble:&v]) return NO;
+    if (result) *result = (float)v;
     return YES;
 }
 

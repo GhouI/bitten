@@ -1725,7 +1725,18 @@ typedef struct {
 - (NSSize)transformSize:(NSSize)aSize;
 @end
 
-/* Decimal numbers, with double precision here. */
+/* Exact decimal numbers of up to 38 digits, and how their operations round
+ * and what they do when they cannot give a result. */
+extern NSString *const NSDecimalNumberExactnessException, *const NSDecimalNumberOverflowException,
+    *const NSDecimalNumberUnderflowException, *const NSDecimalNumberDivideByZeroException;
+NSString *NSDecimalString(const NSDecimal *dcm, id _Nullable locale) __attribute__((swift_private));
+@class NSDecimalNumber;
+@protocol NSDecimalNumberBehaviors
+- (NSRoundingMode)roundingMode;
+- (short)scale;
+- (nullable NSDecimalNumber *)exceptionDuringOperation:(SEL)operation error:(NSCalculationError)error leftOperand:(NSDecimalNumber *)leftOperand
+                                          rightOperand:(nullable NSDecimalNumber *)rightOperand;
+@end
 @interface NSDecimalNumber : NSNumber
 + (NSDecimalNumber *)decimalNumberWithString:(nullable NSString *)numberValue;
 + (NSDecimalNumber *)decimalNumberWithMantissa:(unsigned long long)mantissa exponent:(short)exponent isNegative:(BOOL)flag;
@@ -1743,6 +1754,18 @@ typedef struct {
 - (NSDecimalNumber *)decimalNumberByMultiplyingBy:(NSDecimalNumber *)decimalNumber;
 - (NSDecimalNumber *)decimalNumberByDividingBy:(NSDecimalNumber *)decimalNumber;
 - (NSDecimalNumber *)decimalNumberByRaisingToPower:(NSUInteger)power;
+- (NSDecimalNumber *)decimalNumberByMultiplyingByPowerOf10:(short)power;
+- (NSDecimalNumber *)decimalNumberByAdding:(NSDecimalNumber *)decimalNumber withBehavior:(nullable id<NSDecimalNumberBehaviors>)behavior;
+- (NSDecimalNumber *)decimalNumberBySubtracting:(NSDecimalNumber *)decimalNumber withBehavior:(nullable id<NSDecimalNumberBehaviors>)behavior;
+- (NSDecimalNumber *)decimalNumberByMultiplyingBy:(NSDecimalNumber *)decimalNumber withBehavior:(nullable id<NSDecimalNumberBehaviors>)behavior;
+- (NSDecimalNumber *)decimalNumberByDividingBy:(NSDecimalNumber *)decimalNumber withBehavior:(nullable id<NSDecimalNumberBehaviors>)behavior;
+- (NSDecimalNumber *)decimalNumberByRaisingToPower:(NSUInteger)power withBehavior:(nullable id<NSDecimalNumberBehaviors>)behavior;
+- (NSDecimalNumber *)decimalNumberByMultiplyingByPowerOf10:(short)power withBehavior:(nullable id<NSDecimalNumberBehaviors>)behavior;
+- (NSDecimalNumber *)decimalNumberByRoundingAccordingToBehavior:(nullable id<NSDecimalNumberBehaviors>)behavior;
++ (NSDecimalNumber *)decimalNumberWithString:(nullable NSString *)numberValue locale:(nullable id)locale;
+- (instancetype)initWithString:(nullable NSString *)numberValue locale:(nullable id)locale;
+@property (class, readonly, copy) NSDecimalNumber *maximumDecimalNumber, *minimumDecimalNumber;
+@property (class, strong) id<NSDecimalNumberBehaviors> defaultBehavior;
 @end
 
 @class NSCoder;
@@ -1752,6 +1775,17 @@ typedef struct {
 @end
 @protocol NSSecureCoding <NSCoding>
 @property (class, readonly) BOOL supportsSecureCoding;
+@end
+@interface NSDecimalNumberHandler : NSObject <NSDecimalNumberBehaviors, NSSecureCoding>
+@property (class, readonly, strong) NSDecimalNumberHandler *defaultDecimalNumberHandler;
++ (instancetype)decimalNumberHandlerWithRoundingMode:(NSRoundingMode)roundingMode scale:(short)scale raiseOnExactness:(BOOL)exact
+                                     raiseOnOverflow:(BOOL)overflow raiseOnUnderflow:(BOOL)underflow raiseOnDivideByZero:(BOOL)divideByZero;
+- (instancetype)initWithRoundingMode:(NSRoundingMode)roundingMode scale:(short)scale raiseOnExactness:(BOOL)exact raiseOnOverflow:(BOOL)overflow
+                    raiseOnUnderflow:(BOOL)underflow raiseOnDivideByZero:(BOOL)divideByZero;
+@end
+@interface NSNumber (NSDecimalNumber)
+@property (readonly) NSDecimal decimalValue;
+- (NSString *)descriptionWithLocale:(nullable id)locale;
 @end
 
 @interface NSCharacterSet (Coding) <NSSecureCoding>
@@ -2439,8 +2473,16 @@ __attribute__((swift_bridge("Foundation.TimeZone")))
 @end
 
 NS_SWIFT_NAME(Formatter)
-@interface NSFormatter : NSObject <NSCopying>
+@interface NSFormatter : NSObject <NSCopying, NSCoding>
 - (nullable NSString *)stringForObjectValue:(nullable id)obj;
+- (nullable NSString *)editingStringForObjectValue:(id)obj;
+- (nullable NSAttributedString *)attributedStringForObjectValue:(nullable id)obj withDefaultAttributes:(nullable NSDictionary<NSString *, id> *)attrs;
+- (BOOL)getObjectValue:(out id _Nullable *_Nullable)obj forString:(NSString *)string errorDescription:(out NSString *_Nullable *_Nullable)error;
+- (BOOL)isPartialStringValid:(NSString *)partialString newEditingString:(NSString *_Nullable *_Nullable)newString
+            errorDescription:(NSString *_Nullable *_Nullable)error;
+- (BOOL)isPartialStringValid:(NSString *_Nonnull *_Nonnull)partialStringPtr proposedSelectedRange:(nullable NSRangePointer)proposedSelRangePtr
+              originalString:(NSString *)origString originalSelectedRange:(NSRange)origSelRange
+            errorDescription:(NSString *_Nullable *_Nullable)error;
 @end
 
 typedef NS_OPTIONS(NSUInteger, NSISO8601DateFormatOptions) {
@@ -2642,6 +2684,7 @@ NS_SWIFT_NAME(Scanner)
 - (BOOL)scanHexInt:(nullable unsigned *)result NS_SWIFT_NAME(scanHexInt32(_:));
 - (BOOL)scanHexLongLong:(nullable unsigned long long *)result NS_SWIFT_NAME(scanHexInt64(_:));
 - (BOOL)scanHexDouble:(nullable double *)result;
+- (BOOL)scanHexFloat:(nullable float *)result;
 - (BOOL)scanDecimal:(nullable NSDecimal *)dcm;
 - (BOOL)scanString:(NSString *)string intoString:(NSString *_Nullable *_Nullable)result;
 - (BOOL)scanCharactersFromSet:(NSCharacterSet *)set intoString:(NSString *_Nullable *_Nullable)result;
@@ -2649,6 +2692,12 @@ NS_SWIFT_NAME(Scanner)
 - (BOOL)scanUpToCharactersFromSet:(NSCharacterSet *)set intoString:(NSString *_Nullable *_Nullable)result;
 @end
 
+typedef NS_ENUM(NSUInteger, NSNumberFormatterBehavior) {
+    NSNumberFormatterBehaviorDefault = 0, NSNumberFormatterBehavior10_0 = 1000, NSNumberFormatterBehavior10_4 = 1040
+} NS_SWIFT_NAME(NumberFormatter.Behavior);
+typedef NS_ENUM(NSUInteger, NSNumberFormatterPadPosition) {
+    NSNumberFormatterPadBeforePrefix = 0, NSNumberFormatterPadAfterPrefix, NSNumberFormatterPadBeforeSuffix, NSNumberFormatterPadAfterSuffix
+} NS_SWIFT_NAME(NumberFormatter.PadPosition);
 NS_SWIFT_NAME(NumberFormatter)
 @interface NSNumberFormatter : NSFormatter
 @property NSNumberFormatterStyle numberStyle;
@@ -2665,11 +2714,24 @@ NS_SWIFT_NAME(NumberFormatter)
     *minusSign, *plusSign, *exponentSymbol, *notANumberSymbol, *positiveInfinitySymbol, *negativeInfinitySymbol,
     *positivePrefix, *positiveSuffix, *negativePrefix, *negativeSuffix, *positiveFormat, *negativeFormat,
     *paddingCharacter, *nilSymbol;
-@property (readonly, copy) NSString *perMillSymbol;
+@property (null_resettable, copy) NSString *perMillSymbol;
 @property (nullable, copy) NSString *zeroSymbol;
 - (nullable NSString *)stringFromNumber:(NSNumber *)number;
 - (nullable NSNumber *)numberFromString:(NSString *)string;
 + (NSString *)localizedStringFromNumber:(NSNumber *)num numberStyle:(NSNumberFormatterStyle)nstyle;
+- (BOOL)getObjectValue:(out id _Nullable *_Nullable)obj forString:(NSString *)string range:(inout nullable NSRange *)rangep error:(NSError **)error;
+@property (class) NSNumberFormatterBehavior defaultFormatterBehavior;
+@property NSNumberFormatterBehavior formatterBehavior;
+@property NSFormattingContext formattingContext;
+@property NSNumberFormatterPadPosition paddingPosition;
+@property NSInteger minimumGroupingDigits;
+@property (getter=isPartialStringValidationEnabled) BOOL partialStringValidationEnabled;
+@property (nullable, copy) NSDictionary<NSString *, id> *textAttributesForPositiveValues, *textAttributesForNegativeValues, *textAttributesForZero,
+    *textAttributesForNil, *textAttributesForNotANumber, *textAttributesForPositiveInfinity, *textAttributesForNegativeInfinity;
+@property (null_resettable, copy) NSString *format, *thousandSeparator;
+@property BOOL hasThousandSeparators, localizesFormat;
+@property (null_resettable, copy) NSAttributedString *attributedStringForZero, *attributedStringForNil, *attributedStringForNotANumber;
+@property (null_resettable, copy) NSDecimalNumberHandler *roundingBehavior;
 @end
 
 NS_SWIFT_NAME(DateFormatter)
@@ -3128,4 +3190,5 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #import <Foundation/NSURLProtocol.h>
 #import <Foundation/NSUserNotification.h>
 #import <Foundation/NSStringEncodings.h>
+#import <Foundation/NSDateInterval.h>
 #endif

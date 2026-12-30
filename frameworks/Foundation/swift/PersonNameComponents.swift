@@ -142,6 +142,7 @@ open class PersonNameComponentsFormatter: Formatter {
   open var locale: Locale! = Locale.current
 
   public override init() { super.init() }
+  public required init?(coder: NSCoder) { super.init() }
 
   open class func localizedString(from components: PersonNameComponents, style nameFormatStyle: Style,
                                   options nameOptions: Options = []) -> String {
