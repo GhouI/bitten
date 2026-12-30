@@ -1489,7 +1489,29 @@ typedef NS_ENUM(NSInteger, NSScrollElasticity) {
     NSScrollElasticityAutomatic = 0, NSScrollElasticityNone = 1, NSScrollElasticityAllowed = 2
 };
 
+typedef NS_ENUM(NSUInteger, NSScrollerPart) {
+    NSScrollerNoPart = 0,
+    NSScrollerDecrementPage = 1,
+    NSScrollerKnob = 2,
+    NSScrollerIncrementPage = 3,
+    NSScrollerDecrementLine = 4,
+    NSScrollerIncrementLine = 5,
+    NSScrollerKnobSlot = 6,
+};
+typedef NS_ENUM(NSUInteger, NSUsableScrollerParts) {
+    NSNoScrollerParts = 0,
+    NSOnlyScrollerArrows = 1,
+    NSAllScrollerParts = 2,
+};
 @interface NSScroller : NSControl
+@property (readonly) NSScrollerPart hitPart;
+@property (readonly) NSUsableScrollerParts usableParts;
+- (NSRect)rectForPart:(NSScrollerPart)partCode;
+- (NSScrollerPart)testPart:(NSPoint)point;
+- (void)checkSpaceForParts;
+- (void)drawKnob;
+- (void)drawKnobSlotInRect:(NSRect)slotRect highlight:(BOOL)flag;
+- (void)trackKnob:(NSEvent *)event;
 + (CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)scrollerStyle;
 @property (class, readonly) NSScrollerStyle preferredScrollerStyle;
 @property (class, readonly, getter=isCompatibleWithOverlayScrollers) BOOL compatibleWithOverlayScrollers;

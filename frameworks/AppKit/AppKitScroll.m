@@ -21,20 +21,36 @@
     CGFloat _knobProportion;
     NSScrollerStyle _style;
     NSScrollerKnobStyle _knobStyle;
+    NSScrollerPart _hitPart;
 }
 + (CGFloat)scrollerWidthForControlSize:(NSControlSize)size scrollerStyle:(NSScrollerStyle)style {
-    return style == NSScrollerStyleOverlay ? 0 : (size == NSControlSizeSmall ? 11 : 15);
+    BOOL small = size == NSControlSizeSmall || size == NSControlSizeMini;
+    return style == NSScrollerStyleOverlay ? (small ? 14 : 16) : (small ? 11 : 15);
 }
 + (NSScrollerStyle)preferredScrollerStyle { return NSScrollerStyleOverlay; }
 + (BOOL)isCompatibleWithOverlayScrollers { return YES; }
 - (double)doubleValue { return _value; }
-- (void)setDoubleValue:(double)v { _value = v < 0 ? 0 : v > 1 ? 1 : v; }
+- (void)setDoubleValue:(double)v {
+    _value = v > 1 ? 1 : v > 0 ? v : 0;
+    self.needsDisplay = YES;
+}
+- (float)floatValue { return (float)_value; }
+- (void)setFloatValue:(float)v { self.doubleValue = v; }
 - (CGFloat)knobProportion { return _knobProportion; }
-- (void)setKnobProportion:(CGFloat)p { _knobProportion = p; }
+- (void)setKnobProportion:(CGFloat)p {
+    _knobProportion = p > 1 ? 1 : p > 0 ? p : 0;
+    self.needsDisplay = YES;
+}
 - (NSScrollerStyle)scrollerStyle { return _style; }
-- (void)setScrollerStyle:(NSScrollerStyle)s { _style = s; }
+- (void)setScrollerStyle:(NSScrollerStyle)s {
+    _style = s;
+    self.needsDisplay = YES;
+}
 - (NSScrollerKnobStyle)knobStyle { return _knobStyle; }
-- (void)setKnobStyle:(NSScrollerKnobStyle)s { _knobStyle = s; }
+- (void)setKnobStyle:(NSScrollerKnobStyle)s {
+    _knobStyle = s;
+    self.needsDisplay = YES;
+}
 - (void)encodeWithCoder:(NSCoder *)coder {
     [super encodeWithCoder:coder];
     if (!coder.allowsKeyedCoding) return;
@@ -58,20 +74,103 @@
 + (CGFloat)scrollerWidthForControlSize:(NSControlSize)size {
     return [self scrollerWidthForControlSize:size scrollerStyle:NSScrollerStyleLegacy];
 }
-- (NSInteger)hitPart { return 0; }
-- (NSInteger)testPart:(NSPoint)p { return 0; }
-- (NSRect)rectForPart:(NSInteger)part {
-    NSRect b = self.bounds;
-    BOOL vertical = b.size.height >= b.size.width;
-    CGFloat length = vertical ? b.size.height : b.size.width, knob = MAX(20, length * self.knobProportion);
-    CGFloat at = (length - knob) * self.doubleValue;
-    if (part == 6) return b;      /* NSScrollerKnobSlot */
-    if (part != 2) return NSZeroRect;
-    return vertical ? NSMakeRect(0, at, b.size.width, knob) : NSMakeRect(at, 0, knob, b.size.height);
+/* The value grows downwards and to the right. */
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (BOOL)_bn_vertical { return self.bounds.size.height >= self.bounds.size.width; }
+- (NSScrollerPart)hitPart { return _hitPart; }
+/* Scrollers have had no arrows since OS X 10.7: it is the knob that needs room. */
+- (NSUsableScrollerParts)usableParts {
+    NSSize s = self.bounds.size;
+    return MAX(s.width, s.height) >= 2 * MIN(s.width, s.height) + 4 ? NSAllScrollerParts : NSNoScrollerParts;
 }
+- (void)checkSpaceForParts { self.needsDisplay = YES; }
+- (void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    [self checkSpaceForParts];
+}
+- (NSRect)rectForPart:(NSScrollerPart)part {
+    NSRect b = self.bounds;
+    BOOL vertical = self._bn_vertical;
+    CGFloat length = vertical ? b.size.height : b.size.width, knob = MIN(length, MAX(20, length * _knobProportion));
+    CGFloat at = (length - knob) * _value, from, to;
+    if (part == NSScrollerKnobSlot) return b;
+    if (self.usableParts == NSNoScrollerParts) return NSZeroRect;
+    switch (part) {
+    case NSScrollerKnob: from = at, to = at + knob; break;
+    case NSScrollerDecrementPage: from = 0, to = at; break;
+    case NSScrollerIncrementPage: from = at + knob, to = length; break;
+    default: return NSZeroRect;
+    }
+    if (to <= from) return NSZeroRect;
+    return vertical ? NSMakeRect(0, from, b.size.width, to - from) : NSMakeRect(from, 0, to - from, b.size.height);
+}
+- (NSScrollerPart)testPart:(NSPoint)point {
+    NSPoint p = [self convertPoint:point fromView:nil];
+    static const NSScrollerPart parts[] = {NSScrollerKnob, NSScrollerDecrementPage, NSScrollerIncrementPage, NSScrollerKnobSlot};
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; i++)
+        if (NSMouseInRect(p, [self rectForPart:parts[i]], YES)) return parts[i];
+    return NSScrollerNoPart;
+}
+
 - (void)drawKnobSlotInRect:(NSRect)rect highlight:(BOOL)highlight {
     [[[NSColor labelColor] colorWithAlphaComponent:0.06] setFill];
     NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
+}
+- (void)drawKnob {
+    NSRect r = [self rectForPart:NSScrollerKnob];
+    if (NSIsEmptyRect(r)) return;
+    CGFloat across = self._bn_vertical ? r.size.width : r.size.height, side = MAX(2, floor(across / 4));
+    r = self._bn_vertical ? NSInsetRect(r, side, 2) : NSInsetRect(r, 2, side);
+    CGFloat radius = MIN(r.size.width, r.size.height) / 2;
+    NSColor *color = _knobStyle == NSScrollerKnobStyleLight ? NSColor.whiteColor
+                     : _knobStyle == NSScrollerKnobStyleDark ? NSColor.blackColor : NSColor.labelColor;
+    [[color colorWithAlphaComponent:_hitPart == NSScrollerKnob ? 0.6 : 0.4] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius] fill];
+}
+- (void)drawRect:(NSRect)dirty {
+    if (_style == NSScrollerStyleLegacy) [self drawKnobSlotInRect:[self rectForPart:NSScrollerKnobSlot] highlight:NO];
+    if (self.enabled && _knobProportion < 1) [self drawKnob];
+}
+
+- (void)_bn_hit:(NSScrollerPart)part {
+    _hitPart = part;
+    [self sendAction:self.action to:self.target];
+}
+- (void)trackKnob:(NSEvent *)event {
+    BOOL vertical = self._bn_vertical;
+    NSRect knob = [self rectForPart:NSScrollerKnob], slot = self.bounds;
+    CGFloat room = vertical ? slot.size.height - knob.size.height : slot.size.width - knob.size.width;
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    CGFloat held = vertical ? p.y - knob.origin.y : p.x - knob.origin.x;
+    _hitPart = NSScrollerKnob;
+    self.needsDisplay = YES;
+    while (event && event.type != NSEventTypeLeftMouseUp) {
+        event = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged untilDate:NSDate.distantFuture
+                                      inMode:NSEventTrackingRunLoopMode dequeue:YES];
+        p = [self convertPoint:event.locationInWindow fromView:nil];
+        double value = room > 0 ? ((vertical ? p.y : p.x) - held) / room : 0, old = _value;
+        self.doubleValue = value;
+        if (_value != old) [self _bn_hit:NSScrollerKnob];
+    }
+}
+/* A page for the press, and more while the button is held outside the knob. */
+- (void)mouseDown:(NSEvent *)event {
+    if (!self.enabled) return;
+    NSPoint at = event.locationInWindow;
+    NSScrollerPart part = [self testPart:at];
+    if (part == NSScrollerKnob) [self trackKnob:event];
+    NSTimeInterval wait = 0.5;
+    while (part == NSScrollerDecrementPage || part == NSScrollerIncrementPage) {
+        if ([self testPart:at] == part) [self _bn_hit:part];
+        event = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged
+                                   untilDate:[NSDate dateWithTimeIntervalSinceNow:wait] inMode:NSEventTrackingRunLoopMode dequeue:YES];
+        if (event.type == NSEventTypeLeftMouseUp) break;
+        if (event) at = event.locationInWindow;
+        wait = 0.1;
+    }
+    _hitPart = NSScrollerNoPart;
+    self.needsDisplay = YES;
 }
 @end
 
@@ -382,7 +481,8 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
     NSRect b = self.bounds;
     CGFloat border = _borderType == NSNoBorder ? 0 : 1;
     NSEdgeInsets e = _clip.contentInsets;
-    CGFloat sw = [NSScroller scrollerWidthForControlSize:NSControlSizeRegular scrollerStyle:_style];
+    /* overlay scrollers take no room */
+    CGFloat sw = _style == NSScrollerStyleOverlay ? 0 : [NSScroller scrollerWidthForControlSize:NSControlSizeRegular scrollerStyle:_style];
     NSRect r = NSMakeRect(border + e.left, border + e.bottom + (_hasH ? sw : 0),
                           b.size.width - 2 * border - e.left - e.right - (_hasV ? sw : 0),
                           b.size.height - 2 * border - e.top - e.bottom - (_hasH ? sw : 0));
