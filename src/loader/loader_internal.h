@@ -2,6 +2,7 @@
  * fixups.c, sections.c, paths.c and images.c. */
 #ifndef BITTEN_LOADER_INTERNAL_H
 #define BITTEN_LOADER_INTERNAL_H
+#include <stdbool.h>
 #include "../frameworks/hostlib/hostlib.h"
 #include "dx.h"
 #include "macho.h"
@@ -91,5 +92,6 @@ void dx_ldr_tlv_desc_cb(struct dx_image *img, struct section_64 *s, void *ctx);
 
 /* paths.c */
 int dx_ldr_resolve_dylib_path(struct dx_image *from, const char *name, char *out);
+bool dx_ldr_is_system_swift(const char *name);
 
 #endif

@@ -298,7 +298,7 @@ void *dx_ldr_resolve(struct dx_image *img, int64_t ordinal, const char *name, in
      * bind NSUserDefaults to CoreFoundation, which Foundation implements
      * here), so a system library's missing symbol may live in another
      * loaded system image. */
-    if (!r && lib && (!strncmp(lib, "/System/", 8) || !strncmp(lib, "/usr/lib/", 9))) r = dx_system_lookup(name);
+    if (!r && lib && (!strncmp(lib, "/System/", 8) || !strncmp(lib, "/usr/lib/", 9) || dx_ldr_is_system_swift(lib))) r = dx_system_lookup(name);
     if (!r) r = dx_host_library_symbol(lib, name);
     if (!r && ordinal > 0 && ordinal <= img->ndeps && !img->deps[ordinal - 1].img)
         r = lookup_in_provider(lib, name, dx_ldr_map_library, &img->deps[ordinal - 1].img);

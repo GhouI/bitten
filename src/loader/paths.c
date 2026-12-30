@@ -55,6 +55,13 @@ static int try_framework(const char *name, char *out) {
     return 0;
 }
 
+/* macOS 10.14.4+ dyld redirects bundled @rpath/libswift*.dylib ABI-compat
+ * shims (excluding libswiftCompatibility*.dylib) to the OS Swift runtime
+ * and frameworks rather than loading stale copies embedded in apps. */
+bool dx_ldr_is_system_swift(const char *name) {
+    return !strncmp(name, "@rpath/libswift", 15) && strncmp(name, "@rpath/libswiftCompatibility", 28);
+}
+
 /* Find the Mach-O file for an install name; 0 if none (shim-provided). */
 int dx_ldr_resolve_dylib_path(struct dx_image *from, const char *name, char *out) {
     char cand[PATH_MAX], tmp[PATH_MAX];
@@ -66,10 +73,7 @@ int dx_ldr_resolve_dylib_path(struct dx_image *from, const char *name, char *out
     } else if (expand(name, "@executable_path", edir, cand)) {
         ok = try_macho(cand, out);
     } else if (!strncmp(name, "@rpath", 6)) {
-        /* macOS 10.14.4+ dyld redirects bundled @rpath/libswift*.dylib ABI-compat
-         * shims (excluding libswiftCompatibility*.dylib) to the OS Swift runtime
-         * and frameworks rather than loading stale copies embedded in apps. */
-        if (!strncmp(name, "@rpath/libswift", 15) && strncmp(name, "@rpath/libswiftCompatibility", 28)) {
+        if (dx_ldr_is_system_swift(name)) {
             const char *base = name + 7;
             if (!strcmp(base, "libswiftFoundation.dylib")) {
                 ok = try_macho("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", out);
