@@ -8,8 +8,10 @@
  * the receive end goes away every sender sees a hangup, which is a dead name.
  *
  * The receiver keeps the sending end too, since it can make send rights at
- * any time. The cost is that the kernel cannot tell it that no senders
- * remain, so no-senders notifications are accepted and never sent.
+ * any time, so that end says nothing about whether senders remain. A pipe
+ * does: every send right, in a task or in a message, has its writing end open,
+ * and the receiver, which reads, sees the hangup when none is left (the
+ * no-senders notification). It opens a new writing end for each right it makes.
  *
  * Each port has a random 64-bit identity that travels with its rights, so a
  * task that is sent a right it already has gets the name it already uses.
@@ -83,7 +85,7 @@ struct port *dx_mach_add_port(int kind) {
     p->name = NAME_BASE + (i << 8) + (generations[i] | 3);
     p->refs = 1;
     p->kind = kind;
-    p->rfd = p->sfd = p->object.fd = -1;
+    p->rfd = p->sfd = p->object.fd = p->idle = p->hold = -1;
     p->qlimit = 5;
     pthread_mutex_init(&p->receiving, NULL);
     table[i] = p;
@@ -98,6 +100,8 @@ void dx_mach_drop(struct port *p) { /* table_lock held */
     if (p->rfd >= 0) close(p->rfd);
     if (p->sfd >= 0) close(p->sfd);
     if (p->object.fd >= 0) close(p->object.fd);
+    if (p->idle >= 0) close(p->idle);
+    if (p->hold >= 0) close(p->hold);
     pthread_mutex_destroy(&p->receiving);
     free(p);
 }
@@ -157,10 +161,39 @@ void dx_mach_check_dead(struct port *p) {
     if (!p->sends) p->sends = 1;
 }
 
+/* ---- who can send ------------------------------------------------------------ */
+
+int dx_mach_new_sender(struct port *p) {
+    if (p->idle >= 0) {
+        char path[32];
+        snprintf(path, sizeof path, "/proc/self/fd/%d", p->idle);
+        return dx_mach_high_fd(open(path, O_WRONLY | O_CLOEXEC));
+    }
+    int ends[2];
+    if (pipe2(ends, O_CLOEXEC) < 0) return -1;
+    p->idle = dx_mach_high_fd(ends[0]);
+    return dx_mach_high_fd(ends[1]);
+}
+void dx_mach_make_send(struct port *p) {
+    p->mscount++;
+    int fd = dx_mach_new_sender(p);
+    if (p->hold < 0) p->hold = fd;
+    else if (fd >= 0) close(fd);
+    p->sends++;
+}
+void dx_mach_sends_changed(struct port *p) {
+    if (p->sends || p->hold < 0) return;
+    close(p->hold);
+    p->hold = -1;
+}
+bool dx_mach_has_senders(const struct port *p) {
+    return p->sends || (p->idle >= 0 && !dx_mach_peer_gone(p->idle));
+}
+
 /* ---- naming rights ------------------------------------------------------------------ */
 
 static int ask(uint32_t task, struct task_call *c) { /* a call that no right goes with */
-    int fds[2];
+    int fds[RIGHT_FDS];
     return dx_mach_ask_task(task, c, NULL, fds);
 }
 int d_mach_port_allocate(uint32_t task, uint32_t right, uint32_t *name) {
@@ -206,7 +239,7 @@ static int d_mach_port_construct(uint32_t task, const struct port_options *o, ui
     pthread_mutex_lock(&dx_mach_table_lock);
     struct port *p = dx_mach_find(*name);
     p->context = context;
-    if (o && (o->flags & MPO_INSERT_SEND_RIGHT)) p->sends = 1;
+    if (o && (o->flags & MPO_INSERT_SEND_RIGHT)) dx_mach_make_send(p);
     if (o && (o->flags & MPO_QLIMIT)) p->qlimit = o->qlimit;
     pthread_mutex_unlock(&dx_mach_table_lock);
     return 0;
@@ -273,6 +306,7 @@ int dx_mach_mod_refs(uint32_t name, uint32_t right, int delta) {
         else if (delta < 0 && (uint32_t)-delta > p->sends) result = KERN_INVALID_VALUE;
         else {
             p->sends += (uint32_t)delta;
+            dx_mach_sends_changed(p);
             if (!p->sends && !p->receive) {
                 if (p->once && !p->dead) orphan = fcntl(p->sfd, F_DUPFD_CLOEXEC, FD_FLOOR);
                 dx_mach_remove_name(p);
@@ -341,7 +375,7 @@ DX_FN(mach_port_destruct);
 static int insert_there(uint32_t task, uint32_t name, uint32_t from, uint32_t disposition) {
     struct task_call c = {.op = CALL_INSERT_RIGHT, .name = name};
     struct outgoing o = {0};
-    int fds[2];
+    int fds[RIGHT_FDS];
     pthread_mutex_lock(&dx_mach_table_lock);
     int result = dx_mach_out_right(&o, from, disposition) || !o.rights[0].type ? KERN_INVALID_CAPABILITY : KERN_SUCCESS;
     pthread_mutex_unlock(&dx_mach_table_lock);
@@ -365,7 +399,7 @@ static int d_mach_port_insert_right(uint32_t task, uint32_t name, uint32_t from,
     struct port *p = dx_mach_find(name);
     if (!p) result = KERN_INVALID_NAME;
     else if (from != name) result = KERN_NAME_EXISTS; /* naming a right anew is not supported */
-    else if (disposition == MAKE_SEND && p->receive) p->sends++;
+    else if (disposition == MAKE_SEND && p->receive) dx_mach_make_send(p);
     else if (disposition == COPY_SEND && p->sends && !p->once) p->sends++;
     else if (disposition != MOVE_SEND || !p->sends) result = KERN_INVALID_CAPABILITY;
     pthread_mutex_unlock(&dx_mach_table_lock);
@@ -395,7 +429,8 @@ int dx_mach_extract_right(uint32_t name, uint32_t disposition, uint32_t *out, ui
             result = KERN_RESOURCE_SHORTAGE;
         }
     } else if ((disposition == MAKE_SEND && p->receive) || (disposition == COPY_SEND && p->sends && !p->once)) {
-        p->sends++;
+        if (disposition == MAKE_SEND) dx_mach_make_send(p);
+        else p->sends++;
         *out = name;
         *type = MOVE_SEND;
     } else if ((disposition == MOVE_SEND || disposition == MOVE_SEND_ONCE) && p->sends) {
@@ -408,7 +443,7 @@ int dx_mach_extract_right(uint32_t name, uint32_t disposition, uint32_t *out, ui
 static int d_mach_port_extract_right(uint32_t task, uint32_t name, uint32_t disposition, uint32_t *out, uint32_t *type) {
     if (task != TASK_SELF) {
         struct task_call c = {.op = CALL_EXTRACT_RIGHT, .name = name, .arg = disposition};
-        int fds[2], r = dx_mach_ask_task(task, &c, NULL, fds);
+        int fds[RIGHT_FDS], r = dx_mach_ask_task(task, &c, NULL, fds);
         if (r) return r;
         pthread_mutex_lock(&dx_mach_table_lock);
         *out = dx_mach_enter_right(&c.right, fds);
@@ -535,7 +570,7 @@ static int d_mach_port_get_attributes(uint32_t task, uint32_t name, int flavor, 
         *count = 1;
     } else if (!result && flavor == 2 && *count >= sizeof(struct port_status) / 4) { /* MACH_PORT_RECEIVE_STATUS */
         struct pollfd pf = {.fd = p->rfd, .events = POLLIN};
-        struct port_status s = {.seqno = p->seqno, .qlimit = p->qlimit, .srights = p->sends != 0};
+        struct port_status s = {.seqno = p->seqno, .qlimit = p->qlimit, .srights = dx_mach_has_senders(p), .mscount = p->mscount};
         s.msgcount = poll(&pf, 1, 0) > 0;
         memcpy(info, &s, sizeof s);
         *count = sizeof s / 4;
@@ -622,7 +657,7 @@ static int insert_from(struct task_call *c, int *fds) {
     else if (c->right.kind != PORT_QUEUE || c->right.type != MOVE_SEND || dx_mach_find_id(c->right.id) != p) result = KERN_NAME_EXISTS;
     else {
         dx_mach_enter_right(&c->right, fds);
-        fds[0] = -1;
+        for (uint32_t i = 0; i < c->right.fds; i++) fds[i] = -1;
     }
     pthread_mutex_unlock(&dx_mach_table_lock);
     return result;

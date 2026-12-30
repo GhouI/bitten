@@ -418,6 +418,10 @@ SIZE_PROP(resizeIncrements, setResizeIncrements, "resizeIncrements", NSMakeSize(
 }
 - (NSRect)constrainFrameRect:(NSRect)frameRect toScreen:(NSScreen *)screen {
     NSRect s = (screen ?: [NSScreen mainScreen]).visibleFrame;
+    if (self.styleMask & NSWindowStyleMaskResizable && frameRect.size.height > s.size.height) {
+        frameRect.origin.y = NSMaxY(frameRect) - s.size.height;
+        frameRect.size.height = s.size.height;
+    }
     if (NSMaxY(frameRect) > NSMaxY(s)) frameRect.origin.y = NSMaxY(s) - frameRect.size.height;
     return frameRect;
 }

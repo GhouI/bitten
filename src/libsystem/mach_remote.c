@@ -19,7 +19,7 @@
 
 #include "mach_ipc.h"
 
-enum { MOST_FDS = 3 }; /* where to answer, and a right's two */
+enum { MOST_FDS = 1 + RIGHT_FDS }; /* where to answer, and a right's */
 
 static bool put(int s, const struct task_call *call, const int *fds, unsigned n) {
     struct iovec v = {(void *)call, sizeof *call};
@@ -108,7 +108,7 @@ int dx_mach_task_service(void) { /* table_lock held */
     return offered = sv[1];
 }
 
-int dx_mach_ask_task(uint32_t task, struct task_call *call, struct outgoing *o, int fds[2]) {
+int dx_mach_ask_task(uint32_t task, struct task_call *call, struct outgoing *o, int fds[RIGHT_FDS]) {
     pthread_mutex_lock(&dx_mach_table_lock);
     struct port *p = dx_mach_find(task);
     int result = !p || p->dead ? MACH_SEND_INVALID_DEST : p->kind != PORT_TASK || p->object.fd < 0 ? KERN_INVALID_TASK : KERN_SUCCESS;
@@ -135,7 +135,7 @@ int dx_mach_ask_task(uint32_t task, struct task_call *call, struct outgoing *o, 
         if (ready == 0 && kill(pid, 0) < 0 && errno == ESRCH) break;
     int got[MOST_FDS];
     n = 0;
-    if (ready > 0 && get(sv[0], call, got, &n, &ended) && call->right.fds == n && n <= 2) {
+    if (ready > 0 && get(sv[0], call, got, &n, &ended) && call->right.fds == n && n <= RIGHT_FDS) {
         result = call->result;
         for (unsigned i = 0; i < n; i++) fds[i] = got[i];
     } else

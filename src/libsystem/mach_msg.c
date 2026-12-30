@@ -31,7 +31,7 @@ static bool out_reserve(struct outgoing *o, unsigned more) {
     struct wire_right *r = realloc(o->rights, cap * sizeof *r);
     if (!r) return false;
     o->rights = r;
-    int *f = realloc(o->fds, 2 * cap * sizeof *f);
+    int *f = realloc(o->fds, RIGHT_FDS * cap * sizeof *f);
     if (!f) return false;
     o->fds = f;
     o->cap = cap;
@@ -101,6 +101,13 @@ int dx_mach_out_right(struct outgoing *o, uint32_t name, uint32_t disposition) {
     if (disposition == MOVE_RECEIVE) out_fd(o, w, p->rfd);
     out_fd(o, w, p->sfd);
     if (w->fds != (disposition == MOVE_RECEIVE ? 2u : 1u)) return MACH_SEND_NO_BUFFER;
+    int sender = disposition == MAKE_SEND ? dx_mach_new_sender(p) : -1;
+    p->mscount += disposition == MAKE_SEND;
+    if (sender >= 0) {
+        o->fds[o->nfds++] = sender;
+        w->fds++;
+    } else if (disposition == MOVE_RECEIVE && p->idle >= 0) out_fd(o, w, p->idle);
+    else if ((disposition == MOVE_SEND || disposition == COPY_SEND) && p->hold >= 0) out_fd(o, w, p->hold);
     o->nrights++;
     return 0;
 }
@@ -113,8 +120,12 @@ void dx_mach_consume(struct port *p, uint32_t disposition) { /* table_lock held 
             close(p->rfd);
             p->rfd = -1;
         }
+        if (p->idle >= 0) close(p->idle);
+        p->idle = -1;
+        p->mscount = 0;
     } else if (disposition == MOVE_SEND || disposition == MOVE_SEND_ONCE) {
         if (p->sends) p->sends--;
+        dx_mach_sends_changed(p);
     } else return;
     if (!p->receive && !p->sends && p->kind != PORT_SET) dx_mach_remove_name(p);
 }
@@ -430,7 +441,7 @@ uint32_t dx_mach_enter_right(const struct wire_right *w, int *fds) {
         return p->name;
     }
     struct port *p = dx_mach_find_id(w->id);
-    int sfd = fds[w->fds - 1];
+    int sfd = fds[w->type == MOVE_RECEIVE], *end = w->fds > (w->type == MOVE_RECEIVE ? 2u : 1u) ? &fds[w->fds - 1] : NULL;
     if (!p) {
         if (!(p = dx_mach_add_port(PORT_QUEUE))) return 0;
         p->id = w->id;
@@ -439,7 +450,12 @@ uint32_t dx_mach_enter_right(const struct wire_right *w, int *fds) {
     if (w->type == MOVE_RECEIVE) {
         p->receive = true;
         p->rfd = dx_mach_high_fd(fds[0]);
-    } else p->sends++;
+        if (end) p->idle = dx_mach_high_fd(*end);
+    } else {
+        p->sends++;
+        if (end && p->hold < 0) p->hold = dx_mach_high_fd(*end);
+        else if (end) close(*end);
+    }
     return p->name;
 }
 

@@ -10,6 +10,8 @@
 #include <malloc/malloc.h>
 #import "AppKitInternal.h"
 
+void bitten_display_move(uint32_t window, double x, double y);
+
 NSMutableArray<NSWindow *> *bn_all_windows;
 /* Debugging: the return addresses of the caller's frames, to the end of
  * the line (frames without frame pointers end the walk). */
@@ -167,7 +169,13 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
 - (void)_post:(NSNotificationName)name {
     [[NSNotificationCenter defaultCenter] postNotificationName:name object:self];
 }
+/* A titled window's top edge stays on the screen, below the menu bar. */
+- (NSRect)_bn_constrained:(NSRect)frame {
+    BOOL titled = _styleMask & NSWindowStyleMaskTitled && !(_styleMask & (1 << 14) /* full screen */) && !self.sheetParent;
+    return titled ? [self constrainFrameRect:frame toScreen:self.screen] : frame;
+}
 - (void)setFrame:(NSRect)frame display:(BOOL)flag {
+    if (_visible && !NSEqualSizes(frame.size, _frame.size)) frame = [self _bn_constrained:frame];
     if (getenv("BITTEN_WINDOW_DEBUG")) {
         fprintf(stderr, "bitten: window %s frame %s -> %s from", object_getClassName(self), NSStringFromRect(_frame).UTF8String,
                 NSStringFromRect(frame).UTF8String);
@@ -187,6 +195,7 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
                                                                      object:self userInfo:nil]];
         [self _post:NSWindowDidResizeNotification];
     }
+    if (moved) bitten_display_move((uint32_t)self.windowNumber, frame.origin.x, NSMaxY([NSScreen mainScreen].frame) - NSMaxY(frame));
     if (moved) [self _bn_tell:NSWindowDidMoveNotification delegate:@selector(windowDidMove:)];
     if (flag) [self display];
 }
@@ -210,13 +219,17 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
 }
 - (void)center {
     NSRect s = [NSScreen mainScreen].visibleFrame;
-    _frame.origin = NSMakePoint(s.origin.x + (s.size.width - _frame.size.width) / 2,
-                                s.origin.y + (s.size.height - _frame.size.height) / 2);
+    [self setFrameOrigin:NSMakePoint(s.origin.x + (s.size.width - _frame.size.width) / 2,
+                                     s.origin.y + (s.size.height - _frame.size.height) / 2)];
 }
 - (void)orderFront:(id)sender {
     if (getenv("BITTEN_EVENT_DEBUG") && !_visible)
         fprintf(stderr, "bitten: window %s %s ordered front\n", object_getClassName(self), NSStringFromRect(_frame).UTF8String);
     BOOL was = _visible;
+    if (!was) {
+        NSRect on = [self _bn_constrained:_frame];
+        if (!NSEqualRects(on, _frame)) [self setFrame:on display:NO];
+    }
     _visible = YES;
     if (!was) bn_tree_visibility(_frameView, YES);
     static NSUInteger fronts;

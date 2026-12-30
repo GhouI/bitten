@@ -15,10 +15,12 @@
 
 struct watch {
     struct watch *next;
-    enum { WATCH_DEATH, WATCH_SERVICE } what;
-    int fd;           /* the send right's descriptor, or the listening socket */
+    enum { WATCH_DEATH, WATCH_SENDERS, WATCH_SERVICE } what;
+    int fd;           /* the send right's descriptor, the senders' pipe, or the listening socket */
     uint32_t name;    /* the watched right */
+    uint32_t sync;    /* send rights that must have been made first */
     int notify;       /* where the notification goes, or the service's send end */
+    int hold;         /* the service's port has a sender as long as it can be looked up */
     uint64_t id;      /* the service's port */
     char service[128];
 };
@@ -32,15 +34,16 @@ static void answer_lookup(struct watch *s) {
     struct ucred cred;
     socklen_t len = sizeof cred;
     if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cred, &len) == 0 && (cred.uid == getuid() || cred.uid == 0)) {
-        struct wire_right r = {.type = MOVE_SEND, .kind = PORT_QUEUE, .fds = 1, .id = s->id};
+        struct wire_right r = {.type = MOVE_SEND, .kind = PORT_QUEUE, .fds = s->hold < 0 ? 1 : 2, .id = s->id};
         struct iovec v = {&r, sizeof r};
-        char control[CMSG_SPACE(sizeof(int))] __attribute__((aligned(8)));
-        struct msghdr mh = {.msg_iov = &v, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof control};
+        char control[CMSG_SPACE(2 * sizeof(int))] __attribute__((aligned(8)));
+        size_t size = r.fds * sizeof(int);
+        struct msghdr mh = {.msg_iov = &v, .msg_iovlen = 1, .msg_control = control, .msg_controllen = CMSG_SPACE(size)};
         struct cmsghdr *m = CMSG_FIRSTHDR(&mh);
         m->cmsg_level = SOL_SOCKET;
         m->cmsg_type = SCM_RIGHTS;
-        m->cmsg_len = CMSG_LEN(sizeof(int));
-        memcpy(CMSG_DATA(m), &s->notify, sizeof(int));
+        m->cmsg_len = CMSG_LEN(size);
+        memcpy(CMSG_DATA(m), (int[]){s->notify, s->hold}, size);
         sendmsg(c, &mh, MSG_NOSIGNAL);
     }
     close(c);
@@ -54,6 +57,7 @@ static void unlink_watch(struct watch *w) { /* watch_lock held */
     epoll_ctl(watch_epoll, EPOLL_CTL_DEL, w->fd, NULL);
     close(w->fd);
     if (w->notify >= 0) close(w->notify);
+    if (w->hold >= 0) close(w->hold);
     free(w);
 }
 static void *watcher(void *unused) {
@@ -68,6 +72,14 @@ static void *watcher(void *unused) {
             if (w && w->what == WATCH_SERVICE) {
                 if (dx_mach_peer_gone(w->notify)) unlink_watch(w); /* the receive right is gone */
                 else answer_lookup(w);
+            } else if (w && w->what == WATCH_SENDERS) {
+                pthread_mutex_lock(&dx_mach_table_lock);
+                struct port *p = dx_mach_find(w->name);
+                bool gone = !p || !p->receive, none = !gone && !dx_mach_has_senders(p) && p->mscount >= w->sync;
+                uint32_t made = none ? p->mscount : 0;
+                pthread_mutex_unlock(&dx_mach_table_lock);
+                if (none) dx_mach_notify_through(w->notify, NOTIFY_NO_SENDERS, made);
+                if (gone || none) unlink_watch(w); /* otherwise the next hangup tells */
             } else if (w) {
                 /* The notification carries a reference to the dead name. */
                 pthread_mutex_lock(&dx_mach_table_lock);
@@ -104,33 +116,61 @@ static bool add_watch(struct watch *w, uint32_t events) { /* watch_lock held */
     return epoll_ctl(watch_epoll, EPOLL_CTL_ADD, w->fd, &ev) == 0;
 }
 
+/* The right a request that is replaced had: the caller's now. table_lock held. */
+static uint32_t give_up_right(struct watch *w) {
+    struct port *p = dx_mach_add_port(PORT_QUEUE);
+    if (!p) return 0;
+    p->once = true;
+    p->sends = 1;
+    p->sfd = w->notify;
+    w->notify = -1;
+    return p->name;
+}
 static int d_mach_port_request_notification(uint32_t task, uint32_t name, int id, uint32_t sync, uint32_t notify,
                                             uint32_t disposition, uint32_t *previous) {
     if (previous) *previous = 0;
     if (task != TASK_SELF) return KERN_NOT_SUPPORTED;
-    if (id != NOTIFY_DEAD_NAME) return KERN_SUCCESS; /* see the top of the file */
+    if (id != NOTIFY_DEAD_NAME && id != NOTIFY_NO_SENDERS) return KERN_SUCCESS;
+    int what = id == NOTIFY_NO_SENDERS ? WATCH_SENDERS : WATCH_DEATH, result = KERN_SUCCESS, now = -1;
+    uint32_t made = 0;
+    struct watch *w = NULL;
     pthread_mutex_lock(&watch_lock);
-    for (struct watch *w = watches, *next; w; w = next) { /* a new request replaces the old one */
-        next = w->next;
-        if (w->what == WATCH_DEATH && w->name == name) unlink_watch(w);
-    }
-    int result = KERN_SUCCESS;
     pthread_mutex_lock(&dx_mach_table_lock);
     struct port *p = dx_mach_find(name), *to = dx_mach_find(notify);
-    struct watch *w = NULL;
     if (!dx_mach_in_table(name)) result = KERN_SUCCESS;
     else if (!p) result = KERN_INVALID_NAME;
+    else if (what == WATCH_SENDERS && !p->receive) result = KERN_INVALID_RIGHT;
     else if (p->kind != PORT_QUEUE || p->sfd < 0) result = KERN_SUCCESS;
     else if (notify && (!to || to->sfd < 0)) result = KERN_INVALID_CAPABILITY;
-    else if (notify && (w = calloc(1, sizeof *w))) {
-        w->what = WATCH_DEATH;
-        w->name = name;
-        w->fd = fcntl(p->sfd, F_DUPFD_CLOEXEC, FD_FLOOR);
-        w->notify = fcntl(to->sfd, F_DUPFD_CLOEXEC, FD_FLOOR);
-        if (disposition == MOVE_SEND_ONCE) dx_mach_consume(to, MOVE_SEND_ONCE);
+    else {
+        for (struct watch *o = watches, *next; o; o = next) { /* a new request replaces the old one */
+            next = o->next;
+            if ((int)o->what != what || o->name != name) continue;
+            if (previous) *previous = give_up_right(o);
+            unlink_watch(o);
+        }
+        int through = notify ? fcntl(to->sfd, F_DUPFD_CLOEXEC, FD_FLOOR) : -1;
+        made = p->mscount;
+        if (through >= 0 && what == WATCH_SENDERS && !dx_mach_has_senders(p) && sync <= made) now = through;
+        else if (through >= 0 && (w = calloc(1, sizeof *w))) {
+            if (what == WATCH_SENDERS && p->idle < 0) { /* no right was made yet: the pipe is, and has no writer */
+                int sender = dx_mach_new_sender(p);
+                if (sender >= 0) close(sender);
+            }
+            *w = (struct watch){.what = what, .name = name, .sync = sync, .notify = through, .hold = -1};
+            w->fd = fcntl(what == WATCH_SENDERS ? p->idle : p->sfd, F_DUPFD_CLOEXEC, FD_FLOOR);
+        } else if (through >= 0) {
+            close(through);
+            result = KERN_RESOURCE_SHORTAGE;
+        }
+        if (notify && !result && disposition == MOVE_SEND_ONCE) dx_mach_consume(to, MOVE_SEND_ONCE);
     }
     pthread_mutex_unlock(&dx_mach_table_lock);
-    if (w && !add_watch(w, 0)) {
+    if (now >= 0) {
+        dx_mach_notify_through(now, NOTIFY_NO_SENDERS, made);
+        close(now);
+    }
+    if (w && !add_watch(w, what == WATCH_SENDERS ? EPOLLET : 0)) {
         unlink_watch(w);
         result = KERN_RESOURCE_SHORTAGE;
     }
@@ -163,7 +203,7 @@ static int publish(const char *service, uint32_t name) {
     struct sockaddr_un a;
     socklen_t len = service_address(service, &a);
     w->what = WATCH_SERVICE;
-    w->notify = -1;
+    w->notify = w->hold = -1;
     w->fd = dx_mach_high_fd(socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0));
     snprintf(w->service, sizeof w->service, "%s", service);
     if (w->fd < 0 || bind(w->fd, (struct sockaddr *)&a, len) < 0 || listen(w->fd, 64) < 0) {
@@ -175,6 +215,7 @@ static int publish(const char *service, uint32_t name) {
     struct port *p = dx_mach_find(name);
     if (p && p->sfd >= 0) {
         w->notify = fcntl(p->sfd, F_DUPFD_CLOEXEC, FD_FLOOR);
+        w->hold = p->receive ? dx_mach_new_sender(p) : p->hold >= 0 ? fcntl(p->hold, F_DUPFD_CLOEXEC, FD_FLOOR) : -1;
         w->id = p->id;
     }
     pthread_mutex_unlock(&dx_mach_table_lock);
@@ -214,16 +255,16 @@ static int d_bootstrap_look_up(uint32_t bp, const char *service, uint32_t *name)
         getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) == 0 && (cred.uid == getuid() || !cred.uid)) {
         struct wire_right r;
         struct iovec v = {&r, sizeof r};
-        char control[CMSG_SPACE(sizeof(int))] __attribute__((aligned(8)));
+        char control[CMSG_SPACE(2 * sizeof(int))] __attribute__((aligned(8)));
         struct msghdr mh = {.msg_iov = &v, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof control};
         ssize_t n;
         do n = recvmsg(fd, &mh, MSG_CMSG_CLOEXEC); while (n < 0 && errno == EINTR);
         struct cmsghdr *m = n == sizeof r ? CMSG_FIRSTHDR(&mh) : NULL;
-        if (m && m->cmsg_type == SCM_RIGHTS && r.fds == 1) {
-            int sfd;
-            memcpy(&sfd, CMSG_DATA(m), sizeof sfd);
+        if (m && m->cmsg_type == SCM_RIGHTS && r.fds >= 1 && r.fds <= 2 && m->cmsg_len == CMSG_LEN(r.fds * sizeof(int))) {
+            int fds[2];
+            memcpy(fds, CMSG_DATA(m), r.fds * sizeof(int));
             pthread_mutex_lock(&dx_mach_table_lock);
-            *name = dx_mach_enter_right(&r, &sfd);
+            *name = dx_mach_enter_right(&r, fds);
             pthread_mutex_unlock(&dx_mach_table_lock);
             if (*name) result = KERN_SUCCESS;
         }

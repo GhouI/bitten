@@ -67,6 +67,8 @@ struct port {
     bool once;                /* a send-once right */
     uint32_t sends;           /* user references to the send right or dead name */
     int rfd, sfd;             /* queue ends; for a set, its epoll and what wakes it when it goes */
+    int idle, hold;           /* the senders' pipe: read by the receiver; written by who has send rights */
+    uint32_t mscount;         /* send rights made since the receive right came here */
     uint64_t id;
     struct dx_kobject object; /* kinds that are not queues */
     uint64_t context;
@@ -131,6 +133,13 @@ void dx_mach_remove_name(struct port *p);
 int dx_mach_high_fd(int fd);
 bool dx_mach_peer_gone(int sfd);
 void dx_mach_check_dead(struct port *p);
+/* table_lock held, all three. A descriptor to hold for a new send right (or -1),
+ * a send right for this task, and what follows when its last one went. */
+enum { RIGHT_FDS = 3 }; /* the most one right travels with */
+int dx_mach_new_sender(struct port *p);
+void dx_mach_make_send(struct port *p);
+void dx_mach_sends_changed(struct port *p);
+bool dx_mach_has_senders(const struct port *p);
 int d_mach_port_allocate(uint32_t task, uint32_t right, uint32_t *name);
 uint32_t d_mach_reply_port(void);
 int dx_mach_notify_through(int sfd, int32_t id, uint32_t value);
@@ -142,7 +151,7 @@ int d_mach_port_deallocate(uint32_t task, uint32_t name);
 int dx_mach_task_service(void);
 /* Has the task answer; a right in the call goes with it (o, or NULL), and one
  * in the answer comes with call->right.fds descriptors. */
-int dx_mach_ask_task(uint32_t task, struct task_call *call, struct outgoing *o, int fds[2]);
+int dx_mach_ask_task(uint32_t task, struct task_call *call, struct outgoing *o, int fds[RIGHT_FDS]);
 
 /* mach_msg.c */
 int dx_mach_out_right(struct outgoing *o, uint32_t name, uint32_t disposition);

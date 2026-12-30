@@ -703,6 +703,31 @@ int bitten_display_present_rect(uint32_t id, const void *pixels, size_t width, s
 }
 DX_EXPORT("_bitten_display_present_rect", bitten_display_present_rect);
 
+/* A new version of a window whose pixels are the same. display_lock held. */
+static void same_picture(struct window *w) {
+    w->version = ++display_version;
+    if (!w->rgba || w->ndamage == (int)(sizeof w->damage / sizeof *w->damage)) {
+        w->full_version = w->version;
+        w->ndamage = 0;
+    } else {
+        w->damage[w->ndamage++] = (typeof(w->damage[0])){w->version, 0, 0, 0, 0};
+    }
+    display_changed();
+}
+
+/* The program moved window `id`, whose picture stays. */
+void bitten_display_move(uint32_t id, double x, double y) {
+    pthread_mutex_lock(&display_lock);
+    struct window *w = find(id);
+    if (w && !w->closed && (w->x != (int32_t)x || w->y != (int32_t)y)) {
+        w->x = (int32_t)x;
+        w->y = (int32_t)y;
+        same_picture(w);
+    }
+    pthread_mutex_unlock(&display_lock);
+}
+DX_EXPORT("_bitten_display_move", bitten_display_move);
+
 /* A window's look and stacking: flags 1 borderless (no title bar or
  * frame), 2 transparent (the page shows through where alpha < 1), 4 full-size
  * content (the title bar lies over the frame's top instead of above it),
@@ -723,14 +748,7 @@ int bitten_display_set_style(uint32_t id, uint32_t flags, int32_t level) {
     if (w && (w->flags != flags || w->level != level)) {
         w->flags = flags;
         w->level = level;
-        w->version = ++display_version;
-        if (!w->rgba || w->ndamage == (int)(sizeof w->damage / sizeof *w->damage)) {
-            w->full_version = w->version;
-            w->ndamage = 0;
-        } else {
-            w->damage[w->ndamage++] = (typeof(w->damage[0])){w->version, 0, 0, 0, 0};
-        }
-        display_changed();
+        same_picture(w);
     }
     pthread_mutex_unlock(&display_lock);
     return w ? 0 : -1;
