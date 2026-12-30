@@ -3,9 +3,30 @@
  * provides one), the appearance callbacks, child controllers, and windows
  * that show a controller's view. */
 #import <AppKit/AppKit.h>
+#import "AppKitInternal.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <unistd.h>
+
+/* Documents, which the headers do not declare. */
+@interface NSDocument : NSObject
+@property (copy) NSURL *fileURL;
+@property (copy) NSString *fileType;
+@property (copy) NSDate *fileModificationDate;
+@property (copy) NSString *displayName;
+@property (strong) NSUndoManager *undoManager;
+@property (readonly) BOOL isDocumentEdited;
+@property (readonly, copy) NSArray<NSWindowController *> *windowControllers;
+@property (readonly) NSWindow *windowForSheet;
+- (void)removeWindowController:(NSWindowController *)controller;
+- (void)close;
+@end
+@interface NSDocumentController ()
+@property (readonly, copy) NSArray<NSDocument *> *documents;
+@property (readonly) NSDocument *currentDocument;
+@property (readonly, copy) NSString *defaultType;
+- (void)removeDocument:(NSDocument *)document;
+@end
 
 /* ---- appearance ----
  * A controller's view knows its controller. When the view comes into a
@@ -32,6 +53,12 @@ void bn_view_visibility(NSView *view, BOOL visible) {
         [c viewWillDisappear];
         [c viewDidDisappear];
     }
+}
+static NSDocumentController *bn_shared_doc_controller;
+/* The controller of a view, which comes after it in the responder chain. */
+NSViewController *bn_view_controller(NSView *view) {
+    NSViewController *c = ((BNWeakController *)objc_getAssociatedObject(view, &kControllerKey)).controller;
+    return c.viewIfLoaded == view ? c : nil;
 }
 /* The same for every view in the tree, parents first. */
 void bn_tree_visibility(NSView *root, BOOL visible) {
@@ -82,6 +109,11 @@ static const char kPresentingKey, kSheetWindowKey;
     BNWeakController *box = [BNWeakController new];
     box.controller = self;
     objc_setAssociatedObject(view, &kControllerKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+/* What would come after its view, unless something else was set. */
+- (NSResponder *)nextResponder { return [super nextResponder] ?: [_view _bn_responderAbove]; }
+- (void)setNextResponder:(NSResponder *)next {
+    if (next != self) [super setNextResponder:next];
 }
 - (NSView *)viewIfLoaded { return _view; }
 - (BOOL)isViewLoaded { return _view != nil; }
@@ -214,7 +246,30 @@ static const char kPresentingKey, kSheetWindowKey;
     NSViewController *_contentViewController;
     NSString *_windowNibName, *_windowNibPath;
     __unsafe_unretained id _owner;
-    BOOL _shouldCascadeWindows, _loaded;
+    __weak NSDocument *_document;
+    BOOL _shouldCascadeWindows, _loaded, _shouldCloseDocument;
+}
+- (id)document { return _document; }
+- (void)setDocument:(id)document {
+    _document = document;
+    [self synchronizeWindowTitleWithDocumentName];
+}
+- (BOOL)shouldCloseDocument { return _shouldCloseDocument; }
+- (void)setShouldCloseDocument:(BOOL)close { _shouldCloseDocument = close; }
+- (void)setDocumentEdited:(BOOL)edited { _window.documentEdited = edited; }
+- (NSString *)windowTitleForDocumentDisplayName:(NSString *)name { return name; }
+- (void)synchronizeWindowTitleWithDocumentName {
+    NSDocument *document = _document;
+    if (!document || !_window) return;
+    _window.representedURL = document.fileURL;
+    _window.title = [self windowTitleForDocumentDisplayName:document.displayName] ?: @"";
+}
+/* A document closes with its last window, or one that asks for it. */
+- (void)_bn_windowWillClose:(NSNotification *)n {
+    NSDocument *document = _document;
+    if (!document) return;
+    [document removeWindowController:self];
+    if (_shouldCloseDocument || !document.windowControllers.count) [document close];
 }
 @dynamic windowFrameAutosaveName; /* AppKitControlOptions.m */
 - (BOOL)shouldCascadeWindows { return _shouldCascadeWindows; }
@@ -263,8 +318,12 @@ static const char kPresentingKey, kSheetWindowKey;
 }
 - (void)setWindow:(NSWindow *)window {
     if (_window != window && _window.windowController == self) _window.windowController = nil;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    if (_window) [center removeObserver:self name:NSWindowWillCloseNotification object:_window];
     _window = window;
     window.windowController = self;
+    if (window) [center addObserver:self selector:@selector(_bn_windowWillClose:) name:NSWindowWillCloseNotification object:window];
+    [self synchronizeWindowTitleWithDocumentName];
 }
 - (BOOL)isWindowLoaded { return _window != nil || _loaded; }
 - (id)owner { return _owner ?: self; }
@@ -367,17 +426,6 @@ extern id _bn_storyboard_instantiate_nib(NSString *nibDirOrFile, NSBundle *bundl
 
 /* ---- NSDocument & NSDocumentController --------------------------------------------------- */
 
-@interface NSDocument : NSObject
-@property (copy) NSURL *fileURL;
-@property (copy) NSString *fileType;
-@property (copy) NSDate *fileModificationDate;
-@property (copy) NSString *displayName;
-@property (strong) NSUndoManager *undoManager;
-@property (readonly) BOOL isDocumentEdited;
-@property (readonly, copy) NSArray<NSWindowController *> *windowControllers;
-@property (readonly) NSWindow *windowForSheet;
-@end
-
 @implementation NSDocument {
     NSURL *_fileURL;
     NSString *_fileType;
@@ -440,12 +488,13 @@ extern id _bn_storyboard_instantiate_nib(NSString *nibDirOrFile, NSBundle *bundl
 - (void)addWindowController:(NSWindowController *)wc {
     if (!wc) return;
     if (![_windowControllers containsObject:wc]) [_windowControllers addObject:wc];
-    if ([wc respondsToSelector:@selector(setDocument:)])
-        ((void (*)(id, SEL, id))objc_msgSend)(wc, @selector(setDocument:), self);
+    wc.document = self;
 }
 - (void)removeWindowController:(NSWindowController *)wc {
     if (!wc) return;
+    if (![_windowControllers containsObject:wc]) return;
     [_windowControllers removeObject:wc];
+    wc.document = nil;
 }
 - (NSString *)windowNibName { return nil; }
 - (void)makeWindowControllers {}
@@ -454,7 +503,13 @@ extern id _bn_storyboard_instantiate_nib(NSString *nibDirOrFile, NSBundle *bundl
 }
 - (NSWindow *)windowForSheet { return _windowControllers.firstObject.window; }
 - (void)close {
-    for (NSWindowController *wc in [_windowControllers copy]) [wc close];
+    NSArray *controllers = _windowControllers;
+    _windowControllers = [NSMutableArray array]; /* closing windows do not close it again */
+    for (NSWindowController *wc in controllers) {
+        wc.document = nil;
+        [wc close];
+    }
+    [bn_shared_doc_controller removeDocument:self];
 }
 - (BOOL)readFromURL:(NSURL *)url ofType:(NSString *)typeName error:(NSError **)outError {
     NSData *data = [NSData dataWithContentsOfURL:url options:0 error:outError];
@@ -470,14 +525,6 @@ extern id _bn_storyboard_instantiate_nib(NSString *nibDirOrFile, NSBundle *bundl
 - (void)windowControllerDidLoadNib:(NSWindowController *)wc {}
 - (void)windowControllerWillLoadNib:(NSWindowController *)wc {}
 @end
-
-@interface NSDocumentController ()
-@property (readonly, copy) NSArray<NSDocument *> *documents;
-@property (readonly) NSDocument *currentDocument;
-@property (readonly, copy) NSString *defaultType;
-@end
-
-static NSDocumentController *bn_shared_doc_controller;
 
 @implementation NSDocumentController {
     NSMutableArray<NSDocument *> *_documents;

@@ -32,6 +32,10 @@ void bn_debug_callers(void);
 /* ---- AppKitControllers.m ---- */
 
 void bn_view_visibility(NSView *view, BOOL visible);
+NSViewController *bn_view_controller(NSView *view);
+@interface NSView (BittenResponders)
+- (NSResponder *)_bn_responderAbove;
+@end
 void bn_tree_visibility(NSView *root, BOOL visible);
 
 /* ---- AppKitEvents.m ---- */

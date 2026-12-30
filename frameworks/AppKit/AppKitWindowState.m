@@ -254,6 +254,11 @@ SIZE_PROP(resizeIncrements, setResizeIncrements, "resizeIncrements", NSMakeSize(
 - (void)setWindowController:(NSWindowController *)c {
     set(self, @"windowController", [BNWeakBox boxWith:c]);
 }
+/* A window's controller comes next in the responder chain. */
+- (NSResponder *)nextResponder { return self.windowController ?: [super nextResponder]; }
+- (void)setNextResponder:(NSResponder *)next {
+    if (!next || next != self.windowController) [super setNextResponder:next];
+}
 
 /* ---- frame autosave ---- */
 - (NSWindowFrameAutosaveName)frameAutosaveName { return get(self, @"frameAutosaveName") ?: @""; }

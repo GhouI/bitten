@@ -1036,6 +1036,11 @@ typedef NS_ENUM(NSInteger, NSMenuSelectionMode) {
 @property (readonly, getter=isWindowLoaded) BOOL windowLoaded;
 @property (nullable, assign) id owner;
 @property BOOL shouldCascadeWindows;
+@property (nullable, weak) id document;
+@property BOOL shouldCloseDocument;
+- (void)setDocumentEdited:(BOOL)edited;
+- (void)synchronizeWindowTitleWithDocumentName;
+- (NSString *)windowTitleForDocumentDisplayName:(NSString *)displayName;
 - (void)loadWindow;
 - (void)windowWillLoad;
 - (void)windowDidLoad;
