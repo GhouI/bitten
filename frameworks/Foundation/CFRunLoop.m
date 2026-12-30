@@ -52,6 +52,7 @@ static NSMutableSet<NSString *> *common_modes_for(NSRunLoop *loop) {
     BOOL _repeats, _valid;
     CFIndex _order;
     NSMutableSet<NSString *> *_modes;
+    CFRunLoopObserverContext _context;
     void *_info;
     void (*_release)(const void *);
     void (^_block)(CFRunLoopObserverRef, CFRunLoopActivity);
@@ -75,6 +76,8 @@ static NSMutableSet<NSString *> *common_modes_for(NSRunLoop *loop) {
     uint64_t _gen;
     NSMutableSet<NSString *> *_modes;
     CFRunLoopTimerCallBack _callout;
+    CFIndex _order;
+    CFRunLoopTimerContext _context;
     void *_info;
     void (*_release)(const void *);
     dispatch_source_t _source;
@@ -90,6 +93,8 @@ static NSMutableSet<NSString *> *common_modes_for(NSRunLoop *loop) {
     BOOL _valid;
     _Atomic bool _signaled;
     NSMapTable<NSRunLoop *, NSMutableSet<NSString *> *> *_modes; /* the loops it is in, each with the modes */
+    CFIndex _order;
+    CFRunLoopSourceContext _context;
     void *_info;
     void (*_release)(const void *);
     void (*_schedule)(void *, CFRunLoopRef, CFRunLoopMode);
@@ -250,6 +255,7 @@ CFRunLoopObserverRef CFRunLoopObserverCreate(CFAllocatorRef allocator, CFOptionF
     o->_valid = YES;
     o->_modes = [NSMutableSet set];
     o->_info = info;
+    if (context) o->_context = *context;
     o->_release = context ? context->release : NULL;
     o->_block = ^(CFRunLoopObserverRef obs, CFRunLoopActivity act) {
         if (callout) callout(obs, act, info);
@@ -429,9 +435,11 @@ CFRunLoopTimerRef CFRunLoopTimerCreate(CFAllocatorRef allocator, CFAbsoluteTime 
     t->_fireDate = fireDate;
     t->_interval = interval;
     t->_valid = YES;
+    t->_order = order;
     t->_modes = [NSMutableSet set];
     t->_callout = callout;
     if (context) {
+        t->_context = *context;
         t->_info = context->info;
         if (context->retain && t->_info) t->_info = (void *)context->retain(t->_info);
         t->_release = context->release;
@@ -590,8 +598,10 @@ static void dispatch_source_perform(__NSCFRunLoopSource *s, NSRunLoop *loop) {
 CFRunLoopSourceRef CFRunLoopSourceCreate(CFAllocatorRef allocator, CFIndex order, CFRunLoopSourceContext *context) {
     __NSCFRunLoopSource *s = [__NSCFRunLoopSource new];
     s->_valid = YES;
+    s->_order = order;
     s->_modes = [NSMapTable weakToStrongObjectsMapTable];
     if (context) {
+        s->_context = *context;
         s->_info = context->info;
         if (context->retain && s->_info) s->_info = (void *)context->retain(s->_info);
         s->_release = context->release;
@@ -756,4 +766,57 @@ CFAbsoluteTime CFRunLoopGetNextTimerFireDate(CFRunLoopRef rl, CFRunLoopMode mode
             if (t->_valid && [t->_modes containsObject:(__bridge NSString *)mode] && (!first || t->_fireDate < first)) first = t->_fireDate;
     }
     return first;
+}
+
+/* ---- what observers, timers and sources were made with ---- */
+
+enum { RUN_LOOP_TYPE = 204, OBSERVER_TYPE = 205, TIMER_TYPE = 206, SOURCE_TYPE = 207 };
+@implementation NSRunLoop (BittenCFTypeID)
+- (CFTypeID)_cfTypeID { return RUN_LOOP_TYPE; }
+@end
+@implementation __NSCFRunLoopObserver (BittenCFTypeID)
+- (CFTypeID)_cfTypeID { return OBSERVER_TYPE; }
+@end
+@implementation __NSCFRunLoopTimer (BittenCFTypeID)
+- (CFTypeID)_cfTypeID { return TIMER_TYPE; }
+@end
+@implementation __NSCFRunLoopSource (BittenCFTypeID)
+- (CFTypeID)_cfTypeID { return SOURCE_TYPE; }
+@end
+CFTypeID CFRunLoopGetTypeID(void) { return RUN_LOOP_TYPE; }
+CFTypeID CFRunLoopObserverGetTypeID(void) { return OBSERVER_TYPE; }
+CFTypeID CFRunLoopTimerGetTypeID(void) { return TIMER_TYPE; }
+CFTypeID CFRunLoopSourceGetTypeID(void) { return SOURCE_TYPE; }
+
+/* Every mode something was put in, and the common ones. */
+CFArrayRef CFRunLoopCopyAllModes(CFRunLoopRef rl) {
+    NSRunLoop *loop = (__bridge NSRunLoop *)rl;
+    @synchronized(loops_lock()) {
+        NSMutableSet<NSString *> *modes = [common_modes_for(loop) mutableCopy];
+        BNLoopItems *items = [loop _bn_items];
+        for (__NSCFRunLoopObserver *o in items->_observers) [modes unionSet:o->_modes];
+        for (__NSCFRunLoopTimer *t in items->_timers) [modes unionSet:t->_modes];
+        for (__NSCFRunLoopSource *s in items->_sources) [modes unionSet:[s->_modes objectForKey:loop]];
+        return (__bridge_retained CFArrayRef)modes.allObjects;
+    }
+}
+CFOptionFlags CFRunLoopObserverGetActivities(CFRunLoopObserverRef o) { return ((__bridge __NSCFRunLoopObserver *)o)->_activities; }
+Boolean CFRunLoopObserverDoesRepeat(CFRunLoopObserverRef o) { return ((__bridge __NSCFRunLoopObserver *)o)->_repeats; }
+CFIndex CFRunLoopObserverGetOrder(CFRunLoopObserverRef o) { return ((__bridge __NSCFRunLoopObserver *)o)->_order; }
+void CFRunLoopObserverGetContext(CFRunLoopObserverRef observer, CFRunLoopObserverContext *context) {
+    __NSCFRunLoopObserver *o = (__bridge __NSCFRunLoopObserver *)observer;
+    *context = o->_context;
+    context->info = o->_info;
+}
+CFIndex CFRunLoopTimerGetOrder(CFRunLoopTimerRef t) { return ((__bridge __NSCFRunLoopTimer *)t)->_order; }
+void CFRunLoopTimerGetContext(CFRunLoopTimerRef timer, CFRunLoopTimerContext *context) {
+    __NSCFRunLoopTimer *t = (__bridge __NSCFRunLoopTimer *)timer;
+    *context = t->_context;
+    context->info = t->_info;
+}
+CFIndex CFRunLoopSourceGetOrder(CFRunLoopSourceRef s) { return ((__bridge __NSCFRunLoopSource *)s)->_order; }
+void CFRunLoopSourceGetContext(CFRunLoopSourceRef source, CFRunLoopSourceContext *context) {
+    __NSCFRunLoopSource *s = (__bridge __NSCFRunLoopSource *)source;
+    *context = s->_context;
+    context->info = s->_info;
 }

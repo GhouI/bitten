@@ -61,6 +61,7 @@ enum cf_type {
     CF_SEC_ACL, CF_SEC_TRUSTED_APPLICATION,
     /* DiskArbitration */
     CF_DA_SESSION, CF_DA_DISK, CF_DA_DISSENTER,
+    CF_BIT_VECTOR, CF_TREE,
     CF_TYPE_COUNT
 };
 _Static_assert(CF_TYPE_COUNT <= 128, "CF_TYPE_MAX");
@@ -245,5 +246,7 @@ struct cf_error *d_CFErrorCreate(const void *, const struct cf_string *, CFIndex
 
 /* A function Foundation exports, which is loaded if the program did not (format.c). */
 void *cf_foundation_function(const char *name);
+/* A class of Foundation's, which is loaded for it if the program did not. */
+void *cf_foundation_class(const char *name);
 
 #endif

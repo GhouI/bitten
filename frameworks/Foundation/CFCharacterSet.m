@@ -51,20 +51,9 @@ Set CFCharacterSetCreateWithCharactersInRange(CFAllocatorRef a, CFRange r) {
     return (__bridge_retained Set)[NSCharacterSet characterSetWithRange:ns(r)];
 }
 Set CFCharacterSetCreateWithBitmapRepresentation(CFAllocatorRef a, CFDataRef d) {
-    NSMutableCharacterSet *s = [NSMutableCharacterSet new];
-    NSData *data = (__bridge NSData *)d;
-    const uint8_t *bits = data.bytes;
-    for (NSUInteger c = 0; c < 65536 && c / 8 < data.length; c++)
-        if (bits[c >> 3] >> (c & 7) & 1) [s addCharactersInRange:NSMakeRange(c, 1)];
-    return (__bridge_retained Set)s;
+    return (__bridge_retained Set)[NSCharacterSet characterSetWithBitmapRepresentation:(__bridge NSData *)d];
 }
-CFDataRef CFCharacterSetCreateBitmapRepresentation(CFAllocatorRef a, Set s) {
-    NSMutableData *d = [NSMutableData dataWithLength:8192];
-    uint8_t *bits = d.mutableBytes;
-    for (unsigned c = 0; c < 65536; c++)
-        if ([SET(s) characterIsMember:(unichar)c]) bits[c >> 3] |= (uint8_t)(1 << (c & 7));
-    return (__bridge_retained CFDataRef)d;
-}
+CFDataRef CFCharacterSetCreateBitmapRepresentation(CFAllocatorRef a, Set s) { return (__bridge_retained CFDataRef)SET(s).bitmapRepresentation; }
 void CFCharacterSetAddCharactersInRange(Set s, CFRange r) { [MUTABLE(s) addCharactersInRange:ns(r)]; }
 void CFCharacterSetRemoveCharactersInRange(Set s, CFRange r) { [MUTABLE(s) removeCharactersInRange:ns(r)]; }
 void CFCharacterSetAddCharactersInString(Set s, CFStringRef c) { [MUTABLE(s) addCharactersInString:(__bridge NSString *)c]; }
@@ -72,3 +61,5 @@ void CFCharacterSetRemoveCharactersInString(Set s, CFStringRef c) { [MUTABLE(s) 
 void CFCharacterSetUnion(Set s, Set other) { [MUTABLE(s) formUnionWithCharacterSet:SET(other)]; }
 void CFCharacterSetIntersect(Set s, Set other) { [MUTABLE(s) formIntersectionWithCharacterSet:SET(other)]; }
 void CFCharacterSetInvert(Set s) { [MUTABLE(s) invert]; }
+Boolean CFCharacterSetHasMemberInPlane(Set s, CFIndex plane) { return plane >= 0 && plane <= 16 && [SET(s) hasMemberInPlane:(uint8_t)plane]; }
+Boolean CFCharacterSetIsSupersetOfSet(Set s, Set other) { return [SET(s) isSupersetOfSet:SET(other)]; }

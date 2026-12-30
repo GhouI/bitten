@@ -4,7 +4,6 @@
 #import <QuickLook/QuickLook.h>
 #include <stdlib.h>
 
-#define CFSTR(text) ((__bridge CFStringRef)@text)
 #define CFBridgingRelease(object) ((__bridge_transfer id)(object))
 
 #ifdef RED

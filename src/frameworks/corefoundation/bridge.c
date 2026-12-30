@@ -359,4 +359,6 @@ __attribute__((constructor(102))) static void bridge_init(void) {
     cf_class(CF_AX_MARKER_RANGE, generic, "__NSCFAXTextMarkerRange");
     cf_class(CF_AX_OBSERVER, generic, "__NSCFAXObserver");
     cf_class(CF_HOST, generic, "__NSCFCFHost");
+    cf_class(CF_BIT_VECTOR, generic, "__NSCFBitVector");
+    cf_class(CF_TREE, generic, "__NSCFTree");
 }

@@ -25,6 +25,7 @@ const void *cf_file_security(uint32_t owner, uint32_t group, uint16_t mode);
 /* constants.c */
 extern const struct cf_string *d_kCFErrorDescriptionKey,
     *d_kCFErrorLocalizedFailureReasonKey,
+    *d_kCFErrorLocalizedRecoverySuggestionKey,
     *d_kCFLocaleAlternateQuotationBeginDelimiterKey,
     *d_kCFLocaleAlternateQuotationEndDelimiterKey,
     *d_kCFLocaleCountryCode,

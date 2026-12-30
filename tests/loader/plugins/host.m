@@ -7,7 +7,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define CFSTR(text) ((__bridge CFStringRef)@text)
 #define CFBridgingRelease(object) ((__bridge_transfer id)(object))
 #include <string.h>
 
