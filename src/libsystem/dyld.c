@@ -192,10 +192,12 @@ static void *d_dlsym(void *handle, const char *symbol) {
     dl_error_set = 0;
     if (handle == D_RTLD_NEXT || handle == D_RTLD_SELF)
         r = dx_lookup_from(__builtin_return_address(0), handle == D_RTLD_NEXT, name);
-    else if (handle == D_RTLD_DEFAULT || handle == D_RTLD_MAIN_ONLY || !handle)
+    else if (handle == D_RTLD_DEFAULT || handle == D_RTLD_MAIN_ONLY || !handle) {
         r = dx_global_lookup(name);
-    else if (is_shim(handle)) {
+        if (!r && dx_main_image()) r = dx_handle_lookup(dx_main_image(), name);
+    } else if (is_shim(handle)) {
         r = dx_system_lookup(name);
+        if (!r && is_shim(handle)->path) r = dx_provider_lookup(is_shim(handle)->path, name);
         if (!r && is_shim(handle)->path) r = dx_host_library_symbol(is_shim(handle)->path, name);
     }
     else {

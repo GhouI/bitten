@@ -30,7 +30,7 @@ static bool have_msg(void) {
 static id send0(id target, const char *sel) {
     return target && have_msg() ? MSGF(id, id, dx_sel)(target, dx_sel_register(sel)) : NULL;
 }
-static id cls(const char *name) { return (id)dx_objc_lookup_class(name); }
+static id cls(const char *name) { return cf_foundation_class(name); }
 
 typedef Boolean (*url_path_fn)(const void *, Boolean, uint8_t *, CFIndex);
 static bool url_path(const void *url, char *buf, size_t n) {

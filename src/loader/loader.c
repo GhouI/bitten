@@ -382,6 +382,14 @@ static void protect_image(struct dx_image *img) {
     }
 }
 
+/* One of bitten's own libraries, by its macOS path, among images that are
+ * being bound: dx_load_image goes on to bind it too. */
+struct dx_image *dx_ldr_map_library(const char *path) {
+    char buffer[PATH_MAX];
+    const char *file = dx_path(path, buffer, sizeof buffer);
+    return file == path ? NULL : map_image(file, 0, NULL);
+}
+
 struct dx_image *dx_loaded_image(const char *path) {
     char real[PATH_MAX];
     return find_loaded(realpath(path, real) ? real : path);

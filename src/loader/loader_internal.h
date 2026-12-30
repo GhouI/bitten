@@ -68,6 +68,8 @@ int64_t dx_ldr_read_sleb(const uint8_t **p, const uint8_t *end);
 void *dx_ldr_img_off(struct dx_image *img, uint64_t off);
 int dx_ldr_find_slice(int fd, uint64_t *off, uint64_t *size);
 
+struct dx_image *dx_ldr_map_library(const char *path);
+
 /* stubs.c */
 void *dx_ldr_make_stub(const char *name);
 void dx_ldr_note_missing(struct dx_image *img, const char *lib, const char *sym);

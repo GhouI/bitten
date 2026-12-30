@@ -1,6 +1,7 @@
 /* Finding symbols: export tries and symbol tables, the search order of an
  * import, and what the loader itself provides. */
 #define _GNU_SOURCE
+#include <limits.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -145,6 +146,8 @@ static void *lookup_in_graph(struct dx_image *img, int skip_first, const char *n
  * cblas_dgemm or glFlush through a handle asks what that library can do. */
 static const struct { const char *source, *names[2]; } named_alike[] = {
     {"/accelerate/", {"/Accelerate.framework/", "/vecLib.framework/"}}, {"/opengl/", {"/OpenGL.framework/", "/GLUT.framework/"}}};
+static const char corefoundation[] = "/System/Library/Frameworks/CoreFoundation.framework/";
+static bool is_corefoundation(const char *name) { return !strncmp(name, "_CF", 3) || !strncmp(name, "_kCF", 4); }
 static bool links(struct dx_image *img, const char *library) {
     struct dx_image *queue[MAX_IMAGES];
     int n = 0;
@@ -163,7 +166,7 @@ void *dx_handle_lookup(struct dx_image *img, const char *name) {
     void *found = lookup_in_graph(img, 0, name);
     if (found) return found;
     const struct dx_export *e = dx_registry_find(name);
-    if (!e) return NULL;
+    if (!e) return is_corefoundation(name) && links(img, corefoundation) ? dx_provider_lookup(corefoundation, name) : NULL;
     for (size_t i = 0; i < sizeof named_alike / sizeof *named_alike; i++)
         if (strstr(e->source, named_alike[i].source) && !links(img, named_alike[i].names[0]) && !links(img, named_alike[i].names[1])) return NULL;
     return e->addr;
@@ -239,6 +242,35 @@ static int looks_like_object_constant(const char *name) {
     return 0;
 }
 
+/* Some of what CoreFoundation, IOKit and other C libraries export is written
+ * in Objective-C here, in Foundation and AppKit. A program that links only the
+ * C library gets the one that has it, as a library of that library: it is
+ * initialised before the program is. */
+static const char foundation[] = "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation";
+static const char appkit[] = "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit";
+static const struct { const char *library, *provider; } written_in[] = {
+    {"/ApplicationServices.framework/", appkit}, {"/Carbon.framework/", appkit}, {"/System/Library/", foundation}};
+static void *lookup_in_provider(const char *library, const char *name, struct dx_image *(*load)(const char *), struct dx_image **from) {
+    for (size_t i = 0; i < sizeof written_in / sizeof *written_in; i++) {
+        struct dx_image *provider = strstr(library, written_in[i].library) ? load(written_in[i].provider) : NULL;
+        void *r = provider ? dx_ldr_lookup_in_image(provider, name, 0) : NULL;
+        if (!r) continue;
+        if (from) *from = provider;
+        return r;
+    }
+    return NULL;
+}
+static struct dx_image *load_and_initialise(const char *path) {
+    char buffer[PATH_MAX];
+    const char *file = dx_path(path, buffer, sizeof buffer);
+    if (file == path) return NULL;
+    struct dx_image *img = dx_load_image(file, 0, NULL);
+    if (img) dx_run_initializers();
+    return img;
+}
+/* The same for dlsym, in a program that is running. */
+void *dx_provider_lookup(const char *library, const char *name) { return lookup_in_provider(library, name, load_and_initialise, NULL); }
+
 void *dx_ldr_resolve(struct dx_image *img, int64_t ordinal, const char *name, int weak) {
     void *r = NULL;
     const char *lib = NULL;
@@ -268,6 +300,8 @@ void *dx_ldr_resolve(struct dx_image *img, int64_t ordinal, const char *name, in
      * loaded system image. */
     if (!r && lib && (!strncmp(lib, "/System/", 8) || !strncmp(lib, "/usr/lib/", 9))) r = dx_system_lookup(name);
     if (!r) r = dx_host_library_symbol(lib, name);
+    if (!r && ordinal > 0 && ordinal <= img->ndeps && !img->deps[ordinal - 1].img)
+        r = lookup_in_provider(lib, name, dx_ldr_map_library, &img->deps[ordinal - 1].img);
     if (r) return r;
     if (weak) {
         dx_ldr_note_weak_missing(img, lib, name);
