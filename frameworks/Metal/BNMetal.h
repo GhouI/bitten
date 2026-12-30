@@ -103,7 +103,8 @@ MTLSizeAndAlign mtl_heap_texture(MTLTextureDescriptor *d, id<MTLDevice> device);
     BOOL _framebufferOnly;
     void *_owned;                  /* freed with the texture */
     struct bn_vk_texture *_vk;     /* on the card: `_tex` has only its sizes */
-    id _parent, _buffer, _memoryOwner;
+    id _parent, _buffer, _memoryOwner, _surface;
+    NSUInteger _surfacePlane;
 }
 /* Nil when the device has no such texture. */
 - (instancetype)initWithBNDescriptor:(MTLTextureDescriptor *)d device:(id<MTLDevice>)dev bytes:(void *)bytes row:(NSUInteger)row;

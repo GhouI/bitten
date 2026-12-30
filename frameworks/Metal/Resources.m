@@ -150,8 +150,8 @@ static void release_block(void *context) {
     const uint8_t *s = _tex.swizzle;
     return MTLTextureSwizzleChannelsMake(s[0], s[1], s[2], s[3]);
 }
-- (id)iosurface { return nil; }
-- (NSUInteger)iosurfacePlane { return 0; }
+- (id)iosurface { return _surface ?: [_parent iosurface]; }
+- (NSUInteger)iosurfacePlane { return _surface ? _surfacePlane : [_parent iosurfacePlane]; }
 - (id)parentTexture { return _parent; }
 - (NSUInteger)parentRelativeLevel { return _parentLevel; }
 - (NSUInteger)parentRelativeSlice { return _parentSlice; }
