@@ -564,6 +564,17 @@ extension DispatchSource {
     public static let all: MemoryPressureEvent = [.normal, .warning, .critical]
   }
 
+  public struct ProcessEvent: OptionSet, Sendable {
+    public let rawValue: UInt
+    public init(rawValue: UInt) { self.rawValue = rawValue }
+
+    public static let exit = ProcessEvent(rawValue: 0x8000_0000)
+    public static let fork = ProcessEvent(rawValue: 0x4000_0000)
+    public static let exec = ProcessEvent(rawValue: 0x2000_0000)
+    public static let signal = ProcessEvent(rawValue: 0x0800_0000)
+    public static let all: ProcessEvent = [.exit, .fork, .exec, .signal]
+  }
+
   static func _make(_ type: String, handle: UInt, mask: UInt, queue: DispatchQueue?) -> AnyObject {
     guard let s = _dispatch_source_create(_dispatchSymbol(type), handle, mask, queue.map(_object)) else {
       fatalError("Dispatch: dispatch_source_create failed")
@@ -596,6 +607,13 @@ extension DispatchSource {
   public class func makeSignalSource(signal: Int32, queue: DispatchQueue? = nil) -> DispatchSourceSignal {
     return unsafeBitCast(_make("_dispatch_source_type_signal", handle: UInt(signal), mask: 0, queue: queue),
                          to: DispatchSourceSignal.self)
+  }
+
+  public class func makeProcessSource(identifier: pid_t, eventMask: ProcessEvent,
+                                      queue: DispatchQueue? = nil) -> DispatchSourceProcess {
+    return unsafeBitCast(_make("_dispatch_source_type_proc", handle: UInt(bitPattern: Int(identifier)),
+                               mask: eventMask.rawValue, queue: queue),
+                         to: DispatchSourceProcess.self)
   }
 
   public class func makeUserDataAddSource(queue: DispatchQueue? = nil) -> DispatchSourceUserDataAdd {
@@ -634,6 +652,16 @@ extension DispatchSourceProtocol {
     _dispatch_source_set_registration_handler(_source, handler)
   }
 
+  public func setEventHandler(handler: DispatchWorkItem) {
+    _dispatch_source_set_event_handler(_source) { handler.perform() }
+  }
+  public func setCancelHandler(handler: DispatchWorkItem) {
+    _dispatch_source_set_cancel_handler(_source) { handler.perform() }
+  }
+  public func setRegistrationHandler(handler: DispatchWorkItem) {
+    _dispatch_source_set_registration_handler(_source) { handler.perform() }
+  }
+
   public func activate() { _dispatch_activate(_source) }
   public func cancel() { _dispatch_source_cancel(_source) }
   public func resume() { _dispatch_resume(_source) }
@@ -662,6 +690,31 @@ extension DispatchSourceTimer {
                        leeway: DispatchTimeInterval = .nanoseconds(0)) {
     let every: UInt64 = interval == .never ? _DISPATCH_TIME_FOREVER : UInt64(max(interval._nanoseconds, 0))
     _dispatch_source_set_timer(_source, wallDeadline.rawValue, every, UInt64(max(leeway._nanoseconds, 0)))
+  }
+}
+
+extension DispatchSourceTimer {
+  public func schedule(wallDeadline: DispatchWallTime, repeating interval: Double,
+                       leeway: DispatchTimeInterval = .nanoseconds(0)) {
+    let every: UInt64 = interval.isInfinite ? _DISPATCH_TIME_FOREVER : UInt64(max(_seconds(interval), 0))
+    _dispatch_source_set_timer(_source, wallDeadline.rawValue, every, UInt64(max(leeway._nanoseconds, 0)))
+  }
+}
+
+extension DispatchSourceProcess {
+  public var handle: pid_t { return pid_t(truncatingIfNeeded: _dispatch_source_get_handle(_source)) }
+  public var data: DispatchSource.ProcessEvent {
+    return DispatchSource.ProcessEvent(rawValue: _dispatch_source_get_data(_source))
+  }
+  public var mask: DispatchSource.ProcessEvent {
+    return DispatchSource.ProcessEvent(rawValue: _dispatch_source_get_mask(_source))
+  }
+}
+
+extension DispatchSourceFileSystemObject {
+  public var handle: Int32 { return Int32(truncatingIfNeeded: _dispatch_source_get_handle(_source)) }
+  public var mask: DispatchSource.FileSystemEvent {
+    return DispatchSource.FileSystemEvent(rawValue: _dispatch_source_get_mask(_source))
   }
 }
 
@@ -734,6 +787,12 @@ public struct DispatchData: RandomAccessCollection {
 
   public mutating func append(_ bytes: UnsafeRawBufferPointer) { _bytes.append(contentsOf: bytes) }
   public mutating func append(_ other: DispatchData) { _bytes.append(contentsOf: other._bytes) }
+
+  public func enumerateBytes(_ block: (_ buffer: UnsafeBufferPointer<UInt8>, _ byteIndex: Int, _ stop: inout Bool) -> Void) {
+    if _bytes.isEmpty { return }
+    var stop = false
+    _bytes.withUnsafeBufferPointer { block($0, 0, &stop) }
+  }
 
   public func copyBytes(to pointer: UnsafeMutablePointer<UInt8>, count: Int) {
     let n = Swift.min(count, _bytes.count)

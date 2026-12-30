@@ -187,6 +187,9 @@ static char cfm_isEqual(id self, SEL _cmd, id other) {
     (void)_cmd;
     if (self == other) return 1;
     if (!other) return 0;
+    if (!cf_is_cf(other) && d_CFGetTypeID(self) == CF_DATA) /* another kind of NSData may have the same bytes */
+        return MSG(char, id, SEL, SEL)(other, sel_intern("respondsToSelector:"), sel_intern("isEqualToData:")) && d_CFDataGetLength((void *)self) == d_CFDataGetLength((void *)other) &&
+               !memcmp(d_CFDataGetBytePtr((void *)self), d_CFDataGetBytePtr((void *)other), (size_t)d_CFDataGetLength((void *)self));
     if (!cf_is_cf(other)) /* a program's NSAttributedString subclass may have equal text */
         return d_CFGetTypeID(self) == CF_ATTRIBUTED_STRING &&
                MSG(char, id, SEL, SEL)(other, sel_intern("respondsToSelector:"), sel_intern("isEqualToAttributedString:")) &&

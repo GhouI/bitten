@@ -8,7 +8,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#include "internal.h"
+#include "data.h"
 
 enum destructor_kind { DATA_FREE, DATA_MUNMAP, DATA_BLOCK };
 
@@ -29,6 +29,7 @@ struct data_region {
 struct dispatch_data {
     struct dispatch_object object;
     size_t size, count;
+    _Atomic(struct dispatch_data *) flat;   /* its bytes in one piece, once asked for */
     struct data_region regions[];
 };
 
@@ -80,6 +81,7 @@ static void storage_release(struct data_storage *storage) {
 static void data_dispose(struct dispatch_object *object) {
     struct dispatch_data *data = (struct dispatch_data *)object;
     for (size_t i = 0; i < data->count; ++i) storage_release(data->regions[i].storage);
+    dispatch_object_release(atomic_load(&data->flat));
 }
 
 static struct dispatch_data *new_data(size_t count, size_t size) {
@@ -220,6 +222,35 @@ static bool d_dispatch_data_apply(struct dispatch_data *data, void *arg) {
     return true;
 }
 DX_FN(dispatch_data_apply);
+
+struct dispatch_data *dispatch_data_none(void) { return &empty_data; }
+struct dispatch_data *dispatch_data_append(struct dispatch_data *data, void *buffer, size_t size) {
+    struct dispatch_data *more = d_dispatch_data_create(buffer, size, NULL, destructor_free);
+    struct dispatch_data *both = d_dispatch_data_create_concat(data, more);
+    dispatch_object_release(data);
+    dispatch_object_release(more);
+    return both;
+}
+struct dispatch_data *dispatch_data_part(struct dispatch_data *data, size_t offset, size_t length) {
+    return d_dispatch_data_create_subrange(data, offset, length);
+}
+struct dispatch_data *dispatch_data_flat(struct dispatch_data *data) { return d_dispatch_data_create_map(data, NULL, NULL); }
+const void *dispatch_data_bytes(struct dispatch_data *data) { return data->count ? region_bytes(&data->regions[0]) : NULL; }
+size_t dispatch_data_size(struct dispatch_data *data) { return data->size; }
+
+/* Its bytes in one piece, good for as long as the object is: Foundation
+ * makes a data object an NSData with this. */
+static const void *data_bytes_for_foundation(struct dispatch_data *data) {
+    if (data->count < 2) return dispatch_data_bytes(data);
+    struct dispatch_data *flat = atomic_load(&data->flat);
+    if (!flat) {
+        struct dispatch_data *made = dispatch_data_flat(data);
+        if (atomic_compare_exchange_strong(&data->flat, &flat, made)) flat = made;
+        else dispatch_object_release(made);
+    }
+    return dispatch_data_bytes(flat);
+}
+DX_EXPORT("_bitten_dispatch_data_bytes", data_bytes_for_foundation);
 
 static pthread_once_t io_once = PTHREAD_ONCE_INIT;
 static struct dispatch_queue *io_queue;

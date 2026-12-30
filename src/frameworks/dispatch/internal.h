@@ -24,6 +24,7 @@ enum dispatch_kind {
     DISPATCH_SEMAPHORE,
     DISPATCH_SOURCE,
     DISPATCH_DATA,
+    DISPATCH_IO,
     DISPATCH_XPC,
 };
 

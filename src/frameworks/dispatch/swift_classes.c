@@ -16,7 +16,7 @@ void *dispatch_object_class(const char *name, const char *super);   /* queue.c *
 
 struct class_storage { void *w[5]; };
 
-#define CLASSES(X) X(object) X(queue) X(group) X(semaphore) X(source) X(data)
+#define CLASSES(X) X(object) X(queue) X(group) X(semaphore) X(source) X(data) X(io)
 
 #define STORAGE(type)                                                            \
     static struct class_storage cls_##type, meta_##type;                         \
@@ -25,7 +25,7 @@ struct class_storage { void *w[5]; };
 CLASSES(STORAGE)
 
 /* Swift code can name these classes before any object of the kind exists
- * (messaging the class, reading its metadata), so build all six as soon as
+ * (messaging the class, reading its metadata), so build them all as soon as
  * the Objective-C runtime and the dispatch root classes are up (queue.c
  * builds OS_dispatch_object and OS_dispatch_queue at priority 102), before
  * any image loads. */
@@ -36,6 +36,7 @@ __attribute__((constructor(110))) static void build_exported_classes(void) {
     dispatch_object_class("OS_dispatch_semaphore", "OS_dispatch_object");
     dispatch_object_class("OS_dispatch_source", "OS_dispatch_object");
     dispatch_object_class("OS_dispatch_data", "OS_dispatch_object");
+    dispatch_object_class("OS_dispatch_io", "OS_dispatch_object");
 }
 
 int dispatch_exported_class_storage(const char *name, void **storage, void **meta) {

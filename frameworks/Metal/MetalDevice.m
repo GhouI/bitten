@@ -618,9 +618,8 @@ static id bn_metal_new_drawable(id layer, id device, NSUInteger format, NSUInteg
     return [[BNMTLLibrary alloc] initWithBNLibrary:l device:self fromSource:mtl_gpu != NULL];
 }
 - (id<MTLLibrary>)newLibraryWithData:(id)data error:(NSError **)error {
-    /* NSData; a dispatch_data_t is bridged to it on Apple's systems */
-    NSData *d = [data isKindOfClass:[NSData class]] ? data : nil;
-    return [self _bn_libraryWithData:d error:error];
+    /* a dispatch_data_t, which is an NSData too */
+    return [self _bn_libraryWithData:[data isKindOfClass:[NSData class]] ? data : nil error:error];
 }
 - (id<MTLLibrary>)newLibraryWithFile:(NSString *)path error:(NSError **)error {
     TRACE("newLibraryWithFile %s\n", path.UTF8String);
