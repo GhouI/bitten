@@ -44,6 +44,18 @@
 }
 @end
 
+@interface ResizingOwner : Owner
+@property CGFloat initialWidth;
+@end
+@implementation ResizingOwner
+- (void)splitView:(NSSplitView *)s resizeSubviewsWithOldSize:(NSSize)old {
+    NSView *first = s.arrangedSubviews[0];
+    self.initialWidth = first.frame.size.width;
+    CGFloat x = ([s isSubviewCollapsed:first] ? 0 : self.initialWidth) + s.dividerThickness;
+    s.arrangedSubviews[1].frame = NSMakeRect(x, 0, s.bounds.size.width - x, s.bounds.size.height);
+}
+@end
+
 static NSMutableArray *objects;
 static NSMutableDictionary *classes;
 
@@ -178,7 +190,37 @@ int main(void) {
         CHECK([nib instantiateWithOwner:again topLevelObjects:NULL] && again.gauge && again.gauge != o.gauge);
         [again.split layoutSubtreeIfNeeded];
         CHECK(again.split.arrangedSubviews[0].frame.size.width == 80);
-        [[NSUserDefaults standardUserDefaults] removeObjectForKey:key];
+
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        NSArray *sizes = @[ @"0, 0, 80, 100, NO, NO", @"81, 0, 119, 100, NO, NO" ];
+        [defaults setObject:sizes forKey:key];
+        ResizingOwner *custom = [ResizingOwner new];
+        CHECK([nib instantiateWithOwner:custom topLevelObjects:NULL]);
+        [custom.split setFrameSize:NSMakeSize(500, 100)];
+        CHECK(custom.initialWidth == 80 && custom.split.arrangedSubviews[1].frame.size.width == 419);
+        CHECK([[[defaults arrayForKey:key][0] componentsSeparatedByString:@", "][2] doubleValue] == 80);
+
+        [defaults setObject:@[ @"0, 0, 80, 100, YES, YES", @"1, 0, 199, 100, NO, NO" ] forKey:key];
+        ResizingOwner *shut = [ResizingOwner new];
+        CHECK([nib instantiateWithOwner:shut topLevelObjects:NULL]);
+        [shut.split setFrameSize:NSMakeSize(500, 100)];
+        CHECK([shut.split isSubviewCollapsed:shut.split.arrangedSubviews[0]]);
+        CHECK(shut.split.arrangedSubviews[0].isHidden && shut.split.arrangedSubviews[1].frame.size.width == 499);
+        CHECK([[defaults arrayForKey:key][0] hasSuffix:@", YES, YES"]);
+
+        [defaults setObject:sizes forKey:key];
+        Owner *adjusted = [Owner new];
+        CHECK([nib instantiateWithOwner:adjusted topLevelObjects:NULL]);
+        [adjusted.split adjustSubviews];
+        CHECK(adjusted.split.arrangedSubviews[0].frame.size.width == 80);
+
+        Owner *zero = [Owner new];
+        CHECK([nib instantiateWithOwner:zero topLevelObjects:NULL]);
+        [zero.split setFrameSize:NSMakeSize(0, 100)];
+        CHECK([[defaults arrayForKey:key] isEqual:sizes]);
+        [zero.split setFrameSize:NSMakeSize(500, 100)];
+        CHECK(zero.split.arrangedSubviews[0].frame.size.width == 80);
+        [defaults removeObjectForKey:key];
         printf("nib_classes ok\n");
     }
     return 0;
