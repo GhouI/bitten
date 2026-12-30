@@ -104,7 +104,8 @@ enum {
     kCFURLEnumeratorGenerateFileReferenceURLs = 1UL << 2,
     kCFURLEnumeratorSkipPackageContents = 1UL << 3,
     kCFURLEnumeratorIncludeDirectoriesPreOrder = 1UL << 4,
-    kCFURLEnumeratorIncludeDirectoriesPostOrder = 1UL << 5
+    kCFURLEnumeratorIncludeDirectoriesPostOrder = 1UL << 5,
+    kCFURLEnumeratorGenerateRelativePathURLs = 1UL << 6
 };
 
 enum {
@@ -356,6 +357,10 @@ extern const CFStringRef kCFURLApplicationIsScriptableKey, kCFURLCanonicalPathKe
 
 CFTypeID CFURLEnumeratorGetTypeID(void);
 CFURLEnumeratorRef CFURLEnumeratorCreateForMountedVolumes(CFAllocatorRef, CFURLEnumeratorOptions, CFArrayRef) CF_RETURNS_RETAINED;
+CFURLEnumeratorRef CFURLEnumeratorCreateForDirectoryURL(CFAllocatorRef, CFURLRef directory, CFURLEnumeratorOptions, CFArrayRef) CF_RETURNS_RETAINED;
+void CFURLEnumeratorSkipDescendents(CFURLEnumeratorRef);
+CFIndex CFURLEnumeratorGetDescendentLevel(CFURLEnumeratorRef);
+Boolean CFURLEnumeratorGetSourceDidChange(CFURLEnumeratorRef);
 CFURLEnumeratorResult CFURLEnumeratorGetNextURL(CFURLEnumeratorRef, CFURLRef *url, CFErrorRef *error);
 
 typedef const struct __CFUUID *CFUUIDRef;

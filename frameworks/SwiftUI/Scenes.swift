@@ -29,6 +29,31 @@ public struct WindowGroup<Content: View>: Scene {
     self.id = id
     self.content = content
   }
+  /// What inlinable initializers call.
+  @usableFromInline
+  internal init(id: String?, title: Text?, lazyContent: @escaping () -> Content) {
+    self.title = title?._string
+    self.id = id
+    content = lazyContent
+  }
+  /// The form whose content was made once, for every window alike.
+  @_silgen_name("$s7SwiftUI11WindowGroupV7contentACyxGxyXE_tcfC")
+  public init(@ViewBuilder _made content: () -> Content) {
+    let made = content()
+    self.init(id: nil, title: nil, lazyContent: { made })
+  }
+  public init(_ title: Text, @ViewBuilder content: @escaping () -> Content) {
+    self.init(id: nil, title: title, lazyContent: content)
+  }
+  public init(_ title: Text, id: String, @ViewBuilder content: @escaping () -> Content) {
+    self.init(id: id, title: title, lazyContent: content)
+  }
+  public init(_ titleKey: LocalizedStringKey, @ViewBuilder content: @escaping () -> Content) {
+    self.init(id: nil, title: Text(titleKey), lazyContent: content)
+  }
+  public init(_ titleKey: LocalizedStringKey, id: String, @ViewBuilder content: @escaping () -> Content) {
+    self.init(id: id, title: Text(titleKey), lazyContent: content)
+  }
   public typealias Body = Never
   public var body: Never { fatalError("WindowGroup has no body") }
 }

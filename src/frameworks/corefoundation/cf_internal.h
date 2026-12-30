@@ -16,6 +16,10 @@ int cf_hex_value(unsigned char c);
 
 /* url.c */
 struct cf_url *cf_file_url(const void *allocator, const char *path, Boolean dir, const struct cf_url *base);
+/* url_resources.c: by its extension, and Finder's flags of a file. */
+Boolean cf_is_package_name(const char *name);
+enum { FINDER_INVISIBLE = 0x4000 };
+unsigned cf_finder_flags(const char *host_path);
 char *cf_url_path(const struct cf_url *url, Boolean resolve);
 struct cf_url *d_CFURLCreateFromFileSystemRepresentation(const void *allocator, const uint8_t *buf, CFIndex bufLen, Boolean isDirectory);
 

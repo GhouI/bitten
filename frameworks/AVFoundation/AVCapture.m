@@ -12,6 +12,15 @@ STRING(AVCaptureSessionPresetPhoto);
 STRING(AVCaptureSessionPresetHigh);
 STRING(AVCaptureSessionPresetMedium);
 STRING(AVCaptureSessionPresetLow);
+STRING(AVCaptureSessionPreset320x240);
+STRING(AVCaptureSessionPreset352x288);
+STRING(AVCaptureSessionPreset640x480);
+STRING(AVCaptureSessionPreset960x540);
+STRING(AVCaptureSessionPreset1280x720);
+STRING(AVCaptureSessionPreset1920x1080);
+STRING(AVCaptureSessionPreset3840x2160);
+STRING(AVCaptureSessionPresetiFrame960x540);
+STRING(AVCaptureSessionPresetiFrame1280x720);
 
 @implementation AVCaptureInput
 @synthesize _bn_session = _session;

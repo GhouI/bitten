@@ -430,7 +430,8 @@ APPKIT_EXTERN int NSApplicationMain(int argc, const char *_Nonnull *_Nonnull arg
     *unemphasizedSelectedTextBackgroundColor, *underPageBackgroundColor, *tertiarySystemFillColor,
     *quaternarySystemFillColor, *secondarySystemFillColor, *systemFillColor, *linkColor,
     *keyboardFocusIndicatorColor, *gridColor, *headerTextColor, *findHighlightColor, *shadowColor, *highlightColor,
-    *windowFrameTextColor, *scrubberTexturedBackgroundColor;
+    *windowFrameTextColor, *scrubberTexturedBackgroundColor, *textInsertionPointColor, *quinarySystemFillColor,
+    *quinaryLabelColor;
 @end
 
 typedef NS_ENUM(NSInteger, NSColorSpaceModel) {

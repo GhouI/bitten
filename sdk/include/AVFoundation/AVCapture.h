@@ -13,7 +13,11 @@ extern NSNotificationName const AVCaptureDeviceWasConnectedNotification, AVCaptu
     AVCaptureSessionRuntimeErrorNotification, AVCaptureSessionDidStartRunningNotification,
     AVCaptureSessionDidStopRunningNotification;
 extern NSString *const AVCaptureSessionErrorKey, *const AVCaptureSessionPresetPhoto, *const AVCaptureSessionPresetHigh,
-    *const AVCaptureSessionPresetMedium, *const AVCaptureSessionPresetLow;
+    *const AVCaptureSessionPresetMedium, *const AVCaptureSessionPresetLow, *const AVCaptureSessionPreset320x240,
+    *const AVCaptureSessionPreset352x288, *const AVCaptureSessionPreset640x480, *const AVCaptureSessionPreset960x540,
+    *const AVCaptureSessionPreset1280x720, *const AVCaptureSessionPreset1920x1080,
+    *const AVCaptureSessionPreset3840x2160, *const AVCaptureSessionPresetiFrame960x540,
+    *const AVCaptureSessionPresetiFrame1280x720;
 extern NSString *const AVVideoCodecKey, *const AVVideoWidthKey, *const AVVideoHeightKey, *const AVVideoScalingModeKey,
     *const AVVideoScalingModeResizeAspectFill, *const AVVideoCodecTypeJPEG;
 enum { AVErrorDeviceNotConnected = -11814, AVErrorScreenCaptureFailed = -11844 };

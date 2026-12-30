@@ -1,4 +1,4 @@
-/* What CFURL knows of files: resource properties and mounted volumes. */
+/* What CFURL knows of files: resource properties. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stdbool.h>
@@ -13,73 +13,6 @@
 
 #include "dx_objc.h"
 #include "cf_internal.h"
-
-struct cf_volume_enumerator {
-    struct cf_object head;
-    struct cf_url **urls;
-    size_t count, index, capacity;
-    int skip_hidden, failed;
-};
-
-static void volume_enum_destroy(void *object) {
-    struct cf_volume_enumerator *e = object;
-    for (size_t i = 0; i < e->count; i++) d_CFRelease(e->urls[i]);
-    free(e->urls);
-}
-static const struct cf_ops volume_enum_ops = { .destroy = volume_enum_destroy };
-CF_TYPE_ID(CFURLEnumerator, CF_URL_ENUMERATOR);
-
-static int add_volume(const char *path, int hidden, int local, void *context) {
-    (void)local;
-    struct cf_volume_enumerator *e = context;
-    if (hidden && e->skip_hidden) return 1;
-    struct cf_url *url = cf_file_url(e->head.allocator, path, 1, NULL);
-    if (!url) { e->failed = 1; return 0; }
-    for (size_t i = 0; i < e->count; i++) {
-        if (d_CFEqual(url, e->urls[i])) { d_CFRelease(url); return 1; }
-    }
-    if (e->count == e->capacity) {
-        size_t cap = e->capacity ? 2 * e->capacity : 8;
-        struct cf_url **new_urls = realloc(e->urls, cap * sizeof *new_urls);
-        if (!new_urls) {
-            d_CFRelease(url);
-            e->failed = 1;
-            return 0;
-        }
-        e->urls = new_urls;
-        e->capacity = cap;
-    }
-    e->urls[e->count++] = url;
-    return 1;
-}
-
-static struct cf_volume_enumerator *d_CFURLEnumeratorCreateForMountedVolumes(
-    const void *allocator, unsigned long options, const struct cf_array *property_keys) {
-    /* Metadata is queried on demand via CFURLCopyResourcePropertyForKey. */
-    (void)property_keys;
-    struct cf_volume_enumerator *e = cf_alloc(allocator, sizeof *e, CF_URL_ENUMERATOR, &volume_enum_ops);
-    if (!e) return NULL;
-    e->skip_hidden = (options & (1UL << 1)) != 0; /* kCFURLEnumeratorSkipInvisibles */
-    if (dx_visit_directory_mounts(add_volume, e) < 0 || e->failed) {
-        d_CFRelease(e);
-        return NULL;
-    }
-    return e;
-}
-DX_FN(CFURLEnumeratorCreateForMountedVolumes);
-
-static CFIndex d_CFURLEnumeratorGetNextURL(struct cf_volume_enumerator *e,
-                                           const struct cf_url **url, const void **error) {
-    enum { enum_success = 1, enum_end = 2 };
-    if (error) *error = NULL;
-    if (url) *url = NULL;
-    if (!e || !cf_is_cf(e) || d_CFGetTypeID(e) != CF_URL_ENUMERATOR || e->index >= e->count)
-        return enum_end;
-    if (url) *url = e->urls[e->index];
-    ++e->index;
-    return enum_success;
-}
-DX_FN(CFURLEnumeratorGetNextURL);
 
 struct found_volume {
     const char *url_path;
@@ -104,7 +37,7 @@ static int find_volume(const char *path, int hidden, int local, void *arg) {
     return 1;
 }
 
-static Boolean path_is_package_ext(const char *name) {
+Boolean cf_is_package_name(const char *name) {
     const char *dot = strrchr(name, '.');
     if (!dot || !dot[1]) return 0;
     const char *ext = dot + 1;
@@ -154,8 +87,8 @@ static int on_internal_disk(dev_t device) {
 }
 
 /* Finder's flags of a file: hidden, and shown without its extension. */
-enum { FINDER_EXTENSION_HIDDEN = 0x0010, FINDER_INVISIBLE = 0x4000 };
-static unsigned finder_flags(const char *host_path) {
+enum { FINDER_EXTENSION_HIDDEN = 0x0010 };
+unsigned cf_finder_flags(const char *host_path) {
     uint8_t info[32];
     return getxattr(host_path, "user.com.apple.FinderInfo", info, sizeof info) < 10 ? 0 : (unsigned)info[8] << 8 | info[9];
 }
@@ -199,7 +132,7 @@ static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
 
     if (d_CFEqual(key, d_kCFURLNameKey) || d_CFEqual(key, d_kCFURLLocalizedNameKey)) {
         const char *dot = strrchr(basename, '.');
-        bool shorter = d_CFEqual(key, d_kCFURLLocalizedNameKey) && dot && dot != basename && finder_flags(host_path) & FINDER_EXTENSION_HIDDEN;
+        bool shorter = d_CFEqual(key, d_kCFURLLocalizedNameKey) && dot && dot != basename && cf_finder_flags(host_path) & FINDER_EXTENSION_HIDDEN;
         result = d_CFStringCreateWithBytes(NULL, (const uint8_t *)basename, shorter ? dot - basename : (CFIndex)strlen(basename), CF_UTF8, 0);
     } else if (d_CFEqual(key, d_kCFURLIsDirectoryKey)) {
         result = d_CFRetain(S_ISDIR(st.st_mode) ? d_kCFBooleanTrue : d_kCFBooleanFalse);
@@ -208,10 +141,10 @@ static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
     } else if (d_CFEqual(key, d_kCFURLIsSymbolicLinkKey) || d_CFEqual(key, d_kCFURLIsAliasFileKey)) {
         result = d_CFRetain(S_ISLNK(lst.st_mode) ? d_kCFBooleanTrue : d_kCFBooleanFalse);
     } else if (d_CFEqual(key, d_kCFURLIsPackageKey)) {
-        Boolean pkg = S_ISDIR(st.st_mode) && path_is_package_ext(basename);
+        Boolean pkg = S_ISDIR(st.st_mode) && cf_is_package_name(basename);
         result = d_CFRetain(pkg ? d_kCFBooleanTrue : d_kCFBooleanFalse);
     } else if (d_CFEqual(key, d_kCFURLIsHiddenKey)) {
-        result = d_CFRetain(basename[0] == '.' || finder_flags(host_path) & FINDER_INVISIBLE ? d_kCFBooleanTrue : d_kCFBooleanFalse);
+        result = d_CFRetain(basename[0] == '.' || cf_finder_flags(host_path) & FINDER_INVISIBLE ? d_kCFBooleanTrue : d_kCFBooleanFalse);
     } else if (d_CFEqual(key, d_kCFURLVolumeLocalizedNameKey) || d_CFEqual(key, d_kCFURLVolumeNameKey) ||
                d_CFEqual(key, d_kCFURLVolumeIsLocalKey) || d_CFEqual(key, d_kCFURLVolumeIsEjectableKey) ||
                d_CFEqual(key, d_kCFURLVolumeIsReadOnlyKey) || d_CFEqual(key, d_kCFURLIsVolumeKey) ||
