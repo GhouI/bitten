@@ -13,6 +13,7 @@
 #include <spawn.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -311,6 +312,29 @@ static NSError *cocoa_error(NSInteger code, int e, NSString *path) {
 - (void)waitForDataInBackgroundAndNotifyForModes:(NSArray *)modes {
     [self _bn_background:NSFileHandleDataAvailableNotification read:NO toEnd:NO];
 }
+/* The connection is a file handle of its own, closed with it. */
+- (void)acceptConnectionInBackgroundAndNotifyForModes:(NSArray *)modes {
+    @synchronized(self) {
+        if (_backgroundBusy) return;
+        _backgroundBusy = YES;
+    }
+    NSRunLoop *asked = NSRunLoop.currentRunLoop;
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{
+        int fd;
+        struct pollfd ready = {self->_fd, POLLIN, 0};
+        do {
+            poll(&ready, 1, -1);
+            fd = accept(self->_fd, NULL, NULL);
+        } while (fd < 0 && (errno == EINTR || errno == EAGAIN || errno == ECONNABORTED));
+        NSDictionary *info = fd < 0 ? @{@"NSFileHandleError" : @(errno)}
+                                    : @{NSFileHandleNotificationFileHandleItem : [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES]};
+        [asked performInModes:modes.count ? modes : @[ NSDefaultRunLoopMode ] block:^{
+            @synchronized(self) { self->_backgroundBusy = NO; }
+            [NSNotificationCenter.defaultCenter postNotificationName:NSFileHandleConnectionAcceptedNotification object:self userInfo:info];
+        }];
+    });
+}
+- (void)acceptConnectionInBackgroundAndNotify { [self acceptConnectionInBackgroundAndNotifyForModes:nil]; }
 - (void)waitForDataInBackgroundAndNotify { [self waitForDataInBackgroundAndNotifyForModes:nil]; }
 @end
 

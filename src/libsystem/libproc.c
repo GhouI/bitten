@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -18,7 +19,7 @@ enum {
     PROC_PIDT_SHORTBSDINFO = 13, PROC_PIDFDVNODEPATHINFO = 2,
     PROX_FDTYPE_VNODE = 1, PROX_FDTYPE_SOCKET = 2, PROX_FDTYPE_KQUEUE = 5, PROX_FDTYPE_PIPE = 6,
     KERN_PROC = 14, KERN_PROCARGS = 38, KERN_PROCARGS2 = 49, KERN_PROC_ALL = 0, KERN_PROC_PID = 1,
-    D_MAXPATHLEN = 1024, D_MAXCOMLEN = 16,
+    D_MAXPATHLEN = 1024, D_MAXCOMLEN = 16, PROC_PIDPATHINFO_MAXSIZE = 4 * D_MAXPATHLEN,
 };
 
 struct d_proc_bsdinfo {
@@ -207,6 +208,62 @@ static int proc_link(int pid, const char *entry, char *buffer, size_t capacity) 
     if ((size_t)size == capacity) { errno = ENOMEM; return -1; }
     buffer[size] = 0;
     return size;
+}
+
+/* The Mac program that process `pid` runs, when this loader runs it: its real
+ * path, and where in the process's command line the program's own begins.
+ * Returns the path's length, or -1 for any other process. */
+struct mac_program { char path[PATH_MAX]; char *line; size_t size, own; const char *argv0; };
+static int mac_program(int pid, struct mac_program *m) {
+    char loader[PATH_MAX], exe[PATH_MAX], given[2 * PATH_MAX];
+    *m = (struct mac_program){.path = ""};
+    if (pid == getpid() && dx_argv) {
+        if (!realpath(dx_main_path(), m->path)) snprintf(m->path, sizeof m->path, "%s", dx_main_path());
+        return *m->path ? (int)strlen(m->path) : -1;
+    }
+    if (proc_link(getpid(), "exe", loader, sizeof loader) < 0 || proc_link(pid, "exe", exe, sizeof exe) < 0 || strcmp(loader, exe)) return -1;
+    FILE *f = proc_open(pid, "cmdline");
+    if (!f) return -1;
+    size_t capacity = 0, n = 0;
+    while (!feof(f) && !ferror(f)) {
+        if (n + 1 >= capacity) m->line = realloc(m->line, capacity = capacity ? capacity * 2 : 4096);
+        n += fread(m->line + n, 1, capacity - n - 1, f);
+    }
+    fclose(f);
+    m->line[n] = 0;
+    m->size = n;
+    char *end = m->line + n, *p = m->line + strlen(m->line) + 1;
+    /* the loader's own options (core.c) */
+    while (p < end && *p == '-') {
+        const bool last = !strcmp(p, "--"), name = !strcmp(p, "--argv0");
+        p += strlen(p) + 1;
+        if (last) break;
+        if (!name || p >= end) goto other;
+        m->argv0 = p;
+        p += strlen(p) + 1;
+    }
+    if (p >= end) goto other;
+    m->own = (size_t)(p - m->line);
+    int at = 0;
+    if (*p != '/' && (at = proc_link(pid, "cwd", given, PATH_MAX)) < 0) goto other;
+    snprintf(given + at, sizeof given - (size_t)at, "%s%s", at ? "/" : "", p);
+    if (!realpath(given, m->path)) snprintf(m->path, sizeof m->path, "%s", given);
+    return (int)strlen(m->path);
+other:
+    free(m->line);
+    m->line = NULL;
+    return -1;
+}
+static const char *last_part(const char *path) {
+    const char *slash = strrchr(path, '/');
+    return slash ? slash + 1 : path;
+}
+/* The kernel's name for a process, up to `capacity` bytes with the end. */
+static void proc_command(int pid, const char *comm, char *name, size_t capacity) {
+    struct mac_program m;
+    const bool mac = mac_program(pid, &m) > 0;
+    snprintf(name, capacity, "%s", mac ? last_part(m.path) : comm);
+    free(m.line);
 }
 
 static int proc_read_stat(int pid, struct proc_stat *s) {
@@ -408,7 +465,14 @@ static int d_proc_listchildpids(int ppid, void *buffer, int bytes) {
 DX_FN(proc_listchildpids);
 
 static int d_proc_pidpath(int pid, void *buffer, uint32_t bytes) {
-    int n = proc_link(pid, "exe", buffer, bytes);
+    if (!buffer || !bytes) return proc_error(EINVAL, 0);
+    if (bytes > PROC_PIDPATHINFO_MAXSIZE) return proc_error(EOVERFLOW, 0);
+    struct mac_program m;
+    int n = mac_program(pid, &m);
+    free(m.line);
+    if (n <= 0) n = proc_link(pid, "exe", buffer, bytes);
+    else if ((uint32_t)n >= bytes) return proc_error(ENOMEM, 0);
+    else memcpy(buffer, m.path, (size_t)n + 1);
     return n < 0 ? proc_error(errno, 0) : n;
 }
 DX_FN(proc_pidpath);
@@ -416,10 +480,12 @@ DX_FN(proc_pidpath);
 static int d_proc_name(int pid, void *buffer, uint32_t bytes) {
     struct proc_stat s;
     if (proc_read_stat(pid, &s)) return proc_error(errno, 0);
-    size_t n = strlen(s.comm);
+    char name[2 * D_MAXCOMLEN];
+    proc_command(pid, s.comm, name, sizeof name);
+    size_t n = strlen(name);
     if (!buffer || n >= bytes) return proc_error(ENOMEM, 0);
-    memcpy(buffer, s.comm, n + 1);
-    return n;
+    memcpy(buffer, name, n + 1);
+    return (int)n;
 }
 DX_FN(proc_name);
 
@@ -526,7 +592,7 @@ static int d_proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int b
             .pbsi_ruid = c.ruid, .pbsi_rgid = c.rgid, .pbsi_svuid = c.svuid, .pbsi_svgid = c.svgid,
         };
         if ((size_t)bytes < sizeof out) return proc_error(ENOMEM, 0);
-        memcpy(out.pbsi_comm, s.comm, sizeof out.pbsi_comm);
+        proc_command(pid, s.comm, out.pbsi_comm, sizeof out.pbsi_comm);
         memcpy(buffer, &out, sizeof out);
         return sizeof out;
     }
@@ -538,8 +604,8 @@ static int d_proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int b
         .e_tdev = proc_tty(s.tty), .e_tpgid = s.tpgid, .pbi_nice = s.nice,
     };
     if ((size_t)bytes < sizeof out) return proc_error(ENOMEM, 0);
-    memcpy(out.pbi_comm, s.comm, sizeof out.pbi_comm);
-    memcpy(out.pbi_name, s.comm, sizeof s.comm);
+    proc_command(pid, s.comm, out.pbi_comm, sizeof out.pbi_comm);
+    proc_command(pid, s.comm, out.pbi_name, sizeof out.pbi_name);
     int fdbytes = proc_fds(pid, NULL, 0);
     if (fdbytes >= 0) out.pbi_nfiles = (unsigned)fdbytes / sizeof(struct d_proc_fdinfo);
     proc_start_time(s.start, &out.pbi_start_tvsec, &out.pbi_start_tvusec);
@@ -673,7 +739,7 @@ static int fill_kinfo(int pid, struct d_kinfo_proc *out) {
     p->p_nice = s.nice;
     p->p_uticks = s.utime;
     p->p_sticks = s.stime;
-    memcpy(p->p_comm, s.comm, sizeof p->p_comm);
+    proc_command(pid, s.comm, p->p_comm, sizeof p->p_comm);
     uint64_t seconds = 0, micros = 0;
     proc_start_time(s.start, &seconds, &micros);
     p->p_un.start.tv_sec = seconds;
@@ -761,10 +827,11 @@ static int sysctl_proc_copy(void *out, size_t *size, const void *data, size_t ne
     return 0;
 }
 
-static int build_proc_args(struct proc_buffer *b, int pid, int with_argc) {
+static int append_proc_args(struct proc_buffer *b, int pid, int with_argc, struct mac_program *m) {
     char exe[PATH_MAX];
     const char *executable = pid == getpid() && dx_argv ? dx_main_path() : NULL;
     int32_t argc = 0;
+    if (!executable && mac_program(pid, m) > 0) executable = m->path;
     if (!executable) {
         if (proc_link(pid, "exe", exe, sizeof exe) < 0) return -1;
         executable = exe;
@@ -778,7 +845,14 @@ static int build_proc_args(struct proc_buffer *b, int pid, int with_argc) {
             if (proc_append(b, dx_argv[i], strlen(dx_argv[i]) + 1)) return -1;
     } else {
         size_t start = b->length;
-        if (proc_append_file(b, pid, "cmdline")) return -1;
+        if (m->line) {
+            const char *own = m->line + m->own;
+            if (m->argv0) {
+                if (proc_append(b, m->argv0, strlen(m->argv0) + 1)) return -1;
+                own += strlen(own) + 1;
+            }
+            if (proc_append(b, own, m->size - (size_t)(own - m->line))) return -1;
+        } else if (proc_append_file(b, pid, "cmdline")) return -1;
         if (b->length > start && b->data[b->length - 1] && proc_append(b, "", 1)) return -1;
         for (size_t i = start; i < b->length; i++) {
             if (b->data[i]) continue;
@@ -788,6 +862,13 @@ static int build_proc_args(struct proc_buffer *b, int pid, int with_argc) {
     }
     if (with_argc) memcpy(b->data, &argc, sizeof argc);
     return proc_append_file(b, pid, "environ");
+}
+static int build_proc_args(struct proc_buffer *b, int pid, int with_argc) {
+    struct mac_program m = {.path = ""};
+    const int result = append_proc_args(b, pid, with_argc, &m), error = errno;
+    free(m.line);
+    errno = error;
+    return result;
 }
 
 int dx_sysctl_proc(const int *mib, unsigned miblen, void *oldp, size_t *oldlenp) {

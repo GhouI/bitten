@@ -73,6 +73,9 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
 }
 
 @implementation NSArray (Foundation)
+/* As a set answers it. Undocumented, but macOS's arrays have it, and programs
+ * send it to a collection without knowing which kind they hold. */
+- (NSArray *)allObjects { return [self copy]; }
 + (instancetype)array { return [[self alloc] init]; }
 + (instancetype)arrayWithObject:(id)object { return [[self alloc] initWithObjects:&object count:1]; }
 + (instancetype)arrayWithObjects:(const id[])objects count:(NSUInteger)count {

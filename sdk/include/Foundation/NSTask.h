@@ -64,6 +64,8 @@ NS_SWIFT_NAME(FileHandle)
 - (void)readToEndOfFileInBackgroundAndNotify;
 - (void)waitForDataInBackgroundAndNotifyForModes:(nullable NSArray<NSRunLoopMode> *)modes;
 - (void)waitForDataInBackgroundAndNotify;
+- (void)acceptConnectionInBackgroundAndNotifyForModes:(nullable NSArray<NSRunLoopMode> *)modes;
+- (void)acceptConnectionInBackgroundAndNotify;
 @end
 
 NS_SWIFT_NAME(Pipe)
