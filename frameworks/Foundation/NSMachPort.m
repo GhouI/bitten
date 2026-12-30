@@ -22,7 +22,11 @@ int bootstrap_look_up(mach_name bp, const char *service, mach_name *name);
 int bootstrap_check_in(mach_name bp, const char *service, mach_name *name);
 int bootstrap_register(mach_name bp, const char *service, mach_name name);
 extern mach_name bootstrap_port;
-kern_return_t vm_deallocate(mach_name task, uintptr_t address, uintptr_t size);
+extern const struct dispatch_source_type_s _dispatch_source_type_mach_recv, _dispatch_source_type_mach_send;
+#define DISPATCH_SOURCE_TYPE_MACH_RECV (&_dispatch_source_type_mach_recv)
+#define DISPATCH_SOURCE_TYPE_MACH_SEND (&_dispatch_source_type_mach_send)
+enum { DISPATCH_MACH_SEND_DEAD = 1 };
+int vm_deallocate(mach_name task, uintptr_t address, uintptr_t size);
 
 enum { RIGHT_SEND = 0, RIGHT_RECEIVE = 1, TYPE_SEND = 1 << 16, TYPE_RECEIVE = 1 << 17, TYPE_SEND_ONCE = 1 << 18, TYPE_DEAD = 1 << 20 };
 enum { MOVE_SEND = 17, MOVE_SEND_ONCE = 18, COPY_SEND = 19, MAKE_SEND = 20 };

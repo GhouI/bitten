@@ -62,11 +62,11 @@ typedef NS_ENUM(NSInteger, NSPresentationIntentTableColumnAlignment) {
 typedef NS_ENUM(NSInteger, NSAttributedStringMarkdownParsingFailurePolicy) {
     NSAttributedStringMarkdownParsingFailureReturnError = 0,
     NSAttributedStringMarkdownParsingFailureReturnPartiallyParsedIfPossible = 1
-} NS_SWIFT_NAME(NSAttributedString.MarkdownParsingOptions.FailurePolicy);
+} NS_SWIFT_NAME(NSAttributedStringMarkdownParsingOptions.FailurePolicy);
 typedef NS_ENUM(NSInteger, NSAttributedStringMarkdownInterpretedSyntax) {
     NSAttributedStringMarkdownInterpretedSyntaxFull = 0, NSAttributedStringMarkdownInterpretedSyntaxInlineOnly = 1,
     NSAttributedStringMarkdownInterpretedSyntaxInlineOnlyPreservingWhitespace = 2
-} NS_SWIFT_NAME(NSAttributedString.MarkdownParsingOptions.InterpretedSyntax);
+} NS_SWIFT_NAME(NSAttributedStringMarkdownParsingOptions.InterpretedSyntax);
 NS_SWIFT_NAME(NSAttributedString.MarkdownParsingOptions)
 @interface NSAttributedStringMarkdownParsingOptions : NSObject <NSCopying>
 @property BOOL allowsExtendedAttributes;
