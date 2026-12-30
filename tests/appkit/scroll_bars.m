@@ -55,6 +55,15 @@ static int failures;
     return [NSString stringWithFormat:@"%@ %ld", c.identifier, (long)r];
 }
 @end
+/* One group, with 100 in it. */
+@interface Group : NSObject
+@end
+@implementation Group
+- (NSInteger)outlineView:(NSOutlineView *)o numberOfChildrenOfItem:(id)i { return !i ? 1 : [i isEqual:@"all"] ? 100 : 0; }
+- (id)outlineView:(NSOutlineView *)o child:(NSInteger)n ofItem:(id)i { return i ? @(n) : @"all"; }
+- (BOOL)outlineView:(NSOutlineView *)o isItemExpandable:(id)i { return [i isEqual:@"all"]; }
+- (id)outlineView:(NSOutlineView *)o objectValueForTableColumn:(NSTableColumn *)c byItem:(id)i { return i; }
+@end
 @interface Items : NSObject <NSCollectionViewDataSource>
 @property NSInteger count;
 @end
@@ -379,6 +388,27 @@ static void views(NSScrollerStyle style) {
     [w display];
     CHECK(at(s) == 0 && s.verticalScroller.knobProportion == 1);
     if (style == NSScrollerStyleLegacy) CHECK(!there(s.verticalScroller) && s.contentView.frame.size.width == 200);
+
+    /* An outline is longer when a group opens. */
+    NSOutlineView *outline = [[NSOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 200, 150)];
+    c = [[NSTableColumn alloc] initWithIdentifier:@"name"];
+    [outline addTableColumn:c];
+    outline.outlineTableColumn = c;
+    outline.headerView = nil;
+    Group *group = [Group new];
+    outline.dataSource = (id)group;
+    s = put(outline, NO, YES, style);
+    [outline reloadData];
+    [w display];
+    CHECK(s.verticalScroller.knobProportion == 1 && s.contentView.frame.size.width == 200);
+    [outline expandItem:@"all"];
+    [w display];
+    CHECK(there(s.verticalScroller) && s.verticalScroller.knobProportion < 0.2 && s.contentView.frame.size.width == 200 - t);
+    wheel(s, 0, -200);
+    CHECK(at(s) == 200 && in_step(s));
+    [outline collapseItem:@"all"];
+    [w display];
+    CHECK(at(s) == 0 && s.contentView.frame.size.width == 200);
 
     /* Text, which wraps at the width it gets. */
     NSTextView *text = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 150)];
