@@ -41,6 +41,7 @@ static NSMenu *submenu(NSMenu *menu, NSString *name) {
     case 's': [NSMenu setMenuBarVisible:YES]; break;
     case 'f': [self.window toggleFullScreen:nil]; break;
     case 'p': NSApp.presentationOptions = NSApplicationPresentationHideMenuBar; break;
+    case 'a': NSApp.presentationOptions = NSApplicationPresentationAutoHideMenuBar; break;
     case 'n': NSApp.presentationOptions = 0; break;
     case 'r': [NSApp.mainMenu itemAtIndex:1].hidden = YES; break;
     case 'm': self.insertWhileOpen = YES; break;

@@ -240,6 +240,7 @@ static void create(struct xwin *x, const struct window *w) {
     a.override_redirect = popup(w->level) || (w->flags & MENU_BAR);
     a.event_mask = ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | KeyPressMask |
                    KeyReleaseMask | StructureNotifyMask | FocusChangeMask;
+    if (w->flags & MENU_BAR) a.event_mask |= EnterWindowMask | LeaveWindowMask;
     unsigned int w_px = w->width ? w->width : 1, h_px = w->height ? w->height : 1;
     x->xw = pXCreateWindow(dpy, root, w->x, w->y, w_px, h_px, 0, argb ? 32 : DefaultDepth(dpy, DefaultScreen(dpy)),
                            InputOutput, argb ? visual32 : visual24,
@@ -666,6 +667,11 @@ static void handle(XEvent *ev) {
     case SelectionClear:
         if (ev->xselectionclear.selection == bar_owner) activation(false);
         return;
+    case EnterNotify:
+    case LeaveNotify:
+        if ((x->flags & MENU_BAR) && ev->xcrossing.mode == NotifyNormal)
+            display_push_event(&(struct bitten_display_event){.type = EV_BAR_EDGE, .button = ev->type == EnterNotify});
+        return;
     case Expose:
         if (ev->xexpose.count == 0) put(x);
         return;
@@ -730,6 +736,7 @@ static void handle(XEvent *ev) {
         e.type = EV_CLOSE;
         break;
     case ConfigureNotify: {
+        if (x->flags & (MENU_BAR | TRACKING_MENU)) return;
         if (ev->xconfigure.width != (int)x->width || ev->xconfigure.height != (int)x->height) {
             struct bitten_display_event r = e;
             r.type = EV_RESIZE;
@@ -737,7 +744,7 @@ static void handle(XEvent *ev) {
             r.height = ev->xconfigure.height;
             display_push_event(&r);
         }
-        if (popup(x->level) || (x->flags & MENU_BAR)) return;
+        if (popup(x->level)) return;
         int sx, sy;
         Window child;
         if (!pXTranslateCoordinates(dpy, x->xw, root, 0, 0, &sx, &sy, &child) || (sx == x->x && sy == x->y)) return;

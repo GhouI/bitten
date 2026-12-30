@@ -23,6 +23,7 @@
 @end
 
 static BNMenuBarWindow *bar;
+static BOOL pointerInside;
 
 BOOL bn_desktop_area(NSRect *area) {
     double r[4];
@@ -34,12 +35,22 @@ BOOL bn_desktop_area(NSRect *area) {
     return YES;
 }
 
-BOOL bn_menu_bar_visible(void) {
-    if (![NSMenu menuBarVisible] || (NSApp.presentationOptions & (NSApplicationPresentationHideMenuBar |
-        NSApplicationPresentationAutoHideMenuBar | NSApplicationPresentationFullScreen))) return NO;
+static BOOL available(void) {
+    if (![NSMenu menuBarVisible] || (NSApp.presentationOptions &
+        (NSApplicationPresentationHideMenuBar | NSApplicationPresentationFullScreen))) return NO;
     for (NSWindow *w in bn_all_windows)
         if (w.isVisible && (w.styleMask & NSWindowStyleMaskFullScreen)) return NO;
     return YES;
+}
+
+BOOL bn_menu_bar_visible(void) {
+    return available() && (!(NSApp.presentationOptions & NSApplicationPresentationAutoHideMenuBar) ||
+                           pointerInside || bn_tracking_bar());
+}
+
+void bn_menu_bar_enter(BOOL entered) {
+    pointerInside = entered;
+    if (NSApp.presentationOptions & NSApplicationPresentationAutoHideMenuBar) bn_menu_bar_changed();
 }
 
 void bn_menu_bar_changed(void) {
@@ -167,13 +178,15 @@ void bn_menu_bar_layout(NSArray<NSStatusItem *> *items) {
     CGFloat h = NSStatusBar.systemStatusBar.thickness;
     CGFloat width = 0;
     for (NSStatusItem *item in items) if (item.isVisible) width += statusWidth(item, h);
-    if ((menus ? !NSApp.isActive : !width) || !bn_menu_bar_visible() || !bn_desktop_area(&area) || NSHeight(area) <= h) {
+    if ((menus ? !NSApp.isActive : !width) || !available() || !bn_desktop_area(&area) || NSHeight(area) <= h) {
         if (bar.visible) {
             bn_close_bar_menu();
+            pointerInside = NO;
             [bar orderOut:nil];
         }
         return;
     }
+    if (!bn_menu_bar_visible()) h = 1;
     width = menus ? NSWidth(area) : MIN(width + 16, NSWidth(area));
     NSRect frame = NSMakeRect(NSMaxX(area) - width, NSMaxY(area) - h, width, h);
     if (!bar) {
@@ -183,9 +196,12 @@ void bn_menu_bar_layout(NSArray<NSStatusItem *> *items) {
         bar.title = @"Menu Bar";
         bar.contentView = [[BNMenuBarView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(frame), h)];
     }
-    if (bar.visible && bar.statusOnly == menus) [bar orderOut:nil];
+    if (bar.visible && bar.statusOnly == menus) {
+        bn_close_bar_menu();
+        [bar orderOut:nil];
+    }
     bar.statusOnly = !menus;
     if (!NSEqualRects(bar.frame, frame)) [bar setFrame:frame display:NO];
-    [(BNMenuBarView *)bar.contentView arrange:items showMenus:menus];
+    [(BNMenuBarView *)bar.contentView arrange:h > 1 ? items : @[] showMenus:menus && h > 1];
     if (!bar.visible) [bar orderFront:nil];
 }

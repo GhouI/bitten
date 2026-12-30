@@ -468,6 +468,7 @@ static void bn_dump_view_tree(NSView *v, int depth) {
     if (current_session != self) return;
     BNMenuSession *keep = self; /* current_session held the last reference */
     current_session = nil;
+    if (self.bar && (NSApp.presentationOptions & NSApplicationPresentationAutoHideMenuBar)) bn_menu_bar_changed();
     self.bar.selected = nil;
     self.bar.needsDisplay = YES;
     if (self.monitor) [NSEvent removeMonitor:self.monitor];
@@ -579,13 +580,14 @@ void bn_menu_changed(NSMenu *menu) {
     }
 }
 
-BOOL bn_menu_bar_event(NSEvent *event) {
+BOOL bn_tracking_bar(void) { return current_session.bar != nil; }
+
+BOOL bn_menu_bar_event(NSEvent *event, NSWindow *window) {
     BNMenuSession *s = current_session;
     BNMenuBarView *bar = s.bar;
     if (!bar) {
-        if (event.type != NSEventTypeLeftMouseDown && event.type != NSEventTypeRightMouseDown) return NO;
-        if (![event.window.contentView isKindOfClass:BNMenuBarView.class]) return NO;
-        [event.window sendEvent:event];
+        if (window.level != NSMainMenuWindowLevel || ![window.contentView isKindOfClass:BNMenuBarView.class]) return NO;
+        [window sendEvent:event];
         return YES;
     }
     NSEventType type = event.type;

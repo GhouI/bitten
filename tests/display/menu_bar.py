@@ -40,7 +40,7 @@ class MenuBar(unittest.TestCase):
                 if tuple(int(fields.get(k, -1)) for k in ("X", "Y", "WIDTH", "HEIGHT")) == geometry:
                     return
             time.sleep(.05)
-        self.fail(f"menu bar never reached {geometry}")
+        self.fail(f"menu bar never reached {geometry}: {self.x('getwindowgeometry', window) if window else 'not mapped'}")
 
     def expect(self, line):
         signal.alarm(6)
@@ -104,6 +104,18 @@ class MenuBar(unittest.TestCase):
             self.x("search", "--name", "^Probe$", "windowfocus", "key", show)
             self.expect("frame 12 20 600 275 25")
             self.bar((12, 40, 600, 25))
+
+    def test_auto_hide(self):
+        self.x("mousemove", 400, 160, "key", "a")
+        self.expect("frame 12 20 600 320 25")
+        self.bar((12, 20, 600, 1))
+        self.x("mousemove", 45, 20)
+        self.bar((12, 20, 600, 25))
+        self.x("mousemove", 45, 31, "click", 1, "mousemove", 55, 61)
+        self.expect("open App")
+        self.x("click", 1)
+        self.expect("choice App 1 Probe")
+        self.bar((12, 20, 600, 1))
 
 
 if __name__ == "__main__":

@@ -481,7 +481,12 @@ static NSString *bn_key_characters(unsigned short code) {
             continue;
         }
         if (e.type == 15) {
+            bn_close_bar_menu();
             bn_menu_bar_changed();
+            continue;
+        }
+        if (e.type == 16) {
+            bn_menu_bar_enter(e.button);
             continue;
         }
         NSWindow *window = nil;
@@ -591,7 +596,7 @@ static NSString *bn_key_characters(unsigned short code) {
             continue;
         }
         if (!event) continue;
-        if (bn_menu_bar_event(event)) continue;
+        if (bn_menu_bar_event(event, window)) continue;
         /* Inside a tracking loop (nextEventMatchingMask:...) events wait in
          * the queue for it rather than being sent. */
         if (bn_tracking) @synchronized(pending_events()) { [pending_events() addObject:event]; }
