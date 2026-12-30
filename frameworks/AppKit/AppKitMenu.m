@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <math.h>
 #import "AppKitAssociated.h"
+#import "AppKitMenuBar.h"
 
 @interface NSMenuItem (BittenOwner)
 - (void)_bn_setMenu:(NSMenu *)menu;
@@ -27,13 +28,19 @@ static const char k_delegate, k_min_width, k_font, k_selection_mode, k_view, k_s
 - (void)_bn_takeSubview:(NSMenuItem *)item {
     [item _bn_setMenu:self];
     [item.submenu _bn_setSupermenu:self];
+    if (self == NSApp.mainMenu) bn_menu_bar_changed();
 }
 - (void)_bn_release:(NSMenuItem *)item {
     if (item.menu == self) [item _bn_setMenu:nil];
     if (item.submenu.supermenu == self) [item.submenu _bn_setSupermenu:nil];
+    if (self == NSApp.mainMenu) bn_menu_bar_changed();
 }
 - (void)_bn_setSupermenu:(NSMenu *)menu { _supermenu = menu; }
 @synthesize title = _title;
+- (void)setTitle:(NSString *)title {
+    _title = [title copy];
+    if (_supermenu && _supermenu == NSApp.mainMenu) bn_menu_bar_changed();
+}
 - (instancetype)init { return [self initWithTitle:@""]; }
 - (instancetype)initWithTitle:(NSString *)title {
     if ((self = [super init])) {
@@ -206,7 +213,7 @@ static BOOL bn_item_valid(NSMenuItem *item) {
 - (void)setFont:(NSFont *)f { set_assoc(self, &k_font, f); }
 - (NSMenuSelectionMode)selectionMode { return [assoc(self, &k_selection_mode) integerValue]; }
 - (void)setSelectionMode:(NSMenuSelectionMode)m { set_assoc(self, &k_selection_mode, @(m)); }
-- (CGFloat)menuBarHeight { return self == [NSApp mainMenu] ? 24 : 0; }
+- (CGFloat)menuBarHeight { return self == NSApp.mainMenu && bn_menu_bar_visible() ? NSStatusBar.systemStatusBar.thickness : 0; }
 - (NSSize)size {
     CGFloat w = self.minimumWidth, h = 8;
     NSDictionary *attrs = @{NSFontAttributeName : self.font};
@@ -256,7 +263,8 @@ static BOOL bn_item_valid(NSMenuItem *item) {
 - (void)submenuAction:(id)sender {}
 static BOOL bar_visible = YES;
 + (BOOL)menuBarVisible { return bar_visible; }
-+ (void)setMenuBarVisible:(BOOL)visible { bar_visible = visible; }
++ (BOOL)isMenuBarVisible { return bn_menu_bar_visible(); }
++ (void)setMenuBarVisible:(BOOL)visible { bar_visible = visible; bn_menu_bar_changed(); }
 - (NSInteger)_bn_indexWhere:(BOOL (^)(NSMenuItem *))matches {
     NSArray<NSMenuItem *> *items = self.itemArray;
     for (NSUInteger i = 0; i < items.count; i++)
@@ -270,7 +278,9 @@ static BOOL bar_visible = YES;
 - (NSInteger)indexOfItemWithTarget:(id)target andAction:(SEL)action {
     return [self _bn_indexWhere:^BOOL(NSMenuItem *i) { return i.target == target && (!action || i.action == action); }];
 }
-- (void)itemChanged:(NSMenuItem *)item {}
+- (void)itemChanged:(NSMenuItem *)item {
+    if (self == NSApp.mainMenu) bn_menu_bar_changed();
+}
 - (NSMenuItem *)highlightedItem {
     for (NSMenuItem *i in self.itemArray)
         if (i.isHighlighted) return i;
@@ -398,11 +408,13 @@ ASSOC_NUMBER(NSUserInterfaceLayoutDirection, userInterfaceLayoutDirection, setUs
     return self;
 }
 - (NSMenu *)menu { return _menu; }
+- (void)setTitle:(NSString *)title { _title = [title copy]; [_menu itemChanged:self]; }
 - (void)_bn_setMenu:(NSMenu *)menu { _menu = menu; }
 - (void)setSubmenu:(NSMenu *)submenu {
     if (_submenu.supermenu == _menu) [_submenu _bn_setSupermenu:nil];
     _submenu = submenu;
     if (_menu) [submenu _bn_setSupermenu:_menu];
+    [_menu itemChanged:self];
 }
 - (NSEventModifierFlags)keyEquivalentModifierMask { return _mask; }
 - (void)setKeyEquivalentModifierMask:(NSEventModifierFlags)m { _mask = m; }
@@ -411,7 +423,7 @@ ASSOC_NUMBER(NSUserInterfaceLayoutDirection, userInterfaceLayoutDirection, setUs
 - (NSInteger)state { return _state; }
 - (void)setState:(NSInteger)s { _state = s; }
 - (BOOL)isHidden { return _hidden; }
-- (void)setHidden:(BOOL)h { _hidden = h; }
+- (void)setHidden:(BOOL)h { _hidden = h; [_menu itemChanged:self]; }
 - (BOOL)isAlternate { return _alternate; }
 - (void)setAlternate:(BOOL)a { _alternate = a; }
 - (NSImage *)image { return _image; }
@@ -421,7 +433,7 @@ ASSOC_NUMBER(NSUserInterfaceLayoutDirection, userInterfaceLayoutDirection, setUs
 - (NSString *)toolTip { return _toolTip; }
 - (void)setToolTip:(NSString *)t { _toolTip = [t copy]; }
 - (BOOL)isEnabled { return !_disabled; }
-- (void)setEnabled:(BOOL)e { _disabled = !e; }
+- (void)setEnabled:(BOOL)e { _disabled = !e; [_menu itemChanged:self]; }
 - (NSView *)view { return assoc(self, &k_view); }
 - (void)setView:(NSView *)v { set_assoc(self, &k_view, v); }
 - (NSString *)subtitle { return assoc(self, &k_subtitle); }

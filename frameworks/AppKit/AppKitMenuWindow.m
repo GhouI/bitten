@@ -12,6 +12,8 @@
 
 #import <AppKit/AppKit.h>
 #import "AppKitItemsPrivate.h"
+#import "AppKitMenuBar.h"
+#import "AppKitInternal.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <math.h>
@@ -32,6 +34,8 @@ static const CGFloat kRowHeight = 22, kSeparatorHeight = 10, kInset = 5;
 @property (strong) NSMutableArray<NSWindow *> *windows;
 @property (strong) id monitor;
 @property (strong) NSMenu *root;
+@property (strong) BNMenuBarView *bar;
+@property (weak) NSWindow *keyboardWindow;
 @property BOOL labelled; /* the root's first item is a button's label, and not shown */
 @property (copy) void (^chosen)(NSMenuItem *item);
 - (void)closeChosen:(NSMenuItem *)item;
@@ -45,6 +49,7 @@ static BNMenuSession *current_session;
 @end
 @implementation BNMenuWindow
 - (BOOL)canBecomeKeyWindow { return YES; }
+- (uint32_t)_bn_styleFlags { return [super _bn_styleFlags] | (current_session.bar ? 4096 : 0); }
 /* Menus are a material over what is behind them: the display blurs it. */
 - (BOOL)_bn_hasBehindWindowMaterial { return YES; }
 @end
@@ -99,6 +104,7 @@ static NSString *key_label(NSMenuItem *item) {
 
 @interface BNMenuView : NSView
 @property NSInteger highlighted;
+@property CGFloat offset, extent;
 @end
 
 /* The items a menu shows: not hidden ones, and no separator at either end
@@ -198,7 +204,7 @@ static void bn_dump_view_tree(NSView *v, int depth) {
 - (NSArray<NSValue *> *)rows {
     NSMutableArray *rows = [NSMutableArray array];
     NSFont *font = self.menu.font ?: [NSFont menuFontOfSize:0];
-    CGFloat y = kInset;
+    CGFloat y = kInset - self.offset;
     for (NSMenuItem *i in self.visibleItems) {
         CGFloat h = menu_row_height(i, font);
         [rows addObject:[NSValue valueWithRect:NSMakeRect(kInset, y, self.bounds.size.width - 2 * kInset, h)]];
@@ -236,6 +242,7 @@ static void bn_dump_view_tree(NSView *v, int depth) {
     for (NSUInteger k = 0; k < items.count; k++) {
         NSMenuItem *i = items[k];
         NSRect r = [rows[k] rectValue];
+        if (!NSIntersectsRect(r, b)) continue;
         if (i.isSeparatorItem) {
             [[NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.14 : 0.12] setFill];
             NSRectFill(NSMakeRect(r.origin.x + 6, NSMidY(r) - 0.5, r.size.width - 12, 1));
@@ -270,14 +277,35 @@ static void bn_dump_view_tree(NSView *v, int depth) {
         }
         bn_menu_badge_draw(i, badgeRight, r, color);
     }
+    if (self.extent > NSHeight(b)) {
+        CGFloat h = NSHeight(b) - 12;
+        CGFloat y = h * self.offset / self.extent;
+        [[NSColor colorWithWhite:0.5 alpha:0.65] setFill];
+        NSRectFill(NSMakeRect(NSWidth(b) - 5, 6 + y, 3, h * NSHeight(b) / self.extent));
+    }
 }
+- (void)scrollBy:(CGFloat)delta {
+    CGFloat next = MAX(0, MIN(self.offset + delta, self.extent - NSHeight(self.bounds)));
+    if (next == self.offset) return;
+    self.offset = next;
+    self.needsDisplay = YES;
+    NSArray *rows = self.rows, *items = self.visibleItems;
+    for (NSUInteger i = 0; i < items.count; i++) {
+        NSMenuItem *item = items[i];
+        if (item.view) item.view.frame = [rows[i] rectValue];
+    }
+    [current_session closeAfter:self.window];
+    self.highlighted = -1;
+}
+- (void)scrollWheel:(NSEvent *)event { [self scrollBy:-event.scrollingDeltaY]; }
 - (void)highlight:(NSInteger)row {
     if (row == self.highlighted) return;
     self.highlighted = row;
     self.needsDisplay = YES;
     [current_session closeAfter:self.window];
     NSArray *items = self.visibleItems;
-    if (row >= 0 && row < (NSInteger)items.count && [items[(NSUInteger)row] submenu] && [self selectable:row])
+    if (row >= 0 && row < (NSInteger)items.count && [items[(NSUInteger)row] submenu] && [self selectable:row] &&
+        !current_session.keyboardWindow)
         [current_session openSubmenuOf:items[(NSUInteger)row] from:self row:[self.rows[(NSUInteger)row] rectValue]];
 }
 - (void)updateTrackingAreas {
@@ -318,7 +346,12 @@ static void bn_dump_view_tree(NSView *v, int depth) {
             row = row < 0 ? (step > 0 ? 0 : n - 1) : (row + step + n) % n;
             if ([self selectable:row]) break;
         }
-        [self highlight:[self selectable:row] ? row : -1];
+        if ([self selectable:row]) {
+            NSRect r = [self.rows[row] rectValue];
+            if (NSMinY(r) < kInset) [self scrollBy:NSMinY(r) - kInset];
+            else if (NSMaxY(r) > NSHeight(self.bounds) - kInset) [self scrollBy:NSMaxY(r) - NSHeight(self.bounds) + kInset];
+            [self highlight:row];
+        }
     } else if (k == '\r' || k == 3 || k == ' ') {
         [self choose:self.highlighted];
     } else if (k == 0x1b) {
@@ -326,19 +359,25 @@ static void bn_dump_view_tree(NSView *v, int depth) {
     } else if (k == NSLeftArrowFunctionKey) {
         NSWindow *w = self.window;
         if (current_session.windows.count > 1 && current_session.windows.lastObject == w) {
-            [current_session.windows removeLastObject];
-            [w orderOut:nil];
-            [current_session.windows.lastObject makeKeyAndOrderFront:nil];
-        }
+            NSWindow *parent = current_session.windows[current_session.windows.count - 2];
+            [current_session closeAfter:parent];
+            if (current_session.bar) current_session.keyboardWindow = parent;
+            else [parent makeKeyAndOrderFront:nil];
+        } else [current_session.bar moveBy:-1];
     } else if (k == NSRightArrowFunctionKey) {
+        if (current_session.bar && self.window == current_session.windows.lastObject && [self selectable:self.highlighted]) {
+            NSMenuItem *item = self.visibleItems[self.highlighted];
+            if (item.submenu) [current_session openSubmenuOf:item from:self row:[self.rows[self.highlighted] rectValue]];
+        }
         NSArray *windows = current_session.windows;
         NSUInteger i = [windows indexOfObjectIdenticalTo:self.window];
         if (i != NSNotFound && i + 1 < windows.count) {
             BNMenuView *sub = (BNMenuView *)[windows[i + 1] contentView];
-            [windows[i + 1] makeKeyAndOrderFront:nil];
+            if (current_session.bar) current_session.keyboardWindow = windows[i + 1];
+            else [windows[i + 1] makeKeyAndOrderFront:nil];
             for (NSInteger r = 0; r < (NSInteger)sub.visibleItems.count; r++)
                 if ([sub selectable:r]) { [sub highlight:r]; break; }
-        }
+        } else [current_session.bar moveBy:1];
     }
 }
 @end
@@ -353,6 +392,9 @@ static void bn_dump_view_tree(NSView *v, int depth) {
     [menu update];
     NSSize size = [BNMenuView sizeForMenu:menu];
     NSRect screen = [NSScreen mainScreen].visibleFrame;
+    CGFloat extent = size.height;
+    size.height = MIN(size.height, screen.size.height);
+    size.width = MIN(size.width, screen.size.width);
     NSRect f = NSMakeRect(topLeft.x, topLeft.y - size.height, size.width, size.height);
     if (NSMaxX(f) > NSMaxX(screen)) f.origin.x = NSMaxX(screen) - f.size.width;
     if (f.origin.x < screen.origin.x) f.origin.x = screen.origin.x;
@@ -366,6 +408,7 @@ static void bn_dump_view_tree(NSView *v, int depth) {
     w.releasedWhenClosed = NO;
     BNMenuView *v = [[BNMenuView alloc] initWithFrame:NSMakeRect(0, 0, f.size.width, f.size.height)];
     v.menu = menu;
+    v.extent = extent;
     v.highlighted = -1;
     NSArray<NSMenuItem *> *shown = v.visibleItems;
     NSArray<NSValue *> *rows = v.rows;
@@ -385,6 +428,8 @@ static void bn_dump_view_tree(NSView *v, int depth) {
     NSRect inWindow = [view convertRect:row toView:nil];
     NSRect onScreen = [view.window convertRectToScreen:inWindow];
     NSWindow *w = [self windowFor:item.submenu topLeft:NSMakePoint(NSMaxX(onScreen) + 2, NSMaxY(onScreen) + kInset)];
+    if (NSMinX(w.frame) < NSMaxX(onScreen) && NSMinX(onScreen) - NSWidth(w.frame) >= NSMinX(NSScreen.mainScreen.visibleFrame))
+        [w setFrameOrigin:NSMakePoint(NSMinX(onScreen) - NSWidth(w.frame) - 2, NSMinY(w.frame))];
     [self.windows addObject:w];
     [w orderFront:nil];
 }
@@ -396,7 +441,7 @@ static void bn_dump_view_tree(NSView *v, int depth) {
         NSWindow *w = self.windows.lastObject;
         [self.windows removeLastObject];
         [self tellClosed:w];
-        [w orderOut:nil];
+        [w close];
     }
 }
 - (void)tellClosed:(NSWindow *)w {
@@ -410,11 +455,13 @@ static void bn_dump_view_tree(NSView *v, int depth) {
     if (current_session != self) return;
     BNMenuSession *keep = self; /* current_session held the last reference */
     current_session = nil;
+    self.bar.selected = nil;
+    self.bar.needsDisplay = YES;
     if (self.monitor) [NSEvent removeMonitor:self.monitor];
     self.monitor = nil;
     for (NSWindow *w in [self.windows reverseObjectEnumerator]) {
         [self tellClosed:w];
-        [w orderOut:nil];
+        [w close];
     }
     [self.windows removeAllObjects];
     if (!item) return;
@@ -431,6 +478,18 @@ static void bn_dump_view_tree(NSView *v, int depth) {
 @end
 
 @implementation NSMenu (BittenMenuWindow)
+- (void)_bn_openFromBar:(BNMenuBarView *)bar at:(NSPoint)point {
+    [current_session closeChosen:nil];
+    BNMenuSession *s = [BNMenuSession new];
+    s.windows = [NSMutableArray array];
+    s.root = self;
+    s.bar = bar;
+    current_session = s;
+    NSWindow *w = [s windowFor:self topLeft:[bar.window convertPointToScreen:point]];
+    if (s != current_session) { [w close]; return; }
+    [s.windows addObject:w];
+    [w orderFront:nil];
+}
 /* Shows the menu with `item` (or its top) at `location` in `view` (or on
  * the screen when there is no view). */
 - (BOOL)popUpMenuPositioningItem:(NSMenuItem *)item atLocation:(NSPoint)location inView:(NSView *)view {
@@ -485,6 +544,50 @@ static void bn_dump_view_tree(NSView *v, int depth) {
 - (void)cancelTracking { [current_session closeChosen:nil]; }
 - (void)cancelTrackingWithoutAnimation { [current_session closeChosen:nil]; }
 @end
+
+BOOL bn_menu_bar_event(NSEvent *event) {
+    BNMenuSession *s = current_session;
+    BNMenuBarView *bar = s.bar;
+    NSWindow *target = event.window;
+    if (!bar) {
+        if (![target.contentView isKindOfClass:BNMenuBarView.class]) return NO;
+        [target sendEvent:event];
+        return YES;
+    }
+    NSEventType type = event.type;
+    if (type == NSEventTypeKeyDown) {
+        if (event.modifierFlags & NSEventModifierFlagCommand) {
+            [s closeChosen:nil];
+            return NO;
+        }
+        if (!s.keyboardWindow) s.keyboardWindow = s.windows.lastObject;
+        [s.keyboardWindow.contentView keyDown:event];
+        return YES;
+    }
+    BOOL down = type == NSEventTypeLeftMouseDown || type == NSEventTypeRightMouseDown;
+    BOOL up = type == NSEventTypeLeftMouseUp || type == NSEventTypeRightMouseUp;
+    BOOL moved = type == NSEventTypeMouseMoved || type == NSEventTypeLeftMouseDragged || type == NSEventTypeRightMouseDragged;
+    if (!down && !up && !moved && type != NSEventTypeScrollWheel) return NO;
+    s.keyboardWindow = nil;
+    NSPoint p = [target convertPointToScreen:event.locationInWindow];
+    if (NSPointInRect(p, bar.window.frame)) {
+        if (down || moved) [bar track:[bar.window convertPointFromScreen:p] clicked:down];
+        return YES;
+    }
+    for (NSWindow *w in s.windows.reverseObjectEnumerator) {
+        if (!NSPointInRect(p, w.frame)) continue;
+        BNMenuView *v = (BNMenuView *)w.contentView;
+        NSPoint loc = [v convertPoint:[w convertPointFromScreen:p] fromView:nil];
+        if (type == NSEventTypeScrollWheel) [v scrollWheel:event];
+        NSInteger row = [v rowAt:loc];
+        if (row >= 0 && [v.visibleItems[row] view] && target == w) return NO;
+        [v highlight:[v selectable:row] ? row : -1];
+        if (up) [v choose:row];
+        return YES;
+    }
+    if (down || up) [s closeChosen:nil];
+    return YES;
+}
 
 /* A right click shows the view's context menu (menuForEvent:), as NSView
  * does; without one it goes up the responder chain. */

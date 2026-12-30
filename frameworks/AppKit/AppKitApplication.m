@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #import "AppKitInternal.h"
+#import "AppKitMenuBar.h"
 
 NSString *const NSApplicationLaunchUserNotificationKey = @"NSApplicationLaunchUserNotificationKey";
 
@@ -170,7 +171,10 @@ static NSMutableArray *modal_stack;
 - (BOOL)_isRunningAppModal { return modal_running; }
 - (NSWindow *)modalWindow { return modal_running ? modal_window : nil; }
 - (NSApplicationPresentationOptions)presentationOptions { return [props(self)[@"presentation"] unsignedIntegerValue]; }
-- (void)setPresentationOptions:(NSApplicationPresentationOptions)o { props(self)[@"presentation"] = @(o); }
+- (void)setPresentationOptions:(NSApplicationPresentationOptions)o {
+    props(self)[@"presentation"] = @(o);
+    bn_menu_bar_changed();
+}
 - (NSApplicationPresentationOptions)currentSystemPresentationOptions { return self.presentationOptions; }
 /* Whether any window can be seen. A change is announced on a later turn, as
  * the window server does: windows shown and hidden together are one. */
@@ -388,7 +392,7 @@ static NSMutableArray *modal_stack;
     return nil;
 }
 - (NSMenu *)mainMenu { return _mainMenu; }
-- (void)setMainMenu:(NSMenu *)m { _mainMenu = m; }
+- (void)setMainMenu:(NSMenu *)m { _mainMenu = m; bn_menu_bar_changed(); }
 /* NSApplication's NSResponder menu is the application's main menu, not a
  * separate contextual menu. Forward through the public accessors. */
 - (NSMenu *)menu { return self.mainMenu; }
@@ -412,6 +416,7 @@ static NSMutableArray *modal_stack;
 - (void)activate {
     if (_active) return;
     _active = YES;
+    bn_menu_bar_changed();
     /* The window server announces it, on a later turn: an app that is still
      * building itself when it asks must not hear of it yet. */
     dispatch_async(dispatch_get_main_queue(), ^{ [self _bn_announceActivation]; });
@@ -419,6 +424,7 @@ static NSMutableArray *modal_stack;
 - (void)deactivate {
     if (!_active) return;
     _active = NO;
+    bn_menu_bar_changed();
     dispatch_async(dispatch_get_main_queue(), ^{ [self _bn_announceActivation]; });
 }
 /* What was asked for last counts: a change taken back is not announced. */

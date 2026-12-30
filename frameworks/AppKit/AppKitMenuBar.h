@@ -1,0 +1,20 @@
+#import <AppKit/AppKit.h>
+
+int bitten_display_workarea(double *rect);
+BOOL bn_desktop_area(NSRect *area);
+void bn_menu_bar_changed(void);
+void bn_menu_bar_layout(NSArray<NSStatusItem *> *items);
+BOOL bn_menu_bar_event(NSEvent *event);
+BOOL bn_menu_bar_visible(void);
+
+@interface NSMenu (BittenBar)
++ (BOOL)menuBarVisible;
+- (void)itemChanged:(NSMenuItem *)item;
+- (void)_bn_openFromBar:(NSView *)bar at:(NSPoint)point;
+@end
+
+@interface BNMenuBarView : NSView
+@property (strong) NSMenuItem *selected;
+- (void)moveBy:(NSInteger)step;
+- (void)track:(NSPoint)point clicked:(BOOL)clicked;
+@end
