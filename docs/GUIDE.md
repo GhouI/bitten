@@ -1,12 +1,7 @@
-<p align="center">
-  <img src="docs/images/header.jpg" alt="bitten: run macOS apps on Linux without a virtual machine. Experimental compatibility layer, open source." width="100%">
-</p>
+# bitten guide
 
-Run macOS programs from a `.dmg` inside an ordinary Docker container on Linux.
-
-No virtual machine, no macOS installation and no borrowed compatibility
-layer: bitten is its own Mach-O loader and its own implementation of the
-macOS system interfaces, written from scratch on top of Linux.
+How to run bitten, what works and how to test it. The [README](../README.md) is
+the short introduction. Commands here are run from the root of the repository.
 
 ```
 docker build -t bitten .
@@ -14,12 +9,12 @@ docker run --rm -it -v /path/to/App.dmg:/dmg/app.dmg:ro bitten
 ```
 
 That prints what is inside the image and how much of what each program needs
-is implemented. You bring the `.dmg`; nothing from Apple or from any app is
-in this repository or in the image.
+is implemented. You bring the `.dmg`; bitten does not include macOS, Apple's SDK
+or any app.
 
 ## Progress
 
-![Share of the macOS libraries implemented](docs/progress/coverage.svg)
+![Share of the macOS libraries implemented](progress/coverage.svg)
 
 bitten is one layer for every program, not a port of particular ones: a
 Mac program is loaded unmodified and finds the macOS libraries it expects.
@@ -66,7 +61,7 @@ How to read it:
   when, and if, it is called.
 
 `tools/library-coverage.py` measures it (see [Tests](#tests));
-[docs/progress/coverage.csv](docs/progress/coverage.csv) has each library
+[progress/coverage.csv](progress/coverage.csv) has each library
 on its own.
 
 ### What is left
@@ -110,10 +105,9 @@ on its own.
 | AppKit | Partial but large: windows, views, controls, text, menus, toolbars, popovers, alerts, open/save panels, split views, drag and drop, Auto Layout (a Cassowary solver), stack views, layers |
 | SwiftUI | Partial: views, modifiers, state, environment, navigation, tables, charts; drawn through AppKit |
 | CoreGraphics, CoreText, ImageIO | Runs for drawing, paths, gradients, text layout with real font files, PNG and JPEG |
-| Windows on screen | A browser page served by `mrun` (default http://localhost:7681), or X11 windows; both accept mouse and keyboard input |
-| OpenGL | Runs up to 4.1, with CGL, GLU and `NSOpenGLView`, on the Linux machine's own OpenGL (needs `libEGL.so.1`, from Mesa or a GPU driver) |
+| Windows on screen | A browser page served by `mrun` (default http://localhost:7681), or X11 windows; both accept mouse and keyboard input and draw the Mac menu bar. On the page, Command is the Super or Windows key |
+| OpenGL | Runs legacy and core contexts up to 4.1, with CGL, GLU and `NSOpenGLView`, through EGL on the Linux machine's own OpenGL (needs `libEGL.so.1`, from Mesa or a GPU driver); each finished frame is copied into the window |
 | Metal | Runs: shaders from compiled libraries and from source, render and compute passes, textures, drawables. Drawn by the host's Vulkan driver where a graphics card can (Vulkan 1.3; not yet tried on a real one), else on the processor, which has no compressed textures or smoothed multisampling. `BITTEN_METAL=software` keeps it on the processor. No tessellation, ray tracing or mesh shaders |
-| OpenGL | Runs on the host's driver through EGL (the GPU where there is one), legacy and core contexts up to 4.1; each finished frame is copied into the window |
 | Asset catalogs | AppKit and SwiftUI read named bitmap images from `Assets.car` (the main bundle's and package resource bundles'), including packed atlases and banded deepmap2 bitmaps. Vector renditions are not drawn |
 | Saved passwords (keychain) | Runs, by SecItem and the older SecKeychain calls: encrypted with a key that the desktop's Secret Service keeps, or **not encrypted** where there is none, as in the container (see [Saved passwords](#saved-passwords)) |
 | launchd | Emulated: `launchctl` bootstrap/bootout/kickstart/print/list work against a job table |
@@ -131,6 +125,9 @@ full runs (2026-12-29) all 30 opened a usable window or gave the right output,
 and 24 of the 25 with windows took a step past the first one (Signal waits for a
 phone); in one of the two muCommander stopped at its splash window.
 They are test cases: bitten has no code that asks which program is running.
+They are also the programs it was built against, so they say little about a new
+one: in the last test of 20 popular apps that bitten had never seen (December
+2026), 2 did their main job first try.
 
 "Opens" is not "every feature works". Known gaps: sign-in pages and plug-ins
 that need JavaScript, printing (never tried on a real printer), and some
@@ -176,7 +173,7 @@ docker run --rm -it -e DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix \
   -v /path/App.dmg:/dmg/app.dmg:ro bitten run
 ```
 
-With Compose, from this directory:
+With Compose:
 
 ```
 DMG=/path/App.dmg docker compose run --rm app            # info
@@ -187,7 +184,7 @@ The container needs no extra privileges. It uses `prctl` for syscall user
 dispatch (Linux 5.11 or newer) and `arch_prctl`, both allowed by Docker's
 default seccomp profile.
 
-Without Docker:
+### Running without Docker
 
 ```
 make                      # builds build/mrun and the frameworks (gcc, make, clang, lld, swiftc)
@@ -265,7 +262,7 @@ kqueue on epoll, and raw Darwin system calls caught with syscall user
 dispatch. A program that asks for something bitten lacks is told exactly
 which symbol.
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains each piece.
+[ARCHITECTURE.md](ARCHITECTURE.md) explains each piece.
 
 ## Repository layout
 
@@ -285,7 +282,7 @@ tools/           dmgx (.dmg extractor), code generators, the progress chart
 docker/          container entrypoint and macOS-style login
 examples/mac-terminal/    Compose file and terminal viewer for the target app
 tests/           Mach-O tests: c, objc, foundation, appkit, swift, swiftlib, go, media, ...
-docs/            architecture, roadmap, disk-image format, library coverage
+docs/            this guide, architecture, roadmap, disk-image format, library coverage
 ```
 
 ## Tests
@@ -314,7 +311,7 @@ the failures by cause. A crash counts also when the program's own crash reporter
 keeps its windows up. `tools/dmg-compat VLC` runs one app;
 `tools/dmg-compat --help` describes the queue format.
 
-`tools/library-coverage.py --out docs/progress --readme README.md` measures the
+`tools/library-coverage.py --out docs/progress --guide docs/GUIDE.md` measures the
 libraries again and rewrites the chart and table above, from the same images
 (about 3 GB to download, 10 GB on disk). `--missing` lists what is not there,
 most wanted first, and `--verify` compares the count with what the loader binds.
@@ -346,16 +343,17 @@ linker.
 
 ## Documentation
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): design of the loader and the layer
-- [docs/ROADMAP.md](docs/ROADMAP.md): the layers still to build, in order
-- [docs/DMG-FORMAT.md](docs/DMG-FORMAT.md): disk-image support
+- [ARCHITECTURE.md](ARCHITECTURE.md): design of the loader and the layer
+- [ROADMAP.md](ROADMAP.md): the layers still to build, in order
+- [DMG-FORMAT.md](DMG-FORMAT.md): disk-image support
 
 ## License
 
-MIT, see [LICENSE](LICENSE). bitten contains no Apple code. Format and
-interface knowledge comes from public documentation and from observing
-programs run. In a few places published open-source material was read as a
-reference for behaviour, not copied: Apple's open-source libproc wrapper for
+MIT, see [LICENSE](../LICENSE). Some files carry notices of their own:
+`tools/dmgx` keeps Apple's notice for the decoder that follows Apple's
+open-source LZFSE reference. bitten does not include macOS, Apple's SDK or any
+app. Format and interface knowledge comes from public documentation and from
+observing programs run. In a few places published open-source material was read
+as a reference for behaviour: Apple's open-source libproc wrapper for
 return-value conventions, the LZFSE reference implementation, and the HFS+
-technical note and decmpfs layouts cited in
-[docs/DMG-FORMAT.md](docs/DMG-FORMAT.md).
+technical note and decmpfs layouts cited in [DMG-FORMAT.md](DMG-FORMAT.md).

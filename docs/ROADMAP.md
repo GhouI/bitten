@@ -10,7 +10,7 @@ One layer that any macOS program is loaded into, not compatibility written
 program by program. Fix what macOS does, never what one program needs: no
 checks of a program's name, and no answers chosen to steer one. The programs
 in `tests/compat/queue.json` are test cases, and progress is counted per
-library ([README](../README.md#progress), `tools/library-coverage.py`).
+library ([GUIDE](GUIDE.md#progress), `tools/library-coverage.py`).
 
 ## Next large piece: Metal on the graphics card
 
