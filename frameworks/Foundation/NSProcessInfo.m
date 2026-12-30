@@ -3,6 +3,17 @@
 
 int sysctlbyname(const char *, void *, size_t *, void *, size_t);
 
+/* The arguments the program was started with: it may take its own array apart
+ * after this. */
+static char **started_with;
+__attribute__((constructor)) static void keep_arguments(void) {
+    int argc = *_NSGetArgc(), n = 0;
+    char **argv = *_NSGetArgv(), **kept = calloc((size_t)argc + 1, sizeof *kept);
+    for (int i = 0; kept && argv && i < argc; i++)
+        if (argv[i]) kept[n++] = strdup(argv[i]);
+    started_with = kept;
+}
+
 @implementation NSProcessInfo {
     NSString *_processName;
 }
@@ -14,10 +25,8 @@ int sysctlbyname(const char *, void *, size_t *, void *, size_t);
     return shared;
 }
 - (NSArray<NSString *> *)arguments {
-    int argc = *_NSGetArgc();
-    char **argv = *_NSGetArgv();
     NSMutableArray *args = [NSMutableArray array];
-    for (int i = 0; i < argc; i++) [args addObject:[NSString stringWithUTF8String:argv[i]] ?: @""];
+    for (char **a = started_with; a && *a; a++) [args addObject:[NSString stringWithUTF8String:*a] ?: @""];
     return args;
 }
 - (NSDictionary<NSString *, NSString *> *)environment {

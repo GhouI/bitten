@@ -13,6 +13,7 @@
 @end
 
 CGContextRef bn_visible_ctx;
+BOOL bn_marking_layer; /* a view that is being drawn marks its own layer */
 CGRect bn_visible;
 
 /* What a view's backing layer adds to the view's drawing: its background,
@@ -209,7 +210,9 @@ static void profile_add(id view, double ms) {
         if (displaysLayer) {
             /* Marked first: a layer may pass this on to the sublayer that
              * holds its contents, which is displayed when it is painted. */
+            bn_marking_layer = YES;
             [self.layer setNeedsDisplay];
+            bn_marking_layer = NO;
             [self.layer displayIfNeeded];
         } else {
             [self updateLayer];

@@ -159,6 +159,15 @@ static const char kDrawingKey; /* on a window: it is drawing */
     }
     if (self.window && !objc_getAssociatedObject(self.window, &kDrawingKey)) [self _bn_invalidateOwnArea];
 }
+extern BOOL bn_marking_layer;
+/* A layer among this view's was asked to display itself: its own, which it
+ * then updates or draws again, or one inside that. */
+- (void)_bn_layerNeedsDisplay:(BOOL)own {
+    if (bn_marking_layer) return;
+    if (!own) [self _bn_layersChanged];
+    else if ([NSThread isMainThread]) self.needsDisplay = YES;
+    else dispatch_async(dispatch_get_main_queue(), ^{ self.needsDisplay = YES; });
+}
 - (BOOL)_bn_contentsChange:(NSRect *)changed {
     CALayer *layer = self.layer;
     id contents = layer.contents;

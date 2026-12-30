@@ -9,6 +9,7 @@
 
 @interface NSObject (BNLayers)
 - (void)_bn_layersChanged; /* AppKit's views */
+- (void)_bn_layerNeedsDisplay:(BOOL)own;
 - (void)incrementUseCount; /* IOSurface, which Foundation implements */
 - (void)decrementUseCount;
 @end
@@ -395,8 +396,16 @@ CHANGES(id, setCompositingFilter, _compositingFilter)
 
 static void ask_for_display(CALayer *l) {
     l->_needsDisplay = YES;
-    while (l->_superlayer) l = l->_superlayer;
-    [l->_context _bn_layersChanged]; /* a view asks its window itself */
+    for (CALayer *at = l; at; at = at->_superlayer) {
+        if (at->_context) {
+            [at->_context _bn_layersChanged];
+            return;
+        }
+        id view = at.delegate;
+        if (![view respondsToSelector:@selector(_bn_layerNeedsDisplay:)]) continue;
+        [view _bn_layerNeedsDisplay:at == l];
+        return;
+    }
 }
 /* Neither calls the other: a subclass may send either one on to the other
  * and then to super, as Qt's container layer does. */

@@ -1662,11 +1662,17 @@ extern NSValueTransformerName const NSNegateBooleanTransformerName, NSIsNilTrans
     NSIsNotNilTransformerName, NSUnarchiveFromDataTransformerName, NSKeyedUnarchiveFromDataTransformerName,
     NSSecureUnarchiveFromDataTransformerName;
 
-@class NSUserActivity;
+@class NSUserActivity, NSInputStream, NSOutputStream;
 @protocol NSUserActivityDelegate <NSObject>
 @optional
 - (void)userActivityWillSave:(NSUserActivity *)userActivity;
+- (void)userActivityWasContinued:(NSUserActivity *)userActivity;
+- (void)userActivity:(NSUserActivity *)userActivity didReceiveInputStream:(NSInputStream *)inputStream outputStream:(NSOutputStream *)outputStream;
 @end
+enum {
+    NSUserActivityHandoffFailedError = 4608, NSUserActivityConnectionUnavailableError = 4609,
+    NSUserActivityRemoteApplicationTimedOutError = 4610, NSUserActivityHandoffUserInfoTooLargeError = 4611,
+};
 @interface NSUserActivity : NSObject
 - (instancetype)initWithActivityType:(NSString *)activityType;
 @property (readonly, copy) NSString *activityType;
@@ -1682,9 +1688,19 @@ extern NSValueTransformerName const NSNegateBooleanTransformerName, NSIsNilTrans
 @property (getter=isEligibleForPublicIndexing) BOOL eligibleForPublicIndexing;
 @property BOOL needsSave;
 @property (nullable, weak) id<NSUserActivityDelegate> delegate;
+@property (getter=isEligibleForPrediction) BOOL eligibleForPrediction;
+@property (nullable, copy) NSDate *expirationDate;
+@property (nullable, copy) NSURL *referrerURL;
+@property (nullable, copy) NSString *targetContentIdentifier;
+@property BOOL supportsContinuationStreams;
 - (void)becomeCurrent;
 - (void)resignCurrent;
 - (void)invalidate;
+- (void)getContinuationStreamsWithCompletionHandler:(void (^)(NSInputStream *_Nullable inputStream, NSOutputStream *_Nullable outputStream,
+                                                              NSError *_Nullable error))completionHandler;
++ (void)deleteAllSavedUserActivitiesWithCompletionHandler:(void (^)(void))handler;
++ (void)deleteSavedUserActivitiesWithPersistentIdentifiers:(NSArray<NSString *> *)persistentIdentifiers
+                                          completionHandler:(void (^)(void))handler;
 @end
 
 typedef struct {

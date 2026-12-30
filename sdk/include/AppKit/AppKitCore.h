@@ -158,6 +158,11 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
 + (void)restoreWindowWithIdentifier:(NSString *)identifier state:(NSCoder *)state
                   completionHandler:(void (^)(NSWindow *_Nullable, NSError *_Nullable))completionHandler;
 @end
+extern NSString *const NSUserActivityDocumentURLKey;
+@interface NSResponder (NSUserActivity)
+@property (nullable, strong) NSUserActivity *userActivity;
+- (void)updateUserActivityState:(NSUserActivity *)userActivity;
+@end
 @interface NSResponder (NSRestorableState)
 @property (class, readonly, copy) NSArray<NSString *> *restorableStateKeyPaths;
 + (NSArray<Class> *)allowedClassesForRestorableStateKeyPath:(NSString *)keyPath;

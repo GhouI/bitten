@@ -3,6 +3,17 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 
+/* An activity shown by a responder. Its state is asked for when it is to go to
+ * another device, which it never is here. */
+NSString *const NSUserActivityDocumentURLKey = @"NSUserActivityDocumentURL";
+@implementation NSResponder (NSUserActivity)
+- (NSUserActivity *)userActivity { return objc_getAssociatedObject(self, @selector(userActivity)); }
+- (void)setUserActivity:(NSUserActivity *)activity {
+    objc_setAssociatedObject(self, @selector(userActivity), activity, OBJC_ASSOCIATION_RETAIN);
+}
+- (void)updateUserActivityState:(NSUserActivity *)activity {}
+@end
+
 @implementation NSResponder
 static char responder_menu_key;
 - (NSMenu *)menu { return objc_getAssociatedObject(self, &responder_menu_key); }

@@ -432,6 +432,7 @@ extern id _bn_storyboard_instantiate_nib(NSString *nibDirOrFile, NSBundle *bundl
     NSDate *_fileModificationDate;
     NSString *_displayName;
     NSUndoManager *_undoManager;
+    NSUserActivity *_userActivity;
     NSMutableArray<NSWindowController *> *_windowControllers;
     NSInteger _changeCount;
     BOOL _hasUndoManager;
@@ -460,7 +461,15 @@ extern id _bn_storyboard_instantiate_nib(NSString *nibDirOrFile, NSBundle *bundl
     return self;
 }
 - (NSURL *)fileURL { return _fileURL; }
-- (void)setFileURL:(NSURL *)u { _fileURL = [u copy]; }
+- (void)setFileURL:(NSURL *)u {
+    _fileURL = [u copy];
+    _userActivity.needsSave = YES;
+}
+- (NSUserActivity *)userActivity { return _userActivity; }
+- (void)setUserActivity:(NSUserActivity *)activity { _userActivity = activity; }
+- (void)updateUserActivityState:(NSUserActivity *)activity {
+    if (_fileURL) [activity addUserInfoEntriesFromDictionary:@{NSUserActivityDocumentURLKey: _fileURL}];
+}
 - (NSString *)fileType { return _fileType; }
 - (void)setFileType:(NSString *)t { _fileType = [t copy]; }
 - (NSDate *)fileModificationDate { return _fileModificationDate; }
