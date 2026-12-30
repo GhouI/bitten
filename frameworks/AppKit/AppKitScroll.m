@@ -102,10 +102,10 @@ ASSOC_PROPERTY(NSCursor *, documentCursor, setDocumentCursor, OBJC_ASSOCIATION_R
 /* A document of another size may no longer reach where the view is, and the
  * scrollers follow it. */
 - (void)_bn_subviewFrameChanged:(NSView *)view {
-    if (_measuring || view != self.documentView) return;
+    if (_measuring || view != self.documentView || ![self.superview isKindOfClass:[NSScrollView class]]) return;
     NSRect b = [self constrainBoundsRect:self.bounds];
     if (!NSEqualPoints(b.origin, self.bounds.origin)) [self scrollToPoint:b.origin];
-    else if ([self.superview isKindOfClass:[NSScrollView class]]) [(NSScrollView *)self.superview reflectScrolledClipView:self];
+    else [(NSScrollView *)self.superview reflectScrolledClipView:self];
 }
 - (void)scrollToPoint:(NSPoint)p {
     NSRect b = self.bounds;

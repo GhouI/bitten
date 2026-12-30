@@ -809,11 +809,12 @@ open class _HostingViewBase: NSView {
   }
   override open func scrollWheel(with event: NSEvent) {
     let p = convert(event.locationInWindow, from: nil)
-    if _layout().scroll(at: p, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY) {
-      // Scrolling moves content without rebuilding it.
-      _placedIn = CGSize(width: -1, height: -1)
-      _bn_repaintWhole()
-    }
+    if _layout().scroll(at: p, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY) { _bn_scrolled() }
+  }
+  /// Scrolling moves content without rebuilding it.
+  func _bn_scrolled() {
+    _placedIn = CGSize(width: -1, height: -1)
+    _bn_repaintWhole()
   }
   override open var acceptsFirstResponder: Bool { return true }
   override open func keyDown(with event: NSEvent) {

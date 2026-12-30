@@ -110,6 +110,7 @@ static void drag(NSScroller *s, CGFloat x, CGFloat y, CGFloat dx, CGFloat dy) {
     [w sendEvent:mouse(NSEventTypeLeftMouseDown, s, x, y, 0)];
 }
 static void click(NSScroller *s, CGFloat x, CGFloat y, NSEventModifierFlags flags) {
+    [NSApp postEvent:mouse(NSEventTypeLeftMouseDragged, s, x + 1, y, 0) atStart:NO]; /* moving a little is no second click */
     [NSApp postEvent:mouse(NSEventTypeLeftMouseUp, s, x, y, 0) atStart:NO];
     [w sendEvent:mouse(NSEventTypeLeftMouseDown, s, x, y, flags)];
 }
@@ -353,6 +354,7 @@ static void views(NSScrollerStyle style) {
 
     /* Text, which wraps at the width it gets. */
     NSTextView *text = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 150)];
+    text.autoresizingMask = NSViewWidthSizable;
     s = put(text, NO, YES, style);
     NSMutableString *many = [NSMutableString string];
     for (int i = 0; i < 80; i++) [many appendString:@"some words that go on "];

@@ -61,9 +61,6 @@ public enum ScrollPhase: Equatable, Sendable {
   public var isScrolling: Bool { return self != .idle }
 }
 extension View {
-  public func scrollIndicators(_ visibility: ScrollIndicatorVisibility, axes: Axis.Set = [.vertical, .horizontal]) -> some View {
-    return self
-  }
   public func scrollBounceBehavior(_ behavior: ScrollBounceBehavior, axes: Axis.Set = [.vertical]) -> some View { return self }
   public func scrollClipDisabled(_ disabled: Bool = true) -> some View { return self }
   public func scrollContentBackground(_ visibility: Visibility) -> some View { return self }
@@ -85,7 +82,15 @@ extension View {
     }
   }
   public func contentMargins(_ edges: Edge.Set = .all, _ length: CGFloat?, for placement: ContentMarginPlacement = .automatic) -> some View {
-    return padding(edges, length)
+    let bars = placement.id == ContentMarginPlacement.scrollIndicators.id
+    let l = length ?? 16
+    return padding(edges, bars ? 0 : length).transformEnvironment(\._scrollIndicators) {
+      guard bars else { return }
+      if edges.contains(.top) { $0.margins.top = l }
+      if edges.contains(.bottom) { $0.margins.bottom = l }
+      if edges.contains(.leading) { $0.margins.leading = l }
+      if edges.contains(.trailing) { $0.margins.trailing = l }
+    }
   }
   public func onScrollGeometryChange<T: Equatable>(for type: T.Type, of transform: @escaping (ScrollGeometry) -> T,
                                                    action: @escaping (T, T) -> Void) -> some View {

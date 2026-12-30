@@ -145,6 +145,8 @@ internal final class _RenderContext {
   var scheduleRebuild: () -> Void = {}
   /// The view AppKit subviews (representables) are added to.
   weak var hostView: NSView?
+  /// The scroll view the user scrolled last, which gets the paging keys.
+  weak var lastScrolled: _ScrollState?
   /// AppKit subviews placed in the last layout.
   var livePlatformViews: Set<ObjectIdentifier> = []
 

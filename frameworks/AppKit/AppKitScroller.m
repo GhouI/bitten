@@ -314,14 +314,19 @@ static void settings_changed(void) {
         part = NSScrollerKnob;
     }
     if (part == NSScrollerKnob) [self trackKnob:event];
-    NSTimeInterval wait = 0.5;
-    while (part == NSScrollerDecrementPage || part == NSScrollerIncrementPage) {
-        if ([self testPart:at] == part) [self _bn_hit:part];
-        event = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged
-                                   untilDate:[NSDate dateWithTimeIntervalSinceNow:wait] inMode:NSEventTrackingRunLoopMode dequeue:YES];
+    NSDate *next = [NSDate dateWithTimeIntervalSinceNow:0.5];
+    BOOL paging = part == NSScrollerDecrementPage || part == NSScrollerIncrementPage;
+    if (paging) [self _bn_hit:part];
+    while (paging) {
+        event = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged untilDate:next
+                                      inMode:NSEventTrackingRunLoopMode dequeue:YES];
         if (event.type == NSEventTypeLeftMouseUp) break;
-        if (event) at = event.locationInWindow;
-        wait = 0.1;
+        if (event) {
+            at = event.locationInWindow;
+            if (next.timeIntervalSinceNow > 0) continue;
+        }
+        if ([self testPart:at] == part) [self _bn_hit:part];
+        next = [NSDate dateWithTimeIntervalSinceNow:0.1];
     }
     _hitPart = NSScrollerNoPart;
     self.needsDisplay = YES;
