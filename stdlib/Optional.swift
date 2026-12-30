@@ -8,6 +8,7 @@
 extension Optional: Copyable where Wrapped: Copyable {}
 extension Optional: Sendable where Wrapped: ~Copyable & Sendable {}
 
+@_preInverseGenerics
 extension Optional: ExpressibleByNilLiteral where Wrapped: ~Copyable {
   @_transparent public init(nilLiteral: ()) { self = .none }
 }
