@@ -112,8 +112,8 @@ static struct dispatch_io *channel(unsigned long type, struct io_file *file, str
     io->type = type;
     io->file = file;
     io->stop = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    io->lanes[0] = dispatch_private_queue("com.apple.libdispatch-io.read");
-    io->lanes[1] = dispatch_private_queue("com.apple.libdispatch-io.write");
+    io->lanes[0] = dispatch_serial_queue("com.apple.libdispatch-io.read", NULL);
+    io->lanes[1] = dispatch_serial_queue("com.apple.libdispatch-io.write", NULL);
     atomic_init(&io->low, 1);
     atomic_init(&io->high, SIZE_MAX);
     if (cleanup) {
