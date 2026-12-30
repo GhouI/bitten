@@ -2,7 +2,6 @@
 #import <WebKit/WebKit.h>
 #include <dispatch/dispatch.h>
 
-NSString *const WKWebsiteDataTypeCookies = @"WKWebsiteDataTypeCookies";
 NSString *const WebActionNavigationTypeKey = @"WebActionNavigationTypeKey";
 
 @implementation WKFrameInfo
@@ -26,29 +25,6 @@ static WKContentWorld *named(NSString *key, NSString *name) {
 + (WKContentWorld *)defaultClientWorld { return named(@"client", nil); }
 /* the same one each time */
 + (WKContentWorld *)worldWithName:(NSString *)name { return named([@"named " stringByAppendingString:name], name); }
-@end
-
-@implementation WKWebsiteDataStore
-+ (WKWebsiteDataStore *)defaultDataStore {
-    static WKWebsiteDataStore *store;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        store = [WKWebsiteDataStore new];
-        store->_persistent = YES;
-    });
-    return store;
-}
-+ (WKWebsiteDataStore *)nonPersistentDataStore { return [WKWebsiteDataStore new]; }
-+ (NSSet *)allWebsiteDataTypes { return [NSSet setWithObject:WKWebsiteDataTypeCookies]; }
-- (void)fetchDataRecordsOfTypes:(NSSet *)types completionHandler:(void (^)(NSArray *))handler {
-    dispatch_async(dispatch_get_main_queue(), ^{ handler(@[]); });
-}
-- (void)removeDataOfTypes:(NSSet *)types forDataRecords:(NSArray *)records completionHandler:(void (^)(void))handler {
-    dispatch_async(dispatch_get_main_queue(), handler);
-}
-- (void)removeDataOfTypes:(NSSet *)types modifiedSince:(NSDate *)date completionHandler:(void (^)(void))handler {
-    dispatch_async(dispatch_get_main_queue(), handler);
-}
 @end
 
 @implementation WebScriptObject
