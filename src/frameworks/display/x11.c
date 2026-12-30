@@ -195,6 +195,10 @@ static void destroy(struct xwin *x) {
 
 static bool popup(int32_t level) { return level >= 101; }       /* NSPopUpMenuWindowLevel and up */
 static bool see_through(uint32_t flags) { return (flags & 2) && visual32; }
+static bool same_surface(const struct xwin *x, const struct window *w) {
+    return see_through(x->flags) == see_through(w->flags) && popup(x->level) == popup(w->level) &&
+           !((x->flags ^ w->flags) & (1 | MENU_BAR | STATUS_ONLY));
+}
 
 /* The key window as X can focus it: menus are outside the window manager. */
 static struct xwin *key_window(void) {
@@ -477,9 +481,7 @@ static void sync_windows(void) {
                     uint64_t xver = 0;
                     for (struct xwin *xw = xwins; xw; xw = xw->next) {
                         if (xw->id == w->id && xw->image && xw->width == w->width && xw->height == w->height &&
-                            see_through(xw->flags) == see_through(w->flags) &&
-                            popup(xw->level) == popup(w->level) &&
-                            (xw->flags & 1) == (w->flags & 1)) {
+                            same_surface(xw, w)) {
                             xver = xw->painted_version;
                             break;
                         }
@@ -528,9 +530,7 @@ static void sync_windows(void) {
             x->next = xwins;
             xwins = x;
         }
-        if (x->xw && (see_through(x->flags) != see_through(w->flags) || popup(x->level) != popup(w->level) ||
-                      (x->flags & 1) != (w->flags & 1)))
-            destroy(x);
+        if (x->xw && !same_surface(x, w)) destroy(x);
         bool fresh = !x->xw;
         unsigned int w_px = w->width ? w->width : 1, h_px = w->height ? w->height : 1;
         if (fresh) create(x, w);

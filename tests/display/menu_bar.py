@@ -38,7 +38,7 @@ class MenuBar(unittest.TestCase):
                 result = self.x("getwindowgeometry", "--shell", window)
                 fields = dict(line.split("=") for line in result.splitlines())
                 if tuple(int(fields.get(k, -1)) for k in ("X", "Y", "WIDTH", "HEIGHT")) == geometry:
-                    return
+                    return window
             time.sleep(.05)
         self.fail(f"menu bar never reached {geometry}: {self.x('getwindowgeometry', window) if window else 'not mapped'}")
 
@@ -93,6 +93,19 @@ class MenuBar(unittest.TestCase):
         self.expect("open App")
         self.x("mousemove", 65, 137, "click", 1)
         self.expect("choice App 70 Probe")
+
+    def test_status_only(self):
+        full = self.bar((12, 20, 600, 25))
+        self.x("key", "t")
+        self.expect("frame 12 20 600 295 25")
+        strip = self.bar((536, 20, 76, 25))
+        self.assertNotEqual(strip, full)
+        self.x("mousemove", 572, 30, "click", 1, "key", "Down", "Return")
+        self.expect("open Status")
+        self.expect("choice Status 5 Probe")
+        self.x("key", "u")
+        self.expect("frame 12 20 600 295 25")
+        self.assertNotEqual(self.bar((12, 20, 600, 25)), strip)
 
     def test_layout(self):
         self.workarea(40)

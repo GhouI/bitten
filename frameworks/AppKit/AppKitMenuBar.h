@@ -7,6 +7,7 @@ void bn_menu_bar_layout(NSArray<NSStatusItem *> *items);
 BOOL bn_menu_bar_event(NSEvent *event, NSWindow *window);
 void bn_menu_bar_enter(BOOL entered);
 BOOL bn_tracking_bar(void);
+BOOL bn_menu_bar_requested(void);
 BOOL bn_menu_bar_visible(void);
 void bn_menu_changed(NSMenu *menu);
 void bn_close_bar_menu(void);

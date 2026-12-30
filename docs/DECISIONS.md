@@ -144,6 +144,32 @@ on Wayland this uses Xwayland, not a native Wayland client. Xlib headers
 enable the back end at build time. Only selecting it loads `libX11.so.6`;
 if it cannot start, `mrun` falls back to the browser.
 
+### The X11 menu bar belongs to the active application
+The browser page draws the windows it receives. It has no desktop menu
+bar to reuse. Keep its status panel and use the same AppKit menu objects,
+validation, actions and popup drawing on both back ends. On X11 the bar
+and its menus are undecorated, outside the window manager's placement
+rules. They must not take the key window away from the action's target.
+Grab the pointer and keyboard only while tracking an open bar menu.
+
+X focus changes hand the bar over. An X selection (`_BITTEN_MAIN_MENU`)
+also lets an application without a focused window yield to the next one.
+Status buttons live at the right of their application's bar. A program
+with only status items gets a strip just wide enough for them, without
+claiming the selection. There is no system-wide status service: items from
+separate processes are not combined and independent strips can overlap.
+
+Use the current desktop's `_NET_WORKAREA` (the window manager's allowance
+for panels and their struts), or the root rectangle if it is unavailable.
+Clip it to the primary RandR monitor, or the first if none is primary.
+Without RandR 1.5 use the shared desktop as one screen. As elsewhere on
+X11 a point is one root pixel, not a separate scale for each monitor.
+`NSScreen.visibleFrame` reserves the status bar thickness below the top
+of that area; hiding the bar returns that space. Auto-hide leaves a
+one-pixel target. Do not set a strut ourselves: switching applications
+would resize unrelated Linux windows. A window maximized by the host
+can therefore extend behind the bar.
+
 ### A C++ standard library of our own, not LLVM's
 macOS programs import several hundred functions from `libc++.1.dylib`: string
 and stream members, locale facets, number parsing. Building LLVM's libc++ for

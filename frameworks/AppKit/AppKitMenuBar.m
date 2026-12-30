@@ -36,7 +36,7 @@ BOOL bn_desktop_area(NSRect *area) {
 }
 
 static BOOL available(void) {
-    if (![NSMenu menuBarVisible] || (NSApp.presentationOptions &
+    if (!bn_menu_bar_requested() || (NSApp.presentationOptions &
         (NSApplicationPresentationHideMenuBar | NSApplicationPresentationFullScreen))) return NO;
     for (NSWindow *w in bn_all_windows)
         if (w.isVisible && (w.styleMask & NSWindowStyleMaskFullScreen)) return NO;

@@ -4,6 +4,7 @@
 
 @interface Probe : NSView <NSMenuDelegate>
 @property BOOL insertWhileOpen;
+@property (strong) NSMenu *saved;
 @end
 
 static NSMenu *submenu(NSMenu *menu, NSString *name) {
@@ -45,6 +46,8 @@ static NSMenu *submenu(NSMenu *menu, NSString *name) {
     case 'n': NSApp.presentationOptions = 0; break;
     case 'r': [NSApp.mainMenu itemAtIndex:1].hidden = YES; break;
     case 'm': self.insertWhileOpen = YES; break;
+    case 't': self.saved = NSApp.mainMenu; NSApp.mainMenu = nil; break;
+    case 'u': NSApp.mainMenu = self.saved; break;
     }
     NSRect f = NSScreen.mainScreen.visibleFrame;
     printf("frame %.0f %.0f %.0f %.0f %.0f\n", f.origin.x, f.origin.y, f.size.width, f.size.height,

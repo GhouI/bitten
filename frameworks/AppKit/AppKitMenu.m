@@ -263,7 +263,8 @@ static BOOL bn_item_valid(NSMenuItem *item) {
 }
 - (void)submenuAction:(id)sender {}
 static BOOL bar_visible = YES;
-+ (BOOL)menuBarVisible { return bar_visible; }
+BOOL bn_menu_bar_requested(void) { return bar_visible; }
++ (BOOL)menuBarVisible { return bn_menu_bar_visible(); }
 + (BOOL)isMenuBarVisible { return bn_menu_bar_visible(); }
 + (void)setMenuBarVisible:(BOOL)visible { bar_visible = visible; bn_menu_bar_changed(); }
 - (NSInteger)_bn_indexWhere:(BOOL (^)(NSMenuItem *))matches {
