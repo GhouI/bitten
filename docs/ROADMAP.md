@@ -77,8 +77,8 @@ in-flight fixes are not counted as shipped.
 | Swift | Native metadata, generics, casts and async runtime; bitten's Swift standard library, collections, Foundation and concurrency overlays | Compatibility depends on frozen layouts, witnesses and runtime behavior as well as exported names |
 | CoreGraphics, CoreText, ImageIO and asset catalogs | CPU bitmap drawing, paths, gradients, TrueType glyphs, PNG and baseline JPEG; named bitmap and atlas renditions from `Assets.car` | No full text shaping or PDF/SVG catalog rendering |
 | QuartzCore and AppKit | Layer trees, window bitmaps, controls, text, menus, panels and Auto Layout; browser or X11 display and input | Drawing a sublayer works; compositing a view's own backing-layer contents is a separate gap |
-| OpenGL | Legacy and core contexts to 4.1, CGL, GLU, `NSOpenGLContext` and `NSOpenGLView` on the host's EGL | Frames are read back and drawn into the window, so a large view costs a copy per frame; no `CAOpenGLLayer`, and no textures shared with Metal |
-| Metal | Memory-backed buffers and textures, AIR and Metal source compiled at run time, vertex, fragment and compute shaders, triangle rasterisation, blending and drawable presentation | Drawn on the processor, not the GPU; no tessellation, ray tracing, mesh shaders or compressed textures. Off-screen rendering and visible presentation are separate milestones |
+| OpenGL | Legacy and core contexts to 4.1, CGL, GLU, `NSOpenGLContext` and `NSOpenGLView` on the host's EGL | Frames are read back and drawn into the window, so a large view costs a copy per frame; no textures shared with Metal |
+| Metal | Memory-backed buffers and textures, AIR and Metal source compiled at run time, vertex, fragment and compute shaders, triangle rasterisation, blending and drawable presentation | Drawn through Vulkan where a graphics card can do it, not yet tried on a real one, and otherwise on the processor; no tessellation, ray tracing, mesh shaders or compressed textures. Off-screen rendering and visible presentation are separate milestones |
 | SwiftUI, Combine and Observation | A hosted view graph, layout, controls, state and environment drive real AppKit windows | View coverage, layout fidelity and runtime stability remain incomplete |
 | Other app frameworks | Network connections/listeners over sockets, CryptoKit hashing and keys, Swift Charts marks, AppIntents declarations | Frameworks differ in scope: for example, no Secure Enclave or system service to invoke intents |
 
@@ -90,8 +90,8 @@ frame reached the user's window.
 
 ## Longer-term work
 
-- Extend disk-image input beyond HFS+/HFSX (APFS, encrypted or segmented
-  images), and consider package installers or zipped app bundles.
+- Read encrypted and segmented disk images (HFS+, HFSX and APFS volumes are
+  read today), and consider package installers or zipped app bundles.
 - Consider transparent Mach-O execution in a reusable base image, rather
   than requiring an explicit `mrun` invocation.
 - arm64-only binaries remain out of scope without a CPU translator.
