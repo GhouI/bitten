@@ -162,7 +162,7 @@ extern void bn_popovers_give_back_key(NSWindow *window); /* AppKitPopover.m */
     if (![current isKindOfClass:[NSText class]] || ![(NSTextView *)current isFieldEditor]) return;
     if (object && [(NSTextView *)current delegate] != object) return;
     [(NSTextView *)current _bn_forceEndEditing];
-    objc_setAssociatedObject(self, &kFirstResponderKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _bn_dropFirstResponder];
 }
 - (BOOL)makeFirstResponder:(NSResponder *)responder {
     NSResponder *current = objc_getAssociatedObject(self, &kFirstResponderKey);
@@ -180,11 +180,13 @@ extern void bn_popovers_give_back_key(NSWindow *window); /* AppKitPopover.m */
     if (objc_getAssociatedObject(self, &kFirstResponderKey)) return YES;
     objc_setAssociatedObject(self, &kFirstResponderKey, responder == self ? nil : responder,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _bn_ringChanged];
     return YES;
 }
 /* No first responder but the window, without asking the current one. */
 - (void)_bn_dropFirstResponder {
     objc_setAssociatedObject(self, &kFirstResponderKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _bn_ringChanged];
 }
 - (void)performClose:(id)sender {
     id<NSWindowDelegate> d = self.delegate;

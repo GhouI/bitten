@@ -4,8 +4,7 @@
  * filling, stroking, clipping, images, gradients and transparency layers,
  * drawn by the rasterizer in raster.c.
  *
- * Not drawn: shadows (the state is kept, the shadow is not painted). Text
- * state is kept here for CoreText to use. */
+ * Text state is kept here for CoreText to use. */
 #include <string.h>
 
 #include "context.h"
@@ -368,8 +367,30 @@ void d_CGContextSetLineDash(CGContextRef c, CGFloat phase, const CGFloat *length
 }
 DX_FN(CGContextSetLineDash);
 
+/* For AppKit's NSSetFocusRingStyle: a ring of the colour around what is
+ * drawn, which takes the shadow's place, as the shadow takes its. */
+void bitten_cg_set_focus_ring(CGContextRef c, int where, CGFloat width, const struct cg_color *color) {
+    if (!c) return;
+    c->gs->focus_ring = where;
+    c->gs->focus_width = width;
+    cg_color_rgba(color, c->gs->shadow_color);
+}
+DX_EXPORT("_bitten_cg_set_focus_ring", bitten_cg_set_focus_ring);
+/* Whether what is drawn casts a shadow or gets a ring. */
+bool bitten_cg_has_style(CGContextRef c) { return c && !c->pdf && cg_style_reach(c->gs) > 0; }
+DX_EXPORT("_bitten_cg_has_style", bitten_cg_has_style);
+/* For a layer with a shadowPath: the path's shadow, without the path. */
+void bitten_cg_fill_shadow(CGContextRef c, const struct cg_path *path) {
+    if (!c || !path) return;
+    d_CGContextSaveGState(c);
+    c->gs->shadow_only = true;
+    if (c->pdf || cg_style_reach(c->gs) > 0) cg_context_fill_path(c, path);
+    d_CGContextRestoreGState(c);
+}
+DX_EXPORT("_bitten_cg_fill_shadow", bitten_cg_fill_shadow);
 static void d_CGContextSetShadowWithColor(CGContextRef c, CGSize offset, CGFloat blur, const struct cg_color *color) {
     if (!c) return;
+    c->gs->focus_ring = FOCUS_RING_NONE;
     c->gs->shadow_offset = offset;
     c->gs->shadow_blur = blur;
     if (color) cg_color_rgba(color, c->gs->shadow_color);
@@ -378,6 +399,7 @@ static void d_CGContextSetShadowWithColor(CGContextRef c, CGSize offset, CGFloat
 DX_FN(CGContextSetShadowWithColor);
 static void d_CGContextSetShadow(CGContextRef c, CGSize offset, CGFloat blur) {
     if (!c) return;
+    c->gs->focus_ring = FOCUS_RING_NONE;
     c->gs->shadow_offset = offset;
     c->gs->shadow_blur = blur;
     cg_context_set_rgba(c->gs->shadow_color, 0, 0, 0, 1.0 / 3);

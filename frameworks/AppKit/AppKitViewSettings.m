@@ -1,13 +1,14 @@
 /* What an NSView is told about itself (its alpha, tool tip, identifier, filters
  * and so on), kept as associated values, and hooks for subclasses. */
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #import "AppKitAssociated.h"
 
-static const char k_alpha, k_tooltip, k_identifier, k_shadow, k_focus, k_postsFrame, k_postsBounds,
+static const char k_alpha, k_tooltip, k_identifier, k_shadow, k_postsFrame, k_postsBounds,
     k_clips, k_compositing, k_contentFilters, k_backgroundFilters, k_dragTypes, k_tag,
     k_additionalInsets;
 
@@ -27,10 +28,36 @@ static const char k_alpha, k_tooltip, k_identifier, k_shadow, k_focus, k_postsFr
 - (void)setToolTip:(NSString *)t { set_assoc(self, &k_tooltip, [t copy]); }
 - (NSUserInterfaceItemIdentifier)identifier { return assoc(self, &k_identifier); }
 - (void)setIdentifier:(NSUserInterfaceItemIdentifier)i { set_assoc(self, &k_identifier, [i copy]); }
-- (NSShadow *)shadow { return assoc(self, &k_shadow); }
-- (void)setShadow:(NSShadow *)s { set_assoc(self, &k_shadow, [s copy]); }
-- (NSFocusRingType)focusRingType { return [assoc(self, &k_focus) integerValue]; }
-- (void)setFocusRingType:(NSFocusRingType)t { set_assoc(self, &k_focus, @(t)); }
+/* The layer's, when there is one that has a shadow. */
+- (NSShadow *)shadow {
+    CALayer *layer = self.layer;
+    CGColorRef color = layer.shadowOpacity > 0 ? layer.shadowColor : NULL;
+    if (!color) return layer ? nil : assoc(self, &k_shadow);
+    NSShadow *s = [NSShadow new];
+    s.shadowColor = [NSColor colorWithCGColor:color];
+    s.shadowColor = [s.shadowColor colorWithAlphaComponent:s.shadowColor.alphaComponent * layer.shadowOpacity];
+    s.shadowOffset = layer.shadowOffset;
+    s.shadowBlurRadius = layer.shadowRadius;
+    return s;
+}
+- (void)setShadow:(NSShadow *)s {
+    set_assoc(self, &k_shadow, [s copy]);
+    [self _bn_giveLayerShadow];
+    if (s) return;
+    self.layer.shadowOpacity = 0;
+    self.needsDisplay = YES;
+}
+/* A shadow set before the view had its layer reaches the layer with it. */
+- (void)_bn_giveLayerShadow {
+    CALayer *layer = self.layer;
+    NSShadow *s = assoc(self, &k_shadow);
+    if (!layer || !s) return;
+    self.needsDisplay = YES;
+    layer.shadowOpacity = 1;
+    layer.shadowColor = s.shadowColor.CGColor;
+    layer.shadowOffset = s.shadowOffset;
+    layer.shadowRadius = s.shadowBlurRadius;
+}
 - (NSEdgeInsets)additionalSafeAreaInsets {
     NSValue *v = assoc(self, &k_additionalInsets);
     return v ? v.edgeInsetsValue : NSEdgeInsetsZero;
@@ -167,10 +194,6 @@ ASSOC_NUMBER(NSUInteger, allowedTouchTypes, setAllowedTouchTypes, 0, unsignedInt
         if (!v.isHidden) [v viewWillDraw];
 }
 
-- (void)setKeyboardFocusRingNeedsDisplayInRect:(NSRect)r { [self setNeedsDisplayInRect:r]; }
-- (void)drawFocusRingMask {}
-- (NSRect)focusRingMaskBounds { return NSZeroRect; }
-- (void)noteFocusRingMaskChanged { self.needsDisplay = YES; }
 - (void)reflectScrolledClipView:(NSClipView *)clip {}
 - (NSRect)rectForSmartMagnificationAtPoint:(NSPoint)p inRect:(NSRect)visible { return NSZeroRect; }
 - (BOOL)needsPanelToBecomeKey { return NO; }

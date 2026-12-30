@@ -21,6 +21,9 @@ struct gstate {
     const void *font;
     CGSize shadow_offset;
     CGFloat shadow_blur, shadow_color[4];
+    int focus_ring;                            /* instead of a shadow: FOCUS_RING_... */
+    CGFloat focus_width;
+    bool shadow_only;                          /* the shape itself is not drawn */
     bool smooth_fonts, subpixel_position, subpixel_quantize;
     int smoothing_style;
     /* A PDF file's: where q was written, and what the operators there have set. */
@@ -32,6 +35,9 @@ struct gstate {
     } pdf;
     struct gstate *next;
 };
+
+/* Where a focus ring goes: alone, under what is drawn, over it. */
+enum { FOCUS_RING_NONE, FOCUS_RING_ONLY, FOCUS_RING_BELOW, FOCUS_RING_ABOVE };
 
 struct layer {
     struct cg_surface surface;
@@ -103,5 +109,13 @@ void d_CGContextClipToMask(CGContextRef c, CGRect r, const struct cg_image *img)
 void d_CGContextDrawImage(CGContextRef c, CGRect r, const struct cg_image *img);
 void d_CGContextBeginTransparencyLayer(CGContextRef c, const void *aux);
 void d_CGContextEndTransparencyLayer(CGContextRef c);
+/* A shape that casts a shadow or has a focus ring is drawn in a layer of its
+ * own: begin says that it began one, for which the caller then draws the
+ * shape as usual and ends it. device: what it covers, or NULL. */
+bool cg_style_begin(CGContextRef c, const CGRect *device);
+
+/* context_shadow.c */
+CGFloat cg_style_reach(const struct gstate *g); /* pixels around a shape, 0 with neither */
+void cg_style_paint(CGContextRef c, const struct layer *l, const struct cg_target *t, bool over);
 
 #endif

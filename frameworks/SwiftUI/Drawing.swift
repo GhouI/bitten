@@ -262,7 +262,7 @@ public struct GraphicsContext {
     if let m = CGBlendMode(rawValue: s.blendMode.rawValue) { CGContextSetBlendMode(cg, m) }
     if let (c, r, o) = s.shadow {
       let p = c._paint(in: s.environment)
-      CGContextSetShadowWithColor(cg, o, r, CGColorCreateSRGB(p.r, p.g, p.b, p.a))
+      CGContextSetShadowWithColor(cg, CGSize(width: o.width, height: -o.height), r * 2, CGColorCreateSRGB(p.r, p.g, p.b, p.a))
     }
     _bn_withoutCulling { body(cg) }
     CGContextRestoreGState(cg)

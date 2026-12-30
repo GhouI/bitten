@@ -14,6 +14,11 @@ int bn_blend_mode_for_operation(NSCompositingOperation op);
 extern CGContextRef bn_visible_ctx;
 extern CGRect bn_visible;
 
+/* AppKitFocusRing.m */
+@interface NSView (BittenFocusRing)
+- (void)_bn_drawFocusRing:(CGContextRef)c flipped:(BOOL)flipped;
+@end
+
 /* The drawing state and the bitmaps of the display (exported by bitten's runtime). */
 size_t bitten_cg_gstate_depth(CGContextRef c);
 void bitten_cg_restore_to_depth(CGContextRef c, size_t depth);

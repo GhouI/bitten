@@ -32,6 +32,7 @@ CGRect bn_visible;
 @property (strong) id compositingFilter;
 - (CGAffineTransform)_bn_toSuper;
 - (void)_bn_render:(CGContextRef)ctx;
+- (CGFloat)_bn_shadowIn:(CGContextRef)ctx;
 - (void)_bn_drawContents:(CGContextRef)ctx inRect:(CGRect)b flipped:(BOOL)flipped;
 @end
 
@@ -223,8 +224,14 @@ static void profile_add(id view, double ms) {
         return;
     }
     BOOL group = alpha < 1;
-    if (group) {
-        CGContextSetAlpha(c, alpha);
+    if (group) CGContextSetAlpha(c, alpha);
+    CGFloat reach = layer ? [layer _bn_shadowIn:c] : 0;
+    if (reach > 0) {
+        /* what is drawn outside the area being repainted casts a shadow into it */
+        if (c == bn_visible_ctx) bn_visible = CGRectInset(bn_visible, -reach, -reach);
+        CGContextBeginTransparencyLayer(c, NULL);
+        group = YES;
+    } else if (group) {
         CGContextBeginTransparencyLayerWithRect(c, b, NULL);
     }
     if (layer) [(CALayer *)layer layoutIfNeeded];
@@ -274,6 +281,7 @@ static void profile_add(id view, double ms) {
         CGContextRestoreGState(c); /* the corner clip */
         bn_layer_border(layer, c, b);
     }
+    if (c == bn_visible_ctx) [self _bn_drawFocusRing:c flipped:flipped];
     if (group) CGContextEndTransparencyLayer(c);
     CGContextRestoreGState(c);
     bn_visible = savedVisible;

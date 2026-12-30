@@ -285,6 +285,7 @@ static const char kMainKey;
 - (void)_bn_resignKey {
     if (!_key) return;
     _key = NO;
+    [self _bn_ringChanged];
     [self _bn_sendStyle];
     [self resignKeyWindow];
     NSNotification *n = [NSNotification notificationWithName:NSWindowDidResignKeyNotification object:self userInfo:nil];
@@ -296,6 +297,7 @@ static const char kMainKey;
     for (NSWindow *w in [bn_all_windows copy])
         if (w != self) [w _bn_resignKey];
     _key = YES;
+    [self _bn_ringChanged];
     [self _bn_makeKeyOnDisplay];
     [self _bn_sendStyle];
     [self becomeKeyWindow];

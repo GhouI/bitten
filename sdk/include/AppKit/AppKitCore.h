@@ -1366,6 +1366,8 @@ typedef NS_ENUM(NSInteger, NSVisualEffectState) {
 typedef NS_ENUM(NSUInteger, NSFocusRingType) {
     NSFocusRingTypeDefault = 0, NSFocusRingTypeNone = 1, NSFocusRingTypeExterior = 2
 };
+typedef NS_ENUM(NSUInteger, NSFocusRingPlacement) { NSFocusRingOnly = 0, NSFocusRingBelow = 1, NSFocusRingAbove = 2 };
+void NSSetFocusRingStyle(NSFocusRingPlacement placement);
 typedef NS_OPTIONS(NSUInteger, NSTrackingAreaOptions) {
     NSTrackingMouseEnteredAndExited = 0x01, NSTrackingMouseMoved = 0x02, NSTrackingCursorUpdate = 0x04,
     NSTrackingActiveWhenFirstResponder = 0x10, NSTrackingActiveInKeyWindow = 0x20,
@@ -1429,6 +1431,11 @@ enum {
 @property (nullable, copy) NSUserInterfaceItemIdentifier identifier;
 @property (nullable, copy) NSShadow *shadow;
 @property NSFocusRingType focusRingType;
+@property (class, readonly) NSFocusRingType defaultFocusRingType;
+@property (readonly) NSRect focusRingMaskBounds;
+- (void)drawFocusRingMask;
+- (void)noteFocusRingMaskChanged;
+- (void)setKeyboardFocusRingNeedsDisplayInRect:(NSRect)rect;
 @property NSEdgeInsets additionalSafeAreaInsets;
 @property (readonly) NSEdgeInsets safeAreaInsets;
 @property (readonly) NSRect safeAreaRect;

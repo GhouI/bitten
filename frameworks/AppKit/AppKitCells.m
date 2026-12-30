@@ -336,7 +336,6 @@ ASSOC_NUMBER(BOOL, allowsMixedState, setAllowsMixedState, NO, boolValue)
 /* The cell's whole text always fits its tool tip's place: nothing expands. */
 - (NSRect)expansionFrameWithFrame:(NSRect)frame inView:(NSView *)view { return NSZeroRect; }
 - (void)drawWithExpansionFrame:(NSRect)frame inView:(NSView *)view { [self drawInteriorWithFrame:frame inView:view]; }
-- (NSRect)focusRingMaskBoundsForFrame:(NSRect)frame inView:(NSView *)view { return frame; }
 - (NSUInteger)hitTestForEvent:(NSEvent *)event inRect:(NSRect)frame ofView:(NSView *)view {
     NSPoint p = [view convertPoint:event.locationInWindow fromView:nil];
     return NSMouseInRect(p, frame, view.isFlipped) ? 1 /* content */ : 0;
@@ -641,6 +640,26 @@ PASS(NSFont *, font, font, setFont)
     [p fill];
     [[NSColor colorWithWhite:0 alpha:0.15] setStroke];
     [p stroke];
+}
+/* The box, the bezel, or without either what the button shows. */
+- (NSRect)focusRingMaskBoundsForFrame:(NSRect)frame inView:(NSView *)view {
+    if (self.isTransparent) return NSZeroRect;
+    if (self._bn_isCheck) return NSMakeRect(frame.origin.x + 2, NSMidY(frame) - 7, 14, 14);
+    if (self.isBordered && self.bezelStyle == NSBezelStylePush)
+        return bn_bezel_rect(frame, bn_push_insets(self.controlSize), bn_push_height(self.controlSize), view.isFlipped);
+    return frame;
+}
+- (void)drawFocusRingMaskWithFrame:(NSRect)frame inView:(NSView *)view {
+    NSRect r = [self focusRingMaskBoundsForFrame:frame inView:view];
+    if (NSIsEmptyRect(r)) return;
+    if (self._bn_isCheck || self.isBordered) {
+        CGFloat radius = self._bn_themed == BNThemedRadio ? 7 : self._bn_isCheck ? 3.5 : 5;
+        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius] fill];
+        return;
+    }
+    NSImage *image = self._bn_imageShown;
+    if (image) [image drawInRect:[self imageRectForBounds:frame]];
+    if (self._bn_showsTitle) [self drawTitle:self._bn_titleShown withFrame:[self titleRectForBounds:frame] inView:view];
 }
 - (void)drawImage:(NSImage *)image withFrame:(NSRect)frame inView:(NSView *)controlView {
     [image drawInRect:frame];

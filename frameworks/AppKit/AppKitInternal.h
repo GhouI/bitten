@@ -64,3 +64,12 @@ void bn_tree_visibility(NSView *root, BOOL visible);
 NSRect bn_pixel_aligned(NSRect r, CGFloat scale);
 
 #endif
+
+/* AppKitFocusRing.m */
+@interface NSWindow (BittenFocusRing)
+- (NSView *)_bn_ringView; /* the view that has the keyboard, if it shows a ring */
+- (void)_bn_ringChanged;  /* who has the keyboard, or whether the window does */
+@end
+@interface NSView (BittenLayerShadow)
+- (void)_bn_giveLayerShadow; /* AppKitViewSettings.m */
+@end

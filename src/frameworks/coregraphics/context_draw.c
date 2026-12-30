@@ -132,6 +132,13 @@ void cg_context_fill_path(void *ctx, const struct cg_path *user_path) {
     if (!dev) return;
     cg_path_append(dev, user_path, &c->gs->ctm);
     if (c->pdf) { pdf_out_path(c, dev, PDF_FILL); cg_release(dev); return; }
+    CGRect box = cg_path_bounds(dev, true);
+    if (cg_style_begin(c, &box)) {
+        cg_context_fill_path(c, user_path);
+        d_CGContextEndTransparencyLayer(c);
+        cg_release(dev);
+        return;
+    }
     struct pattern_paint pp;
     struct cg_paint paint = fill_paint(c, &pp);
     cg_context_fill(c, dev, false, &paint);
@@ -142,6 +149,7 @@ void cg_context_fill_path(void *ctx, const struct cg_path *user_path) {
 bool cg_context_text_target(void *ctx, struct cg_target *out_t, CGAffineTransform *out_ctm, CGFloat out_fill[4]) {
     CGContextRef c = ctx;
     if (!c || !c->target || !c->target->data) return false;
+    if (!c->pdf && cg_style_reach(c->gs)) return false; /* the outlines are filled, together */
     *out_t = cg_context_target(c);
     *out_ctm = c->gs->ctm;
     for (int i = 0; i < 4; i++) out_fill[i] = c->gs->fill[i];
@@ -154,6 +162,12 @@ void d_CGContextDrawPath(CGContextRef c, int mode) {
         pdf_out_path(c, c->path, (mode != MODE_STROKE ? PDF_FILL : 0) | (mode >= MODE_STROKE ? PDF_STROKE : 0) |
                                      (mode == MODE_EOFILL || mode == MODE_EOFILL_STROKE ? PDF_EVEN_ODD : 0));
         cg_path_clear(c->path);
+        return;
+    }
+    CGRect box = cg_path_bounds(c->path, true);
+    if (cg_style_begin(c, mode == MODE_FILL || mode == MODE_EOFILL ? &box : NULL)) {
+        d_CGContextDrawPath(c, mode);
+        d_CGContextEndTransparencyLayer(c);
         return;
     }
     if (mode != MODE_STROKE) {
@@ -332,6 +346,11 @@ static void shade_gradient(const struct cg_paint *paint, CGFloat x, CGFloat y, C
 }
 
 static void draw_gradient(CGContextRef c, struct gradient_paint *gp) {
+    if (cg_style_begin(c, NULL)) {
+        draw_gradient(c, gp);
+        d_CGContextEndTransparencyLayer(c);
+        return;
+    }
     struct cg_target t = cg_context_target(c);
     if (!t.surface || !t.surface->data) return;
     size_t w = t.surface->width, h = t.surface->height;
