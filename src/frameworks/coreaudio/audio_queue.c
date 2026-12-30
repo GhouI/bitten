@@ -503,6 +503,7 @@ static int32_t d_AudioQueueStop(void *aq, uint8_t immediate) {
         stopped = q->running;
         if (q->thread_started) q->stopping = true;
         q->running = q->paused = false;
+        q->turn++; /* a callback may start it once more, with a stream of its own */
     }
     ca_finish(q->speaker, now);
     pthread_cond_broadcast(&q->cond);

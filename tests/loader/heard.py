@@ -213,6 +213,14 @@ def interrupted(tmp, program):
             return f"{way}: {sum(x > 0 for x in sound)} old samples, {sum(x < 0 for x in sound)} new"
 
 
+def whole(tmp, program):
+    """By a server that takes its time to answer, paused for long before the end, and stopped and started by its own callback."""
+    for way, slow, level in ("slow", "1000", 0x2020), ("held", "200", 0x2020), ("again", "0", 0xe0e0 - 0x10000):
+        sound = listen(tmp, program, tmp / "ramp.wav", way, SLOW=slow)
+        if (count := sum(x == level / 32768 for x in sound)) != 24000:
+            return f"{way}: {count} samples of 24000"
+
+
 def restart(tmp, program):
     """Pause, restart, stop and restart the engine before the sink resumes."""
     sound = listen(tmp, program, tmp / "ramp.wav", "restart", stuck=True, resume=tmp / "ramp.wav.resume")
@@ -237,7 +245,7 @@ def alert(tmp, program):
 
 CHECKS = {
     "media/avfoundation_sound": [lost, timed], "media/avfoundation_aac": [changed, apart],
-    "media/audio_player": [lost, changed, told, mixed, others, layer3], "media/audio_queue": [lost, changed, deep, others, layer3, stuck, interrupted, failed],
+    "media/audio_player": [lost, changed, told, mixed, others, layer3], "media/audio_queue": [lost, changed, deep, others, layer3, stuck, interrupted, failed, whole],
     "media/audio_engine": [lost, changed, engine, mixed, deep_in_both, others, layer3, stuck, restart],
     "media/engine_input": [microphone],
     "media/system_sound": [lost, changed, mixed, alert, others, layer3], "appkit/sound": [lost, sound, others, layer3],

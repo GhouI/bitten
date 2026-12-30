@@ -9357,7 +9357,8 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   A stopped microphone no longer leaves a thread waiting for its next sample.
   A unit disposed of by its own callback lives until its thread has finished.
 - `check-heard` covers a server that never answers, loses its connection, stops
-  taking sound or never confirms a drain. `check-pulseaudio` repeats playback
+  taking sound or never confirms a drain, and that a slow answer, a long pause
+  or a restart from the queue's own callback loses nothing. `check-pulseaudio` repeats playback
   with a real server and a pipe for a speaker, when PulseAudio is installed.
   Both check the samples after stopping, restarting and resuming the speaker.
 - `media` checks the engine's rate by the clock, not the startup delay of the

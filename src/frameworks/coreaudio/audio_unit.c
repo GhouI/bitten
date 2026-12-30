@@ -286,9 +286,14 @@ static int32_t d_AudioUnitRemovePropertyListenerWithUserData(void *inst, uint32_
     return 0;
 }
 DX_FN(AudioUnitRemovePropertyListenerWithUserData);
+/* With units_lock, which it gives up. A callback may dispose of the unit meanwhile. */
 static void tell_running(struct bitten_audio_unit *u) {
-    for (uint32_t i = 0; i < u->listener_count; i++)
-        if (u->listeners[i].property == IsRunning) u->listeners[i].call(u->listeners[i].context, u, IsRunning, 0, 0);
+    __typeof__(u->listeners) listeners;
+    const uint32_t count = u->listener_count;
+    memcpy(listeners, u->listeners, sizeof listeners);
+    pthread_mutex_unlock(&units_lock);
+    for (uint32_t i = 0; i < count; i++)
+        if (listeners[i].property == IsRunning) listeners[i].call(listeners[i].context, u, IsRunning, 0, 0);
 }
 
 /* Hands over what was recorded for the input callback that is running. */
@@ -431,6 +436,7 @@ static void run_unit(struct bitten_audio_unit *u) {
         }
         if (plays && u->render_cb.inputProc) {
             u->render_cb.inputProc(u->render_cb.inputProcRefCon, &flags, &ts, 0, frames, abl);
+            if (!u->running) ca_finish(speaker, false);
         }
         sample_time += frames;
         if (!plays) {
@@ -506,7 +512,6 @@ int32_t d_AudioOutputUnitStart(void *inst) {
         return -108;
     }
     u->thread_started = true;
-    pthread_mutex_unlock(&units_lock);
     tell_running(u);
     return 0;
 }
@@ -518,14 +523,14 @@ int32_t d_AudioOutputUnitStop(void *inst) {
     if (!unit_exists(u)) return BadInstance;
     pthread_mutex_lock(&units_lock);
     const bool was = u->running;
-    if (was) {
-        u->running = false;
+    u->running = false;
+    if (u->thread_started && !pthread_equal(u->thread, pthread_self())) { /* its own callback may start it once more */
         ca_finish(u->speaker, false);
         ca_finish(u->microphone, true);
     }
     join_unit(u);
-    pthread_mutex_unlock(&units_lock);
     if (was) tell_running(u);
+    else pthread_mutex_unlock(&units_lock);
     return 0;
 }
 DX_FN(AudioOutputUnitStop);

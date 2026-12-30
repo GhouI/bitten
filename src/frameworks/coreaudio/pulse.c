@@ -1,3 +1,6 @@
+/* CoreAudio's way to the host: playback and recording through PulseAudio or
+ * PipeWire (libpulse, loaded when first needed). The thread that has the
+ * samples waits for the server; whoever stops it wakes it. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <pthread.h>
@@ -39,9 +42,7 @@ typedef void (*info_cb)(void *, const struct pa_server_info *, void *);
     F(int, stream_connect_playback, (void *, const char *, const pa_buffer_attr *, int, const void *, void *)) \
     F(int, stream_connect_record, (void *, const char *, const pa_buffer_attr *, int)) \
     F(int, stream_get_state, (void *)) \
-    F(int, stream_is_suspended, (void *)) \
     F(void, stream_set_state_callback, (void *, notify_cb, void *)) \
-    F(void, stream_set_suspended_callback, (void *, notify_cb, void *)) \
     F(void, stream_set_write_callback, (void *, request_cb, void *)) \
     F(void, stream_set_read_callback, (void *, request_cb, void *)) \
     F(size_t, stream_writable_size, (void *)) \
@@ -87,7 +88,7 @@ size_t ca_pa_bytes_per_sample(int fmt) {
     return fmt == PA_SAMPLE_S16LE ? 2 : 4;
 }
 
-enum { CONTEXT_READY = 4, STREAM_READY = 2, NO_AUTOSPAWN = 1, ADJUST_LATENCY = 0x2000, ACCESS_DENIED = 1, TIMEOUT_US = 500000 };
+enum { CONTEXT_READY = 4, STREAM_READY = 2, NO_AUTOSPAWN = 1, ADJUST_LATENCY = 0x2000, ACCESS_DENIED = 1, ENDING_US = 500000, ASKING_US = 5000000 };
 struct ca_stream {
     void *loop, *context, *stream, *timer;
     bool paused, finishing, cancelled, expired, done;
@@ -108,8 +109,11 @@ static void timeout(void *api, void *timer, const struct timeval *time, void *da
     s->expired = true;
     wake(timer, s);
 }
-static void deadline(struct ca_stream *s, bool active) {
-    pa.context_rttime_restart(s->context, s->timer, active ? pa.rtclock_now() + TIMEOUT_US : UINT64_MAX);
+/* What is to end has half a second from its last progress, but not while it is
+ * paused. Else there is no limit: a device may need seconds to wake up, and
+ * libpulse itself gives up on a server that does not answer. */
+static void deadline(struct ca_stream *s) {
+    pa.context_rttime_restart(s->context, s->timer, s->finishing && !s->paused ? pa.rtclock_now() + ENDING_US : UINT64_MAX);
 }
 static bool connected(struct ca_stream *s) {
     return !s->cancelled && !s->expired && pa.context_get_state(s->context) == CONTEXT_READY;
@@ -136,7 +140,6 @@ void ca_close(struct ca_stream *s) {
     pa.threaded_mainloop_lock(s->loop);
     if (s->stream) {
         pa.stream_set_state_callback(s->stream, NULL, NULL);
-        pa.stream_set_suspended_callback(s->stream, NULL, NULL);
         pa.stream_set_write_callback(s->stream, NULL, NULL);
         pa.stream_set_read_callback(s->stream, NULL, NULL);
         pa.stream_disconnect(s->stream);
@@ -153,13 +156,15 @@ void ca_close(struct ca_stream *s) {
     free(s);
 }
 
-static bool connect_server(struct ca_stream *s, int flags) {
+static bool connect_server(struct ca_stream *s, bool asking) {
     if (s->cancelled) return false;
     s->context = pa.context_new(pa.threaded_mainloop_get_api(s->loop), "Bitten");
     if (!s->context) return false;
     pa.context_set_state_callback(s->context, wake, s);
-    s->timer = pa.context_rttime_new(s->context, pa.rtclock_now() + TIMEOUT_US, timeout, s);
-    if (!s->timer || pa.context_connect(s->context, NULL, flags, NULL) < 0) return false;
+    s->timer = pa.context_rttime_new(s->context, pa.rtclock_now() + ASKING_US, timeout, s);
+    if (!s->timer) return false;
+    if (!asking) deadline(s);
+    if (pa.context_connect(s->context, NULL, asking ? NO_AUTOSPAWN : 0, NULL) < 0) return false;
     while (!s->cancelled && !s->expired && pa.context_get_state(s->context) < CONTEXT_READY)
         pa.threaded_mainloop_wait(s->loop);
     return connected(s);
@@ -174,11 +179,10 @@ bool ca_connect(struct ca_stream *s, int direction, const char *name, const pa_s
     const pa_buffer_attr attr = {any, ss->rate * 9 / 100 * frame, any, any, frames * frame};
     const bool record = direction == PA_STREAM_RECORD;
     pa.threaded_mainloop_lock(s->loop);
-    if (connect_server(s, 0)) s->stream = pa.stream_new(s->context, name, ss, NULL);
+    if (connect_server(s, false)) s->stream = pa.stream_new(s->context, name, ss, NULL);
     bool ok = false;
     if (s->stream) {
         pa.stream_set_state_callback(s->stream, wake, s);
-        pa.stream_set_suspended_callback(s->stream, wake, s);
         if (record) pa.stream_set_read_callback(s->stream, requested, s);
         else pa.stream_set_write_callback(s->stream, requested, s);
         int status = record ? pa.stream_connect_record(s->stream, NULL, &attr, ADJUST_LATENCY)
@@ -187,7 +191,6 @@ bool ca_connect(struct ca_stream *s, int direction, const char *name, const pa_s
             while (connected(s) && pa.stream_get_state(s->stream) < STREAM_READY) pa.threaded_mainloop_wait(s->loop);
             ok = ready(s);
             if (ok && s->paused) cork(s);
-            if (ok) deadline(s, s->finishing);
         }
     }
     if (record && s->context && !s->cancelled) refused = !ok && pa.context_errno(s->context) == ACCESS_DENIED;
@@ -199,10 +202,8 @@ void ca_pause(struct ca_stream *s, bool pause) {
     if (!s) return;
     pa.threaded_mainloop_lock(s->loop);
     s->paused = pause;
-    if (s->stream && ready(s)) {
-        cork(s);
-        if (s->finishing) deadline(s, !pause);
-    }
+    if (s->stream && ready(s)) cork(s);
+    if (s->timer) deadline(s);
     wake(NULL, s);
     pa.threaded_mainloop_unlock(s->loop);
 }
@@ -212,17 +213,14 @@ void ca_finish(struct ca_stream *s, bool discard) {
     if (discard) s->cancelled = true;
     else if (!s->finishing) {
         s->finishing = true;
-        if (s->timer) deadline(s, true);
+        if (s->timer) deadline(s);
     }
     wake(NULL, s);
     pa.threaded_mainloop_unlock(s->loop);
 }
-static bool playable(struct ca_stream *s) {
-    return ready(s) && !(s->finishing && !s->paused && pa.stream_is_suspended(s->stream));
-}
 bool ca_write(struct ca_stream *s, const void *samples, size_t bytes) {
     pa.threaded_mainloop_lock(s->loop);
-    while (bytes && playable(s)) {
+    while (bytes && ready(s)) {
         size_t n = s->paused ? 0 : pa.stream_writable_size(s->stream);
         if (n == (size_t)-1) break;
         if (!n) {
@@ -233,7 +231,7 @@ bool ca_write(struct ca_stream *s, const void *samples, size_t bytes) {
         if (pa.stream_write(s->stream, samples, n, NULL, 0, 0) < 0) break;
         samples = (const uint8_t *)samples + n;
         bytes -= n;
-        if (s->finishing) deadline(s, true);
+        if (s->finishing) deadline(s);
     }
     pa.threaded_mainloop_unlock(s->loop);
     return !bytes;
@@ -245,14 +243,15 @@ static void drained(void *stream, int success, void *data) {
 }
 static void wait_for_operation(struct ca_stream *s, void *op) {
     if (!op) return;
-    while (!s->done && (s->stream ? playable(s) : connected(s))) pa.threaded_mainloop_wait(s->loop);
+    while (!s->done && (s->stream ? ready(s) : connected(s))) pa.threaded_mainloop_wait(s->loop);
     if (!s->done) pa.operation_cancel(op);
     pa.operation_unref(op);
 }
 void ca_drain(struct ca_stream *s) {
     pa.threaded_mainloop_lock(s->loop);
-    if (playable(s)) {
-        deadline(s, true);
+    if (ready(s)) {
+        s->finishing = true;
+        deadline(s);
         wait_for_operation(s, pa.stream_drain(s->stream, drained, s));
     }
     pa.threaded_mainloop_unlock(s->loop);
@@ -297,7 +296,7 @@ static void find_input(void) {
     struct ca_stream *s = ca_stream_new();
     if (!s) return;
     pa.threaded_mainloop_lock(s->loop);
-    if (connect_server(s, NO_AUTOSPAWN)) wait_for_operation(s, pa.context_get_server_info(s->context, got_server_info, s));
+    if (connect_server(s, true)) wait_for_operation(s, pa.context_get_server_info(s->context, got_server_info, s));
     pa.threaded_mainloop_unlock(s->loop);
     ca_close(s);
 }

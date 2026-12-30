@@ -17,11 +17,12 @@ struct loop {
     pthread_cond_t cond;
     uint64_t deadline, began, bytes, rate;
     timer timeout;
-    notify state, stream_state, suspended;
+    notify state, stream_state;
     request read, write;
     void *data;
     FILE *file;
-    int small, error, gone, connecting, stopped;
+    int small, error, gone, stopped;
+    uint64_t answers;
     float fragment[960];
 };
 static const char *way(void) { return getenv("MICROPHONE") ? getenv("MICROPHONE") : ""; }
@@ -42,19 +43,29 @@ struct loop *pa_threaded_mainloop_new(void) {
 }
 int pa_threaded_mainloop_start(struct loop *l) { return 0; }
 void *pa_threaded_mainloop_get_api(struct loop *l) { return l; }
-void pa_threaded_mainloop_lock(struct loop *l) { pthread_mutex_lock(&l->lock); }
+/* There is no thread behind the loop: what it would have done by now is done when someone looks. */
+static int due(struct loop *l) {
+    if (!l->deadline || pa_rtclock_now() < l->deadline) return 0;
+    l->deadline = UINT64_MAX;
+    l->timeout(l, l, NULL, l->data);
+    return 1;
+}
+void pa_threaded_mainloop_lock(struct loop *l) {
+    pthread_mutex_lock(&l->lock);
+    due(l);
+}
 void pa_threaded_mainloop_unlock(struct loop *l) { pthread_mutex_unlock(&l->lock); }
 void pa_threaded_mainloop_signal(struct loop *l, int accept) { pthread_cond_signal(&l->cond); }
 void pa_threaded_mainloop_wait(struct loop *l) {
-    uint64_t due = pa_rtclock_now() + 1000;
-    if (l->deadline < due) due = l->deadline;
-    if (!pthread_cond_timedwait(&l->cond, &l->lock, &(struct timespec){due / 1000000, due % 1000000 * 1000})) return;
-    if (pa_rtclock_now() >= l->deadline) l->timeout(l, l, NULL, l->data);
-    else if (l->write) l->write(l, 0, l->data);
+    uint64_t until = pa_rtclock_now() + 1000;
+    if (l->deadline < until) until = l->deadline;
+    if (!pthread_cond_timedwait(&l->cond, &l->lock, &(struct timespec){until / 1000000, until % 1000000 * 1000})) return;
+    if (due(l)) return;
+    if (l->write) l->write(l, 0, l->data);
     else if (l->read) l->read(l, 0, l->data);
 }
 void pa_threaded_mainloop_stop(struct loop *l) {
-    assert(!l->file && !l->state && !l->stream_state && !l->read && !l->write && !l->suspended);
+    assert(!l->file && !l->state && !l->stream_state && !l->read && !l->write);
     assert(!pthread_mutex_trylock(&l->lock));
     pthread_mutex_unlock(&l->lock);
     l->stopped = 1;
@@ -74,10 +85,10 @@ void *pa_context_rttime_new(struct loop *l, uint64_t at, timer timeout, void *da
 }
 void pa_context_rttime_restart(struct loop *l, void *event, uint64_t at) { l->deadline = at; }
 int pa_context_connect(struct loop *l, const char *server, int flags, const void *spawn) {
-    l->connecting = !!getenv("NO_REPLY");
+    l->answers = getenv("NO_REPLY") ? UINT64_MAX : pa_rtclock_now() + (getenv("SLOW") ? atoi(getenv("SLOW")) * 1000 : 0);
     return 0;
 }
-int pa_context_get_state(struct loop *l) { return l->connecting ? 1 : l->gone ? 5 : 4; }
+int pa_context_get_state(struct loop *l) { return pa_rtclock_now() < l->answers ? 1 : l->gone ? 5 : 4; }
 int pa_context_errno(struct loop *l) { return l->error; }
 void pa_context_set_state_callback(struct loop *l, notify cb, void *data) { l->state = cb; }
 void *pa_context_get_server_info(void *context, void (*got)(void *, const struct info *, void *), void *data) {
@@ -104,9 +115,7 @@ int pa_stream_connect_record(struct loop *l, const char *dev, const void *attr, 
     return -1;
 }
 int pa_stream_get_state(struct loop *l) { return l->gone ? 3 : 2; }
-int pa_stream_is_suspended(struct loop *l) { return 0; }
 void pa_stream_set_state_callback(struct loop *l, notify cb, void *data) { l->stream_state = cb; }
-void pa_stream_set_suspended_callback(struct loop *l, notify cb, void *data) { l->suspended = cb; }
 void pa_stream_set_write_callback(struct loop *l, request cb, void *data) { l->write = cb; }
 void pa_stream_set_read_callback(struct loop *l, request cb, void *data) { l->read = cb; }
 static int stuck(void) { return getenv("STUCK") && (!getenv("RESUME") || access(getenv("RESUME"), F_OK)); }
@@ -145,7 +154,7 @@ void *pa_stream_drain(struct loop *l, void (*done)(void *, int, void *), void *d
     return calloc(1, 1);
 }
 int pa_stream_disconnect(struct loop *l) {
-    assert(!l->read && !l->write && !l->stream_state && !l->suspended);
+    assert(!l->read && !l->write && !l->stream_state);
     if (l->file) fclose(l->file);
     l->file = NULL;
     return 0;

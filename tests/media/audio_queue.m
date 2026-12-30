@@ -270,7 +270,33 @@ static int interrupted(NSString *way, NSString *resume) {
     CHECK(!AudioQueueDispose(q, 0));
     return 0;
 }
+/* What was not stopped is heard to its end. A callback stops the queue at once, starts it again and plays another buffer. */
+static void restarts(void *context, AudioQueueRef queue, AudioQueueBufferRef buffer) {
+    if (++*(atomic_int *)context != 1) return;
+    CHECK(!AudioQueueStop(queue, 1) && !AudioQueueStart(queue, NULL));
+    memset(buffer->mAudioData, 0xe0, buffer->mAudioDataByteSize);
+    CHECK(!AudioQueueEnqueueBuffer(queue, buffer, 0, NULL));
+}
+static int whole(NSString *way) {
+    const AudioStreamBasicDescription format = {48000, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 4, 1, 4, 2, 16, 0};
+    const BOOL again = [way isEqual:@"again"];
+    AudioQueueRef q;
+    AudioQueueBufferRef buffer;
+    atomic_int count = 0, *back = &count;
+    CHECK(!AudioQueueNewOutput(&format, again ? restarts : returned, back, NULL, NULL, 0, &q) && !AudioQueueAllocateBuffer(q, 48000, &buffer));
+    memset(buffer->mAudioData, 0x20, buffer->mAudioDataByteSize = 48000);
+    CHECK(!AudioQueueEnqueueBuffer(q, buffer, 0, NULL) && !AudioQueueStart(q, NULL));
+    if ([way isEqual:@"held"]) { /* paused on its way to the end, while the server still thinks */
+        usleep(50000);
+        CHECK(!AudioQueueStop(q, 0) && !AudioQueuePause(q));
+        usleep(1200000);
+        CHECK(!AudioQueueStart(q, NULL));
+    } else CHECK(until(5, ^{ return (BOOL)(*back == (again ? 2 : 1)); }));
+    CHECK(!AudioQueueDispose(q, 0) && *back == (again ? 2 : 1));
+    return 0;
+}
 static int heard(NSString *what, NSString *way) {
+    if ([@[@"slow", @"held", @"again"] containsObject:way ?: @""]) return whole(way);
     if (way && ![way isEqual:@"stuck"]) return interrupted(way, what);
     BOOL isFolder = NO;
     [NSFileManager.defaultManager fileExistsAtPath:what isDirectory:&isFolder];

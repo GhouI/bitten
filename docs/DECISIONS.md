@@ -398,10 +398,13 @@ compare samples there speak for what is heard.
   wait, unlike a read or write through libpulse-simple. There is no extra handoff
   for each block and no thread left waiting for a device to come back.
 - The unit or queue lock protects the stream pointer; the main loop lock protects
-  the stream. Callbacks from libpulse only need the latter. A connection or drain
-  gets half a second. While playing out a queue it is half a second **without
-  progress**, not a limit on how much sound a program may queue. An immediate
-  queue stop or reset discards the stream; a pause corks it for the next start.
+  the stream. Callbacks from libpulse only need the latter. What is being stopped
+  has half a second **without progress**, not a limit on how much sound a program may
+  queue, and none of it passes while the queue is paused. Before a stop there is no
+  limit: a device may need seconds to wake up. An immediate queue stop or reset
+  discards the stream; a pause corks it for the next start.
+- Whether the sink is suspended does not shorten a stop. After a pause the sink may
+  still be asleep when the sound goes on, and that sound would be lost.
 
 ### PDF files are read, drawn and written by our own code
 CoreGraphics draws PDF pages with the same paths, glyphs, images and layers
