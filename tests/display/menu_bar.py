@@ -1,0 +1,102 @@
+import os
+import signal
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+BUILD = Path(__file__).resolve().parents[2] / os.environ.get("BUILD", "build")
+
+
+@unittest.skipUnless(all(shutil.which(tool) for tool in ("Xvfb", "xdotool", "xprop")), "requires X11 tools")
+class MenuBar(unittest.TestCase):
+    def spawn(self, *args):
+        p = subprocess.Popen(args, env=self.env, stdout=subprocess.PIPE, text=True,
+                             stderr=subprocess.DEVNULL if args[0] == "Xvfb" else None)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        return p
+
+    def x(self, *args):
+        return subprocess.run(["xdotool", *map(str, args)], env=self.env, capture_output=True, text=True).stdout.strip()
+
+    def workarea(self, top):
+        subprocess.run(["xprop", "-root", "-f", "_NET_WORKAREA", "32c", "-set", "_NET_WORKAREA",
+                        f"12, {top}, 600, {340 - top}"], env=self.env, check=True)
+
+    def bar(self, geometry):
+        end = time.monotonic() + 6
+        while time.monotonic() < end:
+            self.assertIsNone(self.app.poll())
+            window = self.x("search", "--onlyvisible", "--name", "^Menu Bar$")
+            if not window and not geometry:
+                return
+            if window and geometry:
+                result = self.x("getwindowgeometry", "--shell", window)
+                fields = dict(line.split("=") for line in result.splitlines())
+                if tuple(int(fields.get(k, -1)) for k in ("X", "Y", "WIDTH", "HEIGHT")) == geometry:
+                    return
+            time.sleep(.05)
+        self.fail(f"menu bar never reached {geometry}")
+
+    def expect(self, line):
+        signal.alarm(6)
+        try:
+            self.assertEqual(self.app.stdout.readline().strip(), line)
+        finally:
+            signal.alarm(0)
+
+    def setUp(self):
+        def stuck(*_):
+            raise TimeoutError("waiting for a menu action")
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, stuck))
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("BITTEN_")}
+        server = self.spawn("Xvfb", "-displayfd", "1", "-noreset", "-screen", "0", "640x360x24")
+        self.env.update(HOME=home.name, BITTEN_DISPLAY="x11", DISPLAY=":" + server.stdout.readline().strip())
+        self.workarea(20)
+        self.app = self.spawn(BUILD / "mrun", BUILD / "tests/display/menu_bar")
+        self.bar((12, 20, 600, 25))
+        self.x("search", "--name", "^Probe$", "windowfocus")
+
+    def test_tracking(self):
+        self.x("mousemove", 40, 30, "mousedown", 1, "sleep", .15, "mousemove", 65, 61, "mouseup", 1)
+        self.expect("open App")
+        self.expect("choice App 1 Probe")
+        self.x("mousemove", 40, 30, "click", 1, "key", "Down", "Down", "Right", "Return")
+        self.expect("open App")
+        self.expect("open More")
+        self.expect("choice More 3 Probe")
+        self.x("mousemove", 40, 30, "click", 1, "key", "Right", "Right", "Up", "Return")
+        self.expect("open App")
+        self.expect("open File")
+        self.expect("open Edit")
+        self.expect("choice Edit 69 Probe")
+        self.x("mousemove", 572, 30, "click", 1, "key", "Down", "Return")
+        self.expect("open Status")
+        self.expect("choice Status 5 Probe")
+        self.x("key", "r")
+        self.expect("frame 12 20 600 295 25")
+        self.x("mousemove", 40, 30, "click", 1, "key", "Right", "Escape", "super+j")
+        self.expect("open App")
+        self.expect("open Edit")
+        self.expect("choice App 1 Probe")
+
+    def test_layout(self):
+        self.workarea(40)
+        self.bar((12, 40, 600, 25))
+        for hide, show in (("h", "s"), ("p", "n"), ("f", "f")):
+            self.x("key", hide)
+            self.expect("frame 12 20 600 300 25")
+            self.bar(None)
+            self.x("search", "--name", "^Probe$", "windowfocus", "key", show)
+            self.expect("frame 12 20 600 275 25")
+            self.bar((12, 40, 600, 25))
+
+
+if __name__ == "__main__":
+    unittest.main()
