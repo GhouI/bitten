@@ -78,6 +78,7 @@
     [self _bn_checkAllowed];
     return _value;
 }
++ (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)coder { [coder encodeBool:_value forKey:@"BNValue"]; }
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) _value = [coder decodeBoolForKey:@"BNValue"];
@@ -294,6 +295,7 @@ static NSString *like_pattern(NSString *like) {
            [p->_left isEqual:_left] && [p->_right isEqual:_right];
 }
 - (NSUInteger)hash { return _type * 31 + _left.hash * 7 + _right.hash; }
++ (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)coder {
     [super encodeWithCoder:coder];
     [coder encodeObject:_left forKey:@"NSLeftExpression"];
@@ -377,6 +379,7 @@ static NSString *like_pattern(NSString *like) {
            [((NSCompoundPredicate *)object)->_subpredicates isEqual:_subpredicates];
 }
 - (NSUInteger)hash { return _type * 31 + _subpredicates.count; }
++ (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)coder {
     [super encodeWithCoder:coder];
     [coder encodeInteger:(NSInteger)_type forKey:@"NSCompoundPredicateType"];

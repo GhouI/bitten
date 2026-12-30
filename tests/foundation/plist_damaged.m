@@ -132,6 +132,24 @@ int main(void) {
         }
         SAME(level, @7);
 
+        /* so is its mutable copy, but lists that only look alike stay apart */
+        NSData *file = [NSData dataWithBytes:tower.bytes length:tower.length];
+        for (int leaves = 0; leaves < 2; leaves++) {
+            NSPropertyListReadOptions how = leaves ? NSPropertyListMutableContainersAndLeaves : NSPropertyListMutableContainers;
+            level = [NSPropertyListSerialization propertyListWithData:file options:how format:NULL error:NULL];
+            [level addObject:@"more"];
+            for (int i = 0; i < 40; i++) {
+                CHECK([level count] == (i ? 2 : 3) && level[0] == level[1]);
+                level = level[1];
+            }
+            SAME(level, @7);
+            NSData *alike = [NSPropertyListSerialization dataWithPropertyList:@[ @[], @[], @{}, @{}, @[ @1 ], @[ @1 ] ]
+                                                                       format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+            NSArray *apart = [NSPropertyListSerialization propertyListWithData:alike options:how format:NULL error:NULL];
+            [apart[0] addObject:@"one"], apart[2][@"k"] = @"two", [apart[4] addObject:@"three"];
+            SAME(apart, (@[ @[ @"one" ], @[], @{@"k" : @"two"}, @{}, @[ @1, @"three" ], @[ @1 ] ]));
+        }
+
         /* a real list with some bytes changed: read or refused, never more */
         NSDictionary *real = @{
             @"name" : @"Ünïcode", @"plain" : @"text that is more than fifteen letters", @"n" : @[ @1, @-300, @70000, @(1LL << 40), @2.5, @YES ],

@@ -9555,10 +9555,8 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   only when somebody needs it, since most keep a run loop alive and no more.
 - An item provider gives an item as the class the handler names. It gave the bytes.
 - The transformer named `NSSecureUnarchiveFromData` gave back an object of any class; now
-  the outermost object is of a listed class or there is none. Known: it checks only that
-  object, once it is made. Objects within it can be of any class, and an unlisted one's
-  `initWithCoder:` has run by the time it is refused. That is so of `NSKeyedUnarchiver`'s
-  class checks in general.
+  the outermost object is of a listed class or there is none. What is within it is checked
+  since secure-unarchive, below.
 - A damaged binary property list could have the reader read or write past its ends (a
   number of 32 KB, a string of 2^63 characters) or never finish (lists named twice over at
   every level). Its arithmetic is now in `NSBinaryListReader.h`, which compares every
@@ -9583,3 +9581,24 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Known: dates in text are read in English only. Which encoding some data is in is
   judged by rules of our own, so short or mixed text can be judged otherwise than on
   a Mac.
+
+## 2026-12-30: Classes are checked before objects are made (PR: secure-unarchive)
+
+- An archive names the class of every object in it, and `NSKeyedUnarchiver` made the
+  object first and compared classes afterwards, only for the outermost one. So a file
+  could run any class's `initWithCoder:`. With secure coding on, a class is now looked
+  at before anything is made of it, at every depth, after the class maps, the class
+  hints, `classForKeyedUnarchiver` and the delegate have had their say.
+- It must be listed, or descend from one that is, and support secure coding. One with an
+  `initWithCoder:` of its own must say so itself.
+- What an object decodes without a list, and what a collection holds, is held to the list
+  the object itself was decoded with. There, strings, numbers, dates, data, arrays and
+  dictionaries may come unlisted.
+- A refusal is an error, after which that unarchiver decodes nothing more, or an
+  exception if `decodingFailurePolicy` says so. The error names the class.
+- `initForReadingWithData:`, `unarchiveObjectWithData:` and
+  `unarchiveTopLevelObjectWithData:error:` go without secure coding, as on a Mac. It
+  can't be turned off once asked for, nor by an object that is being decoded.
+- Asking for mutable containers copied a container once for every place that names it, so
+  a binary property list of under 200 bytes never finished. Each is copied once.
+- Tests: `tests/foundation/secure_unarchive.m`, `tests/foundation/plist_damaged.m`.

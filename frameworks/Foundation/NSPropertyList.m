@@ -511,17 +511,20 @@ static BOOL looks_like_xml(const char *b, size_t n) {
 }
 
 /* The list with every array and dictionary in it mutable, and the strings
- * and data too if `leaves`. */
-static id editable(id v, BOOL leaves) {
-    if ([v isKindOfClass:[NSDictionary class]]) {
-        NSMutableDictionary *d = [NSMutableDictionary dictionaryWithCapacity:[v count]];
-        for (id key in v) d[key] = editable(v[key], leaves);
-        return d;
-    }
-    if ([v isKindOfClass:[NSArray class]]) {
-        NSMutableArray *a = [NSMutableArray arrayWithCapacity:[v count]];
-        for (id item in v) [a addObject:editable(item, leaves)];
-        return a;
+ * and data too if `leaves`. A binary list can name one container in many
+ * places; it is copied once, and `copies` has it for the other places, or a
+ * few of them inside each other would take forever. Empty ones are always
+ * copied anew, since all of them may be one object. */
+static id editable(id v, BOOL leaves, NSMapTable *copies) {
+    BOOL map = [v isKindOfClass:[NSDictionary class]];
+    if (map || [v isKindOfClass:[NSArray class]]) {
+        id copy = [v count] ? [copies objectForKey:v] : nil;
+        if (copy) return copy;
+        copy = map ? [NSMutableDictionary dictionaryWithCapacity:[v count]] : [NSMutableArray arrayWithCapacity:[v count]];
+        if (map) for (id key in v) copy[key] = editable(v[key], leaves, copies);
+        else for (id item in v) [copy addObject:editable(item, leaves, copies)];
+        if ([v count]) [copies setObject:copy forKey:v];
+        return copy;
     }
     return leaves && ([v isKindOfClass:[NSString class]] || [v isKindOfClass:[NSData class]]) ? [v mutableCopy] : v;
 }
@@ -577,7 +580,8 @@ static id editable(id v, BOOL leaves) {
     }
     if (format) *format = f;
     return opt & (NSPropertyListMutableContainers | NSPropertyListMutableContainersAndLeaves)
-               ? editable(v, (opt & NSPropertyListMutableContainersAndLeaves) != 0) : v;
+               ? editable(v, (opt & NSPropertyListMutableContainersAndLeaves) != 0,
+                          [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory]) : v;
 }
 + (NSData *)dataWithPropertyList:(id)plist format:(NSPropertyListFormat)format
                          options:(NSPropertyListWriteOptions)opt error:(NSError **)error {

@@ -72,7 +72,7 @@
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if (!coder.allowsKeyedCoding) return (id)[NSColor _bn_decodeInTurn:coder];
     if ([coder decodeIntForKey:@"NSColorSpace"] == 6) {
-        NSColor *c = [NSColor _bn_systemColor:[coder decodeObjectForKey:@"NSColorName"]] ?: [coder decodeObjectForKey:@"NSColor"];
+        NSColor *c = [NSColor _bn_systemColor:[coder decodeObjectForKey:@"NSColorName"]] ?: [coder decodeObjectOfClass:[NSColor class] forKey:@"NSColor"];
         return (id)c;
     }
     NSUInteger length = 0;
