@@ -112,9 +112,7 @@ static NSString *handler_key(AEEventClass c, AEEventID i) { return [NSString str
 /* An event of the scripting definition: its command, executed. */
 - (BOOL)_bn_runScriptCommand:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
     BNLoadScriptingDefinition();
-    NSString *code = [[BNFourCharString(event.eventClass) stringByAppendingString:BNFourCharString(event.eventID)]
-        stringByReplacingOccurrencesOfString:@"'" withString:@""];
-    NSScriptCommandDescription *desc = BNCommandsByCode[code];
+    NSScriptCommandDescription *desc = BNCommandsByCode[BNEventCode(event.eventClass, event.eventID)];
     if (!desc) return NO;
     NSScriptCommand *cmd = [desc createCommandInstance];
     [cmd _bn_setAppleEvent:event];

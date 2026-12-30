@@ -652,7 +652,7 @@ enum {
     NSExecutableNotLoadableError = 3584, NSExecutableArchitectureMismatchError = 3585, NSExecutableRuntimeMismatchError = 3586,
     NSExecutableLoadError = 3587, NSExecutableLinkError = 3588,
     NSPropertyListReadCorruptError = 3840, NSPropertyListReadUnknownVersionError = 3841, NSPropertyListReadStreamError = 3842,
-    NSPropertyListWriteStreamError = 3851, NSPropertyListWriteInvalidError = 3852,
+    NSPropertyListWriteStreamError = 3851, NSPropertyListWriteInvalidError = 3852, NSFeatureUnsupportedError = 3328,
     NSCoderReadCorruptError = 4864, NSCoderValueNotFoundError = 4865, NSCoderInvalidValueError = 4866
 };
 __attribute__((swift_bridge("Swift.Error")))
@@ -3375,6 +3375,7 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #import <Foundation/NSAppleEvent.h>
 #import <Foundation/NSArchiver.h>
 #import <Foundation/NSAppleScript.h>
+#import <Foundation/NSUserScriptTask.h>
 #import <Foundation/NSMetadata.h>
 #import <Foundation/NSNetService.h>
 #import <Foundation/NSNotificationQueue.h>

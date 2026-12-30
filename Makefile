@@ -178,7 +178,7 @@ MEDIA_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLook QuickLookUI Qu
              CoreAudioKit CoreML Vision CoreWLAN OpenDirectory CryptoTokenKit ServiceManagement CoreBluetooth CoreHaptics GameController \
              ImageCaptureCore IOBluetooth AuthenticationServices SafariServices
 # SERVICE_FWS are the ones tests/services links.
-SERVICE_FWS := LocalAuthentication SecurityInterface FinderSync
+SERVICE_FWS := LocalAuthentication SecurityInterface FinderSync OSAKit
 OBJC_FWS := UserNotifications Metal QuartzCore $(MEDIA_FWS) $(SERVICE_FWS)
 objc_fw_lib = $(FW_ROOT)/System/Library/Frameworks/$(1).framework/Versions/A/$(1)
 USERNOTIFICATIONS := $(call objc_fw_lib,UserNotifications)

@@ -9523,6 +9523,15 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - CoreFoundation: every match of a string, character clusters, XML entities, where a
   URL's parts are in its bytes, attributes over a range, access lists and owners' UUIDs
   in `CFFileSecurity`, property lists to and from streams.
+- Scripting: objects have class descriptions, from the app's scripting definition or
+  older script suites, which `NSScriptSuiteRegistry` holds. Scripts a user supplies run
+  when they are shell scripts or programs (`NSUserUnixTask`).
+- Apple events and object specifiers written as text (`AEBuildAppleEvent`,
+  `CreateObjSpecifier`). Apple's page on that text was not to be found, so it follows
+  the known notation.
+- Known: there is no AppleScript, so OSAKit has no language, and it, `NSAppleScript` and
+  `NSUserAppleScriptTask` say that the component cannot be opened. An alert of
+  `CFUserNotification` is shown by the program itself and goes when that ends.
 - Known: there is no iCloud and no file provider, so a file manager answers as it
   does for a user who is signed in to none. `NSFileWrapper`'s serialized form is our
   own, since Apple's is not described; it refuses data made on a Mac. A counted set's archive is ours too.
