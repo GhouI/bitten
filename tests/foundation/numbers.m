@@ -195,7 +195,7 @@ static void the_rest(void) {
     [spans setValue:[NSTimeZone timeZoneWithName:@"GMT"] forKey:@"timeZone"];
     [spans setValue:[NSLocale localeWithLocaleIdentifier:@"en_US"] forKey:@"locale"];
     [spans setValue:@1 forKey:@"dateStyle"];
-    SAME([spans stringForObjectValue:[[NSDateInterval alloc] initWithStartDate:start duration:86400]], @"1/1/01 – 1/2/01");
+    SAME([spans stringForObjectValue:[[NSDateInterval alloc] initWithStartDate:start duration:86400]], @"1/1/01\u2009–\u20091/2/01");
 }
 
 int main(void) {
