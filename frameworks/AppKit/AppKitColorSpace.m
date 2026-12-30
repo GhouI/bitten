@@ -156,6 +156,38 @@ static const char space_key, lab_key; /* lab_key: a Lab colour's own components,
 }
 + (NSColor *)colorWithDeviceWhite:(CGFloat)w alpha:(CGFloat)a { return [self colorWithWhite:w alpha:a]; }
 + (NSColor *)colorWithCalibratedWhite:(CGFloat)w alpha:(CGFloat)a { return [self colorWithWhite:w alpha:a]; }
+static CGFloat within(CGFloat v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+/* Hue goes round: what is past 1 starts again at red. */
+static void hsb_to_rgb(CGFloat h, CGFloat s, CGFloat b, CGFloat out[3]) {
+    CGFloat sixth = (h - floor(h)) * 6;
+    int sector = (int)sixth;
+    CGFloat part = sixth - sector, p = b * (1 - s), q = b * (1 - s * part), t = b * (1 - s * (1 - part));
+    const CGFloat each[6][3] = {{b, t, p}, {q, b, p}, {p, b, t}, {p, q, b}, {t, p, b}, {b, p, q}};
+    for (int i = 0; i < 3; i++) out[i] = each[sector % 6][i];
+}
++ (NSColor *)colorWithHue:(CGFloat)h saturation:(CGFloat)s brightness:(CGFloat)b alpha:(CGFloat)a {
+    CGFloat c[3];
+    hsb_to_rgb(h, s, b, c);
+    return [self colorWithRed:c[0] green:c[1] blue:c[2] alpha:within(a)];
+}
++ (NSColor *)colorWithCalibratedHue:(CGFloat)h saturation:(CGFloat)s brightness:(CGFloat)b alpha:(CGFloat)a {
+    CGFloat c[3];
+    hsb_to_rgb(within(h), within(s), within(b), c);
+    return [self colorWithCalibratedRed:c[0] green:c[1] blue:c[2] alpha:within(a)];
+}
++ (NSColor *)colorWithDeviceHue:(CGFloat)h saturation:(CGFloat)s brightness:(CGFloat)b alpha:(CGFloat)a {
+    CGFloat c[3];
+    hsb_to_rgb(within(h), within(s), within(b), c);
+    return [self colorWithDeviceRed:c[0] green:c[1] blue:c[2] alpha:within(a)];
+}
++ (NSColor *)colorWithColorSpace:(NSColorSpace *)space hue:(CGFloat)h saturation:(CGFloat)s brightness:(CGFloat)b alpha:(CGFloat)a {
+    if (space.colorSpaceModel != NSColorSpaceModelRGB)
+        [NSException raise:NSInvalidArgumentException format:@"+[NSColor colorWithColorSpace:hue:saturation:brightness:alpha:]: %@ is not an RGB color space", space.localizedName];
+    CGFloat c[4];
+    hsb_to_rgb(h, s, b, c);
+    c[3] = within(a);
+    return [self colorWithColorSpace:space components:c count:4];
+}
 - (NSColorSpace *)colorSpace {
     NSColorSpace *s = objc_getAssociatedObject(self, &space_key);
     return s ? s : [NSColorSpace sRGBColorSpace];
@@ -195,9 +227,15 @@ static const char space_key, lab_key; /* lab_key: a Lab colour's own components,
         memcpy(components, CGColorGetComponents((__bridge CGColorRef)lab), 4 * sizeof *components);
         return;
     }
-    components[0] = self.redComponent;
-    components[1] = self.greenComponent;
-    components[2] = self.blueComponent;
+    NSColorSpace *in = self.colorSpace;
+    if (in.colorSpaceModel == NSColorSpaceModelGray) { /* room for two is all a program gives */
+        components[0] = self.whiteComponent;
+        components[1] = self.alphaComponent;
+        return;
+    }
+    CGFloat srgb[3] = {self.redComponent, self.greenComponent, self.blueComponent};
+    if (in.isP3) srgb_to_p3(srgb, components);
+    else memcpy(components, srgb, sizeof srgb);
     components[3] = self.alphaComponent;
 }
 - (void)getRed:(CGFloat *)r green:(CGFloat *)g blue:(CGFloat *)b alpha:(CGFloat *)a {

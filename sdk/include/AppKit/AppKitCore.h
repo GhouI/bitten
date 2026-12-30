@@ -427,6 +427,11 @@ APPKIT_EXTERN int NSApplicationMain(int argc, const char *_Nonnull *_Nonnull arg
 + (NSColor *)colorWithColorSpace:(NSColorSpace *)space components:(const CGFloat *)components count:(NSInteger)n;
 + (NSColor *)colorWithDeviceRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a;
 + (NSColor *)colorWithDeviceWhite:(CGFloat)w alpha:(CGFloat)a;
++ (NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;
++ (NSColor *)colorWithCalibratedHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;
++ (NSColor *)colorWithDeviceHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;
++ (NSColor *)colorWithColorSpace:(NSColorSpace *)space hue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness
+                            alpha:(CGFloat)alpha;
 + (NSColor *)colorWithCalibratedWhite:(CGFloat)w alpha:(CGFloat)a;
 @property (readonly, strong) NSColorSpace *colorSpace;
 - (nullable NSColor *)colorUsingColorSpace:(NSColorSpace *)space;
@@ -911,7 +916,13 @@ APPKIT_EXTERN void NSEraseRect(NSRect rect);
 
 typedef NS_ENUM(NSUInteger, NSLineCapStyle) { NSLineCapStyleButt = 0, NSLineCapStyleRound = 1, NSLineCapStyleSquare = 2 };
 typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJoinStyleRound = 1, NSLineJoinStyleBevel = 2 };
+typedef NS_ENUM(NSUInteger, NSWindingRule) { NSWindingRuleNonZero = 0, NSWindingRuleEvenOdd = 1 };
 @interface NSBezierPath : NSObject <NSCopying>
+@property (class) CGFloat defaultLineWidth, defaultMiterLimit, defaultFlatness;
+@property (class) NSLineCapStyle defaultLineCapStyle;
+@property (class) NSLineJoinStyle defaultLineJoinStyle;
+@property (class) NSWindingRule defaultWindingRule;
++ (NSBezierPath *)bezierPathWithCGPath:(CGPathRef)cgPath;
 + (NSBezierPath *)bezierPath;
 + (NSBezierPath *)bezierPathWithRect:(NSRect)rect;
 + (NSBezierPath *)bezierPathWithOvalInRect:(NSRect)rect;
@@ -930,6 +941,10 @@ typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJ
 - (void)appendBezierPathWithRoundedRect:(NSRect)rect xRadius:(CGFloat)xRadius yRadius:(CGFloat)yRadius;
 - (void)appendBezierPathWithArcWithCenter:(NSPoint)center radius:(CGFloat)radius startAngle:(CGFloat)startAngle
                                  endAngle:(CGFloat)endAngle clockwise:(BOOL)clockwise;
+- (void)appendBezierPathWithArcWithCenter:(NSPoint)center radius:(CGFloat)radius startAngle:(CGFloat)startAngle
+                                 endAngle:(CGFloat)endAngle;
+@property NSWindingRule windingRule;
+@property CGFloat miterLimit, flatness;
 - (void)fill;
 - (void)stroke;
 - (void)addClip;
@@ -939,7 +954,8 @@ typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJ
 @property NSLineJoinStyle lineJoinStyle;
 @property (readonly, getter=isEmpty) BOOL empty;
 @property (readonly) NSRect bounds;
-@property (readonly) CGPathRef CGPath;
+@property (readonly) NSPoint currentPoint;
+@property CGPathRef CGPath;
 - (BOOL)containsPoint:(NSPoint)point;
 @end
 
@@ -1129,6 +1145,62 @@ typedef NS_ENUM(NSInteger, NSImageSymbolScale) {
 - (instancetype)configurationByApplyingConfiguration:(NSImageSymbolConfiguration *)configuration;
 @end
 
+APPKIT_EXTERN NSImageName const NSImageNameActionTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameBluetoothTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameBonjour;
+APPKIT_EXTERN NSImageName const NSImageNameBookmarksTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameCaution;
+APPKIT_EXTERN NSImageName const NSImageNameColumnViewTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameEnterFullScreenTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameEveryone;
+APPKIT_EXTERN NSImageName const NSImageNameExitFullScreenTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameFlowViewTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameFolder;
+APPKIT_EXTERN NSImageName const NSImageNameFolderBurnable;
+APPKIT_EXTERN NSImageName const NSImageNameFolderSmart;
+APPKIT_EXTERN NSImageName const NSImageNameFollowLinkFreestandingTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameFontPanel;
+APPKIT_EXTERN NSImageName const NSImageNameGoBackTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameGoForwardTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameGoLeftTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameGoRightTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameHomeTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameIChatTheaterTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameIconViewTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameInvalidDataFreestandingTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameLeftFacingTriangleTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameListViewTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameLockLockedTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameLockUnlockedTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameMenuMixedStateTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameMenuOnStateTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameMobileMe;
+APPKIT_EXTERN NSImageName const NSImageNameMultipleDocuments;
+APPKIT_EXTERN NSImageName const NSImageNamePathTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameQuickLookTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameRefreshFreestandingTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameRefreshTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameRevealFreestandingTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameRightFacingTriangleTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameShareTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameSlideshowTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameSmartBadgeTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameStatusAvailable;
+APPKIT_EXTERN NSImageName const NSImageNameStatusNone;
+APPKIT_EXTERN NSImageName const NSImageNameStatusPartiallyAvailable;
+APPKIT_EXTERN NSImageName const NSImageNameStatusUnavailable;
+APPKIT_EXTERN NSImageName const NSImageNameStopProgressFreestandingTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameStopProgressTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTrashEmpty;
+APPKIT_EXTERN NSImageName const NSImageNameTrashFull;
+APPKIT_EXTERN NSImageName const NSImageNameUser;
+APPKIT_EXTERN NSImageName const NSImageNameUserAccounts;
+APPKIT_EXTERN NSImageName const NSImageNameUserGuest;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarColorPickerFont;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarColorPickerStroke;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarCommunicationVideoTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarMailTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarNewMessageTemplate;
 APPKIT_EXTERN NSImageName const NSImageNameTouchBarAddDetailTemplate;
 APPKIT_EXTERN NSImageName const NSImageNameTouchBarAddTemplate;
 APPKIT_EXTERN NSImageName const NSImageNameTouchBarAlarmTemplate;

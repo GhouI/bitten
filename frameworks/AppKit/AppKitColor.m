@@ -8,12 +8,7 @@ const CGFloat NSBlack = 0, NSDarkGray = 1.0 / 3, NSLightGray = 2.0 / 3, NSWhite 
 
 /* ---- NSColor -------------------------------------------------------------------------- */
 
-/* Implemented in AppKitBezierPath.m and AppKitBox.m. */
-@interface NSBezierPath (BittenSWTState)
-@property NSUInteger windingRule;
-+ (NSBezierPath *)_bn_bezierPathWithCGPath:(CGPathRef)path;
-- (void)_bn_setCGPath:(CGPathRef)path;
-@end
+/* Implemented in AppKitBox.m. */
 @interface NSBox (BittenSWTState)
 @property (copy) NSString *title;
 @property NSInteger titlePosition;

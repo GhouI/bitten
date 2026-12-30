@@ -9,15 +9,6 @@
 #include <string.h>
 #import "AppKitImagePrivate.h"
 
-NSString *const NSImageNameCaution = @"NSCaution";
-NSString *const NSImageNameFolder = @"NSFolder";
-NSString *const NSImageNameMultipleDocuments = @"NSMultipleDocuments";
-NSString *const NSImageNameQuickLookTemplate = @"NSQuickLookTemplate";
-NSString *const NSImageNameShareTemplate = @"NSShareTemplate";
-NSString *const NSImageNameStatusAvailable = @"NSStatusAvailable";
-NSString *const NSImageNameStatusPartiallyAvailable = @"NSStatusPartiallyAvailable";
-NSString *const NSImageNameStatusUnavailable = @"NSStatusUnavailable";
-
 int bn_blend_mode_for_operation(NSCompositingOperation op);
 NSImage *bn_asset_catalog_image(NSBundle *bundle, NSString *name);
 BOOL bn_asset_catalog_has(NSBundle *bundle, NSString *name);
@@ -67,6 +58,7 @@ void bn_draw_symbol(CGContextRef c, const char *name, double x, double y, double
 static NSMutableDictionary<NSString *, NSImage *> *named_images;
 
 NSImage *bn_program_icon(void); /* AppKitFileIcons.m */
+NSImage *bn_system_image(NSString *name); /* AppKitNamedImages.m */
 @implementation NSImage {
     NSSize _size;
     BOOL _template;
@@ -229,110 +221,7 @@ static NSMutableSet<NSString *> *missing_images;
         img = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)];
     }
     if (!img) img = menu_image(name);
-    if (!img) {
-        static NSDictionary<NSString *, NSString *> *nsTemplateToSymbol;
-        if (!nsTemplateToSymbol) {
-            nsTemplateToSymbol = @{
-                @"NSShareTemplate" : @"square.and.arrow.up",
-                @"NSQuickLookTemplate" : @"eye",
-                @"NSActionTemplate" : @"gearshape",
-                @"NSAddTemplate" : @"plus",
-                @"NSRemoveTemplate" : @"minus",
-                @"NSRefreshTemplate" : @"arrow.clockwise",
-                @"NSRefreshFreestandingTemplate" : @"arrow.clockwise",
-                @"NSStopProgressTemplate" : @"xmark",
-                @"NSStopProgressFreestandingTemplate" : @"xmark.circle",
-                @"NSInfo" : @"info.circle",
-                @"NSFolder" : @"folder",
-                @"NSTrashEmpty" : @"trash",
-                @"NSTrashFull" : @"trash.fill",
-                @"NSPreferencesGeneral" : @"gearshape",
-                @"NSAdvanced" : @"slider.horizontal.3",
-                @"NSUserAccounts" : @"person.2",
-                @"NSUserGroup" : @"person.2",
-                @"NSNetwork" : @"globe",
-                @"NSGoBackTemplate" : @"chevron.left",
-                @"NSGoForwardTemplate" : @"chevron.right",
-                @"NSGoLeftTemplate" : @"chevron.left",
-                @"NSGoRightTemplate" : @"chevron.right",
-                @"NSRevealFreestandingTemplate" : @"magnifyingglass",
-                @"NSFollowLinkFreestandingTemplate" : @"arrow.right.circle",
-                @"NSInvalidDataFreestandingTemplate" : @"exclamationmark.circle",
-                @"NSLockLockedTemplate" : @"lock.fill",
-                @"NSSecurity" : @"lock.fill",
-                @"NSLockUnlockedTemplate" : @"lock.open",
-                @"NSTouchBarAddDetailTemplate" : @"plus.circle",
-                @"NSTouchBarAddTemplate" : @"plus",
-                @"NSTouchBarAlarmTemplate" : @"clock",
-                @"NSTouchBarAudioInputMuteTemplate" : @"speaker.slash",
-                @"NSTouchBarAudioInputTemplate" : @"speaker",
-                @"NSTouchBarAudioOutputMuteTemplate" : @"speaker.slash",
-                @"NSTouchBarAudioOutputVolumeHighTemplate" : @"speaker.wave.3",
-                @"NSTouchBarAudioOutputVolumeLowTemplate" : @"speaker.wave.1",
-                @"NSTouchBarAudioOutputVolumeMediumTemplate" : @"speaker.wave.2",
-                @"NSTouchBarAudioOutputVolumeOffTemplate" : @"speaker.slash",
-                @"NSTouchBarBookmarksTemplate" : @"star",
-                @"NSTouchBarColorPickerFill" : @"square.fill",
-                @"NSTouchBarCommunicationAudioTemplate" : @"speaker",
-                @"NSTouchBarComposeTemplate" : @"square.and.pencil",
-                @"NSTouchBarDeleteTemplate" : @"trash",
-                @"NSTouchBarDownloadTemplate" : @"arrow.down.circle",
-                @"NSTouchBarEnterFullScreenTemplate" : @"arrow.up.left.and.arrow.down.right",
-                @"NSTouchBarExitFullScreenTemplate" : @"arrow.down.right.and.arrow.up.left",
-                @"NSTouchBarFastForwardTemplate" : @"forward.fill",
-                @"NSTouchBarFolderCopyToTemplate" : @"folder",
-                @"NSTouchBarFolderMoveToTemplate" : @"folder",
-                @"NSTouchBarFolderTemplate" : @"folder",
-                @"NSTouchBarGetInfoTemplate" : @"info.circle",
-                @"NSTouchBarGoBackTemplate" : @"chevron.left",
-                @"NSTouchBarGoDownTemplate" : @"chevron.down",
-                @"NSTouchBarGoForwardTemplate" : @"chevron.right",
-                @"NSTouchBarGoUpTemplate" : @"chevron.up",
-                @"NSTouchBarHistoryTemplate" : @"clock",
-                @"NSTouchBarIconViewTemplate" : @"square.grid.2x2",
-                @"NSTouchBarListViewTemplate" : @"list.bullet",
-                @"NSTouchBarNewFolderTemplate" : @"folder",
-                @"NSTouchBarOpenInBrowserTemplate" : @"arrow.up.right",
-                @"NSTouchBarPauseTemplate" : @"pause.fill",
-                @"NSTouchBarPlayheadTemplate" : @"play.fill",
-                @"NSTouchBarPlayPauseTemplate" : @"play.fill",
-                @"NSTouchBarPlayTemplate" : @"play.fill",
-                @"NSTouchBarQuickLookTemplate" : @"eye",
-                @"NSTouchBarRecordStartTemplate" : @"circle.fill",
-                @"NSTouchBarRecordStopTemplate" : @"stop.fill",
-                @"NSTouchBarRefreshTemplate" : @"arrow.clockwise",
-                @"NSTouchBarRewindTemplate" : @"backward.fill",
-                @"NSTouchBarRotateLeftTemplate" : @"arrow.counterclockwise",
-                @"NSTouchBarRotateRightTemplate" : @"arrow.clockwise",
-                @"NSTouchBarSearchTemplate" : @"magnifyingglass",
-                @"NSTouchBarShareTemplate" : @"square.and.arrow.up",
-                @"NSTouchBarSidebarTemplate" : @"sidebar.left",
-                @"NSTouchBarSkipAheadTemplate" : @"forward.end.fill",
-                @"NSTouchBarSkipBackTemplate" : @"backward.end.fill",
-                @"NSTouchBarSkipToEndTemplate" : @"forward.end.fill",
-                @"NSTouchBarSkipToStartTemplate" : @"backward.end.fill",
-                @"NSTouchBarSlideshowTemplate" : @"play.rectangle",
-                @"NSTouchBarTagIconTemplate" : @"tag",
-                @"NSTouchBarTextBoldTemplate" : @"bold",
-                @"NSTouchBarTextBoxTemplate" : @"textformat",
-                @"NSTouchBarTextCenterAlignTemplate" : @"text.aligncenter",
-                @"NSTouchBarTextItalicTemplate" : @"italic",
-                @"NSTouchBarTextJustifiedAlignTemplate" : @"text.justify",
-                @"NSTouchBarTextLeftAlignTemplate" : @"text.alignleft",
-                @"NSTouchBarTextListTemplate" : @"list.bullet",
-                @"NSTouchBarTextRightAlignTemplate" : @"text.alignright",
-                @"NSTouchBarTextStrikethroughTemplate" : @"strikethrough",
-                @"NSTouchBarTextUnderlineTemplate" : @"underline",
-                @"NSTouchBarUserAddTemplate" : @"person.badge.plus",
-                @"NSTouchBarUserGroupTemplate" : @"person.2",
-                @"NSTouchBarUserTemplate" : @"person",
-                @"NSTouchBarVolumeDownTemplate" : @"speaker.wave.1",
-                @"NSTouchBarVolumeUpTemplate" : @"speaker.wave.3",
-            };
-        }
-        NSString *sym = nsTemplateToSymbol[name];
-        if (sym) img = [NSImage imageWithSystemSymbolName:sym accessibilityDescription:name];
-    }
+    if (!img) img = bn_system_image(name);
     if (!img) {
         if (!missing_images) missing_images = [NSMutableSet set];
         [missing_images addObject:[name copy]];
