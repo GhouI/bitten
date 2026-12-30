@@ -39,7 +39,8 @@ static BOOL matches(NSDictionary *item, NSDictionary *query) {
     }
     return YES;
 }
-static id answer(NSDictionary *item, NSDictionary *query) {
+/* The access list is as it is kept when `whole`. */
+static id answer(NSDictionary *item, NSDictionary *query, BOOL whole) {
     BOOL data = [query[@"r_Data"] boolValue], attributes = [query[@"r_Attributes"] boolValue],
          persistent = [query[@"r_PersistentRef"] boolValue] || [query[@"r_Ref"] boolValue];
     if (data + attributes + persistent == 0) return nil;
@@ -50,7 +51,7 @@ static id answer(NSDictionary *item, NSDictionary *query) {
     [all removeObjectForKey:@"v_Data"];
     if (data) all[@"v_Data"] = item[@"v_Data"] ?: [NSData data];
     if (persistent) all[@"v_PersistentRef"] = reference(item);
-    if (all[@"acls"] && ![query[@"u_Inside"] boolValue]) all[@"acls"] = (__bridge_transfer id)bitten_keychain_access((__bridge CFDataRef)all[@"acls"]);
+    if (all[@"acls"] && !whole) all[@"acls"] = (__bridge_transfer id)bitten_keychain_access((__bridge CFDataRef)all[@"acls"]);
     return all;
 }
 
@@ -125,7 +126,7 @@ static int with_items(NSDictionary *query, uint32_t flags, int (^work)(Items *it
     return result;
 }
 
-int32_t _BNSecItemCopyMatching(CFDictionaryRef q, CFTypeRef *result) {
+static int32_t copy_matching(CFDictionaryRef q, CFTypeRef *result, BOOL whole) {
     NSDictionary *query = (__bridge NSDictionary *)q;
     if (result) *result = NULL;
     if (!query) return BAD_PARAM;
@@ -138,14 +139,14 @@ int32_t _BNSecItemCopyMatching(CFDictionaryRef q, CFTypeRef *result) {
         for (NSDictionary *item in items) {
             if (!matches(item, query)) continue;
             any = OK;
-            if (item[@"acls"] && [query[@"r_Data"] boolValue] && ![query[@"u_Inside"] boolValue]) {
-                [found addObject:answer(item, @{@"r_Data" : @YES, @"r_Attributes" : @YES, @"r_PersistentRef" : @YES, @"u_Inside" : @YES})];
+            if (item[@"acls"] && [query[@"r_Data"] boolValue] && !whole) {
+                [found addObject:answer(item, @{@"r_Data" : @YES, @"r_Attributes" : @YES, @"r_PersistentRef" : @YES}, YES)];
                 if (!guarded) guarded = [NSMutableDictionary dictionary];
                 guarded[@(found.count - 1)] = [item copy];
                 if (found.count >= most) break;
                 continue;
             }
-            id a = answer(item, query);
+            id a = answer(item, query, whole);
             if (a) [found addObject:a];
             if (found.count >= most) break;
         }
@@ -154,15 +155,20 @@ int32_t _BNSecItemCopyMatching(CFDictionaryRef q, CFTypeRef *result) {
     if (r) return r;
     for (NSNumber *place in [guarded.allKeys sortedArrayUsingSelector:@selector(compare:)].reverseObjectEnumerator) {
         NSUInteger i = place.unsignedIntegerValue;
-        int refused = bitten_keychain_item_allows((__bridge CFDictionaryRef)found[i], q, "ACLAuthorizationDecrypt");
+        int refused = bitten_keychain_item_allows((__bridge CFDictionaryRef)found[i], q, NULL);
         if (refused == NOT_ALLOWED && [query[@"u_AuthUI"] isEqual:@"u_AuthUIS"]) [found removeObjectAtIndex:i];
         else if (refused) return refused;
-        else found[i] = answer(guarded[place], query);
+        else found[i] = answer(guarded[place], query, NO);
     }
     if (guarded && !found.count) return NOT_FOUND;
     if (result && found.count) *result = most == 1 ? (__bridge_retained CFTypeRef)found[0] : (__bridge_retained CFTypeRef)found;
     return OK;
 }
+
+int32_t _BNSecItemCopyMatching(CFDictionaryRef q, CFTypeRef *result) { return copy_matching(q, result, NO); }
+/* For Security itself, which checks access lists before it hands anything out:
+ * a function of its own, so that nothing in a program's query asks for this. */
+int32_t _BNSecItemCopyWhole(CFDictionaryRef q, CFTypeRef *result) { return copy_matching(q, result, YES); }
 
 int32_t _BNSecItemAdd(CFDictionaryRef a, CFTypeRef *result) {
     NSDictionary *given = (__bridge NSDictionary *)a;
@@ -182,7 +188,7 @@ int32_t _BNSecItemAdd(CFDictionaryRef a, CFTypeRef *result) {
         *changed = YES;
         return OK;
     });
-    if (r == OK && result) *result = (__bridge_retained CFTypeRef)answer(item, given);
+    if (r == OK && result) *result = (__bridge_retained CFTypeRef)answer(item, given, NO);
     return r;
 }
 

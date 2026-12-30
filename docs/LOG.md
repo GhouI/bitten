@@ -9394,9 +9394,10 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   serves all of its memory.
 - Mach: rights made in another process through its task port, and no-senders
   notifications.
-- Security: revocation by OCSP and CRL, which had been accepted and ignored;
+- Security: revocation by OCSP and CRL for programs that ask for it, which had been
+  accepted and ignored;
   missing issuers are fetched; trust settings; certificates of the user's own from
-  the file `SSL_CERT_FILE` names; access lists of keychain items.
+  the file `SSL_CERT_FILE` names; access lists of passwords and private keys.
 - AuthenticationServices: web sign-in, security keys, single sign-on, Sign in with
   Apple and saved passwords, answered as on a Mac that has none of them set up.
 - AppKit: focus rings, scroller parts, window restoration, the save panel's name

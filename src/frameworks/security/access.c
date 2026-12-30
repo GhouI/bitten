@@ -21,7 +21,7 @@
 struct cf_url *d_CFURLCreateFromFileSystemRepresentation(const void *, const uint8_t *, CFIndex, Boolean);
 Boolean d_CFURLGetFileSystemRepresentation(const struct cf_url *, Boolean, uint8_t *, CFIndex);
 
-enum { INVALID_OWNER_EDIT = -25244, NO_ACCESS_FOR_ITEM = -25243, ERRNO_BASE = 100000, DIGEST = 32 };
+enum { INVALID_OWNER_EDIT = -25244, ERRNO_BASE = 100000, DIGEST = 32 };
 
 #define AUTHORIZATIONS(X)                                                                                                      \
     X(Any) X(Login) X(GenKey) X(Delete) X(ExportWrapped) X(ExportClear) X(ImportWrapped) X(ImportClear) X(Sign) X(Encrypt)     \

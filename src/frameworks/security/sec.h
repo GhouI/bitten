@@ -35,6 +35,7 @@ struct sec_key {
     bool private, permanent;
     struct cf_string *label;
     struct cf_data *tag;
+    struct cf_data *access, *reference; /* the item's access list as it is kept, and its name in the store */
 };
 struct sec_identity {
     struct cf_object base;

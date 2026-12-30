@@ -559,7 +559,11 @@ static int d_mach_port_get_attributes(uint32_t task, uint32_t name, int flavor, 
     if (task != TASK_SELF) {
         struct task_call c = {.op = CALL_GET_ATTRIBUTES, .name = name, .arg = (uint32_t)flavor, .count = *count < 16 ? *count : 16};
         int r = ask(task, &c);
-        if (!r) memcpy(info, c.info, (*count = c.count) * sizeof *info);
+        if (!r) { /* no more than there is room for, whatever the other process says */
+            if (c.count < *count) *count = c.count;
+            if (*count > 16) *count = 16;
+            memcpy(info, c.info, *count * sizeof *info);
+        }
         return r;
     }
     pthread_mutex_lock(&dx_mach_table_lock);
@@ -678,6 +682,7 @@ static int extract_for(struct task_call *c, struct outgoing *o) {
 void dx_mach_serve_call(struct task_call *c, int *fds, struct outgoing *o) {
     struct port_options options = {.flags = c->arg, .qlimit = c->count};
     int r = KERN_INVALID_ARGUMENT;
+    if ((c->op == CALL_GET_ATTRIBUTES || c->op == CALL_SET_ATTRIBUTES) && c->count > 16) c->count = 16;
     switch ((enum task_op)c->op) {
     case CALL_ALLOCATE: r = d_mach_port_allocate(TASK_SELF, c->arg, &c->name); break;
     case CALL_CONSTRUCT: r = d_mach_port_construct(TASK_SELF, &options, c->wide, &c->name); break;

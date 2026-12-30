@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "access.h"
 #include "crypto.h"
 #include "sec.h"
 
@@ -216,6 +217,8 @@ static OSStatus d_SSLSetCertificate(struct ssl_context *c, const struct cf_array
     if (!n) return noErr;
     const struct sec_identity *identity = d_CFArrayGetValueAtIndex(certificates, 0);
     if (!sec_is(identity, CF_SEC_IDENTITY)) return PARAM;
+    int32_t refused = sec_key_allows(identity->key, "ACLAuthorizationSign"); /* which it does at each handshake */
+    if (refused) return refused;
     void *x509 = sec_certificate_x509(identity->certificate);
     bool ok = x509 && o.SSL_use_certificate(c->ssl, x509) == 1 && o.SSL_use_PrivateKey(c->ssl, identity->key->pkey) == 1;
     o.X509_free(x509);

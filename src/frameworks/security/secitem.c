@@ -39,13 +39,24 @@ static const void *object_from(const struct cf_dict *item) {
         struct sec_key *k = sec_key_with_data(data, d_CFEqual(type, text("42")) ? CRYPTO_RSA : CRYPTO_EC, d_CFEqual(class, text("1")));
         if (k && label) k->label = (struct cf_string *)d_CFRetain(label);
         if (k && tag) k->tag = (struct cf_data *)d_CFRetain(tag);
-        if (k) k->permanent = true;
+        if (k) {
+            const void *access = sec_get(item, "acls"), *reference = sec_get(item, "v_PersistentRef");
+            k->permanent = true;
+            if (access) k->access = (struct cf_data *)d_CFRetain(access);
+            if (reference) k->reference = (struct cf_data *)d_CFRetain(reference);
+        }
         return k;
     }
     return is_password_class(item) ? sec_password_from(item) : NULL;
 }
 static struct cf_dict *attributes_of(const void *object) {
-    if (sec_is(object, CF_SEC_KEY)) return d_SecKeyCopyAttributes(object);
+    if (sec_is(object, CF_SEC_KEY)) {
+        struct cf_dict *key = d_SecKeyCopyAttributes(object);
+        struct cf_data *access = sec_key_access(object);
+        sec_set(key, "acls", access);
+        d_CFRelease(access);
+        return key;
+    }
     if (sec_is(object, CF_SEC_KEYCHAIN_ITEM)) return sec_password_attributes(object);
     struct cf_dict *all = sec_dict();
     if (sec_is(object, CF_SEC_CERTIFICATE)) sec_certificate_attributes(object, all);
@@ -104,7 +115,7 @@ int32_t sec_items(const struct cf_dict *query, bool objects, struct cf_array **o
     const void *reference = sec_get(query, "v_PersistentRef"), *where = sec_get(query, "m_SearchList");
     if (!where) where = sec_get(query, "u_Keychain");
     struct cf_dict *wanted = without(query, SWITCHES);
-    finder *find = store_function("__BNSecItemCopyMatching");
+    finder *find = store_function("__BNSecItemCopyWhole"); /* whoever asks: what goes out is checked */
     const struct cf_array *stored = NULL;
     int32_t status = 0;
     if (find && sec_searches_login(where)) {
@@ -113,7 +124,6 @@ int32_t sec_items(const struct cf_dict *query, bool objects, struct cf_array **o
         sec_set(whole, "sync", sec_get(query, "sync"));
         sec_set(whole, "u_AuthUI", sec_get(query, "u_AuthUI"));
         sec_set(whole, "u_NoAuthUI", sec_get(query, "u_NoAuthUI"));
-        sec_set(whole, "u_Inside", d_kCFBooleanTrue); /* whole, whoever asks: what goes out is checked */
         sec_set(whole, "r_Data", d_kCFBooleanTrue);
         sec_set(whole, "r_Attributes", d_kCFBooleanTrue);
         sec_set(whole, "r_PersistentRef", d_kCFBooleanTrue);
@@ -224,6 +234,7 @@ static const void *answer(const struct cf_dict *item, const struct cf_dict *quer
 int32_t sec_item_allows(const struct cf_dict *item, const struct cf_dict *query, const char *operation) {
     const void *list = sec_get(item, "acls"), *ui = sec_get(query, "u_AuthUI");
     if (!list) return 0;
+    if (!operation) operation = is_class(item, "keys") ? "ACLAuthorizationExportClear" : "ACLAuthorizationDecrypt";
     bool quiet = sec_yes(query, "u_NoAuthUI") || (ui && !d_CFEqual(ui, text("u_AuthUIA")));
     struct cf_data *changed;
     int32_t status = sec_access_allows(list, operation, !quiet, &changed);
@@ -234,9 +245,23 @@ int32_t sec_item_allows(const struct cf_dict *item, const struct cf_dict *query,
     sec_set(change, "acls", changed);
     if (reference) ((updater *)dx_global_lookup("__BNSecItemUpdate"))(one, change);
     else if (sec_is(object, CF_SEC_KEYCHAIN_ITEM)) sec_password_change(object, change);
+    if (sec_is(object, CF_SEC_KEY)) sec_key_set_access(object, changed);
     d_CFRelease(one);
     d_CFRelease(change);
     d_CFRelease(changed);
+    return status;
+}
+/* A key has its item's list with it, wherever it goes. */
+int32_t sec_key_allows(const struct sec_key *key, const char *operation) {
+    struct cf_data *access = sec_key_access(key);
+    if (!access) return 0;
+    struct cf_dict *item = sec_dict();
+    sec_set(item, "acls", access);
+    sec_set(item, "v_PersistentRef", key->reference);
+    sec_set(item, "v_Ref", key);
+    int32_t status = sec_item_allows(item, NULL, operation);
+    d_CFRelease(item);
+    d_CFRelease(access);
     return status;
 }
 /* For the store's own answers (Keychain.m). */
@@ -327,8 +352,8 @@ static int32_t d_SecItemCopyMatching(const struct cf_dict *query, const void **o
     for (CFIndex i = 0; !status && i < d_CFArrayGetCount(all) && any < most; i++) {
         const struct cf_dict *item = d_CFArrayGetValueAtIndex(all, i);
         if (sec_yes(query, "m_TrustedOnly") && !trusted(sec_get(item, "v_Ref"), sec_get(query, "m_Policy"))) continue;
-        if (sec_yes(query, "r_Data") && is_password_class(item)) {
-            int32_t refused = sec_item_allows(item, query, "ACLAuthorizationDecrypt");
+        if (sec_yes(query, "r_Data")) {
+            int32_t refused = sec_item_allows(item, query, NULL);
             const void *ui = sec_get(query, "u_AuthUI");
             if (refused == INTERACTION_NOT_ALLOWED && ui && d_CFEqual(ui, text("u_AuthUIS"))) continue;
             if ((status = refused)) break;
@@ -351,9 +376,15 @@ static int32_t add_to_store(const struct cf_dict *item, const void **result) {
     finder *add = cf_foundation_function("__BNSecItemAdd");
     return add(item, result);
 }
+/* A key brings its list along, unless it is given another. */
 static int32_t add_object(const void *object, const struct cf_dict *given) {
-    const void *keychain = sec_get(given, "u_Keychain");
-    if (keychain && !sec_target(keychain)->login) return sec_keychain_put(sec_target(keychain), object);
+    const void *keychain = sec_get(given, "u_Keychain"), *access = sec_get(given, "acls");
+    if (access && !sec_is(object, CF_SEC_KEY)) return NO_ACCESS_FOR_ITEM;
+    if (keychain && !sec_target(keychain)->login) {
+        int32_t put = sec_keychain_put(sec_target(keychain), object);
+        if (!put && access) sec_key_set_access(object, access);
+        return put;
+    }
     struct cf_dict *item = d_CFDictionaryCreateMutableCopy(NULL, 0, given), *attributes = attributes_of(object);
     struct cf_data *data = NULL;
     if (sec_is(object, CF_SEC_KEY)) {
@@ -361,10 +392,12 @@ static int32_t add_object(const void *object, const struct cf_dict *given) {
         for (size_t i = 0; i < sizeof own / sizeof *own; i++) sec_set(item, own[i], sec_get(attributes, own[i]));
         if (!sec_get(item, "labl")) sec_set(item, "labl", sec_get(attributes, "labl"));
         if (!sec_get(item, "atag")) sec_set(item, "atag", sec_get(attributes, "atag"));
+        if (!access) sec_set(item, "acls", sec_get(attributes, "acls"));
         sec_set(item, "v_Data", data = sec_key_data(object));
     } else sec_certificate_attributes(object, item);
     d_CFDictionaryRemoveValue(item, text("v_Ref"));
     int32_t status = sec_get(item, "v_Data") ? add_to_store(item, NULL) : SEC_PARAM;
+    if (!status && access) sec_key_set_access(object, access);
     d_CFRelease(data);
     d_CFRelease(attributes);
     d_CFRelease(item);
@@ -392,10 +425,16 @@ static int32_t add_kept(const struct cf_dict *item, const void **result) {
         if (!object) return SEC_PARAM;
     }
     if (!object || !class_of(object)) return object ? SEC_PARAM : add_to_store(item, result);
-    int32_t status;
-    if (sec_is(object, CF_SEC_IDENTITY)) { /* new when either half is */
-        const struct sec_identity *identity = object;
-        status = add_object(identity->certificate, item);
+    const struct sec_identity *identity = sec_is(object, CF_SEC_IDENTITY) ? object : NULL;
+    const struct sec_key *protected = identity ? identity->key : sec_is(object, CF_SEC_KEY) ? object : NULL;
+    int32_t status = protected && sec_yes(item, "r_Data") ? sec_key_allows(protected, "ACLAuthorizationExportClear") : 0;
+    if (!status && protected && sec_get(item, "acls")) status = sec_key_allows(protected, "ACLAuthorizationChangeACL");
+    if (status) return status;
+    if (identity) { /* new when either half is; the list is the key's */
+        struct cf_dict *open = d_CFDictionaryCreateMutableCopy(NULL, 0, item);
+        d_CFDictionaryRemoveValue(open, text("acls"));
+        status = add_object(identity->certificate, open);
+        d_CFRelease(open);
         int32_t key = status && status != DUPLICATE_ITEM ? status : add_object(identity->key, item);
         if (key != DUPLICATE_ITEM) status = key;
     } else status = add_object(object, item);
@@ -437,14 +476,17 @@ static int32_t each_found(const struct cf_dict *query, const struct cf_dict *cha
             d_CFRelease(key);
         }
         if (reference) {
-            struct cf_dict *one = sec_dict();
+            struct cf_dict *one = sec_dict(), *own = change ? d_CFDictionaryCreateMutableCopy(NULL, 0, change) : NULL;
             sec_set(one, "v_PersistentRef", reference);
-            if (!status) status = change ? update(one, change) : delete(one);
+            if (own && sec_is(object, CF_SEC_IDENTITY)) d_CFDictionaryRemoveValue(own, text("acls"));
+            if (!status) status = own ? update(one, own) : delete(one);
+            d_CFRelease(own);
             d_CFRelease(one);
         } else if (!change) {
             if (sec_is(object, CF_SEC_IDENTITY)) object = ((const struct sec_identity *)object)->certificate;
             sec_keychain_take(object);
         } else if (sec_is(object, CF_SEC_KEYCHAIN_ITEM)) sec_password_change(object, change);
+        else if (sec_is(object, CF_SEC_KEY) && sec_get(change, "acls")) sec_key_set_access(object, sec_get(change, "acls"));
     }
     d_CFRelease(all);
     return status;
@@ -461,7 +503,13 @@ static int32_t update_kept(const struct cf_dict *query, const struct cf_dict *ch
     updater *update = store_function("__BNSecItemUpdate");
     return update ? update(query, change) : SEC_ITEM_NOT_FOUND;
 }
-/* An item's list says who may give it another. */
+/* An item's list says who may give it another; an identity's is its key's. */
+static int32_t may_change_access(const struct cf_dict *item, const struct cf_dict *query) {
+    const void *object = sec_get(item, "v_Ref");
+    if (sec_is(object, CF_SEC_CERTIFICATE)) return NO_ACCESS_FOR_ITEM;
+    if (sec_is(object, CF_SEC_IDENTITY)) return sec_key_allows(((const struct sec_identity *)object)->key, "ACLAuthorizationChangeACL");
+    return sec_item_allows(item, query, "ACLAuthorizationChangeACL");
+}
 int32_t d_SecItemUpdate(const struct cf_dict *query, const struct cf_dict *given) {
     struct cf_dict *change = query && given ? kept(given) : NULL;
     if (!change) return SEC_PARAM;
@@ -470,7 +518,7 @@ int32_t d_SecItemUpdate(const struct cf_dict *query, const struct cf_dict *given
         struct cf_array *all;
         status = sec_found_by(query, &all);
         for (CFIndex i = 0; !status && i < d_CFArrayGetCount(all); i++)
-            status = sec_item_allows(d_CFArrayGetValueAtIndex(all, i), query, "ACLAuthorizationChangeACL");
+            status = may_change_access(d_CFArrayGetValueAtIndex(all, i), query);
         d_CFRelease(all);
     }
     if (!status) status = update_kept(query, change);

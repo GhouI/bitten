@@ -2,8 +2,10 @@
  * external representation is Apple's documented one: PKCS#1 for RSA, and for
  * a curve the point 04 || X || Y, followed by K when private. There is no
  * Secure Enclave, so a key asked to live in one cannot be made. */
+#include <pthread.h>
 #include <string.h>
 
+#include "access.h"
 #include "crypto.h"
 #include "keychain.h"
 
@@ -16,6 +18,8 @@ static void key_destroy(void *object) {
     crypto_host()->EVP_PKEY_free(key->pkey);
     d_CFRelease(key->label);
     d_CFRelease(key->tag);
+    d_CFRelease(key->access);
+    d_CFRelease(key->reference);
 }
 static Boolean key_equal(const void *left, const void *right) {
     const struct sec_key *a = left, *b = right;
@@ -38,6 +42,20 @@ struct sec_key *sec_key_new(void *pkey, bool private) {
     key->pkey = pkey;
     key->private = private;
     return key;
+}
+static pthread_mutex_t access_lock = PTHREAD_MUTEX_INITIALIZER;
+struct cf_data *sec_key_access(const struct sec_key *key) {
+    pthread_mutex_lock(&access_lock);
+    struct cf_data *access = key->access ? (struct cf_data *)d_CFRetain(key->access) : NULL;
+    pthread_mutex_unlock(&access_lock);
+    return access;
+}
+void sec_key_set_access(const struct sec_key *key, const struct cf_data *access) {
+    pthread_mutex_lock(&access_lock);
+    struct cf_data *old = key->access;
+    ((struct sec_key *)key)->access = access ? (struct cf_data *)d_CFRetain(access) : NULL;
+    pthread_mutex_unlock(&access_lock);
+    d_CFRelease(old);
 }
 const struct cf_string *sec_key_type(const struct sec_key *key) {
     int kind = crypto_host()->EVP_PKEY_get_base_id(key->pkey);
@@ -133,6 +151,11 @@ struct cf_data *sec_key_hash(const void *pkey) {
 }
 static struct cf_data *d_SecKeyCopyExternalRepresentation(const struct sec_key *key, struct cf_error **error) {
     if (error) *error = NULL;
+    int32_t refused = sec_is(key, CF_SEC_KEY) ? sec_key_allows(key, "ACLAuthorizationExportClear") : 0;
+    if (refused) {
+        security_error(error, refused, "The key's access list does not let this program export it.");
+        return NULL;
+    }
     struct cf_data *data = sec_is(key, CF_SEC_KEY) ? sec_key_data(key) : NULL;
     if (!data) security_error(error, SEC_PARAM, "The key has no external representation.");
     return data;
@@ -154,7 +177,8 @@ static int kind_of(const struct cf_dict *attributes) {
     int type = integer(sec_get(attributes, "type"));
     return type == 42 ? CRYPTO_RSA : type == 73 ? CRYPTO_EC : 0;
 }
-static void name(struct sec_key *key, const struct cf_dict *all, const char *part) {
+/* False when what is given for an access list is not one. */
+static bool name(struct sec_key *key, const struct cf_dict *all, const char *part) {
     const struct cf_dict *own = sec_get(all, part);
     const void *label = sec_get(own, "labl"), *tag = sec_get(own, "atag");
     if (!label) label = sec_get(all, "labl");
@@ -162,6 +186,9 @@ static void name(struct sec_key *key, const struct cf_dict *all, const char *par
     key->label = label ? (struct cf_string *)d_CFRetain(label) : NULL;
     key->tag = tag ? (struct cf_data *)d_CFRetain(tag) : NULL;
     key->permanent = sec_get(own, "perm") ? sec_yes(own, "perm") : sec_yes(all, "perm");
+    const void *access = sec_get(own, "acls") ? sec_get(own, "acls") : sec_get(all, "acls");
+    if (sec_is(access, CF_SEC_ACCESS)) key->access = sec_access_data(access);
+    return !access || key->access;
 }
 static struct sec_key *d_SecKeyCreateRandomKey(const struct cf_dict *attributes, struct cf_error **error) {
     if (error) *error = NULL;
@@ -181,7 +208,11 @@ static struct sec_key *d_SecKeyCreateRandomKey(const struct cf_dict *attributes,
         security_error(error, SEC_PARAM, "Keys of this type and size cannot be made.");
         return NULL;
     }
-    name(key, attributes, "private");
+    if (!name(key, attributes, "private")) {
+        security_error(error, SEC_PARAM, "The access list is not one.");
+        d_CFRelease(key);
+        return NULL;
+    }
     if (key->permanent) {
         struct cf_dict *item = sec_dict();
         sec_set(item, "class", d___CFStringMakeConstantString("keys"));
@@ -201,8 +232,11 @@ static struct sec_key *d_SecKeyCreateWithData(const struct cf_data *data, const 
     if (error) *error = NULL;
     int kind = attributes ? kind_of(attributes) : 0, class = sec_get(attributes, "kcls") ? integer(sec_get(attributes, "kcls")) : -1;
     struct sec_key *key = kind && data && (class == 0 || class == 1) ? sec_key_with_data(data, kind, class == 1) : NULL;
-    if (key) name(key, attributes, "none");
-    else security_error(error, SEC_PARAM, "The data is not a key of this type.");
+    if (key && !name(key, attributes, "none")) {
+        d_CFRelease(key);
+        key = NULL;
+    }
+    if (!key) security_error(error, SEC_PARAM, "The data is not a key of this type, or the access list is not one.");
     return key;
 }
 DX_FN(SecKeyCreateWithData);
@@ -321,6 +355,11 @@ static struct cf_data *d_SecKeyCreateSignature(const struct sec_key *key, const 
     struct algorithm a;
     if (!suits(key, SIGN, algorithm, &a) || !data) {
         security_error(error, SEC_PARAM, "The key does not support signing with this algorithm.");
+        return NULL;
+    }
+    int32_t refused = sec_key_allows(key, "ACLAuthorizationSign");
+    if (refused) {
+        security_error(error, refused, "The key's access list does not let this program sign with it.");
         return NULL;
     }
     const struct crypto *h = crypto_host();

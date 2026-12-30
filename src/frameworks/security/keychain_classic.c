@@ -366,6 +366,11 @@ int32_t sec_item_change(const void *object, const struct cf_dict *change) {
     struct cf_dict *query = query_for(object);
     int32_t status = d_SecItemUpdate(query, change);
     d_CFRelease(query);
+    if (!status && sec_is(object, CF_SEC_KEY) && sec_get(change, "acls")) {
+        struct cf_data *access = sec_access_data(sec_get(change, "acls"));
+        sec_key_set_access(object, access);
+        d_CFRelease(access);
+    }
     return status;
 }
 
