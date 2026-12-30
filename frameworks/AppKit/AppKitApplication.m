@@ -375,17 +375,15 @@ static NSMutableArray *modal_stack;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSApp = [[self alloc] init];
-        if (bn_desktop_area(NULL)) {
-            NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main Menu"];
-            NSString *name = NSProcessInfo.processInfo.processName;
-            NSMenu *app = [[NSMenu alloc] initWithTitle:name];
-            [app addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
-            [app addItem:NSMenuItem.separatorItem];
-            [app addItemWithTitle:[@"Quit " stringByAppendingString:name] action:@selector(terminate:) keyEquivalent:@"q"];
-            [main addItemWithTitle:name action:NULL keyEquivalent:@""].submenu = app;
-            NSApp->_mainMenu = main;
-            props(NSApp)[@"defaultMenu"] = main;
-        }
+        NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main Menu"];
+        NSString *name = NSProcessInfo.processInfo.processName;
+        NSMenu *app = [[NSMenu alloc] initWithTitle:name];
+        [app addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
+        [app addItem:NSMenuItem.separatorItem];
+        [app addItemWithTitle:[@"Quit " stringByAppendingString:name] action:@selector(terminate:) keyEquivalent:@"q"];
+        [main addItemWithTitle:name action:NULL keyEquivalent:@""].submenu = app;
+        NSApp->_mainMenu = main;
+        props(NSApp)[@"defaultMenu"] = main;
         CFRunLoopAddCommonMode(CFRunLoopGetMain(), (__bridge CFRunLoopMode)NSModalPanelRunLoopMode);
         CFRunLoopAddCommonMode(CFRunLoopGetMain(), (__bridge CFRunLoopMode)NSEventTrackingRunLoopMode);
     });
