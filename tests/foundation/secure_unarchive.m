@@ -2,6 +2,7 @@
 // makes one: whatever way the archive or the program leads to an unlisted
 // class, that class's -initWithCoder: never runs.
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #include <stdio.h>
 
 static int failures;
@@ -220,6 +221,15 @@ int main(void) {
         NSAttributedString *linked = [[NSAttributedString alloc] initWithString:@"x" attributes:@{@"NSLink" : [NSURL URLWithString:@"https://example.org/"]}];
         SAME(read_as([NSSet setWithObject:[NSAttributedString class]], archived(linked)), linked);
         REFUSED(read_as([NSSet setWithObject:[NSAttributedString class]], archived([[NSAttributedString alloc] initWithString:@"x" attributes:@{@"k" : evil}])));
+
+        // a mutable string or data is asked for as one, and is one
+        for (id text in @[ [@"text" mutableCopy], [[@"text" dataUsingEncoding:NSUTF8StringEncoding] mutableCopy] ]) {
+            Class mutable = [text isKindOfClass:[NSString class]] ? [NSMutableString class] : [NSMutableData class];
+            id again = read_as([NSSet setWithObject:mutable], archived(text));
+            SAME(again, text);
+            CHECK([again classForCoder] == mutable);
+            SAME(read_as([NSSet setWithObject:class_getSuperclass(mutable)], archived(text)), text);
+        }
 
         // archives that are not what they should be
         for (id top in @[ @"top", @[], @{@"root" : @{@"CF$UID" : @1}} ])

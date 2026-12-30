@@ -164,6 +164,14 @@ NSSet<Class> *BNClassesToDecode(NSCoder *coder, NSArray<NSString *> *names) {
     return all;
 }
 
+/* A string or data that can change: archived as such, not as itself, so that
+ * who asks for a mutable one gets it. */
+static BOOL is_editable(id o) {
+    if (![o isKindOfClass:[NSString class]] && ![o isKindOfClass:[NSData class]]) return NO;
+    Class c = [o classForCoder];
+    return c == [NSMutableString class] || c == [NSMutableData class];
+}
+
 /* What a user info dictionary holds may be anything; what cannot be archived
  * stays behind. */
 @implementation NSError (BittenCoding)
@@ -296,7 +304,8 @@ static NSMutableDictionary<NSString *, NSString *> *every_class_name;
     }
     [_kept addObject:object];
     _seen[asked] = @(_objects.count);
-    if (is_plain(object)) {
+    BOOL editable = is_editable(object);
+    if (is_plain(object) && !editable) {
         [_objects addObject:object];
         _seen[ident] = @(_objects.count - 1);
         if ([d respondsToSelector:@selector(archiver:didEncodeObject:)]) [d archiver:self didEncodeObject:object];
@@ -308,7 +317,9 @@ static NSMutableDictionary<NSString *, NSString *> *every_class_name;
     _seen[ident] = @(index);
     NSMutableDictionary *saved = _current;
     _current = dict;
-    if ([object isKindOfClass:[NSArray class]] || ([object isKindOfClass:[NSSet class]] && ![object isKindOfClass:[NSCountedSet class]])) {
+    if (editable) {
+        dict[[object isKindOfClass:[NSString class]] ? @"NS.string" : @"NS.data"] = [object copy];
+    } else if ([object isKindOfClass:[NSArray class]] || ([object isKindOfClass:[NSSet class]] && ![object isKindOfClass:[NSCountedSet class]])) {
         NSMutableArray *refs = [NSMutableArray array];
         for (id o in object) [refs addObject:uid([self _bn_encode:o])];
         dict[@"NS.objects"] = refs;

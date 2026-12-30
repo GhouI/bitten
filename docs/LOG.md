@@ -9612,6 +9612,8 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - `initForReadingWithData:`, `unarchiveObjectWithData:` and
   `unarchiveTopLevelObjectWithData:error:` go without secure coding, as on a Mac. It
   can't be turned off once asked for, nor by an object that is being decoded.
+- Mutable strings and data are archived as mutable, as on a Mac. They had come back as
+  ordinary ones.
 - A class in Swift goes to Objective-C as the class object. It had gone as a boxed value,
   so the lists of classes Swift programs give arrived empty, which had meant that
   anything was allowed. A class object no longer passes for an instance of its class
