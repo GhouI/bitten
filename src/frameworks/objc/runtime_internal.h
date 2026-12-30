@@ -34,9 +34,6 @@ struct pending_category {
 extern pthread_cond_t dx_objc_init_cond;
 extern struct protocol **dx_objc_protocol_table;
 extern size_t dx_objc_protocol_count, dx_objc_protocol_cap;
-struct protocol *dx_objc_find_protocol(const char *name);
-/* protocols_documented.c: a new one, or NULL */
-struct protocol *dx_objc_documented_protocol(const char *name);
 
 /* selectors.c */
 uint64_t dx_objc_str_hash(const char *s);

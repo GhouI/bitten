@@ -35,16 +35,6 @@ static struct protocol *protocol_canonical(struct protocol *p) {
     return p;
 }
 
-/* With dx_objc_lock held. */
-struct protocol *dx_objc_find_protocol(const char *name) {
-    for (size_t i = 0; i < dx_objc_protocol_count; i++)
-        if (!strcmp(dx_objc_protocol_table[i]->name, name)) return dx_objc_protocol_table[i];
-    struct protocol *p = dx_objc_documented_protocol(name);
-    if (!p) return NULL;
-    p->isa = &protocol_class;
-    return protocol_canonical(p);
-}
-
 /* Called for each image after its fixups and before its pages are made
  * read-only. */
 void dx_objc_image_fixups(const struct dx_image *img) {

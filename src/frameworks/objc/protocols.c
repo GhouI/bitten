@@ -141,8 +141,10 @@ DX_FN(protocol_isEqual);
 static const char *d_protocol_getName(struct protocol *p) { return p ? p->name : "nil"; }
 DX_FN(protocol_getName);
 static struct protocol *d_objc_getProtocol(const char *name) {
+    struct protocol *r = NULL;
     pthread_mutex_lock(&dx_objc_lock);
-    struct protocol *r = name ? dx_objc_find_protocol(name) : NULL;
+    for (size_t i = 0; name && i < dx_objc_protocol_count; i++)
+        if (!strcmp(dx_objc_protocol_table[i]->name, name)) r = dx_objc_protocol_table[i];
     pthread_mutex_unlock(&dx_objc_lock);
     return r;
 }
