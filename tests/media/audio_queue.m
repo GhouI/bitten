@@ -215,11 +215,103 @@ static NSString *aac(NSString *into) {
     saved(@"wave.floats", all);
     return saved(@"wave.m4a", file);
 }
-static int heard(NSString *what) {
+static void returned(void *context, AudioQueueRef queue, AudioQueueBufferRef buffer) {
+    atomic_fetch_add((atomic_int *)context, 1);
+}
+static int interrupted(NSString *way, NSString *resume) {
+    AudioQueueRef q;
+    AudioQueueBufferRef buffer;
+    AudioStreamBasicDescription format = {48000, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 4, 1, 4, 2, 16, 0};
+    atomic_int count = 0, *back = &count;
+    CHECK(!AudioQueueNewOutput(&format, returned, back, NULL, NULL, 0, &q));
+    CHECK(!AudioQueueAllocateBuffer(q, 96000, &buffer));
+    buffer->mAudioDataByteSize = 96000;
+    memset(buffer->mAudioData, 0x20, 96000);
+    CHECK(!AudioQueueEnqueueBuffer(q, buffer, 0, NULL) && !AudioQueueStart(q, NULL));
+    if ([way isEqual:@"opening"]) {
+        usleep(100000);
+        double now = CFAbsoluteTimeGetCurrent();
+        CHECK(!AudioQueueStop(q, 1) && *back == 1 && !AudioQueueDispose(q, 1));
+        return CFAbsoluteTimeGetCurrent() - now > 0.3;
+    }
+    if ([way isEqual:@"gone"] || [way isEqual:@"drain"]) {
+        CHECK(until(2, ^{ return (BOOL)(*back == 1); }));
+        double now = CFAbsoluteTimeGetCurrent();
+        CHECK(!AudioQueueDispose(q, 0));
+        double elapsed = CFAbsoluteTimeGetCurrent() - now;
+        return elapsed > 1.5 || ([way isEqual:@"drain"] && elapsed < 0.4);
+    }
+    AudioTimeStamp at;
+    CHECK(until(5, ^{
+        AudioTimeStamp t;
+        return (BOOL)(!AudioQueueGetCurrentTime(q, NULL, &t, NULL) && t.mSampleTime > 0);
+    }));
+    usleep(200000);
+    CHECK(!AudioQueueGetCurrentTime(q, NULL, &at, NULL) && at.mSampleTime < 24000 && !*back);
+    double now = CFAbsoluteTimeGetCurrent();
+    if ([way isEqual:@"dispose"]) {
+        CHECK(!AudioQueueDispose(q, 0) && *back == 1);
+        return CFAbsoluteTimeGetCurrent() - now > 1.5;
+    }
+    if ([way isEqual:@"reset"]) {
+        CHECK(!AudioQueueReset(q) && until(1, ^{ return (BOOL)(*back == 1); }));
+    } else {
+        if ([way isEqual:@"restart"]) {
+            CHECK(!AudioQueuePause(q) && !AudioQueueStart(q, NULL));
+            CHECK(!AudioQueueStop(q, 1));
+        } else CHECK(!AudioQueueStop(q, 0));
+        CHECK(!AudioQueueStart(q, NULL) && *back == 1);
+    }
+    CHECK(CFAbsoluteTimeGetCurrent() - now < 1.5);
+    memset(buffer->mAudioData, 0xe0, 96000);
+    CHECK([[NSData data] writeToFile:resume atomically:NO]);
+    CHECK(!AudioQueueEnqueueBuffer(q, buffer, 0, NULL));
+    CHECK(until(5, ^{ return (BOOL)(*back == 2); }));
+    CHECK(!AudioQueueDispose(q, 0));
+    return 0;
+}
+/* What was not stopped is heard to its end. A callback stops the queue at once, starts it again and plays another buffer. */
+static void restarts(void *context, AudioQueueRef queue, AudioQueueBufferRef buffer) {
+    if (++*(atomic_int *)context != 1) return;
+    CHECK(!AudioQueueStop(queue, 1) && !AudioQueueStart(queue, NULL));
+    memset(buffer->mAudioData, 0xe0, buffer->mAudioDataByteSize);
+    CHECK(!AudioQueueEnqueueBuffer(queue, buffer, 0, NULL));
+}
+static int whole(NSString *way) {
+    const AudioStreamBasicDescription format = {48000, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 4, 1, 4, 2, 16, 0};
+    const BOOL again = [way isEqual:@"again"];
+    AudioQueueRef q;
+    AudioQueueBufferRef buffer;
+    atomic_int count = 0, *back = &count;
+    CHECK(!AudioQueueNewOutput(&format, again ? restarts : returned, back, NULL, NULL, 0, &q) && !AudioQueueAllocateBuffer(q, 48000, &buffer));
+    memset(buffer->mAudioData, 0x20, buffer->mAudioDataByteSize = 48000);
+    CHECK(!AudioQueueEnqueueBuffer(q, buffer, 0, NULL) && !AudioQueueStart(q, NULL));
+    if ([way isEqual:@"held"]) { /* paused on its way to the end, while the server still thinks */
+        usleep(50000);
+        CHECK(!AudioQueueStop(q, 0) && !AudioQueuePause(q));
+        usleep(1200000);
+        CHECK(!AudioQueueStart(q, NULL));
+    } else CHECK(until(5, ^{ return (BOOL)(*back == (again ? 2 : 1)); }));
+    CHECK(!AudioQueueDispose(q, 0) && *back == (again ? 2 : 1));
+    return 0;
+}
+static int heard(NSString *what, NSString *way) {
+    if ([@[@"slow", @"held", @"again"] containsObject:way ?: @""]) return whole(way);
+    if (way && ![way isEqual:@"stuck"]) return interrupted(way, what);
     BOOL isFolder = NO;
     [NSFileManager.defaultManager fileExistsAtPath:what isDirectory:&isFolder];
     struct player player;
     opened(&player, isFolder ? aac(what) : what, isFolder ? 7 : 3333);
+    if (way) { /* the speaker takes nothing after the first moment */
+        CHECK(!AudioQueueStart(player.queue, NULL));
+        double before = -1;
+        for (int i = 0; i < 50 && (before <= 0 || played(&player) != before); i++) before = played(&player), usleep(200000);
+        CHECK(played(&player) == before && !player.stopped);
+        const double now = CFAbsoluteTimeGetCurrent();
+        CHECK(!AudioQueueStop(player.queue, 1) && player.stopped == 1);
+        closed(&player);
+        return CFAbsoluteTimeGetCurrent() - now > 1.5;
+    }
     seconds(&player);
     closed(&player);
     return 0;
@@ -227,7 +319,7 @@ static int heard(NSString *what) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc > 2 && !strcmp(argv[1], "heard")) return heard(@(argv[2]));
+        if (argc > 2 && !strcmp(argv[1], "heard")) return heard(@(argv[2]), argc > 3 ? @(argv[3]) : nil);
         setenv("BITTEN_AUDIO_NULL", "1", 1);
         folder = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"bitten-queue-" stringByAppendingString:NSUUID.UUID.UUIDString]];
         CHECK([NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL]);
