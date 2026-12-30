@@ -39,9 +39,10 @@ void *pa_simple_new(const char *server, const char *name, int direction, const c
     s->began = now();
     return s;
 }
-/* The device takes 40 ms at a time out of a buffer of 90 ms. */
+/* The device takes 40 ms at a time out of a buffer of 90 ms, or nothing if it is stuck. */
 int pa_simple_write(struct stream *s, const void *data, size_t size, int *error) {
     const double piece = 0.04, room = 0.09;
+    while (getenv("STUCK") && s->written / s->bytes_per_second > room) pause();
     for (size_t i = 0; s->small && i < size / 2; i++) fwrite(&(float){((const int16_t *)data)[i] / 32768.0f}, 4, 1, s->file);
     if (!s->small) fwrite(data, 1, size, s->file);
     s->written += size;
@@ -86,12 +87,33 @@ void pa_context_unref(void *context) { free(context); }
 FRAMES = 24000  # half a second
 
 
-def listen(tmp, program, *what, **more):
+class Pretender:
+    """The server above."""
+    name = "a server of our own"
+
+    def start(self, tmp):
+        self.heard = tmp / "heard"
+        self.env = {"LD_LIBRARY_PATH": str(tmp), "HEARD": str(self.heard)}
+        (tmp / "server.c").write_text(SERVER)
+        for library in "libpulse-simple.so.0", "libpulse.so.0":
+            subprocess.run(["cc", "-shared", "-fPIC", "-w", "-o", tmp / library, tmp / "server.c"], check=True)
+
+    def listen(self, run, stuck):
+        self.heard.unlink(missing_ok=True)
+        run({**self.env, **({"STUCK": "1"} if stuck else {})})
+        return self.heard.read_bytes() if self.heard.exists() else b""
+
+    def stop(self):
+        pass
+
+
+server = Pretender()
+
+
+def listen(tmp, program, *what, stuck=False, **more):
     """The samples that arrive, left and right in turn."""
-    (tmp / "heard").unlink(missing_ok=True)
-    subprocess.run([*program, "heard", *what], check=True, timeout=60,
-                   env={**{k: v for k, v in os.environ.items() if k != "BITTEN_AUDIO_NULL"}, "LD_LIBRARY_PATH": str(tmp), "HEARD": str(tmp / "heard"), **more})
-    return array.array("f", (tmp / "heard").read_bytes() if (tmp / "heard").exists() else b"")
+    env = {k: v for k, v in os.environ.items() if k != "BITTEN_AUDIO_NULL"}
+    return array.array("f", server.listen(lambda way: subprocess.run([*program, "heard", *what], check=True, timeout=60, env={**env, **way, **more}), stuck))
 
 
 def lost(tmp, program):
@@ -240,11 +262,18 @@ def microphone(tmp, program):
             left, right = ([round(v * 2 ** 24) for v in played[side::2]] for side in (0, 1))
             start = next((i for i, v in enumerate(left) if v), 0)
             sound = left[start:]
+            while sound and not sound[-1]:  # stopped, the engine is silent until the speaker is off
+                sound.pop()
             if len(sound) < 40000 or sound != list(range(1, len(sound) + 1)) or right != [-v for v in left]:
                 return f"microphone through: {len(sound)} frames, {sound[:2]} to {sound[-1:]}"
         elif way != "none" and any(played):
             return f"microphone, {way}: something was played"
     return None
+
+
+def stuck(tmp, program):
+    """A program can stop though the speaker takes nothing; it says itself whether that was soon."""
+    listen(tmp, program, tmp / "ramp.wav", "stuck", stuck=True)
 
 
 def alert(tmp, program):
@@ -254,31 +283,35 @@ def alert(tmp, program):
     return None if 0.05 < loud < 0.5 and 11000 < count <= 12000 and not any(sound[-100:]) else f"alert: {count} samples, up to {loud}"
 
 
+CHECKS = {
+    "media/avfoundation_sound": [lost, timed], "media/avfoundation_aac": [changed, apart],
+    "media/audio_player": [lost, changed, told, mixed, others, layer3], "media/audio_queue": [lost, changed, deep, others, layer3, stuck],
+    "media/audio_engine": [lost, changed, engine, mixed, deep_in_both, others, layer3, stuck],
+    "media/engine_input": [microphone],
+    "media/system_sound": [lost, changed, mixed, alert, others, layer3], "appkit/sound": [lost, sound, others, layer3],
+}
+
+
 def main():
     mrun = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
-        (tmp / "server.c").write_text(SERVER)
-        for library in "libpulse-simple.so.0", "libpulse.so.0":
-            subprocess.run(["cc", "-shared", "-fPIC", "-w", "-o", tmp / library, tmp / "server.c"], check=True)
         with wave.open(str(tmp / "ramp.wav"), "wb") as file:
             file.setparams((2, 2, 48000, FRAMES, "NONE", ""))
             file.writeframes(array.array("h", [v for i in range(FRAMES) for v in (i + 1, i + 1)]).tobytes())
         subprocess.run([mrun, mrun.parent / "tests/media/mp3_files", "write", tmp], check=True, timeout=60)
-        checks = {
-            "media/avfoundation_sound": [lost, timed], "media/avfoundation_aac": [changed, apart],
-            "media/audio_player": [lost, changed, told, mixed, others, layer3], "media/audio_queue": [lost, changed, deep, others, layer3],
-            "media/audio_engine": [lost, changed, engine, mixed, deep_in_both, others, layer3],
-            "media/engine_input": [microphone],
-            "media/system_sound": [lost, changed, mixed, alert, others, layer3], "appkit/sound": [lost, sound, others, layer3],
-        }
-        for program, check in ((p, c) for p, all_of in checks.items() for c in all_of):
-            for _ in range(3):  # a machine that stops for a moment makes sound jump
-                wrong = check(tmp, [mrun, mrun.parent / "tests" / program])
-                if not wrong:
-                    break
-            assert not wrong, f"{program}: {wrong}"
-    print("heard whole: ok")
+        server.start(tmp)
+        try:
+            for program, check in ((p, c) for p, all_of in CHECKS.items() for c in all_of):
+                for _ in range(3):  # a machine that stops for a moment makes sound jump
+                    wrong = check(tmp, [mrun, mrun.parent / "tests" / program])
+                    if not wrong:
+                        break
+                assert not wrong, f"{program}: {wrong}"
+        finally:
+            server.stop()
+    print(f"heard whole by {server.name}: ok")
 
 
-main()
+if __name__ == "__main__":
+    main()

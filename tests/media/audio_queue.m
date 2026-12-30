@@ -215,11 +215,21 @@ static NSString *aac(NSString *into) {
     saved(@"wave.floats", all);
     return saved(@"wave.m4a", file);
 }
-static int heard(NSString *what) {
+static int heard(NSString *what, BOOL stuck) {
     BOOL isFolder = NO;
     [NSFileManager.defaultManager fileExistsAtPath:what isDirectory:&isFolder];
     struct player player;
     opened(&player, isFolder ? aac(what) : what, isFolder ? 7 : 3333);
+    if (stuck) { /* the speaker takes nothing after the first moment */
+        CHECK(!AudioQueueStart(player.queue, NULL));
+        double before = -1;
+        for (int i = 0; i < 50 && (before <= 0 || played(&player) != before); i++) before = played(&player), usleep(200000);
+        CHECK(played(&player) == before && !player.stopped);
+        const double now = CFAbsoluteTimeGetCurrent();
+        CHECK(!AudioQueueStop(player.queue, 1) && player.stopped == 1);
+        closed(&player);
+        return CFAbsoluteTimeGetCurrent() - now > 1.5;
+    }
     seconds(&player);
     closed(&player);
     return 0;
@@ -227,7 +237,7 @@ static int heard(NSString *what) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc > 2 && !strcmp(argv[1], "heard")) return heard(@(argv[2]));
+        if (argc > 2 && !strcmp(argv[1], "heard")) return heard(@(argv[2]), argc > 3);
         setenv("BITTEN_AUDIO_NULL", "1", 1);
         folder = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"bitten-queue-" stringByAppendingString:NSUUID.UUID.UUIDString]];
         CHECK([NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL]);

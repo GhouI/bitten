@@ -598,6 +598,15 @@ static int heard(NSString *what, NSString *way) {
         if (all) start(engine);
         else [player play];
     }
+    if ([way isEqual:@"stuck"]) { /* the speaker takes nothing after the first moment */
+        int64_t before = -1;
+        for (int i = 0; i < 50 && (before <= 0 || at() != before); i++) before = at(), usleep(200000);
+        CHECK(at() == before && before < file.length);
+        NSDate *now = [NSDate date];
+        [engine stop];
+        start(engine); /* which waits until it has stopped */
+        return -now.timeIntervalSinceNow > 1.5;
+    }
     if ([way isEqual:@"changes"]) { /* others come and go, and it is not to be heard */
         uint32_t seed = 1;
         while (left) @autoreleasepool {

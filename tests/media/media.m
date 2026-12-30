@@ -71,7 +71,8 @@ int main(void) {
         CHECK(CGRectIsInfinite([CIImage imageWithColor:[CIColor redColor]].extent));
         CGImageRelease(red);
 
-        /* AVFAudio */
+        /* AVFAudio, by the clock: a sound server's device may start late. heard.py and heard_pulseaudio.py listen to those. */
+        setenv("BITTEN_AUDIO_NULL", "1", 1);
         AVAudioFormat *fmt = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100 channels:2];
         CHECK(fmt.isStandard && fmt.channelCount == 2 && fmt.sampleRate == 44100 && !fmt.isInterleaved);
         AVAudioPCMBuffer *buf = [[AVAudioPCMBuffer alloc] initWithPCMFormat:fmt frameCapacity:512];
