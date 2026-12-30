@@ -17,6 +17,10 @@ public struct PresentationIntent: Hashable, Codable, CustomDebugStringConvertibl
     case codeBlock(languageHint: String?)
     case blockQuote
     case thematicBreak
+    case table(columns: [PresentationIntent.TableColumn])
+    case tableHeaderRow
+    case tableRow(rowIndex: Int)
+    case tableCell(columnIndex: Int)
     public var debugDescription: String {
       switch self {
       case .paragraph: return "paragraph"
@@ -27,8 +31,17 @@ public struct PresentationIntent: Hashable, Codable, CustomDebugStringConvertibl
       case .codeBlock(let h): return "codeBlock '\(h ?? "")'"
       case .blockQuote: return "blockQuote"
       case .thematicBreak: return "thematicBreak"
+      case .table(let columns): return "table \(columns.map { $0.alignment })"
+      case .tableHeaderRow: return "tableHeaderRow"
+      case .tableRow(let r): return "tableRow \(r)"
+      case .tableCell(let c): return "tableCell \(c)"
       }
     }
+  }
+  public struct TableColumn: Hashable, Codable, Sendable {
+    public enum Alignment: Int, Hashable, Codable, Sendable { case left, center, right }
+    public var alignment: Alignment
+    public init(alignment: Alignment) { self.alignment = alignment }
   }
   public struct IntentType: Hashable, Codable, CustomDebugStringConvertible, Sendable {
     public var kind: Kind
@@ -218,6 +231,25 @@ internal struct _Markdown {
         }
         continue
       }
+      // table: a header row, then a row of dashes that aligns the columns
+      if i + 1 < lines.count, let columns = tableColumns(lines[i + 1]), tableCells(line).count == columns.count {
+        let table = PresentationIntent(.table(columns: columns), identity: identity(), parent: parent)
+        func add(_ line: String, _ kind: PresentationIntent.Kind) {
+          let row = PresentationIntent(kind, identity: identity(), parent: table)
+          for (c, text) in tableCells(line).prefix(columns.count).enumerated() {
+            out.append(inline(text, preserve: false, intent: PresentationIntent(.tableCell(columnIndex: c), identity: identity(), parent: row)))
+          }
+        }
+        add(line, .tableHeaderRow)
+        i += 2
+        var row = 1
+        while i < lines.count, lines[i].contains("|") {
+          add(lines[i], .tableRow(rowIndex: row))
+          row += 1
+          i += 1
+        }
+        continue
+      }
       // paragraph: up to a blank line or another block
       var para: [String] = []
       while i < lines.count {
@@ -232,6 +264,35 @@ internal struct _Markdown {
       out.append(inline(para.joined(separator: "\n"), preserve: false, intent: intent))
     }
     return out
+  }
+
+  /// A table row's cells, between the bars (one escaped is a character).
+  func tableCells(_ line: String) -> [String] {
+    var cells = [""], escaped = false
+    for c in line.trimmingCharacters(in: .whitespaces) {
+      if escaped {
+        cells[cells.count - 1] += c == "|" ? "|" : "\\" + String(c)
+        escaped = false
+      } else if c == "\\" { escaped = true
+      } else if c == "|" { cells.append("")
+      } else { cells[cells.count - 1].append(c) }
+    }
+    if escaped { cells[cells.count - 1].append("\\") }
+    if cells.count > 1, cells.first == "" { cells.removeFirst() }
+    if cells.count > 1, cells.last == "" { cells.removeLast() }
+    return cells.map { $0.trimmingCharacters(in: .whitespaces) }
+  }
+  /// The columns "| --- | :-: | --: |" describes.
+  func tableColumns(_ line: String) -> [PresentationIntent.TableColumn]? {
+    guard line.contains("|"), line.contains("-") else { return nil }
+    var columns: [PresentationIntent.TableColumn] = []
+    for cell in tableCells(line) {
+      let left = cell.hasPrefix(":"), right = cell.count > 1 && cell.hasSuffix(":")
+      let dashes = cell.dropFirst(left ? 1 : 0).dropLast(right ? 1 : 0)
+      guard !dashes.isEmpty, dashes.allSatisfy({ $0 == "-" }) else { return nil }
+      columns.append(PresentationIntent.TableColumn(alignment: right ? (left ? .center : .right) : .left))
+    }
+    return columns
   }
 
   /// A list item's marker: "- ", "* ", "+ " or "1. ", "2) ".
@@ -431,4 +492,14 @@ internal struct _Markdown {
     flush()
     return out
   }
+}
+
+/// -[NSAttributedString initWithMarkdownString:...] (NSPresentationIntent.m).
+@_cdecl("_bn_markdown")
+public func _bnMarkdown(_ text: NSString, _ syntax: Int, _ language: NSString?, _ base: NSURL?) -> Unmanaged<NSAttributedString>? {
+  let options = AttributedString.MarkdownParsingOptions(
+    interpretedSyntax: syntax == 1 ? .inlineOnly : syntax == 2 ? .inlineOnlyPreservingWhitespace : .full,
+    languageCode: language as String?)
+  guard let made = try? AttributedString(markdown: text as String, options: options, baseURL: base as URL?) else { return nil }
+  return Unmanaged.passRetained(NSAttributedString(made))
 }

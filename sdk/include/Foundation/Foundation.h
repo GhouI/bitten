@@ -3459,6 +3459,8 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #import <Foundation/NSCollections.h>
 #import <Foundation/NSMemory.h>
 #import <Foundation/NSLinguisticTagger.h>
+#import <Foundation/NSPresentationIntent.h>
+#import <Foundation/NSPersonNameComponents.h>
 #import <Foundation/NSZone.h>
 #import <Foundation/NSFileWrapper.h>
 
