@@ -117,27 +117,24 @@ struct bitten_audio_unit {
     uint32_t listener_count;
     bool initialized;
     _Atomic bool running;
+    struct ca_stream *speaker, *microphone;
     pthread_t thread;
-    bool thread_started;
+    bool thread_started, disposed;
     struct bitten_audio_unit *next;
 };
 
 /* pulse.c */
-extern int (*ca_p_pa_simple_write)(void *, const void *, size_t, int *);
-extern int (*ca_p_pa_simple_drain)(void *, int *);
-extern void (*ca_p_pa_simple_free)(void *);
-extern int (*ca_p_pa_simple_read)(void *, void *, size_t, int *);
 pa_sample_spec ca_asbd_to_pa(const AudioStreamBasicDescription *asbd);
 size_t ca_pa_bytes_per_sample(int fmt);
-void *ca_pa_open(int direction, const char *stream_name, const pa_sample_spec *ss, uint32_t frames);
-void *ca_pa_open_playback(const char *stream_name, const pa_sample_spec *ss);
+struct ca_stream *ca_stream_new(void);
+bool ca_connect(struct ca_stream *s, int direction, const char *name, const pa_sample_spec *ss, uint32_t frames);
+bool ca_write(struct ca_stream *s, const void *samples, size_t bytes);
+bool ca_read(struct ca_stream *s, void *samples, size_t bytes);
+void ca_pause(struct ca_stream *s, bool pause);
+void ca_finish(struct ca_stream *s, bool discard);
+void ca_drain(struct ca_stream *s);
+void ca_close(struct ca_stream *s);
 bool ca_have_input(void);
-/* Recording, a block of frames at a time. */
-struct recorder;
-struct recorder *ca_record(const char *stream_name, const pa_sample_spec *ss, uint32_t frames);
-/* 1 with the next block, 0 if there is none after so long, -1 if there will be no more. */
-int ca_record_read(struct recorder *r, void *block, int milliseconds);
-void ca_record_end(struct recorder *r); /* does not wait for anything */
 
 /* hal.c */
 extern uint32_t ca_hal_mute;

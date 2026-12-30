@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What AVPlayer, AVAudioPlayer, AVAudioEngine, an AudioQueue, NSSound and system sounds play reaches the sound server whole,
 from the first frame to the last, decoded if it was compressed, and what a microphone says reaches the engine. The server is a library of
-our own in the place of libpulse-simple and of what is used of libpulse, which takes and gives sound in pieces as a device does."""
+our own in the place of libpulse, which takes and gives sound in pieces as a device does."""
 import array
 import os
 import struct
@@ -11,87 +11,36 @@ import tempfile
 import wave
 from pathlib import Path
 
-SERVER = r"""
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
-#include <unistd.h>
-struct stream { FILE *file; int small, records; double bytes_per_second, began; uint64_t written; };
-static const char *way(void) { return getenv("MICROPHONE") ? getenv("MICROPHONE") : ""; }
-static double now(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return t.tv_sec + t.tv_nsec / 1e9;
-}
-void *pa_simple_new(const char *server, const char *name, int direction, const char *device, const char *stream,
-                    const struct { int format; uint32_t rate; uint8_t channels; } *spec, const void *map, const void *attr, int *error) {
-    if (direction == 2 && !strcmp(way(), "refused")) {
-        *error = 1;
-        return NULL;
-    }
-    struct stream *s = calloc(1, sizeof *s);
-    s->records = direction == 2;
-    s->file = s->records ? NULL : fopen(getenv("HEARD"), "ab");
-    s->small = spec->format == 3; /* 16 bits, not floats */
-    s->bytes_per_second = spec->rate * spec->channels * (s->small ? 2.0 : 4.0);
-    s->began = now();
-    return s;
-}
-/* The device takes 40 ms at a time out of a buffer of 90 ms. */
-int pa_simple_write(struct stream *s, const void *data, size_t size, int *error) {
-    const double piece = 0.04, room = 0.09;
-    for (size_t i = 0; s->small && i < size / 2; i++) fwrite(&(float){((const int16_t *)data)[i] / 32768.0f}, 4, 1, s->file);
-    if (!s->small) fwrite(data, 1, size, s->file);
-    s->written += size;
-    while (s->written / s->bytes_per_second - (long)((now() - s->began) / piece) * piece > room) usleep(1000);
-    return 0;
-}
-/* The microphone says 1, 2, 3 on the left, and the same below zero on the right, of 2^24. It gives 10 ms at a time,
- * and after a second it is stuck or gone if it is to be. */
-int pa_simple_read(struct stream *s, void *data, size_t size, int *error) {
-    const double piece = 0.01;
-    if (s->written / s->bytes_per_second >= (strcmp(way(), "stuck") ? 1 : 0.2)) {
-        if (!strcmp(way(), "gone")) return -1;
-        while (!strcmp(way(), "stuck")) pause();
-    }
-    for (size_t i = 0; i < size / 4; i++) ((float *)data)[i] = (float)((s->written / 8 + i / 2 + 1) * (i & 1 ? -1.0 : 1.0) / (1 << 24));
-    s->written += size;
-    while (s->written / s->bytes_per_second > (long)((now() - s->began) / piece) * piece) usleep(1000);
-    return 0;
-}
-int pa_simple_drain(void *s, int *error) { return 0; }
-void pa_simple_free(struct stream *s) {
-    if (s->file) fclose(s->file);
-    free(s);
-}
-/* Of libpulse, whether there is a microphone. */
-struct info { const char *user, *host, *version, *name; struct { int format; uint32_t rate; uint8_t channels; } spec; const char *sink, *source; };
-void *pa_mainloop_new(void) { return calloc(1, 1); }
-void *pa_mainloop_get_api(void *loop) { return loop; }
-int pa_mainloop_iterate(void *loop, int block, int *result) { return 0; }
-void pa_mainloop_free(void *loop) { free(loop); }
-void *pa_context_new(void *api, const char *name) { return calloc(1, 1); }
-int pa_context_connect(void *context, const char *server, int flags, const void *spawn) { return 0; }
-int pa_context_get_state(void *context) { return 4; }
-void *pa_context_get_server_info(void *context, void (*got)(void *, const struct info *, void *), void *data) {
-    got(context, &(struct info){.sink = "speaker", .source = *way() ? "microphone" : NULL}, data);
-    return calloc(1, 1);
-}
-void pa_operation_unref(void *operation) { free(operation); }
-void pa_context_disconnect(void *context) {}
-void pa_context_unref(void *context) { free(context); }
-"""
 FRAMES = 24000  # half a second
 
 
-def listen(tmp, program, *what, **more):
+class Pretender:
+    """The server in pulse.c."""
+    name = "a server of our own"
+
+    def start(self, tmp):
+        self.heard = tmp / "heard"
+        self.env = {"LD_LIBRARY_PATH": str(tmp), "HEARD": str(self.heard)}
+        subprocess.run(["cc", "-shared", "-fPIC", "-pthread", "-o", tmp / "libpulse.so.0", Path(__file__).with_name("pulse.c")], check=True)
+
+    def listen(self, run, stuck, resume):
+        self.heard.unlink(missing_ok=True)
+        run({**self.env, **({"STUCK": "1"} if stuck else {}), **({"RESUME": str(resume)} if resume else {})})
+        return self.heard.read_bytes() if self.heard.exists() else b""
+
+    def stop(self):
+        pass
+
+
+server = Pretender()
+
+
+def listen(tmp, program, *what, stuck=False, resume=None, **more):
     """The samples that arrive, left and right in turn."""
-    (tmp / "heard").unlink(missing_ok=True)
-    subprocess.run([*program, "heard", *what], check=True, timeout=60,
-                   env={**{k: v for k, v in os.environ.items() if k != "BITTEN_AUDIO_NULL"}, "LD_LIBRARY_PATH": str(tmp), "HEARD": str(tmp / "heard"), **more})
-    return array.array("f", (tmp / "heard").read_bytes() if (tmp / "heard").exists() else b"")
+    env = {k: v for k, v in os.environ.items() if k != "BITTEN_AUDIO_NULL"}
+    if resume:
+        resume.unlink(missing_ok=True)
+    return array.array("f", server.listen(lambda way: subprocess.run([*program, "heard", *what], check=True, timeout=60, env={**env, **way, **more}), stuck, resume))
 
 
 def lost(tmp, program):
@@ -240,11 +189,51 @@ def microphone(tmp, program):
             left, right = ([round(v * 2 ** 24) for v in played[side::2]] for side in (0, 1))
             start = next((i for i, v in enumerate(left) if v), 0)
             sound = left[start:]
+            while sound and not sound[-1]:  # stopped, the engine is silent until the speaker is off
+                sound.pop()
             if len(sound) < 40000 or sound != list(range(1, len(sound) + 1)) or right != [-v for v in left]:
                 return f"microphone through: {len(sound)} frames, {sound[:2]} to {sound[-1:]}"
         elif way != "none" and any(played):
             return f"microphone, {way}: something was played"
     return None
+
+
+def stuck(tmp, program):
+    """A program can stop though the speaker takes nothing; it says itself whether that was soon."""
+    listen(tmp, program, tmp / "ramp.wav", "stuck", stuck=True)
+
+
+def interrupted(tmp, program):
+    """Only the second, negative buffer may reach the speaker once it resumes."""
+    listen(tmp, program, tmp / "ramp.wav", "dispose", stuck=True)
+    for way in "restart", "starting", "reset":
+        resume = tmp / "resume"
+        sound = listen(tmp, program, resume, way, stuck=True, resume=resume)
+        if [x for x in sound if x] != [-7968 / 32768] * 48000:
+            return f"{way}: {sum(x > 0 for x in sound)} old samples, {sum(x < 0 for x in sound)} new"
+
+
+def whole(tmp, program):
+    """By a server that takes its time to answer, paused for long before the end, and stopped and started by its own callback."""
+    for way, slow, level in ("slow", "1000", 0x2020), ("held", "200", 0x2020), ("again", "0", 0xe0e0 - 0x10000):
+        sound = listen(tmp, program, tmp / "ramp.wav", way, SLOW=slow)
+        if (count := sum(x == level / 32768 for x in sound)) != 24000:
+            return f"{way}: {count} samples of 24000"
+
+
+def restart(tmp, program):
+    """Pause, restart, stop and restart the engine before the sink resumes."""
+    sound = listen(tmp, program, tmp / "ramp.wav", "restart", stuck=True, resume=tmp / "ramp.wav.resume")
+    if [x for x in sound if x] != [-0.25] * 48000:
+        return f"engine restart: {sum(x > 0 for x in sound)} old samples, {sum(x < 0 for x in sound)} new"
+
+
+def failed(tmp, program):
+    """A server that never answers, goes away, or never acknowledges the drain."""
+    for way, flag in (("opening", "NO_REPLY"), ("gone", "GONE"), ("drain", "NO_DRAIN")):
+        sound = listen(tmp, program, tmp / "ramp.wav", way, **{flag: "1"})
+        if len(sound) != {"opening": 0, "gone": 8640, "drain": 48000}[way]:
+            return f"{way}: {len(sound)} samples"
 
 
 def alert(tmp, program):
@@ -254,31 +243,35 @@ def alert(tmp, program):
     return None if 0.05 < loud < 0.5 and 11000 < count <= 12000 and not any(sound[-100:]) else f"alert: {count} samples, up to {loud}"
 
 
+CHECKS = {
+    "media/avfoundation_sound": [lost, timed], "media/avfoundation_aac": [changed, apart],
+    "media/audio_player": [lost, changed, told, mixed, others, layer3], "media/audio_queue": [lost, changed, deep, others, layer3, stuck, interrupted, failed, whole],
+    "media/audio_engine": [lost, changed, engine, mixed, deep_in_both, others, layer3, stuck, restart],
+    "media/engine_input": [microphone],
+    "media/system_sound": [lost, changed, mixed, alert, others, layer3], "appkit/sound": [lost, sound, others, layer3],
+}
+
+
 def main():
     mrun = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
-        (tmp / "server.c").write_text(SERVER)
-        for library in "libpulse-simple.so.0", "libpulse.so.0":
-            subprocess.run(["cc", "-shared", "-fPIC", "-w", "-o", tmp / library, tmp / "server.c"], check=True)
         with wave.open(str(tmp / "ramp.wav"), "wb") as file:
             file.setparams((2, 2, 48000, FRAMES, "NONE", ""))
             file.writeframes(array.array("h", [v for i in range(FRAMES) for v in (i + 1, i + 1)]).tobytes())
         subprocess.run([mrun, mrun.parent / "tests/media/mp3_files", "write", tmp], check=True, timeout=60)
-        checks = {
-            "media/avfoundation_sound": [lost, timed], "media/avfoundation_aac": [changed, apart],
-            "media/audio_player": [lost, changed, told, mixed, others, layer3], "media/audio_queue": [lost, changed, deep, others, layer3],
-            "media/audio_engine": [lost, changed, engine, mixed, deep_in_both, others, layer3],
-            "media/engine_input": [microphone],
-            "media/system_sound": [lost, changed, mixed, alert, others, layer3], "appkit/sound": [lost, sound, others, layer3],
-        }
-        for program, check in ((p, c) for p, all_of in checks.items() for c in all_of):
-            for _ in range(3):  # a machine that stops for a moment makes sound jump
-                wrong = check(tmp, [mrun, mrun.parent / "tests" / program])
-                if not wrong:
-                    break
-            assert not wrong, f"{program}: {wrong}"
-    print("heard whole: ok")
+        server.start(tmp)
+        try:
+            for program, check in ((p, c) for p, all_of in CHECKS.items() for c in all_of):
+                for _ in range(3):  # a machine that stops for a moment makes sound jump
+                    wrong = check(tmp, [mrun, mrun.parent / "tests" / program])
+                    if not wrong:
+                        break
+                assert not wrong, f"{program}: {wrong}"
+        finally:
+            server.stop()
+    print(f"heard whole by {server.name}: ok")
 
 
-main()
+if __name__ == "__main__":
+    main()

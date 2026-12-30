@@ -598,6 +598,32 @@ static int heard(NSString *what, NSString *way) {
         if (all) start(engine);
         else [player play];
     }
+    if ([way isEqual:@"stuck"] || [way isEqual:@"restart"]) { /* the speaker takes nothing after the first moment */
+        int64_t before = -1;
+        for (int i = 0; i < 50 && (before <= 0 || at() != before); i++) before = at(), usleep(200000);
+        CHECK(at() == before && before < file.length);
+        NSDate *now = [NSDate date];
+        if ([way isEqual:@"restart"]) {
+            [engine pause];
+            start(engine);
+            CHECK(-now.timeIntervalSinceNow < 1.5);
+            now = [NSDate date];
+        }
+        [engine stop];
+        start(engine); /* which waits until it has stopped */
+        CHECK(-now.timeIntervalSinceNow < 1.5);
+        if ([way isEqual:@"stuck"]) return 0;
+        [player stop];
+        Buffer *fresh = ramp(48000, 2, 24000, 0);
+        EACH(i, 24000) fresh.floatChannelData[0][i] = fresh.floatChannelData[1][i] = -0.25f;
+        __block _Atomic int done = 0;
+        [player scheduleBuffer:fresh completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack completionHandler:^(AVAudioPlayerNodeCompletionCallbackType type) { done++; }];
+        CHECK([[NSData data] writeToFile:[what stringByAppendingString:@".resume"] atomically:NO]);
+        [player play];
+        CHECK(soon(^{ return (BOOL)done; }));
+        [engine stop];
+        return 0;
+    }
     if ([way isEqual:@"changes"]) { /* others come and go, and it is not to be heard */
         uint32_t seed = 1;
         while (left) @autoreleasepool {

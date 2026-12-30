@@ -393,8 +393,18 @@ compare samples there speak for what is heard.
   A tap has the frames from there, all of them. The output has another clock, so between
   the two is a queue: it is let run full to 0.3 s and then loses its oldest frames, and
   a rate is not bent to keep it even.
-- Nothing ends a read from PulseAudio while the source is silent. So a thread reads for
-  the unit, and stopping leaves it behind; it ends with the next block or the connection.
+- Units and queues use libpulse's threaded main loop directly. The thread with the
+  samples reads or writes as much as it can before waiting. A stop can wake that
+  wait, unlike a read or write through libpulse-simple. There is no extra handoff
+  for each block and no thread left waiting for a device to come back.
+- The unit or queue lock protects the stream pointer; the main loop lock protects
+  the stream. Callbacks from libpulse only need the latter. What is being stopped
+  has half a second **without progress**, not a limit on how much sound a program may
+  queue, and none of it passes while the queue is paused. Before a stop there is no
+  limit: a device may need seconds to wake up. An immediate queue stop or reset
+  discards the stream; a pause corks it for the next start.
+- Whether the sink is suspended does not shorten a stop. After a pause the sink may
+  still be asleep when the sound goes on, and that sound would be lost.
 
 ### PDF files are read, drawn and written by our own code
 CoreGraphics draws PDF pages with the same paths, glyphs, images and layers

@@ -18,6 +18,11 @@ extern int AudioUnitRender(void *, unsigned *, const void *, unsigned, unsigned,
 #define CHECK(x) do { if (!(x)) { printf("FAIL %d: %s\n", __LINE__, #x); return 1; } } while (0)
 
 static volatile int calls, bad;
+static _Atomic int disposed;
+static int dispose_inside(void *unit, unsigned *flags, const void *time, unsigned bus, unsigned frames, List *none) {
+    disposed = AudioComponentInstanceDispose(unit) ? -1 : 1;
+    return 0;
+}
 static int recorded(void *unit, unsigned *flags, const void *time, unsigned bus, unsigned frames, List *none) {
     static short left[4096], right[4096];
     for (unsigned i = 0; i < 4096; i++) left[i] = right[i] = 0x5555;
@@ -74,6 +79,13 @@ int main(void) {
     /* a unit that is gone gives errors */
     CHECK(!AudioComponentInstanceDispose(unit));
     CHECK(AudioOutputUnitStop(unit) && AudioUnitUninitialize(unit) && AudioComponentInstanceDispose(unit));
+    CHECK(!AudioComponentInstanceNew(AudioComponentFindNext(0, &hal), &unit));
+    c = (Callback){dispose_inside, unit};
+    CHECK(!AudioUnitSetProperty(unit, 2003, 1, 1, &on, 4) && !AudioUnitSetProperty(unit, 2003, 2, 0, &off, 4));
+    CHECK(!AudioUnitSetProperty(unit, 2005, 0, 0, &c, sizeof c));
+    CHECK(!AudioUnitInitialize(unit) && !AudioOutputUnitStart(unit));
+    for (int i = 0; i < 200 && !disposed; i++) usleep(10000);
+    CHECK(disposed == 1 && AudioOutputUnitStop(unit));
     puts("audio input: ok");
     return 0;
 }
