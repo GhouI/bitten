@@ -209,6 +209,7 @@ static Boolean d_CFURLCopyResourcePropertyForKey(const struct cf_url *url,
         (Boolean (*)(dx_class, dx_sel))dx_registry_lookup("_class_respondsToSelector");
     void (*msg)(void) = (void (*)(void))dx_registry_lookup("_objc_msgSend");
     dx_sel sel = dx_sel_register("getResourceValue:forKey:error:");
+    if (nsurl && responds && !responds(nsurl, sel)) cf_load_foundation(); /* the class is there without its methods */
     if (nsurl && responds && msg && responds(nsurl, sel)) {
         void *ns_val = NULL, *ns_err = NULL;
         Boolean ok = ((Boolean (*)(void *, dx_sel, void **, void *, void **))msg)(

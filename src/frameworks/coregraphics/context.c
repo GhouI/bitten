@@ -229,6 +229,13 @@ static void d_CGContextConcatCTM(CGContextRef c, CGAffineTransform t) {
 DX_FN(CGContextConcatCTM);
 static CGAffineTransform d_CGContextGetCTM(CGContextRef c) { return c ? c->gs->ctm : CG_IDENTITY; }
 DX_FN(CGContextGetCTM);
+/* Not in Apple's headers; WebKit and Gecko declare them. The base space is
+ * where shadows and focus rings are measured, whatever the transformation. */
+static void d_CGContextSetCTM(CGContextRef c, CGAffineTransform t) { if (c) c->gs->ctm = t; }
+DX_FN(CGContextSetCTM);
+static void d_CGContextSetBaseCTM(CGContextRef c, CGAffineTransform t) { if (c) c->gs->base_scale = sqrt(fabs(t.a * t.d - t.b * t.c)); }
+DX_FN(CGContextSetBaseCTM);
+static CGFloat base_scale(CGContextRef c) { return c->gs->base_scale > 0 ? c->gs->base_scale : 1; }
 static CGAffineTransform d_CGContextGetUserSpaceToDeviceSpaceTransform(CGContextRef c) { return d_CGContextGetCTM(c); }
 DX_FN(CGContextGetUserSpaceToDeviceSpaceTransform);
 
@@ -372,7 +379,7 @@ DX_FN(CGContextSetLineDash);
 void bitten_cg_set_focus_ring(CGContextRef c, int where, CGFloat width, const struct cg_color *color) {
     if (!c) return;
     c->gs->focus_ring = where;
-    c->gs->focus_width = width;
+    c->gs->focus_width = width * base_scale(c);
     cg_color_rgba(color, c->gs->shadow_color);
 }
 DX_EXPORT("_bitten_cg_set_focus_ring", bitten_cg_set_focus_ring);
@@ -388,20 +395,22 @@ void bitten_cg_fill_shadow(CGContextRef c, const struct cg_path *path) {
     d_CGContextRestoreGState(c);
 }
 DX_EXPORT("_bitten_cg_fill_shadow", bitten_cg_fill_shadow);
+static void set_shadow(CGContextRef c, CGSize offset, CGFloat blur) {
+    CGFloat scale = base_scale(c);
+    c->gs->focus_ring = FOCUS_RING_NONE;
+    c->gs->shadow_offset = (CGSize){offset.width * scale, offset.height * scale};
+    c->gs->shadow_blur = blur * scale;
+}
 static void d_CGContextSetShadowWithColor(CGContextRef c, CGSize offset, CGFloat blur, const struct cg_color *color) {
     if (!c) return;
-    c->gs->focus_ring = FOCUS_RING_NONE;
-    c->gs->shadow_offset = offset;
-    c->gs->shadow_blur = blur;
+    set_shadow(c, offset, blur);
     if (color) cg_color_rgba(color, c->gs->shadow_color);
     else memset(c->gs->shadow_color, 0, sizeof c->gs->shadow_color);
 }
 DX_FN(CGContextSetShadowWithColor);
 static void d_CGContextSetShadow(CGContextRef c, CGSize offset, CGFloat blur) {
     if (!c) return;
-    c->gs->focus_ring = FOCUS_RING_NONE;
-    c->gs->shadow_offset = offset;
-    c->gs->shadow_blur = blur;
+    set_shadow(c, offset, blur);
     cg_context_set_rgba(c->gs->shadow_color, 0, 0, 0, 1.0 / 3);
 }
 DX_FN(CGContextSetShadow);

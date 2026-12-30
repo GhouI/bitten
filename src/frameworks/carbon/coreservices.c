@@ -329,6 +329,19 @@ static const void *d_LSCopyDefaultApplicationURLForContentType(const void *type,
     return no_application(error);
 }
 DX_FN(LSCopyDefaultApplicationURLForContentType);
+static OSStatus d_LSCopyApplicationForMIMEType(const void *mime, uint32_t roles, const void **out) {
+    (void)roles;
+    if (out) *out = NULL;
+    return mime && out ? kLSApplicationNotFoundErr : paramErr;
+}
+DX_FN(LSCopyApplicationForMIMEType);
+/* The host knows the one it would open the URL with. */
+static const void *d_LSCopyApplicationURLsForURL(const void *url, uint32_t roles) {
+    (void)roles;
+    const void *app = url ? msg(workspace(), "URLForApplicationToOpenURL:", url) : NULL;
+    return app ? d_CFArrayCreate(NULL, &app, 1, &d_kCFTypeArrayCallBacks) : NULL;
+}
+DX_FN(LSCopyApplicationURLsForURL);
 static const void *d_LSCopyApplicationURLsForBundleIdentifier(const void *identifier, struct cf_error **error) {
     if (error) *error = NULL;
     const void *app = identifier ? msg(workspace(), "URLForApplicationWithBundleIdentifier:", identifier) : NULL;
@@ -561,6 +574,96 @@ static OSStatus d_LSCopyDisplayNameForRef(const struct fs_ref *ref, const void *
     return *out ? noErr : memFullErr;
 }
 DX_FN(LSCopyDisplayNameForRef);
+#define LS_ITEMS(X) \
+    X(ContentType) X(FileType) X(FileCreator) X(Extension) X(DisplayName) X(DisplayKind) X(RoleHandlerDisplayName) X(IsInvisible) \
+    X(ExtensionIsHidden) X(QuarantineProperties)
+#define LS_ITEM(name) static const void *d_kLSItem##name; DX_EXPORT("_kLSItem" #name, &d_kLSItem##name);
+LS_ITEMS(LS_ITEM)
+#undef LS_ITEM
+__attribute__((constructor)) static void name_item_attributes(void) {
+#define LS_ITEM(name) d_kLSItem##name = constant("LSItem" #name);
+    LS_ITEMS(LS_ITEM)
+#undef LS_ITEM
+}
+static const void *resource_value(const void *url, const char *key) {
+    const void *value = NULL;
+    const struct cf_string *const *name = dx_registry_lookup(key);
+    Boolean (*copy)(const void *, const void *, const void *, struct cf_error **) = dx_registry_lookup("_CFURLCopyResourcePropertyForKey");
+    if (name && copy) copy(url, *name, &value, NULL);
+    return value;
+}
+static const void *url_of_ref(const struct fs_ref *ref) {
+    const void *(*make)(const void *, const struct fs_ref *) = dx_registry_lookup("_CFURLCreateFromFSRef");
+    return ref ? make(NULL, ref) : NULL;
+}
+/* Files here have no old type and creator codes. */
+static OSStatus d_LSCopyItemAttribute(const struct fs_ref *ref, uint32_t roles, const struct cf_string *name, const void **out) {
+    enum { attributeNotFound = -10662 };
+    static const struct { const void *const *name; const char *key; } same[] = {
+        {&d_kLSItemContentType, "_kCFURLTypeIdentifierKey"}, {&d_kLSItemDisplayName, "_kCFURLLocalizedNameKey"},
+        {&d_kLSItemDisplayKind, "_kCFURLLocalizedTypeDescriptionKey"}, {&d_kLSItemIsInvisible, "_kCFURLIsHiddenKey"},
+        {&d_kLSItemExtensionIsHidden, "_kCFURLHasHiddenExtensionKey"}, {&d_kLSItemQuarantineProperties, "_kCFURLQuarantinePropertiesKey"}};
+    (void)roles;
+    if (!out || !name) return paramErr;
+    *out = NULL;
+    const char *p = carbon_path_of(ref);
+    struct stat st;
+    if (!p || stat(p, &st)) return fnfErr;
+    const void *url = url_of_ref(ref);
+    if (d_CFEqual(name, d_kLSItemExtension)) {
+        const char *base = strrchr(p, '/') ? strrchr(p, '/') + 1 : p, *dot = strrchr(base, '.');
+        if (dot && dot != base && dot[1]) *out = d_CFStringCreateWithCString(NULL, dot + 1, 0x08000100 /* UTF-8 */);
+    }
+    if (d_CFEqual(name, d_kLSItemRoleHandlerDisplayName)) {
+        const void *app = application_for(url);
+        if (app) *out = resource_value(app, "_kCFURLLocalizedNameKey");
+        if (app) d_CFRelease(app);
+    }
+    for (size_t i = 0; i < COUNT(same); i++)
+        if (d_CFEqual(name, *same[i].name)) *out = resource_value(url, same[i].key);
+    d_CFRelease(url);
+    return *out ? noErr : attributeNotFound;
+}
+DX_FN(LSCopyItemAttribute);
+static OSStatus d_LSCopyItemAttributes(const struct fs_ref *ref, uint32_t roles, const struct cf_array *names, const void **out) {
+    if (!out || !names) return paramErr;
+    *out = NULL;
+    if (!carbon_path_of(ref)) return fnfErr;
+    void *all = d_CFDictionaryCreateMutable(NULL, 0, &d_kCFTypeDictionaryKeyCallBacks, &d_kCFTypeDictionaryValueCallBacks);
+    for (CFIndex i = 0; i < d_CFArrayGetCount(names); i++) {
+        const void *name = d_CFArrayGetValueAtIndex(names, i), *value = NULL;
+        if (!d_LSCopyItemAttribute(ref, roles, name, &value)) d_CFDictionarySetValue(all, name, value);
+        if (value) d_CFRelease(value);
+    }
+    *out = all;
+    return noErr;
+}
+DX_FN(LSCopyItemAttributes);
+struct ref_launch_spec {
+    const struct fs_ref *app;
+    unsigned long count;
+    const struct fs_ref *items;
+    const void *params;
+    uint32_t flags;
+    void *async;
+};
+static OSStatus d_LSOpenFromRefSpec(const struct ref_launch_spec *spec, struct fs_ref *launched) {
+    if (launched) *launched = (struct fs_ref){0};
+    if (!spec || (spec->count && !spec->items)) return paramErr;
+    struct cf_array *items = d_CFArrayCreateMutable(NULL, 0, &d_kCFTypeArrayCallBacks);
+    for (unsigned long i = 0; i < spec->count; i++) {
+        const void *url = url_of_ref(&spec->items[i]);
+        if (!url) continue;
+        d_CFArrayAppendValue(items, url);
+        d_CFRelease(url);
+    }
+    struct launch_spec same = {url_of_ref(spec->app), items, spec->params, spec->flags, spec->async};
+    OSStatus status = (unsigned long)d_CFArrayGetCount(items) < spec->count ? fnfErr : d_LSOpenFromURLSpec(&same, NULL);
+    d_CFRelease(items);
+    if (same.app) d_CFRelease(same.app);
+    return status;
+}
+DX_FN(LSOpenFromRefSpec);
 static OSStatus d_LSOpenURLsWithRole(const void *urls, uint32_t roles, const void *event, const void *params, void *processes, CFIndex limit) {
     (void)roles; (void)event; (void)params;
     if (processes && limit > 0) memset(processes, 0, 8 * (size_t)limit);

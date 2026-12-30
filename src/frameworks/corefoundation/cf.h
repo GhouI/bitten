@@ -248,5 +248,6 @@ struct cf_error *d_CFErrorCreate(const void *, const struct cf_string *, CFIndex
 void *cf_foundation_function(const char *name);
 /* A class of Foundation's, which is loaded for it if the program did not. */
 void *cf_foundation_class(const char *name);
+void cf_load_foundation(void);
 
 #endif

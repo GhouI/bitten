@@ -21,6 +21,7 @@ struct gstate {
     const void *font;
     CGSize shadow_offset;
     CGFloat shadow_blur, shadow_color[4];
+    CGFloat base_scale;                        /* of the base space shadows and rings are measured in; 0 for 1 */
     int focus_ring;                            /* instead of a shadow: FOCUS_RING_... */
     CGFloat focus_width;
     bool shadow_only;                          /* the shape itself is not drawn */
