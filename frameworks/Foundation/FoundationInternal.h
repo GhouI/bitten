@@ -81,3 +81,7 @@ void _bn_watch_time_zone(void);
 /* The lines backtrace_symbols makes of return addresses (NSNotification.m). */
 NSArray<NSString *> *_bn_call_stack_symbols(NSArray<NSNumber *> *addresses);
 
+@interface NSThread (BittenRunLoop)
+- (NSRunLoop *)_bn_runLoop;
+- (void)_bn_setRunLoop:(NSRunLoop *)loop;
+@end

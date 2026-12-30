@@ -380,6 +380,7 @@ static int became_multithreaded;
     NSQualityOfService _qos;
     double _priority;
     NSUInteger _stackSize;
+    NSRunLoop *_loop;
 }
 @end
 
@@ -387,7 +388,10 @@ static void thread_key_destroy(void *value) { CFRelease(value); }
 
 static void thread_will_exit(NSThread *t) {
     [[NSNotificationCenter defaultCenter] postNotificationName:NSThreadWillExitNotification object:t];
-    t->_state = 2;
+    @synchronized(t) {
+        t->_state = 2;
+        t->_loop = nil;
+    }
 }
 
 static void *thread_entry(void *arg) {
@@ -533,6 +537,8 @@ NSArray<NSString *> *_bn_call_stack_symbols(NSArray<NSNumber *> *addresses) {
     return _dictionary;
 }
 - (BOOL)isMainThread { return _main; }
+- (NSRunLoop *)_bn_runLoop { return _loop; }
+- (void)_bn_setRunLoop:(NSRunLoop *)loop { _loop = loop; }
 @end
 
 /* Distributed notifications reach other processes on macOS. Inside the

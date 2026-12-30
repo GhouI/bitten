@@ -483,6 +483,7 @@ __attribute__((swift_bridge("Swift.Dictionary")))
 @end
 
 @interface NSValue (Creation)
+- (instancetype)initWithBytes:(const void *)value objCType:(const char *)type;
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 + (NSValue *)valueWithPointer:(const void *)pointer;
 + (NSValue *)valueWithNonretainedObject:(id)object;
@@ -1489,6 +1490,15 @@ NS_SWIFT_NAME(BlockOperation)
 - (void)addExecutionBlock:(void (^)(void))block;
 @property (readonly, copy) NSArray<void (^)(void)> *executionBlocks;
 @end
+@class NSInvocation;
+__attribute__((availability(swift, unavailable)))
+@interface NSInvocationOperation : NSOperation
+- (nullable instancetype)initWithTarget:(id)target selector:(SEL)sel object:(nullable id)arg;
+- (instancetype)initWithInvocation:(NSInvocation *)inv;
+@property (readonly, retain) NSInvocation *invocation;
+@property (nullable, readonly, retain) id result;
+@end
+extern NSExceptionName const NSInvocationOperationVoidResultException, NSInvocationOperationCancelledException;
 #define NSOperationQueueDefaultMaxConcurrentOperationCount (-1)
 NS_SWIFT_NAME(OperationQueue)
 @interface NSOperationQueue : NSObject
@@ -1601,6 +1611,8 @@ NS_SWIFT_NAME(Timer)
                           userInfo:(nullable id)userInfo repeats:(BOOL)yesOrNo;
 + (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)ti target:(id)aTarget selector:(SEL)aSelector
                                    userInfo:(nullable id)userInfo repeats:(BOOL)yesOrNo;
++ (NSTimer *)timerWithTimeInterval:(NSTimeInterval)ti invocation:(NSInvocation *)invocation repeats:(BOOL)yesOrNo;
++ (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)ti invocation:(NSInvocation *)invocation repeats:(BOOL)yesOrNo;
 + (NSTimer *)timerWithTimeInterval:(NSTimeInterval)interval repeats:(BOOL)repeats block:(void (^)(NSTimer *timer))block;
 + (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)interval repeats:(BOOL)repeats
                                       block:(void (^)(NSTimer *timer))block;
@@ -2291,11 +2303,15 @@ typedef NSProgressUnpublishingHandler _Nullable (^NSProgressPublishingHandler)(N
 + (void)cancelPreviousPerformRequestsWithTarget:(id)aTarget selector:(SEL)aSelector object:(nullable id)anArgument;
 + (void)cancelPreviousPerformRequestsWithTarget:(id)aTarget;
 @end
+@class NSThread;
 @interface NSObject (NSThreadPerformAdditions)
 - (void)performSelectorOnMainThread:(SEL)aSelector withObject:(nullable id)arg waitUntilDone:(BOOL)wait
                               modes:(nullable NSArray<NSString *> *)array;
 - (void)performSelectorOnMainThread:(SEL)aSelector withObject:(nullable id)arg waitUntilDone:(BOOL)wait;
 - (void)performSelectorInBackground:(SEL)aSelector withObject:(nullable id)arg;
+- (void)performSelector:(SEL)aSelector onThread:(NSThread *)thread withObject:(nullable id)arg waitUntilDone:(BOOL)wait
+                  modes:(nullable NSArray<NSString *> *)array;
+- (void)performSelector:(SEL)aSelector onThread:(NSThread *)thread withObject:(nullable id)arg waitUntilDone:(BOOL)wait;
 @end
 @interface NSObject (NSKeyValueCoding)
 - (nullable id)valueForKey:(NSString *)key;
@@ -2304,7 +2320,21 @@ typedef NSProgressUnpublishingHandler _Nullable (^NSProgressPublishingHandler)(N
 - (void)setValue:(nullable id)value forKeyPath:(NSString *)keyPath;
 - (nullable id)valueForUndefinedKey:(NSString *)key;
 - (void)setValue:(nullable id)value forUndefinedKey:(NSString *)key;
+- (void)setNilValueForKey:(NSString *)key;
+- (NSDictionary<NSString *, id> *)dictionaryWithValuesForKeys:(NSArray<NSString *> *)keys;
+- (void)setValuesForKeysWithDictionary:(NSDictionary<NSString *, id> *)keyedValues;
+- (BOOL)validateValue:(inout id _Nullable *_Nonnull)value forKey:(NSString *)key error:(NSError **)error;
+- (BOOL)validateValue:(inout id _Nullable *_Nonnull)value forKeyPath:(NSString *)keyPath error:(NSError **)error;
+- (NSMutableArray *)mutableArrayValueForKey:(NSString *)key;
+- (NSMutableArray *)mutableArrayValueForKeyPath:(NSString *)keyPath;
+- (NSMutableSet *)mutableSetValueForKey:(NSString *)key;
+- (NSMutableSet *)mutableSetValueForKeyPath:(NSString *)keyPath;
+- (NSMutableOrderedSet *)mutableOrderedSetValueForKey:(NSString *)key;
+- (NSMutableOrderedSet *)mutableOrderedSetValueForKeyPath:(NSString *)keyPath;
 @end
+typedef NS_ENUM(NSUInteger, NSKeyValueSetMutationKind) {
+    NSKeyValueUnionSetMutation = 1, NSKeyValueMinusSetMutation, NSKeyValueIntersectSetMutation, NSKeyValueSetSetMutation
+};
 @interface NSObject (NSKeyValueObserving)
 - (void)observeValueForKeyPath:(nullable NSString *)keyPath ofObject:(nullable id)object
                         change:(nullable NSDictionary<NSKeyValueChangeKey, id> *)change context:(nullable void *)context;
@@ -2319,6 +2349,13 @@ typedef NSProgressUnpublishingHandler _Nullable (^NSProgressPublishingHandler)(N
 - (void)willChangeValueForKey:(NSString *)key;
 - (void)didChangeValueForKey:(NSString *)key;
 + (BOOL)automaticallyNotifiesObserversForKey:(NSString *)key;
+- (void)willChange:(NSKeyValueChange)changeKind valuesAtIndexes:(NSIndexSet *)indexes forKey:(NSString *)key;
+- (void)didChange:(NSKeyValueChange)changeKind valuesAtIndexes:(NSIndexSet *)indexes forKey:(NSString *)key;
+- (void)willChangeValueForKey:(NSString *)key withSetMutation:(NSKeyValueSetMutationKind)mutationKind usingObjects:(NSSet *)objects;
+- (void)didChangeValueForKey:(NSString *)key withSetMutation:(NSKeyValueSetMutationKind)mutationKind usingObjects:(NSSet *)objects;
++ (NSSet<NSString *> *)keyPathsForValuesAffectingValueForKey:(NSString *)key;
++ (void)setKeys:(NSArray<NSString *> *)keys triggerChangeNotificationsForDependentKey:(NSString *)dependentKey;
+@property (nullable) void *observationInfo;
 @end
 
 typedef NSString *NSURLResourceKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(URLResourceKey);
@@ -3339,6 +3376,7 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #import <Foundation/NSDateInterval.h>
 #import <Foundation/NSCollections.h>
 #import <Foundation/NSMemory.h>
+#import <Foundation/NSZone.h>
 #import <Foundation/NSFileWrapper.h>
 
 #pragma clang assume_nonnull begin

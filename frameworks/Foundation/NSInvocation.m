@@ -526,6 +526,8 @@ static void release_all_slots(NSInvocation *inv) {
     [self _bn_invokeOnTarget:self.target];
 }
 
+- (void)invokeUsingIMP:(IMP)function { [self _bn_invokeOnTarget:self.target function:function]; }
+
 /* Dispatch with an explicit target without storing it in argument slot 0
  * (used by NSUndoManager so replaying an invocation never creates a strong
  * reference to its weak target). */

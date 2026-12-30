@@ -9506,6 +9506,14 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Data: compressed with all four algorithms (LZMA is the host's liblzma), and LZFSE
   data now gets smaller, as LZVN blocks: it had been stored as it was. Data that may
   be discarded, and a cache that then forgets it.
+- Observing: a key that depends on others changes with them; members of a list or set
+  that come and go are told of one by one, also through `mutableArrayValueForKey:`
+  and its like. Setting a number to nil by its key raises, unless the class says
+  otherwise: it had become 0.
+- A program's own kind of array, dictionary or set can be given to CoreFoundation,
+  which asks it for what it holds. It had been read as if it were one of ours.
+- Messages to a chosen thread; an invocation as an operation or from a timer; memory
+  zones.
 - Known: there is no iCloud and no file provider, so a file manager answers as it
   does for a user who is signed in to none. `NSFileWrapper`'s serialized form is our
   own, since Apple's is not described; it refuses data made on a Mac. A counted set's archive is ours too.

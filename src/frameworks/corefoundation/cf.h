@@ -157,6 +157,12 @@ int cf_is_constant(const void *object);
 const void *cf_resolve(const void *object);
 #define CF_STR(x) ((__typeof__(x))cf_resolve(x))
 struct cf_string *cf_string_from_constant(const void *constant);
+/* A program's own kind of NSArray, NSDictionary or NSSet: what it holds now as
+ * a collection of ours, kept by the autorelease pool; and a message to it with
+ * up to two words. */
+const void *cf_objc_collection(const void *object);
+void cf_objc_send(const void *object, const char *selector, const void *first, const void *second);
+int cf_objc_responds(const void *object, const char *selector);
 
 const void *d_CFRetain(const void *object);
 void d_CFRelease(const void *object);

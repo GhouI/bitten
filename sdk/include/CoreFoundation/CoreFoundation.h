@@ -233,6 +233,7 @@ CFMutableArrayRef CFArrayCreateMutable(CFAllocatorRef, CFIndex, const CFArrayCal
 CFMutableArrayRef CFArrayCreateMutableCopy(CFAllocatorRef, CFIndex, CFArrayRef) CF_RETURNS_RETAINED;
 CFIndex CFArrayGetCount(CFArrayRef);
 const void *CFArrayGetValueAtIndex(CFArrayRef, CFIndex);
+CFIndex CFArrayGetFirstIndexOfValue(CFArrayRef array, CFRange range, const void *value);
 void CFArrayGetValues(CFArrayRef, CFRange, const void **);
 void CFArrayAppendValue(CFMutableArrayRef, const void *);
 void CFArrayAppendArray(CFMutableArrayRef, CFArrayRef, CFRange);

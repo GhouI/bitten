@@ -77,13 +77,29 @@ void _bn_runloop_note_nonsource(void) { [NSRunLoop currentRunLoop]->_nonsources+
     });
     return main;
 }
+/* A thread's loop, made by itself or by the first to send it a message. */
+static NSRunLoop *loop_of(NSThread *thread) {
+    if (thread.isMainThread) return [NSRunLoop mainRunLoop];
+    @synchronized(thread) {
+        NSRunLoop *loop = [thread _bn_runLoop];
+        if (!loop && !thread.isFinished) {
+            loop = [NSRunLoop new];
+            loop->_queue = _bn_dispatch_loop_queue_create();
+            [thread _bn_setRunLoop:loop];
+        }
+        return loop;
+    }
+}
 + (NSRunLoop *)currentRunLoop {
     if ([NSThread isMainThread]) return [self mainRunLoop];
     pthread_once(&loop_once, make_loop_key);
     NSRunLoop *loop = (__bridge NSRunLoop *)pthread_getspecific(loop_key);
     if (!loop) {
-        loop = [NSRunLoop new];
-        loop->_queue = _bn_dispatch_loop_queue_create();
+        loop = loop_of([NSThread currentThread]);
+        if (!loop) { /* the thread is ending */
+            loop = [NSRunLoop new];
+            loop->_queue = _bn_dispatch_loop_queue_create();
+        }
         pthread_setspecific(loop_key, (__bridge_retained void *)loop); /* lives with the thread */
     }
     return loop;
@@ -270,6 +286,14 @@ void _bn_runloop_note_nonsource(void) { [NSRunLoop currentRunLoop]->_nonsources+
     }
     return self;
 }
++ (NSTimer *)timerWithTimeInterval:(NSTimeInterval)ti invocation:(NSInvocation *)invocation repeats:(BOOL)repeats {
+    [invocation retainArguments];
+    return [self timerWithTimeInterval:ti repeats:repeats block:^(NSTimer *timer) { [invocation invoke]; }];
+}
++ (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)ti invocation:(NSInvocation *)invocation repeats:(BOOL)repeats {
+    [invocation retainArguments];
+    return [self scheduledTimerWithTimeInterval:ti repeats:repeats block:^(NSTimer *timer) { [invocation invoke]; }];
+}
 + (NSTimer *)timerWithTimeInterval:(NSTimeInterval)ti repeats:(BOOL)repeats block:(void (^)(NSTimer *))block {
     return [[self alloc] initWithFireDate:[NSDate dateWithTimeIntervalSinceNow:ti] interval:ti repeats:repeats block:block];
 }
@@ -440,6 +464,33 @@ static pthread_mutex_t performs_lock = PTHREAD_MUTEX_INITIALIZER;
 @end
 
 @implementation NSObject (NSThreadPerformAdditions)
+- (void)performSelector:(SEL)selector onThread:(NSThread *)thread withObject:(id)arg waitUntilDone:(BOOL)wait {
+    [self performSelector:selector onThread:thread withObject:arg waitUntilDone:wait modes:@[ NSRunLoopCommonModes ]];
+}
+- (void)performSelector:(SEL)selector onThread:(NSThread *)thread withObject:(id)arg waitUntilDone:(BOOL)wait
+                  modes:(NSArray<NSString *> *)modes {
+    if (!modes.count) return;
+    if (!thread) thread = [NSThread mainThread];
+    if (thread.isMainThread) {
+        [self performSelectorOnMainThread:selector withObject:arg waitUntilDone:wait modes:modes];
+        return;
+    }
+    id me = self;
+    if (wait && thread == [NSThread currentThread]) {
+        ((void (*)(id, SEL, id))objc_msgSend)(me, selector, arg);
+        return;
+    }
+    NSRunLoop *loop = loop_of(thread);
+    dispatch_semaphore_t done = wait ? dispatch_semaphore_create(0) : NULL;
+    if (loop)
+        dispatch_async([loop _bn_queue], ^{
+            ((void (*)(id, SEL, id))objc_msgSend)(me, selector, arg);
+            if (done) dispatch_semaphore_signal(done);
+        });
+    while (wait && (!loop || dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC))))
+        if (thread.isFinished && (!loop || dispatch_semaphore_wait(done, DISPATCH_TIME_NOW)))
+            [NSException raise:NSDestinationInvalidException format:@"*** -[%@ performSelector:onThread:withObject:waitUntilDone:modes:]: target thread exited while waiting for the perform", [self class]];
+}
 - (void)performSelectorOnMainThread:(SEL)selector withObject:(id)arg waitUntilDone:(BOOL)wait
                               modes:(NSArray<NSString *> *)modes {
     id me = self;
