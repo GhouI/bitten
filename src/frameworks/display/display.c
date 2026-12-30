@@ -6,7 +6,8 @@
  * that draws every window on a canvas, over a WebSocket, and sends mouse,
  * scroll and keyboard input back; AppKit takes that input with
  * bitten_display_next_event() (or waits on bitten_display_event_fd()).
- * The decision is recorded in docs/DECISIONS.md.
+ * access.c says who may have the page. The decisions are recorded in
+ * docs/DECISIONS.md.
  *
  * Coordinates are pixels with the origin at the top left: a window's
  * position on the page, and event locations within a window. Mac screen
@@ -37,6 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -44,6 +46,7 @@
 #include "dx.h"
 #include "../coregraphics/cg.h"
 
+#include "access.h"
 #include "display.h"
 #include "page.h"                          /* the page: DISPLAY_PAGE */
 
@@ -443,32 +446,57 @@ static void serve_websocket(int fd, const char *key) {
     pthread_mutex_destroy(&c.write_lock);
 }
 
+/* What lets somebody in who does not reach this by localhost, and whether
+ * the connections come by way of something that hides where they are from
+ * (the ports of a container). */
+static char token[DISPLAY_TOKEN_SIZE];
+static bool forwarded;
+
+static bool is_near(int fd) {
+    struct sockaddr_in a = {0};
+    socklen_t len = sizeof a;
+    return forwarded || (!getpeername(fd, (struct sockaddr *)&a, &len) && a.sin_family == AF_INET && ntohl(a.sin_addr.s_addr) >> 24 == 127);
+}
+static void refuse(int fd, int status) {
+    static const char why[] = "bitten shows this page at http://localhost only, or at the address with ?token= that it printed.\n";
+    static bool said;
+    if (status == 403 && !__atomic_exchange_n(&said, true, __ATOMIC_RELAXED))
+        dx_log(0, "display: refused a page that is not at localhost. If it is yours, add ?token=%s to its address", token);
+    char reply[400];
+    int n = snprintf(reply, sizeof reply, "HTTP/1.1 %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %zu\r\n"
+                     "Connection: close\r\n\r\n%s",
+                     status == 403 ? "403 Forbidden" : status == 431 ? "431 Request Header Fields Too Large" : "400 Bad Request",
+                     strlen(why), why);
+    send_all(fd, reply, (size_t)n);
+}
+
 static void *connection(void *arg) {
     int fd = (int)(intptr_t)arg;
-    char req[4096];
+    enum { ROOM = 65536 }; /* a browser sends the cookies of everything at localhost */
+    char *req = malloc(ROOM), key[100];
     size_t n = 0;
-    while (n + 1 < sizeof req) {
-        ssize_t k = recv(fd, req + n, sizeof req - 1 - n, 0);
+    while (req && n + 1 < ROOM) {
+        ssize_t k = recv(fd, req + n, ROOM - 1 - n, 0);
         if (k <= 0) break;
         n += (size_t)k;
         req[n] = 0;
-        if (strstr(req, "\r\n\r\n")) break;
+        char *end = strstr(req, "\r\n\r\n");
+        if (end) { end[4] = 0; break; } /* what follows is no header */
     }
-    req[n] = 0;
-    char *key = strcasestr(req, "Sec-WebSocket-Key:");
-    if (key) {
-        key += 18;
-        while (*key == ' ') key++;
-        char *end = strpbrk(key, "\r\n");
-        if (end) *end = 0;
+    const int status = n ? display_access(req, token, is_near(fd)) : 0;
+    if (status && status != 200) {
+        refuse(fd, status);
+    } else if (status && display_header(req, "Sec-WebSocket-Key", key, sizeof key) == 1) {
         serve_websocket(fd, key);
-    } else if (!strncmp(req, "GET ", 4)) {
-        char head[160];
+    } else if (status && !strncmp(req, "GET ", 4)) {
+        char head[320];
         int hl = snprintf(head, sizeof head,
                           "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %zu\r\n"
-                          "Cache-Control: no-store\r\nConnection: close\r\n\r\n", strlen(DISPLAY_PAGE));
+                          "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n"
+                          "Content-Security-Policy: frame-ancestors 'none'\r\nConnection: close\r\n\r\n", strlen(DISPLAY_PAGE));
         if (send_all(fd, head, (size_t)hl)) send_all(fd, DISPLAY_PAGE, strlen(DISPLAY_PAGE));
     }
+    free(req);
     close(fd);
     return NULL;
 }
@@ -488,6 +516,13 @@ static void *acceptor(void *arg) {
     }
 }
 
+static bool make_token(void) {
+    uint8_t random[(DISPLAY_TOKEN_SIZE - 1) / 2];
+    if (getrandom(random, sizeof random, 0) != sizeof random) return false;
+    for (size_t i = 0; i < sizeof random; i++) snprintf(token + 2 * i, 3, "%02x", random[i]);
+    return true;
+}
+
 static void start_server(void) {
     const char *env = getenv("BITTEN_DISPLAY_PORT");
     int port = requested_port >= 0 ? requested_port : env ? atoi(env) : 7681;
@@ -496,9 +531,11 @@ static void start_server(void) {
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
-    a.sin_addr.s_addr = htonl(getenv("BITTEN_DISPLAY_PUBLIC") ? INADDR_ANY : INADDR_LOOPBACK);
+    const bool public = getenv("BITTEN_DISPLAY_PUBLIC");
+    a.sin_addr.s_addr = htonl(public ? INADDR_ANY : INADDR_LOOPBACK);
+    forwarded = getenv("BITTEN_DISPLAY_FORWARDED");
     socklen_t len = sizeof a;
-    if (bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, 16) || getsockname(fd, (struct sockaddr *)&a, &len)) {
+    if (!make_token() || bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, 16) || getsockname(fd, (struct sockaddr *)&a, &len)) {
         dx_log(0, "display: cannot listen on port %d: %s", port, strerror(errno));
         close(fd);
         return;
@@ -508,6 +545,7 @@ static void start_server(void) {
     pthread_t t;
     if (pthread_create(&t, NULL, acceptor, NULL) == 0) pthread_detach(t);
     dx_log(0, "display: windows at http://localhost:%d/", server_port);
+    if (public) dx_log(0, "display: from another machine, at this one's address: http://ADDRESS:%d/?token=%s", server_port, token);
 }
 
 /* Display backend selection:

@@ -84,5 +84,7 @@ WORKDIR /Users/mac
 ENV HOME=/Users/mac USER=mac LOGNAME=mac SHELL=/bin/zsh TMPDIR=/tmp LANG=C.UTF-8
 # the display page must listen beyond the container's loopback for -p 7681:7681
 ENV BITTEN_DISPLAY_PUBLIC=1
+# and connections to a published port do not show where they are from
+ENV BITTEN_DISPLAY_FORWARDED=1
 EXPOSE 7681
 ENTRYPOINT ["/usr/local/bin/bitten"]
