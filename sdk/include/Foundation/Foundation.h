@@ -557,6 +557,8 @@ __attribute__((swift_bridge("Foundation.Data")))
 @property (readonly) const void *bytes;
 - (void)getBytes:(void *)buffer length:(NSUInteger)length;
 - (void)getBytes:(void *)buffer range:(NSRange)range;
+- (void)getBytes:(void *)buffer __attribute__((swift_private));
+- (void)enumerateByteRangesUsingBlock:(void (NS_NOESCAPE ^)(const void *bytes, NSRange byteRange, BOOL *stop))block;
 - (NSData *)subdataWithRange:(NSRange)range;
 - (BOOL)isEqualToData:(NSData *)other;
 - (NSRange)rangeOfData:(NSData *)dataToFind options:(NSDataSearchOptions)mask range:(NSRange)searchRange;
@@ -585,6 +587,7 @@ __attribute__((swift_bridge("Foundation.Data")))
 - (void)setData:(NSData *)data;
 @end
 
+@class NSTimeZone;
 __attribute__((swift_bridge("Foundation.Date")))
 @interface NSDate : NSObject <NSCopying>
 + (instancetype)date;
@@ -606,6 +609,16 @@ __attribute__((swift_bridge("Foundation.Date")))
 - (NSDate *)earlierDate:(NSDate *)other;
 - (NSDate *)laterDate:(NSDate *)other;
 - (BOOL)isEqualToDate:(NSDate *)other;
+@property (class, readonly, copy) NSDate *now;
++ (instancetype)dateWithTimeInterval:(NSTimeInterval)secsToBeAdded sinceDate:(NSDate *)date;
+- (instancetype)initWithTimeInterval:(NSTimeInterval)secsToBeAdded sinceDate:(NSDate *)date;
+- (NSString *)descriptionWithLocale:(nullable id)locale;
++ (nullable id)dateWithString:(NSString *)aString __attribute__((swift_private));
+- (nullable instancetype)initWithString:(NSString *)description __attribute__((swift_private));
++ (nullable id)dateWithNaturalLanguageString:(NSString *)string __attribute__((swift_private));
++ (nullable id)dateWithNaturalLanguageString:(NSString *)string locale:(nullable id)locale __attribute__((swift_private));
+- (nullable NSString *)descriptionWithCalendarFormat:(nullable NSString *)format timeZone:(nullable NSTimeZone *)aTimeZone
+                                              locale:(nullable id)locale __attribute__((swift_private));
 @end
 #define NSTimeIntervalSince1970 978307200.0
 
@@ -2409,6 +2422,7 @@ NS_SWIFT_NAME(Thread)
 @property NSUInteger stackSize;
 @end
 extern NSNotificationName const NSSystemTimeZoneDidChangeNotification;
+extern NSNotificationName const NSCalendarDayChangedNotification, NSSystemClockDidChangeNotification;
 extern NSNotificationName const NSThreadWillExitNotification;
 extern NSNotificationName const NSWillBecomeMultiThreadedNotification;
 extern NSNotificationName const NSDidBecomeSingleThreadedNotification;
@@ -2750,6 +2764,10 @@ NS_SWIFT_NAME(DateFormatter)
 @property (null_resettable, copy) NSString *PMSymbol;
 @property NSFormattingContext formattingContext;
 @property NSDateFormatterBehavior formatterBehavior;
+@property (class) NSDateFormatterBehavior defaultFormatterBehavior;
+@property (nullable, copy) NSDate *gregorianStartDate;
+- (id)initWithDateFormat:(NSString *)format allowNaturalLanguage:(BOOL)flag __attribute__((swift_private));
+- (BOOL)allowsNaturalLanguage;
 @property BOOL generatesCalendarDates;
 @property (null_resettable, copy) NSArray<NSString *> *monthSymbols;
 @property (null_resettable, copy) NSArray<NSString *> *shortMonthSymbols;
@@ -2840,6 +2858,9 @@ NS_SWIFT_NAME(DateComponentsFormatter)
 - (nullable NSString *)stringFromTimeInterval:(NSTimeInterval)ti NS_SWIFT_NAME(string(from:));
 - (nullable NSString *)stringFromDate:(NSDate *)startDate toDate:(NSDate *)endDate;
 + (nullable NSString *)localizedStringFromTimeInterval:(NSTimeInterval)ti unitsStyle:(NSDateComponentsFormatterUnitsStyle)unitsStyle;
+- (nullable NSString *)stringFromDateComponents:(NSDateComponents *)components NS_SWIFT_NAME(string(from:));
++ (nullable NSString *)localizedStringFromDateComponents:(NSDateComponents *)components
+                                              unitsStyle:(NSDateComponentsFormatterUnitsStyle)unitsStyle NS_SWIFT_NAME(localizedString(from:unitsStyle:));
 @property NSDateComponentsFormatterUnitsStyle unitsStyle;
 @property NSCalendarUnit allowedUnits;
 @property NSDateComponentsFormatterZeroFormattingBehavior zeroFormattingBehavior;
@@ -2869,6 +2890,7 @@ NS_SWIFT_NAME(RelativeDateTimeFormatter)
 @property (null_resettable, copy) NSLocale *locale;
 - (NSString *)localizedStringFromTimeInterval:(NSTimeInterval)timeInterval;
 - (NSString *)localizedStringForDate:(NSDate *)date relativeToDate:(NSDate *)referenceDate;
+- (NSString *)localizedStringFromDateComponents:(NSDateComponents *)dateComponents NS_SWIFT_NAME(localizedString(from:));
 @end
 
 /* ---- regular expressions and text checking ---- */
@@ -2914,6 +2936,7 @@ typedef NS_OPTIONS(NSUInteger, NSMatchingFlags) {
 @property (nullable, readonly, copy) NSDictionary<NSString *, NSString *> *addressComponents;
 @property (nullable, readonly, copy) NSDictionary<NSString *, NSString *> *components;
 + (NSTextCheckingResult *)regularExpressionCheckingResultWithRanges:(NSRangePointer)ranges count:(NSUInteger)count regularExpression:(NSRegularExpression *)regularExpression;
++ (NSTextCheckingResult *)dateCheckingResultWithRange:(NSRange)range date:(NSDate *)date;
 + (NSTextCheckingResult *)linkCheckingResultWithRange:(NSRange)range URL:(NSURL *)url;
 + (NSTextCheckingResult *)phoneNumberCheckingResultWithRange:(NSRange)range phoneNumber:(NSString *)phoneNumber;
 @end

@@ -9476,5 +9476,16 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
 - Property lists in OpenStep's text format are read everywhere, and by one parser
   with `.strings` files. A list asked for as mutable is mutable all the way down;
   only its outermost container had been.
-- Known: which encoding some data is in is judged by rules of our own, so short or
-  mixed text can be judged otherwise than on a Mac.
+- Numbers: `NSDecimalNumberHandler` and the exceptions decimal arithmetic raises;
+  decimals exact to 38 digits; `NSNumberFormatter` with both its behaviours, the old
+  formats of `setFormat:` included; a formatter's copy has all of its settings.
+- Whole numbers past the largest signed one keep their digits in `NSNumber`,
+  CoreFoundation, JSON, both kinds of property list and Swift's coders. They had
+  turned negative or been rounded.
+- Dates: `NSDateInterval` and its formatter; `%` formats of before Mac OS X 10.4;
+  dates found in text by `NSDataDetector` and `+dateWithNaturalLanguageString:`; more
+  of `NSDateComponentsFormatter`; the notifications of a new day and of a clock that
+  was set.
+- Known: dates in text are read in English only. Which encoding some data is in is
+  judged by rules of our own, so short or mixed text can be judged otherwise than on
+  a Mac.

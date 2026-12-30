@@ -1,5 +1,5 @@
 /* NSDataDetector: links, mail addresses and phone numbers, by regular
- * expressions. */
+ * expressions, and dates in English (NSDateReading.m). */
 #import "FoundationInternal.h"
 
 @implementation NSDataDetector {
@@ -69,6 +69,14 @@ static NSRange trim_link(NSString *s, NSRange r) {
     for (NSTextCheckingResult *m in [_phones matchesInString:string options:0 range:range])
         [found addObject:[NSTextCheckingResult phoneNumberCheckingResultWithRange:m.range
                                                                       phoneNumber:[string substringWithRange:m.range]]];
+    if (_types & NSTextCheckingTypeDate) {
+        NSRange rest = range, r;
+        NSDate *date;
+        while ((date = BNFindDate(string, rest, &r))) {
+            [found addObject:[NSTextCheckingResult dateCheckingResultWithRange:r date:date]];
+            rest = NSMakeRange(NSMaxRange(r), NSMaxRange(range) - NSMaxRange(r));
+        }
+    }
     [found sortUsingComparator:^NSComparisonResult(NSTextCheckingResult *a, NSTextCheckingResult *b) {
         if (a.range.location != b.range.location) return a.range.location < b.range.location ? NSOrderedAscending : NSOrderedDescending;
         return a.range.length > b.range.length ? NSOrderedAscending : a.range.length < b.range.length ? NSOrderedDescending : NSOrderedSame;

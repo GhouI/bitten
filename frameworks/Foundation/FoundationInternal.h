@@ -22,6 +22,10 @@ const struct BNFormatLocale *BNLocaleSeparators(id locale, struct BNFormatLocale
 BOOL BNFormatMatches(NSString *format, NSString *valid);
 /* An old text property list or .strings file; nil if it is not one. */
 id BNOpenStepPropertyList(NSData *data);
+/* A format of before Mac OS X 10.4 ("%m/%d/%y") as one of today's. */
+NSString *BNDateFormatFromCalendarFormat(NSString *format);
+/* The first date written in the range, and where (NSDateReading.m). */
+NSDate *BNFindDate(NSString *text, NSRange range, NSRange *found);
 NSString *BNDescribe(id object);
 CFStringEncoding BNCFEncoding(NSStringEncoding encoding);
 /* All of the string, with the nearest ASCII or '?' for what the encoding has
@@ -66,6 +70,8 @@ BOOL BNWriteFile(const char *path, const void *bytes, size_t length, BOOL atomic
 NSData *BNDecodeBase64(NSString *string, BOOL ignoreUnknown, BOOL padded);
 /* Fill *error (if non-NULL) from errno for a failed file operation. */
 void BNSetPOSIXError(NSError **error, NSString *path, BOOL reading);
+/* The same for NSSystemClockDidChangeNotification and NSCalendarDayChangedNotification. */
+void _bn_watch_clock(void);
 /* Starts the watch behind NSSystemTimeZoneDidChangeNotification (NSFormatters.m). */
 void _bn_watch_time_zone(void);
 /* The lines backtrace_symbols makes of return addresses (NSNotification.m). */

@@ -47,7 +47,7 @@ static id bplist_object(bplist *b, uint64_t ref, int depth) {
         return [NSNull null];
     case 0x1: {
         unsigned n = 1u << (marker & 0x0F);
-        uint64_t v = be_uint(p + 1, n > 8 ? 8 : n);
+        uint64_t v = n > 8 ? be_uint(p + 1 + n - 8, 8) : be_uint(p + 1, n); /* (16 bytes: an unsigned one of 8) */
         return n == 8 ? [NSNumber numberWithLongLong:(long long)v] : [NSNumber numberWithUnsignedLongLong:v];
     }
     case 0x2: {
@@ -246,7 +246,14 @@ static id xml_value(xml *x, int depth) {
     NSString *t = empty ? @"" : text_until_tag(x);
     if (!empty && !close_tag(x, name, len)) return nil;
     if (IS("string")) return t;
-    if (IS("integer")) return [NSNumber numberWithLongLong:strtoll(t.UTF8String, NULL, 10)];
+    if (IS("integer")) {
+        const char *digits = t.UTF8String;
+        while (isspace((unsigned char)*digits)) digits++;
+        const char *first = digits + (*digits == '-' || *digits == '+');
+        int base = first[0] == '0' && (first[1] | 32) == 'x' ? 16 : 10;
+        return *digits == '-' ? [NSNumber numberWithLongLong:strtoll(digits, NULL, base)]
+                              : [NSNumber numberWithUnsignedLongLong:strtoull(digits, NULL, base)];
+    }
     if (IS("real")) return [NSNumber numberWithDouble:strtod(t.UTF8String, NULL)];
     if (IS("data")) return base64(t);
     if (IS("date")) {
@@ -300,12 +307,12 @@ static BOOL xml_write(NSMutableString *out, id v, int indent) {
         [out appendString:@"</string>\n"];
     } else if ([v isKindOfClass:[NSNumber class]]) {
         const char *type = [v objCType];
-        if (v == (id)kCFBooleanTrue || v == (id)kCFBooleanFalse || !strcmp(type, "c") || !strcmp(type, "B"))
+        if (v == (id)kCFBooleanTrue || v == (id)kCFBooleanFalse)
             [out appendFormat:@"%@<%@/>\n", pad, [v boolValue] ? @"true" : @"false"];
         else if (!strcmp(type, "f") || !strcmp(type, "d"))
             [out appendFormat:@"%@<real>%.17g</real>\n", pad, [v doubleValue]];
         else
-            [out appendFormat:@"%@<integer>%lld</integer>\n", pad, [v longLongValue]];
+            [out appendFormat:@"%@<integer>%@</integer>\n", pad, [v stringValue]];
     } else if ([v isKindOfClass:[NSData class]]) {
         [out appendFormat:@"%@<data>%@</data>\n", pad, [v base64EncodedStringWithOptions:0]];
     } else if ([v isKindOfClass:[NSDate class]]) {
@@ -351,10 +358,7 @@ typedef struct {
 } bp_writer;
 
 static BOOL bp_is_bool(id v) {
-    if (v == (id)kCFBooleanTrue || v == (id)kCFBooleanFalse) return YES;
-    if (![v isKindOfClass:[NSNumber class]]) return NO;
-    const char *t = [v objCType];
-    return !strcmp(t, "c") || !strcmp(t, "B");
+    return v == (id)kCFBooleanTrue || v == (id)kCFBooleanFalse;
 }
 static BOOL bp_is_real(id v) {
     const char *t = [v objCType];
@@ -488,7 +492,14 @@ static NSData *bplist_write(id plist) {
                 [out appendBytes:&m length:1];
                 bp_be(out, bits, 8);
             } else {
-                bp_int(out, [v longLongValue]);
+                if (*[v objCType] == 'Q') {
+                    uint8_t m = 0x14;
+                    [out appendBytes:&m length:1];
+                    bp_be(out, 0, 8);
+                    bp_be(out, [v unsignedLongLongValue], 8);
+                } else {
+                    bp_int(out, [v longLongValue]);
+                }
             }
         } else if ([v isKindOfClass:[NSDate class]]) {
             double dv = [v timeIntervalSinceReferenceDate];

@@ -53,6 +53,8 @@ void dispatch_main(void) __attribute__((noreturn));
 void dispatch_once(dispatch_once_t *predicate, dispatch_block_t block);
 void dispatch_once_f(dispatch_once_t *predicate, void *context, dispatch_function_t function);
 dispatch_time_t dispatch_time(dispatch_time_t when, int64_t delta);
+struct timespec;
+dispatch_time_t dispatch_walltime(const struct timespec *when, int64_t delta);
 
 dispatch_group_t dispatch_group_create(void);
 void dispatch_group_async(dispatch_group_t group, dispatch_queue_t queue, dispatch_block_t block);

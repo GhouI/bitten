@@ -22,6 +22,12 @@
     r->_regex = regex;
     return r;
 }
++ (NSTextCheckingResult *)dateCheckingResultWithRange:(NSRange)range date:(NSDate *)date {
+    NSTextCheckingResult *r = [self regularExpressionCheckingResultWithRanges:&range count:1 regularExpression:nil];
+    r->_type = NSTextCheckingTypeDate;
+    r->_date = [date copy];
+    return r;
+}
 + (NSTextCheckingResult *)linkCheckingResultWithRange:(NSRange)range URL:(NSURL *)url {
     NSTextCheckingResult *r = [self regularExpressionCheckingResultWithRanges:&range count:1 regularExpression:nil];
     r->_type = NSTextCheckingTypeLink;

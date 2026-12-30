@@ -97,6 +97,7 @@ static void prune(NSMutableArray<BNObservation *> *list, CFMutableDictionaryRef 
 }
 - (void)_bn_add:(BNObservation *)o {
     if ([o->name isEqualToString:NSSystemTimeZoneDidChangeNotification]) _bn_watch_time_zone();
+    if ([o->name isEqualToString:NSCalendarDayChangedNotification] || [o->name isEqualToString:NSSystemClockDidChangeNotification]) _bn_watch_clock();
     [_lock lock];
     o->seq = ++_nextSeq;
     NSMutableArray *list = [self _bn_listFor:o->name];

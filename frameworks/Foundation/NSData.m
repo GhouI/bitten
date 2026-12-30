@@ -258,6 +258,12 @@ static void *map_file(const char *path, size_t *length) {
     NSUInteger n = self.length;
     memcpy(buffer, self.bytes, length < n ? length : n);
 }
+- (void)getBytes:(void *)buffer { [self getBytes:buffer length:self.length]; }
+/* The bytes are all in one piece here. */
+- (void)enumerateByteRangesUsingBlock:(void (^)(const void *, NSRange, BOOL *))block {
+    BOOL stop = NO;
+    if (self.length) block(self.bytes, NSMakeRange(0, self.length), &stop);
+}
 - (void)getBytes:(void *)buffer range:(NSRange)range {
     NSUInteger len = self.length;
     if (range.location > len || range.length > len - range.location)

@@ -1,6 +1,7 @@
 // Decimal numbers and how they round and fail, number formats old and new,
 // copies of a formatter, reading numbers, scanners and date intervals.
 #import <Foundation/Foundation.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 
@@ -198,6 +199,37 @@ static void the_rest(void) {
     SAME([spans stringForObjectValue:[[NSDateInterval alloc] initWithStartDate:start duration:86400]], @"1/1/01\u2009–\u20091/2/01");
 }
 
+static id again(id list, NSPropertyListFormat format) {
+    NSData *d = [NSPropertyListSerialization dataWithPropertyList:list format:format options:0 error:NULL];
+    return [NSPropertyListSerialization propertyListWithData:d options:0 format:NULL error:NULL];
+}
+static void large(void) {
+    NSNumber *most = @(ULLONG_MAX), *one = [NSNumber numberWithChar:1];
+    SAME(most.stringValue, @"18446744073709551615");
+    CHECK(most.unsignedLongLongValue == ULLONG_MAX && most.longLongValue == -1 && *most.objCType == 'Q');
+    CHECK(most.doubleValue == 18446744073709551616.0);
+    CHECK([most compare:@-1] == NSOrderedDescending && [@1 compare:most] == NSOrderedAscending && ![most isEqual:@-1]);
+    CHECK([most isEqual:[NSNumber numberWithUnsignedLong:ULONG_MAX]] && [most compare:@(ULLONG_MAX - 1)] == NSOrderedDescending);
+    CHECK(*@(7ULL).objCType == 'q' && [@(7ULL) isEqual:@7]);
+    SAME(([NSString stringWithFormat:@"%@", most]), @"18446744073709551615");
+    NSArray *list = @[ most, @(LLONG_MIN), one, @YES ];
+    for (NSNumber *format in @[ @(NSPropertyListXMLFormat_v1_0), @(NSPropertyListBinaryFormat_v1_0) ]) {
+        NSArray *back = again(list, format.unsignedIntegerValue);
+        SAME(back, list);
+        SAME([back[0] stringValue], @"18446744073709551615");
+        CHECK(back[2] != (id)kCFBooleanTrue && back[3] == (id)kCFBooleanTrue);
+    }
+    NSString *json = @"[1234567890123456789,18446744073709551615,-9223372036854775808,18446744073709551616]";
+    NSArray *read = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+    CHECK([read[0] longLongValue] == 1234567890123456789LL);
+    SAME(read[1], most);
+    CHECK([read[2] longLongValue] == LLONG_MIN && [read[3] doubleValue] == 18446744073709551616.0);
+    NSData *written = [NSJSONSerialization dataWithJSONObject:@[ most ] options:0 error:NULL];
+    SAME([[NSString alloc] initWithData:written encoding:NSUTF8StringEncoding], @"[18446744073709551615]");
+    NSData *archive = [NSKeyedArchiver archivedDataWithRootObject:most requiringSecureCoding:YES error:NULL];
+    SAME([NSKeyedUnarchiver unarchivedObjectOfClass:[NSNumber class] fromData:archive error:NULL], most);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     @autoreleasepool {
@@ -205,6 +237,7 @@ int main(void) {
         formats();
         copies_and_reading();
         the_rest();
+        large();
     }
     if (failures) return 1;
     printf("numbers: ok\n");

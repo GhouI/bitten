@@ -33,6 +33,45 @@ static id make_date(NSTimeInterval reference) { return (__bridge_transfer id)CFD
 - (NSDate *)earlierDate:(NSDate *)other { return [self compare:other] == NSOrderedDescending ? other : self; }
 - (NSDate *)laterDate:(NSDate *)other { return [self compare:other] == NSOrderedAscending ? other : self; }
 - (BOOL)isEqualToDate:(NSDate *)other { return other && [self compare:other] == NSOrderedSame; }
++ (NSDate *)now { return [self date]; }
++ (instancetype)dateWithTimeInterval:(NSTimeInterval)s sinceDate:(NSDate *)date {
+    return [[self alloc] initWithTimeInterval:s sinceDate:date];
+}
+- (instancetype)initWithTimeInterval:(NSTimeInterval)s sinceDate:(NSDate *)date {
+    return [self initWithTimeIntervalSinceReferenceDate:date.timeIntervalSinceReferenceDate + s];
+}
+/* "2001-03-24 10:45:32 +0600", as -description writes it. */
++ (id)dateWithString:(NSString *)s { return [[self alloc] initWithString:s]; }
+- (instancetype)initWithString:(NSString *)s {
+    int year, month, day, hour, minute, second, zone, used = 0;
+    char sign;
+    if (sscanf(s.UTF8String ?: "", "%d-%d-%d %d:%d:%d %c%4d%n", &year, &month, &day, &hour, &minute, &second, &sign, &zone, &used) != 8 ||
+        (sign != '+' && sign != '-') || used != (int)strlen(s.UTF8String))
+        return nil;
+    struct tm tm = {.tm_year = year - 1900, .tm_mon = month - 1, .tm_mday = day, .tm_hour = hour, .tm_min = minute, .tm_sec = second};
+    long east = (zone / 100 * 60 + zone % 100) * 60L;
+    return [self initWithTimeIntervalSince1970:(double)timegm(&tm) - (sign == '-' ? -east : east)];
+}
+/* English only ("tomorrow at 5pm"). */
++ (id)dateWithNaturalLanguageString:(NSString *)s { return [self dateWithNaturalLanguageString:s locale:nil]; }
++ (id)dateWithNaturalLanguageString:(NSString *)s locale:(id)locale {
+    return s ? BNFindDate(s, NSMakeRange(0, s.length), NULL) : nil;
+}
+- (NSString *)descriptionWithLocale:(id)locale {
+    if (![locale isKindOfClass:[NSLocale class]]) return self.description;
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = locale;
+    f.dateStyle = f.timeStyle = NSDateFormatterFullStyle;
+    return [f stringFromDate:self];
+}
+- (NSString *)descriptionWithCalendarFormat:(NSString *)format timeZone:(NSTimeZone *)zone locale:(id)locale {
+    if (!format) return self.description;
+    NSDateFormatter *f = [NSDateFormatter new];
+    if (zone) f.timeZone = zone;
+    f.locale = [locale isKindOfClass:[NSLocale class]] ? locale : [NSLocale localeWithLocaleIdentifier:@"en_US"];
+    f.dateFormat = BNDateFormatFromCalendarFormat(format);
+    return [f stringFromDate:self];
+}
 - (id)copyWithZone:(NSZone *)zone { return self; }
 - (NSString *)description {
     time_t t = (time_t)self.timeIntervalSince1970;
