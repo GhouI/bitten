@@ -165,6 +165,11 @@ module PhotosUI [system] {
   export *
 }
 
+module StoreKit [system] {
+  header "StoreKit/StoreKit.h"
+  export *
+}
+
 module Metal [system] {
   header "Metal/Metal.h"
   export *

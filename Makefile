@@ -204,7 +204,7 @@ $(call objc_fw_lib,$(1)): $(call objc_fw_objs,$(1)) $(FOUNDATION) $(OBJC_FW_EXTR
 	@mkdir -p $$(dir $$@)
 	$(call macho_dylib,11.0,/System/Library/Frameworks/$(1).framework/Versions/A/$(1)) $(FOUNDATION) $(OBJC_FW_EXTRA_$(1)) $(OBJC_FW_FLAGS_$(1)) -o $$@ $(call objc_fw_objs,$(1))
 endef
-$(foreach f,$(OBJC_FWS),$(eval $(call objc_framework,$(f))))
+$(foreach f,$(filter-out StoreKit,$(OBJC_FWS)),$(eval $(call objc_framework,$(f))))
 
 # ---- Metal ---------------------------------------------------------------------
 # The shader compiler, next to mrun as root/ is (find_tool in
@@ -489,26 +489,29 @@ $(call late_swift_lib,$(1)): $(wildcard frameworks/$(1)/swift/*.swift) $(LATE_SW
 endef
 $(foreach l,$(LATE_SWIFT),$(eval $(call late_swift,$(l))))
 
-# ---- PhotosUI ------------------------------------------------------------------
-# Objective-C (the picker view controller, over AppKit) and Swift (its
-# configuration, results and delegate) in one framework, like Foundation.
-PHOTOSUI := $(FW_ROOT)/System/Library/Frameworks/PhotosUI.framework/Versions/A/PhotosUI
-PHOTOSUI_ON := $(if $(HAVE_SWIFT),$(PHOTOSUI))
-FRAMEWORKS += $(PHOTOSUI_ON)
-$(BUILD)/fw/PhotosUI/PhotosUI.o: frameworks/PhotosUI/PhotosUI.m $(wildcard sdk/include/PhotosUI/*.h sdk/include/AppKit/*.h)
-	@mkdir -p $(dir $@)
-	$(MACHO_CC) $(FW_CFLAGS) -c -o $@ $<
-$(BUILD)/fw/PhotosUI/PhotosUISwift.o: $(wildcard frameworks/PhotosUI/swift/*.swift) $(FOUNDATION) $(APPKIT) $(OVERLAY_LIBS) $(SDKROOT)/.stamp $(SWIFTRES)/.stamp
-	@mkdir -p $(dir $@)
-	$(SWIFTC) -module-name PhotosUI $(call swift_target,$(FOUNDATION_MACOS)) \
+# ---- PhotosUI and StoreKit -----------------------------------------------------
+# Objective-C and Swift in one framework, like Foundation, over AppKit.
+# Without a Swift compiler there is no PhotosUI, and StoreKit's Objective-C part.
+PHOTOSUI := $(call objc_fw_lib,PhotosUI)
+FRAMEWORKS += $(if $(HAVE_SWIFT),$(PHOTOSUI))
+define mixed_framework
+$(BUILD)/fw/$(1)/$(1).o: frameworks/$(1)/$(1).m $(wildcard sdk/include/$(1)/*.h sdk/include/AppKit/*.h)
+	@mkdir -p $$(dir $$@)
+	$(MACHO_CC) $(FW_CFLAGS) -c -o $$@ $$<
+$(BUILD)/fw/$(1)/$(1)Swift.o: $(wildcard frameworks/$(1)/swift/*.swift) $(FOUNDATION) $(APPKIT) $(OVERLAY_LIBS) $(SDKROOT)/.stamp $(SWIFTRES)/.stamp
+	@mkdir -p $$(dir $$@)
+	$(SWIFTC) -module-name $(1) $(call swift_target,$(FOUNDATION_MACOS)) \
 	    $(SWIFT_SDKFLAGS) $(SWIFT_LIBFLAGS) \
-	    -emit-module -emit-module-path $(SWIFT_MODDIR)/PhotosUI.swiftmodule \
-	    -c -o $@ $(wildcard frameworks/PhotosUI/swift/*.swift)
-	@touch $@
-$(PHOTOSUI): $(BUILD)/fw/PhotosUI/PhotosUI.o $(BUILD)/fw/PhotosUI/PhotosUISwift.o $(FOUNDATION) $(APPKIT) | $(BUILD)/sdk/libSystem.tbd
-	@mkdir -p $(dir $@)
-	$(call macho_dylib,$(FOUNDATION_MACOS),/System/Library/Frameworks/PhotosUI.framework/Versions/A/PhotosUI) $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(FOUNDATION) $(APPKIT) \
-	    -o $@ $(BUILD)/fw/PhotosUI/PhotosUI.o $(BUILD)/fw/PhotosUI/PhotosUISwift.o
+	    -emit-module -emit-module-path $(SWIFT_MODDIR)/$(1).swiftmodule \
+	    -c -o $$@ $(wildcard frameworks/$(1)/swift/*.swift)
+	@touch $$@
+$(call objc_fw_lib,$(1)): $(BUILD)/fw/$(1)/$(1).o $(if $(HAVE_SWIFT),$(BUILD)/fw/$(1)/$(1)Swift.o) $(FOUNDATION) $(APPKIT) | $(BUILD)/sdk/libSystem.tbd
+	@mkdir -p $$(dir $$@)
+	$(call macho_dylib,$(if $(HAVE_SWIFT),$(FOUNDATION_MACOS),11.0),/System/Library/Frameworks/$(1).framework/Versions/A/$(1)) \
+	    $(if $(HAVE_SWIFT),$(LIBSWIFTCORE) $(OVERLAY_LIBS)) $(FOUNDATION) $(APPKIT) \
+	    -o $$@ $(BUILD)/fw/$(1)/$(1).o $(if $(HAVE_SWIFT),$(BUILD)/fw/$(1)/$(1)Swift.o)
+endef
+$(foreach f,PhotosUI StoreKit,$(eval $(call mixed_framework,$(f))))
 
 # ---- frameworks written in Swift ------------------------------------------
 # frameworks/NAME/*.swift (SwiftUI...) is built as module NAME into
@@ -590,7 +593,7 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 SWLIB_MACOS_14 := visionkit appintents appkititems attrbehaviour attributed calendar charts \
                   coregraphics darwin formatstyle formatters listformatter \
                   livetext localized locbehaviour network obsbehaviour packs photosui \
-                  regressions swiftui swiftuigaps swiftuimore swiftuireg uttype \
+                  regressions storekit swiftui swiftuigaps swiftuimore swiftuireg uttype \
                   xexistential xml
 SWLIB_MACOS_15 := conc2behaviour langbehaviour
 swlib_macos = $(or $(if $(filter $(1),$(SWLIB_MACOS_14)),14.0),$(if $(filter $(1),$(SWLIB_MACOS_15)),15.0),11.0)
@@ -614,6 +617,7 @@ SWLIB_LIBS_locobs := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Obse
 SWLIB_LIBS_network := $(FOUNDATION) $(call swift_fw_lib,Network)
 SWLIB_LIBS_obsbehaviour := $(call overlay_lib,Observation)
 SWLIB_LIBS_photosui := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(PHOTOSUI)
+SWLIB_LIBS_storekit := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call objc_fw_lib,StoreKit) $(LIBCONCURRENCY)
 SWLIB_LIBS_smallswift := $(FOUNDATION) $(call swift_fw_lib,CryptoKit) $(call swift_fw_lib,Accessibility) $(call swift_fw_lib,Symbols)
 SWLIB_SWIFTUI := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call overlay_lib,Observation)
 SWLIB_LIBS_swiftui := $(SWLIB_SWIFTUI)
