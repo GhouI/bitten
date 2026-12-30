@@ -343,7 +343,8 @@ static struct dx_image *map_image(const char *path, int is_main, struct dx_image
     if (!img->mh) img->mh = base;
 
     if (dx_ldr_nimages >= MAX_IMAGES) dx_fatal("too many images");
-    dx_ldr_images[dx_ldr_nimages++] = img;
+    dx_ldr_images[dx_ldr_nimages] = img;
+    __atomic_store_n(&dx_ldr_nimages, dx_ldr_nimages + 1, __ATOMIC_RELEASE); /* dlsym reads the list without the lock */
     { void perf_map_add(struct dx_image *); perf_map_add(img); }
     if (is_main) dx_ldr_main_image = img;
     dx_log(1, "mapped %s at %p (slide 0x%lx)", real, base, (unsigned long)img->slide);

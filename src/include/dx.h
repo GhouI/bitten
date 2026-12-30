@@ -108,7 +108,11 @@ void *dx_lookup_from(const void *caller, int skip_caller, const char *name);
 void *dx_global_lookup(const char *name);
 void *dx_system_lookup(const char *name);
 void *dx_provider_lookup(const char *library, const char *name);
+void dx_provider_wait(void);
 void dx_run_initializers(void);
+/* Held by the thread that loads and initialises; recursive. */
+void dx_dyld_lock(void);
+void dx_dyld_unlock(void);
 int dx_is_macho_file(const char *path);
 const char *dx_loader_path(void);
 const char *dx_main_path(void);

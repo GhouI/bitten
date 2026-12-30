@@ -142,11 +142,12 @@ static void init_cb(struct dx_image *img, struct section_64 *s, void *ctx) {
     }
 }
 
-static void run_init(struct dx_image *img) {
+void dx_ldr_initialise(struct dx_image *img) {
     if (img->inited || img->visiting) return;
     img->visiting = 1;
     for (int i = 0; i < img->ndeps; i++)
-        if (img->deps[i].img) run_init(img->deps[i].img);
+        if (img->deps[i].img) dx_ldr_initialise(img->deps[i].img);
+    for (int i = 0; i < img->nproviders; i++) dx_ldr_initialise(img->providers[i]);
     img->visiting = 0;
     if (img->inited) return;
     img->inited = 1;
@@ -154,5 +155,5 @@ static void run_init(struct dx_image *img) {
 }
 
 void dx_run_initializers(void) {
-    for (int i = 0; i < dx_ldr_nimages; i++) run_init(dx_ldr_images[i]);
+    for (int i = 0; i < dx_ldr_nimages; i++) dx_ldr_initialise(dx_ldr_images[i]);
 }

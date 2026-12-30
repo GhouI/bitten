@@ -650,7 +650,7 @@ check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(T
 	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS) check-window-order check-x11-pixels)
 
 # Each builds Mach-O files of its own and runs them.
-LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries check-heard check-sound-files check-plugins check-keychain-store check-corefoundation-alone check-moved-swift-names
+LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries check-heard check-sound-files check-plugins check-keychain-store check-corefoundation-alone check-provider-loading check-moved-swift-names
 check-export-trie: SCRIPT := export_trie.py
 check-dlopen: SCRIPT := dlopen_paths.py
 check-moved-swift-names: SCRIPT := moved_swift_names.py
@@ -666,6 +666,8 @@ check-keychain-store: $(BUILD)/tests/foundation/keychain_items
 check-plugins: SCRIPT := plugins.py
 check-corefoundation-alone: SCRIPT := corefoundation_alone.py
 check-corefoundation-alone: $(FOUNDATION)
+check-provider-loading: SCRIPT := provider_loading.py
+check-provider-loading: $(FOUNDATION)
 check-plugins: $(FRAMEWORKS)
 check-heard: $(BUILD)/tests/media/avfoundation_sound $(BUILD)/tests/media/avfoundation_aac $(BUILD)/tests/media/audio_player $(BUILD)/tests/media/audio_queue \
              $(BUILD)/tests/media/audio_engine $(BUILD)/tests/media/engine_input $(BUILD)/tests/media/system_sound $(BUILD)/tests/media/mp3_files $(BUILD)/tests/appkit/sound

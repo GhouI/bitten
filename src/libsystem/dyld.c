@@ -133,12 +133,12 @@ static pthread_mutex_t dl_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
 
 /* A program that is about to stop its other threads, to walk their stacks or
  * to fork, holds dyld's lock meanwhile, so that none stops inside dyld. */
-static void dyld_lock(void) { pthread_mutex_lock(&dl_lock); }
-static void dyld_unlock(void) { pthread_mutex_unlock(&dl_lock); }
-DX_EXPORT("__dyld_atfork_prepare", dyld_lock);
-DX_EXPORT("__dyld_atfork_parent", dyld_unlock);
-DX_EXPORT("__dyld_dlopen_atfork_prepare", dyld_lock);
-DX_EXPORT("__dyld_dlopen_atfork_parent", dyld_unlock);
+void dx_dyld_lock(void) { pthread_mutex_lock(&dl_lock); }
+void dx_dyld_unlock(void) { pthread_mutex_unlock(&dl_lock); }
+DX_EXPORT("__dyld_atfork_prepare", dx_dyld_lock);
+DX_EXPORT("__dyld_atfork_parent", dx_dyld_unlock);
+DX_EXPORT("__dyld_dlopen_atfork_prepare", dx_dyld_lock);
+DX_EXPORT("__dyld_dlopen_atfork_parent", dx_dyld_unlock);
 
 /* On macOS the system's libraries are in dyld's cache and not on disk;
  * programs ask this before they take a missing file for a missing library. */
@@ -205,6 +205,7 @@ static void *d_dlsym(void *handle, const char *symbol) {
         struct dx_image *img = (void *)((char *)handle - first);
         r = first ? dx_image_lookup(img, name) : dx_handle_lookup(img, name);
     }
+    if (r) dx_provider_wait();
     if (!r) {
         snprintf(dl_error, sizeof dl_error, "dlsym: symbol not found: %s", symbol);
         dl_error_set = 1;

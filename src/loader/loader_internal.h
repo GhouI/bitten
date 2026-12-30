@@ -35,6 +35,8 @@ struct dx_image {
     int nsegs;
     struct dep deps[MAX_DEPS];
     int ndeps;
+    struct dx_image **providers; /* system images its imports were found in, beside deps: initialised before it */
+    int nproviders;
     char *rpaths[MAX_RPATHS];
     int nrpaths;
     struct symtab_command symtab;
@@ -89,6 +91,7 @@ void dx_ldr_bind_image_relocs(struct dx_image *img);
 void dx_ldr_each_section(struct dx_image *img, section_cb cb, void *ctx);
 void dx_ldr_tlv_scan_cb(struct dx_image *img, struct section_64 *s, void *ctx);
 void dx_ldr_tlv_desc_cb(struct dx_image *img, struct section_64 *s, void *ctx);
+void dx_ldr_initialise(struct dx_image *img);
 
 /* paths.c */
 int dx_ldr_resolve_dylib_path(struct dx_image *from, const char *name, char *out);
