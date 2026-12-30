@@ -3,6 +3,7 @@
 and by a list, and an issuer that a server forgot to send."""
 import base64
 import http.server
+import os
 import shutil
 import subprocess
 import sys
@@ -29,6 +30,12 @@ Ref SecPolicyCreateRevocation(unsigned long), SecTrustCopyResult(Ref), SecTrustC
 int SecTrustCreateWithCertificates(Ref, Ref, Ref *), SecTrustSetAnchorCertificates(Ref, Ref);
 int SecTrustSetNetworkFetchAllowed(Ref, unsigned char), SecTrustGetNetworkFetchAllowed(Ref, unsigned char *);
 int SecTrustSetOCSPResponse(Ref, Ref), SecTrustCopyAnchorCertificates(Ref *);
+int SecTrustSettingsCopyCertificates(unsigned, Ref *), SecTrustSettingsCopyTrustSettings(Ref, unsigned, Ref *), SecItemCopyMatching(Ref, Ref *);
+Ref SecCertificateCopyData(Ref), CFArrayGetValueAtIndex(Ref, long);
+Ref CFDictionaryCreate(Ref, const Ref *, const Ref *, long, const void *, const void *);
+unsigned char CFEqual(Ref, Ref);
+extern const char kCFTypeDictionaryKeyCallBacks[], kCFTypeDictionaryValueCallBacks[];
+extern Ref kSecClass, kSecClassCertificate, kSecMatchLimit, kSecMatchLimitAll;
 _Bool SecTrustEvaluateWithError(Ref, Ref *), SecTrustSetExceptions(Ref, Ref);
 int SecTrustEvaluateAsyncWithError(Ref, void *, void (^)(Ref, _Bool, Ref));
 void *dispatch_queue_create(const char *, void *), *dispatch_semaphore_create(long);
@@ -43,6 +50,20 @@ static Ref file(const char *path) {
 static Ref certificate(const char *path) { return SecCertificateCreateWithData(0, file(path)); }
 /* anchor, flags, "ssl" or "basic", a response or "-", then the chain */
 int main(int argc, char **argv) {
+    if (argc == 3) { /* what the user trusts here beyond the machine */
+        Ref mine = certificate(argv[2]), all = 0, settings = 0, found = 0;
+        Ref keys[] = {kSecClass, kSecMatchLimit}, values[] = {kSecClassCertificate, kSecMatchLimitAll};
+        Ref query = CFDictionaryCreate(0, keys, values, 2, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks);
+        printf("user %d %ld", SecTrustSettingsCopyCertificates(0, &all), all ? CFArrayGetCount(all) : -1);
+        printf(" settings %d %ld", SecTrustSettingsCopyTrustSettings(mine, 0, &settings), settings ? CFArrayGetCount(settings) : -1);
+        printf(" system %d", SecTrustSettingsCopyTrustSettings(mine, 2, &settings));
+        int seen = 0;
+        for (long i = 0; !SecItemCopyMatching(query, &found) && i < CFArrayGetCount(found); i++)
+            seen += CFEqual(SecCertificateCopyData(CFArrayGetValueAtIndex(found, i)), SecCertificateCopyData(mine));
+        printf(" found %d", seen);
+        printf(" machine %d", !SecTrustSettingsCopyCertificates(2, &all) && CFArrayGetCount(all) > 1);
+        return 0;
+    }
     if (argc == 1) {
         Ref anchors = 0;
         printf("anchors %d %d", SecTrustCopyAnchorCertificates(&anchors), CFArrayGetCount(anchors) > 0);
@@ -198,8 +219,9 @@ def main():
                         "-undefined", "dynamic_lookup",
                         "-o", tmp / "main", tmp / "main.o"], check=True)
 
-        def run(*arguments):
-            return subprocess.run([mrun, tmp / "main", *map(str, arguments)], capture_output=True, text=True, timeout=60)
+        def run(*arguments, **environment):
+            return subprocess.run([mrun, tmp / "main", *map(str, arguments)], capture_output=True, text=True, timeout=60,
+                                  env={**os.environ, **environment})
 
         # no result before; may fetch; trusted, error, result, revocation; the same on a queue; accepted with an exception
         either, needed, offline, prefer_list = 3, 8, 16, 4
@@ -222,8 +244,12 @@ def main():
             if p.returncode or p.stdout != expected or Authority.asked != asked:
                 sys.exit(f"certificate revocation: {chain} with {flags} {policy} {response}: got {p.stdout!r} after {Authority.asked}, "
                          f"expected {expected!r} after {asked}, exit {p.returncode}\n{p.stderr}")
-        if Path("/etc/ssl/certs/ca-certificates.crt").exists() and run().stdout != "anchors 0 1":
-            sys.exit("certificate revocation: no anchors")
+        if Path("/etc/ssl/certs/ca-certificates.crt").exists():
+            if run().stdout != "anchors 0 1":
+                sys.exit("certificate revocation: no anchors")
+            p = run("trust", tmp / "root.der", SSL_CERT_FILE=str(tmp / "root.pem"), HOME=str(tmp))
+            if p.stdout != "user 0 1 settings 0 0 system -25300 found 1 machine 1":
+                sys.exit(f"certificate revocation: what the user trusts: {p.stdout!r}\n{p.stderr}")
         server.shutdown()
     print("certificate revocation: ok")
 

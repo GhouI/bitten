@@ -26,6 +26,8 @@ struct sec_policy {
     uint64_t revocation_flags;
 };
 struct sec_certificate *d_SecCertificateCreateWithData(const void *allocator, const struct cf_data *data);
+enum { TRUST_USER, TRUST_ADMIN, TRUST_SYSTEM };
+struct cf_array *sec_trusted_in(uint32_t domain); /* trust.c */
 struct sec_policy *d_SecPolicyCreateSSL(Boolean server, const struct cf_string *hostname);
 struct sec_key {
     struct cf_object base;

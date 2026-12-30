@@ -206,6 +206,8 @@ static const void *answer(const struct cf_dict *item, const struct cf_dict *quer
         only = value;
         if (!attributes) sec_set(all, names[i], value);
     }
+    /* The older system-wide search gives the object to a query that names nothing. */
+    if (!asked && !is_password_class(item)) only = sec_get(item, "v_Ref");
     if (attributes || asked > 1) return all;
     if (only) d_CFRetain(only);
     d_CFRelease(all);
@@ -241,6 +243,30 @@ static int32_t found_by(const struct cf_dict *query, struct cf_array **out) {
     return status;
 }
 
+/* Certificates trusted here beyond the system's are found like those in a Mac's
+ * keychains; they are not the program's to change. */
+static void add_trusted(const struct cf_dict *query, struct cf_array *all) {
+    if (!is_class(query, "cert") || sec_get(query, "v_Ref") || sec_get(query, "v_PersistentRef") || sec_get(query, "m_SearchList") ||
+        sec_get(query, "u_Keychain"))
+        return;
+    struct cf_dict *wanted = without(query, SWITCHES);
+    for (uint32_t domain = TRUST_USER; domain <= TRUST_ADMIN; domain++) {
+        struct cf_array *more = sec_trusted_in(domain);
+        for (CFIndex i = 0; i < d_CFArrayGetCount(more); i++) {
+            const void *object = d_CFArrayGetValueAtIndex(more, i);
+            struct cf_dict *item = attributes_of(object);
+            sec_set(item, "v_Ref", object);
+            bool had = false;
+            for (CFIndex k = 0; !had && k < d_CFArrayGetCount(all); k++)
+                had = d_CFEqual(((const struct sec_certificate *)sec_get(d_CFArrayGetValueAtIndex(all, k), "v_Ref"))->der,
+                                ((const struct sec_certificate *)object)->der);
+            if (!had && fits(item, wanted)) d_CFArrayAppendValue(all, item);
+            d_CFRelease(item);
+        }
+        d_CFRelease(more);
+    }
+    d_CFRelease(wanted);
+}
 static int32_t d_SecItemCopyMatching(const struct cf_dict *query, const void **out) {
     if (out) *out = NULL;
     if (!query) return SEC_ITEM_NOT_FOUND;
@@ -255,6 +281,7 @@ static int32_t d_SecItemCopyMatching(const struct cf_dict *query, const void **o
     if (list && most == 1) most = LONG_MAX;
     struct cf_array *all, *answers = d_CFArrayCreateMutable(NULL, 0, &d_kCFTypeArrayCallBacks);
     int32_t status = found_by(query, &all);
+    if (!status) add_trusted(query, all);
     long any = 0;
     for (CFIndex i = 0; !status && i < d_CFArrayGetCount(all) && any < most; i++) {
         const struct cf_dict *item = d_CFArrayGetValueAtIndex(all, i);

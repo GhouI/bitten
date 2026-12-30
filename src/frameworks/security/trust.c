@@ -2,8 +2,12 @@
  * host's OpenSSL with the machine's roots or the program's own anchors.
  * Whatever goes wrong on the way, the answer is no. */
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <dlfcn.h>
+#include <limits.h>
 #include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../../include/dx_objc.h"
@@ -576,27 +580,93 @@ static struct cf_dict *d_SecTrustCopyResult(struct sec_trust *trust) {
 }
 DX_FN(SecTrustCopyResult);
 
-/* The machine's own, from the file that holds them all. */
-static int32_t d_SecTrustCopyAnchorCertificates(struct cf_array **out) {
-    if (!out) return SEC_PARAM;
-    *out = NULL;
-    const struct host_ssl *h = host_ssl();
+/* ---- whose word is taken for what ---- */
+
+static bool holds(const struct cf_array *list, const struct sec_certificate *cert) {
+    for (CFIndex i = 0; i < d_CFArrayGetCount(list); i++)
+        if (d_CFEqual(((const struct sec_certificate *)d_CFArrayGetValueAtIndex(list, i))->der, cert->der)) return true;
+    return false;
+}
+/* Adds the certificates in a PEM file that are not in `list` or `but`. */
+static bool add_from(const char *path, struct cf_array *list, const struct cf_array *but) {
+    const struct host_ssl *h = path && *path ? host_ssl() : NULL;
     void *store = h ? h->X509_STORE_new() : NULL;
-    if (!store) return SEC_ALLOCATE;
-    const char *files[] = {getenv("SSL_CERT_FILE"), h->X509_get_default_cert_file(), "/etc/ssl/certs/ca-certificates.crt",
-                           "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem"};
-    for (size_t i = 0; i < sizeof files / sizeof *files; i++)
-        if (files[i] && h->X509_STORE_load_file(store, files[i]) == 1) break;
+    if (!store) return false;
+    bool read = h->X509_STORE_load_file(store, path) == 1;
     void *objects = h->X509_STORE_get0_objects(store);
-    struct cf_array *list = d_CFArrayCreateMutable(NULL, 0, &d_kCFTypeArrayCallBacks);
-    for (int i = 0; i < h->OPENSSL_sk_num(objects); i++) {
-        const void *cert = security_certificate(h, h->X509_OBJECT_get0_X509(h->OPENSSL_sk_value(objects, i)));
-        if (cert) d_CFArrayAppendValue(list, cert);
+    for (int i = 0; read && i < h->OPENSSL_sk_num(objects); i++) {
+        const void *found = h->X509_OBJECT_get0_X509(h->OPENSSL_sk_value(objects, i)), *cert = found ? security_certificate(h, found) : NULL;
+        if (!cert) continue;
+        if (!holds(list, cert) && !(but && holds(but, cert))) d_CFArrayAppendValue(list, cert);
         d_CFRelease(cert);
     }
     h->ERR_clear_error();
     h->X509_STORE_free(store);
-    *out = list;
+    return read;
+}
+static struct cf_array *new_list(void) { return d_CFArrayCreateMutable(NULL, 0, &d_kCFTypeArrayCallBacks); }
+/* The machine's roots, from the file that holds them all. */
+static void add_machine(struct cf_array *list, const struct cf_array *but) {
+    const struct host_ssl *h = host_ssl();
+    const char *files[] = {h ? h->X509_get_default_cert_file() : NULL, "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                           "/etc/ssl/ca-bundle.pem"};
+    for (size_t i = 0; i < sizeof files / sizeof *files; i++)
+        if (add_from(files[i], list, but)) return;
+}
+/* What a machine's administrator had it trust, where Debian, Fedora and Arch
+ * have that put; the file of all roots repeats them. */
+static void add_administrators(struct cf_array *list) {
+    static const char *const places[] = {"/usr/local/share/ca-certificates", "/etc/pki/ca-trust/source/anchors", "/etc/ca-certificates/trust-source/anchors"};
+    for (size_t i = 0; i < sizeof places / sizeof *places; i++) {
+        DIR *d = opendir(places[i]);
+        for (struct dirent *e; d && (e = readdir(d));) {
+            char path[PATH_MAX];
+            if (e->d_name[0] != '.' && (size_t)snprintf(path, sizeof path, "%s/%s", places[i], e->d_name) < sizeof path) add_from(path, list, NULL);
+        }
+        if (d) closedir(d);
+    }
+}
+/* The certificates with settings in a domain: the user's are those of the
+ * file SSL_CERT_FILE names that the machine does not trust by itself. */
+struct cf_array *sec_trusted_in(uint32_t domain) {
+    struct cf_array *list = new_list(), *administrators = new_list(), *machine = new_list();
+    add_administrators(administrators);
+    if (domain == TRUST_USER) {
+        add_machine(machine, NULL);
+        for (CFIndex i = 0; i < d_CFArrayGetCount(administrators); i++) d_CFArrayAppendValue(machine, d_CFArrayGetValueAtIndex(administrators, i));
+        add_from(getenv("SSL_CERT_FILE"), list, machine);
+    } else if (domain == TRUST_ADMIN) {
+        d_CFRelease(list);
+        list = (struct cf_array *)d_CFRetain(administrators);
+    } else if (domain == TRUST_SYSTEM) add_machine(list, administrators);
+    d_CFRelease(administrators);
+    d_CFRelease(machine);
+    return list;
+}
+enum { SEC_NO_TRUST_SETTINGS = -25263 };
+static int32_t d_SecTrustSettingsCopyCertificates(uint32_t domain, struct cf_array **out) {
+    if (!out || domain > TRUST_SYSTEM) return SEC_PARAM;
+    *out = sec_trusted_in(domain);
+    if (d_CFArrayGetCount(*out)) return 0;
+    d_CFRelease(*out);
+    *out = NULL;
+    return SEC_NO_TRUST_SETTINGS;
+}
+DX_FN(SecTrustSettingsCopyCertificates);
+/* No constraints: trusted as a root, for everything. */
+static int32_t d_SecTrustSettingsCopyTrustSettings(const void *certificate, uint32_t domain, struct cf_array **out) {
+    if (!out || domain > TRUST_SYSTEM) return SEC_PARAM;
+    *out = NULL;
+    struct cf_array *all = certificate && d_CFGetTypeID(certificate) == CF_SEC_CERTIFICATE ? sec_trusted_in(domain) : NULL;
+    if (all && holds(all, certificate)) *out = new_list();
+    d_CFRelease(all);
+    return *out ? 0 : SEC_ITEM_NOT_FOUND;
+}
+DX_FN(SecTrustSettingsCopyTrustSettings);
+static int32_t d_SecTrustCopyAnchorCertificates(struct cf_array **out) {
+    if (!out) return SEC_PARAM;
+    *out = new_list();
+    if (!add_from(getenv("SSL_CERT_FILE"), *out, NULL)) add_machine(*out, NULL);
     return 0;
 }
 DX_FN(SecTrustCopyAnchorCertificates);

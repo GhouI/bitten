@@ -255,18 +255,6 @@ static struct cf_dict *d_SecPolicyCopyProperties(const struct sec_policy *policy
 }
 DX_FN(SecPolicyCopyProperties);
 
-/* Nobody has changed the trust of any certificate. */
-enum { SEC_NO_TRUST_SETTINGS = -25263 };
-static int32_t d_SecTrustSettingsCopyCertificates(uint32_t domain, struct cf_array **out) {
-    if (out) *out = NULL;
-    return SEC_NO_TRUST_SETTINGS;
-}
-DX_FN(SecTrustSettingsCopyCertificates);
-static int32_t d_SecTrustSettingsCopyTrustSettings(const void *certificate, uint32_t domain, struct cf_array **out) {
-    if (out) *out = NULL;
-    return SEC_ITEM_NOT_FOUND;
-}
-DX_FN(SecTrustSettingsCopyTrustSettings);
 /* The keychain changes only through this process's own calls. */
 static int32_t d_SecKeychainAddCallback(void *callback, uint32_t events, void *context) { return 0; }
 DX_FN(SecKeychainAddCallback);
