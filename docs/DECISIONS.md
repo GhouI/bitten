@@ -427,6 +427,34 @@ once its run loop source has been made. `CGWindowListCopyWindowInfo` and
 windows, as macOS lets a program see those without asking. The screen itself is
 not shown to it: those calls answer as macOS does without that permission.
 
+### The keychain's key is the Secret Service's, or there is none
+The login keychain is one file, sealed with AES-256-GCM as a whole, so account
+names are as hidden as passwords and a changed byte is noticed. Its key is random
+and kept by the desktop's Secret Service, which locks with the user's login; it is
+asked for at each request, so a keyring that is locked counts at once. libdbus is
+loaded when it is there, like libpulse, and is not a dependency.
+
+- **No Secret Service: the file is in the clear**, and says so. The alternatives
+  were a key file beside it, which hides nothing from whoever can read both; a
+  password of bitten's own, asked for by programs that expect none; and refusing to
+  save, which signs people out at every start. The store was in the clear before.
+- **Sealed once, never in the clear again.** With the service gone calls fail
+  (`errSecNotAvailable`), else stopping it would turn encryption off.
+- **What is in the clear can be read while the keyring is locked**, without a
+  question, but saving asks, and fails when the user refuses.
+- **A new key only for a new file.** One that is there and cannot be opened is
+  left alone (`errSecAuthFailed` when the keyring has no key, `errSecDecode` when
+  the file is damaged), as is a damaged `bitten.plist`, which used to be
+  overwritten.
+- The sealed file has another name than the old one: an older bitten starts a
+  `bitten.plist` of its own beside it instead of overwriting it, and what it saves
+  there is taken in later.
+- The key crosses the bus by the service's "plain" algorithm: who can listen on
+  the user's own socket can ask for it as well.
+- Programs are not kept apart from each other: the Secret Service has no such
+  notion either. Access groups, and the keychains a program makes for itself,
+  are kept apart in what the calls find.
+
 ### Carbon's services work within the program
 There is one program to a session here, so what macOS passes between programs
 reaches the caller's own process and no other:

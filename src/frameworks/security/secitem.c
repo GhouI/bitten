@@ -1,8 +1,8 @@
 /* SecItem*: the store is Foundation's (Keychain.m), which knows items as
  * dictionaries; here are the objects among them, certificates, keys,
  * identities and the older calls' password items, and the keychains a
- * program made for itself. A program without Foundation has an empty store
- * until it adds to it. */
+ * program made for itself. A program without Foundation loads it once
+ * there is something in the store. */
 #include <string.h>
 
 #include "crypto.h"
@@ -13,6 +13,7 @@ static bool is_class(const struct cf_dict *d, const char *name) {
     const void *class = sec_get(d, "class");
     return class && d_CFEqual(class, text(name));
 }
+static bool is_password_class(const struct cf_dict *d) { return is_class(d, "genp") || is_class(d, "inet"); }
 static const char *class_of(const void *object) {
     switch (object ? d_CFGetTypeID(object) : 0) {
     case CF_SEC_CERTIFICATE: return "cert";
@@ -40,13 +41,25 @@ static const void *object_from(const struct cf_dict *item) {
         if (k) k->permanent = true;
         return k;
     }
-    return is_class(item, "genp") || is_class(item, "inet") ? sec_password_from(item) : NULL;
+    return is_password_class(item) ? sec_password_from(item) : NULL;
 }
 static struct cf_dict *attributes_of(const void *object) {
     if (sec_is(object, CF_SEC_KEY)) return d_SecKeyCopyAttributes(object);
+    if (sec_is(object, CF_SEC_KEYCHAIN_ITEM)) return sec_password_attributes(object);
     struct cf_dict *all = sec_dict();
     if (sec_is(object, CF_SEC_CERTIFICATE)) sec_certificate_attributes(object, all);
     return all;
+}
+
+/* ---- the store's functions ---- */
+
+typedef int32_t finder(const struct cf_dict *, const void **);
+typedef int32_t deleter(const struct cf_dict *);
+typedef int32_t updater(const struct cf_dict *, const struct cf_dict *);
+/* NULL when there is nothing to find with it. */
+static void *store_function(const char *name) {
+    void *function = dx_global_lookup(name);
+    return function || !sec_store_exists() ? function : cf_foundation_function(name);
 }
 
 /* ---- finding ---- */
@@ -85,22 +98,26 @@ static bool fits(const struct cf_dict *item, const struct cf_dict *wanted) {
     return all;
 }
 
-struct cf_array *sec_items(const struct cf_dict *query, bool objects) {
-    struct cf_array *all = d_CFArrayCreateMutable(NULL, 0, &d_kCFTypeArrayCallBacks);
+int32_t sec_items(const struct cf_dict *query, bool objects, struct cf_array **out) {
+    struct cf_array *all = *out = d_CFArrayCreateMutable(NULL, 0, &d_kCFTypeArrayCallBacks);
     const void *reference = sec_get(query, "v_PersistentRef"), *where = sec_get(query, "m_SearchList");
     if (!where) where = sec_get(query, "u_Keychain");
     struct cf_dict *wanted = without(query, SWITCHES);
-    int32_t (*find)(const struct cf_dict *, const void **) = dx_global_lookup("__BNSecItemCopyMatching");
+    finder *find = store_function("__BNSecItemCopyMatching");
     const struct cf_array *stored = NULL;
+    int32_t status = 0;
     if (find && sec_searches_login(where)) {
         struct cf_dict *whole = d_CFDictionaryCreateMutableCopy(NULL, 0, wanted);
         sec_set(whole, "v_PersistentRef", reference);
         sec_set(whole, "sync", sec_get(query, "sync"));
+        sec_set(whole, "u_AuthUI", sec_get(query, "u_AuthUI"));
+        sec_set(whole, "u_NoAuthUI", sec_get(query, "u_NoAuthUI"));
         sec_set(whole, "r_Data", d_kCFBooleanTrue);
         sec_set(whole, "r_Attributes", d_kCFBooleanTrue);
         sec_set(whole, "r_PersistentRef", d_kCFBooleanTrue);
         sec_set(whole, "m_Limit", text("m_LimitAll"));
-        if (find(whole, (const void **)&stored) || !sec_is(stored, CF_ARRAY)) stored = NULL;
+        status = find(whole, (const void **)&stored);
+        if (status == SEC_ITEM_NOT_FOUND) status = 0;
         d_CFRelease(whole);
     }
     for (CFIndex i = 0; stored && i < d_CFArrayGetCount(stored); i++) {
@@ -122,20 +139,22 @@ struct cf_array *sec_items(const struct cf_dict *query, bool objects) {
     }
     d_CFRelease(made);
     d_CFRelease(wanted);
-    return all;
+    return status;
 }
 
 /* Certificates whose private key is here too, by the hash both carry. The
  * query's attributes are the certificate's. */
-static struct cf_array *identities(const struct cf_dict *query) {
-    struct cf_array *all = d_CFArrayCreateMutable(NULL, 0, &d_kCFTypeArrayCallBacks);
+static int32_t identities(const struct cf_dict *query, struct cf_array **out) {
+    struct cf_array *all = *out = d_CFArrayCreateMutable(NULL, 0, &d_kCFTypeArrayCallBacks);
     struct cf_dict *certificate = without(query, CLASS), *key = sec_dict();
     sec_set(certificate, "class", text("cert"));
     sec_set(key, "class", text("keys"));
     sec_set(key, "kcls", text("1"));
     sec_set(key, "m_SearchList", sec_get(query, "m_SearchList") ? sec_get(query, "m_SearchList") : sec_get(query, "u_Keychain"));
-    struct cf_array *certificates = sec_items(certificate, true), *keys = sec_items(key, true);
-    for (CFIndex i = 0; i < d_CFArrayGetCount(certificates); i++) {
+    struct cf_array *certificates, *keys;
+    int32_t status = sec_items(certificate, true, &certificates), other = sec_items(key, true, &keys);
+    if (!status) status = other;
+    for (CFIndex i = 0; !status && i < d_CFArrayGetCount(certificates); i++) {
         struct cf_dict *c = (struct cf_dict *)d_CFArrayGetValueAtIndex(certificates, i);
         const void *hash = sec_get(c, "pkhh");
         for (CFIndex j = 0; hash && j < d_CFArrayGetCount(keys); j++) {
@@ -155,7 +174,7 @@ static struct cf_array *identities(const struct cf_dict *query) {
     d_CFRelease(keys);
     d_CFRelease(certificate);
     d_CFRelease(key);
-    return all;
+    return status;
 }
 int32_t d_SecIdentityCopyCertificate(const struct sec_identity *identity, struct sec_certificate **out);
 /* kSecMatchTrustedOnly: whether the certificate leads to a trusted root. */
@@ -204,7 +223,7 @@ static bool about_objects(const struct cf_dict *query) {
     return is_class(query, "idnt") || is_class(query, "cert") || is_class(query, "keys");
 }
 /* The object a query names, with an identity's or key's class. */
-static struct cf_array *found_by(const struct cf_dict *query) {
+static int32_t found_by(const struct cf_dict *query, struct cf_array **out) {
     const void *object = sec_get(query, "v_Ref");
     struct cf_dict *own = NULL;
     if (object && class_of(object)) {
@@ -212,20 +231,21 @@ static struct cf_array *found_by(const struct cf_dict *query) {
         sec_set(own, "class", text(class_of(object)));
         query = own;
     }
-    struct cf_array *all = is_class(query, "idnt") ? identities(query) : sec_items(query, true);
+    int32_t status = is_class(query, "idnt") ? identities(query, out) : sec_items(query, true, out);
+    struct cf_array *all = *out;
     for (CFIndex i = d_CFArrayGetCount(all); object && i-- > 0;) {
         const void *other = sec_get(d_CFArrayGetValueAtIndex(all, i), "v_Ref");
         if (!other || !d_CFEqual(other, object)) d_CFArrayRemoveValueAtIndex(all, i);
     }
     d_CFRelease(own);
-    return all;
+    return status;
 }
 
 static int32_t d_SecItemCopyMatching(const struct cf_dict *query, const void **out) {
     if (out) *out = NULL;
     if (!query) return SEC_ITEM_NOT_FOUND;
     if (!about_objects(query)) {
-        int32_t (*find)(const struct cf_dict *, const void **) = dx_global_lookup("__BNSecItemCopyMatching");
+        finder *find = store_function("__BNSecItemCopyMatching");
         return find ? find(query, out) : SEC_ITEM_NOT_FOUND;
     }
     const void *limit = sec_get(query, "m_Limit");
@@ -233,9 +253,10 @@ static int32_t d_SecItemCopyMatching(const struct cf_dict *query, const void **o
     if (sec_is(limit, CF_NUMBER)) d_CFNumberGetValue(limit, 4, &most);
     bool list = most > 1 || (limit && d_CFEqual(limit, text("m_LimitAll")));
     if (list && most == 1) most = LONG_MAX;
-    struct cf_array *all = found_by(query), *answers = d_CFArrayCreateMutable(NULL, 0, &d_kCFTypeArrayCallBacks);
+    struct cf_array *all, *answers = d_CFArrayCreateMutable(NULL, 0, &d_kCFTypeArrayCallBacks);
+    int32_t status = found_by(query, &all);
     long any = 0;
-    for (CFIndex i = 0; i < d_CFArrayGetCount(all) && any < most; i++) {
+    for (CFIndex i = 0; !status && i < d_CFArrayGetCount(all) && any < most; i++) {
         const struct cf_dict *item = d_CFArrayGetValueAtIndex(all, i);
         if (sec_yes(query, "m_TrustedOnly") && !trusted(sec_get(item, "v_Ref"), sec_get(query, "m_Policy"))) continue;
         any++;
@@ -246,14 +267,14 @@ static int32_t d_SecItemCopyMatching(const struct cf_dict *query, const void **o
     if (out && d_CFArrayGetCount(answers)) *out = d_CFRetain(list ? (const void *)answers : d_CFArrayGetValueAtIndex(answers, 0));
     d_CFRelease(answers);
     d_CFRelease(all);
-    return any ? 0 : SEC_ITEM_NOT_FOUND;
+    return status ? status : any ? 0 : SEC_ITEM_NOT_FOUND;
 }
 DX_FN(SecItemCopyMatching);
 
 /* ---- changing ---- */
 
 static int32_t add_to_store(const struct cf_dict *item, const void **result) {
-    int32_t (*add)(const struct cf_dict *, const void **) = cf_foundation_function("__BNSecItemAdd");
+    finder *add = cf_foundation_function("__BNSecItemAdd");
     return add(item, result);
 }
 static int32_t add_object(const void *object, const struct cf_dict *given) {
@@ -275,9 +296,24 @@ static int32_t add_object(const void *object, const struct cf_dict *given) {
     d_CFRelease(item);
     return status;
 }
+/* A password for a keychain that the program made. */
+static int32_t add_password(struct sec_keychain *keychain, const struct cf_dict *given, const void **result) {
+    const void *object = sec_password_from(given);
+    int32_t status = object ? sec_keychain_put(keychain, object) : SEC_ALLOCATE;
+    if (!status && result) {
+        struct cf_dict *item = sec_password_attributes(object);
+        sec_set(item, "v_Ref", object);
+        *result = answer(item, given);
+        d_CFRelease(item);
+    }
+    d_CFRelease(object);
+    return status;
+}
 int32_t d_SecItemAdd(const struct cf_dict *item, const void **result) {
     if (result) *result = NULL;
     if (!item) return SEC_PARAM;
+    const void *keychain = sec_get(item, "u_Keychain");
+    if (keychain && is_password_class(item) && !sec_target(keychain)->login) return add_password(sec_target(keychain), item, result);
     const void *object = sec_get(item, "v_Ref"), *data = sec_get(item, "v_Data"), *made = NULL;
     if (!object && is_class(item, "cert")) {
         object = made = data ? d_SecCertificateCreateWithData(NULL, data) : NULL;
@@ -294,8 +330,8 @@ int32_t d_SecItemAdd(const struct cf_dict *item, const void **result) {
     if (!status && result) {
         struct cf_dict *query = d_CFDictionaryCreateMutableCopy(NULL, 0, item);
         sec_set(query, "v_Ref", object);
-        struct cf_array *all = found_by(query);
-        if (d_CFArrayGetCount(all)) *result = answer(d_CFArrayGetValueAtIndex(all, 0), item);
+        struct cf_array *all;
+        if (!found_by(query, &all) && d_CFArrayGetCount(all)) *result = answer(d_CFArrayGetValueAtIndex(all, 0), item);
         d_CFRelease(all);
         d_CFRelease(query);
     }
@@ -306,10 +342,11 @@ DX_FN(SecItemAdd);
 
 /* Deletes or updates, in the store, one by one what the query finds. */
 static int32_t each_found(const struct cf_dict *query, const struct cf_dict *change) {
-    int32_t (*delete)(const struct cf_dict *) = dx_global_lookup("__BNSecItemDelete");
-    int32_t (*update)(const struct cf_dict *, const struct cf_dict *) = dx_global_lookup("__BNSecItemUpdate");
-    struct cf_array *all = found_by(query);
-    int32_t status = d_CFArrayGetCount(all) ? 0 : SEC_ITEM_NOT_FOUND;
+    deleter *delete = dx_global_lookup("__BNSecItemDelete");
+    updater *update = dx_global_lookup("__BNSecItemUpdate");
+    struct cf_array *all;
+    int32_t status = found_by(query, &all);
+    if (!status && !d_CFArrayGetCount(all)) status = SEC_ITEM_NOT_FOUND;
     for (CFIndex i = 0; !status && i < d_CFArrayGetCount(all); i++) {
         const struct cf_dict *item = d_CFArrayGetValueAtIndex(all, i);
         const void *reference = sec_get(item, "v_PersistentRef"), *object = sec_get(item, "v_Ref");
@@ -328,7 +365,7 @@ static int32_t each_found(const struct cf_dict *query, const struct cf_dict *cha
         } else if (!change) {
             if (sec_is(object, CF_SEC_IDENTITY)) object = ((const struct sec_identity *)object)->certificate;
             sec_keychain_take(object);
-        }
+        } else if (sec_is(object, CF_SEC_KEYCHAIN_ITEM)) sec_password_change(object, change);
     }
     d_CFRelease(all);
     return status;
@@ -336,14 +373,14 @@ static int32_t each_found(const struct cf_dict *query, const struct cf_dict *cha
 int32_t d_SecItemDelete(const struct cf_dict *query) {
     if (!query) return SEC_ITEM_NOT_FOUND;
     if (about_objects(query)) return each_found(query, NULL);
-    int32_t (*delete)(const struct cf_dict *) = dx_global_lookup("__BNSecItemDelete");
+    deleter *delete = store_function("__BNSecItemDelete");
     return delete ? delete(query) : SEC_ITEM_NOT_FOUND;
 }
 DX_FN(SecItemDelete);
 int32_t d_SecItemUpdate(const struct cf_dict *query, const struct cf_dict *change) {
     if (!query || !change) return SEC_PARAM;
     if (about_objects(query)) return each_found(query, change);
-    int32_t (*update)(const struct cf_dict *, const struct cf_dict *) = dx_global_lookup("__BNSecItemUpdate");
+    updater *update = store_function("__BNSecItemUpdate");
     return update ? update(query, change) : SEC_ITEM_NOT_FOUND;
 }
 DX_FN(SecItemUpdate);

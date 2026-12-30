@@ -37,10 +37,11 @@ RUN make -j"$(nproc)" BUILD=/out && test -f /out/root/System/Library/Frameworks/
 FROM build AS test
 # fonts-dejavu-core, fonts-liberation: open TrueType fonts for CoreText (tests/c/coretext).
 # xvfb, openbox, x11-utils, xdotool: windows on an X server (tests/display/window_order.py).
+# dbus, gnome-keyring, gcr: a Secret Service and its window (tests/loader/keychain_store.py).
 # pulseaudio, pulseaudio-utils: a sound server (tests/loader/heard_pulseaudio.py).
 RUN apt-get update && apt-get install -y --no-install-recommends golang-go python3 ca-certificates fonts-dejavu-core \
     fonts-liberation libopenal1 libegl1 libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers vulkan-validationlayers spirv-tools \
-    xvfb openbox x11-utils xdotool pulseaudio pulseaudio-utils \
+    xvfb openbox x11-utils xdotool dbus gnome-keyring gcr pulseaudio pulseaudio-utils \
     && rm -rf /var/lib/apt/lists/*
 # the Go tests' go.mod wants Go 1.24, newer than Ubuntu 24.04's golang-go
 ENV GOTOOLCHAIN=go1.24.0
