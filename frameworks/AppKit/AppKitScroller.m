@@ -44,8 +44,9 @@ static void settings_changed(void) {
     BOOL small = size == NSControlSizeSmall || size == NSControlSizeMini;
     return style == NSScrollerStyleOverlay ? (small ? 14 : 16) : (small ? 11 : 15);
 }
-/* The user's "Show scroll bars" setting. Without one it goes by the pointing
- * device, which the display does not tell: see docs/DECISIONS.md. */
+/* The user's "Show scroll bars" setting. Without one macOS goes by the pointing
+ * device; the display does not tell which, so bars overlay, the same on every
+ * machine. */
 + (NSScrollerStyle)preferredScrollerStyle {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
