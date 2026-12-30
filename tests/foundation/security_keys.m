@@ -269,11 +269,12 @@ static int keychains(Ref identity, CFDataRef p12) {
     CHECK(!SecKeychainDelete(own) && SecKeychainDelete(own) == -25294 && count(NULL, true) == 0 && SecKeychainDelete(NULL) == -25295);
 
     /* Into the store that SecItem calls share. */
+    NSDictionary *all = @{K(kSecClass) : K(kSecClassCertificate), K(kSecReturnRef) : @YES, K(kSecReturnAttributes) : @YES, K(kSecMatchLimit) : K(kSecMatchLimitAll)};
+    CFIndex before = SecItemCopyMatching(D(all), &found) ? 0 : CFArrayGetCount(found); /* those the machine's administrator added */
     CHECK(!SecItemAdd(D((@{K(kSecValueRef) : (__bridge id)identity})), NULL) && SecItemAdd(D((@{K(kSecValueRef) : (__bridge id)identity})), NULL) == -25299);
     CHECK(count(login, true) == 1 && !SecItemCopyMatching(D((@{K(kSecClass) : K(kSecClassIdentity), K(kSecReturnRef) : @YES})), &found) && CFEqual(found, identity));
     CFRelease(found);
-    NSDictionary *all = @{K(kSecClass) : K(kSecClassCertificate), K(kSecReturnRef) : @YES, K(kSecReturnAttributes) : @YES, K(kSecMatchLimit) : K(kSecMatchLimitAll)};
-    CHECK(!SecItemCopyMatching(D(all), &found) && CFArrayGetCount(found) == 1);
+    CHECK(!SecItemCopyMatching(D(all), &found) && CFArrayGetCount(found) == before + 1);
     NSDictionary *one = (__bridge id)CFArrayGetValueAtIndex(found, 0);
     CHECK([one[K(kSecAttrLabel)] isEqual:@"Client"] && [one[K(kSecAttrPublicKeyHash)] length] == 20 && CFEqual((__bridge CFTypeRef)one[K(kSecValueRef)], certificate));
     CFRelease(found);
