@@ -535,7 +535,12 @@ static void start_server(void) {
     a.sin_addr.s_addr = htonl(public ? INADDR_ANY : INADDR_LOOPBACK);
     forwarded = getenv("BITTEN_DISPLAY_FORWARDED");
     socklen_t len = sizeof a;
-    if (!make_token() || bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, 16) || getsockname(fd, (struct sockaddr *)&a, &len)) {
+    bool bound = !bind(fd, (struct sockaddr *)&a, sizeof a);
+    if (!bound && errno == EADDRINUSE && requested_port < 0) { /* another program's, perhaps the one that started this one */
+        a.sin_port = 0;
+        bound = !bind(fd, (struct sockaddr *)&a, sizeof a);
+    }
+    if (!bound || !make_token() || listen(fd, 16) || getsockname(fd, (struct sockaddr *)&a, &len)) {
         dx_log(0, "display: cannot listen on port %d: %s", port, strerror(errno));
         close(fd);
         return;

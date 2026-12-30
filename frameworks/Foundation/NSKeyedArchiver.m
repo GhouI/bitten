@@ -9,6 +9,7 @@
 #import "FoundationInternal.h"
 #import <objc/runtime.h>
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -442,6 +443,7 @@ static id nothing(void) {
     NSDictionary *_top;
     BOOL _secure, _keepSecure;
     NSSet<Class> *_allowed; /* for what is decoded now, with secure coding */
+    NSMutableDictionary<NSNumber *, NSSet<Class> *> *_heldTo; /* the list a decoded collection's contents were last checked against */
     NSError *_error;
     NSDecodingFailurePolicy _policy;
     __weak id<NSKeyedUnarchiverDelegate> _delegate;
@@ -520,6 +522,7 @@ static id from_data(NSData *data, NSError **error, id (^decode)(NSKeyedUnarchive
     _top = kind(plist[@"$top"], [NSDictionary class]);
     _current = _top;
     _decoded = [NSMutableDictionary dictionary];
+    _heldTo = [NSMutableDictionary dictionary];
     _secure = YES;
     _policy = NSDecodingFailurePolicySetErrorAndReturn;
     return self;
@@ -570,6 +573,29 @@ static id from_data(NSData *data, NSError **error, id (^decode)(NSKeyedUnarchive
     if (!_secure || !exact || all_of(@[ value ], _allowed)) return value;
     return [self _bn_allows:[value class] named:NSStringFromClass([value class]) exactly:YES] ? value : nil;
 }
+static size_t stack_left(void) {
+    char here;
+    pthread_t me = pthread_self();
+    return (size_t)(&here - ((char *)pthread_get_stackaddr_np(me) - pthread_get_stacksize_np(me)));
+}
+/* A collection decoded once may be asked for again with another list, which
+ * its contents are held to in turn. */
+- (BOOL)_bn_recheck:(NSUInteger)index holding:(Class)c in:(NSDictionary *)raw {
+    if (!_secure || !_allowed || [_heldTo[@(index)] isEqual:_allowed]) return YES;
+    if (!is_any(c, @[ [NSArray class], [NSMutableArray class], [NSSet class], [NSMutableSet class], [NSDictionary class], [NSMutableDictionary class] ])) return YES;
+    if (stack_left() < 64 << 10) {
+        [self failWithError:corrupt(@"The archive's objects are nested too deeply")];
+        return NO;
+    }
+    _heldTo[@(index)] = _allowed;
+    for (NSString *key in @[ @"NS.keys", @"NS.objects" ])
+        for (id each in kind(raw[key], [NSArray class])) {
+            NSUInteger i;
+            if (is_uid(each, &i)) [self _bn_object:i exactly:NO];
+            if (_error) return NO;
+        }
+    return YES;
+}
 - (id)_bn_object:(NSUInteger)index exactly:(BOOL)exact {
     if (_error || index == 0 || index >= _objects.count) return nil;
     id raw = _objects[index];
@@ -588,8 +614,13 @@ static id from_data(NSData *data, NSError **error, id (^decode)(NSKeyedUnarchive
         c = [d unarchiver:self cannotDecodeObjectOfClassName:name originalClasses:cls[@"$classes"]];
     if (![self _bn_allows:c named:name exactly:exact]) return nil;
     id done = _decoded[@(index)];
-    if (done) return done == nothing() ? nil : done;
+    if (done) return done == nothing() || ![self _bn_recheck:index holding:c in:raw] ? nil : done;
+    if (stack_left() < 64 << 10) {
+        [self failWithError:corrupt(@"The archive's objects are nested too deeply")];
+        return nil;
+    }
     _decoded[@(index)] = nothing(); /* cycles decode as nil */
+    if (_secure && _allowed) _heldTo[@(index)] = _allowed;
     id result = nil;
     NSDictionary *saved = _current;
     _current = raw;
