@@ -9351,6 +9351,19 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   frame for each packet, and until then what follows is early. Trimmed frames in
   the middle still end the file. Not compared with a Mac.
 
+## 2026-12-30: Sound stops even if the speaker is stuck (PR: capy/sound-stop)
+
+- AudioQueue and output units no longer wait forever in a PulseAudio write.
+  A stopped microphone no longer leaves a thread waiting for its next sample.
+  A unit disposed of by its own callback lives until its thread has finished.
+- `check-heard` covers a server that never answers, loses its connection, stops
+  taking sound or never confirms a drain. `check-pulseaudio` repeats playback
+  with a real server and a pipe for a speaker, when PulseAudio is installed.
+  Both check the samples after stopping, restarting and resuming the speaker.
+- `media` checks the engine's rate by the clock, not the startup delay of the
+  host's sound device. When listening to the microphone through the engine,
+  silence after the last frame no longer counts as a gap inside the recording.
+
 ## 2026-12-30: Families that stopped programs at launch (PR: first-launch)
 
 - Eighteen of twenty programs nobody had tried here closed at launch. What stopped
