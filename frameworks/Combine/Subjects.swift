@@ -191,17 +191,18 @@ where Downstream.Input == Output, Downstream.Failure == Failure {
   private var demand: Subscribers.Demand = .none
   private var running = false
   private let completion: Subscribers.Completion<Failure>
-  let description: String
+  private let label: () -> String
+  var description: String { return label() }
 
   private init(_ downstream: Downstream, first: Output, pull: @escaping () -> Output?, completion: Subscribers.Completion<Failure>,
-               label: String) {
+               label: @escaping () -> String) {
     self.downstream = downstream
     self.pull = pull
     pending = first
     self.completion = completion
-    description = label
+    self.label = label
   }
-  static func start(_ downstream: Downstream, label: String, completion: Subscribers.Completion<Failure> = .finished,
+  static func start(_ downstream: Downstream, label: @autoclosure @escaping () -> String, completion: Subscribers.Completion<Failure> = .finished,
                     _ pull: @escaping () -> Output?) {
     guard let first = pull() else {
       downstream.receive(subscription: Subscriptions.empty)

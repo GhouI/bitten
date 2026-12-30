@@ -54,6 +54,39 @@ internal final class _CombineLock {
   }
 }
 
+@_silgen_name("pthread_mutexattr_init") private func _pthread_mutexattr_init(_ a: UnsafeMutableRawPointer) -> Int32
+@_silgen_name("pthread_mutexattr_settype") private func _pthread_mutexattr_settype(_ a: UnsafeMutableRawPointer, _ type: Int32) -> Int32
+@_silgen_name("pthread_mutexattr_destroy") private func _pthread_mutexattr_destroy(_ a: UnsafeMutableRawPointer) -> Int32
+@_silgen_name("pthread_mutex_init") private func _pthread_mutex_init(_ m: UnsafeMutableRawPointer, _ a: UnsafeRawPointer?) -> Int32
+@_silgen_name("pthread_mutex_destroy") private func _pthread_mutex_destroy(_ m: UnsafeMutableRawPointer) -> Int32
+@_silgen_name("pthread_mutex_lock") private func _pthread_mutex_lock(_ m: UnsafeMutableRawPointer) -> Int32
+@_silgen_name("pthread_mutex_trylock") private func _pthread_mutex_trylock(_ m: UnsafeMutableRawPointer) -> Int32
+@_silgen_name("pthread_mutex_unlock") private func _pthread_mutex_unlock(_ m: UnsafeMutableRawPointer) -> Int32
+
+/// Held while an operator with several upstreams calls its downstream, so
+/// that two threads never run it at once. The thread that holds it may take
+/// it again: a sink may send to one of the upstreams.
+internal final class _Turn {
+  private let mutex = UnsafeMutableRawPointer.allocate(byteCount: 64, alignment: 8)
+  init() {
+    let recursive: Int32 = 2
+    let attributes = UnsafeMutableRawPointer.allocate(byteCount: 16, alignment: 8)
+    _ = _pthread_mutexattr_init(attributes)
+    _ = _pthread_mutexattr_settype(attributes, recursive)
+    _ = _pthread_mutex_init(mutex, attributes)
+    _ = _pthread_mutexattr_destroy(attributes)
+    attributes.deallocate()
+  }
+  deinit {
+    _ = _pthread_mutex_destroy(mutex)
+    mutex.deallocate()
+  }
+  func take() { _ = _pthread_mutex_lock(mutex) }
+  /// False when another thread has it.
+  func takeIfFree() -> Bool { return _pthread_mutex_trylock(mutex) == 0 }
+  func end() { _ = _pthread_mutex_unlock(mutex) }
+}
+
 public struct CombineIdentifier: Hashable, CustomStringConvertible {
   private let value: UInt64
   nonisolated(unsafe) private static var next: UInt64 = 0
@@ -264,6 +297,10 @@ final class _OperatorSubscription<Input, UpstreamFailure: Error, Downstream: Sub
   /// for: this then counts what the downstream still wants.
   let wantsAll: Bool
   private var demand: Subscribers.Demand = .none
+  /// Upstream has given its subscription, or ended without one.
+  private var started = false
+  /// An end that came before that: the downstream gets it after its subscription.
+  private var earlyEnd: Subscribers.Completion<Downstream.Failure>?
   init(_ downstream: Downstream, wantsAll: Bool = false,
        value: @escaping (Input, _OperatorSubscription) -> Subscribers.Demand,
        completion: @escaping (Subscribers.Completion<UpstreamFailure>, _OperatorSubscription) -> Void) {
@@ -276,10 +313,17 @@ final class _OperatorSubscription<Input, UpstreamFailure: Error, Downstream: Sub
 
   // as the upstream's subscriber
   func receive(subscription: Subscription) {
-    let d: Downstream? = lock.withLock {
-      guard _downstream != nil, _upstream == nil else { return nil }
+    let (d, early): (Downstream?, Subscribers.Completion<Downstream.Failure>?) = lock.withLock {
+      guard _downstream != nil, _upstream == nil else { return (nil, nil) }
+      started = true
+      if let earlyEnd { return (nil, earlyEnd) }
       _upstream = subscription
-      return _downstream
+      return (_downstream, nil)
+    }
+    if let early {
+      subscription.cancel()
+      downstream?.receive(subscription: Subscriptions.empty)
+      return finish(early)
     }
     guard let d else {
       subscription.cancel()
@@ -295,6 +339,7 @@ final class _OperatorSubscription<Input, UpstreamFailure: Error, Downstream: Sub
   func receive(completion: Subscribers.Completion<UpstreamFailure>) {
     let active: Bool = lock.withLock {
       guard _downstream != nil else { return false }
+      started = true
       _upstream = nil
       return true
     }
@@ -349,6 +394,10 @@ final class _OperatorSubscription<Input, UpstreamFailure: Error, Downstream: Sub
   func finish(_ completion: Subscribers.Completion<Downstream.Failure>) {
     let (d, u, c): (Downstream?, Subscription?, (() -> Void)?) = lock.withLock {
       guard let prevD = _downstream else { return (nil, nil, nil) }
+      guard started else {
+        if earlyEnd == nil { earlyEnd = completion }
+        return (nil, nil, nil)
+      }
       let prevU = _upstream
       let prevC = _onCancel
       _upstream = nil

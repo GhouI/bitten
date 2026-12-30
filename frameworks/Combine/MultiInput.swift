@@ -7,11 +7,15 @@
 final class _MergeCore<Output, Failure: Error, Downstream: Subscriber>: Subscription
 where Downstream.Input == Output, Downstream.Failure == Failure {
   private let lock = _CombineLock()
+  private let turn = _Turn()
   private var downstream: Downstream?
   private var children: [Int: Subscription] = [:]
   private var waiting: [(Int, Output)] = []
   private var demand: Subscribers.Demand = .none
   private var draining = false
+  /// Whether the upstreams were asked for everything. That waits until
+  /// nothing is in line here, or later values would overtake it.
+  private var opened = false
   private var active: Int
   private var nextID = 0
   /// Called when the downstream cancels or it is all over (flatMap's outer
@@ -67,41 +71,62 @@ where Downstream.Input == Output, Downstream.Failure == Failure {
     let ask: Subscribers.Demand? = lock.withLock {
       guard downstream != nil, children[id] == nil else { return nil }
       children[id] = s
-      return demand == .unlimited ? .unlimited : .max(1)
+      return opened ? .unlimited : .max(1)
     }
     if let ask { s.request(ask) } else { s.cancel() }
   }
   private func value(_ v: Output, _ id: Int) -> Subscribers.Demand {
-    let (d, all): (Downstream?, Bool) = lock.withLock {
-      guard let d = downstream else { return (nil, true) }
-      if demand == .unlimited { return (d, true) }
+    turn.take()
+    let d: Downstream? = lock.withLock {
+      guard let d = downstream else { return nil }
       if demand > .none && waiting.isEmpty && !draining {
         demand -= 1
-        return (d, false)
+        return d
       }
       waiting.append((id, v))
-      return (nil, true)
+      return nil
     }
-    guard let d else { return .none }
-    let more = d.receive(v)
-    if all { return .none }
-    if more > .none { request(more) }
-    return .max(1)
+    let more = d?.receive(v) ?? .none
+    if more > .none { lock.withLock { demand += more } }
+    turn.end()
+    pump()
+    return d == nil || lock.withLock({ opened }) ? .none : .max(1)
   }
   func request(_ more: Subscribers.Demand) {
-    let (everything, go): ([Subscription], Bool) = lock.withLock {
-      guard downstream != nil, more > .none else { return ([], false) }
-      let was = demand
-      demand += more
-      let grown = demand == .unlimited && was != .unlimited ? Array(children.values) : []
-      if draining || waiting.isEmpty { return (grown, false) }
-      draining = true
-      return (grown, true)
+    lock.withLock { demand += more }
+    pump()
+  }
+  private enum Step { case give, open([Subscription]), nothing }
+  /// Gives what waits while it is wanted, then asks for everything if that
+  /// is wanted. Never waits for a thread that is in the downstream now: that
+  /// one comes here when it is out again.
+  private func pump() {
+    while true {
+      let step: Step = lock.withLock {
+        guard downstream != nil, !draining, demand > .none else { return .nothing }
+        if !waiting.isEmpty { return .give }
+        guard demand == .unlimited, !opened else { return .nothing }
+        opened = true
+        return .open(Array(children.values))
+      }
+      switch step {
+      case .nothing: return
+      case .open(let all): for s in all { s.request(.unlimited) }
+      case .give:
+        guard turn.takeIfFree() else { return }
+        drain()
+        turn.end()
+        finishIfDone()
+      }
     }
-    if go { drain() }
-    for s in everything { s.request(.unlimited) }
   }
   private func drain() {
+    let mine: Bool = lock.withLock {
+      if draining { return false }
+      draining = true
+      return true
+    }
+    guard mine else { return }
     while true {
       let step: (Downstream, Output, Subscription?)? = lock.withLock {
         guard let d = downstream, demand > .none, !waiting.isEmpty else {
@@ -112,16 +137,11 @@ where Downstream.Input == Output, Downstream.Failure == Failure {
         let (id, v) = waiting.removeFirst()
         return (d, v, demand == .unlimited ? nil : children[id])
       }
-      guard let (d, v, source) = step else { break }
+      guard let (d, v, source) = step else { return }
       let more = d.receive(v)
-      let grown: [Subscription] = lock.withLock {
-        let was = demand
-        demand += more
-        return demand == .unlimited && was != .unlimited ? Array(children.values) : []
-      }
-      if grown.isEmpty { source?.request(.max(1)) } else { for s in grown { s.request(.unlimited) } }
+      if more > .none { lock.withLock { demand += more } }
+      source?.request(.max(1))
     }
-    finishIfDone()
   }
   private func ended(_ c: Subscribers.Completion<Failure>, _ id: Int) {
     if case .failure = c { return finish(c) }
@@ -159,7 +179,9 @@ where Downstream.Input == Output, Downstream.Failure == Failure {
     guard let d else { return }
     for s in all { s.cancel() }
     hook?()
+    turn.take()
     d.receive(completion: c)
+    turn.end()
   }
   func cancel() {
     let (_, all, hook) = end()
@@ -179,11 +201,12 @@ final class _Slot<Value> {
 final class _JoinCore<Output, Failure: Error, Downstream: Subscriber>: Subscription
 where Downstream.Input == Output, Downstream.Failure == Failure {
   private let lock = _CombineLock()
+  private let turn = _Turn()
   private var downstream: Downstream?
   private var sources: [Subscription?]
   private var finished: [Bool]
   private var demand: Subscribers.Demand = .none
-  private var emitting = false
+  private var draining = false
   /// For zip: whether a slot has nothing in line.
   private var isEmpty: [() -> Bool] = []
   private let zips: Bool
@@ -205,6 +228,7 @@ where Downstream.Input == Output, Downstream.Failure == Failure {
       subscription: { self.subscribed($0, index) },
       value: { v in
         var v: P.Output? = v
+        self.turn.take()
         let old: P.Output? = self.lock.withLock {
           defer { v = nil }
           if self.zips {
@@ -216,7 +240,9 @@ where Downstream.Input == Output, Downstream.Failure == Failure {
           return old
         }
         withExtendedLifetime(old) {}
-        self.emit()
+        if !self.zips { self.emitLatest() }
+        self.turn.end()
+        if self.zips { self.emitPairs() }
       },
       completion: { self.ended($0, index) }))
   }
@@ -236,21 +262,42 @@ where Downstream.Input == Output, Downstream.Failure == Failure {
       return sources
     }
     for s in all { s?.request(more) }
-    if zips { emit() }
+    if zips { emitPairs() }
   }
-  private func emit() {
-    while true {
-      let step: (Downstream, Output)? = lock.withLock {
-        guard let d = downstream, demand > .none, let v = take?() else { return nil }
-        demand -= 1
-        return (d, v)
-      }
-      guard let (d, v) = step else { break }
-      let more = d.receive(v)
-      if more > .none { request(more) }
-      if !zips { return }
+  private func next() -> (Downstream, Output)? {
+    return lock.withLock {
+      guard let d = downstream, demand > .none, let v = take?() else { return nil }
+      demand -= 1
+      return (d, v)
     }
-    if zips { finishIfDry() }
+  }
+  private func emitLatest() {
+    guard let (d, v) = next() else { return }
+    let more = d.receive(v)
+    if more > .none { request(more) }
+  }
+  /// Like a merge's pump: never waits for a thread that is in the
+  /// downstream, which comes here when it is out again.
+  private func emitPairs() {
+    while lock.withLock({
+      downstream != nil && !draining && demand > .none && isEmpty.count == sources.count && !isEmpty.contains { $0() }
+    }) {
+      guard turn.takeIfFree() else { return }
+      let mine: Bool = lock.withLock {
+        if draining { return false }
+        draining = true
+        return true
+      }
+      if mine {
+        while let (d, v) = next() {
+          let more = d.receive(v)
+          if more > .none { request(more) }
+        }
+        lock.withLock { draining = false }
+      }
+      turn.end()
+    }
+    finishIfDry()
   }
   /// A zip is over once a finished upstream has nothing left in line.
   private func finishIfDry() {
@@ -279,7 +326,9 @@ where Downstream.Input == Output, Downstream.Failure == Failure {
     let (d, all, kept) = end()
     guard let d else { return }
     for s in all { s?.cancel() }
+    turn.take()
     d.receive(completion: c)
+    turn.end()
     withExtendedLifetime(kept) {}
   }
   func cancel() {
@@ -357,6 +406,7 @@ extension Publishers {
 final class _SwitchCore<Output, Failure: Error, Downstream: Subscriber>: Subscription
 where Downstream.Input == Output, Downstream.Failure == Failure {
   private let lock = _CombineLock()
+  private let turn = _Turn()
   private var downstream: Downstream?
   private var outerSubscription: Subscription?
   private var inner: Subscription?
@@ -404,6 +454,8 @@ where Downstream.Input == Output, Downstream.Failure == Failure {
       if ask > .none { s.request(ask) }
     }
     func receive(_ v: Output) -> Subscribers.Demand {
+      core.turn.take()
+      defer { core.turn.end() }
       let d: Downstream? = core.lock.withLock {
         guard core.generation == generation else { return nil }
         core.demand -= 1
@@ -446,7 +498,9 @@ where Downstream.Input == Output, Downstream.Failure == Failure {
     let (d, a, b) = end()
     a?.cancel()
     b?.cancel()
+    turn.take()
     d?.receive(completion: c)
+    turn.end()
   }
   func request(_ more: Subscribers.Demand) {
     let s: Subscription? = lock.withLock {
