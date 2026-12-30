@@ -602,7 +602,7 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 SWLIB_MACOS_14 := visionkit appintents appkititems attrbehaviour attributed calendar charts \
                   coregraphics darwin formatstyle formatters listformatter \
                   livetext localized locbehaviour network obsbehaviour packs photosui \
-                  regressions storekit swiftui swiftuigaps swiftuimore swiftuireg uttype \
+                  regressions scrollbars storekit swiftui swiftuigaps swiftuimore swiftuireg uttype \
                   xexistential xml
 SWLIB_MACOS_15 := conc2behaviour langbehaviour
 swlib_macos = $(or $(if $(filter $(1),$(SWLIB_MACOS_14)),14.0),$(if $(filter $(1),$(SWLIB_MACOS_15)),15.0),11.0)
@@ -629,6 +629,7 @@ SWLIB_LIBS_photosui := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(PHOTOSUI)
 SWLIB_LIBS_storekit := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call objc_fw_lib,StoreKit) $(LIBCONCURRENCY)
 SWLIB_LIBS_smallswift := $(FOUNDATION) $(call swift_fw_lib,CryptoKit) $(call swift_fw_lib,Accessibility) $(call swift_fw_lib,Symbols)
 SWLIB_SWIFTUI := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call overlay_lib,Observation)
+SWLIB_LIBS_scrollbars := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftui := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuigaps := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuimore := $(SWLIB_SWIFTUI)

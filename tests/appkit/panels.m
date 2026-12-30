@@ -146,6 +146,28 @@ int main(void) {
     [open ok:nil];
     CHECK(open.URLs.count == 2 && [open.URLs[0].path isEqual:P(@"a.png")] && [open.URLs[1].path isEqual:P(@"b.txt")]);
 
+    /* The list's scroller takes the mouse, not the row under it. */
+    [fm createDirectoryAtPath:P(@"Many") withIntermediateDirectories:YES attributes:nil error:NULL];
+    for (int i = 0; i < 60; i++)
+        [@"x" writeToFile:P(([NSString stringWithFormat:@"Many/%d.txt", i])) atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+    open.directoryURL = [NSURL fileURLWithPath:P(@"Many") isDirectory:YES];
+    got = -1;
+    [open beginWithCompletionHandler:^(NSModalResponse r) { got = r; }];
+    NSScrollView *list = scroll_of(open.contentView);
+    [list flashScrollers];
+    NSScroller *bar = list.verticalScroller;
+    NSRect knob = [bar rectForPart:NSScrollerKnob];
+    NSPoint from = [bar convertPoint:NSMakePoint(NSMidX(knob), NSMidY(knob)) toView:nil], to = NSMakePoint(from.x, from.y - 60);
+    int changes = watch.changes;
+    [NSApp postEvent:mouse(NSEventTypeLeftMouseDragged, open, to, 1, 0) atStart:NO];
+    [NSApp postEvent:mouse(NSEventTypeLeftMouseUp, open, to, 1, 0) atStart:NO];
+    [open sendEvent:mouse(NSEventTypeLeftMouseDown, open, from, 1, 0)];
+    CHECK(list.contentView.bounds.origin.y > 100 && watch.changes == changes);
+    [open cancel:nil];
+    CHECK(got == NSModalResponseCancel);
+    open.directoryURL = dir;
+    [fm removeItemAtPath:P(@"Many") error:NULL];
+
     /* Directories: nothing selected chooses the one shown. Packages are files. */
     NSOpenPanel *dirs = [NSOpenPanel openPanel];
     dirs.canChooseDirectories = YES;

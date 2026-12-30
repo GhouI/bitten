@@ -9438,3 +9438,31 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   file type, and metadata has no search index. draw.io's Metal library does not
   compile, and it goes on without. How strong a layer's shadow blurs is assumed.
   Windows that programs move were tried on X11 only. Not compared with a Mac.
+
+## 2026-12-30: Scroll bars (PR: scroll-bars)
+
+- No scroll view had ever shown one: NSScrollView made two scrollers and kept
+  their values, but never put them in the view or gave them a frame.
+- NSScrollView places its scrollers in both styles, beside the content or over
+  it, with insets, borders, a table's header and corner view, and right to left.
+  Legacy ones hide when there is nothing to scroll, if told to. Overlay ones
+  show when the view is first seen, while the user scrolls, while the pointer is
+  on them and for `flashScrollers`, then fade. Which style: docs/DECISIONS.md.
+- A document that changes size moves the scrollers with it, and a view past its
+  new end comes back.
+- The knob, the track (a page, or with Option the spot), the wheel, and Page Up,
+  Page Down, Home and End scroll one content. The paging keys had done nothing.
+  Moving the mouse on a held track no longer pages for each movement.
+- SwiftUI's ScrollView, List and Form have the same scrollers;
+  `scrollIndicators`, `showsIndicators`, `scrollIndicatorsFlash` and
+  `contentMargins(for: .scrollIndicators)` do what they say.
+- Constraints between a document and its clip view hold for the document at rest.
+  The layout pass had moved a pinned document along with the scroll, so it never
+  moved on the screen (VLC's preferences).
+- A press on the scroller of the open panel's list is the scroller's, not the row's.
+- Tests: `appkit/scroll_bars` (with SCROLL_BARS_PICTURES set to a folder it leaves
+  pictures) and `swiftlib/scrollbars`.
+- Known: content insets still shrink the clip view instead of letting the content
+  go on under what is above it. Accessory views beside a scroller do not make a
+  scroll view fall back to legacy bars. SwiftUI's `scrollTo` does nothing.
+  `-autoscroll:` does nothing. Not compared with a Mac.

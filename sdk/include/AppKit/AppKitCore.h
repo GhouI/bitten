@@ -1474,6 +1474,7 @@ enum {
 - (void)unregisterDraggedTypes;
 @property (readonly, copy) NSArray<NSPasteboardType> *registeredDraggedTypes;
 @property (nullable, readonly) NSScrollView *enclosingScrollView;
+@property NSUserInterfaceLayoutDirection userInterfaceLayoutDirection;
 - (BOOL)isDescendantOf:(NSView *)view;
 @property (readonly, getter=isHiddenOrHasHiddenAncestor) BOOL hiddenOrHasHiddenAncestor;
 @property (readonly) NSInteger tag;
@@ -1582,6 +1583,11 @@ typedef NS_ENUM(NSUInteger, NSUsableScrollerParts) {
 @property (nullable, strong) NSScroller *horizontalScroller;
 @property BOOL autohidesScrollers;
 @property NSScrollerStyle scrollerStyle;
+@property NSScrollerKnobStyle scrollerKnobStyle;
+@property BOOL scrollsDynamically;
+@property CGFloat pageScroll;
+@property CGFloat verticalPageScroll;
+@property CGFloat horizontalPageScroll;
 @property NSScrollElasticity verticalScrollElasticity;
 @property NSScrollElasticity horizontalScrollElasticity;
 @property BOOL usesPredominantAxisScrolling;

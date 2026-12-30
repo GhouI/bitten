@@ -53,6 +53,7 @@
 + (instancetype)scrollableTextView {
     NSScrollView *sv = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
     NSTextView *tv = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    tv.autoresizingMask = NSViewWidthSizable;
     sv.documentView = tv;
     sv.hasVerticalScroller = YES;
     return (NSTextView *)sv;

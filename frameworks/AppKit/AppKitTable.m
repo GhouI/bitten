@@ -433,6 +433,12 @@ NSNotificationName const NSTableViewColumnDidMoveNotification = @"NSTableViewCol
     }
     _tiling = NO;
 }
+/* Columns that were fitted to the view fit another width too. */
+- (NSSize)_bn_neededSize {
+    if (!_counted) return self.frame.size;
+    CGFloat w = [self _bn_columnsWidth];
+    return NSMakeSize(_fittedTo > 0 && w <= _fittedTo + 1 ? 0 : w, [self _bn_topOf:_count]);
+}
 - (void)layout {
     [super layout];
     [self tile];
