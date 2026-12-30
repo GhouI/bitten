@@ -369,7 +369,7 @@ struct _PathInner: Codable { var deep = _PathLeaf() }
   var bad = 0
   if String(describing: Data([1, 2, 3])) != "3 bytes" { bad |= 1 }
   if String(describing: URL(string: "https://example.com/a?b=c")!) != "https://example.com/a?b=c" { bad |= 2 }
-  if String(describing: URL(fileURLWithPath: "/tmp/x")) != "file:///tmp/x" { bad |= 4 }
+  if String(describing: URL(fileURLWithPath: "/tmp/bitten-no-such-file")) != "file:///tmp/bitten-no-such-file" { bad |= 4 }
   if String(describing: UUID(uuidString: "E621E1F8-C36C-495A-93FC-0C247A3E6E5F")!) != "E621E1F8-C36C-495A-93FC-0C247A3E6E5F" { bad |= 8 }
   if String(describing: Date(timeIntervalSinceReferenceDate: 0)) != "2001-01-01 00:00:00 +0000" { bad |= 0x10 }
   if String(describing: Decimal(string: "1.25")!) != "1.25" { bad |= 0x20 }

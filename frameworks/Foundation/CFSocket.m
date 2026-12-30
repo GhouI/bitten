@@ -22,6 +22,9 @@ enum { kRead = 1, kAccept = 2, kData = 3, kConnect = 4, kWrite = 8 };
 enum { kReenableRead = 1, kReenableAccept = 2, kReenableData = 3, kReenableWrite = 8, kCloseOnInvalidate = 128 };
 enum { kSuccess = 0, kError = -1, kTimeout = -2 };
 
+enum { SOCKET_TYPE = 210 };
+CFTypeID CFSocketGetTypeID(void) { return SOCKET_TYPE; }
+
 @interface __NSCFSocket : NSObject {
   @public
     int _fd;
@@ -35,6 +38,7 @@ enum { kSuccess = 0, kError = -1, kTimeout = -2 };
 }
 @end
 @implementation __NSCFSocket
+- (CFTypeID)_cfTypeID { return SOCKET_TYPE; }
 static void drop(dispatch_source_t *source) {
     if (!*source) return;
     dispatch_source_cancel(*source);

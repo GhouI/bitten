@@ -119,6 +119,9 @@ NSString *NSHomeDirectory(void) {
     struct passwd *pw = getpwuid(getuid());
     return pw && pw->pw_dir ? [NSString stringWithUTF8String:pw->pw_dir] : @"/";
 }
+CFURLRef CFCopyHomeDirectoryURL(void) {
+    return (__bridge_retained CFURLRef)[NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES];
+}
 /* The full name: the GECOS field up to its first comma, or the login. */
 NSString *NSFullUserName(void) {
     struct passwd *pw = getpwuid(getuid());
@@ -158,6 +161,18 @@ NSString *NSTemporaryDirectory(void) {
     return self;
 }
 - (void)getUUIDBytes:(unsigned char *)bytes { memcpy(bytes, _bytes, 16); }
+/* In constant time: every byte is looked at whatever the first ones are. */
+- (NSComparisonResult)compare:(NSUUID *)other {
+    if (!other) [NSException raise:NSInvalidArgumentException format:@"-[NSUUID compare:]: nil argument"];
+    uint8_t theirs[16];
+    [other getUUIDBytes:theirs];
+    int order = 0;
+    for (int i = 15; i >= 0; i--) {
+        int difference = _bytes[i] - theirs[i], unequal = -(difference != 0);
+        order = (order & ~unequal) | (difference & unequal);
+    }
+    return order < 0 ? NSOrderedAscending : order > 0 ? NSOrderedDescending : NSOrderedSame;
+}
 - (instancetype)initWithUUIDString:(NSString *)string {
     if (!(self = [super init])) return nil;
     const char *s = string.UTF8String;

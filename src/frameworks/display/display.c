@@ -6,7 +6,8 @@
  * that draws every window on a canvas, over a WebSocket, and sends mouse,
  * scroll and keyboard input back; AppKit takes that input with
  * bitten_display_next_event() (or waits on bitten_display_event_fd()).
- * The decision is recorded in docs/DECISIONS.md.
+ * access.c says who may have the page. The decisions are recorded in
+ * docs/DECISIONS.md.
  *
  * Coordinates are pixels with the origin at the top left: a window's
  * position on the page, and event locations within a window. Mac screen
@@ -22,7 +23,7 @@
  *     rest of the window is as the last frame left it
  * page to server, text messages, one JSON object each:
  *   {"t":"down"|"up"|"move"|"drag"|"scroll"|"key"|"keyup"|"close"|"resize"|
- *        "miniaturize"|"zoom"|"deminiaturize",
+ *        "miniaturize"|"zoom"|"deminiaturize"|"viewport"|"edge"|"cancelMenu",
  *    "w":window, "x":..., "y":..., "b":button, "m":modifier flags,
  *    "k":virtual key code, "c":"characters", "dx":..., "dy":..., "cw":..., "ch":...}
  * Integers are little-endian. */
@@ -37,12 +38,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/random.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "dx.h"
 #include "../coregraphics/cg.h"
 
+#include "access.h"
 #include "display.h"
 #include "page.h"                          /* the page: DISPLAY_PAGE */
 
@@ -85,9 +89,27 @@ static struct window *find_or_add(uint32_t id) {
 static struct bitten_display_event queue[QUEUE];
 static size_t q_head, q_count;
 static int event_fd = -1;
+static int64_t pending_press;
+
+static int64_t now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+int display_press_timeout(int timeout_ms) {
+    pthread_mutex_lock(&display_lock);
+    int64_t since = pending_press;
+    pthread_mutex_unlock(&display_lock);
+    if (!since) return -1;
+    int64_t left = since + timeout_ms - now_ms();
+    return left > 0 ? (int)left : 0;
+}
 
 void display_push_event(const struct bitten_display_event *e) {
     pthread_mutex_lock(&display_lock);
+    if (!pending_press && (e->type == EV_MOUSE_DOWN || e->type == EV_KEY_DOWN || e->type == EV_SCROLL))
+        pending_press = now_ms();
     if (q_count == QUEUE) {                /* drop the oldest */
         q_head = (q_head + 1) % QUEUE;
         q_count--;
@@ -266,6 +288,7 @@ static void handle_input(const char *json) {
         {"\"drag\"", EV_MOUSE_DRAGGED}, {"\"scroll\"", EV_SCROLL}, {"\"key\"", EV_KEY_DOWN},
         {"\"keyup\"", EV_KEY_UP}, {"\"close\"", EV_CLOSE}, {"\"resize\"", EV_RESIZE},
         {"\"miniaturize\"", EV_MINIATURIZE}, {"\"zoom\"", EV_ZOOM}, {"\"deminiaturize\"", EV_DEMINIATURIZE},
+        {"\"viewport\"", EV_WORKAREA}, {"\"edge\"", EV_BAR_EDGE}, {"\"cancelMenu\"", EV_MENU_CANCEL},
     };
     const char *t = strstr(json, "\"t\":");
     if (!t) return;
@@ -423,32 +446,57 @@ static void serve_websocket(int fd, const char *key) {
     pthread_mutex_destroy(&c.write_lock);
 }
 
+/* What lets somebody in who does not reach this by localhost, and whether
+ * the connections come by way of something that hides where they are from
+ * (the ports of a container). */
+static char token[DISPLAY_TOKEN_SIZE];
+static bool forwarded;
+
+static bool is_near(int fd) {
+    struct sockaddr_in a = {0};
+    socklen_t len = sizeof a;
+    return forwarded || (!getpeername(fd, (struct sockaddr *)&a, &len) && a.sin_family == AF_INET && ntohl(a.sin_addr.s_addr) >> 24 == 127);
+}
+static void refuse(int fd, int status) {
+    static const char why[] = "bitten shows this page at http://localhost only, or at the address with ?token= that it printed.\n";
+    static bool said;
+    if (status == 403 && !__atomic_exchange_n(&said, true, __ATOMIC_RELAXED))
+        dx_log(0, "display: refused a page that is not at localhost. If it is yours, add ?token=%s to its address", token);
+    char reply[400];
+    int n = snprintf(reply, sizeof reply, "HTTP/1.1 %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %zu\r\n"
+                     "Connection: close\r\n\r\n%s",
+                     status == 403 ? "403 Forbidden" : status == 431 ? "431 Request Header Fields Too Large" : "400 Bad Request",
+                     strlen(why), why);
+    send_all(fd, reply, (size_t)n);
+}
+
 static void *connection(void *arg) {
     int fd = (int)(intptr_t)arg;
-    char req[4096];
+    enum { ROOM = 65536 }; /* a browser sends the cookies of everything at localhost */
+    char *req = malloc(ROOM), key[100];
     size_t n = 0;
-    while (n + 1 < sizeof req) {
-        ssize_t k = recv(fd, req + n, sizeof req - 1 - n, 0);
+    while (req && n + 1 < ROOM) {
+        ssize_t k = recv(fd, req + n, ROOM - 1 - n, 0);
         if (k <= 0) break;
         n += (size_t)k;
         req[n] = 0;
-        if (strstr(req, "\r\n\r\n")) break;
+        char *end = strstr(req, "\r\n\r\n");
+        if (end) { end[4] = 0; break; } /* what follows is no header */
     }
-    req[n] = 0;
-    char *key = strcasestr(req, "Sec-WebSocket-Key:");
-    if (key) {
-        key += 18;
-        while (*key == ' ') key++;
-        char *end = strpbrk(key, "\r\n");
-        if (end) *end = 0;
+    const int status = n ? display_access(req, token, is_near(fd)) : 0;
+    if (status && status != 200) {
+        refuse(fd, status);
+    } else if (status && display_header(req, "Sec-WebSocket-Key", key, sizeof key) == 1) {
         serve_websocket(fd, key);
-    } else if (!strncmp(req, "GET ", 4)) {
-        char head[160];
+    } else if (status && !strncmp(req, "GET ", 4)) {
+        char head[320];
         int hl = snprintf(head, sizeof head,
                           "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %zu\r\n"
-                          "Cache-Control: no-store\r\nConnection: close\r\n\r\n", strlen(DISPLAY_PAGE));
+                          "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n"
+                          "Content-Security-Policy: frame-ancestors 'none'\r\nConnection: close\r\n\r\n", strlen(DISPLAY_PAGE));
         if (send_all(fd, head, (size_t)hl)) send_all(fd, DISPLAY_PAGE, strlen(DISPLAY_PAGE));
     }
+    free(req);
     close(fd);
     return NULL;
 }
@@ -468,6 +516,13 @@ static void *acceptor(void *arg) {
     }
 }
 
+static bool make_token(void) {
+    uint8_t random[(DISPLAY_TOKEN_SIZE - 1) / 2];
+    if (getrandom(random, sizeof random, 0) != sizeof random) return false;
+    for (size_t i = 0; i < sizeof random; i++) snprintf(token + 2 * i, 3, "%02x", random[i]);
+    return true;
+}
+
 static void start_server(void) {
     const char *env = getenv("BITTEN_DISPLAY_PORT");
     int port = requested_port >= 0 ? requested_port : env ? atoi(env) : 7681;
@@ -476,9 +531,11 @@ static void start_server(void) {
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
-    a.sin_addr.s_addr = htonl(getenv("BITTEN_DISPLAY_PUBLIC") ? INADDR_ANY : INADDR_LOOPBACK);
+    const bool public = getenv("BITTEN_DISPLAY_PUBLIC");
+    a.sin_addr.s_addr = htonl(public ? INADDR_ANY : INADDR_LOOPBACK);
+    forwarded = getenv("BITTEN_DISPLAY_FORWARDED");
     socklen_t len = sizeof a;
-    if (bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, 16) || getsockname(fd, (struct sockaddr *)&a, &len)) {
+    if (!make_token() || bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, 16) || getsockname(fd, (struct sockaddr *)&a, &len)) {
         dx_log(0, "display: cannot listen on port %d: %s", port, strerror(errno));
         close(fd);
         return;
@@ -488,6 +545,7 @@ static void start_server(void) {
     pthread_t t;
     if (pthread_create(&t, NULL, acceptor, NULL) == 0) pthread_detach(t);
     dx_log(0, "display: windows at http://localhost:%d/", server_port);
+    if (public) dx_log(0, "display: from another machine, at this one's address: http://ADDRESS:%d/?token=%s", server_port, token);
 }
 
 /* Display backend selection:
@@ -543,23 +601,31 @@ int bitten_display_listen(int port) {
 }
 DX_EXPORT("_bitten_display_listen", bitten_display_listen);
 
+static bool use_x11_geometry(void) {
+    const char *which = getenv("BITTEN_DISPLAY"), *wl = getenv("WAYLAND_DISPLAY"), *x11 = getenv("DISPLAY");
+    return on_x11 || (requested_port < 0 && x11 && *x11 &&
+           (which && !strcmp(which, "x11") ? true : picks_itself(which) && !(wl && *wl)));
+}
+
+int bitten_display_workarea(double *rect) {
+    return use_x11_geometry() && display_x11_workarea(rect);
+}
+DX_EXPORT("_bitten_display_workarea", bitten_display_workarea);
+
 /* The size of the screen windows are shown on: what BITTEN_SCREEN=WxH says,
  * else the X11 screen's, else 1440x900. Programs place windows by it before
  * the first one is shown, so it is known without starting the display. */
 void bitten_display_screen(double *width, double *height) {
     *width = 1440;
     *height = 900;
-    const char *said = getenv("BITTEN_SCREEN"), *which = getenv("BITTEN_DISPLAY");
+    const char *said = getenv("BITTEN_SCREEN");
     double w = 0, h = 0;
     if (said && sscanf(said, "%lfx%lf", &w, &h) == 2 && w > 0 && h > 0) {
         *width = w;
         *height = h;
         return;
     }
-    const char *wl = getenv("WAYLAND_DISPLAY"), *x11 = getenv("DISPLAY");
-    if (on_x11 || (requested_port < 0 && x11 && *x11 &&
-                   (which && !strcmp(which, "x11") ? true : picks_itself(which) && !(wl && *wl))))
-        display_x11_screen(width, height);
+    if (use_x11_geometry()) display_x11_screen(width, height);
 }
 DX_EXPORT("_bitten_display_screen", bitten_display_screen);
 
@@ -737,7 +803,8 @@ DX_EXPORT("_bitten_display_move", bitten_display_move);
  * dock instead), 256 behind-window material (an NSVisualEffectView blending
  * behind the window: the page blurs what shows through a transparent
  * window), 512 inactive (neither key nor main: grey title-bar buttons),
- * 1024 dark appearance (those greys darker);
+ * 1024 dark appearance (those greys darker), 2048 menu bar, 4096 tracked
+ * menu, 8192 status-only strip;
  * level is
  * the NSWindow level, which orders windows before focus does. May come
  * before the window's first frame. */
@@ -803,6 +870,7 @@ DX_EXPORT("_bitten_display_close", bitten_display_close);
 static int take_event(struct bitten_display_event *out) {
     pthread_mutex_lock(&display_lock);
     int got = q_count > 0;
+    if (pending_press) pending_press = got ? now_ms() : 0;
     if (got) {
         *out = queue[q_head];
         q_head = (q_head + 1) % QUEUE;

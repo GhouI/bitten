@@ -86,7 +86,7 @@ static struct cf_uuid *uuid_from_bytes(const void *allocator, const uint8_t byte
     return u;
 }
 
-static struct cf_uuid *d_CFUUIDCreateFromUUIDBytes(const void *allocator, CFUUIDBytes bytes) {
+struct cf_uuid *d_CFUUIDCreateFromUUIDBytes(const void *allocator, CFUUIDBytes bytes) {
     uint8_t raw[16];
     memcpy(raw, &bytes, sizeof raw);
     return uuid_from_bytes(allocator, raw);
@@ -101,7 +101,7 @@ static struct cf_uuid *d_CFUUIDCreateWithBytes(const void *allocator,
 }
 DX_FN(CFUUIDCreateWithBytes);
 
-static CFUUIDBytes d_CFUUIDGetUUIDBytes(const struct cf_uuid *u) {
+CFUUIDBytes d_CFUUIDGetUUIDBytes(const struct cf_uuid *u) {
     CFUUIDBytes out;
     memset(&out, 0, sizeof out);
     if (u) memcpy(&out, u->bytes, 16);

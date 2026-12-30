@@ -159,6 +159,41 @@ static SEL SEL_hash, SEL_isEqual;
 unsigned long cf_objc_hash(const void *object) {
     return MSG(unsigned long, id, SEL)((id)object, SEL_hash);
 }
+int cf_objc_responds(const void *object, const char *selector) {
+    return MSG(char, id, SEL, SEL)((id)object, sel_intern("respondsToSelector:"), sel_intern(selector)) != 0;
+}
+void cf_objc_send(const void *object, const char *selector, const void *first, const void *second) {
+    MSG(void, id, SEL, const void *, const void *)((id)object, sel_intern(selector), first, second);
+}
+extern void *dx_objc_autorelease(void *);
+const void *cf_objc_collection(const void *object) {
+    static const void *(*add_to_set)(void *, const void *), *(*make_set)(const void *, CFIndex, const void *);
+    const void *made;
+    if (cf_objc_responds(object, "objectAtIndex:")) {
+        CFIndex n = MSG(CFIndex, id, SEL)((id)object, sel_intern("count"));
+        struct cf_array *a = d_CFArrayCreateMutable(NULL, 0, dx_registry_lookup("_kCFTypeArrayCallBacks"));
+        SEL at = sel_intern("objectAtIndex:");
+        for (CFIndex i = 0; i < n; i++) d_CFArrayAppendValue(a, MSG(void *, id, SEL, CFIndex)((id)object, at, i));
+        made = a;
+    } else {
+        int keyed = cf_objc_responds(object, "objectForKey:");
+        if (!make_set) {
+            make_set = dx_registry_lookup("_CFSetCreateMutable");
+            add_to_set = dx_registry_lookup("_CFSetAddValue");
+        }
+        const void *callbacks = dx_registry_lookup(keyed ? "_kCFTypeDictionaryKeyCallBacks" : "_kCFTypeSetCallBacks");
+        struct cf_dict *d = keyed ? d_CFDictionaryCreateMutable(NULL, 0, callbacks, dx_registry_lookup("_kCFTypeDictionaryValueCallBacks"))
+                                  : (struct cf_dict *)make_set(NULL, 0, callbacks);
+        id all = MSG(id, id, SEL)((id)object, sel_intern(keyed ? "keyEnumerator" : "objectEnumerator"));
+        SEL next = sel_intern("nextObject"), get = sel_intern("objectForKey:");
+        for (void *key; (key = MSG(void *, id, SEL)(all, next));) {
+            if (keyed) d_CFDictionarySetValue(d, key, MSG(void *, id, SEL, void *)((id)object, get, key));
+            else add_to_set(d, key);
+        }
+        made = d;
+    }
+    return dx_objc_autorelease((void *)made);
+}
 /* CF types that are Foundation's own objects name theirs (CFFormatters.m);
  * any other Objective-C object has the generic type. */
 unsigned long cf_objc_type_id(const void *object) {

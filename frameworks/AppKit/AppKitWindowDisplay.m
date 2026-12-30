@@ -10,6 +10,7 @@
 #include <pthread.h>
 #import "AppKitDrawingPrivate.h"
 #import "AppKitInternal.h"
+#import "AppKitMenuBar.h"
 
 int bitten_display_present_rect(uint32_t window, const void *pixels, size_t width, size_t height, size_t row_bytes,
                                 uint32_t bitmap_info, double x, double y, const char *title, size_t rx, size_t ry,
@@ -301,7 +302,7 @@ static const char kFullKey;  /* @YES: the next frame repaints everything */
 - (void)_bn_present:(CGContextRef)c rect:(NSRect)dirty full:(BOOL)full {
     /* The page's coordinates run down from the top of the main screen. */
     NSRect screen = [NSScreen mainScreen].frame;
-    double top = CGRectGetMaxY(screen) - CGRectGetMaxY(self.frame);
+    double top = CGRectGetMaxY(screen) - CGRectGetMaxY(bn_desktop_area(NULL) ? self._bn_clientRect : self.frame);
     size_t bw = CGBitmapContextGetWidth(c), bh = CGBitmapContextGetHeight(c);
     uint32_t info = kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little;
     if (full) {
@@ -458,7 +459,7 @@ static const char kStyleKey;
 /* The window's look as the display takes it (see bitten_display_set_style). */
 - (uint32_t)_bn_styleFlags {
     uint32_t flags = 0;
-    if (!(self.styleMask & NSWindowStyleMaskTitled)) flags |= 1;
+    if (!(self.styleMask & NSWindowStyleMaskTitled) || (self.styleMask & NSWindowStyleMaskFullScreen)) flags |= 1;
     else if (!self._titleBarHeight) flags |= 4; /* the content reaches under the title bar */
     if (self.titleVisibility == NSWindowTitleHidden) flags |= 8;
     CGFloat bgAlpha = self.backgroundColor ? self.backgroundColor.alphaComponent : 1;

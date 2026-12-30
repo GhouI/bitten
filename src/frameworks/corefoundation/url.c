@@ -259,3 +259,40 @@ static struct cf_url *d_CFURLCreateFileReferenceURL(const void *allocator, const
     return url ? (struct cf_url *)d_CFRetain(url) : NULL;
 }
 DX_FN(CFURLCreateFileReferenceURL);
+
+/* ---- in a property list, as the Dock keeps its items ---- */
+
+struct cf_url *d_CFURLCreateWithFileSystemPathRelativeToBase(const void *, const struct cf_string *, CFIndex, Boolean, const struct cf_url *);
+enum { WHOLE_URL = 15 }; /* smaller numbers are path styles */
+#define KEY(text) d___CFStringMakeConstantString(text)
+
+static struct cf_dict *d__CFURLCopyPropertyListRepresentation(const struct cf_url *url) {
+    if (!url) return NULL;
+    int32_t type = WHOLE_URL;
+    struct cf_dict *d = d_CFDictionaryCreateMutable(NULL, 0, &d_kCFTypeDictionaryKeyCallBacks, &d_kCFTypeDictionaryValueCallBacks);
+    struct cf_number *number = d_CFNumberCreate(NULL, 3 /* kCFNumberSInt32Type */, &type);
+    d_CFDictionarySetValue(d, KEY("_CFURLString"), url->string);
+    d_CFDictionarySetValue(d, KEY("_CFURLStringType"), number);
+    d_CFRelease(number);
+    struct cf_dict *base = d__CFURLCopyPropertyListRepresentation(url->relative_to);
+    if (base) d_CFDictionarySetValue(d, KEY("_CFURLBaseURL"), base);
+    d_CFRelease(base);
+    return d;
+}
+DX_EXPORT("__CFURLCopyPropertyListRepresentation", d__CFURLCopyPropertyListRepresentation);
+static struct cf_url *d__CFURLCreateFromPropertyListRepresentation(const void *allocator, const struct cf_dict *d) {
+    if (!d || d_CFGetTypeID(d) != CF_DICTIONARY) return NULL;
+    const struct cf_string *text = d_CFDictionaryGetValue(d, KEY("_CFURLString"));
+    const struct cf_number *number = d_CFDictionaryGetValue(d, KEY("_CFURLStringType"));
+    int32_t type = 0;
+    if (!text || d_CFGetTypeID(text) != CF_STRING || !number || d_CFGetTypeID(number) != CF_NUMBER || !d_CFNumberGetValue(number, 3, &type))
+        return NULL;
+    struct cf_url *base = d__CFURLCreateFromPropertyListRepresentation(allocator, d_CFDictionaryGetValue(d, KEY("_CFURLBaseURL")));
+    CFIndex n = d_CFStringGetLength(text);
+    Boolean dir = n && d_CFStringGetCharacterAtIndex(text, n - 1) == (type == 1 ? ':' : type == 2 ? '\\' : '/');
+    struct cf_url *url = type == WHOLE_URL ? d_CFURLCreateWithString(allocator, text, base)
+                         : d_CFURLCreateWithFileSystemPathRelativeToBase(allocator, text, type, dir, base);
+    d_CFRelease(base);
+    return url;
+}
+DX_EXPORT("__CFURLCreateFromPropertyListRepresentation", d__CFURLCreateFromPropertyListRepresentation);

@@ -12,6 +12,10 @@ static inline FourCharCode BNFourCharCode(NSString *s) {
 }
 
 NSString *BNFourCharString(FourCharCode c);
+/* A command's key in BNCommandsByCode. */
+static inline NSString *BNEventCode(FourCharCode eventClass, FourCharCode code) {
+    return [NSString stringWithFormat:@"%08x%08x", eventClass, code];
+}
 id BNObjectFromDescriptor(NSAppleEventDescriptor *d);
 NSAppleEventDescriptor *BNDescriptorFromObject(id o);
 @interface NSAppleEventDescriptor ()

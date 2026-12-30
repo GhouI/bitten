@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #include <math.h>
 #import "AppKitInternal.h"
+#import "AppKitMenuBar.h"
 
 void bitten_display_screen(double *width, double *height); /* src/frameworks/display/display.c */
 
@@ -29,8 +30,9 @@ typedef int BNWindowDepth;
     return NSMakeRect(0, 0, w, h);
 }
 - (NSRect)visibleFrame {
-    NSRect f = self.frame;
-    f.size.height -= 25; /* menu bar */
+    NSRect f;
+    if (!bn_desktop_area(&f)) f = self.frame;
+    if (bn_menu_bar_visible()) f.size.height = MAX(0, f.size.height - NSStatusBar.systemStatusBar.thickness);
     return f;
 }
 - (CGFloat)backingScaleFactor { return 1; }

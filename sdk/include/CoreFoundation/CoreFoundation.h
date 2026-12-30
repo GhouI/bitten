@@ -54,6 +54,8 @@ typedef const struct CF_BRIDGED(NSNull) __CFNull *CFNullRef;
 typedef const struct CF_BRIDGED(NSLocale) __CFLocale *CFLocaleRef;
 typedef const struct CF_BRIDGED(NSURL) __CFURL *CFURLRef;
 typedef struct __CFReadStream *CFReadStreamRef;
+typedef struct __CFWriteStream *CFWriteStreamRef;
+typedef const struct CF_BRIDGED(id) __CFCharacterSet *CFCharacterSetRef;
 typedef struct __CFURLEnumerator *CFURLEnumeratorRef;
 typedef struct __CFBundle *CFBundleRef;
 
@@ -196,8 +198,38 @@ CFStringRef CFStringCreateWithFormatAndArguments(CFAllocatorRef, CFDictionaryRef
 void CFStringAppendFormat(CFMutableStringRef, CFDictionaryRef options, CFStringRef format, ...);
 void CFStringAppendFormatAndArguments(CFMutableStringRef, CFDictionaryRef options, CFStringRef format, __builtin_va_list);
 CFStringRef CFStringCreateWithSubstring(CFAllocatorRef, CFStringRef, CFRange) CF_RETURNS_RETAINED;
+enum { kCFNotFound = -1 };
+typedef CFOptionFlags CFStringCompareFlags;
+CFArrayRef CFStringCreateArrayWithFindResults(CFAllocatorRef, CFStringRef, CFStringRef, CFRange, CFStringCompareFlags) CF_RETURNS_RETAINED;
+Boolean CFStringFindCharacterFromSet(CFStringRef, CFCharacterSetRef, CFRange, CFStringCompareFlags, CFRange *);
+typedef CFIndex CFStringCharacterClusterType;
+enum {
+    kCFStringGraphemeCluster = 1, kCFStringComposedCharacterCluster = 2, kCFStringCursorMovementCluster = 3, kCFStringBackwardDeletionCluster = 4,
+};
+CFRange CFStringGetRangeOfCharacterClusterAtIndex(CFStringRef, CFIndex, CFStringCharacterClusterType);
+CFStringRef CFXMLCreateStringByEscapingEntities(CFAllocatorRef, CFStringRef, CFDictionaryRef) CF_RETURNS_RETAINED;
+CFStringRef CFXMLCreateStringByUnescapingEntities(CFAllocatorRef, CFStringRef, CFDictionaryRef) CF_RETURNS_RETAINED;
 CFRange CFStringFind(CFStringRef, CFStringRef, CFOptionFlags);
 Boolean CFStringFindWithOptions(CFStringRef, CFStringRef, CFRange, CFOptionFlags, CFRange *);
+Boolean CFStringFindWithOptionsAndLocale(CFStringRef, CFStringRef, CFRange, CFOptionFlags, CFLocaleRef, CFRange *);
+CFComparisonResult CFStringCompareWithOptionsAndLocale(CFStringRef, CFStringRef, CFRange, CFOptionFlags, CFLocaleRef);
+void CFStringFold(CFMutableStringRef, CFOptionFlags, CFLocaleRef);
+CFStringEncoding CFStringGetSmallestEncoding(CFStringRef);
+CFStringRef CFStringGetNameOfEncoding(CFStringEncoding);
+const CFStringEncoding *CFStringGetListOfAvailableEncodings(void);
+unsigned long CFStringConvertEncodingToNSStringEncoding(CFStringEncoding);
+CFStringEncoding CFStringConvertNSStringEncodingToEncoding(unsigned long);
+CFStringEncoding CFStringConvertIANACharSetNameToEncoding(CFStringRef);
+CFStringRef CFStringConvertEncodingToIANACharSetName(CFStringEncoding);
+enum { kCFStringEncodingInvalidId = 0xffffffffU };
+CFStringRef CFURLCreateStringByAddingPercentEscapes(CFAllocatorRef, CFStringRef, CFStringRef leaveUnescaped, CFStringRef escapeToo, CFStringEncoding) CF_RETURNS_RETAINED;
+CFStringRef CFURLCreateStringByReplacingPercentEscapesUsingEncoding(CFAllocatorRef, CFStringRef, CFStringRef leaveEscaped, CFStringEncoding) CF_RETURNS_RETAINED;
+Boolean CFStringTransform(CFMutableStringRef, CFRange *, CFStringRef, Boolean);
+extern const CFStringRef kCFStringTransformStripCombiningMarks, kCFStringTransformToLatin, kCFStringTransformFullwidthHalfwidth,
+    kCFStringTransformLatinKatakana, kCFStringTransformLatinHiragana, kCFStringTransformHiraganaKatakana,
+    kCFStringTransformMandarinLatin, kCFStringTransformLatinHangul, kCFStringTransformLatinArabic, kCFStringTransformLatinHebrew,
+    kCFStringTransformLatinThai, kCFStringTransformLatinCyrillic, kCFStringTransformLatinGreek, kCFStringTransformToXMLHex,
+    kCFStringTransformToUnicodeName, kCFStringTransformStripDiacritics;
 CFIndex CFStringFindAndReplace(CFMutableStringRef, CFStringRef, CFStringRef, CFRange, CFOptionFlags);
 void CFStringInsert(CFMutableStringRef, CFIndex, CFStringRef);
 void CFStringTrimWhitespace(CFMutableStringRef);
@@ -214,6 +246,7 @@ CFMutableArrayRef CFArrayCreateMutable(CFAllocatorRef, CFIndex, const CFArrayCal
 CFMutableArrayRef CFArrayCreateMutableCopy(CFAllocatorRef, CFIndex, CFArrayRef) CF_RETURNS_RETAINED;
 CFIndex CFArrayGetCount(CFArrayRef);
 const void *CFArrayGetValueAtIndex(CFArrayRef, CFIndex);
+CFIndex CFArrayGetFirstIndexOfValue(CFArrayRef array, CFRange range, const void *value);
 void CFArrayGetValues(CFArrayRef, CFRange, const void **);
 void CFArrayAppendValue(CFMutableArrayRef, const void *);
 void CFArrayAppendArray(CFMutableArrayRef, CFArrayRef, CFRange);
@@ -320,6 +353,8 @@ CFURLRef CFURLCreateWithFileSystemPath(CFAllocatorRef, CFStringRef, CFIndex path
 CFURLRef CFURLCreateFromFileSystemRepresentation(CFAllocatorRef, const uint8_t *, CFIndex, Boolean) CF_RETURNS_RETAINED;
 CFStringRef CFURLGetString(CFURLRef);
 CFURLRef CFURLGetBaseURL(CFURLRef);
+CFURLRef CFURLCopyAbsoluteURL(CFURLRef) CF_RETURNS_RETAINED;
+Boolean CFURLHasDirectoryPath(CFURLRef);
 CFStringRef CFURLCopyFileSystemPath(CFURLRef, CFIndex pathStyle) CF_RETURNS_RETAINED;
 Boolean CFURLGetFileSystemRepresentation(CFURLRef, Boolean resolveAgainstBase, uint8_t *buffer, CFIndex maxBufLen);
 Boolean CFURLCopyResourcePropertyForKey(CFURLRef, CFStringRef key, void *propertyValueTypeRefPtr, CFErrorRef *error);
@@ -546,4 +581,73 @@ void CFPlugInRemoveInstanceForFactory(CFUUIDRef factoryUUID);
 CFDictionaryRef CFBundleCopyInfoDictionaryInDirectory(CFURLRef bundleURL) CF_RETURNS_RETAINED;
 CFDictionaryRef CFBundleCopyInfoDictionaryForURL(CFURLRef url) CF_RETURNS_RETAINED;
 CFArrayRef CFBundleCopyExecutableArchitecturesForURL(CFURLRef url) CF_RETURNS_RETAINED;
+
+void CFLog(CFOptionFlags level, CFStringRef format, ...);
+CFURLRef CFCopyHomeDirectoryURL(void) CF_RETURNS_RETAINED;
+CFIndex CFPropertyListWrite(CFTypeRef propertyList, CFWriteStreamRef stream, CFIndex format, CFOptionFlags options, CFErrorRef *error);
+CFTypeID CFSocketGetTypeID(void);
+CFTypeID CFFileDescriptorGetTypeID(void);
+
+typedef CF_ENUM(CFIndex, CFURLComponentType) {
+    kCFURLComponentScheme = 1, kCFURLComponentNetLocation, kCFURLComponentPath, kCFURLComponentResourceSpecifier, kCFURLComponentUser,
+    kCFURLComponentPassword, kCFURLComponentUserInfo, kCFURLComponentHost, kCFURLComponentPort, kCFURLComponentParameterString,
+    kCFURLComponentQuery, kCFURLComponentFragment,
+};
+CFIndex CFURLGetBytes(CFURLRef url, uint8_t *buffer, CFIndex length);
+CFRange CFURLGetByteRangeForComponent(CFURLRef url, CFURLComponentType component, CFRange *rangeIncludingSeparators);
+void CFURLClearResourcePropertyCache(CFURLRef url);
+void CFURLClearResourcePropertyCacheForKey(CFURLRef url, CFStringRef key);
+void CFURLSetTemporaryResourcePropertyForKey(CFURLRef url, CFStringRef key, CFTypeRef value);
+
+CFDictionaryRef CFAttributedStringGetAttributesAndLongestEffectiveRange(CFAttributedStringRef, CFIndex, CFRange inRange, CFRange *);
+CFTypeRef CFAttributedStringGetAttributeAndLongestEffectiveRange(CFAttributedStringRef, CFIndex, CFStringRef name, CFRange inRange, CFRange *);
+
+/* ---- CFUserNotification ---- */
+typedef struct CF_BRIDGED(id) __CFUserNotification *CFUserNotificationRef;
+typedef void (*CFUserNotificationCallBack)(CFUserNotificationRef notification, CFOptionFlags responseFlags);
+enum {
+    kCFUserNotificationStopAlertLevel = 0, kCFUserNotificationNoteAlertLevel = 1, kCFUserNotificationCautionAlertLevel = 2,
+    kCFUserNotificationPlainAlertLevel = 3,
+    kCFUserNotificationDefaultResponse = 0, kCFUserNotificationAlternateResponse = 1, kCFUserNotificationOtherResponse = 2,
+    kCFUserNotificationCancelResponse = 3,
+    kCFUserNotificationNoDefaultButtonFlag = 1 << 5, kCFUserNotificationUseRadioButtonsFlag = 1 << 6,
+};
+static inline CFOptionFlags CFUserNotificationCheckBoxChecked(CFIndex i) { return (CFOptionFlags)1 << (8 + i); }
+static inline CFOptionFlags CFUserNotificationSecureTextField(CFIndex i) { return (CFOptionFlags)1 << (16 + i); }
+static inline CFOptionFlags CFUserNotificationPopUpSelection(CFIndex n) { return (CFOptionFlags)n << 24; }
+extern const CFStringRef kCFUserNotificationAlertAccessibilityIdentifierKey,
+    kCFUserNotificationAlertHeaderKey,
+    kCFUserNotificationAlertMessageKey,
+    kCFUserNotificationAlertTopMostKey,
+    kCFUserNotificationAlternateButtonAccessibilityIdentifierKey,
+    kCFUserNotificationAlternateButtonTitleKey,
+    kCFUserNotificationCheckBoxTitlesKey,
+    kCFUserNotificationDefaultButtonAccessibilityIdentifierKey,
+    kCFUserNotificationDefaultButtonTitleKey,
+    kCFUserNotificationIconURLKey,
+    kCFUserNotificationKeyboardTypesKey,
+    kCFUserNotificationLocalizationURLKey,
+    kCFUserNotificationOtherButtonAccessibilityIdentifierKey,
+    kCFUserNotificationOtherButtonTitleKey,
+    kCFUserNotificationPopUpSelectionKey,
+    kCFUserNotificationPopUpTitlesKey,
+    kCFUserNotificationProgressIndicatorValueKey,
+    kCFUserNotificationSoundURLKey,
+    kCFUserNotificationTextFieldTitlesKey,
+    kCFUserNotificationTextFieldValuesKey;
+CFTypeID CFUserNotificationGetTypeID(void);
+CFUserNotificationRef CFUserNotificationCreate(CFAllocatorRef, CFTimeInterval timeout, CFOptionFlags flags, int32_t *error,
+    CFDictionaryRef dictionary) CF_RETURNS_RETAINED;
+int32_t CFUserNotificationReceiveResponse(CFUserNotificationRef, CFTimeInterval timeout, CFOptionFlags *responseFlags);
+CFStringRef CFUserNotificationGetResponseValue(CFUserNotificationRef, CFStringRef key, CFIndex index);
+CFDictionaryRef CFUserNotificationGetResponseDictionary(CFUserNotificationRef);
+int32_t CFUserNotificationUpdate(CFUserNotificationRef, CFTimeInterval timeout, CFOptionFlags flags, CFDictionaryRef dictionary);
+int32_t CFUserNotificationCancel(CFUserNotificationRef);
+CFRunLoopSourceRef CFUserNotificationCreateRunLoopSource(CFAllocatorRef, CFUserNotificationRef, CFUserNotificationCallBack callout,
+    CFIndex order) CF_RETURNS_RETAINED;
+int32_t CFUserNotificationDisplayNotice(CFTimeInterval timeout, CFOptionFlags flags, CFURLRef iconURL, CFURLRef soundURL,
+    CFURLRef localizationURL, CFStringRef header, CFStringRef message, CFStringRef defaultButtonTitle);
+int32_t CFUserNotificationDisplayAlert(CFTimeInterval timeout, CFOptionFlags flags, CFURLRef iconURL, CFURLRef soundURL,
+    CFURLRef localizationURL, CFStringRef header, CFStringRef message, CFStringRef defaultButtonTitle, CFStringRef alternateButtonTitle,
+    CFStringRef otherButtonTitle, CFOptionFlags *responseFlags);
 #endif

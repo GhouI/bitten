@@ -79,6 +79,9 @@ typedef NS_OPTIONS(NSUInteger, NSXPCConnectionOptions) {
 - (NSSet<Class> *)classesForSelector:(SEL)sel argumentIndex:(NSUInteger)arg ofReply:(BOOL)ofReply;
 - (void)setInterface:(NSXPCInterface *)ifc forSelector:(SEL)sel argumentIndex:(NSUInteger)arg ofReply:(BOOL)ofReply;
 - (nullable NSXPCInterface *)interfaceForSelector:(SEL)sel argumentIndex:(NSUInteger)arg ofReply:(BOOL)ofReply;
+/* xpc_type_t, as <xpc/xpc.h> has it. */
+- (void)setXPCType:(const struct _xpc_type_s *)type forSelector:(SEL)sel argumentIndex:(NSUInteger)arg ofReply:(BOOL)ofReply;
+- (nullable const struct _xpc_type_s *)XPCTypeForSelector:(SEL)sel argumentIndex:(NSUInteger)arg ofReply:(BOOL)ofReply;
 @end
 
 @interface NSXPCListenerEndpoint : NSObject

@@ -964,6 +964,8 @@ typedef NS_ENUM(NSInteger, NSMenuSelectionMode) {
 };
 @protocol NSMenuDelegate;
 @interface NSMenu : NSObject <NSCopying, NSCoding>
++ (BOOL)menuBarVisible;
++ (void)setMenuBarVisible:(BOOL)visible;
 - (instancetype)initWithTitle:(NSString *)title;
 @property (copy) NSString *title;
 @property (readonly, copy) NSArray<NSMenuItem *> *itemArray;

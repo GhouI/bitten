@@ -21,6 +21,8 @@
 #include <unistd.h>
 #import "NSXPCInternal.h"
 
+struct bn_audit_token { uint32_t val[8]; };
+
 NSError *_bn_xpc_error(NSInteger code) {
     NSString *msg = code == NSXPCConnectionInvalid ? @"The connection to the service was invalidated."
                                                    : @"Couldn’t communicate with a helper application.";
@@ -42,6 +44,7 @@ NSError *_bn_xpc_error(NSInteger code) {
     Protocol *_protocol;
     NSMutableDictionary<NSString *, NSSet *> *_classes;
     NSMutableDictionary<NSString *, NSXPCInterface *> *_interfaces;
+    NSMutableDictionary<NSString *, NSValue *> *_types;
 }
 + (NSXPCInterface *)interfaceWithProtocol:(Protocol *)p {
     NSXPCInterface *i = [self new];
@@ -52,6 +55,7 @@ NSError *_bn_xpc_error(NSInteger code) {
     if ((self = [super init])) {
         _classes = [NSMutableDictionary dictionary];
         _interfaces = [NSMutableDictionary dictionary];
+        _types = [NSMutableDictionary dictionary];
     }
     return self;
 }
@@ -71,6 +75,12 @@ static NSString *slot(SEL s, NSUInteger arg, BOOL reply) {
 }
 - (NSXPCInterface *)interfaceForSelector:(SEL)s argumentIndex:(NSUInteger)a ofReply:(BOOL)r {
     return _interfaces[slot(s, a, r)];
+}
+- (void)setXPCType:(const struct _xpc_type_s *)type forSelector:(SEL)s argumentIndex:(NSUInteger)a ofReply:(BOOL)r {
+    _types[slot(s, a, r)] = type ? [NSValue valueWithPointer:type] : nil;
+}
+- (const struct _xpc_type_s *)XPCTypeForSelector:(SEL)s argumentIndex:(NSUInteger)a ofReply:(BOOL)r {
+    return [_types[slot(s, a, r)] pointerValue];
 }
 - (NSString *)description {
     return [NSString stringWithFormat:@"<NSXPCInterface: %p> Protocol: %s", (void *)self,
@@ -412,6 +422,16 @@ static __thread __unsafe_unretained NSXPCConnection *current;
 - (pid_t)processIdentifier { return _channel ? _channel.pid : _peer ? getpid() : 0; }
 - (uid_t)effectiveUserIdentifier { return geteuid(); }
 - (gid_t)effectiveGroupIdentifier { return getegid(); }
+/* Who is at the other end, as the kernel would write it: audit user,
+ * effective and real user and group, process, session, and which of the
+ * processes that had the number. Not in Apple's headers, but what programs
+ * that check their callers read. All zero without another end. */
+- (struct bn_audit_token)auditToken {
+    struct bn_audit_token token = {{0}};
+    pid_t pid = self.processIdentifier;
+    if (pid) token = (struct bn_audit_token){{getuid(), geteuid(), getegid(), getuid(), getgid(), (uint32_t)pid, 0, 1}};
+    return token;
+}
 + (NSXPCConnection *)currentConnection { return current; }
 - (void)scheduleSendBarrierBlock:(void (^)(void))block {
     dispatch_async(_channel ? _channel.queue : dispatch_get_global_queue(0, 0), block);

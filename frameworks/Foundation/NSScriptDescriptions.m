@@ -99,42 +99,139 @@ NSMutableDictionary<NSNumber *, NSScriptClassDescription *> *BNClassesByCode;
 - (void)_bn_mergeFrom:(NSScriptClassDescription *)o;
 @end
 
-void BNLoadScriptingDefinition(void) {
-    static BOOL loaded;
-    if (loaded) return;
-    loaded = YES;
+/* A suite: its code, the bundle it is of, and its classes and commands by name. */
+@interface BNScriptSuite : NSObject {
+  @public
+    FourCharCode _code;
+    NSBundle *_bundle;
+    NSMutableDictionary<NSString *, NSScriptClassDescription *> *_classes;
+    NSMutableDictionary<NSString *, NSScriptCommandDescription *> *_commands;
+}
+@end
+@implementation BNScriptSuite
+@end
+
+static NSScriptSuiteRegistry *registry;
+
+@implementation NSScriptSuiteRegistry {
+    NSMutableDictionary<NSString *, BNScriptSuite *> *_suites;
+}
++ (void)initialize {
+    if (self != [NSScriptSuiteRegistry class]) return;
     BNCommandsByCode = [NSMutableDictionary dictionary];
     classesByName = [NSMutableDictionary dictionary];
     BNClassesByCode = [NSMutableDictionary dictionary];
-    NSBundle *b = [NSBundle mainBundle];
-    NSString *name = [b objectForInfoDictionaryKey:@"OSAScriptingDefinition"];
-    if (!name.length) return;
-    NSString *path = [b.resourcePath stringByAppendingPathComponent:name];
-    NSData *data = [NSData dataWithContentsOfFile:path];
-    if (!data) return;
-    BNSdefTag *root = sdef_parse(data);
-    sdef_walk(root, ^(BNSdefTag *t) {
-        if (![t.name isEqual:@"command"] && ![t.name isEqual:@"class"] && ![t.name isEqual:@"class-extension"]) return;
-        NSString *suite = t.parent.attrs[@"name"] ?: @"";
-        if ([t.name isEqual:@"command"]) {
-            NSScriptCommandDescription *c = [[NSScriptCommandDescription alloc] initWithBNTag:t suite:suite];
-            NSString *code = t.attrs[@"code"];
-            if (c && code.length == 8) BNCommandsByCode[code] = c;
-        } else {
-            NSScriptClassDescription *c = [[NSScriptClassDescription alloc] initWithBNTag:t suite:suite];
-            if (c.implementationClassName) {
-                NSScriptClassDescription *old = classesByName[c.implementationClassName];
-                if (old && [t.name isEqual:@"class-extension"]) [old _bn_mergeFrom:c];
-                else classesByName[c.implementationClassName] = c;
-            }
-            if (c.appleEventCode && !BNClassesByCode[@(c.appleEventCode)]) BNClassesByCode[@(c.appleEventCode)] = c;
-        }
-    });
 }
++ (NSScriptSuiteRegistry *)sharedScriptSuiteRegistry {
+    @synchronized([NSScriptSuiteRegistry class]) {
+        if (!registry) {
+            registry = [NSScriptSuiteRegistry new];
+            [registry loadSuitesFromBundle:NSBundle.mainBundle];
+        }
+        return registry;
+    }
+}
++ (void)setSharedScriptSuiteRegistry:(NSScriptSuiteRegistry *)r {
+    @synchronized([NSScriptSuiteRegistry class]) { registry = r; }
+}
+- (instancetype)init {
+    if ((self = [super init])) _suites = [NSMutableDictionary dictionary];
+    return self;
+}
+- (BNScriptSuite *)_bn_suite:(NSString *)name bundle:(NSBundle *)bundle {
+    BNScriptSuite *suite = _suites[name];
+    if (suite) return suite;
+    suite = [BNScriptSuite new];
+    suite->_bundle = bundle;
+    suite->_classes = [NSMutableDictionary dictionary];
+    suite->_commands = [NSMutableDictionary dictionary];
+    return _suites[name] = suite;
+}
+
+/* The scripting definition Info.plist names, and the older script suites:
+ * property lists among the resources. */
+- (void)loadSuitesFromBundle:(NSBundle *)bundle {
+    NSString *name = [bundle objectForInfoDictionaryKey:@"OSAScriptingDefinition"];
+    NSData *data = name.length ? [NSData dataWithContentsOfFile:[bundle.resourcePath stringByAppendingPathComponent:name]] : nil;
+    if (data) sdef_walk(sdef_parse(data), ^(BNSdefTag *t) { [self _bn_register:t bundle:bundle]; });
+    for (NSString *path in [bundle pathsForResourcesOfType:@"scriptSuite" inDirectory:nil]) {
+        NSDictionary *suite = [NSDictionary dictionaryWithContentsOfFile:path];
+        if (suite) [self loadSuiteWithDictionary:suite fromBundle:bundle];
+        else NSLog(@"%@ is not a script suite", path);
+    }
+}
+- (void)_bn_register:(BNSdefTag *)t bundle:(NSBundle *)bundle {
+    BOOL extension = [t.name isEqual:@"class-extension"];
+    if ([t.name isEqual:@"suite"] && t.attrs[@"name"]) {
+        [self _bn_suite:t.attrs[@"name"] bundle:bundle]->_code = BNFourCharCode(t.attrs[@"code"] ?: @"");
+        return;
+    }
+    NSString *suite = t.parent.attrs[@"name"] ?: @"";
+    if ([t.name isEqual:@"command"]) {
+        NSScriptCommandDescription *c = [[NSScriptCommandDescription alloc] initWithBNTag:t suite:suite];
+        if (c) [self registerCommandDescription:c];
+    } else if (extension || [t.name isEqual:@"class"]) {
+        NSScriptClassDescription *c = [[NSScriptClassDescription alloc] initWithBNTag:t suite:suite], *old = nil;
+        if (extension && c.implementationClassName) old = classesByName[c.implementationClassName];
+        if (old) [old _bn_mergeFrom:c];
+        else if (c) [self registerClassDescription:c];
+    }
+}
+- (void)loadSuiteWithDictionary:(NSDictionary *)d fromBundle:(NSBundle *)bundle {
+    NSString *name = d[@"Name"];
+    if (!name) return;
+    [self _bn_suite:name bundle:bundle]->_code = BNFourCharCode(d[@"AppleEventCode"] ?: @"");
+    NSDictionary *classes = d[@"Classes"], *commands = d[@"Commands"];
+    for (NSString *k in classes)
+        [self registerClassDescription:[[NSScriptClassDescription alloc] initWithSuiteName:name className:k dictionary:classes[k]]];
+    for (NSString *k in commands)
+        [self registerCommandDescription:[[NSScriptCommandDescription alloc] initWithSuiteName:name commandName:k dictionary:commands[k]]];
+}
+- (void)registerClassDescription:(NSScriptClassDescription *)c {
+    if (c.className) [self _bn_suite:c.suiteName ?: @"" bundle:NSBundle.mainBundle]->_classes[c.className] = c;
+    if (c.implementationClassName) classesByName[c.implementationClassName] = c;
+    if (c.appleEventCode && !BNClassesByCode[@(c.appleEventCode)]) BNClassesByCode[@(c.appleEventCode)] = c;
+}
+- (void)registerCommandDescription:(NSScriptCommandDescription *)c {
+    if (c.commandName) [self _bn_suite:c.suiteName ?: @"" bundle:NSBundle.mainBundle]->_commands[c.commandName] = c;
+    if (c.appleEventClassCode && c.appleEventCode) BNCommandsByCode[BNEventCode(c.appleEventClassCode, c.appleEventCode)] = c;
+}
+- (NSArray<NSString *> *)suiteNames { return _suites.allKeys; }
+- (FourCharCode)appleEventCodeForSuite:(NSString *)name {
+    BNScriptSuite *s = _suites[name];
+    return s ? s->_code : 0;
+}
+- (NSBundle *)bundleForSuite:(NSString *)name {
+    BNScriptSuite *s = _suites[name];
+    return s ? s->_bundle : nil;
+}
+- (NSDictionary<NSString *, NSScriptClassDescription *> *)classDescriptionsInSuite:(NSString *)name {
+    BNScriptSuite *s = _suites[name];
+    return s ? [s->_classes copy] : nil;
+}
+- (NSDictionary<NSString *, NSScriptCommandDescription *> *)commandDescriptionsInSuite:(NSString *)name {
+    BNScriptSuite *s = _suites[name];
+    return s ? [s->_commands copy] : nil;
+}
+- (NSString *)suiteForAppleEventCode:(FourCharCode)code {
+    for (NSString *name in _suites) if (_suites[name]->_code == code) return name;
+    return nil;
+}
+- (NSScriptClassDescription *)classDescriptionWithAppleEventCode:(FourCharCode)code { return BNClassesByCode[@(code)]; }
+- (NSScriptCommandDescription *)commandDescriptionWithAppleEventClass:(FourCharCode)eventClass andAppleEventCode:(FourCharCode)code {
+    return BNCommandsByCode[BNEventCode(eventClass, code)];
+}
+/* Only from the terminology files of the older format, which are not read. */
+- (NSData *)aeteResource:(NSString *)languageName { return nil; }
+@end
+
+void BNLoadScriptingDefinition(void) { [NSScriptSuiteRegistry sharedScriptSuiteRegistry]; }
 
 /* ---- class descriptions ---- */
 
 static NSMutableDictionary<NSString *, NSClassDescription *> *registered;
+
+NSNotificationName const NSClassDescriptionNeededForClassNotification = @"NSClassDescriptionNeededForClassNotification";
 
 @implementation NSClassDescription
 + (void)registerClassDescription:(NSClassDescription *)d forClass:(Class)c {
@@ -146,14 +243,24 @@ static NSMutableDictionary<NSString *, NSClassDescription *> *registered;
 + (void)invalidateClassDescriptionCache {
     @synchronized(self) { [registered removeAllObjects]; }
 }
-+ (NSClassDescription *)classDescriptionForClass:(Class)c {
-    @synchronized(self) {
+/* The nearest class that has one, registered or in the scripting definition. */
+static NSClassDescription *described(Class c) {
+    BNLoadScriptingDefinition();
+    @synchronized([NSClassDescription class]) {
         for (Class k = c; k; k = class_getSuperclass(k)) {
-            NSClassDescription *d = registered[NSStringFromClass(k)];
+            NSString *name = NSStringFromClass(k);
+            NSClassDescription *d = registered[name] ?: classesByName[name];
             if (d) return d;
         }
     }
     return nil;
+}
+/* Whoever makes descriptions when they are first wanted is asked for one. */
++ (NSClassDescription *)classDescriptionForClass:(Class)c {
+    NSClassDescription *d = described(c);
+    if (d || !c) return d;
+    [NSNotificationCenter.defaultCenter postNotificationName:NSClassDescriptionNeededForClassNotification object:c];
+    return described(c);
 }
 - (NSArray<NSString *> *)attributeKeys { return @[]; }
 - (NSArray<NSString *> *)toOneRelationshipKeys { return @[]; }
@@ -168,13 +275,8 @@ static NSMutableDictionary<NSString *, NSClassDescription *> *registered;
     NSMutableDictionary<NSString *, NSString *> *_commands;         /* command name -> method */
 }
 + (NSScriptClassDescription *)classDescriptionForClass:(Class)c {
-    BNLoadScriptingDefinition();
-    for (Class k = c; k; k = class_getSuperclass(k)) {
-        NSScriptClassDescription *d = classesByName[NSStringFromClass(k)];
-        if (d) return d;
-    }
-    id r = [NSClassDescription classDescriptionForClass:c];
-    return [r isKindOfClass:self] ? r : nil;
+    id d = [NSClassDescription classDescriptionForClass:c];
+    return [d isKindOfClass:[NSScriptClassDescription class]] ? d : nil;
 }
 - (instancetype)initWithSuiteName:(NSString *)suite className:(NSString *)name dictionary:(NSDictionary *)decl {
     if ((self = [super init])) {
@@ -239,8 +341,9 @@ static NSMutableDictionary<NSString *, NSClassDescription *> *registered;
 - (NSScriptClassDescription *)superclassDescription {
     if (!_superName) return nil;
     BNLoadScriptingDefinition();
+    NSString *name = [_superName componentsSeparatedByString:@"."].lastObject; /* a script suite has "Suite.Class" */
     for (NSScriptClassDescription *d in classesByName.allValues)
-        if ([d.className isEqual:_superName]) return d;
+        if (d != self && [d.className isEqual:name]) return d;
     return nil;
 }
 - (FourCharCode)appleEventCode { return _code; }
@@ -378,4 +481,12 @@ static NSMutableDictionary<NSString *, NSClassDescription *> *registered;
     if (![c isSubclassOfClass:[NSScriptCommand class]]) c = [NSScriptCommand class];
     return [[c alloc] initWithCommandDescription:self];
 }
+@end
+
+@implementation NSObject (NSClassDescriptionPrimitives)
+- (NSClassDescription *)classDescription { return [NSClassDescription classDescriptionForClass:[self class]]; }
+- (NSArray<NSString *> *)attributeKeys { return self.classDescription.attributeKeys; }
+- (NSArray<NSString *> *)toOneRelationshipKeys { return self.classDescription.toOneRelationshipKeys; }
+- (NSArray<NSString *> *)toManyRelationshipKeys { return self.classDescription.toManyRelationshipKeys; }
+- (NSString *)inverseForRelationshipKey:(NSString *)key { return [self.classDescription inverseForRelationshipKey:key]; }
 @end

@@ -20,6 +20,7 @@ public final class UnitConverterLinear: UnitConverter, @unchecked Sendable {
     self.constant = constant
     super.init()
   }
+  @objc(initWithCoefficient:) internal convenience init(_coefficient: Double) { self.init(coefficient: _coefficient, constant: 0) }
   @objc public override func baseUnitValue(fromValue value: Double) -> Double { return value * coefficient + constant }
   @objc public override func value(fromBaseUnitValue baseUnitValue: Double) -> Double {
     return (baseUnitValue - constant) / coefficient
@@ -306,7 +307,7 @@ public final class UnitMass: Dimension, @unchecked Sendable {
   public static let nanograms: UnitMass = linear("ng", 1e-12)
   public static let picograms: UnitMass = linear("pg", 1e-15)
   public static let ounces: UnitMass = linear("oz", 0.0283495)
-  public static let pounds: UnitMass = linear("lb", 0.453592)
+  @objc(poundsMass) public static let pounds: UnitMass = linear("lb", 0.453592)
   public static let stones: UnitMass = linear("st", 0.157473)
   public static let metricTons: UnitMass = linear("t", 1000.0)
   public static let shortTons: UnitMass = linear("ton", 907.185)

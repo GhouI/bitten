@@ -1,9 +1,9 @@
 /* Key-value coding (valueForKey: / setValue:forKey: through accessors) and
  * key-value observing: observers registered on an object are told about
- * changes announced with -willChangeValueForKey: / -didChangeValueForKey:.
- * Classes are not rewritten to announce changes from their setters
- * automatically; Foundation classes whose values observers care about
- * (NSUserDefaults) announce their own. Key paths are observed as a whole. */
+ * changes announced with -willChangeValueForKey: / -didChangeValueForKey: and
+ * their like for members of a collection, which the setters of an observed
+ * object send by themselves. Key paths are observed as a whole, and a key that
+ * depends on others changes with them. */
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +32,8 @@ NSKeyValueChangeKey const NSKeyValueChangeNotificationIsPriorKey = @"notificatio
   @public
     NSMutableArray<BNObserverEntry *> *entries;
     NSMutableDictionary<NSString *, id> *pendingOld;
+    NSMutableDictionary<NSString *, id> *dependencies; /* BNKVODependency, by the key that depends */
+    NSString *quiet; /* a key whose setter is not to notify: its change is told of as one of members */
 }
 @end
 @implementation BNObservationInfo
@@ -56,7 +58,7 @@ static BNObservationInfo *info_of(id object, BOOL create) {
 
 static NSArray<BNObserverEntry *> *entries_for(id object, NSString *key) {
     BNObservationInfo *info = info_of(object, NO);
-    if (!info) return @[];
+    if (!info || [info->quiet isEqualToString:key]) return @[];
     NSMutableArray *out = [NSMutableArray array];
     @synchronized(info) {
         for (BNObserverEntry *e in info->entries)
@@ -177,6 +179,43 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
     pthread_mutex_unlock(&lock);
     return g;
 }
+static NSString *capital(NSString *key) {
+    return key.length ? [[key substringToIndex:1].uppercaseString stringByAppendingString:[key substringFromIndex:1]] : key;
+}
+/* The method "before" + Key + "after", if the object has it. */
+static SEL accessor(id object, NSString *before, NSString *key, NSString *after) {
+    SEL s = NSSelectorFromString([NSString stringWithFormat:@"%@%@%@", before, before.length ? capital(key) : key, after]);
+    return [object respondsToSelector:s] ? s : NULL;
+}
+#define SEND(ret, ...) ((ret(*)(id, SEL, ##__VA_ARGS__))objc_msgSend)
+
+/* A list an object gives only member by member. */
+@interface BNMemberList : NSArray {
+  @public
+    id _owner;
+    SEL _count, _at, _several;
+}
+@end
+@implementation BNMemberList
+- (NSUInteger)count { return SEND(NSUInteger)(_owner, _count); }
+- (id)objectAtIndex:(NSUInteger)index {
+    if (index >= self.count) BNRaise("NSRangeException", "-[NSArray objectAtIndex:]: index %lu beyond bounds", index);
+    return _at ? SEND(id, NSUInteger)(_owner, _at, index) : [SEND(id, id)(_owner, _several, [NSIndexSet indexSetWithIndex:index]) firstObject];
+}
+@end
+static id listed_members(id object, NSString *key) {
+    SEL count = accessor(object, @"countOf", key, @"");
+    if (!count) return nil;
+    SEL at = accessor(object, @"objectIn", key, @"AtIndex:"), several = accessor(object, @"", key, @"AtIndexes:");
+    if (at || several) {
+        BNMemberList *list = [BNMemberList alloc];
+        list->_owner = object, list->_count = count, list->_at = at, list->_several = several;
+        return list;
+    }
+    SEL each = accessor(object, @"enumeratorOf", key, @"");
+    return each && accessor(object, @"memberOf", key, @":") ? [NSSet setWithArray:[SEND(id)(object, each) allObjects]] : nil;
+}
+
 @implementation NSObject (BittenKeyValueCoding)
 - (id)valueForKey:(NSString *)key {
     if (!key) return nil;
@@ -196,7 +235,9 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
         default: return kvc_get_boxed(self, sel);
         }
     }
-    if (g->ivar) {
+    id members = listed_members(self, key);
+    if (members) return members;
+    if (g->ivar && [[self class] accessInstanceVariablesDirectly]) {
         if (g->ret == '@' || g->ret == '#') return object_getIvar(self, g->ivar);
         char *p = (char *)(__bridge void *)self + ivar_getOffset(g->ivar);
         switch (g->ret) {
@@ -240,6 +281,10 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
         const char *arg = types ? strchr(types, ':') : NULL;
         while (arg && *arg && (*arg == ':' || (*arg >= '0' && *arg <= '9'))) arg++;
         char t = arg && *arg ? *arg : '@';
+        if (!value && t != '@' && t != '#') {
+            [self setNilValueForKey:key];
+            return;
+        }
         /* (a notifying setter of ours tells observers itself) */
         BOOL notify = !kvo_setter_notifies(self, sel);
         if (notify) [self willChangeValueForKey:key];
@@ -266,6 +311,10 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
             if (!iv) continue;
             const char *enc = ivar_getTypeEncoding(iv);
             char t = enc ? enc[0] : '@';
+            if (!value && t != '@' && t != '#') {
+                [self setNilValueForKey:key];
+                return;
+            }
             [self willChangeValueForKey:key];
             if (t == '@' || t == '#') {
                 object_setIvar(self, iv, value);
@@ -289,6 +338,19 @@ static BNKVCGetter *kvc_getter(Class cls, NSString *key) {
         }
     }
     [self setValue:value forUndefinedKey:key];
+}
+- (void)setNilValueForKey:(NSString *)key {
+    BNRaise("NSInvalidArgumentException", "[<%s %p> setNilValueForKey]: could not set nil as the value for the key %s.",
+            object_getClassName(self), (__bridge void *)self, key.UTF8String);
+}
+- (BOOL)validateValue:(id *)value forKey:(NSString *)key error:(NSError **)error {
+    SEL own = accessor(self, @"validate", key, @":error:");
+    return own ? SEND(BOOL, id *, NSError **)(self, own, value, error) : YES;
+}
+- (BOOL)validateValue:(id *)value forKeyPath:(NSString *)path error:(NSError **)error {
+    NSRange dot = [path rangeOfString:@"."];
+    if (!dot.length) return [self validateValue:value forKey:path error:error];
+    return [[self valueForKey:[path substringToIndex:dot.location]] validateValue:value forKeyPath:[path substringFromIndex:NSMaxRange(dot)] error:error];
 }
 - (void)setValue:(id)value forUndefinedKey:(NSString *)key {
     BNRaise("NSUnknownKeyException", "[%s setValue:forUndefinedKey:]: this class is not key value coding-compliant for the key %s.",
@@ -476,9 +538,71 @@ static void kvo_install(id object, NSString *key) {
     [target observeValueForKeyPath:path ofObject:object change:out context:context];
 }
 @end
-static const char kLinksKey;
+static const char kLinksKey, kTriggersKey;
+
+/* Observes what a key depends on, and passes it on as a change of the key. */
+@interface BNKVODependency : NSObject {
+  @public
+    __unsafe_unretained id object;
+    NSString *key;
+    NSSet<NSString *> *paths;
+    NSUInteger uses;
+}
+@end
+@implementation BNKVODependency
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)o change:(NSDictionary *)change context:(void *)context {
+    if ([change[NSKeyValueChangeNotificationIsPriorKey] boolValue]) [object willChangeValueForKey:key];
+    else [object didChangeValueForKey:key];
+}
+@end
+static void depend(id object, NSString *key, NSInteger more) {
+    BNObservationInfo *info = info_of(object, YES);
+    BNKVODependency *d;
+    BOOL begin = NO, end = NO;
+    @synchronized(info) {
+        d = info->dependencies[key];
+        if (!d && more > 0) {
+            NSMutableSet *paths = [[kvo_original(object_getClass(object)) keyPathsForValuesAffectingValueForKey:key] mutableCopy];
+            [paths removeObject:key];
+            if (!paths.count) return;
+            d = [BNKVODependency new];
+            d->object = object, d->key = [key copy], d->paths = paths;
+            if (!info->dependencies) info->dependencies = [NSMutableDictionary dictionary];
+            info->dependencies[key] = d;
+            begin = YES;
+        }
+        if (!d) return;
+        d->uses += (NSUInteger)more;
+        if (!d->uses) {
+            [info->dependencies removeObjectForKey:key];
+            end = YES;
+        }
+    }
+    if (begin)
+        for (NSString *path in d->paths) [object addObserver:d forKeyPath:path options:NSKeyValueObservingOptionPrior context:(__bridge void *)d];
+    if (end)
+        for (NSString *path in d->paths) [object removeObserver:d forKeyPath:path context:(__bridge void *)d];
+}
 
 @implementation NSObject (BittenKeyValueObserving)
++ (NSSet<NSString *> *)keyPathsForValuesAffectingValueForKey:(NSString *)key {
+    NSMutableSet *paths = [NSMutableSet set];
+    SEL own = accessor(self, @"keyPathsForValuesAffecting", key, @"");
+    if (own) [paths unionSet:SEND(NSSet *)(self, own)];
+    for (Class c = self; c; c = class_getSuperclass(c)) {
+        NSArray *more = ((NSDictionary *)objc_getAssociatedObject(c, &kTriggersKey))[key];
+        if (more) [paths addObjectsFromArray:more];
+    }
+    return paths;
+}
++ (void)setKeys:(NSArray<NSString *> *)keys triggerChangeNotificationsForDependentKey:(NSString *)key {
+    NSMutableDictionary *all = [NSMutableDictionary dictionary];
+    [all addEntriesFromDictionary:objc_getAssociatedObject(self, &kTriggersKey) ?: @{}];
+    all[key] = [keys copy];
+    objc_setAssociatedObject(self, &kTriggersKey, all, OBJC_ASSOCIATION_RETAIN);
+}
+- (void *)observationInfo { return (__bridge void *)info_of(self, NO); }
+- (void)setObservationInfo:(void *)info { objc_setAssociatedObject(self, &kInfoKey, (__bridge id)info, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 
 - (void)addObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath options:(NSKeyValueObservingOptions)options
             context:(void *)context {
@@ -521,6 +645,7 @@ static const char kLinksKey;
     e->context = context;
     BNObservationInfo *info = info_of(self, YES);
     @synchronized(info) { [info->entries addObject:e]; }
+    depend(self, keyPath, 1);
     if (options & NSKeyValueObservingOptionInitial) {
         NSMutableDictionary *change = [NSMutableDictionary dictionaryWithObject:@(NSKeyValueChangeSetting) forKey:NSKeyValueChangeKindKey];
         if (options & NSKeyValueObservingOptionNew) change[NSKeyValueChangeNewKey] = [self valueForKeyPath:keyPath] ?: [NSNull null];
@@ -549,16 +674,19 @@ static const char kLinksKey;
     }
     BNObservationInfo *info = info_of(self, NO);
     if (!info) return;
+    NSInteger removed = 0;
     @synchronized(info) {
         for (NSInteger i = (NSInteger)info->entries.count - 1; i >= 0; i--) {
             BNObserverEntry *e = info->entries[i];
             if ((!e->observer || e->observer == observer) && [e->keyPath isEqualToString:keyPath] &&
                 (!context || e->context == context)) {
                 [info->entries removeObjectAtIndex:i];
+                removed++;
                 if (context) break;
             }
         }
     }
+    if (removed) depend(self, keyPath, -removed);
 }
 - (void)removeObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath {
     [self removeObserver:observer forKeyPath:keyPath context:NULL];
@@ -611,5 +739,276 @@ static const char kLinksKey;
         notify(self, e, change);
     }
 }
-+ (BOOL)automaticallyNotifiesObserversForKey:(NSString *)key { return YES; }
++ (BOOL)automaticallyNotifiesObserversForKey:(NSString *)key {
+    SEL own = accessor(self, @"automaticallyNotifiesObserversOf", key, @"");
+    return own ? SEND(BOOL)(self, own) : YES;
+}
+
+/* A change of members: what goes is noted before, what came is read after. */
+static void members_will_change(id self, NSString *key, NSKeyValueChange kind, NSIndexSet *indexes, id old) {
+    NSArray *entries = entries_for(self, key);
+    if (!entries.count) return;
+    BNObservationInfo *info = info_of(self, YES);
+    @synchronized(info) {
+        NSString *slot = [key stringByAppendingString:@"\n"];
+        if (!info->pendingOld[slot]) info->pendingOld[slot] = [NSMutableArray array];
+        [info->pendingOld[slot] addObject:old ?: [NSNull null]];
+    }
+    for (BNObserverEntry *e in entries) {
+        if (!(e->options & NSKeyValueObservingOptionPrior)) continue;
+        NSMutableDictionary *change = [@{NSKeyValueChangeKindKey : @(kind), NSKeyValueChangeNotificationIsPriorKey : @YES} mutableCopy];
+        if (indexes) change[NSKeyValueChangeIndexesKey] = indexes;
+        if ((e->options & NSKeyValueObservingOptionOld) && old) change[NSKeyValueChangeOldKey] = old;
+        notify(self, e, change);
+    }
+}
+static void members_did_change(id self, NSString *key, NSKeyValueChange kind, NSIndexSet *indexes, id new) {
+    NSArray *entries = entries_for(self, key);
+    if (!entries.count) return;
+    BNObservationInfo *info = info_of(self, YES);
+    id old;
+    @synchronized(info) {
+        NSString *slot = [key stringByAppendingString:@"\n"];
+        NSMutableArray *stack = info->pendingOld[slot];
+        old = stack.lastObject;
+        if (stack.count) [stack removeLastObject];
+        if (!stack.count) [info->pendingOld removeObjectForKey:slot];
+    }
+    for (BNObserverEntry *e in entries) {
+        NSMutableDictionary *change = [@{NSKeyValueChangeKindKey : @(kind)} mutableCopy];
+        if (indexes) change[NSKeyValueChangeIndexesKey] = indexes;
+        if ((e->options & NSKeyValueObservingOptionOld) && old && old != [NSNull null]) change[NSKeyValueChangeOldKey] = old;
+        if ((e->options & NSKeyValueObservingOptionNew) && new) change[NSKeyValueChangeNewKey] = new;
+        notify(self, e, change);
+    }
+}
+- (void)willChange:(NSKeyValueChange)kind valuesAtIndexes:(NSIndexSet *)indexes forKey:(NSString *)key {
+    if (!entries_for(self, key).count) return;
+    members_will_change(self, key, kind, indexes, kind == NSKeyValueChangeInsertion ? nil : [[self valueForKey:key] objectsAtIndexes:indexes]);
+}
+- (void)didChange:(NSKeyValueChange)kind valuesAtIndexes:(NSIndexSet *)indexes forKey:(NSString *)key {
+    if (!entries_for(self, key).count) return;
+    members_did_change(self, key, kind, indexes, kind == NSKeyValueChangeRemoval ? nil : [[self valueForKey:key] objectsAtIndexes:indexes]);
+}
+/* What a change of a set takes out and puts in, and its kind as a change. */
+static NSKeyValueChange set_change(id self, NSString *key, NSKeyValueSetMutationKind kind, NSSet *objects, NSSet **out, NSSet **in) {
+    NSSet *now = [self valueForKey:key] ?: [NSSet set];
+    NSMutableSet *gone = [NSMutableSet set], *come = [NSMutableSet set];
+    if (kind == NSKeyValueUnionSetMutation || kind == NSKeyValueSetSetMutation)
+        for (id o in objects) if (![now containsObject:o]) [come addObject:o];
+    if (kind == NSKeyValueMinusSetMutation)
+        for (id o in objects) if ([now containsObject:o]) [gone addObject:o];
+    if (kind == NSKeyValueIntersectSetMutation || kind == NSKeyValueSetSetMutation)
+        for (id o in now) if (![objects containsObject:o]) [gone addObject:o];
+    *out = gone, *in = come;
+    return kind == NSKeyValueUnionSetMutation ? NSKeyValueChangeInsertion : kind == NSKeyValueSetSetMutation ? NSKeyValueChangeReplacement : NSKeyValueChangeRemoval;
+}
+- (void)willChangeValueForKey:(NSString *)key withSetMutation:(NSKeyValueSetMutationKind)mutation usingObjects:(NSSet *)objects {
+    if (!entries_for(self, key).count) return;
+    NSSet *gone, *come;
+    NSKeyValueChange kind = set_change(self, key, mutation, objects, &gone, &come);
+    BNObservationInfo *info = info_of(self, YES);
+    @synchronized(info) {
+        NSString *slot = [key stringByAppendingString:@"\n\n"];
+        if (!info->pendingOld[slot]) info->pendingOld[slot] = [NSMutableArray array];
+        [info->pendingOld[slot] addObject:come];
+    }
+    members_will_change(self, key, kind, nil, kind == NSKeyValueChangeInsertion ? nil : gone);
+}
+- (void)didChangeValueForKey:(NSString *)key withSetMutation:(NSKeyValueSetMutationKind)mutation usingObjects:(NSSet *)objects {
+    if (!entries_for(self, key).count) return;
+    BNObservationInfo *info = info_of(self, YES);
+    NSSet *come;
+    @synchronized(info) {
+        NSString *slot = [key stringByAppendingString:@"\n\n"];
+        NSMutableArray *stack = info->pendingOld[slot];
+        come = stack.lastObject;
+        if (stack.count) [stack removeLastObject];
+        if (!stack.count) [info->pendingOld removeObjectForKey:slot];
+    }
+    NSKeyValueChange kind = mutation == NSKeyValueUnionSetMutation ? NSKeyValueChangeInsertion
+                          : mutation == NSKeyValueSetSetMutation ? NSKeyValueChangeReplacement : NSKeyValueChangeRemoval;
+    members_did_change(self, key, kind, nil, kind == NSKeyValueChangeRemoval ? nil : come);
+}
+@end
+
+/* ---- mutable collections of an object ----
+ * What -mutableArrayValueForKey: and its like give: changes go to the object's
+ * own methods for members if it has them, or else to its setter with a changed
+ * copy, and its observers hear which members changed. */
+static void set_quietly(id owner, NSString *key, id value) {
+    BNObservationInfo *info = info_of(owner, YES);
+    NSString *before = info->quiet;
+    info->quiet = key;
+    @try { [owner setValue:value forKey:key]; } @finally { info->quiet = before; }
+}
+static BOOL notifies(id owner, NSString *key) { return [kvo_original(object_getClass(owner)) automaticallyNotifiesObserversForKey:key]; }
+
+@interface BNKeyArray : NSMutableArray {
+  @public
+    id _owner;
+    NSString *_key;
+}
+@end
+@implementation BNKeyArray
+- (NSArray *)_bn_now { return [_owner valueForKey:_key]; }
+- (NSUInteger)count { return self._bn_now.count; }
+- (id)objectAtIndex:(NSUInteger)index {
+    if (index >= self.count) BNRaise("NSRangeException", "-[NSMutableArray objectAtIndex:]: index %lu beyond bounds", index);
+    return self._bn_now[index];
+}
+- (void)_bn_change:(NSKeyValueChange)kind at:(NSUInteger)index with:(id)object {
+    NSUInteger limit = self.count + (kind == NSKeyValueChangeInsertion);
+    if (index >= limit) BNRaise("NSRangeException", "-[NSMutableArray %s]: index %lu beyond bounds", kind == NSKeyValueChangeInsertion ? "insertObject:atIndex:" : "a change", index);
+    if (!object && kind != NSKeyValueChangeRemoval) BNRaise("NSInvalidArgumentException", "-[NSMutableArray insertObject:atIndex:]: object cannot be nil");
+    NSIndexSet *indexes = [NSIndexSet indexSetWithIndex:index];
+    BOOL tell = notifies(_owner, _key);
+    if (tell) [_owner willChange:kind valuesAtIndexes:indexes forKey:_key];
+    SEL insert = accessor(_owner, @"insertObject:in", _key, @"AtIndex:"), remove = accessor(_owner, @"removeObjectFrom", _key, @"AtIndex:"),
+        replace = accessor(_owner, @"replaceObjectIn", _key, @"AtIndex:withObject:"), insertAll = accessor(_owner, @"insert", _key, @":atIndexes:"),
+        removeAll = accessor(_owner, @"remove", _key, @"AtIndexes:");
+    if ((insert || insertAll) && (remove || removeAll)) {
+        if (kind == NSKeyValueChangeReplacement && replace) {
+            SEND(void, NSUInteger, id)(_owner, replace, index, object);
+        } else {
+            if (kind != NSKeyValueChangeInsertion) {
+                if (remove) SEND(void, NSUInteger)(_owner, remove, index);
+                else SEND(void, id)(_owner, removeAll, indexes);
+            }
+            if (kind != NSKeyValueChangeRemoval) {
+                if (insert) SEND(void, id, NSUInteger)(_owner, insert, object, index);
+                else SEND(void, id, id)(_owner, insertAll, @[ object ], indexes);
+            }
+        }
+    } else {
+        NSMutableArray *new = [NSMutableArray arrayWithArray:self._bn_now ?: @[]];
+        if (kind == NSKeyValueChangeInsertion) [new insertObject:object atIndex:index];
+        else if (kind == NSKeyValueChangeRemoval) [new removeObjectAtIndex:index];
+        else [new replaceObjectAtIndex:index withObject:object];
+        if (tell) set_quietly(_owner, _key, new);
+        else [_owner setValue:new forKey:_key];
+    }
+    if (tell) [_owner didChange:kind valuesAtIndexes:indexes forKey:_key];
+}
+- (void)insertObject:(id)object atIndex:(NSUInteger)index { [self _bn_change:NSKeyValueChangeInsertion at:index with:object]; }
+- (void)addObject:(id)object { [self insertObject:object atIndex:self.count]; }
+- (void)removeObjectAtIndex:(NSUInteger)index { [self _bn_change:NSKeyValueChangeRemoval at:index with:nil]; }
+- (void)removeLastObject { if (self.count) [self removeObjectAtIndex:self.count - 1]; }
+- (void)removeAllObjects { while (self.count) [self removeLastObject]; }
+- (void)replaceObjectAtIndex:(NSUInteger)index withObject:(id)object { [self _bn_change:NSKeyValueChangeReplacement at:index with:object]; }
+- (void)exchangeObjectAtIndex:(NSUInteger)a withObjectAtIndex:(NSUInteger)b {
+    id first = self[a], second = self[b];
+    [self replaceObjectAtIndex:a withObject:second];
+    [self replaceObjectAtIndex:b withObject:first];
+}
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state objects:(id __unsafe_unretained[])buffer count:(NSUInteger)limit {
+    NSUInteger n = 0, all = self.count;
+    for (; n < limit && state->state < all; state->state++) {
+        id __autoreleasing object = self[state->state];
+        buffer[n++] = object;
+    }
+    state->itemsPtr = buffer;
+    state->mutationsPtr = &state->extra[0];
+    return n;
+}
+- (id)copyWithZone:(NSZone *)zone { return [NSArray arrayWithArray:self._bn_now ?: @[]]; }
+- (id)mutableCopyWithZone:(NSZone *)zone { return [NSMutableArray arrayWithArray:self._bn_now ?: @[]]; }
+@end
+
+@interface BNKeySet : NSMutableSet {
+  @public
+    id _owner;
+    NSString *_key;
+}
+@end
+@implementation BNKeySet
+- (NSSet *)_bn_now { return [_owner valueForKey:_key] ?: [NSSet set]; }
+- (NSUInteger)count { return self._bn_now.count; }
+- (id)member:(id)object { return [self._bn_now member:object]; }
+- (BOOL)containsObject:(id)object { return [self member:object] != nil; }
+- (NSArray *)allObjects { return self._bn_now.allObjects; }
+- (void)_bn_change:(NSKeyValueSetMutationKind)kind with:(NSSet *)objects {
+    BOOL tell = notifies(_owner, _key), add = kind == NSKeyValueUnionSetMutation;
+    objects = [objects copy];
+    if (tell) [_owner willChangeValueForKey:_key withSetMutation:kind usingObjects:objects];
+    SEL many = kind == NSKeyValueIntersectSetMutation ? accessor(_owner, @"intersect", _key, @":") : accessor(_owner, add ? @"add" : @"remove", _key, @":"),
+        one = kind == NSKeyValueIntersectSetMutation ? NULL : accessor(_owner, add ? @"add" : @"remove", _key, @"Object:");
+    if (kind != NSKeyValueSetSetMutation && many) {
+        SEND(void, id)(_owner, many, objects);
+    } else if (kind != NSKeyValueSetSetMutation && one) {
+        for (id o in objects) SEND(void, id)(_owner, one, o);
+    } else {
+        NSMutableSet *new = [self._bn_now mutableCopy];
+        if (add) [new unionSet:objects];
+        else if (kind == NSKeyValueMinusSetMutation) [new minusSet:objects];
+        else if (kind == NSKeyValueIntersectSetMutation) [new intersectSet:objects];
+        else [new setSet:objects];
+        if (tell) set_quietly(_owner, _key, new);
+        else [_owner setValue:new forKey:_key];
+    }
+    if (tell) [_owner didChangeValueForKey:_key withSetMutation:kind usingObjects:objects];
+}
+- (void)addObject:(id)object {
+    if (!object) BNRaise("NSInvalidArgumentException", "-[NSMutableSet addObject:]: object cannot be nil");
+    [self _bn_change:NSKeyValueUnionSetMutation with:[NSSet setWithObject:object]];
+}
+- (void)removeObject:(id)object { if (object) [self _bn_change:NSKeyValueMinusSetMutation with:[NSSet setWithObject:object]]; }
+- (void)removeAllObjects { [self _bn_change:NSKeyValueSetSetMutation with:[NSSet set]]; }
+- (void)unionSet:(NSSet *)other { [self _bn_change:NSKeyValueUnionSetMutation with:other]; }
+- (void)minusSet:(NSSet *)other { [self _bn_change:NSKeyValueMinusSetMutation with:other]; }
+- (void)intersectSet:(NSSet *)other { [self _bn_change:NSKeyValueIntersectSetMutation with:other]; }
+- (void)setSet:(NSSet *)other { [self _bn_change:NSKeyValueSetSetMutation with:other]; }
+- (void)addObjectsFromArray:(NSArray *)array { [self unionSet:[NSSet setWithArray:array]]; }
+- (id)copyWithZone:(NSZone *)zone { return [NSSet setWithSet:self._bn_now]; }
+- (id)mutableCopyWithZone:(NSZone *)zone { return [NSMutableSet setWithSet:self._bn_now]; }
+@end
+
+/* An ordered set's: each message goes to a copy, which is set if it changed. */
+@interface BNKeyOrderedSet : NSProxy {
+  @public
+    id _owner;
+    NSString *_key;
+}
+@end
+@implementation BNKeyOrderedSet
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)selector { return [NSMutableOrderedSet instanceMethodSignatureForSelector:selector]; }
+- (BOOL)respondsToSelector:(SEL)selector { return [NSMutableOrderedSet instancesRespondToSelector:selector]; }
+- (BOOL)isKindOfClass:(Class)class { return [NSMutableOrderedSet isSubclassOfClass:class]; }
+- (void)forwardInvocation:(NSInvocation *)call {
+    NSOrderedSet *now = [_owner valueForKey:_key] ?: [NSOrderedSet orderedSet];
+    NSMutableOrderedSet *copy = [now mutableCopy];
+    [call invokeWithTarget:copy];
+    if (![copy isEqualToOrderedSet:now]) [_owner setValue:copy forKey:_key];
+}
+- (BOOL)isEqual:(id)other { return [([_owner valueForKey:_key] ?: [NSOrderedSet orderedSet]) isEqual:other]; }
+- (NSUInteger)hash { return [[_owner valueForKey:_key] hash]; }
+- (NSString *)description { return [[_owner valueForKey:_key] description]; }
+@end
+
+@implementation NSObject (BittenMutableMembers)
+- (NSMutableArray *)mutableArrayValueForKey:(NSString *)key {
+    BNKeyArray *a = [BNKeyArray alloc];
+    a->_owner = self, a->_key = [key copy];
+    return a;
+}
+- (NSMutableSet *)mutableSetValueForKey:(NSString *)key {
+    BNKeySet *s = [BNKeySet alloc];
+    s->_owner = self, s->_key = [key copy];
+    return s;
+}
+- (NSMutableOrderedSet *)mutableOrderedSetValueForKey:(NSString *)key {
+    BNKeyOrderedSet *s = [BNKeyOrderedSet alloc];
+    s->_owner = self, s->_key = [key copy];
+    return (id)s;
+}
+static id last_owner(id object, NSString **path) {
+    NSRange dot = [*path rangeOfString:@"." options:NSBackwardsSearch];
+    if (!dot.length) return object;
+    id owner = [object valueForKeyPath:[*path substringToIndex:dot.location]];
+    *path = [*path substringFromIndex:NSMaxRange(dot)];
+    return owner;
+}
+- (NSMutableArray *)mutableArrayValueForKeyPath:(NSString *)path { return [last_owner(self, &path) mutableArrayValueForKey:path]; }
+- (NSMutableSet *)mutableSetValueForKeyPath:(NSString *)path { return [last_owner(self, &path) mutableSetValueForKey:path]; }
+- (NSMutableOrderedSet *)mutableOrderedSetValueForKeyPath:(NSString *)path { return [last_owner(self, &path) mutableOrderedSetValueForKey:path]; }
 @end

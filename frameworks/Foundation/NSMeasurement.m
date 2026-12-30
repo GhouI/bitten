@@ -5,13 +5,48 @@
 @property (readonly) double doubleValue;
 @property (readonly, copy) id unit;
 - (instancetype)initWithDoubleValue:(double)doubleValue unit:(id)unit;
+- (BOOL)canBeConvertedToUnit:(id)unit;
+- (NSMeasurement *)measurementByConvertingToUnit:(id)unit;
 @end
+/* The units are swift/Measurement.swift's. */
+@protocol BNUnitConverter
+- (double)baseUnitValueFromValue:(double)value;
+- (double)valueFromBaseUnitValue:(double)value;
+@end
+@protocol BNDimension
++ (NSObject *)baseUnit;
+- (id<BNUnitConverter>)converter;
+@end
+/* Units of one dimension have the same base unit; a unit that is no
+ * dimension's is only like itself. */
+static NSObject *base_unit(id unit) {
+    Class dimension = NSClassFromString(@"NSDimension");
+    return dimension && [unit isKindOfClass:dimension] && [unit class] != dimension ? [(Class<BNDimension>)[unit class] baseUnit] : nil;
+}
 @implementation NSMeasurement
 - (instancetype)initWithDoubleValue:(double)doubleValue unit:(id)unit {
     if ((self = [super init])) { _doubleValue = doubleValue; _unit = unit; }
     return self;
 }
 - (id)copyWithZone:(NSZone *)zone { return self; }
+- (BOOL)canBeConvertedToUnit:(id)unit {
+    if ([_unit isEqual:unit]) return YES;
+    id mine = base_unit(_unit);
+    return mine && [mine isEqual:base_unit(unit)];
+}
+- (NSMeasurement *)measurementByConvertingToUnit:(id)unit {
+    if ([_unit isEqual:unit]) return self;
+    if (![self canBeConvertedToUnit:unit])
+        [NSException raise:NSInvalidArgumentException format:@"Cannot convert measurement of unit %@ to unit %@", _unit, unit];
+    double base = [[(id<BNDimension>)_unit converter] baseUnitValueFromValue:_doubleValue];
+    return [[NSMeasurement alloc] initWithDoubleValue:[[(id<BNDimension>)unit converter] valueFromBaseUnitValue:base] unit:unit];
+}
+- (NSMeasurement *)measurementByAddingMeasurement:(NSMeasurement *)other {
+    return [[NSMeasurement alloc] initWithDoubleValue:_doubleValue + [other measurementByConvertingToUnit:_unit].doubleValue unit:_unit];
+}
+- (NSMeasurement *)measurementBySubtractingMeasurement:(NSMeasurement *)other {
+    return [[NSMeasurement alloc] initWithDoubleValue:_doubleValue - [other measurementByConvertingToUnit:_unit].doubleValue unit:_unit];
+}
 @end
 
 @implementation NSMeasurementFormatter {

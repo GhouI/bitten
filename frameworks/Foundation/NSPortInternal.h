@@ -11,6 +11,9 @@
 - (uint64_t)_bn_number;
 - (NSString *)_bn_address;
 - (BOOL)_bn_isLocal;
+/* A run loop has the port now, or no longer. */
+- (void)_bn_watchIn:(NSRunLoop *)loop;
+- (void)_bn_leave:(NSRunLoop *)loop;
 @end
 
 /* This process's address, listening from the first call on. */

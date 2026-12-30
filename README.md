@@ -158,9 +158,16 @@ docker run --rm -it -v /path/App.dmg:/dmg/app.dmg:ro bitten [COMMAND]
 ```
 
 Without `DISPLAY`, the container shows windows on a page at
-http://localhost:7681 (add `-p 127.0.0.1:7681:7681`). With `DISPLAY` set,
-the entrypoint selects `BITTEN_DISPLAY=x11` unless you selected another
-back end. For a local X server (including Xwayland), pass in its socket
+http://localhost:7681 (add `-p 127.0.0.1:7681:7681`). The page shows the
+app's windows and types in them, so only `localhost`, `127.0.0.1` and
+`[::1]` may open it, and other web pages in your browser are refused. To open
+it from another machine, or by any other name, use the address with
+`?token=...` that bitten prints when it starts; the token is new each time.
+Keep `127.0.0.1:` in `-p` unless you need that: without it, a program on your
+network can claim to be `localhost`, which a container cannot check.
+
+With `DISPLAY` set, the entrypoint selects `BITTEN_DISPLAY=x11` unless you
+selected another back end. For a local X server (including Xwayland), pass in its socket
 and a readable authority file:
 
 ```
@@ -190,6 +197,9 @@ BITTEN_DISPLAY_PORT=7681 build/mrun App.app/Contents/MacOS/App   # windows at ht
 BITTEN_DISPLAY=x11 build/mrun App.app/Contents/MacOS/App         # windows on the desktop ($DISPLAY)
 tools/dmgx extract App.dmg outdir            # unpack a disk image
 ```
+
+The page listens on this machine only. `BITTEN_DISPLAY_PUBLIC=1` opens it to
+other machines, which then need the printed `?token=...`.
 
 Outside the container, select X11 explicitly; `DISPLAY` alone does not
 select it. X11 headers are optional at build time and `libX11.so.6` is

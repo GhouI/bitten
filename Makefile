@@ -178,7 +178,7 @@ MEDIA_FWS := CoreImage AVFAudio ScreenCaptureKit WebKit QuickLook QuickLookUI Qu
              CoreAudioKit CoreML Vision CoreWLAN OpenDirectory CryptoTokenKit ServiceManagement CoreBluetooth CoreHaptics GameController \
              ImageCaptureCore IOBluetooth AuthenticationServices SafariServices
 # SERVICE_FWS are the ones tests/services links.
-SERVICE_FWS := LocalAuthentication SecurityInterface FinderSync
+SERVICE_FWS := LocalAuthentication SecurityInterface FinderSync OSAKit
 OBJC_FWS := UserNotifications Metal QuartzCore $(MEDIA_FWS) $(SERVICE_FWS)
 objc_fw_lib = $(FW_ROOT)/System/Library/Frameworks/$(1).framework/Versions/A/$(1)
 USERNOTIFICATIONS := $(call objc_fw_lib,UserNotifications)
@@ -657,7 +657,7 @@ check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(T
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/staged.sh)
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/translate.sh)
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/vulkan.sh)
-	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS) check-window-order check-x11-pixels check-x11-moves)
+	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS) check-window-order check-x11-pixels check-x11-moves check-x11-menu)
 
 # Each builds Mach-O files of its own and runs them.
 LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-certificate-revocation check-host-libraries check-heard check-pulseaudio check-sound-files check-plugins check-keychain-store check-corefoundation-alone check-provider-loading check-moved-swift-names check-app-scan
@@ -696,6 +696,8 @@ check-x11-pixels: $(BUILD)/mrun $(BUILD)/tests/display/x11_pixels
 	BUILD=$(BUILD) python3 tests/display/x11_pixels.py
 check-x11-moves: $(BUILD)/mrun $(BUILD)/tests/display/x11_moves
 	BUILD=$(BUILD) python3 tests/display/x11_moves.py
+check-x11-menu: $(BUILD)/mrun $(BUILD)/tests/display/menu_bar
+	BUILD=$(BUILD) python3 tests/display/menu_bar.py
 
 check-dmgx:
 	python3 -m unittest discover -s tests/dmgx

@@ -89,6 +89,12 @@ are left alone.
   good otherwise. When the chain fails for another reason, as an expired
   certificate does, nobody asks, so a program that makes an exception for that
   reason lets a revoked certificate through too.
+- Text converts between the encodings the host's iconv knows, and two written
+  here (NeXTSTEP's and non-lossy ASCII). A number that names no encoding, or
+  one that is not converted (Symbol, HZ, Greek Mac OS), converts nothing. It had
+  been taken for UTF-8.
+- Transforms between scripts are the host ICU's. Without ICU marks can still be
+  stripped, and every other transform says it failed.
 - The display back end transports windows drawn by the app through
   bitten's frameworks. It is distinct from the separate terminal viewer.
 
@@ -136,6 +142,19 @@ server uses port 7681 by default (`BITTEN_DISPLAY_PORT`) and binds to
 loopback unless `BITTEN_DISPLAY_PUBLIC` is set; the container image sets it
 so a published port works.
 
+Any page open in the user's browser can connect to a port on this machine, so
+the server judges a request by what a page cannot set (`access.c`). `Host`
+must be `localhost`, `127.0.0.1` or `[::1]`, or the address must carry the
+random token printed at the start. A WebSocket's `Origin`, when there is one,
+must be the host and port in `Host`, token or not. Ports are compared only
+with each other, since a container's may be published as another. A client
+that is no browser can say any `Host`, so a connection that is not from
+loopback needs the token whatever it says. In a container every connection
+comes from outside, and the image says so with `BITTEN_DISPLAY_FORWARDED`;
+there the `127.0.0.1:` in `-p` is what keeps the network out. The page
+refuses to be shown in a frame, where another page could have the user's
+own clicks and keys land in it.
+
 Direct `mrun` uses the browser unless `BITTEN_DISPLAY=x11` requests the
 X11 back end. In contrast, `docker/bitten` defaults to X11 when given a
 nonempty `DISPLAY`, preserving any explicit nonempty `BITTEN_DISPLAY`.
@@ -143,6 +162,47 @@ The X11 back end gives the host window manager a window per Mac window;
 on Wayland this uses Xwayland, not a native Wayland client. Xlib headers
 enable the back end at build time. Only selecting it loads `libX11.so.6`;
 if it cannot start, `mrun` falls back to the browser.
+
+### The menu bar belongs to the active application
+AppKit draws the same menu bar, status buttons and popup windows on the
+browser page and X11. A page connects to one program's display server;
+it can show many windows, not several independent applications. It sends
+its viewport size in CSS pixels on connection and resize. Fit menus to
+that rectangle without moving the application's virtual screen origin
+when a laptop browser resizes. Viewers share one layout; the latest
+viewport wins. Older protocol clients that never send a viewport retain
+the separate status panel. While a menu is open, a transparent layer
+catches outside clicks without changing the keyboard target. Command
+shortcuts use the browser's Meta key; desktop shortcuts intercepted by
+the OS or browser never reach the page.
+
+On X11 the bar
+and its menus are undecorated, outside the window manager's placement
+rules. They must not take the key window away from the action's target.
+Grab the pointer and keyboard only while tracking an open bar menu.
+If either grab fails, cancel the menu and release any partial grab. If
+AppKit stops taking events for two seconds after a press, the X11 viewer
+releases both grabs independently and queues a cancellation for that
+menu, without replaying input. A process stopped by `SIGSTOP` cannot
+run even its viewer thread; resume it or terminate it from outside.
+
+X focus changes hand the bar over. An X selection (`_BITTEN_MAIN_MENU`)
+also lets an application without a focused window yield to the next one.
+Status buttons live at the right of their application's bar. A program
+with only status items gets a strip just wide enough for them, without
+claiming the selection. There is no system-wide status service: items from
+separate processes are not combined and independent strips can overlap.
+
+Use the current desktop's `_NET_WORKAREA` (the window manager's allowance
+for panels and their struts), or the root rectangle if it is unavailable.
+Clip it to the primary RandR monitor, or the first if none is primary.
+Without RandR 1.5 use the shared desktop as one screen. As elsewhere on
+X11 a point is one root pixel, not a separate scale for each monitor.
+`NSScreen.visibleFrame` reserves the status bar thickness below the top
+of that area; hiding the bar returns that space. Auto-hide leaves a
+one-pixel target. Do not set a strut ourselves: switching applications
+would resize unrelated Linux windows. A window maximized by the host
+can therefore extend behind the bar.
 
 ### A C++ standard library of our own, not LLVM's
 macOS programs import several hundred functions from `libc++.1.dylib`: string

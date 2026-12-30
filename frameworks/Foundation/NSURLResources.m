@@ -459,3 +459,11 @@ static char temporary_values;
     return [self resourceValuesForKeys:keys error:error];
 }
 @end
+void CFURLClearResourcePropertyCache(CFURLRef url) { [(__bridge NSURL *)url removeAllCachedResourceValues]; }
+void CFURLClearResourcePropertyCacheForKey(CFURLRef url, CFStringRef key) {
+    [(__bridge NSURL *)url removeCachedResourceValueForKey:(__bridge NSString *)key];
+}
+void CFURLSetTemporaryResourcePropertyForKey(CFURLRef url, CFStringRef key, CFTypeRef value) {
+    [(__bridge NSURL *)url setTemporaryResourceValue:(__bridge id)value forKey:(__bridge NSString *)key];
+}
+
