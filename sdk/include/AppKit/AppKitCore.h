@@ -500,6 +500,9 @@ typedef NS_OPTIONS(NSUInteger, NSFontTraitMask) {
 - (NSRect)boundingRectForCGGlyph:(CGGlyph)glyph;
 - (void)set;
 @end
+APPKIT_EXTERN NSFontDescriptorAttributeName const NSFontFamilyAttribute, NSFontFaceAttribute, NSFontSizeAttribute, NSFontVisibleNameAttribute,
+    NSFontMatrixAttribute, NSFontCharacterSetAttribute, NSFontVariationAttribute, NSFontFeatureSettingsAttribute;
+APPKIT_EXTERN NSString *const NSFontFeatureTypeIdentifierKey, *const NSFontFeatureSelectorIdentifierKey;
 /* Toll-free bridged to CTFontDescriptor. */
 @interface NSFontDescriptor : NSObject <NSCopying>
 + (NSFontDescriptor *)fontDescriptorWithFontAttributes:(nullable NSDictionary<NSFontDescriptorAttributeName, id> *)attributes;
@@ -515,6 +518,13 @@ typedef NS_OPTIONS(NSUInteger, NSFontTraitMask) {
 - (NSFontDescriptor *)fontDescriptorWithFamily:(NSString *)newFamily;
 - (NSFontDescriptor *)fontDescriptorWithSymbolicTraits:(NSFontDescriptorSymbolicTraits)symbolicTraits;
 - (nullable NSFontDescriptor *)fontDescriptorWithDesign:(NSFontDescriptorSystemDesign)design;
+/* The installed fonts that match, where the keys given must match exactly. */
+- (NSArray<NSFontDescriptor *> *)matchingFontDescriptorsWithMandatoryKeys:(nullable NSSet<NSFontDescriptorAttributeName> *)mandatoryKeys;
+- (nullable NSFontDescriptor *)matchingFontDescriptorWithMandatoryKeys:(nullable NSSet<NSFontDescriptorAttributeName> *)mandatoryKeys;
+- (NSFontDescriptor *)fontDescriptorWithFace:(NSString *)newFace;
+- (NSFontDescriptor *)fontDescriptorWithMatrix:(NSAffineTransform *)matrix;
+@property (nullable, readonly, copy) NSAffineTransform *matrix;
+@property (readonly) BOOL requiresFontAssetRequest;
 @end
 @interface NSFontManager : NSObject
 @property (class, readonly, strong) NSFontManager *sharedFontManager;

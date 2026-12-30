@@ -45,6 +45,8 @@ struct ttf *ttf_open(const char *path, int index);   /* NULL when not a TrueType
 struct ttf *ttf_open_data(const void *bytes, size_t size, int index);   /* copies the bytes */
 struct ttf *ttf_open_embedded(const void *bytes, size_t size);   /* and need not have names or a cmap */
 void ttf_close(struct ttf *f);
+bool ct_has_file(const char *path);
+void ct_unregister_file(const char *path);
 uint16_t ttf_glyph(const struct ttf *f, uint32_t codepoint);
 uint32_t ttf_cmap_for(const struct ttf *f, int platform, int encoding);  /* a subtable, for ttf_glyph_in, or 0 */
 uint16_t ttf_glyph_in(const struct ttf *f, uint32_t subtable, uint32_t code);

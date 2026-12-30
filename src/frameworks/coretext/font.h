@@ -46,7 +46,7 @@ Ref ct_apple_stand_in(const struct ct_desc *d);
 Ref d_CTFontDescriptorCreateMatchingFontDescriptors(const struct ct_desc *d, Ref mandatory);
 
 /* the keys in constants.c */
-extern const void *d_kCTFontDisplayNameAttribute,
+extern const void *d_kCTFontManagerRegisteredFontsChangedNotification, *d_kCTFontDisplayNameAttribute,
     *d_kCTFontFamilyNameAttribute,
     *d_kCTFontFamilyNameKey,
     *d_kCTFontFormatAttribute,

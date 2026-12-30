@@ -34,6 +34,8 @@ typedef CG_OPTIONS(CFOptionFlags, CTLineBoundsOptions) {
 typedef uint32_t CTFontTableTag;
 typedef uint32_t CTFontTableOptions;
 typedef uint32_t CTFontManagerScope;
+enum { kCTFontManagerScopeNone, kCTFontManagerScopeProcess, kCTFontManagerScopeUser, kCTFontManagerScopePersistent = kCTFontManagerScopeUser, kCTFontManagerScopeSession };
+extern const CFStringRef kCTFontManagerRegisteredFontsChangedNotification;
 
 extern const CFStringRef kCTFontAttributeName, kCTForegroundColorAttributeName,
     kCTForegroundColorFromContextAttributeName, kCTKernAttributeName, kCTParagraphStyleAttributeName,
@@ -109,6 +111,18 @@ CFTypeID CTFontCollectionGetTypeID(void);
 CTFontCollectionRef CTFontCollectionCreateWithFontDescriptors(CFArrayRef _Nullable queryDescriptors, CFDictionaryRef _Nullable options);
 CFArrayRef _Nullable CTFontCollectionCreateMatchingFontDescriptors(CTFontCollectionRef collection);
 CFArrayRef _Nullable CTFontManagerCreateFontDescriptorsFromURL(CFURLRef fileURL);
+bool CTFontManagerUnregisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef _Nullable *_Nullable error);
+void CTFontManagerRegisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope, bool enabled, bool (^_Nullable registrationHandler)(CFArrayRef errors, bool done));
+void CTFontManagerUnregisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope, bool (^_Nullable registrationHandler)(CFArrayRef errors, bool done));
+void CTFontManagerRegisterFontDescriptors(CFArrayRef fontDescriptors, CTFontManagerScope scope, bool enabled, bool (^_Nullable registrationHandler)(CFArrayRef errors, bool done));
+void CTFontManagerUnregisterFontDescriptors(CFArrayRef fontDescriptors, CTFontManagerScope scope, bool (^_Nullable registrationHandler)(CFArrayRef errors, bool done));
+CFArrayRef CTFontManagerCopyRegisteredFontDescriptors(CTFontManagerScope scope, bool enabled);
+CTFontManagerScope CTFontManagerGetScopeForURL(CFURLRef fontURL);
+bool CTFontManagerIsSupportedFont(CFURLRef fontURL);
+extern const CFStringRef kCTFontManagerErrorDomain, kCTFontManagerErrorFontURLsKey;
+enum { kCTFontManagerErrorFileNotFound = 101, kCTFontManagerErrorInsufficientPermissions, kCTFontManagerErrorUnrecognizedFormat,
+       kCTFontManagerErrorInvalidFontData, kCTFontManagerErrorAlreadyRegistered,
+       kCTFontManagerErrorNotRegistered = 201, kCTFontManagerErrorInUse, kCTFontManagerErrorSystemRequired };
 bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef _Nullable *_Nullable error);
 
 CFTypeID CTLineGetTypeID(void);

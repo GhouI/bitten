@@ -118,6 +118,24 @@ struct ttf *ct_register_file(const char *path) {
     return found;
 }
 
+/* Whether matching finds faces of a file, and an end to that. Fonts already
+ * made keep theirs. */
+bool ct_has_file(const char *path) {
+    pthread_once(&scanned, scan);
+    bool found = false;
+    pthread_mutex_lock(&lock);
+    for (int i = 0; i < nfaces && !found; i++) found = faces[i]->path && !strcmp(faces[i]->path, path);
+    pthread_mutex_unlock(&lock);
+    return found;
+}
+void ct_unregister_file(const char *path) {
+    pthread_mutex_lock(&lock);
+    int kept = 0;
+    for (int i = 0; i < nfaces; i++) if (!faces[i]->path || strcmp(faces[i]->path, path)) faces[kept++] = faces[i];
+    nfaces = kept;
+    pthread_mutex_unlock(&lock);
+}
+
 /* ---- matching ------------------------------------------------------------------ */
 
 static bool starts(const char *s, const char *prefix) { return !strncasecmp(s, prefix, strlen(prefix)); }

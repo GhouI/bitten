@@ -172,6 +172,15 @@ static void *d_CGEventTapCreate(uint32_t where, uint32_t place, uint32_t options
     return tap_new(0, where, place, options, mask, call, info);
 }
 DX_FN(CGEventTapCreate);
+/* A tap here sees this program's own input, for which a Mac asks nobody. */
+static bool d_CGPreflightListenEventAccess(void) { return true; }
+DX_FN(CGPreflightListenEventAccess);
+static bool d_CGRequestListenEventAccess(void) { return true; }
+DX_FN(CGRequestListenEventAccess);
+static bool d_CGPreflightPostEventAccess(void) { return true; }
+DX_FN(CGPreflightPostEventAccess);
+static bool d_CGRequestPostEventAccess(void) { return true; }
+DX_FN(CGRequestPostEventAccess);
 static void *d_CGEventTapCreateForPid(int32_t pid, uint32_t place, uint32_t options, uint64_t mask, void *call, void *info) {
     return tap_new(pid, 3 /* kCGAnnotatedSessionEventTap */, place, options, mask, call, info);
 }
