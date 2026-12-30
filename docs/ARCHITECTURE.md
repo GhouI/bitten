@@ -270,5 +270,4 @@ mounted image and to find the app bundle and its executables. See
   and starts Linux or Mach-O processes without running launchd.
 - **A complete macOS SDK or desktop.** The framework root contains
   implementations of selected APIs, not Apple's system frameworks or
-  services. See [ROADMAP.md](ROADMAP.md) for supported paths and limits
-  and [TARGET-APP.md](TARGET-APP.md) for the measured example.
+  services. See [ROADMAP.md](ROADMAP.md) for supported paths and limits.

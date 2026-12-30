@@ -5,4 +5,7 @@ build/
 /work/
 __pycache__/
 build-*/
-.claude/
+.claude/*
+!.claude/settings.json
+.codex/*
+!.codex/config.toml

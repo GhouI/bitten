@@ -6,8 +6,8 @@
  * that draws every window on a canvas, over a WebSocket, and sends mouse,
  * scroll and keyboard input back; AppKit takes that input with
  * bitten_display_next_event() (or waits on bitten_display_event_fd()).
- * access.c says who may have the page. The decisions are recorded in
- * docs/DECISIONS.md.
+ * access.c says who may have the page. A browser needs no display server on
+ * the host.
  *
  * Coordinates are pixels with the origin at the top left: a window's
  * position on the page, and event locations within a window. Mac screen

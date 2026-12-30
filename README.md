@@ -205,6 +205,23 @@ Outside the container, select X11 explicitly; `DISPLAY` alone does not
 select it. X11 headers are optional at build time and `libX11.so.6` is
 loaded at run time. If X11 cannot open, `mrun` uses the browser page.
 
+### Settings
+
+These are environment variables; in a container, pass them with `-e`.
+
+| Variable | What it does |
+| --- | --- |
+| `BITTEN_APPEARANCE=dark` | Shows programs the dark appearance |
+| `BITTEN_SCREEN=WxH` | The screen size programs are told (else the X11 screen's, or 1440x900) |
+| `BITTEN_FONT_PATH=DIRS` | Colon-separated font directories, used instead of the usual ones |
+| `BITTEN_CLIPBOARD=FILE` | Keeps the clipboard's text in step with this file |
+| `BITTEN_OPEN=COMMAND` | Is given the links and files that programs open |
+| `BITTEN_METAL=software` | Keeps Metal on the processor; `vulkan` or part of a device's name picks a device; `BITTEN_METAL_DEBUG=1` says what each lacks |
+| `BITTEN_DEBUG=1` or `2` | Loader diagnostics |
+| `BITTEN_CRASH_REPORT=stderr` | Prints a backtrace on a fatal error |
+| `BITTEN_STUBS=zero` | For exploring only: a missing function returns 0 instead of stopping the program |
+| `BITTEN_INSECURE_TRUST=1` | **Unsafe:** accepts every certificate without checking it |
+
 ### Saved passwords
 
 What programs put into the login keychain is kept in `~/Library/Keychains` of
@@ -268,7 +285,7 @@ tools/           dmgx (.dmg extractor), code generators, the progress chart
 docker/          container entrypoint and macOS-style login
 examples/mac-terminal/    Compose file and terminal viewer for the target app
 tests/           Mach-O tests: c, objc, foundation, appkit, swift, swiftlib, go, media, ...
-docs/            architecture, target app analysis, decisions, work log
+docs/            architecture, roadmap, disk-image format, library coverage
 ```
 
 ## Tests
@@ -318,17 +335,20 @@ linker.
 - The macOS version reported to programs is 15.0.
 - Programs are not sandboxed from the container: a Mach-O program can do
   whatever a Linux program in the same container could.
+- Certificates are checked by the host's OpenSSL 3; without it none is trusted.
+  Revocation is looked up only when a program asks for it, so by default a
+  revoked certificate is accepted.
+- A file link to an application starts it only from an Applications folder or from the
+  program's own bundle, as nothing here asks before a downloaded program runs.
+- An MPEG-4 recording is normally complete only once its file is closed: if the
+  program dies first, it cannot be opened.
 - You are responsible for having the right to run the software you mount.
 
 ## Documentation
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): design of the loader and the layer
-- [docs/NEXT.md](docs/NEXT.md): current state and exactly what to do next
 - [docs/ROADMAP.md](docs/ROADMAP.md): the layers still to build, in order
-- [docs/TARGET-APP.md](docs/TARGET-APP.md): what the target app imports, what is covered, what remains
-- [docs/DECISIONS.md](docs/DECISIONS.md): choices made, and approaches that were dropped
 - [docs/DMG-FORMAT.md](docs/DMG-FORMAT.md): disk-image support
-- [docs/LOG.md](docs/LOG.md): running work log
 
 ## License
 
