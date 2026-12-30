@@ -153,7 +153,8 @@ NSString *BNHeaderKey(NSDictionary *h, NSString *name) {
     id all = keyed ? nil : [coder decodeObject];
     if (![all isKindOfClass:[NSDictionary class]]) all = nil;
     id (^value)(NSString *, Class) = ^id(NSString *key, Class c) {
-        id v = keyed ? [coder decodeObjectOfClass:c forKey:key] : all[key];
+        /* Named to a secure coder, a class makes any other an error. Only a URL needs naming. */
+        id v = !keyed ? all[key] : c == [NSURL class] ? [coder decodeObjectOfClass:c forKey:key] : [coder decodeObjectForKey:key];
         return [v isKindOfClass:c] ? v : nil;
     };
     if (!(self = [self initWithURL:value(@"NS.url", [NSURL class])])) return nil;

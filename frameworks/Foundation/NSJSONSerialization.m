@@ -1,4 +1,5 @@
 #import "FoundationInternal.h"
+#include <errno.h>
 
 /* ---- writer ---- */
 static BOOL is_real_number(id o) { return [o isKindOfClass:[NSNumber class]]; }
@@ -191,7 +192,16 @@ static id parse_number(struct parser *ps) {
     if (n >= sizeof buf) is_float = YES, n = sizeof buf - 1;
     memcpy(buf, start, n);
     buf[n] = 0;
-    if (!is_float && n < 19) return [NSNumber numberWithLongLong:strtoll(buf, NULL, 10)];
+    if (!is_float) { /* a whole number of 64 bits keeps all of its digits */
+        errno = 0;
+        if (buf[0] == '-') {
+            long long v = strtoll(buf, NULL, 10);
+            if (!errno) return [NSNumber numberWithLongLong:v];
+        } else {
+            unsigned long long v = strtoull(buf, NULL, 10);
+            if (!errno) return [NSNumber numberWithUnsignedLongLong:v];
+        }
+    }
     return [NSNumber numberWithDouble:strtod(buf, NULL)];
 }
 

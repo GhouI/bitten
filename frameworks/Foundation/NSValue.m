@@ -73,6 +73,7 @@ static size_t size_of_type(const char *type) {
 }
 - (void)getValue:(void *)value size:(NSUInteger)size { [self getValue:value]; }
 - (BOOL)isEqualToValue:(NSValue *)value { return [self isEqual:value]; }
+- (instancetype)initWithBytes:(const void *)value objCType:(const char *)type { return (id)[NSValue valueWithBytes:value objCType:type]; }
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type {
     size_t size = size_of_type(type);
     if (!size) BNRaise("NSInvalidArgumentException", "+[NSValue valueWithBytes:objCType:]: unsupported type encoding '%s'", type);

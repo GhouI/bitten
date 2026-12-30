@@ -44,6 +44,10 @@
     if (!key) return nil;
     @synchronized(self) {
         id found = (__bridge id)CFDictionaryGetValue(_objects, (__bridge const void *)key);
+        if (_evicts && [found conformsToProtocol:@protocol(NSDiscardableContent)] && [(id<NSDiscardableContent>)found isContentDiscarded]) {
+            [self _bn_forget:key];
+            found = nil;
+        }
         if (getenv("BITTEN_CACHE_DEBUG"))
             fprintf(stderr, "bitten: cache %p '%s' %s key %s %s (%lu entries)\n", (__bridge void *)self, _name.UTF8String,
                     found ? "hit" : "miss", object_getClassName(key), [[key description] UTF8String] ?: "",

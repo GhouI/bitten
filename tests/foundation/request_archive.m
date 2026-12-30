@@ -14,6 +14,7 @@
 @property (copy) NSString *tag;
 @end
 @implementation TaggedRequest
++ (BOOL)supportsSecureCoding { return YES; } /* it decodes for itself, so it must say so itself */
 - (void)encodeWithCoder:(NSCoder *)c {
     [super encodeWithCoder:c];
     [c encodeObject:self.tag forKey:@"URL"];

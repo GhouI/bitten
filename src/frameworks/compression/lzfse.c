@@ -456,8 +456,87 @@ size_t bn_lzfse_decoded_size(const uint8_t *src, size_t n) {
     return total;
 }
 
-/* Stored blocks: valid for any LZFSE or LZVN decoder. */
+/* A byte count of 1 to 271 for literals (0xe0) or a match that goes on with
+ * the same distance (0xf0). */
+static uint8_t *run_op(uint8_t *out, int op, size_t n) {
+    if (n < 16) {
+        *out++ = (uint8_t)(op | (int)n);
+    } else {
+        *out++ = (uint8_t)op;
+        *out++ = (uint8_t)(n - 16);
+    }
+    return out;
+}
+/* The LZVN payload of src, or 0 if it would not be smaller. */
+static size_t encode_lzvn(uint8_t *dst, size_t cap, const uint8_t *src, size_t n) {
+    enum { HASH_BITS = 15 };
+    uint32_t *seen = calloc(1u << HASH_BITS, sizeof *seen);
+    if (!seen) return 0;
+    uint8_t *out = dst, *end = dst + (cap < n ? cap : n);
+    size_t at = 0, literals = 0; /* literals: how many before `at` are not written yet */
+    int fits = 1;
+    while (fits) {
+        size_t length = 0, distance = 0;
+        if (at + 4 <= n) {
+            uint32_t word = rd32(src + at), *slot = &seen[word * 2654435761u >> (32 - HASH_BITS)];
+            size_t from = *slot;
+            *slot = (uint32_t)at + 1;
+            if (from && at - (from - 1) <= 0xffff && rd32(src + from - 1) == word) {
+                distance = at - (from - 1);
+                length = 4;
+                while (at + length < n && src[at + length] == src[at + length - distance]) length++;
+            }
+        }
+        if (at < n && !length) {
+            at++, literals++;
+            continue;
+        }
+        /* A match takes up to three literals along; the rest go before it. */
+        while (literals > (length ? 3 : 0)) {
+            size_t some = literals < 271 ? literals : 271;
+            if ((size_t)(end - out) < some + 2) { fits = 0; break; }
+            out = run_op(out, 0xe0, some);
+            memcpy(out, src + at - literals, some);
+            out += some, literals -= some;
+        }
+        if (!fits || !length) break;
+        size_t most = 10 - 2 * literals, m = length < most ? length : most;
+        if ((size_t)(end - out) < 6 + 2 * (length / 271 + 1)) { fits = 0; break; }
+        if (distance < 1536 && length <= most) {
+            *out++ = (uint8_t)(literals << 6 | (m - 3) << 3 | distance >> 8);
+            *out++ = (uint8_t)distance;
+        } else if (distance < 16384) {
+            m = length < 34 ? length : 34;
+            *out++ = (uint8_t)(0xa0 | literals << 3 | (m - 3) >> 2);
+            *out++ = (uint8_t)(distance << 2 | ((m - 3) & 3));
+            *out++ = (uint8_t)(distance >> 6);
+        } else {
+            *out++ = (uint8_t)(literals << 6 | (m - 3) << 3 | 7);
+            *out++ = (uint8_t)distance;
+            *out++ = (uint8_t)(distance >> 8);
+        }
+        memcpy(out, src + at - literals, literals);
+        out += literals, literals = 0;
+        for (size_t rest = length - m, some; rest; rest -= some) out = run_op(out, 0xf0, some = rest < 271 ? rest : 271);
+        at += length;
+    }
+    free(seen);
+    if (!fits || end - out < 8) return 0;
+    memcpy(out, "\6\0\0\0\0\0\0\0", 8);
+    return (size_t)(out + 8 - dst);
+}
+
+/* An LZVN block, or a stored one where that is no smaller: either is valid
+ * for any LZFSE decoder. */
 size_t bn_lzfse_encode(uint8_t *dst, size_t cap, const uint8_t *src, size_t n) {
+    size_t payload = cap > 16 && n < 0xffffffff ? encode_lzvn(dst + 12, cap - 16, src, n) : 0;
+    if (payload && payload + 4 < n) {
+        wr32(dst, MAGIC_LZVN);
+        wr32(dst + 4, (uint32_t)n);
+        wr32(dst + 8, (uint32_t)payload);
+        wr32(dst + 12 + payload, MAGIC_END);
+        return 16 + payload;
+    }
     size_t need = 8 + n + 4;
     if (need > cap) return 0;
     wr32(dst, MAGIC_RAW);

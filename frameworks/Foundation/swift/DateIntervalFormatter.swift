@@ -6,8 +6,9 @@
 // written ("Nov 14, 2023, 10:13 – 10:23 PM"; "Nov 14 – 15, 2023"; a time
 // range across days with its dates).
 
+@objc(NSDateIntervalFormatter) @objcMembers
 open class DateIntervalFormatter: Formatter {
-  public enum Style: UInt, @unchecked Sendable {
+  @objc(NSDateIntervalFormatterStyle) public enum Style: UInt, @unchecked Sendable {
     case none = 0, short = 1, medium = 2, long = 3, full = 4
   }
 
@@ -27,14 +28,15 @@ open class DateIntervalFormatter: Formatter {
   }
 
   public override init() { super.init() }
+  public required init?(coder: NSCoder) { super.init() }
 
-  open func string(from fromDate: Date, to toDate: Date) -> String {
+  @objc(stringFromDate:toDate:) open func string(from fromDate: Date, to toDate: Date) -> String {
     let (a, b) = fromDate <= toDate ? (fromDate, toDate) : (fromDate, toDate)
     if _usesTemplate, let t = _template { return _templateStyle(t).format(a..<Swift.max(a, b)) }
     if dateStyle == .none && timeStyle == .none { return "" }
     return _styled(a, b)
   }
-  open func string(from dateInterval: DateInterval) -> String? {
+  @objc(stringFromDateInterval:) open func string(from dateInterval: DateInterval) -> String? {
     return string(from: dateInterval.start, to: dateInterval.end)
   }
   open override func string(for obj: Any?) -> String? {

@@ -557,36 +557,90 @@ public func NSDecimalString(_ dcm: UnsafePointer<Decimal>, _ locale: Any?) -> St
 // (NSCalculationError: 0 none, 1 loss of precision, 2 underflow, 3 overflow,
 // 4 divide by zero; NSDecimal's arithmetic rounds to 38 digits itself)
 
-private func _calculated(_ r: UnsafeMutablePointer<Decimal>, _ v: Decimal, _ inputs: Decimal...) -> UInt {
+/// Stores `v` and says whether it is `exact`, or why there is no value.
+private func _calculated(_ r: UnsafeMutablePointer<Decimal>, _ v: Decimal, _ exact: _DecimalParts, _ inputs: Decimal...) -> UInt {
   r.pointee = v
-  return v.isNaN && !inputs.contains(where: { $0.isNaN }) ? 3 : 0
+  if inputs.contains(where: { $0.isNaN }) { return 0 }
+  if v.isNaN { return 3 }
+  if exact.m.isZero { return v.isZero ? 0 : 1 }
+  if v.isZero { return 2 }
+  return _sameValue(v._parts, exact) ? 0 : 1
+}
+private func _sameValue(_ a: _DecimalParts, _ b: _DecimalParts) -> Bool {
+  func bare(_ p: _DecimalParts) -> _DecimalParts {
+    var p = p
+    while true {
+      var probe = p.m
+      if probe.isZero || probe.divSmall(10) != 0 { return p }
+      p.m = probe
+      p.exponent += 1
+    }
+  }
+  let x = bare(a), y = bare(b)
+  return x.negative == y.negative && x.exponent == y.exponent && x.m.w == y.m.w
+}
+private func _exactSum(_ x: Decimal, _ y: Decimal) -> _DecimalParts {
+  let a = x._parts, b = y._parts
+  if x.isZero { return b }
+  if y.isZero { return a }
+  // more than 38 digits apart: 128 bits cannot hold both (any mantissa but the sum's will do)
+  if abs(a.exponent - b.exponent) > 80 { return _DecimalParts(negative: a.negative, m: _DecimalWords(3), exponent: 1000) }
+  var (low, high) = a.exponent <= b.exponent ? (a, b) : (b, a)
+  while high.exponent > low.exponent {
+    high.m = high.m * _DecimalWords(10)
+    high.exponent -= 1
+  }
+  if low.negative == high.negative { return _DecimalParts(negative: low.negative, m: low.m + high.m, exponent: low.exponent) }
+  let c = _DecimalWords.compare(low.m, high.m)
+  return c >= 0 ? _DecimalParts(negative: low.negative, m: low.m - high.m, exponent: low.exponent)
+                : _DecimalParts(negative: high.negative, m: high.m - low.m, exponent: low.exponent)
+}
+private func _exactProduct(_ x: Decimal, _ y: Decimal) -> _DecimalParts {
+  let a = x._parts, b = y._parts
+  return _DecimalParts(negative: a.negative != b.negative, m: a.m * b.m, exponent: a.exponent + b.exponent)
 }
 @_cdecl("NSDecimalAdd")
 public func _NSDecimalAdd(_ r: UnsafeMutablePointer<Decimal>, _ a: UnsafePointer<Decimal>, _ b: UnsafePointer<Decimal>,
                           _ mode: UInt) -> UInt {
-  return _calculated(r, a.pointee + b.pointee, a.pointee, b.pointee)
+  let x = a.pointee, y = b.pointee
+  return _calculated(r, x + y, _exactSum(x, y), x, y)
 }
 @_cdecl("NSDecimalSubtract")
 public func _NSDecimalSubtract(_ r: UnsafeMutablePointer<Decimal>, _ a: UnsafePointer<Decimal>, _ b: UnsafePointer<Decimal>,
                                _ mode: UInt) -> UInt {
-  return _calculated(r, a.pointee - b.pointee, a.pointee, b.pointee)
+  let x = a.pointee, y = b.pointee
+  return _calculated(r, x - y, _exactSum(x, -y), x, y)
 }
 @_cdecl("NSDecimalMultiply")
 public func _NSDecimalMultiply(_ r: UnsafeMutablePointer<Decimal>, _ a: UnsafePointer<Decimal>, _ b: UnsafePointer<Decimal>,
                                _ mode: UInt) -> UInt {
-  return _calculated(r, a.pointee * b.pointee, a.pointee, b.pointee)
+  let x = a.pointee, y = b.pointee
+  return _calculated(r, x * y, _exactProduct(x, y), x, y)
 }
 @_cdecl("NSDecimalDivide")
 public func _NSDecimalDivide(_ r: UnsafeMutablePointer<Decimal>, _ a: UnsafePointer<Decimal>, _ b: UnsafePointer<Decimal>,
                              _ mode: UInt) -> UInt {
-  if b.pointee.isZero { r.pointee = .nan; return 4 }
-  return _calculated(r, a.pointee / b.pointee, a.pointee, b.pointee)
+  let x = a.pointee, y = b.pointee
+  if y.isZero { r.pointee = .nan; return 4 }
+  let q = x / y
+  r.pointee = q
+  if x.isNaN || y.isNaN { return 0 }
+  if q.isNaN { return 3 }
+  if q.isZero { return x.isZero ? 0 : 2 }
+  return _sameValue(_exactProduct(q, y), x._parts) ? 0 : 1
 }
 @_cdecl("NSDecimalPower")
 public func _NSDecimalPower(_ r: UnsafeMutablePointer<Decimal>, _ n: UnsafePointer<Decimal>, _ power: UInt, _ mode: UInt) -> UInt {
-  var v: Decimal = 1
-  for _ in 0..<power { v = v * n.pointee; if v.isNaN { break } }
-  return _calculated(r, v, n.pointee)
+  var v: Decimal = 1, worst: UInt = 0
+  let base = n.pointee
+  for _ in 0..<power {
+    var next = Decimal()
+    worst = Swift.max(worst, _NSDecimalMultiply(&next, &v, [base], mode))
+    v = next
+    if v.isNaN || v.isZero { break }
+  }
+  r.pointee = v
+  return worst
 }
 public func pow(_ x: Decimal, _ y: Int) -> Decimal {
   if x.isNaN { return .nan }

@@ -179,10 +179,11 @@ static void take_text_cell(NSTextField *t, NSTextFieldCell *cell) {
     NSCell *cell = decode(c, @"NSCell", [NSCell class]);
     if (cell.image) self.image = cell.image;
     NSNumber *scale = objc_getAssociatedObject(cell, "NSScale"), *align = objc_getAssociatedObject(cell, "NSAlign");
-    NSNumber *style = objc_getAssociatedObject(cell, "NSStyle");
+    NSNumber *style = objc_getAssociatedObject(cell, "NSStyle"), *animates = objc_getAssociatedObject(cell, "NSAnimates");
     if (scale) self.imageScaling = (NSImageScaling)scale.integerValue;
     if (align) self.imageAlignment = (NSImageAlignment)align.integerValue;
     if (style) self.imageFrameStyle = (NSImageFrameStyle)style.integerValue;
+    if (animates) self.animates = animates.boolValue;
     return self;
 }
 @end
@@ -196,10 +197,11 @@ static void take_text_cell(NSTextField *t, NSTextFieldCell *cell) {
 }
 - (instancetype)initWithCoder:(NSCoder *)c {
     if (!(self = [super initWithCoder:c])) return nil;
-    static const char *const names[] = {"NSScale", "NSAlign", "NSStyle"};
-    for (int i = 0; i < 3; i++) {
+    static const char *const names[] = {"NSScale", "NSAlign", "NSStyle", "NSAnimates"};
+    for (int i = 0; i < 4; i++) {
         NSString *key = [NSString stringWithUTF8String:names[i]];
-        if (has(c, key)) objc_setAssociatedObject(self, names[i], @([c decodeIntegerForKey:key]), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (has(c, key)) objc_setAssociatedObject(self, names[i], i == 3 ? @([c decodeBoolForKey:key]) : @([c decodeIntegerForKey:key]),
+                                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     return self;
 }

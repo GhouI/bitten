@@ -482,6 +482,7 @@ static NSString *bn_key_characters(unsigned short code) {
         }
         if (e.type == 15) {
             bn_close_bar_menu();
+            bn_menu_viewport(e.width, e.height);
             bn_menu_bar_changed();
             continue;
         }

@@ -83,27 +83,33 @@ extension PersonNameComponents {
     }
   }
 
-  /// The name in a style (0 default, 1 short, 2 medium, 3 long, 4 abbreviated).
-  internal func _formatted(style: Int) -> String {
-    func nonEmpty(_ s: String?) -> String? { return s.flatMap { $0.isEmpty ? nil : $0 } }
-    let given = nonEmpty(givenName), family = nonEmpty(familyName), middle = nonEmpty(middleName)
-    let prefix = nonEmpty(namePrefix), suffix = nonEmpty(nameSuffix), nick = nonEmpty(nickname)
+  /// The name in a style (0 default, 1 short, 2 medium, 3 long, 4
+  /// abbreviated), each part with what NSPersonNameComponentKey calls it.
+  internal func _parts(style: Int) -> [(name: String, text: String)] {
+    func part(_ name: String, _ s: String?) -> (name: String, text: String)? { return s.flatMap { $0.isEmpty ? nil : (name, $0) } }
+    let given = part("givenName", givenName), family = part("familyName", familyName), middle = part("middleName", middleName)
+    let prefix = part("namePrefix", namePrefix), suffix = part("nameSuffix", nameSuffix), nick = part("nickname", nickname)
     let east = _isEastAsian
-    func join(_ parts: [String?]) -> String { return parts.compactMap { $0 }.joined(separator: east ? "" : " ") }
+    func join(_ parts: [(name: String, text: String)?]) -> [(name: String, text: String)] {
+      var out: [(name: String, text: String)] = []
+      for p in parts.compactMap({ $0 }) {
+        if !out.isEmpty && !east { out.append(("delimiter", " ")) }
+        out.append(p)
+      }
+      return out
+    }
     switch style {
-    case 1:
-      if east { return family ?? given ?? nick ?? "" }
-      return nick ?? given ?? family ?? ""
-    case 3:
-      return east ? join([prefix, family, middle, given, suffix]) : join([prefix, given, middle, family, suffix])
+    case 1: return [east ? family ?? given ?? nick : nick ?? given ?? family].compactMap { $0 }
+    case 3: return join(east ? [prefix, family, middle, given, suffix] : [prefix, given, middle, family, suffix])
     case 4:
-      func initial(_ s: String?) -> String? { return s.flatMap { $0.first }.map { String($0).uppercased() } }
-      if east { return family.map { String($0.prefix(1)) } ?? given.map { String($0.prefix(1)) } ?? "" }
-      return [initial(given), initial(family)].compactMap { $0 }.joined()
-    default:
-      return east ? join([family, given]) : join([given, family])
+      func initial(_ p: (name: String, text: String)?) -> (name: String, text: String)? {
+        return p.map { ($0.name, String($0.text.prefix(1)).uppercased()) }
+      }
+      return (east ? [initial(family ?? given)] : [initial(given), initial(family)]).compactMap { $0 }
+    default: return join(east ? [family, given] : [given, family])
     }
   }
+  internal func _formatted(style: Int) -> String { return _parts(style: style).map { $0.text }.joined() }
 
   public func formatted() -> String { return _formatted(style: 0) }
   public func formatted<S: Foundation.FormatStyle>(_ style: S) -> S.FormatOutput where S.FormatInput == PersonNameComponents {
@@ -134,14 +140,20 @@ extension Foundation.FormatStyle where Self == PersonNameComponents.FormatStyle 
   public static func name(style: PersonNameComponents.FormatStyle.Style) -> Self { return Self(style: style) }
 }
 
+@objc(NSPersonNameComponentsFormatter)
 open class PersonNameComponentsFormatter: Formatter {
-  public enum Style: Int, @unchecked Sendable { case `default` = 0, short, medium, long, abbreviated }
-  open var style: Style = .default
+  @objc(NSPersonNameComponentsFormatterStyle) public enum Style: Int, @unchecked Sendable { case `default` = 0, short, medium, long, abbreviated }
+  @objc open var style: Style = .default
   /// Writes the phonetic name instead (when there is one).
-  open var isPhonetic: Bool = false
-  open var locale: Locale! = Locale.current
+  @objc(phonetic) open var isPhonetic: Bool {
+    @objc(isPhonetic) get { return _isPhonetic }
+    set { _isPhonetic = newValue }
+  }
+  private var _isPhonetic = false
+  @objc open var locale: Locale! = Locale.current
 
   public override init() { super.init() }
+  public required init?(coder: NSCoder) { super.init() }
 
   open class func localizedString(from components: PersonNameComponents, style nameFormatStyle: Style,
                                   options nameOptions: Options = []) -> String {
@@ -150,13 +162,17 @@ open class PersonNameComponentsFormatter: Formatter {
     f.isPhonetic = nameOptions.contains(.phonetic)
     return f.string(from: components)
   }
+  @objc(localizedStringFromPersonNameComponents:style:options:)
+  open class func _localizedString(_ components: PersonNameComponents, _ style: Style, _ options: UInt) -> String {
+    return localizedString(from: components, style: style, options: Options(rawValue: options))
+  }
   public struct Options: OptionSet, Sendable {
     public let rawValue: UInt
     public init(rawValue: UInt) { self.rawValue = rawValue }
     public static let phonetic = Options(rawValue: 1 << 1)
   }
 
-  open func string(from components: PersonNameComponents) -> String {
+  @objc(stringFromPersonNameComponents:) open func string(from components: PersonNameComponents) -> String {
     let name = isPhonetic ? (components.phoneticRepresentation ?? components) : components
     return name._formatted(style: style.rawValue)
   }
@@ -167,7 +183,7 @@ open class PersonNameComponentsFormatter: Formatter {
   /// The parts of a written name: "Given Family", "Given Middle Family",
   /// a prefix or suffix where it is one of the usual ones; a name in Han,
   /// kana or Hangul is read family name first.
-  open func personNameComponents(from string: String) -> PersonNameComponents? {
+  @objc(personNameComponentsFromString:) open func personNameComponents(from string: String) -> PersonNameComponents? {
     let text = string.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return nil }
     var result = PersonNameComponents()
@@ -201,7 +217,46 @@ open class PersonNameComponentsFormatter: Formatter {
     }
     return result
   }
+  @objc(annotatedStringFromPersonNameComponents:)
   open func annotatedString(from components: PersonNameComponents) -> NSAttributedString {
-    return NSAttributedString(string: string(from: components))
+    let name = isPhonetic ? (components.phoneticRepresentation ?? components) : components
+    let out = NSMutableAttributedString()
+    for part in name._parts(style: style.rawValue) {
+      let key = NSAttributedString.Key(rawValue: "NSPersonNameComponentKey")
+      out.append(NSAttributedString(string: part.text, attributes: [key: part.name]))
+    }
+    return out
+  }
+}
+
+extension PersonNameComponents: _ObjectiveCBridgeable {
+  public func _bridgeToObjectiveC() -> NSPersonNameComponents {
+    let n = NSPersonNameComponents()
+    n.namePrefix = namePrefix
+    n.givenName = givenName
+    n.middleName = middleName
+    n.familyName = familyName
+    n.nameSuffix = nameSuffix
+    n.nickname = nickname
+    n.phoneticRepresentation = phoneticRepresentation?._bridgeToObjectiveC()
+    return n
+  }
+  public static func _forceBridgeFromObjectiveC(_ source: NSPersonNameComponents, result: inout PersonNameComponents?) {
+    var phonetic: PersonNameComponents? = nil
+    if let p = source.phoneticRepresentation { _forceBridgeFromObjectiveC(p, result: &phonetic) }
+    result = PersonNameComponents(namePrefix: source.namePrefix, givenName: source.givenName, middleName: source.middleName,
+                                  familyName: source.familyName, nameSuffix: source.nameSuffix, nickname: source.nickname,
+                                  phoneticRepresentation: phonetic)
+  }
+  @discardableResult
+  public static func _conditionallyBridgeFromObjectiveC(_ source: NSPersonNameComponents,
+                                                        result: inout PersonNameComponents?) -> Bool {
+    _forceBridgeFromObjectiveC(source, result: &result)
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSPersonNameComponents?) -> PersonNameComponents {
+    var r: PersonNameComponents? = nil
+    if let s = source { _forceBridgeFromObjectiveC(s, result: &r) }
+    return r ?? PersonNameComponents()
   }
 }

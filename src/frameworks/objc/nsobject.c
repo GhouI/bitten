@@ -23,8 +23,9 @@ void dx_objc_ns_release(id self, SEL _cmd) { (void)_cmd; root_release(self); }
 id dx_objc_ns_autorelease(id self, SEL _cmd) { (void)_cmd; return root_autorelease(self); }
 static unsigned long ns_retainCount(id self, SEL _cmd) { (void)_cmd; return root_retain_count(self); }
 static void ns_dealloc(id self, SEL _cmd) { (void)_cmd; object_dispose_impl(self); }
-static id ns_alloc(id self, SEL _cmd) { (void)_cmd; return class_create_instance((Class)self, 0); }
 static id ns_allocWithZone(id self, SEL _cmd, void *zone) { (void)_cmd; (void)zone; return class_create_instance((Class)self, 0); }
+/* +alloc sends +allocWithZone:, which is what a class overrides. */
+static id ns_alloc(id self, SEL _cmd) { (void)_cmd; return MSG(id, id, SEL, void *)(self, SEL_allocWithZone, NULL); }
 static id ns_init(id self, SEL _cmd) { (void)_cmd; return self; }
 static id ns_new(id self, SEL _cmd) {
     (void)_cmd;

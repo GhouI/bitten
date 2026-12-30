@@ -2,18 +2,10 @@
 #include <ctype.h>
 #include <stdarg.h>
 
-CFStringEncoding BNCFEncoding(NSStringEncoding encoding) {
-    switch (encoding) {
-    case NSASCIIStringEncoding: return kCFStringEncodingASCII;
-    case NSUTF8StringEncoding: return kCFStringEncodingUTF8;
-    case NSISOLatin1StringEncoding: return kCFStringEncodingISOLatin1;
-    case NSMacOSRomanStringEncoding: return kCFStringEncodingMacRoman;
-    case NSUTF16StringEncoding: return kCFStringEncodingUTF16;
-    case NSUTF16LittleEndianStringEncoding: return kCFStringEncodingUTF16LE;
-    case NSUTF16BigEndianStringEncoding: return kCFStringEncodingUTF16BE;
-    }
-    return kCFStringEncodingUTF8;
-}
+/* kCFStringEncodingInvalidId for a number that names no encoding: nothing
+ * converts to or from it. */
+CFStringEncoding BNCFEncoding(NSStringEncoding encoding) { return CFStringConvertNSStringEncodingToEncoding(encoding); }
+static BOOL has_byte_order_mark(NSStringEncoding e) { return e == NSUTF16StringEncoding || e == NSUTF32StringEncoding; }
 
 /* ---- NSString ------------------------------------------------------------- */
 
@@ -38,6 +30,41 @@ static void check_range(NSString *s, NSRange range, const char *what) {
     if (range.location > len || range.length > len - range.location)
         BNRaise("NSRangeException", "-[NSString %s]: range {%lu, %lu} out of bounds; string length %lu", what,
                 (unsigned long)range.location, (unsigned long)range.length, (unsigned long)len);
+}
+
+/* NSString's options have CFString's numbers, but where NSLiteralSearch asks
+ * for characters to be compared as they are written, CFString's
+ * kCFCompareNonliteral asks for the opposite. */
+static CFOptionFlags cf_flags(NSStringCompareOptions mask) {
+    mask &= NSCaseInsensitiveSearch | NSBackwardsSearch | NSAnchoredSearch | NSNumericSearch | NSDiacriticInsensitiveSearch |
+            NSWidthInsensitiveSearch | NSForcedOrderingSearch | NSLiteralSearch;
+    return mask & NSLiteralSearch ? mask & ~(NSStringCompareOptions)NSLiteralSearch : mask | kCFCompareNonliteral;
+}
+static BOOL is_plain_ascii(NSString *s) { return CFStringGetCStringPtr(CFS(s), kCFStringEncodingASCII) != NULL; }
+/* Turkish and Azerbaijani have a dotted and a dotless i. */
+static BOOL dotless_i(id locale) {
+    NSString *name = [locale isKindOfClass:[NSLocale class]] ? [locale localeIdentifier] : nil;
+    return [name hasPrefix:@"tr"] || [name hasPrefix:@"az"];
+}
+static NSString *turkish_i(NSString *s, BOOL lower) {
+    NSString *a = lower ? @"İ" : @"i", *b = lower ? @"I" : @"ı";
+    s = [s stringByReplacingOccurrencesOfString:a withString:lower ? @"i" : @"İ"];
+    return [s stringByReplacingOccurrencesOfString:b withString:lower ? @"ı" : @"I"];
+}
+static NSComparisonResult compare_range(NSString *a, NSString *b, NSRange range, NSStringCompareOptions mask, id locale) {
+    check_range(a, range, "compare:options:range:");
+    if ((mask & NSCaseInsensitiveSearch) && dotless_i(locale)) {
+        a = turkish_i([a substringWithRange:range], YES);
+        b = turkish_i(b, YES);
+        range = NSMakeRange(0, a.length);
+    }
+    CFOptionFlags flags = cf_flags(mask & ~(NSStringCompareOptions)(NSBackwardsSearch | NSAnchoredSearch));
+    CFRange r = CFRangeMake((CFIndex)range.location, (CFIndex)range.length);
+    if (is_plain_ascii(a) && is_plain_ascii(b)) {
+        flags &= kCFCompareCaseInsensitive | kCFCompareNumerically | kCFCompareForcedOrdering;
+        if (range.length == a.length && !(flags & kCFCompareForcedOrdering)) return (NSComparisonResult)CFStringCompare(CFS(a), CFS(b), flags);
+    }
+    return (NSComparisonResult)CFStringCompareWithOptionsAndLocale(CFS(a), CFS(b), r, flags, NULL);
 }
 
 @implementation NSString (Foundation)
@@ -93,11 +120,11 @@ static void check_range(NSString *s, NSRange range, const char *what) {
     return c ? adopt(self, CFStringCreateWithCString(NULL, c, BNCFEncoding(e))) : nil;
 }
 - (instancetype)initWithBytes:(const void *)bytes length:(NSUInteger)length encoding:(NSStringEncoding)e {
-    return adopt(self, CFStringCreateWithBytes(NULL, bytes, (CFIndex)length, BNCFEncoding(e), e == NSUTF16StringEncoding));
+    return adopt(self, CFStringCreateWithBytes(NULL, bytes, (CFIndex)length, BNCFEncoding(e), has_byte_order_mark(e)));
 }
 - (instancetype)initWithData:(NSData *)data encoding:(NSStringEncoding)e {
     CFDataRef d = (__bridge CFDataRef)data;
-    return adopt(self, CFStringCreateWithBytes(NULL, CFDataGetBytePtr(d), CFDataGetLength(d), BNCFEncoding(e), e == NSUTF16StringEncoding));
+    return adopt(self, CFStringCreateWithBytes(NULL, CFDataGetBytePtr(d), CFDataGetLength(d), BNCFEncoding(e), has_byte_order_mark(e)));
 }
 + (instancetype)stringWithCharacters:(const unichar *)chars length:(NSUInteger)length {
     return [[self alloc] initWithCharacters:chars length:length];
@@ -170,14 +197,15 @@ static void check_range(NSString *s, NSRange range, const char *what) {
     return CFStringGetCString(CFS(self), buffer, cap, BNCFEncoding(e));
 }
 - (NSUInteger)lengthOfBytesUsingEncoding:(NSStringEncoding)e {
-    NSData *d = [self dataUsingEncoding:e];
-    return d ? (NSUInteger)CFDataGetLength((__bridge CFDataRef)d) : 0;
+    CFIndex n = CFStringGetLength(CFS(self)), used = 0;
+    return CFStringGetBytes(CFS(self), CFRangeMake(0, n), BNCFEncoding(e), 0, false, NULL, 0, &used) == n ? (NSUInteger)used : 0;
 }
 - (NSData *)dataUsingEncoding:(NSStringEncoding)e {
     return (__bridge_transfer NSData *)CFStringCreateExternalRepresentation(NULL, CFS(self), BNCFEncoding(e), 0);
 }
 - (NSData *)dataUsingEncoding:(NSStringEncoding)e allowLossyConversion:(BOOL)lossy {
-    return (__bridge_transfer NSData *)CFStringCreateExternalRepresentation(NULL, CFS(self), BNCFEncoding(e), lossy ? '?' : 0);
+    NSData *exact = [self dataUsingEncoding:e];
+    return exact || !lossy ? exact : BNLossyData(self, e);
 }
 - (BOOL)canBeConvertedToEncoding:(NSStringEncoding)e { return [self dataUsingEncoding:e] != nil; }
 
@@ -193,7 +221,7 @@ static void check_range(NSString *s, NSRange range, const char *what) {
 - (NSComparisonResult)compare:(NSString *)other { return [self compare:other options:0]; }
 - (NSComparisonResult)compare:(NSString *)other options:(NSStringCompareOptions)mask {
     if (!other) return NSOrderedDescending;
-    return (NSComparisonResult)CFStringCompare(CFS(self), CFS(other), (mask & NSCaseInsensitiveSearch) ? kCFCompareCaseInsensitive : 0);
+    return compare_range(self, other, NSMakeRange(0, self.length), mask, nil);
 }
 - (NSComparisonResult)caseInsensitiveCompare:(NSString *)other { return [self compare:other options:NSCaseInsensitiveSearch]; }
 /* As a person expects words sorted: letters whatever their case, then
@@ -251,22 +279,51 @@ static void fold_ascii(unichar *c, NSUInteger n) {
 - (NSRange)rangeOfString:(NSString *)needle options:(NSStringCompareOptions)mask {
     return [self rangeOfString:needle options:mask range:NSMakeRange(0, self.length)];
 }
+/* Whether CFString, which knows accents and case beyond ASCII, must look. */
+static BOOL needs_unicode(const unichar *c, NSUInteger n) {
+    for (NSUInteger i = 0; i < n; i++) if (c[i] >= 0x80) return YES;
+    return NO;
+}
 - (NSRange)rangeOfString:(NSString *)needle options:(NSStringCompareOptions)mask range:(NSRange)range {
-    check_range(self, range, "rangeOfString:options:range:");
-    NSUInteger m = needle.length;
+    return [self rangeOfString:needle options:mask range:range locale:nil];
+}
+- (NSRange)rangeOfString:(NSString *)needle options:(NSStringCompareOptions)mask range:(NSRange)range locale:(NSLocale *)locale {
+    check_range(self, range, "rangeOfString:options:range:locale:");
     NSRange none = {NSNotFound, 0};
-    if (!needle || m == 0 || m > range.length) return none;
+    if (!needle) BNRaise("NSInvalidArgumentException", "-[NSString rangeOfString:options:range:locale:]: nil argument");
+    if (mask & NSRegularExpressionSearch) {
+        /* only NSCaseInsensitiveSearch and NSAnchoredSearch go with an expression */
+        NSRegularExpression *re = [NSRegularExpression
+            regularExpressionWithPattern:needle options:(mask & NSCaseInsensitiveSearch) ? NSRegularExpressionCaseInsensitive : 0 error:NULL];
+        NSTextCheckingResult *hit = [re firstMatchInString:self options:(mask & NSAnchoredSearch) ? NSMatchingAnchored : 0 range:range];
+        return hit ? hit.range : none;
+    }
+    if ((mask & NSCaseInsensitiveSearch) && dotless_i(locale)) {
+        /* (each of the letters is one UTF-16 unit in either case) */
+        return [turkish_i(self, YES) rangeOfString:turkish_i(needle, YES) options:mask range:range locale:nil];
+    }
+    NSUInteger m = needle.length;
+    if (m == 0) return none;
     unichar hstack[256], pstack[64];
     unichar *hay = range.length <= 256 ? hstack : malloc(range.length * sizeof(unichar));
     unichar *pin = m <= 64 ? pstack : malloc(m * sizeof(unichar));
     [self getCharacters:hay range:range];
     [needle getCharacters:pin range:NSMakeRange(0, m)];
-    if (mask & NSCaseInsensitiveSearch) {
-        fold_ascii(hay, range.length);
-        fold_ascii(pin, m);
+    BOOL literal = (mask & NSLiteralSearch) && !(mask & (NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch));
+    NSRange found;
+    if (!literal && (needs_unicode(hay, range.length) || needs_unicode(pin, m))) {
+        CFRange at;
+        BOOL hit = CFStringFindWithOptionsAndLocale(CFS(self), CFS(needle), CFRangeMake((CFIndex)range.location, (CFIndex)range.length),
+                                                    cf_flags(mask & ~(NSStringCompareOptions)NSNumericSearch), NULL, &at);
+        found = hit ? NSMakeRange((NSUInteger)at.location, (NSUInteger)at.length) : none;
+    } else {
+        if (mask & NSCaseInsensitiveSearch) {
+            fold_ascii(hay, range.length);
+            fold_ascii(pin, m);
+        }
+        found = find_chars(hay, 0, range.length, pin, m, mask);
+        if (found.location != NSNotFound) found.location += range.location;
     }
-    NSRange found = find_chars(hay, 0, range.length, pin, m, mask);
-    if (found.location != NSNotFound) found.location += range.location;
     if (hay != hstack) free(hay);
     if (pin != pstack) free(pin);
     return found;
@@ -525,7 +582,15 @@ static NSString *normalized(NSString *s, CFStringNormalizationForm form) {
     return v > 0x7fffffffLL ? 0x7fffffff : v < -0x80000000LL ? (int)-0x80000000LL : (int)v;
 }
 - (NSInteger)integerValue { return (NSInteger)self.longLongValue; }
-- (double)doubleValue { const char *u = self.UTF8String; return u ? strtod(u, NULL) : 0.0; }
+/* Decimal digits only: "0x10", "inf" and "nan" are 0. */
+- (double)doubleValue {
+    const char *u = self.UTF8String;
+    while (u && isspace((unsigned char)*u)) u++;
+    if (!u) return 0;
+    const char *digits = u + (*u == '+' || *u == '-');
+    if (digits[0] == '0' && (digits[1] | 32) == 'x') return 0;
+    return isdigit((unsigned char)*digits) || *digits == '.' ? strtod(u, NULL) : 0;
+}
 - (float)floatValue { return (float)self.doubleValue; }
 - (BOOL)boolValue {
     const char *u = self.UTF8String;
@@ -581,10 +646,10 @@ static NSString *strip_trailing_slashes(NSString *s) {
     return [NSString stringWithFormat:@"%@.%@", strip_trailing_slashes(self), extension];
 }
 - (NSComparisonResult)compare:(NSString *)other options:(NSStringCompareOptions)options range:(NSRange)range {
-    return [[self substringWithRange:range] compare:other options:options];
+    return [self compare:other options:options range:range locale:nil];
 }
 - (NSComparisonResult)compare:(NSString *)other options:(NSStringCompareOptions)options range:(NSRange)range locale:(id)locale {
-    return [self compare:other options:options range:range];
+    return other ? compare_range(self, other, range, options, locale) : NSOrderedDescending;
 }
 - (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)set options:(NSStringCompareOptions)options {
     return [self rangeOfCharacterFromSet:set options:options range:NSMakeRange(0, self.length)];
@@ -594,10 +659,12 @@ static NSString *strip_trailing_slashes(NSString *s) {
         [NSException raise:NSRangeException format:@"-[NSString rangeOfCharacterFromSet:options:range:]: range %@ out of bounds; string length %lu",
                                                    NSStringFromRange(range), (unsigned long)self.length];
     BOOL backwards = (options & NSBackwardsSearch) != 0, anchored = (options & NSAnchoredSearch) != 0;
-    for (NSUInteger i = 0; i < range.length; i++) {
-        NSUInteger at = backwards ? NSMaxRange(range) - 1 - i : range.location + i;
-        if ([set characterIsMember:[self characterAtIndex:at]]) return NSMakeRange(at, 1);
+    for (NSUInteger start = range.location, end = NSMaxRange(range), length; start < end;) {
+        uint32_t c = backwards ? BNCharacterBefore(self, end, start, &length) : BNCharacterAt(self, start, end, &length);
+        if (BNSetHas(set, c)) return NSMakeRange(backwards ? end - length : start, length);
         if (anchored) break;
+        if (backwards) end -= length;
+        else start += length;
     }
     return NSMakeRange(NSNotFound, 0);
 }
@@ -607,17 +674,26 @@ static NSString *strip_trailing_slashes(NSString *s) {
     [out replaceOccurrencesOfString:target withString:replacement options:options range:range];
     return [out copy];
 }
-- (NSString *)lowercaseStringWithLocale:(NSLocale *)locale { return self.lowercaseString; }
-- (NSString *)uppercaseStringWithLocale:(NSLocale *)locale { return self.uppercaseString; }
-- (NSString *)capitalizedStringWithLocale:(NSLocale *)locale { return self.capitalizedString; }
-- (NSString *)localizedCapitalizedString { return self.capitalizedString; }
+- (NSString *)lowercaseStringWithLocale:(NSLocale *)locale { return (dotless_i(locale) ? turkish_i(self, YES) : self).lowercaseString; }
+- (NSString *)uppercaseStringWithLocale:(NSLocale *)locale { return (dotless_i(locale) ? turkish_i(self, NO) : self).uppercaseString; }
+- (NSString *)capitalizedStringWithLocale:(NSLocale *)locale {
+    if (!dotless_i(locale)) return self.capitalizedString;
+    /* the letters that capitals leave alone are lowercase already */
+    NSMutableString *out = [turkish_i(self, YES).capitalizedString mutableCopy];
+    NSString *lower = [self lowercaseStringWithLocale:locale];
+    for (NSUInteger i = 0; i < out.length && i < lower.length; i++)
+        if ([lower characterAtIndex:i] == 'i' && [out characterAtIndex:i] == 'I') [out replaceCharactersInRange:NSMakeRange(i, 1) withString:@"İ"];
+    return [out copy];
+}
+- (NSString *)localizedCapitalizedString { return [self capitalizedStringWithLocale:NSLocale.currentLocale]; }
 - (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length encoding:(NSStringEncoding)encoding
                        freeWhenDone:(BOOL)freeWhenDone {
     self = [self initWithBytes:bytes length:length encoding:encoding];
     if (self && freeWhenDone) free(bytes);
     return self;
 }
-- (NSStringEncoding)fastestEncoding { return NSUTF16StringEncoding; }
+- (NSStringEncoding)fastestEncoding { return is_plain_ascii(self) ? NSASCIIStringEncoding : NSUTF16StringEncoding; }
+- (NSStringEncoding)smallestEncoding { return CFStringConvertEncodingToNSStringEncoding(CFStringGetSmallestEncoding(CFS(self))); }
 - (NSString *)localizedLowercaseString { return [self lowercaseStringWithLocale:NSLocale.currentLocale]; }
 - (NSString *)localizedUppercaseString { return [self uppercaseStringWithLocale:NSLocale.currentLocale]; }
 @end

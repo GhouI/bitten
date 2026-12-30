@@ -91,37 +91,36 @@ public struct CharacterSet: Hashable, Sendable {
 // ---- predefined sets ----
 
 extension CharacterSet {
-  /// The BMP members of an NSCharacterSet, as ranges.
-  internal static func _fromNS(_ ns: NSCharacterSet, extra: [ClosedRange<UInt32>] = []) -> CharacterSet {
+  /// The members of an NSCharacterSet, as ranges.
+  internal static func _fromNS(_ ns: NSCharacterSet) -> CharacterSet {
     var out: [ClosedRange<UInt32>] = []
-    var start: UInt32? = nil
-    var c: UInt32 = 0
-    while c <= 0xFFFF {
-      let member = ns.characterIsMember(UInt16(c))
-      if member, start == nil { start = c }
-      if !member, let s = start { out.append(s...(c - 1)); start = nil }
-      c += 1
+    for plane in UInt32(0)...16 where ns.hasMember(inPlane: UInt8(plane)) {
+      var start: UInt32? = nil
+      for c in (plane << 16)...(plane << 16 | 0xFFFF) {
+        let member = ns.longCharacterIsMember(c)
+        if member, start == nil { start = c }
+        if !member, let s = start { out.append(s...(c - 1)); start = nil }
+      }
+      if let s = start { out.append(s...(plane << 16 | 0xFFFF)) }
     }
-    if let s = start { out.append(s...0xFFFF) }
-    return CharacterSet(_ranges: _normalize(out + extra))
+    return CharacterSet(_ranges: _normalize(out))
   }
 
-  // Letters outside the BMP: the supplementary ideographic planes and the
-  // historic scripts of plane 1 (an approximation of the Unicode tables).
-  internal static let _supplementaryLetters: [ClosedRange<UInt32>] = [0x10000...0x1BFFF, 0x1D400...0x1D7FF, 0x20000...0x3FFFF]
-
-  internal static let _letters = _fromNS(NSCharacterSet.letters, extra: _supplementaryLetters)
-  internal static let _alphanumerics = _fromNS(NSCharacterSet.alphanumerics, extra: _supplementaryLetters)
+  internal static let _letters = _fromNS(NSCharacterSet.letters)
+  internal static let _alphanumerics = _fromNS(NSCharacterSet.alphanumerics)
   internal static let _whitespaces = _fromNS(NSCharacterSet.whitespaces)
   internal static let _whitespacesAndNewlines = _fromNS(NSCharacterSet.whitespacesAndNewlines)
   internal static let _newlines = _fromNS(NSCharacterSet.newlines)
   internal static let _decimalDigits = _fromNS(NSCharacterSet.decimalDigits)
   internal static let _uppercaseLetters = _fromNS(NSCharacterSet.uppercaseLetters)
   internal static let _lowercaseLetters = _fromNS(NSCharacterSet.lowercaseLetters)
+  internal static let _capitalizedLetters = _fromNS(NSCharacterSet.capitalizedLetters)
   internal static let _punctuationCharacters = _fromNS(NSCharacterSet.punctuationCharacters)
-  internal static let _controlCharacters = CharacterSet(_ranges: [0...0x1F, 0x7F...0x9F])
-  internal static let _symbols = CharacterSet(charactersIn: "$+<=>^`|~\u{A2}\u{A3}\u{A4}\u{A5}\u{A6}\u{A8}\u{A9}\u{AC}\u{AE}\u{AF}\u{B0}\u{B1}\u{B4}\u{B8}\u{D7}\u{F7}")
-    .union(CharacterSet(_ranges: [0x2100...0x2BFF, 0x1F000...0x1FAFF]))
+  internal static let _controlCharacters = _fromNS(NSCharacterSet.controlCharacters)
+  internal static let _symbols = _fromNS(NSCharacterSet.symbols)
+  internal static let _illegalCharacters = _fromNS(NSCharacterSet.illegalCharacters)
+  internal static let _nonBaseCharacters = _fromNS(NSCharacterSet.nonBaseCharacters)
+  internal static let _decomposables = _fromNS(NSCharacterSet.decomposables)
 
   public static var letters: CharacterSet { return _letters }
   public static var alphanumerics: CharacterSet { return _alphanumerics }
@@ -131,13 +130,13 @@ extension CharacterSet {
   public static var decimalDigits: CharacterSet { return _decimalDigits }
   public static var uppercaseLetters: CharacterSet { return _uppercaseLetters }
   public static var lowercaseLetters: CharacterSet { return _lowercaseLetters }
-  public static var capitalizedLetters: CharacterSet { return _uppercaseLetters }
+  public static var capitalizedLetters: CharacterSet { return _capitalizedLetters }
   public static var punctuationCharacters: CharacterSet { return _punctuationCharacters }
   public static var controlCharacters: CharacterSet { return _controlCharacters }
   public static var symbols: CharacterSet { return _symbols }
-  public static var illegalCharacters: CharacterSet { return CharacterSet(_ranges: [0xD800...0xDFFF, 0xFFFE...0xFFFF]) }
-  public static var nonBaseCharacters: CharacterSet { return CharacterSet(_ranges: [0x0300...0x036F, 0x1AB0...0x1AFF, 0x1DC0...0x1DFF, 0x20D0...0x20FF, 0xFE20...0xFE2F]) }
-  public static var decomposables: CharacterSet { return CharacterSet(_ranges: [0xC0...0x17F]) }
+  public static var illegalCharacters: CharacterSet { return _illegalCharacters }
+  public static var nonBaseCharacters: CharacterSet { return _nonBaseCharacters }
+  public static var decomposables: CharacterSet { return _decomposables }
 
   // URL component sets (RFC 3986 unreserved plus each component's allowed
   // delimiters, as Foundation defines them).

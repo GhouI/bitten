@@ -192,6 +192,15 @@ extern NSNotificationName const NSAppleEventManagerWillProcessFirstEventNotifica
 - (nullable NSString *)inverseForRelationshipKey:(NSString *)relationshipKey;
 @end
 
+extern NSNotificationName const NSClassDescriptionNeededForClassNotification;
+@interface NSObject (NSClassDescriptionPrimitives)
+@property (nullable, readonly, copy) NSClassDescription *classDescription;
+@property (readonly, copy) NSArray<NSString *> *attributeKeys;
+@property (readonly, copy) NSArray<NSString *> *toOneRelationshipKeys;
+@property (readonly, copy) NSArray<NSString *> *toManyRelationshipKeys;
+- (nullable NSString *)inverseForRelationshipKey:(NSString *)relationshipKey;
+@end
+
 @interface NSScriptClassDescription : NSClassDescription
 + (nullable NSScriptClassDescription *)classDescriptionForClass:(Class)aClass;
 - (nullable instancetype)initWithSuiteName:(NSString *)suiteName className:(NSString *)className
@@ -231,6 +240,25 @@ extern NSNotificationName const NSAppleEventManagerWillProcessFirstEventNotifica
 - (FourCharCode)appleEventCodeForArgumentWithName:(NSString *)argumentName;
 - (BOOL)isOptionalArgumentWithName:(NSString *)argumentName;
 - (NSScriptCommand *)createCommandInstance;
+@end
+
+@interface NSScriptSuiteRegistry : NSObject
++ (NSScriptSuiteRegistry *)sharedScriptSuiteRegistry;
++ (void)setSharedScriptSuiteRegistry:(NSScriptSuiteRegistry *)registry;
+- (void)loadSuitesFromBundle:(NSBundle *)bundle;
+- (void)loadSuiteWithDictionary:(NSDictionary *)suiteDeclaration fromBundle:(NSBundle *)bundle;
+- (void)registerClassDescription:(NSScriptClassDescription *)classDescription;
+- (void)registerCommandDescription:(NSScriptCommandDescription *)commandDescription;
+@property (readonly, copy) NSArray<NSString *> *suiteNames;
+- (FourCharCode)appleEventCodeForSuite:(NSString *)suiteName;
+- (nullable NSBundle *)bundleForSuite:(NSString *)suiteName;
+- (nullable NSDictionary<NSString *, NSScriptClassDescription *> *)classDescriptionsInSuite:(NSString *)suiteName;
+- (nullable NSDictionary<NSString *, NSScriptCommandDescription *> *)commandDescriptionsInSuite:(NSString *)suiteName;
+- (nullable NSString *)suiteForAppleEventCode:(FourCharCode)appleEventCode;
+- (nullable NSScriptClassDescription *)classDescriptionWithAppleEventCode:(FourCharCode)appleEventCode;
+- (nullable NSScriptCommandDescription *)commandDescriptionWithAppleEventClass:(FourCharCode)appleEventClassCode
+                                                             andAppleEventCode:(FourCharCode)appleEventIDCode;
+- (nullable NSData *)aeteResource:(NSString *)languageName;
 @end
 
 enum {

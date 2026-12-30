@@ -2,6 +2,8 @@
 
 int bitten_display_workarea(double *rect);
 BOOL bn_desktop_area(NSRect *area);
+void bn_menu_viewport(CGFloat width, CGFloat height);
+BOOL bn_menu_area(NSRect *area);
 void bn_menu_bar_changed(void);
 void bn_menu_bar_layout(NSArray<NSStatusItem *> *items);
 BOOL bn_menu_bar_event(NSEvent *event, NSWindow *window);

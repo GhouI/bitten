@@ -111,8 +111,11 @@ class Image:
         self.kind = U32.unpack_from(d, 12)[0]
         info = []
         at = 32
+        end = at + U32.unpack_from(d, 20)[0]
         for _ in range(U32.unpack_from(d, 16)[0]):
             command, size = struct.unpack_from("<II", d, at)
+            if size < 8 or at + size > end:
+                raise ValueError(f"load command of size {size} at {at}")
             kind = command & 0x7FFFFFFF
             if kind == 0x19:
                 va, vs, fo, fs = struct.unpack_from("<QQQQ", d, at + 24)
@@ -173,6 +176,7 @@ class Image:
 
     def _bind_opcodes(self, at, end):
         d, symbol, va, library, weak = self.d, "", 0, 0, False
+        first = last = 0
         while at < end:
             op, low = d[at] & 0xF0, d[at] & 0x0F
             at += 1
@@ -189,7 +193,8 @@ class Image:
                 _, at = uleb(d, at)
             elif op == 0x70:
                 delta, at = uleb(d, at)
-                va = self.segments[low][0] + delta
+                first, last = self.segments[low][0], sum(self.segments[low][:2])
+                va = first + delta
             elif op == 0x80:
                 delta, at = uleb(d, at)
                 va = va + delta & 0xFFFFFFFFFFFFFFFF
@@ -204,6 +209,8 @@ class Image:
                     skip = low * 8
                 self.bound.add((symbol, library, weak))
                 for _ in range(times if op == 0xC0 else 1):
+                    if not first <= va < last:
+                        raise ValueError(f"a bind outside its segment, at {va:#x}")
                     self.binds[va] = symbol
                     va = va + 8 + skip & 0xFFFFFFFFFFFFFFFF
 
@@ -666,7 +673,9 @@ def program(root):
             contents = pathlib.Path(folder, app, "Contents")
             try:
                 name = plistlib.loads((contents / "Info.plist").read_bytes()).get("CFBundleExecutable")
-            except (OSError, ValueError, plistlib.InvalidFileException):
+            except (OSError, ValueError, AttributeError, plistlib.InvalidFileException):
+                name = None
+            if not isinstance(name, str) or "/" in name or name in ("", ".", ".."):
                 name = None
             found = [contents / "MacOS" / name] if name else sorted((contents / "MacOS").glob("*"))
             if found and found[0].is_file():

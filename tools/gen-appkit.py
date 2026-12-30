@@ -142,6 +142,7 @@ HANDWRITTEN |= {"NSTableView", "NSOutlineView", "NSTableColumn", "NSTableCellVie
                 "NSController", "NSObjectController", "NSTabView", "NSTabViewItem", "NSTokenField"}
 
 NOTIFICATIONS = """
+NSImageRepRegistryDidChangeNotification
 NSAccessibilityCreatedNotification NSAccessibilityDrawerCreatedNotification
 NSAccessibilityHelpTagCreatedNotification NSAccessibilityResizedNotification
 NSAccessibilityRowCollapsedNotification
@@ -182,6 +183,8 @@ NSWorkspaceScreensDidSleepNotification NSWorkspaceWillSleepNotification
 NSWorkspaceDidMountNotification NSWorkspaceWillUnmountNotification
 NSWorkspaceDidWakeNotification NSWorkspaceDidUnhideApplicationNotification
 NSWorkspaceDidTerminateApplicationNotification NSWorkspaceDidLaunchApplicationNotification
+NSWorkspaceWillLaunchApplicationNotification NSWorkspaceDidRenameVolumeNotification
+NSWorkspaceDidPerformFileOperationNotification NSWorkspaceDidChangeFileLabelsNotification
 NSWorkspaceDidHideApplicationNotification NSWorkspaceDidActivateApplicationNotification
 NSWorkspaceActiveSpaceDidChangeNotification
 NSTextViewDidChangeSelectionNotification NSTextInputContextKeyboardSelectionDidChangeNotification
@@ -207,8 +210,17 @@ NSShadowAttributeName NSObliquenessAttributeName NSLigatureAttributeName NSStrik
 """.split()
 
 STRINGS = """
+NSImageCompressionMethod NSImageDitherTransparency NSImageRGBColorTable NSImageInterlaced NSImageColorSyncProfileData NSImageGamma
+NSImageFrameCount NSImageCurrentFrame NSImageCurrentFrameDuration NSImageLoopCount NSImageProgressive NSImageEXIFData NSImageIPTCData
+NSCalibratedBlackColorSpace NSDeviceBlackColorSpace
 NSImageCompressionFactor NSImageFallbackBackgroundColor NSImageNameNetwork NSImageNameUserGroup NSCalibratedWhiteColorSpace
 NSWorkspaceLaunchConfigurationArguments NSWorkspaceLaunchConfigurationEnvironment
+NSWorkspaceLaunchConfigurationAppleEvent NSWorkspaceLaunchConfigurationArchitecture
+NSWorkspaceVolumeURLKey NSWorkspaceVolumeLocalizedNameKey NSWorkspaceVolumeOldURLKey NSWorkspaceVolumeOldLocalizedNameKey
+NSWorkspaceDesktopImageScalingKey NSWorkspaceDesktopImageAllowClippingKey NSWorkspaceDesktopImageFillColorKey
+NSWorkspaceMoveOperation NSWorkspaceCopyOperation NSWorkspaceLinkOperation NSWorkspaceCompressOperation
+NSWorkspaceDecompressOperation NSWorkspaceEncryptOperation NSWorkspaceDecryptOperation NSWorkspaceDestroyOperation
+NSWorkspaceDuplicateOperation
 NSAccessibilityFocusedUIElementAttribute NSAccessibilityLanguageAttribute NSAccessibilityLayoutAreaRole
 NSDisplayNameBindingOption NSMultipleValuesPlaceholderBindingOption NSNoSelectionPlaceholderBindingOption
 NSNotApplicablePlaceholderBindingOption
@@ -474,6 +486,15 @@ STRING_VALUES = {
     "NSImageNameComputer": "NSComputer",
     "NSCharacterEncodingDocumentOption": "CharacterEncoding",
     "NSWorkspaceRecycleOperation": "recycle",
+    "NSWorkspaceMoveOperation": "move",
+    "NSWorkspaceCopyOperation": "copy",
+    "NSWorkspaceLinkOperation": "link",
+    "NSWorkspaceCompressOperation": "compress",
+    "NSWorkspaceDecompressOperation": "decompress",
+    "NSWorkspaceEncryptOperation": "encrypt",
+    "NSWorkspaceDecryptOperation": "decrypt",
+    "NSWorkspaceDestroyOperation": "destroy",
+    "NSWorkspaceDuplicateOperation": "duplicate",
     "NSObliquenessAttributeName": "NSObliqueness",
     "NSStrikethroughStyleAttributeName": "NSStrikethrough",
     "NSUnderlineColorAttributeName": "NSUnderlineColor",

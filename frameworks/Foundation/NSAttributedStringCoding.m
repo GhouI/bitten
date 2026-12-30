@@ -3,6 +3,7 @@
  * keyed archive packs the runs into bytes and leaves them out when there is
  * one; a stream has each dictionary after the first run that uses it. */
 #import <Foundation/Foundation.h>
+#import "FoundationInternal.h"
 #import <objc/runtime.h>
 
 static void put_number(NSMutableData *to, NSUInteger n) {
@@ -24,7 +25,9 @@ static void give(NSMutableAttributedString *s, NSUInteger at, NSUInteger length,
     if ([attributes isKindOfClass:[NSDictionary class]]) [s setAttributes:attributes range:NSMakeRange(at, length)];
 }
 static void read_keyed(NSMutableAttributedString *s, NSCoder *coder) {
-    id attributes = [coder decodeObjectForKey:@"NSAttributes"];
+    NSArray *names = @[ @"NSDictionary", @"NSArray", @"NSAttributedString", @"NSColor", @"NSCursor", @"NSFont", @"NSGlyphInfo", @"NSNull",
+                        @"NSOrthography", @"NSParagraphStyle", @"NSPresentationIntent", @"NSShadow", @"NSTextAttachment", @"NSURL", @"NSValue" ];
+    id attributes = [coder decodeObjectOfClasses:BNClassesToDecode(coder, names) forKey:@"NSAttributes"];
     if (![attributes isKindOfClass:[NSArray class]]) {
         give(s, 0, s.length, attributes);
         return;

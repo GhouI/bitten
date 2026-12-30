@@ -54,17 +54,17 @@ extension String {
   }
 
   public static var availableStringEncodings: [Encoding] {
-    return [
-      .utf8, .utf16, .utf16BigEndian, .utf16LittleEndian,
-      .utf32, .utf32BigEndian, .utf32LittleEndian,
-      .ascii, .isoLatin1, .isoLatin2, .macOSRoman,
-      .windowsCP1250, .windowsCP1251, .windowsCP1252, .windowsCP1253, .windowsCP1254,
-      .shiftJIS, .japaneseEUC, .iso2022JP, .nextstep, .nonLossyASCII, .symbol,
-    ]
+    var out: [Encoding] = []
+    var next = NSString.availableStringEncodings
+    while next.pointee != 0 {
+      out.append(Encoding(rawValue: next.pointee))
+      next += 1
+    }
+    return out
   }
 
   public static func localizedName(of encoding: Encoding) -> String {
-    return encoding.description
+    return NSString.localizedName(of: encoding.rawValue)
   }
 
   public init(format: __shared String, _ arguments: CVarArg...) {
@@ -670,7 +670,7 @@ public struct StringTransform: Equatable, Hashable, RawRepresentable, Sendable {
   public static let latinToKatakana = StringTransform("Latin-Katakana")
   public static let latinToHiragana = StringTransform("Latin-Hiragana")
   public static let hiraganaToKatakana = StringTransform("Hiragana-Katakana")
-  public static let mandarinToLatin = StringTransform("Mandarin-Latin")
+  public static let mandarinToLatin = StringTransform("Han-Latin")
   public static let latinToHangul = StringTransform("Latin-Hangul")
   public static let latinToArabic = StringTransform("Latin-Arabic")
   public static let latinToHebrew = StringTransform("Latin-Hebrew")
@@ -680,8 +680,8 @@ public struct StringTransform: Equatable, Hashable, RawRepresentable, Sendable {
   public static let toXMLHex = StringTransform("Any-Hex/XML")
   public static let toUnicodeName = StringTransform("Any-Name")
   public static let fullwidthToHalfwidth = StringTransform("Fullwidth-Halfwidth")
-  public static let stripCombiningMarks = StringTransform("NFD; [:Mn:] Remove; NFC")
-  public static let stripDiacritics = StringTransform("NFD; [:Nonspacing Mark:] Remove; NFC")
+  public static let stripCombiningMarks = StringTransform("Strip Combining Marks")
+  public static let stripDiacritics = StringTransform("Strip Diacritics")
 }
 
 extension StringProtocol {
@@ -699,61 +699,11 @@ extension StringProtocol {
     return out
   }
 
-  /// The string transformed; nil for a transform this Foundation does not
-  /// have (as Foundation answers when a transform fails). Marks stripped,
-  /// full and half width both ways, Cyrillic to Latin (ICU's scheme).
+  /// The string transformed; nil for a transform that does not exist, or not
+  /// in that direction.
   public func applyingTransform(_ transform: StringTransform, reverse: Bool) -> String? {
-    let s = String(self)
-    switch transform {
-    case .stripCombiningMarks, .stripDiacritics:
-      guard !reverse else { return nil }
-      var scalars = String.UnicodeScalarView()
-      for u in s.decomposedStringWithCanonicalMapping.unicodeScalars where u.properties.generalCategory != .nonspacingMark {
-        scalars.append(u)
-      }
-      return String(scalars).precomposedStringWithCanonicalMapping
-    case .fullwidthToHalfwidth:
-      var scalars = String.UnicodeScalarView()
-      for u in s.unicodeScalars {
-        let v = u.value
-        if !reverse {
-          if v >= 0xFF01 && v <= 0xFF5E { scalars.append(Unicode.Scalar(v - 0xFEE0)!) }
-          else if v == 0x3000 { scalars.append(" ") }
-          else { scalars.append(u) }
-        } else {
-          if v >= 0x21 && v <= 0x7E { scalars.append(Unicode.Scalar(v + 0xFEE0)!) }
-          else if v == 0x20 { scalars.append("\u{3000}") }
-          else { scalars.append(u) }
-        }
-      }
-      return String(scalars)
-    case .toLatin where !reverse:
-      return _bitten_cyrillicToLatin(s)
-    default:
-      return nil
-    }
+    return (String(self) as NSString).applyingTransform(transform.rawValue, reverse: reverse)
   }
-}
-
-/// ICU's Cyrillic-Latin (ISO 9) letters; other characters are left as they are.
-internal func _bitten_cyrillicToLatin(_ s: String) -> String {
-  let lower: [Character: String] = [
-    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "ë", "ж": "ž", "з": "z", "и": "i", "й": "j",
-    "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f",
-    "х": "h", "ц": "c", "ч": "č", "ш": "š", "щ": "ŝ", "ъ": "ʺ", "ы": "y", "ь": "ʹ", "э": "è", "ю": "û", "я": "â",
-    "і": "ì", "ї": "ï", "є": "ê", "ґ": "g̀", "ў": "ŭ",
-  ]
-  var out = ""
-  for c in s {
-    if let l = lower[c] { out += l; continue }
-    let low = Character(String(c).lowercased())
-    if low != c, let l = lower[low] {
-      out += l.prefix(1).uppercased() + l.dropFirst()
-      continue
-    }
-    out.append(c)
-  }
-  return out
 }
 
 /// -[NSString precomposedStringWithCanonicalMapping] and its three siblings

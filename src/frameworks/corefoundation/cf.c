@@ -321,6 +321,11 @@ struct cf_number {
     long double value;
 };
 
+/* CFNumber's private type for whole numbers beyond a signed 64-bit one, of
+ * which only the unsigned 64-bit ones are made here (NSNumber.m). */
+enum { SINT128 = 17 };
+struct sint128 { int64_t high; uint64_t low; };
+
 static CFIndex number_type(CFIndex type) {
     switch (type) {
     case 7: return 1;              /* char */
@@ -355,7 +360,7 @@ CF_TYPE_ID(CFNumber, CF_NUMBER);
 
 struct cf_number *d_CFNumberCreate(const void *allocator, CFIndex type, const void *value) {
     type = number_type(type);
-    if (!value || type < 1 || type > 6) return NULL;
+    if (!value || type < 1 || (type > 6 && type != SINT128)) return NULL;
     long double num;
 #define READ_NUMBER(code, c_type) \
     case code: { c_type x; memcpy(&x, value, sizeof x); num = x; break; }
@@ -366,6 +371,14 @@ struct cf_number *d_CFNumberCreate(const void *allocator, CFIndex type, const vo
     READ_NUMBER(4, int64_t)
     READ_NUMBER(5, float)
     READ_NUMBER(6, double)
+    case SINT128: {
+        struct sint128 x;
+        memcpy(&x, value, sizeof x);
+        if (x.high) return NULL;
+        num = x.low;
+        if (x.low <= INT64_MAX) type = 4;
+        break;
+    }
     default: return NULL;
     }
 #undef READ_NUMBER
@@ -382,6 +395,16 @@ Boolean d_CFNumberGetValue(const struct cf_number *n, CFIndex type, void *out) {
     n = CF_STR(n);
     if (!n || !out) return 0;
     long double value = n->value;
+    if (n->type == SINT128 && number_type(type) < 5) { /* the lowest bits */
+        uint64_t low = (uint64_t)value;
+        memcpy(out, &low, (size_t)1 << (number_type(type) - 1));
+        return 0;
+    }
+    if (type == SINT128) {
+        struct sint128 x = {value < 0 ? -1 : 0, value < 0 ? (uint64_t)(int64_t)value : (uint64_t)value};
+        memcpy(out, &x, sizeof x);
+        return (value < 0 ? (long double)(int64_t)value : (long double)(uint64_t)value) == value;
+    }
 #define WRITE_INT(code, c_type, min, max) \
     case code: { \
         c_type x = isnan(value) ? 0 : value < min ? min : value > max ? max : (c_type)value; \
@@ -411,13 +434,13 @@ DX_FN(CFNumberGetValue);
 static CFIndex d_CFNumberGetType(const struct cf_number *n) { n = CF_STR(n); return n ? n->type : 0; }
 DX_FN(CFNumberGetType);
 
-static Boolean d_CFNumberIsFloatType(const struct cf_number *n) { n = CF_STR(n); return n && n->type >= 5; }
+static Boolean d_CFNumberIsFloatType(const struct cf_number *n) { n = CF_STR(n); return n && (n->type == 5 || n->type == 6); }
 DX_FN(CFNumberIsFloatType);
 
 static CFIndex d_CFNumberGetByteSize(const struct cf_number *n) {
     n = CF_STR(n);
     static const CFIndex sizes[] = {0, 1, 2, 4, 8, 4, 8};
-    return n ? sizes[n->type] : 0;
+    return !n ? 0 : n->type == SINT128 ? 16 : sizes[n->type];
 }
 DX_FN(CFNumberGetByteSize);
 

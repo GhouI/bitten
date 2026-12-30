@@ -1,5 +1,6 @@
-/* Image files that CoreGraphics' ImageIO does not read or write for us: icon
- * files (.icns) and simple PDF drawings read, PNG written. */
+/* Image files that CoreGraphics' ImageIO does not read for us: icon files
+ * (.icns), and PDF drawings, whose pages NSPDFImageRep draws; the reader
+ * here is for those too damaged for CoreGraphics to find a page in. */
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -298,6 +299,12 @@ static void bn_pdf_exec_stream(CGContextRef ctx, const char *s, size_t len, NSDi
     }
 }
 NSImage *bn_pdf_image(NSImage *img, NSData *data) {
+    NSPDFImageRep *page = [[NSPDFImageRep alloc] initWithData:data];
+    if (page) {
+        img = [img initWithSize:page.size];
+        [img addRepresentation:page];
+        return img;
+    }
     const char *bytes = data.bytes;
     size_t len = data.length;
     double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
@@ -388,69 +395,4 @@ NSImage *bn_pdf_image(NSImage *img, NSData *data) {
         }
     }
     return img;
-}
-
-static void png_put32(NSMutableData *d, uint32_t v) {
-    uint8_t b[4] = {(uint8_t)(v >> 24), (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v};
-    [d appendBytes:b length:4];
-}
-static uint32_t png_crc(const uint8_t *p, size_t n, uint32_t c) {
-    static uint32_t table[256];
-    if (!table[1]) {
-        for (uint32_t i = 0; i < 256; i++) {
-            uint32_t v = i;
-            for (int k = 0; k < 8; k++) v = v & 1 ? 0xedb88320u ^ (v >> 1) : v >> 1;
-            table[i] = v;
-        }
-    }
-    for (size_t i = 0; i < n; i++) c = table[(c ^ p[i]) & 0xff] ^ (c >> 8);
-    return c;
-}
-static void png_chunk(NSMutableData *out, const char *type, NSData *body) {
-    png_put32(out, (uint32_t)body.length);
-    NSUInteger start = out.length;
-    [out appendBytes:type length:4];
-    [out appendData:body];
-    uint32_t crc = png_crc((const uint8_t *)out.bytes + start, out.length - start, 0xffffffffu) ^ 0xffffffffu;
-    png_put32(out, crc);
-}
-/* A PNG of 8-bit RGBA rows (straight alpha), its pixels stored uncompressed
- * in deflate's stored blocks. */
-NSData *bn_png_encode(const uint8_t *rgba, size_t w, size_t h) {
-    NSMutableData *raw = [NSMutableData dataWithCapacity:h * (w * 4 + 1)];
-    for (size_t y = 0; y < h; y++) {
-        uint8_t filter = 0;
-        [raw appendBytes:&filter length:1];
-        [raw appendBytes:rgba + y * w * 4 length:w * 4];
-    }
-    NSMutableData *z = [NSMutableData data];
-    uint8_t head[2] = {0x78, 0x01};
-    [z appendBytes:head length:2];
-    const uint8_t *r = raw.bytes;
-    size_t n = raw.length, at = 0;
-    uint32_t s1 = 1, s2 = 0;
-    for (size_t i = 0; i < n; i++) {
-        s1 = (s1 + r[i]) % 65521;
-        s2 = (s2 + s1) % 65521;
-    }
-    do {
-        size_t len = n - at > 65535 ? 65535 : n - at;
-        uint8_t b[5] = {at + len == n, (uint8_t)len, (uint8_t)(len >> 8), (uint8_t)~len, (uint8_t)(~len >> 8)};
-        [z appendBytes:b length:5];
-        [z appendBytes:r + at length:len];
-        at += len;
-    } while (at < n);
-    png_put32(z, s2 << 16 | s1);
-    NSMutableData *out = [NSMutableData data];
-    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
-    [out appendBytes:sig length:8];
-    NSMutableData *ihdr = [NSMutableData data];
-    png_put32(ihdr, (uint32_t)w);
-    png_put32(ihdr, (uint32_t)h);
-    uint8_t rest[5] = {8, 6, 0, 0, 0};
-    [ihdr appendBytes:rest length:5];
-    png_chunk(out, "IHDR", ihdr);
-    png_chunk(out, "IDAT", z);
-    png_chunk(out, "IEND", [NSData data]);
-    return out;
 }

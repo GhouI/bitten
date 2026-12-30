@@ -26,69 +26,11 @@ static BOOL exists(NSString *path) {
     return stat(path.fileSystemRepresentation, &st) == 0;
 }
 
-/* Parses an old-style .strings file: "key" = "value"; with comments. */
-static NSDictionary *parse_strings_text(NSString *text) {
-    NSMutableDictionary *d = [NSMutableDictionary dictionary];
-    NSUInteger n = text.length, i = 0;
-    unichar *c = malloc((n + 1) * sizeof(unichar));
-    [text getCharacters:c range:NSMakeRange(0, n)];
-    NSString *pending_key = nil;
-    while (i < n) {
-        unichar ch = c[i];
-        if (ch == '/' && i + 1 < n && c[i + 1] == '*') {
-            i += 2;
-            while (i + 1 < n && !(c[i] == '*' && c[i + 1] == '/')) i++;
-            i += 2;
-        } else if (ch == '/' && i + 1 < n && c[i + 1] == '/') {
-            while (i < n && c[i] != '\n') i++;
-        } else if (ch == '"') {
-            NSMutableString *s = [NSMutableString string];
-            i++;
-            while (i < n && c[i] != '"') {
-                unichar u = c[i++];
-                if (u == '\\' && i < n) {
-                    u = c[i++];
-                    if (u == 'n') u = '\n';
-                    else if (u == 't') u = '\t';
-                    else if (u == 'r') u = '\r';
-                    else if (u == 'U' || u == 'u') {
-                        unsigned v = 0;
-                        for (int k = 0; k < 4 && i < n; k++, i++) {
-                            unichar h = c[i];
-                            v = v * 16 + (h <= '9' ? h - '0' : (h | 0x20) - 'a' + 10);
-                        }
-                        u = (unichar)v;
-                    }
-                }
-                [s appendString:[NSString stringWithCharacters:&u length:1]];
-            }
-            i++;
-            if (pending_key) {
-                d[pending_key] = s;
-                pending_key = nil;
-            } else {
-                pending_key = s;
-            }
-        } else if (ch == ';') {
-            if (pending_key) d[pending_key] = pending_key; /* "key"; */
-            pending_key = nil;
-            i++;
-        } else {
-            i++;
-        }
-    }
-    free(c);
-    return d;
-}
-
 static NSDictionary *read_table(NSString *path) {
     NSData *data = [NSData dataWithContentsOfFile:path];
     if (!data) return nil;
     id plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
-    if ([plist isKindOfClass:[NSDictionary class]]) return plist;
-    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    if (!text) text = [[NSString alloc] initWithData:data encoding:NSUTF16StringEncoding];
-    return text ? parse_strings_text(text) : nil;
+    return [plist isKindOfClass:[NSDictionary class]] ? plist : nil;
 }
 
 static NSString *canonical_legacy_language(NSString *lower) {
@@ -639,6 +581,15 @@ static BOOL is_ascii_digits(NSString *s) {
     if (!key) return value ?: @"";
     NSString *s = [self _table:table.length ? table : @"Localizable"][key];
     if ([s isKindOfClass:[NSString class]]) return s;
+    return value.length ? value : key;
+}
+- (NSString *)localizedStringForKey:(NSString *)key value:(NSString *)value table:(NSString *)table localizations:(NSArray<NSString *> *)localizations {
+    if (!key) return value ?: @"";
+    for (NSString *name in [NSBundle preferredLocalizationsFromArray:self.localizations forPreferences:localizations]) {
+        NSString *path = [self pathForResource:table.length ? table : @"Localizable" ofType:@"strings" inDirectory:nil forLocalization:name];
+        NSString *s = path ? [NSDictionary dictionaryWithContentsOfFile:path][key] : nil;
+        if ([s isKindOfClass:[NSString class]]) return s;
+    }
     return value.length ? value : key;
 }
 - (NSString *)description { return [NSString stringWithFormat:@"NSBundle <%@>%@", _path, self.isLoaded ? @" (loaded)" : @" (not yet loaded)"]; }

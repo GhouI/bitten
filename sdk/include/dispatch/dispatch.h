@@ -53,6 +53,8 @@ void dispatch_main(void) __attribute__((noreturn));
 void dispatch_once(dispatch_once_t *predicate, dispatch_block_t block);
 void dispatch_once_f(dispatch_once_t *predicate, void *context, dispatch_function_t function);
 dispatch_time_t dispatch_time(dispatch_time_t when, int64_t delta);
+struct timespec;
+dispatch_time_t dispatch_walltime(const struct timespec *when, int64_t delta);
 
 dispatch_group_t dispatch_group_create(void);
 void dispatch_group_async(dispatch_group_t group, dispatch_queue_t queue, dispatch_block_t block);
@@ -79,6 +81,9 @@ extern const struct dispatch_source_type_s _dispatch_source_type_write;
 #define DISPATCH_SOURCE_TYPE_WRITE (&_dispatch_source_type_write)
 extern const struct dispatch_source_type_s _dispatch_source_type_vnode;
 #define DISPATCH_SOURCE_TYPE_VNODE (&_dispatch_source_type_vnode)
+extern const struct dispatch_source_type_s _dispatch_source_type_proc;
+#define DISPATCH_SOURCE_TYPE_PROC (&_dispatch_source_type_proc)
+#define DISPATCH_PROC_EXIT 0x80000000U
 #define DISPATCH_VNODE_WRITE 0x2
 dispatch_source_t dispatch_source_create(dispatch_source_type_t type, uintptr_t handle, unsigned long mask,
                                          dispatch_queue_t queue);

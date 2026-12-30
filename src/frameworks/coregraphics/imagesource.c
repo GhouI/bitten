@@ -1,7 +1,7 @@
 /* ImageIO's image sources over the decoders here: PNG (png.c), baseline JPEG
- * (jpeg.c), JPEG 2000 (jpeg2000.c) and TIFF (tiff.c), which may hold several
- * images. A source holds the file's bytes; images are decoded when asked
- * for. Other formats are recognised by their signature (so the type is
+ * (jpeg.c), JPEG 2000 (jpeg2000.c), and TIFF (tiff.c) and GIF (gif.c), which
+ * may hold several images. A source holds the file's bytes; images are
+ * decoded when asked for. Other formats are recognised by their signature (so the type is
  * right) but decode to nothing: their status is kCGImageStatusUnknownType.
  * Thumbnails are the full image. */
 #include <math.h>
@@ -23,6 +23,13 @@ enum { STATUS_UNKNOWN_TYPE = -3, STATUS_INVALID_DATA = -4, STATUS_COMPLETE = 0 }
     X(kCGImagePropertyOrientation, "Orientation") \
     X(kCGImagePropertyDPIWidth, "DPIWidth") \
     X(kCGImagePropertyDPIHeight, "DPIHeight") \
+    X(kCGImagePropertyTIFFDictionary, "{TIFF}") \
+    X(kCGImagePropertyTIFFCompression, "Compression") \
+    X(kCGImagePropertyGIFDictionary, "{GIF}") \
+    X(kCGImagePropertyGIFDelayTime, "DelayTime") \
+    X(kCGImagePropertyGIFUnclampedDelayTime, "UnclampedDelayTime") \
+    X(kCGImagePropertyGIFLoopCount, "LoopCount") \
+    X(kCGImagePropertyGIFHasGlobalColorMap, "HasGlobalColorMap") \
     X(kCGImageSourceShouldCache, "kCGImageSourceShouldCache") \
     X(kCGImageSourceShouldCacheImmediately, "kCGImageSourceShouldCacheImmediately") \
     X(kCGImageSourceShouldAllowFloat, "kCGImageSourceShouldAllowFloat") \
@@ -50,6 +57,7 @@ struct cg_image_source {
     size_t count;                          /* images the file says it has */
     struct cg_image **images;              /* each decoded on first use */
     bool *tried;
+    struct cg_gif *gif;                    /* or NULL; images[0] is then the frame last asked for */
 };
 static void source_destroy(void *object) {
     struct cg_image_source *s = object;
@@ -58,6 +66,7 @@ static void source_destroy(void *object) {
         if (s->images[i]) cg_release(s->images[i]);
     free(s->images);
     free(s->tried);
+    cg_gif_close(s->gif);
 }
 static const struct cf_ops source_ops = {.destroy = source_destroy};
 CF_TYPE_ID(CGImageSource, CF_CG_IMAGE_SOURCE);
@@ -69,7 +78,8 @@ static struct cg_image_source *source_with(const uint8_t *bytes, size_t n) {
     if (!s->bytes) { cg_release(s); return NULL; }
     if (n) memcpy(s->bytes, bytes, n);
     s->length = n;
-    s->count = cg_tiff_count(bytes, n);
+    s->gif = cg_gif_open(bytes, n);
+    s->count = s->gif ? s->gif->count : cg_tiff_count(bytes, n);
     if (!s->count) s->count = 1;
     s->images = calloc(s->count, sizeof *s->images);
     s->tried = calloc(s->count, sizeof *s->tried);
@@ -95,6 +105,14 @@ static const char *type_of(const struct cg_image_source *s) {
 
 static struct cg_image *decoded(struct cg_image_source *s, size_t i) {
     if (i >= s->count) return NULL;
+    if (s->gif) { /* its last frame is kept: hundreds would take gigabytes */
+        if (s->gif->next == i + 1 && s->images[0]) return s->images[0];
+        if (s->gif->next > i) cg_gif_rewind(s->gif);
+        const uint8_t *rgba = NULL;
+        while (s->gif->next <= i) rgba = cg_gif_next(s->gif, s->bytes, s->length);
+        cg_release(s->images[0]);
+        return s->images[0] = cg_image_from_rgba(rgba, s->gif->width, s->gif->height);
+    }
     if (!s->tried[i]) {
         s->tried[i] = true;
         size_t w = 0, h = 0;
@@ -109,6 +127,8 @@ static struct cg_image *decoded(struct cg_image_source *s, size_t i) {
     }
     return s->images[i];
 }
+
+static bool has_image(struct cg_image_source *s, size_t i) { return s && (s->gif ? i < s->count : decoded(s, i) != NULL); }
 
 /* Pixels an inch, or 0 when the file does not say. */
 static double dpi_of(const struct cg_image_source *s, size_t i, bool vertical) {
@@ -171,23 +191,24 @@ DX_FN(CGImageSourceCreateWithURL);
 static int d_CGImageSourceGetStatus(struct cg_image_source *s) {
     if (!s) return STATUS_INVALID_DATA;
     if (!type_of(s)) return STATUS_UNKNOWN_TYPE;
-    return decoded(s, 0) ? STATUS_COMPLETE : STATUS_UNKNOWN_TYPE;
+    return has_image(s, 0) ? STATUS_COMPLETE : STATUS_UNKNOWN_TYPE;
 }
 DX_FN(CGImageSourceGetStatus);
 static int d_CGImageSourceGetStatusAtIndex(struct cg_image_source *s, size_t i) {
-    return i == 0 ? d_CGImageSourceGetStatus(s) : s && decoded(s, i) ? STATUS_COMPLETE : STATUS_INVALID_DATA;
+    return i == 0 ? d_CGImageSourceGetStatus(s) : has_image(s, i) ? STATUS_COMPLETE : STATUS_INVALID_DATA;
 }
 DX_FN(CGImageSourceGetStatusAtIndex);
 
 /* The types it decodes. */
 static const struct cf_array *d_CGImageSourceCopyTypeIdentifiers(void) {
     const void *types[] = {d___CFStringMakeConstantString("public.png"), d___CFStringMakeConstantString("public.jpeg"),
-                           d___CFStringMakeConstantString("public.tiff"), d___CFStringMakeConstantString("public.jpeg-2000")};
-    return d_CFArrayCreate(NULL, types, 4, &d_kCFTypeArrayCallBacks);
+                           d___CFStringMakeConstantString("public.tiff"), d___CFStringMakeConstantString("public.jpeg-2000"),
+                           d___CFStringMakeConstantString("com.compuserve.gif")};
+    return d_CFArrayCreate(NULL, types, 5, &d_kCFTypeArrayCallBacks);
 }
 DX_FN(CGImageSourceCopyTypeIdentifiers);
 
-static size_t d_CGImageSourceGetCount(struct cg_image_source *s) { return s && decoded(s, 0) ? s->count : 0; }
+static size_t d_CGImageSourceGetCount(struct cg_image_source *s) { return has_image(s, 0) ? s->count : 0; }
 DX_FN(CGImageSourceGetCount);
 
 static const struct cf_string *d_CGImageSourceGetType(struct cg_image_source *s) {
@@ -235,19 +256,54 @@ static struct cg_image *d_CGImageSourceCreateThumbnailAtIndex(struct cg_image_so
 }
 DX_FN(CGImageSourceCreateThumbnailAtIndex);
 
+/* {GIF: ...}: a frame's delay in seconds, or what is said of the whole file. */
+static struct cf_dict *gif_properties(const struct cg_gif *g, const struct cg_gif_frame *f) {
+    const double unclamped = f ? f->delay / 100.0 : 0, delay = unclamped < 0.1 ? 0.1 : unclamped;
+    const void *keys[2], *vals[2];
+    if (f) {
+        keys[0] = d_kCGImagePropertyGIFDelayTime;
+        keys[1] = d_kCGImagePropertyGIFUnclampedDelayTime;
+        vals[0] = d_CFNumberCreate(NULL, 13 /* double */, &delay);
+        vals[1] = d_CFNumberCreate(NULL, 13, &unclamped);
+    } else {
+        keys[0] = d_kCGImagePropertyGIFLoopCount;
+        keys[1] = d_kCGImagePropertyGIFHasGlobalColorMap;
+        vals[0] = d_CFNumberCreate(NULL, 3, &g->loops);
+        vals[1] = d_CFRetain(g->global_map ? d_kCFBooleanTrue : d_kCFBooleanFalse);
+    }
+    struct cf_dict *d = d_CFDictionaryCreate(NULL, keys, vals, 2, &d_kCFTypeDictionaryKeyCallBacks, &d_kCFTypeDictionaryValueCallBacks);
+    for (int i = 0; i < 2; i++) d_CFRelease(vals[i]);
+    return d;
+}
 static struct cf_dict *properties(struct cg_image_source *s, size_t at) {
-    struct cg_image *img = decoded(s, at);
-    if (!img) return NULL;
-    int w = (int)img->width, h = (int)img->height, depth = 8;
+    if (!has_image(s, at)) return NULL;
+    const struct cg_image *img = s->gif ? NULL : decoded(s, at);
+    int w = (int)(img ? img->width : s->gif->width), h = (int)(img ? img->height : s->gif->height), depth = 8;
     double across = dpi_of(s, at, false), down = dpi_of(s, at, true);
-    const void *keys[] = {d_kCGImagePropertyColorModel, d_kCGImagePropertyPixelWidth, d_kCGImagePropertyPixelHeight,
-                          d_kCGImagePropertyDepth, d_kCGImagePropertyDPIWidth, d_kCGImagePropertyDPIHeight};
-    const void *vals[] = {d_kCGImagePropertyColorModelRGB, d_CFNumberCreate(NULL, 3, &w), d_CFNumberCreate(NULL, 3, &h),
+    const void *keys[7] = {d_kCGImagePropertyColorModel, d_kCGImagePropertyPixelWidth, d_kCGImagePropertyPixelHeight,
+                           d_kCGImagePropertyDepth, d_kCGImagePropertyDPIWidth, d_kCGImagePropertyDPIHeight};
+    const void *vals[7] = {d_kCGImagePropertyColorModelRGB, d_CFNumberCreate(NULL, 3, &w), d_CFNumberCreate(NULL, 3, &h),
                           d_CFNumberCreate(NULL, 3, &depth), d_CFNumberCreate(NULL, 13 /* double */, &across),
                           d_CFNumberCreate(NULL, 13, &down)};
-    struct cf_dict *d = d_CFDictionaryCreate(NULL, keys, vals, across > 0 && down > 0 ? 6 : 4, &d_kCFTypeDictionaryKeyCallBacks,
+    struct cf_dict *own = s->gif ? gif_properties(s->gif, &s->gif->frames[at]) : NULL; /* the format's */
+    const int compression = cg_tiff_compression(s->bytes, s->length, at);
+    if (compression) {
+        const void *number = d_CFNumberCreate(NULL, 3, &compression);
+        own = d_CFDictionaryCreate(NULL, (const void *[]){d_kCGImagePropertyTIFFCompression}, &number, 1, &d_kCFTypeDictionaryKeyCallBacks,
+                                   &d_kCFTypeDictionaryValueCallBacks);
+        d_CFRelease(number);
+    }
+    int count = across > 0 && down > 0 ? 6 : 4;
+    const void *resolution[] = {vals[4], vals[5]};
+    if (own) {
+        keys[count] = s->gif ? d_kCGImagePropertyGIFDictionary : d_kCGImagePropertyTIFFDictionary;
+        vals[count++] = own;
+    }
+    struct cf_dict *d = d_CFDictionaryCreate(NULL, keys, vals, count, &d_kCFTypeDictionaryKeyCallBacks,
                                              &d_kCFTypeDictionaryValueCallBacks);
-    for (int i = 1; i < 6; i++) d_CFRelease(vals[i]);
+    for (int i = 1; i < 4; i++) d_CFRelease(vals[i]);
+    for (int i = 0; i < 2; i++) d_CFRelease(resolution[i]);
+    if (own) d_CFRelease(own);
     return d;
 }
 static struct cf_dict *d_CGImageSourceCopyPropertiesAtIndex(struct cg_image_source *s, size_t i, const void *options) {
@@ -255,7 +311,10 @@ static struct cf_dict *d_CGImageSourceCopyPropertiesAtIndex(struct cg_image_sour
 }
 DX_FN(CGImageSourceCopyPropertiesAtIndex);
 static struct cf_dict *d_CGImageSourceCopyProperties(struct cg_image_source *s, const void *options) {
-    return d_CFDictionaryCreate(NULL, NULL, NULL, 0, &d_kCFTypeDictionaryKeyCallBacks, &d_kCFTypeDictionaryValueCallBacks);
+    const void *key = d_kCGImagePropertyGIFDictionary, *gif = s && s->gif ? gif_properties(s->gif, NULL) : NULL;
+    struct cf_dict *d = d_CFDictionaryCreate(NULL, &key, &gif, gif ? 1 : 0, &d_kCFTypeDictionaryKeyCallBacks, &d_kCFTypeDictionaryValueCallBacks);
+    if (gif) d_CFRelease(gif);
+    return d;
 }
 DX_FN(CGImageSourceCopyProperties);
 

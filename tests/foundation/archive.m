@@ -38,7 +38,8 @@ int main(void) {
         NSError *err = nil;
         NSData *d = [NSKeyedArchiver archivedDataWithRootObject:root requiringSecureCoding:YES error:&err];
         CHECK(d.length > 0 && !err);
-        NSDictionary *back = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSDictionary class] fromData:d error:&err];
+        NSDictionary *back = [NSKeyedUnarchiver unarchivedObjectOfClasses:[NSSet setWithObjects:[NSDictionary class], [NSURL class], nil]
+                                                                 fromData:d error:&err];
         CHECK([back[@"name"] isEqual:@"bitten"] && [back[@"n"] isEqual:@42]);
         CHECK([back[@"list"] count] == 3 && [back[@"list"][2] isEqual:when]);
         CHECK([[back[@"url"] absoluteString] isEqual:@"https://example.com/a"]);

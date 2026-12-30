@@ -57,27 +57,57 @@ static NSString *unit_name(int u, long v, NSDateComponentsFormatterUnitsStyle st
     if ((self = [super init])) _zeroFormattingBehavior = NSDateComponentsFormatterZeroFormattingBehaviorDefault;
     return self;
 }
+/* Which units there are: `use` their places in kUnitFlags. */
+- (int)_units:(int[7])use {
+    int count = 0;
+    for (int u = 0; u < 7; u++)
+        if (!_allowedUnits || (_allowedUnits & kUnitFlags[u]) || (u == 2 && (_allowedUnits & NSCalendarUnitWeekOfYear))) use[count++] = u;
+    return count;
+}
+/* A stretch of time counts from the reference date, 1 January 2001 unless set. */
 - (NSString *)stringFromTimeInterval:(NSTimeInterval)ti {
     if (isnan(ti) || isinf(ti)) return nil;
-    NSCalendarUnit allowed = _allowedUnits;
-    if (!allowed)
-        allowed = NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitWeekOfMonth | NSCalendarUnitDay |
-                  NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond;
-    int use[7], nuse = 0;
-    for (int u = 0; u < 7; u++)
-        if (allowed & kUnitFlags[u]) use[nuse++] = u;
+    NSCalendar *calendar = [_calendar copy] ?: [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+    if (!_referenceDate) calendar.timeZone = [NSTimeZone timeZoneWithName:@"GMT"];
+    NSDate *start = _referenceDate ?: [NSDate dateWithTimeIntervalSinceReferenceDate:0];
+    return [self _from:start to:[start dateByAddingTimeInterval:ti] calendar:calendar];
+}
+- (NSString *)stringFromDate:(NSDate *)start toDate:(NSDate *)end {
+    return start && end ? [self _from:start to:end calendar:_calendar ?: NSCalendar.currentCalendar] : nil;
+}
+- (NSString *)stringFromDateComponents:(NSDateComponents *)components {
+    NSCalendar *calendar = components.calendar ?: _calendar ?: NSCalendar.currentCalendar;
+    NSDate *start = _referenceDate ?: [NSDate dateWithTimeIntervalSinceReferenceDate:0];
+    NSDate *end = [calendar dateByAddingComponents:components toDate:start options:0];
+    return end ? [self _from:start to:end calendar:calendar] : nil;
+}
++ (NSString *)localizedStringFromDateComponents:(NSDateComponents *)components unitsStyle:(NSDateComponentsFormatterUnitsStyle)style {
+    NSDateComponentsFormatter *f = [self new];
+    f.unitsStyle = style;
+    return [f stringFromDateComponents:components];
+}
+- (NSString *)_from:(NSDate *)start to:(NSDate *)end calendar:(NSCalendar *)calendar {
+    int use[7], nuse = [self _units:use];
     if (!nuse) return nil;
+    NSTimeInterval ti = [end timeIntervalSinceDate:start];
     BOOL neg = ti < 0;
-    double rest = fabs(ti);
-    /* round to the smallest allowed unit */
+    /* round to the smallest allowed unit, if all of them are as long */
     double smallest = kUnitSeconds[use[nuse - 1]];
-    rest = round(rest / smallest) * smallest;
+    if (use[nuse - 1] >= 2) end = [start dateByAddingTimeInterval:round(ti / smallest) * smallest];
+    NSCalendarUnit units = 0;
+    for (int i = 0; i < nuse; i++) units |= kUnitFlags[use[i]];
+    NSDateComponents *between = [calendar components:units fromDate:start toDate:end options:0];
     long values[7] = {0};
-    for (int i = 0; i < nuse; i++) {
-        double us = kUnitSeconds[use[i]];
-        values[i] = (long)floor(rest / us + 1e-9);
-        rest -= (double)values[i] * us;
-    }
+    for (int i = 0; i < nuse; i++) values[i] = labs((long)[between valueForComponent:kUnitFlags[use[i]]]);
+    if (_collapsesLargestUnit) /* "70 minutes" for an hour and ten */
+        for (int i = 0; i + 1 < nuse; i++) {
+            if (!values[i]) continue;
+            if (values[i] == 1 && values[i + 1]) {
+                values[i + 1] += lround(kUnitSeconds[use[i]] / kUnitSeconds[use[i + 1]]);
+                values[i] = 0;
+            }
+            break;
+        }
     NSDateComponentsFormatterUnitsStyle style = _unitsStyle;
     NSDateComponentsFormatterZeroFormattingBehavior z = _zeroFormattingBehavior;
     BOOL positional = style == NSDateComponentsFormatterUnitsStylePositional;
@@ -153,11 +183,9 @@ static NSString *unit_name(int u, long v, NSDateComponentsFormatterUnitsStyle st
     if (_includesTimeRemainingPhrase) [out appendString:@" remaining"];
     return out;
 }
-- (NSString *)stringFromDate:(NSDate *)start toDate:(NSDate *)end {
-    return [self stringFromTimeInterval:[end timeIntervalSinceDate:start]];
-}
 - (NSString *)stringForObjectValue:(id)obj {
     if ([obj isKindOfClass:[NSNumber class]]) return [self stringFromTimeInterval:[obj doubleValue]];
+    if ([obj isKindOfClass:[NSDateComponents class]]) return [self stringFromDateComponents:obj];
     return nil;
 }
 + (NSString *)localizedStringFromTimeInterval:(NSTimeInterval)ti unitsStyle:(NSDateComponentsFormatterUnitsStyle)style {
@@ -168,6 +196,9 @@ static NSString *unit_name(int u, long v, NSDateComponentsFormatterUnitsStyle st
 - (id)copyWithZone:(NSZone *)zone {
     NSDateComponentsFormatter *f = [[self class] new];
     f.unitsStyle = _unitsStyle;
+    f.calendar = _calendar;
+    f.referenceDate = _referenceDate;
+    f.formattingContext = _formattingContext;
     f.allowedUnits = _allowedUnits;
     f.zeroFormattingBehavior = _zeroFormattingBehavior;
     f.maximumUnitCount = _maximumUnitCount;
@@ -237,6 +268,19 @@ static NSString *unit_name(int u, long v, NSDateComponentsFormatterUnitsStyle st
     long v = (long)(a / kUnitSeconds[u]);
     return [self _phrase:ti < 0 ? -v : v unit:u];
 }
+/* By the largest unit that is not zero. */
+- (NSString *)localizedStringFromDateComponents:(NSDateComponents *)components {
+    int unit = 6;
+    long value = 0;
+    for (int u = 6; u >= 0; u--) {
+        NSInteger v = [components valueForComponent:kUnitFlags[u]];
+        if (u == 2 && v == NSDateComponentUndefined) v = components.weekOfYear;
+        if (v == NSDateComponentUndefined || (!v && value)) continue;
+        unit = u;
+        value = (long)v;
+    }
+    return [self _phrase:value unit:unit];
+}
 - (NSString *)localizedStringForDate:(NSDate *)date relativeToDate:(NSDate *)ref {
     NSTimeInterval ti = [date timeIntervalSinceDate:ref];
     if (fabs(ti) >= 86400 && fabs(ti) < 7 * 86400) {
@@ -258,6 +302,9 @@ static NSString *unit_name(int u, long v, NSDateComponentsFormatterUnitsStyle st
     NSRelativeDateTimeFormatter *f = [[self class] new];
     f.dateTimeStyle = _dateTimeStyle;
     f.unitsStyle = _unitsStyle;
+    f.formattingContext = _formattingContext;
+    if (_calendar) f.calendar = _calendar;
+    if (_locale) f.locale = _locale;
     return f;
 }
 @end

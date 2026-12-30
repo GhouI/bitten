@@ -54,17 +54,11 @@ extension IndexPath: ReferenceConvertible {}
 
 extension CharacterSet: _ObjectiveCBridgeable {
   public typealias ReferenceType = NSCharacterSet
-  internal init(_reference ns: NSCharacterSet) {
-    var ranges = CharacterSet._fromNS(ns)._ranges
-    // NSCharacterSet holds either all or none of what follows the first plane.
-    if ns.longCharacterIsMember(0x10000) { ranges.append(0x10000...0x10FFFF) }
-    self.init(_ranges: CharacterSet._normalize(ranges))
-  }
+  internal init(_reference ns: NSCharacterSet) { self = CharacterSet._fromNS(ns) }
   public func _bridgeToObjectiveC() -> NSCharacterSet {
-    let beyond = _containsValue(0x10000), out = NSMutableCharacterSet()
-    for r in beyond ? inverted._ranges : _ranges { out.addCharacters(in: NSRange(location: Int(r.lowerBound), length: Int(r.upperBound - r.lowerBound) + 1)) }
-    if beyond { out.invert() }
-    return out
+    let out = NSMutableCharacterSet()
+    for r in _ranges { out.addCharacters(in: NSRange(location: Int(r.lowerBound), length: Int(r.upperBound - r.lowerBound) + 1)) }
+    return out.copy() as! NSCharacterSet
   }
   public static func _forceBridgeFromObjectiveC(_ x: NSCharacterSet, result: inout CharacterSet?) { result = CharacterSet(_reference: x) }
   @discardableResult
@@ -119,6 +113,11 @@ extension NSCoder {
   where DecodedObjectType: NSObject, DecodedObjectType: NSCoding {
     let object: Any? = decodeObject(of: cls as AnyClass, forKey: key)
     return object as? DecodedObjectType
+  }
+
+  public func decodeObject(of classes: [AnyClass]?, forKey key: String) -> Any? {
+    let list: Set<AnyHashable>? = classes.map { NSSet(array: $0) as! Set<AnyHashable> }
+    return decodeObject(ofClasses: list, forKey: key)
   }
 }
 

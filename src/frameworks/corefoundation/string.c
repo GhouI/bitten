@@ -91,7 +91,8 @@ static struct cf_string *string_new(const void *allocator, const char *bytes, si
 
 /* The encodings the host's iconv converts: CFString's number, iconv's name,
  * the display name, the Windows code page, and the most bytes a UTF-16
- * unit takes. */
+ * unit takes. Two that it does not know are converted here (own_*). */
+enum { CF_NEXTSTEP = 0xb01, CF_NONLOSSY_ASCII = 0xbff };
 static const struct { CFStringEncoding encoding; const char *iconv, *name; uint16_t codepage; uint8_t width; } encodings[] = {
     {CF_UTF8, "UTF-8", "Unicode (UTF-8)", 65001, 3},
     {CF_UTF16, "UTF-16LE", "Unicode (UTF-16)", 1200, 2},
@@ -149,7 +150,86 @@ static const struct { CFStringEncoding encoding; const char *iconv, *name; uint1
     {0xa08, "KOI8-U", "Ukrainian (KOI8-U)", 21866, 1},
     {0x7, "MAC-CYRILLIC", "Cyrillic (Mac OS)", 10007, 1},
     {0x1d, "MAC-CENTRALEUROPE", "Central European (Mac OS)", 10029, 1},
+    {CF_NEXTSTEP, "", "Western (NextStep)", 0, 1},
+    {CF_NONLOSSY_ASCII, "", "Non-lossy ASCII", 0, 6},
 };
+/* Every encoding above, for CFStringGetListOfAvailableEncodings. */
+static const CFStringEncoding *d_CFStringGetListOfAvailableEncodings(void) {
+    enum { COUNT = sizeof encodings / sizeof *encodings };
+    static CFStringEncoding list[COUNT + 1];
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    for (size_t i = 0; i < COUNT; i++) list[i] = encodings[i].encoding;
+    list[COUNT] = 0xffffffff; /* kCFStringEncodingInvalidId */
+    pthread_mutex_unlock(&lock);
+    return list;
+}
+DX_FN(CFStringGetListOfAvailableEncodings);
+
+/* NeXTSTEP's Latin set from 0x80 up; its last two bytes stand for nothing. */
+static const uint16_t nextstep[126] = {
+    0xa0, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc7, 0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce, 0xcf,
+    0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xb5, 0xd7, 0xf7,
+    0xa9, 0xa1, 0xa2, 0xa3, 0x2044, 0xa5, 0x192, 0xa7, 0xa4, 0x2019, 0x201c, 0xab, 0x2039, 0x203a, 0xfb01, 0xfb02,
+    0xae, 0x2013, 0x2020, 0x2021, 0xb7, 0xa6, 0xb6, 0x2022, 0x201a, 0x201e, 0x201d, 0xbb, 0x2026, 0x2030, 0xac, 0xbf,
+    0xb9, 0x2cb, 0xb4, 0x2c6, 0x2dc, 0xaf, 0x2d8, 0x2d9, 0xa8, 0xb2, 0x2da, 0xb8, 0xb3, 0x2dd, 0x2db, 0x2c7,
+    0x2014, 0xb1, 0xbc, 0xbd, 0xbe, 0xe0, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe7, 0xe8, 0xe9, 0xea, 0xeb,
+    0xec, 0xc6, 0xed, 0xaa, 0xee, 0xef, 0xf0, 0xf1, 0x141, 0xd8, 0x152, 0xba, 0xf2, 0xf3, 0xf4, 0xf5,
+    0xf6, 0xe6, 0xf9, 0xfa, 0xfb, 0x131, 0xfc, 0xfd, 0x142, 0xf8, 0x153, 0xdf, 0xfe, 0xff,
+};
+static Boolean own_codec(CFStringEncoding encoding) { return encoding == CF_NEXTSTEP || encoding == CF_NONLOSSY_ASCII; }
+/* One code point's bytes, at most 12 of them; 0 when it has none. Non-lossy
+ * ASCII writes a backslash twice, Latin-1 in octal ("\\351") and other
+ * UTF-16 units in hexadecimal ("\\u4e2d"). */
+static size_t own_encode(CFStringEncoding encoding, uint32_t c, char out[16]) {
+    if (encoding == CF_NEXTSTEP) {
+        out[0] = (char)c;
+        if (c < 0x80) return 1;
+        for (size_t i = 0; i < sizeof nextstep / sizeof *nextstep; i++)
+            if (nextstep[i] == c) { out[0] = (char)(0x80 + i); return 1; }
+        return 0;
+    }
+    if (c == '\\') return (size_t)snprintf(out, 16, "\\\\");
+    if (c < 0x80) { out[0] = (char)c; return 1; }
+    if (c < 0x100) return (size_t)snprintf(out, 16, "\\%03o", c);
+    if (c < 0x10000) return (size_t)snprintf(out, 16, "\\u%04x", c);
+    c -= 0x10000;
+    return (size_t)snprintf(out, 16, "\\u%04x\\u%04x", 0xd800 + (c >> 10), 0xdc00 + (c & 0x3ff));
+}
+static int digits_at(const uint8_t *p, const uint8_t *end, int count, int base) {
+    int value = 0;
+    if (end - p < count) return -1;
+    for (int i = 0; i < count; i++) {
+        int d = p[i] >= '0' && p[i] <= '9' ? p[i] - '0' : (p[i] | 32) >= 'a' && (p[i] | 32) <= 'f' ? (p[i] | 32) - 'a' + 10 : 99;
+        if (d >= base) return -1;
+        value = value * base + d;
+    }
+    return value;
+}
+static struct cf_string *own_decode(const void *allocator, CFStringEncoding encoding, const uint8_t *p, CFIndex n) {
+    const uint8_t *end = p + n;
+    uint16_t *units = malloc((size_t)n * sizeof *units + 1);
+    CFIndex count = 0;
+    if (!units) return NULL;
+    while (p < end) {
+        int c = *p++, v;
+        if (encoding == CF_NEXTSTEP) {
+            if (c >= 0x80 + (int)(sizeof nextstep / sizeof *nextstep)) { free(units); return NULL; }
+            c = c < 0x80 ? c : nextstep[c - 0x80];
+        } else if (c >= 0x80) {
+            free(units);
+            return NULL;
+        } else if (c == '\\' && p < end) {
+            if (*p == '\\') p++;
+            else if (*p == 'u' && (v = digits_at(p + 1, end, 4, 16)) >= 0) { c = v; p += 5; }
+            else if ((v = digits_at(p, end, 3, 8)) >= 0 && v < 256) { c = v; p += 3; }
+        }
+        units[count++] = (uint16_t)c;
+    }
+    struct cf_string *s = d_CFStringCreateWithCharacters(allocator, units, count);
+    free(units);
+    return s;
+}
 static int encoding_index(CFStringEncoding encoding) {
     for (size_t i = 0; i < sizeof encodings / sizeof *encodings; i++)
         if (encodings[i].encoding == encoding) return (int)i;
@@ -188,6 +268,7 @@ struct cf_string *d_CFStringCreateWithBytes(const void *allocator, const uint8_t
     const char *from = encoding_name(encoding);
     if (!from || length < 0 || (length && !bytes)) return NULL;
     if (!length) return string_new(allocator, "", 0);
+    if (own_codec(encoding)) return own_decode(allocator, encoding, bytes, length);
     if (encoding == CF_UTF8) {
         if (external && length >= 3 && !memcmp(bytes, "\xef\xbb\xbf", 3)) {
             bytes += 3;
@@ -332,6 +413,19 @@ static Boolean encode(const struct cf_string *s, CFStringEncoding encoding, Bool
         *size = s->size;
         return 1;
     }
+    if (own_codec(encoding)) {
+        for (const char *p = s->bytes, *end = p + s->size; p < end;) {
+            char one[16];
+            size_t n = own_encode(encoding, utf8_next(&p, end), one);
+            if (!n && loss) { one[0] = (char)loss; n = 1; }
+            if (!n || n > remaining) return 0;
+            memcpy(out, one, n);
+            out += n;
+            remaining -= n;
+        }
+        *size -= remaining;
+        return 1;
+    }
     iconv_t cd = iconv_open(to, "UTF-8");
     if (cd == (iconv_t)-1) return 0;
     char *in = s->bytes;
@@ -384,7 +478,8 @@ CFIndex d_CFStringGetBytes(const struct cf_string *s, CFRange range,
     }
 
     iconv_t cd = (iconv_t)-1;
-    if (!utf16 && encoding != CF_UTF8) {
+    Boolean own = own_codec(encoding);
+    if (!utf16 && encoding != CF_UTF8 && !own) {
         cd = iconv_open(to, "UTF-8");
         if (cd == (iconv_t)-1) return 0;
     }
@@ -428,10 +523,12 @@ CFIndex d_CFStringGetBytes(const struct cf_string *s, CFRange range,
             converted += units;
             continue;
         }
-        char encoded[8];
+        char encoded[16];
         size_t left = (size_t)(p - start), available = sizeof encoded;
         char *in = (char *)start, *out = encoded;
-        if (!first && last == units && iconv(cd, &in, &left, &out, &available) != (size_t)-1) {
+        Boolean whole = !first && last == units;
+        if (whole && own) out += own_encode(encoding, cp, encoded);
+        if (whole && (own ? out > encoded : iconv(cd, &in, &left, &out, &available) != (size_t)-1)) {
             CFIndex bytes = out - encoded;
             if (bytes > max_bytes - used) break;
             if (buffer) memcpy(buffer + used, encoded, (size_t)bytes);
@@ -448,7 +545,16 @@ CFIndex d_CFStringGetBytes(const struct cf_string *s, CFRange range,
             if (first < last) break;
         }
     }
-    if (cd != (iconv_t)-1) iconv_close(cd);
+    if (cd != (iconv_t)-1) {
+        /* back to the initial shift state */
+        char reset[16], *out = reset;
+        size_t available = sizeof reset;
+        if (iconv(cd, NULL, NULL, &out, &available) != (size_t)-1 && out - reset <= max_bytes - used) {
+            if (buffer) memcpy(buffer + used, reset, (size_t)(out - reset));
+            used += out - reset;
+        }
+        iconv_close(cd);
+    }
     if (used_bytes) *used_bytes = used;
     return converted;
 }

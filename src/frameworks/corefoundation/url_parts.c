@@ -5,6 +5,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -313,7 +314,7 @@ static void remove_dots(char *path) {
     }
     *out = 0;
 }
-static struct cf_url *d_CFURLCopyAbsoluteURL(const struct cf_url *url) {
+struct cf_url *d_CFURLCopyAbsoluteURL(const struct cf_url *url) {
     const struct cf_url *parent = url ? d_CFURLGetBaseURL(url) : NULL;
     if (!parent) return url ? (struct cf_url *)d_CFRetain(url) : NULL;
     struct cf_url *base = d_CFURLCopyAbsoluteURL(parent), *r = NULL;
@@ -411,7 +412,7 @@ static struct cf_url *d_CFURLCreateFromFileSystemRepresentationRelativeToBase(co
     return r;
 }
 DX_FN(CFURLCreateFromFileSystemRepresentationRelativeToBase);
-static struct cf_url *d_CFURLCreateWithFileSystemPathRelativeToBase(const void *allocator, const struct cf_string *path,
+struct cf_url *d_CFURLCreateWithFileSystemPathRelativeToBase(const void *allocator, const struct cf_string *path,
                                                     CFIndex style, Boolean dir, const struct cf_url *base) {
     const char *s = d_CFStringGetCStringPtr(path, CF_UTF8);
     if (style || !s) return NULL;
@@ -487,3 +488,55 @@ static Boolean d_CFURLDestroyResource(const struct cf_url *url, int32_t *error) 
     return !code;
 }
 DX_FN(CFURLDestroyResource);
+
+/* ---- where a part is in the bytes ---- */
+
+enum { SCHEME, USER, PASSWORD, HOST, PORT, PATH, QUERY, FRAGMENT, PIECES };
+struct piece { CFIndex from, to; bool here; };
+static struct piece piece_of(const char *s, struct span p) {
+    return p.at ? (struct piece){p.at - s, p.at - s + (CFIndex)p.n, 1} : (struct piece){0};
+}
+/* The part alone, and with what separates it from its neighbours: "http" and
+ * "http://". One that is absent has the place it would go. */
+static CFRange d_CFURLGetByteRangeForComponent(const struct cf_url *url, CFIndex component, CFRange *with_separators) {
+    /* From kCFURLComponentScheme, 1: the first and last piece of each. */
+    static const uint8_t pieces[][2] = {{SCHEME, SCHEME}, {USER, PORT}, {PATH, PATH}, {QUERY, FRAGMENT}, {USER, USER}, {PASSWORD, PASSWORD},
+                                        {USER, PASSWORD}, {HOST, HOST}, {PORT, PORT}, {PIECES, PIECES}, {QUERY, QUERY}, {FRAGMENT, FRAGMENT}};
+    enum { PARAMETERS = 10, RESOURCE_SPECIFIER = 4, LAST = 12 };
+    CFRange none = {-1, 0};
+    const char *s = text_of(url);
+    if (with_separators) *with_separators = none;
+    if (!s || component < 1 || component > LAST) return none;
+    struct parts p = split(s);
+    CFIndex n = (CFIndex)strlen(s);
+    struct piece all[PIECES] = {[SCHEME] = piece_of(s, p.scheme)};
+    bool whole = !decomposable(&p); /* "mailto:me": all after the scheme is one piece */
+    if (whole) {
+        all[QUERY] = (struct piece){all[SCHEME].to + 1, n, component == RESOURCE_SPECIFIER || component == 1};
+    } else {
+        if (p.host.at && p.host.at > s && p.host.at[-1] == '[') { p.host.at--; p.host.n += 2; }
+        if (!p.host.n) p.host.at = NULL;
+        const struct span rest[] = {p.user, p.password, p.host, p.port, p.path, p.query, p.fragment};
+        for (int i = USER; i < PIECES; i++) all[i] = piece_of(s, rest[i - USER]);
+    }
+    int lo = component == PARAMETERS ? QUERY : pieces[component - 1][0], hi = component == PARAMETERS ? QUERY - 1 : pieces[component - 1][1];
+    int first = lo, last = hi, before = lo - 1, after = hi + 1;
+    while (first <= hi && !all[first].here) first++;
+    while (last >= lo && !all[last].here) last--;
+    while (before >= 0 && !all[before].here) before--;
+    while (after < PIECES && !all[after].here) after++;
+    if (first > last) {
+        /* Within "user:password@host:port" it follows what is there, or comes first. */
+        bool leads = lo >= USER && lo <= PORT && before < USER;
+        CFIndex at = leads && after < PIECES ? all[after].from : before >= 0 ? all[before].to : 0;
+        if (with_separators) *with_separators = (CFRange){whole && lo ? n : at, 0};
+        return none;
+    }
+    CFIndex from = all[first].from, to = all[last].to;
+    if (with_separators) {
+        CFIndex start = before >= 0 ? all[before].to : from, end = after < PIECES ? all[after].from : to;
+        *with_separators = (CFRange){start, end - start};
+    }
+    return (CFRange){from, to - from};
+}
+DX_FN(CFURLGetByteRangeForComponent);

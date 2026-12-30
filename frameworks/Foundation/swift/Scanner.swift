@@ -64,12 +64,10 @@ extension Scanner {
   }
   /// The UTF-16 offset after the characters to be skipped.
   internal func _skippedOffset() -> Int {
-    let u = Array(string.utf16)
-    var i = scanLocation
-    if let skip = charactersToBeSkipped {
-      while i < u.count && skip.characterIsMember(u[i]) { i += 1 }
-    }
-    return i
+    let s = string as NSString
+    guard let skip = charactersToBeSkipped, scanLocation < s.length else { return scanLocation }
+    let kept = s.rangeOfCharacter(from: skip.inverted, options: [], range: NSRange(location: scanLocation, length: s.length - scanLocation))
+    return kept.location == NSNotFound ? s.length : kept.location
   }
   /// Scalars from the current position (after skipping) while `keep` says
   /// so; nil when there are none.

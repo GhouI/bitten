@@ -162,8 +162,13 @@ NS_SWIFT_NAME(HTTPURLResponse)
 NS_SWIFT_NAME(CachedURLResponse)
 @interface NSCachedURLResponse : NSObject
 - (instancetype)initWithResponse:(NSURLResponse *)response data:(NSData *)data;
+/* storagePolicy is an NSURLCacheStoragePolicy (NSURLProtocol.h). */
+- (instancetype)initWithResponse:(NSURLResponse *)response data:(NSData *)data userInfo:(nullable NSDictionary *)userInfo
+                   storagePolicy:(NSUInteger)storagePolicy;
 @property (readonly, copy) NSURLResponse *response;
 @property (readonly, copy) NSData *data;
+@property (nullable, readonly, copy) NSDictionary *userInfo;
+@property (readonly) NSUInteger storagePolicy;
 @end
 
 NS_SWIFT_NAME(URLCache)
@@ -238,7 +243,8 @@ NS_SWIFT_NAME(URLCredential)
 @property (readonly) NSURLCredentialPersistence persistence;
 @end
 
-extern NSString *const NSURLProtectionSpaceHTTP, *const NSURLProtectionSpaceHTTPS;
+extern NSString *const NSURLProtectionSpaceHTTP, *const NSURLProtectionSpaceHTTPS, *const NSURLProtectionSpaceFTP,
+    *const NSURLProtectionSpaceHTTPProxy, *const NSURLProtectionSpaceHTTPSProxy, *const NSURLProtectionSpaceFTPProxy, *const NSURLProtectionSpaceSOCKSProxy;
 extern NSString *const NSURLAuthenticationMethodDefault, *const NSURLAuthenticationMethodHTTPBasic,
     *const NSURLAuthenticationMethodHTTPDigest, *const NSURLAuthenticationMethodServerTrust,
     *const NSURLAuthenticationMethodClientCertificate, *const NSURLAuthenticationMethodHTMLForm,

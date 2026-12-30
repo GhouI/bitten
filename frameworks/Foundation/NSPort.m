@@ -142,7 +142,9 @@ static NSMapTable<NSString *, NSPort *> *ports; /* "number@address" -> the one o
 static NSString *port_key(uint64_t number, NSString *address) {
     return [NSString stringWithFormat:@"%llx@%@", (unsigned long long)number, address ?: @""];
 }
-+ (NSPort *)port { return [[self alloc] init]; }
++ (NSPort *)port { return [NSMachPort port]; }
+- (void)_bn_watchIn:(NSRunLoop *)loop {}
+- (void)_bn_leave:(NSRunLoop *)loop {}
 + (NSPort *)_bn_portWithNumber:(uint64_t)number address:(NSString *)address {
     if (own_address && [address isEqualToString:own_address]) address = nil;
     pthread_mutex_lock(&ports_lock);
@@ -213,8 +215,10 @@ static const char loop_ports_key;
         }
         if ([kept indexOfObjectIdenticalTo:port] == NSNotFound) [kept addObject:port];
     }
+    [port _bn_watchIn:self];
 }
 - (void)removePort:(NSPort *)port forMode:(NSRunLoopMode)mode {
+    [port _bn_leave:self];
     @synchronized(self) { [objc_getAssociatedObject(self, &loop_ports_key) removeObjectIdenticalTo:port]; }
 }
 @end

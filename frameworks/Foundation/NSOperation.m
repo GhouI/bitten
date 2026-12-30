@@ -245,6 +245,16 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
     dispatch_group_t _all;
     NSQualityOfService _qos;
     __weak NSOperation *_lastBarrier;
+    NSProgress *_progress;
+}
+/* Counts the operations that finish, once the program has said how many
+ * there will be. */
+- (NSProgress *)progress {
+    pthread_mutex_lock(&_mutex);
+    if (!_progress) _progress = [NSProgress discreteProgressWithTotalUnitCount:0];
+    NSProgress *p = _progress;
+    pthread_mutex_unlock(&_mutex);
+    return p;
 }
 
 + (NSOperationQueue *)mainQueue {
@@ -301,6 +311,7 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
     [_ops removeObject:op];
     [_started removeObject:key];
     _running--;
+    if (_progress.totalUnitCount > 0) _progress.completedUnitCount++;
     pthread_mutex_unlock(&_mutex);
     dispatch_group_leave(_all);
     [self _bn_schedule];
@@ -453,5 +464,74 @@ static void make_key(void) { pthread_key_create(&current_queue_key, NULL); }
     pthread_mutex_lock(&_mutex);
     _underlying = q;
     pthread_mutex_unlock(&_mutex);
+}
+@end
+
+/* ---- a message as an operation ---- */
+
+NSExceptionName const NSInvocationOperationVoidResultException = @"NSInvocationOperationVoidResultException";
+NSExceptionName const NSInvocationOperationCancelledException = @"NSInvocationOperationCancelledException";
+@implementation NSInvocationOperation {
+    NSInvocation *_invocation;
+    NSException *_raised;
+    BOOL _ran;
+}
+- (instancetype)initWithInvocation:(NSInvocation *)invocation {
+    if (!invocation) BNRaise("NSInvalidArgumentException", "-[NSInvocationOperation initWithInvocation:]: invocation is nil");
+    if ((self = [super init])) {
+        _invocation = invocation;
+        [_invocation retainArguments];
+    }
+    return self;
+}
+- (instancetype)initWithTarget:(id)target selector:(SEL)selector object:(id)argument {
+    NSMethodSignature *signature = [target methodSignatureForSelector:selector];
+    if (!signature || signature.numberOfArguments > 3) return nil;
+    NSInvocation *call = [NSInvocation invocationWithMethodSignature:signature];
+    call.target = target;
+    call.selector = selector;
+    if (signature.numberOfArguments == 3) [call setArgument:&argument atIndex:2];
+    return [self initWithInvocation:call];
+}
+- (NSInvocation *)invocation { return _invocation; }
+- (void)main {
+    @try {
+        [_invocation invoke];
+        _ran = YES;
+    } @catch (NSException *e) {
+        _raised = e;
+    }
+}
+- (id)result {
+    if (_raised) @throw _raised;
+    if (self.isCancelled && !_ran) [NSException raise:NSInvocationOperationCancelledException format:@"-[NSInvocationOperation result]: it was cancelled"];
+    if (!_ran) return nil;
+    const char *type = _invocation.methodSignature.methodReturnType;
+    while (strchr("rnNoORV", *type) && *type) type++;
+    if (*type == 'v') [NSException raise:NSInvocationOperationVoidResultException format:@"-[NSInvocationOperation result]: the method returns nothing"];
+    if (*type == '@' || *type == '#') {
+        void *object = NULL;
+        [_invocation getReturnValue:&object];
+        return (__bridge id)object;
+    }
+    void *bytes = calloc(1, _invocation.methodSignature.methodReturnLength + 1);
+    [_invocation getReturnValue:bytes];
+    id value;
+    switch (*type) {
+    case 'c': value = @(*(char *)bytes); break;
+    case 'B': value = @(*(BOOL *)bytes); break;
+    case 'C': value = @(*(unsigned char *)bytes); break;
+    case 's': value = @(*(short *)bytes); break;
+    case 'S': value = @(*(unsigned short *)bytes); break;
+    case 'i': value = @(*(int *)bytes); break;
+    case 'I': value = @(*(unsigned *)bytes); break;
+    case 'l': case 'q': value = @(*(long long *)bytes); break;
+    case 'L': case 'Q': value = @(*(unsigned long long *)bytes); break;
+    case 'f': value = @(*(float *)bytes); break;
+    case 'd': value = @(*(double *)bytes); break;
+    default: value = [NSValue valueWithBytes:bytes objCType:type];
+    }
+    free(bytes);
+    return value;
 }
 @end

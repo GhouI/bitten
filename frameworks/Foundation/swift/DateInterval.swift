@@ -30,3 +30,20 @@ public struct DateInterval: Hashable, Comparable, Codable, Sendable {
     return a.start < b.start || (a.start == b.start && a.duration < b.duration)
   }
 }
+
+extension DateInterval: _ObjectiveCBridgeable {
+  public func _bridgeToObjectiveC() -> NSDateInterval { return NSDateInterval(start: start, duration: duration) }
+  public static func _forceBridgeFromObjectiveC(_ source: NSDateInterval, result: inout DateInterval?) {
+    result = DateInterval(start: source.startDate, duration: source.duration)
+  }
+  @discardableResult
+  public static func _conditionallyBridgeFromObjectiveC(_ source: NSDateInterval, result: inout DateInterval?) -> Bool {
+    _forceBridgeFromObjectiveC(source, result: &result)
+    return true
+  }
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSDateInterval?) -> DateInterval {
+    var r: DateInterval? = nil
+    if let s = source { _forceBridgeFromObjectiveC(s, result: &r) }
+    return r ?? DateInterval()
+  }
+}

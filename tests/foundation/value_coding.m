@@ -34,7 +34,7 @@ static id again(id object) {
     NSError *error = nil;
     NSData *data = [NSKeyedArchiver archivedDataWithRootObject:@[ object, @{@"key" : object}, object ] requiringSecureCoding:YES error:&error];
     CHECK(data && !error);
-    NSArray *back = [NSKeyedUnarchiver unarchivedObjectOfClasses:[NSSet setWithObject:[NSArray class]] fromData:data error:&error];
+    NSArray *back = [NSKeyedUnarchiver unarchivedObjectOfClasses:[NSSet setWithObjects:[NSArray class], [object classForCoder], nil] fromData:data error:&error];
     CHECK(back.count == 3 && [back[0] isEqual:back[2]] && [back[0] isEqual:back[1][@"key"]]);
     return back[0];
 }

@@ -6,6 +6,7 @@
  * /etc/localtime's target; lists are joined the en_US way ("a, b, and c"). */
 #import <Foundation/Foundation.h>
 #include <ctype.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <sys/fcntl.h>
 #include <math.h>
@@ -24,6 +25,7 @@ typedef struct { int32_t offset; uint8_t dst; uint8_t abbr; } TZType;
 /* Told when the system's zone changes: /etc/localtime, a link to the zone's
  * file, is then replaced. Watched once something waits for it. */
 NSNotificationName const NSSystemTimeZoneDidChangeNotification = @"NSSystemTimeZoneDidChangeNotification";
+static void _bn_day_may_differ(void);
 void _bn_watch_time_zone(void) {
     static dispatch_source_t watch;
     static dispatch_once_t once;
@@ -36,7 +38,58 @@ void _bn_watch_time_zone(void) {
             NSString *now = [NSTimeZone systemTimeZone].name;
             if ([now isEqualToString:zone]) return;
             zone = now;
+            _bn_day_may_differ();
             [[NSNotificationCenter defaultCenter] postNotificationName:NSSystemTimeZoneDidChangeNotification object:nil];
+        });
+        dispatch_resume(watch);
+    });
+}
+
+/* The next midnight is waited for by the wall clock, and looked for anew when
+ * the clock or the time zone changes. */
+NSNotificationName const NSCalendarDayChangedNotification = @"NSCalendarDayChangedNotification";
+NSNotificationName const NSSystemClockDidChangeNotification = @"NSSystemClockDidChangeNotification";
+int bn_clock_watch(void); /* sys.c */
+
+static void look_at_day(void) {
+    static dispatch_source_t midnight;
+    static NSDate *today;
+    static NSTimeZone *zone;
+    if (!midnight) {
+        midnight = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+        dispatch_source_set_event_handler(midnight, ^{ look_at_day(); });
+        dispatch_resume(midnight);
+    }
+    NSCalendar *calendar = NSCalendar.currentCalendar;
+    calendar.timeZone = NSTimeZone.defaultTimeZone;
+    NSDate *start = [calendar startOfDayForDate:[NSDate date]];
+    BOOL changed = today && [zone isEqual:calendar.timeZone] && ![today isEqualToDate:start];
+    today = start;
+    zone = calendar.timeZone;
+    NSDateComponents *day = [NSDateComponents new];
+    day.day = 1;
+    NSDate *next = [calendar dateByAddingComponents:day toDate:start options:0];
+    struct timespec at = {(time_t)ceil(next.timeIntervalSince1970), 0};
+    dispatch_source_set_timer(midnight, dispatch_walltime(&at, 0), DISPATCH_TIME_FOREVER, NSEC_PER_MSEC);
+    if (changed) [[NSNotificationCenter defaultCenter] postNotificationName:NSCalendarDayChangedNotification object:nil];
+}
+static BOOL watching_clock;
+static void _bn_day_may_differ(void) { if (watching_clock) look_at_day(); }
+void _bn_watch_clock(void) {
+    static dispatch_source_t watch;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        _bn_watch_time_zone();
+        watching_clock = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{ look_at_day(); });
+        int fd = bn_clock_watch();
+        if (fd < 0) return;
+        watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)fd, 0, dispatch_get_main_queue());
+        dispatch_source_set_event_handler(watch, ^{
+            uint64_t fired;
+            if (read(fd, &fired, sizeof fired) >= 0 || errno != ECANCELED) return;
+            [[NSNotificationCenter defaultCenter] postNotificationName:NSSystemClockDidChangeNotification object:nil];
+            look_at_day();
         });
         dispatch_resume(watch);
     });
@@ -323,7 +376,21 @@ static NSTimeZone *default_zone;
 
 @implementation NSFormatter
 - (NSString *)stringForObjectValue:(id)obj { return nil; }
+- (NSString *)editingStringForObjectValue:(id)obj { return [self stringForObjectValue:obj]; }
+- (NSAttributedString *)attributedStringForObjectValue:(id)obj withDefaultAttributes:(NSDictionary *)attributes { return nil; }
+- (BOOL)getObjectValue:(id *)obj forString:(NSString *)string errorDescription:(NSString **)error { return NO; }
+- (BOOL)isPartialStringValid:(NSString *)partial newEditingString:(NSString **)replacement errorDescription:(NSString **)error { return YES; }
+- (BOOL)isPartialStringValid:(NSString **)partial proposedSelectedRange:(NSRange *)selected originalString:(NSString *)original
+       originalSelectedRange:(NSRange)originalRange errorDescription:(NSString **)error {
+    __autoreleasing NSString *replacement = nil;
+    if ([self isPartialStringValid:*partial newEditingString:&replacement errorDescription:error]) return YES;
+    *partial = replacement;
+    if (replacement && selected) *selected = NSMakeRange(replacement.length, 0);
+    return NO;
+}
 - (id)copyWithZone:(NSZone *)zone { return self; }
+- (void)encodeWithCoder:(NSCoder *)coder {}
+- (instancetype)initWithCoder:(NSCoder *)coder { return [self init]; }
 @end
 
 @implementation NSISO8601DateFormatter {

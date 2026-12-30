@@ -1,7 +1,7 @@
 // Sorting with comparators: SortComparator, SortOrder, KeyPathComparator
 // and the sort(using:)/sorted(using:) entry points.
 
-public enum SortOrder: Hashable, Codable, Sendable {
+@frozen public enum SortOrder: Hashable, Codable, Sendable {
   case forward
   case reverse
 }

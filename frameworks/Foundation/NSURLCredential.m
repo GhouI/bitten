@@ -1,7 +1,9 @@
 /* Credentials, protection spaces and authentication challenges. */
 #import "FoundationInternal.h"
 
-NSString *const NSURLProtectionSpaceHTTP = @"http", *const NSURLProtectionSpaceHTTPS = @"https";
+NSString *const NSURLProtectionSpaceHTTP = @"http", *const NSURLProtectionSpaceHTTPS = @"https", *const NSURLProtectionSpaceFTP = @"ftp";
+NSString *const NSURLProtectionSpaceHTTPProxy = @"http", *const NSURLProtectionSpaceHTTPSProxy = @"https";
+NSString *const NSURLProtectionSpaceFTPProxy = @"ftp", *const NSURLProtectionSpaceSOCKSProxy = @"SOCKS";
 NSString *const NSURLAuthenticationMethodDefault = @"NSURLAuthenticationMethodDefault";
 NSString *const NSURLAuthenticationMethodHTTPBasic = @"NSURLAuthenticationMethodHTTPBasic";
 NSString *const NSURLAuthenticationMethodHTTPDigest = @"NSURLAuthenticationMethodHTTPDigest";

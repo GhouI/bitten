@@ -1,4 +1,5 @@
 #import "FoundationInternal.h"
+#include <ctype.h>
 
 static inline CFArrayRef CFA(NSArray *a) { return (__bridge CFArrayRef)a; }
 static inline CFMutableArrayRef CFMA(NSArray *a) { return (__bridge CFMutableArrayRef)a; }
@@ -70,6 +71,43 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
     }
     free(objects);
     return result;
+}
+
+void BNDescribeItem(NSMutableString *out, id item, id locale, NSUInteger level) {
+    if ([item respondsToSelector:@selector(descriptionWithLocale:indent:)]) {
+        [out appendString:[item descriptionWithLocale:locale indent:level]];
+        return;
+    }
+    NSString *text = locale && [item respondsToSelector:@selector(descriptionWithLocale:)] ? [item descriptionWithLocale:locale] : BNDescribe(item);
+    NSUInteger n = text.length, plain = 0;
+    unichar *c = malloc((n + 1) * sizeof *c);
+    [text getCharacters:c range:NSMakeRange(0, n)];
+    while (plain < n && c[plain] < 128 && isalnum(c[plain])) plain++;
+    if (n && plain == n) {
+        [out appendString:text];
+    } else {
+        [out appendString:@"\""];
+        for (NSUInteger i = 0; i < n; i++) {
+            if (c[i] == '"' || c[i] == '\\') [out appendFormat:@"\\%c", c[i]];
+            else if (c[i] == '\n') [out appendString:@"\\n"];
+            else if (c[i] >= ' ' && c[i] < 127) [out appendFormat:@"%c", c[i]];
+            else if (c[i] < 128) [out appendFormat:@"\\%03o", c[i]];
+            else [out appendFormat:@"\\U%04x", c[i]];
+        }
+        [out appendString:@"\""];
+    }
+    free(c);
+}
+void BNDescribeList(NSMutableString *out, NSArray *items, id locale, NSUInteger level) {
+    NSString *pad = [@"" stringByPaddingToLength:4 * level withString:@" " startingAtIndex:0];
+    [out appendFormat:@"%@(", pad];
+    NSUInteger left = items.count;
+    for (id item in items) {
+        [out appendFormat:@"\n%@    ", pad];
+        BNDescribeItem(out, item, locale, level + 1);
+        if (--left) [out appendString:@","];
+    }
+    [out appendFormat:@"\n%@)", pad];
 }
 
 @implementation NSArray (Foundation)
@@ -287,14 +325,49 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
 }
 - (id)copyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFArrayCreateCopy(NULL, CFA(self)); }
 - (id)mutableCopyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFArrayCreateMutableCopy(NULL, 0, CFA(self)); }
-- (NSString *)description {
-    NSMutableString *s = [NSMutableString stringWithString:@"("];
-    NSUInteger n = self.count;
-    for (NSUInteger i = 0; i < n; i++) {
-        [s appendFormat:@"\n    %@%s", [self objectAtIndex:i], i + 1 < n ? "," : ""];
-    }
-    [s appendString:n ? @"\n)" : @"\n)"];
+- (NSString *)description { return [self descriptionWithLocale:nil indent:0]; }
+- (NSString *)descriptionWithLocale:(id)locale { return [self descriptionWithLocale:locale indent:0]; }
+- (NSString *)descriptionWithLocale:(id)locale indent:(NSUInteger)level {
+    NSMutableString *s = [NSMutableString string];
+    BNDescribeList(s, self, locale, level);
     return s;
+}
+- (void)getObjects:(id __unsafe_unretained[])objects range:(NSRange)range {
+    check_range(self, range, "getObjects:range:");
+    for (NSUInteger i = 0; i < range.length; i++) objects[i] = [self objectAtIndex:range.location + i];
+}
+- (void)getObjects:(id __unsafe_unretained[])objects { [self getObjects:objects range:NSMakeRange(0, self.count)]; }
+- (id)firstObjectCommonWithArray:(NSArray *)other {
+    for (id o in self)
+        if ([other containsObject:o]) return o;
+    return nil;
+}
+- (NSUInteger)indexOfObjectIdenticalTo:(id)object inRange:(NSRange)range {
+    check_range(self, range, "indexOfObjectIdenticalTo:inRange:");
+    for (NSUInteger i = range.location; i < NSMaxRange(range); i++)
+        if ([self objectAtIndex:i] == object) return i;
+    return NSNotFound;
+}
+- (NSArray<NSString *> *)pathsMatchingExtensions:(NSArray<NSString *> *)extensions {
+    NSMutableArray *found = [NSMutableArray array];
+    for (NSString *path in self)
+        if ([extensions containsObject:path.pathExtension]) [found addObject:path];
+    return found;
+}
+/* A hint can only save time; sorting takes none here. */
+- (NSData *)sortedArrayHint { return [NSData data]; }
+- (NSArray *)sortedArrayUsingFunction:(NSInteger (*)(id, id, void *))compare context:(void *)context hint:(NSData *)hint {
+    return [self sortedArrayUsingFunction:compare context:context];
+}
+- (void)addObserver:(NSObject *)observer toObjectsAtIndexes:(NSIndexSet *)indexes forKeyPath:(NSString *)path
+            options:(NSKeyValueObservingOptions)options context:(void *)context {
+    for (id o in [self objectsAtIndexes:indexes]) [o addObserver:observer forKeyPath:path options:options context:context];
+}
+- (void)removeObserver:(NSObject *)observer fromObjectsAtIndexes:(NSIndexSet *)indexes forKeyPath:(NSString *)path {
+    for (id o in [self objectsAtIndexes:indexes]) [o removeObserver:observer forKeyPath:path];
+}
+- (void)removeObserver:(NSObject *)observer fromObjectsAtIndexes:(NSIndexSet *)indexes forKeyPath:(NSString *)path context:(void *)context {
+    for (id o in [self objectsAtIndexes:indexes]) [o removeObserver:observer forKeyPath:path context:context];
 }
 - (NSUInteger)indexOfObject:(id)object inRange:(NSRange)range {
     if (NSMaxRange(range) > self.count) [NSException raise:NSRangeException format:@"-[NSArray indexOfObject:inRange:]: range beyond bounds"];
@@ -476,6 +549,16 @@ static NSArray *sorted(NSArray *self, NSComparator comparator, SEL selector, BOO
     if (!object) BNRaise("NSInvalidArgumentException", "-[NSMutableArray replaceObjectAtIndex:withObject:]: object cannot be nil");
     bounds(self, index, "replaceObjectAtIndex:withObject:");
     CFArraySetValueAtIndex(CFMA(self), (CFIndex)index, (__bridge const void *)object);
+}
+- (void)replaceObjectsInRange:(NSRange)range withObjectsFromArray:(NSArray *)other {
+    check_range(self, range, "replaceObjectsInRange:withObjectsFromArray:");
+    NSArray *new = [other copy];
+    [self removeObjectsInRange:range];
+    NSUInteger at = range.location;
+    for (id o in new) [self insertObject:o atIndex:at++];
+}
+- (void)replaceObjectsInRange:(NSRange)range withObjectsFromArray:(NSArray *)other range:(NSRange)otherRange {
+    [self replaceObjectsInRange:range withObjectsFromArray:[other subarrayWithRange:otherRange]];
 }
 - (void)replaceObjectsAtIndexes:(NSIndexSet *)indexes withObjects:(NSArray *)objects {
     if (!indexes) BNRaise("NSInvalidArgumentException", "-[NSMutableArray replaceObjectsAtIndexes:withObjects:]: indexes cannot be nil");

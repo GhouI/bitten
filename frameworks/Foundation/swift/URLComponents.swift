@@ -42,7 +42,7 @@ public struct URLComponents: Hashable, Equatable, Sendable, CustomStringConverti
     }
   }
   public init?(url: __shared URL, resolvingAgainstBaseURL resolve: Bool) {
-    self.init(string: url.absoluteString)
+    self.init(string: resolve ? url.absoluteString : url.relativeString)
   }
 
   /// Splits a URL string; nil when it is not a valid URL reference.

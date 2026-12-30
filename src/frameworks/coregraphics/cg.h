@@ -340,7 +340,27 @@ uint8_t *cg_jpeg2000_decode(const uint8_t *data, size_t n, size_t *w, size_t *h)
 size_t cg_tiff_count(const uint8_t *data, size_t n);
 uint8_t *cg_tiff_decode(const uint8_t *data, size_t n, size_t i, size_t *w, size_t *h);
 double cg_tiff_dpi(const uint8_t *data, size_t n, size_t i, bool vertical);
-uint8_t *cg_tiff_encode(struct cg_image *const *images, const double (*dpi)[2], size_t count, size_t *length);
+int cg_tiff_compression(const uint8_t *data, size_t n, size_t i);
+uint8_t *cg_tiff_encode(struct cg_image *const *images, const double (*dpi)[2], const int *compression, size_t count, size_t *length);
+/* GIF files (gif.c). Frames come in order, each the whole canvas once it is
+ * drawn, in pixels the reader keeps until the next. */
+struct cg_gif_frame {
+    size_t left, top, width, height, data, map; /* where the packed entries and the palette are */
+    unsigned map_size, delay;                   /* a hundredth of a second each */
+    int disposal, transparent;
+    bool interlaced;
+};
+struct cg_gif {
+    size_t width, height, count, next;
+    struct cg_gif_frame *frames;
+    int loops; /* 0 for ever */
+    bool global_map;
+    uint8_t *canvas, *before;
+};
+struct cg_gif *cg_gif_open(const uint8_t *data, size_t n);
+const uint8_t *cg_gif_next(struct cg_gif *g, const uint8_t *data, size_t n);
+void cg_gif_rewind(struct cg_gif *g);
+void cg_gif_close(struct cg_gif *g);
 /* A premultiplied RGBA sample at image coordinates (u, v), v down. */
 void cg_image_sample(const struct cg_image *img, CGFloat u, CGFloat v, bool smooth, bool tile, CGFloat out[4]);
 

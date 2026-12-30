@@ -21,6 +21,16 @@ static id freeze(id self, CFMutableDictionaryRef table) {
     return (__bridge_transfer id)frozen;
 }
 
+/* What +sharedKeySetForKeys: gives. */
+@interface BNSharedKeys : NSObject {
+  @public
+    NSSet *_keys;
+}
+@end
+@implementation BNSharedKeys
+- (id)copyWithZone:(NSZone *)zone { return self; }
+@end
+
 @implementation NSDictionary (Foundation)
 + (instancetype)dictionary { return [[self alloc] init]; }
 + (instancetype)dictionaryWithObject:(id)object forKey:(id)key {
@@ -201,13 +211,84 @@ static id freeze(id self, CFMutableDictionaryRef table) {
 }
 - (id)copyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFDictionaryCreateCopy(NULL, CFD(self)); }
 - (id)mutableCopyWithZone:(NSZone *)zone { return (__bridge_transfer id)CFDictionaryCreateMutableCopy(NULL, 0, CFD(self)); }
-- (NSString *)description {
-    NSMutableString *s = [NSMutableString stringWithString:@"{"];
-    NSArray *keys = self.allKeys;
-    if ([keys.firstObject respondsToSelector:@selector(compare:)]) keys = [keys sortedArrayUsingSelector:@selector(compare:)];
-    for (id key in keys) [s appendFormat:@"\n    %@ = %@;", key, [self objectForKey:key]];
-    [s appendString:@"\n}"];
+- (NSString *)description { return [self descriptionWithLocale:nil indent:0]; }
+- (NSString *)descriptionWithLocale:(id)locale { return [self descriptionWithLocale:locale indent:0]; }
+/* The keys in order when they are all of a kind that has one. */
+static NSArray *in_order(NSArray *keys) {
+    static Class kinds[2];
+    kinds[0] = [NSString class], kinds[1] = [NSNumber class];
+    for (int i = 0; i < 2; i++) {
+        BOOL all = YES;
+        for (id key in keys)
+            if (![key isKindOfClass:kinds[i]]) { all = NO; break; }
+        if (all) return [keys sortedArrayUsingSelector:@selector(compare:)];
+    }
+    return keys;
+}
+- (NSString *)descriptionWithLocale:(id)locale indent:(NSUInteger)level {
+    NSString *pad = [@"" stringByPaddingToLength:4 * level withString:@" " startingAtIndex:0];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"%@{", pad];
+    for (id key in in_order(self.allKeys)) {
+        [s appendFormat:@"\n%@    ", pad];
+        BNDescribeItem(s, key, locale, level + 1);
+        [s appendString:@" = "];
+        BNDescribeItem(s, [self objectForKey:key], locale, level + 1);
+        [s appendString:@";"];
+    }
+    [s appendFormat:@"\n%@}", pad];
     return s;
+}
+- (NSString *)descriptionInStringsFileFormat {
+    NSMutableString *s = [NSMutableString string];
+    for (id key in in_order(self.allKeys)) {
+        id pair[] = {key, [self objectForKey:key]};
+        for (int i = 0; i < 2; i++) {
+            NSMutableString *text = [BNDescribe(pair[i]) mutableCopy];
+            for (NSArray *swap in @[ @[ @"\\", @"\\\\" ], @[ @"\"", @"\\\"" ], @[ @"\n", @"\\n" ], @[ @"\t", @"\\t" ] ])
+                [text replaceOccurrencesOfString:swap[0] withString:swap[1] options:0 range:NSMakeRange(0, text.length)];
+            [s appendFormat:@"\"%@\"%@", text, i ? @";\n" : @" = "];
+        }
+    }
+    return s;
+}
+- (instancetype)initWithDictionary:(NSDictionary *)other copyItems:(BOOL)copy {
+    if (!copy) return [self initWithDictionary:other];
+    CFMutableDictionaryRef t = new_table();
+    for (id key in other) put(t, key, [[other objectForKey:key] copy], "-[NSDictionary initWithDictionary:copyItems:]");
+    return freeze(self, t);
+}
+- (void)getObjects:(id __unsafe_unretained[])objects andKeys:(id __unsafe_unretained[])keys count:(NSUInteger)count {
+    NSUInteger i = 0;
+    for (id key in self.allKeys) {
+        if (i == count) break;
+        if (objects) objects[i] = [self objectForKey:key];
+        if (keys) keys[i] = key;
+        i++;
+    }
+}
+- (void)getObjects:(id __unsafe_unretained[])objects andKeys:(id __unsafe_unretained[])keys { [self getObjects:objects andKeys:keys count:self.count]; }
+- (NSArray *)objectsForKeys:(NSArray *)keys notFoundMarker:(id)marker {
+    NSMutableArray *found = [NSMutableArray array];
+    for (id key in keys) [found addObject:[self objectForKey:key] ?: marker];
+    return found;
+}
+/* Nothing here is worth the threads, so options that ask for them change nothing. */
+- (void)enumerateKeysAndObjectsWithOptions:(NSEnumerationOptions)options usingBlock:(void (^)(id, id, BOOL *))block {
+    [self enumerateKeysAndObjectsUsingBlock:block];
+}
+- (NSSet *)keysOfEntriesPassingTest:(BOOL (^)(id, id, BOOL *))test {
+    NSMutableSet *found = [NSMutableSet set];
+    [self enumerateKeysAndObjectsUsingBlock:^(id key, id object, BOOL *stop) {
+        if (test(key, object, stop)) [found addObject:key];
+    }];
+    return found;
+}
+- (NSSet *)keysOfEntriesWithOptions:(NSEnumerationOptions)options passingTest:(BOOL (^)(id, id, BOOL *))test { return [self keysOfEntriesPassingTest:test]; }
+/* A set of shared keys only saves memory: the dictionary may have others too. */
++ (id)sharedKeySetForKeys:(NSArray *)keys {
+    BNSharedKeys *shared = [BNSharedKeys new];
+    shared->_keys = [NSSet setWithArray:keys];
+    return shared;
 }
 /* What attributesOfItemAtPath:error: gives, by name; 0, NO or nil for what
  * is not there. */
@@ -231,6 +312,16 @@ static id freeze(id self, CFMutableDictionaryRef table) {
 
 @implementation NSMutableDictionary (Foundation)
 + (instancetype)dictionaryWithCapacity:(NSUInteger)capacity { return [[self alloc] init]; }
++ (NSMutableDictionary *)dictionaryWithSharedKeySet:(id)keys {
+    if (![keys isKindOfClass:[BNSharedKeys class]])
+        BNRaise("NSInvalidArgumentException", "+[NSMutableDictionary dictionaryWithSharedKeySet:]: not a set of shared keys");
+    return [NSMutableDictionary dictionary];
+}
+- (void)setDictionary:(NSDictionary *)other {
+    NSDictionary *new = [other copy];
+    [self removeAllObjects];
+    [self addEntriesFromDictionary:new];
+}
 - (instancetype)initWithCapacity:(NSUInteger)capacity { return (__bridge_transfer id)new_table(); }
 - (void)setObject:(id)object forKey:(id)key { put(CFMD(self), key, object, "-[NSMutableDictionary setObject:forKey:]"); }
 - (void)setObject:(id)object forKeyedSubscript:(id)key {

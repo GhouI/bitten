@@ -42,6 +42,13 @@ static Boolean matches(const struct cf_callbacks *cb, const void *left, const vo
     return left == right || (cb->equal && cb->equal(left, right));
 }
 
+#define FOREIGN(x) ((x) && !cf_is_cf(x))
+static const void *ours(const void *object) {
+    object = cf_resolve(object);
+    return FOREIGN(object) ? cf_objc_collection(object) : object;
+}
+#define own(x) ((__typeof__(x))ours(x))
+
 struct cf_array {
     struct cf_object base;
     struct cf_callbacks callbacks;
@@ -109,7 +116,7 @@ struct cf_array *d_CFArrayCreateMutable(const void *allocator, CFIndex capacity,
 DX_FN(CFArrayCreateMutable);
 
 struct cf_array *d_CFArrayCreateCopy(const void *allocator, const struct cf_array *a) {
-    a = CF_STR(a);
+    a = own(a);
     if (!a) return NULL;
     /* what cannot change needs no second one */
     if (!a->mutable && cf_allocator(a->base.allocator) == cf_allocator(allocator)) return (struct cf_array *)d_CFRetain(a);
@@ -119,7 +126,7 @@ DX_FN(CFArrayCreateCopy);
 
 static struct cf_array *d_CFArrayCreateMutableCopy(const void *allocator, CFIndex capacity,
                                                     const struct cf_array *a) {
-    a = CF_STR(a);
+    a = own(a);
     if (!a || capacity < 0) return NULL;
     struct cf_array *copy = d_CFArrayCreate(allocator, a->values, a->count, &a->callbacks);
     if (copy && !array_reserve(copy, capacity)) { d_CFRelease(copy); return NULL; }
@@ -129,33 +136,33 @@ static struct cf_array *d_CFArrayCreateMutableCopy(const void *allocator, CFInde
 DX_FN(CFArrayCreateMutableCopy);
 
 CFIndex d_CFArrayGetCount(const struct cf_array *a) {
-    a = CF_STR(a);
+    a = own(a);
     return a ? a->count : 0;
 }
 DX_FN(CFArrayGetCount);
 
 const void *d_CFArrayGetValueAtIndex(const struct cf_array *a, CFIndex index) {
-    a = CF_STR(a);
+    a = own(a);
     return a && index >= 0 && index < a->count ? a->values[index] : NULL;
 }
 DX_FN(CFArrayGetValueAtIndex);
 
 static void d_CFArrayGetValues(const struct cf_array *a, CFRange range, const void **values) {
-    a = CF_STR(a);
+    a = own(a);
     if (a && values && range.length && cf_range_valid(range, a->count))
         memcpy(values, a->values + range.location, range.length * sizeof *values);
 }
 DX_FN(CFArrayGetValues);
 
 static void d_CFArrayApplyFunction(const struct cf_array *a, CFRange range, void (*apply)(const void *, void *), void *context) {
-    a = CF_STR(a);
+    a = own(a);
     if (!a || !apply || !cf_range_valid(range, a->count)) return;
     for (CFIndex i = 0; i < range.length; i++) apply(d_CFArrayGetValueAtIndex(a, range.location + i), context);
 }
 DX_FN(CFArrayApplyFunction);
 
 static Boolean d_CFArrayContainsValue(const struct cf_array *a, CFRange range, const void *value) {
-    a = CF_STR(a);
+    a = own(a);
     if (!a || !cf_range_valid(range, a->count)) return 0;
     for (CFIndex i = range.location; i < range.location + range.length; i++)
         if (matches(&a->callbacks, a->values[i], value)) return 1;
@@ -164,6 +171,7 @@ static Boolean d_CFArrayContainsValue(const struct cf_array *a, CFRange range, c
 DX_FN(CFArrayContainsValue);
 
 static void d_CFArrayInsertValueAtIndex(struct cf_array *a, CFIndex index, const void *value) {
+    if (FOREIGN(a)) { cf_objc_send(a, "insertObject:atIndex:", value, (const void *)index); return; }
     if (!a || !a->mutable || index < 0 || index > a->count || a->count == LONG_MAX ||
         !array_reserve(a, a->count + 1)) return;
     const void *retained = hold(&a->callbacks, a->base.allocator, value);
@@ -175,6 +183,7 @@ static void d_CFArrayInsertValueAtIndex(struct cf_array *a, CFIndex index, const
 DX_FN(CFArrayInsertValueAtIndex);
 
 static void d_CFArrayExchangeValuesAtIndices(struct cf_array *a, CFIndex first, CFIndex second) {
+    if (FOREIGN(a)) { cf_objc_send(a, "exchangeObjectAtIndex:withObjectAtIndex:", (const void *)first, (const void *)second); return; }
     if (!a || !a->mutable || first < 0 || second < 0 || first >= a->count || second >= a->count) return;
     const void *value = a->values[first];
     a->values[first] = a->values[second];
@@ -183,7 +192,8 @@ static void d_CFArrayExchangeValuesAtIndices(struct cf_array *a, CFIndex first, 
 DX_FN(CFArrayExchangeValuesAtIndices);
 
 void d_CFArrayAppendValue(struct cf_array *a, const void *value) {
-    if (a) d_CFArrayInsertValueAtIndex(a, a->count, value);
+    if (FOREIGN(a)) cf_objc_send(a, "addObject:", value, NULL);
+    else if (a) d_CFArrayInsertValueAtIndex(a, a->count, value);
 }
 DX_FN(CFArrayAppendValue);
 
@@ -194,6 +204,11 @@ static void d_CFArrayAppendArray(struct cf_array *a, const struct cf_array *othe
 DX_FN(CFArrayAppendArray);
 
 static void d_CFArraySetValueAtIndex(struct cf_array *a, CFIndex index, const void *value) {
+    if (FOREIGN(a)) {
+        if (index == d_CFArrayGetCount(a)) d_CFArrayAppendValue(a, value);
+        else cf_objc_send(a, "replaceObjectAtIndex:withObject:", (const void *)index, value);
+        return;
+    }
     if (!a || !a->mutable || index < 0 || index > a->count) return;
     if (index == a->count) { d_CFArrayAppendValue(a, value); return; }
     const void *retained = hold(&a->callbacks, a->base.allocator, value);
@@ -205,6 +220,7 @@ static void d_CFArraySetValueAtIndex(struct cf_array *a, CFIndex index, const vo
 DX_FN(CFArraySetValueAtIndex);
 
 void d_CFArrayRemoveValueAtIndex(struct cf_array *a, CFIndex index) {
+    if (FOREIGN(a)) { cf_objc_send(a, "removeObjectAtIndex:", (const void *)index, NULL); return; }
     if (!a || !a->mutable || index < 0 || index >= a->count) return;
     const void *old = a->values[index];
     a->count--;
@@ -214,6 +230,7 @@ void d_CFArrayRemoveValueAtIndex(struct cf_array *a, CFIndex index) {
 DX_FN(CFArrayRemoveValueAtIndex);
 
 static void d_CFArrayRemoveAllValues(struct cf_array *a) {
+    if (FOREIGN(a)) { cf_objc_send(a, "removeAllObjects", NULL, NULL); return; }
     if (a && a->mutable)
         while (a->count) d_CFArrayRemoveValueAtIndex(a, a->count - 1);
 }
@@ -221,7 +238,7 @@ DX_FN(CFArrayRemoveAllValues);
 
 /* The first or last place of a value in a range, or -1. */
 static CFIndex array_find(const struct cf_array *a, CFRange range, const void *value, int step) {
-    a = CF_STR(a);
+    a = own(a);
     if (!a || !cf_range_valid(range, a->count)) return -1;
     for (CFIndex i = step > 0 ? 0 : range.length - 1; i >= 0 && i < range.length; i += step)
         if (matches(&a->callbacks, a->values[range.location + i], value)) return range.location + i;
@@ -232,7 +249,7 @@ DX_FN(CFArrayGetFirstIndexOfValue);
 static CFIndex d_CFArrayGetLastIndexOfValue(const struct cf_array *a, CFRange range, const void *value) { return array_find(a, range, value, -1); }
 DX_FN(CFArrayGetLastIndexOfValue);
 static CFIndex d_CFArrayGetCountOfValue(const struct cf_array *a, CFRange range, const void *value) {
-    a = CF_STR(a);
+    a = own(a);
     CFIndex n = 0;
     if (!a || !cf_range_valid(range, a->count)) return 0;
     for (CFIndex i = 0; i < range.length; i++) n += matches(&a->callbacks, a->values[range.location + i], value);
@@ -243,7 +260,7 @@ DX_FN(CFArrayGetCountOfValue);
 typedef CFIndex (*comparator)(const void *, const void *, void *);
 /* Where the value is in a sorted range, or where it would go. */
 static CFIndex d_CFArrayBSearchValues(const struct cf_array *a, CFRange range, const void *value, comparator compare, void *context) {
-    a = CF_STR(a);
+    a = own(a);
     if (!a || !compare || !cf_range_valid(range, a->count)) return 0;
     CFIndex low = range.location, high = range.location + range.length;
     while (low < high) {
@@ -262,12 +279,26 @@ static int sort_values(const void *left, const void *right, void *context) {
     return (order > 0) - (order < 0);
 }
 static void d_CFArraySortValues(struct cf_array *a, CFRange range, comparator compare, void *context) {
+    if (FOREIGN(a)) {
+        struct cf_array *all = d_CFArrayCreateMutableCopy(NULL, 0, a);
+        d_CFArraySortValues(all, range, compare, context);
+        for (CFIndex i = 0; all && cf_range_valid(range, all->count) && i < range.length; i++)
+            d_CFArraySetValueAtIndex(a, range.location + i, all->values[range.location + i]);
+        if (all) d_CFRelease(all);
+        return;
+    }
     if (!a || !a->mutable || !compare || !cf_range_valid(range, a->count) || range.length < 2) return;
     struct sorting by = {compare, context};
     qsort_r(a->values + range.location, (size_t)range.length, sizeof *a->values, sort_values, &by);
 }
 DX_FN(CFArraySortValues);
 static void d_CFArrayReplaceValues(struct cf_array *a, CFRange range, const void **values, CFIndex count) {
+    if (FOREIGN(a)) {
+        if (count < 0 || (count && !values) || !cf_range_valid(range, d_CFArrayGetCount(a))) return;
+        for (CFIndex i = range.length; i--;) d_CFArrayRemoveValueAtIndex(a, range.location + i);
+        for (CFIndex i = 0; i < count; i++) d_CFArrayInsertValueAtIndex(a, range.location + i, values[i]);
+        return;
+    }
     if (!a || !a->mutable || count < 0 || (count && !values) || !cf_range_valid(range, a->count)) return;
     CFIndex after = a->count - range.location - range.length;
     const void **old = malloc((size_t)range.length * sizeof *old + 1);
@@ -467,31 +498,31 @@ static struct cf_dict *dict_copy(const void *allocator, CFIndex capacity, const 
 }
 
 struct cf_dict *d_CFDictionaryCreateCopy(const void *allocator, const struct cf_dict *d) {
-    return dict_copy(allocator, 0, CF_STR(d), 0);
+    return dict_copy(allocator, 0, own(d), 0);
 }
 DX_FN(CFDictionaryCreateCopy);
 
 struct cf_dict *d_CFDictionaryCreateMutableCopy(const void *allocator, CFIndex capacity,
                                                          const struct cf_dict *d) {
-    return dict_copy(allocator, capacity, CF_STR(d), 1);
+    return dict_copy(allocator, capacity, own(d), 1);
 }
 DX_FN(CFDictionaryCreateMutableCopy);
 
 CFIndex d_CFDictionaryGetCount(const struct cf_dict *d) {
-    d = CF_STR(d);
+    d = own(d);
     return d ? d->count : 0;
 }
 DX_FN(CFDictionaryGetCount);
 
 const void *d_CFDictionaryGetValue(const struct cf_dict *d, const void *key) {
-    d = CF_STR(d);
+    d = own(d);
     CFIndex i = d ? dict_find(d, key) : -1;
     return i >= 0 ? d->entries[i].value : NULL;
 }
 DX_FN(CFDictionaryGetValue);
 
 static Boolean d_CFDictionaryGetValueIfPresent(const struct cf_dict *d, const void *key, const void **out) {
-    d = CF_STR(d);
+    d = own(d);
     CFIndex i = d ? dict_find(d, key) : -1;
     if (i >= 0 && out) *out = d->entries[i].value;
     return i >= 0;
@@ -499,13 +530,13 @@ static Boolean d_CFDictionaryGetValueIfPresent(const struct cf_dict *d, const vo
 DX_FN(CFDictionaryGetValueIfPresent);
 
 static Boolean d_CFDictionaryContainsKey(const struct cf_dict *d, const void *key) {
-    d = CF_STR(d);
+    d = own(d);
     return d && dict_find(d, key) >= 0;
 }
 DX_FN(CFDictionaryContainsKey);
 
 void d_CFDictionaryGetKeysAndValues(const struct cf_dict *d, const void **keys, const void **values) {
-    d = CF_STR(d);
+    d = own(d);
     if (!d) return;
     for (CFIndex i = 0; i < d->count; i++) {
         if (keys) keys[i] = d->entries[i].key;
@@ -525,16 +556,25 @@ static void d_CFDictionaryApplyFunction(const struct cf_dict *d, void (*apply)(c
 DX_FN(CFDictionaryApplyFunction);
 
 void d_CFDictionarySetValue(struct cf_dict *d, const void *key, const void *value) {
+    if (FOREIGN(d)) { cf_objc_send(d, "setObject:forKey:", value, key); return; }
     if (d && d->mutable) dict_insert(d, dict_find(d, key), key, value);
 }
 DX_FN(CFDictionarySetValue);
 
 static void d_CFDictionaryAddValue(struct cf_dict *d, const void *key, const void *value) {
+    if (FOREIGN(d)) {
+        if (!d_CFDictionaryContainsKey(d, key)) cf_objc_send(d, "setObject:forKey:", value, key);
+        return;
+    }
     if (d && d->mutable && dict_find(d, key) < 0) dict_insert(d, -1, key, value);
 }
 DX_FN(CFDictionaryAddValue);
 
 static void d_CFDictionaryReplaceValue(struct cf_dict *d, const void *key, const void *value) {
+    if (FOREIGN(d)) {
+        if (d_CFDictionaryContainsKey(d, key)) cf_objc_send(d, "setObject:forKey:", value, key);
+        return;
+    }
     if (!d || !d->mutable) return;
     CFIndex i = dict_find(d, key);
     if (i >= 0) dict_insert(d, i, key, value);
@@ -542,6 +582,7 @@ static void d_CFDictionaryReplaceValue(struct cf_dict *d, const void *key, const
 DX_FN(CFDictionaryReplaceValue);
 
 void d_CFDictionaryRemoveValue(struct cf_dict *d, const void *key) {
+    if (FOREIGN(d)) { cf_objc_send(d, cf_objc_responds(d, "objectForKey:") ? "removeObjectForKey:" : "removeObject:", key, NULL); return; }
     if (!d || !d->mutable) return;
     CFIndex i = dict_find(d, key);
     if (i < 0) return;
@@ -560,6 +601,7 @@ void d_CFDictionaryRemoveValue(struct cf_dict *d, const void *key) {
 DX_FN(CFDictionaryRemoveValue);
 
 static void d_CFDictionaryRemoveAllValues(struct cf_dict *d) {
+    if (FOREIGN(d)) { cf_objc_send(d, "removeAllObjects", NULL, NULL); return; }
     if (!d || !d->mutable) return;
     CFIndex n = d->count;
     struct cf_entry *old = d->entries;
@@ -596,7 +638,7 @@ static struct cf_dict *d_CFSetCreateMutable(const void *allocator, CFIndex capac
 DX_FN(CFSetCreateMutable);
 
 static struct cf_dict *d_CFSetCreateCopy(const void *allocator, const struct cf_dict *set) {
-    return dict_copy(allocator, 0, set, 0);
+    return dict_copy(allocator, 0, own(set), 0);
 }
 DX_FN(CFSetCreateCopy);
 
@@ -606,11 +648,16 @@ DX_EXPORT("_CFSetRemoveValue", d_CFDictionaryRemoveValue);
 DX_EXPORT("_CFSetRemoveAllValues", d_CFDictionaryRemoveAllValues);
 
 static void d_CFSetAddValue(struct cf_dict *set, const void *value) {
+    if (FOREIGN(set)) {
+        if (!d_CFDictionaryContainsKey(set, value)) cf_objc_send(set, "addObject:", value, NULL);
+        return;
+    }
     d_CFDictionaryAddValue(set, value, NULL);
 }
 DX_FN(CFSetAddValue);
 
 static const void *d_CFSetGetValue(const struct cf_dict *set, const void *value) {
+    set = own(set);
     CFIndex i = set ? dict_find(set, value) : -1;
     return i >= 0 ? set->entries[i].key : NULL;
 }
@@ -631,10 +678,11 @@ static void d_CFSetApplyFunction(const struct cf_dict *set, void (*apply)(const 
 DX_FN(CFSetApplyFunction);
 
 static struct cf_dict *d_CFSetCreateMutableCopy(const void *allocator, CFIndex capacity, const struct cf_dict *set) {
-    return dict_copy(allocator, capacity, set, 1);
+    return dict_copy(allocator, capacity, own(set), 1);
 }
 DX_FN(CFSetCreateMutableCopy);
 static Boolean d_CFSetGetValueIfPresent(const struct cf_dict *set, const void *value, const void **out) {
+    set = own(set);
     CFIndex i = set ? dict_find(set, value) : -1;
     if (i >= 0 && out) *out = set->entries[i].key;
     return i >= 0;
@@ -647,11 +695,22 @@ static void replace_key(struct cf_dict *d, CFIndex i, const void *key) {
     drop(&d->keys.value, d->base.allocator, old);
 }
 static void d_CFSetReplaceValue(struct cf_dict *set, const void *value) {
+    if (FOREIGN(set)) {
+        if (!d_CFDictionaryContainsKey(set, value)) return;
+        cf_objc_send(set, "removeObject:", value, NULL);
+        cf_objc_send(set, "addObject:", value, NULL);
+        return;
+    }
     CFIndex i = set && set->mutable ? dict_find(set, value) : -1;
     if (i >= 0) replace_key(set, i, value);
 }
 DX_FN(CFSetReplaceValue);
 static void d_CFSetSetValue(struct cf_dict *set, const void *value) {
+    if (FOREIGN(set)) {
+        if (d_CFDictionaryContainsKey(set, value)) cf_objc_send(set, "removeObject:", value, NULL);
+        cf_objc_send(set, "addObject:", value, NULL);
+        return;
+    }
     if (!set || !set->mutable) return;
     if (dict_find(set, value) >= 0) d_CFSetReplaceValue(set, value);
     else dict_insert(set, -1, value, NULL);
@@ -661,7 +720,7 @@ static CFIndex d_CFDictionaryGetCountOfKey(const struct cf_dict *d, const void *
 DX_FN(CFDictionaryGetCountOfKey);
 DX_EXPORT("_CFSetGetCountOfValue", d_CFDictionaryGetCountOfKey);
 static CFIndex d_CFDictionaryGetCountOfValue(const struct cf_dict *d, const void *value) {
-    d = CF_STR(d);
+    d = own(d);
     CFIndex n = 0;
     for (CFIndex i = 0; d && i < d->count; i++) n += matches(&d->values, d->entries[i].value, value);
     return n;

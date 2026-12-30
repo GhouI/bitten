@@ -330,6 +330,7 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM NS_SWIFT_NAME(NSApplicatio
 - (void)unhideAllApplications:(nullable id)sender;
 - (void)deactivate;
 - (void)yieldActivationToApplication:(id)application;
+- (void)yieldActivationToApplicationWithBundleIdentifier:(NSString *)bundleIdentifier;
 - (void)orderFrontStandardAboutPanel:(nullable id)sender;
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary<NSAboutPanelOptionKey, id> *)optionsDictionary;
 - (void)orderFrontCharacterPalette:(nullable id)sender;
@@ -427,6 +428,11 @@ APPKIT_EXTERN int NSApplicationMain(int argc, const char *_Nonnull *_Nonnull arg
 + (NSColor *)colorWithColorSpace:(NSColorSpace *)space components:(const CGFloat *)components count:(NSInteger)n;
 + (NSColor *)colorWithDeviceRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a;
 + (NSColor *)colorWithDeviceWhite:(CGFloat)w alpha:(CGFloat)a;
++ (NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;
++ (NSColor *)colorWithCalibratedHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;
++ (NSColor *)colorWithDeviceHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;
++ (NSColor *)colorWithColorSpace:(NSColorSpace *)space hue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness
+                            alpha:(CGFloat)alpha;
 + (NSColor *)colorWithCalibratedWhite:(CGFloat)w alpha:(CGFloat)a;
 @property (readonly, strong) NSColorSpace *colorSpace;
 - (nullable NSColor *)colorUsingColorSpace:(NSColorSpace *)space;
@@ -468,7 +474,13 @@ typedef NS_ENUM(NSInteger, NSColorSpaceModel) {
 @property (readonly) NSInteger numberOfColorComponents;
 @property (nullable, readonly, copy) NSString *localizedName;
 - (BOOL)isP3;
+@property (class, strong, readonly) NSColorSpace *genericCMYKColorSpace, *genericGrayColorSpace;
++ (NSArray<NSColorSpace *> *)availableColorSpacesWithModel:(NSColorSpaceModel)model;
 @end
+/* The rest are in AppKitClasses.h. */
+APPKIT_EXTERN NSString *const NSCalibratedRGBColorSpace, *const NSDeviceWhiteColorSpace, *const NSDeviceCMYKColorSpace;
+APPKIT_EXTERN void NSRectFillListWithColorsUsingOperation(const NSRect *rects, NSColor *_Nonnull const *_Nonnull colors, NSInteger num,
+                                                         NSCompositingOperation op);
 
 typedef CGFloat NSFontWidth NS_TYPED_EXTENSIBLE_ENUM;
 typedef NSString *NSFontDescriptorAttributeName NS_TYPED_ENUM;
@@ -814,6 +826,9 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @property (readonly, getter=isFinishedLaunching) BOOL finishedLaunching;
 @property (readonly) NSApplicationActivationPolicy activationPolicy;
 @property (nullable, readonly, copy) NSDate *launchDate;
+@property (readonly) NSInteger executableArchitecture;
+@property (readonly) BOOL ownsMenuBar;
++ (void)terminateAutomaticallyTerminableApplications;
 - (BOOL)activateWithOptions:(NSUInteger)options;
 - (BOOL)activateFromApplication:(NSRunningApplication *)application options:(NSUInteger)options;
 - (BOOL)hide;
@@ -830,6 +845,13 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @property (strong) NSAppleEventDescriptor *appleEvent;
 @property int architecture;
 @end
+typedef NS_OPTIONS(NSUInteger, NSWorkspaceLaunchOptions) {
+    NSWorkspaceLaunchAndPrint = 0x2, NSWorkspaceLaunchWithErrorPresentation = 0x40, NSWorkspaceLaunchInhibitingBackgroundOnly = 0x80,
+    NSWorkspaceLaunchWithoutAddingToRecents = 0x100, NSWorkspaceLaunchWithoutActivation = 0x200, NSWorkspaceLaunchAsync = 0x10000,
+    NSWorkspaceLaunchNewInstance = 0x80000, NSWorkspaceLaunchAndHide = 0x100000, NSWorkspaceLaunchAndHideOthers = 0x200000,
+    NSWorkspaceLaunchDefault = NSWorkspaceLaunchAsync,
+};
+@class UTType;
 @interface NSWorkspace : NSObject
 @property (class, readonly, strong) NSWorkspace *sharedWorkspace;
 @property (readonly, strong) NSNotificationCenter *notificationCenter;
@@ -847,7 +869,58 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 - (nullable NSURL *)URLForApplicationWithBundleIdentifier:(NSString *)bundleIdentifier;
 - (nullable NSURL *)URLForApplicationToOpenURL:(NSURL *)url;
 - (NSArray<NSURL *> *)URLsForApplicationsToOpenURL:(NSURL *)url;
+- (NSArray<NSURL *> *)URLsForApplicationsWithBundleIdentifier:(NSString *)bundleIdentifier;
+- (nullable NSURL *)URLForApplicationToOpenContentType:(UTType *)contentType;
+- (NSArray<NSURL *> *)URLsForApplicationsToOpenContentType:(UTType *)contentType;
+- (void)setDefaultApplicationAtURL:(NSURL *)applicationURL toOpenContentType:(UTType *)contentType
+                 completionHandler:(void (^_Nullable)(NSError *_Nullable error))completionHandler;
+- (void)setDefaultApplicationAtURL:(NSURL *)applicationURL toOpenURLsWithScheme:(NSString *)urlScheme
+                 completionHandler:(void (^_Nullable)(NSError *_Nullable error))completionHandler;
+- (void)setDefaultApplicationAtURL:(NSURL *)applicationURL toOpenContentTypeOfFileAtURL:(NSURL *)url
+                 completionHandler:(void (^_Nullable)(NSError *_Nullable error))completionHandler;
+- (void)setDefaultApplicationAtURL:(NSURL *)applicationURL toOpenFileAtURL:(NSURL *)url
+                 completionHandler:(void (^_Nullable)(NSError *_Nullable error))completionHandler;
 - (nullable NSString *)fullPathForApplication:(NSString *)appName;
+- (nullable NSString *)absolutePathForAppBundleWithIdentifier:(NSString *)bundleIdentifier;
+- (BOOL)launchApplication:(NSString *)appName;
+- (BOOL)launchApplication:(NSString *)appName showIcon:(BOOL)showIcon autolaunch:(BOOL)autolaunch;
+- (nullable NSRunningApplication *)launchApplicationAtURL:(NSURL *)url options:(NSWorkspaceLaunchOptions)options
+                                            configuration:(NSDictionary<NSString *, id> *)configuration error:(NSError **)error;
+- (nullable NSRunningApplication *)openURL:(NSURL *)url options:(NSWorkspaceLaunchOptions)options
+                             configuration:(NSDictionary<NSString *, id> *)configuration error:(NSError **)error;
+- (nullable NSRunningApplication *)openURLs:(NSArray<NSURL *> *)urls withApplicationAtURL:(NSURL *)applicationURL options:(NSWorkspaceLaunchOptions)options
+                              configuration:(NSDictionary<NSString *, id> *)configuration error:(NSError **)error;
+- (BOOL)openURLs:(NSArray<NSURL *> *)urls withAppBundleIdentifier:(nullable NSString *)bundleIdentifier options:(NSWorkspaceLaunchOptions)options
+    additionalEventParamDescriptor:(nullable NSAppleEventDescriptor *)descriptor launchIdentifiers:(NSArray<NSNumber *> *_Nullable *_Nullable)identifiers;
+- (BOOL)launchAppWithBundleIdentifier:(NSString *)bundleIdentifier options:(NSWorkspaceLaunchOptions)options
+       additionalEventParamDescriptor:(nullable NSAppleEventDescriptor *)descriptor launchIdentifier:(NSNumber *_Nullable *_Nullable)identifier;
+- (BOOL)openFile:(NSString *)fullPath withApplication:(nullable NSString *)appName;
+- (BOOL)openFile:(NSString *)fullPath withApplication:(nullable NSString *)appName andDeactivate:(BOOL)flag;
+- (BOOL)openTempFile:(NSString *)fullPath;
+@property (nullable, readonly) NSDictionary *activeApplication;
+@property (readonly) NSArray<NSDictionary *> *launchedApplications;
+- (void)hideOtherApplications;
+- (NSInteger)extendPowerOffBy:(NSInteger)requested;
+- (nullable NSURL *)desktopImageURLForScreen:(NSScreen *)screen;
+- (nullable NSDictionary<NSString *, id> *)desktopImageOptionsForScreen:(NSScreen *)screen;
+- (BOOL)setDesktopImageURL:(NSURL *)url forScreen:(NSScreen *)screen options:(NSDictionary<NSString *, id> *)options error:(NSError **)error;
+- (nullable NSArray<NSString *> *)mountedLocalVolumePaths;
+- (nullable NSArray<NSString *> *)mountedRemovableMedia;
+- (BOOL)getFileSystemInfoForPath:(NSString *)fullPath isRemovable:(BOOL *_Nullable)removableFlag isWritable:(BOOL *_Nullable)writableFlag
+                   isUnmountable:(BOOL *_Nullable)unmountableFlag description:(NSString *_Nullable *_Nullable)description
+                            type:(NSString *_Nullable *_Nullable)fileSystemType;
+- (BOOL)unmountAndEjectDeviceAtURL:(NSURL *)url error:(NSError **)error;
+- (BOOL)unmountAndEjectDeviceAtPath:(NSString *)path;
+- (nullable NSString *)typeOfFile:(NSString *)absoluteFilePath error:(NSError **)error;
+- (nullable NSString *)localizedDescriptionForType:(NSString *)typeName;
+- (nullable NSString *)preferredFilenameExtensionForType:(NSString *)typeName;
+- (BOOL)filenameExtension:(NSString *)filenameExtension isValidForType:(NSString *)typeName;
+- (BOOL)type:(NSString *)firstTypeName conformsToType:(NSString *)secondTypeName;
+- (BOOL)getInfoForFile:(NSString *)fullPath application:(NSString *_Nullable *_Nullable)appName type:(NSString *_Nullable *_Nullable)type;
+- (void)duplicateURLs:(NSArray<NSURL *> *)URLs
+    completionHandler:(void (^_Nullable)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *_Nullable error))handler;
+- (BOOL)performFileOperation:(NSString *)operation source:(NSString *)source destination:(NSString *)destination files:(NSArray *)files
+                         tag:(NSInteger *_Nullable)tag;
 @property (nullable, readonly, strong) NSRunningApplication *frontmostApplication;
 @property (nullable, readonly, strong) NSRunningApplication *menuBarOwningApplication;
 @property (readonly, copy) NSArray<NSRunningApplication *> *runningApplications;
@@ -911,7 +984,13 @@ APPKIT_EXTERN void NSEraseRect(NSRect rect);
 
 typedef NS_ENUM(NSUInteger, NSLineCapStyle) { NSLineCapStyleButt = 0, NSLineCapStyleRound = 1, NSLineCapStyleSquare = 2 };
 typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJoinStyleRound = 1, NSLineJoinStyleBevel = 2 };
+typedef NS_ENUM(NSUInteger, NSWindingRule) { NSWindingRuleNonZero = 0, NSWindingRuleEvenOdd = 1 };
 @interface NSBezierPath : NSObject <NSCopying>
+@property (class) CGFloat defaultLineWidth, defaultMiterLimit, defaultFlatness;
+@property (class) NSLineCapStyle defaultLineCapStyle;
+@property (class) NSLineJoinStyle defaultLineJoinStyle;
+@property (class) NSWindingRule defaultWindingRule;
++ (NSBezierPath *)bezierPathWithCGPath:(CGPathRef)cgPath;
 + (NSBezierPath *)bezierPath;
 + (NSBezierPath *)bezierPathWithRect:(NSRect)rect;
 + (NSBezierPath *)bezierPathWithOvalInRect:(NSRect)rect;
@@ -930,6 +1009,10 @@ typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJ
 - (void)appendBezierPathWithRoundedRect:(NSRect)rect xRadius:(CGFloat)xRadius yRadius:(CGFloat)yRadius;
 - (void)appendBezierPathWithArcWithCenter:(NSPoint)center radius:(CGFloat)radius startAngle:(CGFloat)startAngle
                                  endAngle:(CGFloat)endAngle clockwise:(BOOL)clockwise;
+- (void)appendBezierPathWithArcWithCenter:(NSPoint)center radius:(CGFloat)radius startAngle:(CGFloat)startAngle
+                                 endAngle:(CGFloat)endAngle;
+@property NSWindingRule windingRule;
+@property CGFloat miterLimit, flatness;
 - (void)fill;
 - (void)stroke;
 - (void)addClip;
@@ -939,7 +1022,8 @@ typedef NS_ENUM(NSUInteger, NSLineJoinStyle) { NSLineJoinStyleMiter = 0, NSLineJ
 @property NSLineJoinStyle lineJoinStyle;
 @property (readonly, getter=isEmpty) BOOL empty;
 @property (readonly) NSRect bounds;
-@property (readonly) CGPathRef CGPath;
+@property (readonly) NSPoint currentPoint;
+@property CGPathRef CGPath;
 - (BOOL)containsPoint:(NSPoint)point;
 @end
 
@@ -1084,36 +1168,141 @@ typedef NS_ENUM(NSInteger, NSImageSymbolScale) {
     NSImageSymbolScaleSmall = 1, NSImageSymbolScaleMedium = 2, NSImageSymbolScaleLarge = 3
 } NS_SWIFT_NAME(NSImage.SymbolScale);
 
-@interface NSImageRep : NSObject <NSCopying>
+/* What pixelsWide, pixelsHigh and bitsPerSample are of a picture that has as many as it is drawn with. */
+enum { NSImageRepMatchesDevice = 0 };
+typedef NS_ENUM(NSInteger, NSImageRepLoadStatus) {
+    NSImageRepLoadStatusUnknownType = -1, NSImageRepLoadStatusReadingHeader = -2, NSImageRepLoadStatusWillNeedAllData = -3,
+    NSImageRepLoadStatusInvalidData = -4, NSImageRepLoadStatusUnexpectedEOF = -5, NSImageRepLoadStatusCompleted = -6
+} NS_SWIFT_NAME(NSBitmapImageRep.LoadStatus);
+typedef NS_ENUM(NSUInteger, NSTIFFCompression) {
+    NSTIFFCompressionNone = 1, NSTIFFCompressionCCITTFAX3 = 3, NSTIFFCompressionCCITTFAX4 = 4, NSTIFFCompressionLZW = 5,
+    NSTIFFCompressionJPEG = 6, NSTIFFCompressionNEXT = 32766, NSTIFFCompressionPackBits = 32773, NSTIFFCompressionOldJPEG = 32865
+} NS_SWIFT_NAME(NSBitmapImageRep.TIFFCompression);
+typedef NS_ENUM(NSInteger, NSColorRenderingIntent) {
+    NSColorRenderingIntentDefault, NSColorRenderingIntentAbsoluteColorimetric, NSColorRenderingIntentRelativeColorimetric,
+    NSColorRenderingIntentPerceptual, NSColorRenderingIntentSaturation
+};
+
+/* AppKitImageRep.m, with the PDF, EPS, CoreImage and custom ones. */
+@interface NSImageRep : NSObject <NSCopying, NSCoding>
 @property NSSize size;
-@property NSInteger pixelsWide, pixelsHigh;
+@property NSInteger pixelsWide, pixelsHigh, bitsPerSample;
 @property (getter=hasAlpha) BOOL alpha;
+@property (getter=isOpaque) BOOL opaque;
+@property (copy) NSString *colorSpaceName;
+@property NSInteger layoutDirection;
 - (BOOL)draw;
+- (BOOL)drawAtPoint:(NSPoint)point;
 - (BOOL)drawInRect:(NSRect)rect;
+- (BOOL)drawInRect:(NSRect)dstSpacePortionRect fromRect:(NSRect)srcSpacePortionRect operation:(NSCompositingOperation)op
+          fraction:(CGFloat)requestedAlpha respectFlipped:(BOOL)respectContextIsFlipped hints:(nullable NSDictionary *)hints;
 - (nullable CGImageRef)CGImageForProposedRect:(nullable NSRect *)proposedDestRect context:(nullable NSGraphicsContext *)context
                                          hints:(nullable NSDictionary *)hints;
+@property (class, readonly, copy) NSArray<Class> *registeredImageRepClasses;
++ (void)registerImageRepClass:(Class)imageRepClass;
++ (void)unregisterImageRepClass:(Class)imageRepClass;
++ (nullable Class)imageRepClassForType:(NSString *)type;
++ (nullable Class)imageRepClassForFileType:(NSString *)type;
++ (nullable Class)imageRepClassForPasteboardType:(NSString *)type;
++ (nullable Class)imageRepClassForData:(NSData *)data;
++ (BOOL)canInitWithData:(NSData *)data;
++ (BOOL)canInitWithPasteboard:(NSPasteboard *)pasteboard;
+@property (class, readonly, copy) NSArray<NSString *> *imageTypes, *imageUnfilteredTypes;
++ (NSArray<NSString *> *)imageFileTypes;
++ (NSArray<NSString *> *)imageUnfilteredFileTypes;
++ (NSArray<NSString *> *)imagePasteboardTypes;
++ (NSArray<NSString *> *)imageUnfilteredPasteboardTypes;
++ (nullable NSArray<NSImageRep *> *)imageRepsWithContentsOfFile:(NSString *)filename;
++ (nullable __kindof NSImageRep *)imageRepWithContentsOfFile:(NSString *)filename;
++ (nullable NSArray<NSImageRep *> *)imageRepsWithContentsOfURL:(NSURL *)url;
++ (nullable __kindof NSImageRep *)imageRepWithContentsOfURL:(NSURL *)url;
++ (nullable NSArray<NSImageRep *> *)imageRepsWithPasteboard:(NSPasteboard *)pasteboard;
++ (nullable __kindof NSImageRep *)imageRepWithPasteboard:(NSPasteboard *)pasteboard;
 @end
 
-@interface NSBitmapImageRep : NSImageRep
+@interface NSPDFImageRep : NSImageRep
++ (nullable instancetype)imageRepWithData:(NSData *)pdfData;
+- (nullable instancetype)initWithData:(NSData *)pdfData;
+@property (readonly, retain) NSData *PDFRepresentation;
+@property (readonly) NSRect bounds;
+@property NSInteger currentPage;
+@property (readonly) NSInteger pageCount;
+@end
+
+@interface NSEPSImageRep : NSImageRep
++ (nullable instancetype)imageRepWithData:(NSData *)epsData;
+- (nullable instancetype)initWithData:(NSData *)epsData;
+- (void)prepareGState;
+@property (readonly, copy) NSData *EPSRepresentation;
+@property (readonly) NSRect boundingBox;
+@end
+
+@class CIImage;
+@interface NSCIImageRep : NSImageRep
++ (instancetype)imageRepWithCIImage:(CIImage *)image;
+- (instancetype)initWithCIImage:(CIImage *)image;
+@property (readonly, strong) CIImage *CIImage;
+@end
+
+@interface NSCustomImageRep : NSImageRep
+- (instancetype)initWithSize:(NSSize)size flipped:(BOOL)drawingHandlerShouldBeCalledWithFlippedContext
+              drawingHandler:(BOOL (^)(NSRect dstRect))drawingHandler;
+- (instancetype)initWithDrawSelector:(SEL)selector delegate:(id)delegate;
+@property (nullable, readonly, copy) BOOL (^drawingHandler)(NSRect dstRect);
+@property (nullable, readonly) SEL drawSelector;
+@property (nullable, readonly, weak) id delegate;
+@end
+
+@interface NSBitmapImageRep : NSImageRep <NSSecureCoding>
 - (instancetype)initWithCGImage:(CGImageRef)cgImage;
+- (nullable instancetype)initWithCIImage:(CIImage *)ciImage;
 - (nullable instancetype)initWithData:(NSData *)data;
+- (nullable instancetype)initWithFocusedViewRect:(NSRect)rect;
+- (instancetype)initForIncrementalLoad;
+- (NSInteger)incrementalLoadFromData:(NSData *)data complete:(BOOL)complete;
 + (nullable instancetype)imageRepWithData:(NSData *)data;
 + (NSArray<NSImageRep *> *)imageRepsWithData:(NSData *)data;
-+ (nullable NSData *)TIFFRepresentationOfImageRepsInArray:(NSArray<NSImageRep *> *)array;
-- (nullable NSData *)TIFFRepresentation;
 - (nullable instancetype)initWithBitmapDataPlanes:(unsigned char *_Nullable *_Nullable)planes pixelsWide:(NSInteger)width
                                        pixelsHigh:(NSInteger)height bitsPerSample:(NSInteger)bps
                                   samplesPerPixel:(NSInteger)spp hasAlpha:(BOOL)alpha isPlanar:(BOOL)isPlanar
                                    colorSpaceName:(NSString *)colorSpaceName bytesPerRow:(NSInteger)rBytes
                                      bitsPerPixel:(NSInteger)pBits;
+- (nullable instancetype)initWithBitmapDataPlanes:(unsigned char *_Nullable *_Nullable)planes pixelsWide:(NSInteger)width
+                                       pixelsHigh:(NSInteger)height bitsPerSample:(NSInteger)bps
+                                  samplesPerPixel:(NSInteger)spp hasAlpha:(BOOL)alpha isPlanar:(BOOL)isPlanar
+                                   colorSpaceName:(NSString *)colorSpaceName bitmapFormat:(NSUInteger)bitmapFormat
+                                      bytesPerRow:(NSInteger)rBytes bitsPerPixel:(NSInteger)pBits;
 @property (nullable, readonly) CGImageRef CGImage;
 @property (nullable, readonly) unsigned char *bitmapData;
-@property (readonly) NSInteger bitsPerSample, samplesPerPixel, bitsPerPixel, bytesPerRow, bytesPerPlane, numberOfPlanes;
+@property (readonly) NSInteger samplesPerPixel, bitsPerPixel, bytesPerRow, bytesPerPlane, numberOfPlanes;
+@property (readonly) NSUInteger bitmapFormat;
 @property (readonly, getter=isPlanar) BOOL planar;
-@property (readonly) NSString *colorSpaceName;
 - (void)getBitmapDataPlanes:(unsigned char *_Nullable *_Nonnull)data;
 - (nullable NSColor *)colorAtX:(NSInteger)x y:(NSInteger)y;
+- (void)setColor:(NSColor *)color atX:(NSInteger)x y:(NSInteger)y;
+- (void)getPixel:(NSUInteger[_Nonnull])p atX:(NSInteger)x y:(NSInteger)y;
+- (void)setPixel:(NSUInteger[_Nonnull])p atX:(NSInteger)x y:(NSInteger)y;
+- (void)colorizeByMappingGray:(CGFloat)midPoint toColor:(nullable NSColor *)midPointColor blackMapping:(nullable NSColor *)shadowColor
+                 whiteMapping:(nullable NSColor *)lightColor;
+@property (readonly, strong) NSColorSpace *colorSpace;
+- (nullable NSBitmapImageRep *)bitmapImageRepByConvertingToColorSpace:(NSColorSpace *)targetSpace
+                                                      renderingIntent:(NSColorRenderingIntent)renderingIntent;
+- (nullable NSBitmapImageRep *)bitmapImageRepByRetaggingWithColorSpace:(NSColorSpace *)newSpace;
+- (nullable id)valueForProperty:(NSString *)property;
+- (void)setProperty:(NSString *)property withValue:(nullable id)value;
++ (void)getTIFFCompressionTypes:(const NSTIFFCompression *_Nullable *_Nonnull)list count:(NSInteger *)numTypes;
++ (nullable NSString *)localizedNameForTIFFCompressionType:(NSTIFFCompression)compression;
+- (BOOL)canBeCompressedUsing:(NSTIFFCompression)compression;
+- (void)getCompression:(nullable NSTIFFCompression *)compression factor:(nullable float *)factor;
+- (void)setCompression:(NSTIFFCompression)compression factor:(float)factor;
+- (nullable NSData *)TIFFRepresentation;
+- (nullable NSData *)TIFFRepresentationUsingCompression:(NSTIFFCompression)comp factor:(float)factor;
++ (nullable NSData *)TIFFRepresentationOfImageRepsInArray:(NSArray<NSImageRep *> *)array;
++ (nullable NSData *)TIFFRepresentationOfImageRepsInArray:(NSArray<NSImageRep *> *)array usingCompression:(NSTIFFCompression)comp
+                                                   factor:(float)factor;
 - (nullable NSData *)representationUsingType:(NSUInteger)storageType properties:(NSDictionary *)properties;
++ (nullable NSData *)representationOfImageRepsInArray:(NSArray<NSImageRep *> *)imageReps usingType:(NSUInteger)storageType
+                                           properties:(NSDictionary *)properties;
 - (CGBitmapInfo)_bn_bitmapInfo;
 @end
 
@@ -1131,6 +1320,62 @@ typedef NS_ENUM(NSInteger, NSImageSymbolScale) {
 - (instancetype)configurationByApplyingConfiguration:(NSImageSymbolConfiguration *)configuration;
 @end
 
+APPKIT_EXTERN NSImageName const NSImageNameActionTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameBluetoothTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameBonjour;
+APPKIT_EXTERN NSImageName const NSImageNameBookmarksTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameCaution;
+APPKIT_EXTERN NSImageName const NSImageNameColumnViewTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameEnterFullScreenTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameEveryone;
+APPKIT_EXTERN NSImageName const NSImageNameExitFullScreenTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameFlowViewTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameFolder;
+APPKIT_EXTERN NSImageName const NSImageNameFolderBurnable;
+APPKIT_EXTERN NSImageName const NSImageNameFolderSmart;
+APPKIT_EXTERN NSImageName const NSImageNameFollowLinkFreestandingTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameFontPanel;
+APPKIT_EXTERN NSImageName const NSImageNameGoBackTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameGoForwardTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameGoLeftTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameGoRightTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameHomeTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameIChatTheaterTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameIconViewTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameInvalidDataFreestandingTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameLeftFacingTriangleTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameListViewTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameLockLockedTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameLockUnlockedTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameMenuMixedStateTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameMenuOnStateTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameMobileMe;
+APPKIT_EXTERN NSImageName const NSImageNameMultipleDocuments;
+APPKIT_EXTERN NSImageName const NSImageNamePathTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameQuickLookTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameRefreshFreestandingTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameRefreshTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameRevealFreestandingTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameRightFacingTriangleTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameShareTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameSlideshowTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameSmartBadgeTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameStatusAvailable;
+APPKIT_EXTERN NSImageName const NSImageNameStatusNone;
+APPKIT_EXTERN NSImageName const NSImageNameStatusPartiallyAvailable;
+APPKIT_EXTERN NSImageName const NSImageNameStatusUnavailable;
+APPKIT_EXTERN NSImageName const NSImageNameStopProgressFreestandingTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameStopProgressTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTrashEmpty;
+APPKIT_EXTERN NSImageName const NSImageNameTrashFull;
+APPKIT_EXTERN NSImageName const NSImageNameUser;
+APPKIT_EXTERN NSImageName const NSImageNameUserAccounts;
+APPKIT_EXTERN NSImageName const NSImageNameUserGuest;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarColorPickerFont;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarColorPickerStroke;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarCommunicationVideoTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarMailTemplate;
+APPKIT_EXTERN NSImageName const NSImageNameTouchBarNewMessageTemplate;
 APPKIT_EXTERN NSImageName const NSImageNameTouchBarAddDetailTemplate;
 APPKIT_EXTERN NSImageName const NSImageNameTouchBarAddTemplate;
 APPKIT_EXTERN NSImageName const NSImageNameTouchBarAlarmTemplate;
@@ -1248,6 +1493,17 @@ APPKIT_EXTERN NSImageName const NSImageNameTouchBarVolumeUpTemplate;
 - (nullable NSImageRep *)bestRepresentationForRect:(NSRect)rect context:(nullable NSGraphicsContext *)referenceContext
                                              hints:(nullable NSDictionary *)hints;
 - (NSImage *)imageWithLocale:(nullable id)locale;
+- (void)cancelIncrementalLoad;
++ (BOOL)canInitWithPasteboard:(NSPasteboard *)pasteboard;
+- (nullable instancetype)initWithPasteboard:(NSPasteboard *)pasteboard;
+- (nullable id)layerContentsForContentsScale:(CGFloat)layerContentsScale;
+@end
+@interface NSImage (NSImageTypes)
+@property (class, readonly, copy) NSArray<NSString *> *imageTypes, *imageUnfilteredTypes;
++ (NSArray<NSString *> *)imageFileTypes;
++ (NSArray<NSString *> *)imageUnfilteredFileTypes;
++ (NSArray<NSString *> *)imagePasteboardTypes;
++ (NSArray<NSString *> *)imageUnfilteredPasteboardTypes;
 @end
 
 @interface NSBundle (NSBundleImageExtension)
@@ -2164,6 +2420,12 @@ APPKIT_EXTERN NSTextTabOptionKey const NSTabColumnTerminatorsAttributeName;
 - (void)drawInRect:(NSRect)rect angle:(CGFloat)angle;
 - (void)drawInBezierPath:(NSBezierPath *)path angle:(CGFloat)angle;
 - (void)drawInRect:(NSRect)rect relativeCenterPosition:(NSPoint)relativeCenterPosition;
+- (void)drawInBezierPath:(NSBezierPath *)path relativeCenterPosition:(NSPoint)relativeCenterPosition;
+- (void)drawFromCenter:(NSPoint)startCenter radius:(CGFloat)startRadius toCenter:(NSPoint)endCenter radius:(CGFloat)endRadius
+               options:(NSGradientDrawingOptions)options;
+- (nullable instancetype)initWithColors:(NSArray<NSColor *> *)colorArray atLocations:(nullable const CGFloat *)locations
+                             colorSpace:(NSColorSpace *)colorSpace;
+@property (readonly, strong) NSColorSpace *colorSpace;
 @end
 
 @class NSSound;

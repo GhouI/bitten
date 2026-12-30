@@ -14,7 +14,10 @@ extern NSExceptionName const NSPortTimeoutException, NSInvalidSendPortException,
     NSPortSendException, NSPortReceiveException, NSObjectInaccessibleException, NSObjectNotAvailableException,
     NSDestinationInvalidException, NSFailedAuthenticationException;
 
+@class NSPortMessage;
 @protocol NSPortDelegate <NSObject>
+@optional
+- (void)handlePortMessage:(NSPortMessage *)message;
 @end
 
 @interface NSPort : NSObject <NSCopying>
@@ -26,8 +29,38 @@ extern NSExceptionName const NSPortTimeoutException, NSInvalidSendPortException,
 - (void)scheduleInRunLoop:(NSRunLoop *)runLoop forMode:(NSRunLoopMode)mode;
 - (void)removeFromRunLoop:(NSRunLoop *)runLoop forMode:(NSRunLoopMode)mode;
 @property (readonly) NSUInteger reservedSpaceLength;
+- (BOOL)sendBeforeDate:(NSDate *)limitDate components:(nullable NSMutableArray *)components from:(nullable NSPort *)receivePort
+              reserved:(NSUInteger)headerSpaceReserved;
+- (BOOL)sendBeforeDate:(NSDate *)limitDate msgid:(NSUInteger)msgID components:(nullable NSMutableArray *)components
+                  from:(nullable NSPort *)receivePort reserved:(NSUInteger)headerSpaceReserved;
 - (void)addConnection:(NSConnection *)conn toRunLoop:(NSRunLoop *)runLoop forMode:(NSRunLoopMode)mode;
 - (void)removeConnection:(NSConnection *)conn fromRunLoop:(NSRunLoop *)runLoop forMode:(NSRunLoopMode)mode;
+@end
+
+@protocol NSMachPortDelegate <NSPortDelegate>
+@optional
+- (void)handleMachMessage:(void *)msg;
+@end
+typedef NS_OPTIONS(NSUInteger, NSMachPortOptions) {
+    NSMachPortDeallocateNone = 0, NSMachPortDeallocateSendRight = 1UL << 0, NSMachPortDeallocateReceiveRight = 1UL << 1
+};
+@interface NSMachPort : NSPort
++ (NSPort *)portWithMachPort:(uint32_t)machPort;
+- (instancetype)initWithMachPort:(uint32_t)machPort;
++ (NSPort *)portWithMachPort:(uint32_t)machPort options:(NSMachPortOptions)options;
+- (instancetype)initWithMachPort:(uint32_t)machPort options:(NSMachPortOptions)options;
+- (void)setDelegate:(nullable id<NSMachPortDelegate>)delegate;
+- (nullable id<NSMachPortDelegate>)delegate;
+@property (readonly) uint32_t machPort;
+@end
+
+@interface NSPortMessage : NSObject
+- (instancetype)initWithSendPort:(nullable NSPort *)sendPort receivePort:(nullable NSPort *)replyPort components:(nullable NSArray *)components;
+@property (nullable, readonly, copy) NSArray *components;
+@property (nullable, readonly, retain) NSPort *receivePort;
+@property (nullable, readonly, retain) NSPort *sendPort;
+- (BOOL)sendBeforeDate:(NSDate *)date;
+@property uint32_t msgid;
 @end
 
 @interface NSRunLoop (NSRunLoopPorts)
@@ -41,6 +74,11 @@ extern NSExceptionName const NSPortTimeoutException, NSInvalidSendPortException,
 - (nullable NSPort *)portForName:(NSString *)name host:(nullable NSString *)host;
 - (BOOL)registerPort:(NSPort *)port name:(NSString *)name;
 - (BOOL)removePortForName:(NSString *)name;
+@end
+
+@interface NSMachBootstrapServer : NSPortNameServer
++ (id)sharedInstance;
+- (nullable NSPort *)servicePortWithName:(NSString *)name;
 @end
 
 extern NSString *const NSConnectionReplyMode;

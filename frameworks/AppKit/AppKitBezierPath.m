@@ -43,14 +43,18 @@ static void visit_elements(CGPathRef path, BNElementVisitor visit) {
         }
     });
 }
-static CGFloat default_flatness = 0.6;
+/* What a new path starts with. */
+static CGFloat default_flatness = 0.6, default_width = 1, default_miter = 10;
+static NSLineCapStyle default_cap = NSLineCapStyleButt;
+static NSLineJoinStyle default_join = NSLineJoinStyleMiter;
+static NSWindingRule default_winding = NSWindingRuleNonZero;
 
 @implementation NSBezierPath {
     CGMutablePathRef _path;
     CGFloat _lineWidth;
     NSLineCapStyle _cap;
     NSLineJoinStyle _join;
-    NSUInteger _winding; /* NSWindingRule: 0 non-zero, 1 even-odd */
+    NSWindingRule _winding;
     CGFloat _miter, _dash[16], _dashPhase, _flatness;
     NSInteger _dashCount;
 }
@@ -58,9 +62,12 @@ static CGFloat default_flatness = 0.6;
 - (instancetype)init {
     if ((self = [super init])) {
         _path = CGPathCreateMutable();
-        _lineWidth = 1;
-        _miter = 10;
-        _flatness = 0.6;
+        _lineWidth = default_width;
+        _miter = default_miter;
+        _flatness = default_flatness;
+        _cap = default_cap;
+        _join = default_join;
+        _winding = default_winding;
     }
     return self;
 }
@@ -149,8 +156,8 @@ static CGFloat default_flatness = 0.6;
 - (void)appendBezierPathWithArcFromPoint:(NSPoint)p1 toPoint:(NSPoint)p2 radius:(CGFloat)radius {
     CGPathAddArcToPoint(_path, NULL, p1.x, p1.y, p2.x, p2.y, radius);
 }
-- (NSUInteger)windingRule { return _winding; }
-- (void)setWindingRule:(NSUInteger)rule { _winding = rule; }
+- (NSWindingRule)windingRule { return _winding; }
+- (void)setWindingRule:(NSWindingRule)rule { _winding = rule; }
 - (void)_bn_apply:(CGContextRef)c {
     CGContextBeginPath(c);
     CGContextAddPath(c, _path);
@@ -197,13 +204,14 @@ static CGFloat default_flatness = 0.6;
     if (n) *n = _dashCount;
     if (phase) *phase = _dashPhase;
 }
-- (void)_bn_setCGPath:(CGPathRef)path {
-    CGPathRelease(_path);
-    _path = CGPathCreateMutableCopy(path);
+- (void)setCGPath:(CGPathRef)path {
+    CGMutablePathRef old = _path; /* it may be this path's own */
+    _path = path ? CGPathCreateMutableCopy(path) : CGPathCreateMutable();
+    CGPathRelease(old);
 }
-+ (NSBezierPath *)_bn_bezierPathWithCGPath:(CGPathRef)path {
++ (NSBezierPath *)bezierPathWithCGPath:(CGPathRef)path {
     NSBezierPath *p = [self new];
-    [p _bn_setCGPath:path];
+    p.CGPath = path;
     return p;
 }
 - (CGFloat)lineWidth { return _lineWidth; }
@@ -218,6 +226,16 @@ static CGFloat default_flatness = 0.6;
 - (CGPathRef)CGPath { return _path; }
 + (CGFloat)defaultFlatness { return default_flatness; }
 + (void)setDefaultFlatness:(CGFloat)f { default_flatness = f; }
++ (CGFloat)defaultLineWidth { return default_width; }
++ (void)setDefaultLineWidth:(CGFloat)w { default_width = w; }
++ (CGFloat)defaultMiterLimit { return default_miter; }
++ (void)setDefaultMiterLimit:(CGFloat)m { default_miter = m; }
++ (NSLineCapStyle)defaultLineCapStyle { return default_cap; }
++ (void)setDefaultLineCapStyle:(NSLineCapStyle)c { default_cap = c; }
++ (NSLineJoinStyle)defaultLineJoinStyle { return default_join; }
++ (void)setDefaultLineJoinStyle:(NSLineJoinStyle)j { default_join = j; }
++ (NSWindingRule)defaultWindingRule { return default_winding; }
++ (void)setDefaultWindingRule:(NSWindingRule)w { default_winding = w; }
 - (NSInteger)elementCount {
     __block NSInteger n = 0;
     visit_elements(self.CGPath, ^(NSInteger i, NSInteger kind, const CGPoint *p, BOOL *stop) { n++; });
@@ -266,7 +284,7 @@ static CGFloat default_flatness = 0.6;
     for (NSInteger i = 0; i < n; i++) {
         CGAffineTransform t = CGAffineTransformMakeTranslation(at.x, at.y);
         CGPathRef outline = CTFontCreatePathForGlyph((__bridge CTFontRef)font, glyphs[i], &t);
-        if (outline) [self appendBezierPath:[NSBezierPath _bn_bezierPathWithCGPath:outline]];
+        if (outline) [self appendBezierPath:[NSBezierPath bezierPathWithCGPath:outline]];
         CGPathRelease(outline);
         CGSize advance = CGSizeZero;
         CTFontGetAdvancesForGlyphs((__bridge CTFontRef)font, kCTFontOrientationHorizontal, &glyphs[i], &advance, 1);

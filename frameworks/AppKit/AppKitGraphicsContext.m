@@ -275,3 +275,9 @@ void NSRectFillListWithColors(const NSRect *rects, NSColor *const *colors, NSInt
         NSRectFill(rects[i]);
     }
 }
+void NSRectFillListWithColorsUsingOperation(const NSRect *rects, NSColor *const *colors, NSInteger count, NSCompositingOperation op) {
+    for (NSInteger i = 0; i < count; i++) {
+        [colors[i] setFill];
+        NSRectFillUsingOperation(rects[i], op);
+    }
+}
