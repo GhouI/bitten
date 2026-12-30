@@ -215,6 +215,10 @@ nothing is saved in the clear again: with the service gone, programs are told th
 no keychain is available. If you delete the key, the passwords cannot be read again;
 remove `bitten.keychain` to start anew.
 
+A program can name the programs that may read a password it saves. Any other has to
+ask you first: Allow, Deny or Always Allow. Without a display nobody can be asked,
+and it is refused.
+
 Encryption protects the file on a disk or backup that someone else reads. It does
 not keep programs apart: whatever runs as you while the keyring is unlocked can
 ask it for the key. Copies of the old file that the disk or a backup still has are

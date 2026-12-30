@@ -448,9 +448,13 @@ loaded when it is there, like libpulse, and is not a dependency.
   there is taken in later.
 - The key crosses the bus by the service's "plain" algorithm: who can listen on
   the user's own socket can ask for it as well.
-- Programs are not kept apart from each other: the Secret Service has no such
-  notion either. Access groups, and the keychains a program makes for itself,
-  are kept apart in what the calls find.
+- Programs are kept apart only by the calls: one that opens the file with the key
+  reads all of it. Access groups, the keychains a program makes for itself, and
+  the access list of a password that was given one count in what the calls find
+  and hand out. A password without a list is any program's, where a Mac would
+  trust its maker alone; lists on keys are kept and not acted on. A program is
+  known by its executable's digest, as unsigned code is on a Mac, so an updated
+  one has to ask the user again.
 
 ### Carbon's services work within the program
 There is one program to a session here, so what macOS passes between programs
