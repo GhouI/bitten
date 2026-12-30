@@ -32,7 +32,7 @@ static struct ivar **d_class_copyIvarList(Class cls, unsigned *count) {
     REALIZED(cls);
     struct ivar_list *l = RW(cls)->ro->ivars;
     if (!l || !l->count) return NULL;
-    struct ivar **out = malloc((l->count + 1) * sizeof *out);
+    struct ivar **out = dx_malloc((l->count + 1) * sizeof *out);
     for (uint32_t i = 0; i < l->count; i++) out[i] = (struct ivar *)((char *)&l->first + i * l->entsize);
     out[l->count] = NULL;
     if (count) *count = l->count;

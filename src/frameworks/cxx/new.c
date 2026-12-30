@@ -30,7 +30,7 @@ DX_EXPORT("__ZSt7nothrow", &d_nothrow);
 static void *aligned(size_t n, size_t align) {
     if (align < sizeof(void *)) align = sizeof(void *);
     void *p = NULL;
-    if (posix_memalign(&p, align, n ? n : 1)) p = NULL;
+    if (dx_posix_memalign(&p, align, n ? n : 1)) p = NULL;
     return p;
 }
 
@@ -42,21 +42,21 @@ static void run_new_handler(void) {
 }
 static void *d_new(size_t n) {
     void *p;
-    while (!(p = malloc(n ? n : 1))) run_new_handler();
+    while (!(p = dx_malloc(n ? n : 1))) run_new_handler();
     return p;
 }
-static void *d_new_nothrow(size_t n, const void *tag) { (void)tag; return malloc(n ? n : 1); }
+static void *d_new_nothrow(size_t n, const void *tag) { (void)tag; return dx_malloc(n ? n : 1); }
 static void *d_new_aligned(size_t n, size_t align) {
     void *p;
     while (!(p = aligned(n, align))) run_new_handler();
     return p;
 }
 static void *d_new_aligned_nothrow(size_t n, size_t align, const void *tag) { (void)tag; return aligned(n, align); }
-static void d_delete(void *p) { free(p); }
-static void d_delete_sized(void *p, size_t n) { (void)n; free(p); }
-static void d_delete_aligned(void *p, size_t align) { (void)align; free(p); }
-static void d_delete_sized_aligned(void *p, size_t n, size_t align) { (void)n; (void)align; free(p); }
-static void d_delete_nothrow(void *p, const void *tag) { (void)tag; free(p); }
+static void d_delete(void *p) { dx_free(p); }
+static void d_delete_sized(void *p, size_t n) { (void)n; dx_free(p); }
+static void d_delete_aligned(void *p, size_t align) { (void)align; dx_free(p); }
+static void d_delete_sized_aligned(void *p, size_t n, size_t align) { (void)n; (void)align; dx_free(p); }
+static void d_delete_nothrow(void *p, const void *tag) { (void)tag; dx_free(p); }
 
 /* operator new / new[] (unsigned long), nothrow, align_val_t */
 DX_EXPORT("__Znwm", d_new);

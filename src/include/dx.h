@@ -61,6 +61,16 @@ void dx_thread_run_destructors(struct dx_thread *t);
 int dx_thread_join(struct dx_thread *t, void **result);
 int dx_thread_detach(struct dx_thread *t);
 
+/* ---- memory ------------------------------------------------------------
+ * The program's malloc and free (malloc_zones.c), which may be a zone of its
+ * own: for what it is to free, and what it hands over to be freed. */
+void *dx_malloc(size_t n);
+void *dx_calloc(size_t count, size_t size);
+void *dx_realloc(void *p, size_t n);
+int dx_posix_memalign(void **out, size_t align, size_t n);
+void dx_free(void *p);
+void *dx_given(void *block); /* a block of the host's malloc, now the program's */
+
 /* ---- errno ------------------------------------------------------------ */
 int dx_errno_to_darwin(int host_errno);
 int dx_errno_from_darwin(int d);

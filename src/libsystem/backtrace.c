@@ -121,7 +121,7 @@ static int format_frame(int idx, const void *addr, char *buf, size_t cap) {
 
 static char **d_backtrace_symbols(void *const *array, int size) {
     if (size < 0 || (size > 0 && !array)) return NULL;
-    if (size == 0) return calloc(1, sizeof(char *));
+    if (size == 0) return dx_calloc(1, sizeof(char *));
 
     size_t total_str = 0;
     for (int i = 0; i < size; i++) {
@@ -131,7 +131,7 @@ static char **d_backtrace_symbols(void *const *array, int size) {
     }
     size_t table_bytes = (size_t)size * sizeof(char *);
     if (table_bytes > SIZE_MAX - total_str) return NULL;
-    char *block = malloc(table_bytes + total_str);
+    char *block = dx_malloc(table_bytes + total_str);
     if (!block) return NULL;
 
     char **out = (char **)block;

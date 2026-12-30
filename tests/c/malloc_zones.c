@@ -1,5 +1,7 @@
 /* malloc zones: a program can register its own zone, move it to the front of
- * the list, and have free, realloc and malloc_size find its blocks. */
+ * the list, and have free, realloc and malloc_size find its blocks. The zone
+ * in front is where malloc goes, and malloc_default_zone's is not in the list
+ * but stands for that one (as jemalloc's zone.c, which relies on it, says). */
 #include "darwin.h"
 
 typedef struct zone zone_t;
@@ -35,12 +37,21 @@ size_t malloc_zone_pressure_relief(zone_t *, size_t);
 size_t malloc_size(const void *);
 void *realloc(void *, size_t);
 
+void *_Znwm(size_t);
+void _ZdlPv(void *);
+char *strdup(const char *);
+void *calloc(size_t, size_t);
+int asprintf(char **, const char *, ...);
+void *CFAllocatorAllocate(const void *, long, unsigned long);
+void CFAllocatorDeallocate(const void *, void *);
+
 static char pool[4096];
 static int freed, resized;
 static size_t pool_size(zone_t *z, const void *p) {
     return (const char *)p >= pool && (const char *)p < pool + sizeof pool ? 64 : 0;
 }
 static void *pool_malloc(zone_t *z, size_t n) { return pool + 128; }
+static void *pool_calloc(zone_t *z, size_t a, size_t b) { return pool + 192; }
 static void pool_free(zone_t *z, void *p) { freed++; }
 static void *pool_realloc(zone_t *z, void *p, size_t n) { resized++; return pool + 256; }
 
@@ -50,19 +61,21 @@ int main(void) {
     unsigned n = 0;
     CHECK(def && purgeable && def != purgeable);
     CHECK(malloc_get_all_zones(0, 0, &all, &n) == 0 && n == 2);
-    CHECK(all[0] == def && all[1] == purgeable);
-    CHECK(def->introspect != 0);
+    zone_t *system = all[0];
+    CHECK(system != def && all[1] == purgeable);
+    CHECK(def->introspect != 0 && system->introspect != 0);
 
     mine = *def;
     mine.size = pool_size;
     mine.malloc = pool_malloc;
+    mine.calloc = pool_calloc;
     mine.free = pool_free;
     mine.realloc = pool_realloc;
     mine.zone_name = "Mine";
     malloc_zone_register(&mine);
     /* the way a program puts its zone first */
-    malloc_zone_unregister(def);
-    malloc_zone_register(def);
+    malloc_zone_unregister(system);
+    malloc_zone_register(system);
     malloc_zone_unregister(purgeable);
     malloc_zone_register(purgeable);
     CHECK(malloc_get_all_zones(0, 0, &all, &n) == 0 && n == 3);
@@ -85,10 +98,27 @@ int main(void) {
     CHECK(malloc_zone_memalign(&mine, 64, 10) == 0);
     CHECK(malloc_zone_pressure_relief(&mine, 0) == 0);
 
-    void *q = malloc(100);
-    CHECK(malloc_size(q) >= 100 && malloc_zone_from_ptr(q) == def);
+    /* malloc, what stands for it and what gives the program a block to free */
+    CHECK(malloc(100) == pool + 128 && calloc(1, 100) == pool + 192 && realloc(0, 10) == pool + 128);
+    CHECK(malloc_zone_malloc(def, 10) == pool + 128 && def->malloc(def, 10) == pool + 128);
+    CHECK(_Znwm(10) == pool + 128);
+    CHECK(strdup("given") == pool + 128 && !strcmp(pool + 128, "given"));
+    char *text = 0;
+    CHECK(asprintf(&text, "%d", 42) == 2 && text == pool + 128 && !strcmp(text, "42"));
+    CHECK(CFAllocatorAllocate(0, 10, 0) == pool + 128);
+    _ZdlPv(text);
+    CFAllocatorDeallocate(0, text);
+    CHECK(freed == 3);
+    /* the system's own zone is still its own */
+    void *q = malloc_zone_malloc(system, 100);
+    CHECK(q != pool + 128 && malloc_size(q) >= 100 && malloc_zone_from_ptr(q) == system);
     q = realloc(q, 1000);
-    CHECK(q && malloc_size(q) >= 1000);
+    CHECK(q && malloc_size(q) >= 1000 && malloc_zone_from_ptr(q) == system);
+    free(q);
+    malloc_zone_unregister(&mine);
+    CHECK(malloc_get_all_zones(0, 0, &all, &n) == 0 && n == 2);
+    q = malloc(100);
+    CHECK(q != pool + 128 && malloc_zone_from_ptr(q) == system);
     free(q);
 
     /* blocks come cleared, whatever was in the memory before */
@@ -108,9 +138,7 @@ int main(void) {
             free(b);
         }
     }
-    CHECK(freed == 1 && resized == 1);
-    malloc_zone_unregister(&mine);
-    CHECK(malloc_get_all_zones(0, 0, &all, &n) == 0 && n == 2);
+    CHECK(freed == 3 && resized == 1);
     puts("malloc zones ok");
     return 0;
 }

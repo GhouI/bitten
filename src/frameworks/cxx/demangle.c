@@ -1,7 +1,8 @@
 /* Itanium C++ ABI __cxa_demangle.
- * Darwin's malloc/realloc/free bind to the host allocator, so the host
- * C++ ABI demangler satisfies the exact buffer ownership/reallocation ABI. */
+ * The host's demangler does the work; the buffer is the program's memory. */
 #define _GNU_SOURCE
+#include <stdlib.h>
+#include <string.h>
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stddef.h>
@@ -36,6 +37,20 @@ static char *d_cxa_demangle(const char *mangled_name, char *output_buffer,
         if (status) *status = -1;
         dx_fatal("libc++abi: host __cxa_demangle unavailable");
     }
-    return host_demangle(mangled_name, output_buffer, length, status);
+    /* the program's buffer is its own to grow */
+    char *text = host_demangle(mangled_name, NULL, NULL, status);
+    if (!text) return NULL;
+    size_t size = strlen(text) + 1;
+    if (!output_buffer) {
+        if (length) *length = size;
+        return dx_given(text);
+    }
+    if (*length < size) {
+        output_buffer = dx_realloc(output_buffer, size);
+        *length = size;
+    }
+    if (output_buffer) memcpy(output_buffer, text, size);
+    free(text);
+    return output_buffer;
 }
 DX_EXPORT("___cxa_demangle", d_cxa_demangle);

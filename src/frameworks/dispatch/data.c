@@ -65,7 +65,7 @@ static void storage_release(struct data_storage *storage) {
     if (atomic_fetch_sub_explicit(&storage->refs, 1, memory_order_acq_rel) != 1) return;
     switch (storage->kind) {
     case DATA_FREE:
-        free((void *)storage->bytes);
+        dx_free((void *)storage->bytes);
         break;
     case DATA_MUNMAP:
         if (storage->bytes && storage->size) munmap((void *)storage->bytes, storage->size);

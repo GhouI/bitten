@@ -122,7 +122,10 @@ DX_FN(abort_report_np);
 
 /* ---- memory (frees and zones: malloc_zones.c) ----------------------------- */
 
-DX_PASS(calloc);
+static char *d_strdup(const char *s) { return dx_given(strdup(s)); }
+DX_FN(strdup);
+static char *d_strndup(const char *s, size_t n) { return dx_given(strndup(s, n)); }
+DX_FN(strndup);
 static size_t d_malloc_good_size(size_t n) { return (n + 15) & ~(size_t)15; }
 DX_FN(malloc_good_size);
 /* ---- strings ----------------------------------------------------------- */
@@ -131,7 +134,7 @@ DX_PASS(memcpy); DX_PASS(memmove); DX_PASS(memset); DX_PASS(memcmp); DX_PASS(mem
 DX_PASS(memrchr); DX_PASS(memmem); DX_PASS(memccpy);
 DX_PASS(strlen); DX_PASS(strnlen); DX_PASS(strcmp); DX_PASS(strncmp); DX_PASS(strcpy);
 DX_PASS(strncpy); DX_PASS(strcat); DX_PASS(strncat); DX_PASS(strchr); DX_PASS(strrchr);
-DX_PASS(strstr); DX_PASS(strdup); DX_PASS(strndup); DX_PASS(strcasecmp); DX_PASS(strncasecmp);
+DX_PASS(strstr);  DX_PASS(strcasecmp); DX_PASS(strncasecmp);
 DX_PASS(strcasestr); DX_PASS(strspn); DX_PASS(strcspn); DX_PASS(strpbrk); DX_PASS(strtok);
 DX_PASS(strtok_r); DX_PASS(strsep); DX_PASS(strlcpy); DX_PASS(strlcat); DX_PASS(stpcpy);
 DX_PASS(stpncpy); DX_PASS(strcoll); DX_PASS(strxfrm);

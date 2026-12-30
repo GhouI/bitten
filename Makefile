@@ -80,12 +80,14 @@ $(BUILD)/sdk/libSystem.tbd: $(BUILD)/mrun tools/gen-tbd.sh
 
 # These call the C++ library by symbol name.
 CXX_USERS := cxx_% carbon regressions threads
+# SQLite and libxml2 are the host's, which the stub libSystem does not list.
+LIBS_regressions := tests/include/libsqlite3.tbd tests/include/libxml2.tbd
 $(BUILD)/tests/c/%: tests/c/%.c tests/include/darwin.h | $(LIBCXX) $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) -target x86_64-apple-macos11 -O1 -ffreestanding -fno-builtin -fblocks -nostdinc \
 	    -Itests/include -fno-stack-protector -c -o $@.o $<
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
-	    $(if $(filter $(CXX_USERS),$*),$(LIBCXX)) -L$(BUILD)/sdk -lSystem -o $@ $@.o
+	    $(if $(filter $(CXX_USERS),$*),$(LIBCXX)) $(LIBS_$*) -L$(BUILD)/sdk -lSystem -o $@ $@.o
 
 # Those named lib_* are compiled like the library, on its headers.
 cxx_test_flags = $(if $(filter lib_%,$(1)),$(LIBCXX_CFLAGS) -Iframeworks/libcxx,$(or $(CXXOPT_$(1)),-O0))
