@@ -10,6 +10,7 @@ internal final class _DrawEffectNode: _ViewNode {
   var hitTestable = true
   /// Extra pixels around its content's drawn bounds (e.g. shadow/blur).
   var margin: CGFloat = 0
+  var asLayer = false
   init(content: _ViewNode, environment: EnvironmentValues, apply: @escaping (CGContext, CGRect) -> Bool) {
     self.apply = apply
     super.init(environment: environment, children: [content])
@@ -24,7 +25,11 @@ internal final class _DrawEffectNode: _ViewNode {
   }
   override func draw(_ context: CGContext) {
     CGContextSaveGState(context)
-    if apply(context, frame) { children[0].draw(context) }
+    if apply(context, frame) {
+      if asLayer { CGContextBeginTransparencyLayer(context, nil) }
+      children[0].draw(context)
+      if asLayer { CGContextEndTransparencyLayer(context) }
+    }
     CGContextRestoreGState(context)
   }
 }
@@ -36,10 +41,13 @@ internal protocol _DrawingModifier: ViewModifier where Body == Never {
   var _shows: Bool { get }
   /// Extra pixels this effect can draw outside its content's bounds.
   var _drawnMargin: CGFloat { get }
+  /// Whether the change is to the content as one picture.
+  var _drawsAsLayer: Bool { get }
 }
 extension _DrawingModifier {
   var _shows: Bool { return true }
   var _drawnMargin: CGFloat { return 0 }
+  var _drawsAsLayer: Bool { return false }
   public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
                                body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
     let m = modifier.value
@@ -48,6 +56,7 @@ extension _DrawingModifier {
     let node = _DrawEffectNode(content: content, environment: env) { m.apply($0, $1, env) }
     node.hitTestable = m._shows
     node.margin = m._drawnMargin
+    node.asLayer = m._drawsAsLayer
     return _ViewOutputs(node)
   }
   public func body(content: Content) -> Never { fatalError("no body") }
@@ -82,13 +91,15 @@ public struct _ShadowEffect: _DrawingModifier, Equatable {
     self.offset = offset
   }
   func apply(_ context: CGContext, _ frame: CGRect, _ environment: EnvironmentValues) -> Bool {
-    CGContextSetShadowWithColor(context, CGSize(width: offset.width, height: -offset.height), radius,
+    CGContextSetShadowWithColor(context, CGSize(width: offset.width, height: -offset.height), radius * 2,
                                 color.resolve(in: environment).cgColor)
     return true
   }
   var _drawnMargin: CGFloat {
-    return max(0, radius * 2) + max(Swift.abs(offset.width), Swift.abs(offset.height))
+    return max(0, radius * 3) + max(Swift.abs(offset.width), Swift.abs(offset.height)) + 2
   }
+  /// The shadow of the content as a whole: its parts cast none on each other.
+  var _drawsAsLayer: Bool { return true }
   public static func == (a: _ShadowEffect, b: _ShadowEffect) -> Bool {
     return a.color == b.color && a.radius == b.radius && a.offset.width == b.offset.width && a.offset.height == b.offset.height
   }

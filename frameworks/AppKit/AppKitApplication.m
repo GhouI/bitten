@@ -166,6 +166,8 @@ static NSMutableArray *modal_stack;
 }
 - (void)stopModal { [self stopModalWithCode:NSModalResponseStop]; }
 - (void)abortModal { [self stopModalWithCode:NSModalResponseAbort]; }
+- (BOOL)_isRunningModal { return modal_running; } /* Gecko asks these */
+- (BOOL)_isRunningAppModal { return modal_running; }
 - (NSWindow *)modalWindow { return modal_running ? modal_window : nil; }
 - (NSApplicationPresentationOptions)presentationOptions { return [props(self)[@"presentation"] unsignedIntegerValue]; }
 - (void)setPresentationOptions:(NSApplicationPresentationOptions)o { props(self)[@"presentation"] = @(o); }
@@ -466,6 +468,7 @@ static NSMutableArray *modal_stack;
     [self _post:NSApplicationWillFinishLaunchingNotification];
     NSArray<NSURL *> *documents = [self _bn_launchDocuments];
     [self _bn_openURLs:documents];
+    BOOL restored = [self _bn_restoreWindows];
     n = [NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification object:self userInfo:nil];
     if ([_delegate respondsToSelector:@selector(applicationDidFinishLaunching:)])
         [_delegate applicationDidFinishLaunching:n];
@@ -474,7 +477,7 @@ static NSMutableArray *modal_stack;
     if ([sb respondsToSelector:@selector(_bn_layout)])
         ((void (*)(id, SEL))objc_msgSend)(sb, @selector(_bn_layout));
     [self activate];
-    BOOL shouldUntitled = !documents.count;
+    BOOL shouldUntitled = !documents.count && !restored;
     if (shouldUntitled && [_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)])
         shouldUntitled = ((BOOL (*)(id, SEL, id))objc_msgSend)(_delegate, @selector(applicationShouldOpenUntitledFile:), self);
     if (shouldUntitled && [_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)])
@@ -503,6 +506,7 @@ static NSMutableArray *modal_stack;
     [self _bn_terminateNow];
 }
 - (void)_bn_terminateNow {
+    [self _bn_saveWindows];
     [self _bn_tell:NSApplicationWillTerminateNotification delegate:@selector(applicationWillTerminate:)];
     exit(0);
 }

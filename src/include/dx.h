@@ -54,12 +54,24 @@ struct dx_thread {
     uint64_t tid;
     uint32_t tsd_gen[DX_TSD_SLOTS];
     struct dx_thread *next, *prev; /* the running threads (thread.c) */
+    unsigned qos;                  /* its quality of service class, 0 when never set */
+    int qos_relative;
 };
 struct dx_thread *dx_thread_self(void);
 struct dx_thread *dx_thread_attach(void); /* create + install block for calling thread */
 void dx_thread_run_destructors(struct dx_thread *t);
 int dx_thread_join(struct dx_thread *t, void **result);
 int dx_thread_detach(struct dx_thread *t);
+
+/* ---- memory ------------------------------------------------------------
+ * The program's malloc and free (malloc_zones.c), which may be a zone of its
+ * own: for what it is to free, and what it hands over to be freed. */
+void *dx_malloc(size_t n);
+void *dx_calloc(size_t count, size_t size);
+void *dx_realloc(void *p, size_t n);
+int dx_posix_memalign(void **out, size_t align, size_t n);
+void dx_free(void *p);
+void *dx_given(void *block); /* a block of the host's malloc, now the program's */
 
 /* ---- errno ------------------------------------------------------------ */
 int dx_errno_to_darwin(int host_errno);

@@ -138,6 +138,12 @@ static bool draw_image_aligned(CGContextRef c, CGRect r, const struct cg_image *
 static void draw_image(CGContextRef c, CGRect r, const struct cg_image *img, bool tile) {
     if (!c || !img || r.size.width == 0 || r.size.height == 0) return;
     if (c->pdf) { pdf_out_image(c, r, img, tile); return; }
+    CGRect box = cg_rect_apply(r, c->gs->ctm);
+    if (cg_style_begin(c, tile ? NULL : &box)) {
+        draw_image(c, r, img, tile);
+        d_CGContextEndTransparencyLayer(c);
+        return;
+    }
     if (!tile && draw_image_aligned(c, r, img)) return;
     struct image_paint ip = {img, cg_invert(c->gs->ctm), r, c->gs->interpolation != 1 && img->interpolate, tile, {0}};
     memcpy(ip.fill, c->gs->fill, sizeof ip.fill);

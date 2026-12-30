@@ -172,6 +172,7 @@ FIXED_COLOR(purpleColor, [NSColor colorWithSRGBRed:0.5 green:0 blue:0.5 alpha:1]
 FIXED_COLOR(brownColor, [NSColor colorWithSRGBRed:0.6 green:0.4 blue:0.2 alpha:1])
 FIXED_COLOR(controlAccentColor, [NSColor colorWithSRGBRed:0 green:0.48 blue:1 alpha:1])
 + (NSColor *)selectedContentBackgroundColor { return [self controlAccentColor]; }
++ (NSColor *)textInsertionPointColor { return [self controlAccentColor]; }
 + (NSColor *)colorWithPatternImage:(NSImage *)image {
     return image ? [[BNPatternColor alloc] initWithPatternImage:image] : [NSColor clearColor];
 }

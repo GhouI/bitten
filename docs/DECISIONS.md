@@ -82,8 +82,13 @@ are left alone.
   messages are named on stderr and return zero).
 - Certificates are judged by the host's OpenSSL with the machine's roots or
   the program's own anchors; without OpenSSL 3 the answer is "not
-  trusted". Revocation is not looked up. The override that accepts
-  everything is opt-in and logs a warning.
+  trusted". The override that accepts everything is opt-in and logs a warning.
+- Revocation is looked up, by OCSP and then CRL, only when the program adds a
+  revocation policy or hands over an OCSP response: with the SSL policy alone a
+  revoked certificate is accepted. It is looked up last, for a chain that is
+  good otherwise. When the chain fails for another reason, as an expired
+  certificate does, nobody asks, so a program that makes an exception for that
+  reason lets a revoked certificate through too.
 - The display back end transports windows drawn by the app through
   bitten's frameworks. It is distinct from the separate terminal viewer.
 
@@ -260,7 +265,7 @@ processor, lavapipe, is enough for that. Its speed says nothing of a card's.
 `tests/metal/card.sh` checks and times a real card.
 
 ### Open source libraries macOS ships are the host's copy
-ICU, expat, ncurses with panel, libedit and CUPS are the same source on both
+ICU, expat, ncurses with panel, libedit, CUPS, libxml2, libxslt and SQLite are the same source on both
 systems, so a program's imports bind straight to the host's library
 (`src/frameworks/hostlib`). That is right only where the structures are the
 same too. Compared by their headers and by what programs do with them, these are not,
@@ -458,9 +463,22 @@ loaded when it is there, like libpulse, and is not a dependency.
   there is taken in later.
 - The key crosses the bus by the service's "plain" algorithm: who can listen on
   the user's own socket can ask for it as well.
-- Programs are not kept apart from each other: the Secret Service has no such
-  notion either. Access groups, and the keychains a program makes for itself,
-  are kept apart in what the calls find.
+- Access groups, and the keychains a program makes for itself, are kept apart in
+  what the calls find.
+- **Access lists are checked by the calls, and guard against no more than that.**
+  A program that is not on an item's list has to ask the user before it reads a
+  password, before it reads or exports a private key, signs with it or uses it for
+  TLS, and before it changes the list. A key object has its item's list with it,
+  into another keychain too. This stops programs that go by the calls. It does not
+  stop a hostile one of the same user: Security runs inside each program here,
+  where a Mac has a process of its own for it. Such a program can read
+  `bitten.plist` itself where there is no Secret Service, and can ask an unlocked
+  service for the key where there is one.
+- An item without a list is any program's, where a Mac would trust its maker alone.
+  Any program may delete an item or give it other contents, as before.
+  `SecItemImport` does not act on a list in its parameters: what it imports has none.
+- A program is known by its executable's digest, as unsigned code is on a Mac, so an
+  updated one has to ask the user again.
 
 ### Carbon's services work within the program
 There is one program to a session here, so what macOS passes between programs

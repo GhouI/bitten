@@ -289,6 +289,8 @@ static OSStatus d_TSMSetDocumentProperty(void *document, uint32_t tag, uint32_t 
 DX_FN(TSMSetDocumentProperty);
 static OSStatus d_TSMRemoveDocumentProperty(void *document, uint32_t tag) { return document ? noErr : -50; }
 DX_FN(TSMRemoveDocumentProperty);
+static void *d_TSMGetActiveDocument(void) { return NULL; }
+DX_FN(TSMGetActiveDocument);
 
 static OSStatus d_TISSelectInputSource(CFTypeRef source) { return noErr; }
 DX_FN(TISSelectInputSource);
@@ -436,6 +438,9 @@ static int32_t d_SetApplicationIsDaemon(unsigned char daemon) { return 0; }
 DX_FN(SetApplicationIsDaemon);
 static int32_t d_CGSSetDenyWindowServerConnections(unsigned char deny) { return 0; }
 DX_FN(CGSSetDenyWindowServerConnections);
+/* A process that has shown no window has no connection to close. */
+static void d_CGSShutdownServerConnections(void) {}
+DX_FN(CGSShutdownServerConnections);
 static void d__LSSetApplicationLaunchServicesServerConnectionStatus(uint64_t flags, const void *allow) {}
 DX_FN(_LSSetApplicationLaunchServicesServerConnectionStatus);
 static void d__CSCheckFixDisable(void) {}

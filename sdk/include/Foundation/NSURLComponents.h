@@ -12,6 +12,8 @@ __attribute__((swift_bridge("Foundation.URLQueryItem")))
 @property (readonly, copy) NSString *name;
 @property (nullable, readonly, copy) NSString *value;
 @end
+@interface NSURLQueryItem (NSSecureCoding) <NSSecureCoding>
+@end
 
 __attribute__((swift_bridge("Foundation.URLComponents")))
 @interface NSURLComponents : NSObject <NSCopying>

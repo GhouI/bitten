@@ -180,6 +180,10 @@ static void panel_ended(id panel, id delegate, SEL ended, void *info) {
         });
 }
 
+/* What an accessory's summary of its settings is made of. */
+NSString *const NSPrintPanelAccessorySummaryItemNameKey = @"name";
+NSString *const NSPrintPanelAccessorySummaryItemDescriptionKey = @"description";
+
 @interface NSPrintPanel : NSObject
 @property NSUInteger options;
 @property (copy) NSString *helpAnchor, *jobStyleHint;

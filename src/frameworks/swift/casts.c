@@ -537,9 +537,13 @@ static int cast(sw_opaque *dest, sw_opaque *src, const sw_metadata *type, const 
     case SW_KIND_OPTIONAL:
         return cast_to_optional(dest, src, type, target);
     case SW_KIND_EXISTENTIAL:
-        return cast_to_existential(dest, src, type, target);
+        if (cast_to_existential(dest, src, type, target)) return 1;
+        if (sk != SW_KIND_OPTIONAL) return 0;
+        break; /* what the Optional holds may conform */
     case SW_KIND_EXISTENTIAL_METATYPE:
-        return cast_to_existential_metatype(dest, src, type, target);
+        if (cast_to_existential_metatype(dest, src, type, target)) return 1;
+        if (sk != SW_KIND_OPTIONAL) return 0;
+        break;
     case SW_KIND_TUPLE:
         if (sk == SW_KIND_TUPLE) return cast_to_tuple(dest, src, type, target);
         break;

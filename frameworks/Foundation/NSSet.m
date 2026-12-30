@@ -76,6 +76,16 @@ static id make_set(id self, const id __unsafe_unretained objects[], NSUInteger c
     [m addObject:object];
     return [m copy];
 }
+- (NSSet *)setByAddingObjectsFromSet:(NSSet *)other {
+    NSMutableSet *m = [self mutableCopy];
+    [m unionSet:other];
+    return [m copy];
+}
+- (NSSet *)setByAddingObjectsFromArray:(NSArray *)other {
+    NSMutableSet *m = [self mutableCopy];
+    [m addObjectsFromArray:other];
+    return [m copy];
+}
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state objects:(id __unsafe_unretained[])buffer count:(NSUInteger)len {
     if (state->state == 0) {
         id __autoreleasing snapshot = self.allObjects;

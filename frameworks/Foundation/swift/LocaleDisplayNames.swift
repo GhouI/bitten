@@ -160,16 +160,55 @@ public func _bnLocaleDisplayName(_ display: UnsafePointer<CChar>, _ kind: CChar,
   return name.map { strdup($0) }
 }
 
+/// For NSLocale: what a locale's identifier says or implies, as a C string
+/// the caller frees, or NULL.
+@_cdecl("_bn_locale_value")
+public func _bnLocaleValue(_ identifier: UnsafePointer<CChar>, _ kind: CChar) -> UnsafeMutablePointer<CChar>? {
+  let l = Locale(identifier: String(cString: identifier))
+  let tags = l._subtags
+  let value: String?
+  switch UInt8(bitPattern: kind) {
+  case UInt8(ascii: "l"): value = l.languageCode
+  case UInt8(ascii: "s"): value = tags.script
+  case UInt8(ascii: "r"): value = tags.region
+  case UInt8(ascii: "v"): value = tags.variant
+  case UInt8(ascii: "g"): value = l.region?.identifier
+  case UInt8(ascii: "k"): value = l._keywordList.map { $0.0 + "=" + $0.1 }.joined(separator: ";")
+  case UInt8(ascii: "c"): value = l.calendar.identifier._cldrName
+  case UInt8(ascii: "o"): value = l._keywords["collation"]
+  case UInt8(ascii: "m"): value = l.measurementSystem == .us ? "U.S." : l.measurementSystem == .uk ? "U.K." : "Metric"
+  case UInt8(ascii: "Q"): value = l.quotationBeginDelimiter
+  case UInt8(ascii: "q"): value = l.quotationEndDelimiter
+  case UInt8(ascii: "A"): value = l.alternateQuotationBeginDelimiter
+  case UInt8(ascii: "a"): value = l.alternateQuotationEndDelimiter
+  case UInt8(ascii: "x"): value = l._exemplarRanges?.ranges
+  case UInt8(ascii: "n"): value = _englishLanguageCodes[String(cString: identifier).lowercased()]
+  default: value = nil
+  }
+  return value.map { strdup($0) }
+}
+/// Languages by their English names, which old programs use as identifiers.
+private let _englishLanguageCodes: [String: String] = {
+  let english = Locale(identifier: "en")
+  var codes: [String: String] = [:]
+  for code in Locale.isoLanguageCodes {
+    if let name = english.localizedString(forLanguageCode: code)?.lowercased(), codes[name] == nil { codes[name] = code }
+  }
+  codes["norwegian"] = "nb"
+  codes["farsi"] = "fa"
+  codes["flemish"] = "nl_BE"
+  for name in ["simplified chinese", "chinese, simplified"] { codes[name] = "zh_Hans" }
+  for name in ["traditional chinese", "chinese, traditional"] { codes[name] = "zh_Hant" }
+  for name in ["brazilian portuguese", "portuguese, brazilian"] { codes[name] = "pt_BR" }
+  return codes
+}()
+
 extension Locale {
   /// The characters the locale's language is written with (CLDR's standard
   /// exemplars and their case mappings; ExemplarSets.swift), nil for a
   /// language without data.
   public var exemplarCharacterSet: CharacterSet? {
-    let p = _subtags
-    let full: String = [p.language, p.script, p.region].compactMap { $0 }.joined(separator: "_")
-    let keys = [full,
-                p.script.map { "\(p.language)_\($0)" }, p.region.map { "\(p.language)_\($0)" }, p.language].compactMap { $0 }
-    guard let key = keys.first(where: { Locale._exemplarSets[$0] != nil }), let ranges = Locale._exemplarSets[key] else { return nil }
+    guard let (key, ranges) = _exemplarRanges else { return nil }
     if let cached = _ExemplarCache.shared.get(key) { return cached }
     var set = CharacterSet()
     for item in ranges.split(separator: " ") {
@@ -178,6 +217,14 @@ extension Locale {
     }
     _ExemplarCache.shared.set(key, set)
     return set
+  }
+  internal var _exemplarRanges: (key: String, ranges: String)? {
+    let p = _subtags
+    let full: String = [p.language, p.script, p.region].compactMap { $0 }.joined(separator: "_")
+    let keys = [full,
+                p.script.map { "\(p.language)_\($0)" }, p.region.map { "\(p.language)_\($0)" }, p.language].compactMap { $0 }
+    guard let key = keys.first(where: { Locale._exemplarSets[$0] != nil }), let ranges = Locale._exemplarSets[key] else { return nil }
+    return (key, ranges)
   }
 }
 

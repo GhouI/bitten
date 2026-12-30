@@ -216,7 +216,21 @@ static int d_sprintf_l(char *s, locale_t l, const char *f, ...) {
     return r;
 }
 DX_FN(sprintf_l);
-static int d_vasprintf_l(char **s, locale_t l, const char *f, va_list ap) { IN_LOCALE(l, int, vasprintf(s, f, ap)); }
+static int d_vasprintf(char **s, const char *f, va_list ap) {
+    int n = vasprintf(s, f, ap);
+    *s = n < 0 ? NULL : dx_given(*s);
+    return n;
+}
+DX_FN(vasprintf);
+static int d_asprintf(char **s, const char *f, ...) {
+    va_list ap;
+    va_start(ap, f);
+    int n = d_vasprintf(s, f, ap);
+    va_end(ap);
+    return n;
+}
+DX_FN(asprintf);
+static int d_vasprintf_l(char **s, locale_t l, const char *f, va_list ap) { IN_LOCALE(l, int, d_vasprintf(s, f, ap)); }
 DX_FN(vasprintf_l);
 static int d_asprintf_l(char **s, locale_t l, const char *f, ...) {
     va_list ap;

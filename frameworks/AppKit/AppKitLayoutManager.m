@@ -12,6 +12,7 @@
 #import "AppKitFieldEditor.h"
 
 CFAttributedStringRef bn_ct_string(NSAttributedString *s);
+void bn_draw_line(CTLineRef line, NSAttributedString *text, CGContextRef c, const NSRect *clip);
 @interface NSTextView (BittenStorageEdited)
 - (void)_bn_storageEdited;
 - (void)_bn_setTextStorage:(NSTextStorage *)s;
@@ -562,11 +563,12 @@ static void draw_rules(NSDictionary *d, CGFloat x, CGFloat right, CGFloat baseli
                 NSUInteger from = i;
                 while (i < end && [str characterAtIndex:i] != '\t' && !is_newline([str characterAtIndex:i])) i++;
                 if (i > from) {
-                    CFAttributedStringRef ct = bn_ct_string([text attributedSubstringFromRange:NSMakeRange(from, i - from)]);
+                    NSAttributedString *part = [text attributedSubstringFromRange:NSMakeRange(from, i - from)];
+                    CFAttributedStringRef ct = bn_ct_string(part);
                     CTLineRef line = CTLineCreateWithAttributedString(ct);
                     CGContextSetTextMatrix(c, CGAffineTransformMake(1, 0, 0, -down, 0, 0));
                     CGContextSetTextPosition(c, origin.x + edge[from], y);
-                    CTLineDraw(line, c);
+                    bn_draw_line(line, part, c, NULL);
                     CFRelease(line);
                     CFRelease(ct);
                 }

@@ -1,11 +1,13 @@
 /* CGContext: transparency layers. */
 
+#include <string.h>
+
 #include "context.h"
 
 /* A layer holds only what can be painted: the target, within the clip's
  * box and (WithRect) the rectangle's device bounds; drawing outside the
  * rectangle is discarded, as the documentation allows. */
-static void begin_layer(CGContextRef c, const CGRect *rect) {
+static void begin_layer(CGContextRef c, const CGRect *rect, bool device) {
     if (!c) return;
     if (c->pdf) { pdf_out_begin_layer(c); return; }
     struct layer *l = calloc(1, sizeof *l);
@@ -15,10 +17,18 @@ static void begin_layer(CGContextRef c, const CGRect *rect) {
     if (c->gs->clip) {
         x0 = c->gs->clip->x0, y0 = c->gs->clip->y0, x1 = c->gs->clip->x1, y1 = c->gs->clip->y1;
     }
+    /* What is outside the clip can still cast a shadow, or a ring, into it. */
+    size_t reach = (size_t)fmin(ceil(cg_style_reach(c->gs)), 1e6);
+    if (reach) {
+        x0 = x0 > reach ? x0 - reach : 0;
+        y0 = y0 > reach ? y0 - reach : 0;
+        x1 += reach;
+        y1 += reach;
+    }
     if (rect && isfinite(rect->origin.x) && isfinite(rect->origin.y) && isfinite(rect->size.width) &&
         isfinite(rect->size.height) && rect->size.width < 1e15 && rect->size.height < 1e15) {
         /* the rectangle's corners in device space (y up; rows run down) */
-        CGAffineTransform m = c->gs->ctm;
+        CGAffineTransform m = device ? CG_IDENTITY : c->gs->ctm;
         CGFloat ax = rect->origin.x, ay = rect->origin.y, bx = ax + rect->size.width, by = ay + rect->size.height;
         CGPoint p[4] = {{ax, ay}, {bx, ay}, {ax, by}, {bx, by}};
         CGFloat minx = INFINITY, maxx = -INFINITY, miny = INFINITY, maxy = -INFINITY;
@@ -54,11 +64,24 @@ static void begin_layer(CGContextRef c, const CGRect *rect) {
     d_CGContextSaveGState(c);
     c->gs->alpha = 1;
     c->gs->blend = CG_BLEND_NORMAL;
+    if (reach) { /* it is clipped as a whole, with what surrounds it, at the end */
+        cg_mask_release(c->gs->clip);
+        c->gs->clip = NULL;
+        c->gs->focus_ring = FOCUS_RING_NONE;
+        c->gs->shadow_only = false;
+        memset(c->gs->shadow_color, 0, sizeof c->gs->shadow_color);
+    }
 }
-void d_CGContextBeginTransparencyLayer(CGContextRef c, const void *aux) { begin_layer(c, NULL); }
+bool cg_style_begin(CGContextRef c, const CGRect *device) {
+    if (!c || c->pdf || c->gs->blend == CG_BLEND_CLEAR || !cg_style_reach(c->gs)) return false;
+    struct layer *before = c->layers;
+    begin_layer(c, device, true);
+    return c->layers != before;
+}
+void d_CGContextBeginTransparencyLayer(CGContextRef c, const void *aux) { begin_layer(c, NULL, false); }
 DX_FN(CGContextBeginTransparencyLayer);
 
-static void d_CGContextBeginTransparencyLayerWithRect(CGContextRef c, CGRect r, const void *aux) { begin_layer(c, &r); }
+static void d_CGContextBeginTransparencyLayerWithRect(CGContextRef c, CGRect r, const void *aux) { begin_layer(c, &r, false); }
 DX_FN(CGContextBeginTransparencyLayerWithRect);
 
 void d_CGContextEndTransparencyLayer(CGContextRef c) {
@@ -69,6 +92,8 @@ void d_CGContextEndTransparencyLayer(CGContextRef c) {
     c->layers = l->next;
     c->target = l->under;
     struct cg_target t = {c->target, c->gs->clip, l->alpha, l->blend, true};
+    cg_style_paint(c, l, &t, false);
+    if (c->gs->focus_ring == FOCUS_RING_ONLY || c->gs->shadow_only) goto done;
     /* Only the layer's box can have been painted, and only the clip's box shows it. */
     size_t x0 = l->surface.bx0, x1 = l->surface.bx1, y0 = l->surface.by0, y1 = l->surface.by1;
     if (t.clip) {
@@ -89,6 +114,8 @@ void d_CGContextEndTransparencyLayer(CGContextRef c) {
             if (px[3] > 0 || clears) cg_blend_pixel(&t, x, row, px, 1);
         }
     }
+    cg_style_paint(c, l, &t, true);
+done:
     free(l->alloc);
     free(l);
 }

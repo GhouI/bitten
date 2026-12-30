@@ -58,7 +58,7 @@ enum cf_type {
     CF_AX_ELEMENT, CF_AX_VALUE, CF_AX_MARKER, CF_AX_MARKER_RANGE, CF_AX_OBSERVER, CF_HOST,
     /* Security's keys, identities, keychains, searches and access lists */
     CF_SEC_KEY, CF_SEC_IDENTITY, CF_SEC_KEYCHAIN, CF_SEC_KEYCHAIN_SEARCH, CF_SEC_IDENTITY_SEARCH, CF_SEC_POLICY_SEARCH,
-    CF_SEC_ACL, CF_SEC_TRUSTED_APPLICATION,
+    CF_SEC_ACCESS, CF_SEC_ACL, CF_SEC_TRUSTED_APPLICATION,
     /* DiskArbitration */
     CF_DA_SESSION, CF_DA_DISK, CF_DA_DISSENTER,
     CF_BIT_VECTOR, CF_TREE,
@@ -200,6 +200,7 @@ struct cf_data *d_CFStringCreateExternalRepresentation(const void *, const struc
 const void *cf_locale_value(const struct cf_string *identifier, const struct cf_string *key);
 
 struct cf_data *d_CFDataCreate(const void *, const uint8_t *, CFIndex);
+struct cf_data *d_CFDataCreateMutable(const void *, CFIndex);
 const uint8_t *d_CFDataGetBytePtr(const struct cf_data *);
 CFIndex d_CFDataGetLength(const struct cf_data *);
 void d_CFDataAppendBytes(struct cf_data *, const uint8_t *, CFIndex);
@@ -248,5 +249,6 @@ struct cf_error *d_CFErrorCreate(const void *, const struct cf_string *, CFIndex
 void *cf_foundation_function(const char *name);
 /* A class of Foundation's, which is loaded for it if the program did not. */
 void *cf_foundation_class(const char *name);
+void cf_load_foundation(void);
 
 #endif

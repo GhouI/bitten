@@ -10,6 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+bool bitten_cg_has_style(CGContextRef c); /* CoreGraphics' context.c */
+
 /* ---- string drawing ---- */
 
 CFAttributedStringRef bn_ct_string(NSAttributedString *s) {
@@ -157,6 +159,33 @@ static NSAttributedString *truncated(NSAttributedString *line, CGFloat width, NS
     }
     return best;
 }
+/* A line at the text position, its parts with the shadows their attributes
+ * ask for. The text ends at the clip, if there is one; its shadow does not. */
+void bn_draw_line(CTLineRef line, NSAttributedString *text, CGContextRef c, const NSRect *clip) {
+    BOOL __block shadowed = bitten_cg_has_style(c);
+    [text enumerateAttribute:NSShadowAttributeName inRange:NSMakeRange(0, text.length) options:0
+                  usingBlock:^(id shadow, NSRange at, BOOL *stop) { shadowed |= shadow != nil; }];
+    if (!shadowed) {
+        CGContextSaveGState(c);
+        if (clip) CGContextClipToRect(c, *clip);
+        CTLineDraw(line, c);
+        CGContextRestoreGState(c);
+        return;
+    }
+    for (id each in (__bridge NSArray *)CTLineGetGlyphRuns(line)) {
+        CTRunRef run = (__bridge CTRunRef)each;
+        CFIndex first = CTRunGetStringRange(run).location;
+        NSShadow *shadow = first >= 0 && (NSUInteger)first < text.length
+                               ? [text attribute:NSShadowAttributeName atIndex:(NSUInteger)first effectiveRange:NULL] : nil;
+        CGContextSaveGState(c);
+        if (shadow) CGContextSetShadowWithColor(c, shadow.shadowOffset, shadow.shadowBlurRadius, shadow.shadowColor.CGColor);
+        CGContextBeginTransparencyLayer(c, NULL);
+        if (clip) CGContextClipToRect(c, *clip);
+        CTRunDraw(run, c, CFRangeMake(0, 0));
+        CGContextEndTransparencyLayer(c);
+        CGContextRestoreGState(c);
+    }
+}
 /* Draws lines from the top of `rect`, in the current context's
  * orientation, shaping each output line once. */
 static void draw_text_aligned(NSAttributedString *s, NSRect rect, NSInteger maxLines, BOOL wrap, NSTextAlignment al) {
@@ -168,7 +197,6 @@ static void draw_text_aligned(NSAttributedString *s, NSRect rect, NSInteger maxL
     if (maxLines > 0 && (NSInteger)lines.count > maxLines) lines = [lines subarrayWithRange:NSMakeRange(0, maxLines)];
     CGFloat y = flipped ? NSMinY(rect) : NSMaxY(rect);
     CGContextSaveGState(c);
-    CGContextClipToRect(c, rect);
     for (NSAttributedString *l in lines) {
         CFAttributedStringRef ct = bn_ct_string(l);
         CTLineRef line = CTLineCreateWithAttributedString(ct);
@@ -186,7 +214,7 @@ static void draw_text_aligned(NSAttributedString *s, NSRect rect, NSInteger maxL
         CGFloat baseline = flipped ? y + a : y - a;
         CGContextSetTextMatrix(c, flipped ? CGAffineTransformMake(1, 0, 0, -1, 0, 0) : CGAffineTransformIdentity);
         CGContextSetTextPosition(c, x, baseline);
-        CTLineDraw(line, c);
+        bn_draw_line(line, l, c, &rect);
         CFRelease(line);
         CFRelease(ct);
         y += flipped ? h : -h;

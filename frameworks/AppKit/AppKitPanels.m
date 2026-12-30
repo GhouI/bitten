@@ -446,7 +446,10 @@ static BOOL is_package(NSString *name) {
         [content addSubview:nf];
     }
     self.contentView = content;
-    [self makeFirstResponder:_list];
+    [self makeFirstResponder:_nameField ?: _list];
+    /* typing replaces the name and leaves the extension */
+    NSString *stem = _nameField.stringValue.stringByDeletingPathExtension;
+    if (stem.length) [(NSTextView *)_nameField.currentEditor setSelectedRange:NSMakeRange(0, stem.length)];
     _built = YES;
     [self _bn_reload];
 }
@@ -584,10 +587,27 @@ static BOOL is_package(NSString *name) {
     _url = u;
     return YES;
 }
+/* Whether what is there already may go, which its user decides. */
+- (BOOL)_bn_mayReplace {
+    if ([self _bn_isOpen] || ![[NSFileManager defaultManager] fileExistsAtPath:_url.path]) return YES;
+    NSAlert *alert = [NSAlert new];
+    alert.alertStyle = NSAlertStyleWarning;
+    alert.messageText = [NSString stringWithFormat:@"“%@” already exists. Do you want to replace it?", _url.lastPathComponent];
+    alert.informativeText = [NSString stringWithFormat:@"A file or folder with the same name already exists in the folder %@. "
+                                                       @"Replacing it will overwrite its current contents.",
+                                                       _url.URLByDeletingLastPathComponent.lastPathComponent];
+    [alert addButtonWithTitle:@"Replace"];
+    [alert addButtonWithTitle:@"Cancel"];
+    return [alert runModal] == NSAlertFirstButtonReturn;
+}
 
 - (void)ok:(id)sender {
     if (![self _bn_accept]) {
         NSBeep();
+        return;
+    }
+    if (![self _bn_mayReplace]) {
+        _url = nil;
         return;
     }
     [self _bn_finish:NSModalResponseOK];

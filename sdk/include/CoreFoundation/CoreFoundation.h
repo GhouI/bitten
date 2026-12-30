@@ -104,7 +104,8 @@ enum {
     kCFURLEnumeratorGenerateFileReferenceURLs = 1UL << 2,
     kCFURLEnumeratorSkipPackageContents = 1UL << 3,
     kCFURLEnumeratorIncludeDirectoriesPreOrder = 1UL << 4,
-    kCFURLEnumeratorIncludeDirectoriesPostOrder = 1UL << 5
+    kCFURLEnumeratorIncludeDirectoriesPostOrder = 1UL << 5,
+    kCFURLEnumeratorGenerateRelativePathURLs = 1UL << 6
 };
 
 enum {
@@ -283,6 +284,12 @@ CFTypeID CFLocaleGetTypeID(void);
 CFLocaleRef CFLocaleGetSystem(void);
 CFLocaleRef CFLocaleCopyCurrent(void) CF_RETURNS_RETAINED;
 CFLocaleRef CFLocaleCreate(CFAllocatorRef, CFStringRef localeIdentifier) CF_RETURNS_RETAINED;
+CFLocaleRef CFLocaleCreateCopy(CFAllocatorRef, CFLocaleRef) CF_RETURNS_RETAINED;
+CFDictionaryRef CFLocaleCreateComponentsFromLocaleIdentifier(CFAllocatorRef, CFStringRef localeIdentifier) CF_RETURNS_RETAINED;
+CFStringRef CFLocaleCreateLocaleIdentifierFromComponents(CFAllocatorRef, CFDictionaryRef) CF_RETURNS_RETAINED;
+CFStringRef CFLocaleCreateCanonicalLocaleIdentifierFromString(CFAllocatorRef, CFStringRef localeIdentifier) CF_RETURNS_RETAINED;
+CFStringRef CFLocaleCreateLocaleIdentifierFromWindowsLocaleCode(CFAllocatorRef, uint32_t lcid) CF_RETURNS_RETAINED;
+uint32_t CFLocaleGetWindowsLocaleCodeFromLocaleIdentifier(CFStringRef localeIdentifier);
 CFStringRef CFLocaleGetIdentifier(CFLocaleRef);
 CFTypeRef CFLocaleGetValue(CFLocaleRef, CFStringRef key);
 CFArrayRef CFLocaleCopyAvailableLocaleIdentifiers(void) CF_RETURNS_RETAINED;
@@ -324,9 +331,36 @@ extern const CFStringRef kCFURLNameKey, kCFURLLocalizedNameKey, kCFURLIsDirector
     kCFURLVolumeIsLocalKey, kCFURLVolumeIsEjectableKey, kCFURLVolumeIsReadOnlyKey, kCFURLVolumeURLKey,
     kCFURLVolumeTotalCapacityKey, kCFURLVolumeAvailableCapacityKey, kCFURLVolumeSupportsCaseSensitiveNamesKey,
     kCFURLQuarantinePropertiesKey;
+extern const CFStringRef kCFURLApplicationIsScriptableKey, kCFURLCanonicalPathKey, kCFURLCustomIconKey, kCFURLDirectoryEntryCountKey,
+    kCFURLDocumentIdentifierKey, kCFURLEffectiveIconKey, kCFURLFileContentIdentifierKey, kCFURLFileIdentifierKey,
+    kCFURLFileResourceIdentifierKey, kCFURLGenerationIdentifierKey, kCFURLIsMountTriggerKey, kCFURLIsPurgeableKey,
+    kCFURLIsSparseKey, kCFURLIsSystemImmutableKey, kCFURLIsUserImmutableKey, kCFURLKeysOfUnsetValuesKey, kCFURLLabelColorKey,
+    kCFURLLabelNumberKey, kCFURLLocalizedLabelKey, kCFURLLocalizedTypeDescriptionKey, kCFURLMayHaveExtendedAttributesKey,
+    kCFURLMayShareFileContentKey, kCFURLPreferredIOBlockSizeKey, kCFURLVolumeAvailableCapacityForOpportunisticUsageKey,
+    kCFURLVolumeCreationDateKey, kCFURLVolumeIsAutomountedKey, kCFURLVolumeIsBrowsableKey, kCFURLVolumeIsEncryptedKey,
+    kCFURLVolumeIsInternalKey, kCFURLVolumeIsJournalingKey, kCFURLVolumeIsRootFileSystemKey,
+    kCFURLVolumeLocalizedFormatDescriptionKey, kCFURLVolumeMaximumFileSizeKey, kCFURLVolumeMountFromLocationKey,
+    kCFURLVolumeResourceCountKey, kCFURLVolumeSubtypeKey, kCFURLVolumeSupportsAccessPermissionsKey,
+    kCFURLVolumeSupportsAdvisoryFileLockingKey, kCFURLVolumeSupportsCasePreservedNamesKey, kCFURLVolumeSupportsCompressionKey,
+    kCFURLVolumeSupportsExclusiveRenamingKey, kCFURLVolumeSupportsExtendedSecurityKey, kCFURLVolumeSupportsFileCloningKey,
+    kCFURLVolumeSupportsFileProtectionKey, kCFURLVolumeSupportsHardLinksKey, kCFURLVolumeSupportsImmutableFilesKey,
+    kCFURLVolumeSupportsJournalingKey, kCFURLVolumeSupportsPersistentIDsKey, kCFURLVolumeSupportsRenamingKey,
+    kCFURLVolumeSupportsRootDirectoryDatesKey, kCFURLVolumeSupportsSparseFilesKey, kCFURLVolumeSupportsSwapRenamingKey,
+    kCFURLVolumeSupportsSymbolicLinksKey, kCFURLVolumeSupportsVolumeSizesKey, kCFURLVolumeSupportsZeroRunsKey,
+    kCFURLVolumeTypeNameKey, kCFURLVolumeURLForRemountingKey, kCFURLVolumeUUIDStringKey, kCFURLUbiquitousItemDownloadingErrorKey,
+    kCFURLUbiquitousItemDownloadingStatusKey, kCFURLUbiquitousItemHasUnresolvedConflictsKey,
+    kCFURLUbiquitousItemIsDownloadingKey, kCFURLUbiquitousItemIsExcludedFromSyncKey, kCFURLUbiquitousItemIsUploadedKey,
+    kCFURLUbiquitousItemIsUploadingKey, kCFURLUbiquitousItemUploadingErrorKey, kCFURLUbiquitousItemContainerDisplayNameKey,
+    kCFURLUbiquitousItemDownloadRequestedKey, kCFURLUbiquitousItemIsSharedKey,
+    kCFURLUbiquitousSharedItemCurrentUserPermissionsKey, kCFURLUbiquitousSharedItemCurrentUserRoleKey,
+    kCFURLUbiquitousSharedItemMostRecentEditorNameComponentsKey, kCFURLUbiquitousSharedItemOwnerNameComponentsKey;
 
 CFTypeID CFURLEnumeratorGetTypeID(void);
 CFURLEnumeratorRef CFURLEnumeratorCreateForMountedVolumes(CFAllocatorRef, CFURLEnumeratorOptions, CFArrayRef) CF_RETURNS_RETAINED;
+CFURLEnumeratorRef CFURLEnumeratorCreateForDirectoryURL(CFAllocatorRef, CFURLRef directory, CFURLEnumeratorOptions, CFArrayRef) CF_RETURNS_RETAINED;
+void CFURLEnumeratorSkipDescendents(CFURLEnumeratorRef);
+CFIndex CFURLEnumeratorGetDescendentLevel(CFURLEnumeratorRef);
+Boolean CFURLEnumeratorGetSourceDidChange(CFURLEnumeratorRef);
 CFURLEnumeratorResult CFURLEnumeratorGetNextURL(CFURLEnumeratorRef, CFURLRef *url, CFErrorRef *error);
 
 typedef const struct __CFUUID *CFUUIDRef;

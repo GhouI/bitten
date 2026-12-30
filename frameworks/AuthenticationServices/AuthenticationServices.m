@@ -1,17 +1,16 @@
 /* AuthenticationServices on a Mac that is not set up for passkeys: requests
  * are what a program fills in, a browser is not allowed the platform's
  * credentials, and performing a request fails. */
-#import <AuthenticationServices/AuthenticationServices.h>
+#import "Requests.h"
 
 NSErrorDomain const ASAuthorizationErrorDomain = @"com.apple.AuthenticationServices.AuthorizationError";
 ASAuthorizationPublicKeyCredentialUserVerificationPreference const ASAuthorizationPublicKeyCredentialUserVerificationPreferencePreferred = @"preferred",
     ASAuthorizationPublicKeyCredentialUserVerificationPreferenceRequired = @"required",
     ASAuthorizationPublicKeyCredentialUserVerificationPreferenceDiscouraged = @"discouraged";
-ASAuthorizationPublicKeyCredentialAttestationKind const ASAuthorizationPublicKeyCredentialAttestationKindNone = @"none";
+ASAuthorizationPublicKeyCredentialAttestationKind const ASAuthorizationPublicKeyCredentialAttestationKindNone = @"none",
+    ASAuthorizationPublicKeyCredentialAttestationKindDirect = @"direct", ASAuthorizationPublicKeyCredentialAttestationKindEnterprise = @"enterprise",
+    ASAuthorizationPublicKeyCredentialAttestationKindIndirect = @"indirect";
 
-@interface ASAuthorizationRequest ()
-@property (strong) id<ASAuthorizationProvider> provider;
-@end
 @implementation ASAuthorizationRequest
 - (id)copyWithZone:(NSZone *)zone {
     ASAuthorizationRequest *r = [[self class] new];

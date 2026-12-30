@@ -14,6 +14,9 @@ enum { WRITES = 1, ADDS = 2, ASKS_NOTHING = 4 };
 int32_t bitten_keychain_open(const char *folder, uint32_t flags, struct store **out, CFDataRef *items, CFDataRef *older, Boolean *move);
 int32_t bitten_keychain_write(struct store *store, CFDataRef items);
 void bitten_keychain_close(struct store *store);
+/* Access lists: Security's (secitem.c), which reads those kept here. */
+int32_t bitten_keychain_item_allows(CFDictionaryRef item, CFDictionaryRef query, const char *operation);
+CFTypeRef bitten_keychain_access(CFDataRef list) CF_RETURNS_RETAINED;
 
 typedef NSMutableArray<NSMutableDictionary *> Items;
 
@@ -31,12 +34,13 @@ static BOOL matches(NSDictionary *item, NSDictionary *query) {
         id want = query[key], have = item[key];
         if ([key isEqualToString:@"sync"]) {
             if (![want isEqual:@"syna"] && [want boolValue] != [have boolValue]) return NO;
-        } else if ([key isEqualToString:@"accc"] || [key isEqualToString:@"pdmn"]) continue;
+        } else if ([key isEqualToString:@"accc"] || [key isEqualToString:@"pdmn"] || [key isEqualToString:@"acls"]) continue;
         else if (![want isEqual:have]) return NO;
     }
     return YES;
 }
-static id answer(NSDictionary *item, NSDictionary *query) {
+/* The access list is as it is kept when `whole`. */
+static id answer(NSDictionary *item, NSDictionary *query, BOOL whole) {
     BOOL data = [query[@"r_Data"] boolValue], attributes = [query[@"r_Attributes"] boolValue],
          persistent = [query[@"r_PersistentRef"] boolValue] || [query[@"r_Ref"] boolValue];
     if (data + attributes + persistent == 0) return nil;
@@ -47,6 +51,7 @@ static id answer(NSDictionary *item, NSDictionary *query) {
     [all removeObjectForKey:@"v_Data"];
     if (data) all[@"v_Data"] = item[@"v_Data"] ?: [NSData data];
     if (persistent) all[@"v_PersistentRef"] = reference(item);
+    if (all[@"acls"] && !whole) all[@"acls"] = (__bridge_transfer id)bitten_keychain_access((__bridge CFDataRef)all[@"acls"]);
     return all;
 }
 
@@ -121,28 +126,49 @@ static int with_items(NSDictionary *query, uint32_t flags, int (^work)(Items *it
     return result;
 }
 
-int32_t _BNSecItemCopyMatching(CFDictionaryRef q, CFTypeRef *result) {
+static int32_t copy_matching(CFDictionaryRef q, CFTypeRef *result, BOOL whole) {
     NSDictionary *query = (__bridge NSDictionary *)q;
     if (result) *result = NULL;
     if (!query) return BAD_PARAM;
     id limit = query[@"m_Limit"];
     NSUInteger most = [limit isEqual:@"m_LimitAll"] ? NSUIntegerMax : [limit isKindOfClass:[NSNumber class]] ? [limit unsignedIntegerValue] : 1;
     NSMutableArray *found = [NSMutableArray array];
+    __block NSMutableDictionary<NSNumber *, NSDictionary *> *guarded = nil; /* what an access list has a say in, by its place */
     int r = with_items(query, 0, ^(Items *items, BOOL *changed) {
         int any = NOT_FOUND;
         for (NSDictionary *item in items) {
             if (!matches(item, query)) continue;
             any = OK;
-            id a = answer(item, query);
+            if (item[@"acls"] && [query[@"r_Data"] boolValue] && !whole) {
+                [found addObject:answer(item, @{@"r_Data" : @YES, @"r_Attributes" : @YES, @"r_PersistentRef" : @YES}, YES)];
+                if (!guarded) guarded = [NSMutableDictionary dictionary];
+                guarded[@(found.count - 1)] = [item copy];
+                if (found.count >= most) break;
+                continue;
+            }
+            id a = answer(item, query, whole);
             if (a) [found addObject:a];
             if (found.count >= most) break;
         }
         return any;
     });
     if (r) return r;
+    for (NSNumber *place in [guarded.allKeys sortedArrayUsingSelector:@selector(compare:)].reverseObjectEnumerator) {
+        NSUInteger i = place.unsignedIntegerValue;
+        int refused = bitten_keychain_item_allows((__bridge CFDictionaryRef)found[i], q, NULL);
+        if (refused == NOT_ALLOWED && [query[@"u_AuthUI"] isEqual:@"u_AuthUIS"]) [found removeObjectAtIndex:i];
+        else if (refused) return refused;
+        else found[i] = answer(guarded[place], query, NO);
+    }
+    if (guarded && !found.count) return NOT_FOUND;
     if (result && found.count) *result = most == 1 ? (__bridge_retained CFTypeRef)found[0] : (__bridge_retained CFTypeRef)found;
     return OK;
 }
+
+int32_t _BNSecItemCopyMatching(CFDictionaryRef q, CFTypeRef *result) { return copy_matching(q, result, NO); }
+/* For Security itself, which checks access lists before it hands anything out:
+ * a function of its own, so that nothing in a program's query asks for this. */
+int32_t _BNSecItemCopyWhole(CFDictionaryRef q, CFTypeRef *result) { return copy_matching(q, result, YES); }
 
 int32_t _BNSecItemAdd(CFDictionaryRef a, CFTypeRef *result) {
     NSDictionary *given = (__bridge NSDictionary *)a;
@@ -162,7 +188,7 @@ int32_t _BNSecItemAdd(CFDictionaryRef a, CFTypeRef *result) {
         *changed = YES;
         return OK;
     });
-    if (r == OK && result) *result = (__bridge_retained CFTypeRef)answer(item, given);
+    if (r == OK && result) *result = (__bridge_retained CFTypeRef)answer(item, given, NO);
     return r;
 }
 

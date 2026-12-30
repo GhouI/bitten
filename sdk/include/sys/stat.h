@@ -62,6 +62,13 @@ struct stat {
 #define UTIME_NOW -1
 #define UTIME_OMIT -2
 
+/* st_flags, chflags(2) */
+#define UF_NODUMP 0x00000001
+#define UF_IMMUTABLE 0x00000002
+#define UF_APPEND 0x00000004
+#define UF_HIDDEN 0x00008000
+#define SF_IMMUTABLE 0x00020000
+#define SF_APPEND 0x00040000
 __BEGIN_DECLS
 int stat(const char *, struct stat *) __DARWIN_INODE64(stat);
 int lstat(const char *, struct stat *) __DARWIN_INODE64(lstat);
@@ -77,5 +84,8 @@ int fchmodat(int, const char *, mode_t, int);
 mode_t umask(mode_t);
 int futimens(int, const struct timespec[2]);
 int utimensat(int, const char *, const struct timespec[2], int);
+int chflags(const char *, uint32_t);
+int lchflags(const char *, uint32_t);
+int fchflags(int, uint32_t);
 __END_DECLS
 #endif

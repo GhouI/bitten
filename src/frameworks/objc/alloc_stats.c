@@ -56,10 +56,10 @@ void dx_objc_selector_dump(void) {
             unsigned nm = 0;
             Method *ms = d_class_copyMethodList(c, &nm);
             for (unsigned k = 0; ms && k < nm; k++) fprintf(f, "%c%s\n", meta ? '+' : '-', d_sel_getName(ms[k]->name));
-            free(ms);
+            dx_free(ms);
         }
     }
-    free(classes);
+    dx_free(classes);
     fclose(f);
     fprintf(stderr, "bitten: selector dump: %u classes written to %s\n", nc, path);
 }

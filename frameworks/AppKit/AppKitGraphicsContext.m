@@ -162,8 +162,6 @@ void NSFrameRectWithWidthUsingOperation(NSRect r, CGFloat w, NSCompositingOperat
     NSFrameRectWithWidth(r, w);
     CGContextRestoreGState(c);
 }
-/* The ring is drawn by the views themselves. */
-void NSSetFocusRingStyle(NSUInteger placement) {}
 /* The end images keep their length, the middle one is stretched between. */
 void NSDrawThreePartImage(NSRect frame, NSImage *start, NSImage *fill, NSImage *end, BOOL vertical, NSCompositingOperation op,
                           CGFloat alpha, BOOL flipped) {

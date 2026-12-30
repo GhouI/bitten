@@ -510,6 +510,16 @@ static int d_mknod(const char *path, int mode, int dev) {
     return DX_RET(mknod(P(path), mode, dev));
 }
 DX_FN(mknod);
+static int d_mkfifoat(int dirfd, const char *path, int mode) {
+    PBUF;
+    return DX_RET(mkfifoat(dx_at_fd(dirfd), P(path), mode));
+}
+DX_FN(mkfifoat);
+static int d_mknodat(int dirfd, const char *path, int mode, int dev) {
+    PBUF;
+    return DX_RET(mknodat(dx_at_fd(dirfd), P(path), mode, dev));
+}
+DX_FN(mknodat);
 static int d_chdir(const char *path) {
     PBUF;
     return DX_RET(chdir(P(path)));
@@ -525,14 +535,14 @@ DX_FN(chroot);
 static char *d_getcwd(char *buf, size_t n) {
     char *r = getcwd(buf, n);
     if (!r) dx_set_errno(dx_errno_to_darwin(errno));
-    return r;
+    return buf ? r : dx_given(r);
 }
 DX_FN(getcwd);
 static char *d_realpath(const char *path, char *out) {
     PBUF;
     char *r = realpath(P(path), out);
     if (!r) dx_set_errno(dx_errno_to_darwin(errno));
-    return r;
+    return out ? r : dx_given(r);
 }
 DX_FN(realpath);
 DX_EXPORT("_realpath$DARWIN_EXTSN", d_realpath);
@@ -727,7 +737,7 @@ static int d_scandir(const char *path, struct d_dirent ***out,
         struct d_dirent entry = {0};
         dirent_from_host(host[i], &entry);
         if (filter && !filter(&entry)) continue;
-        entries[accepted] = malloc(sizeof entry);
+        entries[accepted] = dx_malloc(sizeof entry);
         if (!entries[accepted]) goto nomem;
         *entries[accepted++] = entry;
     }
@@ -740,8 +750,8 @@ static int d_scandir(const char *path, struct d_dirent ***out,
 nomem:
     for (int i = 0; i < count; i++) free(host[i]);
     free(host);
-    for (int i = 0; i < accepted; i++) free(entries[i]);
-    free(entries);
+    for (int i = 0; i < accepted; i++) dx_free(entries[i]);
+    dx_free(entries);
     dx_set_errno(dx_errno_to_darwin(ENOMEM));
     return -1;
 }
@@ -954,6 +964,22 @@ static int d_renamex_np(const char *from, const char *to, unsigned flags) {
     return DX_RET((int)syscall(SYS_renameat2, AT_FDCWD, pa, AT_FDCWD, pb, h));
 }
 DX_FN(renamex_np);
+/* Only HFS and AFP volumes swap two files' data; on APFS, as here, two files
+ * that could be swapped answer that the volume does not do it. */
+static int d_exchangedata(const char *one, const char *two, unsigned options) {
+    char a[PATH_MAX], b[PATH_MAX];
+    struct stat first, second;
+    int flags = options & 0x801 /* FSOPT_NOFOLLOW, _ANY */ ? AT_SYMLINK_NOFOLLOW : 0;
+    if (fstatat(AT_FDCWD, dx_path(one, a, sizeof a), &first, flags) || fstatat(AT_FDCWD, dx_path(two, b, sizeof b), &second, flags))
+        return DX_RET(-1);
+    int same_volume = first.st_dev == second.st_dev;
+    int error = same_volume && first.st_ino == second.st_ino ? EINVAL
+              : !S_ISREG(first.st_mode) || !S_ISREG(second.st_mode) ? EINVAL
+              : !same_volume ? EXDEV : 0;
+    dx_set_errno(error ? dx_errno_to_darwin(error) : 45 /* ENOTSUP */);
+    return -1;
+}
+DX_FN(exchangedata);
 static int d_renameatx_np(int fromfd, const char *from, int tofd, const char *to, unsigned flags) {
     if (fromfd == -2) fromfd = AT_FDCWD;                  /* Darwin's AT_FDCWD */
     if (tofd == -2) tofd = AT_FDCWD;

@@ -1,16 +1,19 @@
 /* malloc zones over the host allocator (malloc_zone_*, malloc_default_zone,
  * malloc_get_all_zones, malloc_zone_register, free, realloc, malloc_size).
  *
- * The program's malloc is the host's. A program may register zones of its
- * own (Chromium's PartitionAlloc does, and reorders the list to put itself
- * first), so the list behaves like Darwin's, and a pointer handed to free,
- * realloc or malloc_size is offered to those zones before it is taken for a
- * host block. With no such zone the cost is one test.
+ * The program's malloc is the host's, until the program puts a zone of its
+ * own first in the list (Chromium's PartitionAlloc and Firefox's mozjemalloc
+ * do). The first zone is the default one: malloc, operator new and whatever
+ * else hands the program a block to free then allocate from it, and code that
+ * has that allocator's free built in frees them without asking for the zone.
+ * A pointer handed to free, realloc or malloc_size here is offered to such
+ * zones before it is taken for a host block. With none the cost is one test.
  *
  * Blocks come cleared. macOS clears small blocks when they are freed and maps
  * large ones afresh, so there memory a program forgot to set reads as zero,
  * and programs come to depend on it. */
 #define _GNU_SOURCE
+#include <errno.h>
 #include <malloc.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -171,7 +174,10 @@ static int find_zone(const struct zone *z) {
         if (zones[i] == z) return (int)i;
     return -1;
 }
+static struct zone any_zone;
+static struct zone *listed(struct zone *z) { return z == &any_zone ? &default_zone : z; }
 static void d_malloc_zone_register(struct zone *z) {
+    z = listed(z);
     pthread_mutex_lock(&zones_lock);
     if (z && find_zone(z) < 0 && zone_count < MAX_ZONES) {
         zones[zone_count++] = z;
@@ -183,6 +189,7 @@ DX_FN(malloc_zone_register);
 /* The last zone takes the removed one's place, as on Darwin: programs rely
  * on that to move a zone of theirs to the front. */
 static void d_malloc_zone_unregister(struct zone *z) {
+    z = listed(z);
     pthread_mutex_lock(&zones_lock);
     int i = find_zone(z);
     if (i >= 0) {
@@ -200,6 +207,12 @@ static int d_malloc_get_all_zones(uint32_t task, void *reader, struct zone ***ou
 }
 DX_FN(malloc_get_all_zones);
 
+/* The zone that malloc goes to when it is the program's own, or NULL. */
+static struct zone *front(void) {
+    if (__builtin_expect(!__atomic_load_n(&foreign_end, __ATOMIC_ACQUIRE), 1)) return NULL;
+    struct zone *z = __atomic_load_n(&zones[0], __ATOMIC_ACQUIRE);
+    return z && z != &purgeable_zone && z->malloc != host_malloc ? z : NULL;
+}
 /* The program's own zone holding `p`, or NULL for a host block. */
 static struct zone *foreign_owner(const void *p) {
     unsigned end = __atomic_load_n(&foreign_end, __ATOMIC_ACQUIRE);
@@ -222,7 +235,7 @@ static struct zone *d_malloc_create_zone(size_t start, unsigned flags) {
 }
 DX_FN(malloc_create_zone);
 static void d_malloc_destroy_zone(struct zone *z) {
-    if (!z || z == &default_zone || z == &purgeable_zone) return;
+    if (!z || z == &default_zone || z == &purgeable_zone || z == &any_zone) return;
     d_malloc_zone_unregister(z);
     if (!is_host(z)) {
         if (z->destroy) z->destroy(z);
@@ -232,15 +245,13 @@ static void d_malloc_destroy_zone(struct zone *z) {
     free(z);
 }
 DX_FN(malloc_destroy_zone);
-static struct zone *d_malloc_default_zone(void) { return &default_zone; }
-DX_FN(malloc_default_zone);
 static struct zone *d_malloc_default_purgeable_zone(void) {
     d_malloc_zone_register(&purgeable_zone);
     return &purgeable_zone;
 }
 DX_FN(malloc_default_purgeable_zone);
 static void d_malloc_set_zone_name(struct zone *z, const char *name) {
-    if (!z || z == &default_zone || z == &purgeable_zone) return;
+    if (!z || z == &default_zone || z == &purgeable_zone || z == &any_zone) return;
     char *copy = name ? strdup(name) : NULL;
     if (is_host(z)) free((void *)z->zone_name);
     z->zone_name = copy;
@@ -256,35 +267,90 @@ static size_t d_malloc_size(const void *p) {
     return z ? z->size(z, p) : host_size(NULL, p);
 }
 DX_FN(malloc_size);
-static void d_free(void *p) {
+void dx_free(void *p) {
     struct zone *z = foreign_owner(p);
     if (z) z->free(z, p);
     else free(p);
 }
-DX_FN(free);
-static void *d_realloc(void *p, size_t n) {
-    struct zone *z = foreign_owner(p);
-    return z ? z->realloc(z, p, n) : resized(p, n);
+DX_EXPORT("_free", dx_free);
+void *dx_malloc(size_t n) {
+    struct zone *z = front();
+    return z ? z->malloc(z, n) : new_block(n);
 }
-DX_FN(realloc);
-static void *d_malloc(size_t n) { return new_block(n); }
-DX_FN(malloc);
-static void *d_valloc(size_t n) { return host_valloc(NULL, n); }
+DX_EXPORT("_malloc", dx_malloc);
+void *dx_calloc(size_t a, size_t b) {
+    struct zone *z = front();
+    return z ? z->calloc(z, a, b) : calloc(a, b);
+}
+DX_EXPORT("_calloc", dx_calloc);
+void *dx_realloc(void *p, size_t n) {
+    struct zone *z = p ? foreign_owner(p) : front();
+    if (!z) return resized(p, n);
+    return p ? z->realloc(z, p, n) : z->malloc(z, n);
+}
+DX_EXPORT("_realloc", dx_realloc);
+static void *d_valloc(size_t n) {
+    struct zone *z = front();
+    return z ? z->valloc(z, n) : host_valloc(NULL, n);
+}
 DX_FN(valloc);
-static void *d_aligned_alloc(size_t a, size_t n) { return cleared(aligned_alloc(a, n), 0); }
-DX_FN(aligned_alloc);
-static int d_posix_memalign(void **out, size_t a, size_t n) {
-    int error = posix_memalign(out, a, n);
-    if (!error) cleared(*out, 0);
-    return error;
+int dx_posix_memalign(void **out, size_t a, size_t n) {
+    struct zone *z = front();
+    if (!z || z->version < 5 || !z->memalign) {
+        int error = posix_memalign(out, a, n);
+        if (!error) cleared(*out, 0);
+        return error;
+    }
+    if (a < sizeof(void *) || a & (a - 1)) return EINVAL;
+    void *p = z->memalign(z, a, n);
+    if (!p) return ENOMEM;
+    *out = p;
+    return 0;
 }
-DX_FN(posix_memalign);
+DX_EXPORT("_posix_memalign", dx_posix_memalign);
+static void *d_aligned_alloc(size_t a, size_t n) {
+    void *p = NULL;
+    if (!front()) return cleared(aligned_alloc(a, n), 0);
+    int error = dx_posix_memalign(&p, a < sizeof(void *) ? sizeof(void *) : a, n);
+    if (error) dx_set_errno(error);
+    return p;
+}
+DX_FN(aligned_alloc);
+void *dx_given(void *block) {
+    struct zone *z = block ? front() : NULL;
+    if (!z) return block;
+    size_t n = malloc_usable_size(block);
+    void *p = z->malloc(z, n);
+    if (p) memcpy(p, block, n);
+    free(block);
+    return p;
+}
 static void *d_reallocf(void *p, size_t n) {
-    void *r = d_realloc(p, n);
-    if (!r && n) d_free(p);
+    void *r = dx_realloc(p, n);
+    if (!r && n) dx_free(p);
     return r;
 }
 DX_FN(reallocf);
+
+/* What malloc_default_zone returns: not in the list, it stands for whichever
+ * zone is first there. */
+static size_t any_size(struct zone *z, const void *p) { return d_malloc_size(p); }
+static void *any_malloc(struct zone *z, size_t n) { return dx_malloc(n); }
+static void *any_calloc(struct zone *z, size_t a, size_t b) { return dx_calloc(a, b); }
+static void *any_valloc(struct zone *z, size_t n) { return d_valloc(n); }
+static void any_free(struct zone *z, void *p) { dx_free(p); }
+static void *any_realloc(struct zone *z, void *p, size_t n) { return dx_realloc(p, n); }
+static void *any_memalign(struct zone *z, size_t a, size_t n) {
+    void *p = NULL;
+    return dx_posix_memalign(&p, a < sizeof(void *) ? sizeof(void *) : a, n) ? NULL : p;
+}
+static void any_free_sized(struct zone *z, void *p, size_t n) { dx_free(p); }
+static struct zone any_zone = {
+    NULL, NULL, any_size, any_malloc, any_calloc, any_valloc, any_free, any_realloc, host_destroy, "DefaultMallocZone",
+    NULL, NULL, &host_introspection, 10, any_memalign, any_free_sized, host_pressure_relief, host_claimed,
+};
+static struct zone *d_malloc_default_zone(void) { return &any_zone; }
+DX_FN(malloc_default_zone);
 
 static void *d_malloc_zone_malloc(struct zone *z, size_t n) { return is_host(z) ? new_block(n) : z->malloc(z, n); }
 DX_FN(malloc_zone_malloc);
@@ -295,7 +361,7 @@ DX_FN(malloc_zone_calloc);
 static void *d_malloc_zone_valloc(struct zone *z, size_t n) { return is_host(z) ? host_valloc(z, n) : z->valloc(z, n); }
 DX_FN(malloc_zone_valloc);
 static void *d_malloc_zone_realloc(struct zone *z, void *p, size_t n) {
-    return is_host(z) ? d_realloc(p, n) : z->realloc(z, p, n);
+    return is_host(z) ? dx_realloc(p, n) : z->realloc(z, p, n);
 }
 DX_FN(malloc_zone_realloc);
 static void *d_malloc_zone_memalign(struct zone *z, size_t a, size_t n) {
@@ -304,7 +370,7 @@ static void *d_malloc_zone_memalign(struct zone *z, size_t a, size_t n) {
 }
 DX_FN(malloc_zone_memalign);
 static void d_malloc_zone_free(struct zone *z, void *p) {
-    if (is_host(z)) d_free(p);
+    if (is_host(z)) dx_free(p);
     else z->free(z, p);
 }
 DX_FN(malloc_zone_free);

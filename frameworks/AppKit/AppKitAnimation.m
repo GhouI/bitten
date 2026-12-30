@@ -6,11 +6,17 @@
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 
+@interface NSObject (BNTransaction)
++ (void)begin;
++ (void)commit;
+@end
+
 @implementation NSAnimationContext {
     NSTimeInterval _duration;
     id _timingFunction;
     BOOL _allowsImplicitAnimation;
     void (^_completionHandler)(void);
+    Class _transaction; /* the layers' own group, open as long as this one */
 }
 static NSMutableArray<NSAnimationContext *> *stack(void) {
     NSMutableDictionary *t = [NSThread currentThread].threadDictionary;
@@ -30,6 +36,8 @@ static NSMutableArray<NSAnimationContext *> *stack(void) {
 + (void)beginGrouping {
     NSAnimationContext *c = [[NSAnimationContext alloc] init];
     c->_duration = 0.25;
+    c->_transaction = NSClassFromString(@"CATransaction");
+    [c->_transaction begin];
     [stack() addObject:c];
 }
 + (void)endGrouping {
@@ -37,6 +45,7 @@ static NSMutableArray<NSAnimationContext *> *stack(void) {
     if (!s.count) return;
     NSAnimationContext *c = s.lastObject;
     [s removeLastObject];
+    [c->_transaction commit];
     void (^done)(void) = c->_completionHandler;
     if (done) dispatch_async(dispatch_get_main_queue(), done);
 }

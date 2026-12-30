@@ -26,6 +26,9 @@ int main(void) {
         NSMutableString *joined = [NSMutableString string];
         for (NSString *o in m) [joined appendString:o];
         CHECK([joined isEqual:@"abcde"]);
+        NSSet *plain = [NSSet setWithObject:@"x"];
+        CHECK([[plain setByAddingObjectsFromArray:@[@"y", @"x"]] isEqual:([NSSet setWithObjects:@"x", @"y", nil])]);
+        CHECK([[plain setByAddingObjectsFromSet:[NSSet setWithObject:@"z"]] isEqual:([NSSet setWithObjects:@"x", @"z", nil])] && plain.count == 1);
         puts("ordered sets: ok");
     }
     return 0;

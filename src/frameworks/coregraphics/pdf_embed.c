@@ -19,6 +19,7 @@ struct pdf_used_font {
 int pdf_out_glyph_code(const struct ttf *face, uint16_t glyph) { return face->cff && cff_is_cid(face->cff) ? cff_cid(face->cff, glyph) : glyph; }
 
 int pdf_out_use_glyphs(struct pdf_output *o, const struct ttf *face, const uint16_t *glyphs, size_t n) {
+    if (face->base) return 0; /* a variable font's file would say its default design */
     struct pdf_used_font *f = o->fonts;
     while (f && f->face != face) f = f->next;
     if (!f) {

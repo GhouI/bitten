@@ -211,7 +211,7 @@ static void *d_CFAllocatorAllocate(const void *allocator, CFIndex size, unsigned
     if (!allocator) allocator = d_CFAllocatorGetDefault();
     const struct allocator_context *c = custom(allocator);
     if (allocator == d_kCFAllocatorNull || size <= 0) return NULL;
-    return !c ? malloc((size_t)size) : c->allocate ? c->allocate(size, hint, c->info) : NULL;
+    return !c ? dx_malloc((size_t)size) : c->allocate ? c->allocate(size, hint, c->info) : NULL;
 }
 DX_FN(CFAllocatorAllocate);
 
@@ -219,7 +219,7 @@ void d_CFAllocatorDeallocate(const void *allocator, void *ptr) {
     if (!allocator) allocator = d_CFAllocatorGetDefault();
     const struct allocator_context *c = custom(allocator);
     if (allocator == d_kCFAllocatorNull || !ptr) return;
-    if (!c) free(ptr);
+    if (!c) dx_free(ptr);
     else if (c->deallocate) c->deallocate(ptr, c->info);
 }
 DX_FN(CFAllocatorDeallocate);
@@ -233,7 +233,7 @@ static void *d_CFAllocatorReallocate(const void *allocator, void *ptr, CFIndex s
         return NULL;
     }
     if (allocator == d_kCFAllocatorNull) return NULL;
-    return !c ? realloc(ptr, (size_t)size) : c->reallocate ? c->reallocate(ptr, size, hint, c->info) : NULL;
+    return !c ? dx_realloc(ptr, (size_t)size) : c->reallocate ? c->reallocate(ptr, size, hint, c->info) : NULL;
 }
 DX_FN(CFAllocatorReallocate);
 static CFIndex d_CFAllocatorGetPreferredSizeForSize(const void *allocator, CFIndex size, unsigned long hint) {

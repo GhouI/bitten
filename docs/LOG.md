@@ -9408,3 +9408,33 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   10 ms later and play a tenth of a second twice. Ahead, the 90 ms now come on top.
 - `check-heard` wants MP3 by AVPlayer exact, as it does by the other players (it
   allowed 0.02, for half a sample).
+
+## 2026-12-30: More families that stopped programs (PR: first-launch-2)
+
+- Files and system: every documented file and volume property, one implementation
+  for Objective-C and Swift; `exchangedata`, `mkfifoat`, `vm_copy`, the `err(3)`
+  family, quality of service, the system version's file; libxml2, libxslt, libexslt
+  and SQLite bound whole to the host's (the images install them).
+- Memory comes from the zone a program puts first, so Firefox's own allocator
+  serves all of its memory.
+- Mach: rights made in another process through its task port, and no-senders
+  notifications.
+- Security: revocation by OCSP and CRL for programs that ask for it, which had been
+  accepted and ignored; missing issuers are fetched; trust settings; certificates of the user's own from
+  the file `SSL_CERT_FILE` names; access lists of passwords and private keys.
+- AuthenticationServices: web sign-in, security keys, single sign-on, Sign in with
+  Apple and saved passwords, answered as on a Mac that has none of them set up.
+- AppKit: focus rings, scroller parts, window restoration, the save panel's name
+  field and its question before a file is replaced; windows move when the program
+  moves them, below the menu bar; layers that ask to be displayed are drawn; a
+  shortcut that a view took and passes on later reaches the menu.
+- CoreGraphics' shadows; CoreText's variable fonts; Launch Services by file
+  reference; a file's metadata; locale identifiers; log signposts and locks in Swift.
+- Firefox, LibreOffice, LocalSend, Sublime Text, draw.io and Visual Studio Code did
+  their main job, quit, and did it again after a restart.
+- Known: scroll views show no scroll bars. No offer to reopen windows after a crash.
+  CFF2 fonts do not vary, and an adjusted variable font is drawn as shapes in a PDF.
+  Linux schedules all quality-of-service classes alike. No program is found for a
+  file type, and metadata has no search index. draw.io's Metal library does not
+  compile, and it goes on without. How strong a layer's shadow blurs is assumed.
+  Windows that programs move were tried on X11 only. Not compared with a Mac.

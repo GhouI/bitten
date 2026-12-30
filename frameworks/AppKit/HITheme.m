@@ -19,6 +19,8 @@ typedef int32_t OSStatus;
 
 enum { noErr = 0, kParamErr = -50 };
 
+void bitten_cg_set_focus_ring(CGContextRef c, int where, CGFloat width, CGColorRef color); /* CoreGraphics' context.c */
+
 /* The draw infos keep Carbon's two-byte packing. */
 #pragma pack(push, 2)
 typedef struct { UInt32 version, state; UInt16 kind, value, adornment; } ButtonInfo;
@@ -254,7 +256,8 @@ OSStatus HIThemeDrawFocusRect(const CGRect *bounds, Boolean focused, CGContextRe
 OSStatus HIThemeBeginFocus(CGContextRef cg, UInt32 ring, void *reserved) {
     if (!cg) return kParamErr;
     CGContextSaveGState(cg);
-    CGContextSetShadowWithColor(cg, CGSizeZero, 3, NSColor.keyboardFocusIndicatorColor.CGColor);
+    static const int placements[] = {1, 3, 2}; /* alone, over the outline, under it */
+    bitten_cg_set_focus_ring(cg, placements[ring <= 2 ? ring : 0], 3, NSColor.keyboardFocusIndicatorColor.CGColor);
     CGContextBeginTransparencyLayer(cg, NULL);
     return noErr;
 }

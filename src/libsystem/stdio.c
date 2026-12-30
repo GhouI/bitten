@@ -134,7 +134,7 @@ static d_FILE *d_open_memstream(char **buf, size_t *n) { return opened(open_mems
 DX_FN(open_memstream);
 
 static void discard(d_FILE *f) {
-    free(f->line);
+    dx_free(f->line);
     free(f);
 }
 static d_FILE *d_freopen(const char *path, const char *mode, d_FILE *f) {
@@ -285,7 +285,21 @@ static char *d_gets(char *s) {
 }
 DX_FN(gets);
 static ssize_t d_getdelim(char **line, size_t *cap, int delim, d_FILE *f) {
-    return ON(f, ssize_t, getdelim(line, cap, delim, h), r < 0);
+    char *text = NULL;
+    size_t size = 0;
+    if (!line || !cap) {
+        dx_set_errno(EINVAL);
+        return -1;
+    }
+    ssize_t n = ON(f, ssize_t, getdelim(&text, &size, delim, h), r < 0);
+    if (n >= 0 && (!*line || *cap < (size_t)n + 1)) {
+        char *grown = dx_realloc(*line, size);
+        if (grown) *line = grown, *cap = size;
+        else n = -1;
+    }
+    if (n >= 0) memcpy(*line, text, (size_t)n + 1);
+    free(text);
+    return n;
 }
 DX_FN(getdelim);
 static ssize_t d_getline(char **line, size_t *cap, d_FILE *f) { return d_getdelim(line, cap, '\n', f); }
@@ -348,7 +362,7 @@ DX_FN(funlockfile);
 
 /* ---- formats --------------------------------------------------------------------- */
 
-DX_PASS(sprintf); DX_PASS(vsprintf); DX_PASS(snprintf); DX_PASS(vsnprintf); DX_PASS(asprintf); DX_PASS(vasprintf);
+DX_PASS(sprintf); DX_PASS(vsprintf); DX_PASS(snprintf); DX_PASS(vsnprintf);
 DX_PASS(dprintf); DX_PASS(vdprintf); DX_PASS(sscanf); DX_PASS(vsscanf);
 
 #define VARIADIC(call, last)      \

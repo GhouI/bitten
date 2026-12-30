@@ -28,7 +28,7 @@
 #define X_FUNCS(F)                                                                                      \
     F(XOpenDisplay) F(XInternAtom) F(XMatchVisualInfo) F(XCreateColormap) F(XCreateWindow)             \
     F(XDestroyWindow) F(XChangeProperty) F(XSetWMProtocols) F(XSetWMNormalHints) F(XStoreName)          \
-    F(XMapRaised) F(XRaiseWindow) F(XResizeWindow) F(XCreateGC) F(XFreeGC) F(XCreateImage) F(XPutImage) \
+    F(XMapRaised) F(XRaiseWindow) F(XResizeWindow) F(XMoveWindow) F(XCreateGC) F(XFreeGC) F(XCreateImage) F(XPutImage) \
     F(XPending) F(XNextEvent) F(XFlush) F(XSync) F(XSetErrorHandler) F(XLookupString)                   \
     F(XTranslateCoordinates) F(XGetSelectionOwner) F(XSendEvent)
 #define DECLARE(f) static __typeof__(&f) p##f;
@@ -83,6 +83,9 @@ struct xwin {
     int32_t level;
     bool cut_out;                          /* shaped, for want of a compositor */
     int x, y;                              /* where the window is on the screen, as last known */
+    int asked_x, asked_y;                  /* where the program last had it */
+    XPoint told[32];                       /* moves the program was told of and has yet to follow */
+    unsigned ntold;
     char title[256];
     struct xwin *next;
 };
@@ -178,14 +181,16 @@ static void create(struct xwin *x, const struct window *w) {
                            InputOutput, argb ? visual32 : visual24,
                            CWColormap | CWBorderPixel | CWBackPixel | CWOverrideRedirect | CWEventMask, &a);
     x->gc = pXCreateGC(dpy, x->xw, 0, NULL);
-    x->x = w->x;
-    x->y = w->y;
+    x->x = x->asked_x = w->x;
+    x->y = x->asked_y = w->y;
+    x->ntold = 0;
     x->flags = w->flags;
     x->level = w->level;
     x->front = w->front;
     x->title[0] = 0;
     pXSetWMProtocols(dpy, x->xw, &wm_delete, 1);
-    XSizeHints hints = {.flags = USPosition | PPosition, .x = w->x, .y = w->y};
+    /* What the program places is what it draws: the title bar goes above that. */
+    XSizeHints hints = {.flags = USPosition | PPosition | PWinGravity, .x = w->x, .y = w->y, .win_gravity = StaticGravity};
     pXSetWMNormalHints(dpy, x->xw, &hints);
     pXChangeProperty(dpy, x->xw, XA_WM_CLASS, XA_STRING, 8, PropModeReplace, (const unsigned char *)"bitten\0Bitten", 14);
     if (popup(w->level)) {
@@ -204,6 +209,23 @@ static void create(struct xwin *x, const struct window *w) {
         pXChangeProperty(dpy, x->xw, net_wm_user_time, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&never, 1);
     }
     pXMapRaised(dpy, x->xw);
+}
+
+/* The program put the window elsewhere, or has caught up with a move it was told of. */
+static void follow(struct xwin *x, const struct window *w) {
+    if (w->x == x->asked_x && w->y == x->asked_y) return;
+    x->asked_x = w->x;
+    x->asked_y = w->y;
+    for (unsigned i = 0; i < x->ntold; i++)
+        if (x->told[i].x == w->x && x->told[i].y == w->y) {
+            x->ntold -= i + 1;
+            memmove(x->told, x->told + i + 1, x->ntold * sizeof *x->told);
+            return;
+        }
+    x->ntold = 0;
+    x->x = w->x;
+    x->y = w->y;
+    pXMoveWindow(dpy, x->xw, w->x, w->y);
 }
 
 /* Allocate (or reallocate on resize) the backing XImage, preferring MIT-SHM
@@ -429,6 +451,7 @@ static void sync_windows(void) {
             free(snaps[i].patch);
             continue;
         }
+        if (x && x->xw) follow(x, w);
         if (!snaps[i].has_patch) { free(snaps[i].patch); continue; }
         if (!x) {
             x = calloc(1, sizeof *x);
@@ -619,6 +642,8 @@ static void handle(XEvent *ev) {
         if (!pXTranslateCoordinates(dpy, x->xw, root, 0, 0, &sx, &sy, &child) || (sx == x->x && sy == x->y)) return;
         x->x = sx;
         x->y = sy;
+        if (x->ntold == 32) memmove(x->told, x->told + 1, --x->ntold * sizeof *x->told);
+        x->told[x->ntold++] = (XPoint){(short)sx, (short)sy};
         e.type = EV_MOVE;
         e.x = sx;
         e.y = sy;

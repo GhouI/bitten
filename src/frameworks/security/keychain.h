@@ -7,7 +7,7 @@
 #include "store.h"
 
 enum {
-    DUPLICATE_ITEM = -25299, INVALID_ITEM = -25304, NO_SUCH_KEYCHAIN = -25294, INVALID_KEYCHAIN = -25295, DUPLICATE_KEYCHAIN = -25296,
+    NO_ACCESS_FOR_ITEM = -25243, DUPLICATE_ITEM = -25299, INVALID_ITEM = -25304, NO_SUCH_KEYCHAIN = -25294, INVALID_KEYCHAIN = -25295, DUPLICATE_KEYCHAIN = -25296,
     CLASS_CERTIFICATE = (int)0x80001000, CLASS_PUBLIC_KEY = 0x0f, CLASS_PRIVATE_KEY = 0x10, CLASS_GENERIC = 0x67656e70 /* genp */,
     CLASS_INTERNET = 0x696e6574 /* inet */,
 };
@@ -43,7 +43,12 @@ void sec_password_change(const void *object, const struct cf_dict *change);
 bool sec_same_password(const void *a, const void *b);            /* they cannot both be in a keychain */
 struct cf_dict *sec_attribute_query(uint32_t class, const struct attributes *wanted);
 
-/* secitem.c: the items that fit, whole, with the object each is under
+int32_t sec_item_now(const void *object, struct cf_dict **out);  /* as it is in its keychain */
+int32_t sec_item_change(const void *object, const struct cf_dict *change);
+
+/* secitem.c: the items a query finds, by the object it names too */
+int32_t sec_found_by(const struct cf_dict *query, struct cf_array **out);
+/* The items that fit, whole, with the object each is under
  * "v_Ref" when `objects`. `all` is an array also when there is an error. */
 int32_t sec_items(const struct cf_dict *query, bool objects, struct cf_array **all);
 int32_t d_SecItemAdd(const struct cf_dict *item, const void **result);

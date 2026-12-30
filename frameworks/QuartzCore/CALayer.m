@@ -2,13 +2,14 @@
  * draws through CoreGraphics with -renderInContext:: background, contents,
  * the layer's own drawing (-drawInContext: or its delegate), sublayers in
  * zPosition order under masksToBounds, then the border. Transforms apply
- * their affine part; shadows, filters and masks are kept but not drawn. */
+ * their affine part; filters and masks are kept but not drawn. */
 #import "CALayerTree.h"
 #include <math.h>
 #include <string.h>
 
 @interface NSObject (BNLayers)
 - (void)_bn_layersChanged; /* AppKit's views */
+- (void)_bn_layerNeedsDisplay:(BOOL)own;
 - (void)incrementUseCount; /* IOSurface, which Foundation implements */
 - (void)decrementUseCount;
 @end
@@ -395,8 +396,16 @@ CHANGES(id, setCompositingFilter, _compositingFilter)
 
 static void ask_for_display(CALayer *l) {
     l->_needsDisplay = YES;
-    while (l->_superlayer) l = l->_superlayer;
-    [l->_context _bn_layersChanged]; /* a view asks its window itself */
+    for (CALayer *at = l; at; at = at->_superlayer) {
+        if (at->_context) {
+            [at->_context _bn_layersChanged];
+            return;
+        }
+        id view = at.delegate;
+        if (![view respondsToSelector:@selector(_bn_layerNeedsDisplay:)]) continue;
+        [view _bn_layerNeedsDisplay:at == l];
+        return;
+    }
 }
 /* Neither calls the other: a subclass may send either one on to the other
  * and then to super, as Qt's container layer does. */
@@ -501,6 +510,8 @@ static CGRect gravity_rect(NSString *g, CGRect b, CGSize content) {
     return CGRectMake(x, y, s.width, s.height);
 }
 
+CGFloat CGContextGetAlpha(CGContextRef c);
+void bitten_cg_fill_shadow(CGContextRef c, CGPathRef path);
 size_t bitten_cg_gstate_depth(CGContextRef c);
 void bitten_cg_restore_to_depth(CGContextRef c, size_t depth);
 
@@ -610,18 +621,43 @@ static int blend_for_filter(id f) {
 /* Draw this layer and its sublayers, in this layer's coordinates. A layer
  * with a compositingFilter is drawn as a group and composited with that
  * blend mode onto what is under it. */
+/* Sets the shadow for the transparency layer that this layer is then drawn
+ * in, and returns how far it reaches; or draws the shadow its path casts,
+ * and returns 0. The offset is in the layer's coordinates. */
+- (CGFloat)_bn_shadowIn:(CGContextRef)ctx {
+    CGFloat alpha = _shadowColor ? CGColorGetAlpha(_shadowColor) * fmin(_shadowOpacity, 1) : 0;
+    if (alpha <= 0) return 0;
+    CGAffineTransform m = CGContextGetCTM(ctx);
+    CGFloat scale = sqrt(fabs(m.a * m.d - m.b * m.c));
+    m.tx = m.ty = 0;
+    CGPoint offset = CGPointApplyAffineTransform(CGPointMake(_shadowOffset.width, _shadowOffset.height), m);
+    CGFloat radius = fmax(0, _shadowRadius) * scale;
+    CGColorRef color = CGColorCreateCopyWithAlpha(_shadowColor, alpha);
+    if (_shadowPath) CGContextSaveGState(ctx);
+    CGContextSetShadowWithColor(ctx, CGSizeMake(offset.x, offset.y), 2 * radius, color);
+    if (_shadowPath) {
+        bitten_cg_fill_shadow(ctx, _shadowPath);
+        CGContextRestoreGState(ctx);
+    }
+    CGColorRelease(color);
+    return _shadowPath ? 0 : 3 * radius + fmax(fabs(offset.x), fabs(offset.y)) + 2;
+}
 - (void)_bn_render:(CGContextRef)ctx {
     if (_hidden || _opacity <= 0) return;
     [self layoutIfNeeded];
     [self displayIfNeeded];
     CGContextSaveGState(ctx);
     int mode = blend_for_filter(_compositingFilter);
-    BOOL group = _opacity < 1 || mode > 0;
-    if (group) {
-        CGContextSetAlpha(ctx, _opacity);
-        if (mode > 0) CGContextSetBlendMode(ctx, (CGBlendMode)mode);
-        CGContextBeginTransparencyLayer(ctx, NULL);
+    if (_masksToBounds && _shadowOpacity > 0) { /* which takes the shadow away too */
+        CGPathRef shape = [self _bn_shapeOfBounds];
+        CGContextAddPath(ctx, shape);
+        CGContextClip(ctx);
+        CGPathRelease(shape);
     }
+    CGContextSetAlpha(ctx, CGContextGetAlpha(ctx) * _opacity);
+    if (mode > 0) CGContextSetBlendMode(ctx, (CGBlendMode)mode);
+    BOOL group = [self _bn_shadowIn:ctx] > 0 || _opacity < 1 || mode > 0;
+    if (group) CGContextBeginTransparencyLayer(ctx, NULL);
     if (_backgroundColor && CGColorGetAlpha(_backgroundColor) > 0) {
         CGPathRef shape = [self _bn_shapeOfBounds];
         CGContextSetFillColorWithColor(ctx, _backgroundColor);

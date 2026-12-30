@@ -14,6 +14,9 @@
  *                 1.1 (cups/cups.h and cups/ppd.h, Apple's own then). Socket
  *                 addresses and streams are Darwin's, so calls with them are
  *                 left out.
+ *   libxml2, libxslt, libexslt, SQLite
+ *                 xml.c: the streams. Apple builds SQLite without extensions
+ *                 that are loaded from files, which would be the host's here.
  *   MIT Kerberos  every structure is packed otherwise: only by way of
  *                 src/frameworks/kerberos
  *
@@ -44,6 +47,16 @@ static struct library libraries[] = {
     {"panel.", {"libpanelw.so.6", "libpanel.so.6"}, "", NULL},
     {"edit.", {"libedit.so.2", "libedit.so.0"}, " rl_instream rl_outstream rl_getc_function el_init ", NULL},
     {"cups.", {"libcups.so.2"}, " ^httpAddr httpGetAddress httpError ppdOpen ^ppdEmit cupsAdminCreateWindowsPPD cupsAdminExportSamba ^_cups ", NULL},
+    {"xml2.", {"libxml2.so.2"},
+     " xmlDocDump xmlDocFormatDump xmlElemDump xmlBufferDump htmlDocDump ^htmlNodeDumpFile xmlOutputBufferCreateFile"
+     " xmlParserInputBufferCreateFile xmlCatalogDump xmlACatalogDump xmlPrintURI xmlRegexpPrint ^xmlRelaxNGDump xmlSchemaDump"
+     " ^xmlDebugDump xmlDebugCheckDocument xmlLsOneNode xmlShell ^xmlXPathDebugDump ^xmlMemDisplay xmlMemShow"
+     " xmlSetGenericErrorFunc xmlThrDefSetGenericErrorFunc ", NULL},
+    {"xslt.", {"libxslt.so.1"},
+     " ^xsltSetGeneric xsltSaveResultToFile xsltSaveProfiling xsltDebugDumpExtensions xsltProfileStylesheet xsltApplyStylesheetUser"
+     " xsltRunStylesheetUser ", NULL},
+    {"exslt.", {"libexslt.so.0"}, "", NULL},
+    {"sqlite3.", {"libsqlite3.so.0"}, " sqlite3_load_extension sqlite3_enable_load_extension sqlite3_system_errno ", NULL},
     {"krb5.", {"libkrb5.so.3"}, " ^ ", NULL},
     {"gssapi_krb5.", {"libgssapi_krb5.so.2"}, " ^ ", NULL},
     {"com_err.", {"libcom_err.so.2"}, " ^ ", NULL},

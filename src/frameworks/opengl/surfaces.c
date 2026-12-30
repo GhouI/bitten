@@ -36,6 +36,7 @@ static struct {
     void (*GetTexImage)(unsigned, int, unsigned, unsigned, void *);
     void (*BindTexture)(unsigned, unsigned), (*DeleteTextures)(int, const unsigned *);
     void (*TexImage2D)(unsigned, int, int, int, int, int, unsigned, unsigned, const void *);
+    void (*TexStorage2D)(unsigned, int, unsigned, int, int);
     void (*BindFramebuffer)(unsigned, unsigned), (*BindFramebufferEXT)(unsigned, unsigned);
     void (*FramebufferTexture2D)(unsigned, unsigned, unsigned, unsigned, int), (*FramebufferTexture2DEXT)(unsigned, unsigned, unsigned, unsigned, int);
     void (*DeleteFramebuffers)(int, const unsigned *), (*DeleteFramebuffersEXT)(int, const unsigned *);
@@ -163,16 +164,23 @@ static void on_DeleteTextures(int n, const unsigned *textures) {
     }
     gl.DeleteTextures(n, textures);
 }
-static void on_TexImage2D(unsigned target, int level, int internal, int width, int height, int border, unsigned format, unsigned type, const void *pixels) {
-    if (!NO_LINKS && !level && (target == GL_TEXTURE_2D || target == GL_TEXTURE_RECTANGLE)) {
-        pthread_mutex_lock(&lock);
-        struct link *l = link_of((unsigned)bound_texture(target));
-        if (l && l->target == target) {
-            if (l->drawn == dx_gl_current()) to_surface(l);
-            unlink_texture(l);
-        }
-        pthread_mutex_unlock(&lock);
+/* The bound texture gets an image of its own. */
+static void new_image(unsigned target) {
+    if (NO_LINKS || (target != GL_TEXTURE_2D && target != GL_TEXTURE_RECTANGLE)) return;
+    pthread_mutex_lock(&lock);
+    struct link *l = link_of((unsigned)bound_texture(target));
+    if (l && l->target == target) {
+        if (l->drawn == dx_gl_current()) to_surface(l);
+        unlink_texture(l);
     }
+    pthread_mutex_unlock(&lock);
+}
+static void on_TexStorage2D(unsigned target, int levels, unsigned internal, int width, int height) {
+    new_image(target);
+    gl.TexStorage2D(target, levels, internal, width, height);
+}
+static void on_TexImage2D(unsigned target, int level, int internal, int width, int height, int border, unsigned format, unsigned type, const void *pixels) {
+    if (!level) new_image(target);
     gl.TexImage2D(target, level, internal, width, height, border, format, type, pixels);
 }
 static void bound_framebuffer(unsigned target, unsigned framebuffer) {
@@ -275,6 +283,7 @@ void *dx_gl_surfaces_hook(const char *name, void *host) {
     HOOK(BindTexture)
     HOOK(DeleteTextures)
     HOOK(TexImage2D)
+    HOOK(TexStorage2D)
     HOOK(BindFramebuffer)
     HOOK(BindFramebufferEXT)
     HOOK(FramebufferTexture2D)

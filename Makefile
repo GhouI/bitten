@@ -34,6 +34,13 @@ macho_program = $(MACHO_LD) -arch x86_64 -platform_version macos $(1) $(1) -e _m
 
 all: $(BUILD)/mrun $(BUILD)/libbitten-exec.so
 
+# The version, for programs that read it from its file.
+SYSTEM_VERSION := $(FW_ROOT)/System/Library/CoreServices/SystemVersion.plist
+$(SYSTEM_VERSION): src/libsystem/sys.c tools/gen-system-version.sh
+	@mkdir -p $(dir $@)
+	sh tools/gen-system-version.sh $< > $@.tmp && mv $@.tmp $@
+FRAMEWORKS += $(SYSTEM_VERSION)
+
 # Loaded into the Linux programs that apps start, so that they can start
 # macOS programs.
 $(BUILD)/libbitten-exec.so: src/preload/exec.c
@@ -80,12 +87,14 @@ $(BUILD)/sdk/libSystem.tbd: $(BUILD)/mrun tools/gen-tbd.sh
 
 # These call the C++ library by symbol name.
 CXX_USERS := cxx_% carbon regressions threads
+# SQLite and libxml2 are the host's, which the stub libSystem does not list.
+LIBS_regressions := tests/include/libsqlite3.tbd tests/include/libxml2.tbd
 $(BUILD)/tests/c/%: tests/c/%.c tests/include/darwin.h | $(LIBCXX) $(BUILD)/sdk/libSystem.tbd
 	@mkdir -p $(dir $@)
 	$(MACHO_CC) -target x86_64-apple-macos11 -O1 -ffreestanding -fno-builtin -fblocks -nostdinc \
 	    -Itests/include -fno-stack-protector -c -o $@.o $<
 	$(MACHO_LD) -arch x86_64 -platform_version macos 11.0 11.0 -e _main \
-	    $(if $(filter $(CXX_USERS),$*),$(LIBCXX)) -L$(BUILD)/sdk -lSystem -o $@ $@.o
+	    $(if $(filter $(CXX_USERS),$*),$(LIBCXX)) $(LIBS_$*) -L$(BUILD)/sdk -lSystem -o $@ $@.o
 
 # Those named lib_* are compiled like the library, on its headers.
 cxx_test_flags = $(if $(filter lib_%,$(1)),$(LIBCXX_CFLAGS) -Iframeworks/libcxx,$(or $(CXXOPT_$(1)),-O0))
@@ -647,15 +656,16 @@ check: $(BUILD)/mrun $(BUILD)/libbitten-exec.so $(FRAMEWORKS) $(METAL_TOOLS) $(T
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/staged.sh)
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/translate.sh)
 	$(if $(HAVE_MACHO),BUILD=$(BUILD) tests/metal/vulkan.sh)
-	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS) check-window-order check-x11-pixels)
+	$(if $(HAVE_MACHO),$(MAKE) BUILD=$(BUILD) $(LOADER_CHECKS) check-window-order check-x11-pixels check-x11-moves)
 
 # Each builds Mach-O files of its own and runs them.
-LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-host-libraries check-heard check-pulseaudio check-sound-files check-plugins check-keychain-store check-corefoundation-alone check-provider-loading check-moved-swift-names
+LOADER_CHECKS := check-export-trie check-dlopen check-classic-relocs check-secure-transport check-certificate-revocation check-host-libraries check-heard check-pulseaudio check-sound-files check-plugins check-keychain-store check-corefoundation-alone check-provider-loading check-moved-swift-names
 check-export-trie: SCRIPT := export_trie.py
 check-dlopen: SCRIPT := dlopen_paths.py
 check-moved-swift-names: SCRIPT := moved_swift_names.py
 check-classic-relocs: SCRIPT := classic_relocs.py
 check-secure-transport: SCRIPT := secure_transport.py
+check-certificate-revocation: SCRIPT := certificate_revocation.py
 check-host-libraries: SCRIPT := host_libraries.py
 check-heard: SCRIPT := heard.py
 # The same by a real PulseAudio; skipped without it.
@@ -681,6 +691,8 @@ check-window-order: $(BUILD)/mrun $(BUILD)/tests/display/window_order
 	BUILD=$(BUILD) python3 tests/display/window_order.py
 check-x11-pixels: $(BUILD)/mrun $(BUILD)/tests/display/x11_pixels
 	BUILD=$(BUILD) python3 tests/display/x11_pixels.py
+check-x11-moves: $(BUILD)/mrun $(BUILD)/tests/display/x11_moves
+	BUILD=$(BUILD) python3 tests/display/x11_moves.py
 
 check-dmgx:
 	python3 -m unittest discover -s tests/dmgx

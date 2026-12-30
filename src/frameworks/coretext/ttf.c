@@ -43,7 +43,7 @@ static uint32_t table_off(const struct ttf *f, uint32_t tag, uint32_t min) {
 }
 
 /* A name-table string (platform 3 UTF-16BE or platform 1 Roman) as UTF-8. */
-static void read_name(const struct ttf *f, int id, char *out, size_t size) {
+void ttf_name(const struct ttf *f, int id, char *out, size_t size) {
     out[0] = 0;
     if (!f->name) return;
     const uint8_t *t = f->data + f->name;
@@ -156,15 +156,15 @@ static struct ttf *parse(void *map, size_t size, int index, const char *path, bo
     if (!f->underline_thickness) f->underline_thickness = f->units_per_em / 20;
     if (f->cmap) pick_cmap(f);
     if (!f->cmap_sub && !bare) goto fail;
-    read_name(f, 1, f->family, sizeof f->family);
-    read_name(f, 2, f->style, sizeof f->style);
-    read_name(f, 4, f->full, sizeof f->full);
-    read_name(f, 6, f->postscript, sizeof f->postscript);
+    ttf_name(f, 1, f->family, sizeof f->family);
+    ttf_name(f, 2, f->style, sizeof f->style);
+    ttf_name(f, 4, f->full, sizeof f->full);
+    ttf_name(f, 6, f->postscript, sizeof f->postscript);
     /* Typographic family and subfamily (ids 16, 17) when present. */
     char typo[96];
-    read_name(f, 16, typo, sizeof typo);
+    ttf_name(f, 16, typo, sizeof typo);
     if (typo[0]) snprintf(f->family, sizeof f->family, "%s", typo);
-    read_name(f, 17, typo, sizeof typo);
+    ttf_name(f, 17, typo, sizeof typo);
     if (typo[0]) snprintf(f->style, sizeof f->style, "%.63s", typo);
     if (!f->family[0] && !bare) goto fail;
     f->path = path ? strdup(path) : NULL;
@@ -260,12 +260,6 @@ uint32_t ttf_cmap_for(const struct ttf *f, int platform, int encoding) {
     return 0;
 }
 
-int ttf_advance(const struct ttf *f, uint16_t g) {
-    int i = g < f->num_hmetrics ? g : f->num_hmetrics - 1;
-    if (i < 0 || !in(f, f->hmtx + 4u * (uint32_t)i, 2)) return 0;
-    return u16(f->data + f->hmtx + 4 * i);
-}
-
 /* Where glyph g's data lies in glyf; false for an empty glyph. */
 static bool glyph_range(const struct ttf *f, uint16_t g, uint32_t *off, uint32_t *len) {
     if (g >= f->num_glyphs) return false;
@@ -291,8 +285,77 @@ static bool glyph_range(const struct ttf *f, uint16_t g, uint32_t *off, uint32_t
     return true;
 }
 
+/* The parts of the composite glyph whose data starts at p, one after
+ * another: false at the end. */
+struct part { uint16_t flags, glyph; CGAffineTransform place; };
+static bool next_part(const uint8_t **at, const uint8_t *end, struct part *part) {
+    const uint8_t *p = *at;
+    if (!p || p + 4 > end) return false;
+    uint16_t flags = part->flags = u16(p);
+    part->glyph = u16(p + 2);
+    p += 4;
+    CGFloat dx, dy;
+    if (flags & 1) {                             /* ARG_1_AND_2_ARE_WORDS */
+        if (p + 4 > end) return false;
+        dx = s16(p); dy = s16(p + 2); p += 4;
+    } else {
+        if (p + 2 > end) return false;
+        dx = (int8_t)p[0]; dy = (int8_t)p[1]; p += 2;
+    }
+    if (!(flags & 2)) dx = dy = 0;               /* point matching: not supported */
+    CGAffineTransform m = {1, 0, 0, 1, dx, dy};
+    if (flags & 8) {                             /* WE_HAVE_A_SCALE */
+        if (p + 2 > end) return false;
+        m.a = m.d = s16(p) / 16384.0; p += 2;
+    } else if (flags & 0x40) {                   /* X_AND_Y_SCALE */
+        if (p + 4 > end) return false;
+        m.a = s16(p) / 16384.0; m.d = s16(p + 2) / 16384.0; p += 4;
+    } else if (flags & 0x80) {                   /* TWO_BY_TWO */
+        if (p + 8 > end) return false;
+        m.a = s16(p) / 16384.0; m.b = s16(p + 2) / 16384.0;
+        m.c = s16(p + 4) / 16384.0; m.d = s16(p + 6) / 16384.0; p += 8;
+    }
+    part->place = m;
+    *at = flags & 0x20 ? p : NULL;               /* MORE_COMPONENTS */
+    return true;
+}
+static int part_count(const uint8_t *p, const uint8_t *end) {
+    struct part part;
+    int n = 0;
+    while (next_part(&p, end, &part)) n++;
+    return n;
+}
+/* How the parts of a composite glyph move: xs, then ys at n + 4, or NULL. */
+static double *part_moves(const struct ttf *f, uint16_t g, int n) {
+    double *moves = f->places ? malloc(((size_t)n + 4) * 2 * sizeof *moves) : NULL;
+    if (moves && !ttf_glyph_moves(f, g, n, NULL, 0, NULL, NULL, moves, moves + n + 4)) {
+        free(moves);
+        moves = NULL;
+    }
+    return moves;
+}
+
+int ttf_advance(const struct ttf *f, uint16_t g) {
+    int i = g < f->num_hmetrics ? g : f->num_hmetrics - 1;
+    if (i < 0 || !in(f, f->hmtx + 4u * (uint32_t)i, 2)) return 0;
+    int advance = u16(f->data + f->hmtx + 4 * i);
+    if (!f->places || f->cff) return advance;
+    uint32_t off, len;
+    int n = 0;
+    if (glyph_range(f, g, &off, &len)) {
+        const uint8_t *p = f->data + off;
+        int contours = s16(p);
+        if (contours < 0) n = part_count(p + 10, p + len);
+        else if (contours > 0 && 10 + 2u * (uint32_t)contours <= len) n = u16(p + 10 + 2 * (contours - 1)) + 1;
+    }
+    double *moves = part_moves(f, g, n);         /* contours do not matter to where it ends */
+    if (moves) advance += (int)lround(moves[n + 1] - moves[n]);
+    free(moves);
+    return advance > 0 ? advance : 0;
+}
+
 bool ttf_glyph_box(const struct ttf *f, uint16_t g, int box[4]) {
-    if (f->cff) {                                /* only drawing one tells */
+    if (f->cff || f->places) {                   /* only drawing one tells */
         struct cg_path *p = cg_path_new();
         ttf_outline(f, g, NULL, p);
         CGRect r = cg_path_bounds(p, false);
@@ -315,7 +378,7 @@ static CGPoint tp(const CGAffineTransform *t, CGFloat x, CGFloat y) {
     return t ? cg_apply(*t, p) : p;
 }
 
-static void simple_outline(const struct ttf *f, uint32_t off, uint32_t len, int contours,
+static void simple_outline(const struct ttf *f, uint16_t g, uint32_t off, uint32_t len, int contours,
                            const CGAffineTransform *t, struct cg_path *path) {
     const uint8_t *p = f->data + off, *end = p + len;
     const uint8_t *ends = p + 10;
@@ -354,6 +417,10 @@ static void simple_outline(const struct ttf *f, uint32_t off, uint32_t len, int 
         else if (!(fl & 32)) { if (q + 2 > end) goto done; v += s16(q); q += 2; }
         ys[i] = v;
     }
+    double *moves = f->places ? malloc(((size_t)npoints + 4) * 2 * sizeof *moves) : NULL;
+    if (moves && ttf_glyph_moves(f, g, npoints, ends, contours, xs, ys, moves, moves + npoints + 4))
+        for (int i = 0; i < npoints; i++) xs[i] += moves[i], ys[i] += moves[npoints + 4 + i];
+    free(moves);
     int first = 0;
     for (int c = 0; c < contours; c++) {
         int last = u16(ends + 2 * c);
@@ -408,39 +475,19 @@ static void outline(const struct ttf *f, uint16_t g, const CGAffineTransform *t,
     uint32_t off, len;
     if (depth > 8 || !glyph_range(f, g, &off, &len)) return;
     int contours = s16(f->data + off);
-    if (contours > 0) { simple_outline(f, off, len, contours, t, path); return; }
+    if (contours > 0) { simple_outline(f, g, off, len, contours, t, path); return; }
     if (contours == 0) return;
     /* Composite: components, each a glyph with an offset and maybe a scale. */
     const uint8_t *p = f->data + off + 10, *end = f->data + off + len;
-    for (;;) {
-        if (p + 4 > end) return;
-        uint16_t flags = u16(p), child = u16(p + 2);
-        p += 4;
-        CGFloat dx, dy;
-        if (flags & 1) {                         /* ARG_1_AND_2_ARE_WORDS */
-            if (p + 4 > end) return;
-            dx = s16(p); dy = s16(p + 2); p += 4;
-        } else {
-            if (p + 2 > end) return;
-            dx = (int8_t)p[0]; dy = (int8_t)p[1]; p += 2;
-        }
-        if (!(flags & 2)) dx = dy = 0;           /* point matching: not supported */
-        CGAffineTransform m = {1, 0, 0, 1, dx, dy};
-        if (flags & 8) {                         /* WE_HAVE_A_SCALE */
-            if (p + 2 > end) return;
-            m.a = m.d = s16(p) / 16384.0; p += 2;
-        } else if (flags & 0x40) {               /* X_AND_Y_SCALE */
-            if (p + 4 > end) return;
-            m.a = s16(p) / 16384.0; m.d = s16(p + 2) / 16384.0; p += 4;
-        } else if (flags & 0x80) {               /* TWO_BY_TWO */
-            if (p + 8 > end) return;
-            m.a = s16(p) / 16384.0; m.b = s16(p + 2) / 16384.0;
-            m.c = s16(p + 4) / 16384.0; m.d = s16(p + 6) / 16384.0; p += 8;
-        }
-        CGAffineTransform full = t ? cg_concat(m, *t) : m;
-        outline(f, child, &full, path, depth + 1);
-        if (!(flags & 0x20)) return;             /* MORE_COMPONENTS */
+    int n = f->places ? part_count(p, end) : 0;
+    double *moves = part_moves(f, g, n);
+    struct part part;
+    for (int i = 0; next_part(&p, end, &part); i++) {
+        if (moves && part.flags & 2) part.place.tx += moves[i], part.place.ty += moves[n + 4 + i];
+        CGAffineTransform full = t ? cg_concat(part.place, *t) : part.place;
+        outline(f, part.glyph, &full, path, depth + 1);
     }
+    free(moves);
 }
 
 void ttf_outline(const struct ttf *f, uint16_t g, const CGAffineTransform *t, struct cg_path *p) {

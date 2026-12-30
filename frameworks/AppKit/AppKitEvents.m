@@ -162,7 +162,7 @@ extern void bn_popovers_give_back_key(NSWindow *window); /* AppKitPopover.m */
     if (![current isKindOfClass:[NSText class]] || ![(NSTextView *)current isFieldEditor]) return;
     if (object && [(NSTextView *)current delegate] != object) return;
     [(NSTextView *)current _bn_forceEndEditing];
-    objc_setAssociatedObject(self, &kFirstResponderKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _bn_dropFirstResponder];
 }
 - (BOOL)makeFirstResponder:(NSResponder *)responder {
     NSResponder *current = objc_getAssociatedObject(self, &kFirstResponderKey);
@@ -180,11 +180,13 @@ extern void bn_popovers_give_back_key(NSWindow *window); /* AppKitPopover.m */
     if (objc_getAssociatedObject(self, &kFirstResponderKey)) return YES;
     objc_setAssociatedObject(self, &kFirstResponderKey, responder == self ? nil : responder,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _bn_ringChanged];
     return YES;
 }
 /* No first responder but the window, without asking the current one. */
 - (void)_bn_dropFirstResponder {
     objc_setAssociatedObject(self, &kFirstResponderKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _bn_ringChanged];
 }
 - (void)performClose:(id)sender {
     id<NSWindowDelegate> d = self.delegate;
@@ -311,10 +313,13 @@ void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow);
  * offers it as a key equivalent (Escape to a Cancel button, Return to the
  * default button, SwiftUI's .cancelAction / .defaultAction), as AppKit's
  * keyboard interface does; Escape and Return a text view turns into
- * cancelOperation: / insertNewline: that nothing takes go the same way. */
+ * cancelOperation: / insertNewline: that nothing takes go the same way. A
+ * shortcut is then the menu's: a view may have taken it at first, only to
+ * pass it on later. */
 @implementation NSWindow (BittenKeyFallback)
 - (void)keyDown:(NSEvent *)event {
     if ([self performKeyEquivalent:event]) return;
+    if (event.modifierFlags & NSEventModifierFlagCommand && [NSApp.mainMenu performKeyEquivalent:event]) return;
     [self.nextResponder keyDown:event];
 }
 - (void)doCommandBySelector:(SEL)sel {

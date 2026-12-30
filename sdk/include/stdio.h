@@ -107,6 +107,10 @@ void funlockfile(FILE *);
 void perror(const char *);
 int remove(const char *);
 int rename(const char *, const char *);
+/* rename(2) */
+#define RENAME_SWAP 0x00000002
+#define RENAME_EXCL 0x00000004
+int renamex_np(const char *, const char *, unsigned int);
 int renameat(int, const char *, int, const char *);
 char *ctermid(char *);
 __END_DECLS

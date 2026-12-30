@@ -27,6 +27,12 @@
 - (NSSize)decodeSize;
 - (void)encodeRect:(NSRect)rect;
 - (NSRect)decodeRect;
+- (void)encodePoint:(NSPoint)point forKey:(NSString *)key NS_SWIFT_NAME(encode(_:forKey:));
+- (void)encodeSize:(NSSize)size forKey:(NSString *)key NS_SWIFT_NAME(encode(_:forKey:));
+- (void)encodeRect:(NSRect)rect forKey:(NSString *)key NS_SWIFT_NAME(encode(_:forKey:));
+- (NSPoint)decodePointForKey:(NSString *)key;
+- (NSSize)decodeSizeForKey:(NSString *)key;
+- (NSRect)decodeRectForKey:(NSString *)key;
 - (NSInteger)versionForClassName:(NSString *)className;
 @end
 

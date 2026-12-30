@@ -294,6 +294,7 @@ static void bn_tell_hidden(NSView *v, BOOL hidden) {
     if (!_wantsLayer) _hostsLayer = layer != nil;
     objc_setAssociatedObject(self, @selector(layer), layer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (layer) [(id)layer setValue:self forKey:@"delegate"];
+    if (layer && !_hostsLayer) [self _bn_giveLayerShadow];
     [self _bn_syncLayerGeometry];
 }
 - (BOOL)wantsUpdateLayer { return NO; }

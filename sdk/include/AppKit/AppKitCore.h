@@ -149,12 +149,28 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
 - (void)windowDidChangeScreen:(NSNotification *)notification;
 - (void)windowDidChangeBackingProperties:(NSNotification *)notification;
 - (void)windowDidChangeOcclusionState:(NSNotification *)notification;
+- (void)window:(NSWindow *)window willEncodeRestorableState:(NSCoder *)state;
+- (void)window:(NSWindow *)window didDecodeRestorableState:(NSCoder *)state;
 - (nullable id)windowWillReturnFieldEditor:(NSWindow *)sender toObject:(nullable id)client;
 - (nullable NSUndoManager *)windowWillReturnUndoManager:(NSWindow *)window;
 @end
 @protocol NSWindowRestoration <NSObject>
 + (void)restoreWindowWithIdentifier:(NSString *)identifier state:(NSCoder *)state
                   completionHandler:(void (^)(NSWindow *_Nullable, NSError *_Nullable))completionHandler;
+@end
+extern NSString *const NSUserActivityDocumentURLKey;
+@interface NSResponder (NSUserActivity)
+@property (nullable, strong) NSUserActivity *userActivity;
+- (void)updateUserActivityState:(NSUserActivity *)userActivity;
+@end
+@interface NSResponder (NSRestorableState)
+@property (class, readonly, copy) NSArray<NSString *> *restorableStateKeyPaths;
++ (NSArray<Class> *)allowedClassesForRestorableStateKeyPath:(NSString *)keyPath;
+- (void)encodeRestorableStateWithCoder:(NSCoder *)coder NS_SWIFT_NAME(encodeRestorableState(with:));
+- (void)encodeRestorableStateWithCoder:(NSCoder *)coder backgroundQueue:(NSOperationQueue *)queue
+    NS_SWIFT_NAME(encodeRestorableState(with:backgroundQueue:));
+- (void)restoreStateWithCoder:(NSCoder *)coder NS_SWIFT_NAME(restoreState(with:));
+- (void)invalidateRestorableState;
 @end
 @protocol NSValidatedUserInterfaceItem
 @property (nullable, readonly) SEL action;
@@ -216,6 +232,9 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
 - (void)applicationWillFinishLaunching:(NSNotification *)notification;
 - (void)applicationDidFinishLaunching:(NSNotification *)notification;
 - (void)applicationWillTerminate:(NSNotification *)notification;
+- (void)application:(NSApplication *)app willEncodeRestorableState:(NSCoder *)coder;
+- (void)application:(NSApplication *)app didDecodeRestorableState:(NSCoder *)coder;
+- (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app;
 - (void)applicationWillBecomeActive:(NSNotification *)notification;
 - (void)applicationDidBecomeActive:(NSNotification *)notification;
 - (void)applicationWillResignActive:(NSNotification *)notification;
@@ -430,7 +449,8 @@ APPKIT_EXTERN int NSApplicationMain(int argc, const char *_Nonnull *_Nonnull arg
     *unemphasizedSelectedTextBackgroundColor, *underPageBackgroundColor, *tertiarySystemFillColor,
     *quaternarySystemFillColor, *secondarySystemFillColor, *systemFillColor, *linkColor,
     *keyboardFocusIndicatorColor, *gridColor, *headerTextColor, *findHighlightColor, *shadowColor, *highlightColor,
-    *windowFrameTextColor, *scrubberTexturedBackgroundColor;
+    *windowFrameTextColor, *scrubberTexturedBackgroundColor, *textInsertionPointColor, *quinarySystemFillColor,
+    *quinaryLabelColor;
 @end
 
 typedef NS_ENUM(NSInteger, NSColorSpaceModel) {
@@ -556,7 +576,11 @@ APPKIT_EXTERN NSString *const NSFontFeatureTypeIdentifierKey, *const NSFontFeatu
 @property (getter=isEnabled) BOOL enabled;
 @end
 
+typedef NSString *NSDeviceDescriptionKey NS_TYPED_ENUM;
+APPKIT_EXTERN NSDeviceDescriptionKey const NSDeviceResolution, NSDeviceSize, NSDeviceColorSpaceName, NSDeviceBitsPerSample,
+    NSDeviceIsScreen, NSDeviceIsPrinter;
 @interface NSScreen : NSObject
+@property (readonly, copy) NSDictionary<NSDeviceDescriptionKey, id> *deviceDescription;
 @property (class, readonly, nullable, strong) NSScreen *mainScreen;
 @property (class, readonly, copy) NSArray<NSScreen *> *screens;
 @property (readonly) NSRect frame;
@@ -656,6 +680,7 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @property BOOL acceptsMouseMovedEvents;
 @property (getter=isExcludedFromWindowsMenu) BOOL excludedFromWindowsMenu;
 @property (getter=isRestorable) BOOL restorable;
+@property (nullable) Class<NSWindowRestoration> restorationClass;
 @property (getter=isDocumentEdited) BOOL documentEdited;
 @property (nullable, copy) NSURL *representedURL;
 @property (nullable, copy) NSUserInterfaceItemIdentifier identifier;
@@ -1366,6 +1391,8 @@ typedef NS_ENUM(NSInteger, NSVisualEffectState) {
 typedef NS_ENUM(NSUInteger, NSFocusRingType) {
     NSFocusRingTypeDefault = 0, NSFocusRingTypeNone = 1, NSFocusRingTypeExterior = 2
 };
+typedef NS_ENUM(NSUInteger, NSFocusRingPlacement) { NSFocusRingOnly = 0, NSFocusRingBelow = 1, NSFocusRingAbove = 2 };
+void NSSetFocusRingStyle(NSFocusRingPlacement placement);
 typedef NS_OPTIONS(NSUInteger, NSTrackingAreaOptions) {
     NSTrackingMouseEnteredAndExited = 0x01, NSTrackingMouseMoved = 0x02, NSTrackingCursorUpdate = 0x04,
     NSTrackingActiveWhenFirstResponder = 0x10, NSTrackingActiveInKeyWindow = 0x20,
@@ -1429,6 +1456,11 @@ enum {
 @property (nullable, copy) NSUserInterfaceItemIdentifier identifier;
 @property (nullable, copy) NSShadow *shadow;
 @property NSFocusRingType focusRingType;
+@property (class, readonly) NSFocusRingType defaultFocusRingType;
+@property (readonly) NSRect focusRingMaskBounds;
+- (void)drawFocusRingMask;
+- (void)noteFocusRingMaskChanged;
+- (void)setKeyboardFocusRingNeedsDisplayInRect:(NSRect)rect;
 @property NSEdgeInsets additionalSafeAreaInsets;
 @property (readonly) NSEdgeInsets safeAreaInsets;
 @property (readonly) NSRect safeAreaRect;
@@ -1489,7 +1521,29 @@ typedef NS_ENUM(NSInteger, NSScrollElasticity) {
     NSScrollElasticityAutomatic = 0, NSScrollElasticityNone = 1, NSScrollElasticityAllowed = 2
 };
 
+typedef NS_ENUM(NSUInteger, NSScrollerPart) {
+    NSScrollerNoPart = 0,
+    NSScrollerDecrementPage = 1,
+    NSScrollerKnob = 2,
+    NSScrollerIncrementPage = 3,
+    NSScrollerDecrementLine = 4,
+    NSScrollerIncrementLine = 5,
+    NSScrollerKnobSlot = 6,
+};
+typedef NS_ENUM(NSUInteger, NSUsableScrollerParts) {
+    NSNoScrollerParts = 0,
+    NSOnlyScrollerArrows = 1,
+    NSAllScrollerParts = 2,
+};
 @interface NSScroller : NSControl
+@property (readonly) NSScrollerPart hitPart;
+@property (readonly) NSUsableScrollerParts usableParts;
+- (NSRect)rectForPart:(NSScrollerPart)partCode;
+- (NSScrollerPart)testPart:(NSPoint)point;
+- (void)checkSpaceForParts;
+- (void)drawKnob;
+- (void)drawKnobSlotInRect:(NSRect)slotRect highlight:(BOOL)flag;
+- (void)trackKnob:(NSEvent *)event;
 + (CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)scrollerStyle;
 @property (class, readonly) NSScrollerStyle preferredScrollerStyle;
 @property (class, readonly, getter=isCompatibleWithOverlayScrollers) BOOL compatibleWithOverlayScrollers;
@@ -2714,6 +2768,12 @@ typedef NS_OPTIONS(NSUInteger, NSWritingToolsResultOptions) {
 - (void)changeWindowsItem:(NSWindow *)win title:(NSString *)string filename:(BOOL)isFilename;
 - (void)removeWindowsItem:(NSWindow *)win;
 - (void)replyToOpenOrPrint:(NSUInteger)reply;
+@end
+@interface NSApplication (NSRestorableState)
+- (BOOL)restoreWindowWithIdentifier:(NSUserInterfaceItemIdentifier)identifier state:(NSCoder *)state
+                  completionHandler:(void (^)(NSWindow *_Nullable, NSError *_Nullable))completionHandler;
+- (void)_bn_saveWindows;
+- (BOOL)_bn_restoreWindows;
 @end
 @interface NSApplication (BittenOpenURLs)
 - (void)_bn_openURLs:(NSArray<NSURL *> *)urls;

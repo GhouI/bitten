@@ -292,7 +292,8 @@ static struct ct_font *d_CTFontCreateWithFontDescriptor(const struct ct_desc *d,
     if (!nm && d) nm = d_CFDictionaryGetValue(d->attributes, d_kCTFontFamilyNameAttribute);
     ct_cstring(nm, name, sizeof name);
     struct ttf *face = d ? d->face : NULL;
-    if (face) return ct_font_new(face, size > 0 ? size : number_value(d_CFDictionaryGetValue(d->attributes, d_kCTFontSizeAttribute), 12), m, nm);
+    Ref variation = d ? d_CFDictionaryGetValue(d->attributes, d_kCTFontVariationAttribute) : NULL;
+    if (face) return ct_font_new(ct_face_varied(face, variation, false), size > 0 ? size : number_value(d_CFDictionaryGetValue(d->attributes, d_kCTFontSizeAttribute), 12), m, nm);
     Ref url = d ? d_CFDictionaryGetValue(d->attributes, d_kCTFontURLAttribute) : NULL;
     if (url) {
         char path[1024];
@@ -313,19 +314,33 @@ static struct ct_font *d_CTFontCreateWithFontDescriptor(const struct ct_desc *d,
         face = ct_face_variant(face, weight, (sym & TRAIT_ITALIC) != 0 || face->italic);
     }
     if (size <= 0 && d) size = number_value(d_CFDictionaryGetValue(d->attributes, d_kCTFontSizeAttribute), 12);
-    return ct_font_new(face, size, m, nm);
+    return ct_font_new(ct_face_varied(face, variation, false), size, m, nm);
 }
 DX_FN(CTFontCreateWithFontDescriptor);
+static struct ct_desc *d_CTFontDescriptorCreateCopyWithVariation(const struct ct_desc *d, Ref axis, CGFloat value) {
+    if (!d || !axis) return NULL;
+    Ref was = d_CFDictionaryGetValue(d->attributes, d_kCTFontVariationAttribute), number = ct_number(value);
+    Ref values = was ? CALL(Ref, CFDictionaryCreateMutableCopy, (Ref, CFIndex, Ref))(NULL, 0, was) : ct_make_dict(&axis, &number, 1);
+    if (was) CALL(void, CFDictionarySetValue, (Ref, Ref, Ref))(values, axis, number);
+    Ref attributes = ct_make_dict(&d_kCTFontVariationAttribute, &values, 1);
+    struct ct_desc *r = d_CTFontDescriptorCreateCopyWithAttributes(d, attributes);
+    cg_release(number); cg_release(values); cg_release(attributes);
+    return r;
+}
+DX_FN(CTFontDescriptorCreateCopyWithVariation);
 
 static struct ct_desc *d_CTFontCopyFontDescriptor(const struct ct_font *f) {
     if (!f) return NULL;
     Ref name = d_CTFontCopyPostScriptName(f), family = d_CTFontCopyFamilyName(f), size = ct_number(f->size);
     Ref style = ct_reported_style(f);
     const void *keys[] = {d_kCTFontNameAttribute, d_kCTFontFamilyNameAttribute, d_kCTFontSizeAttribute,
-                          d_kCTFontStyleNameAttribute};
-    const void *vals[] = {name, family, size, style};
-    Ref dict = ct_make_dict(keys, vals, 4);
+                          d_kCTFontStyleNameAttribute, d_kCTFontVariationAttribute};
+    Ref variation = f->face->base ? ct_variation(f->face, false) : NULL;
+    const void *vals[] = {name, family, size, style, variation};
+    Ref dict = ct_make_dict(keys, vals, variation ? 5 : 4);
     struct ct_desc *d = ct_desc_new(dict);
+    if (d && !f->face->path) d->face = f->face; /* no name finds it */
+    if (variation) cg_release(variation);
     cg_release(dict); cg_release(name); cg_release(family); cg_release(size); cg_release(style);
     return d;
 }

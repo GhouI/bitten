@@ -203,7 +203,8 @@ DX_FN(pthread_getspecific);
 
 /* ---- attributes ------------------------------------------------------- */
 
-#define SIG_ATTR 0x54484441L /* 'THDA' */
+#define SIG_ATTR 0x54484441L /* 'THDA', and above it the QoS class and the priority within it */
+#define IS_ATTR(a) ((uint32_t)(a)->sig == SIG_ATTR)
 struct d_attr {
     long sig;
     pthread_attr_t host;
@@ -290,7 +291,7 @@ static int sched_policy_from_host(int host_policy) {
 }
 
 static int d_pthread_attr_setinheritsched(struct d_attr *a, int inherit) {
-    if (!a || a->sig != SIG_ATTR) return dx_errno_to_darwin(EINVAL);
+    if (!a || !IS_ATTR(a)) return dx_errno_to_darwin(EINVAL);
     int host;
     if (inherit == D_PTHREAD_INHERIT_SCHED) host = PTHREAD_INHERIT_SCHED;
     else if (inherit == D_PTHREAD_EXPLICIT_SCHED) host = PTHREAD_EXPLICIT_SCHED;
@@ -300,7 +301,7 @@ static int d_pthread_attr_setinheritsched(struct d_attr *a, int inherit) {
 DX_FN(pthread_attr_setinheritsched);
 
 static int d_pthread_attr_getinheritsched(const struct d_attr *a, int *inherit) {
-    if (!a || a->sig != SIG_ATTR || !inherit) return dx_errno_to_darwin(EINVAL);
+    if (!a || !IS_ATTR(a) || !inherit) return dx_errno_to_darwin(EINVAL);
     int host;
     int r = pthread_attr_getinheritsched(&a->host, &host);
     if (!r) *inherit = (host == PTHREAD_EXPLICIT_SCHED) ? D_PTHREAD_EXPLICIT_SCHED : D_PTHREAD_INHERIT_SCHED;
@@ -309,7 +310,7 @@ static int d_pthread_attr_getinheritsched(const struct d_attr *a, int *inherit) 
 DX_FN(pthread_attr_getinheritsched);
 
 static int d_pthread_attr_setschedpolicy(struct d_attr *a, int policy) {
-    if (!a || a->sig != SIG_ATTR) return dx_errno_to_darwin(EINVAL);
+    if (!a || !IS_ATTR(a)) return dx_errno_to_darwin(EINVAL);
     int host = sched_policy_to_host(policy);
     if (host < 0) return dx_errno_to_darwin(EINVAL);
     return dx_errno_to_darwin(pthread_attr_setschedpolicy(&a->host, host));
@@ -317,7 +318,7 @@ static int d_pthread_attr_setschedpolicy(struct d_attr *a, int policy) {
 DX_FN(pthread_attr_setschedpolicy);
 
 static int d_pthread_attr_getschedpolicy(const struct d_attr *a, int *policy) {
-    if (!a || a->sig != SIG_ATTR || !policy) return dx_errno_to_darwin(EINVAL);
+    if (!a || !IS_ATTR(a) || !policy) return dx_errno_to_darwin(EINVAL);
     int host;
     int r = pthread_attr_getschedpolicy(&a->host, &host);
     if (r) return dx_errno_to_darwin(r);
@@ -329,14 +330,14 @@ static int d_pthread_attr_getschedpolicy(const struct d_attr *a, int *policy) {
 DX_FN(pthread_attr_getschedpolicy);
 
 static int d_pthread_attr_setschedparam(struct d_attr *a, const struct d_sched_param *param) {
-    if (!a || a->sig != SIG_ATTR || !param) return dx_errno_to_darwin(EINVAL);
+    if (!a || !IS_ATTR(a) || !param) return dx_errno_to_darwin(EINVAL);
     struct sched_param hp = { .sched_priority = param->sched_priority };
     return dx_errno_to_darwin(pthread_attr_setschedparam(&a->host, &hp));
 }
 DX_FN(pthread_attr_setschedparam);
 
 static int d_pthread_attr_getschedparam(const struct d_attr *a, struct d_sched_param *param) {
-    if (!a || a->sig != SIG_ATTR || !param) return dx_errno_to_darwin(EINVAL);
+    if (!a || !IS_ATTR(a) || !param) return dx_errno_to_darwin(EINVAL);
     struct sched_param hp;
     int r = pthread_attr_getschedparam(&a->host, &hp);
     if (!r) {
@@ -347,17 +348,43 @@ static int d_pthread_attr_getschedparam(const struct d_attr *a, struct d_sched_p
 }
 DX_FN(pthread_attr_getschedparam);
 
-static int d_pthread_attr_set_qos_class_np(struct d_attr *a, int qos, int rel) { (void)a; (void)qos; (void)rel; return 0; }
+/* Quality of service: kept and told, while the host schedules all alike. */
+static int qos_valid(unsigned qos, int relative) {
+    return (qos == 0x21 || qos == 0x19 || qos == 0x15 || qos == 0x11 || qos == 0x09) && relative <= 0 && relative >= -15;
+}
+static int d_pthread_attr_set_qos_class_np(struct d_attr *a, unsigned qos, int relative) {
+    if (!a || !IS_ATTR(a) || !qos_valid(qos, relative)) return 22; /* EINVAL */
+    a->sig = (long)((unsigned long)(uint8_t)relative << 40 | (unsigned long)qos << 32 | SIG_ATTR);
+    return 0;
+}
 DX_FN(pthread_attr_set_qos_class_np);
-static int d_pthread_set_qos_class_self_np(int qos, int rel) { (void)qos; (void)rel; return 0; }
+static int d_pthread_attr_get_qos_class_np(struct d_attr *a, unsigned *qos, int *relative) {
+    if (!a || !IS_ATTR(a)) return 22;
+    if (qos) *qos = (uint8_t)(a->sig >> 32);
+    if (relative) *relative = (int8_t)(a->sig >> 40);
+    return 0;
+}
+DX_FN(pthread_attr_get_qos_class_np);
+static int d_pthread_set_qos_class_self_np(unsigned qos, int relative) {
+    if (!qos_valid(qos, relative)) return 22;
+    struct dx_thread *t = dx_thread_self();
+    t->qos = qos;
+    t->qos_relative = relative;
+    return 0;
+}
 DX_FN(pthread_set_qos_class_self_np);
-static int d_pthread_get_qos_class_np(pthread_t thread, int *qos, int *rel) {
-    (void)thread;
-    if (qos) *qos = 0x15; /* QOS_CLASS_DEFAULT */
-    if (rel) *rel = 0;
+static unsigned thread_qos(const struct dx_thread *t) {
+    return t->qos ? t->qos : t == main_thread ? 0x21 /* user interactive */ : 0x15 /* default */;
+}
+static int d_pthread_get_qos_class_np(const struct dx_thread *t, unsigned *qos, int *relative) {
+    if (!t) return 3; /* ESRCH */
+    if (qos) *qos = thread_qos(t);
+    if (relative) *relative = t->qos_relative;
     return 0;
 }
 DX_FN(pthread_get_qos_class_np);
+static unsigned d_qos_class_self(void) { return thread_qos(dx_thread_self()); }
+DX_FN(qos_class_self);
 /* Asked by thread-local destructors, of code that would not run then. */
 static int d_pthread_self_is_exiting_np(void) { return 0; }
 DX_FN(pthread_self_is_exiting_np);
@@ -378,8 +405,9 @@ static int d_pthread_create(struct dx_thread **out, struct d_attr *attr, void *(
     t->start = start;
     t->arg = arg;
     pthread_attr_t *ha = NULL;
-    if (attr && attr->sig == SIG_ATTR) {
+    if (attr && IS_ATTR(attr)) {
         ha = &attr->host;
+        d_pthread_attr_get_qos_class_np(attr, &t->qos, &t->qos_relative);
         int ds;
         if (!pthread_attr_getdetachstate(ha, &ds)) t->detached = ds == PTHREAD_CREATE_DETACHED;
     }
@@ -584,6 +612,10 @@ DX_FN(sched_get_priority_max);
 static void d_pthread_yield_np(void) { sched_yield(); }
 DX_FN(pthread_yield_np);
 DX_PASS(sched_yield);
+static int d_pthread_getconcurrency(void) { return pthread_getconcurrency(); }
+DX_FN(pthread_getconcurrency);
+static int d_pthread_setconcurrency(int level) { return dx_errno_to_darwin(pthread_setconcurrency(level)); }
+DX_FN(pthread_setconcurrency);
 static int d_pthread_is_threaded_np(void) { return 1; }
 DX_FN(pthread_is_threaded_np);
 

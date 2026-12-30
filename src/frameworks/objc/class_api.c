@@ -182,7 +182,7 @@ Method *d_class_copyMethodList(Class cls, unsigned *count) {
     if (!class_realized(cls)) realize_class(cls);
     unsigned n = 0;
     for (struct mlist *l = RW(cls)->methods; l; l = l->next) n += l->count;
-    Method *out = n ? malloc((n + 1) * sizeof *out) : NULL;
+    Method *out = n ? dx_malloc((n + 1) * sizeof *out) : NULL;
     unsigned k = 0;
     for (struct mlist *l = RW(cls)->methods; l && out; l = l->next)
         for (int i = 0; i < l->count; i++) out[k++] = &l->m[i];
@@ -212,7 +212,7 @@ void dx_objc_methods_note(const void *cls) {
     fprintf(stderr, "bitten: %s made; methods:", name);
     for (unsigned i = 0; i < n; i++) fprintf(stderr, " %s@%p", ms[i]->name, (void *)ms[i]->imp);
     fprintf(stderr, "\n");
-    free(ms);
+    dx_free(ms);
 }
 
 static SEL d_method_getName(Method m) { return m ? m->name : NULL; }
@@ -278,7 +278,7 @@ static unsigned d_method_getNumberOfArguments(Method m) {
 DX_FN(method_getNumberOfArguments);
 static char *copy_type_range(const char *a, const char *b) {
     while (b > a && (b[-1] == '+' || b[-1] == '-' || (b[-1] >= '0' && b[-1] <= '9'))) b--;
-    char *out = malloc((size_t)(b - a) + 1);
+    char *out = dx_malloc((size_t)(b - a) + 1);
     memcpy(out, a, (size_t)(b - a));
     out[b - a] = 0;
     return out;
@@ -305,7 +305,7 @@ static void d_method_getReturnType(Method m, char *dst, size_t len) {
         strncpy(dst, t ? t : "", len - 1);
         dst[len - 1] = 0;
     }
-    free(t);
+    dx_free(t);
 }
 DX_FN(method_getReturnType);
 
@@ -336,7 +336,7 @@ static int d_objc_getClassList(Class *buffer, int max) {
 DX_FN(objc_getClassList);
 Class *d_objc_copyClassList(unsigned *count) {
     int n = d_objc_getClassList(NULL, 0);
-    Class *out = malloc((n + 1) * sizeof *out);
+    Class *out = dx_malloc((n + 1) * sizeof *out);
     n = d_objc_getClassList(out, n);
     out[n] = NULL;
     if (count) *count = (unsigned)n;
@@ -436,7 +436,7 @@ static const char **d_objc_copyClassNamesForImage(const char *image, unsigned *o
     size_t bytes = 0;
     Class *classes = dx_image_section(target, "__objc_classlist", &bytes);
     size_t count = classes ? bytes / sizeof(Class) : 0;
-    const char **out = malloc((count + 1) * sizeof *out);
+    const char **out = dx_malloc((count + 1) * sizeof *out);
     if (!out) return NULL;
     size_t k = 0;
     for (size_t i = 0; i < count; i++) {

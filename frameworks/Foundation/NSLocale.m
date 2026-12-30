@@ -17,6 +17,12 @@ NSString *const NSLocaleDecimalSeparator = @"kCFLocaleDecimalSeparatorKey";
 NSString *const NSLocaleGroupingSeparator = @"kCFLocaleGroupingSeparatorKey";
 NSString *const NSLocaleUsesMetricSystem = @"kCFLocaleUsesMetricSystemKey";
 NSString *const NSLocaleMeasurementSystem = @"kCFLocaleMeasurementSystemKey";
+NSString *const NSLocaleExemplarCharacterSet = @"kCFLocaleExemplarCharacterSetKey";
+NSString *const NSLocaleQuotationBeginDelimiterKey = @"kCFLocaleQuotationBeginDelimiterKey";
+NSString *const NSLocaleQuotationEndDelimiterKey = @"kCFLocaleQuotationEndDelimiterKey";
+NSString *const NSLocaleAlternateQuotationBeginDelimiterKey = @"kCFLocaleAlternateQuotationBeginDelimiterKey";
+NSString *const NSLocaleAlternateQuotationEndDelimiterKey = @"kCFLocaleAlternateQuotationEndDelimiterKey";
+static NSString *const CalendarKeyword = @"calendar"; /* kCFLocaleCalendarIdentifier */
 
 NSNotificationName const NSCurrentLocaleDidChangeNotification = @"kCFLocaleCurrentLocaleDidChangeNotification";
 const CFStringRef kCFLocaleCurrentLocaleDidChangeNotification = (CFStringRef)@"kCFLocaleCurrentLocaleDidChangeNotification";
@@ -25,7 +31,84 @@ CFStringRef CFLocaleCopyDisplayNameForPropertyValue(CFLocaleRef locale, CFString
     return (__bridge_retained CFStringRef)[l displayNameForKey:(__bridge NSString *)key value:(__bridge NSString *)value];
 }
 
+/* what an identifier says and implies, from Foundation's tables (Swift) */
+char *_bn_locale_value(const char *identifier, char kind);
+static NSString *value_of(NSString *identifier, char kind) {
+    char *c = _bn_locale_value(identifier.UTF8String ?: "", kind);
+    if (!c) return nil;
+    NSString *s = [NSString stringWithUTF8String:c];
+    free(c);
+    return s;
+}
+
+/* An identifier taken apart, and put together: the CoreFoundation functions
+ * and NSLocale's methods are the same. */
+static NSDictionary<NSString *, NSString *> *components_of(NSString *identifier) {
+    NSMutableDictionary<NSString *, NSString *> *d = [NSMutableDictionary dictionary];
+    for (NSString *pair in [value_of(identifier, 'k') componentsSeparatedByString:@";"]) {
+        NSRange equals = [pair rangeOfString:@"="];
+        if (equals.length && !d[[pair substringToIndex:equals.location]])
+            d[[pair substringToIndex:equals.location]] = [pair substringFromIndex:NSMaxRange(equals)];
+    }
+    d[NSLocaleLanguageCode] = value_of(identifier, 'l');
+    d[NSLocaleScriptCode] = value_of(identifier, 's');
+    d[NSLocaleCountryCode] = value_of(identifier, 'r');
+    d[NSLocaleVariantCode] = value_of(identifier, 'v');
+    return d;
+}
+static NSString *identifier_of(NSDictionary<NSString *, NSString *> *components) {
+    NSString *script = components[NSLocaleScriptCode], *country = components[NSLocaleCountryCode], *variant = components[NSLocaleVariantCode];
+    NSMutableString *s = [components[NSLocaleLanguageCode] mutableCopy] ?: [NSMutableString string];
+    if (script.length) [s appendFormat:@"_%@", script];
+    if (country.length) [s appendFormat:@"_%@", country];
+    if (variant.length) [s appendFormat:country.length ? @"_%@" : @"__%@", variant];
+    NSMutableDictionary<NSString *, NSString *> *keywords = [NSMutableDictionary dictionary];
+    for (NSString *key in components) {
+        id value = components[key];
+        if ([key isEqual:NSLocaleCalendar]) {
+            if ([value isKindOfClass:[NSCalendar class]]) value = [value calendarIdentifier];
+            keywords[CalendarKeyword] = value;
+        } else if (![key hasPrefix:@"kCFLocale"]) keywords[key] = value;
+    }
+    NSString *mark = @"@";
+    for (NSString *key in [keywords.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        [s appendFormat:@"%@%@=%@", mark, key, keywords[key]];
+        mark = @";";
+    }
+    return s;
+}
+/* "English" and "iw-IL" are "en" and "he_IL". */
+static NSString *canonical(NSString *string) {
+    NSString *named = value_of(string, 'n');
+    if (named) return named;
+    NSMutableDictionary<NSString *, NSString *> *d = [components_of(string) mutableCopy];
+    NSString *renamed = @{@"iw" : @"he", @"in" : @"id", @"ji" : @"yi", @"jw" : @"jv", @"no" : @"nb", @"tl" : @"fil"}[d[NSLocaleLanguageCode] ?: @""];
+    if (renamed) d[NSLocaleLanguageCode] = renamed;
+    return identifier_of(d);
+}
+CFDictionaryRef CFLocaleCreateComponentsFromLocaleIdentifier(CFAllocatorRef allocator, CFStringRef identifier) {
+    return identifier ? (__bridge_retained CFDictionaryRef)[components_of((__bridge NSString *)identifier) copy] : NULL;
+}
+CFStringRef CFLocaleCreateLocaleIdentifierFromComponents(CFAllocatorRef allocator, CFDictionaryRef components) {
+    return components ? (__bridge_retained CFStringRef)[identifier_of((__bridge NSDictionary *)components) copy] : NULL;
+}
+CFStringRef CFLocaleCreateCanonicalLocaleIdentifierFromString(CFAllocatorRef allocator, CFStringRef string) {
+    return string ? (__bridge_retained CFStringRef)[canonical((__bridge NSString *)string) copy] : NULL;
+}
+/* src/frameworks/corefoundation/locale_windows.c */
+extern CFStringRef CFLocaleCreateLocaleIdentifierFromWindowsLocaleCode(CFAllocatorRef allocator, uint32_t code);
+extern uint32_t CFLocaleGetWindowsLocaleCodeFromLocaleIdentifier(CFStringRef identifier);
+
 @implementation NSLocale (Foundation)
++ (NSDictionary<NSString *, NSString *> *)componentsFromLocaleIdentifier:(NSString *)string { return [components_of(string) copy]; }
++ (NSString *)localeIdentifierFromComponents:(NSDictionary<NSString *, NSString *> *)components { return [identifier_of(components) copy]; }
++ (NSString *)canonicalLocaleIdentifierFromString:(NSString *)string { return [canonical(string) copy]; }
++ (NSString *)localeIdentifierFromWindowsLocaleCode:(uint32_t)code {
+    return (__bridge_transfer NSString *)CFLocaleCreateLocaleIdentifierFromWindowsLocaleCode(NULL, code);
+}
++ (uint32_t)windowsLocaleCodeFromLocaleIdentifier:(NSString *)identifier {
+    return CFLocaleGetWindowsLocaleCodeFromLocaleIdentifier((__bridge CFStringRef)identifier);
+}
 static const char k_locale_ident;
 + (instancetype)localeWithLocaleIdentifier:(NSString *)ident { return [[self alloc] initWithLocaleIdentifier:ident]; }
 - (instancetype)initWithLocaleIdentifier:(NSString *)ident {
@@ -73,15 +156,37 @@ static NSString *env_locale(void) {
 + (NSArray<NSString *> *)preferredLanguages {
     return (__bridge_transfer NSArray<NSString *> *)CFLocaleCopyPreferredLanguages() ?: @[ @"en-US" ];
 }
-/* language[_Script][_REGION] */
-- (NSString *)languageCode { return [self.localeIdentifier componentsSeparatedByString:@"_"].firstObject; }
-- (NSString *)scriptCode {
-    NSArray<NSString *> *parts = [self.localeIdentifier componentsSeparatedByString:@"_"];
-    return parts.count > 1 && parts[1].length == 4 ? parts[1] : nil;
+- (NSString *)languageCode { return value_of(self.localeIdentifier, 'l') ?: @""; }
+- (NSString *)scriptCode { return value_of(self.localeIdentifier, 's'); }
+- (NSString *)countryCode { return value_of(self.localeIdentifier, 'r'); }
+- (NSString *)variantCode { return value_of(self.localeIdentifier, 'v'); }
+- (NSString *)regionCode { return value_of(self.localeIdentifier, 'g'); }
+- (NSString *)languageIdentifier {
+    NSMutableArray<NSString *> *tags = [NSMutableArray arrayWithObject:self.languageCode];
+    if (self.scriptCode) [tags addObject:self.scriptCode];
+    if (self.countryCode) [tags addObject:self.countryCode];
+    return [tags componentsJoinedByString:@"-"];
 }
-- (NSString *)countryCode {
-    NSArray<NSString *> *parts = [self.localeIdentifier componentsSeparatedByString:@"_"];
-    return parts.count > 1 && parts.lastObject.length != 4 ? parts.lastObject : nil;
+- (NSString *)calendarIdentifier { return value_of(self.localeIdentifier, 'c'); }
+- (NSString *)collationIdentifier { return value_of(self.localeIdentifier, 'o'); }
+- (NSString *)collatorIdentifier { return self.localeIdentifier; }
+- (BOOL)usesMetricSystem { return [value_of(self.localeIdentifier, 'm') isEqual:@"Metric"]; }
+- (NSString *)decimalSeparator { return [self objectForKey:NSLocaleDecimalSeparator]; }
+- (NSString *)groupingSeparator { return [self objectForKey:NSLocaleGroupingSeparator]; }
+- (NSString *)currencyCode { return [self objectForKey:NSLocaleCurrencyCode]; }
+- (NSString *)currencySymbol { return [self objectForKey:NSLocaleCurrencySymbol]; }
+- (NSString *)quotationBeginDelimiter { return value_of(self.localeIdentifier, 'Q'); }
+- (NSString *)quotationEndDelimiter { return value_of(self.localeIdentifier, 'q'); }
+- (NSString *)alternateQuotationBeginDelimiter { return value_of(self.localeIdentifier, 'A'); }
+- (NSString *)alternateQuotationEndDelimiter { return value_of(self.localeIdentifier, 'a'); }
+- (NSCharacterSet *)exemplarCharacterSet {
+    NSMutableCharacterSet *set = [NSMutableCharacterSet new];
+    for (NSString *range in [value_of(self.localeIdentifier, 'x') componentsSeparatedByString:@" "]) {
+        char *end;
+        unsigned long first = strtoul(range.UTF8String, &end, 16), last = *end == '-' ? strtoul(end + 1, NULL, 16) : first;
+        [set addCharactersInRange:NSMakeRange(first, last - first + 1)];
+    }
+    return [set copy];
 }
 /* names in this locale's language, from Foundation's tables (Swift) */
 char *_bn_locale_display_name(const char *display, char kind, const char *code);
@@ -119,10 +224,18 @@ static NSString *display_name(NSLocale *l, char kind, NSString *code) {
     if ([key isEqual:NSLocaleLanguageCode]) return self.languageCode;
     if ([key isEqual:NSLocaleCountryCode]) return self.countryCode;
     if ([key isEqual:NSLocaleScriptCode]) return self.scriptCode;
-    NSString *country = self.countryCode;
-    BOOL american = [country isEqualToString:@"US"], british = [country isEqualToString:@"GB"];
-    if ([key isEqual:NSLocaleUsesMetricSystem]) return @(!american);
-    if ([key isEqual:NSLocaleMeasurementSystem]) return american ? @"U.S." : british ? @"U.K." : @"Metric";
+    if ([key isEqual:NSLocaleVariantCode]) return self.variantCode;
+    if ([key isEqual:NSLocaleExemplarCharacterSet]) return self.exemplarCharacterSet;
+    if ([key isEqual:NSLocaleCalendar]) return [NSCalendar calendarWithIdentifier:self.calendarIdentifier];
+    if ([key isEqual:CalendarKeyword]) return self.calendarIdentifier;
+    if ([key isEqual:NSLocaleCollationIdentifier]) return self.collationIdentifier;
+    if ([key isEqual:NSLocaleCollatorIdentifier]) return self.collatorIdentifier;
+    if ([key isEqual:NSLocaleUsesMetricSystem]) return @(self.usesMetricSystem);
+    if ([key isEqual:NSLocaleMeasurementSystem]) return value_of(self.localeIdentifier, 'm');
+    if ([key isEqual:NSLocaleQuotationBeginDelimiterKey]) return self.quotationBeginDelimiter;
+    if ([key isEqual:NSLocaleQuotationEndDelimiterKey]) return self.quotationEndDelimiter;
+    if ([key isEqual:NSLocaleAlternateQuotationBeginDelimiterKey]) return self.alternateQuotationBeginDelimiter;
+    if ([key isEqual:NSLocaleAlternateQuotationEndDelimiterKey]) return self.alternateQuotationEndDelimiter;
     NSNumberFormatter *f = [NSNumberFormatter new];
     f.locale = self;
     if ([key isEqual:NSLocaleDecimalSeparator]) return f.decimalSeparator;

@@ -34,7 +34,7 @@ static struct property **d_class_copyPropertyList(Class cls, unsigned *count) {
         pthread_mutex_unlock(&dx_objc_lock);
         return NULL;
     }
-    struct property **out = malloc((n + 1) * sizeof *out);
+    struct property **out = dx_malloc((n + 1) * sizeof *out);
     unsigned j = 0;
     for (int k = 0; k < RW(cls)->nproperties; k++) {
         struct property_list *l = RW(cls)->properties[k];
@@ -60,7 +60,7 @@ static struct attribute *d_property_copyAttributeList(struct property *p, unsign
     size_t most = 1, length = strlen(p->attributes);
     for (const char *s = p->attributes; *s; s++) most += *s == ',';
     /* the list, and after it the text: a name and a value need two ends */
-    struct attribute *list = malloc((most + 1) * sizeof *list + length + 2 * most);
+    struct attribute *list = dx_malloc((most + 1) * sizeof *list + length + 2 * most);
     if (!list) return NULL;
     char *text = (char *)(list + most + 1);
     unsigned n = 0;
@@ -89,8 +89,8 @@ static char *d_property_copyAttributeValue(struct property *p, const char *name)
     struct attribute *list = d_property_copyAttributeList(p, NULL);
     char *value = NULL;
     for (struct attribute *a = list; a && a->name && !value; a++)
-        if (name && !strcmp(a->name, name)) value = strdup(a->value);
-    free(list);
+        if (name && !strcmp(a->name, name)) value = dx_given(strdup(a->value));
+    dx_free(list);
     return value;
 }
 DX_FN(property_copyAttributeValue);
@@ -169,10 +169,11 @@ static char d_class_conformsToProtocol(Class cls, struct protocol *p) {
         }
     /* Classes bitten makes at run time (NSString's toll-free-bridged
      * __NSCFString and the like) carry no protocol lists. For a class that
-     * declares none, conforming means implementing the protocol's required
-     * methods, so `NSString as NSCopying` holds. */
+     * declares none (what a category adds aside), conforming means
+     * implementing the protocol's required methods, so `NSString as
+     * NSCopying` holds. */
     char ok = 0;
-    if (RW(cls)->nprotocols == 0 && (p->instance_methods || p->class_methods) && cls->isa) {
+    if (!RW(cls)->ro->base_protocols && (p->instance_methods || p->class_methods) && cls->isa) {
         if (!class_realized(cls->isa)) realize_class(cls->isa);
         ok = implements_all(cls, p->instance_methods) && implements_all(cls->isa, p->class_methods);
     }
@@ -207,7 +208,7 @@ static struct protocol **d_class_copyProtocolList(Class cls, unsigned *count) {
         pthread_mutex_unlock(&dx_objc_lock);
         return NULL;
     }
-    struct protocol **out = malloc((n + 1) * sizeof *out);
+    struct protocol **out = dx_malloc((n + 1) * sizeof *out);
     memcpy(out, RW(cls)->protocols, n * sizeof *out);
     pthread_mutex_unlock(&dx_objc_lock);
     out[n] = NULL;
@@ -232,7 +233,7 @@ static struct method_description *d_protocol_copyMethodDescriptionList(struct pr
         return NULL;
     }
     unsigned n = (unsigned)l->count;
-    struct method_description *out = calloc((size_t)n + 1, sizeof(*out));
+    struct method_description *out = dx_calloc((size_t)n + 1, sizeof(*out));
     if (out) {
         for (unsigned i = 0; i < n; i++)
             out[i] = (struct method_description){l->m[i].name, l->m[i].types};
@@ -277,7 +278,7 @@ static struct property **d_protocol_copyPropertyList2(struct protocol *p, unsign
     struct property_list *pl = protocol_properties(p, required, instance);
     if (!pl || !pl->count) return NULL;
     unsigned n = pl->count;
-    struct property **out = malloc(((size_t)n + 1) * sizeof(*out));
+    struct property **out = dx_malloc(((size_t)n + 1) * sizeof(*out));
     if (!out) return NULL;
     for (unsigned i = 0; i < n; i++)
         out[i] = (struct property *)((char *)&pl->first + i * pl->entsize);
@@ -309,7 +310,7 @@ static struct protocol **d_protocol_copyProtocolList(struct protocol *p, unsigne
     if (out_count) *out_count = 0;
     if (!p || !p->protocols || !p->protocols->count) return NULL;
     size_t n = (size_t)p->protocols->count;
-    struct protocol **out = malloc((n + 1) * sizeof(*out));
+    struct protocol **out = dx_malloc((n + 1) * sizeof(*out));
     if (!out) return NULL;
     memcpy(out, p->protocols->list, n * sizeof(*out));
     out[n] = NULL;
@@ -325,7 +326,7 @@ static struct protocol **d_objc_copyProtocolList(unsigned *out_count) {
         pthread_mutex_unlock(&dx_objc_lock);
         return NULL;
     }
-    struct protocol **out = malloc((n + 1) * sizeof(*out));
+    struct protocol **out = dx_malloc((n + 1) * sizeof(*out));
     if (out) {
         memcpy(out, dx_objc_protocol_table, n * sizeof(*out));
         out[n] = NULL;

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The libraries that programs find in macOS and bitten in the host: ICU,
-expat, libffi, ncurses, libedit and CUPS, with the places where they differ."""
+expat, libffi, ncurses, libedit, CUPS, libxml2, libxslt and SQLite, with the
+places where they differ."""
 import ctypes.util
 import os
 import pty
@@ -25,6 +26,22 @@ SCREEN_LIBRARIES = {
     "cups": ("/usr/lib/libcups.2.dylib",
              ["_cupsAddOption", "_cupsGetOption", "_cupsParseOptions", "_cupsFreeOptions", "_ippNewRequest", "_ippAddString",
               "_ippFindAttribute", "_ippGetString", "_ippGetOperation", "_ippDelete", "_httpError", "_httpConnect2", "_cupsLastError"]),
+}
+DATA_LIBRARIES = {
+    "xml2": ("/usr/lib/libxml2.2.dylib",
+             ["_xmlNewDoc", "_xmlNewDocNode", "_xmlDocSetRootElement", "_xmlNewTextChild", "_xmlNewNsProp", "_xmlDocDump", "_xmlReadMemory",
+              "_xmlFreeDoc", "_xmlFree", "_xmlStrPrintf", "_xmlSetGenericErrorFunc", "_xmlXPathNewContext", "_xmlXPathEval",
+              "_xmlXPathCastToNumber", "_xmlXPathFreeObject", "_xmlXPathFreeContext", "_xmlXPathRegisterFunc", "_valuePop", "_valuePush",
+              "_xmlNewTextWriterMemory", "_xmlTextWriterStartElement", "_xmlTextWriterWriteFormatAttribute", "_xmlTextWriterEndDocument",
+              "_xmlFreeTextWriter", "_xmlBufferCreate", "_xmlBufferContent", "_xmlBufferFree"]),
+    "xslt": ("/usr/lib/libxslt.1.dylib", ["_xsltParseStylesheetDoc", "_xsltApplyStylesheetUser", "_xsltSaveResultToFile", "_xsltFreeStylesheet"]),
+    "exslt": ("/usr/lib/libexslt.0.dylib", ["_exsltRegisterAll"]),
+    "sqlite3": ("/usr/lib/libsqlite3.dylib",
+                ["_sqlite3_open", "_sqlite3_exec", "_sqlite3_close", "_sqlite3_mprintf", "_sqlite3_free", "_sqlite3_create_function",
+                 "_sqlite3_aggregate_context", "_sqlite3_value_int", "_sqlite3_result_int", "_sqlite3_user_data", "_sqlite3_prepare_v2",
+                 "_sqlite3_step", "_sqlite3_column_int", "_sqlite3_finalize", "_sqlite3_backup_init", "_sqlite3_backup_step",
+                 "_sqlite3_backup_finish", "_sqlite3_blob_open", "_sqlite3_blob_read", "_sqlite3_blob_close", "_sqlite3_temp_directory",
+                 "_sqlite3_system_errno"]),
 }
 MAIN = """
 typedef unsigned short UChar;
@@ -187,6 +204,135 @@ int main(void) {
     return 0;
 }
 """
+DATA = """
+#define NULL ((void *)0)
+typedef struct file FILE;
+extern FILE *__stderrp, *tmpfile(void);
+int fprintf(FILE *, const char *, ...), fputs(const char *, FILE *), strcmp(const char *, const char *), printf(const char *, ...);
+unsigned long fread(void *, unsigned long, unsigned long, FILE *), strlen(const char *);
+void rewind(FILE *), *memset(void *, int, unsigned long);
+char *strstr(const char *, const char *);
+int fclose(FILE *);
+void *xmlNewDoc(const char *), *xmlNewDocNode(void *, void *, const char *, const char *), *xmlDocSetRootElement(void *, void *);
+void *xmlNewTextChild(void *, void *, const char *, const char *), *xmlNewNsProp(void *, void *, const char *, const char *);
+void *xmlReadMemory(const char *, int, const char *, const char *, int), xmlFreeDoc(void *);
+extern void (*xmlFree)(void *);
+int xmlDocDump(FILE *, void *), xmlStrPrintf(char *, int, const char *, ...);
+void xmlSetGenericErrorFunc(void *, void (*)(void *, const char *, ...));
+void *xmlXPathNewContext(void *), *xmlXPathEval(const char *, void *), xmlXPathFreeObject(void *), xmlXPathFreeContext(void *);
+double xmlXPathCastToNumber(void *);
+int xmlXPathRegisterFunc(void *, const char *, void (*)(void *, int)), valuePush(void *, void *);
+void *valuePop(void *);
+void *xmlBufferCreate(void), xmlBufferFree(void *), *xmlNewTextWriterMemory(void *, int), xmlFreeTextWriter(void *);
+const char *xmlBufferContent(void *);
+int xmlTextWriterStartElement(void *, const char *), xmlTextWriterEndDocument(void *);
+int xmlTextWriterWriteFormatAttribute(void *, const char *, const char *, ...);
+void exsltRegisterAll(void), *xsltParseStylesheetDoc(void *), xsltFreeStylesheet(void *);
+void *xsltApplyStylesheetUser(void *, void *, const char **, const char *, FILE *, void *);
+int xsltSaveResultToFile(FILE *, void *, void *);
+int sqlite3_open(const char *, void **), sqlite3_exec(void *, const char *, void *, void *, char **), sqlite3_close(void *);
+char *sqlite3_mprintf(const char *, ...);
+void sqlite3_free(void *), *sqlite3_aggregate_context(void *, int), sqlite3_result_int(void *, int), *sqlite3_user_data(void *);
+int sqlite3_create_function(void *, const char *, int, int, void *, void *, void (*)(void *, int, void **), void (*)(void *));
+int sqlite3_value_int(void *), sqlite3_prepare_v2(void *, const char *, int, void **, const char **), sqlite3_step(void *);
+int sqlite3_column_int(void *, int), sqlite3_finalize(void *), sqlite3_backup_step(void *, int), sqlite3_backup_finish(void *);
+void *sqlite3_backup_init(void *, const char *, void *, const char *);
+int sqlite3_blob_open(void *, const char *, const char *, const char *, long long, int, void **), sqlite3_blob_read(void *, void *, int, int);
+int sqlite3_blob_close(void *), sqlite3_system_errno(void *);
+extern char *sqlite3_temp_directory;
+#define CHECK(x) do { if (!(x)) fprintf(__stderrp, "line %d: %s\\n", __LINE__, #x); } while (0)
+
+static char text[4096];
+static const char *written(FILE *f) {
+    rewind(f);
+    text[fread(text, 1, sizeof text - 1, f)] = 0;
+    fclose(f);
+    return text;
+}
+static void twice(void *context, int arguments) {
+    valuePush(context, valuePop(context)); /* what it was given, as it is */
+}
+static void xml(void) {
+    void *doc = xmlNewDoc("1.0"), *root = xmlNewDocNode(doc, NULL, "list", NULL);
+    xmlDocSetRootElement(doc, root);
+    char number[16];
+    for (int i = 1; i <= 3; i++) {
+        CHECK(xmlStrPrintf(number, sizeof number, "%d.%s", i, "5") == 3);
+        xmlNewNsProp(xmlNewTextChild(root, NULL, "n", number), NULL, "id", number);
+    }
+    FILE *f = tmpfile();
+    CHECK(xmlDocDump(f, doc) > 0);
+    CHECK(strstr(written(f), "<n id=\\"2.5\\">2.5</n>"));
+    void *paths = xmlXPathNewContext(doc);
+    CHECK(!xmlXPathRegisterFunc(paths, "same", twice));
+    void *sum = xmlXPathEval("same(sum(/list/n))", paths);
+    CHECK(xmlXPathCastToNumber(sum) == 7.5);
+    xmlXPathFreeObject(sum);
+    xmlXPathFreeContext(paths);
+
+    /* The library's own handler takes the stream it is to write to. */
+    f = tmpfile();
+    xmlSetGenericErrorFunc(f, NULL);
+    CHECK(!xmlReadMemory("<a><b></a>", 10, "bad.xml", NULL, 0));
+    xmlSetGenericErrorFunc(NULL, NULL);
+    CHECK(strstr(written(f), "bad.xml:1: parser error"));
+
+    void *buffer = xmlBufferCreate(), *writer = xmlNewTextWriterMemory(buffer, 0);
+    xmlTextWriterStartElement(writer, "p");
+    xmlTextWriterWriteFormatAttribute(writer, "at", "%d,%.2f", 7, 0.25);
+    xmlTextWriterEndDocument(writer);
+    xmlFreeTextWriter(writer);
+    CHECK(strstr(xmlBufferContent(buffer), "<p at=\\"7,0.25\\"/>"));
+    xmlBufferFree(buffer);
+
+    static const char sheet[] =
+        "<xsl:stylesheet version='1.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform' xmlns:math='http://exslt.org/math'"
+        " extension-element-prefixes='math'><xsl:output method='text'/><xsl:param name='unit'/>"
+        "<xsl:template match='/list'><xsl:value-of select='math:max(n)'/><xsl:value-of select='$unit'/></xsl:template></xsl:stylesheet>";
+    exsltRegisterAll();
+    void *style = xsltParseStylesheetDoc(xmlReadMemory(sheet, sizeof sheet - 1, "sheet.xsl", NULL, 0));
+    const char *parameters[] = {"unit", "' kg'", NULL};
+    FILE *profile = tmpfile();
+    void *result = xsltApplyStylesheetUser(style, doc, parameters, NULL, profile, NULL);
+    CHECK(strstr(written(profile), "/list"));
+    f = tmpfile();
+    CHECK(xsltSaveResultToFile(f, result, style) > 0);
+    CHECK(!strcmp(written(f), "3.5 kg"));
+    xmlFreeDoc(result);
+    xsltFreeStylesheet(style);
+    xmlFreeDoc(doc);
+}
+static void add(void *context, int n, void **values) { *(int *)sqlite3_aggregate_context(context, sizeof(int)) += sqlite3_value_int(values[0]); }
+static void total(void *context) {
+    sqlite3_result_int(context, *(int *)sqlite3_aggregate_context(context, sizeof(int)) * *(int *)sqlite3_user_data(context));
+}
+static void database(void) {
+    void *db, *copy, *statement, *blob;
+    int ten = 10;
+    CHECK(!sqlite3_open(":memory:", &db) && !sqlite3_open(":memory:", &copy) && !sqlite3_temp_directory);
+    char *sql = sqlite3_mprintf("create table t(n, b); insert into t values(%d, %Q), (4, 'x')", 3, "it's");
+    CHECK(!strcmp(sql, "create table t(n, b); insert into t values(3, 'it''s'), (4, 'x')") && !sqlite3_exec(db, sql, NULL, NULL, NULL));
+    sqlite3_free(sql);
+    void *backup = sqlite3_backup_init(copy, "main", db, "main");
+    CHECK(sqlite3_backup_step(backup, -1) == 101 && !sqlite3_backup_finish(backup));
+    CHECK(!sqlite3_create_function(copy, "tens", 1, 1, &ten, NULL, add, total));
+    CHECK(!sqlite3_prepare_v2(copy, "select tens(n) from t", -1, &statement, NULL) && sqlite3_step(statement) == 100);
+    CHECK(sqlite3_column_int(statement, 0) == 70 && !sqlite3_finalize(statement));
+    char bytes[5] = "";
+    CHECK(!sqlite3_blob_open(copy, "main", "t", "b", 1, 0, &blob) && !sqlite3_blob_read(blob, bytes, 4, 0) && !strcmp(bytes, "it's"));
+    CHECK(!sqlite3_blob_close(blob) && !sqlite3_close(copy) && !sqlite3_close(db));
+    char name[400] = "/tmp/";
+    memset(name + 5, 'n', 300);
+    CHECK(sqlite3_open(name, &db) == 14 && sqlite3_system_errno(db) == 63); /* ENAMETOOLONG */
+    sqlite3_close(db);
+}
+int main(void) {
+    xml();
+    database();
+    fputs("done\\n", __stderrp);
+    return 0;
+}
+"""
 
 
 def build(tmp, name, source, libraries, cc, ld, sdk):
@@ -227,6 +373,14 @@ def main():
         expected = "1 4 -1\n-1\n1 11\n0 4 292.5\n0 2099.5\n"
         if out.stdout != expected or out.returncode:
             sys.exit(f"host libraries: got {out.stdout!r}, expected {expected!r}\n{out.stderr}")
+        absent = [name for name in ("xml2", "xslt", "exslt", "sqlite3") if not ctypes.util.find_library(name)]
+        if absent:
+            print(f"host libraries: XML and SQLite are skipped, no {' or '.join(absent)} here")
+        else:
+            program = build(Path(tmp), "data", DATA, DATA_LIBRARIES, cc, ld, sdk)
+            out = subprocess.run([mrun, program], capture_output=True, text=True, timeout=60)
+            if out.returncode or out.stderr != "done\n":
+                sys.exit(f"host libraries: exit {out.returncode}\n{out.stderr}")
         absent = [name for name in ("ncursesw", "panelw", "edit", "cups") if not ctypes.util.find_library(name)]
         if absent:
             print(f"host libraries: the terminal's and CUPS are skipped, no {' or '.join(absent)} here")

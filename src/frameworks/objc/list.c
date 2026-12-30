@@ -24,7 +24,7 @@ static void methods(Class c, char kind) {
     unsigned n = 0;
     Method *list = d_class_copyMethodList(c, &n);
     for (unsigned i = 0; list && i < n; i++) printf("%c%s\n", kind, d_sel_getName(list[i]->name));
-    free(list);
+    dx_free(list);
 }
 
 int dx_objc_list_main(void) {
@@ -51,9 +51,9 @@ int dx_objc_list_main(void) {
         unsigned np = 0;
         struct protocol **conforms = class_protocols(classes[i], &np);
         for (unsigned k = 0; k < np; k++) printf("<%s\n", conforms[k]->name);
-        free(conforms);
+        dx_free(conforms);
     }
-    free(classes);
+    dx_free(classes);
     struct protocol **protocols = all_protocols(&n);
     for (unsigned i = 0; i < n; i++) {
         printf("protocol %s\n", protocols[i]->name);
@@ -61,9 +61,9 @@ int dx_objc_list_main(void) {
             unsigned nm = 0;
             struct method_description *list = descriptions(protocols[i], which & 1, which >> 1, &nm);
             for (unsigned k = 0; list && k < nm; k++) printf("%c%s\n", which >> 1 ? '-' : '+', d_sel_getName(list[k].name));
-            free(list);
+            dx_free(list);
         }
     }
-    free(protocols);
+    dx_free(protocols);
     return 0;
 }

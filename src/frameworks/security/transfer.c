@@ -2,6 +2,7 @@
  * and PKCS#12, read and written by the host's OpenSSL. */
 #include <string.h>
 
+#include "access.h"
 #include "crypto.h"
 #include "keychain.h"
 
@@ -284,6 +285,8 @@ static int32_t encode(const struct crypto *h, const void *object, int format, co
     if (!sec_is(object, CF_SEC_KEY)) return SEC_PARAM;
     const struct sec_key *key = object;
     bool rsa = h->EVP_PKEY_get_base_id(key->pkey) == CRYPTO_RSA;
+    int32_t refused = sec_key_allows(key, format == FORMAT_WRAPPED_PKCS8 ? "ACLAuthorizationExportWrapped" : "ACLAuthorizationExportClear");
+    if (refused) return refused;
     if (format == FORMAT_WRAPPED_PKCS8) {
         if (!key->private) return UNSUPPORTED_FORMAT;
         if (!password || !*password) return PASSPHRASE_REQUIRED;
@@ -310,6 +313,7 @@ static int32_t make_bundle(const struct crypto *h, const struct cf_array *items,
         else status = UNSUPPORTED_FORMAT; /* OpenSSL writes one key to a file */
     }
     if (!status && !identity && !h->OPENSSL_sk_num(others)) status = SEC_PARAM;
+    if (!status && identity) status = sec_key_allows(identity->key, "ACLAuthorizationExportWrapped");
     if (!status) {
         char name[256] = "";
         struct cf_string *label = !identity ? NULL : identity->certificate->label ? (struct cf_string *)d_CFRetain(identity->certificate->label)

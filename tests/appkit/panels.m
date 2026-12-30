@@ -206,6 +206,27 @@ int main(void) {
     BOOL isDir = NO;
     CHECK([fm fileExistsAtPath:P(@"untitled folder") isDirectory:&isDir] && isDir);
 
+    /* The name is ready to be typed over, all but its extension, and a file
+     * that is there already goes only when its user says so. */
+    save.nameFieldStringValue = @"b.txt";
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSTextView *editor = (NSTextView *)save.firstResponder;
+        CHECK([editor isKindOfClass:[NSTextView class]] && NSEqualRanges(editor.selectedRange, NSMakeRange(0, 1)));
+        [editor insertText:@"c"];
+        CHECK([save.nameFieldStringValue isEqual:@"c.txt"]);
+        save.nameFieldStringValue = @"b.txt";
+        for (NSString *answer in @[@"Cancel", @"Replace"]) {
+            NSTimer *t = [NSTimer timerWithTimeInterval:0.05 repeats:NO block:^(NSTimer *timer) {
+                CHECK([NSApp modalWindow] != save);
+                [button([NSApp modalWindow].contentView, answer) performClick:nil];
+            }];
+            [[NSRunLoop currentRunLoop] addTimer:t forMode:NSModalPanelRunLoopMode];
+            [save ok:nil];
+            CHECK([answer isEqual:@"Cancel"] ? save.isVisible && !save.URL : !save.isVisible);
+        }
+    });
+    CHECK([save runModal] == NSModalResponseOK && [save.URL.path isEqual:P(@"b.txt")]);
+
     /* As a sheet on a window. */
     NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 700, 500) styleMask:NSWindowStyleMaskTitled
                                                 backing:NSBackingStoreBuffered defer:NO];

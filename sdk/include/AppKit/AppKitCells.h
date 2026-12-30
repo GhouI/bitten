@@ -38,6 +38,9 @@ typedef NS_ENUM(NSUInteger, NSCellType) { NSNullCellType = 0, NSTextCellType = 1
 @property (nullable, strong) id representedObject;
 @property NSControlSize controlSize;
 @property NSFocusRingType focusRingType;
+@property (class, readonly) NSFocusRingType defaultFocusRingType;
+- (void)drawFocusRingMaskWithFrame:(NSRect)cellFrame inView:(NSView *)controlView;
+- (NSRect)focusRingMaskBoundsForFrame:(NSRect)cellFrame inView:(NSView *)controlView;
 @property (nullable, weak) NSView *controlView;
 @property double doubleValue;
 @property NSInteger integerValue;
