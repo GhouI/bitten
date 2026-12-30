@@ -119,6 +119,9 @@ NSString *NSHomeDirectory(void) {
     struct passwd *pw = getpwuid(getuid());
     return pw && pw->pw_dir ? [NSString stringWithUTF8String:pw->pw_dir] : @"/";
 }
+CFURLRef CFCopyHomeDirectoryURL(void) {
+    return (__bridge_retained CFURLRef)[NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES];
+}
 /* The full name: the GECOS field up to its first comma, or the login. */
 NSString *NSFullUserName(void) {
     struct passwd *pw = getpwuid(getuid());

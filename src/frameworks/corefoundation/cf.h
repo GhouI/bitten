@@ -198,6 +198,9 @@ void d_CFStringSetString(struct cf_string *, const struct cf_string *);
 CFIndex d_CFStringCompare(const struct cf_string *, const struct cf_string *, unsigned long);
 CFIndex d_CFStringCompareWithOptionsAndLocale(const struct cf_string *a, const struct cf_string *b, CFRange range,
                                               unsigned long options, const void *locale);
+Boolean d_CFStringFindWithOptions(const struct cf_string *s, const struct cf_string *pin, CFRange range, unsigned long options, CFRange *found);
+CFRange d_CFStringGetRangeOfComposedCharactersAtIndex(const struct cf_string *s, CFIndex index);
+Boolean d_CFCharacterSetIsLongCharacterMember(const void *set, uint32_t character);
 struct cf_string *d_CFStringCreateWithBytes(const void *, const uint8_t *, CFIndex, CFStringEncoding, Boolean);
 
 CFIndex d_CFStringGetMaximumSizeForEncoding(CFIndex, CFStringEncoding);

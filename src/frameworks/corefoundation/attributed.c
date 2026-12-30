@@ -123,6 +123,31 @@ static Ref d_CFAttributedStringGetAttribute(const struct cf_attributed *a, CFInd
 }
 DX_FN(CFAttributedStringGetAttribute);
 
+/* As far as equal attributes go within a range, not only within one run. */
+static CFRange longest(const struct cf_attributed *a, CFIndex loc, Ref name, CFRange in) {
+    if (!cf_range_valid(in, a->length) || loc < in.location || loc >= in.location + in.length) return (CFRange){loc, 0};
+#define AT(i) (name ? d_CFDictionaryGetValue(a->attrs[i], name) : a->attrs[i])
+    Ref v = AT(loc);
+    CFIndex lo = loc, hi = loc + 1;
+    while (lo > in.location && (AT(lo - 1) == v || d_CFEqual(AT(lo - 1), v))) lo--;
+    while (hi < in.location + in.length && (AT(hi) == v || d_CFEqual(AT(hi), v))) hi++;
+#undef AT
+    return (CFRange){lo, hi - lo};
+}
+static Ref d_CFAttributedStringGetAttributesAndLongestEffectiveRange(const struct cf_attributed *a, CFIndex loc, CFRange in, CFRange *effective) {
+    if (!a || loc < 0 || loc >= a->length) return NULL;
+    if (effective) *effective = longest(a, loc, NULL, in);
+    return a->attrs[loc];
+}
+DX_FN(CFAttributedStringGetAttributesAndLongestEffectiveRange);
+static Ref d_CFAttributedStringGetAttributeAndLongestEffectiveRange(const struct cf_attributed *a, CFIndex loc, Ref name, CFRange in,
+                                                                    CFRange *effective) {
+    if (!a || !name || loc < 0 || loc >= a->length) return NULL;
+    if (effective) *effective = longest(a, loc, name, in);
+    return d_CFDictionaryGetValue(a->attrs[loc], name);
+}
+DX_FN(CFAttributedStringGetAttributeAndLongestEffectiveRange);
+
 /* Replace the dictionary of each unit in range by f(old). Units that shared
  * a dictionary still share the new one. */
 static void remap(struct cf_attributed *a, CFRange r, Ref (*f)(Ref old, const void *arg), const void *arg) {

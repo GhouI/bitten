@@ -282,6 +282,8 @@ __attribute__((swift_bridge("Swift.String")))
 - (NSString *)stringByTrimmingCharactersInSet:(NSCharacterSet *)set;
 - (NSArray<NSString *> *)componentsSeparatedByCharactersInSet:(NSCharacterSet *)set;
 - (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)set;
+- (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)searchSet options:(NSStringCompareOptions)mask;
+- (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)searchSet options:(NSStringCompareOptions)mask range:(NSRange)rangeOfReceiverToSearch;
 - (nullable NSString *)stringByAddingPercentEncodingWithAllowedCharacters:(NSCharacterSet *)allowedCharacters;
 - (NSString *)stringByPaddingToLength:(NSUInteger)length withString:(NSString *)pad startingAtIndex:(NSUInteger)index;
 + (nullable instancetype)stringWithContentsOfFile:(NSString *)path encoding:(NSStringEncoding)enc error:(NSError **)error;
@@ -649,7 +651,9 @@ enum {
     NSUbiquitousFileUbiquityServerNotAvailable = 4355,
     NSExecutableNotLoadableError = 3584, NSExecutableArchitectureMismatchError = 3585, NSExecutableRuntimeMismatchError = 3586,
     NSExecutableLoadError = 3587, NSExecutableLinkError = 3588,
-    NSPropertyListReadCorruptError = 3840, NSCoderReadCorruptError = 4864, NSCoderValueNotFoundError = 4865, NSCoderInvalidValueError = 4866
+    NSPropertyListReadCorruptError = 3840, NSPropertyListReadUnknownVersionError = 3841, NSPropertyListReadStreamError = 3842,
+    NSPropertyListWriteStreamError = 3851, NSPropertyListWriteInvalidError = 3852,
+    NSCoderReadCorruptError = 4864, NSCoderValueNotFoundError = 4865, NSCoderInvalidValueError = 4866
 };
 __attribute__((swift_bridge("Swift.Error")))
 @interface NSError : NSObject <NSCopying>
@@ -779,6 +783,11 @@ __attribute__((swift_bridge("Swift.Set")))
 @property (class, readonly, copy) NSCharacterSet *lowercaseLetterCharacterSet NS_SWIFT_NAME(lowercaseLetters);
 @property (class, readonly, copy) NSCharacterSet *punctuationCharacterSet NS_SWIFT_NAME(punctuationCharacters);
 @property (class, readonly, copy) NSCharacterSet *controlCharacterSet NS_SWIFT_NAME(controlCharacters);
+@property (class, readonly, copy) NSCharacterSet *nonBaseCharacterSet NS_SWIFT_NAME(nonBaseCharacters);
+@property (class, readonly, copy) NSCharacterSet *decomposableCharacterSet NS_SWIFT_NAME(decomposables);
+@property (class, readonly, copy) NSCharacterSet *illegalCharacterSet NS_SWIFT_NAME(illegalCharacters);
+@property (class, readonly, copy) NSCharacterSet *capitalizedLetterCharacterSet NS_SWIFT_NAME(capitalizedLetters);
+@property (class, readonly, copy) NSCharacterSet *symbolCharacterSet NS_SWIFT_NAME(symbols);
 @property (class, readonly, copy) NSCharacterSet *URLUserAllowedCharacterSet NS_SWIFT_NAME(urlUserAllowed);
 @property (class, readonly, copy) NSCharacterSet *URLPasswordAllowedCharacterSet NS_SWIFT_NAME(urlPasswordAllowed);
 @property (class, readonly, copy) NSCharacterSet *URLHostAllowedCharacterSet NS_SWIFT_NAME(urlHostAllowed);
@@ -797,6 +806,7 @@ __attribute__((swift_bridge("Swift.Set")))
 - (void)removeCharactersInString:(NSString *)string;
 - (void)removeCharactersInRange:(NSRange)range;
 - (void)formUnionWithCharacterSet:(NSCharacterSet *)other;
+- (void)formIntersectionWithCharacterSet:(NSCharacterSet *)other;
 - (void)invert;
 @end
 
@@ -1242,6 +1252,7 @@ typedef NS_OPTIONS(NSUInteger, NSPropertyListMutabilityOptions) {
     NSPropertyListMutableContainers NS_SWIFT_NAME(mutableContainers) = 1,
     NSPropertyListMutableContainersAndLeaves NS_SWIFT_NAME(mutableContainersAndLeaves) = 2
 } NS_SWIFT_NAME(PropertyListSerialization.MutabilityOptions);
+@class NSInputStream, NSOutputStream;
 typedef NSPropertyListMutabilityOptions NSPropertyListReadOptions NS_SWIFT_NAME(PropertyListSerialization.ReadOptions);
 typedef NSUInteger NSPropertyListWriteOptions NS_SWIFT_NAME(PropertyListSerialization.WriteOptions);
 typedef NS_ENUM(NSUInteger, NSPropertyListFormat) {
@@ -1258,6 +1269,10 @@ NS_SWIFT_NAME(PropertyListSerialization)
 + (nullable id)propertyListWithData:(NSData *)data options:(NSPropertyListReadOptions)opt
                              format:(nullable NSPropertyListFormat *)format error:(NSError **)error
     NS_SWIFT_NAME(propertyList(from:options:format:));
++ (NSInteger)writePropertyList:(id)plist toStream:(NSOutputStream *)stream format:(NSPropertyListFormat)format
+                      options:(NSPropertyListWriteOptions)opt error:(NSError **)error;
++ (nullable id)propertyListWithStream:(NSInputStream *)stream options:(NSPropertyListReadOptions)opt
+                               format:(nullable NSPropertyListFormat *)format error:(NSError **)error;
 @end
 
 extern NSString *const NSBundleDidLoadNotification, *const NSLoadedClasses;

@@ -659,10 +659,12 @@ static NSString *strip_trailing_slashes(NSString *s) {
         [NSException raise:NSRangeException format:@"-[NSString rangeOfCharacterFromSet:options:range:]: range %@ out of bounds; string length %lu",
                                                    NSStringFromRange(range), (unsigned long)self.length];
     BOOL backwards = (options & NSBackwardsSearch) != 0, anchored = (options & NSAnchoredSearch) != 0;
-    for (NSUInteger i = 0; i < range.length; i++) {
-        NSUInteger at = backwards ? NSMaxRange(range) - 1 - i : range.location + i;
-        if ([set characterIsMember:[self characterAtIndex:at]]) return NSMakeRange(at, 1);
+    for (NSUInteger start = range.location, end = NSMaxRange(range), length; start < end;) {
+        uint32_t c = backwards ? BNCharacterBefore(self, end, start, &length) : BNCharacterAt(self, start, end, &length);
+        if (BNSetHas(set, c)) return NSMakeRange(backwards ? end - length : start, length);
         if (anchored) break;
+        if (backwards) end -= length;
+        else start += length;
     }
     return NSMakeRange(NSNotFound, 0);
 }

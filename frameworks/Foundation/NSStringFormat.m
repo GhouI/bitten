@@ -424,6 +424,13 @@ void NSLogv(NSString *format, va_list args) {
             len && utf8[len - 1] == '\n' ? "" : "\n");
     free(utf8);
 }
+/* The level is syslog's; the log here has one. */
+void CFLog(CFOptionFlags level, CFStringRef format, ...) {
+    va_list args;
+    va_start(args, format);
+    NSLogv((__bridge NSString *)format, args);
+    va_end(args);
+}
 void NSLog(NSString *format, ...) {
     va_list ap;
     va_start(ap, format);

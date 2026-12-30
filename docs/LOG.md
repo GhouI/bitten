@@ -9514,6 +9514,15 @@ and GLU (matrices, projection, quadrics, mipmaps and a tessellator), and
   which asks it for what it holds. It had been read as if it were one of ours.
 - Messages to a chosen thread; an invocation as an operation or from a timer; memory
   zones.
+- Character sets cover all of Unicode, in Objective-C, C and Swift. They had held
+  the first plane and guessed at it: a set of one emoji matched halves of others, and
+  capital letters ended with Latin-1. The ready-made sets are the general categories
+  Apple names, from the host's ICU; strings and scanners go by whole characters.
+- `CFUserNotification` whole: fields, check boxes, menus, updates, run loop sources. A
+  note and a caution had each other's style.
+- CoreFoundation: every match of a string, character clusters, XML entities, where a
+  URL's parts are in its bytes, attributes over a range, access lists and owners' UUIDs
+  in `CFFileSecurity`, property lists to and from streams.
 - Known: there is no iCloud and no file provider, so a file manager answers as it
   does for a user who is signed in to none. `NSFileWrapper`'s serialized form is our
   own, since Apple's is not described; it refuses data made on a Mac. A counted set's archive is ours too.

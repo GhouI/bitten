@@ -53,8 +53,8 @@
 /* The position after skipped characters (not stored until a scan works). */
 - (NSUInteger)_skipped {
     NSCharacterSet *skip = self.charactersToBeSkipped;
-    NSUInteger i = _location, n = _string.length;
-    while (skip && i < n && [skip characterIsMember:[_string characterAtIndex:i]]) i++;
+    NSUInteger i = _location, n = _string.length, length;
+    while (skip && i < n && BNSetHas(skip, BNCharacterAt(_string, i, n, &length))) i += length;
     return i;
 }
 - (BOOL)isAtEnd { return [self _skipped] >= _string.length; }
@@ -202,8 +202,8 @@
     return YES;
 }
 - (BOOL)scanCharactersFromSet:(NSCharacterSet *)set intoString:(NSString **)result {
-    NSUInteger i = [self _skipped], n = _string.length, j = i;
-    while (j < n && [set characterIsMember:[_string characterAtIndex:j]]) j++;
+    NSUInteger i = [self _skipped], n = _string.length, j = i, length;
+    while (j < n && BNSetHas(set, BNCharacterAt(_string, j, n, &length))) j += length;
     if (j == i) return NO;
     _location = j;
     if (result) *result = [_string substringWithRange:NSMakeRange(i, j - i)];
@@ -221,8 +221,8 @@
     return YES;
 }
 - (BOOL)scanUpToCharactersFromSet:(NSCharacterSet *)set intoString:(NSString **)result {
-    NSUInteger i = [self _skipped], n = _string.length, j = i;
-    while (j < n && ![set characterIsMember:[_string characterAtIndex:j]]) j++;
+    NSUInteger i = [self _skipped], n = _string.length, j = i, length;
+    while (j < n && !BNSetHas(set, BNCharacterAt(_string, j, n, &length))) j += length;
     if (j == i) return NO;
     _location = j;
     if (result) *result = [_string substringWithRange:NSMakeRange(i, j - i)];

@@ -85,3 +85,23 @@ NSArray<NSString *> *_bn_call_stack_symbols(NSArray<NSNumber *> *addresses);
 - (NSRunLoop *)_bn_runLoop;
 - (void)_bn_setRunLoop:(NSRunLoop *)loop;
 @end
+
+/* The character at an index before `end`, which a surrogate pair is one of,
+ * and how many units it takes; and the one that ends at an index. */
+static inline uint32_t BNCharacterAt(NSString *s, NSUInteger i, NSUInteger end, NSUInteger *length) {
+    unichar c = [s characterAtIndex:i], low;
+    *length = 1;
+    if (c < 0xd800 || c > 0xdbff || i + 1 >= end || (low = [s characterAtIndex:i + 1]) < 0xdc00 || low > 0xdfff) return c;
+    *length = 2;
+    return 0x10000 + (((uint32_t)c - 0xd800) << 10) + (low - 0xdc00);
+}
+static inline uint32_t BNCharacterBefore(NSString *s, NSUInteger end, NSUInteger start, NSUInteger *length) {
+    unichar c = [s characterAtIndex:end - 1], high;
+    *length = 1;
+    if (c < 0xdc00 || c > 0xdfff || end - 1 <= start || (high = [s characterAtIndex:end - 2]) < 0xd800 || high > 0xdbff) return c;
+    *length = 2;
+    return 0x10000 + (((uint32_t)high - 0xd800) << 10) + (c - 0xdc00);
+}
+static inline BOOL BNSetHas(NSCharacterSet *set, uint32_t c) {
+    return c > 0xffff ? [set longCharacterIsMember:c] : [set characterIsMember:(unichar)c];
+}

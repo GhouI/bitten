@@ -8,7 +8,7 @@
 
 enum { UNIT = 0xffff, WORD = 0, SENTENCE = 1, PARAGRAPH = 2, LINE_BREAK = 3, WORD_BOUNDARY = 4 }; /* kCFStringTokenizerUnit... */
 enum { TOKEN_NONE = 0, TOKEN_NORMAL = 1, TOKEN_HAS_NUMBERS = 8, TOKEN_HAS_NON_LETTERS = 16, TOKEN_IS_CJ_WORD = 32 };
-enum { UBRK_WORD = 1, UBRK_LINE = 2, UBRK_SENTENCE = 3, UBRK_DONE = -1, NUMBER = 100, LETTER = 200, KANA = 300, STATUS_END = 500 };
+enum { UBRK_CHARACTER = 0, UBRK_WORD = 1, UBRK_LINE = 2, UBRK_SENTENCE = 3, UBRK_DONE = -1, NUMBER = 100, LETTER = 200, KANA = 300, STATUS_END = 500 };
 enum { NOT_FOUND = -1 };
 
 #define ICU(result, name, params, ...) ({                                                        \
@@ -186,3 +186,28 @@ static CFIndex d_CFStringGetHyphenationLocationBeforeIndex(const struct cf_strin
     return NOT_FOUND;
 }
 DX_FN(CFStringGetHyphenationLocationBeforeIndex);
+
+/* ---- one character as a reader sees it ---- */
+
+/* The kinds are grapheme, composed, cursor movement and backward deletion;
+ * all but the composed one end where Unicode's grapheme clusters do. The text
+ * near the index is enough to tell. */
+static CFRange d_CFStringGetRangeOfCharacterClusterAtIndex(const struct cf_string *s, CFIndex index, CFIndex kind) {
+    enum { COMPOSED = 2, NEAR = 512 };
+    s = CF_STR(s);
+    CFIndex n = d_CFStringGetLength(s);
+    if (!s || index < 0 || index >= n) return (CFRange){NOT_FOUND, 0};
+    CFIndex from = index > NEAR ? index - NEAR : 0, count = (n - index > NEAR ? index + NEAR : n) - from;
+    uint16_t text[2 * NEAR];
+    d_CFStringGetCharacters(s, (CFRange){from, count}, text);
+    int error = 0, start = UBRK_DONE, end = UBRK_DONE;
+    void *breaks = kind == COMPOSED ? NULL
+        : ICU(void *, "ubrk_open", (int, const char *, const uint16_t *, int, int *), UBRK_CHARACTER, NULL, text, (int)count, &error);
+    if (breaks) {
+        end = ICU(int, "ubrk_following", (void *, int), breaks, (int)(index - from));
+        if (end != UBRK_DONE) start = ICU(int, "ubrk_preceding", (void *, int), breaks, end);
+        ICU(int, "ubrk_close", (void *), breaks);
+    }
+    return start == UBRK_DONE ? d_CFStringGetRangeOfComposedCharactersAtIndex(s, index) : (CFRange){from + start, end - start};
+}
+DX_FN(CFStringGetRangeOfCharacterClusterAtIndex);

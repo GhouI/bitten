@@ -550,6 +550,35 @@ static id editable(id v, BOOL leaves) {
 }
 
 @implementation NSPropertyListSerialization
+/* How many bytes went out, or 0. */
++ (NSInteger)writePropertyList:(id)plist toStream:(NSOutputStream *)stream format:(NSPropertyListFormat)format
+                       options:(NSPropertyListWriteOptions)opt error:(NSError **)error {
+    NSData *data = [self dataWithPropertyList:plist format:format options:opt error:error];
+    if (!data) return 0;
+    for (NSUInteger done = 0; done < data.length;) {
+        NSInteger n = [stream write:(const uint8_t *)data.bytes + done maxLength:data.length - done];
+        if (n <= 0) {
+            if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListWriteStreamError
+                                                userInfo:stream.streamError ? @{NSUnderlyingErrorKey : stream.streamError} : nil];
+            return 0;
+        }
+        done += (NSUInteger)n;
+    }
+    return (NSInteger)data.length;
+}
++ (id)propertyListWithStream:(NSInputStream *)stream options:(NSPropertyListReadOptions)opt format:(NSPropertyListFormat *)format
+                       error:(NSError **)error {
+    NSMutableData *data = [NSMutableData data];
+    uint8_t part[16384];
+    NSInteger n;
+    while ((n = [stream read:part maxLength:sizeof part]) > 0) [data appendBytes:part length:(NSUInteger)n];
+    if (n < 0) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListReadStreamError
+                                            userInfo:stream.streamError ? @{NSUnderlyingErrorKey : stream.streamError} : nil];
+        return nil;
+    }
+    return [self propertyListWithData:data options:opt format:format error:error];
+}
 + (id)propertyListWithData:(NSData *)data options:(NSPropertyListReadOptions)opt
                     format:(NSPropertyListFormat *)format error:(NSError **)error {
     const uint8_t *b = data.bytes;
@@ -577,11 +606,11 @@ static id editable(id v, BOOL leaves) {
                          options:(NSPropertyListWriteOptions)opt error:(NSError **)error {
     if (format == NSPropertyListBinaryFormat_v1_0) {
         NSData *d = bplist_write(plist);
-        if (!d && error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3851 userInfo:nil];
+        if (!d && error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListWriteInvalidError userInfo:nil];
         return d;
     }
     if (format != NSPropertyListXMLFormat_v1_0) { /* the old format is only read */
-        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3851 userInfo:nil];
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListWriteInvalidError userInfo:nil];
         return nil;
     }
     NSMutableString *out = [NSMutableString stringWithString:
@@ -590,7 +619,7 @@ static id editable(id v, BOOL leaves) {
         @"<plist version=\"1.0\">\n"];
     if (!xml_write(out, plist, 0)) {
         if (error)
-            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3851 userInfo:nil];
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListWriteInvalidError userInfo:nil];
         return nil;
     }
     [out appendString:@"</plist>\n"];

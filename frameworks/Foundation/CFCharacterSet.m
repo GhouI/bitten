@@ -1,17 +1,6 @@
 /* CFCharacterSet by another name: making and changing NSCharacterSets from
- * C. As in Foundation here, sets cover the Basic Multilingual Plane. */
+ * C. */
 #import <Foundation/Foundation.h>
-
-@interface NSCharacterSet (BittenAll)
-+ (NSCharacterSet *)nonBaseCharacterSet;
-+ (NSCharacterSet *)decomposableCharacterSet;
-+ (NSCharacterSet *)illegalCharacterSet;
-+ (NSCharacterSet *)capitalizedLetterCharacterSet;
-+ (NSCharacterSet *)symbolCharacterSet;
-@end
-@interface NSMutableCharacterSet (BittenAll)
-- (void)formIntersectionWithCharacterSet:(NSCharacterSet *)other;
-@end
 
 #define SET(s) ((__bridge NSCharacterSet *)(s))
 #define MUTABLE(s) ((__bridge NSMutableCharacterSet *)(s))

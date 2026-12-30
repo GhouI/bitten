@@ -62,6 +62,12 @@ static const uint32_t *decompose(uint32_t c, int compat, size_t *n) {
     }
     return NULL;
 }
+/* Whether a character stands for a sequence of others (Hangul aside). */
+static Boolean bitten_is_decomposable(uint32_t c) {
+    size_t n;
+    return decompose(c, 1, &n) != NULL;
+}
+DX_EXPORT("_bitten_is_decomposable", bitten_is_decomposable);
 static int combining_class(uint32_t c) {
     if (c < 0x300) return 0;
     size_t lo = 0, hi = sizeof combining / sizeof *combining;
@@ -316,8 +322,8 @@ static Boolean d_CFStringFindWithOptionsAndLocale(const struct cf_string *s, con
     return r;
 }
 DX_FN(CFStringFindWithOptionsAndLocale);
-static Boolean d_CFStringFindWithOptions(const struct cf_string *s, const struct cf_string *pin, CFRange range,
-                                         unsigned long options, CFRange *found) {
+Boolean d_CFStringFindWithOptions(const struct cf_string *s, const struct cf_string *pin, CFRange range,
+                                  unsigned long options, CFRange *found) {
     return d_CFStringFindWithOptionsAndLocale(s, pin, range, options, NULL, found);
 }
 DX_FN(CFStringFindWithOptions);
@@ -382,7 +388,7 @@ static CFIndex d_CFStringCompareWithOptions(const struct cf_string *a, const str
 DX_FN(CFStringCompareWithOptions);
 
 /* The composed character (surrogate pair, base plus its marks) at an index. */
-static CFRange d_CFStringGetRangeOfComposedCharactersAtIndex(const struct cf_string *s, CFIndex index) {
+CFRange d_CFStringGetRangeOfComposedCharactersAtIndex(const struct cf_string *s, CFIndex index) {
     s = CF_STR(s);
     CFIndex n = d_CFStringGetLength(s);
     if (index < 0 || index >= n) return (CFRange){-1, 0};
