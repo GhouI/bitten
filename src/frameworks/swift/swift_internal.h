@@ -236,4 +236,14 @@ int sw_is_error_box(const void *obj);
 void sw_error_value(const void *error, void **scratch, const sw_opaque **value, const sw_metadata **type,
                     const sw_witness_table **conformance);
 
+/* A weak reference in memory (weak.c, objc.c). */
+#define SW_WEAK_NATIVE ((uintptr_t)1)
+typedef struct sw_weak_ref {
+    uintptr_t bits; /* 0, a marked record, or an Objective-C object */
+} sw_weak_ref;
+sw_weak_ref *d_swift_weakInit(sw_weak_ref *ref, sw_heap_object *o);
+void d_swift_weakDestroy(sw_weak_ref *ref);
+sw_heap_object *d_swift_weakLoadStrong(sw_weak_ref *ref);
+sw_weak_ref *d_swift_weakCopyInit(sw_weak_ref *dst, sw_weak_ref *src);
+
 #endif
