@@ -8,6 +8,10 @@
 
 extern BOOL _bn_load_nib_at_path(NSString *, id, NSArray **);
 
+@interface NSBox (Test)
+- (BOOL)isTransparent;
+@end
+
 @interface CustomNibTestView : NSView
 @property BOOL awakened;
 @property int awakeCount;
@@ -161,7 +165,7 @@ static void test_keyed_nib_window_outlets_actions_scroll_constraints(NSPropertyL
         @"KeyedNibOwner",                                                                          /* 14 */
         @{@"$class" : uid(6), @"NSSource" : uid(3), @"NSDestination" : uid(17), @"NSLabel" : uid(12)}, /* 15: outlet */
         @{@"$class" : uid(18), @"NSFrame" : uid(19), @"NSSubviews" : uid(20)},                     /* 16: contentView */
-        @{@"$class" : uid(21), @"NSClassName" : uid(22), @"NSFrame" : uid(23),
+        @{@"$class" : uid(21), @"NSClassName" : uid(22), @"NSFrame" : uid(23), @"NSSubviews" : uid(50),
           @"NSViewConstraints" : uid(38), @"NSViewTranslatesAutoresizingMaskIntoConstraints" : @NO}, /* 17: custom view */
         @{@"$classname" : @"NSView"},                                                              /* 18 */
         @"{{0, 0}, {444, 223}}",                                                                   /* 19 */
@@ -197,6 +201,10 @@ static void test_keyed_nib_window_outlets_actions_scroll_constraints(NSPropertyL
         @{@"$class" : uid(48), @"NSFrame" : uid(23)},                                              /* 47: vScroller */
         @{@"$classname" : @"NSScroller"},                                                          /* 48 */
         @"{{0, 0}, {200, 400}}",                                                                   /* 49: docFrame */
+        @{@"NS.objects" : @[ uid(51), uid(52) ]},
+        @{@"$class" : uid(31), @"NSFrame" : uid(23)},
+        @{@"$class" : uid(53), @"NSFrame" : uid(23), @"NSTransparent" : @NO, @"NSFullyTransparent" : @YES},
+        @{@"$classname" : @"NSBox"},
     ];
 
     NSDictionary *archive = @{
@@ -224,6 +232,10 @@ static void test_keyed_nib_window_outlets_actions_scroll_constraints(NSPropertyL
     CHECK(owner.outlet.frame.origin.x == 2 && owner.outlet.frame.size.height == 50);
     CHECK(!owner.outlet.translatesAutoresizingMaskIntoConstraints);
     CHECK(owner.outlet.constraints.count == 1 && owner.outlet.constraints[0].constant == 75.0);
+    NSBox *box = (NSBox *)owner.outlet.subviews.firstObject;
+    CHECK([box isKindOfClass:[NSBox class]] && box.isTransparent);
+    CHECK([owner.outlet.subviews.lastObject isKindOfClass:[NSButton class]]);
+    CHECK([owner.outlet hitTest:NSMakePoint(15, 15)] == owner.outlet.subviews.lastObject);
 
     /* Missing custom class falls back to plain NSView. */
     CHECK(owner.fallbackView != nil && [owner.fallbackView class] == [NSView class]);
