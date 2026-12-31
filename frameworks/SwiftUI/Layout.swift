@@ -565,6 +565,7 @@ internal final class _StackNode: _ViewNode {
     self.alignment = alignment
     self.spacing = spacing ?? 8
     super.init(environment: environment, children: children)
+    if axis == .horizontal { _DividerNode.turn(children) }
   }
 
   private func main(_ s: CGSize) -> CGFloat { return axis == .vertical ? s.height : s.width }

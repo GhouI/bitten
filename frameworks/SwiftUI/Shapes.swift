@@ -293,19 +293,39 @@ public struct Angle: Hashable, Comparable, Sendable {
 
 // MARK: - shape styles
 
-/// What a style paints: a solid sRGB colour (gradients draw as their first
-/// stop for now).
+/// What a style paints: a solid sRGB colour, or a gradient, whose middle
+/// colour is what draws in one colour only (text) takes.
 internal struct _Paint {
   var r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat
+  var gradient: _GradientPaint? = nil
   static let clear = _Paint(r: 0, g: 0, b: 0, a: 0)
-  func with(opacity: CGFloat) -> _Paint { return _Paint(r: r, g: g, b: b, a: a * opacity) }
-  func fill(_ path: CGPath, in context: CGContext, eoFill: Bool = false) {
+  func with(opacity: CGFloat) -> _Paint { return _Paint(r: r, g: g, b: b, a: a * opacity, gradient: gradient?.with(opacity: opacity)) }
+  /// Fills the path, a gradient over `frame` (or the path's own bounds).
+  func fill(_ path: CGPath, in context: CGContext, eoFill: Bool = false, frame: CGRect? = nil) {
+    if let g = gradient {
+      CGContextSaveGState(context)
+      CGContextAddPath(context, path)
+      if eoFill { CGContextEOClip(context) } else { CGContextClip(context) }
+      g.draw(in: frame ?? CGPathGetBoundingBox(path), context)
+      CGContextRestoreGState(context)
+      return
+    }
     guard a > 0 else { return }
     CGContextSetRGBFillColor(context, r, g, b, a)
     CGContextAddPath(context, path)
     if eoFill { CGContextEOFillPath(context) } else { CGContextFillPath(context) }
   }
-  func stroke(_ path: CGPath, in context: CGContext, width: CGFloat) {
+  func stroke(_ path: CGPath, in context: CGContext, width: CGFloat, frame: CGRect? = nil) {
+    if let g = gradient {
+      CGContextSaveGState(context)
+      CGContextSetLineWidth(context, width)
+      CGContextAddPath(context, path)
+      CGContextReplacePathWithStrokedPath(context)
+      CGContextClip(context)
+      g.draw(in: frame ?? CGPathGetBoundingBox(path), context)
+      CGContextRestoreGState(context)
+      return
+    }
     guard a > 0 else { return }
     CGContextSetRGBStrokeColor(context, r, g, b, a)
     CGContextSetLineWidth(context, width)
@@ -570,7 +590,7 @@ internal struct _StrokedShapeView<Content: Shape, Style: ShapeStyle>: View {
 }
 
 internal final class _ShapeNode<S: Shape>: _ViewNode {
-  override func hitsContent(_ point: CGPoint) -> Bool { return frame._contains(point) && (paint.a > 0 || stroke != nil) }
+  override func hitsContent(_ point: CGPoint) -> Bool { return frame._contains(point) && (paint.a > 0 || paint.gradient != nil || stroke != nil) }
   let shape: S
   let paint: _Paint
   let eoFill: Bool
@@ -586,9 +606,9 @@ internal final class _ShapeNode<S: Shape>: _ViewNode {
   override func draw(_ context: CGContext) {
     if let s = stroke {
       let p = shape.path(in: frame._insetBy(s.lineWidth / 2)).cgPath
-      paint.stroke(p, in: context, width: s.lineWidth)
+      paint.stroke(p, in: context, width: s.lineWidth, frame: frame)
     } else {
-      paint.fill(shape.path(in: frame).cgPath, in: context, eoFill: eoFill)
+      paint.fill(shape.path(in: frame).cgPath, in: context, eoFill: eoFill, frame: frame)
     }
   }
 }

@@ -609,7 +609,7 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 SWLIB_MACOS_14 := visionkit appintents appkititems attrbehaviour attributed calendar charts \
                   coregraphics darwin formatstyle formatters geometry listformatter \
                   livetext localized locbehaviour network obsbehaviour packs photosui \
-                  quicklook regressions scenes scrollbars storekit swiftui swiftuiactions swiftuigaps swiftuimore swiftuireg toolbars uttype \
+                  quicklook regressions scenes scrollbars shapestyles storekit swiftui swiftuiactions swiftuigaps swiftuimore swiftuireg toolbars uttype \
                   xexistential xml
 SWLIB_MACOS_15 := conc2behaviour conc3behaviour fnd2behaviour langbehaviour std2behaviour std3behaviour
 swlib_macos = $(or $(if $(filter $(1),$(SWLIB_MACOS_14)),14.0),$(if $(filter $(1),$(SWLIB_MACOS_15)),15.0),11.0)
@@ -644,6 +644,7 @@ SWLIB_LIBS_swiftuimore := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuireg := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_scenes := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_toolbars := $(SWLIB_SWIFTUI)
+SWLIB_LIBS_shapestyles := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_quicklook = $(SWLIB_SWIFTUI) $(call objc_fw_lib,QuickLookUI) $(call swift_fw_lib,_QuickLook_SwiftUI)
 SWLIB_LIBS_swiftuiactions = $(SWLIB_SWIFTUI) $(call late_swift_lib,UniformTypeIdentifiers)
 SWLIB_LIBS_visionkit := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,VisionKit) $(LIBCONCURRENCY)

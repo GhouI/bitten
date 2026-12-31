@@ -432,31 +432,6 @@ internal final class _CanvasNode: _ViewNode {
 
 // MARK: - gradients and materials
 
-@frozen
-public struct LinearGradient: ShapeStyle, View, Sendable {
-  internal var gradient: Gradient
-  internal var startPoint: UnitPoint
-  internal var endPoint: UnitPoint
-  public init(gradient: Gradient, startPoint: UnitPoint, endPoint: UnitPoint) {
-    self.gradient = gradient
-    self.startPoint = startPoint
-    self.endPoint = endPoint
-  }
-  public init(colors: [Color], startPoint: UnitPoint, endPoint: UnitPoint) {
-    self.init(gradient: Gradient(colors: colors), startPoint: startPoint, endPoint: endPoint)
-  }
-  public init(stops: [Gradient.Stop], startPoint: UnitPoint, endPoint: UnitPoint) {
-    self.init(gradient: Gradient(stops: stops), startPoint: startPoint, endPoint: endPoint)
-  }
-  /// Flat shapes get the gradient's middle colour.
-  public func _apply(to shape: inout _ShapeStyle_Shape) {
-    guard !gradient.stops.isEmpty else { return }
-    gradient.stops[gradient.stops.count / 2].color._apply(to: &shape)
-  }
-  public typealias Body = _ShapeView<Rectangle, LinearGradient>
-  public var body: _ShapeView<Rectangle, LinearGradient> { return _ShapeView(shape: Rectangle(), style: self) }
-}
-
 /// A two-dimensional grid of colours.
 public struct MeshGradient: ShapeStyle, View, Sendable {
   public enum Locations: Equatable, Sendable {
