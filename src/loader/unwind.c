@@ -19,6 +19,7 @@
 #include <unwind.h>
 
 #include "dx.h"
+#include "loader_internal.h"
 
 void __register_frame(void *begin);
 void __deregister_frame(void *begin);
@@ -318,6 +319,8 @@ struct table {
     const uint8_t *copied_cie; /* the last __eh_frame CIE rewritten, and where to */
     size_t copied_at;
     int copied_by_8; /* its data alignment is -8 */
+    const uint8_t *starts, *starts_end; /* what is unread of LC_FUNCTION_STARTS */
+    uint64_t start;                     /* the last function start read */
 };
 
 static void copy_fde(struct table *t, const struct fde *f) {
@@ -398,23 +401,16 @@ static void frameless_registers(uint32_t enc, unsigned count, uint8_t out[6]) {
     }
 }
 
-static void emit_compact(struct table *t, uint32_t func, uint32_t end, uint32_t enc, uintptr_t lsda) {
+static void put_compact(struct table *t, uint32_t func, uint32_t end, uint32_t enc, uintptr_t lsda, int marked) {
     uintptr_t pc = t->base + func;
     uint32_t mode = enc & UNWIND_MODE_MASK;
-    if (!mode || end <= func) return;
-    if (mode == UNWIND_MODE_DWARF) {
-        const struct fde *f = find_fde(t, pc);
-        if (f) copy_fde(t, f);
-        return;
-    }
-    if (mode > UNWIND_MODE_STACK_IND) return;
     size_t cie = compact_cie(t, enc >> UNWIND_PERSONALITY_SHIFT & 3);
     size_t start = begin_fde(&t->o, cie, pc, end - func, lsda);
     if (mode == UNWIND_MODE_RBP_FRAME) {
         put8(&t->o, CFA_DEF_CFA);
         put_uleb(&t->o, DWARF_RBP);
         put_uleb(&t->o, 16);
-        if (marks_rbp(pc)) put_marked_rbp(&t->o, 16);
+        if (marked) put_marked_rbp(&t->o, 16);
         else {
             put8(&t->o, CFA_OFFSET | DWARF_RBP);
             put_uleb(&t->o, 2);
@@ -445,6 +441,41 @@ static void emit_compact(struct table *t, uint32_t func, uint32_t end, uint32_t 
         }
     }
     finish_entry(&t->o, start);
+}
+
+/* The first function that starts after `func`, or UINT64_MAX. The entries,
+ * and so what is asked for, come in order of address. */
+static uint64_t start_after(struct table *t, uint64_t func) {
+    while (t->start <= func) {
+        uint64_t step = t->starts < t->starts_end ? get_uleb(&t->starts, t->starts_end) : 0;
+        t->start = step ? t->start + step : UINT64_MAX;
+    }
+    return t->start;
+}
+
+static void emit_compact(struct table *t, uint32_t func, uint32_t end, uint32_t enc, uintptr_t lsda) {
+    uint32_t mode = enc & UNWIND_MODE_MASK;
+    if (!mode || end <= func) return;
+    if (mode == UNWIND_MODE_DWARF) {
+        const struct fde *f = find_fde(t, t->base + func);
+        if (f) copy_fde(t, f);
+        return;
+    }
+    if (mode > UNWIND_MODE_STACK_IND) return;
+    int marked = mode == UNWIND_MODE_RBP_FRAME && marks_rbp(t->base + func);
+    /* Linkers give neighbouring functions with the same code one entry (not
+     * those with an LSDA, whose addresses count from the entry's start), so
+     * it is cut where async functions and others meet. */
+    if (mode == UNWIND_MODE_RBP_FRAME && !lsda) {
+        for (uint64_t at = start_after(t, func); at < end; at = start_after(t, at)) {
+            int marks = marks_rbp(t->base + at);
+            if (marks == marked) continue;
+            put_compact(t, func, (uint32_t)at, enc, 0, marked);
+            func = (uint32_t)at;
+            marked = marks;
+        }
+    }
+    put_compact(t, func, end, enc, lsda, marked);
 }
 
 static uintptr_t find_lsda(const struct table *t, const struct unwind_lsda *list, size_t n, uint32_t func) {
@@ -496,6 +527,10 @@ static void register_image(const void *header) {
     size_t info_size = 0, eh_size = 0;
     const uint8_t *info = dx_image_section(img, "__unwind_info", &info_size);
     const uint8_t *eh = dx_image_section(img, "__eh_frame", &eh_size);
+    if (img->starts_size) {
+        t.starts = dx_ldr_img_off((struct dx_image *)img, img->starts_off);
+        if (t.starts) t.starts_end = t.starts + img->starts_size;
+    }
     if (eh && eh_size) t.fdes = read_eh_frame(eh, eh_size, &t.n_fdes);
     if (info && info_size >= sizeof(struct unwind_header)) convert_unwind_info(&t, info);
     else for (size_t i = 0; i < t.n_fdes; i++) copy_fde(&t, &t.fdes[i]);

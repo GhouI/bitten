@@ -197,7 +197,8 @@ void dx_crash_report(int hsig, siginfo_t *hi, void *hctx) {
     /* a fault on a call through a bad pointer leaves the return address on top */
     uintptr_t *sp = (uintptr_t *)g[REG_RSP];
     if (readable(sp, 8)) crash_line(fd, 1, sp[0]);
-    crash_frames(fd, 2, (uintptr_t *)g[REG_RBP]);
+    /* (marked already, when an async function had not saved it yet) */
+    crash_frames(fd, 2, (uintptr_t *)dx_frame_pointer((uintptr_t)g[REG_RBP]));
     if (fd != 2) close(fd);
 }
 

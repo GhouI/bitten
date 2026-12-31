@@ -23,6 +23,16 @@ final class TryingExecutor: SerialExecutor, @unchecked Sendable {
   func asUnownedSerialExecutor() -> UnownedSerialExecutor { UnownedSerialExecutor(ordinary: self) }
 }
 
+// One function each, with an ordinary one before and after them. A linker
+// gives all five one unwind entry.
+nonisolated(unsafe) var sink = 0
+@inline(never) func fault() { sink = NSArray().object(at: 3) as! Int }
+@inline(never) func plainBefore(_ unused: Int) { fault(); sink += 9 }
+@inline(never) nonisolated(nonsending) func first() async { fault(); sink += 1 }
+@inline(never) nonisolated(nonsending) func second() async { fault(); sink += 2 }
+@inline(never) nonisolated(nonsending) func third() async { fault(); sink += 3 }
+@inline(never) func plainAfter(_ unused: Int) { fault(); sink += 8 }
+
 actor Raiser {
   let executor: TryingExecutor
   nonisolated var unownedExecutor: UnownedSerialExecutor { executor.asUnownedSerialExecutor() }
@@ -43,6 +53,17 @@ actor Raiser {
     check(seesTry() == 3, #line)
     return await deeper(index, "text \(index)")
   }
+  func neighbours(_ which: Int) async {
+    await Task.yield()
+    switch which {
+    case 0: plainBefore(4)
+    case 1: await first()
+    case 2: await second()
+    case 3: await third()
+    default: plainAfter(5)
+    }
+    check(false, #line)
+  }
 }
 
 @_cdecl("swl_catch") func catching() {
@@ -53,6 +74,13 @@ actor Raiser {
       let result = await withCheckedContinuation { (got: CheckedContinuation<Int, Never>) in
         let raiser = Raiser(TryingExecutor { got.resume(returning: $0) })
         Task.detached { _ = await raiser.raise(5) }
+      }
+      check(result == 1, #line)
+    }
+    for which in 0..<5 {
+      let result = await withCheckedContinuation { (got: CheckedContinuation<Int, Never>) in
+        let raiser = Raiser(TryingExecutor { got.resume(returning: $0) })
+        Task.detached { await raiser.neighbours(which) }
       }
       check(result == 1, #line)
     }

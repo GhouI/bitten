@@ -50,6 +50,7 @@ struct load_command {
 #define LC_DYLD_INFO 0x22
 #define LC_DYLD_INFO_ONLY (0x22 | LC_REQ_DYLD)
 #define LC_LOAD_UPWARD_DYLIB (0x23 | LC_REQ_DYLD)
+#define LC_FUNCTION_STARTS 0x26
 #define LC_MAIN (0x28 | LC_REQ_DYLD)
 #define LC_BUILD_VERSION 0x32
 #define LC_DYLD_EXPORTS_TRIE (0x33 | LC_REQ_DYLD)

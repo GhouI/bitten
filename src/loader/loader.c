@@ -250,6 +250,12 @@ static struct dx_image *map_image(const char *path, int is_main, struct dx_image
             img->trie_size = ld->datasize;
             break;
         }
+        case LC_FUNCTION_STARTS: {
+            struct linkedit_data_command *ld = (void *)p;
+            img->starts_off = ld->dataoff;
+            img->starts_size = ld->datasize;
+            break;
+        }
         case LC_DYLD_CHAINED_FIXUPS: {
             struct linkedit_data_command *ld = (void *)p;
             img->chained_off = ld->dataoff;
