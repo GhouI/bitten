@@ -1,6 +1,7 @@
 /* What every NSURLSession task has: its state, starting and cancelling, the
  * metrics and errors it reports, and delivering its outcome. */
 #import "NSURLSessionInternal.h"
+#include <pthread.h>
 
 const float NSURLSessionTaskPriorityDefault = 0.5f, NSURLSessionTaskPriorityLow = 0.25f,
             NSURLSessionTaskPriorityHigh = 0.75f;
@@ -124,6 +125,24 @@ NSError *BNURLError(NSInteger code, NSURL *url, NSString *detail) {
 
 static NSUInteger nextTaskID = 1;
 
+static void *own_thread(void *arg) {
+    void (^block)(void) = (__bridge_transfer void (^)(void))arg;
+    pthread_setname_np("com.apple.CFNetwork.transfer");
+    @autoreleasepool { block(); }
+    return NULL;
+}
+int BNOnOwnThread(void (^block)(void)) {
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_t thread;
+    void *arg = (__bridge_retained void *)[block copy];
+    int rc = pthread_create(&thread, &attr, own_thread, arg);
+    pthread_attr_destroy(&attr);
+    if (rc) CFRelease(arg);
+    return rc;
+}
+
 @implementation NSURLSessionTask
 - (instancetype)initWithBNSession:(NSURLSession *)s request:(NSURLRequest *)r {
     if ((self = [super init])) {
@@ -180,11 +199,12 @@ static NSUInteger nextTaskID = 1;
     }
     NSDate *begin = _earliestBeginDate;
     double delay = begin ? begin.timeIntervalSinceNow : 0;
-    dispatch_block_t go = ^{ [self _bn_run]; };
+    NSURLSession *s = _sessionWhileRunning;
+    dispatch_block_t go = ^{ [s _bn_start:^{ [self _bn_begin]; }]; };
     if (delay > 0)
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_global_queue(0, 0), go);
     else
-        dispatch_async(dispatch_get_global_queue(0, 0), go);
+        go();
 }
 /* Suspending pauses nothing already under way; it only delays a start. */
 - (void)suspend {
@@ -211,6 +231,7 @@ static NSUInteger nextTaskID = 1;
         asking = _asking;
     }
     [run interrupt];
+    [_sessionWhileRunning _bn_stopWaiting:self];
     [asking lock];
     [asking broadcast];
     [asking unlock];
@@ -219,6 +240,11 @@ static NSUInteger nextTaskID = 1;
         dispatch_async(dispatch_get_global_queue(0, 0), ^{
             [self _bn_finishWithData:nil location:nil error:BNURLError(NSURLErrorCancelled, self->_currentRequest.URL, nil)];
         });
+}
+- (void)_bn_begin { [self _bn_runOnOwnThread]; }
+- (void)_bn_runOnOwnThread {
+    int rc = BNOnOwnThread(^{ [self _bn_run]; });
+    if (rc) [self _bn_finishWithData:nil location:nil error:[NSError errorWithDomain:NSPOSIXErrorDomain code:rc userInfo:nil]];
 }
 - (void)_bn_run {}
 
@@ -229,17 +255,17 @@ static NSUInteger nextTaskID = 1;
     return [d respondsToSelector:sel] ? d : nil;
 }
 - (BOOL)_bn_ask:(void (^)(dispatch_block_t))question {
+    NSURLSession *s = _sessionWhileRunning;
     NSCondition *asking = [NSCondition new];
     __block BOOL done = NO;
     @synchronized(self) { _asking = asking; }
-    [_sessionWhileRunning _bn_onDelegateQueue:^{
-        question(^{
-            [asking lock];
-            done = YES;
-            [asking broadcast];
-            [asking unlock];
-        });
-    }];
+    dispatch_block_t answered = ^{
+        [asking lock];
+        done = YES;
+        [asking broadcast];
+        [asking unlock];
+    };
+    [s _bn_onDelegateQueue:^{ question(answered); }];
     [asking lock];
     while (!done && !_cancelled) [asking wait];
     [asking unlock];
@@ -247,9 +273,15 @@ static NSUInteger nextTaskID = 1;
     return !_cancelled;
 }
 
+- (void)_bn_giveBackConnection {
+    NSString *host = _connectedTo;
+    _connectedTo = nil;
+    if (host) [_sessionWhileRunning _bn_disconnect:host];
+}
 /* Called on a worker thread with the outcome; delivers everything on the
  * delegate queue, then marks the task completed. */
 - (void)_bn_finishWithData:(NSData *)data location:(NSURL *)location error:(NSError *)error {
+    [self _bn_giveBackConnection];
     NSURLSession *s = _sessionWhileRunning;
     NSURLResponse *resp = self.response;
     void (^streamFinish)(NSURLResponse *, NSError *);

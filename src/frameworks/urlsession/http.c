@@ -18,6 +18,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/random.h>
+#include <sys/socket.h>
 #include <time.h>
 
 #include "dx.h"
@@ -37,7 +38,7 @@ enum {
     OPT_POST = 47, OPT_FOLLOWLOCATION = 52, OPT_XFERINFODATA = 10057, OPT_HEADERFUNCTION = 20079,
     OPT_HTTP_VERSION = 84, OPT_NOSIGNAL = 99, OPT_ACCEPT_ENCODING = 10102, OPT_INFILESIZE_LARGE = 30115,
     OPT_POSTFIELDSIZE_LARGE = 30120, OPT_CONNECT_ONLY = 141, OPT_TIMEOUT_MS = 155, OPT_CONNECTTIMEOUT_MS = 156,
-    OPT_XFERINFOFUNCTION = 20219,
+    OPT_XFERINFOFUNCTION = 20219, OPT_SUPPRESS_CONNECT_HEADERS = 265,
 };
 enum {
     INFO_STRING = 0x100000, INFO_LONG = 0x200000, INFO_DOUBLE = 0x300000, INFO_PTR = 0x400000,
@@ -139,6 +140,7 @@ struct xfer {
     char *hdr;
     size_t hlen, hcap;
     long status;
+    int http_version;
     int delivered, in_headers, stop;
     FILE *upload;
 };
@@ -146,7 +148,7 @@ struct xfer {
 static int deliver(struct xfer *x) {
     if (x->delivered) return 0;
     x->delivered = 1;
-    if (x->cb && x->cb->response && x->cb->response(x->cb->ctx, x->status, x->hdr ? x->hdr : "", x->hlen)) {
+    if (x->cb && x->cb->response && x->cb->response(x->cb->ctx, x->http_version, x->status, x->hdr ? x->hdr : "", x->hlen)) {
         x->stop = 1;
         return 1;
     }
@@ -156,11 +158,12 @@ static int deliver(struct xfer *x) {
 static size_t on_header(char *b, size_t size, size_t n, void *ud) {
     struct xfer *x = ud;
     size_t len = size * n;
-    if (len >= 5 && !memcmp(b, "HTTP/", 5)) {
+    if (len >= 6 && !memcmp(b, "HTTP/", 5)) {
         /* a status line: a new response (after 1xx, or for each redirect hop) */
         x->hlen = 0;
         x->delivered = 0;
         x->in_headers = 1;
+        x->http_version = len > 7 && b[6] == '.' ? (b[5] - '0') * 10 + b[7] - '0' : (b[5] - '0') * 10;
         const char *sp = memchr(b, ' ', len);
         x->status = sp ? strtol(sp + 1, NULL, 10) : 0;
         return len;
@@ -306,6 +309,7 @@ int bitten_http_perform(const bn_http_request *req, const bn_http_callbacks *cb,
     }
     if (req->resource_timeout > 0) C.setopt(c, OPT_TIMEOUT_MS, (long)(req->resource_timeout * 1000));
     C.setopt(c, OPT_HEADERFUNCTION, on_header);
+    C.setopt(c, OPT_SUPPRESS_CONNECT_HEADERS, 1L); /* a proxy's answer is not the server's */
     C.setopt(c, OPT_HEADERDATA, &x);
     C.setopt(c, OPT_WRITEFUNCTION, on_body);
     C.setopt(c, OPT_WRITEDATA, &x);
@@ -592,6 +596,9 @@ int bitten_ws_receive(bn_ws *ws, double timeout, void **data, size_t *len, int *
     }
 }
 DX_EXPORT("_bitten_ws_receive", bitten_ws_receive);
+
+void bitten_ws_stop(bn_ws *ws) { shutdown(ws->fd, SHUT_RDWR); }
+DX_EXPORT("_bitten_ws_stop", bitten_ws_stop);
 
 void bitten_ws_free(bn_ws *ws) {
     if (!ws) return;

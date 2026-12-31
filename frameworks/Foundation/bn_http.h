@@ -26,9 +26,9 @@ typedef struct bn_http_request {
 
 typedef struct bn_http_callbacks {
     void *ctx;
-    /* The final response's status and headers ("Name: value\r\n"...),
-     * before any of its body. Non-zero cancels. */
-    int (*response)(void *ctx, long status, const char *headers, size_t headers_len);
+    /* The final response's HTTP version (10, 11, 20, 30), status and headers
+     * ("Name: value\r\n"...), before any of its body. Non-zero cancels. */
+    int (*response)(void *ctx, int http_version, long status, const char *headers, size_t headers_len);
     /* Body bytes. Non-zero cancels. */
     int (*data)(void *ctx, const void *bytes, size_t n);
     /* The next bytes of a streamed body, at most n; 0 at its end, negative
@@ -74,6 +74,8 @@ int bitten_ws_send(bn_ws *ws, int opcode, const void *data, size_t len);
  * reason), or a pong. Pings are answered here. Returns the opcode, 0 on
  * timeout, or a negative NSURLError code. */
 int bitten_ws_receive(bn_ws *ws, double timeout, void **data, size_t *len, int *code);
+/* Ends the connection, and with it a send that waits for the other side. */
+void bitten_ws_stop(bn_ws *ws);
 void bitten_ws_free(bn_ws *ws);
 
 #endif
