@@ -741,6 +741,8 @@ open class _HostingViewBase: NSView {
   /// The tree was built but not placed yet (built to be measured): its
   /// first placement finishes the build (state and places it left go).
   var _rootUnplaced = false
+  /// The ideal size last given to what lays this view out.
+  var _reportedIdeal: NSSize?
 
   /// The tree, built if there is none (not placed). The graph's places
   /// keep what did not change, so a rebuild re-evaluates only the views
@@ -812,6 +814,7 @@ open class _HostingViewBase: NSView {
       ctx.finishBuild()
       ctx.pruneUntouched()
       ctx.sweepPlaces()
+      if _reportedIdeal != nil { DispatchQueue.main.async { [weak self] in self?._checkIdealSize() } }
       // A rebuild made outside a layout pass (to draw or hit-test) repaints
       // where the new tree draws, as the layout pass would have.
       if _rebuildRepaint {
@@ -834,6 +837,7 @@ open class _HostingViewBase: NSView {
     if building {
       _registerDrops(r)
       _bridgeTitles(r)
+      _bridgeToolbar(r)
     }
     return r
   }
@@ -1034,13 +1038,23 @@ open class _HostingViewBase: NSView {
     _bn_repaintWhole()
   }
   /// Which of its content's titles and toolbars the window shows.
-  var _bridging: NSHostingSceneBridgingOptions = []
+  /// (All of it unless said otherwise when it is a window's content view.)
+  var _bridging: NSHostingSceneBridgingOptions {
+    get { return _givenBridging ?? (window.map { $0.contentView === self } == true ? .all : []) }
+    set { _givenBridging = newValue }
+  }
+  var _givenBridging: NSHostingSceneBridgingOptions?
+  var _toolbarBridge: _ToolbarBridge?
   /// The window's title before the content gave it one.
   var _ownTitle: String?
   var _bridgedSubtitle = false
   override open func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if let r = _root { _bridgeTitles(r) }
+    guard let r = _root else { return }
+    // Toolbar content goes elsewhere now, or its search field does.
+    if _context.bridgesToolbars != _bridging.contains(.toolbars) { return _bn_invalidate("toolbars") }
+    _bridgeTitles(r)
+    _bridgeToolbar(r)
   }
   /// The View menu's and programs' action for a split view's sidebar; not
   /// this view's when it has none.
@@ -1105,6 +1119,22 @@ open class _HostingViewBase: NSView {
     _measureGeneration &+= 1
     return _ensureRoot().measure(proposal)
   }
+  /// The ideal size, and that it was asked for: what lays the view out by
+  /// it hears when it changes.
+  final func _reportIdealSize() -> NSSize {
+    if _placing, let s = _reportedIdeal { return s }
+    let s = fittingContentSize
+    let up = NSSize(width: s.width.rounded(.up), height: s.height.rounded(.up))
+    _reportedIdeal = up
+    return up
+  }
+  final func _checkIdealSize() {
+    guard let was = _reportedIdeal else { return }
+    let now = _reportIdealSize()
+    if now.width == was.width && now.height == was.height { return }
+    invalidateIntrinsicContentSize()
+    superview?.needsLayout = true
+  }
 }
 
 /// An AppKit view that hosts a SwiftUI view tree.
@@ -1123,14 +1153,24 @@ open class NSHostingView<Content: View>: _HostingViewBase {
     }
   }
   /// Which content sizes become the view's intrinsic size and constraints.
-  public var sizingOptions: NSHostingSizingOptions = .standardBounds
+  public var sizingOptions: NSHostingSizingOptions = .standardBounds {
+    didSet { if sizingOptions != oldValue { invalidateIntrinsicContentSize() } }
+  }
+  /// The content's ideal size. (A window's content has the window's size,
+  /// which changes between the content's limits; it asks for none.)
+  open override var intrinsicContentSize: NSSize {
+    if !sizingOptions.contains(.intrinsicContentSize) || window?.contentView === self { return super.intrinsicContentSize }
+    return _reportIdealSize()
+  }
+  open override var fittingSize: NSSize {
+    return sizingOptions.isEmpty ? super.fittingSize : _reportIdealSize()
+  }
   public var safeAreaRegions: SafeAreaRegions = .all
-  /// (`.toolbars` has no effect: toolbars are drawn over the content.)
   open var sceneBridgingOptions: NSHostingSceneBridgingOptions {
     get { return _bridging }
     set {
       _bridging = newValue
-      if let r = _root { _bridgeTitles(r) }
+      _bn_invalidate("scene bridging")
     }
   }
   public required init(rootView: Content) {
@@ -1143,6 +1183,7 @@ open class NSHostingView<Content: View>: _HostingViewBase {
     let scheme = _appearanceScheme
     if _environment.colorScheme != scheme { _environment.colorScheme = scheme }
     let inputs = _ViewInputs(_GraphInputs(environment: _environment, context: _context, path: ""))
+    _context.bridgesToolbars = _bridging.contains(.toolbars)
     _context.beginBuild()
     // Observable reads made while building but outside every view's place
     // (builder closures run by the root's containers) rebuild the tree too;
@@ -1166,7 +1207,7 @@ open class NSHostingController<Content: View>: NSViewController {
     let v = NSHostingView(rootView: rootView)
     v.sizingOptions = sizingOptions
     v.safeAreaRegions = safeAreaRegions
-    v.sceneBridgingOptions = sceneBridgingOptions
+    if let given = _givenBridging { v.sceneBridgingOptions = given }
     view = v
   }
   public var sizingOptions: NSHostingSizingOptions = .standardBounds {
@@ -1175,9 +1216,14 @@ open class NSHostingController<Content: View>: NSViewController {
   public var safeAreaRegions: SafeAreaRegions = .all {
     didSet { (viewIfLoaded as? NSHostingView<Content>)?.safeAreaRegions = safeAreaRegions }
   }
-  open var sceneBridgingOptions: NSHostingSceneBridgingOptions = [] {
-    didSet { (viewIfLoaded as? NSHostingView<Content>)?.sceneBridgingOptions = sceneBridgingOptions }
+  open var sceneBridgingOptions: NSHostingSceneBridgingOptions {
+    get { return (viewIfLoaded as? NSHostingView<Content>)?.sceneBridgingOptions ?? _givenBridging ?? [] }
+    set {
+      _givenBridging = newValue
+      (viewIfLoaded as? NSHostingView<Content>)?.sceneBridgingOptions = newValue
+    }
   }
+  private var _givenBridging: NSHostingSceneBridgingOptions?
   /// The size the content wants within `size`.
   public func sizeThatFits(in size: CGSize) -> CGSize {
     let host = (viewIfLoaded as? NSHostingView<Content>) ?? NSHostingView(rootView: rootView)

@@ -145,6 +145,8 @@ internal final class _RenderContext {
   var scheduleRebuild: () -> Void = {}
   /// The view AppKit subviews (representables) are added to.
   weak var hostView: NSView?
+  /// Whether the host shows toolbar content in its window's toolbar.
+  var bridgesToolbars = false
   /// The scroll view the user scrolled last, which gets the paging keys.
   weak var lastScrolled: _ScrollState?
   /// AppKit subviews placed in the last layout.

@@ -163,35 +163,46 @@ public struct SearchFieldPlacement: Sendable {
   public static let sidebar = SearchFieldPlacement(rawValue: 2)
 }
 
-/// A search field above the view.
+/// A search field in the window's toolbar, or above the view where there is
+/// none to put it in.
 struct _SearchableModifier: ViewModifier {
   let text: Binding<String>
   let prompt: String
-  func body(content: Content) -> some View {
-    VStack(spacing: 0) {
-      HStack(spacing: 4) {
-        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-        TextField(prompt, text: text)
-      }.padding(6)
-      content
+  var placement = SearchFieldPlacement.automatic
+  typealias Body = Never
+  func body(content: Content) -> Never { fatalError("no body") }
+  static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                        body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+    let m = modifier.value, content = body(_Graph(), inputs).node
+    if inputs.base.context.bridgesToolbars && !inputs.environment._inSheet && m.placement.rawValue != SearchFieldPlacement.sidebar.rawValue {
+      let node = _ToolbarNode(content: content, environment: inputs.environment)
+      node.entries = [_ToolbarEntry(id: "search", placement: ._search, make: { AnyView(_ToolbarSearchField(text: m.text, prompt: m.prompt)) },
+                                    environment: _toolbarEnvironment(inputs.environment))]
+      return _ViewOutputs(node)
     }
+    let field = HStack(spacing: 4) {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      TextField(m.prompt, text: m.text)
+    }.padding(6)
+    return _ViewOutputs(_StackNode(axis: .vertical, alignment: .center, spacing: 0, environment: inputs.environment,
+                                   children: [_makeNode(field, inputs: inputs.named("search")), content]))
   }
 }
 
 extension View {
   public func searchable(text: Binding<String>, placement: SearchFieldPlacement = .automatic, prompt: Text? = nil) -> some View {
-    return modifier(_SearchableModifier(text: text, prompt: prompt?._string ?? "Search"))
+    return modifier(_SearchableModifier(text: text, prompt: prompt?._string ?? "Search", placement: placement))
   }
   public func searchable(text: Binding<String>, placement: SearchFieldPlacement = .automatic, prompt: LocalizedStringKey) -> some View {
-    return modifier(_SearchableModifier(text: text, prompt: Text(prompt)._string))
+    return modifier(_SearchableModifier(text: text, prompt: Text(prompt)._string, placement: placement))
   }
   @_disfavoredOverload
   public func searchable<S: StringProtocol>(text: Binding<String>, placement: SearchFieldPlacement = .automatic, prompt: S) -> some View {
-    return modifier(_SearchableModifier(text: text, prompt: String(prompt)))
+    return modifier(_SearchableModifier(text: text, prompt: String(prompt), placement: placement))
   }
   public func searchable(text: Binding<String>, isPresented: Binding<Bool>, placement: SearchFieldPlacement = .automatic,
                          prompt: Text? = nil) -> some View {
-    return modifier(_SearchableModifier(text: text, prompt: prompt?._string ?? "Search"))
+    return modifier(_SearchableModifier(text: text, prompt: prompt?._string ?? "Search", placement: placement))
   }
   public func searchSuggestions<S: View>(@ViewBuilder _ suggestions: () -> S) -> some View { return self }
 }

@@ -39,8 +39,6 @@ extension View {
   }
   public func monospacedDigit() -> some View { return self }
   public func toolbarBackgroundVisibility(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View { return self }
-  public func toolbar(removing defaultItemKind: ToolbarDefaultItemKind?) -> some View { return self }
-  public func toolbar(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View { return self }
   /// A right click on the view shows its menu items (buttons, dividers,
   /// menus) as a context menu.
   public func contextMenu<M: View>(@ViewBuilder menuItems: () -> M) -> some View {

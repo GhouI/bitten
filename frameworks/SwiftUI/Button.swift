@@ -117,20 +117,31 @@ public struct Button<Label: View>: View {
         inner.environment._buttonStyle = .bordered
         let action = b.action
         let label = b.label
-        let body = custom.make({ _makeNode(label, inputs: $0.named("label")) }, b.role,
+        let body = custom.make({ _makeLabelNode(label, inputs: $0.named("label")) }, b.role,
                                { MainActor.assumeIsolated { action() } }, inner)
         if custom.primitive { return _ViewOutputs(body) }
         let node = _ButtonNode(label: body, action: b.action, style: .plain, environment: inputs.environment)
         node.role = b.role
         return _ViewOutputs(node)
       }
-      let labelNode = _makeNode(b.label, inputs: inputs.named("label"))
-      let style = inputs.environment._buttonStyle
+      var style = inputs.environment._buttonStyle
+      // The button Return presses stands out.
+      if style == .bordered && inputs.environment._keyboardShortcut == .defaultAction { style = .prominent }
+      var labelInputs = inputs.named("label")
+      if style == .prominent { labelInputs.environment._foregroundStyle = AnyShapeStyle(Color.white) }
+      let labelNode = _makeLabelNode(b.label, inputs: labelInputs)
       let node = _ButtonNode(label: labelNode, action: b.action, style: style, environment: inputs.environment)
       node.role = b.role
       return _ViewOutputs(node)
     }
   }
+}
+
+/// A button's label: several views are beside each other.
+internal func _makeLabelNode<V: View>(_ label: V, inputs: _ViewInputs) -> _ViewNode {
+  let nodes = _makeNodes(label, inputs: inputs)
+  if nodes.count == 1 { return nodes[0] }
+  return _StackNode(axis: .horizontal, alignment: .center, spacing: 8, environment: inputs.environment, children: nodes)
 }
 
 extension Button where Label == Text {
@@ -150,7 +161,10 @@ extension Button where Label == Text {
   }
 }
 
-internal enum _ButtonAppearance { case bordered, borderless, plain, link }
+internal enum _ButtonAppearance {
+  case bordered, prominent, borderless, plain, link
+  var hasBezel: Bool { return self == .bordered || self == .prominent }
+}
 struct _ButtonStyleKey: EnvironmentKey { static let defaultValue = _ButtonAppearance.bordered }
 /// A program's own ButtonStyle or PrimitiveButtonStyle: makes the
 /// button's node from its label, role and action.
@@ -258,16 +272,16 @@ internal final class _ButtonNode: _ViewNode {
     super.init(environment: environment, children: [label])
   }
   var insets: EdgeInsets {
-    return style == .bordered ? EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8) : EdgeInsets()
+    return style.hasBezel ? EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8) : EdgeInsets()
   }
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
     let i = insets
     // A bordered button keeps its bezel's height; other styles are their
     // label, which takes the height offered as it takes the width.
-    let height = style == .bordered ? nil : proposal.height.map { max(0, $0 - i.top - i.bottom) }
+    let height = style.hasBezel ? nil : proposal.height.map { max(0, $0 - i.top - i.bottom) }
     let inner = ProposedViewSize(width: proposal.width.map { max(0, $0 - i.leading - i.trailing) }, height: height)
     let s = children[0].measure(inner)
-    return CGSize(width: s.width + i.leading + i.trailing, height: max(s.height + i.top + i.bottom, style == .bordered ? 22 : 0))
+    return CGSize(width: s.width + i.leading + i.trailing, height: max(s.height + i.top + i.bottom, style.hasBezel ? 22 : 0))
   }
   override func place(in rect: CGRect) {
     frame = rect
@@ -278,9 +292,10 @@ internal final class _ButtonNode: _ViewNode {
     children[0].place(in: CGRect(origin: Alignment.center.origin(of: s, in: inner), size: s))
   }
   override func draw(_ context: CGContext) {
-    if style == .bordered {
+    if style.hasBezel {
       let path = CGPathCreateWithRoundedRect(frame, 5, 5, nil)
-      Color._controlBackground.resolve(in: environment).paint.fill(path, in: context)
+      let face = style == .prominent ? environment.tintColor ?? .accentColor : Color._controlBackground
+      face.resolve(in: environment).paint.fill(path, in: context)
       _Paint(r: 0, g: 0, b: 0, a: 0.15).stroke(CGPathCreateWithRoundedRect(frame._insetBy(0.5), 5, 5, nil), in: context, width: 1)
     }
     super.draw(context)
@@ -389,7 +404,8 @@ extension View {
     case is BorderlessButtonStyle: a = .borderless
     case is PlainButtonStyle: a = .plain
     case is LinkButtonStyle: a = .link
-    case is BorderedButtonStyle, is BorderedProminentButtonStyle, is DefaultButtonStyle: a = .bordered
+    case is BorderedProminentButtonStyle: a = .prominent
+    case is BorderedButtonStyle, is DefaultButtonStyle: a = .bordered
     default:
       // A program's own primitive style: its body is the button.
       let custom = _CustomButtonStyle(primitive: true, box: _PrimitiveButtonStyleBox(style))

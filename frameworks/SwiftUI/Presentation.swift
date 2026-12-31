@@ -34,6 +34,7 @@ internal struct _PresentationModifier<Presented: View>: ViewModifier {
       let key = inputs.base.path + "#sheet"
       var env = inputs.environment
       env[_DismissKey.self] = DismissAction(action: dismiss)
+      env._inSheet = true
       let view = AnyView(m.presented())
       MainActor.assumeIsolated {
         let sheet = context.store(key) { _SheetBox() }

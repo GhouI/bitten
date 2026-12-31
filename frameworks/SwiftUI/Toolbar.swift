@@ -11,14 +11,14 @@ internal struct _ToolbarModifier<Content: ToolbarContent>: ViewModifier {
     let tc = modifier.value.content
     Content._makeContent(content: _GraphValue({ tc }), inputs: inputs.base, resolved: &list)
     guard !list.items.isEmpty else { return _ViewOutputs(main) }
-    let items = list.items.enumerated().map { i, e in _makeNode(e.make(), inputs: inputs.named("toolbar\(i)")) }
-    var bar: [_ViewNode] = [_SpacerNode(minLength: 0, environment: inputs.environment)]
-    bar += items
-    let row = _PaddingNode(insets: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8), environment: inputs.environment,
-                           children: [_StackNode(axis: .horizontal, alignment: .center, spacing: 8,
-                                                 environment: inputs.environment, children: bar)])
-    return _ViewOutputs(_StackNode(axis: .vertical, alignment: .center, spacing: 0, environment: inputs.environment,
-                                   children: [row, _DividerNode(environment: inputs.environment), main]))
+    for i in list.items.indices {
+      list.items[i].key = inputs.base.path + "#toolbar\\(i)"
+      list.items[i].environment = _toolbarEnvironment(inputs.environment)
+    }
+    if inputs.environment._inSheet { return _ViewOutputs(_sheetToolbar(main, list.items, inputs: inputs)) }
+    let node = _ToolbarNode(content: main, environment: inputs.environment)
+    node.entries = list.items
+    return _ViewOutputs(node)
   }
 }
 extension View {
@@ -41,6 +41,10 @@ internal struct _ToolbarEntry {
   var id: String?
   var placement: ToolbarItemPlacement
   var make: () -> AnyView
+  /// Where it is declared, and the environment there.
+  var key = ""
+  var environment = EnvironmentValues()
+  var isHidden = false
 }
 public struct _ToolbarInputs {
   internal var base: _GraphInputs
@@ -65,15 +69,18 @@ extension ToolbarContent {
   }
   public static func _makeContent(content: _GraphValue<Self>, inputs: _GraphInputs, resolved: inout _ToolbarItemList) {
     if Body.self == Never.self { return }
-    let body = content.value.body
+    var me = content.value
+    _installDynamicProperties(&me, inputs: _ViewInputs(inputs))
+    let body = me.body
     Body._makeContent(content: _GraphValue({ body }), inputs: inputs, resolved: &resolved)
   }
 }
 
 extension Never: ToolbarContent, CustomizableToolbarContent {}
 
-public struct ToolbarItemPlacement: Sendable {
+public struct ToolbarItemPlacement: Sendable, Equatable {
   let id: Int
+  static let _search = ToolbarItemPlacement(id: -1)
   public static let automatic = ToolbarItemPlacement(id: 0)
   public static let principal = ToolbarItemPlacement(id: 1)
   public static let navigation = ToolbarItemPlacement(id: 2)
@@ -178,7 +185,6 @@ public struct ToolbarContentBuilder {
     -> some CustomizableToolbarContent {
     return TupleToolbarContent((repeat each content))
   }
-  @_alwaysEmitIntoClient public static func buildIf<C: ToolbarContent>(_ c: C?) -> C? { c }
   /// Views inside a toolbar are automatic items.
   @_alwaysEmitIntoClient
   public static func buildExpression<V: View>(_ content: V) -> ToolbarItem<(), V> {
