@@ -217,6 +217,21 @@ int main(void) {
           ![r.response isKindOfClass:[NSHTTPURLResponse class]]);
     [[NSFileManager defaultManager] removeItemAtPath:file error:NULL];
 
+    /* a session the program lets go of before it starts the task */
+    __block NSString *late = nil;
+    dispatch_semaphore_t lateDone = dispatch_semaphore_create(0);
+    NSURLSessionDataTask *lone;
+    @autoreleasepool {
+        lone = [[NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration ephemeralSessionConfiguration]]
+              dataTaskWithURL:U(@"/hello") completionHandler:^(NSData *d, NSURLResponse *resp, NSError *err) {
+                  late = text(d);
+                  dispatch_semaphore_signal(lateDone);
+              }];
+    }
+    [lone resume];
+    CHECK(dispatch_semaphore_wait(lateDone, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)) == 0);
+    CHECK([late isEqual:@"hello world"]);
+
     /* a streamed body: in chunks, or whole when its length is known; a
      * redirect that repeats it asks for another stream */
     NSData *bytes = [@"from a stream" dataUsingEncoding:NSUTF8StringEncoding];

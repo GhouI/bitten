@@ -2403,6 +2403,16 @@ extern NSString *const NSExtensionItemAttributedTitleKey, *const NSExtensionItem
 - (NSMutableOrderedSet *)mutableOrderedSetValueForKey:(NSString *)key;
 - (NSMutableOrderedSet *)mutableOrderedSetValueForKeyPath:(NSString *)keyPath;
 @end
+@interface NSObject (NSScriptKeyValueCoding)
+- (nullable id)valueAtIndex:(NSUInteger)index inPropertyWithKey:(NSString *)key;
+- (nullable id)valueWithName:(NSString *)name inPropertyWithKey:(NSString *)key;
+- (nullable id)valueWithUniqueID:(id)uniqueID inPropertyWithKey:(NSString *)key;
+- (void)insertValue:(id)value atIndex:(NSUInteger)index inPropertyWithKey:(NSString *)key;
+- (void)removeValueAtIndex:(NSUInteger)index fromPropertyWithKey:(NSString *)key;
+- (void)replaceValueAtIndex:(NSUInteger)index inPropertyWithKey:(NSString *)key withValue:(id)value;
+- (void)insertValue:(id)value inPropertyWithKey:(NSString *)key;
+- (nullable id)coerceValue:(nullable id)value forKey:(NSString *)key;
+@end
 typedef NS_ENUM(NSUInteger, NSKeyValueSetMutationKind) {
     NSKeyValueUnionSetMutation = 1, NSKeyValueMinusSetMutation, NSKeyValueIntersectSetMutation, NSKeyValueSetSetMutation
 };

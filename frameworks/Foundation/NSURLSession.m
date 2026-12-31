@@ -60,6 +60,7 @@ NSString *const NSURLErrorNetworkUnavailableReasonKey = @"NSURLErrorNetworkUnava
     @synchronized(self) {
         if (_invalidating) {
             t->_state = NSURLSessionTaskStateCompleted;
+            t->_sessionWhileRunning = nil;
             return t;
         }
         [_tasks addObject:t];

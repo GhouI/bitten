@@ -604,7 +604,7 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 # dylibs (errno into _errno, the signal constants into _signal, both in
 # macOS 14) are hidden from older targets by $ld$hide directives.
 SWLIB_MACOS_14 := visionkit appintents appkititems attrbehaviour attributed calendar charts \
-                  coregraphics darwin formatstyle formatters listformatter \
+                  coregraphics darwin formatstyle formatters geometry listformatter \
                   livetext localized locbehaviour network obsbehaviour packs photosui \
                   regressions scrollbars storekit swiftui swiftuigaps swiftuimore swiftuireg uttype \
                   xexistential xml

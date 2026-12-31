@@ -127,7 +127,8 @@ static NSUInteger nextTaskID = 1;
 @implementation NSURLSessionTask
 - (instancetype)initWithBNSession:(NSURLSession *)s request:(NSURLRequest *)r {
     if ((self = [super init])) {
-        _session = s;
+        /* a program may let go of the session before it starts the task */
+        _session = _sessionWhileRunning = s;
         @synchronized([NSURLSessionTask class]) { _identifier = nextTaskID++; }
         _originalRequest = [r copy];
         _currentRequest = _originalRequest;
@@ -176,7 +177,6 @@ static NSUInteger nextTaskID = 1;
         _state = NSURLSessionTaskStateRunning;
         if (_started) return;
         _started = YES;
-        _sessionWhileRunning = _session;
     }
     NSDate *begin = _earliestBeginDate;
     double delay = begin ? begin.timeIntervalSinceNow : 0;
@@ -201,10 +201,7 @@ static NSUInteger nextTaskID = 1;
         notStarted = !_started;
         _state = NSURLSessionTaskStateCanceling;
         streamCancel = _streamCancel;
-        if (notStarted) {
-            _started = YES;
-            _sessionWhileRunning = _session;
-        }
+        if (notStarted) _started = YES;
     }
     if (streamCancel) streamCancel();
     BNProtocolRun *run;
