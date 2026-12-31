@@ -32,6 +32,7 @@ internal func _contextMenuEntries(_ node: _ViewNode, at point: CGPoint) -> (() -
   for c in node.children.reversed() {
     if let e = _contextMenuEntries(c, at: point) { return e }
   }
+  if let list = (node as? _ScrollNode)?.list ?? node as? _ListNode { return list.menuEntries(at: point) }
   return (node as? _ContextMenuNode)?.entries
 }
 

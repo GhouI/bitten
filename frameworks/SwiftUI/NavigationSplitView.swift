@@ -53,7 +53,9 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
   }
   /// A column's content in a frame of the width it asks for, or the usual one.
   private static func _column<V: View>(_ view: V, _ name: String, _ usual: _ColumnWidth?, _ inputs: _ViewInputs) -> _ViewNode {
-    let node = _makeNode(view, inputs: inputs.named(name))
+    var inside = inputs.named(name)
+    inside.environment._inSidebar = name == "sidebar"
+    let node = _makeNode(view, inputs: inside)
     let w = _columnWidth(node) ?? usual
     return _FrameNode(minW: w?.min, idealW: w?.ideal, maxW: w?.max ?? .infinity, minH: nil, idealH: nil, maxH: .infinity,
                       alignment: name == "detail" ? .center : .topLeading, environment: inputs.environment, children: [node])

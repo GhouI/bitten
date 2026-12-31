@@ -607,7 +607,7 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 # dylibs (errno into _errno, the signal constants into _signal, both in
 # macOS 14) are hidden from older targets by $ld$hide directives.
 SWLIB_MACOS_14 := visionkit appintents appkititems attrbehaviour attributed calendar charts \
-                  coregraphics darwin formatstyle formatters geometry listformatter \
+                  coregraphics darwin formatstyle formatters geometry listformatter lists \
                   livetext localized locbehaviour network obsbehaviour packs photosui \
                   openurl quicklook regressions scenes scrollbars shapestyles storekit swiftui swiftuiactions swiftuigaps swiftuimore swiftuireg toolbars uttype \
                   xexistential xml
@@ -648,6 +648,7 @@ SWLIB_LIBS_toolbars := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_shapestyles := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_quicklook = $(SWLIB_SWIFTUI) $(call objc_fw_lib,QuickLookUI) $(call swift_fw_lib,_QuickLook_SwiftUI)
 SWLIB_LIBS_swiftuiactions = $(SWLIB_SWIFTUI) $(call late_swift_lib,UniformTypeIdentifiers)
+SWLIB_LIBS_lists = $(SWLIB_LIBS_swiftuiactions)
 SWLIB_LIBS_visionkit := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,VisionKit) $(LIBCONCURRENCY)
 SWLIB_LIBS_uttype := $(FOUNDATION) $(call late_swift_lib,UniformTypeIdentifiers)
 SWLIB_LIBS_webkit := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call objc_fw_lib,WebKit) $(call late_swift_lib,WebKit) $(LIBCONCURRENCY)

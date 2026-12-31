@@ -1,5 +1,4 @@
-// TextEditor, DatePicker, ColorPicker, searchable, ForEach's onDelete and
-// onMove, and tables written row by row (TableRow).
+// TextEditor, DatePicker, ColorPicker, searchable, and tables written row by row (TableRow).
 import CoreGraphics
 import Foundation
 import UniformTypeIdentifiers
@@ -205,18 +204,6 @@ extension View {
     return modifier(_SearchableModifier(text: text, prompt: prompt?._string ?? "Search", placement: placement))
   }
   public func searchSuggestions<S: View>(@ViewBuilder _ suggestions: () -> S) -> some View { return self }
-}
-
-// MARK: - ForEach's editing actions
-
-extension ForEach where Content: View {
-  /// (Lists here have no delete or move gestures; the actions are kept for
-  /// callers that run them.)
-  public func onDelete(perform action: ((IndexSet) -> Void)?) -> Self { return self }
-  public func onMove(perform action: ((IndexSet, Int) -> Void)?) -> Self { return self }
-  public func onInsert(of supportedContentTypes: [UTType], perform action: @escaping (Int, [NSItemProvider]) -> Void) -> Self {
-    return self
-  }
 }
 
 // MARK: - tables written row by row

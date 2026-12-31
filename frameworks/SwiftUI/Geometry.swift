@@ -12,6 +12,8 @@ extension CGRect {
   internal var _minY: CGFloat { return origin.y }
   internal var _maxX: CGFloat { return origin.x + size.width }
   internal var _maxY: CGFloat { return origin.y + size.height }
+  internal var _midX: CGFloat { return origin.x + size.width / 2 }
+  internal var _midY: CGFloat { return origin.y + size.height / 2 }
   internal var _width: CGFloat { return size.width }
   internal var _height: CGFloat { return size.height }
   internal func _contains(_ p: CGPoint) -> Bool {

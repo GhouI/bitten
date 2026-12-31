@@ -2,34 +2,6 @@
 
 import CoreGraphics
 
-public struct List<SelectionValue: Hashable, Content: View>: View {
-  let content: Content
-  public typealias Body = Never
-  public var body: Never { return fatalError("List has no body") }
-  nonisolated public static func _makeView(view: _GraphValue<List>, inputs: _ViewInputs) -> _ViewOutputs {
-    let v = view.value
-    let rows = _makeNodes(v.content, inputs: inputs.named("rows"))
-    var children: [_ViewNode] = []
-    for (i, r) in rows.enumerated() {
-      if i > 0 { children.append(_DividerNode(environment: inputs.environment)) }
-      children.append(_PaddingNode(insets: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8),
-                                   environment: inputs.environment, children: [r]))
-    }
-    let stack = _StackNode(axis: .vertical, alignment: Alignment(horizontal: .leading, vertical: .center), spacing: 0,
-                           environment: inputs.environment, children: children)
-    return _ViewOutputs(_ScrollNode(axes: .vertical, key: inputs.base.path + "#scroll", context: inputs.base.context,
-                                    content: _FillWidthNode(content: stack, environment: inputs.environment),
-                                    environment: inputs.environment))
-  }
-}
-extension List where SelectionValue == Never {
-  public init(@ViewBuilder content: () -> Content) { self.content = content() }
-}
-extension List {
-  public init(selection: Binding<SelectionValue?>?, @ViewBuilder content: () -> Content) { self.content = content() }
-  public init(selection: Binding<Set<SelectionValue>>?, @ViewBuilder content: () -> Content) { self.content = content() }
-}
-
 /// Lays its content out at its own width (proposed), leading-aligned.
 internal final class _FillWidthNode: _ViewNode {
   init(content: _ViewNode, environment: EnvironmentValues) { super.init(environment: environment, children: [content]) }
@@ -92,6 +64,11 @@ internal final class _ScrollNode: _ViewNode {
   var shown = CGRect(x: 0, y: 0, width: 0, height: 0)
   /// The scroll bars there are now, over the content.
   var barNodes: [_PlatformViewNode] = []
+  /// The list this scrolls: it gets the clicks beside its rows.
+  weak var list: _ListNode?
+  /// What is behind the content, and whether a line goes round it.
+  var backdrop: Color?
+  var isBordered = false
   init(axes: Axis.Set, key: String, context: _RenderContext, content: _ViewNode, environment: EnvironmentValues,
        showsIndicators: Bool = true) {
     self.axes = axes
@@ -207,6 +184,12 @@ internal final class _ScrollNode: _ViewNode {
     placeBars(style, tall, wide)
   }
   override func draw(_ context: CGContext) {
+    if let b = backdrop { b.resolve(in: environment).paint.fill(CGPathCreateWithRect(frame, nil), in: context) }
+    defer {
+      if isBordered {
+        Color.primary.opacity(0.15).resolve(in: environment).paint.stroke(CGPathCreateWithRect(frame._insetBy(0.5), nil), in: context, width: 1)
+      }
+    }
     CGContextSaveGState(context)
     CGContextClipToRect(context, shown)
     let saved = _bn_drawVisible
@@ -223,7 +206,8 @@ internal final class _ScrollNode: _ViewNode {
   override func hit(_ point: CGPoint) -> _ViewNode? {
     guard frame._contains(point) else { return nil }
     for b in barNodes { if let h = b.hit(point) { return h } }
-    return shown._contains(point) ? children[0].hit(point) : nil
+    guard shown._contains(point) else { return nil }
+    return children[0].hit(point) ?? list.flatMap { $0.handlesTaps ? $0 : nil }
   }
   /// Hover inside the scrolled content: only where the view shows it (the
   /// content's frames already carry the scroll offset; what is scrolled
@@ -263,20 +247,5 @@ internal final class _ScrollNode: _ViewNode {
     }
     MainActor.assumeIsolated { (context?.hostView as? _HostingViewBase)?._bn_scrolled() }
     return true
-  }
-}
-
-public struct ScrollViewProxy {
-  public func scrollTo<ID: Hashable>(_ id: ID, anchor: UnitPoint? = nil) {}
-}
-@frozen
-public struct ScrollViewReader<Content: View>: View {
-  public var content: (ScrollViewProxy) -> Content
-  public init(@ViewBuilder content: @escaping (ScrollViewProxy) -> Content) { self.content = content }
-  public typealias Body = Never
-  public var body: Never { return fatalError("ScrollViewReader has no body") }
-  nonisolated public static func _makeView(view: _GraphValue<ScrollViewReader>, inputs: _ViewInputs) -> _ViewOutputs {
-    let v = view.value
-    return _ViewOutputs(_makeNode(v.content(ScrollViewProxy()), inputs: inputs.named("reader")))
   }
 }

@@ -24,9 +24,15 @@ extension ForEach: View where Content: View {
   nonisolated public static func _makeViewList(view: _GraphValue<ForEach>, inputs: _ViewListInputs) -> _ViewListOutputs {
     let v = view.value
     var nodes: [_ViewNode] = []
-    for element in v.data {
+    let place = inputs.base.base.path + "#each"
+    for (i, element) in v.data.enumerated() {
       let id = v.idOf(element)
-      nodes += _makeNodes(v.content(element), inputs: inputs.base.named("each:\(id.hashValue)"))
+      var row = inputs.base.named("each:\(id.hashValue)")
+      row.environment._enterRow(AnyHashable(id), isTag: false)
+      for n in _makeNodes(v.content(element), inputs: row) {
+        n.identify(_Identity(place: place, id: AnyHashable(id), index: i))
+        nodes.append(n)
+      }
     }
     return _ViewListOutputs(nodes)
   }
@@ -98,18 +104,34 @@ extension Section: View where Parent: View, Content: View, Footer: View {
     let v = view.value
     var header = inputs
     header.environment.font = .headline
+    if inputs.environment._listStyle != nil {
+      header.environment.font = .system(size: 11, weight: .semibold)
+      header.environment._foregroundStyle = AnyShapeStyle(HierarchicalShapeStyle.secondary)
+    }
+    var headerNode: _ViewNode?, footerNode: _ViewNode?
     var children: [_ViewNode] = []
     var items: [_ViewNode] = []
-    if Parent.self != EmptyView.self { children.append(_makeNode(v.header, inputs: header.named("header"))) }
+    if Parent.self != EmptyView.self {
+      let n = _makeNode(v.header, inputs: header.named("header"))
+      children.append(n)
+      headerNode = n
+    }
     // a collapsed section shows its header only
     if v.isExpanded?.wrappedValue ?? true {
       items = _makeNodes(v.content, inputs: inputs.named("content"))
       children += items
-      if Footer.self != EmptyView.self { children.append(_makeNode(v.footer, inputs: inputs.named("footer"))) }
+      if Footer.self != EmptyView.self {
+        let n = _makeNode(v.footer, inputs: inputs.named("footer"))
+        children.append(n)
+        footerNode = n
+      }
     }
     let stack = _StackNode(axis: .vertical, alignment: Alignment(horizontal: .leading, vertical: .center),
                            spacing: 6, environment: inputs.environment, children: children)
     stack.sectionItems = items
+    stack.sectionHeader = headerNode
+    stack.sectionFooter = footerNode
+    stack.sectionExpansion = v.isExpanded
     return _ViewOutputs(stack)
   }
 }

@@ -38,7 +38,8 @@ final class _DynamicColorBox: AnyColorBox, @unchecked Sendable {
     self.dark = dark
   }
   override func resolve(in environment: EnvironmentValues) -> Color.Resolved {
-    return environment.colorScheme == .dark ? dark : light
+    // (On a selected row's highlight, what reads on dark.)
+    return environment.colorScheme == .dark || environment.backgroundProminence == .increased ? dark : light
   }
   override func isEqual(to other: AnyColorBox) -> Bool { return (other as? _DynamicColorBox)?.name == name }
   override func hash(into hasher: inout Hasher) { hasher.combine(name) }

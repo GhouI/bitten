@@ -131,7 +131,9 @@ public struct NavigationLink<Label: View, Destination: View>: View {
     push = AnyHashable(_ViewDestination(view: AnyView(destination)))
   }
   public var body: some View {
-    Button(action: { if let p = push { model?.push(p) } }) { label }.buttonStyle(.plain)
+    let follow = { if let p = push { model?.push(p) } }
+    Button(action: follow) { label }.buttonStyle(.plain)
+      .modifier(_LinkModifier(value: push?.base is _ViewDestination ? nil : push, follow: follow))
   }
 }
 extension NavigationLink where Destination == Never {

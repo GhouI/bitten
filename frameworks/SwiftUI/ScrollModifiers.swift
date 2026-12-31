@@ -63,7 +63,6 @@ public enum ScrollPhase: Equatable, Sendable {
 extension View {
   public func scrollBounceBehavior(_ behavior: ScrollBounceBehavior, axes: Axis.Set = [.vertical]) -> some View { return self }
   public func scrollClipDisabled(_ disabled: Bool = true) -> some View { return self }
-  public func scrollContentBackground(_ visibility: Visibility) -> some View { return self }
   public func scrollTargetLayout(isEnabled: Bool = true) -> some View { return self }
   public func scrollPosition(_ position: Binding<ScrollPosition>, anchor: UnitPoint? = nil) -> some View { return self }
   public func scrollPosition<ID: Hashable>(id: Binding<ID?>, anchor: UnitPoint? = nil) -> some View { return self }

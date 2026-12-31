@@ -149,6 +149,10 @@ internal final class _RenderContext {
   var bridgesToolbars = false
   /// The scroll view the user scrolled last, which gets the paging keys.
   weak var lastScrolled: _ScrollState?
+  /// The list clicked last, which gets the arrow keys.
+  weak var focusedList: _ListState?
+  /// Views to scroll to when the tree is next placed.
+  var scrollRequests: [_ScrollRequest] = []
   /// AppKit subviews placed in the last layout.
   var livePlatformViews: Set<ObjectIdentifier> = []
 
@@ -527,6 +531,8 @@ internal class _ViewNode {
   var frame: CGRect = ._zero
   var children: [_ViewNode] = []
   var environment: EnvironmentValues
+  /// The elements and identities the node was made for, innermost first.
+  var identities: [_Identity] = []
   /// What the node is in a menu, for controls that are items there.
   var menuItems: (() -> [_MenuItemEntry])?
   /// The view type that made this node (set only with BITTEN_SWIFTUI_TREE).

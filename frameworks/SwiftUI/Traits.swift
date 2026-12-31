@@ -11,8 +11,11 @@ public struct _TraitWritingModifier<Trait: _ViewTraitKey>: ViewModifier {
   @inlinable public init(value: Trait.Value) { self.value = value }
   public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
                                body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+    let value = modifier.value.value
+    var inputs = inputs
+    if let tag = (value as? _TagValue)?._tag { inputs.environment._enterRow(tag, isTag: true) }
     let content = body(_Graph(), inputs).node
-    return _ViewOutputs(_TraitNode(key: ObjectIdentifier(Trait.self), value: modifier.value.value, content: content,
+    return _ViewOutputs(_TraitNode(key: ObjectIdentifier(Trait.self), value: value, content: content,
                                    environment: inputs.environment))
   }
   /// Each element of the content gets the trait (a tag on a ForEach tags
@@ -20,6 +23,8 @@ public struct _TraitWritingModifier<Trait: _ViewTraitKey>: ViewModifier {
   public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs,
                                    body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
     let value = modifier.value.value
+    var inputs = inputs
+    if let tag = (value as? _TagValue)?._tag { inputs.base.environment._enterRow(tag, isTag: true) }
     let nodes = body(_Graph(), inputs).nodes.map { n -> _ViewNode in
       _TraitNode(key: ObjectIdentifier(Trait.self), value: value, content: n, environment: inputs.base.environment)
     }
@@ -93,14 +98,18 @@ public struct IDView<Content: View, ID: Hashable>: View {
   public var body: Never { fatalError("IDView has no body") }
   public static func _makeView(view: _GraphValue<IDView>, inputs: _ViewInputs) -> _ViewOutputs {
     let v = view.value
-    return Content._makeView(view: _GraphValue({ v.content }), inputs: inputs.named("id:\(v.id.hashValue)"))
+    let out = Content._makeView(view: _GraphValue({ v.content }), inputs: inputs.named("id:\(v.id.hashValue)"))
+    out.node.identify(_Identity(place: inputs.base.path + "#id", id: AnyHashable(v.id), index: nil))
+    return out
   }
   /// In a container the content's elements stay elements, under the new
   /// identity.
   public static func _makeViewList(view: _GraphValue<IDView>, inputs: _ViewListInputs) -> _ViewListOutputs {
     let v = view.value
-    return Content._makeViewList(view: _GraphValue({ v.content }),
-                                 inputs: _ViewListInputs(inputs.base.named("id:\(v.id.hashValue)")))
+    let out = Content._makeViewList(view: _GraphValue({ v.content }),
+                                    inputs: _ViewListInputs(inputs.base.named("id:\(v.id.hashValue)")))
+    for n in out.nodes { n.identify(_Identity(place: inputs.base.base.path + "#id", id: AnyHashable(v.id), index: nil)) }
+    return out
   }
 }
 extension View {

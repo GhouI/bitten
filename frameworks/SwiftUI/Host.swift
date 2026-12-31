@@ -815,6 +815,10 @@ open class _HostingViewBase: NSView {
                                                          ctx.invalidate()
                                                        }
                                                      })
+    if !ctx.scrollRequests.isEmpty && ctx.applyScrolls(r) {
+      _measureGeneration &+= 1
+      r.place(in: CGRect(origin: origin, size: size))
+    }
     ctx.endPlacement()
     if let t = token { ctx.placementTrackings.append(t) }
     if building {
@@ -988,6 +992,7 @@ open class _HostingViewBase: NSView {
   var _dragTried = false
   let _drops = _DropState()
   override open func mouseDown(with event: NSEvent) {
+    _Click.modifiers = event.modifierFlags
     let p = convert(event.locationInWindow, from: nil)
     _pressPoint = p
     _dragging = false
@@ -1009,14 +1014,28 @@ open class _HostingViewBase: NSView {
     } else if !_dragging && !_dragTried {
       // Nothing under the press follows the pointer itself: it may be draggable.
       _dragTried = true
-      if _beginDrag(at: _pressPoint, event: event) { _pressed = nil }
+      if _beginDrag(at: _pressPoint, event: event) { _pressed = nil } else if let row = _movableRow(_layout(), at: _pressPoint) {
+        row.isMoving = true
+        _pressed = row
+        _dragging = row.drag(from: _pressPoint, to: p, ended: false)
+        _bn_repaintWhole()
+      }
     }
+  }
+  private func _movableRow(_ node: _ViewNode, at p: CGPoint) -> _ListRowNode? {
+    guard node.frame._contains(p) else { return nil }
+    for c in node.children.reversed() { if let r = _movableRow(c, at: p) { return r } }
+    return (node as? _ListRowNode).flatMap { $0.canMove ? $0 : nil }
   }
   override open func mouseUp(with event: NSEvent) {
     let p = convert(event.locationInWindow, from: nil)
+    _Click.modifiers = event.modifierFlags
+    _Click.count = event.clickCount
     if let pressed = _pressed {
       if _dragging {
         _ = pressed.drag(from: _pressPoint, to: p, ended: true)
+        (pressed as? _ListRowNode)?.isMoving = false
+        _bn_repaintWhole()
       } else {
         // The tree may have been rebuilt since the press: the same control
         // is the node at the same place in the new tree.
@@ -1070,6 +1089,7 @@ open class _HostingViewBase: NSView {
   @objc func toggleSidebar(_ sender: Any?) { _sidebar(_layout())?.toggle() }
   override open func responds(to selector: Selector!) -> Bool {
     if selector == NSSelectorFromString("toggleSidebar:") { return _root.flatMap { _sidebar($0) } != nil }
+    if selector == NSSelectorFromString("delete:") { return _root.flatMap { _deletion($0) } != nil }
     return super.responds(to: selector)
   }
   override open var acceptsFirstResponder: Bool { return true }
@@ -1113,8 +1133,39 @@ open class _HostingViewBase: NSView {
     f.replaceSelection(with: s)
     _bn_repaintWhole()
   }
+  /// The text field being edited gives up the keyboard: something else was
+  /// clicked that takes it.
+  func _endTextFocus() {
+    guard _KeyboardFocus.field != nil else { return }
+    _focusedField()?.focus?.set(false)
+    _KeyboardFocus.field = nil
+    _KeyboardFocus.current = nil
+  }
+  /// The list that has the keyboard: the one clicked last, or the first with
+  /// a selection.
+  private func _focusedList(_ node: _ViewNode) -> _ListNode? {
+    if let l = node as? _ListNode, l.state.selection != nil, _context.focusedList == nil || _context.focusedList === l.state { return l }
+    for c in node.children { if let l = _focusedList(c) { return l } }
+    return nil
+  }
+  /// What the Edit menu's Delete does: an onDeleteCommand, or the deletion
+  /// of a list's selected rows.
+  private func _deletion(_ root: _ViewNode) -> (() -> Void)? {
+    if _KeyboardFocus.field != nil { return nil }
+    func command(_ n: _ViewNode) -> _DeleteCommandNode? {
+      for c in n.children { if let d = command(c) { return d } }
+      return (n as? _DeleteCommandNode).flatMap { $0.environment.isEnabled ? $0 : nil }
+    }
+    if let d = command(root) { return d.action }
+    guard let deletions = _focusedList(root)?.deletions(), !deletions.isEmpty else { return nil }
+    return { for d in deletions { d.action(d.elements) } }
+  }
+  @objc open func delete(_ sender: Any?) { _deletion(_layout())?() }
   @objc open func selectAll(_ sender: Any?) {
-    guard let f = _focusedField() else { return }
+    guard let f = _focusedField() else {
+      if let l = _focusedList(_layout()), l.canSelectAll { l.selectAll() }
+      return
+    }
     f.selectAll()
     _bn_repaintWhole()
   }

@@ -1,16 +1,4 @@
-// List styles, symbol variants and text selection.
-
-public protocol ListStyle {}
-public struct SidebarListStyle: ListStyle { public init() {} }
-public struct PlainListStyle: ListStyle { public init() {} }
-public struct InsetListStyle: ListStyle { public init() {} }
-public struct BorderedListStyle: ListStyle { public init() {} }
-public struct DefaultListStyle: ListStyle { public init() {} }
-extension ListStyle where Self == SidebarListStyle { public static var sidebar: SidebarListStyle { return .init() } }
-extension ListStyle where Self == PlainListStyle { public static var plain: PlainListStyle { return .init() } }
-extension ListStyle where Self == InsetListStyle { public static var inset: InsetListStyle { return .init() } }
-extension ListStyle where Self == BorderedListStyle { public static var bordered: BorderedListStyle { return .init() } }
-extension ListStyle where Self == DefaultListStyle { public static var automatic: DefaultListStyle { return .init() } }
+// Symbol variants and text selection.
 
 public struct SymbolVariants: Hashable, Sendable {
   let id: Int
@@ -29,8 +17,6 @@ extension TextSelectability where Self == EnabledTextSelectability { public stat
 extension TextSelectability where Self == DisabledTextSelectability { public static var disabled: DisabledTextSelectability { return .init() } }
 
 extension View {
-  public func listStyle<S: ListStyle>(_ style: S) -> some View { return self }
-  public func listRowSeparator(_ visibility: Visibility, edges: VerticalEdge.Set = .all) -> some View { return self }
   public func symbolVariant(_ variant: SymbolVariants) -> some View { return self }
   /// With `.enabled`, a drag across the view's text selects it, and Copy
   /// copies it (a click clears the selection).

@@ -559,6 +559,8 @@ internal final class _StackNode: _ViewNode {
   /// A Section's stack: its content's views (without header and footer),
   /// which a picker offers as options.
   var sectionItems: [_ViewNode]?
+  var sectionHeader: _ViewNode?, sectionFooter: _ViewNode?
+  var sectionExpansion: Binding<Bool>?
 
   init(axis: Axis, alignment: Alignment, spacing: CGFloat?, environment: EnvironmentValues, children: [_ViewNode]) {
     self.axis = axis

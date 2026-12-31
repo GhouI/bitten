@@ -365,6 +365,11 @@ internal final class _TextFieldNode: _ControlNode {
   }
 }
 
+/// The click being handled.
+enum _Click {
+  nonisolated(unsafe) static var modifiers: NSEvent.ModifierFlags = []
+  nonisolated(unsafe) static var count = 1
+}
 enum _KeyboardFocus {
   nonisolated(unsafe) static weak var current: _ViewNode?
   /// The focused text field's state (it survives the field's rebuilds).
