@@ -93,6 +93,13 @@
         [NSApp sendAction:self.action to:self.target from:self];
     }
 }
+/* Programs whose item only sometimes has a menu set it in the button's
+ * action and click the button again to open it. */
+- (void)performClick:(id)sender {
+    NSStatusItem *item = _bn_item;
+    if (item.menu && self.isEnabled) [item popUpStatusItemMenu:item.menu];
+    else [super performClick:sender];
+}
 - (void)mouseDown:(NSEvent *)event { [self _bn_handleStatusEvent:event]; }
 - (void)mouseUp:(NSEvent *)event { [self _bn_handleStatusEvent:event]; }
 - (void)rightMouseDown:(NSEvent *)event { [self _bn_handleStatusEvent:event]; }
