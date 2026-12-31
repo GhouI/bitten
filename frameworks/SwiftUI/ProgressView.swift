@@ -30,6 +30,12 @@ extension ProgressView where CurrentValueLabel == EmptyView {
   public init<S: StringProtocol>(_ title: S) where Label == Text { self.init(fraction: nil, label: Text(title)) }
 }
 extension ProgressView {
+  public init<V: BinaryFloatingPoint>(value: V?, total: V = 1.0, @ViewBuilder label: () -> Label) where CurrentValueLabel == EmptyView {
+    self.init(fraction: value.map { total > 0 ? Double($0 / total) : 0 }, label: label())
+  }
+  public init<S: StringProtocol, V: BinaryFloatingPoint>(_ title: S, value: V?, total: V = 1.0) where Label == Text, CurrentValueLabel == EmptyView {
+    self.init(value: value, total: total) { Text(title) }
+  }
   public init<V: BinaryFloatingPoint>(value: V?, total: V = 1.0) where Label == EmptyView, CurrentValueLabel == EmptyView {
     self.init(fraction: value.map { total > 0 ? Double($0 / total) : 0 })
   }

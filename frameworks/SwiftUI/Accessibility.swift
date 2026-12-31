@@ -104,12 +104,13 @@ public struct AccessibilityFocusState<Value: Hashable>: DynamicProperty {
     _location = nil
     _reset = value
   }
-  @propertyWrapper
+  // (Programs pass this in registers: it is a SwiftUI Binding and no more.)
+  @propertyWrapper @frozen
   public struct Binding {
-    fileprivate let unfocused: Value
+    @usableFromInline internal var binding: SwiftUI.Binding<Value>
     public var wrappedValue: Value {
-      get { return unfocused }
-      nonmutating set {}
+      get { return binding.wrappedValue }
+      nonmutating set { binding.wrappedValue = newValue }
     }
     public var projectedValue: Binding { return self }
   }
@@ -117,7 +118,7 @@ public struct AccessibilityFocusState<Value: Hashable>: DynamicProperty {
     get { return _value }
     nonmutating set {}
   }
-  public var projectedValue: Binding { return Binding(unfocused: _value) }
+  public var projectedValue: Binding { return Binding(binding: .constant(_value)) }
   public init() where Value == Bool { self.init(nil, false) }
   public init(for technologies: AccessibilityTechnologies) where Value == Bool { self.init(technologies, false) }
   public init<T: Hashable>() where Value == T? { self.init(nil, nil) }
@@ -141,6 +142,14 @@ public struct AccessibilityAttachmentModifier: ViewModifier {
 }
 
 extension View {
+  /// (What stands for the view to assistive technology is dropped too.)
+  public func accessibilityRepresentation<V: View>(@ViewBuilder representation: () -> V) -> some View { return self }
+  public func accessibilityValue<S: StringProtocol>(_ value: S) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+    return modifier(AccessibilityAttachmentModifier())
+  }
+  public func accessibilityHint<S: StringProtocol>(_ hint: S) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+    return modifier(AccessibilityAttachmentModifier())
+  }
   public func accessibilityLabel(_ label: Text) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
     return modifier(AccessibilityAttachmentModifier())
   }

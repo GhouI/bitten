@@ -74,6 +74,23 @@ extension Toggle where Label == Text {
     self.init(isOn: isOn) { Text(title) }
   }
 }
+/// One toggle for several values: on when they all are, and it sets them all.
+extension Toggle {
+  public init<C: RandomAccessCollection>(sources: C, isOn: KeyPath<C.Element, Binding<Bool>>, @ViewBuilder label: () -> Label) {
+    let all = sources.map { $0[keyPath: isOn] }
+    self.init(isOn: Binding(get: { !all.isEmpty && all.allSatisfy { $0.wrappedValue } }, set: { on in all.forEach { $0.wrappedValue = on } }),
+              label: label)
+  }
+}
+extension Toggle where Label == Text {
+  public init<C: RandomAccessCollection>(_ titleKey: LocalizedStringKey, sources: C, isOn: KeyPath<C.Element, Binding<Bool>>) {
+    self.init(sources: sources, isOn: isOn) { Text(titleKey) }
+  }
+  @_disfavoredOverload
+  public init<S: StringProtocol, C: RandomAccessCollection>(_ title: S, sources: C, isOn: KeyPath<C.Element, Binding<Bool>>) {
+    self.init(sources: sources, isOn: isOn) { Text(title) }
+  }
+}
 /// A toggle's mark as macOS draws it: a switch is a track with a white
 /// knob at the end it is set to; a checkbox is a box with a check when on.
 internal final class _ToggleMarkNode: _ViewNode {
@@ -254,12 +271,43 @@ extension Stepper where Label == Text {
   }
   public init<V: Strideable>(_ titleKey: LocalizedStringKey, value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1,
                              onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
-    self.init(label: { Text(titleKey) }, onIncrement: {
-      let n = value.wrappedValue.advanced(by: step)
-      if n <= bounds.upperBound { value.wrappedValue = n }
-    }, onDecrement: {
-      let n = value.wrappedValue.advanced(by: -step)
-      if n >= bounds.lowerBound { value.wrappedValue = n }
-    }, onEditingChanged: onEditingChanged)
+    self.init(value: value, in: bounds, step: step, onEditingChanged: onEditingChanged) { Text(titleKey) }
+  }
+  @_disfavoredOverload
+  public init<S: StringProtocol, V: Strideable>(_ title: S, value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1,
+                                                onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+    self.init(value: value, in: bounds, step: step, onEditingChanged: onEditingChanged) { Text(title) }
+  }
+  public init<V: Strideable>(_ titleKey: LocalizedStringKey, value: Binding<V>, step: V.Stride = 1,
+                             onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+    self.init(value: value, step: step, onEditingChanged: onEditingChanged) { Text(titleKey) }
+  }
+  @_disfavoredOverload
+  public init<S: StringProtocol, V: Strideable>(_ title: S, value: Binding<V>, step: V.Stride = 1,
+                                                onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+    self.init(value: value, step: step, onEditingChanged: onEditingChanged) { Text(title) }
+  }
+}
+extension Stepper {
+  /// Steps that would leave the range do nothing.
+  private init<V: Strideable>(_ value: Binding<V>, _ bounds: ClosedRange<V>?, _ step: V.Stride, _ changed: @escaping (Bool) -> Void, _ label: Label) {
+    func by(_ n: V.Stride) -> () -> Void {
+      return {
+        let next = value.wrappedValue.advanced(by: n)
+        if let b = bounds, !b.contains(next) { return }
+        changed(true)
+        value.wrappedValue = next
+        changed(false)
+      }
+    }
+    self.init(label: { label }, onIncrement: by(step), onDecrement: by(-step), onEditingChanged: changed)
+  }
+  public init<V: Strideable>(value: Binding<V>, step: V.Stride = 1, onEditingChanged: @escaping (Bool) -> Void = { _ in },
+                             @ViewBuilder label: () -> Label) {
+    self.init(value, nil, step, onEditingChanged, label())
+  }
+  public init<V: Strideable>(value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1,
+                             onEditingChanged: @escaping (Bool) -> Void = { _ in }, @ViewBuilder label: () -> Label) {
+    self.init(value, bounds, step, onEditingChanged, label())
   }
 }

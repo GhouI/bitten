@@ -1,4 +1,4 @@
-// TextEditor, DatePicker, ColorPicker, searchable, and tables written row by row (TableRow).
+// TextEditor, DatePicker, ColorPicker, searchable and redaction.
 import CoreGraphics
 import Foundation
 import UniformTypeIdentifiers
@@ -204,70 +204,6 @@ extension View {
     return modifier(_SearchableModifier(text: text, prompt: prompt?._string ?? "Search", placement: placement))
   }
   public func searchSuggestions<S: View>(@ViewBuilder _ suggestions: () -> S) -> some View { return self }
-}
-
-// MARK: - tables written row by row
-
-/// One row of a table.
-public struct TableRow<Value: Identifiable>: TableRowContent {
-  public typealias TableRowValue = Value
-  public typealias TableRowBody = Never
-  let value: Value
-  public init(_ value: Value) { self.value = value }
-  public var tableRowBody: Never { fatalError("no body") }
-  public func _rows() -> [Value] { return [value] }
-}
-
-/// Rows gathered by a TableRowBuilder.
-public struct _TableRows<Value: Identifiable>: TableRowContent {
-  public typealias TableRowValue = Value
-  public typealias TableRowBody = Never
-  let values: [Value]
-  public var tableRowBody: Never { fatalError("no body") }
-  public func _rows() -> [Value] { return values }
-}
-
-extension _ConditionalContent where TrueContent: TableRowContent, FalseContent: TableRowContent {
-  @usableFromInline internal init(storage: Storage) { self.storage = storage }
-}
-/// (Both are of rows of one value: a table's builder sees to that.)
-extension _ConditionalContent: TableRowContent where TrueContent: TableRowContent, FalseContent: TableRowContent {
-  public typealias TableRowValue = TrueContent.TableRowValue
-  public typealias TableRowBody = Never
-  public var tableRowBody: Never { fatalError("no body") }
-  public func _rows() -> [TrueContent.TableRowValue] {
-    switch storage {
-    case .trueContent(let t): return t._rows()
-    case .falseContent(let f): return f._rows().map { $0 as! TrueContent.TableRowValue }
-    }
-  }
-}
-
-@resultBuilder
-public struct TableRowBuilder<Value: Identifiable> {
-  public static func buildExpression<R: TableRowContent>(_ r: R) -> _TableRows<Value> where R.TableRowValue == Value {
-    return _TableRows(values: r._rows())
-  }
-  public static func buildBlock(_ parts: _TableRows<Value>...) -> _TableRows<Value> {
-    return _TableRows(values: parts.flatMap { $0.values })
-  }
-  public static func buildArray(_ parts: [_TableRows<Value>]) -> _TableRows<Value> {
-    return _TableRows(values: parts.flatMap { $0.values })
-  }
-  public static func buildOptional(_ part: _TableRows<Value>?) -> _TableRows<Value> { return part ?? _TableRows(values: []) }
-  public static func buildEither(first: _TableRows<Value>) -> _TableRows<Value> { return first }
-  public static func buildEither(second: _TableRows<Value>) -> _TableRows<Value> { return second }
-}
-
-extension Table {
-  public init(of valueType: Value.Type, @TableColumnBuilder<Value, Never> columns: () -> Columns,
-              @TableRowBuilder<Value> rows: () -> Rows) where Rows == _TableRows<Value> {
-    self.init(_rows: rows(), columns: columns(), selection: nil)
-  }
-  public init(of valueType: Value.Type, selection: Binding<Value.ID?>, @TableColumnBuilder<Value, Never> columns: () -> Columns,
-              @TableRowBuilder<Value> rows: () -> Rows) where Rows == _TableRows<Value> {
-    self.init(_rows: rows(), columns: columns(), selection: selection)
-  }
 }
 
 // MARK: - redaction

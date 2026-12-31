@@ -164,14 +164,16 @@ extension ListStyle where Self == DefaultListStyle { public static var automatic
 internal struct _ListAppearance: Equatable {
   var look: _ListLook
   var alternates = false
+  var isTable = false
   static let automatic = _ListAppearance(look: .automatic)
   /// The room at each side of the rows, and in them around their content.
   var margin: CGFloat { return look == .inset || look == .sidebar ? 10 : 0 }
   var insets: EdgeInsets {
+    if isTable { return EdgeInsets(top: 3, leading: 0, bottom: 3, trailing: 0) }
     return margin > 0 ? EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6) : EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
   }
   var minHeight: CGFloat { return look == .sidebar ? 28 : 24 }
-  var padding: CGFloat { return margin > 0 ? 5 : 0 }
+  var padding: CGFloat { return margin > 0 && !isTable ? 5 : 0 }
 }
 
 public struct BackgroundProminence: Hashable, Sendable {
@@ -286,7 +288,7 @@ extension TagValueTraitKey.Value: _TagValue {
 // MARK: - building
 
 internal func _makeList(_ selection: _ListSelection?, style given: _ListAppearance, inputs: _ViewInputs,
-                        rows content: (_ViewInputs) -> [_ViewNode]) -> _ViewNode {
+                        scrolls axes: Axis.Set = .vertical, rows content: (_ViewInputs) -> [_ViewNode]) -> _ViewNode {
   let context = inputs.base.context, env = inputs.environment
   let state = context.store(inputs.base.path + "#list") { _ListState() }
   var style = given
@@ -327,7 +329,7 @@ internal func _makeList(_ selection: _ListSelection?, style given: _ListAppearan
   for n in content(inside) { add(n, .row) }
   list.finish()
 
-  let scroll = _ScrollNode(axes: .vertical, key: inputs.base.path + "#scroll", context: context,
+  let scroll = _ScrollNode(axes: axes, key: inputs.base.path + "#scroll", context: context,
                            content: list, environment: env)
   scroll.list = list
   if env._scrollContentBackground != .hidden && style.look != .sidebar { scroll.backdrop = ._controlBackground }
@@ -377,6 +379,8 @@ internal final class _ListNode: _ViewNode {
   let state: _ListState
   let style: _ListAppearance
   weak var context: _RenderContext?
+  /// The width of a table's columns.
+  var contentWidth: CGFloat?
   var rows: [_ListRowNode] { return children as! [_ListRowNode] }
   init(state: _ListState, style: _ListAppearance, context: _RenderContext, environment: EnvironmentValues) {
     self.state = state
@@ -401,10 +405,11 @@ internal final class _ListNode: _ViewNode {
       let wanted = r.traits.separators[VerticalEdge.Set.bottom.rawValue] ?? .automatic
       let next = rows[i + 1].traits.separators[VerticalEdge.Set.top.rawValue] ?? .automatic
       if wanted == .hidden || next == .hidden || r.isSelected || rows[i + 1].isSelected { continue }
-      r.hasSeparator = wanted == .visible || next == .visible || (style.look != .sidebar && !style.alternates)
+      r.hasSeparator = wanted == .visible || next == .visible || (style.look != .sidebar && !style.alternates && !style.isTable)
     }
   }
-  override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
+  override func sizeThatFits(_ offered: ProposedViewSize) -> CGSize {
+    let proposal = ProposedViewSize(width: contentWidth ?? offered.width, height: nil)
     var width: CGFloat = 0, height: CGFloat = style.padding * 2
     for r in children {
       let s = r.measure(ProposedViewSize(width: proposal.width.map { max(0, $0 - style.margin * 2) }, height: nil))
@@ -499,6 +504,7 @@ internal final class _ListNode: _ViewNode {
   /// The menu for what a right click at `point` is about: the selection when
   /// the row is in it, only that row otherwise.
   func menuEntries(at point: CGPoint) -> (() -> [_MenuItemEntry])? {
+    if let own = rows.first(where: { $0.frame._contains(point) })?.columns?.menu { return own }
     guard let m = menu else { return nil }
     var about: Set<AnyHashable> = []
     if let t = rows.first(where: { $0.frame._contains(point) })?.tag { about = state.selected.contains(t) ? state.selected : [t] }
@@ -651,6 +657,8 @@ internal final class _ListRowNode: _ViewNode {
   var expansion: Binding<Bool>?
   private var buttons: [_RowActionNode] = []
   private var content: _ViewNode { return children[0] }
+  /// A table row's cells.
+  var columns: _ColumnsNode? { return content as? _ColumnsNode }
 
   init(content: _ViewNode, kind: Kind, section: Int, list: _ListNode) {
     self.kind = kind
@@ -780,18 +788,8 @@ internal final class _ListRowNode: _ViewNode {
       CGContextRestoreGState(context)
     }
     if let e = expansion {
-      let paint = Color.secondary.resolve(in: environment).paint
-      let path = CGPathCreateMutable(), x = frame._maxX - 12, y = frame._maxY - 11
-      if e.wrappedValue {
-        CGPathMoveToPoint(path, nil, x - 3, y - 2)
-        CGPathAddLineToPoint(path, nil, x, y + 1.5)
-        CGPathAddLineToPoint(path, nil, x + 3, y - 2)
-      } else {
-        CGPathMoveToPoint(path, nil, x - 1.5, y - 3)
-        CGPathAddLineToPoint(path, nil, x + 2, y)
-        CGPathAddLineToPoint(path, nil, x - 1.5, y + 3)
-      }
-      paint.stroke(path, in: context, width: 1.5)
+      _chevron(at: CGPoint(x: frame._maxX - 12, y: frame._maxY - 11), e.wrappedValue ? .down : .right,
+               Color.secondary.resolve(in: environment).paint, context)
     }
     if hasSeparator {
       let line = CGRect(_x: frame._minX + insets.leading, y: frame._maxY - 1, width: max(0, frame._width - insets.leading), height: 1)
