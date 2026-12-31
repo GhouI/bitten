@@ -3477,6 +3477,7 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #import <Foundation/NSArchiver.h>
 #import <Foundation/NSAppleScript.h>
 #import <Foundation/NSUserScriptTask.h>
+#import <Foundation/NSSortDescriptor.h>
 #import <Foundation/NSMetadata.h>
 #import <Foundation/NSNetService.h>
 #import <Foundation/NSNotificationQueue.h>

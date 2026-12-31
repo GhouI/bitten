@@ -64,7 +64,7 @@ int main(void) {
         __block int began = 0, ended = 0;
         id one = [[NSNotificationCenter defaultCenter] addObserverForName:NSMetadataQueryDidStartGatheringNotification object:q queue:nil usingBlock:^(NSNotification *n) { began++; }];
         id two = [[NSNotificationCenter defaultCenter] addObserverForName:NSMetadataQueryDidFinishGatheringNotification object:q queue:nil usingBlock:^(NSNotification *n) {
-            CHECK(began == 1 && NSThread.isMainThread && !q.gathering);
+            CHECK(began == ended + 1 && NSThread.isMainThread && !q.gathering);
             ended++;
         }];
         CHECK(!q.started && [gathered(q) isEqual:@[ @"A Report.txt", @"b report.txt" ]] && began == 1 && ended == 1);
