@@ -56,6 +56,24 @@ actor OnQueue {
 
 func ranks() -> String { return "\(Task.currentPriority.rawValue)/\(Task.basePriority!.rawValue)" }
 
+/// The ranks of a task, and of a detached one, made here; not awaited, which
+/// would raise them.
+func started() async -> String {
+  let seen = Box("")
+  let gate = AsyncStream<Void>.makeStream()
+  Task {
+    let own = ranks()
+    seen.change { $0 = "task \(own)" }
+    Task.detached {
+      let own = ranks()
+      seen.change { $0 += " detached \(own)" }
+      gate.continuation.finish()
+    }
+  }
+  for await _ in gate.stream {}
+  return seen.value
+}
+
 func conc3Cases() async -> [String] {
   var out: [String] = []
   func add(_ s: String) { out.append(s) }
@@ -143,6 +161,52 @@ func conc3Cases() async -> [String] {
     for await _ in gate.stream {}
     add("children of \(p.rawValue) \(seen.value)")
   }
+  // unstructured tasks take what their creator was made with, detached ones the default
+  let raise = Box("")
+  let raising = AsyncStream<Void>.makeStream()
+  let lifted = Task.detached(priority: .low) {
+    while Task.currentPriority != .high { try? await Task.sleep(for: .milliseconds(1)) }
+    let made = await started()
+    async let mine = ranks()
+    let own = ranks(), child = await mine
+    raise.change { $0 = "self \(own) \(made) let: \(child)" }
+    raising.continuation.finish()
+  }
+  lifted.escalatePriority(to: .high)
+  for await _ in raising.stream {}
+  add("made by a raised task \(raise.value)")
+  for (p, q) in [(TaskPriority.low, TaskPriority.high), (.high, .low)] {
+    let seen = Box("")
+    let gate = AsyncStream<Void>.makeStream()
+    Task.detached(priority: p) {
+      await withTaskGroup(of: Void.self) { g in
+        g.addTask(priority: q) {
+          let made = await started()
+          let child = await withTaskGroup(of: String.self) { g in
+            g.addTask { ranks() }
+            return await g.next()!
+          }
+          let own = ranks()
+          seen.change { $0 = "self \(own) \(made) child \(child)" }
+        }
+      }
+      gate.continuation.finish()
+    }
+    for await _ in gate.stream {}
+    add("made by a child asking \(q.rawValue) of \(p.rawValue) \(seen.value)")
+  }
+  // a raise reaches what the raised task waits for, and what that waits for
+  let hold = AsyncStream<Void>.makeStream()
+  let last = Task.detached(priority: .background) { () -> String in
+    for await _ in hold.stream {}
+    return ranks()
+  }
+  let mid = Task.detached(priority: .background) { "\(await last.value) \(ranks())" }
+  let first = Task.detached(priority: .background) { "\(await mid.value) \(ranks())" }
+  try? await Task.sleep(for: .milliseconds(50))
+  first.escalatePriority(to: .high)
+  hold.continuation.finish()
+  add("waited for by a raised task \(await first.value)")
   // a raise while children are being made reaches every one of them
   var behind = 0
   for i in 0..<3000 {
@@ -252,6 +316,10 @@ let expected_conc3behaviour: [String] = [
   "children of 9 self 9/9 0: 9/9 17: 9/17 25: 9/25 let: 9/9",
   "children of 21 self 21/21 0: 21/21 17: 21/17 25: 21/25 let: 21/21",
   "children of 25 self 25/25 0: 25/25 17: 25/17 25: 25/25 let: 25/25",
+  "made by a raised task self 25/17 task 17/17 detached 21/21 let: 25/17",
+  "made by a child asking 25 of 17 self 17/25 task 25/25 detached 21/21 child 17/25",
+  "made by a child asking 17 of 25 self 25/17 task 17/17 detached 21/21 child 25/17",
+  "waited for by a raised task 25/9 25/9 25/9",
   "children behind their parent 0",
   "immediate [\"task\", \"caller\", \"later\"]",
   "immediate child [\"child\", \"body\"]",
