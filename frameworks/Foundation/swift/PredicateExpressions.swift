@@ -50,6 +50,7 @@ extension PredicateExpressions {
 
   public static func build_Arg<T>(_ arg: T) -> Value<T> { return Value(arg) }
   public static func build_Arg<T: PredicateExpression>(_ arg: T) -> T { return arg }
+  @preconcurrency
   public static func build_KeyPath<Root, Value>(root: Root, keyPath: Swift.KeyPath<Root.Output, Value> & Sendable)
     -> PredicateExpressions.KeyPath<Root, Value> {
     return KeyPath(root: root, keyPath: keyPath)

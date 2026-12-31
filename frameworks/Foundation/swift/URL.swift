@@ -395,6 +395,7 @@ public struct URL: Equatable, Hashable, Sendable {
   public static var applicationSupportDirectory: URL {
     return URL(fileURLWithPath: _home() + "/Library/Application Support", isDirectory: true)
   }
+  public static var applicationDirectory: URL { return URL(fileURLWithPath: "/Applications", isDirectory: true) }
   public static var cachesDirectory: URL { return URL(fileURLWithPath: _home() + "/Library/Caches", isDirectory: true) }
   public static var documentsDirectory: URL { return URL(fileURLWithPath: _home() + "/Documents", isDirectory: true) }
   public static var libraryDirectory: URL { return URL(fileURLWithPath: _home() + "/Library", isDirectory: true) }
@@ -475,8 +476,8 @@ extension String {
   }
 }
 
-extension URL: _ObjectiveCBridgeable {
-  public typealias _ObjectiveCType = NSURL
+extension URL: ReferenceConvertible {
+  public typealias ReferenceType = NSURL
   public func _bridgeToObjectiveC() -> NSURL { return _url }
   public static func _forceBridgeFromObjectiveC(_ source: NSURL, result: inout URL?) { result = URL(_nsurl: source) }
   @discardableResult

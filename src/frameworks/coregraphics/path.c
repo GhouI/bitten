@@ -680,6 +680,48 @@ static void d_CGPathApplyWithBlock(const struct cg_path *p, struct block *b) {
 }
 DX_FN(CGPathApplyWithBlock);
 
+static struct cg_path *path_of_polys(const struct cg_polys *s, const CGAffineTransform *t) {
+    struct cg_path *r = cg_path_new();
+    for (int i = 0; r && i < s->count; i++) {
+        for (int k = 0; k < s->poly[i].count; k++) {
+            CGPoint q = T(t, s->poly[i].pt[k]);
+            if (k == 0) cg_path_move(r, q); else cg_path_line(r, q);
+        }
+        if (s->poly[i].closed) cg_path_close(r);
+    }
+    return r;
+}
+
+/* The path cut into dashes, its curves as short lines. */
+static struct cg_path *d_CGPathCreateCopyByDashingPath(const struct cg_path *p, const CGAffineTransform *t, CGFloat phase,
+                                                       const CGFloat *lengths, size_t count) {
+    if (!p) return NULL;
+    struct cg_polys flat = {0}, dashed = {0};
+    cg_flatten(p, 0.05, &flat);
+    CGFloat total = 0;
+    for (size_t i = 0; lengths && i < count; i++) total += fabs(lengths[i]);
+    struct cg_stroke_style st = {0};
+    st.dashes = lengths;
+    st.dash_count = (int)count;
+    st.dash_phase = phase;
+    if (total > 0) dash(&flat, &st, &dashed);
+    struct cg_path *r = path_of_polys(total > 0 ? &dashed : &flat, t);
+    cg_polys_free(&flat);
+    cg_polys_free(&dashed);
+    return r;
+}
+DX_FN(CGPathCreateCopyByDashingPath);
+
+static struct cg_path *d_CGPathCreateCopyByFlattening(const struct cg_path *p, CGFloat threshold) {
+    if (!p) return NULL;
+    struct cg_polys flat = {0};
+    cg_flatten(p, threshold > 0 ? threshold : 0.05, &flat);
+    struct cg_path *r = path_of_polys(&flat, NULL);
+    cg_polys_free(&flat);
+    return r;
+}
+DX_FN(CGPathCreateCopyByFlattening);
+
 /* The stroke's outline as a path (CGPathCreateCopyByStrokingPath). */
 static struct cg_path *d_CGPathCreateCopyByStrokingPath(const struct cg_path *p, const CGAffineTransform *t,
                                                         CGFloat width, int cap, int join, CGFloat miter) {

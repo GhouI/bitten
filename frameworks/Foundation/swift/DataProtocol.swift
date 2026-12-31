@@ -126,6 +126,32 @@ extension UnsafeMutableRawBufferPointer: ContiguousBytes {
     return try body(UnsafeRawBufferPointer(self))
   }
 }
+extension UnsafeBufferPointer: ContiguousBytes where Element == UInt8 {
+  public func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R { return try body(UnsafeRawBufferPointer(self)) }
+}
+extension UnsafeMutableBufferPointer: ContiguousBytes where Element == UInt8 {
+  public func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R { return try body(UnsafeRawBufferPointer(self)) }
+}
+extension CollectionOfOne: ContiguousBytes where Element == UInt8 {
+  public func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R {
+    var byte = self[startIndex]
+    return try Swift.withUnsafeBytes(of: &byte, body)
+  }
+}
+extension EmptyCollection: ContiguousBytes where Element == UInt8 {
+  public func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R {
+    return try body(UnsafeRawBufferPointer(start: nil, count: 0))
+  }
+}
+extension UnsafeBufferPointer: DataProtocol where Element == UInt8 {
+  public var regions: CollectionOfOne<UnsafeBufferPointer<UInt8>> { return CollectionOfOne(self) }
+}
+extension CollectionOfOne: DataProtocol where Element == UInt8 {
+  public var regions: CollectionOfOne<Data> { return CollectionOfOne<Data>(Data([self[startIndex]])) }
+}
+extension EmptyCollection: DataProtocol where Element == UInt8 {
+  public var regions: EmptyCollection<Data> { return EmptyCollection<Data>() }
+}
 extension Array: ContiguousBytes where Element == UInt8 {}
 extension ArraySlice: ContiguousBytes where Element == UInt8 {}
 extension ContiguousArray: ContiguousBytes where Element == UInt8 {}

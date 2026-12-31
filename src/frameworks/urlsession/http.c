@@ -8,6 +8,7 @@
  * libcurl's headers are not needed: the few functions are looked up by
  * name and the option and info numbers, which are part of libcurl's stable
  * ABI, are written out below. */
+#include <limits.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <poll.h>
@@ -18,6 +19,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/random.h>
+#include <sys/socket.h>
 #include <time.h>
 
 #include "dx.h"
@@ -37,7 +39,7 @@ enum {
     OPT_POST = 47, OPT_FOLLOWLOCATION = 52, OPT_XFERINFODATA = 10057, OPT_HEADERFUNCTION = 20079,
     OPT_HTTP_VERSION = 84, OPT_NOSIGNAL = 99, OPT_ACCEPT_ENCODING = 10102, OPT_INFILESIZE_LARGE = 30115,
     OPT_POSTFIELDSIZE_LARGE = 30120, OPT_CONNECT_ONLY = 141, OPT_TIMEOUT_MS = 155, OPT_CONNECTTIMEOUT_MS = 156,
-    OPT_XFERINFOFUNCTION = 20219,
+    OPT_XFERINFOFUNCTION = 20219, OPT_SUPPRESS_CONNECT_HEADERS = 265,
 };
 enum {
     INFO_STRING = 0x100000, INFO_LONG = 0x200000, INFO_DOUBLE = 0x300000, INFO_PTR = 0x400000,
@@ -139,6 +141,7 @@ struct xfer {
     char *hdr;
     size_t hlen, hcap;
     long status;
+    int http_version;
     int delivered, in_headers, stop;
     FILE *upload;
 };
@@ -146,7 +149,7 @@ struct xfer {
 static int deliver(struct xfer *x) {
     if (x->delivered) return 0;
     x->delivered = 1;
-    if (x->cb && x->cb->response && x->cb->response(x->cb->ctx, x->status, x->hdr ? x->hdr : "", x->hlen)) {
+    if (x->cb && x->cb->response && x->cb->response(x->cb->ctx, x->http_version, x->status, x->hdr ? x->hdr : "", x->hlen)) {
         x->stop = 1;
         return 1;
     }
@@ -156,11 +159,12 @@ static int deliver(struct xfer *x) {
 static size_t on_header(char *b, size_t size, size_t n, void *ud) {
     struct xfer *x = ud;
     size_t len = size * n;
-    if (len >= 5 && !memcmp(b, "HTTP/", 5)) {
+    if (len >= 6 && !memcmp(b, "HTTP/", 5)) {
         /* a status line: a new response (after 1xx, or for each redirect hop) */
         x->hlen = 0;
         x->delivered = 0;
         x->in_headers = 1;
+        x->http_version = len > 7 && b[6] == '.' ? (b[5] - '0') * 10 + b[7] - '0' : (b[5] - '0') * 10;
         const char *sp = memchr(b, ' ', len);
         x->status = sp ? strtol(sp + 1, NULL, 10) : 0;
         return len;
@@ -209,6 +213,12 @@ static size_t on_read(char *b, size_t size, size_t n, void *ud) {
     return fread(b, size, n, x->upload);
 }
 
+static size_t on_stream_read(char *b, size_t size, size_t n, void *ud) {
+    struct xfer *x = ud;
+    int64_t got = x->cb->body(x->cb->ctx, b, size * n);
+    return got < 0 ? 0x10000000 /* CURL_READFUNC_ABORT */ : (size_t)got;
+}
+
 static long ssl_version_option(uint16_t min, uint16_t max) {
     long v = 1; /* CURL_SSLVERSION_TLSv1 */
     switch (min) {
@@ -226,6 +236,9 @@ static long ssl_version_option(uint16_t min, uint16_t max) {
     return v;
 }
 
+/* Seconds as libcurl's milliseconds, which are an int at most. */
+static long to_ms(double seconds) { return seconds < INT_MAX / 1000 ? (long)(seconds * 1000) : INT_MAX; }
+
 /* Options shared by transfers and WebSocket connections. */
 static struct curl_slist *common_setup(CURL *c, const bn_http_request *req, char *errbuf) {
     C.setopt(c, OPT_URL, req->url);
@@ -233,7 +246,7 @@ static struct curl_slist *common_setup(CURL *c, const bn_http_request *req, char
     C.setopt(c, OPT_ERRORBUFFER, errbuf);
     C.setopt(c, OPT_FOLLOWLOCATION, 0L);
     C.setopt(c, OPT_HTTP_VERSION, 4L); /* HTTP/2 over TLS, else 1.1 */
-    if (req->timeout > 0) C.setopt(c, OPT_CONNECTTIMEOUT_MS, (long)(req->timeout * 1000));
+    if (req->timeout > 0) C.setopt(c, OPT_CONNECTTIMEOUT_MS, to_ms(req->timeout));
     if (req->tls_min || req->tls_max) C.setopt(c, OPT_SSLVERSION, ssl_version_option(req->tls_min, req->tls_max));
     struct curl_slist *list = NULL;
     for (int i = 0; i < req->nheaders; i++) list = C.slist_append(list, req->headers[i]);
@@ -296,10 +309,13 @@ int bitten_http_perform(const bn_http_request *req, const bn_http_callbacks *cb,
     if (req->decode && !has_encoding) C.setopt(c, OPT_ACCEPT_ENCODING, "");
     if (req->timeout > 0) {
         C.setopt(c, OPT_LOW_SPEED_LIMIT, 1L);
-        C.setopt(c, OPT_LOW_SPEED_TIME, (long)(req->timeout + 0.999));
+        C.setopt(c, OPT_LOW_SPEED_TIME, to_ms(req->timeout + 0.999) / 1000);
     }
-    if (req->resource_timeout > 0) C.setopt(c, OPT_TIMEOUT_MS, (long)(req->resource_timeout * 1000));
+    /* none for more than libcurl can count, rather than a shorter one */
+    if (req->resource_timeout > 0 && to_ms(req->resource_timeout) < INT_MAX)
+        C.setopt(c, OPT_TIMEOUT_MS, to_ms(req->resource_timeout));
     C.setopt(c, OPT_HEADERFUNCTION, on_header);
+    C.setopt(c, OPT_SUPPRESS_CONNECT_HEADERS, 1L); /* a proxy's answer is not the server's */
     C.setopt(c, OPT_HEADERDATA, &x);
     C.setopt(c, OPT_WRITEFUNCTION, on_body);
     C.setopt(c, OPT_WRITEDATA, &x);
@@ -324,6 +340,12 @@ int bitten_http_perform(const bn_http_request *req, const bn_http_callbacks *cb,
         C.setopt(c, OPT_READFUNCTION, on_read);
         C.setopt(c, OPT_READDATA, &x);
         C.setopt(c, OPT_INFILESIZE_LARGE, size);
+        C.setopt(c, OPT_CUSTOMREQUEST, m);
+    } else if (req->body_stream) {
+        C.setopt(c, OPT_UPLOAD, 1L);
+        C.setopt(c, OPT_READFUNCTION, on_stream_read);
+        C.setopt(c, OPT_READDATA, &x);
+        C.setopt(c, OPT_INFILESIZE_LARGE, req->body_stream_len);
         C.setopt(c, OPT_CUSTOMREQUEST, m);
     } else if (req->body || !strcmp(m, "POST")) {
         C.setopt(c, OPT_POST, 1L);
@@ -580,6 +602,9 @@ int bitten_ws_receive(bn_ws *ws, double timeout, void **data, size_t *len, int *
     }
 }
 DX_EXPORT("_bitten_ws_receive", bitten_ws_receive);
+
+void bitten_ws_stop(bn_ws *ws) { shutdown(ws->fd, SHUT_RDWR); }
+DX_EXPORT("_bitten_ws_stop", bitten_ws_stop);
 
 void bitten_ws_free(bn_ws *ws) {
     if (!ws) return;

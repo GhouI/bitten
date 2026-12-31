@@ -42,14 +42,6 @@ extension BidirectionalCollection {
   }
 }
 
-extension AnySequence {
-  @inlinable public __consuming func dropFirst(_ n: Int = 1) -> AnySequence<Element> { return AnySequence(_box: _box._dropFirst(n)) }
-  @inlinable public __consuming func dropLast(_ n: Int = 1) -> [Element] { return _box._dropLast(n) }
-  @inlinable public __consuming func prefix(_ maxLength: Int = 0) -> AnySequence<Element> { return AnySequence(_box: _box._prefix(maxLength)) }
-  @inlinable public __consuming func suffix(_ maxLength: Int) -> [Element] { return _box._suffix(maxLength) }
-  @inlinable public __consuming func _copyToContiguousArray() -> ContiguousArray<Element> { return _box.__copyToContiguousArray() }
-}
-
 /// An iterator is its own sequence.
 extension Sequence where Self.Iterator == Self {
   @inlinable public __consuming func makeIterator() -> Self { return self }

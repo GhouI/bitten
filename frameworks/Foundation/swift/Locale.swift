@@ -214,9 +214,7 @@ extension Locale {
   }
   public var language: Language { return Language(identifier: identifier) }
 
-  public enum LanguageDirection: UInt, Sendable {
-    case unknown = 0, leftToRight = 1, rightToLeft = 2, topToBottom = 3, bottomToTop = 4
-  }
+  public typealias LanguageDirection = NSLocale.LanguageDirection
   internal static let _rightToLeftLanguages: Set<String> = ["ar", "he", "iw", "fa", "ur", "dv", "ps", "sd", "ug", "ckb", "yi", "ji",
                                                             "syr", "ks", "mzn", "lrc", "nqo", "arc", "sdh", "bgn", "rhg"]
   /// script variants with CLDR data of their own: right to left or not
@@ -320,6 +318,12 @@ extension Locale {
       if let s = subdivision { k.append("sd=" + s.identifier) }
       return k.isEmpty ? id : id + "@" + k.joined(separator: ";")
     }
+  }
+  public init(languageCode: LanguageCode? = nil, script: Script? = nil, languageRegion: Region? = nil) {
+    self.init(components: Components(languageCode: languageCode, script: script, languageRegion: languageRegion))
+  }
+  public init(languageComponents: Language.Components) {
+    self.init(languageCode: languageComponents.languageCode, script: languageComponents.script, languageRegion: languageComponents.region)
   }
   public init(components: Components) { self.init(identifier: components._identifier) }
 

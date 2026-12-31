@@ -37,6 +37,9 @@ int IORegistryEntryGetChildIterator(io_object_t, const char *, io_object_t *);
 Ref IORegistryEntryCreateCFProperty(io_object_t, Ref, Ref, unsigned int);
 int IORegistryEntryGetPath(io_object_t, const char *, char *);
 io_object_t IORegistryEntryFromPath(unsigned int, const char *);
+Ref IOHIDEventSystemClientCreateSimpleClient(Ref);
+Ref IOHIDEventSystemClientCopyServices(Ref);
+unsigned char IOHIDEventSystemClientSetProperty(Ref, Ref, Ref);
 Ref IOPSCopyPowerSourcesInfo(void);
 Ref IOPSCopyPowerSourcesList(Ref);
 Ref IOPSGetPowerSourceDescription(Ref, Ref);
@@ -78,7 +81,21 @@ static void put(const char *path, const char *text) {
     close(fd);
 }
 
+/* There is always a client, here one with no services to change. */
+static void event_system(void) {
+    Ref client = IOHIDEventSystemClientCreateSimpleClient(0);
+    CHECK(client);
+    Ref services = IOHIDEventSystemClientCopyServices(client);
+    CHECK(services && CFGetTypeID(services) == CFArrayGetTypeID() && CFArrayGetCount(services) == 0);
+    Ref name = CFStringCreateWithCString(0, "HIDMouseAcceleration", UTF8);
+    CHECK(!IOHIDEventSystemClientSetProperty(client, name, name));
+    CFRelease(name);
+    CFRelease(services);
+    CFRelease(client);
+}
+
 int main(void) {
+    event_system();
     /* the platform expert */
     io_object_t pe = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"));
     CHECK(pe != 0);

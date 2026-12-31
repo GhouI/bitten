@@ -43,6 +43,15 @@ public struct UTType: Hashable, Sendable, Codable, CustomStringConvertible, Cust
       self.identifier = _UTTable.dynamicID("mime", mime, supertype)
     }
   }
+  /// The type with this tag of the class given ("public.filename-extension",
+  /// "public.mime-type"), or a dynamic one.
+  public init?(tag: String, tagClass: UTTagClass, conformingTo supertype: UTType?) {
+    switch tagClass {
+    case .filenameExtension: self.init(filenameExtension: tag, conformingTo: supertype ?? .data)
+    case .mimeType: self.init(mimeType: tag, conformingTo: supertype ?? .data)
+    default: return nil
+    }
+  }
   /// A type the program declares in its Info.plist; here, the identifier
   /// as given (declarations are not read).
   public init(exportedAs identifier: String, conformingTo parentType: UTType? = nil) {
@@ -161,8 +170,8 @@ internal enum _UTTable {
     _UTEntry("com.apple.package", ["public.directory"], [], [], "package"),
     _UTEntry("com.apple.bundle", ["public.directory"], ["bundle"], [], "bundle"),
     _UTEntry("com.apple.plugin", ["com.apple.bundle", "com.apple.package"], ["plugin"], [], "plug-in"),
-    _UTEntry("public.symlink", ["public.item"], [], [], "symbolic link"),
-    _UTEntry("com.apple.alias-file", ["public.data"], [], [], "alias"),
+    _UTEntry("public.symlink", ["public.item", "com.apple.resolvable"], [], [], "symbolic link"),
+    _UTEntry("com.apple.alias-file", ["public.data", "com.apple.resolvable"], [], [], "alias"),
     _UTEntry("public.url", ["public.data"], [], [], "URL"),
     _UTEntry("public.file-url", ["public.url"], [], [], "file URL"),
     _UTEntry("com.apple.internet-location", ["public.data"], ["inetloc"], [], "Internet location"),
@@ -186,8 +195,8 @@ internal enum _UTTable {
     _UTEntry("public.xml", ["public.text"], ["xml"], ["application/xml", "text/xml"], "XML"),
     _UTEntry("public.json", ["public.text"], ["json"], ["application/json"], "JSON"),
     _UTEntry("public.yaml", ["public.text"], ["yaml", "yml"], ["application/x-yaml"], "YAML"),
-    _UTEntry("public.comma-separated-values-text", ["public.text"], ["csv"], ["text/csv"], "comma-separated values"),
-    _UTEntry("public.tab-separated-values-text", ["public.text"], ["tsv"], ["text/tab-separated-values"], "tab-separated values"),
+    _UTEntry("public.comma-separated-values-text", ["public.delimited-values-text"], ["csv"], ["text/csv"], "comma-separated values"),
+    _UTEntry("public.tab-separated-values-text", ["public.delimited-values-text"], ["tsv"], ["text/tab-separated-values"], "tab-separated values"),
     _UTEntry("public.log", ["public.plain-text"], ["log"], [], "log"),
     _UTEntry("net.daringfireball.markdown", ["public.plain-text"], ["md", "markdown"], ["text/markdown"], "Markdown"),
     _UTEntry("public.source-code", ["public.plain-text"], [], [], "source code"),
@@ -215,7 +224,7 @@ internal enum _UTTable {
     _UTEntry("public.jpeg", ["public.image"], ["jpeg", "jpg"], ["image/jpeg"], "JPEG image"),
     _UTEntry("public.tiff", ["public.image"], ["tiff", "tif"], ["image/tiff"], "TIFF image"),
     _UTEntry("com.compuserve.gif", ["public.image"], ["gif"], ["image/gif"], "GIF image"),
-    _UTEntry("public.heic", ["public.image"], ["heic"], ["image/heic"], "HEIC image"),
+    _UTEntry("public.heic", ["public.heif"], ["heic"], ["image/heic"], "HEIC image"),
     _UTEntry("org.webmproject.webp", ["public.image"], ["webp"], ["image/webp"], "WebP image"),
     _UTEntry("com.microsoft.bmp", ["public.image"], ["bmp"], ["image/bmp"], "BMP image"),
     _UTEntry("com.microsoft.ico", ["public.image"], ["ico"], ["image/vnd.microsoft.icon"], "Windows icon"),
@@ -247,6 +256,65 @@ internal enum _UTTable {
     _UTEntry("public.database", ["public.data"], [], [], "database"),
     _UTEntry("public.calendar-event", ["public.data"], ["ics"], ["text/calendar"], "calendar event"),
     _UTEntry("public.vcard", ["public.text"], ["vcf"], ["text/vcard"], "vCard"),
+    _UTEntry("com.apple.resolvable", [], [], [], "resolvable"),
+    _UTEntry("public.mount-point", ["public.item", "com.apple.resolvable"], [], [], "mount point"),
+    _UTEntry("com.apple.bookmark", ["public.data", "com.apple.resolvable"], [], [], "URL bookmark"),
+    _UTEntry("public.utf16-external-plain-text", ["public.plain-text"], [], [], "UTF-16 text"),
+    _UTEntry("public.delimited-values-text", ["public.text"], [], [], "delimited values"),
+    _UTEntry("public.utf8-tab-separated-values-text", ["public.tab-separated-values-text", "public.utf8-plain-text"], [], [], "tab-separated values"),
+    _UTEntry("public.css", ["public.text"], ["css"], ["text/css"], "CSS"),
+    _UTEntry("public.assembly-source", ["public.source-code"], ["s"], [], "assembly language source"),
+    _UTEntry("public.objective-c-plus-plus-source", ["public.source-code"], ["mm"], [], "Objective-C++ source"),
+    _UTEntry("public.c-plus-plus-header", ["public.source-code"], ["hpp", "hh", "hxx"], [], "C++ header"),
+    _UTEntry("public.php-script", ["public.shell-script"], ["php"], ["text/php"], "PHP script"),
+    _UTEntry("public.make-source", ["public.script"], ["mk"], [], "makefile"),
+    _UTEntry("com.apple.binary-property-list", ["com.apple.property-list"], [], [], "binary property list"),
+    _UTEntry("com.apple.rtfd", ["com.apple.package", "public.composite-content"], ["rtfd"], [], "rich text with attachments"),
+    _UTEntry("com.apple.flat-rtfd", ["public.data", "public.composite-content"], [], [], "flattened rich text with attachments"),
+    _UTEntry("com.apple.webarchive", ["public.data", "public.composite-content"], ["webarchive"], ["application/x-webarchive"], "web archive"),
+    _UTEntry("public.camera-raw-image", ["public.image"], [], [], "raw image"),
+    _UTEntry("com.apple.live-photo", ["public.image"], [], [], "Live Photo"),
+    _UTEntry("public.heif", ["public.image"], ["heif"], ["image/heif"], "HEIF image"),
+    _UTEntry("public.heics", ["public.heif"], ["heics"], ["image/heic-sequence"], "HEIC image sequence"),
+    _UTEntry("com.ilm.openexr-image", ["public.image"], ["exr"], ["image/x-exr"], "OpenEXR image"),
+    _UTEntry("com.adobe.raw-image", ["public.camera-raw-image"], ["dng"], ["image/x-adobe-dng"], "DNG image"),
+    _UTEntry("public.jpeg-xl", ["public.image"], ["jxl"], ["image/jxl"], "JPEG XL image"),
+    _UTEntry("public.3d-content", ["public.content"], [], [], "3D content"),
+    _UTEntry("com.pixar.universal-scene-description", ["public.data", "public.3d-content"], ["usd", "usda", "usdc"], [], "Universal Scene Description"),
+    _UTEntry("com.pixar.universal-scene-description-mobile", ["public.data", "public.3d-content"], ["usdz"], ["model/vnd.usdz+zip"], "Universal Scene Description package"),
+    _UTEntry("com.apple.reality", ["public.data", "public.3d-content"], ["reality"], ["model/vnd.reality"], "Reality file"),
+    _UTEntry("com.apple.scenekit.scene", ["public.3d-content"], ["scn"], [], "SceneKit scene"),
+    _UTEntry("com.apple.arobject", ["public.data"], ["arobject"], [], "AR reference object"),
+    _UTEntry("public.video", ["public.movie"], [], [], "video"),
+    _UTEntry("public.mpeg", ["public.movie"], ["mpg", "mpeg"], ["video/mpeg"], "MPEG movie"),
+    _UTEntry("public.mpeg-2-video", ["public.video"], ["m2v"], ["video/mpeg2"], "MPEG-2 video"),
+    _UTEntry("public.mpeg-2-transport-stream", ["public.movie"], ["ts"], ["video/mp2t"], "MPEG-2 transport stream"),
+    _UTEntry("public.mpeg-4-audio", ["public.mpeg-4", "public.audio"], [], ["audio/mp4"], "MPEG-4 audio"),
+    _UTEntry("com.apple.m4a-audio", ["public.mpeg-4-audio"], ["m4a"], ["audio/x-m4a"], "Apple MPEG-4 audio"),
+    _UTEntry("com.apple.protected-mpeg-4-audio", ["public.audio"], ["m4p"], ["audio/x-m4p"], "protected MPEG-4 audio"),
+    _UTEntry("com.apple.protected-mpeg-4-video", ["public.movie"], ["m4v"], ["video/x-m4v"], "protected MPEG-4 video"),
+    _UTEntry("public.avi", ["public.movie"], ["avi"], ["video/avi", "video/x-msvideo"], "AVI movie"),
+    _UTEntry("public.midi-audio", ["public.audio"], ["mid", "midi"], ["audio/midi"], "MIDI audio"),
+    _UTEntry("public.playlist", [], [], [], "playlist"),
+    _UTEntry("public.m3u-playlist", ["public.text", "public.playlist"], ["m3u", "m3u8"], ["audio/mpegurl"], "M3U playlist"),
+    _UTEntry("com.apple.metadata-importer", ["com.apple.plugin"], ["mdimporter"], [], "Spotlight importer"),
+    _UTEntry("com.apple.quicklook-generator", ["com.apple.plugin"], ["qlgenerator"], [], "Quick Look generator"),
+    _UTEntry("com.apple.xpc-service", ["com.apple.bundle", "com.apple.package"], ["xpc"], [], "XPC service"),
+    _UTEntry("com.apple.systempreference.prefpane", ["com.apple.package", "com.apple.bundle"], ["prefPane"], [], "System Preferences pane"),
+    _UTEntry("com.apple.archive", ["public.archive", "public.data"], ["aar"], [], "Apple Archive"),
+    _UTEntry("public.spreadsheet", ["public.content"], [], [], "spreadsheet"),
+    _UTEntry("public.presentation", ["public.composite-content"], [], [], "presentation"),
+    _UTEntry("public.message", [], [], [], "message"),
+    _UTEntry("public.contact", [], [], [], "contact"),
+    _UTEntry("public.to-do-item", [], [], [], "to-do item"),
+    _UTEntry("public.email-message", ["public.message"], [], [], "email message"),
+    _UTEntry("public.bookmark", [], [], [], "bookmark"),
+    _UTEntry("com.rsa.pkcs-12", ["public.data"], ["p12", "pfx"], ["application/x-pkcs12"], "PKCS #12 data"),
+    _UTEntry("public.x509-certificate", ["public.data"], ["cer", "crt", "der"], ["application/x-x509-ca-cert"], "X.509 certificate"),
+    _UTEntry("org.idpf.epub-container", ["public.data", "public.composite-content"], ["epub"], ["application/epub+zip"], "EPUB"),
+    _UTEntry("com.apple.haptics.ahap", ["public.data"], ["ahap"], [], "haptic pattern"),
+    _UTEntry("public.geojson", ["public.json"], ["geojson"], ["application/geo+json"], "GeoJSON"),
+    _UTEntry("com.apple.linkpresentation.metadata", ["public.data"], [], [], "link metadata"),
   ]
 
   // Types the program's Info.plist declares, as Foundation reads them
@@ -274,7 +342,7 @@ internal enum _UTTable {
   }()
   static let byExtension: [String: [_UTEntry]] = {
     var d: [String: [_UTEntry]] = [:]
-    for e in entries + fromInfo { for x in e.exts { d[x, default: []].append(e) } }
+    for e in entries + fromInfo { for x in e.exts { d[x.lowercased(), default: []].append(e) } }
     return d
   }()
   static let byMIME: [String: [_UTEntry]] = {
@@ -405,6 +473,67 @@ extension UTType {
   public static var database: UTType { return UTType(_id: "public.database") }
   public static var calendarEvent: UTType { return UTType(_id: "public.calendar-event") }
   public static var vCard: UTType { return UTType(_id: "public.vcard") }
+  public static var resolvable: UTType { return UTType(_id: "com.apple.resolvable") }
+  public static var mountPoint: UTType { return UTType(_id: "public.mount-point") }
+  public static var urlBookmarkData: UTType { return UTType(_id: "com.apple.bookmark") }
+  public static var utf16ExternalPlainText: UTType { return UTType(_id: "public.utf16-external-plain-text") }
+  public static var delimitedText: UTType { return UTType(_id: "public.delimited-values-text") }
+  public static var utf8TabSeparatedText: UTType { return UTType(_id: "public.utf8-tab-separated-values-text") }
+  public static var css: UTType { return UTType(_id: "public.css") }
+  public static var assemblyLanguageSource: UTType { return UTType(_id: "public.assembly-source") }
+  public static var objectiveCPlusPlusSource: UTType { return UTType(_id: "public.objective-c-plus-plus-source") }
+  public static var cPlusPlusHeader: UTType { return UTType(_id: "public.c-plus-plus-header") }
+  public static var phpScript: UTType { return UTType(_id: "public.php-script") }
+  public static var makefile: UTType { return UTType(_id: "public.make-source") }
+  public static var binaryPropertyList: UTType { return UTType(_id: "com.apple.binary-property-list") }
+  public static var rtfd: UTType { return UTType(_id: "com.apple.rtfd") }
+  public static var flatRTFD: UTType { return UTType(_id: "com.apple.flat-rtfd") }
+  public static var webArchive: UTType { return UTType(_id: "com.apple.webarchive") }
+  public static var rawImage: UTType { return UTType(_id: "public.camera-raw-image") }
+  public static var livePhoto: UTType { return UTType(_id: "com.apple.live-photo") }
+  public static var heif: UTType { return UTType(_id: "public.heif") }
+  public static var heics: UTType { return UTType(_id: "public.heics") }
+  public static var exr: UTType { return UTType(_id: "com.ilm.openexr-image") }
+  public static var dng: UTType { return UTType(_id: "com.adobe.raw-image") }
+  public static var jpegxl: UTType { return UTType(_id: "public.jpeg-xl") }
+  public static var threeDContent: UTType { return UTType(_id: "public.3d-content") }
+  public static var usd: UTType { return UTType(_id: "com.pixar.universal-scene-description") }
+  public static var usdz: UTType { return UTType(_id: "com.pixar.universal-scene-description-mobile") }
+  public static var realityFile: UTType { return UTType(_id: "com.apple.reality") }
+  public static var sceneKitScene: UTType { return UTType(_id: "com.apple.scenekit.scene") }
+  public static var arReferenceObject: UTType { return UTType(_id: "com.apple.arobject") }
+  public static var video: UTType { return UTType(_id: "public.video") }
+  public static var mpeg: UTType { return UTType(_id: "public.mpeg") }
+  public static var mpeg2Video: UTType { return UTType(_id: "public.mpeg-2-video") }
+  public static var mpeg2TransportStream: UTType { return UTType(_id: "public.mpeg-2-transport-stream") }
+  public static var mpeg4Audio: UTType { return UTType(_id: "public.mpeg-4-audio") }
+  public static var appleProtectedMPEG4Audio: UTType { return UTType(_id: "com.apple.protected-mpeg-4-audio") }
+  public static var appleProtectedMPEG4Video: UTType { return UTType(_id: "com.apple.protected-mpeg-4-video") }
+  public static var avi: UTType { return UTType(_id: "public.avi") }
+  public static var midi: UTType { return UTType(_id: "public.midi-audio") }
+  public static var playlist: UTType { return UTType(_id: "public.playlist") }
+  public static var m3uPlaylist: UTType { return UTType(_id: "public.m3u-playlist") }
+  public static var spotlightImporter: UTType { return UTType(_id: "com.apple.metadata-importer") }
+  public static var quickLookGenerator: UTType { return UTType(_id: "com.apple.quicklook-generator") }
+  public static var xpcService: UTType { return UTType(_id: "com.apple.xpc-service") }
+  public static var systemPreferencesPane: UTType { return UTType(_id: "com.apple.systempreference.prefpane") }
+  public static var appleArchive: UTType { return UTType(_id: "com.apple.archive") }
+  public static var spreadsheet: UTType { return UTType(_id: "public.spreadsheet") }
+  public static var presentation: UTType { return UTType(_id: "public.presentation") }
+  public static var message: UTType { return UTType(_id: "public.message") }
+  public static var contact: UTType { return UTType(_id: "public.contact") }
+  public static var toDoItem: UTType { return UTType(_id: "public.to-do-item") }
+  public static var emailMessage: UTType { return UTType(_id: "public.email-message") }
+  public static var bookmark: UTType { return UTType(_id: "public.bookmark") }
+  public static var pkcs12: UTType { return UTType(_id: "com.rsa.pkcs-12") }
+  public static var x509Certificate: UTType { return UTType(_id: "public.x509-certificate") }
+  public static var epub: UTType { return UTType(_id: "org.idpf.epub-container") }
+  public static var ahap: UTType { return UTType(_id: "com.apple.haptics.ahap") }
+  public static var geoJSON: UTType { return UTType(_id: "public.geojson") }
+  public static var linkPresentationMetadata: UTType { return UTType(_id: "com.apple.linkpresentation.metadata") }
+  public static var markdown: UTType { return UTType(_id: "net.daringfireball.markdown") }
+  public static var bz2: UTType { return UTType(_id: "public.bzip2-archive") }
+  public static var tarArchive: UTType { return UTType(_id: "public.tar-archive") }
 }
 
 // ---- Foundation ----
@@ -445,8 +574,8 @@ extension NSItemProvider {
   /// A file of the given type: a copy (removed when the handler returns,
   /// as on macOS), or the file itself when opening in place is allowed.
   public func loadFileRepresentation(for contentType: UTType, openInPlace: Bool = false,
-                                     completionHandler: @escaping @Sendable (URL?, Bool, Error?) -> Void) -> NSProgress {
-    let progress: NSProgress?
+                                     completionHandler: @escaping @Sendable (URL?, Bool, Error?) -> Void) -> Progress {
+    let progress: Progress?
     if openInPlace {
       progress = loadInPlaceFileRepresentation(forTypeIdentifier: contentType.identifier) { url, inPlace, error in
         completionHandler(url, inPlace, error)
@@ -456,7 +585,7 @@ extension NSItemProvider {
         completionHandler(url, false, error)
       }
     }
-    return progress ?? NSProgress(totalUnitCount: 1)
+    return progress ?? Progress(totalUnitCount: 1)
   }
 
   /// The registered type identifiers as types.

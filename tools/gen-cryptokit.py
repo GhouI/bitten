@@ -24,13 +24,86 @@ func _ck_ecdsa_sign(_ curve: Int32, _ priv: UnsafeRawPointer, _ hash: UnsafeRawP
 func _ck_ecdsa_verify(_ curve: Int32, _ pub: UnsafeRawPointer, _ hash: UnsafeRawPointer, _ hlen: Int, _ sig: UnsafeRawPointer) -> Int32
 @_silgen_name("bitten_ck_ecdh")
 func _ck_ecdh(_ curve: Int32, _ priv: UnsafeRawPointer, _ pub: UnsafeRawPointer, _ out: UnsafeMutableRawPointer) -> Int32
-@_silgen_name("bitten_ck_pem_ec_private")
-func _ck_pem_ec_private(_ curve: Int32, _ pem: UnsafeRawPointer, _ len: Int, _ priv: UnsafeMutableRawPointer) -> Int32
+@_silgen_name("bitten_ck_ec_decompress")
+func _ck_ec_decompress(_ curve: Int32, _ x: UnsafePointer<UInt8>, _ odd: Int32, _ pub: UnsafeMutablePointer<UInt8>) -> Int32
+
+public enum CryptoKitASN1Error: Error, Equatable {
+  case invalidFieldIdentifier
+  case unexpectedFieldType
+  case invalidObjectIdentifier
+  case invalidASN1Object
+  case invalidASN1IntegerEncoding
+  case truncatedASN1Field
+  case unsupportedFieldLength
+  case invalidPEMDocument
+}
+
+/// The part of DER that keys and signatures use.
+struct _DER {
+  var rest: ArraySlice<UInt8>
+  init(_ bytes: ArraySlice<UInt8>) { rest = bytes }
+
+  static func item(_ tag: UInt8, _ parts: [UInt8]...) -> [UInt8] {
+    let body = Array(parts.joined()), n = body.count
+    let length: [UInt8] = n < 128 ? [UInt8(n)] : n < 256 ? [0x81, UInt8(n)] : [0x82, UInt8(n >> 8), UInt8(n & 255)]
+    return [tag] + length + body
+  }
+  /// A positive integer: no leading zeros but the one that keeps it positive.
+  static func integer(_ value: ArraySlice<UInt8>) -> [UInt8] {
+    let v = Array(value.drop { $0 == 0 })
+    return item(2, v.isEmpty || v[0] >= 128 ? [0] + v : v)
+  }
+
+  mutating func next(_ tag: UInt8) throws -> ArraySlice<UInt8> {
+    guard let t = rest.popFirst(), var n = rest.popFirst().map({ Int($0) }) else { throw CryptoKitASN1Error.truncatedASN1Field }
+    if t != tag { throw CryptoKitASN1Error.unexpectedFieldType }
+    if n >= 128 {
+      let count = n - 128
+      if count == 0 || count > 4 { throw CryptoKitASN1Error.unsupportedFieldLength }
+      if rest.count < count { throw CryptoKitASN1Error.truncatedASN1Field }
+      n = rest.prefix(count).reduce(0) { $0 << 8 | Int($1) }
+      rest = rest.dropFirst(count)
+      // the shortest form is the only one
+      if n < 128 || n >> (8 * (count - 1)) == 0 { throw CryptoKitASN1Error.unsupportedFieldLength }
+    }
+    if rest.count < n { throw CryptoKitASN1Error.truncatedASN1Field }
+    defer { rest = rest.dropFirst(n) }
+    return rest.prefix(n)
+  }
+  func end() throws { if !rest.isEmpty { throw CryptoKitASN1Error.invalidASN1Object } }
+  /// A positive integer as `size` bytes.
+  mutating func integer(_ size: Int) throws -> [UInt8] {
+    let v = try next(2)
+    guard let first = v.first else { throw CryptoKitASN1Error.invalidASN1IntegerEncoding }
+    if first >= 128 || (first == 0 && v.count > 1 && v[v.startIndex + 1] < 128) { throw CryptoKitASN1Error.invalidASN1IntegerEncoding }
+    let digits = v.drop { $0 == 0 }
+    if digits.count > size { throw CryptoKitError.incorrectParameterSize }
+    return [UInt8](repeating: 0, count: size - digits.count) + digits
+  }
+
+  static func pem(_ name: String, _ der: [UInt8]) -> String {
+    let text = Array(Data(der).base64EncodedString())
+    var out = "-----BEGIN \\(name)-----\\n"
+    for i in stride(from: 0, to: text.count, by: 64) { out += String(text[i..<min(i + 64, text.count)]) + "\\n" }
+    return out + "-----END \\(name)-----"
+  }
+  static func read(pem: String, _ names: [String]) throws -> [UInt8] {
+    for name in names {
+      guard let a = pem.range(of: "-----BEGIN \\(name)-----"),
+            let b = pem.range(of: "-----END \\(name)-----", range: a.upperBound..<pem.endIndex),
+            let d = Data(base64Encoded: String(pem[a.upperBound..<b.lowerBound]), options: .ignoreUnknownCharacters) else { continue }
+      return Array(d)
+    }
+    throw CryptoKitASN1Error.invalidPEMDocument
+  }
+}
 
 /// Shared implementation; the public types below are thin wrappers.
 struct _ECKey {
   let curve: Int32
   let size: Int
+  /// The curve's name, an object identifier in DER.
+  let oid: [UInt8]
 
   func generate(compact: Bool) -> (priv: [UInt8], pub: [UInt8]) {
     var d = [UInt8](repeating: 0, count: size), q = [UInt8](repeating: 0, count: 2 * size)
@@ -63,13 +136,67 @@ struct _ECKey {
     return try point(raw: Array(x963[1...]))
   }
 
-  func privateKey(pem: String) throws -> [UInt8] {
-    let text = Array(pem.utf8)
-    var d = [UInt8](repeating: 0, count: size)
-    var rc: Int32 = -1
-    text.withUnsafeBytes { t in d.withUnsafeMutableBytes { rc = _ck_pem_ec_private(curve, t.baseAddress!, t.count, $0.baseAddress!) } }
-    if rc != 0 { throw CryptoKitError.invalidParameter }
-    return d
+  func decompress(_ x: [UInt8], odd: Bool) throws -> [UInt8] {
+    if x.count != size { throw CryptoKitError.incorrectKeySize }
+    var q = [UInt8](repeating: 0, count: 2 * size)
+    if _ck_ec_decompress(curve, x, odd ? 1 : 0, &q) != 0 { throw CryptoKitError.underlyingCoreCryptoError(error: -1) }
+    return q
+  }
+  func point(compressed: [UInt8]) throws -> [UInt8] {
+    if compressed.count != size + 1 || (compressed[0] != 2 && compressed[0] != 3) { throw CryptoKitError.incorrectKeySize }
+    return try decompress(Array(compressed[1...]), odd: compressed[0] == 3)
+  }
+  func compressed(_ point: [UInt8]) -> [UInt8] { return [2 + (point[2 * size - 1] & 1)] + point[..<size] }
+  /// The point with that x and the smaller y: x alone stands for it.
+  func point(compact x: [UInt8]) throws -> [UInt8] {
+    let a = try decompress(x, odd: false), b = try decompress(x, odd: true)
+    return a.lexicographicallyPrecedes(b) ? a : b
+  }
+  func compact(_ point: [UInt8]) -> Data? {
+    let x = Array(point[..<size])
+    return (try? self.point(compact: x)) == point ? Data(x) : nil
+  }
+
+  var algorithm: [UInt8] { return _DER.item(0x30, [6, 7, 0x2a, 0x86, 0x48, 0xce, 0x3d, 2, 1], oid) }
+  func der(public point: [UInt8]) -> [UInt8] { return _DER.item(0x30, algorithm, _DER.item(3, [0, 4], point)) }
+  /// PKCS #8 around SEC 1's structure, with the public key.
+  func der(private scalar: [UInt8], _ point: [UInt8]) -> [UInt8] {
+    let sec1 = _DER.item(0x30, [2, 1, 1], _DER.item(4, scalar), _DER.item(0xa1, _DER.item(3, [0, 4], point)))
+    return _DER.item(0x30, [2, 1, 0], algorithm, _DER.item(4, sec1))
+  }
+  func point(der: [UInt8]) throws -> [UInt8] {
+    var top = _DER(der[...]), key = _DER(try top.next(0x30))
+    try top.end()
+    if Array(_DER.item(0x30, Array(try key.next(0x30)))) != algorithm { throw CryptoKitASN1Error.invalidASN1Object }
+    let bits = Array(try key.next(3))
+    try key.end()
+    if bits.first != 0 { throw CryptoKitASN1Error.invalidASN1Object }
+    return bits.count == size + 2 ? try point(compressed: Array(bits[1...])) : try point(x963: Array(bits[1...]))
+  }
+  /// PKCS #8, or SEC 1's structure alone.
+  func scalar(der: [UInt8]) throws -> [UInt8] {
+    var top = _DER(der[...]), key = _DER(try top.next(0x30))
+    try top.end()
+    let version = try key.integer(1)[0]
+    if version == 0 {
+      if Array(_DER.item(0x30, Array(try key.next(0x30)))) != algorithm { throw CryptoKitASN1Error.invalidASN1Object }
+      return try scalar(der: Array(try key.next(4)))
+    }
+    if version != 1 { throw CryptoKitASN1Error.invalidASN1Object }
+    let d = Array(try key.next(4))
+    if key.rest.first == 0xa0 {
+      if Array(try key.next(0xa0)) != oid { throw CryptoKitASN1Error.invalidASN1Object }
+    }
+    if d.count > size { throw CryptoKitError.incorrectKeySize }
+    return [UInt8](repeating: 0, count: size - d.count) + d
+  }
+  func der(signature: [UInt8]) -> [UInt8] { return _DER.item(0x30, _DER.integer(signature[..<size]), _DER.integer(signature[size...])) }
+  func signature(der: [UInt8]) throws -> [UInt8] {
+    var top = _DER(der[...]), pair = _DER(try top.next(0x30))
+    try top.end()
+    let r = try pair.integer(size), s = try pair.integer(size)
+    try pair.end()
+    return r + s
   }
 
   func sign(_ priv: [UInt8], hash: [UInt8]) throws -> [UInt8] {
@@ -108,7 +235,7 @@ struct _ECKey {
 
 TEMPLATE = '''
 public enum {C} {
-  static let _key = _ECKey(curve: {ID}, size: {L})
+  static let _key = _ECKey(curve: {ID}, size: {L}, oid: {OID})
 
   public enum Signing {
     public struct ECDSASignature: ContiguousBytes {
@@ -122,7 +249,12 @@ public enum {C} {
 
       init(bytes: [UInt8]) { self.bytes = bytes }
 
+      public init<D: DataProtocol>(derRepresentation: D) throws {
+        bytes = try {C}._key.signature(der: _bytes(of: derRepresentation))
+      }
+
       public var rawRepresentation: Data { return Data(bytes) }
+      public var derRepresentation: Data { return Data({C}._key.der(signature: bytes)) }
 
       public func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R {
         return try bytes.withUnsafeBytes(body)
@@ -142,8 +274,25 @@ public enum {C} {
         point = try {C}._key.point(x963: _bytes(contiguous: x963Representation))
       }
 
+      public init<Bytes: ContiguousBytes>(compressedRepresentation: Bytes) throws {
+        point = try {C}._key.point(compressed: _bytes(contiguous: compressedRepresentation))
+      }
+      public init<Bytes: ContiguousBytes>(compactRepresentation: Bytes) throws {
+        point = try {C}._key.point(compact: _bytes(contiguous: compactRepresentation))
+      }
+      public init<Bytes: RandomAccessCollection>(derRepresentation: Bytes) throws where Bytes.Element == UInt8 {
+        point = try {C}._key.point(der: Array(derRepresentation))
+      }
+      public init(pemRepresentation: String) throws {
+        point = try {C}._key.point(der: try _DER.read(pem: pemRepresentation, ["PUBLIC KEY"]))
+      }
+
       public var rawRepresentation: Data { return Data(point) }
       public var x963Representation: Data { return Data([4] + point) }
+      public var compressedRepresentation: Data { return Data({C}._key.compressed(point)) }
+      public var compactRepresentation: Data? { return {C}._key.compact(point) }
+      public var derRepresentation: Data { return Data({C}._key.der(public: point)) }
+      public var pemRepresentation: String { return _DER.pem("PUBLIC KEY", {C}._key.der(public: point)) }
 
       public func isValidSignature<D: DataProtocol>(_ signature: {C}.Signing.ECDSASignature, for data: D) -> Bool {
         return {C}._key.verify(point, hash: _bytes(contiguous: {H}.hash(data: data)), signature: signature.bytes)
@@ -170,12 +319,26 @@ public enum {C} {
       }
 
       public init(pemRepresentation: String) throws {
-        scalar = try {C}._key.privateKey(pem: pemRepresentation)
-        point = try {C}._key.publicKey(of: scalar)
+        try self.init(derRepresentation: try _DER.read(pem: pemRepresentation, ["PRIVATE KEY", "EC PRIVATE KEY"]))
+      }
+
+      public init<Bytes: RandomAccessCollection>(derRepresentation: Bytes) throws where Bytes.Element == UInt8 {
+        try self.init(rawRepresentation: try {C}._key.scalar(der: Array(derRepresentation)))
+      }
+
+      /// 04 || x || y || the private number
+      public init<Bytes: ContiguousBytes>(x963Representation: Bytes) throws {
+        let b = _bytes(contiguous: x963Representation)
+        if b.count != {L3} + 1 { throw CryptoKitError.incorrectKeySize }
+        try self.init(rawRepresentation: Array(b[(b.count - {L})...]))
+        if [4] + point != Array(b[..<(b.count - {L})]) { throw CryptoKitError.incorrectParameterSize }
       }
 
       public var publicKey: {C}.Signing.PublicKey { return PublicKey(point: point) }
       public var rawRepresentation: Data { return Data(scalar) }
+      public var x963Representation: Data { return Data([4] + point + scalar) }
+      public var derRepresentation: Data { return Data({C}._key.der(private: scalar, point)) }
+      public var pemRepresentation: String { return _DER.pem("PRIVATE KEY", {C}._key.der(private: scalar, point)) }
 
       public func signature<D: DataProtocol>(for data: D) throws -> {C}.Signing.ECDSASignature {
         return ECDSASignature(bytes: try {C}._key.sign(scalar, hash: _bytes(contiguous: {H}.hash(data: data))))
@@ -201,8 +364,25 @@ public enum {C} {
         point = try {C}._key.point(x963: _bytes(contiguous: x963Representation))
       }
 
+      public init<Bytes: ContiguousBytes>(compressedRepresentation: Bytes) throws {
+        point = try {C}._key.point(compressed: _bytes(contiguous: compressedRepresentation))
+      }
+      public init<Bytes: ContiguousBytes>(compactRepresentation: Bytes) throws {
+        point = try {C}._key.point(compact: _bytes(contiguous: compactRepresentation))
+      }
+      public init<Bytes: RandomAccessCollection>(derRepresentation: Bytes) throws where Bytes.Element == UInt8 {
+        point = try {C}._key.point(der: Array(derRepresentation))
+      }
+      public init(pemRepresentation: String) throws {
+        point = try {C}._key.point(der: try _DER.read(pem: pemRepresentation, ["PUBLIC KEY"]))
+      }
+
       public var rawRepresentation: Data { return Data(point) }
       public var x963Representation: Data { return Data([4] + point) }
+      public var compressedRepresentation: Data { return Data({C}._key.compressed(point)) }
+      public var compactRepresentation: Data? { return {C}._key.compact(point) }
+      public var derRepresentation: Data { return Data({C}._key.der(public: point)) }
+      public var pemRepresentation: String { return _DER.pem("PUBLIC KEY", {C}._key.der(public: point)) }
     }
 
     public struct PrivateKey {
@@ -221,12 +401,26 @@ public enum {C} {
       }
 
       public init(pemRepresentation: String) throws {
-        scalar = try {C}._key.privateKey(pem: pemRepresentation)
-        point = try {C}._key.publicKey(of: scalar)
+        try self.init(derRepresentation: try _DER.read(pem: pemRepresentation, ["PRIVATE KEY", "EC PRIVATE KEY"]))
+      }
+
+      public init<Bytes: RandomAccessCollection>(derRepresentation: Bytes) throws where Bytes.Element == UInt8 {
+        try self.init(rawRepresentation: try {C}._key.scalar(der: Array(derRepresentation)))
+      }
+
+      /// 04 || x || y || the private number
+      public init<Bytes: ContiguousBytes>(x963Representation: Bytes) throws {
+        let b = _bytes(contiguous: x963Representation)
+        if b.count != {L3} + 1 { throw CryptoKitError.incorrectKeySize }
+        try self.init(rawRepresentation: Array(b[(b.count - {L})...]))
+        if [4] + point != Array(b[..<(b.count - {L})]) { throw CryptoKitError.incorrectParameterSize }
       }
 
       public var publicKey: {C}.KeyAgreement.PublicKey { return PublicKey(point: point) }
       public var rawRepresentation: Data { return Data(scalar) }
+      public var x963Representation: Data { return Data([4] + point + scalar) }
+      public var derRepresentation: Data { return Data({C}._key.der(private: scalar, point)) }
+      public var pemRepresentation: String { return _DER.pem("PRIVATE KEY", {C}._key.der(private: scalar, point)) }
 
       public func sharedSecretFromKeyAgreement(with publicKeyShare: {C}.KeyAgreement.PublicKey) throws -> SharedSecret {
         return try {C}._key.agree(scalar, publicKeyShare.point)
@@ -234,36 +428,27 @@ public enum {C} {
     }
   }
 }
-'''
 
-SE = '''
-/// No Secure Enclave exists here: isAvailable is false and no key can be
-/// created. The type and its accessors exist so programs that link them
-/// load; their initialisers (which take Security and LocalAuthentication
-/// types) are not provided.
-public enum SecureEnclave {
-  public static var isAvailable: Bool { return false }
-
-  public enum P256 {
-    public enum Signing {
-      public struct PrivateKey {
-        let key: CryptoKit.P256.Signing.PrivateKey
-        let data: [UInt8]
-
-        public var publicKey: CryptoKit.P256.Signing.PublicKey { return key.publicKey }
-        public var dataRepresentation: Data { return Data(data) }
-
-        public func signature<D: DataProtocol>(for data: D) throws -> CryptoKit.P256.Signing.ECDSASignature {
-          return try key.signature(for: data)
-        }
-      }
-    }
+extension {C}.KeyAgreement.PublicKey: HPKEDiffieHellmanPublicKey {
+  public typealias EphemeralPrivateKey = {C}.KeyAgreement.PrivateKey
+  public init<D: ContiguousBytes>(_ serialization: D, kem: HPKE.KEM) throws {
+    if kem != .{KEM} { throw HPKE.Errors.inconsistentCiphersuiteAndKey }
+    try self.init(x963Representation: serialization)
   }
+  public func hpkeRepresentation(kem: HPKE.KEM) throws -> Data {
+    if kem != .{KEM} { throw HPKE.Errors.inconsistentCiphersuiteAndKey }
+    return x963Representation
+  }
+}
+extension {C}.KeyAgreement.PrivateKey: HPKEDiffieHellmanPrivateKeyGeneration {
+  public init() { self.init(compactRepresentable: true) }
 }
 '''
 
+OIDS = ["[6, 8, 0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7]", "[6, 5, 0x2b, 0x81, 4, 0, 0x22]", "[6, 5, 0x2b, 0x81, 4, 0, 0x23]"]
+
 print(HEADER, end="")
 for c, i, l, h in CURVES:
-    print(TEMPLATE.replace("{C}", c).replace("{ID}", str(i)).replace("{L2}", str(2 * l))
+    print(TEMPLATE.replace("{C}", c).replace("{ID}", str(i)).replace("{L3}", str(3 * l)).replace("{OID}", OIDS[i])
+          .replace("{KEM}", f"{c}_HKDF_{h}").replace("{L2}", str(2 * l))
           .replace("{L}", str(l)).replace("{H}", h), end="")
-print(SE, end="")

@@ -77,23 +77,22 @@ extension Decimal {
     return style.format(self)
   }
   public init(_ value: String, format: FormatStyle, lenient: Bool = true) throws {
-    guard let v = _parseNumber(value, locale: format.locale, lenient: lenient) else {
-      throw _FormatError(description: "Cannot parse \(value) as a number")
+    guard let n = _parse(value, .number, locale: format.locale, lenient: lenient), let d = Decimal(string: n.text) else {
+      throw _numberError(value, "String should adhere to the specified format, such as \(format.format(Decimal(3.14)))")
     }
-    self = NSDecimalNumber(value: v).decimalValue
+    self = d
   }
   public init(_ value: String, format: FormatStyle.Percent, lenient: Bool = true) throws {
-    guard let v = _parseNumber(value, locale: format.locale, lenient: lenient) else {
-      throw _FormatError(description: "Cannot parse \(value) as a percentage")
+    guard let n = _parse(value, .percent, locale: format.locale, lenient: lenient), let d = Decimal(string: n.text) else {
+      throw _numberError(value, "String should adhere to the specified format, such as \(format.format(Decimal(3.14)))")
     }
-    // "12%" is 0.12, "12" alone too
-    self = Decimal(string: String(value.contains("%") ? v : v / 100)) ?? NSDecimalNumber(value: v).decimalValue
+    self = d / 100
   }
   public init(_ value: String, format: FormatStyle.Currency, lenient: Bool = true) throws {
-    guard let v = _parseCurrency(value, format.currencyCode, format.locale) else {
-      throw _FormatError(description: "Cannot parse \(value) as an amount")
+    guard let n = _parse(value, .currency(format.currencyCode), locale: format.locale, lenient: lenient), let d = Decimal(string: n.text) else {
+      throw _numberError(value, "String should adhere to the specified format, such as \(format.format(Decimal(3.14)))")
     }
-    self = NSDecimalNumber(string: String(v)).decimalValue
+    self = d
   }
 }
 extension FormatStyle where Self == Decimal.FormatStyle {

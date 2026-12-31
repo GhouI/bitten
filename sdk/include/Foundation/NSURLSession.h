@@ -31,6 +31,14 @@ enum : NSInteger {
     NSURLErrorCannotDecodeRawData = -1015,
     NSURLErrorCannotDecodeContentData = -1016,
     NSURLErrorCannotParseResponse = -1017,
+    NSURLErrorInternationalRoamingOff = -1018,
+    NSURLErrorCallIsActive = -1019,
+    NSURLErrorDataNotAllowed = -1020,
+    NSURLErrorRequestBodyStreamExhausted = -1021,
+    NSURLErrorAppTransportSecurityRequiresSecureConnection = -1022,
+    NSURLErrorBackgroundSessionRequiresSharedContainer = -995,
+    NSURLErrorBackgroundSessionInUseByAnotherProcess = -996,
+    NSURLErrorBackgroundSessionWasDisconnected = -997,
     NSURLErrorFileDoesNotExist = -1100,
     NSURLErrorFileIsDirectory = -1101,
     NSURLErrorNoPermissionsToReadFile = -1102,
@@ -106,6 +114,7 @@ __attribute__((swift_bridge("Foundation.URLRequest")))
 @property (nullable, readonly, copy) NSDictionary<NSString *, NSString *> *allHTTPHeaderFields;
 - (nullable NSString *)valueForHTTPHeaderField:(NSString *)field;
 @property (nullable, readonly, copy) NSData *HTTPBody;
+@property (nullable, readonly, strong) NSInputStream *HTTPBodyStream;
 @property (readonly) BOOL HTTPShouldHandleCookies;
 @property (readonly) BOOL HTTPShouldUsePipelining;
 @end
@@ -127,6 +136,7 @@ __attribute__((swift_bridge("Foundation.URLRequest")))
 - (void)setValue:(nullable NSString *)value forHTTPHeaderField:(NSString *)field;
 - (void)addValue:(NSString *)value forHTTPHeaderField:(NSString *)field;
 @property (nullable, copy) NSData *HTTPBody;
+@property (nullable, strong) NSInputStream *HTTPBodyStream;
 @property BOOL HTTPShouldHandleCookies;
 @property BOOL HTTPShouldUsePipelining;
 @end
@@ -177,7 +187,7 @@ NS_SWIFT_NAME(URLCache)
 - (instancetype)initWithMemoryCapacity:(NSUInteger)memoryCapacity diskCapacity:(NSUInteger)diskCapacity
                           diskPath:(nullable NSString *)path;
 - (instancetype)initWithMemoryCapacity:(NSUInteger)memoryCapacity diskCapacity:(NSUInteger)diskCapacity
-                      directoryURL:(nullable NSURL *)directoryURL;
+                      directoryURL:(nullable NSURL *)directoryURL NS_REFINED_FOR_SWIFT;
 - (nullable NSCachedURLResponse *)cachedResponseForRequest:(NSURLRequest *)request;
 - (void)storeCachedResponse:(NSCachedURLResponse *)cachedResponse forRequest:(NSURLRequest *)request;
 - (void)removeCachedResponseForRequest:(NSURLRequest *)request;
@@ -421,6 +431,8 @@ NS_SWIFT_NAME(URLSessionTaskDelegate)
       completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition disposition,
                                   NSURLCredential *_Nullable credential))completionHandler;
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+     needNewBodyStream:(void (^)(NSInputStream *_Nullable bodyStream))completionHandler;
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
     didSendBodyData:(int64_t)bytesSent totalBytesSent:(int64_t)totalBytesSent
     totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend;
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
@@ -488,6 +500,7 @@ NS_SWIFT_NAME(URLSession)
 - (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url;
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromFile:(NSURL *)fileURL;
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromData:(NSData *)bodyData;
+- (NSURLSessionUploadTask *)uploadTaskWithStreamedRequest:(NSURLRequest *)request;
 - (NSURLSessionDownloadTask *)downloadTaskWithRequest:(NSURLRequest *)request;
 - (NSURLSessionDownloadTask *)downloadTaskWithURL:(NSURL *)url;
 - (NSURLSessionDownloadTask *)downloadTaskWithResumeData:(NSData *)resumeData;

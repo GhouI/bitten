@@ -36,9 +36,17 @@ static const char kBoxKey;
 - (NSString *)title { return self._bn_bx->title; }
 - (void)setTitle:(NSString *)t { self._bn_bx->title = [t copy]; [self _bn_placeContent]; self.needsDisplay = YES; }
 - (NSInteger)titlePosition { return self._bn_bx->titlePosition; }
-- (void)setTitlePosition:(NSInteger)p { self._bn_bx->titlePosition = p; [self _bn_placeContent]; self.needsDisplay = YES; }
+- (void)setTitlePosition:(NSInteger)p {
+    if (self.titlePosition == p) return;
+    self._bn_bx->titlePosition = p;
+    [self _bn_alignmentChanged];
+}
 - (NSInteger)boxType { return self._bn_bx->boxType; }
-- (void)setBoxType:(NSInteger)t { self._bn_bx->boxType = t; [self _bn_placeContent]; self.needsDisplay = YES; }
+- (void)setBoxType:(NSInteger)t {
+    if (self.boxType == t) return;
+    self._bn_bx->boxType = t;
+    [self _bn_alignmentChanged];
+}
 - (NSInteger)borderType { return self._bn_bx->borderType; }
 - (void)setBorderType:(NSInteger)t { self._bn_bx->borderType = t; [self _bn_placeContent]; self.needsDisplay = YES; }
 - (NSColor *)borderColor { return self._bn_bx->borderColor ?: [NSColor separatorColor]; }
@@ -52,7 +60,23 @@ static const char kBoxKey;
 - (NSSize)contentViewMargins { return self._bn_bx->contentViewMargins; }
 - (void)setContentViewMargins:(NSSize)m { self._bn_bx->contentViewMargins = m; [self _bn_placeContent]; }
 - (BOOL)isTransparent { return self._bn_bx->transparent; }
-- (void)setTransparent:(BOOL)t { self._bn_bx->transparent = t; self.needsDisplay = YES; }
+- (void)setTransparent:(BOOL)t {
+    if (self.isTransparent == t) return;
+    self._bn_bx->transparent = t;
+    [self _bn_alignmentChanged];
+}
+- (void)_bn_alignmentChanged {
+    [self _bn_placeContent];
+    [self invalidateIntrinsicContentSize];
+    self.needsDisplay = YES;
+}
+- (NSEdgeInsets)alignmentRectInsets {
+    BNBoxState *s = self._bn_bx;
+    /* A transparent primary group keeps the frame outside its alignment
+     * rectangle, but its content reaches the frame, not an imaginary border. */
+    if (s->boxType == 0 && s->transparent && !s->titlePosition) return NSEdgeInsetsMake(2, 3, 4, 3);
+    return [super alignmentRectInsets];
+}
 /* The title of a plain box stands above its frame, or below it. */
 - (NSDictionary *)_bn_titleAttributes {
     return @{NSFontAttributeName : self.titleFont, NSForegroundColorAttributeName : NSColor.labelColor};
@@ -72,6 +96,7 @@ static const char kBoxKey;
 }
 - (CGFloat)_bn_borderLine {
     BNBoxState *s = self._bn_bx;
+    if (s->boxType == 0 && s->transparent) return 0;
     return s->boxType == 0 || s->borderType ? s->borderWidth : 0;
 }
 - (void)_bn_placeContent {

@@ -25,15 +25,6 @@ static int failures;
 @implementation LocaleTransformer
 + (Class)transformedValueClass { return [NSLocale class]; }
 @end
-@interface NSMeasurement : NSObject
-@property (readonly) double doubleValue;
-@property (readonly, copy) id unit;
-- (instancetype)initWithDoubleValue:(double)value unit:(id)unit;
-- (BOOL)canBeConvertedToUnit:(id)unit;
-- (NSMeasurement *)measurementByConvertingToUnit:(id)unit;
-- (NSMeasurement *)measurementByAddingMeasurement:(NSMeasurement *)other;
-- (NSMeasurement *)measurementBySubtractingMeasurement:(NSMeasurement *)other;
-@end
 @interface NSObject (Units)
 + (id)kilometers;
 + (id)meters;

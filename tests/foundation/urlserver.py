@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A local HTTP and WebSocket server for tests/foundation/urlsession.m.
+"""A local HTTP and WebSocket server for tests/foundation/{urlsession,urllimits,urlconnection}.m.
 Prints the port it listens on, then serves until stdin closes."""
 import base64, gzip, hashlib, http.server, socketserver, struct, sys, threading
 
@@ -8,6 +8,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     stream_gate = threading.Event()
     stream_closed = threading.Event()
     stream_cancelled = False
+    held = threading.Condition()
+    holding = most_held = releases = 0
     protocol_version = "HTTP/1.1"
 
     def log_message(self, *a):
@@ -23,6 +25,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def body(self):
+        if (self.headers.get("Transfer-Encoding") or "").lower() == "chunked":
+            b = b""
+            while n := int(self.rfile.readline().split(b";")[0], 16):
+                b += self.rfile.read(n)
+                self.rfile.readline()
+            self.rfile.readline()
+            return b
         n = int(self.headers.get("Content-Length") or 0)
         return self.rfile.read(n) if n else b""
 
@@ -88,6 +97,51 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif p == "/stream-cancel-status":
             self.stream_closed.wait(6)
             self.send(200, b"cancelled" if self.stream_cancelled else b"not cancelled")
+        elif p.startswith("/hold"):
+            # answers, then keeps the connection until it is released: at
+            # /release (one of them) or /release-all, or as the client goes
+            cls = type(self)
+            with cls.held:
+                cls.holding += 1
+                cls.most_held = max(cls.most_held, cls.holding)
+            self.send_response(200)
+            self.send_header("Content-Length", "4")
+            self.end_headers()
+            self.wfile.write(b"he")
+            self.wfile.flush()
+            self.connection.setblocking(False)
+            gone = False
+            with cls.held:
+                while cls.releases == 0 and not gone:
+                    cls.held.wait(0.05)
+                    try:
+                        gone = self.connection.recv(1) == b""
+                    except BlockingIOError:
+                        pass
+                    except OSError:
+                        gone = True
+                if not gone:
+                    cls.releases -= 1
+                cls.holding -= 1
+            self.connection.setblocking(True)
+            if gone:
+                self.close_connection = True
+            else:
+                self.wfile.write(b"ld")
+        elif p.startswith("/release"):
+            with self.held:
+                type(self).releases += self.holding if p == "/release-all" else 1
+                self.held.notify_all()
+            self.send(200, b"released")
+        elif p == "/held":
+            with self.held:
+                self.send(200, b"%d %d" % (self.holding, self.most_held))
+        elif p == "/held-reset":
+            with self.held:
+                type(self).most_held = self.holding
+            self.send(200)
+        elif p == "/other-host":
+            self.send(302, b"", [("Location", "http://localhost:%d/hello" % self.server.server_address[1])])
         elif p == "/slow":
             threading.Event().wait(5)
             self.send(200, b"late")
@@ -100,10 +154,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         b = self.body()
         if self.path == "/echo":
             self.send(200, b, [("Content-Type", self.headers.get("Content-Type") or "")])
+        elif self.path == "/how":
+            how = "chunked" if self.headers.get("Transfer-Encoding") else "length " + self.headers.get("Content-Length", "none")
+            self.send(200, how.encode() + b":" + b)
+        elif self.path == "/again":
+            self.send(307, b"", [("Location", "/how")])
         elif self.path == "/seeother":
             self.send(303, b"", [("Location", "/method")])
         else:
             self.send(404, b"")
+
+    def do_CONNECT(self):
+        # a proxy that agrees, and whose other end is gone
+        self.send_response(200, "Connection established")
+        self.send_header("X-Proxy", "yes")
+        self.end_headers()
+        self.close_connection = True
 
     def do_PUT(self):
         b = self.body()
@@ -164,6 +230,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
+    request_queue_size = 256
 
 
 s = Server(("127.0.0.1", 0), Handler)

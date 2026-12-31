@@ -12,9 +12,40 @@
 public protocol AttributedStringKey {
   associatedtype Value: Hashable
   static var name: String { get }
+  /// Where the attribute's runs must begin and end, when it has a say.
+  static var runBoundaries: AttributedString.AttributeRunBoundaries? { get }
+  /// Whether text typed after a run takes the attribute on.
+  static var inheritedByAddedText: Bool { get }
+  /// What takes the attribute away.
+  static var invalidationConditions: Set<AttributedString.AttributeInvalidationCondition>? { get }
+}
+extension AttributedStringKey {
+  public var description: String { return Self.name }
+  public static var runBoundaries: AttributedString.AttributeRunBoundaries? { return nil }
+  public static var inheritedByAddedText: Bool { return true }
+  public static var invalidationConditions: Set<AttributedString.AttributeInvalidationCondition>? { return nil }
+}
+extension AttributedString {
+  public enum AttributeRunBoundaries: Hashable, Sendable {
+    case paragraph
+    case character(Character)
+  }
+  public struct AttributeInvalidationCondition: Hashable, Sendable {
+    private let attribute: String?
+    public static let textChanged = AttributeInvalidationCondition(attribute: nil)
+    public static func attributeChanged<T: AttributedStringKey>(_ key: T.Type) -> AttributeInvalidationCondition {
+      return AttributeInvalidationCondition(attribute: key.name)
+    }
+    public static func attributeChanged<T: AttributedStringKey>(_ key: KeyPath<AttributeDynamicLookup, T>) -> AttributeInvalidationCondition {
+      return AttributeInvalidationCondition(attribute: T.name)
+    }
+  }
 }
 
-public protocol AttributeScope {}
+public protocol AttributeScope: DecodingConfigurationProviding, EncodingConfigurationProviding {
+  static var decodingConfiguration: AttributeScopeCodableConfiguration { get }
+  static var encodingConfiguration: AttributeScopeCodableConfiguration { get }
+}
 
 /// Where scopes live: `AttributeScopes.foundation`, `.swiftUI`...
 @frozen public enum AttributeScopes {}
@@ -34,28 +65,20 @@ public struct InlinePresentationIntent: OptionSet, Hashable, Sendable {
 
 extension AttributeScopes {
   public struct FoundationAttributes: AttributeScope {
-    public enum LinkAttribute: AttributedStringKey {
-      public typealias Value = URL
-      public static var name: String { return "NSLink" }
-    }
-    public enum InlinePresentationIntentAttribute: AttributedStringKey {
-      public typealias Value = InlinePresentationIntent
-      public static var name: String { return "NSInlinePresentationIntent" }
-    }
-    public enum LanguageIdentifierAttribute: AttributedStringKey {
-      public typealias Value = String
-      public static var name: String { return "NSLanguage" }
-    }
-    public enum AlternateDescriptionAttribute: AttributedStringKey {
-      public typealias Value = String
-      public static var name: String { return "NSAlternateDescription" }
-    }
     public let link: LinkAttribute
+    public let languageIdentifier: LanguageIdentifierAttribute
+    public let personNameComponent: PersonNameComponentAttribute
+    public let numberFormat: NumberFormatAttributes
+    public let dateField: DateFieldAttribute
     public let inlinePresentationIntent: InlinePresentationIntentAttribute
     public let presentationIntent: PresentationIntentAttribute
-    public let imageURL: ImageURLAttribute
-    public let languageIdentifier: LanguageIdentifierAttribute
+    public let markdownSourcePosition: MarkdownSourcePositionAttribute
     public let alternateDescription: AlternateDescriptionAttribute
+    public let imageURL: ImageURLAttribute
+    public let replacementIndex: ReplacementIndexAttribute
+    public let measurement: MeasurementAttribute
+    public let byteCount: ByteCountAttribute
+    public let durationField: DurationFieldAttribute
   }
   public var foundation: FoundationAttributes.Type { return FoundationAttributes.self }
 }
@@ -70,6 +93,11 @@ public enum AttributeDynamicLookup {
     get { fatalError("AttributeDynamicLookup is only used in key paths") }
   }
   public subscript<T: AttributedStringKey>(dynamicMember keyPath: KeyPath<AttributeScopes.FoundationAttributes, T>) -> T {
+    return self[T.self]
+  }
+  public subscript<T: AttributedStringKey>(
+    dynamicMember keyPath: KeyPath<AttributeScopes.FoundationAttributes.NumberFormatAttributes, T>
+  ) -> T {
     return self[T.self]
   }
 }
@@ -96,6 +124,10 @@ public struct AttributeContainer: Equatable, Hashable, CustomStringConvertible {
   public subscript<S: AttributeScope>(dynamicMember keyPath: KeyPath<AttributeScopes, S.Type>) -> ScopedAttributeContainer<S> {
     get { return ScopedAttributeContainer(_storage) }
     set { _storage = newValue._storage }
+  }
+
+  public static subscript<K: AttributedStringKey>(dynamicMember keyPath: KeyPath<AttributeDynamicLookup, K>) -> Builder<K> {
+    return Builder(container: AttributeContainer())
   }
 
   /// `AttributeContainer().link(url).note("x")`: a container with one
@@ -191,6 +223,9 @@ public struct AttributedString: AttributedStringProtocol, Equatable, Hashable, E
   }
   public init<S: StringProtocol>(_ string: S, attributes: AttributeContainer = AttributeContainer()) {
     self.init(String(string), attributes: attributes)
+  }
+  public init<S: Sequence>(_ elements: S, attributes: AttributeContainer = AttributeContainer()) where S.Element == Character {
+    self.init(String(elements), attributes: attributes)
   }
   public init(stringLiteral value: String) { self.init(value) }
   public init(_ substring: AttributedSubstring) {
@@ -499,7 +534,9 @@ public struct AttributedSubstring: AttributedStringProtocol, Hashable, @unchecke
   public var endIndex: AttributedString.Index { return _range.upperBound }
   public var _bnBase: String { return _base._string }
   public var base: AttributedString { return _base }
-  public var characters: Slice<AttributedString.CharacterView> { return _base.characters[_range] }
+  public var characters: AttributedString.CharacterView {
+    return AttributedString.CharacterView(_base._string, _range.lowerBound._i, _range.upperBound._i)
+  }
 
   internal var _lo: Int { return _base._offset(_range.lowerBound) }
   internal var _hi: Int { return _base._offset(_range.upperBound) }
@@ -616,7 +653,7 @@ private func _bnPresentationIntent(_ kind: Int, _ identity: Int, _ number: Int, 
 
 /// An attribute's value as the object an NSAttributedString has for it: what
 /// is an option set here is a number there, and blocks are objects.
-private func _attributeObject(_ value: Any) -> Any {
+internal func _attributeObject(_ value: Any) -> Any {
   if let i = value as? InlinePresentationIntent { return NSNumber(value: i.rawValue) }
   guard let p = value as? PresentationIntent else { return value }
   var made: NSPresentationIntent? = nil
@@ -645,7 +682,7 @@ private func _attributeObject(_ value: Any) -> Any {
   return made ?? value
 }
 /// And the other way round, for the attributes that differ.
-private func _attributeValue(_ name: String, _ object: Any) -> AnyHashable? {
+internal func _attributeValue(_ name: String, _ object: Any) -> AnyHashable? {
   if name == "NSInlinePresentationIntent", let n = object as? NSNumber {
     return AnyHashable(InlinePresentationIntent(rawValue: n.uintValue))
   }

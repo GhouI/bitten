@@ -20,7 +20,7 @@ typedef NS_OPTIONS(NSUInteger, NSStringEncodingConversionOptions) {
     NSStringEncodingConversionExternalRepresentation NS_SWIFT_NAME(externalRepresentation) = 2
 } NS_SWIFT_NAME(NSString.EncodingConversionOptions);
 
-typedef NSString *NSStringTransform;
+typedef NSString *NSStringTransform NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(StringTransform);
 extern NSStringTransform const NSStringTransformLatinToKatakana, NSStringTransformLatinToHiragana,
     NSStringTransformLatinToHangul, NSStringTransformLatinToArabic,
     NSStringTransformLatinToHebrew, NSStringTransformLatinToThai,

@@ -179,8 +179,7 @@ static NSRunLoop *protocol_loop(void) {
 }
 - (void)interrupt { dispatch_semaphore_signal(_available); }
 - (BNProtocolEvent *)nextWithin:(NSTimeInterval)seconds {
-    if (dispatch_semaphore_wait(_available, seconds > 0 ? dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC))
-                                                        : DISPATCH_TIME_FOREVER)) {
+    if (dispatch_semaphore_wait(_available, seconds > 0 ? BNTimeAfter(seconds) : DISPATCH_TIME_FOREVER)) {
         BNProtocolEvent *e = [BNProtocolEvent new];
         e->kind = BNProtocolTimedOut;
         return e;

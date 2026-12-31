@@ -95,6 +95,10 @@ public struct URLRequest: Hashable, Equatable, @unchecked Sendable, CustomString
     get { return _handle.httpBody }
     set { _unique(); _handle.httpBody = newValue }
   }
+  public var httpBodyStream: InputStream? {
+    get { return _handle.httpBodyStream }
+    set { _unique(); _handle.httpBodyStream = newValue }
+  }
   public var httpShouldHandleCookies: Bool {
     get { return _handle.httpShouldHandleCookies }
     set { _unique(); _handle.httpShouldHandleCookies = newValue }

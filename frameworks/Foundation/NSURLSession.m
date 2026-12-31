@@ -1,6 +1,7 @@
 /* NSURLSession.
  *
- * A task runs on a background queue. HTTP, HTTPS, file and FTP transfers
+ * A task runs on a thread of its own, once its host has a connection to
+ * spare (HTTPMaximumConnectionsPerHost). HTTP, HTTPS, file and FTP transfers
  * go to the host's libcurl (bitten_http_perform, src/frameworks/urlsession);
  * data: URLs are decoded here. Redirects are followed here, one hop at a
  * time, so the delegate can see and change them; cookies are added from
@@ -15,7 +16,38 @@ NSString *const NSURLErrorBackgroundTaskCancelledReasonKey = @"NSURLErrorBackgro
 NSString *const NSURLSessionDownloadTaskResumeData = @"NSURLSessionDownloadTaskResumeData";
 NSString *const NSURLErrorNetworkUnavailableReasonKey = @"NSURLErrorNetworkUnavailableReasonKey";
 
+/* The connections a session has to one host, and who waits for one. */
+@interface BNWaitingTask : NSObject {
+@public
+    NSURLSessionTask *task;
+    void (^ready)(BOOL);
+    dispatch_source_t timer; /* or NULL */
+}
+@end
+@implementation BNWaitingTask
+/* Its turn, or not; called once it is on no list. */
+- (void)answer:(BOOL)connected {
+    if (timer) {
+        dispatch_source_cancel(timer);
+        dispatch_release(timer);
+        timer = NULL;
+    }
+    ready(connected);
+}
+@end
+@interface BNHostConnections : NSObject {
+@public
+    NSInteger open;
+    BOOL shared;
+    NSMutableArray<BNWaitingTask *> *waiting;
+}
+@end
+@implementation BNHostConnections
+@end
+
 @implementation NSURLSession {
+    NSMutableDictionary<NSString *, BNHostConnections *> *_hosts;
+    dispatch_queue_t _starter;
     id<NSURLSessionDelegate> _delegate;
     NSOperationQueue *_queue;
     NSMutableArray<NSURLSessionTask *> *_tasks;
@@ -46,7 +78,12 @@ NSString *const NSURLErrorNetworkUnavailableReasonKey = @"NSURLErrorNetworkUnava
     }
     s->_queue = q;
     s->_tasks = [NSMutableArray array];
+    s->_hosts = [NSMutableDictionary dictionary];
+    s->_starter = dispatch_queue_create("com.apple.NSURLSession-work", DISPATCH_QUEUE_SERIAL);
     return s;
+}
+- (void)dealloc {
+    if (_starter) dispatch_release(_starter);
 }
 - (NSOperationQueue *)delegateQueue { return _queue; }
 - (id<NSURLSessionDelegate>)delegate { return _delegate; }
@@ -56,14 +93,96 @@ NSString *const NSURLErrorNetworkUnavailableReasonKey = @"NSURLErrorNetworkUnava
 - (void)setSessionDescription:(NSString *)d { _sessionDescription = [d copy]; }
 - (void)_bn_onDelegateQueue:(void (^)(void))block { [_queue addOperationWithBlock:block]; }
 
-- (id)_bn_add:(NSURLSessionTask *)t {
-    @synchronized(self) {
-        if (_invalidating) {
-            t->_state = NSURLSessionTaskStateCompleted;
-            return t;
+- (void)_bn_start:(void (^)(void))block { dispatch_async(_starter, block); }
+- (void)_bn_connect:(NSURLSessionTask *)task to:(NSString *)host ready:(void (^)(BOOL))ready {
+    BOOL now = NO;
+    @synchronized(_hosts) {
+        /* cancel() sets this before it looks for the task here */
+        if (!task->_cancelled) {
+            BNHostConnections *h = _hosts[host];
+            if (!h) h = _hosts[host] = [BNHostConnections new];
+            if (h->shared || h->open < MAX(_configuration.HTTPMaximumConnectionsPerHost, 1)) {
+                h->open++;
+                now = YES;
+            } else {
+                BNWaitingTask *w = [BNWaitingTask new];
+                w->task = task;
+                w->ready = [ready copy];
+                if (!h->waiting) h->waiting = [NSMutableArray array];
+                [h->waiting addObject:w];
+                if (task->_deadline) {
+                    __weak NSURLSession *session = self;
+                    __weak NSURLSessionTask *late = task;
+                    w->timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(0, 0));
+                    dispatch_source_set_timer(w->timer, BNTimeAfter(task->_deadline.timeIntervalSinceNow),
+                                              DISPATCH_TIME_FOREVER, 0);
+                    dispatch_source_set_event_handler(w->timer, ^{
+                        NSURLSessionTask *t = late;
+                        if (t) [session _bn_stopWaiting:t];
+                    });
+                    dispatch_resume(w->timer);
+                }
+                return;
+            }
         }
-        [_tasks addObject:t];
     }
+    ready(now);
+}
+/* Gives free connections to who has the highest priority, then to who came
+ * first. Called with _hosts locked; whom it returns is to be answered. */
+- (NSArray<BNWaitingTask *> *)_bn_nextAt:(BNHostConnections *)h {
+    NSMutableArray *next = [NSMutableArray array];
+    while (h->waiting.count && (h->shared || h->open < MAX(_configuration.HTTPMaximumConnectionsPerHost, 1))) {
+        BNWaitingTask *best = nil;
+        for (BNWaitingTask *w in h->waiting)
+            if (!best || w->task->_priority > best->task->_priority) best = w;
+        [h->waiting removeObjectIdenticalTo:best];
+        h->open++;
+        [next addObject:best];
+    }
+    return next;
+}
+- (void)_bn_disconnect:(NSString *)host {
+    NSArray<BNWaitingTask *> *next;
+    @synchronized(_hosts) {
+        BNHostConnections *h = _hosts[host];
+        h->open--;
+        next = [self _bn_nextAt:h];
+        if (!h->open && !h->shared) [_hosts removeObjectForKey:host];
+    }
+    for (BNWaitingTask *w in next) [w answer:YES];
+}
+- (void)_bn_host:(NSString *)host sharesConnections:(BOOL)shares {
+    NSArray<BNWaitingTask *> *next;
+    @synchronized(_hosts) {
+        BNHostConnections *h = _hosts[host];
+        h->shared = shares;
+        next = [self _bn_nextAt:h];
+    }
+    for (BNWaitingTask *w in next) [w answer:YES];
+}
+- (void)_bn_stopWaiting:(NSURLSessionTask *)task {
+    BNWaitingTask *found = nil;
+    @synchronized(_hosts) {
+        for (BNHostConnections *h in _hosts.objectEnumerator) {
+            for (BNWaitingTask *w in h->waiting)
+                if (w->task == task) found = w;
+            if (found) {
+                [h->waiting removeObjectIdenticalTo:found];
+                break;
+            }
+        }
+    }
+    [found answer:NO];
+}
+
+- (id)_bn_add:(NSURLSessionTask *)t {
+    BOOL over;
+    @synchronized(self) {
+        over = _invalidating;
+        if (!over) [_tasks addObject:t];
+    }
+    if (over) [NSException raise:NSGenericException format:@"Task created in a session that has been invalidated"];
     id<NSURLSessionTaskDelegate> d = (id)_delegate;
     if ([d respondsToSelector:@selector(URLSession:didCreateTask:)]) [d URLSession:self didCreateTask:t];
     return t;
@@ -149,6 +268,11 @@ NSString *const NSURLErrorNetworkUnavailableReasonKey = @"NSURLErrorNetworkUnava
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)r fromData:(NSData *)d {
     NSURLSessionUploadTask *t = [[NSURLSessionUploadTask alloc] initWithBNSession:self request:[self _bn_request:r]];
     t->_uploadData = d ? [d copy] : [NSData data];
+    return [self _bn_add:t];
+}
+- (NSURLSessionUploadTask *)uploadTaskWithStreamedRequest:(NSURLRequest *)r {
+    NSURLSessionUploadTask *t = [[NSURLSessionUploadTask alloc] initWithBNSession:self request:[self _bn_request:r]];
+    t->_uploadStreamed = YES;
     return [self _bn_add:t];
 }
 - (NSURLSessionDownloadTask *)downloadTaskWithRequest:(NSURLRequest *)r {

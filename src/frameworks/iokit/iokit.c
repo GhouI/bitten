@@ -608,25 +608,6 @@ DX_FN(IOConnectCallMethod);
 static struct cf_dict *d_IOPSCopyExternalPowerAdapterDetails(void) { return NULL; }
 DX_FN(IOPSCopyExternalPowerAdapterDetails);
 
-static void *d_IOHIDEventSystemClientCreate(const void *alloc) { (void)alloc; return NULL; }
-DX_FN(IOHIDEventSystemClientCreate);
-static void d_IOHIDEventSystemClientSetMatching(void *client, const void *match) { (void)client; (void)match; }
-DX_FN(IOHIDEventSystemClientSetMatching);
-static const void *d_IOHIDEventSystemClientCopyServices(void *client) { (void)client; return NULL; }
-DX_FN(IOHIDEventSystemClientCopyServices);
-static void *d_IOHIDServiceClientCopyEvent(void *svc, int64_t type, int32_t opts, int64_t ts) {
-    (void)svc; (void)type; (void)opts; (void)ts; return NULL;
-}
-DX_FN(IOHIDServiceClientCopyEvent);
-static const void *d_IOHIDServiceClientCopyProperty(void *svc, const void *key) {
-    (void)svc; (void)key; return NULL;
-}
-DX_FN(IOHIDServiceClientCopyProperty);
-static double d_IOHIDEventGetFloatValue(void *ev, uint32_t field) {
-    (void)ev; (void)field; return 0.0;
-}
-DX_FN(IOHIDEventGetFloatValue);
-
 /* Swift IOKit overlay getter for kIOReturnNotFound */
 static int32_t d_swift_kIOReturnNotFound(void) { return IO_NOT_FOUND; }
 DX_EXPORT("_$s5IOKit17kIOReturnNotFounds5Int32Vvg", d_swift_kIOReturnNotFound);

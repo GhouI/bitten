@@ -31,6 +31,9 @@ CGPathRef CGPathCreateWithRoundedRect(CGRect rect, CGFloat cornerWidth, CGFloat 
     const CGAffineTransform *_Nullable t);
 CGPathRef _Nullable CGPathCreateCopyByStrokingPath(CGPathRef _Nullable path, const CGAffineTransform *_Nullable t,
     CGFloat lineWidth, CGLineCap cap, CGLineJoin join, CGFloat miterLimit);
+CGPathRef _Nullable CGPathCreateCopyByDashingPath(CGPathRef _Nullable path, const CGAffineTransform *_Nullable t,
+    CGFloat phase, const CGFloat *_Nullable lengths, size_t count);
+CGPathRef _Nullable CGPathCreateCopyByFlattening(CGPathRef _Nullable path, CGFloat flatteningThreshold);
 CGPathRef _Nullable CGPathRetain(CGPathRef _Nullable path);
 void CGPathRelease(CGPathRef _Nullable path);
 bool CGPathEqualToPath(CGPathRef _Nullable a, CGPathRef _Nullable b);
