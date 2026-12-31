@@ -11,6 +11,8 @@
 
 @interface NSSliderCell (TestDecl)
 @property (readonly) CGFloat knobThickness;
+@property NSInteger numberOfTickMarks, tickMarkPosition, sliderType;
+@property BOOL vertical;
 - (NSRect)barRectFlipped:(BOOL)flipped;
 - (NSRect)knobRectFlipped:(BOOL)flipped;
 - (void)drawBarInside:(NSRect)rect flipped:(BOOL)flipped;
@@ -62,6 +64,18 @@ static void linear_slider(NSWindow *window) {
             CHECK(vertical ? NSMidX(other) < NSMidX(tick) : NSMidY(other) < NSMidY(tick));
         }
     }
+    [s layoutSubtreeIfNeeded];
+    s.numberOfTickMarks = 0;
+    CHECK(s.needsLayout);
+    [s layoutSubtreeIfNeeded];
+    cell.numberOfTickMarks = 5;
+    CHECK(s.needsLayout);
+    [s layoutSubtreeIfNeeded];
+    cell.vertical = NO;
+    CHECK(s.needsLayout && s.intrinsicContentSize.width == NSViewNoIntrinsicMetric);
+    [s layoutSubtreeIfNeeded];
+    cell.sliderType = 1;
+    CHECK(s.needsLayout && s.alignmentRectInsets.top == 0);
     [s removeFromSuperview];
 }
 

@@ -129,6 +129,10 @@ static CGFloat tick_space(BNSliderState *s, NSControlSize size) {
 static BOOL ticks_at_min(BNSliderState *s, BOOL flipped) {
     return (s->tickMarkPosition == 1) == (s->vertical || flipped);
 }
+static void slider_geometry_changed(NSView *view) {
+    [view invalidateIntrinsicContentSize];
+    view.needsDisplay = YES;
+}
 
 @implementation NSSliderCell (BittenSliderCell)
 - (BNSliderState *)_bn_sl { return assoc_box(self, &kSliderKey, [BNSliderState class]); }
@@ -139,19 +143,20 @@ static BOOL ticks_at_min(BNSliderState *s, BOOL flipped) {
 - (double)altIncrementValue { return self._bn_sl->altIncrementValue; }
 - (void)setAltIncrementValue:(double)v { self._bn_sl->altIncrementValue = v; }
 - (NSInteger)numberOfTickMarks { return self._bn_sl->numberOfTickMarks; }
-- (void)setNumberOfTickMarks:(NSInteger)n { self._bn_sl->numberOfTickMarks = n; }
+- (void)setNumberOfTickMarks:(NSInteger)n { self._bn_sl->numberOfTickMarks = n; slider_geometry_changed(self.controlView); }
 - (NSInteger)tickMarkPosition { return self._bn_sl->tickMarkPosition; }
-- (void)setTickMarkPosition:(NSInteger)p { self._bn_sl->tickMarkPosition = p; }
+- (void)setTickMarkPosition:(NSInteger)p { self._bn_sl->tickMarkPosition = p; self.controlView.needsDisplay = YES; }
 - (BOOL)allowsTickMarkValuesOnly { return self._bn_sl->allowsTickMarkValuesOnly; }
 - (void)setAllowsTickMarkValuesOnly:(BOOL)b { self._bn_sl->allowsTickMarkValuesOnly = b; }
 - (NSInteger)sliderType { return self._bn_sl->sliderType; }
-- (void)setSliderType:(NSInteger)t { self._bn_sl->sliderType = t; }
+- (void)setSliderType:(NSInteger)t { self._bn_sl->sliderType = t; slider_geometry_changed(self.controlView); }
 - (BOOL)isVertical { return self._bn_sl->vertical; }
-- (void)setVertical:(BOOL)v { self._bn_sl->vertical = v; }
-- (CGFloat)knobThickness {
+- (void)setVertical:(BOOL)v { self._bn_sl->vertical = v; slider_geometry_changed(self.controlView); }
+- (NSControlSize)_bn_sliderSize {
     NSView *v = self.controlView;
-    return knob_size([v isKindOfClass:[NSSlider class]] ? ((NSSlider *)v).controlSize : self.controlSize);
+    return [v isKindOfClass:[NSSlider class]] ? ((NSSlider *)v).controlSize : self.controlSize;
 }
+- (CGFloat)knobThickness { return knob_size(self._bn_sliderSize); }
 - (double)doubleValue { return self._bn_sl->value; }
 - (void)setDoubleValue:(double)v {
     BNSliderState *s = self._bn_sl;
@@ -171,7 +176,7 @@ static BOOL ticks_at_min(BNSliderState *s, BOOL flipped) {
 - (NSRect)_bn_defaultBarRectFlipped:(BOOL)flipped {
     BNSliderState *s = self._bn_sl;
     NSRect b = self.trackRect;
-    NSControlSize size = [self.controlView isKindOfClass:[NSSlider class]] ? ((NSSlider *)self.controlView).controlSize : self.controlSize;
+    NSControlSize size = self._bn_sliderSize;
     CGFloat offset = tick_space(s, size) * (ticks_at_min(s, flipped) ? 0.5 : -0.5);
     CGFloat thickness = size == NSControlSizeLarge ? 6 : size == NSControlSizeMini ? 5 : 4;
     if (s->vertical) return NSMakeRect(NSMidX(b) + offset - thickness / 2, NSMinY(b), thickness, NSHeight(b));
@@ -317,15 +322,15 @@ static BOOL ticks_at_min(BNSliderState *s, BOOL flipped) {
 - (double)altIncrementValue { return self._bn_sl->altIncrementValue; }
 - (void)setAltIncrementValue:(double)v { self._bn_sl->altIncrementValue = v; }
 - (NSInteger)numberOfTickMarks { return self._bn_sl->numberOfTickMarks; }
-- (void)setNumberOfTickMarks:(NSInteger)n { self._bn_sl->numberOfTickMarks = n; }
+- (void)setNumberOfTickMarks:(NSInteger)n { self._bn_sl->numberOfTickMarks = n; slider_geometry_changed(self); }
 - (NSInteger)tickMarkPosition { return self._bn_sl->tickMarkPosition; }
-- (void)setTickMarkPosition:(NSInteger)p { self._bn_sl->tickMarkPosition = p; }
+- (void)setTickMarkPosition:(NSInteger)p { self._bn_sl->tickMarkPosition = p; self.needsDisplay = YES; }
 - (BOOL)allowsTickMarkValuesOnly { return self._bn_sl->allowsTickMarkValuesOnly; }
 - (void)setAllowsTickMarkValuesOnly:(BOOL)b { self._bn_sl->allowsTickMarkValuesOnly = b; }
 - (NSInteger)sliderType { return self._bn_sl->sliderType; }
-- (void)setSliderType:(NSInteger)t { self._bn_sl->sliderType = t; }
+- (void)setSliderType:(NSInteger)t { self._bn_sl->sliderType = t; slider_geometry_changed(self); }
 - (BOOL)isVertical { return self._bn_sl->vertical; }
-- (void)setVertical:(BOOL)v { self._bn_sl->vertical = v; }
+- (void)setVertical:(BOOL)v { self._bn_sl->vertical = v; slider_geometry_changed(self); }
 - (BOOL)isContinuous { return self._bn_sl->continuous; }
 - (void)setContinuous:(BOOL)c { self._bn_sl->continuous = c; }
 - (NSColor *)trackFillColor { return self._bn_sl->trackFillColor; }
